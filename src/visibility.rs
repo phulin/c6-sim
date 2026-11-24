@@ -911,6 +911,10 @@ fn refresh(
     let mut entity_knowledge = std::mem::take(&mut game.systems.entity_knowledge);
     let mut observed_marks = intelligence::ObservedPlotMarks::new(plot_count);
     let mut geography_observers = Vec::with_capacity(observers.len());
+    let mut scoped_plot_knowledge = changed_entities.is_some()
+        && !refresh_all_cliffs
+        && sites.tracks_plot_changes
+        && rules.id == crate::content::STOCK_RULESET_ID;
     for sight in observers {
         let id = sight.actor;
         let detects_in_passage =
@@ -987,19 +991,23 @@ fn refresh(
                     .iter()
                     .any(|partner| owners.contains(partner))
         });
-        let dirty_visible = changed_entities
-            .filter(|_| !moved_detector && passage_for_player.is_none())
-            .filter(|_| entity_knowledge.for_player(id).is_some())
+        let scoped_sightings = changed_entities.is_some()
+            && !moved_detector
+            && passage_for_player.is_none()
+            && entity_knowledge.for_player(id).is_some();
+        let dirty_observed = changed_entities
+            .filter(|_| scoped_sightings || scoped_plot_knowledge)
             .map(|changed| {
                 let mut dirty: BTreeSet<_> = observed.intersection(changed).copied().collect();
-                if !sight_reused {
-                    dirty.extend(visible.difference(&observer.visible).copied());
+                if !sight_reused || glimpsed.is_some() {
+                    dirty.extend(observed.difference(&observer.visible).copied());
                 }
                 dirty
             });
-        let assessed = dirty_visible.as_ref().unwrap_or(observed);
+        let dirty_visible = dirty_observed.as_ref().filter(|_| scoped_sightings);
+        let assessed = dirty_visible.unwrap_or(observed);
         let new_contacts =
-            if sight.recalculate || dirty_visible.as_ref().is_none_or(|dirty| !dirty.is_empty()) {
+            if sight.recalculate || dirty_visible.is_none_or(|dirty| !dirty.is_empty()) {
                 intelligence::Observer {
                     actor: id,
                     visible,
@@ -1069,14 +1077,21 @@ fn refresh(
                     }
                 }
             }
-            if !observed.is_empty() {
+            // Previously visible plots already hold current facts for an
+            // exclusive scoped publication. Include changed tiles and every
+            // newly observed tile, including passage-only glimpses.
+            let memory_plots = dirty_observed
+                .as_ref()
+                .filter(|_| scoped_plot_knowledge)
+                .unwrap_or(observed);
+            if !memory_plots.is_empty() {
                 let requirements = resource_reveals.unwrap_or_else(|| {
                     reveal_requirements.get_or_init(|| ResourceRevealRequirements::by_name(rules))
                 });
                 requirements.collect_hidden(player, revealed_resources, &mut hidden_resources);
                 publish_observed_plots(
                     &game.board,
-                    observed,
+                    memory_plots,
                     &mut player.known_plots,
                     |resource| requirements.is_hidden(resource, &hidden_resources),
                 );
@@ -1120,6 +1135,7 @@ fn refresh(
         // A first encounter can change suzerainty and its associated holdings.
         if game.systems.diplomacy.first_meet_envoys.len() > first_meets {
             sites.rebuild_after_contact(game);
+            scoped_plot_knowledge = false;
         }
         if met_major {
             encountered_major = true;
@@ -2124,6 +2140,61 @@ mod tests {
     }
 
     #[test]
+    fn managed_scoped_plot_changes_refresh_visible_memory_and_keep_fogged_memory() {
+        let rules = crate::rules::Ruleset::stock();
+        let mut game = sight_scenario(&rules, 0);
+        let (actor, rival) = (PlayerId(0), PlayerId(1));
+        let (changed, fogged) = (PlotId(3), PlotId(5));
+        add_sight_unit(&mut game, actor, changed, "warrior");
+        let observer = add_sight_unit(&mut game, rival, fogged, "warrior");
+        let (resource, technology) = rules
+            .resources
+            .iter()
+            .find_map(|(key, def)| Some((key, def.reveal_technology.as_ref()?)))
+            .unwrap();
+        game.board.get_mut(changed).unwrap().resource = Some(resource.as_str().into());
+        let mut sites = intelligence::Sites::for_decision_session();
+        refresh_visibility_with_sites(&rules, &mut game, None, &[], &mut sites, None);
+        game.units.get_mut(observer).unwrap().plot = PlotId(1);
+        refresh_visibility_with_sites(&rules, &mut game, None, &[], &mut sites, None);
+
+        let remembered = game.players.get(rival).unwrap().known_plots.clone();
+        assert!(!game.players.get(rival).unwrap().visible.contains(&fogged));
+        for plot in [changed, fogged] {
+            game.board.get_mut(plot).unwrap().road = crate::RouteTier::Ancient;
+        }
+        let mut full = game.clone();
+        refresh_visibility(&rules, &mut full);
+        assert!(refresh_visibility_for_changes(
+            &rules,
+            &mut game,
+            None,
+            &BTreeSet::new(),
+            &BTreeSet::from([changed, fogged]),
+            &[],
+            &mut sites,
+            None,
+        ));
+        assert_eq!(
+            serde_json::to_vec(&game).unwrap(),
+            serde_json::to_vec(&full).unwrap()
+        );
+        let known = &game.players.get(rival).unwrap().known_plots;
+        assert_ne!(known[&changed].road, remembered[&changed].road);
+        assert_eq!(known[&fogged], remembered[&fogged]);
+        assert!(known[&changed].resource.is_none());
+
+        game.players
+            .get_mut(rival)
+            .unwrap()
+            .technologies
+            .insert(technology.clone());
+        refresh_visibility_with_sites(&rules, &mut game, None, &[], &mut sites, None);
+        let known = &game.players.get(rival).unwrap().known_plots;
+        assert_eq!(known[&changed].resource.as_deref(), Some(resource.as_str()));
+    }
+
+    #[test]
     fn scoped_refresh_reads_current_terrain_and_rebuilds_wonder_geometry_on_full_refresh() {
         use crate::geography::{NaturalWonder, WonderId, WonderInstance};
 
@@ -2271,7 +2342,7 @@ mod tests {
                 tiles: BTreeSet::from([discovered_plot]),
             },
         );
-        let mut sites = intelligence::Sites::default();
+        let mut sites = intelligence::Sites::for_decision_session();
         refresh_visibility_with_sites(&rules, &mut game, None, &[], &mut sites, None);
         let history = game.systems.geography.discoveries.len();
         let experience = game.units.get(scout).unwrap().experience;
@@ -2336,6 +2407,13 @@ mod tests {
                     .unwrap()
                     .visible
                     .contains(&discovered_plot)
+            );
+            assert!(
+                game.players
+                    .get(observer)
+                    .unwrap()
+                    .known_plots
+                    .contains_key(&discovered_plot)
             );
             assert_eq!(
                 crate::geography::known_natural_wonder_at(&game, observer, discovered_plot),

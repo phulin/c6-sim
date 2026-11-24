@@ -359,6 +359,7 @@ pub(crate) struct Sites {
     districts: BTreeMap<PlotId, Vec<DistrictId>>,
     ground_sight: Option<crate::geography::GroundSight>,
     published_cliffs: Option<PublishedCliffTopology>,
+    pub(super) tracks_plot_changes: bool,
 }
 
 struct PublishedCliffTopology {
@@ -408,6 +409,15 @@ fn site_plots_match<I: Copy>(
 }
 
 impl Sites {
+    /// The decision publisher establishes current plot knowledge before accepting
+    /// scoped inputs. The raw refresh helpers accept separately edited maps.
+    pub(crate) fn for_decision_session() -> Self {
+        Self {
+            tracks_plot_changes: true,
+            ..Self::default()
+        }
+    }
+
     pub(super) fn new(game: &Game) -> Self {
         Self::index_sites(game, crate::geography::GroundSight::new(game))
     }
@@ -473,10 +483,12 @@ impl Sites {
     }
 
     pub(super) fn rebuild_after_contact(&mut self, game: &Game) {
+        let tracks_plot_changes = self.tracks_plot_changes;
         *self = Self::index_sites(
             game,
             crate::geography::GroundSight::rebuild(game, self.ground_sight.take(), false),
         );
+        self.tracks_plot_changes = tracks_plot_changes;
     }
 
     fn add_unit(&mut self, id: UnitId, unit: &Unit) {

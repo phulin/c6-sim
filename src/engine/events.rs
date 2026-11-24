@@ -415,7 +415,7 @@ impl<'r> PublicationState<'r> {
     pub(super) fn managed(managed: bool) -> Self {
         Self {
             managed,
-            sites: managed.then(crate::visibility::intelligence::Sites::default),
+            sites: managed.then(crate::visibility::intelligence::Sites::for_decision_session),
             ..Self::default()
         }
     }
