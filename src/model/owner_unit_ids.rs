@@ -5,6 +5,12 @@ use serde::{Deserialize, Serialize};
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) struct StockOwnerUnitId(u32);
 
+impl StockOwnerUnitId {
+    pub(crate) fn raw(self) -> u32 {
+        self.0
+    }
+}
+
 #[derive(Clone, Debug, Default, Serialize, Deserialize)]
 pub(super) struct StockOwnerUnitIds {
     counter: u16,

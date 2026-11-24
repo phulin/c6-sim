@@ -25,6 +25,7 @@ pub(super) fn end_turn(
 ) {
     let stock = rules.id == crate::content::STOCK_RULESET_ID;
     if stock {
+        crate::npc::opening_combat::end_activation(rules, game, actor);
         crate::unit_orders::deactivate(rules, game, actor);
     }
     let player = game.players.get_mut(actor).unwrap();
@@ -343,6 +344,7 @@ fn settle_authored_governor_round(rules: &Ruleset, game: &mut Game, events: &mut
 /// Start a fresh game's first activation and publish its settled decision.
 pub(crate) fn initialize_first_activation(rules: &Ruleset, game: &mut Game) {
     crate::resources::initialize_luxury_amenities(rules, game);
+    crate::npc::opening_combat::initialize(rules, game);
     let mut trace = Vec::new();
     let actor = game.active_player;
     if !finish_if_no_surviving_majors(game, &mut trace) {
@@ -385,6 +387,7 @@ fn begin_activation(
     }
     crate::government::restore_finished_countdown(rules, game, actor);
     game.active_player = actor;
+    crate::npc::opening_combat::begin_activation(rules, game, actor);
     events.extend(crate::diplomacy::on_player_turn(rules, game, actor));
     crate::diplomacy::first_impressions::on_activation(game, actor);
     crate::diplomacy::opinion::on_activation(game, actor);

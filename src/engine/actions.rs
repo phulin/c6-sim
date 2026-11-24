@@ -2884,6 +2884,9 @@ fn combat(
                 super::defeat::resolve(rules, game, defender, &attacking_killer, events);
         }
     }
+    if unit_target {
+        crate::npc::opening_combat::observe_attacker(rules, game, owner, id);
+    }
     // Capturing the final city eliminates the defender and removes its remaining armies.
     if game
         .players

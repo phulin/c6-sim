@@ -26,7 +26,8 @@ pub(super) fn opening_order(policy: &NpcPolicy, view: &PlayerView<'_>) -> Option
         };
         let delay = opening_delay(cost, rate)?;
         let priority = opening_priority(production)?;
-        let score = opening_score(production, delay, forecast.speed_percent, Q8 as u32)?;
+        let unit_value_q8 = opening_unit_rating(production, forecast.known_warriors);
+        let score = opening_score(production, delay, forecast.speed_percent, unit_value_q8)?;
         let key = (score, Reverse(priority));
         if score > 0 && best.as_ref().is_none_or(|(current, _)| key > *current) {
             best = Some((key, command));
@@ -35,7 +36,19 @@ pub(super) fn opening_order(policy: &NpcPolicy, view: &PlayerView<'_>) -> Option
     best.map(|(_, command)| command)
 }
 
-fn opening_score(
+pub(crate) fn opening_unit_rating(item: &Production, known_warriors: u32) -> u32 {
+    if known_warriors == 0 {
+        return Q8 as u32;
+    }
+    let pair_q8 = match item {
+        Production::Unit(order) if order.as_str() == "slinger" => 328,
+        _ => Q8,
+    };
+    let known = i128::from(known_warriors);
+    (known * Q8 * Q8 / (known * pair_q8)) as u32
+}
+
+pub(crate) fn opening_score(
     item: &Production,
     delay: u32,
     speed_percent: u32,
@@ -54,12 +67,12 @@ fn opening_score(
     }
 }
 
-fn opening_rate(tile_production_q8: i64, happiness_percent: i32) -> i64 {
+pub(crate) fn opening_rate(tile_production_q8: i64, happiness_percent: i32) -> i64 {
     // The opening forecast applies the amenities delta to tile work.
     tile_production_q8 + tile_production_q8 * i64::from(happiness_percent) / 100
 }
 
-fn opening_delay(cost: i32, rate_q8: i64) -> Option<u32> {
+pub(crate) fn opening_delay(cost: i32, rate_q8: i64) -> Option<u32> {
     if cost < 0 || rate_q8 <= 0 {
         return None;
     }
@@ -68,7 +81,7 @@ fn opening_delay(cost: i32, rate_q8: i64) -> Option<u32> {
     u32::try_from((cost + rate - 1) / rate).ok()
 }
 
-fn opening_discount(turns: u32, amount_q8: u32, speed_percent: u32) -> i64 {
+pub(crate) fn opening_discount(turns: u32, amount_q8: u32, speed_percent: u32) -> i64 {
     if turns == 0 {
         return i64::from(amount_q8);
     }
@@ -83,7 +96,7 @@ fn opening_discount(turns: u32, amount_q8: u32, speed_percent: u32) -> i64 {
     ((i128::from(amount_q8) * sum / Q8) * Q8 / divisor) as i64
 }
 
-fn opening_value(delay: u32, amount_q8: u32, speed_percent: u32) -> i64 {
+pub(crate) fn opening_value(delay: u32, amount_q8: u32, speed_percent: u32) -> i64 {
     let horizon = speed_percent;
     opening_discount(horizon, amount_q8, speed_percent)
         - opening_discount(delay, amount_q8, speed_percent)

@@ -816,6 +816,7 @@ fn publish(
         game.phase = Phase::Finished;
     }
     report_pending_research_boosts(game, trace);
+    crate::npc::opening_combat::scan(rules, game);
     game.flow.phase = ResolutionPhase::Decisions;
     (changes.full, changes.followup_full)
 }

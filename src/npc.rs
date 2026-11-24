@@ -2,6 +2,7 @@
 mod camp_placement;
 mod camps;
 pub(crate) mod captive_safety;
+pub(crate) mod opening_combat;
 mod operations;
 mod rewards;
 mod scout_reports;
@@ -22,6 +23,7 @@ pub(crate) use camps::{
     seed_villages,
 };
 pub use camps::{on_round, on_unit_enter, place_camp, remove_camp, seed_map};
+pub use opening_combat::OpeningCombatKnowledge;
 pub(crate) use operations::on_pillage;
 pub use operations::{StockOperation, StockOperationKind, StockOperationStage, StockOperations};
 pub(crate) use rewards::collect_claimed_village;
@@ -133,6 +135,9 @@ pub enum Role {
 
 #[derive(Clone, Debug, Default, Serialize, Deserialize)]
 pub struct State {
+    /// Combat observations used to choose the first production order of a City-State.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub opening_combat: Option<OpeningCombatKnowledge>,
     pub units: BTreeMap<UnitId, CampUnit>,
     pub villages: BTreeSet<PlotId>,
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]

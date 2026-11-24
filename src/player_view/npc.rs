@@ -4,6 +4,7 @@ pub(crate) struct OpeningProductionChoices {
     pub(crate) tile_production_q8: i64,
     pub(crate) happiness_percent: i32,
     pub(crate) speed_percent: u32,
+    pub(crate) known_warriors: u32,
     pub(crate) choices: Vec<(Command, i32)>,
 }
 
@@ -45,7 +46,6 @@ impl PlayerView<'_> {
             || !matches!(self.game.phase, Phase::Decisions)
             || self.difficulty()?.level != crate::setup::GameDifficulty::Prince
             || !matches!(speed_percent, 50 | 67 | 100 | 150 | 300)
-            || self.turn() != 1
             || state.production.is_some()
             || !state.production_bank.queue.is_empty()
             || !state.production_bank.investments.is_empty()
@@ -54,22 +54,8 @@ impl PlayerView<'_> {
         {
             return None;
         }
-        if self
-            .npc_sightings()
-            .units
-            .current_entries()
-            .any(|(_, unit)| {
-                unit.hp > 0
-                    && self.game.players.get(unit.owner).is_some_and(|p| p.alive)
-                    && self
-                        .rules
-                        .units
-                        .get(unit.kind.as_str())
-                        .is_some_and(|def| !def.attack_modes.is_empty())
-            })
-        {
-            return None;
-        }
+        let known_warriors =
+            crate::npc::opening_combat::opening_warrior_count(self.game, self.actor)?;
 
         let tile_production_q8 = std::iter::once(state.plot)
             .chain(city_economy::citizen_tiles(self.rules, self.game, city))
@@ -98,6 +84,7 @@ impl PlayerView<'_> {
             )
             .non_food_yield_percent(),
             speed_percent,
+            known_warriors,
             choices,
         })
     }

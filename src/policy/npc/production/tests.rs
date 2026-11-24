@@ -56,7 +56,7 @@ fn opening_score_ties_follow_category_and_stock_unit_order() {
 }
 
 #[test]
-fn stock_continents_preslav_and_geneva_start_with_different_production() {
+fn stock_continents_city_states_score_their_first_production_order() {
     let roster = [
         ("america", "teddy_roosevelt"),
         ("japan", "hojo_tokimune"),
@@ -122,6 +122,7 @@ fn stock_continents_preslav_and_geneva_start_with_different_production() {
         assert_eq!((view.turn(), state.plot), (1, plot));
         assert!(state.production.is_none());
         let forecast = view.npc_opening_production_choices().unwrap();
+        assert_eq!(forecast.known_warriors, 0);
         let rate = opening_rate(forecast.tile_production_q8, forecast.happiness_percent);
         let items = [
             Production::Building("monument".into()),
@@ -155,4 +156,75 @@ fn stock_continents_preslav_and_geneva_start_with_different_production() {
         );
         session.execute(actor, Command::EndTurn).unwrap();
     }
+
+    let kumasi = PlayerId(17);
+    let known_warriors =
+        |game: &crate::model::Game| crate::npc::opening_combat::opening_warrior_count(game, kumasi);
+    while (session.game().turn, session.game().active_player) != (1, kumasi) {
+        session
+            .execute(session.game().active_player, Command::EndTurn)
+            .unwrap();
+    }
+    assert_eq!(known_warriors(session.game()), Some(0));
+    while (session.game().turn, session.game().active_player) != (2, kumasi) {
+        session
+            .execute(session.game().active_player, Command::EndTurn)
+            .unwrap();
+    }
+    assert_eq!(known_warriors(session.game()), Some(2));
+    let mut policy = NpcPolicy::new(u64::from(kumasi.0));
+    let founding = policy
+        .choose_view(&session.player_view().unwrap())
+        .unwrap()
+        .unwrap();
+    assert!(matches!(founding, Command::FoundCity { .. }));
+    session.execute(kumasi, founding).unwrap();
+
+    let view = session.player_view().unwrap();
+    let (city, state) = view.owned_cities().next().unwrap();
+    assert_eq!((view.turn(), state.plot), (2, PlotId(2795)));
+    let forecast = view.npc_opening_production_choices().unwrap();
+    assert_eq!(forecast.known_warriors, 2);
+    assert_eq!(
+        opening_unit_rating(&Production::Unit("warrior".into()), 2),
+        256
+    );
+    assert_eq!(
+        opening_unit_rating(&Production::Unit("slinger".into()), 2),
+        199
+    );
+    let monument = Command::SetProduction {
+        city,
+        production: Production::Building("monument".into()),
+    };
+    assert_eq!(policy.choose_view(&view).unwrap(), Some(monument.clone()));
+    assert!(view.allows(&monument).unwrap());
+
+    drop(session);
+    let snapshot = sim.snapshot_json().unwrap();
+    let restored = Simulator::from_snapshot_json(Arc::clone(&sim.rules), &snapshot).unwrap();
+    let view = restored.player_view().unwrap();
+    assert_eq!(
+        view.npc_opening_production_choices()
+            .unwrap()
+            .known_warriors,
+        2
+    );
+    assert_eq!(
+        NpcPolicy::new(0).choose_view(&view).unwrap(),
+        Some(monument)
+    );
+
+    let mut legacy: serde_json::Value = serde_json::from_str(&snapshot).unwrap();
+    legacy["game"]["systems"]["npc"]
+        .as_object_mut()
+        .unwrap()
+        .remove("opening_combat")
+        .unwrap();
+    let restored =
+        Simulator::from_snapshot_json(Arc::clone(&sim.rules), &legacy.to_string()).unwrap();
+    let view = restored.player_view().unwrap();
+    assert!(view.npc_opening_production_choices().is_none());
+    let fallback = NpcPolicy::new(0).choose_view(&view).unwrap().unwrap();
+    assert!(view.allows(&fallback).unwrap());
 }
