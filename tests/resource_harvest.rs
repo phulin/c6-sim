@@ -1104,6 +1104,7 @@ fn removing_an_airstrip_settles_based_aircraft_for_each_rules_profile() {
             sim.game.units.get_mut(id).unwrap().activity = UnitActivity::Attacked;
         }
         sim.game.systems.tactics.units.entry(aircraft).or_default();
+        visibility::refresh_visibility(&sim.rules, &mut sim.game);
         let before_rng = sim.game.rng.clone();
         let before_roster = sim.game.players.get(actor).unwrap().units.clone();
         assert_eq!(
