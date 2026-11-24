@@ -233,7 +233,8 @@ fn stock_setup_reserves_configured_team_ids_before_filling_unset_seats() {
             (PlayerKind::Major, Some(0)),
             (PlayerKind::CityState, Some(4)),
             (PlayerKind::CityState, Some(5)),
-            (PlayerKind::Barbarian, Some(6)),
+            (PlayerKind::FreeCities, Some(6)),
+            (PlayerKind::Barbarian, Some(7)),
         ]
     );
 
@@ -253,6 +254,54 @@ fn stock_setup_reserves_configured_team_ids_before_filling_unset_seats() {
             (PlayerKind::Barbarian, None),
         ]
     );
+}
+
+#[test]
+fn empty_free_cities_activate_before_the_barbarians_in_stock_games() {
+    let rules = std::sync::Arc::new(stock_ruleset());
+    let game = new_game(
+        &rules,
+        GameConfig {
+            major_players: 1,
+            city_states: 0,
+            ..Default::default()
+        },
+    )
+    .unwrap();
+    let free_cities = PlayerId(1);
+    let barbarians = PlayerId(2);
+    let faction = game.players.get(free_cities).unwrap();
+    assert_eq!(faction.kind, PlayerKind::FreeCities);
+    assert_eq!(faction.team, Some(1));
+    assert!(faction.alive && faction.cities.is_empty() && faction.units.is_empty());
+    assert!(faction.discovered.is_empty() && faction.met.is_empty());
+    assert_eq!(
+        game.players.get(barbarians).unwrap().kind,
+        PlayerKind::Barbarian
+    );
+
+    let mut sim = Simulator::new(rules.clone(), game).unwrap();
+    sim.execute(
+        PLAYER,
+        Command::ChooseResearch {
+            technology: "pottery".into(),
+        },
+    )
+    .unwrap();
+    sim.execute(
+        PLAYER,
+        Command::ChooseCivic {
+            civic: "code_of_laws".into(),
+        },
+    )
+    .unwrap();
+    let report = sim.execute(PLAYER, Command::EndTurn).unwrap();
+    assert_eq!((report.round, report.next_player), (1, Some(free_cities)));
+
+    let snapshot = sim.snapshot_json().unwrap();
+    let mut loaded = Simulator::from_snapshot_json(rules, &snapshot).unwrap();
+    let report = loaded.execute(free_cities, Command::EndTurn).unwrap();
+    assert_eq!((report.round, report.next_player), (1, Some(barbarians)));
 }
 
 #[test]
@@ -594,6 +643,12 @@ fn unknown_unit_kind_reveals_terrain_without_a_spotter_range() {
 fn round_publication_grants_level_two_sight_and_expires_it_into_fog() {
     let mut sim = fixture();
     let turn = sim.game.turn;
+    let free_cities = sim
+        .game
+        .players
+        .iter()
+        .find_map(|(id, p)| (p.kind == PlayerKind::FreeCities).then_some(id))
+        .unwrap();
     military_alliance(&mut sim.game, 7900, turn + 2);
     visibility::refresh_visibility(&sim.rules, &mut sim.game);
     assert!(!sees(&sim.game, PLAYER, ALLY_PLOT));
@@ -601,15 +656,17 @@ fn round_publication_grants_level_two_sight_and_expires_it_into_fog() {
 
     sim.game.active_player = THIRD;
     sim.execute(THIRD, Command::EndTurn).unwrap();
+    sim.execute(free_cities, Command::EndTurn).unwrap();
     assert!(diplomacy::alliance_shared_visibility(
         &sim.game, PLAYER, ALLY
     ));
     assert!(sees(&sim.game, PLAYER, ALLY_PLOT));
     assert!(sees(&sim.game, ALLY, PLAYER_PLOT));
 
-    sim.game.board.get_mut(ALLY_PLOT).unwrap().terrain = Terrain::Plains;
     sim.game.active_player = THIRD;
     sim.execute(THIRD, Command::EndTurn).unwrap();
+    sim.game.board.get_mut(ALLY_PLOT).unwrap().terrain = Terrain::Plains;
+    sim.execute(free_cities, Command::EndTurn).unwrap();
     assert_eq!(sim.game.turn, turn + 2);
     let view = sim.player_view().unwrap();
     assert_eq!(view.player(), PLAYER);

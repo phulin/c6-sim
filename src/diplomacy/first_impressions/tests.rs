@@ -49,7 +49,7 @@ fn native_rolls_overwrite_every_target_for_each_participating_owner() {
     let checkpoints = [
         (0, Some(FIRST), 2_418_142_976, [73, 65, 71, 56]),
         (1, Some(SECOND), 4_218_816_640, [21, 65, 68, 98]),
-        (62, None, 2_503_287_296, [40, 95, 19, 58]),
+        (62, Some(PlayerId(2)), 2_503_287_296, [40, 95, 19, 58]),
         (63, None, 593_443_712, [60, 76, 35, 13]),
     ];
     assert_eq!(state.seats.len(), checkpoints.len());
@@ -63,11 +63,11 @@ fn native_rolls_overwrite_every_target_for_each_participating_owner() {
     assert_eq!(game.rng.gameplay, expected);
     assert_eq!(game.rng.map, before.map);
     assert_eq!(game.rng.policy, before.policy);
-    assert_eq!(game.players.len(), 2);
+    assert_eq!(game.players.len(), 3);
 }
 
 #[test]
-fn setup_maps_only_seated_city_states_and_reserves_both_hidden_factions() {
+fn setup_maps_seated_city_states_and_reserved_factions() {
     let rules = Ruleset::stock();
     let options = GameConfig {
         city_states: 1,
@@ -86,7 +86,7 @@ fn setup_maps_only_seated_city_states_and_reserves_both_hidden_factions() {
         let seats = &trial.systems.diplomacy.first_impressions.seats;
         assert_eq!(seats.keys().copied().collect::<Vec<_>>(), [0, 1, 2, 62, 63]);
         assert_eq!(seats[&2].player, Some(PlayerId(2)));
-        assert_eq!(seats[&62].player, None);
+        assert_eq!(seats[&62].player, Some(PlayerId(3)));
         assert_eq!(
             trial.players.get(PlayerId(2)).unwrap().kind,
             PlayerKind::CityState
@@ -94,7 +94,7 @@ fn setup_maps_only_seated_city_states_and_reserves_both_hidden_factions() {
     }
     let enabled_seats = &enabled.systems.diplomacy.first_impressions.seats;
     let disabled_seats = &disabled.systems.diplomacy.first_impressions.seats;
-    assert_eq!(enabled_seats[&63].player, Some(PlayerId(3)));
+    assert_eq!(enabled_seats[&63].player, Some(PlayerId(4)));
     assert_eq!(disabled_seats[&63].player, None);
     for (&seat, disabled) in disabled_seats {
         assert_eq!(enabled_seats[&seat].rolls, disabled.rolls);
@@ -112,10 +112,9 @@ fn setup_maps_only_seated_city_states_and_reserves_both_hidden_factions() {
         .apply(&rules, &mut disabled);
     let seats = &disabled.systems.diplomacy.first_impressions.seats;
     assert_eq!(seats[&62].player, Some(PlayerId(3)));
-    assert_eq!(
-        disabled.players.get(PlayerId(3)).unwrap().kind,
-        PlayerKind::FreeCities
-    );
+    let faction = disabled.players.get(PlayerId(3)).unwrap();
+    assert_eq!(faction.kind, PlayerKind::FreeCities);
+    assert_eq!(faction.cities, [city]);
     assert_eq!(disabled.rng, before);
 }
 

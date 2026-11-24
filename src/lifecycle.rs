@@ -481,6 +481,15 @@ pub(crate) struct CityTransfer {
     normalization: crate::captured_infrastructure::Plan,
 }
 
+pub(crate) fn free_cities_player() -> Player {
+    Player {
+        name: "Free Cities".into(),
+        kind: PlayerKind::FreeCities,
+        alive: true,
+        ..Player::default()
+    }
+}
+
 /// A checked transfer into the first living Free Cities faction. Matches with
 /// no active faction can revive an existing one or create it on the transfer.
 pub(crate) struct FreeCityTransfer {
@@ -494,7 +503,7 @@ impl FreeCityTransfer {
     pub(crate) fn prepare(rules: &Ruleset, game: &Game, city: CityId) -> Result<Self, String> {
         let old_owner = game.cities.get(city).ok_or("unknown city")?.owner;
         let existing = free_cities_recipient(game);
-        let fallback = Self::new_faction();
+        let fallback = free_cities_player();
         let normalization = crate::captured_infrastructure::prepare_for_player(
             rules,
             game,
@@ -509,15 +518,6 @@ impl FreeCityTransfer {
         })
     }
 
-    fn new_faction() -> Player {
-        Player {
-            name: "Free Cities".into(),
-            kind: PlayerKind::FreeCities,
-            alive: true,
-            ..Player::default()
-        }
-    }
-
     pub(crate) fn apply(self, rules: &Ruleset, game: &mut Game) {
         self.apply_with_pre_transfer(rules, game, |_, _| {});
     }
@@ -530,7 +530,7 @@ impl FreeCityTransfer {
     ) {
         let recipient = self
             .existing
-            .unwrap_or_else(|| game.players.insert(Self::new_faction()));
+            .unwrap_or_else(|| game.players.insert(free_cities_player()));
         crate::diplomacy::first_impressions::bind_free_cities(game, recipient);
         before_transfer(game, recipient);
         CityTransfer {

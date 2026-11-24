@@ -47,6 +47,7 @@ pub(crate) fn initialize(game: &mut Game) {
     let ordinary = game.players.iter().filter_map(|(id, player)| {
         matches!(player.kind, PlayerKind::Major | PlayerKind::CityState).then_some(id)
     });
+    let free_cities = crate::lifecycle::free_cities_recipient(game).map(|(id, _)| id);
     let barbarian = game
         .players
         .iter()
@@ -55,7 +56,7 @@ pub(crate) fn initialize(game: &mut Game) {
     // cover the first 62, alongside both reserved factions.
     let seats = (0..FREE_CITIES_SEAT)
         .zip(ordinary.map(Some))
-        .chain([(FREE_CITIES_SEAT, None), (BARBARIAN_SEAT, barbarian)])
+        .chain([(FREE_CITIES_SEAT, free_cities), (BARBARIAN_SEAT, barbarian)])
         .map(|(native, player)| {
             let rolls = roll_targets(&mut game.rng.gameplay);
             (native, Seat { player, rolls })

@@ -991,6 +991,9 @@ pub fn new_game_with_roster(
             }
         }
     }
+    if rules.id == crate::content::STOCK_RULESET_ID {
+        game.players.insert(crate::lifecycle::free_cities_player());
+    }
     if config.barbarians {
         game.players.insert(Player {
             name: "Barbarians".into(),
