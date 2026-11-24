@@ -375,7 +375,7 @@ fn build_defs() -> Vec<NaturalWonderDef> {
             Land,
             false,
             [0; 6],
-            [0, 0, 1, 1, 0, 0],
+            [1, 0, 1, 1, 0, 0],
         ),
         (
             ZhangyeDanxia,

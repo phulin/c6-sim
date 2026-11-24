@@ -179,6 +179,15 @@ fn wonder_adjacency_stacks_per_tile_and_unique_conditional_yields_apply() {
     );
 }
 #[test]
+fn yosemite_adds_food_science_and_gold_for_each_adjacent_wonder_tile() {
+    let (rules, mut game, _) = fixture();
+    put(&mut game, NaturalWonder::Yosemite);
+    let plot = at(&game, 3, 4);
+
+    let yields = c6_sim::query::tile_yields(&rules, &game, plot);
+    assert_eq!((yields.food, yields.science, yields.gold), (400, 200, 200));
+}
+#[test]
 fn natural_wonder_discovery_xp_stops_at_a_pending_promotion() {
     let (r, mut g, p) = fixture();
     let id = put(&mut g, NaturalWonder::ChocolateHills);
