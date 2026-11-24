@@ -712,7 +712,7 @@ impl OfferProposal {
         })
     }
 
-    pub(super) fn prepare_renewal(
+    pub(crate) fn prepare_renewal(
         game: &Game,
         proposer: PlayerId,
         target: PlayerId,
@@ -749,6 +749,10 @@ impl OfferProposal {
         let mut events = Vec::new();
         finish_action(rules, game, &mut events);
         events
+    }
+
+    pub(crate) fn apply_renewal(self, rules: &Ruleset, game: &mut Game) -> Vec<String> {
+        self.apply(rules, game, Terms::default(), Terms::default())
     }
 }
 
@@ -1738,7 +1742,7 @@ fn apply_offer_command(
         }
         Command::RenewAlliance { target } => {
             let plan = OfferProposal::prepare_renewal(game, actor, target)?;
-            Ok(plan.apply(rules, game, Terms::default(), Terms::default()))
+            Ok(plan.apply_renewal(rules, game))
         }
         Command::SendMission { target, embassy } => {
             Ok(MissionProposal::prepare(game, actor, target, embassy)?.apply(rules, game))

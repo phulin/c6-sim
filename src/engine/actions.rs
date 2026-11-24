@@ -127,6 +127,7 @@ pub(super) enum PreparedAction<'r, C> {
         plan: crate::diplomacy::OfferProposal,
         command: C,
     },
+    DiplomaticAllianceRenewal(crate::diplomacy::OfferProposal),
     DiplomaticMissionProposal(crate::diplomacy::MissionProposal),
     DiplomaticOfferWithdrawal(crate::diplomacy::OfferWithdrawal),
     DiplomaticOfferResponse(crate::diplomacy::OfferResponse),
@@ -799,6 +800,13 @@ fn prepare_admitted<'r, C: Borrow<Command>>(
             )?;
             return Ok(PreparedAction::DiplomaticOfferProposal { plan, command });
         }
+        Command::System(SystemCommand::Diplomacy(crate::diplomacy::Command::RenewAlliance {
+            target,
+        })) => {
+            require(p.alive, "player eliminated")?;
+            return crate::diplomacy::OfferProposal::prepare_renewal(game, actor, *target)
+                .map(PreparedAction::DiplomaticAllianceRenewal);
+        }
         Command::System(SystemCommand::Diplomacy(crate::diplomacy::Command::SendMission {
             target,
             embassy,
@@ -1442,6 +1450,9 @@ pub(super) fn apply(
             };
             events.extend(plan.apply(rules, game, give, receive));
         }
+        PreparedAction::DiplomaticAllianceRenewal(plan) => {
+            events.extend(plan.apply_renewal(rules, game));
+        }
         PreparedAction::DiplomaticMissionProposal(plan) => {
             events.extend(plan.apply(rules, game));
         }
@@ -1749,6 +1760,11 @@ fn apply_legacy(
             ..
         })) => {
             unreachable!("quest issues carry a prepared action")
+        }
+        Command::System(SystemCommand::Diplomacy(crate::diplomacy::Command::RenewAlliance {
+            ..
+        })) => {
+            unreachable!("alliance renewals carry a prepared offer proposal")
         }
         Command::System(SystemCommand::Religion(_) | SystemCommand::SpreadReligion { .. }) => {
             unreachable!("religion commands carry a prepared action")

@@ -250,6 +250,7 @@ fn renewal_uses_recipient_consent_and_preserves_alliance_progress_and_other_pair
     let before = alliance(&mut sim, B);
     run(&mut sim, A, renewal.clone());
     assert_renewal_available(&mut sim, A, B, false);
+    assert_renewal_available(&mut sim, B, A, true);
     assert_eq!(alliance(&mut sim, B).until, before.until);
     let respond = |offer, accept| Command::Respond { offer, accept };
     assert!(sim.validate(A, &order(respond(declined, true))).is_err());
@@ -267,6 +268,10 @@ fn renewal_uses_recipient_consent_and_preserves_alliance_progress_and_other_pair
         view.diplomatic_offer(declined).unwrap().alliance_renewal,
         Some(AllianceKind::Research)
     );
+    assert!(matches!(
+        view.diplomatic_availability(&respond(declined, true)),
+        Some(Availability::Conditional { .. })
+    ));
     assert!(
         view.diplomatic_offer_options(declined)
             .iter()
