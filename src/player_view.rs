@@ -49,6 +49,7 @@ pub use crate::query::construction::player::{
 pub use crate::visibility::KnownPlayer;
 
 pub use crate::tactics::local_actions::{TacticalAvailability, TacticalTarget};
+pub use culture::VisibleGreatPerson;
 pub use trade::{OwnedTradeRouteView, TradeRouteView};
 
 /// Read-only access to the active player's own state, knowledge and choices.

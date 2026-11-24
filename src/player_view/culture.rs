@@ -2,14 +2,55 @@ use super::PlayerView;
 use crate::{
     action_space::{ActionFamily, Availability, Family},
     culture::{
-        self, ArtifactProvenance, Command, DecisionChoice, DecisionScope, Decisions,
+        self, ArtifactProvenance, Command, DecisionChoice, DecisionScope, Decisions, PersonKey,
         PersonLocation, Site,
     },
     engine::{Command as EngineCommand, Obligation},
-    ids::{CityId, PlotId, UnitId},
+    ids::{CityId, PlayerId, PlotId, UnitId},
     rock_bands,
     systems::SystemCommand,
 };
+
+/// Current public information about a standalone foreign Great Person.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct VisibleGreatPerson<'g> {
+    pub id: u32,
+    pub owner: PlayerId,
+    pub definition: &'g PersonKey,
+    pub hp: i32,
+}
+
+impl<'g> PlayerView<'g> {
+    /// Standalone foreign Great People on a currently visible plot, in person ID order.
+    /// Great Prophets represented by units appear in [`Self::entity_knowledge`].
+    pub fn visible_foreign_great_people_at(
+        &self,
+        plot: PlotId,
+    ) -> impl Iterator<Item = VisibleGreatPerson<'g>> + use<'g> {
+        let (game, actor) = (self.game, self.actor);
+        let people = if self.is_visible(plot) {
+            game.systems.culture.people.as_slice()
+        } else {
+            &[]
+        };
+        people
+            .iter()
+            .enumerate()
+            .filter_map(move |(index, person)| {
+                let (at, _) = person.on_map()?;
+                if at != plot || person.owner == actor || person.charges == 0 {
+                    return None;
+                }
+                let id = index as u32;
+                Some(VisibleGreatPerson {
+                    id,
+                    owner: person.owner,
+                    definition: &person.definition,
+                    hp: culture::standalone_person_hp(game, id),
+                })
+            })
+    }
+}
 
 impl PlayerView<'_> {
     pub(crate) fn reserved_great_person_options(&self, class: culture::Class) -> Option<Family> {
