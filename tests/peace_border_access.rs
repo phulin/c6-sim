@@ -308,8 +308,15 @@ fn direct_city_state_peace_expels_units_from_both_closed_borders() {
     let city_state_unit = unit(&mut game, CITY_STATE, 8, "scout");
     let major_unit = unit(&mut game, A, 28, "warrior");
     game.turn = 10;
-    propose(&rules, &mut game, CITY_STATE, Default::default());
-    diplomacy::apply_checked(&rules, &mut game, CITY_STATE, response(true)).unwrap();
+    diplomacy::apply_checked(
+        &rules,
+        &mut game,
+        A,
+        Command::MakePeace {
+            city_state: CITY_STATE,
+        },
+    )
+    .unwrap();
     assert!(!is_at_war(&game, A, CITY_STATE));
     assert_plot(&game, city_state_unit, 9);
     assert_plot(&game, major_unit, 29);

@@ -1093,7 +1093,7 @@ fn training_and_harvest_hooks_follow_establishment_and_promotions() {
 }
 
 #[test]
-fn direct_citystate_war_forfeits_envoys_even_after_the_citystate_accepts_peace() {
+fn direct_citystate_peace_restores_envoy_access_without_reparations_or_a_ballot() {
     let (rules, mut game) = fixture();
     let a = PlayerId(0);
     let b = PlayerId(1);
@@ -1157,53 +1157,44 @@ fn direct_citystate_war_forfeits_envoys_even_after_the_citystate_accepts_peace()
     let Simulator { rules, mut game } = sim;
 
     game.turn = 15;
-    let terms = Terms {
-        peace: true,
-        ..Terms::default()
-    };
-    act(
-        &rules,
-        &mut game,
-        a,
-        Command::Propose {
-            target: cs,
-            give: terms.clone(),
-            receive: terms,
-            duration: 10,
-        },
-    );
-    let active = game.active_player;
-    game.active_player = cs;
+    let peace = Command::MakePeace { city_state: cs };
+    let key = Diplomacy::key(a, cs);
+    game.systems.diplomacy.weariness_by_war.extend([
+        (d::directed_key(a, cs), 4_800),
+        (d::directed_key(cs, a), 2_500),
+    ]);
+    let gold = [a, cs].map(|player| game.players.get(player).unwrap().gold);
+    let grievances = d::grievances(&game, b, a);
     let sim = Simulator { rules, game };
     let before = sim.snapshot_json().unwrap();
     let view = sim.player_view().unwrap();
-    assert_eq!(view.player(), cs);
-    let choices = view.diplomatic_offer_options(0);
-    assert_eq!(choices.len(), 2);
-    for (choice, accept) in choices.iter().zip([false, true]) {
-        let order = c6_sim::Command::System(c6_sim::systems::SystemCommand::Diplomacy(
-            Command::Respond { offer: 0, accept },
-        ));
-        assert!(choice.choices.contains(&order));
-    }
-    assert_eq!(choices[0].availability, Availability::Known);
-    assert!(matches!(
-        choices[1].availability,
-        Availability::Conditional { .. }
-    ));
-    assert_eq!(sim.snapshot_json().unwrap(), before);
-    let Simulator { rules, mut game } = sim;
-    game.active_player = active;
-    assert!(c6_sim::systems::is_at_war(&game, a, cs));
-    act(
-        &rules,
-        &mut game,
-        cs,
-        Command::Respond {
-            offer: 0,
-            accept: true,
-        },
+    assert_eq!(view.player(), a);
+    assert_eq!(
+        view.diplomatic_availability(&peace),
+        Some(Availability::Known)
     );
+    assert_eq!(sim.snapshot_json().unwrap(), before);
+
+    let Simulator { rules, mut game } = sim;
+    d::apply_checked(&rules, &mut game, a, peace).unwrap();
+    assert_eq!(game.active_player, a);
+    assert!(game.systems.diplomacy.offers.is_empty());
+    assert!(game.systems.diplomacy.treaties.is_empty());
+    assert!(!game.systems.diplomacy.wars.contains_key(&key));
+    assert_eq!(game.diplomacy.relation(a, cs).unwrap().peace_until, 25);
+    assert_eq!(
+        game.systems.diplomacy.weariness_by_war[&d::directed_key(a, cs)],
+        2_800
+    );
+    assert_eq!(
+        game.systems.diplomacy.weariness_by_war[&d::directed_key(cs, a)],
+        500
+    );
+    assert_eq!(
+        [a, cs].map(|player| game.players.get(player).unwrap().gold),
+        gold
+    );
+    assert_eq!(d::grievances(&game, b, a), grievances);
     assert!(!c6_sim::systems::is_at_war(&game, a, cs));
     assert_eq!(d::effective_envoys(&game, a, cs), 0);
     assert_eq!(d::city_yields(&rules, &game, home).science, 0);

@@ -183,6 +183,9 @@ pub enum Command {
         target: PlayerId,
         casus_belli: CasusBelli,
     },
+    MakePeace {
+        city_state: PlayerId,
+    },
     AppointGovernor {
         kind: GovernorKind,
         city: CityId,
@@ -609,6 +612,9 @@ pub fn validate(
             return WarDeclarationPlan::prepare(rules, game, actor, *target, *casus_belli)
                 .map(|_| ());
         }
+        Command::MakePeace { city_state } => {
+            return CityStatePeacePlan::prepare(game, actor, *city_state).map(|_| ());
+        }
         Command::RequestPromise { target, kind } => {
             return PromiseRequest::prepare(game, actor, *target, *kind).map(|_| ());
         }
@@ -637,6 +643,7 @@ pub fn validate(
         | Command::Withdraw { .. }
         | Command::Denounce { .. }
         | Command::DeclareWar { .. }
+        | Command::MakePeace { .. }
         | Command::IssueQuest { .. }
         | Command::Respond { .. }
         | Command::RespondDefection { .. }
@@ -921,6 +928,12 @@ pub fn apply(_rules: &Ruleset, game: &mut Game, actor: PlayerId, cmd: Command) -
             Ok(plan) => plan.apply(_rules, game),
             Err(e) => vec![format!("war declaration rejected: {e}")],
         },
+        Command::MakePeace { city_state } => {
+            match CityStatePeacePlan::prepare(game, actor, city_state) {
+                Ok(plan) => plan.apply(_rules, game),
+                Err(e) => vec![format!("peace rejected: {e}")],
+            }
+        }
         command @ (Command::AppointGovernor { .. }
         | Command::AssignGovernor { .. }
         | Command::PromoteGovernor { .. }) => match GovernorPlan::prepare(game, actor, &command) {
@@ -1719,6 +1732,9 @@ pub fn apply_checked(
             casus_belli,
         } => {
             WarDeclarationPlan::prepare(rules, game, actor, target, casus_belli)?.apply(rules, game)
+        }
+        Command::MakePeace { city_state } => {
+            CityStatePeacePlan::prepare(game, actor, city_state)?.apply(rules, game)
         }
         command @ (Command::AppointGovernor { .. }
         | Command::AssignGovernor { .. }

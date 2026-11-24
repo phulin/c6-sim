@@ -92,6 +92,11 @@ impl<'a> BorrowedDiplomacy<'a> {
                 target,
                 casus_belli,
             } => self.war(&self.peer(*target)?, *casus_belli),
+            Command::MakePeace { city_state } => {
+                CityStatePeacePlan::prepare(self.game, self.actor, *city_state)
+                    .is_ok()
+                    .then_some(Admission::Known)
+            }
             Command::SendMission { target, embassy } => {
                 let facts = self.peer(*target)?;
                 (facts.can_negotiate_mission(self.pending_proposal(*target))
@@ -113,11 +118,11 @@ impl<'a> BorrowedDiplomacy<'a> {
                 ..
             } => {
                 let facts = self.peer(*target)?;
-                if !facts.can_propose(self.pending_proposal(*target))
+                if !facts.can_propose(self.pending_proposal(*target), self.stock())
                     || !covers_immediate_gold(
                         self.player.gold.spendable_cents(),
                         give.immediate_gold_cost(),
-                        self.rules.id == crate::content::STOCK_RULESET_ID,
+                        self.stock(),
                     )
                 {
                     return None;
@@ -256,7 +261,7 @@ impl<'a> BorrowedDiplomacy<'a> {
         };
         let pending = self.pending_proposal(target);
         let mut out = self.relationship_choices(&facts, pending);
-        if facts.can_propose(pending) {
+        if facts.can_propose(pending, self.stock()) {
             out.push(deal_family(self.deal_options(&facts, None)));
         }
         out
@@ -271,7 +276,7 @@ impl<'a> BorrowedDiplomacy<'a> {
     fn deal_option(&self, target: PlayerId) -> Option<Family> {
         let facts = self.major_peer(target)?;
         facts
-            .can_propose(self.pending_proposal(target))
+            .can_propose(self.pending_proposal(target), self.stock())
             .then(|| deal_family(self.deal_options(&facts, None)))
     }
 
@@ -292,6 +297,13 @@ impl<'a> BorrowedDiplomacy<'a> {
                 self.can_send_envoy(target),
                 self.levy_quote(target).is_some(),
             );
+            if CityStatePeacePlan::prepare(self.game, self.actor, target).is_ok() {
+                finite(
+                    &mut out,
+                    Command::MakePeace { city_state: target },
+                    Availability::Known,
+                );
+            }
         }
         relationship_families(
             &mut out,
@@ -362,6 +374,10 @@ impl<'a> BorrowedDiplomacy<'a> {
 
     fn state(&self) -> &'a State {
         &self.game.systems.diplomacy
+    }
+
+    fn stock(&self) -> bool {
+        self.rules.id == crate::content::STOCK_RULESET_ID
     }
 
     fn peer(&self, target: PlayerId) -> Option<PeerFacts<'a>> {

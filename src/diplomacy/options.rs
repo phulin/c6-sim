@@ -161,9 +161,9 @@ impl PeerFacts<'_> {
             && proposed_offer_expiry(self.turn).is_ok()
     }
 
-    fn can_propose(&self, pending: bool) -> bool {
+    fn can_propose(&self, pending: bool, stock: bool) -> bool {
         proposed_offer_expiry(self.turn).is_ok()
-            && (self.kind == PlayerKind::Major || self.relation.at_war)
+            && (self.kind == PlayerKind::Major || !stock && self.relation.at_war)
             && !pending
             && (!self.relation.at_war
                 || self

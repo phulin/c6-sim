@@ -387,6 +387,122 @@ pub struct War {
     #[serde(default, skip_serializing_if = "WarKind::uses_casus_belli")]
     pub kind: WarKind,
 }
+
+fn stock_city_state_peace_wait(game: &Game) -> u32 {
+    match crate::environment::speed_percent(game) {
+        50 => 8,
+        67 => 9,
+        150 => 15,
+        300 => 25,
+        _ => 10,
+    }
+}
+
+fn validate_stock_city_state_peace(
+    game: &Game,
+    actor: PlayerId,
+    city_state: PlayerId,
+) -> Result<(), String> {
+    if !is_at_war(game, actor, city_state) {
+        return Err("must be at war with the City-State to make peace".into());
+    }
+    if suzerain(game, city_state).is_some_and(|suzerain| is_at_war(game, actor, suzerain)) {
+        return Err("city-state cannot conclude peace against its suzerain's war alignment".into());
+    }
+    let wait = stock_city_state_peace_wait(game);
+    if game
+        .systems
+        .diplomacy
+        .wars
+        .get(&Diplomacy::key(actor, city_state))
+        .is_some_and(|war| {
+            war.kind != WarKind::Suzerain && game.turn.saturating_sub(war.started) < wait
+        })
+    {
+        return Err(format!("war must last {wait} turns before peace"));
+    }
+    Ok(())
+}
+
+pub(crate) struct CityStatePeacePlan {
+    actor: PlayerId,
+    city_state: PlayerId,
+}
+
+impl CityStatePeacePlan {
+    pub(crate) fn prepare(
+        game: &Game,
+        actor: PlayerId,
+        city_state: PlayerId,
+    ) -> Result<Self, String> {
+        if !stock_deals(game) {
+            return Err("direct Make Peace requires the stock rules".into());
+        }
+        require_diplomatic_actor_kind(diplomatic_actor(game, actor)?, false)?;
+        if !contact(game, actor, city_state) || !is_living_city_state(game, city_state) {
+            return Err("Make Peace requires a known living City-State".into());
+        }
+        validate_stock_city_state_peace(game, actor, city_state)?;
+        Ok(Self { actor, city_state })
+    }
+
+    fn settle(self, game: &mut Game) -> BTreeSet<(PlayerId, PlayerId)> {
+        let Self { actor, city_state } = self;
+        let mut ended = BTreeSet::new();
+        settle_stock_city_state_peace(game, actor, city_state, &mut ended);
+        let followers: Vec<_> = game
+            .players
+            .iter()
+            .filter(|&(other, player)| {
+                other != city_state && player.alive && player.kind == PlayerKind::CityState
+            })
+            .map(|(other, _)| other)
+            .filter(|&other| {
+                suzerain(game, other) == Some(actor)
+                    && validate_stock_city_state_peace(game, city_state, other).is_ok()
+            })
+            .collect();
+        for other in followers {
+            settle_stock_city_state_peace(game, city_state, other, &mut ended);
+        }
+        ended
+    }
+
+    pub(crate) fn apply(self, rules: &Ruleset, game: &mut Game) -> Vec<String> {
+        let mut ended_wars = self.settle(game);
+        let mut events = Vec::new();
+        ended_wars.extend(super::finish_action(rules, game, &mut events));
+        super::border_expulsion::relocate(
+            rules,
+            game,
+            super::border_expulsion::AccessLoss::EndedWars(&ended_wars),
+            &mut events,
+        );
+        events
+    }
+}
+
+fn settle_stock_city_state_peace(
+    game: &mut Game,
+    first: PlayerId,
+    second: PlayerId,
+    ended: &mut BTreeSet<(PlayerId, PlayerId)>,
+) {
+    settle_stock_peace_occupations(game, first, second);
+    let peace_until = game.turn.saturating_add(stock_city_state_peace_wait(game));
+    let relation = game.diplomacy.relation_mut(first, second);
+    relation.at_war = false;
+    relation.peace_until = peace_until;
+    let key = Diplomacy::key(first, second);
+    game.systems.diplomacy.wars.remove(&key);
+    game.systems.diplomacy.aligned_wars.remove(&key);
+    for (from, to) in [(first, second), (second, first)] {
+        reduce_war_weariness(game, from, to, 2000);
+        record_gossip(game, from, GossipKind::Peace { target: to }, 0);
+        ended.insert((from, to));
+    }
+}
+
 fn affordable(rules: &Ruleset, game: &Game, who: PlayerId, t: &Terms, gold_cost: i64) -> bool {
     let p = game.players.get(who).unwrap();
     t.gold >= 0
@@ -439,6 +555,11 @@ pub(super) fn validate_proposal(
     receive: &Terms,
     duration: u32,
 ) -> Result<(), String> {
+    if stock_deals(game) && is_living_city_state(game, target) && contact(game, actor, target) {
+        return Err(
+            "City-States use Make Peace and cannot negotiate deals under the stock rules".into(),
+        );
+    }
     let durations = negotiated_deal_duration(crate::environment::speed_percent(game));
     if !(durations.contains(duration)
         || duration == GOLD_PER_TURN_DURATION
@@ -577,7 +698,9 @@ fn assess_offer(
         } else {
             (actor, target)
         };
-        if suzerain(game, cs).is_some_and(|s| crate::systems::is_at_war(game, s, major)) {
+        if stock {
+            validate_stock_city_state_peace(game, major, cs)?;
+        } else if suzerain(game, cs).is_some_and(|s| crate::systems::is_at_war(game, s, major)) {
             return Err(
                 "city-state cannot conclude peace against its suzerain's war alignment".into(),
             );
@@ -631,6 +754,7 @@ fn assess_offer(
         return Err("active emergency requires war with its target".into());
     }
     if give.peace
+        && !(stock && citystate)
         && game
             .systems
             .diplomacy
@@ -841,7 +965,18 @@ pub(super) fn accept_offer(
         .copied()
         .collect::<BTreeSet<_>>();
     let concludes_peace = offer.give.peace;
-    if concludes_peace {
+    let city_state_peace =
+        concludes_peace && stock_deals(game) && is_living_city_state(game, offer.target);
+    let mut ended_wars = if city_state_peace {
+        CityStatePeacePlan {
+            actor: offer.proposer,
+            city_state: offer.target,
+        }
+        .settle(game)
+    } else {
+        BTreeSet::new()
+    };
+    if concludes_peace && !city_state_peace {
         settle_occupations(game, &offer);
     }
     let stock = stock_deals(game);
@@ -888,7 +1023,7 @@ pub(super) fn accept_offer(
             let v = p.resources.entry(k.clone()).or_default();
             *v = v.saturating_add(*n);
         }
-        if terms.peace {
+        if terms.peace && !city_state_peace {
             record_gossip(game, from, GossipKind::Peace { target: to }, 0);
             reduce_war_weariness(game, from, to, 2000);
         }
@@ -902,7 +1037,7 @@ pub(super) fn accept_offer(
             alliance_until,
         ));
         let r = game.diplomacy.relation_mut(from, to);
-        if terms.peace {
+        if terms.peace && !city_state_peace {
             r.at_war = false;
             r.peace_until = game.turn.saturating_add(10);
         }
@@ -947,7 +1082,7 @@ pub(super) fn accept_offer(
     if stock {
         settle_stock_deals(rules, game, None, &mut events);
     }
-    let mut ended_wars = super::finish_action(rules, game, &mut events);
+    ended_wars.extend(super::finish_action(rules, game, &mut events));
     // Place both partners' units against the completed deal. A unit cannot
     // land inside a different border it must also leave under this offer.
     super::border_expulsion::relocate(
@@ -967,7 +1102,8 @@ pub(super) fn accept_offer(
         // The treaty also grants relief for each City-State that follows its
         // suzerain into peace. An alignment change outside the deal does not.
         for &(major, city_state) in &ended_wars {
-            if partners.contains(&major)
+            if !city_state_peace
+                && partners.contains(&major)
                 && is_living_city_state(game, city_state)
                 && suzerain(game, city_state)
                     .is_some_and(|suzerain| suzerain != major && partners.contains(&suzerain))

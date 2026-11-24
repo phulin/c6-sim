@@ -2635,11 +2635,11 @@ fn known_finite_diplomacy_choices_validate() {
     assert!(tested > 10);
 }
 #[test]
-fn peace_deal_family_requires_public_war_and_ten_elapsed_turns() {
+fn major_peace_deal_family_requires_public_war_and_ten_elapsed_turns() {
     use c6_sim::action_space::ActionFamily;
     let (r, mut g) = fixture_at_speed(GameSpeed::Quick);
     let actor = PlayerId(0);
-    let target = PlayerId(3);
+    let target = PlayerId(1);
     let peace_deal = |g: &Game| {
         decision_fixture(&r, g, actor)
             .player_view()
@@ -2693,6 +2693,351 @@ fn peace_deal_family_requires_public_war_and_ten_elapsed_turns() {
     );
     assert_eq!(g.diplomacy.relation(actor, target).unwrap().peace_until, 20);
     assert!(g.systems.diplomacy.treaties.is_empty());
+}
+
+#[test]
+fn city_state_make_peace_and_redeclaration_use_the_game_speed() {
+    use c6_sim::{
+        action_space::{ActionFamily, Availability},
+        engine::Command as EngineCommand,
+        systems::SystemCommand,
+    };
+
+    let actor = PlayerId(0);
+    let city_state = PlayerId(3);
+    let peace = Command::MakePeace { city_state };
+    let declare = Command::DeclareWar {
+        target: city_state,
+        casus_belli: CasusBelli::Surprise,
+    };
+    let engine_peace = EngineCommand::System(SystemCommand::Diplomacy(peace.clone()));
+    for (speed, wait) in [
+        (GameSpeed::Online, 8),
+        (GameSpeed::Quick, 9),
+        (GameSpeed::Standard, 10),
+        (GameSpeed::Epic, 15),
+        (GameSpeed::Marathon, 25),
+    ] {
+        let (rules, mut game) = fixture_at_speed(speed);
+        game.turn = 12;
+        act(&rules, &mut game, actor.0, declare.clone());
+        game.turn += wait - 1;
+        let mut sim = decision_fixture(&rules, &game, actor);
+        assert!(!sim.player_view().unwrap().allows(&engine_peace).unwrap());
+        assert!(sim.execute(actor, engine_peace.clone()).is_err());
+
+        sim.game.turn += 1;
+        let view = sim.player_view().unwrap();
+        assert!(view.allows(&engine_peace).unwrap());
+        assert_eq!(
+            view.diplomatic_availability(&peace),
+            Some(Availability::Known)
+        );
+        let families = view.diplomatic_peer_options(city_state);
+        assert!(
+            families
+                .iter()
+                .any(|family| family.choices.contains(&engine_peace))
+        );
+        assert!(
+            !families
+                .iter()
+                .any(|family| matches!(family.choices, ActionFamily::NegotiatedDeal(_)))
+        );
+        sim.execute(actor, engine_peace.clone()).unwrap();
+        assert_eq!(sim.game.active_player, actor);
+        let redeclaration_turn = 12 + 2 * wait;
+        assert_eq!(
+            sim.game
+                .diplomacy
+                .relation(actor, city_state)
+                .unwrap()
+                .peace_until,
+            redeclaration_turn
+        );
+        sim.game.turn = redeclaration_turn - 1;
+        assert_eq!(
+            sim.player_view().unwrap().diplomatic_availability(&declare),
+            None
+        );
+        assert!(d::validate(&rules, &sim.game, actor, &declare).is_err());
+        sim.game.turn = redeclaration_turn;
+        assert_eq!(
+            sim.player_view().unwrap().diplomatic_availability(&declare),
+            Some(Availability::Known)
+        );
+        assert!(d::validate(&rules, &sim.game, actor, &declare).is_ok());
+    }
+}
+
+#[test]
+fn city_state_make_peace_uses_current_suzerain_even_when_unknown() {
+    let (rules, mut game) = fixture();
+    let (actor, suzerain, city_state) = (PlayerId(0), PlayerId(1), PlayerId(3));
+    let peace = Command::MakePeace { city_state };
+    act(
+        &rules,
+        &mut game,
+        actor.0,
+        Command::DeclareWar {
+            target: city_state,
+            casus_belli: CasusBelli::Surprise,
+        },
+    );
+    act(
+        &rules,
+        &mut game,
+        suzerain.0,
+        Command::DeclareWar {
+            target: actor,
+            casus_belli: CasusBelli::Surprise,
+        },
+    );
+    game.players
+        .get_mut(suzerain)
+        .unwrap()
+        .envoys
+        .insert(city_state, 3);
+    game.players.get_mut(actor).unwrap().met.remove(&suzerain);
+    let key = Diplomacy::key(actor, city_state);
+    assert!(!game.systems.diplomacy.aligned_wars.contains_key(&key));
+
+    let mut sim = decision_fixture(&rules, &game, actor);
+    for war in [
+        Some(d::WarKind::CasusBelli),
+        Some(d::WarKind::Suzerain),
+        None,
+    ] {
+        if let Some(kind) = war {
+            sim.game.systems.diplomacy.wars.get_mut(&key).unwrap().kind = kind;
+        } else {
+            sim.game.systems.diplomacy.wars.remove(&key);
+        }
+        assert_eq!(
+            sim.player_view().unwrap().diplomatic_availability(&peace),
+            None
+        );
+        assert_eq!(
+            d::validate(&rules, &sim.game, actor, &peace).unwrap_err(),
+            "city-state cannot conclude peace against its suzerain's war alignment"
+        );
+    }
+
+    sim.game
+        .players
+        .get_mut(suzerain)
+        .unwrap()
+        .envoys
+        .remove(&city_state);
+    assert!(d::validate(&rules, &sim.game, actor, &peace).is_ok());
+    sim.game.systems.diplomacy.wars.insert(
+        key,
+        d::War {
+            aggressor: city_state,
+            started: game.turn,
+            casus_belli: CasusBelli::Surprise,
+            kind: d::WarKind::Suzerain,
+        },
+    );
+    assert!(d::validate(&rules, &sim.game, actor, &peace).is_ok());
+
+    sim.game
+        .players
+        .get_mut(actor)
+        .unwrap()
+        .met
+        .remove(&city_state);
+    assert_eq!(
+        sim.player_view().unwrap().diplomatic_availability(&peace),
+        None
+    );
+    assert!(d::validate(&rules, &sim.game, actor, &peace).is_err());
+}
+
+#[test]
+fn stock_city_state_offers_from_older_saves_remain_answerable_and_revalidate() {
+    let (rules, mut game) = fixture();
+    let (actor, suzerain, city_state) = (PlayerId(0), PlayerId(1), PlayerId(3));
+    act(
+        &rules,
+        &mut game,
+        actor.0,
+        Command::DeclareWar {
+            target: city_state,
+            casus_belli: CasusBelli::Surprise,
+        },
+    );
+    game.turn = 10;
+    let give = Terms {
+        gold: 500,
+        peace: true,
+        ..Terms::default()
+    };
+    let receive = Terms {
+        peace: true,
+        ..Terms::default()
+    };
+    let proposal = Command::Propose {
+        target: city_state,
+        give: give.clone(),
+        receive: receive.clone(),
+        duration: 10,
+    };
+    assert!(
+        d::validate(&rules, &game, actor, &proposal)
+            .unwrap_err()
+            .contains("Make Peace")
+    );
+    assert_eq!(
+        decision_fixture(&rules, &game, actor)
+            .player_view()
+            .unwrap()
+            .diplomatic_availability(&proposal),
+        None
+    );
+    game.systems.diplomacy.offers.push(d::Offer {
+        proposer: actor,
+        target: city_state,
+        give,
+        receive,
+        duration: 10,
+        expires: 20,
+        resolved: false,
+        outcome: None,
+    });
+    let response = Command::Respond {
+        offer: 0,
+        accept: true,
+    };
+    assert!(
+        decision_fixture(&rules, &game, city_state)
+            .player_view()
+            .unwrap()
+            .diplomatic_availability(&response)
+            .is_some()
+    );
+    let mut blocked = game.clone();
+    blocked
+        .players
+        .get_mut(suzerain)
+        .unwrap()
+        .envoys
+        .insert(city_state, 3);
+    act(
+        &rules,
+        &mut blocked,
+        suzerain.0,
+        Command::DeclareWar {
+            target: actor,
+            casus_belli: CasusBelli::Surprise,
+        },
+    );
+    act(&rules, &mut blocked, city_state.0, response.clone());
+    assert_eq!(
+        blocked.systems.diplomacy.offers[0].outcome,
+        Some(OfferOutcome::Unavailable)
+    );
+    assert!(c6_sim::systems::is_at_war(&blocked, actor, city_state));
+    assert_eq!(
+        blocked.players.get(actor).unwrap().gold.cents(),
+        100_000
+    );
+
+    act(&rules, &mut game, city_state.0, response);
+    assert_eq!(
+        game.systems.diplomacy.offers[0].outcome,
+        Some(OfferOutcome::Accepted)
+    );
+    assert!(!c6_sim::systems::is_at_war(&game, actor, city_state));
+    assert_eq!(
+        game.players.get(actor).unwrap().gold.cents(),
+        99_500
+    );
+    assert_eq!(
+        game.players.get(city_state).unwrap().gold.cents(),
+        100_500
+    );
+}
+
+#[test]
+fn city_state_make_peace_clears_raw_occupation_and_checks_following_city_states() {
+    let (rules, mut game) = fixture();
+    let (actor, city_state) = (PlayerId(0), PlayerId(3));
+    let add_city_state = |game: &mut Game| {
+        let follower = game.players.insert(Player {
+            kind: PlayerKind::CityState,
+            alive: true,
+            ..Player::default()
+        });
+        game.players
+            .get_mut(actor)
+            .unwrap()
+            .envoys
+            .insert(follower, 3);
+        follower
+    };
+    let follower = add_city_state(&mut game);
+    let recent = add_city_state(&mut game);
+    let peaceful = add_city_state(&mut game);
+    act(
+        &rules,
+        &mut game,
+        actor.0,
+        Command::DeclareWar {
+            target: city_state,
+            casus_belli: CasusBelli::Surprise,
+        },
+    );
+    game.turn = 10;
+    for (other, kind) in [
+        (follower, d::WarKind::Suzerain),
+        (recent, d::WarKind::CasusBelli),
+    ] {
+        game.diplomacy.relation_mut(city_state, other).at_war = true;
+        game.systems.diplomacy.wars.insert(
+            Diplomacy::key(city_state, other),
+            d::War {
+                aggressor: other,
+                started: game.turn,
+                casus_belli: CasusBelli::Surprise,
+                kind,
+            },
+        );
+    }
+    let city_a = city(&mut game, actor.0, city_state.0, 5);
+    let city_b = game.players.get(city_state).unwrap().cities[0];
+    for (id, occupier, victim) in [(city_a, actor, city_state), (city_b, city_state, actor)] {
+        game.cities.get_mut(id).unwrap().occupied = true;
+        game.systems.diplomacy.occupations.insert(
+            id,
+            d::Occupation {
+                occupier,
+                victim,
+                grievances: 0,
+            },
+        );
+    }
+    let flags = [
+        d::directed_key(actor, city_state),
+        d::directed_key(city_state, actor),
+    ]
+    .into();
+    game.systems.diplomacy.grievance_occupations = Some(flags);
+    let previous_flags = game.systems.diplomacy.grievance_occupations.clone();
+    act(
+        &rules,
+        &mut game,
+        actor.0,
+        Command::MakePeace { city_state },
+    );
+    for id in [city_a, city_b] {
+        assert!(!game.cities.get(id).unwrap().occupied);
+        assert!(!game.systems.diplomacy.occupations.contains_key(&id));
+    }
+    assert_eq!(game.systems.diplomacy.grievance_occupations, previous_flags);
+    assert!(!c6_sim::systems::is_at_war(&game, city_state, follower));
+    assert!(c6_sim::systems::is_at_war(&game, city_state, recent));
+    assert!(game.diplomacy.relation(city_state, peaceful).is_none());
 }
 
 #[path = "support/government.rs"]
