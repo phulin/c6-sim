@@ -378,6 +378,7 @@ pub(crate) fn prepare_stock_route_step(
                 classify_hidden: true,
                 formation_capture: true,
                 excluded: &members,
+                ..super::EntryOptions::default()
             },
         ) else {
             return StockRouteStep::Obstructed {
@@ -503,6 +504,7 @@ pub(crate) fn prepare_transit(
                     classify_hidden: true,
                     formation_capture: true,
                     excluded: &participants,
+                    ..super::EntryOptions::default()
                 },
             )
             .map_err(|_| to)?;

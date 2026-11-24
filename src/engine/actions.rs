@@ -1578,18 +1578,10 @@ fn apply_move_with_passage(
             } else {
                 0
             };
-            let mut newly_embarked = 0u8;
-            for (index, step) in steps().enumerate() {
+            for step in steps() {
                 crate::tactics::update_recovery_after_action(game, step.id);
                 let remaining = if stock {
-                    let unit = game.units.get(step.id).unwrap();
-                    let was_embarked = passage.last().map_or(unit.embarked, |waypoint| {
-                        waypoint.embarked & (1 << index) != 0
-                    });
-                    if !was_embarked && step.embarked {
-                        newly_embarked |= 1 << index;
-                    }
-                    unit.movement
+                    game.units.get(step.id).unwrap().movement
                 } else {
                     step.remaining
                 };
@@ -1599,16 +1591,8 @@ fn apply_move_with_passage(
                 moved.fortified_turns = fortified_turns;
             }
             if stock {
-                // Formation entry resolves a civilian on the joined roster before charging the step.
-                for (index, step) in steps().enumerate() {
-                    crate::tactics::on_hostile_unit_entry(
-                        rules,
-                        game,
-                        step.id,
-                        newly_embarked & (1 << index) != 0,
-                        events,
-                    );
-                }
+                // Resolve hostile residents with the formation in place before charging the step.
+                crate::tactics::resolve_stock_movement_entry(rules, game, unit, to, events);
                 for step in steps() {
                     if let Some(unit) = game.units.get_mut(step.id) {
                         unit.movement = step.remaining;
@@ -2573,7 +2557,7 @@ fn combat(
                 defender_killed = super::defeat::resolve(rules, game, t, &attacking_killer, events);
                 advance = true;
             } else if let crate::tactics::Knockback::Retreat(to) = knockback {
-                combat_displace(rules, game, t, to, &[], None, events);
+                combat_displace(rules, game, t, to, &[], None, false, events);
                 advance = true;
                 events.push(format!("Unit {} retreated to {}", t.0, to.0));
             }
@@ -2752,6 +2736,12 @@ fn combat(
             } else {
                 crate::MovementPoints::ZERO
             });
+            let hostile_entry_first = stock
+                && defender_killed
+                && defender.as_ref().is_some_and(|defender| {
+                    query::OccupancyLayer::for_unit(rules, &defender.kind, defender.embarked)
+                        .is_some_and(query::OccupancyLayer::is_surface_combat)
+                });
             combat_displace(
                 rules,
                 game,
@@ -2759,6 +2749,7 @@ fn combat(
                 plot,
                 &advancing_escort,
                 follower_cost,
+                hostile_entry_first,
                 events,
             );
         }
@@ -2841,12 +2832,23 @@ fn combat_displace(
     to: PlotId,
     advancing_escort: &[(UnitId, crate::MovementPoints)],
     follower_cost: Option<crate::MovementPoints>,
+    hostile_entry_first: bool,
     events: &mut Vec<String>,
 ) {
     let from = game.units.get(id).unwrap().plot;
     let actor = game.units.get(id).unwrap().owner;
     let following = (!advancing_escort.is_empty())
-        .then(|| combat_followers(rules, game, id, to, advancing_escort, follower_cost))
+        .then(|| {
+            combat_followers(
+                rules,
+                game,
+                id,
+                to,
+                advancing_escort,
+                follower_cost,
+                hostile_entry_first,
+            )
+        })
         .flatten();
     if following.is_none() {
         crate::tactics::detach_unit(rules, game, id);
@@ -2858,6 +2860,15 @@ fn combat_displace(
     };
     let movement = game.units.get(id).unwrap().movement;
     let following = following.unwrap_or_default();
+    if hostile_entry_first {
+        // Melee advance spends the formation's movement before resolving the vacated plot.
+        for &(peer, remaining) in &following {
+            game.units.get_mut(peer).unwrap().movement = remaining;
+        }
+        let attacker = game.units.get(id).unwrap();
+        let embarked = crate::bridges::embarked_after(rules, game, attacker, to);
+        crate::tactics::resolve_stock_hostile_entry(rules, game, id, to, embarked, events);
+    }
     for (member, remaining) in std::iter::once((id, movement)).chain(following.iter().copied()) {
         if member != id {
             crate::tactics::update_recovery_after_action(game, member);
@@ -2867,7 +2878,11 @@ fn combat_displace(
     }
     // Commit every position before pending entry effects inspect the group.
     for member in std::iter::once(id).chain(following.into_iter().map(|(peer, _)| peer)) {
-        events.extend(crate::tactics::on_unit_enter(rules, game, member));
+        events.extend(if hostile_entry_first {
+            crate::tactics::on_unit_enter_without_capture(rules, game, member)
+        } else {
+            crate::tactics::on_unit_enter(rules, game, member)
+        });
         crate::geography::unit_moved(rules, game, member);
         let actual_to = game.units.get(member).map_or(to, |unit| unit.plot);
         emit_game_event(
@@ -2890,15 +2905,20 @@ fn combat_followers(
     to: PlotId,
     original: &[(UnitId, crate::MovementPoints)],
     follower_cost: Option<crate::MovementPoints>,
+    hostile_entry_first: bool,
 ) -> Option<Vec<(UnitId, crate::MovementPoints)>> {
     let group = crate::tactics::active_escort(rules, game, id)?;
     if !group
         .members()
         .filter(|&member| member != id)
         .eq(original.iter().map(|&(peer, _)| peer))
-        || original
-            .iter()
-            .any(|&(peer, _)| !query::can_enter(rules, game, peer, to))
+        || original.iter().any(|&(peer, _)| {
+            if hostile_entry_first {
+                !query::can_follow_stock_melee_advance(rules, game, peer, to)
+            } else {
+                !query::can_enter(rules, game, peer, to)
+            }
+        })
     {
         return None;
     }

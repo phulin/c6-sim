@@ -690,6 +690,232 @@ fn incidental_support_removal_uses_no_additional_damage_roll() {
         assert_eq!(s.game.rng, rng);
     }
 }
+
+#[test]
+fn move_and_melee_advance_resolve_mixed_noncombat_residents_in_reverse_entry_order() {
+    use c6_sim::{
+        MovementPoints,
+        culture::{Person, PersonLocation, move_person_to},
+        engine::AttackMode,
+    };
+
+    for melee in [false, true] {
+        let (rules, mut game) = fixture();
+        let actor = PlayerId(0);
+        let enemy = PlayerId(1);
+        let from = PlotId(0);
+        let to = game.board.neighbors(from)[0];
+        let retreat = PlotId(36);
+        city(&mut game, enemy.0, retreat);
+        let attacker = unit(&mut game, actor.0, "warrior", from, 100);
+        let first_builder = unit(&mut game, enemy.0, "builder", to, 68);
+        game.units.get_mut(first_builder).unwrap().charges = 2;
+        game.systems.culture.people.push(Person {
+            definition: "boudica".into(),
+            owner: enemy,
+            charges: 1,
+            activations: 0,
+            location: PersonLocation::OnMap {
+                plot: from,
+                movement: MovementPoints::ZERO,
+                embarked: false,
+            },
+            charge_grants: Default::default(),
+        });
+        move_person_to(&mut game, 0, to, MovementPoints::from_whole(3));
+        let prophet = unit(&mut game, enemy.0, "great_prophet", to, 100);
+        game.units.get_mut(prophet).unwrap().charges = 1;
+        game.systems.culture.people.push(Person {
+            definition: "confucius".into(),
+            owner: enemy,
+            charges: 0,
+            activations: 0,
+            location: PersonLocation::Unit(prophet),
+            charge_grants: Default::default(),
+        });
+        let support = unit(&mut game, enemy.0, "battering_ram", to, 100);
+        let last_builder = unit(&mut game, enemy.0, "builder", to, 82);
+        let missionary = unit(&mut game, enemy.0, "missionary", to, 100);
+        let trader = unit(&mut game, enemy.0, "trader", to, 100);
+        let spy = unit(&mut game, enemy.0, "spy", to, 100);
+        let mut rng = game.rng.clone();
+        let command = if melee {
+            let guard = unit(&mut game, enemy.0, "warrior", to, 1);
+            rng.gameplay.below(12);
+            rng.gameplay.below(12);
+            Command::Attack {
+                attacker,
+                target: AttackTarget::Unit(guard),
+                mode: AttackMode::Melee,
+            }
+        } else {
+            Command::MoveUnit { unit: attacker, to }
+        };
+        let reloaded = serde_json::from_str(&serde_json::to_string(&game).unwrap()).unwrap();
+        let rules = Arc::new(rules);
+        for game in [game, reloaded] {
+            let mut sim = Simulator {
+                rules: rules.clone(),
+                game,
+            };
+            let report = sim.execute(actor, command.clone()).unwrap();
+            let noncombat_outcomes: Vec<_> = report
+                .events
+                .iter()
+                .map(String::as_str)
+                .filter(|event| {
+                    matches!(
+                        *event,
+                        "hostile civilian removed because the replacement could not be placed"
+                            | "hostile noncapturable unit destroyed"
+                            | "great person confucius retreated"
+                            | "great person boudica retreated"
+                            | "civilian captured"
+                    )
+                })
+                .collect();
+            assert_eq!(
+                noncombat_outcomes,
+                [
+                    "hostile civilian removed because the replacement could not be placed",
+                    "hostile noncapturable unit destroyed",
+                    "great person confucius retreated",
+                    "great person boudica retreated",
+                    "civilian captured",
+                ]
+            );
+            for lost in [support, first_builder, last_builder] {
+                assert_clean(&sim.game, lost);
+            }
+            for occupant in [missionary, trader, spy] {
+                assert_eq!(sim.game.units.get(occupant).unwrap().plot, to);
+            }
+            assert_eq!(
+                sim.game.systems.culture.people[0].on_map(),
+                Some((retreat, MovementPoints::ZERO))
+            );
+            assert_eq!(
+                sim.game.systems.culture.people[1].location,
+                PersonLocation::Unit(prophet)
+            );
+            let prophet = sim.game.units.get(prophet).unwrap();
+            assert_eq!(
+                (prophet.plot, prophet.movement),
+                (retreat, MovementPoints::ZERO)
+            );
+            let (replacement, builder) = sim
+                .game
+                .units
+                .iter()
+                .find(|(_, unit)| unit.owner == actor && unit.kind == "builder")
+                .unwrap();
+            assert_eq!((builder.plot, builder.hp, builder.charges), (to, 68, 2));
+            assert_eq!(builder.movement, MovementPoints::ZERO);
+            let arrival_order: Vec<_> = sim
+                .game
+                .units
+                .ids_at_plot_in_entry_order(to)
+                .into_iter()
+                .filter(|id| *id == attacker || *id == replacement)
+                .collect();
+            assert_eq!(
+                arrival_order,
+                if melee {
+                    [replacement, attacker]
+                } else {
+                    [attacker, replacement]
+                }
+            );
+            assert!(sim.game.flow.pending_events.is_empty());
+            assert_eq!(sim.game.rng, rng);
+        }
+    }
+}
+
+#[test]
+fn embarkation_checks_placement_before_resolving_hostile_civilians() {
+    for with_support in [false, true] {
+        let (rules, mut game) = fixture();
+        let actor = PlayerId(0);
+        let enemy = PlayerId(1);
+        let from = PlotId(0);
+        let to = game.board.neighbors(from)[0];
+        game.board.get_mut(to).unwrap().terrain = Terrain::Coast;
+        game.players
+            .get_mut(actor)
+            .unwrap()
+            .technologies
+            .insert("shipbuilding".into());
+        let attacker = unit(&mut game, actor.0, "warrior", from, 100);
+        let builder = unit(&mut game, enemy.0, "builder", to, 100);
+        game.units.get_mut(builder).unwrap().embarked = true;
+        if with_support {
+            let support = unit(&mut game, enemy.0, "battering_ram", to, 100);
+            game.units.get_mut(support).unwrap().embarked = true;
+        }
+        c6_sim::visibility::refresh_visibility(&rules, &mut game);
+        let mut sim = sim(rules, game);
+        let result = sim.execute(actor, Command::MoveUnit { unit: attacker, to });
+        let warrior = sim.game.units.get(attacker).unwrap();
+        if with_support {
+            assert!(result.is_err());
+            assert_eq!(warrior.plot, from);
+            assert!(!warrior.embarked);
+            assert_eq!(sim.game.units.get(builder).unwrap().owner, enemy);
+        } else {
+            assert!(
+                result
+                    .unwrap()
+                    .events
+                    .iter()
+                    .any(|event| event == "civilian captured")
+            );
+            assert_eq!(warrior.plot, to);
+            assert!(warrior.embarked);
+            assert!(!sim.game.units.contains(builder));
+        }
+    }
+}
+
+#[test]
+fn melee_advance_keeps_the_escort_and_removes_the_builder_before_placement() {
+    for companion_kind in ["builder", "battering_ram"] {
+        let (rules, mut game) = fixture();
+        let actor = PlayerId(0);
+        let from = PlotId(0);
+        let to = game.board.neighbors(from)[0];
+        let attacker = unit(&mut game, actor.0, "warrior", from, 100);
+        let companion = unit(&mut game, actor.0, companion_kind, from, 100);
+        let builder = unit(&mut game, 1, "builder", to, 100);
+        let defender = unit(&mut game, 1, "warrior", to, 1);
+        let mut sim = sim(rules, game);
+        sim.execute(
+            actor,
+            Command::System(SystemCommand::Tactics(tactics::Command::LinkEscort {
+                military: attacker,
+                civilian: companion,
+            })),
+        )
+        .unwrap();
+        let command = attack(&sim, attacker, defender);
+        let report = sim.execute(actor, command).unwrap();
+
+        for unit in [attacker, companion] {
+            assert_eq!(sim.game.units.get(unit).unwrap().plot, to);
+        }
+        assert_eq!(
+            tactics::reciprocal_escort(&sim.rules, &sim.game, attacker),
+            Some(companion)
+        );
+        assert_clean(&sim.game, defender);
+        assert_clean(&sim.game, builder);
+        assert!(sim.game.systems.tactics.civilian_origins.is_empty());
+        assert!(report.events.iter().any(|event| {
+            event == "hostile civilian removed because the replacement could not be placed"
+        }));
+    }
+}
+
 #[test]
 fn physically_armed_authored_support_uses_the_existing_melee_result() {
     let (mut r, mut g) = fixture();

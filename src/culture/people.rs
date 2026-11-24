@@ -3850,10 +3850,7 @@ fn displace_people(
         .collect();
     let mut events = vec![];
     for index in affected {
-        if !try_retreat_person(rules, game, index, plot, None, &mut events) {
-            retire_person(rules, game, index);
-            events.push("great person removed: no city available for retreat".into());
-        }
+        displace_hostile_person(rules, game, index, plot, &mut events);
     }
     if stock {
         displace_stock_civilians(rules, game, actor, plot, surface, &mut events);
@@ -3889,6 +3886,19 @@ fn displace_people(
     events
 }
 
+pub(crate) fn displace_hostile_person(
+    rules: &Ruleset,
+    game: &mut Game,
+    index: usize,
+    plot: PlotId,
+    events: &mut Vec<String>,
+) {
+    if !try_retreat_person(rules, game, index, plot, None, events) {
+        retire_person(rules, game, index);
+        events.push("great person removed: no city available for retreat".into());
+    }
+}
+
 fn displace_stock_civilians(
     rules: &Ruleset,
     game: &mut Game,
@@ -3911,25 +3921,33 @@ fn displace_stock_civilians(
                 })
                 && crate::systems::is_at_war(game, unit.owner, actor)
         });
-        if !eligible {
-            continue;
+        if eligible {
+            displace_stock_civilian(rules, game, id, events);
         }
-        if !try_retreat_stock_unit(rules, game, id, None, events) {
-            let unit = game.units.get(id).unwrap();
-            events.push(format!(
-                "{} removed: no district available for retreat",
-                rules.units[unit.kind.as_str()].name
-            ));
-            let person = game
-                .systems
-                .culture
-                .people
-                .iter()
-                .position(|p| p.location == PersonLocation::Unit(id));
-            crate::lifecycle::remove_unit_with_delayed_owner_slot(rules, game, id);
-            if let Some(person) = person {
-                retire_person(rules, game, person);
-            }
+    }
+}
+
+pub(crate) fn displace_stock_civilian(
+    rules: &Ruleset,
+    game: &mut Game,
+    id: UnitId,
+    events: &mut Vec<String>,
+) {
+    if !try_retreat_stock_unit(rules, game, id, None, events) {
+        let unit = game.units.get(id).unwrap();
+        events.push(format!(
+            "{} removed: no district available for retreat",
+            rules.units[unit.kind.as_str()].name
+        ));
+        let person = game
+            .systems
+            .culture
+            .people
+            .iter()
+            .position(|p| p.location == PersonLocation::Unit(id));
+        crate::lifecycle::remove_unit_with_delayed_owner_slot(rules, game, id);
+        if let Some(person) = person {
+            retire_person(rules, game, person);
         }
     }
 }

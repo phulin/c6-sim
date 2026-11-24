@@ -748,44 +748,151 @@ fn on_unit_enter_with_capture(
         ));
     }
     if capture {
-        on_hostile_unit_entry(rules, game, id, false, &mut events);
+        on_hostile_unit_entry(rules, game, id, &mut events);
     }
     events
 }
 
-pub(crate) fn on_hostile_unit_entry(
+pub(crate) fn resolve_stock_movement_entry(
     rules: &Ruleset,
     game: &mut Game,
     id: UnitId,
-    newly_embarked: bool,
+    plot: PlotId,
     events: &mut Vec<String>,
 ) {
+    let captor = active_escort(rules, game, id)
+        .and_then(|group| {
+            group.ordered_members().find(|&member| {
+                game.units
+                    .get(member)
+                    .is_some_and(|unit| military(rules, unit))
+            })
+        })
+        .unwrap_or(id);
+    let embarked = game.units.get(captor).unwrap().embarked;
+    resolve_stock_hostile_entry(rules, game, captor, plot, embarked, events);
+}
+
+pub(crate) fn stock_hostile_noncombat_unit(rules: &Ruleset, unit: &Unit) -> bool {
+    unit.hp > 0
+        && unit.kind != "spy"
+        && (unit.kind == "great_prophet"
+            || matches!(
+                query::OccupancyLayer::for_unit(rules, &unit.kind, unit.embarked),
+                Some(query::OccupancyLayer::Civilian | query::OccupancyLayer::Support)
+            ))
+}
+
+pub(crate) fn resolve_stock_hostile_entry(
+    rules: &Ruleset,
+    game: &mut Game,
+    id: UnitId,
+    plot: PlotId,
+    embarked: bool,
+    events: &mut Vec<String>,
+) {
+    let Some(unit) = game.units.get(id).filter(|unit| military(rules, unit)) else {
+        return;
+    };
+    let actor = unit.owner;
+    let formation_not_yet_on_plot =
+        unit.plot != plot && movement_participants(game, id).nth(1).is_some();
+    let surface = crate::bridges::deck(rules, game, plot)
+        .then(|| crate::bridges::deck_unit(rules, &unit.kind, embarked));
+    for occupant in game
+        .main_plot_occupants_in_entry_order(rules, plot)
+        .into_iter()
+        .rev()
+    {
+        match occupant {
+            MainPlotOccupant::GreatPerson(index) => {
+                let index = index as usize;
+                let person = &game.systems.culture.people[index];
+                let crate::culture::PersonLocation::OnMap {
+                    plot: current,
+                    embarked,
+                    ..
+                } = person.location
+                else {
+                    continue;
+                };
+                if person.charges > 0
+                    && current == plot
+                    && crate::systems::is_at_war(game, actor, person.owner)
+                    && surface.is_none_or(|land| {
+                        land == (!crate::culture::person_is_admiral(person) && !embarked)
+                    })
+                {
+                    crate::culture::displace_hostile_person(rules, game, index, plot, events);
+                }
+            }
+            MainPlotOccupant::Unit(target) => {
+                // Capture and elimination can remove later residents from this scan.
+                let Some(victim) = game.units.get(target).filter(|victim| {
+                    stock_hostile_noncombat_unit(rules, victim)
+                        && victim.plot == plot
+                        && surface.is_none_or(|land| {
+                            land == crate::bridges::deck_unit(rules, &victim.kind, victim.embarked)
+                        })
+                        && crate::systems::is_at_war(game, actor, victim.owner)
+                }) else {
+                    continue;
+                };
+                if capturable_civilian(rules, game, target) {
+                    if formation_not_yet_on_plot {
+                        // A formed group cannot add a civilian on a different plot.
+                        resolve_hostile_civilian_loss(rules, game, target, None, events);
+                        events.push(
+                            "hostile civilian removed because the replacement could not be placed"
+                                .into(),
+                        );
+                    } else {
+                        resolve_entry_capture(
+                            rules,
+                            game,
+                            (actor, id),
+                            target,
+                            formation_has_civilian(rules, game, id),
+                            events,
+                        );
+                    }
+                } else if civilian_retreat::eligible_kind(rules, &victim.kind) {
+                    crate::culture::displace_stock_civilian(rules, game, target, events);
+                } else if rules.units[victim.kind.as_str()].class == UnitClass::Support {
+                    destroy_hostile_support(rules, game, id, target, events);
+                } else if civilian(rules, victim) {
+                    resolve_hostile_civilian_loss(rules, game, target, None, events);
+                    events.push("hostile noncapturable unit destroyed".into());
+                }
+            }
+        }
+    }
+}
+
+fn on_hostile_unit_entry(rules: &Ruleset, game: &mut Game, id: UnitId, events: &mut Vec<String>) {
     let stock = rules.id == crate::content::STOCK_RULESET_ID;
     let Some(unit) = game
         .units
         .get(id)
-        .filter(|unit| military(rules, unit) && (!unit.embarked || stock && newly_embarked))
+        .filter(|unit| military(rules, unit) && !unit.embarked)
     else {
         return;
     };
     let (actor, plot) = (unit.owner, unit.plot);
     let deck = crate::bridges::deck(rules, game, plot);
     let land = crate::bridges::deck_unit(rules, &unit.kind, unit.embarked);
-    if !newly_embarked {
-        events.extend(crate::culture::on_hostile_person_entry_on_surface(
-            rules,
-            game,
-            actor,
-            plot,
-            deck.then_some(land),
-        ));
-    }
+    events.extend(crate::culture::on_hostile_person_entry_on_surface(
+        rules,
+        game,
+        actor,
+        plot,
+        deck.then_some(land),
+    ));
     let destroyed: Vec<_> = game
         .units
         .iter()
         .filter(|(_, v)| {
-            !newly_embarked
-                && v.plot == plot
+            v.plot == plot
                 && (!deck || land == crate::bridges::deck_unit(rules, &v.kind, v.embarked))
                 && crate::systems::is_at_war(game, actor, v.owner)
                 && (rules
@@ -802,23 +909,11 @@ pub(crate) fn on_hostile_unit_entry(
         .collect();
     for target in destroyed {
         if rules.units[game.units.get(target).unwrap().kind.as_str()].class == UnitClass::Support {
-            let killer = crate::engine::defeat::Killer::unit(game, id);
-            let victim = game.units.get(target).unwrap().clone();
-            game.units.get_mut(target).unwrap().hp = 0;
-            crate::diplomacy::record_battle(
-                rules,
-                game,
-                actor,
-                victim.owner,
-                crate::diplomacy::BattleLocation::Plot(victim.plot),
-                false,
-                true,
-            );
-            crate::engine::defeat::resolve(rules, game, target, &killer, events);
+            destroy_hostile_support(rules, game, id, target, events);
         } else {
             remove_unit(rules, game, target);
+            events.push("hostile noncapturable unit destroyed".into());
         }
-        events.push("hostile noncapturable unit destroyed".into());
     }
     let targets: Vec<_> = game
         .units
@@ -826,7 +921,6 @@ pub(crate) fn on_hostile_unit_entry(
         .filter(|(target, v)| {
             v.plot == plot
                 && (!stock || v.hp > 0)
-                && (!newly_embarked || v.embarked)
                 && (!deck || land == crate::bridges::deck_unit(rules, &v.kind, v.embarked))
                 && capturable_civilian(rules, game, *target)
                 && crate::systems::is_at_war(game, actor, v.owner)
@@ -839,11 +933,7 @@ pub(crate) fn on_hostile_unit_entry(
             continue;
         }
         let civilian_slot_occupied = if stock {
-            movement_participants(game, id).any(|member| {
-                game.units
-                    .get(member)
-                    .is_some_and(|member| civilian(rules, member))
-            })
+            formation_has_civilian(rules, game, id)
         } else {
             game.units.iter().any(|(_, u)| {
                 u.owner == actor
@@ -852,13 +942,67 @@ pub(crate) fn on_hostile_unit_entry(
                     && (!deck || land == crate::bridges::deck_unit(rules, &u.kind, u.embarked))
             })
         };
-        if civilian_slot_occupied {
-            resolve_hostile_civilian_loss(rules, game, target, None, events);
-            events.push("hostile civilian removed: civilian slot occupied".into());
-        } else {
-            resolve_hostile_civilian_loss(rules, game, target, Some((actor, id)), events);
-        }
+        resolve_entry_capture(
+            rules,
+            game,
+            (actor, id),
+            target,
+            civilian_slot_occupied,
+            events,
+        );
     }
+}
+
+fn formation_has_civilian(rules: &Ruleset, game: &Game, id: UnitId) -> bool {
+    movement_participants(game, id).any(|member| {
+        game.units
+            .get(member)
+            .is_some_and(|member| civilian(rules, member))
+    })
+}
+
+fn resolve_entry_capture(
+    rules: &Ruleset,
+    game: &mut Game,
+    captor: (PlayerId, UnitId),
+    target: UnitId,
+    civilian_slot_occupied: bool,
+    events: &mut Vec<String>,
+) {
+    resolve_hostile_civilian_loss(
+        rules,
+        game,
+        target,
+        (!civilian_slot_occupied).then_some(captor),
+        events,
+    );
+    if civilian_slot_occupied {
+        events.push("hostile civilian removed: civilian slot occupied".into());
+    }
+}
+
+fn destroy_hostile_support(
+    rules: &Ruleset,
+    game: &mut Game,
+    captor: UnitId,
+    target: UnitId,
+    events: &mut Vec<String>,
+) {
+    let killer = crate::engine::defeat::Killer::unit(game, captor);
+    let victim = game.units.get_mut(target).unwrap();
+    let (owner, plot) = (victim.owner, victim.plot);
+    victim.hp = 0;
+    crate::diplomacy::record_battle(
+        rules,
+        game,
+        killer.actor,
+        owner,
+        crate::diplomacy::BattleLocation::Plot(plot),
+        false,
+        true,
+    );
+    crate::engine::defeat::resolve(rules, game, target, &killer, events);
+    events.push("hostile noncapturable unit destroyed".into());
 }
 pub fn cleanup(game: &mut Game) {
     game.systems
