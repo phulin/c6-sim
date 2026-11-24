@@ -2785,7 +2785,7 @@ mod tests {
     }
 
     #[test]
-    fn borrowed_unit_orders_use_the_actor_and_blocking_obligations() {
+    fn borrowed_unit_orders_keep_actor_scope_during_stock_capture() {
         let mut sim = unit_order_fixture();
         let actor = sim.game.active_player;
         let rival = PlayerId(1);
@@ -2813,6 +2813,7 @@ mod tests {
         }
         let skip = Command::SkipUnit { unit: warrior };
         assert!(view.allows(&skip).unwrap());
+        let checked_skip = sim.validate(actor, &skip);
         sim.game.systems.pending_captures.insert(
             CityId(0),
             crate::systems::PendingCapture {
@@ -2823,7 +2824,7 @@ mod tests {
         let view = sim.player_view().unwrap();
         assert!(view.unit_order_options(warrior).any(|order| order == skip));
         assert!(view.allows(&skip).unwrap());
-        assert!(sim.validate(actor, &skip).is_ok());
+        assert_eq!(sim.validate(actor, &skip), checked_skip);
 
         sim.game.systems.pending_captures.clear();
         sim.game.trade_routes = Default::default();

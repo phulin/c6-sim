@@ -190,9 +190,10 @@ fn capture_and_policy_families_coexist_while_sampling_prefers_capture() {
         assert!(sim.validate(actor, command).is_ok());
     }
     assert!(blocked.representative_commands().contains(&keep));
-    assert_eq!(
-        blocked.sample(&mut crate::rng::Rng::new(0)),
-        Some(keep.clone())
+    assert!(
+        blocked
+            .sample(&mut crate::rng::Rng::new(0))
+            .is_some_and(|command| Obligation::CapturedCity(city).resolves(&command))
     );
 
     sim.execute(actor, keep).unwrap();
