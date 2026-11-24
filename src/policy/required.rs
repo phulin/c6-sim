@@ -1055,7 +1055,7 @@ mod tests {
     }
 
     #[test]
-    fn city_state_self_play_recovers_from_an_unnamed_dam_river() {
+    fn city_state_self_play_omits_dam_on_unnamed_stock_river() {
         use super::super::{StockPolicy, execute_policy_decision};
         use crate::{
             hex::{OwnedRiverEdge, RiverFlow, RiverSide},
@@ -1087,6 +1087,7 @@ mod tests {
         let player = sim.game.players.get_mut(actor).unwrap();
         player.kind = PlayerKind::CityState;
         player.known_plots.insert(site, tile.clone());
+        assert!(player.known_plots.len() < board.plots.len());
 
         let item = Production::District {
             kind: "dam".into(),
@@ -1097,35 +1098,35 @@ mod tests {
             city,
             production: item.clone(),
         };
-        let unnamed_river = Error::Invalid("Dam requires a named river".into());
-        assert_eq!(sim.validate(actor, &dam), Err(unnamed_river.clone()));
+        let unavailable = "No suitable location for Dam".to_owned();
+        assert_eq!(
+            sim.validate(actor, &dam),
+            Err(Error::Invalid(unavailable.clone()))
+        );
 
         let mut session = sim.decision_session();
         let mut policy = StockPolicy::new(PlayerKind::CityState, 17);
         let view = session.player_view().unwrap();
         assert!(view.obligations().is_empty());
-        assert!(matches!(
-            view.assess_construction(city, &item, ConstructionMethod::Select)
-                .unwrap()
-                .availability,
-            Availability::Conditional { .. }
-        ));
-        assert_eq!(policy.choose_view(&view).unwrap(), Some(dam.clone()));
-        let before = serde_json::to_value(session.game()).unwrap();
         assert_eq!(
-            execute_policy_decision(&mut session, actor, dam.clone(), policy.activation_mut()),
-            Ok(false)
+            view.assess_construction(city, &item, ConstructionMethod::Select),
+            Err(unavailable.clone())
         );
-        assert_eq!(serde_json::to_value(session.game()).unwrap(), before);
-        let view = session.player_view().unwrap();
+        assert!(!view.action_space().unwrap().contains(&dam));
         let order = policy.choose_view(&view).unwrap().unwrap();
         assert_eq!(
             order,
             Command::SetProduction {
                 city,
-                production: scout.clone(),
+                production: scout.clone()
             }
         );
+        let before = serde_json::to_value(session.game()).unwrap();
+        assert_eq!(
+            execute_policy_decision(&mut session, actor, dam, policy.activation_mut()),
+            Err(Error::Invalid(unavailable))
+        );
+        assert_eq!(serde_json::to_value(session.game()).unwrap(), before);
         assert_eq!(
             execute_policy_decision(&mut session, actor, order, policy.activation_mut()),
             Ok(true)
@@ -1133,22 +1134,6 @@ mod tests {
         assert_eq!(
             session.game().cities.get(city).unwrap().production,
             Some(scout)
-        );
-        drop(session);
-
-        // Once the entire map is charted, the choice no longer has conditional availability.
-        let board = &sim.game.board;
-        let player = sim.game.players.get_mut(actor).unwrap();
-        player.known_plots = board
-            .ids()
-            .map(|plot| (plot, board.get(plot).unwrap().clone()))
-            .collect::<std::collections::BTreeMap<_, _>>()
-            .into();
-        player.discovered = board.ids().collect();
-        let mut session = sim.decision_session();
-        assert_eq!(
-            execute_policy_decision(&mut session, actor, dam, policy.activation_mut()),
-            Err(unnamed_river)
         );
     }
 }

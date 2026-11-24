@@ -28,6 +28,7 @@ pub(crate) mod player;
 
 const LAKE_BOUNDARY_UNCONFIRMED: &str = "Lake status depends on unexplored water connections";
 const DAM_RIVER_UNCONFIRMED: &str = "Dam river availability depends on unexplored or fogged banks";
+const DAM_SITE_UNAVAILABLE: &str = "No suitable location for Dam";
 const DAM_WITHOUT_RIVER: &str = "Dam requires Floodplains registered to a river";
 const DAM_WITHOUT_RIVER_NAME: &str = "Dam requires a named river";
 const DAM_WITHOUT_TWO_RIVER_SIDES: &str = "Dam requires the same river on at least two sides";
@@ -1184,6 +1185,42 @@ impl<'a> PlacementMap<'a> {
             )?;
         }
         let board = &self.game.board;
+        let blocks_dam = |bank, tile: &Plot| {
+            tile.district
+                .and_then(|id| self.game.districts.get(id))
+                .is_some_and(|d| {
+                    d.plot == bank
+                        && d.kind == "dam"
+                        && (crate::production::district_operational(d)
+                            || (!placed
+                                && self
+                                    .game
+                                    .cities
+                                    .get(d.city)
+                                    .is_some_and(|c| c.owner == owner)))
+                })
+        };
+        if rules.id == crate::content::STOCK_RULESET_ID
+            && rules.river_names.is_none()
+            && board
+                .river_registrations()
+                .iter()
+                .any(|record| matches!(record, RiverRegistration::Directed { .. }))
+        {
+            let truth = matches!(self.tiles, Tiles::Truth(_));
+            if !truth && self.tile(plot).is_none_or(|tile| tile.owner != Some(owner)) {
+                return Ok(true);
+            }
+            // Stock build targets use the complete river data for owned sites.
+            // Disclose only the resulting eligibility to the player.
+            return self
+                .directed_dam_placement(plot, |bank| {
+                    bank != plot && board.get(bank).is_some_and(|tile| blocks_dam(bank, tile))
+                })
+                .map(|()| false)
+                .map_err(|reason| if truth { reason } else { DAM_SITE_UNAVAILABLE }.into());
+        }
+
         let (charted, fully_charted, fully_visible) = match self.tiles {
             Tiles::Truth(_) => (None, true, true),
             Tiles::Known { plots, visible, .. } => (
@@ -1197,70 +1234,12 @@ impl<'a> PlacementMap<'a> {
         let blocks = |bank| {
             bank != plot
                 && match self.tile(bank) {
-                    Some(tile) => tile
-                        .district
-                        .and_then(|id| self.game.districts.get(id))
-                        .is_some_and(|d| {
-                            d.plot == bank
-                                && d.kind == "dam"
-                                && (crate::production::district_operational(d)
-                                    || (!placed
-                                        && self
-                                            .game
-                                            .cities
-                                            .get(d.city)
-                                            .is_some_and(|c| c.owner == owner)))
-                        }),
+                    Some(tile) => blocks_dam(bank, tile),
                     None => own_sites
                         .get_or_init(|| self.owned_blocking_dam_sites(owner, placed))
                         .contains(&bank),
                 }
         };
-
-        if rules.id == crate::content::STOCK_RULESET_ID
-            && rules.river_names.is_none()
-            && board
-                .river_registrations()
-                .iter()
-                .any(|record| matches!(record, RiverRegistration::Directed { .. }))
-        {
-            // A hidden earlier membership may determine the name, qualifying
-            // registrations, and other Dam sites. Leave these to execution
-            // when the player has only a partial chart.
-            if !fully_charted {
-                return Ok(true);
-            }
-            let (river, members) = board
-                .rivers()
-                .find(|(_, members)| members.contains(&plot))
-                .ok_or(DAM_WITHOUT_RIVER)?;
-            if !self
-                .game
-                .systems
-                .geography
-                .river_names
-                .get(&river)
-                .is_some_and(|name| name.stock_name_ordinal.is_some())
-            {
-                return Err(DAM_WITHOUT_RIVER_NAME.into());
-            }
-            if board
-                .river_registrations()
-                .iter()
-                .copied()
-                .filter(|&record| {
-                    record.river() == river && record.banks(board).contains(&Some(plot))
-                })
-                .nth(1)
-                .is_none()
-            {
-                return Err(DAM_WITHOUT_TWO_RIVER_SIDES.into());
-            }
-            if members.iter().copied().any(blocks) {
-                return Err(DAM_BLOCKED_ON_RIVER.into());
-            }
-            return Ok(!fully_visible);
-        }
 
         let mut sides = BTreeMap::new();
         let mut unknown_sides = 0;
@@ -1354,6 +1333,42 @@ impl<'a> PlacementMap<'a> {
             return Ok(!fully_charted || banks.iter().any(|&bank| self.tile(bank).is_none()));
         }
         Ok(incomplete)
+    }
+
+    fn directed_dam_placement(
+        &self,
+        plot: PlotId,
+        blocks: impl FnMut(PlotId) -> bool,
+    ) -> Result<(), &'static str> {
+        let board = &self.game.board;
+        let (river, members) = board
+            .rivers()
+            .find(|(_, members)| members.contains(&plot))
+            .ok_or(DAM_WITHOUT_RIVER)?;
+        if !self
+            .game
+            .systems
+            .geography
+            .river_names
+            .get(&river)
+            .is_some_and(|name| name.stock_name_ordinal.is_some())
+        {
+            return Err(DAM_WITHOUT_RIVER_NAME);
+        }
+        if board
+            .river_registrations()
+            .iter()
+            .copied()
+            .filter(|&record| record.river() == river && record.banks(board).contains(&Some(plot)))
+            .nth(1)
+            .is_none()
+        {
+            return Err(DAM_WITHOUT_TWO_RIVER_SIDES);
+        }
+        if members.iter().copied().any(blocks) {
+            return Err(DAM_BLOCKED_ON_RIVER);
+        }
+        Ok(())
     }
 
     fn owned_blocking_dam_sites(&self, owner: PlayerId, placed: bool) -> BTreeSet<PlotId> {
@@ -4202,7 +4217,7 @@ mod tests {
     }
 
     #[test]
-    fn stock_dam_checks_first_membership_and_keeps_hidden_candidates_conditional() {
+    fn stock_dam_candidates_use_first_membership_and_hide_denial_details() {
         use crate::geography::river_names::{NamedRiver, discover};
         use crate::hex::{OwnedRiverEdge, RiverFlow, RiverSide};
 
@@ -4216,6 +4231,7 @@ mod tests {
             })
             .unwrap();
         let c = sim.game.cities.get(city).unwrap();
+        let center = c.plot;
         let site = c
             .territory
             .iter()
@@ -4241,7 +4257,9 @@ mod tests {
             .into_iter()
             .find_map(|side| {
                 let edge = OwnedRiverEdge { owner: site, side };
-                edge.opposite(&sim.game.board).map(|_| edge)
+                edge.opposite(&sim.game.board)
+                    .filter(|&bank| bank != center)
+                    .map(|_| edge)
             })
             .unwrap();
         let first = RiverId(9);
@@ -4249,52 +4267,86 @@ mod tests {
         let board = &mut sim.game.board;
         board.clear_rivers();
         let hidden_bank = hidden_edge.opposite(board).unwrap();
-        for plot in [
-            site,
-            local_edge.opposite(board).unwrap(),
-            hidden_edge.owner,
-            hidden_bank,
-        ] {
+        let local_bank = local_edge.opposite(board).unwrap();
+        for plot in [site, local_bank, hidden_edge.owner, hidden_bank] {
             board.get_mut(plot).unwrap().terrain = TileTerrain::Grassland;
         }
         board.get_mut(site).unwrap().feature = Some(Feature::Floodplains);
         board.register_native_river_edge(hidden_edge, RiverFlow::North, first);
         board.register_native_river_edge(local_edge, RiverFlow::North, second);
         board.register_native_river_edge(local_edge, RiverFlow::South, second);
+        board.register_native_river_edge(local_edge, RiverFlow::South, first);
         assert!(board.set_river_floodplains(second, [site]));
         sim.game.systems.geography.river_names.clear();
         discover(&sim.rules, &mut sim.game, rival, vec![second]);
-        let chart = |game: &mut Game, full: bool| {
-            let plots: BTreeMap<_, _> = game
-                .board
-                .ids()
-                .filter(|&plot| full || ![hidden_edge.owner, hidden_bank].contains(&plot))
-                .map(|plot| (plot, game.board.get(plot).unwrap().clone()))
-                .collect();
-            let player = game.players.get_mut(actor).unwrap();
-            player.technologies.insert("buttress".into());
-            player.discovered = plots.keys().copied().collect();
-            player.visible = player.discovered.clone().into();
-            player.known_plots = plots.into();
-        };
+        let concealed = [local_bank, hidden_edge.owner, hidden_bank];
+        let plots: BTreeMap<_, _> = sim
+            .game
+            .board
+            .ids()
+            .filter(|plot| !concealed.contains(plot))
+            .map(|plot| (plot, sim.game.board.get(plot).unwrap().clone()))
+            .collect();
+        let player = sim.game.players.get_mut(actor).unwrap();
+        player.technologies.insert("buttress".into());
+        player.discovered = plots.keys().copied().collect();
+        player.visible = player.discovered.clone().into();
+        player.known_plots = plots.into();
+
         let item = Production::District {
             kind: "dam".into(),
             plot: site,
             layout: DistrictLayout::SinglePlot,
         };
-        let availability = |sim: &Simulator| {
-            PlayerView::new(&sim.rules, &sim.game)
-                .unwrap()
-                .assess_construction(city, &item, ConstructionMethod::Select)
-                .map(|choice| choice.availability)
+        let selection = select(city, item.clone());
+        let append = Command::EditProductionQueue {
+            city,
+            edit: QueueEdit::Append { item: item.clone() },
         };
-        let command = select(city, item.clone());
-        chart(&mut sim.game, false);
-        let conditional = Ok(Availability::Conditional {
-            reason: DAM_RIVER_UNCONFIRMED.into(),
-        });
-        assert_eq!(availability(&sim), conditional);
-        sim.validate(actor, &command).unwrap();
+        let active = Production::Building("monument".into());
+        sim.game.cities.get_mut(city).unwrap().production = Some(active.clone());
+        let assert_admission = |sim: &Simulator, denial: Option<&str>| {
+            let view = sim.player_view().unwrap();
+            assert!(
+                concealed
+                    .iter()
+                    .all(|&plot| view.known_plot(plot).is_none())
+            );
+            let actions = view.action_space().unwrap();
+            for (method, command) in [
+                (ConstructionMethod::Select, &selection),
+                (ConstructionMethod::Append, &append),
+            ] {
+                let assessed = view.assess_construction(city, &item, method);
+                let candidates = view
+                    .construction_candidates(city, ConstructionCategory::Districts, method)
+                    .unwrap();
+                let advertised = candidates.iter().find(|(candidate, _)| candidate == &item);
+                assert_known(&view, &actions, command, denial.is_none());
+                if denial.is_some() {
+                    assert_eq!(assessed, Err(DAM_SITE_UNAVAILABLE.into()));
+                    assert!(advertised.is_none());
+                    assert_eq!(
+                        sim.validate(actor, command),
+                        Err(crate::engine::Error::Invalid(DAM_SITE_UNAVAILABLE.into()))
+                    );
+                } else {
+                    let choice = assessed.unwrap();
+                    assert_eq!(choice.availability, Availability::Known);
+                    assert_eq!(advertised, Some(&(item.clone(), choice)));
+                    sim.validate(actor, command).unwrap();
+                }
+            }
+            assert_eq!(
+                crate::query::can_produce(&sim.rules, &sim.game, city, &item),
+                denial.map_or(Ok(()), |reason| Err(reason.into()))
+            );
+        };
+        assert_admission(&sim, None);
+
+        assert!(sim.game.board.set_river_floodplains(second, [hidden_bank]));
+        assert_admission(&sim, Some(DAM_WITHOUT_RIVER));
+        assert!(sim.game.board.set_river_floodplains(second, [site]));
 
         assert!(sim.game.board.set_river_floodplains(first, [site]));
         for authored in [false, true] {
@@ -4309,28 +4361,93 @@ mod tests {
                     },
                 );
             }
-            assert_eq!(availability(&sim), conditional);
-            assert!(
-                sim.validate(actor, &command)
-                    .unwrap_err()
-                    .to_string()
-                    .contains("Dam requires a named river")
-            );
+            assert_admission(&sim, Some(DAM_WITHOUT_RIVER_NAME));
         }
 
         sim.game.systems.geography.river_names.remove(&first);
         discover(&sim.rules, &mut sim.game, rival, vec![first]);
-        assert_eq!(availability(&sim), conditional);
-        assert!(
-            sim.validate(actor, &command)
-                .unwrap_err()
-                .to_string()
-                .contains("Dam requires the same river on at least two sides")
-        );
-        chart(&mut sim.game, true);
-        assert!(availability(&sim).is_err());
+        assert_admission(&sim, Some(DAM_WITHOUT_TWO_RIVER_SIDES));
         assert!(sim.game.board.set_river_floodplains(first, [hidden_bank]));
-        assert_eq!(availability(&sim), Ok(Availability::Known));
+
+        let rival_city = sim.game.cities.insert(City {
+            owner: rival,
+            ..City::default()
+        });
+        for bank in [local_bank, hidden_bank] {
+            let district = sim.game.districts.insert(District {
+                city: rival_city,
+                plot: bank,
+                kind: "dam".into(),
+                ..District::default()
+            });
+            sim.game.board.get_mut(bank).unwrap().district = Some(district);
+            assert_admission(&sim, None);
+            assert!(sim.game.board.set_river_floodplains(second, [site, bank]));
+            assert_admission(&sim, Some(DAM_BLOCKED_ON_RIVER));
+            let rival_dam = sim.game.districts.get_mut(district).unwrap();
+            rival_dam.pillaged = true;
+            assert_admission(&sim, None);
+            let rival_dam = sim.game.districts.get_mut(district).unwrap();
+            rival_dam.pillaged = false;
+            rival_dam.construction = ConstructionStatus::Placed;
+            assert_admission(&sim, None);
+            sim.game.board.get_mut(bank).unwrap().district = None;
+            sim.game.districts.remove(district);
+        }
+        sim.game.cities.remove(rival_city);
+
+        let mut fogged = sim.game.clone();
+        fogged.players.get_mut(actor).unwrap().visible.remove(&site);
+        let choice_in_fog = |game: &Game| {
+            PlayerView::new(&sim.rules, game)
+                .unwrap()
+                .assess_construction(city, &item, ConstructionMethod::Select)
+                .unwrap()
+        };
+        let fogged_choice = choice_in_fog(&fogged);
+        assert!(matches!(
+            fogged_choice.availability,
+            Availability::Unconfirmed { .. }
+        ));
+        assert!(fogged.board.set_river_floodplains(first, [site]));
+        assert_eq!(choice_in_fog(&fogged), fogged_choice);
+
+        let mut blocked = Simulator {
+            rules: Arc::clone(&sim.rules),
+            game: sim.game.clone(),
+        };
+        assert!(blocked.game.board.set_river_floodplains(first, [site]));
+        {
+            let mut session = blocked.decision_session();
+            for command in [&selection, &append] {
+                assert_eq!(
+                    session.execute(actor, command.clone()).unwrap_err(),
+                    crate::engine::Error::Invalid(DAM_SITE_UNAVAILABLE.into())
+                );
+            }
+            let state = session.game().cities.get(city).unwrap();
+            assert_eq!(state.production.as_ref(), Some(&active));
+            assert!(state.production_bank.queue.is_empty());
+            assert!(session.game().board.get(site).unwrap().district.is_none());
+        }
+
+        let mut selected = Simulator {
+            rules: Arc::clone(&sim.rules),
+            game: sim.game.clone(),
+        };
+        selected
+            .decision_session()
+            .execute(actor, selection)
+            .unwrap();
+        assert_eq!(
+            selected.game.cities.get(city).unwrap().production,
+            Some(item.clone())
+        );
+        sim.decision_session().execute(actor, append).unwrap();
+        let state = sim.game.cities.get(city).unwrap();
+        assert_eq!(state.production, Some(active));
+        assert_eq!(state.production_bank.queue, [item]);
+        assert!(sim.game.board.get(site).unwrap().district.is_some());
     }
 
     #[test]
