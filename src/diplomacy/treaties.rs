@@ -1491,6 +1491,7 @@ fn start_war(
     }
     let actor_met_target = game.players.get_mut(actor).unwrap().met.insert(target);
     let target_met_actor = game.players.get_mut(target).unwrap().met.insert(actor);
+    let first_contact = actor_met_target || target_met_actor;
     for (observer, subject, contact_added) in [
         (actor, target, actor_met_target),
         (target, actor, target_met_actor),
@@ -1503,8 +1504,13 @@ fn start_war(
             }
             crate::research_boosts::mark(game, observer, crate::research_boosts::Source::Contacts);
         }
+        // Meeting sets both contact flags before notifying either participant.
+        // Each listener can enter the full declaration while this pair is pending.
+        if first_contact && let Some((rules, events)) = &mut stock_team_pair {
+            follow_stock_war_on_meeting(rules, game, observer, subject, events);
+        }
     }
-    if (actor_met_target || target_met_actor)
+    if first_contact
         && [actor, target].iter().all(|&id| {
             game.players
                 .get(id)
@@ -1637,6 +1643,26 @@ fn start_war(
     }
 }
 
+fn follow_stock_war_on_meeting(
+    rules: &Ruleset,
+    game: &mut Game,
+    observer: PlayerId,
+    subject: PlayerId,
+    events: &mut Vec<String>,
+) {
+    let living_kind = |id| game.players.get(id).filter(|p| p.alive).map(|p| p.kind);
+    let (city_state, major) = match (living_kind(observer), living_kind(subject)) {
+        (Some(PlayerKind::CityState), Some(PlayerKind::Major)) => (observer, subject),
+        (Some(PlayerKind::Major), Some(PlayerKind::CityState)) => (subject, observer),
+        _ => return,
+    };
+    if let Some(suzerain) = suzerain(game, city_state)
+        && is_at_war(game, major, suzerain)
+    {
+        declare_stock_suzerain_war(rules, game, city_state, major, suzerain, events);
+    }
+}
+
 fn follow_stock_team_war(
     rules: &Ruleset,
     game: &mut Game,
@@ -1665,36 +1691,45 @@ fn follow_stock_team_war(
             Some(suzerain) if suzerain == target => (target, actor),
             _ => continue,
         };
-        if city_state == enemy {
-            continue;
-        }
-        // Stock setup gives each City-State its own team. A shared team in a
-        // raw snapshot still uses the aggregate alignment at action completion.
-        if game
+        declare_stock_suzerain_war(rules, game, city_state, enemy, suzerain, events);
+    }
+}
+
+fn declare_stock_suzerain_war(
+    rules: &Ruleset,
+    game: &mut Game,
+    city_state: PlayerId,
+    enemy: PlayerId,
+    suzerain: PlayerId,
+    events: &mut Vec<String>,
+) {
+    // Stock assigns individual City-State teams. Snapshots with shared City-State
+    // teams use the aggregate alignment at action completion.
+    if city_state == enemy
+        || game
             .players
             .get(city_state)
             .and_then(|player| player.team)
             .is_some_and(|team| stock_team_war_members(game, team).any(|id| id != city_state))
-        {
-            continue;
-        }
-        // Suzerain War repeats existing relations and includes the enemy's
-        // teammates before the Suzerain reaches them in its own declaration.
-        let pairs = stock_team_war_pairs(game, city_state, enemy)
-            .unwrap_or_else(|| vec![(city_state, enemy)]);
-        for (issuer, target) in pairs {
-            start_war(
-                game,
-                issuer,
-                target,
-                WarDeclaration::Obligation(WarKind::Suzerain),
-                Some((rules, events)),
-            );
-            game.systems
-                .diplomacy
-                .aligned_wars
-                .insert(Diplomacy::key(issuer, target), suzerain);
-        }
+    {
+        return;
+    }
+    // Suzerain War repeats existing relations and includes the enemy's teammates
+    // before the Suzerain reaches them in its own declaration.
+    let pairs =
+        stock_team_war_pairs(game, city_state, enemy).unwrap_or_else(|| vec![(city_state, enemy)]);
+    for (issuer, target) in pairs {
+        start_war(
+            game,
+            issuer,
+            target,
+            WarDeclaration::Obligation(WarKind::Suzerain),
+            Some((rules, events)),
+        );
+        game.systems
+            .diplomacy
+            .aligned_wars
+            .insert(Diplomacy::key(issuer, target), suzerain);
     }
 }
 

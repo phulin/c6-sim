@@ -2861,6 +2861,110 @@ fn establish_team_war_suzerain(
 }
 
 #[test]
+fn stock_team_war_replays_both_first_contact_suzerain_declarations() {
+    use c6_sim::engine::GameEvent;
+
+    let (rules, mut game) = stock_war_displacement_board(9, 5);
+    let [suzerain, enemy, city_state] = [PlayerId(0), PlayerId(1), PlayerId(2)];
+    for id in [suzerain, enemy, city_state] {
+        game.players.get_mut(id).unwrap().team = Some(id.0);
+    }
+    game.players.get_mut(city_state).unwrap().met.remove(&enemy);
+    game.players.get_mut(enemy).unwrap().met.remove(&city_state);
+    d::on_players_met(&rules, &mut game, suzerain, city_state);
+    d::grant_envoys(&rules, &mut game, suzerain, city_state, 2);
+    assert_eq!(d::suzerain(&game, city_state), Some(suzerain));
+
+    let declaration = Command::DeclareWar {
+        target: enemy,
+        casus_belli: CasusBelli::Surprise,
+    };
+    let declarations = |game: &Game| {
+        game.flow
+            .pending_events
+            .iter()
+            .filter_map(|event| match event {
+                GameEvent::WarDeclared { actor, target } => Some((*actor, *target)),
+                _ => None,
+            })
+            .collect::<Vec<_>>()
+    };
+
+    let mut standalone = game.clone();
+    act(&rules, &mut standalone, suzerain, declaration.clone());
+    assert_eq!(
+        declarations(&standalone),
+        [
+            (city_state, enemy),
+            (city_state, enemy),
+            (city_state, enemy),
+            (suzerain, enemy),
+        ]
+    );
+    assert!(
+        standalone
+            .players
+            .get(enemy)
+            .unwrap()
+            .met
+            .contains(&city_state)
+    );
+    assert!(
+        standalone
+            .players
+            .get(city_state)
+            .unwrap()
+            .met
+            .contains(&enemy)
+    );
+    let key = Diplomacy::key(city_state, enemy);
+    let war = &standalone.systems.diplomacy.wars[&key];
+    assert_eq!(war.aggressor, city_state);
+    assert_eq!(war.kind, d::WarKind::Suzerain);
+    assert_eq!(standalone.systems.diplomacy.aligned_wars[&key], suzerain);
+
+    let mut enemy_teammate = game.players.get(enemy).unwrap().clone();
+    enemy_teammate.met.clear();
+    let enemy_teammate = game.players.insert(enemy_teammate);
+    act(&rules, &mut game, suzerain, declaration);
+    assert_eq!(
+        declarations(&game),
+        [
+            (city_state, enemy),
+            // This forced pair first meets before the Suzerain fights the teammate.
+            (city_state, enemy_teammate),
+            (city_state, enemy),
+            (city_state, enemy_teammate),
+            (city_state, enemy),
+            (city_state, enemy_teammate),
+            (suzerain, enemy),
+            (city_state, enemy),
+            (city_state, enemy_teammate),
+            (suzerain, enemy_teammate),
+        ]
+    );
+    assert!(
+        game.players
+            .get(enemy_teammate)
+            .unwrap()
+            .met
+            .contains(&city_state)
+    );
+    assert!(
+        game.players
+            .get(city_state)
+            .unwrap()
+            .met
+            .contains(&enemy_teammate)
+    );
+    assert!(c6_sim::systems::is_at_war(
+        &game,
+        city_state,
+        enemy_teammate
+    ));
+}
+
+#[test]
 fn stock_team_war_aligns_a_suzerains_city_state_before_a_later_pair_relocates() {
     let (rules, mut game, [suzerain, actor], [visitor, target]) = team_war_fixture();
     let city_state = PlayerId(2);
