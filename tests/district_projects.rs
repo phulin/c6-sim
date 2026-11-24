@@ -202,7 +202,24 @@ fn district_project_conversion_is_paid_at_the_following_owner_activation() {
         );
         let raw_production = (i64::from(base.production) * 256 + 50) / 100;
         let rate_q8 = i64::from(percent) * 256 / 100;
-        let expected = currency((raw_production * rate_q8 / 256 * 100 / 256) as i32);
+        let conversion_q8 = raw_production * rate_q8 / 256;
+        let expected = currency((conversion_q8 * 100 / 256) as i32);
+        let expected_research_q8 = currency(conversion_q8 as i32);
+        let assert_projection = |sim: &Simulator, control: &Simulator| {
+            let difference = query::city_yields(&sim.rules, &sim.game, city)
+                - query::city_yields(&control.rules, &control.game, city);
+            // The displayed difference can cross a hundredth boundary when the
+            // conversion combines with the city's fractional research yield.
+            let upper = if expected_research_q8.science != 0 || expected_research_q8.culture != 0 {
+                currency(((conversion_q8 * 100 + 255) / 256) as i32)
+            } else {
+                expected
+            };
+            assert!(
+                difference == expected || difference == upper,
+                "{key}: got {difference:?}, expected {expected:?} or {upper:?}",
+            );
+        };
         let advance = |sim: &mut Simulator| {
             sim.execute(actor, Command::EndTurn).unwrap();
             sim.execute(sim.game.active_player, Command::EndTurn)
@@ -218,38 +235,37 @@ fn district_project_conversion_is_paid_at_the_following_owner_activation() {
             .production_bank
             .exact_investment(&project);
         assert_eq!(exact.raw_q8(), raw_production + 725 * 256 / 100, "{key}");
-        assert_eq!(
-            query::city_yields(&sim.rules, &sim.game, city)
-                - query::city_yields(&control.rules, &control.game, city),
-            expected,
-            "{key}"
-        );
+        assert_projection(&sim, &control);
         let income_difference = |sim: &Simulator, control: &Simulator| {
             let p = sim.game.players.get(actor).unwrap();
             let c = control.game.players.get(actor).unwrap();
-            Yields {
-                gold: p.gold.cents() - c.gold.cents(),
-                faith: p.faith.hundredths() - c.faith.hundredths(),
-                science: p.research.invested("pottery") - c.research.invested("pottery"),
-                culture: p.civic_research.invested("code_of_laws")
-                    - c.civic_research.invested("code_of_laws"),
-                ..Yields::ZERO
-            }
+            (
+                p.gold.cents() - c.gold.cents(),
+                p.faith.hundredths() - c.faith.hundredths(),
+                p.research.invested_work("pottery").raw_q8()
+                    - c.research.invested_work("pottery").raw_q8(),
+                p.civic_research.invested_work("code_of_laws").raw_q8()
+                    - c.civic_research.invested_work("code_of_laws").raw_q8(),
+            )
         };
-        assert_eq!(income_difference(&sim, &control), Yields::ZERO, "{key}");
+        assert_eq!(income_difference(&sim, &control), (0, 0, 0, 0), "{key}");
 
         select(&mut sim, actor, city, Production::Unit("scout".into()));
         let bank = &mut sim.game.cities.get_mut(city).unwrap().production_bank;
         *bank = serde_json::from_str(&serde_json::to_string(bank).unwrap()).unwrap();
-        assert_eq!(
-            query::city_yields(&sim.rules, &sim.game, city)
-                - query::city_yields(&control.rules, &control.game, city),
-            expected,
-            "{key}"
-        );
+        assert_projection(&sim, &control);
         advance(&mut sim);
         advance(&mut control);
-        assert_eq!(income_difference(&sim, &control), expected, "{key}");
+        assert_eq!(
+            income_difference(&sim, &control),
+            (
+                expected.gold,
+                expected.faith,
+                i64::from(expected_research_q8.science),
+                i64::from(expected_research_q8.culture),
+            ),
+            "{key}"
+        );
         assert_eq!(
             query::city_yields(&sim.rules, &sim.game, city),
             query::city_yields(&control.rules, &control.game, city),
