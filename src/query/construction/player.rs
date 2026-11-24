@@ -825,22 +825,36 @@ impl CityConstruction<'_, '_, '_> {
                 }
             }
             ConstructionCategory::Buildings => {
-                self.visit_category_items(content, category, |item| {
-                    let Production::Building(kind) = &item else {
-                        unreachable!("building category");
-                    };
-                    if let Some(definition) = building_definition(rules, catalog, kind) {
-                        let costs = std::array::from_fn(|index| {
-                            requested[index]
-                                .then(|| {
-                                    self.quotes
-                                        .building_cost(kind.as_str(), definition, index == 1)
-                                })
-                                .flatten()
-                        });
-                        visit_funded(item, costs);
+                let mut visit_building = |kind: BuildingKind, definition: &BuildingDef| {
+                    let costs = std::array::from_fn(|index| {
+                        requested[index]
+                            .then(|| {
+                                self.quotes
+                                    .building_cost(kind.as_str(), definition, index == 1)
+                            })
+                            .flatten()
+                    });
+                    if costs
+                        .iter()
+                        .enumerate()
+                        .any(|(index, cost)| cost.is_some_and(|cost| can_afford(index, cost)))
+                    {
+                        visit_funded(Production::Building(kind), costs);
                     }
-                });
+                };
+                if let Some(catalog) = catalog {
+                    for (kind, definition) in catalog.eligible_building_definitions(content.player)
+                    {
+                        visit_building(kind, definition);
+                    }
+                } else {
+                    for (key, definition) in rules.buildings.iter() {
+                        if super::super::requirements_met(content.player, &definition.requirements)
+                        {
+                            visit_building(key.as_str().into(), definition);
+                        }
+                    }
+                }
             }
             ConstructionCategory::Districts => {
                 let Some(terms) = district_purchase_terms(rules, self.view.quotes.game, self.id)
@@ -2073,6 +2087,53 @@ mod tests {
                         }));
                     }
                 }
+            }
+        }
+    }
+
+    #[test]
+    fn building_purchase_candidates_share_prerequisites_across_cities() {
+        let (mut sim, [city_a, city_b], _) = fixture();
+        let actor = sim.game.active_player;
+        let rules = Arc::make_mut(&mut sim.rules);
+        let mut luxury = rules.resources["silk"].clone();
+        luxury.reveal_technology = None;
+        rules.resources.insert("test_luxury".into(), luxury);
+        rules
+            .buildings
+            .get_mut("monument")
+            .unwrap()
+            .requirements
+            .resource = Some("test_luxury".into());
+
+        let city = sim.game.cities.get(city_a).unwrap();
+        let plot = city.plot;
+        sim.game
+            .districts
+            .get_mut(city.districts[0])
+            .unwrap()
+            .buildings
+            .install("monument".into());
+        let monument = (Production::Building("monument".into()), Currency::Gold);
+
+        for connected in [false, true] {
+            sim.game.board.get_mut(plot).unwrap().resource =
+                connected.then(|| "test_luxury".into());
+            let cases = [(city_a, false), (city_b, connected)];
+            let offers = |view: &ConstructionView<'_, '_>, city| {
+                let category = ConstructionCategory::Buildings;
+                view.city(city)
+                    .unwrap()
+                    .purchase_candidates(category, &view.content_for_category(category))
+            };
+            let authored = ConstructionView::new(&sim.rules, &sim.game, actor, None).unwrap();
+            let expected = cases.map(|(city, _)| offers(&authored, city));
+            let session = sim.decision_session();
+            let compiled = session.player_view().unwrap().construction();
+            for ((city, expected_offer), authored_offers) in cases.into_iter().zip(expected) {
+                let actual = offers(&compiled, city);
+                assert_eq!(actual, authored_offers);
+                assert_eq!(actual.contains(&monument), expected_offer);
             }
         }
     }

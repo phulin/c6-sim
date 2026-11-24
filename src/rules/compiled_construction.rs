@@ -183,6 +183,7 @@ impl<'r> CompiledConstruction<'r> {
 pub(crate) struct ConstructionCatalog<'a, 'r> {
     rules: &'a DecisionRules<'r>,
     eligible_units: OnceCell<Vec<UnitTypeId>>,
+    eligible_buildings: OnceCell<Vec<BuildingTypeId>>,
     eligible_projects: OnceCell<Vec<ProjectId>>,
 }
 
@@ -201,6 +202,7 @@ impl<'a, 'r> ConstructionCatalog<'a, 'r> {
         Self {
             rules,
             eligible_units: OnceCell::new(),
+            eligible_buildings: OnceCell::new(),
             eligible_projects: OnceCell::new(),
         }
     }
@@ -241,19 +243,34 @@ impl<'a, 'r> ConstructionCatalog<'a, 'r> {
     }
 
     pub(crate) fn eligible_buildings(&self, player: &Player) -> impl Iterator<Item = BuildingKind> {
+        self.eligible_building_definitions(player)
+            .map(|(kind, _)| kind)
+    }
+
+    pub(crate) fn eligible_building_definitions(
+        &self,
+        player: &Player,
+    ) -> impl Iterator<Item = (BuildingKind, &'r BuildingDef)> {
         let construction = &self.rules.construction;
-        let research = construction.research_completions(player);
-        construction
-            .buildings
-            .iter()
-            .enumerate()
-            .filter(move |(_, (_, prerequisites))| {
-                construction.requirements_met(prerequisites, player, &research)
+        self.eligible_buildings
+            .get_or_init(|| {
+                let research = construction.research_completions(player);
+                construction
+                    .buildings
+                    .iter()
+                    .enumerate()
+                    .filter(|(_, (_, prerequisites))| {
+                        construction.requirements_met(prerequisites, player, &research)
+                    })
+                    .map(|(index, _)| BuildingTypeId::from_index(index))
+                    .collect()
             })
-            .map(|(i, _)| {
-                self.rules
-                    .building_names
-                    .kind(BuildingTypeId::from_index(i))
+            .iter()
+            .map(|&id| {
+                (
+                    self.rules.building_names.kind(id),
+                    construction.buildings[id.index()].0,
+                )
             })
     }
 
