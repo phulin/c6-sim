@@ -2,6 +2,7 @@
 mod catalog;
 #[expect(dead_code, reason = "awaits stock Chokepoint dual graph integration")]
 pub(crate) mod chokepoint_circumcircle;
+pub(crate) mod chokepoint_graph;
 mod chokepoint_mesh;
 pub(crate) mod chokepoints;
 pub mod map_areas;
