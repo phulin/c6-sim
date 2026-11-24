@@ -446,7 +446,8 @@ impl City {
     fn production_orders_mut(&mut self) -> impl Iterator<Item = &mut Production> {
         self.production
             .iter_mut()
-            .chain(&mut self.production_bank.queue)
+            .chain(self.production_bank.queue.iter_mut())
+            .chain(self.production_bank.explicit_wonder_front.iter_mut())
             .chain(
                 self.production_bank
                     .investments

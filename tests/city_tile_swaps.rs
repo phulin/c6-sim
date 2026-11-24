@@ -649,6 +649,17 @@ fn unavailable_swaps_reject_occupation_protection_and_spatial_reservations() {
         },
     )
     .unwrap();
+    assert!(!sim.game.world.wonder_sites.contains_key(&plot));
+    assert!(sim.player_view().unwrap().allows(&transfer).unwrap());
+    assert!(sim.validate(actor, &transfer).is_ok());
+    sim.execute(
+        actor,
+        Command::EditProductionQueue {
+            city: donor,
+            edit: QueueEdit::SwapActive { index: 0 },
+        },
+    )
+    .unwrap();
     assert!(sim.game.board.get(plot).unwrap().wonder.is_none());
     assert!(sim.game.world.wonder_sites.contains_key(&plot));
     assert_swap_rejected(&mut sim, actor, transfer);

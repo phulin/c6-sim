@@ -2547,16 +2547,17 @@ fn eligibility(
     let scheduled = || {
         c.production
             .iter()
-            .chain(&c.production_bank.queue)
+            .chain(c.production_bank.queue.iter())
             .filter(|_| matches!(method, AcquisitionMethod::Queue))
     };
     let working_or_scheduled = |district: &DistrictFacts<'_>| {
         !district.pillaged
             && (district.construction == ConstructionStatus::Complete
-                || scheduled().any(|order| {
-                    matches!(order, Production::District { plot, kind, .. }
-                        if *plot == district.plot && kind == district.kind)
-                }))
+                || rules.id != crate::content::STOCK_RULESET_ID
+                    && scheduled().any(|order| {
+                        matches!(order, Production::District { plot, kind, .. }
+                            if *plot == district.plot && kind == district.kind)
+                    }))
     };
     if !facts.blocked_production.is_empty()
         && item_key(item).is_some_and(|key| facts.blocked_production.contains(&key))
@@ -2849,9 +2850,13 @@ fn eligibility(
             {
                 return Err("wonder construction layout cannot change".into());
             }
-            if c.production_bank.investments.iter().any(|entry| {
-                matches!(&entry.item, Production::Wonder {kind:k, .. } if k == kind && entry.item != *item)
-            }) {
+            let can_continue_at_original_site = rules.id == crate::content::STOCK_RULESET_ID
+                && matches!(method, AcquisitionMethod::QueuePromotion);
+            if !can_continue_at_original_site
+                && c.production_bank.investments.iter().any(|entry| {
+                    matches!(&entry.item, Production::Wonder {kind:k, .. } if k == kind && entry.item != *item)
+                })
+            {
                 return Err("city is already constructing this wonder on another plot".into());
             }
             let def = wonder_definition(rules, context.catalog, kind).ok_or("unknown wonder")?;
@@ -4706,7 +4711,8 @@ mod tests {
         c.production_bank.queue = vec![
             Production::Building("shipyard".into()),
             Production::Project("launch_moon_landing".into()),
-        ];
+        ]
+        .into();
         sim.game.board.get_mut(c.plot).unwrap().resource = Some("silk".into());
         let rules = Arc::make_mut(&mut sim.rules);
         rules
@@ -4756,7 +4762,7 @@ mod tests {
             false,
         );
 
-        sim.game.cities.get_mut(city).unwrap().production_bank.queue = vec![builder];
+        sim.game.cities.get_mut(city).unwrap().production_bank.queue = vec![builder].into();
         let view = sim.player_view().unwrap();
         assert_known(
             &view,

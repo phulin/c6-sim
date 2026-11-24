@@ -183,8 +183,11 @@ pub struct ProductionBank {
     #[serde(default, skip_serializing_if = "ProductionWork::is_zero")]
     pub pending_wonder_salvage: ProductionWork,
     /// Future directives in execution order; the city's active order is separate.
-    #[serde(default, skip_serializing_if = "Vec::is_empty")]
-    pub queue: Vec<Production>,
+    #[serde(default, skip_serializing_if = "ProductionQueue::is_empty")]
+    pub queue: ProductionQueue,
+    /// The original plot request of an explicitly placed native queue head.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(crate) explicit_wonder_front: Option<Production>,
     /// Native yields from the credits issued since the last owner build step.
     #[serde(
         default,

@@ -4049,6 +4049,7 @@ fn the_first_completed_dam_clears_competing_production_and_queued_sites() {
         let rules = sim.rules.clone();
         let waiting_production = Production::Unit("scout".into());
         if finish == "purchase" {
+            production::select(&rules, &mut sim.game, rival, second.clone()).unwrap();
             production::select(&rules, &mut sim.game, rival, waiting_production.clone()).unwrap();
             let rival_actor = sim.game.cities.get(rival).unwrap().owner;
             sim.game.active_player = rival_actor;

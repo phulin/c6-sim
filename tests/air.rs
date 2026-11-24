@@ -1073,7 +1073,8 @@ fn nuclear_damage_preserves_deposits_and_orders_at_other_districts() {
         project.clone(),
         monument.clone(),
         lab.clone(),
-    ];
+    ]
+    .into();
     for item in [
         unit.clone(),
         monument.clone(),

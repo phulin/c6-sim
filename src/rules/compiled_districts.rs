@@ -304,9 +304,8 @@ mod tests {
         let check_queued = |game: &Game| {
             let names = game.systems.district_types.as_ref().unwrap();
             let c = game.cities.get(city).unwrap();
-            let [queued] = c.production_bank.queue.as_slice() else {
-                panic!("expected one queued district");
-            };
+            assert_eq!(c.production_bank.queue.len(), 1);
+            let queued = c.production_bank.queue.first().unwrap();
             let id = names.resolve(custom).unwrap();
             for order in [queued, &c.production_bank.investment(queued).unwrap().item] {
                 assert!(matches!(order, Production::District { kind, .. }

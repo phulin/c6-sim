@@ -1048,6 +1048,14 @@ fn stock_founding_keeps_districts_and_queued_wonders_with_the_donor() {
         ACTOR,
         Command::SetProduction {
             city: donor,
+            production: wonder.clone(),
+        },
+    )
+    .unwrap();
+    sim.execute(
+        ACTOR,
+        Command::SetProduction {
+            city: donor,
             production: district.clone(),
         },
     )

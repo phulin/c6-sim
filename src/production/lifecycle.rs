@@ -56,6 +56,7 @@ pub struct SelectionPlan {
     cost_basis: Option<i32>,
     preserve_wonder_feature: bool,
     payment: Option<ResourcePayment>,
+    explicit_wonder_front: Option<Production>,
 }
 
 pub fn plan_start_or_resume(
@@ -64,25 +65,45 @@ pub fn plan_start_or_resume(
     city: CityId,
     item: Production,
 ) -> Result<SelectionPlan, String> {
-    plan_selection(rules, game, city, item, false, None)
+    plan_selection(rules, game, city, item, None)
 }
 
 pub(super) fn plan_queue_activation(
     rules: &Ruleset,
     game: &Game,
     city: CityId,
-    item: Production,
+    entry: &super::QueuedProduction,
     catalog: Option<&ConstructionCatalog<'_, '_>>,
 ) -> Result<SelectionPlan, String> {
-    plan_selection(rules, game, city, item, true, catalog)
+    if super::explicit_wonder_plot_occupied(game, city, entry) {
+        return Err("explicit wonder plot already contains the placed wonder".into());
+    }
+    plan_from_source(
+        rules,
+        game,
+        city,
+        entry.item().clone(),
+        Some(entry),
+        catalog,
+    )
 }
 
 pub(super) fn plan_selection(
     rules: &Ruleset,
     game: &Game,
     city: CityId,
+    item: Production,
+    catalog: Option<&ConstructionCatalog<'_, '_>>,
+) -> Result<SelectionPlan, String> {
+    plan_from_source(rules, game, city, item, None, catalog)
+}
+
+fn plan_from_source(
+    rules: &Ruleset,
+    game: &Game,
+    city: CityId,
     mut item: Production,
-    from_queue: bool,
+    queue_entry: Option<&super::QueuedProduction>,
     catalog: Option<&ConstructionCatalog<'_, '_>>,
 ) -> Result<SelectionPlan, String> {
     let c = game.cities.get(city).ok_or("unknown production city")?;
@@ -91,12 +112,28 @@ pub(super) fn plan_selection(
     item.bind_building_kind(game.systems.building_names.as_ref());
     item.bind_district_kind(game.systems.district_types.as_ref());
     item.bind_wonder_kind(game.systems.wonder_types.as_ref());
+    let from_queue = queue_entry.is_some();
     if c.production.as_ref() == Some(&item) {
         return Err("production already selected".into());
     }
     let payment = crate::query::construction::selection_payment(
         rules, game, city, &item, from_queue, catalog,
     )?;
+    // A queued Wonder validates its requested plot but continues the city's
+    // previously placed Wonder at the original site.
+    let explicit_wonder_front = (rules.id == crate::content::STOCK_RULESET_ID
+        && matches!(item, Production::Wonder { .. })
+        && queue_entry.map_or_else(
+            || c.production_bank.investment(&item).is_none(),
+            super::QueuedProduction::explicit_wonder,
+        ))
+    .then(|| item.clone());
+    if from_queue
+        && rules.id == crate::content::STOCK_RULESET_ID
+        && let Some(prior) = super::placed_wonder_order(c, &item)
+    {
+        item = prior.clone();
+    }
     let owner = c.owner;
     let existing = c.production_bank.investment(&item).is_some();
     let finite = !continuous(rules, &item);
@@ -133,6 +170,7 @@ pub(super) fn plan_selection(
         cost_basis,
         preserve_wonder_feature,
         payment,
+        explicit_wonder_front,
     })
 }
 
@@ -159,15 +197,17 @@ pub(crate) fn apply_selection(
     } else {
         SelectionChange::Started { placed: None }
     };
-    game.cities
+    let c = game
+        .cities
         .get_mut(plan.city)
-        .expect("validated production city")
-        .production = Some(plan.item);
+        .expect("validated production city");
+    c.production = Some(plan.item);
+    c.production_bank.explicit_wonder_front = plan.explicit_wonder_front;
     change
 }
 
-/// Install a previously validated investment. Queued sites use this without
-/// changing selection or drawing overflow.
+/// Install a previously validated investment. Authored queued sites can use
+/// this before selection, without drawing overflow.
 pub(super) fn apply_investment(
     rules: &Ruleset,
     game: &mut Game,
@@ -333,7 +373,9 @@ pub(super) fn release_unstarted(rules: &Ruleset, game: &mut Game, city: CityId, 
 
 /// Retire the selected order, releasing its live quote before any owner or city change.
 pub(crate) fn retire_active(rules: &Ruleset, game: &mut Game, city: CityId) -> Option<Production> {
-    let item = game.cities.get_mut(city)?.production.take()?;
+    let c = game.cities.get_mut(city)?;
+    c.production_bank.explicit_wonder_front = None;
+    let item = c.production.take()?;
     release_unstarted(rules, game, city, &item);
     Some(item)
 }
@@ -347,7 +389,7 @@ pub(crate) fn plan_direct_selection(
 ) -> Result<SelectionPlan, String> {
     let c = game.cities.get(city).ok_or("unknown production city")?;
     super::check_direct_selection(rules, c, &item)?;
-    plan_selection(rules, game, city, item, false, catalog)
+    plan_selection(rules, game, city, item, catalog)
 }
 
 pub(crate) fn apply_direct_selection(
@@ -355,7 +397,7 @@ pub(crate) fn apply_direct_selection(
     game: &mut Game,
     plan: SelectionPlan,
 ) -> SelectionChange {
-    if !super::repeatable(rules, &plan.item) {
+    if !super::keeps_waiting_copy(rules, &plan.item) {
         game.cities
             .get_mut(plan.city)
             .unwrap()
@@ -744,7 +786,7 @@ pub(crate) fn bank_overflow(game: &mut Game, city: CityId, overflow: ProductionW
 /// A grant/purchase of a unique structure supersedes that same city's commitment.
 /// Units and repeatable projects represent separate copies and remain invested.
 pub fn acquisition_completed(game: &mut Game, city: CityId, item: &Production) {
-    clear_acquired_order(game, city, item);
+    clear_acquired_order(game, city, item, true);
     if let Production::Wonder { kind, .. } = item {
         let releases: Vec<_> = game
             .cities
@@ -787,6 +829,7 @@ pub fn acquisition_completed(game: &mut Game, city: CityId, item: &Production) {
                 }
                 if c.production.as_ref() == Some(&target) {
                     c.production = None;
+                    c.production_bank.explicit_wonder_front = None;
                 }
             }
         }
@@ -803,14 +846,25 @@ pub fn acquisition_completed(game: &mut Game, city: CityId, item: &Production) {
     }
 }
 
-fn clear_acquired_order(game: &mut Game, city: CityId, item: &Production) {
+pub(crate) fn stock_district_acquisition_completed(
+    game: &mut Game,
+    city: CityId,
+    item: &Production,
+) {
+    clear_acquired_order(game, city, item, false);
+}
+
+fn clear_acquired_order(game: &mut Game, city: CityId, item: &Production, clear_waiting: bool) {
     if !matches!(item, Production::Unit(_) | Production::Project(_))
         && let Some(c) = game.cities.get_mut(city)
     {
         c.production_bank.remove(item);
-        c.production_bank.queue.retain(|queued| queued != item);
+        if clear_waiting {
+            c.production_bank.queue.retain(|queued| queued != item);
+        }
         if c.production.as_ref() == Some(item) {
             c.production = None;
+            c.production_bank.explicit_wonder_front = None;
         }
     }
 }
@@ -826,7 +880,12 @@ pub(crate) fn settle_wonder_race(
     let Production::Wonder { kind, .. } = item else {
         unreachable!("Wonder race requires a completed World Wonder");
     };
-    clear_acquired_order(game, winner, item);
+    clear_acquired_order(game, winner, item, false);
+    if let Some(c) = game.cities.get_mut(winner) {
+        c.production_bank.queue.retain(
+            |queued| !matches!(queued, Production::Wonder { kind: queued_kind, .. } if queued_kind == kind),
+        );
+    }
     let cities: Vec<_> = game
         .players
         .iter()
@@ -1142,10 +1201,12 @@ fn update_unit_progress(
     super::advance_queue(rules, game, city);
     // Push the replacement ahead of the newly active front without releasing its reservation.
     let c = game.cities.get_mut(city).unwrap();
-    if let Some(intervening) = c.production.take() {
+    if let Some(intervening) = super::take_active_entry(c) {
         c.production_bank.queue.insert(0, intervening);
     }
-    c.production_bank.queue.insert(0, target.clone());
+    c.production_bank
+        .queue
+        .insert(0, super::QueuedProduction::Order(target.clone()));
     super::advance_queue(rules, game, city);
 
     let credited = successor_work(rules, game, city, &next_order, total_base);

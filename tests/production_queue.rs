@@ -1,7 +1,10 @@
 use super::owner_activation::next_activation;
 use c6_sim::action_space::resolves;
 use c6_sim::{
-    engine::{Command, Currency, Obligation, Simulator, complete_city_production, transfer_city},
+    engine::{
+        Command, Currency, Obligation, Simulator, complete_city_production, grant_research,
+        transfer_city,
+    },
     ids::{CityId, PlayerId},
     model::{City, OriginalVegetation, Production, Terrain},
     production::{self, ConstructionStatus, PRODUCTION_QUEUE_LIMIT, QueueEdit},
@@ -259,7 +262,10 @@ fn owner_activation_carries_only_raw_work_to_the_next_order() {
         next_activation(&mut sim, actor);
         assert_eq!(current(&sim, city).production, Some(next));
         assert_eq!(production::progress(&sim.game, city), 0);
-        assert_eq!(current(&sim, city).production_bank.overflow, base - remaining);
+        assert_eq!(
+            current(&sim, city).production_bank.overflow,
+            base - remaining
+        );
     }
 }
 
@@ -359,7 +365,7 @@ fn repeated_paid_orders_charge_on_start_and_a_blocked_head_can_wait_or_be_reorde
 }
 
 #[test]
-fn queued_district_reserves_its_site_and_unlocks_queued_dependents_after_completion() {
+fn queued_district_places_and_locks_current_cost_when_it_reaches_the_front() {
     let (mut sim, actor, city) = fixture(Ruleset::stock());
     sim.game
         .players
@@ -391,21 +397,85 @@ fn queued_district_reserves_its_site_and_unlocks_queued_dependents_after_complet
     let Production::District { plot, .. } = place else {
         unreachable!()
     };
-    let price = query::production_cost_in_city(&sim.rules, &sim.game, city, &place).unwrap();
+    let original_price =
+        query::production_cost_in_city(&sim.rules, &sim.game, city, &place).unwrap();
     sim.execute(actor, append(city, &place)).unwrap();
-    assert_eq!(current(&sim, city).production, Some(monument));
+    assert_eq!(current(&sim, city).production, Some(monument.clone()));
+    assert!(sim.game.board.get(plot).unwrap().district.is_none());
+    assert!(
+        current(&sim, city)
+            .production_bank
+            .investment(&place)
+            .is_none()
+    );
+    sim.execute(actor, append(city, &place)).unwrap();
+    assert_eq!(
+        current(&sim, city).production_bank.queue,
+        [place.clone(), place.clone()]
+    );
+    sim.execute(actor, edit(city, QueueEdit::Remove { index: 0 }))
+        .unwrap();
+    assert!(sim.game.board.get(plot).unwrap().district.is_none());
+    assert!(sim.execute(actor, append(city, &library)).is_err());
+    let snapshot = sim.snapshot_json().unwrap();
+    sim = Simulator::from_snapshot_json(sim.rules.clone(), &snapshot).unwrap();
+    assert_eq!(sim.snapshot_json().unwrap(), snapshot);
+    assert_eq!(current(&sim, city).production_bank.queue, [place.clone()]);
+    let check_dependents_blocked = |sim: &mut Simulator| {
+        for item in [&library, &grants] {
+            let command = append(city, item);
+            assert!(!sim.player_view().unwrap().allows(&command).unwrap());
+            assert!(sim.execute(actor, command).is_err());
+        }
+    };
+    check_dependents_blocked(&mut sim);
+
+    assert!(grant_research(&sim.rules, &mut sim.game, actor, "mining", false).unwrap());
+    let live_price = query::production_cost_in_city(&sim.rules, &sim.game, city, &place).unwrap();
+    assert_ne!(original_price, live_price);
+    add_to_completion(&mut sim, city, 83);
+    assert!(complete_city_production(
+        &sim.rules,
+        &mut sim.game,
+        city,
+        &mut Vec::new()
+    ));
+    assert_eq!(current(&sim, city).production.as_ref(), Some(&place));
     let district = sim.game.board.get(plot).unwrap().district.unwrap();
     assert_eq!(
         sim.game.districts.get(district).unwrap().construction,
         ConstructionStatus::Placed
     );
     assert_eq!(current(&sim, city).production_bank.invested(&place), 0);
-    assert!(sim.execute(actor, append(city, &place)).is_err());
-    sim.execute(actor, edit(city, QueueEdit::Remove { index: 0 }))
+    let scout = unit("scout");
+    sim.execute(actor, append(city, &scout)).unwrap();
+    let active_copy = append(city, &place);
+    assert!(
+        !sim.player_view()
+            .unwrap()
+            .action_space()
+            .unwrap()
+            .contains(&active_copy)
+    );
+    sim.execute(actor, active_copy).unwrap();
+    check_dependents_blocked(&mut sim);
+    assert_eq!(
+        sim.game.districts.get(district).unwrap().construction_cost,
+        live_price
+    );
+    add_to_completion(&mut sim, city, 83);
+    assert!(complete_city_production(
+        &sim.rules,
+        &mut sim.game,
+        city,
+        &mut Vec::new()
+    ));
+    assert_eq!(current(&sim, city).production.as_ref(), Some(&scout));
+    assert_eq!(current(&sim, city).production_bank.queue, [place.clone()]);
+    sim.execute(actor, edit(city, QueueEdit::RemoveActive))
         .unwrap();
-    assert_eq!(sim.game.board.get(plot).unwrap().district, Some(district));
-    assert!(sim.execute(actor, append(city, &library)).is_err());
-    sim.execute(actor, append(city, &place)).unwrap();
+    assert!(current(&sim, city).production.is_none());
+    assert!(current(&sim, city).production_bank.queue.is_empty());
     for item in [&library, &grants] {
         let command = append(city, item);
         assert!(
@@ -417,7 +487,7 @@ fn queued_district_reserves_its_site_and_unlocks_queued_dependents_after_complet
         );
         sim.execute(actor, command).unwrap();
     }
-    for next in [Some(place), Some(library), Some(grants), None] {
+    for next in [Some(grants), None] {
         add_to_completion(&mut sim, city, 83);
         assert!(complete_city_production(
             &sim.rules,
@@ -428,7 +498,7 @@ fn queued_district_reserves_its_site_and_unlocks_queued_dependents_after_complet
         assert_eq!(current(&sim, city).production, next);
         assert_eq!(
             sim.game.districts.get(district).unwrap().construction_cost,
-            price
+            live_price
         );
     }
     assert!(
@@ -534,7 +604,7 @@ fn district_order_round_trips_from_pause_through_queued_completion() {
 }
 
 #[test]
-fn malformed_saved_queue_rejects_unplaced_sites_duplicates_and_excess_orders() {
+fn malformed_saved_queue_rejects_invalid_footprints_duplicates_and_excess_orders() {
     let (mut sim, actor, city) = fixture(Ruleset::stock());
     sim.execute(actor, append(city, &building("monument")))
         .unwrap();
@@ -549,14 +619,13 @@ fn malformed_saved_queue_rejects_unplaced_sites_duplicates_and_excess_orders() {
         vec![unit("scout"); PRODUCTION_QUEUE_LIMIT],
     ] {
         let mut game = sim.game.clone();
-        game.cities.get_mut(city).unwrap().production_bank.queue = orders;
+        game.cities.get_mut(city).unwrap().production_bank.queue = orders.into();
         let error = Simulator::new(sim.rules.clone(), game).err().unwrap();
         assert!(error.to_string().contains("production queue"));
     }
 }
 
-#[test]
-fn queued_wonder_race_loss_releases_only_its_site_and_refunds_banked_work() {
+fn pyramids_fixture() -> (Simulator, PlayerId, CityId, [Production; 2]) {
     let (mut sim, actor, city) = fixture(Ruleset::stock());
     sim.game
         .players
@@ -565,38 +634,70 @@ fn queued_wonder_race_loss_releases_only_its_site_and_refunds_banked_work() {
         .technologies
         .insert("masonry".into());
     let c = current(&sim, city);
-    let plot = c
-        .territory
-        .iter()
-        .copied()
-        .find(|&plot| {
-            plot != c.plot
-                && !sim
-                    .game
-                    .systems
-                    .geography
-                    .wonders
-                    .values()
-                    .any(|w| w.tiles.contains(&plot))
-        })
-        .unwrap();
-    let tile = sim.game.board.get_mut(plot).unwrap();
-    tile.terrain = Terrain::Desert;
-    tile.hills = false;
-    tile.feature = None;
-    tile.original_vegetation = OriginalVegetation::Absent;
-    tile.resource = None;
-    tile.improvement = None;
+    let mut plots = c.territory.iter().copied().filter(|&plot| {
+        plot != c.plot
+            && !sim
+                .game
+                .systems
+                .geography
+                .wonders
+                .values()
+                .any(|w| w.tiles.contains(&plot))
+    });
+    let plots = [plots.next().unwrap(), plots.next().unwrap()];
+    let wonders = plots.map(|plot| {
+        let tile = sim.game.board.get_mut(plot).unwrap();
+        tile.terrain = Terrain::Desert;
+        tile.hills = false;
+        tile.feature = None;
+        tile.original_vegetation = OriginalVegetation::Absent;
+        tile.resource = None;
+        tile.improvement = None;
+        Production::Wonder {
+            kind: "pyramids".into(),
+            plot,
+            layout: Default::default(),
+        }
+    });
     visibility::refresh_visibility(&sim.rules, &mut sim.game);
-    let wonder = Production::Wonder {
-        kind: "pyramids".into(),
-        plot,
-        layout: Default::default(),
+    (sim, actor, city, wonders)
+}
+
+#[test]
+fn queued_wonder_race_loss_releases_only_its_site_and_refunds_banked_work() {
+    let (mut sim, actor, city, [wonder, _]) = pyramids_fixture();
+    let Production::Wonder { plot, .. } = wonder else {
+        unreachable!()
     };
     let scout = unit("scout");
-    sim.execute(actor, append(city, &wonder)).unwrap();
-    production::add(&sim.rules, &mut sim.game, city, 300).unwrap();
+    let old_road = sim.game.board.get(plot).unwrap().road;
     sim.execute(actor, append(city, &scout)).unwrap();
+    assert!(
+        sim.player_view()
+            .unwrap()
+            .allows(&append(city, &wonder))
+            .unwrap()
+    );
+    sim.execute(actor, append(city, &wonder)).unwrap();
+    assert_eq!(current(&sim, city).production.as_ref(), Some(&scout));
+    assert_eq!(current(&sim, city).production_bank.queue, [wonder.clone()]);
+    assert!(
+        current(&sim, city)
+            .production_bank
+            .investment(&wonder)
+            .is_none()
+    );
+    assert!(!production::wonder_site_reserved(&sim.game, plot));
+    assert_eq!(sim.game.board.get(plot).unwrap().road, old_road);
+    let snapshot = sim.snapshot_json().unwrap();
+    sim = Simulator::from_snapshot_json(sim.rules.clone(), &snapshot).unwrap();
+    assert_eq!(sim.snapshot_json().unwrap(), snapshot);
+
+    sim.execute(actor, edit(city, QueueEdit::SwapActive { index: 0 }))
+        .unwrap();
+    assert!(production::wonder_site_reserved(&sim.game, plot));
+    assert!(sim.game.board.get(plot).unwrap().road.exists());
+    production::add(&sim.rules, &mut sim.game, city, 300).unwrap();
     sim.execute(actor, edit(city, QueueEdit::SwapActive { index: 0 }))
         .unwrap();
     let before = current(&sim, city);
@@ -617,6 +718,93 @@ fn queued_wonder_race_loss_releases_only_its_site_and_refunds_banked_work() {
     assert!(after.production_bank.investment(&wonder).is_none());
     assert_eq!(after.production_bank.overflow, 150);
     assert!(!production::wonder_site_reserved(&sim.game, plot));
+}
+
+#[test]
+fn explicit_wonder_queue_entries_keep_their_plots_when_the_front_is_swapped() {
+    let (mut sim, actor, city, [first, alternate]) = pyramids_fixture();
+    let Production::Wonder {
+        plot: original_plot,
+        ..
+    } = first
+    else {
+        unreachable!()
+    };
+    let Production::Wonder {
+        plot: alternate_plot,
+        ..
+    } = alternate
+    else {
+        unreachable!()
+    };
+    let scout = unit("scout");
+    for order in [&scout, &first, &first] {
+        sim.execute(actor, append(city, order)).unwrap();
+    }
+    let swap = |index| edit(city, QueueEdit::SwapActive { index });
+    sim.execute(actor, swap(0)).unwrap();
+    production::add(&sim.rules, &mut sim.game, city, 125).unwrap();
+    // A raw alternate plot request can be stored even though the menu only offers
+    // the retained site. An exact normal append is a resume of that site.
+    let alternate_append = append(city, &alternate);
+    assert!(
+        sim.player_view()
+            .unwrap()
+            .allows(&alternate_append)
+            .unwrap()
+    );
+    assert!(
+        !sim.player_view()
+            .unwrap()
+            .action_space()
+            .unwrap()
+            .contains(&alternate_append)
+    );
+    sim.execute(actor, alternate_append).unwrap();
+    sim.execute(actor, append(city, &first)).unwrap();
+    let snapshot = sim.snapshot_json().unwrap();
+    sim = Simulator::from_snapshot_json(sim.rules.clone(), &snapshot).unwrap();
+    assert_eq!(sim.snapshot_json().unwrap(), snapshot);
+    assert_eq!(snapshot.matches("\"explicit_wonder_placement\"").count(), 2);
+
+    // The first explicit duplicate is blocked by the newly placed site. The
+    // valid Scout becomes active and the later resume keeps its queue position.
+    sim.execute(actor, swap(1)).unwrap();
+    assert_eq!(current(&sim, city).production.as_ref(), Some(&scout));
+    assert_eq!(
+        current(&sim, city).production_bank.queue,
+        [first.clone(), alternate.clone(), first.clone()]
+    );
+    // The alternate request checks its own plot, then works the existing site.
+    sim.execute(actor, swap(1)).unwrap();
+    assert_eq!(current(&sim, city).production.as_ref(), Some(&first));
+    assert_eq!(production::progress(&sim.game, city), 125);
+    assert!(production::wonder_site_reserved(&sim.game, original_plot));
+    assert!(!production::wonder_site_reserved(&sim.game, alternate_plot));
+    sim.execute(actor, swap(1)).unwrap();
+    assert_eq!(
+        current(&sim, city).production_bank.queue,
+        [first.clone(), alternate.clone(), first.clone()]
+    );
+    // Removing the pending plot requests still leaves the exact resume available.
+    for _ in 0..2 {
+        sim.execute(actor, edit(city, QueueEdit::Remove { index: 0 }))
+            .unwrap();
+    }
+    sim.execute(actor, edit(city, QueueEdit::RemoveActive))
+        .unwrap();
+    assert_eq!(current(&sim, city).production, Some(first));
+    assert_eq!(production::progress(&sim.game, city), 125);
+    sim.execute(actor, append(city, &alternate)).unwrap();
+    add_to_completion(&mut sim, city, 0);
+    assert!(complete_city_production(
+        &sim.rules,
+        &mut sim.game,
+        city,
+        &mut Vec::new()
+    ));
+    assert!(current(&sim, city).production_bank.queue.is_empty());
+    assert!(!production::wonder_site_reserved(&sim.game, alternate_plot));
 }
 
 #[test]

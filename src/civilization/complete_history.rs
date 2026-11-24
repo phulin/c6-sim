@@ -783,6 +783,7 @@ pub(crate) fn culture_bomb_plots(
                 .retain(|entry| !matches_plot(&entry.item));
             if c.production.as_ref().is_some_and(matches_plot) {
                 c.production = None;
+                c.production_bank.explicit_wonder_front = None;
             }
             c.territory.remove(&id);
             c.worked_plots.remove(&id);

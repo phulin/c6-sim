@@ -1,7 +1,11 @@
 //! Borrowed construction queries over one player's disclosed facts.
 use super::*;
 use crate::civilization::ReplacementIndex;
-use crate::production::{QueueEdit, can_swap_active, check_append, check_direct_selection};
+use crate::production::{
+    QueueEdit, can_swap_active, check_append, check_direct_selection,
+    explicit_wonder_plot_occupied, placed_wonder_order, stock_spatial_order,
+    valid_wonder_footprint,
+};
 use std::cell::{Cell, RefCell};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -252,13 +256,17 @@ impl<'a, 'r: 'a> ConstructionView<'a, 'r> {
                 if !can_swap_active(self.quotes.rules, c, item) {
                     return Err("active production order cannot be swapped with this order".into());
                 }
-                Some(item)
+                (!stock_spatial_order(self.quotes.rules, item)).then_some(item)
             }
             QueueEdit::Retry => {
                 if c.production.is_some() {
                     return Err("no waiting production queue head".into());
                 }
-                Some(queue.first().ok_or("no waiting production queue head")?)
+                let entry = queue.entry(0).ok_or("no waiting production queue head")?;
+                if explicit_wonder_plot_occupied(self.quotes.game, city, entry) {
+                    return Err("explicit wonder plot already contains the placed wonder".into());
+                }
+                Some(entry.item())
             }
         };
         if let Some(item) = item {
@@ -963,6 +971,7 @@ impl<'a, 'r: 'a> CityConstruction<'_, 'a, 'r> {
         item: &Production,
         method: ConstructionMethod,
     ) -> Result<ConstructionChoice, String> {
+        let mut assessed_item = item;
         let shop_method = match method {
             ConstructionMethod::Select => {
                 if self.city.production.as_ref() == Some(item) {
@@ -973,6 +982,16 @@ impl<'a, 'r: 'a> CityConstruction<'_, 'a, 'r> {
             }
             ConstructionMethod::Append => {
                 check_append(content.rules, self.city, item)?;
+                if stock_spatial_order(content.rules, item)
+                    && let Some(prior) = placed_wonder_order(self.city, item)
+                {
+                    if prior != item
+                        && !valid_wonder_footprint(content.rules, self.view.quotes.game, item)
+                    {
+                        return Err("invalid queued wonder footprint".into());
+                    }
+                    assessed_item = prior;
+                }
                 if spatial_site(item).is_some()
                     || (self.city.production.is_none()
                         && self.city.production_bank.queue.is_empty())
@@ -986,7 +1005,7 @@ impl<'a, 'r: 'a> CityConstruction<'_, 'a, 'r> {
                 faith: currency == Currency::Faith,
             },
         };
-        self.assess_order(content, item, shop_method, None)
+        self.assess_order(content, assessed_item, shop_method, None)
     }
 
     fn assess_order(

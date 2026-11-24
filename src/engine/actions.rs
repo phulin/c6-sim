@@ -3182,7 +3182,11 @@ pub(super) fn complete_production(
             events.push(format!("Completed project {k}"));
         }
     }
-    if rules.id != crate::content::STOCK_RULESET_ID
+    if rules.id == crate::content::STOCK_RULESET_ID
+        && matches!(completed_item, Production::District { .. })
+    {
+        crate::production::stock_district_acquisition_completed(game, city, &completed_item);
+    } else if rules.id != crate::content::STOCK_RULESET_ID
         || !matches!(completed_item, Production::Wonder { .. })
     {
         crate::production::acquisition_completed(game, city, &completed_item);

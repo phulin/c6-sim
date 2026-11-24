@@ -1,11 +1,11 @@
-//! Saved future orders share the city's existing placement and investment lifecycle.
+//! Saved future orders and their activation through the production lifecycle.
 use super::{
     SelectionPlan, apply_investment, apply_selection, continuous, placed_district,
     plan_queue_activation, release_unstarted, retire_active, unavailable_building_repair,
 };
 use crate::{
     ids::CityId,
-    model::{City, Game, Production},
+    model::{City, DistrictLayout, Game, Production, WonderLayout},
     query::construction,
     rules::{Ruleset, compiled_construction::ConstructionCatalog},
 };
@@ -13,6 +13,102 @@ use serde::{Deserialize, Serialize};
 
 /// Includes the active commitment and all waiting orders.
 pub const PRODUCTION_QUEUE_LIMIT: usize = 8;
+
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(transparent)]
+pub struct ProductionQueue(Vec<QueuedProduction>);
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(untagged)]
+pub(crate) enum QueuedProduction {
+    ExplicitWonder {
+        explicit_wonder_placement: Production,
+    },
+    Order(Production),
+}
+
+impl QueuedProduction {
+    pub(crate) fn item(&self) -> &Production {
+        match self {
+            Self::ExplicitWonder {
+                explicit_wonder_placement,
+            } => explicit_wonder_placement,
+            Self::Order(item) => item,
+        }
+    }
+
+    fn item_mut(&mut self) -> &mut Production {
+        match self {
+            Self::ExplicitWonder {
+                explicit_wonder_placement,
+            } => explicit_wonder_placement,
+            Self::Order(item) => item,
+        }
+    }
+
+    pub(crate) fn explicit_wonder(&self) -> bool {
+        matches!(self, Self::ExplicitWonder { .. })
+    }
+}
+
+impl ProductionQueue {
+    pub fn len(&self) -> usize {
+        self.0.len()
+    }
+    pub fn is_empty(&self) -> bool {
+        self.0.is_empty()
+    }
+    pub fn first(&self) -> Option<&Production> {
+        self.get(0)
+    }
+    pub fn get(&self, index: usize) -> Option<&Production> {
+        self.entry(index).map(QueuedProduction::item)
+    }
+    pub fn iter(&self) -> impl Iterator<Item = &Production> {
+        self.0.iter().map(QueuedProduction::item)
+    }
+    pub fn contains(&self, item: &Production) -> bool {
+        self.iter().any(|queued| queued == item)
+    }
+    pub fn push(&mut self, item: Production) {
+        self.0.push(QueuedProduction::Order(item));
+    }
+    pub fn clear(&mut self) {
+        self.0.clear();
+    }
+    pub(crate) fn entry(&self, index: usize) -> Option<&QueuedProduction> {
+        self.0.get(index)
+    }
+    pub(crate) fn iter_mut(&mut self) -> impl Iterator<Item = &mut Production> {
+        self.0.iter_mut().map(QueuedProduction::item_mut)
+    }
+    pub(crate) fn retain(&mut self, mut keep: impl FnMut(&Production) -> bool) {
+        self.0.retain(|entry| keep(entry.item()));
+    }
+    pub(crate) fn insert(&mut self, index: usize, entry: QueuedProduction) {
+        self.0.insert(index, entry);
+    }
+}
+
+impl From<Vec<Production>> for ProductionQueue {
+    fn from(items: Vec<Production>) -> Self {
+        Self(items.into_iter().map(QueuedProduction::Order).collect())
+    }
+}
+
+impl std::ops::Index<usize> for ProductionQueue {
+    type Output = Production;
+
+    fn index(&self, index: usize) -> &Production {
+        self.0[index].item()
+    }
+}
+
+impl<T: AsRef<[Production]>> PartialEq<T> for ProductionQueue {
+    fn eq(&self, other: &T) -> bool {
+        self.iter().eq(other.as_ref())
+    }
+}
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub enum QueueEdit {
@@ -40,7 +136,7 @@ pub(crate) enum QueuePlan {
     Start(SelectionPlan),
     Append {
         city: CityId,
-        item: Production,
+        entry: QueuedProduction,
         placement: Option<SelectionPlan>,
     },
     RemoveActive {
@@ -59,6 +155,10 @@ pub(crate) enum QueuePlan {
         city: CityId,
         index: usize,
         selection: SelectionPlan,
+    },
+    SwapSpatialFront {
+        city: CityId,
+        index: usize,
     },
     Retry {
         city: CityId,
@@ -82,6 +182,64 @@ pub(super) fn repeatable(rules: &Ruleset, item: &Production) -> bool {
     }
 }
 
+pub(crate) fn stock_spatial_order(rules: &Ruleset, item: &Production) -> bool {
+    rules.id == crate::content::STOCK_RULESET_ID
+        && matches!(
+            item,
+            Production::District { .. } | Production::Wonder { .. }
+        )
+}
+
+pub(super) fn keeps_waiting_copy(rules: &Ruleset, item: &Production) -> bool {
+    repeatable(rules, item) || stock_spatial_order(rules, item)
+}
+
+pub(crate) fn placed_wonder_order<'a>(city: &'a City, item: &Production) -> Option<&'a Production> {
+    let Production::Wonder { kind, .. } = item else {
+        return None;
+    };
+    city.production_bank.investments.iter().map(|entry| &entry.item).find(|prior| {
+        matches!(prior, Production::Wonder { kind: prior_kind, .. } if prior_kind == kind)
+    })
+}
+
+pub(crate) fn explicit_wonder_plot_occupied(
+    game: &Game,
+    city: CityId,
+    entry: &QueuedProduction,
+) -> bool {
+    entry.explicit_wonder()
+        && matches!(entry.item(), Production::Wonder { kind, plot, .. }
+            if game.world.wonder_sites.get(plot).is_some_and(|site| site.city == city && site.kind == *kind))
+}
+
+pub(super) fn take_active_entry(city: &mut City) -> Option<QueuedProduction> {
+    let item = city.production.take()?;
+    Some(match city.production_bank.explicit_wonder_front.take() {
+        Some(explicit_wonder_placement) => QueuedProduction::ExplicitWonder {
+            explicit_wonder_placement,
+        },
+        None => QueuedProduction::Order(item),
+    })
+}
+
+fn retire_active_entry(rules: &Ruleset, game: &mut Game, city: CityId) -> QueuedProduction {
+    let explicit = game
+        .cities
+        .get_mut(city)
+        .unwrap()
+        .production_bank
+        .explicit_wonder_front
+        .take();
+    let previous = retire_active(rules, game, city).unwrap();
+    match explicit {
+        Some(explicit_wonder_placement) => QueuedProduction::ExplicitWonder {
+            explicit_wonder_placement,
+        },
+        None => QueuedProduction::Order(previous),
+    }
+}
+
 fn order_count(c: &City) -> usize {
     c.production_bank.queue.len() + usize::from(c.production.is_some())
 }
@@ -97,7 +255,7 @@ pub(crate) fn check_direct_selection(
 ) -> Result<(), String> {
     if city.production.is_none()
         && !has_queue_room(city)
-        && (repeatable(rules, item) || !city.production_bank.queue.contains(item))
+        && (keeps_waiting_copy(rules, item) || !city.production_bank.queue.contains(item))
     {
         return Err("production queue is full".into());
     }
@@ -111,7 +269,7 @@ pub(crate) fn check_append(rules: &Ruleset, city: &City, item: &Production) -> R
     if continuous(rules, item) {
         return Err("continuous processes require direct production selection".into());
     }
-    if !repeatable(rules, item)
+    if !keeps_waiting_copy(rules, item)
         && (city.production.as_ref() == Some(item) || city.production_bank.queue.contains(item))
     {
         return Err("production order already scheduled".into());
@@ -120,9 +278,9 @@ pub(crate) fn check_append(rules: &Ruleset, city: &City, item: &Production) -> R
 }
 
 pub(crate) fn can_swap_active(rules: &Ruleset, c: &City, item: &Production) -> bool {
-    c.production
-        .as_ref()
-        .is_some_and(|active| active != item && !continuous(rules, active))
+    c.production.as_ref().is_some_and(|active| {
+        (active != item || stock_spatial_order(rules, item)) && !continuous(rules, active)
+    })
 }
 
 pub(crate) fn plan_queue_edit(
@@ -150,16 +308,42 @@ pub(crate) fn plan_queue_edit(
             );
             if starting || spatial {
                 let mut item = item.clone();
+                item.bind_district_kind(game.systems.district_types.as_ref());
                 item.bind_wonder_kind(game.systems.wonder_types.as_ref());
+                if stock_spatial_order(rules, &item) {
+                    let placed = placed_wonder_order(c, &item);
+                    if placed.is_some_and(|prior| prior != &item)
+                        && !valid_wonder_footprint(rules, game, &item)
+                    {
+                        return Err("invalid queued wonder footprint".into());
+                    }
+                    let admission = placed.unwrap_or(&item);
+                    construction::confirm_spatial_acquisition(
+                        rules, game, city, admission, None, catalog,
+                    )?;
+                    construction::selection_payment(rules, game, city, admission, false, catalog)?;
+                    let entry =
+                        if matches!(item, Production::Wonder { .. }) && placed != Some(&item) {
+                            QueuedProduction::ExplicitWonder {
+                                explicit_wonder_placement: item,
+                            }
+                        } else {
+                            QueuedProduction::Order(item)
+                        };
+                    return Ok(QueuePlan::Append {
+                        city,
+                        entry,
+                        placement: None,
+                    });
+                }
                 construction::confirm_spatial_acquisition(rules, game, city, &item, None, catalog)?;
-                let plan =
-                    super::lifecycle::plan_selection(rules, game, city, item, false, catalog)?;
+                let plan = super::lifecycle::plan_selection(rules, game, city, item, catalog)?;
                 if starting {
                     return Ok(QueuePlan::Start(plan));
                 }
                 return Ok(QueuePlan::Append {
                     city,
-                    item: plan.item.clone(),
+                    entry: QueuedProduction::Order(plan.item.clone()),
                     placement: Some(plan),
                 });
             }
@@ -170,7 +354,7 @@ pub(crate) fn plan_queue_edit(
             construction::truth_can_enqueue(rules, game, city, &item)?;
             Ok(QueuePlan::Append {
                 city,
-                item,
+                entry: QueuedProduction::Order(item),
                 placement: None,
             })
         }
@@ -200,10 +384,19 @@ pub(crate) fn plan_queue_edit(
             if !can_swap_active(rules, c, item) {
                 return Err("active production order cannot be swapped with this order".into());
             }
+            if stock_spatial_order(rules, item) {
+                return Ok(QueuePlan::SwapSpatialFront { city, index });
+            }
             Ok(QueuePlan::SwapActive {
                 city,
                 index,
-                selection: plan_queue_activation(rules, game, city, item.clone(), catalog)?,
+                selection: plan_queue_activation(
+                    rules,
+                    game,
+                    city,
+                    queue.entry(index).unwrap(),
+                    catalog,
+                )?,
             })
         }
         QueueEdit::Retry => Ok(QueuePlan::Retry {
@@ -221,18 +414,18 @@ pub(crate) fn apply_queue_edit(rules: &Ruleset, game: &mut Game, plan: QueuePlan
         }
         QueuePlan::Append {
             city,
-            item,
+            entry,
             placement,
         } => {
             if let Some(plan) = placement {
                 apply_investment(rules, game, &plan);
             }
-            game.cities
-                .get_mut(city)
-                .unwrap()
-                .production_bank
-                .queue
-                .push(item);
+            let c = game.cities.get_mut(city).unwrap();
+            let starting = c.production.is_none() && c.production_bank.queue.is_empty();
+            c.production_bank.queue.0.push(entry);
+            if starting {
+                advance_queue(rules, game, city);
+            }
         }
         QueuePlan::RemoveActive { city } => {
             retire_active(rules, game, city);
@@ -244,6 +437,7 @@ pub(crate) fn apply_queue_edit(rules: &Ruleset, game: &mut Game, plan: QueuePlan
                 .unwrap()
                 .production_bank
                 .queue
+                .0
                 .remove(index);
             if index == 0 {
                 advance_queue(rules, game, city);
@@ -251,7 +445,7 @@ pub(crate) fn apply_queue_edit(rules: &Ruleset, game: &mut Game, plan: QueuePlan
         }
         QueuePlan::Move { city, from, to } => {
             let queue = &mut game.cities.get_mut(city).unwrap().production_bank.queue;
-            let item = queue.remove(from);
+            let item = queue.0.remove(from);
             queue.insert(to, item);
             if from == 0 || to == 0 {
                 advance_queue(rules, game, city);
@@ -262,9 +456,16 @@ pub(crate) fn apply_queue_edit(rules: &Ruleset, game: &mut Game, plan: QueuePlan
             index,
             selection,
         } => {
-            let previous = retire_active(rules, game, city).unwrap();
-            game.cities.get_mut(city).unwrap().production_bank.queue[index] = previous;
+            let previous = retire_active_entry(rules, game, city);
+            game.cities.get_mut(city).unwrap().production_bank.queue.0[index] = previous;
             apply_selection(rules, game, selection);
+        }
+        QueuePlan::SwapSpatialFront { city, index } => {
+            let previous = retire_active_entry(rules, game, city);
+            let queue = &mut game.cities.get_mut(city).unwrap().production_bank.queue;
+            let selected = std::mem::replace(&mut queue.0[index], previous);
+            queue.insert(0, selected);
+            advance_queue(rules, game, city);
         }
         QueuePlan::Retry { city, selection } => start_head(rules, game, city, selection),
     }
@@ -281,8 +482,8 @@ fn plan_head(
     };
     c.production_bank
         .queue
-        .first()
-        .map(|item| plan_queue_activation(rules, game, city, item.clone(), catalog))
+        .entry(0)
+        .map(|entry| plan_queue_activation(rules, game, city, entry, catalog))
         .transpose()
 }
 
@@ -292,11 +493,12 @@ fn start_head(rules: &Ruleset, game: &mut Game, city: CityId, selection: Selecti
         .unwrap()
         .production_bank
         .queue
+        .0
         .remove(0);
     apply_selection(rules, game, selection);
 }
 
-/// Waiting units pass ordinary training checks when they reach the front.
+/// Check each new front against current admission and skip invalid stock spatial orders.
 pub(crate) fn advance_queue(rules: &Ruleset, game: &mut Game, city: CityId) {
     loop {
         match plan_head(rules, game, city, None) {
@@ -313,6 +515,7 @@ pub(crate) fn advance_queue(rules: &Ruleset, game: &mut Game, city: CityId) {
                             || crate::fortifications::recovery(rules, item)
                                 && crate::fortifications::recovery_gate(rules, game, city).is_err()
                     }
+                    Some(item) if stock_spatial_order(rules, item) => true,
                     Some(item) => unavailable_building_repair(rules, game, city, item),
                     None => false,
                 };
@@ -320,15 +523,16 @@ pub(crate) fn advance_queue(rules: &Ruleset, game: &mut Game, city: CityId) {
                     return;
                 }
                 let c = game.cities.get_mut(city).unwrap();
-                let rejected = c.production_bank.queue.remove(0);
+                let rejected = c.production_bank.queue.0.remove(0);
+                let rejected = rejected.item();
                 if matches!(rejected, Production::Project(_)) {
-                    release_unstarted(rules, game, city, &rejected);
-                    if crate::fortifications::recovery(rules, &rejected) {
+                    release_unstarted(rules, game, city, rejected);
+                    if crate::fortifications::recovery(rules, rejected) {
                         game.cities
                             .get_mut(city)
                             .unwrap()
                             .production_bank
-                            .remove(&rejected);
+                            .remove(rejected);
                     }
                 }
             }
@@ -345,6 +549,27 @@ pub fn queue_head_status(rules: &Ruleset, game: &Game, city: CityId) -> Option<R
         .map(|plan| plan.map(|_| ()))
 }
 
+pub(crate) fn valid_wonder_footprint(rules: &Ruleset, game: &Game, item: &Production) -> bool {
+    let Production::Wonder { kind, plot, layout } = item else {
+        return false;
+    };
+    let geometry = game.board.geometry();
+    game.board.get(*plot).is_some()
+        && rules
+            .wonders
+            .get(kind.as_str())
+            .is_some_and(|def| match layout {
+                WonderLayout::SinglePlot => !def.has_canal_layout() && !def.has_bridge_layout(),
+                WonderLayout::Canal(plan) => {
+                    def.has_canal_layout() && plan.valid_shape(geometry, *plot)
+                }
+                WonderLayout::Bridge { axis } => {
+                    def.has_bridge_layout()
+                        && crate::bridges::endpoints(geometry, *plot, *axis).is_some()
+                }
+            })
+}
+
 pub(super) fn validate_queue(
     rules: &Ruleset,
     game: &Game,
@@ -355,7 +580,19 @@ pub(super) fn validate_queue(
         return Err("production queue exceeds its limit".into());
     }
     let queue = &c.production_bank.queue;
-    for (index, item) in queue.iter().enumerate() {
+    let stock = rules.id == crate::content::STOCK_RULESET_ID;
+    let geometry = game.board.geometry();
+    if let Some(request) = &c.production_bank.explicit_wonder_front
+        && (!stock
+            || !valid_wonder_footprint(rules, game, request)
+            || !matches!((c.production.as_ref(), request),
+                (Some(Production::Wonder { kind, .. }), Production::Wonder { kind: expected_kind, .. })
+                if kind == expected_kind))
+    {
+        return Err("invalid explicit wonder queue front".into());
+    }
+    for (index, entry) in queue.0.iter().enumerate() {
+        let item = entry.item();
         let valid = match item {
             Production::Unit(order) => rules.units.get(order.as_str()).is_some_and(|def| {
                 def.acquisition == crate::rules::UnitAcquisition::Trainable
@@ -364,10 +601,29 @@ pub(super) fn validate_queue(
             }),
             Production::Building(key) => rules.buildings.contains_key(key.as_str()),
             Production::District { kind, plot, layout } => {
-                c.production_bank.investment(item).is_some()
-                    && placed_district(game, city, kind, *plot)
+                if c.production_bank.investment(item).is_some() {
+                    placed_district(game, city, kind, *plot)
                         .and_then(|id| game.districts.get(id))
                         .is_some_and(|district| district.layout == *layout)
+                } else {
+                    stock
+                        && kind != "city_center"
+                        && *plot != c.plot
+                        && geometry.distance(c.plot, *plot).is_some_and(|d| d <= 3)
+                        && rules
+                            .districts
+                            .get(kind.as_str())
+                            .is_some_and(|def| match layout {
+                                DistrictLayout::SinglePlot => !def.naval_passage,
+                                DistrictLayout::NavalPassage { ports } => {
+                                    def.naval_passage
+                                        && crate::canals::ports_valid(geometry, *plot, *ports)
+                                }
+                            })
+                }
+            }
+            Production::Wonder { .. } if entry.explicit_wonder() => {
+                stock && valid_wonder_footprint(rules, game, item)
             }
             Production::Wonder { .. } => c.production_bank.investment(item).is_some(),
             Production::Project(key) => {
@@ -388,11 +644,12 @@ pub(super) fn validate_queue(
                 }
             },
         };
-        if !valid {
+        if !valid || entry.explicit_wonder() && !matches!(item, Production::Wonder { .. }) {
             return Err("invalid production queue order".into());
         }
-        if !repeatable(rules, item)
-            && (c.production.as_ref() == Some(item) || queue[..index].contains(item))
+        if !keeps_waiting_copy(rules, item)
+            && (c.production.as_ref() == Some(item)
+                || queue.0[..index].iter().any(|prior| prior.item() == item))
         {
             return Err("duplicate unique production queue order".into());
         }

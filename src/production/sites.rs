@@ -221,6 +221,7 @@ fn remove_wonder_site(game: &mut Game, plot: PlotId) {
         c.production_bank.queue.retain(|queued| queued != &item);
         if c.production.as_ref() == Some(&item) {
             c.production = None;
+            c.production_bank.explicit_wonder_front = None;
         }
     }
     if let WonderLayout::Canal(plan) = &site.layout {
