@@ -6,7 +6,7 @@ use c6_sim::{
     engine::Command,
     environment::{self, DisasterKind, Event},
     ids::*,
-    model::{District, Improvement, Production, StandingOrder, Terrain, Unit},
+    model::{District, Improvement, PlayerKind, Production, StandingOrder, Terrain, Unit},
     production, query,
     rng::Rng,
     rules::Ruleset,
@@ -48,7 +48,12 @@ fn fixture() -> (Simulator, PlayerId, CityId, DistrictId, PlotId) {
         })
         .unwrap();
     sim.execute(actor, founding).unwrap();
-    for (_, player) in sim.game.players.iter_mut() {
+    for (_, player) in sim
+        .game
+        .players
+        .iter_mut()
+        .filter(|(_, player)| player.kind == PlayerKind::Major)
+    {
         player.research.selected = Some("pottery".into());
         player.civic_research.selected = Some("code_of_laws".into());
     }
@@ -151,7 +156,16 @@ fn funded_order(sim: &mut Simulator, actor: PlayerId, city: CityId, order: Produ
     sim.execute(actor, Command::EndTurn).unwrap();
     let next = sim.game.active_player;
     assert_ne!(actor, next);
+    assert_eq!(sim.game.players.get(next).unwrap().kind, PlayerKind::Major);
     sim.execute(next, Command::EndTurn).unwrap();
+    let free_cities = sim
+        .game
+        .players
+        .iter()
+        .find(|(_, player)| player.kind == PlayerKind::FreeCities)
+        .unwrap()
+        .0;
+    sim.execute(free_cities, Command::EndTurn).unwrap();
     assert_eq!(sim.player_view().unwrap().player(), actor);
     assert_eq!(sim.game.cities.get(city).unwrap().production, None);
 }

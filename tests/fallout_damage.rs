@@ -3,8 +3,8 @@ use c6_sim::{
     engine::Command,
     ids::{PlayerId, PlotId, UnitId},
     model::{
-        District, Game, Player, PlayerKind, Production, StandingOrder, Terrain, Unit,
-        VictoryConditions, VictoryKind,
+        District, Game, PlayerKind, Production, StandingOrder, Terrain, Unit, VictoryConditions,
+        VictoryKind,
     },
     query::is_passable_land,
     rules::Ruleset,
@@ -47,6 +47,19 @@ fn reactor_fallout(game: &mut Game, plot: PlotId, until: u32) {
         .entry(plot)
         .or_default()
         .fallout_until = until;
+}
+
+fn player(game: &Game, kind: PlayerKind) -> PlayerId {
+    game.players
+        .iter()
+        .find(|(_, player)| player.kind == kind)
+        .unwrap()
+        .0
+}
+
+fn end_free_cities_turn(sim: &mut Simulator) {
+    let free_cities = player(&sim.game, PlayerKind::FreeCities);
+    sim.execute(free_cities, Command::EndTurn).unwrap();
 }
 
 fn unit(game: &Game, owner: PlayerId, kind: &str) -> UnitId {
@@ -114,6 +127,9 @@ fn fallout_damages_units_that_stay_when_the_round_closes() {
 
     let turn = sim.game.turn;
     sim.execute(SECOND, Command::EndTurn).unwrap();
+    assert_eq!(sim.game.turn, turn);
+    assert_eq!(sim.game.units.get(staying).unwrap().hp, 100);
+    end_free_cities_turn(&mut sim);
     assert_eq!(sim.game.turn, turn + 1);
     assert!(!air::fallout_at(&sim.game, overlap));
     assert!(!air::fallout_at(&sim.game, reactor_only));
@@ -133,21 +149,9 @@ fn fallout_damages_units_that_stay_when_the_round_closes() {
 #[test]
 fn fallout_damages_city_states_and_free_cities_and_spares_barbarians() {
     let mut sim = fixture(1, true);
-    let city_state = PlayerId(2);
-    let barbarians = PlayerId(3);
-    assert_eq!(
-        sim.game.players.get(city_state).unwrap().kind,
-        PlayerKind::CityState
-    );
-    assert_eq!(
-        sim.game.players.get(barbarians).unwrap().kind,
-        PlayerKind::Barbarian
-    );
-    let free_cities = sim.game.players.insert(Player {
-        kind: PlayerKind::FreeCities,
-        alive: true,
-        ..Player::default()
-    });
+    let city_state = player(&sim.game, PlayerKind::CityState);
+    let free_cities = player(&sim.game, PlayerKind::FreeCities);
+    let barbarians = player(&sim.game, PlayerKind::Barbarian);
     let city_guard = unit(&sim.game, city_state, "warrior");
     let city_plot = sim.game.units.get(city_guard).unwrap().plot;
     let until = sim.game.turn + 3;
@@ -185,9 +189,9 @@ fn fallout_damages_city_states_and_free_cities_and_spares_barbarians() {
         .find(|&&(owner, _)| owner == barbarians)
         .unwrap()
         .1;
-    for actor in [FIRST, SECOND, city_state, barbarians, free_cities] {
+    for actor in [FIRST, SECOND, city_state, free_cities, barbarians] {
         assert_eq!(sim.game.active_player, actor);
-        if actor == free_cities {
+        if actor == barbarians {
             let guard = sim.game.units.get_mut(barbarian_guard).unwrap();
             guard.standing_order = StandingOrder::Hold;
             guard.fortified_turns = 0;
@@ -240,6 +244,7 @@ fn add_unit(game: &mut Game, owner: PlayerId, kind: &str, plot: PlotId, hp: i32)
 fn close_round(sim: &mut Simulator) {
     sim.execute(FIRST, Command::EndTurn).unwrap();
     sim.execute(SECOND, Command::EndTurn).unwrap();
+    end_free_cities_turn(sim);
 }
 
 #[test]

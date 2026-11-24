@@ -3,7 +3,7 @@ use c6_sim::{
     diplomacy::{self, OfferOutcome, Terms},
     engine::{Command, Simulator, transfer_city},
     ids::{CityId, DistrictId, PlayerId, PlotId},
-    model::{Production, Terrain, VictoryConditions, VictoryKind},
+    model::{PlayerKind, Production, Terrain, VictoryConditions, VictoryKind},
     rules::{ProjectDef, Ruleset},
     setup::{GameConfig, new_game},
     systems::SystemCommand,
@@ -111,6 +111,17 @@ fn prepare_turn(sim: &mut Simulator, actor: PlayerId, city: Option<CityId>) {
     }
 }
 
+fn end_free_cities_turn(sim: &mut Simulator) {
+    let free_cities = sim
+        .game
+        .players
+        .iter()
+        .find(|(_, player)| player.kind == PlayerKind::FreeCities)
+        .unwrap()
+        .0;
+    sim.execute(free_cities, Command::EndTurn).unwrap();
+}
+
 fn budget(sim: &Simulator, actor: PlayerId) -> TermsBudget {
     let mut actor_sim = fork(sim);
     actor_sim.game.active_player = actor;
@@ -155,6 +166,7 @@ fn treasury_and_budget_quote_live_lowlands_and_operating_status() {
             assert_eq!(gold(state, OWNER), before);
             prepare_turn(state, PARTNER, None);
             state.execute(PARTNER, Command::EndTurn).unwrap();
+            end_free_cities_turn(state);
             assert_eq!(state.game.active_player, OWNER);
         }
         assert_eq!(gold(&absent, OWNER) - gold(&barrier, OWNER), expected);
@@ -224,6 +236,7 @@ fn transferred_barrier_charges_the_current_owner() {
         state.execute(OWNER, Command::EndTurn).unwrap();
         prepare_turn(state, PARTNER, Some(city));
         state.execute(PARTNER, Command::EndTurn).unwrap();
+        end_free_cities_turn(state);
     }
     assert_eq!(gold(&sim, OWNER), gold(&pillaged, OWNER));
     assert_eq!(gold(&pillaged, PARTNER) - gold(&sim, PARTNER), 300);
@@ -282,6 +295,9 @@ fn check_offer_budget(owner: PlayerId, partner: PlayerId) {
     assert!(sim.validate(owner, &with_cash_left).is_err());
     sim.execute(owner, at_limit).unwrap();
     sim.execute(owner, Command::EndTurn).unwrap();
+    if owner == PARTNER {
+        end_free_cities_turn(&mut sim);
+    }
     assert_eq!(sim.game.active_player, partner);
     assert_eq!(gold(&sim, owner), treasury);
     if partner == PARTNER {
@@ -315,10 +331,16 @@ fn check_offer_budget(owner: PlayerId, partner: PlayerId) {
     );
     let partner_gold = gold(&sim, partner);
     sim.execute(partner, Command::EndTurn).unwrap();
+    if partner == PARTNER {
+        end_free_cities_turn(&mut sim);
+    }
     assert_eq!(sim.game.active_player, owner);
     assert_eq!(gold(&sim, owner), remainder);
     assert_eq!(gold(&sim, partner), partner_gold);
     sim.execute(owner, Command::EndTurn).unwrap();
+    if owner == PARTNER {
+        end_free_cities_turn(&mut sim);
+    }
     assert_eq!(sim.game.active_player, partner);
     assert_eq!(sim.game.turn, consent_round + 1);
     assert_eq!(gold(&sim, owner), remainder);

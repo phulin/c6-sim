@@ -3,7 +3,9 @@ use c6_sim::{
     geography::{NaturalWonder, place_wonder},
     hex::Board,
     ids::{PlayerId, PlotId, UnitId},
-    model::{City, District, Feature, Plot, Production, Terrain, Unit},
+    model::{
+        City, District, Feature, Plot, Production, Terrain, Unit, VictoryConditions, VictoryKind,
+    },
     query,
     rules::Ruleset,
     setup::{GameConfig, new_game},
@@ -25,6 +27,7 @@ fn fixture() -> Simulator {
             barbarians: false,
             tribal_villages: false,
             natural_wonder_pool: Some(vec![]),
+            victory_conditions: VictoryConditions::from_enabled([VictoryKind::Science]),
             ..GameConfig::default()
         },
     )
@@ -54,6 +57,7 @@ fn put_unit(sim: &mut Simulator, kind: &str, plot: PlotId, embarked: bool) -> Un
         hp: 100,
         movement,
         movement_start: Some(movement),
+        attacks_remaining: 1,
         embarked,
         ..Unit::default()
     });
@@ -89,7 +93,12 @@ fn ice_blocks_checked_and_observed_naval_and_embarked_movement() {
             assert_eq!(sim.game.units.get(unit).unwrap().plot, from);
             sim.game.board.get_mut(to).unwrap().feature = None;
             visibility::refresh_visibility(&sim.rules, &mut sim.game);
-            assert!(sim.player_view().unwrap().allows(&command).unwrap());
+            let admitted = sim.player_view().unwrap().allows(&command).unwrap();
+            assert!(
+                admitted,
+                "{kind} from {from:?} to thawed {terrain:?}: {:?}",
+                sim.validate(ACTOR, &command)
+            );
             sim.execute(ACTOR, command).unwrap();
             assert_eq!(sim.game.units.get(unit).unwrap().plot, to);
         }
