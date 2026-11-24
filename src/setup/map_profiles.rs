@@ -2,6 +2,9 @@ use crate::{hex::Board, ids::PlotId, rng::Rng};
 use serde::{Deserialize, Serialize};
 use std::{ops::Range, str::FromStr};
 
+#[cfg(test)]
+mod stock_pangaea;
+
 /// Landmass generation for a new game.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "kebab-case")]
