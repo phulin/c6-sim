@@ -13,9 +13,11 @@ use std::{
 };
 
 pub mod intelligence;
+mod opening;
 mod unit_sight_events;
 pub mod world_rankings;
 
+pub(crate) use opening::discover_opening_geography;
 use unit_sight_events::{UnitSightEvents, collect_moved_unit_sight};
 
 /// Borrowed public facts about a disclosed player and the actor's access.
@@ -514,6 +516,13 @@ struct SightInterests {
 }
 
 impl SightInterests {
+    fn new(rules: &crate::rules::Ruleset, game: &mut Game) -> Self {
+        Self {
+            rivers: river_names::has_pending_plots(rules, game),
+            volcanoes: crate::environment::pending_volcanoes(rules, game),
+        }
+    }
+
     fn has_discoveries(&self) -> bool {
         self.rivers || !self.volcanoes.is_empty()
     }
@@ -521,6 +530,21 @@ impl SightInterests {
     fn contains(&self, game: &Game, plot: &PlotId) -> bool {
         self.volcanoes.contains(plot)
             || self.rivers && river_names::pending_at(game, *plot).next().is_some()
+    }
+
+    fn discover_at(
+        &self,
+        rules: &crate::rules::Ruleset,
+        game: &mut Game,
+        actor: PlayerId,
+        plot: PlotId,
+    ) {
+        if self.volcanoes.contains(&plot) {
+            crate::environment::discover_volcano(game, actor, plot);
+        }
+        if self.rivers {
+            river_names::discover_at(rules, game, actor, plot);
+        }
     }
 }
 
@@ -742,10 +766,7 @@ fn refresh(
             shared_bases.insert(partner);
         }
     }
-    let interests = SightInterests {
-        rivers: river_names::has_pending_plots(rules, game),
-        volcanoes: crate::environment::pending_volcanoes(rules, game),
-    };
+    let interests = SightInterests::new(rules, game);
     let discoveries = interests.has_discoveries();
     let scout_reports = game
         .systems
@@ -1015,12 +1036,7 @@ fn refresh(
                 .iter()
                 .filter(|addition| addition.owner == id)
             {
-                if interests.volcanoes.contains(&addition.plot) {
-                    crate::environment::discover_volcano(game, id, addition.plot);
-                }
-                if interests.rivers {
-                    river_names::discover_at(rules, game, id, addition.plot);
-                }
+                interests.discover_at(rules, game, id, addition.plot);
             }
         }
         if reporting_scouts {
