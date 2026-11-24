@@ -1,13 +1,13 @@
 use super::{
     SeaLevel, StockMap, largest_landmass,
     stock_pangaea::{
-        GeneratedFeatures, Relief, ReliefSettings, apply_base_terrain, base_relief,
-        boundary_relief, columns, continent_height_field, continents, finish_geography,
-        generate_shoreline, place_natural_wonders, rivers,
+        Relief, ReliefSettings, Shoreline, apply_base_terrain, base_relief, boundary_relief,
+        columns, continent_height_field, continents, finish_geography, generate_shoreline,
+        place_natural_wonders, rivers,
     },
 };
 use crate::{
-    geography::{ContinentStamp, NaturalWonder},
+    geography::{ContinentStamp, NaturalWonder, chokepoints::RegionAnalysis},
     hex::Board,
     ids::PlotId,
     model::{MapSize, Terrain},
@@ -32,6 +32,7 @@ pub(super) struct RiverStage {
     pub(super) volcanoes: Vec<PlotId>,
     base_hills: Vec<bool>,
     biomes: Vec<Terrain>,
+    region_analysis: Option<RegionAnalysis>,
 }
 
 pub(super) fn generate(
@@ -40,7 +41,7 @@ pub(super) fn generate(
     wonder_pool: Option<&BTreeSet<NaturalWonder>>,
     rng: &mut Rng,
 ) -> StockMap {
-    let (stage, features) = generate_through_shoreline(board, config, rng);
+    let (stage, shoreline) = generate_through_shoreline(board, config, rng);
     let natural_wonders = if config.map_size == MapSize::Standard {
         place_natural_wonders(board, &stage.biomes, &stage.volcanoes, wonder_pool, 5, rng)
     } else {
@@ -50,7 +51,7 @@ pub(super) fn generate(
         board,
         &stage.continent_stamps,
         &stage.volcanoes,
-        features,
+        shoreline,
         natural_wonders,
         rng,
     );
@@ -67,17 +68,18 @@ fn generate_through_shoreline(
     board: &mut Board,
     config: &GameConfig,
     rng: &mut Rng,
-) -> (RiverStage, GeneratedFeatures) {
-    let stage = generate_through_rivers(board, rng, config);
-    let features = generate_shoreline(
+) -> (RiverStage, Shoreline) {
+    let mut stage = generate_through_rivers(board, rng, config);
+    let shoreline = generate_shoreline(
         board,
         &stage.base_hills,
         &stage.volcanoes,
         continents::continent_count(config.map_size),
         config.rainfall,
+        stage.region_analysis.take(),
         rng,
     );
-    (stage, features)
+    (stage, shoreline)
 }
 
 pub(super) fn generate_through_rivers(
@@ -87,8 +89,13 @@ pub(super) fn generate_through_rivers(
 ) -> RiverStage {
     let (land, biomes) = generate_base_terrain(board, rng, config);
     let base_hills = board.plots.iter().map(|tile| tile.hills).collect();
+    let mut region_analysis =
+        (config.map_size == MapSize::Standard).then(|| RegionAnalysis::begin(board));
     let continent_stamps = continents::stamp(board, config.map_size, rng);
     let volcanoes = boundary_relief::place(board, &biomes, &continent_stamps, land.world_age, rng);
+    if let Some(analysis) = &mut region_analysis {
+        analysis.refresh_areas(board);
+    }
     rivers::generate(board, rng);
     RiverStage {
         land,
@@ -96,6 +103,7 @@ pub(super) fn generate_through_rivers(
         volcanoes,
         base_hills,
         biomes,
+        region_analysis,
     }
 }
 

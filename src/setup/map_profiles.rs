@@ -1,6 +1,6 @@
 use super::{GameConfig, Temperature};
 use crate::{
-    geography::{ContinentStamp, NaturalWonder, WonderId, WonderInstance},
+    geography::{ContinentStamp, NaturalWonder, WonderId, WonderInstance, map_regions::Partition},
     hex::Board,
     ids::PlotId,
     model::MapSize,
@@ -113,6 +113,7 @@ pub(super) struct StockGeography {
     pub ice_melt_phases: BTreeMap<PlotId, u8>,
     pub natural_wonders: Option<BTreeMap<WonderId, WonderInstance>>,
     pub coastal_lowlands: Option<BTreeMap<PlotId, u8>>,
+    pub map_regions: Option<Partition>,
 }
 
 fn has_stock_dimensions(board: &Board, size: MapSize) -> bool {

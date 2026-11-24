@@ -18,7 +18,7 @@ use super::{SeaLevel, StockGeography, StockMap, largest_landmass};
 use crate::{
     geography::{
         ContinentId, ContinentStamp, NaturalWonder, WonderId, WonderInstance,
-        lake_from_water_knowledge,
+        chokepoints::RegionAnalysis, lake_from_water_knowledge, map_regions::Partition,
     },
     hex::{Board, Hex},
     ids::PlotId,
@@ -89,6 +89,7 @@ pub(super) fn generate(
     let options = MapOptions::resolve(config, rng);
     let (mut land, biomes) = generate_base_terrain_with_biomes(board, rng, &options);
     let is_duel = config.map_size == MapSize::Duel;
+    let mut region_analysis = is_duel.then(|| RegionAnalysis::begin(board));
     let continent_stamps = if is_duel {
         vec![stamp_duel_continent(board, rng)]
     } else {
@@ -99,6 +100,9 @@ pub(super) fn generate(
     } else {
         boundary_relief::place(board, &biomes, &continent_stamps, options.world_age, rng)
     };
+    if let Some(analysis) = &mut region_analysis {
+        analysis.refresh_areas(board);
+    }
     let geography = is_duel.then(|| {
         let base_hills = board
             .plots
@@ -107,14 +111,22 @@ pub(super) fn generate(
             .collect::<Vec<_>>();
         rivers::generate(board, rng);
         // Pangaea rounds 1.5 times the Duel continent count up.
-        let features = generate_shoreline(board, &base_hills, &volcanoes, 2, config.rainfall, rng);
+        let shoreline = generate_shoreline(
+            board,
+            &base_hills,
+            &volcanoes,
+            2,
+            config.rainfall,
+            region_analysis,
+            rng,
+        );
         let natural_wonders =
             place_natural_wonders(board, &biomes, &volcanoes, wonder_pool, 2, rng);
         let geography = finish_geography(
             board,
             &continent_stamps,
             &volcanoes,
-            features,
+            shoreline,
             natural_wonders,
             rng,
         );
@@ -208,30 +220,48 @@ pub(super) struct GeneratedFeatures {
     eligible_land: usize,
 }
 
+pub(super) struct Shoreline {
+    features: GeneratedFeatures,
+    map_regions: Option<Partition>,
+}
+
 pub(super) fn generate_shoreline(
     board: &mut Board,
     base_hills: &[bool],
     volcanoes: &[PlotId],
     large_lake_limit: usize,
     rainfall: Rainfall,
+    mut region_analysis: Option<RegionAnalysis>,
     rng: &mut Rng,
-) -> GeneratedFeatures {
+) -> Shoreline {
     let previous_landmass = cliffs::landmass_sizes(board);
-    lakes::place(board, volcanoes, large_lake_limit, rng);
+    if lakes::place(board, volcanoes, large_lake_limit, rng)
+        && let Some(analysis) = &mut region_analysis
+    {
+        analysis.refresh_areas(board);
+    }
     let eligible_areas = cliffs::cache_area_eligibility(board, &previous_landmass);
     let features = features::generate(board, rainfall, rng);
+    let map_regions = region_analysis.map(|analysis| analysis.finish(board));
     cliffs::generate(board, base_hills, &eligible_areas);
-    features
+    Shoreline {
+        features,
+        map_regions,
+    }
 }
 
 pub(super) fn finish_geography(
     board: &mut Board,
     continent_stamps: &[ContinentStamp],
     volcanoes: &[PlotId],
-    features: GeneratedFeatures,
+    shoreline: Shoreline,
     natural_wonders: Option<BTreeMap<WonderId, WonderInstance>>,
     rng: &mut Rng,
 ) -> StockGeography {
+    let Shoreline {
+        features,
+        map_regions,
+    } = shoreline;
     let coastal_lowlands = natural_wonders.as_ref().map(|wonders| {
         continent_features::place(
             board,
@@ -250,6 +280,7 @@ pub(super) fn finish_geography(
         ice_melt_phases: features.ice_melt_phases,
         natural_wonders,
         coastal_lowlands,
+        map_regions,
     }
 }
 

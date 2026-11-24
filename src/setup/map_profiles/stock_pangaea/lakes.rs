@@ -21,13 +21,15 @@ pub(in crate::setup::map_profiles) fn place(
     volcanoes: &[PlotId],
     large_lake_limit: usize,
     rng: &mut Rng,
-) {
+) -> bool {
     let mut large_lakes = 0;
+    let mut placed = false;
     for index in 0..board.plots.len() {
         let origin = PlotId(index as u32);
         if !eligible(board, volcanoes, origin) || rng.native_below(40) != 0 {
             continue;
         }
+        placed = true;
 
         let mut expansion = Vec::new();
         if large_lakes < large_lake_limit {
@@ -54,6 +56,7 @@ pub(in crate::setup::map_profiles) fn place(
             tile.hills = false;
         }
     }
+    placed
 }
 
 fn eligible(board: &Board, volcanoes: &[PlotId], plot: PlotId) -> bool {

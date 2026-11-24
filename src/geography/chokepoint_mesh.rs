@@ -9,6 +9,7 @@ use crate::{
 
 #[derive(Debug, Default, PartialEq, Eq)]
 pub(super) struct Mesh {
+    #[cfg(test)]
     pub(super) edges: Vec<[Hex; 2]>,
     pub(super) faces: Vec<[Hex; 3]>,
 }
@@ -129,6 +130,7 @@ impl Builder {
             return Mesh::default();
         };
         Mesh {
+            #[cfg(test)]
             edges: segment
                 .edges
                 .into_iter()

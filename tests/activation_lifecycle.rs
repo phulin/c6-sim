@@ -15,6 +15,7 @@ use c6_sim::{
     },
     modifier::{Operation, RecipientCondition, RecipientKind, Rule, Value},
     ordinary_content::{PendingUnitGrant, UnitGrantSource, WonderPlacement, pending_unit_grants},
+    policy::{NpcPolicy, Policy},
     production, query,
     research::{self, ResearchKind, ResearchWork},
     rules::{Ruleset, WonderDef},
@@ -815,6 +816,137 @@ fn play_wet_duel_capital(
     );
     opening_command(replay, actor, Command::SkipUnit { unit: warrior });
     (city, settler, warrior)
+}
+
+#[test]
+fn recorded_wet_duel_regions_place_the_first_barbarian_outpost() {
+    let mut sim = new_wet_duel();
+    let regions = sim.game.systems.geography.map_regions.as_ref().unwrap();
+    let region_order: std::collections::BTreeMap<_, _> = regions
+        .regions
+        .iter()
+        .enumerate()
+        .map(|(index, region)| (region.id, index))
+        .collect();
+    let mut footprints = vec![(u32::MAX, 0); regions.regions.len()];
+    let mut fingerprint = 0xcbf29ce484222325u64;
+    for plot in sim.game.board.ids() {
+        let ordinal = regions.plot_regions.get(&plot).map_or(255, |id| {
+            let index = region_order[id];
+            let (seed, size) = &mut footprints[index];
+            *seed = (*seed).min(plot.0);
+            *size += 1;
+            index as u64
+        });
+        fingerprint = (fingerprint ^ ordinal).wrapping_mul(0x100000001b3);
+    }
+    assert_eq!(
+        footprints,
+        [
+            (29, 5),
+            (59, 365),
+            (102, 17),
+            (160, 21),
+            (379, 5),
+            (534, 4),
+            (535, 9),
+            (728, 1),
+            (804, 1),
+            (849, 1),
+            (895, 1),
+            (940, 1),
+        ]
+    );
+    assert_eq!(fingerprint, 0x59e4f31ab56d85fd);
+    let area = regions.regions[0].area.unwrap();
+    assert_eq!(regions.areas[&area].size, 431);
+    assert!(
+        regions
+            .regions
+            .iter()
+            .all(|region| region.area == Some(area))
+    );
+
+    let mut replay = sim.decision_session();
+    let [america, japan] = [PlayerId(0), PlayerId(1)];
+    let monument = Production::Building("monument".into());
+    play_wet_duel_capital(&mut replay, america, "Washington", &monument);
+    let report = opening_command(&mut replay, america, Command::EndTurn);
+    assert_eq!((report.round, report.next_player), (1, Some(japan)));
+    play_wet_duel_capital(&mut replay, japan, "Kyoto", &monument);
+
+    let mut policy_rng = replay.game().rng.policy.clone();
+    let mut report = opening_command(&mut replay, japan, Command::EndTurn);
+    for (kind, gameplay_state) in [
+        (PlayerKind::FreeCities, 0xa12c7558),
+        (PlayerKind::Barbarian, 0x01de2722),
+    ] {
+        let view = replay.player_view().unwrap();
+        assert_eq!((view.turn(), view.kind()), (1, kind));
+        assert_eq!(replay.game().rng.gameplay.state, gameplay_state);
+        let actor = view.player();
+        let mut policy = NpcPolicy::new(policy_rng.next_u64());
+        while report.next_player == Some(actor) {
+            let view = replay.player_view().unwrap();
+            let command = policy.choose_view(&view).unwrap().unwrap();
+            report = opening_command(&mut replay, actor, command);
+        }
+    }
+    assert_eq!((report.round, report.next_player), (2, Some(america)));
+    let game = replay.game();
+    assert_eq!(game.rng.gameplay.state, 0xc3089770);
+    assert_eq!(
+        game.world.camps.keys().copied().collect::<Vec<_>>(),
+        [PlotId(878)]
+    );
+    let barbarian = player_of_kind(game, PlayerKind::Barbarian);
+    let barbarian = game.players.get(barbarian).unwrap();
+    assert_eq!(barbarian.units.len(), 2);
+    for (kind, plot) in [("spearman", PlotId(878)), ("scout", PlotId(923))] {
+        let unit = barbarian
+            .units
+            .iter()
+            .filter_map(|&id| game.units.get(id))
+            .find(|unit| unit.kind == kind)
+            .unwrap();
+        assert_eq!(unit.plot, plot);
+        assert_eq!(unit.movement, c6_sim::MovementPoints::ZERO);
+    }
+}
+
+#[test]
+fn standard_continents_setup_saves_generated_map_regions() {
+    let rules = Arc::new(Ruleset::stock());
+    let config = GameConfig {
+        map_size: MapSize::Standard,
+        map_profile: MapProfile::Continents,
+        width: 84,
+        height: 54,
+        seed: 591_941,
+        map_seed: Some(917_431),
+        major_players: 8,
+        city_states: 12,
+        ..GameConfig::default()
+    };
+    let game = new_game(&rules, config).unwrap();
+    let sim = Simulator::new(rules.clone(), game).unwrap();
+    let partition = sim.game.systems.geography.map_regions.as_ref().unwrap();
+    assert!(!partition.regions.is_empty());
+    assert!(!partition.plot_regions.is_empty());
+    assert_eq!(
+        partition
+            .areas
+            .values()
+            .map(|area| area.size)
+            .sum::<usize>(),
+        sim.game.board.plots.len()
+    );
+    let saved = sim.snapshot_json().unwrap();
+    let restored = Simulator::from_snapshot_json(rules, &saved).unwrap();
+    assert_eq!(
+        restored.game.systems.geography.map_regions.as_ref(),
+        Some(partition)
+    );
 }
 
 #[test]

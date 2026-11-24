@@ -675,12 +675,13 @@ pub fn new_game_with_roster(
             (mask, Some(snow_line), None, None, None)
         };
     let has_stock_geography = stock_geography.is_some();
-    let (ice_melt_phases, generated_wonders, coastal_lowlands) = stock_geography
+    let (ice_melt_phases, generated_wonders, coastal_lowlands, map_regions) = stock_geography
         .map(|geography| {
             (
                 Some(geography.ice_melt_phases),
                 geography.natural_wonders,
                 geography.coastal_lowlands,
+                geography.map_regions,
             )
         })
         .unwrap_or_default();
@@ -940,6 +941,7 @@ pub fn new_game_with_roster(
     if let Some(wonders) = generated_wonders {
         game.systems.geography.wonders = wonders;
     }
+    game.systems.geography.map_regions = map_regions;
     for plot in stock_villages {
         crate::npc::place_village(&mut game, plot)?;
     }

@@ -1,9 +1,63 @@
-use super::map_regions::AreaId;
-use crate::{
-    hex::{Hex, HexGeometry},
-    ids::PlotId,
+use super::{
+    chokepoint_circumcircle::circumcircle,
+    chokepoint_edge_selection::{AxialQ8, select_edges},
+    chokepoint_graph::{Circle, DualGraph},
+    chokepoint_mesh,
+    map_areas::{self, Assignment},
+    map_regions::{AreaId, Partition},
+    region_partition,
 };
-use std::collections::BTreeSet;
+use crate::{
+    hex::{Board, Hex, HexGeometry},
+    ids::PlotId,
+    model::{Feature, Plot},
+    query::is_passable_land,
+};
+use std::collections::{BTreeMap, BTreeSet};
+
+/// State retained between the two stock analyses during map setup.
+pub(crate) struct RegionAnalysis {
+    areas: Assignment,
+    chokepoints: Chokepoints,
+}
+
+impl RegionAnalysis {
+    pub(crate) fn begin(board: &Board) -> Self {
+        let areas = capture_areas(board);
+        let mut chokepoints = Chokepoints::default();
+        chokepoints.analyze_board(board, &areas);
+        Self { areas, chokepoints }
+    }
+
+    pub(crate) fn refresh_areas(&mut self, board: &Board) {
+        self.areas = capture_areas(board);
+    }
+
+    pub(crate) fn finish(mut self, board: &Board) -> Partition {
+        self.chokepoints.analyze_board(board, &self.areas);
+        let passable_land_areas: Vec<_> = board
+            .plots
+            .iter()
+            .zip(&self.areas.plot_areas)
+            .map(|(tile, &area)| is_open_land(tile).then_some(area))
+            .collect();
+        region_partition::build(
+            board,
+            &passable_land_areas,
+            self.areas.areas,
+            &self.chokepoints.lines,
+            &self.chokepoints.active,
+        )
+    }
+}
+
+fn capture_areas(board: &Board) -> Assignment {
+    map_areas::assign(board, &BTreeMap::new()).expect("valid stock map during Area assignment")
+}
+
+fn is_open_land(tile: &Plot) -> bool {
+    is_passable_land(tile) && tile.feature != Some(Feature::Ice)
+}
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) struct ChokepointLine {
@@ -21,6 +75,45 @@ pub(crate) struct Chokepoints {
 }
 
 impl Chokepoints {
+    fn analyze_board(&mut self, board: &Board, areas: &Assignment) {
+        let geometry = board.geometry();
+        let obstacle = |plot: PlotId| !is_open_land(&board.plots[plot.0 as usize]);
+        let mesh = chokepoint_mesh::build(geometry, obstacle);
+        let mut graph = DualGraph::from_faces(mesh.faces.iter().copied().map(|face| {
+            let circle = circumcircle(face).map(|circle| Circle {
+                center: circle.center,
+                radius: circle.radius,
+            });
+            (face, circle)
+        }));
+        graph.remove_isolated_cells();
+        graph.refine_radii(board, obstacle);
+        graph.prune_leaves();
+        graph.mark_regions();
+        graph.find_chokepoints();
+        graph.remove_unused_cells();
+        graph.merge_regions();
+        let center = |index: usize| {
+            let [q, r] = graph.cells[index].circle.center;
+            AxialQ8 { q, r }
+        };
+        let segments = graph
+            .cells
+            .iter()
+            .enumerate()
+            .filter(|(_, cell)| cell.is_chokepoint)
+            .flat_map(|(index, cell)| {
+                let endpoint_pairs: Vec<_> = cell
+                    .region_pairs
+                    .iter()
+                    .map(|&[first, second]| (center(first), center(second)))
+                    .collect();
+                select_edges(&mesh.faces, center(index), cell.is_region, &endpoint_pairs)
+            })
+            .filter_map(|(first, last)| Some([geometry.id_at(first)?, geometry.id_at(last)?]));
+        self.analyze(geometry, |plot| areas.area_at(plot), segments);
+    }
+
     pub(crate) fn analyze(
         &mut self,
         geometry: HexGeometry,
