@@ -3290,6 +3290,17 @@ fn found_city(
         founded_turn: game.turn,
         ..City::default()
     };
+    let starting_walls = (player.kind == PlayerKind::CityState
+        && crate::setup::city_states_start_with_settler(rules, game.world.start_era)
+        && game
+            .world
+            .difficulty
+            .is_some_and(|d| d.level.city_state_walls())
+        && rules
+            .buildings
+            .get("ancient_walls")
+            .is_some_and(|walls| walls.district == "city_center"))
+    .then(|| "ancient_walls".into());
     let buildings = civilization::founding_buildings(rules, player, first_city)
         .into_iter()
         .chain(crate::setup::start_era::free_buildings(
@@ -3298,6 +3309,7 @@ fn found_city(
             player,
             "city_center",
         ))
+        .chain(starting_walls)
         .collect();
     if !stock && game.board.get(plot).unwrap().feature != Some(Feature::Floodplains) {
         crate::vegetation::set_feature(game, plot, None);

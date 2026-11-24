@@ -236,6 +236,17 @@ fn place_ocean_starts(
     if ocean_players.is_empty() {
         return;
     }
+    let city_sites: Vec<_> = game
+        .cities
+        .iter()
+        .map(|(_, city)| city.plot)
+        .chain(
+            game.players
+                .iter()
+                .filter(|(_, p)| p.kind == PlayerKind::CityState && p.cities.is_empty())
+                .map(|(id, _)| land_starts[id.0 as usize]),
+        )
+        .collect();
 
     let blocked: BTreeSet<_> = game
         .units
@@ -260,10 +271,9 @@ fn place_ocean_starts(
     for p in board.ids().filter(|&p| open(p)) {
         if mainland.is_none_or(|land| land[p.0 as usize])
             && crate::query::is_passable_land(board.get(p).unwrap())
-            && game
-                .cities
+            && city_sites
                 .iter()
-                .all(|(_, c)| board.distance(p, c.plot).unwrap() >= 4)
+                .all(|&start| board.distance(p, start).unwrap() >= 4)
         {
             steps[p.0 as usize] = 0;
             frontier.push_back(p);
@@ -517,6 +527,10 @@ fn place_opening_floodplains(
     }
 }
 
+pub(crate) fn city_states_start_with_settler(rules: &Ruleset, era: StartEra) -> bool {
+    rules.id == crate::content::STOCK_RULESET_ID && era.is_ancient()
+}
+
 /// Explicit roster order is player order. Identities may repeat for mirror matches.
 /// Default setup chooses distinct catalog identities in stable key order.
 pub fn new_game_with_roster(
@@ -715,7 +729,11 @@ pub fn new_game_with_roster(
             })
         })
         .collect::<Result<_, String>>()?;
-    let city_state_roster = game_difficulty::city_state_roster(config.start_era, difficulty);
+    let city_states_start_with_settler = city_states_start_with_settler(rules, config.start_era);
+    let mut city_state_roster = game_difficulty::city_state_roster(config.start_era, difficulty);
+    if city_states_start_with_settler {
+        city_state_roster.units.insert(0, ("settler", 1));
+    }
     if config.city_states > 0
         && city_state_roster.founding_trader
         && !rules.units.contains_key("trader")
@@ -950,6 +968,16 @@ pub fn new_game_with_roster(
                     },
                 );
             }
+        } else if city_states_start_with_settler {
+            start_era::place_roster(
+                rules,
+                &mut game,
+                owner,
+                *start,
+                &starts,
+                &city_state_roster.units,
+                false,
+            )?;
         } else {
             let territory = std::iter::once(*start)
                 .chain(game.board.neighbors(*start))

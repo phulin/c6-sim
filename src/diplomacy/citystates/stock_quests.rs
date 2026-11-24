@@ -52,7 +52,10 @@ pub(super) fn attempt_issue(rules: &Ruleset, game: &mut Game, issuer: PlayerId, 
     let Some(state) = game.systems.diplomacy.city_states.get(&issuer) else {
         return;
     };
-    if quest_issuer(game, issuer).is_none()
+    if !game
+        .players
+        .get(issuer)
+        .is_some_and(|player| player.alive && player.kind == PlayerKind::CityState)
         || !contact(game, issuer, major)
         || crate::systems::is_at_war(game, issuer, major)
         || state.quests.contains_key(&major)

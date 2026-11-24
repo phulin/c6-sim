@@ -256,6 +256,40 @@ fn stock_starting_faith_floors_speed_scaled_grants_for_majors_and_city_states() 
 }
 
 #[test]
+fn authored_ancient_city_states_still_start_with_their_capitals() {
+    let mut rules = Ruleset::stock();
+    rules.id = "authored-city-state-opening".into();
+    let game = new_game_with_roster(
+        &rules,
+        GameConfig {
+            major_players: 1,
+            city_states: 1,
+            city_state_pool: Some(vec!["geneva".into()]),
+            barbarians: false,
+            ..GameConfig::default()
+        },
+        &[CivilizationSelection {
+            civilization: "rome".into(),
+            leader: "trajan".into(),
+        }],
+    )
+    .unwrap();
+    let player = game.players.get(PlayerId(1)).unwrap();
+    let capital = player.capital.unwrap();
+    assert_eq!(player.cities, [capital]);
+    let city = game.cities.get(capital).unwrap();
+    assert_eq!((city.name.as_str(), city.founded_turn), ("Geneva", 1));
+    assert_eq!(player.units.len(), 2);
+    assert!(
+        player
+            .units
+            .iter()
+            .all(|&unit| game.units.get(unit).unwrap().kind == "warrior")
+    );
+    Simulator::new(Arc::new(rules), game).unwrap();
+}
+
+#[test]
 fn opening_combat_history_is_independent_of_the_units_on_the_map() {
     let rules = Ruleset::stock();
     let game = new_game_with_roster(

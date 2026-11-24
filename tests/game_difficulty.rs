@@ -6,6 +6,7 @@ use c6_sim::{
     geography::Discovery,
     ids::{CityId, PlayerId},
     model::{DistrictLayout, Game, PlayerKind, Production},
+    policy::{NpcPolicy, Policy},
     production, query,
     rules::{AttackMode, Ruleset},
     setup::{BuilderGrant, GameSpeed, StartEra, new_game_with_roster},
@@ -141,7 +142,7 @@ fn omitted_difficulty_keeps_symmetric_legacy_saves_and_prince_enables_opponent_b
 }
 
 #[test]
-fn deity_roles_drive_starting_rosters_walls_combat_and_xp() {
+fn deity_roles_drive_starting_rosters_combat_and_xp() {
     let rules = Ruleset::stock();
     let selected = GameConfig {
         difficulty_human: Some(SECOND),
@@ -153,8 +154,7 @@ fn deity_roles_drive_starting_rosters_walls_combat_and_xp() {
         serde_json::to_vec(&game(&rules, selected)).unwrap()
     );
     let city_state = player_of_kind(&hard, PlayerKind::CityState);
-    let city = hard.players.get(city_state).unwrap().cities[0];
-    assert_eq!(fortifications::city_remaining(&rules, &hard, city), 100);
+    assert!(hard.players.get(city_state).unwrap().cities.is_empty());
     assert_eq!(unit_count(&hard, FIRST, "settler"), 3);
     assert_eq!(unit_count(&hard, FIRST, "warrior"), 5);
     assert_eq!(unit_count(&hard, FIRST, "builder"), 2);
@@ -258,6 +258,20 @@ fn found_capital(sim: &mut Simulator, actor: PlayerId) -> CityId {
     sim.game.players.get(actor).unwrap().cities[0]
 }
 
+fn finish_major_opening(sim: &mut Simulator, actor: PlayerId) {
+    for order in [
+        Command::ChooseResearch {
+            technology: "pottery".into(),
+        },
+        Command::ChooseCivic {
+            civic: "code_of_laws".into(),
+        },
+        Command::EndTurn,
+    ] {
+        sim.execute(actor, order).unwrap();
+    }
+}
+
 #[test]
 fn high_difficulty_city_states_deploy_ancient_warriors_on_separate_plots() {
     let rules = Arc::new(Ruleset::stock());
@@ -273,21 +287,237 @@ fn high_difficulty_city_states_deploy_ancient_warriors_on_separate_plots() {
         let game = game(&rules, config(difficulty));
         let city_state = player_of_kind(&game, PlayerKind::CityState);
         let player = game.players.get(city_state).unwrap();
-        let city = game.cities.get(player.cities[0]).unwrap();
         let units: Vec<_> = player
             .units
             .iter()
             .map(|&id| game.units.get(id).unwrap())
             .collect();
-        let occupied: BTreeSet<_> = units.iter().map(|u| u.plot).collect();
-        assert_eq!(units.len(), count, "{difficulty:?}");
+        let settlers: Vec<_> = units.iter().filter(|unit| unit.kind == "settler").collect();
+        assert_eq!(settlers.len(), 1, "{difficulty:?}");
+        let start = settlers[0].plot;
+        let occupied: BTreeSet<_> = units
+            .iter()
+            .filter_map(|unit| (unit.kind == "warrior").then_some(unit.plot))
+            .collect();
+        assert_eq!(units.len(), count + 1, "{difficulty:?}");
         assert_eq!(occupied.len(), count, "{difficulty:?}");
-        assert!(occupied.contains(&city.plot));
-        assert!(units.iter().all(|unit| {
-            unit.kind == "warrior" && game.board.distance(unit.plot, city.plot).unwrap() <= 2
-        }));
+        assert!(occupied.contains(&start));
+        assert!(
+            occupied
+                .iter()
+                .all(|&plot| game.board.distance(plot, start).unwrap() <= 2)
+        );
         Simulator::new(rules.clone(), game).unwrap();
     }
+}
+
+#[test]
+fn stock_ancient_city_state_founds_its_capital_on_its_first_activation() {
+    let rules = Arc::new(Ruleset::stock());
+    let game = game(
+        &rules,
+        GameConfig {
+            city_state_pool: Some(vec!["geneva".into()]),
+            ..config(Some(GameDifficulty::Prince))
+        },
+    );
+    let city_state = player_of_kind(&game, PlayerKind::CityState);
+    let free_cities = player_of_kind(&game, PlayerKind::FreeCities);
+    let (settler, unit) = game
+        .units
+        .iter()
+        .find(|(_, unit)| unit.owner == city_state && unit.kind == "settler")
+        .unwrap();
+    let plot = unit.plot;
+    assert_eq!(unit.opening_settler_for, None);
+    let mut sim = Simulator::new(rules.clone(), game).unwrap();
+    let command = Command::FoundCity {
+        settler,
+        name: "Geneva".into(),
+    };
+    assert!(sim.validate(city_state, &command).is_err());
+
+    for (actor, next) in [(FIRST, SECOND), (SECOND, city_state)] {
+        assert_eq!(sim.game.active_player, actor);
+        let player = sim.game.players.get(city_state).unwrap();
+        assert!(player.alive);
+        assert_eq!(player.units.len(), 3);
+        assert!(player.cities.is_empty());
+        assert_eq!(player.capital, None);
+        assert_eq!(player.capital_identity, None);
+        let center = sim.game.board.get(plot).unwrap();
+        assert_eq!(
+            (center.owner, center.city, center.district),
+            (None, None, None)
+        );
+        finish_major_opening(&mut sim, actor);
+        assert_eq!((sim.game.turn, sim.game.active_player), (1, next));
+    }
+
+    let state = &sim.game.systems.diplomacy.city_states[&city_state];
+    assert!(state.quests.is_empty());
+    assert!(
+        !sim.game
+            .systems
+            .geography
+            .city_home_continents
+            .contains_key(&city_state)
+    );
+    assert!(sim.game.players.get(city_state).unwrap().cities.is_empty());
+    assert_eq!(
+        query::player_recurring_science(&rules, &sim.game, city_state),
+        0
+    );
+    assert_eq!(
+        query::player_recurring_culture(&rules, &sim.game, city_state),
+        0
+    );
+    let player = sim.game.players.get(city_state).unwrap();
+    assert_eq!((player.gold.cents(), player.faith.hundredths()), (1000, 0));
+    let view = sim.player_view().unwrap();
+    assert!(view.allows(&command).unwrap());
+    assert_eq!(
+        NpcPolicy::new(37).choose_view(&view).unwrap(),
+        Some(command.clone())
+    );
+    let report = sim.execute(city_state, command).unwrap();
+    assert!(report.events.iter().any(|event| event == "Founded Geneva"));
+    assert_eq!((report.round, report.next_player), (1, Some(city_state)));
+
+    let player = sim.game.players.get(city_state).unwrap();
+    let capital = player.capital.unwrap();
+    assert_eq!(player.cities, [capital]);
+    assert_eq!(player.capital_identity.unwrap().first_founded_plot, plot);
+    assert_eq!(player.capital_identity.unwrap().domination_city, capital);
+    assert_eq!(
+        sim.game.systems.geography.city_home_continents[&city_state],
+        c6_sim::geography::continent(&sim.game, plot)
+    );
+    assert_eq!((player.gold.cents(), player.faith.hundredths()), (1000, 0));
+    let city = sim.game.cities.get(capital).unwrap();
+    assert_eq!(
+        (city.plot, city.population, city.founded_turn),
+        (plot, 1, 1)
+    );
+    assert_eq!(city.name, "Geneva");
+    assert_eq!(production::progress(&sim.game, capital), 0);
+    assert_eq!(
+        fortifications::city_remaining(&rules, &sim.game, capital),
+        0
+    );
+    assert!(
+        sim.player_view()
+            .unwrap()
+            .founding_options()
+            .next()
+            .is_none()
+    );
+
+    sim.execute(city_state, Command::EndTurn).unwrap();
+    sim.execute(free_cities, Command::EndTurn).unwrap();
+    assert_eq!((sim.game.turn, sim.game.active_player), (2, FIRST));
+    assert_eq!(sim.game.players.get(city_state).unwrap().units.len(), 2);
+    assert!(sim.game.units.get(settler).is_none());
+}
+
+#[test]
+fn high_difficulty_ancient_city_states_receive_walls_when_they_found_their_capitals() {
+    let rules = Arc::new(Ruleset::stock());
+    for difficulty in [GameDifficulty::Immortal, GameDifficulty::Deity] {
+        let mut sim =
+            Simulator::new(rules.clone(), game(&rules, config(Some(difficulty)))).unwrap();
+        assert!(sim.game.cities.is_empty());
+        assert!(sim.game.districts.is_empty());
+        finish_major_opening(&mut sim, FIRST);
+        finish_major_opening(&mut sim, SECOND);
+        let actor = sim.game.active_player;
+        assert_eq!(
+            sim.game.players.get(actor).unwrap().kind,
+            PlayerKind::CityState
+        );
+        let command = NpcPolicy::new(37)
+            .choose_view(&sim.player_view().unwrap())
+            .unwrap()
+            .unwrap();
+        assert!(matches!(command, Command::FoundCity { .. }));
+        sim.execute(actor, command).unwrap();
+        let player = sim.game.players.get(actor).unwrap();
+        assert!(!player.technologies.contains("masonry"));
+        let capital = player.capital.unwrap();
+        let center = sim.game.cities.get(capital).unwrap().districts[0];
+        assert!(
+            sim.game
+                .districts
+                .get(center)
+                .unwrap()
+                .building_operational("ancient_walls")
+        );
+        assert_eq!(
+            fortifications::city_remaining(&rules, &sim.game, capital),
+            100
+        );
+    }
+}
+
+#[test]
+fn first_contact_with_a_cityless_stock_city_state_can_award_an_envoy_and_a_quest() {
+    let rules = Arc::new(Ruleset::stock());
+    let mut game = game(&rules, config(Some(GameDifficulty::Prince)));
+    let city_state = player_of_kind(&game, PlayerKind::CityState);
+    assert!(game.players.get(city_state).unwrap().cities.is_empty());
+    assert!(!game.players.get(FIRST).unwrap().met.contains(&city_state));
+    let site = game.systems.culture.people_effects.starting_plots[&city_state];
+    let approach = game
+        .board
+        .neighbors(site)
+        .into_iter()
+        .find(|&plot| {
+            query::is_passable_land(game.board.get(plot).unwrap())
+                && game.units.iter().all(|(_, unit)| unit.plot != plot)
+        })
+        .unwrap();
+    let warrior = game
+        .units
+        .iter()
+        .find(|(_, unit)| unit.owner == FIRST && unit.kind == "warrior")
+        .unwrap()
+        .0;
+    game.units.get_mut(warrior).unwrap().plot = approach;
+    c6_sim::visibility::refresh_visibility(&rules, &mut game);
+
+    assert!(game.players.get(FIRST).unwrap().met.contains(&city_state));
+    assert_eq!(game.systems.diplomacy.first_meet_envoys[&city_state], FIRST);
+    assert_eq!(game.players.get(FIRST).unwrap().envoys[&city_state], 1);
+    let quest = game.systems.diplomacy.city_states[&city_state].quests[&FIRST].clone();
+    let mut sim = Simulator::new(rules.clone(), game).unwrap();
+    let view = sim.player_view().unwrap();
+    assert!(view.is_visible(site));
+    let known_site = view.known_plot(site).unwrap();
+    assert_eq!((known_site.owner, known_site.city), (None, None));
+    let snapshot = sim.snapshot_json().unwrap();
+    sim = Simulator::from_snapshot_json(rules, &snapshot).unwrap();
+    assert_eq!(
+        sim.game.systems.diplomacy.city_states[&city_state].quests[&FIRST],
+        quest
+    );
+
+    finish_major_opening(&mut sim, FIRST);
+    finish_major_opening(&mut sim, SECOND);
+    let order = NpcPolicy::new(37)
+        .choose_view(&sim.player_view().unwrap())
+        .unwrap()
+        .unwrap();
+    sim.execute(city_state, order).unwrap();
+    assert_eq!(
+        sim.game.systems.diplomacy.city_states[&city_state].quests[&FIRST],
+        quest
+    );
+    let city = sim.game.players.get(city_state).unwrap().capital.unwrap();
+    let known_site = &sim.game.players.get(FIRST).unwrap().known_plots[&site];
+    assert_eq!(
+        (known_site.owner, known_site.city),
+        (Some(city_state), Some(city))
+    );
 }
 
 #[test]

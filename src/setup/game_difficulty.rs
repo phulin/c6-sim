@@ -101,7 +101,7 @@ impl GameDifficulty {
         }
     }
 
-    pub(super) fn city_state_walls(self) -> bool {
+    pub(crate) fn city_state_walls(self) -> bool {
         matches!(self, Self::Immortal | Self::Deity)
     }
 }

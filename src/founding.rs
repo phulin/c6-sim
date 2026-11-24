@@ -5,7 +5,7 @@
 use crate::{
     hex::Hex,
     ids::{CityId, PlayerId, PlotId, UnitId},
-    model::{Feature, Game, PlayerKind, Plot, Terrain},
+    model::{Feature, Game, Player, PlayerKind, Plot, Terrain},
     rules::Ruleset,
 };
 use serde::{Deserialize, Serialize};
@@ -28,7 +28,9 @@ impl Blocker {
     pub(crate) fn message(self) -> &'static str {
         match self {
             Self::Policy => "current policy forbids founding",
-            Self::PlayerKind => "only major civilizations may found cities",
+            Self::PlayerKind => {
+                "only major civilizations and eligible City-States may found cities"
+            }
             Self::UnitUnavailable => "unit cannot found a city",
             Self::NoMovement => "unit cannot found a city without movement",
             Self::NaturalWonder => "natural wonder cannot host a city",
@@ -53,6 +55,14 @@ impl Assessment {
     }
 }
 
+pub(crate) fn player_can_found(rules: &Ruleset, game: &Game, player: &Player) -> bool {
+    player.kind == PlayerKind::Major
+        || (player.kind == PlayerKind::CityState
+            && crate::setup::city_states_start_with_settler(rules, game.world.start_era)
+            && player.cities.is_empty()
+            && player.capital_identity.is_none())
+}
+
 /// Only an owned unit capable of founding receives a permission fact. There is
 /// deliberately no observation API for testing arbitrary remote plots.
 pub(crate) fn assess(
@@ -71,7 +81,7 @@ pub(crate) fn assess(
     })?;
     let blocker = if crate::ordinary_content::no_settlers(rules, game, actor) {
         Some(Blocker::Policy)
-    } else if p.kind != PlayerKind::Major {
+    } else if !player_can_found(rules, game, p) {
         Some(Blocker::PlayerKind)
     } else if crate::trade::is_active_trader(game, unit) {
         Some(Blocker::UnitUnavailable)

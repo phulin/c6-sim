@@ -971,12 +971,18 @@ impl<'g> PlayerView<'g> {
         FoundCityOptions {
             settler,
             name: city_name_constraint(),
-            suggested_name: format!("City {}", self.player.cities.len() + 1),
+            suggested_name: if self.kind() == PlayerKind::CityState {
+                self.player.name.clone()
+            } else {
+                format!("City {}", self.player.cities.len() + 1)
+            },
         }
     }
 
     fn can_offer_founding(&self) -> bool {
-        self.is_alive() && self.kind() == PlayerKind::Major && self.can_offer_unit_orders()
+        self.is_alive()
+            && crate::founding::player_can_found(self.rules, self.game, self.player)
+            && self.can_offer_unit_orders()
     }
 
     fn founder_available(&self, settler: UnitId, unit: &Unit) -> bool {
