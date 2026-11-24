@@ -892,6 +892,25 @@ fn simultaneous_siphons_each_pay_out_and_share_the_city_income_cap() {
     let state = serde_json::to_value(&transferred.systems.espionage).unwrap();
     assert!(state.get("siphon_debt").is_none());
 
+    let check_withholding = |sim: &mut Simulator, withheld: i32| {
+        // Replay the same opening without Siphon Funds debt so both Treasury
+        // balances include the same fractional Gold carried across activations.
+        let mut control = Simulator {
+            rules: sim.rules.clone(),
+            game: sim.game.clone(),
+        };
+        let mut state = serde_json::to_value(&control.game.systems.espionage).unwrap();
+        state.as_object_mut().unwrap().remove("siphon_debt");
+        control.game.systems.espionage = serde_json::from_value(state).unwrap();
+        end_activation(&mut control);
+        let mut expected = control.game.players.get(defender).unwrap().gold;
+        expected.add_cents(-i64::from(withheld));
+
+        end_activation(sim);
+        assert_eq!(sim.game.active_player, defender);
+        assert_eq!(sim.game.players.get(defender).unwrap().gold, expected);
+    };
+
     let mut remaining = first_payout + second_payout;
     while remaining > 0 {
         assert!(
@@ -899,14 +918,10 @@ fn simultaneous_siphons_each_pay_out_and_share_the_city_income_cap() {
             "overlapping repayments did not finish"
         );
         assert_eq!(sim.game.active_player, second);
-        let income = budget_income(&sim, defender);
         let city_gold = query::city_yields(&sim.rules, &sim.game, city).gold;
         assert_ne!(city_gold % 100, 0);
         let withheld = remaining.min(city_gold / 100 * 100);
-        let before = gold(&sim, defender);
-        end_activation(&mut sim);
-        assert_eq!(sim.game.active_player, defender);
-        assert_eq!(gold(&sim, defender) - before, income - withheld);
+        check_withholding(&mut sim, withheld);
         if sim.game.turn == due {
             assert!(withheld > 0);
             sim = resume(&sim);
@@ -940,11 +955,7 @@ fn simultaneous_siphons_each_pay_out_and_share_the_city_income_cap() {
             .unwrap();
         }
     }
-    let income = budget_income(&sim, defender);
-    let before = gold(&sim, defender);
-    end_activation(&mut sim);
-    assert_eq!(sim.game.active_player, defender);
-    assert_eq!(gold(&sim, defender), before + income);
+    check_withholding(&mut sim, 0);
     let state = serde_json::to_value(&sim.game.systems.espionage).unwrap();
     assert!(state.get("siphon_debt").is_none());
 }
