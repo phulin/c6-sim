@@ -2,7 +2,9 @@
 
 ## Map generation
 
-Map profiles set the shape of land and water on a generated hex board. Most wrap east–west. Inland Sea and Tilted Axis use hard edges. The same seed and settings reproduce layout and starts. The generator can reject a board that lacks enough legal, sufficiently separated starts for the roster. [Civilization VI setup manual](https://cdn.akamai.steamstatic.com/steam/apps/289070/manuals/CIV_VI_25TH_ONLINE_MANUAL_ENG.pdf#page=15)
+Duel Pangaea and Standard-size Continents are the targets for matching stock Civilization VI map generation. The other profile and size combinations are available for custom scenarios.
+
+Map profiles set the shape of land and water on a generated hex board. Most wrap east–west. Inland Sea and Tilted Axis use hard edges. In the simulator, the same seed and settings reproduce layout and starts. The generator can reject a board that lacks enough legal, sufficiently separated starts for the roster. [Civilization VI setup manual](https://cdn.akamai.steamstatic.com/steam/apps/289070/manuals/CIV_VI_25TH_ONLINE_MANUAL_ENG.pdf#page=15)
 
 | Map profiles | Land and water layout |
 | --- | --- |

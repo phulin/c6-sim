@@ -7,7 +7,7 @@
 
 ## Gameplay
 
-The stock rules cover ordinary Gathering Storm-style matches through the Future Era. Use the guides below for details where the simulator's formulas, timing or support differ. The optional Monopolies and Corporations mode has an executable subset. Official scenarios, other optional modes, multiplayer networking, mods, official maps and Civilization VI save files are outside the supported scope.
+The stock rules cover ordinary Gathering Storm-style matches through the Future Era. Map generation fidelity work focuses on Duel Pangaea and Standard-size Continents. Other profiles and sizes are available for custom scenarios. Use the guides below for details where the simulator's formulas, timing or support differ. The optional Monopolies and Corporations mode has an executable subset. Official scenarios, other optional modes, multiplayer networking, mods, and importing official maps or Civilization VI save files are outside the supported scope.
 
 | Guide | Topics |
 | --- | --- |
