@@ -822,16 +822,41 @@ fn routed_civilian_capture_uses_the_last_transit_waypoint_as_the_shore() {
     for plot in [from, to] {
         game.board.get_mut(plot).unwrap().terrain = Terrain::Coast;
     }
+    // The coastal City Center lets the Warrior afford both shore transitions.
+    let city = game.cities.insert(City {
+        owner: actor,
+        founder: actor,
+        plot: shore,
+        hp: 200,
+        population: 1,
+        loyalty: 100,
+        territory: [shore].into(),
+        production: Some(Production::Unit("scout".into())),
+        ..Default::default()
+    });
+    let center = game.districts.insert(District {
+        city,
+        kind: "city_center".into(),
+        plot: shore,
+        ..Default::default()
+    });
+    game.cities.get_mut(city).unwrap().districts.push(center);
+    game.players.get_mut(actor).unwrap().cities.push(city);
+    let tile = game.board.get_mut(shore).unwrap();
+    tile.city = Some(city);
+    tile.district = Some(center);
+    tile.owner = Some(actor);
     game.players
         .get_mut(actor)
         .unwrap()
         .technologies
         .insert("shipbuilding".into());
     let mover = unit(&mut game, actor.0, "warrior", from);
+    game.units.get_mut(mover).unwrap().embarked = true;
+    let allowance = unit_stats(&rules, &game, mover).unwrap().movement;
     let warrior = game.units.get_mut(mover).unwrap();
-    warrior.embarked = true;
-    warrior.movement = MovementPoints::from_whole(8);
-    warrior.movement_start = Some(warrior.movement);
+    warrior.movement = allowance;
+    warrior.movement_start = Some(allowance);
     unit(&mut game, actor.0, "warrior", shore);
     let target = unit(&mut game, 1, "builder", to);
     game.units.get_mut(target).unwrap().embarked = true;
@@ -840,6 +865,10 @@ fn routed_civilian_capture_uses_the_last_transit_waypoint_as_the_shore() {
         rules: Arc::new(rules),
         game,
     };
+    assert_eq!(
+        sim.player_view().unwrap().plan_move_to(mover, to),
+        Some(vec![shore, to])
+    );
     sim.execute(
         actor,
         EngineCommand::MoveTo {
@@ -850,6 +879,10 @@ fn routed_civilian_capture_uses_the_last_transit_waypoint_as_the_shore() {
     .unwrap();
     assert_eq!(sim.game.units.get(mover).unwrap().plot, to);
     assert!(sim.game.units.get(mover).unwrap().embarked);
+    assert_eq!(
+        sim.game.units.get(mover).unwrap().movement,
+        MovementPoints::ZERO
+    );
     assert!(!sim.game.units.contains(target));
     assert!(
         sim.game
