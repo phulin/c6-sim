@@ -21,6 +21,56 @@ pub enum ConstructionCategory {
     Repairs,
 }
 
+impl ConstructionCategory {
+    // Declaration order also indexes the compiled category flags.
+    pub(crate) const ALL: [Self; 6] = [
+        Self::Units,
+        Self::Buildings,
+        Self::Projects,
+        Self::Districts,
+        Self::Wonders,
+        Self::Repairs,
+    ];
+
+    pub(crate) fn needs_luxuries(self, rules: &Ruleset) -> bool {
+        let needs_luxury = |requirements| luxury_requirement(rules, requirements);
+        match self {
+            Self::Units => rules.units.values().any(|d| needs_luxury(&d.requirements)),
+            Self::Buildings => rules
+                .buildings
+                .values()
+                .any(|d| needs_luxury(&d.requirements)),
+            Self::Projects => rules
+                .projects
+                .values()
+                .any(|d| needs_luxury(&d.requirements)),
+            Self::Districts => rules
+                .districts
+                .values()
+                .any(|d| needs_luxury(&d.requirements)),
+            Self::Wonders => {
+                rules
+                    .wonders
+                    .values()
+                    .any(|d| needs_luxury(&d.requirements))
+                    || rules
+                        .districts
+                        .values()
+                        .any(|d| d.naval_passage && needs_luxury(&d.requirements))
+            }
+            Self::Repairs => false,
+        }
+    }
+}
+
+fn luxury_requirement(rules: &Ruleset, requirements: &crate::rules::Requirements) -> bool {
+    requirements
+        .resource
+        .as_ref()
+        .and_then(|key| rules.resources.get(key))
+        .is_some_and(|resource| resource.class == crate::rules::ResourceClass::Luxury)
+}
+
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct ConstructionChoice {
     pub availability: Availability,
@@ -313,14 +363,6 @@ impl<'a, 'r: 'a> ConstructionView<'a, 'r> {
                     .is_some_and(|h| h.fallout_until > game.turn))
     }
 
-    fn luxury_requirement(&self, requirements: &crate::rules::Requirements) -> bool {
-        requirements
-            .resource
-            .as_ref()
-            .and_then(|key| self.quotes.rules.resources.get(key))
-            .is_some_and(|resource| resource.class == crate::rules::ResourceClass::Luxury)
-    }
-
     fn content_for(&self, item: &Production) -> ContentAccess<'_> {
         let rules = self.quotes.rules;
         let needs_luxuries = match item {
@@ -331,7 +373,7 @@ impl<'a, 'r: 'a> ConstructionView<'a, 'r> {
                     let Some(def) = rules.units.get(kind).filter(|_| visited.insert(kind)) else {
                         break false;
                     };
-                    if self.luxury_requirement(&def.requirements) {
+                    if luxury_requirement(rules, &def.requirements) {
                         break true;
                     }
                     let Some(base) = def.upgrades_to.as_deref() else {
@@ -342,22 +384,22 @@ impl<'a, 'r: 'a> ConstructionView<'a, 'r> {
                 }
             }
             Production::Building(key) => building_definition(rules, self.catalog.as_ref(), key)
-                .is_some_and(|def| self.luxury_requirement(&def.requirements)),
+                .is_some_and(|def| luxury_requirement(rules, &def.requirements)),
             Production::Project(key) => rules
                 .projects
                 .get(key.as_str())
-                .is_some_and(|def| self.luxury_requirement(&def.requirements)),
+                .is_some_and(|def| luxury_requirement(rules, &def.requirements)),
             Production::District { kind, .. } => {
                 district_definition(rules, self.catalog.as_ref(), kind)
-                    .is_some_and(|def| self.luxury_requirement(&def.requirements))
+                    .is_some_and(|def| luxury_requirement(rules, &def.requirements))
             }
             Production::Wonder { kind, .. } => {
                 wonder_definition(rules, self.catalog.as_ref(), kind).is_some_and(|def| {
-                    self.luxury_requirement(&def.requirements)
+                    luxury_requirement(rules, &def.requirements)
                         || def.has_canal_layout()
                             && rules.districts.values().any(|district| {
                                 district.naval_passage
-                                    && self.luxury_requirement(&district.requirements)
+                                    && luxury_requirement(rules, &district.requirements)
                             })
                 })
             }
@@ -367,44 +409,15 @@ impl<'a, 'r: 'a> ConstructionView<'a, 'r> {
     }
 
     pub(crate) fn content_for_category(&self, category: ConstructionCategory) -> ContentAccess<'_> {
-        let player = self.player_with_luxuries_if(self.category_needs_luxuries(category));
+        let needs_luxuries = self.catalog.as_ref().map_or_else(
+            || category.needs_luxuries(self.quotes.rules),
+            |catalog| catalog.category_needs_luxuries(category),
+        );
+        let player = self.player_with_luxuries_if(needs_luxuries);
         let replacements = self
             .replacements
             .get_or_init(|| ReplacementIndex::new(self.quotes.rules, self.actor));
         ContentAccess::with_replacements(self.quotes.rules, player, replacements)
-    }
-
-    fn category_needs_luxuries(&self, category: ConstructionCategory) -> bool {
-        let rules = self.quotes.rules;
-        match category {
-            ConstructionCategory::Units => rules
-                .units
-                .values()
-                .any(|d| self.luxury_requirement(&d.requirements)),
-            ConstructionCategory::Buildings => rules
-                .buildings
-                .values()
-                .any(|d| self.luxury_requirement(&d.requirements)),
-            ConstructionCategory::Projects => rules
-                .projects
-                .values()
-                .any(|d| self.luxury_requirement(&d.requirements)),
-            ConstructionCategory::Districts => rules
-                .districts
-                .values()
-                .any(|d| self.luxury_requirement(&d.requirements)),
-            ConstructionCategory::Wonders => {
-                rules
-                    .wonders
-                    .values()
-                    .any(|d| self.luxury_requirement(&d.requirements))
-                    || rules
-                        .districts
-                        .values()
-                        .any(|d| d.naval_passage && self.luxury_requirement(&d.requirements))
-            }
-            ConstructionCategory::Repairs => false,
-        }
     }
 
     fn player_with_luxuries_if(&self, needed: bool) -> &Player {
@@ -857,8 +870,7 @@ impl CityConstruction<'_, '_, '_> {
         &self,
         mut visit: impl FnMut(&Production, &dyn Fn(ConstructionMethod) -> Option<ConstructionChoice>),
     ) {
-        use ConstructionCategory::*;
-        for category in [Units, Buildings, Projects, Districts, Wonders, Repairs] {
+        for category in ConstructionCategory::ALL {
             let content = self.view.content_for_category(category);
             self.visit_category_items(&content, category, |item| {
                 visit(&item, &|method| self.assess(&content, &item, method).ok());
@@ -1875,28 +1887,117 @@ mod tests {
         );
         let plot = sim.game.cities.get(city).unwrap().plot;
         sim.game.board.get_mut(plot).unwrap().resource = Some("test_luxury".into());
-        let view = ConstructionView::new(&sim.rules, &sim.game, actor, None).unwrap();
-        assert!(view.replacements.get().is_none());
-        let plain = view.content_for_category(ConstructionCategory::Repairs);
-        assert!(view.luxury_player.get().is_none());
-        assert!(!plain.player.resources.contains_key("test_luxury"));
-        assert_eq!(
-            plain.replacement_for(ContentKind::Unit, "scout"),
-            "authored_scout"
-        );
+        let check_projection = |view: ConstructionView<'_, '_>| {
+            assert!(view.replacements.get().is_none());
+            let plain = view.content_for_category(ConstructionCategory::Repairs);
+            assert!(view.luxury_player.get().is_none());
+            assert!(!plain.player.resources.contains_key("test_luxury"));
+            assert_eq!(
+                plain.replacement_for(ContentKind::Unit, "scout"),
+                "authored_scout"
+            );
 
-        let units = view.content_for_category(ConstructionCategory::Units);
-        assert_eq!(units.player.resources.get("test_luxury"), Some(&1));
-        assert_eq!(
-            units.replacement_for(ContentKind::Unit, "scout"),
-            "authored_scout"
-        );
-        let plain = view.content_for_category(ConstructionCategory::Repairs);
-        assert!(!plain.player.resources.contains_key("test_luxury"));
-        assert_eq!(
-            plain.replacement_for(ContentKind::Unit, "scout"),
-            "authored_scout"
-        );
+            let units = view.content_for_category(ConstructionCategory::Units);
+            assert_eq!(units.player.resources.get("test_luxury"), Some(&1));
+            assert_eq!(
+                units.replacement_for(ContentKind::Unit, "scout"),
+                "authored_scout"
+            );
+            let plain = view.content_for_category(ConstructionCategory::Repairs);
+            assert!(!plain.player.resources.contains_key("test_luxury"));
+            assert_eq!(
+                plain.replacement_for(ContentKind::Unit, "scout"),
+                "authored_scout"
+            );
+        };
+        check_projection(ConstructionView::new(&sim.rules, &sim.game, actor, None).unwrap());
+        let session = sim.decision_session();
+        check_projection(session.player_view().unwrap().construction());
+    }
+
+    #[test]
+    fn compiled_construction_categories_match_authored_luxury_requirements() {
+        use ConstructionCategory::{Buildings, Districts, Projects, Units, Wonders};
+
+        let check = |sim: &mut Simulator, expected: &[ConstructionCategory]| {
+            let actor = sim.game.active_player;
+            let fallback = ConstructionView::new(&sim.rules, &sim.game, actor, None).unwrap();
+            for category in ConstructionCategory::ALL {
+                assert_eq!(
+                    category.needs_luxuries(fallback.quotes.rules),
+                    expected.contains(&category),
+                    "authored {category:?}",
+                );
+            }
+            let session = sim.decision_session();
+            let compiled = session.player_view().unwrap().construction();
+            let catalog = compiled.catalog.as_ref().expect("compiled decision rules");
+            for category in ConstructionCategory::ALL {
+                assert_eq!(
+                    catalog.category_needs_luxuries(category),
+                    expected.contains(&category),
+                    "compiled {category:?}",
+                );
+            }
+        };
+
+        let (mut sim, _, _) = fixture();
+        check(&mut sim, &[]);
+
+        let rules = Arc::make_mut(&mut sim.rules);
+        let luxury = || Some("silk".into());
+        rules.units.get_mut("scout").unwrap().requirements.resource = luxury();
+        rules
+            .buildings
+            .get_mut("monument")
+            .unwrap()
+            .requirements
+            .resource = luxury();
+        rules
+            .projects
+            .values_mut()
+            .next()
+            .unwrap()
+            .requirements
+            .resource = luxury();
+        rules
+            .districts
+            .get_mut("campus")
+            .unwrap()
+            .requirements
+            .resource = luxury();
+        check(&mut sim, &[Units, Buildings, Projects, Districts]);
+
+        let rules = Arc::make_mut(&mut sim.rules);
+        rules
+            .districts
+            .get_mut("campus")
+            .unwrap()
+            .requirements
+            .resource = Some("iron".into());
+        rules
+            .districts
+            .get_mut("canal")
+            .unwrap()
+            .requirements
+            .resource = luxury();
+        check(&mut sim, &[Units, Buildings, Projects, Districts, Wonders]);
+
+        let rules = Arc::make_mut(&mut sim.rules);
+        rules
+            .districts
+            .get_mut("canal")
+            .unwrap()
+            .requirements
+            .resource = Some("unknown".into());
+        rules
+            .wonders
+            .values_mut()
+            .next()
+            .unwrap()
+            .requirements
+            .resource = luxury();
+        check(&mut sim, &[Units, Buildings, Projects, Wonders]);
     }
 
     #[test]

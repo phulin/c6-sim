@@ -6,7 +6,7 @@ use super::{
 use crate::{
     ids::Id,
     model::{BuildingKind, DistrictKind, Player, ProjectKind, UnitKind, WonderKind},
-    query,
+    query::{self, construction::player::ConstructionCategory},
     research::membership::{CivicId, Domain, Domains, MembershipLookup, TechnologyId},
     resources::{ResourceTypeId, ResourceTypeNames},
 };
@@ -89,6 +89,7 @@ pub(super) struct CompiledConstruction<'r> {
     research: Domains,
     resources: CompiledResources<'r>,
     buildings: Vec<(&'r BuildingDef, Prerequisites<'r>)>,
+    category_luxuries: [bool; ConstructionCategory::ALL.len()],
 }
 
 impl<'r> CompiledConstruction<'r> {
@@ -101,6 +102,8 @@ impl<'r> CompiledConstruction<'r> {
             research,
             resources: CompiledResources::new(rules, resource_names),
             buildings: Vec::new(),
+            category_luxuries: ConstructionCategory::ALL
+                .map(|category| category.needs_luxuries(rules)),
         };
         let buildings = rules
             .buildings
@@ -204,6 +207,10 @@ impl<'a, 'r> ConstructionCatalog<'a, 'r> {
 
     pub(crate) fn decision_rules(&self) -> &'a DecisionRules<'r> {
         self.rules
+    }
+
+    pub(crate) fn category_needs_luxuries(&self, category: ConstructionCategory) -> bool {
+        self.rules.construction.category_luxuries[category as usize]
     }
 
     fn eligible_unit_ids(&self, player: &Player) -> &[UnitTypeId] {
