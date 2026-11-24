@@ -7,6 +7,8 @@ mod features;
 mod floodplains;
 mod lakes;
 #[cfg(test)]
+mod land_bonuses;
+#[cfg(test)]
 mod land_luxuries;
 #[cfg(test)]
 mod land_strategics;
