@@ -2,6 +2,8 @@
 mod catalog;
 #[expect(dead_code, reason = "awaits stock Chokepoint dual graph integration")]
 pub(crate) mod chokepoint_circumcircle;
+#[allow(dead_code)] // Used when the stock chokepoint stages are connected.
+pub(crate) mod chokepoint_edge_selection;
 pub(crate) mod chokepoint_graph;
 mod chokepoint_mesh;
 pub(crate) mod chokepoints;
