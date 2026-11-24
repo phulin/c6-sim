@@ -2037,10 +2037,10 @@ fn open_borders_terms() -> Terms {
 }
 
 #[test]
-fn checked_war_declaration_expels_only_the_aggressors_nonexempt_surface_units() {
+fn authored_war_declaration_expels_only_the_aggressors_nonexempt_surface_units() {
     use c6_sim::{query, trade};
 
-    let (rules, mut game) = border_expiry_fixture();
+    let (rules, mut game) = authored_border_expiry_fixture();
     let (attacker, defender) = (PlayerId(0), PlayerId(1));
     for plot in [8, 9, 10, 11] {
         border_plot(&mut game, plot, Some(defender), Terrain::Grassland);
@@ -2129,8 +2129,8 @@ fn checked_war_declaration_expels_only_the_aggressors_nonexempt_surface_units() 
 }
 
 #[test]
-fn war_declaration_preserves_early_staging_and_reports_a_blocked_landing() {
-    let (rules, mut game) = border_expiry_fixture();
+fn authored_war_declaration_preserves_early_staging_and_reports_a_blocked_landing() {
+    let (rules, mut game) = authored_border_expiry_fixture();
     let (attacker, defender) = (PlayerId(0), PlayerId(1));
     for plot in [8, 9] {
         border_plot(&mut game, plot, Some(defender), Terrain::Coast);
@@ -2171,6 +2171,364 @@ fn war_declaration_preserves_early_staging_and_reports_a_blocked_landing() {
     );
     assert!(c6_sim::systems::is_at_war(&game, attacker, defender));
     assert_eq!(game.units.get(galley).unwrap().plot, PlotId(8));
+}
+
+fn stock_war_displacement_board(width: u32, height: u32) -> (Ruleset, Game) {
+    let (rules, mut game) = border_expiry_fixture();
+    game.turn = 1;
+    game.world.turn_limit = 500;
+    game.board = c6_sim::hex::Board::new(
+        width,
+        height,
+        false,
+        Plot {
+            terrain: Terrain::Mountain,
+            ..Plot::default()
+        },
+    );
+    for (_, player) in game.players.iter_mut() {
+        player.civics.remove("early_empire");
+        player.known_cliff_edges = Default::default();
+        player.known_plots = Default::default();
+        player.discovered.clear();
+        player.visible = Default::default();
+    }
+    (rules, game)
+}
+
+#[test]
+fn checked_stock_war_declaration_expels_both_sides_in_declarer_order_before_early_empire() {
+    use c6_sim::{engine::Command as EngineCommand, systems::SystemCommand};
+
+    let (rules, mut game) = stock_war_displacement_board(8, 3);
+    let (attacker, defender) = (PlayerId(0), PlayerId(1));
+    border_plot(&mut game, 10, Some(defender), Terrain::Grassland);
+    border_plot(&mut game, 11, None, Terrain::Grassland);
+    border_plot(&mut game, 12, Some(attacker), Terrain::Grassland);
+    border_plot(&mut game, 13, None, Terrain::Grassland);
+    let defender_unit = border_unit(&mut game, defender, 12, "warrior");
+    let attacker_unit = border_unit(&mut game, attacker, 10, "warrior");
+    for (player, plots) in [(attacker, [10, 11, 12]), (defender, [11, 12, 13])] {
+        game.players
+            .get_mut(player)
+            .unwrap()
+            .discovered
+            .extend(plots.map(PlotId));
+    }
+    let mut sim = Simulator::new(Arc::new(rules), game).unwrap();
+    configuration_fixture::repair(&mut sim, attacker);
+    let report = sim
+        .execute(
+            attacker,
+            EngineCommand::System(SystemCommand::DeclareWar { target: defender }),
+        )
+        .unwrap();
+
+    assert!(c6_sim::systems::is_at_war(&sim.game, attacker, defender));
+    assert_eq!(sim.game.units.get(attacker_unit).unwrap().plot, PlotId(11));
+    assert_eq!(sim.game.units.get(defender_unit).unwrap().plot, PlotId(13));
+    assert_eq!(
+        report
+            .events
+            .iter()
+            .filter(|event| event.as_str() == "A unit was expelled after a war declaration")
+            .count(),
+        2
+    );
+}
+
+#[test]
+fn stock_war_declaration_against_a_city_state_expels_ordinary_units_on_both_sides() {
+    let (rules, mut game) = stock_war_displacement_board(8, 3);
+    let (attacker, city_state) = (PlayerId(0), PlayerId(2));
+    border_plot(&mut game, 10, Some(city_state), Terrain::Grassland);
+    border_plot(&mut game, 11, None, Terrain::Grassland);
+    border_plot(&mut game, 12, Some(attacker), Terrain::Grassland);
+    border_plot(&mut game, 13, None, Terrain::Grassland);
+    let attacker_unit = border_unit(&mut game, attacker, 10, "warrior");
+    let city_state_unit = border_unit(&mut game, city_state, 12, "warrior");
+    let missionary = border_unit(&mut game, attacker, 10, "missionary");
+    let trader = border_unit(&mut game, attacker, 10, "trader");
+    for (player, plots) in [(attacker, [10, 11]), (city_state, [12, 13])] {
+        game.players
+            .get_mut(player)
+            .unwrap()
+            .discovered
+            .extend(plots.map(PlotId));
+    }
+
+    d::apply_checked(
+        &rules,
+        &mut game,
+        attacker,
+        Command::DeclareWar {
+            target: city_state,
+            casus_belli: CasusBelli::Surprise,
+        },
+    )
+    .unwrap();
+    assert!(c6_sim::systems::is_at_war(&game, attacker, city_state));
+    assert_eq!(game.units.get(attacker_unit).unwrap().plot, PlotId(11));
+    assert_eq!(game.units.get(city_state_unit).unwrap().plot, PlotId(13));
+    assert_eq!(game.units.get(missionary).unwrap().plot, PlotId(10));
+    assert_eq!(game.units.get(trader).unwrap().plot, PlotId(10));
+}
+
+#[test]
+fn stock_war_expulsion_prefers_a_revealed_same_area_landing() {
+    let (rules, mut game) = stock_war_displacement_board(9, 5);
+    let (attacker, defender) = (PlayerId(0), PlayerId(1));
+    border_plot(&mut game, 20, None, Terrain::Grassland);
+    border_plot(&mut game, 21, None, Terrain::Grassland);
+    border_plot(&mut game, 22, Some(defender), Terrain::Grassland);
+    border_plot(&mut game, 23, None, Terrain::Coast);
+    border_plot(&mut game, 31, Some(defender), Terrain::Grassland);
+    let horseman = border_unit(&mut game, attacker, 22, "horseman");
+    let prepared = game.units.get_mut(horseman).unwrap();
+    prepared.movement = c6_sim::MovementPoints::from_whole(3);
+    prepared.movement_start = Some(c6_sim::MovementPoints::from_whole(4));
+    prepared.standing_order = StandingOrder::Sleep;
+    prepared.fortified = true;
+    prepared.fortified_turns = 2;
+    let player = game.players.get_mut(attacker).unwrap();
+    player.technologies.insert("shipbuilding".into());
+    player.discovered.extend([20, 22, 23, 31].map(PlotId));
+    let declaration = Command::DeclareWar {
+        target: defender,
+        casus_belli: CasusBelli::Surprise,
+    };
+    let mut coast_only = game.clone();
+    coast_only
+        .players
+        .get_mut(attacker)
+        .unwrap()
+        .discovered
+        .remove(&PlotId(20));
+    d::apply_checked(&rules, &mut coast_only, attacker, declaration.clone()).unwrap();
+    let embarked = coast_only.units.get(horseman).unwrap();
+    assert_eq!(embarked.plot, PlotId(23));
+    assert!(embarked.embarked);
+    assert_eq!(embarked.movement, c6_sim::MovementPoints::from_whole(2));
+    assert_eq!(
+        embarked.movement_start,
+        Some(c6_sim::MovementPoints::from_whole(4))
+    );
+    assert_eq!(embarked.standing_order, StandingOrder::None);
+    assert!(!embarked.fortified);
+    assert_eq!(embarked.fortified_turns, 0);
+    assert_eq!(embarked.attacks_remaining, 1);
+
+    d::apply_checked(&rules, &mut game, attacker, declaration).unwrap();
+    let landed = game.units.get(horseman).unwrap();
+    assert_eq!(landed.plot, PlotId(20));
+    assert!(!landed.embarked);
+    assert_eq!(landed.movement, c6_sim::MovementPoints::from_whole(3));
+}
+
+#[test]
+fn stock_war_expulsion_processes_reused_owner_slots_before_later_slots() {
+    let (rules, mut game) = stock_war_displacement_board(8, 3);
+    let (attacker, defender) = (PlayerId(0), PlayerId(1));
+    border_plot(&mut game, 10, Some(defender), Terrain::Grassland);
+    border_plot(&mut game, 11, None, Terrain::Grassland);
+    border_plot(&mut game, 12, Some(defender), Terrain::Grassland);
+    border_plot(&mut game, 13, None, Terrain::Grassland);
+    let retired = border_unit(&mut game, attacker, 12, "warrior");
+    let older = border_unit(&mut game, attacker, 12, "warrior");
+    game.units.remove(retired).unwrap();
+    let player = game.players.get_mut(attacker).unwrap();
+    player.units.retain(|&id| id != retired);
+    player.discovered.extend([10, 11, 12, 13].map(PlotId));
+    let replacement = border_unit(&mut game, attacker, 10, "warrior");
+    assert!(replacement > older);
+
+    d::apply_checked(
+        &rules,
+        &mut game,
+        attacker,
+        Command::DeclareWar {
+            target: defender,
+            casus_belli: CasusBelli::Surprise,
+        },
+    )
+    .unwrap();
+    assert_eq!(game.units.get(replacement).unwrap().plot, PlotId(11));
+    assert_eq!(game.units.get(older).unwrap().plot, PlotId(13));
+}
+
+#[test]
+fn stock_war_expulsion_keeps_partial_escort_placement_and_the_link() {
+    use c6_sim::tactics;
+
+    let (rules, mut game) = stock_war_displacement_board(8, 3);
+    let (attacker, defender) = (PlayerId(0), PlayerId(1));
+    border_plot(&mut game, 11, None, Terrain::Grassland);
+    border_plot(&mut game, 12, Some(defender), Terrain::Grassland);
+    let warrior = border_unit(&mut game, attacker, 12, "warrior");
+    let builder = border_unit(&mut game, attacker, 12, "builder");
+    border_unit(&mut game, attacker, 11, "warrior");
+    tactics::apply(
+        &rules,
+        &mut game,
+        attacker,
+        tactics::Command::LinkEscortFrom {
+            unit: builder,
+            target: warrior,
+        },
+    );
+    assert_eq!(tactics::escort_members(&game, warrior), [builder, warrior]);
+    let waiting = game.units.get_mut(warrior).unwrap();
+    waiting.standing_order = StandingOrder::Fortify;
+    waiting.fortified = true;
+    waiting.fortified_turns = 2;
+    game.units.get_mut(builder).unwrap().standing_order = StandingOrder::Sleep;
+    game.players
+        .get_mut(attacker)
+        .unwrap()
+        .discovered
+        .extend([11, 12].map(PlotId));
+
+    d::apply_checked(
+        &rules,
+        &mut game,
+        attacker,
+        Command::DeclareWar {
+            target: defender,
+            casus_belli: CasusBelli::Surprise,
+        },
+    )
+    .unwrap();
+
+    let waiting = game.units.get(warrior).unwrap();
+    assert_eq!(waiting.plot, PlotId(12));
+    assert_eq!(waiting.standing_order, StandingOrder::None);
+    assert!(waiting.fortified);
+    assert_eq!(waiting.fortified_turns, 2);
+    let moved = game.units.get(builder).unwrap();
+    assert_eq!(moved.plot, PlotId(11));
+    assert_eq!(moved.standing_order, StandingOrder::Sleep);
+    assert_eq!(tactics::escort_members(&game, warrior), [builder, warrior]);
+    tactics::validate_state(&rules, &game).unwrap();
+}
+
+#[test]
+fn stock_war_expulsion_resets_fortification_for_an_escort_member_already_at_the_landing() {
+    use c6_sim::tactics;
+
+    let (rules, mut game) = stock_war_displacement_board(8, 3);
+    let (attacker, defender) = (PlayerId(0), PlayerId(1));
+    border_plot(&mut game, 11, None, Terrain::Grassland);
+    border_plot(&mut game, 12, Some(defender), Terrain::Grassland);
+    let warrior = border_unit(&mut game, attacker, 12, "warrior");
+    let builder = border_unit(&mut game, attacker, 12, "builder");
+    tactics::apply(
+        &rules,
+        &mut game,
+        attacker,
+        tactics::Command::LinkEscort {
+            military: warrior,
+            civilian: builder,
+        },
+    );
+    let stationed = game.units.get_mut(warrior).unwrap();
+    stationed.plot = PlotId(11);
+    stationed.standing_order = StandingOrder::Fortify;
+    stationed.fortified = true;
+    stationed.fortified_turns = 2;
+    game.players
+        .get_mut(attacker)
+        .unwrap()
+        .discovered
+        .extend([11, 12].map(PlotId));
+
+    let events = d::apply_checked(
+        &rules,
+        &mut game,
+        attacker,
+        Command::DeclareWar {
+            target: defender,
+            casus_belli: CasusBelli::Surprise,
+        },
+    )
+    .unwrap();
+
+    let stationed = game.units.get(warrior).unwrap();
+    assert_eq!(stationed.plot, PlotId(11));
+    assert_eq!(stationed.standing_order, StandingOrder::Fortify);
+    assert!(!stationed.fortified);
+    assert_eq!(stationed.fortified_turns, 0);
+    assert_eq!(game.units.get(builder).unwrap().plot, PlotId(11));
+    assert_eq!(tactics::escort_members(&game, builder), [warrior, builder]);
+    assert_eq!(
+        events
+            .iter()
+            .filter(|event| event.as_str() == "A unit was expelled after a war declaration")
+            .count(),
+        1
+    );
+}
+
+#[test]
+fn stock_war_expulsion_uses_native_plot_order_for_equal_scores() {
+    let (rules, mut game) = stock_war_displacement_board(9, 5);
+    let (attacker, defender) = (PlayerId(0), PlayerId(1));
+    border_plot(&mut game, 12, None, Terrain::Grassland);
+    border_plot(&mut game, 21, None, Terrain::Grassland);
+    border_plot(&mut game, 22, Some(defender), Terrain::Grassland);
+    let warrior = border_unit(&mut game, attacker, 22, "warrior");
+    game.players
+        .get_mut(attacker)
+        .unwrap()
+        .discovered
+        .extend([12, 21, 22].map(PlotId));
+
+    d::apply_checked(
+        &rules,
+        &mut game,
+        attacker,
+        Command::DeclareWar {
+            target: defender,
+            casus_belli: CasusBelli::Surprise,
+        },
+    )
+    .unwrap();
+    assert_eq!(game.units.get(warrior).unwrap().plot, PlotId(21));
+}
+
+#[test]
+fn stock_war_expulsion_searches_through_distance_ten_and_retains_a_unit_without_a_landing() {
+    let (rules, mut game) = stock_war_displacement_board(13, 3);
+    let (attacker, defender) = (PlayerId(0), PlayerId(1));
+    border_plot(&mut game, 13, Some(defender), Terrain::Grassland);
+    border_plot(&mut game, 23, None, Terrain::Grassland);
+    border_plot(&mut game, 24, None, Terrain::Grassland);
+    let warrior = border_unit(&mut game, attacker, 13, "warrior");
+    game.units.get_mut(warrior).unwrap().standing_order = StandingOrder::Fortify;
+    game.players
+        .get_mut(attacker)
+        .unwrap()
+        .discovered
+        .extend([13, 23, 24].map(PlotId));
+    let declaration = Command::DeclareWar {
+        target: defender,
+        casus_belli: CasusBelli::Surprise,
+    };
+    let mut blocked = game.clone();
+    blocked
+        .players
+        .get_mut(attacker)
+        .unwrap()
+        .discovered
+        .remove(&PlotId(23));
+    let events = d::apply_checked(&rules, &mut blocked, attacker, declaration.clone()).unwrap();
+    let standing = blocked.units.get(warrior).unwrap();
+    assert_eq!(standing.plot, PlotId(13));
+    assert_eq!(standing.standing_order, StandingOrder::Fortify);
+    assert_eq!(standing.hp, 100);
+    assert!(events.iter().any(|event| event.contains("no legal tile")));
+
+    d::apply_checked(&rules, &mut game, attacker, declaration).unwrap();
+    assert_eq!(game.units.get(warrior).unwrap().plot, PlotId(23));
 }
 
 #[test]

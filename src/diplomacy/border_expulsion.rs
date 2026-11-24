@@ -12,6 +12,10 @@ use crate::{
 };
 use std::collections::{BTreeMap, BTreeSet, VecDeque};
 
+pub(crate) enum StockBorderCause {
+    WarDeclaration,
+}
+
 pub(crate) enum AccessLoss<'a> {
     ExpiredAgreements(&'a BTreeSet<(PlayerId, PlayerId)>),
     LostSuzerainty(&'a BTreeSet<(PlayerId, PlayerId)>),
@@ -19,6 +23,11 @@ pub(crate) enum AccessLoss<'a> {
     MusicCensorship(PlayerId),
     CityTransfer(&'a BTreeSet<PlotId>),
     DeclaredWars(&'a BTreeSet<(PlayerId, PlayerId)>),
+    StockDirectionalBorder {
+        territory_owner: PlayerId,
+        visitor: PlayerId,
+        cause: StockBorderCause,
+    },
     EndedWars(&'a BTreeSet<(PlayerId, PlayerId)>),
     LoyaltyFlip(&'a BTreeSet<PlotId>),
     CityStateLiberation { city: CityId, liberator: PlayerId },
@@ -32,6 +41,11 @@ impl AccessLoss<'_> {
             | Self::LostSuzerainty(pairs)
             | Self::DeclaredWars(pairs)
             | Self::EndedWars(pairs) => pairs.contains(&(owner, visitor)),
+            Self::StockDirectionalBorder {
+                territory_owner,
+                visitor: expelled,
+                ..
+            } => owner == *territory_owner && visitor == *expelled,
             Self::EarlyEmpire(border_owner) | Self::MusicCensorship(border_owner) => {
                 owner == *border_owner && visitor != owner
             }
@@ -60,7 +74,14 @@ impl AccessLoss<'_> {
         if matches!(self, Self::MusicCensorship(_)) {
             return crate::rock_bands::may_enter(rules, game, id, unit.plot) == Some(false);
         }
-        if matches!(self, Self::DeclaredWars(_)) {
+        if matches!(
+            self,
+            Self::DeclaredWars(_)
+                | Self::StockDirectionalBorder {
+                    cause: StockBorderCause::WarDeclaration,
+                    ..
+                }
+        ) {
             let class = rules.units[unit.kind.as_str()].class;
             return !unit_ignores_closed_borders(rules, game, unit, class);
         }
@@ -87,6 +108,11 @@ impl AccessLoss<'_> {
     ) -> bool {
         match self {
             Self::DeclaredWars(pairs) => pairs.contains(&(owner, unit.owner)),
+            Self::StockDirectionalBorder {
+                territory_owner,
+                cause: StockBorderCause::WarDeclaration,
+                ..
+            } => owner == *territory_owner,
             Self::CityTransfer(plots) => {
                 plots.contains(&plot) && crate::systems::is_at_war(game, owner, unit.owner)
             }
@@ -141,7 +167,11 @@ pub(crate) fn relocate(
             "City transfer left no legal tile for a displaced unit",
         ),
         AccessLoss::DeclaredWars(pairs) if pairs.is_empty() => return,
-        AccessLoss::DeclaredWars(_) => (
+        AccessLoss::DeclaredWars(_)
+        | AccessLoss::StockDirectionalBorder {
+            cause: StockBorderCause::WarDeclaration,
+            ..
+        } => (
             "A unit was expelled after a war declaration",
             "War declaration left no legal tile for a displaced unit",
         ),
@@ -164,6 +194,10 @@ pub(crate) fn relocate(
             "City founding left no legal tile for a displaced unit",
         ),
     };
+    if let AccessLoss::StockDirectionalBorder { visitor, .. } = loss {
+        relocate_stock_directional(rules, game, &loss, visitor, (expelled, blocked), events);
+        return;
+    }
     let founding = match loss {
         AccessLoss::CityFounding { plot, center } => {
             let layers = founding_layers(rules, game, plot);
@@ -265,7 +299,74 @@ pub(crate) fn relocate(
     }
 }
 
-/// Plot IDs increase in board order, so the first legal plot at a distance wins.
+fn relocate_stock_directional(
+    rules: &Ruleset,
+    game: &mut Game,
+    loss: &AccessLoss<'_>,
+    visitor: PlayerId,
+    (expelled, blocked): (&str, &str),
+    events: &mut Vec<String>,
+) {
+    let unit_ids: Vec<_> = game.units.ids_for_owner_in_slot_order(visitor).collect();
+    let mut moved_carrier = false;
+    for id in unit_ids {
+        let Some(unit) = game.units.get(id) else {
+            continue;
+        };
+        let origin = unit.plot;
+        if unit.hp <= 0
+            || !crate::unit_orders::has_route_domain(rules, unit)
+            || !game
+                .board
+                .get(origin)
+                .and_then(|tile| tile.owner)
+                .is_some_and(|owner| {
+                    loss.affects(game, origin, owner, visitor)
+                        && loss.requires_displacement(rules, game, id, unit, owner)
+                })
+        {
+            continue;
+        }
+        let escort = tactics::escort_members(game, id);
+        let members = if escort.is_empty() {
+            std::slice::from_ref(&id)
+        } else {
+            &escort
+        };
+        let Some(member) = members
+            .iter()
+            .copied()
+            .find(|&member| legal_landing(rules, game, loss, member, origin).is_none())
+        else {
+            continue;
+        };
+        let Some((plot, _)) = nearest_revealed_landing(game, origin, visitor, origin, |plot| {
+            legal_landing(rules, game, loss, member, plot)
+        }) else {
+            events.push(blocked.into());
+            continue;
+        };
+
+        // A blocked member stops the attempt. The successful prefix keeps its new
+        // positions, and later owner slots can retry with the same escort link.
+        for &member in members {
+            let Some(embarked) = legal_landing(rules, game, loss, member, plot) else {
+                break;
+            };
+            let changed_plot = game.units.get(member).unwrap().plot != plot;
+            let carrier = relocate_stock_unit(rules, game, member, plot, embarked);
+            if changed_plot {
+                moved_carrier |= carrier;
+                events.push(expelled.into());
+            }
+        }
+        game.units.get_mut(id).unwrap().resume_attention();
+    }
+    if moved_carrier {
+        events.extend(crate::air::reconcile(rules, game));
+    }
+}
+
 fn nearest<T>(
     loss: &AccessLoss<'_>,
     game: &Game,
@@ -276,6 +377,7 @@ fn nearest<T>(
     if matches!(loss, AccessLoss::CityFounding { .. }) {
         return nearest_founding_landing(game, origin, owner, legal);
     }
+    // Plot IDs increase in board order, so the first legal plot at a distance wins.
     let geometry = game.board.geometry();
     let mut best = None;
     for plot in game.board.ids() {
@@ -654,4 +756,24 @@ fn relocate_unit(
     unit.embarked = embarked;
     unit.mark_activity();
     rules.units[unit.kind.as_str()].class == UnitClass::NavalCarrier
+}
+
+fn relocate_stock_unit(
+    rules: &Ruleset,
+    game: &mut Game,
+    id: UnitId,
+    plot: PlotId,
+    embarked: bool,
+) -> bool {
+    let unit = game.units.relocate(id, plot).unwrap();
+    let cap_movement = unit.embarked != embarked;
+    unit.embarked = embarked;
+    unit.fortified = false;
+    unit.fortified_turns = 0;
+    let carrier = rules.units[unit.kind.as_str()].class == UnitClass::NavalCarrier;
+    if cap_movement && let Some(stats) = query::unescorted_unit_stats(rules, game, id) {
+        let unit = game.units.get_mut(id).unwrap();
+        unit.movement = unit.movement.min(stats.movement);
+    }
+    carrier
 }

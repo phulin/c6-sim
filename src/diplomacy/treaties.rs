@@ -1166,6 +1166,8 @@ impl WarDeclarationPlan {
     }
 
     pub(crate) fn apply(self, rules: &Ruleset, game: &mut Game) -> Vec<String> {
+        use super::border_expulsion::{AccessLoss, StockBorderCause, relocate};
+
         let declared_wars = start_offensive_war(
             game,
             self.actor,
@@ -1178,12 +1180,28 @@ impl WarDeclarationPlan {
         .collect();
         let mut events = Vec::new();
         super::finish_action(rules, game, &mut events);
-        super::border_expulsion::relocate(
-            rules,
-            game,
-            super::border_expulsion::AccessLoss::DeclaredWars(&declared_wars),
-            &mut events,
-        );
+        if rules.id == crate::content::STOCK_RULESET_ID {
+            for (territory_owner, visitor) in [(self.target, self.actor), (self.actor, self.target)]
+            {
+                relocate(
+                    rules,
+                    game,
+                    AccessLoss::StockDirectionalBorder {
+                        territory_owner,
+                        visitor,
+                        cause: StockBorderCause::WarDeclaration,
+                    },
+                    &mut events,
+                );
+            }
+        } else {
+            relocate(
+                rules,
+                game,
+                AccessLoss::DeclaredWars(&declared_wars),
+                &mut events,
+            );
+        }
         events
     }
 }
