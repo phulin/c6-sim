@@ -1,4 +1,6 @@
 use c6_sim::city_economy::FoodBank;
+#[path = "support/owner_activation.rs"]
+mod owner_activation;
 #[path = "support/vegetation.rs"]
 mod vegetation_fixture;
 use c6_sim::{
@@ -1523,7 +1525,7 @@ fn owner_power_fixture(rules: Ruleset) -> (c6_sim::Simulator, PlayerId, CityId) 
 
 #[test]
 fn owner_activation_burns_fuel_in_a_pillaged_stock_industrial_zone() {
-    use c6_sim::{Command, production};
+    use c6_sim::production;
 
     let (mut sim, actor, city) = owner_power_fixture(Ruleset::stock());
     let c = sim.game.cities.get(city).unwrap();
@@ -1562,14 +1564,7 @@ fn owner_activation_burns_fuel_in_a_pillaged_stock_industrial_zone() {
     assert_eq!(spent, [("uranium".into(), 1)].into());
     assert_eq!(effective_power(&sim.rules, &sim.game, city).supplied, 0);
 
-    sim.execute(actor, Command::EndTurn).unwrap();
-    let rival = sim.game.active_player;
-    let player = sim.game.players.get_mut(rival).unwrap();
-    player.research.selected = Some("pottery".into());
-    player.civic_research.selected = Some("code_of_laws".into());
-    sim.execute(rival, Command::EndTurn).unwrap();
-
-    assert_eq!(sim.game.active_player, actor);
+    owner_activation::next_activation(&mut sim, actor);
     assert_eq!(effective_power(&sim.rules, &sim.game, city), power[&city]);
     let generation = &sim.game.systems.environment.power_dispatch[&actor].generation;
     assert_eq!(generation.len(), 1);
@@ -1683,7 +1678,7 @@ fn building_a_renewable_improvement_refreshes_stored_demand_immediately() {
 
 #[test]
 fn paid_power_is_replaced_after_owner_income_and_all_city_production() {
-    use c6_sim::{Command, Simulator, production, query};
+    use c6_sim::{production, query};
 
     let mut rules = Ruleset::stock();
     rules.technologies.get_mut("pottery").unwrap().cost = 100_000;
@@ -1803,14 +1798,6 @@ fn paid_power_is_replaced_after_owner_income_and_all_city_production() {
             .exact_investment(&scout)
             .raw_q8()
     };
-    let advance = |sim: &mut Simulator| {
-        sim.execute(actor, Command::EndTurn).unwrap();
-        let other = sim.game.active_player;
-        let player = sim.game.players.get_mut(other).unwrap();
-        player.research.selected = Some("pottery".into());
-        player.civic_research.selected = Some("code_of_laws".into());
-        sim.execute(other, Command::EndTurn).unwrap();
-    };
 
     let initial_science = science_progress(&sim.game);
     let unpowered_science = science_income(&sim.game);
@@ -1831,7 +1818,7 @@ fn paid_power_is_replaced_after_owner_income_and_all_city_production() {
         query::city_yields(&rules, &before_dispatch, second).production as i64,
         unpowered_production_q8 * 100 / 256
     );
-    advance(&mut sim);
+    owner_activation::next_activation(&mut sim, actor);
     assert_eq!(
         science_progress(&sim.game) - initial_science,
         unpowered_science
@@ -1862,7 +1849,7 @@ fn paid_power_is_replaced_after_owner_income_and_all_city_production() {
         query::city_yields(&rules, &sim.game, second).production as i64,
         powered_production_q8 * 100 / 256
     );
-    advance(&mut sim);
+    owner_activation::next_activation(&mut sim, actor);
     assert_eq!(
         science_progress(&sim.game) - initial_science,
         powered_science
@@ -1929,15 +1916,18 @@ fn resources_collected_after_income_update_stock_gated_city_yields() {
     player.research.selected = Some("pottery".into());
     player.civic_research.selected = Some("code_of_laws".into());
     sim.execute(other, Command::EndTurn).unwrap();
+    let free_cities = sim.game.active_player;
+    assert_eq!(
+        sim.game.players.get(free_cities).unwrap().kind,
+        PlayerKind::FreeCities
+    );
+    sim.execute(free_cities, Command::EndTurn).unwrap();
+    assert_eq!(sim.game.active_player, actor);
+    let player = sim.game.players.get(actor).unwrap();
+    assert_eq!(player.resources["iron"], 1);
 
     assert_eq!(
-        sim.game
-            .players
-            .get(actor)
-            .unwrap()
-            .research
-            .invested("pottery")
-            - initial_science,
+        player.research.invested("pottery") - initial_science,
         without_iron.science
     );
     assert_eq!(
