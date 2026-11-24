@@ -396,7 +396,9 @@ fn culture_growth_free_expansion_and_founding_claim_sites() {
     assert_eq!(cavalry(&sim.game, "heavy_chariot").len(), 1);
 
     for free in [false, true] {
-        let plot = city_economy::next_border_tile(&sim.rules, &sim.game, home).unwrap();
+        let mut preview = sim.game.clone();
+        city_economy::advance_borders(&sim.rules, &mut preview, home, 0);
+        let plot = city_economy::next_border_tile(&sim.rules, &preview, home).unwrap();
         strike(&mut sim, plot);
         assert!(environment::has_meteor_site(&sim.game, plot));
         if free {

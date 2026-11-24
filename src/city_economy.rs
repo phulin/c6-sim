@@ -123,6 +123,9 @@ pub struct CityState {
     pub border_culture: BorderCulture,
     /// Completed natural Culture expansions.
     pub culture_tiles: u32,
+    /// Stock Culture border nomination saved by the city's last activation.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub next_border_tile: Option<PlotId>,
     pub purchased_tiles: u32,
     pub locked_tiles: BTreeSet<PlotId>,
     /// Forced district workers in stock rules. A zero opts out of automatic work.
@@ -170,6 +173,13 @@ impl Command {
 fn city_state(game: &Game, city: CityId) -> Option<&CityState> {
     game.systems.city_economy.cities.get(&city)
 }
+
+fn clear_border_nomination(game: &mut Game, city: CityId) {
+    if let Some(state) = game.systems.city_economy.cities.get_mut(&city) {
+        state.next_border_tile = None;
+    }
+}
+
 fn owned_city(game: &Game, actor: PlayerId, id: CityId) -> Result<&City, String> {
     game.cities
         .get(id)
@@ -705,7 +715,7 @@ impl Plan {
     }
 }
 fn claim(rules: &Ruleset, game: &mut Game, city: CityId, plot: PlotId) -> Option<String> {
-    let (owner, unowned) = claim_plot(game, city, plot);
+    let (owner, unowned) = claim_plot(rules, game, city, plot);
     activate_claim(rules, game, city, plot, owner, unowned)
 }
 
@@ -718,7 +728,7 @@ pub(crate) fn claim_founding_plot(
 ) {
     use crate::diplomacy::border_expulsion::{AccessLoss, relocate};
 
-    let (owner, unowned) = claim_plot(game, city, plot);
+    let (owner, unowned) = claim_plot(rules, game, city, plot);
     relocate(
         rules,
         game,
@@ -731,12 +741,15 @@ pub(crate) fn claim_founding_plot(
     events.extend(activate_claim(rules, game, city, plot, owner, unowned));
 }
 
-fn claim_plot(game: &mut Game, city: CityId, plot: PlotId) -> (PlayerId, bool) {
+fn claim_plot(rules: &Ruleset, game: &mut Game, city: CityId, plot: PlotId) -> (PlayerId, bool) {
     let c = game.cities.get_mut(city).unwrap();
     c.territory.insert(plot);
     let owner = c.owner;
     let unowned = game.board.get(plot).unwrap().owner.is_none();
     crate::lifecycle::set_plot_owner(game, plot, Some(owner));
+    if rules.id == crate::content::STOCK_RULESET_ID {
+        clear_border_nomination(game, city);
+    }
     (owner, unowned)
 }
 
@@ -1137,8 +1150,15 @@ pub fn border_culture_threshold_for_game(game: &Game, culture_tiles: u32) -> i32
     border_culture_threshold_in_hundredths(culture_tiles, crate::environment::speed_percent(game))
 }
 
-/// Preview the next culture-border tile without advancing the gameplay RNG.
+/// Read the saved stock Culture border nomination or preview an authored border pick.
+/// A stock nomination can remain saved after another city acquires the plot.
 pub fn next_border_tile(rules: &Ruleset, game: &Game, city: CityId) -> Option<PlotId> {
+    if rules.id == crate::content::STOCK_RULESET_ID {
+        game.cities.get(city)?;
+        return city_state(game, city)?
+            .next_border_tile
+            .filter(|&plot| game.board.get(plot).is_some());
+    }
     select_border_tile(
         rules,
         &border_tile_choices(rules, game, city),
@@ -1216,7 +1236,9 @@ fn stock_border_tile_choices(rules: &Ruleset, game: &Game, city: &City) -> Vec<P
 
     const RADIUS: i32 = 5;
     let geometry = game.board.geometry();
-    let origin = geometry.hex(city.plot).unwrap();
+    let Some(origin) = geometry.hex(city.plot) else {
+        return Vec::new();
+    };
     let mut best_score = i64::MAX;
     let mut choices = Vec::new();
     for dq in -RADIUS..=RADIUS {
@@ -1352,18 +1374,45 @@ pub(crate) fn settle_borders(
     city: CityId,
     culture_yield: BorderCulture,
 ) -> BorderSettlement {
-    let Some(c) = game.cities.get(city) else {
+    let Some(owner) = game.cities.get(city).map(|c| c.owner) else {
         return BorderSettlement::default();
     };
-    let owner = c.owner;
-    if game
-        .players
-        .get(owner)
-        .is_some_and(|p| p.kind == PlayerKind::CityState)
-        || !crate::congress::border_growth_allowed(game, owner)
-    {
+    let Some(kind) = game.players.get(owner).map(|p| p.kind) else {
+        return BorderSettlement::default();
+    };
+    if !crate::congress::border_growth_allowed(game, owner) {
         return BorderSettlement::default();
     }
+    let stock = rules.id == crate::content::STOCK_RULESET_ID;
+    let can_annex = match kind {
+        PlayerKind::Major => true,
+        PlayerKind::CityState => false,
+        PlayerKind::FreeCities | PlayerKind::Barbarian => !stock,
+    };
+    let settlement = if can_annex && spend_border_culture(game, city, owner, culture_yield) {
+        annex_with_culture(rules, game, city, stock)
+    } else {
+        BorderSettlement::default()
+    };
+    if stock {
+        clear_border_nomination(game, city);
+        let next = draw_border_tile(rules, game, city);
+        game.systems
+            .city_economy
+            .cities
+            .entry(city)
+            .or_default()
+            .next_border_tile = next;
+    }
+    settlement
+}
+
+fn spend_border_culture(
+    game: &mut Game,
+    city: CityId,
+    owner: PlayerId,
+    culture_yield: BorderCulture,
+) -> bool {
     let modifier = i64::from(crate::religion::border_growth_percent(game, owner))
         + i64::from(crate::diplomacy::border_growth_percent(game, city));
     let raw_yield = culture_yield.raw_q8();
@@ -1378,11 +1427,31 @@ pub(crate) fn settle_borders(
     let needed = border_culture_whole_threshold(s.culture_tiles, speed_percent)
         * i128::from(BorderCulture::UNITS_PER_CULTURE);
     if i128::from(s.border_culture.raw_q8) < needed {
-        return BorderSettlement::default();
+        return false;
     }
     s.border_culture.raw_q8 -= needed as i64;
+    true
+}
 
-    let Some(plot) = draw_border_tile(rules, game, city) else {
+fn annex_with_culture(
+    rules: &Ruleset,
+    game: &mut Game,
+    city: CityId,
+    stock: bool,
+) -> BorderSettlement {
+    // Ownership is the only eligibility check when using a prior nomination.
+    let cached = if stock {
+        city_state(game, city)
+            .and_then(|state| state.next_border_tile)
+            .filter(|&plot| {
+                game.board
+                    .get(plot)
+                    .is_some_and(|tile| tile.owner.is_none())
+            })
+    } else {
+        None
+    };
+    let Some(plot) = cached.or_else(|| draw_border_tile(rules, game, city)) else {
         return BorderSettlement::default();
     };
     let reward = claim(rules, game, city, plot);
@@ -1441,6 +1510,11 @@ pub fn validate_state(rules: &Ruleset, game: &Game) -> Result<(), String> {
             .as_ref()
             .filter(|_| uses_stored_workforce(rules));
         if let Some(s) = state {
+            if s.next_border_tile
+                .is_some_and(|plot| game.board.get(plot).is_none())
+            {
+                return Err("city Culture border nomination references missing plot".into());
+            }
             let workable = crate::query::workable_plots_with_rules(rules, game, id);
             if s.locked_tiles.iter().any(|p| {
                 *p == c.plot

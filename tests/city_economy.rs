@@ -560,7 +560,8 @@ fn cultural_expansion_escalates_and_serializes_without_changing_civic_progress()
     let before = game.cities.get(city).unwrap().territory.clone();
     let civic = game.players.get(actor).unwrap().civic_research.clone();
     let rng = game.rng.clone();
-    let expected = economy::next_border_tile(&rules, &game, city).unwrap();
+    assert_eq!(economy::next_border_tile(&rules, &game, city), None);
+    let expected = fresh_nomination(&rules, &game, city).unwrap();
     let events = economy::advance_borders(&rules, &mut game, city, 1000);
     assert_eq!(
         events.first(),
@@ -581,6 +582,10 @@ fn cultural_expansion_escalates_and_serializes_without_changing_civic_progress()
     assert_eq!(game.rng.policy, rng.policy);
     let restored: Game = serde_json::from_str(&serde_json::to_string(&game).unwrap()).unwrap();
     assert_eq!(restored.systems.city_economy.cities[&city].culture_tiles, 1);
+    assert_eq!(
+        economy::next_border_tile(&rules, &restored, city),
+        economy::next_border_tile(&rules, &game, city)
+    );
     economy::validate_state(&rules, &restored).unwrap();
 }
 
@@ -719,6 +724,8 @@ fn cultural_expansion_spends_once_per_activation_and_uses_overflow_without_incom
 #[test]
 fn blocked_cultural_expansion_spends_without_a_tile_counter_or_rng_change() {
     let (rules, mut game, actor, city) = fixture();
+    economy::advance_borders(&rules, &mut game, city, 0);
+    let stale = economy::next_border_tile(&rules, &game, city).unwrap();
     for id in game.board.ids().collect::<Vec<_>>() {
         let tile = game.board.get_mut(id).unwrap();
         if tile.owner.is_none() {
@@ -727,11 +734,12 @@ fn blocked_cultural_expansion_spends_without_a_tile_counter_or_rng_change() {
     }
     let territory = game.cities.get(city).unwrap().territory.clone();
     let rng = game.rng.clone();
-    assert_eq!(economy::next_border_tile(&rules, &game, city), None);
+    assert_eq!(economy::next_border_tile(&rules, &game, city), Some(stale));
     assert!(economy::advance_borders(&rules, &mut game, city, 2500).is_empty());
     let state = &game.systems.city_economy.cities[&city];
     assert_eq!(state.border_culture, BorderCulture::from_hundredths(1500));
     assert_eq!(state.culture_tiles, 0);
+    assert_eq!(economy::next_border_tile(&rules, &game, city), None);
     assert_eq!(game.cities.get(city).unwrap().territory, territory);
     assert_eq!(game.rng, rng);
 }
@@ -753,6 +761,13 @@ fn legacy_snapshot_restores_border_culture_as_q8() {
         258
     );
     assert_eq!(restored.snapshot_json().unwrap(), snapshot);
+    let next = economy::next_border_tile(&sim.rules, &sim.game, city).unwrap();
+    let without_nomination = legacy.replace(&format!(",\"next_border_tile\":{}", next.0), "");
+    let restored = Simulator::from_snapshot_json(sim.rules.clone(), &without_nomination).unwrap();
+    assert_eq!(
+        economy::next_border_tile(&restored.rules, &restored.game, city),
+        None
+    );
 }
 
 #[test]
@@ -767,6 +782,199 @@ fn negative_border_credit_and_its_modifier_truncate_toward_zero() {
     let state = &restored.game.systems.city_economy.cities[&city];
     assert_eq!(state.border_culture.raw_q8(), -662);
     assert_eq!(state.culture_tiles, 0);
+}
+
+fn fresh_nomination(rules: &Ruleset, game: &Game, city: CityId) -> Option<PlotId> {
+    let mut refreshed = game.clone();
+    assert!(economy::advance_borders(rules, &mut refreshed, city, 0).is_empty());
+    economy::next_border_tile(rules, &refreshed, city)
+}
+
+#[test]
+fn stock_culture_uses_the_saved_nomination_even_when_the_frontier_changes() {
+    use c6_sim::congress::{Enactment, Resolution, Side, Target};
+
+    let (rules, mut game, actor, city) = fixture();
+    let rival = game.players.ids().find(|&id| id != actor).unwrap();
+    let (center, connected, nominated, remaining) = (PlotId(0), PlotId(1), PlotId(2), PlotId(13));
+    game.systems.geography = Default::default();
+    game.systems.npc.villages.clear();
+    game.board = Board::new(
+        14,
+        10,
+        true,
+        Plot {
+            terrain: Terrain::Grassland,
+            owner: Some(rival),
+            ..Default::default()
+        },
+    );
+    let state = game.cities.get_mut(city).unwrap();
+    state.plot = center;
+    state.territory = BTreeSet::from([center, connected]);
+    game.board.get_mut(center).unwrap().owner = Some(actor);
+    game.board.get_mut(connected).unwrap().owner = Some(actor);
+    game.board.get_mut(nominated).unwrap().owner = None;
+
+    let mut expected_rng = game.rng.clone();
+    assert_eq!(expected_rng.gameplay.below(1), Some(0));
+    assert!(economy::advance_borders(&rules, &mut game, city, 100).is_empty());
+    assert_eq!(
+        economy::next_border_tile(&rules, &game, city),
+        Some(nominated)
+    );
+    assert_eq!(game.rng, expected_rng);
+
+    game.systems.congress.active.push(Enactment {
+        resolution: Resolution::BorderControl,
+        side: Side::B,
+        target: Target::Player(actor),
+        expires: game.turn + 1,
+    });
+    assert!(economy::advance_borders(&rules, &mut game, city, 900).is_empty());
+    assert_eq!(
+        economy::next_border_tile(&rules, &game, city),
+        Some(nominated)
+    );
+    assert_eq!(
+        game.systems.city_economy.cities[&city]
+            .border_culture
+            .raw_q8(),
+        256
+    );
+    assert_eq!(game.rng, expected_rng);
+    game.systems.congress.active.clear();
+
+    // A new city frontier can leave the old nomination unowned but disconnected.
+    game.cities
+        .get_mut(city)
+        .unwrap()
+        .territory
+        .remove(&connected);
+    game.board.get_mut(connected).unwrap().owner = Some(rival);
+    game.board.get_mut(remaining).unwrap().owner = None;
+    assert!(!economy::eligible_border_tile(&game, city, nominated, 5));
+    assert!(economy::eligible_border_tile(&game, city, remaining, 5));
+    assert_eq!(expected_rng.gameplay.below(1), Some(0));
+    let events = economy::advance_borders(&rules, &mut game, city, 900);
+    assert_eq!(
+        events.first(),
+        Some(&format!("City {} expanded to plot {}", city.0, nominated.0))
+    );
+    assert_eq!(
+        economy::next_border_tile(&rules, &game, city),
+        Some(remaining)
+    );
+    assert_eq!(game.systems.city_economy.cities[&city].culture_tiles, 1);
+    assert_eq!(game.rng, expected_rng);
+}
+
+#[test]
+fn free_and_barbarian_city_activations_nominate_without_accruing_culture() {
+    for kind in [PlayerKind::FreeCities, PlayerKind::Barbarian] {
+        let (rules, mut game, actor, city) = fixture();
+        game.players.get_mut(actor).unwrap().kind = kind;
+        let mut expected_rng = game.rng.clone();
+        expected_rng.gameplay.next_u64();
+        let territory = game.cities.get(city).unwrap().territory.clone();
+        assert!(economy::advance_borders(&rules, &mut game, city, 1000).is_empty());
+        let state = &game.systems.city_economy.cities[&city];
+        assert_eq!(state.border_culture, BorderCulture::default());
+        assert_eq!(state.culture_tiles, 0);
+        assert!(economy::next_border_tile(&rules, &game, city).is_some());
+        assert_eq!(game.cities.get(city).unwrap().territory, territory);
+        assert_eq!(game.rng, expected_rng);
+    }
+}
+
+#[test]
+fn another_citys_purchase_leaves_the_saved_nomination_until_culture_refreshes_it() {
+    let (rules, mut game, actor, city) = fixture();
+    let rival = game.players.ids().find(|&id| id != actor).unwrap();
+    let (center, purchased, rival_center, fallback) =
+        (PlotId(0), PlotId(13), PlotId(12), PlotId(11));
+    game.systems.geography = Default::default();
+    game.systems.npc.villages.clear();
+    game.board = Board::new(
+        14,
+        10,
+        true,
+        Plot {
+            terrain: Terrain::Grassland,
+            owner: Some(rival),
+            ..Default::default()
+        },
+    );
+    let buyer = game.cities.get_mut(city).unwrap();
+    buyer.plot = center;
+    buyer.territory = BTreeSet::from([center]);
+    game.board.get_mut(center).unwrap().owner = Some(actor);
+    game.board.get_mut(purchased).unwrap().owner = None;
+    let rival_city = game.cities.insert(City {
+        plot: rival_center,
+        owner: rival,
+        founder: rival,
+        population: 1,
+        territory: BTreeSet::from([rival_center]),
+        ..Default::default()
+    });
+    game.players.get_mut(rival).unwrap().cities.push(rival_city);
+    game.board.get_mut(rival_center).unwrap().city = Some(rival_city);
+
+    economy::advance_borders(&rules, &mut game, rival_city, 0);
+    assert_eq!(
+        economy::next_border_tile(&rules, &game, rival_city),
+        Some(purchased)
+    );
+    let cost = economy::tile_purchase_cost(&rules, &game, city, purchased).unwrap();
+    game.players.get_mut(actor).unwrap().gold.set_cents(cost);
+    let rng = game.rng.clone();
+    economy::apply(
+        &rules,
+        &mut game,
+        actor,
+        Command::BuyTile {
+            city,
+            plot: purchased,
+        },
+    );
+    assert_eq!(game.board.get(purchased).unwrap().owner, Some(actor));
+    assert_eq!(game.rng, rng);
+    assert_eq!(
+        economy::next_border_tile(&rules, &game, rival_city),
+        Some(purchased)
+    );
+
+    game.board.get_mut(fallback).unwrap().owner = None;
+    let mut expected_rng = game.rng.clone();
+    assert_eq!(expected_rng.gameplay.below(1), Some(0));
+    economy::advance_borders(&rules, &mut game, rival_city, 1000);
+    assert_eq!(game.board.get(fallback).unwrap().owner, Some(rival));
+    assert_eq!(
+        game.systems.city_economy.cities[&rival_city].culture_tiles,
+        1
+    );
+    assert_eq!(economy::next_border_tile(&rules, &game, rival_city), None);
+    assert_eq!(game.rng, expected_rng);
+}
+
+#[test]
+fn authored_border_preview_preserves_its_live_picker_and_rng() {
+    let (mut rules, mut game, _, city) = fixture();
+    rules.id = "authored-border-test".into();
+    let rng = game.rng.clone();
+    let preview = economy::next_border_tile(&rules, &game, city).unwrap();
+    assert!(economy::advance_borders(&rules, &mut game, city, 100).is_empty());
+    assert_eq!(
+        economy::next_border_tile(&rules, &game, city),
+        Some(preview)
+    );
+    assert!(
+        game.systems.city_economy.cities[&city]
+            .next_border_tile
+            .is_none()
+    );
+    assert_eq!(game.rng, rng);
 }
 
 #[test]
@@ -796,7 +1004,7 @@ fn frontier_prefers_nearby_visible_resources_and_resolves_ties_across_wrap() {
     game.board.get_mut(center).unwrap().owner = Some(actor);
     game.board.get_mut(east).unwrap().owner = None;
     game.board.get_mut(west).unwrap().owner = None;
-    let pick = |game: &Game| economy::next_border_tile(&rules, game, city);
+    let pick = |game: &Game| fresh_nomination(&rules, game, city);
 
     game.rng.gameplay.state = 2;
     let initial_rng = game.rng.clone();
@@ -807,6 +1015,12 @@ fn frontier_prefers_nearby_visible_resources_and_resolves_ties_across_wrap() {
     let mut tied = game.clone();
     economy::advance_borders(&rules, &mut tied, city, 1000);
     assert_eq!(tied.board.get(expected).unwrap().owner, Some(actor));
+    let remaining = if expected == west { east } else { west };
+    assert_eq!(
+        economy::next_border_tile(&rules, &tied, city),
+        Some(remaining)
+    );
+    assert_eq!(expected_rng.gameplay.below(1), Some(0));
     assert_eq!(tied.rng, expected_rng);
 
     game.board.get_mut(west).unwrap().resource = Some("horses".into());
@@ -909,24 +1123,26 @@ fn adjacent_natural_wonders_reward_owned_and_unowned_plots_differently() {
         game.board.get_mut(plot).unwrap().owner = None;
     }
     game.rng.gameplay.state = 2;
-    assert_eq!(economy::next_border_tile(&rules, &game, city), Some(east));
+    assert_eq!(fresh_nomination(&rules, &game, city), Some(east));
     place_wonder(&mut game, NaturalWonder::FountainOfYouth, [wonder].into()).unwrap();
     game.board.get_mut(wonder).unwrap().owner = Some(other);
-    assert_eq!(economy::next_border_tile(&rules, &game, city), Some(east));
+    assert_eq!(fresh_nomination(&rules, &game, city), Some(east));
 
     game.board.get_mut(west).unwrap().hills = true;
-    assert_eq!(economy::next_border_tile(&rules, &game, city), Some(west));
+    assert_eq!(fresh_nomination(&rules, &game, city), Some(west));
     game.board.get_mut(wonder).unwrap().owner = None;
-    assert_eq!(economy::next_border_tile(&rules, &game, city), Some(east));
+    assert_eq!(fresh_nomination(&rules, &game, city), Some(east));
 }
 
 #[test]
 fn purchase_is_explicit_connected_and_insufficient_gold_does_not_mutate() {
     let (rules, mut game, actor, city) = fixture();
+    economy::advance_borders(&rules, &mut game, city, 0);
+    let nominated = economy::next_border_tile(&rules, &game, city).unwrap();
     let plot = game
         .board
         .ids()
-        .find(|p| economy::eligible_border_tile(&game, city, *p, 3))
+        .find(|&p| p != nominated && economy::eligible_border_tile(&game, city, p, 3))
         .unwrap();
     let command = Command::BuyTile { city, plot };
     game.players.get_mut(actor).unwrap().gold.set_cents(0);
@@ -945,6 +1161,8 @@ fn purchase_is_explicit_connected_and_insufficient_gold_does_not_mutate() {
     assert_eq!(game.players.get(actor).unwrap().gold.cents(), 0);
     assert!(game.cities.get(city).unwrap().territory.contains(&plot));
     assert_eq!(game.board.get(plot).unwrap().owner, Some(actor));
+    assert_eq!(economy::next_border_tile(&rules, &game, city), None);
+    assert!(game.board.get(nominated).unwrap().owner.is_none());
     assert!(economy::validate(&rules, &game, actor, &Command::BuyTile { city, plot }).is_err());
     let far = game
         .board

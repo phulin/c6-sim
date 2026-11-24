@@ -8,7 +8,7 @@ use c6_sim::{
     content::stock_ruleset,
     diplomacy::{self as diplomacy, Command as DiplomaticCommand, Quest},
     engine,
-    ids::{CityId, PlayerId},
+    ids::{CityId, PlayerId, PlotId},
     model::{Era, Governor},
     research::{self, ResearchKind},
     setup::{GameConfig, new_game},
@@ -68,8 +68,14 @@ fn size(sim: &Simulator, city: CityId) -> usize {
     sim.game.cities.get(city).unwrap().territory.len()
 }
 
+fn nominate(sim: &Simulator, city: CityId) -> PlotId {
+    let mut game = sim.game.clone();
+    economy::advance_borders(&sim.rules, &mut game, city, 0);
+    economy::next_border_tile(&sim.rules, &game, city).unwrap()
+}
+
 #[test]
-fn contact_award_leaves_borders_and_second_envoy_claims_the_shared_next_tile() {
+fn contact_award_leaves_borders_and_second_envoy_draws_one_tile() {
     let (mut sim, city) = fixture();
     let center = sim.game.cities.get(city).unwrap().plot;
     let viewer = sim.game.players.get(A).unwrap().units[0];
@@ -84,7 +90,7 @@ fn contact_award_leaves_borders_and_second_envoy_claims_the_shared_next_tile() {
     assert_eq!(size(&sim, city), opening_size);
 
     let mut expected_rng = sim.game.rng.clone();
-    let next = economy::next_border_tile(&sim.rules, &sim.game, city).unwrap();
+    let next = nominate(&sim, city);
     assert_eq!(sim.game.rng, expected_rng);
     expected_rng.gameplay.next_u64();
     send(&mut sim, A);
@@ -93,6 +99,7 @@ fn contact_award_leaves_borders_and_second_envoy_claims_the_shared_next_tile() {
     assert_eq!(size(&sim, city), opening_size + 1);
     assert_eq!(sim.game.board.get(next).unwrap().owner, Some(CS));
     assert!(sim.game.cities.get(city).unwrap().territory.contains(&next));
+    assert_eq!(economy::next_border_tile(&sim.rules, &sim.game, city), None);
     assert_eq!(sim.game.rng, expected_rng);
 }
 
@@ -215,7 +222,7 @@ fn liberation_claims_one_tile_per_base_envoy_in_the_world_era() {
 #[test]
 fn city_state_decisions_exclude_tile_purchase_and_culture_leaves_borders() {
     let (mut sim, city) = fixture();
-    let plot = economy::next_border_tile(&sim.rules, &sim.game, city).unwrap();
+    let plot = nominate(&sim, city);
     assert!(economy::eligible_border_tile(&sim.game, city, plot, 3));
     sim.game.active_player = CS;
     sim.game.players.get_mut(CS).unwrap().gold.set_cents(1_000);
@@ -243,16 +250,23 @@ fn city_state_decisions_exclude_tile_purchase_and_culture_leaves_borders() {
     let bank = BorderCulture::from_hundredths(900);
     state.border_culture = bank;
     state.culture_tiles = 4;
+    let mut expected_rng = sim.game.rng.clone();
+    expected_rng.gameplay.next_u64();
     assert!(economy::advance_borders(&sim.rules, &mut sim.game, city, 100_000).is_empty());
     let state = &sim.game.systems.city_economy.cities[&city];
     assert_eq!((state.border_culture, state.culture_tiles), (bank, 4));
+    assert_eq!(
+        economy::next_border_tile(&sim.rules, &sim.game, city),
+        Some(plot)
+    );
     assert_eq!(size(&sim, city), opening_size);
+    assert_eq!(sim.game.rng, expected_rng);
 }
 
 #[test]
 fn claims_stop_when_surrounded_and_leave_the_culture_and_purchase_counters_intact() {
     let (mut sim, city) = fixture();
-    let available = economy::next_border_tile(&sim.rules, &sim.game, city).unwrap();
+    let available = nominate(&sim, city);
     let opening_size = size(&sim, city);
     for plot in sim.game.board.ids().collect::<Vec<_>>() {
         let tile = sim.game.board.get_mut(plot).unwrap();

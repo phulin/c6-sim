@@ -156,9 +156,16 @@ fn recruitment_is_free_of_expansion_and_each_work_charge_expands_once() {
     let investment = serde_json::to_string(&sim.game.systems.city_economy).unwrap();
     for index in 0..2 {
         culture::refresh_people_movement(&sim.rules, &mut sim.game, actor);
-        let expected_tile = city_economy::next_border_tile(&sim.rules, &sim.game, city).unwrap();
         let mut expected = sim.game.clone();
         city_economy::grant_border_tiles(&sim.rules, &mut expected, city, 1);
+        let expected_tile = *expected
+            .cities
+            .get(city)
+            .unwrap()
+            .territory
+            .difference(&sim.game.cities.get(city).unwrap().territory)
+            .next()
+            .unwrap();
         execute(
             &mut sim,
             Command::Activate {
@@ -293,7 +300,12 @@ fn exhaustion_preserves_successful_activation_and_no_defeat_or_query_reward() {
             .territory
             .insert(plot);
     }
-    assert!(city_economy::next_border_tile(&sim.rules, &sim.game, city).is_none());
+    assert!(
+        !sim.game
+            .board
+            .ids()
+            .any(|plot| city_economy::eligible_border_tile(&sim.game, city, plot, 5))
+    );
     let size = sim.game.cities.get(city).unwrap().territory.len();
     writing(&mut sim, city, theater, "homer");
     assert_eq!(sim.game.systems.culture.works.len(), 1);
@@ -574,7 +586,12 @@ fn activation_in_another_city_and_defeat_never_borrow_a_lavra() {
     assert_eq!(sim.game.cities.get(city).unwrap().territory.len(), size);
     assert_eq!(sim.game.cities.get(other).unwrap().territory.len(), 1);
     // The remaining charge disappears due to elimination; there are eligible border plots.
-    assert!(city_economy::next_border_tile(&sim.rules, &sim.game, city).is_some());
+    assert!(
+        sim.game
+            .board
+            .ids()
+            .any(|plot| city_economy::eligible_border_tile(&sim.game, city, plot, 5))
+    );
     sim.game.players.get_mut(actor).unwrap().alive = false;
     culture::reconcile_people(&sim.rules, &mut sim.game);
     assert_eq!(sim.game.cities.get(city).unwrap().territory.len(), size);
@@ -609,6 +626,7 @@ fn one_remaining_plot_beyond_workable_radius_is_claimed_without_stealing() {
             .insert(plot);
     }
     sim.game.board.get_mut(candidate).unwrap().owner = None;
+    city_economy::advance_borders(&sim.rules, &mut sim.game, city, 0);
     assert_eq!(
         city_economy::next_border_tile(&sim.rules, &sim.game, city),
         Some(candidate)

@@ -723,8 +723,7 @@ fn public_engine_industrialization_eureka_fires_once_on_second_workshop_completi
 #[test]
 fn quest_border_claim_supplies_improvement_boosts_in_the_same_pass() {
     use c6_sim::{
-        Command, Simulator,
-        city_economy::next_border_tile,
+        Command, Simulator, city_economy,
         diplomacy::Quest,
         research::{ResearchKind, full_cost},
     };
@@ -775,7 +774,12 @@ fn quest_border_claim_supplies_improvement_boosts_in_the_same_pass() {
                 && game.board.distance(p, city.plot).unwrap() > 5
         })
         .unwrap();
-    let claimed = next_border_tile(&rules, &game, capital).unwrap();
+    let fresh_claim = |game: &c6_sim::model::Game| {
+        let mut preview = game.clone();
+        city_economy::advance_borders(&rules, &mut preview, capital, 0);
+        city_economy::next_border_tile(&rules, &preview, capital).unwrap()
+    };
+    let claimed = fresh_claim(&game);
     for plot in [
         capital_mine,
         pillaged,
@@ -798,7 +802,7 @@ fn quest_border_claim_supplies_improvement_boosts_in_the_same_pass() {
         .or_default()
         .flooded = true;
     game.systems.air.fallout.insert(fallout, game.turn + 1);
-    assert_eq!(next_border_tile(&rules, &game, capital), Some(claimed));
+    assert_eq!(fresh_claim(&game), claimed);
     assert!(boosts::eligible(&rules, &game, city_state).is_empty());
 
     let skip = Command::SkipUnit {

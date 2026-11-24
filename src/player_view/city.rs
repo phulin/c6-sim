@@ -74,6 +74,7 @@ mod tests {
             CityState {
                 border_culture: BorderCulture::from_raw_q8(883),
                 culture_tiles: 2,
+                next_border_tile: None,
                 purchased_tiles: 1,
                 locked_tiles: [PlotId(0)].into(),
                 specialists: [(DistrictId(10), 0), (DistrictId(11), 1)].into(),

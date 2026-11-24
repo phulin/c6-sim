@@ -113,6 +113,13 @@ fn village_moments(game: &Game) -> Vec<(PlayerId, PlotId, i32)> {
         .collect()
 }
 
+fn adjacent_border_plot(game: &Game, city: CityId) -> PlotId {
+    game.board
+        .ids()
+        .find(|&plot| city_economy::eligible_border_tile(game, city, plot, 3))
+        .unwrap()
+}
+
 #[test]
 fn ordinary_setup_keeps_map_objects_separate_from_research_and_diplomacy_rng() {
     let rules = Ruleset::stock();
@@ -550,7 +557,7 @@ fn growth_purchase_free_expansion_and_culture_bombs_redeem_the_same_village() {
     let mut sim = blank();
     let actor = PlayerId(0);
     let city = found(&mut sim, PlotId(130));
-    let village = city_economy::next_border_tile(&sim.rules, &sim.game, city).unwrap();
+    let village = adjacent_border_plot(&sim.game, city);
     // Extra Production makes this plot win even after reseeding the gameplay RNG.
     sim.game.board.get_mut(village).unwrap().hills = true;
     npc::place_village(&mut sim.game, village).unwrap();
@@ -577,6 +584,8 @@ fn growth_purchase_free_expansion_and_culture_bombs_redeem_the_same_village() {
         rng.gameplay.next_u64(); // Reward category.
         rng.gameplay.next_u64(); // Reward within that category.
     }
+    let mut growth_rng = territorial_rng.clone();
+    growth_rng.gameplay.next_u64(); // Next Culture border nomination.
     let threshold = city_economy::border_culture_threshold_for_game(&sim.game, 0);
 
     let mut growth = sim.game.clone();
@@ -602,7 +611,7 @@ fn growth_purchase_free_expansion_and_culture_bombs_redeem_the_same_village() {
     assert_eq!(sim.snapshot_json().unwrap(), snapshot);
 
     for (game, spent, expected_rng) in [
-        (&growth, 0, &territorial_rng),
+        (&growth, 0, &growth_rng),
         (&free, 0, &territorial_rng),
         (&bomb, 0, &direct_rng),
         (&sim.game, price, &direct_rng),
@@ -625,7 +634,7 @@ fn territorial_village_rewards_have_no_visitor_and_continue_after_ancient() {
     let actor = PlayerId(0);
     let city = found(&mut sim, PlotId(130));
     sim.game.world.era = Era::Classical;
-    let village = city_economy::next_border_tile(&sim.rules, &sim.game, city).unwrap();
+    let village = adjacent_border_plot(&sim.game, city);
     // Extra Production makes this plot win even after reseeding the gameplay RNG.
     sim.game.board.get_mut(village).unwrap().hills = true;
     npc::place_village(&mut sim.game, village).unwrap();
@@ -670,7 +679,7 @@ fn city_annexation_can_select_strategic_resources_without_crediting_stock() {
     for horses_revealed in [false, true] {
         let mut sim = blank();
         let city = found(&mut sim, PlotId(130));
-        let village = city_economy::next_border_tile(&sim.rules, &sim.game, city).unwrap();
+        let village = adjacent_border_plot(&sim.game, city);
         npc::place_village(&mut sim.game, village).unwrap();
         let price = city_economy::tile_purchase_cost(&sim.rules, &sim.game, city, village).unwrap();
         let cap =
