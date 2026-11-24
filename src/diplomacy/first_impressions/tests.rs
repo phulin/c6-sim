@@ -3,6 +3,7 @@ use crate::{
     Simulator, diplomacy,
     engine::Command,
     model::Player,
+    policy::{NpcPolicy, Policy},
     rules::Ruleset,
     setup::{DifficultySettings, GameConfig, GameSpeed, new_game},
     visibility::refresh_visibility,
@@ -68,13 +69,14 @@ fn native_rolls_overwrite_every_target_for_each_participating_owner() {
 
 #[test]
 fn setup_maps_seated_city_states_and_reserved_factions() {
-    let rules = Ruleset::stock();
+    let rules = Arc::new(Ruleset::stock());
+    let city_state = PlayerId(2);
     let options = GameConfig {
         city_states: 1,
         city_state_pool: Some(vec!["akkad".into(), "auckland".into()]),
         ..config()
     };
-    let mut disabled = game(&rules, options.clone());
+    let disabled = game(&rules, options.clone());
     let enabled = game(
         &rules,
         GameConfig {
@@ -85,10 +87,10 @@ fn setup_maps_seated_city_states_and_reserved_factions() {
     for trial in [&disabled, &enabled] {
         let seats = &trial.systems.diplomacy.first_impressions.seats;
         assert_eq!(seats.keys().copied().collect::<Vec<_>>(), [0, 1, 2, 62, 63]);
-        assert_eq!(seats[&2].player, Some(PlayerId(2)));
+        assert_eq!(seats[&2].player, Some(city_state));
         assert_eq!(seats[&62].player, Some(PlayerId(3)));
         assert_eq!(
-            trial.players.get(PlayerId(2)).unwrap().kind,
+            trial.players.get(city_state).unwrap().kind,
             PlayerKind::CityState
         );
     }
@@ -99,13 +101,29 @@ fn setup_maps_seated_city_states_and_reserved_factions() {
     for (&seat, disabled) in disabled_seats {
         assert_eq!(enabled_seats[&seat].rolls, disabled.rolls);
     }
-    let city = *disabled
-        .players
-        .get(PlayerId(2))
+    let mut sim = Simulator::new(Arc::clone(&rules), disabled).unwrap();
+    for actor in [FIRST, SECOND] {
+        for command in [
+            Command::ChooseResearch {
+                technology: "pottery".into(),
+            },
+            Command::ChooseCivic {
+                civic: "code_of_laws".into(),
+            },
+            Command::EndTurn,
+        ] {
+            sim.execute(actor, command).unwrap();
+        }
+    }
+    assert_eq!(sim.game.active_player, city_state);
+    let command = NpcPolicy::new(37)
+        .choose_view(&sim.player_view().unwrap())
         .unwrap()
-        .cities
-        .first()
         .unwrap();
+    assert!(matches!(command, Command::FoundCity { .. }));
+    sim.execute(city_state, command).unwrap();
+    let mut disabled = sim.game;
+    let city = disabled.players.get(city_state).unwrap().capital.unwrap();
     let before = disabled.rng.clone();
     crate::lifecycle::FreeCityTransfer::prepare(&rules, &disabled, city)
         .unwrap()

@@ -625,11 +625,14 @@ mod tests {
     #[test]
     fn generated_ancient_starts_keep_vegetation_through_opening_placement() {
         use crate::{
+            Simulator,
+            engine::Command,
             model::PlayerKind,
             setup::{GameConfig, Rainfall, new_game},
         };
+        use std::sync::Arc;
 
-        let rules = Ruleset::stock();
+        let rules = Arc::new(Ruleset::stock());
         let mut major_has_vegetation = false;
         let mut city_state_has_vegetation = false;
         for seed in 0..16 {
@@ -650,20 +653,37 @@ mod tests {
                 ) {
                     continue;
                 }
+                let settler = player
+                    .units
+                    .iter()
+                    .copied()
+                    .find(|&id| {
+                        let unit = game.units.get(id).unwrap();
+                        unit.kind == "settler" && unit.plot == start
+                    })
+                    .unwrap_or_else(|| panic!("no Settler on featured start for {owner:?}"));
                 match player.kind {
-                    PlayerKind::Major => {
-                        assert!(
-                            player.units.iter().any(|&id| {
-                                let unit = game.units.get(id).unwrap();
-                                unit.kind == "settler" && unit.plot == start
-                            }),
-                            "featured start for {owner:?}"
-                        );
-                        major_has_vegetation = true;
-                    }
+                    PlayerKind::Major => major_has_vegetation = true,
                     PlayerKind::CityState => {
-                        let city = game.board.get(start).unwrap().city.unwrap();
-                        assert_eq!(game.cities.get(city).unwrap().owner, owner);
+                        assert!(player.cities.is_empty());
+                        assert_eq!(game.board.get(start).unwrap().city, None);
+                        let mut sim = Simulator::new(Arc::clone(&rules), game.clone()).unwrap();
+                        // Give the City-State the first action in this placement fixture.
+                        sim.game.active_player = owner;
+                        sim.execute(
+                            owner,
+                            Command::FoundCity {
+                                settler,
+                                name: player.name.clone(),
+                            },
+                        )
+                        .unwrap();
+                        let tile = sim.game.board.get(start).unwrap();
+                        assert_eq!(
+                            sim.game.cities.get(tile.city.unwrap()).unwrap().owner,
+                            owner
+                        );
+                        assert_eq!(tile.feature, None);
                         city_state_has_vegetation = true;
                     }
                     _ => unreachable!("only land starts are recorded, got {owner:?}"),

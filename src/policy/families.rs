@@ -1940,12 +1940,10 @@ mod tests {
                     .unwrap();
             }
         }
-        sim.game
-            .players
-            .get_mut(actor)
-            .unwrap()
-            .civics
-            .insert("foreign_trade".into());
+        assert!(
+            crate::engine::grant_research(&sim.rules, &mut sim.game, actor, "foreign_trade", true)
+                .unwrap()
+        );
         let loadout = sim
             .player_view()
             .unwrap()

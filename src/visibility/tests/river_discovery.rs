@@ -156,6 +156,11 @@ fn river_names_prefer_discoverers_and_reserve_other_major_names() {
     }
     assert!(game.board.set_river_id(PlotId(15), PlotId(16), RiverId(1)));
     add_sight_unit(&mut game, city_state, PlotId(3), "warrior");
+    // Resolve first-contact quest draws before measuring river-name draws.
+    for major in [explorer, observer] {
+        assert!(game.players.get_mut(major).unwrap().met.insert(city_state));
+        crate::diplomacy::on_players_met(&rules, &mut game, major, city_state);
+    }
     game.rng.gameplay = crate::rng::Rng::stock_gameplay(940_412);
     let mut expected_rng = game.rng.gameplay.clone();
     refresh_visibility(&rules, &mut game);
