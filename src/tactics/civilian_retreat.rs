@@ -208,6 +208,7 @@ mod tests {
                     plot,
                     hp: 100,
                     charges: 1,
+                    attacks_remaining: 1,
                     movement: MovementPoints::from_whole(4),
                     ..Unit::default()
                 },
