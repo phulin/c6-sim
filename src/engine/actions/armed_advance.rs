@@ -1,10 +1,10 @@
-use super::emit_combat_entry;
+use super::combat_placement::{self, Placement};
 use crate::{
-    MovementPoints, bridges, canals, geography,
+    MovementPoints,
     ids::{PlotId, UnitId},
-    model::{Game, MainPlotOccupant, Unit},
+    model::{Game, Unit},
     query,
-    rules::{Ruleset, StockUnitLocationLayer},
+    rules::Ruleset,
     tactics, visibility,
 };
 
@@ -37,59 +37,6 @@ fn may_advance(rules: &Ruleset, game: &Game, attacker: &Unit, to: PlotId) -> boo
                 && armed(rules, game, unit)
                 && visibility::unit_visible(rules, game, actor, id)
         })
-}
-
-#[derive(Clone, Copy)]
-enum Placement {
-    Attacker,
-    Escort,
-}
-
-fn may_place(rules: &Ruleset, game: &Game, id: UnitId, to: PlotId, placement: Placement) -> bool {
-    let Some(unit) = game.units.get(id).filter(|unit| unit.hp > 0) else {
-        return false;
-    };
-    let Some(tile) = game.board.get(to) else {
-        return false;
-    };
-    let Some(capabilities) = query::movement_capabilities(rules, game, id) else {
-        return false;
-    };
-    if !geography::passable(game, to)
-        || !query::step_terrain_entry_allowed(
-            &capabilities,
-            tile,
-            canals::naval_passage(rules, game, to),
-            bridges::step(rules, game, unit.plot, to),
-            unit.embarked,
-        )
-        || !query::movement::territorial_entry_allowed(rules, game, id, tile.owner)
-    {
-        return false;
-    }
-
-    // Ordinary attack formations and standalone Great People use the main
-    // layer. Team-only stock units such as Spies reside on separate layers.
-    debug_assert_eq!(
-        rules.stock_unit_location_layer(&unit.kind),
-        Some(StockUnitLocationLayer::Main)
-    );
-    let foreign = game
-        .main_plot_occupants_in_entry_order(rules, to)
-        .into_iter()
-        .find_map(|resident| match resident {
-            MainPlotOccupant::Unit(id) => game.units.get(id).and_then(|resident| {
-                (resident.hp > 0 && resident.owner != unit.owner).then_some(resident.embarked)
-            }),
-            MainPlotOccupant::GreatPerson(index) => {
-                let person = &game.systems.culture.people[index as usize];
-                (person.charges > 0 && person.owner != unit.owner).then(|| person.embarked(game))
-            }
-        });
-    foreign.is_none_or(|other_embarked| match placement {
-        Placement::Attacker => false,
-        Placement::Escort => !other_embarked || !unit.embarked,
-    })
 }
 
 pub(super) fn apply(
@@ -130,36 +77,14 @@ pub(super) fn apply(
         events,
     );
 
-    // Checked attacks take place in the active player's sight. Each member
-    // attempts placement independently with the flags for its combat role.
-    let fortification = tactics::stock_entry_fortification_turns(rules, game, to);
-    let mut placed = Vec::new();
-    for member in formation {
+    let members = formation.into_iter().map(|member| {
         let placement = if member == id {
             Placement::Attacker
         } else {
             Placement::Escort
         };
-        if !may_place(rules, game, member, to, placement) {
-            continue;
-        }
-        let unit = game.units.get(member).unwrap();
-        let (from, remaining) = (unit.plot, unit.movement);
-        if from == to {
-            continue;
-        }
-        if member != id {
-            tactics::update_recovery_after_action(game, member);
-        }
-        tactics::move_escort(rules, game, member, to, remaining);
-        game.units.get_mut(member).unwrap().fortified_turns = fortification;
-        placed.push((member, from));
-    }
-    if placed.is_empty() {
-        return;
-    }
-    for (member, from) in placed {
-        emit_combat_entry(rules, game, actor, member, from, to, false, events);
-    }
-    crate::religion::on_unit_moved(rules, game);
+        (member, placement)
+    });
+    let placed = combat_placement::place(rules, game, to, members, Some(id));
+    combat_placement::finish(rules, game, actor, to, placed, events);
 }

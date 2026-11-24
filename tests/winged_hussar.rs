@@ -3,7 +3,7 @@ use c6_sim::{
     content::stock_ruleset,
     engine::AttackTarget,
     ids::{PlayerId, PlotId, UnitId},
-    model::Unit,
+    model::{StandingOrder, Unit, UnitActivity},
     setup::{GameConfig, new_game},
     tactics, visibility,
 };
@@ -39,7 +39,9 @@ fn fixture() -> Simulator {
         player.visible.extend(game.board.ids());
     }
     game.board.cliff_edges.clear();
-    for (_, player) in game.players.iter_mut() { player.known_cliff_edges.clear(); }
+    for (_, player) in game.players.iter_mut() {
+        player.known_cliff_edges.clear();
+    }
     for plot in &mut game.board.plots {
         *plot = Default::default();
     }
@@ -66,7 +68,11 @@ fn unit(sim: &mut Simulator, kind: &str, plot: u32, owner: PlayerId) -> UnitId {
 }
 
 fn offers_attack(sim: &Simulator, attacker: UnitId, defender: UnitId) -> bool {
-    let command = attack(attacker, defender);
+    let command = Command::Attack {
+        mode: c6_sim::engine::AttackMode::Melee,
+        attacker,
+        target: AttackTarget::Plot(sim.game.units.get(defender).unwrap().plot),
+    };
     sim.player_view()
         .unwrap()
         .attack_options(attacker)
@@ -103,14 +109,22 @@ fn block(sim: &mut Simulator, a: UnitId, d: UnitId) {
         sim.game.board.get_mut(to).unwrap().terrain = c6_sim::model::Terrain::Mountain;
     }
 }
+
+fn eastward_retreats(sim: &Simulator, defender: UnitId) -> [PlotId; 3] {
+    let hex = sim
+        .game
+        .board
+        .hex(sim.game.units.get(defender).unwrap().plot)
+        .unwrap();
+    [0, 1, 5].map(|direction| sim.game.board.id_at(hex.neighbor(direction)).unwrap())
+}
+
 #[test]
 fn retreat_advances_preserves_damage_draws_and_snapshot_continuity() {
     let (mut sim, a, d) = battle();
     let original = sim.game.units.get(d).unwrap().plot;
-    let expected = *destinations(&sim, a, d).iter().min().unwrap();
-    sim.game.units.get_mut(d).unwrap().standing_order = c6_sim::model::StandingOrder::Sleep;
-    // Sleep is cleared on forced retreat; fortification clear follows the same
-    // shared move_escort transition and is checked separately below.
+    let [expected, ..] = eastward_retreats(&sim, d);
+    sim.game.units.get_mut(d).unwrap().standing_order = StandingOrder::Sleep;
     let before = sim.snapshot_json().unwrap();
     assert!(offers_attack(&sim, a, d));
     assert!(sim.validate(ACTOR, &attack(a, d)).is_ok());
@@ -123,7 +137,10 @@ fn retreat_advances_preserves_damage_draws_and_snapshot_continuity() {
         restored.snapshot_json().unwrap()
     );
     assert_eq!(sim.game.units.get(d).unwrap().plot, expected);
-    assert!(sim.game.units.get(d).unwrap().needs_orders());
+    assert_eq!(
+        sim.game.units.get(d).unwrap().standing_order,
+        StandingOrder::Sleep
+    );
     assert!(!sim.game.units.get(d).unwrap().fortified);
     assert_eq!(sim.game.units.get(d).unwrap().fortified_turns, 0);
     assert_eq!(sim.game.units.get(a).unwrap().plot, original);
@@ -150,9 +167,91 @@ fn retreat_advances_preserves_damage_draws_and_snapshot_continuity() {
     );
 }
 #[test]
-fn blocked_extra_damage_and_bonus_kill_use_one_defeat() {
+fn stock_retreat_tries_flanks_in_order_without_drawing_again() {
+    for blocked in 1..=2 {
+        let (mut sim, a, d) = battle();
+        let ordered = eastward_retreats(&sim, d);
+        for &plot in &ordered[..blocked] {
+            sim.game.board.get_mut(plot).unwrap().terrain = c6_sim::model::Terrain::Mountain;
+        }
+        let mut expected_rng = sim.game.rng.gameplay.clone();
+        expected_rng.below(12);
+        expected_rng.below(12);
+        sim.execute(ACTOR, attack(a, d)).unwrap();
+        assert_eq!(sim.game.units.get(d).unwrap().plot, ordered[blocked]);
+        assert_eq!(sim.game.rng.gameplay, expected_rng);
+    }
+}
+
+#[test]
+fn stock_retreat_at_clipped_edge_skips_available_flank_and_reroll() {
+    let mut sim = fixture();
+    let to = PlotId(5);
+    let hex = sim.game.board.hex(to).unwrap();
+    let from = sim.game.board.id_at(hex.neighbor(4)).unwrap();
+    assert_eq!(sim.game.board.id_at(hex.neighbor(1)), None);
+    assert!(sim.game.board.id_at(hex.neighbor(0)).is_some());
+    let a = unit(&mut sim, "winged_hussar", from.0, ACTOR);
+    let d = unit(&mut sim, "warrior", to.0, RIVAL);
+    let mut expected_rng = sim.game.rng.gameplay.clone();
+    expected_rng.below(12);
+    expected_rng.below(12);
+    sim.execute(ACTOR, attack(a, d)).unwrap();
+    assert_eq!(sim.game.units.get(a).unwrap().plot, from);
+    assert_eq!(sim.game.units.get(d).unwrap().plot, to);
+    assert_eq!(sim.game.rng.gameplay, expected_rng);
+}
+
+#[test]
+fn blocked_stock_retreat_rerolls_with_ten_additional_strength_and_does_not_advance_on_kill() {
     let (mut sim, a, d) = battle();
     block(&mut sim, a, d);
+    sim.game.rng.gameplay = c6_sim::rng::Rng::stock_gameplay(0);
+    let from = sim.game.units.get(a).unwrap().plot;
+    let to = sim.game.units.get(d).unwrap().plot;
+    let mut expected_rng = sim.game.rng.gameplay.clone();
+    let damage = tactics::combat_damage(15, 24 + expected_rng.below(12).unwrap());
+    expected_rng.below(12);
+    let rerolled = tactics::combat_damage(25, 24 + expected_rng.below(12).unwrap());
+    assert!(rerolled > damage);
+
+    let mut lethal = Simulator {
+        rules: sim.rules.clone(),
+        game: sim.game.clone(),
+    };
+    lethal.game.units.get_mut(d).unwrap().hp = 65;
+    let mut normal = Simulator {
+        rules: sim.rules.clone(),
+        game: lethal.game.clone(),
+    };
+    std::sync::Arc::make_mut(&mut normal.rules)
+        .units
+        .get_mut("winged_hussar")
+        .unwrap()
+        .knockback = false;
+    normal.execute(ACTOR, attack(a, d)).unwrap();
+    assert!(normal.game.units.contains(d));
+    lethal.execute(ACTOR, attack(a, d)).unwrap();
+    assert!(!lethal.game.units.contains(d));
+
+    sim.execute(ACTOR, attack(a, d)).unwrap();
+    assert_eq!(sim.game.units.get(d).unwrap().hp, 100 - rerolled);
+    assert_eq!(sim.game.units.get(a).unwrap().plot, from);
+    assert_eq!(sim.game.units.get(d).unwrap().plot, to);
+    assert_eq!(sim.game.rng.gameplay, expected_rng);
+    assert_eq!(lethal.game.units.get(a).unwrap().plot, from);
+    let kills = &lethal.game.systems.research_boosts.players[&ACTOR].kills_by_unit;
+    assert_eq!(kills.get("winged_hussar"), Some(&1));
+    assert_eq!(lethal.game.rng.gameplay, expected_rng);
+}
+
+#[test]
+fn authored_blocked_retreat_extra_damage_and_bonus_kill_use_one_defeat() {
+    let (mut sim, a, d) = battle();
+    std::sync::Arc::make_mut(&mut sim.rules).id = "authored-winged-hussar".into();
+    sim.game.ruleset_id = sim.rules.id.clone();
+    block(&mut sim, a, d);
+    sim.game.rng.gameplay = c6_sim::rng::Rng::stock_gameplay(0);
     let mut normal = Simulator {
         rules: sim.rules.clone(),
         game: sim.game.clone(),
@@ -168,7 +267,7 @@ fn blocked_extra_damage_and_bonus_kill_use_one_defeat() {
         rules: sim.rules.clone(),
         game: sim.game.clone(),
     };
-    lethal.game.units.get_mut(d).unwrap().hp = damage + 1;
+    lethal.game.units.get_mut(d).unwrap().hp = 65;
     sim.execute(ACTOR, attack(a, d)).unwrap();
     assert_eq!(
         sim.game.units.get(d).unwrap().hp,
@@ -183,13 +282,10 @@ fn blocked_extra_damage_and_bonus_kill_use_one_defeat() {
     assert_eq!(kills.get("winged_hussar"), Some(&1));
 }
 #[test]
-fn no_push_on_lesser_damage_or_either_initial_death() {
-    for (attacker_hp, defender_hp, strong_defender) in
-        [(1, 100, false), (100, 1, false), (100, 100, true)]
-    {
+fn no_retreat_on_lesser_damage_or_defender_death() {
+    for (defender_hp, strong_defender) in [(1, false), (100, true)] {
         let (mut sim, a, d) = battle();
         let original = sim.game.units.get(d).unwrap().plot;
-        sim.game.units.get_mut(a).unwrap().hp = attacker_hp;
         sim.game.units.get_mut(d).unwrap().hp = defender_hp;
         if strong_defender {
             std::sync::Arc::make_mut(&mut sim.rules)
@@ -203,6 +299,21 @@ fn no_push_on_lesser_damage_or_either_initial_death() {
             assert_eq!(unit.plot, original);
         }
     }
+}
+
+#[test]
+fn stock_retreat_starts_northeast_if_retaliation_kills_the_attacker() {
+    let (mut sim, a, d) = battle();
+    let [_, _, northeast] = eastward_retreats(&sim, d);
+    sim.game.units.get_mut(a).unwrap().hp = 1;
+    std::sync::Arc::make_mut(&mut sim.rules)
+        .units
+        .get_mut("winged_hussar")
+        .unwrap()
+        .melee = 65;
+    sim.execute(ACTOR, attack(a, d)).unwrap();
+    assert!(!sim.game.units.contains(a));
+    assert_eq!(sim.game.units.get(d).unwrap().plot, northeast);
 }
 #[test]
 fn terrain_water_occupancy_and_borders_exclude_destinations() {
@@ -229,6 +340,19 @@ fn terrain_water_occupancy_and_borders_exclude_destinations() {
         }
         sim.execute(ACTOR, attack(a, d)).unwrap();
         assert_eq!(sim.game.units.get(d).unwrap().plot, original);
+    }
+}
+
+#[test]
+fn foreign_civilian_blocks_stock_retreat_even_at_peace() {
+    for owner in [ACTOR, PlayerId(2)] {
+        let (mut sim, a, d) = battle();
+        let [straight, clockwise, _] = eastward_retreats(&sim, d);
+        let civilian = unit(&mut sim, "builder", straight.0, owner);
+        visibility::refresh_visibility(&sim.rules, &mut sim.game);
+        sim.execute(ACTOR, attack(a, d)).unwrap();
+        assert_eq!(sim.game.units.get(d).unwrap().plot, clockwise);
+        assert_eq!(sim.game.units.get(civilian).unwrap().plot, straight);
     }
 }
 #[test]
@@ -259,10 +383,11 @@ fn custom_definition_uses_capability_and_hidden_blockers_do_not_leak_attack_choi
     assert_eq!(sim.game.units.get(d).unwrap().plot, original);
 }
 #[test]
-fn retreat_detaches_defender_and_advance_detaches_attacker_then_captures_civilian() {
+fn stock_retreat_places_both_linked_formations_and_preserves_defender_movement() {
     let (mut sim, a, d) = battle();
     let ap = sim.game.units.get(a).unwrap().plot;
     let dp = sim.game.units.get(d).unwrap().plot;
+    let [destination, ..] = eastward_retreats(&sim, d);
     let own = unit(&mut sim, "builder", ap.0, ACTOR);
     let enemy = unit(&mut sim, "builder", dp.0, RIVAL);
     for (military, civilian, actor) in [(a, own, ACTOR), (d, enemy, RIVAL)] {
@@ -270,8 +395,30 @@ fn retreat_detaches_defender_and_advance_detaches_attacker_then_captures_civilia
         assert!(tactics::validate(&sim.rules, &sim.game, actor, &c).is_ok());
         tactics::apply(&sim.rules, &mut sim.game, actor, c);
     }
+    let defending_budgets = [d, enemy].map(|id| sim.game.units.get(id).unwrap().movement);
     sim.execute(ACTOR, attack(a, d)).unwrap();
-    assert_eq!(sim.game.units.get(own).unwrap().plot, ap);
+    for id in [a, own] {
+        assert_eq!(sim.game.units.get(id).unwrap().plot, dp);
+    }
+    for (id, movement) in [d, enemy].into_iter().zip(defending_budgets) {
+        let unit = sim.game.units.get(id).unwrap();
+        assert_eq!(unit.plot, destination);
+        assert_eq!(unit.movement, movement);
+    }
+    assert_eq!(tactics::escort(&sim.game, a), Some(own));
+    assert_eq!(tactics::escort(&sim.game, d), Some(enemy));
+}
+
+#[test]
+fn stock_retreat_attempts_attacker_placement_before_displacing_a_remaining_civilian() {
+    let (mut sim, a, d) = battle();
+    let ap = sim.game.units.get(a).unwrap().plot;
+    let dp = sim.game.units.get(d).unwrap().plot;
+    let [destination, ..] = eastward_retreats(&sim, d);
+    let enemy = unit(&mut sim, "builder", dp.0, RIVAL);
+    sim.execute(ACTOR, attack(a, d)).unwrap();
+    assert_eq!(sim.game.units.get(a).unwrap().plot, ap);
+    assert_eq!(sim.game.units.get(d).unwrap().plot, destination);
     assert!(!sim.game.units.contains(enemy));
     let (replacement, _) = sim
         .game
@@ -279,9 +426,7 @@ fn retreat_detaches_defender_and_advance_detaches_attacker_then_captures_civilia
         .iter()
         .find(|(_, unit)| unit.owner == ACTOR && unit.kind == "builder" && unit.plot == dp)
         .unwrap();
-    for id in [a, d, own, enemy, replacement] {
-        assert_eq!(tactics::escort(&sim.game, id), None);
-    }
+    assert_eq!(tactics::escort(&sim.game, replacement), None);
 }
 
 #[test]
@@ -310,9 +455,11 @@ fn equal_damage_does_not_trigger_knockback() {
     assert_eq!(sim.game.units.get(d).unwrap().plot, dp);
 }
 #[test]
-fn city_center_and_encampment_protect_defenders() {
+fn authored_city_center_and_encampment_protect_defenders() {
     for district in [None, Some("encampment"), Some("ikanda"), Some("thanh")] {
         let (mut sim, a, d) = battle();
+        std::sync::Arc::make_mut(&mut sim.rules).id = "authored-winged-hussar".into();
+        sim.game.ruleset_id = sim.rules.id.clone();
         let dp = sim.game.units.get(d).unwrap().plot;
         let city = sim.game.cities.insert(c6_sim::model::City {
             owner: RIVAL,
@@ -350,6 +497,11 @@ fn city_center_and_encampment_protect_defenders() {
 #[test]
 fn wrapped_edge_retreat_and_embarkation_are_legal() {
     let mut sim = fixture();
+    std::sync::Arc::make_mut(&mut sim.rules)
+        .units
+        .get_mut("warrior")
+        .unwrap()
+        .movement = 4;
     assert!(sim.game.board.wrap_x);
     let a = unit(&mut sim, "winged_hussar", 0, ACTOR);
     let dp = sim
@@ -374,9 +526,40 @@ fn wrapped_edge_retreat_and_embarkation_are_legal() {
             c6_sim::model::Terrain::Mountain
         };
     }
+    visibility::refresh_visibility(&sim.rules, &mut sim.game);
     sim.execute(ACTOR, attack(a, d)).unwrap();
     assert_eq!(sim.game.units.get(d).unwrap().plot, dest);
     assert!(sim.game.units.get(d).unwrap().embarked);
+    assert_eq!(sim.game.units.get(d).unwrap().movement, Mp::from_whole(2));
+}
+
+#[test]
+fn stock_retreat_accepts_a_detour_around_an_adjacent_cliff() {
+    use c6_sim::{cliffs, model::Terrain};
+
+    let (mut sim, a, d) = battle();
+    let from = sim.game.units.get(d).unwrap().plot;
+    sim.game.board.get_mut(from).unwrap().hills = true;
+    let [straight, clockwise, _] = eastward_retreats(&sim, d);
+    for plot in [straight, clockwise] {
+        sim.game.board.get_mut(plot).unwrap().terrain = Terrain::Coast;
+    }
+    sim.game
+        .players
+        .get_mut(RIVAL)
+        .unwrap()
+        .technologies
+        .insert("shipbuilding".into());
+    sim.game.units.get_mut(d).unwrap().movement = Mp::ZERO;
+    assert!(sim.game.board.set_cliff(from, straight, true));
+    visibility::refresh_visibility(&sim.rules, &mut sim.game);
+    assert!(cliffs::blocked(&sim.rules, &sim.game, d, straight));
+
+    sim.execute(ACTOR, attack(a, d)).unwrap();
+    let defender = sim.game.units.get(d).unwrap();
+    assert_eq!(defender.plot, straight);
+    assert!(defender.embarked);
+    assert_eq!(defender.movement, Mp::ZERO);
 }
 
 #[test]
@@ -450,23 +633,31 @@ fn advancing_attacker_keeps_legal_companion_for_retreat_and_ordinary_melee_kill(
 }
 
 #[test]
-fn forced_retreat_clears_fortification_and_sleep() {
-    let (mut sim, a, d) = battle();
-    // Offset the defense bonus so the fortified defender still retreats.
-    std::sync::Arc::make_mut(&mut sim.rules)
-        .units
-        .get_mut("winged_hussar")
-        .unwrap()
-        .melee = 65;
-    let unit = sim.game.units.get_mut(d).unwrap();
-    unit.fortified = true;
-    unit.fortified_turns = 2;
-    unit.standing_order = c6_sim::model::StandingOrder::Sleep;
-    let before = unit.plot;
-    sim.execute(ACTOR, attack(a, d)).unwrap();
-    let unit = sim.game.units.get(d).unwrap();
-    assert_ne!(unit.plot, before);
-    assert!(!unit.fortified);
-    assert_eq!(unit.fortified_turns, 0);
-    assert!(unit.needs_orders());
+fn forced_retreat_clears_fortification_and_stock_keeps_sleep() {
+    for stock in [true, false] {
+        let (mut sim, a, d) = battle();
+        let rules = std::sync::Arc::make_mut(&mut sim.rules);
+        if !stock {
+            rules.id = "authored-winged-hussar".into();
+            sim.game.ruleset_id = rules.id.clone();
+        }
+        // Offset the defense bonus so the fortified defender still retreats.
+        rules.units.get_mut("winged_hussar").unwrap().melee = 65;
+        let unit = sim.game.units.get_mut(d).unwrap();
+        unit.fortified = true;
+        unit.fortified_turns = 2;
+        unit.standing_order = StandingOrder::Sleep;
+        let before = unit.plot;
+        sim.execute(ACTOR, attack(a, d)).unwrap();
+        let unit = sim.game.units.get(d).unwrap();
+        assert_ne!(unit.plot, before);
+        assert!(!unit.fortified);
+        assert_eq!(unit.fortified_turns, 0);
+        let expected = if stock {
+            (StandingOrder::Sleep, UnitActivity::Idle)
+        } else {
+            (StandingOrder::None, UnitActivity::Active)
+        };
+        assert_eq!((unit.standing_order, unit.activity), expected);
+    }
 }

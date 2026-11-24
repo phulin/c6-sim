@@ -51,7 +51,9 @@ fn fixture() -> (Ruleset, Game) {
             .extend((0..g.board.plots.len()).map(|n| PlotId(n as u32)));
     }
     g.board.cliff_edges.clear();
-    for (_, player) in g.players.iter_mut() { player.known_cliff_edges.clear(); }
+    for (_, player) in g.players.iter_mut() {
+        player.known_cliff_edges.clear();
+    }
     for p in &mut g.board.plots {
         *p = Plot {
             terrain: Terrain::Grassland,
@@ -171,7 +173,11 @@ fn ordinary_melee_and_ranged_rewards_once_and_cleanup() {
 #[test]
 fn retaliation_and_mutual_death_preserve_killer_facts_without_capture_rng() {
     for defender_hp in [1, 100] {
-        let (r, mut g) = fixture();
+        let (mut r, mut g) = fixture();
+        if defender_hp == 1 {
+            r.id = "authored-mutual-death".into();
+            g.ruleset_id = r.id.clone();
+        }
         let to = g.board.neighbors(PlotId(0))[0];
         let a = unit(&mut g, 0, "eagle_warrior", PlotId(0), 1);
         let b = unit(&mut g, 1, "eagle_warrior", to, defender_hp);
@@ -200,6 +206,43 @@ fn retaliation_and_mutual_death_preserve_killer_facts_without_capture_rng() {
         }
     }
 }
+
+#[test]
+fn stock_double_lethal_melee_keeps_the_lower_excess_at_one_hp() {
+    for (seed, attacker_hp, defender_hp, attacker_survives) in [
+        (0, 10, 10, false),
+        (2, 10, 10, true),
+        (34, 10, 10, true),
+        (11, 5, 15, false),
+    ] {
+        let (rules, mut game) = fixture();
+        game.board.clear_rivers();
+        let from = PlotId(0);
+        let to = game.board.neighbors(from)[0];
+        let attacker = unit(&mut game, 0, "warrior", from, attacker_hp);
+        let defender = unit(&mut game, 1, "warrior", to, defender_hp);
+        game.rng.gameplay = c6_sim::rng::Rng::stock_gameplay(seed);
+        let mut rng = game.rng.clone();
+        rng.gameplay.below(12);
+        rng.gameplay.below(12);
+        let mut sim = sim(rules, game);
+        let command = attack(&sim, attacker, defender);
+        execute(&mut sim, command);
+
+        let (survivor, defeated, owner) = if attacker_survives {
+            (attacker, defender, 0)
+        } else {
+            (defender, attacker, 1)
+        };
+        assert_eq!(sim.game.units.get(survivor).unwrap().hp, 1, "seed {seed}");
+        assert_eq!(sim.game.units.get(survivor).unwrap().plot, to);
+        assert_clean(&sim.game, defeated);
+        assert_eq!(kill_count(&sim.game, owner, "warrior"), 1);
+        assert_eq!(kill_count(&sim.game, 1 - owner, "warrior"), 0);
+        assert_eq!(sim.game.rng, rng);
+    }
+}
+
 #[test]
 fn city_bombardment_death_and_survivor_xp() {
     for hp in [1, 100] {
@@ -1278,6 +1321,8 @@ fn city_actor_loyalty_callback_has_no_live_attacker_dependency() {
 #[test]
 fn mutual_death_preserves_mandekalu_owner_rewards_without_resurrection() {
     let (mut r, mut g) = fixture();
+    r.id = "authored-mutual-death".into();
+    g.ruleset_id = r.id.clone();
     for civ in r.civilizations.values_mut() {
         civ.abilities.push(Ability::Rule(
             c6_sim::civilization::traits::Trait::KillerCyrus,
@@ -1342,7 +1387,9 @@ fn boarding_rewards_use_saved_speed_and_require_a_naval_victim() {
 
 #[test]
 fn destroyed_raider_still_gets_boarding_gold_for_simultaneous_defeat() {
-    let (r, mut g) = fixture();
+    let (mut r, mut g) = fixture();
+    r.id = "authored-mutual-death".into();
+    g.ruleset_id = r.id.clone();
     g.systems.environment.speed_percent = 150;
     let to = g.board.neighbors(PlotId(0))[0];
     for p in [PlotId(0), to] {

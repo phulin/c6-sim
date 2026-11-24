@@ -1459,7 +1459,7 @@ fn transition_cap(
     super::personal_movement_on_surface(rules, game, id, unit, destination, embarked)
 }
 
-fn truth_transition_cap(
+pub(crate) fn truth_transition_cap(
     rules: &Ruleset,
     game: &Game,
     id: UnitId,

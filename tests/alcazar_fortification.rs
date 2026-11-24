@@ -229,6 +229,7 @@ fn checked_stock_knockback_grants_fortification_to_both_units_that_move() {
     for plot in std::iter::once(to).chain(retreats.iter().copied()) {
         improvement(&mut game, plot, "fort");
     }
+    c6_sim::visibility::refresh_visibility(&rules, &mut game);
     let mut sim = Simulator {
         rules: Arc::new(rules),
         game,

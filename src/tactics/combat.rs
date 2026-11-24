@@ -1026,11 +1026,11 @@ pub(crate) enum Knockback {
     Blocked(i32),
 }
 
-/// Independent profile: surviving land military defenders outside city centers
+/// In authored rules, surviving land military defenders outside city centers
 /// and Encampments retreat to a legal adjacent tile farther from the attacker.
 /// Plot ID breaks ties; an entirely blocked retreat adds half the normal damage
-/// (rounded up). These numeric/selection rules are not claims of native parity.
-pub(crate) fn knockback_plan(
+/// (rounded up).
+pub(crate) fn authored_knockback_plan(
     rules: &Ruleset,
     game: &Game,
     attacker: UnitId,
@@ -1096,4 +1096,28 @@ pub(crate) fn knockback_plan(
         })
         .min();
     destination.map_or(Knockback::Blocked((damage + 1) / 2), Knockback::Retreat)
+}
+
+/// The stock retreat tries the opposite direction first, then its clockwise and
+/// counterclockwise flanks. Without an opposite neighbor it skips the attempt.
+pub(crate) fn stock_retreat_candidates(
+    game: &Game,
+    attacker: Option<PlotId>,
+    defender: PlotId,
+) -> Option<[Option<PlotId>; 3]> {
+    let board = game.board.geometry();
+    let origin = board.hex(defender)?;
+    let away = if let Some(attacker) = attacker {
+        (0..6).find(|&direction| board.id_at(origin.neighbor(direction + 3)) == Some(attacker))?
+    } else {
+        // On the stock maps, the southwest direction points to the removed
+        // attacker's off-map coordinates, so the retreat starts northeast.
+        5
+    };
+    let direct = board.id_at(origin.neighbor(away))?;
+    Some([
+        Some(direct),
+        board.id_at(origin.neighbor(away + 1)),
+        board.id_at(origin.neighbor(away + 5)),
+    ])
 }

@@ -19,6 +19,8 @@ use crate::{
 use std::{borrow::Borrow, collections::BTreeSet};
 
 mod armed_advance;
+mod combat_placement;
+mod forced_retreat;
 
 pub(crate) fn own_unit(game: &Game, actor: PlayerId, id: UnitId) -> Result<&Unit, String> {
     game.units
@@ -2472,17 +2474,39 @@ fn combat(
     } else {
         CombatDamageRoll::from_fixed_strengths(attack.into(), defense, roll())
     };
-    let retaliation = if ranged || support_target || cannot_retaliate_embarked {
+    let mut retaliation = if ranged || support_target || cannot_retaliate_embarked {
         0
     } else {
         let roll = city_retaliation_roll.unwrap_or_else(&mut roll);
         CombatDamageRoll::from_fixed_strengths(defense, attack.into(), roll).against_unit()
     };
     let city_wall_roll = city_melee.then(roll);
-    let damage = rolled_damage.against_unit();
-    let knockback = opponent.map_or(crate::tactics::Knockback::None, |other| {
-        crate::tactics::knockback_plan(rules, game, id, other, method, damage, retaliation)
-    });
+    let mut damage = rolled_damage.against_unit();
+    // Stock melee keeps one unit alive when the exchange would defeat both.
+    if stock_armed_melee
+        && let Some(defender) = defender.as_ref()
+        && damage >= defender.hp
+        && retaliation >= attacker.hp
+    {
+        if damage - defender.hp < retaliation - attacker.hp {
+            damage = defender.hp - 1;
+        } else {
+            retaliation = attacker.hp - 1;
+        }
+    }
+    let knockback = opponent
+        .filter(|_| !stock)
+        .map_or(crate::tactics::Knockback::None, |other| {
+            crate::tactics::authored_knockback_plan(
+                rules,
+                game,
+                id,
+                other,
+                method,
+                damage,
+                retaliation,
+            )
+        });
     let damage = damage.saturating_add(match knockback {
         crate::tactics::Knockback::Blocked(extra) => extra,
         _ => 0,
@@ -2813,6 +2837,26 @@ fn combat(
         }
         false
     };
+    let mut final_damage = damage;
+    if stock_armed_melee
+        && attacker_def.knockback
+        && damage > retaliation
+        && !defender_killed
+        && let Some(defender) = opponent
+        && forced_retreat::try_relocate(rules, game, id, defender, events).is_err()
+    {
+        let base = crate::tactics::roll_damage_base(&mut game.rng.gameplay);
+        let strength = crate::tactics::CombatStrength::from(attack).with_modifiers(10);
+        final_damage =
+            CombatDamageRoll::from_fixed_strengths(strength, defense, base).against_unit();
+        let unit = game.units.get_mut(defender).unwrap();
+        unit.hp -= final_damage - damage;
+        if unit.hp <= 0 {
+            crate::npc::on_unit_combat(rules, game, id, defender);
+            defender_killed =
+                super::defeat::resolve(rules, game, defender, &attacking_killer, events);
+        }
+    }
     // Capturing the final city eliminates the defender and removes its remaining armies.
     if game
         .players
@@ -2842,7 +2886,9 @@ fn combat(
         defender,
         false,
     );
-    events.push(format!("Attack dealt {damage}; retaliation {retaliation}"));
+    events.push(format!(
+        "Attack dealt {final_damage}; retaliation {retaliation}"
+    ));
 }
 
 fn advance_slot_open(
