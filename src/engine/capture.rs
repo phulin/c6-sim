@@ -106,7 +106,11 @@ impl Plan {
                 state.occupied = false;
                 state.liberator = Some(actor);
                 state.set_loyalty(100);
-                crate::diplomacy::peace_after_liberation(game, actor, founder);
+                if rules.id != crate::content::STOCK_RULESET_ID
+                    || game.players.get(founder).unwrap().kind != PlayerKind::CityState
+                {
+                    crate::diplomacy::peace_after_liberation(game, actor, founder);
+                }
                 super::emit_game_event(game, super::GameEvent::CityLiberated { actor, city });
                 vec![format!("Liberated city {} to {}", city.0, founder.0)]
             }

@@ -168,6 +168,9 @@ pub enum ResolutionPhase {
 pub struct Flow {
     pub phase: ResolutionPhase,
     pub pending_events: std::collections::VecDeque<GameEvent>,
+    /// Revived City-States waiting for the next round before activating.
+    #[serde(default, skip_serializing_if = "BTreeSet::is_empty")]
+    pub(crate) revived_city_states: BTreeSet<PlayerId>,
     /// Reports for boosts already credited by synchronous callbacks.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub(crate) pending_research_boosts: Vec<String>,

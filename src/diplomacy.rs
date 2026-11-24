@@ -1993,6 +1993,7 @@ struct EnvoyPlacement {
     city_state: PlayerId,
     previous_suzerain: Option<PlayerId>,
     previous_access: bool,
+    direct: bool,
     actual: u32,
     border_tiles: u32,
 }
@@ -2034,6 +2035,19 @@ fn prepare_envoy_placement(
         EnvoyAward::Automatic(_) => 0,
         EnvoyAward::Liberation(count) => count,
     };
+    let direct =
+        rules.id == crate::content::STOCK_RULESET_ID && matches!(award, EnvoyAward::Liberation(_));
+    if direct {
+        return EnvoyPlacement {
+            actor,
+            city_state,
+            previous_suzerain,
+            previous_access,
+            direct,
+            actual: count,
+            border_tiles,
+        };
+    }
     use crate::ordinary_content::{PolicyEffect, active_policy_effects};
     let different_government = previous_suzerain
         .filter(|&s| s != actor)
@@ -2056,6 +2070,7 @@ fn prepare_envoy_placement(
         city_state,
         previous_suzerain,
         previous_access,
+        direct,
         actual,
         border_tiles: border_tiles.min(actual),
     }
@@ -2071,21 +2086,27 @@ fn apply_envoy_placement(
         city_state,
         previous_suzerain,
         previous_access,
+        direct,
         actual,
         border_tiles,
     } = placement;
-    *game
+    let envoys = game
         .players
         .get_mut(actor)
         .unwrap()
         .envoys
         .entry(city_state)
-        .or_default() += actual;
+        .or_default();
+    let previous = *envoys;
+    *envoys = if direct { actual } else { previous + actual };
+    let added = envoys.saturating_sub(previous);
     record_envoy_presence(&mut game.systems.diplomacy, actor, city_state, actual);
-    crate::religion::on_envoys_added(game, actor, city_state, actual);
+    if !direct || added > 0 {
+        crate::religion::on_envoys_added(game, actor, city_state, added);
+    }
     // Religious Unity can grant another Envoy during the conversion hook.
     let displaced = previous_suzerain.filter(|&former| {
-        actual > 0 && former != actor && suzerain(game, city_state) != Some(former)
+        (direct || added > 0 && former != actor) && suzerain(game, city_state) != Some(former)
     });
     let aligned_war = displaced.filter(|&former| {
         is_at_war(game, actor, city_state)

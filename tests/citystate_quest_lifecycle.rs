@@ -1799,7 +1799,7 @@ fn elimination_discards_pending_without_reward_and_liberation_retains_barrier() 
             city: first,
         },
     );
-    assert_eq!(envoys(&s, A), 3);
+    assert_eq!(envoys(&s, A), 2);
     assert!(pending(&s, A).is_none());
     assert!(pending(&s, B).is_none());
     assert!(

@@ -5,13 +5,15 @@ mod support;
 
 use c6_sim::{
     Simulator,
+    action_space::resolves,
     air::{Aircraft, Base},
-    diplomacy,
-    engine::{AttackMode, AttackTarget, Command, Report},
+    capital::CapitalIdentity,
+    diplomacy::{self, Quest},
+    engine::{self, AttackMode, AttackTarget, Command, Report},
     ids::{CityId, PlayerId, PlotId, UnitId},
-    model::{Player, PlayerKind, Terrain},
+    model::{Diplomacy, Era, Player, PlayerKind, Terrain},
     systems::{CaptureDisposition, SystemCommand, is_at_war},
-    tactics,
+    tactics, trade,
 };
 use support::{activate, attack, unit};
 
@@ -43,6 +45,12 @@ fn fixture(kind: PlayerKind) -> (Simulator, CityId) {
         player.met.insert(FOUNDER);
     }
     if kind == PlayerKind::CityState {
+        sim.game.world.era = Era::Classical;
+        let plot = sim.game.cities.get(city).unwrap().plot;
+        sim.game.players.get_mut(FOUNDER).unwrap().capital_identity = Some(CapitalIdentity {
+            first_founded_plot: plot,
+            domination_city: city,
+        });
         sim.game
             .systems
             .diplomacy
@@ -195,8 +203,13 @@ fn lawful_civilian_escort_stays_and_parked_aircraft_follows_its_carrier() {
 #[test]
 fn restored_territory_applies_ordinary_closed_borders_without_suzerainty() {
     let (mut sim, city) = fixture(PlayerKind::CityState);
+    sim.game.diplomacy.relation_mut(LIBERATOR, FOUNDER).at_war = false;
     sim.game.players.get_mut(FOUNDER).unwrap().alive = true;
-    support::city(&mut sim.game, FOUNDER.0, PlotId(160));
+    let original = support::city(&mut sim.game, FOUNDER.0, PlotId(160));
+    sim.game.players.get_mut(FOUNDER).unwrap().capital_identity = Some(CapitalIdentity {
+        first_founded_plot: PlotId(160),
+        domination_city: original,
+    });
     let rival = sim.game.players.insert(Player {
         kind: PlayerKind::Major,
         civilization: "rome".into(),
@@ -256,6 +269,10 @@ fn restored_territory_applies_ordinary_closed_borders_without_suzerainty() {
 
     assert_eq!(placements(&liberate(&mut sim, city)), 3);
     assert_eq!(diplomacy::suzerain(&sim.game, FOUNDER), Some(rival));
+    assert_eq!(
+        diplomacy::effective_envoys(&sim.game, LIBERATOR, FOUNDER),
+        0
+    );
     assert_eq!(sim.game.board.get(inner[0]).unwrap().owner, Some(FOUNDER));
     assert_eq!(at(&sim, rival_same_ring), inner[0]);
     for (visitor, origin) in visitors {
@@ -277,4 +294,261 @@ fn major_city_liberation_does_not_require_first_ring_placement() {
     assert_eq!(sim.game.cities.get(city).unwrap().owner, FOUNDER);
     assert_eq!(at(&sim, attacker), center);
     assert_eq!(at(&sim, military), first_ring);
+}
+
+fn final_city_fixture(era: Era) -> (Simulator, CityId) {
+    let (mut sim, _, _, _, _) = support::fixture();
+    super::disable_domination(&mut sim.game);
+    sim.game.world.era = era;
+    assert_eq!(
+        sim.game.players.insert(Player {
+            kind: PlayerKind::CityState,
+            name: "Geneva".into(),
+            civilization: "geneva".into(),
+            government: "chiefdom".into(),
+            government_history: c6_sim::government::initial_history("chiefdom"),
+            alive: true,
+            met: [LIBERATOR, OCCUPIER].into(),
+            ..Default::default()
+        }),
+        FOUNDER
+    );
+    for major in [LIBERATOR, OCCUPIER] {
+        sim.game.players.get_mut(major).unwrap().met.insert(FOUNDER);
+        activate(&mut sim, major);
+        configuration_fixture::repair(&mut sim, major);
+    }
+    diplomacy::ensure_city_states(&mut sim.game);
+    let city = support::city(&mut sim.game, FOUNDER.0, PlotId(82));
+    let city_state = sim.game.players.get_mut(FOUNDER).unwrap();
+    city_state.capital_identity = Some(CapitalIdentity {
+        first_founded_plot: PlotId(82),
+        domination_city: city,
+    });
+    city_state.capital = Some(city);
+    c6_sim::district_pricing::refresh(&sim.rules, &mut sim.game, FOUNDER);
+    diplomacy::grant_envoys(&sim.rules, &mut sim.game, LIBERATOR, FOUNDER, 1);
+    diplomacy::grant_envoys(&sim.rules, &mut sim.game, OCCUPIER, FOUNDER, 4);
+    (sim, city)
+}
+
+#[test]
+fn final_military_capture_eliminates_city_state_before_disposition() {
+    let (mut sim, city) = final_city_fixture(Era::Ancient);
+    let army = unit(&mut sim, FOUNDER.0, "warrior", PlotId(82));
+    sim.game
+        .players
+        .get_mut(OCCUPIER)
+        .unwrap()
+        .gold
+        .set_cents(9_000);
+    sim.execute(
+        OCCUPIER,
+        Command::System(SystemCommand::Diplomacy(diplomacy::Command::LevyArmy {
+            city_state: FOUNDER,
+        })),
+    )
+    .unwrap();
+    assert_eq!(sim.game.units.get(army).unwrap().owner, OCCUPIER);
+    assert!(!sim.game.systems.diplomacy.levies[0].returned);
+    engine::grant_research(&sim.rules, &mut sim.game, OCCUPIER, "foreign_trade", true).unwrap();
+    let trader = unit(&mut sim, OCCUPIER.0, "trader", PlotId(39));
+    activate(&mut sim, OCCUPIER);
+    configuration_fixture::repair(&mut sim, OCCUPIER);
+    sim.execute(
+        OCCUPIER,
+        Command::System(SystemCommand::Trade(trade::Command::Establish {
+            trader,
+            destination: city,
+        })),
+    )
+    .unwrap();
+    assert!(trade::unit_route(&sim.game, trader).is_some());
+    let settler = unit(&mut sim, FOUNDER.0, "settler", PlotId(81));
+    let scout = unit(&mut sim, FOUNDER.0, "scout", PlotId(83));
+    let builder = unit(&mut sim, FOUNDER.0, "builder", PlotId(98));
+    diplomacy::enact_war_obligation(&mut sim.game, LIBERATOR, FOUNDER).unwrap();
+    // The peaceful suzerain's quest remains active during the captor's war.
+    sim.game
+        .systems
+        .diplomacy
+        .city_states
+        .get_mut(&FOUNDER)
+        .unwrap()
+        .quests
+        .insert(OCCUPIER, Quest::TrainUnit("archer".into()));
+    let war = Diplomacy::key(LIBERATOR, FOUNDER);
+    assert!(sim.game.systems.diplomacy.wars.contains_key(&war));
+    assert_eq!(diplomacy::suzerain(&sim.game, FOUNDER), Some(OCCUPIER));
+
+    capture(&mut sim, city);
+    let city_state = sim.game.players.get(FOUNDER).unwrap();
+    assert!(!city_state.alive);
+    assert!(city_state.cities.is_empty());
+    assert!(city_state.units.is_empty());
+    assert!(city_state.capital.is_none());
+    for unit in [army, settler, scout, builder] {
+        assert!(!sim.game.units.contains(unit));
+    }
+    let levy = &sim.game.systems.diplomacy.levies[0];
+    assert!(levy.returned);
+    assert_eq!(levy.stock_turns_remaining, Some(0));
+    assert!(levy.units.is_empty());
+    assert!(sim.game.units.contains(trader));
+    assert!(trade::unit_route(&sim.game, trader).is_none());
+    assert!(!is_at_war(&sim.game, LIBERATOR, FOUNDER));
+    assert!(!sim.game.systems.diplomacy.wars.contains_key(&war));
+    assert!(
+        sim.game.systems.diplomacy.city_states[&FOUNDER]
+            .quests
+            .is_empty()
+    );
+    assert_eq!(diplomacy::suzerain(&sim.game, FOUNDER), None);
+    for major in [LIBERATOR, OCCUPIER] {
+        assert!(
+            !sim.game
+                .players
+                .get(major)
+                .unwrap()
+                .envoys
+                .contains_key(&FOUNDER)
+        );
+    }
+
+    let snapshot = sim.snapshot_json().unwrap();
+    let mut restored = Simulator::from_snapshot_json(sim.rules.clone(), &snapshot).unwrap();
+    liberate(&mut restored, city);
+    let revived = restored.game.players.get(FOUNDER).unwrap();
+    assert!(revived.alive);
+    assert_eq!(revived.civilization, "geneva");
+    assert_eq!(revived.cities, [city]);
+    assert_eq!(revived.capital, Some(city));
+    assert!(revived.units.is_empty());
+    assert!(!is_at_war(&restored.game, LIBERATOR, FOUNDER));
+    assert_eq!(
+        diplomacy::effective_envoys(&restored.game, LIBERATOR, FOUNDER),
+        2
+    );
+    assert_eq!(
+        diplomacy::effective_envoys(&restored.game, OCCUPIER, FOUNDER),
+        0
+    );
+    assert_eq!(restored.game.active_player, LIBERATOR);
+}
+
+#[test]
+fn non_original_city_capture_and_liberation_preserve_the_living_city_state() {
+    let (mut sim, original) = final_city_fixture(Era::Ancient);
+    let other = support::city(&mut sim.game, FOUNDER.0, PlotId(160));
+    let settler = unit(&mut sim, FOUNDER.0, "settler", PlotId(81));
+    diplomacy::enact_war_obligation(&mut sim.game, LIBERATOR, FOUNDER).unwrap();
+    capture(&mut sim, other);
+    let city_state = sim.game.players.get(FOUNDER).unwrap();
+    assert!(city_state.alive);
+    assert_eq!(city_state.cities, [original]);
+    assert_eq!(city_state.units, [settler]);
+    assert_eq!(diplomacy::suzerain(&sim.game, FOUNDER), Some(OCCUPIER));
+    assert!(is_at_war(&sim.game, LIBERATOR, FOUNDER));
+    liberate(&mut sim, other);
+    assert_eq!(diplomacy::suzerain(&sim.game, FOUNDER), Some(OCCUPIER));
+    assert!(is_at_war(&sim.game, LIBERATOR, FOUNDER));
+    assert_eq!(
+        diplomacy::effective_envoys(&sim.game, LIBERATOR, FOUNDER),
+        1
+    );
+}
+
+#[test]
+fn original_capital_liberation_replaces_existing_assignments_when_city_state_lives() {
+    let (mut sim, city) = final_city_fixture(Era::Ancient);
+    let other = support::city(&mut sim.game, FOUNDER.0, PlotId(160));
+    diplomacy::grant_envoys(&sim.rules, &mut sim.game, LIBERATOR, FOUNDER, 2);
+    assert_eq!(
+        diplomacy::effective_envoys(&sim.game, LIBERATOR, FOUNDER),
+        3
+    );
+    diplomacy::enact_war_obligation(&mut sim.game, LIBERATOR, FOUNDER).unwrap();
+    capture(&mut sim, city);
+    assert!(sim.game.players.get(FOUNDER).unwrap().alive);
+    assert!(is_at_war(&sim.game, LIBERATOR, FOUNDER));
+    liberate(&mut sim, city);
+    let state = sim.game.players.get(FOUNDER).unwrap();
+    assert!(state.cities.contains(&other));
+    assert!(!is_at_war(&sim.game, LIBERATOR, FOUNDER));
+    assert_eq!(diplomacy::effective_envoys(&sim.game, OCCUPIER, FOUNDER), 0);
+    assert_eq!(
+        diplomacy::effective_envoys(&sim.game, LIBERATOR, FOUNDER),
+        2
+    );
+}
+
+#[test]
+fn revived_city_state_skips_its_pending_seat_after_snapshot() {
+    let (mut sim, city) = final_city_fixture(Era::Ancient);
+    let player = sim.game.players.get_mut(LIBERATOR).unwrap();
+    player.government = "classical_republic".into();
+    player.government_history = c6_sim::government::initial_history("classical_republic");
+    player.last_adopted_government_by_tier =
+        c6_sim::government::initial_tier_history(&sim.rules, "classical_republic");
+    player.civics.insert("political_philosophy".into());
+    player.unassigned_envoys = 5;
+    activate(&mut sim, LIBERATOR);
+    configuration_fixture::select(&mut sim, LIBERATOR, &["diplomatic_league"]);
+    diplomacy::enact_war_obligation(&mut sim.game, LIBERATOR, FOUNDER).unwrap();
+    capture(&mut sim, city);
+    liberate(&mut sim, city);
+    let player = sim.game.players.get(LIBERATOR).unwrap();
+    assert_eq!(player.envoys[&FOUNDER], 2);
+    assert_eq!(player.unassigned_envoys, 5);
+
+    let snapshot = sim.snapshot_json().unwrap();
+    let mut sim = Simulator::from_snapshot_json(sim.rules, &snapshot).unwrap();
+    let round = sim.game.turn;
+    for _ in 0..40 {
+        let actor = sim.game.active_player;
+        if actor == FOUNDER {
+            assert_eq!(sim.game.turn, round + 1);
+            return;
+        }
+        let view = sim.player_view().unwrap();
+        let command = view
+            .end_turn_option()
+            .or_else(|| {
+                view.action_space()
+                    .unwrap()
+                    .representative_commands()
+                    .into_iter()
+                    .find(|command| {
+                        view.obligations()
+                            .iter()
+                            .any(|need| resolves(need, command))
+                    })
+            })
+            .expect("fixture resolves every required decision");
+        sim.execute(actor, command).unwrap();
+    }
+    panic!("did not reach the revived City-State's next-round activation");
+}
+
+#[test]
+fn liberated_city_state_awards_envoys_for_the_world_era() {
+    for (era, expected) in [
+        (Era::Ancient, 2),
+        (Era::Classical, 3),
+        (Era::Medieval, 3),
+        (Era::Renaissance, 6),
+        (Era::Industrial, 6),
+        (Era::Modern, 9),
+        (Era::Future, 9),
+    ] {
+        let (mut sim, city) = final_city_fixture(era);
+        diplomacy::enact_war_obligation(&mut sim.game, LIBERATOR, FOUNDER).unwrap();
+        capture(&mut sim, city);
+        liberate(&mut sim, city);
+        assert_eq!(
+            diplomacy::effective_envoys(&sim.game, LIBERATOR, FOUNDER),
+            expected,
+            "{era:?}"
+        );
+    }
 }

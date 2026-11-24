@@ -2826,7 +2826,9 @@ fn combat(
             CombatResultDamage::inner(facts.inner_max, facts.inner_hp, result.inner_damage)
         }
     };
-    let attacker_killed = if game.units.get(id).unwrap().hp <= 0 {
+    let attacker_killed = if !game.units.contains(id) {
+        true
+    } else if game.units.get(id).unwrap().hp <= 0 {
         super::defeat::resolve(rules, game, id, &defending_killer, events)
     } else {
         if defender_killed && stock_armed_melee {

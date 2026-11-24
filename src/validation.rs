@@ -39,6 +39,16 @@ pub fn validate_game(rules: &Ruleset, game: &Game) -> Result<(), String> {
     )?;
     validate_players(rules, game)?;
     require(
+        game.flow.revived_city_states.iter().all(|&id| {
+            rules.id == crate::content::STOCK_RULESET_ID
+                && game
+                    .players
+                    .get(id)
+                    .is_some_and(|p| p.kind == PlayerKind::CityState)
+        }),
+        "invalid revived City-State activation state",
+    )?;
+    require(
         (!game.units.tracks_stock_owner_unit_ids() || rules.id == crate::content::STOCK_RULESET_ID)
             && game
                 .units

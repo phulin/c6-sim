@@ -327,7 +327,11 @@ pub(crate) fn eliminate_player(rules: &Ruleset, game: &mut Game, owner: PlayerId
         crate::culture::settle_authored_dominance(game);
     } else if player.kind == crate::model::PlayerKind::CityState {
         if was_alive && stock {
-            crate::diplomacy::discard_citystate_quests(game, owner);
+            if crate::systems::has_ever_owned_city(player) {
+                crate::diplomacy::clear_defeated_stock_city_state(game, owner);
+            } else {
+                crate::diplomacy::discard_citystate_quests(game, owner);
+            }
         }
         crate::resources::note_city_state_luxury_change(game, owner);
     }
@@ -705,8 +709,14 @@ impl CityTransfer {
             let player = game.players.get_mut(recipient).unwrap();
             let revived = !player.alive;
             player.alive = true;
-            if revived && player.kind == PlayerKind::Major {
-                crate::culture::settle_authored_dominance(game);
+            if revived {
+                match player.kind {
+                    PlayerKind::Major => crate::culture::settle_authored_dominance(game),
+                    PlayerKind::CityState if stock => {
+                        game.flow.revived_city_states.insert(recipient);
+                    }
+                    _ => {}
+                }
             }
             revived
         } else {
@@ -746,6 +756,16 @@ impl CityTransfer {
             air_bases.evacuate(rules, game, &improvements);
         }
         clear_governors(game, city);
+        if stock && conquest_population.is_some() {
+            let previous_owner = game.players.get(old_owner).unwrap();
+            if previous_owner.alive
+                && previous_owner.kind == PlayerKind::CityState
+                && previous_owner.cities.is_empty()
+                && crate::systems::has_ever_owned_city(previous_owner)
+            {
+                eliminate_player(rules, game, old_owner);
+            }
+        }
         if stock {
             // The recipient's City Center refresh precedes restoration of inherited districts.
             crate::district_pricing::refresh(rules, game, recipient);
@@ -1313,6 +1333,59 @@ mod tests {
         geography::ContinentId,
         setup::{GameConfig, StartEra, new_game},
     };
+
+    #[test]
+    fn stock_military_transfer_holds_unplaced_units_before_dispatching_capture() {
+        let rules = Ruleset::stock();
+        let mut game = new_game(
+            &rules,
+            GameConfig {
+                major_players: 2,
+                city_states: 1,
+                barbarians: false,
+                tribal_villages: false,
+                ..Default::default()
+            },
+        )
+        .unwrap();
+        let recipient = PlayerId(0);
+        let owner = PlayerId(2);
+        let plot = game
+            .board
+            .ids()
+            .find(|&id| {
+                game.board
+                    .get(id)
+                    .is_some_and(crate::query::is_passable_land)
+            })
+            .unwrap();
+        let city = insert_city(
+            &mut game,
+            City {
+                owner,
+                founder: owner,
+                plot,
+                population: 1,
+                territory: [plot].into(),
+                ..Default::default()
+            },
+        );
+        game.board.get_mut(plot).unwrap().city = Some(city);
+        let unplaced = insert_unplaced_unit(&mut game, owner, &"settler".into());
+        crate::diplomacy::grant_envoys(&rules, &mut game, recipient, owner, 3);
+        assert_eq!(crate::diplomacy::suzerain(&game, owner), Some(recipient));
+
+        CityTransfer::prepare(&rules, &game, city, recipient)
+            .unwrap()
+            .apply_military_capture(&rules, &mut game, 1, &mut Vec::new());
+
+        assert!(!game.players.get(owner).unwrap().alive);
+        assert!(game.units.unplaced(unplaced).is_none());
+        assert!(game.units.owner_roster(owner).any(|(id, unit)| {
+            id == unplaced && matches!(unit, OwnerRosterUnit::Unplaced(_, true))
+        }));
+        assert_eq!(crate::diplomacy::suzerain(&game, owner), None);
+    }
 
     #[test]
     fn stock_first_replacement_city_uses_the_prior_city_home_continent_for_placement() {

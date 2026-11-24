@@ -669,7 +669,12 @@ fn settle_levies(
         } else {
             levy.units.clone()
         };
-        game.systems.diplomacy.levies[i].returned = true;
+        let defeated = stock && !is_living_city_state(game, cs);
+        let levy = &mut game.systems.diplomacy.levies[i];
+        levy.returned = true;
+        if defeated && let Some(remaining) = &mut levy.stock_turns_remaining {
+            *remaining = 0;
+        }
         for id in units {
             if game
                 .units
@@ -680,10 +685,10 @@ fn settle_levies(
                     if legacy {
                         game.units.restore_original_owner(id, cs);
                     }
-                    if is_living_city_state(game, cs) {
-                        transfer_stock_levied_unit(rules, game, id, cs);
-                    } else {
+                    if defeated {
                         crate::lifecycle::remove_unit_with_delayed_owner_slot(rules, game, id);
+                    } else {
+                        transfer_stock_levied_unit(rules, game, id, cs);
                     }
                 } else {
                     crate::lifecycle::transfer_unit(
@@ -2106,9 +2111,7 @@ pub fn on_citystate_event(
                 .get(*previous_owner)
                 .is_some_and(|p| p.kind == PlayerKind::CityState && p.cities.is_empty()) =>
         {
-            for (id, p) in game.players.iter_mut() {
-                clear_city_state_envoys(&mut game.systems.diplomacy, id, p, *previous_owner);
-            }
+            clear_received_envoys(game, *previous_owner, None);
         }
         GameEvent::CityLiberated { actor, city } => {
             if let Some(cs) = game.cities.get(*city).map(|c| c.owner).filter(|&id| {
@@ -2116,18 +2119,7 @@ pub fn on_citystate_event(
                     .get(id)
                     .is_some_and(|p| p.kind == PlayerKind::CityState)
             }) {
-                let envoys = match game.world.era {
-                    Era::Ancient | Era::Classical | Era::Medieval => 3,
-                    Era::Renaissance | Era::Industrial => 6,
-                    _ => 9,
-                };
-                trace.extend(place_envoys(
-                    rules,
-                    game,
-                    *actor,
-                    cs,
-                    EnvoyAward::Liberation(envoys),
-                ));
+                award_city_state_liberation(rules, game, *actor, *city, cs, &mut trace);
                 align_city_state_wars(game);
                 super::border_expulsion::relocate(
                     rules,
@@ -2448,6 +2440,71 @@ pub(crate) fn on_citystate_city_lost(game: &mut Game, owner: PlayerId) {
         .is_some_and(|p| p.kind == PlayerKind::CityState && p.cities.is_empty())
     {
         discard_citystate_quests(game, owner);
+    }
+}
+
+fn award_city_state_liberation(
+    rules: &Ruleset,
+    game: &mut Game,
+    actor: PlayerId,
+    city: CityId,
+    city_state: PlayerId,
+    trace: &mut Vec<String>,
+) {
+    let stock = rules.id == crate::content::STOCK_RULESET_ID;
+    if stock && !is_stock_original_city_state_capital(game, city, city_state) {
+        return;
+    }
+    let envoys = match game.world.era {
+        Era::Ancient if stock => 2,
+        Era::Ancient | Era::Classical | Era::Medieval => 3,
+        Era::Renaissance | Era::Industrial => 6,
+        _ => 9,
+    };
+    let award = EnvoyAward::Liberation(envoys);
+    if !stock {
+        trace.extend(place_envoys(rules, game, actor, city_state, award));
+        return;
+    }
+    let placement = game
+        .players
+        .get(actor)
+        .filter(|p| p.alive && p.kind == PlayerKind::Major)
+        .map(|p| prepare_envoy_placement(rules, game, actor, p, city_state, award));
+    clear_received_envoys(game, city_state, placement.as_ref().map(|p| p.actor));
+    if let Some(placement) = placement {
+        trace.extend(apply_envoy_placement(rules, game, placement));
+        peace_after_liberation(game, actor, city_state);
+    }
+}
+
+pub(crate) fn clear_defeated_stock_city_state(game: &mut Game, owner: PlayerId) {
+    discard_citystate_quests(game, owner);
+    clear_received_envoys(game, owner, None);
+    let state = &mut game.systems.diplomacy;
+    for opponent in game.players.ids().filter(|&id| id != owner) {
+        let key = Diplomacy::key(owner, opponent);
+        state.wars.remove(&key);
+        state.aligned_wars.remove(&key);
+    }
+}
+
+fn is_stock_original_city_state_capital(game: &Game, city: CityId, city_state: PlayerId) -> bool {
+    is_living_city_state(game, city_state)
+        && crate::capital::domination_city(game, city_state) == Some(city)
+        && game
+            .cities
+            .get(city)
+            .is_some_and(|state| state.owner == city_state && state.founder == city_state)
+}
+
+fn clear_received_envoys(game: &mut Game, owner: PlayerId, except: Option<PlayerId>) {
+    for (actor, player) in game
+        .players
+        .iter_mut()
+        .filter(|(id, _)| Some(*id) != except)
+    {
+        clear_city_state_envoys(&mut game.systems.diplomacy, actor, player, owner);
     }
 }
 
