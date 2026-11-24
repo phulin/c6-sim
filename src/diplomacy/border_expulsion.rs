@@ -357,6 +357,7 @@ fn relocate_stock_directional(
             let changed_plot = game.units.get(member).unwrap().plot != plot;
             let carrier = relocate_stock_unit(rules, game, member, plot, embarked);
             if changed_plot {
+                crate::visibility::remember_forced_landing(rules, game, member);
                 moved_carrier |= carrier;
                 events.push(expelled.into());
             }

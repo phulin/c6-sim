@@ -91,6 +91,64 @@ pub(crate) fn reveal_attempted_plot(
     }
 }
 
+/// Preserve the map knowledge a forced landing grants before later units
+/// search for their landings. Normal publication settles current sight and contact.
+pub(crate) fn remember_forced_landing(rules: &crate::rules::Ruleset, game: &mut Game, id: UnitId) {
+    let Some(sight) = unit_sight(rules, game, id) else {
+        return;
+    };
+    let owner = game.units.get(id).unwrap().owner;
+    let mut observed = SightPlots::new(game.board.plots.len());
+    observed.reveal_unit(
+        GroundSight::new(game).as_ref(),
+        game,
+        id,
+        sight.source,
+        sight.range,
+        None,
+    );
+    let observed = observed.into_ordered();
+    let mut observers = BTreeSet::from([owner]);
+    observers.extend(crate::congress::emergency_vision_partners(game, owner));
+    for (a, b) in crate::diplomacy::alliances_sharing_visibility(game) {
+        if a == owner {
+            observers.insert(b);
+        } else if b == owner {
+            observers.insert(a);
+        }
+    }
+
+    let requirements = ResourceRevealRequirements::by_name(rules);
+    let mut hidden_resources = Vec::new();
+    for actor in observers {
+        let circumnavigated = completes_circumnavigation(game, actor, observed.iter().copied());
+        let revealed_resources = game
+            .systems
+            .culture
+            .people_effects
+            .revealed_resources
+            .get(&actor);
+        let player = game.players.get_mut(actor).unwrap();
+        requirements.collect_hidden(player, revealed_resources, &mut hidden_resources);
+        publish_observed_plots(
+            &game.board,
+            &observed,
+            &mut player.discovered,
+            &mut player.known_plots,
+            |resource| requirements.is_hidden(resource, &hidden_resources),
+        );
+        record_new_cliff_edges(
+            &game.board,
+            &observed,
+            &BTreeSet::new(),
+            &mut player.known_cliff_edges,
+        );
+        if circumnavigated {
+            historic_moment(game, actor, HistoricMoment::Circumnavigated);
+        }
+    }
+}
+
 fn completes_circumnavigation(
     game: &Game,
     actor: PlayerId,

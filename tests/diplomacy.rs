@@ -2391,6 +2391,46 @@ fn stock_war_naval_expulsion_uses_native_ring_order_for_lake_fallback() {
 }
 
 #[test]
+fn stock_war_expulsion_reveals_a_landing_for_the_next_owner_slot() {
+    let (rules, mut game) = stock_war_displacement_board(14, 3);
+    let (attacker, defender) = (PlayerId(0), PlayerId(1));
+    let (first_origin, first_landing, second_landing, second_origin) = (15, 17, 19, 22);
+    for plot in [first_origin, 16, 18, second_origin] {
+        border_plot(&mut game, plot, Some(defender), Terrain::Grassland);
+    }
+    for plot in [first_landing, second_landing] {
+        border_plot(&mut game, plot, None, Terrain::Grassland);
+    }
+    let first = border_unit(&mut game, attacker, first_origin, "warrior");
+    let second = border_unit(&mut game, attacker, second_origin, "warrior");
+    let (first_landing, second_landing) = (PlotId(first_landing), PlotId(second_landing));
+    game.board.get_mut(second_landing).unwrap().resource = Some("iron".into());
+    c6_sim::visibility::refresh_visibility(&rules, &mut game);
+    let player = game.players.get(attacker).unwrap();
+    assert!(player.discovered.contains(&first_landing));
+    assert!(!player.discovered.contains(&second_landing));
+
+    d::apply_checked(
+        &rules,
+        &mut game,
+        attacker,
+        Command::DeclareWar {
+            target: defender,
+            casus_belli: CasusBelli::Surprise,
+        },
+    )
+    .unwrap();
+
+    assert_eq!(game.units.get(first).unwrap().plot, first_landing);
+    assert_eq!(game.units.get(second).unwrap().plot, second_landing);
+    let player = game.players.get(attacker).unwrap();
+    assert!(player.discovered.contains(&second_landing));
+    let remembered = &player.known_plots[&second_landing];
+    assert_eq!(remembered.terrain, Terrain::Grassland);
+    assert_eq!(remembered.resource, None);
+}
+
+#[test]
 fn stock_war_expulsion_processes_reused_owner_slots_before_later_slots() {
     let (rules, mut game) = stock_war_displacement_board(8, 3);
     let (attacker, defender) = (PlayerId(0), PlayerId(1));
