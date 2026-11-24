@@ -102,30 +102,18 @@ pub(super) fn generate(
         let features = generate_shoreline(board, &base_hills, &volcanoes, 2, config.rainfall, rng);
         let natural_wonders =
             place_natural_wonders(board, &biomes, &volcanoes, wonder_pool, 2, rng);
-        if let Some(wonders) = &natural_wonders {
-            continent_features::place(
-                board,
-                &continent_stamps,
-                &volcanoes,
-                wonders
-                    .values()
-                    .flat_map(|wonder| wonder.tiles.iter().copied()),
-                features.rainfall,
-                features.eligible_land,
-                rng,
-            );
-        }
+        let geography = finish_geography(
+            board,
+            &continent_stamps,
+            &volcanoes,
+            features,
+            natural_wonders,
+            rng,
+        );
         for (tile, is_land) in board.plots.iter().zip(&mut land) {
             *is_land = !crate::query::is_water(tile);
         }
-        let coastal_lowlands = natural_wonders
-            .as_ref()
-            .map(|wonders| coastal_lowlands::place(board, &volcanoes, wonders));
-        StockGeography {
-            ice_melt_phases: features.ice_melt_phases,
-            natural_wonders,
-            coastal_lowlands,
-        }
+        geography
     });
     StockMap {
         land,
@@ -165,7 +153,7 @@ pub(super) fn place_natural_wonders(
 
 #[derive(Debug, PartialEq, Eq)]
 pub(super) struct GeneratedFeatures {
-    pub(super) ice_melt_phases: BTreeMap<PlotId, u8>,
+    ice_melt_phases: BTreeMap<PlotId, u8>,
     rainfall: Rainfall,
     // Feature-free passable land counted when the vegetation pass first visits it.
     eligible_land: usize,
@@ -185,6 +173,35 @@ pub(super) fn generate_shoreline(
     let features = features::generate(board, rainfall, rng);
     cliffs::generate(board, base_hills, &eligible_areas);
     features
+}
+
+pub(super) fn finish_geography(
+    board: &mut Board,
+    continent_stamps: &[ContinentStamp],
+    volcanoes: &[PlotId],
+    features: GeneratedFeatures,
+    natural_wonders: Option<BTreeMap<WonderId, WonderInstance>>,
+    rng: &mut Rng,
+) -> StockGeography {
+    let coastal_lowlands = natural_wonders.as_ref().map(|wonders| {
+        continent_features::place(
+            board,
+            continent_stamps,
+            volcanoes,
+            wonders
+                .values()
+                .flat_map(|wonder| wonder.tiles.iter().copied()),
+            features.rainfall,
+            features.eligible_land,
+            rng,
+        );
+        coastal_lowlands::place(board, volcanoes, wonders)
+    });
+    StockGeography {
+        ice_melt_phases: features.ice_melt_phases,
+        natural_wonders,
+        coastal_lowlands,
+    }
 }
 
 #[cfg(test)]

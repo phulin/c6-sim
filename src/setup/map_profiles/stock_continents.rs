@@ -1,8 +1,9 @@
 use super::{
-    SeaLevel, StockGeography, StockMap, largest_landmass,
+    SeaLevel, StockMap, largest_landmass,
     stock_pangaea::{
-        Relief, ReliefSettings, apply_base_terrain, base_relief, boundary_relief, columns,
-        continent_height_field, continents, generate_shoreline, place_natural_wonders, rivers,
+        GeneratedFeatures, Relief, ReliefSettings, apply_base_terrain, base_relief,
+        boundary_relief, columns, continent_height_field, continents, finish_geography,
+        generate_shoreline, place_natural_wonders, rivers,
     },
 };
 use crate::{
@@ -39,6 +40,34 @@ pub(super) fn generate(
     wonder_pool: Option<&BTreeSet<NaturalWonder>>,
     rng: &mut Rng,
 ) -> StockMap {
+    let (stage, features) = generate_through_shoreline(board, config, rng);
+    let natural_wonders = if config.map_size == MapSize::Standard {
+        place_natural_wonders(board, &stage.biomes, &stage.volcanoes, wonder_pool, 5, rng)
+    } else {
+        None
+    };
+    let geography = finish_geography(
+        board,
+        &stage.continent_stamps,
+        &stage.volcanoes,
+        features,
+        natural_wonders,
+        rng,
+    );
+    StockMap {
+        land: board.plots.iter().map(|tile| !is_water(tile)).collect(),
+        temperature: stage.land.temperature,
+        continent_stamps: stage.continent_stamps,
+        volcanoes: stage.volcanoes,
+        geography: Some(geography),
+    }
+}
+
+fn generate_through_shoreline(
+    board: &mut Board,
+    config: &GameConfig,
+    rng: &mut Rng,
+) -> (RiverStage, GeneratedFeatures) {
     let stage = generate_through_rivers(board, rng, config);
     let features = generate_shoreline(
         board,
@@ -48,22 +77,7 @@ pub(super) fn generate(
         config.rainfall,
         rng,
     );
-    let natural_wonders = if config.map_size == MapSize::Standard {
-        place_natural_wonders(board, &stage.biomes, &stage.volcanoes, wonder_pool, 5, rng)
-    } else {
-        None
-    };
-    StockMap {
-        land: board.plots.iter().map(|tile| !is_water(tile)).collect(),
-        temperature: stage.land.temperature,
-        continent_stamps: stage.continent_stamps,
-        volcanoes: stage.volcanoes,
-        geography: Some(StockGeography {
-            ice_melt_phases: features.ice_melt_phases,
-            natural_wonders,
-            coastal_lowlands: None,
-        }),
-    }
+    (stage, features)
 }
 
 pub(super) fn generate_through_rivers(
@@ -711,18 +725,18 @@ mod tests {
         config.city_states = 0;
         config.natural_wonder_pool = Some(Vec::new());
 
+        let (shoreline, _) = generate_through_shoreline(&mut board, &config, &mut rng);
         let pool = BTreeSet::new();
-        let stage = generate(&mut board, &config, Some(&pool), &mut rng);
-        assert_eq!(rng.state, 0x32704776);
-        assert!(
-            stage
-                .geography
-                .as_ref()
-                .unwrap()
-                .natural_wonders
-                .as_ref()
-                .is_some_and(BTreeMap::is_empty)
+        let wonders = place_natural_wonders(
+            &mut board,
+            &shoreline.biomes,
+            &shoreline.volcanoes,
+            Some(&pool),
+            5,
+            &mut rng,
         );
+        assert_eq!(rng.state, 0x32704776);
+        assert!(wonders.as_ref().is_some_and(BTreeMap::is_empty));
         let cliff_bytes = board
             .cliff_edges
             .iter()
@@ -731,6 +745,25 @@ mod tests {
         assert_eq!(
             (board.cliff_edges.len(), hash_bytes(cliff_bytes)),
             (140, 0x05b8e171e60772c0)
+        );
+
+        let (_, mut generated, mut rng) = standard_fixture();
+        let stage = generate(&mut generated, &config, Some(&pool), &mut rng);
+        assert_ne!(rng.state, 0x32704776);
+        let stock_geography = stage.geography.unwrap();
+        assert!(
+            stock_geography
+                .natural_wonders
+                .as_ref()
+                .is_some_and(BTreeMap::is_empty)
+        );
+        let stock_lowlands = stock_geography.coastal_lowlands.unwrap();
+        assert!(!stock_lowlands.is_empty());
+        assert!(
+            generated
+                .plots
+                .iter()
+                .any(|plot| plot.feature == Some(Feature::Geothermal))
         );
 
         let rules = crate::content::stock_ruleset();
@@ -754,7 +787,7 @@ mod tests {
                 .plots
                 .iter()
                 .map(|plot| plot.feature)
-                .eq(board.plots.iter().map(|plot| plot.feature))
+                .eq(generated.plots.iter().map(|plot| plot.feature))
         );
         assert_eq!(
             game.board
@@ -792,9 +825,11 @@ mod tests {
             .map(|site| site.plot)
             .collect();
         assert_eq!(recorded_volcanoes, stage.volcanoes);
-        assert_eq!(
-            environment.ice_melt_phases,
-            stage.geography.unwrap().ice_melt_phases
+        assert_eq!(environment.ice_melt_phases, stock_geography.ice_melt_phases);
+        assert!(
+            game.board
+                .ids()
+                .all(|id| { environment.hazards[&id].lowland == stock_lowlands.get(&id).copied() })
         );
         assert_eq!(
             game.units
@@ -822,18 +857,63 @@ mod tests {
         }
     }
 
+    fn assert_standard_post_wonder_geography(
+        board: &Board,
+        lowland: impl Fn(PlotId) -> Option<u8>,
+    ) {
+        let feature_plots = |feature| {
+            board
+                .ids()
+                .filter(|&id| board.get(id).unwrap().feature == Some(feature))
+                .map(|id| id.0)
+                .collect::<Vec<_>>()
+        };
+        let mut lowland_counts = [0; 4];
+        let lowland_hash = hash_bytes(board.ids().map(|id| {
+            let elevation = lowland(id).unwrap_or(0);
+            lowland_counts[usize::from(elevation)] += 1;
+            elevation
+        }));
+        assert_eq!(feature_plots(Feature::Oasis), [1460, 2996]);
+        assert_eq!(
+            feature_plots(Feature::Geothermal),
+            [1913, 2083, 2204, 2248, 2385, 2466, 2550]
+        );
+        assert_eq!(lowland_counts, [4449, 29, 29, 29]);
+        assert_eq!(lowland_hash, 0x699cf4f4f510ebdd);
+    }
+
     #[test]
     fn standard_natural_wonders_match_stock() {
         let (config, mut board, mut rng) = standard_fixture();
 
-        let stage = generate(&mut board, &config, None, &mut rng);
+        let (stage, _) = generate_through_shoreline(&mut board, &config, &mut rng);
+        let wonders = place_natural_wonders(
+            &mut board,
+            &stage.biomes,
+            &stage.volcanoes,
+            None,
+            5,
+            &mut rng,
+        );
 
         assert_eq!(rng.state, 0x23d608b3);
-        assert_standard_wonders(&stage.geography.unwrap().natural_wonders.unwrap());
+        assert_standard_wonders(&wonders.unwrap());
     }
 
     #[test]
-    fn standard_new_game_publishes_stock_natural_wonders() {
+    fn standard_post_wonder_geography_matches_stock() {
+        let (config, mut board, mut rng) = standard_fixture();
+
+        let stage = generate(&mut board, &config, None, &mut rng);
+
+        assert_eq!(rng.state, 0x6719b3b7);
+        let lowlands = stage.geography.unwrap().coastal_lowlands.unwrap();
+        assert_standard_post_wonder_geography(&board, |id| lowlands.get(&id).copied());
+    }
+
+    #[test]
+    fn standard_new_game_publishes_stock_wonders_and_post_wonder_geography() {
         let (mut config, _, _) = standard_fixture();
         config.major_players = 8;
         config.city_states = 12;
@@ -843,6 +923,8 @@ mod tests {
 
         let wonders = &game.systems.geography.wonders;
         assert_standard_wonders(wonders);
+        let hazards = &game.systems.environment.hazards;
+        assert_standard_post_wonder_geography(&game.board, |id| hazards[&id].lowland);
         for (&id, instance) in wonders {
             for &plot in &instance.tiles {
                 assert_eq!(natural_wonder_at(&game, plot), Some((id, instance.kind)));
@@ -855,8 +937,16 @@ mod tests {
 
     #[test]
     fn standard_unsupported_wonder_pool_uses_generic_placement() {
-        let (mut config, _, _) = standard_fixture();
+        let (mut config, mut board, mut rng) = standard_fixture();
         config.natural_wonder_pool = Some(vec!["fountain_of_youth".into()]);
+
+        let pool = BTreeSet::from([NaturalWonder::FountainOfYouth]);
+        let stock_geography = generate(&mut board, &config, Some(&pool), &mut rng)
+            .geography
+            .unwrap();
+        assert_eq!(rng.state, 0x32704776);
+        assert!(stock_geography.natural_wonders.is_none());
+        assert!(stock_geography.coastal_lowlands.is_none());
 
         let rules = crate::content::stock_ruleset();
         let game = crate::setup::new_game(&rules, config).unwrap();
