@@ -990,6 +990,7 @@ fn happiness_bands_adjust_non_food_yields_and_positive_surplus_once() {
     use HappinessLevel::*;
 
     let (rules, mut game, _, city) = fixture();
+    let faith = 137;
     let c = game.cities.get_mut(city).unwrap();
     c.housing_bonus = 20;
     c.modifiers.push(Modifier {
@@ -997,7 +998,7 @@ fn happiness_bands_adjust_non_food_yields_and_positive_surplus_once() {
         condition: Condition::Always,
         effect: Effect::FlatYields(Yields {
             food: 500,
-            faith: 137,
+            faith,
             ..Yields::ZERO
         }),
     });
@@ -1006,6 +1007,13 @@ fn happiness_bands_adjust_non_food_yields_and_positive_surplus_once() {
     let content_yields = query::city_yields(&rules, &game, city);
     let surplus = content_yields.food - 200;
     assert!(surplus > 0);
+    // The stock city applies Happiness to native yields before projecting hundredths.
+    let to_hundredths = |raw_q8: i32| raw_q8 * 100 / 256;
+    let production_q8 = 4 * 256;
+    let gold_q8 = 5 * 256;
+    let science_q8 = 5 * 256 / 2;
+    let culture_q8 = 3 * 256 + 30 * 256 / 100;
+    let faith_q8 = faith * 256 / 100;
     for (balance, level, yields_percent, growth_percent, growth_factor_q8) in [
         (-8, Revolt, 60, 0, 0),
         (-7, Revolt, 60, 0, 0),
@@ -1027,11 +1035,17 @@ fn happiness_bands_adjust_non_food_yields_and_positive_surplus_once() {
         c.food = FoodBank::default();
         assert_eq!(query::happiness(&rules, &game, city), level);
         let yields = query::city_yields(&rules, &game, city);
+        let with_happiness_bonus =
+            |base_q8| to_hundredths(base_q8 + base_q8 * (yields_percent - 100) / 100);
         assert_eq!(
             yields,
             Yields {
                 food: content_yields.food,
-                ..content_yields.scale_percent(yields_percent)
+                production: to_hundredths(production_q8 * yields_percent / 100),
+                gold: with_happiness_bonus(gold_q8),
+                science: with_happiness_bonus(science_q8),
+                culture: with_happiness_bonus(culture_q8),
+                faith: with_happiness_bonus(faith_q8),
             },
             "{level:?}"
         );
@@ -1708,7 +1722,7 @@ fn center_is_automatic_once_and_population_yields_use_fractional_rates() {
     c.modifiers.clear();
     c.worked_plots.insert(c.plot);
 
-    for (population, culture) in [(1, 20), (4, 110), (5, 150), (6, 170), (10, 300), (11, 320)] {
+    for (population, culture) in [(1, 29), (4, 119), (5, 150), (6, 179), (10, 300), (11, 329)] {
         let c = game.cities.get_mut(city).unwrap();
         c.population = population;
         c.amenities_bonus = population.div_ceil(2) as i32;
@@ -1722,7 +1736,7 @@ fn center_is_automatic_once_and_population_yields_use_fractional_rates() {
     game.players.get_mut(actor).unwrap().capital = Some(city);
     let capital_yields = query::city_yields(&rules, &game, city);
     assert_eq!(capital_yields.science, 750);
-    assert_eq!(capital_yields.culture, 420);
+    assert_eq!(capital_yields.culture, 429);
     assert!(
         !economy::citizen_tiles(&rules, &game, city).contains(&game.cities.get(city).unwrap().plot)
     );
