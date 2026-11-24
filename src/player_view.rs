@@ -2160,6 +2160,8 @@ mod tests {
             unit: pair,
             other: second
         }));
+        sim.game.units.get_mut(unit).unwrap().movement =
+            crate::readiness::individual_allowance(&sim.rules, &sim.game, unit);
         let jump = TacticalCommand::Jump { unit, to: exit };
         assert!(assert_residual_tactics(&sim, unit).contains(&jump));
         sim.game

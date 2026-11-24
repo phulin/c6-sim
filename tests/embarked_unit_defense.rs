@@ -167,17 +167,9 @@ fn compatible_snapshots_repair_legacy_robot_embarkation_and_current_sightings() 
 #[test]
 fn giant_death_robot_jump_updates_embarkation_on_landing() {
     let (mut sim, _, _, _, _) = fixture();
-    let [land, mountain, water] = [43, 44, 45].map(PlotId);
-    sim.game.board.get_mut(mountain).unwrap().terrain = Terrain::Mountain;
+    let [land, water] = [43, 45].map(PlotId);
     coast(&mut sim, water);
-    sim.game
-        .players
-        .get_mut(ACTOR)
-        .unwrap()
-        .known_plots
-        .get_mut(&water)
-        .unwrap()
-        .terrain = Terrain::Coast;
+    let builder = unit(&mut sim, ACTOR.0, "builder", land);
     let unit = unit(&mut sim, ACTOR.0, "giant_death_robot", land);
     let jump = |to| Command::System(SystemCommand::Tactics(tactics::Command::Jump { unit, to }));
     grant_technology(&mut sim, ACTOR, "cybernetics");
@@ -185,17 +177,246 @@ fn giant_death_robot_jump_updates_embarkation_on_landing() {
     assert!(!advertised(&sim, &jump(water)));
     assert!(sim.execute(ACTOR, jump(water)).is_err());
 
+    sim.execute(
+        ACTOR,
+        Command::System(SystemCommand::Tactics(tactics::Command::LinkEscort {
+            military: unit,
+            civilian: builder,
+        })),
+    )
+    .unwrap();
+    assert_eq!(tactics::escort(&sim.game, unit), Some(builder));
+
     grant_technology(&mut sim, ACTOR, "shipbuilding");
     assert!(advertised(&sim, &jump(water)));
-    sim.execute(ACTOR, jump(water)).unwrap();
-    assert!(sim.game.units.get(unit).unwrap().embarked);
+    let report = sim.execute(ACTOR, jump(water)).unwrap();
+    assert_eq!(report.movement, None);
+    assert_eq!(
+        report.events.first().map(String::as_str),
+        Some("tactical action completed")
+    );
+    let robot = sim.game.units.get(unit).unwrap();
+    assert_eq!(robot.plot, water);
+    assert!(robot.embarked);
+    assert_eq!(robot.movement, MovementPoints::ZERO);
+    assert_eq!(robot.activity, UnitActivity::Active);
+    assert_eq!(robot.attacks_remaining, 1);
+    assert!(tactics::escort_members(&sim.game, unit).is_empty());
+    assert_eq!(sim.game.units.get(builder).unwrap().plot, land);
 
-    sim.game.units.get_mut(unit).unwrap().movement = MovementPoints::ONE;
+    sim.game.units.get_mut(unit).unwrap().movement = query::unit_stats(&sim.rules, &sim.game, unit)
+        .unwrap()
+        .movement;
     assert!(advertised(&sim, &jump(land)));
     sim.execute(ACTOR, jump(land)).unwrap();
     let unit = sim.game.units.get(unit).unwrap();
     assert_eq!(unit.plot, land);
     assert!(!unit.embarked);
+}
+
+#[test]
+fn giant_death_robot_jump_offers_use_disclosed_landing_occupancy() {
+    let (mut sim, _, _, _, _) = fixture();
+    let [origin, landing] = [43, 45].map(PlotId);
+    let robot = unit(&mut sim, ACTOR.0, "giant_death_robot", origin);
+    let blocker = unit(&mut sim, DEFENDER.0, "spec_ops", landing);
+    grant_technology(&mut sim, ACTOR, "cybernetics");
+    activate(&mut sim, ACTOR);
+    let command = Command::System(SystemCommand::Tactics(tactics::Command::Jump {
+        unit: robot,
+        to: landing,
+    }));
+
+    for concealed in [false, true] {
+        if concealed {
+            sim.game
+                .units
+                .get_mut(blocker)
+                .unwrap()
+                .promotions
+                .insert("camouflage".into());
+        }
+        assert_eq!(
+            c6_sim::visibility::unit_visible(&sim.rules, &sim.game, ACTOR, blocker),
+            !concealed
+        );
+        let view = sim.player_view().unwrap();
+        assert_eq!(view.allows(&command).unwrap(), concealed);
+        assert_eq!(
+            view.tactical_options(robot)
+                .iter()
+                .any(|family| family.choices.contains(&command)),
+            concealed
+        );
+        let before = sim.snapshot_json().unwrap();
+        assert!(sim.validate(ACTOR, &command).is_err());
+        assert!(sim.execute(ACTOR, command.clone()).is_err());
+        assert_eq!(sim.snapshot_json().unwrap(), before);
+    }
+
+    let civilian = sim.game.units.get_mut(blocker).unwrap();
+    civilian.kind = "builder".into();
+    civilian.promotions = Default::default();
+    assert!(!advertised(&sim, &command));
+    assert!(sim.execute(ACTOR, command).is_err());
+    assert_eq!(sim.game.units.get(blocker).unwrap().owner, DEFENDER);
+}
+
+#[test]
+fn giant_death_robot_jump_requires_sight_range_and_full_live_movement() {
+    let (mut sim, _, _, _, _) = fixture();
+    let [origin, in_range, out_of_range] = [64, 69, 70].map(PlotId);
+    let robot = unit(&mut sim, ACTOR.0, "giant_death_robot", origin);
+    // A hostile unit controls the destination but is too far away to control the launch.
+    unit(&mut sim, DEFENDER.0, "warrior", PlotId(68));
+    grant_technology(&mut sim, ACTOR, "cybernetics");
+    activate(&mut sim, ACTOR);
+    let order = |to| {
+        Command::System(SystemCommand::Tactics(tactics::Command::Jump {
+            unit: robot,
+            to,
+        }))
+    };
+    let player = sim.game.players.get_mut(ACTOR).unwrap();
+    player.visible.insert(out_of_range);
+    player.visible.remove(&in_range);
+    assert!(!advertised(&sim, &order(in_range)));
+    assert!(sim.validate(ACTOR, &order(in_range)).is_err());
+
+    sim.game
+        .players
+        .get_mut(ACTOR)
+        .unwrap()
+        .visible
+        .insert(in_range);
+    assert!(!advertised(&sim, &order(out_of_range)));
+    assert!(sim.validate(ACTOR, &order(out_of_range)).is_err());
+    assert!(!advertised(&sim, &order(origin)));
+    assert!(sim.validate(ACTOR, &order(origin)).is_err());
+
+    let unit = sim.game.units.get_mut(robot).unwrap();
+    let full = unit.movement;
+    unit.movement_start = Some(MovementPoints::ONE);
+    unit.movement = MovementPoints::ONE;
+    assert!(!advertised(&sim, &order(in_range)));
+    assert!(sim.validate(ACTOR, &order(in_range)).is_err());
+
+    sim.game.units.get_mut(robot).unwrap().movement = full;
+    assert!(advertised(&sim, &order(in_range)));
+    sim.execute(ACTOR, order(in_range)).unwrap();
+    assert_eq!(sim.game.units.get(robot).unwrap().plot, in_range);
+}
+
+#[test]
+fn giant_death_robot_jump_accepts_a_friendly_first_resident_but_checks_origin_control() {
+    let (mut sim, _, _, _, _) = fixture();
+    let [origin, enemy_plot] = [43, 44].map(PlotId);
+    let builder = unit(&mut sim, ACTOR.0, "builder", origin);
+    let robot = unit(&mut sim, ACTOR.0, "giant_death_robot", origin);
+    unit(&mut sim, DEFENDER.0, "warrior", enemy_plot);
+    grant_technology(&mut sim, ACTOR, "cybernetics");
+    activate(&mut sim, ACTOR);
+    let order = Command::System(SystemCommand::Tactics(tactics::Command::Jump {
+        unit: robot,
+        to: origin,
+    }));
+    assert!(!advertised(&sim, &order));
+    assert!(sim.validate(ACTOR, &order).is_err());
+
+    sim.game.diplomacy.relation_mut(ACTOR, DEFENDER).at_war = false;
+    assert!(advertised(&sim, &order));
+    sim.execute(ACTOR, order).unwrap();
+    assert_eq!(sim.game.units.get(builder).unwrap().plot, origin);
+    assert_eq!(sim.game.units.get(robot).unwrap().plot, origin);
+    assert_eq!(
+        sim.game.units.get(robot).unwrap().movement,
+        MovementPoints::ZERO
+    );
+}
+
+#[test]
+fn giant_death_robot_jump_checks_foreign_defensive_districts() {
+    let (mut sim, _, enemy_city, encampment, _) = fixture();
+    let origin = PlotId(34);
+    let city = sim.game.cities.get(enemy_city).unwrap().plot;
+    let district = sim.game.districts.get(encampment).unwrap().plot;
+    let robot = unit(&mut sim, ACTOR.0, "giant_death_robot", origin);
+    grant_technology(&mut sim, ACTOR, "cybernetics");
+    activate(&mut sim, ACTOR);
+    sim.game
+        .players
+        .get_mut(ACTOR)
+        .unwrap()
+        .visible
+        .extend([city, district]);
+    let order = |to| {
+        Command::System(SystemCommand::Tactics(tactics::Command::Jump {
+            unit: robot,
+            to,
+        }))
+    };
+
+    for target in [city, district] {
+        assert!(!advertised(&sim, &order(target)));
+        assert!(sim.validate(ACTOR, &order(target)).is_err());
+    }
+
+    sim.game.districts.get_mut(encampment).unwrap().pillaged = true;
+    sim.game.diplomacy.relation_mut(ACTOR, DEFENDER).at_war = false;
+    assert!(!advertised(&sim, &order(district)));
+    assert!(sim.validate(ACTOR, &order(district)).is_err());
+
+    sim.game.diplomacy.relation_mut(ACTOR, DEFENDER).at_war = true;
+    assert!(advertised(&sim, &order(district)));
+    sim.execute(ACTOR, order(district)).unwrap();
+    assert_eq!(sim.game.units.get(robot).unwrap().plot, district);
+}
+
+#[test]
+fn giant_death_robot_jump_can_land_on_the_golden_gate_bridge_without_shipbuilding() {
+    use c6_sim::{
+        model::{WonderLayout, WonderSite},
+        production::ConstructionStatus,
+    };
+
+    let (mut sim, city, _, _, _) = fixture();
+    let [origin, bridge] = [43, 45].map(PlotId);
+    let wonder = "golden_gate_bridge";
+    coast(&mut sim, bridge);
+    let tile = sim.game.board.get_mut(bridge).unwrap();
+    tile.wonder = Some(wonder.into());
+    tile.owner = Some(ACTOR);
+    sim.game.world.wonders.insert(wonder.into(), city);
+    sim.game.world.wonder_sites.insert(
+        bridge,
+        WonderSite {
+            city,
+            kind: wonder.into(),
+            layout: WonderLayout::Bridge { axis: 0 },
+            status: ConstructionStatus::Complete,
+            admitted_feature: None,
+        },
+    );
+    let robot = unit(&mut sim, ACTOR.0, "giant_death_robot", origin);
+    grant_technology(&mut sim, ACTOR, "cybernetics");
+    activate(&mut sim, ACTOR);
+    let order = Command::System(SystemCommand::Tactics(tactics::Command::Jump {
+        unit: robot,
+        to: bridge,
+    }));
+    assert!(
+        !sim.game
+            .players
+            .get(ACTOR)
+            .unwrap()
+            .technologies
+            .contains("shipbuilding")
+    );
+    assert!(advertised(&sim, &order));
+    sim.execute(ACTOR, order).unwrap();
+    let robot = sim.game.units.get(robot).unwrap();
+    assert_eq!(robot.plot, bridge);
+    assert!(!robot.embarked);
 }
 
 #[test]

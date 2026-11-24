@@ -222,9 +222,16 @@ impl<'a> Orders<'a> {
             Command::Engineer { unit, ref work } => self
                 .ready(unit)
                 .is_some_and(|state| self.engineer_orders(unit, state).contains(work)),
-            Command::Jump { unit, to } => self
-                .ready(unit)
-                .is_some_and(|state| self.jump_targets(unit, state).contains(&to)),
+            Command::Jump { unit, to } => self.ready(unit).is_some_and(|state| {
+                if self.rules.id == crate::content::STOCK_RULESET_ID {
+                    return gdr_upgrade(self.rules, self.game, unit, "cybernetics")
+                        && self.stock_jump(unit, state).is_some_and(|jump| {
+                            jump.landing(to, PlacementView::Disclosed(self.sightings))
+                                .is_some()
+                        });
+                }
+                self.jump_targets(unit, state).contains(&to)
+            }),
             Command::Paradrop { unit, to } => paradrop::borrowed_allows(
                 self.rules,
                 self.game,
@@ -399,30 +406,64 @@ impl<'a> Orders<'a> {
         work
     }
 
-    fn jump_targets(&self, id: UnitId, unit: &Unit) -> BTreeSet<PlotId> {
-        if !self.player.technologies.contains("cybernetics")
-            || !self
-                .rules
-                .units
-                .get(unit.kind.as_str())
-                .is_some_and(|def| def.class == UnitClass::GiantDeathRobot)
-        {
+    fn jump_targets(&self, id: UnitId, unit: &'a Unit) -> BTreeSet<PlotId> {
+        if !gdr_upgrade(self.rules, self.game, id, "cybernetics") {
             return BTreeSet::new();
         }
-        let Some(capabilities) = crate::query::movement_capabilities(self.rules, self.game, id)
-        else {
+        if self.rules.id != crate::content::STOCK_RULESET_ID {
+            let Some(capabilities) = crate::query::movement_capabilities(self.rules, self.game, id)
+            else {
+                return BTreeSet::new();
+            };
+            return authored_jump_destinations(self.game.board.geometry(), unit.plot, |plot| {
+                self.tile(plot)
+            })
+            .filter(|&plot| {
+                self.tile(plot)
+                    .is_some_and(|tile| crate::query::terrain_entry_allowed(&capabilities, tile))
+            })
+            .collect();
+        }
+        let Some(jump) = self.stock_jump(id, unit) else {
             return BTreeSet::new();
         };
-        let mut targets = jump_targets(self.game.board.geometry(), unit.plot, |plot| {
-            self.player.known_plots.get(&plot)
-        });
-        targets.retain(|plot| {
-            self.player
-                .known_plots
-                .get(plot)
-                .is_some_and(|tile| crate::query::terrain_entry_allowed(&capabilities, tile))
-        });
+        let board = &self.game.board;
+        let mut targets = BTreeSet::new();
+        observation::attack_discovery::visit_plot_ranges(
+            board.width,
+            board.height,
+            board.wrap_x,
+            unit.plot,
+            GIANT_DEATH_ROBOT_JUMP_RANGE,
+            |first, last| {
+                targets.extend(
+                    self.player
+                        .visible
+                        .range(first..=last)
+                        .copied()
+                        .filter(|&plot| {
+                            jump.landing(plot, PlacementView::Disclosed(self.sightings))
+                                .is_some()
+                        }),
+                );
+            },
+        );
         targets
+    }
+
+    fn stock_jump(&self, id: UnitId, unit: &'a Unit) -> Option<StockJump<'a>> {
+        let facts = Facts {
+            game: self.game,
+            actor: self.actor,
+            player: self.player,
+        };
+        StockJump::ready(
+            self.rules,
+            facts,
+            id,
+            unit,
+            PlacementView::Disclosed(self.sightings),
+        )
     }
 
     fn visible(&self, plot: PlotId) -> bool {

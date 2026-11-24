@@ -80,6 +80,7 @@ pub(super) enum PreparedAction<'r, C> {
     AirFlight(crate::air::FlightPlan),
     AirStrike(crate::air::StrikePlan),
     AirLaunch(crate::air::LaunchPlan),
+    Jump(crate::tactics::JumpPlan),
     Paradrop {
         attempt: MovementAttempt,
         plan: crate::tactics::ParadropPlan,
@@ -691,6 +692,10 @@ fn prepare_admitted<'r, C: Borrow<Command>>(
             require(p.alive, "player eliminated")?;
             return crate::air::prepare_launch(rules, game, actor, *launcher, *device, *plot)
                 .map(PreparedAction::AirLaunch);
+        }
+        Command::System(SystemCommand::Tactics(crate::tactics::Command::Jump { unit, to })) => {
+            return crate::tactics::prepare_jump(rules, game, actor, *unit, *to)
+                .map(PreparedAction::Jump);
         }
         Command::System(crate::systems::SystemCommand::Tactics(
             crate::tactics::Command::Paradrop { unit, to },
@@ -1306,6 +1311,9 @@ pub(super) fn apply(
         PreparedAction::AirLaunch(plan) => {
             events.extend(crate::air::apply_launch(rules, game, plan));
         }
+        PreparedAction::Jump(plan) => {
+            events.extend(plan.apply(rules, game));
+        }
         PreparedAction::Paradrop { attempt, plan } => {
             events.extend(crate::tactics::apply_paradrop(rules, game, plan));
             movement = Some(attempt);
@@ -1716,6 +1724,9 @@ fn apply_legacy(
             unreachable!("unit orders carry a prepared action")
         }
         Command::PromoteUnit { .. } => unreachable!("implicit unit promotions are rejected"),
+        Command::System(SystemCommand::Tactics(crate::tactics::Command::Jump { .. })) => {
+            unreachable!("Jump uses a prepared action")
+        }
         Command::System(SystemCommand::Tactics(crate::tactics::Command::Promote { .. })) => {
             unreachable!("unit promotions use a prepared action")
         }

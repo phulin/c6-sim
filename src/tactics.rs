@@ -5,7 +5,9 @@ use crate::{
     fortifications::{self, FortifiedSiteId},
     ids::*,
     model::*,
-    rules::{Domain, Ruleset, UnitClass},
+    query::{self, movement, movement::observed::Facts},
+    rules::{Domain, FormationClass, Ruleset, UnitClass, UnitDef},
+    visibility::{self, intelligence::PlayerEntityKnowledge},
 };
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, BTreeSet};
@@ -227,8 +229,6 @@ pub fn validate(
     cmd: &Command,
 ) -> Result<(), String> {
     let p = command_player(game, actor)?;
-    let own = |id| game.units.get(id).filter(|u| u.owner == actor && u.hp > 0);
-    let ready = |id| own(id).filter(|u| !u.movement.is_empty());
     let valid = match cmd {
         Command::PlunderTradeRoute { unit, route } => {
             crate::trade::validate_plunder(rules, game, actor, *unit, *route).is_ok()
@@ -236,21 +236,9 @@ pub fn validate(
         Command::Paradrop { unit, to } => {
             return prepare_paradrop(rules, game, actor, *unit, *to).map(|_| ());
         }
-        Command::Jump { unit, to } => ready(*unit).is_some_and(|u| {
-            gdr_upgrade(rules, game, *unit, "cybernetics")
-                && game.board.distance(u.plot, *to) == Some(2)
-                && game
-                    .players
-                    .get(actor)
-                    .is_some_and(|p| p.discovered.contains(to))
-                && game.board.neighbors(u.plot).into_iter().any(|mid| {
-                    game.board
-                        .get(mid)
-                        .is_some_and(|p| p.terrain == Terrain::Mountain)
-                        && game.board.neighbors(mid).contains(to)
-                })
-                && crate::query::can_enter(rules, game, *unit, *to)
-        }),
+        Command::Jump { unit, to } => {
+            return prepare_jump(rules, game, actor, *unit, *to).map(|_| ());
+        }
         Command::Engineer { unit, work } => {
             engineers::prepare_for_player(rules, game, actor, p, *unit, work).is_some()
         }
@@ -283,123 +271,47 @@ pub fn validate(
     }
 }
 pub fn apply(rules: &Ruleset, game: &mut Game, actor: PlayerId, cmd: Command) -> Vec<String> {
-    if let Command::PlunderTradeRoute { unit, route } = cmd {
-        return match prepare_trade_plunder(rules, game, actor, unit, route) {
-            Ok(plan) => apply_trade_plunder(rules, game, plan),
-            Err(error) => vec![error],
-        };
-    }
-    if let Command::Paradrop { unit, to } = cmd {
-        return match prepare_paradrop(rules, game, actor, unit, to) {
-            Ok(plan) => apply_paradrop(rules, game, plan),
-            Err(error) => vec![error],
-        };
-    }
-    if matches!(
-        cmd,
-        Command::CityRangedAttack { .. } | Command::DistrictRangedAttack { .. }
-    ) {
-        return match prepare_defensive_strike(rules, game, actor, &cmd) {
-            Ok(plan) => plan.apply(rules, game),
-            Err(error) => vec![error],
-        };
-    }
-    if let Command::CoastalRaid {
-        unit,
-        plot,
-        ref target,
-    } = cmd
-    {
-        return match prepare_coastal_raid(rules, game, actor, unit, plot, target) {
-            Ok(plan) => plan.apply(rules, game),
-            Err(error) => vec![error],
-        };
-    }
-    if let Command::CaptureCivilian { unit, target } = cmd {
-        return match prepare_civilian_capture(rules, game, actor, unit, target) {
-            Ok(plan) => plan.apply(rules, game, actor),
-            Err(error) => vec![error],
-        };
-    }
-    if let Command::FormFormation { unit, other } = cmd {
-        return match prepare_formation(rules, game, actor, unit, other) {
-            Ok(plan) => plan.apply(rules, game),
-            Err(error) => vec![error],
-        };
-    }
-    if matches!(
-        cmd,
-        Command::LinkEscort { .. } | Command::LinkEscortFrom { .. } | Command::UnlinkEscort { .. }
-    ) {
-        return match prepare_escort(rules, game, actor, &cmd) {
-            Ok(plan) => plan.apply(rules, game),
-            Err(error) => vec![error],
-        };
-    }
-    if let Command::Engineer { unit, ref work } = cmd {
-        return match prepare_engineer_work(rules, game, actor, unit, work) {
-            Ok(plan) => plan.apply(rules, game),
-            Err(error) => vec![error],
-        };
-    }
-    if let Command::Promote {
-        unit,
-        ref promotion,
-    } = cmd
-    {
-        return match prepare_promotion(rules, game, actor, unit, promotion) {
-            Ok(plan) => plan.apply(rules, game),
-            Err(error) => vec![error],
-        };
-    }
-    if matches!(cmd, Command::Pillage { .. } | Command::Repair { .. }) {
-        return match prepare_infrastructure_action(rules, game, actor, &cmd) {
-            Ok(plan) => plan.apply(rules, game),
-            Err(error) => vec![error],
-        };
-    }
-    if let Err(e) = validate(rules, game, actor, &cmd) {
-        return vec![e];
-    }
-    let mut events = vec![];
-    match cmd {
-        Command::Paradrop { .. } => unreachable!("Paradrop uses a prepared action"),
-        Command::PlunderTradeRoute { .. } => unreachable!("trade plunder uses a prepared action"),
-        Command::CoastalRaid { .. } => unreachable!("Coastal Raid uses a prepared action"),
+    let result = match cmd {
+        Command::PlunderTradeRoute { unit, route } => {
+            prepare_trade_plunder(rules, game, actor, unit, route)
+                .map(|plan| apply_trade_plunder(rules, game, plan))
+        }
         Command::Jump { unit, to } => {
-            let embarked =
-                crate::bridges::embarked_after(rules, game, game.units.get(unit).unwrap(), to);
-            detach_unit(rules, game, unit);
-            update_recovery_after_action(game, unit);
-            let u = game.units.relocate(unit, to).unwrap();
-            u.mark_activity();
-            u.embarked = embarked;
-            u.movement = crate::MovementPoints::ZERO;
-            u.fortified = false;
-            u.fortified_turns = 0;
-            events.extend(on_unit_enter(rules, game, unit));
+            prepare_jump(rules, game, actor, unit, to).map(|plan| plan.apply(rules, game))
         }
-        Command::Engineer { .. } => unreachable!("Engineer work uses a prepared action"),
-        Command::CaptureCivilian { .. } => {
-            unreachable!("civilian actions carry a prepared plan")
-        }
-        Command::Pillage { .. } | Command::Repair { .. } => {
-            unreachable!("infrastructure actions carry a prepared plan")
-        }
+        Command::Paradrop { unit, to } => prepare_paradrop(rules, game, actor, unit, to)
+            .map(|plan| apply_paradrop(rules, game, plan)),
         Command::CityRangedAttack { .. } | Command::DistrictRangedAttack { .. } => {
-            unreachable!("defensive strikes use a prepared action")
+            prepare_defensive_strike(rules, game, actor, &cmd).map(|plan| plan.apply(rules, game))
         }
-        Command::FormFormation { .. } => unreachable!("formation merges use a prepared action"),
+        Command::CoastalRaid { unit, plot, target } => {
+            prepare_coastal_raid(rules, game, actor, unit, plot, &target)
+                .map(|plan| plan.apply(rules, game))
+        }
+        Command::CaptureCivilian { unit, target } => {
+            prepare_civilian_capture(rules, game, actor, unit, target)
+                .map(|plan| plan.apply(rules, game, actor))
+        }
+        Command::FormFormation { unit, other } => {
+            prepare_formation(rules, game, actor, unit, other).map(|plan| plan.apply(rules, game))
+        }
         Command::LinkEscort { .. }
         | Command::LinkEscortFrom { .. }
         | Command::UnlinkEscort { .. } => {
-            unreachable!("escort orders use a prepared action")
+            prepare_escort(rules, game, actor, &cmd).map(|plan| plan.apply(rules, game))
         }
-        Command::Promote { .. } => unreachable!("unit promotions use a prepared action"),
-    }
-    cleanup(game);
-    events.push("tactical action completed".into());
-    events
+        Command::Engineer { unit, work } => prepare_engineer_work(rules, game, actor, unit, &work)
+            .map(|plan| plan.apply(rules, game)),
+        Command::Promote { unit, promotion } => {
+            prepare_promotion(rules, game, actor, unit, &promotion)
+                .map(|plan| plan.apply(rules, game))
+        }
+        Command::Pillage { .. } | Command::Repair { .. } => {
+            prepare_infrastructure_action(rules, game, actor, &cmd)
+                .map(|plan| plan.apply(rules, game))
+        }
+    };
+    result.unwrap_or_else(|error| vec![error])
 }
 
 pub(crate) struct DefensiveStrikePlan {
@@ -1187,21 +1099,264 @@ pub struct VisibleDistrict {
     pub pillaged: bool,
 }
 
-fn jump_targets<'a>(
+fn authored_jump_destinations<'a>(
     geometry: crate::hex::HexGeometry,
     from: PlotId,
-    known_tile: impl Fn(PlotId) -> Option<&'a Plot>,
-) -> BTreeSet<PlotId> {
+    tile: impl Fn(PlotId) -> Option<&'a Plot>,
+) -> impl Iterator<Item = PlotId> {
     geometry
         .neighbors(from)
         .into_iter()
-        .filter(|&plot| known_tile(plot).is_some_and(|tile| tile.terrain == Terrain::Mountain))
-        .flat_map(|plot| geometry.neighbors(plot))
-        .filter(|&plot| {
-            geometry.distance(from, plot) == Some(2)
-                && known_tile(plot).is_some_and(|tile| tile.terrain != Terrain::Mountain)
+        .filter(move |&plot| tile(plot).is_some_and(|tile| tile.terrain == Terrain::Mountain))
+        .flat_map(move |plot| geometry.neighbors(plot))
+        .filter(move |&plot| geometry.distance(from, plot) == Some(2))
+}
+
+#[derive(Clone, Copy)]
+enum PlacementView<'a> {
+    Actual,
+    Disclosed(Option<&'a PlayerEntityKnowledge>),
+}
+
+fn direct_placement_units<'a>(
+    rules: &'a Ruleset,
+    facts: Facts<'a>,
+    plot: PlotId,
+    view: PlacementView<'a>,
+) -> impl Iterator<Item = (PlayerId, &'a UnitDef)> + 'a {
+    facts
+        .game
+        .units
+        .ids_at_plot_in_entry_order(plot)
+        .into_iter()
+        .filter_map(move |id| {
+            let unit = facts.game.units.get(id)?;
+            let (owner, kind, hp) = match view {
+                PlacementView::Disclosed(sightings) if unit.owner != facts.actor => {
+                    if let Some(sightings) = sightings {
+                        let known = sightings
+                            .units
+                            .current(id)
+                            .filter(|known| known.plot == plot)?;
+                        (known.owner, known.kind.as_str(), known.hp)
+                    } else {
+                        if !visibility::unit_visible(rules, facts.game, facts.actor, id) {
+                            return None;
+                        }
+                        (unit.owner, unit.kind.as_str(), unit.hp)
+                    }
+                }
+                _ => (unit.owner, unit.kind.as_str(), unit.hp),
+            };
+            let definition = rules.units.get(kind)?;
+            (hp > 0
+                && definition.class != UnitClass::Religious
+                && kind != "spy"
+                && !crate::trade::is_trader(kind))
+            .then_some((owner, definition))
         })
-        .collect()
+}
+
+fn direct_placement_residents<'a>(
+    rules: &'a Ruleset,
+    facts: Facts<'a>,
+    plot: PlotId,
+    view: PlacementView<'a>,
+) -> impl Iterator<Item = (PlayerId, FormationClass)> + 'a {
+    direct_placement_units(rules, facts, plot, view)
+        .map(|(owner, definition)| (owner, definition.formation_class()))
+        .chain(
+            query::great_person_occupants(facts.game, move |at| at == plot)
+                .map(|resident| (resident.owner, FormationClass::Civilian)),
+        )
+}
+
+fn direct_placement_blocked(
+    actor: PlayerId,
+    class: FormationClass,
+    (resident_owner, resident_class): (PlayerId, FormationClass),
+) -> bool {
+    resident_owner != actor || resident_class == class
+}
+
+const GIANT_DEATH_ROBOT_JUMP_RANGE: u32 = 5;
+
+struct StockJump<'a> {
+    rules: &'a Ruleset,
+    facts: Facts<'a>,
+    id: UnitId,
+    unit: &'a Unit,
+    definition: &'a UnitDef,
+    capabilities: query::MovementCapabilities,
+}
+
+impl<'a> StockJump<'a> {
+    fn ready(
+        rules: &'a Ruleset,
+        facts: Facts<'a>,
+        id: UnitId,
+        unit: &'a Unit,
+        view: PlacementView<'a>,
+    ) -> Option<Self> {
+        if unit.movement < crate::readiness::individual_allowance(rules, facts.game, id) {
+            return None;
+        }
+        let controlled = match view {
+            PlacementView::Actual => movement::formation_in_zone_of_control(rules, facts.game, id),
+            PlacementView::Disclosed(sightings) => movement::observed_formation_in_zone_of_control(
+                rules,
+                facts,
+                id,
+                sightings.is_some(),
+            ),
+        };
+        if controlled {
+            return None;
+        }
+        Some(Self {
+            rules,
+            facts,
+            id,
+            unit,
+            definition: rules.units.get_kind(&unit.kind)?,
+            capabilities: facts.capabilities(rules, id)?,
+        })
+    }
+
+    fn landing(&self, to: PlotId, view: PlacementView<'a>) -> Option<bool> {
+        let Self {
+            rules,
+            facts,
+            id,
+            unit,
+            definition,
+            capabilities,
+        } = *self;
+        if !facts.visible(to)
+            || !facts
+                .game
+                .board
+                .distance(unit.plot, to)
+                .is_some_and(|distance| distance <= GIANT_DEATH_ROBOT_JUMP_RANGE)
+        {
+            return None;
+        }
+        let (tile, passable) = match view {
+            PlacementView::Actual => (
+                facts.game.board.get(to)?,
+                crate::geography::passable(facts.game, to),
+            ),
+            PlacementView::Disclosed(_) => (
+                facts.tile(to)?,
+                facts
+                    .wonder(to)
+                    .is_none_or(|kind| crate::geography::definition(kind).passable),
+            ),
+        };
+        let on_deck = definition.domain == Domain::Land
+            && match view {
+                PlacementView::Actual => crate::bridges::deck(rules, facts.game, to),
+                PlacementView::Disclosed(_) => facts.deck(rules, to),
+            };
+        if !passable
+            || !on_deck && !query::terrain_entry_allowed(&capabilities, tile)
+            || !movement::territorial_entry_allowed(rules, facts.game, id, tile.owner)
+            || facts.foreign_city(to, matches!(view, PlacementView::Disclosed(Some(_))))
+            || movement::defensible_district_on_tile(rules, facts.game, tile)
+                .filter(|district| district.plot == to)
+                .is_some_and(|district| {
+                    facts.game.cities.get(district.city).is_some_and(|city| {
+                        city.owner != facts.actor
+                            && (!facts.at_war(city.owner)
+                                || crate::production::district_operational(district))
+                    })
+                })
+        {
+            return None;
+        }
+
+        let mut residents = direct_placement_residents(rules, facts, to, view);
+        if residents.next().is_some_and(|resident| {
+            direct_placement_blocked(facts.actor, definition.formation_class(), resident)
+        }) || residents.any(|(owner, _)| owner != facts.actor)
+        {
+            return None;
+        }
+        Some(crate::bridges::embarked_on(
+            definition.domain,
+            query::is_water(tile),
+            || on_deck,
+        ))
+    }
+}
+
+pub(crate) struct JumpPlan {
+    unit: UnitId,
+    to: PlotId,
+    embarked: bool,
+}
+
+pub(crate) fn prepare_jump(
+    rules: &Ruleset,
+    game: &Game,
+    actor: PlayerId,
+    unit: UnitId,
+    to: PlotId,
+) -> Result<JumpPlan, String> {
+    let player = command_player(game, actor)?;
+    let state = game
+        .units
+        .get(unit)
+        .filter(|state| state.owner == actor && state.hp > 0 && !state.movement.is_empty())
+        .ok_or("tactical prerequisites unmet")?;
+    let invalid = || "tactical prerequisites unmet".to_owned();
+    if !gdr_upgrade(rules, game, unit, "cybernetics") {
+        return Err(invalid());
+    }
+    let embarked = if rules.id == crate::content::STOCK_RULESET_ID {
+        let facts = Facts {
+            game,
+            actor,
+            player,
+        };
+        StockJump::ready(rules, facts, unit, state, PlacementView::Actual)
+            .and_then(|jump| jump.landing(to, PlacementView::Actual))
+            .ok_or_else(invalid)?
+    } else {
+        if !player.discovered.contains(&to)
+            || !authored_jump_destinations(game.board.geometry(), state.plot, |plot| {
+                game.board.get(plot)
+            })
+            .any(|plot| plot == to)
+            || !query::can_enter(rules, game, unit, to)
+        {
+            return Err(invalid());
+        }
+        crate::bridges::embarked_after(rules, game, state, to)
+    };
+    Ok(JumpPlan { unit, to, embarked })
+}
+
+impl JumpPlan {
+    pub(crate) fn apply(self, rules: &Ruleset, game: &mut Game) -> Vec<String> {
+        detach_unit(rules, game, self.unit);
+        update_recovery_after_action(game, self.unit);
+        let unit = game
+            .units
+            .relocate(self.unit, self.to)
+            .expect("prepared unit");
+        unit.mark_activity();
+        unit.embarked = self.embarked;
+        unit.movement = crate::MovementPoints::ZERO;
+        let mut events = if rules.id == crate::content::STOCK_RULESET_ID {
+            on_unit_enter_without_capture(rules, game, self.unit)
+        } else {
+            on_unit_enter(rules, game, self.unit)
+        };
+        cleanup(game);
+        events.push("tactical action completed".into());
+        events
+    }
 }
 
 /// Stock cumulative XP thresholds for successive choices (15, 45, 90, 150, ...).

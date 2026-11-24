@@ -594,7 +594,7 @@ fn stock_step_zoc(
         })
 }
 
-fn formation_in_zone_of_control(rules: &Ruleset, game: &Game, id: UnitId) -> bool {
+pub(crate) fn formation_in_zone_of_control(rules: &Ruleset, game: &Game, id: UnitId) -> bool {
     !formation_ignores_zone_of_control(rules, game, id)
         && game
             .units

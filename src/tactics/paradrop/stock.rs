@@ -5,8 +5,12 @@ use crate::{
     model::{Game, Plot, Unit},
     query::{self, movement, movement::observed::Facts},
     rules::{Domain, FormationClass, Ruleset, UnitClass, UnitDef},
-    tactics, territory,
-    visibility::{self, intelligence::PlayerEntityKnowledge},
+    tactics::{
+        self, PlacementView, direct_placement_blocked, direct_placement_residents,
+        direct_placement_units,
+    },
+    territory,
+    visibility::intelligence::PlayerEntityKnowledge,
 };
 use std::collections::BTreeSet;
 
@@ -113,11 +117,13 @@ impl<'a> Assessment<'a> {
             self.tile(view, plot)
         })
         .is_some_and(|plot| {
-            self.ground_units(view, plot).any(|(owner, definition)| {
-                facts.at_war(owner)
-                    && definition.melee > 0
-                    && !matches!(definition.class, UnitClass::Civilian | UnitClass::Support)
-            })
+            direct_placement_units(rules, facts, plot, self.placement_view(view)).any(
+                |(owner, definition)| {
+                    facts.at_war(owner)
+                        && definition.melee > 0
+                        && !matches!(definition.class, UnitClass::Civilian | UnitClass::Support)
+                },
+            )
         })
     }
 
@@ -177,43 +183,11 @@ impl<'a> Assessment<'a> {
         defended && (!at_war || self.definition.ranged > self.definition.melee)
     }
 
-    fn ground_units(
-        &self,
-        view: View,
-        plot: PlotId,
-    ) -> impl Iterator<Item = (PlayerId, &'a UnitDef)> + '_ {
-        let Self { rules, facts, .. } = *self;
-        facts
-            .game
-            .units
-            .ids_at_plot_in_entry_order(plot)
-            .into_iter()
-            .filter_map(move |id| {
-                let unit = facts.game.units.get(id)?;
-                let (owner, kind, hp) = match view {
-                    View::Disclosed if unit.owner != facts.actor => {
-                        if let Some(sightings) = self.sightings {
-                            let known = sightings
-                                .units
-                                .current(id)
-                                .filter(|known| known.plot == plot)?;
-                            (known.owner, known.kind.as_str(), known.hp)
-                        } else {
-                            if !visibility::unit_visible(rules, facts.game, facts.actor, id) {
-                                return None;
-                            }
-                            (unit.owner, unit.kind.as_str(), unit.hp)
-                        }
-                    }
-                    _ => (unit.owner, unit.kind.as_str(), unit.hp),
-                };
-                let definition = rules.units.get(kind)?;
-                (hp > 0
-                    && definition.class != UnitClass::Religious
-                    && kind != "spy"
-                    && !crate::trade::is_trader(kind))
-                .then_some((owner, definition))
-            })
+    fn placement_view(&self, view: View) -> PlacementView<'a> {
+        match view {
+            View::Disclosed => PlacementView::Disclosed(self.sightings),
+            View::Actual => PlacementView::Actual,
+        }
     }
 
     fn residents(
@@ -221,16 +195,15 @@ impl<'a> Assessment<'a> {
         view: View,
         plot: PlotId,
     ) -> impl Iterator<Item = (PlayerId, FormationClass)> + '_ {
-        self.ground_units(view, plot)
-            .map(|(owner, definition)| (owner, definition.formation_class()))
-            .chain(
-                query::great_person_occupants(self.facts.game, move |at| at == plot)
-                    .map(|person| (person.owner, FormationClass::Civilian)),
-            )
+        direct_placement_residents(self.rules, self.facts, plot, self.placement_view(view))
     }
 
-    fn blocks_start(&self, (owner, formation): (PlayerId, FormationClass)) -> bool {
-        owner != self.facts.actor || formation == self.definition.formation_class()
+    fn blocks_start(&self, resident: (PlayerId, FormationClass)) -> bool {
+        direct_placement_blocked(
+            self.facts.actor,
+            self.definition.formation_class(),
+            resident,
+        )
     }
 
     fn first_resident_blocks(&self, view: View, plot: PlotId) -> bool {
