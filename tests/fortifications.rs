@@ -1352,9 +1352,9 @@ fn stock_move_to_cannot_bypass_a_depleted_encampments_enemy_or_movement_checks()
     let to = view(&s, site).plot;
     let from = unowned_encampment_approach(&s, to);
     let mover = unit(&mut s, actor.0, "tank", from);
-    let unit = s.game.units.get_mut(mover).unwrap();
-    unit.attacks_remaining = 0;
-    unit.promotions.insert("breakthrough".into());
+    let moving = s.game.units.get_mut(mover).unwrap();
+    moving.attacks_remaining = 0;
+    moving.promotions.insert("breakthrough".into());
     f::set_inner(&mut s.game, site, 0);
     activate(&mut s, actor);
     assert!(!c6_sim::query::remaining_movement(&s.rules, &s.game, mover).is_empty());
