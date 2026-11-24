@@ -283,9 +283,8 @@ fn legacy_race_has_capacity(game: &Game, class: Class) -> bool {
 }
 fn active_race_candidate(game: &Game, class: Class) -> Option<&'static PersonDef> {
     let race = game.systems.culture.people_effects.races.get(&class)?;
-    roster()
-        .iter()
-        .find(|d| d.class == class && d.id == race.definition && unclaimed_person(game, d))
+    let definition = PersonDefId::from_key(&race.definition)?.definition();
+    (definition.class == class && unclaimed_person(game, definition)).then_some(definition)
 }
 /// An active candidate can outlast its era; the fallback pool observes the era cutoff.
 pub(crate) fn race_is_open(game: &Game, class: Class) -> bool {
@@ -365,9 +364,9 @@ pub(super) fn points_convert_to_faith(
 pub(super) fn has_received_prophet(game: &Game, actor: PlayerId) -> bool {
     game.systems.culture.people.iter().any(|person| {
         person.owner == actor
-            && roster()
-                .iter()
-                .any(|def| def.id == person.definition && def.class == Class::Prophet)
+            && person
+                .definition()
+                .is_some_and(|definition| definition.class == Class::Prophet)
     })
 }
 
@@ -541,11 +540,7 @@ pub fn remaining_prophets(game: &Game) -> usize {
             .culture
             .people
             .iter()
-            .filter(|p| {
-                roster()
-                    .iter()
-                    .any(|d| d.id == p.definition && d.class == Class::Prophet)
-            })
+            .filter(|p| p.definition().is_some_and(|d| d.class == Class::Prophet))
             .count(),
     )
 }
@@ -592,9 +587,9 @@ pub(super) fn on_recruit(game: &mut Game, actor: PlayerId, d: &PersonDef, points
 }
 
 pub(crate) fn person_is_admiral(person: &Person) -> bool {
-    roster()
-        .iter()
-        .any(|d| d.id == person.definition && d.class == Class::Admiral)
+    person
+        .definition()
+        .is_some_and(|definition| definition.class == Class::Admiral)
 }
 /// Edge facts shared by current movement and observation-based choices.
 #[derive(Clone, Copy)]
@@ -1200,10 +1195,7 @@ impl PersonActivation {
             .on_map()
             .filter(|(_, movement)| !movement.is_empty())
             .ok_or(COMMAND_PREREQUISITES)?;
-        let definition = roster()
-            .iter()
-            .find(|d| d.id == ready.definition)
-            .ok_or(COMMAND_PREREQUISITES)?;
+        let definition = ready.definition().ok_or(COMMAND_PREREQUISITES)?;
 
         let site = if definition.activation_site == ActivationSite::Ordinary {
             None
@@ -1947,16 +1939,13 @@ pub fn military_aura(rules: &Ruleset, game: &Game, id: UnitId) -> (i32, i32) {
         };
         person.charges > 0
             && recipient.matches(game, source, None, &conditions)
-            && roster().iter().any(|commander| {
-                commander.id == person.definition
-                    && commander
-                        .commander_recipient_domain()
-                        .is_some_and(|domain| {
-                            recipient.matches_unit_condition(
-                                None,
-                                &RecipientCondition::UnitDomain(domain),
-                            )
-                        })
+            && person.definition().is_some_and(|commander| {
+                commander
+                    .commander_recipient_domain()
+                    .is_some_and(|domain| {
+                        recipient
+                            .matches_unit_condition(None, &RecipientCondition::UnitDomain(domain))
+                    })
                     && definition.era >= commander.era
                     && definition.era as u32 <= commander.era as u32 + 1
             })
@@ -2091,9 +2080,8 @@ pub fn refresh_people_movement(rules: &Ruleset, game: &mut Game, actor: PlayerId
     for index in 0..state.people.len() {
         let person = &state.people[index];
         if refreshes(person) {
-            let allowance = roster()
-                .iter()
-                .find(|d| d.id == person.definition)
+            let allowance = person
+                .definition()
                 .map_or(PERSON_BASE_MOVEMENT, |d| allowances[d.class as usize]);
             reset_person_movement(state, index as u32, allowance);
         }
@@ -2707,7 +2695,7 @@ pub fn healing_bonus(rules: &Ruleset, game: &Game, id: UnitId) -> i32 {
     if game.systems.culture.people.iter().any(|p| {
         p.owner == u.owner
             && p.charges > 0
-            && p.definition == "abu_al_qasim_al_zahrawi"
+            && p.definition.as_str() == "abu_al_qasim_al_zahrawi"
             && p.on_map()
                 .and_then(|(plot, _)| game.board.distance(plot, u.plot))
                 .is_some_and(|n| n <= 1)
@@ -3248,7 +3236,7 @@ fn record_person_grant(
     };
     let index = game.systems.culture.people.len() as u32;
     game.systems.culture.people.push(Person {
-        definition: definition.id.clone(),
+        definition: definition.id.as_str().into(),
         owner: actor,
         charges,
         location,
@@ -3800,11 +3788,7 @@ pub fn refresh_people_charge_grants(rules: &Ruleset, game: &mut Game, actor: Pla
         });
     let state = &mut game.systems.culture;
     for (index, p) in state.people.iter_mut().enumerate() {
-        if p.owner != actor
-            || !roster()
-                .iter()
-                .any(|d| d.id == p.definition && d.class == Class::Engineer)
-        {
+        if p.owner != actor || p.definition().is_none_or(|d| d.class != Class::Engineer) {
             continue;
         }
         let active =
@@ -3920,6 +3904,10 @@ pub enum PersonLocation {
     Retired,
 }
 impl Person {
+    pub fn definition(&self) -> Option<&'static PersonDef> {
+        self.definition.id().map(PersonDefId::definition)
+    }
+
     pub fn embarked(&self, game: &Game) -> bool {
         match self.location {
             PersonLocation::OnMap { embarked, .. } => embarked,

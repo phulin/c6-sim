@@ -2387,6 +2387,8 @@ fn engine_claim_resolves_one_semantic_fact_and_queries_never_replay_it() {
         })),
     )
     .unwrap();
+    let recruited = &sim.game.systems.culture.people[0];
+    assert!(std::ptr::eq(recruited.definition().unwrap(), candidate));
     assert!(sim.game.flow.pending_events.is_empty());
     let historical = c6_sim::research_boosts::Historical::GreatMerchantRecruited;
     assert_eq!(
@@ -2413,6 +2415,57 @@ fn engine_claim_resolves_one_semantic_fact_and_queries_never_replay_it() {
         1
     );
 }
+
+#[test]
+fn great_person_definition_keys_preserve_snapshot_behavior() {
+    use c6_sim::engine::{Error, Simulator};
+    use std::sync::Arc;
+
+    let rules = Arc::new(stock_ruleset());
+    let mut game = new_game(
+        &rules,
+        GameConfig {
+            major_players: 2,
+            city_states: 0,
+            barbarians: false,
+            ..GameConfig::default()
+        },
+    )
+    .unwrap();
+    game.systems.culture.people.push(Person {
+        definition: "homer".into(),
+        owner: game.active_player,
+        charges: 0,
+        location: culture::PersonLocation::Retired,
+        activations: 2,
+        charge_grants: Default::default(),
+    });
+    let sim = Simulator::new(Arc::clone(&rules), game).unwrap();
+    let snapshot = sim.snapshot_json().unwrap();
+    assert!(snapshot.contains(r#""definition":"homer""#));
+    let restored = Simulator::from_snapshot_json(Arc::clone(&rules), &snapshot).unwrap();
+    let restored_person = &restored.game.systems.culture.people[0];
+    assert_eq!(restored_person.definition().unwrap().class, Class::Writer);
+    assert_eq!(restored.snapshot_json().unwrap(), snapshot);
+
+    let unknown = snapshot.replace(
+        r#""definition":"homer""#,
+        r#""definition":"missing_great_person""#,
+    );
+    let raw: serde_json::Value = serde_json::from_str(&unknown).unwrap();
+    let raw_game: Game = serde_json::from_value(raw["game"].clone()).unwrap();
+    let unknown_person = &raw_game.systems.culture.people[0];
+    assert!(unknown_person.definition().is_none());
+    assert_eq!(
+        serde_json::to_value(unknown_person).unwrap()["definition"],
+        "missing_great_person"
+    );
+    assert!(matches!(
+        Simulator::from_snapshot_json(rules, &unknown),
+        Err(Error::Snapshot(reason)) if reason.contains("invalid great person identity or charges")
+    ));
+}
+
 #[test]
 fn immutable_gpp_metadata_and_city_modifiers_use_individual_building_rates() {
     let (mut r, mut g, c) = fixture();

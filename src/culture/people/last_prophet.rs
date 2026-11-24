@@ -347,7 +347,10 @@ mod tests {
         crate::systems::on_round(&rules, &mut sim.game);
 
         assert!(pending(&sim.game).is_empty());
-        assert_eq!(sim.game.systems.culture.people[0].definition, shared);
+        assert_eq!(
+            sim.game.systems.culture.people[0].definition.as_str(),
+            shared
+        );
         assert!(active_race_candidate(&sim.game, class).is_none());
     }
 
@@ -417,7 +420,10 @@ mod tests {
 
         assert_eq!(sim.game.rng.gameplay, expected);
         assert!(pending(&sim.game).is_empty());
-        assert_eq!(sim.game.systems.culture.people[1].definition, first.id);
+        assert_eq!(
+            sim.game.systems.culture.people[1].definition.as_str(),
+            first.id
+        );
         assert!(active_race_candidate(&sim.game, class).is_none());
         let snapshot = sim.snapshot_json().unwrap();
         let mut sim = Simulator::from_snapshot_json(rules.clone(), &snapshot).unwrap();

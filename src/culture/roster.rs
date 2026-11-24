@@ -1,17 +1,127 @@
 //! Typed Gathering Storm Great People and the stock timeline draw order.
 use super::*;
+use serde::{Deserializer, Serializer};
+use std::fmt;
 use std::sync::OnceLock;
+
+/// A dense index into the installed Great Person roster.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub struct PersonDefId(u16);
+
+impl PersonDefId {
+    pub fn from_key(key: &str) -> Option<Self> {
+        static IDS: OnceLock<BTreeMap<&'static str, PersonDefId>> = OnceLock::new();
+        IDS.get_or_init(|| {
+            let mut ids = BTreeMap::new();
+            for (index, definition) in roster().iter().enumerate() {
+                let id = PersonDefId(
+                    u16::try_from(index).expect("Great Person roster exceeds capacity"),
+                );
+                let previous = ids.insert(definition.id.as_str(), id);
+                assert!(
+                    previous.is_none(),
+                    "duplicate Great Person key: {}",
+                    definition.id
+                );
+            }
+            ids
+        })
+        .get(key)
+        .copied()
+    }
+
+    pub fn definition(self) -> &'static PersonDef {
+        &roster()[usize::from(self.0)]
+    }
+}
+
+/// An installed Great Person identity or a lexical key retained from a snapshot.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct PersonKey(PersonIdentity);
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+enum PersonIdentity {
+    Stock(PersonDefId),
+    Other(String),
+}
+
+impl PersonKey {
+    pub fn id(&self) -> Option<PersonDefId> {
+        match self.0 {
+            PersonIdentity::Stock(id) => Some(id),
+            PersonIdentity::Other(_) => None,
+        }
+    }
+
+    pub fn as_str(&self) -> &str {
+        match &self.0 {
+            PersonIdentity::Stock(id) => id.definition().id.as_str(),
+            PersonIdentity::Other(key) => key,
+        }
+    }
+}
+
+impl From<PersonDefId> for PersonKey {
+    fn from(id: PersonDefId) -> Self {
+        Self(PersonIdentity::Stock(id))
+    }
+}
+
+impl From<&str> for PersonKey {
+    fn from(key: &str) -> Self {
+        match PersonDefId::from_key(key) {
+            Some(id) => id.into(),
+            None => Self(PersonIdentity::Other(key.into())),
+        }
+    }
+}
+
+impl From<String> for PersonKey {
+    fn from(key: String) -> Self {
+        match PersonDefId::from_key(&key) {
+            Some(id) => id.into(),
+            None => Self(PersonIdentity::Other(key)),
+        }
+    }
+}
+
+impl PartialEq<PersonKey> for String {
+    fn eq(&self, other: &PersonKey) -> bool {
+        self == other.as_str()
+    }
+}
+
+impl fmt::Display for PersonKey {
+    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+        formatter.write_str(self.as_str())
+    }
+}
+
+impl Serialize for PersonKey {
+    fn serialize<S: Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+        serializer.serialize_str(self.as_str())
+    }
+}
+
+impl<'de> Deserialize<'de> for PersonKey {
+    fn deserialize<D: Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        String::deserialize(deserializer).map(Self::from)
+    }
+}
 
 /// Eligible stock individuals in era order and in definition order within each era.
 /// Optional pack definitions remain available in the typed roster.
 pub(super) fn stock_timeline_definitions(class: Class) -> impl Iterator<Item = &'static PersonDef> {
     static TIMELINE: OnceLock<[Vec<&'static PersonDef>; Class::ALL.len()]> = OnceLock::new();
     let timeline = TIMELINE.get_or_init(|| {
-        let definitions: BTreeMap<_, _> = roster().iter().map(|d| (d.id.as_str(), d)).collect();
         Class::ALL.map(|class| {
             stock_timeline_keys(class)
                 .iter()
-                .map(|key| definitions[key])
+                .map(|key| {
+                    PersonDefId::from_key(key)
+                        .unwrap_or_else(|| panic!("missing Great Person timeline key: {key}"))
+                        .definition()
+                })
                 .collect()
         })
     });

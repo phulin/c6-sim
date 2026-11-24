@@ -580,7 +580,7 @@ fn manufactured_great_person_grant_is_independent_and_lease_safe() {
         .unwrap();
     let id = sim.game.systems.culture.people.len() as u32;
     sim.game.systems.culture.people.push(Person {
-        definition: def.id.clone(),
+        definition: def.id.as_str().into(),
         owner: PlayerId(0),
         charges: culture::definition_charges(def),
         location: PersonLocation::OnMap {

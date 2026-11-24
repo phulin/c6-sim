@@ -132,7 +132,7 @@ pub enum Ability {
     FoundReligion,
     Effects(Vec<PersonEffect>),
 }
-pub use roster::roster;
+pub use roster::{PersonDefId, PersonKey, roster};
 #[derive(Clone, Debug, Default, Serialize, Deserialize)]
 pub struct State {
     #[serde(default)]
@@ -211,7 +211,7 @@ pub(crate) fn unit_removed(game: &mut Game, unit: UnitId) {
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct Person {
-    pub definition: String,
+    pub definition: PersonKey,
     pub owner: PlayerId,
     pub charges: u32,
     pub location: PersonLocation,

@@ -352,9 +352,7 @@ impl<'a> Decisions<'a> {
             .people
             .get(id as usize)
             .filter(|person| person.owner == self.actor)?;
-        let definition = roster()
-            .iter()
-            .find(|definition| definition.id == person.definition)?;
+        let definition = person.definition()?;
         Some((person, definition))
     }
 

@@ -526,10 +526,7 @@ fn count(evaluation: &Evaluation<'_>, metric: &Metric) -> u32 {
             .people
             .iter()
             .filter(|person| {
-                person.owner == actor
-                    && crate::culture::roster()
-                        .iter()
-                        .any(|d| d.id == person.definition && d.class == *class)
+                person.owner == actor && person.definition().is_some_and(|d| d.class == *class)
             })
             .count() as u32,
         PowerPlants => evaluation

@@ -683,7 +683,7 @@ fn skip_turn_uses_the_great_persons_definition_domain_and_counts_linked_prophets
         .find(|person| person.class == Class::Admiral)
         .unwrap();
     let person = Person {
-        definition: general.id.clone(),
+        definition: general.id.as_str().into(),
         owner: OWNER,
         charges: 1,
         location: PersonLocation::OnMap {
@@ -697,7 +697,7 @@ fn skip_turn_uses_the_great_persons_definition_domain_and_counts_linked_prophets
     sim.game.systems.culture.people.push(person);
     assert_skip_available(&sim, builder, false);
     let person = &mut sim.game.systems.culture.people[0];
-    person.definition.clone_from(&admiral.id);
+    person.definition = admiral.id.as_str().into();
     person.location = PersonLocation::OnMap {
         plot,
         embarked: false,
@@ -712,7 +712,8 @@ fn skip_turn_uses_the_great_persons_definition_domain_and_counts_linked_prophets
         .find(|person| person.class == Class::Prophet)
         .unwrap()
         .id
-        .clone();
+        .as_str()
+        .into();
     person.location = PersonLocation::Unit(prophet);
     assert_skip_available(&sim, prophet, true);
 }
@@ -1457,7 +1458,8 @@ fn disband_cleans_escort_and_idle_civilian_religious_references_without_rewards(
                 .find(|person| person.class == c6_sim::culture::Class::Prophet)
                 .unwrap()
                 .id
-                .clone();
+                .as_str()
+                .into();
             sim.game
                 .systems
                 .culture
