@@ -724,7 +724,10 @@ impl CityTransfer {
                 crate::ordinary_content::policy_slots(rules, game, actor).ok(),
             )
         });
-        let previous_districts = stock.then(|| game.release_city_district_slots(city));
+        let previous_districts = stock.then(|| {
+            crate::culture::stock_city_center_replaced(game, city);
+            game.release_city_district_slots(city)
+        });
         crate::production::owner_changed(rules, game, city);
         let building_keys = crate::captured_infrastructure::apply(rules, game, normalization);
         let improvements = if stock {

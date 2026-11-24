@@ -352,7 +352,7 @@ impl<'a> Decisions<'a> {
             .people
             .get(id as usize)
             .filter(|person| person.owner == self.actor)?;
-        let definition = person.definition()?;
+        let definition = people::activation_definition(self.rules, person.definition()?);
         Some((person, definition))
     }
 

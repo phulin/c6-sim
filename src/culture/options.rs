@@ -268,10 +268,8 @@ pub(super) fn activation(
             }
             true
         }
-        PersonEffect::Spawn { unit, .. } => facts.tile(plot).zip(rules.units.get(unit)).is_some_and(|(tile, definition)| {
-            tile.feature != Some(Feature::Ice)
-                && definition.domain == if query::is_water(tile) { Domain::Sea } else { Domain::Land }
-        }),
+        PersonEffect::Spawn { .. } | PersonEffect::SpawnWithPromotionExperience(_) =>
+            e.spawn_allowed(rules, facts.player(), facts.tile(plot)),
         PersonEffect::NavalMelee=>facts.tile(plot).is_some_and(query::is_navigable_water)&&rules.units.values().any(|u|u.class==UnitClass::NavalMelee),
         PersonEffect::Musketmen => target_city
             .is_some_and(|id| facts.city(id).is_some() || facts.visible(plot))

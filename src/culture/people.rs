@@ -44,6 +44,8 @@ pub enum CityBonusKind {
     Loyalty,
     MediciBankSlots,
     AdjacencyTourism,
+    /// Ends when the original City Center is replaced during a transfer.
+    AethelflaedLoyalty,
 }
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
 pub enum DistrictBonusKind {
@@ -129,6 +131,35 @@ pub enum PersonEffect {
     Relic,
     /// Standard-speed recruitment credit in hundredths of a point.
     FreePeoplePoints(i32),
+    /// Grant the owner's replacement, if one exists, with XP for its next promotion.
+    SpawnWithPromotionExperience(String),
+}
+
+impl PersonEffect {
+    pub(super) fn spawn_allowed(
+        &self,
+        rules: &Ruleset,
+        player: &Player,
+        tile: Option<&Plot>,
+    ) -> bool {
+        let unit = match self {
+            Self::Spawn { unit, .. } => unit.as_str(),
+            Self::SpawnWithPromotionExperience(unit) => {
+                civilization::replacement_for(rules, player, ContentKind::Unit, unit)
+            }
+            _ => return false,
+        };
+        tile.zip(rules.units.get(unit))
+            .is_some_and(|(tile, definition)| {
+                tile.feature != Some(Feature::Ice)
+                    && definition.domain
+                        == if query::is_water(tile) {
+                            Domain::Sea
+                        } else {
+                            Domain::Land
+                        }
+            })
+    }
 }
 #[derive(Clone, Copy, Debug, Serialize, Deserialize)]
 pub enum ScienceFeature {
@@ -234,14 +265,30 @@ pub fn empire_bonus(game: &Game, actor: PlayerId, key: EmpireBonusKind) -> i32 {
         .unwrap_or(0)
 }
 pub fn city_bonus(game: &Game, city: CityId, key: CityBonusKind) -> i32 {
-    game.systems
-        .culture
-        .people_effects
-        .cities
-        .get(&city)
-        .and_then(|m| m.get(&key))
-        .copied()
-        .unwrap_or(0)
+    let Some(bonuses) = game.systems.culture.people_effects.cities.get(&city) else {
+        return 0;
+    };
+    let amount = bonuses.get(&key).copied().unwrap_or(0);
+    if key == CityBonusKind::Loyalty {
+        amount.saturating_add(
+            bonuses
+                .get(&CityBonusKind::AethelflaedLoyalty)
+                .copied()
+                .unwrap_or(0),
+        )
+    } else {
+        amount
+    }
+}
+
+pub(crate) fn stock_city_center_replaced(game: &mut Game, city: CityId) {
+    let cities = &mut game.systems.culture.people_effects.cities;
+    if let Some(bonuses) = cities.get_mut(&city)
+        && bonuses.remove(&CityBonusKind::AethelflaedLoyalty).is_some()
+        && bonuses.is_empty()
+    {
+        cities.remove(&city);
+    }
 }
 pub fn district_bonus(game: &Game, district: DistrictId, key: DistrictBonusKind) -> i32 {
     game.systems
@@ -1329,7 +1376,8 @@ impl PersonActivation {
             .on_map()
             .filter(|(_, movement)| !movement.is_empty())
             .ok_or(COMMAND_PREREQUISITES)?;
-        let definition = ready.definition().ok_or(COMMAND_PREREQUISITES)?;
+        let definition =
+            activation_definition(rules, ready.definition().ok_or(COMMAND_PREREQUISITES)?);
 
         let site = if definition.activation_site == ActivationSite::Ordinary {
             None
@@ -1513,10 +1561,8 @@ impl EffectActivation {
                 }
                 true
             }
-            PersonEffect::Spawn { unit, .. } => game.board.get(plot).zip(rules.units.get(unit)).is_some_and(|(tile, definition)| {
-                tile.feature != Some(Feature::Ice)
-                    && definition.domain == if query::is_water(tile) { Domain::Sea } else { Domain::Land }
-            }),
+            PersonEffect::Spawn { .. } | PersonEffect::SpawnWithPromotionExperience(_) =>
+                e.spawn_allowed(rules, game.players.get(actor).unwrap(), game.board.get(plot)),
             PersonEffect::NavalMelee=>game.board.get(plot).is_some_and(query::is_navigable_water)&&naval_melee_gift(rules, game.players.get(actor).unwrap()).is_some(),
             PersonEffect::Musketmen => {
                 city.and_then(|id| game.cities.get(id)).is_some()
@@ -1558,21 +1604,31 @@ fn naval_melee_gift<'a>(rules: &'a Ruleset, player: &Player) -> Option<&'a str> 
         .max_by_key(|(key, unit)| (unit.era, key.as_str()))
         .map(|(key, _)| key.as_str())
 }
+enum GrantPromotion {
+    None,
+    Free,
+    Experience,
+}
+
 fn spawn(
     rules: &Ruleset,
     game: &mut Game,
     actor: PlayerId,
     plot: PlotId,
     key: &str,
-    promoted: bool,
+    promotion: GrantPromotion,
     movement: i32,
 ) {
     let id = crate::engine::create_unit(rules, game, actor, key, plot);
     let u = game.units.get_mut(id).unwrap();
     u.reset_movement(u.movement.with_whole_bonus(movement));
-    if promoted {
-        crate::tactics::grant_free_promotion(rules, game, id, 1)
-            .expect("promotable granted military unit");
+    match promotion {
+        GrantPromotion::None => (),
+        GrantPromotion::Free => crate::tactics::grant_free_promotion(rules, game, id, 1)
+            .expect("promotable granted military unit"),
+        GrantPromotion::Experience => {
+            crate::tactics::award_experience_to_next_promotion(rules, game, id);
+        }
     }
     if movement != 0 {
         game.systems
@@ -1580,6 +1636,9 @@ fn spawn(
             .people_effects
             .unit_movement
             .insert(id, movement);
+    }
+    if rules.id == crate::content::STOCK_RULESET_ID {
+        crate::tactics::on_unit_created(rules, game, id);
     }
 }
 fn boost(
@@ -1805,12 +1864,28 @@ impl EffectActivation {
                     unit,
                     promoted,
                     movement,
-                } => spawn(rules, game, actor, plot, &unit, promoted, movement),
+                } => {
+                    let promotion = if promoted {
+                        GrantPromotion::Free
+                    } else {
+                        GrantPromotion::None
+                    };
+                    spawn(rules, game, actor, plot, &unit, promotion, movement);
+                }
+                PersonEffect::SpawnWithPromotionExperience(unit) => {
+                    let key = civilization::replacement_for(
+                        rules,
+                        game.players.get(actor).unwrap(),
+                        ContentKind::Unit,
+                        &unit,
+                    );
+                    spawn(rules, game, actor, plot, key, GrantPromotion::Experience, 0);
+                }
                 PersonEffect::NavalMelee => {
                     let key = naval_melee_gift(rules, game.players.get(actor).unwrap())
                         .expect("validated civilization-available naval melee gift")
                         .to_owned();
-                    spawn(rules, game, actor, plot, &key, false, 2);
+                    spawn(rules, game, actor, plot, &key, GrantPromotion::None, 2);
                 }
                 PersonEffect::ConvertBarbarians => {
                     let units: Vec<_> = game
@@ -1851,8 +1926,18 @@ impl EffectActivation {
                         })
                         .map(|d| d.plot)
                         .collect();
+                    let unit = if rules.id == crate::content::STOCK_RULESET_ID {
+                        civilization::replacement_for(
+                            rules,
+                            game.players.get(actor).unwrap(),
+                            ContentKind::Unit,
+                            "musketman",
+                        )
+                    } else {
+                        "musketman"
+                    };
                     for p in plots {
-                        spawn(rules, game, actor, p, "musketman", false, 0);
+                        spawn(rules, game, actor, p, unit, GrantPromotion::None, 0);
                     }
                 }
                 PersonEffect::ExtraDistrict => {
@@ -2321,13 +2406,39 @@ pub fn merge_unit_effects(
         }
     }
 }
+pub(super) fn activation_definition(
+    rules: &Ruleset,
+    definition: &'static PersonDef,
+) -> &'static PersonDef {
+    if rules.id == crate::content::STOCK_RULESET_ID {
+        return definition;
+    }
+    let (legacy, unit, promoted) = match definition.id.as_str() {
+        "aethelflaed" => (&AUTHORED_AETHELFLAED, "knight", false),
+        "samori_ture" => (&AUTHORED_SAMORI, "infantry", true),
+        _ => return definition,
+    };
+    legacy.get_or_init(|| PersonDef {
+        activation_site: ActivationSite::Ordinary,
+        ability: Ability::Effects(vec![PersonEffect::Spawn {
+            unit: unit.into(),
+            promoted,
+            movement: 0,
+        }]),
+        ..definition.clone()
+    })
+}
+
+static AUTHORED_AETHELFLAED: std::sync::OnceLock<PersonDef> = std::sync::OnceLock::new();
+static AUTHORED_SAMORI: std::sync::OnceLock<PersonDef> = std::sync::OnceLock::new();
+
 pub(super) fn complete_definition(d: &mut PersonDef) {
     use PersonEffect::*;
     d.activation_site = match d.id.as_str() {
         "margaret_mead" => ActivationSite::FriendlyForeignCampus,
         "mary_leakey" => ActivationSite::OwnedTheaterWithArtifacts,
         "togo_heihachiro" => ActivationSite::OwnedHarbor,
-        "sudirman" => ActivationSite::OwnedCityCenter,
+        "aethelflaed" | "sudirman" => ActivationSite::OwnedCityCenter,
         _ => ActivationSite::Ordinary,
     };
     let b = |k: &str| Boost {
@@ -2453,7 +2564,7 @@ pub(super) fn complete_definition(d: &mut PersonDef) {
             random(1, Era::Medieval, Era::Renaissance),
             empire(EmpireBonusKind::LandHealing, 5),
         ],
-        "aethelflaed" => vec![spawn("knight", false)],
+        "aethelflaed" => vec![city(CityBonusKind::AethelflaedLoyalty, 2)],
         "bi_sheng" => vec![ExtraDistrict, b("printing")],
         "el_cid" => vec![Formation(crate::tactics::Formation::CorpsOrFleet)],
         "hildegard_of_bingen" => vec![
@@ -2626,7 +2737,7 @@ pub(super) fn complete_definition(d: &mut PersonDef) {
             district(DistrictBonusKind::RegionalProduction, 200),
         ],
         "robert_goddard" => vec![empire(EmpireBonusKind::SpaceProduction, 20), b("rocketry")],
-        "samori_ture" => vec![spawn("infantry", true)],
+        "samori_ture" => vec![SpawnWithPromotionExperience("spec_ops".into())],
         "sarah_breedlove" => vec![empire(EmpireBonusKind::TradeTourism, 25)],
         "shah_jahan" => vec![TreasuryWonder],
         "stamford_raffles" => vec![AbsorbCityState],

@@ -967,7 +967,11 @@ fn loyalty_retirement_site(game: &mut Game, city: CityId, plot: PlotId, kind: &s
 fn loyalty_retirements_require_the_owned_district_under_the_person() {
     use c6_sim::{MovementPoints, engine::Simulator, production::ConstructionStatus};
 
-    for (key, kind) in [("togo_heihachiro", "harbor"), ("sudirman", "city_center")] {
+    for (key, kind) in [
+        ("togo_heihachiro", "harbor"),
+        ("sudirman", "city_center"),
+        ("aethelflaed", "city_center"),
+    ] {
         let (rules, mut game, city) = fixture();
         game.districts = Store::new();
         game.cities.get_mut(city).unwrap().districts.clear();
@@ -1113,10 +1117,14 @@ fn loyalty_retirements_require_the_owned_district_under_the_person() {
 }
 
 #[test]
-fn loyalty_retirements_grant_six_per_owner_activation_through_all_site_aliases() {
+fn loyalty_retirements_grant_recurring_loyalty_through_all_site_aliases() {
     use c6_sim::{diplomacy, engine::Simulator};
 
-    for (key, kind) in [("togo_heihachiro", "harbor"), ("sudirman", "city_center")] {
+    for (key, kind, amount) in [
+        ("togo_heihachiro", "harbor", 6),
+        ("sudirman", "city_center", 6),
+        ("aethelflaed", "city_center", 2),
+    ] {
         let (rules, mut game, city) = fixture();
         game.districts = Store::new();
         game.cities.get_mut(city).unwrap().districts.clear();
@@ -1162,8 +1170,11 @@ fn loyalty_retirements_grant_six_per_owner_activation_through_all_site_aliases()
                 0
             );
             let forecast = diplomacy::loyalty_breakdown(&sim.rules, &sim.game, city);
-            assert_eq!(forecast.great_people, 6);
-            assert_eq!(forecast.total_units(), baseline + 6 * City::LOYALTY_SCALE);
+            assert_eq!(forecast.great_people, amount);
+            assert_eq!(
+                forecast.total_units(),
+                baseline + amount * City::LOYALTY_SCALE
+            );
             let owner_view = sim.player_view().unwrap();
             assert_eq!(owner_view.city_loyalty(city).as_ref(), Some(&forecast));
             for _ in 0..2 {
@@ -1176,6 +1187,299 @@ fn loyalty_retirements_grant_six_per_owner_activation_through_all_site_aliases()
             }
         }
     }
+}
+
+#[test]
+fn aethelflaed_retires_without_granting_a_knight_and_city_transfer_clears_her_loyalty() {
+    use c6_sim::{diplomacy, engine};
+
+    let (rules, mut game, city) = fixture();
+    let actor = game.active_player;
+    let recipient = PlayerId(1);
+    let center = game.cities.get(city).unwrap().plot;
+    game.districts = Store::new();
+    game.cities.get_mut(city).unwrap().districts.clear();
+    loyalty_retirement_site(&mut game, city, center, "city_center");
+    add_retreat_city(&mut game, actor, PlotId(88));
+    let warrior = stacking_unit(&mut game, actor, "warrior", center);
+    let rest_of_loyalty = 6;
+    let other_retirement = person(&mut game, "sudirman", center);
+    activate(&rules, &mut game, other_retirement, Target::City(city));
+    let id = person(&mut game, "aethelflaed", center);
+    remember_stacking_map(&mut game, actor);
+    let mut sim = engine::Simulator {
+        rules: rules.into(),
+        game,
+    };
+    let command = stacking_command(Command::Activate {
+        person: id,
+        target: Target::City(city),
+    });
+    assert!(sim.player_view().unwrap().allows(&command).unwrap());
+    sim.execute(actor, command).unwrap();
+    assert_eq!(
+        sim.game.systems.culture.people[id as usize].location,
+        culture::PersonLocation::Retired
+    );
+    assert_eq!(sim.game.players.get(actor).unwrap().units, [warrior]);
+    let loyalty = |sim: &engine::Simulator| {
+        diplomacy::loyalty_breakdown(&sim.rules, &sim.game, city).great_people
+    };
+    assert_eq!(loyalty(&sim), rest_of_loyalty + 2);
+    let saved = serde_json::to_string(&sim.game.systems.culture.people_effects).unwrap();
+    sim.game.systems.culture.people_effects = serde_json::from_str(&saved).unwrap();
+    assert_eq!(loyalty(&sim), rest_of_loyalty + 2);
+
+    engine::transfer_city(&sim.rules, &mut sim.game, city, recipient).unwrap();
+    assert_eq!(loyalty(&sim), rest_of_loyalty);
+    engine::transfer_city(&sim.rules, &mut sim.game, city, actor).unwrap();
+    assert_eq!(loyalty(&sim), rest_of_loyalty);
+}
+
+#[test]
+fn stock_great_person_unit_grants_record_trained_combat_strength_after_disbanding() {
+    use c6_sim::{engine, tactics};
+
+    for (key, kind) in [
+        ("ahmad_shah_massoud", "modern_at"),
+        ("chester_nimitz", "submarine"),
+        ("douglas_macarthur", "tank"),
+        ("francis_drake", "privateer"),
+        ("franz_von_hipper", "battleship"),
+        ("gustavus_adolphus", "bombard"),
+        ("rani_lakshmibai", "cavalry"),
+        ("samori_ture", "spec_ops"),
+        ("themistocles", "quadrireme"),
+        ("yi_sun_sin", "ironclad"),
+        ("dandara", "warrior_monk"),
+        ("hanno_the_navigator", "galley"),
+    ] {
+        let (rules, mut game, city) = fixture();
+        let actor = game.active_player;
+        let plot = PlotId(66);
+        game.cities.get_mut(city).unwrap().hp = 200;
+        let unit = &rules.units[kind];
+        let (melee, ranged) = (unit.melee, unit.ranged);
+        if unit.domain == Domain::Sea {
+            game.board.get_mut(plot).unwrap().terrain = Terrain::Coast;
+        }
+        game.systems.tactics.strongest_melee.remove(&actor);
+        game.systems.tactics.strongest_ranged.remove(&actor);
+        let id = person(&mut game, key, plot);
+        remember_stacking_map(&mut game, actor);
+        let mut sim = engine::Simulator {
+            rules: rules.into(),
+            game,
+        };
+        let command = stacking_command(Command::Activate {
+            person: id,
+            target: Target::Plot(plot),
+        });
+        assert!(
+            sim.player_view().unwrap().allows(&command).unwrap(),
+            "{key}"
+        );
+        sim.execute(actor, command).unwrap();
+        let units = &sim.game.players.get(actor).unwrap().units;
+        assert_eq!(units.len(), 1, "{key}");
+        let granted = units[0];
+        let unit = sim.game.units.get(granted).unwrap();
+        assert_eq!(unit.kind, kind, "{key}");
+        if key == "samori_ture" {
+            assert_eq!(unit.experience, tactics::experience_required(0));
+            assert_eq!(tactics::free_promotion_count(&sim.game, granted), 0);
+            let promotion = tactics::promotion_choices(&sim.rules, unit)[0];
+            sim.validate(
+                actor,
+                &engine::Command::System(c6_sim::systems::SystemCommand::Tactics(
+                    tactics::Command::Promote {
+                        unit: granted,
+                        promotion: promotion.into(),
+                    },
+                )),
+            )
+            .unwrap();
+        }
+        let check_strength = |sim: &engine::Simulator| {
+            let history = &sim.game.systems.tactics;
+            assert_eq!(history.strongest_melee[&actor], melee, "{key}");
+            assert_eq!(
+                history.strongest_ranged.get(&actor).copied(),
+                (ranged > 0).then_some(ranged),
+                "{key}"
+            );
+            assert_eq!(
+                tactics::city_ranged_strength(&sim.rules, &sim.game, city),
+                ranged.max(3),
+                "{key}"
+            );
+        };
+        check_strength(&sim);
+        sim.execute(actor, engine::Command::DisbandUnit { unit: granted })
+            .unwrap();
+        assert!(!sim.game.units.contains(granted));
+        check_strength(&sim);
+    }
+}
+
+#[test]
+fn samori_uses_the_civilizations_stock_unit_replacement_and_preserves_authored_grant() {
+    use c6_sim::{
+        civilization::{ContentKind, UniqueContent},
+        engine::Simulator,
+        tactics,
+    };
+
+    for stock in [true, false] {
+        let (mut rules, mut game, _) = fixture();
+        let actor = game.active_player;
+        if stock {
+            rules.unique_content.insert(
+                "ranger".into(),
+                UniqueContent {
+                    constructible: true,
+                    kind: ContentKind::Unit,
+                    civilization: Some("rome".into()),
+                    leader: None,
+                    replaces: Some("spec_ops".into()),
+                },
+            );
+        } else {
+            rules.id = "authored_great_person_test".into();
+            game.ruleset_id.clone_from(&rules.id);
+        }
+        game.systems.tactics.strongest_melee.remove(&actor);
+        game.systems.tactics.strongest_ranged.remove(&actor);
+        let plot = PlotId(66);
+        let id = person(&mut game, "samori_ture", plot);
+        remember_stacking_map(&mut game, actor);
+        let mut sim = Simulator {
+            rules: rules.into(),
+            game,
+        };
+        let command = stacking_command(Command::Activate {
+            person: id,
+            target: Target::Plot(plot),
+        });
+        assert!(sim.player_view().unwrap().allows(&command).unwrap());
+        sim.execute(actor, command).unwrap();
+        let (granted, unit) = sim.game.units.iter().next().unwrap();
+        if stock {
+            assert_eq!(unit.kind, "ranger");
+            assert_eq!(unit.experience, tactics::experience_required(0));
+            assert_eq!(tactics::free_promotion_count(&sim.game, granted), 0);
+            assert_eq!(
+                sim.game.systems.tactics.strongest_ranged[&actor],
+                sim.rules.units["ranger"].ranged
+            );
+        } else {
+            assert_eq!(unit.kind, "infantry");
+            assert_eq!(unit.experience, 0);
+            assert_eq!(tactics::free_promotion_count(&sim.game, granted), 1);
+            assert!(
+                !sim.game
+                    .systems
+                    .tactics
+                    .strongest_melee
+                    .contains_key(&actor)
+            );
+            assert!(
+                !sim.game
+                    .systems
+                    .tactics
+                    .strongest_ranged
+                    .contains_key(&actor)
+            );
+        }
+    }
+}
+
+#[test]
+fn tupac_records_musketman_replacements_and_trader_grants_leave_strengths_unchanged() {
+    use c6_sim::engine::Simulator;
+
+    let (rules, mut game, city) = fixture();
+    let actor = game.active_player;
+    let player = game.players.get_mut(actor).unwrap();
+    player.civilization = "spain".into();
+    player.leader = "philip_ii".into();
+    let center = game.cities.get(city).unwrap().plot;
+    let city_center = district(&game, city, "city_center");
+    let campus = district(&game, city, "campus");
+    let commercial_hub = district(&game, city, "commercial_hub");
+    let city_state = game.cities.get_mut(city).unwrap();
+    city_state.districts = vec![city_center, campus, commercial_hub];
+    for (site, plot) in [(campus, PlotId(66)), (commercial_hub, PlotId(67))] {
+        game.districts.get_mut(site).unwrap().plot = plot;
+        city_state.territory.insert(plot);
+        let tile = game.board.get_mut(plot).unwrap();
+        tile.district = Some(site);
+        tile.owner = Some(actor);
+    }
+    game.board.get_mut(center).unwrap().district = Some(city_center);
+    game.systems.tactics.strongest_melee.remove(&actor);
+    game.systems.tactics.strongest_ranged.remove(&actor);
+    let tupac = person(&mut game, "tupac_amaru", center);
+    remember_stacking_map(&mut game, actor);
+    let mut sim = Simulator {
+        rules: rules.into(),
+        game,
+    };
+    sim.execute(
+        actor,
+        stacking_command(Command::Activate {
+            person: tupac,
+            target: Target::City(city),
+        }),
+    )
+    .unwrap();
+    let granted: Vec<_> = sim
+        .game
+        .units
+        .iter()
+        .map(|(_, unit)| (unit.kind.as_str(), unit.plot))
+        .collect();
+    assert_eq!(
+        granted,
+        [("conquistador", PlotId(66)), ("conquistador", PlotId(67))]
+    );
+    let expected = sim.rules.units["conquistador"].melee;
+    assert_eq!(sim.game.systems.tactics.strongest_melee[&actor], expected);
+    assert!(
+        !sim.game
+            .systems
+            .tactics
+            .strongest_ranged
+            .contains_key(&actor)
+    );
+
+    for key in ["marco_polo", "zheng_he"] {
+        let merchant = person(&mut sim.game, key, PlotId(67));
+        sim.execute(
+            actor,
+            stacking_command(Command::Activate {
+                person: merchant,
+                target: Target::District(commercial_hub),
+            }),
+        )
+        .unwrap();
+        assert_eq!(sim.game.systems.tactics.strongest_melee[&actor], expected);
+        assert!(
+            !sim.game
+                .systems
+                .tactics
+                .strongest_ranged
+                .contains_key(&actor)
+        );
+    }
+    assert_eq!(
+        sim.game
+            .units
+            .iter()
+            .filter(|(_, unit)| unit.kind == "trader")
+            .count(),
+        2
+    );
 }
 
 #[test]
