@@ -1412,6 +1412,50 @@ fn stock_move_to_cannot_bypass_a_depleted_encampments_enemy_or_movement_checks()
 }
 
 #[test]
+fn stock_move_to_checks_resident_raw_combat_strength_at_a_depleted_encampment() {
+    let actor = PlayerId(0);
+    let enemy = PlayerId(1);
+    for (ranged, bombard) in [(0, 0), (10, 0), (0, 10)] {
+        let (mut s, _, _, district, _) = fixture();
+        let site = S::District(district);
+        let to = view(&s, site).plot;
+        let from = unowned_encampment_approach(&s, to);
+        let mover = unit(&mut s, actor.0, "tank", from);
+        let tank = s.game.units.get_mut(mover).unwrap();
+        tank.attacks_remaining = 0;
+        tank.promotions.insert("breakthrough".into());
+        let builder = std::sync::Arc::make_mut(&mut s.rules)
+            .units
+            .get_mut("builder")
+            .unwrap();
+        assert_eq!(builder.melee, 0);
+        builder.ranged = ranged;
+        builder.bombard = bombard;
+        unit(&mut s, enemy.0, "builder", to);
+        f::set_inner(&mut s.game, site, 0);
+        activate(&mut s, actor);
+
+        let order = Command::MoveTo {
+            unit: mover,
+            destination: to,
+        };
+        assert!(s.player_view().unwrap().allows(&order).unwrap());
+        s.validate(actor, &order).unwrap();
+        s.execute(actor, order).unwrap();
+
+        let blocked = ranged > 0 || bombard > 0;
+        assert_eq!(
+            s.game.units.get(mover).unwrap().plot,
+            if blocked { from } else { to }
+        );
+        let builder_owner = s.game.units.iter().find_map(|(_, unit)| {
+            (unit.kind == "builder" && unit.plot == to).then_some(unit.owner)
+        });
+        assert_eq!(builder_owner, Some(if blocked { enemy } else { actor }));
+    }
+}
+
+#[test]
 fn stock_ordinary_movement_can_enter_a_nonoperational_encampment() {
     let actor = PlayerId(0);
     for placed in [true, false] {

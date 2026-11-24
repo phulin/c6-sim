@@ -23,6 +23,34 @@ pub(crate) struct Occupant<'a> {
     pub grounded_at_airfield: bool,
 }
 
+impl Occupant<'_> {
+    pub(super) fn consider_attack_placement_enemy(
+        self,
+        rules: &Ruleset,
+        game: &Game,
+        plot: PlotId,
+        mover: &UnitKind,
+        best: &mut Option<AttackPlacementEnemy>,
+    ) {
+        let Some(resident) = game.units.get(self.id).filter(|unit| {
+            unit.plot == plot && unit.owner == self.owner && &unit.kind == self.kind
+        }) else {
+            return;
+        };
+        let mut disclosed;
+        let resident = if resident.embarked == self.embarked {
+            resident
+        } else {
+            disclosed = resident.clone();
+            disclosed.embarked = self.embarked;
+            &disclosed
+        };
+        AttackPlacementEnemy::consider(best, rules, game, mover, (self.id, resident), || {
+            self.patrolling
+        });
+    }
+}
+
 impl<'a> Facts<'a> {
     pub fn actor(self) -> PlayerId {
         self.actor

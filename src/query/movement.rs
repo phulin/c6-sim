@@ -12,7 +12,7 @@ use crate::{
     tactics,
 };
 use serde::{Deserialize, Serialize};
-use std::cell::OnceCell;
+use std::{cell::OnceCell, cmp::Reverse};
 
 pub(crate) mod observed;
 pub(crate) use observed::Navigation;
@@ -1185,18 +1185,57 @@ pub(crate) fn garrison_depleted(district: &crate::model::District) -> bool {
         .is_some_and(|fort| fort.inner_hp == 0)
 }
 
-pub(super) fn blocks_attack_placement(
-    rules: &Ruleset,
-    mover: &UnitKind,
-    resident: &UnitKind,
-    patrolling: impl FnOnce() -> bool,
-) -> bool {
-    rules.stock_unit_location_layer(mover) == rules.stock_unit_location_layer(resident)
-        && tactics::military_kind(rules, resident)
-        && rules
-            .units
-            .get_kind(resident)
-            .is_some_and(|definition| definition.domain != Domain::Air || patrolling())
+#[derive(Clone, Copy)]
+pub(super) struct AttackPlacementEnemy {
+    id: UnitId,
+    melee: i32,
+    entry_order: Option<u64>,
+    domain: Domain,
+    patrolling: bool,
+}
+
+impl AttackPlacementEnemy {
+    pub(super) fn consider(
+        best: &mut Option<Self>,
+        rules: &Ruleset,
+        game: &Game,
+        mover: &UnitKind,
+        (id, resident): (UnitId, &Unit),
+        patrolling: impl FnOnce() -> bool,
+    ) {
+        let Some(layer) = rules.stock_unit_location_layer(mover) else {
+            return;
+        };
+        // A Spy's team-only visibility still excludes it during a checked step.
+        if resident.kind == "spy" || rules.stock_unit_location_layer(&resident.kind) != Some(layer)
+        {
+            return;
+        }
+        let Some(definition) = rules.units.get_kind(&resident.kind) else {
+            return;
+        };
+        let strengths = tactics::stock_raw_combat_strengths(rules, game, id, resident, definition);
+        if !strengths.is_combat() {
+            return;
+        }
+        let entry_order = game.units.plot_entry_order(id);
+        let rank = |melee, order, id| (melee, Reverse(order), Reverse(id));
+        if best.is_none_or(|old| {
+            rank(strengths.melee, entry_order, id) > rank(old.melee, old.entry_order, old.id)
+        }) {
+            *best = Some(Self {
+                id,
+                melee: strengths.melee,
+                entry_order,
+                domain: definition.domain,
+                patrolling: patrolling(),
+            });
+        }
+    }
+
+    pub(super) fn blocking_unit(self) -> Option<UnitId> {
+        (self.domain != Domain::Air || self.patrolling).then_some(self.id)
+    }
 }
 
 pub(super) fn may_enter_defensive_district(
@@ -1206,24 +1245,8 @@ pub(super) fn may_enter_defensive_district(
     unit: &Unit,
     definition: &UnitDef,
 ) -> bool {
-    let formation = tactics::formation_base_strength(game, id);
-    let land_bonus = if definition.domain == Domain::Land {
-        tactics::formation_strength(rules, game, id) - formation
-    } else {
-        0
-    };
-    let melee = super::unit_base_melee_defense(game, unit, definition);
-    let with_bonus = |strength: i32, bonus| {
-        if strength > 0 {
-            strength.saturating_add(bonus)
-        } else {
-            strength
-        }
-    };
-    let melee = with_bonus(melee, formation + land_bonus);
-    let ranged = with_bonus(definition.ranged, formation + land_bonus);
-    let bombard = with_bonus(definition.bombard, formation);
-    ranged <= melee && bombard <= melee
+    let strengths = tactics::stock_raw_combat_strengths(rules, game, id, unit, definition);
+    strengths.ranged <= strengths.melee && strengths.bombard <= strengths.melee
 }
 
 pub(crate) fn defensible_district_on_tile<'a>(
@@ -2109,22 +2132,18 @@ fn fact_member_landing<'a>(
     }) {
         return Landing::Blocked;
     }
+    let mut enemy = None;
     occupants(&mut |other| {
+        let hostile = facts.at_war(other.owner);
+        if defensive_district.is_some() && hostile && other.hp > 0 {
+            other.consider_attack_placement_enemy(rules, facts.game, plot, &unit.kind, &mut enemy);
+        }
         if other.id == id
             || surface.is_some_and(|land| {
                 land != crate::bridges::deck_unit(rules, other.kind.as_str(), other.embarked)
             })
         {
             return false;
-        }
-        let hostile = facts.at_war(other.owner);
-        if defensive_district.is_some()
-            && hostile
-            && other.hp > 0
-            && blocks_attack_placement(rules, &unit.kind, other.kind, || other.patrolling)
-        {
-            landing = Landing::Blocked;
-            return true;
         }
         let hostile_entry = hostile
             && (tactics::hostile_entry_allowed_on_surface(
@@ -2153,7 +2172,14 @@ fn fact_member_landing<'a>(
         ));
         landing == Landing::Blocked
     });
-    landing
+    if enemy
+        .and_then(AttackPlacementEnemy::blocking_unit)
+        .is_some()
+    {
+        Landing::Blocked
+    } else {
+        landing
+    }
 }
 
 fn fact_step_cost(

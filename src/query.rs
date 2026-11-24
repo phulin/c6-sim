@@ -2670,39 +2670,41 @@ fn assess_entry_for(
                 return Entry::Known(landing);
             }
         }
+        let mut enemy = None;
         for (other, v) in occupants {
+            let hostile = at_war(game, u.owner, v.owner);
+            if defensive_district.is_some() && hostile && v.hp > 0 {
+                movement::AttackPlacementEnemy::consider(
+                    &mut enemy,
+                    rules,
+                    game,
+                    &u.kind,
+                    (other, v),
+                    || crate::air::deployed(game, other),
+                );
+            }
             if bridge_deck
                 && arriving_on_deck != crate::bridges::deck_unit(rules, &v.kind, v.embarked)
             {
                 continue;
             }
-            let hostile = at_war(game, u.owner, v.owner);
-            let entry = if defensive_district.is_some()
-                && hostile
-                && v.hp > 0
-                && movement::blocks_attack_placement(rules, &u.kind, &v.kind, || {
-                    crate::air::deployed(game, other)
-                }) {
-                Landing::Blocked
-            } else {
-                occupancy_landing(
-                    mover,
-                    OccupancyLayer::for_unit_kind(rules, &v.kind, v.embarked),
-                    v.owner == u.owner,
-                    hostile,
-                    hostile
-                        && (crate::tactics::hostile_entry_allowed_for(rules, game, u, other, v)
-                            || formation_capture
-                                && crate::tactics::stock_escort_can_enter_civilian_tile(
-                                    rules,
-                                    game,
-                                    id,
-                                    (u.embarked, embarked),
-                                    (&v.kind, v.embarked),
-                                )),
-                    v.kind == "spy",
-                )
-            };
+            let entry = occupancy_landing(
+                mover,
+                OccupancyLayer::for_unit_kind(rules, &v.kind, v.embarked),
+                v.owner == u.owner,
+                hostile,
+                hostile
+                    && (crate::tactics::hostile_entry_allowed_for(rules, game, u, other, v)
+                        || formation_capture
+                            && crate::tactics::stock_escort_can_enter_civilian_tile(
+                                rules,
+                                game,
+                                id,
+                                (u.embarked, embarked),
+                                (&v.kind, v.embarked),
+                            )),
+                v.kind == "spy",
+            );
             if classify_hidden
                 && matches!(entry, Landing::Blocked | Landing::PassThrough)
                 && !crate::visibility::unit_visible(rules, game, u.owner, other)
@@ -2714,6 +2716,12 @@ fn assess_entry_for(
             if landing == Landing::Blocked {
                 return Entry::Known(landing);
             }
+        }
+        if let Some(blocker) = enemy.and_then(movement::AttackPlacementEnemy::blocking_unit) {
+            if !classify_hidden || crate::visibility::unit_visible(rules, game, u.owner, blocker) {
+                return Entry::Known(Landing::Blocked);
+            }
+            hidden = true;
         }
     }
     if hidden && (landing != Landing::PassThrough || !excluded.is_empty()) {
