@@ -150,6 +150,7 @@ fn adjusted_gold_maintenance(
         .max(0)
 }
 
+/// The unit Gold upkeep charged to the owner's recurring treasury budget, in hundredths.
 pub fn total_gold_maintenance(rules: &Ruleset, game: &Game, actor: PlayerId) -> i32 {
     if rules.id == crate::content::STOCK_RULESET_ID {
         return stock_total_gold_maintenance(rules, game, actor);
@@ -170,7 +171,7 @@ fn stock_total_gold_maintenance(rules: &Ruleset, game: &Game, actor: PlayerId) -
     if game
         .players
         .get(actor)
-        .is_none_or(|player| !player.kind.uses_gold_budget())
+        .is_none_or(|player| !player.kind.uses_gold_budget_in(&rules.id))
     {
         return 0;
     }
@@ -240,7 +241,7 @@ fn owner_unit_maintenance<'a>(
     let player = game
         .players
         .get(actor)
-        .filter(|p| p.kind.uses_gold_budget());
+        .filter(|p| p.kind.uses_gold_budget_in(&rules.id));
     let trait_discount = player.map_or(0, |player| {
         crate::civilization::complete::maintenance_discount(rules, player)
     });

@@ -804,6 +804,15 @@ impl<'r> OwnerIncome<'r> {
 
     fn settle_treasury(&self, rules: &Ruleset, game: &mut Game, actor: PlayerId) {
         let stock = rules.id == crate::content::STOCK_RULESET_ID;
+        let uses_budget = game
+            .players
+            .get(actor)
+            .unwrap()
+            .kind
+            .uses_gold_budget_in(&rules.id);
+        if stock && !uses_budget {
+            return;
+        }
         let siphon_losses = self.cities.opening.iter().fold(0i64, |losses, city| {
             let whole_gold = if stock {
                 city.stock_gold_q8.div_euclid(GOLD_Q8_SCALE)
@@ -842,7 +851,7 @@ impl<'r> OwnerIncome<'r> {
             installments,
         );
         let p = game.players.get_mut(actor).unwrap();
-        if p.kind.uses_gold_budget() && p.gold.cents() < 0 {
+        if uses_budget && p.gold.cents() < 0 {
             p.gold.set_cents(0);
         }
         p.gold

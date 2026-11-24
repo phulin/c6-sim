@@ -763,7 +763,7 @@ pub(crate) fn owner_gold_maintenance(rules: &Ruleset, game: &Game, owner: Player
     let Some(player) = game
         .players
         .get(owner)
-        .filter(|p| p.kind.uses_gold_budget())
+        .filter(|p| p.kind.uses_gold_budget_in(&rules.id))
     else {
         return 0;
     };

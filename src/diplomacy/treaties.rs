@@ -3424,6 +3424,7 @@ pub(crate) struct StockTreasuryRate {
     national_gold_q8: i64,
     maintenance_whole: i64,
     in_anarchy: bool,
+    settles_treasury: bool,
 }
 
 impl StockTreasuryRate {
@@ -3448,6 +3449,7 @@ impl StockTreasuryRate {
             maintenance_whole: treasury_maintenance_cents(rules, game, actor)
                 .div_euclid(i64::from(WHOLE_GOLD)),
             in_anarchy: player.in_anarchy(),
+            settles_treasury: player.kind.uses_gold_budget_in(&rules.id),
         }
     }
 
@@ -3456,6 +3458,9 @@ impl StockTreasuryRate {
         (income_cents, outgoing_cents): (i64, i64),
         siphoned_whole: i64,
     ) -> i32 {
+        if !self.settles_treasury {
+            return 0;
+        }
         let scale = i64::from(crate::model::GOLD_Q8_SCALE);
         let raw_whole = |whole: i64| whole.saturating_mul(scale);
         let clamp = |raw: i64| raw.clamp(i64::from(i32::MIN), i64::from(i32::MAX)) as i32;

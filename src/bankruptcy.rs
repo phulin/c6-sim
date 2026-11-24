@@ -20,7 +20,7 @@ pub fn amenity_penalty(game: &Game, actor: PlayerId) -> i32 {
     if game
         .players
         .get(actor)
-        .is_none_or(|player| !player.kind.uses_gold_budget())
+        .is_none_or(|player| !player.kind.uses_gold_budget_in(&game.ruleset_id))
     {
         return 0;
     }
@@ -42,7 +42,7 @@ pub(crate) fn settle(rules: &Ruleset, game: &mut Game, actor: PlayerId) -> Vec<S
     let Some(player) = game.players.get_mut(actor) else {
         return Vec::new();
     };
-    if !player.kind.uses_gold_budget() {
+    if !player.kind.uses_gold_budget_in(&rules.id) {
         return Vec::new();
     }
     let stock = rules.id == crate::content::STOCK_RULESET_ID;
@@ -198,7 +198,7 @@ pub(crate) fn validate_state(game: &Game) -> Result<(), String> {
         .any(|(id, shortfall)| {
             game.players
                 .get(*id)
-                .is_none_or(|player| !player.kind.uses_gold_budget())
+                .is_none_or(|player| !player.kind.uses_gold_budget_in(&game.ruleset_id))
                 || *shortfall > 2_147_483_648
         })
     {

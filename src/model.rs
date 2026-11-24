@@ -199,10 +199,18 @@ pub enum PlayerKind {
     Barbarian,
 }
 impl PlayerKind {
-    /// Simulator financial roles, not a verified native maintenance exemption.
-    /// Camp and Free City behavior does not model an ordinary sovereign budget.
+    /// Whether this player kind pays recurring Gold costs in authored games.
     pub const fn uses_gold_budget(self) -> bool {
         matches!(self, Self::Major | Self::CityState)
+    }
+
+    /// Whether activation charges recurring Gold upkeep and checks for bankruptcy.
+    pub(crate) fn uses_gold_budget_in(self, ruleset_id: &str) -> bool {
+        if ruleset_id == crate::content::STOCK_RULESET_ID {
+            self != Self::Barbarian
+        } else {
+            self.uses_gold_budget()
+        }
     }
 }
 impl Player {
