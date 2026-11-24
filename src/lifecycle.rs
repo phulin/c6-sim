@@ -309,7 +309,7 @@ pub(crate) fn eliminate_player(rules: &Ruleset, game: &mut Game, owner: PlayerId
         }
         crate::congress::remove_emergency_sponsor(game, owner);
         crate::congress::remove_scored_discussion_member(game, owner);
-        crate::culture::settle_dominance(game);
+        crate::culture::settle_authored_dominance(game);
     } else if player.kind == crate::model::PlayerKind::CityState {
         crate::resources::note_city_state_luxury_change(game, owner);
     }
@@ -656,7 +656,7 @@ impl CityTransfer {
             let revived = !player.alive;
             player.alive = true;
             if revived && player.kind == PlayerKind::Major {
-                crate::culture::settle_dominance(game);
+                crate::culture::settle_authored_dominance(game);
             }
             revived
         } else {

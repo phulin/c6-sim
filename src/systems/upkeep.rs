@@ -4,6 +4,7 @@ use super::*;
 pub fn on_player_turn(rules: &Ruleset, game: &mut Game, actor: PlayerId) -> Vec<String> {
     let mut events = Vec::new();
     if active_major(game, actor) {
+        crate::culture::settle_stock_tourism(rules, game, actor);
         crate::religion::settle_recurring_income(rules, game, actor);
         crate::air::settle_arsenal_maintenance(rules, game, actor);
         crate::culture::settle_great_people_conversion(rules, game, actor);
@@ -59,7 +60,7 @@ fn settle_closing_systems(
     let mut events = Vec::new();
     if major {
         crate::geography::turn(rules, game, actor);
-        events.extend(crate::culture::settle_end_turn(rules, game, actor));
+        crate::culture::settle_end_turn(rules, game, actor);
         crate::religion::settle_end_turn(rules, game);
         events.extend(crate::air::reconcile(rules, game));
     }

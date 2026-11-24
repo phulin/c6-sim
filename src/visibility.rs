@@ -965,7 +965,7 @@ fn refresh(
     }
     game.systems.entity_knowledge = entity_knowledge;
     if encountered_major {
-        crate::culture::settle_dominance(game);
+        crate::culture::settle_authored_dominance(game);
     }
     crate::geography::refresh_discoveries_with_passage(
         rules,

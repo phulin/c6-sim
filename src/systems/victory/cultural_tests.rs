@@ -39,6 +39,10 @@ fn meet(game: &mut Game, a: PlayerId, b: PlayerId) {
 fn lifetime_culture(game: &mut Game, player: PlayerId, domestic: i64) {
     game.systems
         .culture
+        .remaining_domestic_tourists
+        .remove(&player);
+    game.systems
+        .culture
         .lifetime_culture
         .insert(player, (domestic * 10_000).into());
 }
@@ -383,5 +387,21 @@ fn a_living_npc_teammate_preserves_registration_order_when_the_last_major_revive
     assert_eq!(
         activate(&rules, &mut game, A),
         Some((A, VictoryKind::Diplomacy))
+    );
+}
+
+#[test]
+fn stock_activation_compares_zero_visitors_to_a_negative_domestic_balance() {
+    let (rules, mut game) = fixture(2, [VictoryKind::Culture]);
+    meet(&mut game, A, B);
+    let balances = &mut game.systems.culture.remaining_domestic_tourists;
+    balances.insert(A, 0);
+    balances.insert(B, -1);
+    assert_eq!(culture::visiting_tourists(&game, A), 0);
+    assert_eq!(culture::domestic_tourists(&game, B), 0);
+    assert_eq!(culture_winner(&rules, &game), Some(A));
+    assert_eq!(
+        activate(&rules, &mut game, A),
+        Some((A, VictoryKind::Culture))
     );
 }

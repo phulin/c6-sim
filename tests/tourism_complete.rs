@@ -98,7 +98,8 @@ fn work(
             city,
             building: building.into(),
             index,
-        }.into(),
+        }
+        .into(),
     }
 }
 fn district(g: &mut Game, city: CityId, kind: &str, plot: PlotId, buildings: &[&str]) {
@@ -470,6 +471,8 @@ fn per_opponent_floors_initial_count_and_death_are_canonical() {
     assert_eq!(culture::domestic_tourists(&g, b), 8);
     g.players.get_mut(c).unwrap().alive = false;
     assert_eq!(culture::visiting_tourists(&g, c), 0);
+    assert_eq!(culture::domestic_tourists(&g, b), 8);
+    culture::record_culture(&mut g, b, 1);
     assert_eq!(culture::domestic_tourists(&g, b), 9);
     g.players.get_mut(b).unwrap().alive = false;
     assert_eq!(culture::visiting_tourists(&g, a), 0);
@@ -507,9 +510,10 @@ fn online_tourist_totals_agree_across_race_dominance_and_victory() {
     culture::accrue_tourism(&mut g, a, c, 1);
     assert_eq!(culture::domestic_tourists(&g, c), 0);
     assert_eq!(tourist_totals(&r, &g), [(a, 1, 3), (b, 2, 0), (c, 0, 1)]);
-    assert!(culture::culturally_dominates(&g, a, b));
-    assert!(culture::DominanceFacts::new(&g).dominates(a, b));
+    assert!(!culture::culturally_dominates(&g, a, b));
     assert!(won(&g));
+    culture::on_player_turn(&r, &mut g, a);
+    assert!(culture::DominanceFacts::new(&g).dominates(a, b));
 
     culture::accrue_tourism(&mut g, a, c, threshold);
     assert_eq!(culture::domestic_tourists(&g, c), 0);
@@ -535,12 +539,14 @@ fn each_source_settles_only_its_own_truncated_tourist_share() {
     assert_eq!(culture::visiting_tourists(&g, a), 0);
     culture::record_culture(&mut g, b, 30000);
     culture::record_culture(&mut g, d, 10000);
-    assert_eq!(culture::visiting_tourists(&g, a), 0); // Culture alone doesn't settle A's pair.
+    assert_eq!(culture::visiting_tourists(&g, a), 0); // Culture leaves A's settlement alone.
+    assert_eq!(culture::domestic_tourists(&g, b), 1); // It counts A's current demand.
     culture::accrue_tourism(&mut g, a, b, 0);
     let ours = |g: &Game| rankings(&r, g, a).culture_rivals[&b].visiting_tourists_from;
     let theirs = |g: &Game| rankings(&r, g, c).culture_rivals[&b].visiting_tourists_from;
     assert_eq!((ours(&g), theirs(&g)), (2, 0));
-    assert_eq!(culture::domestic_tourists(&g, b), 1);
+    assert_eq!(g.systems.culture.remaining_domestic_tourists[&b], -1);
+    culture::on_player_turn(&r, &mut g, a);
     assert!(culture::culturally_dominates(&g, a, d));
 
     culture::accrue_tourism(&mut g, c, b, pressure);
@@ -551,11 +557,14 @@ fn each_source_settles_only_its_own_truncated_tourist_share() {
     assert_eq!((ours(&g), theirs(&g)), (2, 1));
     let mut legacy = g.clone();
     legacy.systems.culture.visiting_tourists_by_origin = None;
+    legacy.systems.culture.remaining_domestic_tourists.clear();
     assert_eq!((ours(&legacy), theirs(&legacy)), (1, 1));
 
     culture::on_player_turn(&r, &mut g, a);
-    assert_eq!((ours(&g), theirs(&g)), (1, 1)); // The remainder stays domestic.
-    assert_eq!(culture::domestic_tourists(&g, b), 1);
+    assert_eq!((ours(&g), theirs(&g)), (1, 1));
+    assert_eq!(g.systems.culture.remaining_domestic_tourists[&b], -1);
+    culture::record_culture(&mut g, b, 1);
+    assert_eq!(culture::domestic_tourists(&g, b), 1); // The remainder is domestic.
     assert!(culture::culturally_dominates(&g, a, d)); // Retained at equality.
     g.players.get_mut(a).unwrap().team = Some(1);
     g.players.get_mut(b).unwrap().team = Some(1);
@@ -606,7 +615,7 @@ fn aggregate_demand_uses_the_origins_contacts() {
     g.players.get_mut(b).unwrap().team = Some(1);
     g.players.get_mut(c).unwrap().team = Some(1);
     culture::accrue_tourism(&mut g, c, b, 0);
-    assert_eq!(culture::visiting_tourists(&g, c), 0);
+    assert_eq!(culture::visiting_tourists(&g, c), 1);
     culture::accrue_tourism(&mut g, a, b, 0);
     assert_eq!(culture::visiting_tourists(&g, a), 1);
     g.players.get_mut(b).unwrap().met.remove(&c);
@@ -625,8 +634,8 @@ fn tourist_totals_clamp_after_deduction_and_ignore_ineligible_flows() {
         .lifetime_culture
         .insert(b, ((i64::from(u32::MAX) + 2) * 10000).into());
     culture::accrue_tourism(&mut g, a, b, 4 * threshold);
-    culture::accrue_tourism(&mut g, c, b, i64::MAX);
     g.players.get_mut(c).unwrap().kind = PlayerKind::CityState;
+    culture::accrue_tourism(&mut g, c, b, i64::MAX);
     culture::accrue_tourism(&mut g, b, b, i64::MAX);
     assert_eq!(culture::visiting_tourists(&g, b), 0);
     assert_eq!(culture::domestic_tourists(&g, b), u32::MAX - 2);
@@ -1648,10 +1657,7 @@ fn religious_tourism_halves_each_city_subtotal_before_combining_them() {
     assert_eq!(sources.secular, 500);
     // Each city contributes 2 nominal nonreligious and 10 nominal Religious Tourism.
     // Both religious reductions leave 2 Religious Tourism from each city.
-    assert_eq!(
-        culture::tourism_to(&r, &g, actor, target),
-        800,
-    );
+    assert_eq!(culture::tourism_to(&r, &g, actor, target), 800,);
 }
 
 #[test]

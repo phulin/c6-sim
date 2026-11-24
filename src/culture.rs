@@ -6,7 +6,7 @@ mod decisions;
 pub use decisions::{DecisionChoice, DecisionScope};
 pub(crate) use decisions::Decisions;
 mod dominance;
-pub(crate) use dominance::prune_dominance;
+pub(crate) use dominance::{prune_authored_dominance, settle_authored_dominance};
 pub use dominance::{DominanceFacts, culturally_dominates, settle_dominance};
 mod national_parks;
 pub use national_parks::naturalist_cost;
@@ -189,6 +189,9 @@ pub struct State {
     /// Recipient, then origin of the settled visitor count. None marks an older save.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub visiting_tourists_by_origin: Option<BTreeMap<PlayerId, BTreeMap<PlayerId, i64>>>,
+    /// Signed stock balance by origin, including departures still awaiting resettlement.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub remaining_domestic_tourists: BTreeMap<PlayerId, i64>,
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub cultural_dominance: BTreeMap<PlayerId, BTreeSet<PlayerId>>,
 }

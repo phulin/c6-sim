@@ -457,7 +457,7 @@ fn flight_excludes_intrinsic_map_yields_but_keeps_external_faith() {
 }
 
 #[test]
-fn end_turn_settles_tourism_into_cultural_victory_ledger() {
+fn owner_activation_settles_tourism_into_cultural_victory_ledger() {
     let (mut s, a, city, _, _) = fixture("alcazar");
     flight(&mut s, a);
     s.execute(
@@ -482,10 +482,35 @@ fn end_turn_settles_tourism_into_cultural_victory_ledger() {
         },
     )
     .unwrap();
-    assert_eq!(culture::tourism_to(&s.rules, &s.game, a, PlayerId(1)), 200);
+    let b = PlayerId(1);
+    let lifetime_pressure = |game: &Game| {
+        game.systems
+            .culture
+            .tourism_by_target
+            .get(&a)
+            .and_then(|targets| targets.get(&b))
+            .copied()
+            .unwrap_or_default()
+    };
+    let before = lifetime_pressure(&s.game);
+    assert_eq!(culture::tourism_to(&s.rules, &s.game, a, b), 200);
     s.execute(a, Command::EndTurn).unwrap();
-    assert_eq!(
-        s.game.systems.culture.tourism_by_target[&a][&PlayerId(1)],
-        200
-    );
+    assert_eq!(lifetime_pressure(&s.game), before);
+    s.execute(
+        b,
+        Command::ChooseResearch {
+            technology: "pottery".into(),
+        },
+    )
+    .unwrap();
+    s.execute(
+        b,
+        Command::ChooseCivic {
+            civic: "code_of_laws".into(),
+        },
+    )
+    .unwrap();
+    s.execute(b, Command::EndTurn).unwrap();
+    assert_eq!(s.game.active_player, a);
+    assert_eq!(lifetime_pressure(&s.game), before + 200);
 }

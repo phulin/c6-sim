@@ -476,7 +476,7 @@ fn renewable_power_modifier_requires_percentage_and_player_owner_scope() {
 }
 
 #[test]
-fn city_local_global_rival_film_studio_and_end_turn_snapshot_pressure() {
+fn city_local_global_rival_film_studio_and_activation_snapshot_pressure() {
     let (mut s, c, p) = fixture();
     installation(&mut s, p[0], "solar_farm");
     wonder(&mut s, c, p[5]);
@@ -582,8 +582,8 @@ fn city_local_global_rival_film_studio_and_end_turn_snapshot_pressure() {
     culture::tourism_to(&s.rules, &s.game, a, b);
     let mut replay = Simulator::from_snapshot_json(s.rules.clone(), &json).unwrap();
     assert_eq!(s.snapshot_json().unwrap(), json); // Pure generation and tourism queries.
-    s.execute(a, Command::EndTurn).unwrap();
-    replay.execute(a, Command::EndTurn).unwrap();
+    crate::owner_activation::next_activation(&mut s, a);
+    crate::owner_activation::next_activation(&mut replay, a);
     assert_eq!(s.snapshot_json().unwrap(), replay.snapshot_json().unwrap());
     assert_eq!(s.game.systems.culture.tourism_by_target[&a][&b], expected);
 }

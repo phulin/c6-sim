@@ -92,17 +92,18 @@ fn fixture() -> (Ruleset, Game, UnitId, CityId, CityId, DistrictId) {
 
 const A: PlayerId = PlayerId(0);
 const B: PlayerId = PlayerId(1);
-fn dominate(g: &mut Game, a: PlayerId, b: PlayerId) {
+fn dominate(rules: &Ruleset, g: &mut Game, a: PlayerId, b: PlayerId) {
     let n = culture::tourist_threshold(g);
     if culture::domestic_tourists(g, b) == 0 {
         culture::record_culture(g, b, 10_000);
     }
     culture::accrue_tourism(g, a, b, n);
+    culture::on_player_turn(rules, g, a);
 }
 
 #[test]
 fn dominance_is_directed_and_keeps_the_last_result_at_equality() {
-    let (_, mut g, _, _, _, _) = fixture();
+    let (rules, mut g, _, _, _, _) = fixture();
     let third = g.players.insert(Player {
         alive: true,
         kind: PlayerKind::Major,
@@ -114,8 +115,13 @@ fn dominance_is_directed_and_keeps_the_last_result_at_equality() {
     culture::record_culture(&mut g, B, 10000);
     culture::record_culture(&mut g, third, 50000);
     culture::accrue_tourism(&mut g, A, third, n);
+    culture::on_player_turn(&rules, &mut g, A);
     assert!(!culture::culturally_dominates(&g, A, B)); // first equality
     culture::accrue_tourism(&mut g, A, third, n);
+    assert!(!culture::culturally_dominates(&g, A, B));
+    culture::on_player_turn(&rules, &mut g, B);
+    assert!(!culture::culturally_dominates(&g, A, B));
+    culture::on_player_turn(&rules, &mut g, A);
     assert!(culture::culturally_dominates(&g, A, B)); // third party supplies the visitors
     assert!(!culture::culturally_dominates(&g, B, A));
     assert!(!culture::culturally_dominates(&g, A, A));
@@ -125,28 +131,35 @@ fn dominance_is_directed_and_keeps_the_last_result_at_equality() {
     assert!(culture::DominanceFacts::new(&g).dominates(A, B)); // second equality
 
     g.players.get_mut(A).unwrap().met.remove(&B);
-    culture::settle_dominance(&mut g);
+    assert!(culture::culturally_dominates(&g, A, B));
+    culture::on_player_turn(&rules, &mut g, A);
     assert!(g.systems.culture.cultural_dominance.is_empty());
     g.players.get_mut(A).unwrap().met.insert(B);
-    culture::settle_dominance(&mut g);
+    culture::on_player_turn(&rules, &mut g, A);
     assert!(!culture::culturally_dominates(&g, A, B));
 
     culture::accrue_tourism(&mut g, A, third, n);
+    assert!(!culture::culturally_dominates(&g, A, B));
+    culture::on_player_turn(&rules, &mut g, B);
+    assert!(!culture::culturally_dominates(&g, A, B));
+    culture::on_player_turn(&rules, &mut g, A);
     assert!(culture::culturally_dominates(&g, A, B));
     culture::record_culture(&mut g, B, 10000);
     g.players.get_mut(A).unwrap().team = Some(4);
     g.players.get_mut(B).unwrap().team = Some(4);
-    culture::settle_dominance(&mut g);
+    assert!(culture::culturally_dominates(&g, A, B));
+    culture::on_player_turn(&rules, &mut g, A);
     assert!(!culture::culturally_dominates(&g, A, B));
     assert!(!g.systems.culture.cultural_dominance[&A].contains(&B));
     g.players.get_mut(B).unwrap().team = None;
-    culture::settle_dominance(&mut g);
+    culture::on_player_turn(&rules, &mut g, A);
     assert!(!culture::culturally_dominates(&g, A, B));
 
     culture::accrue_tourism(&mut g, A, third, n);
+    culture::on_player_turn(&rules, &mut g, A);
     assert!(culture::culturally_dominates(&g, A, B));
     g.players.get_mut(third).unwrap().alive = false;
-    culture::settle_dominance(&mut g);
+    culture::on_player_turn(&rules, &mut g, A);
     assert!(!culture::culturally_dominates(&g, A, B));
 }
 
@@ -185,7 +198,7 @@ fn spy_start_estimates_speed_linguist_policy_and_frozen_clocks() {
                         .insert("machiavellianism".into());
                     configuration_fixture::neutral_government(&mut r, &mut g, A, [0, 0, 1, 0]);
                 }
-                dominate(&mut g, A, B);
+                dominate(&r, &mut g, A, B);
                 let rng = g.rng.clone();
                 let staged = c6_sim::Simulator {
                     rules: r.clone().into(),
@@ -210,6 +223,7 @@ fn spy_start_estimates_speed_linguist_policy_and_frozen_clocks() {
                 );
                 g.systems.culture.tourism_by_target.clear();
                 culture::accrue_tourism(&mut g, A, B, 0);
+                culture::on_player_turn(&r, &mut g, A);
                 assert!(!culture::culturally_dominates(&g, A, B));
                 let encoded = serde_json::to_string(&g).unwrap();
                 let loaded = c6_sim::Simulator {
@@ -256,11 +270,12 @@ fn source_pressure_stacks_after_age_capital_project_and_respects_alliance() {
         g.cities.get_mut(home).unwrap().production = Some(Production::Project(project.into()));
         g.systems.culture.tourism_by_target.clear();
         culture::accrue_tourism(&mut g, A, B, 0);
+        culture::on_player_turn(&r, &mut g, A);
         let base = diplomacy::citizen_pressure(&r, &g, away);
         let home_base = diplomacy::citizen_pressure(&r, &g, home);
         let unattenuated = 3 * (factor + 512);
         assert_eq!(base[&A], unattenuated * 153 / 256);
-        dominate(&mut g, A, B);
+        dominate(&r, &mut g, A, B);
         let rng = g.rng.clone();
         let after = diplomacy::citizen_pressure(&r, &g, away);
         assert_eq!(after[&A], unattenuated * 125 / 100 * 153 / 256);
@@ -320,7 +335,7 @@ fn route_outgoing_bonus_reaches_city_income_without_destination_reward() {
     g.trade_routes.insert(route.clone());
     let city_base = c6_sim::query::city_yields(&r, &g, home);
     let incoming = trade::incoming_yields(&r, &g, away);
-    dominate(&mut g, A, B);
+    dominate(&r, &mut g, A, B);
     assert_eq!(trade::route_yields(&r, &g, &route).gold, raw.gold + 400);
     assert_eq!(
         c6_sim::query::city_yields(&r, &g, home).gold,
@@ -329,7 +344,8 @@ fn route_outgoing_bonus_reaches_city_income_without_destination_reward() {
     assert_eq!(trade::incoming_yields(&r, &g, away), incoming);
     g.systems.culture.tourism_by_target.clear();
     culture::accrue_tourism(&mut g, A, B, 0);
-    dominate(&mut g, B, A);
+    culture::on_player_turn(&r, &mut g, A);
+    dominate(&r, &mut g, B, A);
     assert_eq!(trade::route_yields(&r, &g, &route), raw);
 }
 
@@ -394,6 +410,7 @@ fn end_turn_pays_route_preview_and_applies_dominance_loyalty() {
     let base = trade::preview(&r, &g, A, trader, away).unwrap();
     let tourist_threshold = culture::tourist_threshold(&g);
     culture::accrue_tourism(&mut g, A, third, 2 * tourist_threshold);
+    culture::on_player_turn(&r, &mut g, A);
     let preview = trade::preview(&r, &g, A, trader, away).unwrap();
     assert_eq!(preview.yields.gold, base.yields.gold + 400);
     trade::apply(
@@ -411,6 +428,7 @@ fn end_turn_pays_route_preview_and_applies_dominance_loyalty() {
     let mut control = g.clone();
     control.systems.culture.tourism_by_target.clear();
     culture::accrue_tourism(&mut control, A, third, 0);
+    culture::on_player_turn(&r, &mut control, A);
     let expected_income = c6_sim::query::city_yields(&r, &g, home).gold
         - c6_sim::query::city_yields(&r, &control, home).gold;
     assert!(expected_income > 0);
@@ -443,4 +461,113 @@ fn end_turn_pays_route_preview_and_applies_dominance_loyalty() {
         sim.game.cities.get(home).unwrap().loyalty,
         ordinary.game.cities.get(home).unwrap().loyalty
     );
+}
+
+#[test]
+fn stock_negative_domestic_balance_and_flags_keep_their_own_settlement_history() {
+    use c6_sim::Simulator;
+    let rules = std::sync::Arc::new(stock_ruleset());
+    let mut game = new_game(
+        &rules,
+        GameConfig {
+            major_players: 4,
+            city_states: 0,
+            barbarians: false,
+            victory_conditions: VictoryConditions::from_enabled([]),
+            ..Default::default()
+        },
+    )
+    .unwrap();
+    let [c, observer] = [PlayerId(2), PlayerId(3)];
+    for player in [A, c, observer] {
+        game.players.get_mut(player).unwrap().met.insert(B);
+        game.players.get_mut(B).unwrap().met.insert(player);
+    }
+    let threshold = culture::tourist_threshold(&game);
+    culture::record_culture(&mut game, B, 50_000);
+    culture::accrue_tourism(&mut game, A, B, 4 * threshold);
+    culture::accrue_tourism(&mut game, c, B, 3 * threshold);
+    assert_eq!(game.systems.culture.remaining_domestic_tourists[&B], -1);
+    assert_eq!(culture::domestic_tourists(&game, B), 0);
+    assert_eq!(culture::visiting_tourists(&game, observer), 0);
+    assert!(!culture::culturally_dominates(&game, observer, B));
+    culture::on_player_turn(&rules, &mut game, observer);
+    assert!(culture::culturally_dominates(&game, observer, B));
+
+    let sim = Simulator::new(rules.clone(), game).unwrap();
+    let save = sim.snapshot_json().unwrap();
+    let mut restored = Simulator::from_snapshot_json(rules.clone(), &save).unwrap();
+    assert_eq!(restored.snapshot_json().unwrap(), save);
+    assert_eq!(
+        restored.game.systems.culture.remaining_domestic_tourists[&B],
+        -1
+    );
+    let mut legacy: serde_json::Value = serde_json::from_str(&save).unwrap();
+    legacy["game"]["systems"]["culture"]
+        .as_object_mut()
+        .unwrap()
+        .remove("remaining_domestic_tourists");
+    let legacy = Simulator::from_snapshot_json(rules.clone(), &legacy.to_string()).unwrap();
+    assert_eq!(
+        legacy.game.systems.culture.remaining_domestic_tourists[&B],
+        -1
+    );
+
+    culture::record_culture(&mut restored.game, B, 1);
+    let stale = restored.snapshot_json().unwrap();
+    let mut restored = Simulator::from_snapshot_json(rules.clone(), &stale).unwrap();
+    let game = &mut restored.game;
+    assert_eq!(culture::domestic_tourists(game, B), 1);
+    assert_eq!(culture::visiting_tourists(game, A), 4);
+    assert!(culture::culturally_dominates(game, observer, B));
+    game.players.get_mut(B).unwrap().alive = false;
+    culture::on_player_turn(&rules, game, observer);
+    assert!(culture::culturally_dominates(game, observer, B));
+    game.players.get_mut(B).unwrap().alive = true;
+    assert!(culture::culturally_dominates(game, observer, B));
+    culture::on_player_turn(&rules, game, observer);
+    assert!(!culture::culturally_dominates(game, observer, B));
+}
+
+#[test]
+fn stock_visitors_from_teammates_count_toward_dominance_over_other_rivals() {
+    let (rules, mut game, _, home, _, _) = fixture();
+    game.world.wonders.insert("pyramids".into(), home);
+    let rival = game.players.insert(Player {
+        alive: true,
+        kind: PlayerKind::Major,
+        met: [A].into(),
+        ..Player::default()
+    });
+    game.players.get_mut(A).unwrap().met.insert(rival);
+    for player in [A, B] {
+        game.players.get_mut(player).unwrap().team = Some(1);
+    }
+    culture::record_culture(&mut game, B, 30_000);
+    culture::record_culture(&mut game, rival, 10_000);
+    let threshold = culture::tourist_threshold(&game);
+    assert!(culture::tourism_to_with_rules(&rules, &game, A, B) > 0);
+    culture::accrue_tourism(&mut game, A, B, 2 * threshold - 1);
+    assert_eq!(culture::visiting_tourists(&game, A), 1);
+    assert_eq!(culture::domestic_tourists(&game, B), 2);
+    assert!(!culture::culturally_dominates(&game, A, rival));
+    culture::on_player_turn(&rules, &mut game, A);
+    assert_eq!(culture::visiting_tourists(&game, A), 2);
+    assert_eq!(culture::domestic_tourists(&game, B), 1);
+    assert!(culture::culturally_dominates(&game, A, rival));
+    assert!(!culture::culturally_dominates(&game, A, B));
+}
+
+#[test]
+fn authored_dominance_still_settles_immediately() {
+    let (mut rules, mut game, ..) = fixture();
+    rules.id = "authored-dominance".into();
+    game.ruleset_id = rules.id.clone();
+    culture::record_culture(&mut game, B, 10_000);
+    let threshold = culture::tourist_threshold(&game);
+    culture::accrue_tourism(&mut game, A, B, threshold);
+    assert!(culture::culturally_dominates(&game, A, B));
+    culture::record_culture(&mut game, B, 20_000);
+    assert!(!culture::culturally_dominates(&game, A, B));
+    assert!(game.systems.culture.remaining_domestic_tourists.is_empty());
 }

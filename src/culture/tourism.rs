@@ -972,7 +972,10 @@ pub(super) fn tourism_pressure(
     let Some(q) = game.players.get(target) else {
         return TourismPressure::default();
     };
-    if actor == target || q.kind != PlayerKind::Major || same_team(p, q) {
+    if actor == target
+        || q.kind != PlayerKind::Major
+        || (rules.id != STOCK_RULESET_ID && same_team(p, q))
+    {
         return TourismPressure::default();
     }
     let sources =
@@ -1154,6 +1157,12 @@ pub(crate) fn record_culture_work(
     actor: PlayerId,
     amount: crate::research::ResearchWork,
 ) {
+    let credit = amount.lattice_units().max(0);
+    let stock = game.ruleset_id == STOCK_RULESET_ID;
+    let refresh_domestic = stock && credit > 0 && living_major(game, actor);
+    if refresh_domestic {
+        initialize_visiting_tourists(game);
+    }
     let n = game
         .systems
         .culture
@@ -1161,16 +1170,20 @@ pub(crate) fn record_culture_work(
         .entry(actor)
         .or_default();
     let previous = n.hundredths();
-    let sum = n.0 + i128::from(amount.lattice_units().max(0));
-    n.0 = if game.ruleset_id == STOCK_RULESET_ID {
+    let sum = n.0 + i128::from(credit);
+    n.0 = if stock {
         crate::research::wrap_stock_research(sum)
     } else {
         sum.clamp(LifetimeCulture::MIN, LifetimeCulture::MAX)
     };
-    let current = n.hundredths();
-    let threshold = domestic_threshold(game);
-    if previous / threshold != current / threshold {
-        settle_dominance(game);
+    if refresh_domestic {
+        refresh_stock_domestic_tourists(game, actor);
+    } else if !stock {
+        let current = n.hundredths();
+        let threshold = domestic_threshold(game);
+        if previous / threshold != current / threshold {
+            settle_authored_dominance(game);
+        }
     }
 }
 pub fn tourist_threshold(game: &Game) -> i64 {
@@ -1255,31 +1268,53 @@ pub(super) fn accrue_precise_tourism_batch(
 
     // The threshold uses whole hundredths, so only carried hundredths can change a visit count.
     let threshold = tourist_threshold(game);
-    let settled: Vec<_> = targets
-        .into_iter()
-        .map(|target| (target, settle_pair(game, actor, target, threshold)))
-        .collect();
+    let stock = game.ruleset_id == STOCK_RULESET_ID;
     let ledger = game
         .systems
         .culture
         .visiting_tourists_by_origin
-        .as_mut()
+        .as_ref()
         .unwrap();
-    let mut changed = false;
+    let previous_by_origin = ledger.get(&actor);
+    let settled: Vec<_> = targets
+        .into_iter()
+        .filter_map(|target| {
+            let visits = settle_pair(game, actor, target, threshold);
+            let previous = previous_by_origin
+                .and_then(|origins| origins.get(&target))
+                .copied()
+                .unwrap_or_default();
+            if visits == previous {
+                return None;
+            }
+            let domestic = stock.then(|| {
+                stock_domestic_tourists_with_ledger(game, target, ledger)
+                    .saturating_add(previous - visits)
+            });
+            Some((target, visits, domestic))
+        })
+        .collect();
+    if settled.is_empty() {
+        return;
+    }
+    let state = &mut game.systems.culture;
+    let ledger = state.visiting_tourists_by_origin.as_mut().unwrap();
     let by_origin = ledger.entry(actor).or_default();
-    for (target, visits) in settled {
-        let previous = if visits == 0 {
-            by_origin.remove(&target)
+    for (target, visits, domestic) in settled {
+        if visits == 0 {
+            by_origin.remove(&target);
         } else {
-            by_origin.insert(target, visits)
-        };
-        changed |= visits != previous.unwrap_or_default();
+            by_origin.insert(target, visits);
+        }
+        if let Some(domestic) = domestic {
+            state.remaining_domestic_tourists.insert(target, domestic);
+        }
     }
     if by_origin.is_empty() {
         ledger.remove(&actor);
     }
-    if changed {
-        settle_dominance(game);
+    if !stock {
+        settle_authored_dominance(game);
     }
 }
 
@@ -1337,7 +1372,12 @@ fn gross_domestic_tourists(game: &Game, origin: PlayerId) -> i64 {
 }
 
 fn eligible_visit(game: &Game, actor: PlayerId, origin: PlayerId) -> bool {
-    eligible_rival(game, actor, origin)
+    let eligible = if game.ruleset_id == STOCK_RULESET_ID {
+        living_major(game, actor) && eligible_stock_settled_visit(game, actor, origin)
+    } else {
+        eligible_rival(game, actor, origin)
+    };
+    eligible
         && game
             .players
             .get(origin)
@@ -1351,6 +1391,52 @@ fn eligible_stock_settled_visit(game: &Game, actor: PlayerId, origin: PlayerId) 
             .players
             .get(actor)
             .is_some_and(|player| player.alive && player.met.contains(&origin))
+}
+
+fn stock_domestic_tourists_with_ledger(
+    game: &Game,
+    origin: PlayerId,
+    ledger: &VisitingTourists,
+) -> i64 {
+    game.systems
+        .culture
+        .remaining_domestic_tourists
+        .get(&origin)
+        .copied()
+        .unwrap_or_else(|| {
+            ledger.iter().fold(
+                gross_domestic_tourists(game, origin),
+                |balance, (&actor, visits)| {
+                    if eligible_visit(game, actor, origin) {
+                        balance.saturating_sub(visits.get(&origin).copied().unwrap_or_default())
+                    } else {
+                        balance
+                    }
+                },
+            )
+        })
+}
+
+pub(super) fn stock_domestic_tourists(game: &Game, origin: PlayerId) -> i64 {
+    if let Some(&balance) = game
+        .systems
+        .culture
+        .remaining_domestic_tourists
+        .get(&origin)
+    {
+        balance
+    } else {
+        stock_domestic_tourists_with_ledger(game, origin, &settled_visits(game))
+    }
+}
+
+pub(super) fn stock_visiting_tourists(game: &Game, actor: PlayerId) -> i64 {
+    settled_visits(game)
+        .get(&actor)
+        .into_iter()
+        .flatten()
+        .filter(|&(&origin, _)| eligible_stock_settled_visit(game, actor, origin))
+        .fold(0i64, |total, (_, &visits)| total.saturating_add(visits))
 }
 
 pub fn domestic_tourists(game: &Game, origin: PlayerId) -> u32 {
@@ -1386,6 +1472,8 @@ pub(crate) struct TouristSettlement<'a> {
 
 impl<'a> TouristSettlement<'a> {
     pub(crate) fn new(game: &'a Game) -> Self {
+        let stock = game.ruleset_id == STOCK_RULESET_ID;
+        let by_pair = settled_visits(game);
         let mut counts: BTreeMap<_, _> = game
             .players
             .iter()
@@ -1394,28 +1482,26 @@ impl<'a> TouristSettlement<'a> {
                 (
                     id,
                     TouristCounts {
-                        domestic: gross_domestic_tourists(game, id),
+                        domestic: if stock {
+                            stock_domestic_tourists_with_ledger(game, id, &by_pair)
+                        } else {
+                            gross_domestic_tourists(game, id)
+                        },
                         visiting: 0,
                     },
                 )
             })
             .collect();
-        let by_pair = match &game.systems.culture.visiting_tourists_by_origin {
-            Some(visits) => Cow::Borrowed(visits),
-            None => Cow::Owned(legacy_visiting_tourists(game)),
-        };
-        let stock = game.ruleset_id == STOCK_RULESET_ID;
         for (&actor, by_origin) in by_pair.iter() {
             for (&origin, &visits) in by_origin {
-                let eligible = eligible_visit(game, actor, origin);
-                if eligible {
-                    let domestic = &mut counts.get_mut(&origin).unwrap().domestic;
-                    *domestic = domestic.saturating_sub(visits).max(0);
-                }
                 let included = if stock {
                     eligible_stock_settled_visit(game, actor, origin)
+                } else if eligible_visit(game, actor, origin) {
+                    let domestic = &mut counts.get_mut(&origin).unwrap().domestic;
+                    *domestic = domestic.saturating_sub(visits).max(0);
+                    true
                 } else {
-                    eligible
+                    false
                 };
                 if included {
                     let visiting = &mut counts
@@ -1481,7 +1567,11 @@ impl<'a> TouristSettlement<'a> {
     }
 
     pub(crate) fn has_culture_victory(&self, game: &Game, actor: PlayerId) -> bool {
-        let Some(counts) = self.counts.get(&actor).filter(|counts| counts.visiting > 0) else {
+        let Some(counts) = self
+            .counts
+            .get(&actor)
+            .filter(|counts| game.ruleset_id == STOCK_RULESET_ID || counts.visiting > 0)
+        else {
             return false;
         };
         let player = game.players.get(actor).unwrap();
@@ -1561,7 +1651,7 @@ fn legacy_visiting_tourists(game: &Game) -> VisitingTourists {
         let total = demands.iter().map(|&(_, amount)| i128::from(amount)).sum();
         for (actor, demand) in demands {
             let visits = capped_visits(demand, capacity, total);
-            if visits > 0 && eligible_rival(game, actor, origin) {
+            if visits > 0 && eligible_visit(game, actor, origin) {
                 ledger.entry(actor).or_default().insert(origin, visits);
             }
         }
@@ -1569,10 +1659,65 @@ fn legacy_visiting_tourists(game: &Game) -> VisitingTourists {
     ledger
 }
 
-pub(crate) fn initialize_visiting_tourists(game: &mut Game) {
+fn settled_visits(game: &Game) -> Cow<'_, VisitingTourists> {
+    match &game.systems.culture.visiting_tourists_by_origin {
+        Some(visits) => Cow::Borrowed(visits),
+        None => Cow::Owned(legacy_visiting_tourists(game)),
+    }
+}
+
+fn refresh_stock_domestic_tourists(game: &mut Game, origin: PlayerId) {
+    let capacity = gross_domestic_tourists(game, origin);
+    let demands: Vec<_> = whole_demands_from(game, origin, tourist_threshold(game)).collect();
+    let total_demand = demands.iter().map(|&(_, amount)| i128::from(amount)).sum();
+    let remaining = demands
+        .into_iter()
+        .filter(|&(actor, _)| eligible_visit(game, actor, origin))
+        .fold(capacity, |balance, (_, demand)| {
+            balance.saturating_sub(capped_visits(demand, capacity, total_demand))
+        });
+    game.systems
+        .culture
+        .remaining_domestic_tourists
+        .insert(origin, remaining);
+}
+
+fn initialize_visiting_tourists(game: &mut Game) {
     if game.systems.culture.visiting_tourists_by_origin.is_none() {
         game.systems.culture.visiting_tourists_by_origin = Some(legacy_visiting_tourists(game));
     }
+}
+
+pub(crate) fn initialize_tourists(game: &mut Game) {
+    initialize_visiting_tourists(game);
+    if game.ruleset_id != STOCK_RULESET_ID {
+        return;
+    }
+    let ledger = game
+        .systems
+        .culture
+        .visiting_tourists_by_origin
+        .as_ref()
+        .unwrap();
+    let balances: Vec<_> = game
+        .players
+        .iter()
+        .filter(|&(id, player)| {
+            player.kind == PlayerKind::Major
+                && (gross_domestic_tourists(game, id) != 0
+                    || ledger.values().any(|origins| origins.contains_key(&id)))
+                && !game
+                    .systems
+                    .culture
+                    .remaining_domestic_tourists
+                    .contains_key(&id)
+        })
+        .map(|(id, _)| (id, stock_domestic_tourists_with_ledger(game, id, ledger)))
+        .collect();
+    game.systems
+        .culture
+        .remaining_domestic_tourists
+        .extend(balances);
 }
 
 pub fn has_culture_victory(game: &Game, actor: PlayerId) -> bool {

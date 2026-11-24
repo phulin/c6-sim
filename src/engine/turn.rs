@@ -919,6 +919,7 @@ fn settle_owner_income<'r>(
     if income.settle_research(rules, game, actor, ResearchKind::Civic, events, research) {
         income = OwnerIncome::read(rules, game, actor, improvements);
     }
+    crate::culture::settle_stock_tourism(rules, game, actor);
     income.settle_faith(rules, game, actor);
     income.cities
 }

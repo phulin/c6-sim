@@ -418,7 +418,7 @@ fn pure_queries_snapshots_and_actual_culture_turn_accrual_preserve_ledgers() {
     assert_eq!(culture::visiting_tourists(&g, PlayerId(0)), 1);
 }
 #[test]
-fn end_turn_uses_rules_aware_tourism_and_direct_bursts_remain_unscaled() {
+fn activation_uses_rules_aware_tourism_and_direct_bursts_remain_unscaled() {
     let r = Arc::new(Ruleset::stock());
     let g = new_game(
         &r,
@@ -468,7 +468,7 @@ fn end_turn_uses_rules_aware_tourism_and_direct_bursts_remain_unscaled() {
     )
     .unwrap();
     // No-route Tokugawa retains normal output; Flight adds one point per
-    // operational City Center and Theater Square through actual EndTurn.
+    // operational City Center and Theater Square during activation.
     s.game
         .players
         .get_mut(PlayerId(0))
@@ -483,8 +483,8 @@ fn end_turn_uses_rules_aware_tourism_and_direct_bursts_remain_unscaled() {
     assert_eq!(s.snapshot_json().unwrap(), snapshot);
     let mut replay = Simulator::from_snapshot_json(s.rules.clone(), &snapshot).unwrap();
     assert_eq!(replay.game.rng, rng);
-    s.execute(PlayerId(0), Command::EndTurn).unwrap();
-    replay.execute(PlayerId(0), Command::EndTurn).unwrap();
+    crate::owner_activation::next_activation(&mut s, PlayerId(0));
+    crate::owner_activation::next_activation(&mut replay, PlayerId(0));
     assert_eq!(s.snapshot_json().unwrap(), replay.snapshot_json().unwrap());
     assert_eq!(
         s.game.systems.culture.tourism_by_target[&PlayerId(0)][&PlayerId(1)],
@@ -539,6 +539,12 @@ fn concert_and_magnificence_callback_bursts_keep_explicit_pressure() {
             performed: Default::default(),
         },
     );
+    let [performer, host, other] = [PlayerId(0), PlayerId(1), PlayerId(2)];
+    let threshold = culture::tourist_threshold(&g);
+    for target in [host, other] {
+        culture::record_culture(&mut g, target, 10_000);
+        culture::accrue_tourism(&mut g, performer, target, threshold - 1);
+    }
     let mut control = g.clone();
     control.players.get_mut(PlayerId(0)).unwrap().leader = "trajan".into();
     let concert = rock_bands::Command::Concert { unit };
@@ -550,8 +556,10 @@ fn concert_and_magnificence_callback_bursts_keep_explicit_pressure() {
     assert!(amount > 0);
     assert_eq!(
         g.systems.culture.tourism_by_target[&PlayerId(0)][&PlayerId(1)],
-        amount
+        threshold - 1 + amount
     );
+    assert_eq!(culture::visiting_tourists(&g, performer), 1);
+    assert!(!culture::culturally_dominates(&g, performer, host));
     assert_eq!(
         g.systems.culture.tourism_by_target,
         control.systems.culture.tourism_by_target
@@ -572,8 +580,10 @@ fn concert_and_magnificence_callback_bursts_keep_explicit_pressure() {
     );
     assert_eq!(
         g.systems.culture.tourism_by_target[&PlayerId(0)][&PlayerId(2)],
-        5000
+        threshold - 1 + 5000
     );
+    assert_eq!(culture::visiting_tourists(&g, performer), 2);
+    assert!(!culture::culturally_dominates(&g, performer, other));
 }
 
 #[test]

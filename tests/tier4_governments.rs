@@ -885,7 +885,9 @@ fn synthetic_tourism_applies_to_normal_and_adjacency_with_rival_modifiers() {
             );
         }
     }
+    s.game.systems.diplomacy.treaties[0].until += 1;
     let expected = culture::tourism_to_with_rules(&s.rules, &s.game, PlayerId(0), PlayerId(1));
+    end(&mut s);
     end(&mut s);
     assert_eq!(
         s.game.systems.culture.tourism_by_target[&PlayerId(0)][&PlayerId(1)],

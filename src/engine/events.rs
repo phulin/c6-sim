@@ -716,7 +716,7 @@ fn publish(
             break;
         }
     }
-    crate::culture::prune_dominance(game);
+    crate::culture::prune_authored_dominance(game);
     // Resolve all queued recruitments before failing any remaining Great Person quests.
     crate::diplomacy::reconcile_great_person_quests(rules, game);
     crate::resources::reconcile_luxury_amenities(rules, game);

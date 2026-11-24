@@ -526,7 +526,7 @@ fn tourism_share_uses_current_city_sources_and_recipient_pressure() {
         vs_b
     );
     assert_eq!(culture::tourism_to(&sim.rules, &sim.game, A, C), vs_c);
-    sim.execute(A, Command::EndTurn).unwrap();
+    next_activation(&mut sim, A);
     assert_eq!(
         sim.game.systems.culture.tourism_by_target[&A],
         [(B, vs_b), (C, vs_c)].into()

@@ -699,6 +699,7 @@ fn world_rankings_include_global_tourist_totals_and_only_own_contacted_rivals() 
     culture::accrue_tourism(&mut game, A, B, threshold);
     culture::accrue_tourism(&mut game, B, hidden, 2 * threshold);
     culture::accrue_tourism(&mut game, hidden, B, threshold);
+    culture::on_player_turn(&rules, &mut game, A);
 
     let observed = rankings(&rules, &game);
     assert_eq!(
@@ -723,7 +724,9 @@ fn world_rankings_include_global_tourist_totals_and_only_own_contacted_rivals() 
     assert_eq!(observed.culture_rivals, rivals);
 
     game.players.get_mut(hidden).unwrap().alive = false;
-    culture::settle_dominance(&mut game);
+    assert_eq!(culture::domestic_tourists(&game, B), 0);
+    culture::record_culture(&mut game, B, 1);
+    culture::on_player_turn(&rules, &mut game, A);
     let observed = rankings(&rules, &game);
     assert_eq!(
         observed.civilizations[&B].culture,

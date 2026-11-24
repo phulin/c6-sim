@@ -1162,7 +1162,7 @@ fn start_war(game: &mut Game, actor: PlayerId, target: PlayerId, declaration: Wa
                 .is_some_and(|p| p.alive && p.kind == PlayerKind::Major)
         })
     {
-        crate::culture::settle_dominance(game);
+        crate::culture::settle_authored_dominance(game);
     }
     sever_treaties(game, actor, target);
     let turn = game.turn;

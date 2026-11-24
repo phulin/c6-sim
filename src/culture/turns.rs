@@ -1,13 +1,18 @@
+use super::dominance::settle_stock_dominance;
 use super::tourism::{
-    TOURISM_REMAINDER_SCALE, accrue_precise_tourism_batch, eligible_rival, tourism_pressure,
+    TOURISM_REMAINDER_SCALE, accrue_precise_tourism_batch, eligible_rival, living_major,
+    tourism_pressure,
 };
 use super::*;
+use crate::content::STOCK_RULESET_ID;
 
 /// Run the Culture turn hooks for standalone callers.
 pub fn on_player_turn(rules: &Ruleset, game: &mut Game, actor: PlayerId) -> Vec<String> {
+    settle_stock_tourism(rules, game, actor);
     settle_great_people_conversion(rules, game, actor);
     settle_great_people_points(rules, game, actor);
-    settle_end_turn(rules, game, actor)
+    settle_end_turn(rules, game, actor);
+    vec![]
 }
 
 pub(crate) fn settle_great_people_conversion(rules: &Ruleset, game: &mut Game, actor: PlayerId) {
@@ -50,27 +55,47 @@ pub(crate) fn settle_great_people_points(rules: &Ruleset, game: &mut Game, actor
     }
 }
 
-pub(crate) fn settle_end_turn(rules: &Ruleset, game: &mut Game, actor: PlayerId) -> Vec<String> {
+pub(crate) fn settle_end_turn(rules: &Ruleset, game: &mut Game, actor: PlayerId) {
     crate::culture::turn_upkeep(rules, game, actor);
-    let Some(p) = game.players.get(actor) else {
-        return vec![];
-    };
-    if !p.alive || p.kind != PlayerKind::Major {
-        return vec![];
+    if rules.id != STOCK_RULESET_ID {
+        settle_recurring_tourism(rules, game, actor);
     }
+}
+
+pub(crate) fn settle_stock_tourism(rules: &Ruleset, game: &mut Game, actor: PlayerId) {
+    if rules.id == STOCK_RULESET_ID && living_major(game, actor) {
+        settle_recurring_tourism(rules, game, actor);
+        settle_stock_dominance(game, actor);
+    }
+}
+
+fn settle_recurring_tourism(rules: &Ruleset, game: &mut Game, actor: PlayerId) {
+    let Some(p) = game
+        .players
+        .get(actor)
+        .filter(|_| living_major(game, actor))
+    else {
+        return;
+    };
+    let stock = rules.id == STOCK_RULESET_ID;
     let sources = std::cell::OnceCell::new();
     let targets: Vec<_> = p
         .met
         .iter()
         .copied()
-        .filter(|&target| eligible_rival(game, actor, target))
+        .filter(|&target| {
+            if stock {
+                target != actor && living_major(game, target)
+            } else {
+                eligible_rival(game, actor, target)
+            }
+        })
         .map(|target| {
             let pressure = tourism_pressure(rules, game, actor, target, &sources, true);
             (target, pressure)
         })
         .collect();
     accrue_precise_tourism_batch(game, actor, targets);
-    vec![]
 }
 pub fn on_round(rules: &Ruleset, game: &mut Game) -> Vec<String> {
     site_history::materialize_at_round(rules, game);
@@ -125,6 +150,13 @@ pub fn validate_state(game: &Game) -> Vec<String> {
         errors.push("invalid settled Visiting Tourist pair".into());
     }
     let culture = &game.systems.culture;
+    if culture
+        .remaining_domestic_tourists
+        .keys()
+        .any(|&origin| !major(origin))
+    {
+        errors.push("invalid Domestic Tourist origin".into());
+    }
     if culture
         .tourism_remainder_by_target
         .iter()
