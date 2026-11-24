@@ -1,20 +1,14 @@
 use crate::{
     MovementPoints,
-    content::STOCK_RULESET_ID,
     ids::{CityId, PlayerId, PlotId, UnitId},
     model::{DistrictSlotSite, Game},
     query,
-    rules::{Domain, Ruleset, UnitClass},
+    rules::{Domain, Ruleset, StockUnitLocationLayer},
 };
 use std::collections::BTreeSet;
 
 pub(crate) fn eligible_kind(rules: &Ruleset, kind: &str) -> bool {
-    rules.id == STOCK_RULESET_ID
-        && matches!(
-            kind,
-            "great_prophet" | "naturalist" | "archaeologist" | "rock_band"
-        )
-        && rules.units.contains_key(kind)
+    rules.stock_unit_can_retreat_when_captured(kind)
 }
 
 /// Successful capture retreat moves the existing unit and finishes its movement.
@@ -65,18 +59,16 @@ pub(crate) fn destination(
                 }
                 DistrictSlotSite::Wonder(_) => None,
             });
+    // Capture retreat applies to main-layer occupants. Every active foreign main-layer
+    // resident can block placement, including at peace and outside current sight.
     let blocked: BTreeSet<_> = game
         .units
         .iter()
         .filter_map(|(_, unit)| {
             (unit.hp > 0
                 && unit.owner != owner
-                && unit.kind != "spy"
-                && !crate::trade::is_trader(&unit.kind)
-                && rules
-                    .units
-                    .get_kind(&unit.kind)
-                    .is_some_and(|def| def.class != UnitClass::Religious))
+                && rules.stock_unit_location_layer(&unit.kind)
+                    == Some(StockUnitLocationLayer::Main))
             .then_some(unit.plot)
         })
         .chain(
@@ -136,11 +128,121 @@ pub(crate) fn destination(
 mod tests {
     use super::*;
     use crate::{
+        culture::{Person, PersonLocation},
         engine::{Command, Simulator},
         hex::Board,
         model::{City, District, Plot, Unit},
+        rules::UnitClass,
         setup::{GameConfig, new_game},
     };
+
+    #[test]
+    fn capture_retreat_permission_uses_installed_stock_definitions() {
+        let mut rules = Ruleset::stock();
+        let eligible: Vec<_> = rules
+            .units
+            .keys()
+            .filter(|kind| eligible_kind(&rules, kind))
+            .map(String::as_str)
+            .collect();
+        assert_eq!(
+            eligible,
+            ["archaeologist", "great_prophet", "naturalist", "rock_band"]
+        );
+        rules.units.remove("naturalist");
+        assert!(!eligible_kind(&rules, "naturalist"));
+        rules.id = "authored".into();
+        assert!(!eligible_kind(&rules, "archaeologist"));
+    }
+
+    #[test]
+    fn retreat_placement_checks_active_foreign_main_layer_without_sight() {
+        let mut rules = Ruleset::stock();
+        rules.units.get_mut("great_prophet").unwrap().class = UnitClass::Religious;
+        let mut game = new_game(
+            &rules,
+            GameConfig {
+                major_players: 2,
+                city_states: 0,
+                barbarians: false,
+                tribal_villages: false,
+                ..GameConfig::default()
+            },
+        )
+        .unwrap();
+        game.board = Board::new(12, 12, false, Plot::default());
+        game.units = Default::default();
+        let (owner, rival) = (PlayerId(0), PlayerId(1));
+        let (plot, from) = (PlotId(65), PlotId(66));
+        let city = game.cities.insert(City {
+            owner,
+            founder: owner,
+            plot,
+            ..City::default()
+        });
+        let center = game.insert_district(District {
+            city,
+            kind: "city_center".into(),
+            plot,
+            ..District::default()
+        });
+        game.cities.get_mut(city).unwrap().districts.push(center);
+        let owner_state = game.players.get_mut(owner).unwrap();
+        owner_state.cities.push(city);
+        owner_state.visible.insert(plot);
+        let tile = game.board.get_mut(plot).unwrap();
+        tile.owner = Some(owner);
+        tile.city = Some(city);
+        tile.district = Some(center);
+
+        let resident = |game: &mut Game, owner, kind: &str, hp| {
+            game.units.insert(Unit {
+                owner,
+                kind: kind.into(),
+                plot,
+                hp,
+                ..Unit::default()
+            })
+        };
+        let retreat = |game: &Game| destination(&rules, game, owner, from, Domain::Land, None);
+        let friendly = resident(&mut game, owner, "builder", 100);
+        for kind in ["spy", "trader", "apostle"] {
+            resident(&mut game, rival, kind, 100);
+        }
+        let inactive = resident(&mut game, rival, "warrior", 0);
+        assert_eq!(retreat(&game), Some(plot));
+        game.units.remove(friendly).unwrap();
+
+        let concealed = game.units.get_mut(inactive).unwrap();
+        concealed.hp = 100;
+        concealed.promotions.insert("camouflage".into());
+        assert!(!crate::systems::is_at_war(&game, owner, rival));
+        assert!(!crate::visibility::unit_visible(
+            &rules, &game, owner, inactive
+        ));
+        assert_eq!(retreat(&game), None);
+        game.units.remove(inactive).unwrap();
+
+        let prophet = resident(&mut game, rival, "great_prophet", 100);
+        assert_eq!(retreat(&game), None);
+        game.units.remove(prophet).unwrap();
+        let person = Person {
+            definition: "confucius".into(),
+            owner: rival,
+            location: PersonLocation::OnMap {
+                plot,
+                movement: MovementPoints::ZERO,
+                embarked: false,
+            },
+            charges: 1,
+            activations: 0,
+            charge_grants: Default::default(),
+        };
+        game.systems.culture.people.push(person);
+        assert_eq!(retreat(&game), None);
+        game.systems.culture.people[0].charges = 0;
+        assert_eq!(retreat(&game), Some(plot));
+    }
 
     #[test]
     fn equal_distance_retreat_uses_recycled_district_slots_after_reload() {

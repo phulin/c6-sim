@@ -120,6 +120,59 @@ pub struct Ruleset {
 }
 
 impl Ruleset {
+    pub(crate) fn stock_unit_location_layer(
+        &self,
+        kind: &compiled_units::UnitKind,
+    ) -> Option<StockUnitLocationLayer> {
+        if self.id != crate::content::STOCK_RULESET_ID {
+            return None;
+        }
+        let definition = self.units.get_kind(kind)?;
+        Some(match kind.as_str() {
+            "trader" => StockUnitLocationLayer::Trader,
+            "spy" => StockUnitLocationLayer::Spy,
+            "great_prophet" => StockUnitLocationLayer::Main,
+            _ if definition.class == UnitClass::Religious => StockUnitLocationLayer::Religious,
+            _ => StockUnitLocationLayer::Main,
+        })
+    }
+
+    pub(crate) fn stock_unit_can_retreat_when_captured(&self, kind: &str) -> bool {
+        self.id == crate::content::STOCK_RULESET_ID
+            && matches!(
+                kind,
+                "great_prophet" | "archaeologist" | "naturalist" | "rock_band"
+            )
+            && self.units.contains_key(kind)
+    }
+
+    /// Definition-level stock capture permission. Formation and movement checks are separate.
+    pub fn stock_unit_can_capture(&self, kind: &str) -> Option<bool> {
+        if self.id != crate::content::STOCK_RULESET_ID {
+            return None;
+        }
+        let definition = self.units.get(kind)?;
+        Some(match kind {
+            "anti_air_gun"
+            | "battering_ram"
+            | "drone"
+            | "medic"
+            | "military_engineer"
+            | "mobile_sam"
+            | "observation_balloon"
+            | "rock_band"
+            | "siege_tower"
+            | "supply_convoy" => true,
+            "biplane" | "fighter" | "jet_bomber" | "jet_fighter" | "p51_mustang"
+            | "great_prophet" => false,
+            // The Religious class uses the melee field for Religious Strength.
+            _ => {
+                definition.class != UnitClass::Religious
+                    && (definition.melee > 0 || definition.ranged > 0 || definition.bombard > 0)
+            }
+        })
+    }
+
     /// The latest era among the wonder's technology and civic prerequisites.
     pub(crate) fn wonder_unlock_era(&self, kind: &str) -> Option<Era> {
         let requirements = &self.wonders.get(kind)?.requirements;
@@ -171,6 +224,17 @@ pub enum UnitClass {
     Religious,
     Support,
 }
+
+/// Stock plot locations, independent of domain and formation stacking.
+/// Standalone Great People also occupy the main layer.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum StockUnitLocationLayer {
+    Main,
+    Trader,
+    Spy,
+    Religious,
+}
+
 /// Unit definition class used for friendly same-type stacking checks.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub enum FormationClass {

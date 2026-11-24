@@ -1,5 +1,5 @@
 use super::{Game, PlotId, Ruleset, UnitId, UnitStore};
-use crate::{culture::PersonLocation, rules::UnitClass};
+use crate::{culture::PersonLocation, rules::StockUnitLocationLayer};
 
 /// A resident of the stock game's main plot layer. A linked Great Person uses its unit ID.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
@@ -33,14 +33,7 @@ impl Game {
             .units
             .units_at_plot_with_order(plot)
             .filter(|(_, unit, _)| {
-                let kind = unit.kind.as_str();
-                kind != "spy"
-                    && !crate::trade::is_trader(kind)
-                    && (kind == "great_prophet"
-                        || rules
-                            .units
-                            .get_kind(&unit.kind)
-                            .is_some_and(|def| def.class != UnitClass::Religious))
+                rules.stock_unit_location_layer(&unit.kind) == Some(StockUnitLocationLayer::Main)
             })
             .map(|(id, _, order)| (order, MainPlotOccupant::Unit(id)));
         let people =
@@ -87,9 +80,90 @@ mod tests {
         MovementPoints,
         culture::{Person, PersonLocation, move_person_to},
         model::{Game, HeldUnitFacts, MainPlotOccupant, PlotId, Unit},
-        rules::Ruleset,
+        rules::{Ruleset, StockUnitLocationLayer},
         setup::{GameConfig, new_game},
     };
+
+    #[test]
+    fn installed_location_layers_are_independent_of_domain_and_formation() {
+        use StockUnitLocationLayer::{Main, Religious, Spy, Trader};
+
+        let mut rules = Ruleset::stock();
+        for (kind, layer) in [
+            ("trader", Trader),
+            ("spy", Spy),
+            ("missionary", Religious),
+            ("apostle", Religious),
+            ("guru", Religious),
+            ("inquisitor", Religious),
+            ("warrior", Main),
+            ("galley", Main),
+            ("battering_ram", Main),
+            ("warrior_monk", Main),
+            ("great_prophet", Main),
+            ("rock_band", Main),
+        ] {
+            assert_eq!(rules.stock_unit_location_layer(&kind.into()), Some(layer));
+        }
+        assert_eq!(rules.stock_unit_location_layer(&"unknown".into()), None);
+        rules.id = "authored".into();
+        assert_eq!(rules.stock_unit_location_layer(&"warrior".into()), None);
+    }
+
+    #[test]
+    fn stock_capture_permission_includes_support_and_excludes_religious_strength() {
+        let mut rules = Ruleset::stock();
+        let without_strength: Vec<_> = rules
+            .units
+            .iter()
+            .filter(|(kind, definition)| {
+                definition.melee == 0
+                    && definition.ranged == 0
+                    && definition.bombard == 0
+                    && rules.stock_unit_can_capture(kind) == Some(true)
+            })
+            .map(|(kind, _)| kind.as_str())
+            .collect();
+        assert_eq!(
+            without_strength,
+            [
+                "anti_air_gun",
+                "battering_ram",
+                "drone",
+                "medic",
+                "military_engineer",
+                "mobile_sam",
+                "observation_balloon",
+                "rock_band",
+                "siege_tower",
+                "supply_convoy",
+            ]
+        );
+        for kind in ["warrior", "warrior_monk", "galley", "bomber"] {
+            assert_eq!(rules.stock_unit_can_capture(kind), Some(true), "{kind}");
+        }
+        for kind in [
+            "apostle",
+            "guru",
+            "inquisitor",
+            "missionary",
+            "great_prophet",
+            "settler",
+            "builder",
+            "archaeologist",
+            "naturalist",
+            "biplane",
+            "fighter",
+            "jet_bomber",
+            "jet_fighter",
+            "p51_mustang",
+        ] {
+            assert_eq!(rules.stock_unit_can_capture(kind), Some(false), "{kind}");
+        }
+        assert_eq!(rules.stock_unit_can_capture("unknown"), None);
+        rules.id = "authored".into();
+        assert_eq!(rules.stock_unit_can_capture("warrior"), None);
+    }
 
     #[test]
     fn mixed_plot_entries_track_real_placements_and_survive_reload() {
