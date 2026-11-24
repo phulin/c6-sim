@@ -8,7 +8,7 @@ use c6_sim::{
     engine::{AttackMode, AttackTarget, Command, Simulator},
     fortifications::{self as f, FortifiedSiteId as S},
     ids::*,
-    model::{Feature, Game, Production, Terrain},
+    model::{Feature, Game, Improvement, Production, Terrain},
     modifier::{Operation, RecipientCondition, RecipientKind, Rule, Value, city_policy_modifiers},
     ordinary_content::{CityCondition, PolicyEffect},
     production,
@@ -818,9 +818,63 @@ fn bastions_and_serialized_legacy_effects_strengthen_both_fortified_sites() {
 }
 
 #[test]
-fn city_and_encampment_strikes_use_target_terrain_and_fortification() {
-    use c6_sim::model::Feature;
+fn unit_combat_uses_intact_defensive_improvements_and_stored_fortification() {
+    let (mut sim, _, _, _, _) = fixture();
+    let actor = PlayerId(0);
+    let origin = PlotId(120);
+    let plot = sim.game.board.neighbors(origin)[0];
+    let target = unit(&mut sim, 1, "warrior", plot);
+    sim.game.board.get_mut(plot).unwrap().owner = Some(actor);
+    sim.game.rng.gameplay.state = 0;
 
+    for (mode, kind, strength) in [
+        (AttackMode::Melee, "warrior", 20),
+        (AttackMode::Ranged, "archer", 25),
+    ] {
+        let mut scenario = Simulator {
+            rules: sim.rules.clone(),
+            game: sim.game.clone(),
+        };
+        let attacker = unit(&mut scenario, actor.0, kind, origin);
+        activate(&mut scenario, actor);
+        let command = attack(attacker, AttackTarget::Unit(target), mode);
+
+        for improvement in ["fort", "roman_fort", "great_wall", "pa", "alcazar", "farm"] {
+            for (pillaged, turns) in [(false, 0), (false, 1), (true, 2)] {
+                let mut trial = Simulator {
+                    rules: sim.rules.clone(),
+                    game: scenario.game.clone(),
+                };
+                let tile = trial.game.board.get_mut(plot).unwrap();
+                tile.hills = improvement != "farm";
+                let terrain_bonus = 3 * i32::from(tile.hills);
+                tile.improvement = Some(Improvement {
+                    kind: improvement.into(),
+                    pillaged,
+                });
+                trial.game.units.get_mut(target).unwrap().fortified_turns = turns;
+                let mut rng = trial.game.rng.clone();
+                let roll = 24 + rng.gameplay.below(12).unwrap();
+                let bonus = terrain_bonus
+                    + 3 * i32::from(turns)
+                    + 4 * i32::from(!pillaged && improvement != "farm");
+                if mode == AttackMode::Melee {
+                    rng.gameplay.below(12);
+                }
+                trial.execute(actor, command.clone()).unwrap();
+                assert_eq!(
+                    trial.game.units.get(target).unwrap().hp,
+                    100 - tactics::combat_damage(strength - (20 + bonus), roll),
+                    "{command:?}, improvement={improvement}, pillaged={pillaged}, turns={turns}"
+                );
+                assert_eq!(trial.game.rng, rng);
+            }
+        }
+    }
+}
+
+#[test]
+fn city_and_encampment_strikes_use_target_terrain_and_fortification() {
     let (mut sim, _, city, district, _) = fixture();
     let actor = PlayerId(1);
     let plot = PlotId(54);
@@ -840,14 +894,17 @@ fn city_and_encampment_strikes_use_target_terrain_and_fortification() {
         let mut expected_rng = sim.game.rng.clone();
         let roll = 24 + expected_rng.gameplay.below(12).unwrap();
         assert_eq!(roll, 24);
-        for (hills, feature, fortified_turns, bonus) in [
-            (false, None, 0, 0),
-            (true, None, 0, 3),
-            (false, Some(Feature::Woods), 0, 3),
-            (false, Some(Feature::Marsh), 0, -2),
-            (false, None, 1, 3),
-            (false, None, 2, 6),
-            (true, Some(Feature::Woods), 2, 12),
+        for (hills, feature, improvement, fortified_turns, bonus) in [
+            (false, None, None, 0, 0),
+            (true, None, None, 0, 3),
+            (false, Some(Feature::Woods), None, 0, 3),
+            (false, Some(Feature::Marsh), None, 0, -2),
+            (false, None, None, 1, 3),
+            (false, None, None, 2, 6),
+            (true, Some(Feature::Woods), None, 2, 12),
+            (false, None, Some(("fort", false)), 0, 4),
+            (true, None, Some(("alcazar", false)), 2, 13),
+            (true, None, Some(("alcazar", true)), 2, 9),
         ] {
             let mut trial = Simulator {
                 rules: sim.rules.clone(),
@@ -856,6 +913,10 @@ fn city_and_encampment_strikes_use_target_terrain_and_fortification() {
             let tile = trial.game.board.get_mut(plot).unwrap();
             tile.hills = hills;
             tile.feature = feature;
+            tile.improvement = improvement.map(|(kind, pillaged)| Improvement {
+                kind: kind.into(),
+                pillaged,
+            });
             let defender = trial.game.units.get_mut(target).unwrap();
             defender.fortified = fortified_turns > 0;
             defender.fortified_turns = fortified_turns;
@@ -868,7 +929,7 @@ fn city_and_encampment_strikes_use_target_terrain_and_fortification() {
             assert_eq!(
                 trial.game.units.get(target).unwrap().hp,
                 100 - tactics::combat_damage(25 - (20 + bonus), roll),
-                "{command:?}, hills={hills}, feature={feature:?}, fortified_turns={fortified_turns}"
+                "{command:?}, hills={hills}, feature={feature:?}, improvement={improvement:?}, fortified_turns={fortified_turns}"
             );
             assert_eq!(trial.game.rng, expected_rng);
         }

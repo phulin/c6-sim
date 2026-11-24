@@ -9,7 +9,7 @@ pub(crate) use actions::{
     MovementAttempt, apply_move, blocking_obligations, blocking_obligations_with_rules,
     check_action_gate, obligations as observed_obligations, own_unit, replace_captured_civilian,
 };
-pub(crate) use combat_context::terrain_and_fortification_defense;
+pub(crate) use combat_context::{TerrainDefense, terrain_and_fortification_defense};
 mod events;
 pub use events::{
     CombatKiller, Flow, GameEvent, ProductionSource, ResolutionPhase, emit_game_event,

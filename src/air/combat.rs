@@ -781,6 +781,12 @@ pub(super) fn stock_direct_defense(
     let base = effective_aa.unwrap_or_else(|| {
         crate::query::unit_defensive_strength(rules, game, id).unwrap()
             + crate::query::unit_injury_penalty(rules, game, id, defender)
+            + crate::engine::terrain_and_fortification_defense(
+                rules,
+                game,
+                id,
+                crate::engine::TerrainDefense::UnitAttack,
+            )
     });
     let defense = base + air_strength_modifier(rules, game, id, ctx, true, Some(defender.plot));
     let support = effective_aa.map_or(0, |_| {

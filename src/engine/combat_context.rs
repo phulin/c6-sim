@@ -7,18 +7,43 @@ use crate::{
     tactics::{AttackMethod, CombatContext, plot_defense},
 };
 
-pub(crate) fn terrain_and_fortification_defense(rules: &Ruleset, game: &Game, id: UnitId) -> i32 {
-    game.units
-        .get(id)
-        .filter(|unit| {
-            rules
-                .units
-                .get(unit.kind.as_str())
-                .is_some_and(|definition| definition.domain != Domain::Air)
-        })
-        .map_or(0, |unit| {
-            plot_defense(game, unit.plot) + crate::tactics::fortification_bonus(rules, game, id)
-        })
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(crate) enum TerrainDefense {
+    UnitAttack,
+    FortifiedSite,
+}
+
+pub(crate) fn terrain_and_fortification_defense(
+    rules: &Ruleset,
+    game: &Game,
+    id: UnitId,
+    source: TerrainDefense,
+) -> i32 {
+    let Some(unit) = game.units.get(id) else {
+        return 0;
+    };
+    let Some(definition) = rules.units.get(unit.kind.as_str()) else {
+        return 0;
+    };
+    let stock = rules.id == crate::content::STOCK_RULESET_ID;
+    let applies = match source {
+        TerrainDefense::FortifiedSite if stock => {
+            !unit.embarked || definition.can_fight_while_embarked
+        }
+        _ => definition.domain != Domain::Air,
+    };
+    if !applies {
+        return 0;
+    }
+    let improvement = if stock || source == TerrainDefense::UnitAttack {
+        crate::tactics::fort_defense_bonus(game, unit.plot)
+            + crate::diplomacy::special_improvement_defense(game, unit.plot)
+    } else {
+        0
+    };
+    plot_defense(game, unit.plot)
+        + crate::tactics::fortification_bonus(rules, game, id)
+        + improvement
 }
 
 pub fn class_modifier(rules: &Ruleset, game: &Game, unit: UnitId, enemy: UnitId) -> i32 {

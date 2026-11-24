@@ -777,6 +777,61 @@ fn antiair_is_automatic_without_policy_command() {
     assert_eq!(history(&g, 0, FighterKill), 1);
     assert_eq!(g.rng, expected);
 }
+
+#[test]
+fn stock_air_strikes_apply_terrain_defense_only_without_anti_air() {
+    let (rules, mut game) = fixture();
+    let plot = PlotId(3);
+    city(&mut game, 0, 0);
+    let fighter = unit(&mut game, 0, "fighter", 0);
+    game.rng.gameplay = c6_sim::rng::Rng::stock_gameplay(0);
+
+    for (kind, base_defense, has_anti_air) in [("infantry", 75, false), ("mobile_sam", 100, true)] {
+        let mut scenario = game.clone();
+        let target = unit(&mut scenario, 1, kind, plot.0);
+        air::reconcile(&rules, &mut scenario);
+        let mut expected_rng = scenario.rng.clone();
+        let roll = 24 + expected_rng.gameplay.below(12).unwrap();
+        let retaliation = if has_anti_air {
+            24 + expected_rng.gameplay.below(12).unwrap() as i32
+        } else {
+            0
+        };
+
+        for (hills, improvement, turns, bonus) in [
+            (false, None, 0, 0),
+            (false, Some(false), 0, 4),
+            (true, Some(false), 2, 13),
+            (true, Some(true), 2, 9),
+        ] {
+            let mut trial = scenario.clone();
+            let tile = trial.board.get_mut(plot).unwrap();
+            tile.hills = hills;
+            tile.improvement = improvement.map(|pillaged| Improvement {
+                kind: "fort".into(),
+                pillaged,
+            });
+            trial.units.get_mut(target).unwrap().fortified_turns = turns;
+            let defense = base_defense + if has_anti_air { 0 } else { bonus };
+            act(
+                &rules,
+                &mut trial,
+                Command::Strike {
+                    unit: fighter,
+                    target: Target::Unit(target),
+                },
+            );
+            assert_eq!(
+                trial.units.get(target).unwrap().hp,
+                100 - c6_sim::tactics::combat_damage(100 - defense, roll),
+                "kind={kind}, hills={hills}, improvement={improvement:?}, turns={turns}"
+            );
+            assert_eq!(trial.units.get(fighter).unwrap().hp, 100 - retaliation);
+            assert_eq!(trial.rng, expected_rng);
+        }
+    }
+}
+
 #[test]
 fn nuclear_projects_stock_blast_radius_fallout_cleanup_and_decay() {
     let (r, mut g) = fixture();

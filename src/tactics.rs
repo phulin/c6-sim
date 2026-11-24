@@ -492,7 +492,12 @@ impl DefensiveStrikePlan {
                     to: plot,
                 },
             )
-            + crate::engine::terrain_and_fortification_defense(rules, game, target)
+            + crate::engine::terrain_and_fortification_defense(
+                rules,
+                game,
+                target,
+                crate::engine::TerrainDefense::FortifiedSite,
+            )
             + crate::diplomacy::defensive_unit_bonus(game, owner, plot);
         let mut events = Vec::new();
         let roll = roll_damage_base(&mut game.rng.gameplay);
