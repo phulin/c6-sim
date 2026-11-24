@@ -200,9 +200,11 @@ pub fn record(game: &mut Game, actor: PlayerId, event: Event) {
     }
 }
 pub mod catalog;
+mod city_events;
 mod evaluate;
 mod incremental;
 pub use catalog::{Condition, Definition, Metric};
+pub(crate) use city_events::{city_created, city_population_changed};
 use evaluate::{Evaluation, ImprovementSources, PlotSources, ReplacementBases, RequiredInput};
 pub(crate) use incremental::*;
 

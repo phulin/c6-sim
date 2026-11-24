@@ -2701,7 +2701,7 @@ fn combat(
                     );
                     assign_citizens(rules, game, c);
                     if !stock {
-                        normalize_followers(game, c, old_population);
+                        normalize_followers(game, c);
                     }
                     advance = true;
                     crate::civilization::conquest::on_military_city_capture(rules, game, id, c);
@@ -2947,10 +2947,12 @@ pub(super) fn complete_production(
                 c.population = previous.saturating_sub(1).max(1);
                 if city_economy::uses_stored_workforce(rules) {
                     city_economy::population_changed(rules, game, city, previous);
-                } else if !defer_citizens {
-                    assign_citizens(rules, game, city);
+                } else {
+                    if !defer_citizens {
+                        assign_citizens(rules, game, city);
+                    }
+                    normalize_followers(game, city);
                 }
-                normalize_followers(game, city, previous);
             }
             let unit = if let Some(deployment) = deployment {
                 let unit = spawn_unit_with_origin(
@@ -3204,17 +3206,14 @@ pub(super) fn complete_production(
         },
     );
 }
-fn normalize_followers(game: &mut Game, city: CityId, previous: u32) {
-    let old = if game.ruleset_id == crate::content::STOCK_RULESET_ID {
-        previous
-    } else {
-        game.systems
-            .religion
-            .population
-            .get(&city)
-            .copied()
-            .unwrap_or_else(|| game.cities.get(city).unwrap().population)
-    };
+fn normalize_followers(game: &mut Game, city: CityId) {
+    let old = game
+        .systems
+        .religion
+        .population
+        .get(&city)
+        .copied()
+        .unwrap_or_else(|| game.cities.get(city).unwrap().population);
     crate::religion::on_population_changed(game, city, old);
 }
 
@@ -3421,18 +3420,10 @@ fn found_city(
     }
     crate::environment::refresh_city_free_power(rules, game, city);
     assign_citizens(rules, game, city);
-    if game
-        .board
-        .neighbors(plot)
-        .iter()
-        .any(|p| game.board.get(*p).is_some_and(query::is_water))
-    {
-        research_boosts::record(
-            game,
-            actor,
-            BoostEvent::Occurred(Historical::CoastalCityFounded),
-        );
+    if stock {
+        research_boosts::city_population_changed(rules, game, city);
     }
+    research_boosts::city_created(rules, game, city);
     if !stock {
         crate::religion::on_city_founded(game, city);
     }

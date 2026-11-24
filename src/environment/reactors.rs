@@ -390,8 +390,9 @@ pub(super) fn resolve_authored_accident(
                 victims.insert(city.owner);
                 if crate::city_economy::uses_stored_workforce(rules) {
                     crate::city_economy::population_changed(rules, game, id, old_population);
+                } else {
+                    crate::religion::on_population_changed(game, id, old_population);
                 }
-                crate::religion::on_population_changed(game, id, old_population);
             }
         }
         if !crate::city_economy::uses_stored_workforce(rules) {

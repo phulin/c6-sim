@@ -112,7 +112,8 @@ fn at_publication(stock: bool, kind: ResearchKind, key: &str) -> bool {
     match (kind, key) {
         // Keep publication for the separate formation and improvement paths.
         (Civic, "mobilization") | (Technology, "combined_arms" | "steel") => true,
-        (Technology, "cartography") => false,
+        (Technology, "cartography" | "sailing")
+        | (Civic, "early_empire" | "civil_service" | "urbanization") => false,
         row => !WONDER_COMPLETION.contains(&row) && !UNIT_CREATION.contains(&row),
     }
 }

@@ -120,8 +120,9 @@ fn ignite(rules: &Ruleset, game: &mut Game, plot: PlotId) {
             city_state.population -= 1;
             if crate::city_economy::uses_stored_workforce(rules) {
                 crate::city_economy::population_changed(rules, game, city, old_population);
+            } else {
+                crate::religion::on_population_changed(game, city, old_population);
             }
-            crate::religion::on_population_changed(game, city, old_population);
             damaged = true;
         }
         if !crate::city_economy::uses_stored_workforce(rules) {

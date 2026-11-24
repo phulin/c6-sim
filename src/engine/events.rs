@@ -168,6 +168,9 @@ pub enum ResolutionPhase {
 pub struct Flow {
     pub phase: ResolutionPhase,
     pub pending_events: std::collections::VecDeque<GameEvent>,
+    /// Reports for boosts already credited by synchronous callbacks.
+    #[serde(skip)]
+    pub(crate) pending_research_boosts: Vec<&'static str>,
 }
 
 pub fn emit_game_event(game: &mut Game, event: GameEvent) {
@@ -187,6 +190,7 @@ fn settle_semantic_effects_with_changes(
 ) {
     game.flow.phase = ResolutionPhase::SemanticEffects;
     crate::resources::reconcile_luxury_amenities(rules, game);
+    report_pending_research_boosts(game, trace);
     while let Some(event) = game.flow.pending_events.pop_front() {
         changes.event(game, &event);
         if let GameEvent::ResearchCompleted { key, civic, .. } = &event {
@@ -197,8 +201,18 @@ fn settle_semantic_effects_with_changes(
             });
         }
         dispatch_event(rules, game, event, trace);
+        report_pending_research_boosts(game, trace);
         crate::resources::reconcile_luxury_amenities(rules, game);
     }
+}
+
+fn report_pending_research_boosts(game: &mut Game, trace: &mut Vec<String>) {
+    trace.extend(
+        game.flow
+            .pending_research_boosts
+            .drain(..)
+            .map(|key| format!("Research boost: {key}")),
+    );
 }
 
 /// Run one semantic event; combat deaths supply immutable participant facts.
@@ -796,6 +810,7 @@ fn publish(
         game.world.winner = Some(victory);
         game.phase = Phase::Finished;
     }
+    report_pending_research_boosts(game, trace);
     game.flow.phase = ResolutionPhase::Decisions;
     (changes.full, changes.followup_full)
 }

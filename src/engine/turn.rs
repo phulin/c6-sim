@@ -1094,7 +1094,17 @@ fn settle_cities(
             Yields::ZERO
         };
         let culture = if population_changed {
-            crate::religion::on_population_changed(game, id, old_population);
+            if !stock {
+                crate::religion::on_population_changed(game, id, old_population);
+            } else if game
+                .flow
+                .pending_events
+                .iter()
+                .any(|event| matches!(event, GameEvent::ResearchCompleted { .. }))
+            {
+                // City growth can complete a civic before the border calculation.
+                settle_semantic_effects(rules, game, events);
+            }
             cached = Default::default();
             queries.invalidate_amenities();
             queries.city_border_culture(rules, game, &cities, id)

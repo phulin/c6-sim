@@ -432,8 +432,9 @@ impl DisasterPlot {
         city.population -= 1;
         if crate::city_economy::uses_stored_workforce(rules) {
             crate::city_economy::population_changed(rules, game, id, old_population);
+        } else {
+            crate::religion::on_population_changed(game, id, old_population);
         }
-        crate::religion::on_population_changed(game, id, old_population);
         true
     }
 

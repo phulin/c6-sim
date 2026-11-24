@@ -795,6 +795,10 @@ pub(crate) fn population_changed(rules: &Ruleset, game: &mut Game, city: CityId,
     } else {
         assign_citizens(rules, game, city);
     }
+    if uses_stored_workforce(rules) {
+        crate::religion::on_population_changed(game, city, previous);
+        crate::research_boosts::city_population_changed(rules, game, city);
+    }
 }
 
 fn store_jobs(rules: &Ruleset, game: &mut Game, city: CityId, jobs: CityJobs) {

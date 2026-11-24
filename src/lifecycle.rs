@@ -760,6 +760,7 @@ impl CityTransfer {
             let population = stock_transfer_placement_population(game, city, recipient);
             game.cities.get_mut(city).unwrap().population = population;
             crate::religion::on_population_changed(game, city, 0);
+            crate::research_boosts::city_population_changed(rules, game, city);
             Some(claim_stock_transfer_territory(
                 rules,
                 game,
@@ -775,6 +776,8 @@ impl CityTransfer {
         if let Some(religion) = stock_religion {
             crate::geography::record_city_home_continent(game, city);
             religion.restore(game, city, conquest_population);
+            // Restoration dispatches again even when it leaves the placed population unchanged.
+            crate::research_boosts::city_population_changed(rules, game, city);
         }
         crate::culture::normalize_captured_works(game, city, recipient, &building_keys);
         if !stock {

@@ -477,7 +477,9 @@ pub(super) fn credit_yield(
             events.extend(crate::city_economy::credit_harvest_food(
                 rules, game, city, amount,
             ));
-            if game.cities.get(city).unwrap().population != population {
+            if !crate::city_economy::uses_stored_workforce(rules)
+                && game.cities.get(city).unwrap().population != population
+            {
                 crate::religion::on_population_changed(game, city, population);
             }
         }

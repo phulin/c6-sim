@@ -1509,3 +1509,347 @@ fn future_civic_spends_one_cycle_per_allocation() {
         );
     }
 }
+
+fn opening_foundation(sim: &Simulator) -> (PlayerId, Command) {
+    let actor = sim.game.active_player;
+    let option = sim
+        .player_view()
+        .unwrap()
+        .founding_options()
+        .next()
+        .unwrap();
+    (
+        actor,
+        Command::FoundCity {
+            settler: option.settler,
+            name: option.suggested_name,
+        },
+    )
+}
+
+#[test]
+fn sailing_requires_passable_water_next_to_the_city_in_a_body_of_at_least_ten_tiles() {
+    use c6_sim::model::{Feature, Terrain};
+
+    for (water_tiles, shore_ice, expected) in
+        [(9, false, false), (10, true, false), (10, false, true)]
+    {
+        let mut sim = simulator();
+        let (actor, command) = opening_foundation(&sim);
+        let Command::FoundCity { settler, .. } = &command else {
+            unreachable!();
+        };
+        let center = sim.game.units.get(*settler).unwrap().plot;
+        let board = &mut sim.game.board;
+        let old_water: Vec<_> = board
+            .ids()
+            .filter(|&plot| board.get(plot).is_some_and(query::is_water))
+            .collect();
+        for plot in old_water {
+            let tile = board.get_mut(plot).unwrap();
+            tile.terrain = Terrain::Grassland;
+            tile.feature = None;
+            tile.resource = None;
+        }
+        let shore = board.neighbors(center)[0];
+        let mut water = vec![shore];
+        let mut next = 0;
+        while water.len() < water_tiles {
+            for plot in board.neighbors(water[next]) {
+                if board.distance(center, plot).unwrap() >= 2 && !water.contains(&plot) {
+                    water.push(plot);
+                    if water.len() == water_tiles {
+                        break;
+                    }
+                }
+            }
+            next += 1;
+        }
+        let offshore_ice = *water.last().unwrap();
+        for plot in water {
+            let tile = board.get_mut(plot).unwrap();
+            tile.terrain = Terrain::Coast;
+            tile.feature =
+                (plot == offshore_ice || (plot == shore && shore_ice)).then_some(Feature::Ice);
+            tile.resource = None;
+            tile.hills = false;
+        }
+
+        let report = sim.execute(actor, command).unwrap();
+        assert_eq!(
+            Technology.boosted(sim.game.players.get(actor).unwrap(), "sailing"),
+            expected
+        );
+        assert_eq!(
+            report
+                .events
+                .iter()
+                .any(|event| event == "Research boost: sailing"),
+            expected
+        );
+    }
+}
+
+fn harvest_for_growth(sim: &mut Simulator, actor: PlayerId, city: CityId) -> Command {
+    use c6_sim::{
+        MovementPoints,
+        city_economy::{FoodBank, growth_threshold_for_game},
+        model::{Terrain, Unit},
+    };
+
+    let state = sim.game.cities.get(city).unwrap();
+    let plot = *state
+        .territory
+        .iter()
+        .find(|&&plot| {
+            plot != state.plot
+                && sim.game.board.get(plot).unwrap().district.is_none()
+                && !sim.game.units.iter().any(|(_, unit)| unit.plot == plot)
+        })
+        .unwrap();
+    let threshold = growth_threshold_for_game(&sim.game, state.population);
+    sim.game.cities.get_mut(city).unwrap().food = FoodBank::from_hundredths(threshold);
+    let tile = sim.game.board.get_mut(plot).unwrap();
+    tile.terrain = Terrain::Grassland;
+    tile.feature = None;
+    tile.improvement = None;
+    tile.resource = Some("wheat".into());
+    let builder = sim.game.units.insert(Unit {
+        owner: actor,
+        kind: "builder".into(),
+        plot,
+        hp: 100,
+        movement: MovementPoints::from_whole(2),
+        charges: 1,
+        ..Default::default()
+    });
+    let player = sim.game.players.get_mut(actor).unwrap();
+    player.units.push(builder);
+    player.technologies.insert(
+        sim.rules.resources["wheat"]
+            .harvest
+            .as_ref()
+            .unwrap()
+            .technology
+            .clone(),
+    );
+    c6_sim::visibility::refresh_visibility(&sim.rules, &mut sim.game);
+    Command::HarvestResource {
+        builder,
+        city: Some(city),
+    }
+}
+
+#[test]
+fn food_harvest_dispatches_population_inspirations_in_stock_order() {
+    for (before, expected) in [
+        (4, &[][..]),
+        (5, &["early_empire"][..]),
+        (9, &["early_empire", "civil_service"][..]),
+        (14, &["early_empire", "civil_service", "urbanization"][..]),
+    ] {
+        let mut sim = simulator();
+        let (actor, command) = opening_foundation(&sim);
+        sim.execute(actor, command).unwrap();
+        let city = sim.game.players.get(actor).unwrap().cities[0];
+        sim.game.cities.get_mut(city).unwrap().population = before;
+        let harvest = harvest_for_growth(&mut sim, actor, city);
+        let report = sim.execute(actor, harvest).unwrap();
+        let keys = ["early_empire", "civil_service", "urbanization"];
+        assert_eq!(sim.game.cities.get(city).unwrap().population, before + 1);
+        assert!(
+            report
+                .events
+                .iter()
+                .filter_map(|event| event.strip_prefix("Research boost: "))
+                .filter(|key| keys.contains(key))
+                .eq(expected.iter().copied()),
+            "{:?}",
+            report.events
+        );
+        let player = sim.game.players.get(actor).unwrap();
+        for key in keys {
+            assert_eq!(Civic.boosted(player, key), expected.contains(&key));
+        }
+    }
+}
+
+#[test]
+fn city_foundation_uses_total_population_without_replaying_larger_cities() {
+    use c6_sim::{MovementPoints, model::Unit};
+
+    let mut sim = simulator();
+    let (actor, command) = opening_foundation(&sim);
+    sim.execute(actor, command).unwrap();
+    let city = sim.game.players.get(actor).unwrap().cities[0];
+    let center = sim.game.cities.get(city).unwrap().plot;
+    sim.game.cities.get_mut(city).unwrap().population = 15;
+    choose_tech(&mut sim, actor, "pottery");
+    let player = sim.game.players.get(actor).unwrap();
+    assert!(!Civic.boosted(player, "early_empire"));
+    assert!(!Civic.boosted(player, "civil_service"));
+    assert!(!Civic.boosted(player, "urbanization"));
+    let plot = sim
+        .game
+        .board
+        .ids()
+        .find(|&plot| {
+            let tile = sim.game.board.get(plot).unwrap();
+            tile.owner.is_none()
+                && query::is_passable_land(tile)
+                && sim.game.board.distance(center, plot) == Some(4)
+                && c6_sim::geography::natural_wonder_at(&sim.game, plot).is_none()
+                && !sim.game.units.iter().any(|(_, unit)| unit.plot == plot)
+        })
+        .unwrap();
+    let settler = sim.game.units.insert(Unit {
+        owner: actor,
+        kind: "settler".into(),
+        plot,
+        hp: 100,
+        movement: MovementPoints::from_whole(2),
+        ..Default::default()
+    });
+    sim.game.players.get_mut(actor).unwrap().units.push(settler);
+    sim.execute(
+        actor,
+        Command::FoundCity {
+            settler,
+            name: "Second city".into(),
+        },
+    )
+    .unwrap();
+    let player = sim.game.players.get(actor).unwrap();
+    assert_eq!(player.cities.len(), 2);
+    assert!(Civic.boosted(player, "early_empire"));
+    assert!(!Civic.boosted(player, "civil_service"));
+    assert!(!Civic.boosted(player, "urbanization"));
+}
+
+#[test]
+fn city_transfer_checks_initial_placement_and_restored_population() {
+    use c6_sim::{engine::transfer_city, setup::StartEra};
+
+    for (start, original, expected) in [
+        (
+            StartEra::Modern,
+            4,
+            ["early_empire", "civil_service"].as_slice(),
+        ),
+        (
+            StartEra::Ancient,
+            15,
+            ["early_empire", "civil_service", "urbanization"].as_slice(),
+        ),
+    ] {
+        let mut sim = simulator();
+        let (owner, command) = opening_foundation(&sim);
+        sim.execute(owner, command).unwrap();
+        let city = sim.game.players.get(owner).unwrap().cities[0];
+        let recipient = sim
+            .game
+            .players
+            .iter()
+            .find_map(|(id, player)| {
+                (id != owner && player.kind == PlayerKind::Major).then_some(id)
+            })
+            .unwrap();
+        sim.game.world.start_era = start;
+        sim.game.cities.get_mut(city).unwrap().population = original;
+
+        transfer_city(&sim.rules, &mut sim.game, city, recipient).unwrap();
+
+        let state = sim.game.cities.get(city).unwrap();
+        assert_eq!(state.owner, recipient);
+        assert_eq!(state.population, original);
+        let player = sim.game.players.get(recipient).unwrap();
+        for key in ["early_empire", "civil_service", "urbanization"] {
+            assert_eq!(Civic.boosted(player, key), expected.contains(&key));
+        }
+        assert!(!Technology.boosted(player, "sailing"));
+    }
+}
+
+#[test]
+fn population_inspiration_can_complete_research_before_city_border_growth() {
+    use c6_sim::{
+        city_economy::{BorderCulture, FoodBank, growth_threshold_for_game},
+        model::Production,
+    };
+
+    let mut sim = simulator();
+    let (actor, command) = opening_foundation(&sim);
+    sim.execute(actor, command).unwrap();
+    let [rival, free_cities] = [PlayerKind::Major, PlayerKind::FreeCities].map(|kind| {
+        sim.game
+            .players
+            .iter()
+            .find_map(|(id, player)| (id != actor && player.kind == kind).then_some(id))
+            .unwrap()
+    });
+    let city = sim.game.players.get(actor).unwrap().cities[0];
+    assert!(grant_research(&sim.rules, &mut sim.game, actor, "code_of_laws", true).unwrap());
+    sim.execute(
+        actor,
+        Command::SetPolicies {
+            policies: vec!["discipline".into(), "god_king".into()],
+        },
+    )
+    .unwrap();
+    sim.execute(
+        actor,
+        Command::SetProduction {
+            city,
+            production: Production::Unit("warrior".into()),
+        },
+    )
+    .unwrap();
+    for owner in [actor, rival] {
+        let player = sim.game.players.get_mut(owner).unwrap();
+        player.research.selected = Some("pottery".into());
+        player.civic_research.selected = Some("code_of_laws".into());
+    }
+    let key = "early_empire";
+    let price = research::full_cost(&sim.rules, &sim.game, Civic, key).unwrap();
+    let prerequisites = sim.rules.civics[key].prerequisites.clone();
+    let player = sim.game.players.get_mut(actor).unwrap();
+    player.civics.extend(prerequisites);
+    player.civic_research.selected = Some(key.into());
+    player
+        .civic_research
+        .investments
+        .insert(key.into(), price - 1_000);
+    let growth_threshold = growth_threshold_for_game(&sim.game, 5);
+    let state = sim.game.cities.get_mut(city).unwrap();
+    state.population = 5;
+    state.food = FoodBank::from_hundredths(growth_threshold + 3_000);
+    sim.game
+        .systems
+        .city_economy
+        .cities
+        .entry(city)
+        .or_default()
+        .border_culture = BorderCulture::from_hundredths(10_000);
+
+    sim.execute(actor, Command::EndTurn).unwrap();
+    sim.execute(rival, Command::EndTurn).unwrap();
+    let report = sim.execute(free_cities, Command::EndTurn).unwrap();
+    assert_eq!(sim.game.cities.get(city).unwrap().population, 6);
+    let boost = report
+        .events
+        .iter()
+        .position(|event| event == "Research boost: early_empire");
+    let completed = report
+        .events
+        .iter()
+        .position(|event| event == "Completed civic early_empire");
+    let expanded = report
+        .events
+        .iter()
+        .position(|event| event.starts_with(&format!("City {} expanded to plot ", city.0)));
+    assert!(
+        matches!((boost, completed, expanded), (Some(a), Some(b), Some(c)) if a < b && b < c),
+        "{:?}",
+        report.events
+    );
+}

@@ -624,8 +624,13 @@ fn resolve_launch(rules: &Ruleset, game: &mut Game, plan: LaunchPlan) {
             city.population -= count;
             if crate::city_economy::uses_stored_workforce(rules) {
                 crate::city_economy::population_changed(rules, game, id, old_population);
+            } else {
+                crate::religion::recompute_followers_after_population_loss(
+                    game,
+                    id,
+                    old_population,
+                );
             }
-            crate::religion::recompute_followers_after_population_loss(game, id, old_population);
             reassign.insert(id);
         }
     }
