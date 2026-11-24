@@ -135,7 +135,7 @@ impl<'a, 'r: 'a> ConstructionView<'a, 'r> {
             quotes: PurchaseQuotes::new(rules, game, actor),
             published_sightings: false,
             actor: game.players.get(actor)?,
-            catalog: compiled.map(ConstructionCatalog::new),
+            catalog: compiled.map(|rules| ConstructionCatalog::new(rules).for_actor(actor)),
             replacements: OnceCell::new(),
             luxury_player: OnceCell::new(),
             trader_capacity: OnceCell::new(),

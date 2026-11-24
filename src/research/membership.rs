@@ -310,7 +310,14 @@ impl<I: Id> fmt::Debug for ResearchMembership<I> {
 
 impl<I: Id> PartialEq for ResearchMembership<I> {
     fn eq(&self, other: &Self) -> bool {
-        self.len() == other.len() && self.iter().eq(other.iter())
+        match (&self.0, &other.0) {
+            (Storage::Bound(left), Storage::Bound(right))
+                if Arc::ptr_eq(&left.domain, &right.domain) =>
+            {
+                left.words == right.words && left.extra == right.extra
+            }
+            _ => self.len() == other.len() && self.iter().eq(other.iter()),
+        }
     }
 }
 

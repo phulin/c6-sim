@@ -4,13 +4,19 @@ use super::{
     compiled_resources::CompiledResources, compiled_units::UnitTypeId,
 };
 use crate::{
-    ids::Id,
+    ids::{Id, PlayerId},
     model::{BuildingKind, DistrictKind, Player, ProjectKind, UnitKind, WonderKind},
     query::{self, construction::player::ConstructionCategory},
-    research::membership::{CivicId, Domain, Domains, MembershipLookup, TechnologyId},
+    research::membership::{
+        CivicId, Domain, Domains, MembershipLookup, ResearchMembership, TechnologyId,
+    },
     resources::{ResourceTypeId, ResourceTypeNames},
 };
-use std::{cell::OnceCell, sync::Arc};
+use std::{
+    cell::OnceCell,
+    collections::BTreeMap,
+    sync::{Arc, OnceLock, RwLock},
+};
 
 pub(super) enum ResourceRequirement<'r> {
     Installed(ResourceTypeId),
@@ -90,6 +96,7 @@ pub(super) struct CompiledConstruction<'r> {
     resources: CompiledResources<'r>,
     buildings: Vec<(&'r BuildingDef, Prerequisites<'r>)>,
     category_luxuries: [bool; ConstructionCategory::ALL.len()],
+    research_eligibility: RwLock<BTreeMap<PlayerId, Arc<ResearchEligibility>>>,
 }
 
 impl<'r> CompiledConstruction<'r> {
@@ -104,6 +111,7 @@ impl<'r> CompiledConstruction<'r> {
             buildings: Vec::new(),
             category_luxuries: ConstructionCategory::ALL
                 .map(|category| category.needs_luxuries(rules)),
+            research_eligibility: RwLock::new(BTreeMap::new()),
         };
         let buildings = rules
             .buildings
@@ -152,6 +160,24 @@ impl<'r> CompiledConstruction<'r> {
         }
     }
 
+    fn research_eligibility(&self, actor: PlayerId, player: &Player) -> Arc<ResearchEligibility> {
+        if let Some(eligibility) = self
+            .research_eligibility
+            .read()
+            .expect("construction research cache")
+            .get(&actor)
+            .filter(|eligibility| eligibility.matches(player))
+        {
+            return Arc::clone(eligibility);
+        }
+        let fresh = Arc::new(ResearchEligibility::new(player));
+        self.research_eligibility
+            .write()
+            .expect("construction research cache")
+            .insert(actor, Arc::clone(&fresh));
+        fresh
+    }
+
     pub(super) fn requirements_met(
         &self,
         prerequisites: &Prerequisites<'_>,
@@ -178,10 +204,35 @@ impl<'r> CompiledConstruction<'r> {
     }
 }
 
+// Each session retains only the latest research projection for an actor.
+struct ResearchEligibility {
+    technologies: ResearchMembership<TechnologyId>,
+    civics: ResearchMembership<CivicId>,
+    units: OnceLock<Vec<UnitTypeId>>,
+    buildings: OnceLock<Vec<BuildingTypeId>>,
+}
+
+impl ResearchEligibility {
+    fn new(player: &Player) -> Self {
+        Self {
+            technologies: player.technologies.clone(),
+            civics: player.civics.clone(),
+            units: OnceLock::new(),
+            buildings: OnceLock::new(),
+        }
+    }
+
+    fn matches(&self, player: &Player) -> bool {
+        self.technologies == player.technologies && self.civics == player.civics
+    }
+}
+
 /// Owner-wide construction facts shared by observations and action discovery
 /// for one decision. The observed owner includes connected luxury availability.
 pub(crate) struct ConstructionCatalog<'a, 'r> {
     rules: &'a DecisionRules<'r>,
+    actor: Option<PlayerId>,
+    research_eligibility: OnceCell<Arc<ResearchEligibility>>,
     eligible_units: OnceCell<Vec<UnitTypeId>>,
     eligible_buildings: OnceCell<Vec<BuildingTypeId>>,
     eligible_projects: OnceCell<Vec<ProjectId>>,
@@ -201,10 +252,24 @@ impl<'a, 'r> ConstructionCatalog<'a, 'r> {
     pub(crate) fn new(rules: &'a DecisionRules<'r>) -> Self {
         Self {
             rules,
+            actor: None,
+            research_eligibility: OnceCell::new(),
             eligible_units: OnceCell::new(),
             eligible_buildings: OnceCell::new(),
             eligible_projects: OnceCell::new(),
         }
+    }
+
+    pub(crate) fn for_actor(mut self, actor: PlayerId) -> Self {
+        self.actor = Some(actor);
+        self
+    }
+
+    fn research_eligibility(&self, player: &Player) -> &ResearchEligibility {
+        self.research_eligibility.get_or_init(|| match self.actor {
+            Some(actor) => self.rules.construction.research_eligibility(actor, player),
+            None => Arc::new(ResearchEligibility::new(player)),
+        })
     }
 
     pub(crate) fn decision_rules(&self) -> &'a DecisionRules<'r> {
@@ -217,10 +282,13 @@ impl<'a, 'r> ConstructionCatalog<'a, 'r> {
 
     fn eligible_unit_ids(&self, player: &Player) -> &[UnitTypeId] {
         self.eligible_units.get_or_init(|| {
-            let research = self.rules.construction.research_completions(player);
-            self.rules
-                .units
-                .eligible_with_research(&research)
+            let unlocks = self.research_eligibility(player).units.get_or_init(|| {
+                let research = self.rules.construction.research_completions(player);
+                self.rules.units.eligible_with_research(&research).collect()
+            });
+            unlocks
+                .iter()
+                .copied()
                 .filter(|&id| {
                     let unit = self.rules.units.get(id).expect("installed unit");
                     self.rules
@@ -254,15 +322,24 @@ impl<'a, 'r> ConstructionCatalog<'a, 'r> {
         let construction = &self.rules.construction;
         self.eligible_buildings
             .get_or_init(|| {
-                let research = construction.research_completions(player);
-                construction
-                    .buildings
+                let unlocks = self.research_eligibility(player).buildings.get_or_init(|| {
+                    let research = construction.research_completions(player);
+                    construction
+                        .buildings
+                        .iter()
+                        .enumerate()
+                        .filter(|(_, (_, prerequisites))| prerequisites.research.met(&research))
+                        .map(|(index, _)| BuildingTypeId::from_index(index))
+                        .collect()
+                });
+                unlocks
                     .iter()
-                    .enumerate()
-                    .filter(|(_, (_, prerequisites))| {
-                        construction.requirements_met(prerequisites, player, &research)
+                    .copied()
+                    .filter(|id| {
+                        let (_, prerequisites) = &construction.buildings[id.index()];
+                        construction
+                            .meets_resource_requirement(player, prerequisites.resource.as_ref())
                     })
-                    .map(|(index, _)| BuildingTypeId::from_index(index))
                     .collect()
             })
             .iter()
@@ -403,6 +480,7 @@ mod tests {
                 .map(|(key, _)| key.as_str())
                 .collect();
             let actual: Vec<_> = ConstructionCatalog::new(&decision_rules)
+                .for_actor(PlayerId::from_index(0))
                 .eligible_units(player)
                 .map(|(kind, _)| kind.as_str().to_owned())
                 .collect();
@@ -473,7 +551,7 @@ mod tests {
             &game.systems,
         );
         let check = |player: &Player, eligible: (bool, bool)| {
-            let catalog = ConstructionCatalog::new(&decision_rules);
+            let catalog = ConstructionCatalog::new(&decision_rules).for_actor(actor);
             assert_eq!(
                 (
                     catalog.eligible_units(player).next().is_some(),
@@ -505,6 +583,12 @@ mod tests {
         player.civics.insert("obsolete_civic".into());
         check(player, (false, true));
         player.civics.remove("obsolete_civic");
+        player.civics.remove("required_civic");
+        player.civics.insert("unrelated_civic".into());
+        check(player, (false, false));
+        player.civics.remove("unrelated_civic");
+        player.civics.insert("required_civic".into());
+        check(player, (true, true));
         player.technologies.insert("obsolete_tech".into());
         check(player, (false, true));
         player.technologies.remove("obsolete_tech");
