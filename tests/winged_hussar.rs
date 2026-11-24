@@ -416,10 +416,20 @@ fn stock_retreat_attempts_attacker_placement_before_displacing_a_remaining_civil
     let dp = sim.game.units.get(d).unwrap().plot;
     let [destination, ..] = eastward_retreats(&sim, d);
     let enemy = unit(&mut sim, "builder", dp.0, RIVAL);
+    let support = unit(&mut sim, "battering_ram", dp.0, RIVAL);
     sim.execute(ACTOR, attack(a, d)).unwrap();
     assert_eq!(sim.game.units.get(a).unwrap().plot, ap);
     assert_eq!(sim.game.units.get(d).unwrap().plot, destination);
     assert!(!sim.game.units.contains(enemy));
+    assert!(!sim.game.units.contains(support));
+    assert!(
+        sim.game
+            .systems
+            .research_boosts
+            .players
+            .get(&ACTOR)
+            .is_none_or(|history| { !history.victims_by_unit.contains_key("battering_ram") })
+    );
     let (replacement, _) = sim
         .game
         .units
@@ -427,6 +437,91 @@ fn stock_retreat_attempts_attacker_placement_before_displacing_a_remaining_civil
         .find(|(_, unit)| unit.owner == ACTOR && unit.kind == "builder" && unit.plot == dp)
         .unwrap();
     assert_eq!(tactics::escort(&sim.game, replacement), None);
+}
+
+#[test]
+fn stock_retreat_sweeps_the_defender_plot_after_retaliation_kills_the_hussar() {
+    let stock = stock_ruleset();
+    for blocked_replacement in [false, true] {
+        let mut sim = fixture();
+        std::sync::Arc::make_mut(&mut sim.rules)
+            .units
+            .get_mut("winged_hussar")
+            .unwrap()
+            .melee = stock.units["winged_hussar"].melee;
+        let origin = PlotId(50);
+        let contested = sim.game.board.neighbors(origin)[0];
+        let attacker = unit(&mut sim, "winged_hussar", origin.0, ACTOR);
+        sim.game.units.get_mut(attacker).unwrap().hp = 1;
+        let defender = unit(&mut sim, "man_at_arms", contested.0, RIVAL);
+        let [_, _, northeast] = eastward_retreats(&sim, defender);
+        let builder = unit(&mut sim, "builder", contested.0, RIVAL);
+        sim.game.units.get_mut(builder).unwrap().charges = 2;
+        let support = unit(&mut sim, "battering_ram", contested.0, RIVAL);
+        let spy = unit(&mut sim, "spy", contested.0, RIVAL);
+        let peaceful =
+            blocked_replacement.then(|| unit(&mut sim, "builder", contested.0, PlayerId(2)));
+        visibility::refresh_visibility(&sim.rules, &mut sim.game);
+
+        sim.game.rng.gameplay = c6_sim::rng::Rng::stock_gameplay(0);
+        let mut rng = sim.game.rng.clone();
+        let strength_difference =
+            stock.units["winged_hussar"].melee - 9 - stock.units["man_at_arms"].melee;
+        let damage =
+            tactics::combat_damage(strength_difference, 24 + rng.gameplay.below(12).unwrap());
+        let retaliation =
+            tactics::combat_damage(-strength_difference, 24 + rng.gameplay.below(12).unwrap());
+        assert!(damage < 100 && damage > retaliation && retaliation >= 1);
+        assert!(offers_attack(&sim, attacker, defender));
+        let report = sim.execute(ACTOR, attack(attacker, defender)).unwrap();
+
+        assert!(!sim.game.units.contains(attacker));
+        assert!(
+            !sim.game
+                .players
+                .get(ACTOR)
+                .unwrap()
+                .units
+                .contains(&attacker)
+        );
+        let defender = sim.game.units.get(defender).unwrap();
+        assert_eq!((defender.plot, defender.hp), (northeast, 100 - damage));
+        assert_eq!(sim.game.units.get(spy).unwrap().plot, contested);
+        assert!(!sim.game.units.contains(builder));
+        assert!(!sim.game.units.contains(support));
+        let history = &sim.game.systems.research_boosts.players;
+        assert!(history.get(&ACTOR).is_none_or(|history| {
+            !history.kills_by_unit.contains_key("winged_hussar")
+                && !history.victims_by_unit.contains_key("battering_ram")
+        }));
+        assert_eq!(history[&RIVAL].kills_by_unit.get("man_at_arms"), Some(&1));
+        if let Some(peaceful) = peaceful {
+            assert_eq!(sim.game.units.get(peaceful).unwrap().plot, contested);
+            assert!(sim.game.players.get(ACTOR).unwrap().units.is_empty());
+            assert!(report.events.iter().any(|event| {
+                event == "hostile civilian removed because the replacement could not be placed"
+            }));
+        } else {
+            let &[replacement] = sim.game.players.get(ACTOR).unwrap().units.as_slice() else {
+                panic!("expected only the captured Builder in the attacker owner's roster");
+            };
+            let captured = sim.game.units.get(replacement).unwrap();
+            assert_eq!((captured.kind.as_str(), captured.owner), ("builder", ACTOR));
+            assert_eq!((captured.plot, captured.charges), (contested, 2));
+            assert_eq!(captured.movement, Mp::ZERO);
+            assert_eq!(
+                sim.game.systems.tactics.civilian_origins.get(&replacement),
+                Some(&RIVAL)
+            );
+            assert!(
+                report
+                    .events
+                    .iter()
+                    .any(|event| event == "civilian captured")
+            );
+        }
+        assert_eq!(sim.game.rng, rng);
+    }
 }
 
 #[test]

@@ -2865,7 +2865,7 @@ fn combat(
         && damage > retaliation
         && !defender_killed
         && let Some(defender) = opponent
-        && forced_retreat::try_relocate(rules, game, id, defender, events).is_err()
+        && forced_retreat::try_relocate(rules, game, &attacking_killer, defender, events).is_err()
     {
         let base = crate::tactics::roll_damage_base(&mut game.rng.gameplay);
         let strength = crate::tactics::CombatStrength::from(attack).with_modifiers(10);

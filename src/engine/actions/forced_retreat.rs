@@ -1,3 +1,4 @@
+use super::super::defeat::Killer;
 use super::{
     armed_advance,
     combat_placement::{self, Placement},
@@ -13,10 +14,14 @@ pub(super) struct Blocked;
 pub(super) fn try_relocate(
     rules: &Ruleset,
     game: &mut Game,
-    attacker: UnitId,
+    killer: &Killer,
     defender: UnitId,
     events: &mut Vec<String>,
 ) -> Result<(), Blocked> {
+    let Some((attacker, original)) = &killer.unit else {
+        return Ok(());
+    };
+    let attacker = *attacker;
     let Some(defending) = game.units.get(defender) else {
         return Ok(());
     };
@@ -28,7 +33,6 @@ pub(super) fn try_relocate(
         return Ok(());
     };
     let defender_owner = defending.owner;
-    let attacker_owner = attacking.map(|unit| unit.owner);
     let formation = |game: &Game, unit| {
         let mut members = tactics::escort_members(game, unit);
         if members.is_empty() {
@@ -56,25 +60,28 @@ pub(super) fn try_relocate(
     if game.units.get(defender).is_some_and(|unit| unit.plot == to) {
         events.push(format!("Unit {} retreated to {}", defender.0, to.0));
     }
-    let Some(attacker_owner) = attacker_owner else {
-        return Ok(());
-    };
     let moved_attackers = combat_placement::place(rules, game, from, attackers, Some(attacker));
-    if tactics::movement_participants(game, attacker).any(|member| {
-        game.units.get(member).is_some_and(|unit| {
-            unit.hp > 0 && rules.stock_unit_can_capture(&unit.kind) == Some(true)
+    let can_sweep = if game.units.contains(attacker) {
+        tactics::movement_participants(game, attacker).any(|member| {
+            game.units.get(member).is_some_and(|unit| {
+                unit.hp > 0 && rules.stock_unit_can_capture(&unit.kind) == Some(true)
+            })
         })
-    }) {
-        tactics::resolve_stock_hostile_entry(
+    } else {
+        // Retaliation detaches the attacker before the retreat. Its placement
+        // fails, but it still sweeps the original defender plot as a singleton.
+        rules.stock_unit_can_capture(&original.kind) == Some(true)
+    };
+    if can_sweep {
+        tactics::resolve_stock_forced_retreat_entry(
             rules,
             game,
-            attacker,
+            (killer.actor, attacker),
             from,
-            None,
             |rules, game, unit| !armed_advance::armed(rules, game, unit),
             events,
         );
     }
-    combat_placement::finish(rules, game, attacker_owner, from, moved_attackers, events);
+    combat_placement::finish(rules, game, killer.actor, from, moved_attackers, events);
     Ok(())
 }

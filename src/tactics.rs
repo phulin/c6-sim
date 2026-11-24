@@ -812,7 +812,67 @@ pub(crate) fn resolve_stock_hostile_entry(
     let Some(unit) = game.units.get(id).filter(|unit| military(rules, unit)) else {
         return;
     };
-    let actor = unit.owner;
+    sweep_stock_hostile_entry(
+        rules,
+        game,
+        StockEntryCaptor {
+            owner: unit.owner,
+            id,
+            forced_retreat: false,
+        },
+        plot,
+        surface,
+        is_noncombat,
+        events,
+    );
+}
+
+pub(crate) fn resolve_stock_forced_retreat_entry(
+    rules: &Ruleset,
+    game: &mut Game,
+    (owner, id): (PlayerId, UnitId),
+    plot: PlotId,
+    is_noncombat: impl Fn(&Ruleset, &Game, &Unit) -> bool,
+    events: &mut Vec<String>,
+) {
+    if game
+        .units
+        .get(id)
+        .is_some_and(|unit| !military(rules, unit))
+    {
+        return;
+    }
+    sweep_stock_hostile_entry(
+        rules,
+        game,
+        StockEntryCaptor {
+            owner,
+            id,
+            forced_retreat: true,
+        },
+        plot,
+        None,
+        is_noncombat,
+        events,
+    );
+}
+
+struct StockEntryCaptor {
+    owner: PlayerId,
+    id: UnitId,
+    forced_retreat: bool,
+}
+
+fn sweep_stock_hostile_entry(
+    rules: &Ruleset,
+    game: &mut Game,
+    captor: StockEntryCaptor,
+    plot: PlotId,
+    surface: Option<bool>,
+    is_noncombat: impl Fn(&Ruleset, &Game, &Unit) -> bool,
+    events: &mut Vec<String>,
+) {
+    let actor = captor.owner;
     for occupant in game
         .main_plot_occupants_in_entry_order(rules, plot)
         .into_iter()
@@ -854,13 +914,19 @@ pub(crate) fn resolve_stock_hostile_entry(
                     continue;
                 };
                 if capturable_civilian(rules, game, target) {
-                    resolve_stock_entry_capture(rules, game, (actor, id), target, events);
+                    resolve_stock_entry_capture(rules, game, (actor, captor.id), target, events);
                 } else if civilian_retreat::eligible_kind(rules, &victim.kind) {
                     crate::culture::displace_stock_civilian(rules, game, target, events);
-                } else if rules.units[victim.kind.as_str()].class == UnitClass::Support {
-                    destroy_hostile_support(rules, game, id, target, events);
+                } else if !captor.forced_retreat
+                    && rules.units[victim.kind.as_str()].class == UnitClass::Support
+                {
+                    destroy_hostile_support(rules, game, captor.id, target, events);
                 } else {
-                    resolve_hostile_civilian_loss(rules, game, target, None, events);
+                    if captor.forced_retreat {
+                        crate::lifecycle::destroy_unit_with_delayed_owner_slot(rules, game, target);
+                    } else {
+                        resolve_hostile_civilian_loss(rules, game, target, None, events);
+                    }
                     events.push("hostile noncapturable unit destroyed".into());
                 }
             }
