@@ -1023,6 +1023,7 @@ pub fn new_game_with_roster(
     crate::systems::initialize_domination(&mut game);
     crate::systems::initialize_religious_victory(&mut game);
     crate::engine::initialize_first_activation(rules, &mut game);
+    game.bind_government_types(rules);
     Ok(game)
 }
 

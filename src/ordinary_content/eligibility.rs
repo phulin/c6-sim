@@ -550,7 +550,7 @@ pub(crate) fn policy_slots_at_turn(
     }
     let gov = rules
         .governments
-        .get(&p.government)
+        .get(p.government.as_str())
         .ok_or("unknown government")?;
     let generic = p.policy_slot_grants.as_ref().map_or_else(
         || slot_grant_counts(legacy_policy_slot_grants(rules, game, actor, p)),

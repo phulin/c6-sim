@@ -1,10 +1,15 @@
 //! Government identity, adoption history and anarchy.
 use serde::{Deserialize, Serialize};
-use std::collections::{BTreeMap, BTreeSet};
+use std::{
+    collections::{BTreeMap, BTreeSet},
+    sync::Arc,
+};
+
+pub use crate::model::GovernmentKind;
+use crate::rules::compiled_governments::GovernmentNames;
 
 mod adoption;
 
-use adoption::GovernmentKey;
 pub use adoption::{FreeGovernmentDestinations, GovernmentHistory};
 
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -23,6 +28,15 @@ impl crate::model::Player {
     pub fn active_government(&self) -> Option<&str> {
         (!self.in_anarchy() && !self.government.is_empty()).then_some(self.government.as_str())
     }
+    pub(crate) fn bind_government_types(&mut self, names: &Arc<GovernmentNames>) {
+        self.government.bind(names);
+        self.government_history.bind(names);
+        for kind in self.last_adopted_government_by_tier.values_mut() {
+            kind.bind(names);
+        }
+        self.free_government_destinations.bind(names);
+    }
+
     pub(crate) fn generated_yields(
         &self,
         mut yields: crate::yields::Yields,
@@ -52,7 +66,7 @@ impl crate::model::Player {
 }
 pub fn initial_history(name: &str) -> GovernmentHistory {
     let mut history = GovernmentHistory::default();
-    history.record_adoption(GovernmentKey::new(name));
+    history.insert(name.into(), 1);
     history
 }
 /// Authored Anarchy countdown based on the number of prior adoptions.
@@ -60,17 +74,17 @@ pub fn return_duration(prior_adoptions: u32) -> u32 {
     prior_adoptions.saturating_add(2)
 }
 const STOCK_ANARCHY_DURATION: u32 = 3;
-pub fn initial_tier_history(rules: &Ruleset, key: &str) -> BTreeMap<u8, String> {
+pub fn initial_tier_history(rules: &Ruleset, key: &str) -> BTreeMap<u8, GovernmentKind> {
     rules
         .governments
         .get(key)
         .filter(|d| d.tier > 0)
-        .map(|d| BTreeMap::from([(d.tier, key.to_owned())]))
+        .map(|d| BTreeMap::from([(d.tier, key.into())]))
         .unwrap_or_default()
 }
 pub(crate) struct Adoption<'r> {
-    destination: GovernmentKey<'r>,
-    tier: u8,
+    destination: GovernmentKind,
+    definition: &'r crate::rules::GovernmentDef,
 }
 
 pub(crate) fn adopt(rules: &Ruleset, game: &mut Game, actor: PlayerId, adoption: Adoption<'_>) {
@@ -90,7 +104,7 @@ pub(crate) fn adopt(rules: &Ruleset, game: &mut Game, actor: PlayerId, adoption:
         p.free_configuration = false;
     }
     p.free_government_destinations.clear();
-    let prior = p.government_history.record_adoption(adoption.destination);
+    let prior = p.government_history.record_adoption(&adoption.destination);
     p.government_phase = if prior == 0 {
         GovernmentPhase::Stable
     } else if stock {
@@ -102,13 +116,11 @@ pub(crate) fn adopt(rules: &Ruleset, game: &mut Game, actor: PlayerId, adoption:
             remaining_owner_settlements: return_duration(prior),
         }
     };
-    let destination = adoption.destination.name();
-    if adoption.tier > 0 {
+    if adoption.definition.tier > 0 {
         p.last_adopted_government_by_tier
-            .insert(adoption.tier, destination.to_owned());
+            .insert(adoption.definition.tier, adoption.destination.clone());
     }
-    p.government.clear();
-    p.government.push_str(destination);
+    p.government = adoption.destination;
     let policies = if p.in_anarchy() {
         crate::model::InstalledPolicies::buffer_slots(&rules.policies, previous, unassigned_active)
     } else {
@@ -224,7 +236,7 @@ pub(crate) fn validate(rules: &Ruleset, p: &crate::model::Player, turn: u32) -> 
         return Err("invalid last policy change turn".into());
     }
     if p.free_government_destinations.iter().any(|key| {
-        key == p.government
+        p.government == key
             || rules.governments.get(key).is_none_or(|government| {
                 government
                     .requirements
@@ -252,29 +264,29 @@ pub(crate) fn validate(rules: &Ruleset, p: &crate::model::Player, turn: u32) -> 
     }
     let selected_count = p
         .government_history
-        .get(&p.government)
+        .get_kind(&p.government)
         .copied()
         .unwrap_or(0);
     if selected_count == 0
         || p.government_history.iter().any(|(key, count)| {
-            *count == 0 || key != p.government && !rules.governments.contains_key(key)
+            *count == 0 || p.government != key && !rules.governments.contains_key(key)
         })
     {
         return Err("invalid or missing government adoption history".into());
     }
     let selected = rules
         .governments
-        .get(&p.government)
+        .get(p.government.as_str())
         .ok_or("invalid or missing government adoption history")?;
     if p.last_adopted_government_by_tier.iter().any(|(tier, key)| {
         let definition = if key == &p.government {
             Some(selected)
         } else {
-            rules.governments.get(key)
+            rules.governments.get(key.as_str())
         };
         !(1..=4).contains(tier)
             || definition.is_none_or(|government| government.tier != *tier)
-            || key != &p.government && p.government_history.get(key).copied().unwrap_or(0) == 0
+            || key != &p.government && p.government_history.get_kind(key).copied().unwrap_or(0) == 0
     }) || selected.tier > 0
         && p.last_adopted_government_by_tier.get(&selected.tier) != Some(&p.government)
     {
@@ -516,16 +528,20 @@ pub(crate) fn prepare_adoption<'r>(
         .governments
         .get_key_value(destination)
         .ok_or("unknown government")?;
-    if player.in_anarchy() || !destination_available(player, key, government) {
+    let destination = GovernmentKind::in_catalog(key, game.systems.government_names.as_ref());
+    if player.in_anarchy() || !destination_available(player, &destination, government) {
         return Err("government unavailable".into());
     }
-    let destination = GovernmentKey::new(key);
     let repair = !crate::ordinary_content::policy_loadout_ready(rules, game, actor);
-    let quote = adoption_quote(rules, game, player, destination, repair)?;
+    let quote = adoption_quote(rules, game, player, repair, || {
+        player
+            .free_government_destinations
+            .contains_kind(&destination)
+    })?;
     Ok((
         Adoption {
             destination,
-            tier: government.tier,
+            definition: government,
         },
         quote,
     ))
@@ -541,13 +557,15 @@ pub(crate) fn government_options(
     rules
         .governments
         .iter()
-        .filter(|(destination, government)| destination_available(player, destination, government))
-        .filter_map(|(destination, _)| {
-            let quote =
-                adoption_quote(rules, game, player, GovernmentKey::new(destination), repair)
-                    .ok()
-                    .filter(|quote| quote.affordable)?;
-            Some((destination.clone(), quote))
+        .filter_map(|(key, government)| {
+            if !destination_available(player, key.as_str(), government) {
+                return None;
+            }
+            let quote = adoption_quote(rules, game, player, repair, || {
+                player.free_government_destinations.contains(key)
+            })
+            .ok()?;
+            quote.affordable.then(|| (key.clone(), quote))
         })
         .collect()
 }
@@ -558,9 +576,11 @@ pub(crate) fn has_affordable_government_destination(
     player: &crate::model::Player,
 ) -> bool {
     rules.governments.iter().any(|(key, government)| {
-        destination_available(player, key, government)
-            && adoption_quote(rules, game, player, GovernmentKey::new(key), false)
-                .is_ok_and(|quote| quote.affordable)
+        destination_available(player, key.as_str(), government)
+            && adoption_quote(rules, game, player, false, || {
+                player.free_government_destinations.contains(key)
+            })
+            .is_ok_and(|quote| quote.affordable)
     })
 }
 
@@ -601,23 +621,15 @@ fn adoption_quote(
     rules: &Ruleset,
     game: &Game,
     player: &crate::model::Player,
-    destination: GovernmentKey<'_>,
     repair: bool,
+    free_destination: impl FnOnce() -> bool,
 ) -> Result<ConfigurationQuote, String> {
     require_configuration_player(player)?;
     if uses_stock_access(rules) {
         stock_adoption_available(player, game.turn)?;
         return Ok(make_quote(player, 0, true, repair));
     }
-    authored_government_quote(
-        rules,
-        game,
-        player,
-        player
-            .free_government_destinations
-            .contains_key(destination),
-        repair,
-    )
+    authored_government_quote(rules, game, player, free_destination(), repair)
 }
 
 pub(crate) fn quote_with_repair(
@@ -777,12 +789,15 @@ fn make_quote(
         repair_required,
     }
 }
-fn destination_available(
+fn destination_available<K: ?Sized>(
     player: &crate::model::Player,
-    key: &str,
+    key: &K,
     government: &crate::rules::GovernmentDef,
-) -> bool {
-    player.government != key && crate::query::requirements_met(player, &government.requirements)
+) -> bool
+where
+    GovernmentKind: PartialEq<K>,
+{
+    !player.government.eq(key) && crate::query::requirements_met(player, &government.requirements)
 }
 pub(crate) fn unlocked_government_destinations(
     rules: &Ruleset,
@@ -799,7 +814,7 @@ pub(crate) fn unlocked_government_destinations(
         return rules
             .governments
             .iter()
-            .filter(|(key, government)| destination_available(player, key, government))
+            .filter(|(key, government)| destination_available(player, key.as_str(), government))
             .map(|(key, _)| key.clone())
             .collect();
     }
@@ -810,20 +825,26 @@ pub(crate) fn unlocked_government_destinations(
             rules
                 .governments
                 .get(*key)
-                .is_some_and(|government| destination_available(player, key, government))
+                .is_some_and(|government| destination_available(player, *key, government))
         })
         .map(Key::from)
         .collect()
 }
-pub(crate) fn open_new_governments(rules: &Ruleset, p: &mut crate::model::Player, civic: &str) {
+pub(crate) fn open_new_governments(
+    rules: &Ruleset,
+    p: &mut crate::model::Player,
+    civic: &str,
+    names: Option<&Arc<GovernmentNames>>,
+) {
     if uses_stock_access(rules) {
         return;
     }
     for (key, government) in &rules.governments {
-        if government.requirements.civic.as_deref() == Some(civic)
-            && destination_available(p, key, government)
-        {
-            p.free_government_destinations.open(GovernmentKey::new(key));
+        if government.requirements.civic.as_deref() == Some(civic) {
+            let destination = GovernmentKind::in_catalog(key, names);
+            if destination_available(p, &destination, government) {
+                p.free_government_destinations.insert_kind(destination);
+            }
         }
     }
 }

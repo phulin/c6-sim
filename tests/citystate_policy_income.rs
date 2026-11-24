@@ -539,7 +539,7 @@ fn installed_definitions_and_eligibility_are_the_only_authority() {
     let mut over = fork(&s);
     Arc::make_mut(&mut over.rules)
         .governments
-        .get_mut(&over.game.players.get(A).unwrap().government)
+        .get_mut(over.game.players.get(A).unwrap().government.as_str())
         .unwrap()
         .wildcard_slots = 0;
     assert_eq!(income(&over), Yields::ZERO);

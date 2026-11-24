@@ -1398,7 +1398,7 @@ pub(crate) fn envoy_influence_progress(
     }
     let policy = crate::ordinary_content::influence_bonus(rules, game, actor)?;
     let (base, standard_threshold, envoys_per_award) =
-        match rules.governments.get(&player.government)?.tier {
+        match rules.governments.get(player.government.as_str())?.tier {
             0 => (1, 100, 1),
             1 => (3, 100, 1),
             2 => (5, 150, 2),

@@ -319,7 +319,7 @@ fn stock_anarchy_spends_research_overflow_without_fresh_city_income() {
     player.last_government_adoption_turn = Some(sim.game.turn);
     *player
         .government_history
-        .get_mut(&player.government)
+        .get_mut(player.government.as_str())
         .unwrap() = 2;
     assert_eq!(query::player_recurring_science(&sim.rules, &sim.game, A), 0);
     assert_eq!(recurring_culture(&sim, A), 0);

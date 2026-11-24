@@ -151,5 +151,5 @@ pub fn neutral_government(
     p.government_history = c6_sim::government::initial_history(&key);
     p.last_adopted_government_by_tier = Default::default();
     p.government_phase = Default::default();
-    p.government = key;
+    p.government = key.into();
 }

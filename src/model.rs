@@ -1,8 +1,9 @@
 use crate::research::membership::{CivicId, ResearchMembership, TechnologyId};
 pub use crate::rules::{
     InstalledPolicies, compiled_buildings::BuildingKind, compiled_districts::DistrictKind,
-    compiled_improvements::ImprovementKind, compiled_projects::ProjectKind,
-    compiled_resources::ResourceKind, compiled_units::UnitKind, compiled_wonders::WonderKind,
+    compiled_governments::GovernmentKind, compiled_improvements::ImprovementKind,
+    compiled_projects::ProjectKind, compiled_resources::ResourceKind, compiled_units::UnitKind,
+    compiled_wonders::WonderKind,
 };
 use crate::{
     hex::Board,
@@ -14,6 +15,7 @@ use crate::{
         PolicySlot, Ruleset,
         compiled_buildings::{BuildingNames, BuildingTypeId},
         compiled_districts::DistrictTypeNames,
+        compiled_governments::GovernmentNames,
         compiled_improvements::ImprovementTypeNames,
         compiled_projects::ProjectNames,
         compiled_units::UnitTypeNames,
@@ -234,10 +236,10 @@ pub struct Player {
     pub civics: ResearchMembership<CivicId>,
     pub boosted_techs: ResearchMembership<TechnologyId>,
     pub boosted_civics: ResearchMembership<CivicId>,
-    pub government: Key,
+    pub government: GovernmentKind,
     pub government_history: crate::government::GovernmentHistory,
     /// Adoption order within each installed tier; counts cannot reconstruct it.
-    pub last_adopted_government_by_tier: BTreeMap<u8, Key>,
+    pub last_adopted_government_by_tier: BTreeMap<u8, GovernmentKind>,
     pub government_phase: crate::government::GovernmentPhase,
     /// Policy and government access granted for this turn.
     pub free_configuration: bool,
@@ -2564,6 +2566,19 @@ impl Game {
             }
         }
         names
+    }
+
+    pub(crate) fn bind_government_types(&mut self, rules: &Ruleset) {
+        let names = self
+            .systems
+            .government_names
+            .get_or_insert_with(|| GovernmentNames::new(rules));
+        if !names.matches(rules) {
+            *names = GovernmentNames::new(rules);
+        }
+        for (_, player) in self.players.iter_mut() {
+            player.bind_government_types(names);
+        }
     }
 
     pub(crate) fn bind_project_types(&mut self, rules: &Ruleset) -> Arc<ProjectNames> {

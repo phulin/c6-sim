@@ -18,6 +18,9 @@ pub struct SystemsState {
     pub(crate) wonder_types:
         Option<std::sync::Arc<crate::rules::compiled_wonders::WonderTypeNames>>,
     #[serde(skip)]
+    pub(crate) government_names:
+        Option<std::sync::Arc<crate::rules::compiled_governments::GovernmentNames>>,
+    #[serde(skip)]
     pub(crate) project_names: Option<std::sync::Arc<crate::rules::compiled_projects::ProjectNames>>,
     #[serde(
         default,

@@ -611,6 +611,7 @@ impl Simulator {
         game.bind_improvement_types(&rules);
         game.bind_building_types(&rules);
         game.bind_policy_types(&rules);
+        game.bind_government_types(&rules);
         game.bind_project_types(&rules);
         crate::environment::initialize_river_flood_history(&mut game);
         crate::culture::initialize_tourists(&mut game);
@@ -687,6 +688,7 @@ impl Simulator {
         self.game.ensure_improvement_types(&self.rules);
         let building_names = self.game.bind_building_types(&self.rules);
         self.game.bind_policy_types(&self.rules);
+        self.game.bind_government_types(&self.rules);
         let project_names = self.game.ensure_project_types(&self.rules);
         let boost_catalog =
             crate::research_boosts::IndexedTriggers::new(&self.rules, research.domains());
@@ -941,7 +943,12 @@ pub(crate) fn grant_research_with_planning(
     if civic && p.kind == PlayerKind::Major {
         p.free_configuration = true;
         if changed {
-            crate::government::open_new_governments(rules, p, key);
+            crate::government::open_new_governments(
+                rules,
+                p,
+                key,
+                game.systems.government_names.as_ref(),
+            );
         }
     }
     if changed {

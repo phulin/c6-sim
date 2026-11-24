@@ -825,7 +825,11 @@ fn formation_purchase_quotes_round_per_order_and_match_faith_debit() {
     let government = player.government.clone();
     let policy = player.policies.first().unwrap().clone();
     let rules = Arc::make_mut(&mut s.rules);
-    let government = &mut rules.governments.get_mut(&government).unwrap().abilities;
+    let government = &mut rules
+        .governments
+        .get_mut(government.as_str())
+        .unwrap()
+        .abilities;
     government.gold_purchase_discount = 15;
     government.faith_purchase_discount = 17;
     rules

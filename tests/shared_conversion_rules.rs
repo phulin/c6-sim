@@ -319,7 +319,7 @@ fn authored_first_actor_history_survives_no_suzerainty_anarchy_and_multiple_acto
         let cs = fez(&r, &mut g, A);
         if anarchy {
             let p = g.players.get_mut(A).unwrap();
-            p.government_history.insert(p.government.clone(), 2);
+            p.government_history.insert(p.government.to_string(), 2);
             p.government_phase = c6_sim::government::GovernmentPhase::Anarchy {
                 remaining_owner_settlements: 0,
             };

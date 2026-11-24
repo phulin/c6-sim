@@ -3412,7 +3412,10 @@ fn congress_can_block_recurring_and_project_points_for_a_class() {
     let key = "campus_research_grants";
     let player = game.players.get_mut(actor).unwrap();
     player.technologies.insert("writing".into());
-    let government = rules.governments.get_mut(&player.government).unwrap();
+    let government = rules
+        .governments
+        .get_mut(player.government.as_str())
+        .unwrap();
     government.abilities.great_people_percent = 15;
     let faith = player.faith.hundredths();
     assert!(culture::great_people_points_per_turn(&rules, &game, actor)[&class] > 0);

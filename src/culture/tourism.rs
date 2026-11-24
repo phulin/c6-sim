@@ -833,8 +833,8 @@ pub fn government_tourism_percent(a: &str, b: &str) -> i32 {
 
 fn rival_government_tourism_percent(rules: &Ruleset, source: &Player, target: &Player) -> i32 {
     if rules.id == STOCK_RULESET_ID
-        && (!rules.governments.contains_key(&source.government)
-            || !rules.governments.contains_key(&target.government))
+        && (!rules.governments.contains_key(source.government.as_str())
+            || !rules.governments.contains_key(target.government.as_str()))
     {
         return 0;
     }

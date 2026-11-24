@@ -14,6 +14,7 @@ use std::collections::BTreeMap;
 pub(crate) mod compiled_buildings;
 pub(crate) mod compiled_construction;
 pub(crate) mod compiled_districts;
+pub(crate) mod compiled_governments;
 pub(crate) mod compiled_improvements;
 mod compiled_policies;
 pub(crate) mod compiled_projects;

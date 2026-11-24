@@ -32,7 +32,7 @@ fn slot(sim: &mut Simulator, keys: &[&str]) {
     let government = sim.game.players.get(actor).unwrap().government.clone();
     let definition = Arc::make_mut(&mut sim.rules)
         .governments
-        .get_mut(&government)
+        .get_mut(government.as_str())
         .unwrap();
     definition.military_slots = 0;
     definition.economic_slots = 0;

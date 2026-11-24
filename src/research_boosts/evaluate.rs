@@ -543,7 +543,7 @@ fn count(evaluation: &Evaluation<'_>, metric: &Metric) -> u32 {
             .count() as u32,
         GovernmentSlots => rules
             .governments
-            .get(&p.government)
+            .get(p.government.as_str())
             .map(|g| g.military_slots + g.economic_slots + g.diplomatic_slots + g.wildcard_slots)
             .unwrap_or(0),
         Artifacts => game

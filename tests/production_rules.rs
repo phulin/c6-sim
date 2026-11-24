@@ -189,7 +189,7 @@ fn authored_numeric_unit_rates_match_breakdowns_with_signed_and_wide_totals() {
             effect: Effect::ProductionPercent(percent),
         })
         .collect();
-    let government = player.government.clone();
+    let government = player.government.to_string();
     let set_government_percent = |rules: &mut Ruleset, percent| {
         rules
             .governments

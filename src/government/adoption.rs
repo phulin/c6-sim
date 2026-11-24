@@ -1,8 +1,9 @@
-//! Name-stable adoption storage for the ordinary governments and authored extensions.
+//! Name-stable adoption storage with compact slots for the ordinary governments.
 use std::{
     collections::{BTreeMap, BTreeSet},
     fmt,
     ops::Index,
+    sync::Arc,
 };
 
 use serde::{
@@ -10,58 +11,34 @@ use serde::{
     ser::{SerializeMap, SerializeSeq},
 };
 
-use crate::{ids::merge_names, model::Key};
+use crate::{
+    ids::merge_names,
+    model::Key,
+    rules::compiled_governments::{GovernmentKind, GovernmentNames, STOCK_NAMES},
+};
 
-// Lexical IDs let snapshots merge stock and authored names in BTree order.
-const STOCK_NAMES: [&str; 13] = [
-    "autocracy",
-    "chiefdom",
-    "classical_republic",
-    "communism",
-    "corporate_libertarianism",
-    "democracy",
-    "digital_democracy",
-    "fascism",
-    "merchant_republic",
-    "monarchy",
-    "oligarchy",
-    "synthetic_technocracy",
-    "theocracy",
-];
 const _: () = assert!(STOCK_NAMES.len() <= u16::BITS as usize);
 
 #[derive(Clone, Copy)]
-pub(super) struct StockGovernmentId(usize);
+struct StockGovernmentId(usize);
 
 impl StockGovernmentId {
+    fn for_name(name: &str) -> Option<Self> {
+        STOCK_NAMES.binary_search(&name).ok().map(Self)
+    }
+
+    fn for_kind(kind: &GovernmentKind) -> Option<Self> {
+        kind.stock_index()
+            .map(Self)
+            .or_else(|| Self::for_name(kind.as_str()))
+    }
+
     fn name(self) -> &'static str {
         STOCK_NAMES[self.0]
     }
 
     fn bit(self) -> u16 {
         1 << self.0
-    }
-}
-
-#[derive(Clone, Copy)]
-pub(super) enum GovernmentKey<'a> {
-    Stock(StockGovernmentId),
-    Authored(&'a str),
-}
-
-impl<'a> GovernmentKey<'a> {
-    pub(super) fn new(name: &'a str) -> Self {
-        match STOCK_NAMES.binary_search(&name) {
-            Ok(index) => Self::Stock(StockGovernmentId(index)),
-            Err(_) => Self::Authored(name),
-        }
-    }
-
-    pub(super) fn name(self) -> &'a str {
-        match self {
-            Self::Stock(id) => id.name(),
-            Self::Authored(name) => name,
-        }
     }
 }
 
@@ -97,7 +74,7 @@ impl StockGovernments {
 pub struct GovernmentHistory {
     present: StockGovernments,
     counts: [u32; STOCK_NAMES.len()],
-    authored: BTreeMap<Key, u32>,
+    authored: BTreeMap<GovernmentKind, u32>,
 }
 
 impl GovernmentHistory {
@@ -114,49 +91,60 @@ impl GovernmentHistory {
     }
 
     pub fn get(&self, name: &str) -> Option<&u32> {
-        match GovernmentKey::new(name) {
-            GovernmentKey::Stock(id) => self.present.contains(id).then(|| &self.counts[id.0]),
-            GovernmentKey::Authored(name) => self.authored.get(name),
+        match StockGovernmentId::for_name(name) {
+            Some(id) => self.present.contains(id).then(|| &self.counts[id.0]),
+            None => self.authored.get(name),
+        }
+    }
+
+    pub(super) fn get_kind(&self, kind: &GovernmentKind) -> Option<&u32> {
+        match StockGovernmentId::for_kind(kind) {
+            Some(id) => self.present.contains(id).then(|| &self.counts[id.0]),
+            None => self.authored.get(kind),
         }
     }
 
     pub fn get_mut(&mut self, name: &str) -> Option<&mut u32> {
-        match GovernmentKey::new(name) {
-            GovernmentKey::Stock(id) => self.present.contains(id).then(|| &mut self.counts[id.0]),
-            GovernmentKey::Authored(name) => self.authored.get_mut(name),
+        match StockGovernmentId::for_name(name) {
+            Some(id) => self.present.contains(id).then(|| &mut self.counts[id.0]),
+            None => self.authored.get_mut(name),
         }
     }
 
     pub fn insert(&mut self, name: Key, count: u32) -> Option<u32> {
-        match GovernmentKey::new(&name) {
-            GovernmentKey::Stock(id) => {
+        match StockGovernmentId::for_name(&name) {
+            Some(id) => {
                 let inserted = self.present.insert(id);
                 let previous = std::mem::replace(&mut self.counts[id.0], count);
                 (!inserted).then_some(previous)
             }
-            GovernmentKey::Authored(_) => self.authored.insert(name, count),
+            None => self.authored.insert(name.into(), count),
         }
     }
 
-    pub(super) fn record_adoption(&mut self, key: GovernmentKey<'_>) -> u32 {
-        let count = match key {
-            GovernmentKey::Stock(id) => {
+    pub(super) fn record_adoption(&mut self, kind: &GovernmentKind) -> u32 {
+        let count = match StockGovernmentId::for_kind(kind) {
+            Some(id) => {
                 self.present.insert(id);
                 &mut self.counts[id.0]
             }
-            GovernmentKey::Authored(name) => {
-                if let Some(count) = self.authored.get_mut(name) {
-                    let previous = *count;
-                    *count = previous.saturating_add(1);
-                    return previous;
-                }
-                self.authored.insert(name.to_owned(), 1);
-                return 0;
-            }
+            None => self.authored.entry(kind.clone()).or_default(),
         };
         let previous = *count;
         *count = previous.saturating_add(1);
         previous
+    }
+
+    pub(super) fn bind(&mut self, names: &Arc<GovernmentNames>) {
+        if self.authored.keys().any(|kind| kind.needs_binding(names)) {
+            self.authored = std::mem::take(&mut self.authored)
+                .into_iter()
+                .map(|(mut kind, count)| {
+                    kind.bind(names);
+                    (kind, count)
+                })
+                .collect();
+        }
     }
 
     pub fn iter(&self) -> impl Iterator<Item = (&str, &u32)> {
@@ -216,7 +204,7 @@ impl<'de> Deserialize<'de> for GovernmentHistory {
 #[derive(Clone, Default, PartialEq, Eq)]
 pub struct FreeGovernmentDestinations {
     stock: StockGovernments,
-    authored: BTreeSet<Key>,
+    authored: BTreeSet<GovernmentKind>,
 }
 
 impl FreeGovernmentDestinations {
@@ -233,39 +221,48 @@ impl FreeGovernmentDestinations {
     }
 
     pub fn contains(&self, name: &str) -> bool {
-        self.contains_key(GovernmentKey::new(name))
+        match StockGovernmentId::for_name(name) {
+            Some(id) => self.stock.contains(id),
+            None => self.authored.contains(name),
+        }
     }
 
-    pub(super) fn contains_key(&self, key: GovernmentKey<'_>) -> bool {
-        match key {
-            GovernmentKey::Stock(id) => self.stock.contains(id),
-            GovernmentKey::Authored(name) => self.authored.contains(name),
+    pub(super) fn contains_kind(&self, kind: &GovernmentKind) -> bool {
+        match StockGovernmentId::for_kind(kind) {
+            Some(id) => self.stock.contains(id),
+            None => self.authored.contains(kind),
         }
     }
 
     pub fn insert(&mut self, name: Key) -> bool {
-        match GovernmentKey::new(&name) {
-            GovernmentKey::Stock(id) => self.stock.insert(id),
-            GovernmentKey::Authored(_) => self.authored.insert(name),
+        match StockGovernmentId::for_name(&name) {
+            Some(id) => self.stock.insert(id),
+            None => self.authored.insert(name.into()),
         }
     }
 
-    pub(super) fn open(&mut self, key: GovernmentKey<'_>) {
-        match key {
-            GovernmentKey::Stock(id) => {
-                self.stock.insert(id);
-            }
-            GovernmentKey::Authored(name) => {
-                if !self.authored.contains(name) {
-                    self.authored.insert(name.to_owned());
-                }
-            }
+    pub(super) fn insert_kind(&mut self, kind: GovernmentKind) -> bool {
+        match StockGovernmentId::for_kind(&kind) {
+            Some(id) => self.stock.insert(id),
+            None => self.authored.insert(kind),
+        }
+    }
+
+    pub(super) fn bind(&mut self, names: &Arc<GovernmentNames>) {
+        if self.authored.iter().any(|kind| kind.needs_binding(names)) {
+            self.authored = std::mem::take(&mut self.authored)
+                .into_iter()
+                .map(|mut kind| {
+                    kind.bind(names);
+                    kind
+                })
+                .collect();
         }
     }
 
     pub fn iter<'a>(&'a self) -> impl Iterator<Item = &'a str> {
         let stock = self.stock.iter().map(|id| -> &'a str { id.name() });
-        merge_names(stock, self.authored.iter().map(Key::as_str))
+        merge_names(stock, self.authored.iter().map(GovernmentKind::as_str))
     }
 }
 
@@ -303,9 +300,22 @@ mod tests {
     fn stock_id_names_cover_the_ordinary_ruleset_in_lexical_order() {
         let rules = crate::content::stock_ruleset();
         assert!(rules.governments.keys().map(Key::as_str).eq(STOCK_NAMES));
+        let names = GovernmentNames::new(&rules);
         for (index, name) in STOCK_NAMES.into_iter().enumerate() {
-            assert!(matches!(GovernmentKey::new(name), GovernmentKey::Stock(id) if id.0 == index));
+            let kind = GovernmentKind::in_catalog(name, Some(&names));
+            assert_eq!(kind.stock_index(), Some(index));
+            assert_eq!(StockGovernmentId::for_kind(&kind).unwrap().0, index);
         }
+
+        let mut edited = rules;
+        edited
+            .governments
+            .insert("aaa_custom".into(), Default::default());
+        let names = GovernmentNames::new(&edited);
+        let kind = GovernmentKind::in_catalog("chiefdom", Some(&names));
+        assert!(kind.bound_id(&names).is_some());
+        assert_eq!(kind.stock_index(), None);
+        assert_eq!(StockGovernmentId::for_kind(&kind).unwrap().0, 1);
     }
 
     #[test]
@@ -318,18 +328,31 @@ mod tests {
         assert_eq!(history.get("oligarchy"), None);
         assert_eq!(*history.get_mut("ab_custom").unwrap(), 7);
 
-        assert_eq!(history.record_adoption(GovernmentKey::new("autocracy")), 0);
+        let mut rules = crate::content::stock_ruleset();
+        rules
+            .governments
+            .insert("civic_custom".into(), Default::default());
+        let names = GovernmentNames::new(&rules);
+        history.bind(&names);
+        let kind = |key| GovernmentKind::in_catalog(key, Some(&names));
         assert_eq!(
-            history.record_adoption(GovernmentKey::new("civic_custom")),
-            1
+            history
+                .authored
+                .get_key_value("civic_custom")
+                .unwrap()
+                .0
+                .bound_id(&names),
+            names.resolve("civic_custom")
         );
+        assert_eq!(history.record_adoption(&kind("autocracy")), 0);
+        assert_eq!(history.record_adoption(&kind("civic_custom")), 1);
         for name in ["theocracy", "zz_custom"] {
-            assert_eq!(history.record_adoption(GovernmentKey::new(name)), u32::MAX);
+            assert_eq!(history.record_adoption(&kind(name)), u32::MAX);
             assert_eq!(history[name], u32::MAX);
         }
         assert_eq!(history["autocracy"], 1);
         assert_eq!(history["civic_custom"], 2);
-        assert_eq!(history.record_adoption(GovernmentKey::new("new_custom")), 0);
+        assert_eq!(history.record_adoption(&kind("new_custom")), 0);
         assert_eq!(history["new_custom"], 1);
         history.clear();
         assert!(history.is_empty());
@@ -344,12 +367,12 @@ mod tests {
         assert_eq!(destinations.len(), 5);
         for name in ["autocracy", "civic_custom"] {
             assert!(destinations.contains(name));
-            destinations.open(GovernmentKey::new(name));
+            destinations.insert_kind(name.into());
             assert!(!destinations.insert(name.into()));
         }
         for name in ["democracy", "new_custom"] {
             assert!(!destinations.contains(name));
-            destinations.open(GovernmentKey::new(name));
+            destinations.insert_kind(name.into());
             assert!(destinations.contains(name));
         }
         assert_eq!(destinations.len(), 7);

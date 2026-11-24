@@ -354,7 +354,7 @@ fn validate_players(rules: &Ruleset, game: &Game) -> Result<(), String> {
         }
         require(
             crate::government::can_lack_government(rules, p)
-                || rules.governments.contains_key(&p.government),
+                || rules.governments.contains_key(p.government.as_str()),
             "unknown player government",
         )?;
         crate::government::validate(rules, p, game.turn)?;

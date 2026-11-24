@@ -714,17 +714,15 @@ fn award_stock_legacy(rules: &Ruleset, game: &mut Game, actor: PlayerId, tier: u
         .last_adopted_government_by_tier
         .get(&tier)
         .unwrap_or(&player.government);
-    if let Some((key, _)) = rules
-        .policies
-        .iter()
-        .find(|(_, policy)| policy.eligibility.legacy_government.as_ref() == Some(identity))
-        && game
-            .systems
-            .ordinary_content
-            .legacy_cards
-            .entry(actor)
-            .or_default()
-            .insert(key.clone())
+    if let Some((key, _)) = rules.policies.iter().find(|(_, policy)| {
+        policy.eligibility.legacy_government.as_deref() == Some(identity.as_str())
+    }) && game
+        .systems
+        .ordinary_content
+        .legacy_cards
+        .entry(actor)
+        .or_default()
+        .insert(key.clone())
     {
         crate::government::grant_policy_configuration(rules, game, actor);
     }
@@ -802,7 +800,7 @@ fn award_authored_legacy(rules: &Ruleset, game: &mut Game, actor: PlayerId, tier
         rules
             .policies
             .iter()
-            .filter(|(_, p)| p.eligibility.legacy_government.as_ref() == Some(identity))
+            .filter(|(_, p)| p.eligibility.legacy_government.as_deref() == Some(identity.as_str()))
             .map(|(k, _)| k.clone()),
     );
 }
