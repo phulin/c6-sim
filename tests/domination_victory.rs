@@ -481,6 +481,9 @@ fn first_stock_callback_wins_even_if_a_later_candidate_has_a_lower_player_id() {
     let [defender, conqueror] = [PlayerId(0), PlayerId(1)];
     let founder = defender;
     let (mut sim, target, own, _, _) = fortified_sites::fixture();
+    // The flattened map still has generated Tribal Villages in the NPC state.
+    // A population reward during starter tile claims can notify Religion early.
+    sim.game.systems.npc.villages.clear();
     let survivor = fortified_sites::city(&mut sim.game, defender.0, PlotId(131));
     for (actor, city) in [(defender, target), (conqueror, own)] {
         let player = sim.game.players.get_mut(actor).unwrap();
