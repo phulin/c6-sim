@@ -98,7 +98,10 @@ fn sim(r: Ruleset, g: Game) -> Simulator {
     }
 }
 fn gold(g: &Game, owner: u32) -> i32 {
-    g.players.get(PlayerId(owner)).unwrap().gold.cents()
+    treasury(g, owner).cents()
+}
+fn treasury(g: &Game, owner: u32) -> Treasury {
+    g.players.get(PlayerId(owner)).unwrap().gold
 }
 fn attack(s: &Simulator, a: UnitId, b: UnitId) -> Command {
     Command::Attack {
@@ -648,17 +651,21 @@ fn boarding_rewards_use_saved_speed_and_require_a_naval_victim() {
             .unwrap()
             .promotions
             .insert("boarding".into());
-        let before = [gold(&g, 0), gold(&g, 1)];
+        let opening_q8 = 10 * 256 + 1;
+        g.players.get_mut(PlayerId(0)).unwrap().gold = Treasury::from_stock_q8(opening_q8);
+        let rival_before = treasury(&g, 1);
         let strength = r.units[victim].melee;
         let mut s = sim(r, g);
         let command = attack(&s, a, b);
         execute(&mut s, command);
         assert_clean(&s.game, b);
+        let ordinary_reward_q8 = strength * 256;
+        let boarding_reward_q8 = strength * boarding_percent * 256 / 100;
         assert_eq!(
-            gold(&s.game, 0),
-            before[0] + strength * (100 + boarding_percent)
+            treasury(&s.game, 0),
+            Treasury::from_stock_q8(opening_q8 + ordinary_reward_q8 + boarding_reward_q8),
         );
-        assert_eq!(gold(&s.game, 1), before[1]);
+        assert_eq!(treasury(&s.game, 1), rival_before);
     }
 }
 
@@ -699,13 +706,17 @@ fn boarding_compatibility_callback_scales_and_bounds_treasury_credit() {
         .unwrap()
         .promotions
         .insert("boarding".into());
-    let before = gold(&g, 0);
+    let opening_q8 = 10 * 256 + 1;
+    g.players.get_mut(PlayerId(0)).unwrap().gold = Treasury::from_stock_q8(opening_q8);
     tactics::on_naval_kill(&mut g, a, -1);
-    assert_eq!(gold(&g, 0), before);
+    assert_eq!(treasury(&g, 0), Treasury::from_stock_q8(opening_q8));
     tactics::on_naval_kill(&mut g, a, 31);
-    assert_eq!(gold(&g, 0), before + 2077);
+    assert_eq!(
+        treasury(&g, 0),
+        Treasury::from_stock_q8(opening_q8 + 31 * 67 * 256 / 100),
+    );
     tactics::on_naval_kill(&mut g, a, i32::MAX);
-    assert_eq!(gold(&g, 0), i32::MAX);
+    assert_eq!(treasury(&g, 0), Treasury::from_stock_q8(i32::MAX));
 }
 
 #[test]
