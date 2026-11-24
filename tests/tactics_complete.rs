@@ -931,7 +931,11 @@ fn galley_melee_captures_an_embarked_civilian_before_attempting_advance() {
         engine::{AttackMode, AttackTarget},
     };
 
-    for advance in [true, false] {
+    for (blocker, advance, captured) in [
+        (None, true, true),
+        (Some((0, "galley")), false, true),
+        (Some((1, "medic")), false, false),
+    ] {
         let (rules, mut game) = fixture();
         let actor = PlayerId(0);
         let from = PlotId(0);
@@ -949,9 +953,11 @@ fn galley_melee_captures_an_embarked_civilian_before_attempting_advance() {
         game.units.get_mut(attacker).unwrap().fortified_turns = 2;
         let target = unit(&mut game, 1, "builder", to);
         game.units.get_mut(target).unwrap().embarked = true;
-        if !advance {
-            unit(&mut game, actor.0, "galley", to);
-        }
+        let occupant = blocker.map(|(owner, kind)| {
+            let id = unit(&mut game, owner, kind, to);
+            game.units.get_mut(id).unwrap().embarked = kind == "medic";
+            id
+        });
         refresh_visibility(&rules, &mut game);
         let rng = game.rng.clone();
         let mut sim = Simulator {
@@ -968,7 +974,11 @@ fn galley_melee_captures_an_embarked_civilian_before_attempting_advance() {
         assert_eq!(sim.game.rng, rng);
         assert_eq!(
             report.events.first().map(String::as_str),
-            Some("civilian captured")
+            Some(if captured {
+                "civilian captured"
+            } else {
+                "hostile civilian removed because the replacement could not be placed"
+            })
         );
         let galley = sim.game.units.get(attacker).unwrap();
         assert!(!galley.fortified);
@@ -980,12 +990,18 @@ fn galley_melee_captures_an_embarked_civilian_before_attempting_advance() {
             MovementPoints::from_whole(if advance { 3 } else { 4 })
         );
         assert!(!sim.game.units.contains(target));
-        assert!(
+        assert_eq!(
             sim.game.units.iter().any(|(_, u)| u.owner == actor
                 && u.kind == "builder"
                 && u.plot == to
-                && u.embarked)
+                && u.embarked),
+            captured
         );
+        if let Some(occupant) = occupant {
+            let unit = sim.game.units.get(occupant).unwrap();
+            assert_eq!(unit.plot, to);
+            assert_eq!(unit.hp, 100);
+        }
     }
 }
 

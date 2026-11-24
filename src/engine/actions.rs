@@ -2145,23 +2145,26 @@ pub(super) fn spawn_unit_with_origin(
     }
     id
 }
-fn melee_remove_exposed_support(
+fn melee_resolve_noncombat_defender(
     rules: &Ruleset,
     game: &mut Game,
     id: UnitId,
     target: UnitId,
+    capture: bool,
     events: &mut Vec<String>,
 ) {
-    let to = {
-        let defender = game.units.get_mut(target).unwrap();
-        if defender.standing_order.automates_movement() {
-            defender.resume_attention();
-        }
-        defender.plot
-    };
-    // A validated melee attack has positive attacking strength. Its outgoing roll
-    // is generated before the noncombat defeat.
-    crate::tactics::roll_damage_base(&mut game.rng.gameplay);
+    let defender = game.units.get_mut(target).unwrap();
+    let to = defender.plot;
+    if defender.standing_order.automates_movement() {
+        defender.resume_attention();
+    }
+    let stock = rules.id == STOCK_RULESET_ID;
+    let embarked_without_combat =
+        defender.embarked && !rules.units[defender.kind.as_str()].can_fight_while_embarked;
+    // The outgoing roll applies to exposed Support on land or able to fight while embarked.
+    if !capture && (!stock || !embarked_without_combat) {
+        crate::tactics::roll_damage_base(&mut game.rng.gameplay);
+    }
     let (actor, from) = {
         let attacker = game.units.get_mut(id).unwrap();
         attacker.fortified = false;
@@ -2171,12 +2174,24 @@ fn melee_remove_exposed_support(
         }
         (attacker.owner, attacker.plot)
     };
-    let killer = super::defeat::Killer::attack(game, id);
-    game.units.get_mut(target).unwrap().hp = 0;
-    super::defeat::resolve(rules, game, target, &killer, events);
-    events.push(format!("Unit {} defeated Support unit {}", id.0, target.0));
 
-    // Traders, spies and religious units use separate map layers.
+    if capture {
+        crate::tactics::resolve_hostile_civilian_loss(
+            rules,
+            game,
+            target,
+            Some((actor, id)),
+            events,
+        );
+    } else {
+        let killer = super::defeat::Killer::attack(game, id);
+        game.units.get_mut(target).unwrap().hp = 0;
+        super::defeat::resolve(rules, game, target, &killer, events);
+        events.push(format!("Unit {} defeated Support unit {}", id.0, target.0));
+    }
+
+    // Recheck the surface layer after the outcome. Traders, spies and religious
+    // units do not prevent the ordinary movement step.
     if game.units.iter().any(|(other, unit)| {
         unit.plot == to
             && unit.hp > 0
@@ -2192,40 +2207,6 @@ fn melee_remove_exposed_support(
     }) {
         return;
     }
-    // The defeat is complete. Advance only if the ordinary step can be made.
-    if let Ok(plan @ query::movement::StepPlan::Move { .. }) =
-        query::movement::prepare_placement(rules, game, id, to, to)
-    {
-        apply_move(
-            rules,
-            game,
-            actor,
-            &MovementAttempt { unit: id, from, to },
-            plan,
-            events,
-        );
-    }
-}
-
-fn melee_capture_embarked_civilian(
-    rules: &Ruleset,
-    game: &mut Game,
-    id: UnitId,
-    target: UnitId,
-    events: &mut Vec<String>,
-) {
-    let to = game.units.get(target).unwrap().plot;
-    let (actor, from) = {
-        let attacker = game.units.get_mut(id).unwrap();
-        attacker.fortified = false;
-        attacker.fortified_turns = 0;
-        if attacker.standing_order.automates_movement() {
-            attacker.resume_attention();
-        }
-        (attacker.owner, attacker.plot)
-    };
-    // A civilian combat result transfers ownership before the attempt to advance.
-    crate::tactics::resolve_hostile_civilian_loss(rules, game, target, Some((actor, id)), events);
     if let Ok(plan @ query::movement::StepPlan::Move { .. }) =
         query::movement::prepare_placement(rules, game, id, to, to)
     {
@@ -2251,24 +2232,21 @@ fn combat(
 ) {
     let attacker = game.units.get(id).unwrap();
     let attacker_def = &rules.units[attacker.kind.as_str()];
+    let stock = rules.id == STOCK_RULESET_ID;
     if method == crate::tactics::AttackMethod::Melee
         && let AttackTarget::Unit(target) = target
     {
         let defender = game.units.get(target).unwrap();
         let definition = &rules.units[defender.kind.as_str()];
-        if rules.id == crate::content::STOCK_RULESET_ID
+        let capture = stock
             && attacker_def.domain == Domain::Sea
             && defender.embarked
-            && crate::tactics::capturable_civilian(rules, game, target)
-        {
-            melee_capture_embarked_civilian(rules, game, id, target, events);
-            return;
-        }
-        if attacker_def.domain == Domain::Land
+            && crate::tactics::capturable_civilian(rules, game, target);
+        let exposed_support = (stock || attacker_def.domain == Domain::Land)
             && definition.formation_class() == crate::rules::FormationClass::Support
-            && !super::combat_context::has_physical_combat_strength(game, defender, definition)
-        {
-            melee_remove_exposed_support(rules, game, id, target, events);
+            && !super::combat_context::has_physical_combat_strength(game, defender, definition);
+        if capture || exposed_support {
+            melee_resolve_noncombat_defender(rules, game, id, target, capture, events);
             return;
         }
     }
@@ -2288,7 +2266,6 @@ fn combat(
     let def = query::unit_stats(rules, game, id).unwrap();
     let ranged = method != crate::tactics::AttackMethod::Melee;
     let (_, plot, _) = target_data(game, &target).unwrap();
-    let stock = rules.id == crate::content::STOCK_RULESET_ID;
     let melee_cost = if stock && !ranged {
         query::movement::melee_entry_cost(rules, game, id, plot)
             .expect("checked melee attack has a terrain entry cost")

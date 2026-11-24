@@ -367,6 +367,36 @@ fn exposed_support_melee_resolves_defeat_even_when_advance_is_blocked() {
     }
 }
 #[test]
+fn galley_melee_defeats_embarked_support_without_spending_an_attack() {
+    let (r, mut g) = fixture();
+    let from = PlotId(0);
+    let to = g.board.neighbors(from)[0];
+    for plot in [from, to] {
+        g.board.get_mut(plot).unwrap().terrain = Terrain::Coast;
+    }
+    let attacker = unit(&mut g, 0, "galley", from, 53);
+    let target = unit(&mut g, 1, "medic", to, 100);
+    g.units.get_mut(target).unwrap().embarked = true;
+    c6_sim::visibility::refresh_visibility(&r, &mut g);
+    let rng = g.rng.clone();
+    let weariness = g.systems.diplomacy.weariness_by_war.clone();
+    let mut s = sim(r, g);
+    let command = attack(&s, attacker, target);
+    assert!(s.player_view().unwrap().allows(&command).unwrap());
+    execute(&mut s, command);
+
+    assert_clean(&s.game, target);
+    let galley = s.game.units.get(attacker).unwrap();
+    assert_eq!(galley.hp, 53);
+    assert_eq!(galley.plot, to);
+    assert_eq!(galley.movement, c6_sim::MovementPoints::from_whole(9));
+    assert_eq!(galley.attacks_remaining, 1);
+    assert_eq!(galley.experience, 0);
+    assert_eq!(s.game.systems.diplomacy.weariness_by_war, weariness);
+    assert_eq!(s.game.rng, rng);
+}
+
+#[test]
 fn exposed_support_melee_advances_past_units_on_other_map_layers() {
     let (r, mut g) = fixture();
     let from = PlotId(0);
