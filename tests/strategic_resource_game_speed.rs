@@ -5,14 +5,17 @@ mod upgrade_replacement;
 use c6_sim::{
     GameConfig, Simulator,
     civilization::CivilizationSelection,
-    engine::{Command, Currency, complete_city_production},
-    ids::{CityId, DistrictId, PlayerId},
-    model::{District, Governor, Production, Terrain, UnitFormation, UnitOrder},
+    culture::{self, Person, PersonLocation, Target},
+    engine::{Command, Currency, complete_city_production, grant_research},
+    ids::{CityId, DistrictId, PlayerId, PlotId},
+    model::{District, Governor, Improvement, Production, Terrain, UnitFormation, UnitOrder},
     ordinary_content::resource_stockpile_capacity,
-    production::{self, QueueEdit},
+    production::{self, ConstructionStatus, QueueEdit},
     query,
+    research::{self, ResearchKind},
     rules::Ruleset,
     setup::{GameSpeed, new_game_with_roster},
+    systems::SystemCommand,
     unit_economy::{self, UpgradeDiscount, UpgradeFacts},
     visibility,
 };
@@ -137,6 +140,360 @@ fn rejected_without_payment(sim: &mut Simulator, actor: PlayerId, command: &Comm
     let before = sim.snapshot_json().unwrap();
     assert!(sim.execute(actor, command.clone()).is_err());
     assert_eq!(sim.snapshot_json().unwrap(), before);
+}
+
+fn set_iron_deposit(sim: &mut Simulator, plot: PlotId, improvement: Option<(&str, bool)>) {
+    let tile = sim.game.board.get_mut(plot).unwrap();
+    tile.terrain = Terrain::Plains;
+    tile.hills = true;
+    tile.resource = Some("iron".into());
+    tile.improvement = improvement.map(|(kind, pillaged)| Improvement {
+        kind: kind.into(),
+        pillaged,
+    });
+}
+
+fn clear_city_deposits(sim: &mut Simulator, city: CityId) {
+    for &plot in &sim.game.cities.get(city).unwrap().territory {
+        sim.game.board.get_mut(plot).unwrap().resource = None;
+    }
+}
+
+fn select_research(sim: &mut Simulator, actor: PlayerId, technology: &str) {
+    sim.execute(
+        actor,
+        Command::ChooseResearch {
+            technology: technology.into(),
+        },
+    )
+    .unwrap();
+}
+
+fn grant_reveal_technology(sim: &mut Simulator, actor: PlayerId, technology: &str) {
+    assert!(grant_research(&sim.rules, &mut sim.game, actor, technology, false).unwrap());
+    select_research(sim, actor, "pottery");
+}
+
+#[test]
+fn bronze_working_activation_credits_unworked_iron_once_before_recurring_income() {
+    let (mut sim, actor, city) = fixture(GameSpeed::Standard);
+    let other = PlayerId(1);
+    let center = sim.game.cities.get(city).unwrap().plot;
+    clear_city_deposits(&mut sim, city);
+    let mine = sim
+        .game
+        .board
+        .ids()
+        .find(|&plot| {
+            sim.game.board.distance(center, plot).unwrap() == 4
+                && sim.game.board.get(plot).unwrap().owner.is_none()
+        })
+        .unwrap();
+    set_iron_deposit(&mut sim, mine, Some(("mine", false)));
+    sim.game.board.get_mut(mine).unwrap().owner = Some(actor);
+    sim.game
+        .cities
+        .get_mut(city)
+        .unwrap()
+        .territory
+        .insert(mine);
+    visibility::refresh_visibility(&sim.rules, &mut sim.game);
+    let player = sim.game.players.get_mut(actor).unwrap();
+    assert!(player.discovered.contains(&mine));
+    player.technologies.insert("mining".into());
+    assert!(
+        !sim.game
+            .cities
+            .get(city)
+            .unwrap()
+            .worked_plots
+            .contains(&mine)
+    );
+
+    select_research(&mut sim, actor, "bronze_working");
+    let cost = research::remaining_cost(
+        &sim.rules,
+        &sim.game,
+        actor,
+        ResearchKind::Technology,
+        "bronze_working",
+    )
+    .unwrap();
+    sim.game
+        .players
+        .get_mut(actor)
+        .unwrap()
+        .research
+        .investments
+        .insert("bronze_working".into(), cost - 100);
+    sim.execute(actor, train(city, unit("scout"))).unwrap();
+    sim.execute(
+        actor,
+        Command::ChooseCivic {
+            civic: "code_of_laws".into(),
+        },
+    )
+    .unwrap();
+    configuration_fixture::repair(&mut sim, actor);
+    let cap = resource_stockpile_capacity(&sim.rules, &sim.game, actor);
+    set_iron(&mut sim, actor, cap);
+    sim.execute(actor, Command::EndTurn).unwrap();
+
+    select_research(&mut sim, other, "pottery");
+    sim.execute(
+        other,
+        Command::ChooseCivic {
+            civic: "code_of_laws".into(),
+        },
+    )
+    .unwrap();
+    configuration_fixture::repair(&mut sim, other);
+    let report = sim.execute(other, Command::EndTurn).unwrap();
+    assert!(
+        report
+            .events
+            .iter()
+            .any(|event| event == "Researched bronze_working")
+    );
+    assert!(
+        !sim.game
+            .cities
+            .get(city)
+            .unwrap()
+            .worked_plots
+            .contains(&mine)
+    );
+    assert_eq!(iron(&sim, actor), cap + 3);
+    assert_eq!(
+        unit_economy::resource_income(&sim.rules, &sim.game, actor)["iron"],
+        2
+    );
+
+    select_research(&mut sim, actor, "pottery");
+    sim.execute(actor, Command::EndTurn).unwrap();
+    assert_eq!(iron(&sim, actor), cap);
+    sim.execute(other, Command::EndTurn).unwrap();
+    assert_eq!(iron(&sim, actor), cap + 2);
+}
+
+#[test]
+fn revelation_credits_only_explored_owned_extractors_and_updates_fogged_resources() {
+    let (mut sim, actor, city) = fixture(GameSpeed::Standard);
+    let center = sim.game.cities.get(city).unwrap().plot;
+    let center_district = sim.game.board.get(center).unwrap().district.unwrap();
+    let district = install_encampment(&mut sim, city, &[]);
+    let district_plot = sim.game.districts.get(district).unwrap().plot;
+    let plot = sim
+        .game
+        .cities
+        .get(city)
+        .unwrap()
+        .territory
+        .iter()
+        .copied()
+        .find(|&plot| plot != center && plot != district_plot)
+        .unwrap();
+    let hidden: Vec<_> = sim
+        .game
+        .board
+        .ids()
+        .filter(|id| !sim.game.players.get(actor).unwrap().discovered.contains(id))
+        .take(3)
+        .collect();
+    let [fogged, never_seen, foreign]: [PlotId; 3] = hidden.try_into().unwrap();
+    for plot in [center, district_plot] {
+        set_iron_deposit(&mut sim, plot, None);
+    }
+    for plot in [fogged, never_seen, foreign] {
+        set_iron_deposit(&mut sim, plot, Some(("mine", false)));
+        sim.game.board.get_mut(plot).unwrap().owner =
+            Some(if plot == foreign { PlayerId(1) } else { actor });
+    }
+    {
+        let player = sim.game.players.get_mut(actor).unwrap();
+        for plot in [fogged, foreign] {
+            player.discovered.insert(plot);
+            player.known_plots.insert(plot, Default::default());
+        }
+    }
+    let mut updated_memory = sim.game.players.get(actor).unwrap().known_plots[&foreign].clone();
+    updated_memory.resource = Some("iron".into());
+
+    for (construction, district_pillaged, center_pillaged, improvement, expected) in [
+        (
+            ConstructionStatus::Complete,
+            false,
+            false,
+            ("mine", false),
+            4,
+        ),
+        (ConstructionStatus::Placed, false, false, ("mine", true), 2),
+        (ConstructionStatus::Complete, true, true, ("farm", false), 1),
+    ] {
+        let mut attempt = Simulator {
+            rules: sim.rules.clone(),
+            game: sim.game.clone(),
+        };
+        let encampment = attempt.game.districts.get_mut(district).unwrap();
+        encampment.construction = construction;
+        encampment.pillaged = district_pillaged;
+        attempt
+            .game
+            .districts
+            .get_mut(center_district)
+            .unwrap()
+            .pillaged = center_pillaged;
+        set_iron_deposit(&mut attempt, plot, Some(improvement));
+        grant_reveal_technology(&mut attempt, actor, "bronze_working");
+        assert_eq!(iron(&attempt, actor), expected);
+        let view = attempt.player_view().unwrap();
+        assert!(!view.is_visible(foreign));
+        assert_eq!(view.known_plot(foreign), Some(&updated_memory));
+        assert!(view.known_plot(never_seen).is_none());
+        assert!(
+            !grant_research(
+                &attempt.rules,
+                &mut attempt.game,
+                actor,
+                "bronze_working",
+                false
+            )
+            .unwrap()
+        );
+    }
+}
+
+#[test]
+fn revelation_credits_a_world_wonder_site_before_any_production() {
+    let (mut sim, actor, city) = fixture(GameSpeed::Standard);
+    let city_state = sim.game.cities.get(city).unwrap();
+    let plot = city_state
+        .territory
+        .iter()
+        .copied()
+        .find(|&plot| {
+            plot != city_state.plot
+                && !sim
+                    .game
+                    .systems
+                    .geography
+                    .wonders
+                    .values()
+                    .any(|wonder| wonder.tiles.contains(&plot))
+        })
+        .unwrap();
+    clear_city_deposits(&mut sim, city);
+    let tile = sim.game.board.get_mut(plot).unwrap();
+    tile.terrain = Terrain::Plains;
+    tile.hills = true;
+    tile.feature = None;
+    tile.original_vegetation = Default::default();
+    tile.resource = Some("iron".into());
+    tile.improvement = None;
+    sim.game
+        .players
+        .get_mut(actor)
+        .unwrap()
+        .civics
+        .insert("mysticism".into());
+    visibility::refresh_visibility(&sim.rules, &mut sim.game);
+    let mut unplaced = Simulator {
+        rules: sim.rules.clone(),
+        game: sim.game.clone(),
+    };
+    sim.execute(
+        actor,
+        train(
+            city,
+            Production::Wonder {
+                kind: "oracle".into(),
+                plot,
+                layout: Default::default(),
+            },
+        ),
+    )
+    .unwrap();
+    assert_eq!(production::progress(&sim.game, city), 0);
+    assert_eq!(
+        sim.game.world.wonder_sites[&plot].status,
+        ConstructionStatus::Placed
+    );
+    for (attempt, expected) in [(&mut sim, 1), (&mut unplaced, 0)] {
+        grant_reveal_technology(attempt, actor, "bronze_working");
+        let player = attempt.game.players.get(actor).unwrap();
+        assert_eq!(player.available_resource("iron"), expected);
+    }
+}
+
+#[test]
+fn great_person_and_technology_each_credit_their_first_resource_revelation() {
+    let (mut sim, actor, city) = fixture(GameSpeed::Standard);
+    let center = sim.game.cities.get(city).unwrap().plot;
+    let campus = install_encampment(&mut sim, city, &[]);
+    let district = sim.game.districts.get_mut(campus).unwrap();
+    district.kind = "campus".into();
+    district.fortification = None;
+    let plot = district.plot;
+    sim.game.board.get_mut(plot).unwrap().terrain = Terrain::Plains;
+    clear_city_deposits(&mut sim, city);
+    sim.game.board.get_mut(center).unwrap().resource = Some("oil".into());
+    let technology = sim.rules.resources["oil"]
+        .reveal_technology
+        .clone()
+        .unwrap();
+    let activate = |sim: &mut Simulator| {
+        let person = sim.game.systems.culture.people.len() as u32;
+        sim.game.systems.culture.people.push(Person {
+            definition: "james_young".into(),
+            owner: actor,
+            charges: 1,
+            location: PersonLocation::OnMap {
+                embarked: false,
+                plot,
+                movement: c6_sim::MovementPoints::from_whole(4),
+            },
+            activations: 0,
+            charge_grants: Default::default(),
+        });
+        sim.execute(
+            actor,
+            Command::System(SystemCommand::Culture(culture::Command::Activate {
+                person,
+                target: Target::District(campus),
+            })),
+        )
+        .unwrap();
+    };
+    let complete_technology =
+        |sim: &mut Simulator| grant_reveal_technology(sim, actor, &technology);
+
+    for technology_first in [false, true] {
+        let mut attempt = Simulator {
+            rules: sim.rules.clone(),
+            game: sim.game.clone(),
+        };
+        let stock = |sim: &Simulator| {
+            sim.game
+                .players
+                .get(actor)
+                .unwrap()
+                .available_resource("oil")
+        };
+        if technology_first {
+            complete_technology(&mut attempt);
+        } else {
+            activate(&mut attempt);
+        }
+        assert_eq!(stock(&attempt), 1);
+        if technology_first {
+            activate(&mut attempt);
+        } else {
+            complete_technology(&mut attempt);
+        }
+        assert_eq!(stock(&attempt), 2);
+        activate(&mut attempt);
+        assert_eq!(stock(&attempt), 2);
+    }
 }
 
 #[test]

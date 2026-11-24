@@ -211,6 +211,7 @@ pub(super) fn dispatch_event(
             key,
         );
         if !civic {
+            crate::resources::reveal_technology_resources(rules, game, *actor, key);
             crate::resources::note_luxury_revelation(rules, game, key);
         }
         Some(*actor)

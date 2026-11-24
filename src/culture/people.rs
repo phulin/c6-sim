@@ -1870,13 +1870,17 @@ impl EffectActivation {
                         .or_default() += n
                 }
                 PersonEffect::Reveal(key) => {
-                    game.systems
+                    let granted = game
+                        .systems
                         .culture
                         .people_effects
                         .revealed_resources
                         .entry(actor)
                         .or_default()
-                        .insert(key);
+                        .insert(key.clone());
+                    if granted {
+                        crate::resources::resolve_resource_revelation(rules, game, actor, &key);
+                    }
                 }
                 PersonEffect::Relic => {
                     let Target::Slot(location) = target.clone() else {

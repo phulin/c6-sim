@@ -1,9 +1,9 @@
-//! Shared physical resource connections and static luxury availability.
-//! Strategic stock accumulation remains in `unit_economy`.
+//! Physical resource connections, revelation credits and static luxury availability.
+//! Recurring strategic accumulation remains in `unit_economy`.
 use crate::{
     ids::{CityId, PlayerId, PlotId},
     model::{Game, Key, Plot},
-    rules::{ResourceClass, Ruleset},
+    rules::{ResourceClass, ResourceDef, Ruleset},
 };
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -30,6 +30,115 @@ pub(crate) fn resource_revealed(rules: &Ruleset, game: &Game, actor: PlayerId, k
     })
 }
 
+pub(crate) fn reveal_technology_resources(
+    rules: &Ruleset,
+    game: &mut Game,
+    actor: PlayerId,
+    technology: &str,
+) {
+    if rules.id != crate::content::STOCK_RULESET_ID {
+        return;
+    }
+    for (key, definition) in &rules.resources {
+        if definition.reveal_technology.as_deref() == Some(technology) {
+            resolve_resource_revelation(rules, game, actor, key);
+        }
+    }
+}
+
+/// Publish a stock revelation to explored plots and credit each extracting deposit once.
+/// Callers invoke this for each first technology completion or free visibility grant.
+pub(crate) fn resolve_resource_revelation(
+    rules: &Ruleset,
+    game: &mut Game,
+    actor: PlayerId,
+    key: &str,
+) {
+    if rules.id != crate::content::STOCK_RULESET_ID {
+        return;
+    }
+    let Some(definition) = rules.resources.get(key) else {
+        return;
+    };
+    let Some(player) = game.players.get(actor).filter(|player| player.alive) else {
+        return;
+    };
+    if !resource_revealed(rules, game, actor, key) {
+        return;
+    }
+    let mut deposits = 0_i32;
+    let mut memory_updates = Vec::new();
+    for &plot in player.discovered.iter() {
+        let Some(tile) = game
+            .board
+            .get(plot)
+            .filter(|tile| tile.resource.as_deref() == Some(key))
+        else {
+            continue;
+        };
+        if player
+            .known_plots
+            .get(&plot)
+            .is_some_and(|known| known.resource != tile.resource)
+        {
+            memory_updates.push((plot, tile.resource.clone()));
+        }
+        if definition.class == ResourceClass::Strategic
+            && tile.owner == Some(actor)
+            && (extracting_improvement(rules, tile, key, definition)
+                || revelation_district(game, actor, plot, tile))
+        {
+            deposits = deposits.saturating_add(1);
+        }
+    }
+    if deposits == 0 && memory_updates.is_empty() {
+        return;
+    }
+    let player = game.players.get_mut(actor).unwrap();
+    for (plot, resource) in memory_updates {
+        player.known_plots.get_mut(&plot).unwrap().resource = resource;
+    }
+    if deposits > 0 {
+        let stock = player.resources.entry(key.into()).or_default();
+        *stock = stock.saturating_add(deposits);
+    }
+}
+
+fn revelation_district(game: &Game, actor: PlayerId, plot: PlotId, tile: &Plot) -> bool {
+    if let Some(id) = tile.district {
+        return game.districts.get(id).is_some_and(|district| {
+            district.plot == plot
+                && crate::production::district_operational(district)
+                && game
+                    .cities
+                    .get(district.city)
+                    .is_some_and(|city| city.owner == actor)
+        });
+    }
+    // City Centers without a separate district record use the city itself.
+    if tile.city.is_some_and(|id| {
+        game.cities
+            .get(id)
+            .is_some_and(|city| city.owner == actor && city.plot == plot)
+    }) {
+        return true;
+    }
+    // A placed World Wonder already has a complete backing district, even
+    // before Production finishes the Wonder itself.
+    if let Some(site) = game.world.wonder_sites.get(&plot) {
+        return !game.world.pillaged_wonders.contains(&site.kind)
+            && game
+                .cities
+                .get(site.city)
+                .is_some_and(|city| city.owner == actor);
+    }
+    tile.wonder
+        .as_deref()
+        .and_then(|kind| game.world.operational_wonder(kind))
+        .and_then(|id| game.cities.get(id))
+        .is_some_and(|city| city.owner == actor)
+}
+
 #[derive(Clone, Copy)]
 pub(crate) struct DepositConnection<'a> {
     pub key: &'a str,
@@ -48,7 +157,14 @@ fn connected_tile<'p>(rules: &Ruleset, tile: &'p Plot) -> Option<DepositConnecti
             extracting_improvement: false,
         });
     }
-    let improved = tile.improvement.as_ref().is_some_and(|improvement| {
+    extracting_improvement(rules, tile, key, def).then_some(DepositConnection {
+        key,
+        extracting_improvement: true,
+    })
+}
+
+fn extracting_improvement(rules: &Ruleset, tile: &Plot, key: &str, def: &ResourceDef) -> bool {
+    tile.improvement.as_ref().is_some_and(|improvement| {
         if improvement.pillaged {
             return false;
         }
@@ -73,10 +189,6 @@ fn connected_tile<'p>(rules: &Ruleset, tile: &'p Plot) -> Option<DepositConnecti
                         .get(improvement.kind.as_str())
                         .is_some_and(|i| i.valid_resources.iter().any(|k| k == key))
             }
-    });
-    improved.then_some(DepositConnection {
-        key,
-        extracting_improvement: true,
     })
 }
 
