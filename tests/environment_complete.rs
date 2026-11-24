@@ -1797,12 +1797,13 @@ fn paid_power_is_replaced_after_owner_income_and_all_city_production() {
             .research
             .invested("pottery")
     };
-    let production_progress = |game: &Game| {
+    let production_progress_q8 = |game: &Game| {
         game.cities
             .get(second)
             .unwrap()
             .production_bank
-            .invested(&scout)
+            .exact_investment(&scout)
+            .raw_q8()
     };
     let advance = |sim: &mut Simulator| {
         sim.execute(actor, Command::EndTurn).unwrap();
@@ -1823,13 +1824,21 @@ fn paid_power_is_replaced_after_owner_income_and_all_city_production() {
         .buildings
         .install("nuclear_power_plant".into());
     // Completion changes regional Production even before the plant supplies Power.
-    let unpowered_production = query::city_yields(&rules, &before_dispatch, second).production;
+    // The city center contributes 1, the Factory 3 and the Nuclear Power Plant 4.
+    // Displeased Happiness reduces production by 10% in both activations.
+    let production_q8 = |base: i64| base * 256 * 90 / 100;
+    let unpowered_base = 1 + 3 + 4;
+    let unpowered_production_q8 = production_q8(unpowered_base);
+    assert_eq!(
+        query::city_yields(&rules, &before_dispatch, second).production as i64,
+        unpowered_production_q8 * 100 / 256
+    );
     advance(&mut sim);
     assert_eq!(
         science_progress(&sim.game) - initial_science,
         unpowered_science
     );
-    assert_eq!(production_progress(&sim.game), unpowered_production);
+    assert_eq!(production_progress_q8(&sim.game), unpowered_production_q8);
     assert!(
         sim.game
             .districts
@@ -1846,19 +1855,23 @@ fn paid_power_is_replaced_after_owner_income_and_all_city_production() {
 
     production::select(&rules, &mut sim.game, first, scout.clone()).unwrap();
     let initial_science = science_progress(&sim.game);
-    let initial_production = production_progress(&sim.game);
+    let initial_production_q8 = production_progress_q8(&sim.game);
     let powered_science = science_income(&sim.game);
-    let powered_production = query::city_yields(&rules, &sim.game, second).production;
+    let powered_factory_bonus = 3;
+    let powered_production_q8 = production_q8(unpowered_base + powered_factory_bonus);
     assert!(powered_science > unpowered_science);
-    assert!(powered_production > unpowered_production);
+    assert_eq!(
+        query::city_yields(&rules, &sim.game, second).production as i64,
+        powered_production_q8 * 100 / 256
+    );
     advance(&mut sim);
     assert_eq!(
         science_progress(&sim.game) - initial_science,
         powered_science
     );
     assert_eq!(
-        production_progress(&sim.game) - initial_production,
-        powered_production
+        production_progress_q8(&sim.game) - initial_production_q8,
+        powered_production_q8
     );
     assert_eq!(effective_power(&rules, &sim.game, second).supplied, 0);
     assert_eq!(sim.game.world.co2, 768);

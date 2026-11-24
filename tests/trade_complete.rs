@@ -2767,18 +2767,25 @@ fn religious_community_pays_live_gold_on_international_routes_from_its_city() {
     assert_eq!(quote_gold(&game, foreign), international_base + 600);
 
     let city_gold = |game: &Game| c6_sim::query::city_yields(&rules, game, origin).gold;
-    let before = city_gold(&game);
+    let palace_gold = 500;
+    assert_eq!(city_gold(&game), palace_gold);
     let route = start(&rules, &mut game, trader, foreign);
     let route_gold =
         |game: &Game| trade::route_yields(&rules, game, game.trade_routes.get(route).unwrap()).gold;
     assert_eq!(route_gold(&game), international_base + 600);
-    assert_eq!(city_gold(&game), before + route_gold(&game));
+    assert_eq!(
+        city_gold(&game),
+        stock_city_gold_projection(palace_gold + route_gold(&game))
+    );
     assert_eq!(c6_sim::religion::city_yields(&rules, &game, origin).gold, 0);
 
     let district = game.districts.get_mut(site).unwrap();
     district.buildings.set_pillaged("stave_church", true);
     assert_eq!(route_gold(&game), international_base + 400);
-    assert_eq!(city_gold(&game), before + route_gold(&game));
+    assert_eq!(
+        city_gold(&game),
+        stock_city_gold_projection(palace_gold + route_gold(&game))
+    );
     assert_eq!(
         c6_sim::city_economy::specialist_yields(&rules, &game, origin).faith,
         200
@@ -2797,7 +2804,7 @@ fn religious_community_pays_live_gold_on_international_routes_from_its_city() {
     let unemployed_gold = 50;
     assert_eq!(
         city_gold(&game),
-        before + route_gold(&game) + unemployed_gold
+        stock_city_gold_projection(palace_gold + route_gold(&game) + unemployed_gold)
     );
 
     let district = game.districts.get_mut(site).unwrap();
@@ -2805,7 +2812,16 @@ fn religious_community_pays_live_gold_on_international_routes_from_its_city() {
     district.buildings.set_pillaged("stave_church", false);
     c6_sim::city_economy::assign_citizens(&rules, &mut game, origin);
     assert_eq!(route_gold(&game), international_base + 600);
-    assert_eq!(city_gold(&game), before + route_gold(&game));
+    assert_eq!(
+        city_gold(&game),
+        stock_city_gold_projection(palace_gold + route_gold(&game))
+    );
+}
+
+fn stock_city_gold_projection(unscaled_gold: i32) -> i32 {
+    // City Gold enters Q8 after local and route yields have been added together.
+    let gold_q8 = unscaled_gold * 256 / 100;
+    gold_q8 * 100 / 256
 }
 
 #[test]
@@ -2875,9 +2891,10 @@ fn reform_the_coinage_pays_live_gold_for_foreign_specialty_districts() {
         .insert(neighbor, golden.clone());
     assert_eq!(quote(&rules, &game, foreign), base_foreign);
     game.systems.environment.eras.insert(actor, golden);
+    let dedication_gold = 600;
     let expected = base_foreign
         + Yields {
-            gold: 600,
+            gold: dedication_gold,
             ..Yields::ZERO
         };
     for (age, foreign_yields) in [
@@ -2917,12 +2934,16 @@ fn reform_the_coinage_pays_live_gold_for_foreign_specialty_districts() {
     );
 
     let city_gold = |game: &Game| c6_sim::query::city_yields(&rules, game, origin).gold;
-    let before = city_gold(&game);
+    let local_gold = 500 + 50; // Palace and one unemployed citizen.
+    assert_eq!(city_gold(&game), local_gold);
     let route = start(&rules, &mut game, trader, foreign);
     let route_yields =
         |game: &Game| trade::route_yields(&rules, game, game.trade_routes.get(route).unwrap());
     assert_eq!(route_yields(&game), expected);
-    assert_eq!(city_gold(&game) - before, expected.gold);
+    assert_eq!(
+        city_gold(&game),
+        stock_city_gold_projection(local_gold + expected.gold)
+    );
     let lavra = game.board.get(PlotId(7)).unwrap().district.unwrap();
     game.districts.get_mut(lavra).unwrap().pillaged = true;
     assert_eq!(route_yields(&game).gold, expected.gold - 300);
@@ -2934,7 +2955,6 @@ fn reform_the_coinage_pays_live_gold_for_foreign_specialty_districts() {
         let player = game.players.get_mut(actor).unwrap();
         player.research.selected = Some("pottery".into());
         player.civic_research.selected = Some("code_of_laws".into());
-        let opening_gold = player.gold.cents();
         let mut sim = Simulator {
             rules: Arc::new(rules.clone()),
             game,
@@ -2950,12 +2970,12 @@ fn reform_the_coinage_pays_live_gold_for_foreign_specialty_districts() {
             .unwrap();
         }
         next_activation(&mut sim, actor);
-        sim.game.players.get(actor).unwrap().gold.cents() - opening_gold
+        sim.game.players.get(actor).unwrap().gold
     };
-    assert_eq!(
-        settle(game.clone(), Age::Heroic) - settle(game, Age::Normal),
-        expected.gold - base_foreign.gold
-    );
+    let heroic_balance = settle(game.clone(), Age::Heroic);
+    let mut expected_heroic_balance = settle(game, Age::Normal);
+    expected_heroic_balance.add_cents(i64::from(dedication_gold));
+    assert_eq!(heroic_balance, expected_heroic_balance);
 }
 
 #[test]
