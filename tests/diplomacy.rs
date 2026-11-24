@@ -12,6 +12,8 @@ use c6_sim::{
 };
 use std::sync::Arc;
 
+#[path = "support/policy_configuration.rs"]
+mod configuration_fixture;
 #[path = "support/owner_activation.rs"]
 mod owner_activation;
 
@@ -579,6 +581,147 @@ fn suzerain_can_overtake_an_earlier_tie_after_amani_establishes() {
     game.players.get_mut(b).unwrap().envoys.insert(cs, 6);
     assert_eq!(d::suzerain(&game, cs), None);
 }
+#[test]
+fn stock_reconquest_uses_the_occupation_flag_after_peace_and_in_fog() {
+    let (rules, mut game) = fixture();
+    let (actor, target, third_party) = (PlayerId(0), PlayerId(1), PlayerId(2));
+    let plot = game
+        .board
+        .ids()
+        .find(|&plot| {
+            game.board.get(plot).unwrap().city.is_none()
+                && !game.players.get(actor).unwrap().visible.contains(&plot)
+        })
+        .unwrap();
+    let home = game
+        .board
+        .ids()
+        .find(|&candidate| {
+            game.board.get(candidate).unwrap().city.is_none()
+                && game
+                    .board
+                    .distance(candidate, plot)
+                    .is_some_and(|distance| distance > 5)
+        })
+        .unwrap();
+    city(&mut game, actor, home, 3);
+    let captured = city(&mut game, target, plot, 3);
+    game.cities.get_mut(captured).unwrap().founder = actor;
+    game.players
+        .get_mut(actor)
+        .unwrap()
+        .civics
+        .insert("defensive_tactics".into());
+    act(&rules, &mut game, actor, Command::Denounce { target });
+    game.turn = 5;
+    let order = Command::DeclareWar {
+        target,
+        casus_belli: CasusBelli::Reconquest,
+    };
+    let engine_order =
+        c6_sim::Command::System(c6_sim::systems::SystemCommand::Diplomacy(order.clone()));
+    let mut sim = Simulator {
+        rules: Arc::new(rules),
+        game,
+    };
+
+    configuration_fixture::repair(&mut sim, actor);
+
+    let check = |sim: &Simulator, expected| {
+        let view = sim.player_view().unwrap();
+        assert!(!sim.game.players.get(actor).unwrap().visible.contains(&plot));
+        assert_eq!(view.diplomatic_availability(&order), expected);
+        assert_eq!(view.allows(&engine_order).unwrap(), expected.is_some());
+        assert_eq!(
+            view.diplomatic_scope_options(d::DecisionScope::Relationship(target))
+                .into_iter()
+                .find(|family| family.choices.contains(&engine_order))
+                .map(|family| family.availability),
+            expected
+        );
+        assert_eq!(
+            d::validate(&sim.rules, &sim.game, actor, &order).is_ok(),
+            expected.is_some()
+        );
+    };
+
+    check(&sim, None);
+    d::record_city_capture(&mut sim.game, target, captured, actor);
+    check(&sim, None);
+
+    let city = sim.game.cities.get_mut(captured).unwrap();
+    city.founder = third_party;
+    city.occupied = true;
+    city.owner_before_occupation = Some(third_party);
+    check(&sim, None);
+
+    let city = sim.game.cities.get_mut(captured).unwrap();
+    city.owner_before_occupation = Some(actor);
+    check(&sim, Some(Availability::Known));
+
+    let city = sim.game.cities.get_mut(captured).unwrap();
+    city.occupied = false;
+    check(&sim, None);
+
+    act(
+        &sim.rules,
+        &mut sim.game,
+        target,
+        Command::DeclareWar {
+            target: actor,
+            casus_belli: CasusBelli::Surprise,
+        },
+    );
+    sim.game.systems.pending_captures.insert(
+        captured,
+        c6_sim::systems::PendingCapture {
+            captor: target,
+            previous_owner: actor,
+        },
+    );
+    sim.game.active_player = target;
+    sim.execute(
+        target,
+        c6_sim::Command::System(c6_sim::systems::SystemCommand::ResolveCapturedCity {
+            city: captured,
+            disposition: c6_sim::systems::CaptureDisposition::Keep,
+        }),
+    )
+    .unwrap();
+    assert!(sim.game.cities.get(captured).unwrap().occupied);
+
+    sim.game.turn = 15;
+    let peace = Terms {
+        peace: true,
+        ..Terms::default()
+    };
+    accept_border_agreement(
+        &sim.rules,
+        &mut sim.game,
+        actor,
+        target,
+        peace.clone(),
+        peace,
+        10,
+    );
+    assert!(!sim.game.cities.get(captured).unwrap().occupied);
+
+    sim.game.active_player = actor;
+    sim.game.turn = 40;
+    check(&sim, None);
+    act(
+        &sim.rules,
+        &mut sim.game,
+        actor,
+        Command::Denounce { target },
+    );
+    check(&sim, None);
+    sim.game.turn += 5;
+    check(&sim, Some(Availability::Known));
+    sim.execute(actor, engine_order).unwrap();
+    assert!(c6_sim::systems::is_at_war(&sim.game, actor, target));
+}
+
 #[test]
 fn formal_war_waits_five_turns_and_peace_requires_ten_turns() {
     let (rules, mut game) = fixture_with_barbarians(true);

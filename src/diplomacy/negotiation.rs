@@ -1204,6 +1204,17 @@ fn stock_occupation_pairs(game: &Game) -> impl Iterator<Item = (PlayerId, Player
     })
 }
 
+pub(super) fn has_stock_occupation(game: &Game, occupier: PlayerId, previous: PlayerId) -> bool {
+    game.systems
+        .diplomacy
+        .grievance_occupations
+        .as_ref()
+        .map_or_else(
+            || stock_occupation_pairs(game).any(|pair| pair == (occupier, previous)),
+            |occupations| occupations.contains(&directed_key(occupier, previous)),
+        )
+}
+
 pub(crate) fn preserve_stock_grievance_occupations(game: &mut Game) {
     if game.ruleset_id == crate::content::STOCK_RULESET_ID
         && game.systems.diplomacy.grievance_occupations.is_none()

@@ -2183,6 +2183,7 @@ fn validate_casus_belli(
                     .iter()
                     .any(|c| c.by == target && c.victim == actor)
         }
+        CasusBelli::Reconquest if stock_deals(game) => has_stock_occupation(game, target, actor),
         CasusBelli::Reconquest => game.systems.diplomacy.conquests.iter().any(|c| {
             c.founder == actor
                 && game

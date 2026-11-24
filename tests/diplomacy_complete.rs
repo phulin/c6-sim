@@ -471,8 +471,10 @@ fn advanced_war_types_enforce_civics_and_actual_predicates() {
                 d::record_conversion(&mut g, PlayerId(1), id);
             }
             CasusBelli::Reconquest => {
-                let city = city(&mut g, 1, 0, 5);
-                d::record_city_capture(&mut g, PlayerId(1), city, PlayerId(0));
+                let id = city(&mut g, 1, 0, 5);
+                let city = g.cities.get_mut(id).unwrap();
+                city.occupied = true;
+                city.owner_before_occupation = Some(PlayerId(0));
             }
             CasusBelli::Colonial => {
                 g.players.get_mut(PlayerId(0)).unwrap().era = Era::Medieval;
@@ -1857,8 +1859,10 @@ fn joining_an_ongoing_war_inherits_its_casus_without_fabricating_a_denouncement(
     assert!(g.systems.diplomacy.denouncements.is_empty());
 }
 #[test]
-fn peaceful_city_gifts_do_not_fabricate_reconquest_justification() {
-    let (r, mut g) = fixture();
+fn authored_peaceful_city_gifts_do_not_fabricate_reconquest_justification() {
+    let (mut r, mut g) = fixture();
+    r.id = "authored-reconquest".into();
+    g.ruleset_id.clone_from(&r.id);
     let gifted = city(&mut g, 1, 0, 5);
     act(
         &r,
@@ -2093,7 +2097,7 @@ fn a_broken_promise_can_justify_formal_war_without_an_extra_denouncement() {
     );
 }
 #[test]
-fn reconquest_survives_intervening_free_city_ownership_without_genocide_grievances() {
+fn stock_free_city_capture_requires_an_occupation_to_justify_reconquest() {
     let (r, mut g) = fixture();
     let free = g.players.insert(Player {
         name: "Free Cities".into(),
@@ -2122,7 +2126,7 @@ fn reconquest_survives_intervening_free_city_ownership_without_genocide_grievanc
                 casus_belli: CasusBelli::Reconquest
             }
         )
-        .is_ok()
+        .is_err()
     );
     assert_eq!(d::grievances(&g, PlayerId(2), PlayerId(1)), 0);
 }

@@ -433,7 +433,7 @@ impl<'a> BorrowedDiplomacy<'a> {
 
     fn war(&self, facts: &PeerFacts<'_>, cause: CasusBelli) -> Option<Admission> {
         let target = facts.target;
-        facts.war_availability(
+        let availability = facts.war_availability(
             self.rules,
             cause,
             || {
@@ -458,7 +458,12 @@ impl<'a> BorrowedDiplomacy<'a> {
                 )
             },
             || crate::environment::golden_war_available(self.game, self.actor),
-        )
+        )?;
+        if cause == CasusBelli::Reconquest && self.rules.id == crate::content::STOCK_RULESET_ID {
+            has_stock_occupation(self.game, target, self.actor).then_some(Admission::Known)
+        } else {
+            Some(availability)
+        }
     }
 
     fn deal_options(
