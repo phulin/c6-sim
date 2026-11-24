@@ -20,6 +20,7 @@ pub(crate) struct Cell {
     pub(crate) circle: Circle,
     pub(crate) links: Vec<usize>,
     pub(crate) is_region: bool,
+    pub(crate) is_chokepoint: bool,
     pub(crate) region_pairs: Vec<[usize; 2]>,
 }
 
@@ -54,6 +55,7 @@ impl DualGraph {
                 circle,
                 links,
                 is_region: false,
+                is_chokepoint: false,
                 region_pairs: Vec::new(),
             });
             accepted_faces.push(face);
@@ -141,6 +143,7 @@ impl DualGraph {
                 else {
                     continue;
                 };
+                self.cells[choke].is_chokepoint = true;
                 self.cells[choke].region_pairs.push([a, b]);
                 if a != choke && !self.cells[a].links.contains(&choke) {
                     self.cells[choke].links.push(a);
@@ -155,7 +158,7 @@ impl DualGraph {
     }
 
     pub(crate) fn remove_unused_cells(&mut self) {
-        self.remove_cells_where(|cell| !cell.is_region && cell.region_pairs.is_empty());
+        self.remove_cells_where(|cell| !cell.is_region && !cell.is_chokepoint);
     }
 
     pub(crate) fn merge_regions(&mut self) {
@@ -189,7 +192,7 @@ impl DualGraph {
         // Reverse the scan so max_by_key's last tie is the first dense index.
         (0..self.cells.len())
             .rev()
-            .filter(|&index| !processed[index] && !self.cells[index].region_pairs.is_empty())
+            .filter(|&index| !processed[index] && self.cells[index].is_chokepoint)
             .max_by_key(|&index| self.cells[index].circle.radius)
     }
 
@@ -199,7 +202,7 @@ impl DualGraph {
         let radius_b = self.cells[b].circle.radius;
         if [a, b].into_iter().any(|endpoint| {
             let cell = &self.cells[endpoint];
-            !cell.region_pairs.is_empty() && cell.circle.radius > radius
+            cell.is_chokepoint && cell.circle.radius > radius
         }) {
             return None;
         }
@@ -402,6 +405,7 @@ mod tests {
                     },
                     links: links.to_vec(),
                     is_region: false,
+                    is_chokepoint: false,
                     region_pairs: Vec::new(),
                 })
                 .collect(),
@@ -557,6 +561,8 @@ mod tests {
         graph.cells[3].is_region = true;
         graph.find_chokepoints();
 
+        assert!(graph.cells[2].is_chokepoint);
+        assert!(graph.cells[0].is_chokepoint);
         assert_eq!(graph.cells[2].region_pairs, [[0, 3]]);
         assert_eq!(graph.cells[2].links, [3, 1, 0]);
         assert_eq!(graph.cells[0].region_pairs, [[0, 3]]);
@@ -581,6 +587,7 @@ mod tests {
             (512, &[0, 1]),
         ]);
         graph.cells[1].is_region = true;
+        graph.cells[1].is_chokepoint = true;
         graph.cells[1].region_pairs = vec![[3, 2]];
         graph.cells[2].region_pairs = vec![[0, 1], [1, 0], [3, 1], [0, 3], [1, 3], [3, 0]];
         graph.merge_cells(1, 0, 2);
@@ -589,6 +596,7 @@ mod tests {
         assert_eq!(graph.cells[1].links, [0]);
         assert_eq!(graph.cells[2].links, [0, 0]);
         assert!(!graph.cells[0].is_region);
+        assert!(!graph.cells[0].is_chokepoint);
         assert!(graph.cells[0].region_pairs.is_empty());
         assert_eq!(
             graph.cells[1].region_pairs,
@@ -600,6 +608,7 @@ mod tests {
     fn merge_uses_inclusive_thresholds_and_retries_shifted_pairs() {
         let mut graph = graph(&[(1024, &[]), (512, &[]), (460, &[]), (500, &[])]);
         graph.cells[0].is_region = true;
+        graph.cells[2].is_chokepoint = true;
         graph.cells[2].region_pairs = vec![[0, 1], [1, 3]];
         assert_eq!(graph.merge_direction(2, [0, 1]), Some((1, 0)));
 
@@ -607,10 +616,10 @@ mod tests {
         assert_eq!(graph.merge_direction(2, [0, 1]), None);
         graph.cells[2].circle.radius += 1;
 
-        graph.cells[3].region_pairs.push([1, 3]);
+        graph.cells[3].is_chokepoint = true;
         assert_eq!(graph.largest_unprocessed_choke(&[false; 4]), Some(3));
         assert_eq!(graph.merge_direction(2, [1, 3]), None);
-        graph.cells[3].region_pairs.clear();
+        graph.cells[3].is_chokepoint = false;
 
         graph.merge_regions();
         assert_eq!(graph.cells.len(), 1);
@@ -621,7 +630,9 @@ mod tests {
     #[test]
     fn merge_equal_radii_prefers_first_choke_and_ordered_first_endpoint() {
         let mut graph = graph(&[(512, &[]), (512, &[]), (512, &[])]);
+        graph.cells[0].is_chokepoint = true;
         graph.cells[0].region_pairs.push([1, 0]);
+        graph.cells[2].is_chokepoint = true;
         graph.cells[2].region_pairs.push([2, 1]);
         assert_eq!(graph.largest_unprocessed_choke(&[false; 3]), Some(0));
         assert_eq!(
@@ -632,5 +643,20 @@ mod tests {
 
         graph.merge_regions();
         assert!(graph.cells.is_empty());
+    }
+
+    #[test]
+    fn losing_a_pair_leaves_other_choke_flags_active_even_at_zero_radius() {
+        let mut graph = graph(&[(0, &[]), (512, &[]), (512, &[])]);
+        graph.cells[0].is_chokepoint = true;
+        graph.cells[0].region_pairs.push([1, 2]);
+        graph.cells[2].is_chokepoint = true;
+        graph.cells[2].region_pairs.push([1, 2]);
+
+        graph.merge_regions();
+        assert_eq!(graph.cells.len(), 2);
+        assert!(graph.cells[0].is_chokepoint);
+        assert!(graph.cells[0].region_pairs.is_empty());
+        assert_eq!(graph.largest_unprocessed_choke(&[false; 2]), Some(0));
     }
 }
