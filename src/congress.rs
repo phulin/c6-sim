@@ -1,6 +1,12 @@
 //! World Congress resolutions, emergencies, and scored competitions.
 //! See `docs/diplomacy.md#world-congress`.
-use crate::{ids::*, model::*, rules::Ruleset, yields::Yields};
+use crate::{
+    ids::*,
+    model::*,
+    religion::{ReligionSymbol, religion_symbol},
+    rules::Ruleset,
+    yields::Yields,
+};
 use serde::{Deserialize, Serialize};
 use std::{borrow::Cow, collections::BTreeMap};
 mod catalog;
@@ -700,6 +706,7 @@ impl TargetTally {
 }
 
 fn stock_ordinary_ballot_outcome(
+    game: &Game,
     ballots: &[(PlayerId, &Ballot)],
     remaining_favor: &BTreeMap<PlayerId, i32>,
     targets: &OpeningTargets,
@@ -732,11 +739,37 @@ fn stock_ordinary_ballot_outcome(
     };
     // Both sides use the A-side supporters of a target for its Favor comparison.
     let favor = |target: &Target| side_a.get(target).copied().unwrap_or_default();
+    let compare_support =
+        |(target, tally): (&Target, &TargetTally),
+         (other, other_tally): (&Target, &TargetTally)| {
+            tally
+                .votes
+                .cmp(&other_tally.votes)
+                .then_with(|| favor(target).compare_favor(favor(other)))
+        };
+    let entries = tallies.iter().map(|(&target, tally)| (target, tally));
+    let best = entries
+        .clone()
+        .max_by(|&a, &b| compare_support(a, b))
+        .unwrap();
+    let finalists = entries
+        .filter(|&entry| compare_support(entry, best).is_eq())
+        .map(|(target, _)| target);
+    let religion_index = |id| religion_symbol(game, id).map(ReligionSymbol::native_order);
+    // Use founding IDs for the entire tie if any finalist lacks a saved symbol.
+    let use_religion_indices = finalists
+        .clone()
+        .all(|target| !matches!(target, Target::Religion(id) if religion_index(*id).is_none()));
     let target_index = |target: &Target| {
         match target {
             Target::Player(actor) => return actor.0 as usize,
-            // Founding tracks religion IDs and names without a stock definition index.
-            Target::Religion(religion) => return religion.0 as usize,
+            Target::Religion(religion) => {
+                return if use_religion_indices {
+                    religion_index(*religion).unwrap()
+                } else {
+                    religion.0 as usize
+                };
+            }
             _ => {}
         }
         let index = match targets {
@@ -745,19 +778,9 @@ fn stock_ordinary_ballot_outcome(
         };
         index.unwrap_or(usize::MAX)
     };
-    let target = tallies
-        .iter()
-        .map(|(&target, tally)| (target, tally))
-        .max_by(|&(target, tally), &(other, other_tally)| {
-            tally
-                .votes
-                .cmp(&other_tally.votes)
-                .then_with(|| favor(target).compare_favor(favor(other)))
-                .then_with(|| target_index(other).cmp(&target_index(target)))
-                .then_with(|| other.cmp(target))
-        })
-        .unwrap()
-        .0;
+    let target = finalists
+        .min_by_key(|&target| (target_index(target), target))
+        .unwrap();
     (side, target.clone())
 }
 
@@ -936,6 +959,7 @@ fn resolve(rules: &Ruleset, game: &mut Game) -> Vec<String> {
                     return None;
                 }
                 Some(stock_ordinary_ballot_outcome(
+                    game,
                     &ballots,
                     &remaining_favor,
                     &targets,
@@ -1422,6 +1446,103 @@ mod tests {
                 (expected.0, &Target::Currency(expected.1.into()))
             );
         }
+    }
+
+    fn stock_world_religion_session() -> (Ruleset, Game, [Target; 3]) {
+        use crate::religion::{CustomReligionSymbol, NamedReligionSymbol};
+
+        let (rules, mut game) = regular_session(Resolution::WorldReligion);
+        game.systems.congress.stock_regular_session = Some(game.turn);
+        let religions = [
+            (
+                PlayerId(0),
+                "First Faith",
+                Some(ReligionSymbol::Custom(CustomReligionSymbol::Four)),
+            ),
+            (
+                PlayerId(1),
+                "Buddhism",
+                Some(ReligionSymbol::Named(NamedReligionSymbol::Buddhism)),
+            ),
+            (PlayerId(2), "Catholicism", None),
+        ];
+        let targets = religions.map(|(founder, name, symbol)| {
+            let id = game.world.religions.insert(Religion {
+                founder,
+                name: name.into(),
+                ..Default::default()
+            });
+            if let Some(symbol) = symbol {
+                game.systems.religion.religion_symbols.insert(id, symbol);
+            }
+            Target::Religion(id)
+        });
+        (rules, game, targets)
+    }
+
+    #[test]
+    fn stock_world_religion_ties_rank_saved_symbols_after_group_favor() {
+        use Side::{A, B};
+
+        for (side, third_votes, fourth_target, fourth_votes, save_symbols, expected) in [
+            (A, 1, 2, 1, true, 1),
+            (B, 1, 2, 1, true, 1),
+            // The third religion lacks a saved symbol and ties on votes and A-side Favor.
+            (B, 2, 2, 1, true, 0),
+            // A-side Favor can settle the B-side tie before any symbol comparison.
+            (B, 1, 0, 2, true, 0),
+            (B, 1, 2, 1, false, 0),
+        ] {
+            let (rules, mut game, targets) = stock_world_religion_session();
+            assert!(open_voting(&rules, &mut game, &mut vec![]));
+            let other = if side == A { B } else { A };
+            for (actor, (side, target, votes)) in [
+                (side, 0, 2),
+                (side, 1, 2),
+                (side, 2, third_votes),
+                (other, fourth_target, fourth_votes),
+            ]
+            .into_iter()
+            .enumerate()
+            {
+                if actor == 3 {
+                    if !save_symbols {
+                        game.systems.religion.religion_symbols.clear();
+                    }
+                    let save = serde_json::to_string(&game).unwrap();
+                    game = serde_json::from_str(&save).unwrap();
+                    validate_state(&rules, &game).unwrap();
+                }
+                let actor = PlayerId(actor as u32);
+                game.players.get_mut(actor).unwrap().diplomatic_favor = vote_cost(votes) as i32;
+                let command = Command::Vote {
+                    agenda: 0,
+                    side,
+                    target: targets[target].clone(),
+                    votes,
+                };
+                validate(&rules, &game, actor, &command).unwrap();
+                apply(&rules, &mut game, actor, command);
+            }
+            let result = game.systems.congress.history.last().unwrap();
+            assert_eq!((result.side, &result.target), (side, &targets[expected]));
+        }
+    }
+
+    #[test]
+    fn stock_world_religion_defaults_to_first_founded_after_founder_defeat() {
+        let (rules, mut game, targets) = stock_world_religion_session();
+        crate::lifecycle::eliminate_player(&rules, &mut game, PlayerId(0));
+        assert!(open_voting(&rules, &mut game, &mut vec![]));
+        assert_eq!(
+            ballot_options(&rules, &game, PlayerId(1))[0].targets,
+            targets
+        );
+
+        game.phase = Phase::Decisions;
+        resolve(&rules, &mut game);
+        let result = game.systems.congress.history.last().unwrap();
+        assert_eq!((result.side, &result.target), (Side::A, &targets[0]));
     }
 
     #[test]
