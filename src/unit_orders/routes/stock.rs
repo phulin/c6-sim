@@ -216,6 +216,7 @@ pub(super) fn plan(
                 children: Vec::new(),
             },
         )]),
+        renewed_allowances: BTreeMap::new(),
         open: StockOpen(VecDeque::from([(label.priority, origin)])),
         work_remaining: MAX_EXPANDED_STATES,
     };
@@ -238,6 +239,7 @@ struct Search<'a, 'r> {
     has_moved: bool,
     destination: PlotId,
     records: BTreeMap<Key, Record>,
+    renewed_allowances: BTreeMap<Position, Option<MovementPoints>>,
     open: StockOpen<Key>,
     work_remaining: usize,
 }
@@ -322,13 +324,21 @@ impl Search<'_, '_> {
             } else {
                 edge.position
             };
-            let allowance = movement::stock_route_allowance(
-                self.search.rules,
-                self.search.facts,
-                &self.search.members,
-                allowance_at.plot,
-                allowance_at.embarked,
-            )?;
+            // The query projects every member onto this position before
+            // reading its stats. Other inputs stay fixed for the search.
+            let allowance = self
+                .renewed_allowances
+                .entry(allowance_at)
+                .or_insert_with(|| {
+                    movement::stock_route_allowance(
+                        self.search.rules,
+                        self.search.facts,
+                        &self.search.members,
+                        allowance_at.plot,
+                        allowance_at.embarked,
+                    )
+                });
+            let allowance = (*allowance)?;
             if allowance.is_empty() {
                 return None;
             }
