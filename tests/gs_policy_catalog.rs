@@ -118,6 +118,7 @@ fn end_turn(s: &mut Simulator) {
         s.execute(actor, command).unwrap();
     }
     s.execute(actor, Command::EndTurn).unwrap();
+    crate::end_free_cities_turn_if_active(s);
 }
 
 #[test]

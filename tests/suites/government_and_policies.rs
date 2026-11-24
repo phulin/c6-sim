@@ -25,3 +25,12 @@ mod policy_expansion;
 mod standard_policy_effects;
 #[path = "../tier4_governments.rs"]
 mod tier4_governments;
+
+fn end_free_cities_turn_if_active(sim: &mut c6_sim::Simulator) {
+    use c6_sim::{Command, model::PlayerKind};
+
+    let actor = sim.game.active_player;
+    if sim.game.players.get(actor).unwrap().kind == PlayerKind::FreeCities {
+        sim.execute(actor, Command::EndTurn).unwrap();
+    }
+}

@@ -1197,6 +1197,7 @@ fn deferred_ancestral_hall_builder_uses_current_policy_on_snapshot_replay() {
         sim.execute(ACTOR, Command::EndTurn).unwrap();
         configuration_fixture::repair(sim, PlayerId(1));
         sim.execute(PlayerId(1), Command::EndTurn).unwrap();
+        crate::end_free_cities_turn_if_active(sim);
         assert!(ordinary_content::pending_unit_grants(&sim.game, ACTOR).is_empty());
         let charges: Vec<_> = sim
             .game
@@ -1254,6 +1255,7 @@ fn agency_blocked_deployment_retries_and_imported_inventory_never_synthesizes_re
     s.execute(ACTOR, Command::EndTurn).unwrap();
     configuration_fixture::repair(&mut s, PlayerId(1));
     s.execute(PlayerId(1), Command::EndTurn).unwrap();
+    crate::end_free_cities_turn_if_active(&mut s);
     assert!(ordinary_content::pending_unit_grants(&s.game, ACTOR).is_empty());
     assert_eq!(
         s.game

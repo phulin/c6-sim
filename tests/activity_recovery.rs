@@ -208,6 +208,17 @@ fn all_owners_heal_at_round_close_and_refresh_movement_on_their_activation() {
         sim.game.units.get_mut(id).unwrap().movement = c6_sim::MovementPoints::ZERO;
         sim.execute(owner, Command::EndTurn).unwrap();
     }
+    let free_cities = sim
+        .game
+        .players
+        .iter()
+        .find_map(|(id, p)| (p.kind == PlayerKind::FreeCities).then_some(id))
+        .unwrap();
+    assert_eq!(sim.game.turn, 1);
+    for id in [first, other, last_unit] {
+        assert_eq!(sim.game.units.get(id).unwrap().hp, 40);
+    }
+    sim.execute(free_cities, Command::EndTurn).unwrap();
     assert_eq!(sim.game.turn, 2);
     assert_eq!(sim.game.active_player, OWNER);
     for id in [first, other, last_unit] {

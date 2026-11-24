@@ -280,6 +280,13 @@ fn recover_next_activation(sim: &mut Simulator, actor: PlayerId, cs: PlayerId) {
         .unwrap();
     }
     sim.execute(cs, Command::EndTurn).unwrap();
+    let free_cities = sim
+        .game
+        .players
+        .iter()
+        .find_map(|(id, p)| (p.kind == PlayerKind::FreeCities).then_some(id))
+        .unwrap();
+    sim.execute(free_cities, Command::EndTurn).unwrap();
     assert_eq!(sim.game.active_player, actor);
 }
 

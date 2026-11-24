@@ -6,7 +6,7 @@ use c6_sim::{
     Command, MovementPoints as Mp, Simulator,
     content::stock_ruleset,
     ids::{PlayerId, PlotId, UnitId},
-    model::{Terrain, Unit},
+    model::{PlayerKind, Terrain, Unit},
     query, readiness,
     rules::{Domain, StartMovementBonus, StartMovementCondition},
     setup::{GameConfig, new_game},
@@ -69,6 +69,13 @@ fn add(s: &mut Simulator, kind: &str) -> UnitId {
 fn activate(s: &mut Simulator) {
     s.execute(A, Command::EndTurn).unwrap();
     s.execute(B, Command::EndTurn).unwrap();
+    let free_cities = s
+        .game
+        .players
+        .iter()
+        .find_map(|(id, p)| (p.kind == PlayerKind::FreeCities).then_some(id))
+        .unwrap();
+    s.execute(free_cities, Command::EndTurn).unwrap();
     assert_eq!(s.game.active_player, A);
 }
 fn budget(s: &Simulator, id: UnitId) -> Mp {

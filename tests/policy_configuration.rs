@@ -1901,6 +1901,7 @@ fn first_policy_order(s: &Simulator) -> Command {
 fn finish_round(s: &mut Simulator) {
     s.execute(A, Command::EndTurn).unwrap();
     s.execute(PlayerId(1), Command::EndTurn).unwrap();
+    crate::end_free_cities_turn_if_active(s);
 }
 
 #[test]
@@ -2013,6 +2014,7 @@ fn stock_civic_opens_old_destinations_and_adoption_reopens_policy_confirmation()
     s.execute(A, Command::EndTurn).unwrap();
     assert!(s.game.players.get(A).unwrap().free_configuration);
     s.execute(PlayerId(1), Command::EndTurn).unwrap();
+    crate::end_free_cities_turn_if_active(&mut s);
     assert_eq!(s.game.turn, initial_turn + 1);
     assert!(!s.game.players.get(A).unwrap().free_configuration);
 
@@ -2151,6 +2153,7 @@ fn stock_first_adoption_and_idle_civic_access_are_distinct() {
     s.execute(A, Command::EndTurn).unwrap();
     s.game.players.get_mut(A).unwrap().civic_research.selected = None;
     s.execute(PlayerId(1), Command::EndTurn).unwrap();
+    crate::end_free_cities_turn_if_active(&mut s);
     assert!(s.game.players.get(A).unwrap().free_configuration);
     assert!(
         s.player_view()

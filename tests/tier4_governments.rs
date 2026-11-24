@@ -137,6 +137,7 @@ fn end(s: &mut Simulator) {
         }
     }
     s.execute(s.game.active_player, Command::EndTurn).unwrap();
+    crate::end_free_cities_turn_if_active(s);
 }
 fn neutral(s: &mut Simulator) {
     // Benefit comparisons install a fresh control fixture, not a historical return.

@@ -88,6 +88,7 @@ fn adopt(s: &mut Simulator, key: &str) {
 }
 fn end(s: &mut Simulator) {
     s.execute(s.game.active_player, Command::EndTurn).unwrap();
+    crate::end_free_cities_turn_if_active(s);
 }
 fn phase(s: &Simulator) -> &GovernmentPhase {
     &s.game.players.get(PlayerId(0)).unwrap().government_phase

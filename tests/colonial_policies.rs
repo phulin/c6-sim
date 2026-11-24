@@ -330,6 +330,7 @@ fn end_owner_cycle(sim: &mut Simulator, other: CityId) {
     )
     .unwrap();
     sim.execute(B, Command::EndTurn).unwrap();
+    crate::end_free_cities_turn_if_active(sim);
 }
 
 #[test]
@@ -361,6 +362,7 @@ fn incoming_production_and_loyalty_settle_once() {
     let delta = loyalty_change(&sim.rules, &sim.game, overseas);
     assert_eq!(loyalty_breakdown(&sim.rules, &sim.game, overseas).policy, 3);
     sim.execute(B, Command::EndTurn).unwrap();
+    crate::end_free_cities_turn_if_active(&mut sim);
     assert_eq!(production::progress(&sim.game, overseas) - before, expected);
     assert_eq!(
         sim.game.cities.get(overseas).unwrap().loyalty,
