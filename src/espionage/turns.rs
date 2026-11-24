@@ -106,16 +106,19 @@ fn current_capital(game: &Game, owner: PlayerId) -> Option<(CityId, PlotId)> {
     (city.owner == owner).then_some((capital, city.plot))
 }
 
+fn plot_site_city(game: &Game, tile: &Plot) -> Option<CityId> {
+    tile.city.or_else(|| {
+        tile.district
+            .and_then(|id| game.districts.get(id))
+            .map(|district| district.city)
+    })
+}
+
 fn plot_belongs_to_city_of(game: &Game, plot: PlotId, owner: PlayerId) -> bool {
     let Some(tile) = game.board.get(plot) else {
         return false;
     };
-    let city = tile.city.or_else(|| {
-        tile.district
-            .and_then(|id| game.districts.get(id))
-            .map(|district| district.city)
-    });
-    if let Some(city) = city {
+    if let Some(city) = plot_site_city(game, tile) {
         return game
             .cities
             .get(city)
@@ -124,6 +127,92 @@ fn plot_belongs_to_city_of(game: &Game, plot: PlotId, owner: PlayerId) -> bool {
     game.cities
         .iter()
         .any(|(_, city)| city.owner == owner && city.territory.contains(&plot))
+}
+
+fn stock_spy_plot(game: &Game, id: UnitId, unit: &Unit) -> Option<PlotId> {
+    if unit.kind != "spy" || unit.hp <= 0 {
+        return None;
+    }
+    match game.systems.espionage.spies.get(&id).map(|s| &s.status) {
+        Some(status) if off_map_status(status) => None,
+        Some(MissionState::Home) | None => Some(unit.plot),
+        _ => deployed_plot(game, id),
+    }
+}
+
+fn park_stock_spy(
+    rules: &Ruleset,
+    game: &mut Game,
+    id: UnitId,
+    owner: PlayerId,
+    from: PlotId,
+    (city, plot): (CityId, PlotId),
+) {
+    initialize(rules, game, id, owner);
+    return_home(game, id);
+    game.systems.espionage.spies.get_mut(&id).unwrap().status = MissionState::Ready { city, owner };
+    // A stationed Spy's stored plot can still be its training city.
+    let unit = if from != plot {
+        game.units.place(id, plot)
+    } else {
+        game.units.relocate(id, plot)
+    }
+    .unwrap();
+    unit.embarked = false;
+    unit.resume_attention();
+}
+
+/// Remember mission positions before district removal can cancel operations.
+pub(crate) fn stock_stationed_spy_positions(game: &Game) -> BTreeMap<UnitId, PlotId> {
+    game.systems
+        .espionage
+        .spies
+        .keys()
+        .filter_map(|&id| deployed_plot(game, id).map(|plot| (id, plot)))
+        .collect()
+}
+
+/// Displace Spies from the transferred city's rebuilt territory.
+pub(crate) fn stock_city_transferred(
+    rules: &Ruleset,
+    game: &mut Game,
+    city: CityId,
+    positions: BTreeMap<UnitId, PlotId>,
+) {
+    let affected: Vec<_> = {
+        let game = &*game;
+        let transferred = game.cities.get(city).unwrap();
+        let positions = &positions;
+        game.players
+            .iter()
+            .filter(|(_, player)| player.alive && player.kind == PlayerKind::Major)
+            .flat_map(|(owner, _)| {
+                game.units
+                    .ids_for_owner_in_slot_order(owner)
+                    .filter_map(move |id| {
+                        let current = stock_spy_plot(game, id, game.units.get(id)?)?;
+                        let plot = positions.get(&id).copied().unwrap_or(current);
+                        let tile = game.board.get(plot)?;
+                        let in_city = plot_site_city(game, tile).map_or_else(
+                            || {
+                                tile.owner == Some(transferred.owner)
+                                    && transferred.territory.contains(&plot)
+                            },
+                            |site| site == city,
+                        );
+                        in_city.then_some((owner, id, plot))
+                    })
+            })
+            .collect()
+    };
+    for (owner, id, plot) in affected {
+        preserve_legacy_sources(game, id);
+        let Some(capital) = current_capital(game, owner) else {
+            crate::lifecycle::remove_unit_with_delayed_owner_slot(rules, game, id);
+            continue;
+        };
+        park_stock_spy(rules, game, id, owner, plot, capital);
+    }
 }
 
 /// Apply the stock relocation immediately when a pair's typed Alliance changes.
@@ -137,35 +226,22 @@ pub(crate) fn stock_alliance_type_changed(
         .units
         .iter()
         .filter_map(|(id, unit)| {
-            if unit.kind != "spy" || unit.hp <= 0 {
-                return None;
-            }
             let host = match unit.owner {
                 owner if owner == a => b,
                 owner if owner == b => a,
                 _ => return None,
             };
-            let plot = match game.systems.espionage.spies.get(&id).map(|s| &s.status) {
-                Some(status) if off_map_status(status) => return None,
-                Some(MissionState::Home) | None => unit.plot,
-                _ => deployed_plot(game, id)?,
-            };
-            plot_belongs_to_city_of(game, plot, host).then_some((id, unit.owner))
+            let plot = stock_spy_plot(game, id, unit)?;
+            plot_belongs_to_city_of(game, plot, host).then_some((id, unit.owner, unit.plot))
         })
         .collect();
-    for (id, owner) in affected {
+    for (id, owner, from) in affected {
         preserve_legacy_sources(game, id);
-        let Some((city, plot)) = current_capital(game, owner) else {
+        let Some(capital) = current_capital(game, owner) else {
             kill(rules, game, id);
             continue;
         };
-        initialize(rules, game, id, owner);
-        return_home(game, id);
-        game.systems.espionage.spies.get_mut(&id).unwrap().status =
-            MissionState::Ready { city, owner };
-        let unit = game.units.relocate(id, plot).unwrap();
-        unit.embarked = false;
-        unit.resume_attention();
+        park_stock_spy(rules, game, id, owner, from, capital);
     }
 }
 

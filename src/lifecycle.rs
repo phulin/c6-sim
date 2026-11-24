@@ -729,6 +729,7 @@ impl CityTransfer {
         let stock_air_bases = previous_districts
             .as_deref()
             .and_then(|districts| crate::air::StockTransferAirBases::save(game, city, districts));
+        let spy_positions = stock.then(|| crate::espionage::stock_stationed_spy_positions(game));
         crate::production::owner_changed(rules, game, city);
         let building_keys = crate::captured_infrastructure::apply(rules, game, normalization);
         let improvements = if stock {
@@ -804,6 +805,7 @@ impl CityTransfer {
                     );
                 }
             }
+            crate::espionage::stock_city_transferred(rules, game, city, spy_positions.unwrap());
         }
         crate::systems::retest_domination_after_city_change(game);
         if let Some(religion) = stock_religion {

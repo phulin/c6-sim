@@ -4,6 +4,7 @@ mod support;
 use c6_sim::{
     diplomacy,
     engine::{self, AttackMode, AttackTarget, Command, Error, Obligation, Simulator},
+    espionage::{self, Mission, MissionState, Promotion, Spy},
     ids::*,
     model::{
         City, Diplomacy, Improvement, ImprovementOwnership, Player, PlayerKind, StandingOrder,
@@ -51,6 +52,138 @@ fn add_major(sim: &mut Simulator) -> PlayerId {
         government_history: c6_sim::government::initial_history("chiefdom"),
         ..Default::default()
     })
+}
+
+#[test]
+fn stock_city_capture_displaces_spies_from_rebuilt_territory() {
+    let (mut sim, home, city, _, _) = fixture_without_domination();
+    let [recipient, departing] = [0, 1].map(PlayerId);
+    let outsider = add_major(&mut sim);
+    c6_sim::district_pricing::refresh(&sim.rules, &mut sim.game, outsider);
+    // The third Major still has a Settler but has no capital to receive its Spy.
+    unit(&mut sim, outsider.0, "settler", PlotId(175));
+    let new_capital = sim.game.players.get(departing).unwrap().cities[1];
+    for (owner, capital) in [(recipient, home), (departing, city)] {
+        sim.game.players.get_mut(owner).unwrap().capital = Some(capital);
+    }
+    let plaza = support::district(
+        &sim.rules,
+        &mut sim.game,
+        city,
+        "government_plaza",
+        PlotId(40),
+        true,
+    );
+    let target = sim.game.cities.get(city).unwrap().plot;
+    let home_plot = sim.game.cities.get(home).unwrap().plot;
+    let replacement_plot = sim.game.cities.get(new_capital).unwrap().plot;
+    let new_claim = PlotId(23);
+    assert!(
+        !sim.game
+            .cities
+            .get(city)
+            .unwrap()
+            .territory
+            .contains(&new_claim)
+    );
+    assert!(sim.game.board.get(new_claim).unwrap().owner.is_none());
+
+    let mut ready_spy = |owner: PlayerId, plot, city, host| {
+        let id = unit(&mut sim, owner.0, "spy", plot);
+        sim.game.systems.espionage.spies.insert(
+            id,
+            Spy {
+                owner,
+                level: 1,
+                promotions: [Promotion::Disguise].into(),
+                promotion_pending: false,
+                promotion_offers: Vec::new(),
+                sources_until: 0,
+                status: MissionState::Ready { city, owner: host },
+                intel: Vec::new(),
+            },
+        );
+        id
+    };
+    let active = ready_spy(departing, replacement_plot, city, departing);
+    let ready = ready_spy(recipient, home_plot, city, departing);
+    let elsewhere = ready_spy(departing, target, new_capital, departing);
+    espionage::apply(
+        &sim.rules,
+        &mut sim.game,
+        departing,
+        espionage::Command::Start {
+            spy: active,
+            mission: Mission::Counterspy,
+            district: Some(plaza),
+        },
+    );
+    for id in [active, ready, elsewhere] {
+        sim.game.units.get_mut(id).unwrap().standing_order = StandingOrder::Sleep;
+    }
+    let without_capital = unit(&mut sim, outsider.0, "spy", new_claim);
+    let traveling = unit(&mut sim, departing.0, "spy", target);
+    espionage::apply(
+        &sim.rules,
+        &mut sim.game,
+        departing,
+        espionage::Command::Travel {
+            spy: traveling,
+            city,
+        },
+    );
+    let travel = sim.game.systems.espionage.spies[&traveling].status.clone();
+
+    capture(&mut sim, recipient, city);
+    keep(&mut sim, recipient, city);
+    assert!(!sim.game.districts.contains(plaza));
+    assert!(
+        sim.game
+            .cities
+            .get(city)
+            .unwrap()
+            .territory
+            .contains(&new_claim)
+    );
+    let restored =
+        Simulator::from_snapshot_json(sim.rules.clone(), &sim.snapshot_json().unwrap()).unwrap();
+    for game in [&sim.game, &restored.game] {
+        assert_eq!(
+            game.players.get(departing).unwrap().capital,
+            Some(new_capital)
+        );
+        for (id, owner, city) in [(active, departing, new_capital), (ready, recipient, home)] {
+            let unit = game.units.get(id).unwrap();
+            let spy = &game.systems.espionage.spies[&id];
+            assert_eq!(spy.status, MissionState::Ready { city, owner });
+            assert_eq!(spy.level, 1);
+            assert_eq!(spy.promotions, [Promotion::Disguise].into());
+            assert_eq!(unit.plot, game.cities.get(city).unwrap().plot);
+            assert_eq!(unit.standing_order, StandingOrder::None);
+        }
+        assert_eq!(
+            game.systems.espionage.spies[&elsewhere].status,
+            MissionState::Ready {
+                city: new_capital,
+                owner: departing
+            }
+        );
+        assert_eq!(
+            game.units.get(elsewhere).unwrap().standing_order,
+            StandingOrder::Sleep
+        );
+        assert_eq!(game.systems.espionage.spies[&traveling].status, travel);
+        assert!(!game.units.contains(without_capital));
+        assert!(!game.systems.espionage.spies.contains_key(&without_capital));
+        let units = serde_json::to_value(&game.units).unwrap();
+        assert!(
+            units["owner_rosters"][outsider.0.to_string()]["slots"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .any(|slot| slot["id"] == without_capital.0)
+        );
+    }
 }
 
 fn fixture_without_domination() -> (Simulator, CityId, CityId, DistrictId, DistrictId) {
