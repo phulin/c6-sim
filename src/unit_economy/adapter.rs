@@ -1,9 +1,12 @@
 //! Resolve world facts for the quote evaluator.
-use super::{UpgradeFacts, UpgradePlan, known_friendly_upgrade_plot, plan_upgrade_at_speed};
+use super::{
+    ResourcePayment, UpgradeFacts, UpgradePlan, known_friendly_upgrade_plot, plan_upgrade_at_speed,
+    policy_upgrade_discount, upgrade_resource_payment,
+};
 use crate::{
-    ids::{CityId, PlayerId, UnitId},
-    model::{Game, Player, Unit},
-    rules::{ResourceClass, Ruleset},
+    ids::{CityId, PlayerId, PlotId, UnitId},
+    model::{Game, Player, PlayerKind, Unit},
+    rules::{ResourceClass, Ruleset, UnitDef},
 };
 
 pub fn acquisition_retained_percent(game: &Game, city: CityId) -> i32 {
@@ -19,6 +22,45 @@ pub fn upgrade_facts(game: &Game, unit: UnitId) -> UpgradeFacts {
     }
 }
 
+fn governing_upgrade_city(game: &Game, plot: PlotId, owner: Option<PlayerId>) -> bool {
+    owner.is_some_and(|owner| {
+        game.players.get(owner).is_some_and(|player| {
+            player.cities.iter().any(|&city| {
+                game.cities
+                    .get(city)
+                    .is_some_and(|city| city.owner == owner && city.territory.contains(&plot))
+            })
+        })
+    })
+}
+
+pub(crate) fn stock_upgrade_materials(
+    rules: &Ruleset,
+    game: &Game,
+    replacement: UnitId,
+    source: &UnitDef,
+    mut facts: UpgradeFacts,
+) -> Option<ResourcePayment> {
+    let successor = game.units.get(replacement)?;
+    let target = rules.units.get_kind(&successor.kind)?;
+    target.resource_cost.as_ref()?;
+    if !governing_upgrade_city(game, successor.plot, game.board.get(successor.plot)?.owner) {
+        return None;
+    }
+    facts.resource_exempt = game.players.get(successor.owner)?.kind == PlayerKind::CityState;
+    let policies = crate::ordinary_content::active_policy_keys(rules, game, successor.owner)
+        .cloned()
+        .collect();
+    upgrade_resource_payment(
+        source,
+        target,
+        policy_upgrade_discount(rules, &policies),
+        facts,
+        crate::environment::speed_percent(game),
+        true,
+    )
+}
+
 pub(crate) fn plan_upgrade_on_plot<'r>(
     rules: &'r Ruleset,
     game: &Game,
@@ -32,15 +74,7 @@ pub(crate) fn plan_upgrade_on_plot<'r>(
     if rules.id == crate::content::STOCK_RULESET_ID {
         // Stock field upgrades collect strategic payment through the plot's
         // governing city. The unit's individual upkeep exemption is unrelated.
-        facts.resource_exempt = !plot_owner.is_some_and(|owner| {
-            game.players.get(owner).is_some_and(|player| {
-                player.cities.iter().any(|&city| {
-                    game.cities.get(city).is_some_and(|city| {
-                        city.owner == owner && city.territory.contains(&unit.plot)
-                    })
-                })
-            })
-        });
+        facts.resource_exempt = !governing_upgrade_city(game, unit.plot, plot_owner);
     }
     let policies = crate::ordinary_content::active_policy_keys(rules, game, unit.owner)
         .cloned()

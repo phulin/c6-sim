@@ -846,6 +846,25 @@ fn assess_offer(
     Ok(gold_costs)
 }
 pub fn has_open_borders(rules: &Ruleset, game: &Game, owner: PlayerId, visitor: PlayerId) -> bool {
+    has_open_borders_with_enforcement(rules, game, owner, visitor, false)
+}
+
+pub(crate) fn has_open_borders_for_unit_placement(
+    rules: &Ruleset,
+    game: &Game,
+    owner: PlayerId,
+    visitor: PlayerId,
+) -> bool {
+    has_open_borders_with_enforcement(rules, game, owner, visitor, true)
+}
+
+fn has_open_borders_with_enforcement(
+    rules: &Ruleset,
+    game: &Game,
+    owner: PlayerId,
+    visitor: PlayerId,
+    enforce_by_landowner: bool,
+) -> bool {
     if owner == visitor {
         return true;
     }
@@ -855,21 +874,20 @@ pub fn has_open_borders(rules: &Ruleset, game: &Game, owner: PlayerId, visitor: 
     if crate::congress::emergency_peace_locked(game, owner, visitor) {
         return true;
     }
-    if game
-        .players
-        .get(owner)
-        .is_some_and(|p| p.kind == PlayerKind::Major && !p.civics.contains("early_empire"))
-    {
+    if game.players.get(owner).is_some_and(|p| {
+        (enforce_by_landowner || p.kind == PlayerKind::Major) && !p.civics.contains("early_empire")
+    }) {
         return true;
     }
     if game
         .players
         .get(owner)
         .is_some_and(|p| p.kind == PlayerKind::CityState)
-        && (game
-            .players
-            .get(visitor)
-            .is_some_and(|p| !p.civics.contains("early_empire"))
+        && (!enforce_by_landowner
+            && game
+                .players
+                .get(visitor)
+                .is_some_and(|p| !p.civics.contains("early_empire"))
             || crate::ordinary_content::active_policy_effects(rules, game, visitor)
                 .any(|effect| effect == &crate::ordinary_content::PolicyEffect::OpenCityStates)
             || suzerain(game, owner) == Some(visitor)

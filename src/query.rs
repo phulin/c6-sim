@@ -2199,13 +2199,13 @@ pub fn movement_capabilities(
     let access = unit.kind == "archaeologist"
         && crate::ordinary_content::archaeologist_open_borders(rules, game, unit.owner);
     let definition = rules.units.get_kind(&unit.kind)?;
-    movement_capabilities_for_unit(rules, game, id, unit, definition, access)
+    movement_capabilities_for_unit(rules, game, Some(id), unit, definition, access)
 }
 
 pub(crate) fn movement_capabilities_for_unit(
     rules: &Ruleset,
     game: &Game,
-    id: UnitId,
+    id: Option<UnitId>,
     unit: &Unit,
     definition: &UnitDef,
     access: bool,
@@ -2215,7 +2215,8 @@ pub(crate) fn movement_capabilities_for_unit(
         && definition.domain == Domain::Land
         && crate::tactics::capturable_civilian_kind(rules, &unit.kind)
     {
-        let previous_owner = game.systems.tactics.civilian_origins.get(&id).copied();
+        let previous_owner =
+            id.and_then(|id| game.systems.tactics.civilian_origins.get(&id).copied());
         return Some(stock_civilian_movement_capabilities(
             rules,
             game,
@@ -2229,9 +2230,13 @@ pub(crate) fn movement_capabilities_for_unit(
         archaeologist_borders: unit.kind == "archaeologist" && access,
         can_embark: definition.domain == Domain::Land
             && (player.technologies.contains("shipbuilding")
-                || crate::civilization::complete::can_embark(rules, game, id)),
+                || crate::civilization::complete::can_embark_for_player(
+                    rules,
+                    player,
+                    definition.can_trade,
+                )),
         can_enter_ocean: player.technologies.contains("cartography")
-            || crate::civilization::complete::can_enter_ocean(rules, game, id)
+            || crate::civilization::complete::can_enter_ocean_for_player(rules, player)
             || definition.domain == Domain::Sea
                 && crate::culture::empire_bonus(
                     game,

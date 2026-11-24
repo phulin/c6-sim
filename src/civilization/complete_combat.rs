@@ -471,6 +471,10 @@ pub fn can_enter_ocean(r: &Ruleset, g: &Game, id: UnitId) -> bool {
     let Some(p) = g.players.get(u.owner) else {
         return false;
     };
+    can_enter_ocean_for_player(r, p)
+}
+
+pub(crate) fn can_enter_ocean_for_player(r: &Ruleset, p: &Player) -> bool {
     let has = trait_check(r, p);
     has(Trait::Mana) || has(Trait::Knarr) && p.technologies.contains("shipbuilding")
 }
@@ -482,9 +486,12 @@ pub fn can_embark(r: &Ruleset, g: &Game, id: UnitId) -> bool {
     let Some(p) = g.players.get(u.owner) else {
         return false;
     };
+    can_embark_for_player(r, p, r.units.get_kind(&u.kind).is_some_and(|d| d.can_trade))
+}
+
+pub(crate) fn can_embark_for_player(r: &Ruleset, p: &Player, trader: bool) -> bool {
     let has = trait_check(r, p);
-    has(Trait::Mana)
-        || has(Trait::CasaIndia) && r.units.get_kind(&u.kind).is_some_and(|d| d.can_trade)
+    has(Trait::Mana) || has(Trait::CasaIndia) && trader
 }
 
 pub fn embark_movement_cost(r: &Ruleset, g: &Game, id: UnitId) -> Option<i32> {

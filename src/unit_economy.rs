@@ -362,7 +362,19 @@ fn upgrade_quote_with_costs(
     let minimum = 15 * i128::from(speed_percent) * 100;
     let after_levy = after_policy.max(minimum) * i128::from(levy_retained);
     let gold = (after_levy / (100 * 100 * 500) * 500).min(i128::from(i32::MAX / 500 * 500)) as i32;
-    let resource = next.resource_cost.as_ref().and_then(|cost| {
+    let resource = upgrade_resource_payment(old, next, discount, facts, speed_percent, stock);
+    UpgradeQuote { gold, resource }
+}
+
+fn upgrade_resource_payment(
+    old: &UnitDef,
+    next: &UnitDef,
+    discount: UpgradeDiscount,
+    facts: UpgradeFacts,
+    speed_percent: u32,
+    stock: bool,
+) -> Option<ResourcePayment> {
+    next.resource_cost.as_ref().and_then(|cost| {
         if facts.resource_exempt
             || old
                 .resource_cost
@@ -371,6 +383,8 @@ fn upgrade_quote_with_costs(
         {
             return None;
         }
+        let size = i32::from(facts.formation_size.clamp(1, 3));
+        let levy_retained = 100 - facts.levied_discount.clamp(0, 100);
         let base = scale_resource_cost(cost.acquisition, speed_percent).saturating_mul(size);
         let policy_discount = discount.resource.clamp(0, 100);
         let amount = if stock {
@@ -384,8 +398,7 @@ fn upgrade_quote_with_costs(
             )
         };
         resource_payment(cost, amount)
-    });
-    UpgradeQuote { gold, resource }
+    })
 }
 
 /// Follow the owner's consecutively researched upgrade edges. Training cutoffs

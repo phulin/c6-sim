@@ -7,7 +7,7 @@ use crate::{
         self,
         movement::{territorial_entry_allowed, unit_ignores_closed_borders},
     },
-    rules::{Domain, Ruleset, UnitClass, UnitDef},
+    rules::{Domain, Ruleset, StockUnitLocationLayer, UnitClass, UnitDef},
     tactics,
 };
 use std::collections::{BTreeMap, BTreeSet, VecDeque};
@@ -586,6 +586,63 @@ fn nearest_revealed_landing<T>(
         }
     }
     best.map(|(_, plot, landing)| (plot, landing))
+}
+
+pub(crate) fn stock_upgrade_landing(
+    rules: &Ruleset,
+    game: &Game,
+    unit: &Unit,
+    definition: &UnitDef,
+) -> Option<(PlotId, bool)> {
+    let capabilities =
+        query::movement_capabilities_for_unit(rules, game, None, unit, definition, false)?;
+    let legal = |plot| {
+        let tile = game.board.get(plot)?;
+        let passage = crate::canals::naval_passage(rules, game, plot);
+        let territory_allows = tile.owner.is_none_or(|owner| {
+            crate::systems::is_at_war(game, unit.owner, owner)
+                || super::has_open_borders_for_unit_placement(rules, game, owner, unit.owner)
+                || unit_ignores_closed_borders(rules, game, unit, definition.class)
+        });
+        if !query::terrain_entry_allowed_with_passage(&capabilities, tile, passage)
+            || !crate::geography::passable(game, plot)
+            || !territory_allows
+            || stock_peace_site_blocks(rules, game, unit.owner, plot)
+        {
+            return None;
+        }
+        Some(crate::bridges::embarked_on(
+            definition.domain,
+            query::is_water(tile),
+            || crate::bridges::stock_deck(rules, game, plot) && !unit.embarked,
+        ))
+    };
+    // The requested placement happens before the successor has a current plot layer.
+    if let Some(embarked) = legal(unit.plot) {
+        return Some((unit.plot, embarked));
+    }
+    let layer = rules.stock_unit_location_layer(&unit.kind)?;
+    let alternate = |plot| {
+        let embarked = legal(plot)?;
+        let blocked = game.units.iter().any(|(id, occupant)| {
+            occupant.hp > 0
+                && occupied_plot(game, id, occupant) == plot
+                && rules.stock_unit_location_layer(&occupant.kind) == Some(layer)
+                && (occupant.owner != unit.owner
+                    || rules.units.get_kind(&occupant.kind).is_some_and(|other| {
+                        !other.can_trade
+                            && other.domain == definition.domain
+                            && other.formation_class() == definition.formation_class()
+                    }))
+        }) || layer == StockUnitLocationLayer::Main
+            && game.systems.culture.people.iter().any(|person| {
+                person.owner != unit.owner
+                    && person.charges > 0
+                    && person.on_map().is_some_and(|(site, _)| site == plot)
+            });
+        (!blocked).then_some(embarked)
+    };
+    nearest_revealed_landing(game, unit.plot, unit.owner, unit.plot, alternate)
 }
 
 pub(super) fn recheck_levied_unit_placement(rules: &Ruleset, game: &mut Game, id: UnitId) -> bool {
