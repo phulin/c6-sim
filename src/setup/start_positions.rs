@@ -4,6 +4,8 @@ mod stock_candidates;
 mod stock_major_sites;
 #[allow(dead_code)]
 mod stock_regions;
+#[allow(dead_code)]
+pub(super) mod stock_major_bias;
 
 use super::resource_options::stock_feature_blocks_deposit;
 use crate::{
