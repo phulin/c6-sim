@@ -155,6 +155,7 @@ pub(super) enum PreparedAction<'r, C> {
         target: ConfigurationTarget<'r>,
         gold_cost: i32,
     },
+    EndTurn,
     Legacy(C),
 }
 
@@ -1049,7 +1050,8 @@ fn prepare_admitted<'r, C: Borrow<Command>>(
                     <[Obligation]>::is_empty,
                 ),
                 "mandatory decisions remain",
-            )
+            )?;
+            return Ok(PreparedAction::EndTurn);
         }
     }
     .map(|_| PreparedAction::Legacy(command))
@@ -1522,9 +1524,10 @@ pub(super) fn apply(
         PreparedAction::Civilization(plan) => {
             events.extend(plan.apply(rules, game));
         }
-        PreparedAction::Legacy(command) => {
-            apply_legacy(rules, game, actor, command, &mut events, compiled)
+        PreparedAction::EndTurn => {
+            super::turn::end_turn(rules, game, actor, &mut events, compiled);
         }
+        PreparedAction::Legacy(command) => apply_legacy(rules, game, actor, command, &mut events),
     }
     AppliedAction { events, movement }
 }
@@ -1697,7 +1700,6 @@ fn apply_legacy(
     actor: PlayerId,
     cmd: Command,
     events: &mut Vec<String>,
-    compiled: Option<ActivationRules<'_, '_>>,
 ) {
     match cmd {
         Command::Attack { .. } => unreachable!("attacks carry a prepared method"),
@@ -1769,7 +1771,7 @@ fn apply_legacy(
         Command::System(command) => {
             events.extend(crate::systems::apply(rules, game, actor, command))
         }
-        Command::EndTurn => super::turn::end_turn(rules, game, actor, events, compiled),
+        Command::EndTurn => unreachable!("End Turn carries a prepared action"),
         Command::MoveUnit { .. }
         | Command::FoundCity { .. }
         | Command::SetProduction { .. }
