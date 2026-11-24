@@ -1,7 +1,8 @@
 use super::{SeaLevel, largest_landmass};
 use crate::{
     hex::{Board, Hex},
-    model::MapSize,
+    ids::PlotId,
+    model::{MapSize, Terrain},
     rng::Rng,
     setup::{GameConfig, Temperature, WorldAge},
 };
@@ -9,8 +10,41 @@ use crate::{
 // The stock plate lookup uses an integer Map Size against named keys and falls back to four.
 const RIDGE_PLATES: usize = 4;
 
-pub(super) fn generate(board: &Board, config: &GameConfig) -> Option<Vec<bool>> {
-    let dimensions = match config.map_size {
+struct MapOptions {
+    temperature: Temperature,
+    world_age: u8,
+    water_percent: u8,
+}
+
+impl MapOptions {
+    fn resolve(config: &GameConfig, rng: &mut Rng) -> Self {
+        let temperature = match config.temperature {
+            Temperature::Random => [Temperature::Hot, Temperature::Standard, Temperature::Cold]
+                [rng.native_below(3) as usize],
+            value => value,
+        };
+        let world_age = match config.world_age {
+            WorldAge::Old => 2,
+            WorldAge::Standard => 3,
+            WorldAge::New => 5,
+            WorldAge::Random => 2 + rng.native_below(4) as u8,
+        };
+        let water_percent = match config.sea_level {
+            SeaLevel::Low => 53,
+            SeaLevel::Standard => 58,
+            SeaLevel::High => 63,
+            SeaLevel::Random => 54 + rng.native_below(10) as u8,
+        };
+        Self {
+            temperature,
+            world_age,
+            water_percent,
+        }
+    }
+}
+
+fn has_stock_dimensions(board: &Board, size: MapSize) -> bool {
+    let dimensions = match size {
         MapSize::Duel => (44, 26),
         MapSize::Tiny => (60, 38),
         MapSize::Small => (74, 46),
@@ -18,34 +52,273 @@ pub(super) fn generate(board: &Board, config: &GameConfig) -> Option<Vec<bool>> 
         MapSize::Large => (96, 60),
         MapSize::Huge => (106, 66),
     };
-    if (board.width, board.height) != dimensions {
-        return None;
-    }
+    board.wrap_x && (board.width, board.height) == dimensions
+}
+
+fn accepted_land(board: &Board, rng: &mut Rng, water_percent: u8) -> Vec<bool> {
     let (width, height) = (board.width as usize, board.height as usize);
-
-    // MapRand drives the initial land mask. Terrain and placement use the
-    // simulator's map stream once the continent has been selected.
-    let mut rng = Rng::stock_gameplay(config.map_seed.unwrap_or(config.seed));
-    if config.temperature == Temperature::Random {
-        rng.native_below(3);
-    }
-    if config.world_age == WorldAge::Random {
-        rng.native_below(4);
-    }
-    let water_percent = match config.sea_level {
-        SeaLevel::Low => 53,
-        SeaLevel::Standard => 58,
-        SeaLevel::High => 63,
-        SeaLevel::Random => 54 + rng.native_below(10) as u8,
-    };
-
     loop {
-        let land = land_candidate::<RIDGE_PLATES>(&mut rng, width, height, water_percent);
+        let land = land_candidate::<RIDGE_PLATES>(rng, width, height, water_percent);
         let largest = largest_landmass(board, &land);
         let land_count = land.iter().filter(|&&is_land| is_land).count();
         let largest_count = largest.iter().filter(|&&is_land| is_land).count();
         if largest_count * 100 >= land_count * 84 {
-            return Some(land);
+            return land;
+        }
+    }
+}
+
+pub(super) fn generate(board: &mut Board, config: &GameConfig) -> Option<(Vec<bool>, Temperature)> {
+    if !has_stock_dimensions(board, config.map_size) {
+        return None;
+    }
+    let mut rng = Rng::stock_gameplay(config.map_seed.unwrap_or(config.seed));
+    let options = MapOptions::resolve(config, &mut rng);
+    let land = accepted_land(board, &mut rng, options.water_percent);
+
+    let (hills, mountains) = relief_fields(&mut rng, options.world_age);
+    let (width, height) = (board.width as usize, board.height as usize);
+    let mut relief = classify_relief(&land, width, height, options.world_age, &hills, &mountains);
+    lower_coastal_peaks(board, &land, &mut relief, &mut rng);
+    // The pole direction is rolled even though the continent never shifts.
+    rng.native_below(2);
+
+    let desert = map_height_field(&mut rng);
+    let plains = map_height_field(&mut rng);
+    let variation = map_height_field(&mut rng);
+    let terrain = classify_terrain(
+        board,
+        &land,
+        TerrainBands::for_temperature(options.temperature),
+        &desert,
+        &plains,
+        &variation,
+    );
+    let mut coast = initial_coast(board, &land);
+    lower_mountains_on_coast(board, &coast, &mut relief);
+    for _ in 0..3 {
+        expand_coast(board, &land, &mut coast, &mut rng);
+    }
+
+    for (index, plot) in board.plots.iter_mut().enumerate() {
+        plot.terrain = if coast[index] {
+            Terrain::Coast
+        } else if relief[index] == Relief::Mountain {
+            Terrain::Mountain
+        } else {
+            terrain[index]
+        };
+        plot.hills = relief[index] == Relief::Hills;
+    }
+    Some((land, options.temperature))
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Relief {
+    Water,
+    Flat,
+    Hills,
+    Mountain,
+}
+
+fn map_height_field(rng: &mut Rng) -> HeightField {
+    HeightField::generate(rng, 7, 6, 3, Boundary::WrapX)
+}
+
+fn relief_fields(rng: &mut Rng, age: u8) -> (HeightField, HeightField) {
+    let plate_count = match age {
+        2 => 13,
+        3 => 18,
+        _ => 27,
+    };
+    let mut hills = map_height_field(rng);
+    let mut mountains = map_height_field(rng);
+    hills.apply_weighted_ridges(rng, plate_count);
+    mountains.apply_weighted_ridges(rng, plate_count);
+    (hills, mountains)
+}
+
+fn columns(width: usize, height: usize) -> impl Iterator<Item = (usize, usize, usize)> {
+    (0..width).flat_map(move |x| (0..height).map(move |y| (x, y, y * width + x)))
+}
+
+fn classify_relief(
+    land: &[bool],
+    width: usize,
+    height: usize,
+    age: u8,
+    hills: &HeightField,
+    mountains: &HeightField,
+) -> Vec<Relief> {
+    let hill_bands =
+        [28 - age, 28 + age, 72 - age, 72 + age].map(|percent| hills.height_from_percent(percent));
+    let mountain_min = mountains.height_from_percent(93 - age);
+    let foothill_min = mountains.height_from_percent(87 - 2 * age);
+    let pass_min = hills.height_from_percent(87 - 2 * age);
+    let mut relief: Vec<_> = land
+        .iter()
+        .map(|&land| if land { Relief::Flat } else { Relief::Water })
+        .collect();
+    // Stock relief generation addresses this array from one, although the
+    // land mask was written from zero. The extra slot beyond the board is water.
+    relief.push(Relief::Water);
+    for (x, y, i) in columns(width, height) {
+        let plot = &mut relief[i + 1];
+        if *plot == Relief::Water {
+            continue;
+        }
+        let hill = hills.sample(x, y, width, height);
+        let peak = mountains.sample(x, y, width, height);
+        *plot = if peak >= mountain_min {
+            if hill >= pass_min {
+                Relief::Hills
+            } else {
+                Relief::Mountain
+            }
+        } else if peak >= foothill_min
+            || (hill_bands[0]..=hill_bands[1]).contains(&hill)
+            || (hill_bands[2]..=hill_bands[3]).contains(&hill)
+        {
+            Relief::Hills
+        } else {
+            Relief::Flat
+        };
+    }
+    relief.pop();
+    relief
+}
+
+fn lower_coastal_peaks(board: &Board, land: &[bool], relief: &mut [Relief], rng: &mut Rng) {
+    let (width, height) = (board.width as usize, board.height as usize);
+    let mut buffer = [PlotId(0); 6];
+    for (_, _, i) in columns(width, height) {
+        if i + 1 < relief.len()
+            && relief[i + 1] == Relief::Mountain
+            && board
+                .neighbors_into(PlotId(i as u32), &mut buffer)
+                .iter()
+                .any(|id| !land[id.0 as usize])
+            && rng.native_below(10) < 9
+        {
+            relief[i + 1] = Relief::Hills;
+        }
+    }
+}
+
+struct TerrainBands {
+    snow: f64,
+    tundra: f64,
+    grass: f64,
+    desert_latitude: std::ops::Range<f64>,
+    desert_percent: u8,
+    plains_percent: u8,
+}
+
+impl TerrainBands {
+    fn for_temperature(temperature: Temperature) -> Self {
+        let (snow, tundra, grass, desert_end, desert_percent, plains_percent) = match temperature {
+            Temperature::Hot => (0.85, 0.75, 0.05, 0.60, 59, 44),
+            Temperature::Standard => (0.80, 0.65, 0.10, 0.50, 75, 50),
+            Temperature::Cold => (0.80, 0.50, 0.05, 0.40, 91, 44),
+            Temperature::Random => unreachable!("temperature was resolved before land generation"),
+        };
+        Self {
+            snow,
+            tundra,
+            grass,
+            desert_latitude: 0.20..desert_end,
+            desert_percent,
+            plains_percent,
+        }
+    }
+}
+
+fn initial_coast(board: &Board, land: &[bool]) -> Vec<bool> {
+    let mut buffer = [PlotId(0); 6];
+    board
+        .ids()
+        .map(|id| {
+            !land[id.0 as usize]
+                && board
+                    .neighbors_into(id, &mut buffer)
+                    .iter()
+                    .any(|n| land[n.0 as usize])
+        })
+        .collect()
+}
+
+fn expand_coast(board: &Board, land: &[bool], coast: &mut [bool], rng: &mut Rng) {
+    let (width, height) = (board.width as usize, board.height as usize);
+    let mut buffer = [PlotId(0); 6];
+    let promoted: Vec<_> = columns(width, height)
+        .map(|(_, _, i)| i)
+        .filter(|&i| {
+            !land[i]
+                && !coast[i]
+                && board
+                    .neighbors_into(PlotId(i as u32), &mut buffer)
+                    .iter()
+                    .any(|id| coast[id.0 as usize])
+                && rng.native_below(4) == 0
+        })
+        .collect();
+    for i in promoted {
+        coast[i] = true;
+    }
+}
+
+fn classify_terrain(
+    board: &Board,
+    land: &[bool],
+    bands: TerrainBands,
+    desert: &HeightField,
+    plains: &HeightField,
+    variation: &HeightField,
+) -> Vec<Terrain> {
+    let (width, height) = (board.width as usize, board.height as usize);
+    let desert_heights =
+        desert.height_from_percent(bands.desert_percent)..=desert.height_from_percent(100);
+    let plains_heights =
+        plains.height_from_percent(bands.plains_percent)..=plains.height_from_percent(100);
+    let midline = height as f64 / 2.0;
+    let mut terrain = vec![Terrain::Ocean; land.len()];
+    for (x, y, i) in columns(width, height) {
+        if !land[i] {
+            continue;
+        }
+        let variation = f64::from(variation.sample(x, y, width, height));
+        let latitude =
+            (((midline - y as f64).abs() / midline) + (128.0 - variation) / 1275.0).clamp(0.0, 1.0);
+        terrain[i] = if latitude >= bands.snow {
+            Terrain::Snow
+        } else if latitude >= bands.tundra {
+            Terrain::Tundra
+        } else if latitude < bands.grass {
+            Terrain::Grassland
+        } else if bands.desert_latitude.contains(&latitude)
+            && desert_heights.contains(&desert.sample(x, y, width, height))
+        {
+            Terrain::Desert
+        } else if plains_heights.contains(&plains.sample(x, y, width, height)) {
+            Terrain::Plains
+        } else {
+            Terrain::Grassland
+        };
+    }
+    terrain
+}
+
+fn lower_mountains_on_coast(board: &Board, coast: &[bool], relief: &mut [Relief]) {
+    let mut buffer = [PlotId(0); 6];
+    for id in board.ids() {
+        let plot = &mut relief[id.0 as usize];
+        if *plot == Relief::Mountain
+            && board
+                .neighbors_into(id, &mut buffer)
+                .iter()
+                .any(|n| coast[n.0 as usize])
+        {
+            *plot = Relief::Hills;
         }
     }
 }
@@ -57,8 +330,8 @@ fn land_candidate<const N: usize>(
     water_percent: u8,
 ) -> Vec<bool> {
     let mut field = generate_continent(rng, 6, 5);
-    let seeds = ridge_seeds::<N>(rng, field.x_extent as u16, field.y_extent as u16);
-    field.apply_ridges(seeds);
+    let seeds = ridge_seeds(rng, field.x_extent as u16, field.y_extent as u16, N);
+    field.apply_ridges(&seeds);
     field.land_mask(width, height, water_percent)
 }
 
@@ -74,13 +347,19 @@ fn generate_rift(
     y_exponent: u32,
     grain: u32,
 ) -> Option<HeightField> {
-    (grain != 0).then(|| HeightField::generate(rng, x_exponent, y_exponent, grain, false))
+    (grain != 0).then(|| HeightField::generate(rng, x_exponent, y_exponent, grain, Boundary::Open))
 }
 
 fn generate_continent(rng: &mut Rng, x_exponent: u32, y_exponent: u32) -> HeightField {
     let (continent_grain, rift_grain) = roll_grains(rng);
     let rift = generate_rift(rng, x_exponent, y_exponent, rift_grain);
-    let mut continent = HeightField::generate(rng, x_exponent, y_exponent, continent_grain, true);
+    let mut continent = HeightField::generate(
+        rng,
+        x_exponent,
+        y_exponent,
+        continent_grain,
+        Boundary::Polar,
+    );
     if let Some(rift) = rift {
         continent.apply_tectonic_rift(&rift);
     }
@@ -91,35 +370,97 @@ fn axial(x: i32, y: i32) -> Hex {
     Hex { q: x - y / 2, r: y }
 }
 
-fn ridge_seeds<const N: usize>(rng: &mut Rng, width: u16, height: u16) -> [Hex; N] {
-    let mut seeds = [Hex { q: 0, r: 0 }; N];
-    for index in 0..seeds.len() {
+struct RidgeSeed {
+    position: Hex,
+    bias: i32,
+    heading: usize,
+    strength: i32,
+}
+
+impl RidgeSeed {
+    fn weighted_distance(&self, point: Hex, rng: &mut Rng) -> u32 {
+        let distance =
+            point.distance(self.position) as i32 + self.bias + rng.native_below(3) as i32;
+        let offset = ridge_heading(self.position, point).map_or(0, |heading| {
+            if heading == self.heading {
+                -self.strength
+            } else if heading == (self.heading + 3) % 6 {
+                self.strength
+            } else {
+                0
+            }
+        });
+        (distance + offset).max(1) as u32
+    }
+}
+
+fn ridge_heading(seed: Hex, point: Hex) -> Option<usize> {
+    let dx = f64::from(seed.q - point.q);
+    let dy = f64::from(seed.r - point.r);
+    const Y: f64 = f64::from_bits(0x3febb67a0f9096bc);
+    let directions = [
+        (0.5, Y),
+        (1.0, 0.0),
+        (0.5, -Y),
+        (-0.5, -Y),
+        (-1.0, 0.0),
+        (-0.5, -Y),
+    ];
+    let mut best = None;
+    let mut best_dot = 0.0;
+    for (heading, (x, y)) in directions.into_iter().enumerate() {
+        let dot = dx * x + dy * y;
+        if dot > best_dot {
+            best = Some(heading);
+            best_dot = dot;
+        }
+    }
+    best
+}
+
+fn ridge_seeds(rng: &mut Rng, width: u16, height: u16, count: usize) -> Vec<RidgeSeed> {
+    let mut seeds: Vec<RidgeSeed> = Vec::with_capacity(count);
+    for _ in 0..count {
         let y = rng.native_below(height) as i32;
         let x = rng.native_below(width) as i32;
-        let mut seed = axial(x, y);
+        let mut position = axial(x, y);
+        let bias = if rng.native_below(7) < 3 {
+            0
+        } else {
+            rng.native_below(7) as i32 - 3
+        };
+        let heading = rng.native_below(6) as usize;
+        let strength = if rng.native_below(8) < 4 {
+            0
+        } else {
+            rng.native_below(8) as i32 - 4
+        };
 
-        // The ridge flags leave these attributes unused but still consume their draws.
-        if rng.native_below(7) >= 3 {
-            rng.native_below(7);
-        }
-        rng.native_below(6);
-        if rng.native_below(8) >= 4 {
-            rng.native_below(8);
-        }
-
-        while seeds[..index]
+        while seeds
             .iter()
-            .any(|&prior| seed.distance(prior) <= 6)
+            .any(|prior| position.distance(prior.position) <= 6)
         {
             // Retried coordinates are already axial.
-            seed = Hex {
+            position = Hex {
                 q: rng.native_below(width) as i32,
                 r: rng.native_below(height) as i32,
             };
         }
-        seeds[index] = seed;
+        seeds.push(RidgeSeed {
+            position,
+            bias,
+            heading,
+            strength,
+        });
     }
     seeds
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Boundary {
+    Open,
+    Polar,
+    WrapX,
 }
 
 struct HeightField {
@@ -139,19 +480,27 @@ impl HeightField {
         }
     }
 
-    fn generate(rng: &mut Rng, x_exponent: u32, y_exponent: u32, grain: u32, polar: bool) -> Self {
+    fn generate(
+        rng: &mut Rng,
+        x_exponent: u32,
+        y_exponent: u32,
+        grain: u32,
+        boundary: Boundary,
+    ) -> Self {
         let mut field = Self::new(x_exponent, y_exponent);
         let mut step = 1 << x_exponent.min(y_exponent).saturating_sub(grain);
-        // The zero-filled edges already satisfy Polar on the first pass.
-        field.seed_coarse(rng, step);
+        // The zero-filled edges already satisfy the boundary on the first pass.
+        field.seed_coarse(rng, step, boundary);
         let mut bound = 256;
         while step > 1 {
             step /= 2;
             bound /= 2;
-            if polar {
-                field.clear_edges();
+            match boundary {
+                Boundary::Polar => field.clear_edges(),
+                Boundary::WrapX => field.copy_wrapped_column(),
+                Boundary::Open => {}
             }
-            field.refine(rng, step, bound);
+            field.refine(rng, step, bound, boundary);
         }
         field
     }
@@ -180,17 +529,26 @@ impl HeightField {
         }
     }
 
-    fn seed_coarse(&mut self, rng: &mut Rng, step: usize) {
-        for x in (0..=self.x_extent).step_by(step) {
+    fn copy_wrapped_column(&mut self) {
+        let width = self.y_extent + 1;
+        self.heights.copy_within(0..width, self.x_extent * width);
+    }
+
+    fn active_columns(&self, boundary: Boundary) -> std::ops::Range<usize> {
+        0..self.x_extent + usize::from(boundary != Boundary::WrapX)
+    }
+
+    fn seed_coarse(&mut self, rng: &mut Rng, step: usize, boundary: Boundary) {
+        for x in self.active_columns(boundary).step_by(step) {
             for y in (0..=self.y_extent).step_by(step) {
                 self.set_height(x, y, rng.native_below(256) as u8);
             }
         }
     }
 
-    fn refine(&mut self, rng: &mut Rng, step: usize, bound: u16) {
+    fn refine(&mut self, rng: &mut Rng, step: usize, bound: u16, boundary: Boundary) {
         let prior_step = 2 * step;
-        for x in (0..=self.x_extent).step_by(step) {
+        for x in self.active_columns(boundary).step_by(step) {
             for y in (0..=self.y_extent).step_by(step) {
                 // Only the previous lattice contributes to the average.
                 let average = match (x.is_multiple_of(prior_step), y.is_multiple_of(prior_step)) {
@@ -277,14 +635,40 @@ impl HeightField {
         254
     }
 
-    fn apply_ridges<const N: usize>(&mut self, seeds: [Hex; N]) {
+    fn apply_ridges(&mut self, seeds: &[RidgeSeed]) {
+        self.blend_ridges(seeds, 1, 2, |seed, point| point.distance(seed.position));
+    }
+
+    fn apply_weighted_ridges(&mut self, rng: &mut Rng, count: usize) {
+        let seeds = ridge_seeds(rng, self.x_extent as u16, self.y_extent as u16, count);
+        self.blend_ridges(&seeds, 10, 1, |seed, point| {
+            seed.weighted_distance(point, rng)
+        });
+    }
+
+    fn blend_ridges(
+        &mut self,
+        seeds: &[RidgeSeed],
+        ridge_weight: u32,
+        height_weight: u32,
+        mut distance_to: impl FnMut(&RidgeSeed, Hex) -> u32,
+    ) {
         for x in 0..self.x_extent {
             for y in 0..self.y_extent {
-                let tile = axial(x as i32, y as i32);
-                let mut distances = seeds.map(|seed| tile.distance(seed));
-                distances.sort_unstable();
-                let ridge = 255 * distances[0] / distances[1];
-                let height = (ridge + 2 * self.height(x, y) as u32) / 3;
+                let point = axial(x as i32, y as i32);
+                let (mut nearest, mut second) = (u32::MAX, u32::MAX);
+                for seed in seeds {
+                    let distance = distance_to(seed, point);
+                    if distance < nearest {
+                        second = nearest;
+                        nearest = distance;
+                    } else if distance < second {
+                        second = distance;
+                    }
+                }
+                let ridge = 255 * nearest / second;
+                let height = (ridge_weight * ridge + height_weight * self.height(x, y) as u32)
+                    / (ridge_weight + height_weight);
                 self.set_height(x, y, height as u8);
             }
         }
@@ -343,11 +727,140 @@ mod tests {
     }
 
     #[test]
+    fn stock_pangaea_resolves_random_options_once_in_map_rand_order() {
+        let config = GameConfig {
+            temperature: Temperature::Random,
+            world_age: WorldAge::Random,
+            sea_level: SeaLevel::Random,
+            ..GameConfig::default()
+        };
+        let mut rng = Rng::stock_gameplay(917431);
+        let options = MapOptions::resolve(&config, &mut rng);
+        assert_eq!(options.temperature, Temperature::Standard);
+        assert_eq!(options.world_age, 5);
+        assert_eq!(options.water_percent, 57);
+        assert_eq!(rng.state, 0x550f5842);
+    }
+
+    #[test]
+    fn duel_relief_fields_match_stock_map_rand_and_heights() {
+        let mut rng = Rng::stock_gameplay(0x5033f3f5);
+        let mut hills = HeightField::generate(&mut rng, 7, 6, 3, Boundary::WrapX);
+        assert_eq!(rng.state, 0x2d42e775);
+        assert_eq!(
+            height_checksums(128, 64, |x, y| hills.height(x, y) as u8).0,
+            0xdf871fd1
+        );
+        let mut mountains = HeightField::generate(&mut rng, 7, 6, 3, Boundary::WrapX);
+        assert_eq!(rng.state, 0x8950daf5);
+        assert_eq!(
+            height_checksums(128, 64, |x, y| mountains.height(x, y) as u8).0,
+            0x38209b2e
+        );
+
+        for (field, state, active_checksum, sampled_checksum) in [
+            (&mut hills, 0x196f3e67, 0xc26a3374, 0x2d59c33c),
+            (&mut mountains, 0xfd483bb8, 0x135e63ab, 0xa553d3bc),
+        ] {
+            field.apply_weighted_ridges(&mut rng, 18);
+            assert_eq!(rng.state, state);
+            assert_eq!(
+                height_checksums(128, 64, |x, y| field.height(x, y) as u8).0,
+                active_checksum
+            );
+            assert_eq!(
+                height_checksums(44, 26, |x, y| field.sample(x, y, 44, 26)).0,
+                sampled_checksum
+            );
+        }
+    }
+
+    #[test]
+    fn duel_relief_classification_and_coastal_lowering_match_stock() {
+        let board = Board::new(44, 26, true, Plot::default());
+        let mut rng = Rng::stock_gameplay(917431);
+        let land = accepted_land(&board, &mut rng, 58);
+        assert_eq!(rng.state, 0x5033f3f5);
+        let (hills, mountains) = relief_fields(&mut rng, 3);
+        let mut relief = classify_relief(&land, 44, 26, 3, &hills, &mountains);
+        let checksum =
+            |relief: &[Relief]| height_checksums(44, 26, |x, y| relief[y * 44 + x] as u8).0;
+        let counts = |relief: &[Relief]| {
+            std::array::from_fn(|i| relief.iter().filter(|&&p| p as usize == i).count())
+        };
+        assert_eq!(counts(&relief), [684, 341, 100, 19]);
+        assert_eq!(checksum(&relief), 0xec141d37);
+
+        lower_coastal_peaks(&board, &land, &mut relief, &mut rng);
+        assert_eq!(rng.state, 0xa3ccba82);
+        assert_eq!(counts(&relief), [684, 341, 104, 15]);
+        assert_eq!(checksum(&relief), 0x0a76028d);
+    }
+
+    #[test]
+    fn duel_terrain_and_coast_match_stock() {
+        let board = Board::new(44, 26, true, Plot::default());
+        let mut rng = Rng::stock_gameplay(917431);
+        let land = accepted_land(&board, &mut rng, 58);
+        let mut rng = Rng::stock_gameplay(0x618b3593);
+        let desert = map_height_field(&mut rng);
+        assert_eq!(rng.state, 0x3352c513);
+        let plains = map_height_field(&mut rng);
+        assert_eq!(rng.state, 0x4e115493);
+        let variation = map_height_field(&mut rng);
+        assert_eq!(rng.state, 0xcfc6e413);
+        for (field, checksum) in [
+            (&desert, 0x68b4534a),
+            (&plains, 0x8376c946),
+            (&variation, 0xb4ea662a),
+        ] {
+            assert_eq!(
+                height_checksums(44, 26, |x, y| field.sample(x, y, 44, 26)).0,
+                checksum
+            );
+        }
+
+        let mut terrain = classify_terrain(
+            &board,
+            &land,
+            TerrainBands::for_temperature(Temperature::Standard),
+            &desert,
+            &plains,
+            &variation,
+        );
+        let mut coast = initial_coast(&board, &land);
+        let count_coast = |coast: &[bool]| coast.iter().filter(|&&is_coast| is_coast).count();
+        assert_eq!(count_coast(&coast), 137);
+        for total in [165, 206, 246] {
+            expand_coast(&board, &land, &mut coast, &mut rng);
+            assert_eq!(count_coast(&coast), total);
+        }
+        assert_eq!(rng.state, 0xd51c4464);
+        assert_eq!(
+            height_checksums(44, 26, |x, y| u8::from(coast[y * 44 + x])),
+            (0x6c9d14ab, 246)
+        );
+        for (terrain, is_coast) in terrain.iter_mut().zip(coast) {
+            if is_coast {
+                *terrain = Terrain::Coast;
+            }
+        }
+        let counts = std::array::from_fn::<_, 7, _>(|i| {
+            terrain.iter().filter(|&&p| p as usize == i).count()
+        });
+        assert_eq!(counts, [235, 109, 31, 42, 43, 246, 438]);
+        assert_eq!(
+            height_checksums(44, 26, |x, y| terrain[y * 44 + x] as u8).0,
+            0xaa650ab6
+        );
+    }
+
+    #[test]
     fn duel_rift_passes_match_stock_map_rand() {
         let mut rng = duel_map_rand_after_options();
         let mut field = HeightField::new(6, 5);
 
-        field.seed_coarse(&mut rng, 8);
+        field.seed_coarse(&mut rng, 8, Boundary::Open);
         assert_eq!(rng.state, 0x020f32c6);
         assert_eq!(
             [0, 8, 16, 24, 32].map(|y| field.height(0, y)),
@@ -355,7 +868,7 @@ mod tests {
         );
         assert_eq!(field.height(8, 0), 186);
 
-        field.refine(&mut rng, 4, 128);
+        field.refine(&mut rng, 4, 128, Boundary::Open);
         assert_eq!(rng.state, 0xf8817eca);
         assert_eq!(field.height(0, 4), 101);
         assert_eq!(field.height(0, 12), 255);
@@ -363,11 +876,11 @@ mod tests {
         assert_eq!(field.height(4, 4), 218);
         assert_eq!(field.height(64, 28), 127);
 
-        field.refine(&mut rng, 2, 64);
+        field.refine(&mut rng, 2, 64, Boundary::Open);
         assert_eq!(rng.state, 0x6f432b52);
         assert_eq!(field.height(0, 2), 100);
 
-        field.refine(&mut rng, 1, 32);
+        field.refine(&mut rng, 1, 32, Boundary::Open);
         assert_eq!(rng.state, 0xb5071662);
         assert_eq!(field.height(0, 1), 81);
     }
@@ -391,7 +904,7 @@ mod tests {
         assert_eq!((continent_grain, rift_grain), (2, 0));
         assert!(generate_rift(&mut rng, 6, 5, rift_grain).is_none());
         assert_eq!(rng.state, 0x1bc3e5b9);
-        let direct = HeightField::generate(&mut rng, 6, 5, continent_grain, true);
+        let direct = HeightField::generate(&mut rng, 6, 5, continent_grain, Boundary::Polar);
 
         let mut combined_rng = Rng::stock_gameplay(3);
         let field = generate_continent(&mut combined_rng, 6, 5);
@@ -403,7 +916,7 @@ mod tests {
     fn duel_continent_passes_match_stock_map_rand_and_heights() {
         let mut rng = Rng::stock_gameplay(0xb5071662);
         let mut field = HeightField::new(6, 5);
-        field.seed_coarse(&mut rng, 16);
+        field.seed_coarse(&mut rng, 16, Boundary::Polar);
         assert_eq!(rng.state, 0x36edff9d);
         for (step, bound, state) in [
             (8, 128, 0x0fafd427),
@@ -412,7 +925,7 @@ mod tests {
             (1, 16, 0x287f3793),
         ] {
             field.clear_edges();
-            field.refine(&mut rng, step, bound);
+            field.refine(&mut rng, step, bound, Boundary::Polar);
             assert_eq!(rng.state, state);
         }
         assert_eq!(lattice_checksums(&field), (0x2906e696, 84897));
@@ -477,13 +990,16 @@ mod tests {
     fn three_plate_ridges_match_stock_ridge_builder() {
         let mut rng = Rng::stock_gameplay(917431);
         let mut field = generate_continent(&mut rng, 6, 5);
-        let seeds = ridge_seeds::<3>(&mut rng, 64, 32);
+        let seeds = ridge_seeds(&mut rng, 64, 32, 3);
         assert_eq!(
-            seeds.map(|seed| (seed.q, seed.r)),
+            seeds
+                .iter()
+                .map(|seed| (seed.position.q, seed.position.r))
+                .collect::<Vec<_>>(),
             [(30, 9), (46, 9), (9, 0)]
         );
         assert_eq!(rng.state, 0x7b37a100);
-        field.apply_ridges(seeds);
+        field.apply_ridges(&seeds);
 
         assert_eq!(lattice_checksums(&field).0, 0x65542229);
         assert_eq!(
@@ -512,18 +1028,21 @@ mod tests {
     #[test]
     fn ridge_seed_retries_use_axial_coordinates_and_two_draws() {
         let mut rng = Rng::stock_gameplay(5);
-        let seeds = ridge_seeds::<3>(&mut rng, 64, 32);
+        let seeds = ridge_seeds(&mut rng, 64, 32, 3);
 
         // The third seed rejects (47, 11) and (32, 15) before accepting (23, 9).
         assert_eq!(
-            seeds.map(|seed| (seed.q, seed.r)),
+            seeds
+                .iter()
+                .map(|seed| (seed.position.q, seed.position.r))
+                .collect::<Vec<_>>(),
             [(36, 9), (51, 8), (23, 9)]
         );
         assert_eq!(rng.state, 0x4e6fbed6);
     }
 
     #[test]
-    fn duel_pangaea_dispatch_uses_map_random_seed_and_preserves_setup_stream() {
+    fn duel_pangaea_applies_stock_coast_and_skips_custom_maps() {
         let config = GameConfig {
             map_size: MapSize::Duel,
             map_profile: MapProfile::Pangaea,
@@ -533,10 +1052,8 @@ mod tests {
             map_seed: Some(917431),
             ..GameConfig::default()
         };
-        let board = Board::new(config.width, config.height, true, Plot::default());
-        let mut setup_rng = Rng::new(512);
-        let original_setup_rng = setup_rng.clone();
-        let land = super::super::generate_land_mask(&board, &mut setup_rng, &config, true);
+        let mut board = Board::new(config.width, config.height, true, Plot::default());
+        let (land, _) = super::super::generate_stock_pangaea(&mut board, &config, true).unwrap();
 
         // Closed native maps confirm this shoreline with six inland lakes carved afterward.
         assert_eq!(
@@ -547,7 +1064,6 @@ mod tests {
         );
         let largest = largest_landmass(&board, &land);
         assert_eq!(largest.into_iter().filter(|&is_land| is_land).count(), 460);
-        assert_eq!(setup_rng, original_setup_rng);
 
         let mut candidate_rng = Rng::stock_gameplay(917431);
         assert_eq!(
@@ -556,9 +1072,89 @@ mod tests {
         );
         assert_eq!(candidate_rng.state, 0x5033f3f5);
 
-        let custom_land = super::super::generate_land_mask(&board, &mut setup_rng, &config, false);
-        assert_ne!(custom_land, land);
-        assert_ne!(setup_rng, original_setup_rng);
+        let coast = height_checksums(44, 26, |x, y| {
+            u8::from(board.plots[y * 44 + x].terrain == Terrain::Coast)
+        });
+        assert_eq!(coast, (0x6c9d14ab, 246));
+        assert!(
+            board
+                .plots
+                .iter()
+                .any(|plot| plot.terrain == Terrain::Mountain)
+        );
+        assert!(board.plots.iter().any(|plot| plot.hills));
+        assert!(
+            board
+                .plots
+                .iter()
+                .zip(&land)
+                .all(|(plot, &land)| land != crate::query::is_water(plot))
+        );
+
+        let custom_plots = board.plots.clone();
+        assert!(super::super::generate_stock_pangaea(&mut board, &config, false).is_none());
+        assert_eq!(board.plots, custom_plots);
+        let mut custom_size = Board::new(config.width - 1, config.height, true, Plot::default());
+        assert!(super::super::generate_stock_pangaea(&mut custom_size, &config, true).is_none());
+        assert!(
+            custom_size
+                .plots
+                .iter()
+                .all(|plot| *plot == Plot::default())
+        );
+    }
+
+    #[test]
+    fn opening_keeps_native_coast_and_places_vegetation_on_stock_pangaea() {
+        use crate::{
+            model::Feature,
+            setup::{Rainfall, new_game},
+        };
+
+        let config = GameConfig {
+            map_size: MapSize::Duel,
+            map_profile: MapProfile::Pangaea,
+            width: 44,
+            height: 26,
+            seed: 591945,
+            map_seed: Some(917431),
+            rainfall: Rainfall::Wet,
+            major_players: 2,
+            city_states: 0,
+            natural_wonder_pool: Some(Vec::new()),
+            ..GameConfig::default()
+        };
+        let mut rules = crate::content::stock_ruleset();
+        let game = new_game(&rules, config.clone()).unwrap();
+        let coast = |board: &Board| {
+            height_checksums(44, 26, |x, y| {
+                u8::from(board.plots[y * 44 + x].terrain == Terrain::Coast)
+            })
+        };
+        assert_eq!(coast(&game.board), (0x6c9d14ab, 246));
+        for feature in [Feature::Woods, Feature::Rainforest, Feature::Marsh] {
+            assert!(
+                game.board
+                    .plots
+                    .iter()
+                    .any(|plot| plot.feature == Some(feature))
+            );
+        }
+
+        rules.id = "authored-pangaea".into();
+        let authored = new_game(&rules, config).unwrap();
+        assert_ne!(coast(&authored.board), coast(&game.board));
+        for id in authored.board.ids() {
+            if authored.board.get(id).unwrap().terrain == Terrain::Coast {
+                assert!(
+                    authored
+                        .board
+                        .neighbors(id)
+                        .iter()
+                        .any(|&n| { !crate::query::is_water(authored.board.get(n).unwrap()) })
+                );
+            }
+        }
     }
 
     #[test]
@@ -571,17 +1167,13 @@ mod tests {
             seed: (9 << 32) | 917431,
             ..GameConfig::default()
         };
-        let board = Board::new(config.width, config.height, true, Plot::default());
-        let mut setup_rng = Rng::new(512);
-        let land = super::super::generate_land_mask(&board, &mut setup_rng, &config, true);
+        let mut board = Board::new(config.width, config.height, true, Plot::default());
+        let (land, _) = super::super::generate_stock_pangaea(&mut board, &config, true).unwrap();
 
         // Independently computed by projecting the verified lattice onto the Standard grid.
         assert_eq!(
             height_checksums(84, 54, |x, y| u8::from(land[y * 84 + x])),
             (0x212631f6, 1835)
         );
-
-        let custom_board = Board::new(44, 26, true, Plot::default());
-        assert!(generate(&custom_board, &config).is_none());
     }
 }

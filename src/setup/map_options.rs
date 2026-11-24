@@ -2,7 +2,7 @@ use super::{GameConfig, MapProfile, map_profiles::polar_radius};
 use crate::{
     hex::Board,
     ids::PlotId,
-    model::{Feature, Game, Terrain},
+    model::{Feature, Game, Plot, Terrain},
     query::{is_navigable_water, is_passable_land, is_water},
     rng::{Rng, mix_u64},
 };
@@ -261,22 +261,58 @@ pub(super) fn generate_terrain(
             continue;
         }
         plot.hills = hill_roll < hill_chance;
-        plot.feature = if feature_roll < forest_chance {
-            match plot.terrain {
-                Terrain::Grassland | Terrain::Plains if latitude < 35 => Some(Feature::Rainforest),
-                Terrain::Grassland | Terrain::Plains | Terrain::Tundra => Some(Feature::Woods),
-                _ => None,
-            }
-        } else if feature_roll < forest_chance + marsh_chance
-            && !plot.hills
-            && plot.terrain == Terrain::Grassland
-        {
-            Some(Feature::Marsh)
-        } else {
-            None
-        };
+        plot.feature = vegetation(plot, latitude, feature_roll, forest_chance, marsh_chance);
     }
     snow_line
+}
+
+fn vegetation(
+    plot: &Plot,
+    latitude: u64,
+    roll: u32,
+    forest_chance: u32,
+    marsh_chance: u32,
+) -> Option<Feature> {
+    if roll < forest_chance {
+        match plot.terrain {
+            Terrain::Grassland | Terrain::Plains if latitude < 35 => Some(Feature::Rainforest),
+            Terrain::Grassland | Terrain::Plains | Terrain::Tundra => Some(Feature::Woods),
+            _ => None,
+        }
+    } else if roll < forest_chance + marsh_chance
+        && !plot.hills
+        && plot.terrain == Terrain::Grassland
+    {
+        Some(Feature::Marsh)
+    } else {
+        None
+    }
+}
+
+pub(super) fn place_pangaea_vegetation(
+    board: &mut Board,
+    config: &GameConfig,
+    temperature: Temperature,
+    map: &mut Rng,
+) -> u64 {
+    let mut extra = Rng::new(!map.state);
+    let (forest_chance, marsh_chance) = config.rainfall.chances(extra.below(3).unwrap() as usize);
+    let projection = LatitudeProjection::new(config.map_profile, board.width, board.height);
+    for (i, plot) in board.plots.iter_mut().enumerate() {
+        if plot.feature.is_some()
+            || !matches!(
+                plot.terrain,
+                Terrain::Grassland | Terrain::Plains | Terrain::Tundra
+            )
+        {
+            continue;
+        }
+        let latitude = projection.latitude(PlotId(i as u32), board.height);
+        let roll = map.below(100).unwrap();
+        plot.feature = vegetation(plot, latitude, roll, forest_chance, marsh_chance);
+    }
+    // Polar sea ice still uses the approximate climate bands.
+    temperature.bands(0).0
 }
 
 pub(super) fn place_polar_sea_ice(game: &mut Game, profile: MapProfile, snow_line: u64) {
@@ -380,7 +416,6 @@ fn open_water_segment(ring: [bool; 6]) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::model::Plot;
 
     #[test]
     fn options_change_their_own_terrain_rolls() {

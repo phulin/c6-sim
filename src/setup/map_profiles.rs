@@ -90,23 +90,24 @@ impl FromStr for SeaLevel {
     }
 }
 
-pub(super) fn generate_land_mask(
-    board: &Board,
-    rng: &mut Rng,
+pub(super) fn generate_stock_pangaea(
+    board: &mut Board,
     config: &GameConfig,
     stock_rules: bool,
-) -> Vec<bool> {
+) -> Option<(Vec<bool>, super::Temperature)> {
+    if stock_rules && config.map_profile == MapProfile::Pangaea {
+        stock_pangaea::generate(board, config)
+    } else {
+        None
+    }
+}
+
+pub(super) fn generate_land_mask(board: &Board, rng: &mut Rng, config: &GameConfig) -> Vec<bool> {
     let adjustment = config.sea_level.land_adjustment(rng);
     match config.map_profile {
         MapProfile::Continents => continents(board.width, board.height, rng, adjustment),
         MapProfile::ContinentsAndIslands => continents_and_islands(board, rng, adjustment),
-        MapProfile::Pangaea => {
-            if stock_rules && let Some(land) = stock_pangaea::generate(board, config) {
-                land
-            } else {
-                pangaea(board, rng, adjustment)
-            }
-        }
+        MapProfile::Pangaea => pangaea(board, rng, adjustment),
         MapProfile::IslandPlates => island_plates(board, rng, adjustment),
         MapProfile::Fractal | MapProfile::SplinteredFractal => fractal(
             board,
