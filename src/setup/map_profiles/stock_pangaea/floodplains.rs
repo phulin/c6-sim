@@ -70,7 +70,61 @@ fn eligible(board: &Board, plot: PlotId) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::hex::{OwnedRiverEdge, RiverFlow, RiverSide};
+    use crate::{
+        hex::{OwnedRiverEdge, RiverFlow, RiverSide},
+        model::{MapSize, Plot},
+        setup::{GameConfig, MapProfile, Rainfall, new_game},
+    };
+
+    #[test]
+    fn stock_seed_matches_ordered_floodplain_groups() {
+        let config = GameConfig {
+            map_size: MapSize::Duel,
+            map_profile: MapProfile::Pangaea,
+            width: 44,
+            height: 26,
+            seed: 591945,
+            map_seed: Some(917431),
+            rainfall: Rainfall::Wet,
+            major_players: 2,
+            city_states: 0,
+            natural_wonder_pool: Some(Vec::new()),
+            ..GameConfig::default()
+        };
+        let mut board = Board::new(config.width, config.height, true, Plot::default());
+        super::super::generate(&mut board, &config).unwrap();
+
+        let mut counts = Vec::new();
+        let mut mapped = BTreeSet::new();
+        let mut hash = 0xcbf29ce484222325_u64;
+        for (river, plots) in board.rivers() {
+            counts.push(plots.len());
+            mapped.extend(plots.iter().copied());
+            let words = [river.0, plots.len() as u32]
+                .into_iter()
+                .chain(plots.iter().map(|plot| plot.0));
+            for byte in words.flat_map(u32::to_le_bytes) {
+                hash = (hash ^ u64::from(byte)).wrapping_mul(0x100000001b3);
+            }
+        }
+        assert_eq!(counts, [4, 10, 6, 0, 10, 8]);
+        assert_eq!(hash, 0xf987b4599157ee16);
+        assert_eq!(mapped.len(), 33);
+
+        let feature_plots = |board: &Board| {
+            board
+                .ids()
+                .filter(|&plot| board.get(plot).unwrap().feature == Some(Feature::Floodplains))
+                .collect::<BTreeSet<_>>()
+        };
+        assert_eq!(feature_plots(&board), mapped);
+
+        let game = new_game(&crate::content::stock_ruleset(), config).unwrap();
+        for (river, plots) in board.rivers() {
+            assert_eq!(game.board.river_floodplains(river), Some(plots));
+        }
+        assert_eq!(feature_plots(&game.board), mapped);
+    }
 
     fn row(width: u32) -> Board {
         Board::new(width, 1, false, Default::default())

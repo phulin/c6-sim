@@ -1,3 +1,4 @@
+mod floodplains;
 mod lakes;
 mod rivers;
 
@@ -84,6 +85,7 @@ pub(super) fn generate(board: &mut Board, config: &GameConfig) -> Option<StockPa
         let volcanoes = place_duel_volcanoes(board, &land, options.world_age, &mut rng);
         rivers::generate(board, &mut rng);
         lakes::place_duel_lakes(board, &volcanoes, &mut rng);
+        floodplains::generate(board);
         for (tile, is_land) in board.plots.iter().zip(&mut land) {
             *is_land = !crate::query::is_water(tile);
         }

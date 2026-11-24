@@ -483,32 +483,6 @@ fn seed_floodplains(
     place_opening_floodplains(game, starts, start_banks, banks);
 }
 
-fn seed_stock_river_floodplains(game: &mut Game, starts: &[PlotId]) {
-    let board = &game.board;
-    let banks: Vec<_> = board
-        .river_registrations()
-        .iter()
-        .copied()
-        .filter(|registration| board.has_active_river_registration(*registration))
-        .flat_map(|registration| registration.banks(board).into_iter().flatten())
-        .filter_map(|plot| {
-            // The earliest explicit river wins a tie between rivers with
-            // the same number of live sides at this bank.
-            let river = board
-                .river_ids_at(plot)
-                .iter()
-                .copied()
-                .rev()
-                .map(|river| (river, board.active_river_sides_at(plot, river)))
-                .filter(|&(_, sides)| sides > 0)
-                .max_by_key(|&(_, sides)| sides)?
-                .0;
-            Some((plot, river))
-        })
-        .collect();
-    place_opening_floodplains(game, starts, &BTreeSet::new(), banks);
-}
-
 fn place_opening_floodplains(
     game: &mut Game,
     starts: &[PlotId],
@@ -1076,9 +1050,7 @@ pub fn new_game_with_roster(
     if config.tribal_villages {
         crate::npc::seed_villages(&mut game, &starts, config.major_players as usize);
     }
-    if has_stock_rivers {
-        seed_stock_river_floodplains(&mut game, &starts);
-    } else {
+    if !has_stock_rivers {
         seed_floodplains(&mut game, &starts, &start_banks, &river_edges);
     }
     config.start_position.enrich(
