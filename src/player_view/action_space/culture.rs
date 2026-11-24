@@ -80,6 +80,7 @@ fn culture_stage(command: &Command) -> u8 {
         | Command::SkipPerson { .. }
         | Command::SleepPerson { .. }
         | Command::WakePerson { .. }
+        | Command::DisbandPerson { .. }
         | Command::TransferPerson { .. }
         | Command::Activate { .. }
         | Command::CreateCorporation { .. } => 3,

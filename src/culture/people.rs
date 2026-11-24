@@ -218,6 +218,15 @@ pub enum PersonWaiting {
     Sleep,
 }
 
+fn stock_standalone_person(rules: &Ruleset, person: &Person) -> bool {
+    rules.id == crate::content::STOCK_RULESET_ID
+        && person.charges > 0
+        && person.on_map().is_some()
+        && person
+            .definition()
+            .is_some_and(|definition| definition.class != Class::Prophet)
+}
+
 pub(super) struct PersonWaitPlan {
     person: u32,
     waiting: Option<PersonWaiting>,
@@ -225,12 +234,7 @@ pub(super) struct PersonWaitPlan {
 
 impl PersonWaitPlan {
     pub(super) fn eligible(rules: &Ruleset, person: &Person) -> bool {
-        rules.id == crate::content::STOCK_RULESET_ID
-            && person.charges > 0
-            && person.on_map().is_some()
-            && person
-                .definition()
-                .is_some_and(|definition| definition.class != Class::Prophet)
+        stock_standalone_person(rules, person)
     }
 
     pub(super) fn prepare(
@@ -290,6 +294,32 @@ impl PersonWaitPlan {
             waiting.remove(&self.person);
         }
     }
+}
+
+pub(super) fn validate_person_disband(
+    rules: &Ruleset,
+    game: &Game,
+    actor: PlayerId,
+    person: u32,
+) -> Result<(), String> {
+    living_major(game, actor)?;
+    let entry = game
+        .systems
+        .culture
+        .people
+        .get(person as usize)
+        .filter(|entry| entry.owner == actor && stock_standalone_person(rules, entry))
+        .ok_or("a live owned standalone Great Person is required in the stock ruleset")?;
+    if !entry
+        .on_map()
+        .is_some_and(|(plot, _)| game.board.get(plot).is_some())
+    {
+        return Err("Great Person must be on the map to use Delete Unit".into());
+    }
+    if standalone_person_hp(game, person) != STANDALONE_PERSON_MAX_HP {
+        return Err("Delete Unit requires full health".into());
+    }
+    Ok(())
 }
 
 pub(crate) fn release_person_round_hold(game: &mut Game, owner: PlayerId) {

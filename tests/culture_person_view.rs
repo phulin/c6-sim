@@ -1,5 +1,6 @@
 use c6_sim::{
     Command, MovementPoints, Simulator,
+    action_space::Availability,
     congress::VotingSession,
     content::stock_ruleset,
     culture::{self, Class, DecisionScope, Person, PersonLocation, PersonWaiting},
@@ -70,6 +71,130 @@ fn standalone_person(
 
 fn culture_command(command: culture::Command) -> Command {
     Command::System(SystemCommand::Culture(command))
+}
+
+#[test]
+fn disbanding_a_standalone_great_person_preserves_recruitment_without_activation() {
+    let mut sim = fixture();
+    let class = Class::Writer;
+    let recruited = culture::candidate(&sim.game, class).unwrap().id.clone();
+    culture::grant_person(&sim.rules, &mut sim.game, OWNER, class).unwrap();
+    let person = 0;
+    let (plot, _) = culture::person_position(&sim.game, person).unwrap();
+    culture::move_person_to(&mut sim.game, person, plot, MovementPoints::ZERO);
+    sim.execute(
+        OWNER,
+        culture_command(culture::Command::SleepPerson { person }),
+    )
+    .unwrap();
+    let effects = &mut sim.game.systems.culture.people_effects;
+    effects
+        .person_movement_start
+        .insert(person, MovementPoints::from_whole(5));
+    effects.person_recovery_blocked.insert(person);
+
+    let order = culture::Command::DisbandPerson { person };
+    let command = culture_command(order.clone());
+    let snapshot = sim.snapshot_json().unwrap();
+    let mut sim = Simulator::from_snapshot_json(sim.rules.clone(), &snapshot).unwrap();
+    let gold = sim.game.players.get(OWNER).unwrap().gold;
+    let view = sim.player_view().unwrap();
+    assert_eq!(view.culture_availability(&order), Some(Availability::Known));
+    assert!(
+        view.culture_options(DecisionScope::Person(person))
+            .iter()
+            .any(|choice| choice.command == order)
+    );
+    assert!(view.action_space().unwrap().contains(&command));
+    assert!(view.allows(&command).unwrap());
+    sim.execute(OWNER, command.clone()).unwrap();
+
+    let culture = &sim.game.systems.culture;
+    let record = &culture.people[person as usize];
+    assert!(culture.claimed.contains(&recruited));
+    assert_eq!(record.definition.as_str(), recruited);
+    assert_eq!(record.owner, OWNER);
+    assert_eq!(record.location, PersonLocation::Retired);
+    assert_eq!(record.charges, 0);
+    assert_eq!(record.activations, 0);
+    assert!(culture.works.is_empty());
+    assert_eq!(sim.game.players.get(OWNER).unwrap().gold, gold);
+    let effects = &culture.people_effects;
+    assert!(!effects.person_waiting.contains_key(&person));
+    assert!(!effects.person_damage.contains_key(&person));
+    assert!(!effects.person_recovery_blocked.contains(&person));
+    assert!(!effects.person_movement_start.contains_key(&person));
+    assert!(culture::person_position(&sim.game, person).is_none());
+
+    let snapshot = sim.snapshot_json().unwrap();
+    let sim = Simulator::from_snapshot_json(sim.rules.clone(), &snapshot).unwrap();
+    let view = sim.player_view().unwrap();
+    assert!(view.culture_person_ids().any(|id| id == person));
+    assert_eq!(view.culture_person_hp(person), None);
+    assert!(
+        !view
+            .culture_scopes()
+            .contains(&DecisionScope::Person(person))
+    );
+    assert!(!view.allows(&command).unwrap());
+    assert!(sim.validate(OWNER, &command).is_err());
+}
+
+#[test]
+fn disband_rejects_wounded_and_unowned_people_and_linked_prophets() {
+    let mut sim = fixture();
+    let wounded = standalone_person(&mut sim, Class::Scientist, PLOT, MovementPoints::ONE);
+    let foreign = standalone_person(&mut sim, Class::Admiral, PLOT, MovementPoints::ONE);
+    let off_map = standalone_person(
+        &mut sim,
+        Class::Scientist,
+        PlotId(u32::MAX),
+        MovementPoints::ONE,
+    );
+    sim.game.systems.culture.people[foreign as usize].owner = RIVAL;
+    sim.game
+        .systems
+        .culture
+        .people_effects
+        .person_damage
+        .insert(wounded, 1);
+    let linked = sim.game.units.insert(Unit {
+        owner: OWNER,
+        kind: "great_prophet".into(),
+        plot: PLOT,
+        hp: 100,
+        charges: 1,
+        ..Unit::default()
+    });
+    sim.game.players.get_mut(OWNER).unwrap().units.push(linked);
+    let prophet = add_person(&mut sim, Class::Prophet, PersonLocation::Unit(linked));
+    let orders = [wounded, foreign, off_map, prophet, u32::MAX]
+        .map(|person| culture_command(culture::Command::DisbandPerson { person }));
+    let before = serde_json::to_value(&sim.game).unwrap();
+    for command in orders
+        .into_iter()
+        .chain([Command::DisbandUnit { unit: linked }])
+    {
+        let view = sim.player_view().unwrap();
+        assert!(!view.allows(&command).unwrap(), "{command:?}");
+        assert!(
+            !view.action_space().unwrap().contains(&command),
+            "{command:?}"
+        );
+        assert!(sim.execute(OWNER, command.clone()).is_err(), "{command:?}");
+    }
+    assert_eq!(serde_json::to_value(&sim.game).unwrap(), before);
+}
+
+#[test]
+fn great_person_disband_is_unavailable_in_authored_rules() {
+    let mut sim = fixture();
+    let person = standalone_person(&mut sim, Class::Engineer, PLOT, MovementPoints::ONE);
+    std::sync::Arc::make_mut(&mut sim.rules).id = "authored".into();
+    sim.game.ruleset_id = "authored".into();
+    let command = culture_command(culture::Command::DisbandPerson { person });
+    assert!(!sim.player_view().unwrap().allows(&command).unwrap());
+    assert!(sim.validate(OWNER, &command).is_err());
 }
 
 #[test]

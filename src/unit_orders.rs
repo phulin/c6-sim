@@ -536,6 +536,9 @@ fn prepare_attention(
             if unit.hp != 100 {
                 return Err("disband requires full health".into());
             }
+            if stock && unit.kind == "great_prophet" {
+                return Err("Great Prophets cannot use Delete Unit".into());
+            }
             if crate::diplomacy::is_levied_unit(game, id) {
                 return Err("cannot disband levied units".into());
             }

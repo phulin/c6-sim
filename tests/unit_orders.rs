@@ -1455,7 +1455,6 @@ fn disband_cleans_escort_and_idle_civilian_religious_references_without_rewards(
     for kind in [
         "trader",
         "missionary",
-        "great_prophet",
         "warrior",
         "galley",
         "aircraft_carrier",
@@ -1466,27 +1465,6 @@ fn disband_cleans_escort_and_idle_civilian_religious_references_without_rewards(
         let plot = center(&sim);
         let id = add(&mut sim, OWNER, kind, plot);
         sim.game.units.get_mut(id).unwrap().movement = c6_sim::MovementPoints::ZERO;
-        if kind == "great_prophet" {
-            let definition = c6_sim::culture::roster()
-                .iter()
-                .find(|person| person.class == c6_sim::culture::Class::Prophet)
-                .unwrap()
-                .id
-                .as_str()
-                .into();
-            sim.game
-                .systems
-                .culture
-                .people
-                .push(c6_sim::culture::Person {
-                    definition,
-                    owner: OWNER,
-                    charges: 0,
-                    location: c6_sim::culture::PersonLocation::Unit(id),
-                    activations: 0,
-                    charge_grants: Default::default(),
-                });
-        }
         let effects = &mut sim.game.systems.culture.people_effects;
         if kind == "warrior" {
             effects.unit_movement.insert(id, 2);
@@ -1501,11 +1479,6 @@ fn disband_cleans_escort_and_idle_civilian_religious_references_without_rewards(
         let effects = &sim.game.systems.culture.people_effects;
         assert!(!effects.unit_movement.contains_key(&id));
         assert!(!effects.unit_experience_percent.contains_key(&id));
-        if kind == "great_prophet" {
-            let person = sim.game.systems.culture.people.last().unwrap();
-            assert_eq!(person.location, c6_sim::culture::PersonLocation::Retired);
-            assert_eq!(person.activations, 0);
-        }
         assert_eq!(
             (gold, faith),
             (

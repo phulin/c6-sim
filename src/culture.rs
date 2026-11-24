@@ -346,6 +346,9 @@ pub enum Command {
     WakePerson {
         person: u32,
     },
+    DisbandPerson {
+        person: u32,
+    },
     PurchaseNaturalist {
         city: CityId,
     },
@@ -828,6 +831,9 @@ pub fn validate(
         Command::SkipPerson { .. } | Command::SleepPerson { .. } | Command::WakePerson { .. } => {
             return PersonWaitPlan::prepare(rules, game, actor, cmd).map(|_| ());
         }
+        Command::DisbandPerson { person } => {
+            return validate_person_disband(rules, game, actor, *person);
+        }
         Command::PurchaseNaturalist { city } => {
             return NaturalistPurchase::prepare(rules, game, actor, *city).map(|_| ());
         }
@@ -888,6 +894,13 @@ pub fn apply(rules: &Ruleset, game: &mut Game, actor: PlayerId, cmd: Command) ->
                 }
                 Err(error) => vec![error],
             };
+        }
+        Command::DisbandPerson { person } => {
+            if let Err(error) = validate_person_disband(rules, game, actor, person) {
+                return vec![error];
+            }
+            retire_person(rules, game, person as usize);
+            return Vec::new();
         }
         Command::PurchaseNaturalist { city } => {
             return match NaturalistPurchase::prepare(rules, game, actor, city) {

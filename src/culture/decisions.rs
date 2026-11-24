@@ -707,6 +707,9 @@ impl<'a> Decisions<'a> {
             Command::SkipPerson { .. }
             | Command::SleepPerson { .. }
             | Command::WakePerson { .. } => self.allows_person_wait(command),
+            Command::DisbandPerson { person } => {
+                validate_person_disband(self.rules, self.game, self.actor, *person).is_ok()
+            }
             Command::TransferPerson { person, city } => {
                 return self.transfer_person(*person, *city);
             }
@@ -819,6 +822,7 @@ impl<'a> Decisions<'a> {
                         Command::SkipPerson { person: id },
                         Command::SleepPerson { person: id },
                         Command::WakePerson { person: id },
+                        Command::DisbandPerson { person: id },
                     ]);
                 }
             }

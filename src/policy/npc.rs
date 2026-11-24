@@ -300,6 +300,9 @@ fn npc_unit_ready(facts: &PolicyFacts<'_>, command: &Command) -> bool {
     let ready = |id| unit_ready(facts, id);
     match command {
         Command::DisbandUnit { .. }
+        | Command::System(crate::systems::SystemCommand::Culture(
+            crate::culture::Command::DisbandPerson { .. },
+        ))
         | Command::AutomateExploration { .. }
         | Command::MoveTo { .. } => false,
         Command::MoveUnit { unit, .. }
