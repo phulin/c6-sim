@@ -643,10 +643,9 @@ impl<'a> Orders<'a> {
         raid: &coastal::StockRaid<'a>,
         plot: PlotId,
     ) -> Option<PillageTarget> {
+        // Standalone Great People follow plot sight. Physical units also require
+        // a current, matching contact when using published sightings.
         let tile = self.coastal_tile(plot)?;
-        if raid.has_standalone_great_person(plot) {
-            return None;
-        }
         raid.target(plot, tile, |id, unit| {
             unit.owner == self.actor
                 || self.sightings.map_or_else(
@@ -704,7 +703,7 @@ impl<'a> Orders<'a> {
                             self.district_target(district, buildings, target)
                         })
             }
-            PillageTarget::Route => false,
+            PillageTarget::Route | PillageTarget::GreatPerson(_) => false,
         }
     }
 

@@ -1906,7 +1906,8 @@ mod tests {
                             TacticalCommand::CoastalRaid {
                                 target: PillageTarget::TribalVillage
                                     | PillageTarget::Improvement
-                                    | PillageTarget::Civilian(_),
+                                    | PillageTarget::Civilian(_)
+                                    | PillageTarget::GreatPerson(_),
                                 ..
                             } | TacticalCommand::Engineer { .. }
                                 | TacticalCommand::Jump { .. }
@@ -2060,10 +2061,7 @@ mod tests {
             unit: raider,
             route,
         };
-        let expected = [
-            raid(PillageTarget::Civilian(civilian)),
-            plunder.clone(),
-        ];
+        let expected = [raid(PillageTarget::Civilian(civilian)), plunder.clone()];
         let orders = assert_residual_tactics(&sim, raider);
         assert_eq!(orders, expected);
         let command = tactical(plunder.clone());

@@ -4,6 +4,7 @@ use c6_sim::{
     air::{self, Aircraft, Base},
     civilization::{ContentKind, UniqueContent},
     content::stock_ruleset,
+    culture::{Person, PersonLocation, move_person_step},
     engine::{Command as EngineCommand, Error, Simulator},
     ids::*,
     model::*,
@@ -1501,7 +1502,7 @@ fn stock_coastal_raid_can_loot_a_neutral_airstrip_without_a_pillage_award() {
 }
 
 #[test]
-fn stock_coastal_raid_ignores_other_map_layers_and_rejects_standalone_great_people() {
+fn stock_coastal_raid_ignores_other_map_layers() {
     let mut sim = fixture();
     let plot = sim.game.board.neighbors(ORIGIN)[0];
     sim.game.board.get_mut(ORIGIN).unwrap().terrain = Terrain::Coast;
@@ -1518,38 +1519,237 @@ fn stock_coastal_raid_ignores_other_map_layers_and_rejects_standalone_great_peop
     let improvement = PillageTarget::Improvement;
     assert_coastal_admission(&sim, ship, plot, PillageTarget::Civilian(trader), false);
     assert_coastal_admission(&sim, ship, plot, improvement.clone(), true);
-    let pillage = tactical(Command::CoastalRaid {
-        unit: ship,
-        plot,
-        target: improvement,
-    });
-    sim.game
-        .systems
-        .culture
-        .people
-        .push(c6_sim::culture::Person {
-            definition: "boudica".into(),
-            owner: ENEMY,
-            charges: 1,
-            location: c6_sim::culture::PersonLocation::OnMap {
-                embarked: false,
-                plot,
-                movement: MovementPoints::ONE,
-            },
-            activations: 0,
-            charge_grants: Default::default(),
-        });
-    assert!(!sim.player_view().unwrap().allows(&pillage).unwrap());
-    assert_eq!(
-        sim.validate(ACTOR, &pillage).unwrap_err(),
-        Error::Invalid(
-            "Coastal Raid cannot resolve a Great Person occupying the target plot".into()
-        )
-    );
-    sim.game.systems.culture.people.pop();
-    sim.execute(ACTOR, pillage).unwrap();
+    sim.execute(
+        ACTOR,
+        tactical(Command::CoastalRaid {
+            unit: ship,
+            plot,
+            target: improvement,
+        }),
+    )
+    .unwrap();
     for id in [trader, spy, missionary] {
         assert!(sim.game.units.contains(id));
+    }
+}
+
+fn add_raid_person(
+    game: &mut Game,
+    owner: PlayerId,
+    definition: &str,
+    location: PersonLocation,
+) -> u32 {
+    let id = game.systems.culture.people.len() as u32;
+    game.systems.culture.people.push(Person {
+        definition: definition.into(),
+        owner,
+        charges: 2,
+        location,
+        activations: 0,
+        charge_grants: Default::default(),
+    });
+    id
+}
+
+#[test]
+fn stock_coastal_raid_checks_great_people_hostility() {
+    let mut sim = fixture();
+    let plot = sim.game.board.neighbors(ORIGIN)[0];
+    sim.game.board.get_mut(ORIGIN).unwrap().terrain = Terrain::Coast;
+    let ship = add_unit(&mut sim.game, ACTOR, "privateer", ORIGIN);
+    sim.game.board.get_mut(plot).unwrap().improvement = Some(Improvement {
+        kind: "mine".into(),
+        pillaged: false,
+    });
+    let person = add_raid_person(
+        &mut sim.game,
+        ACTOR,
+        "boudica",
+        PersonLocation::OnMap {
+            plot,
+            movement: MovementPoints::ONE,
+            embarked: false,
+        },
+    );
+    refresh_visibility(&sim.rules, &mut sim.game);
+    let target = PillageTarget::GreatPerson(person);
+    assert_coastal_admission(&sim, ship, plot, target.clone(), false);
+    assert_coastal_admission(&sim, ship, plot, PillageTarget::Improvement, false);
+
+    sim.game.systems.culture.people[person as usize].owner = ENEMY;
+    sim.game.diplomacy.relation_mut(ACTOR, ENEMY).at_war = false;
+    refresh_visibility(&sim.rules, &mut sim.game);
+    assert_coastal_admission(&sim, ship, plot, target.clone(), false);
+    assert_coastal_admission(&sim, ship, plot, PillageTarget::Improvement, false);
+
+    sim.game.diplomacy.relation_mut(ACTOR, ENEMY).at_war = true;
+    let guard = add_unit(&mut sim.game, ENEMY, "warrior", plot);
+    refresh_visibility(&sim.rules, &mut sim.game);
+    assert_coastal_admission(&sim, ship, plot, target.clone(), false);
+    sim.game.units.get_mut(guard).unwrap().hp = 0;
+    refresh_visibility(&sim.rules, &mut sim.game);
+    assert_coastal_admission(&sim, ship, plot, target, true);
+}
+
+#[test]
+fn stock_coastal_raid_preserves_mixed_entry_order_on_return_and_reload() {
+    let mut sim = fixture();
+    let plot = sim.game.board.neighbors(ORIGIN)[0];
+    let away = sim
+        .game
+        .board
+        .neighbors(plot)
+        .into_iter()
+        .find(|&to| to != ORIGIN)
+        .unwrap();
+    sim.game.board.get_mut(ORIGIN).unwrap().terrain = Terrain::Coast;
+    let ship = add_unit(&mut sim.game, ACTOR, "barbary_corsair", ORIGIN);
+    let initial_location = PersonLocation::OnMap {
+        plot: away,
+        movement: MovementPoints::ONE,
+        embarked: false,
+    };
+    let person = add_raid_person(&mut sim.game, ENEMY, "boudica", initial_location);
+    move_person_step(&sim.rules, &mut sim.game, person, plot, MovementPoints::ONE);
+    let builder = add_unit(&mut sim.game, ENEMY, "builder", plot);
+    sim.game.board.get_mut(plot).unwrap().improvement = Some(Improvement {
+        kind: "mine".into(),
+        pillaged: false,
+    });
+    refresh_visibility(&sim.rules, &mut sim.game);
+    let great_person = PillageTarget::GreatPerson(person);
+    let civilian = PillageTarget::Civilian(builder);
+    assert_coastal_admission(&sim, ship, plot, great_person.clone(), true);
+    assert_coastal_admission(&sim, ship, plot, civilian.clone(), false);
+
+    let command = tactical(Command::CoastalRaid {
+        unit: ship,
+        plot,
+        target: great_person.clone(),
+    });
+    let mut reloaded = Simulator {
+        rules: sim.rules.clone(),
+        game: serde_json::from_str(&serde_json::to_string(&sim.game).unwrap()).unwrap(),
+    };
+    assert_coastal_admission(&reloaded, ship, plot, great_person.clone(), true);
+    let before =
+        serde_json::to_value(&reloaded.game.systems.culture.people[person as usize]).unwrap();
+    let movement = reloaded.game.units.get(ship).unwrap().movement;
+    reloaded.execute(ACTOR, command.clone()).unwrap();
+    assert_eq!(
+        serde_json::to_value(&reloaded.game.systems.culture.people[person as usize]).unwrap(),
+        before
+    );
+    assert_eq!(reloaded.game.units.get(ship).unwrap().movement, movement);
+    assert_eq!(reloaded.game.units.get(builder).unwrap().plot, plot);
+    assert!(
+        !reloaded
+            .game
+            .board
+            .get(plot)
+            .unwrap()
+            .improvement
+            .as_ref()
+            .unwrap()
+            .pillaged
+    );
+
+    move_person_step(&sim.rules, &mut sim.game, person, away, MovementPoints::ONE);
+    refresh_visibility(&sim.rules, &mut sim.game);
+    assert!(!sim.player_view().unwrap().allows(&command).unwrap());
+    assert!(sim.validate(ACTOR, &command).is_err());
+    move_person_step(&sim.rules, &mut sim.game, person, plot, MovementPoints::ONE);
+    refresh_visibility(&sim.rules, &mut sim.game);
+    sim.game = serde_json::from_str(&serde_json::to_string(&sim.game).unwrap()).unwrap();
+    assert_coastal_admission(&sim, ship, plot, great_person, false);
+    assert_coastal_admission(&sim, ship, plot, civilian, true);
+}
+
+#[test]
+fn stock_coastal_raid_retreats_great_admiral_and_linked_prophet() {
+    for admiral in [true, false] {
+        let mut sim = fixture();
+        let plot = sim.game.board.neighbors(ORIGIN)[0];
+        let destination = sim
+            .game
+            .board
+            .neighbors(plot)
+            .into_iter()
+            .find(|&to| sim.game.board.distance(ORIGIN, to) == Some(2))
+            .unwrap();
+        sim.game.board.get_mut(ORIGIN).unwrap().terrain = Terrain::Coast;
+        let ship = add_unit(&mut sim.game, ACTOR, "privateer", ORIGIN);
+        let (person, expected, target) = if admiral {
+            add_district(&mut sim.game, destination, "harbor", &[]);
+            sim.game.board.get_mut(destination).unwrap().terrain = Terrain::Coast;
+            let person = add_raid_person(
+                &mut sim.game,
+                ENEMY,
+                "themistocles",
+                PersonLocation::OnMap {
+                    plot,
+                    movement: MovementPoints::ONE,
+                    embarked: false,
+                },
+            );
+            (
+                person,
+                PersonLocation::OnMap {
+                    plot: destination,
+                    movement: MovementPoints::ZERO,
+                    embarked: false,
+                },
+                PillageTarget::GreatPerson(person),
+            )
+        } else {
+            let center = add_district(&mut sim.game, destination, "city_center", &[]);
+            let city = sim.game.districts.get(center).unwrap().city;
+            let record = sim.game.cities.get_mut(city).unwrap();
+            record.plot = destination;
+            record.territory.insert(destination);
+            sim.game.board.get_mut(destination).unwrap().city = Some(city);
+            let prophet = add_unit(&mut sim.game, ENEMY, "great_prophet", plot);
+            sim.game.units.get_mut(prophet).unwrap().charges = 1;
+            let location = PersonLocation::Unit(prophet);
+            let person = add_raid_person(&mut sim.game, ENEMY, "confucius", location);
+            (person, location, PillageTarget::Civilian(prophet))
+        };
+        refresh_visibility(&sim.rules, &mut sim.game);
+        assert_coastal_admission(&sim, ship, plot, target.clone(), true);
+        let command = tactical(Command::CoastalRaid {
+            unit: ship,
+            plot,
+            target,
+        });
+        sim.game
+            .players
+            .get_mut(ACTOR)
+            .unwrap()
+            .visible
+            .remove(&plot);
+        let view = sim.player_view().unwrap();
+        assert!(!view.allows(&command).unwrap());
+        assert!(
+            !view
+                .tactical_options(ship)
+                .iter()
+                .any(|family| family.choices.contains(&command))
+        );
+        sim.execute(ACTOR, command).unwrap();
+        let record = &sim.game.systems.culture.people[person as usize];
+        assert_eq!(record.location, expected);
+        assert_eq!(record.charges, 2);
+        assert_eq!(
+            record.position(&sim.game),
+            Some((destination, MovementPoints::ZERO))
+        );
+        if let PersonLocation::Unit(prophet) = expected {
+            assert_eq!(sim.game.units.get(prophet).unwrap().charges, 1);
+        }
+        assert_eq!(
+            sim.game.units.get(ship).unwrap().movement,
+            MovementPoints::ZERO
+        );
     }
 }
 

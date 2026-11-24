@@ -13,6 +13,7 @@ pub(crate) struct Plan {
 
 enum Target {
     Civilian(UnitId),
+    GreatPerson { person: u32, plot: PlotId },
     Outpost(PlotId),
     TribalVillage(PlotId),
     Infrastructure(InfrastructurePillage),
@@ -38,11 +39,9 @@ pub(crate) fn prepare(
         .target(plot, tile, |_, _| true)
         .filter(|selected| selected == target)
         .ok_or_else(unmet)?;
-    if raid.has_standalone_great_person(plot) {
-        return Err("Coastal Raid cannot resolve a Great Person occupying the target plot".into());
-    }
     let target = match selected {
         PillageTarget::Civilian(id) => Target::Civilian(id),
+        PillageTarget::GreatPerson(person) => Target::GreatPerson { person, plot },
         PillageTarget::Outpost => Target::Outpost(plot),
         PillageTarget::TribalVillage => Target::TribalVillage(plot),
         PillageTarget::Improvement | PillageTarget::District | PillageTarget::Building(_) => {
@@ -201,29 +200,38 @@ impl<'a> StockRaid<'a> {
         let at_war = |owner| crate::systems::is_at_war(game, actor, owner);
         // Any eligible noncombat occupant can enable the raid. The first hostile
         // noncombat occupant in plot order becomes its outcome.
-        let mut civilian = None;
-        let mut civilian_enables_raid = false;
-        for id in game.units.ids_at_plot_in_entry_order(plot) {
-            let occupant = game.units.get(id).unwrap();
-            let Some(definition) = rules.units.get_kind(&occupant.kind) else {
-                continue;
+        let mut first_occupant = None;
+        let mut occupant_enables_raid = false;
+        for occupant in game.main_plot_occupants_in_entry_order(rules, plot) {
+            let (target, owner, combat, religious_strength) = match occupant {
+                MainPlotOccupant::Unit(id) => {
+                    let unit = game.units.get(id).unwrap();
+                    if unit.hp <= 0 || !include_unit(id, unit) {
+                        continue;
+                    }
+                    (
+                        PillageTarget::Civilian(id),
+                        unit.owner,
+                        military(rules, unit),
+                        unit.religious_strength,
+                    )
+                }
+                MainPlotOccupant::GreatPerson(person) => {
+                    let record = &game.systems.culture.people[person as usize];
+                    if record.charges == 0 {
+                        continue;
+                    }
+                    (PillageTarget::GreatPerson(person), record.owner, false, 0)
+                }
             };
-            // Traders, covert agents and religious units have separate location layers.
-            if occupant.hp <= 0
-                || matches!(occupant.kind.as_str(), "trader" | "spy")
-                || definition.class == UnitClass::Religious
-                || !include_unit(id, occupant)
-            {
-                continue;
-            }
-            if !at_war(occupant.owner) || military(rules, occupant) {
+            if !at_war(owner) || combat {
                 return None;
             }
-            civilian.get_or_insert(PillageTarget::Civilian(id));
-            civilian_enables_raid |= occupant.religious_strength == 0;
+            first_occupant.get_or_insert(target);
+            occupant_enables_raid |= religious_strength == 0;
         }
-        if civilian_enables_raid {
-            return civilian;
+        if occupant_enables_raid {
+            return first_occupant;
         }
         if !tile.owner.is_none_or(at_war) {
             return None;
@@ -256,13 +264,7 @@ impl<'a> StockRaid<'a> {
             }
             pillage::direct_district_target(rules, district)?
         };
-        Some(civilian.unwrap_or(site))
-    }
-
-    pub(super) fn has_standalone_great_person(&self, plot: PlotId) -> bool {
-        query::great_person_occupants(self.game, |at| at == plot)
-            .next()
-            .is_some()
+        Some(first_occupant.unwrap_or(site))
     }
 
     fn prepare_infrastructure(
@@ -330,7 +332,7 @@ impl Plan {
         } = self;
         let stock = rules.id == crate::content::STOCK_RULESET_ID;
         let free_raid = stock && stock_free_raid(game.units.get(unit).unwrap());
-        if stock && !matches!(target, Target::Civilian(_)) {
+        if stock && !matches!(target, Target::Civilian(_) | Target::GreatPerson { .. }) {
             credit_loot(game, actor, unit, stock);
         }
         match target {
@@ -360,6 +362,17 @@ impl Plan {
                         crate::lifecycle::destroy_unit_with_delayed_owner_slot(rules, game, target);
                     }
                 }
+                finish_raid_movement(game, unit, free_raid);
+            }
+            Target::GreatPerson { person, plot } => {
+                crate::culture::try_retreat_person(
+                    rules,
+                    game,
+                    person as usize,
+                    plot,
+                    None,
+                    events,
+                );
                 finish_raid_movement(game, unit, free_raid);
             }
             Target::Infrastructure(pillage) if stock => {

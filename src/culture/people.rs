@@ -3959,7 +3959,7 @@ fn try_retreat_stock_unit(
     true
 }
 
-fn try_retreat_person(
+pub(crate) fn try_retreat_person(
     rules: &Ruleset,
     game: &mut Game,
     index: usize,

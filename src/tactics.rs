@@ -65,6 +65,8 @@ pub enum PillageTarget {
     Route,
     District,
     Building(String),
+    /// Stable culture roster index for a standalone Great Person.
+    GreatPerson(u32),
 }
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub enum Command {
@@ -523,7 +525,10 @@ fn set_infrastructure_damage(
         crate::religion::on_military_district_pillaged(game, district.unwrap());
     }
     match target {
-        PillageTarget::Outpost | PillageTarget::TribalVillage | PillageTarget::Civilian(_) => {
+        PillageTarget::Outpost
+        | PillageTarget::TribalVillage
+        | PillageTarget::Civilian(_)
+        | PillageTarget::GreatPerson(_) => {
             unreachable!("non-infrastructure coastal target")
         }
         PillageTarget::Improvement => {
