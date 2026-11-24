@@ -1,5 +1,5 @@
 //! Public-prose colonial policy profile, independently authored; no native parity claim.
-use c6_sim::city_economy::FoodBank;
+use c6_sim::city_economy::{FoodBank, HappinessLevel};
 #[path = "support/policy_configuration.rs"]
 mod policy_configuration;
 
@@ -199,7 +199,21 @@ fn stock_cards_external_configuration_scope_live_queries_and_purity() {
         new.production,
         production_hundredths(colonial_production_q8(old.production))
     );
-    assert_eq!(new.gold, old.gold * 125 / 100);
+    // Colonial Taxes adds 25 percentage points to the Displeased city's
+    // -10% yield modifier. Round the combined result through stock Q8 Gold.
+    assert_eq!(
+        query::happiness(&sim.rules, &sim.game, overseas),
+        HappinessLevel::Displeased
+    );
+    let gold_base_q8 = 4 * 256;
+    assert_eq!(
+        old.gold,
+        (gold_base_q8 - gold_base_q8 * 10 / 100) * 100 / 256
+    );
+    assert_eq!(
+        new.gold,
+        (gold_base_q8 + gold_base_q8 * 15 / 100) * 100 / 256
+    );
     assert_eq!(
         loyalty_change(&sim.rules, &sim.game, overseas)
             - loyalty_change(&sim.rules, &baseline, overseas),

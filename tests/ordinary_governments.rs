@@ -573,11 +573,15 @@ fn assigned_vs_established_governor_and_population_clauses() {
         .abilities
         .established_governor_gold_percent = 0;
     let gold = query::city_yields(&control.rules, &control.game, c).gold;
-    assert!(gold >= base);
+    // Merchant Republic adds 10 percentage points to the Displeased city's
+    // -10% yield modifier, restoring the full 5 Gold from the Palace.
     assert_eq!(
-        query::city_yields(&s.rules, &s.game, c).gold,
-        gold * 110 / 100
+        query::happiness(&control.rules, &control.game, c),
+        c6_sim::city_economy::HappinessLevel::Displeased
     );
+    assert_eq!(base, 450);
+    assert_eq!(gold, base);
+    assert_eq!(query::city_yields(&s.rules, &s.game, c).gold, 500);
 }
 #[test]
 fn fascism_production_one_contribution_for_all_supported_unit_orders_and_no_price_effect() {

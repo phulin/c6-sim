@@ -664,12 +664,15 @@ fn terracotta_escort_checks_each_member_and_stale_border_observations_remain_con
         .wonders
         .insert("terracotta_army".into(), city);
     let from = sim.game.units.get(unit).unwrap().plot;
+    let order = Command::MoveUnit { unit, to: plot };
+    assert!(sim.player_view().unwrap().allows(&order).unwrap());
     let military = sim.game.units.insert(Unit {
         owner: actor,
         kind: "warrior".into(),
         hp: 100,
         plot: from,
         movement: c6_sim::MovementPoints::from_whole(10),
+        attacks_remaining: 1,
         ..Default::default()
     });
     sim.game
@@ -688,15 +691,22 @@ fn terracotta_escort_checks_each_member_and_stale_border_observations_remain_con
         )),
     )
     .unwrap();
-    let order = Command::MoveUnit { unit, to: plot };
     assert!(c6_sim::query::can_enter(&sim.rules, &sim.game, unit, plot));
-    assert!(!sim.player_view().unwrap().allows(&order).unwrap());
+    assert!(!c6_sim::query::can_enter(
+        &sim.rules, &sim.game, military, plot
+    ));
+    let view = sim.player_view().unwrap();
+    assert!(view.is_visible(plot));
+    assert!(!view.allows(&order).unwrap());
     let before = sim.snapshot_json().unwrap();
     assert!(sim.execute(actor, order.clone()).is_err());
     assert_eq!(sim.snapshot_json().unwrap(), before);
     let player = sim.game.players.get_mut(actor).unwrap();
     assert!(player.visible.remove(&plot));
-    assert!(sim.player_view().unwrap().allows(&order).unwrap());
+    let view = sim.player_view().unwrap();
+    assert_eq!(view.known_plot(plot).unwrap().owner, Some(PlayerId(1)));
+    assert!(view.allows(&order).unwrap());
+    assert_eq!(view.move_unit_remaining(unit, plot), None);
     let player = sim.game.players.get_mut(actor).unwrap();
     let remembered = player.known_plots.remove(&plot).unwrap();
     assert!(sim.player_view().unwrap().allows(&order).unwrap());
@@ -704,7 +714,9 @@ fn terracotta_escort_checks_each_member_and_stale_border_observations_remain_con
     player.known_plots.insert(plot, remembered);
     player.visible.insert(plot);
     grant(&mut sim, PlayerId(1), actor);
-    assert!(sim.player_view().unwrap().allows(&order).unwrap());
+    let view = sim.player_view().unwrap();
+    assert!(view.allows(&order).unwrap());
+    assert!(view.move_unit_remaining(unit, plot).is_some());
     move_to(&mut sim, actor, unit, plot);
     assert_eq!(sim.game.units.get(military).unwrap().plot, plot);
 }
