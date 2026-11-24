@@ -864,6 +864,8 @@ fn world_era_deadline_uses_elapsed_rounds_from_a_later_start_and_stops_in_future
     let mut original = Simulator::new(Arc::clone(&rules), g).unwrap();
     let g = &mut original.game;
     let opening_turn = g.turn;
+    let opening_personal_era = g.players.get(PlayerId(0)).unwrap().era;
+    assert_eq!(opening_personal_era, Era::Atomic);
     g.turn = opening_turn + 169;
     on_round(&rules, g);
     assert_eq!(g.world.era, Era::Information);
@@ -913,7 +915,7 @@ fn world_era_deadline_uses_elapsed_rounds_from_a_later_start_and_stops_in_future
         );
         assert_eq!(
             sim.game.players.get(PlayerId(0)).unwrap().era,
-            Era::Information
+            opening_personal_era
         );
         assert_eq!(
             sim.player_view().unwrap().world_era_rounds_remaining(),

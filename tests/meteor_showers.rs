@@ -414,41 +414,57 @@ fn culture_growth_free_expansion_and_founding_claim_sites() {
 }
 
 #[test]
-fn routed_passage_respects_the_committed_destination_occupancy() {
-    for vacates_slot in [false, true] {
+fn routed_passage_collects_at_the_waypoint_using_live_occupancy() {
+    for (origin, destination, approach_occupied, final_plot, reward_plot) in [
+        // The mover frees the only deployment slot when it enters the site.
+        (APPROACH, BEYOND, false, BEYOND, Some(APPROACH)),
+        // Deployment fills the planned destination before the mover can reach it.
+        (BEYOND, APPROACH, false, BEYOND, Some(APPROACH)),
+        // The route crosses the site while all deployment slots stay occupied.
+        (at(10, 7), at(9, 9), true, at(9, 9), None),
+    ] {
         let mut sim = fixture();
         found_home(&mut sim);
-        let (origin, destination) = if vacates_slot {
-            (APPROACH, BEYOND)
-        } else {
-            (BEYOND, APPROACH)
-        };
         let mover = add(&mut sim, "warrior", origin);
         add(&mut sim, "warrior", SITE);
         let mut blocked = vec![HOME];
         blocked.extend(sim.game.board.neighbors(HOME));
         for plot in blocked {
-            if plot != APPROACH && !sim.game.units.iter().any(|(_, u)| u.plot == plot) {
+            if (plot != APPROACH || approach_occupied)
+                && !sim.game.units.iter().any(|(_, u)| u.plot == plot)
+            {
                 add(&mut sim, "warrior", plot);
             }
         }
         refresh(&mut sim);
         strike(&mut sim, SITE);
-        sim.execute(
-            ACTOR,
-            Command::MoveTo {
-                unit: mover,
-                destination,
-            },
-        )
-        .unwrap();
-        assert_eq!(sim.game.units.get(mover).unwrap().plot, destination);
-        if vacates_slot {
-            assert_eq!(cavalry(&sim.game, "heavy_chariot")[0].1, APPROACH);
-            assert!(!environment::has_meteor_site(&sim.game, SITE));
-        } else {
-            assert!(cavalry(&sim.game, "heavy_chariot").is_empty());
-            assert!(environment::has_meteor_site(&sim.game, SITE));
-        }
+        assert_eq!(
+            sim.player_view().unwrap().plan_move_to(mover, destination),
+            Some(vec![SITE, destination])
+        );
+        let report = sim
+            .execute(
+                ACTOR,
+                Command::MoveTo {
+                    unit: mover,
+                    destination,
+                },
+            )
+            .unwrap();
+        assert!(
+            report
+                .events
+                .contains(&format!("Unit {} moved to {}", mover.0, SITE.0))
+        );
+        assert_eq!(sim.game.units.get(mover).unwrap().plot, final_plot);
+        let grants: Vec<_> = cavalry(&sim.game, "heavy_chariot")
+            .into_iter()
+            .map(|(_, plot)| plot)
+            .collect();
+        assert_eq!(grants, reward_plot.as_slice());
+        assert_eq!(
+            environment::has_meteor_site(&sim.game, SITE),
+            reward_plot.is_none()
+        );
     }
 }
