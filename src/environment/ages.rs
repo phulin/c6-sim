@@ -1396,13 +1396,24 @@ pub fn foreign_continent_loyalty(game: &Game, city: CityId) -> i32 {
     if !golden_dedication(game, c.owner, Dedication::HicSuntDracones) {
         return 0;
     }
+    let city_continent = crate::geography::continent(game, c.plot);
+    if game.ruleset_id == crate::content::STOCK_RULESET_ID {
+        let has_capital = game
+            .players
+            .get(c.owner)
+            .and_then(|player| player.capital)
+            .is_some_and(|capital| game.cities.get(capital).is_some());
+        let home = crate::geography::city_home_continent(game, c.owner);
+        // A missing continent compares as the game's invalid continent ID.
+        return 2 * i32::from(has_capital && city_continent != home);
+    }
     let home = game
         .systems
         .geography
         .knowledge
         .get(&c.owner)
         .and_then(|k| k.home_continent);
-    if home.is_some() && crate::geography::continent(game, c.plot) != home {
+    if home.is_some() && city_continent != home {
         2
     } else {
         0

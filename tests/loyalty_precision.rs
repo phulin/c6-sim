@@ -2,13 +2,16 @@
 mod support;
 
 use c6_sim::{
+    Command, Simulator,
     civilization::traits,
     congress::{ArmedKind, ArmedResult},
     culture::{CityBonusKind, Slot, Work, WorkKind},
     diplomacy,
+    environment::{Age, Dedication},
+    geography::ContinentId,
     hex::Board,
     ids::{CityId, PlayerId, PlotId},
-    model::{City, Era, Game, Governor, Player, PlayerKind, Plot},
+    model::{City, Era, Game, Governor, Player, PlayerKind, Plot, Production},
 };
 
 #[test]
@@ -94,6 +97,134 @@ fn forecast_and_settlement_share_great_people_and_civilization_loyalty() {
         sim.game.cities.get(city).unwrap().loyalty_units(),
         50 * City::LOYALTY_SCALE + forecast.total_units()
     );
+}
+
+fn dracones_fixture(age: Age) -> (Simulator, CityId, CityId) {
+    let (mut sim, rival_city, home, _, _) = support::fixture();
+    let rival = PlayerId(0);
+    let owner = PlayerId(1);
+    let rival_state = sim.game.players.get_mut(rival).unwrap();
+    rival_state.research.selected = Some("pottery".into());
+    rival_state.civic_research.selected = Some("code_of_laws".into());
+    sim.game.cities.get_mut(rival_city).unwrap().production =
+        Some(Production::Building("monument".into()));
+    let player = sim.game.players.get_mut(owner).unwrap();
+    let overseas = player.cities[1];
+    player.capital = Some(home);
+    for city in [home, overseas] {
+        let state = sim.game.cities.get_mut(city).unwrap();
+        state.population = 1;
+        state.set_loyalty(50);
+    }
+    let geography = &mut sim.game.systems.geography;
+    for (city, continent) in [(home, ContinentId(0)), (overseas, ContinentId(1))] {
+        geography
+            .continents
+            .insert(sim.game.cities.get(city).unwrap().plot, continent);
+    }
+    geography
+        .continent_names
+        .insert(ContinentId(0), "Home".into());
+    geography
+        .continent_names
+        .insert(ContinentId(1), "Overseas".into());
+    geography
+        .city_home_continents
+        .insert(owner, Some(ContinentId(0)));
+    geography.knowledge.entry(owner).or_default().home_continent = Some(ContinentId(1));
+    let era = sim.game.systems.environment.eras.entry(owner).or_default();
+    era.age = age;
+    era.dedications.insert(Dedication::HicSuntDracones);
+    sim.game.active_player = owner;
+    (sim, home, overseas)
+}
+
+fn assert_dracones_forecast_and_activation(sim: &Simulator, city: CityId, expected: i32) {
+    let owner = PlayerId(1);
+    let rival = PlayerId(0);
+    let forecast = sim.player_view().unwrap().city_loyalty(city).unwrap();
+    let mut control = Simulator {
+        rules: sim.rules.clone(),
+        game: sim.game.clone(),
+    };
+    control
+        .game
+        .systems
+        .environment
+        .eras
+        .get_mut(&owner)
+        .unwrap()
+        .dedications
+        .remove(&Dedication::HicSuntDracones);
+    let baseline = control.player_view().unwrap().city_loyalty(city).unwrap();
+    assert_eq!(forecast.policy - baseline.policy, expected);
+    assert_eq!(
+        forecast.total_units() - baseline.total_units(),
+        expected * City::LOYALTY_SCALE
+    );
+
+    let mut with_dedication = Simulator {
+        rules: sim.rules.clone(),
+        game: sim.game.clone(),
+    };
+    for (instance, forecast) in [(&mut with_dedication, forecast), (&mut control, baseline)] {
+        instance.game.active_player = rival;
+        instance.execute(rival, Command::EndTurn).unwrap();
+        assert_eq!(instance.game.active_player, owner);
+        assert_eq!(
+            instance.game.cities.get(city).unwrap().loyalty_units(),
+            50 * City::LOYALTY_SCALE + forecast.total_units()
+        );
+    }
+}
+
+#[test]
+fn dracones_loyalty_uses_city_home_continent_after_capital_relocation() {
+    let (mut sim, home, overseas) = dracones_fixture(Age::Golden);
+    assert_dracones_forecast_and_activation(&sim, home, 0);
+    assert_dracones_forecast_and_activation(&sim, overseas, 2);
+
+    sim.game.players.get_mut(PlayerId(1)).unwrap().capital = Some(overseas);
+    assert_dracones_forecast_and_activation(&sim, home, 0);
+    assert_dracones_forecast_and_activation(&sim, overseas, 2);
+}
+
+#[test]
+fn dracones_loyalty_compares_missing_continents_and_requires_a_capital() {
+    let (mut sim, _, overseas) = dracones_fixture(Age::Heroic);
+    let owner = PlayerId(1);
+    let plot = sim.game.cities.get(overseas).unwrap().plot;
+    sim.game.systems.geography.continents.remove(&plot);
+    assert_dracones_forecast_and_activation(&sim, overseas, 2);
+
+    sim.game
+        .systems
+        .geography
+        .city_home_continents
+        .insert(owner, None);
+    assert_dracones_forecast_and_activation(&sim, overseas, 0);
+    sim.game
+        .systems
+        .geography
+        .continents
+        .insert(plot, ContinentId(1));
+    assert_dracones_forecast_and_activation(&sim, overseas, 2);
+
+    sim.game.players.get_mut(owner).unwrap().capital = None;
+    assert_dracones_forecast_and_activation(&sim, overseas, 0);
+}
+
+#[test]
+fn dracones_loyalty_in_authored_rules_uses_the_exploration_home_continent() {
+    let (mut sim, home, overseas) = dracones_fixture(Age::Golden);
+    let owner = PlayerId(1);
+    sim.game.ruleset_id = "authored".into();
+    std::sync::Arc::make_mut(&mut sim.rules).id = "authored".into();
+    sim.game.players.get_mut(owner).unwrap().capital = None;
+
+    let view = sim.player_view().unwrap();
+    assert_eq!(view.city_loyalty(home).unwrap().policy, 2);
+    assert_eq!(view.city_loyalty(overseas).unwrap().policy, 0);
 }
 
 #[test]
