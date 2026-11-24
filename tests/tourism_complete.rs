@@ -1799,8 +1799,15 @@ fn park_amenities_refresh_at_activation_and_use_the_four_closest_cities_to_the_s
         rules: rules.into(),
         game,
     };
+    let free_cities = sim
+        .game
+        .players
+        .iter()
+        .find_map(|(id, player)| (player.kind == PlayerKind::FreeCities).then_some(id))
+        .unwrap();
     sim.game.active_player = neighbor;
     end_park_fixture_activation(&mut sim);
+    sim.execute(free_cities, c6_sim::Command::EndTurn).unwrap();
     assert_eq!(sim.game.active_player, owner);
 
     for (id, points) in cases {
@@ -1811,6 +1818,7 @@ fn park_amenities_refresh_at_activation_and_use_the_four_closest_cities_to_the_s
     assert_eq!(query::luxury_amenities(&sim.rules, &sim.game, west), 0);
     end_park_fixture_activation(&mut sim);
     end_park_fixture_activation(&mut sim);
+    sim.execute(free_cities, c6_sim::Command::EndTurn).unwrap();
     assert_eq!(query::luxury_amenities(&sim.rules, &sim.game, host), 0);
     assert_eq!(query::luxury_amenities(&sim.rules, &sim.game, west), 1);
 
@@ -1830,6 +1838,7 @@ fn park_amenities_refresh_at_activation_and_use_the_four_closest_cities_to_the_s
     sim.game.board.get_mut(old_plot).unwrap().owner = None;
     end_park_fixture_activation(&mut sim);
     end_park_fixture_activation(&mut sim);
+    sim.execute(free_cities, c6_sim::Command::EndTurn).unwrap();
     assert_eq!(culture::park_amenities(&sim.game, east), 0);
     assert_eq!(culture::park_amenities(&sim.game, west), 100);
 }

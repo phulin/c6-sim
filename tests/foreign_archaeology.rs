@@ -967,7 +967,16 @@ fn dig_pending_request_resume_and_real_end_turn_do_not_choose_a_response() {
     roundtrip(&mut sim); // Extracted state before request.
     request(&mut sim, actor, PlayerId(1), PromiseKind::StopDigging);
     roundtrip(&mut sim);
+    let round = sim.game.turn;
     finish_activation(&mut sim);
+    let free_cities = sim.game.active_player;
+    assert_eq!(
+        sim.game.players.get(free_cities).unwrap().kind,
+        PlayerKind::FreeCities
+    );
+    sim.execute(free_cities, Command::EndTurn).unwrap();
+    assert_eq!(sim.game.turn, round + 1);
+    assert_eq!(sim.game.active_player, actor);
     finish_activation(&mut sim);
     assert_eq!(sim.game.systems.diplomacy.promises[0].accepted, None);
     assert_eq!(sim.game.systems.diplomacy.incidents.len(), 1);

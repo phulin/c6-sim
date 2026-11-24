@@ -1680,6 +1680,13 @@ fn passive_trade_pressure_crosses_city_range_on_each_founder_activation() {
     assert_eq!(sim.game.trade_routes.get(route).unwrap().path_index, 1);
     assert_eq!(imports(&sim.game), [128, 0]);
     end(&mut sim);
+    let free_cities = sim.game.active_player;
+    assert_eq!(
+        sim.game.players.get(free_cities).unwrap().kind,
+        PlayerKind::FreeCities
+    );
+    assert_eq!(imports(&sim.game), [128, 0]);
+    sim.execute(free_cities, Command::EndTurn).unwrap();
     assert_eq!(sim.game.active_player, A);
     assert_eq!(sim.game.trade_routes.get(route).unwrap().path_index, 1);
     assert_eq!(imports(&sim.game), [128, 256]);
