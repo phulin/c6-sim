@@ -3,7 +3,11 @@ use super::*;
 use crate::{
     civilization,
     model::{City, Player, Plot, Unit},
-    rules::{FormationClass, HarvestYield, ResourceAcquisition, ResourceClass, ResourceHarvest},
+    rules::{
+        FormationClass, HarvestYield, ResourceAcquisition, ResourceClass, ResourceDef,
+        ResourceHarvest,
+        compiled_improvements::{self, CompiledImprovements},
+    },
 };
 
 pub(super) struct Plan<'r> {
@@ -53,6 +57,7 @@ pub(super) struct Site<'a> {
 fn assess<'r>(
     rules: &'r Ruleset,
     site: Site<'_>,
+    resource_at_site: impl FnOnce() -> Option<(&'r str, &'r ResourceDef)>,
 ) -> Result<(&'r str, &'r ResourceHarvest), &'static str> {
     let Site {
         actor,
@@ -62,7 +67,7 @@ fn assess<'r>(
         restricted,
     } = site;
     assess_work(actor, unit, tile, restricted, false)?;
-    if !rules.units.get(unit.kind.as_str()).is_some_and(|d| {
+    if !rules.units.get_kind(&unit.kind).is_some_and(|d| {
         d.can_harvest_resources
             && (!uses_stock_credits(rules)
                 || d.formation_class() == FormationClass::Civilian && unit.kind != "great_prophet")
@@ -76,11 +81,7 @@ fn assess<'r>(
     if tile.improvement.is_some() {
         return Err("harvesting needs an unimproved plot");
     }
-    let (key, resource) = tile
-        .resource
-        .as_deref()
-        .and_then(|key| rules.resources.get_key_value(key))
-        .ok_or("no known harvestable resource")?;
+    let (key, resource) = resource_at_site().ok_or("no known harvestable resource")?;
     let harvest = resource
         .harvest
         .as_ref()
@@ -92,7 +93,12 @@ fn assess<'r>(
     if !player.technologies.contains(&harvest.technology) {
         return Err("resource harvest technology missing");
     }
-    Ok((key.as_str(), harvest))
+    Ok((key, harvest))
+}
+
+fn resource_at<'r>(rules: &'r Ruleset, tile: &Plot) -> Option<(&'r str, &'r ResourceDef)> {
+    let (key, resource) = rules.resources.get_key_value(tile.resource.as_deref()?)?;
+    Some((key.as_str(), resource))
 }
 
 pub(super) fn uses_stock_credits(rules: &Ruleset) -> bool {
@@ -167,6 +173,7 @@ fn assess_removal(
     unit: &Unit,
     tile: &Plot,
     restricted: bool,
+    compiled: Option<&CompiledImprovements<'_>>,
 ) -> Result<(), &'static str> {
     assess_work(
         actor,
@@ -183,9 +190,7 @@ fn assess_removal(
         .improvement
         .as_ref()
         .ok_or("plot has no improvement to remove")?;
-    let definition = rules
-        .improvements
-        .get(improvement.kind.as_str())
+    let definition = compiled_improvements::definition(rules, compiled, &improvement.kind)
         .ok_or("unknown improvement")?;
     if !definition.can_remove {
         return Err("improvement cannot be removed");
@@ -220,6 +225,7 @@ pub(super) fn prepare_removal(
         unit,
         tile,
         restricted(game, builder, unit.plot),
+        None,
     )?;
     Ok(RemovalPlan {
         builder,
@@ -265,19 +271,13 @@ pub(super) fn prepare<'r>(
         return Err("harvesting plot must be visible".into());
     }
     let tile = game.board.get(unit.plot).ok_or("unknown harvest plot")?;
-    if tile
-        .resource
-        .as_deref()
-        .and_then(|key| rules.resources.get(key))
-        .and_then(|r| r.reveal_technology.as_ref())
-        .is_some_and(|tech| {
+    let resource = resource_at(rules, tile);
+    if resource.is_some_and(|(key, definition)| {
+        definition.reveal_technology.as_ref().is_some_and(|tech| {
             !player.technologies.contains(tech)
-                && !tile
-                    .resource
-                    .as_deref()
-                    .is_some_and(|key| crate::culture::resource_revealed(game, actor, key))
+                && !crate::culture::resource_revealed(game, actor, key)
         })
-    {
+    }) {
         return Err("no known harvestable resource".into());
     }
     let site = Site::observed(
@@ -287,7 +287,7 @@ pub(super) fn prepare<'r>(
         tile,
         restricted(game, builder, unit.plot),
     );
-    let (resource, harvest) = assess(rules, site)?;
+    let (resource, harvest) = assess(rules, site, || resource)?;
     let credit = site.credit_city(rules, game, city)?.map(|city| {
         let magnus_city = if uses_stock_credits(rules) {
             owning_city(game, actor, unit.plot, tile.owner)
@@ -327,11 +327,18 @@ impl<'a> Site<'a> {
         }
     }
 
-    pub(super) fn allows(self, rules: &Ruleset, game: &Game, command: &Command) -> bool {
+    pub(super) fn allows(
+        self,
+        rules: &Ruleset,
+        game: &Game,
+        command: &Command,
+        compiled: Option<&CompiledImprovements<'_>>,
+    ) -> bool {
         match command {
-            Command::RemoveImprovement { .. } => self.can_remove(rules),
+            Command::RemoveImprovement { .. } => self.can_remove(rules, compiled),
             Command::HarvestResource { city, .. } => {
-                assess(rules, self).is_ok() && self.credit_city(rules, game, *city).is_ok()
+                assess(rules, self, || resource_at(rules, self.tile)).is_ok()
+                    && self.credit_city(rules, game, *city).is_ok()
             }
             _ => false,
         }
@@ -343,11 +350,12 @@ impl<'a> Site<'a> {
         game: &Game,
         builder: UnitId,
         out: &mut Vec<Command>,
+        compiled: Option<&CompiledImprovements<'_>>,
     ) {
-        if self.can_remove(rules) {
+        if self.can_remove(rules, compiled) {
             out.push(Command::RemoveImprovement { builder });
         }
-        if assess(rules, self).is_err() {
+        if assess(rules, self, || resource_at(rules, self.tile)).is_err() {
             return;
         }
         if uses_stock_credits(rules) {
@@ -386,8 +394,16 @@ impl<'a> Site<'a> {
             .ok_or("harvesting needs the beneficiary city's territory")
     }
 
-    fn can_remove(self, rules: &Ruleset) -> bool {
-        assess_removal(rules, self.actor, self.unit, self.tile, self.restricted).is_ok()
+    fn can_remove(self, rules: &Ruleset, compiled: Option<&CompiledImprovements<'_>>) -> bool {
+        assess_removal(
+            rules,
+            self.actor,
+            self.unit,
+            self.tile,
+            self.restricted,
+            compiled,
+        )
+        .is_ok()
     }
 }
 

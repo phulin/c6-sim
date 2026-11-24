@@ -34,15 +34,9 @@ pub(crate) fn revealed_resource<'a>(
 }
 
 pub(crate) fn capabilities(rules: &Ruleset, unit: &Unit) -> WorkerCapabilities {
-    let mut out = rules
-        .units
-        .get(unit.kind.as_str())
-        .map(|d| d.worker.clone())
-        .unwrap_or_default();
-    out.remove_improvements |= rules
-        .units
-        .get(unit.kind.as_str())
-        .is_some_and(|d| d.can_remove_improvements)
+    let definition = rules.units.get_kind(&unit.kind);
+    let mut out = definition.map(|d| d.worker.clone()).unwrap_or_default();
+    out.remove_improvements |= definition.is_some_and(|d| d.can_remove_improvements)
         || unit.inherited_worker.remove_improvements;
     out.repair |= unit.inherited_worker.repair;
     out.clean_fallout |= unit.inherited_worker.clean_fallout;
@@ -69,7 +63,7 @@ pub(crate) fn has_build_charge(rules: &Ruleset, unit: &Unit) -> bool {
             unit.inherited_worker.repair
                 || rules
                     .units
-                    .get(kind)
+                    .get_kind(&unit.kind)
                     .is_some_and(|definition| definition.can_improve || definition.worker.repair)
         }
     }
@@ -318,7 +312,7 @@ fn assess_core<'a>(
             let (kind, d) = resolve_improvement(improvement).ok_or("unknown improvement")?;
             let actor_def = rules
                 .units
-                .get(u.kind.as_str())
+                .get_kind(&u.kind)
                 .ok_or("unknown worker definition")?;
             if !actor_def.can_improve {
                 return Err("unit cannot construct ordinary improvements");
@@ -583,8 +577,10 @@ impl<'a> Orders<'a> {
                 .site(unit, work.target(unit))
                 .is_some_and(|site| self.assess(builder, site, work, None));
         }
-        self.site(unit, unit.plot)
-            .is_some_and(|site| self.harvest(site).allows(self.rules, self.game, command))
+        self.site(unit, unit.plot).is_some_and(|site| {
+            self.harvest(site)
+                .allows(self.rules, self.game, command, self.compiled)
+        })
     }
 
     pub(crate) fn options(&self, builder: UnitId) -> Vec<Command> {
@@ -605,15 +601,20 @@ impl<'a> Orders<'a> {
             if self
                 .rules
                 .units
-                .get(unit.kind.as_str())
+                .get_kind(&unit.kind)
                 .is_some_and(|d| d.can_improve)
             {
                 self.extend_improvements(builder, unit, under, &mut out);
             }
         }
         if let Some(site) = under {
-            self.harvest(site)
-                .extend_options(self.rules, self.game, builder, &mut out);
+            self.harvest(site).extend_options(
+                self.rules,
+                self.game,
+                builder,
+                &mut out,
+                self.compiled,
+            );
         }
         out
     }
