@@ -3,6 +3,8 @@ use crate::{geography::ContinentStamp, hex::Board, ids::PlotId, rng::Rng};
 use serde::{Deserialize, Serialize};
 use std::{collections::BTreeMap, ops::Range, str::FromStr};
 
+#[cfg(test)]
+mod stock_continents;
 mod stock_pangaea;
 
 /// Landmass generation for a new game.
