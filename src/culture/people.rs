@@ -10,6 +10,7 @@ mod last_prophet;
 pub(crate) use last_prophet::check_last_prophet;
 
 pub(super) const PERSON_BASE_MOVEMENT: MovementPoints = MovementPoints::from_quarters(16);
+const STANDALONE_PERSON_MAX_HP: i32 = 100;
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
 pub enum EmpireBonusKind {
     WarWearinessReduction,
@@ -3877,6 +3878,17 @@ pub(crate) fn block_person_recovery(game: &mut Game, index: u32) {
     }
 }
 
+/// Current HP of a Great Person represented by `PersonLocation::OnMap`.
+pub(crate) fn standalone_person_hp(game: &Game, index: u32) -> i32 {
+    let damage = game
+        .systems
+        .culture
+        .people_effects
+        .person_damage
+        .get(&index);
+    STANDALONE_PERSON_MAX_HP - damage.copied().unwrap_or_default()
+}
+
 /// Apply combat damage, returning the prior HP and whether the victim was killed.
 pub(crate) fn damage_standalone_person(
     rules: &Ruleset,
@@ -3884,18 +3896,17 @@ pub(crate) fn damage_standalone_person(
     index: u32,
     hit: i32,
 ) -> (i32, bool) {
-    let damage = game
-        .systems
-        .culture
-        .people_effects
-        .person_damage
-        .entry(index)
-        .or_default();
-    let hp = 100 - *damage;
-    *damage += hit;
-    let killed = *damage >= 100;
+    let hp = standalone_person_hp(game, index);
+    let remaining_hp = hp - hit;
+    let killed = remaining_hp <= 0;
     if killed {
         retire_person(rules, game, index as usize);
+    } else {
+        game.systems
+            .culture
+            .people_effects
+            .person_damage
+            .insert(index, STANDALONE_PERSON_MAX_HP - remaining_hp);
     }
     (hp, killed)
 }

@@ -16,6 +16,8 @@ mod biosphere_tourism;
 mod cultural_dominance;
 #[path = "../culture.rs"]
 mod culture;
+#[path = "../culture_person_view.rs"]
+mod culture_person_view;
 #[path = "../foreign_archaeology.rs"]
 mod foreign_archaeology;
 #[path = "../marae_features.rs"]

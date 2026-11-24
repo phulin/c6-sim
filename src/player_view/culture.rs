@@ -1,7 +1,10 @@
 use super::PlayerView;
 use crate::{
     action_space::{ActionFamily, Availability, Family},
-    culture::{self, ArtifactProvenance, Command, DecisionChoice, DecisionScope, Decisions, Site},
+    culture::{
+        self, ArtifactProvenance, Command, DecisionChoice, DecisionScope, Decisions,
+        PersonLocation, Site,
+    },
     engine::{Command as EngineCommand, Obligation},
     ids::{CityId, PlotId, UnitId},
     rock_bands,
@@ -56,6 +59,22 @@ impl PlayerView<'_> {
         self.culture_decisions()
             .into_iter()
             .flat_map(|decisions| decisions.person_ids())
+    }
+
+    /// Current hit points of an owned Great Person on the map.
+    pub fn culture_person_hp(&self, person: u32) -> Option<i32> {
+        let entry = self.game.systems.culture.people.get(person as usize)?;
+        if entry.owner != self.actor {
+            return None;
+        }
+        match entry.location {
+            PersonLocation::OnMap { .. } => Some(culture::standalone_person_hp(self.game, person)),
+            PersonLocation::Unit(id) => self
+                .owned_unit(id)
+                .filter(|unit| self.game.board.get(unit.plot).is_some())
+                .map(|unit| unit.hp),
+            PersonLocation::Unplaced | PersonLocation::Retired => None,
+        }
     }
 
     /// Active Great Works belonging to the actor, in work ID order.
