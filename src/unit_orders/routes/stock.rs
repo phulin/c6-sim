@@ -217,6 +217,7 @@ pub(super) fn plan(
             },
         )]),
         renewed_allowances: BTreeMap::new(),
+        controlled_plots: BTreeMap::new(),
         open: StockOpen(VecDeque::from([(label.priority, origin)])),
         work_remaining: MAX_EXPANDED_STATES,
     };
@@ -240,6 +241,7 @@ struct Search<'a, 'r> {
     destination: PlotId,
     records: BTreeMap<Key, Record>,
     renewed_allowances: BTreeMap<Position, Option<MovementPoints>>,
+    controlled_plots: BTreeMap<(PlotId, u8), bool>,
     open: StockOpen<Key>,
     work_remaining: usize,
 }
@@ -253,23 +255,36 @@ impl Search<'_, '_> {
         true
     }
 
-    fn quote(&mut self, parent: Key, movement: movement::RouteEdge) -> Option<Edge> {
+    fn quote(
+        &mut self,
+        layer: Layer,
+        departure: Position,
+        movement: movement::RouteEdge,
+    ) -> Option<Edge> {
+        self.search.set_position(departure);
         let (position, landing, cost) = self
             .search
-            .quote(movement, !matches!(parent.layer, Layer::Transit(_)))?;
+            .quote(movement, !matches!(layer, Layer::Transit(_)))?;
         let facts = self.search.facts;
         let rules = self.search.rules;
         let members = &self.search.members;
         let plot = facts.tile(position.plot)?;
         let price = movement::route_price(rules, facts, members, cost)?;
-        let slowed = movement::stock_route_controlled(
-            rules,
-            facts,
-            self.search.published,
-            members,
-            (position.plot, Some(self.destination)),
-            None,
-        );
+        // The formation, sightings, and endpoint exception are fixed for this search.
+        // Its departure embarkation determines which domain Zone of Control uses.
+        let slowed = *self
+            .controlled_plots
+            .entry((position.plot, departure.embarked))
+            .or_insert_with(|| {
+                movement::stock_route_controlled(
+                    rules,
+                    facts,
+                    self.search.published,
+                    members,
+                    (position.plot, Some(self.destination)),
+                    None,
+                )
+            });
         let occupied = crate::unit_orders::hold_placement::route_plot_full(
             rules,
             facts,
@@ -392,9 +407,8 @@ impl Search<'_, '_> {
         let adjacent = stock_adjacent(self.geometry, parent.plot, &mut surrounding);
         let tunnels = self.search.tunnel_exits(parent.plot);
         for movement in route_edges(adjacent, &tunnels) {
-            self.search
-                .set_position(self.records[&parent].label.position);
-            let Some(edge) = self.quote(parent, movement) else {
+            let departure = self.records[&parent].label.position;
+            let Some(edge) = self.quote(parent.layer, departure, movement) else {
                 continue;
             };
             let Some((key, label)) = self.project(parent, edge) else {
