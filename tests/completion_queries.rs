@@ -1503,14 +1503,10 @@ fn aqueduct_needs_a_distinct_water_source_and_keeps_its_placed_site() {
             .availability(&selection)
             .cloned()
     };
-    let conditional = offer(&partial);
-    assert!(matches!(
-        conditional,
-        Some(Availability::Conditional { .. })
-    ));
+    assert_eq!(offer(&partial), Some(Availability::Known));
     partial.validate(actor, &selection).unwrap();
     partial.game.board.get_mut(boundary).unwrap().terrain = Terrain::Ocean;
-    assert_eq!(offer(&partial), conditional);
+    assert_eq!(offer(&partial), None);
     assert!(partial.validate(actor, &selection).is_err());
 
     game.board.get_mut(boundary).unwrap().terrain = Terrain::Ocean;
@@ -1542,20 +1538,8 @@ fn aqueduct_needs_a_distinct_water_source_and_keeps_its_placed_site() {
     player.known_plots.remove(&source);
     for has_river in [true, false] {
         assert!(sim.game.board.set_river(site, source, has_river));
-        assert!(matches!(
-            sim.player_view()
-                .unwrap()
-                .action_space()
-                .unwrap()
-                .availability(&selection),
-            Some(Availability::Unconfirmed { .. })
-        ));
-        assert!(
-            sim.validate(actor, &selection)
-                .unwrap_err()
-                .to_string()
-                .contains("construction placement unconfirmed")
-        );
+        assert_eq!(offer(&sim), has_river.then_some(Availability::Known));
+        assert_eq!(sim.validate(actor, &selection).is_ok(), has_river);
     }
     assert!(sim.game.board.set_river(site, source, true));
     reveal_construction_fixture(&mut sim.game, actor);
