@@ -65,37 +65,52 @@ fn human_city_radius(level: GameDifficulty) -> u32 {
     CITY_RADIUS + extra
 }
 
-#[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
 enum Region {
     Continent(ContinentId),
     Landmass(PlotId),
 }
 
-pub(super) fn landmasses(board: &Board) -> (Vec<Option<PlotId>>, BTreeMap<PlotId, usize>) {
-    let mut areas = vec![None; board.plots.len()];
-    let mut sizes = BTreeMap::new();
-    let geometry = board.geometry();
-    let mut queue = VecDeque::new();
-    for start in board.ids() {
-        if areas[start.index()].is_some() || is_water(&board.plots[start.index()]) {
-            continue;
+#[derive(Default)]
+struct Landmasses {
+    labels: Vec<Option<usize>>,
+    regions: Vec<(PlotId, usize)>,
+    pending: Vec<PlotId>,
+}
+
+impl Landmasses {
+    fn region(&mut self, board: &Board, origin: PlotId) -> (PlotId, usize) {
+        if self.labels.is_empty() {
+            self.labels.resize(board.plots.len(), None);
         }
-        areas[start.index()] = Some(start);
-        queue.push_back(start);
+        if let Some(label) = self.labels[origin.index()] {
+            return self.regions[label];
+        }
+
+        let geometry = board.geometry();
+        let label = self.regions.len();
+        let mut first = origin;
+        self.pending.push(origin);
+        self.labels[origin.index()] = Some(label);
         let mut size = 0;
-        while let Some(from) = queue.pop_front() {
+        while let Some(from) = self.pending.pop() {
+            first = first.min(from);
             size += 1;
             let mut neighbors = [PlotId(0); 6];
             for &next in geometry.neighbors_into(from, &mut neighbors) {
-                if areas[next.index()].is_none() && !is_water(&board.plots[next.index()]) {
-                    areas[next.index()] = Some(start);
-                    queue.push_back(next);
+                if self.labels[next.index()].is_none() && !is_water(&board.plots[next.index()]) {
+                    self.labels[next.index()] = Some(label);
+                    self.pending.push(next);
                 }
             }
         }
-        sizes.insert(start, size);
+
+        // Landmass tie order uses the first plot in board order even when the
+        // candidate that triggered the search is elsewhere on the landmass.
+        let region = (first, size);
+        self.regions.push(region);
+        region
     }
-    (areas, sizes)
 }
 
 #[derive(Clone, Copy, Default)]
@@ -229,7 +244,6 @@ pub(super) struct Candidates(BTreeMap<Region, Vec<PlotId>>);
 
 impl Candidates {
     pub(super) fn find(game: &Game) -> Self {
-        let (areas, area_sizes) = landmasses(&game.board);
         let mut region_sizes = BTreeMap::<_, usize>::new();
         for (&plot, &continent) in &game.systems.geography.continents {
             if game.board.get(plot).is_some_and(|tile| !is_water(tile)) {
@@ -247,33 +261,35 @@ impl Candidates {
         }
         let (cities, near_camp) = cities_and_blockers(game);
         let spacing = spacing_scores(&game.board, &game.systems.npc.camp_history);
+        let mut landmasses = Landmasses::default();
         let mut best = BTreeMap::<_, Vec<_>>::new();
         let mut highest = 0;
         for plot in game.board.ids() {
             let city = cities[plot.index()];
-            if unavailable[plot.index()]
-                || city.blocked
-                || near_camp[plot.index()]
-                || !open_outpost_site(game, plot)
-            {
-                continue;
-            }
-            let area = areas[plot.index()].expect("open land belongs to a landmass");
-            let continent = crate::geography::continent(game, plot);
-            if area_sizes[&area] < MIN_REGION_SIZE
-                && continent.is_none_or(|id| region_sizes[&id] < MIN_REGION_SIZE)
-            {
+            if unavailable[plot.index()] || city.blocked || near_camp[plot.index()] {
                 continue;
             }
             let value = spacing[plot.index()].saturating_add(city.farthest);
-            if value < highest {
+            if value < highest || !open_outpost_site(game, plot) {
                 continue;
             }
+            let continent = crate::geography::continent(game, plot);
+            // Only competitive sites whose continent is too small or missing
+            // need the landmass to qualify.
+            let region = match continent {
+                Some(id) if region_sizes[&id] >= MIN_REGION_SIZE => Region::Continent(id),
+                _ => {
+                    let (area, size) = landmasses.region(&game.board, plot);
+                    if size < MIN_REGION_SIZE {
+                        continue;
+                    }
+                    continent.map_or(Region::Landmass(area), Region::Continent)
+                }
+            };
             if value > highest {
                 best.clear();
                 highest = value;
             }
-            let region = continent.map_or(Region::Landmass(area), Region::Continent);
             best.entry(region).or_default().push(plot);
         }
         Self(best)
@@ -565,7 +581,7 @@ mod tests {
     }
 
     #[test]
-    fn a_small_region_needs_a_landmass_with_at_least_eleven_plots() {
+    fn either_the_continent_or_landmass_must_have_eleven_land_plots() {
         let (_, mut game) = flat_world();
         let target = PlotId(0);
         let region = ContinentId(0);
@@ -580,6 +596,44 @@ mod tests {
         assert_eq!(Candidates::find(&game).draw(&mut rng), None);
         game.board.plots[10].terrain = Terrain::Mountain;
         assert_eq!(Candidates::find(&game).draw(&mut rng), Some(target));
+
+        // A continent with eleven land plots also qualifies across landmasses.
+        game.board.plots[10].terrain = Terrain::Ocean;
+        game.board.plots[12].terrain = Terrain::Mountain;
+        game.systems.geography.continents.insert(PlotId(12), region);
+        assert_eq!(Candidates::find(&game).draw(&mut rng), Some(target));
+    }
+
+    #[test]
+    fn landmass_fallback_keeps_board_order_and_named_continent_groups() {
+        let (_, mut game) = flat_world();
+        game.board.plots[12].terrain = Terrain::Ocean;
+        let named = ContinentId(4);
+        game.systems.geography.continents.insert(PlotId(4), named);
+        reveal_except(&mut game, &[PlotId(2), PlotId(3), PlotId(4), PlotId(15)]);
+
+        let candidates = Candidates::find(&game);
+        assert_eq!(
+            candidates.0.into_iter().collect::<Vec<_>>(),
+            [
+                (Region::Continent(named), vec![PlotId(4)]),
+                (Region::Landmass(PlotId(0)), vec![PlotId(2), PlotId(3)]),
+                (Region::Landmass(PlotId(13)), vec![PlotId(15)]),
+            ],
+        );
+
+        game.board.wrap_x = true;
+        let candidates = Candidates::find(&game);
+        assert_eq!(
+            candidates.0.into_iter().collect::<Vec<_>>(),
+            [
+                (Region::Continent(named), vec![PlotId(4)]),
+                (
+                    Region::Landmass(PlotId(0)),
+                    vec![PlotId(2), PlotId(3), PlotId(15)]
+                ),
+            ],
+        );
     }
 
     #[test]
