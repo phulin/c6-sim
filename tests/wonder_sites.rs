@@ -556,6 +556,12 @@ fn restored_legacy_active_site_can_finish_after_an_old_transfer_created_a_duplic
 #[test]
 fn inactive_wonder_salvage_waits_for_activation_across_snapshot_and_transfer() {
     let (rules, game, loser, city, plot) = fixture_with_players(3);
+    let free_cities = game
+        .players
+        .iter()
+        .find(|(_, player)| player.kind == PlayerKind::FreeCities)
+        .unwrap()
+        .0;
     let mut sim = Simulator::new(Arc::new(rules), game).unwrap();
     let lost_wonder = wonder("pyramids", plot);
     let order = |city, production| Command::SetProduction { city, production };
@@ -641,6 +647,7 @@ fn inactive_wonder_salvage_waits_for_activation_across_snapshot_and_transfer() {
     sim.execute(spacer, order(spacer_city, scout.clone()))
         .unwrap();
     sim.execute(spacer, Command::EndTurn).unwrap();
+    sim.execute(free_cities, Command::EndTurn).unwrap();
     assert_eq!(sim.game.active_player, loser);
     let bank = &sim.game.cities.get(city).unwrap().production_bank;
     assert_eq!(bank.pending_wonder_salvage, 0);
@@ -673,6 +680,7 @@ fn inactive_wonder_salvage_waits_for_activation_across_snapshot_and_transfer() {
             .unwrap();
     }
     transferred.execute(spacer, Command::EndTurn).unwrap();
+    transferred.execute(free_cities, Command::EndTurn).unwrap();
     if transferred.game.active_player == loser {
         transferred.execute(loser, Command::EndTurn).unwrap();
     }

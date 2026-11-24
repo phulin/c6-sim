@@ -146,9 +146,19 @@ fn complete_on_turn(s: &mut Simulator, city: CityId, item: Production) {
 fn resume_and_end(s: &mut Simulator) {
     let mut resumed =
         Simulator::from_snapshot_json(s.rules.clone(), &s.snapshot_json().unwrap()).unwrap();
-    let report = s.execute(PlayerId(0), Command::EndTurn).unwrap();
-    let replay = resumed.execute(PlayerId(0), Command::EndTurn).unwrap();
-    assert_eq!(report.events, replay.events);
+    let free_cities = s
+        .game
+        .players
+        .iter()
+        .find(|(_, player)| player.kind == PlayerKind::FreeCities)
+        .unwrap()
+        .0;
+    for actor in [PlayerId(0), free_cities] {
+        let report = s.execute(actor, Command::EndTurn).unwrap();
+        let replay = resumed.execute(actor, Command::EndTurn).unwrap();
+        assert_eq!(report.events, replay.events);
+    }
+    assert_eq!(s.game.active_player, PlayerId(0));
     assert_eq!(s.snapshot_json().unwrap(), resumed.snapshot_json().unwrap());
     assert!(s.game.flow.pending_events.is_empty());
 }

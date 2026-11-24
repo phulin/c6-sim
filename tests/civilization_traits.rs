@@ -646,6 +646,15 @@ fn next_voyage_turn(sim: &mut Simulator) {
             .unwrap();
     }
     sim.execute(player, Command::EndTurn).unwrap();
+    let free_cities = sim
+        .game
+        .players
+        .iter()
+        .find(|(_, player)| player.kind == PlayerKind::FreeCities)
+        .unwrap()
+        .0;
+    sim.execute(free_cities, Command::EndTurn).unwrap();
+    assert_eq!(sim.game.active_player, player);
 }
 
 fn sail_to_land(sim: &mut Simulator, settler: UnitId) {

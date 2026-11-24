@@ -59,7 +59,7 @@ fn assert_balanced_starts(rules: &Ruleset, game: &Game, count: usize) {
     for (_, player) in game
         .players
         .iter()
-        .filter(|(_, p)| p.kind != PlayerKind::Barbarian)
+        .filter(|(_, p)| matches!(p.kind, PlayerKind::Major | PlayerKind::CityState))
     {
         let start = game.units.get(player.units[0]).unwrap().plot;
         assert!(game.board.has_river(start));
@@ -448,7 +448,7 @@ fn small_continents_has_playable_land_regions_and_smaller_offshore_islands() {
                 let starts: BTreeSet<_> = game
                     .players
                     .iter()
-                    .filter(|(_, player)| player.kind != PlayerKind::Barbarian)
+                    .filter(|(_, p)| matches!(p.kind, PlayerKind::Major | PlayerKind::CityState))
                     .map(|(_, player)| game.units.get(player.units[0]).unwrap().plot)
                     .collect();
                 assert!(
