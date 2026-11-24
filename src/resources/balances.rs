@@ -6,7 +6,7 @@ use crate::{
 use serde::{Deserialize, Deserializer, Serialize, Serializer, ser::SerializeMap};
 use std::{borrow::Borrow, collections::BTreeMap, fmt, ops::Index, sync::Arc};
 
-/// Authoritative player balances, serialized as a lexical map of resource keys.
+/// Resource balances, serialized as a lexical map of resource keys.
 #[derive(Clone, Default)]
 pub struct ResourceBalances {
     bound: Option<BoundBalances>,
@@ -20,7 +20,22 @@ struct BoundBalances {
     slots: Box<[Option<i32>]>,
 }
 
+/// An installed key is scoped to the catalog of the balance that resolved it.
+#[derive(Clone, Copy, Eq, Ord, PartialEq, PartialOrd)]
+pub(super) enum BalanceKey<'a> {
+    Installed(ResourceTypeId),
+    Named(&'a str),
+}
+
 impl ResourceBalances {
+    pub(super) fn empty_with_names(names: Option<&Arc<ResourceTypeNames>>) -> Self {
+        let mut balances = Self::default();
+        if let Some(names) = names {
+            balances.bind(names);
+        }
+        balances
+    }
+
     pub(crate) fn names(&self) -> Option<&Arc<ResourceTypeNames>> {
         self.bound.as_ref().map(|bound| &bound.names)
     }
@@ -67,6 +82,46 @@ impl ResourceBalances {
             }
             _ => self.get(names.keys().get(id.index())?),
         }
+    }
+
+    pub(super) fn resolve<'a>(&self, key: &'a str) -> BalanceKey<'a> {
+        self.names()
+            .and_then(|names| names.resolve(key))
+            .map_or(BalanceKey::Named(key), BalanceKey::Installed)
+    }
+
+    pub(super) fn get_resolved(&self, key: BalanceKey<'_>) -> Option<&i32> {
+        match key {
+            BalanceKey::Installed(id) => self.bound.as_ref()?.slots[id.index()].as_ref(),
+            BalanceKey::Named(key) => self.named.get(key),
+        }
+    }
+
+    pub(super) fn entry_resolved(&mut self, key: BalanceKey<'_>) -> &mut i32 {
+        match key {
+            BalanceKey::Installed(id) => {
+                self.bound.as_mut().unwrap().slots[id.index()].get_or_insert(0)
+            }
+            BalanceKey::Named(key) => self.named.entry(key.into()).or_default(),
+        }
+    }
+
+    pub(crate) fn entry_by_name(&mut self, key: &str) -> &mut i32 {
+        self.entry_resolved(self.resolve(key))
+    }
+
+    pub(super) fn into_named(mut self) -> BTreeMap<Key, i32> {
+        if let Some(bound) = self.bound {
+            self.named.extend(
+                bound
+                    .names
+                    .keys()
+                    .iter()
+                    .zip(bound.slots)
+                    .filter_map(|(key, slot)| slot.map(|amount| (key.clone(), amount))),
+            );
+        }
+        self.named
     }
 
     pub fn get<Q: Ord + ?Sized>(&self, key: &Q) -> Option<&i32>

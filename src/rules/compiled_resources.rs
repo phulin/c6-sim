@@ -28,6 +28,12 @@ impl ResourceTypeNames {
     }
 }
 
+impl ResourceKind {
+    pub(crate) fn id_for(&self, names: &Arc<ResourceTypeNames>) -> Option<ResourceTypeId> {
+        self.0.id_for(names)
+    }
+}
+
 pub(crate) struct CompiledResources<'r> {
     rules: &'r Ruleset,
     pub(super) names: Arc<ResourceTypeNames>,
@@ -49,7 +55,7 @@ impl<'r> CompiledResources<'r> {
         let Some(definitions) = &self.definitions else {
             return self.rules.resources.get(kind.as_str());
         };
-        let id = kind.0.id_for(&self.names)?;
+        let id = kind.id_for(&self.names)?;
         definitions.get(id.index()).copied()
     }
 }

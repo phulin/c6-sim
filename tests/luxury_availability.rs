@@ -7,7 +7,9 @@ use c6_sim::{
     ids::*,
     model::*,
     query,
-    resources::{domestic_luxuries, luxury_availability, luxury_export_capacity},
+    resources::{
+        connected_luxuries, domestic_luxuries, luxury_availability, luxury_export_capacity,
+    },
     rules::Ruleset,
     setup::{GameConfig, new_game},
     visibility,
@@ -823,6 +825,59 @@ fn interrupted_leases_keep_actual_acceptance_order_when_proposals_are_reversed()
             .iter()
             .all(|t| t.agreement == proposed_second)
     );
+}
+
+#[test]
+fn reciprocal_luxury_leases_accept_mixed_catalogs_and_named_balances() {
+    let (mut sim, _, builder, plot) = authored_lease_fixture();
+    improve(&mut sim, builder);
+    let (owner, partner) = (PlayerId(0), PlayerId(1));
+    let custom = "authored_honey";
+    let honey = sim.rules.resources["honey"].clone();
+    Arc::make_mut(&mut sim.rules)
+        .resources
+        .insert(custom.into(), honey);
+    tile_mut(&mut sim, plot).resource = Some(custom.into());
+    sim.game.players.get_mut(owner).unwrap().resources.extend([
+        (custom.into(), i32::MAX),
+        ("cosmetics".into(), 1),
+        ("honey".into(), -2),
+    ]);
+    sim.game.players.get_mut(partner).unwrap().resources =
+        serde_json::from_value(serde_json::json!({"honey": 1})).unwrap();
+
+    assert_eq!(connected_luxuries(&sim.rules, &sim.game, owner)[custom], 1);
+    let domestic = domestic_luxuries(&sim.rules, &sim.game, owner);
+    assert_eq!(domestic[custom], i32::MAX);
+    assert!(!domestic.contains_key("honey"));
+    let mut give = lease(custom);
+    give.luxuries.insert("cosmetics".into(), 1);
+    let agreement = propose(&mut sim, partner.0, give, lease("honey"));
+    accept(&mut sim, partner.0, agreement);
+    let check = |sim: &Simulator| {
+        assert_eq!(copies(sim, owner.0, "honey"), 1);
+        assert_eq!(copies(sim, partner.0, custom), 1);
+        assert_eq!(copies(sim, partner.0, "cosmetics"), 1);
+        assert_eq!(
+            luxury_export_capacity(&sim.rules, &sim.game, owner)[custom],
+            i32::MAX - 1
+        );
+        assert_eq!(
+            luxury_export_capacity(&sim.rules, &sim.game, partner)["honey"],
+            0
+        );
+    };
+    check(&sim);
+    sim.game
+        .players
+        .get_mut(owner)
+        .unwrap()
+        .resources
+        .remove("honey");
+    let snapshot = sim.snapshot_json().unwrap();
+    let restored = Simulator::from_snapshot_json(sim.rules.clone(), &snapshot).unwrap();
+    check(&restored);
+    assert_eq!(restored.snapshot_json().unwrap(), snapshot);
 }
 
 #[test]

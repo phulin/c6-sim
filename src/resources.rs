@@ -5,11 +5,15 @@ use crate::{
     model::{Game, Key, Plot},
     rules::{ResourceClass, ResourceDef, Ruleset},
 };
-use std::collections::{BTreeMap, BTreeSet};
+use std::{
+    collections::{BTreeMap, BTreeSet},
+    sync::Arc,
+};
 
 mod balances;
 mod luxury_amenities;
 pub(crate) use crate::rules::compiled_resources::{ResourceTypeId, ResourceTypeNames};
+use balances::BalanceKey;
 pub use balances::ResourceBalances;
 pub use luxury_amenities::LuxuryAmenitiesState;
 pub(crate) use luxury_amenities::{
@@ -284,23 +288,38 @@ pub fn city_connected_resource_types(
 /// Connected, revealed luxury deposits physically owned by this actor.
 /// Grants, imports and city-state access do not change physical source control.
 pub fn connected_luxuries(rules: &Ruleset, game: &Game, actor: PlayerId) -> BTreeMap<Key, i32> {
-    let mut result = BTreeMap::new();
-    if !game.players.get(actor).is_some_and(|p| p.alive) {
-        return result;
-    }
+    let Some(player) = game.players.get(actor).filter(|p| p.alive) else {
+        return BTreeMap::new();
+    };
+    connected_luxury_balances(rules, game, actor, player.resources.names()).into_named()
+}
+
+fn connected_luxury_balances(
+    rules: &Ruleset,
+    game: &Game,
+    actor: PlayerId,
+    names: Option<&Arc<ResourceTypeNames>>,
+) -> ResourceBalances {
+    let mut result = ResourceBalances::empty_with_names(names);
     for plot in game.board.ids() {
-        if game
+        let Some(tile) = game
             .board
             .get(plot)
-            .is_none_or(|tile| tile.owner != Some(actor))
-        {
+            .filter(|tile| tile.owner == Some(actor))
+        else {
             continue;
-        }
-        if let Some(key) = connected_deposit(rules, game, plot)
-            && rules.resources[key].class == ResourceClass::Luxury
-            && resource_revealed(rules, game, actor, key)
+        };
+        if let Some(kind) = &tile.resource
+            && connected_tile(rules, tile).is_some()
+            && deposit_accessible(game, plot)
+            && rules.resources[kind.as_str()].class == ResourceClass::Luxury
+            && resource_revealed(rules, game, actor, kind)
         {
-            add(&mut result, key, 1);
+            let key = names
+                .and_then(|names| kind.id_for(names))
+                .map_or(BalanceKey::Named(kind), BalanceKey::Installed);
+            let amount = result.entry_resolved(key);
+            *amount = amount.saturating_add(1);
         }
     }
     result
@@ -309,10 +328,14 @@ pub fn connected_luxuries(rules: &Ruleset, game: &Game, actor: PlayerId) -> BTre
 /// Domestic luxury copies are static connections plus explicit grants, never income.
 /// Imported and city-state amenities are excluded from this tradable source pool.
 pub fn domestic_luxuries(rules: &Ruleset, game: &Game, actor: PlayerId) -> BTreeMap<Key, i32> {
-    let mut result = connected_luxuries(rules, game, actor);
+    domestic_luxury_balances(rules, game, actor).into_named()
+}
+
+fn domestic_luxury_balances(rules: &Ruleset, game: &Game, actor: PlayerId) -> ResourceBalances {
     let Some(player) = game.players.get(actor).filter(|p| p.alive) else {
-        return result;
+        return ResourceBalances::default();
     };
+    let mut result = connected_luxury_balances(rules, game, actor, player.resources.names());
     for (key, &amount) in player.resources.iter() {
         if rules
             .resources
@@ -328,7 +351,7 @@ pub fn domestic_luxuries(rules: &Ruleset, game: &Game, actor: PlayerId) -> BTree
 /// Identifies ongoing agreements whose domestic sources cannot support their loans.
 /// Reciprocal baskets share the accepted offer index as their agreement identity.
 pub(crate) fn interrupted_luxury_agreements(rules: &Ruleset, game: &Game) -> BTreeSet<u32> {
-    let mut supplies: BTreeMap<PlayerId, BTreeMap<Key, i32>> = BTreeMap::new();
+    let mut supplies = BTreeMap::new();
     let mut groups: Vec<(u32, Vec<_>)> = Vec::new();
     let mut positions = BTreeMap::new();
     for t in &game.systems.diplomacy.treaties {
@@ -348,20 +371,21 @@ pub(crate) fn interrupted_luxury_agreements(rules: &Ruleset, game: &Game) -> BTr
     // Reserve complete agreements in acceptance order; a failed reciprocal basket
     // cannot consume supply and spuriously interrupt an unrelated agreement.
     for (agreement, treaties) in groups {
-        if !treaties.iter().any(|t| !t.terms.luxuries.is_empty()) {
-            continue;
-        }
-        let mut required: BTreeMap<(PlayerId, &str), i32> = BTreeMap::new();
+        let mut required: BTreeMap<_, i32> = BTreeMap::new();
         for t in &treaties {
+            if t.terms.luxuries.is_empty() {
+                continue;
+            }
+            let supply = supplies
+                .entry(t.from)
+                .or_insert_with(|| domestic_luxury_balances(rules, game, t.from));
             for (key, n) in &t.terms.luxuries {
-                let total = required.entry((t.from, key)).or_default();
+                let total = required.entry((t.from, supply.resolve(key))).or_default();
                 *total = total.saturating_add(*n);
             }
         }
-        for (owner, _) in required.keys() {
-            supplies
-                .entry(*owner)
-                .or_insert_with(|| domestic_luxuries(rules, game, *owner));
+        if required.is_empty() {
+            continue;
         }
         let valid = treaties.iter().all(|t| {
             [t.from, t.to]
@@ -369,23 +393,14 @@ pub(crate) fn interrupted_luxury_agreements(rules: &Ruleset, game: &Game) -> BTr
                 .all(|&id| game.players.get(id).is_some_and(|p| p.alive))
                 && !crate::systems::is_at_war(game, t.from, t.to)
         }) && required.iter().all(|((owner, key), n)| {
-            supplies
-                .get(owner)
-                .and_then(|s| s.get(*key))
-                .copied()
-                .unwrap_or(0)
-                >= *n
+            supplies[owner].get_resolved(*key).copied().unwrap_or(0) >= *n
         });
         if !valid {
             cancelled.insert(agreement);
             continue;
         }
         for ((owner, key), n) in required {
-            *supplies
-                .entry(owner)
-                .or_default()
-                .entry(key.into())
-                .or_default() -= n;
+            *supplies.get_mut(&owner).unwrap().entry_resolved(key) -= n;
         }
     }
     cancelled
@@ -394,10 +409,18 @@ pub(crate) fn interrupted_luxury_agreements(rules: &Ruleset, game: &Game) -> BTr
 /// Effective available copies for gameplay and the owner's observation.
 /// No reads mutate stock, contracts, or RNG, including after direct fixture edits.
 pub fn luxury_availability(rules: &Ruleset, game: &Game, actor: PlayerId) -> BTreeMap<Key, i32> {
+    luxury_availability_balances(rules, game, actor).into_named()
+}
+
+pub(crate) fn luxury_availability_balances(
+    rules: &Ruleset,
+    game: &Game,
+    actor: PlayerId,
+) -> ResourceBalances {
     let (mut owned, imports) = luxury_supply(rules, game, actor);
     owned.retain(|_, amount| *amount > 0);
-    for (key, amount) in imports {
-        add(&mut owned, &key, amount);
+    for (key, &amount) in imports.iter() {
+        add(&mut owned, key, amount);
     }
     owned
 }
@@ -407,13 +430,13 @@ pub(crate) fn luxury_supply(
     rules: &Ruleset,
     game: &Game,
     actor: PlayerId,
-) -> (BTreeMap<Key, i32>, BTreeMap<Key, i32>) {
-    let mut owned = domestic_luxuries(rules, game, actor);
-    let mut imported = BTreeMap::new();
+) -> (ResourceBalances, ResourceBalances) {
+    let mut owned = domestic_luxury_balances(rules, game, actor);
+    let mut imported = ResourceBalances::empty_with_names(owned.names());
     let account = |treaty: &crate::diplomacy::Treaty| {
         if treaty.from == actor {
             for (key, &amount) in &treaty.terms.luxuries {
-                let supply = owned.entry(key.clone()).or_default();
+                let supply = owned.entry_by_name(key);
                 *supply = supply.saturating_sub(amount);
             }
         }
@@ -440,16 +463,37 @@ pub(crate) fn luxury_supply(
 /// Domestic copies available for a new commitment. Pending proposals reserve
 /// nothing; every complete basket is rechecked when the recipient accepts.
 pub fn luxury_export_capacity(rules: &Ruleset, game: &Game, actor: PlayerId) -> BTreeMap<Key, i32> {
-    let (mut owned, _) = luxury_supply(rules, game, actor);
-    for quantity in owned.values_mut() {
+    let (owned, _) = luxury_supply(rules, game, actor);
+    let mut capacity = owned.into_named();
+    for quantity in capacity.values_mut() {
         *quantity = (*quantity).max(0);
     }
-    owned
+    capacity
 }
 
-fn add(copies: &mut BTreeMap<Key, i32>, key: &str, amount: i32) {
+pub(crate) fn can_export_luxuries(
+    rules: &Ruleset,
+    game: &Game,
+    actor: PlayerId,
+    terms: &BTreeMap<Key, i32>,
+) -> bool {
+    if terms.is_empty() {
+        return true;
+    }
+    let (owned, _) = luxury_supply(rules, game, actor);
+    terms.iter().all(|(key, &amount)| {
+        amount > 0
+            && owned.get(key).copied().unwrap_or(0) >= amount
+            && rules
+                .resources
+                .get(key)
+                .is_some_and(|resource| resource.class == ResourceClass::Luxury)
+    })
+}
+
+fn add(copies: &mut ResourceBalances, key: &str, amount: i32) {
     if amount > 0 {
-        let total = copies.entry(key.into()).or_default();
+        let total = copies.entry_by_name(key);
         *total = total.saturating_add(amount);
     }
 }

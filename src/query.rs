@@ -25,6 +25,7 @@ use crate::modifier::{
     Target, WonderChannel, city_modifiers,
 };
 use crate::production::{BuildProduction, ProductionWork};
+use crate::resources::ResourceBalances;
 use crate::rules::compiled_improvements::{self, CompiledImprovements};
 use crate::trade::CityTradeRouteIndex;
 use crate::{ids::*, model::*, rules::*, yields::Yields};
@@ -4644,11 +4645,13 @@ fn allocate_luxuries(
     regional: &RegionalBuildingAmenities<'_>,
     mut balance: impl FnMut(CityId, &City, CityAmenityInputs) -> AmenityBalance,
 ) -> LuxuryAllocation {
-    let mut resources = crate::resources::luxury_availability(rules, game, owner);
+    let mut resources = crate::resources::luxury_availability_balances(rules, game, owner);
     for key in crate::diplomacy::amenity_resource_keys(rules, game, owner) {
-        resources.entry(key).or_insert(1);
+        if !resources.contains_key(&key) {
+            resources.insert(key, 1);
+        }
     }
-    let awards = luxury_awards(rules, game, resources, &BTreeMap::new());
+    let awards = luxury_awards(rules, game, &resources, &ResourceBalances::default());
     let mut allocation = LuxuryAllocation::default();
     if awards.is_empty() {
         return allocation;
@@ -4719,27 +4722,27 @@ impl LuxuryAward {
 fn luxury_awards(
     rules: &Ruleset,
     game: &Game,
-    resources: BTreeMap<Key, i32>,
-    extra_eligible: &BTreeMap<Key, i32>,
+    resources: &ResourceBalances,
+    extra_eligible: &ResourceBalances,
 ) -> Vec<LuxuryAward> {
     let mut awards: Vec<_> = resources
-        .into_iter()
-        .filter_map(|(key, count)| {
-            let definition = rules.resources.get(&key)?;
+        .iter()
+        .filter_map(|(key, &count)| {
+            let definition = rules.resources.get(key)?;
             let capacity = match definition.class {
                 // Buenos Aires treats each owned bonus type as a one-city grant.
                 ResourceClass::Bonus => 1,
                 _ => u64::from(definition.amenity_cities),
             };
             let copies =
-                1_i32.saturating_add(crate::congress::luxury_amenity_delta(game, &key, count));
-            let extra = if extra_eligible.contains_key(&key) {
+                1_i32.saturating_add(crate::congress::luxury_amenity_delta(game, key, count));
+            let extra = if extra_eligible.contains_key(key) {
                 2
             } else {
                 0
             };
-            (capacity > 0 && copies > 0).then_some(LuxuryAward {
-                key,
+            (capacity > 0 && copies > 0).then(|| LuxuryAward {
+                key: key.clone(),
                 points: capacity * copies.max(0) as u64 + extra,
                 order: definition.amenity_order.unwrap_or(u32::MAX),
                 wraps: copies > 1,
@@ -4789,7 +4792,7 @@ pub(crate) fn allocate_stock_luxuries(
         crate::diplomacy::SuzerainAbility::Zanzibar,
     ) {
         for key in ["cinnamon", "cloves"] {
-            let amount = resources.entry(key.into()).or_default();
+            let amount = resources.entry_by_name(key);
             *amount = amount.saturating_add(1);
         }
     }
@@ -4799,9 +4802,9 @@ pub(crate) fn allocate_stock_luxuries(
     }
     // An import can qualify independently of the signed domestic supply. Only
     // Luxury Policy uses the signed total to scale the available Amenities.
-    for (key, &copies) in &owned {
+    for (key, &copies) in owned.iter() {
         if copies > 0 || resources.contains_key(key) {
-            let count = resources.entry(key.clone()).or_default();
+            let count = resources.entry_by_name(key);
             *count = count.saturating_add(copies);
         }
     }
@@ -4816,7 +4819,7 @@ pub(crate) fn allocate_stock_luxuries(
     ) {
         owned.clear();
     }
-    let awards = luxury_awards(rules, game, resources, &owned);
+    let awards = luxury_awards(rules, game, &resources, &owned);
     if awards.is_empty() {
         return allocation;
     }

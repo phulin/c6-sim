@@ -544,18 +544,7 @@ fn affordable(rules: &Ruleset, game: &Game, who: PlayerId, t: &Terms, gold_cost:
         && covers_immediate_gold(p.gold.spendable_cents(), gold_cost, stock_deals(game))
         && t.diplomatic_favor >= 0
         && p.diplomatic_favor >= t.diplomatic_favor
-        && t.luxuries.iter().all(|(k, &n)| {
-            n > 0
-                && crate::resources::luxury_export_capacity(rules, game, who)
-                    .get(k)
-                    .copied()
-                    .unwrap_or(0)
-                    >= n
-                && rules
-                    .resources
-                    .get(k)
-                    .is_some_and(|r| r.class == crate::rules::ResourceClass::Luxury)
-        })
+        && crate::resources::can_export_luxuries(rules, game, who, &t.luxuries)
 }
 fn strategic_offer_funded(rules: &Ruleset, game: &Game, seller: PlayerId, terms: &Terms) -> bool {
     if terms.resources.is_empty() {
