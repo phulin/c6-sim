@@ -156,6 +156,24 @@ fn district_site(game: &Game, plot: PlotId, tile: &Plot) -> bool {
         || crate::production::wonder_site_reserved(game, plot)
 }
 
+pub(crate) fn hic_sunt_dracones_population_bonus(
+    game: &Game,
+    actor: PlayerId,
+    plot: PlotId,
+) -> u32 {
+    let overseas = crate::geography::city_home_continent(game, actor)
+        .zip(crate::geography::continent(game, plot))
+        .is_some_and(|(home, site)| home != site);
+    3 * u32::from(
+        overseas
+            && crate::environment::golden_dedication(
+                game,
+                actor,
+                crate::environment::Dedication::HicSuntDracones,
+            ),
+    )
+}
+
 /// Claim the ordered first ring, then use the culture-border pick for each gap.
 pub(crate) fn claim_stock_territory(
     rules: &Ruleset,

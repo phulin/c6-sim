@@ -70,6 +70,12 @@ pub enum GameEvent {
         actor: PlayerId,
         city: CityId,
     },
+    /// Apply the religion sampled before founding after City Built effects.
+    FoundingReligion {
+        actor: PlayerId,
+        city: CityId,
+        religion: ReligionId,
+    },
     ProductionCompleted {
         actor: PlayerId,
         city: CityId,
@@ -202,6 +208,22 @@ pub(super) fn dispatch_event(
     event: GameEvent,
     trace: &mut Vec<String>,
 ) {
+    if let GameEvent::FoundingReligion {
+        actor,
+        city,
+        religion,
+    } = event
+    {
+        if rules.id == crate::content::STOCK_RULESET_ID
+            && game
+                .cities
+                .get(city)
+                .is_some_and(|state| state.owner == actor)
+        {
+            crate::religion::apply_founding_religion(game, city, religion);
+        }
+        return;
+    }
     let research_actor = if let GameEvent::ResearchCompleted { actor, key, civic } = &event {
         crate::research::catch_up_minor_research(
             rules,

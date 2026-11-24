@@ -600,8 +600,8 @@ fn transfer_conversion_uses_the_nearby_capability_regardless_of_ownership() {
     let received = g.cities.get(c[2]).unwrap();
     assert_eq!(religion::majority(received), Some(faith_id));
     assert_eq!(received.religious_pressure[&original_faith], 10_000);
-    assert_eq!(received.religious_pressure[&faith_id], 20_600);
-    assert_eq!(received.religious_pressure_subunits[&faith_id], 2);
+    assert_eq!(received.religious_pressure[&faith_id], 20_602);
+    assert!(!received.religious_pressure_subunits.contains_key(&faith_id));
 }
 #[test]
 fn conquistador_stock_acquisition_upgrade_and_obsolete_effects() {

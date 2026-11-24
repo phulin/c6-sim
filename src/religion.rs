@@ -900,7 +900,7 @@ fn pressure_needed_for_majority(city: &City, religion: Option<ReligionId>, secul
     let population = i128::from(city.population.max(1));
     let even_population = (population + 1) & !1;
     let own = religion.map_or(secular, |faith| pressure_raw(city, faith));
-    (total * even_population / population + 1 - i128::from(own)).max(0)
+    (total * even_population / population + i128::from(PRESSURE_SCALE) - i128::from(own)).max(0)
 }
 
 fn pressure_raw(city: &City, religion: ReligionId) -> i64 {

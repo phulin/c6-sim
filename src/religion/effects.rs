@@ -310,8 +310,7 @@ pub fn on_city_founded(game: &mut Game, city: CityId) {
     };
     let owner = c.owner;
     if game.ruleset_id == crate::content::STOCK_RULESET_ID {
-        initialize_population(game, city);
-        crate::systems::retest_after_city_religion_placement(game, city);
+        initialize_founding_population(game, city);
     }
     let mut counts = BTreeMap::new();
     for (_, c) in game.cities.iter().filter(|(_, c)| c.owner == owner) {
@@ -331,6 +330,29 @@ pub fn on_city_founded(game: &mut Game, city: CityId) {
         force_majority(game, city, r);
     }
 }
+
+pub(crate) fn initialize_founding_population(game: &mut Game, city: CityId) {
+    initialize_population(game, city);
+    crate::systems::retest_after_city_religion_placement(game, city);
+}
+
+pub(crate) fn founding_religion(game: &Game, actor: PlayerId) -> Option<ReligionId> {
+    empire_majority(game, actor).filter(|&religion| has(game, religion, "religious_colonization"))
+}
+
+pub(crate) fn apply_founding_religion(game: &mut Game, city: CityId, religion: ReligionId) {
+    if !game.world.religions.contains(religion) {
+        return;
+    }
+    initialize_population(game, city);
+    let state = game.cities.get(city).unwrap();
+    let secular = game.systems.religion.secular_pressure[&city];
+    let needed = pressure_needed_for_majority(state, Some(religion), secular);
+    let max_additional = i64::MAX - pressure_raw(state, religion).max(0);
+    let raw = (2 * needed).min(i128::from(max_additional)) as i64;
+    settle_stock_passive_pressure(game, city, religion, raw);
+}
+
 pub fn on_envoys_added(game: &mut Game, actor: PlayerId, city_state: PlayerId, count: u32) {
     if let Some(r) = effective_religion(game, actor)
         && has(game, r, "papal_primacy")

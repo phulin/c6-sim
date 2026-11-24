@@ -2538,8 +2538,8 @@ fn religious_rock_adds_exact_pressure_only_for_the_performers_founded_religion()
         rock_bands::apply(&rules, &mut game, actor, concert);
         let city = game.cities.get(foreign).unwrap();
         assert_eq!(c6_sim::religion::majority(city), Some(faith));
-        assert_eq!(city.religious_pressure[&faith], 672);
-        assert_eq!(city.religious_pressure_subunits[&faith], 11);
+        assert_eq!(city.religious_pressure[&faith], 673);
+        assert_eq!(city.religious_pressure_subunits[&faith], 10);
     }
     let conversions: Vec<_> = game
         .flow

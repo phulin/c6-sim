@@ -643,6 +643,7 @@ pub fn on_event(r: &Ruleset, g: &mut Game, event: Event) -> Vec<String> {
             }
         }
         Event::GreatPersonRecruited { .. }
+        | Event::FoundingReligion { .. }
         | Event::ReligionConverted { .. }
         | Event::PantheonFounded { .. }
         | Event::ReligionFounded { .. }

@@ -3,9 +3,14 @@ mod configuration_fixture;
 use c6_sim::{
     Command, MovementPoints, Simulator,
     content::stock_ruleset,
+    environment::{Age, Dedication, Event, HistoricMoment},
+    geography::ContinentId,
     hex::{Board, Hex},
     ids::{CityId, PlayerId, PlotId, UnitId},
-    model::{City, Feature, Improvement, Plot, Production, Terrain, Unit},
+    model::{
+        City, Era, Feature, Improvement, Plot, Production, Religion, Terrain, Unit,
+        VictoryConditions, VictoryKind,
+    },
     production::{ConstructionStatus, QueueEdit},
     setup::{GameConfig, StartEra, new_game},
     visibility,
@@ -404,6 +409,213 @@ fn place_unit(sim: &mut Simulator, owner: PlayerId, kind: &str, plot: PlotId) ->
     });
     sim.game.players.get_mut(owner).unwrap().units.push(unit);
     unit
+}
+
+fn set_continents(sim: &mut Simulator, sites: &[(PlotId, ContinentId)]) {
+    let geography = &mut sim.game.systems.geography;
+    for &(plot, continent) in sites {
+        geography.continents.insert(plot, continent);
+        geography
+            .continent_names
+            .entry(continent)
+            .or_insert_with(|| format!("Continent {}", continent.0));
+    }
+}
+
+fn select_hic_sunt_dracones(sim: &mut Simulator, age: Age) {
+    sim.game.world.era = Era::Renaissance;
+    let state = sim.game.systems.environment.eras.get_mut(&ACTOR).unwrap();
+    state.age = age;
+    state.dedications.insert(Dedication::HicSuntDracones);
+}
+
+fn new_continent_moments(sim: &Simulator) -> Vec<(CityId, i32)> {
+    sim.game
+        .systems
+        .environment
+        .events
+        .iter()
+        .filter_map(|event| match event {
+            Event::HistoricMoment {
+                player: ACTOR,
+                moment: HistoricMoment::CityOnNewContinent { city },
+                points,
+            } => Some((*city, *points)),
+            _ => None,
+        })
+        .collect()
+}
+
+fn assert_placement_population(sim: &Simulator, city: CityId, expected: u32) {
+    let founded = sim.game.cities.get(city).unwrap();
+    assert_eq!(founded.population, expected);
+    let workforce = founded.workforce.as_ref().unwrap();
+    assert_eq!(
+        founded.worked_plots.len() as u32
+            + workforce.ordinary_specialists.values().sum::<u32>()
+            + workforce.unassigned,
+        expected,
+    );
+    assert_eq!(sim.game.systems.religion.population[&city], expected);
+    assert_eq!(
+        sim.game.systems.religion.secular_pressure[&city],
+        expected as i32 * 50
+    );
+}
+
+#[test]
+fn stock_founding_hic_sunt_dracones_uses_city_home_with_religious_colonization() {
+    let (home, overseas) = (ContinentId(0), ContinentId(1));
+    for (age, discovery_home) in [(Age::Golden, overseas), (Age::Heroic, home)] {
+        let (mut sim, settler) = fixture();
+        let geometry = sim.game.board.geometry();
+        let former = geometry.id_at(Hex { q: 5, r: 5 }).unwrap();
+        let capital = geometry.id_at(Hex { q: 10, r: 5 }).unwrap();
+        let site = geometry.id_at(Hex { q: 10, r: 10 }).unwrap();
+        set_continents(
+            &mut sim,
+            &[(former, home), (capital, overseas), (site, overseas)],
+        );
+        let (former, settler) = add_donor(&mut sim, settler, former);
+        let (capital, settler) = add_donor(&mut sim, settler, capital);
+        c6_sim::engine::transfer_city(&sim.rules, &mut sim.game, former, OWNER).unwrap();
+        assert_eq!(sim.game.players.get(ACTOR).unwrap().capital, Some(capital));
+        assert_eq!(
+            sim.game.systems.geography.city_home_continents[&ACTOR],
+            Some(home)
+        );
+        sim.game
+            .systems
+            .geography
+            .knowledge
+            .get_mut(&ACTOR)
+            .unwrap()
+            .home_continent = Some(discovery_home);
+        select_hic_sunt_dracones(&mut sim, age);
+
+        let founder = if age == Age::Golden { ACTOR } else { OWNER };
+        let faith = sim.game.world.religions.insert(Religion {
+            founder,
+            name: "Buddhism".into(),
+            beliefs: ["religious_colonization".into()].into(),
+            holy_city: Some(if founder == ACTOR { capital } else { former }),
+        });
+        sim.game.players.get_mut(founder).unwrap().religion = Some(faith);
+        c6_sim::religion::force_majority(&mut sim.game, capital, faith);
+        sim.game.units.get_mut(settler).unwrap().plot = site;
+        let mut managed = Simulator {
+            rules: sim.rules.clone(),
+            game: sim.game.clone(),
+        };
+        let moments = new_continent_moments(&sim);
+        let standalone = sim.execute(ACTOR, command(settler)).unwrap();
+        let managed_report = managed
+            .decision_session()
+            .execute(ACTOR, command(settler))
+            .unwrap();
+        assert_eq!(
+            serde_json::to_value(standalone).unwrap(),
+            serde_json::to_value(managed_report).unwrap()
+        );
+        assert_eq!(
+            sim.snapshot_json().unwrap(),
+            managed.snapshot_json().unwrap()
+        );
+
+        let founded = sim.game.board.get(site).unwrap().city.unwrap();
+        assert_placement_population(&sim, founded, 4);
+        let city = sim.game.cities.get(founded).unwrap();
+        assert_eq!(c6_sim::religion::majority(city), Some(faith));
+        assert_eq!(city.religious_pressure[&faith], 402);
+        assert!(city.religious_pressure_subunits.is_empty());
+        assert_eq!(new_continent_moments(&sim), moments);
+    }
+}
+
+#[test]
+fn stock_founding_first_current_city_uses_capital_profile_and_prior_home() {
+    let (mut sim, settler) = fixture();
+    sim.game.world.start_era = StartEra::Classical;
+    let former = PlotId(5);
+    let (home, overseas) = (ContinentId(0), ContinentId(1));
+    set_continents(&mut sim, &[(former, home), (SITE, overseas)]);
+    let (former, settler) = add_donor(&mut sim, settler, former);
+    c6_sim::engine::transfer_city(&sim.rules, &mut sim.game, former, OWNER).unwrap();
+    let identity = sim
+        .game
+        .players
+        .get(ACTOR)
+        .unwrap()
+        .capital_identity
+        .unwrap();
+    assert!(sim.game.players.get(ACTOR).unwrap().cities.is_empty());
+    assert_eq!(
+        sim.game.systems.geography.city_home_continents[&ACTOR],
+        Some(home)
+    );
+
+    select_hic_sunt_dracones(&mut sim, Age::Golden);
+    sim.execute(ACTOR, command(settler)).unwrap();
+    let founded = sim.game.board.get(SITE).unwrap().city.unwrap();
+    assert_placement_population(&sim, founded, 7);
+    let state = sim.game.cities.get(founded).unwrap();
+    assert_eq!((state.housing_bonus, state.amenities_bonus), (2, 1));
+    assert_eq!(
+        sim.game.players.get(ACTOR).unwrap().capital_identity,
+        Some(identity)
+    );
+    assert_eq!(
+        sim.game.systems.geography.city_home_continents[&ACTOR],
+        Some(overseas)
+    );
+    assert!(new_continent_moments(&sim).is_empty());
+}
+
+#[test]
+fn stock_founding_new_continent_moment_repeats_after_losing_all_local_cities() {
+    let (mut sim, settler) = fixture();
+    // The transfer recipient starts without an original capital in this fixture.
+    sim.game.world.victory_conditions = VictoryConditions::from_enabled(
+        VictoryKind::ALL
+            .into_iter()
+            .filter(|kind| *kind != VictoryKind::Domination),
+    );
+    let geometry = sim.game.board.geometry();
+    let first = geometry.id_at(Hex { q: 5, r: 5 }).unwrap();
+    let second = geometry.id_at(Hex { q: 10, r: 5 }).unwrap();
+    let third = geometry.id_at(Hex { q: 10, r: 10 }).unwrap();
+    let overseas = ContinentId(1);
+    set_continents(
+        &mut sim,
+        &[(first, overseas), (second, overseas), (third, overseas)],
+    );
+    // The first city has no continent, but still counts toward the owned roster.
+    let (_, settler) = add_donor(&mut sim, settler, SITE);
+    sim.game.board.get_mut(first).unwrap().terrain = Terrain::Desert;
+    let (first, settler) = add_donor(&mut sim, settler, first);
+    let (second, settler) = add_donor(&mut sim, settler, second);
+    assert_eq!(new_continent_moments(&sim), [(first, 2)]);
+    assert!(sim.game.systems.environment.events.iter().any(|event| matches!(event,
+        Event::HistoricMoment { player: ACTOR, moment: HistoricMoment::CityFounded { city, desert: true, .. }, points: 1 } if *city == first
+    )));
+    for former in [first, second] {
+        c6_sim::engine::transfer_city(&sim.rules, &mut sim.game, former, OWNER).unwrap();
+    }
+    select_hic_sunt_dracones(&mut sim, Age::Heroic);
+    let (third, settler) = add_donor(&mut sim, settler, third);
+    assert_placement_population(&sim, third, 1);
+    assert_eq!(new_continent_moments(&sim), [(first, 2), (third, 2)]);
+
+    // Without a continent at the destination, neither bonus applies.
+    sim.game
+        .systems
+        .geography
+        .city_home_continents
+        .insert(ACTOR, Some(overseas));
+    let unknown = geometry.id_at(Hex { q: 5, r: 10 }).unwrap();
+    let (unknown, _) = add_donor(&mut sim, settler, unknown);
+    assert_placement_population(&sim, unknown, 1);
+    assert_eq!(new_continent_moments(&sim), [(first, 2), (third, 2)]);
 }
 
 fn close_borders(sim: &mut Simulator) {

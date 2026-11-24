@@ -843,20 +843,7 @@ fn stock_transfer_placement_population(game: &Game, city: CityId, recipient: Pla
         .start_era
         .city(player.cities.len() == 1)
         .population;
-    let overseas = crate::geography::city_home_continent(game, recipient)
-        .zip(crate::geography::continent(game, plot))
-        .is_some_and(|(home, site)| home != site);
-    if overseas
-        && crate::environment::golden_dedication(
-            game,
-            recipient,
-            crate::environment::Dedication::HicSuntDracones,
-        )
-    {
-        population + 3
-    } else {
-        population
-    }
+    population + crate::founding::hic_sunt_dracones_population_bonus(game, recipient, plot)
 }
 
 fn claim_stock_transfer_territory(

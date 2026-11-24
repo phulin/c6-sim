@@ -320,6 +320,9 @@ pub enum HistoricMoment {
         tundra: bool,
         near_volcano: bool,
     },
+    CityOnNewContinent {
+        city: CityId,
+    },
     CityConquered {
         city: CityId,
         capital: bool,
@@ -539,6 +542,9 @@ impl HistoricMoment {
                 None,
                 0,
             ),
+            CityOnNewContinent { city } => {
+                (format!("city-on-new-continent:{}", city.0), 2, None, 0)
+            }
             CityConquered { city, capital } => (
                 format!("conquered:{}", city.0),
                 if *capital { 4 } else { 0 },
@@ -1137,20 +1143,39 @@ pub fn on_event(rules: &Ruleset, game: &mut Game, event: &crate::engine::GameEve
         }
         E::CityFounded { actor, city } => {
             if let Some(c) = game.cities.get(*city) {
-                let home = game
-                    .systems
-                    .geography
-                    .knowledge
-                    .get(actor)
-                    .and_then(|k| k.home_continent)
-                    .or_else(|| {
-                        game.players
-                            .get(*actor)
-                            .and_then(|p| p.capital)
-                            .and_then(|id| game.cities.get(id))
-                            .and_then(|c| crate::geography::continent(game, c.plot))
-                    });
-                let foreign = home.is_some() && crate::geography::continent(game, c.plot) != home;
+                let stock = rules.id == crate::content::STOCK_RULESET_ID;
+                let site = crate::geography::continent(game, c.plot);
+                let foreign = if stock {
+                    if let Some(site) = site
+                        && let Some(player) = game.players.get(*actor)
+                        && player.cities.len() >= 2
+                        && c.owner == *actor
+                        && !player.cities.iter().any(|&id| {
+                            id != *city
+                                && game.cities.get(id).is_some_and(|other| {
+                                    crate::geography::continent(game, other.plot) == Some(site)
+                                })
+                        })
+                    {
+                        moments.push((*actor, HistoricMoment::CityOnNewContinent { city: *city }));
+                    }
+                    false
+                } else {
+                    let home = game
+                        .systems
+                        .geography
+                        .knowledge
+                        .get(actor)
+                        .and_then(|k| k.home_continent)
+                        .or_else(|| {
+                            game.players
+                                .get(*actor)
+                                .and_then(|p| p.capital)
+                                .and_then(|id| game.cities.get(id))
+                                .and_then(|c| crate::geography::continent(game, c.plot))
+                        });
+                    home.is_some() && site != home
+                };
                 let terrain = game.board.get(c.plot).map(|p| p.terrain);
                 let near_volcano = game.board.neighbors(c.plot).iter().any(|p| {
                     game.systems

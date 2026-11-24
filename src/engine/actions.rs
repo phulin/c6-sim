@@ -3221,16 +3221,27 @@ fn found_city(
 ) {
     let player = game.players.get(actor).unwrap();
     let first_city = player.capital_identity.is_none();
+    let stock = rules.id == crate::content::STOCK_RULESET_ID;
     let start = if player.kind == PlayerKind::Major {
         game.world.start_era
     } else {
         crate::setup::StartEra::Ancient
     };
-    let profile = start.city(first_city);
+    let profile = start.city(if stock {
+        player.cities.is_empty()
+    } else {
+        first_city
+    });
+    let mut population =
+        profile.population + crate::civilization::traits::founding_population(rules, player) - 1;
+    let mut founding_religion = None;
+    if stock {
+        population += crate::founding::hic_sunt_dracones_population_bonus(game, actor, plot);
+        founding_religion = crate::religion::founding_religion(game, actor);
+    }
     let opening_settler = game.units.get(settler).unwrap().opening_settler_for == Some(actor);
     let extra =
         civilization::founding_extra_tiles(rules, player).saturating_add(profile.extra_tiles);
-    let stock = rules.id == crate::content::STOCK_RULESET_ID;
     let territory = if stock {
         BTreeSet::from([plot])
     } else {
@@ -3250,9 +3261,7 @@ fn found_city(
         founder: actor,
         name: name.clone(),
         plot,
-        population: profile.population
-            + crate::civilization::traits::founding_population(rules, player)
-            - 1,
+        population,
         hp: 200,
         loyalty: 100,
         territory,
@@ -3299,6 +3308,7 @@ fn found_city(
     }
     crate::capital::city_founded(game, actor, city);
     if stock {
+        crate::religion::initialize_founding_population(game, city);
         crate::founding::claim_stock_territory(rules, game, city, &mut donors, events);
         use crate::diplomacy::border_expulsion::{AccessLoss, relocate};
         relocate(
@@ -3342,8 +3352,20 @@ fn found_city(
             BoostEvent::Occurred(Historical::CoastalCityFounded),
         );
     }
-    crate::religion::on_city_founded(game, city);
+    if !stock {
+        crate::religion::on_city_founded(game, city);
+    }
     crate::district_pricing::refresh(rules, game, actor);
     emit_game_event(game, GameEvent::CityFounded { actor, city });
+    if let Some(religion) = founding_religion {
+        emit_game_event(
+            game,
+            GameEvent::FoundingReligion {
+                actor,
+                city,
+                religion,
+            },
+        );
+    }
     events.push(format!("Founded {name}"));
 }

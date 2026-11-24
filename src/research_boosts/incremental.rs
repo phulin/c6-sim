@@ -357,6 +357,7 @@ pub(crate) fn on_event(game: &mut Game, event: &GameEvent) {
             plot_changed(game, *plot);
         }
         GameEvent::ReligionCompleted { .. }
+        | GameEvent::FoundingReligion { .. }
         | GameEvent::TheologicalCombat { .. }
         | GameEvent::UnitCreated { .. }
         | GameEvent::UnitKilled { .. }
