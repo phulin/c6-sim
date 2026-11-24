@@ -1,3 +1,4 @@
+use super::resource_options::stock_feature_blocks_deposit;
 use crate::{
     civilization::{StartBias, StartBiasTier, TieredStartBias},
     geography::{
@@ -515,7 +516,10 @@ fn add_food(
             continue;
         }
         let plot = board.get_mut(id).unwrap();
-        if plot.resource.is_some() || plot.feature == Some(Feature::Floodplains) {
+        if plot.resource.is_some()
+            || plot.feature == Some(Feature::Floodplains)
+            || stock_feature_blocks_deposit(rules, plot.feature)
+        {
             continue;
         }
         let food = opening_land_yields(rules, plot).food;
@@ -728,6 +732,25 @@ mod tests {
             &wonders,
         );
         assert_eq!(board.get(oasis).unwrap(), &baseline);
+    }
+
+    #[test]
+    fn stock_start_food_enrichment_skips_geothermal_fissures() {
+        let rules = Ruleset::stock();
+        let names = ResourceTypeNames::new(&rules);
+        let mut board = Board::new(8, 8, true, Plot::default());
+        let start = PlotId(30);
+        let fissure = board.neighbors(start)[0];
+        let ring = [fissure];
+        let wonders = BTreeMap::new();
+        board.get_mut(fissure).unwrap().feature = Some(Feature::Geothermal);
+
+        add_food(&mut board, &rules, &names, start, &ring, 1, 1, &wonders);
+        assert!(board.get(fissure).unwrap().resource.is_none());
+
+        board.get_mut(fissure).unwrap().feature = None;
+        add_food(&mut board, &rules, &names, start, &ring, 1, 1, &wonders);
+        assert!(board.get(fissure).unwrap().resource.is_some());
     }
 
     #[test]

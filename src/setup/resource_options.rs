@@ -43,6 +43,11 @@ const SPARSE_CHANCE: u32 = 10;
 const STANDARD_CHANCE: u32 = 19;
 const ABUNDANT_CHANCE: u32 = 28;
 
+pub(super) fn stock_feature_blocks_deposit(rules: &Ruleset, feature: Option<Feature>) -> bool {
+    rules.id == crate::content::STOCK_RULESET_ID
+        && matches!(feature, Some(Feature::Oasis | Feature::Geothermal))
+}
+
 pub(super) struct ResourceDistribution {
     chance: u32,
     extra: Rng,
@@ -79,7 +84,10 @@ impl ResourceDistribution {
         names: &Arc<ResourceTypeNames>,
         map: &mut Rng,
     ) {
-        if plot.terrain == Terrain::Mountain || plot.feature == Some(Feature::Ice) {
+        if plot.terrain == Terrain::Mountain
+            || plot.feature == Some(Feature::Ice)
+            || stock_feature_blocks_deposit(rules, plot.feature)
+        {
             return;
         }
         let roll = map.below(100).unwrap();
@@ -102,6 +110,40 @@ impl ResourceDistribution {
             && roll < self.chance
         {
             plot.resource = Some(names.kind(options[index as usize]));
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn approximate_stock_distribution_skips_oases_and_geothermal_fissures() {
+        let stock = Ruleset::stock();
+        let mut authored = stock.clone();
+        authored.id = "authored".into();
+        let names = ResourceTypeNames::new(&stock);
+        let seed = Rng::new(2);
+        assert!(seed.clone().below(100).unwrap() < STANDARD_CHANCE);
+
+        for (terrain, feature) in [
+            (Terrain::Desert, Feature::Oasis),
+            (Terrain::Grassland, Feature::Geothermal),
+        ] {
+            let mut plot = Plot {
+                terrain,
+                feature: Some(feature),
+                ..Plot::default()
+            };
+            let mut map = seed.clone();
+            let mut distribution = ResourceDistribution::new(Resources::Standard, &map);
+            distribution.place(&mut plot, &stock, &names, &mut map);
+            assert!(plot.resource.is_none());
+            assert_eq!(map, seed);
+
+            distribution.place(&mut plot, &authored, &names, &mut map);
+            assert!(plot.resource.is_some());
         }
     }
 }
