@@ -1183,8 +1183,9 @@ fn city_defense_wounds_the_strongest_eligible_garrison_before_comparing_history(
 }
 
 #[test]
-fn shell_blockade_real_target_floor_and_regeneration() {
+fn authored_placed_encampment_blocks_entry_and_recovers_ranged_damage() {
     let (mut s, _, c, d, _) = fixture();
+    std::sync::Arc::make_mut(&mut s.rules).id = "authored-fortifications".into();
     let plot = s.game.districts.get(d).unwrap().plot;
     s.game.districts.get_mut(d).unwrap().construction = production::ConstructionStatus::Placed;
     let from = s
@@ -1266,7 +1267,71 @@ fn district_melee_defeat_occupant_callbacks_entry_and_economic_damage() {
     assert!(c6_sim::query::can_enter(&s.rules, &s.game, a, plot));
 }
 #[test]
-fn defeated_placed_encampment_round_trips_and_can_finish_construction() {
+fn stock_melee_targets_the_resident_of_a_placed_encampment() {
+    let (mut s, _, _, district, _) = fixture();
+    let actor = PlayerId(0);
+    let placed = s.game.districts.get_mut(district).unwrap();
+    placed.construction = production::ConstructionStatus::Placed;
+    let plot = placed.plot;
+    let from = s
+        .game
+        .board
+        .neighbors(plot)
+        .into_iter()
+        .find(|&neighbor| s.game.board.get(neighbor).unwrap().owner.is_none())
+        .unwrap();
+    let attacker = unit(&mut s, actor.0, "tank", from);
+    let plot_target = AttackTarget::Plot(plot);
+    let district_target = AttackTarget::District(district);
+    let melee = |target| attack(attacker, target, AttackMode::Melee);
+    activate(&mut s, actor);
+    let site = S::District(district);
+    assert_eq!(view(&s, site).inner_hp, 100);
+
+    let before = s.snapshot_json().unwrap();
+    for target in [plot_target, district_target] {
+        assert!(
+            s.player_view()
+                .unwrap()
+                .attack_availability(attacker, AttackMode::Melee, target)
+                .is_none()
+        );
+        assert!(s.execute(actor, melee(target)).is_err());
+    }
+    assert_eq!(s.snapshot_json().unwrap(), before);
+
+    let resident = unit(&mut s, 1, "warrior", plot);
+    activate(&mut s, actor);
+    let player = s.player_view().unwrap();
+    for target in [plot_target, AttackTarget::Unit(resident)] {
+        assert!(
+            player
+                .attack_availability(attacker, AttackMode::Melee, target)
+                .is_some()
+        );
+        s.validate(actor, &melee(target)).unwrap();
+    }
+    assert!(
+        player
+            .attack_availability(attacker, AttackMode::Melee, district_target)
+            .is_none()
+    );
+    let before = s.snapshot_json().unwrap();
+    assert!(s.execute(actor, melee(district_target)).is_err());
+    assert_eq!(s.snapshot_json().unwrap(), before);
+
+    s.execute(actor, melee(plot_target)).unwrap();
+    assert!(!s.game.units.contains(resident));
+    assert_eq!(s.game.units.get(attacker).unwrap().plot, plot);
+    assert_eq!(view(&s, site).inner_hp, 100);
+    assert_eq!(view(&s, site).last_damage_turn, None);
+    let placed = s.game.districts.get(district).unwrap();
+    assert_eq!(placed.construction, production::ConstructionStatus::Placed);
+    assert!(!placed.pillaged);
+}
+
+#[test]
+fn damaged_placed_encampment_round_trips_and_can_finish_construction() {
     let (mut s, city, _, _, _) = fixture();
     let owner = PlayerId(0);
     let enemy = PlayerId(1);
@@ -1316,19 +1381,10 @@ fn defeated_placed_encampment_round_trips_and_can_finish_construction() {
     let invested = cost / 2;
     production::add(&s.rules, &mut s.game, city, invested).unwrap();
 
-    let defender = unit(&mut s, owner.0, "warrior", plot);
-    let attacker = unit(&mut s, enemy.0, "tank", from);
+    let occupier = unit(&mut s, enemy.0, "tank", plot);
     activate(&mut s, enemy);
     let round = s.game.turn;
-    s.execute(
-        enemy,
-        attack(
-            attacker,
-            AttackTarget::District(district),
-            AttackMode::Melee,
-        ),
-    )
-    .unwrap();
+    assert!(f::apply_layers(&s.rules, &mut s.game, site, 0, 100, true));
 
     let saved = s.snapshot_json().unwrap();
     let mut loaded = Simulator::from_snapshot_json(s.rules.clone(), &saved).unwrap();
@@ -1338,8 +1394,7 @@ fn defeated_placed_encampment_round_trips_and_can_finish_construction() {
     let placed = loaded.game.districts.get(district).unwrap();
     assert_eq!(placed.construction, production::ConstructionStatus::Placed);
     assert!(!placed.pillaged);
-    assert_eq!(loaded.game.units.get(attacker).unwrap().plot, plot);
-    assert!(!loaded.game.units.contains(defender));
+    assert_eq!(loaded.game.units.get(occupier).unwrap().plot, plot);
     let city_state = loaded.game.cities.get(city).unwrap();
     assert_eq!(city_state.owner, owner);
     assert_eq!(city_state.production.as_ref(), Some(&item));
@@ -1356,12 +1411,12 @@ fn defeated_placed_encampment_round_trips_and_can_finish_construction() {
         .execute(
             enemy,
             Command::MoveUnit {
-                unit: attacker,
+                unit: occupier,
                 to: from,
             },
         )
         .unwrap();
-    assert_eq!(loaded.game.units.get(attacker).unwrap().plot, from);
+    assert_eq!(loaded.game.units.get(occupier).unwrap().plot, from);
     finish_stock_round(&mut loaded);
     assert_eq!(view(&loaded, site).inner_hp, 20);
 
