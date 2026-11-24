@@ -269,21 +269,27 @@ mod publication_tests {
         assert!(scoped > 0 && full > 0);
     }
 
-    #[test]
-    fn managed_research_commands_match_standalone_replay_across_snapshots_and_rule_edits() {
-        let rules = Arc::new(stock_ruleset());
-        let mut game = new_game(
-            &rules,
+    fn stock_research_replay_game(rules: &Ruleset) -> Game {
+        new_game(
+            rules,
             GameConfig {
                 width: 24,
                 height: 16,
                 seed: 42,
-                major_players: 2,
+                major_players: 1,
                 city_states: 0,
+                barbarians: false,
+                victory_conditions: crate::model::VictoryConditions::from_enabled([]),
                 ..Default::default()
             },
         )
-        .unwrap();
+        .unwrap()
+    }
+
+    #[test]
+    fn managed_research_commands_match_standalone_replay_across_snapshots_and_rule_edits() {
+        let rules = Arc::new(stock_ruleset());
+        let mut game = stock_research_replay_game(&rules);
         let actor = game.active_player;
         let technology = ResearchKind::Technology;
         let civic = ResearchKind::Civic;
@@ -343,6 +349,8 @@ mod publication_tests {
                 civic: "code_of_laws".into(),
             },
         );
+        // Stock choices spend saved research work at the next activation.
+        compare(&mut managed, &mut standalone, Command::EndTurn);
         let policies = standalone
             .player_view()
             .unwrap()
@@ -351,7 +359,7 @@ mod publication_tests {
             .representative_commands()
             .into_iter()
             .find(|command| matches!(command, Command::SetPolicies { .. }))
-            .unwrap();
+            .expect("Code of Laws completion offers a policy loadout");
         compare(&mut managed, &mut standalone, policies);
 
         for simulator in [&mut managed, &mut standalone] {
@@ -381,6 +389,14 @@ mod publication_tests {
             destination: "writing".into(),
         };
         compare(&mut managed, &mut restored, command);
+        compare(
+            &mut managed,
+            &mut restored,
+            Command::ChooseCivic {
+                civic: "foreign_trade".into(),
+            },
+        );
+        compare(&mut managed, &mut restored, Command::EndTurn);
         let player = managed.game.players.get(actor).unwrap();
         assert!(player.technologies.contains("writing"));
         assert!(player.boosted_techs.contains("writing"));
@@ -412,9 +428,9 @@ mod publication_tests {
             },
         );
         let rules = Arc::new(rules);
-        let mut game = new_game(&rules, GameConfig::default()).unwrap();
+        let mut game = stock_research_replay_game(&rules);
         let actor = game.active_player;
-        let technology_budget = ["pottery", "writing"]
+        let technology_budget = ["mining", "pottery", "writing"]
             .iter()
             .map(|key| research::full_cost(&rules, &game, ResearchKind::Technology, key).unwrap())
             .sum();
@@ -477,12 +493,18 @@ mod publication_tests {
         execute(
             &mut session,
             &mut standalone,
+            production(crate::model::Production::Unit("warrior".into())),
+        )
+        .unwrap();
+        // Complete the civic requirement a turn before Pottery to check both gates.
+        execute(
+            &mut session,
+            &mut standalone,
             Command::ChooseResearch {
-                technology: "pottery".into(),
+                technology: "mining".into(),
             },
         )
         .unwrap();
-        check(&actions(&session, &standalone), [false; 3]);
         execute(
             &mut session,
             &mut standalone,
@@ -491,12 +513,31 @@ mod publication_tests {
             },
         )
         .unwrap();
+        execute(&mut session, &mut standalone, Command::EndTurn).unwrap();
         let policies = actions(&session, &standalone)
             .representative_commands()
             .into_iter()
             .find(|command| matches!(command, Command::SetPolicies { .. }))
-            .unwrap();
+            .expect("Code of Laws completion offers a policy loadout");
         execute(&mut session, &mut standalone, policies).unwrap();
+        check(&actions(&session, &standalone), [false; 3]);
+        execute(
+            &mut session,
+            &mut standalone,
+            Command::ChooseCivic {
+                civic: "craftsmanship".into(),
+            },
+        )
+        .unwrap();
+        execute(
+            &mut session,
+            &mut standalone,
+            Command::ChooseResearch {
+                technology: "pottery".into(),
+            },
+        )
+        .unwrap();
+        execute(&mut session, &mut standalone, Command::EndTurn).unwrap();
         check(&actions(&session, &standalone), [true; 3]);
         execute(
             &mut session,
@@ -506,6 +547,7 @@ mod publication_tests {
             },
         )
         .unwrap();
+        execute(&mut session, &mut standalone, Command::EndTurn).unwrap();
         check(&actions(&session, &standalone), [false, true, true]);
         assert!(matches!(
             execute(&mut session, &mut standalone, scout.clone()),
