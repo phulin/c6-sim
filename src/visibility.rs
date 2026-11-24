@@ -75,7 +75,8 @@ pub(crate) fn reveal_attempted_plot(
     {
         known.resource = None;
     }
-    let circumnavigated = completes_circumnavigation(game, actor, std::iter::once(plot));
+    let newly_discovered = (!player.discovered.contains(&plot)).then_some(plot);
+    let circumnavigated = completes_circumnavigation(game, actor, newly_discovered.as_slice());
     let player = game.players.get_mut(actor).unwrap();
     player.discovered.insert(plot);
     player.visible.insert(plot);
@@ -125,7 +126,9 @@ pub(crate) fn remember_forced_landing(rules: &crate::rules::Ruleset, game: &mut 
     let requirements = ResourceRevealRequirements::by_name(rules);
     let mut hidden_resources = Vec::new();
     for actor in observers {
-        let circumnavigated = completes_circumnavigation(game, actor, observed.iter().copied());
+        let player = game.players.get(actor).unwrap();
+        let newly_discovered: Vec<_> = observed.difference(&player.discovered).copied().collect();
+        let circumnavigated = completes_circumnavigation(game, actor, &newly_discovered);
         let revealed_resources = game
             .systems
             .culture
@@ -133,11 +136,11 @@ pub(crate) fn remember_forced_landing(rules: &crate::rules::Ruleset, game: &mut 
             .revealed_resources
             .get(&actor);
         let player = game.players.get_mut(actor).unwrap();
+        player.discovered.extend(newly_discovered);
         requirements.collect_hidden(player, revealed_resources, &mut hidden_resources);
         publish_observed_plots(
             &game.board,
             &observed,
-            &mut player.discovered,
             &mut player.known_plots,
             |resource| requirements.is_hidden(resource, &hidden_resources),
         );
@@ -153,17 +156,14 @@ pub(crate) fn remember_forced_landing(rules: &crate::rules::Ruleset, game: &mut 
     }
 }
 
-fn completes_circumnavigation(
-    game: &Game,
-    actor: PlayerId,
-    revealed: impl ExactSizeIterator<Item = PlotId>,
-) -> bool {
+fn completes_circumnavigation(game: &Game, actor: PlayerId, newly_discovered: &[PlotId]) -> bool {
     let player = game.players.get(actor).expect("known explorer");
     let width = game.board.width;
     if player.kind != PlayerKind::Major
         || !player.alive
         || player.space_race != SpaceRacePhase::BeforeLaunch
-        || player.discovered.len() + revealed.len() < width as usize
+        || newly_discovered.is_empty()
+        || player.discovered.len() + newly_discovered.len() < width as usize
         || game
             .systems
             .environment
@@ -176,10 +176,8 @@ fn completes_circumnavigation(
 
     // A plot ID encodes its row and horizontal offset column. Probe each column
     // at most once and check the rest of the map only when coverage expands.
-    let new_plot_columns: BTreeSet<_> = revealed
-        .filter(|plot| !player.discovered.contains(plot))
-        .map(|plot| plot.0 % width)
-        .collect();
+    let new_plot_columns: BTreeSet<_> =
+        newly_discovered.iter().map(|plot| plot.0 % width).collect();
     let previously_charted = |column| {
         (0..game.board.height).any(|row| player.discovered.contains(&PlotId(row * width + column)))
     };
@@ -571,7 +569,7 @@ struct PlayerSight {
 
 /// Visibility membership for publication and discovery plots in sight-source order.
 struct PublishedSight {
-    plots: BTreeSet<PlotId>,
+    plots: Shared<BTreeSet<PlotId>>,
     additions: Vec<UnitSightAddition>,
 }
 
@@ -814,7 +812,17 @@ fn refresh(
         sight_interests,
     )
     .into_iter()
-    .map(|sight| sight.map(SightPlots::publish))
+    .enumerate()
+    .map(|(owner, sight)| {
+        sight.map(|sight| {
+            let previous = &game
+                .players
+                .get(PlayerId::from_index(owner))
+                .unwrap()
+                .visible;
+            sight.publish_reusing(Some(previous))
+        })
+    })
     .collect();
     let mut waypoint_sight = Vec::new();
     let mut journey_sight = BTreeSet::new();
@@ -914,17 +922,16 @@ fn refresh(
             geography_observers.push(id);
         }
         let new_visible = sight.recalculate.then(|| {
-            let base = base_sight[id.index()]
-                .as_mut()
-                .expect("recalculated sight owner");
             // Partners can still need the frozen base after its owner publishes sight.
-            let mut visible = PublishedSight {
-                plots: if shared_bases.contains(&id) {
-                    base.plots.clone()
-                } else {
-                    std::mem::take(&mut base.plots)
-                },
-                additions: std::mem::take(&mut base.additions),
+            let base = &mut base_sight[id.index()];
+            let mut visible = if shared_bases.contains(&id) {
+                let base = base.as_mut().expect("recalculated sight owner");
+                PublishedSight {
+                    plots: base.plots.clone(),
+                    additions: std::mem::take(&mut base.additions),
+                }
+            } else {
+                base.take().expect("recalculated sight owner")
             };
             for partner in partners.clone() {
                 if let Some(Some(sight)) = base_sight.get(partner.index()) {
@@ -939,7 +946,8 @@ fn refresh(
         let observer = game.players.get(id).unwrap();
         let visible = new_visible
             .as_ref()
-            .map_or(&*observer.visible, |sight| &sight.plots);
+            .map_or(&*observer.visible, |sight| &*sight.plots);
+        let sight_reused = std::ptr::eq(visible, &*observer.visible);
         let glimpsed = passage_for_player.map(|_| {
             passage_players.insert(id);
             visible
@@ -983,7 +991,7 @@ fn refresh(
             .filter(|_| entity_knowledge.for_player(id).is_some())
             .map(|changed| {
                 let mut dirty: BTreeSet<_> = observed.intersection(changed).copied().collect();
-                if sight.recalculate {
+                if !sight_reused {
                     dirty.extend(visible.difference(&observer.visible).copied());
                 }
                 dirty
@@ -1006,9 +1014,11 @@ fn refresh(
             } else {
                 Vec::new()
             };
+        let newly_discovered: Vec<_> = observed.difference(&observer.discovered).copied().collect();
         let circumnavigated = major_observer
+            && !newly_discovered.is_empty()
             && observed != &*observer.visible
-            && completes_circumnavigation(game, id, observed.iter().copied());
+            && completes_circumnavigation(game, id, &newly_discovered);
         let revealed_resources = game
             .systems
             .culture
@@ -1016,11 +1026,12 @@ fn refresh(
             .revealed_resources
             .get(&id);
         if let Some(player) = game.players.get_mut(id) {
+            player.discovered.extend(newly_discovered);
             let visible = new_visible
                 .as_ref()
-                .map_or(&*player.visible, |sight| &sight.plots);
+                .map_or(&*player.visible, |sight| &*sight.plots);
             let observed = glimpsed.as_ref().unwrap_or(visible);
-            if refresh_all_cliffs || sight.recalculate || passage_for_player.is_some() {
+            if refresh_all_cliffs || !sight_reused || passage_for_player.is_some() {
                 let mut record_cliffs = |plots| {
                     if refresh_all_cliffs {
                         cliff_sight
@@ -1035,7 +1046,9 @@ fn refresh(
                         );
                     }
                 };
-                record_cliffs(visible);
+                if refresh_all_cliffs || !sight_reused {
+                    record_cliffs(visible);
+                }
                 if passage_for_player.is_some() {
                     for waypoint in &waypoint_sight {
                         record_cliffs(&waypoint.plots);
@@ -1050,13 +1063,12 @@ fn refresh(
                 publish_observed_plots(
                     &game.board,
                     observed,
-                    &mut player.discovered,
                     &mut player.known_plots,
                     |resource| requirements.is_hidden(resource, &hidden_resources),
                 );
             }
             if let Some(visible) = new_visible {
-                player.visible = visible.plots.into();
+                player.visible = visible.plots;
             }
             player.met.extend(new_contacts.iter().copied());
         }
@@ -1125,18 +1137,12 @@ fn refresh(
 fn publish_observed_plots(
     board: &crate::hex::Board,
     observed: &BTreeSet<PlotId>,
-    discovered: &mut BTreeSet<PlotId>,
     known_plots: &mut Shared<BTreeMap<PlotId, Plot>>,
     is_hidden: impl Fn(&ResourceKind) -> bool,
 ) {
     let Some((&first, &last)) = observed.first().zip(observed.last()) else {
         return;
     };
-    let newly_discovered: Vec<_> = observed.difference(discovered).copied().collect();
-    if !newly_discovered.is_empty() {
-        discovered.extend(newly_discovered);
-    }
-
     let mut updates = Vec::new();
     let mut check = |plot, remembered: Option<&Plot>| {
         let Some(actual) = board.get(plot) else {
@@ -1437,8 +1443,21 @@ impl SightPlots {
     }
 
     fn publish(self) -> PublishedSight {
+        self.publish_reusing(None)
+    }
+
+    fn publish_reusing(self, previous: Option<&Shared<BTreeSet<PlotId>>>) -> PublishedSight {
+        // Reuse a settled tree if this refresh recorded exactly the same plots.
+        // Membership uses the marks we already filled in sight-source order.
+        let plots = previous
+            .filter(|previous| {
+                previous.len() == self.plots.len()
+                    && previous.iter().all(|&plot| self.contains(plot))
+            })
+            .cloned()
+            .unwrap_or_else(|| self.plots.into_iter().collect());
         PublishedSight {
-            plots: self.plots.into_iter().collect(),
+            plots,
             additions: self.additions,
         }
     }
@@ -3206,6 +3225,37 @@ mod tests {
             sight.into_ordered(),
             BTreeSet::from([first, second, out_of_bounds])
         );
+    }
+
+    #[test]
+    fn matching_publication_reuses_the_tree_and_keeps_new_source_order() {
+        let (first, second, third) = (PlotId(0), PlotId(1), PlotId(2));
+        let previous = Shared::from([first, second]);
+        let mut sight = SightPlots::new(3);
+        for plot in [second, first] {
+            sight.record(plot);
+            sight.additions.push(UnitSightAddition {
+                unit: UnitId(0),
+                owner: PlayerId(0),
+                plot,
+            });
+        }
+        let published = sight.publish_reusing(Some(&previous));
+        assert!(std::ptr::eq(&*published.plots, &*previous));
+        assert_eq!(
+            published
+                .additions
+                .iter()
+                .map(|entry| entry.plot)
+                .collect::<Vec<_>>(),
+            [second, first]
+        );
+
+        let mut changed = SightPlots::new(3);
+        changed.record(second);
+        changed.record(third);
+        let published = changed.publish_reusing(Some(&previous));
+        assert_eq!(*published.plots, BTreeSet::from([second, third]));
     }
 
     #[test]
