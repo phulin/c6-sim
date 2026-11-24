@@ -39,7 +39,8 @@ impl PlayerView<'_> {
             let obligations = self.obligations();
             out.extend_finite(
                 self.government_orders()
-                    .chain(self.captured_city_options().into_iter().flatten()),
+                    .chain(self.captured_city_options().into_iter().flatten())
+                    .chain(self.research_choices().direct(ResearchKind::Civic)),
                 obligations,
             );
             if let Some(options) = self.policy_loadout_options()? {

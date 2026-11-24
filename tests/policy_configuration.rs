@@ -841,6 +841,9 @@ fn advertised_configuration_follows_authoritative_obligation_priorities() {
     let research = Command::ChooseResearch {
         technology: "pottery".into(),
     };
+    let civic = Command::ChooseCivic {
+        civic: "craftsmanship".into(),
+    };
     let destination = Command::ChooseResearchDestination {
         kind: ResearchKind::Technology,
         destination: "pottery".into(),
@@ -871,6 +874,11 @@ fn advertised_configuration_follows_authoritative_obligation_priorities() {
     rejection(
         &mut s,
         &research,
+        "resolve policy loadout before other actions",
+    );
+    rejection(
+        &mut s,
+        &civic,
         "resolve policy loadout before other actions",
     );
     set(&mut s, &["m1", "e1"]);
@@ -1893,6 +1901,64 @@ fn first_policy_order(s: &Simulator) -> Command {
 fn finish_round(s: &mut Simulator) {
     s.execute(A, Command::EndTurn).unwrap();
     s.execute(PlayerId(1), Command::EndTurn).unwrap();
+}
+
+#[test]
+fn stock_direct_civic_selection_is_allowed_with_policies_pending() {
+    use c6_sim::research::ResearchKind;
+
+    let mut s = fixture(Ruleset::stock());
+    s.execute(
+        A,
+        Command::ChooseResearch {
+            technology: "pottery".into(),
+        },
+    )
+    .unwrap();
+    assert!(grant(&mut s, "code_of_laws", true));
+
+    let civic = Command::ChooseCivic {
+        civic: "craftsmanship".into(),
+    };
+    let view = s.player_view().unwrap();
+    assert!(view.obligations().contains(&Obligation::PolicyLoadout));
+    assert!(view.obligations().contains(&Obligation::Civic));
+    assert!(view.allows(&civic).unwrap());
+    assert!(view.research_options(ResearchKind::Civic).contains(&civic));
+    assert!(view.action_space().unwrap().contains(&civic));
+    assert!(!view.can_end_turn());
+
+    let destination = Command::ChooseResearchDestination {
+        kind: ResearchKind::Civic,
+        destination: "craftsmanship".into(),
+    };
+    let unavailable = Command::ChooseCivic {
+        civic: "political_philosophy".into(),
+    };
+    for command in [destination, unavailable] {
+        assert!(!s.player_view().unwrap().allows(&command).unwrap());
+        reject_pure(&mut s, command);
+    }
+    s.validate(A, &civic).unwrap();
+    s.execute(A, civic).unwrap();
+
+    let view = s.player_view().unwrap();
+    assert_eq!(view.obligations(), &[Obligation::PolicyLoadout]);
+    assert!(!view.can_end_turn());
+    reject_pure(&mut s, Command::EndTurn);
+    set(&mut s, &["discipline", "urban_planning"]);
+    assert_eq!(
+        s.game
+            .players
+            .get(A)
+            .unwrap()
+            .civic_research
+            .selected
+            .as_deref(),
+        Some("craftsmanship")
+    );
+    assert!(s.player_view().unwrap().can_end_turn());
+    s.execute(A, Command::EndTurn).unwrap();
 }
 
 #[test]

@@ -274,7 +274,10 @@ pub(crate) fn check_action_gate(
         highest_blocking_priority(blocking.clone().map(|need| need.priority()))
     {
         require(
-            blocking.any(|need| priority.resolved_by(&need, cmd)),
+            (priority == ObligationPriority::PolicyLoadout
+                && rules.id == STOCK_RULESET_ID
+                && matches!(cmd, Command::ChooseCivic { .. }))
+                || blocking.any(|need| priority.resolved_by(&need, cmd)),
             message,
         )?;
     }

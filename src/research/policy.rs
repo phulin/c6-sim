@@ -1,7 +1,8 @@
 //! Actor-scoped eligibility and candidates for the Technology and Civics Trees.
 use super::{ResearchKind, SelectionPlan, planning, planning::Compiled};
 use crate::{
-    engine::{Command, blocking_obligations},
+    content::STOCK_RULESET_ID,
+    engine::{Command, Obligation, blocking_obligations},
     ids::PlayerId,
     model::{Game, Phase, Player},
     rules::Ruleset,
@@ -11,6 +12,7 @@ pub(crate) struct Choices<'a> {
     rules: &'a Ruleset,
     game: &'a Game,
     player: Option<&'a Player>,
+    direct_civic_player: Option<&'a Player>,
     compiled: Option<&'a Compiled>,
 }
 
@@ -21,15 +23,20 @@ impl<'a> Choices<'a> {
         actor: PlayerId,
         compiled: Option<&'a Compiled>,
     ) -> Self {
-        // Research selections never resolve a blocking obligation.
-        let player = game.players.get(actor).filter(|_| {
-            game.phase == Phase::Decisions
-                && blocking_obligations(rules, game, actor).next().is_none()
+        let active = game
+            .players
+            .get(actor)
+            .filter(|_| game.phase == Phase::Decisions);
+        let mut blocking = blocking_obligations(rules, game, actor);
+        let player = active.filter(|_| blocking.clone().next().is_none());
+        let direct_civic_player = active.filter(|_| {
+            blocking.all(|need| rules.id == STOCK_RULESET_ID && need == Obligation::PolicyLoadout)
         });
         Self {
             rules,
             game,
             player,
+            direct_civic_player,
             compiled,
         }
     }
@@ -116,7 +123,7 @@ impl<'a> Choices<'a> {
     }
 
     pub(crate) fn direct(&self, kind: ResearchKind) -> impl Iterator<Item = Command> {
-        let candidates = match (self.player, self.compiled) {
+        let candidates = match (self.direct_player(kind), self.compiled) {
             (Some(player), Some(graph)) => graph.direct_candidates(player, kind),
             (Some(_), None) => kind
                 .definitions(self.rules)
@@ -134,8 +141,15 @@ impl<'a> Choices<'a> {
         })
     }
 
+    fn direct_player(&self, kind: ResearchKind) -> Option<&'a Player> {
+        match kind {
+            ResearchKind::Technology => self.player,
+            ResearchKind::Civic => self.direct_civic_player,
+        }
+    }
+
     fn can_select_direct(&self, kind: ResearchKind, key: &str) -> bool {
-        self.player.is_some_and(|player| {
+        self.direct_player(kind).is_some_and(|player| {
             SelectionPlan::can_select_direct(self.rules, self.game, player, kind, key)
         })
     }
