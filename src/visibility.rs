@@ -505,17 +505,15 @@ fn collect_base_sight(
     sites: &intelligence::Sites,
     excluded_units: &[UnitId],
     sight_interests: Option<&SightInterests>,
-) -> BTreeMap<PlayerId, PublishedSight> {
-    if needed_bases.is_empty() {
-        return BTreeMap::new();
-    }
-    let mut base_sight: BTreeMap<_, _> = needed_bases
-        .iter()
-        .copied()
-        .map(|id| (id, SightPlots::new(game.board.plots.len())))
-        .collect();
+) -> Vec<Option<SightPlots>> {
+    let Some(last_owner) = needed_bases.last() else {
+        return Vec::new();
+    };
+    // Player IDs index stable store slots, including gaps left by removed players.
+    let mut base_sight: Vec<_> = (0..=last_owner.index()).map(|_| None).collect();
     let ground_sight = sites.ground_sight();
-    for (&owner, visible) in &mut base_sight {
+    for &owner in needed_bases {
+        let mut visible = SightPlots::new(game.board.plots.len());
         let bonuses = std::cell::LazyCell::new(|| {
             game.players
                 .get(owner)
@@ -545,9 +543,10 @@ fn collect_base_sight(
                 .unwrap_or(2);
             visible.reveal_unit(ground_sight, game, unit_id, source, range, sight_interests);
         }
+        base_sight[owner.index()] = Some(visible);
     }
     for (owner, plot) in crate::culture::all_people_sight_sources(game) {
-        if let Some(visible) = base_sight.get_mut(&owner) {
+        if let Some(Some(visible)) = base_sight.get_mut(owner.index()) {
             reveal_radius(
                 ground_sight,
                 &game.board,
@@ -560,7 +559,7 @@ fn collect_base_sight(
         }
     }
     for (_, city) in game.cities.iter() {
-        if let Some(visible) = base_sight.get_mut(&city.owner) {
+        if let Some(Some(visible)) = base_sight.get_mut(city.owner.index()) {
             reveal_radius(
                 ground_sight,
                 &game.board,
@@ -576,9 +575,6 @@ fn collect_base_sight(
         }
     }
     base_sight
-        .into_iter()
-        .map(|(id, sight)| (id, sight.publish()))
-        .collect()
 }
 
 fn refresh(
@@ -663,7 +659,7 @@ fn refresh(
     let sight_interests = (discoveries || scout_reports).then_some(&interests);
     let ground_sight = sites.ground_sight();
     let carrier_ranges = crate::query::carrier_sight_ranges(rules, game);
-    let mut base_sight = collect_base_sight(
+    let mut base_sight: Vec<_> = collect_base_sight(
         rules,
         game,
         &needed_bases,
@@ -671,7 +667,10 @@ fn refresh(
         sites,
         &[],
         sight_interests,
-    );
+    )
+    .into_iter()
+    .map(|sight| sight.map(SightPlots::publish))
+    .collect();
     let mut waypoint_sight = Vec::new();
     let mut journey_sight = BTreeSet::new();
     if let Some(passage) = passage {
@@ -767,7 +766,9 @@ fn refresh(
             geography_observers.push(id);
         }
         let new_visible = sight.recalculate.then(|| {
-            let base = base_sight.get_mut(&id).expect("recalculated sight owner");
+            let base = base_sight[id.index()]
+                .as_mut()
+                .expect("recalculated sight owner");
             // Partners can still need the frozen base after its owner publishes sight.
             let mut visible = PublishedSight {
                 plots: if shared_bases.contains(&id) {
@@ -778,7 +779,7 @@ fn refresh(
                 additions: std::mem::take(&mut base.additions),
             };
             for partner in partners.clone() {
-                if let Some(sight) = base_sight.get(&partner) {
+                if let Some(Some(sight)) = base_sight.get(partner.index()) {
                     visible.plots.extend(sight.plots.iter().copied());
                 }
             }
@@ -2845,6 +2846,37 @@ mod tests {
         assert_eq!(
             sight.into_ordered(),
             BTreeSet::from([first, second, out_of_bounds])
+        );
+    }
+
+    #[test]
+    fn base_and_stationary_sight_preserve_player_slots() {
+        let rules = crate::rules::Ruleset::stock();
+        let mut game = sight_scenario(&rules, 1);
+        let first = PlayerId(0);
+        let removed = PlayerId(1);
+        let later = PlayerId(2);
+        game.players.remove(removed).unwrap();
+        let origin = PlotId(2);
+        let distant = PlotId(14);
+        let moving = add_sight_unit(&mut game, first, origin, "warrior");
+        add_sight_unit(&mut game, later, distant, "warrior");
+        let sites = intelligence::Sites::new(&game);
+        let owners = BTreeSet::from([first, later]);
+        let carriers = BTreeMap::new();
+        let base = collect_base_sight(&rules, &game, &owners, &carriers, &sites, &[], None);
+        let stationary =
+            collect_base_sight(&rules, &game, &owners, &carriers, &sites, &[moving], None);
+
+        assert!(base[removed.index()].is_none());
+        assert!(stationary[removed.index()].is_none());
+        assert!(base[first.index()].as_ref().unwrap().contains(origin));
+        assert!(!stationary[first.index()].as_ref().unwrap().contains(origin));
+        assert!(
+            stationary[later.index()]
+                .as_ref()
+                .unwrap()
+                .contains(distant)
         );
     }
 
