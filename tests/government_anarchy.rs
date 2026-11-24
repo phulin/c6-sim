@@ -207,6 +207,12 @@ fn stock_expiry_restores_culture_faith_and_city_production_before_science_and_go
 
 fn check_stock_expiry(legacy: bool) {
     let mut rules = Ruleset::stock();
+    // Rough Rider leaves the starting city's Culture independent of tile Appeal.
+    rules
+        .civilizations
+        .get_mut("america")
+        .unwrap()
+        .default_leader = "rough_rider_teddy".into();
     rules
         .governments
         .get_mut("chiefdom")
@@ -216,6 +222,7 @@ fn check_stock_expiry(legacy: bool) {
             target: Target::City,
             condition: Condition::Always,
             effect: Effect::FlatYields(Yields {
+                culture: 100,
                 faith: 200,
                 production: 300,
                 ..Yields::ZERO
@@ -245,17 +252,18 @@ fn check_stock_expiry(legacy: bool) {
     let p = s.game.players.get(actor).unwrap();
     let science_before = serde_json::to_string(&p.research).unwrap();
     let culture_before = p.civic_research.investments.clone();
-    let border = s
-        .game
-        .systems
-        .city_economy
-        .cities
-        .get(&city)
-        .map(|c| c.border_culture)
-        .unwrap_or_default();
+    let border_culture_q8 = |s: &Simulator| {
+        s.game
+            .systems
+            .city_economy
+            .cities
+            .get(&city)
+            .map_or(0, |economy| economy.border_culture.raw_q8())
+    };
+    let mut expected_border_q8 = 0;
     let mut previous_progress = production::progress(&s.game, city);
     let mut suppressed_production = 0;
-    while s.game.turn < expiry_turn {
+    for settlement_turn in (s.game.turn + 1)..=expiry_turn {
         let y = query::city_yields(&s.rules, &s.game, city);
         assert_eq!((y.gold, y.science, y.culture, y.faith), (0, 0, 0, 0));
         assert!(y.food > 0 && y.production > 0);
@@ -285,17 +293,22 @@ fn check_stock_expiry(legacy: bool) {
             (frozen.gold, frozen.science, frozen.culture, frozen.faith),
             (0, 0, 0, 0)
         );
+        assert_eq!(border_culture_q8(&s), expected_border_q8);
         end(&mut s);
+        assert_eq!(s.game.turn, settlement_turn);
+        let expired = settlement_turn == expiry_turn;
+        assert_eq!(s.game.players.get(actor).unwrap().in_anarchy(), !expired);
+        // The Palace grants 1 Culture and each citizen contributes 0.3. Chiefdom
+        // adds another 1 Culture on expiry. The total stays below the first claim.
+        let population = i64::from(s.game.cities.get(city).unwrap().population);
+        expected_border_q8 += 256 + population * 30 * 256 / 100 + i64::from(expired) * 256;
+        assert_eq!(border_culture_q8(&s), expected_border_q8);
         let progress = production::progress(&s.game, city);
-        if s.game.turn < expiry_turn {
+        if !expired {
             let p = s.game.players.get(actor).unwrap();
             let view = s.player_view().unwrap();
             assert_eq!((view.gold(), view.faith()), (gold, faith));
             assert_eq!(p.civic_research.investments, culture_before);
-            assert_eq!(
-                s.game.systems.city_economy.cities[&city].border_culture,
-                border
-            );
             suppressed_production = progress - previous_progress;
         } else {
             assert!(progress - previous_progress > suppressed_production);
@@ -304,15 +317,10 @@ fn check_stock_expiry(legacy: bool) {
     }
     let p = s.game.players.get(actor).unwrap();
     let view = s.player_view().unwrap();
-    assert!(!p.in_anarchy());
     assert_eq!(view.gold(), gold);
     assert!(view.faith() > faith);
     assert_ne!(p.civic_research.investments, culture_before);
     assert_eq!(serde_json::to_string(&p.research).unwrap(), science_before);
-    assert_ne!(
-        border,
-        s.game.systems.city_economy.cities[&city].border_culture
-    );
     assert!(
         ordinary_content::policy_slots(&s.rules, &s.game, actor)
             .unwrap()
