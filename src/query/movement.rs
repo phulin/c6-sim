@@ -2181,7 +2181,7 @@ pub(crate) struct RouteMemberFacts<'r> {
     definition: &'r UnitDef,
     profile: OnceCell<Option<MovementCostProfile>>,
     capabilities: OnceCell<Option<super::MovementCapabilities>>,
-    movement_modifiers: OnceCell<super::RouteMovementModifiers>,
+    movement: OnceCell<super::RouteMovement>,
 }
 
 impl<'r> RouteMemberFacts<'r> {
@@ -2192,7 +2192,7 @@ impl<'r> RouteMemberFacts<'r> {
             definition,
             profile: OnceCell::new(),
             capabilities: OnceCell::new(),
-            movement_modifiers: OnceCell::new(),
+            movement: OnceCell::new(),
         })
     }
 
@@ -2298,41 +2298,34 @@ pub(crate) fn stock_route_has_moved(rules: &Ruleset, facts: Facts<'_>, id: UnitI
     })
 }
 
-/// Formation pace on a disclosed surface when a path advances to the next turn.
+/// Formation pace after projecting every member onto the disclosed surface.
 pub(crate) fn stock_route_allowance(
     rules: &Ruleset,
     facts: Facts<'_>,
     members: &[(UnitId, Unit)],
     member_facts: &[RouteMemberFacts<'_>],
-    plot: PlotId,
-    embarked: u8,
 ) -> Option<MovementPoints> {
-    let tile = facts.tile(plot)?;
+    let (id, first) = members.first()?;
+    let tile = facts.tile(first.plot)?;
     let individual = |member| {
-        let (index, ((_, unit), member_facts)) = members
+        let ((_, unit), member_facts) = members
             .iter()
             .zip(member_facts)
-            .enumerate()
-            .find(|(_, ((id, _), _))| *id == member)?;
-        let projected = Unit {
-            plot,
-            embarked: embarked & (1 << index) != 0,
-            ..unit.clone()
-        };
-        let modifiers = member_facts
-            .movement_modifiers
-            .get_or_init(|| super::RouteMovementModifiers::new(rules, facts.game, unit.owner));
+            .find(|((id, _), _)| *id == member)?;
+        let route = member_facts
+            .movement
+            .get_or_init(|| super::RouteMovement::new(rules, facts.game, member, unit));
         super::projected_movement(
             rules,
             facts.game,
             member,
             member_facts.definition,
-            &projected,
+            unit,
             (tile, facts.movement_bonus(unit.owner, tile)),
-            Some(modifiers),
+            Some(route),
         )
     };
-    let id = members.first()?.0;
+    let id = *id;
     if let Some(group) = tactics::active_escort(rules, facts.game, id) {
         Some(group.movement_allowance(rules, facts.game, |member| {
             individual(member).unwrap_or_default()

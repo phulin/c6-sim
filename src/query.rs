@@ -1857,30 +1857,24 @@ fn projected_movement(
     definition: &UnitDef,
     unit: &Unit,
     (tile, emergency_bonus): (&Plot, i32),
-    modifiers: Option<&RouteMovementModifiers>,
+    route: Option<&RouteMovement>,
 ) -> Option<crate::MovementPoints> {
     let owner = game.players.get(unit.owner)?;
     let mut movement = base_unit_movement(rules, owner, unit, definition);
-    if let Some(modifiers) = modifiers {
-        movement = modifiers.apply(game, unit, definition.class, movement);
+    let bonuses = if let Some(route) = route {
+        movement = route.apply_modifiers(game, unit, definition.class, movement);
+        route.bonuses
     } else {
         for effect in unit_modifier_effects(rules, game, unit, definition.class) {
             if let Effect::Movement(amount) = effect {
                 movement += amount;
             }
         }
-    }
-    let (_, aura_movement) = crate::culture::military_aura(rules, game, id);
-    let (_, retired_movement, _) = crate::culture::unit_retirement_bonuses(rules, game, id);
-    Some(movement_with_bonuses(
-        rules,
-        game,
-        id,
-        unit,
-        movement,
-        (aura_movement, retired_movement),
-        (Some(tile), emergency_bonus),
-    ))
+        let (_, aura) = crate::culture::military_aura(rules, game, id);
+        let (_, retired, _) = crate::culture::unit_retirement_bonuses(rules, game, id);
+        FixedMovementBonuses::new(rules, game, id, unit, (aura, retired))
+    };
+    Some(bonuses.apply(rules, game, unit, movement, (Some(tile), emergency_bonus)))
 }
 
 fn stock_embarked_base(owner: &Player) -> i32 {
@@ -1902,29 +1896,64 @@ fn base_unit_movement(rules: &Ruleset, owner: &Player, unit: &Unit, definition: 
     }
 }
 
-fn movement_with_bonuses(
-    rules: &Ruleset,
-    game: &Game,
-    id: UnitId,
-    unit: &Unit,
-    movement: i32,
-    (aura_movement, retired_movement): (i32, i32),
-    (tile, emergency_bonus): (Option<&Plot>, i32),
-) -> crate::MovementPoints {
-    let bonuses = unit.training_movement_bonus()
-        + aura_movement
-        + crate::diplomacy::levied_movement_bonus(game, id)
-        + retired_movement
-        + crate::civilization::complete::movement_bonus_for(rules, game, unit, tile)
-        + crate::geography::movement_bonus(game, id)
-        + crate::environment::naval_movement_bonus_for(rules, game, unit)
-        + crate::tactics::movement_bonus(rules, game, id)
-        + crate::environment::unit_movement_bonus(game, unit.owner, &unit.kind)
-        + crate::rock_bands::movement_bonus(game, id)
-        + crate::religion::movement_bonus(rules, game, unit)
-        + crate::ordinary_content::unit_movement_bonus(rules, game, id)
-        + emergency_bonus;
-    crate::MovementPoints::from_whole((movement + bonuses).max(1))
+/// These bonuses use the unit's own abilities and the immutable game state.
+#[derive(Clone, Copy)]
+struct FixedMovementBonuses {
+    training: i32,
+    aura: i32,
+    levied: i32,
+    retired: i32,
+    geography: i32,
+    tactics: i32,
+    environment: i32,
+    rock_band: i32,
+    ordinary: i32,
+}
+
+impl FixedMovementBonuses {
+    fn new(
+        rules: &Ruleset,
+        game: &Game,
+        id: UnitId,
+        unit: &Unit,
+        (aura, retired): (i32, i32),
+    ) -> Self {
+        Self {
+            training: unit.training_movement_bonus(),
+            aura,
+            levied: crate::diplomacy::levied_movement_bonus(game, id),
+            retired,
+            geography: crate::geography::movement_bonus(game, id),
+            tactics: crate::tactics::movement_bonus(rules, game, id),
+            environment: crate::environment::unit_movement_bonus(game, unit.owner, &unit.kind),
+            rock_band: crate::rock_bands::movement_bonus(game, id),
+            ordinary: crate::ordinary_content::unit_movement_bonus(rules, game, id),
+        }
+    }
+
+    fn apply(
+        self,
+        rules: &Ruleset,
+        game: &Game,
+        unit: &Unit,
+        movement: i32,
+        (tile, emergency_bonus): (Option<&Plot>, i32),
+    ) -> crate::MovementPoints {
+        let bonuses = self.training
+            + self.aura
+            + self.levied
+            + self.retired
+            + crate::civilization::complete::movement_bonus_for(rules, game, unit, tile)
+            + self.geography
+            + crate::environment::naval_movement_bonus_for(rules, game, unit)
+            + self.tactics
+            + self.environment
+            + self.rock_band
+            + crate::religion::movement_bonus(rules, game, unit)
+            + self.ordinary
+            + emergency_bonus;
+        crate::MovementPoints::from_whole((movement + bonuses).max(1))
+    }
 }
 
 fn unescorted_stats(
@@ -1966,18 +1995,17 @@ fn unescorted_stats(
             _ => {}
         }
     }
-    let movement = movement_with_bonuses(
-        rules,
-        game,
-        id,
-        unit,
-        movement,
-        (aura_movement, retired_movement),
-        (
-            game.board.get(unit.plot),
-            crate::congress::emergency_movement_bonus(game, unit.owner, unit.plot),
-        ),
-    );
+    let movement =
+        FixedMovementBonuses::new(rules, game, id, unit, (aura_movement, retired_movement)).apply(
+            rules,
+            game,
+            unit,
+            movement,
+            (
+                game.board.get(unit.plot),
+                crate::congress::emergency_movement_bonus(game, unit.owner, unit.plot),
+            ),
+        );
     let policy_range = if d.ranged > 0 || d.bombard > 0 {
         crate::ordinary_content::active_policy_effects(rules, game, unit.owner)
             .filter_map(|effect| {
@@ -2878,26 +2906,38 @@ fn unit_modifiers<'a>(
         .filter(|m| m.target == Target::Unit)
 }
 
-/// Movement modifier sources stay fixed during a route search. Their eligibility
-/// is evaluated at each projected unit position.
-struct RouteMovementModifiers(Vec<(Condition, i32)>);
+/// Reuse movement inputs from the current game. Modifier eligibility still
+/// follows the projected position.
+struct RouteMovement {
+    modifiers: Vec<(Condition, i32)>,
+    bonuses: FixedMovementBonuses,
+}
 
-impl RouteMovementModifiers {
-    fn new(rules: &Ruleset, game: &Game, owner: PlayerId) -> Self {
-        Self(
-            unit_modifiers(rules, game, owner)
+impl RouteMovement {
+    fn new(rules: &Ruleset, game: &Game, id: UnitId, unit: &Unit) -> Self {
+        let (_, aura) = crate::culture::military_aura(rules, game, id);
+        let (_, retired, _) = crate::culture::unit_retirement_bonuses(rules, game, id);
+        Self {
+            modifiers: unit_modifiers(rules, game, unit.owner)
                 .filter_map(|modifier| match modifier.effect {
                     Effect::Movement(amount) => Some((modifier.condition.clone(), amount)),
                     _ => None,
                 })
                 .collect(),
-        )
+            bonuses: FixedMovementBonuses::new(rules, game, id, unit, (aura, retired)),
+        }
     }
 
-    fn apply(&self, game: &Game, unit: &Unit, class: UnitClass, mut movement: i32) -> i32 {
-        if !self.0.is_empty() {
+    fn apply_modifiers(
+        &self,
+        game: &Game,
+        unit: &Unit,
+        class: UnitClass,
+        mut movement: i32,
+    ) -> i32 {
+        if !self.modifiers.is_empty() {
             let context = unit_modifier_context(game, unit, class);
-            for (condition, amount) in &self.0 {
+            for (condition, amount) in &self.modifiers {
                 if condition.matches(&context) {
                     movement += amount;
                 }
@@ -4878,6 +4918,61 @@ mod tests {
         hex::Board,
         setup::{GameConfig, new_game},
     };
+
+    #[test]
+    fn stock_route_allowance_uses_each_projected_surface() {
+        let rules = Ruleset::stock();
+        let mut game = new_game(
+            &rules,
+            GameConfig {
+                city_states: 0,
+                barbarians: false,
+                ..GameConfig::default()
+            },
+        )
+        .unwrap();
+        let owner = game.active_player;
+        let land = PlotId(0);
+        let coast = PlotId(1);
+        game.board = Board::new(2, 2, false, Plot::default());
+        game.board.get_mut(coast).unwrap().terrain = Terrain::Coast;
+        let player = game.players.get_mut(owner).unwrap();
+        player
+            .known_plots
+            .insert(land, game.board.get(land).unwrap().clone());
+        player
+            .known_plots
+            .insert(coast, game.board.get(coast).unwrap().clone());
+        player.technologies.insert("steam_power".into());
+        player.modifiers.push(Modifier {
+            target: Target::Unit,
+            condition: Condition::Terrain(Terrain::Coast),
+            effect: Effect::Movement(1),
+        });
+        let unit = Unit {
+            owner,
+            kind: "warrior".into(),
+            plot: land,
+            training_movement_bonus: 2,
+            ..Unit::default()
+        };
+        let id = game.units.insert(unit.clone());
+        let facts = movement::observed::Facts {
+            game: &game,
+            actor: owner,
+            player: game.players.get(owner).unwrap(),
+        };
+        let member_facts = [movement::RouteMemberFacts::new(&rules, id, &unit).unwrap()];
+        let mut members = [(id, unit)];
+        for (plot, embarked, expected) in [(land, false, 4), (coast, true, 7), (land, false, 4)] {
+            members[0].1.plot = plot;
+            members[0].1.embarked = embarked;
+            assert_eq!(
+                movement::stock_route_allowance(&rules, facts, &members, &member_facts),
+                Some(crate::MovementPoints::from_whole(expected))
+            );
+        }
+    }
 
     #[test]
     fn tile_workability_resolves_mountain_ability_only_when_needed() {

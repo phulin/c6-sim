@@ -317,12 +317,12 @@ impl Search<'_, '_> {
 
     fn project(&mut self, parent: Key, edge: Edge) -> Option<(Key, Label)> {
         let label = self.records[&parent].label;
-        self.search.set_position(label.position);
         let parent_passage = match parent.layer {
             Layer::Transit(budget) => Some(budget),
             Layer::Normal | Layer::Partial => None,
         };
         let (transit, price, ready_from_origin) = if edge.passing || parent_passage.is_some() {
+            self.search.set_position(label.position);
             let passage = self.search.quote_passage(
                 (parent_passage, parent == self.origin),
                 edge.movement,
@@ -345,13 +345,12 @@ impl Search<'_, '_> {
                 .renewed_allowances
                 .entry(allowance_at)
                 .or_insert_with(|| {
+                    self.search.set_position(allowance_at);
                     movement::stock_route_allowance(
                         self.search.rules,
                         self.search.facts,
                         &self.search.members,
                         &self.search.member_facts,
-                        allowance_at.plot,
-                        allowance_at.embarked,
                     )
                 });
             let allowance = (*allowance)?;
