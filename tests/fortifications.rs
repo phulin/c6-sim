@@ -1562,6 +1562,127 @@ fn city_melee_draws_retaliation_garrison_and_outer_defenses_in_order() {
 }
 
 #[test]
+fn stock_warrior_melee_matches_recorded_ancient_walls_combat() {
+    use c6_sim::{
+        MovementPoints,
+        capital::CapitalIdentity,
+        environment,
+        geography::ContinentId,
+        setup::{DifficultySettings, GameDifficulty, GameSpeed, StartEra},
+    };
+
+    let (mut sim, american_capital, japanese_capital, _, _) = fixture();
+    let america = PlayerId(0);
+    let japan = PlayerId(1);
+    let home = sim.game.cities.get(american_capital).unwrap().plot;
+    let american_player = sim.game.players.get_mut(america).unwrap();
+    american_player.civilization = "america".into();
+    // The recording's legacy Teddy had Roosevelt Corollary, carried by Rough Rider here.
+    american_player.leader = "rough_rider_teddy".into();
+    american_player.capital = Some(american_capital);
+    american_player.capital_identity = Some(CapitalIdentity {
+        first_founded_plot: home,
+        domination_city: american_capital,
+    });
+    let japanese_player = sim.game.players.get_mut(japan).unwrap();
+    japanese_player.civilization = "japan".into();
+    japanese_player.leader = "hojo_tokimune".into();
+    japanese_player.capital = Some(japanese_capital);
+    sim.game.world.difficulty = Some(DifficultySettings {
+        level: GameDifficulty::Prince,
+        human_player: america,
+    });
+    assert_eq!(
+        environment::speed_percent(&sim.game),
+        GameSpeed::Standard.percent()
+    );
+    assert_eq!(sim.game.world.start_era, StartEra::Ancient);
+    assert_eq!(sim.game.turn, 1);
+
+    let city = siege_city(&sim);
+    let site = S::City(city);
+    let target = view(&sim, site).plot;
+    let neighbors = sim.game.board.neighbors(target);
+    let origin = neighbors[0];
+    let coast = neighbors[1];
+    let nena = ContinentId(0);
+    sim.game
+        .systems
+        .geography
+        .continent_names
+        .insert(nena, "Nena".into());
+    sim.game
+        .systems
+        .geography
+        .continents
+        .extend([home, origin, target].map(|plot| (plot, nena)));
+    for plot in [origin, target] {
+        let tile = sim.game.board.get_mut(plot).unwrap();
+        tile.terrain = Terrain::Snow;
+        tile.hills = true;
+    }
+    sim.game.board.get_mut(origin).unwrap().resource = Some("copper".into());
+    sim.game.board.get_mut(coast).unwrap().terrain = Terrain::Coast;
+    walls(&mut sim.game, city, 1);
+    sim.game.systems.tactics.strongest_melee.insert(japan, 20);
+    let attacker = unit(&mut sim, america.0, "warrior", origin);
+    activate(&mut sim, america);
+
+    let before = view(&sim, site);
+    assert_eq!((before.inner_hp, before.remaining), (200, 100));
+    assert_eq!(
+        tactics::city_defense_strength(&sim.rules, &sim.game, city),
+        13
+    );
+    assert_eq!(
+        sim.rules.units["warrior"].melee
+            + c6_sim::civilization::complete::strength(
+                &sim.rules, &sim.game, attacker, None, true, target,
+            ),
+        25,
+    );
+    let warrior = sim.game.units.get(attacker).unwrap();
+    assert_eq!(
+        (
+            warrior.hp,
+            warrior.movement,
+            warrior.attacks_remaining,
+            warrior.experience
+        ),
+        (100, MovementPoints::from_whole(2), 1, 0),
+    );
+
+    // Stock Linux Gathering Storm observed these rolls and final synchronous seed.
+    sim.game.rng.gameplay.state = 2_245_938_985;
+    let mut expected_rng = sim.game.rng.clone();
+    assert_eq!(
+        [0; 3].map(|_| expected_rng.gameplay.below(12).unwrap()),
+        [4, 7, 8],
+    );
+    assert_eq!(expected_rng.gameplay.state, 3_059_301_340);
+
+    // Reproduce the combat settlement through the checked melee command.
+    let command = attack(attacker, AttackTarget::City(city), AttackMode::Melee);
+    sim.validate(america, &command).unwrap();
+    sim.execute(america, command).unwrap();
+    let warrior = sim.game.units.get(attacker).unwrap();
+    let after = view(&sim, site);
+    assert_eq!((warrior.hp, after.inner_hp, after.remaining), (80, 199, 94));
+    assert_eq!(
+        (
+            warrior.movement,
+            warrior.attacks_remaining,
+            warrior.experience,
+        ),
+        (MovementPoints::ZERO, 0, 3),
+    );
+    assert_eq!((warrior.plot, warrior.owner), (origin, america));
+    assert_eq!(after.owner, japan);
+    assert_eq!(sim.game.board.get(target).unwrap().owner, Some(japan));
+    assert_eq!(sim.game.rng, expected_rng);
+}
+
+#[test]
 fn city_center_fractional_injury_affects_both_damage_layers_and_melee_retaliation() {
     for (mode, kind) in [
         (AttackMode::Melee, "warrior"),
