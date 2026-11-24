@@ -90,6 +90,179 @@ fn sees(game: &Game, player: PlayerId, plot: PlotId) -> bool {
     game.players.get(player).unwrap().visible.contains(&plot)
 }
 
+fn assign_team(game: &mut Game) {
+    for id in [PLAYER, ALLY] {
+        game.players.get_mut(id).unwrap().team = Some(0);
+    }
+}
+
+#[test]
+fn stock_team_sight_is_reciprocal_and_meets_players_through_sight() {
+    let mut sim = fixture();
+    for (_, player) in sim.game.players.iter_mut() {
+        player.met.clear();
+    }
+    visibility::refresh_visibility(&sim.rules, &mut sim.game);
+    assert!(!sees(&sim.game, PLAYER, ALLY_PLOT));
+    assert!(!sees(&sim.game, ALLY, PLAYER_PLOT));
+    assert!(!sim.game.players.get(PLAYER).unwrap().met.contains(&ALLY));
+
+    assign_team(&mut sim.game);
+    let empty_teammate = sim.game.players.insert(c6_sim::model::Player {
+        alive: true,
+        team: Some(0),
+        ..Default::default()
+    });
+    let rival = add_unit(&mut sim.game, THIRD, "warrior", PlotId(12));
+    visibility::refresh_visibility(&sim.rules, &mut sim.game);
+
+    assert!(sees(&sim.game, PLAYER, ALLY_PLOT));
+    assert!(sees(&sim.game, ALLY, PLAYER_PLOT));
+    assert!(!sees(&sim.game, PLAYER, THIRD_PLOT));
+    assert!(!sees(&sim.game, THIRD, PLAYER_PLOT));
+    assert!(visibility::unit_visible(
+        &sim.rules, &sim.game, PLAYER, rival
+    ));
+    let contacts = &sim.game.players.get(PLAYER).unwrap().met;
+    assert!(contacts.contains(&ALLY));
+    assert!(contacts.contains(&THIRD));
+    assert!(!contacts.contains(&empty_teammate));
+}
+
+#[test]
+fn stock_team_sight_uses_each_teammates_own_sources() {
+    let mut sim = fixture();
+    assign_team(&mut sim.game);
+    sim.game.systems.diplomacy.alliances.insert(
+        Diplomacy::key(ALLY, THIRD),
+        Alliance {
+            a: ALLY,
+            b: THIRD,
+            kind: AllianceKind::Military,
+            experience: 8000,
+            until: sim.game.turn + 30,
+            boost_elapsed: 0,
+        },
+    );
+    visibility::refresh_visibility(&sim.rules, &mut sim.game);
+
+    assert!(sees(&sim.game, PLAYER, ALLY_PLOT));
+    assert!(sees(&sim.game, ALLY, THIRD_PLOT));
+    assert!(sees(&sim.game, THIRD, ALLY_PLOT));
+    assert!(!sees(&sim.game, PLAYER, THIRD_PLOT));
+    assert!(!sees(&sim.game, THIRD, PLAYER_PLOT));
+}
+
+#[test]
+fn authored_teams_keep_independent_sight() {
+    let mut sim = fixture();
+    sim.game.ruleset_id = "authored_team_sight".into();
+    std::sync::Arc::make_mut(&mut sim.rules).id = sim.game.ruleset_id.clone();
+    assign_team(&mut sim.game);
+    visibility::refresh_visibility(&sim.rules, &mut sim.game);
+
+    assert!(!sees(&sim.game, PLAYER, ALLY_PLOT));
+    assert!(!sees(&sim.game, ALLY, PLAYER_PLOT));
+}
+
+#[test]
+fn team_detection_retracts_when_a_detector_moves_even_on_visible_terrain() {
+    let mut sim = fixture();
+    assign_team(&mut sim.game);
+    let spotter = sim.game.players.get(ALLY).unwrap().units[0];
+    let distant = PlotId(8);
+    let adjacent = PlotId(9);
+    let distant_unit = add_unit(&mut sim.game, THIRD, "submarine", distant);
+    let adjacent_unit = add_unit(&mut sim.game, THIRD, "submarine", adjacent);
+    add_unit(&mut sim.game, ALLY, "warrior", PlotId(6));
+    visibility::refresh_visibility(&sim.rules, &mut sim.game);
+    let seen =
+        |sim: &Simulator, unit| visibility::unit_visible(&sim.rules, &sim.game, PLAYER, unit);
+    assert!(sees(&sim.game, PLAYER, distant));
+    assert!(!seen(&sim, distant_unit));
+    assert!(seen(&sim, adjacent_unit));
+    sim.game.units.get_mut(spotter).unwrap().kind = "scout".into();
+    visibility::refresh_visibility(&sim.rules, &mut sim.game);
+    assert!(seen(&sim, distant_unit));
+    assert!(
+        sim.game
+            .systems
+            .entity_knowledge
+            .for_player(PLAYER)
+            .unwrap()
+            .units
+            .current(distant_unit)
+            .is_some()
+    );
+
+    sim.game.active_player = ALLY;
+    let mut full = Simulator {
+        game: sim.game.clone(),
+        rules: sim.rules.clone(),
+    };
+    let move_to = |to| Command::MoveUnit {
+        unit: spotter,
+        to: PlotId(to),
+    };
+    {
+        let mut session = sim.decision_session();
+        for to in [11, 12] {
+            let command = move_to(to);
+            full.execute(ALLY, command.clone()).unwrap();
+            session.execute(ALLY, command).unwrap();
+            assert!(
+                serde_json::to_vec(session.game()).unwrap()
+                    == serde_json::to_vec(&full.game).unwrap(),
+                "managed and standalone publication diverged after moving to plot {to}"
+            );
+        }
+    }
+    assert!(sees(&sim.game, PLAYER, distant));
+    assert!(!seen(&sim, distant_unit));
+    assert!(!seen(&sim, adjacent_unit));
+    let known = &sim
+        .game
+        .systems
+        .entity_knowledge
+        .for_player(PLAYER)
+        .unwrap()
+        .units;
+    assert!(known.current(distant_unit).is_none());
+    assert_eq!(known.last_seen(distant_unit).unwrap().plot, distant);
+}
+
+#[test]
+fn team_keeps_remembered_terrain_when_shared_sight_ends() {
+    let mut sim = fixture();
+    assign_team(&mut sim.game);
+    visibility::refresh_visibility(&sim.rules, &mut sim.game);
+    let mover = sim.game.players.get(ALLY).unwrap().units[0];
+    let old_edge = PlotId(8);
+    let new_edge = PlotId(13);
+    assert!(sees(&sim.game, PLAYER, old_edge));
+    assert!(!sees(&sim.game, PLAYER, new_edge));
+
+    sim.game.active_player = ALLY;
+    sim.execute(
+        ALLY,
+        Command::MoveUnit {
+            unit: mover,
+            to: PlotId(11),
+        },
+    )
+    .unwrap();
+    assert!(!sees(&sim.game, PLAYER, old_edge));
+    assert!(sees(&sim.game, PLAYER, new_edge));
+    sim.game.board.get_mut(old_edge).unwrap().terrain = Terrain::Plains;
+    sim.game.players.get_mut(ALLY).unwrap().alive = false;
+    visibility::refresh_visibility(&sim.rules, &mut sim.game);
+
+    let viewer = sim.game.players.get(PLAYER).unwrap();
+    assert!(!viewer.visible.contains(&new_edge));
+    assert!(viewer.discovered.contains(&new_edge));
+    assert_eq!(viewer.known_plots[&old_edge].terrain, Terrain::Grassland);
+}
+
 #[test]
 fn leader_promotion_and_naval_sight_extend_both_concealment_checks() {
     let mut sim = fixture();

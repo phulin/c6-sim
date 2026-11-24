@@ -859,7 +859,7 @@ pub fn has_open_borders(rules: &Ruleset, game: &Game, owner: PlayerId, visitor: 
     has_actual_open_borders(game, owner, visitor)
 }
 
-pub(super) fn has_permanent_alliance(game: &Game, a: PlayerId, b: PlayerId) -> bool {
+pub(crate) fn has_permanent_alliance(game: &Game, a: PlayerId, b: PlayerId) -> bool {
     stock_deals(game)
         && a != b
         && game
@@ -1909,10 +1909,6 @@ fn expire_stock_major_open_borders(
     }
     terms.open_borders_registered = Some(false);
     state.gold_installments.insert(agreement, terms);
-    let team = game.players.get(proposer).and_then(|player| player.team);
-    if team.is_some() && team == game.players.get(target).and_then(|player| player.team) {
-        return;
-    }
     for (granted, territory_owner, visitor) in directions {
         if granted && !has_actual_open_borders(game, territory_owner, visitor) {
             border_expulsion::relocate(

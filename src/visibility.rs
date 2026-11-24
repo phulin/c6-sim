@@ -110,6 +110,7 @@ pub(crate) fn remember_forced_landing(rules: &crate::rules::Ruleset, game: &mut 
     let observed = observed.into_ordered();
     let mut observers = BTreeSet::from([owner]);
     observers.extend(crate::congress::emergency_vision_partners(game, owner));
+    observers.extend(permanent_team_vision_partners(game, owner));
     for (a, b) in crate::diplomacy::alliances_sharing_visibility(game) {
         if a == owner {
             observers.insert(b);
@@ -240,11 +241,11 @@ pub(crate) fn detects_foreign_unit(
     carrier_ranges: Option<&BTreeMap<UnitId, u32>>,
 ) -> bool {
     foreign_unit_detectable(rules, game, id, unit, || {
-        let emergency = crate::congress::emergency_vision_partners(game, actor);
+        let partners = detector_partners(game, actor);
         let detectors = game
             .units
             .iter()
-            .filter(|(_, source)| source.owner == actor || emergency.contains(&source.owner));
+            .filter(|(_, source)| source.owner == actor || partners.contains(&source.owner));
         detects_concealed_at(rules, game, unit.plot, carrier_ranges, detectors)
     })
 }
@@ -525,7 +526,7 @@ impl SightInterests {
 
 struct PlayerSight {
     actor: PlayerId,
-    emergency_partners: Vec<PlayerId>,
+    detector_partners: Vec<PlayerId>,
     military_partners: Vec<PlayerId>,
     recalculate: bool,
 }
@@ -545,11 +546,40 @@ struct UnitSightAddition {
 
 impl PlayerSight {
     fn partners(&self) -> impl Iterator<Item = PlayerId> + Clone + '_ {
-        self.emergency_partners
+        self.detector_partners
             .iter()
             .chain(&self.military_partners)
             .copied()
     }
+}
+
+/// Direct teammates under the stock Teams Share Visibility default.
+fn permanent_team_vision_partners(
+    game: &Game,
+    actor: PlayerId,
+) -> impl Iterator<Item = PlayerId> + '_ {
+    let eligible = game.ruleset_id == crate::content::STOCK_RULESET_ID
+        && game
+            .players
+            .get(actor)
+            .is_some_and(|p| p.alive && p.team.is_some());
+    eligible
+        .then(|| {
+            game.players.iter().filter_map(move |(partner, player)| {
+                (player.alive && crate::diplomacy::has_permanent_alliance(game, actor, partner))
+                    .then_some(partner)
+            })
+        })
+        .into_iter()
+        .flatten()
+}
+
+fn detector_partners(game: &Game, actor: PlayerId) -> Vec<PlayerId> {
+    let mut partners = crate::congress::emergency_vision_partners(game, actor);
+    partners.extend(permanent_team_vision_partners(game, actor));
+    partners.sort_unstable();
+    partners.dedup();
+    partners
 }
 
 fn suzerain_for_sight(game: &Game, city_state: PlayerId) -> Option<PlayerId> {
@@ -681,11 +711,11 @@ fn refresh(
         .players
         .ids()
         .map(|actor| {
-            let emergency_partners = crate::congress::emergency_vision_partners(game, actor);
+            let detector_partners = detector_partners(game, actor);
             let military_partners = military_partners.remove(&actor).unwrap_or_default();
             let recalculate = changed_owners.is_none_or(|owners| {
                 owners.contains(&actor)
-                    || emergency_partners
+                    || detector_partners
                         .iter()
                         .chain(&military_partners)
                         .any(|partner| owners.contains(partner))
@@ -693,7 +723,7 @@ fn refresh(
             });
             PlayerSight {
                 actor,
-                emergency_partners,
+                detector_partners,
                 military_partners,
                 recalculate,
             }
@@ -823,7 +853,7 @@ fn refresh(
     for sight in observers {
         let id = sight.actor;
         let detects_in_passage =
-            passage.is_some_and(|p| id == p.actor || sight.emergency_partners.contains(&p.actor));
+            passage.is_some_and(|p| id == p.actor || sight.detector_partners.contains(&p.actor));
         let partners = sight.partners();
         let passage_for_player =
             passage.filter(|p| id == p.actor || partners.clone().any(|partner| partner == p.actor));
@@ -892,7 +922,7 @@ fn refresh(
         let moved_detector = changed_owners.is_some_and(|owners| {
             owners.contains(&id)
                 || sight
-                    .emergency_partners
+                    .detector_partners
                     .iter()
                     .any(|partner| owners.contains(partner))
         });
@@ -916,7 +946,7 @@ fn refresh(
                     sight_changed: sight.recalculate,
                     reconcile_roster: changed_entities.is_none(),
                     passage: passage_for_player,
-                    emergency_partners: &sight.emergency_partners,
+                    detector_partners: &sight.detector_partners,
                     detects_in_passage,
                     carrier_ranges: &carrier_ranges,
                 }

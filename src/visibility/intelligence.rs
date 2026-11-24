@@ -263,7 +263,7 @@ impl PlayerEntityKnowledge {
             sight_changed: false,
             reconcile_roster: false,
             passage: None,
-            emergency_partners: &crate::congress::emergency_vision_partners(game, actor),
+            detector_partners: &super::detector_partners(game, actor),
             detects_in_passage: false,
             carrier_ranges: &carrier_ranges,
         }
@@ -533,7 +533,7 @@ pub(super) struct Observer<'a> {
     pub sight_changed: bool,
     pub reconcile_roster: bool,
     pub passage: Option<&'a PassageSight>,
-    pub emergency_partners: &'a [PlayerId],
+    pub detector_partners: &'a [PlayerId],
     pub detects_in_passage: bool,
     pub carrier_ranges: &'a BTreeMap<UnitId, u32>,
 }
@@ -548,7 +548,7 @@ impl Observer<'_> {
     ) -> Vec<PlayerId> {
         let player = game.players.get(self.actor).expect("known observer");
         let detected_at = |plot| {
-            let owners = std::iter::once(self.actor).chain(self.emergency_partners.iter().copied());
+            let owners = std::iter::once(self.actor).chain(self.detector_partners.iter().copied());
             detects_concealed_at(
                 rules,
                 game,
@@ -639,7 +639,7 @@ impl Observer<'_> {
             |unit| unit.plot,
             |unit| {
                 // A formerly spotted unit can conceal itself again. Whether the old
-                // position was searched is determined by public kind and own detectors.
+                // position was searched is determined by public kind and available detectors.
                 let can_conceal = rules
                     .units
                     .get(unit.kind.as_str())
@@ -701,7 +701,7 @@ pub(crate) fn bootstrap(rules: &Ruleset, game: &mut Game) {
             sight_changed: false,
             reconcile_roster: false,
             passage: None,
-            emergency_partners: &crate::congress::emergency_vision_partners(game, actor),
+            detector_partners: &super::detector_partners(game, actor),
             detects_in_passage: false,
             carrier_ranges: &carrier_ranges,
         }
@@ -780,7 +780,7 @@ mod tests {
             sight_changed: false,
             reconcile_roster: false,
             passage: None,
-            emergency_partners: &[],
+            detector_partners: &[],
             detects_in_passage: false,
             carrier_ranges: &carrier_ranges,
         };
