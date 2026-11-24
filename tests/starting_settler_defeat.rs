@@ -164,7 +164,7 @@ fn end_turn(sim: &mut Simulator, actor: PlayerId) -> Report {
 }
 
 #[test]
-fn hostile_entry_resolves_capture_and_occupied_slot_defeat() {
+fn hostile_entry_loses_the_settler_and_leaves_the_surviving_warrior() {
     for occupied in [false, true] {
         let mut sim = fixture(Ruleset::stock());
         let target = starting_unit(&sim, RIVAL, "settler");
@@ -195,10 +195,13 @@ fn hostile_entry_resolves_capture_and_occupied_slot_defeat() {
             .unwrap();
 
         let loser = sim.game.players.get(RIVAL).unwrap();
-        assert!(!loser.alive);
-        assert!(loser.units.is_empty());
+        assert!(loser.alive);
+        assert_eq!(loser.units, vec![enemy_warrior]);
         assert!(loser.capital_identity.is_none());
-        assert!(!sim.game.units.contains(enemy_warrior));
+        assert_eq!(
+            sim.game.units.get(enemy_warrior).unwrap().standing_order,
+            StandingOrder::AutomateExploration
+        );
         assert_eq!(sim.game.units.get(attacker).unwrap().plot, CAPTURE);
         assert_eq!(report.next_player, Some(ACTOR));
         assert_eq!(report.round, 1);
@@ -218,9 +221,38 @@ fn hostile_entry_resolves_capture_and_occupied_slot_defeat() {
     }
 }
 
+fn disband_opening_warrior(sim: &mut Simulator, owner: PlayerId) {
+    let unit = starting_unit(sim, owner, "warrior");
+    let active = sim.game.active_player;
+    sim.game.active_player = owner;
+    sim.execute(owner, Command::DisbandUnit { unit }).unwrap();
+    assert!(sim.game.players.get(owner).unwrap().alive);
+    sim.game.active_player = active;
+}
+
+#[test]
+fn capturing_the_last_builder_defeats_its_unfounded_owner() {
+    let mut sim = fixture(Ruleset::stock());
+    disband_opening_warrior(&mut sim, RIVAL);
+    let target = starting_unit(&sim, RIVAL, "settler");
+    let builder = sim.game.units.get_mut(target).unwrap();
+    builder.kind = "builder".into();
+    builder.charges = 3;
+    builder.opening_settler_for = None;
+
+    capture(&mut sim, target);
+
+    assert!(!sim.game.players.get(RIVAL).unwrap().alive);
+    assert!(!sim.game.units.contains(target));
+    assert!(sim.game.units.iter().any(|(_, unit)| {
+        unit.owner == ACTOR && unit.kind == "builder" && unit.plot == CAPTURE && unit.charges == 3
+    }));
+}
+
 #[test]
 fn coastal_capture_preserves_the_settlers_founding_rights() {
     let mut sim = fixture(Ruleset::stock());
+    disband_opening_warrior(&mut sim, RIVAL);
     let target = starting_unit(&sim, RIVAL, "settler");
     let ship = starting_unit(&sim, ACTOR, "warrior");
     let raider = sim.game.units.get_mut(ship).unwrap();
@@ -261,11 +293,12 @@ fn coastal_capture_preserves_the_settlers_founding_rights() {
 }
 
 #[test]
-fn settling_ability_and_exact_settler_type_trigger_different_defeat_rules() {
+fn authored_capture_checks_settling_ability_while_stock_checks_all_units() {
     for (stock, reserve_kind, survived) in [
-        (true, "settler", true),
-        (true, "pioneer", false),
+        (true, "pioneer", true),
+        (true, "builder", true),
         (false, "pioneer", true),
+        (false, "builder", false),
     ] {
         let mut rules = Ruleset::stock();
         if !stock {
@@ -280,7 +313,8 @@ fn settling_ability_and_exact_settler_type_trigger_different_defeat_rules() {
 
         capture(&mut sim, target);
         assert_eq!(sim.game.players.get(RIVAL).unwrap().alive, survived);
-        if survived {
+        assert_eq!(sim.game.units.contains(reserve), survived);
+        if survived && reserve_kind == "pioneer" {
             sim.game.active_player = RIVAL;
             found(&mut sim, RIVAL, reserve);
             let claim = sim
@@ -291,8 +325,6 @@ fn settling_ability_and_exact_settler_type_trigger_different_defeat_rules() {
                 .capital_identity
                 .unwrap();
             assert_eq!(claim.first_founded_plot, PlotId(132));
-        } else {
-            assert!(!sim.game.units.contains(reserve));
         }
     }
 }
@@ -327,9 +359,8 @@ fn npc_route_stops_when_capture_eliminates_the_only_major() {
         let barbarian = player_of_kind(&sim.game, PlayerKind::Barbarian);
         let settler = starting_unit(&sim, ACTOR, "settler");
         sim.game.units.get_mut(settler).unwrap().plot = CAPTURE;
-        let rival_warrior = starting_unit(&sim, ACTOR, "warrior");
         let destination = PlotId(101);
-        sim.game.units.get_mut(rival_warrior).unwrap().plot = PlotId(300);
+        disband_opening_warrior(&mut sim, ACTOR);
         let corridor = [APPROACH, CAPTURE, destination];
         for plot in corridor {
             for border in sim.game.board.neighbors(plot) {

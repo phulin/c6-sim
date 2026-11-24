@@ -44,8 +44,8 @@ impl Killer {
     }
 }
 
-/// Recheck the default stock defeat requirement after a Settler is destroyed.
-pub(crate) fn settle_stock_after_settler_destroyed(
+/// Recheck the default stock defeat requirement after a unit leaves its owner.
+pub(crate) fn settle_stock_after_unit_loss(
     rules: &Ruleset,
     game: &mut Game,
     owner: PlayerId,
@@ -57,11 +57,9 @@ pub(crate) fn settle_stock_after_settler_destroyed(
     let defeated = if crate::systems::has_ever_owned_city(player) {
         player.cities.is_empty()
     } else {
-        // The destroyed Settler establishes that this player has had a unit.
+        // The loss establishes prior unit ownership. Held slots are omitted.
         !game.units.ids_for_owner_in_slot_order(owner).any(|id| {
-            game.units
-                .get(id)
-                .is_some_and(|unit| unit.hp > 0 && unit.kind == "settler")
+            game.units.get(id).is_some_and(|unit| unit.hp > 0) || game.units.unplaced(id).is_some()
         })
     };
     if defeated {

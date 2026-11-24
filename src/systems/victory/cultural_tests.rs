@@ -264,7 +264,12 @@ fn same_turn_foreign_activation_keeps_settling_after_its_culture_victory_notific
         .copied()
         .find(|&unit| sim.game.units.get(unit).unwrap().kind == "settler")
         .unwrap();
-    // Bankruptcy defeats a cityless major when it destroys the last Settler.
+    for unit in sim.game.players.get(B).unwrap().units.clone() {
+        if unit != settler {
+            crate::lifecycle::remove_unit(&sim.rules, &mut sim.game, unit);
+        }
+    }
+    // Bankruptcy defeats a cityless major when it destroys the final unit.
     Arc::make_mut(&mut sim.rules)
         .units
         .get_mut("settler")

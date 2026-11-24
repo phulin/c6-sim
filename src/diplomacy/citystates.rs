@@ -250,10 +250,19 @@ pub struct ArmyLevy {
     pub expires: u32,
     pub paid: i32,
     pub returned: bool,
-    /// City-State activations still owed by a stock levy. Older records use `expires`.
+    /// City-State activations still owed by a stock levy. A zero counter before
+    /// return records units retained when the City-State died during the levy.
+    /// Older records use `expires`.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub stock_turns_remaining: Option<u32>,
 }
+
+impl ArmyLevy {
+    fn has_return_schedule(&self) -> bool {
+        !self.returned && self.stock_turns_remaining != Some(0)
+    }
+}
+
 pub(crate) struct LevyPlan {
     levy: ArmyLevy,
     duration: u32,
@@ -389,7 +398,7 @@ pub(super) fn prepare_levy(
         .diplomacy
         .levies
         .iter()
-        .any(|l| l.city_state == city_state && !l.returned)
+        .any(|l| l.city_state == city_state && l.has_return_schedule())
     {
         return Err("army already levied");
     }
@@ -456,7 +465,7 @@ pub fn validate_levy(
         .map_err(str::to_owned)
 }
 impl LevyPlan {
-    pub(super) fn execute(self, rules: &Ruleset, game: &mut Game) -> u32 {
+    pub(super) fn execute(self, rules: &Ruleset, game: &mut Game) -> Option<u32> {
         let Self { mut levy, duration } = self;
         let actor = levy.controller;
         let city_state = levy.city_state;
@@ -506,6 +515,12 @@ impl LevyPlan {
                 }
             }
         }
+        let scheduled_duration = if stock && !is_living_city_state(game, city_state) {
+            levy.stock_turns_remaining = Some(0);
+            None
+        } else {
+            Some(duration)
+        };
         let authored_levy = if stock {
             game.systems.diplomacy.levies.push(levy);
             for kind in acquired {
@@ -538,7 +553,7 @@ impl LevyPlan {
                 near_enemy,
             },
         );
-        duration
+        scheduled_duration
     }
 }
 
@@ -549,7 +564,7 @@ fn transfer_stock_levied_unit(
     recipient: PlayerId,
 ) -> bool {
     if game.units.unplaced(id).is_some() {
-        crate::lifecycle::remove_unit_with_delayed_owner_slot(rules, game, id);
+        crate::lifecycle::destroy_unit_with_delayed_owner_slot(rules, game, id);
         return false;
     }
     crate::lifecycle::transfer_unit(
@@ -581,13 +596,16 @@ pub fn levy_army(
     city_state: PlayerId,
 ) -> Vec<String> {
     vec![match prepare_levy(rules, game, actor, city_state) {
-        Ok(plan) => {
-            let duration = plan.execute(rules, game);
-            format!(
+        Ok(plan) => match plan.execute(rules, game) {
+            Some(duration) => format!(
                 "City-state {} army levied for {duration} rounds",
                 city_state.0
-            )
-        }
+            ),
+            None => format!(
+                "City-state {} army levied without a return schedule",
+                city_state.0
+            ),
+        },
         Err(e) => format!("levy rejected: {e}"),
     }]
 }
@@ -613,14 +631,6 @@ pub(super) fn advance_stock_levy_activation(
     if rules.id != crate::content::STOCK_RULESET_ID || !is_living_city_state(game, actor) {
         return Vec::new();
     }
-    for levy in &mut game.systems.diplomacy.levies {
-        if !levy.returned
-            && levy.city_state == actor
-            && let Some(remaining) = &mut levy.stock_turns_remaining
-        {
-            *remaining = remaining.saturating_sub(1);
-        }
-    }
     let mut events = Vec::new();
     settle_levies(rules, game, Some(actor), &mut events);
     events
@@ -643,11 +653,11 @@ fn settle_levies(
             let expired = if stock {
                 city_state_turn == Some(l.city_state)
                     && l.stock_turns_remaining
-                        .map_or(game.turn >= l.expires, |n| n == 0)
+                        .map_or(game.turn >= l.expires, |n| n == 1)
             } else {
                 game.turn >= l.expires
             };
-            !l.returned
+            l.has_return_schedule()
                 && (expired
                     || stock && !is_living_city_state(game, l.city_state)
                     || suzerain(game, l.city_state) != Some(l.controller)
@@ -655,9 +665,23 @@ fn settle_levies(
         })
         .map(|(i, _)| i)
         .collect();
+    if let Some(city_state) = city_state_turn {
+        for levy in &mut game.systems.diplomacy.levies {
+            if levy.city_state == city_state
+                && levy.has_return_schedule()
+                && let Some(remaining) = &mut levy.stock_turns_remaining
+            {
+                *remaining -= 1;
+            }
+        }
+    }
     let changed = !returning.is_empty();
     for i in returning {
         let levy = &game.systems.diplomacy.levies[i];
+        // Defeat during a return can settle later levies before this loop reaches them.
+        if levy.returned {
+            continue;
+        }
         let cs = levy.city_state;
         let controller = levy.controller;
         let legacy = levy.stock_turns_remaining.is_none();
@@ -686,7 +710,7 @@ fn settle_levies(
                         game.units.restore_original_owner(id, cs);
                     }
                     if defeated {
-                        crate::lifecycle::remove_unit_with_delayed_owner_slot(rules, game, id);
+                        crate::lifecycle::destroy_unit_with_delayed_owner_slot(rules, game, id);
                     } else {
                         transfer_stock_levied_unit(rules, game, id, cs);
                     }
@@ -721,7 +745,7 @@ pub(super) fn interrupted_envoy_levy(
             .position(|levy| {
                 levy.city_state == city_state
                     && levy.controller == former
-                    && !levy.returned
+                    && levy.has_return_schedule()
                     && (stock || game.turn < levy.expires)
                     && levy
                         .units
@@ -3098,7 +3122,7 @@ pub fn on_great_person_activated(_rules: &Ruleset, game: &mut Game, actor: Playe
         crate::religion::add_pressure_by(game, actor, city, religion, 400);
     }
 }
-pub fn validate_citystate_state(_rules: &Ruleset, game: &Game) -> Result<(), String> {
+pub fn validate_citystate_state(rules: &Ruleset, game: &Game) -> Result<(), String> {
     let state = &game.systems.diplomacy;
     let mut active = std::collections::BTreeSet::new();
     for levy in &state.levies {
@@ -3112,7 +3136,9 @@ pub fn validate_citystate_state(_rules: &Ruleset, game: &Game) -> Result<(), Str
                 .is_none_or(|p| p.kind != PlayerKind::Major)
             || levy.paid < 0
             || levy.city_state == levy.controller
-            || !levy.returned && levy.stock_turns_remaining == Some(0)
+            || !levy.returned
+                && levy.stock_turns_remaining == Some(0)
+                && rules.id != crate::content::STOCK_RULESET_ID
         {
             return Err("invalid levy player or payment".into());
         }
@@ -3126,9 +3152,15 @@ pub fn validate_citystate_state(_rules: &Ruleset, game: &Game) -> Result<(), Str
                     .units
                     .get(id)
                     .is_some_and(|u| u.owner == levy.controller)
-                && !active.insert(id)
             {
-                return Err("unit appears in two active levies".into());
+                if levy.stock_turns_remaining == Some(0)
+                    && game.units.original_owner(id) != Some(levy.city_state)
+                {
+                    return Err("invalid retained levied unit's original owner".into());
+                }
+                if !active.insert(id) {
+                    return Err("unit appears in two active levies".into());
+                }
             }
         }
     }

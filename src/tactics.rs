@@ -706,8 +706,9 @@ pub(crate) fn resolve_hostile_civilian_loss(
         crate::lifecycle::eliminate_player(rules, game, owner);
     }
     if stock_defeat || authored_defeat {
+        let last_unit = if stock_defeat { "unit" } else { "Settler" };
         events.push(format!(
-            "Player {} defeated after losing their last Settler",
+            "Player {} defeated after losing their last {last_unit}",
             owner.0
         ));
     }

@@ -686,22 +686,20 @@ fn fallout_exposes_a_spy_at_the_mission_district_and_spares_a_traveling_spy() {
 }
 
 #[test]
-fn fallout_defeats_an_unfounded_owner_only_after_the_last_settler_dies() {
+fn fallout_defeats_an_unfounded_owner_only_after_the_last_unit_dies() {
     let mut sim = fixture(0, false);
     sim.game.world.victory_conditions = VictoryConditions::from_enabled([VictoryKind::Science]);
     let settler = unit(&sim.game, SECOND, "settler");
     let warrior = unit(&sim.game, SECOND, "warrior");
     let plot = sim.game.units.get(settler).unwrap().plot;
-    let mut nearby_land = sim
+    let alternate = sim
         .game
         .board
         .neighbors(plot)
         .into_iter()
-        .filter(|&at| is_passable_land(sim.game.board.get(at).unwrap()));
-    let alternate = nearby_land.next().unwrap();
-    let builder_plot = nearby_land.next().unwrap();
-    let backup = add_unit(&mut sim.game, SECOND, "settler", alternate, 50);
-    let builder = add_unit(&mut sim.game, SECOND, "builder", builder_plot, 100);
+        .find(|&at| is_passable_land(sim.game.board.get(at).unwrap()))
+        .unwrap();
+    sim.game.units.get_mut(warrior).unwrap().plot = alternate;
     let before = serde_json::to_value(&sim.game.units).unwrap();
     let slots = before["owner_rosters"]["1"]["slots"].as_array().unwrap();
     let slot_of = |id| {
@@ -710,9 +708,7 @@ fn fallout_defeats_an_unfounded_owner_only_after_the_last_settler_dies() {
             .position(|value| value == &serde_json::json!(id))
             .unwrap()
     };
-    let (warrior_slot, backup_slot, builder_slot) =
-        (slot_of(warrior), slot_of(backup), slot_of(builder));
-    assert!(warrior_slot < backup_slot && backup_slot < builder_slot);
+    let (settler_slot, warrior_slot) = (slot_of(settler), slot_of(warrior));
 
     sim.game.units.get_mut(settler).unwrap().hp = 50;
     let until = sim.game.turn + 1;
@@ -722,7 +718,7 @@ fn fallout_defeats_an_unfounded_owner_only_after_the_last_settler_dies() {
     assert!(sim.game.players.get(SECOND).unwrap().alive);
     assert!(sim.game.units.contains(warrior));
 
-    sim.game.units.get_mut(backup).unwrap().hp = 50;
+    sim.game.units.get_mut(warrior).unwrap().hp = 50;
     let until = sim.game.turn + 1;
     reactor_fallout(&mut sim.game, alternate, until);
     close_round(&mut sim);
@@ -731,9 +727,8 @@ fn fallout_defeats_an_unfounded_owner_only_after_the_last_settler_dies() {
     assert!(defeated.units.is_empty());
     let after = serde_json::to_value(&sim.game.units).unwrap();
     let slots = &after["owner_rosters"]["1"]["slots"];
+    assert!(slots[settler_slot].is_null());
     assert_eq!(slots[warrior_slot]["id"], serde_json::json!(warrior));
-    assert_eq!(slots[backup_slot]["id"], serde_json::json!(backup));
-    assert!(slots[builder_slot].is_null());
 
     sim.execute(FIRST, Command::EndTurn).unwrap();
     let later = serde_json::to_value(&sim.game.units).unwrap();

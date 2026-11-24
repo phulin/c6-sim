@@ -329,7 +329,7 @@ fn city_state_keep_and_raze_check_contact_at_disposition() {
         .diplomacy
         .relation_mut(late_witness, witness)
         .friendship = true;
-    // These units become visible to each other at the capture's visibility checkpoint.
+    // This meeting would require the victim's Warrior to survive the capture.
     let meeting = PlotId(100);
     for (owner, plot) in [
         (victim, meeting),
@@ -356,8 +356,9 @@ fn city_state_keep_and_raze_check_contact_at_disposition() {
 
     capture(&mut sim, city, attacker);
 
+    assert!(!sim.game.players.get(victim).unwrap().alive);
     assert!(
-        sim.game
+        !sim.game
             .players
             .get(late_witness)
             .unwrap()
@@ -372,7 +373,7 @@ fn city_state_keep_and_raze_check_contact_at_disposition() {
     resolve(&mut kept, city, CaptureDisposition::Keep);
     assert_eq!(d::grievances(&kept.game, victim, captor), 0);
     assert_eq!(d::grievances(&kept.game, witness, captor), 50);
-    assert_eq!(d::grievances(&kept.game, late_witness, captor), 50);
+    assert_eq!(d::grievances(&kept.game, late_witness, captor), 0);
 
     // Keep requires both contacts, while Raze only checks contact with the conqueror.
     sim.game
@@ -381,12 +382,6 @@ fn city_state_keep_and_raze_check_contact_at_disposition() {
         .unwrap()
         .met
         .remove(&captor);
-    sim.game
-        .players
-        .get_mut(late_witness)
-        .unwrap()
-        .met
-        .remove(&victim);
     let mut razed = Simulator {
         rules: sim.rules.clone(),
         game: sim.game.clone(),

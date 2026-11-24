@@ -243,7 +243,7 @@ fn declaring_war_cancels_a_quest_from_an_unfounded_city_state() {
 }
 
 #[test]
-fn losing_the_last_settler_discards_an_unfounded_city_states_quests() {
+fn losing_the_last_unit_clears_an_unfounded_city_states_quests_and_envoys() {
     let mut sim = fixture(0);
     encounter(&mut sim, ISSUER, MAJOR);
     assert_eq!(quest(&sim), Some(&Quest::TradeRoute));
@@ -254,20 +254,38 @@ fn losing_the_last_settler_discards_an_unfounded_city_states_quests() {
     );
     let player = sim.game.players.get(ISSUER).unwrap();
     assert_eq!(player.capital, None);
-    let units = player.units.clone();
-    let settler = units
-        .iter()
-        .copied()
-        .find(|&unit| sim.game.units.get(unit).unwrap().kind == "settler")
-        .unwrap();
-
-    for unit in units.into_iter().filter(|&unit| unit != settler) {
+    let roster = player.units.clone();
+    let opening_unit = |kind: &str| {
+        roster
+            .iter()
+            .copied()
+            .find(|&unit| sim.game.units.get(unit).unwrap().kind == kind)
+            .unwrap()
+    };
+    let settler = opening_unit("settler");
+    let warrior = opening_unit("warrior");
+    for unit in roster
+        .into_iter()
+        .filter(|&unit| unit != settler && unit != warrior)
+    {
         sim.game.units.remove(unit);
     }
-    sim.game.players.get_mut(ISSUER).unwrap().units = vec![settler];
+    sim.game.players.get_mut(ISSUER).unwrap().units = vec![settler, warrior];
+    let unassigned = sim.game.players.get(MAJOR).unwrap().unassigned_envoys;
 
     sim.game.active_player = ISSUER;
     sim.execute(ISSUER, Command::DisbandUnit { unit: settler })
+        .unwrap();
+    let player = sim.game.players.get(ISSUER).unwrap();
+    assert!(player.alive);
+    assert_eq!(player.units, vec![warrior]);
+    assert_eq!(
+        sim.game.systems.diplomacy.city_states[&ISSUER].quests.len(),
+        2
+    );
+    assert_eq!(envoys(&sim), 1);
+
+    sim.execute(ISSUER, Command::DisbandUnit { unit: warrior })
         .unwrap();
 
     assert!(!sim.game.players.get(ISSUER).unwrap().alive);
@@ -275,7 +293,147 @@ fn losing_the_last_settler_discards_an_unfounded_city_states_quests() {
     assert!(diplomacy.city_states[&ISSUER].quests.is_empty());
     assert!(diplomacy.quest_completed_era.is_empty());
     assert!(diplomacy.quest_failed_era.is_empty());
-    assert_eq!(envoys(&sim), 1);
+    assert_eq!(envoys(&sim), 0);
+    assert_eq!(
+        sim.game.players.get(MAJOR).unwrap().unassigned_envoys,
+        unassigned
+    );
+}
+
+fn levy_fixture() -> Simulator {
+    let mut sim = fixture(0);
+    encounter(&mut sim, MAJOR, ISSUER);
+    diplomacy::grant_envoys(&sim.rules, &mut sim.game, MAJOR, ISSUER, 2);
+    assert_eq!(diplomacy::suzerain(&sim.game, ISSUER), Some(MAJOR));
+    sim.game
+        .players
+        .get_mut(MAJOR)
+        .unwrap()
+        .gold
+        .set_cents(100_000);
+    let army: Vec<_> = sim
+        .game
+        .players
+        .get(ISSUER)
+        .unwrap()
+        .units
+        .iter()
+        .copied()
+        .filter(|&id| sim.game.units.get(id).unwrap().kind == "warrior")
+        .collect();
+    let open: Vec<_> = sim
+        .game
+        .board
+        .ids()
+        .filter(|&plot| {
+            let tile = sim.game.board.get(plot).unwrap();
+            tile.owner.is_none()
+                && query::is_passable_land(tile)
+                && sim.game.units.iter().all(|(_, unit)| unit.plot != plot)
+        })
+        .take(army.len())
+        .collect();
+    assert_eq!(open.len(), army.len());
+    for (id, plot) in army.into_iter().zip(open) {
+        sim.game.units.get_mut(id).unwrap().plot = plot;
+    }
+    sim
+}
+
+fn levy_issuer(sim: &mut Simulator) {
+    sim.execute(
+        MAJOR,
+        Command::System(SystemCommand::Diplomacy(diplomacy::Command::LevyArmy {
+            city_state: ISSUER,
+        })),
+    )
+    .unwrap();
+}
+
+#[test]
+fn losing_the_last_levied_unit_defeats_its_unfounded_controller() {
+    for city_state_survives in [true, false] {
+        let mut sim = levy_fixture();
+        let opening = sim.game.players.get(MAJOR).unwrap().units.clone();
+        levy_issuer(&mut sim);
+        let levied = sim.game.systems.diplomacy.levies[0].units.clone();
+        assert_eq!(levied.len(), 2);
+        for unit in opening {
+            sim.execute(MAJOR, Command::DisbandUnit { unit }).unwrap();
+        }
+        assert!(sim.game.players.get(MAJOR).unwrap().alive);
+
+        sim.game.active_player = ISSUER;
+        if city_state_survives {
+            sim.game.systems.diplomacy.levies[0].stock_turns_remaining = Some(1);
+            diplomacy::on_player_turn(&sim.rules, &mut sim.game, ISSUER);
+        } else {
+            let roster = &sim.game.players.get(ISSUER).unwrap().units;
+            let [settler] = roster[..] else {
+                panic!("the levy should leave only the City-State's Settler");
+            };
+            sim.execute(ISSUER, Command::DisbandUnit { unit: settler })
+                .unwrap();
+        }
+        assert!(!sim.game.players.get(MAJOR).unwrap().alive);
+        assert_eq!(
+            sim.game.players.get(ISSUER).unwrap().alive,
+            city_state_survives
+        );
+        assert!(sim.game.systems.diplomacy.levies[0].returned);
+        for unit in levied {
+            assert_eq!(
+                sim.game.units.get(unit).map(|unit| unit.owner),
+                city_state_survives.then_some(ISSUER)
+            );
+        }
+    }
+}
+
+#[test]
+fn a_levy_that_defeats_an_unfounded_city_state_retains_its_army() {
+    let mut sim = levy_fixture();
+    let units = &sim.game.players.get(ISSUER).unwrap().units;
+    let settler = *units
+        .iter()
+        .find(|&&id| sim.game.units.get(id).unwrap().kind == "settler")
+        .unwrap();
+    sim.game.active_player = ISSUER;
+    sim.execute(ISSUER, Command::DisbandUnit { unit: settler })
+        .unwrap();
+    assert!(sim.game.players.get(ISSUER).unwrap().alive);
+    let army = sim.game.players.get(ISSUER).unwrap().units.clone();
+    assert_eq!(army.len(), 2);
+
+    sim.game.active_player = MAJOR;
+    let price = diplomacy::levy_price(&sim.rules, &sim.game, MAJOR, ISSUER);
+    levy_issuer(&mut sim);
+
+    assert!(!sim.game.players.get(ISSUER).unwrap().alive);
+    assert_eq!(envoys(&sim), 0);
+    assert_eq!(
+        sim.game.players.get(MAJOR).unwrap().gold.cents(),
+        100_000 - price
+    );
+    let levy = &sim.game.systems.diplomacy.levies[0];
+    assert_eq!(levy.city_state, ISSUER);
+    assert_eq!(levy.units, army);
+    assert!(!levy.returned);
+    assert_eq!(levy.stock_turns_remaining, Some(0));
+
+    let snapshot = sim.snapshot_json().unwrap();
+    let mut loaded = Simulator::from_snapshot_json(Arc::clone(&sim.rules), &snapshot).unwrap();
+    loaded.game.turn = levy.expires + 1;
+    assert!(diplomacy::advance_levies(&loaded.rules, &mut loaded.game).is_empty());
+    for unit in army {
+        assert_eq!(loaded.game.units.get(unit).unwrap().owner, MAJOR);
+        assert!(diplomacy::is_levied_unit(&loaded.game, unit));
+        assert!(
+            loaded
+                .validate(MAJOR, &Command::DisbandUnit { unit })
+                .is_err()
+        );
+    }
 }
 
 #[test]

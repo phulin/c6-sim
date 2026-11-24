@@ -1819,16 +1819,10 @@ fn defeating_a_major_discards_its_pending_quest() {
     let quest = Quest::TrainUnit("archer".into());
     issue(&mut s, A, quest.clone());
     issue(&mut s, B, quest.clone());
-    let (settler, _) = s
-        .game
-        .units
-        .iter()
-        .find(|(_, unit)| unit.owner == A && unit.kind == "settler")
-        .unwrap();
-
     s.game.active_player = A;
-    s.execute(A, Command::DisbandUnit { unit: settler })
-        .unwrap();
+    for unit in s.game.players.get(A).unwrap().units.clone() {
+        s.execute(A, Command::DisbandUnit { unit }).unwrap();
+    }
     assert!(!s.game.players.get(A).unwrap().alive);
     assert!(pending(&s, A).is_none());
     assert_eq!(pending(&s, B), Some(&quest));

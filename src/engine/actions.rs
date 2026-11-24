@@ -1324,13 +1324,8 @@ pub(super) fn apply(
         }
         PreparedAction::UnitOrder(plan) => {
             if let Some(owner) = plan.apply(rules, game) {
-                let last_unit = if rules.id == crate::content::STOCK_RULESET_ID {
-                    "Settler"
-                } else {
-                    "unit"
-                };
                 events.push(format!(
-                    "Player {} eliminated after disbanding last {last_unit}",
+                    "Player {} eliminated after disbanding last unit",
                     owner.0
                 ));
                 if game

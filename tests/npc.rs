@@ -2421,6 +2421,7 @@ fn barbarian_captive_keeps_its_tribe_after_outpost_removal_and_can_be_rescued() 
     let from = sim.game.board.neighbors(capture_plot)[0];
     let raider = unit(&mut sim.game, barbarian, "warrior", from);
     unit(&mut sim.game, major, "builder", capture_plot);
+    let rescuer = unit(&mut sim.game, major, "warrior", PlotId(350));
     npc::place_camp(&mut sim.game, home).unwrap();
     sim.game.systems.npc.units.insert(
         raider,
@@ -2482,7 +2483,7 @@ fn barbarian_captive_keeps_its_tribe_after_outpost_removal_and_can_be_rescued() 
     )
     .unwrap();
     assert_eq!(sim.game.units.get(captive).unwrap().plot, capture_plot);
-    let rescuer = unit(&mut sim.game, major, "warrior", from);
+    sim.game.units.get_mut(rescuer).unwrap().plot = from;
     sim.execute(barbarian, Command::EndTurn).unwrap();
     let view = sim.player_view().unwrap();
     assert_eq!(view.player(), major);

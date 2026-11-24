@@ -112,23 +112,11 @@ fn destroy_unit_core(
     unit: UnitId,
     held: Option<HeldUnitFacts>,
 ) -> bool {
-    let settler_owner = (rules.id == crate::content::STOCK_RULESET_ID)
-        .then(|| {
-            game.units
-                .get(unit)
-                .map(|unit| (&unit.kind, unit.owner))
-                .or_else(|| {
-                    game.units
-                        .unplaced(unit)
-                        .map(|unit| (&unit.kind, unit.owner))
-                })
-                .and_then(|(kind, owner)| (kind.as_str() == "settler").then_some(owner))
+    let owner = remove_unit_core(rules, game, unit, held);
+    rules.id == crate::content::STOCK_RULESET_ID
+        && owner.is_some_and(|owner| {
+            crate::engine::defeat::settle_stock_after_unit_loss(rules, game, owner)
         })
-        .flatten();
-    remove_unit_core(rules, game, unit, held);
-    settler_owner.is_some_and(|owner| {
-        crate::engine::defeat::settle_stock_after_settler_destroyed(rules, game, owner)
-    })
 }
 
 /// Stock environmental casualties mark same-owner pairing children before their carrier.
@@ -168,16 +156,16 @@ pub(crate) fn held_unit_facts(game: &Game, unit: UnitId) -> HeldUnitFacts {
     }
 }
 
-fn remove_unit_core(rules: &Ruleset, game: &mut Game, unit: UnitId, held: Option<HeldUnitFacts>) {
+fn remove_unit_core(
+    rules: &Ruleset,
+    game: &mut Game,
+    unit: UnitId,
+    held: Option<HeldUnitFacts>,
+) -> Option<PlayerId> {
     let Some(owner) = game.units.get(unit).map(|u| u.owner) else {
-        if let Some(unplaced) = game.units.remove_unplaced(unit, held.is_some()) {
-            crate::research_boosts::mark(
-                game,
-                unplaced.owner,
-                crate::research_boosts::Source::Units,
-            );
-        }
-        return;
+        let owner = game.units.remove_unplaced(unit, held.is_some())?.owner;
+        crate::research_boosts::mark(game, owner, crate::research_boosts::Source::Units);
+        return Some(owner);
     };
     for levy in &mut game.systems.diplomacy.levies {
         levy.units.retain(|id| *id != unit);
@@ -223,6 +211,7 @@ fn remove_unit_core(rules: &Ruleset, game: &mut Game, unit: UnitId, held: Option
     // Carrier cargo follows the rules-aware air checkpoint, which reports its loss.
     game.systems.air.unpair_aircraft(unit);
     crate::espionage::unit_removed(game, unit);
+    Some(owner)
 }
 
 /// Apply one major's defeat during the stock end-of-match callback.
@@ -327,11 +316,7 @@ pub(crate) fn eliminate_player(rules: &Ruleset, game: &mut Game, owner: PlayerId
         crate::culture::settle_authored_dominance(game);
     } else if player.kind == crate::model::PlayerKind::CityState {
         if was_alive && stock {
-            if crate::systems::has_ever_owned_city(player) {
-                crate::diplomacy::clear_defeated_stock_city_state(game, owner);
-            } else {
-                crate::diplomacy::discard_citystate_quests(game, owner);
-            }
+            crate::diplomacy::clear_defeated_stock_city_state(game, owner);
         }
         crate::resources::note_city_state_luxury_change(game, owner);
     }
@@ -414,7 +399,8 @@ pub(crate) fn transfer_unit(
         game.systems.npc.units.remove(&unit);
         game.systems.npc.captives.remove(&unit);
     }
-    let stock_registration = rules.id == crate::content::STOCK_RULESET_ID
+    let stock = rules.id == crate::content::STOCK_RULESET_ID;
+    let stock_registration = stock
         && !game
             .units
             .detached_owner_units()
@@ -436,8 +422,12 @@ pub(crate) fn transfer_unit(
         state.fortified = false;
         state.fortified_turns = 0;
     }
-    if stock_registration {
-        let kind = state.kind.clone();
+    let registered_kind = stock_registration.then(|| state.kind.clone());
+    if stock {
+        // Resolve the source loss before recipient registration callbacks run.
+        crate::engine::defeat::settle_stock_after_unit_loss(rules, game, old_owner);
+    }
+    if let Some(kind) = registered_kind {
         crate::research_boosts::unit_registered(rules, game, recipient, &kind);
         if let Some(rank) = restore_rank {
             crate::tactics::set_formation(rules, game, unit, rank);
@@ -1335,6 +1325,30 @@ mod tests {
         geography::ContinentId,
         setup::{GameConfig, StartEra, new_game},
     };
+
+    #[test]
+    fn stock_defeat_counts_unplaced_units_until_their_destruction() {
+        let rules = Ruleset::stock();
+        let mut game = new_game(&rules, GameConfig::default()).unwrap();
+        let owner = PlayerId(0);
+        let unplaced = insert_unplaced_unit(&mut game, owner, &"builder".into());
+        let placed = game.players.get(owner).unwrap().units.clone();
+        assert!(!placed.is_empty());
+        for unit in placed {
+            assert!(!destroy_unit_with_delayed_owner_slot(
+                &rules, &mut game, unit
+            ));
+        }
+        assert!(game.players.get(owner).unwrap().alive);
+
+        assert!(destroy_unit_with_delayed_owner_slot(
+            &rules, &mut game, unplaced
+        ));
+        assert!(!game.players.get(owner).unwrap().alive);
+        assert!(!destroy_unit_with_delayed_owner_slot(
+            &rules, &mut game, unplaced
+        ));
+    }
 
     #[test]
     fn stock_military_transfer_holds_unplaced_units_before_dispatching_capture() {

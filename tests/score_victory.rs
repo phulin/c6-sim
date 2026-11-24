@@ -370,7 +370,9 @@ fn end_turn_stores_score_winner_at_the_round_limit() {
     assert!(victories(&sim.rules, &sim.game).is_empty());
     sim.execute(A, Command::EndTurn).unwrap();
     assert_eq!(sim.game.active_player, B);
-    sim.game.players.get_mut(B).unwrap().era_score = 1;
+    let leader_score = score_breakdown(&sim.rules, &sim.game, A).unwrap().total();
+    sim.game.players.get_mut(B).unwrap().era_score = i32::try_from(leader_score + 1).unwrap();
+    assert!(score_breakdown(&sim.rules, &sim.game, B).unwrap().total() > leader_score);
     let unit = sim.game.players.get(A).unwrap().units[0];
     sim.game.units.get_mut(unit).unwrap().movement = MovementPoints::ZERO;
     sim.execute(B, Command::EndTurn).unwrap();
@@ -1077,23 +1079,9 @@ fn a_surviving_teammate_retains_the_teams_original_callback_order() {
     }
     game.world.stock_activation_victory = None;
     let mut sim = Simulator::new(rules, game).unwrap();
-    let settler = sim
-        .game
-        .players
-        .get(A)
-        .unwrap()
-        .units
-        .iter()
-        .copied()
-        .find(|&unit| {
-            sim.game
-                .units
-                .get(unit)
-                .is_some_and(|unit| unit.kind == "settler")
-        })
-        .unwrap();
-    sim.execute(A, Command::DisbandUnit { unit: settler })
-        .unwrap();
+    for unit in sim.game.players.get(A).unwrap().units.clone() {
+        sim.execute(A, Command::DisbandUnit { unit }).unwrap();
+    }
     assert!(!sim.game.players.get(A).unwrap().alive);
     assert_eq!(sim.game.active_player, B);
     end_first_activation(&mut sim, B);

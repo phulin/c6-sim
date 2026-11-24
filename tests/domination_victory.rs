@@ -214,23 +214,13 @@ fn removing_the_last_major_rival_checks_the_all_living_team_shortcut() {
         }
         let mut sim = Simulator::new(rules.clone(), game).unwrap();
         end_turn(&mut sim, survivor);
-        let settler = sim
-            .game
-            .players
-            .get(rival)
-            .unwrap()
-            .units
-            .iter()
-            .copied()
-            .find(|&unit| {
-                sim.game
-                    .units
-                    .get(unit)
-                    .is_some_and(|unit| unit.kind == "settler")
-            })
-            .unwrap();
+        let roster = sim.game.players.get(rival).unwrap().units.clone();
+        let (&last, others) = roster.split_last().unwrap();
+        for &unit in others {
+            sim.execute(rival, Command::DisbandUnit { unit }).unwrap();
+        }
         let report = sim
-            .execute(rival, Command::DisbandUnit { unit: settler })
+            .execute(rival, Command::DisbandUnit { unit: last })
             .unwrap();
         assert!(!sim.game.players.get(rival).unwrap().alive);
         assert_eq!(report.round, 1);
@@ -321,6 +311,8 @@ fn final_capital_capture_wins_on_the_current_turn_after_an_unfounded_rival_is_el
     sim.game.diplomacy.relation_mut(conqueror, rival).at_war = true;
     refresh_visibility(&sim.rules, &mut sim.game);
 
+    sim.execute(unfounded, Command::DisbandUnit { unit: last_warrior })
+        .unwrap();
     end_turn(&mut sim, unfounded);
     sim.execute(
         conqueror,

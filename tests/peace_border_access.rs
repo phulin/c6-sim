@@ -599,6 +599,8 @@ fn aligned_city_state_peace_checks_returned_levy_ownership_and_leaves_direct_war
     let (rules, mut game) = fixture();
     ground(&mut game, 6, Some(CITY_STATE));
     let ally = unit(&mut game, CITY_STATE, 6, "slinger");
+    ground(&mut game, 37, None);
+    unit(&mut game, CITY_STATE, 37, "settler");
     game.players
         .get_mut(B)
         .unwrap()

@@ -108,32 +108,20 @@ fn assert_extinction(sim: &Simulator, report: &Report, round: u32, loss_event: &
 }
 
 #[test]
-fn disbanding_the_last_settler_retains_the_eliminated_actor() {
-    for city_states in [0, 1] {
-        let (mut sim, settler) = cityless_major(1, city_states, "settler", 0);
-        let report = sim
-            .execute(ACTOR, Command::DisbandUnit { unit: settler })
-            .unwrap();
-        assert_extinction(
-            &sim,
-            &report,
-            1,
-            "Player 0 eliminated after disbanding last Settler",
-        );
+fn disbanding_the_last_unit_retains_the_eliminated_actor() {
+    for kind in ["settler", "warrior"] {
+        for city_states in [0, 1] {
+            let (mut sim, unit) = cityless_major(1, city_states, kind, 0);
+            let report = sim.execute(ACTOR, Command::DisbandUnit { unit }).unwrap();
+            assert!(!sim.game.units.contains(unit));
+            assert_extinction(
+                &sim,
+                &report,
+                1,
+                "Player 0 eliminated after disbanding last unit",
+            );
+        }
     }
-}
-
-#[test]
-fn disbanding_a_sole_warrior_keeps_the_stock_civilization_alive() {
-    let (mut sim, warrior) = cityless_major(1, 0, "warrior", 0);
-    let report = sim
-        .execute(ACTOR, Command::DisbandUnit { unit: warrior })
-        .unwrap();
-    assert!(!sim.game.units.contains(warrior));
-    assert!(sim.game.players.get(ACTOR).unwrap().alive);
-    assert_eq!(sim.game.phase, Phase::Decisions);
-    assert_eq!(report.next_player, Some(ACTOR));
-    assert!(!report.events.iter().any(|event| event == EXTINCTION));
 }
 
 #[test]
