@@ -8,6 +8,8 @@ mod floodplains;
 mod lakes;
 #[cfg(test)]
 mod land_luxuries;
+#[cfg(test)]
+mod land_strategics;
 mod natural_wonders;
 pub(super) mod rivers;
 #[cfg(test)]
