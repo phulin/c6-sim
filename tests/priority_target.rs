@@ -1,15 +1,18 @@
 use c6_sim::{
     MovementPoints,
+    air::{self, Base},
+    culture::{SiteHistorySource, SiteKind},
     engine::{Command, Simulator},
     hex::Hex,
     ids::{PlayerId, PlotId, UnitId},
     model::{
-        City, District, Feature, Game, Plot, StandingOrder, Terrain, Unit, UnitActivity,
-        WaitingActivity, WaitingOperation,
+        City, District, Feature, Game, Improvement, Plot, StandingOrder, Terrain, Unit,
+        UnitActivity, WaitingActivity, WaitingOperation,
     },
     production::ConstructionStatus,
     rules::Ruleset,
     setup::{GameConfig, new_game},
+    systems::SystemCommand,
     tactics,
     visibility::refresh_visibility,
 };
@@ -77,6 +80,16 @@ fn assert_advertised(sim: &Simulator, command: &Command, expected: bool) {
     let view = sim.player_view().unwrap();
     assert_eq!(view.allows(command).unwrap(), expected);
     assert_eq!(view.action_space().unwrap().contains(command), expected);
+}
+
+fn make_airstrip(game: &mut Game, plot: PlotId, owner: PlayerId) -> Base {
+    let tile = game.board.get_mut(plot).unwrap();
+    tile.owner = Some(owner);
+    tile.improvement = Some(Improvement {
+        kind: "airstrip".into(),
+        pillaged: false,
+    });
+    Base::Airstrip(plot)
 }
 
 #[test]
@@ -262,8 +275,6 @@ fn priority_target_requires_line_of_sight_and_an_unstacked_attacker() {
 
 #[test]
 fn priority_target_finishes_the_attacker_independently_of_the_escort() {
-    use c6_sim::systems::SystemCommand;
-
     for attacks in [1, 2] {
         let (mut sim, unit, plot) = fixture();
         let origin = sim.game.units.get(unit).unwrap().plot;
@@ -297,6 +308,181 @@ fn priority_target_finishes_the_attacker_independently_of_the_escort() {
             },
         );
     }
+}
+
+#[test]
+fn aircraft_priority_target_bypasses_surface_guard_and_air_reactions() {
+    for kind in ["fighter", "bomber"] {
+        let (mut sim, spec_ops, plot) = fixture();
+        let origin = sim.game.units.get(spec_ops).unwrap().plot;
+        let base = make_airstrip(&mut sim.game, origin, ACTOR);
+        let aircraft = add_unit(&mut sim.game, ACTOR, kind, origin);
+        add_unit(&mut sim.game, ACTOR, "biplane", origin);
+        let guard = add_unit(&mut sim.game, ENEMY, "infantry", plot);
+        let target = add_unit(&mut sim.game, ENEMY, "anti_air_gun", plot);
+        let later = add_unit(&mut sim.game, ENEMY, "medic", plot);
+        let aa_plot = sim.game.board.id_at(Hex { q: 4, r: 4 }).unwrap();
+        let aa = add_unit(&mut sim.game, ENEMY, "mobile_sam", aa_plot);
+        let enemy_home = sim.game.board.id_at(Hex { q: 7, r: 3 }).unwrap();
+        make_airstrip(&mut sim.game, enemy_home, ENEMY);
+        let interceptor = add_unit(&mut sim.game, ENEMY, "fighter", enemy_home);
+        air::reconcile(&sim.rules, &mut sim.game);
+        reenter(&mut sim, interceptor, aa_plot, plot);
+        sim.game
+            .systems
+            .air
+            .aircraft
+            .get_mut(&interceptor)
+            .unwrap()
+            .patrol = Some(plot);
+        refresh_visibility(&sim.rules, &mut sim.game);
+        let command = Command::PriorityTarget {
+            unit: aircraft,
+            plot,
+        };
+        assert_advertised(&sim, &command, true);
+        assert!(sim.validate(ACTOR, &command).is_ok());
+        let rng = sim.game.rng.clone();
+        let interceptor_activity = sim.game.units.get(interceptor).unwrap().activity;
+        let history_len = sim.game.systems.culture.stock_site_history.len();
+
+        sim.execute(ACTOR, command.clone()).unwrap();
+        assert_eq!(sim.game.units.get(target).unwrap().hp, 35);
+        for id in [guard, later, aa, interceptor] {
+            let unaffected = sim.game.units.get(id).unwrap();
+            assert_eq!(unaffected.hp, 100);
+            assert_eq!(
+                unaffected.activity,
+                if id == interceptor {
+                    interceptor_activity
+                } else {
+                    UnitActivity::Idle
+                }
+            );
+            assert_eq!(unaffected.attacks_remaining, 1);
+        }
+        let attacker = sim.game.units.get(aircraft).unwrap();
+        assert_eq!(attacker.hp, 100);
+        assert_eq!(attacker.experience, 0);
+        assert_eq!(attacker.plot, origin);
+        assert_eq!(attacker.activity, UnitActivity::Attacked);
+        assert_eq!(attacker.attacks_remaining, 0);
+        assert_eq!(attacker.movement, MovementPoints::ZERO);
+        let based = &sim.game.systems.air.aircraft[&aircraft];
+        assert_eq!(based.base, base);
+        assert_eq!(based.patrol, None);
+        assert_eq!(sim.game.rng, rng);
+        let [(battle_plot, history)] = &sim.game.systems.culture.stock_site_history[history_len..]
+        else {
+            panic!("expected one primary combat history entry");
+        };
+        assert_eq!(*battle_plot, plot);
+        assert_eq!(
+            history.source,
+            SiteHistorySource::Battle {
+                kind: SiteKind::Antiquity,
+                participants: [ACTOR, ENEMY],
+            }
+        );
+        assert_advertised(&sim, &command, false);
+        assert!(sim.validate(ACTOR, &command).is_err());
+    }
+}
+
+#[test]
+fn aircraft_priority_target_uses_current_deployment_and_readiness() {
+    let (mut sim, spec_ops, _) = fixture();
+    let origin = sim.game.units.get(spec_ops).unwrap().plot;
+    let base = make_airstrip(&mut sim.game, origin, ACTOR);
+    let fighter = add_unit(&mut sim.game, ACTOR, "fighter", origin);
+    let station = sim.game.board.id_at(Hex { q: 7, r: 3 }).unwrap();
+    let within_base_range = sim.game.board.id_at(Hex { q: 1, r: 3 }).unwrap();
+    let within_patrol_range = sim.game.board.id_at(Hex { q: 11, r: 3 }).unwrap();
+    add_unit(&mut sim.game, ACTOR, "scout", station);
+    add_unit(&mut sim.game, ACTOR, "scout", within_patrol_range);
+    let near = add_unit(&mut sim.game, ENEMY, "medic", within_base_range);
+    let far = add_unit(&mut sim.game, ENEMY, "medic", within_patrol_range);
+    air::reconcile(&sim.rules, &mut sim.game);
+    refresh_visibility(&sim.rules, &mut sim.game);
+    let command = |plot| Command::PriorityTarget {
+        unit: fighter,
+        plot,
+    };
+    assert_advertised(&sim, &command(within_base_range), true);
+    assert_advertised(&sim, &command(within_patrol_range), false);
+
+    sim.execute(
+        ACTOR,
+        Command::System(SystemCommand::Air(air::Command::Patrol {
+            unit: fighter,
+            plot: station,
+        })),
+    )
+    .unwrap();
+    let attack = command(within_patrol_range);
+    assert_advertised(&sim, &attack, false);
+    assert!(sim.validate(ACTOR, &attack).is_err());
+    let unit = sim.game.units.get_mut(fighter).unwrap();
+    // Restore the next activation's Movement separately from the attack budget.
+    unit.movement = MovementPoints::ONE;
+    unit.attacks_remaining = 0;
+    assert_advertised(&sim, &attack, false);
+    assert!(sim.validate(ACTOR, &attack).is_err());
+    sim.game.units.get_mut(fighter).unwrap().attacks_remaining = 1;
+    assert_advertised(&sim, &command(within_base_range), false);
+    assert!(sim.validate(ACTOR, &command(within_base_range)).is_err());
+    assert_advertised(&sim, &attack, true);
+
+    sim.execute(ACTOR, attack).unwrap();
+    assert_eq!(sim.game.units.get(near).unwrap().hp, 100);
+    assert_eq!(sim.game.units.get(far).unwrap().hp, 35);
+    let unit = sim.game.units.get(fighter).unwrap();
+    assert_eq!(unit.plot, station);
+    assert_eq!(unit.activity, UnitActivity::Attacked);
+    assert_eq!(unit.movement, MovementPoints::ZERO);
+    assert_eq!(unit.attacks_remaining, 0);
+    let deployed = &sim.game.systems.air.aircraft[&fighter];
+    assert_eq!(deployed.base, base);
+    assert_eq!(deployed.patrol, Some(station));
+    air::validate_state(&sim.rules, &sim.game).unwrap();
+}
+
+#[test]
+fn aircraft_priority_target_checks_line_of_sight_at_short_range() {
+    let (mut sim, spec_ops, between) = fixture();
+    let origin = sim.game.units.get(spec_ops).unwrap().plot;
+    make_airstrip(&mut sim.game, origin, ACTOR);
+    let fighter = add_unit(&mut sim.game, ACTOR, "fighter", origin);
+    let plot = sim.game.board.id_at(Hex { q: 5, r: 3 }).unwrap();
+    let observer = sim.game.board.id_at(Hex { q: 4, r: 4 }).unwrap();
+    add_unit(&mut sim.game, ACTOR, "scout", observer);
+    add_unit(&mut sim.game, ENEMY, "medic", plot);
+    let blocker = sim.game.board.get_mut(between).unwrap();
+    blocker.feature = Some(Feature::Woods);
+    blocker.hills = true;
+    air::reconcile(&sim.rules, &mut sim.game);
+    refresh_visibility(&sim.rules, &mut sim.game);
+    assert!(sim.game.players.get(ACTOR).unwrap().visible.contains(&plot));
+    let command = Command::PriorityTarget {
+        unit: fighter,
+        plot,
+    };
+
+    Arc::make_mut(&mut sim.rules)
+        .units
+        .get_mut("fighter")
+        .unwrap()
+        .range = 2;
+    assert_advertised(&sim, &command, false);
+    assert!(sim.validate(ACTOR, &command).is_err());
+
+    Arc::make_mut(&mut sim.rules)
+        .units
+        .get_mut("fighter")
+        .unwrap()
+        .range = 3;
+    assert_advertised(&sim, &command, true);
+    assert!(sim.validate(ACTOR, &command).is_ok());
 }
 
 #[test]

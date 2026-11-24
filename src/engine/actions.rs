@@ -61,7 +61,7 @@ pub(super) enum CityDefeat {
 
 pub(super) enum AttackResolution {
     Ordinary(crate::tactics::AttackMethod),
-    PriorityTarget,
+    PriorityTarget(crate::tactics::AttackMethod),
 }
 
 /// A single-use operation prepared against the current game. Plans carry their
@@ -411,13 +411,13 @@ fn prepare_admitted<'r, C: Borrow<Command>>(
         }
         Command::PriorityTarget { unit, plot } => {
             own_unit(game, actor, *unit)?;
-            let defender = crate::tactics::combat_assessment::priority_target::prepare(
+            let (defender, method) = crate::tactics::combat_assessment::priority_target::prepare(
                 rules, game, actor, *unit, *plot,
             )?;
             return Ok(PreparedAction::Attack {
                 attacker: *unit,
                 target: ResolvedAttackTarget::Physical(AttackTarget::Unit(defender)),
-                resolution: AttackResolution::PriorityTarget,
+                resolution: AttackResolution::PriorityTarget(method),
                 city_defeat: None,
             });
         }
@@ -2321,7 +2321,7 @@ fn combat(
 ) {
     let (method, priority_target) = match resolution {
         AttackResolution::Ordinary(method) => (method, false),
-        AttackResolution::PriorityTarget => (crate::tactics::AttackMethod::Ranged, true),
+        AttackResolution::PriorityTarget(method) => (method, true),
     };
     let attacker = game.units.get(id).unwrap();
     let attacker_def = &rules.units[attacker.kind.as_str()];

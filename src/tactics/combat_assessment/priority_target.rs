@@ -2,11 +2,27 @@ use super::*;
 use crate::{
     action_space::{ActionFamily, Family},
     engine::Command,
-    tactics::{attack_availability, observation::attack_discovery::visit_plot_ranges},
+    tactics::{
+        AttackMethod, attack_availability, observation::attack_discovery::visit_plot_ranges,
+    },
 };
 
 pub(crate) fn enabled(rules: &Ruleset, unit: &Unit) -> bool {
-    rules.id == crate::content::STOCK_RULESET_ID && unit.kind == "spec_ops"
+    rules.id == crate::content::STOCK_RULESET_ID
+        && (unit.kind == "spec_ops"
+            || rules
+                .units
+                .get_kind(&unit.kind)
+                .is_some_and(ordinary_aircraft))
+}
+
+fn ordinary_aircraft(definition: &crate::rules::UnitDef) -> bool {
+    // Stock aircraft get Bypass Combat Unit through their unit class.
+    definition.domain == Domain::Air
+        && matches!(
+            definition.class,
+            UnitClass::AirFighter | UnitClass::AirBomber
+        )
 }
 
 pub(crate) fn prepare(
@@ -15,11 +31,12 @@ pub(crate) fn prepare(
     actor: PlayerId,
     unit: UnitId,
     plot: PlotId,
-) -> Result<UnitId, &'static str> {
-    let assessment = Assessment::actor(rules, game, actor, unit)?;
-    let (sight, defender) = assessment.priority_mode()?.priority_target(plot)?;
+) -> Result<(UnitId, AttackMethod), &'static str> {
+    let assessment = Assessment::for_priority(rules, unit, Knowledge::Actor { game, actor })?;
+    let mode = assessment.priority_mode()?;
+    let (sight, defender) = mode.priority_target(plot)?;
     require(sight == Sight::Clear, "ranged line of sight unconfirmed")?;
-    Ok(defender)
+    Ok((defender, mode.mode.into()))
 }
 
 pub(crate) fn sight(
@@ -30,7 +47,7 @@ pub(crate) fn sight(
     plot: PlotId,
 ) -> Option<Sight> {
     let disclosed = Disclosed::new(game, actor)?;
-    let assessment = Assessment::borrowed(rules, disclosed, unit).ok()?;
+    let assessment = Assessment::for_priority(rules, unit, Knowledge::Borrowed(disclosed)).ok()?;
     let (sight, _) = assessment
         .priority_mode()
         .ok()?
@@ -43,7 +60,8 @@ pub(crate) fn options(rules: &Ruleset, game: &Game, actor: PlayerId, unit: UnitI
     let Some(disclosed) = Disclosed::new(game, actor) else {
         return Vec::new();
     };
-    let Ok(assessment) = Assessment::borrowed(rules, disclosed, unit) else {
+    let Ok(assessment) = Assessment::for_priority(rules, unit, Knowledge::Borrowed(disclosed))
+    else {
         return Vec::new();
     };
     let Ok(mode) = assessment.priority_mode() else {
@@ -92,16 +110,71 @@ pub(crate) fn options(rules: &Ruleset, game: &Game, actor: PlayerId, unit: UnitI
 }
 
 impl<'a> Assessment<'a> {
-    fn priority_mode(&self) -> Result<ModeAssessment<'_, 'a>, &'static str> {
+    fn for_priority(
+        rules: &'a Ruleset,
+        id: UnitId,
+        knowledge: Knowledge<'a>,
+    ) -> Result<Self, &'static str> {
+        let (game, actor) = match knowledge {
+            Knowledge::Actor { game, actor } => (game, actor),
+            Knowledge::Borrowed(disclosed) => (disclosed.game, disclosed.actor),
+        };
+        let unit = game
+            .units
+            .get(id)
+            .filter(|unit| unit.owner == actor)
+            .ok_or("unit is not owned")?;
         require(
-            enabled(self.rules, self.unit),
-            "Priority Target requires stock Spec Ops",
+            enabled(rules, unit),
+            "Priority Target requires stock Spec Ops or an aircraft",
         )?;
         require(
-            self.unit.hp > 0 && !self.unit.movement.is_empty(),
+            unit.hp > 0 && !unit.movement.is_empty(),
             "Priority Target requires remaining movement",
         )?;
-        let mode = self.mode(AttackMode::Ranged)?;
+        let definition = rules
+            .units
+            .get_kind(&unit.kind)
+            .ok_or("unknown attacker kind")?;
+        if !ordinary_aircraft(definition) {
+            return Self::for_owned(rules, game, actor, id, knowledge);
+        }
+        require(
+            game.board.get(unit.plot).is_some(),
+            "aircraft is not on the map",
+        )?;
+        require(unit.attacks_remaining > 0, "aircraft cannot attack")?;
+        let stats = query::unit_stats(rules, game, id).ok_or("unknown attacker kind")?;
+        Ok(Self {
+            rules,
+            id,
+            unit,
+            definition,
+            stats,
+            capabilities: None,
+            melee_movement: false,
+            after_moving: super::super::can_attack_after_moving(rules, game, id),
+            elevated_source: false,
+            knowledge,
+        })
+    }
+
+    fn priority_mode(&self) -> Result<ModeAssessment<'_, 'a>, &'static str> {
+        let aircraft = ordinary_aircraft(self.definition);
+        let mode = if aircraft {
+            require(self.after_moving, "unit cannot attack after moving")?;
+            let mode = if self.definition.bombard > self.definition.ranged {
+                AttackMode::Bombard
+            } else {
+                AttackMode::Ranged
+            };
+            ModeAssessment {
+                attacker: self,
+                mode,
+            }
+        } else {
+            self.mode(AttackMode::Ranged)?
+        };
         let (game, actor) = mode.game_and_actor();
         let disclosed = mode.disclosed();
         require(
@@ -111,6 +184,9 @@ impl<'a> Assessment<'a> {
                 self.id,
                 |plot| {
                     game.units.iter().filter_map(move |(id, unit)| {
+                        if unit.plot != plot {
+                            return None;
+                        }
                         let contact = |disclosed: Disclosed<'_>| {
                             disclosed.entities.units.current(id).is_some_and(|contact| {
                                 contact.plot == plot
@@ -118,13 +194,12 @@ impl<'a> Assessment<'a> {
                                     && contact.kind == unit.kind
                             })
                         };
-                        let cargo = game.systems.air.aircraft.get(&id).is_some_and(|aircraft| {
-                            matches!(aircraft.base, crate::air::Base::Carrier(_))
-                        });
-                        (unit.plot == plot
-                            && !cargo
-                            && (unit.owner == actor || disclosed.is_none_or(contact)))
-                        .then_some(unit)
+                        let cargo = !aircraft
+                            && game.systems.air.aircraft.get(&id).is_some_and(|aircraft| {
+                                matches!(aircraft.base, crate::air::Base::Carrier(_))
+                            });
+                        (!cargo && (unit.owner == actor || disclosed.is_none_or(contact)))
+                            .then_some(unit)
                     })
                 },
                 |owner, plot| owner == actor || disclosed.is_none_or(|view| view.visible(plot)),
@@ -168,8 +243,8 @@ impl ModeAssessment<'_, '_> {
             .main_plot_occupants_in_entry_order(a.rules, plot)
             .into_iter()
             .find(|&resident| self.preferred_priority_defender(plot, resident));
-        // The normal defender fallback only finds combat units or civilians for
-        // stock Spec Ops. Neither can pass the command's final check.
+        // The normal defender fallback finds combat units and civilians, both
+        // of which fail the command's final check.
         let Some(MainPlotOccupant::Unit(id)) = selected else {
             return Err("plot has no eligible Priority Target defender");
         };
@@ -214,7 +289,7 @@ impl ModeAssessment<'_, '_> {
             return false;
         };
         if unit.hp <= 0
-            || definition.domain == Domain::Air
+            || (definition.domain == Domain::Air && !ordinary_aircraft(self.attacker.definition))
             || !game
                 .players
                 .get(unit.owner)
@@ -234,6 +309,60 @@ impl ModeAssessment<'_, '_> {
                     && contact.hp > 0
             }),
             None => visibility::unit_visible(rules, game, actor, id),
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn aircraft_priority_target_prepares_bombard_only_when_stronger_than_ranged() {
+        let mut rules = Ruleset::stock();
+        let mut game = crate::setup::new_game(
+            &rules,
+            crate::setup::GameConfig {
+                width: 20,
+                height: 14,
+                major_players: 2,
+                city_states: 0,
+                barbarians: false,
+                ..Default::default()
+            },
+        )
+        .unwrap();
+        let actor = PlayerId(0);
+        let aircraft = game.players.get(actor).unwrap().units[0];
+        let origin = game.units.get(aircraft).unwrap().plot;
+        let enemy = PlayerId(1);
+        let defender = game.units.insert(Unit {
+            owner: enemy,
+            kind: "anti_air_gun".into(),
+            plot: origin,
+            hp: 100,
+            ..Unit::default()
+        });
+        game.players.get_mut(enemy).unwrap().units.push(defender);
+        game.diplomacy.relation_mut(actor, enemy).at_war = true;
+        for (kind, expected) in [
+            ("fighter", AttackMethod::Ranged),
+            ("bomber", AttackMethod::Bombard),
+            ("bomber", AttackMethod::Ranged),
+        ] {
+            let unit = game.units.get_mut(aircraft).unwrap();
+            unit.kind = kind.into();
+            unit.movement = crate::MovementPoints::ONE;
+            unit.attacks_remaining = 1;
+            if kind == "bomber" && expected == AttackMethod::Ranged {
+                let bomber = rules.units.get_mut(kind).unwrap();
+                bomber.ranged = bomber.bombard;
+            }
+            visibility::refresh_visibility(&rules, &mut game);
+            assert_eq!(
+                prepare(&rules, &game, actor, aircraft, origin),
+                Ok((defender, expected))
+            );
         }
     }
 }
