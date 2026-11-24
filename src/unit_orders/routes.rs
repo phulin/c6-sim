@@ -723,7 +723,11 @@ mod tests {
             assert_eq!(route.first_segment(), [shore]);
             assert!(route.first_ready());
             assert_eq!(route.first_turn_end(), Some(shore));
-            assert!(!route.ready_through(2));
+            assert!(
+                route
+                    .stock_edge(1)
+                    .is_some_and(|(plot, turn)| plot == destination && turn > 1)
+            );
         }
         for (kind, embarked) in [("galley", false), ("giant_death_robot", true)] {
             let unit = game.units.get_mut(mover).unwrap();
