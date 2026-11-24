@@ -1813,10 +1813,13 @@ pub(crate) fn refresh_discoveries_with_passage(
 ) {
     refresh_city_effects(game);
     let sources = UnitGiftSources::new(game);
-    let units: Vec<_> = game.units.ids().collect();
-    for unit in units {
-        let plot = game.units.get(unit).unwrap().plot;
-        grant_unit_abilities(rules, game, unit, plot, false, &sources);
+    let has_passive_gifts = sources.fountain || !sources.adjacent.is_empty();
+    if has_passive_gifts {
+        let units: Vec<_> = game.units.ids().collect();
+        for unit in units {
+            let plot = game.units.get(unit).unwrap().plot;
+            grant_unit_abilities(rules, game, unit, plot, false, &sources);
+        }
     }
     game.systems
         .geography
@@ -1826,6 +1829,18 @@ pub(crate) fn refresh_discoveries_with_passage(
         .geography
         .fjord_visits
         .retain(|id, _| game.units.get(*id).is_some());
+    let gifts = &mut game.systems.geography.unit_gifts;
+    // Units with a rules definition get an empty entry even without a source.
+    // Compare counts after pruning because a removal can coincide with a new unit.
+    if !has_passive_gifts && gifts.len() != game.units.len() {
+        for (id, unit) in game.units.iter() {
+            if let std::collections::btree_map::Entry::Vacant(entry) = gifts.entry(id)
+                && rules.units.get_kind(&unit.kind).is_some()
+            {
+                entry.insert(BTreeSet::new());
+            }
+        }
+    }
     for actor in observers {
         let p = game.players.get(actor).unwrap();
         let major = p.kind == PlayerKind::Major;

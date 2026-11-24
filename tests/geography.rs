@@ -340,6 +340,53 @@ fn gifts_persist_and_bermuda_only_draws_on_entry() {
 }
 
 #[test]
+fn passive_wonder_refresh_preserves_live_gift_entries_and_owner_scope() {
+    let (rules, mut game, actor) = fixture();
+    let rival = game.players.ids().find(|&id| id != actor).unwrap();
+    let mut insert = |owner, kind: &str| {
+        game.units.insert(Unit {
+            owner,
+            kind: kind.into(),
+            ..Unit::default()
+        })
+    };
+    let retired = insert(actor, "warrior");
+    let trained = insert(actor, "warrior");
+    let foreign = insert(rival, "galley");
+    game.units.remove(retired).unwrap();
+    let geography = &mut game.systems.geography;
+    geography.unit_gifts.insert(retired, BTreeSet::new());
+    geography
+        .unit_gifts
+        .insert(trained, [Gift::AlpineTraining].into());
+    geography
+        .fjord_visits
+        .insert(retired, ["1:galley".into()].into());
+    assert_eq!(geography.unit_gifts.len(), game.units.len());
+    let rng = game.rng.clone();
+
+    let mut scoped = game.clone();
+    turn(&rules, &mut scoped, actor);
+    assert_eq!(
+        scoped.systems.geography.unit_gifts,
+        [(trained, [Gift::AlpineTraining].into())].into()
+    );
+    assert!(scoped.systems.geography.fjord_visits.is_empty());
+
+    refresh_discoveries(&rules, &mut game);
+    assert_eq!(
+        game.systems.geography.unit_gifts,
+        [
+            (trained, [Gift::AlpineTraining].into()),
+            (foreign, BTreeSet::new()),
+        ]
+        .into()
+    );
+    assert!(game.systems.geography.fjord_visits.is_empty());
+    assert_eq!(game.rng, rng);
+}
+
+#[test]
 fn lysefjord_grants_one_next_promotion_per_ship_type() {
     use c6_sim::{MovementPoints, Simulator, engine::Command, systems::SystemCommand, tactics};
     use std::sync::Arc;
