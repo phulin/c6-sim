@@ -111,6 +111,15 @@ fn random_is_seeded_legal_and_explicitly_ends() {
 #[test]
 fn mandatory_choices_precede_budget_and_end_turn() {
     let mut sim = fixture(PlayerKind::Major);
+    let city = add_city(&mut sim, ACTOR, PlotId(100));
+    sim.execute(
+        ACTOR,
+        Command::SetProduction {
+            city,
+            production: Production::Unit("warrior".into()),
+        },
+    )
+    .unwrap();
     sim.game.players.get_mut(ACTOR).unwrap().research.selected = None;
     let mut policy = RandomPolicy::with_budget(0, 1);
     let view = sim.player_view().unwrap();

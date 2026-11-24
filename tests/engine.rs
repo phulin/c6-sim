@@ -554,3 +554,85 @@ fn movement_modifiers_apply_on_spawn_and_next_activation_without_refunding_spent
     );
     assert_eq!(s.game.units.get(purchased).unwrap().hp, 100);
 }
+
+#[test]
+fn stock_research_obligations_begin_with_the_first_city() {
+    let mut s = sim();
+    let actor = s.game.active_player;
+    let research = Command::ChooseResearch {
+        technology: "pottery".into(),
+    };
+    let civic = Command::ChooseCivic {
+        civic: "code_of_laws".into(),
+    };
+    let player = s.game.players.get_mut(actor).unwrap();
+    player.civic_research.selected = None;
+
+    let view = s.player_view().unwrap();
+    assert!(view.obligations().is_empty());
+    assert!(view.can_end_turn());
+    assert!(view.allows(&research).unwrap());
+    assert!(view.allows(&civic).unwrap());
+    let cityless = s.snapshot_json().unwrap();
+    let mut ended = Simulator::from_snapshot_json(s.rules.clone(), &cityless).unwrap();
+    assert_eq!(
+        ended.execute(actor, Command::EndTurn).unwrap().next_player,
+        Some(PlayerId(1))
+    );
+
+    let city = found(&mut s);
+    s.execute(
+        actor,
+        Command::SetProduction {
+            city,
+            production: Production::Unit("warrior".into()),
+        },
+    )
+    .unwrap();
+    let view = s.player_view().unwrap();
+    assert_eq!(
+        view.obligations(),
+        &[Obligation::Research, Obligation::Civic]
+    );
+    assert!(!view.can_end_turn());
+    assert_eq!(
+        s.execute(actor, Command::EndTurn).unwrap_err(),
+        Error::Invalid("mandatory decisions remain".into())
+    );
+    s.execute(actor, research.clone()).unwrap();
+    assert_eq!(s.player_view().unwrap().obligations(), &[Obligation::Civic]);
+    s.execute(actor, civic.clone()).unwrap();
+    assert!(s.player_view().unwrap().can_end_turn());
+
+    let mut selected = Simulator::from_snapshot_json(s.rules.clone(), &cityless).unwrap();
+    selected.execute(actor, research).unwrap();
+    selected.execute(actor, civic).unwrap();
+    let mut loaded =
+        Simulator::from_snapshot_json(s.rules.clone(), &selected.snapshot_json().unwrap()).unwrap();
+    let city = found(&mut loaded);
+    assert_eq!(
+        loaded.player_view().unwrap().obligations(),
+        &[Obligation::Production(city)]
+    );
+    let player = loaded.game.players.get(actor).unwrap();
+    assert_eq!(player.research.selected.as_deref(), Some("pottery"));
+    assert_eq!(
+        player.civic_research.selected.as_deref(),
+        Some("code_of_laws")
+    );
+}
+
+#[test]
+fn authored_rules_require_research_without_a_city() {
+    let mut s = sim();
+    Arc::make_mut(&mut s.rules).id = "authored-research-obligation".into();
+    s.game.ruleset_id = s.rules.id.clone();
+    let player = s.game.players.get_mut(s.game.active_player).unwrap();
+    player.civic_research.selected = None;
+    let view = s.player_view().unwrap();
+    assert_eq!(
+        view.obligations(),
+        &[Obligation::Research, Obligation::Civic]
+    );
+    assert!(!view.can_end_turn());
+}

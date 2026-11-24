@@ -173,6 +173,29 @@ fn captured_city_ties_keep_order_even_after_budget_is_used() {
 fn research_and_civic_ties_keep_order_and_activation() {
     let mut sim = fixture();
     let actor = sim.game.active_player;
+    let founding = sim
+        .player_view()
+        .unwrap()
+        .founding_options()
+        .next()
+        .unwrap();
+    sim.execute(
+        actor,
+        Command::FoundCity {
+            settler: founding.settler,
+            name: founding.suggested_name,
+        },
+    )
+    .unwrap();
+    let city = sim.game.players.get(actor).unwrap().cities[0];
+    sim.execute(
+        actor,
+        Command::SetProduction {
+            city,
+            production: Production::Unit("warrior".into()),
+        },
+    )
+    .unwrap();
     sim.game
         .players
         .get_mut(actor)

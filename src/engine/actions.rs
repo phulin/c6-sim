@@ -1144,6 +1144,9 @@ pub(crate) fn obligations(
     {
         out.push(Obligation::Dedication);
     }
+    if rules.id == STOCK_RULESET_ID && p.cities.is_empty() {
+        return out;
+    }
     for (kind, obligation) in [
         (ResearchKind::Technology, Obligation::Research),
         (ResearchKind::Civic, Obligation::Civic),

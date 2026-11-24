@@ -156,13 +156,14 @@ impl StockPolicy {
 mod borrowed_research_tests {
     use super::*;
     use crate::{
+        engine::Obligation,
         rules::Ruleset,
         setup::{GameConfig, new_game},
     };
     use std::sync::Arc;
 
     #[test]
-    fn stock_policy_resolves_research_without_legacy_inputs() {
+    fn stock_policy_founds_then_resolves_required_research() {
         let rules = Arc::new(Ruleset::stock());
         let game = new_game(
             &rules,
@@ -178,14 +179,21 @@ mod borrowed_research_tests {
         .unwrap();
         let mut sim = Simulator::new(rules, game).unwrap();
         let actor = sim.game.active_player;
-        sim.game
-            .players
-            .get_mut(actor)
-            .unwrap()
-            .civic_research
-            .selected = None;
         let mut session = sim.decision_session();
         let mut borrowed = StockPolicy::Random(RandomPolicy::new(17));
+        let view = session.player_view().unwrap();
+        assert!(view.obligations().is_empty());
+        let founding = borrowed.choose_view(&view).unwrap().unwrap();
+        assert!(matches!(founding, Command::FoundCity { .. }));
+        session.execute(actor, founding).unwrap();
+
+        assert!(
+            session
+                .player_view()
+                .unwrap()
+                .obligations()
+                .contains(&Obligation::Research)
+        );
         for remaining in [2, 1] {
             let view = session.player_view().unwrap();
             let player = view.player();

@@ -139,8 +139,8 @@ fn ancient_stock_majors_start_with_code_of_laws_in_their_civic_queue() {
         assert_eq!((view.turn(), view.player()), (1, PlayerId(0)));
         assert_eq!(view.research_queue(ResearchKind::Civic), ["code_of_laws"]);
         assert!(view.research_queue(ResearchKind::Technology).is_empty());
-        assert!(view.obligations().contains(&Obligation::Research));
-        assert!(!view.obligations().contains(&Obligation::Civic));
+        assert!(view.obligations().is_empty());
+        assert!(view.can_end_turn());
         let choose_again = Command::ChooseCivic {
             civic: "code_of_laws".into(),
         };

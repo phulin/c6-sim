@@ -1922,8 +1922,7 @@ fn stock_direct_civic_selection_is_allowed_with_policies_pending() {
         civic: "craftsmanship".into(),
     };
     let view = s.player_view().unwrap();
-    assert!(view.obligations().contains(&Obligation::PolicyLoadout));
-    assert!(view.obligations().contains(&Obligation::Civic));
+    assert_eq!(view.obligations(), &[Obligation::PolicyLoadout]);
     assert!(view.allows(&civic).unwrap());
     assert!(view.research_options(ResearchKind::Civic).contains(&civic));
     assert!(view.action_space().unwrap().contains(&civic));

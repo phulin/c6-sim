@@ -53,10 +53,7 @@ fn core_families_preserve_opening_and_construction_order() {
         .civic_research
         .selected = None;
     let opening = sim.player_view().unwrap().action_space().unwrap();
-    assert_eq!(
-        opening.obligations,
-        [Obligation::Research, Obligation::Civic]
-    );
+    assert!(opening.obligations.is_empty());
     let research = Command::ChooseResearch {
         technology: "authored_technology".into(),
     };
@@ -73,7 +70,10 @@ fn core_families_preserve_opening_and_construction_order() {
     assert!(research_index < founder_index);
     assert_eq!(opening.availability(&research), Some(&Availability::Known));
     assert_eq!(opening.availability(&founder), Some(&Availability::Known));
-    assert_eq!(opening.availability(&Command::EndTurn), None);
+    assert_eq!(
+        opening.availability(&Command::EndTurn),
+        Some(&Availability::Known)
+    );
     sim.execute(actor, founder).unwrap();
 
     let player = sim.game.players.get_mut(actor).unwrap();
@@ -81,6 +81,14 @@ fn core_families_preserve_opening_and_construction_order() {
     player.gold.set_cents(100_000);
     let city = player.capital.unwrap();
     let output = sim.player_view().unwrap().action_space().unwrap();
+    assert_eq!(
+        output.obligations,
+        [
+            Obligation::Research,
+            Obligation::Civic,
+            Obligation::Production(city)
+        ]
+    );
     let item = Production::Building("authored_building".into());
     let select = Command::SetProduction {
         city,
