@@ -1,5 +1,6 @@
 //! Publicly documented geography with independent deterministic map geometry and LOS.
 mod catalog;
+pub mod map_regions;
 pub mod river_names;
 pub mod terrain_territories;
 mod water;
@@ -83,6 +84,9 @@ pub struct State {
     pub terrain_territories: terrain_territories::State,
     #[serde(default, skip_serializing_if = "water::Territories::is_empty")]
     pub water_territories: WaterTerritories,
+    /// The authoritative setup partition, when supplied by map analysis.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub map_regions: Option<map_regions::Partition>,
     pub wonders: BTreeMap<WonderId, WonderInstance>,
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub retired_wonders: BTreeMap<WonderId, RetiredWonder>,
@@ -2006,6 +2010,9 @@ pub fn validate_state(rules: &Ruleset, game: &Game) -> Result<(), String> {
     terrain_territories::validate(rules, game)?;
     water::validate_territories(rules, game)?;
     let s = &game.systems.geography;
+    if let Some(regions) = &s.map_regions {
+        regions.validate(&game.board)?;
+    }
     let mut plots = BTreeSet::new();
     let mut kinds = BTreeSet::new();
     for (p, c) in &s.continents {

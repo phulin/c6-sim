@@ -67,6 +67,7 @@ fn human_city_radius(level: GameDifficulty) -> u32 {
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
 enum Region {
+    Map(usize),
     Continent(ContinentId),
     Landmass(PlotId),
 }
@@ -244,10 +245,30 @@ pub(super) struct Candidates(BTreeMap<Region, Vec<PlotId>>);
 
 impl Candidates {
     pub(super) fn find(game: &Game) -> Self {
+        let geography = &game.systems.geography;
+        let map_regions = geography.map_regions.as_ref().map(|partition| {
+            let sizes = partition.footprint_sizes();
+            let eligible = partition
+                .regions
+                .iter()
+                .enumerate()
+                .filter(|(_, region)| {
+                    sizes.get(&region.id).copied().unwrap_or_default() >= MIN_REGION_SIZE
+                        || region
+                            .area
+                            .and_then(|id| partition.areas.get(&id))
+                            .is_some_and(|area| area.size >= MIN_REGION_SIZE)
+                })
+                .map(|(order, region)| (region.id, order))
+                .collect::<BTreeMap<_, _>>();
+            (&partition.plot_regions, eligible)
+        });
         let mut region_sizes = BTreeMap::<_, usize>::new();
-        for (&plot, &continent) in &game.systems.geography.continents {
-            if game.board.get(plot).is_some_and(|tile| !is_water(tile)) {
-                *region_sizes.entry(continent).or_default() += 1;
+        if map_regions.is_none() {
+            for (&plot, &continent) in &geography.continents {
+                if game.board.get(plot).is_some_and(|tile| !is_water(tile)) {
+                    *region_sizes.entry(continent).or_default() += 1;
+                }
             }
         }
         let mut unavailable = vec![false; game.board.plots.len()];
@@ -273,17 +294,27 @@ impl Candidates {
             if value < highest || !open_outpost_site(game, plot) {
                 continue;
             }
-            let continent = crate::geography::continent(game, plot);
-            // Only competitive sites whose continent is too small or missing
-            // need the landmass to qualify.
-            let region = match continent {
-                Some(id) if region_sizes[&id] >= MIN_REGION_SIZE => Region::Continent(id),
-                _ => {
-                    let (area, size) = landmasses.region(&game.board, plot);
-                    if size < MIN_REGION_SIZE {
-                        continue;
+            let region = if let Some((plot_regions, eligible_regions)) = &map_regions {
+                let Some(&order) = plot_regions
+                    .get(&plot)
+                    .and_then(|id| eligible_regions.get(id))
+                else {
+                    continue;
+                };
+                Region::Map(order)
+            } else {
+                let continent = geography.continents.get(&plot).copied();
+                // Only competitive sites whose continent is too small or
+                // missing need the fallback landmass to qualify.
+                match continent {
+                    Some(id) if region_sizes[&id] >= MIN_REGION_SIZE => Region::Continent(id),
+                    _ => {
+                        let (area, size) = landmasses.region(&game.board, plot);
+                        if size < MIN_REGION_SIZE {
+                            continue;
+                        }
+                        continent.map_or(Region::Landmass(area), Region::Continent)
                     }
-                    continent.map_or(Region::Landmass(area), Region::Continent)
                 }
             };
             if value > highest {
@@ -322,6 +353,7 @@ mod tests {
     use super::*;
     use crate::{
         environment::HazardMetadata,
+        geography::map_regions::{Area, AreaId, MapRegion, MapRegionId, Partition},
         model::{City, Feature, Player, Plot, Terrain},
         rules::Ruleset,
         setup::{GameConfig, new_game},
@@ -578,6 +610,124 @@ mod tests {
         expected.below(1).unwrap();
         assert_eq!(Candidates::find(&game).draw(&mut rng), Some(first[0]));
         assert_eq!(rng, expected);
+    }
+
+    #[test]
+    fn map_regions_use_record_order_and_draw_from_row_major_sites() {
+        let (_, mut game) = flat_world();
+        game.board = Board::new(36, 32, false, game.board.plots[0].clone());
+        let main = [
+            369, 370, 372, 409, 453, 506, 540, 551, 583, 690, 778, 878, 893, 902, 937, 945, 983,
+            984, 985, 988, 989,
+        ]
+        .map(PlotId);
+        let singleton = PlotId(804);
+        reveal_except(&mut game, &[main.as_slice(), &[singleton]].concat());
+
+        let large_region = MapRegionId(9);
+        let small_region = MapRegionId(2);
+        let area = AreaId(1);
+        game.systems.geography.map_regions = Some(Partition {
+            plot_regions: main
+                .into_iter()
+                .map(|plot| (plot, large_region))
+                .chain([(singleton, small_region)])
+                .collect(),
+            regions: vec![
+                MapRegion {
+                    id: large_region,
+                    area: Some(area),
+                },
+                MapRegion {
+                    id: small_region,
+                    area: Some(area),
+                },
+            ],
+            areas: [(area, Area { size: 431 })].into(),
+        });
+        let mut candidates = Candidates::find(&game);
+        assert_eq!(
+            candidates.0,
+            BTreeMap::from([
+                (Region::Map(0), main.to_vec()),
+                (Region::Map(1), vec![singleton]),
+            ])
+        );
+
+        let mut rng = Rng::stock_gameplay(0x8d97_bf17);
+        let mut expected = rng.clone();
+        assert_eq!(expected.below(22), Some(3));
+        assert_eq!(expected.below(21), Some(11));
+        assert_eq!(candidates.draw(&mut rng), Some(PlotId(878)));
+        assert_eq!(rng, expected);
+
+        assert_eq!(candidates.draw(&mut rng), Some(singleton));
+        expected.below(1).unwrap();
+        expected.below(1).unwrap();
+        assert_eq!(candidates.draw(&mut rng), None);
+        assert_eq!(rng, expected);
+    }
+
+    #[test]
+    fn map_region_eligibility_uses_its_footprint_or_associated_area() {
+        let (_, mut game) = flat_world();
+        let ten = MapRegionId(0);
+        let eleven = MapRegionId(1);
+        let singleton = MapRegionId(2);
+        let small_area = AreaId(0);
+        let large_area = AreaId(1);
+        game.systems.geography.map_regions = Some(Partition {
+            plot_regions: (0..10)
+                .map(|index| (PlotId(index), ten))
+                .chain((10..21).map(|index| (PlotId(index), eleven)))
+                .chain([(PlotId(21), singleton)])
+                .collect(),
+            regions: vec![
+                MapRegion {
+                    id: ten,
+                    area: Some(small_area),
+                },
+                MapRegion {
+                    id: eleven,
+                    area: None,
+                },
+                MapRegion {
+                    id: singleton,
+                    area: Some(large_area),
+                },
+            ],
+            areas: [
+                (small_area, Area { size: 10 }),
+                (large_area, Area { size: 11 }),
+            ]
+            .into(),
+        });
+
+        let small_site = PlotId(0);
+        let footprint_site = PlotId(10);
+        let area_site = PlotId(21);
+        let unassigned_site = PlotId(22);
+        reveal_except(
+            &mut game,
+            &[small_site, footprint_site, area_site, unassigned_site],
+        );
+        assert_eq!(
+            Candidates::find(&game).0,
+            BTreeMap::from([
+                (Region::Map(1), vec![footprint_site]),
+                (Region::Map(2), vec![area_site]),
+            ])
+        );
+
+        // The highest-scoring plot lacks a Map Region. The next highest is
+        // eligible through its Area and is the only candidate still in the pool.
+        game.systems.npc.camp_history.push(footprint_site);
+        assert_eq!(
+            Candidates::find(&game).0,
+            BTreeMap::from([(Region::Map(2), vec![area_site])])
+        );
+        reveal_except(&mut game, &[small_site, unassigned_site]);
+        assert!(Candidates::find(&game).0.is_empty());
     }
 
     #[test]
