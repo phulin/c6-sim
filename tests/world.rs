@@ -424,9 +424,10 @@ fn derived_economy_obeys_catalog_and_active_modifiers() {
         .unwrap()
         .civics
         .insert("code_of_laws".into());
+    // The stock City-State Production modifier halves Urban Planning's raw bonus.
     assert_eq!(
         query::city_yields(&rules, &game, city).production,
-        before.production + 100
+        before.production + 50
     );
     game.players.get_mut(owner).unwrap().government = "monarchy".into();
     game.players.get_mut(owner).unwrap().government_history =
