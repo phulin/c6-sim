@@ -258,7 +258,12 @@ mod tests {
     fn borrowed_required_resolves_reachable_founding_and_research_in_one_activation() {
         let (mut sim, city) = first_city();
         let actor = sim.game.active_player;
-        sim.game.players.get_mut(actor).unwrap().civic_research.selected = None;
+        sim.game
+            .players
+            .get_mut(actor)
+            .unwrap()
+            .civic_research
+            .selected = None;
         let mut session = sim.decision_session();
         let mut policy = RandomPolicy::with_budget(17, 1);
         for remaining in (1..=3).rev() {
@@ -289,7 +294,12 @@ mod tests {
     fn borrowed_required_samples_both_cities_both_tracks_and_both_start_methods() {
         let (mut sim, first) = first_city();
         let actor = sim.game.active_player;
-        sim.game.players.get_mut(actor).unwrap().civic_research.selected = None;
+        sim.game
+            .players
+            .get_mut(actor)
+            .unwrap()
+            .civic_research
+            .selected = None;
         let center = sim.game.cities.get(first).unwrap().plot;
         let second = add_city(&mut sim, actor, center);
 
@@ -749,7 +759,12 @@ mod tests {
 
         let (mut sim, city) = first_city();
         let actor = sim.game.active_player;
-        sim.game.players.get_mut(actor).unwrap().civic_research.selected = None;
+        sim.game
+            .players
+            .get_mut(actor)
+            .unwrap()
+            .civic_research
+            .selected = None;
         let rival = PlayerId(1);
         sim.game.world.era = Era::Classical;
         let era = sim.game.systems.environment.eras.entry(actor).or_default();

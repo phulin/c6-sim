@@ -173,7 +173,12 @@ fn captured_city_ties_keep_order_even_after_budget_is_used() {
 fn research_and_civic_ties_keep_order_and_activation() {
     let mut sim = fixture();
     let actor = sim.game.active_player;
-    sim.game.players.get_mut(actor).unwrap().civic_research.selected = None;
+    sim.game
+        .players
+        .get_mut(actor)
+        .unwrap()
+        .civic_research
+        .selected = None;
     let view = sim.player_view().unwrap();
     let actions = view.action_space().unwrap();
     assert_eq!(
