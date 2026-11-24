@@ -582,31 +582,6 @@ impl Board {
             .filter_map(move |&registration| registration.shared(geometry))
     }
 
-    pub(crate) fn has_active_river_registration(&self, registration: RiverRegistration) -> bool {
-        match registration {
-            RiverRegistration::Shared((a, b), _) => self.is_river_crossing(a, b),
-            RiverRegistration::Directed { edge, .. } => {
-                self.native_river_flags.contains(&edge)
-                    && edge.opposite(self).map_or_else(
-                        || self.has_border_river(edge.owner),
-                        |other| self.is_river_crossing(edge.owner, other),
-                    )
-            }
-        }
-    }
-
-    pub(crate) fn active_river_sides_at(&self, plot: PlotId, river: RiverId) -> usize {
-        self.river_registrations
-            .iter()
-            .copied()
-            .filter(|&registration| {
-                registration.river() == river
-                    && registration.banks(self).contains(&Some(plot))
-                    && self.has_active_river_registration(registration)
-            })
-            .count()
-    }
-
     pub(crate) fn native_river_flags(&self) -> &BTreeSet<OwnedRiverEdge> {
         &self.native_river_flags
     }

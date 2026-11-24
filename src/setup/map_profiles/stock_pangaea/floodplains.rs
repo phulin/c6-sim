@@ -257,9 +257,16 @@ mod tests {
         let first = RiverId(20);
         let second = RiverId(3);
         east_edges(&mut board, first, 0..3);
+        let sides_at = |plot| {
+            board
+                .neighbors(plot)
+                .into_iter()
+                .filter(|&neighbor| board.is_river_crossing(plot, neighbor))
+                .count()
+        };
+        assert_eq!(sides_at(PlotId(0)), 1);
+        assert_eq!(sides_at(PlotId(2)), 2);
         east_edges(&mut board, second, 2..6);
-        assert_eq!(board.active_river_sides_at(PlotId(0), first), 1);
-        assert_eq!(board.active_river_sides_at(PlotId(2), first), 2);
 
         generate(&mut board);
 
