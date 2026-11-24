@@ -134,10 +134,10 @@ fn land(board: &Board, plot: PlotId) -> bool {
 
 fn land_crossings(board: &Board) -> impl Iterator<Item = ((PlotId, PlotId), RiverId)> {
     board
-        .river_registrations()
-        .iter()
-        .copied()
-        .filter(move |&((a, b), _)| land(board, a) && land(board, b))
+        .shared_river_registrations()
+        .filter(move |&((a, b), _)| {
+            land(board, a) && land(board, b) && board.is_river_crossing(a, b)
+        })
 }
 
 pub(crate) fn has_pending_plots(rules: &Ruleset, game: &Game) -> bool {
@@ -168,7 +168,11 @@ pub(crate) fn pending_at(game: &Game, plot: PlotId) -> impl Iterator<Item = Rive
         .river_crossings_at(plot)
         .iter()
         .filter_map(move |&(opposite, river)| {
-            (bank_is_land && !names.contains_key(&river) && land(board, opposite)).then_some(river)
+            (bank_is_land
+                && !names.contains_key(&river)
+                && land(board, opposite)
+                && board.is_river_crossing(plot, opposite))
+            .then_some(river)
         })
 }
 

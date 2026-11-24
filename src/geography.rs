@@ -289,6 +289,9 @@ pub fn place_wonder(
         if !d.passable || d.habitat == Habitat::InlandLake {
             crate::movement::portals::remove_entrance(game, *p);
         }
+        if d.habitat == Habitat::InlandLake {
+            game.board.clear_native_river_flags_at(*p);
+        }
         let t = game.board.get_mut(*p).unwrap();
         crate::vegetation::remove(t);
         // A wonder is a feature identity; retain its underlying terrain for beliefs and civ traits.

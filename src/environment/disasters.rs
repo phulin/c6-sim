@@ -890,23 +890,23 @@ pub(crate) struct River {
 
 impl RiverNetwork {
     pub(crate) fn new(geometry: HexGeometry, edges: &BTreeSet<RiverEdge>) -> Self {
-        Self::from_edges(geometry, edges, &[])
+        Self::from_edges(geometry, edges, std::iter::empty())
     }
 
     pub(crate) fn for_board(board: &Board) -> Self {
         Self::from_edges(
             board.geometry(),
             &board.river_edges,
-            board.river_registrations(),
+            board.shared_river_registrations().map(|(edge, _)| edge),
         )
     }
 
     fn from_edges(
         geometry: HexGeometry,
         edges: &BTreeSet<RiverEdge>,
-        registrations: &[(RiverEdge, RiverId)],
+        registrations: impl Iterator<Item = RiverEdge>,
     ) -> Self {
-        let mut visited: BTreeSet<_> = registrations.iter().map(|&(edge, _)| edge).collect();
+        let mut visited: BTreeSet<_> = registrations.collect();
         let mut rivers = BTreeMap::new();
         let mut banks = BTreeMap::<PlotId, BTreeMap<RiverEdge, usize>>::new();
         for &start in edges {
@@ -1031,8 +1031,9 @@ pub fn river_corridor(game: &Game, start: PlotId) -> BTreeSet<PlotId> {
         return board
             .river_registrations()
             .iter()
-            .filter(|(_, id)| *id == river)
-            .flat_map(|&((a, b), _)| [a, b])
+            .copied()
+            .filter(|registration| registration.river() == river)
+            .flat_map(|registration| registration.banks(board).into_iter().flatten())
             .chain(
                 board
                     .river_floodplains(river)

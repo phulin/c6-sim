@@ -1790,6 +1790,7 @@ fn remove_submerged_natural_wonder(
 }
 
 fn convert_coastal_terrain(rules: &Ruleset, game: &mut Game, plot: PlotId, stock: bool) {
+    game.board.clear_native_river_flags_at(plot);
     let tile = game.board.get_mut(plot).unwrap();
     let owner =
         crate::vegetation::replace_feature(tile, None, &game.players, &mut game.systems.diplomacy);

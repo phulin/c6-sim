@@ -1,3 +1,5 @@
+mod rivers;
+
 use super::{DuelPangaeaGeography, SeaLevel, StockPangaea, largest_landmass};
 use crate::{
     geography::{ContinentId, ContinentStamp, lake_from_water_knowledge},
@@ -79,6 +81,7 @@ pub(super) fn generate(board: &mut Board, config: &GameConfig) -> Option<StockPa
     let duel_geography = (config.map_size == MapSize::Duel).then(|| {
         let continent = stamp_duel_continent(board, &mut rng);
         let volcanoes = place_duel_volcanoes(board, &land, options.world_age, &mut rng);
+        rivers::generate(board, &mut rng);
         DuelPangaeaGeography {
             continent,
             volcanoes,
@@ -1309,6 +1312,7 @@ mod tests {
         };
         let mut rules = crate::content::stock_ruleset();
         let game = new_game(&rules, config.clone()).unwrap();
+        rivers::tests::assert_fixture_rivers(&game.board);
         let coast = |board: &Board| {
             height_checksums(44, 26, |x, y| {
                 u8::from(board.plots[y * 44 + x].terrain == Terrain::Coast)

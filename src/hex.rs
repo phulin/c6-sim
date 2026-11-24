@@ -9,6 +9,81 @@ pub(crate) fn river_edge(a: PlotId, b: PlotId) -> RiverEdge {
     (a.min(b), a.max(b))
 }
 
+/// The three sides stored by the owning plot of a generated river edge.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
+pub(crate) enum RiverSide {
+    East,
+    Southeast,
+    Southwest,
+}
+
+impl RiverSide {
+    const fn direction(self) -> usize {
+        match self {
+            Self::East => 0,
+            Self::Southeast => 1,
+            Self::Southwest => 2,
+        }
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub(crate) enum RiverFlow {
+    North,
+    Northeast,
+    Southeast,
+    South,
+    Southwest,
+    Northwest,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
+pub(crate) struct OwnedRiverEdge {
+    pub owner: PlotId,
+    pub side: RiverSide,
+}
+
+impl OwnedRiverEdge {
+    pub(crate) fn opposite(self, board: &Board) -> Option<PlotId> {
+        board.id_at(board.hex(self.owner)?.neighbor(self.side.direction()))
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(untagged)]
+pub(crate) enum RiverRegistration {
+    Shared(RiverEdge, RiverId),
+    Directed {
+        edge: OwnedRiverEdge,
+        flow: RiverFlow,
+        river: RiverId,
+    },
+}
+
+impl RiverRegistration {
+    pub(crate) fn river(self) -> RiverId {
+        match self {
+            Self::Shared(_, river) | Self::Directed { river, .. } => river,
+        }
+    }
+
+    pub(crate) fn banks(self, board: &Board) -> [Option<PlotId>; 2] {
+        match self {
+            Self::Shared((a, b), _) => [Some(a), Some(b)],
+            Self::Directed { edge, .. } => [Some(edge.owner), edge.opposite(board)],
+        }
+    }
+
+    fn shared(self, board: &Board) -> Option<(RiverEdge, RiverId)> {
+        match self {
+            Self::Shared(edge, river) => Some((edge, river)),
+            Self::Directed { edge, river, .. } => {
+                Some((river_edge(edge.owner, edge.opposite(board)?), river))
+            }
+        }
+    }
+}
+
 /// Axial coordinates. Board storage uses odd-row horizontal offset coordinates.
 #[derive(
     Clone, Copy, Debug, Default, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize,
@@ -207,7 +282,11 @@ pub struct Board {
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     rivers: Vec<(RiverId, Vec<PlotId>)>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
-    river_registrations: Vec<(RiverEdge, RiverId)>,
+    river_registrations: Vec<RiverRegistration>,
+    /// Live flags may survive without a second bank. River registrations
+    /// retain their original order and membership after terrain conversion.
+    #[serde(default, skip_serializing_if = "BTreeSet::is_empty")]
+    native_river_flags: BTreeSet<OwnedRiverEdge>,
     #[serde(skip)]
     rivers_by_plot: OnceLock<Arc<BTreeMap<PlotId, PlotRivers>>>,
 }
@@ -228,6 +307,7 @@ impl Board {
             cliff_edges: Default::default(),
             rivers: Vec::new(),
             river_registrations: Vec::new(),
+            native_river_flags: BTreeSet::new(),
             rivers_by_plot: OnceLock::new(),
         }
     }
@@ -276,19 +356,22 @@ impl Board {
             self.river_edges.insert(edge);
         } else {
             self.river_edges.remove(&edge);
-            if let Some(index) = self
-                .river_registrations
-                .iter()
-                .position(|&(registered, _)| registered == edge)
-            {
-                self.river_registrations.remove(index);
-                self.rivers_by_plot.take();
-            }
+            self.river_registrations.retain(|&registration| {
+                !matches!(registration, RiverRegistration::Shared(registered, _) if registered == edge)
+            });
+            let geometry = self.geometry();
+            self.native_river_flags.retain(|flag| {
+                let other = geometry.id_at(
+                    geometry
+                        .hex(flag.owner)
+                        .unwrap()
+                        .neighbor(flag.side.direction()),
+                );
+                other.is_none_or(|other| river_edge(flag.owner, other) != edge)
+            });
+            self.rivers_by_plot.take();
         }
-        for id in [a, b] {
-            let river = self.has_river(id);
-            self.plots[id.0 as usize].river = river;
-        }
+        self.refresh_river_flags([a, b]);
         true
     }
 
@@ -297,6 +380,7 @@ impl Board {
         self.river_edges.clear();
         self.rivers.clear();
         self.river_registrations.clear();
+        self.native_river_flags.clear();
         self.rivers_by_plot.take();
         for plot in &mut self.plots {
             plot.river = false;
@@ -311,19 +395,77 @@ impl Board {
         }
         self.register_river(id);
         let edge = river_edge(a, b);
-        if let Some(index) = self
-            .river_registrations
-            .iter()
-            .position(|&(registered, _)| registered == edge)
-        {
-            if self.river_registrations[index].1 == id {
+        if let Some(index) = self.river_registrations.iter().position(
+            |&registered| matches!(registered, RiverRegistration::Shared(key, _) if key == edge),
+        ) {
+            if self.river_registrations[index] == RiverRegistration::Shared(edge, id) {
                 return true;
             }
             self.river_registrations.remove(index);
         }
-        self.river_registrations.push((edge, id));
+        self.river_registrations
+            .push(RiverRegistration::Shared(edge, id));
         self.rivers_by_plot.take();
         true
+    }
+
+    /// Add a generated membership in flow order and activate its physical flag.
+    pub(crate) fn register_native_river_edge(
+        &mut self,
+        edge: OwnedRiverEdge,
+        flow: RiverFlow,
+        river: RiverId,
+    ) {
+        assert!(self.get(edge.owner).is_some());
+        self.register_river(river);
+        self.river_registrations
+            .push(RiverRegistration::Directed { edge, flow, river });
+        self.rivers_by_plot.take();
+        if !self.native_river_flags.insert(edge) {
+            return;
+        }
+
+        let other = edge.opposite(self);
+        if let Some(other) = other
+            && !crate::query::is_water(&self.plots[edge.owner.0 as usize])
+            && !crate::query::is_water(&self.plots[other.0 as usize])
+        {
+            self.river_edges.insert(river_edge(edge.owner, other));
+        }
+        self.refresh_river_flags([Some(edge.owner), other].into_iter().flatten());
+    }
+
+    /// Land converted to water loses incident generated flags while rivers
+    /// retain the ordered membership recorded when their routes were made.
+    pub(crate) fn clear_native_river_flags_at(&mut self, plot: PlotId) {
+        let incident: Vec<_> = self
+            .native_river_flags
+            .iter()
+            .copied()
+            .filter_map(|edge| {
+                let other = edge.opposite(self);
+                (edge.owner == plot || other == Some(plot)).then_some((edge, other))
+            })
+            .collect();
+        for (edge, other) in incident {
+            self.native_river_flags.remove(&edge);
+            if let Some(other) = other {
+                let shared = river_edge(edge.owner, other);
+                if !self.river_registrations.iter().any(|&registration| {
+                    matches!(registration, RiverRegistration::Shared(registered, _) if registered == shared)
+                }) {
+                    self.river_edges.remove(&shared);
+                }
+            }
+            self.refresh_river_flags([Some(edge.owner), other].into_iter().flatten());
+        }
+    }
+
+    fn refresh_river_flags(&mut self, plots: impl IntoIterator<Item = PlotId>) {
+        for id in plots {
+            let river = self.has_river(id);
+            self.plots[id.0 as usize].river = river;
+        }
     }
 
     /// Create an explicit river in map order. An existing identity retains its position.
@@ -376,21 +518,20 @@ impl Board {
             .map(|(id, members)| (*id, members.as_slice()))
     }
 
-    /// The explicit identity on a shared river edge, in either endpoint order.
+    /// The first registered identity on a shared edge, in either endpoint order.
     pub fn river_id(&self, a: PlotId, b: PlotId) -> Option<RiverId> {
         let edge = river_edge(a, b);
-        self.river_registrations
-            .iter()
-            .find_map(|&(registered, id)| (registered == edge).then_some(id))
+        self.shared_river_registrations()
+            .find_map(|(registered, id)| (registered == edge).then_some(id))
     }
 
-    /// Distinct explicit river identities in the order of their earliest remaining edge at the plot.
+    /// Distinct river identities in the order of their first registered sides at the plot.
     pub fn river_ids_at(&self, plot: PlotId) -> &[RiverId] {
         self.rivers_at(plot)
             .map_or(&[], |rivers| rivers.ids.as_slice())
     }
 
-    /// Opposite endpoints and identities in edge registration order.
+    /// Registered opposite endpoints and identities in edge registration order.
     pub(crate) fn river_crossings_at(&self, plot: PlotId) -> &[(PlotId, RiverId)] {
         self.rivers_at(plot)
             .map_or(&[], |rivers| rivers.crossings.as_slice())
@@ -400,10 +541,17 @@ impl Board {
         self.rivers_by_plot
             .get_or_init(|| {
                 let mut index = BTreeMap::<PlotId, PlotRivers>::new();
-                for &((a, b), river) in &self.river_registrations {
-                    for (bank, opposite) in [(a, b), (b, a)] {
-                        let rivers = index.entry(bank).or_default();
-                        rivers.crossings.push((opposite, river));
+                for &registration in &self.river_registrations {
+                    if let Some(((a, b), river)) = registration.shared(self) {
+                        for (bank, opposite) in [(a, b), (b, a)] {
+                            let rivers = index.entry(bank).or_default();
+                            rivers.crossings.push((opposite, river));
+                            if !rivers.ids.contains(&river) {
+                                rivers.ids.push(river);
+                            }
+                        }
+                    } else if let RiverRegistration::Directed { edge, river, .. } = registration {
+                        let rivers = index.entry(edge.owner).or_default();
                         if !rivers.ids.contains(&river) {
                             rivers.ids.push(river);
                         }
@@ -414,15 +562,59 @@ impl Board {
             .get(&plot)
     }
 
-    pub(crate) fn river_registrations(&self) -> &[(RiverEdge, RiverId)] {
+    pub(crate) fn river_registrations(&self) -> &[RiverRegistration] {
         &self.river_registrations
+    }
+
+    pub(crate) fn shared_river_registrations(&self) -> impl Iterator<Item = (RiverEdge, RiverId)> {
+        self.river_registrations
+            .iter()
+            .filter_map(|&registration| registration.shared(self))
+    }
+
+    pub(crate) fn has_active_river_registration(&self, registration: RiverRegistration) -> bool {
+        match registration {
+            RiverRegistration::Shared((a, b), _) => self.is_river_crossing(a, b),
+            RiverRegistration::Directed { edge, .. } => {
+                self.native_river_flags.contains(&edge)
+                    && edge.opposite(self).map_or_else(
+                        || self.has_border_river(edge.owner),
+                        |other| self.is_river_crossing(edge.owner, other),
+                    )
+            }
+        }
+    }
+
+    pub(crate) fn active_river_sides_at(&self, plot: PlotId, river: RiverId) -> usize {
+        self.river_registrations
+            .iter()
+            .copied()
+            .filter(|&registration| {
+                registration.river() == river
+                    && registration.banks(self).contains(&Some(plot))
+                    && self.has_active_river_registration(registration)
+            })
+            .count()
+    }
+
+    pub(crate) fn native_river_flags(&self) -> &BTreeSet<OwnedRiverEdge> {
+        &self.native_river_flags
+    }
+
+    pub(crate) fn has_border_river(&self, id: PlotId) -> bool {
+        self.get(id)
+            .is_some_and(|plot| !crate::query::is_water(plot))
+            && self
+                .native_river_flags
+                .iter()
+                .any(|&edge| edge.owner == id && edge.opposite(self).is_none())
     }
 
     pub fn is_river_crossing(&self, a: PlotId, b: PlotId) -> bool {
         self.river_edges.contains(&river_edge(a, b))
     }
     pub fn has_river(&self, id: PlotId) -> bool {
-        self.river_edges.iter().any(|&(a, b)| a == id || b == id)
+        self.river_edges.iter().any(|&(a, b)| a == id || b == id) || self.has_border_river(id)
     }
     /// A physical shared shoreline edge; either endpoint order is accepted.
     /// Invalid, nonadjacent and non-hill/Coast additions are rejected unchanged.
@@ -488,6 +680,95 @@ mod tests {
             assert_eq!(n.len(), unique.len());
         }
     }
+    #[test]
+    fn generated_river_membership_survives_loss_of_live_flags() {
+        let mut board = Board::new(8, 8, true, Default::default());
+        let owner = PlotId(3);
+        let opposite = PlotId(4);
+        let edge = OwnedRiverEdge {
+            owner,
+            side: RiverSide::East,
+        };
+        let border = OwnedRiverEdge {
+            owner,
+            side: RiverSide::Southeast,
+        };
+        let first = RiverId(13);
+        let second = RiverId(14);
+        board.register_native_river_edge(edge, RiverFlow::North, first);
+        board.register_native_river_edge(edge, RiverFlow::South, second);
+        board.register_native_river_edge(border, RiverFlow::Northeast, second);
+        assert_eq!(board.river_edges.len(), 1);
+        assert_eq!(board.river_ids_at(owner), [first, second]);
+        assert_eq!(board.river_ids_at(opposite), [first, second]);
+        assert_eq!(board.river_id(owner, opposite), Some(first));
+        assert_eq!(
+            board.river_crossings_at(owner),
+            [(opposite, first), (opposite, second)]
+        );
+        assert!(board.has_border_river(owner));
+        assert!(board.get(owner).unwrap().river);
+        assert!(board.get(opposite).unwrap().river);
+
+        let json = serde_json::to_string(&board).unwrap();
+        let mut board: Board = serde_json::from_str(&json).unwrap();
+        assert!(board.has_border_river(owner));
+
+        board.clear_native_river_flags_at(owner);
+        board.get_mut(owner).unwrap().terrain = crate::model::Terrain::Coast;
+        assert_eq!(board.river_registrations().len(), 3);
+        assert_eq!(board.river_id(owner, opposite), Some(first));
+        assert_eq!(board.river_ids_at(opposite), [first, second]);
+        assert!(!board.is_river_crossing(owner, opposite));
+        assert!(!board.has_border_river(owner));
+        assert!(!board.get(owner).unwrap().river);
+        assert!(!board.get(opposite).unwrap().river);
+
+        board.clear_rivers();
+        assert!(board.river_registrations().is_empty());
+        assert!(board.native_river_flags().is_empty());
+    }
+
+    #[test]
+    fn river_mouth_registration_on_a_coast_has_no_land_crossing() {
+        let mut board = Board::new(8, 8, true, Default::default());
+        let owner = PlotId(12);
+        let coast = PlotId(13);
+        board.get_mut(coast).unwrap().terrain = crate::model::Terrain::Coast;
+        let edge = OwnedRiverEdge {
+            owner,
+            side: RiverSide::East,
+        };
+        let river = RiverId(17);
+        board.register_native_river_edge(edge, RiverFlow::North, river);
+
+        assert_eq!(board.river_id(owner, coast), Some(river));
+        assert!(board.native_river_flags().contains(&edge));
+        assert!(!board.is_river_crossing(owner, coast));
+        assert!(!board.get(owner).unwrap().river);
+        assert!(!board.get(coast).unwrap().river);
+    }
+
+    #[test]
+    fn legacy_river_registration_tuples_keep_authored_replacement_order() {
+        let a = PlotId(0);
+        let b = PlotId(1);
+        let mut board = Board::new(5, 5, false, Default::default());
+        assert!(board.set_river_id(a, b, RiverId(7)));
+        let snapshot = serde_json::to_value(&board).unwrap();
+        assert_eq!(
+            snapshot["river_registrations"],
+            serde_json::json!([[[0, 1], 7]])
+        );
+        assert!(snapshot.get("native_river_flags").is_none());
+        let mut loaded: Board = serde_json::from_value(snapshot).unwrap();
+        loaded.clear_native_river_flags_at(a);
+        assert!(loaded.is_river_crossing(a, b));
+        assert!(loaded.set_river_id(b, a, RiverId(8)));
+        assert_eq!(loaded.river_ids_at(a), [RiverId(8)]);
+        assert_eq!(loaded.river_crossings_at(b), [(a, RiverId(8))]);
+    }
+
     #[test]
     fn explicit_river_ids_follow_active_edge_registration_order_on_both_banks() {
         let mut board = Board::new(5, 5, false, Default::default());

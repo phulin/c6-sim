@@ -162,19 +162,59 @@ fn validate_board(rules: &Ruleset, game: &Game) -> Result<(), String> {
         )?;
     }
     let mut registered_river_edges = BTreeSet::new();
-    for &(edge, id) in b.river_registrations() {
+    let mut registered_native_river_edges = BTreeSet::new();
+    for &registration in b.river_registrations() {
+        use crate::hex::{RiverFlow, RiverRegistration, RiverSide};
+        let valid = match registration {
+            RiverRegistration::Shared(edge, id) => {
+                b.river_edges.contains(&edge)
+                    && registered_river_edges.insert(edge)
+                    && river_ids.contains(&id)
+            }
+            RiverRegistration::Directed { edge, flow, river } => {
+                b.get(edge.owner).is_some()
+                    && matches!(
+                        (edge.side, flow),
+                        (RiverSide::East, RiverFlow::North | RiverFlow::South)
+                            | (
+                                RiverSide::Southeast,
+                                RiverFlow::Northeast | RiverFlow::Southwest
+                            )
+                            | (
+                                RiverSide::Southwest,
+                                RiverFlow::Southeast | RiverFlow::Northwest
+                            )
+                    )
+                    && registered_native_river_edges.insert((edge, river))
+                    && river_ids.contains(&river)
+            }
+        };
+        require(valid, "invalid or duplicate river edge registration")?;
+    }
+    let native_edges: BTreeSet<_> = registered_native_river_edges
+        .into_iter()
+        .map(|(edge, _)| edge)
+        .collect();
+    for &edge in b.native_river_flags() {
         require(
-            b.river_edges.contains(&edge)
-                && registered_river_edges.insert(edge)
-                && river_ids.contains(&id),
-            "river registration must reference a unique river edge and an existing river",
+            native_edges.contains(&edge),
+            "live native river flag is unregistered",
         )?;
+        if let Some(other) = edge.opposite(b)
+            && !crate::query::is_water(b.get(edge.owner).unwrap())
+            && !crate::query::is_water(b.get(other).unwrap())
+        {
+            require(
+                b.is_river_crossing(edge.owner, other),
+                "live native river flag lacks its land crossing",
+            )?;
+        }
     }
     let mut placed_wonders = BTreeSet::new();
     for (i, plot) in b.plots.iter().enumerate() {
         let id = PlotId(i as u32);
         require(
-            plot.river == river_plots.contains(&id),
+            plot.river == (river_plots.contains(&id) || b.has_border_river(id)),
             format!("plot {i}: inconsistent river flag"),
         )?;
         if let Some(owner) = plot.owner {

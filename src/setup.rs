@@ -475,6 +475,46 @@ fn seed_floodplains(
 ) {
     let network = RiverNetwork::for_board(&game.board);
     let ids = register_generated_rivers(&mut game.board, &network, edges);
+    let banks = edges.iter().flat_map(|&(a, b)| [a, b]).map(|plot| {
+        // Preserve the most-sides rule used by Dam placement on inferred Rivers.
+        let (component, _) = network.river_at(plot).unwrap();
+        (plot, ids[&component])
+    });
+    place_opening_floodplains(game, starts, start_banks, banks);
+}
+
+fn seed_stock_river_floodplains(game: &mut Game, starts: &[PlotId]) {
+    let board = &game.board;
+    let banks: Vec<_> = board
+        .river_registrations()
+        .iter()
+        .copied()
+        .filter(|registration| board.has_active_river_registration(*registration))
+        .flat_map(|registration| registration.banks(board).into_iter().flatten())
+        .filter_map(|plot| {
+            // The earliest explicit river wins a tie between rivers with
+            // the same number of live sides at this bank.
+            let river = board
+                .river_ids_at(plot)
+                .iter()
+                .copied()
+                .rev()
+                .map(|river| (river, board.active_river_sides_at(plot, river)))
+                .filter(|&(_, sides)| sides > 0)
+                .max_by_key(|&(_, sides)| sides)?
+                .0;
+            Some((plot, river))
+        })
+        .collect();
+    place_opening_floodplains(game, starts, &BTreeSet::new(), banks);
+}
+
+fn place_opening_floodplains(
+    game: &mut Game,
+    starts: &[PlotId],
+    start_banks: &BTreeSet<PlotId>,
+    banks: impl IntoIterator<Item = (PlotId, RiverId)>,
+) {
     let seed = game.map_seed.unwrap_or(game.seed);
     let eligible = |game: &Game, plot: PlotId| {
         let tile = game.board.get(plot).unwrap();
@@ -490,18 +530,12 @@ fn seed_floodplains(
     };
     let mut seen = BTreeSet::new();
     let mut floodplains = BTreeMap::<RiverId, Vec<PlotId>>::new();
-    for plot in edges
-        .iter()
-        .flat_map(|&(a, b)| [a, b])
-        .filter(|&plot| seen.insert(plot))
-    {
+    for (plot, river) in banks.into_iter().filter(|&(plot, _)| seen.insert(plot)) {
         if (start_banks.contains(&plot) || floodplain_rank(seed, plot).is_multiple_of(2))
             && eligible(game, plot)
         {
             game.board.get_mut(plot).unwrap().feature = Some(Feature::Floodplains);
-            // Preserve the most-sides rule used by Dam placement on inferred Rivers.
-            let (component, _) = network.river_at(plot).unwrap();
-            floodplains.entry(ids[&component]).or_default().push(plot);
+            floodplains.entry(river).or_default().push(plot);
         }
     }
     for (river, plots) in floodplains {
@@ -623,6 +657,7 @@ pub fn new_game_with_roster(
         let snow_line = map_options::generate_terrain(&mut board, &mask, &config, &mut rng.map);
         (mask, snow_line, None)
     };
+    let has_stock_rivers = duel_geography.is_some();
     let resource_names = crate::resources::ResourceTypeNames::new(rules);
     let mut resources = resource_options::ResourceDistribution::new(config.resources, &rng.map);
     let projection =
@@ -641,7 +676,9 @@ pub fn new_game_with_roster(
         {
             board.get_mut(id).unwrap().terrain = Terrain::Coast;
         }
-        if crate::query::is_passable_land(board.get(id).unwrap()) && rng.map.below(100).unwrap() < 9
+        if !has_stock_rivers
+            && crate::query::is_passable_land(board.get(id).unwrap())
+            && rng.map.below(100).unwrap() < 9
         {
             let neighbors = board.neighbors(id);
             if let Some(n) = rng.map.below(neighbors.len() as u32) {
@@ -726,13 +763,17 @@ pub fn new_game_with_roster(
     )?;
     start_positions::balance_land_starts(&mut board, rules, &starts);
     crate::cliffs::generate(&mut board, &mut rng.map);
-    let start_banks = seed_start_rivers(
-        &mut board,
-        &mut river_edges,
-        &starts,
-        roster.len(),
-        config.map_seed.unwrap_or(config.seed),
-    );
+    let start_banks = if has_stock_rivers {
+        BTreeSet::new()
+    } else {
+        seed_start_rivers(
+            &mut board,
+            &mut river_edges,
+            &starts,
+            roster.len(),
+            config.map_seed.unwrap_or(config.seed),
+        )
+    };
     if config.max_religions == Some(0) {
         return Err("religion limit must be positive".into());
     }
@@ -1035,7 +1076,11 @@ pub fn new_game_with_roster(
     if config.tribal_villages {
         crate::npc::seed_villages(&mut game, &starts, config.major_players as usize);
     }
-    seed_floodplains(&mut game, &starts, &start_banks, &river_edges);
+    if has_stock_rivers {
+        seed_stock_river_floodplains(&mut game, &starts);
+    } else {
+        seed_floodplains(&mut game, &starts, &start_banks, &river_edges);
+    }
     config.start_position.enrich(
         &mut game.board,
         rules,
