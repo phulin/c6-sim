@@ -9,23 +9,61 @@ use crate::{
     query::is_water,
     rng::Rng,
     setup::resource_options::stock_budgets::{
-        ResourcePass, SeaResourceBand, SeaResourceSlots, StockResourceBudgets,
+        SeaPlacementPass, SeaResourceBand, SeaResourceSlots, StockResourceBudgets,
     },
 };
 use std::collections::{BTreeMap, BTreeSet};
 
 /// Run immediately after Land Luxuries, while every existing deposit has quantity one.
-/// `adjacency_adjustment` is the resolved stock adjustment for the resource setting.
 pub(super) fn place(
     board: &mut Board,
     wonders: &BTreeMap<WonderId, WonderInstance>,
     starts: &BTreeSet<PlotId>,
     budgets: &StockResourceBudgets,
     slots: SeaResourceSlots,
-    adjacency_adjustment: f64,
     rng: &mut Rng,
 ) -> Vec<(PlotId, ResourceKind)> {
-    let mut remaining = ResourcePass::SeaLuxury.catalog().to_vec();
+    place_banded(
+        SeaPlacementPass::Luxury,
+        board,
+        wonders,
+        starts,
+        budgets,
+        slots,
+        rng,
+    )
+}
+
+/// Run immediately after Land Strategics, while every existing deposit has quantity one.
+pub(super) fn place_strategics(
+    board: &mut Board,
+    wonders: &BTreeMap<WonderId, WonderInstance>,
+    starts: &BTreeSet<PlotId>,
+    budgets: &StockResourceBudgets,
+    slots: SeaResourceSlots,
+    rng: &mut Rng,
+) -> Vec<(PlotId, ResourceKind)> {
+    place_banded(
+        SeaPlacementPass::Strategic,
+        board,
+        wonders,
+        starts,
+        budgets,
+        slots,
+        rng,
+    )
+}
+
+fn place_banded(
+    pass: SeaPlacementPass,
+    board: &mut Board,
+    wonders: &BTreeMap<WonderId, WonderInstance>,
+    starts: &BTreeSet<PlotId>,
+    budgets: &StockResourceBudgets,
+    slots: SeaResourceSlots,
+    rng: &mut Rng,
+) -> Vec<(PlotId, ResourceKind)> {
+    let mut remaining = pass.catalog().to_vec();
     let mut catalog = Vec::with_capacity(remaining.len());
     while !remaining.is_empty() {
         let index = rng.native_below(remaining.len() as u16) as usize;
@@ -33,28 +71,27 @@ pub(super) fn place(
     }
 
     let mut placements = Vec::new();
-    let coast_plots = count_coast(board);
-    let Some(base) = budgets.sea_luxury_base(coast_plots, slots) else {
+    let Some(base) = budgets.sea_occurrence(pass, count_coast(board), slots) else {
         return placements;
     };
     let bound = (15.0 * base + 300.0) as u16;
     let threshold = 85.0 + 5.0 * base;
-    let mut preserve_head = slots.luxury % 2 != 0;
+    let adjacency_factor = budgets.sea_adjacency_factor(pass);
+    let slots = pass.slots(slots);
+    let mut preserve_head = slots % 2 != 0;
     let (width, height) = (board.width as usize, board.height as usize);
     let mut buffer = [PlotId(0); 6];
     for band in SeaResourceBand::ORDER {
-        for index in 0..SeaResourceSlots::per_band(slots.luxury) {
+        for index in 0..SeaResourceSlots::per_band(slots) {
             let Some(resource) = catalog.get(index).copied() else {
                 return placements;
             };
-            let quota = budgets
-                .sea_luxury(coast_plots, slots, resource)
-                .expect("Sea Luxury slots already checked");
-            let kind = quota.resource;
-            let frequency = resource.frequency();
+            let kind = resource.kind();
+            let frequency = pass.frequency_multiplier(resource);
+            let occurrence = base * frequency;
             let mut placed = 0;
             for (_, row, plot) in columns(width, height) {
-                if placed == quota.plots {
+                if f64::from(placed) > occurrence {
                     break;
                 }
                 if !band.contains_row(row as u32, board.height) {
@@ -65,12 +102,14 @@ pub(super) fn place(
                 if !eligible(board, plot, neighbors, &kind, wonders, starts) {
                     continue;
                 }
+                let roll = f64::from(rng.native_below(bound));
+                // Incoming and newly placed deposits each have quantity one.
                 let adjacent_quantity = neighbors
                     .iter()
                     .filter(|&&neighbor| board.get(neighbor).unwrap().resource.is_some())
                     .count();
-                let divisor = (1 + adjacent_quantity) as f64 * (3.0 + adjacency_adjustment);
-                let score = f64::from(rng.native_below(bound)) / divisor;
+                let divisor = (1 + adjacent_quantity) as f64 * adjacency_factor;
+                let score = roll / divisor;
                 if score * frequency >= threshold {
                     board.get_mut(plot).unwrap().resource = Some(kind.clone());
                     placements.push((plot, kind.clone()));
@@ -122,7 +161,7 @@ fn eligible(
     }
     let bare_coast = tile.terrain == Terrain::Coast && tile.feature.is_none();
     match resource.as_str() {
-        "pearls" => bare_coast,
+        "pearls" | "oil" => bare_coast,
         "whales" => {
             bare_coast
                 && lake_from_water_knowledge(board.geometry(), plot, |id| {
@@ -136,7 +175,7 @@ fn eligible(
                     .any(|&neighbor| !is_water(board.get(neighbor).unwrap()))
         }
         "turtles" => tile.feature == Some(Feature::Reef),
-        _ => unreachable!("unknown stock sea luxury"),
+        _ => unreachable!("unknown stock sea luxury or strategic"),
     }
 }
 
@@ -169,9 +208,9 @@ pub(super) mod tests {
         }
     }
 
-    fn budgets() -> StockResourceBudgets {
+    fn budgets(setting: Resources) -> StockResourceBudgets {
         StockResourceBudgets::new(
-            Resources::Standard,
+            setting,
             MapProfile::Pangaea,
             StartPosition::Standard,
             &mut Rng::stock_gameplay(0),
@@ -181,16 +220,15 @@ pub(super) mod tests {
     fn placements(
         board: &mut Board,
         luxury_slots: usize,
-        adjustment: f64,
+        setting: Resources,
         rng: &mut Rng,
     ) -> Vec<(PlotId, ResourceKind)> {
         place(
             board,
             &BTreeMap::new(),
             &BTreeSet::new(),
-            &budgets(),
+            &budgets(setting),
             slots(luxury_slots),
-            adjustment,
             rng,
         )
     }
@@ -211,8 +249,21 @@ pub(super) mod tests {
     fn shuffles_the_whole_catalog_even_with_no_slots() {
         let mut rng = Rng::stock_gameplay(7);
         let mut board = board(Terrain::Coast);
-        assert!(placements(&mut board, 0, 0.0, &mut rng).is_empty());
+        assert!(placements(&mut board, 0, Resources::Standard, &mut rng).is_empty());
         assert_draw_count(rng, 7, 4);
+        let mut rng = Rng::stock_gameplay(7);
+        assert!(
+            place_strategics(
+                &mut board,
+                &BTreeMap::new(),
+                &BTreeSet::new(),
+                &budgets(Resources::Standard),
+                slots(1),
+                &mut rng,
+            )
+            .is_empty()
+        );
+        assert_draw_count(rng, 7, 1);
     }
 
     #[test]
@@ -226,7 +277,7 @@ pub(super) mod tests {
         reef(&mut board, 25);
         reef(&mut board, 38);
         assert_eq!(
-            placements(&mut board, 1, 0.0, &mut rng),
+            placements(&mut board, 1, Resources::Standard, &mut rng),
             [
                 (PlotId(19), "turtles".into()),
                 (PlotId(25), "turtles".into())
@@ -242,7 +293,7 @@ pub(super) mod tests {
         // A failed polarward pass leaves Turtles at the head for the equatorial pass.
         let mut rng = Rng::stock_gameplay(7);
         assert_eq!(
-            placements(&mut failure, 2, 0.0, &mut rng),
+            placements(&mut failure, 2, Resources::Standard, &mut rng),
             [(PlotId(25), "turtles".into())]
         );
         assert_draw_count(rng, 7, 5);
@@ -252,7 +303,7 @@ pub(super) mod tests {
         failure.get_mut(PlotId(25)).unwrap().resource = None;
         let mut rng = Rng::stock_gameplay(7);
         assert_eq!(
-            placements(&mut failure, 2, -1.5, &mut rng),
+            placements(&mut failure, 2, Resources::Abundant, &mut rng),
             [(PlotId(7), "turtles".into()), (PlotId(28), "pearls".into())]
         );
         assert_draw_count(rng, 7, 6);
@@ -267,7 +318,7 @@ pub(super) mod tests {
         board.get_mut(PlotId(8)).unwrap().resource = Some("amber".into());
         let mut rng = Rng::stock_gameplay(7);
         assert_eq!(
-            placements(&mut board, 1, 0.0, &mut rng),
+            placements(&mut board, 1, Resources::Standard, &mut rng),
             [(PlotId(46), "turtles".into())]
         );
         assert_draw_count(rng, 7, 6);
@@ -304,10 +355,12 @@ pub(super) mod tests {
             )
         };
         assert!(allows(&board, "pearls", &wonders, &starts));
+        assert!(allows(&board, "oil", &wonders, &starts));
         assert!(!allows(&board, "whales", &wonders, &starts));
         assert!(allows(&board, "amber", &wonders, &starts));
         reef(&mut board, plot.0);
         assert!(allows(&board, "turtles", &wonders, &starts));
+        assert!(!allows(&board, "oil", &wonders, &starts));
         assert!(!allows(&board, "pearls", &wonders, &starts));
         assert!(!allows(&board, "amber", &wonders, &starts));
         board.get_mut(plot).unwrap().feature = Some(Feature::Woods);
@@ -346,6 +399,8 @@ pub(super) mod tests {
         }
         assert!(allows(&board, "whales", &wonders, &starts));
         assert!(!allows(&board, "amber", &wonders, &starts));
+        board.get_mut(plot).unwrap().terrain = Terrain::Ocean;
+        assert!(!allows(&board, "oil", &wonders, &starts));
     }
 
     pub(in crate::setup::map_profiles::stock_pangaea) struct WetDuelSeaLuxuryEntry {
@@ -409,7 +464,9 @@ pub(super) mod tests {
         } = wet_duel_at_sea_luxury_entry();
         assert_eq!(stamps.len(), 1);
         let slots = SeaResourceSlots::for_map(MapProfile::Pangaea, MapSize::Duel).unwrap();
-        let base = budgets.sea_luxury_base(count_coast(&board), slots).unwrap();
+        let base = budgets
+            .sea_occurrence(SeaPlacementPass::Luxury, count_coast(&board), slots)
+            .unwrap();
         assert_eq!((15.0 * base + 300.0) as u16, 373);
         let mut placed = place(
             &mut board,
@@ -417,7 +474,6 @@ pub(super) mod tests {
             &BTreeSet::new(),
             &budgets,
             slots,
-            0.0,
             &mut rng,
         );
         assert_eq!(rng.state, 0x87b4_597b);

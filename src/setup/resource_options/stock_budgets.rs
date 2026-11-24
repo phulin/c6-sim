@@ -111,6 +111,35 @@ impl ResourcePass {
     }
 }
 
+#[derive(Clone, Copy)]
+pub(in crate::setup) enum SeaPlacementPass {
+    Luxury,
+    Strategic,
+}
+
+impl SeaPlacementPass {
+    pub(in crate::setup) fn catalog(self) -> &'static [StockResource] {
+        match self {
+            Self::Luxury => ResourcePass::SeaLuxury.catalog(),
+            Self::Strategic => ResourcePass::SeaStrategic.catalog(),
+        }
+    }
+
+    pub(in crate::setup) fn slots(self, slots: SeaResourceSlots) -> usize {
+        match self {
+            Self::Luxury => slots.luxury,
+            Self::Strategic => slots.strategic,
+        }
+    }
+
+    pub(in crate::setup) fn frequency_multiplier(self, resource: StockResource) -> f64 {
+        match self {
+            Self::Luxury => resource.frequency(),
+            Self::Strategic => 1.0,
+        }
+    }
+}
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(in crate::setup) enum SeaResourceBand {
     Polarward,
@@ -249,41 +278,32 @@ impl StockResourceBudgets {
     }
 
     /// `coast_plots` counts all Coast globally except plots adjacent to Ice.
-    /// The inclusive cap is shared by invocations in both sea latitude bands.
-    pub(in crate::setup) fn sea_luxury(
+    pub(in crate::setup) fn sea_occurrence(
         &self,
-        coast_plots: usize,
-        slots: SeaResourceSlots,
-        resource: StockResource,
-    ) -> Option<ResourceQuota> {
-        let base = self.sea_luxury_base(coast_plots, slots)?;
-        Some(ResourceQuota::new(
-            resource,
-            (base * resource.frequency()) as usize + 1,
-        ))
-    }
-
-    pub(in crate::setup) fn sea_luxury_base(
-        &self,
+        pass: SeaPlacementPass,
         coast_plots: usize,
         slots: SeaResourceSlots,
     ) -> Option<f64> {
-        let per_band = SeaResourceSlots::per_band(slots.luxury);
+        let per_band = SeaResourceSlots::per_band(pass.slots(slots));
+        let (share, divisor) = match pass {
+            SeaPlacementPass::Luxury => (LUXURY_SHARE, 2.0),
+            SeaPlacementPass::Strategic => (STRATEGIC_SHARE, 12.0),
+        };
         (per_band != 0)
-            .then(|| self.density * coast_plots as f64 * LUXURY_SHARE / per_band as f64 / 2.0)
+            .then(|| self.density * coast_plots as f64 * share / per_band as f64 / divisor)
     }
 
-    pub(in crate::setup) fn sea_strategic(
-        &self,
-        coast_plots: usize,
-        slots: SeaResourceSlots,
-    ) -> Option<ResourceQuota> {
-        let per_band = SeaResourceSlots::per_band(slots.strategic);
-        if per_band == 0 {
-            return None;
+    pub(in crate::setup) fn sea_adjacency_factor(&self, pass: SeaPlacementPass) -> f64 {
+        if self.density > 0.30 {
+            1.5
+        } else if self.density == 0.30 {
+            3.0
+        } else {
+            match pass {
+                SeaPlacementPass::Luxury => 4.0,
+                SeaPlacementPass::Strategic => 2.5,
+            }
         }
-        let base = self.density * coast_plots as f64 * STRATEGIC_SHARE / per_band as f64 / 12.0;
-        Some(ResourceQuota::new(SEA_STRATEGICS[0], base as usize + 1))
     }
 
     /// Count each currently vacant plot globally that accepts any land bonus type.
@@ -388,6 +408,19 @@ mod tests {
                 &mut rng,
             );
             assert_eq!(budgets.density, f64::from(26 + draw) / 100.0);
+            let (luxury_factor, strategic_factor) = match draw {
+                0..=3 => (4.0, 2.5),
+                4 => (3.0, 3.0),
+                _ => (1.5, 1.5),
+            };
+            assert_eq!(
+                budgets.sea_adjacency_factor(SeaPlacementPass::Luxury),
+                luxury_factor
+            );
+            assert_eq!(
+                budgets.sea_adjacency_factor(SeaPlacementPass::Strategic),
+                strategic_factor
+            );
             assert_eq!(rng, expected);
         }
         assert!(seen.into_iter().all(|seen| seen));
@@ -500,8 +533,9 @@ mod tests {
     }
 
     #[test]
-    fn sea_slots_and_inclusive_caps_depend_on_profile_and_size() {
+    fn sea_slots_and_occurrences_depend_on_profile_and_size() {
         use MapSize::*;
+        use SeaPlacementPass::{Luxury, Strategic};
         for (profile, expected) in [
             (MapProfile::Pangaea, [1, 1, 1, 2, 2, 2]),
             (MapProfile::Continents, [1, 2, 2, 2, 3, 3]),
@@ -521,17 +555,19 @@ mod tests {
         }
 
         let continents = budgets(MapProfile::Continents, StartPosition::Standard);
-        let turtle = SEA_LUXURIES[3];
         let duel = SeaResourceSlots::for_map(MapProfile::Continents, Duel).unwrap();
         let huge = SeaResourceSlots::for_map(MapProfile::Continents, Huge).unwrap();
-        assert_eq!(continents.sea_luxury(200, duel, turtle).unwrap().plots, 29);
-        assert_eq!(continents.sea_luxury(200, huge, turtle).unwrap().plots, 15);
-        assert_eq!(continents.sea_luxury(0, huge, turtle).unwrap().plots, 1);
-        assert_eq!(
-            continents.sea_strategic(200, huge),
-            Some(ResourceQuota::new(SEA_STRATEGICS[0], 2))
-        );
-        assert_eq!(continents.sea_strategic(0, huge).unwrap().plots, 1);
+        for (pass, slots, occurrence) in [
+            (Luxury, duel, 5.799),
+            (Luxury, huge, 2.8995),
+            (Strategic, huge, 1.085),
+        ] {
+            let observed = continents.sea_occurrence(pass, 200, slots).unwrap();
+            assert!((observed - occurrence).abs() < 1e-12);
+            assert_eq!(continents.sea_occurrence(pass, 0, slots), Some(0.0));
+        }
+        assert_eq!(Luxury.frequency_multiplier(SEA_LUXURIES[3]), 5.0);
+        assert_eq!(Strategic.frequency_multiplier(SEA_STRATEGICS[0]), 1.0);
 
         let inland = budgets(MapProfile::InlandSea, StartPosition::Standard);
         for size in [Duel, Tiny, Small, Standard, Large, Huge] {
@@ -543,8 +579,8 @@ mod tests {
                     strategic: 0
                 }
             );
-            assert_eq!(inland.sea_luxury(200, slots, turtle), None);
-            assert_eq!(inland.sea_strategic(200, slots), None);
+            assert_eq!(inland.sea_occurrence(Luxury, 200, slots), None);
+            assert_eq!(inland.sea_occurrence(Strategic, 200, slots), None);
         }
     }
 
