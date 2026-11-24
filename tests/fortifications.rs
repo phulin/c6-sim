@@ -644,6 +644,7 @@ fn city_and_district_strength_use_eligible_owned_units_and_keep_history() {
 
     s.game.units.get_mut(guard).unwrap().embarked = true;
     assert_eq!(f::district_defense(&s.rules, &s.game, district), 1);
+    s.game.units.get_mut(guard).unwrap().embarked = false;
     tactics::on_unit_created(&s.rules, &mut s.game, guard);
     s.game.units.remove(guard);
     s.game.systems.tactics.units.remove(&guard);

@@ -1,6 +1,8 @@
 //! Field upgrade selection, admission, and replacement.
 #[path = "support/policy_configuration.rs"]
 mod configuration_fixture;
+#[path = "support/owner_activation.rs"]
+mod owner_activation;
 #[path = "support/upgrade_replacement.rs"]
 mod upgrade_replacement;
 use super::city_state_opening::found_city_state_capital;
@@ -11,7 +13,7 @@ use c6_sim::{
     engine::{AttackMode, AttackTarget},
     ids::{PlayerId, PlotId, UnitId},
     model::{
-        OriginalVegetation, PermanentUnitAbility, PlayerKind, StandingOrder, Terrain, Unit,
+        Era, OriginalVegetation, PermanentUnitAbility, PlayerKind, StandingOrder, Terrain, Unit,
         UnitActivity, VictoryConditions, VictoryKind, WaitingActivity, WaitingOperation,
     },
     rules::Ruleset,
@@ -279,6 +281,95 @@ fn stock_strategic_payment_uses_governing_city_territory() {
     assert_eq!(
         c6_sim::environment::cumulative_carbon_footprint(&sim.game, actor),
         footprint
+    );
+}
+
+#[test]
+fn embarked_field_upgrade_records_melee_and_ranged_history_independently() {
+    let (mut sim, actor, unit) = fixture();
+    let city = sim.game.players.get(actor).unwrap().cities[0];
+    let shore = sim.game.cities.get(city).unwrap().plot;
+    let coast = sim
+        .game
+        .board
+        .neighbors(shore)
+        .into_iter()
+        .find(|&plot| {
+            sim.game.board.get(plot).unwrap().owner == Some(actor)
+                && !sim.game.board.has_cliff(shore, plot)
+        })
+        .unwrap();
+    let tile = sim.game.board.get_mut(coast).unwrap();
+    tile.terrain = Terrain::Coast;
+    tile.hills = false;
+    tile.feature = None;
+    tile.resource = None;
+    tile.original_vegetation = OriginalVegetation::Absent;
+    let player = sim.game.players.get_mut(actor).unwrap();
+    player.era = Era::Medieval;
+    player.technologies.insert("shipbuilding".into());
+    unlock(&mut sim, actor, &["crossbowman"]);
+
+    sim.game.units.get_mut(unit).unwrap().kind = "archer".into();
+    tactics::on_unit_created(&sim.rules, &mut sim.game, unit);
+    tactics::grant_formation(
+        &sim.rules,
+        &mut sim.game,
+        unit,
+        tactics::Formation::CorpsOrFleet,
+    )
+    .unwrap();
+    refresh_visibility(&sim.rules, &mut sim.game);
+    sim.execute(actor, Command::MoveUnit { unit, to: coast })
+        .unwrap();
+    assert!(sim.game.units.get(unit).unwrap().embarked);
+    assert!(sim.player_view().unwrap().is_visible(coast));
+    owner_activation::next_activation(&mut sim, actor);
+    sim.game.units.get_mut(unit).unwrap().hp = 40;
+
+    let initial_defense = tactics::city_defense_strength(&sim.rules, &sim.game, city);
+    admitted(&sim, actor, unit, true);
+    let unit = upgrade_replacement::upgrade(&mut sim, actor, unit);
+    let crossbowman = sim.game.units.get(unit).unwrap();
+    assert_eq!(crossbowman.kind, "crossbowman");
+    assert_eq!(crossbowman.plot, coast);
+    assert!(crossbowman.embarked);
+    assert_eq!(crossbowman.hp, 40);
+    assert_eq!(tactics::formation(&sim.game, unit), 2);
+
+    let expected_melee = 15 + 10;
+    let expected_ranged = sim.rules.units["crossbowman"].ranged + 10;
+    let assert_history = |sim: &Simulator| {
+        assert_eq!(
+            sim.game.systems.tactics.strongest_melee[&actor],
+            expected_melee
+        );
+        assert_eq!(
+            sim.game.systems.tactics.strongest_ranged[&actor],
+            expected_ranged
+        );
+        assert_eq!(
+            tactics::city_ranged_strength(&sim.rules, &sim.game, city),
+            expected_ranged
+        );
+    };
+    assert_history(&sim);
+    let coastal_defense = tactics::city_defense_strength(&sim.rules, &sim.game, city);
+    assert!(coastal_defense > initial_defense);
+
+    owner_activation::next_activation(&mut sim, actor);
+    sim.execute(actor, Command::MoveUnit { unit, to: shore })
+        .unwrap();
+    assert!(!sim.game.units.get(unit).unwrap().embarked);
+    assert_history(&sim);
+    sim.game.units.get_mut(unit).unwrap().hp = 100;
+    sim.execute(actor, Command::DisbandUnit { unit }).unwrap();
+    let snapshot = sim.snapshot_json().unwrap();
+    let restored = Simulator::from_snapshot_json(sim.rules.clone(), &snapshot).unwrap();
+    assert_history(&restored);
+    assert_eq!(
+        tactics::city_defense_strength(&restored.rules, &restored.game, city),
+        coastal_defense
     );
 }
 
