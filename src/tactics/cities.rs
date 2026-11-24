@@ -6,7 +6,7 @@ pub fn formation_base_strength(game: &Game, id: UnitId) -> i32 {
     formation_strength(formation(game, id))
 }
 
-fn formation_strength(size: u8) -> i32 {
+pub(crate) fn formation_strength(size: u8) -> i32 {
     match size {
         2 => 10,
         3 => 17,
@@ -120,6 +120,17 @@ fn garrison_injury_reduction(rules: &Ruleset, game: &Game, id: UnitId, unit: &Un
     crate::query::injury_reduction_percent(rules, game, unit.owner)
 }
 
+fn wounded_garrison_strength(
+    rules: &Ruleset,
+    game: &Game,
+    (id, unit, strength): (UnitId, &Unit, i32),
+) -> CombatStrength {
+    CombatStrength::from(strength).with_injury(
+        100 - unit.hp.clamp(0, 100),
+        garrison_injury_reduction(rules, game, id, unit),
+    )
+}
+
 fn district_city_strength(rules: &Ruleset, district: &District) -> i32 {
     let kind = district.kind.as_str();
     let Some(definition) = rules.districts.get(kind) else {
@@ -160,17 +171,50 @@ fn city_defense(rules: &Ruleset, game: &Game, city: CityId) -> CombatStrength {
     };
     let residents = game.units.ids_at_plot_in_entry_order(c.plot);
     let garrison = strongest_city_garrison(rules, game, &residents, false);
-    let garrison_strength = garrison.map_or(0.into(), |(id, unit, strength)| {
-        CombatStrength::from(strength).with_injury(
-            100 - unit.hp.clamp(0, 100),
-            garrison_injury_reduction(rules, game, id, unit),
-        )
+    let garrison_strength = garrison.map_or(0.into(), |garrison| {
+        wounded_garrison_strength(rules, game, garrison)
     });
     let baseline = garrison_strength.max(historical_district_base_strength(game, c).into());
+    let modifiers = city_defense_modifiers(rules, game, city, c, p.kind, DefenseUse::Combat);
+    let damage_percent = (200 - c.hp.clamp(0, 200)) / 2;
+    let defense = baseline.with_modifiers(modifiers);
+    if damage_percent == 0 {
+        return defense;
+    }
+    let injury_reduction = strongest_city_garrison(rules, game, &residents, true)
+        .map_or(0, |(id, unit, _)| {
+            garrison_injury_reduction(rules, game, id, unit)
+        });
+    defense.with_injury(damage_percent, injury_reduction)
+}
+
+#[derive(Clone, Copy)]
+enum DefenseUse {
+    Combat,
+    Threat,
+}
+
+impl DefenseUse {
+    fn installed_bonus(self, value: i32) -> i64 {
+        i64::from(match self {
+            Self::Combat => value,
+            Self::Threat => value.max(0),
+        })
+    }
+}
+
+fn city_defense_modifiers(
+    rules: &Ruleset,
+    game: &Game,
+    city: CityId,
+    c: &City,
+    owner_kind: PlayerKind,
+    purpose: DefenseUse,
+) -> i64 {
     let districts = || c.districts.iter().filter_map(|id| game.districts.get(*id));
     let district_bonus = districts()
         .filter(|district| crate::production::district_operational(district))
-        .map(|district| i64::from(district_city_strength(rules, district)))
+        .map(|district| purpose.installed_bonus(district_city_strength(rules, district)))
         .sum::<i64>();
     let outer_bonus = if crate::fortifications::city_remaining(rules, game, city) > 0 {
         let wall_strength = districts()
@@ -182,13 +226,13 @@ fn city_defense(rules: &Ruleset, game: &Game, city: CityId) -> CombatStrength {
                     .map(|definition| (kind, definition))
             })
             .map(|(kind, definition)| {
-                i64::from(definition.outer_defense_strength.unwrap_or_else(|| {
+                purpose.installed_bonus(definition.outer_defense_strength.unwrap_or_else(|| {
                     3 * i32::from(crate::fortifications::wall_family(rules, kind))
                 }))
             })
             .sum::<i64>();
         wall_strength
-            + if wall_strength > 0 {
+            + if wall_strength > 0 || matches!(purpose, DefenseUse::Threat) {
                 i64::from(crate::modifier::city_policy_defense_strength(
                     rules, game, city,
                 ))
@@ -198,7 +242,7 @@ fn city_defense(rules: &Ruleset, game: &Game, city: CityId) -> CombatStrength {
     } else {
         0
     };
-    let envoy_bonus = if p.kind == PlayerKind::CityState {
+    let envoy_bonus = if owner_kind == PlayerKind::CityState {
         i64::from(
             game.players
                 .iter()
@@ -210,21 +254,42 @@ fn city_defense(rules: &Ruleset, game: &Game, city: CityId) -> CombatStrength {
     } else {
         0
     };
-    let modifiers = outer_bonus
+    outer_bonus
         + district_bonus
         + envoy_bonus
         + i64::from(crate::capital::palace_defense_strength(game, city))
-        + i64::from(crate::diplomacy::combat_bonus(game, city));
-    let damage_percent = (200 - c.hp.clamp(0, 200)) / 2;
-    let defense = baseline.with_modifiers(modifiers);
-    if damage_percent == 0 {
-        return defense;
-    }
-    let injury_reduction = strongest_city_garrison(rules, game, &residents, true)
-        .map_or(0, |(id, unit, _)| {
-            garrison_injury_reduction(rules, game, id, unit)
-        });
-    defense.with_injury(damage_percent, injury_reduction)
+        + i64::from(crate::diplomacy::combat_bonus(game, city))
+}
+
+pub(crate) struct CityDefenseForThreat {
+    pub(crate) without_garrison: i32,
+    pub(crate) modifiers_with_garrison: CombatStrength,
+}
+
+pub(crate) fn city_defense_for_threat(
+    rules: &Ruleset,
+    game: &Game,
+    city: CityId,
+) -> Option<CityDefenseForThreat> {
+    let c = game.cities.get(city)?;
+    let owner = game.players.get(c.owner)?;
+    let baseline = historical_district_base_strength(game, c);
+    let modifiers = city_defense_modifiers(rules, game, city, c, owner.kind, DefenseUse::Threat);
+    let without_garrison = CombatStrength::from(baseline)
+        .with_modifiers(modifiers)
+        .rounded();
+    let residents = game.units.ids_at_plot_in_entry_order(c.plot);
+    let garrison = strongest_city_garrison(rules, game, &residents, false);
+    let garrison_strength = garrison.map_or(baseline.into(), |garrison| {
+        wounded_garrison_strength(rules, game, garrison)
+    });
+    let modifiers_with_garrison = garrison_strength
+        .max(baseline.into())
+        .with_modifiers(modifiers - i64::from(baseline));
+    Some(CityDefenseForThreat {
+        without_garrison,
+        modifiers_with_garrison,
+    })
 }
 
 pub fn city_defense_strength(rules: &Ruleset, game: &Game, city: CityId) -> i32 {

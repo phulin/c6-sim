@@ -3,6 +3,7 @@ mod camp_placement;
 mod camps;
 pub(crate) mod captive_safety;
 pub(crate) mod city_state_improvements;
+pub(crate) mod city_state_threat;
 pub(crate) mod opening_combat;
 mod operations;
 mod rewards;
@@ -24,6 +25,7 @@ pub(crate) use camps::{
     seed_villages,
 };
 pub use camps::{on_round, on_unit_enter, place_camp, remove_camp, seed_map};
+pub use city_state_threat::CityStateThreats;
 pub use opening_combat::OpeningCombatKnowledge;
 pub(crate) use operations::on_pillage;
 pub use operations::{StockOperation, StockOperationKind, StockOperationStage, StockOperations};
@@ -167,6 +169,9 @@ pub struct State {
     /// Scout units whose first placement sight is waiting to be published.
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub scout_birth_sight: BTreeMap<UnitId, CampKind>,
+    /// Threat decisions published by the last CityBuild activation.
+    #[serde(default, skip_serializing_if = "CityStateThreats::is_empty")]
+    pub city_state_threats: CityStateThreats,
 }
 
 impl State {

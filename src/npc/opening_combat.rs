@@ -1,3 +1,4 @@
+use super::city_state_threat::TargetsUnitSighting;
 use crate::{
     ids::{PlayerId, PlotId, UnitId},
     model::{Game, PlayerKind, Unit, UnitKind},
@@ -384,6 +385,34 @@ fn combat_observation(
 fn active_knowledge(game: &Game, actor: PlayerId) -> Option<&Activation> {
     let active = game.systems.npc.opening_combat.as_ref()?.active.as_ref()?;
     (active.actor == actor && active.turn == game.turn).then_some(active)
+}
+
+pub(super) fn targets_sightings(
+    game: &Game,
+    actor: PlayerId,
+) -> Option<impl Iterator<Item = TargetsUnitSighting<'_>>> {
+    let activation = active_knowledge(game, actor)?;
+    if activation.scan_pending {
+        return None;
+    }
+    let records = game
+        .systems
+        .npc
+        .opening_combat
+        .as_ref()?
+        .observers
+        .get(&actor)?;
+    Some(records.0.values().flatten().filter_map(|sighting| {
+        let last_seen = sighting.last_seen.as_ref()?;
+        Some(TargetsUnitSighting {
+            owner: sighting.owner,
+            kind: &sighting.kind,
+            plot: last_seen.plot,
+            hp: last_seen.hp,
+            formation: last_seen.formation,
+            age: sighting.missed_scans,
+        })
+    }))
 }
 
 pub(crate) fn opening_warrior_count(game: &Game, actor: PlayerId) -> Option<u32> {
