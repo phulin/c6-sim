@@ -870,12 +870,7 @@ mod tests {
                 .iter()
                 .map(|boost| boost.key.as_str())
                 .collect::<Vec<_>>(),
-            [
-                "astrology",
-                "irrigation",
-                "foreign_trade",
-                "military_tradition"
-            ]
+            ["astrology", "foreign_trade", "military_tradition"]
         );
 
         let compiled = Compiled::new(&rules, &original);

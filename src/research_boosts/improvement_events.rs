@@ -1,4 +1,8 @@
-use super::{Condition, Evaluation, Metric, PlotSources, catalog, evaluate, grant_callback};
+use super::{
+    Evaluation, PlotSources,
+    catalog::{self, ResourceRequirement},
+    evaluate, grant_callback,
+};
 use crate::{content::STOCK_RULESET_ID, ids::PlotId, model::Game, rules::Ruleset};
 
 pub(crate) fn improvement_created(rules: &Ruleset, game: &mut Game, plot: PlotId) {
@@ -23,23 +27,30 @@ fn check_improvement_boosts(rules: &Ruleset, game: &mut Game, plot: PlotId, crea
     let Some(player) = super::stock_boost_player(game, owner) else {
         return;
     };
+    let has_revealed_resource = || {
+        tile.resource.as_deref().is_some_and(|resource| {
+            player.discovered.contains(&plot)
+                && player
+                    .known_plots
+                    .get(&plot)
+                    .is_some_and(|known| known.resource.as_deref() == Some(resource))
+                && crate::resources::resource_revealed(rules, game, owner, resource)
+        })
+    };
     let evaluation = Evaluation::new(rules, game, owner, player, PlotSources::Board, None);
-    let grants: Vec<_> = catalog::IMPROVEMENT_CREATION
+    let grants: Vec<_> = catalog::IMPROVEMENT_TRIGGERS
         .iter()
-        .filter_map(|&(kind, key)| catalog::automatic_entry(rules, kind, key))
-        .filter(|entry| match entry.condition {
-            Condition::AtLeast(Metric::UnpillagedImprovements(Some(kind)), _) => {
-                improvement.kind == *kind
-                    && (entry.key != "celestial_navigation"
-                        || player
-                            .known_plots
-                            .get(&plot)
-                            .and_then(|known| known.resource.as_deref())
-                            .is_some_and(|resource| {
-                                crate::resources::resource_revealed(rules, game, owner, resource)
-                            }))
+        .filter(|trigger| match &trigger.counted {
+            Some(counted) => {
+                improvement.kind == counted.kind
+                    && (matches!(counted.resource, ResourceRequirement::Unrestricted)
+                        || has_revealed_resource())
             }
-            _ => created,
+            None => created,
+        })
+        .filter_map(|trigger| {
+            let (kind, key) = trigger.research;
+            catalog::automatic_entry(rules, kind, key)
         })
         .filter(|entry| {
             entry.kind.can_receive_boost(player, entry.key)

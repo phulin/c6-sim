@@ -115,7 +115,8 @@ fn combat_history_survives_death_and_serialization_and_triggers_only_once() {
 }
 #[test]
 fn improvements_require_threshold_and_historical_farm_requires_resource() {
-    let (r, mut g, a, _) = fixture();
+    let (mut r, mut g, a, _) = fixture();
+    r.id = "authored".into();
     for n in 0..2 {
         let t = &mut g.board.plots[n];
         t.owner = Some(a);
@@ -757,6 +758,7 @@ fn public_engine_resource_farm_awards_once_and_completes_selected_research() {
     });
     let p = sim.game.players.get_mut(actor).unwrap();
     p.units.push(builder);
+    p.known_plots.get_mut(&plot).unwrap().resource = Some("wheat".into());
     p.technologies.insert("pottery".into());
     p.research.selected = Some("irrigation".into());
     p.research.investments.insert(
@@ -968,7 +970,12 @@ fn stock_steel_uses_owned_improvement_creation_and_the_current_coal_mine() {
 fn stock_mine_creation_and_repair_apply_their_own_boosts() {
     use c6_sim::Command;
 
-    for repair in [false, true] {
+    for (repair, resource) in [
+        (false, None),
+        (true, None),
+        (false, Some("copper")),
+        (true, Some("copper")),
+    ] {
         let (mut sim, actor, [city, _]) = public_engine_with_two_cities();
         let city = sim.game.cities.get(city).unwrap();
         let mut plots = city.territory.iter().copied().filter(|&p| p != city.plot);
@@ -978,18 +985,18 @@ fn stock_mine_creation_and_repair_apply_their_own_boosts() {
             tile.terrain = Terrain::Grassland;
             tile.hills = true;
             tile.feature = None;
-            tile.resource = None;
+            tile.resource = (plot == target)
+                .then_some(resource)
+                .flatten()
+                .map(Into::into);
             tile.improvement = (plot != target || repair).then(|| Improvement {
                 kind: "mine".into(),
                 pillaged: plot == target,
             });
         }
-        sim.game
-            .players
-            .get_mut(actor)
-            .unwrap()
-            .technologies
-            .insert("mining".into());
+        let player = sim.game.players.get_mut(actor).unwrap();
+        player.technologies.insert("mining".into());
+        player.known_plots.get_mut(&target).unwrap().resource = resource.map(Into::into);
         let builder = place_improvement_worker(&mut sim.game, actor, target, "builder");
         assert!(!has(&sim.rules, &sim.game, actor, "apprenticeship", false));
 
@@ -1003,14 +1010,14 @@ fn stock_mine_creation_and_repair_apply_their_own_boosts() {
             }
         };
         let report = sim.execute(actor, command).unwrap();
-        let expected = if repair {
-            &["Research boost: apprenticeship"][..]
-        } else {
-            &[
-                "Research boost: craftsmanship",
-                "Research boost: apprenticeship",
-            ][..]
-        };
+        let mut expected = Vec::new();
+        if !repair {
+            expected.push("Research boost: craftsmanship");
+        }
+        if resource.is_some() {
+            expected.push("Research boost: wheel");
+        }
+        expected.push("Research boost: apprenticeship");
         let boosts: Vec<_> = report
             .events
             .iter()
@@ -1051,68 +1058,163 @@ fn stock_gold_plot_purchase_rechecks_the_matching_improvement_even_if_pillaged()
         .game
         .board
         .ids()
-        .find(|&plot| city_economy::tile_purchase_cost(&sim.rules, &sim.game, city, plot).is_some())
+        .find(|&plot| {
+            sim.game
+                .players
+                .get(actor)
+                .unwrap()
+                .discovered
+                .contains(&plot)
+                && city_economy::tile_purchase_cost(&sim.rules, &sim.game, city, plot).is_some()
+        })
         .unwrap();
-    sim.game.board.get_mut(plot).unwrap().improvement = Some(Improvement {
+    let tile = sim.game.board.get_mut(plot).unwrap();
+    tile.resource = Some("copper".into());
+    tile.improvement = Some(Improvement {
         kind: "mine".into(),
         pillaged: true,
     });
     assert!(has(&sim.rules, &sim.game, actor, "apprenticeship", false));
-    let report = sim
-        .execute(
-            actor,
-            Command::System(SystemCommand::CityEconomy(city_economy::Command::BuyTile {
-                city,
-                plot,
-            })),
-        )
-        .unwrap();
-    assert!(
-        report
+    for revealed in [false, true] {
+        let mut sim = c6_sim::Simulator {
+            rules: sim.rules.clone(),
+            game: sim.game.clone(),
+        };
+        let player = sim.game.players.get_mut(actor).unwrap();
+        player.known_plots.get_mut(&plot).unwrap().resource = revealed.then(|| "copper".into());
+        let report = sim
+            .execute(
+                actor,
+                Command::System(SystemCommand::CityEconomy(city_economy::Command::BuyTile {
+                    city,
+                    plot,
+                })),
+            )
+            .unwrap();
+        let boosts: Vec<_> = report
             .events
             .iter()
-            .any(|s| s == "Research boost: apprenticeship")
-    );
-    assert!(
-        !report
-            .events
-            .iter()
-            .any(|s| s == "Research boost: craftsmanship")
-    );
+            .map(String::as_str)
+            .filter(|event| event.starts_with("Research boost:"))
+            .collect();
+        let expected = if revealed {
+            &["Research boost: wheel", "Research boost: apprenticeship"][..]
+        } else {
+            &["Research boost: apprenticeship"][..]
+        };
+        assert_eq!(boosts, expected);
+    }
 }
 
 #[test]
-fn stock_celestial_navigation_uses_the_repaired_plots_revealed_resource() {
+fn stock_resource_gated_boosts_use_the_repaired_plots_revealed_resource() {
     use c6_sim::Command;
 
-    for revealed in [false, true] {
+    for (key, improvement, resource, minimum) in [
+        ("irrigation", "farm", "wheat", 1),
+        ("masonry", "quarry", "stone", 1),
+        ("horseback_riding", "pasture", "cattle", 1),
+        ("celestial_navigation", "fishing_boats", "fish", 2),
+    ] {
         let (mut sim, actor, [city, _]) = public_engine_with_two_cities();
         let city = sim.game.cities.get(city).unwrap();
         let mut plots = city.territory.iter().copied().filter(|&p| p != city.plot);
-        let [first, target] = std::array::from_fn(|_| plots.next().unwrap());
-        for plot in [first, target] {
+        let target = plots.next().unwrap();
+        let water = improvement == "fishing_boats";
+        for plot in std::iter::once(target).chain(plots.take(minimum - 1)) {
             let tile = sim.game.board.get_mut(plot).unwrap();
-            tile.terrain = Terrain::Coast;
+            tile.terrain = if water {
+                Terrain::Coast
+            } else {
+                Terrain::Grassland
+            };
             tile.hills = false;
             tile.feature = None;
-            tile.resource = (plot == target).then(|| "fish".into());
+            tile.resource = (plot == target).then(|| resource.into());
             tile.improvement = Some(Improvement {
-                kind: "fishing_boats".into(),
+                kind: improvement.into(),
                 pillaged: plot == target,
             });
         }
         let builder = place_improvement_worker(&mut sim.game, actor, target, "builder");
-        sim.game.units.get_mut(builder).unwrap().embarked = true;
-        let player = sim.game.players.get_mut(actor).unwrap();
-        player.known_plots.get_mut(&target).unwrap().resource = revealed.then(|| "fish".into());
-        let report = sim.execute(actor, Command::RepairTile { builder }).unwrap();
-        assert_eq!(
-            report
-                .events
+        sim.game.units.get_mut(builder).unwrap().embarked = water;
+        for revealed in [false, true] {
+            let mut sim = c6_sim::Simulator {
+                rules: sim.rules.clone(),
+                game: sim.game.clone(),
+            };
+            let player = sim.game.players.get_mut(actor).unwrap();
+            player.known_plots.get_mut(&target).unwrap().resource =
+                revealed.then(|| resource.into());
+            let report = sim.execute(actor, Command::RepairTile { builder }).unwrap();
+            assert_eq!(
+                report.events.contains(&format!("Research boost: {key}")),
+                revealed,
+                "{key}"
+            );
+        }
+    }
+}
+
+#[test]
+fn stock_ungated_improvement_boosts_count_current_owned_exact_types() {
+    use c6_sim::Command;
+
+    for (key, improvement, minimum, civic) in [
+        ("feudalism", "farm", 6, true),
+        ("mass_production", "lumber_mill", 1, false),
+        ("ballistics", "fort", 2, false),
+        ("environmentalism", "solar_farm", 2, true),
+    ] {
+        let (mut sim, actor, cities) = public_engine_with_two_cities();
+        let mut plots = cities.into_iter().flat_map(|city| {
+            let city = sim.game.cities.get(city).unwrap();
+            city.territory
                 .iter()
-                .any(|event| event == "Research boost: celestial_navigation"),
-            revealed
-        );
+                .copied()
+                .filter(|&plot| plot != city.plot)
+        });
+        let target = plots.next().unwrap();
+        let supporting: Vec<_> = plots.take(minimum - 1).collect();
+        assert_eq!(supporting.len(), minimum - 1);
+        for plot in std::iter::once(target).chain(supporting.iter().copied()) {
+            let tile = sim.game.board.get_mut(plot).unwrap();
+            tile.terrain = Terrain::Grassland;
+            tile.feature = None;
+            tile.resource = None;
+            tile.improvement = Some(Improvement {
+                kind: improvement.into(),
+                pillaged: plot == target,
+            });
+        }
+        assert!(!has(&sim.rules, &sim.game, actor, key, civic));
+        let builder = place_improvement_worker(&mut sim.game, actor, target, "builder");
+        for meets_threshold in [false, true] {
+            let mut sim = c6_sim::Simulator {
+                rules: sim.rules.clone(),
+                game: sim.game.clone(),
+            };
+            if !meets_threshold {
+                if let Some(plot) = supporting.last() {
+                    sim.game.board.get_mut(*plot).unwrap().owner = Some(PlayerId(1));
+                } else {
+                    sim.game
+                        .board
+                        .get_mut(target)
+                        .unwrap()
+                        .improvement
+                        .as_mut()
+                        .unwrap()
+                        .kind = "farm".into();
+                }
+            }
+            let report = sim.execute(actor, Command::RepairTile { builder }).unwrap();
+            assert_eq!(
+                report.events.contains(&format!("Research boost: {key}")),
+                meets_threshold,
+                "{key}"
+            );
+        }
     }
 }
 
@@ -1542,7 +1644,8 @@ fn quest_border_claim_changes_stock_improvement_counts_without_dispatching_boost
     }
     game.board.get_mut(unassigned).unwrap().owner = Some(city_state);
     assert_eq!(fresh_claim(&game), claimed);
-    assert!(boosts::eligible(&rules, &game, city_state).is_empty());
+    assert!(!has(&rules, &game, city_state, "apprenticeship", false));
+    assert!(!has(&rules, &game, city_state, "craftsmanship", true));
 
     let skip = Command::SkipUnit {
         unit: game.players.get(actor).unwrap().units[0],
@@ -1575,8 +1678,56 @@ fn quest_border_claim_changes_stock_improvement_counts_without_dispatching_boost
         .quests
         .insert(actor, Quest::BoostTechnology("masonry".into()));
     boosts::record(&mut game, actor, Event::Occurred(Historical::QuarryBuilt));
+    assert!(!has(&rules, &game, actor, "masonry", false));
+
+    let quarry = game
+        .players
+        .get(actor)
+        .unwrap()
+        .visible
+        .iter()
+        .copied()
+        .find(|&plot| {
+            plot != claimed
+                && game.board.get(plot).unwrap().owner.is_none()
+                && !game.units.iter().any(|(_, unit)| unit.plot == plot)
+                && c6_sim::geography::natural_wonder_at(&game, plot).is_none()
+        })
+        .unwrap();
+    let tile = game.board.get_mut(quarry).unwrap();
+    tile.owner = Some(actor);
+    tile.terrain = Terrain::Grassland;
+    tile.feature = None;
+    tile.resource = Some("stone".into());
+    tile.improvement = None;
+    let builder = place_improvement_worker(&mut game, actor, quarry, "builder");
+    game.players
+        .get_mut(actor)
+        .unwrap()
+        .known_plots
+        .get_mut(&quarry)
+        .unwrap()
+        .resource = Some("stone".into());
 
     let mut direct = game.clone();
+    direct.board.get_mut(quarry).unwrap().improvement = Some(Improvement {
+        kind: "quarry".into(),
+        pillaged: false,
+    });
+    assert!(has(&rules, &direct, actor, "masonry", false));
+    let mut publication = Simulator {
+        rules: rules.clone(),
+        game: direct.clone(),
+    };
+    let report = publication.execute(actor, skip).unwrap();
+    assert!(
+        !report
+            .events
+            .iter()
+            .any(|event| event == "Research boost: masonry")
+    );
+    assert_eq!(publication.game.board.get(claimed).unwrap().owner, None);
+
     let actor_grants = boosts::apply(&rules, &mut direct, actor);
     assert!(actor_grants.iter().any(|b| b.key == "masonry"));
     assert_eq!(direct.board.get(claimed).unwrap().owner, Some(city_state));
@@ -1586,16 +1737,26 @@ fn quest_border_claim_changes_stock_improvement_counts_without_dispatching_boost
             .iter()
             .map(|b| b.key.as_str())
             .collect::<Vec<_>>(),
-        ["apprenticeship", "craftsmanship"]
+        ["apprenticeship", "wheel", "craftsmanship"]
     );
 
     let mut sim = Simulator { rules, game };
-    let report = sim.execute(actor, skip).unwrap();
+    let report = sim
+        .execute(
+            actor,
+            Command::ImproveTile {
+                builder,
+                plot: quarry,
+                improvement: "quarry".into(),
+            },
+        )
+        .unwrap();
     assert_eq!(sim.game.board.get(claimed).unwrap().owner, Some(city_state));
     let expected = [
         "Research boost: masonry",
         "Research boost: apprenticeship",
         "Research boost: craftsmanship",
+        "Research boost: wheel",
         "Researched masonry",
     ];
     let resolution: Vec<_> = report

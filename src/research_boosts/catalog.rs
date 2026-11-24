@@ -122,12 +122,71 @@ pub(super) const DISTRICT_COMPLETION: &[(ResearchKind, &str)] = &[
     (Technology, "synthetic_materials"),
 ];
 
-pub(super) const IMPROVEMENT_CREATION: &[(ResearchKind, &str)] = &[
-    (Civic, "craftsmanship"),
-    (Civic, "feudalism"),
-    (Technology, "celestial_navigation"),
-    (Technology, "apprenticeship"),
-    (Technology, "steel"),
+pub(super) struct ImprovementTrigger {
+    pub(super) research: (ResearchKind, &'static str),
+    pub(super) counted: Option<CountedImprovement>,
+}
+
+pub(super) struct CountedImprovement {
+    pub(super) kind: &'static str,
+    pub(super) resource: ResourceRequirement,
+    condition: Condition,
+}
+
+pub(super) enum ResourceRequirement {
+    Unrestricted,
+    Revealed,
+}
+
+use ResourceRequirement::{Revealed, Unrestricted};
+
+const fn creation(research: (ResearchKind, &'static str)) -> ImprovementTrigger {
+    ImprovementTrigger {
+        research,
+        counted: None,
+    }
+}
+
+const fn counted(
+    research: (ResearchKind, &'static str),
+    kind: &'static str,
+    minimum: u32,
+    resource: ResourceRequirement,
+) -> ImprovementTrigger {
+    ImprovementTrigger {
+        research,
+        counted: Some(CountedImprovement {
+            kind,
+            resource,
+            condition: Condition::AtLeast(Metric::UnpillagedImprovements(Some(kind)), minimum),
+        }),
+    }
+}
+
+// Creation callbacks walk these rows in stock order. Counted rows also run on repair and purchase.
+pub(super) const IMPROVEMENT_TRIGGERS: &[ImprovementTrigger] = &[
+    creation((Civic, "craftsmanship")),
+    counted((Civic, "feudalism"), "farm", 6, Unrestricted),
+    counted((Technology, "irrigation"), "farm", 1, Revealed),
+    counted((Technology, "masonry"), "quarry", 1, Revealed),
+    counted((Technology, "wheel"), "mine", 1, Revealed),
+    counted(
+        (Technology, "celestial_navigation"),
+        "fishing_boats",
+        2,
+        Revealed,
+    ),
+    counted((Technology, "horseback_riding"), "pasture", 1, Revealed),
+    counted((Technology, "apprenticeship"), "mine", 3, Unrestricted),
+    counted(
+        (Technology, "mass_production"),
+        "lumber_mill",
+        1,
+        Unrestricted,
+    ),
+    counted((Technology, "ballistics"), "fort", 2, Unrestricted),
+    creation((Technology, "steel")),
+    counted((Civic, "environmentalism"), "solar_farm", 2, Unrestricted),
 ];
 
 fn at_publication(stock: bool, kind: ResearchKind, key: &str) -> bool {
@@ -142,7 +201,9 @@ fn at_publication(stock: bool, kind: ResearchKind, key: &str) -> bool {
             !WONDER_COMPLETION.contains(&row)
                 && !UNIT_CREATION.contains(&row)
                 && !DISTRICT_COMPLETION.contains(&row)
-                && !IMPROVEMENT_CREATION.contains(&row)
+                && !IMPROVEMENT_TRIGGERS
+                    .iter()
+                    .any(|entry| entry.research == row)
         }
     }
 }
@@ -347,6 +408,13 @@ fn installed_condition(
     if !stock {
         return authored;
     }
+    if let Some(counted) = IMPROVEMENT_TRIGGERS
+        .iter()
+        .find(|entry| entry.research == (kind, key))
+        .and_then(|entry| entry.counted.as_ref())
+    {
+        return &counted.condition;
+    }
     static STEEL: LazyLock<Condition> = LazyLock::new(|| {
         Condition::All(vec![
             Condition::AtLeast(Metric::Units("ironclad"), 1),
@@ -355,15 +423,6 @@ fn installed_condition(
     });
     match (kind, key) {
         (Civic, "craftsmanship") => &Condition::AtLeast(Metric::UnpillagedImprovements(None), 3),
-        (Civic, "feudalism") => {
-            &Condition::AtLeast(Metric::UnpillagedImprovements(Some("farm")), 6)
-        }
-        (Technology, "celestial_navigation") => {
-            &Condition::AtLeast(Metric::UnpillagedImprovements(Some("fishing_boats")), 2)
-        }
-        (Technology, "apprenticeship") => {
-            &Condition::AtLeast(Metric::UnpillagedImprovements(Some("mine")), 3)
-        }
         (Civic, "drama_and_poetry") => &Condition::WorldWonder,
         (Civic, "scorched_earth") => &Condition::AtLeast(Metric::Units("field_cannon"), 2),
         (Civic, "military_training") => {
