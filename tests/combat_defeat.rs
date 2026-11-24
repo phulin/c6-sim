@@ -491,6 +491,7 @@ fn a_visible_great_person_participates_in_direct_melee_defender_priority() {
         charge_grants: Default::default(),
     });
     let target = unit(&mut game, 1, "medic", to, 100);
+    unit(&mut game, 1, "warrior", PlotId(100), 100);
     c6_sim::visibility::refresh_visibility(&rules, &mut game);
     let mut simulator = sim(rules, game);
     let command = attack(&simulator, attacker, target);
@@ -1119,6 +1120,7 @@ fn stock_armed_melee_keeps_civilian_outcomes_and_partial_placement() {
     let companion = unit(&mut game, actor.0, "battering_ram", from, 100);
     let defender = unit(&mut game, enemy.0, "warrior", to, 1);
     let support = unit(&mut game, enemy.0, "battering_ram", to, 100);
+    unit(&mut game, enemy.0, "warrior", PlotId(100), 100);
     let builder = unit(&mut game, neutral.0, "builder", to, 100);
     c6_sim::visibility::refresh_visibility(&rules, &mut game);
     let mut sim = sim(rules, game);
