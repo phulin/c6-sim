@@ -740,8 +740,14 @@ mod tests {
                     },
                 )
                 .unwrap();
-            assert_eq!(sim.game.units.contains(major), major_hp > 1);
-            assert_eq!(sim.game.units.contains(barbarian), barbarian_hp > 1);
+            if major_hp == 1 && barbarian_hp == 1 {
+                // In both attack directions, the roll leaves the attacker at 1 HP.
+                assert_eq!(sim.game.units.get(attacker).unwrap().hp, 1);
+                assert!(!sim.game.units.contains(defender));
+            } else {
+                assert_eq!(sim.game.units.contains(major), major_hp > 1);
+                assert_eq!(sim.game.units.contains(barbarian), barbarian_hp > 1);
+            }
             assert_eq!(sim.game.world.camps[&CAMP].scouting.boldness, expected);
             if expected < 0 {
                 let saved = sim.snapshot_json().unwrap();

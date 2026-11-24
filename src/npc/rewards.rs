@@ -660,7 +660,7 @@ mod tests {
         let player = game.players.get_mut(actor).unwrap();
         player
             .technologies
-            .extend(["combined_arms".into(), "combustion".into(), "radio".into()]);
+            .extend(["combined_arms".into(), "refining".into()]);
         player.resources.insert("uranium".into(), cap);
         player.resources.insert("oil".into(), cap + 2);
         player.reserved_resources.insert("oil".into(), 3);
