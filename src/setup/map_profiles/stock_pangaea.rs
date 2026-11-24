@@ -1,4 +1,14 @@
-use crate::rng::Rng;
+use crate::{hex::Hex, rng::Rng};
+
+const DUEL_WIDTH: usize = 44;
+const DUEL_HEIGHT: usize = 26;
+
+fn duel_land_candidate(rng: &mut Rng, water_percent: u8) -> Vec<bool> {
+    let mut field = generate_continent(rng, 6, 5);
+    let seeds = ridge_seeds(rng, field.x_extent as u16, field.y_extent as u16);
+    field.apply_ridges(seeds);
+    field.land_mask(DUEL_WIDTH, DUEL_HEIGHT, water_percent)
+}
 
 fn roll_grains(rng: &mut Rng) -> (u32, u32) {
     let continent_grain = if rng.native_below(7) < 4 { 1 } else { 2 };
@@ -23,6 +33,41 @@ fn generate_continent(rng: &mut Rng, x_exponent: u32, y_exponent: u32) -> Height
         continent.apply_tectonic_rift(&rift);
     }
     continent
+}
+
+fn axial(x: i32, y: i32) -> Hex {
+    Hex { q: x - y / 2, r: y }
+}
+
+fn ridge_seeds(rng: &mut Rng, width: u16, height: u16) -> [Hex; 3] {
+    let mut seeds = [Hex { q: 0, r: 0 }; 3];
+    for index in 0..seeds.len() {
+        let y = rng.native_below(height) as i32;
+        let x = rng.native_below(width) as i32;
+        let mut seed = axial(x, y);
+
+        // The ridge flags leave these attributes unused but still consume their draws.
+        if rng.native_below(7) >= 3 {
+            rng.native_below(7);
+        }
+        rng.native_below(6);
+        if rng.native_below(8) >= 4 {
+            rng.native_below(8);
+        }
+
+        while seeds[..index]
+            .iter()
+            .any(|&prior| seed.distance(prior) <= 6)
+        {
+            // Retried coordinates are already axial.
+            seed = Hex {
+                q: rng.native_below(width) as i32,
+                r: rng.native_below(height) as i32,
+            };
+        }
+        seeds[index] = seed;
+    }
+    seeds
 }
 
 struct HeightField {
@@ -178,6 +223,30 @@ impl HeightField {
             }
         }
         254
+    }
+
+    fn apply_ridges(&mut self, seeds: [Hex; 3]) {
+        for x in 0..self.x_extent {
+            for y in 0..self.y_extent {
+                let tile = axial(x as i32, y as i32);
+                let mut distances = seeds.map(|seed| tile.distance(seed));
+                distances.sort_unstable();
+                let ridge = 255 * distances[0] / distances[1];
+                let height = (ridge + 2 * self.height(x, y) as u32) / 3;
+                self.set_height(x, y, height as u8);
+            }
+        }
+    }
+
+    fn land_mask(&self, width: usize, height: usize, water_percent: u8) -> Vec<bool> {
+        let threshold = self.height_from_percent(water_percent);
+        let mut land = Vec::with_capacity(width * height);
+        for y in 0..height {
+            for x in 0..width {
+                land.push(self.sample(x, y, width, height) > threshold);
+            }
+        }
+        land
     }
 }
 
@@ -346,5 +415,51 @@ mod tests {
         assert_eq!(field.height_from_percent(99), 140);
         assert_eq!(field.height_from_percent(100), 255);
         assert_eq!(field.height_from_percent(u8::MAX), 255);
+    }
+
+    #[test]
+    fn duel_ridges_and_initial_land_mask_match_stock() {
+        let mut rng = Rng::stock_gameplay(917431);
+        let mut field = generate_continent(&mut rng, 6, 5);
+        let seeds = ridge_seeds(&mut rng, 64, 32);
+        assert_eq!(
+            seeds.map(|seed| (seed.q, seed.r)),
+            [(30, 9), (46, 9), (9, 0)]
+        );
+        assert_eq!(rng.state, 0x7b37a100);
+        field.apply_ridges(seeds);
+
+        assert_eq!(lattice_checksums(&field).0, 0x65542229);
+        assert_eq!(
+            height_checksums(64, 32, |x, y| field.height(x, y) as u8).0,
+            0x19bc8200
+        );
+        assert_eq!(field.height_from_percent(58), 78);
+        assert_eq!(
+            height_checksums(44, 26, |x, y| field.sample(x, y, 44, 26)).0,
+            0x6e226628
+        );
+        let land = field.land_mask(44, 26, 58);
+        assert_eq!(
+            height_checksums(44, 26, |x, y| u8::from(land[y * 44 + x])),
+            (0x8fa99266, 453)
+        );
+
+        let mut first_attempt_rng = Rng::stock_gameplay(917431);
+        assert_eq!(duel_land_candidate(&mut first_attempt_rng, 58), land);
+        assert_eq!(first_attempt_rng.state, rng.state);
+    }
+
+    #[test]
+    fn ridge_seed_retries_use_axial_coordinates_and_two_draws() {
+        let mut rng = Rng::stock_gameplay(5);
+        let seeds = ridge_seeds(&mut rng, 64, 32);
+
+        // The third seed rejects (47, 11) and (32, 15) before accepting (23, 9).
+        assert_eq!(
+            seeds.map(|seed| (seed.q, seed.r)),
+            [(36, 9), (51, 8), (23, 9)]
+        );
+        assert_eq!(rng.state, 0x4e6fbed6);
     }
 }
