@@ -516,6 +516,7 @@ fn accept_city_deal(
     mut game: Game,
     give: Terms,
     receive: Terms,
+    starter_draws: u32,
 ) -> (Game, Vec<String>) {
     let offer = game.systems.diplomacy.offers.len() as u32;
     d::apply_checked(
@@ -531,7 +532,10 @@ fn accept_city_deal(
     )
     .unwrap();
     let mut sim = Simulator::new(Arc::new(rules), game).unwrap();
-    let rng = sim.game.rng.clone();
+    let mut rng = sim.game.rng.clone();
+    for _ in 0..starter_draws {
+        rng.gameplay.next_u64();
+    }
     let report = sim
         .execute(PlayerId(0), engine_response(offer, true))
         .unwrap();
@@ -549,10 +553,11 @@ fn reciprocal_city_deal_checks_final_ownership_and_same_deal_open_borders() {
     let (rules, mut game) = city_deal_fixture();
     let (recipient, proposer, visitor) = (PlayerId(0), PlayerId(1), PlayerId(2));
     let first = deal_city(&mut game, proposer, 9, &[10]);
-    let second = deal_city(&mut game, proposer, 17, &[18]);
+    // Keep the returned city's garrison plot outside the second city's first ring.
+    let second = deal_city(&mut game, proposer, 19, &[18]);
     let returned = deal_city(&mut game, recipient, 24, &[25]);
     let first_garrison = deal_unit(&mut game, proposer, 9, "warrior");
-    let second_garrison = deal_unit(&mut game, proposer, 17, "warrior");
+    let second_garrison = deal_unit(&mut game, proposer, 19, "warrior");
     let recipient_unit = deal_unit(&mut game, recipient, 10, "warrior");
     let missionary = deal_unit(&mut game, visitor, 10, "missionary");
     let idle_trader = deal_unit(&mut game, recipient, 25, "trader");
@@ -563,6 +568,7 @@ fn reciprocal_city_deal_checks_final_ownership_and_same_deal_open_borders() {
     unit.standing_order = StandingOrder::Sleep;
     let movement = unit.movement;
 
+    // Plot 18 blocks the first city, and Plot 17 blocks the returned city.
     let (game, events) = accept_city_deal(
         rules,
         game,
@@ -575,6 +581,7 @@ fn reciprocal_city_deal_checks_final_ownership_and_same_deal_open_borders() {
             open_borders: true,
             ..Terms::default()
         },
+        2,
     );
 
     for (city, owner) in [
@@ -586,7 +593,7 @@ fn reciprocal_city_deal_checks_final_ownership_and_same_deal_open_borders() {
     }
     for (id, plot) in [
         (first_garrison, 9),
-        (second_garrison, 17),
+        (second_garrison, 19),
         (recipient_unit, 10),
         (missionary, 10),
         (idle_trader, 25),
@@ -700,6 +707,7 @@ fn city_peace_deal_excludes_hostile_visitors_only_on_transferred_plots() {
         },
     );
 
+    // The retained city's Plot 8 blocks one adjacent claim.
     let (game, events) = accept_city_deal(
         rules,
         game,
@@ -712,6 +720,7 @@ fn city_peace_deal_excludes_hostile_visitors_only_on_transferred_plots() {
             peace: true,
             ..Terms::default()
         },
+        1,
     );
 
     assert!(!c6_sim::systems::is_at_war(&game, recipient, proposer));
@@ -755,6 +764,8 @@ fn stock_city_deal_keeps_its_luxury_and_access_when_the_source_transfers() {
     game.board.get_mut(PlotId(17)).unwrap().resource = Some("diamonds".into());
     let garrison = deal_unit(&mut game, proposer, 9, "warrior");
 
+    // Plot 17 blocks the first city. Its new borders then block three adjacent
+    // claims of the returning city at Plot 17.
     let (game, events) = accept_city_deal(
         rules,
         game,
@@ -768,6 +779,7 @@ fn stock_city_deal_keeps_its_luxury_and_access_when_the_source_transfers() {
             open_borders: true,
             ..Terms::default()
         },
+        4,
     );
 
     assert_eq!(game.systems.diplomacy.treaties.len(), 2);
