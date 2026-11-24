@@ -3547,6 +3547,7 @@ fn occupied_airstrip_evacuates_aircraft_in_attachment_order_after_rebase_and_rel
 
         let turn = sim.game.turn;
         sim.execute(owner, Core::EndTurn).unwrap();
+        end_free_cities_turn(&mut sim);
         assert_eq!(sim.game.turn, turn + 1);
         let units = serde_json::to_value(&sim.game.units).unwrap();
         let roster = &units["owner_rosters"]["1"];
