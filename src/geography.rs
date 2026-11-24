@@ -2,6 +2,7 @@
 mod catalog;
 pub mod map_areas;
 pub mod map_regions;
+pub(crate) mod region_partition;
 pub mod river_names;
 pub mod terrain_territories;
 mod water;
