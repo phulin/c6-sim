@@ -163,7 +163,17 @@ impl<'a> Assessment<'a> {
         let aircraft = ordinary_aircraft(self.definition);
         let mode = if aircraft {
             require(self.after_moving, "unit cannot attack after moving")?;
-            let mode = if self.definition.bombard > self.definition.ranged {
+            let game = match self.knowledge {
+                Knowledge::Actor { game, .. } => game,
+                Knowledge::Borrowed(disclosed) => disclosed.game,
+            };
+            let strength =
+                stock_raw_combat_strengths(self.rules, game, self.id, self.unit, self.definition);
+            require(
+                strength.ranged > 0 || strength.bombard > 0,
+                "aircraft has no ranged or bombard strength",
+            )?;
+            let mode = if strength.bombard > strength.ranged {
                 AttackMode::Bombard
             } else {
                 AttackMode::Ranged
@@ -194,6 +204,7 @@ impl<'a> Assessment<'a> {
                                     && contact.kind == unit.kind
                             })
                         };
+                        // Carrier-based units remain in the aircraft placement count.
                         let cargo = !aircraft
                             && game.systems.air.aircraft.get(&id).is_some_and(|aircraft| {
                                 matches!(aircraft.base, crate::air::Base::Carrier(_))
@@ -252,9 +263,7 @@ impl ModeAssessment<'_, '_> {
         let definition = a.rules.units.get_kind(&unit.kind).unwrap();
         require(
             definition.formation_class() != FormationClass::Civilian
-                && query::unit_base_melee_defense(game, unit, definition) <= 0
-                && definition.ranged <= 0
-                && definition.bombard <= 0,
+                && !stock_raw_combat_strengths(a.rules, game, id, unit, definition).is_combat(),
             "selected defender is ineligible for Priority Target",
         )?;
         let target = Target {
@@ -364,5 +373,12 @@ mod tests {
                 Ok((defender, expected))
             );
         }
+        let bomber = rules.units.get_mut("bomber").unwrap();
+        bomber.ranged = 0;
+        bomber.bombard = 0;
+        assert_eq!(
+            prepare(&rules, &game, actor, aircraft, origin),
+            Err("aircraft has no ranged or bombard strength")
+        );
     }
 }
