@@ -177,7 +177,10 @@ fn completion_uses_the_quote_and_keeps_investments_and_overflow_in_production_un
     assert_eq!(bank.overflow, 7);
     select(&mut sim, monument);
     assert_eq!(production::progress(&sim.game, city), 75);
-    assert_eq!(sim.game.cities.get(city).unwrap().production_bank.overflow, 7);
+    assert_eq!(
+        sim.game.cities.get(city).unwrap().production_bank.overflow,
+        7
+    );
 }
 
 #[test]
@@ -260,7 +263,10 @@ fn progressive_project_uses_the_saved_speed_on_resume_and_completion() {
         assert_eq!(player.great_people_points["scientist"], 1_000);
         select(sim, project.clone());
         assert_eq!(production::progress(&sim.game, city), 0);
-        assert_eq!(sim.game.cities.get(city).unwrap().production_bank.overflow, 7);
+        assert_eq!(
+            sim.game.cities.get(city).unwrap().production_bank.overflow,
+            7
+        );
     }
     assert_eq!(
         sim.snapshot_json().unwrap(),
@@ -269,7 +275,7 @@ fn progressive_project_uses_the_saved_speed_on_resume_and_completion() {
 }
 
 #[test]
-fn district_basis_survives_research_and_restore_and_keeps_purchase_and_repair_prices() {
+fn district_reservation_survives_research_and_restore_with_current_purchase_prices() {
     let speed_percent = 67;
     let (mut sim, actor, city) = fixture(Ruleset::stock(), speed_percent);
     let player = sim.game.players.get_mut(actor).unwrap();
@@ -304,15 +310,19 @@ fn district_basis_survives_research_and_restore_and_keeps_purchase_and_repair_pr
         plot,
         layout: Default::default(),
     };
+    c6_sim::district_pricing::refresh(&sim.rules, &mut sim.game, actor);
     let cost_basis = city_economy::district_cost(&sim.rules, &sim.game, city, "campus").unwrap();
-    let cost = cost_basis * speed_percent as i32 / 100;
-    let expected_purchase_price = cost_basis * 4 * speed_percent as i32 / 100;
+    let cost = cost_basis;
+    let expected_purchase_price = |production| production * 4 / 500 * 500;
     let price =
         |sim: &Simulator, item| query::production_cost_in_city(&sim.rules, &sim.game, city, item);
     let purchase_price =
         |sim: &Simulator| query::purchase_cost(&sim.rules, &sim.game, actor, city, &item, false);
     assert_eq!(price(&sim, &item), Some(cost));
-    assert_eq!(purchase_price(&sim), Some(expected_purchase_price));
+    assert_eq!(
+        purchase_price(&sim),
+        Some(expected_purchase_price(cost_basis))
+    );
     production::select(&sim.rules, &mut sim.game, city, item.clone()).unwrap();
     let district_id = sim.game.board.get(plot).unwrap().district.unwrap();
     assert_eq!(
@@ -343,7 +353,10 @@ fn district_basis_survives_research_and_restore_and_keeps_purchase_and_repair_pr
     let snapshot = sim.snapshot_json().unwrap();
     let mut sim = Simulator::from_snapshot_json(sim.rules, &snapshot).unwrap();
     assert_eq!(price(&sim, &item), Some(cost));
-    assert_eq!(purchase_price(&sim), Some(expected_purchase_price));
+    assert_eq!(
+        purchase_price(&sim),
+        Some(expected_purchase_price(new_basis))
+    );
     production::select(&sim.rules, &mut sim.game, city, item.clone()).unwrap();
     assert_eq!(production::progress(&sim.game, city), cost - 1);
     assert!(!complete_city_production(

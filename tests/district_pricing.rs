@@ -13,7 +13,13 @@ use c6_sim::{
 use std::sync::Arc;
 
 fn fixture() -> (Ruleset, Game, PlayerId, [CityId; 2]) {
-    pricing_fixture_for(Ruleset::stock())
+    pricing_fixture_for(authored_rules())
+}
+
+fn authored_rules() -> Ruleset {
+    let mut rules = Ruleset::stock();
+    rules.id = "authored-district-pricing".into();
+    rules
 }
 
 fn pricing_fixture_for(mut rules: Ruleset) -> (Ruleset, Game, PlayerId, [CityId; 2]) {
@@ -155,10 +161,193 @@ fn quote(rules: &Ruleset, game: &Game, city: CityId, kind: &str) -> i32 {
     pricing::cost(rules, game, city, kind, false).unwrap()
 }
 
+fn stock_cost_fixture() -> (Ruleset, Game, PlayerId, [CityId; 2]) {
+    let mut rules = Ruleset::stock();
+    for (key, def) in &mut rules.districts {
+        def.discount_count = matches!(key.as_str(), "campus" | "holy_site");
+        if def.discount_count {
+            def.requirements = Default::default();
+        }
+    }
+    let (rules, mut game, actor, cities) = fixture_for(
+        rules,
+        CivilizationSelection {
+            civilization: "rome".into(),
+            leader: "trajan".into(),
+        },
+    );
+    let player = game.players.get_mut(actor).unwrap();
+    player.technologies.extend(
+        rules
+            .technologies
+            .keys()
+            .take(rules.technologies.len().div_ceil(10))
+            .cloned(),
+    );
+    assert_eq!(
+        c6_sim::city_economy::research_progress_percent(&rules, player),
+        10
+    );
+    pricing::refresh(&rules, &mut game, actor);
+    complete(&rules, &mut game, cities[0], "holy_site");
+    let pillaged = complete(&rules, &mut game, cities[1], "holy_site");
+    game.districts.get_mut(pillaged).unwrap().pillaged = true;
+    (rules, game, actor, cities)
+}
+
+#[test]
+fn stock_owner_cache_is_per_type_and_placement_locks_the_discounted_quote() {
+    let (rules, mut game, actor, [host, other]) = stock_cost_fixture();
+    let campus = item(&rules, &game, host, "campus");
+    let other_campus = item(&rules, &game, other, "campus");
+    let price = |game, city, item| query::production_cost_in_city(&rules, game, city, item);
+    // Reaching the average by completing Holy Sites has not repriced the Campus.
+    assert_eq!(price(&game, host, &campus), Some(10_200));
+    let rules = Arc::new(rules.clone());
+    let sim = Simulator::new(rules.clone(), game).unwrap();
+    let snapshot = sim.snapshot_json().unwrap();
+    game = Simulator::from_snapshot_json(rules.clone(), &snapshot)
+        .unwrap()
+        .game;
+    assert_eq!(price(&game, host, &campus), Some(10_200));
+
+    let research = rules
+        .technologies
+        .keys()
+        .find(|key| !game.players.get(actor).unwrap().technologies.contains(key))
+        .unwrap();
+    grant_research(&rules, &mut game, actor, research, false).unwrap();
+    let progress =
+        c6_sim::city_economy::research_progress_percent(&rules, game.players.get(actor).unwrap());
+    let discounted = 32 * (100 + 9 * progress) / 100 * 100;
+    let undiscounted = 54 * (100 + 9 * progress) / 100 * 100;
+    assert_eq!(price(&game, host, &campus), Some(discounted));
+    production::select(&rules, &mut game, host, campus.clone()).unwrap();
+    assert_eq!(price(&game, other, &other_campus), Some(undiscounted));
+    assert_eq!(price(&game, host, &campus), Some(discounted));
+    production::add(&rules, &mut game, host, discounted - 100).unwrap();
+    assert!(!c6_sim::engine::complete_city_production(
+        &rules,
+        &mut game,
+        host,
+        &mut vec![]
+    ));
+    production::add(&rules, &mut game, host, 100).unwrap();
+    assert!(c6_sim::engine::complete_city_production(
+        &rules,
+        &mut game,
+        host,
+        &mut vec![]
+    ));
+    assert_eq!(price(&game, other, &other_campus), Some(undiscounted));
+}
+
+#[test]
+fn stock_cost_applies_speed_before_q8_start_era_and_migrates_owner_history() {
+    let (rules, mut game, actor, [city, _]) = stock_cost_fixture();
+    for (era, speed, expected) in [
+        (StartEra::Ancient, 100, 6_000),
+        (StartEra::Classical, 100, 4_700),
+        (StartEra::Classical, 67, 3_100),
+        (StartEra::Medieval, 100, 3_500),
+        (StartEra::Renaissance, 100, 2_300),
+        (StartEra::Industrial, 100, 1_100),
+        (StartEra::Modern, 300, 100),
+        (StartEra::Atomic, 300, 100),
+        (StartEra::Information, 300, 100),
+    ] {
+        game.world.start_era = era;
+        game.systems.environment.speed_percent = speed;
+        pricing::refresh(&rules, &mut game, actor);
+        assert_eq!(quote(&rules, &game, city, "campus"), expected);
+    }
+
+    game.world.start_era = StartEra::Ancient;
+    game.systems.environment.speed_percent = 100;
+    let rules = Arc::new(rules);
+    let sim = Simulator::new(rules.clone(), game).unwrap();
+    let mut old: serde_json::Value = serde_json::from_str(&sim.snapshot_json().unwrap()).unwrap();
+    let owners: std::collections::BTreeMap<_, _> =
+        sim.game.players.ids().map(|owner| (owner, 0)).collect();
+    old["game"]["systems"]["district_pricing"] =
+        serde_json::json!({ "Ready": { "completed": owners } });
+    let migrated = Simulator::from_snapshot_json(rules.clone(), &old.to_string()).unwrap();
+    assert_eq!(quote(&rules, &migrated.game, city, "campus"), 6_000);
+}
+
+#[test]
+fn stock_district_purchase_reads_the_current_owner_quote_for_either_currency() {
+    for (era, faith, placed, charge) in [
+        (StartEra::Ancient, true, false, 120),
+        (StartEra::Ancient, false, false, 240),
+        (StartEra::Ancient, true, true, 200),
+        (StartEra::Ancient, false, true, 405),
+        (StartEra::Classical, true, false, 90),
+        (StartEra::Classical, false, false, 185),
+        (StartEra::Modern, true, true, 0),
+        (StartEra::Information, false, false, 0),
+    ] {
+        let (rules, mut game, actor, [city, _]) = stock_cost_fixture();
+        game.world.start_era = era;
+        pricing::refresh(&rules, &mut game, actor);
+        let target = item(&rules, &game, city, "campus");
+        let Production::District { plot, .. } = target else {
+            unreachable!()
+        };
+        let locked = quote(&rules, &game, city, "campus");
+        if placed {
+            production::select(&rules, &mut game, city, target.clone()).unwrap();
+            production::add(&rules, &mut game, city, 10).unwrap();
+        }
+        governor(&mut game, actor, city, faith);
+        let charge = charge * 100;
+        let player = game.players.get_mut(actor).unwrap();
+        player.gold.set_cents(charge);
+        player.faith = charge.into();
+        let currency = if faith {
+            Currency::Faith
+        } else {
+            Currency::Gold
+        };
+        let mut sim = Simulator::new(Arc::new(rules), game).unwrap();
+        assert_eq!(
+            query::purchase_cost(&sim.rules, &sim.game, actor, city, &target, faith),
+            Some(charge),
+        );
+        let command = Command::Purchase {
+            city,
+            item: target.clone(),
+            currency,
+        };
+        let view = sim.player_view().unwrap();
+        assert_eq!(
+            view.assess_construction(city, &target, ConstructionMethod::Purchase(currency))
+                .unwrap()
+                .purchase_cost,
+            Some(charge)
+        );
+        assert!(view.allows(&command).unwrap());
+        sim.execute(actor, command).unwrap();
+        let district = sim.game.board.get(plot).unwrap().district.unwrap();
+        let district = sim.game.districts.get(district).unwrap();
+        assert_eq!(district.construction_cost, locked);
+        assert_eq!(district.construction, ConstructionStatus::Complete);
+        let player = sim.game.players.get(actor).unwrap();
+        assert_eq!(
+            if faith {
+                player.faith.hundredths()
+            } else {
+                player.gold.cents()
+            },
+            0
+        );
+    }
+}
+
 #[test]
 fn district_research_scaling_and_discount_truncate_before_game_speed() {
     let (mut rules, mut game, actor, cities) = fixture_for(
-        Ruleset::stock(),
+        authored_rules(),
         CivilizationSelection {
             civilization: "mali".into(),
             leader: "mansa_musa".into(),
