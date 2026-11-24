@@ -642,3 +642,247 @@ fn authored_feitoria_capture_follows_improvement_owner_change_rules() {
     c6_sim::engine::transfer_city(&custom, &mut g, b, third).unwrap();
     assert!(g.board.get(PlotId(2)).unwrap().improvement.is_none());
 }
+
+#[test]
+fn stock_purchase_and_culture_bomb_recreate_mines_with_different_pillage() {
+    use c6_sim::{
+        RouteTier, city_economy, civilization::complete::culture_bomb, engine::GameEvent,
+    };
+
+    let buyer = PlayerId(0);
+    let former_owner = PlayerId(1);
+    let plot = PlotId(1);
+    let (rules, mut base, city, former_city, _) = base_fixture(7);
+    foreign(&mut base, former_city);
+    let tile = base.board.get_mut(plot).unwrap();
+    tile.terrain = Terrain::Grassland;
+    tile.resource = Some("iron".into());
+    tile.road = RouteTier::Ancient;
+    tile.route_pillaged = true;
+    tile.improvement = Some(Improvement {
+        kind: "mine".into(),
+        pillaged: true,
+    });
+    let known_tile = tile.clone();
+    let player = base.players.get_mut(buyer).unwrap();
+    player.gold.add_cents(20_000);
+    player.technologies.insert("bronze_working".into());
+    player.known_plots.insert(plot, known_tile);
+    let before_iron = player.resources.clone();
+
+    for foreign_plot in [false, true] {
+        let mut game = base.clone();
+        if foreign_plot {
+            game.board.get_mut(plot).unwrap().owner = Some(former_owner);
+            game.cities
+                .get_mut(former_city)
+                .unwrap()
+                .territory
+                .insert(plot);
+            culture_bomb(&rules, &mut game, buyer, PlotId(0), true);
+            assert!(
+                !game
+                    .cities
+                    .get(former_city)
+                    .unwrap()
+                    .territory
+                    .contains(&plot)
+            );
+        } else {
+            city_economy::apply(
+                &rules,
+                &mut game,
+                buyer,
+                city_economy::Command::BuyTile { city, plot },
+            );
+        }
+        assert!(game.cities.get(city).unwrap().territory.contains(&plot));
+        let tile = game.board.get(plot).unwrap();
+        assert_eq!(tile.owner, Some(buyer));
+        let improvement = tile.improvement.as_ref().unwrap();
+        assert_eq!(improvement.kind, "mine");
+        assert_eq!(improvement.pillaged, foreign_plot);
+        assert_eq!(tile.road, RouteTier::Ancient);
+        assert!(tile.route_pillaged);
+        let provenance = &game.systems.improvement_ownership[&plot];
+        assert_eq!(provenance.owner, Some(buyer));
+        assert_eq!(provenance.original_builder, Some(buyer));
+        let player = game.players.get(buyer).unwrap();
+        assert!(player.boosted_techs.contains("iron_working"));
+        assert_eq!(player.resources, before_iron);
+        assert!(!game.flow.pending_events.iter().any(|event| {
+            matches!(event, GameEvent::ImprovementBuilt { plot: built, .. } if *built == plot)
+        }));
+    }
+}
+
+#[test]
+fn stock_culture_bomb_checks_foreign_feitorias_against_the_receiving_civilization() {
+    use c6_sim::civilization::complete::culture_bomb;
+
+    let (rules, mut base, receiver, host, _, nau) = fixture();
+    let builder = PlayerId(0);
+    let host_owner = PlayerId(1);
+    let trigger = PlotId(1);
+    let plot = PlotId(2);
+    build(&rules, &mut base, nau, 2);
+    base.board
+        .get_mut(plot)
+        .unwrap()
+        .improvement
+        .as_mut()
+        .unwrap()
+        .pillaged = true;
+    base.board.get_mut(trigger).unwrap().owner = Some(builder);
+    base.cities
+        .get_mut(receiver)
+        .unwrap()
+        .territory
+        .insert(trigger);
+    let third_party = base.players.insert(Player {
+        civilization: "america".into(),
+        alive: true,
+        ..Default::default()
+    });
+
+    for (recipient, land_owner, expected_pillage) in [
+        ("portugal", Some(host_owner), Some(true)),
+        ("america", Some(host_owner), None),
+        ("america", None, Some(false)),
+    ] {
+        let mut game = base.clone();
+        let player = game.players.get_mut(builder).unwrap();
+        player.civilization = recipient.into();
+        player.technologies.remove("cartography");
+        let tile = game.board.get_mut(plot).unwrap();
+        tile.owner = land_owner;
+        tile.resource = Some("iron".into());
+        if land_owner.is_none() {
+            game.cities.get_mut(host).unwrap().territory.remove(&plot);
+        }
+        game.systems
+            .improvement_ownership
+            .get_mut(&plot)
+            .unwrap()
+            .owner = Some(third_party);
+        let charges = game.units.get(nau).unwrap().charges;
+        culture_bomb(&rules, &mut game, builder, trigger, true);
+        let tile = game.board.get(plot).unwrap();
+        assert_eq!(tile.owner, Some(builder));
+        assert_eq!(
+            tile.improvement.as_ref().map(|site| site.pillaged),
+            expected_pillage
+        );
+        assert_eq!(
+            game.improvement_owner(plot),
+            expected_pillage.map(|_| builder)
+        );
+        assert_eq!(game.units.get(nau).unwrap().charges, charges);
+    }
+}
+
+#[test]
+fn stock_foreign_culture_bomb_records_creation_moments_even_when_damage_is_restored() {
+    use c6_sim::{
+        civilization::complete::culture_bomb,
+        environment::{Event, HistoricMoment},
+    };
+
+    let actor = PlayerId(0);
+    let plot = PlotId(1);
+    let (rules, mut game, city, former_city, _) = base_fixture(7);
+    foreign(&mut game, former_city);
+    game.cities
+        .get_mut(former_city)
+        .unwrap()
+        .territory
+        .insert(plot);
+    let tile = game.board.get_mut(plot).unwrap();
+    tile.terrain = Terrain::Grassland;
+    tile.owner = Some(PlayerId(1));
+    tile.improvement = Some(Improvement {
+        kind: "seaside_resort".into(),
+        pillaged: true,
+    });
+    culture_bomb(&rules, &mut game, actor, PlotId(0), true);
+    assert!(game.cities.get(city).unwrap().territory.contains(&plot));
+    assert!(
+        game.board
+            .get(plot)
+            .unwrap()
+            .improvement
+            .as_ref()
+            .unwrap()
+            .pillaged
+    );
+    assert!(game.systems.environment.events.iter().any(|event| matches!(
+        event,
+        Event::HistoricMoment {
+            player,
+            moment: HistoricMoment::SeasideResort { plot: site },
+            ..
+        } if *player == actor && *site == plot
+    )));
+}
+
+#[test]
+fn stock_foreign_culture_bomb_checks_resident_aircraft_before_rebuilding_airstrip() {
+    use c6_sim::{
+        air::{Aircraft, Base},
+        civilization::complete::culture_bomb,
+    };
+
+    let actor = PlayerId(0);
+    let plot = PlotId(1);
+    let (rules, mut base, city, former_city, _) = base_fixture(7);
+    foreign(&mut base, former_city);
+    let tile = base.board.get_mut(plot).unwrap();
+    tile.terrain = Terrain::Grassland;
+    tile.improvement = Some(Improvement {
+        kind: "airstrip".into(),
+        pillaged: false,
+    });
+    base.systems.air.airstrip_owners.insert(plot, actor);
+    let fighter = base.units.insert(Unit {
+        owner: actor,
+        kind: "fighter".into(),
+        plot,
+        hp: 100,
+        ..Default::default()
+    });
+    base.players.get_mut(actor).unwrap().units.push(fighter);
+    base.systems.air.aircraft.insert(
+        fighter,
+        Aircraft {
+            base: Base::Airstrip(plot),
+            patrol: None,
+        },
+    );
+
+    let mut neutral = base.clone();
+    culture_bomb(&rules, &mut neutral, actor, PlotId(0), true);
+    assert_eq!(
+        neutral.systems.air.aircraft[&fighter].base,
+        Base::Airstrip(plot)
+    );
+
+    base.board.get_mut(plot).unwrap().owner = Some(PlayerId(1));
+    base.cities
+        .get_mut(former_city)
+        .unwrap()
+        .territory
+        .insert(plot);
+    culture_bomb(&rules, &mut base, actor, PlotId(0), true);
+    assert_eq!(base.systems.air.aircraft[&fighter].base, Base::City(city));
+    assert_eq!(base.improvement_owner(plot), Some(actor));
+    assert_eq!(
+        base.board
+            .get(plot)
+            .unwrap()
+            .improvement
+            .as_ref()
+            .unwrap()
+            .kind,
+        "airstrip"
+    );
+}

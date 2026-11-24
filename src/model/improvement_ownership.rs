@@ -144,6 +144,25 @@ pub(crate) fn allowed_after_transfer(
     }
 }
 
+pub(crate) fn remove_for_transfer(
+    rules: &Ruleset,
+    game: &mut Game,
+    plot: PlotId,
+) -> Option<Improvement> {
+    crate::movement::portals::detach(rules, game, plot);
+    let improvement = game.remove_improvement(plot)?;
+    crate::resources::note_luxury_plot_change(game, plot);
+    crate::research_boosts::plot_changed(game, plot);
+    Some(improvement)
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Recreation {
+    Annex,
+    CultureBomb,
+    CityTransfer,
+}
+
 /// Dispatch the creation callback before restoring physically applicable damage.
 pub(crate) fn recreate_transferred(
     rules: &Ruleset,
@@ -151,21 +170,33 @@ pub(crate) fn recreate_transferred(
     plot: PlotId,
     recipient: PlayerId,
     improvement: Improvement,
+    cause: Recreation,
 ) {
-    game.install_improvement(plot, improvement.kind, recipient);
+    game.install_improvement(plot, improvement.kind.clone(), recipient);
     crate::research_boosts::plot_changed(game, plot);
     crate::research_boosts::improvement_created(rules, game, plot);
-    let tile = game.board.get(plot).unwrap();
-    let passable = (crate::query::is_passable_land(tile) || crate::query::is_navigable_water(tile))
-        && crate::geography::passable(game, plot);
-    if improvement.pillaged && passable {
-        game.board
-            .get_mut(plot)
-            .unwrap()
-            .improvement
-            .as_mut()
-            .unwrap()
-            .pillaged = true;
+    if cause != Recreation::CityTransfer {
+        crate::environment::improvement_created_moments(
+            rules,
+            game,
+            recipient,
+            plot,
+            improvement.kind.as_str(),
+        );
+    }
+    if cause != Recreation::Annex && improvement.pillaged {
+        let tile = game.board.get(plot).unwrap();
+        if (crate::query::is_passable_land(tile) || crate::query::is_navigable_water(tile))
+            && crate::geography::passable(game, plot)
+        {
+            game.board
+                .get_mut(plot)
+                .unwrap()
+                .improvement
+                .as_mut()
+                .unwrap()
+                .pillaged = true;
+        }
     }
     crate::movement::portals::attach(rules, game, plot);
     crate::resources::note_luxury_plot_change(game, plot);

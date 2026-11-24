@@ -716,9 +716,14 @@ pub(crate) fn culture_bomb_plots(
     plots: impl IntoIterator<Item = (PlotId, CityId)>,
     foreign: bool,
 ) {
+    use crate::model::improvement_ownership::{self, Recreation};
+
+    let stock = r.id == crate::content::STOCK_RULESET_ID;
     let mut lost_cities = BTreeSet::new();
     let mut receiving_cities = BTreeSet::new();
+    let mut power_donors = BTreeSet::new();
     let mut villages = Vec::new();
+    let mut events = Vec::new();
     for (id, city) in plots {
         let Some(center) = g
             .cities
@@ -752,14 +757,20 @@ pub(crate) fn culture_bomb_plots(
         {
             continue;
         }
-        if tile.owner.is_none() && g.systems.npc.villages.contains(&id) {
+        let unowned = tile.owner.is_none();
+        if !stock && unowned && g.systems.npc.villages.contains(&id) {
             villages.push(id);
         }
+        let transfers_renewable =
+            stock && !unowned && crate::environment::plot_has_renewable_improvement(g, id);
         // Collect the losing city before removing its territorial membership. A city
         // losing several plots converts once, after all ownership changes are resolved.
         for (loser, c) in g.cities.iter() {
             if c.owner != actor && c.territory.contains(&id) {
                 lost_cities.insert(loser);
+                if transfers_renewable {
+                    power_donors.insert(loser);
+                }
             }
         }
         if let Some(district) = tile.district {
@@ -770,7 +781,7 @@ pub(crate) fn culture_bomb_plots(
                 .unwrap()
                 .districts
                 .retain(|i| *i != district);
-            g.districts.remove(district);
+            g.remove_district(district);
             g.board.get_mut(id).unwrap().district = None;
         }
         // Wonders under construction are production commitments, including paused
@@ -789,9 +800,37 @@ pub(crate) fn culture_bomb_plots(
             c.worked_plots.remove(&id);
         }
         g.board.get_mut(id).unwrap().wonder = None;
-        crate::lifecycle::set_plot_owner(g, id, Some(actor));
-        g.cities.get_mut(city).unwrap().territory.insert(id);
+        if stock {
+            // On foreign land, annexation displaces units with the old improvement absent.
+            let improvement = if unowned {
+                None
+            } else {
+                improvement_ownership::remove_for_transfer(r, g, id)
+            };
+            crate::city_economy::annex_plot(r, g, city, id, &mut events);
+            if let Some(improvement) = improvement
+                && improvement_ownership::allowed_after_transfer(r, g, actor, &improvement.kind)
+            {
+                improvement_ownership::recreate_transferred(
+                    r,
+                    g,
+                    id,
+                    actor,
+                    improvement,
+                    Recreation::CultureBomb,
+                );
+                if transfers_renewable {
+                    crate::environment::refresh_city_free_power(r, g, city);
+                }
+            }
+        } else {
+            crate::lifecycle::set_plot_owner(g, id, Some(actor));
+            g.cities.get_mut(city).unwrap().territory.insert(id);
+        }
         receiving_cities.insert(city);
+    }
+    for city in power_donors {
+        crate::environment::refresh_city_free_power(r, g, city);
     }
     for id in villages {
         crate::npc::collect_claimed_village(r, g, actor, id);

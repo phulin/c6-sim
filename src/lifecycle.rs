@@ -793,6 +793,7 @@ impl CityTransfer {
                         plot,
                         recipient,
                         improvement,
+                        improvement_ownership::Recreation::CityTransfer,
                     );
                 }
             }
@@ -872,25 +873,16 @@ fn remove_stock_city_improvements(
         .rev()
         .copied()
         .collect();
-    let remove = |game: &mut Game, plot| {
-        crate::movement::portals::detach(rules, game, plot);
-        let improvement = game.remove_improvement(plot);
-        if improvement.is_some() {
-            crate::resources::note_luxury_plot_change(game, plot);
-            crate::research_boosts::plot_changed(game, plot);
-        }
-        improvement
-    };
     let mut saved = Vec::new();
     for &plot in &plots {
         if game.improvement_owner(plot) == Some(owner)
-            && let Some(improvement) = remove(game, plot)
+            && let Some(improvement) = improvement_ownership::remove_for_transfer(rules, game, plot)
         {
             saved.push((plot, improvement));
         }
     }
     for plot in plots {
-        remove(game, plot);
+        improvement_ownership::remove_for_transfer(rules, game, plot);
     }
     saved
 }

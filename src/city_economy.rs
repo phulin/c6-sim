@@ -5,7 +5,13 @@ pub(crate) mod policy;
 mod reconciliation;
 pub(crate) mod specialists;
 
-use crate::{ids::*, model::*, rules::Ruleset, yields::Yields};
+use crate::{
+    diplomacy::border_expulsion::{AccessLoss, relocate},
+    ids::*,
+    model::{improvement_ownership, *},
+    rules::Ruleset,
+    yields::Yields,
+};
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -689,25 +695,30 @@ impl Plan {
             Operation::SetFocus(focus) => game.cities.get_mut(city).unwrap().focus = focus,
             Operation::BuyTile { actor, plot, cost } => {
                 game.players.get_mut(actor).unwrap().gold.spend_cents(cost);
-                events.extend(claim(rules, game, city, plot));
+                annex_plot(rules, game, city, plot, &mut events);
                 let s = game.systems.city_economy.cities.entry(city).or_default();
                 s.purchased_tiles = s.purchased_tiles.saturating_add(1);
                 crate::research_boosts::improvement_repaired_or_purchased(rules, game, plot);
             }
             Operation::SwapTile { from_city, plot } => {
+                let has_renewable = crate::environment::plot_has_renewable_improvement(game, plot);
                 game.cities
                     .get_mut(from_city)
                     .unwrap()
                     .territory
                     .remove(&plot);
-                game.cities.get_mut(city).unwrap().territory.insert(plot);
                 let stock = uses_stock_tile_swaps(rules);
                 if stock {
+                    annex_plot(rules, game, city, plot, &mut events);
                     assign_citizens(rules, game, city);
+                } else {
+                    game.cities.get_mut(city).unwrap().territory.insert(plot);
                 }
-                if crate::environment::plot_has_renewable_improvement(game, plot) {
+                if has_renewable {
                     crate::environment::refresh_city_free_power(rules, game, from_city);
-                    crate::environment::refresh_city_free_power(rules, game, city);
+                    if !stock {
+                        crate::environment::refresh_city_free_power(rules, game, city);
+                    }
                 }
                 assign_citizens(rules, game, from_city);
                 if stock {
@@ -735,9 +746,18 @@ impl Plan {
         events
     }
 }
-fn claim(rules: &Ruleset, game: &mut Game, city: CityId, plot: PlotId) -> Option<String> {
-    let (owner, unowned) = claim_plot(rules, game, city, plot);
-    activate_claim(rules, game, city, plot, owner, unowned)
+pub(crate) fn annex_plot(
+    rules: &Ruleset,
+    game: &mut Game,
+    city: CityId,
+    plot: PlotId,
+    events: &mut Vec<String>,
+) {
+    let (owner, unowned) = annex_claim(rules, game, city, plot);
+    if rules.id == crate::content::STOCK_RULESET_ID {
+        relocate(rules, game, AccessLoss::PlotAnnexation(plot), events);
+    }
+    events.extend(activate_claim(rules, game, city, plot, owner, unowned));
 }
 
 pub(crate) fn claim_founding_plot(
@@ -747,9 +767,7 @@ pub(crate) fn claim_founding_plot(
     plot: PlotId,
     events: &mut Vec<String>,
 ) {
-    use crate::diplomacy::border_expulsion::{AccessLoss, relocate};
-
-    let (owner, unowned) = claim_plot(rules, game, city, plot);
+    let (owner, unowned) = annex_claim(rules, game, city, plot);
     relocate(
         rules,
         game,
@@ -770,6 +788,27 @@ fn claim_plot(rules: &Ruleset, game: &mut Game, city: CityId, plot: PlotId) -> (
     crate::lifecycle::set_plot_owner(game, plot, Some(owner));
     if rules.id == crate::content::STOCK_RULESET_ID {
         clear_border_nomination(game, city);
+    }
+    (owner, unowned)
+}
+
+fn annex_claim(rules: &Ruleset, game: &mut Game, city: CityId, plot: PlotId) -> (PlayerId, bool) {
+    let (owner, unowned) = claim_plot(rules, game, city, plot);
+    // All installed base Gathering Storm improvements are capturable on annexation.
+    if rules.id == crate::content::STOCK_RULESET_ID
+        && game.board.get(plot).unwrap().improvement.is_some()
+        && game.improvement_owner(plot) != Some(owner)
+        && let Some(improvement) = improvement_ownership::remove_for_transfer(rules, game, plot)
+        && rules.improvements.contains_key(improvement.kind.as_str())
+    {
+        improvement_ownership::recreate_transferred(
+            rules,
+            game,
+            plot,
+            owner,
+            improvement,
+            improvement_ownership::Recreation::Annex,
+        );
     }
     (owner, unowned)
 }
@@ -1357,7 +1396,8 @@ pub fn grant_border_tiles(rules: &Ruleset, game: &mut Game, city: CityId, count:
         let Some(plot) = draw_border_tile(rules, game, city) else {
             break;
         };
-        claim(rules, game, city, plot);
+        let (owner, unowned) = claim_plot(rules, game, city, plot);
+        activate_claim(rules, game, city, plot, owner, unowned);
         claimed = true;
     }
     if claimed || !uses_stored_workforce(rules) {
@@ -1475,11 +1515,10 @@ fn annex_with_culture(
     let Some(plot) = cached.or_else(|| draw_border_tile(rules, game, city)) else {
         return BorderSettlement::default();
     };
-    let reward = claim(rules, game, city, plot);
+    let mut events = vec![format!("City {} expanded to plot {}", city.0, plot.0)];
+    annex_plot(rules, game, city, plot, &mut events);
     let s = game.systems.city_economy.cities.get_mut(&city).unwrap();
     s.culture_tiles = s.culture_tiles.saturating_add(1);
-    let mut events = vec![format!("City {} expanded to plot {}", city.0, plot.0)];
-    events.extend(reward);
     BorderSettlement {
         claimed_plot: Some(plot),
         events,

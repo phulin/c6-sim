@@ -946,6 +946,43 @@ fn fully_developed_district<'a>(
         .then_some(family)
 }
 
+pub(crate) fn improvement_created_moments(
+    rules: &Ruleset,
+    game: &mut Game,
+    actor: PlayerId,
+    plot: PlotId,
+    kind: &str,
+) {
+    if matches!(
+        kind,
+        "wind_farm" | "solar_farm" | "offshore_wind_farm" | "geothermal_plant"
+    ) {
+        historic_moment(game, actor, HistoricMoment::GreenImprovement { plot });
+    }
+    if game
+        .systems
+        .environment
+        .hazards
+        .get(&plot)
+        .is_some_and(|h| h.fertility.food > 0 || h.fertility.production > 0)
+    {
+        historic_moment(game, actor, HistoricMoment::ImprovedAfterDisaster { plot });
+    }
+    if rules.unique_content.contains_key(kind) {
+        historic_moment(
+            game,
+            actor,
+            HistoricMoment::UniqueInfrastructure { key: kind.into() },
+        );
+    }
+    if kind == "seaside_resort" {
+        historic_moment(game, actor, HistoricMoment::SeasideResort { plot });
+    }
+    if kind == "mountain_tunnel" {
+        historic_moment(game, actor, HistoricMoment::MountainTunnel { plot });
+    }
+}
+
 /// Consumer for core semantic transitions. The core dispatches this before
 /// publishing the next decision, so points and one-time rewards are immediate.
 pub fn on_event(rules: &Ruleset, game: &mut Game, event: &crate::engine::GameEvent) {
@@ -1233,36 +1270,7 @@ pub fn on_event(rules: &Ruleset, game: &mut Game, event: &crate::engine::GameEve
             }
         }
         E::ImprovementBuilt { actor, plot, kind } => {
-            if matches!(
-                kind.as_str(),
-                "wind_farm" | "solar_farm" | "offshore_wind_farm" | "geothermal_plant"
-            ) {
-                moments.push((*actor, HistoricMoment::GreenImprovement { plot: *plot }));
-            }
-            if game
-                .systems
-                .environment
-                .hazards
-                .get(plot)
-                .is_some_and(|h| h.fertility.food > 0 || h.fertility.production > 0)
-            {
-                moments.push((
-                    *actor,
-                    HistoricMoment::ImprovedAfterDisaster { plot: *plot },
-                ));
-            }
-            if rules.unique_content.contains_key(kind) {
-                moments.push((
-                    *actor,
-                    HistoricMoment::UniqueInfrastructure { key: kind.clone() },
-                ));
-            }
-            if kind == "seaside_resort" {
-                moments.push((*actor, HistoricMoment::SeasideResort { plot: *plot }));
-            }
-            if kind == "mountain_tunnel" {
-                moments.push((*actor, HistoricMoment::MountainTunnel { plot: *plot }));
-            }
+            improvement_created_moments(rules, game, *actor, *plot, kind);
         }
         _ => (),
     }

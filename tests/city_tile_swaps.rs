@@ -5,8 +5,8 @@ use c6_sim::{
     culture, engine, environment, geography,
     ids::{CityId, PlayerId, PlotId},
     model::{
-        City, District, DistrictLayout, Improvement, PlayerKind, Production, Terrain, Unit,
-        WonderLayout,
+        City, District, DistrictLayout, Improvement, ImprovementOwnership, PlayerKind, Production,
+        Terrain, Unit, WonderLayout,
     },
     production::{ConstructionStatus, ProductionWork, QueueEdit},
     query,
@@ -452,6 +452,128 @@ fn renewable_power_follows_the_tile_and_each_city_transfer_follows_its_territory
     engine::transfer_city(&sim.rules, &mut sim.game, receiver, rival).unwrap();
     assert_eq!(sim.game.board.get(plot).unwrap().owner, Some(rival));
     assert_eq!(power(&sim, receiver), 2);
+}
+
+#[test]
+fn stock_tile_swap_preserves_recipient_improvements_and_recreates_other_owners() {
+    let Fixture {
+        sim: base,
+        actor,
+        donor,
+        receiver,
+        plot,
+        ..
+    } = fixture();
+    let former_builder = base
+        .game
+        .players
+        .iter()
+        .find(|(id, player)| *id != actor && player.kind == PlayerKind::Major)
+        .unwrap()
+        .0;
+    for owner in [Some(actor), Some(former_builder), None] {
+        let mut sim = Simulator {
+            rules: base.rules.clone(),
+            game: base.game.clone(),
+        };
+        sim.game.board.get_mut(plot).unwrap().improvement = Some(Improvement {
+            kind: "mine".into(),
+            pillaged: true,
+        });
+        sim.game.systems.improvement_ownership.insert(
+            plot,
+            ImprovementOwnership {
+                kind: "mine".into(),
+                owner,
+                original_builder: Some(former_builder),
+            },
+        );
+
+        sim.execute(actor, swap(donor, receiver, plot)).unwrap();
+        assert!(
+            sim.game
+                .cities
+                .get(receiver)
+                .unwrap()
+                .territory
+                .contains(&plot)
+        );
+        let improvement = sim
+            .game
+            .board
+            .get(plot)
+            .unwrap()
+            .improvement
+            .as_ref()
+            .unwrap();
+        let provenance = &sim.game.systems.improvement_ownership[&plot];
+        let kept = owner == Some(actor);
+        assert_eq!(improvement.kind, "mine");
+        assert_eq!(improvement.pillaged, kept);
+        assert_eq!(provenance.owner, Some(actor));
+        assert_eq!(
+            provenance.original_builder,
+            Some(if kept { former_builder } else { actor })
+        );
+    }
+}
+
+#[test]
+fn stock_culture_bomb_reclaims_the_owner_slot_of_an_incomplete_district() {
+    let Fixture {
+        mut sim,
+        actor,
+        donor,
+        receiver,
+        donor_first_ring,
+        plot,
+    } = fixture();
+    let rival = sim
+        .game
+        .players
+        .iter()
+        .find(|(id, player)| *id != actor && player.kind == PlayerKind::Major)
+        .unwrap()
+        .0;
+    engine::transfer_city(&sim.rules, &mut sim.game, receiver, rival).unwrap();
+    let city = sim.game.cities.get_mut(donor).unwrap();
+    city.territory.remove(&plot);
+    city.worked_plots.remove(&plot);
+    sim.game
+        .cities
+        .get_mut(receiver)
+        .unwrap()
+        .territory
+        .insert(plot);
+    sim.game.board.get_mut(plot).unwrap().owner = Some(rival);
+    sim.game
+        .players
+        .get_mut(rival)
+        .unwrap()
+        .technologies
+        .insert("writing".into());
+    let district_order = Production::District {
+        kind: "campus".into(),
+        plot,
+        layout: DistrictLayout::default(),
+    };
+    c6_sim::production::select(&sim.rules, &mut sim.game, receiver, district_order).unwrap();
+    let district = sim.game.board.get(plot).unwrap().district.unwrap();
+
+    c6_sim::civilization::complete::culture_bomb(
+        &sim.rules,
+        &mut sim.game,
+        actor,
+        donor_first_ring,
+        true,
+    );
+
+    let tile = sim.game.board.get(plot).unwrap();
+    assert_eq!(tile.owner, Some(actor));
+    assert!(tile.district.is_none());
+    assert!(sim.game.districts.get(district).is_none());
+    assert!(sim.game.cities.get(receiver).unwrap().production.is_none());
+    c6_sim::validation::validate_game(&sim.rules, &sim.game).unwrap();
 }
 
 #[test]

@@ -40,6 +40,7 @@ pub(crate) enum AccessLoss<'a> {
         plot: PlotId,
         center: bool,
     },
+    PlotAnnexation(PlotId),
 }
 
 impl AccessLoss<'_> {
@@ -77,7 +78,7 @@ impl AccessLoss<'_> {
                         .get(*city)
                         .is_some_and(|city| city.owner == owner && city.territory.contains(&plot))
             }
-            Self::CityFounding { plot: site, .. } => plot == *site,
+            Self::CityFounding { plot: site, .. } | Self::PlotAnnexation(site) => plot == *site,
         }
     }
 
@@ -102,8 +103,8 @@ impl AccessLoss<'_> {
             let class = rules.units[unit.kind.as_str()].class;
             return !unit_ignores_closed_borders(rules, game, unit, class);
         }
-        if matches!(self, Self::CityFounding { .. }) {
-            return founding_aircraft(rules, unit)
+        if matches!(self, Self::CityFounding { .. } | Self::PlotAnnexation(_)) {
+            return is_aircraft(rules, unit)
                 || legal_landing(rules, game, self, id, unit.plot).is_none();
         }
         self.forbids_landing(rules, game, unit, unit.plot, owner)
@@ -225,6 +226,10 @@ pub(crate) fn relocate(
             "A unit was displaced by city founding",
             "City founding left no legal tile for a displaced unit",
         ),
+        AccessLoss::PlotAnnexation(_) => (
+            "A unit was expelled after a tile was annexed",
+            "Tile annexation left no legal tile for a displaced unit",
+        ),
     };
     if let AccessLoss::StockDirectionalBorder { visitor, .. } = loss {
         relocate_stock_directional(rules, game, &loss, visitor, (expelled, blocked), events);
@@ -252,7 +257,9 @@ pub(crate) fn relocate(
             let owner = game.board.get(unit.plot)?.owner?;
             (loss.affects(game, unit.plot, owner, unit.owner)
                 && unit.hp > 0
-                && (founding.is_some() || crate::unit_orders::has_route_domain(rules, unit))
+                && (founding.is_some()
+                    || matches!(loss, AccessLoss::PlotAnnexation(_)) && is_aircraft(rules, unit)
+                    || crate::unit_orders::has_route_domain(rules, unit))
                 && loss.requires_displacement(rules, game, id, unit, owner))
             .then_some(id)
         })
@@ -270,14 +277,27 @@ pub(crate) fn relocate(
         };
         let origin = unit.plot;
         let owner = unit.owner;
-        if founding.is_some() {
-            if founding_aircraft(rules, unit) {
-                relocate_founding_air(rules, game, id, owner, origin, events);
-                continue;
-            }
-            if legal_landing(rules, game, &loss, id, origin).is_some() {
-                continue;
-            }
+        if matches!(
+            loss,
+            AccessLoss::CityFounding { .. } | AccessLoss::PlotAnnexation(_)
+        ) && is_aircraft(rules, unit)
+        {
+            let messages = if founding.is_some() {
+                (
+                    "An aircraft was displaced by city founding",
+                    "An aircraft was lost during city founding",
+                )
+            } else {
+                (
+                    "An aircraft was displaced after a tile was annexed",
+                    "An aircraft was lost after a tile was annexed",
+                )
+            };
+            relocate_aircraft(rules, game, id, messages, events);
+            continue;
+        }
+        if founding.is_some() && legal_landing(rules, game, &loss, id, origin).is_some() {
+            continue;
         }
         if !individual.contains(&id)
             && let Some(group) = tactics::active_escort(rules, game, id)
@@ -696,26 +716,27 @@ fn founding_layers(
         }
     }
     for (_, residents) in &mut layers {
-        residents.sort_by_key(|&id| founding_aircraft(rules, game.units.get(id).unwrap()));
+        residents.sort_by_key(|&id| is_aircraft(rules, game.units.get(id).unwrap()));
     }
     layers
 }
 
-fn founding_aircraft(rules: &Ruleset, unit: &Unit) -> bool {
+fn is_aircraft(rules: &Ruleset, unit: &Unit) -> bool {
     rules
         .units
         .get_kind(&unit.kind)
         .is_some_and(|def| def.domain == Domain::Air)
 }
 
-fn relocate_founding_air(
+fn relocate_aircraft(
     rules: &Ruleset,
     game: &mut Game,
     id: UnitId,
-    owner: PlayerId,
-    origin: PlotId,
+    (displaced, lost): (&str, &str),
     events: &mut Vec<String>,
 ) {
+    let unit = game.units.get(id).unwrap();
+    let (owner, origin) = (unit.owner, unit.plot);
     if let Some(aircraft) = game.systems.air.aircraft.get(&id)
         && crate::air::base_access(rules, game, owner, aircraft.base)
         && (aircraft.patrol.is_none()
@@ -752,10 +773,10 @@ fn relocate_founding_air(
             .air
             .aircraft
             .insert(id, Aircraft { base, patrol: None });
-        events.push("An aircraft was displaced by city founding".into());
+        events.push(displaced.into());
     } else {
         crate::lifecycle::remove_unit_with_delayed_owner_slot(rules, game, id);
-        events.push("An aircraft was lost during city founding".into());
+        events.push(lost.into());
     }
 }
 
