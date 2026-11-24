@@ -371,6 +371,189 @@ fn keep_uses_legacy_pending_owner_and_distinguishes_a_surviving_city_state() {
 }
 
 #[test]
+fn stock_warrior_melee_matches_recorded_capture_and_keep_settlement() {
+    use c6_sim::{
+        MovementPoints,
+        capital::CapitalIdentity,
+        environment,
+        fortifications::{self, FortifiedSiteId},
+        geography::ContinentId,
+        setup::{DifficultySettings, GameDifficulty, GameSpeed, StartEra},
+    };
+
+    let (mut sim, american_capital, japanese_capital, _, _) = fixture();
+    let (america, japan) = (PlayerId(0), PlayerId(1));
+    for (id, civilization, leader, capital, rival) in [
+        (
+            america,
+            "america",
+            // Rough Rider Teddy carries the recording's Roosevelt Corollary bonus.
+            "rough_rider_teddy",
+            american_capital,
+            japan,
+        ),
+        (japan, "japan", "hojo_tokimune", japanese_capital, america),
+    ] {
+        let city = sim.game.cities.get_mut(capital).unwrap();
+        // Keep Grievances scale with the average city population.
+        city.population = 1;
+        let home = city.plot;
+        let player = sim.game.players.get_mut(id).unwrap();
+        player.civilization = civilization.into();
+        player.leader = leader.into();
+        player.capital = Some(capital);
+        player.capital_identity = Some(CapitalIdentity {
+            first_founded_plot: home,
+            domination_city: capital,
+        });
+        player.met.insert(rival);
+    }
+    sim.game.world.difficulty = Some(DifficultySettings {
+        level: GameDifficulty::Prince,
+        human_player: america,
+    });
+    assert_eq!(
+        environment::speed_percent(&sim.game),
+        GameSpeed::Standard.percent()
+    );
+    assert_eq!(sim.game.world.start_era, StartEra::Ancient);
+    assert_eq!(sim.game.turn, 1);
+
+    let city = sim.game.players.get(japan).unwrap().cities[1];
+    let target = sim.game.cities.get_mut(city).unwrap();
+    target.hp = 1;
+    target.population = 1;
+    let plot = target.plot;
+    let origin = sim.game.board.neighbors(plot)[0];
+    for location in [origin, plot] {
+        let tile = sim.game.board.get_mut(location).unwrap();
+        tile.terrain = Terrain::Snow;
+        tile.hills = true;
+    }
+    sim.game.board.get_mut(origin).unwrap().resource = Some("copper".into());
+    let nena = ContinentId(0);
+    let geography = &mut sim.game.systems.geography;
+    geography.continent_names.insert(nena, "Nena".into());
+    geography.continents.extend(
+        [
+            sim.game.cities.get(american_capital).unwrap().plot,
+            sim.game.cities.get(japanese_capital).unwrap().plot,
+            origin,
+            plot,
+        ]
+        .map(|plot| (plot, nena)),
+    );
+    sim.game.systems.tactics.strongest_melee.insert(japan, 20);
+    let attacker = unit(&mut sim, america.0, "warrior", origin);
+    activate(&mut sim, america);
+    sim.game.diplomacy.relation_mut(america, japan).at_war = false;
+    sim.execute(
+        america,
+        Command::System(SystemCommand::Diplomacy(diplomacy::Command::DeclareWar {
+            target: japan,
+            casus_belli: diplomacy::CasusBelli::Surprise,
+        })),
+    )
+    .unwrap();
+
+    let city_state = |sim: &Simulator| {
+        let state = sim.game.cities.get(city).unwrap();
+        let center =
+            fortifications::site(&sim.rules, &sim.game, FortifiedSiteId::City(city)).unwrap();
+        (
+            (state.owner, state.founder, state.owner_before_occupation),
+            (state.population, state.loyalty_units()),
+            (center.inner_hp, center.inner_max, center.capacity),
+        )
+    };
+    let warrior_state = |sim: &Simulator| {
+        let warrior = sim.game.units.get(attacker).unwrap();
+        (
+            warrior.plot,
+            warrior.hp,
+            warrior.movement,
+            warrior.attacks_remaining,
+        )
+    };
+    assert_eq!(
+        city_state(&sim),
+        (
+            (japan, japan, None),
+            (1, City::MAX_LOYALTY_UNITS),
+            (1, 200, 0)
+        )
+    );
+    assert!(!sim.game.cities.get(city).unwrap().occupied);
+    assert_eq!(
+        warrior_state(&sim),
+        (origin, 100, MovementPoints::from_whole(2), 1)
+    );
+    assert_eq!(diplomacy::grievances(&sim.game, japan, america), 150);
+    let baseline_events = sim.game.systems.diplomacy.grievances.len();
+
+    // The recorded combat started at this synchronous gameplay seed.
+    sim.game.rng.gameplay.state = 2_245_938_985;
+    sim.execute(
+        america,
+        attack(attacker, AttackTarget::City(city), AttackMode::Melee),
+    )
+    .unwrap();
+
+    let captured = (
+        (america, japan, Some(japan)),
+        (1, 50 * City::LOYALTY_SCALE),
+        (100, 200, 0),
+    );
+    let advanced = (plot, 88, MovementPoints::ZERO, 0);
+    assert_eq!(city_state(&sim), captured);
+    assert_eq!(warrior_state(&sim), advanced);
+    assert!(!sim.game.cities.get(city).unwrap().occupied);
+    assert_eq!(sim.game.board.get(plot).unwrap().owner, Some(america));
+    assert_eq!(
+        sim.game.players.get(japan).unwrap().capital,
+        Some(japanese_capital)
+    );
+    let pending = &sim.game.systems.pending_captures[&city];
+    assert_eq!((pending.captor, pending.previous_owner), (america, japan));
+    let view = sim.player_view().unwrap();
+    assert!(view.obligations().contains(&Obligation::CapturedCity(city)));
+    assert!(
+        view.captured_city_dispositions(city)
+            .any(|choice| choice == CaptureDisposition::Keep)
+    );
+    assert_eq!(diplomacy::grievances(&sim.game, japan, america), 150);
+    assert_eq!(sim.game.systems.diplomacy.grievances.len(), baseline_events);
+    let capture_rng = sim.game.rng.clone();
+
+    keep(&mut sim, america, city);
+
+    assert!(sim.game.cities.get(city).unwrap().occupied);
+    assert!(!sim.game.systems.pending_captures.contains_key(&city));
+    assert!(
+        !sim.player_view()
+            .unwrap()
+            .obligations()
+            .contains(&Obligation::CapturedCity(city))
+    );
+    assert_eq!(city_state(&sim), captured);
+    assert_eq!(warrior_state(&sim), advanced);
+    assert_eq!(diplomacy::grievances(&sim.game, japan, america), 225);
+    let events = &sim.game.systems.diplomacy.grievances[baseline_events..];
+    assert_eq!(events.len(), 1);
+    let event = &events[0];
+    assert_eq!(
+        (
+            event.victim,
+            event.offender,
+            event.remaining,
+            event.reason.as_str()
+        ),
+        (japan, america, 75, "city occupied"),
+    );
+    assert_eq!(sim.game.rng, capture_rng);
+}
+
+#[test]
 fn military_capture_sets_foreign_founded_city_loyalty_before_disposition() {
     let (mut sim, _, city, _, _) = fixture_without_domination();
     let actor = PlayerId(0);
