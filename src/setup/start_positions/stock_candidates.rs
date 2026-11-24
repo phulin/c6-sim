@@ -134,6 +134,17 @@ impl StockMajorStartCandidates<'_> {
         Some((score.max(0) * retained_percent / 100) as u32)
     }
 
+    pub(super) fn omniscient_yields(&self, plot: PlotId) -> Option<Yields> {
+        let tile = self.board.get(plot)?;
+        let mut ring = [PlotId(0); 6];
+        let adjacent_wonders = self
+            .board
+            .neighbors_into(plot, &mut ring)
+            .iter()
+            .filter_map(|&id| self.wonder(id));
+        Some(self.plot_yields(plot, tile, adjacent_wonders))
+    }
+
     fn plot_yields(
         &self,
         plot: PlotId,
