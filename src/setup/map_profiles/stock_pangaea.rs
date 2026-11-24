@@ -507,10 +507,21 @@ fn land_candidate<const N: usize>(
     height: usize,
     water_percent: u8,
 ) -> Vec<bool> {
-    let mut field = generate_continent(rng, 6, 5);
-    let seeds = ridge_seeds(rng, field.x_extent as u16, field.y_extent as u16, N);
-    field.apply_ridges(&seeds);
+    let (continent_grain, rift_grain) = roll_grains(rng);
+    let field = continent_height_field(rng, continent_grain, rift_grain, N);
     field.land_mask(width, height, water_percent)
+}
+
+pub(super) fn continent_height_field(
+    rng: &mut Rng,
+    continent_grain: u32,
+    rift_grain: u32,
+    ridge_plates: usize,
+) -> HeightField {
+    let mut field = generate_continent_field(rng, 6, 5, continent_grain, rift_grain);
+    let seeds = ridge_seeds(rng, field.x_extent as u16, field.y_extent as u16, ridge_plates);
+    field.apply_ridges(&seeds);
+    field
 }
 
 fn roll_grains(rng: &mut Rng) -> (u32, u32) {
@@ -528,8 +539,13 @@ fn generate_rift(
     (grain != 0).then(|| HeightField::generate(rng, x_exponent, y_exponent, grain, Boundary::Open))
 }
 
-fn generate_continent(rng: &mut Rng, x_exponent: u32, y_exponent: u32) -> HeightField {
-    let (continent_grain, rift_grain) = roll_grains(rng);
+fn generate_continent_field(
+    rng: &mut Rng,
+    x_exponent: u32,
+    y_exponent: u32,
+    continent_grain: u32,
+    rift_grain: u32,
+) -> HeightField {
     let rift = generate_rift(rng, x_exponent, y_exponent, rift_grain);
     let mut continent = HeightField::generate(
         rng,
@@ -641,7 +657,7 @@ enum Boundary {
     WrapX,
 }
 
-struct HeightField {
+pub(super) struct HeightField {
     x_extent: usize,
     y_extent: usize,
     heights: Vec<u8>,
@@ -768,7 +784,7 @@ impl HeightField {
         }
     }
 
-    fn sample(&self, x: usize, y: usize, width: usize, height: usize) -> u8 {
+    pub(super) fn sample(&self, x: usize, y: usize, width: usize, height: usize) -> u8 {
         if x >= width || y >= height {
             return 0;
         }
@@ -787,7 +803,7 @@ impl HeightField {
         height.clamp(0, 255) as u8
     }
 
-    fn height_from_percent(&self, percent: u8) -> u8 {
+    pub(super) fn height_from_percent(&self, percent: u8) -> u8 {
         match percent {
             0 => return 0,
             100.. => return 255,
@@ -871,6 +887,11 @@ mod tests {
 
     const DUEL_WIDTH: usize = 44;
     const DUEL_HEIGHT: usize = 26;
+
+    fn generate_continent(rng: &mut Rng, x_exponent: u32, y_exponent: u32) -> HeightField {
+        let (continent_grain, rift_grain) = roll_grains(rng);
+        generate_continent_field(rng, x_exponent, y_exponent, continent_grain, rift_grain)
+    }
 
     fn height_checksums(
         width: usize,
