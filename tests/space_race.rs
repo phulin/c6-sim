@@ -2,7 +2,10 @@
 mod configuration_fixture;
 use c6_sim::{
     Command, MovementPoints, Simulator,
-    engine::{AttackMode, AttackTarget, Obligation, complete_city_production, transfer_city},
+    engine::{
+        AttackMode, AttackTarget, Error, Obligation, Report, complete_city_production,
+        transfer_city,
+    },
     environment,
     geography::{self, Discovery, NaturalWonder},
     ids::{CityId, DistrictId, PlayerId, PlotId},
@@ -171,7 +174,7 @@ fn expedition(sim: &Simulator, actor: PlayerId) -> Expedition {
     expedition
 }
 
-fn end_turn(sim: &mut Simulator, actor: PlayerId) {
+fn end_turn(sim: &mut Simulator, actor: PlayerId) -> Report {
     loop {
         let view = sim.player_view().unwrap();
         let Some(obligation) = view.obligations().first() else {
@@ -201,7 +204,7 @@ fn end_turn(sim: &mut Simulator, actor: PlayerId) {
             .unwrap_or_else(|| panic!("missing test choice for {obligation:?}"));
         sim.execute(actor, command).unwrap();
     }
-    sim.execute(actor, Command::EndTurn).unwrap();
+    sim.execute(actor, Command::EndTurn).unwrap()
 }
 
 fn found_additional_city(sim: &mut Simulator, actor: PlayerId) -> CityId {
@@ -978,12 +981,14 @@ fn laser_projects_continue_after_arrival_when_science_victory_is_disabled() {
 }
 
 #[test]
-fn lagrange_completion_precedes_science_victory_after_snapshot() {
+fn standard_lagrange_expedition_replays_native_trajectory_after_snapshot() {
     let (mut sim, actor, city, _) = fixture_with_config(GameConfig {
         game_speed: GameSpeed::Standard,
         victory_conditions: VictoryConditions::from_enabled([VictoryKind::Science]),
         ..Default::default()
     });
+    // Supply enough ordinary city Production to finish from the staged investment.
+    install_district(&mut sim, city, "industrial_zone", &["workshop", "factory"]);
     launch_to_mars(&mut sim, actor, city);
     sim.execute(
         actor,
@@ -991,13 +996,12 @@ fn lagrange_completion_precedes_science_victory_after_snapshot() {
     )
     .unwrap();
     complete(&mut sim, city);
-    let pre_completion = Expedition {
-        light_years: 47,
-        lagrange_stations: 0,
-    };
-    let player = sim.game.players.get_mut(actor).unwrap();
-    player.space_race = SpaceRacePhase::Expedition(pre_completion);
-    player.resources.insert("aluminum".into(), 31);
+    sim.game
+        .players
+        .get_mut(actor)
+        .unwrap()
+        .resources
+        .insert("aluminum".into(), 40);
     let aluminum = |sim: &Simulator| {
         let player = sim.game.players.get(actor).unwrap();
         (
@@ -1010,40 +1014,92 @@ fn lagrange_completion_precedes_science_victory_after_snapshot() {
         )
     };
     let laser = Production::Project(SpaceProject::LagrangeLaser.key().into());
+    let laser_work = |run: &Simulator| {
+        run.game
+            .cities
+            .get(city)
+            .unwrap()
+            .production_bank
+            .exact_investment(&laser)
+    };
+    let check_expedition = |run: &Simulator, light_years, speed| {
+        assert_eq!(
+            expedition(run, actor),
+            Expedition {
+                light_years,
+                lagrange_stations: speed - 1,
+            }
+        );
+        assert_eq!(
+            space_race::expedition_speed(&run.rules, &run.game, actor),
+            Some(speed)
+        );
+    };
+    let rival = sim.game.players.ids().find(|&id| id != actor).unwrap();
+    let advance_owner = |run: &mut Simulator| {
+        let previous_turn = run.game.turn;
+        let previous_expedition = expedition(run, actor);
+        let previous_aluminum = aluminum(run);
+        assert_eq!(end_turn(run, actor).next_player, Some(rival));
+        assert_eq!(run.game.turn, previous_turn);
+        assert_eq!(expedition(run, actor), previous_expedition);
+        assert_eq!(aluminum(run), previous_aluminum);
+        assert!(run.game.world.winner.is_none());
+        let report = end_turn(run, rival);
+        assert_eq!(run.game.active_player, actor);
+        assert_eq!(run.game.turn, previous_turn + 1);
+        report
+    };
+
+    // Use the order turn as the anchor for the native T421–T447 sequence.
+    let order_turn = sim.game.turn;
     assert_eq!(
         query::production_cost_in_city(&sim.rules, &sim.game, city, &laser),
         Some(60_000)
     );
-    assert_eq!(sim.player_view().unwrap().expedition_speed(), Some(1));
     sim.execute(actor, project_order(city, SpaceProject::LagrangeLaser))
         .unwrap();
-    assert_eq!(aluminum(&sim), (31, 30));
-    production::add(&sim.rules, &mut sim.game, city, 59_900).unwrap();
-    assert_eq!(production::progress(&sim.game, city), 59_900);
-    assert_eq!(aluminum(&sim), (1, 0));
+    check_expedition(&sim, 0, 1);
+    assert_eq!(
+        sim.game.cities.get(city).unwrap().production.as_ref(),
+        Some(&laser)
+    );
+    assert_eq!(laser_work(&sim), production::ProductionWork::ZERO);
+    assert_eq!(aluminum(&sim), (40, 30));
+
+    assert_eq!(advance_owner(&mut sim).next_player, Some(actor));
+    check_expedition(&sim, 1, 1);
+    assert_eq!(aluminum(&sim), (10, 0));
+    assert!(sim.game.world.winner.is_none());
+    let city_state = sim.game.cities.get_mut(city).unwrap();
+    assert_eq!(city_state.production.as_ref(), Some(&laser));
+    assert!(
+        !city_state
+            .completed_projects
+            .contains_key(SpaceProject::LagrangeLaser.key())
+    );
+    let power_required = city_state.power.required;
+    let investment = city_state
+        .production_bank
+        .investments
+        .iter_mut()
+        .find(|investment| investment.item == laser)
+        .unwrap();
+    // The first work came from the fixture city. Stage only its laser investment at
+    // the exact Q8 value used between native T422 and T423.
+    let staged_work = production::ProductionWork::from_raw_q8(151_468);
+    assert!(investment.invested > production::ProductionWork::ZERO);
+    assert!(investment.invested < staged_work);
+    investment.invested = staged_work;
 
     let prior = sim.snapshot_json().unwrap();
     let mut resumed = Simulator::from_snapshot_json(sim.rules.clone(), &prior).unwrap();
-    let post_completion = Expedition {
-        light_years: 48,
-        lagrange_stations: 1,
-    };
+    assert_eq!(resumed.snapshot_json().unwrap(), prior);
     for run in [&mut sim, &mut resumed] {
-        end_turn(run, actor);
-        let rival = run.game.active_player;
-        assert_ne!(rival, actor);
-        assert_eq!(expedition(run, actor), pre_completion);
-        assert_eq!(
-            run.game.cities.get(city).unwrap().production.as_ref(),
-            Some(&laser)
-        );
-        assert!(run.game.world.winner.is_none());
-
-        end_turn(run, rival);
-        assert_eq!(run.game.active_player, actor);
+        assert_eq!(laser_work(run), staged_work);
+        assert_eq!(advance_owner(run).next_player, Some(actor));
         assert_eq!(run.game.phase, Phase::Decisions);
-        assert_eq!(expedition(run, actor), post_completion);
-        assert_eq!(run.player_view().unwrap().expedition_speed(), Some(2));
+        check_expedition(run, 2, 2);
         assert!(run.game.world.winner.is_none());
         assert!(c6_sim::systems::victories(&run.rules, &run.game).is_empty());
         let completed_city = run.game.cities.get(city).unwrap();
@@ -1056,37 +1112,51 @@ fn lagrange_completion_precedes_science_victory_after_snapshot() {
         ] {
             assert_eq!(completed_city.completed_projects[project.key()], 1);
         }
+        assert!(completed_city.production.is_none());
+        assert!(completed_city.production_bank.queue.is_empty());
         assert!(completed_city.production_bank.investment(&laser).is_none());
-        assert_eq!(completed_city.power.required, 0);
-        assert_eq!(aluminum(run), (1, 0));
+        assert_eq!(completed_city.power.required, power_required);
+        assert_eq!(aluminum(run), (10, 0));
 
-        // The helper selects a Scout to satisfy the production obligation.
-        end_turn(run, actor);
-        assert_eq!(expedition(run, actor), post_completion);
-        assert_eq!(run.game.phase, Phase::Decisions);
-        assert!(run.game.world.winner.is_none());
+        for distance in (4..=48).step_by(2) {
+            assert_eq!(advance_owner(run).next_player, Some(actor));
+            assert_eq!(run.game.phase, Phase::Decisions);
+            check_expedition(run, distance, 2);
+            assert!(run.game.world.winner.is_none());
+        }
+        assert_eq!(run.game.turn, order_turn + 25);
+
+        // Start a fresh build so the last activation's work is visible in the bank.
+        run.execute(
+            actor,
+            Command::SetProduction {
+                city,
+                production: Production::Building("monument".into()),
+            },
+        )
+        .unwrap();
         let progress = production::progress(&run.game, city);
-        end_turn(run, rival);
-        assert_eq!(run.game.active_player, actor);
+        let report = advance_owner(run);
+        assert_eq!(report.next_player, None);
+        assert_eq!(report.round, order_turn + 26);
         assert_eq!(run.game.phase, Phase::Finished);
-        assert_eq!(
-            expedition(run, actor),
-            Expedition {
-                light_years: 50,
-                ..post_completion
-            }
-        );
+        check_expedition(run, 50, 2);
         assert_eq!(
             run.game.world.winner.as_ref().map(victory_details),
-            Some((actor, VictoryKind::Science, run.game.turn))
+            Some((actor, VictoryKind::Science, order_turn + 26))
         );
         assert!(production::progress(&run.game, city) > progress);
-        assert_eq!(aluminum(run), (1, 0));
+        assert_eq!(aluminum(run), (10, 0));
     }
-    assert_eq!(
-        sim.snapshot_json().unwrap(),
-        resumed.snapshot_json().unwrap()
-    );
+    let finished = sim.snapshot_json().unwrap();
+    assert_eq!(resumed.snapshot_json().unwrap(), finished);
+    let mut restored = Simulator::from_snapshot_json(sim.rules.clone(), &finished).unwrap();
+    assert!(matches!(restored.player_view(), Err(Error::GameOver)));
+    assert!(matches!(
+        restored.execute(actor, Command::EndTurn),
+        Err(Error::GameOver)
+    ));
+    assert_eq!(restored.snapshot_json().unwrap(), finished);
 }
 
 #[test]
