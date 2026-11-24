@@ -1267,13 +1267,22 @@ fn district_melee_defeat_occupant_callbacks_entry_and_economic_damage() {
     assert!(s.game.districts.get(d).unwrap().pillaged);
     assert!(c6_sim::query::can_enter(&s.rules, &s.game, a, plot));
 }
+fn unowned_encampment_approach(s: &Simulator, plot: PlotId) -> PlotId {
+    s.game
+        .board
+        .neighbors(plot)
+        .into_iter()
+        .find(|&neighbor| s.game.board.get(neighbor).unwrap().owner.is_none())
+        .unwrap()
+}
+
 #[test]
 fn stock_move_to_attacks_or_enters_a_depleted_encampment() {
     let actor = PlayerId(0);
     let (mut s, _, _, district, _) = fixture();
     let site = S::District(district);
     let to = view(&s, site).plot;
-    let from = s.game.board.neighbors(to)[0];
+    let from = unowned_encampment_approach(&s, to);
     let mover = unit(&mut s, actor.0, "tank", from);
     f::set_inner(&mut s.game, site, 0);
     activate(&mut s, actor);
@@ -1341,7 +1350,7 @@ fn stock_move_to_cannot_bypass_a_depleted_encampments_enemy_or_movement_checks()
     let (mut s, _, _, district, _) = fixture();
     let site = S::District(district);
     let to = view(&s, site).plot;
-    let from = s.game.board.neighbors(to)[0];
+    let from = unowned_encampment_approach(&s, to);
     let mover = unit(&mut s, actor.0, "cossack", from);
     s.game.units.get_mut(mover).unwrap().attacks_remaining = 0;
     f::set_inner(&mut s.game, site, 0);
@@ -1406,7 +1415,7 @@ fn stock_ordinary_movement_can_enter_a_nonoperational_encampment() {
         let (mut s, _, _, district, _) = fixture();
         let site = S::District(district);
         let to = view(&s, site).plot;
-        let from = s.game.board.neighbors(to)[0];
+        let from = unowned_encampment_approach(&s, to);
         let mover = unit(&mut s, actor.0, "archer", from);
         let fort = s.game.districts.get_mut(district).unwrap();
         if placed {
