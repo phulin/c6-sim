@@ -143,8 +143,15 @@ impl NpcPolicy {
                     1000 + facts.frontier(*to) * 100
                 }
             }
-            Command::DisbandUnit { .. } | Command::WakeUnit { .. } => -10000,
-            Command::SleepUnit { .. } => -10,
+            Command::DisbandUnit { .. }
+            | Command::WakeUnit { .. }
+            | Command::System(crate::systems::SystemCommand::Culture(
+                crate::culture::Command::WakePerson { .. },
+            )) => -10000,
+            Command::SleepUnit { .. }
+            | Command::System(crate::systems::SystemCommand::Culture(
+                crate::culture::Command::SleepPerson { .. },
+            )) => -10,
             Command::AlertUnit { .. }
             | Command::FortifyUnit { .. }
             | Command::FortifyUntilHealed { .. }

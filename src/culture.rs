@@ -337,6 +337,15 @@ pub enum Command {
         person: u32,
         to: PlotId,
     },
+    SkipPerson {
+        person: u32,
+    },
+    SleepPerson {
+        person: u32,
+    },
+    WakePerson {
+        person: u32,
+    },
     PurchaseNaturalist {
         city: CityId,
     },
@@ -816,6 +825,9 @@ pub fn validate(
         Command::MovePerson { person, to } => {
             return PersonMove::prepare(rules, game, actor, *person, *to).map(|_| ());
         }
+        Command::SkipPerson { .. } | Command::SleepPerson { .. } | Command::WakePerson { .. } => {
+            return PersonWaitPlan::prepare(rules, game, actor, cmd).map(|_| ());
+        }
         Command::PurchaseNaturalist { city } => {
             return NaturalistPurchase::prepare(rules, game, actor, *city).map(|_| ());
         }
@@ -865,6 +877,15 @@ pub fn apply(rules: &Ruleset, game: &mut Game, actor: PlayerId, cmd: Command) ->
         Command::MovePerson { person, to } => {
             return match PersonMove::prepare(rules, game, actor, person, to) {
                 Ok(plan) => plan.apply(rules, game),
+                Err(error) => vec![error],
+            };
+        }
+        Command::SkipPerson { .. } | Command::SleepPerson { .. } | Command::WakePerson { .. } => {
+            return match PersonWaitPlan::prepare(rules, game, actor, &cmd) {
+                Ok(plan) => {
+                    plan.apply(game);
+                    Vec::new()
+                }
                 Err(error) => vec![error],
             };
         }

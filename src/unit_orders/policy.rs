@@ -76,21 +76,7 @@ impl<'g> Orders<'g> {
 
     fn allows_owned(&self, id: UnitId, unit: &Unit, command: &Command) -> bool {
         self.allows_owned_with_units(id, unit, command, |plot| {
-            let own = self
-                .player
-                .units
-                .iter()
-                .copied()
-                .filter_map(move |own| self.game.units.get(own))
-                .filter(move |unit| unit.owner == self.actor && unit.plot == plot);
-            let foreign = self
-                .player
-                .visible
-                .contains(&plot)
-                .then_some(())
-                .into_iter()
-                .flat_map(move |_| self.visible_foreign_units_at(plot));
-            own.chain(foreign)
+            self.observed_units_at(plot, true).map(|(_, unit)| unit)
         })
     }
 
@@ -101,13 +87,43 @@ impl<'g> Orders<'g> {
             .flatten()
     }
 
-    fn visible_foreign_units_at(&self, plot: PlotId) -> impl Iterator<Item = &'g Unit> {
-        let known = self.game.systems.entity_knowledge.for_player(self.actor);
+    pub(crate) fn observed_units_at(
+        self,
+        plot: PlotId,
+        published: bool,
+    ) -> impl Iterator<Item = (UnitId, &'g Unit)> {
+        let own = self.player.units.iter().copied().filter_map(move |id| {
+            let unit = self.game.units.get(id)?;
+            (unit.owner == self.actor && unit.plot == plot).then_some((id, unit))
+        });
+        let foreign = self
+            .player
+            .visible
+            .contains(&plot)
+            .then_some(())
+            .into_iter()
+            .flat_map(move |_| self.visible_foreign_units_at(plot, published));
+        own.chain(foreign)
+    }
+
+    fn visible_foreign_units_at(
+        self,
+        plot: PlotId,
+        published: bool,
+    ) -> impl Iterator<Item = (UnitId, &'g Unit)> {
+        let known = self
+            .game
+            .systems
+            .entity_knowledge
+            .for_player(self.actor)
+            .filter(|_| published);
         let published = known
             .into_iter()
             .flat_map(move |known| known.current_units_at(plot))
-            .filter_map(move |(id, _)| self.game.units.get(id))
-            .filter(move |unit| unit.owner != self.actor && unit.plot == plot);
+            .filter_map(move |(id, _)| {
+                let unit = self.game.units.get(id)?;
+                (unit.owner != self.actor && unit.plot == plot).then_some((id, unit))
+            });
         // Directly authored games can be queried before their first publication.
         let unpublished = known
             .is_none()
@@ -118,7 +134,7 @@ impl<'g> Orders<'g> {
                 (unit.owner != self.actor
                     && unit.plot == plot
                     && unit_visible(self.rules, self.game, self.actor, id))
-                .then_some(unit)
+                .then_some((id, unit))
             });
         published.chain(unpublished)
     }
@@ -152,7 +168,8 @@ impl<'g> Orders<'g> {
         }
         if matches!(
             command,
-            Command::AlertUnit { .. }
+            Command::SleepUnit { .. }
+                | Command::AlertUnit { .. }
                 | Command::FortifyUnit { .. }
                 | Command::FortifyUntilHealed { .. }
                 | Command::RestAndRepair { .. }

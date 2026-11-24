@@ -118,8 +118,9 @@ impl<'a> Decisions<'a> {
         scopes.extend(
             self.person_ids()
                 .filter(|&id| {
-                    self.ready_person_position(&self.game.systems.culture.people[id as usize])
-                        .is_some()
+                    let person = &self.game.systems.culture.people[id as usize];
+                    self.ready_person_position(person).is_some()
+                        || PersonWaitPlan::eligible(self.rules, person)
                 })
                 .map(DecisionScope::Person),
         );
@@ -524,6 +525,32 @@ impl<'a> Decisions<'a> {
             .map(eligibility_availability)
     }
 
+    fn allows_person_wait(&self, command: &Command) -> bool {
+        PersonWaitPlan::prepare_with_placement(
+            self.rules,
+            self.game,
+            self.actor,
+            command,
+            |entry| {
+                let (plot, _) = entry.on_map().expect("checked standalone Great Person");
+                let units = crate::unit_orders::policy::Orders::new(
+                    self.rules,
+                    self.game,
+                    self.actor,
+                    self.player,
+                );
+                crate::unit_orders::hold_placement::person_overstacked(
+                    self.rules,
+                    self.game,
+                    entry,
+                    units.observed_units_at(plot, self.published_sightings),
+                    |owner, plot| owner == self.actor || self.player.visible.contains(&plot),
+                )
+            },
+        )
+        .is_ok()
+    }
+
     fn activation_facts(&self) -> options::ActivationFacts<'a> {
         options::ActivationFacts {
             game: self.game,
@@ -677,6 +704,9 @@ impl<'a> Decisions<'a> {
             }
             Command::Activate { person, target } => return self.activation(*person, target),
             Command::MovePerson { person, to } => self.move_person(*person, *to),
+            Command::SkipPerson { .. }
+            | Command::SleepPerson { .. }
+            | Command::WakePerson { .. } => self.allows_person_wait(command),
             Command::TransferPerson { person, city } => {
                 return self.transfer_person(*person, *city);
             }
@@ -753,37 +783,43 @@ impl<'a> Decisions<'a> {
                 let Some((person, definition)) = self.person(id) else {
                     return Vec::new();
                 };
-                let Some((current, _)) = self.ready_person_position(person) else {
-                    return Vec::new();
-                };
-                if person.on_map().is_some() {
-                    commands.extend(
-                        self.game
-                            .board
-                            .geometry()
-                            .neighbors(current)
-                            .into_iter()
-                            .map(|to| Command::MovePerson { person: id, to }),
-                    );
-                }
-                if self.cities().any(|(_, city)| city.plot == current) {
-                    commands.extend(
-                        self.cities()
-                            .map(|(city, _)| Command::TransferPerson { person: id, city }),
-                    );
-                }
-                if person.on_map().is_some() {
-                    commands.extend(
-                        self.activation_targets(current, definition)
-                            .into_iter()
-                            .map(|target| Command::Activate { person: id, target }),
-                    );
-                    if self.game.systems.culture.corporations.enabled {
-                        commands.push(Command::CreateCorporation {
-                            person: id,
-                            plot: current,
-                        });
+                if let Some((current, _)) = self.ready_person_position(person) {
+                    if person.on_map().is_some() {
+                        commands.extend(
+                            self.game
+                                .board
+                                .geometry()
+                                .neighbors(current)
+                                .into_iter()
+                                .map(|to| Command::MovePerson { person: id, to }),
+                        );
                     }
+                    if self.cities().any(|(_, city)| city.plot == current) {
+                        commands.extend(
+                            self.cities()
+                                .map(|(city, _)| Command::TransferPerson { person: id, city }),
+                        );
+                    }
+                    if person.on_map().is_some() {
+                        commands.extend(
+                            self.activation_targets(current, definition)
+                                .into_iter()
+                                .map(|target| Command::Activate { person: id, target }),
+                        );
+                        if self.game.systems.culture.corporations.enabled {
+                            commands.push(Command::CreateCorporation {
+                                person: id,
+                                plot: current,
+                            });
+                        }
+                    }
+                }
+                if PersonWaitPlan::eligible(self.rules, person) {
+                    commands.extend([
+                        Command::SkipPerson { person: id },
+                        Command::SleepPerson { person: id },
+                        Command::WakePerson { person: id },
+                    ]);
                 }
             }
             DecisionScope::Work(id)

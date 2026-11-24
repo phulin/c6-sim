@@ -127,6 +127,14 @@ pub fn validate_state(game: &Game) -> Vec<String> {
     {
         errors.push("invalid standalone Great Person recovery state".into());
     }
+    if culture
+        .people_effects
+        .person_waiting
+        .keys()
+        .any(|&index| !live_person(index))
+    {
+        errors.push("invalid standalone Great Person waiting activity".into());
+    }
     let major = |id| {
         game.players
             .get(id)

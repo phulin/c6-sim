@@ -493,6 +493,9 @@ fn residual_domain_orders(view: &PlayerView<'_>) -> Vec<Command> {
             Culture::PurchaseNaturalist { .. } => 1,
             Culture::PlaceProduct { .. } => 2,
             Culture::MovePerson { .. }
+            | Culture::SkipPerson { .. }
+            | Culture::SleepPerson { .. }
+            | Culture::WakePerson { .. }
             | Culture::TransferPerson { .. }
             | Culture::Activate { .. }
             | Culture::CreateCorporation { .. } => 3,

@@ -1,12 +1,13 @@
 use c6_sim::{
-    MovementPoints, Simulator,
+    Command, MovementPoints, Simulator,
     congress::VotingSession,
     content::stock_ruleset,
-    culture::{self, Class, Person, PersonLocation},
+    culture::{self, Class, DecisionScope, Person, PersonLocation, PersonWaiting},
     ids::{PlayerId, PlotId},
-    model::{Phase, Unit},
+    model::{City, Phase, Terrain, Unit},
     player_view::VisibleGreatPerson,
     setup::{GameConfig, new_game},
+    systems::SystemCommand,
     visibility::refresh_visibility,
 };
 
@@ -48,6 +49,275 @@ fn add_person(sim: &mut Simulator, class: Class, location: PersonLocation) -> u3
         charge_grants: Default::default(),
     });
     id
+}
+
+fn standalone_person(
+    sim: &mut Simulator,
+    class: Class,
+    plot: PlotId,
+    movement: MovementPoints,
+) -> u32 {
+    add_person(
+        sim,
+        class,
+        PersonLocation::OnMap {
+            plot,
+            movement,
+            embarked: false,
+        },
+    )
+}
+
+fn culture_command(command: culture::Command) -> Command {
+    Command::System(SystemCommand::Culture(command))
+}
+
+#[test]
+fn standalone_great_person_waiting_preserves_movement_and_round_recovery() {
+    let mut sim = fixture();
+    let other_plot = PlotId(1);
+    for plot in [PLOT, other_plot] {
+        let tile = sim.game.board.get_mut(plot).unwrap();
+        tile.terrain = Terrain::Grassland;
+        tile.owner = None;
+    }
+    let held = standalone_person(&mut sim, Class::Scientist, PLOT, MovementPoints::ZERO);
+    let sleeping = standalone_person(&mut sim, Class::Writer, other_plot, MovementPoints::ONE);
+    for person in [held, sleeping] {
+        sim.game
+            .systems
+            .culture
+            .people_effects
+            .person_damage
+            .insert(person, 5);
+    }
+    let skip = culture::Command::SkipPerson { person: held };
+    let sleep = culture::Command::SleepPerson { person: sleeping };
+    let wake = culture::Command::WakePerson { person: held };
+    let view = sim.player_view().unwrap();
+    assert!(view.culture_scopes().contains(&DecisionScope::Person(held)));
+    assert!(
+        view.culture_options(DecisionScope::Person(held))
+            .iter()
+            .any(|choice| choice.command == skip)
+    );
+    assert!(
+        view.action_space()
+            .unwrap()
+            .contains(&culture_command(skip.clone()))
+    );
+    assert!(!view.allows(&culture_command(wake.clone())).unwrap());
+
+    sim.execute(OWNER, culture_command(skip.clone())).unwrap();
+    sim.execute(OWNER, culture_command(sleep)).unwrap();
+    assert_eq!(
+        culture::person_position(&sim.game, held).unwrap().1,
+        MovementPoints::ZERO
+    );
+    assert_eq!(
+        culture::person_position(&sim.game, sleeping).unwrap().1,
+        MovementPoints::ONE
+    );
+    let effects = &sim.game.systems.culture.people_effects;
+    assert_eq!(effects.person_waiting[&held], PersonWaiting::Hold);
+    assert_eq!(effects.person_waiting[&sleeping], PersonWaiting::Sleep);
+    assert!(effects.person_recovery_blocked.is_empty());
+    assert!(sim.validate(OWNER, &culture_command(skip)).is_err());
+
+    let snapshot = sim.snapshot_json().unwrap();
+    let mut replay = Simulator::from_snapshot_json(sim.rules.clone(), &snapshot).unwrap();
+    let wake = culture_command(wake);
+    assert!(replay.player_view().unwrap().allows(&wake).unwrap());
+    replay.execute(OWNER, wake).unwrap();
+    assert_eq!(
+        culture::person_position(&replay.game, held).unwrap().1,
+        MovementPoints::ZERO
+    );
+    assert_eq!(
+        replay.player_view().unwrap().culture_person_hp(held),
+        Some(95)
+    );
+    assert!(
+        !replay
+            .game
+            .systems
+            .culture
+            .people_effects
+            .person_waiting
+            .contains_key(&held)
+    );
+    replay
+        .execute(
+            OWNER,
+            culture_command(culture::Command::SleepPerson { person: held }),
+        )
+        .unwrap();
+    assert_eq!(
+        culture::person_position(&replay.game, held).unwrap().1,
+        MovementPoints::ZERO
+    );
+
+    super::owner_activation::next_activation(&mut sim, OWNER);
+    let view = sim.player_view().unwrap();
+    assert_eq!(view.culture_person_hp(held), Some(100));
+    assert_eq!(view.culture_person_hp(sleeping), Some(100));
+    let effects = &sim.game.systems.culture.people_effects;
+    assert_eq!(effects.person_waiting.len(), 1);
+    assert_eq!(effects.person_waiting[&sleeping], PersonWaiting::Sleep);
+    assert!(
+        !culture::person_position(&sim.game, sleeping)
+            .unwrap()
+            .1
+            .is_empty()
+    );
+}
+
+#[test]
+fn standalone_waiting_and_linked_prophet_sleep_share_native_stacking() {
+    let mut sim = fixture();
+    let scientist = standalone_person(&mut sim, Class::Scientist, PLOT, MovementPoints::ONE);
+    let admiral = standalone_person(&mut sim, Class::Admiral, PLOT, MovementPoints::ONE);
+    let linked = sim.game.units.insert(Unit {
+        owner: OWNER,
+        kind: "great_prophet".into(),
+        plot: PLOT,
+        hp: 100,
+        charges: 1,
+        ..Unit::default()
+    });
+    sim.game.players.get_mut(OWNER).unwrap().units.push(linked);
+    let prophet = add_person(&mut sim, Class::Prophet, PersonLocation::Unit(linked));
+
+    for (command, allowed) in [
+        (
+            culture_command(culture::Command::SkipPerson { person: admiral }),
+            true,
+        ),
+        (
+            culture_command(culture::Command::SleepPerson { person: admiral }),
+            true,
+        ),
+        (
+            culture_command(culture::Command::SkipPerson { person: scientist }),
+            false,
+        ),
+        (
+            culture_command(culture::Command::SleepPerson { person: scientist }),
+            false,
+        ),
+        (
+            culture_command(culture::Command::SleepPerson { person: prophet }),
+            false,
+        ),
+        (Command::SleepUnit { unit: linked }, false),
+    ] {
+        assert_eq!(
+            sim.player_view().unwrap().allows(&command).unwrap(),
+            allowed,
+            "{command:?}"
+        );
+        assert_eq!(
+            sim.validate(OWNER, &command).is_ok(),
+            allowed,
+            "{command:?}"
+        );
+    }
+}
+
+#[test]
+fn manually_moving_a_sleeping_great_person_wakes_them() {
+    let mut sim = fixture();
+    let destination = sim.game.board.neighbors(PLOT)[0];
+    for plot in [PLOT, destination] {
+        let tile = sim.game.board.get_mut(plot).unwrap();
+        tile.terrain = Terrain::Grassland;
+        tile.owner = None;
+    }
+    let scientist = standalone_person(
+        &mut sim,
+        Class::Scientist,
+        PLOT,
+        MovementPoints::from_whole(4),
+    );
+    for plot in [PLOT, destination] {
+        let tile = sim.game.board.get(plot).unwrap().clone();
+        let owner = sim.game.players.get_mut(OWNER).unwrap();
+        owner.discovered.insert(plot);
+        owner.visible.insert(plot);
+        owner.known_plots.insert(plot, tile);
+    }
+    sim.execute(
+        OWNER,
+        culture_command(culture::Command::SleepPerson { person: scientist }),
+    )
+    .unwrap();
+    let movement = culture_command(culture::Command::MovePerson {
+        person: scientist,
+        to: destination,
+    });
+    assert!(sim.player_view().unwrap().allows(&movement).unwrap());
+    sim.execute(OWNER, movement).unwrap();
+    assert_eq!(
+        culture::person_position(&sim.game, scientist).unwrap().0,
+        destination
+    );
+    assert!(
+        !sim.game
+            .systems
+            .culture
+            .people_effects
+            .person_waiting
+            .contains_key(&scientist)
+    );
+}
+
+#[test]
+fn transferring_a_waiting_great_person_wakes_them() {
+    let mut sim = fixture();
+    let destination = PlotId(1);
+    let mut add_city = |plot| {
+        let city = sim.game.cities.insert(City {
+            owner: OWNER,
+            founder: OWNER,
+            plot,
+            territory: [plot].into(),
+            ..City::default()
+        });
+        let tile = sim.game.board.get_mut(plot).unwrap();
+        tile.city = Some(city);
+        tile.owner = Some(OWNER);
+        tile.terrain = Terrain::Grassland;
+        sim.game.players.get_mut(OWNER).unwrap().cities.push(city);
+        city
+    };
+    add_city(PLOT);
+    let city = add_city(destination);
+    let scientist = standalone_person(&mut sim, Class::Scientist, PLOT, MovementPoints::ONE);
+    sim.execute(
+        OWNER,
+        culture_command(culture::Command::SkipPerson { person: scientist }),
+    )
+    .unwrap();
+    sim.execute(
+        OWNER,
+        culture_command(culture::Command::TransferPerson {
+            person: scientist,
+            city,
+        }),
+    )
+    .unwrap();
+    assert_eq!(
+        culture::person_position(&sim.game, scientist),
+        Some((destination, MovementPoints::ZERO))
+    );
+    assert!(
+        !sim.game
+            .systems
+            .culture
+            .people_effects
+            .person_waiting
+            .contains_key(&scientist)
+    );
 }
 
 #[test]

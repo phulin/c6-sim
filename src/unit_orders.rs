@@ -545,6 +545,9 @@ fn prepare_attention(
             if stock && (unit.is_waiting() || land_combat()) {
                 return Err("unit cannot use Sleep in its current state".into());
             }
+            if stock && stacking_blocks() {
+                return Err("an overstacked unit or escort member cannot use Sleep".into());
+            }
             (StandingOrder::Sleep, false, None)
         }
         Command::AlertUnit { .. } => {

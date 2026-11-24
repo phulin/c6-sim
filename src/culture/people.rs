@@ -206,7 +206,101 @@ pub struct PeopleState {
     /// Standalone Great People whose actions blocked their current round's recovery.
     #[serde(default, skip_serializing_if = "BTreeSet::is_empty")]
     pub person_recovery_blocked: BTreeSet<u32>,
+    /// Waiting activity for live standalone Great People, keyed by stable Person index.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub person_waiting: BTreeMap<u32, PersonWaiting>,
     pub building_yields: BTreeMap<PlayerId, BTreeMap<String, Yields>>,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub enum PersonWaiting {
+    Hold,
+    Sleep,
+}
+
+pub(super) struct PersonWaitPlan {
+    person: u32,
+    waiting: Option<PersonWaiting>,
+}
+
+impl PersonWaitPlan {
+    pub(super) fn eligible(rules: &Ruleset, person: &Person) -> bool {
+        rules.id == crate::content::STOCK_RULESET_ID
+            && person.charges > 0
+            && person.on_map().is_some()
+            && person
+                .definition()
+                .is_some_and(|definition| definition.class != Class::Prophet)
+    }
+
+    pub(super) fn prepare(
+        rules: &Ruleset,
+        game: &Game,
+        actor: PlayerId,
+        command: &Command,
+    ) -> Result<Self, String> {
+        Self::prepare_with_placement(rules, game, actor, command, |entry| {
+            crate::unit_orders::hold_placement::person_overstacked(
+                rules,
+                game,
+                entry,
+                game.units.iter(),
+                |_, _| true,
+            )
+        })
+    }
+
+    pub(super) fn prepare_with_placement(
+        rules: &Ruleset,
+        game: &Game,
+        actor: PlayerId,
+        command: &Command,
+        overstacked: impl FnOnce(&Person) -> bool,
+    ) -> Result<Self, String> {
+        living_major(game, actor)?;
+        let (person, waiting) = match *command {
+            Command::SkipPerson { person } => (person, Some(PersonWaiting::Hold)),
+            Command::SleepPerson { person } => (person, Some(PersonWaiting::Sleep)),
+            Command::WakePerson { person } => (person, None),
+            _ => unreachable!("only standalone Great Person waiting orders are prepared here"),
+        };
+        let state = &game.systems.culture;
+        let entry = state
+            .people
+            .get(person as usize)
+            .filter(|entry| entry.owner == actor && Self::eligible(rules, entry))
+            .ok_or("a live owned standalone Great Person is required in the stock ruleset")?;
+        match (state.people_effects.person_waiting.get(&person), waiting) {
+            (Some(_), Some(_)) => {
+                Err("wake the Great Person before issuing another waiting order".into())
+            }
+            (None, None) => Err("Great Person has no waiting order".into()),
+            (None, Some(_)) if overstacked(entry) => {
+                Err("an overstacked Great Person cannot use Skip Turn or Sleep".into())
+            }
+            _ => Ok(Self { person, waiting }),
+        }
+    }
+
+    pub(super) fn apply(self, game: &mut Game) {
+        let waiting = &mut game.systems.culture.people_effects.person_waiting;
+        if let Some(activity) = self.waiting {
+            waiting.insert(self.person, activity);
+        } else {
+            waiting.remove(&self.person);
+        }
+    }
+}
+
+pub(crate) fn release_person_round_hold(game: &mut Game, owner: PlayerId) {
+    let state = &mut game.systems.culture;
+    state.people_effects.person_waiting.retain(|&id, activity| {
+        *activity != PersonWaiting::Hold
+            || state
+                .people
+                .get(id as usize)
+                .is_some_and(|person| person.owner != owner)
+    });
 }
 
 /// Pass discounts use roster IDs in play and lexical keys in saved games.
@@ -1103,6 +1197,11 @@ impl PersonMove {
             block_person_recovery(game, person);
             return vec!["great person movement blocked".into()];
         }
+        game.systems
+            .culture
+            .people_effects
+            .person_waiting
+            .remove(&person);
         move_person_on_surface(game, person, to, remaining, embarked);
         complete_action(rules, game)
     }
@@ -3741,6 +3840,11 @@ impl PersonTransfer {
         if let Some(unit) = self.linked_unit {
             crate::tactics::detach_unit(rules, game, unit);
         }
+        game.systems
+            .culture
+            .people_effects
+            .person_waiting
+            .remove(&self.person);
         move_person_to(game, self.person, self.plot, MovementPoints::ZERO);
         complete_action(rules, game)
     }
@@ -3862,6 +3966,7 @@ pub(super) fn retire_person(rules: &Ruleset, game: &mut Game, index: usize) {
     effects.person_movement_start.remove(&(index as u32));
     effects.person_damage.remove(&(index as u32));
     effects.person_recovery_blocked.remove(&(index as u32));
+    effects.person_waiting.remove(&(index as u32));
     if let Some(id) = linked {
         crate::engine::remove_unit(rules, game, id);
     }
@@ -4286,6 +4391,7 @@ pub fn refresh_people_charge_grants(rules: &Ruleset, game: &mut Game, actor: Pla
                     .people_effects
                     .person_recovery_blocked
                     .remove(&(index as u32));
+                state.people_effects.person_waiting.remove(&(index as u32));
             }
         }
     }
@@ -4510,6 +4616,7 @@ pub fn reconcile_people(rules: &Ruleset, game: &mut Game) {
         .retain(|index, _| on_map(index));
     effects.person_damage.retain(|index, _| on_map(index));
     effects.person_recovery_blocked.retain(on_map);
+    effects.person_waiting.retain(|index, _| on_map(index));
     effects
         .unit_movement
         .retain(|id, _| game.units.contains(*id));

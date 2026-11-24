@@ -77,6 +77,9 @@ fn culture_stage(command: &Command) -> u8 {
         Command::PurchaseNaturalist { .. } => 1,
         Command::PlaceProduct { .. } => 2,
         Command::MovePerson { .. }
+        | Command::SkipPerson { .. }
+        | Command::SleepPerson { .. }
+        | Command::WakePerson { .. }
         | Command::TransferPerson { .. }
         | Command::Activate { .. }
         | Command::CreateCorporation { .. } => 3,
