@@ -28,6 +28,7 @@ pub(crate) fn build(
     };
     let mut frontier = Vec::new();
     let mut next_depth = Vec::new();
+    let mut pending = vec![false; passable_land_areas.len()];
     for (index, seed_area) in passable_land_areas.iter().enumerate() {
         let seed = PlotId(index as u32);
         if seed_area.is_none() || partition.plot_regions.contains_key(&seed) {
@@ -35,27 +36,33 @@ pub(crate) fn build(
         }
         let region_id = MapRegionId(partition.regions.len() as u32);
         let mut region_area = *seed_area;
+        pending[index] = true;
         frontier.push(seed);
         while !frontier.is_empty() {
             // Within a depth, the latest inserted plot closes first.
             while let Some(source) = frontier.pop() {
-                if partition.plot_regions.insert(source, region_id) == Some(region_id) {
-                    continue;
-                }
-                region_area = passable_land_areas[source.0 as usize];
+                let source_index = source.0 as usize;
+                pending[source_index] = false;
+                partition.plot_regions.insert(source, region_id);
+                region_area = passable_land_areas[source_index];
                 let source_hex = geometry.hex(source).expect("valid Region plot");
                 // Stock starts with (0, +1), then follows the usual axial order.
                 for direction in [5, 0, 1, 2, 3, 4] {
                     let Some(destination) = geometry.id_at(source_hex.neighbor(direction)) else {
                         continue;
                     };
-                    if passable_land_areas[destination.0 as usize].is_none() {
+                    let destination_index = destination.0 as usize;
+                    // Equal-cost routes keep the first insertion's queue position.
+                    if pending[destination_index]
+                        || passable_land_areas[destination_index].is_none()
+                    {
                         continue;
                     }
                     let assigned = partition.plot_regions.get(&destination);
                     if assigned != Some(&region_id)
                         && chokepoints.allows_step(source, destination, assigned.is_some())
                     {
+                        pending[destination_index] = true;
                         next_depth.push(destination);
                     }
                 }
@@ -359,6 +366,23 @@ mod tests {
         // Plot (3, 0) is four steps from the seed. A last-in-first-out traversal
         // without depth ordering would instead close (2, 1) last.
         assert_eq!(partition.regions[0].area, Some(AreaId(plot(3, 0).0)));
+    }
+
+    #[test]
+    fn equal_cost_rediscovery_keeps_the_first_queue_position() {
+        let board = Board::new(GEOMETRY_WIDTH, 2, false, Plot::default());
+        let mut plot_areas = vec![None; board.plots.len()];
+        let mut areas = BTreeMap::new();
+        for tile in [plot(0, 0), plot(1, 0), plot(2, 0), plot(0, 1), plot(1, 1)] {
+            let area = AreaId(tile.0);
+            plot_areas[tile.0 as usize] = Some(area);
+            areas.insert(area, Area { size: 1 });
+        }
+        let partition = build(&board, &plot_areas, areas, &[], &BTreeSet::new());
+
+        // Both (1, 0) and (0, 1) reach (1, 1) at depth two. The first
+        // discovery keeps (1, 1) ahead of (2, 0) in insertion order.
+        assert_eq!(partition.regions[0].area, Some(AreaId(plot(1, 1).0)));
     }
 
     #[test]
