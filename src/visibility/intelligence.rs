@@ -366,10 +366,44 @@ struct PublishedCliffTopology {
     edges: BTreeSet<(PlotId, PlotId)>,
 }
 
+#[derive(PartialEq, Eq)]
 struct UnitPlacement {
     plot: PlotId,
     owner: PlayerId,
     spy: bool,
+}
+
+impl From<&Unit> for UnitPlacement {
+    fn from(unit: &Unit) -> Self {
+        Self {
+            plot: unit.plot,
+            owner: unit.owner,
+            spy: unit.kind == "spy",
+        }
+    }
+}
+
+fn index_site_plots<I>(entities: impl Iterator<Item = (I, PlotId)>) -> BTreeMap<PlotId, Vec<I>> {
+    let mut sites = BTreeMap::<_, Vec<_>>::new();
+    for (id, plot) in entities {
+        sites.entry(plot).or_default().push(id);
+    }
+    sites
+}
+
+fn site_plots_match<I: Copy>(
+    sites: &BTreeMap<PlotId, Vec<I>>,
+    count: usize,
+    live_plot: impl Fn(I) -> Option<PlotId>,
+) -> bool {
+    let mut matching = 0;
+    for (&plot, ids) in sites {
+        if ids.iter().any(|&id| live_plot(id) != Some(plot)) {
+            return false;
+        }
+        matching += ids.len();
+    }
+    matching == count
 }
 
 impl Sites {
@@ -385,24 +419,56 @@ impl Sites {
         for (id, unit) in game.units.iter() {
             result.add_unit(id, unit);
         }
-        for (id, city) in game.cities.iter() {
-            result.cities.entry(city.plot).or_default().push(id);
-        }
-        for (id, district) in game.districts.iter() {
-            result.districts.entry(district.plot).or_default().push(id);
-        }
+        result.cities = index_site_plots(game.cities.iter().map(|(id, city)| (id, city.plot)));
+        result.districts = index_site_plots(
+            game.districts
+                .iter()
+                .map(|(id, district)| (id, district.plot)),
+        );
         result
     }
 
-    pub(super) fn rebuild_for_publication(&mut self, game: &Game) {
-        let published_cliffs = self.published_cliffs.take();
-        *self = Self {
-            published_cliffs,
-            ..Self::index_sites(
-                game,
-                crate::geography::GroundSight::rebuild(game, self.ground_sight.take(), true),
-            )
-        };
+    pub(super) fn reconcile_for_publication(&mut self, game: &Game) {
+        self.ground_sight =
+            crate::geography::GroundSight::rebuild(game, self.ground_sight.take(), true);
+        // An activation commonly changes visible facts such as unit HP without
+        // changing placement. Keep the index for unchanged spatial memberships;
+        // each observer still reads live facts from the authoritative stores.
+        self.unit_placements.retain(|&id, previous| {
+            if game
+                .units
+                .get(id)
+                .is_some_and(|unit| *previous == UnitPlacement::from(unit))
+            {
+                return true;
+            }
+            remove_from_bucket(&mut self.units, previous.plot, id);
+            if !previous.spy {
+                remove_from_bucket(&mut self.detector_owners, previous.owner, id);
+            }
+            false
+        });
+        if self.unit_placements.len() != game.units.len() {
+            for (id, unit) in game.units.iter() {
+                if !self.unit_placements.contains_key(&id) {
+                    self.add_unit(id, unit);
+                }
+            }
+        }
+        if !site_plots_match(&self.cities, game.cities.len(), |id| {
+            game.cities.get(id).map(|city| city.plot)
+        }) {
+            self.cities = index_site_plots(game.cities.iter().map(|(id, city)| (id, city.plot)));
+        }
+        if !site_plots_match(&self.districts, game.districts.len(), |id| {
+            game.districts.get(id).map(|district| district.plot)
+        }) {
+            self.districts = index_site_plots(
+                game.districts
+                    .iter()
+                    .map(|(id, district)| (id, district.plot)),
+            );
+        }
     }
 
     pub(super) fn rebuild_after_contact(&mut self, game: &Game) {
@@ -414,21 +480,14 @@ impl Sites {
 
     fn add_unit(&mut self, id: UnitId, unit: &Unit) {
         self.units.entry(unit.plot).or_default().insert(id);
-        let spy = unit.kind == "spy";
-        self.unit_placements.insert(
-            id,
-            UnitPlacement {
-                plot: unit.plot,
-                owner: unit.owner,
-                spy,
-            },
-        );
-        if !spy {
+        let placement = UnitPlacement::from(unit);
+        if !placement.spy {
             self.detector_owners
                 .entry(unit.owner)
                 .or_default()
                 .insert(id);
         }
+        self.unit_placements.insert(id, placement);
     }
 
     /// Truth-only admission check for scoped movement publication.

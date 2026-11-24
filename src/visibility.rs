@@ -438,7 +438,7 @@ pub(crate) fn refresh_visibility_with_sites(
     sites: &mut intelligence::Sites,
     resource_reveals: Option<&ResourceRevealRequirements<'_>>,
 ) {
-    sites.rebuild_for_publication(game);
+    sites.reconcile_for_publication(game);
     let refresh_all_cliffs = sites.cliff_topology_changed(&game.board);
     refresh(
         rules,
@@ -2228,6 +2228,16 @@ mod tests {
     fn fogged_entities_survive_snapshot_and_forget_only_when_reobserved() {
         let rules = crate::rules::Ruleset::stock();
         let mut game = sight_scenario(&rules, 0);
+        let mut sites = intelligence::Sites::default();
+        let refresh = |game: &mut Game, sites: &mut intelligence::Sites| {
+            let mut full = game.clone();
+            refresh_visibility(&rules, &mut full);
+            refresh_visibility_with_sites(&rules, game, None, &[], sites, None);
+            assert_eq!(
+                serde_json::to_vec(game).unwrap(),
+                serde_json::to_vec(&full).unwrap()
+            );
+        };
         let (observer, rival) = (PlayerId(0), PlayerId(1));
         let plot = PlotId(4);
         let watcher = add_sight_unit(&mut game, observer, PlotId(2), "warrior");
@@ -2254,7 +2264,7 @@ mod tests {
         });
         game.cities.get_mut(city).unwrap().districts.push(district);
         game.board.get_mut(district_plot).unwrap().district = Some(district);
-        refresh_visibility(&rules, &mut game);
+        refresh(&mut game, &mut sites);
         let seen = PlayerView::new(&rules, &game)
             .unwrap()
             .entity_knowledge()
@@ -2266,7 +2276,7 @@ mod tests {
             crate::production::ConstructionStatus::Placed
         );
         game.units.get_mut(watcher).unwrap().plot = PlotId(12);
-        refresh_visibility(&rules, &mut game);
+        refresh(&mut game, &mut sites);
         let before_hidden_changes = PlayerView::new(&rules, &game)
             .unwrap()
             .entity_knowledge()
@@ -2292,8 +2302,12 @@ mod tests {
         let improved = baseline.districts.get_mut(district).unwrap();
         improved.pillaged = true;
         improved.construction = crate::production::ConstructionStatus::Complete;
-        for world in [&mut game, &mut baseline] {
-            refresh_visibility(&rules, world);
+        let mut baseline_sites = intelligence::Sites::new(&baseline);
+        for (world, index) in [
+            (&mut game, &mut sites),
+            (&mut baseline, &mut baseline_sites),
+        ] {
+            refresh(world, index);
             let view = PlayerView::new(&rules, world).unwrap();
             assert_eq!(view.entity_knowledge(), Some(&before_hidden_changes));
         }
@@ -2309,9 +2323,12 @@ mod tests {
             crate::production::ConstructionStatus::Placed
         );
 
-        for world in [&mut game, &mut baseline] {
+        for (world, index) in [
+            (&mut game, &mut sites),
+            (&mut baseline, &mut baseline_sites),
+        ] {
             world.units.get_mut(watcher).unwrap().plot = PlotId(2);
-            refresh_visibility(&rules, world);
+            refresh(world, index);
         }
         let known = PlayerView::new(&rules, &game)
             .unwrap()
