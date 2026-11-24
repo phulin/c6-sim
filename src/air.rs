@@ -1467,10 +1467,6 @@ pub(crate) fn apply_unit_fallout(rules: &Ruleset, game: &mut Game, id: UnitId) -
     };
     let plot = if unit.kind == "spy" {
         crate::espionage::deployed_plot(game, id)
-    } else if stock && let Some(aircraft) = game.systems.air.aircraft.get(&id) {
-        aircraft
-            .patrol
-            .or_else(|| base_details(rules, game, aircraft.base, true).map(|(_, plot, _)| plot))
     } else {
         Some(unit.plot)
     };

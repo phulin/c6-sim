@@ -3,12 +3,13 @@ use c6_sim::{
     engine::Command,
     ids::{PlayerId, PlotId, UnitId},
     model::{
-        District, Game, PlayerKind, Production, StandingOrder, Terrain, Unit, VictoryConditions,
-        VictoryKind,
+        District, Game, Improvement, PlayerKind, Production, StandingOrder, Terrain, Unit,
+        VictoryConditions, VictoryKind,
     },
     query::is_passable_land,
     rules::Ruleset,
     setup::{GameConfig, new_game},
+    visibility,
 };
 use std::sync::Arc;
 
@@ -427,6 +428,62 @@ fn fallout_exposes_aircraft_at_their_current_base_or_patrol_plot() {
     assert_eq!(sim.game.units.get(parked).unwrap().hp, 50);
     assert_eq!(sim.game.units.get(deployed_from_fallout).unwrap().hp, 100);
     assert_eq!(sim.game.units.get(deployed_into_fallout).unwrap().hp, 50);
+}
+
+#[test]
+fn fallout_exposes_a_parked_aircraft_after_its_airstrip_is_removed() {
+    let mut sim = fixture(0, false);
+    let plot = sim
+        .game
+        .board
+        .ids()
+        .find(|&id| {
+            let plot = sim.game.board.get(id).unwrap();
+            plot.owner.is_none()
+                && is_passable_land(plot)
+                && !sim.game.units.iter().any(|(_, unit)| unit.plot == id)
+        })
+        .unwrap();
+    sim.game.board.get_mut(plot).unwrap().improvement = Some(Improvement {
+        kind: "airstrip".into(),
+        pillaged: false,
+    });
+    sim.game.systems.air.airstrip_owners.insert(plot, FIRST);
+    let builder = add_unit(&mut sim.game, FIRST, "builder", plot, 100);
+    let worker = sim.game.units.get_mut(builder).unwrap();
+    worker.movement = MovementPoints::from_whole(2);
+    worker.charges = 3;
+    let fighter = add_unit(&mut sim.game, FIRST, "fighter", plot, 100);
+    let pairing = air::Aircraft {
+        base: air::Base::Airstrip(plot),
+        patrol: None,
+    };
+    sim.game
+        .systems
+        .air
+        .aircraft
+        .insert(fighter, pairing.clone());
+    visibility::refresh_visibility(&sim.rules, &mut sim.game);
+
+    sim.execute(FIRST, Command::RemoveImprovement { builder })
+        .unwrap();
+    assert!(sim.game.board.get(plot).unwrap().improvement.is_none());
+    assert_eq!(sim.game.units.get(fighter).unwrap().plot, plot);
+    assert_eq!(sim.game.systems.air.aircraft[&fighter], pairing);
+    let turn = sim.game.turn;
+    reactor_fallout(&mut sim.game, plot, turn + 1);
+    let saved = sim.snapshot_json().unwrap();
+    sim = Simulator::from_snapshot_json(sim.rules.clone(), &saved).unwrap();
+
+    sim.execute(FIRST, Command::EndTurn).unwrap();
+    sim.execute(SECOND, Command::EndTurn).unwrap();
+    assert_eq!(sim.game.units.get(fighter).unwrap().hp, 100);
+    end_free_cities_turn(&mut sim);
+
+    assert_eq!(sim.game.turn, turn + 1);
+    let aircraft = sim.game.units.get(fighter).unwrap();
+    assert_eq!((aircraft.plot, aircraft.hp), (plot, 50));
+    assert_eq!(sim.game.systems.air.aircraft[&fighter], pairing);
 }
 
 #[test]
