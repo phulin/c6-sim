@@ -39,6 +39,11 @@ fn fixture() -> (Simulator, CityId) {
             city_states: 0,
             barbarians: false,
             tribal_villages: false,
+            victory_conditions: VictoryConditions::from_enabled(
+                VictoryKind::ALL
+                    .into_iter()
+                    .filter(|&kind| kind != VictoryKind::Domination),
+            ),
             ..Default::default()
         },
         &[civilization::CivilizationSelection {
@@ -143,17 +148,17 @@ fn complete_on_turn(s: &mut Simulator, city: CityId, item: Production) {
     .unwrap();
     production::add(&s.rules, &mut s.game, city, 100_000).unwrap();
 }
-fn resume_and_end(s: &mut Simulator) {
-    let mut resumed =
-        Simulator::from_snapshot_json(s.rules.clone(), &s.snapshot_json().unwrap()).unwrap();
-    let free_cities = s
-        .game
-        .players
+fn free_cities(game: &Game) -> PlayerId {
+    game.players
         .iter()
         .find(|(_, player)| player.kind == PlayerKind::FreeCities)
         .unwrap()
-        .0;
-    for actor in [PlayerId(0), free_cities] {
+        .0
+}
+fn resume_and_end(s: &mut Simulator) {
+    let mut resumed =
+        Simulator::from_snapshot_json(s.rules.clone(), &s.snapshot_json().unwrap()).unwrap();
+    for actor in [PlayerId(0), free_cities(&s.game)] {
         let report = s.execute(actor, Command::EndTurn).unwrap();
         let replay = resumed.execute(actor, Command::EndTurn).unwrap();
         assert_eq!(report.events, replay.events);
@@ -286,6 +291,7 @@ fn two_city_fractional_science_rounds_once_after_aggregation() {
         .research
         .invested_work("pottery");
     s.execute(a, Command::EndTurn).unwrap();
+    s.execute(free_cities(&s.game), Command::EndTurn).unwrap();
     let after = s
         .game
         .players

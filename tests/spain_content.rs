@@ -901,6 +901,11 @@ fn mission_snapshot_and_actual_turn_are_deterministic_and_anarchy_retains_tile_e
             city_states: 0,
             barbarians: false,
             tribal_villages: false,
+            victory_conditions: VictoryConditions::from_enabled(
+                VictoryKind::ALL
+                    .into_iter()
+                    .filter(|&kind| kind != VictoryKind::Domination),
+            ),
             ..Default::default()
         },
         &[civilization::CivilizationSelection {
@@ -988,8 +993,8 @@ fn mission_snapshot_and_actual_turn_are_deterministic_and_anarchy_retains_tile_e
         s.game.players.get(A).unwrap().faith.hundredths(),
         s.game.players.get(A).unwrap().gold.cents(),
     );
-    s.execute(A, Command::EndTurn).unwrap();
-    resumed.execute(A, Command::EndTurn).unwrap();
+    owner_activation::next_activation(&mut s, A);
+    owner_activation::next_activation(&mut resumed, A);
     assert_eq!(s.snapshot_json().unwrap(), resumed.snapshot_json().unwrap());
     assert_eq!(
         (
@@ -1348,6 +1353,11 @@ fn mission_resource_admission_and_revealed_deposit_repair_snapshot_continuation(
             city_states: 0,
             barbarians: false,
             tribal_villages: false,
+            victory_conditions: VictoryConditions::from_enabled(
+                VictoryKind::ALL
+                    .into_iter()
+                    .filter(|&kind| kind != VictoryKind::Domination),
+            ),
             ..Default::default()
         },
         &[civilization::CivilizationSelection {
