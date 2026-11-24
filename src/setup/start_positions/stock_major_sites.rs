@@ -184,7 +184,14 @@ mod tests {
     use super::*;
     use crate::{
         geography::{ContinentId, ContinentStamp, NaturalWonder},
-        setup::start_positions::stock_regions::major_regions,
+        model::MapSize,
+        setup::{
+            GameConfig, MapProfile, Rainfall, Resources, StartPosition,
+            map_profiles::generate_stock_map_with_resources,
+            start_positions::stock_regions::{
+                PANGAEA_MAJOR_FERTILITY, major_regions, major_regions_with_minimum,
+            },
+        },
     };
 
     fn at(board: &Board, x: u32, y: u32) -> PlotId {
@@ -204,6 +211,192 @@ mod tests {
                 .flat_map(|y| columns.clone().map(move |x| at(board, x, y)))
                 .collect(),
         }
+    }
+
+    #[test]
+    fn wet_duel_stock_resources_through_major_site_selection() {
+        // America and Japan each contribute one land major. Bias assignment comes later.
+        let config = GameConfig {
+            map_size: MapSize::Duel,
+            map_profile: MapProfile::Pangaea,
+            width: 44,
+            height: 26,
+            seed: 591_945,
+            map_seed: Some(917_431),
+            rainfall: Rainfall::Wet,
+            resources: Resources::Standard,
+            start_position: StartPosition::Standard,
+            major_players: 2,
+            city_states: 0,
+            barbarians: false,
+            tribal_villages: false,
+            ..GameConfig::default()
+        };
+        let rules = crate::content::stock_ruleset();
+        let mut board = Board::new(config.width, config.height, true, Plot::default());
+        let seed = config.map_seed.unwrap();
+        let mut map_rand = Rng::stock_gameplay(seed);
+        let (map, stock_resources) =
+            generate_stock_map_with_resources(&mut board, &config, true, None, &mut map_rand)
+                .unwrap();
+        assert!(stock_resources);
+
+        let mut expected_rng = Rng::stock_gameplay(seed);
+        for _ in 0..345_814 {
+            expected_rng.next_u64();
+        }
+        assert_eq!(map_rand, expected_rng, "resource handoff draw 345814");
+        assert_eq!(map_rand.state, 0x3b2f5739);
+
+        let [continent] = map.continent_stamps.as_slice() else {
+            panic!("expected one stamped continent");
+        };
+        assert_eq!((continent.id, continent.name), (ContinentId(27), "Nena"));
+        let wonders = map.geography.unwrap().natural_wonders.unwrap();
+        let candidates = StockMajorStartCandidates {
+            board: &board,
+            rules: &rules,
+            wonders: &wonders,
+        };
+        assert_eq!(PANGAEA_MAJOR_FERTILITY, 300);
+        // A single seat keeps the eligible landmass whole so its totals can be checked.
+        let undivided = major_regions_with_minimum(
+            &candidates,
+            &map.continent_stamps,
+            1,
+            PANGAEA_MAJOR_FERTILITY,
+        );
+        assert!(undivided.minor_only.is_empty());
+        let [whole] = undivided.majors.as_slice() else {
+            panic!("expected one eligible landmass");
+        };
+        assert_eq!(whole.fertility, 2609);
+        assert_eq!(undivided.plots_in_region(*whole).count(), 442);
+
+        let regions = major_regions_with_minimum(
+            &candidates,
+            &map.continent_stamps,
+            config.major_players as usize,
+            PANGAEA_MAJOR_FERTILITY,
+        );
+        assert!(regions.minor_only.is_empty());
+        let [west, east] = regions.majors.as_slice() else {
+            panic!("expected two major start regions");
+        };
+        for (&region, expected) in [
+            (west, (25, 0, 19, 5, 1349, 242)),
+            (east, (25, 0, 43, 20, 1260, 200)),
+        ] {
+            let RegionBounds {
+                north,
+                south,
+                east,
+                west,
+                ..
+            } = region.bounds;
+            assert_eq!(
+                (
+                    north,
+                    south,
+                    east,
+                    west,
+                    region.fertility,
+                    regions.plots_in_region(region).count()
+                ),
+                expected,
+            );
+        }
+
+        let eastern_site = PlotId(741);
+        let western_site = PlotId(677);
+        let require_luxury = true;
+        for (&region, prior, site) in [
+            (east, [].as_slice(), eastern_site),
+            (west, [eastern_site].as_slice(), western_site),
+        ] {
+            assert_eq!(
+                choose_region_site(
+                    &candidates,
+                    regions.plots_in_region(region),
+                    region.bounds,
+                    prior,
+                    require_luxury
+                ),
+                Some((site, CandidateGrade::Full)),
+            );
+        }
+
+        // The eastern site draws a Food direction without changing any deposit.
+        let mut east_only = board.clone();
+        let mut east_rng = map_rand.clone();
+        adjust_full_site(
+            &mut east_only,
+            &rules,
+            &wonders,
+            eastern_site,
+            &[],
+            &mut east_rng,
+        );
+        expected_rng.next_u64();
+        assert_eq!(east_rng, expected_rng);
+        for plot in board.ids() {
+            assert_eq!(
+                east_only.get(plot),
+                board.get(plot),
+                "eastern adjustment at {plot:?}"
+            );
+        }
+
+        let mut expected_board = board.clone();
+        let bananas = &mut expected_board.get_mut(western_site).unwrap().resource;
+        assert_eq!(bananas.take().as_deref(), Some("bananas"));
+        let stone = &mut expected_board.get_mut(PlotId(721)).unwrap().resource;
+        assert_eq!(stone.replace("stone".into()), None);
+
+        assert_eq!(
+            select_major_sites(
+                &mut board,
+                &rules,
+                &wonders,
+                &regions,
+                config.major_players as usize,
+                require_luxury,
+                &mut map_rand
+            ),
+            [eastern_site, western_site],
+        );
+        for plot in board.ids() {
+            assert_eq!(
+                board.get(plot),
+                expected_board.get(plot),
+                "site adjustments at {plot:?}"
+            );
+        }
+        for _ in 345_815..345_819 {
+            expected_rng.next_u64();
+        }
+        assert_eq!(map_rand, expected_rng, "site selection exit draw 345819");
+        assert_eq!(map_rand.state, 0xa653678a);
+
+        let deposits = || {
+            board
+                .ids()
+                .filter_map(|plot| Some((plot, board.get(plot)?.resource.as_ref()?)))
+        };
+        assert_eq!(deposits().count(), 155);
+        let deposit_hash = deposits()
+            .flat_map(|(plot, kind)| {
+                plot.0
+                    .to_le_bytes()
+                    .into_iter()
+                    .chain(b"RESOURCE_".iter().copied())
+                    .chain(kind.as_str().bytes().map(|byte| byte.to_ascii_uppercase()))
+                    .chain([0])
+            })
+            .fold(0xcbf29ce484222325u64, |hash, byte| {
+                (hash ^ u64::from(byte)).wrapping_mul(0x100000001b3)
+            });
+        assert_eq!(deposit_hash, 0x0fb62b18ed18c347);
     }
 
     #[test]
