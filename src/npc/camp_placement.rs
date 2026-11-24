@@ -668,6 +668,8 @@ mod tests {
     fn later_initial_attempts_recheck_spacing_without_repopulating_ties() {
         let (rules, mut game) = flat_world();
         add_player(&mut game, PlayerKind::Barbarian);
+        // Resolve the initial Barbarian research choices before enabling outpost placement.
+        assert!(crate::npc::on_round(&rules, &mut game).is_empty());
         let plots = [PlotId(3), PlotId(5)];
         for (i, plot) in plots.into_iter().enumerate() {
             game.systems
