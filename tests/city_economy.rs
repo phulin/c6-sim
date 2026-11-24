@@ -1098,6 +1098,45 @@ fn frontier_prefers_nearby_visible_resources_and_resolves_ties_across_wrap() {
     economy::grant_border_tiles(&rules, &mut game, city, 1);
     assert_eq!(game.rng, initial_rng);
 }
+
+#[test]
+fn narrow_wrapped_border_keeps_each_axial_occurrence_in_the_tie() {
+    let (rules, mut game, actor, city) = fixture();
+    let (center, east, west) = (PlotId(0), PlotId(1), PlotId(3));
+    game.systems.geography = Default::default();
+    game.systems.npc.villages.clear();
+    game.world.camps.clear();
+    game.board = Board::new(
+        4,
+        1,
+        true,
+        Plot {
+            terrain: Terrain::Grassland,
+            ..Default::default()
+        },
+    );
+    let state = game.cities.get_mut(city).unwrap();
+    state.plot = center;
+    state.territory = BTreeSet::from([center]);
+    let tile = game.board.get_mut(center).unwrap();
+    tile.owner = Some(actor);
+    tile.city = Some(city);
+
+    // Axial offsets -5, -3, -1, 1, 3, 5 reach the same two plots.
+    let choices = [west, east, west, east, west, east];
+    for seed in 0..16 {
+        game.rng.gameplay.state = seed;
+        let mut expected_rng = game.rng.clone();
+        let index = expected_rng.gameplay.below(choices.len() as u32).unwrap() as usize;
+        assert!(economy::advance_borders(&rules, &mut game, city, 0).is_empty());
+        assert_eq!(
+            economy::next_border_tile(&rules, &game, city),
+            Some(choices[index])
+        );
+        assert_eq!(game.rng, expected_rng);
+    }
+}
+
 #[test]
 fn adjacent_natural_wonders_reward_owned_and_unowned_plots_differently() {
     use c6_sim::geography::{NaturalWonder, place_wonder};

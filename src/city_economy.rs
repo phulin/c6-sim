@@ -205,15 +205,20 @@ pub fn eligible_border_tile(game: &Game, city: CityId, plot: PlotId, radius: u32
 fn eligible_border_distance(game: &Game, city: &City, plot: PlotId, radius: u32) -> Option<u32> {
     unclaimed_border_plot(game, plot)?;
     let distance = game.board.distance(city.plot, plot)?;
+    let mut neighbors = [PlotId(0); 6];
     ((1..=radius).contains(&distance)
-        && game.board.neighbors(plot).iter().any(|n| {
-            city.territory.contains(n)
-                && game
-                    .board
-                    .get(*n)
-                    .is_some_and(|p| p.owner == Some(city.owner))
-        }))
+        && touches_city(game, city, game.board.neighbors_into(plot, &mut neighbors)))
     .then_some(distance)
+}
+
+fn touches_city(game: &Game, city: &City, neighbors: &[PlotId]) -> bool {
+    neighbors.iter().any(|&plot| {
+        city.territory.contains(&plot)
+            && game
+                .board
+                .get(plot)
+                .is_some_and(|tile| tile.owner == Some(city.owner))
+    })
 }
 
 fn unclaimed_border_plot(game: &Game, plot: PlotId) -> Option<&Plot> {
@@ -1279,7 +1284,8 @@ fn border_tile_choices(rules: &Ruleset, game: &Game, city: CityId) -> Vec<PlotId
         else {
             continue;
         };
-        let score = border_tile_score(rules, game, c, plot, tile, distance, false);
+        let adjacent = game.board.neighbors_into(plot, &mut neighbors);
+        let score = border_tile_score(rules, game, c, plot, tile, distance, adjacent, false);
         if score < best_score {
             best_score = score;
             choices.clear();
@@ -1295,25 +1301,43 @@ fn stock_border_tile_choices(rules: &Ruleset, game: &Game, city: &City) -> Vec<P
     use crate::hex::Hex;
 
     const RADIUS: i32 = 5;
-    let geometry = game.board.geometry();
-    let Some(origin) = geometry.hex(city.plot) else {
+    let board = &game.board;
+    let geometry = board.geometry();
+    let Some(origin) = board.get(city.plot).and_then(|_| geometry.hex(city.plot)) else {
         return Vec::new();
     };
+    // A wrapped image lies outside the search radius when the width exceeds its diameter.
+    let use_offset_distance = !board.wrap_x || board.width > 2 * RADIUS as u32;
+    let mut neighbors = [PlotId(0); 6];
     let mut best_score = i64::MAX;
     let mut choices = Vec::new();
     for dq in -RADIUS..=RADIUS {
         for dr in (-RADIUS).max(-dq - RADIUS)..=RADIUS.min(-dq + RADIUS) {
-            let Some(plot) = geometry.id_at(Hex {
+            let hex = Hex {
                 q: origin.q + dq,
                 r: origin.r + dr,
-            }) else {
+            };
+            let Some(plot) = geometry.id_at(hex) else {
                 continue;
             };
-            let Some(distance) = eligible_border_distance(game, city, plot, RADIUS as u32) else {
+            let Some(tile) = unclaimed_border_plot(game, plot) else {
                 continue;
             };
-            let tile = game.board.get(plot).unwrap();
-            let score = border_tile_score(rules, game, city, plot, tile, distance, true);
+            let adjacent = board.neighbors_into(plot, &mut neighbors);
+            if !touches_city(game, city, adjacent) {
+                continue;
+            }
+            let distance = if use_offset_distance {
+                dq.abs().max(dr.abs()).max((dq + dr).abs()) as u32
+            } else {
+                geometry
+                    .distance(city.plot, plot)
+                    .expect("board plots have coordinates")
+            };
+            if !(1..=RADIUS as u32).contains(&distance) {
+                continue;
+            }
+            let score = border_tile_score(rules, game, city, plot, tile, distance, adjacent, true);
             if score < best_score {
                 best_score = score;
                 choices.clear();
@@ -1333,6 +1357,7 @@ fn border_tile_score(
     plot: PlotId,
     tile: &Plot,
     distance: u32,
+    neighbors: &[PlotId],
     stock: bool,
 ) -> i64 {
     let resource_visible =
@@ -1351,9 +1376,8 @@ fn border_tile_score(
     score -= 5 * i64::from(improvement && !(stock && camp));
     score += 100 * i64::from(camp);
     score -= 105 * i64::from(natural_wonder(plot));
-    let mut neighbors = [PlotId(0); 6];
     let mut nearby_wonder = false;
-    for &neighbor in game.board.neighbors_into(plot, &mut neighbors) {
+    for &neighbor in neighbors {
         let adjacent = game.board.get(neighbor).unwrap();
         let wonder = natural_wonder(neighbor);
         if adjacent.owner.is_none() {
