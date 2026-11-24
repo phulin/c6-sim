@@ -1041,10 +1041,15 @@ fn city_transfer_recalls_trader_and_releases_owner_bound_state() {
         },
     );
 
-    let rng = serde_json::to_value(&game.rng).unwrap();
+    let mut rng = game.rng.clone();
+    // The only adjacent plot is followed by two available plots before the
+    // other City Center. The remaining starter budget has no candidates.
+    for _ in 0..2 {
+        rng.gameplay.next_u64();
+    }
     c6_sim::engine::transfer_city(&rules, &mut game, origin, recipient).unwrap();
 
-    assert_eq!(serde_json::to_value(&game.rng).unwrap(), rng);
+    assert_eq!(game.rng, rng);
     assert!(!game.trade_routes.contains(route));
     let trader = game.units.get(trader).unwrap();
     assert_eq!(trader.owner, former_owner);
@@ -1053,7 +1058,9 @@ fn city_transfer_recalls_trader_and_releases_owner_bound_state() {
     let city = game.cities.get(origin).unwrap();
     assert_eq!(city.owner, recipient);
     assert!(city.governor.is_none());
-    assert!(city.worked_plots.is_empty());
+    assert_eq!(city.territory, [0, 1, 2, 3].map(PlotId).into());
+    assert_eq!(city.worked_plots.len(), 1);
+    assert!(!city.worked_plots.contains(&origin_plot));
     assert!(city.production.is_none());
     assert_eq!(game.board.get(origin_plot).unwrap().owner, Some(recipient));
     let old_player = game.players.get(former_owner).unwrap();
@@ -3688,8 +3695,19 @@ fn pillaged_tunnel_interrupts_an_authored_route_and_returns_its_trader() {
 #[test]
 fn stock_route_skips_the_mountain_and_keeps_the_established_tunnel_leg() {
     let (rules, mut game, _, destination, trader) = fixture(7);
-    let actor = PlayerId(0);
-    c6_sim::engine::transfer_city(&rules, &mut game, destination, PlayerId(1)).unwrap();
+    let (actor, neighbor) = (PlayerId(0), PlayerId(1));
+    let city = game.cities.get_mut(destination).unwrap();
+    city.owner = neighbor;
+    city.founder = neighbor;
+    game.board.get_mut(city.plot).unwrap().owner = Some(neighbor);
+    game.players
+        .get_mut(actor)
+        .unwrap()
+        .cities
+        .retain(|&city| city != destination);
+    let recipient = game.players.get_mut(neighbor).unwrap();
+    recipient.cities.push(destination);
+    recipient.capital = Some(destination);
     let source = PlotId(3);
     let tile = game.board.get_mut(source).unwrap();
     tile.owner = Some(actor);
