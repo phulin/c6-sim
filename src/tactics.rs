@@ -1548,8 +1548,15 @@ pub fn grant_formation(
     {
         return Err("formation grant is unavailable for this unit".into());
     }
-    game.systems.tactics.units.entry(id).or_default().formation = value.size();
+    set_formation(rules, game, id, value.size());
     Ok(())
+}
+
+pub(crate) fn set_formation(rules: &Ruleset, game: &mut Game, id: UnitId, size: u8) {
+    let owner = game.units.get(id).expect("formation unit exists").owner;
+    game.systems.tactics.units.entry(id).or_default().formation = size;
+    crate::research_boosts::mark(game, owner, crate::research_boosts::Source::Units);
+    crate::research_boosts::formation_changed(rules, game, owner, size);
 }
 /// Clear one unguarded outpost. Entry and coastal raids share the same callbacks.
 pub fn clear_outpost(_rules: &Ruleset, game: &mut Game, id: UnitId, plot: PlotId) -> bool {

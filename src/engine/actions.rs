@@ -1924,7 +1924,7 @@ fn replace_upgraded_unit(rules: &Ruleset, game: &mut Game, old_id: UnitId, targe
     unit.upgrade_finished_moves = true;
     game.systems.tactics.promotion_levels.insert(id, level);
     if rank > 1 {
-        game.systems.tactics.units.entry(id).or_default().formation = rank;
+        crate::tactics::set_formation(rules, game, id, rank);
     }
     for (levy, position) in levy_positions {
         game.systems.diplomacy.levies[levy]
@@ -2091,7 +2091,7 @@ pub(super) fn spawn_unit_with_origin(
     } else {
         None
     };
-    let id = crate::lifecycle::insert_unit(game, unit);
+    let id = crate::lifecycle::create_unit(rules, game, unit);
     if let Some((city, capacity)) = archaeological_home {
         game.systems.culture.archaeologist_museum.insert(id, city);
         game.units.get_mut(id).unwrap().charges = capacity;

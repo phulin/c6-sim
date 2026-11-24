@@ -770,7 +770,8 @@ pub(crate) fn apply_plan(rules: &Ruleset, game: &mut Game, plan: Plan) -> Vec<St
             authored_count,
         } => {
             crate::formation_production::pricing::record_city_unit(rules, game, actor, "rock_band");
-            let unit = crate::lifecycle::insert_unit(
+            let unit = crate::lifecycle::create_unit(
+                rules,
                 game,
                 Unit {
                     owner: actor,

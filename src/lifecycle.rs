@@ -2,7 +2,16 @@
 use crate::{ids::*, model::*, rules::Ruleset};
 use std::collections::BTreeSet;
 
-/// Insert a fully initialized unit. Callers supply the rules for its creation.
+/// Initialize owner membership, including the stock research callback.
+pub(crate) fn create_unit(rules: &Ruleset, game: &mut Game, unit: Unit) -> UnitId {
+    let owner = unit.owner;
+    let kind = unit.kind.clone();
+    let id = insert_unit(game, unit);
+    crate::research_boosts::unit_registered(rules, game, owner, &kind);
+    id
+}
+
+/// Insert a unit in an opening roster or fixture.
 pub(crate) fn insert_unit(game: &mut Game, mut unit: Unit) -> UnitId {
     let owner = unit.owner;
     let kind = unit.kind.clone();
@@ -401,6 +410,19 @@ pub(crate) fn transfer_unit(
         game.systems.npc.units.remove(&unit);
         game.systems.npc.captives.remove(&unit);
     }
+    let stock_registration = rules.id == crate::content::STOCK_RULESET_ID
+        && !game
+            .units
+            .detached_owner_units()
+            .is_some_and(|units| units.contains(&unit));
+    // The transferred unit registers at single rank, then restores its formation.
+    let restore_rank = if stock_registration {
+        game.systems.tactics.units.get_mut(&unit).and_then(|state| {
+            (state.formation > 1).then(|| std::mem::replace(&mut state.formation, 1))
+        })
+    } else {
+        None
+    };
     let state = game.units.transfer_owner(unit, recipient, held).unwrap();
     state.standing_order = StandingOrder::None;
     if matches!(transfer, UnitTransfer::Exhaust) {
@@ -409,6 +431,13 @@ pub(crate) fn transfer_unit(
         state.attacks_remaining = 0;
         state.fortified = false;
         state.fortified_turns = 0;
+    }
+    if stock_registration {
+        let kind = state.kind.clone();
+        crate::research_boosts::unit_registered(rules, game, recipient, &kind);
+        if let Some(rank) = restore_rank {
+            crate::tactics::set_formation(rules, game, unit, rank);
+        }
     }
     crate::trade::unit_removed(game, unit);
     crate::research_boosts::mark(game, recipient, crate::research_boosts::Source::Units);

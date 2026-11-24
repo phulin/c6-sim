@@ -3399,7 +3399,8 @@ fn record_person_grant(
             .board
             .get(plot)
             .is_some_and(|tile| tile.city.is_none() && query::is_water(tile));
-        let unit = crate::lifecycle::insert_unit(
+        let unit = crate::lifecycle::create_unit(
+            rules,
             game,
             Unit {
                 owner: actor,

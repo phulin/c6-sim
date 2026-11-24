@@ -54,7 +54,8 @@ impl NaturalistPurchase {
             self.actor,
             "naturalist",
         );
-        crate::lifecycle::insert_unit(
+        crate::lifecycle::create_unit(
+            rules,
             game,
             Unit {
                 owner: self.actor,

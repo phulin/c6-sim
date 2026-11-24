@@ -203,10 +203,12 @@ pub mod catalog;
 mod city_events;
 mod evaluate;
 mod incremental;
+mod unit_events;
 pub use catalog::{Condition, Definition, Metric};
 pub(crate) use city_events::{city_created, city_population_changed};
 use evaluate::{Evaluation, ImprovementSources, PlotSources, ReplacementBases, RequiredInput};
 pub(crate) use incremental::*;
+pub(crate) use unit_events::{formation_changed, unit_registered};
 
 fn wonder_era(history: Historical) -> Option<crate::model::Era> {
     use crate::model::Era;
@@ -369,9 +371,7 @@ pub(crate) fn apply_completion_triggers(
                 .collect();
             return grant_eligible(rules, game, *actor, boosts);
         }
-        GameEvent::UnitCreated { actor, .. } | GameEvent::GreatPersonRecruited { actor, .. } => {
-            (*actor, catalog::UNIT_CREATION)
-        }
+        GameEvent::GreatPersonRecruited { actor, .. } => (*actor, catalog::UNIT_CREATION),
         GameEvent::ResearchCompleted {
             actor,
             key,
@@ -407,20 +407,14 @@ fn matches_completion_event(
     event: &GameEvent,
     condition: &Condition,
 ) -> bool {
-    use crate::civilization::{ContentKind, is_kind, replacement_for};
+    use crate::civilization::{ContentKind, replacement_for};
 
     match (event, condition) {
-        (GameEvent::UnitCreated { kind, .. }, Condition::AtLeast(Metric::Units(required), _)) => {
-            is_kind(rules, ContentKind::Unit, kind, required)
-        }
         (
             GameEvent::GreatPersonRecruited { class, .. },
             Condition::AtLeast(Metric::GreatPeopleClass(required), _),
         ) => class == required,
-        (GameEvent::UnitCreated { .. }, Condition::AtLeast(Metric::GreatPeopleClass(_), _))
-        | (GameEvent::GreatPersonRecruited { .. }, Condition::AtLeast(Metric::Units(_), _)) => {
-            false
-        }
+        (GameEvent::GreatPersonRecruited { .. }, _) => false,
         (
             GameEvent::ProductionCompleted {
                 actor,
@@ -954,41 +948,36 @@ mod tests {
         let player = game.players.get_mut(actor).unwrap();
         player.civilization = "phoenicia".into();
         player.leader = "dido".into();
-        let create = |game: &mut Game, kind: &str| {
-            let id = game.units.insert(Unit {
-                owner: actor,
-                kind: kind.into(),
-                hp: 100,
-                ..Unit::default()
-            });
-            game.players.get_mut(actor).unwrap().units.push(id);
-            GameEvent::UnitCreated {
-                actor,
-                kind: kind.into(),
-            }
+        let unit = |kind: &str| Unit {
+            owner: actor,
+            kind: kind.into(),
+            hp: 100,
+            ..Unit::default()
         };
-        let galley = create(&mut game, "galley");
-        let bireme = create(&mut game, "bireme");
-        for event in [&galley, &bireme] {
-            assert!(apply_completion_triggers(&rules, &mut game, event).is_empty());
-        }
-        let second_bireme = create(&mut game, "bireme");
-        let unrelated = create(&mut game, "builder");
-        assert!(apply_completion_triggers(&rules, &mut game, &unrelated).is_empty());
+        let create =
+            |game: &mut Game, kind: &str| crate::lifecycle::create_unit(&rules, game, unit(kind));
+        let first_bireme = create(&mut game, "bireme");
+        create(&mut game, "galley");
+        assert!(
+            !ResearchKind::Technology.boosted(game.players.get(actor).unwrap(), "shipbuilding")
+        );
+
+        crate::lifecycle::remove_unit_with_delayed_owner_slot(&rules, &mut game, first_bireme);
+        let fixture = crate::lifecycle::insert_unit(&mut game, unit("bireme"));
+        create(&mut game, "builder");
         assert!(
             !TriggerPass::new(&rules)
                 .apply(&mut game, actor)
                 .iter()
                 .any(|boost| boost.key == "shipbuilding")
         );
-        assert_eq!(
-            apply_completion_triggers(&rules, &mut game, &second_bireme),
-            [Boost {
-                key: "shipbuilding".into(),
-                civic: false
-            }]
+        assert!(
+            !ResearchKind::Technology.boosted(game.players.get(actor).unwrap(), "shipbuilding")
         );
-        assert!(apply_completion_triggers(&rules, &mut game, &second_bireme).is_empty());
+        crate::lifecycle::remove_unit(&rules, &mut game, fixture);
+        create(&mut game, "bireme");
+        assert!(ResearchKind::Technology.boosted(game.players.get(actor).unwrap(), "shipbuilding"));
+        assert_eq!(game.flow.pending_research_boosts, ["shipbuilding"]);
     }
 
     #[test]
@@ -1011,27 +1000,23 @@ mod tests {
                 .iter()
                 .any(|boost| boost.key == "scorched_earth")
         );
-        let event = GameEvent::UnitCreated {
-            actor,
-            kind: "field_cannon".into(),
-        };
         for _ in 0..2 {
-            assert!(apply_completion_triggers(&rules, &mut game, &event).is_empty());
-            let id = game.units.insert(Unit {
-                owner: actor,
-                kind: "field_cannon".into(),
-                hp: 100,
-                ..Unit::default()
-            });
-            game.players.get_mut(actor).unwrap().units.push(id);
+            assert!(
+                !ResearchKind::Civic.boosted(game.players.get(actor).unwrap(), "scorched_earth")
+            );
+            crate::lifecycle::create_unit(
+                &rules,
+                &mut game,
+                Unit {
+                    owner: actor,
+                    kind: "field_cannon".into(),
+                    hp: 100,
+                    ..Unit::default()
+                },
+            );
         }
-        assert_eq!(
-            apply_completion_triggers(&rules, &mut game, &event),
-            [Boost {
-                key: "scorched_earth".into(),
-                civic: true
-            }]
-        );
+        assert!(ResearchKind::Civic.boosted(game.players.get(actor).unwrap(), "scorched_earth"));
+        assert_eq!(game.flow.pending_research_boosts, ["scorched_earth"]);
     }
 
     #[test]

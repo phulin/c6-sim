@@ -382,6 +382,23 @@ fn purchased_band_awards_unselected_credit_and_replays_purchase_rng_once() {
 }
 #[test]
 fn band_presence_is_current_ownership_and_does_not_infer_from_purchase_history() {
+    let key = "digital_democracy";
+    let visible_ownership = |s: &Simulator| {
+        let mut diagnostic = Simulator {
+            rules: s.rules.clone(),
+            game: s.game.clone(),
+        };
+        for actor in [A, B] {
+            diagnostic
+                .game
+                .players
+                .get_mut(actor)
+                .unwrap()
+                .boosted_civics
+                .remove(key);
+        }
+        [A, B].map(|actor| has(&diagnostic, actor, key))
+    };
     let mut s = fixture();
     let city = found(&mut s);
     let p = s.game.players.get_mut(A).unwrap();
@@ -393,7 +410,8 @@ fn band_presence_is_current_ownership_and_does_not_infer_from_purchase_history()
     };
     rock_bands::validate(&s.rules, &s.game, A, &cmd).unwrap();
     rock_bands::apply(&s.rules, &mut s.game, A, cmd);
-    assert!(has(&s, A, "digital_democracy"));
+    assert!(ResearchKind::Civic.boosted(s.game.players.get(A).unwrap(), key));
+    assert_eq!(visible_ownership(&s), [true, false]);
     let unit = *s
         .game
         .systems
@@ -404,8 +422,8 @@ fn band_presence_is_current_ownership_and_does_not_infer_from_purchase_history()
         .next()
         .unwrap();
     c6_sim::engine::transfer_unit(&s.rules, &mut s.game, unit, B).unwrap();
-    assert!(!has(&s, A, "digital_democracy"));
-    assert!(has(&s, B, "digital_democracy"));
+    assert!(ResearchKind::Civic.boosted(s.game.players.get(B).unwrap(), key));
+    assert_eq!(visible_ownership(&s), [false, true]);
     s.game.active_player = B;
     let mut restored = replay(&s);
     for run in [&mut s, &mut restored] {
@@ -419,7 +437,8 @@ fn band_presence_is_current_ownership_and_does_not_infer_from_purchase_history()
                 .contains_key(&unit)
         );
     }
-    assert!(!has(&s, B, "digital_democracy"));
+    assert!(ResearchKind::Civic.boosted(s.game.players.get(B).unwrap(), key));
+    assert_eq!(visible_ownership(&s), [false, false]);
     assert_eq!(
         s.game.players.get(A).unwrap().unit_construction_counts[&"rock_band".into()],
         1

@@ -1853,3 +1853,136 @@ fn population_inspiration_can_complete_research_before_city_border_growth() {
         report.events
     );
 }
+
+#[test]
+fn field_upgrade_dispatches_unit_creation_before_restoring_its_formation() {
+    use c6_sim::{MovementPoints, model::Unit, tactics};
+
+    let mut sim = simulator();
+    let (actor, command) = opening_foundation(&sim);
+    sim.execute(actor, command).unwrap();
+    let player = sim.game.players.get_mut(actor).unwrap();
+    let city = player.cities[0];
+    let warrior = player.units[0];
+    player.technologies.insert("archery".into());
+    player.gold.set_cents(100_000);
+    let center = sim.game.cities.get(city).unwrap().plot;
+    let other_plots: Vec<_> = sim
+        .game
+        .board
+        .ids()
+        .filter(|&plot| {
+            plot != center
+                && query::is_passable_land(sim.game.board.get(plot).unwrap())
+                && !sim.game.units.iter().any(|(_, state)| state.plot == plot)
+        })
+        .take(5)
+        .collect();
+    let (slinger, second_corps) = {
+        let mut place = |kind: &str, plot| {
+            let id = sim.game.units.insert(Unit {
+                owner: actor,
+                kind: kind.into(),
+                plot,
+                hp: 100,
+                movement: MovementPoints::from_whole(2),
+                ..Default::default()
+            });
+            sim.game.players.get_mut(actor).unwrap().units.push(id);
+            id
+        };
+        let slinger = place("slinger", center);
+        place("archer", other_plots[0]);
+        let second_corps = place("warrior", other_plots[1]);
+        place("archer", other_plots[2]);
+        for &plot in &other_plots[3..] {
+            place("warrior", plot);
+        }
+        (slinger, second_corps)
+    };
+    for id in [warrior, slinger, second_corps] {
+        sim.game
+            .systems
+            .tactics
+            .units
+            .entry(id)
+            .or_default()
+            .formation = 2;
+    }
+    c6_sim::visibility::refresh_visibility(&sim.rules, &mut sim.game);
+    let report = sim
+        .execute(actor, Command::UpgradeUnit { unit: slinger })
+        .unwrap();
+    assert!(
+        report
+            .events
+            .iter()
+            .filter_map(|event| event.strip_prefix("Research boost: "))
+            .eq(["machinery", "mobilization"]),
+        "{:?}",
+        report.events
+    );
+    let player = sim.game.players.get(actor).unwrap();
+    assert!(Technology.boosted(player, "machinery"));
+    assert!(Civic.boosted(player, "mobilization"));
+    assert!(!Civic.boosted(player, "mercenaries"));
+    assert!(player.units.iter().copied().any(|id| {
+        sim.game
+            .units
+            .get(id)
+            .is_some_and(|unit| unit.kind == "archer")
+            && tactics::formation(&sim.game, id) == 2
+    }));
+}
+
+#[test]
+fn unit_transfer_checks_the_recipient_roster_immediately() {
+    use c6_sim::engine::transfer_unit;
+
+    let mut sim = simulator();
+    let recipient = sim.game.active_player;
+    let player = sim.game.players.get_mut(recipient).unwrap();
+    player.civilization = "babylon".into();
+    player.leader = "hammurabi".into();
+    let source = sim
+        .game
+        .players
+        .ids()
+        .find(|&actor| actor != recipient)
+        .unwrap();
+    let [owned, foreign] = [recipient, source].map(|actor| {
+        let id = sim
+            .game
+            .players
+            .get(actor)
+            .unwrap()
+            .units
+            .iter()
+            .copied()
+            .find(|&id| sim.game.units.get(id).unwrap().kind == "warrior")
+            .unwrap();
+        sim.game.units.get_mut(id).unwrap().kind = "archer".into();
+        id
+    });
+
+    let mut second_archer = sim.game.units.get(owned).unwrap().clone();
+    second_archer.plot = sim.game.board.neighbors(second_archer.plot)[0];
+    let second_archer = sim.game.units.insert(second_archer);
+    sim.game
+        .players
+        .get_mut(recipient)
+        .unwrap()
+        .units
+        .push(second_archer);
+    assert!(!Technology.boosted(sim.game.players.get(recipient).unwrap(), "machinery"));
+    transfer_unit(&sim.rules, &mut sim.game, foreign, recipient).unwrap();
+    let player = sim.game.players.get(recipient).unwrap();
+    assert!(player.units.contains(&owned) && player.units.contains(&foreign));
+    assert!(Technology.boosted(player, "machinery"));
+    assert!(Technology.completed(player, "machinery"));
+    assert!(sim.game.flow.pending_events.iter().any(|event| {
+        matches!(event, GameEvent::ResearchCompleted { actor, key, civic: false }
+            if *actor == recipient && key == "machinery")
+    }));
+    assert!(!Technology.boosted(sim.game.players.get(source).unwrap(), "machinery"));
+}
