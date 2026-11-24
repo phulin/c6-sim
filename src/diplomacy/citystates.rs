@@ -1036,9 +1036,6 @@ pub fn citystate_unit_purchase_discount(game: &Game, city: CityId) -> i32 {
     let Some(c) = game.cities.get(city) else {
         return 0;
     };
-    if !has_suzerain_ability(game, c.owner, SuzerainAbility::Ngazargamu) {
-        return 0;
-    }
     let buildings = c
         .districts
         .iter()
@@ -1046,6 +1043,9 @@ pub fn citystate_unit_purchase_discount(game: &Game, city: CityId) -> i32 {
         .filter(|d| !d.pillaged && d.kind == "encampment")
         .map(|d| d.operating_buildings().count())
         .sum::<usize>();
+    if buildings == 0 || !has_suzerain_ability(game, c.owner, SuzerainAbility::Ngazargamu) {
+        return 0;
+    }
     (buildings.min(3) * 20) as i32
 }
 pub fn citystate_attack_experience_percent(game: &Game, actor: PlayerId) -> i32 {

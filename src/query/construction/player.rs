@@ -767,6 +767,13 @@ impl CityConstruction<'_, '_, '_> {
         match category {
             ConstructionCategory::Units => {
                 let mut visit_unit = |kind: UnitKind, definition: &UnitDef| {
+                    if matches!(
+                        definition.acquisition,
+                        UnitAcquisition::Specialized | UnitAcquisition::GrantedOnly
+                    ) || requires_separate_unit_recruitment(kind.as_str(), definition)
+                    {
+                        return;
+                    }
                     let terms: [_; 2] = std::array::from_fn(|index| {
                         requested[index]
                             .then(|| {
@@ -2086,6 +2093,51 @@ mod tests {
                             item == &monument && choice.purchase_cost == Some(0)
                         }));
                     }
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn purchase_candidates_omit_units_requiring_separate_acquisition() {
+        for ruleset in [crate::content::STOCK_RULESET_ID, "authored_acquisition"] {
+            let (mut sim, [city, _], _) = fixture();
+            let rules = Arc::make_mut(&mut sim.rules);
+            rules.id = ruleset.into();
+            let scout = rules.units.get_mut("scout").unwrap();
+            scout.acquisition = UnitAcquisition::Specialized;
+            let slinger = rules.units.get_mut("slinger").unwrap();
+            slinger.acquisition = UnitAcquisition::GrantedOnly;
+            let warrior = rules.units.get_mut("warrior").unwrap();
+            warrior.class = UnitClass::Religious;
+            let session = sim.decision_session();
+            let view = session.player_view().unwrap().construction();
+            let local = view.city(city).unwrap();
+            let category = ConstructionCategory::Units;
+            let offers = local.purchase_candidates(category, &view.content_for_category(category));
+            let cases = [
+                ("scout", "unit requires its specialized acquisition action"),
+                (
+                    "slinger",
+                    "unit requires its explicit grant or recruitment action",
+                ),
+                (
+                    "warrior",
+                    "religious units require explicit faith purchase or great person recruitment",
+                ),
+            ];
+            for (kind, reason) in cases {
+                let item = Production::Unit(kind.into());
+                assert!(!offers.iter().any(|(offered, _)| offered == &item));
+                for currency in [Currency::Gold, Currency::Faith] {
+                    let method = ConstructionMethod::Purchase(currency);
+                    assert_eq!(view.assess(city, &item, method).unwrap_err(), reason);
+                    assert!(
+                        !local
+                            .candidates(category, method)
+                            .iter()
+                            .any(|(offered, _)| offered == &item)
+                    );
                 }
             }
         }

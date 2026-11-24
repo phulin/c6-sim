@@ -2492,6 +2492,11 @@ fn checks_unit_supersession(city: &City, item: &Production, method: AcquisitionM
         )
 }
 
+fn requires_separate_unit_recruitment(kind: &str, definition: &UnitDef) -> bool {
+    definition.class == UnitClass::Religious
+        || matches!(kind, "great_prophet" | "naturalist" | "warrior_monk")
+}
+
 fn eligibility(
     context: &ConstructionContext<'_>,
     item: &Production,
@@ -2561,9 +2566,7 @@ fn eligibility(
             {
                 return Err("trader capacity reached".into());
             }
-            if d.class == UnitClass::Religious
-                || matches!(k.as_str(), "great_prophet" | "naturalist" | "warrior_monk")
-            {
+            if requires_separate_unit_recruitment(k.as_str(), d) {
                 return Err(
                     "religious units require explicit faith purchase or great person recruitment"
                         .into(),
