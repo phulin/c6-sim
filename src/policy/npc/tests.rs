@@ -719,6 +719,106 @@ fn city_state_production_joins_the_optional_npc_ranking() {
 }
 
 #[test]
+fn stock_city_state_selects_opening_production_on_the_founding_turn() {
+    use crate::{model::MapSize, setup::MapProfile};
+
+    for config in [
+        GameConfig {
+            map_size: MapSize::Duel,
+            map_profile: MapProfile::Pangaea,
+            seed: 591_945,
+            map_seed: Some(917_431),
+            width: 44,
+            height: 26,
+            major_players: 2,
+            city_states: 1,
+            barbarians: false,
+            ..GameConfig::default()
+        },
+        GameConfig {
+            map_size: MapSize::Standard,
+            map_profile: MapProfile::Continents,
+            seed: 591_941,
+            map_seed: Some(917_431),
+            width: 84,
+            height: 54,
+            major_players: 8,
+            city_states: 12,
+            barbarians: false,
+            ..GameConfig::default()
+        },
+    ] {
+        check_city_state_opening_production(config);
+    }
+}
+
+fn check_city_state_opening_production(config: GameConfig) {
+    use crate::{production, query};
+
+    let rules = Arc::new(Ruleset::stock());
+    let game = new_game(&rules, config).unwrap();
+    let mut sim = Simulator::new(rules.clone(), game).unwrap();
+    let actor = actor_of(&sim, PlayerKind::CityState);
+    let mut session = sim.decision_session();
+    while session.game().active_player != actor {
+        let active = session.game().active_player;
+        session.execute(active, Command::EndTurn).unwrap();
+    }
+    let mut policy = NpcPolicy::new(session.next_policy_seed());
+    let view = session.player_view().unwrap();
+    assert_eq!((view.turn(), view.player()), (1, actor));
+    let founding = policy.choose_view(&view).unwrap().unwrap();
+    assert!(matches!(founding, Command::FoundCity { .. }));
+    session.execute(actor, founding).unwrap();
+
+    let view = session.player_view().unwrap();
+    let (city, capital) = view.owned_cities().next().unwrap();
+    assert_eq!(capital.production, None);
+    let builder = Command::SetProduction {
+        city,
+        production: Production::Unit("builder".into()),
+    };
+    assert!(view.allows(&builder).unwrap());
+    assert!(
+        !view
+            .npc_production_orders(vec![city], false)
+            .contains(&builder)
+    );
+
+    for _ in 0..policy.activation.budget {
+        let view = session.player_view().unwrap();
+        let rng = session.game().rng.clone();
+        let command = policy.choose_view(&view).unwrap().unwrap();
+        assert_ne!(command, Command::EndTurn);
+        if matches!(command, Command::SetProduction { .. }) {
+            assert_ne!(command, builder);
+            session.execute(actor, command).unwrap();
+            assert_eq!(session.game().rng, rng);
+            break;
+        }
+        session.execute(actor, command).unwrap();
+    }
+    let capital = session.game().cities.get(city).unwrap();
+    assert!(capital.production.is_some());
+    assert_eq!(production::progress(session.game(), city), 0);
+    let base = query::city_yields(&rules, session.game(), city).production;
+    let first_credit = query::production_yield(&rules, session.game(), city, base);
+    assert!(first_credit > 0);
+
+    while session.game().turn == 1 || session.game().active_player != actor {
+        let active = session.game().active_player;
+        session.execute(active, Command::EndTurn).unwrap();
+    }
+    let view = session.player_view().unwrap();
+    assert_eq!((view.turn(), view.player()), (2, actor));
+    assert!(
+        view.npc_production_orders(vec![city], false)
+            .contains(&builder)
+    );
+    assert_eq!(production::progress(session.game(), city), first_credit);
+}
+
+#[test]
 fn npc_policy_can_resolve_normal_required_production_on_an_authored_major() {
     let (mut sim, actor) = flat_npc_fixture(PlayerKind::Major);
     let plot = PlotId(4 * sim.game.board.width + 5);

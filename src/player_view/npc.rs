@@ -25,14 +25,34 @@ impl PlayerView<'_> {
         use ConstructionCategory::{Buildings, Districts, Projects, Repairs, Units, Wonders};
 
         let construction = self.construction();
+        let stock_city_state_start = self.rules.id == crate::content::STOCK_RULESET_ID
+            && self.kind() == PlayerKind::CityState
+            && self.game.world.start_era.is_ancient();
         let mut commands = Vec::new();
         for city in cities {
             let Ok(local) = construction.city(city) else {
                 continue;
             };
+            let founding_capital = stock_city_state_start
+                && self.player.capital == Some(city)
+                && self.owned_city(city).is_some_and(|city| {
+                    city.founder == self.actor && city.founded_turn == self.turn()
+                });
             for category in [Units, Buildings, Projects, Districts, Wonders, Repairs] {
                 for (production, choice) in local.candidates(category, ConstructionMethod::Select) {
                     if matches!(choice.availability, Availability::Unconfirmed { .. }) {
+                        continue;
+                    }
+                    // The ordinary opening chooser leaves Settlers and charged workers
+                    // to dedicated AI requests.
+                    if founding_capital
+                        && let Production::Unit(unit) = &production
+                        && self
+                            .rules
+                            .units
+                            .get(unit.kind.as_str())
+                            .is_some_and(|def| def.can_found || def.charges > 0)
+                    {
                         continue;
                     }
                     if required && local.selected_item_can_start_as_append(&production) {
