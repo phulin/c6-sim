@@ -1,7 +1,7 @@
 use std::cmp::Reverse;
 use std::collections::{BTreeMap, VecDeque};
 
-use super::{WonderId, WonderInstance, water::MAX_LAKE_PLOTS, wonder_passable};
+use super::{WaterRole, WonderId, WonderInstance, water::MAX_LAKE_PLOTS, wonder_passable};
 use crate::{
     hex::{Board, HexGeometry},
     ids::PlotId,
@@ -23,13 +23,6 @@ const IMPASSABLE: u8 = 1;
 // Hex::DIRECTIONS indices in stock enqueue order.
 const FLOOD_ORDER: [usize; 6] = [5, 3, 1, 2, 0, 4];
 const MERGE_ORDER: [usize; 6] = [5, 4, 3, 2, 1, 0];
-
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(super) enum WaterRole {
-    Lake,
-    Sea,
-    Ocean,
-}
 
 #[derive(Debug, PartialEq, Eq)]
 pub(super) struct WaterTerritory {

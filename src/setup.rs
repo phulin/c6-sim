@@ -819,6 +819,14 @@ pub fn new_game_with_roster(
         None
     };
     let has_stock_starts = stock_starts.is_some();
+    // The geographic name reservations used by this opening are available
+    // for the supported Duel Pangaea roster.
+    let replay_stock_opening = has_stock_starts
+        && config.map_size == MapSize::Duel
+        && config.map_profile == MapProfile::Pangaea
+        && roster
+            .iter()
+            .all(|selection| matches!(selection.civilization.as_str(), "america" | "japan"));
     let (starts, stock_villages) = if let Some(starts) = stock_starts {
         let villages = if config.tribal_villages {
             stock_tribal_villages::place(
@@ -911,6 +919,7 @@ pub fn new_game_with_roster(
     game.systems.environment.disaster_intensity = config.disaster_intensity;
     game.systems.environment.world_era_started = opening_turn;
     game.systems.culture.corporations.enabled = config.monopolies_and_corporations;
+    let mut opening_placements = Vec::new();
     for (i, start) in starts.iter().enumerate() {
         let (name, civilization, leader, kind) = if let Some(selection) = roster.get(i) {
             (
@@ -1069,9 +1078,15 @@ pub fn new_game_with_roster(
                         ..Unit::default()
                     },
                 );
+                if replay_stock_opening {
+                    opening_placements.push((unit, *start));
+                }
                 if deploy_on_alternate {
                     let alternate = start_era::starting_warrior_plot(rules, &game, unit);
                     game.units.relocate(unit, alternate);
+                    if replay_stock_opening && alternate != *start {
+                        opening_placements.push((unit, alternate));
+                    }
                 }
             }
         } else if city_states_start_with_settler {
@@ -1262,6 +1277,20 @@ pub fn new_game_with_roster(
     crate::culture::initialize_stock_archaeology(rules, &mut game);
     crate::systems::initialize_domination(&mut game);
     crate::systems::initialize_religious_victory(&mut game);
+    let shared_team_sight = game.teams_share_visibility
+        && game.players.get(PlayerId(0)).and_then(|p| p.team)
+            == game.players.get(PlayerId(1)).and_then(|p| p.team);
+    if replay_stock_opening
+        && !shared_team_sight
+        && game
+            .units
+            .iter()
+            .all(|(id, _)| opening_placements.iter().any(|&(placed, _)| placed == id))
+    {
+        crate::geography::terrain_territories::initialize(&mut game);
+        crate::geography::initialize_water_territories(&mut game);
+        crate::visibility::discover_opening_geography(rules, &mut game, &opening_placements);
+    }
     crate::engine::initialize_first_activation(rules, &mut game);
     game.bind_government_types(rules);
     Ok(game)

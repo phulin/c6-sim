@@ -1,7 +1,7 @@
 //! Publish player sight and remembered map knowledge.
 use crate::{
     environment::{CIRCUMNAVIGATION_KEY, HistoricMoment, historic_moment},
-    geography::{GroundSight, river_names},
+    geography::{self, GroundSight, river_names, terrain_territories},
     ids::*,
     model::*,
     rules::compiled_resources::ResourceRevealRequirements,
@@ -513,6 +513,8 @@ pub(crate) fn refresh_visibility_for_changes(
 struct SightInterests {
     rivers: bool,
     volcanoes: BTreeSet<PlotId>,
+    deserts: bool,
+    water: bool,
 }
 
 impl SightInterests {
@@ -520,16 +522,20 @@ impl SightInterests {
         Self {
             rivers: river_names::has_pending_plots(rules, game),
             volcanoes: crate::environment::pending_volcanoes(rules, game),
+            deserts: terrain_territories::has_pending_territories(game),
+            water: geography::has_pending_water(game),
         }
     }
 
     fn has_discoveries(&self) -> bool {
-        self.rivers || !self.volcanoes.is_empty()
+        self.rivers || !self.volcanoes.is_empty() || self.deserts || self.water
     }
 
     fn contains(&self, game: &Game, plot: &PlotId) -> bool {
         self.volcanoes.contains(plot)
             || self.rivers && river_names::pending_at(game, *plot).next().is_some()
+            || self.deserts && terrain_territories::pending_at(game, *plot)
+            || self.water && geography::pending_water_at(game, *plot)
     }
 
     fn discover_at(
@@ -544,6 +550,12 @@ impl SightInterests {
         }
         if self.rivers {
             river_names::discover_at(rules, game, actor, plot);
+        }
+        if self.deserts {
+            terrain_territories::discover_at(game, actor, plot);
+        }
+        if self.water {
+            geography::discover_water_at(game, actor, plot);
         }
     }
 }

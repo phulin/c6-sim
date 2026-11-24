@@ -223,6 +223,7 @@ pub(super) fn install(rules: &mut Ruleset) {
                 maintenance: maintenance * 100,
                 movement,
                 sight: match id {
+                    "settler" => 3,
                     "biplane" | "fighter" | "bomber" => 4,
                     "jet_fighter" | "jet_bomber" => 5,
                     _ => 2,

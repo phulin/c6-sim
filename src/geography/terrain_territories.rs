@@ -152,20 +152,10 @@ fn candidates(game: &Game, actor: PlayerId, civilization: &str) -> Vec<StockDese
 
 /// Assign one globally unused Desert name from a major player's positive sight callback.
 pub(crate) fn discover_at(game: &mut Game, actor: PlayerId, plot: PlotId) {
-    let Some(minimum) = minimum_measured_size(game.map_size) else {
-        return;
-    };
-    let state = &game.systems.geography.terrain_territories;
-    let Some(&id) = state.desert_plots.get(&plot) else {
-        return;
-    };
-    if state
-        .deserts
-        .get(&id)
-        .is_none_or(|territory| territory.measured_size < minimum || territory.name.is_some())
-    {
+    if !pending_at(game, plot) {
         return;
     }
+    let id = game.systems.geography.terrain_territories.desert_plots[&plot];
     let Some(player) = game.players.get(actor) else {
         return;
     };
@@ -187,6 +177,30 @@ pub(crate) fn discover_at(game: &mut Game, actor: PlayerId, plot: PlotId) {
         name_ordinal: names[ticket as usize],
         discoverer: actor,
     });
+}
+
+pub(crate) fn has_pending_territories(game: &Game) -> bool {
+    minimum_measured_size(game.map_size).is_some_and(|minimum| {
+        game.systems
+            .geography
+            .terrain_territories
+            .deserts
+            .values()
+            .any(|territory| territory.measured_size >= minimum && territory.name.is_none())
+    })
+}
+
+pub(crate) fn pending_at(game: &Game, plot: PlotId) -> bool {
+    let state = &game.systems.geography.terrain_territories;
+    state
+        .desert_plots
+        .get(&plot)
+        .and_then(|id| state.deserts.get(id))
+        .is_some_and(|territory| {
+            territory.name.is_none()
+                && minimum_measured_size(game.map_size)
+                    .is_some_and(|minimum| territory.measured_size >= minimum)
+        })
 }
 
 pub(super) fn validate(rules: &Ruleset, game: &Game) -> Result<(), String> {

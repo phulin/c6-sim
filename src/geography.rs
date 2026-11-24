@@ -18,6 +18,13 @@ use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, BTreeSet, VecDeque};
 pub use water::is_lake;
 pub(crate) use water::lake_from_water_knowledge;
+pub use water::{
+    NamedWater, StockWaterNameOrdinal, Territories as WaterTerritories, WaterRole, WaterTerritory,
+    WaterTerritoryId,
+};
+pub(crate) use water::{
+    discover_water_at, has_pending_water, initialize_water_territories, pending_water_at,
+};
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
 pub struct ContinentId(pub u32);
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
@@ -74,6 +81,8 @@ pub struct State {
     pub river_names: BTreeMap<RiverId, river_names::NamedRiver>,
     #[serde(default, skip_serializing_if = "terrain_territories::State::is_empty")]
     pub terrain_territories: terrain_territories::State,
+    #[serde(default, skip_serializing_if = "water::Territories::is_empty")]
+    pub water_territories: WaterTerritories,
     pub wonders: BTreeMap<WonderId, WonderInstance>,
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub retired_wonders: BTreeMap<WonderId, RetiredWonder>,
@@ -1992,6 +2001,7 @@ pub fn turn(rules: &Ruleset, game: &mut Game, actor: PlayerId) {
 pub fn validate_state(rules: &Ruleset, game: &Game) -> Result<(), String> {
     river_names::validate(rules, game)?;
     terrain_territories::validate(rules, game)?;
+    water::validate_territories(rules, game)?;
     let s = &game.systems.geography;
     let mut plots = BTreeSet::new();
     let mut kinds = BTreeSet::new();

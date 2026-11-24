@@ -1073,6 +1073,178 @@ mod stock_resources_tests {
     }
 
     #[test]
+    fn wet_duel_stock_opening_and_first_city_match_the_native_decision() {
+        use crate::{
+            Command, Simulator,
+            geography::WaterRole,
+            model::{City, Phase, Treasury},
+            query,
+        };
+        use std::sync::Arc;
+
+        let rules = Arc::new(crate::content::stock_ruleset());
+        let roster = [
+            CivilizationSelection {
+                civilization: "america".into(),
+                leader: "teddy_roosevelt".into(),
+            },
+            CivilizationSelection {
+                civilization: "japan".into(),
+                leader: "hojo_tokimune".into(),
+            },
+        ];
+        let game = new_game_with_roster(
+            &rules,
+            GameConfig {
+                barbarians: true,
+                tribal_villages: true,
+                ..wet_duel_config()
+            },
+            &roster,
+        )
+        .unwrap();
+        let (america, japan) = (PlayerId(0), PlayerId(1));
+        assert_eq!(game.active_player, america);
+        assert_eq!(game.phase, Phase::Decisions);
+        let geography = &game.systems.geography;
+        assert_eq!(
+            geography
+                .river_names
+                .iter()
+                .map(|(id, name)| (
+                    id.0,
+                    name.discoverer,
+                    name.stock_name_ordinal.unwrap().ordinal()
+                ))
+                .collect::<Vec<_>>(),
+            [(1, america, 118), (2, america, 43), (5, america, 35)]
+        );
+        assert_eq!(
+            geography
+                .terrain_territories
+                .deserts
+                .iter()
+                .filter_map(|(id, territory)| territory.name.map(|name| (
+                    id.0,
+                    name.discoverer,
+                    name.name_ordinal.ordinal()
+                )))
+                .collect::<Vec<_>>(),
+            [(PlotId(717), america, 14)]
+        );
+        let waters = &geography.water_territories;
+        let named_water: Vec<_> = waters
+            .territories
+            .iter()
+            .filter_map(|(&id, territory)| territory.name.map(|name| (id, territory, name)))
+            .collect();
+        let [(ocean, territory, name)] = named_water.as_slice() else {
+            panic!("expected one named Ocean, got {named_water:?}");
+        };
+        assert_eq!(ocean.0, PlotId(0));
+        assert_eq!(
+            (territory.role, territory.measured_size),
+            (WaterRole::Ocean, 660)
+        );
+        assert_eq!((name.discoverer, name.name_ordinal.ordinal()), (japan, 4));
+        let opening_sight = [
+            (
+                america,
+                &[
+                    544, 545, 546, 547, 587, 588, 589, 590, 591, 631, 632, 633, 634, 635, 636, 674,
+                    675, 676, 677, 678, 679, 680, 719, 720, 721, 722, 723, 724, 763, 764, 765, 766,
+                    767, 808, 809, 810, 811,
+                ][..],
+            ),
+            (
+                japan,
+                &[
+                    609, 610, 653, 654, 655, 694, 695, 696, 697, 698, 699, 738, 739, 740, 741, 742,
+                    743, 744, 782, 783, 784, 785, 786, 787, 827, 828, 829, 871, 872,
+                ][..],
+            ),
+        ];
+        for (id, expected) in opening_sight {
+            let player = game.players.get(id).unwrap();
+            let expected = expected
+                .iter()
+                .copied()
+                .map(PlotId)
+                .collect::<BTreeSet<_>>();
+            assert_eq!(&*player.visible, &expected, "current sight for {id:?}");
+            assert_eq!(&player.discovered, &expected, "explored plots for {id:?}");
+            assert_eq!(
+                player
+                    .visible
+                    .iter()
+                    .filter(|plot| waters.plots.get(plot) == Some(ocean))
+                    .count(),
+                if id == japan { 16 } else { 0 }
+            );
+            assert!(player.met.is_empty());
+        }
+        assert_eq!(game.rng.map, Rng::stock_gameplay(0xbc10afeb));
+        assert_eq!(game.rng.gameplay, Rng::stock_gameplay(0xa12c7558));
+
+        let settler = game
+            .units
+            .iter()
+            .find_map(|(id, unit)| (unit.owner == america && unit.kind == "settler").then_some(id))
+            .unwrap();
+        let mut sim = Simulator::new(rules.clone(), game).unwrap();
+        let opening_rng = sim.game.rng.clone();
+        let snapshot = sim.snapshot_json().unwrap();
+        let saved = Simulator::from_snapshot_json(rules.clone(), &snapshot).unwrap();
+        assert_eq!(
+            saved.game.systems.geography.water_territories,
+            sim.game.systems.geography.water_territories
+        );
+        assert_eq!(
+            saved.game.systems.geography.terrain_territories,
+            sim.game.systems.geography.terrain_territories
+        );
+        assert_eq!(saved.game.rng, opening_rng);
+
+        sim.execute(
+            america,
+            Command::FoundCity {
+                settler,
+                name: "Washington".into(),
+            },
+        )
+        .unwrap();
+        let player = sim.game.players.get(america).unwrap();
+        assert_eq!(player.gold, Treasury::from_stock_q8(10 * 256));
+        let city_id = player.capital.unwrap();
+        let city = sim.game.cities.get(city_id).unwrap();
+        assert_eq!((city.name.as_str(), city.plot), ("Washington", PlotId(677)));
+        assert_eq!(
+            (city.population, city.hp, city.loyalty_units()),
+            (1, 200, City::MAX_LOYALTY_UNITS)
+        );
+        assert_eq!(
+            city.territory,
+            [633, 634, 676, 677, 678, 721, 722].map(PlotId).into()
+        );
+        assert_eq!(city.worked_plots, [678].map(PlotId).into());
+        assert_eq!(query::housing(&rules, &sim.game, city_id), 6);
+        assert_eq!(crate::city_economy::amenity_demand(city.population), 1);
+        assert_eq!(query::amenities(&rules, &sim.game, city_id), 1);
+        let facts = query::city_yield_facts(&rules, &sim.game, city_id).unwrap();
+        assert_eq!((facts.yields.food, facts.yields.production), (300, 600));
+        assert_eq!(
+            (
+                facts.stock_gold_q8,
+                facts.stock_science_q8,
+                facts.stock_culture_q8,
+                facts.stock_faith_q8
+            ),
+            (5 * 256, 640, 332, 0)
+        );
+        assert_eq!(sim.game.rng, opening_rng);
+    }
+
+    #[test]
     fn standard_continents_stock_resource_board_matches_start_position_handoff() {
         use crate::rules::ResourceClass;
 
