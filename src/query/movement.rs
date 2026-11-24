@@ -1906,18 +1906,15 @@ fn zone_of_control_on_disclosed_edges(
 
 type OccupantTest<'a, 'f> = dyn FnMut(Occupant<'a>) -> bool + 'f;
 
-pub(crate) fn fact_member_landing<'a>(
+fn fact_member_landing<'a>(
     rules: &Ruleset,
     facts: Facts<'a>,
-    id: UnitId,
-    unit: &Unit,
+    (id, unit, def): (UnitId, &Unit, &UnitDef),
     plot: PlotId,
     (published, assault): (bool, bool),
+    capabilities: impl FnOnce() -> Option<super::MovementCapabilities>,
     occupants: impl FnOnce(&mut OccupantTest<'a, '_>) -> bool,
 ) -> Landing {
-    let Some(def) = crate::unit_orders::route_definition(rules, unit) else {
-        return Landing::Blocked;
-    };
     if facts.cliff(rules, unit, plot) {
         return Landing::Blocked;
     }
@@ -1933,7 +1930,7 @@ pub(crate) fn fact_member_landing<'a>(
         || bridge.stock_source()
         || tile.terrain == Terrain::Mountain
         || unit.kind == "archaeologist")
-        .then(|| facts.capabilities(rules, id))
+        .then(capabilities)
         .flatten();
     if !assault && facts.protected(tile, plot)
         || def.domain == Domain::Land
@@ -2108,23 +2105,74 @@ pub(crate) struct RouteEdge {
     pub tunnel: bool,
 }
 
-/// Estimate a future move using remembered facts. Actual movement admission and
-/// zone-of-control settlement still come from the normal step resolver.
-pub(crate) fn route_step(
-    rules: &Ruleset,
-    facts: Facts<'_>,
+/// Facts derived from the fixed game and rules during a route search.
+/// The unit passed to each edge query carries the projected plot and embarkation.
+pub(crate) struct RouteMemberFacts<'r> {
     id: UnitId,
-    unit: &Unit,
-    RouteEdge {
-        to,
-        adjacent,
-        tunnel,
-    }: RouteEdge,
-) -> Option<(StepCost, bool)> {
-    let profile = facts.profile(rules, id)?;
-    let cost = fact_step_cost(rules, facts, (id, unit, profile), to, adjacent, || tunnel)?;
-    let embarked = fact_embarked_after(rules, facts, unit, to)?;
-    Some((cost, embarked))
+    definition: &'r UnitDef,
+    profile: OnceCell<Option<MovementCostProfile>>,
+    capabilities: OnceCell<Option<super::MovementCapabilities>>,
+}
+
+impl<'r> RouteMemberFacts<'r> {
+    pub(crate) fn new(rules: &'r Ruleset, id: UnitId, unit: &Unit) -> Option<Self> {
+        let definition = crate::unit_orders::route_definition(rules, unit)?;
+        Some(Self {
+            id,
+            definition,
+            profile: OnceCell::new(),
+            capabilities: OnceCell::new(),
+        })
+    }
+
+    pub(crate) fn domain(&self) -> Domain {
+        self.definition.domain
+    }
+
+    pub(crate) fn landing<'a>(
+        &self,
+        rules: &Ruleset,
+        facts: Facts<'a>,
+        unit: &Unit,
+        plot: PlotId,
+        flags: (bool, bool),
+        occupants: impl FnOnce(&mut OccupantTest<'a, '_>) -> bool,
+    ) -> Landing {
+        fact_member_landing(
+            rules,
+            facts,
+            (self.id, unit, self.definition),
+            plot,
+            flags,
+            || {
+                *self
+                    .capabilities
+                    .get_or_init(|| facts.capabilities(rules, self.id))
+            },
+            occupants,
+        )
+    }
+
+    /// Estimate a future move using remembered facts. The normal step resolver
+    /// still handles actual movement admission and Zone of Control.
+    pub(crate) fn step(
+        &self,
+        rules: &Ruleset,
+        facts: Facts<'_>,
+        unit: &Unit,
+        RouteEdge {
+            to,
+            adjacent,
+            tunnel,
+        }: RouteEdge,
+    ) -> Option<(StepCost, bool)> {
+        let profile = (*self.profile.get_or_init(|| facts.profile(rules, self.id)))?;
+        let cost = fact_step_cost(rules, facts, (self.id, unit, profile), to, adjacent, || {
+            tunnel
+        })?;
+        let embarked = fact_embarked_after_for_domain(rules, facts, unit, self.domain(), to)?;
+        Some((cost, embarked))
+    }
 }
 
 pub(crate) fn route_price(
@@ -2232,9 +2280,19 @@ pub(crate) fn stock_route_controlled(
 
 fn fact_embarked_after(rules: &Ruleset, facts: Facts<'_>, unit: &Unit, to: PlotId) -> Option<bool> {
     let definition = rules.units.get(unit.kind.as_str())?;
+    fact_embarked_after_for_domain(rules, facts, unit, definition.domain, to)
+}
+
+fn fact_embarked_after_for_domain(
+    rules: &Ruleset,
+    facts: Facts<'_>,
+    unit: &Unit,
+    domain: Domain,
+    to: PlotId,
+) -> Option<bool> {
     let water = super::is_water(facts.tile(to)?);
     Some(
-        definition.domain == Domain::Land
+        domain == Domain::Land
             && facts
                 .bridge_step(rules, unit.plot, to)
                 .land_arrives_embarked(unit.embarked, water),
@@ -2357,16 +2415,18 @@ impl<'a> StepQuery<'a, '_> {
                             .units
                             .get(unit.kind.as_str())
                             .is_some_and(|definition| definition.domain == Domain::Land)
-                    || !fact_member_landing(
-                        self.rules,
-                        self.facts,
-                        member,
-                        unit,
-                        to,
-                        (self.published, false),
-                        &occupants,
-                    )
-                    .can_stop()
+                    || crate::unit_orders::route_definition(self.rules, unit).is_none_or(|def| {
+                        !fact_member_landing(
+                            self.rules,
+                            self.facts,
+                            (member, unit, def),
+                            to,
+                            (self.published, false),
+                            || self.facts.capabilities(self.rules, member),
+                            &occupants,
+                        )
+                        .can_stop()
+                    })
             })
         }) {
             return StepAssessment::Blocked;

@@ -8,7 +8,7 @@ use crate::{
     query::{
         Landing,
         movement::{
-            self, TransitBudget,
+            self, RouteMemberFacts, TransitBudget,
             observed::{Facts, Occupant},
         },
     },
@@ -157,6 +157,7 @@ struct RouteSearch<'a, 'r> {
     goal: Goal,
     attacker: Option<UnitId>,
     members: Vec<(UnitId, Unit)>,
+    member_facts: Vec<RouteMemberFacts<'r>>,
     origin: Position,
     occupants: BTreeMap<PlotId, Vec<Occupant<'a>>>,
     can_use_tunnels: bool,
@@ -181,17 +182,17 @@ impl<'a, 'r> RouteSearch<'a, 'r> {
         }
         let group = facts.escort(id).ok()?;
         // Index zero is the anchor when the route moves a formation.
-        let members = if let Some(group) = group {
-            group
-                .members()
-                .map(|member| {
-                    let unit = facts.owned_unit(member)?;
-                    super::has_route_domain(rules, unit).then(|| (member, unit.clone()))
-                })
-                .collect::<Option<Vec<_>>>()?
-        } else {
-            vec![(id, unit.clone())]
-        };
+        let member_ids = group
+            .into_iter()
+            .flat_map(|group| group.members())
+            .chain(group.is_none().then_some(id));
+        let mut members = Vec::new();
+        let mut member_facts = Vec::new();
+        for member in member_ids {
+            let unit = facts.owned_unit(member)?;
+            member_facts.push(RouteMemberFacts::new(rules, member, unit)?);
+            members.push((member, unit.clone()));
+        }
         if members.iter().any(|(_, member)| member.plot != unit.plot) {
             return None;
         }
@@ -205,9 +206,9 @@ impl<'a, 'r> RouteSearch<'a, 'r> {
         } else {
             None
         };
-        let can_use_tunnels = members
+        let can_use_tunnels = member_facts
             .iter()
-            .all(|(_, member)| rules.units[member.kind.as_str()].domain == Domain::Land);
+            .all(|member| member.domain() == Domain::Land);
         let origin = Position {
             plot: unit.plot,
             embarked: members
@@ -224,6 +225,7 @@ impl<'a, 'r> RouteSearch<'a, 'r> {
             goal,
             attacker,
             members,
+            member_facts,
             origin,
             occupants: BTreeMap::new(),
             can_use_tunnels,
@@ -358,21 +360,18 @@ impl<'a, 'r> RouteSearch<'a, 'r> {
         let mut landing = Landing::Open;
         let mut cost: Option<movement::StepCost> = None;
         let mut embarked = 0;
-        for (index, (id, member)) in members.iter().enumerate() {
-            let member_landing = movement::fact_member_landing(
-                rules,
-                facts,
-                *id,
-                member,
-                to,
-                (published, assault),
-                |test| occupants.iter().copied().any(test),
-            );
+        for (index, ((_, member), member_facts)) in
+            members.iter().zip(&self.member_facts).enumerate()
+        {
+            let member_landing =
+                member_facts.landing(rules, facts, member, to, (published, assault), |test| {
+                    occupants.iter().copied().any(test)
+                });
             landing = landing.combine(member_landing);
             if landing == Landing::Blocked {
                 return None;
             }
-            let (edge_cost, state) = movement::route_step(rules, facts, *id, member, edge)?;
+            let (edge_cost, state) = member_facts.step(rules, facts, member, edge)?;
             cost = Some(cost.map_or(edge_cost, |cost| cost.combine(edge_cost)));
             embarked |= u8::from(state) << index;
         }
