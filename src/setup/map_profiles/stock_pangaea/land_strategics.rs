@@ -5,51 +5,62 @@ use crate::{
     ids::PlotId,
     model::{Feature, Plot, ResourceKind, Terrain},
     rng::Rng,
-    setup::resource_options::stock_budgets::{ResourceQuota, StockResourceBudgets},
+    setup::resource_options::stock_budgets::{ResourcePass, ResourceQuota, StockResourceBudgets},
 };
 use std::collections::{BTreeMap, BTreeSet};
 
-/// Places Land Strategics after Sea Luxuries on a stock map with one in-use continent.
+/// Places Land Strategics after Sea Luxuries in ascending continent ID order.
 pub(super) fn place(
     board: &mut Board,
-    continent: &ContinentStamp,
+    stamps: &[ContinentStamp],
     wonders: &BTreeMap<WonderId, WonderInstance>,
     starts: &BTreeSet<PlotId>,
     budgets: &StockResourceBudgets,
     rng: &mut Rng,
 ) -> Vec<(PlotId, ResourceKind)> {
-    assert!(!continent.plots.is_empty());
-    // The one-entry continent distribution array still consumes a shuffle draw.
-    rng.native_below(1);
-    let quotas = shuffle_and_rank_types(budgets.land_strategic(continent, 0), rng);
-    let mut plots = continent.plots.clone();
-    plots.sort_unstable();
+    let mut continents: Vec<_> = stamps
+        .iter()
+        .filter(|stamp| !stamp.plots.is_empty())
+        .collect();
+    continents.sort_unstable_by_key(|stamp| stamp.id);
+    let weights = shuffled(budgets.land_strategic_weights(continents.len()), rng);
+    let mut catalog = ResourcePass::LandStrategic.catalog().to_vec();
 
     let mut placed = Vec::new();
-    for quota in quotas {
-        let candidates = rank_candidates(board, &plots, &quota.resource, wonders, starts, rng);
-        for candidate in candidates.into_iter().take(quota.plots) {
-            board.get_mut(candidate.value).unwrap().resource = Some(quota.resource.clone());
-            placed.push((candidate.value, quota.resource.clone()));
+    for (index, continent) in continents.into_iter().enumerate() {
+        let weight = weights.get(index).copied().unwrap_or_default();
+        // The next continent shuffles this permutation. Ranking uses a separate copy.
+        catalog = shuffled(catalog, rng);
+        let quotas = rank_types(budgets.land_strategic(continent, weight, catalog.iter().copied()));
+        let mut plots = continent.plots.clone();
+        plots.sort_unstable();
+
+        for quota in quotas {
+            let candidates = rank_candidates(board, &plots, &quota.resource, wonders, starts, rng);
+            for candidate in candidates.into_iter().take(quota.plots) {
+                board.get_mut(candidate.value).unwrap().resource = Some(quota.resource.clone());
+                placed.push((candidate.value, quota.resource.clone()));
+            }
         }
     }
     placed
 }
 
-fn shuffle_and_rank_types(
-    quotas: impl Iterator<Item = ResourceQuota>,
-    rng: &mut Rng,
-) -> Vec<ResourceQuota> {
-    let mut unshuffled: Vec<_> = quotas.collect();
-    let mut entries: Vec<_> = (0..unshuffled.len())
+fn shuffled<T>(mut entries: Vec<T>, rng: &mut Rng) -> Vec<T> {
+    (0..entries.len())
         .map(|_| {
-            let index = rng.native_below(unshuffled.len() as u16) as usize;
+            let index = rng.native_below(entries.len() as u16) as usize;
+            entries.remove(index)
+        })
+        .collect()
+}
+
+fn rank_types(quotas: impl Iterator<Item = ResourceQuota>) -> Vec<ResourceQuota> {
+    let mut entries: Vec<_> = quotas
+        .map(|value| {
             // The stock sort looks up positions 1 through 7 against resource
             // IDs 40 through 46. All keys fall back to zero.
-            Ranked {
-                value: unshuffled.remove(index),
-                score: 0,
-            }
+            Ranked { value, score: 0 }
         })
         .collect();
     rank(&mut entries);
@@ -154,7 +165,7 @@ pub(super) mod tests {
     ];
 
     #[test]
-    fn distribution_draw_precedes_catalog_shuffle_and_type_rank() {
+    fn balanced_distribution_draw_precedes_catalog_shuffle_and_type_rank() {
         let continent = ContinentStamp {
             id: ContinentId(27),
             name: "Nena",
@@ -164,16 +175,19 @@ pub(super) mod tests {
         let budgets = StockResourceBudgets::new(
             Resources::Standard,
             MapProfile::Pangaea,
-            StartPosition::Standard,
+            StartPosition::Balanced,
             &mut rng,
         );
-        rng.native_below(1);
+        let weights = shuffled(budgets.land_strategic_weights(1), &mut rng);
+        assert_eq!(weights, [1.0]);
         assert_eq!(rng.state, 0x2b2f_c398);
         let mut expected = rng.clone();
         for (bound, offset) in (1..=7).rev().zip([5, 1, 3, 1, 0, 0, 0]) {
             assert_eq!(expected.native_below(bound), offset);
         }
-        let quotas = shuffle_and_rank_types(budgets.land_strategic(&continent, 0), &mut rng);
+        let catalog = shuffled(ResourcePass::LandStrategic.catalog().to_vec(), &mut rng);
+        let quotas =
+            rank_types(budgets.land_strategic(&continent, weights[0], catalog.into_iter()));
         assert_eq!(rng, expected);
         assert_eq!(
             quotas
@@ -182,6 +196,102 @@ pub(super) mod tests {
                 .collect::<Vec<_>>(),
             WET_DUEL_QUOTAS,
         );
+    }
+
+    #[test]
+    fn standard_and_legendary_each_shuffle_seven_weights_for_one_continent() {
+        let stamp = ContinentStamp {
+            id: ContinentId(27),
+            name: "Nena",
+            plots: vec![PlotId(0)],
+        };
+        for (mode, resource, final_state) in [
+            (StartPosition::Balanced, "aluminum", 0xbbdf_6db0),
+            (StartPosition::Standard, "niter", 0xbff7_9cba),
+            (StartPosition::Legendary, "niter", 0xbff7_9cba),
+        ] {
+            let mut board = Board::new(
+                1,
+                1,
+                false,
+                Plot {
+                    terrain: Terrain::Desert,
+                    ..Plot::default()
+                },
+            );
+            let mut rng = Rng::stock_gameplay(0x87b4_597b);
+            let budgets =
+                StockResourceBudgets::new(Resources::Standard, MapProfile::Pangaea, mode, &mut rng);
+            assert_eq!(
+                place(
+                    &mut board,
+                    std::slice::from_ref(&stamp),
+                    &BTreeMap::new(),
+                    &BTreeSet::new(),
+                    &budgets,
+                    &mut rng,
+                ),
+                [(PlotId(0), resource.into())]
+            );
+            assert_eq!(rng.state, final_state, "{mode:?}");
+        }
+    }
+
+    #[test]
+    fn successive_continents_shuffle_the_previous_unranked_catalog_in_id_order() {
+        let mut board = Board::new(
+            11,
+            1,
+            false,
+            Plot {
+                terrain: Terrain::Ocean,
+                ..Plot::default()
+            },
+        );
+        for plot in [PlotId(2), PlotId(8), PlotId(9)] {
+            board.get_mut(plot).unwrap().terrain = Terrain::Desert;
+        }
+        board.get_mut(PlotId(9)).unwrap().resource = Some("silk".into());
+        let stamps = [
+            ContinentStamp {
+                id: ContinentId(27),
+                name: "Nena",
+                plots: vec![PlotId(9), PlotId(8)],
+            },
+            ContinentStamp {
+                id: ContinentId(1),
+                name: "Asia",
+                plots: vec![PlotId(2)],
+            },
+            ContinentStamp {
+                id: ContinentId(0),
+                name: "Africa",
+                plots: vec![],
+            },
+        ];
+        let mut rng = Rng::stock_gameplay(0x87b4_597b);
+        let budgets = StockResourceBudgets::new(
+            Resources::Standard,
+            MapProfile::Pangaea,
+            StartPosition::Balanced,
+            &mut rng,
+        );
+        assert_eq!(
+            place(
+                &mut board,
+                &stamps,
+                &BTreeMap::new(),
+                &BTreeSet::new(),
+                &budgets,
+                &mut rng,
+            ),
+            [
+                (PlotId(2), "aluminum".into()),
+                (PlotId(8), "aluminum".into())
+            ]
+        );
+        assert_eq!(rng.state, 0xbf00_8f61);
+        assert_eq!(board.get(PlotId(9)).unwrap().resource, Some("silk".into()));
     }
 
     #[test]
@@ -326,11 +436,7 @@ pub(super) mod tests {
         let slots = SeaResourceSlots::for_map(MapProfile::Pangaea, MapSize::Duel).unwrap();
         place_sea_luxuries(&mut board, &wonders, &starts, &budgets, slots, &mut rng);
         assert_eq!(rng.state, 0x87b4_597b);
-        let [continent] = &stamps[..] else {
-            panic!("expected one in-use continent");
-        };
-
-        let land_strategics = place(&mut board, continent, &wonders, &starts, &budgets, &mut rng);
+        let land_strategics = place(&mut board, &stamps, &wonders, &starts, &budgets, &mut rng);
         WetDuelSeaStrategicEntry {
             board,
             wonders,
@@ -352,6 +458,7 @@ pub(super) mod tests {
             land_strategics: mut placed,
         } = wet_duel_at_sea_strategic_entry();
         assert_eq!(rng.state, 0x3565_13c6);
+        assert_eq!(stamps.len(), 1);
         let continent = &stamps[0];
         assert_eq!(continent.id, ContinentId(27));
         assert_eq!(continent.plots.len(), 460);
@@ -359,7 +466,11 @@ pub(super) mod tests {
         assert_eq!(
             placed.len(),
             budgets
-                .land_strategic(continent, 0)
+                .land_strategic(
+                    continent,
+                    budgets.land_strategic_weights(1)[0],
+                    ResourcePass::LandStrategic.catalog().iter().copied(),
+                )
                 .map(|quota| quota.plots)
                 .sum::<usize>()
         );

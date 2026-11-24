@@ -253,20 +253,24 @@ impl StockResourceBudgets {
             .collect()
     }
 
-    /// `continent_index` is the zero-based index among in-use continent stamps.
+    pub(in crate::setup) fn land_strategic_weights(&self, continent_count: usize) -> Vec<f64> {
+        let slots = match (self.start, continent_count) {
+            (StartPosition::Balanced, count) => count,
+            (_, 1..=8) => 7,
+            _ => 0,
+        };
+        vec![1.0; slots]
+    }
+
     pub(in crate::setup) fn land_strategic(
         &self,
         continent: &ContinentStamp,
-        continent_index: usize,
+        weight: f64,
+        catalog: impl Iterator<Item = StockResource>,
     ) -> impl Iterator<Item = ResourceQuota> {
         let total = total_frequency(LAND_STRATEGICS);
-        let weight = if continent_index < 7 || self.start == StartPosition::Balanced {
-            1.0
-        } else {
-            0.0
-        };
         let base = continent.plots.len() as f64 * self.density * STRATEGIC_SHARE;
-        LAND_STRATEGICS.iter().copied().map(move |resource| {
+        catalog.map(move |resource| {
             let quota = base * (resource.frequency() / total) * weight;
             let quota = if resource.1 > 1 {
                 quota.max(1.0)
@@ -499,13 +503,35 @@ mod tests {
     }
 
     #[test]
+    fn strategic_weight_rows_depend_on_start_position_and_continent_count() {
+        for start in [StartPosition::Standard, StartPosition::Legendary] {
+            let ordinary = budgets(MapProfile::Continents, start);
+            for count in 1..=8 {
+                assert_eq!(ordinary.land_strategic_weights(count), [1.0; 7]);
+            }
+            for count in [0, 9] {
+                assert!(ordinary.land_strategic_weights(count).is_empty());
+            }
+        }
+        let balanced = budgets(MapProfile::Continents, StartPosition::Balanced);
+        for count in 0..=9 {
+            assert_eq!(balanced.land_strategic_weights(count), vec![1.0; count]);
+        }
+    }
+
+    #[test]
     fn strategic_weights_keep_the_minimum_on_the_eighth_continent() {
         let standard = budgets(MapProfile::Continents, StartPosition::Standard);
         let balanced = budgets(MapProfile::Continents, StartPosition::Balanced);
         let tiny = continent(1);
         let large = continent(1000);
+        let ordinary_weights = standard.land_strategic_weights(8);
+        let balanced_weights = balanced.land_strategic_weights(8);
+        let ordinary_eighth = ordinary_weights.get(7).copied().unwrap_or_default();
+        let catalog = || LAND_STRATEGICS.iter().copied();
+        let ordinary_seventh = || standard.land_strategic(&large, ordinary_weights[6], catalog());
         assert_eq!(
-            quotas(standard.land_strategic(&large, 6)),
+            quotas(ordinary_seventh()),
             [
                 ("aluminum".into(), 7),
                 ("coal".into(), 10),
@@ -518,17 +544,17 @@ mod tests {
         );
         assert!(
             standard
-                .land_strategic(&large, 7)
+                .land_strategic(&large, ordinary_eighth, catalog())
                 .all(|quota| quota.plots == 1)
         );
         assert!(
             standard
-                .land_strategic(&tiny, 0)
+                .land_strategic(&tiny, ordinary_weights[0], catalog())
                 .all(|quota| quota.plots == 1)
         );
         assert_eq!(
-            quotas(balanced.land_strategic(&large, 7)),
-            quotas(standard.land_strategic(&large, 6))
+            quotas(balanced.land_strategic(&large, balanced_weights[7], catalog())),
+            quotas(ordinary_seventh())
         );
     }
 

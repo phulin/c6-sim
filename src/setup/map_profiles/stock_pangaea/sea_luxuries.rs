@@ -421,6 +421,7 @@ pub(super) mod tests {
             seed: 591945,
             map_seed: Some(917431),
             rainfall: Rainfall::Wet,
+            start_position: StartPosition::Balanced,
             major_players: 2,
             city_states: 0,
             ..GameConfig::default()
