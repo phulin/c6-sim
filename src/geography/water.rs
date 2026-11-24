@@ -1,6 +1,6 @@
 use crate::{hex::HexGeometry, ids::PlotId, model::Game, query::is_water};
 
-const MAX_LAKE_PLOTS: usize = 9;
+pub(super) const MAX_LAKE_PLOTS: usize = 9;
 
 /// A water Landmass of at most nine plots is a lake. Coast, Ocean and Ice can
 /// share a Landmass because only the water flag matters for connectivity.

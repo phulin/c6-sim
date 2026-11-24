@@ -3,6 +3,7 @@ mod catalog;
 pub mod river_names;
 pub mod terrain_territories;
 mod water;
+mod water_territories;
 use crate::{
     hex::{Board, Hex, HexGeometry},
     ids::*,
