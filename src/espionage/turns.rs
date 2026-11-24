@@ -195,7 +195,7 @@ pub fn reconcile(rules: &Ruleset, game: &mut Game) {
         let invalid = location(&s.status).is_some_and(|(city, host)| {
             if game.cities.get(city).is_none_or(|city| city.owner != host) {
                 // The stock opening checkpoint redirects this Spy.
-                stock_deployment(s).is_none()
+                !travel::stock(rules) || stock_deployment(s).is_none()
             } else {
                 !allowed_current_host(rules, game, s.owner, host)
             }
@@ -564,8 +564,9 @@ pub(crate) fn settle_closing_spies(
     game: &mut Game,
     actor: PlayerId,
 ) -> Vec<String> {
+    let stock = travel::stock(rules);
     advance_spies(rules, game, actor, false, |spy| {
-        !is_opening_operation(rules, spy)
+        !is_opening_operation(rules, spy) && (!stock || stock_deployment(spy).is_none())
     })
 }
 
@@ -744,7 +745,7 @@ pub fn validate_state(rules: &Ruleset, game: &Game) -> Result<(), String> {
             return Err("invalid spy roster or rank".into());
         }
         if let Some((city, owner)) = location(&s.status) {
-            let valid = if stock_deployment(s).is_some() {
+            let valid = if travel::stock(rules) && stock_deployment(s).is_some() {
                 // An in-progress destination may have been transferred or removed.
                 game.players.contains(owner)
                     && (game.cities.contains(city) || game.cities.is_tombstone(city))

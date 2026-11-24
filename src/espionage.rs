@@ -128,7 +128,7 @@ pub enum MissionState {
         city: CityId,
         owner: PlayerId,
         due: u32,
-        /// The journey is absent for escape returns and older saved relocations.
+        /// Authored escape returns and older saved relocations omit the journey.
         #[serde(default, skip_serializing_if = "Option::is_none")]
         journey: Option<Journey>,
     },
@@ -664,6 +664,13 @@ fn stock_deployment(spy: &Spy) -> Option<(CityId, PlayerId, u32)> {
             due,
             journey: Some(Journey::StockDeployment),
         } => Some((city, owner, due)),
+        // Older stock snapshots omitted the journey for a return to the Spy's owner.
+        MissionState::Traveling {
+            city,
+            owner,
+            due,
+            journey: None,
+        } if owner == spy.owner => Some((city, owner, due)),
         _ => None,
     }
 }
@@ -744,11 +751,12 @@ pub(crate) fn evacuate_to_capital(game: &mut Game, id: UnitId) {
     let owner = game.systems.espionage.spies[&id].owner;
     return_home(game, id);
     if let Some(city) = game.players.get(owner).and_then(|player| player.capital) {
+        let stock = game.ruleset_id == crate::content::STOCK_RULESET_ID;
         game.systems.espionage.spies.get_mut(&id).unwrap().status = MissionState::Traveling {
             city,
             owner,
             due: game.turn.saturating_add(1),
-            journey: None,
+            journey: stock.then_some(Journey::StockDeployment),
         };
         send_off_map(game, id);
     }

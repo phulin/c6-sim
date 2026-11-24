@@ -1165,7 +1165,7 @@ fn nuclear_damage_preserves_deposits_and_orders_at_other_districts() {
 
 #[test]
 fn nuclear_damage_hits_all_unit_layers_without_splash_weariness() {
-    use c6_sim::espionage::{MissionState, Spy};
+    use c6_sim::espionage::{Journey, MissionState, Spy};
     let (rules, mut game) = fixture_with_players(3);
     let actor = PlayerId(0);
     let ally = PlayerId(2);
@@ -1252,7 +1252,7 @@ fn nuclear_damage_hits_all_unit_layers_without_splash_weariness() {
                 city,
                 owner,
                 due: game.turn + 1,
-                journey: None
+                journey: Some(Journey::StockDeployment),
             }
         );
         game.turn += 1;
@@ -1263,6 +1263,184 @@ fn nuclear_damage_hits_all_unit_layers_without_splash_weariness() {
         );
         game.turn -= 1;
     }
+}
+
+#[test]
+fn nuclear_spy_evacuation_returns_on_owner_opening_after_reload() {
+    use c6_sim::espionage::{Command as SpyCommand, Journey, Mission, MissionState, Spy};
+
+    let (mut rules, mut game) = fixture();
+    let owner = PlayerId(0);
+    let enemy = PlayerId(1);
+    let home = city(&mut game, owner.0, 9);
+    let target = city(&mut game, enemy.0, 5);
+    let hit = PlotId(3);
+    let district = game.districts.insert(District {
+        city: target,
+        kind: "commercial_hub".into(),
+        plot: hit,
+        ..Default::default()
+    });
+    let destination = game.cities.get_mut(target).unwrap();
+    destination.districts.push(district);
+    destination.territory.insert(hit);
+    let tile = game.board.get_mut(hit).unwrap();
+    tile.owner = Some(enemy);
+    tile.district = Some(district);
+    rules.technologies.get_mut("pottery").unwrap().cost = 100_000;
+    rules.civics.get_mut("code_of_laws").unwrap().cost = 100_000;
+    for (actor, capital) in [(owner, home), (enemy, target)] {
+        game.cities.get_mut(capital).unwrap().loyalty = 100;
+        let player = game.players.get_mut(actor).unwrap();
+        player.capital = Some(capital);
+        player.research.selected = Some("pottery".into());
+        player.civic_research.selected = Some("code_of_laws".into());
+    }
+    stock_silo(&mut game);
+    let spy = unit(&mut game, owner.0, "spy", hit.0);
+    game.systems.espionage.spies.insert(
+        spy,
+        Spy {
+            owner,
+            level: 0,
+            promotions: Default::default(),
+            promotion_pending: false,
+            sources_until: 0,
+            promotion_offers: Vec::new(),
+            status: MissionState::Active {
+                city: target,
+                owner: enemy,
+                mission: Mission::SiphonFunds,
+                district: Some(district),
+                due: game.turn + 8,
+            },
+            intel: Vec::new(),
+        },
+    );
+    let mut sim = nuclear_sim(rules, game);
+    let due = sim.game.turn + 1;
+    let counterspy = Core::System(SystemCommand::Espionage(SpyCommand::Start {
+        spy,
+        mission: Mission::Counterspy,
+        district: None,
+    }));
+    sim.execute(owner, engine_silo_launch(Device::Nuclear))
+        .unwrap();
+    let traveling = MissionState::Traveling {
+        city: home,
+        owner,
+        due,
+        journey: Some(Journey::StockDeployment),
+    };
+    assert_eq!(sim.player_view().unwrap().spy_status(spy), Some(&traveling));
+    assert!(!sim.player_view().unwrap().allows(&counterspy).unwrap());
+    let scout = Production::Unit("scout".into());
+    sim.execute(
+        owner,
+        Core::SetProduction {
+            city: home,
+            production: scout.clone(),
+        },
+    )
+    .unwrap();
+    let cost = c6_sim::query::production_cost_in_city(&sim.rules, &sim.game, home, &scout).unwrap();
+    c6_sim::production::add(&sim.rules, &mut sim.game, home, cost).unwrap();
+    sim.execute(owner, Core::EndTurn).unwrap();
+    assert_eq!((sim.game.turn, sim.game.active_player), (due - 1, enemy));
+    assert_eq!(sim.game.systems.espionage.spies[&spy].status, traveling);
+    sim.execute(
+        enemy,
+        Core::SetProduction {
+            city: target,
+            production: scout.clone(),
+        },
+    )
+    .unwrap();
+
+    let saved = sim.snapshot_json().unwrap();
+    let mut legacy: serde_json::Value = serde_json::from_str(&saved).unwrap();
+    let espionage = legacy["game"]["systems"]["espionage"]
+        .as_object_mut()
+        .unwrap();
+    assert_eq!(
+        espionage.remove("stock_deployment_order"),
+        Some(serde_json::json!([spy]))
+    );
+    espionage.get_mut("spies").unwrap()[spy.0.to_string()]["status"]["Traveling"]
+        .as_object_mut()
+        .unwrap()
+        .remove("journey");
+    assert_eq!(
+        legacy["game"]["units"]["detached_owner_units"],
+        serde_json::json!([spy])
+    );
+    let mut loaded = Simulator::from_snapshot_json(sim.rules.clone(), &saved).unwrap();
+    let mut legacy = Simulator::from_snapshot_json(sim.rules.clone(), &legacy.to_string()).unwrap();
+
+    let established = format!("spy {} established", spy.0);
+    let produced = format!("City {} completed scout", home.0);
+    for candidate in [&mut sim, &mut loaded, &mut legacy] {
+        let report = candidate.execute(enemy, Core::EndTurn).unwrap();
+        assert!(!report.events.contains(&established));
+        let report = end_free_cities_turn(candidate);
+        assert_eq!(
+            (candidate.game.turn, candidate.game.active_player),
+            (due, owner)
+        );
+        let view = candidate.player_view().unwrap();
+        assert_eq!(
+            view.spy_status(spy),
+            Some(&MissionState::Ready { city: home, owner })
+        );
+        assert!(view.allows(&counterspy).unwrap());
+        let position = |message: &str| {
+            report
+                .events
+                .iter()
+                .position(|event| event == message)
+                .unwrap()
+        };
+        assert!(position(&established) < position(&produced));
+        assert_eq!(
+            report
+                .events
+                .iter()
+                .filter(|event| *event == &established)
+                .count(),
+            1
+        );
+        let game = serde_json::to_value(&candidate.game).unwrap();
+        assert_eq!(game["units"]["detached_owner_units"], serde_json::json!([]));
+        assert!(
+            game["units"]["owner_rosters"]["0"]["slots"]
+                .as_array()
+                .unwrap()
+                .contains(&serde_json::json!(spy))
+        );
+        assert!(
+            game["systems"]["espionage"]
+                .get("stock_deployment_order")
+                .is_none()
+        );
+    }
+    assert_eq!(
+        sim.snapshot_json().unwrap(),
+        loaded.snapshot_json().unwrap()
+    );
+    assert_eq!(
+        sim.snapshot_json().unwrap(),
+        legacy.snapshot_json().unwrap()
+    );
+    sim.execute(
+        owner,
+        Core::SetProduction {
+            city: home,
+            production: scout,
+        },
+    )
+    .unwrap();
+    let report = sim.execute(owner, Core::EndTurn).unwrap();
+    assert!(!report.events.contains(&established));
 }
 
 #[test]
