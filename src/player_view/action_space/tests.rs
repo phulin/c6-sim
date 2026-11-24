@@ -250,12 +250,19 @@ fn core_families_preserve_disclosed_attack_modes_and_targets() {
         target,
     };
     let unit_target = AttackTarget::Unit(target);
+    let plot_target = AttackTarget::Plot(PlotId(7));
+    assert!(
+        sim.player_view()
+            .unwrap()
+            .allows(&attack(AttackMode::Ranged, unit_target))
+            .unwrap()
+    );
     assert!(matches!(
-        actual.availability(&attack(AttackMode::Ranged, unit_target)),
+        actual.availability(&attack(AttackMode::Ranged, plot_target)),
         Some(Availability::Conditional { .. })
     ));
     assert_eq!(
-        actual.availability(&attack(AttackMode::Melee, unit_target)),
+        actual.availability(&attack(AttackMode::Melee, plot_target)),
         None
     );
     assert_eq!(
@@ -264,6 +271,6 @@ fn core_families_preserve_disclosed_attack_modes_and_targets() {
             .into_iter()
             .filter(|command| matches!(command, Command::Attack { .. }))
             .collect::<Vec<_>>(),
-        [attack(AttackMode::Ranged, unit_target)]
+        [attack(AttackMode::Ranged, plot_target)]
     );
 }

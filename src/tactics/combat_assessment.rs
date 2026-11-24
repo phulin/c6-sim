@@ -6,6 +6,7 @@ use crate::{
     query::{MovementCapabilities, UnitStats},
     visibility::intelligence::{PlayerEntityKnowledge, PublicCity, PublicDistrict, PublicUnit},
 };
+use std::cmp::Reverse;
 
 enum Knowledge<'a> {
     Actor { game: &'a Game, actor: PlayerId },
@@ -26,6 +27,16 @@ pub(super) enum CurrentTarget<'a> {
     Unit(&'a PublicUnit),
     City(&'a PublicCity),
     District(DistrictId, &'a PublicDistrict),
+}
+
+impl CurrentTarget<'_> {
+    pub(super) fn plot(&self) -> PlotId {
+        match self {
+            Self::Unit(unit) => unit.plot,
+            Self::City(city) => city.plot,
+            Self::District(_, district) => district.plot,
+        }
+    }
 }
 
 #[derive(Clone, Copy)]
@@ -530,9 +541,12 @@ impl<'a> Assessment<'a> {
         if mode.stock_plot_melee() {
             return mode.plot_attack(target);
         }
+        if mode.stock_plot_ranged() {
+            return mode.ranged_plot_attack(target);
+        }
         require(
             !matches!(target, AttackTarget::Plot(_)),
-            "plot targets require stock melee combat",
+            "plot targets require ordinary stock unit combat",
         )?;
         Ok((
             mode.authoritative_target(target)?,
@@ -550,8 +564,10 @@ impl<'a> ModeAssessment<'_, 'a> {
         let (owner, plot, district_hp, definition, embarked, melee_civilian) = match target {
             AttackTarget::Unit(id) => {
                 let u = game.units.get(id).ok_or("target does not exist")?;
+                // Stock plot attacks already prioritize the defensible site.
                 require(
-                    !crate::fortifications::protects(game, u.owner, u.plot),
+                    a.rules.id == crate::content::STOCK_RULESET_ID
+                        || !crate::fortifications::protects(game, u.owner, u.plot),
                     "unit protected by fortified site",
                 )?;
                 (
@@ -575,7 +591,10 @@ impl<'a> ModeAssessment<'_, 'a> {
                     .as_ref()
                     .ok_or("district is not defensible")?
                     .inner_hp;
-                require(hp > 0, "district already defeated")?;
+                require(
+                    a.rules.id == crate::content::STOCK_RULESET_ID || hp > 0,
+                    "district already defeated",
+                )?;
                 (
                     game.cities
                         .get(d.city)
@@ -650,6 +669,10 @@ impl<'a> ModeAssessment<'_, 'a> {
         self.mode == AttackMode::Melee && self.attacker.rules.id == crate::content::STOCK_RULESET_ID
     }
 
+    pub(super) fn stock_plot_ranged(&self) -> bool {
+        self.mode != AttackMode::Melee && self.attacker.rules.id == crate::content::STOCK_RULESET_ID
+    }
+
     fn game_and_actor(&self) -> (&'a Game, PlayerId) {
         match self.attacker.knowledge {
             Knowledge::Actor { game, actor } => (game, actor),
@@ -670,11 +693,7 @@ impl<'a> ModeAssessment<'_, 'a> {
         }
         let (game, actor) = self.game_and_actor();
         if let Some(disclosed) = self.disclosed() {
-            return Some(match disclosed.current(target)? {
-                CurrentTarget::Unit(unit) => unit.plot,
-                CurrentTarget::City(city) => city.plot,
-                CurrentTarget::District(_, site) => site.plot,
-            });
+            return Some(disclosed.current(target)?.plot());
         }
         let plot = match target {
             AttackTarget::Unit(id) => {
@@ -710,12 +729,7 @@ impl<'a> ModeAssessment<'_, 'a> {
             )?;
         }
         let sight = match target {
-            ResolvedAttackTarget::Physical(target) => match self.disclosed() {
-                Some(disclosed) => {
-                    self.borrowed_target(disclosed.current(target).ok_or("target is not visible")?)?
-                }
-                None => self.authoritative_target(target)?,
-            },
+            ResolvedAttackTarget::Physical(target) => self.physical_target(target)?,
             ResolvedAttackTarget::GreatPerson(index, _) => {
                 let (game, _) = self.game_and_actor();
                 let person = &game.systems.culture.people[index as usize];
@@ -728,6 +742,46 @@ impl<'a> ModeAssessment<'_, 'a> {
             }
         };
         Ok((sight, target))
+    }
+
+    fn physical_target(&self, target: AttackTarget) -> Result<Sight, &'static str> {
+        match self.disclosed() {
+            Some(disclosed) => {
+                self.borrowed_target(disclosed.current(target).ok_or("target is not visible")?)
+            }
+            None => self.authoritative_target(target),
+        }
+    }
+
+    fn ranged_plot_attack(
+        &self,
+        requested: AttackTarget,
+    ) -> Result<(Sight, ResolvedAttackTarget), &'static str> {
+        let (game, actor) = self.game_and_actor();
+        let plot = self.target_plot(requested).ok_or("target does not exist")?;
+        require(
+            game.players
+                .get(actor)
+                .is_some_and(|player| player.visible.contains(&plot)),
+            "target is not visible",
+        )?;
+        require(
+            game.board
+                .distance(self.attacker.unit.plot, plot)
+                .is_some_and(|distance| distance <= self.max_target_distance()),
+            "target out of range",
+        )?;
+        let target = self
+            .ranged_defender(plot)
+            .ok_or("plot has no visible ranged defender")?;
+        require(
+            matches!(requested, AttackTarget::Plot(_)) || target == requested,
+            "another target is the ranged defender for this plot",
+        )?;
+        Ok((
+            self.physical_target(target)?,
+            ResolvedAttackTarget::Physical(target),
+        ))
     }
 
     fn melee_placement(&self, plot: PlotId) -> Result<(), &'static str> {
@@ -753,7 +807,7 @@ impl<'a> ModeAssessment<'_, 'a> {
         };
         require(passable, "melee target terrain is impassable")?;
         let mut defensible_at_war = false;
-        if let Some((_, city, defensible)) = self.melee_site(plot, tile)
+        if let Some((_, city, defensible)) = self.defensible_site(plot, tile)
             && city.owner != actor
         {
             if crate::query::at_war(game, actor, city.owner) {
@@ -803,7 +857,7 @@ impl<'a> ModeAssessment<'_, 'a> {
     }
 
     /// Installed Garrison capacity and current wartime defensibility are independent.
-    fn melee_site(
+    fn defensible_site(
         &self,
         plot: PlotId,
         tile: Option<&Plot>,
@@ -855,7 +909,7 @@ impl<'a> ModeAssessment<'_, 'a> {
             Some(disclosed) => disclosed.tile(plot),
             None => game.board.get(plot),
         };
-        if let Some((target, city, true)) = self.melee_site(plot, tile)
+        if let Some((target, city, true)) = self.defensible_site(plot, tile)
             && hostile(city.owner)
         {
             return Some(ResolvedAttackTarget::Physical(target));
@@ -882,7 +936,7 @@ impl<'a> ModeAssessment<'_, 'a> {
                         || {
                             (
                                 ResolvedAttackTarget::Physical(AttackTarget::Unit(id)),
-                                stock_melee_defender_rank(a.rules, game, id, unit, definition),
+                                stock_base_defender_rank(a.rules, game, id, unit, definition),
                             )
                         },
                     )
@@ -902,6 +956,66 @@ impl<'a> ModeAssessment<'_, 'a> {
             .map(|(target, _)| target)
     }
 
+    fn ranged_defender(&self, plot: PlotId) -> Option<AttackTarget> {
+        let a = self.attacker;
+        let (game, actor) = self.game_and_actor();
+        let disclosed = self.disclosed();
+        let hostile = |owner| {
+            game.players.get(owner).is_some_and(|player| player.alive)
+                && crate::query::at_war(game, actor, owner)
+        };
+        let tile = match disclosed {
+            Some(disclosed) => disclosed.tile(plot),
+            None => game.board.get(plot),
+        };
+        if let Some((target, city, true)) = self.defensible_site(plot, tile)
+            && hostile(city.owner)
+        {
+            return Some(target);
+        }
+        let layer = a.rules.stock_unit_location_layer(&a.unit.kind)?;
+        let mut best = None;
+        let mut consider = |id, unit: &Unit| {
+            let Some(definition) = a.rules.units.get_kind(&unit.kind) else {
+                return;
+            };
+            if !hostile(unit.owner)
+                || unit.hp <= 0
+                || definition.domain == Domain::Air
+                || !super::military_kind(a.rules, &unit.kind)
+                || a.rules.stock_unit_location_layer(&unit.kind) != Some(layer)
+            {
+                return;
+            }
+            let candidate = (
+                stock_base_defender_rank(a.rules, game, id, unit, definition),
+                Reverse(game.units.plot_entry_order(id)),
+                Reverse(id),
+            );
+            if best.is_none_or(|current| candidate > current) {
+                best = Some(candidate);
+            }
+        };
+        if let Some(disclosed) = disclosed {
+            for (id, known) in disclosed.entities.current_units_at(plot) {
+                if let Some(unit) = game.units.get(id)
+                    && unit.plot == plot
+                    && unit.owner == known.owner
+                    && unit.kind == known.kind
+                {
+                    consider(id, unit);
+                }
+            }
+        } else {
+            for (id, unit) in game.units.iter().filter(|(_, unit)| unit.plot == plot) {
+                if crate::visibility::unit_visible(a.rules, game, actor, id) {
+                    consider(id, unit);
+                }
+            }
+        }
+        best.map(|(_, _, Reverse(id))| AttackTarget::Unit(id))
+    }
+
     pub(super) fn borrowed_attack(
         &self,
         target: AttackTarget,
@@ -909,10 +1023,13 @@ impl<'a> ModeAssessment<'_, 'a> {
         if self.stock_plot_melee() {
             return self.plot_attack(target);
         }
-        let disclosed = self.disclosed().expect("borrowed assessment");
-        let sight =
-            self.borrowed_target(disclosed.current(target).ok_or("target is not visible")?)?;
-        Ok((sight, ResolvedAttackTarget::Physical(target)))
+        if self.stock_plot_ranged() {
+            return self.ranged_plot_attack(target);
+        }
+        Ok((
+            self.physical_target(target)?,
+            ResolvedAttackTarget::Physical(target),
+        ))
     }
 
     pub(super) fn max_target_distance(&self) -> u32 {
@@ -956,7 +1073,7 @@ impl<'a> ModeAssessment<'_, 'a> {
             "target out of range",
         )?;
         require(
-            !ranged || target.district_hp.is_none_or(|hp| hp > 1),
+            !ranged || self.stock_plot_ranged() || target.district_hp.is_none_or(|hp| hp > 1),
             "ranged attacks cannot defeat districts",
         )
     }
@@ -1005,7 +1122,10 @@ impl<'a> ModeAssessment<'_, 'a> {
         plot: PlotId,
         hp: i32,
     ) -> Result<Sight, &'static str> {
-        require(hp > 0, "district already defeated")?;
+        require(
+            self.attacker.rules.id == crate::content::STOCK_RULESET_ID || hp > 0,
+            "district already defeated",
+        )?;
         let target = self.disclosed_target(owner, plot, Some(hp), None)?;
         self.approach(target)
     }
@@ -1052,7 +1172,8 @@ impl<'a> ModeAssessment<'_, 'a> {
         let (support_allowed, exposed_aircraft) = match a.knowledge {
             Knowledge::Borrowed(disclosed) => {
                 require(
-                    !disclosed.protects(unit.owner, unit.plot),
+                    a.rules.id == crate::content::STOCK_RULESET_ID
+                        || !disclosed.protects(unit.owner, unit.plot),
                     "unit protected by fortified site",
                 )?;
                 (
@@ -1227,24 +1348,25 @@ fn admit_path(
     Ok(path.sight)
 }
 
-pub(crate) struct DisclosedMeleeDefender {
+pub(crate) struct DisclosedPlotDefender {
     pub(crate) owner: PlayerId,
     pub(crate) hp: Option<i32>,
     pub(crate) city: bool,
 }
 
-pub(crate) fn disclosed_plot_melee_defender(
+pub(crate) fn disclosed_plot_defender(
     rules: &Ruleset,
     game: &Game,
     actor: PlayerId,
     entities: &PlayerEntityKnowledge,
     attacker: UnitId,
+    mode: AttackMode,
     plot: PlotId,
-) -> Option<DisclosedMeleeDefender> {
+) -> Option<DisclosedPlotDefender> {
     let disclosed = Disclosed::with_entities(game, actor, entities)?;
     let assessment = Assessment::borrowed(rules, disclosed, attacker).ok()?;
     let (_, target) = assessment
-        .mode(AttackMode::Melee)
+        .mode(mode)
         .ok()?
         .borrowed_attack(AttackTarget::Plot(plot))
         .ok()?;
@@ -1262,10 +1384,10 @@ pub(crate) fn disclosed_plot_melee_defender(
             false,
         ),
     };
-    Some(DisclosedMeleeDefender { owner, hp, city })
+    Some(DisclosedPlotDefender { owner, hp, city })
 }
 
-fn stock_melee_defender_rank(
+fn stock_base_defender_rank(
     rules: &Ruleset,
     game: &Game,
     id: UnitId,

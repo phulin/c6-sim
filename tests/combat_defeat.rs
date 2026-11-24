@@ -238,6 +238,10 @@ fn unit_damage_distinguishes_effective_zero_strength_from_an_unarmed_defender() 
         (0, None, Some(35)),
     ] {
         let (mut rules, mut game) = fixture();
+        if base_melee == 0 {
+            rules.id = "authored".into();
+            game.ruleset_id = rules.id.clone();
+        }
         let to = game.board.neighbors(PlotId(0))[0];
         game.board.get_mut(to).unwrap().feature = feature;
         rules.units.get_mut("warrior").unwrap().melee = base_melee;
@@ -1436,8 +1440,10 @@ fn anti_air_support_killer_gets_semantic_reward_without_promotion_xp() {
     assert_eq!(s.game.units.get(aa).unwrap().experience, 0);
 }
 #[test]
-fn spec_ops_support_priority_is_fixed_damage_and_support_cannot_initiate() {
+fn authored_spec_ops_support_priority_uses_fixed_damage() {
     let (mut r, mut g) = fixture();
+    r.id = "authored".into();
+    g.ruleset_id = r.id.clone();
     let to = g.board.neighbors(PlotId(0))[0];
     let a = unit(&mut g, 0, "spec_ops", PlotId(0), 100);
     let b = unit(&mut g, 1, "battering_ram", to, 100);
@@ -1451,6 +1457,37 @@ fn spec_ops_support_priority_is_fixed_damage_and_support_cannot_initiate() {
     }
     assert_eq!(s.game.units.get(b).unwrap().hp, 35);
     assert_eq!(s.game.rng, rng);
+}
+
+#[test]
+fn stock_ordinary_spec_ops_fire_selects_the_escorting_combat_unit() {
+    let (mut r, mut g) = fixture();
+    let plot = g.board.neighbors(PlotId(0))[0];
+    let attacker = unit(&mut g, 0, "spec_ops", PlotId(0), 100);
+    let support = unit(&mut g, 1, "battering_ram", plot, 100);
+    let guard = unit(&mut g, 1, "warrior", plot, 100);
+    r.units.get_mut("spec_ops").unwrap().ranged = 500;
+    c6_sim::visibility::refresh_visibility(&r, &mut g);
+    let mut sim = sim(r, g);
+    let forced_support = attack(&sim, attacker, support);
+    let order = Command::Attack {
+        attacker,
+        mode: c6_sim::engine::AttackMode::Ranged,
+        target: AttackTarget::Plot(plot),
+    };
+    assert!(!sim.player_view().unwrap().allows(&forced_support).unwrap());
+    assert!(sim.validate(PlayerId(0), &forced_support).is_err());
+    assert!(
+        sim.validate(PlayerId(0), &attack(&sim, attacker, guard))
+            .is_ok()
+    );
+    execute(&mut sim, order);
+    assert_clean(&sim.game, guard);
+    assert_eq!(sim.game.units.get(support).unwrap().hp, 100);
+}
+
+#[test]
+fn stock_support_cannot_initiate_combat() {
     let (r, mut g) = fixture();
     let to = g.board.neighbors(PlotId(0))[0];
     let a = unit(&mut g, 0, "anti_air_gun", PlotId(0), 100);

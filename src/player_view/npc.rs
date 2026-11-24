@@ -231,7 +231,7 @@ impl PlayerView<'_> {
 
     pub(crate) fn npc_attack_owner_disclosed(
         &self,
-        attacker: Option<UnitId>,
+        attack: Option<(UnitId, AttackMode)>,
         target: AttackTarget,
     ) -> bool {
         let known = self.npc_sightings();
@@ -241,9 +241,9 @@ impl PlayerView<'_> {
             AttackTarget::District(id) => {
                 known.districts.current(id).map(|district| district.owner)
             }
-            AttackTarget::Plot(plot) => attacker.and_then(|attacker| {
+            AttackTarget::Plot(plot) => attack.and_then(|(attacker, mode)| {
                 self.npc_policy_facts()
-                    .plot_melee_defender(attacker, plot)
+                    .plot_defender(attacker, mode, plot)
                     .map(|defender| defender.owner)
             }),
         };

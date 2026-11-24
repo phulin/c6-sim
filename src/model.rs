@@ -2014,6 +2014,13 @@ impl UnitStore {
         residents.into_iter().map(|(_, id)| id).collect()
     }
 
+    pub(crate) fn plot_entry_order(&self, id: UnitId) -> Option<u64> {
+        let slot = self.store.get(id)?;
+        slot.plot_entry
+            .filter(|entry| entry.plot == slot.unit.plot)
+            .map(|entry| entry.order)
+    }
+
     fn units_at_plot_with_order(
         &self,
         plot: PlotId,

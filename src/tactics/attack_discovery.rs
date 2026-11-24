@@ -12,6 +12,7 @@ use crate::{
     rules::Ruleset,
     visibility::intelligence::PlayerEntityKnowledge,
 };
+use std::collections::BTreeSet;
 
 pub(crate) fn attack_sight(
     rules: &Ruleset,
@@ -77,6 +78,8 @@ pub(crate) fn attack_options_with_entities(
                 );
             }
         } else {
+            let stock_plot_ranged = mode_assessment.stock_plot_ranged();
+            let mut plots = BTreeSet::new();
             visit_plot_ranges(
                 board.width,
                 board.height,
@@ -105,10 +108,23 @@ pub(crate) fn attack_options_with_entities(
                             )
                         });
                     for (id, target) in units.chain(cities).chain(districts) {
-                        targets.record(id, mode_assessment.borrowed_target(target));
+                        if stock_plot_ranged {
+                            plots.insert(target.plot());
+                        } else {
+                            targets.record(id, mode_assessment.borrowed_target(target));
+                        }
                     }
                 },
             );
+            for plot in plots {
+                let target = AttackTarget::Plot(plot);
+                targets.record(
+                    target,
+                    mode_assessment
+                        .borrowed_attack(target)
+                        .map(|(sight, _)| sight),
+                );
+            }
         }
         targets.sort();
         out.extend(targets.families(attacker, mode));

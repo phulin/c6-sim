@@ -794,39 +794,40 @@ fn dogfight_discovery_execution_and_snapshot_state() {
     assert_eq!(restored.systems.air.aircraft, sim.game.systems.air.aircraft);
 }
 #[test]
-fn ground_ranged_attacks_exposed_patrol_but_melee_and_based_targets_reject() {
+fn stock_ground_ranged_selects_surface_defender_on_an_air_patrol_plot() {
+    use c6_sim::engine::{AttackMode, AttackTarget, Command};
+
     let (r, mut g) = fixture();
     city(&mut g, 1, 4);
     let a = unit(&mut g, 0, "archer", 1);
-    let melee = unit(&mut g, 0, "warrior", 2);
     let d = unit(&mut g, 1, "fighter", 4);
     air::reconcile(&r, &mut g);
     patrol(&mut g, d, 2);
-    let cmd = c6_sim::engine::Command::Attack {
-        mode: c6_sim::engine::AttackMode::Ranged,
+    let cmd = |target| Command::Attack {
+        mode: AttackMode::Ranged,
         attacker: a,
-        target: c6_sim::engine::AttackTarget::Unit(d),
+        target,
     };
-    assert!(advertised(&r, &g, &cmd));
-    let mut sim = c6_sim::engine::Simulator {
+    let mut sim = Simulator {
         rules: r.into(),
         game: g,
     };
-    let before = sim.game.rng.clone();
-    let rejected = c6_sim::engine::Command::Attack {
-        mode: c6_sim::engine::AttackMode::Ranged,
-        attacker: melee,
-        target: c6_sim::engine::AttackTarget::Unit(d),
-    };
-    assert!(!advertised(&sim.rules, &sim.game, &rejected));
-    assert!(sim.execute(PlayerId(0), rejected).is_err());
-    assert_eq!(sim.game.rng, before);
-    sim.execute(PlayerId(0), cmd).unwrap();
-    assert!(sim.game.units.get(d).unwrap().hp < 100);
-    assert_eq!(sim.game.units.get(a).unwrap().hp, 100);
-    patrol(&mut sim.game, d, 4);
-    sim.game.systems.air.aircraft.get_mut(&d).unwrap().patrol = None;
-    assert!(!advertised(&sim.rules, &sim.game, &order(a, d)));
+    let before = sim.snapshot_json().unwrap();
+    let plot_order = cmd(AttackTarget::Plot(PlotId(2)));
+    let patrol_order = cmd(AttackTarget::Unit(d));
+    for rejected in [&plot_order, &patrol_order] {
+        assert!(!advertised(&sim.rules, &sim.game, rejected));
+        assert!(sim.validate(PlayerId(0), rejected).is_err());
+        assert!(sim.execute(PlayerId(0), rejected.clone()).is_err());
+    }
+    assert_eq!(sim.snapshot_json().unwrap(), before);
+
+    let defender = unit(&mut sim.game, 1, "warrior", 2);
+    assert!(advertised(&sim.rules, &sim.game, &plot_order));
+    assert!(!advertised(&sim.rules, &sim.game, &patrol_order));
+    sim.execute(PlayerId(0), plot_order).unwrap();
+    assert!(sim.game.units.get(defender).unwrap().hp < 100);
+    assert_eq!(sim.game.units.get(d).unwrap().hp, 100);
 }
 #[test]
 fn fighter_and_aa_are_distinct_and_depleted_patrol_intercepts_repeatedly() {
@@ -1031,7 +1032,7 @@ fn dogfight_reciprocal_death_uses_each_killer_once() {
     assert!(!sim.game.systems.air.aircraft.contains_key(&d));
 }
 #[test]
-fn naval_fire_targets_water_patrol_without_retaliation() {
+fn authored_naval_fire_can_target_a_patrol_while_stock_naval_fire_rejects() {
     let (r, mut g) = fixture();
     city(&mut g, 1, 4);
     let a = unit(&mut g, 0, "battleship", 1);
@@ -1044,11 +1045,19 @@ fn naval_fire_targets_water_patrol_without_retaliation() {
         attacker: a,
         target: c6_sim::engine::AttackTarget::Unit(d),
     };
-    assert!(advertised(&r, &g, &cmd));
     let mut sim = c6_sim::engine::Simulator {
         rules: r.into(),
         game: g,
     };
+    assert!(!advertised(&sim.rules, &sim.game, &cmd));
+    assert!(sim.validate(PlayerId(0), &cmd).is_err());
+    let before = sim.snapshot_json().unwrap();
+    assert!(sim.execute(PlayerId(0), cmd.clone()).is_err());
+    assert_eq!(sim.snapshot_json().unwrap(), before);
+
+    std::sync::Arc::make_mut(&mut sim.rules).id = "authored".into();
+    sim.game.ruleset_id = sim.rules.id.clone();
+    assert!(advertised(&sim.rules, &sim.game, &cmd));
     sim.execute(PlayerId(0), cmd).unwrap();
     assert!(sim.game.units.get(d).unwrap().hp < 100);
     assert_eq!(sim.game.units.get(a).unwrap().hp, 100);

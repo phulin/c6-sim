@@ -75,13 +75,14 @@ fn fixture() -> (Simulator, UnitId, UnitId, PlotId) {
     (s, attacker, target, mid)
 }
 fn advertised(s: &Simulator, attacker: UnitId, target: UnitId) -> Vec<Availability> {
+    let plot = s.game.units.get(target).unwrap().plot;
     s.player_view()
         .unwrap()
         .attack_options(attacker)
         .into_iter()
         .filter_map(|f| match f.choices {
             ActionFamily::Attack(a)
-                if a.attacker == attacker && a.targets.contains(&AttackTarget::Unit(target)) =>
+                if a.attacker == attacker && a.targets.contains(&AttackTarget::Plot(plot)) =>
             {
                 Some(f.availability)
             }
@@ -96,7 +97,7 @@ fn known_blockers_prune_the_same_attack_that_admission_rejects() {
     let command = Command::Attack {
         mode: c6_sim::engine::AttackMode::Ranged,
         attacker,
-        target: AttackTarget::Unit(target),
+        target: AttackTarget::Plot(s.game.units.get(target).unwrap().plot),
     };
     s.validate(PlayerId(0), &command).unwrap();
     s.game.board.get_mut(mid).unwrap().feature = Some(Feature::Woods);
@@ -123,7 +124,7 @@ fn unknown_blockers_do_not_turn_validation_into_a_truth_oracle() {
     let command = Command::Attack {
         mode: c6_sim::engine::AttackMode::Ranged,
         attacker,
-        target: AttackTarget::Unit(target),
+        target: AttackTarget::Plot(s.game.units.get(target).unwrap().plot),
     };
     let before = s.snapshot_json().unwrap();
     let rejection = format!("{:?}", s.validate(PlayerId(0), &command));

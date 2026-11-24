@@ -135,9 +135,13 @@ fn command(a: UnitId, b: UnitId, mode: AttackMode) -> Command {
 }
 
 fn melee_plot(attacker: UnitId, plot: PlotId) -> Command {
+    plot_attack(attacker, AttackMode::Melee, plot)
+}
+
+fn plot_attack(attacker: UnitId, mode: AttackMode, plot: PlotId) -> Command {
     Command::Attack {
         attacker,
-        mode: AttackMode::Melee,
+        mode,
         target: AttackTarget::Plot(plot),
     }
 }
@@ -185,11 +189,7 @@ fn confirmed_sight_candidates_validate_and_execute_on_equivalent_states() {
         let (mut s, a, b) = arena(kind, distance);
         visibility::refresh_visibility(&s.rules, &mut s.game);
         assert_scoped_attacks_match_action_space(&s, a);
-        let expected = if mode == AttackMode::Melee {
-            melee_plot(a, s.game.units.get(b).unwrap().plot)
-        } else {
-            command(a, b, mode)
-        };
+        let expected = plot_attack(a, mode, s.game.units.get(b).unwrap().plot);
         let offered = attacks(&s);
         assert!(
             offered.iter().any(|(availability, c)| !matches!(
@@ -379,32 +379,76 @@ fn stock_plot_melee_does_not_rank_a_concealed_contact_from_last_seen_intelligenc
 }
 
 #[test]
-fn stock_plot_targets_require_adjacent_melee_and_reject_authored_rules() {
+fn stock_plot_targets_require_valid_range_and_reject_authored_rules() {
     let (mut sim, attacker, target) = arena("immortal", 1);
     let actor = PlayerId(0);
     let plot = sim.game.units.get(target).unwrap().plot;
-    let ranged = Command::Attack {
-        attacker,
-        mode: AttackMode::Ranged,
-        target: AttackTarget::Plot(plot),
-    };
+    let ranged = plot_attack(attacker, AttackMode::Ranged, plot);
+    assert!(sim.player_view().unwrap().allows(&ranged).unwrap());
+    assert!(sim.validate(actor, &ranged).is_ok());
     let origin = sim.game.units.get(attacker).unwrap().plot;
     for invalid in [
-        ranged,
         melee_plot(attacker, origin),
         melee_plot(attacker, PlotId(u32::MAX)),
+        plot_attack(attacker, AttackMode::Ranged, PlotId(u32::MAX)),
     ] {
         assert!(!sim.player_view().unwrap().allows(&invalid).unwrap());
         assert!(sim.validate(actor, &invalid).is_err());
     }
     Arc::make_mut(&mut sim.rules).id = "authored".into();
-    let invalid = melee_plot(attacker, plot);
-    assert!(!sim.player_view().unwrap().allows(&invalid).unwrap());
-    assert!(sim.validate(actor, &invalid).is_err());
-    assert!(
-        sim.validate(actor, &command(attacker, target, AttackMode::Melee))
-            .is_ok()
-    );
+    for mode in [AttackMode::Melee, AttackMode::Ranged] {
+        let invalid = plot_attack(attacker, mode, plot);
+        assert!(!sim.player_view().unwrap().allows(&invalid).unwrap());
+        assert!(sim.validate(actor, &invalid).is_err());
+        assert!(
+            sim.validate(actor, &command(attacker, target, mode))
+                .is_ok()
+        );
+    }
+}
+
+#[test]
+fn stock_ranged_plot_uses_base_strength_with_formations_and_keeps_first_resident_on_ties() {
+    let actor = PlayerId(0);
+    for (kind, mode) in [
+        ("archer", AttackMode::Ranged),
+        ("catapult", AttackMode::Bombard),
+    ] {
+        let (mut sim, attacker, first) = arena(kind, 2);
+        let plot = sim.game.units.get(first).unwrap().plot;
+        let second = unit(&sim.rules, &mut sim.game, 1, "warrior", plot);
+        sim.game.units.get_mut(second).unwrap().hp = 1;
+        let plot_order = plot_attack(attacker, mode, plot);
+        let first_order = command(attacker, first, mode);
+        let second_order = command(attacker, second, mode);
+
+        visibility::refresh_visibility(&sim.rules, &mut sim.game);
+        sim.game = serde_json::from_slice(&serde_json::to_vec(&sim.game).unwrap()).unwrap();
+        assert!(sim.player_view().unwrap().allows(&first_order).unwrap());
+        assert!(sim.validate(actor, &first_order).is_ok());
+        assert!(!sim.player_view().unwrap().allows(&second_order).unwrap());
+        assert!(sim.validate(actor, &second_order).is_err());
+
+        sim.game.units.get_mut(first).unwrap().kind = "eagle_warrior".into();
+        sim.game
+            .systems
+            .tactics
+            .units
+            .entry(second)
+            .or_default()
+            .formation = 2;
+        visibility::refresh_visibility(&sim.rules, &mut sim.game);
+        assert_scoped_attacks_match_action_space(&sim, attacker);
+        assert_eq!(attacks(&sim).len(), 1);
+        assert_eq!(attacks(&sim)[0].1, plot_order);
+        assert!(!sim.player_view().unwrap().allows(&first_order).unwrap());
+        assert!(sim.validate(actor, &first_order).is_err());
+        assert!(sim.player_view().unwrap().allows(&second_order).unwrap());
+        assert!(sim.validate(actor, &second_order).is_ok());
+        sim.execute(actor, plot_order).unwrap();
+        assert_eq!(sim.game.units.get(first).unwrap().hp, 100);
+        assert!(!sim.game.units.contains(second));
+    }
 }
 
 #[test]
@@ -526,7 +570,7 @@ fn stale_ranged_sight_stays_unconfirmed_and_hidden_obstructions_do_not_filter_it
     let from = s.game.units.get(a).unwrap().plot;
     let to = s.game.units.get(b).unwrap().plot;
     s.game.players.get_mut(PlayerId(0)).unwrap().visible = [from, to].into();
-    let c = command(a, b, AttackMode::Ranged);
+    let c = plot_attack(a, AttackMode::Ranged, to);
     let before = attacks(&s);
     assert!(before.iter().any(|(availability, offered)| {
         offered == &c && matches!(availability, Availability::Unconfirmed { .. })
@@ -545,6 +589,8 @@ fn stale_ranged_sight_stays_unconfirmed_and_hidden_obstructions_do_not_filter_it
 #[test]
 fn a_concealed_guard_or_its_last_sighting_cannot_filter_the_borrowed_choices() {
     let (mut concealed, attacker, support) = arena("archer", 2);
+    Arc::make_mut(&mut concealed.rules).id = "authored".into();
+    concealed.game.ruleset_id = concealed.rules.id.clone();
     let plot = concealed.game.units.get(support).unwrap().plot;
     concealed.game.units.get_mut(support).unwrap().kind = "battering_ram".into();
     let guard = unit(&concealed.rules, &mut concealed.game, 1, "scout", plot);
@@ -607,6 +653,44 @@ fn a_concealed_guard_or_its_last_sighting_cannot_filter_the_borrowed_choices() {
     assert_eq!(families(&concealed), families(&departed));
     assert!(concealed.validate(PlayerId(0), &support_shot).is_err());
     assert!(departed.validate(PlayerId(0), &support_shot).is_ok());
+}
+
+#[test]
+fn stock_ranged_plot_ignores_a_concealed_stronger_defenders_last_sighting() {
+    let (mut sim, attacker, visible) = arena("archer", 2);
+    let actor = PlayerId(0);
+    let mode = AttackMode::Ranged;
+    let plot = sim.game.units.get(visible).unwrap().plot;
+    let concealed = unit(&sim.rules, &mut sim.game, 1, "ranger", plot);
+    visibility::refresh_visibility(&sim.rules, &mut sim.game);
+    assert!(
+        sim.validate(actor, &command(attacker, concealed, mode))
+            .is_ok()
+    );
+    sim.game
+        .units
+        .get_mut(concealed)
+        .unwrap()
+        .promotions
+        .insert("camouflage".into());
+    visibility::refresh_visibility(&sim.rules, &mut sim.game);
+
+    let view = sim.player_view().unwrap();
+    let entities = view.entity_knowledge().unwrap();
+    assert!(entities.units.current(concealed).is_none());
+    assert!(entities.units.last_seen(concealed).is_some());
+    let plot_order = plot_attack(attacker, mode, plot);
+    assert_eq!(attacks(&sim).len(), 1);
+    assert_eq!(attacks(&sim)[0].1, plot_order);
+    assert!(view.allows(&command(attacker, visible, mode)).unwrap());
+    assert!(!view.allows(&command(attacker, concealed, mode)).unwrap());
+    assert!(
+        sim.validate(actor, &command(attacker, concealed, mode))
+            .is_err()
+    );
+    sim.execute(actor, plot_order).unwrap();
+    assert_eq!(sim.game.units.get(concealed).unwrap().hp, 100);
+    assert!(sim.game.units.get(visible).unwrap().hp < 100);
 }
 
 #[test]
@@ -686,25 +770,56 @@ fn borrowed_attacks_distinguish_a_city_and_its_fortified_district() {
     ranged_attack
         .execute(
             PlayerId(0),
-            Command::Attack {
-                attacker,
-                mode: AttackMode::Ranged,
-                target: AttackTarget::City(city),
-            },
+            plot_attack(attacker, AttackMode::Ranged, city_plot),
         )
         .unwrap();
     let city_after_attack = ranged_attack.game.cities.get(city).unwrap();
     assert_eq!(city_after_attack.hp, 0);
     assert_eq!(city_after_attack.owner, enemy);
+    assert_eq!(ranged_attack.game.units.get(garrison).unwrap().hp, 100);
 
-    s.game
-        .districts
-        .get_mut(site)
-        .unwrap()
-        .fortification
-        .as_mut()
-        .unwrap()
-        .inner_hp = 0;
+    let site_order = plot_attack(attacker, AttackMode::Ranged, site_plot);
+    let guard_shot = command(attacker, guard, AttackMode::Ranged);
+    let mut hit = Simulator {
+        rules: s.rules.clone(),
+        game: s.game.clone(),
+    };
+    c6_sim::fortifications::set_inner(
+        &mut hit.game,
+        c6_sim::fortifications::FortifiedSiteId::District(site),
+        1,
+    );
+    let open = hit
+        .game
+        .board
+        .neighbors(site_plot)
+        .into_iter()
+        .filter(|&plot| plot != from && plot != city_plot)
+        .collect::<Vec<_>>();
+    let second_archer = unit(&hit.rules, &mut hit.game, 0, "archer", open[0]);
+    let warrior = unit(&hit.rules, &mut hit.game, 0, "warrior", open[1]);
+    visibility::refresh_visibility(&hit.rules, &mut hit.game);
+    for archer in [attacker, second_archer] {
+        let shot = plot_attack(archer, AttackMode::Ranged, site_plot);
+        let redirected = command(archer, guard, AttackMode::Ranged);
+        assert!(hit.player_view().unwrap().allows(&shot).unwrap());
+        assert!(!hit.player_view().unwrap().allows(&redirected).unwrap());
+        assert!(hit.validate(PlayerId(0), &redirected).is_err());
+        hit.execute(PlayerId(0), shot).unwrap();
+        let district = hit.game.districts.get(site).unwrap();
+        assert_eq!(district.fortification.as_ref().unwrap().inner_hp, 0);
+        assert!(!district.pillaged);
+        assert_eq!(hit.game.units.get(guard).unwrap().hp, 100);
+    }
+    let assault = melee_plot(warrior, site_plot);
+    assert!(hit.player_view().unwrap().allows(&assault).unwrap());
+    hit.execute(PlayerId(0), assault).unwrap();
+    assert!(hit.game.districts.get(site).unwrap().pillaged);
+    assert!(!hit.game.units.contains(guard));
+
+    let district = s.game.districts.get_mut(site).unwrap();
+    district.pillaged = true;
+    district.fortification.as_mut().unwrap().inner_hp = 1;
     visibility::refresh_visibility(&s.rules, &mut s.game);
     assert_scoped_attacks_match_action_space(&s, attacker);
     let view = s.player_view().unwrap();
@@ -716,6 +831,21 @@ fn borrowed_attacks_distinguish_a_city_and_its_fortified_district() {
         view.allows(&command(attacker, guard, AttackMode::Ranged))
             .unwrap()
     );
+    assert!(s.validate(PlayerId(0), &guard_shot).is_ok());
+
+    let district = s.game.districts.get_mut(site).unwrap();
+    district.pillaged = false;
+    district.construction = c6_sim::production::ConstructionStatus::Placed;
+    s.game.units.remove(guard).unwrap();
+    s.game
+        .players
+        .get_mut(enemy)
+        .unwrap()
+        .units
+        .retain(|&id| id != guard);
+    visibility::refresh_visibility(&s.rules, &mut s.game);
+    assert!(!s.player_view().unwrap().allows(&site_order).unwrap());
+    assert!(s.validate(PlayerId(0), &site_order).is_err());
 }
 
 #[test]
@@ -763,7 +893,7 @@ fn walls_and_urban_defenses_elevate_ranged_units_at_the_city_center() {
         .collect();
     base.game.players.get_mut(owner).unwrap().known_plots = known_plots;
 
-    let shot = command(a, b, AttackMode::Ranged);
+    let shot = plot_attack(a, AttackMode::Ranged, to);
     assert!(!attacks(&base).iter().any(|(_, offered)| offered == &shot));
     assert_scoped_attacks_match_action_space(&base, a);
     assert!(
@@ -838,6 +968,7 @@ fn wolfpack_retains_its_second_attack_without_granting_silent_running_movement()
                 tile.terrain = Terrain::Coast;
             }
         }
+        visibility::refresh_visibility(&sim.rules, &mut sim.game);
         let unit = sim.game.units.get_mut(a).unwrap();
         let full = unit.movement;
         unit.promotions.insert("wolfpack".into());
@@ -1391,7 +1522,7 @@ fn dense_wrapped_battlefield_preserves_local_targets_and_custom_range() {
         expected
     );
 
-    // Longer authored range includes all currently known distant contacts in ID order.
+    // An extended range includes all currently known distant plots in plot order.
     Arc::make_mut(&mut s.rules)
         .units
         .get_mut("immortal")
@@ -1403,6 +1534,11 @@ fn dense_wrapped_battlefield_preserves_local_targets_and_custom_range() {
         view.attack_availability(a, AttackMode::Ranged, AttackTarget::Unit(unseen))
             .is_none()
     );
+    let mut distant_plots = distant
+        .into_iter()
+        .map(|id| s.game.units.get(id).unwrap().plot)
+        .collect::<Vec<_>>();
+    distant_plots.sort_unstable();
     let mut offered = Vec::new();
     for family in view.attack_options(a) {
         let ActionFamily::Attack(options) = family.choices else {
@@ -1415,7 +1551,7 @@ fn dense_wrapped_battlefield_preserves_local_targets_and_custom_range() {
             .targets
             .into_iter()
             .filter_map(|target| match target {
-                AttackTarget::Unit(id) if distant.contains(&id) => Some(id),
+                AttackTarget::Plot(plot) if distant_plots.contains(&plot) => Some(plot),
                 _ => None,
             })
             .collect::<Vec<_>>();
@@ -1423,5 +1559,5 @@ fn dense_wrapped_battlefield_preserves_local_targets_and_custom_range() {
         offered.extend(ids);
     }
     offered.sort_unstable();
-    assert_eq!(offered, distant);
+    assert_eq!(offered, distant_plots);
 }

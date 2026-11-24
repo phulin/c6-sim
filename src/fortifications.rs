@@ -5,7 +5,7 @@ use crate::{
     model::{Feature, Game, PlayerKind, Production, Terrain, Unit},
     query,
     rules::{Domain, Ruleset, UnitClass},
-    tactics::CombatDamageRoll,
+    tactics::{AttackMethod, CombatDamageRoll},
 };
 use serde::{Deserialize, Serialize};
 
@@ -229,7 +229,7 @@ pub(crate) fn damage_rolled(
     rules: &Ruleset,
     game: &mut Game,
     id: FortifiedSiteId,
-    attacker: Option<PlayerId>,
+    attacker: Option<(PlayerId, AttackMethod)>,
     hit: Damage<Option<CombatDamageRoll>>,
 ) -> bool {
     let Damage {
@@ -255,14 +255,20 @@ pub(crate) fn damage_rolled(
         0
     };
     // City Center combat can exhaust the Garrison without taking the city.
-    let minimum_inner_hp = match (
-        id,
-        attacker.and_then(|owner| game.players.get(owner).map(|p| (owner, p.kind))),
-    ) {
-        (FortifiedSiteId::City(city), Some((owner, kind))) => i32::from(
+    let attacker = attacker.and_then(|(owner, method)| {
+        game.players
+            .get(owner)
+            .map(|player| (owner, player.kind, method))
+    });
+    let minimum_inner_hp = match (id, attacker) {
+        (FortifiedSiteId::City(city), Some((owner, kind, _))) => i32::from(
             kind != PlayerKind::Major
                 && crate::lifecycle::city_protected_from_nonmajor(game, city, owner),
         ),
+        (
+            FortifiedSiteId::District(_),
+            Some((_, _, AttackMethod::Ranged | AttackMethod::Bombard)),
+        ) if rules.id == STOCK_RULESET_ID => 0,
         _ => i32::from(!melee),
     };
     apply_site_damage(game, &s, outer, inner, minimum_inner_hp)

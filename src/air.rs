@@ -1124,7 +1124,7 @@ pub(crate) fn apply_strike(rules: &Ruleset, game: &mut Game, plan: StrikePlan) -
                     rules,
                     game,
                     site.id,
-                    Some(attacker_owner),
+                    Some((attacker_owner, ctx.method)),
                     fortifications::Damage {
                         inner_amount: Some(rolled_damage),
                         wall_amount: wall_amount.filter(|_| site.remaining > 0),

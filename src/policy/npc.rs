@@ -38,11 +38,13 @@ impl NpcPolicy {
                 }
             }
             Command::Attack {
-                attacker, target, ..
+                attacker,
+                mode,
+                target,
             } => {
                 let hp = match target {
                     AttackTarget::Plot(plot) => facts
-                        .plot_melee_defender(*attacker, *plot)
+                        .plot_defender(*attacker, *mode, *plot)
                         .and_then(|defender| defender.hp),
                     target => facts.attack_target_hp(*target),
                 }
@@ -172,9 +174,11 @@ impl NpcPolicy {
             Command::ChooseResearchDestination { kind, .. } => facts.needs_research(*kind),
             // City states defend their territory without conquering a second city.
             Command::Attack {
-                attacker, target, ..
+                attacker,
+                mode,
+                target,
             } if matches!(facts.kind(), PlayerKind::CityState | PlayerKind::FreeCities)
-                && facts.attacks_city(*attacker, *target) =>
+                && facts.attacks_city(*attacker, *mode, *target) =>
             {
                 false
             }

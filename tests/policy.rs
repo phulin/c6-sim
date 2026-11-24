@@ -160,24 +160,30 @@ fn settling_is_not_diluted_by_movement_count() {
 
 #[test]
 fn npc_attacks_visible_vulnerable_enemy() {
-    let mut sim = fixture(PlayerKind::Barbarian);
-    let origin = PlotId(100);
-    let attacker = add_unit(&mut sim, ACTOR, "warrior", origin, 100);
-    let neighbors = sim.game.board.neighbors(origin);
-    add_unit(&mut sim, RIVAL, "warrior", neighbors[0], 90);
-    add_unit(&mut sim, RIVAL, "warrior", neighbors[1], 15);
-    let attack = |plot| Command::Attack {
-        mode: AttackMode::Melee,
-        attacker,
-        target: AttackTarget::Plot(plot),
-    };
-    let view = sim.player_view().unwrap();
-    assert!(view.allows(&attack(neighbors[0])).unwrap());
-    assert!(view.allows(&attack(neighbors[1])).unwrap());
-    assert_eq!(
-        NpcPolicy::new(1).choose_view(&view).unwrap(),
-        Some(attack(neighbors[1]))
-    );
+    for (kind, mode) in [
+        ("warrior", AttackMode::Melee),
+        ("archer", AttackMode::Ranged),
+    ] {
+        let mut sim = fixture(PlayerKind::Barbarian);
+        let origin = PlotId(100);
+        let attacker = add_unit(&mut sim, ACTOR, kind, origin, 100);
+        let neighbors = sim.game.board.neighbors(origin);
+        add_unit(&mut sim, RIVAL, "warrior", neighbors[0], 90);
+        add_unit(&mut sim, RIVAL, "scout", neighbors[0], 1);
+        add_unit(&mut sim, RIVAL, "warrior", neighbors[1], 15);
+        let attack = |plot| Command::Attack {
+            mode,
+            attacker,
+            target: AttackTarget::Plot(plot),
+        };
+        let view = sim.player_view().unwrap();
+        assert!(view.allows(&attack(neighbors[0])).unwrap());
+        assert!(view.allows(&attack(neighbors[1])).unwrap());
+        assert_eq!(
+            NpcPolicy::new(1).choose_view(&view).unwrap(),
+            Some(attack(neighbors[1]))
+        );
+    }
 }
 
 #[test]

@@ -268,7 +268,9 @@ fn attack_orders(
             attack
                 .targets
                 .into_iter()
-                .filter(move |&target| view.npc_attack_owner_disclosed(Some(attacker), target))
+                .filter(move |&target| {
+                    view.npc_attack_owner_disclosed(Some((attacker, attack.mode)), target)
+                })
                 .map(move |target| Command::Attack {
                     attacker,
                     mode: attack.mode,

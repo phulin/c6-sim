@@ -1,6 +1,6 @@
 use super::*;
 use crate::{
-    engine::{AttackTarget, Command},
+    engine::{AttackMode, AttackTarget, Command},
     hex::HexGeometry,
     ids::{CityId, Id, PlayerId},
     model::{Game, Player, PlayerKind, Plot, Unit},
@@ -323,26 +323,33 @@ impl<'a> PolicyFacts<'a> {
         }
     }
 
-    pub(crate) fn plot_melee_defender(
+    pub(crate) fn plot_defender(
         &self,
         attacker: UnitId,
+        mode: AttackMode,
         plot: PlotId,
-    ) -> Option<crate::tactics::combat_assessment::DisclosedMeleeDefender> {
-        crate::tactics::combat_assessment::disclosed_plot_melee_defender(
+    ) -> Option<crate::tactics::combat_assessment::DisclosedPlotDefender> {
+        crate::tactics::combat_assessment::disclosed_plot_defender(
             self.rules,
             self.game,
             self.actor,
             self.entities?,
             attacker,
+            mode,
             plot,
         )
     }
 
-    pub(crate) fn attacks_city(&self, attacker: UnitId, target: AttackTarget) -> bool {
+    pub(crate) fn attacks_city(
+        &self,
+        attacker: UnitId,
+        mode: AttackMode,
+        target: AttackTarget,
+    ) -> bool {
         match target {
             AttackTarget::City(_) => true,
             AttackTarget::Plot(plot) => self
-                .plot_melee_defender(attacker, plot)
+                .plot_defender(attacker, mode, plot)
                 .is_some_and(|defender| defender.city),
             _ => false,
         }
@@ -387,8 +394,10 @@ impl PolicyFacts<'_> {
             match command {
                 Command::System(SystemCommand::Tactics(_)) => return Some(9500),
                 Command::Attack {
-                    attacker, target, ..
-                } if self.attacks_city(*attacker, *target) => return Some(0),
+                    attacker,
+                    mode,
+                    target,
+                } if self.attacks_city(*attacker, *mode, *target) => return Some(0),
                 Command::MoveUnit { to, .. }
                     if self.known_plot(*to).is_some_and(|tile| {
                         tile.owner

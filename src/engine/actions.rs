@@ -2650,7 +2650,7 @@ fn combat(
                 rules,
                 game,
                 site_id,
-                Some(attacker.owner),
+                Some((attacker.owner, method)),
                 crate::fortifications::Damage {
                     inner_amount: Some(rolled_damage),
                     wall_amount,
