@@ -409,7 +409,8 @@ pub(crate) fn terrain_feature_yields(p: &Plot) -> Yields {
     }
     match p.feature {
         Some(Feature::Woods) => y.production += 100,
-        Some(Feature::Rainforest | Feature::Marsh | Feature::Floodplains) => y.food += 100,
+        Some(Feature::Rainforest | Feature::Marsh) => y.food += 100,
+        Some(Feature::Floodplains) if p.terrain == Terrain::Desert => y.food += 200,
         Some(Feature::Oasis) => {
             y.food += 300;
             y.gold += 100;
@@ -4920,6 +4921,30 @@ mod tests {
         hex::Board,
         setup::{GameConfig, new_game},
     };
+
+    #[test]
+    fn floodplains_food_depends_on_terrain() {
+        for (terrain, feature, food_bonus) in [
+            (Terrain::Desert, Feature::Floodplains, 200),
+            (Terrain::Grassland, Feature::Floodplains, 0),
+            (Terrain::Plains, Feature::Floodplains, 0),
+            (Terrain::Plains, Feature::Rainforest, 100),
+            (Terrain::Grassland, Feature::Marsh, 100),
+        ] {
+            let mut plot = Plot {
+                terrain,
+                ..Plot::default()
+            };
+            let mut expected = terrain_feature_yields(&plot);
+            expected.food += food_bonus;
+            plot.feature = Some(feature);
+            assert_eq!(
+                terrain_feature_yields(&plot),
+                expected,
+                "{terrain:?} {feature:?}"
+            );
+        }
+    }
 
     #[test]
     fn oasis_and_geothermal_yields_add_to_terrain() {
