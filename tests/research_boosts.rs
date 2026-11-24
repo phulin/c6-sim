@@ -1290,9 +1290,8 @@ fn stock_prior_oil_snapshots_keep_research_deposits_and_plot_knowledge() {
     }
 }
 
-#[test]
-fn stock_gold_plot_purchase_rechecks_the_matching_improvement_even_if_pillaged() {
-    use c6_sim::{Command, city_economy, systems::SystemCommand};
+fn check_stock_gold_plot_purchase_boosts(already_owned: bool, expected_boosts: [&[&str]; 2]) {
+    use c6_sim::{Command, city_economy, query::is_passable_land, systems::SystemCommand};
 
     let (mut sim, actor, [city, _]) = public_engine_with_two_cities();
     sim.game
@@ -1321,23 +1320,39 @@ fn stock_gold_plot_purchase_rechecks_the_matching_improvement_even_if_pillaged()
         .board
         .ids()
         .find(|&plot| {
-            sim.game
-                .players
-                .get(actor)
-                .unwrap()
-                .discovered
-                .contains(&plot)
+            let tile = sim.game.board.get(plot).unwrap();
+            tile.owner.is_none()
+                && is_passable_land(tile)
+                && sim
+                    .game
+                    .players
+                    .get(actor)
+                    .unwrap()
+                    .discovered
+                    .contains(&plot)
                 && city_economy::tile_purchase_cost(&sim.rules, &sim.game, city, plot).is_some()
         })
         .unwrap();
     let tile = sim.game.board.get_mut(plot).unwrap();
+    tile.hills = true;
+    tile.feature = None;
     tile.resource = Some("copper".into());
     tile.improvement = Some(Improvement {
         kind: "mine".into(),
         pillaged: true,
     });
+    if already_owned {
+        sim.game.systems.improvement_ownership.insert(
+            plot,
+            ImprovementOwnership {
+                kind: "mine".into(),
+                owner: Some(actor),
+                original_builder: None,
+            },
+        );
+    }
     assert!(has(&sim.rules, &sim.game, actor, "apprenticeship", false));
-    for revealed in [false, true] {
+    for (revealed, expected) in [false, true].into_iter().zip(expected_boosts) {
         let mut sim = c6_sim::Simulator {
             rules: sim.rules.clone(),
             game: sim.game.clone(),
@@ -1356,16 +1371,41 @@ fn stock_gold_plot_purchase_rechecks_the_matching_improvement_even_if_pillaged()
         let boosts: Vec<_> = report
             .events
             .iter()
-            .map(String::as_str)
-            .filter(|event| event.starts_with("Research boost:"))
+            .filter_map(|event| event.strip_prefix("Research boost: "))
             .collect();
-        let expected = if revealed {
-            &["Research boost: wheel", "Research boost: apprenticeship"][..]
-        } else {
-            &["Research boost: apprenticeship"][..]
-        };
-        assert_eq!(boosts, expected);
+        assert_eq!(boosts, expected, "copper revealed: {revealed}");
+
+        let tile = sim.game.board.get(plot).unwrap();
+        let improvement = tile.improvement.as_ref().unwrap();
+        assert_eq!(tile.owner, Some(actor));
+        assert_eq!(improvement.kind, "mine");
+        assert_eq!(improvement.pillaged, already_owned);
+        let ownership = &sim.game.systems.improvement_ownership[&plot];
+        assert_eq!(ownership.owner, Some(actor));
+        assert_eq!(
+            ownership.original_builder,
+            (!already_owned).then_some(actor)
+        );
     }
+}
+
+#[test]
+fn stock_gold_plot_purchase_rechecks_the_matching_improvement_even_if_pillaged() {
+    check_stock_gold_plot_purchase_boosts(
+        true,
+        [&["apprenticeship"], &["wheel", "apprenticeship"]],
+    );
+}
+
+#[test]
+fn stock_gold_plot_purchase_rebuilds_an_unowned_improvement_and_triggers_creation_boosts() {
+    check_stock_gold_plot_purchase_boosts(
+        false,
+        [
+            &["craftsmanship", "apprenticeship"],
+            &["craftsmanship", "wheel", "apprenticeship"],
+        ],
+    );
 }
 
 #[test]
