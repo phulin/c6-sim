@@ -192,7 +192,7 @@ mod tests {
         assert_eq!(rng.state, 0xab7b6aff);
         assert_eq!(board.river_edges, river_edges);
         assert_eq!(board.river_registrations(), registrations);
-        let mut carved: BTreeSet<_> = board
+        let carved: BTreeSet<_> = board
             .ids()
             .filter(|id| land[id.index()] && is_water(board.get(*id).unwrap()))
             .collect();
@@ -209,6 +209,10 @@ mod tests {
             );
         }
 
+        assert_eq!(lake_group_sizes(&board, carved), [2, 3, 3, 3, 3, 4]);
+    }
+
+    fn lake_group_sizes(board: &Board, mut carved: BTreeSet<PlotId>) -> Vec<usize> {
         let mut sizes = Vec::new();
         while let Some(start) = carved.pop_first() {
             let mut frontier = vec![start];
@@ -225,6 +229,82 @@ mod tests {
             sizes.push(size);
         }
         sizes.sort_unstable();
-        assert_eq!(sizes, [2, 3, 3, 3, 3, 4]);
+        sizes
+    }
+
+    fn plot_hash(words: impl IntoIterator<Item = u32>) -> u64 {
+        words
+            .into_iter()
+            .flat_map(u32::to_le_bytes)
+            .fold(0xcbf29ce484222325, |hash, byte| {
+                (hash ^ u64::from(byte)).wrapping_mul(0x100000001b3)
+            })
+    }
+
+    #[test]
+    fn standard_continents_lakes_and_ordered_floodplains_match_stock() {
+        use crate::setup::map_profiles::stock_continents::generate_through_rivers;
+
+        let config = GameConfig {
+            map_size: crate::model::MapSize::Standard,
+            width: 84,
+            height: 54,
+            seed: 591941,
+            map_seed: Some(917431),
+            ..GameConfig::default()
+        };
+        let mut board = Board::new(config.width, config.height, true, Plot::default());
+        let mut rng = Rng::stock_gameplay(config.map_seed.unwrap());
+        let stage = generate_through_rivers(&mut board, &mut rng, &config);
+        assert_eq!(rng.state, 0x779d393b);
+        assert_eq!(board.native_river_flags().len(), 523);
+        assert_eq!(board.rivers().len(), 37);
+
+        place(&mut board, &stage.volcanoes, 4, &mut rng);
+        assert_eq!(rng.state, 0x53a151e1);
+        let carved = board
+            .ids()
+            .filter(|&plot| stage.land.land[plot.index()] && is_water(board.get(plot).unwrap()))
+            .collect::<BTreeSet<_>>();
+        assert_eq!(carved.len(), 19);
+        assert_eq!(
+            plot_hash(carved.iter().map(|plot| plot.0)),
+            0x269e989d0ce0eadd
+        );
+        assert_eq!(lake_group_sizes(&board, carved), [1, 2, 2, 2, 3, 4, 5]);
+
+        super::super::floodplains::generate(&mut board);
+        let mut terrain_counts = [0; 3];
+        let floodplain_plots = board.ids().filter(|&plot| {
+            let tile = board.get(plot).unwrap();
+            if tile.feature != Some(Feature::Floodplains) {
+                return false;
+            }
+            let terrain = match tile.terrain {
+                Terrain::Desert => 0,
+                Terrain::Grassland => 1,
+                Terrain::Plains => 2,
+                terrain => panic!("Unexpected Floodplains terrain {terrain:?}"),
+            };
+            terrain_counts[terrain] += 1;
+            true
+        });
+        assert_eq!(
+            plot_hash(floodplain_plots.map(|plot| plot.0)),
+            0x82acba26bf047963
+        );
+        assert_eq!(terrain_counts, [6, 93, 56]);
+
+        let mut nonempty_rivers = 0;
+        let mut memberships = 0;
+        let river_groups = board.rivers().flat_map(|(river, plots)| {
+            nonempty_rivers += usize::from(!plots.is_empty());
+            memberships += plots.len();
+            [river.0, plots.len() as u32]
+                .into_iter()
+                .chain(plots.iter().map(|plot| plot.0))
+        });
+        assert_eq!(plot_hash(river_groups), 0x33f8169bd2453dde);
+        assert_eq!((nonempty_rivers, memberships), (23, 161));
     }
 }
