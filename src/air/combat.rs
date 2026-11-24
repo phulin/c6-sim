@@ -13,19 +13,29 @@ pub(super) fn stock_conventional(rules: &Ruleset) -> bool {
     rules.id == crate::content::STOCK_RULESET_ID
 }
 
-pub(super) fn stock_can_attack_owner(rules: &Ruleset, facts: Facts<'_>, owner: PlayerId) -> bool {
+pub(super) fn stock_can_attack_owner(facts: Facts<'_>, owner: PlayerId) -> bool {
     let Facts { game, actor, .. } = facts;
-    owner != actor
-        && !crate::diplomacy::has_permanent_alliance(game, actor, owner)
-        && (facts.at_war(owner)
-            || crate::diplomacy::WarDeclarationPlan::prepare(
-                rules,
-                game,
-                actor,
-                owner,
-                crate::diplomacy::CasusBelli::Surprise,
-            )
-            .is_ok())
+    let Some(defender) = game.players.get(owner).filter(|player| player.alive) else {
+        return false;
+    };
+    if owner == actor || crate::diplomacy::has_permanent_alliance(game, actor, owner) {
+        return false;
+    }
+    if facts.at_war(owner) {
+        return true;
+    }
+    // The combat check asks whether declaration is permissible. First contact
+    // and a separately issued war declaration are independent orders.
+    facts.player.civilization != "canada"
+        && defender.civilization != "canada"
+        && crate::diplomacy::alliance(game, actor, owner).is_none()
+        && !crate::diplomacy::stock_team_war_has_relationship(game, actor, owner)
+        && game
+            .diplomacy
+            .relation(actor, owner)
+            .is_none_or(|relation| {
+                !relation.friendship && !relation.alliance && relation.peace_until <= game.turn
+            })
 }
 
 fn can_strike_air(rules: &Ruleset, game: &Game, striker: UnitId) -> bool {
@@ -247,15 +257,7 @@ impl<'a, 'r> StrikeQuery<'a, 'r> {
         }
         let stats = self.stock_stats.as_ref().ok_or("invalid aircraft")?;
         let Some((checked, owner)) = self.stock_defender(plot, StockSelection::Check) else {
-            if pillage::stock_location_eligible(
-                self.rules,
-                self.facts,
-                self.attacker,
-                stats,
-                plot,
-                tile,
-                0,
-            ) {
+            if pillage::stock_location_eligible(self.facts, self.attacker, stats, plot, tile, 0) {
                 return self.stock_alias_matches(target, plot, None);
             }
             return Err("Air Attack found no eligible target on the plot");
@@ -397,7 +399,7 @@ impl<'a, 'r> StrikeQuery<'a, 'r> {
             && (definition.domain == Domain::Air
                 || definition.formation_class() != FormationClass::Civilian
                     && (stats.ranged > 0 || stats.bombard > 0))
-            && stock_can_attack_owner(self.rules, self.facts, owner)
+            && stock_can_attack_owner(self.facts, owner)
     }
 
     fn reaches_enemy(&self, owner: PlayerId, plot: PlotId) -> bool {

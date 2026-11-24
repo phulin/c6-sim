@@ -98,7 +98,6 @@ fn is_land(rules: &Ruleset, kind: &UnitKind) -> bool {
 }
 
 pub(super) fn stock_location_eligible(
-    rules: &Ruleset,
     facts: Facts<'_>,
     bomber: &Unit,
     stats: &crate::query::UnitStats,
@@ -117,7 +116,7 @@ pub(super) fn stock_location_eligible(
     {
         return false;
     }
-    let attackable = |owner| combat::stock_can_attack_owner(rules, facts, owner);
+    let attackable = |owner| combat::stock_can_attack_owner(facts, owner);
     tile.district
         .and_then(|id| facts.strike_district(id))
         .is_some_and(|(owner, district)| {
@@ -184,7 +183,7 @@ pub(super) fn apply_stock_location(
     let bomber = game.units.get(unit).expect("prepared Air Attack unit");
     let stats = crate::query::unescorted_unit_stats(rules, game, unit).unwrap();
     let damage = reactions.damage();
-    let target = stock_location_eligible(rules, facts, bomber, &stats, plot, tile, damage)
+    let target = stock_location_eligible(facts, bomber, &stats, plot, tile, damage)
         .then(|| stock_location_pillage_target(rules, game, tile))
         .flatten();
     let improvement_changes = stock_improvement_pillage_changes(game, plot, tile);

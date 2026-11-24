@@ -219,6 +219,39 @@ fn stock_air_attack_location_can_resolve_without_primary_damage() {
 }
 
 #[test]
+fn stock_air_attack_checks_neutral_units_without_contact_or_a_declaration() {
+    let (rules, mut game) = fixture();
+    let (actor, neutral) = (PlayerId(0), PlayerId(2));
+    city(&mut game, 0, 0);
+    let bomber = unit(&mut game, 0, "bomber", 0);
+    let defender = unit(&mut game, 2, "tank", 3);
+    game.players.get_mut(actor).unwrap().met.remove(&neutral);
+    air::reconcile(&rules, &mut game);
+    let strike = plot_strike(bomber, 3);
+    let command = engine_air(strike.clone());
+    assert!(advertised(&rules, &game, &command));
+    assert!(air::validate(&rules, &game, actor, &strike).is_ok());
+
+    let mut protected = game.clone();
+    protected.diplomacy.relation_mut(actor, neutral).friendship = true;
+    assert!(air::validate(&rules, &protected, actor, &strike).is_err());
+    protected.diplomacy.relation_mut(actor, neutral).friendship = false;
+    protected.diplomacy.relation_mut(actor, neutral).peace_until = game.turn + 1;
+    assert!(air::validate(&rules, &protected, actor, &strike).is_err());
+    protected.turn += 1;
+    assert!(air::validate(&rules, &protected, actor, &strike).is_ok());
+    protected.players.get_mut(neutral).unwrap().civilization = "canada".into();
+    assert!(air::validate(&rules, &protected, actor, &strike).is_err());
+
+    let rng = game.rng.clone();
+    air::apply(&rules, &mut game, actor, strike);
+    assert_eq!(game.units.get(defender).unwrap().hp, 100);
+    assert_eq!(game.units.get(bomber).unwrap().attacks_remaining, 0);
+    assert_eq!(game.rng, rng);
+    assert!(!c6_sim::query::at_war(&game, actor, neutral));
+}
+
+#[test]
 fn stock_air_attack_hits_a_defensible_site_before_armed_residents() {
     let (rules, mut game) = fixture();
     let actor = PlayerId(0);
