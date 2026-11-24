@@ -431,6 +431,165 @@ fn compatible_relic_and_music_slots_rekey_even_when_pillaged() {
         assert!(culture::validate_state(&g).is_empty());
     }
 }
+
+#[test]
+fn great_work_slot_errors_match_across_transfer_end_turn_and_import() {
+    let (mut rules, mut game, city, first) = fixture("norway", "rome", "holy_site");
+    let second = game.districts.insert(District {
+        city,
+        kind: "holy_site".into(),
+        plot: PlotId(67),
+        ..Default::default()
+    });
+    let state = game.cities.get_mut(city).unwrap();
+    state.districts.push(second);
+    state.territory.insert(PlotId(67));
+    let plot = game.board.get_mut(PlotId(67)).unwrap();
+    plot.district = Some(second);
+    plot.owner = Some(OLD);
+    for (district, key) in [(first, "stave_church"), (second, "temple")] {
+        game.districts
+            .get_mut(district)
+            .unwrap()
+            .buildings
+            .install(key.into());
+    }
+    configuration_fixture::repair_state(&mut rules, &mut game, OLD);
+    configuration_fixture::repair_state(&mut rules, &mut game, NEW);
+    ready_turn(&rules, &mut game, NEW);
+    game.active_player = NEW;
+    work(&mut game, city, "stave_church", 0, WorkKind::Relic);
+
+    let rules = Arc::new(rules);
+    for (index, expected) in [
+        (0, "captured Great Work rekey collision"),
+        (1, "invalid captured Great Work slot"),
+    ] {
+        let mut simulator = Simulator {
+            rules: rules.clone(),
+            game: game.clone(),
+        };
+        work(&mut simulator.game, city, "temple", index, WorkKind::Relic);
+        let before = simulator.snapshot_json().unwrap();
+        assert_eq!(
+            engine::transfer_city(&rules, &mut simulator.game, city, NEW).unwrap_err(),
+            expected
+        );
+        assert_eq!(
+            simulator.execute(NEW, Command::EndTurn).unwrap_err(),
+            engine::Error::Invalid(format!("unsupported automatic city transfer: {expected}"))
+        );
+        assert_eq!(simulator.snapshot_json().unwrap(), before);
+        let import = Simulator::from_snapshot_json(rules.clone(), &before);
+        let error = import.err().expect("invalid imported transfer");
+        assert!(format!("{error:?}").contains(expected), "{error:?}");
+    }
+}
+
+#[test]
+fn authored_linked_canal_reservation_requires_unchanged_side_kind() {
+    use c6_sim::canals::{CanalDistrictPlan, CanalPlan};
+
+    let (mut rules, mut game, city, district) = authored_fixture("england", "rome", "canal");
+    rules
+        .districts
+        .insert("authored_canal".into(), rules.districts["canal"].clone());
+    rules.unique_content.insert(
+        "authored_canal".into(),
+        UniqueContent {
+            constructible: true,
+            kind: ContentKind::District,
+            civilization: Some("england".into()),
+            leader: None,
+            replaces: Some("canal".into()),
+        },
+    );
+    game.systems.district_pricing = Default::default();
+    c6_sim::district_pricing::initialize(&rules, &mut game);
+    configuration_fixture::repair_state(&mut rules, &mut game, OLD);
+    configuration_fixture::repair_state(&mut rules, &mut game, NEW);
+    ready_turn(&rules, &mut game, NEW);
+    game.active_player = NEW;
+    let side = game.districts.get(district).unwrap().plot;
+    let board = &game.board;
+    let plot = board.id_at(board.hex(side).unwrap().neighbor(0)).unwrap();
+    let coast = board.id_at(board.hex(plot).unwrap().neighbor(0)).unwrap();
+    game.board.get_mut(coast).unwrap().terrain = Terrain::Coast;
+    game.board.get_mut(plot).unwrap().owner = Some(OLD);
+    let city_state = game.cities.get_mut(city).unwrap();
+    city_state.territory.insert(plot);
+    let ports = [city_state.plot, plot];
+
+    let rules = Arc::new(rules);
+    for key in ["canal", "authored_canal"] {
+        let mut game = game.clone();
+        let site = game.districts.get_mut(district).unwrap();
+        site.kind = key.into();
+        site.construction = ConstructionStatus::Placed;
+        site.layout = DistrictLayout::NavalPassage { ports };
+        let plan = CanalPlan {
+            axis: 0,
+            sides: [coast, side],
+            districts: vec![CanalDistrictPlan {
+                plot: side,
+                kind: key.into(),
+                ports,
+            }],
+        };
+        assert!(plan.valid_shape(game.board.geometry(), plot));
+        let layout = WonderLayout::Canal(plan);
+        game.world.wonder_sites.insert(
+            plot,
+            WonderSite {
+                city,
+                kind: "panama_canal".into(),
+                layout: layout.clone(),
+                status: ConstructionStatus::Placed,
+                admitted_feature: None,
+            },
+        );
+        let item = Production::Wonder {
+            kind: "panama_canal".into(),
+            plot,
+            layout,
+        };
+        bank(&mut game, city, item.clone(), 43);
+        let mut simulator = Simulator {
+            rules: rules.clone(),
+            game,
+        };
+        let snapshot = simulator.snapshot_json().unwrap();
+        let import = Simulator::from_snapshot_json(rules.clone(), &snapshot);
+        if key == "canal" {
+            let mut restored = import.unwrap();
+            engine::transfer_city(&rules, &mut restored.game, city, NEW).unwrap();
+            let restored_city = restored.game.cities.get(city).unwrap();
+            assert_eq!(restored_city.owner, NEW);
+            assert_eq!(
+                restored_city
+                    .production_bank
+                    .investment(&item)
+                    .unwrap()
+                    .invested,
+                43
+            );
+        } else {
+            let expected = "unsupported captured normalization of linked reserved districts";
+            let error = import.err().expect("invalid imported transfer");
+            assert!(format!("{error:?}").contains(expected), "{error:?}");
+            assert_eq!(
+                engine::transfer_city(&rules, &mut simulator.game, city, NEW).unwrap_err(),
+                expected
+            );
+            assert_eq!(
+                simulator.execute(NEW, Command::EndTurn).unwrap_err(),
+                engine::Error::Invalid(format!("unsupported automatic city transfer: {expected}"))
+            );
+            assert_eq!(simulator.snapshot_json().unwrap(), snapshot);
+        }
+    }
+}
+
 #[test]
 fn invalid_graph_inventory_and_investment_collisions_reject_without_any_mutation() {
     for scenario in 0..4 {

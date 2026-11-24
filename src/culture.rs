@@ -957,21 +957,30 @@ pub(crate) fn normalize_captured_works(
 
 /// Reject invalid or colliding logical work slots before infrastructure mutation.
 /// Actual removed buildings retain their existing separate tombstone profile.
-pub(crate) fn preflight_captured_works(
-    game: &Game, city: CityId, keys: &BTreeMap<String, String>, removed: &BTreeSet<String>,
+pub(crate) fn preflight_captured_works<'a>(
+    game: &'a Game,
+    city: CityId,
+    replacement: impl Fn(&str) -> Option<&'a str>,
+    removed: impl Fn(&str) -> bool,
 ) -> Result<(), String> {
-    let slots = slots(game, city);
+    let mut capacity = None;
     let mut destinations = BTreeSet::new();
     for (id, work) in game.systems.culture.works.iter().enumerate() {
-        if game.systems.culture.destroyed_works.contains(&(id as u32)) { continue; }
-        let Some(slot) = work.location.slot().filter(|s| s.city == city) else { continue; };
-        if removed.contains(&slot.building) { continue; }
-        if !slots.contains(slot) || !accepts(slot, work.kind) {
+        let Some(slot) = work.location.slot().filter(|s| s.city == city) else {
+            continue;
+        };
+        if game.systems.culture.destroyed_works.contains(&(id as u32)) || removed(&slot.building) {
+            continue;
+        }
+        if !capacity.get_or_insert_with(|| slots(game, city)).contains(slot)
+            || !accepts(slot, work.kind)
+        {
             return Err("invalid captured Great Work slot".into());
         }
-        let mut next = slot.clone();
-        if let Some(key) = keys.get(&next.building) { next.building = key.clone(); }
-        if !destinations.insert(next) { return Err("captured Great Work rekey collision".into()); }
+        let building = replacement(&slot.building).unwrap_or(&slot.building);
+        if !destinations.insert((building, slot.index)) {
+            return Err("captured Great Work rekey collision".into());
+        }
     }
     Ok(())
 }

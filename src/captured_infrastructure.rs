@@ -1,57 +1,125 @@
 //! Definition-driven ownership normalization, an explicit approximate simulator profile.
 use crate::{
-    civilization::{ContentKind, infrastructure},
+    civilization::{ContentKind, infrastructure, owns},
     ids::*,
     model::*,
+    production::ProductionInvestment,
     rules::Ruleset,
 };
-use std::collections::{BTreeMap, BTreeSet};
+use std::{
+    borrow::Cow,
+    collections::{BTreeMap, BTreeSet},
+};
 
-fn owns(player: &Player, declaration: &crate::civilization::UniqueContent) -> bool {
-    declaration
-        .civilization
-        .as_ref()
-        .is_none_or(|c| c == &player.civilization)
-        && declaration
-            .leader
-            .as_ref()
-            .is_none_or(|l| l == &player.leader)
+/// A transfer checks whole families, including ambiguous authored replacements.
+struct Recipient<'a> {
+    player: &'a Player,
+    district_replacements: Vec<&'a str>,
+    building_replacements: Vec<&'a str>,
 }
-fn recipient_kind(
-    rules: &Ruleset,
-    player: &Player,
+
+impl<'a> Recipient<'a> {
+    fn new(rules: &'a Ruleset, player: &'a Player) -> Self {
+        let mut recipient = Self {
+            player,
+            district_replacements: vec![],
+            building_replacements: vec![],
+        };
+        for (key, declaration) in &rules.unique_content {
+            let replacements = match declaration.kind {
+                ContentKind::District => &mut recipient.district_replacements,
+                ContentKind::Building => &mut recipient.building_replacements,
+                _ => continue,
+            };
+            if declaration.replaces.is_some() && owns(player, declaration) {
+                replacements.push(key.as_str());
+            }
+        }
+        recipient
+    }
+}
+
+fn recipient_kind<'a>(
+    rules: &'a Ruleset,
+    recipient: &Recipient<'a>,
     kind: ContentKind,
-    key: &str,
-) -> Result<String, String> {
+    key: &'a str,
+) -> Result<(&'a str, &'a str), String> {
     let family = infrastructure::root(rules, kind, key).map_err(|error| error.to_string())?;
+    let replacements = match kind {
+        ContentKind::District => &recipient.district_replacements,
+        ContentKind::Building => &recipient.building_replacements,
+        _ => unreachable!(),
+    };
     let mut applicable = vec![];
-    for (candidate, declaration) in &rules.unique_content {
-        if declaration.kind == kind
-            && declaration.replaces.is_some()
-            && owns(player, declaration)
-            && infrastructure::root(rules, kind, candidate).map_err(|error| error.to_string())?
-                == family
+    for &candidate in replacements {
+        if infrastructure::root(rules, kind, candidate).map_err(|error| error.to_string())?
+            == family
         {
             applicable.push(candidate);
         }
     }
     // Comparable ancestor aliases are one choice: select their most-specific
     // applicable leaf. Two incomparable applicable leaves are ambiguous.
-    let leaves: Vec<_> = applicable
-        .iter()
-        .filter(|candidate| {
-            !applicable.iter().any(|other| {
-                other != *candidate
-                    && infrastructure::matches_ancestor(rules, kind, other, candidate)
-            })
+    let mut leaves = applicable.iter().filter(|candidate| {
+        !applicable.iter().any(|other| {
+            other != *candidate && infrastructure::matches_ancestor(rules, kind, other, candidate)
         })
-        .collect();
-    match leaves.as_slice() {
-        [] => Ok(family.into()),
-        [leaf] => Ok(leaf.to_string()),
-        _ => Err(format!(
+    });
+    let replacement = leaves.next().copied().unwrap_or(family);
+    if leaves.next().is_some() {
+        Err(format!(
             "ambiguous recipient infrastructure family: {family}"
-        )),
+        ))
+    } else {
+        Ok((replacement, family))
+    }
+}
+
+struct ValidatedSite<'a> {
+    id: DistrictId,
+    district: &'a District,
+    kind: &'a str,
+    buildings_by_target: BTreeMap<&'a str, &'a str>,
+}
+
+struct ValidatedTransfer<'a> {
+    city: CityId,
+    removed: Vec<(DistrictId, &'a District)>,
+    sites: Vec<ValidatedSite<'a>>,
+    items: Vec<(&'a ProductionInvestment, Cow<'a, Production>)>,
+}
+
+impl ValidatedTransfer<'_> {
+    fn into_plan(self) -> Plan {
+        Plan {
+            city: self.city,
+            removed: self.removed.into_iter().map(|(id, _)| id).collect(),
+            sites: self
+                .sites
+                .into_iter()
+                .map(|site| Site {
+                    id: site.id,
+                    kind: site.kind.into(),
+                    buildings: site
+                        .buildings_by_target
+                        .into_iter()
+                        .map(|(new, old)| (old.into(), new.into()))
+                        .collect(),
+                })
+                .collect(),
+            items: self
+                .items
+                .into_iter()
+                .map(|(entry, item)| {
+                    let mut retained = entry.clone();
+                    if let Cow::Owned(item) = item {
+                        retained.item = item;
+                    }
+                    retained
+                })
+                .collect(),
+        }
     }
 }
 
@@ -64,7 +132,7 @@ pub(crate) struct Plan {
     city: CityId,
     removed: Vec<DistrictId>,
     sites: Vec<Site>,
-    items: Vec<crate::production::ProductionInvestment>,
+    items: Vec<ProductionInvestment>,
 }
 /// Snapshot/configuration and EndTurn admission boundary for automatic rebellion.
 /// Caller has validated the replacement graph once; no mutation or Game clone.
@@ -93,7 +161,7 @@ fn validate_automatic_transfers(
     owner: Option<PlayerId>,
 ) -> Result<(), String> {
     let fallback = free_cities_fallback();
-    let free = free_cities(game, &fallback);
+    let free = Recipient::new(rules, free_cities(game, &fallback));
     // Reject ambiguous prospective Free Cities configuration even before a city
     // installs that family; ancestor aliases remain a single comparable choice.
     let mut families = BTreeSet::new();
@@ -105,19 +173,19 @@ fn validate_automatic_transfers(
             let family = infrastructure::root(rules, declaration.kind, key)
                 .map_err(|error| error.to_string())?;
             if families.insert((declaration.kind as u8, family)) {
-                recipient_kind(rules, free, declaration.kind, family)
+                recipient_kind(rules, &free, declaration.kind, family)
                     .map_err(|error| format!("unsupported automatic city transfer: {error}"))?;
             }
         }
     }
-    validate_city_transfers(rules, game, free, owner)
+    validate_city_transfers(rules, game, &free, owner)
 }
 
 /// Owned cities only. The ruleset families were checked when the simulator was built.
 fn validate_city_transfers(
     rules: &Ruleset,
     game: &Game,
-    free: &Player,
+    free: &Recipient<'_>,
     owner: Option<PlayerId>,
 ) -> Result<(), String> {
     for (city, state) in game.cities.iter() {
@@ -127,7 +195,7 @@ fn validate_city_transfers(
                 .get(state.owner)
                 .is_some_and(|p| matches!(p.kind, PlayerKind::Major | PlayerKind::CityState))
         {
-            prepare_validated(rules, game, city, free)
+            validate_city(rules, game, city, free)
                 .map_err(|error| format!("unsupported automatic city transfer: {error}"))?;
         }
     }
@@ -141,7 +209,8 @@ pub(crate) fn preflight_end_turn(
     // Simulator construction validated the immutable ruleset and its prospective
     // Free Cities families, so only the cities that may transfer are rechecked here.
     let fallback = free_cities_fallback();
-    validate_city_transfers(rules, game, free_cities(game, &fallback), owner)
+    let free = Recipient::new(rules, free_cities(game, &fallback));
+    validate_city_transfers(rules, game, &free, owner)
 }
 /// Pure preflight, shared by command admission and the direct transfer helper.
 pub(crate) fn prepare(
@@ -163,14 +232,15 @@ pub(crate) fn prepare_for_player(
     player: &Player,
 ) -> Result<Plan, String> {
     infrastructure::validate_rules(rules)?;
-    prepare_validated(rules, game, city, player)
+    let recipient = Recipient::new(rules, player);
+    Ok(validate_city(rules, game, city, &recipient)?.into_plan())
 }
-fn prepare_validated(
-    rules: &Ruleset,
-    game: &Game,
+fn validate_city<'a>(
+    rules: &'a Ruleset,
+    game: &'a Game,
     city: CityId,
-    player: &Player,
-) -> Result<Plan, String> {
+    recipient: &Recipient<'a>,
+) -> Result<ValidatedTransfer<'a>, String> {
     let state = game.cities.get(city).ok_or("unknown transfer city")?;
     let stock = rules.id == crate::content::STOCK_RULESET_ID;
     let mut removed = vec![];
@@ -181,12 +251,11 @@ fn prepare_validated(
             return Err("transfer district belongs to another city".into());
         }
         if stock && !crate::production::district_completed(district) {
-            removed.push(id);
+            removed.push((id, district));
             continue;
         }
-        let kind = recipient_kind(rules, player, ContentKind::District, &district.kind)?;
-        let family = infrastructure::root(rules, ContentKind::District, &district.kind)
-            .map_err(|error| error.to_string())?;
+        let (kind, family) =
+            recipient_kind(rules, recipient, ContentKind::District, &district.kind)?;
         if crate::ordinary_content::government_plaza_district(rules, &district.kind)
             || district.kind != family
                 && kind != family
@@ -194,32 +263,31 @@ fn prepare_validated(
                 && rules
                     .unique_content
                     .get(district.kind.as_str())
-                    .is_some_and(|u| !owns(player, u))
+                    .is_some_and(|u| !owns(recipient.player, u))
         {
-            removed.push(id);
+            removed.push((id, district));
             continue;
         }
-        let mut buildings = BTreeMap::new();
-        let mut targets = BTreeSet::new();
+        let mut buildings_by_target = BTreeMap::new();
         for old in district.buildings.installed() {
-            let new = recipient_kind(rules, player, ContentKind::Building, old)?;
-            if !targets.insert(new.clone()) {
+            let (new, _) = recipient_kind(rules, recipient, ContentKind::Building, old)?;
+            if buildings_by_target.insert(new, old.as_str()).is_some() {
                 return Err("captured building inventory rekey collision".into());
             }
             if !infrastructure::matches_ancestor(
                 rules,
                 ContentKind::District,
-                &kind,
-                &rules.buildings[&new].district,
+                kind,
+                &rules.buildings[new].district,
             ) {
                 return Err("captured building requires a different district".into());
             }
-            buildings.insert(old.clone(), new);
         }
-        sites.push(Site {
+        sites.push(ValidatedSite {
             id,
+            district,
             kind,
-            buildings,
+            buildings_by_target,
         });
     }
     let investments = if stock {
@@ -232,23 +300,19 @@ fn prepare_validated(
     if investments.iter().any(|entry| {
         matches!(&entry.item,
         Production::Wonder { layout: WonderLayout::Canal(plan), .. }
-        if plan.districts.iter().any(|side| removed.iter().any(|id|
-            game.districts.get(*id).is_some_and(|d| d.plot == side.plot))
-            || sites.iter().any(|site| game.districts.get(site.id).is_some_and(|d|
-                d.plot == side.plot && d.kind != site.kind))))
+        if plan.districts.iter().any(|side| {
+            removed.iter().any(|(_, district)| district.plot == side.plot)
+                || sites.iter().any(|site|
+                    site.district.plot == side.plot && site.district.kind != site.kind)
+        }))
     }) {
         return Err("unsupported captured normalization of linked reserved districts".into());
     }
     // Reuse exactly the ordinary removal owner's direct-site predicate. All
     // branches with indirect linked-side deletion were rejected above.
     let survives = |item: &Production| {
-        !removed.iter().any(|id| {
-            crate::production::district_order_removed(
-                rules,
-                *id,
-                game.districts.get(*id).unwrap(),
-                item,
-            )
+        !removed.iter().any(|(id, district)| {
+            crate::production::district_order_removed(rules, *id, district, item)
         })
     };
     let mut items = vec![];
@@ -256,52 +320,63 @@ fn prepare_validated(
         if !survives(&entry.item) {
             continue;
         }
-        let mut item = entry.item.clone();
-        match &mut item {
-            Production::District { kind, .. } => {
-                let replacement = recipient_kind(rules, player, ContentKind::District, kind)?;
+        let mut item = Cow::Borrowed(&entry.item);
+        match &entry.item {
+            Production::District { kind, plot, layout } => {
+                let (replacement, _) =
+                    recipient_kind(rules, recipient, ContentKind::District, kind)?;
                 if kind.as_str() != replacement {
-                    *kind = game.district_kind_for_key(&replacement);
+                    item = Cow::Owned(Production::District {
+                        kind: game.district_kind_for_key(replacement),
+                        plot: *plot,
+                        layout: layout.clone(),
+                    });
                 }
             }
             Production::Building(key) => {
-                let replacement = recipient_kind(rules, player, ContentKind::Building, key)?;
+                let (replacement, _) =
+                    recipient_kind(rules, recipient, ContentKind::Building, key)?;
                 if key.as_str() != replacement {
-                    *key = game.building_kind_for_key(&replacement);
+                    item = Cow::Owned(Production::Building(
+                        game.building_kind_for_key(replacement),
+                    ));
                 }
             }
-            Production::Repair(crate::tactics::RepairTarget::Building { building, .. }) => {
-                *building = recipient_kind(rules, player, ContentKind::Building, building)?
+            Production::Repair(crate::tactics::RepairTarget::Building { building, district }) => {
+                let (replacement, _) =
+                    recipient_kind(rules, recipient, ContentKind::Building, building)?;
+                if building != replacement {
+                    item = Cow::Owned(Production::Repair(crate::tactics::RepairTarget::Building {
+                        district: *district,
+                        building: replacement.into(),
+                    }));
+                }
             }
             _ => {}
         }
-        if items
-            .iter()
-            .any(|entry: &crate::production::ProductionInvestment| entry.item == item)
-        {
+        if items.iter().any(|(_, previous)| previous == &item) {
             return Err("captured production investment rekey collision".into());
         }
-        let mut retained = entry.clone();
-        retained.item = item;
-        items.push(retained);
+        items.push((entry, item));
     }
-    let building_keys = sites
-        .iter()
-        .flat_map(|site| site.buildings.clone())
-        .collect();
-    let removed_buildings = removed
-        .iter()
-        .flat_map(|id| {
-            game.districts
-                .get(*id)
-                .unwrap()
-                .buildings
-                .installed()
-                .cloned()
-        })
-        .collect();
-    crate::culture::preflight_captured_works(game, city, &building_keys, &removed_buildings)?;
-    Ok(Plan {
+    crate::culture::preflight_captured_works(
+        game,
+        city,
+        |old| {
+            // The last surviving site wins when multiple sites install the same key.
+            sites.iter().rev().find_map(|site| {
+                site.buildings_by_target
+                    .iter()
+                    .find_map(|(&new, &key)| (key == old).then_some(new))
+            })
+        },
+        |key| {
+            removed
+                .iter()
+                .any(|(_, district)| district.buildings.installed().any(|old| old == key))
+        },
+    )?;
+    Ok(ValidatedTransfer {
         city,
         removed,
         sites,
