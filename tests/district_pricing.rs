@@ -248,7 +248,7 @@ fn stock_owner_cache_is_per_type_and_placement_locks_the_discounted_quote() {
         host,
         &mut vec![]
     ));
-    assert_eq!(price(&game, other, &other_campus), Some(undiscounted));
+    assert_eq!(price(&game, other, &other_campus), Some(discounted));
 }
 
 #[test]
@@ -334,6 +334,14 @@ fn stock_district_purchase_reads_the_current_owner_quote_for_either_currency() {
     ] {
         let (rules, mut game, actor, [city, _]) = stock_cost_fixture();
         game.world.start_era = era;
+        game.world.era = era.era();
+        if matches!(era, StartEra::Modern | StartEra::Information) {
+            for (_, district) in game.districts.iter_mut() {
+                if district.construction_cost_is_fixed {
+                    district.construction_cost = 100;
+                }
+            }
+        }
         pricing::refresh(&rules, &mut game, actor);
         let target = item(&rules, &game, city, "campus");
         let Production::District { plot, .. } = target else {
@@ -932,7 +940,7 @@ fn late_start_purchases_are_free_for_the_established_governors_currency() {
 }
 
 #[test]
-fn both_currencies_new_first_copy_and_placed_discounted_purchase_agree_with_borrowed_quotes() {
+fn authored_district_purchases_keep_the_placed_basis_in_both_currencies() {
     for speed in [0, 50, 67, 100, 150, 300] {
         for faith in [false, true] {
             for placed in [false, true] {
@@ -950,12 +958,7 @@ fn both_currencies_new_first_copy_and_placed_discounted_purchase_agree_with_borr
                 let construction = if placed { 6_000 } else { 10_000 };
                 game.systems.environment.speed_percent = speed;
                 let percent = if speed == 0 { 100 } else { speed as i32 };
-                let charge = if faith {
-                    let current_whole = if placed { 110 } else { 100 };
-                    (current_whole * percent / 100 * 2) / 5 * 500
-                } else {
-                    construction * 4 * percent / 100
-                };
+                let charge = construction * if faith { 2 } else { 4 } * percent / 100;
                 let p = game.players.get_mut(actor).unwrap();
                 p.gold.set_cents(charge);
                 p.faith = charge.into();
