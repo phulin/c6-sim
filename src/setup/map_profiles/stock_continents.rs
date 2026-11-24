@@ -630,13 +630,20 @@ mod tests {
         assert_eq!(rng.state, 0x779d393b);
         let mut river_ids = BTreeSet::new();
         let mut flows = BTreeMap::new();
+        let mut bytes = Vec::new();
         for &entry in board.river_registrations() {
             let RiverRegistration::Directed { edge, flow, river } = entry else {
                 panic!("unexpected authored river registration");
             };
             river_ids.insert(river);
             flows.entry(edge).or_insert(flow);
+            bytes.extend(edge.owner.0.to_le_bytes());
+            bytes.push(edge.side as u8 + 1);
+            bytes.extend(river.0.to_le_bytes());
+            bytes.push(flow as u8);
         }
+        // These bytes match the stock registration capture in write order.
+        assert_eq!(hash_bytes(bytes), 0xfe35f372390d1863);
         assert_eq!(river_ids.len(), 37);
         assert_eq!(board.native_river_flags().len(), 523);
         assert_eq!(flows.len(), 523);
