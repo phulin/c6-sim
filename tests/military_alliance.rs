@@ -121,7 +121,9 @@ fn assert_settled_production(sim: &Simulator, city: CityId, unit: &str, percent:
     .unwrap();
     let base = query::city_yields(&sim.rules, &sim.game, city).production;
     assert!(base > 0);
-    let expected = base * (100 + percent) / 100;
+    let base_q8 = (i64::from(base) * 256 + 50) / 100;
+    let factor_q8 = 256 + i64::from(percent) * 256 / 100;
+    let expected = production::ProductionWork::from_raw_q8(base_q8 * factor_q8 / 256).hundredths();
     let rate = unit_production_breakdown(&sim.rules, &sim.game, city, unit, base).unwrap();
     let alliance_source = ProductionRuleSource::Mechanic(ProductionFactKind::AlliedCommonWar);
     let alliance_percent = rate

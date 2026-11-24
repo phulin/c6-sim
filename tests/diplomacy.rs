@@ -1452,6 +1452,7 @@ fn combat_war_weariness_changes_city_amenities_and_happiness_until_decay() {
         MovementPoints,
         city_economy::{self, HappinessLevel},
         engine::{AttackMode, AttackTarget, Command as EngineCommand, Simulator},
+        production::ProductionWork,
         query,
     };
 
@@ -1558,10 +1559,13 @@ fn combat_war_weariness_changes_city_amenities_and_happiness_until_decay() {
         HappinessLevel::Displeased
     );
     assert_eq!(query::amenities(&rules, &game, neutral), neutral_amenities);
+    assert_eq!(yields.production, 100);
+    let displeased_production = ProductionWork::from_raw_q8(256 * 90 / 100).hundredths();
     assert_eq!(
         query::city_yields(&rules, &game, near),
         Yields {
             food: yields.food,
+            production: displeased_production,
             ..yields.scale_percent(90)
         }
     );
