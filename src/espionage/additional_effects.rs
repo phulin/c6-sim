@@ -448,7 +448,7 @@ pub(super) fn capture_or_kill(
                 .get(captor)
                 .is_some_and(|p| p.kind != PlayerKind::Major)
     {
-        crate::lifecycle::remove_unit_with_delayed_owner_slot(rules, game, id);
+        crate::lifecycle::destroy_unit_with_delayed_owner_slot(rules, game, id);
         crate::research_boosts::record(
             game,
             captor,
@@ -464,6 +464,6 @@ pub(super) fn capture_or_kill(
             spy.promotion_offers.clear();
             game.systems.espionage.stock_experience.remove(&id);
         }
-        send_off_map(game, id);
+        send_off_map(rules, game, id);
     }
 }

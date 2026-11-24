@@ -16,6 +16,56 @@ pub(crate) fn unit_removed(game: &mut Game, id: UnitId) {
     game.systems.espionage.stock_experience.remove(&id);
 }
 
+fn stock_keeps_deployment_on_defeat(game: &Game, id: UnitId) -> bool {
+    game.systems
+        .espionage
+        .spies
+        .get(&id)
+        .is_some_and(|spy| matches!(spy.status, MissionState::Traveling { .. }))
+        && game
+            .units
+            .detached_owner_units()
+            .is_some_and(|ids| ids.contains(&id))
+}
+
+pub(crate) fn stock_player_defeated(rules: &Ruleset, game: &mut Game, owner: PlayerId) {
+    let prisoners: Vec<_> = game
+        .systems
+        .espionage
+        .spies
+        .iter()
+        .filter_map(|(&id, spy)| match spy.status {
+            MissionState::Captured { captor } if spy.owner == owner || captor == owner => {
+                Some((id, spy.owner))
+            }
+            _ => None,
+        })
+        .collect();
+    for (id, home) in prisoners {
+        let Some(unit) = game.units.get(id) else {
+            continue;
+        };
+        // The home record remains off map after the captor's custody ends,
+        // including when the captor's defeat creates a Spy at the home capital.
+        let state = &mut game.systems.espionage;
+        state
+            .stock_spies_without_return
+            .push(StockSpyWithoutReturn {
+                source: id,
+                unit: unit.clone(),
+                spy: state.spies[&id].clone(),
+                experience: state.stock_experience.get(&id).copied(),
+            });
+        if game.players.get(home).is_some_and(|player| player.alive)
+            && current_capital(game, home).is_some()
+        {
+            return_home(game, id);
+        } else {
+            crate::lifecycle::remove_unit(rules, game, id);
+        }
+    }
+}
+
 fn siphon_target(spy: &Spy) -> Option<PlayerId> {
     match spy.status {
         MissionState::Active {
@@ -260,11 +310,13 @@ pub fn reconcile(rules: &Ruleset, game: &mut Game) {
     let ids: Vec<_> = game.systems.espionage.spies.keys().copied().collect();
     for id in ids {
         let s = &game.systems.espionage.spies[&id];
-        if !own_spy(game, s.owner, id) || game.players.get(s.owner).is_none_or(|p| !p.alive) {
-            if own_spy(game, s.owner, id) {
+        if !own_spy(game, s.owner, id) {
+            unit_removed(game, id);
+            continue;
+        }
+        if game.players.get(s.owner).is_none_or(|p| !p.alive) {
+            if !travel::stock(rules) || !stock_keeps_deployment_on_defeat(game, id) {
                 kill(rules, game, id);
-            } else {
-                unit_removed(game, id);
             }
             continue;
         }
@@ -654,6 +706,9 @@ fn advance_spies(
     include: impl Fn(&Spy) -> bool,
 ) -> Vec<String> {
     reconcile(rules, game);
+    if travel::stock(rules) && game.players.get(actor).is_none_or(|player| !player.alive) {
+        return vec![];
+    }
     let units: Vec<_> = if owner_slot_order {
         game.units
             .ids_for_owner_in_slot_order(actor)
@@ -740,6 +795,9 @@ fn advance_spies(
                         "spy {} {mission:?}: success={succeeded}, detected={detected}",
                         id.0
                     ));
+                    if !game.players.get(actor).unwrap().alive {
+                        break;
+                    }
                     if outcome.intercepted() {
                         continue;
                     }
@@ -774,6 +832,16 @@ pub fn on_round(rules: &Ruleset, game: &mut Game) -> Vec<String> {
 
 pub fn validate_state(rules: &Ruleset, game: &Game) -> Result<(), String> {
     let state = &game.systems.espionage;
+    if state.stock_spies_without_return.iter().any(|record| {
+        !travel::stock(rules)
+            || !matches!(record.spy.status, MissionState::Captured { captor }
+                if captor != record.spy.owner && game.players.contains(captor))
+            || record.spy.owner != record.unit.owner
+            || record.unit.kind != "spy"
+            || !game.players.contains(record.spy.owner)
+    }) {
+        return Err("invalid Spy without a scheduled return".into());
+    }
     let mut deployments = BTreeSet::new();
     if state.stock_deployment_order.iter().any(|&id| {
         !travel::stock(rules)

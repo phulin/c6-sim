@@ -2595,7 +2595,7 @@ fn apply_extended_terms(
             .insert(work.work, game.turn);
     }
     for spy in &t.prisoners {
-        crate::espionage::return_home(game, *spy);
+        crate::espionage::release_prisoner(game, *spy);
     }
     let declared_wars = t
         .joint_wars

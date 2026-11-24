@@ -297,15 +297,20 @@ pub(crate) fn eliminate_player(rules: &Ruleset, game: &mut Game, owner: PlayerId
         player.alive = false;
     }
     for unit in units {
-        if stock {
-            remove_unit_with_delayed_owner_slot(rules, game, unit);
-        } else {
+        if !stock {
             remove_unit(rules, game, unit);
+        } else if !game
+            .units
+            .detached_owner_units()
+            .is_some_and(|ids| ids.contains(&unit))
+        {
+            remove_unit_with_delayed_owner_slot(rules, game, unit);
         }
     }
     remove_unplaced_owner_units(game, owner, stock);
     if stock {
         crate::culture::retire_defeated_stock_people(game, owner);
+        crate::espionage::stock_player_defeated(rules, game, owner);
     }
     let player = game.players.get_mut(owner).unwrap();
     player.alive = false;

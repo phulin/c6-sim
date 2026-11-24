@@ -281,6 +281,14 @@ fn quick_speed_truncates_a_linguist_mission_after_reduction() {
 }
 
 fn siphon_fixture(players: u32, defender: PlayerId) -> (Simulator, CityId, DistrictId) {
+    siphon_fixture_with_unfounded_player(players, defender, None)
+}
+
+fn siphon_fixture_with_unfounded_player(
+    players: u32,
+    defender: PlayerId,
+    unfounded: Option<PlayerId>,
+) -> (Simulator, CityId, DistrictId) {
     let mut rules = stock_ruleset();
     rules.technologies.get_mut("pottery").unwrap().cost = 100_000;
     rules.civics.get_mut("code_of_laws").unwrap().cost = 100_000;
@@ -307,6 +315,10 @@ fn siphon_fixture(players: u32, defender: PlayerId) -> (Simulator, CityId, Distr
     .unwrap();
     let mut sim = Simulator { rules, game };
     for owner in (0..players).map(PlayerId) {
+        if Some(owner) == unfounded {
+            sim.game.players.get_mut(owner).unwrap().units.clear();
+            continue;
+        }
         sim.game.active_player = owner;
         let settler = sim
             .game
@@ -364,10 +376,16 @@ fn siphon_fixture(players: u32, defender: PlayerId) -> (Simulator, CityId, Distr
 fn start_siphon(sim: &mut Simulator, city: CityId, district: DistrictId) -> (UnitId, u32) {
     let actor = sim.game.active_player;
     let player = sim.game.players.get_mut(actor).unwrap();
+    let plot = sim
+        .game
+        .cities
+        .get(player.capital.unwrap_or(city))
+        .unwrap()
+        .plot;
     let spy = sim.game.units.insert(Unit {
         owner: actor,
         kind: "spy".into(),
-        plot: sim.game.cities.get(player.capital.unwrap()).unwrap().plot,
+        plot,
         hp: 100,
         ..Default::default()
     });
@@ -422,7 +440,10 @@ fn add_spy_for_travel(sim: &mut Simulator, destination: CityId) -> UnitId {
     let city = sim.game.cities.get(destination).unwrap();
     let (host, target) = (city.owner, city.plot);
     let player = sim.game.players.get_mut(actor).unwrap();
-    let plot = sim.game.cities.get(player.capital.unwrap()).unwrap().plot;
+    let plot = player
+        .capital
+        .and_then(|capital| sim.game.cities.get(capital))
+        .map_or(target, |capital| capital.plot);
     if host != actor {
         player.met.insert(host);
         player
@@ -921,6 +942,311 @@ fn stock_deployment_keeps_one_off_map_timer_and_replays_at_owner_opening() {
         assert!(sim.game.systems.espionage.spies[&spy].intel.is_empty());
     }
     panic!("owner never reached the recorded deployment turn");
+}
+
+#[test]
+fn departing_with_the_last_spy_defeats_an_unfounded_player() {
+    let (owner, host) = (PlayerId(0), PlayerId(1));
+    let (mut sim, city, _) = siphon_fixture_with_unfounded_player(3, host, Some(owner));
+    let spy = add_spy_for_travel(&mut sim, city);
+    let order = EngineCommand::System(SystemCommand::Espionage(Command::Travel { spy, city }));
+    assert!(sim.player_view().unwrap().allows(&order).unwrap());
+
+    let report = sim.execute(owner, order).unwrap();
+
+    assert!(!sim.game.players.get(owner).unwrap().alive);
+    assert_eq!(
+        c6_sim::unit_economy::total_gold_maintenance(&sim.rules, &sim.game, owner),
+        0
+    );
+    assert_eq!(
+        (report.next_player, sim.game.active_player),
+        (Some(host), host)
+    );
+    assert!(sim.player_view().unwrap().spy_status(spy).is_none());
+    let snapshot = sim.snapshot_json().unwrap();
+    let wire: serde_json::Value = serde_json::from_str(&snapshot).unwrap();
+    assert_eq!(
+        wire["game"]["units"]["detached_owner_units"],
+        serde_json::json!([spy])
+    );
+    let mut loaded = Simulator::from_snapshot_json(sim.rules.clone(), &snapshot).unwrap();
+    espionage::reconcile(&loaded.rules, &mut loaded.game);
+    assert!(matches!(
+        loaded.game.systems.espionage.spies[&spy].status,
+        MissionState::Traveling { city: destination, .. } if destination == city
+    ));
+}
+
+#[test]
+fn a_defeated_players_traveling_spy_arrives_on_the_first_opening_after_liberation() {
+    use c6_sim::systems::{CaptureDisposition, PendingCapture};
+
+    let (owner, host, liberator) = (PlayerId(0), PlayerId(1), PlayerId(2));
+    let (mut sim, destination, _) = siphon_fixture(3, host);
+    let home = sim.game.players.get(owner).unwrap().capital.unwrap();
+    let reserve = add_warrior(&mut sim, owner, home);
+    let spy = deploy_spy(&mut sim, destination);
+    let traveling = sim.game.systems.espionage.spies[&spy].status.clone();
+    let MissionState::Traveling { due, .. } = traveling else {
+        panic!("expected a scheduled deployment");
+    };
+
+    c6_sim::engine::transfer_city(&sim.rules, &mut sim.game, home, liberator).unwrap();
+    sim.execute(owner, EngineCommand::DisbandUnit { unit: reserve })
+        .unwrap();
+    assert!(!sim.game.players.get(owner).unwrap().alive);
+    while (sim.game.turn, sim.game.active_player) != (due + 1, liberator) {
+        assert!(sim.game.turn <= due + 1);
+        if sim.game.active_player == liberator
+            && sim.game.cities.get(home).unwrap().production.is_none()
+        {
+            sim.execute(
+                liberator,
+                EngineCommand::SetProduction {
+                    city: home,
+                    production: Production::Unit("scout".into()),
+                },
+            )
+            .unwrap();
+        }
+        end_activation(&mut sim);
+        assert_eq!(sim.game.systems.espionage.spies[&spy].status, traveling);
+    }
+
+    sim.game.systems.pending_captures.insert(
+        home,
+        PendingCapture {
+            captor: liberator,
+            previous_owner: owner,
+        },
+    );
+    sim.execute(
+        liberator,
+        EngineCommand::System(SystemCommand::ResolveCapturedCity {
+            city: home,
+            disposition: CaptureDisposition::Liberate,
+        }),
+    )
+    .unwrap();
+    assert!(sim.game.players.get(owner).unwrap().alive);
+    assert_eq!(sim.game.systems.espionage.spies[&spy].status, traveling);
+
+    let report = loop {
+        assert!(sim.game.turn <= due + 2);
+        let report = end_activation(&mut sim);
+        if report.next_player == Some(owner) {
+            break report;
+        }
+        assert_eq!(sim.game.systems.espionage.spies[&spy].status, traveling);
+    };
+    assert_eq!(
+        sim.game.systems.espionage.spies[&spy].status,
+        MissionState::Ready {
+            city: destination,
+            owner: host,
+        }
+    );
+    assert!(
+        report
+            .events
+            .contains(&format!("spy {} established", spy.0))
+    );
+    Simulator::from_snapshot_json(sim.rules.clone(), &sim.snapshot_json().unwrap()).unwrap();
+}
+
+#[test]
+fn intercepting_the_last_stationed_spy_defeats_an_unfounded_player() {
+    use c6_sim::research_boosts::Historical;
+
+    let (owner, host) = (PlayerId(0), PlayerId(1));
+    let (mut sim, city, district) = siphon_fixture_with_unfounded_player(3, host, Some(owner));
+    let (spy, due) = start_siphon(&mut sim, city, district);
+    before_spy_opening(&mut sim, owner, due);
+    let mut outcomes = [false; 2];
+
+    for seed in 0..100 {
+        let mut candidate = Simulator {
+            rules: sim.rules.clone(),
+            game: sim.game.clone(),
+        };
+        candidate.game.rng.gameplay = c6_sim::rng::Rng::stock_gameplay(seed);
+        let report = end_activation(&mut candidate);
+        if candidate.game.players.get(owner).unwrap().alive {
+            continue;
+        }
+
+        let killed = candidate
+            .game
+            .systems
+            .research_boosts
+            .players
+            .get(&host)
+            .and_then(|history| history.counters.get(&Historical::SpyKilled))
+            .is_some_and(|&count| count == 1);
+        let snapshot = candidate.snapshot_json().unwrap();
+        let wire: serde_json::Value = serde_json::from_str(&snapshot).unwrap();
+        let record = &wire["game"]["systems"]["espionage"]["stock_spies_without_return"][0];
+        if killed {
+            assert!(record.is_null());
+        } else {
+            assert_eq!(record["source"], serde_json::json!(spy));
+            assert_eq!(
+                record["spy"]["status"]["Captured"]["captor"],
+                serde_json::json!(host)
+            );
+        }
+        assert_eq!(report.next_player, Some(host));
+        assert!(!candidate.game.units.contains(spy));
+        let release = EngineCommand::System(SystemCommand::Espionage(Command::Release { spy }));
+        assert!(!candidate.player_view().unwrap().allows(&release).unwrap());
+        assert!(candidate.validate(host, &release).is_err());
+        Simulator::from_snapshot_json(candidate.rules.clone(), &snapshot).unwrap();
+
+        outcomes[usize::from(killed)] = true;
+        if outcomes == [true; 2] {
+            return;
+        }
+    }
+    assert_eq!(outcomes, [true; 2]);
+}
+
+#[test]
+fn defeating_a_captor_clears_custody_and_keeps_the_off_map_capacity_charge() {
+    let (owner, captor, third) = (PlayerId(0), PlayerId(1), PlayerId(2));
+    for unfounded in [None, Some(owner)] {
+        let (mut sim, city, district) = siphon_fixture_with_unfounded_player(3, captor, unfounded);
+        let captor_warrior = add_warrior(&mut sim, captor, city);
+        if unfounded.is_some() {
+            add_warrior(&mut sim, owner, city);
+        }
+        let capital = sim.game.players.get(owner).unwrap().capital;
+        let (spy, due) = start_siphon(&mut sim, city, district);
+        sim.game.turn = due;
+        sim.game.rng.gameplay = mission_rng(10..11);
+        espionage::on_player_turn(&sim.rules, &mut sim.game, owner);
+        assert_eq!(
+            sim.game.systems.espionage.spies[&spy].status,
+            MissionState::Captured { captor }
+        );
+        let player = sim.game.players.get_mut(owner).unwrap();
+        player.civics.insert("diplomatic_service".into());
+        if capital.is_some() {
+            player.civics.insert("nationalism".into());
+        }
+        assert_eq!(
+            espionage::can_produce_spy(&sim.game, owner),
+            capital.is_some()
+        );
+
+        c6_sim::engine::transfer_city(&sim.rules, &mut sim.game, city, third).unwrap();
+        sim.game.active_player = captor;
+        let release = EngineCommand::System(SystemCommand::Espionage(Command::Release { spy }));
+        assert!(sim.validate(captor, &release).is_ok());
+        sim.execute(
+            captor,
+            EngineCommand::DisbandUnit {
+                unit: captor_warrior,
+            },
+        )
+        .unwrap();
+
+        assert!(!sim.game.players.get(captor).unwrap().alive);
+        assert!(sim.game.players.get(owner).unwrap().alive);
+        assert!(!espionage::can_produce_spy(&sim.game, owner));
+        if let Some(capital) = capital {
+            assert_eq!(
+                sim.game.systems.espionage.spies[&spy].status,
+                MissionState::Home
+            );
+            assert_eq!(
+                sim.game.units.get(spy).unwrap().plot,
+                sim.game.cities.get(capital).unwrap().plot
+            );
+            assert!(!espionage::can_produce_spy_in_city(
+                &sim.game, owner, capital
+            ));
+        } else {
+            assert!(!sim.game.systems.espionage.spies.contains_key(&spy));
+            assert!(!sim.game.units.contains(spy));
+        }
+        Simulator::from_snapshot_json(sim.rules.clone(), &sim.snapshot_json().unwrap()).unwrap();
+
+        if capital.is_some() {
+            sim.game
+                .systems
+                .espionage
+                .spies
+                .get_mut(&spy)
+                .unwrap()
+                .status = MissionState::Ready { city, owner: third };
+            act(
+                &sim.rules,
+                &mut sim.game,
+                owner,
+                Command::Start {
+                    spy,
+                    mission: Mission::SiphonFunds,
+                    district: Some(district),
+                },
+            );
+            let MissionState::Active { due, .. } = sim.game.systems.espionage.spies[&spy].status
+            else {
+                panic!("expected Siphon Funds");
+            };
+            sim.game.turn = due;
+            sim.game.rng.gameplay = mission_rng(10..11);
+            espionage::on_player_turn(&sim.rules, &mut sim.game, owner);
+            assert_eq!(
+                sim.game.systems.espionage.spies[&spy].status,
+                MissionState::Captured { captor: third }
+            );
+            sim.game.active_player = third;
+            sim.execute(third, release).unwrap();
+            assert_eq!(
+                sim.game.systems.espionage.spies[&spy].status,
+                MissionState::Home
+            );
+            assert!(espionage::can_produce_spy(&sim.game, owner));
+        }
+    }
+}
+
+fn add_warrior(sim: &mut Simulator, owner: PlayerId, city: CityId) -> UnitId {
+    let unit = sim.game.units.insert(Unit {
+        owner,
+        kind: "warrior".into(),
+        plot: sim.game.cities.get(city).unwrap().plot,
+        hp: 100,
+        ..Default::default()
+    });
+    sim.game.players.get_mut(owner).unwrap().units.push(unit);
+    unit
+}
+
+#[test]
+fn discarding_a_lost_stock_deployment_does_not_repeat_the_roster_check() {
+    let (owner, host) = (PlayerId(0), PlayerId(1));
+    let (mut sim, city, _) = siphon_fixture_with_unfounded_player(3, host, Some(owner));
+    let spy = add_spy_for_travel(&mut sim, city);
+    let reserve = add_warrior(&mut sim, owner, city);
+    travel_spy(&mut sim, spy, city);
+    assert!(sim.game.players.get(owner).unwrap().alive);
+
+    // Isolate disposal of the off-map record from any other roster-loss callbacks.
+    sim.game.units.remove(reserve).unwrap();
+    sim.game
+        .players
+        .get_mut(owner)
+        .unwrap()
+        .units
+        .retain(|&id| id != reserve);
+    sim.game.cities.remove(city).unwrap();
+    espionage::on_player_turn(&sim.rules, &mut sim.game, owner);
+
+    assert!(!sim.game.units.contains(spy));
+    assert!(!sim.game.systems.espionage.spies.contains_key(&spy));
+    assert!(sim.game.players.get(owner).unwrap().alive);
 }
 
 #[test]

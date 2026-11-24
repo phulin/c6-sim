@@ -21,7 +21,7 @@ pub use turns::{on_player_turn, on_round, reconcile, success_probability, valida
 pub(crate) use turns::{
     settle_closing_spies, settle_opening_deployments, settle_opening_operations,
     settle_siphoned_city_gold, stock_alliance_type_changed, stock_city_transferred,
-    stock_stationed_spy_positions, unit_removed,
+    stock_player_defeated, stock_stationed_spy_positions, unit_removed,
 };
 #[derive(Clone, Debug, Default, Serialize, Deserialize)]
 #[serde(default)]
@@ -42,6 +42,18 @@ pub struct State {
     stock_escape_plots: BTreeMap<UnitId, PlotId>,
     #[serde(skip_serializing_if = "Vec::is_empty")]
     stock_deployment_order: Vec<UnitId>,
+    // A lost custody record can still consume its home player's Spy capacity.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    stock_spies_without_return: Vec<StockSpyWithoutReturn>,
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize)]
+struct StockSpyWithoutReturn {
+    source: UnitId,
+    unit: Unit,
+    spy: Spy,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    experience: Option<u32>,
 }
 
 impl State {
@@ -389,18 +401,27 @@ pub fn capacity(game: &Game, actor: PlayerId) -> usize {
                 && d.building_operational("intelligence_agency")
         }))
 }
-pub fn can_produce_spy(game: &Game, actor: PlayerId) -> bool {
-    let living = game
-        .units
+fn owned_spy_count(game: &Game, actor: PlayerId) -> usize {
+    game.units
         .iter()
         .filter(|(_, u)| u.owner == actor && u.kind == "spy")
-        .count();
+        .count()
+        + game
+            .systems
+            .espionage
+            .stock_spies_without_return
+            .iter()
+            .filter(|record| record.spy.owner == actor)
+            .count()
+}
+
+pub fn can_produce_spy(game: &Game, actor: PlayerId) -> bool {
     let queued = game
         .cities
         .iter()
         .filter(|(_, c)| c.owner == actor && c.production == Some(Production::Unit("spy".into())))
         .count();
-    living + queued < capacity(game, actor)
+    owned_spy_count(game, actor) + queued < capacity(game, actor)
 }
 pub fn is_covert_unit(game: &Game, unit: UnitId) -> bool {
     game.units.get(unit).is_some_and(|u| u.kind == "spy")
@@ -650,6 +671,20 @@ pub(crate) fn return_home(game: &mut Game, spy: UnitId) {
     game.units.reattach_owner_slot(spy);
 }
 
+pub(crate) fn release_prisoner(game: &mut Game, spy: UnitId) {
+    let state = &mut game.systems.espionage;
+    if state
+        .spies
+        .get(&spy)
+        .is_some_and(|agent| matches!(agent.status, MissionState::Captured { .. }))
+    {
+        state
+            .stock_spies_without_return
+            .retain(|record| record.source != spy);
+        return_home(game, spy);
+    }
+}
+
 fn off_map_status(status: &MissionState) -> bool {
     matches!(
         status,
@@ -688,14 +723,28 @@ pub(crate) fn restore_legacy_detached_spies(rules: &Ruleset, game: &mut Game) {
     }
 }
 
-fn send_off_map(game: &mut Game, spy: UnitId) {
-    if game.ruleset_id == crate::content::STOCK_RULESET_ID {
-        let facts = crate::lifecycle::held_unit_facts(game, spy);
-        game.units.detach_owner_slot(spy, Some(facts));
-        let state = &mut game.systems.espionage;
-        if stock_deployment(&state.spies[&spy]).is_some() {
-            state.stock_deployment_order.push(spy);
-        }
+fn register_off_map(game: &mut Game, spy: UnitId) -> Option<PlayerId> {
+    if game.ruleset_id != crate::content::STOCK_RULESET_ID
+        || game
+            .units
+            .detached_owner_units()
+            .is_some_and(|ids| ids.contains(&spy))
+    {
+        return None;
+    }
+    let owner = game.units.get(spy)?.owner;
+    let facts = crate::lifecycle::held_unit_facts(game, spy);
+    game.units.detach_owner_slot(spy, Some(facts));
+    let state = &mut game.systems.espionage;
+    if stock_deployment(&state.spies[&spy]).is_some() {
+        state.stock_deployment_order.push(spy);
+    }
+    Some(owner)
+}
+
+fn send_off_map(rules: &Ruleset, game: &mut Game, spy: UnitId) {
+    if let Some(owner) = register_off_map(game, spy) {
+        crate::engine::defeat::settle_stock_after_unit_loss(rules, game, owner);
     }
 }
 
@@ -759,7 +808,7 @@ pub(crate) fn evacuate_to_capital(game: &mut Game, id: UnitId) {
             due: game.turn.saturating_add(1),
             journey: stock.then_some(Journey::StockDeployment),
         };
-        send_off_map(game, id);
+        register_off_map(game, id);
     }
 }
 
@@ -812,7 +861,7 @@ pub(crate) fn apply_plan(
                 due,
                 journey: Some(journey),
             };
-            send_off_map(game, spy);
+            send_off_map(rules, game, spy);
         }
         Plan::Start {
             spy,
@@ -846,7 +895,7 @@ fn apply_decision(rules: &Ruleset, game: &mut Game, actor: PlayerId, cmd: Comman
             return_home(game, spy);
         }
         // Release targets a foreign prisoner, rather than ordering an owned unit.
-        Command::Release { spy } => return_home(game, spy),
+        Command::Release { spy } => release_prisoner(game, spy),
         Command::Promote { spy, promotion } => {
             game.units.get_mut(spy).unwrap().resume_attention();
             select_promotion(rules, game, spy, promotion);
@@ -887,7 +936,6 @@ fn apply_decision(rules: &Ruleset, game: &mut Game, actor: PlayerId, cmd: Comman
                             due,
                             journey: None,
                         };
-                    send_off_map(game, spy);
                 }
             } else {
                 capture_or_kill(rules, game, spy, captor, roll >= 95);
@@ -934,7 +982,7 @@ fn resolve_stock_escape(
                 due: game.turn.saturating_add(route.turns()),
                 journey: Some(Journey::StockDeployment),
             };
-            send_off_map(game, spy);
+            send_off_map(rules, game, spy);
         }
     }
 }
@@ -946,11 +994,6 @@ pub fn diplomatic_visibility(game: &Game, observer: PlayerId, target: PlayerId) 
 }
 /// Rechecking production must not count the selected city's own queued agent twice.
 pub fn can_produce_spy_in_city(game: &Game, actor: PlayerId, city: CityId) -> bool {
-    let living = game
-        .units
-        .iter()
-        .filter(|(_, u)| u.owner == actor && u.kind == "spy")
-        .count();
     let queued_elsewhere = game
         .cities
         .iter()
@@ -958,5 +1001,5 @@ pub fn can_produce_spy_in_city(game: &Game, actor: PlayerId, city: CityId) -> bo
             *id != city && c.owner == actor && c.production == Some(Production::Unit("spy".into()))
         })
         .count();
-    living + queued_elsewhere < capacity(game, actor)
+    owned_spy_count(game, actor) + queued_elsewhere < capacity(game, actor)
 }
