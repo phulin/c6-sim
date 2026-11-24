@@ -2,109 +2,21 @@
 use super::{
     ProjectDef, Ruleset,
     compiled_construction::{CompiledConstruction, Prerequisites},
+    rule_keys::rule_kind,
 };
-use crate::model::Key;
-use serde::{Deserialize, Deserializer, Serialize, Serializer};
-use std::{
-    borrow::Borrow,
-    cmp::Ordering,
-    fmt,
-    hash::{Hash, Hasher},
-    ops::Deref,
-    sync::Arc,
-};
+use crate::ids::Id;
+use std::{borrow::Borrow, sync::Arc};
 
-/// An ordinal in the installed project catalog's lexical key order.
-#[derive(Clone, Copy, Debug, Eq, Ord, PartialEq, PartialOrd)]
-pub(crate) struct ProjectId(usize);
-
-/// A project's ruleset key. Managed games share the installed project key table.
-#[derive(Clone)]
-pub struct ProjectKind(ProjectKindRepr);
-
-#[derive(Clone)]
-enum ProjectKindRepr {
-    Named(Box<str>),
-    Bound {
-        names: Arc<ProjectNames>,
-        id: ProjectId,
-    },
-}
-
-impl ProjectKind {
-    pub fn as_str(&self) -> &str {
-        match &self.0 {
-            ProjectKindRepr::Named(key) => key,
-            ProjectKindRepr::Bound { names, id } => &names.keys[id.0],
-        }
-    }
-
-    fn bound_id(&self, domain: &Arc<ProjectNames>) -> Option<ProjectId> {
-        match &self.0 {
-            ProjectKindRepr::Bound { names, id } if Arc::ptr_eq(names, domain) => Some(*id),
-            _ => None,
-        }
-    }
-
-    pub(crate) fn bind(&mut self, names: &Arc<ProjectNames>) {
-        if self.bound_id(names).is_some() {
-            return;
-        }
-        if let Some(id) = names.resolve(self.as_str()) {
-            *self = names.bound_kind(id);
-        } else if matches!(self.0, ProjectKindRepr::Bound { .. }) {
-            *self = self.as_str().into();
-        }
-    }
-}
-
-impl Deref for ProjectKind {
-    type Target = str;
-
-    fn deref(&self) -> &str {
-        self.as_str()
-    }
-}
+rule_kind!(
+    /// A project's ruleset key. Managed games share the installed project key table.
+    ProjectKind,
+    ProjectId,
+    ProjectNames
+);
 
 impl Borrow<str> for ProjectKind {
     fn borrow(&self) -> &str {
         self.as_str()
-    }
-}
-
-impl From<Key> for ProjectKind {
-    fn from(key: Key) -> Self {
-        Self(ProjectKindRepr::Named(key.into_boxed_str()))
-    }
-}
-
-impl From<&str> for ProjectKind {
-    fn from(key: &str) -> Self {
-        Self(ProjectKindRepr::Named(key.into()))
-    }
-}
-
-impl From<&Key> for ProjectKind {
-    fn from(key: &Key) -> Self {
-        key.as_str().into()
-    }
-}
-
-impl fmt::Debug for ProjectKind {
-    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
-        fmt::Debug::fmt(self.as_str(), formatter)
-    }
-}
-
-impl fmt::Display for ProjectKind {
-    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
-        formatter.write_str(self.as_str())
-    }
-}
-
-impl PartialEq for ProjectKind {
-    fn eq(&self, other: &Self) -> bool {
-        self.cmp(other) == Ordering::Equal
     }
 }
 
@@ -114,83 +26,13 @@ impl PartialEq<str> for ProjectKind {
     }
 }
 
-impl PartialEq<&str> for ProjectKind {
-    fn eq(&self, other: &&str) -> bool {
-        self.as_str() == *other
-    }
-}
-
-impl PartialEq<Key> for ProjectKind {
-    fn eq(&self, other: &Key) -> bool {
-        self.as_str() == other
-    }
-}
-
-impl Eq for ProjectKind {}
-
-impl Ord for ProjectKind {
-    fn cmp(&self, other: &Self) -> Ordering {
-        if let ProjectKindRepr::Bound { names, id } = &self.0
-            && let Some(other_id) = other.bound_id(names)
-        {
-            return id.cmp(&other_id);
-        }
-        self.as_str().cmp(other.as_str())
-    }
-}
-
-impl PartialOrd for ProjectKind {
-    fn partial_cmp(&self, other: &Self) -> Option<Ordering> {
-        Some(self.cmp(other))
-    }
-}
-
-impl Hash for ProjectKind {
-    fn hash<H: Hasher>(&self, state: &mut H) {
-        self.as_str().hash(state);
-    }
-}
-
-impl Serialize for ProjectKind {
-    fn serialize<S: Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
-        serializer.serialize_str(self.as_str())
-    }
-}
-
-impl<'de> Deserialize<'de> for ProjectKind {
-    fn deserialize<D: Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
-        String::deserialize(deserializer).map(Into::into)
-    }
-}
-
-#[derive(Debug)]
-pub(crate) struct ProjectNames {
-    keys: Box<[Key]>,
-}
-
 impl ProjectNames {
     pub(crate) fn new(rules: &Ruleset) -> Arc<Self> {
-        Arc::new(Self {
-            keys: rules.projects.keys().cloned().collect(),
-        })
+        Self::from_map(&rules.projects)
     }
 
     pub(crate) fn matches(&self, rules: &Ruleset) -> bool {
-        self.keys.len() == rules.projects.len() && self.keys.iter().eq(rules.projects.keys())
-    }
-
-    fn resolve(&self, key: &str) -> Option<ProjectId> {
-        self.keys
-            .binary_search_by(|probe| probe.as_str().cmp(key))
-            .ok()
-            .map(ProjectId)
-    }
-
-    fn bound_kind(self: &Arc<Self>, id: ProjectId) -> ProjectKind {
-        ProjectKind(ProjectKindRepr::Bound {
-            names: Arc::clone(self),
-            id,
-        })
+        self.matches_map(&rules.projects)
     }
 }
 
@@ -229,25 +71,23 @@ impl<'r> CompiledProjects<'r> {
     }
 
     pub(super) fn definition_for(&self, kind: &ProjectKind) -> Option<&'r ProjectDef> {
-        let id = kind
-            .bound_id(&self.names)
-            .or_else(|| self.names.resolve(kind.as_str()))?;
+        let id = kind.0.id_for(&self.names)?;
         Some(self.get(id)?.definition)
     }
 
     pub(super) fn get(&self, id: ProjectId) -> Option<&ProjectType<'r>> {
-        self.entries.get(id.0)
+        self.entries.get(id.index())
     }
 
     pub(super) fn kind(&self, id: ProjectId) -> ProjectKind {
-        self.names.bound_kind(id)
+        ProjectKind(self.names.bound_key(id))
     }
 
     pub(super) fn iter(&self) -> impl Iterator<Item = (ProjectId, &ProjectType<'r>)> {
         self.entries
             .iter()
             .enumerate()
-            .map(|(index, project)| (ProjectId(index), project))
+            .map(|(index, project)| (ProjectId::from_index(index), project))
     }
 }
 
@@ -260,10 +100,11 @@ mod tests {
         production::{self, QueueEdit},
         research::membership::Domains,
         resources::ResourceTypeNames,
+        rules::rule_keys::RuleKey,
         setup::{GameConfig, new_game},
         unit_economy::ResourcePayment,
     };
-    use std::collections::BTreeMap;
+    use std::collections::{BTreeMap, HashMap};
 
     #[test]
     fn project_identity_checks_domains_and_preserves_lexical_order() {
@@ -278,20 +119,27 @@ mod tests {
         let second = rules_with_keys(&["shared", "zzz"]);
         let first_names = ProjectNames::new(&first);
         let second_names = ProjectNames::new(&second);
-        let mut older = ProjectKind::from("shared");
+        let named = ProjectKind::from("shared");
+        let mut older = named.clone();
         let mut removed = ProjectKind::from("aaa");
         older.bind(&first_names);
         removed.bind(&first_names);
         let mut current = older.clone();
         current.bind(&second_names);
 
-        assert_eq!(older.bound_id(&first_names), Some(ProjectId(1)));
-        assert_eq!(current.bound_id(&second_names), Some(ProjectId(0)));
-        assert_eq!(older.bound_id(&second_names), None);
+        assert_eq!(older.0.bound_id(&first_names), Some(ProjectId(1)));
+        assert_eq!(current.0.bound_id(&second_names), Some(ProjectId(0)));
+        assert_eq!(older.0.bound_id(&second_names), None);
         assert_eq!(older, current);
-        let last = second_names.bound_kind(ProjectId(1));
+        assert_eq!(named, older);
+        let last = ProjectKind(second_names.bound_key(ProjectId(1)));
         assert!(older < last);
         assert!(current < last);
+        assert!(named < last);
+        let costs = HashMap::from([(older.clone(), 40)]);
+        assert_eq!(costs.get(&current), Some(&40));
+        assert_eq!(costs.get(&named), Some(&40));
+        assert_eq!(costs.get("shared"), Some(&40));
         let restrictions = BTreeMap::from([(last, false), (current, true)]);
         assert_eq!(restrictions.get(&older), Some(&true));
         assert_eq!(restrictions.get("shared"), Some(&true));
@@ -301,7 +149,7 @@ mod tests {
         );
 
         removed.bind(&second_names);
-        assert!(matches!(removed.0, ProjectKindRepr::Named(_)));
+        assert!(matches!(removed.0, RuleKey::Named(_)));
         assert_eq!(removed.as_str(), "aaa");
         let compiled = CompiledProjects::with_names(
             &second,
@@ -427,7 +275,7 @@ mod tests {
                 let Production::Project(kind) = item else {
                     panic!("expected a project order");
                 };
-                assert_eq!(kind.bound_id(names), Some(names.resolve(key).unwrap()));
+                assert_eq!(kind.0.bound_id(names), Some(names.resolve(key).unwrap()));
                 assert_eq!(kind.as_str(), key);
             }
         };
@@ -471,7 +319,7 @@ mod tests {
         let names = restored.game.systems.project_names.as_ref().unwrap();
         let completed = &restored.game.cities.get(city).unwrap().completed_projects;
         let (kind, _) = completed.get_key_value(PAID).unwrap();
-        assert_eq!(kind.bound_id(names), names.resolve(PAID));
+        assert_eq!(kind.0.bound_id(names), names.resolve(PAID));
 
         // Authoring and older snapshots use the same string-keyed object.
         authored
@@ -504,7 +352,7 @@ mod tests {
             for (key, count) in [(PAID, 1), (OTHER, 2)] {
                 let (kind, stored_count) = completed.get_key_value(key).unwrap();
                 assert_eq!(*stored_count, count);
-                assert_eq!(kind.bound_id(names), names.resolve(key));
+                assert_eq!(kind.0.bound_id(names), names.resolve(key));
             }
         };
         assert_bound(&restored.game);
