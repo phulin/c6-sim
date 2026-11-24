@@ -3050,6 +3050,8 @@ fn foreign_open_borders_still_blocked_and_generic_district_is_not_combat_target(
         assert!(player.plan_move_to(a, plot).is_none());
         assert!(s.validate(actor, &step).is_err());
     }
+    f::set_inner(&mut s.game, S::District(d), 100);
+    s.game.districts.get_mut(d).unwrap().pillaged = false;
     s.game.systems.tactics.strongest_melee.insert(rival, 10);
     assert!(c6_sim::query::can_enter(&s.rules, &s.game, a, plot));
     let player = s.player_view().unwrap();
