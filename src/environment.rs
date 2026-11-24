@@ -1367,13 +1367,16 @@ fn apply_disaster_footprint(
         {
             crate::religion::on_natural_disaster_district_pillaged(game, did);
         }
-        let p = game.board.get_mut(id).unwrap();
         let improvement_hit = storm_impact
             .as_ref()
             .is_none_or(|impact| impact.pillage_improvement);
-        if !infrastructure_immune && improvement_hit && damage_improvement(p, ruin_improvement) {
-            victims.extend(p.owner);
+        if !infrastructure_immune
+            && improvement_hit
+            && damage_improvement(game, id, ruin_improvement)
+        {
+            victims.extend(plot_owner);
         }
+        let p = game.board.get_mut(id).unwrap();
         if !infrastructure_immune && improvement_hit && p.road.exists() {
             p.route_pillaged = true;
         }
@@ -1744,9 +1747,8 @@ fn submerge_coastal_plot(
         Vec::new()
     };
     crate::movement::portals::detach(rules, game, plot);
-    let tile = game.board.get_mut(plot).unwrap();
-    let improvement = tile.improvement.take();
-    let district = tile.district;
+    let improvement = game.remove_improvement(plot);
+    let district = game.board.get(plot).unwrap().district;
 
     if !stock {
         convert_coastal_terrain(rules, game, plot, false);

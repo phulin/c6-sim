@@ -1,4 +1,7 @@
-use crate::ids::{CityId, PlayerId};
+use crate::{
+    ids::{CityId, PlayerId, PlotId},
+    model::ImprovementOwnership,
+};
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
 #[derive(Clone, Debug, Default, Serialize, Deserialize)]
@@ -52,6 +55,8 @@ pub struct SystemsState {
     pub espionage: crate::espionage::State,
     pub congress: crate::congress::State,
     pub air: crate::air::State,
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub improvement_ownership: BTreeMap<PlotId, ImprovementOwnership>,
     pub city_economy: crate::city_economy::State,
     pub tactics: crate::tactics::TacticsState,
     pub religion: crate::religion::State,

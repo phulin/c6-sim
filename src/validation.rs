@@ -108,6 +108,7 @@ pub fn validate_game(rules: &Ruleset, game: &Game) -> Result<(), String> {
     crate::religion::validate_state(rules, game)?;
     crate::tactics::validate_state(rules, game)?;
     crate::air::validate_state(rules, game)?;
+    crate::model::improvement_ownership::validate(game)?;
     crate::congress::validate_state(rules, game)?;
     crate::espionage::validate_state(rules, game)?;
     crate::city_economy::validate_state(rules, game)?;

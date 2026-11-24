@@ -3024,9 +3024,9 @@ pub(super) fn complete_production(
                     {
                         crate::vegetation::set_feature(game, plot, None);
                     }
+                    game.remove_improvement(plot);
                     let tile = game.board.get_mut(plot).unwrap();
                     tile.district = Some(id);
-                    tile.improvement = None;
                     if tile.resource.as_deref().is_some_and(|key| {
                         rules.resources.get(key).is_some_and(|resource| {
                             resource.class == crate::rules::ResourceClass::Bonus
@@ -3353,10 +3353,10 @@ fn found_city(
         ..District::default()
     });
     game.cities.get_mut(city).unwrap().districts.push(district);
+    game.remove_improvement(plot);
     let tile = game.board.get_mut(plot).unwrap();
     tile.city = Some(city);
     tile.district = Some(district);
-    tile.improvement = None;
     if stock {
         if matches!(
             tile.feature,

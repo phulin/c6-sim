@@ -495,14 +495,8 @@ impl Plan {
                 }
             }
             Effect::Improvement(kind) => {
-                game.board.get_mut(plot).unwrap().improvement = Some(Improvement {
-                    kind: game.improvement_kind_for_key(kind),
-                    pillaged: false,
-                });
+                game.install_improvement(plot, game.improvement_kind_for_key(kind), actor);
                 crate::research_boosts::improvement_created(rules, game, plot);
-                if *kind == "airstrip" {
-                    crate::air::record_airstrip_builder(rules, game, plot, actor);
-                }
                 crate::movement::portals::attach(rules, game, plot);
                 crate::engine::emit_game_event(
                     game,

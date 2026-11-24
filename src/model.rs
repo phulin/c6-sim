@@ -30,8 +30,10 @@ use std::sync::Arc;
 
 mod district_slots;
 pub(crate) use district_slots::{DistrictOwnerSlots, DistrictSlotSite};
+pub(crate) mod improvement_ownership;
 mod shared;
 mod treasury;
+pub use improvement_ownership::ImprovementOwnership;
 pub use shared::Shared;
 pub use treasury::Treasury;
 pub(crate) use treasury::{GOLD_Q8_SCALE, stock_q8_from_cents, stock_q8_to_cents};

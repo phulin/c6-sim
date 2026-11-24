@@ -227,7 +227,7 @@ fn fertilize(game: &mut Game, plot: PlotId, channel: YieldChannel) -> bool {
             && matches!(feature, Some(Feature::Woods | Feature::Rainforest))
     });
     if improvement_removed {
-        tile.improvement = None;
+        game.remove_improvement(plot);
     }
     if feature.is_some() {
         crate::npc::remove_camp(game, plot);

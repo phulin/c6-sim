@@ -190,12 +190,7 @@ pub(crate) fn airstrip_owner(
     tile: &Plot,
 ) -> Option<PlayerId> {
     if rules.id == crate::content::STOCK_RULESET_ID {
-        game.systems
-            .air
-            .airstrip_owners
-            .get(&plot)
-            .copied()
-            .or(tile.owner)
+        game.improvement_owner_at(plot, tile)
     } else {
         tile.owner
     }
@@ -218,40 +213,6 @@ pub(crate) fn stock_airstrip_occupation_plot<'a>(
         tile.owner
     };
     (owner == Some(actor)).then_some(plot)
-}
-
-pub(crate) fn record_airstrip_builder(
-    rules: &Ruleset,
-    game: &mut Game,
-    plot: PlotId,
-    actor: PlayerId,
-) {
-    if rules.id == crate::content::STOCK_RULESET_ID {
-        game.systems.air.airstrip_owners.insert(plot, actor);
-    }
-}
-pub(crate) fn airstrip_plot_owner_changed(
-    game: &mut Game,
-    plot: PlotId,
-    new_owner: Option<PlayerId>,
-    city_transfer: bool,
-) {
-    let tile = game.board.get_mut(plot).unwrap();
-    if game.ruleset_id != crate::content::STOCK_RULESET_ID || !is_airstrip(tile) {
-        return;
-    }
-    let owners = &mut game.systems.air.airstrip_owners;
-    let prior_owner = owners.get(&plot).copied().or(tile.owner);
-    if let Some(new_owner) = new_owner {
-        if prior_owner != Some(new_owner) {
-            if !city_transfer {
-                tile.improvement.as_mut().unwrap().pillaged = false;
-            }
-            owners.insert(plot, new_owner);
-        }
-    } else if let Some(prior_owner) = prior_owner {
-        owners.insert(plot, prior_owner);
-    }
 }
 
 /// Neutral airstrips are shared infrastructure under authored rules.
@@ -1680,6 +1641,9 @@ pub(crate) fn settle_stock_airfields(
         .collect();
     for (plot, occupier) in captured {
         game.systems.air.airstrip_owners.insert(plot, occupier);
+        if let Some(ownership) = game.systems.improvement_ownership.get_mut(&plot) {
+            ownership.owner = Some(occupier);
+        }
         game.board
             .get_mut(plot)
             .unwrap()

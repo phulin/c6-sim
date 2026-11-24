@@ -92,8 +92,9 @@ fn ignite(rules: &Ruleset, game: &mut Game, plot: PlotId) {
         .improvement
         .as_ref()
         .is_some_and(|i| i.kind == "lumber_mill");
-    let mut damaged = damage_improvement(tile, destroy);
-    if let Some(district) = tile.district
+    let district = tile.district;
+    let mut damaged = damage_improvement(game, plot, destroy);
+    if let Some(district) = district
         && game
             .districts
             .get(district)

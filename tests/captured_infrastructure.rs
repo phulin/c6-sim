@@ -1809,3 +1809,216 @@ fn round_wrap_incoming_activation_completes_loyalty_transfer_and_normalization()
         237
     );
 }
+
+fn inherited_improvement(game: &mut Game, city: CityId, plot: PlotId, kind: &str, pillaged: bool) {
+    let city = game.cities.get_mut(city).unwrap();
+    city.territory.insert(plot);
+    let tile = game.board.get_mut(plot).unwrap();
+    tile.owner = Some(city.owner);
+    tile.improvement = Some(Improvement {
+        kind: kind.into(),
+        pillaged,
+    });
+}
+
+#[test]
+fn stock_combat_recreates_owned_improvements_before_restoring_damage() {
+    let (mut rules, mut game, city, _) = fixture("inca", "rome", "encampment");
+    let [
+        farm,
+        mine,
+        unique,
+        foreign,
+        unowned,
+        tunnel,
+        old_strip,
+        foreign_strip,
+    ] = [53, 54, 55, 67, 77, 78, 79, 80].map(PlotId);
+    for (plot, kind, pillaged) in [
+        (farm, "farm", true),
+        (mine, "mine", true),
+        (unique, "qhapaq_nan", false),
+        (foreign, "mine", false),
+        (unowned, "farm", false),
+        (tunnel, "mountain_tunnel", true),
+        (old_strip, "airstrip", true),
+        (foreign_strip, "airstrip", false),
+    ] {
+        inherited_improvement(&mut game, city, plot, kind, pillaged);
+    }
+    for (plot, kind, owner) in [(foreign, "mine", Some(NEW)), (unowned, "farm", None)] {
+        game.systems.improvement_ownership.insert(
+            plot,
+            ImprovementOwnership {
+                kind: kind.into(),
+                owner,
+                original_builder: Some(NEW),
+            },
+        );
+    }
+    game.systems.air.airstrip_owners.insert(foreign_strip, NEW);
+    game.systems.air.airstrip_owners.insert(old_strip, OLD);
+    game.board.get_mut(tunnel).unwrap().terrain = Terrain::Mountain;
+    rules.improvements.get_mut("farm").unwrap().can_pillage = false;
+    let mine_tile = game.board.get_mut(mine).unwrap();
+    mine_tile.resource = Some("iron".into());
+    mine_tile.road = c6_sim::RouteTier::Railroad;
+    mine_tile.route_pillaged = true;
+    game.board.get_mut(farm).unwrap().resource = Some("wheat".into());
+    let center = game.cities.get(city).unwrap().plot;
+    game.cities.get_mut(city).unwrap().hp = 1;
+    let attacker = game.units.insert(Unit {
+        owner: NEW,
+        kind: "warrior".into(),
+        plot: PlotId(64),
+        hp: 100,
+        movement: c6_sim::MovementPoints::from_whole(4),
+        attacks_remaining: 1,
+        ..Default::default()
+    });
+    crate::disable_domination(&mut game);
+    game.active_player = NEW;
+    game.diplomacy.relation_mut(OLD, NEW).at_war = true;
+    configuration_fixture::repair_state(&mut rules, &mut game, NEW);
+    let player = game.players.get_mut(NEW).unwrap();
+    player.units.push(attacker);
+    player.technologies.insert("bronze_working".into());
+    for plot in [farm, mine] {
+        player
+            .known_plots
+            .insert(plot, game.board.get(plot).unwrap().clone());
+    }
+    let resources = player.resources.clone();
+    let mut sim = Simulator {
+        rules: Arc::new(rules),
+        game: serde_json::from_slice(&serde_json::to_vec(&game).unwrap()).unwrap(),
+    };
+
+    let result = sim
+        .execute(
+            NEW,
+            Command::Attack {
+                attacker,
+                target: AttackTarget::City(city),
+                mode: AttackMode::Melee,
+            },
+        )
+        .unwrap();
+
+    assert_eq!(sim.game.cities.get(city).unwrap().owner, NEW);
+    assert_eq!(sim.game.units.get(attacker).unwrap().plot, center);
+    for (plot, kind, pillaged) in [
+        (farm, "farm", true),
+        (mine, "mine", true),
+        (tunnel, "mountain_tunnel", false),
+        (old_strip, "airstrip", true),
+    ] {
+        let improvement = sim
+            .game
+            .board
+            .get(plot)
+            .unwrap()
+            .improvement
+            .as_ref()
+            .unwrap();
+        assert_eq!(improvement.kind, kind);
+        assert_eq!(improvement.pillaged, pillaged);
+        assert_eq!(sim.game.improvement_owner(plot), Some(NEW));
+        assert_eq!(
+            sim.game.systems.improvement_ownership[&plot].original_builder,
+            Some(NEW)
+        );
+    }
+    for plot in [unique, foreign, unowned, foreign_strip] {
+        assert!(sim.game.board.get(plot).unwrap().improvement.is_none());
+        assert!(!sim.game.systems.improvement_ownership.contains_key(&plot));
+    }
+    assert!(
+        !sim.game
+            .systems
+            .air
+            .airstrip_owners
+            .contains_key(&foreign_strip)
+    );
+    let tile = sim.game.board.get(mine).unwrap();
+    assert_eq!(tile.resource.as_deref(), Some("iron"));
+    assert_eq!(tile.road, c6_sim::RouteTier::Railroad);
+    assert!(tile.route_is_pillaged());
+    assert_eq!(sim.game.players.get(NEW).unwrap().resources, resources);
+    let improvement_boosts: Vec<_> = result
+        .events
+        .iter()
+        .filter_map(|event| event.strip_prefix("Research boost: "))
+        .filter(|key| matches!(*key, "irrigation" | "wheel" | "iron_working"))
+        .collect();
+    assert_eq!(improvement_boosts, ["wheel", "iron_working", "irrigation"]);
+
+    let restored: Game = serde_json::from_slice(&serde_json::to_vec(&sim.game).unwrap()).unwrap();
+    assert_eq!(
+        restored.systems.improvement_ownership,
+        sim.game.systems.improvement_ownership
+    );
+    assert_eq!(restored.improvement_owner(old_strip), Some(NEW));
+}
+
+#[test]
+fn stock_transfer_recreates_trait_improvement_without_construction_rewards() {
+    let (rules, mut game, city, _) = fixture("inca", "inca", "encampment");
+    let plot = PlotId(67);
+    inherited_improvement(&mut game, city, plot, "qhapaq_nan", false);
+    let score = game.players.get(NEW).unwrap().era_score;
+    assert!(
+        !game
+            .players
+            .get(NEW)
+            .unwrap()
+            .civics
+            .contains("foreign_trade")
+    );
+
+    engine::transfer_city(&rules, &mut game, city, NEW).unwrap();
+
+    assert_eq!(
+        game.board
+            .get(plot)
+            .unwrap()
+            .improvement
+            .as_ref()
+            .unwrap()
+            .kind,
+        "qhapaq_nan"
+    );
+    assert_eq!(game.improvement_owner(plot), Some(NEW));
+    assert_eq!(
+        game.systems.improvement_ownership[&plot].original_builder,
+        Some(NEW)
+    );
+    assert_eq!(game.players.get(NEW).unwrap().era_score, score);
+    assert_eq!(game.board.get(plot).unwrap().road, c6_sim::RouteTier::None);
+}
+
+#[test]
+fn stock_transfer_uses_improvement_allowance_from_another_recipient_city() {
+    let (rules, mut game, city, _) = fixture("rome", "rome", "encampment");
+    let other = game.players.get(NEW).unwrap().capital.unwrap();
+    let [fishery, park] = [67, 68].map(PlotId);
+    inherited_improvement(&mut game, city, fishery, "fishery", false);
+    inherited_improvement(&mut game, city, park, "city_park", false);
+    game.board.get_mut(fishery).unwrap().terrain = Terrain::Coast;
+    let mut liang = Governor {
+        kind: "liang".into(),
+        city: Some(other),
+        established_turn: game.turn,
+        ..Default::default()
+    };
+    liang
+        .promotions
+        .insert_id(diplomacy::Promotion::Aquaculture);
+    game.players.get_mut(NEW).unwrap().governors.push(liang);
+    game.cities.get_mut(other).unwrap().governor = Some("liang".into());
+
+    engine::transfer_city(&rules, &mut game, city, NEW).unwrap();
+
+    assert_eq!(game.improvement_owner(fishery), Some(NEW));
+    assert!(game.board.get(park).unwrap().improvement.is_none());
+}

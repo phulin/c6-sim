@@ -367,7 +367,7 @@ impl DisasterPlot {
         let tile = game.board.get_mut(self.plot).unwrap();
         let improvement = tile.improvement.as_mut()?;
         if destroy && !disaster_resistant_improvement(improvement.kind.as_str()) {
-            tile.improvement = None;
+            game.remove_improvement(self.plot);
             crate::resources::note_luxury_plot_change(game, self.plot);
             return Some(true);
         }

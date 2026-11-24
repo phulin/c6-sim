@@ -21,7 +21,7 @@ mod routes;
 mod turn;
 use crate::{
     ids::*,
-    model::{City, District, Feature, Game, Improvement, Phase, Player, PlayerKind, Unit},
+    model::{City, District, Feature, Game, Phase, Player, PlayerKind, Unit},
     modifier::UnitAcquisitionSource,
     research::planning::Compiled,
     rules::{DecisionRules, Ruleset, compiled_construction::ConstructionCatalog},

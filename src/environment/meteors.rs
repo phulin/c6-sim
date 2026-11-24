@@ -42,7 +42,7 @@ pub(super) fn resolve(game: &mut Game, plot: PlotId, severity: u32) {
     {
         return;
     }
-    if damage_improvement(game.board.get_mut(plot).unwrap(), true) {
+    if damage_improvement(game, plot, true) {
         crate::resources::note_luxury_plot_change(game, plot);
     }
     game.systems

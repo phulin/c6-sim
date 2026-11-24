@@ -238,7 +238,7 @@ impl RemovalPlan {
         let changes_free_power =
             crate::environment::plot_has_renewable_improvement(game, self.plot);
         crate::movement::portals::detach(rules, game, self.plot);
-        game.board.get_mut(self.plot).unwrap().improvement = None;
+        game.remove_improvement(self.plot);
         if changes_free_power {
             crate::environment::refresh_plot_free_power(rules, game, self.plot);
         }

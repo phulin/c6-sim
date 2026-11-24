@@ -450,7 +450,7 @@ pub(crate) fn insert_city(game: &mut Game, city: City) -> CityId {
     let owner = city.owner;
     let id = game.cities.insert(city);
     gain_city(game, owner, id);
-    claim_territory(game, id, owner, false);
+    claim_territory(game, id, owner);
     id
 }
 
@@ -727,26 +727,11 @@ impl CityTransfer {
         let previous_districts = stock.then(|| game.release_city_district_slots(city));
         crate::production::owner_changed(rules, game, city);
         let building_keys = crate::captured_infrastructure::apply(rules, game, normalization);
-        let tunnels: Vec<_> = if rules.id == crate::content::STOCK_RULESET_ID {
-            game.cities
-                .get(city)
-                .unwrap()
-                .territory
-                .iter()
-                .copied()
-                .filter(|&plot| {
-                    game.board.get(plot).is_some_and(|tile| {
-                        tile.owner == Some(old_owner)
-                            && crate::movement::portals::source_active(tile)
-                    })
-                })
-                .collect()
+        let improvements = if stock {
+            remove_stock_city_improvements(rules, game, city, old_owner)
         } else {
             Vec::new()
         };
-        for &plot in &tunnels {
-            crate::movement::portals::detach(rules, game, plot);
-        }
 
         // Recall Traders while their former home and the previous owner still exist.
         crate::trade::city_owner_changed(game, city);
@@ -786,24 +771,31 @@ impl CityTransfer {
         crate::diplomacy::refresh_stock_grievance_occupation(game, old_owner, recipient);
         crate::capital::city_gained(game, recipient, city);
         let mut donors = BTreeSet::new();
-        let inherited_territory = if stock {
+        if stock {
             let population = stock_transfer_placement_population(game, city, recipient);
             game.cities.get_mut(city).unwrap().population = population;
             crate::religion::on_population_changed(game, city, 0);
             crate::research_boosts::city_population_changed(rules, game, city);
-            Some(claim_stock_transfer_territory(
-                rules,
-                game,
-                city,
-                recipient,
-                &mut donors,
-                events,
-            ))
-        } else {
-            None
-        };
-        if let Some(districts) = previous_districts {
-            game.restore_city_district_slots(city, districts);
+            claim_stock_transfer_territory(rules, game, city, recipient, &mut donors, events);
+            if let Some(districts) = previous_districts {
+                game.restore_city_district_slots(city, districts);
+            }
+            for (plot, improvement) in improvements {
+                if improvement_ownership::allowed_after_transfer(
+                    rules,
+                    game,
+                    recipient,
+                    &improvement.kind,
+                ) {
+                    improvement_ownership::recreate_transferred(
+                        rules,
+                        game,
+                        plot,
+                        recipient,
+                        improvement,
+                    );
+                }
+            }
         }
         crate::systems::retest_domination_after_city_change(game);
         if let Some(religion) = stock_religion {
@@ -814,36 +806,8 @@ impl CityTransfer {
         }
         crate::culture::normalize_captured_works(game, city, recipient, &building_keys);
         if !stock {
-            claim_territory(game, city, recipient, true);
-        }
-        // Infrastructure remains for ordinary third-party capture. Definitions may
-        // remove it for an acquiring civilization capability or Free City conversion.
-        let recipient_player = game.players.get(recipient).unwrap();
-        let remove: Vec<_> = inherited_territory
-            .as_ref()
-            .unwrap_or(&game.cities.get(city).unwrap().territory)
-            .iter()
-            .copied()
-            .filter(|id| {
-                game.board
-                    .get(*id)
-                    .and_then(|tile| tile.improvement.as_ref())
-                    .and_then(|improvement| rules.improvements.get(improvement.kind.as_str()))
-                    .and_then(|definition| definition.owner_change.as_ref())
-                    .is_some_and(|rule| {
-                        rule.remove_for_free_cities
-                            && recipient_player.kind == PlayerKind::FreeCities
-                            || rule.remove_for_trait.is_some_and(|ability| {
-                                crate::civilization::traits::has(rules, recipient_player, ability)
-                            })
-                    })
-            })
-            .collect();
-        for plot in remove {
-            game.board.get_mut(plot).unwrap().improvement = None;
-        }
-        for plot in tunnels {
-            crate::movement::portals::attach(rules, game, plot);
+            claim_territory(game, city, recipient);
+            remove_ineligible_authored_improvements(rules, game, city, recipient);
         }
         if transfers_free_power_wonder {
             crate::environment::refresh_owner_free_power(rules, game, old_owner);
@@ -891,6 +855,79 @@ fn stock_transfer_placement_population(game: &Game, city: CityId, recipient: Pla
     population + crate::founding::hic_sunt_dracones_population_bonus(game, recipient, plot)
 }
 
+/// The transfer first saves improvements owned by the former city owner.
+/// Destruction of the former city removes the improvements left on its plots.
+fn remove_stock_city_improvements(
+    rules: &Ruleset,
+    game: &mut Game,
+    city: CityId,
+    owner: PlayerId,
+) -> Vec<(PlotId, Improvement)> {
+    let plots: Vec<_> = game
+        .cities
+        .get(city)
+        .unwrap()
+        .territory
+        .iter()
+        .rev()
+        .copied()
+        .collect();
+    let remove = |game: &mut Game, plot| {
+        crate::movement::portals::detach(rules, game, plot);
+        let improvement = game.remove_improvement(plot);
+        if improvement.is_some() {
+            crate::resources::note_luxury_plot_change(game, plot);
+            crate::research_boosts::plot_changed(game, plot);
+        }
+        improvement
+    };
+    let mut saved = Vec::new();
+    for &plot in &plots {
+        if game.improvement_owner(plot) == Some(owner)
+            && let Some(improvement) = remove(game, plot)
+        {
+            saved.push((plot, improvement));
+        }
+    }
+    for plot in plots {
+        remove(game, plot);
+    }
+    saved
+}
+
+fn remove_ineligible_authored_improvements(
+    rules: &Ruleset,
+    game: &mut Game,
+    city: CityId,
+    recipient: PlayerId,
+) {
+    let player = game.players.get(recipient).unwrap();
+    let remove: Vec<_> = game
+        .cities
+        .get(city)
+        .unwrap()
+        .territory
+        .iter()
+        .copied()
+        .filter(|&plot| {
+            game.board
+                .get(plot)
+                .and_then(|tile| tile.improvement.as_ref())
+                .and_then(|improvement| rules.improvements.get(improvement.kind.as_str()))
+                .and_then(|definition| definition.owner_change.as_ref())
+                .is_some_and(|rule| {
+                    rule.remove_for_free_cities && player.kind == PlayerKind::FreeCities
+                        || rule.remove_for_trait.is_some_and(|ability| {
+                            crate::civilization::traits::has(rules, player, ability)
+                        })
+                })
+        })
+        .collect();
+    for plot in remove {
+        game.remove_improvement(plot);
+    }
+}
+
 fn claim_stock_transfer_territory(
     rules: &Ruleset,
     game: &mut Game,
@@ -898,7 +935,7 @@ fn claim_stock_transfer_territory(
     recipient: PlayerId,
     donors: &mut BTreeSet<CityId>,
     events: &mut Vec<String>,
-) -> BTreeSet<PlotId> {
+) {
     let state = game.cities.get_mut(city).unwrap();
     let center = state.plot;
     let inherited = std::mem::replace(&mut state.territory, BTreeSet::from([center]));
@@ -918,15 +955,15 @@ fn claim_stock_transfer_territory(
         if district.is_some() || wonder.is_some() || wonder_site.is_some() {
             sites.push((plot, district, wonder, wonder_site));
         }
-        assign_plot_owner(game, plot, None, true);
+        set_plot_owner(game, plot, None);
     }
 
-    assign_plot_owner(game, center, Some(recipient), true);
+    set_plot_owner(game, center, Some(recipient));
     crate::founding::claim_stock_territory(rules, game, city, donors, events);
 
     for &plot in inherited.iter().rev() {
         if game.cities.get_mut(city).unwrap().territory.insert(plot) {
-            assign_plot_owner(game, plot, Some(recipient), true);
+            set_plot_owner(game, plot, Some(recipient));
         }
     }
     game.cities.get_mut(city).unwrap().districts = districts;
@@ -939,7 +976,6 @@ fn claim_stock_transfer_territory(
         }
         crate::research_boosts::plot_changed(game, plot);
     }
-    inherited
 }
 
 #[cfg(test)]
@@ -1166,10 +1202,6 @@ fn lose_city(game: &mut Game, owner: PlayerId, city: CityId) {
 /// Set plot ownership without changing city territory membership. All callers
 /// retain their own claim/transfer rules; contextual unit grants follow the tile.
 pub(crate) fn set_plot_owner(game: &mut Game, plot: PlotId, owner: Option<PlayerId>) {
-    assign_plot_owner(game, plot, owner, false);
-}
-
-fn assign_plot_owner(game: &mut Game, plot: PlotId, owner: Option<PlayerId>, city_transfer: bool) {
     let previous = game.board.get(plot).expect("valid ownership plot").owner;
     if previous == owner {
         return;
@@ -1181,13 +1213,13 @@ fn assign_plot_owner(game: &mut Game, plot: PlotId, owner: Option<PlayerId>, cit
     }) {
         crate::production::placed_wonder_site_removed(game, plot);
     }
-    crate::air::airstrip_plot_owner_changed(game, plot, owner, city_transfer);
+    game.preserve_improvement_owner(plot);
     game.board.get_mut(plot).unwrap().owner = owner;
     crate::resources::note_luxury_plot_change(game, plot);
     crate::research_boosts::plot_changed(game, plot);
     crate::congress::emergency_plot_owner_changed(game, plot, previous);
 }
-fn claim_territory(game: &mut Game, city: CityId, owner: PlayerId, city_transfer: bool) {
+fn claim_territory(game: &mut Game, city: CityId, owner: PlayerId) {
     let plots: Vec<_> = game
         .cities
         .get(city)
@@ -1197,7 +1229,7 @@ fn claim_territory(game: &mut Game, city: CityId, owner: PlayerId, city_transfer
         .copied()
         .collect();
     for plot in plots {
-        assign_plot_owner(game, plot, Some(owner), city_transfer);
+        set_plot_owner(game, plot, Some(owner));
     }
 }
 

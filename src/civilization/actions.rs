@@ -360,10 +360,7 @@ impl Plan {
                 plot,
             } => {
                 let kind = infrastructure.key().to_owned();
-                g.board.get_mut(plot).unwrap().improvement = Some(Improvement {
-                    kind: g.improvement_kind_for_key(&kind),
-                    pillaged: false,
-                });
+                g.install_improvement(plot, g.improvement_kind_for_key(&kind), actor);
                 crate::research_boosts::improvement_created(r, g, plot);
                 crate::engine::workers::consume_charge(r, g, unit);
                 crate::engine::emit_game_event(g, Event::ImprovementBuilt { actor, plot, kind });

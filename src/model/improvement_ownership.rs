@@ -1,0 +1,172 @@
+use super::{Game, Improvement, ImprovementKind};
+use crate::{
+    civilization::{self, ContentKind},
+    content::STOCK_RULESET_ID,
+    ids::{PlayerId, PlotId},
+    rules::Ruleset,
+};
+use serde::{Deserialize, Serialize};
+
+/// Ownership and construction provenance of the installed improvement.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ImprovementOwnership {
+    pub kind: ImprovementKind,
+    pub owner: Option<PlayerId>,
+    pub original_builder: Option<PlayerId>,
+}
+
+impl Game {
+    /// Current improvement owner. Legacy saves may only record the landowner
+    /// or the separate Airstrip owner.
+    pub fn improvement_owner(&self, plot: PlotId) -> Option<PlayerId> {
+        self.improvement_owner_at(plot, self.board.get(plot)?)
+    }
+
+    pub(crate) fn improvement_owner_at(
+        &self,
+        plot: PlotId,
+        tile: &super::Plot,
+    ) -> Option<PlayerId> {
+        let kind = &tile.improvement.as_ref()?.kind;
+        if kind.as_str() == "airstrip"
+            && let Some(&owner) = self.systems.air.airstrip_owners.get(&plot)
+        {
+            return Some(owner);
+        }
+        self.systems
+            .improvement_ownership
+            .get(&plot)
+            .filter(|state| &state.kind == kind)
+            .map_or(tile.owner, |state| state.owner)
+    }
+
+    pub(crate) fn install_improvement(
+        &mut self,
+        plot: PlotId,
+        kind: ImprovementKind,
+        builder: PlayerId,
+    ) {
+        self.remove_improvement(plot);
+        self.board.get_mut(plot).unwrap().improvement = Some(Improvement {
+            kind: kind.clone(),
+            pillaged: false,
+        });
+        if self.ruleset_id == STOCK_RULESET_ID {
+            if kind == "airstrip" {
+                self.systems.air.airstrip_owners.insert(plot, builder);
+            }
+            self.systems.improvement_ownership.insert(
+                plot,
+                ImprovementOwnership {
+                    kind,
+                    owner: Some(builder),
+                    original_builder: Some(builder),
+                },
+            );
+        }
+    }
+
+    /// Record legacy ownership before the independently owned land changes hands.
+    pub(crate) fn preserve_improvement_owner(&mut self, plot: PlotId) {
+        if self.ruleset_id != STOCK_RULESET_ID {
+            return;
+        }
+        let Some(kind) = self
+            .board
+            .get(plot)
+            .and_then(|tile| tile.improvement.as_ref())
+            .map(|improvement| improvement.kind.clone())
+        else {
+            return;
+        };
+        let owner = self.improvement_owner(plot);
+        self.systems
+            .improvement_ownership
+            .entry(plot)
+            .or_insert(ImprovementOwnership {
+                kind,
+                owner,
+                original_builder: None,
+            });
+    }
+
+    pub(crate) fn remove_improvement(&mut self, plot: PlotId) -> Option<Improvement> {
+        self.systems.improvement_ownership.remove(&plot);
+        self.systems.air.airstrip_owners.remove(&plot);
+        self.board.get_mut(plot).unwrap().improvement.take()
+    }
+}
+
+pub(crate) fn validate(game: &Game) -> Result<(), String> {
+    for (&plot, state) in &game.systems.improvement_ownership {
+        if !game
+            .board
+            .get(plot)
+            .and_then(|tile| tile.improvement.as_ref())
+            .is_some_and(|improvement| improvement.kind == state.kind)
+            || state
+                .original_builder
+                .is_some_and(|builder| !game.players.contains(builder))
+            || state
+                .owner
+                .is_some_and(|owner| !game.players.contains(owner))
+        {
+            return Err("improvement provenance references a missing improvement or player".into());
+        }
+    }
+    Ok(())
+}
+
+pub(crate) fn allowed_after_transfer(
+    rules: &Ruleset,
+    game: &Game,
+    recipient: PlayerId,
+    kind: &str,
+) -> bool {
+    let player = game.players.get(recipient).unwrap();
+    match kind {
+        "fishery" | "city_park" => player
+            .cities
+            .iter()
+            .any(|&city| crate::diplomacy::allows_improvement(game, city, kind)),
+        "monastery" | "batey" | "cahokia_mounds" | "alcazar" | "colossal_head" | "mahavihara"
+        | "nazca_line" | "moai" | "trading_dome" => {
+            crate::diplomacy::citystate_improvement_unlocked(game, recipient, kind)
+        }
+        _ => {
+            rules.improvements.contains_key(kind)
+                && rules
+                    .unique_content
+                    .get(kind)
+                    .filter(|unique| unique.kind == ContentKind::Improvement)
+                    .is_none_or(|unique| civilization::owns(player, unique))
+        }
+    }
+}
+
+/// Dispatch the creation callback before restoring physically applicable damage.
+pub(crate) fn recreate_transferred(
+    rules: &Ruleset,
+    game: &mut Game,
+    plot: PlotId,
+    recipient: PlayerId,
+    improvement: Improvement,
+) {
+    game.install_improvement(plot, improvement.kind, recipient);
+    crate::research_boosts::plot_changed(game, plot);
+    crate::research_boosts::improvement_created(rules, game, plot);
+    let tile = game.board.get(plot).unwrap();
+    let passable = (crate::query::is_passable_land(tile) || crate::query::is_navigable_water(tile))
+        && crate::geography::passable(game, plot);
+    if improvement.pillaged && passable {
+        game.board
+            .get_mut(plot)
+            .unwrap()
+            .improvement
+            .as_mut()
+            .unwrap()
+            .pillaged = true;
+    }
+    crate::movement::portals::attach(rules, game, plot);
+    crate::resources::note_luxury_plot_change(game, plot);
+}

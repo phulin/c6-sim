@@ -295,6 +295,7 @@ pub(super) fn resolve_authored_accident(
         let tile = game.board.get(plot).unwrap();
         let city = tile.city;
         let district = tile.district;
+        let owner = tile.owner;
         let hazard = game.systems.environment.hazards.entry(plot).or_default();
         hazard.fallout_until = hazard.fallout_until.max(fallout_until);
         crate::resources::note_luxury_plot_change(game, plot);
@@ -303,9 +304,8 @@ pub(super) fn resolve_authored_accident(
                 && crate::diplomacy::environmental_damage_immune(game, id)
         });
         if !infrastructure_immune {
-            let tile = game.board.get_mut(plot).unwrap();
-            if impact.pillage_improvement && damage_improvement(tile, false) {
-                victims.extend(tile.owner);
+            if impact.pillage_improvement && damage_improvement(game, plot, false) {
+                victims.extend(owner);
             }
             if let Some(id) = district
                 && game

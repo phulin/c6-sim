@@ -561,10 +561,13 @@ fn custom_installed_grant_and_origin_trait_are_authoritative() {
 }
 
 #[test]
-fn capture_policy_retains_third_party_and_removes_portuguese_and_free_city() {
+fn stock_city_transfer_removes_portugals_feitorias_from_a_foreign_city() {
     let (r, mut g, _, b, _, nau) = fixture();
     build(&r, &mut g, nau, 2);
     build(&r, &mut g, nau, 6);
+    for id in [2, 6] {
+        assert_eq!(g.improvement_owner(PlotId(id)), Some(PlayerId(0)));
+    }
     let third = g.players.insert(Player {
         civilization: "america".into(),
         alive: true,
@@ -579,14 +582,11 @@ fn capture_policy_retains_third_party_and_removes_portuguese_and_free_city() {
     }
     c6_sim::engine::transfer_city(&r, &mut g, b, third).unwrap();
     for id in [2, 6] {
-        assert!(g.board.get(PlotId(id)).unwrap().improvement.is_some());
+        assert!(g.board.get(PlotId(id)).unwrap().improvement.is_none());
     }
     assert_eq!(g.rng, rng);
-    let snapshot = serde_json::to_value(&g).unwrap();
+    let snapshot = serde_json::to_value(&base).unwrap();
     g = serde_json::from_value(snapshot).unwrap();
-    for _ in 0..3 {
-        rng.gameplay.next_u64();
-    }
     c6_sim::engine::transfer_city(&r, &mut g, b, PlayerId(0)).unwrap();
     for id in [2, 6] {
         assert!(g.board.get(PlotId(id)).unwrap().improvement.is_none());
@@ -598,8 +598,22 @@ fn capture_policy_retains_third_party_and_removes_portuguese_and_free_city() {
         assert!(g.board.get(PlotId(id)).unwrap().improvement.is_none());
     }
     assert_eq!(g.rng, base.rng);
-    // Installed definitions determine the consequence, including custom removal.
-    let mut custom = r.clone();
+}
+
+#[test]
+fn authored_feitoria_capture_follows_improvement_owner_change_rules() {
+    let (mut custom, mut base, _, b, _, nau) = fixture();
+    custom.id = "authored-feitoria-capture".into();
+    base.ruleset_id = custom.id.clone();
+    build(&custom, &mut base, nau, 2);
+    let third = base.players.insert(Player {
+        civilization: "america".into(),
+        alive: true,
+        ..Default::default()
+    });
+    let mut g = base.clone();
+    c6_sim::engine::transfer_city(&custom, &mut g, b, third).unwrap();
+    assert!(g.board.get(PlotId(2)).unwrap().improvement.is_some());
     custom
         .improvements
         .get_mut("feitoria")

@@ -786,10 +786,7 @@ impl Plan {
                 let changes_free_power = crate::environment::improvement_power(&improvement)
                     .is_some()
                     || crate::environment::plot_has_renewable_improvement(game, plot);
-                game.board.get_mut(plot).unwrap().improvement = Some(Improvement {
-                    kind: improvement.clone(),
-                    pillaged: false,
-                });
+                game.install_improvement(plot, improvement.clone(), actor);
                 crate::research_boosts::improvement_created(rules, game, plot);
                 if changes_free_power {
                     crate::environment::refresh_plot_free_power(rules, game, plot);

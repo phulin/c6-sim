@@ -250,9 +250,9 @@ pub(super) fn apply_investment(
             {
                 crate::vegetation::set_feature(game, *plot, None);
             }
+            game.remove_improvement(*plot);
             let tile = game.board.get_mut(*plot).unwrap();
             tile.district = Some(id);
-            tile.improvement = None;
             // Resource removal is restricted to bonus resources; the placement
             // validator remains responsible for strategic/luxury restrictions.
             if tile.resource.as_deref().is_some_and(|key| {

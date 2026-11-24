@@ -160,22 +160,16 @@ pub fn can_create_corporation(
 pub fn build_industry(
     rules: &Ruleset,
     game: &mut Game,
-    _actor: PlayerId,
+    actor: PlayerId,
     unit: UnitId,
     plot: PlotId,
 ) {
-    game.board.get_mut(plot).unwrap().improvement = Some(Improvement {
-        kind: game.improvement_kind_for_key("industry"),
-        pillaged: false,
-    });
+    game.install_improvement(plot, game.improvement_kind_for_key("industry"), actor);
     consume_unit(rules, game, unit);
 }
 pub fn create_corporation(rules: &Ruleset, game: &mut Game, person: u32, plot: PlotId) {
     let actor = game.systems.culture.people[person as usize].owner;
-    game.board.get_mut(plot).unwrap().improvement = Some(Improvement {
-        kind: game.improvement_kind_for_key("corporation"),
-        pillaged: false,
-    });
+    game.install_improvement(plot, game.improvement_kind_for_key("corporation"), actor);
     people::retire_person(rules, game, person as usize);
     people::on_person_expenditure(rules, game, actor, plot);
 }

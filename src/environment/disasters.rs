@@ -293,14 +293,15 @@ pub(super) struct StormImpact {
 }
 
 /// Apply disaster damage to a tile improvement, honoring built-in protections.
-pub(super) fn damage_improvement(tile: &mut Plot, destroy: bool) -> bool {
+pub(super) fn damage_improvement(game: &mut Game, plot: PlotId, destroy: bool) -> bool {
+    let tile = game.board.get_mut(plot).unwrap();
     let Some(improvement) = tile.improvement.as_mut() else {
         return false;
     };
     match improvement.kind.as_str() {
         "mountain_tunnel" | "qhapaq_nan" | "ski_resort" => false,
         kind if destroy && !matches!(kind, "great_wall" | "rock_hewn_church") => {
-            tile.improvement = None;
+            game.remove_improvement(plot);
             true
         }
         _ => {
@@ -528,7 +529,7 @@ pub(super) fn resolve_drought(game: &mut Game, epicenter: PlotId, severity: u32,
                     || (scheduled
                         && matches!(i.kind.as_str(), "outback_station" | "mekewap" | "hacienda"))
             });
-        if can_damage && damage_improvement(game.board.get_mut(plot).unwrap(), destroy) {
+        if can_damage && damage_improvement(game, plot, destroy) {
             crate::resources::note_luxury_plot_change(game, plot);
             victims.extend(owner);
         }

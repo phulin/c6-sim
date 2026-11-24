@@ -164,9 +164,9 @@ pub(crate) fn place_sides(rules: &Ruleset, game: &mut Game, city: CityId, plan: 
         if game.board.get(side.plot).unwrap().feature != Some(crate::model::Feature::Floodplains) {
             crate::vegetation::set_feature(game, side.plot, None);
         }
+        game.remove_improvement(side.plot);
         let tile = game.board.get_mut(side.plot).unwrap();
         tile.district = Some(id);
-        tile.improvement = None;
         if tile.resource.as_deref().is_some_and(|key| {
             rules
                 .resources
