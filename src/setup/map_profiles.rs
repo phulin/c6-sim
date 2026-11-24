@@ -845,9 +845,14 @@ fn island_plates(board: &Board, rng: &mut Rng, adjustment: i32) -> Vec<bool> {
 mod stock_resources_tests {
     use super::*;
     use crate::{
+        civilization::CivilizationSelection,
+        ids::PlayerId,
         model::{Plot, ResourceKind},
         resources::ResourceTypeNames,
-        setup::{Rainfall, StartPosition, new_game, start_positions},
+        setup::{
+            Rainfall, StartPosition, new_game, new_game_with_roster, start_positions,
+            stock_tribal_villages,
+        },
     };
 
     fn wet_duel_config() -> GameConfig {
@@ -953,6 +958,9 @@ mod stock_resources_tests {
             assert_eq!(deposits(&board).count(), count, "{start_position:?}");
             assert_eq!(deposit_hash(&board), hash, "{start_position:?}");
 
+            if start_position == StartPosition::Standard {
+                continue;
+            }
             let game = new_game(&rules, config).unwrap();
             let starts: Vec<_> = game
                 .systems
@@ -977,6 +985,74 @@ mod stock_resources_tests {
                 deposits(&board).collect::<Vec<_>>()
             );
         }
+    }
+
+    #[test]
+    fn wet_duel_stock_opening_reaches_the_live_village_handoff() {
+        let rules = crate::content::stock_ruleset();
+        let roster = [
+            CivilizationSelection {
+                civilization: "america".into(),
+                leader: "teddy_roosevelt".into(),
+            },
+            CivilizationSelection {
+                civilization: "japan".into(),
+                leader: "hojo_tokimune".into(),
+            },
+        ];
+        let config = wet_duel_config();
+        let without_villages = new_game_with_roster(&rules, config.clone(), &roster).unwrap();
+        assert!(without_villages.systems.npc.villages.is_empty());
+        assert_eq!(without_villages.rng.map, Rng::stock_gameplay(0x59cb51fb));
+
+        let config = GameConfig {
+            tribal_villages: true,
+            ..config
+        };
+        let expected_villages = [622, 491, 1021, 982, 943, 904, 206, 826, 921].map(PlotId);
+        let game = new_game_with_roster(&rules, config.clone(), &roster).unwrap();
+        let starts = [PlotId(677), PlotId(741)];
+        for game in [&without_villages, &game] {
+            assert_eq!(
+                game.systems.culture.people_effects.starting_plots,
+                BTreeMap::from([(PlayerId(0), starts[0]), (PlayerId(1), starts[1])])
+            );
+            assert_eq!(deposits(&game.board).count(), 155);
+            assert_eq!(deposit_hash(&game.board), 0x0fb62b18ed18c347);
+            assert!(game.board.get(PlotId(677)).unwrap().resource.is_none());
+            assert_eq!(
+                game.board.get(PlotId(721)).unwrap().resource.as_deref(),
+                Some("stone")
+            );
+        }
+        assert_eq!(game.systems.npc.villages, BTreeSet::from(expected_villages));
+        let mut order_rng = without_villages.rng.map.clone();
+        let volcanoes: Vec<_> = game
+            .systems
+            .environment
+            .hazards
+            .iter()
+            .filter_map(|(&plot, hazard)| hazard.volcano.then_some(plot))
+            .collect();
+        assert_eq!(
+            stock_tribal_villages::place(
+                &without_villages.board,
+                &without_villages.systems.geography.wonders,
+                &volcanoes,
+                &starts,
+                &mut order_rng,
+            ),
+            expected_villages
+        );
+        let mut expected_rng = Rng::stock_gameplay(config.map_seed.unwrap());
+        for _ in 0..345_836 {
+            expected_rng.next_u64();
+        }
+        assert_eq!(expected_rng.state, 0xbc10afeb);
+        assert_eq!(game.rng.map, expected_rng);
+        assert_eq!(game.rng.map, order_rng);
+        assert_eq!(game.rng.gameplay, without_villages.rng.gameplay);
+        assert_eq!(game.rng.policy, without_villages.rng.policy);
     }
 
     #[test]

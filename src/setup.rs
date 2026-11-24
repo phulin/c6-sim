@@ -12,10 +12,6 @@ mod placement_rank;
 mod resource_options;
 pub(crate) mod start_era;
 mod start_positions;
-#[cfg_attr(
-    not(test),
-    expect(dead_code, reason = "awaits exact stock starting plots and MapRand")
-)]
 mod stock_tribal_villages;
 pub use crate::environment::DisasterIntensity;
 pub use game_difficulty::{BuilderGrant, DifficultySettings, GameDifficulty};
@@ -633,12 +629,13 @@ pub fn new_game_with_roster(
     let wrap_x = !inland_sea && config.map_profile != MapProfile::TiltedAxis;
     let mut board = Board::new(config.width, config.height, wrap_x, Plot::default());
     let stock_rules = rules.id == crate::content::STOCK_RULESET_ID;
+    let mut map_rand = Rng::stock_gameplay(config.map_seed.unwrap_or(config.seed));
     let stock_map = map_profiles::generate_stock_map_with_resources(
         &mut board,
         &config,
         stock_rules,
         natural_wonders.as_ref(),
-        &mut Rng::stock_gameplay(config.map_seed.unwrap_or(config.seed)),
+        &mut map_rand,
     );
     let has_stock_coast = stock_map.is_some();
     let has_stock_resources = stock_map.as_ref().is_some_and(|(_, placed)| *placed);
@@ -729,8 +726,6 @@ pub fn new_game_with_roster(
             );
         }
     }
-    // Approximate starting positions use the simulator's independent map stream.
-    let offset = rng.map.below(area).unwrap();
     let mainland = (config.map_profile == MapProfile::Terra)
         .then(|| map_profiles::largest_landmass(&board, &mask));
     let mut preferences: Vec<_> = roster
@@ -783,18 +778,63 @@ pub fn new_game_with_roster(
             ..Default::default()
         });
     }
-    let starts = start_positions::choose_land_starts(
-        &board,
-        &preferences,
-        roster.len(),
-        mainland.as_deref(),
-        offset,
-        config.map_seed.unwrap_or(config.seed),
-        generated_wonders
-            .as_ref()
-            .map(|wonders| (wonders, config.start_position)),
-    )?;
-    start_positions::balance_land_starts(&mut board, rules, &starts, wonders_on_map);
+    let stock_starts = if has_stock_resources
+        && config.map_profile == MapProfile::Pangaea
+        && config.map_size == crate::model::MapSize::Duel
+        && config.start_era.is_ancient()
+        && config.start_position.is_standard()
+        && roster.len() == 2
+        && city_states.is_empty()
+        && roster.iter().all(|selection| {
+            use crate::civilization::traits::{Trait, has};
+            let player = Player {
+                civilization: selection.civilization.clone(),
+                leader: selection.leader.clone(),
+                ..Player::default()
+            };
+            !has(rules, &player, Trait::Kupe)
+        }) {
+        start_positions::choose_stock_duel_land_starts(
+            &mut board,
+            rules,
+            wonders_on_map,
+            continent_stamps.as_deref().unwrap(),
+            &preferences,
+            &mut map_rand,
+        )
+    } else {
+        None
+    };
+    let has_stock_starts = stock_starts.is_some();
+    let (starts, stock_villages) = if let Some(starts) = stock_starts {
+        let villages = if config.tribal_villages {
+            stock_tribal_villages::place(
+                &board,
+                wonders_on_map,
+                volcanoes.as_deref().unwrap(),
+                &starts,
+                &mut map_rand,
+            )
+        } else {
+            Vec::new()
+        };
+        rng.map = map_rand;
+        (starts, villages)
+    } else {
+        let starts = start_positions::choose_land_starts(
+            &board,
+            &preferences,
+            roster.len(),
+            mainland.as_deref(),
+            rng.map.below(area).unwrap(),
+            config.map_seed.unwrap_or(config.seed),
+            generated_wonders
+                .as_ref()
+                .map(|wonders| (wonders, config.start_position)),
+        )?;
+        start_positions::balance_land_starts(&mut board, rules, &starts, wonders_on_map);
+        (starts, Vec::new())
+    };
     let start_banks = if has_stock_geography {
         BTreeSet::new()
     } else {
@@ -843,6 +883,9 @@ pub fn new_game_with_roster(
     };
     if let Some(wonders) = generated_wonders {
         game.systems.geography.wonders = wonders;
+    }
+    for plot in stock_villages {
+        crate::npc::place_village(&mut game, plot)?;
     }
     crate::research::initialize_graphs(rules, &mut game);
     game.bind_district_types(rules);
@@ -1137,26 +1180,27 @@ pub fn new_game_with_roster(
     if volcanoes.is_none() {
         crate::environment::prepare_volcano_mountains(&mut game, &wonder_reservations);
     }
-    if config.tribal_villages {
+    if config.tribal_villages && !has_stock_starts {
         crate::npc::seed_villages(&mut game, &starts, config.major_players as usize);
     }
     if !has_stock_geography {
         seed_floodplains(&mut game, &starts, &start_banks, &river_edges);
     }
-    let wonders_on_map = if has_generated_wonders {
-        &game.systems.geography.wonders
-    } else {
-        &empty_wonders
-    };
-    // Apply approximate start-neighborhood adjustments after initial deposits.
-    config.start_position.enrich(
-        &mut game.board,
-        rules,
-        &resource_names,
-        &starts[..roster.len()],
-        approximate_resources.start_deposit_limit(),
-        wonders_on_map,
-    );
+    if !has_stock_starts {
+        let wonders_on_map = if has_generated_wonders {
+            &game.systems.geography.wonders
+        } else {
+            &empty_wonders
+        };
+        config.start_position.enrich(
+            &mut game.board,
+            rules,
+            &resource_names,
+            &starts[..roster.len()],
+            approximate_resources.start_deposit_limit(),
+            wonders_on_map,
+        );
+    }
     if let Some(snow_line) = snow_line {
         map_options::place_polar_sea_ice(&mut game, config.map_profile, snow_line);
     }

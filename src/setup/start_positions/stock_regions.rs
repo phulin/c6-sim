@@ -7,6 +7,7 @@ use crate::{
 };
 use std::collections::BTreeMap;
 
+#[cfg(test)]
 const CONTINENTS_MAJOR_FERTILITY: u32 = 150;
 pub(super) const PANGAEA_MAJOR_FERTILITY: u32 = 300;
 const MINOR_FERTILITY: u32 = 50;
@@ -21,6 +22,10 @@ pub(super) struct StockStartRegion {
 
 pub(super) struct StockStartRegions {
     pub(super) majors: Vec<StockStartRegion>,
+    #[cfg_attr(
+        not(test),
+        expect(dead_code, reason = "awaits stock City-State placement")
+    )]
     pub(super) minor_only: Vec<StockStartRegion>,
     geometry: HexGeometry,
     group_at: Vec<Option<usize>>,
@@ -47,6 +52,7 @@ impl StockStartRegions {
     }
 }
 
+#[cfg(test)]
 pub(super) fn major_regions(
     candidates: &StockMajorStartCandidates<'_>,
     continent_stamps: &[ContinentStamp],

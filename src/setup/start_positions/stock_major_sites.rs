@@ -188,8 +188,11 @@ mod tests {
         setup::{
             GameConfig, MapProfile, Rainfall, Resources, StartPosition,
             map_profiles::generate_stock_map_with_resources,
-            start_positions::stock_regions::{
-                PANGAEA_MAJOR_FERTILITY, major_regions, major_regions_with_minimum,
+            start_positions::{
+                StartPreference, choose_stock_duel_land_starts,
+                stock_regions::{
+                    PANGAEA_MAJOR_FERTILITY, major_regions, major_regions_with_minimum,
+                },
             },
         },
     };
@@ -309,6 +312,28 @@ mod tests {
 
         let eastern_site = PlotId(741);
         let western_site = PlotId(677);
+        let mut rejected_board = board.clone();
+        let mut rejected_rng = map_rand.clone();
+        assert!(
+            choose_stock_duel_land_starts(
+                &mut rejected_board,
+                &rules,
+                &wonders,
+                &map.continent_stamps,
+                &[
+                    StartPreference {
+                        opening_plots: 20,
+                        ..Default::default()
+                    },
+                    StartPreference::default(),
+                ],
+                &mut rejected_rng,
+            )
+            .is_none()
+        );
+        assert_eq!(rejected_board.plots, board.plots);
+        assert_eq!(rejected_rng, map_rand);
+
         let require_luxury = true;
         for (&region, prior, site) in [
             (east, [].as_slice(), eastern_site),

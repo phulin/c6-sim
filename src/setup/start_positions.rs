@@ -1,28 +1,96 @@
-#[allow(dead_code)]
 mod stock_candidates;
-#[allow(dead_code)]
+mod stock_major_bias;
 mod stock_major_sites;
-#[allow(dead_code)]
 mod stock_regions;
-#[allow(dead_code)]
-pub(super) mod stock_major_bias;
 
 use super::resource_options::stock_feature_blocks_deposit;
 use crate::{
     civilization::{StartBias, StartBiasTier, TieredStartBias},
     geography::{
-        WonderId, WonderInstance, wonder_allows_generated_resource, wonder_on_plot, wonder_passable,
+        ContinentStamp, WonderId, WonderInstance, wonder_allows_generated_resource, wonder_on_plot,
+        wonder_passable,
     },
     hex::{Board, Hex},
     ids::{Id, PlotId},
     model::{Feature, Plot, Terrain},
     query::{is_navigable_water, is_passable_land, terrain_feature_yields},
     resources::{ResourceTypeId, ResourceTypeNames},
+    rng::Rng,
     rules::{ResourceClass, ResourceDef, Ruleset},
     yields::Yields,
 };
 use serde::{Deserialize, Serialize};
-use std::{cmp::Reverse, collections::BTreeMap, str::FromStr, sync::Arc};
+use std::{
+    cmp::Reverse,
+    collections::{BTreeMap, BTreeSet},
+    str::FromStr,
+    sync::Arc,
+};
+
+pub(super) fn choose_stock_duel_land_starts(
+    board: &mut Board,
+    rules: &Ruleset,
+    wonders: &BTreeMap<WonderId, WonderInstance>,
+    continent_stamps: &[ContinentStamp],
+    preferences: &[StartPreference<'_>],
+    map_rand: &mut Rng,
+) -> Option<Vec<PlotId>> {
+    let regions = stock_regions::major_regions_with_minimum(
+        &stock_candidates::StockMajorStartCandidates {
+            board,
+            rules,
+            wonders,
+        },
+        continent_stamps,
+        preferences.len(),
+        stock_regions::PANGAEA_MAJOR_FERTILITY,
+    );
+    // Only commit early site adjustments after every seat has a usable start.
+    let mut adjusted = board.clone();
+    let mut rng = map_rand.clone();
+    let sites = stock_major_sites::select_major_sites(
+        &mut adjusted,
+        rules,
+        wonders,
+        &regions,
+        preferences.len(),
+        true,
+        &mut rng,
+    );
+    if sites.len() != preferences.len() {
+        return None;
+    }
+    let biases: Vec<_> = preferences
+        .iter()
+        .map(|preference| preference.biases)
+        .collect();
+    let starts: Vec<_> = stock_major_bias::assign(&adjusted, &mut rng, &sites, &biases)
+        .into_iter()
+        .collect::<Option<_>>()?;
+    let usable = starts.iter().all(|&start| {
+        let tile = adjusted.get(start).unwrap();
+        is_passable_land(tile)
+            && tile.feature != Some(Feature::Oasis)
+            && wonder_on_plot(wonders, start).is_none()
+    });
+    let distinct = starts.iter().copied().collect::<BTreeSet<_>>().len() == starts.len();
+    if !usable
+        || !distinct
+        || !super::start_era::openings_fit(
+            &adjusted,
+            &starts,
+            preferences
+                .iter()
+                .map(|preference| preference.opening_plots),
+            wonders,
+        )
+    {
+        return None;
+    }
+    *board = adjusted;
+    *map_rand = rng;
+    Some(starts)
+}
 
 /// Controls the quality of major civilizations' starting neighborhoods.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
