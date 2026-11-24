@@ -4,7 +4,7 @@ use crate::{
     ids::*,
     model::{Feature, Game, PlayerKind, Production, Terrain, Unit},
     query,
-    rules::{Domain, Ruleset},
+    rules::{Domain, Ruleset, UnitClass},
     tactics::CombatDamageRoll,
 };
 use serde::{Deserialize, Serialize};
@@ -844,6 +844,64 @@ fn defeat_occupants(
         .map(|(id, _)| id)
         .collect();
     defeat_garrison(rules, game, ids, killer, events);
+}
+
+pub(crate) fn clear_city_destruction_garrisons(
+    rules: &Ruleset,
+    game: &mut Game,
+    city: CityId,
+    attacker: UnitId,
+    events: &mut Vec<String>,
+) {
+    let actor = game.units.get(attacker).unwrap().owner;
+    let state = game.cities.get(city).unwrap();
+    let defender = state.owner;
+    let mut plots = vec![state.plot];
+    plots.extend(state.districts.iter().filter_map(|&id| {
+        let district = game.districts.get(id)?;
+        (district.plot != state.plot && !district.pillaged && district.fortification.is_some())
+            .then_some(district.plot)
+    }));
+    for plot in plots {
+        events.extend(crate::culture::on_city_garrison_captured(
+            rules, game, actor, city, plot,
+        ));
+        // Clear the default layer, then religious units, then Traders, in
+        // reverse plot-entry order within each layer.
+        let mut layers = [Vec::new(), Vec::new(), Vec::new()];
+        for id in game
+            .units
+            .ids_at_plot_in_entry_order(plot)
+            .into_iter()
+            .rev()
+        {
+            let unit = game.units.get(id).unwrap();
+            if unit.owner != defender || unit.hp <= 0 || unit.kind == "spy" {
+                continue;
+            }
+            let layer = if crate::trade::is_trader(&unit.kind) {
+                2
+            } else if rules.units[unit.kind.as_str()].class == UnitClass::Religious {
+                1
+            } else {
+                0
+            };
+            layers[layer].push(id);
+        }
+        for id in layers.into_iter().flatten() {
+            if crate::tactics::capturable_civilian(rules, game, id) {
+                crate::tactics::resolve_hostile_civilian_loss(
+                    rules,
+                    game,
+                    id,
+                    Some((actor, attacker)),
+                    events,
+                );
+            } else {
+                crate::lifecycle::destroy_unit_with_delayed_owner_slot(rules, game, id);
+            }
+        }
+    }
 }
 
 /// Grounded aircraft on captured defensive sites are defeated before their

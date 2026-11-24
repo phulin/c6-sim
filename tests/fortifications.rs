@@ -3336,6 +3336,8 @@ fn nonmajor_city_defeat_eliminates_only_sovereign_defenders_and_keeps_naval_unit
             sim.game.board.get_mut(from).unwrap().terrain = Terrain::Coast;
         }
         let attacker = unit(&mut sim, actor.0, unit_kind, from);
+        let city_builder =
+            (unit_kind == "galley").then(|| unit(&mut sim, defender.0, "builder", plot));
         let settler = unit(&mut sim, defender.0, "settler", PlotId(100));
         let guard = unit(&mut sim, defender.0, "warrior", PlotId(102));
         f::set_inner(&mut sim.game, site, 1);
@@ -3353,6 +3355,12 @@ fn nonmajor_city_defeat_eliminates_only_sovereign_defenders_and_keeps_naval_unit
             sim.game.units.get(attacker).unwrap().plot,
             if unit_kind == "galley" { from } else { plot }
         );
+        if let Some(before_capture) = city_builder {
+            assert!(!sim.game.units.contains(before_capture));
+            assert!(sim.game.units.iter().any(|(_, unit)| {
+                unit.owner == actor && unit.kind == "builder" && unit.plot == plot
+            }));
+        }
         let survives = matches!(
             defender_kind,
             PlayerKind::Barbarian | PlayerKind::FreeCities
@@ -3376,7 +3384,7 @@ fn nonmajor_city_defeat_eliminates_only_sovereign_defenders_and_keeps_naval_unit
 }
 
 #[test]
-fn nonmajor_city_defeat_requires_survival_and_respects_a_garrison_in_the_ruins() {
+fn nonmajor_city_defeat_removes_the_garrison_only_when_the_attacker_survives() {
     use c6_sim::model::PlayerKind;
 
     for attacker_hp in [1, 100] {
@@ -3403,11 +3411,12 @@ fn nonmajor_city_defeat_requires_survival_and_respects_a_garrison_in_the_ruins()
             assert!(!sim.game.units.contains(attacker));
             assert_eq!(view(&sim, site).inner_hp, 0);
             assert_eq!(view(&sim, site).owner, defender);
+            assert_eq!(sim.game.units.get(garrison).unwrap().plot, plot);
         } else {
             assert!(!sim.game.cities.contains(target));
-            assert_eq!(sim.game.units.get(attacker).unwrap().plot, from);
+            assert!(!sim.game.units.contains(garrison));
+            assert_eq!(sim.game.units.get(attacker).unwrap().plot, plot);
         }
-        assert_eq!(sim.game.units.get(garrison).unwrap().plot, plot);
         assert!(sim.game.systems.pending_captures.is_empty());
     }
 }

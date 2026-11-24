@@ -3456,6 +3456,7 @@ fn retreat_destination(
     owner: PlayerId,
     from: PlotId,
     admiral: bool,
+    excluded_city: Option<CityId>,
 ) -> Option<PlotId> {
     if !game.players.get(owner).is_some_and(|p| p.alive) {
         return None;
@@ -3463,7 +3464,7 @@ fn retreat_destination(
     let placement = GreatPersonPlacement::truth(rules, game);
     game.cities
         .iter()
-        .filter(|(_, c)| c.owner == owner && c.plot != from)
+        .filter(|&(id, c)| c.owner == owner && c.plot != from && Some(id) != excluded_city)
         .filter_map(|(id, city)| {
             placement
                 .destination(rules, city, admiral, Some(from))
@@ -3575,6 +3576,28 @@ pub fn on_hostile_person_entry_on_surface(
     plot: PlotId,
     surface: Option<bool>,
 ) -> Vec<String> {
+    displace_people(rules, game, actor, plot, surface, None)
+}
+
+pub(crate) fn on_city_garrison_captured(
+    rules: &Ruleset,
+    game: &mut Game,
+    actor: PlayerId,
+    city: CityId,
+    plot: PlotId,
+) -> Vec<String> {
+    let defender = game.cities.get(city).unwrap().owner;
+    displace_people(rules, game, actor, plot, None, Some((defender, city)))
+}
+
+fn displace_people(
+    rules: &Ruleset,
+    game: &mut Game,
+    actor: PlayerId,
+    plot: PlotId,
+    surface: Option<bool>,
+    captured_city: Option<(PlayerId, CityId)>,
+) -> Vec<String> {
     let affected: Vec<_> = game
         .systems
         .culture
@@ -3583,6 +3606,7 @@ pub fn on_hostile_person_entry_on_surface(
         .enumerate()
         .filter(|(_, p)| {
             p.owner != actor
+                && captured_city.is_none_or(|(defender, _)| p.owner == defender)
                 && surface.is_none_or(|deck| match p.location {
                     PersonLocation::Unit(id) => game.units.get(id).is_some_and(|u| {
                         crate::bridges::deck_unit(rules, &u.kind, u.embarked) == deck
@@ -3599,9 +3623,10 @@ pub fn on_hostile_person_entry_on_surface(
         .map(|(i, p)| (i, p.owner))
         .collect();
     let mut events = vec![];
+    let excluded_city = captured_city.map(|(_, city)| city);
     for (index, owner) in affected {
         let admiral = person_is_admiral(&game.systems.culture.people[index]);
-        if let Some(to) = retreat_destination(rules, game, owner, plot, admiral) {
+        if let Some(to) = retreat_destination(rules, game, owner, plot, admiral, excluded_city) {
             if let PersonLocation::Unit(unit) = game.systems.culture.people[index].location {
                 crate::tactics::detach_unit(rules, game, unit);
             }
@@ -3625,6 +3650,7 @@ pub fn on_hostile_person_entry_on_surface(
                     crate::bridges::deck_unit(rules, &u.kind, u.embarked) == deck
                 })
                 && u.owner != actor
+                && captured_city.is_none_or(|(defender, _)| u.owner == defender)
                 && u.plot == plot
                 && crate::systems::is_at_war(game, u.owner, actor)
                 && !game
@@ -3637,7 +3663,7 @@ pub fn on_hostile_person_entry_on_surface(
         .map(|(id, u)| (id, u.owner))
         .collect();
     for (id, owner) in prophets {
-        if let Some(to) = retreat_destination(rules, game, owner, plot, false) {
+        if let Some(to) = retreat_destination(rules, game, owner, plot, false, excluded_city) {
             crate::tactics::detach_unit(rules, game, id);
             let unit = game.units.relocate(id, to).unwrap();
             unit.mark_activity();

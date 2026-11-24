@@ -74,6 +74,225 @@ fn mark_occupied(sim: &mut Simulator, city: CityId, founder: PlayerId, previous:
 }
 
 #[test]
+fn nonmajor_city_combat_agrees_between_attack_and_move_to() {
+    let defender = PlayerId(1);
+    for kind in [PlayerKind::CityState, PlayerKind::FreeCities] {
+        for original_capital in [false, true] {
+            let (mut direct, _, city, first, second) = fixture_without_domination();
+            let actor = if kind == PlayerKind::FreeCities {
+                direct
+                    .game
+                    .players
+                    .iter()
+                    .find(|(_, player)| player.kind == kind)
+                    .unwrap()
+                    .0
+            } else {
+                direct.game.players.insert(Player {
+                    kind,
+                    alive: true,
+                    government: "chiefdom".into(),
+                    government_history: c6_sim::government::initial_history("chiefdom"),
+                    ..Default::default()
+                })
+            };
+            direct.game.diplomacy.relation_mut(actor, defender).at_war = true;
+            let state = direct.game.cities.get_mut(city).unwrap();
+            state.hp = 1;
+            let plot = state.plot;
+            let territory = state.territory.clone();
+            let center = center(&direct.game, city);
+            if original_capital {
+                let player = direct.game.players.get_mut(defender).unwrap();
+                player.capital = Some(city);
+                player.capital_identity = Some(c6_sim::capital::CapitalIdentity {
+                    first_founded_plot: plot,
+                    domination_city: city,
+                });
+            }
+            let from = direct
+                .game
+                .board
+                .neighbors(plot)
+                .into_iter()
+                .find(|p| {
+                    direct.game.board.get(*p).unwrap().district.is_none()
+                        && !direct.game.systems.npc.villages.contains(p)
+                })
+                .unwrap();
+            let attacker = unit(&mut direct, actor.0, "warrior", from);
+            activate(&mut direct, actor);
+            let mut route = Simulator {
+                rules: direct.rules.clone(),
+                game: direct.game.clone(),
+            };
+            let attack = attack(attacker, AttackTarget::City(city), AttackMode::Melee);
+            let move_to = Command::MoveTo {
+                unit: attacker,
+                destination: plot,
+            };
+            for (sim, command) in [(&mut direct, attack), (&mut route, move_to)] {
+                assert!(sim.player_view().unwrap().allows(&command).unwrap());
+                let report = sim.execute(actor, command).unwrap();
+                let destroyed = format!("City {} destroyed in combat", city.0);
+                assert_eq!(
+                    report
+                        .events
+                        .iter()
+                        .filter(|event| **event == destroyed)
+                        .count(),
+                    usize::from(!original_capital),
+                );
+                assert!(sim.game.systems.pending_captures.is_empty());
+                assert!(sim.game.systems.diplomacy.conquests.is_empty());
+                assert!(sim.game.players.get(actor).unwrap().cities.is_empty());
+                if original_capital {
+                    let state = sim.game.cities.get(city).unwrap();
+                    assert_eq!((state.owner, state.hp), (defender, 1));
+                    assert_eq!(sim.game.units.get(attacker).unwrap().plot, from);
+                } else {
+                    assert!(!sim.game.cities.contains(city));
+                    assert!(
+                        !sim.game
+                            .players
+                            .get(defender)
+                            .unwrap()
+                            .cities
+                            .contains(&city)
+                    );
+                    for district in [center, first, second] {
+                        assert!(!sim.game.districts.contains(district));
+                    }
+                    for &plot in &territory {
+                        let tile = sim.game.board.get(plot).unwrap();
+                        assert_eq!((tile.owner, tile.city, tile.district), (None, None, None));
+                    }
+                    assert_eq!(sim.game.units.get(attacker).unwrap().plot, plot);
+                }
+                assert_eq!(sim.game.units.get(attacker).unwrap().attacks_remaining, 0);
+            }
+            assert_eq!(route.game.rng, direct.game.rng);
+        }
+    }
+}
+
+#[test]
+fn nonmajor_city_destruction_clears_only_defending_units_at_eligible_sites() {
+    let (mut sim, _, city, first, second) = fixture_without_domination();
+    let actor = PlayerId(0);
+    let defender = PlayerId(1);
+    let third_party = add_major(&mut sim);
+    sim.game.players.get_mut(actor).unwrap().kind = PlayerKind::CityState;
+    sim.game.diplomacy.relation_mut(actor, third_party).at_war = true;
+    let city_plot = sim.game.cities.get(city).unwrap().plot;
+    let first_plot = sim.game.districts.get(first).unwrap().plot;
+    let pillaged_plot = sim.game.districts.get(second).unwrap().plot;
+    let campus_plot = PlotId(40);
+    support::district(&sim.rules, &mut sim.game, city, "campus", campus_plot, true);
+    let zero_hp_plot = PlotId(56);
+    let zero_hp_site = support::district(
+        &sim.rules,
+        &mut sim.game,
+        city,
+        "encampment",
+        zero_hp_plot,
+        true,
+    );
+    c6_sim::fortifications::set_inner(
+        &mut sim.game,
+        c6_sim::fortifications::FortifiedSiteId::District(zero_hp_site),
+        0,
+    );
+    let first = sim.game.districts.get_mut(first).unwrap();
+    first.construction = ConstructionStatus::Placed;
+    sim.game.districts.get_mut(second).unwrap().pillaged = true;
+    let from = sim
+        .game
+        .board
+        .neighbors(city_plot)
+        .into_iter()
+        .find(|p| {
+            sim.game.board.get(*p).unwrap().district.is_none()
+                && !sim.game.systems.npc.villages.contains(p)
+        })
+        .unwrap();
+    let attacker = unit(&mut sim, actor.0, "warrior", from);
+    let prophet = unit(&mut sim, defender.0, "great_prophet", first_plot);
+    sim.game.units.get_mut(prophet).unwrap().charges = 1;
+    let retreat_city = sim.game.players.get(defender).unwrap().cities[1];
+    let retreat_plot = sim.game.cities.get(retreat_city).unwrap().plot;
+    let religious = unit(&mut sim, defender.0, "apostle", first_plot);
+    let trader = unit(&mut sim, defender.0, "trader", first_plot);
+    let spy = unit(&mut sim, defender.0, "spy", first_plot);
+    let outsider = unit(&mut sim, third_party.0, "scout", first_plot);
+    let pillaged_guard = unit(&mut sim, defender.0, "warrior", pillaged_plot);
+    let campus_guard = unit(&mut sim, defender.0, "warrior", campus_plot);
+    let zero_hp_guard = unit(&mut sim, defender.0, "warrior", zero_hp_plot);
+    sim.game.cities.get_mut(city).unwrap().hp = 1;
+
+    let command = attack(attacker, AttackTarget::City(city), AttackMode::Melee);
+    let mut builder_entered_last = Simulator {
+        rules: sim.rules.clone(),
+        game: sim.game.clone(),
+    };
+    let guard_first = unit(&mut builder_entered_last, defender.0, "warrior", city_plot);
+    let builder_last = unit(&mut builder_entered_last, defender.0, "builder", city_plot);
+    activate(&mut builder_entered_last, actor);
+    let builder = unit(&mut sim, defender.0, "builder", city_plot);
+    sim.game.units.get_mut(builder).unwrap().charges = 2;
+    sim.game.units.get_mut(builder).unwrap().hp = 74;
+    let guard = unit(&mut sim, defender.0, "warrior", city_plot);
+    activate(&mut sim, actor);
+
+    let report = sim.execute(actor, command.clone()).unwrap();
+    assert!(!sim.game.cities.contains(city));
+    for lost in [builder, guard, religious, trader, zero_hp_guard] {
+        assert!(!sim.game.units.contains(lost));
+    }
+    for (survivor, plot) in [
+        (prophet, retreat_plot),
+        (spy, first_plot),
+        (outsider, first_plot),
+        (pillaged_guard, pillaged_plot),
+        (campus_guard, campus_plot),
+    ] {
+        assert_eq!(sim.game.units.get(survivor).unwrap().plot, plot);
+    }
+    let (captured_id, captured) = sim
+        .game
+        .units
+        .iter()
+        .find(|(_, unit)| unit.owner == actor && unit.kind == "builder")
+        .unwrap();
+    assert_eq!(captured.plot, city_plot);
+    assert_eq!((captured.hp, captured.charges), (74, 2));
+    assert!(captured.movement.is_empty());
+    assert_eq!(
+        sim.game.systems.tactics.civilian_origins.get(&captured_id),
+        Some(&defender)
+    );
+    assert_eq!(
+        report
+            .events
+            .iter()
+            .filter(|e| *e == "civilian captured")
+            .count(),
+        1
+    );
+    assert_eq!(sim.game.units.get(attacker).unwrap().plot, city_plot);
+
+    let report = builder_entered_last.execute(actor, command).unwrap();
+    assert!(!builder_entered_last.game.cities.contains(city));
+    assert!(!builder_entered_last.game.units.contains(guard_first));
+    assert!(!builder_entered_last.game.units.contains(builder_last));
+    assert!(
+        report.events.iter().any(|e| {
+            e == "hostile civilian removed because the replacement could not be placed"
+        })
+    );
+}
+
+#[test]
 fn founder_recapturing_from_an_occupation_of_their_own_city_keeps_it_automatically() {
     let (mut sim, _, city, _, _) = fixture_without_domination();
     let (actor, occupier) = (PlayerId(0), PlayerId(1));

@@ -2566,17 +2566,6 @@ fn combat(
             crate::tactics::award_experience(game, id, xp);
             crate::civilization::enkidu::share_xp(game, shared_attacker, shared_gain);
             if reduced_to_zero && !ranged && game.units.get(id).unwrap().hp > 0 {
-                if rules.id == crate::content::STOCK_RULESET_ID
-                    && matches!(target, AttackTarget::City(_))
-                {
-                    crate::fortifications::defeat_city_air_garrison(
-                        rules,
-                        game,
-                        c,
-                        &attacking_killer,
-                        events,
-                    );
-                }
                 if let AttackTarget::District(district) = target {
                     crate::fortifications::defeat_district(
                         rules,
@@ -2587,11 +2576,25 @@ fn combat(
                     );
                     advance = true;
                 } else if let Some(CityDefeat::Destroy(plan)) = city_defeat {
+                    if stock {
+                        crate::fortifications::clear_city_destruction_garrisons(
+                            rules, game, c, id, events,
+                        );
+                    }
                     crate::lifecycle::destroy_city_in_combat(rules, game, plan);
                     advance = attacker_def.domain == Domain::Land
                         && query::can_enter(rules, game, id, plot);
                     events.push(format!("City {} destroyed in combat", c.0));
                 } else if let Some(CityDefeat::Capture(transfer)) = city_defeat {
+                    if stock {
+                        crate::fortifications::defeat_city_air_garrison(
+                            rules,
+                            game,
+                            c,
+                            &attacking_killer,
+                            events,
+                        );
+                    }
                     let city = game.cities.get(c).unwrap();
                     let old_population = city.population;
                     let before_occupation = if city.occupied {
@@ -2601,7 +2604,6 @@ fn combat(
                     };
                     let automatic_keep =
                         city.founder == attacker.owner && before_occupation == attacker.owner;
-                    let stock = rules.id == crate::content::STOCK_RULESET_ID;
                     let capture_conversion = (!stock)
                         .then(|| {
                             crate::civilization::conquest::capture_conversion(rules, game, id, c)
