@@ -367,20 +367,13 @@ impl<'a> Decisions<'a> {
         .filter(|(_, movement)| !movement.is_empty())
     }
 
-    fn unpassed_candidate(&self, class: Class) -> Option<&'static PersonDef> {
-        let definition = candidate(self.game, class)?;
-        (!self
-            .game
-            .systems
-            .culture
-            .passed
-            .get(&self.actor)
-            .is_some_and(|passed| passed.contains(&definition.id)))
-        .then_some(definition)
+    fn unpassed_candidate(&self, class: Class) -> Option<PersonDefId> {
+        let id = people::race_candidate_id(self.game, class)?;
+        (!people::has_passed(self.game, self.actor, id)).then_some(id)
     }
 
     fn may_recruit_or_pass(&self, class: Class) -> bool {
-        let Some(definition) = self.unpassed_candidate(class) else {
+        let Some(id) = self.unpassed_candidate(class) else {
             return false;
         };
         if self
@@ -398,7 +391,7 @@ impl<'a> Decisions<'a> {
                             .is_some()
                     });
         }
-        let quote = RecruitmentQuote::new(self.game, self.actor, definition);
+        let quote = RecruitmentQuote::new(self.game, self.actor, id.definition());
         quote.can_pay_points()
             || !self.player.cities.is_empty()
                 && crate::civilization::complete::can_earn_person(self.rules, self.player, class)
@@ -423,13 +416,14 @@ impl<'a> Decisions<'a> {
         class: Class,
         payment: Option<&Payment>,
     ) -> Option<Availability> {
-        let definition = self.unpassed_candidate(class)?;
+        let id = self.unpassed_candidate(class)?;
+        let definition = id.definition();
         let quote = RecruitmentQuote::new(self.game, self.actor, definition);
         let people = &self.game.systems.culture.people_effects;
         let stock = people.stock_timeline_initialized;
         let Some(payment) = payment else {
             if stock {
-                return people::stock_can_pass(self.rules, self.game, self.actor, definition)
+                return people::stock_can_pass(self.rules, self.game, self.actor, id)
                     .then_some(Availability::Known);
             }
             return quote.can_pay_points().then_some(Availability::Known);
@@ -455,7 +449,7 @@ impl<'a> Decisions<'a> {
                 ),
                 Payment::Points => payment.balance(self.player, class) < quote.points,
                 Payment::Gold | Payment::Faith => {
-                    !patronage_available(self.game, self.actor, definition)
+                    !people::can_patronize(self.game, self.actor, definition, Some(id))
                         || !payment.can_afford(
                             self.player,
                             class,

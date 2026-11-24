@@ -1,7 +1,9 @@
 use super::*;
 use crate::civilization::traits::{self, Trait};
 use crate::content::STOCK_RULESET_ID;
+#[cfg(test)]
 use crate::culture::roster::stock_timeline_definitions;
+use crate::culture::roster::stock_timeline_ids;
 
 pub(crate) fn check_last_prophet(rules: &Ruleset, game: &mut Game) {
     if rules.id != STOCK_RULESET_ID
@@ -50,7 +52,7 @@ fn try_last_prophet(rules: &Ruleset, game: &mut Game, actor: PlayerId) -> bool {
         return false;
     }
     let count = stock_prophet_timeline_count(game);
-    if let Some(definition) = active_race_candidate(game, Class::Prophet) {
+    if let Some(id) = active_race_candidate_id(game, Class::Prophet) {
         if count != stock_prophet_limit(rules, game) {
             return true;
         }
@@ -63,7 +65,7 @@ fn try_last_prophet(rules: &Ruleset, game: &mut Game, actor: PlayerId) -> bool {
             .unwrap();
         race.reservation = Some(actor);
         race.grant_turn = Some(game.turn);
-        return !grant_last_prophet(rules, game, actor, definition, true);
+        return !grant_last_prophet(rules, game, actor, id, true);
     }
     if game.world.start_era.era() >= Era::Industrial {
         return false;
@@ -71,13 +73,13 @@ fn try_last_prophet(rules: &Ruleset, game: &mut Game, actor: PlayerId) -> bool {
     if count >= prophet_belief_capacity(rules) {
         return true;
     }
-    let mut available =
-        stock_timeline_definitions(Class::Prophet).filter(|d| unclaimed_person(game, d));
+    let mut available = stock_timeline_ids(Class::Prophet).filter(|&id| unclaimed_person(game, id));
     let Some(first) = available.next() else {
         return true;
     };
     let mut pool = vec![first];
-    pool.extend(available.take_while(|d| d.era == first.era));
+    let era = first.definition().era;
+    pool.extend(available.take_while(|id| id.definition().era == era));
     let index = game.rng.gameplay.below(pool.len() as u32).unwrap() as usize;
     !grant_last_prophet(rules, game, actor, pool[index], false)
 }
@@ -86,7 +88,7 @@ fn grant_last_prophet(
     rules: &Ruleset,
     game: &mut Game,
     actor: PlayerId,
-    definition: &PersonDef,
+    definition: PersonDefId,
     shared: bool,
 ) -> bool {
     let Some(destination) = stock_prophet_destination(game, actor) else {

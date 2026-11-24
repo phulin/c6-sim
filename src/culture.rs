@@ -132,7 +132,7 @@ pub enum Ability {
     FoundReligion,
     Effects(Vec<PersonEffect>),
 }
-pub use roster::{PersonDefId, PersonKey, roster};
+pub use roster::{PersonDefId, PersonKey, PersonSet, roster};
 #[derive(Clone, Debug, Default, Serialize, Deserialize)]
 pub struct State {
     #[serde(default)]
@@ -149,11 +149,11 @@ pub struct State {
     pub rock_bands: crate::rock_bands::State,
     #[serde(default)]
     pub destroyed_works: BTreeSet<u32>,
-    pub claimed: BTreeSet<String>,
-    pub skipped: BTreeSet<String>,
+    pub claimed: PersonSet,
+    pub skipped: PersonSet,
     pub trade_capacity: BTreeMap<PlayerId, u32>,
     pub naturalists_purchased: BTreeMap<PlayerId, u32>,
-    pub passed: BTreeMap<PlayerId, BTreeSet<String>>,
+    pub passed: BTreeMap<PlayerId, PersonSet>,
     pub people: Vec<Person>,
     pub works: Vec<Work>,
     pub sites: BTreeMap<PlotId, Site>,

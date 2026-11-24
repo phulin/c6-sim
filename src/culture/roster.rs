@@ -9,14 +9,16 @@ use std::sync::OnceLock;
 pub struct PersonDefId(u16);
 
 impl PersonDefId {
+    fn from_index(index: usize) -> Self {
+        Self(u16::try_from(index).expect("Great Person roster exceeds capacity"))
+    }
+
     pub fn from_key(key: &str) -> Option<Self> {
         static IDS: OnceLock<BTreeMap<&'static str, PersonDefId>> = OnceLock::new();
         IDS.get_or_init(|| {
             let mut ids = BTreeMap::new();
             for (index, definition) in roster().iter().enumerate() {
-                let id = PersonDefId(
-                    u16::try_from(index).expect("Great Person roster exceeds capacity"),
-                );
+                let id = Self::from_index(index);
                 let previous = ids.insert(definition.id.as_str(), id);
                 assert!(
                     previous.is_none(),
@@ -32,6 +34,14 @@ impl PersonDefId {
 
     pub fn definition(self) -> &'static PersonDef {
         &roster()[usize::from(self.0)]
+    }
+
+    fn bit(self) -> (usize, u64) {
+        let index = usize::from(self.0);
+        (
+            index / u64::BITS as usize,
+            1 << (index % u64::BITS as usize),
+        )
     }
 }
 
@@ -109,10 +119,105 @@ impl<'de> Deserialize<'de> for PersonKey {
     }
 }
 
+/// Great Person race membership, saved as a lexical array of names.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct PersonSet {
+    known: Vec<u64>,
+    other: BTreeSet<String>,
+}
+
+impl PersonSet {
+    pub fn contains_id(&self, id: PersonDefId) -> bool {
+        let (word, mask) = id.bit();
+        self.known.get(word).is_some_and(|bits| bits & mask != 0)
+    }
+
+    pub fn insert_id(&mut self, id: PersonDefId) -> bool {
+        let (word, mask) = id.bit();
+        if self.known.len() <= word {
+            self.known.resize(word + 1, 0);
+        }
+        let bits = &mut self.known[word];
+        let inserted = *bits & mask == 0;
+        *bits |= mask;
+        inserted
+    }
+
+    pub fn contains(&self, key: &str) -> bool {
+        match PersonDefId::from_key(key) {
+            Some(id) => self.contains_id(id),
+            None => self.contains_unknown(key),
+        }
+    }
+
+    pub(super) fn contains_unknown(&self, key: &str) -> bool {
+        self.other.contains(key)
+    }
+
+    pub fn insert(&mut self, key: String) -> bool {
+        match PersonDefId::from_key(&key) {
+            Some(id) => self.insert_id(id),
+            None => self.other.insert(key),
+        }
+    }
+
+    pub fn is_empty(&self) -> bool {
+        self.known.is_empty() && self.other.is_empty()
+    }
+}
+
+impl Extend<String> for PersonSet {
+    fn extend<T: IntoIterator<Item = String>>(&mut self, keys: T) {
+        for key in keys {
+            self.insert(key);
+        }
+    }
+}
+
+impl FromIterator<String> for PersonSet {
+    fn from_iter<T: IntoIterator<Item = String>>(keys: T) -> Self {
+        let mut set = Self::default();
+        set.extend(keys);
+        set
+    }
+}
+
+impl Serialize for PersonSet {
+    fn serialize<S: Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+        let known_ids = self.known.iter().enumerate().flat_map(|(word, &bits)| {
+            let mut remaining = bits;
+            std::iter::from_fn(move || {
+                if remaining == 0 {
+                    return None;
+                }
+                let index = word * u64::BITS as usize + remaining.trailing_zeros() as usize;
+                remaining &= remaining - 1;
+                Some(PersonDefId::from_index(index))
+            })
+        });
+        let mut keys: Vec<_> = known_ids
+            .map(|id| id.definition().id.as_str())
+            .chain(self.other.iter().map(String::as_str))
+            .collect();
+        keys.sort_unstable();
+        keys.serialize(serializer)
+    }
+}
+
+impl<'de> Deserialize<'de> for PersonSet {
+    fn deserialize<D: Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        Vec::deserialize(deserializer).map(|keys| keys.into_iter().collect())
+    }
+}
+
+pub(super) fn roster_ids() -> impl Iterator<Item = PersonDefId> + Clone {
+    (0..roster().len()).map(PersonDefId::from_index)
+}
+
 /// Eligible stock individuals in era order and in definition order within each era.
 /// Optional pack definitions remain available in the typed roster.
-pub(super) fn stock_timeline_definitions(class: Class) -> impl Iterator<Item = &'static PersonDef> {
-    static TIMELINE: OnceLock<[Vec<&'static PersonDef>; Class::ALL.len()]> = OnceLock::new();
+pub(super) fn stock_timeline_ids(class: Class) -> impl Iterator<Item = PersonDefId> {
+    static TIMELINE: OnceLock<[Vec<PersonDefId>; Class::ALL.len()]> = OnceLock::new();
     let timeline = TIMELINE.get_or_init(|| {
         Class::ALL.map(|class| {
             stock_timeline_keys(class)
@@ -120,12 +225,16 @@ pub(super) fn stock_timeline_definitions(class: Class) -> impl Iterator<Item = &
                 .map(|key| {
                     PersonDefId::from_key(key)
                         .unwrap_or_else(|| panic!("missing Great Person timeline key: {key}"))
-                        .definition()
                 })
                 .collect()
         })
     });
     timeline[class as usize].iter().copied()
+}
+
+#[cfg(test)]
+pub(super) fn stock_timeline_definitions(class: Class) -> impl Iterator<Item = &'static PersonDef> {
+    stock_timeline_ids(class).map(PersonDefId::definition)
 }
 
 fn stock_timeline_keys(class: Class) -> &'static [&'static str] {
@@ -2796,4 +2905,55 @@ pub fn roster() -> &'static [PersonDef] {
         }
         definitions
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use serde_json::{json, to_value};
+
+    #[test]
+    fn race_memberships_load_named_snapshots_and_save_lexically() {
+        let mut snapshot = to_value(State::default()).unwrap();
+        snapshot["claimed"] = json!([
+            "wernher_von_braun",
+            "artemisia",
+            "authored_person",
+            "artemisia"
+        ]);
+        snapshot["skipped"] = json!(["hypatia", "older_snapshot_person"]);
+        snapshot["passed"] = json!({ "1": ["vijaya_wimalaratne", "boudica", "authored_person"] });
+
+        let mut state: State = serde_json::from_value(snapshot).unwrap();
+        let artemisia = PersonDefId::from_key("artemisia").unwrap();
+        let hypatia = PersonDefId::from_key("hypatia").unwrap();
+        let boudica = PersonDefId::from_key("boudica").unwrap();
+        assert!(state.claimed.contains_id(artemisia));
+        assert!(state.claimed.contains("authored_person"));
+        assert!(state.skipped.contains_id(hypatia));
+        assert!(!state.claimed.contains_id(hypatia));
+        assert!(state.passed[&PlayerId(1)].contains_id(boudica));
+        assert!(state.passed[&PlayerId(1)].contains("authored_person"));
+        assert!(!state.claimed.insert_id(artemisia));
+        assert!(state.claimed.insert_id(hypatia));
+
+        let saved = to_value(state).unwrap();
+        assert_eq!(
+            saved["claimed"],
+            json!([
+                "artemisia",
+                "authored_person",
+                "hypatia",
+                "wernher_von_braun"
+            ]),
+        );
+        assert_eq!(
+            saved["skipped"],
+            json!(["hypatia", "older_snapshot_person"])
+        );
+        assert_eq!(
+            saved["passed"],
+            json!({ "1": ["authored_person", "boudica", "vijaya_wimalaratne"] }),
+        );
+    }
 }
