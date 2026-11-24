@@ -188,7 +188,7 @@ impl<I: Copy + Ord, T> Sightings<I, T> {
             }
         }
         let mut absent = Vec::new();
-        visit_observed_sites(observer.observed, &self.records_by_plot, |plot, ids| {
+        observer.observed.visit(&self.records_by_plot, |plot, ids| {
             absent.extend(
                 ids.iter()
                     .filter(|id| !found.contains_key(id))
@@ -255,11 +255,12 @@ impl PlayerEntityKnowledge {
             return Some(known);
         }
         let sites = Sites::new(game);
+        let mut observed_marks = ObservedPlotMarks::new(game.board.plots.len());
         let carrier_ranges = crate::query::carrier_sight_ranges(rules, game);
         Observer {
             actor,
             visible: &player.visible,
-            observed: &player.visible,
+            observed: observed_marks.observe(&player.visible),
             sight_changed: false,
             reconcile_roster: false,
             passage: None,
@@ -562,23 +563,76 @@ impl Sites {
     }
 }
 
-// Both paths visit the same intersection in plot order. Large sight sets
-// often cover many plots without units, cities or districts.
-fn visit_observed_sites<T>(
-    observed: &BTreeSet<PlotId>,
-    sites: &BTreeMap<PlotId, T>,
-    mut visit: impl FnMut(PlotId, &T),
-) {
-    if sites.len() < observed.len() {
-        for (&plot, facts) in sites {
-            if observed.contains(&plot) {
-                visit(plot, facts);
-            }
+/// Scratch membership shared across observers during one publication.
+pub(super) struct ObservedPlotMarks {
+    marks: Vec<u8>,
+    generation: u8,
+}
+
+impl ObservedPlotMarks {
+    pub(super) fn new(plot_count: usize) -> Self {
+        Self {
+            marks: vec![0; plot_count],
+            generation: 0,
         }
-    } else {
-        for &plot in observed {
-            if let Some(facts) = sites.get(&plot) {
-                visit(plot, facts);
+    }
+
+    pub(super) fn observe<'a>(&'a mut self, plots: &'a BTreeSet<PlotId>) -> ObservedPlots<'a> {
+        // Scoped updates can assess only a handful of plots.
+        let marks = if plots.len() <= 8 {
+            &[]
+        } else {
+            if self.generation == u8::MAX {
+                self.marks.fill(0);
+                self.generation = 0;
+            }
+            self.generation += 1;
+            for plot in plots {
+                if let Some(mark) = self.marks.get_mut(plot.index()) {
+                    *mark = self.generation;
+                }
+            }
+            self.marks.as_slice()
+        };
+        ObservedPlots {
+            plots,
+            marks,
+            generation: self.generation,
+        }
+    }
+}
+
+pub(super) struct ObservedPlots<'a> {
+    plots: &'a BTreeSet<PlotId>,
+    marks: &'a [u8],
+    generation: u8,
+}
+
+impl ObservedPlots<'_> {
+    fn visit<T>(&self, sites: &BTreeMap<PlotId, T>, mut visit: impl FnMut(PlotId, &T)) {
+        // Both paths visit the intersection in plot order. Dense membership makes
+        // scanning sites cheaper unless the assessed plot set is much smaller.
+        let scan_limit = if self.marks.is_empty() {
+            self.plots.len()
+        } else {
+            self.plots.len().saturating_mul(8)
+        };
+        if sites.len() < scan_limit {
+            for (&plot, facts) in sites {
+                // The ordered set also holds any plot IDs outside the board.
+                let observed = match self.marks.get(plot.index()) {
+                    Some(&mark) => mark == self.generation,
+                    None => self.plots.contains(&plot),
+                };
+                if observed {
+                    visit(plot, facts);
+                }
+            }
+        } else {
+            for &plot in self.plots {
+                if let Some(facts) = sites.get(&plot) {
+                    visit(plot, facts);
+                }
             }
         }
     }
@@ -588,7 +642,7 @@ pub(super) struct Observer<'a> {
     pub actor: PlayerId,
     pub visible: &'a BTreeSet<PlotId>,
     /// Known plots reviewed during this publication, including transient sight.
-    pub observed: &'a BTreeSet<PlotId>,
+    pub observed: ObservedPlots<'a>,
     pub sight_changed: bool,
     pub reconcile_roster: bool,
     pub passage: Option<&'a PassageSight>,
@@ -619,7 +673,7 @@ impl Observer<'_> {
         let mut units = BTreeMap::new();
         let mut cities = BTreeMap::new();
         let mut districts = BTreeMap::new();
-        visit_observed_sites(self.observed, &sites.units, |plot, ids| {
+        self.observed.visit(&sites.units, |plot, ids| {
             for &id in ids {
                 let Some(unit) = game
                     .units
@@ -635,7 +689,7 @@ impl Observer<'_> {
                 }
             }
         });
-        visit_observed_sites(self.observed, &sites.cities, |plot, ids| {
+        self.observed.visit(&sites.cities, |plot, ids| {
             let current = self.visible.contains(&plot);
             for &id in ids {
                 if let Some(city) = game
@@ -647,7 +701,7 @@ impl Observer<'_> {
                 }
             }
         });
-        visit_observed_sites(self.observed, &sites.districts, |plot, ids| {
+        self.observed.visit(&sites.districts, |plot, ids| {
             let current = self.visible.contains(&plot);
             for &id in ids {
                 let Some(district) = game.districts.get(id).filter(|d| d.plot == plot) else {
@@ -751,12 +805,13 @@ pub(crate) fn bootstrap(rules: &Ruleset, game: &mut Game) {
     }
     let mut entities = EntityKnowledge::default();
     let sites = Sites::new(game);
+    let mut observed_marks = ObservedPlotMarks::new(game.board.plots.len());
     let carrier_ranges = crate::query::carrier_sight_ranges(rules, game);
     for (actor, player) in game.players.iter() {
         Observer {
             actor,
             visible: &player.visible,
-            observed: &player.visible,
+            observed: observed_marks.observe(&player.visible),
             sight_changed: false,
             reconcile_roster: false,
             passage: None,
@@ -817,13 +872,39 @@ mod tests {
         ]
         .into_iter()
         .collect();
-        for plots in [[7, 2].as_slice(), [7, 1, 2, 3, 5, 8].as_slice()] {
+        let mut marks = ObservedPlotMarks::new(5);
+        for plots in [
+            [7, 2].as_slice(),
+            [7, 1, 2, 3, 5, 8].as_slice(),
+            [7, 1, 2, 3, 5, 8, 9, 10, 11].as_slice(),
+        ] {
             let observed = plots.iter().copied().map(PlotId).collect();
             let mut results = Vec::new();
-            visit_observed_sites(&observed, &sites, |plot, ids| {
+            marks.observe(&observed).visit(&sites, |plot, ids| {
                 results.push((plot, ids.clone()));
             });
             assert_eq!(results, [(PlotId(2), vec![4]), (PlotId(7), vec![1, 0])]);
+        }
+    }
+
+    #[test]
+    fn reused_observed_marks_expire_before_generation_wraps() {
+        let mut marks = ObservedPlotMarks::new(16);
+        let first = (0..9).map(PlotId).collect();
+        let next = (1..10).map(PlotId).collect();
+        let sites = [(PlotId(0), ()), (PlotId(9), ())].into();
+        let mut visited = Vec::new();
+
+        marks
+            .observe(&first)
+            .visit(&sites, |plot, _| visited.push(plot));
+        assert_eq!(visited, [PlotId(0)]);
+        for _ in 0..u8::MAX {
+            visited.clear();
+            marks
+                .observe(&next)
+                .visit(&sites, |plot, _| visited.push(plot));
+            assert_eq!(visited, [PlotId(9)]);
         }
     }
 
@@ -832,10 +913,11 @@ mod tests {
         let mut known = Sightings::default();
         let initial_plots = [PlotId(2), PlotId(4), PlotId(8)].into();
         let carrier_ranges = BTreeMap::new();
-        let mut observer = Observer {
+        let mut initial_marks = ObservedPlotMarks::new(7);
+        let observer = Observer {
             actor: PlayerId(0),
             visible: &initial_plots,
-            observed: &initial_plots,
+            observed: initial_marks.observe(&initial_plots),
             sight_changed: false,
             reconcile_roster: false,
             passage: None,
@@ -859,10 +941,14 @@ mod tests {
             |_| false,
         );
 
-        let observed = (1..8).map(PlotId).collect();
-        observer.visible = &observed;
-        observer.observed = &observed;
-        observer.sight_changed = true;
+        let observed = (1..8).chain(9..11).map(PlotId).collect();
+        let mut marks = ObservedPlotMarks::new(7);
+        let observer = Observer {
+            visible: &observed,
+            observed: marks.observe(&observed),
+            sight_changed: true,
+            ..observer
+        };
         let mut assessed = Vec::new();
         known.update(&observer, [record(5, 6)].into(), position, |&(id, _)| {
             assessed.push(id);

@@ -909,6 +909,7 @@ fn refresh(
     let reveal_requirements = OnceCell::new();
     let mut hidden_resources = Vec::new();
     let mut entity_knowledge = std::mem::take(&mut game.systems.entity_knowledge);
+    let mut observed_marks = intelligence::ObservedPlotMarks::new(plot_count);
     let mut geography_observers = Vec::with_capacity(observers.len());
     for sight in observers {
         let id = sight.actor;
@@ -1002,7 +1003,7 @@ fn refresh(
                 intelligence::Observer {
                     actor: id,
                     visible,
-                    observed: assessed,
+                    observed: observed_marks.observe(assessed),
                     sight_changed: sight.recalculate,
                     reconcile_roster: changed_entities.is_none(),
                     passage: passage_for_player,
