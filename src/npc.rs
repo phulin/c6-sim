@@ -191,7 +191,20 @@ pub(crate) fn record_captive(rules: &Ruleset, game: &mut Game, captor: UnitId, c
     }
 }
 
-pub(crate) fn reconcile(game: &mut crate::model::Game) {
+pub(crate) enum CampMissionValidation {
+    Full,
+    /// A settled managed publication. The lifecycle hooks maintain mission homes and owners.
+    Scoped,
+}
+
+pub(crate) fn reconcile(game: &mut Game) {
+    reconcile_with_mission_validation(game, CampMissionValidation::Full);
+}
+
+pub(crate) fn reconcile_with_mission_validation(
+    game: &mut Game,
+    validation: CampMissionValidation,
+) {
     let invalid: Vec<_> = game
         .world
         .camps
@@ -206,14 +219,16 @@ pub(crate) fn reconcile(game: &mut crate::model::Game) {
     for plot in invalid {
         remove_camp(game, plot);
     }
-    game.systems.npc.units.retain(|id, mission| {
-        game.world.camps.contains_key(&mission.home)
-            && game.units.get(*id).is_some_and(|unit| {
-                game.players
-                    .get(unit.owner)
-                    .is_some_and(|p| p.kind == crate::model::PlayerKind::Barbarian)
-            })
-    });
+    if matches!(validation, CampMissionValidation::Full) {
+        game.systems.npc.units.retain(|id, mission| {
+            game.world.camps.contains_key(&mission.home)
+                && game.units.get(*id).is_some_and(|unit| {
+                    game.players
+                        .get(unit.owner)
+                        .is_some_and(|p| p.kind == crate::model::PlayerKind::Barbarian)
+                })
+        });
+    }
     let missions = &game.systems.npc.units;
     for (&home, camp) in &mut game.world.camps {
         if let Some(state) = &mut camp.stock_reinforcements {
@@ -344,4 +359,119 @@ pub(crate) fn validate_state(game: &crate::model::Game) -> Result<(), String> {
         return Err("invalid barbarian unit assignment".into());
     }
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::{
+        engine::{Command, Simulator},
+        model::{Plot, Unit},
+        setup::{GameConfig, new_game},
+    };
+    use std::sync::Arc;
+
+    #[test]
+    fn first_managed_publication_repairs_stale_missions() {
+        let rules = Arc::new(Ruleset::stock());
+        let mut game = new_game(&rules, GameConfig::default()).unwrap();
+        let actor = game.active_player;
+        let unit = game.players.get(actor).unwrap().units[0];
+        let dead = UnitId(u32::MAX);
+        game.systems.npc.units.insert(
+            dead,
+            CampUnit {
+                home: PlotId(0),
+                role: Role::Guardian,
+            },
+        );
+        let mut simulation = Simulator { rules, game };
+        let mut session = simulation.decision_session();
+
+        session.execute(actor, Command::SkipUnit { unit }).unwrap();
+
+        assert!(!session.game().systems.npc.units.contains_key(&dead));
+    }
+
+    #[test]
+    fn scoped_lifecycle_cleanup_matches_full_mission_reconciliation() {
+        let rules = Ruleset::stock();
+        let mut game = new_game(&rules, GameConfig::default()).unwrap();
+        let major = game.active_player;
+        let barbarians = barbarian(&game).unwrap();
+        let home = PlotId(0);
+        let removed_home = PlotId(1);
+        *game.board.get_mut(home).unwrap() = Plot::default();
+        *game.board.get_mut(removed_home).unwrap() = Plot::default();
+        game.systems.geography.wonders.clear();
+        game.world.camps.clear();
+        game.systems.npc = State::default();
+
+        let scout = || Unit {
+            owner: barbarians,
+            kind: "scout".into(),
+            plot: home,
+            hp: 100,
+            ..Unit::default()
+        };
+        let live = crate::lifecycle::insert_unit(&mut game, scout());
+        let captured = crate::lifecycle::insert_unit(&mut game, scout());
+        let no_home = crate::lifecycle::insert_unit(&mut game, scout());
+        let dead = crate::lifecycle::insert_unit(&mut game, scout());
+        let units = [live, captured, no_home, dead];
+        game.world.camps.insert(
+            home,
+            Camp {
+                stock_reinforcements: Some(OutpostReinforcements {
+                    recruited_scouts: units.into(),
+                    ..OutpostReinforcements::default()
+                }),
+                ..Camp::default()
+            },
+        );
+        game.world.camps.insert(removed_home, Camp::default());
+        for id in units {
+            game.systems.npc.units.insert(
+                id,
+                CampUnit {
+                    home: if id == no_home { removed_home } else { home },
+                    role: Role::Scout { report: None },
+                },
+            );
+            game.systems
+                .npc
+                .scout_birth_sight
+                .insert(id, CampKind::Land);
+        }
+
+        let original_missions = game.systems.npc.units.clone();
+        crate::engine::transfer_unit(&rules, &mut game, captured, major).unwrap();
+        remove_camp(&mut game, removed_home);
+        crate::lifecycle::remove_unit(&rules, &mut game, dead);
+        let mut full = game.clone();
+        // A raw fixture can still supply old missions after the underlying changes.
+        full.systems.npc.units = original_missions;
+        reconcile(&mut full);
+        reconcile_with_mission_validation(&mut game, CampMissionValidation::Scoped);
+
+        assert_eq!(game.systems.npc.units, full.systems.npc.units);
+        assert_eq!(game.world.camps, full.world.camps);
+        assert_eq!(
+            game.systems.npc.scout_birth_sight,
+            full.systems.npc.scout_birth_sight
+        );
+        assert_eq!(
+            game.systems.npc.units.keys().copied().collect::<Vec<_>>(),
+            [live]
+        );
+        assert_eq!(
+            game.systems.npc.scout_birth_sight,
+            [(live, CampKind::Land)].into()
+        );
+        let outpost = game.world.camps[&home]
+            .stock_reinforcements
+            .as_ref()
+            .unwrap();
+        assert_eq!(outpost.recruited_scouts, [live].into());
+    }
 }

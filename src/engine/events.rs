@@ -285,7 +285,12 @@ fn reconcile_entities(
     );
     crate::espionage::reconcile(rules, game);
     crate::tactics::cleanup(game);
-    crate::npc::reconcile(game);
+    let mission_validation = if changes.full {
+        crate::npc::CampMissionValidation::Full
+    } else {
+        crate::npc::CampMissionValidation::Scoped
+    };
+    crate::npc::reconcile_with_mission_validation(game, mission_validation);
     let follower_counts_change = !game.world.religions.is_empty()
         && game.cities.iter().any(|(id, city)| {
             game.systems
