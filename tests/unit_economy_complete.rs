@@ -1169,6 +1169,17 @@ fn connected_oil_fuels_upkeep_without_allowing_recovery_at_zero_stock() {
     use c6_sim::model::{Improvement, Terrain};
 
     let (mut sim, actor, city) = fixture();
+    // Refining predates this deposit, so the opening stock excludes a revelation credit.
+    let reveal = sim.rules.resources["oil"]
+        .reveal_technology
+        .clone()
+        .unwrap();
+    sim.game
+        .players
+        .get_mut(actor)
+        .unwrap()
+        .technologies
+        .insert(reveal);
     let center = sim.game.cities.get(city).unwrap().plot;
     let sites: Vec<_> = sim
         .game
@@ -1193,11 +1204,6 @@ fn connected_oil_fuels_upkeep_without_allowing_recovery_at_zero_stock() {
         kind: "oil_well".into(),
         pillaged: false,
     });
-    let reveal = sim.rules.resources["oil"]
-        .reveal_technology
-        .clone()
-        .unwrap();
-    c6_sim::engine::grant_research(&sim.rules, &mut sim.game, actor, &reveal, false).unwrap();
     let tanks: Vec<_> = sites
         .into_iter()
         .map(|site| add_unit(&mut sim, actor, "tank", site))
@@ -1215,6 +1221,14 @@ fn connected_oil_fuels_upkeep_without_allowing_recovery_at_zero_stock() {
 
     for _ in 0..2 {
         ready_to_settle(&mut sim, actor, city);
+        assert_eq!(
+            sim.game
+                .players
+                .get(actor)
+                .unwrap()
+                .available_resource("oil"),
+            0
+        );
         next_activation(&mut sim, actor);
         let fact = &sim.game.systems.unit_economy.upkeep[&actor]["oil"];
         assert_eq!((fact.demand, fact.paid), (4, 3));
