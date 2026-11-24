@@ -272,7 +272,13 @@ fn structured_policy_sampling_preserves_all_game_streams() {
 
 #[test]
 fn hidden_obstruction_is_an_accepted_stopped_order_not_a_legal_list_probe() {
-    use c6_sim::{Command, engine::MovementResult, model::Terrain};
+    use c6_sim::{
+        Command,
+        engine::MovementResult,
+        hex::Board,
+        ids::{PlotId, RiverId},
+        model::Plot,
+    };
     let rules = Arc::new(Ruleset::stock());
     let mut game = new_game(
         &rules,
@@ -280,28 +286,49 @@ fn hidden_obstruction_is_an_accepted_stopped_order_not_a_legal_list_probe() {
             major_players: 2,
             city_states: 0,
             barbarians: false,
+            tribal_villages: false,
             ..Default::default()
         },
     )
     .unwrap();
     let actor = game.active_player;
-    let (unit, from) = game
+    let unit = game
         .units
         .iter()
         .find(|(_, u)| u.owner == actor && u.kind == "warrior")
-        .map(|(id, u)| (id, u.plot))
+        .map(|(id, _)| id)
         .unwrap();
-    let to = game
-        .board
-        .neighbors(from)
-        .into_iter()
-        .find(|p| {
-            game.board.get(*p).is_some_and(|t| {
-                matches!(t.terrain, Terrain::Grassland | Terrain::Plains) && t.city.is_none()
-            }) && !game.units.iter().any(|(_, u)| u.plot == *p)
-                && c6_sim::geography::natural_wonder_at(&game, *p).is_none()
-        })
+    let (enemy, rival) = game
+        .units
+        .iter()
+        .find(|(_, u)| u.owner != actor && u.kind == "warrior")
+        .map(|(id, u)| (id, u.owner))
         .unwrap();
+    let [from, to, rival_start] = [26, 27, 33].map(PlotId);
+    game.board = Board::new(12, 5, false, Plot::default());
+    game.systems = Default::default();
+    for (_, unit) in game.units.iter_mut() {
+        unit.plot = if unit.owner == actor {
+            from
+        } else {
+            rival_start
+        };
+    }
+    for (_, player) in game.players.iter_mut() {
+        player.visible.clear();
+        player.discovered.clear();
+        player.known_plots.clear();
+        player.known_cliff_edges.clear();
+    }
+    game.players.get_mut(actor).unwrap().met.insert(rival);
+    game.players.get_mut(rival).unwrap().met.insert(actor);
+
+    // The banks are outside opening sight. From the obstruction, the rival can see Plot 29.
+    let rivers = [RiverId(1), RiverId(2)];
+    assert!(game.board.set_river_id(PlotId(29), PlotId(30), rivers[0]));
+    assert!(game.board.set_river_id(PlotId(29), PlotId(41), rivers[1]));
+    refresh_visibility(&rules, &mut game);
+    assert!(game.systems.geography.river_names.is_empty());
     let player = game.players.get_mut(actor).unwrap();
     player.visible.remove(&to);
     player.discovered.remove(&to);
@@ -310,12 +337,6 @@ fn hidden_obstruction_is_an_accepted_stopped_order_not_a_legal_list_probe() {
         .known_cliff_edges
         .retain(|&(a, b), _| a != to && b != to);
     let free = Simulator::new(rules.clone(), game.clone()).unwrap();
-    let enemy = game
-        .units
-        .iter()
-        .find(|(_, u)| u.owner != actor && u.kind == "warrior")
-        .map(|(id, _)| id)
-        .unwrap();
     game.units.get_mut(enemy).unwrap().plot = to;
     let mut blocked = Simulator::new(rules, game).unwrap();
     let command = Command::MoveUnit { unit, to };
@@ -340,12 +361,10 @@ fn hidden_obstruction_is_an_accepted_stopped_order_not_a_legal_list_probe() {
     assert!(revealed.execute(actor, command.clone()).is_err());
     assert_eq!(revealed.snapshot_json().unwrap(), before);
 
-    // The relocated rival sees two unnamed Rivers when the action publishes sight.
     let mut expected_rng = blocked.game.rng.clone();
-    expected_rng.gameplay.next_u64();
-    expected_rng.gameplay.next_u64();
-    let river_names = blocked.game.systems.geography.river_names.clone();
-    let rival = blocked.game.units.get(enemy).unwrap().owner;
+    for _ in rivers {
+        expected_rng.gameplay.next_u64();
+    }
     let allowance = blocked.game.units.get(unit).unwrap().movement;
     let report = blocked.execute(actor, command).unwrap();
     let movement = report.movement.unwrap();
@@ -362,16 +381,11 @@ fn hidden_obstruction_is_an_accepted_stopped_order_not_a_legal_list_probe() {
             .discovered
             .contains(&to)
     );
-    let discovered_rivers: Vec<_> = blocked
-        .game
-        .systems
-        .geography
-        .river_names
-        .iter()
-        .filter(|(id, _)| !river_names.contains_key(id))
-        .map(|(_, name)| name.discoverer)
-        .collect();
-    assert_eq!(discovered_rivers, [rival, rival]);
+    let names = &blocked.game.systems.geography.river_names;
+    assert_eq!(names.len(), rivers.len());
+    for river in rivers {
+        assert_eq!(names[&river].discoverer, rival);
+    }
     assert_eq!(blocked.game.rng, expected_rng);
     validate_game(&blocked.rules, &blocked.game).unwrap();
 }

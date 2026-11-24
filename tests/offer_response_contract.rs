@@ -511,6 +511,15 @@ fn deal_unit(game: &mut Game, owner: PlayerId, plot: u32, kind: &str) -> UnitId 
     id
 }
 
+fn prefer_first_city_fallback(game: &mut Game) -> PlotId {
+    // Wheat gives this second-ring plot priority outside both returning cities' first rings.
+    let plot = PlotId(3);
+    let tile = game.board.get_mut(plot).unwrap();
+    tile.terrain = Terrain::Grassland;
+    tile.resource = Some("wheat".into());
+    plot
+}
+
 fn accept_city_deal(
     rules: Ruleset,
     mut game: Game,
@@ -556,6 +565,7 @@ fn reciprocal_city_deal_checks_final_ownership_and_same_deal_open_borders() {
     // Keep the returned city's garrison plot outside the second city's first ring.
     let second = deal_city(&mut game, proposer, 19, &[18]);
     let returned = deal_city(&mut game, recipient, 24, &[25]);
+    let fallback = prefer_first_city_fallback(&mut game);
     let first_garrison = deal_unit(&mut game, proposer, 9, "warrior");
     let second_garrison = deal_unit(&mut game, proposer, 19, "warrior");
     let recipient_unit = deal_unit(&mut game, recipient, 10, "warrior");
@@ -568,7 +578,7 @@ fn reciprocal_city_deal_checks_final_ownership_and_same_deal_open_borders() {
     unit.standing_order = StandingOrder::Sleep;
     let movement = unit.movement;
 
-    // Plot 18 blocks the first city, and Plot 17 blocks the returned city.
+    // Plot 18 forces the first city to claim the Wheat. Plot 17 blocks the returned city.
     let (game, events) = accept_city_deal(
         rules,
         game,
@@ -591,6 +601,13 @@ fn reciprocal_city_deal_checks_final_ownership_and_same_deal_open_borders() {
     ] {
         assert_eq!(game.cities.get(city).unwrap().owner, owner);
     }
+    assert!(
+        game.cities
+            .get(first)
+            .unwrap()
+            .territory
+            .contains(&fallback)
+    );
     for (id, plot) in [
         (first_garrison, 9),
         (second_garrison, 19),
@@ -761,10 +778,11 @@ fn stock_city_deal_keeps_its_luxury_and_access_when_the_source_transfers() {
     let (recipient, proposer) = (PlayerId(0), PlayerId(1));
     let transferred = deal_city(&mut game, proposer, 9, &[]);
     let returned = deal_city(&mut game, recipient, 17, &[]);
+    let fallback = prefer_first_city_fallback(&mut game);
     game.board.get_mut(PlotId(17)).unwrap().resource = Some("diamonds".into());
     let garrison = deal_unit(&mut game, proposer, 9, "warrior");
 
-    // Plot 17 blocks the first city. Its new borders then block three adjacent
+    // Plot 17 forces the first city to claim the Wheat. Its borders block three adjacent
     // claims of the returning city at Plot 17.
     let (game, events) = accept_city_deal(
         rules,
@@ -782,6 +800,10 @@ fn stock_city_deal_keeps_its_luxury_and_access_when_the_source_transfers() {
         4,
     );
 
+    let city = game.cities.get(transferred).unwrap();
+    assert_eq!(city.owner, recipient);
+    assert!(city.territory.contains(&fallback));
+    assert_eq!(game.cities.get(returned).unwrap().owner, proposer);
     assert_eq!(game.systems.diplomacy.treaties.len(), 2);
     assert_eq!(game.units.get(garrison).unwrap().plot, PlotId(9));
     assert!(
