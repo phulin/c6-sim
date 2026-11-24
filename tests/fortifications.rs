@@ -1185,7 +1185,8 @@ fn city_defense_wounds_the_strongest_eligible_garrison_before_comparing_history(
 #[test]
 fn authored_placed_encampment_blocks_entry_and_recovers_ranged_damage() {
     let (mut s, _, c, d, _) = fixture();
-    std::sync::Arc::make_mut(&mut s.rules).id = "authored-fortifications".into();
+    s.game.ruleset_id = "authored-fortifications".into();
+    std::sync::Arc::make_mut(&mut s.rules).id = s.game.ruleset_id.clone();
     let plot = s.game.districts.get(d).unwrap().plot;
     s.game.districts.get_mut(d).unwrap().construction = production::ConstructionStatus::Placed;
     let from = s
