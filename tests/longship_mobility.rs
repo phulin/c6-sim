@@ -248,11 +248,14 @@ fn rules_admission_preserves_condition_specific_domains_and_checked_amounts() {
 fn policy_stacks_and_transfer_or_upgrade_never_grants_midturn_movement() {
     let mut s = fixture();
     let id = add(&mut s, "viking_longship");
+    let reserve = add(&mut s, "galley");
+    s.game.units.get_mut(reserve).unwrap().plot = PlotId(100);
     s.game.board.get_mut(PlotId(0)).unwrap().owner = Some(A);
     let p = s.game.players.get_mut(A).unwrap();
     p.government = "democracy".into();
     p.government_history = c6_sim::government::initial_history(&p.government);
-    p.last_adopted_government_by_tier = c6_sim::government::initial_tier_history(&s.rules, &p.government);
+    p.last_adopted_government_by_tier =
+        c6_sim::government::initial_tier_history(&s.rules, &p.government);
     p.civics.insert("mercantilism".into());
     p.policies.insert("logistics".into());
     configuration_fixture::repair(&mut s, A);

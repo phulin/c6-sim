@@ -138,6 +138,7 @@ fn capability_transfer_formation_fresh_identity_and_rewards() {
     let (s, a, b) = scenario(20, 1);
     let mut r = (*s.rules).clone();
     let mut g = s.game;
+    let reserve = unit(&mut g, 0, "galley", PlotId(100), 100);
     let custom = r.units["sea_dog"].clone();
     r.units.insert("custom_raider".into(), custom);
     g.units.get_mut(a).unwrap().kind = "custom_raider".into();
@@ -160,7 +161,10 @@ fn capability_transfer_formation_fresh_identity_and_rewards() {
         game: g,
     };
     attack(&mut s, a, b);
-    let captured = prizes(&s, a);
+    let captured: Vec<_> = prizes(&s, a)
+        .into_iter()
+        .filter(|&(id, _)| id != reserve)
+        .collect();
     assert_eq!(captured.len(), 1);
     let (id, u) = captured[0];
     assert_ne!(id, b);
