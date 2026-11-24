@@ -385,7 +385,7 @@ pub(super) struct PublicationChanges {
 }
 
 impl PublicationChanges {
-    fn full() -> Self {
+    pub(super) fn full() -> Self {
         Self {
             full: true,
             ..Self::default()

@@ -3,7 +3,7 @@ use std::sync::Arc;
 use c6_sim::action_space::resolves;
 use c6_sim::{
     Command, MovementPoints, Simulator,
-    engine::{Report, transfer_city},
+    engine::{AttackMode, AttackTarget, Report, transfer_city},
     ids::{PlayerId, PlotId, UnitId},
     model::{Game, OriginalVegetation, Phase, PlayerKind, StandingOrder, Terrain, Unit},
     rules::Ruleset,
@@ -247,6 +247,49 @@ fn capturing_the_last_builder_defeats_its_unfounded_owner() {
     assert!(sim.game.units.iter().any(|(_, unit)| {
         unit.owner == ACTOR && unit.kind == "builder" && unit.plot == CAPTURE && unit.charges == 3
     }));
+}
+
+#[test]
+fn losing_the_last_warrior_while_attacking_advances_to_the_next_player() {
+    let mut sim = fixture(Ruleset::stock());
+    let settler = starting_unit(&sim, ACTOR, "settler");
+    sim.execute(ACTOR, Command::DisbandUnit { unit: settler })
+        .unwrap();
+    let last_unit = starting_unit(&sim, ACTOR, "warrior");
+    sim.game.units.get_mut(last_unit).unwrap().hp = 1;
+    let defender = starting_unit(&sim, RIVAL, "warrior");
+    let defending_unit = sim.game.units.get_mut(defender).unwrap();
+    defending_unit.plot = CAPTURE;
+    defending_unit.movement = MovementPoints::ZERO;
+    refresh_visibility(&sim.rules, &mut sim.game);
+
+    let report = sim
+        .execute(
+            ACTOR,
+            Command::Attack {
+                mode: AttackMode::Melee,
+                attacker: last_unit,
+                target: AttackTarget::Unit(defender),
+            },
+        )
+        .unwrap();
+
+    assert!(!sim.game.players.get(ACTOR).unwrap().alive);
+    assert!(!sim.game.units.contains(last_unit));
+    assert_eq!((report.round, report.next_player), (1, Some(RIVAL)));
+    assert_eq!(sim.game.active_player, RIVAL);
+    assert!(sim.game.units.get(defender).unwrap().movement > MovementPoints::ZERO);
+    let battle = report
+        .events
+        .iter()
+        .position(|e| e.starts_with("Attack dealt"));
+    let next_turn = report.events.iter().position(|e| e == "Turn 1 player 1");
+    assert!(
+        battle
+            .zip(next_turn)
+            .is_some_and(|(battle, next)| battle < next)
+    );
+    Simulator::from_snapshot_json(sim.rules.clone(), &sim.snapshot_json().unwrap()).unwrap();
 }
 
 #[test]

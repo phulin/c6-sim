@@ -796,23 +796,36 @@ impl Simulator {
             _ => None,
         };
         let resume_routes = routes::resolves_gate(rules, game, actor, &action);
+        let activation_rules =
+            compiled.map(|(research, catalog)| (research, catalog.improvements()));
         publication.start(game, &changes);
         let actions::AppliedAction {
             mut events,
             movement,
-        } = actions::apply(
-            rules,
-            game,
-            actor,
-            action,
-            compiled.map(|(research, catalog)| (research, catalog.improvements())),
-        );
+        } = actions::apply(rules, game, actor, action, activation_rules);
         if let Some(unit) = routed_unit {
             routes::advance(rules, game, unit, &mut events, publication);
         }
         publication.publish(rules, game, &mut events, None, changes);
-        if resume_routes || (opening_turn, actor) != (game.turn, game.active_player) {
-            routes::advance_activation(rules, game, &mut events, publication);
+        let mut resume_routes =
+            resume_routes || (opening_turn, actor) != (game.turn, game.active_player);
+        loop {
+            if resume_routes {
+                routes::advance_activation(rules, game, &mut events, publication);
+            }
+            let active = game.active_player;
+            if rules.id != crate::content::STOCK_RULESET_ID
+                || game.phase != Phase::Decisions
+                || game.players.get(active).unwrap().alive
+            {
+                break;
+            }
+            // Finish the outgoing command before settling the incoming player's upkeep.
+            let changes = events::PublicationChanges::full();
+            publication.start(game, &changes);
+            turn::advance_after_activation(rules, game, active, &mut events, activation_rules);
+            publication.publish(rules, game, &mut events, None, changes);
+            resume_routes = true;
         }
         Ok(Report {
             movement: movement.map(|attempt| attempt.finish(rules, game)),
