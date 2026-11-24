@@ -266,12 +266,15 @@ impl<'a> Facts<'a> {
     }
 
     pub fn protected(self, rules: &Ruleset, tile: &Plot, plot: PlotId) -> bool {
+        if rules.id == STOCK_RULESET_ID {
+            return self.visible(plot)
+                && super::stock_neutral_defensive_district_blocks_entry(
+                    rules, self.game, self.actor, plot, tile,
+                );
+        }
         let Some(owner) = tile.owner.filter(|owner| *owner != self.actor()) else {
             return false;
         };
-        if rules.id == STOCK_RULESET_ID && self.at_war(owner) {
-            return false;
-        }
         let Self { game, .. } = self;
 
         self.visible_or_owned_district(plot)

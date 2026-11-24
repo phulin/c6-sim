@@ -1161,6 +1161,23 @@ pub(crate) fn stock_enemy_defensive_district<'a>(
     (district.plot == plot && super::at_war(game, actor, city.owner)).then_some(district)
 }
 
+pub(super) fn stock_neutral_defensive_district_blocks_entry(
+    rules: &Ruleset,
+    game: &Game,
+    actor: PlayerId,
+    plot: PlotId,
+    tile: &Plot,
+) -> bool {
+    defensible_district_on_tile(rules, game, tile)
+        .filter(|district| district.plot == plot)
+        .and_then(|district| game.cities.get(district.city))
+        .is_some_and(|city| {
+            city.owner != actor
+                && !super::at_war(game, actor, city.owner)
+                && tactics::historical_district_base_strength(game, city) > 0
+        })
+}
+
 pub(crate) fn garrison_depleted(district: &crate::model::District) -> bool {
     district
         .fortification

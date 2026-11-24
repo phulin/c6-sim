@@ -3020,18 +3020,42 @@ fn intercepted_air_strike_damages_defenses_while_an_intercepted_bomber_device_do
 #[test]
 fn foreign_open_borders_still_blocked_and_generic_district_is_not_combat_target() {
     let (mut s, _, c, d, _) = fixture();
+    let actor = PlayerId(0);
+    let rival = PlayerId(1);
     let plot = s.game.districts.get(d).unwrap().plot;
-    let from = s.game.board.neighbors(plot)[0];
-    let a = unit(&mut s, 0, "warrior", from);
-    s.game
-        .diplomacy
-        .relation_mut(PlayerId(0), PlayerId(1))
-        .at_war = false;
-    s.game
-        .diplomacy
-        .relation_mut(PlayerId(0), PlayerId(1))
-        .open_borders = true;
-    assert!(!c6_sim::query::can_enter(&s.rules, &s.game, a, plot));
+    let from = unowned_encampment_approach(&s, plot);
+    let a = unit(&mut s, actor.0, "warrior", from);
+    let relation = s.game.diplomacy.relation_mut(actor, rival);
+    relation.at_war = false;
+    relation.open_borders = true;
+    activate(&mut s, actor);
+    let step = Command::MoveUnit { unit: a, to: plot };
+    for (hp, placed, pillaged) in [
+        (100, false, false),
+        (0, false, false),
+        (100, true, false),
+        (0, false, true),
+    ] {
+        f::set_inner(&mut s.game, S::District(d), hp);
+        let district = s.game.districts.get_mut(d).unwrap();
+        district.construction = if placed {
+            production::ConstructionStatus::Placed
+        } else {
+            production::ConstructionStatus::Complete
+        };
+        district.pillaged = pillaged;
+        let player = s.player_view().unwrap();
+        assert!(!c6_sim::query::can_enter(&s.rules, &s.game, a, plot));
+        assert!(!player.move_unit_destinations(a).contains(&plot));
+        assert!(player.plan_move_to(a, plot).is_none());
+        assert!(s.validate(actor, &step).is_err());
+    }
+    s.game.systems.tactics.strongest_melee.insert(rival, 10);
+    assert!(c6_sim::query::can_enter(&s.rules, &s.game, a, plot));
+    let player = s.player_view().unwrap();
+    assert!(player.move_unit_destinations(a).contains(&plot));
+    assert_eq!(player.plan_move_to(a, plot), Some(vec![plot]));
+    s.validate(actor, &step).unwrap();
     assert!(
         s.validate(
             PlayerId(0),

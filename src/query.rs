@@ -2598,16 +2598,16 @@ fn assess_entry_for(
     }) {
         return Entry::Known(Landing::Blocked);
     }
+    let fortification_blocks_entry = if rules.id == crate::content::STOCK_RULESET_ID {
+        movement::stock_neutral_defensive_district_blocks_entry(rules, game, u.owner, to, p)
+    } else {
+        crate::fortifications::blocks_entry(game, u.owner, to)
+    };
     let capabilities = movement_capabilities(rules, game, id);
     if crate::cliffs::blocked_for(rules, game, u, to)
         || d.domain == Domain::Sea && !crate::canals::naval_edge(rules, game, u.plot, to)
         || !crate::geography::passable(game, to)
-        || crate::fortifications::blocks_entry(game, u.owner, to)
-            && (rules.id != crate::content::STOCK_RULESET_ID
-                || p.district
-                    .and_then(|id| game.districts.get(id))
-                    .and_then(|district| game.cities.get(district.city))
-                    .is_some_and(|city| !at_war(game, u.owner, city.owner)))
+        || fortification_blocks_entry
         || p.city
             .and_then(|id| game.cities.get(id))
             .is_some_and(|c| c.owner != u.owner)
