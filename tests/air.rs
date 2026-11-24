@@ -3541,6 +3541,71 @@ fn airlift_covers_both_city_center_neighborhoods_without_duplicate_orders() {
 }
 
 #[test]
+fn airlift_applies_entry_fortification_to_each_member_at_an_intact_fort() {
+    use c6_sim::{MovementPoints, tactics};
+
+    let (mut rules, mut game) = fixture();
+    let actor = PlayerId(0);
+    let source = airport(&mut game, 0, 2, 4);
+    let destination = airport(&mut game, 0, 8, 10);
+    let departure = PlotId(3);
+    let landing = PlotId(9);
+    for (airport, plot) in [(source, departure), (destination, landing)] {
+        let city = game.districts.get(airport).unwrap().city;
+        game.cities.get_mut(city).unwrap().territory.insert(plot);
+        game.board.get_mut(plot).unwrap().owner = Some(actor);
+    }
+    let soldier = unit(&mut game, 0, "warrior", departure.0);
+    let builder = unit(&mut game, 0, "builder", departure.0);
+    tactics::apply(
+        &rules,
+        &mut game,
+        actor,
+        tactics::Command::LinkEscort {
+            military: soldier,
+            civilian: builder,
+        },
+    );
+    game.players
+        .get_mut(actor)
+        .unwrap()
+        .civics
+        .insert("rapid_deployment".into());
+    configuration_fixture::repair_state(&mut rules, &mut game, actor);
+    let mover = game.units.get_mut(soldier).unwrap();
+    mover.standing_order = StandingOrder::Fortify;
+    mover.fortified = true;
+    mover.fortified_turns = 1;
+    let rules = Arc::new(rules);
+    let order = airlift_order(soldier, destination, landing.0);
+    for (pillaged, fortified_turns) in [(false, 2), (true, 0)] {
+        let mut sim = Simulator {
+            rules: rules.clone(),
+            game: game.clone(),
+        };
+        sim.game.board.get_mut(landing).unwrap().improvement = Some(Improvement {
+            kind: "fort".into(),
+            pillaged,
+        });
+        c6_sim::visibility::refresh_visibility(&sim.rules, &mut sim.game);
+        assert!(air_orders(&sim, soldier).contains(&order));
+        sim.execute(actor, Core::System(SystemCommand::Air(order.clone())))
+            .unwrap();
+        for id in [soldier, builder] {
+            let mover = sim.game.units.get(id).unwrap();
+            assert_eq!(mover.plot, landing);
+            assert_eq!(mover.movement, MovementPoints::ZERO);
+            assert_eq!(mover.standing_order, StandingOrder::None);
+            assert!(!mover.fortified);
+            assert_eq!(
+                mover.fortified_turns, fortified_turns,
+                "pillaged={pillaged}"
+            );
+        }
+    }
+}
+
+#[test]
 fn airlift_is_discovered_and_transports_a_linked_land_formation_with_fractional_movement() {
     use c6_sim::{
         MovementPoints,

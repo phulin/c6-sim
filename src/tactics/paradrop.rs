@@ -607,6 +607,11 @@ pub(crate) fn apply_prepared(rules: &Ruleset, game: &mut Game, plan: Plan) -> Ve
         }
         super::update_recovery_after_action(game, plan.unit);
         super::place_moving_unit(game, plan.unit, plan.to, MovementPoints::ZERO, false);
+        let fortified_turns = super::stock_entry_fortification_turns(rules, game, plan.to);
+        game.units
+            .get_mut(plan.unit)
+            .expect("placed Paradrop unit")
+            .fortified_turns = fortified_turns;
         super::mark_escort_movement(rules, game, plan.unit);
     } else {
         move_escort(rules, game, plan.unit, plan.to, MovementPoints::ZERO);

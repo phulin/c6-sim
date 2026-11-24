@@ -176,6 +176,39 @@ fn friendly_launch_uses_wrapped_hex_range_and_the_engine_movement_result() {
 }
 
 #[test]
+fn paradrop_applies_entry_fortification_only_for_an_intact_fort() {
+    for (pillaged, fortified_turns) in [(false, 2), (true, 0)] {
+        let (mut sim, unit) = fixture(false);
+        sim.game.board.get_mut(FROM).unwrap().owner = Some(ACTOR);
+        let landing = sim.game.board.get_mut(ADJACENT).unwrap();
+        landing.owner = Some(ACTOR);
+        landing.improvement = Some(Improvement {
+            kind: "fort".into(),
+            pillaged,
+        });
+        let mover = sim.game.units.get_mut(unit).unwrap();
+        mover.standing_order = StandingOrder::Fortify;
+        mover.fortified = true;
+        mover.fortified_turns = 1;
+        show_all(&mut sim);
+        allowed(&sim, unit, ADJACENT, true);
+
+        let report = sim.execute(ACTOR, paradrop(unit, ADJACENT)).unwrap();
+        assert_eq!(
+            report.movement.unwrap().result,
+            MovementResult::Moved { to: ADJACENT }
+        );
+        let mover = sim.game.units.get(unit).unwrap();
+        assert_eq!(mover.standing_order, StandingOrder::None);
+        assert!(!mover.fortified);
+        assert_eq!(
+            mover.fortified_turns, fortified_turns,
+            "pillaged={pillaged}"
+        );
+    }
+}
+
+#[test]
 fn owned_airfields_enable_adjacent_and_direct_launches_up_to_twelve() {
     let (mut sim, unit) = fixture(false);
     show_all(&mut sim);
