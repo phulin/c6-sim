@@ -1,3 +1,6 @@
+#[allow(dead_code)]
+mod stock_candidates;
+
 use super::resource_options::stock_feature_blocks_deposit;
 use crate::{
     civilization::{StartBias, StartBiasTier, TieredStartBias},
