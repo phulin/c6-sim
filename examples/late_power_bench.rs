@@ -37,6 +37,7 @@ fn fixture(rules: &Ruleset) -> Game {
         ruleset_id: rules.id.clone(),
         seed: 42,
         map_seed: None,
+        teams_share_visibility: true,
         turn: 225,
         active_player: ACTOR,
         phase: Default::default(),
