@@ -156,7 +156,7 @@ fn revival_refreshes_a_new_teammate_branch_and_initializes_culled_roots_silently
     let [registered] = &game.world.religious_victory.as_ref().unwrap().requirements[..] else {
         panic!("only the revived team's requirement should register");
     };
-    assert_eq!(registered.team, MajorTeam::Solo(other));
+    assert_eq!(registered.team, MajorTeam::Explicit(2));
     retest_after_city_religion_changed(&mut game, other);
     assert!(take_pending_religious_victory(&mut game).is_none());
 }

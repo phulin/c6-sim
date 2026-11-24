@@ -321,6 +321,9 @@ fn legacy_snapshot_starts_silent_and_requires_a_new_crossing() {
 #[test]
 fn migrating_a_diplomatic_cache_preserves_its_pending_crossing() {
     let (rules, mut game) = fixture(2, [VictoryKind::Culture, VictoryKind::Diplomacy]);
+    for player in [A, B] {
+        game.players.get_mut(player).unwrap().team = None;
+    }
     game.players.get_mut(A).unwrap().diplomatic_victory_points = 20;
     let sim = Simulator::new(rules.clone(), game).unwrap();
     let mut legacy: serde_json::Value =

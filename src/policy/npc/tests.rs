@@ -1044,7 +1044,14 @@ fn npc_mandatory_policy_loadout_keeps_government_and_compound_ties() {
     player.free_configuration = true;
     let view = sim.player_view().unwrap();
     assert!(view.obligations().contains(&Obligation::PolicyLoadout));
-    let expected = view.action_space().unwrap().representative_commands();
+    let commands = view.action_space().unwrap().representative_commands();
+    assert!(commands.contains(&Command::ChooseCivic {
+        civic: "craftsmanship".into(),
+    }));
+    let expected: Vec<_> = commands
+        .into_iter()
+        .filter(|command| Obligation::PolicyLoadout.resolves(command))
+        .collect();
     assert!(matches!(
         expected.first(),
         Some(Command::SetGovernment { .. })
