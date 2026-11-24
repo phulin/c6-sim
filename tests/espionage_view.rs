@@ -1424,8 +1424,14 @@ fn borrowed_relocations_and_missions_follow_current_and_remembered_control() {
 
     establish(&sim.rules, &mut sim.game, spy, away);
     // A transfer to a third party outside sight is unknown to the spy.
-    sim.game.cities.get_mut(away).unwrap().owner = PlayerId(2);
-    sim.game.board.get_mut(target).unwrap().owner = Some(PlayerId(2));
+    let barbarian = sim
+        .game
+        .players
+        .iter()
+        .find_map(|(id, player)| (player.kind == PlayerKind::Barbarian).then_some(id))
+        .unwrap();
+    sim.game.cities.get_mut(away).unwrap().owner = barbarian;
+    sim.game.board.get_mut(target).unwrap().owner = Some(barbarian);
     assert!(
         sim.player_view()
             .unwrap()

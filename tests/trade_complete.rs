@@ -214,6 +214,7 @@ fn launch_moves_immediately_and_later_steps_run_on_owner_closing() {
     sim.execute(actor, EngineCommand::EndTurn).unwrap();
     assert_eq!(sim.game.units.get(trader).unwrap().plot, PlotId(1));
     sim.execute(other, EngineCommand::EndTurn).unwrap();
+    super::end_free_cities_turn(&mut sim);
     assert_eq!(sim.game.active_player, actor);
     assert_eq!(sim.game.trade_routes.get(route).unwrap().elapsed_turns, 1);
     let unit = sim.game.units.get(trader).unwrap();
@@ -353,7 +354,8 @@ fn final_route_step_credits_income_before_releasing_the_original_trader() {
 
     let next = rate(&sim);
     assert!(next < first);
-    let report = sim.execute(other, EngineCommand::EndTurn).unwrap();
+    sim.execute(other, EngineCommand::EndTurn).unwrap();
+    let report = super::end_free_cities_turn(&mut sim);
     assert_eq!(sim.game.turn, start_turn + 24);
     assert_eq!(progress(&sim), before + first + next);
     assert!(!sim.game.units.get(trader).unwrap().movement.is_empty());

@@ -318,6 +318,7 @@ fn incoming_budget_counts_nuclear_maintenance_and_existing_debt() {
     assert!(sim.game.units.contains(unit));
     let rival = sim.game.active_player;
     sim.execute(rival, Command::EndTurn).unwrap();
+    super::end_free_cities_turn(&mut sim);
 
     assert_eq!(sim.game.active_player, OWNER);
     assert_eq!(sim.game.players.get(OWNER).unwrap().gold.cents(), 0);
@@ -494,6 +495,7 @@ fn expiring_installment_counts_at_first_tax_and_survives_snapshot() {
     let mut resumed = Simulator::from_snapshot_json(sim.rules.clone(), &saved).unwrap();
     for s in [&mut sim, &mut resumed] {
         s.execute(PlayerId(1), Command::EndTurn).unwrap();
+        super::end_free_cities_turn(s);
         assert_eq!(s.game.active_player, OWNER);
         assert_eq!(s.game.players.get(OWNER).unwrap().gold.cents(), 0);
         assert!(!s.game.units.contains(first));
@@ -588,6 +590,7 @@ fn underfunded_installment_credits_the_recipient_on_its_own_tax() {
     sim.game.cities.get_mut(city).unwrap().modifiers.pop();
     sim.game.players.get_mut(OWNER).unwrap().gold.set_cents(0);
     sim.execute(recipient, Command::EndTurn).unwrap();
+    super::end_free_cities_turn(&mut sim);
     assert_eq!(sim.game.players.get(OWNER).unwrap().gold.cents(), 0);
     assert_eq!(c6_sim::bankruptcy::amenity_penalty(&sim.game, OWNER), 2);
     assert_eq!(
@@ -981,6 +984,7 @@ fn only_settler_disbanding_rechecks_stock_defeat_for_a_cityless_major() {
         ] {
             sim.execute(rival, command).unwrap();
         }
+        super::end_free_cities_turn(&mut sim);
         assert!(!sim.game.units.contains(unit));
         assert_eq!(sim.game.players.get(OWNER).unwrap().alive, remains_alive);
         assert_eq!(sim.game.units.contains(survivor), remains_alive);
@@ -1123,7 +1127,7 @@ fn stock_barbarians_pay_neither_gold_nor_strategic_upkeep() {
 #[test]
 fn free_city_defenders_and_buildings_do_not_create_a_sovereign_gold_budget() {
     let mut sim = fixture();
-    let owner = npc_owner(&mut sim, c6_sim::model::PlayerKind::FreeCities);
+    let owner = super::free_cities(&sim.game);
     let city = npc_city(&mut sim, owner);
     let plot = sim.game.cities.get(city).unwrap().plot;
     let unit = add(&mut sim, owner, "archer", plot);
@@ -1229,7 +1233,8 @@ fn disbanding_a_nonsettler_does_not_recheck_stock_city_state_defeat() {
 
     let rival = PlayerId(1);
     sim.game.active_player = rival;
-    let report = sim.execute(rival, Command::EndTurn).unwrap();
+    sim.execute(rival, Command::EndTurn).unwrap();
+    let report = super::end_free_cities_turn(&mut sim);
 
     let disband = format!(
         "Bankruptcy disbanded unit {} for player {}",

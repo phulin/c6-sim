@@ -248,7 +248,8 @@ fn bronze_working_activation_credits_unworked_iron_once_before_recurring_income(
     )
     .unwrap();
     configuration_fixture::repair(&mut sim, other);
-    let report = sim.execute(other, Command::EndTurn).unwrap();
+    sim.execute(other, Command::EndTurn).unwrap();
+    let report = super::end_free_cities_turn(&mut sim);
     assert!(
         report
             .events
@@ -273,6 +274,7 @@ fn bronze_working_activation_credits_unworked_iron_once_before_recurring_income(
     sim.execute(actor, Command::EndTurn).unwrap();
     assert_eq!(iron(&sim, actor), cap);
     sim.execute(other, Command::EndTurn).unwrap();
+    super::end_free_cities_turn(&mut sim);
     assert_eq!(iron(&sim, actor), cap + 2);
 }
 

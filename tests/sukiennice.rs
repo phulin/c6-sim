@@ -38,12 +38,14 @@ fn fixture(width: u32) -> (Ruleset, Game, CityId, CityId, UnitId) {
         p.known_plots.clear();
         p.cities.clear();
         p.capital = None;
-        p.civilization = "america".into();
-        p.leader = "teddy_roosevelt".into();
         p.visible = g.board.ids().collect();
         p.discovered = (*p.visible).clone();
-        p.civics.insert("foreign_trade".into());
-        p.met.insert(PlayerId(1 - id.0));
+        if p.kind == PlayerKind::Major {
+            p.civilization = "america".into();
+            p.leader = "teddy_roosevelt".into();
+            p.civics.insert("foreign_trade".into());
+            p.met.insert(PlayerId(1 - id.0));
+        }
     }
     let a = city(&mut g, PlayerId(0), PlotId(0));
     let b = city(&mut g, PlayerId(0), PlotId(width - 1));
@@ -379,6 +381,8 @@ fn ordinary_activation_settles_bonus_once_and_preserves_rng() {
             sim.execute(actor, EngineCommand::EndTurn).unwrap();
             baseline.execute(actor, EngineCommand::EndTurn).unwrap();
         }
+        super::end_free_cities_turn(&mut sim);
+        super::end_free_cities_turn(&mut baseline);
         assert_eq!(
             sim.game.players.get(PlayerId(0)).unwrap().gold.cents()
                 - baseline.game.players.get(PlayerId(0)).unwrap().gold.cents(),

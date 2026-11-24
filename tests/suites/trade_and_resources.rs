@@ -3,6 +3,13 @@
     reason = "Case modules load fixtures through their existing paths"
 )]
 
+use c6_sim::{
+    Command, Simulator,
+    engine::Report,
+    ids::PlayerId,
+    model::{Game, PlayerKind},
+};
+
 #[path = "../bankruptcy.rs"]
 mod bankruptcy;
 #[path = "../bilateral_trade.rs"]
@@ -27,3 +34,15 @@ mod strategic_resource_game_speed;
 mod sukiennice;
 #[path = "../trade_complete.rs"]
 mod trade_complete;
+
+fn free_cities(game: &Game) -> PlayerId {
+    game.players
+        .iter()
+        .find_map(|(id, player)| (player.kind == PlayerKind::FreeCities).then_some(id))
+        .unwrap()
+}
+
+fn end_free_cities_turn(sim: &mut Simulator) -> Report {
+    sim.execute(free_cities(&sim.game), Command::EndTurn)
+        .unwrap()
+}

@@ -52,7 +52,7 @@ fn fixture_with_city_states(
         p.capital = None;
         p.visible = g.board.ids().collect();
         p.discovered = (*p.visible).clone();
-        if id.0 < 2 {
+        if p.kind == PlayerKind::Major {
             p.civilization = "america".into();
             p.leader = "teddy_roosevelt".into();
             p.civics.insert("foreign_trade".into());
@@ -61,7 +61,10 @@ fn fixture_with_city_states(
     }
     let a = city(&mut g, PlayerId(0), PlotId(0));
     let destination_owner = if city_states > 0 {
-        PlayerId(2)
+        g.players
+            .iter()
+            .find_map(|(id, player)| (player.kind == PlayerKind::CityState).then_some(id))
+            .unwrap()
     } else {
         PlayerId(0)
     };
@@ -411,6 +414,7 @@ fn destination_turn_credits_gold_and_culture_research_and_callback() {
     }
     let settle_destination = |sim: &mut Simulator| {
         sim.execute(PlayerId(1), EngineCommand::EndTurn).unwrap();
+        super::end_free_cities_turn(sim);
         sim.execute(
             PlayerId(0),
             EngineCommand::SetProduction {
@@ -631,7 +635,8 @@ fn assert_wisselbanken_endpoint_yields(sim: &Simulator, id: TradeRouteId, each: 
 #[test]
 fn wisselbanken_recomputes_both_route_endpoints_when_suzerainty_changes() {
     let (rules, mut game, origin, destination, trader) = fixture_with_city_states(5, 1);
-    let (actor, rival, city_state) = (PlayerId(0), PlayerId(1), PlayerId(2));
+    let (actor, rival) = (PlayerId(0), PlayerId(1));
+    let city_state = game.cities.get(destination).unwrap().owner;
     city(&mut game, rival, PlotId(2));
     for id in [actor, rival] {
         let player = game.players.get_mut(id).unwrap();

@@ -630,7 +630,12 @@ fn stock_deployment_handles_lost_destination_before_due() {
         Command::Travel { spy, city: away },
     );
     assert_eq!(upkeep(&game), opening_upkeep - spy_upkeep);
-    game.cities.get_mut(away).unwrap().owner = PlayerId(2);
+    let barbarian = game
+        .players
+        .iter()
+        .find_map(|(id, player)| (player.kind == PlayerKind::Barbarian).then_some(id))
+        .unwrap();
+    game.cities.get_mut(away).unwrap().owner = barbarian;
     espionage::reconcile(&rules, &mut game);
     assert!(matches!(
         game.systems.espionage.spies[&spy].status,
@@ -824,10 +829,12 @@ fn siphon_retains_the_highest_spy_sample_in_both_seat_orders() {
         let victim_gold = gold(&sim, defender);
         let income = budget_income(&sim, defender);
         let city_gold = query::city_yields(&sim.rules, &sim.game, city).gold;
+        let defender_turn = due + u32::from(defender < actor);
+        before_spy_opening(&mut sim, defender, defender_turn);
         end_activation(&mut sim);
         assert_eq!(
             (sim.game.turn, sim.game.active_player),
-            (due + u32::from(defender < actor), defender),
+            (defender_turn, defender),
         );
         let view = sim.player_view().unwrap();
         assert_eq!(view.player(), defender);
@@ -943,7 +950,8 @@ fn simultaneous_siphons_each_pay_out_and_share_the_city_income_cap() {
             .unwrap();
         }
         remaining -= withheld;
-        end_activation(&mut sim);
+        let next_turn = sim.game.turn + 1;
+        before_spy_opening(&mut sim, second, next_turn);
         end_activation(&mut sim);
         if sim.game.turn == due + 1 {
             sim.execute(
@@ -1016,10 +1024,12 @@ fn failed_and_recalled_siphons_leave_the_full_city_income() {
                 .unwrap();
             }
             let incoming = if outgoing == actor { defender } else { actor };
+            let opening_turn = sim.game.turn + u32::from(incoming < outgoing);
             let income = budget_income(&sim, incoming);
             let before = gold(&sim, incoming);
             let outgoing_gold = gold(&sim, outgoing);
-            if (sim.game.turn, outgoing) == (due - 1, defender) && !recall {
+            before_spy_opening(&mut sim, incoming, opening_turn);
+            if (opening_turn, incoming) == (due, actor) && !recall {
                 resolve_siphon(&mut sim, false, false);
             } else {
                 end_activation(&mut sim);
@@ -2595,6 +2605,11 @@ fn foment_unrest_at_zero_holds_with_nonnegative_loyalty_change() {
         let (rules, mut game, spy, home, target, _) = fixture();
         let actor = PlayerId(0);
         let host = PlayerId(1);
+        let free_cities = game
+            .players
+            .iter()
+            .find_map(|(id, player)| (player.kind == PlayerKind::FreeCities).then_some(id))
+            .unwrap();
         game.players.get_mut(host).unwrap().met.insert(actor);
         game.cities.get_mut(home).unwrap().population = home_population;
         let city = game.cities.get_mut(target).unwrap();
@@ -2636,23 +2651,14 @@ fn foment_unrest_at_zero_holds_with_nonnegative_loyalty_change() {
         let city = game.cities.get(target).unwrap();
         assert_eq!((city.owner, city.loyalty_units()), (host, delta));
         assert!(!game.systems.diplomacy.defections.contains_key(&target));
-        assert!(
-            !game
-                .players
-                .iter()
-                .any(|(_, player)| player.kind == PlayerKind::FreeCities)
-        );
+        assert!(game.players.get(free_cities).unwrap().cities.is_empty());
 
         if sign == 0 {
             game.cities.get_mut(home).unwrap().population = 30;
             assert!(diplomacy::loyalty_change(&rules, &game, target) < 0);
             game.turn += 1;
             diplomacy::settle_city_loyalty(&rules, &mut game, target);
-            let owner = game.cities.get(target).unwrap().owner;
-            assert_eq!(
-                game.players.get(owner).unwrap().kind,
-                PlayerKind::FreeCities
-            );
+            assert_eq!(game.cities.get(target).unwrap().owner, free_cities);
         }
     }
 }

@@ -40,12 +40,14 @@ fn base_fixture(width: u32) -> (Ruleset, Game, CityId, CityId, UnitId) {
         p.known_plots.clear();
         p.cities.clear();
         p.capital = None;
-        p.civilization = "america".into();
-        p.leader = "teddy_roosevelt".into();
         p.visible = g.board.ids().collect();
         p.discovered = (*p.visible).clone();
-        p.civics.insert("foreign_trade".into());
-        p.met.insert(PlayerId(1 - id.0));
+        if p.kind == PlayerKind::Major {
+            p.civilization = "america".into();
+            p.leader = "teddy_roosevelt".into();
+            p.civics.insert("foreign_trade".into());
+            p.met.insert(PlayerId(1 - id.0));
+        }
     }
     let a = city(&mut g, PlayerId(0), PlotId(0));
     let b = city(&mut g, PlayerId(0), PlotId(width - 1));
@@ -568,11 +570,7 @@ fn capture_policy_retains_third_party_and_removes_portuguese_and_free_city() {
         alive: true,
         ..Default::default()
     });
-    let free = g.players.insert(Player {
-        kind: PlayerKind::FreeCities,
-        alive: true,
-        ..Default::default()
-    });
+    let free = super::free_cities(&g);
     let base = g.clone();
     let mut rng = g.rng.clone();
     // The corner has three adjacent plots, leaving three picks for each major.
