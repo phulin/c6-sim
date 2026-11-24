@@ -1372,6 +1372,14 @@ fn stock_move_to_cannot_bypass_a_depleted_encampments_enemy_or_movement_checks()
         }
         if hidden {
             s.game.players.get_mut(actor).unwrap().visible.remove(&to);
+            assert_eq!(
+                s.player_view().unwrap().plan_move_to(mover, to),
+                Some(vec![to])
+            );
+            assert!(
+                s.validate(actor, &Command::MoveUnit { unit: mover, to })
+                    .is_ok()
+            );
         }
         let rng = s.game.rng.gameplay.clone();
         let movement = s.game.units.get(mover).unwrap().movement;
