@@ -891,6 +891,59 @@ pub fn anti_air_defense_bonus(game: &Game, id: UnitId) -> i32 {
     7 * i32::from(has_id(game, id, CockpitArmor) || has_id(game, id, EvasiveManeuvers))
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) struct StockRawCombatStrengths {
+    pub(crate) melee: i32,
+    pub(crate) ranged: i32,
+    pub(crate) bombard: i32,
+}
+
+impl StockRawCombatStrengths {
+    pub(crate) fn is_combat(self) -> bool {
+        self.melee > 0 || self.ranged > 0 || self.bombard > 0
+    }
+}
+
+/// Live stock strengths before encounter modifiers such as wounds and terrain.
+pub(crate) fn stock_raw_combat_strengths(
+    rules: &Ruleset,
+    game: &Game,
+    id: UnitId,
+    unit: &Unit,
+    definition: &UnitDef,
+) -> StockRawCombatStrengths {
+    // Religious definitions share the melee field with theological strength.
+    let melee = if definition.class == UnitClass::Religious {
+        0
+    } else {
+        query::unit_base_melee_defense(game, unit, definition)
+    };
+    let formation_bonus = formation_base_strength(game, id);
+    let owner_bonus = if formation_bonus > 0 && definition.domain != Domain::Sea {
+        game.players.get(unit.owner).map_or(0, |owner| {
+            crate::civilization::complete::formation_strength_bonus(
+                rules,
+                owner,
+                formation(game, id),
+            )
+        })
+    } else {
+        0
+    };
+    let with_formation = |base: i32, bonus| {
+        if base > 0 {
+            base.saturating_add(bonus)
+        } else {
+            base
+        }
+    };
+    StockRawCombatStrengths {
+        melee: with_formation(melee, formation_bonus + owner_bonus),
+        ranged: with_formation(definition.ranged, formation_bonus + owner_bonus),
+        bombard: with_formation(definition.bombard, formation_bonus),
+    }
+}
+
 /// Static strength belongs to unit statistics; conditional combat modifiers omit it.
 pub fn formation_strength(rules: &Ruleset, game: &Game, id: UnitId) -> i32 {
     let base = match formation(game, id) {

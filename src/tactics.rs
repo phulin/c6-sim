@@ -787,7 +787,7 @@ pub(crate) fn resolve_stock_movement_entry(
         captor,
         plot,
         surface,
-        |rules, _, unit| stock_movement_noncombat_unit(rules, unit),
+        |rules, _, _, unit| stock_movement_noncombat_unit(rules, unit),
         events,
     );
 }
@@ -806,7 +806,7 @@ pub(crate) fn resolve_stock_hostile_entry(
     id: UnitId,
     plot: PlotId,
     surface: Option<bool>,
-    is_noncombat: impl Fn(&Ruleset, &Game, &Unit) -> bool,
+    is_noncombat: impl Fn(&Ruleset, &Game, UnitId, &Unit) -> bool,
     events: &mut Vec<String>,
 ) {
     let Some(unit) = game.units.get(id).filter(|unit| military(rules, unit)) else {
@@ -832,7 +832,7 @@ pub(crate) fn resolve_stock_forced_retreat_entry(
     game: &mut Game,
     (owner, id): (PlayerId, UnitId),
     plot: PlotId,
-    is_noncombat: impl Fn(&Ruleset, &Game, &Unit) -> bool,
+    is_noncombat: impl Fn(&Ruleset, &Game, UnitId, &Unit) -> bool,
     events: &mut Vec<String>,
 ) {
     if game
@@ -869,7 +869,7 @@ fn sweep_stock_hostile_entry(
     captor: StockEntryCaptor,
     plot: PlotId,
     surface: Option<bool>,
-    is_noncombat: impl Fn(&Ruleset, &Game, &Unit) -> bool,
+    is_noncombat: impl Fn(&Ruleset, &Game, UnitId, &Unit) -> bool,
     events: &mut Vec<String>,
 ) {
     let actor = captor.owner;
@@ -909,7 +909,7 @@ fn sweep_stock_hostile_entry(
                             land == crate::bridges::deck_unit(rules, &victim.kind, victim.embarked)
                         })
                         && crate::systems::is_at_war(game, actor, victim.owner)
-                        && is_noncombat(rules, game, victim)
+                        && is_noncombat(rules, game, target, victim)
                 }) else {
                     continue;
                 };

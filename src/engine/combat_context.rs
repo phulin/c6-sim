@@ -4,7 +4,7 @@ use crate::{
     model::*,
     query::unit_base_melee_defense,
     rules::{Domain, FormationClass, Ruleset, UnitClass, UnitDef},
-    tactics::{AttackMethod, CombatContext, plot_defense},
+    tactics::{AttackMethod, CombatContext, plot_defense, stock_raw_combat_strengths},
 };
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -72,20 +72,35 @@ pub fn class_modifier(rules: &Ruleset, game: &Game, unit: UnitId, enemy: UnitId)
     }
 }
 
-pub(super) fn has_physical_combat_strength(game: &Game, unit: &Unit, definition: &UnitDef) -> bool {
+pub(super) fn has_physical_combat_strength(
+    rules: &Ruleset,
+    game: &Game,
+    id: UnitId,
+    unit: &Unit,
+    definition: &UnitDef,
+) -> bool {
+    if rules.id == crate::content::STOCK_RULESET_ID {
+        return stock_raw_combat_strengths(rules, game, id, unit, definition).is_combat();
+    }
     unit_base_melee_defense(game, unit, definition) > 0
         || definition.ranged > 0
         || definition.bombard > 0
 }
 
-fn contributes_to_adjacency(rules: &Ruleset, game: &Game, unit: &Unit, flanking: bool) -> bool {
+fn contributes_to_adjacency(
+    rules: &Ruleset,
+    game: &Game,
+    id: UnitId,
+    unit: &Unit,
+    flanking: bool,
+) -> bool {
     let Some(definition) = rules.units.get_kind(&unit.kind) else {
         return false;
     };
     if flanking && (unit.embarked || definition.domain == Domain::Air) {
         return false;
     }
-    has_physical_combat_strength(game, unit, definition)
+    has_physical_combat_strength(rules, game, id, unit, definition)
 }
 
 /// Military Tradition unlocks +2 per eligible neighboring unit in ordinary melee.
@@ -144,7 +159,7 @@ pub(super) fn adjacency_modifier(
             *other_id != id
                 && other.owner == unit.owner
                 && neighbors.contains(&other.plot)
-                && contributes_to_adjacency(rules, game, other, flanking)
+                && contributes_to_adjacency(rules, game, *other_id, other, flanking)
         })
         .count() as i32;
     if flanking {

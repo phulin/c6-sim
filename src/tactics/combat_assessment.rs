@@ -938,7 +938,8 @@ impl<'a> ModeAssessment<'_, 'a> {
                         || {
                             (
                                 ResolvedAttackTarget::Physical(AttackTarget::Unit(id)),
-                                stock_base_defender_rank(a.rules, game, id, unit, definition),
+                                stock_raw_combat_strengths(a.rules, game, id, unit, definition)
+                                    .melee,
                             )
                         },
                     )
@@ -984,13 +985,16 @@ impl<'a> ModeAssessment<'_, 'a> {
             if !hostile(unit.owner)
                 || unit.hp <= 0
                 || definition.domain == Domain::Air
-                || !super::military_kind(a.rules, &unit.kind)
                 || a.rules.stock_unit_location_layer(&unit.kind) != Some(layer)
             {
                 return;
             }
+            let strengths = stock_raw_combat_strengths(a.rules, game, id, unit, definition);
+            if !strengths.is_combat() {
+                return;
+            }
             let candidate = (
-                stock_base_defender_rank(a.rules, game, id, unit, definition),
+                strengths.melee,
                 Reverse(game.units.plot_entry_order(id)),
                 Reverse(id),
             );
@@ -1387,32 +1391,4 @@ pub(crate) fn disclosed_plot_defender(
         ),
     };
     Some(DisclosedPlotDefender { owner, hp, city })
-}
-
-fn stock_base_defender_rank(
-    rules: &Ruleset,
-    game: &Game,
-    id: UnitId,
-    unit: &Unit,
-    definition: &crate::rules::UnitDef,
-) -> i32 {
-    let embarked = unit.embarked
-        && !definition.can_fight_while_embarked
-        && !matches!(
-            definition.formation_class(),
-            FormationClass::Civilian | FormationClass::Support
-        );
-    let strength = if embarked || unit.kind == "nihang" {
-        crate::query::unit_base_melee_defense(game, unit, definition)
-    } else {
-        definition.melee
-    };
-    strength
-        + if strength <= 0 {
-            0
-        } else if definition.domain == Domain::Land {
-            super::formation_strength(rules, game, id)
-        } else {
-            super::formation_base_strength(game, id)
-        }
 }

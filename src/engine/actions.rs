@@ -2339,7 +2339,9 @@ fn combat(
         );
         let exposed_support = (stock || attacker_def.domain == Domain::Land)
             && definition.formation_class() == crate::rules::FormationClass::Support
-            && !super::combat_context::has_physical_combat_strength(game, defender, definition);
+            && !super::combat_context::has_physical_combat_strength(
+                rules, game, target, defender, definition,
+            );
         if civilian.is_some() || exposed_support {
             melee_resolve_noncombat_defender(rules, game, id, target, civilian, events);
             return;
@@ -2374,9 +2376,10 @@ fn combat(
     let stock_armed_melee = stock
         && !ranged
         && matches!(attacker_def.domain, Domain::Land | Domain::Sea)
-        && defender
+        && defending_killer
+            .unit
             .as_ref()
-            .is_some_and(|unit| armed_advance::armed(rules, game, unit));
+            .is_some_and(|(id, unit)| armed_advance::armed(rules, game, *id, unit));
     let armed_advance_has_room =
         stock_armed_melee && armed_advance::has_room_before_damage(rules, game, plot);
     let attack_ctx = crate::tactics::CombatContext {

@@ -452,6 +452,47 @@ fn stock_ranged_plot_uses_base_strength_with_formations_and_keeps_first_resident
 }
 
 #[test]
+fn stock_ranged_plot_uses_live_strength_to_classify_and_rank_defenders() {
+    let actor = PlayerId(0);
+    let mode = AttackMode::Ranged;
+    let (mut sim, attacker, defender) = arena("archer", 2);
+    Arc::make_mut(&mut sim.rules)
+        .units
+        .get_mut("archer")
+        .unwrap()
+        .melee = 0;
+    let plot = sim.game.units.get(defender).unwrap().plot;
+    sim.game.units.get_mut(defender).unwrap().kind = "archer".into();
+    let support = unit(&sim.rules, &mut sim.game, 1, "battering_ram", plot);
+    visibility::refresh_visibility(&sim.rules, &mut sim.game);
+
+    // Positive Ranged Strength makes the Archer a candidate even at zero Combat Strength.
+    let defender_order = command(attacker, defender, mode);
+    assert!(sim.validate(actor, &defender_order).is_ok());
+    assert!(sim.player_view().unwrap().allows(&defender_order).unwrap());
+
+    let guard = unit(&sim.rules, &mut sim.game, 1, "galley", plot);
+    sim.game.units.get_mut(support).unwrap().embarked = true;
+    sim.game.units.get_mut(defender).unwrap().embarked = true;
+    sim.game.board.get_mut(plot).unwrap().terrain = Terrain::Coast;
+    visibility::refresh_visibility(&sim.rules, &mut sim.game);
+    let guard_order = command(attacker, guard, mode);
+    assert!(sim.validate(actor, &guard_order).is_ok());
+    assert!(sim.validate(actor, &defender_order).is_err());
+
+    sim.game.players.get_mut(PlayerId(1)).unwrap().era = Era::Industrial;
+    assert!(sim.validate(actor, &guard_order).is_err());
+    assert!(sim.validate(actor, &defender_order).is_ok());
+    let view = sim.player_view().unwrap();
+    assert!(!view.allows(&guard_order).unwrap());
+    assert!(view.allows(&defender_order).unwrap());
+    sim.execute(actor, plot_attack(attacker, mode, plot))
+        .unwrap();
+    assert_eq!(sim.game.units.get(guard).unwrap().hp, 100);
+    assert!(sim.game.units.get(defender).unwrap().hp < 100);
+}
+
+#[test]
 fn neutral_borders_are_checked_before_selecting_a_hostile_defender() {
     let (mut sim, attacker, defender) = arena("warrior", 1);
     let actor = PlayerId(0);

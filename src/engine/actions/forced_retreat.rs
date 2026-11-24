@@ -78,7 +78,7 @@ pub(super) fn try_relocate(
             game,
             (killer.actor, attacker),
             from,
-            |rules, game, unit| !armed_advance::armed(rules, game, unit),
+            |rules, game, id, unit| !armed_advance::armed(rules, game, id, unit),
             events,
         );
     }

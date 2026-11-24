@@ -8,9 +8,11 @@ use crate::{
     tactics, visibility,
 };
 
-pub(super) fn armed(rules: &Ruleset, game: &Game, unit: &Unit) -> bool {
+pub(super) fn armed(rules: &Ruleset, game: &Game, id: UnitId, unit: &Unit) -> bool {
     rules.units.get_kind(&unit.kind).is_some_and(|definition| {
-        super::super::combat_context::has_physical_combat_strength(game, unit, definition)
+        super::super::combat_context::has_physical_combat_strength(
+            rules, game, id, unit, definition,
+        )
     })
 }
 
@@ -18,7 +20,7 @@ pub(super) fn armed(rules: &Ruleset, game: &Game, unit: &Unit) -> bool {
 pub(super) fn has_room_before_damage(rules: &Ruleset, game: &Game, to: PlotId) -> bool {
     game.units
         .iter()
-        .filter(|(_, unit)| unit.plot == to && unit.hp > 0 && armed(rules, game, unit))
+        .filter(|(id, unit)| unit.plot == to && unit.hp > 0 && armed(rules, game, *id, unit))
         .nth(1)
         .is_none()
 }
@@ -34,7 +36,7 @@ fn may_advance(rules: &Ruleset, game: &Game, attacker: &Unit, to: PlotId) -> boo
                 && unit.hp > 0
                 && rules.stock_unit_location_layer(&unit.kind) == layer
                 && query::at_war(game, actor, unit.owner)
-                && armed(rules, game, unit)
+                && armed(rules, game, id, unit)
                 && visibility::unit_visible(rules, game, actor, id)
         })
 }
@@ -73,7 +75,7 @@ pub(super) fn apply(
         id,
         to,
         None,
-        |rules, game, unit| !armed(rules, game, unit),
+        |rules, game, id, unit| !armed(rules, game, id, unit),
         events,
     );
 
