@@ -26,7 +26,7 @@ use c6_sim::{
     rules::{Domain, ResourceAcquisition, ResourceClass, ResourceDef, Ruleset},
     setup::{GameConfig, new_game, new_game_with_roster},
     systems::{self, CaptureDisposition, PendingCapture, SystemCommand},
-    unit_economy,
+    tactics, unit_economy,
     validation::validate_game,
     yields::Yields,
 };
@@ -122,6 +122,148 @@ fn select_wonder(rules: &Ruleset, game: &mut Game, city: CityId, kind: &str, plo
     };
     production::select(rules, game, city, wonder).unwrap();
     production::add(rules, game, city, rules.wonders[kind].cost).unwrap();
+}
+
+#[test]
+fn terracotta_army_fills_experience_to_the_next_promotion_once() {
+    let (mut rules, mut game) = fixture();
+    let host = city(&mut game, OWNER, 4, 4);
+    let encampment = plot(&game, 6, 4);
+    district(&mut game, host, encampment, "encampment", &["barracks"]);
+    let site = plot(&game, 5, 4);
+    claim(&mut game, host, site);
+    let owner = game.players.get_mut(OWNER).unwrap();
+    owner.technologies.insert("construction".into());
+    owner
+        .civics
+        .extend(["diplomatic_service".into(), "nationalism".into()]);
+    configuration_fixture::repair_state(&mut rules, &mut game, OWNER);
+
+    let train_spy = |game: &mut Game| {
+        let order = Production::Unit("spy".into());
+        let cost = query::production_cost_in_city(&rules, game, host, &order).unwrap();
+        production::select(&rules, game, host, order).unwrap();
+        production::add(&rules, game, host, cost).unwrap();
+        assert!(engine::complete_city_production(
+            &rules,
+            game,
+            host,
+            &mut Vec::new()
+        ));
+        *game.players.get(OWNER).unwrap().units.last().unwrap()
+    };
+    let spy = train_spy(&mut game);
+    let traveling = train_spy(&mut game);
+    espionage::apply(
+        &rules,
+        &mut game,
+        OWNER,
+        espionage::Command::Travel {
+            spy: traveling,
+            city: host,
+        },
+    );
+
+    let mut add_unit = |owner, q, kind: &str, experience| {
+        let id = game.units.insert(Unit {
+            owner,
+            plot: plot(&game, q, 5),
+            kind: kind.into(),
+            hp: 100,
+            movement: c6_sim::MovementPoints::ONE,
+            experience,
+            ..Unit::default()
+        });
+        game.players.get_mut(owner).unwrap().units.push(id);
+        id
+    };
+    let novice = add_unit(OWNER, 4, "warrior", 4);
+    let veteran = add_unit(OWNER, 5, "warrior", 38);
+    let ready = add_unit(OWNER, 6, "warrior", 15);
+    let locked = add_unit(OWNER, 7, "warrior", 3);
+    let builder = add_unit(OWNER, 8, "builder", 0);
+    let rival = add_unit(RIVAL, 9, "warrior", 4);
+    game.units
+        .get_mut(veteran)
+        .unwrap()
+        .promotions
+        .insert("battlecry".into());
+    tactics::grant_free_promotion(&rules, &mut game, locked, 1).unwrap();
+
+    let encounter = tactics::Experience::Unit {
+        own_strength: 20,
+        enemy_strength: 20,
+        ranged: false,
+        initiated: true,
+        defeated_enemy: false,
+        opponent: c6_sim::model::PlayerKind::Major,
+    };
+    assert_eq!(
+        tactics::experience_gain(&rules, &game, veteran, encounter),
+        4
+    );
+    select_wonder(&rules, &mut game, host, "terracotta_army", site);
+    assert!(engine::complete_city_production(
+        &rules,
+        &mut game,
+        host,
+        &mut Vec::new()
+    ));
+    let completion = game.flow.pending_events.pop_back().unwrap();
+    ordinary_content::on_event(&rules, &mut game, &completion);
+
+    for (unit, experience, credits) in [
+        (novice, 15, 0),
+        (veteran, 45, 0),
+        (ready, 15, 0),
+        (locked, 3, 1),
+        (builder, 0, 0),
+        (rival, 4, 0),
+    ] {
+        assert_eq!(game.units.get(unit).unwrap().experience, experience);
+        assert_eq!(tactics::free_promotion_count(&game, unit), credits);
+    }
+    assert_eq!(
+        tactics::experience_gain(&rules, &game, veteran, encounter),
+        0
+    );
+    let spy_state = &game.systems.espionage.spies[&spy];
+    assert!(spy_state.promotion_pending);
+    assert_eq!(spy_state.promotion_offers.len(), 3);
+    assert!(!game.systems.espionage.spies[&traveling].promotion_pending);
+    let spy_promotion = spy_state.promotion_offers[0];
+
+    let mut sim = Simulator {
+        rules: rules.into(),
+        game,
+    };
+    sim.execute(
+        OWNER,
+        Command::System(SystemCommand::Tactics(tactics::Command::Promote {
+            unit: veteran,
+            promotion: "commando".into(),
+        })),
+    )
+    .unwrap();
+    sim.execute(
+        OWNER,
+        Command::System(SystemCommand::Espionage(espionage::Command::Promote {
+            spy,
+            promotion: spy_promotion,
+        })),
+    )
+    .unwrap();
+    ordinary_content::on_event(&sim.rules, &mut sim.game, &completion);
+    let spy_state = &sim.game.systems.espionage.spies[&spy];
+    assert_eq!(spy_state.level, 1);
+    assert!(!spy_state.promotion_pending);
+    assert_eq!(sim.game.units.get(veteran).unwrap().experience, 45);
+    assert_eq!(tactics::promotion_level(&sim.game, veteran), 2);
+    assert_eq!(tactics::free_promotion_count(&sim.game, veteran), 0);
+    assert_eq!(
+        tactics::experience_gain(&sim.rules, &sim.game, veteran, encounter),
+        4
+    );
 }
 
 #[test]

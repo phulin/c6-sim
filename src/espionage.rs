@@ -590,6 +590,25 @@ fn fresh(owner: PlayerId) -> Spy {
     }
 }
 
+pub(crate) fn award_promotion_experience(
+    rules: &Ruleset,
+    game: &mut Game,
+    actor: PlayerId,
+    id: UnitId,
+) {
+    // Older saves can still have an owner slot for a Spy that is off the map.
+    if game
+        .systems
+        .espionage
+        .owned_spy(actor, id)
+        .is_some_and(|spy| off_map_status(&spy.status))
+    {
+        return;
+    }
+    initialize(rules, game, id, actor);
+    award_experience(rules, game, id);
+}
+
 pub(crate) fn acquired_promotion_count(game: &Game, spy: UnitId) -> u8 {
     game.systems
         .espionage

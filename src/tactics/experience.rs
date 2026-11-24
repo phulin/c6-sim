@@ -86,6 +86,42 @@ pub(crate) fn award_experience(game: &mut Game, id: UnitId, amount: u32) -> u32 
     gain
 }
 
+/// Fill the current XP interval for an eligible unit.
+pub(crate) fn award_experience_to_next_promotion(rules: &Ruleset, game: &mut Game, id: UnitId) {
+    if game
+        .units
+        .get(id)
+        .and_then(|unit| experience_unit_definition(rules, game, unit))
+        .is_some()
+    {
+        award_experience(game, id, u32::MAX);
+    }
+}
+
+fn experience_unit_definition<'a>(
+    rules: &'a Ruleset,
+    game: &Game,
+    unit: &Unit,
+) -> Option<&'a UnitDef> {
+    if unit.hp <= 0
+        || game
+            .players
+            .get(unit.owner)
+            .is_none_or(|player| player.kind == PlayerKind::Barbarian)
+    {
+        return None;
+    }
+    rules.units.get_kind(&unit.kind).filter(|definition| {
+        !matches!(
+            definition.class,
+            UnitClass::Civilian
+                | UnitClass::Religious
+                | UnitClass::Support
+                | UnitClass::GiantDeathRobot
+        )
+    })
+}
+
 /// Estimate the XP actually earned by this unit in a combat encounter.
 pub fn experience_gain(rules: &Ruleset, game: &Game, id: UnitId, context: Experience) -> u32 {
     experience_gain_inner(rules, game, id, context, false)
@@ -114,26 +150,9 @@ fn experience_gain_inner(
     if room == 0 {
         return 0;
     }
-    if u.hp <= 0
-        || game
-            .players
-            .get(u.owner)
-            .is_none_or(|player| player.kind == PlayerKind::Barbarian)
-    {
-        return 0;
-    }
-    let Some(d) = rules.units.get(u.kind.as_str()) else {
+    let Some(d) = experience_unit_definition(rules, game, u) else {
         return 0;
     };
-    if matches!(
-        d.class,
-        UnitClass::Civilian
-            | UnitClass::Religious
-            | UnitClass::Support
-            | UnitClass::GiantDeathRobot
-    ) {
-        return 0;
-    }
     if matches!(
         context,
         Experience::Unit {

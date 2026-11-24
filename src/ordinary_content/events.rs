@@ -288,6 +288,21 @@ fn complete_wonder(
                     boost(rules, game, actor, &k, false)
                 }
             }
+            WonderGrant::AllUnitsPromotion
+                if rules.id == crate::content::STOCK_RULESET_ID && key == "terracotta_army" =>
+            {
+                let ids: Vec<_> = game.units.ids_for_owner_in_slot_order(actor).collect();
+                for id in ids {
+                    let Some(unit) = game.units.get(id).filter(|unit| unit.hp > 0) else {
+                        continue;
+                    };
+                    if unit.kind == "spy" && rules.units.get_kind(&unit.kind).is_some() {
+                        crate::espionage::award_promotion_experience(rules, game, actor, id);
+                    } else {
+                        crate::tactics::award_experience_to_next_promotion(rules, game, id);
+                    }
+                }
+            }
             WonderGrant::AllUnitsPromotion => {
                 let ids: Vec<_> = game
                     .units
