@@ -128,6 +128,7 @@ struct PeerFacts<'a> {
     civilization: &'a str,
     turn: u32,
     relation: &'a Relationship,
+    permanent_alliance: bool,
     war: Option<&'a War>,
     denouncements: [Option<&'a Denouncement>; 2],
 }
@@ -142,6 +143,7 @@ impl PeerFacts<'_> {
 
     fn can_denounce(&self) -> bool {
         self.kind == PlayerKind::Major
+            && !self.permanent_alliance
             && denouncement_expiry(
                 self.turn,
                 Some(self.relation),
@@ -180,7 +182,8 @@ impl PeerFacts<'_> {
         broken_promise: impl FnOnce() -> bool,
         golden_war: impl FnOnce() -> bool,
     ) -> Option<Admission> {
-        if self.relation.at_war
+        if self.permanent_alliance
+            || self.relation.at_war
             || self.relation.friendship
             || self.relation.alliance
             || self.relation.peace_until > self.turn
@@ -529,9 +532,10 @@ fn set_relationship_terms<'a>(
     let receive = &mut options.receive;
     let player = facts.player;
     let relation = facts.relation;
-    give.friendship = !relation.friendship && !relation.alliance;
+    let declared_friends = facts.permanent_alliance || relation.friendship;
+    give.friendship = !declared_friends && !relation.alliance;
     receive.friendship = give.friendship;
-    if relation.friendship && !relation.alliance && player.civics.contains("civil_service") {
+    if declared_friends && !relation.alliance && player.civics.contains("civil_service") {
         let active: Vec<_> = alliances
             .filter(|a| a.until > facts.turn)
             .map(|a| a.kind)

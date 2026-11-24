@@ -846,6 +846,7 @@ impl DenouncementPlan {
     pub(crate) fn prepare(game: &Game, actor: PlayerId, target: PlayerId) -> Result<Self, String> {
         require_diplomatic_actor_kind(diplomatic_actor(game, actor)?, false)?;
         if !contact(game, actor, target)
+            || treaties::has_permanent_alliance(game, actor, target)
             || game
                 .players
                 .get(target)

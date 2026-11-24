@@ -765,13 +765,14 @@ fn assess_offer(
         return Err("war must last ten turns before peace".into());
     }
     let relation = game.diplomacy.relation(actor, target);
+    let typed_alliance = relation.is_some_and(|r| r.alliance);
+    let declared_friends =
+        has_permanent_alliance(game, actor, target) || relation.is_some_and(|r| r.friendship);
     if give.friendship && has_active_denouncement(game, actor, target) {
         return Err("friendship unavailable while either denouncement is active".into());
     }
     if give.friendship
-        && (relation.is_some_and(|r| r.friendship || r.alliance)
-            || give.alliance.is_some()
-            || give.peace)
+        && (declared_friends || typed_alliance || give.alliance.is_some() || give.peace)
     {
         return Err("friendship already active or conflicts with terms".into());
     }
@@ -786,12 +787,10 @@ fn assess_offer(
     {
         return Err("both partners require Civil Service".into());
     }
-    if give.alliance.is_some() && stock_deals(game) && relation.is_some_and(|r| r.alliance) {
+    if give.alliance.is_some() && stock && typed_alliance {
         return Err("an Alliance is already active".into());
     }
-    if give.alliance.is_some()
-        && (relation.is_none_or(|r| !r.friendship || r.alliance) || give.peace)
-    {
+    if give.alliance.is_some() && (!declared_friends || typed_alliance || give.peace) {
         return Err("an alliance requires an existing friendship".into());
     }
     if let Some(kind) = give.alliance
@@ -1164,6 +1163,9 @@ impl WarDeclarationPlan {
             })
         {
             return Err("war declaration blocked by contact or treaty".into());
+        }
+        if has_permanent_alliance(game, actor, target) {
+            return Err("cannot declare war on a teammate".into());
         }
         crate::civilization::complete::war_allowed(game, actor, target, casus_belli)?;
         validate_casus_belli(game, actor, target, casus_belli)?;

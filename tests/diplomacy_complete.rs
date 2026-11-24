@@ -809,6 +809,221 @@ fn diplomatic_engine_fixture() -> (Ruleset, Game) {
     (r, g)
 }
 
+#[test]
+fn stock_teammates_cannot_declare_surprise_or_formal_war_on_each_other() {
+    use c6_sim::{
+        action_space::Availability,
+        engine::{Command as EngineCommand, Error},
+        systems::{SystemCommand, is_at_war},
+    };
+
+    let (rules, mut game) = diplomatic_engine_fixture();
+    let rules = Arc::new(rules);
+    let (actor, target) = (PlayerId(0), PlayerId(1));
+    game.turn = 6;
+    game.systems.diplomacy.denouncements.insert(
+        d::directed_key(actor, target),
+        d::Denouncement {
+            by: actor,
+            since: 1,
+            until: 31,
+        },
+    );
+
+    for (teams, blocked) in [
+        ([Some(0), Some(0)], true),
+        ([Some(0), Some(1)], false),
+        ([Some(0), None], false),
+        ([None, None], false),
+    ] {
+        let mut game = game.clone();
+        for (player, team) in [actor, target].into_iter().zip(teams) {
+            game.players.get_mut(player).unwrap().team = team;
+        }
+        let mut sim = Simulator::new(Arc::clone(&rules), game).unwrap();
+        for (from, to) in [(actor, target), (target, actor)] {
+            sim.game.active_player = from;
+            for casus_belli in [CasusBelli::Surprise, CasusBelli::Formal] {
+                let order = Command::DeclareWar {
+                    target: to,
+                    casus_belli,
+                };
+                let command = EngineCommand::System(SystemCommand::Diplomacy(order.clone()));
+                let view = sim.player_view().unwrap();
+                assert_eq!(
+                    view.diplomatic_availability(&order),
+                    (!blocked).then_some(Availability::Known)
+                );
+                assert_eq!(view.action_space().unwrap().contains(&command), !blocked);
+                assert_eq!(sim.validate(from, &command).is_err(), blocked);
+                if blocked {
+                    assert!(matches!(
+                        sim.execute(from, command),
+                        Err(Error::Invalid(reason)) if reason == "cannot declare war on a teammate"
+                    ));
+                    assert!(!is_at_war(&sim.game, from, to));
+                }
+            }
+        }
+    }
+}
+
+#[test]
+fn stock_teammates_cannot_denounce_each_other() {
+    use c6_sim::{
+        action_space::Availability,
+        engine::{Command as EngineCommand, Error},
+        systems::SystemCommand,
+    };
+
+    let (rules, mut game) = diplomatic_engine_fixture();
+    let rules = Arc::new(rules);
+    let (actor, target) = (PlayerId(0), PlayerId(1));
+    game.players.get_mut(actor).unwrap().team = Some(0);
+    for (team, blocked) in [(Some(0), true), (Some(1), false), (None, false)] {
+        game.players.get_mut(target).unwrap().team = team;
+        let mut sim = Simulator::new(Arc::clone(&rules), game.clone()).unwrap();
+        for (from, to) in [(actor, target), (target, actor)] {
+            sim.game.active_player = from;
+            let order = Command::Denounce { target: to };
+            let command = EngineCommand::System(SystemCommand::Diplomacy(order.clone()));
+            let view = sim.player_view().unwrap();
+            assert_eq!(
+                view.diplomatic_availability(&order),
+                (!blocked).then_some(Availability::Known)
+            );
+            assert_eq!(view.action_space().unwrap().contains(&command), !blocked);
+            assert_eq!(sim.validate(from, &command).is_err(), blocked);
+            if blocked {
+                assert!(matches!(
+                    sim.execute(from, command),
+                    Err(Error::Invalid(reason)) if reason == "cannot denounce this player"
+                ));
+                assert!(sim.game.systems.diplomacy.denouncements.is_empty());
+            }
+        }
+    }
+}
+
+#[test]
+fn stock_teammates_cannot_propose_declared_friendship() {
+    use c6_sim::{
+        action_space::ActionFamily, engine::Command as EngineCommand, systems::SystemCommand,
+    };
+
+    let (rules, mut game) = diplomatic_engine_fixture();
+    let rules = Arc::new(rules);
+    let (actor, target) = (PlayerId(0), PlayerId(1));
+    game.players.get_mut(actor).unwrap().team = Some(0);
+    let give = Terms {
+        friendship: true,
+        ..Terms::default()
+    };
+    let order = Command::Propose {
+        target,
+        receive: give.clone(),
+        give,
+        duration: 30,
+    };
+    let command = EngineCommand::System(SystemCommand::Diplomacy(order.clone()));
+    for (team, expected) in [(Some(0), false), (Some(1), true), (None, true)] {
+        game.players.get_mut(target).unwrap().team = team;
+        let sim = Simulator::new(Arc::clone(&rules), game.clone()).unwrap();
+        let view = sim.player_view().unwrap();
+        let families = view.diplomatic_peer_options(target);
+        let deal = families
+            .iter()
+            .find_map(|family| match &family.choices {
+                ActionFamily::NegotiatedDeal(deal) => Some(deal),
+                _ => None,
+            })
+            .unwrap();
+        assert_eq!(deal.give.friendship, expected);
+        assert_eq!(deal.receive.friendship, expected);
+        assert_eq!(view.diplomatic_availability(&order).is_some(), expected);
+        assert_eq!(sim.validate(actor, &command).is_ok(), expected);
+    }
+}
+
+#[test]
+fn stock_teammate_friendship_satisfies_typed_alliance_prerequisite() {
+    use c6_sim::{
+        action_space::ActionFamily, engine::Command as EngineCommand, systems::SystemCommand,
+    };
+
+    let (rules, mut game) = diplomatic_engine_fixture();
+    let rules = Arc::new(rules);
+    let (actor, target) = (PlayerId(0), PlayerId(1));
+    game.players.get_mut(actor).unwrap().team = Some(0);
+    let kinds = [
+        AllianceKind::Research,
+        AllianceKind::Cultural,
+        AllianceKind::Economic,
+        AllianceKind::Religious,
+        AllianceKind::Military,
+    ];
+    for (team, civil_service, available) in [
+        (Some(0), true, true),
+        (Some(0), false, false),
+        (Some(1), true, false),
+        (None, true, false),
+    ] {
+        let mut game = game.clone();
+        game.players.get_mut(target).unwrap().team = team;
+        if !civil_service {
+            game.players
+                .get_mut(actor)
+                .unwrap()
+                .civics
+                .remove("civil_service");
+        }
+        let sim = Simulator::new(Arc::clone(&rules), game).unwrap();
+        let view = sim.player_view().unwrap();
+        assert!(view.diplomatic_alliance(target).is_none());
+        let families = view.diplomatic_peer_options(target);
+        let deal = families
+            .iter()
+            .find_map(|family| match &family.choices {
+                ActionFamily::NegotiatedDeal(deal) => Some(deal),
+                _ => None,
+            })
+            .unwrap();
+        let expected = if available { kinds.as_slice() } else { &[] };
+        assert_eq!(deal.give.alliances, expected);
+        assert_eq!(deal.receive.alliances, expected);
+        for kind in kinds {
+            let give = Terms {
+                alliance: Some(kind),
+                ..Terms::default()
+            };
+            let order = Command::Propose {
+                target,
+                receive: give.clone(),
+                give,
+                duration: 30,
+            };
+            let command = EngineCommand::System(SystemCommand::Diplomacy(order.clone()));
+            assert_eq!(view.diplomatic_availability(&order).is_some(), available);
+            assert_eq!(sim.validate(actor, &command).is_ok(), available);
+            if available {
+                let mut sim = simulator_for(&rules, &sim.game, actor);
+                sim.execute(actor, command).unwrap();
+                sim.game.active_player = target;
+                sim.execute(
+                    target,
+                    EngineCommand::System(SystemCommand::Diplomacy(Command::Respond {
+                        offer: 0,
+                        accept: true,
+                    })),
+                )
+                .unwrap();
+                let view = sim.player_view().unwrap();
+                assert_eq!(view.diplomatic_alliance(actor).unwrap().kind, kind);
+            }
+        }
+    }
+}
+
 fn exchange_diplomatic_missions(rules: &Ruleset, game: &mut Game, a: PlayerId, b: PlayerId) {
     for (from, target, embassy) in [(a, b, false), (b, a, true)] {
         let offer = game.systems.diplomacy.offers.len() as u32;

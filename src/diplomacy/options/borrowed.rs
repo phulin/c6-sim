@@ -403,6 +403,7 @@ impl<'a> BorrowedDiplomacy<'a> {
             civilization: &peer.civilization,
             turn: self.game.turn,
             relation,
+            permanent_alliance: treaties::has_permanent_alliance(self.game, self.actor, target),
             war: self.state().wars.get(&Diplomacy::key(self.actor, target)),
             denouncements: [denouncements.next(), denouncements.next()],
         })
