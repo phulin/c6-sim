@@ -2,7 +2,10 @@ use super::*;
 use crate::ordinary_content::{WonderEffect, WonderGrant};
 
 pub fn has_belief(game: &Game, religion: ReligionId, key: &str) -> bool {
-    has(game, religion, key)
+    game.world
+        .religions
+        .get(religion)
+        .is_some_and(|faith| faith.beliefs.contains(key))
 }
 pub fn force_majority(game: &mut Game, city: CityId, religion: ReligionId) {
     force_majority_from(game, city, religion, None, ConversionSource::Passive);
@@ -68,15 +71,18 @@ pub fn production_bonus(
         .cities
         .get(city)
         .and_then(|city| game.players.get(city.owner))
-        .and_then(|player| player.pantheon.as_deref())
+        .and_then(|player| player.pantheon.as_ref())
     else {
         return 0;
     };
-    let installed = rules.beliefs.get(key).map_or(&[][..], |belief| {
+    let installed = rules.beliefs.get(key.as_str()).map_or(&[][..], |belief| {
         belief.item_production_modifiers.as_slice()
     });
     let modifiers = if installed.is_empty() {
-        let Some(stock) = beliefs::stock_pantheon_production_modifier(key) else {
+        let Some(stock) = key
+            .id()
+            .and_then(beliefs::stock_pantheon_production_modifier)
+        else {
             return 0;
         };
         std::slice::from_ref(stock)
@@ -115,9 +121,9 @@ pub fn military_strength_bonus(rules: &Ruleset, game: &Game, unit: &Unit) -> i32
     let Some(owner) = plot.owner else {
         return 0;
     };
-    let strength = if owner != unit.owner && has(game, religion, "crusade") {
+    let strength = if owner != unit.owner && has(game, religion, BeliefId::Crusade) {
         10
-    } else if has(game, religion, "defender_of_the_faith")
+    } else if has(game, religion, BeliefId::DefenderOfTheFaith)
         && crate::territory::from_game(game, unit.owner, Some(owner)).is_friendly()
     {
         5
@@ -152,7 +158,7 @@ pub fn military_strength_bonus(rules: &Ruleset, game: &Game, unit: &Unit) -> i32
 }
 pub fn movement_ignores_terrain(game: &Game, unit: &Unit) -> bool {
     unit.religion.is_some_and(|r| {
-        has(game, r, "missionary_zeal") && effective_religion(game, unit.owner) == Some(r)
+        has(game, r, BeliefId::MissionaryZeal) && effective_religion(game, unit.owner) == Some(r)
     }) && matches!(
         unit.kind.as_str(),
         "apostle" | "missionary" | "inquisitor" | "guru"
@@ -188,9 +194,7 @@ fn intact_building_faith(rules: &Ruleset, district: &District) -> i32 {
 }
 
 fn has_god_of_healing(game: &Game, owner: PlayerId) -> bool {
-    game.players
-        .get(owner)
-        .is_some_and(|p| p.pantheon.as_deref() == Some("god_of_healing"))
+    beliefs::pantheon(game, owner, BeliefId::GodOfHealing)
 }
 
 pub fn healing_bonus(rules: &Ruleset, game: &Game, unit: &Unit) -> i32 {
@@ -202,7 +206,7 @@ pub fn healing_bonus(rules: &Ruleset, game: &Game, unit: &Unit) -> i32 {
                 .is_some_and(|c| c.owner == unit.owner)
         });
     let waters = unit.religion.is_some_and(|r| {
-        has(game, r, "holy_waters")
+        has(game, r, BeliefId::HolyWaters)
             && effective_religion(game, unit.owner) == Some(r)
             && holy_sites().any(|d| {
                 game.cities
@@ -235,10 +239,7 @@ pub(crate) fn ordinary_round_healing_bonus(rules: &Ruleset, game: &Game, unit: &
 }
 
 pub fn on_military_kill(rules: &Ruleset, game: &mut Game, winner: &Unit, loser: &Unit) {
-    if game
-        .players
-        .get(winner.owner)
-        .is_some_and(|p| p.pantheon.as_deref() == Some("god_of_war"))
+    if beliefs::pantheon(game, winner.owner, BeliefId::GodOfWar)
         && game.districts.iter().any(|(_, d)| {
             district_is(rules, &d.kind, "holy_site") && near(game, d.plot, loser.plot, 8)
         })
@@ -285,11 +286,7 @@ pub fn on_military_kill(rules: &Ruleset, game: &mut Game, winner: &Unit, loser: 
     }
 }
 pub fn on_barbarian_camp_cleared(game: &mut Game, actor: PlayerId, unit: UnitId) {
-    if game
-        .players
-        .get(actor)
-        .is_some_and(|p| p.pantheon.as_deref() == Some("initiation_rites"))
-    {
+    if beliefs::pantheon(game, actor, BeliefId::InitiationRites) {
         let reward = Yields {
             faith: 5000,
             ..Yields::ZERO
@@ -325,7 +322,7 @@ pub fn on_city_founded(game: &mut Game, city: CityId) {
         .count()
         .saturating_sub(1);
     if let Some((&r, _)) = counts.iter().find(|(_, n)| **n > total / 2)
-        && has(game, r, "religious_colonization")
+        && has(game, r, BeliefId::ReligiousColonization)
     {
         force_majority(game, city, r);
     }
@@ -337,7 +334,8 @@ pub(crate) fn initialize_founding_population(game: &mut Game, city: CityId) {
 }
 
 pub(crate) fn founding_religion(game: &Game, actor: PlayerId) -> Option<ReligionId> {
-    empire_majority(game, actor).filter(|&religion| has(game, religion, "religious_colonization"))
+    empire_majority(game, actor)
+        .filter(|&religion| has(game, religion, BeliefId::ReligiousColonization))
 }
 
 pub(crate) fn apply_founding_religion(game: &mut Game, city: CityId, religion: ReligionId) {
@@ -355,7 +353,7 @@ pub(crate) fn apply_founding_religion(game: &mut Game, city: CityId, religion: R
 
 pub fn on_envoys_added(game: &mut Game, actor: PlayerId, city_state: PlayerId, count: u32) {
     if let Some(r) = effective_religion(game, actor)
-        && has(game, r, "papal_primacy")
+        && has(game, r, BeliefId::PapalPrimacy)
     {
         let cities: Vec<_> = game
             .cities
@@ -472,7 +470,8 @@ pub fn district_completed(rules: &Ruleset, game: &mut Game, city: CityId, distri
     if !district_is(rules, &d.kind, "holy_site")
         || !(follower_belief_active(rules, game, city, "warrior_monks")
             || (rules.beliefs.contains_key("warrior_monks")
-                && effective_religion(game, owner).is_some_and(|r| has(game, r, "warrior_monks"))))
+                && effective_religion(game, owner)
+                    .is_some_and(|r| has(game, r, BeliefId::WarriorMonks))))
     {
         return;
     }
@@ -538,7 +537,7 @@ pub(super) fn theological_defeat_pressure(
         .filter(|(_, city)| near(game, city.plot, center, 6))
         .map(|(id, _)| id)
         .collect();
-    let suppress_loss = has(game, loser.religion, "monastic_isolation");
+    let suppress_loss = has(game, loser.religion, BeliefId::MonasticIsolation);
     for city in cities {
         let state = game.cities.get(city).unwrap();
         let founded = game.players.get(state.owner).and_then(|p| p.religion);
@@ -1061,7 +1060,7 @@ pub(crate) fn religious_round_healing_amount(rules: &Ruleset, game: &Game, unit:
     let base = holy_site_healing(rules, game, unit, true).max(monastery_healing(game, unit, false));
     let waters = nearby_operating_holy_sites(rules, game, unit.plot)
         .filter_map(|district| majority(game.cities.get(district.city)?))
-        .filter(|&religion| has(game, religion, "holy_waters"))
+        .filter(|&religion| has(game, religion, BeliefId::HolyWaters))
         .count() as i64
         * 10;
     i64::from(base) + waters

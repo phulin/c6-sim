@@ -50,8 +50,8 @@ pub(super) fn evangelize_category_open(religion: &Religion, category: Category) 
         Category::Founder | Category::Worship | Category::Enhancer
     ) && !religion
         .beliefs
-        .iter()
-        .any(|key| definition(key).is_some_and(|belief| belief.category == category))
+        .iter_ids()
+        .any(|belief| belief.category() == category)
 }
 
 pub(super) fn city_claims_plot(city: &City, plot: PlotId) -> bool {
@@ -78,13 +78,8 @@ fn founder_apostle_ready(
 }
 
 enum Effect {
-    Evangelize {
-        belief: &'static str,
-        completed: bool,
-    },
-    LaunchInquisition {
-        retained_charges: Option<u32>,
-    },
+    Evangelize { belief: BeliefId, completed: bool },
+    LaunchInquisition { retained_charges: Option<u32> },
 }
 
 pub(crate) struct ApostleDecisionPlan {
@@ -138,15 +133,15 @@ impl ApostleDecisionPlan {
         let effect = match command {
             Command::Evangelize { belief, .. } => {
                 let faith = faith.ok_or("unknown religion")?;
-                let belief = definition(belief).ok_or("unsupported belief")?;
+                let belief = BeliefId::from_key(belief).ok_or("unsupported belief")?;
                 if !founder_apostle_ready(game, actor, unit, faith, EVANGELIZE_CHARGES)
-                    || !evangelize_category_open(faith, belief.category)
-                    || !available(rules, game, belief.key, belief.category)
+                    || !evangelize_category_open(faith, belief.category())
+                    || !available(rules, game, belief, belief.category())
                 {
                     return Err("evangelize requires founder apostle with three charges and an unfilled belief category".into());
                 }
                 Effect::Evangelize {
-                    belief: belief.key,
+                    belief,
                     // The inherited Pantheon is stored alongside the religion's four beliefs.
                     completed: faith.beliefs.len() == 4,
                 }
@@ -187,7 +182,7 @@ impl ApostleDecisionPlan {
                     .get_mut(religion)
                     .unwrap()
                     .beliefs
-                    .insert(belief.into());
+                    .insert_id(belief);
                 remove_unit(rules, game, apostle);
                 completed
             }

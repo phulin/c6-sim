@@ -7,137 +7,14 @@ use crate::culture::Class;
 use crate::modifier::{
     AdjacentPlotCondition, Adjustments, CityItemProductionModifier, DistrictAdjacencyRecipient,
     DistrictAdjacencyYieldCopy, DistrictAdjacencyYieldModifier, DistrictYieldModifier,
-    DistrictYieldOperation, DistrictYieldRecipient, ItemProductionModifier,
-    ItemProductionSelector, Operation, Recipient, RecipientCondition, RecipientFacts,
-    RecipientKind, Rule, TradeRouteCondition, TradeRouteContext, Value, Values,
-    YieldChannel, city_district_yields,
+    DistrictYieldOperation, DistrictYieldRecipient, ItemProductionModifier, ItemProductionSelector,
+    Operation, Recipient, RecipientCondition, RecipientFacts, RecipientKind, Rule,
+    TradeRouteCondition, TradeRouteContext, Value, Values, YieldChannel, city_district_yields,
 };
 use crate::ordinary_content::{CityCondition, operating_building_definitions};
 use crate::rules::{BeliefDef, BuildingDef, UnitClass, UnitDef};
 use std::{collections::BTreeMap, sync::LazyLock};
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
-pub enum Category {
-    Pantheon,
-    Founder,
-    Follower,
-    Worship,
-    Enhancer,
-}
-#[derive(Clone, Copy, Debug)]
-pub struct Belief {
-    pub key: &'static str,
-    pub name: &'static str,
-    pub category: Category,
-}
-const fn worship(key: &'static str, name: &'static str) -> Belief {
-    Belief {
-        key,
-        name,
-        category: Category::Worship,
-    }
-}
-
-const WORSHIP_BELIEFS: &[Belief] = &[
-    worship("gurdwara", "Gurdwara"),
-    worship("meeting_house", "Meeting House"),
-    worship("mosque", "Mosque"),
-    worship("pagoda", "Pagoda"),
-    worship("synagogue", "Synagogue"),
-    worship("wat", "Wat"),
-    worship("stupa", "Stupa"),
-    worship("cathedral", "Cathedral"),
-    worship("dar_e_mehr", "Dar-e Mehr"),
-];
-
-fn definitions() -> impl Iterator<Item = Belief> {
-    use Category::*;
-    let belief = |(key, name, category)| Belief {
-        key,
-        name,
-        category,
-    };
-    [
-        ("city_patron_goddess", "City Patron Goddess", Pantheon),
-        ("god_of_healing", "God of Healing", Pantheon),
-        ("god_of_war", "God of War", Pantheon),
-        ("god_of_the_forge", "God of the Forge", Pantheon),
-        ("initiation_rites", "Initiation Rites", Pantheon),
-        ("monument_to_the_gods", "Monument to the Gods", Pantheon),
-        ("papal_primacy", "Papal Primacy", Founder),
-        ("holy_waters", "Holy Waters", Enhancer),
-        ("reliquaries", "Reliquaries", Follower),
-        ("warrior_monks", "Warrior Monks", Follower),
-        ("crusade", "Crusade", Enhancer),
-        ("defender_of_the_faith", "Defender of the Faith", Enhancer),
-        ("missionary_zeal", "Missionary Zeal", Enhancer),
-        ("religious_colonization", "Religious Colonization", Enhancer),
-        ("divine_spark", "Divine Spark", Pantheon),
-        ("religious_settlements", "Religious Settlements", Pantheon),
-        ("fertility_rites", "Fertility Rites", Pantheon),
-        ("god_of_the_sea", "God of the Sea", Pantheon),
-        ("god_of_the_open_sky", "God of the Open Sky", Pantheon),
-        ("goddess_of_the_hunt", "Goddess of the Hunt", Pantheon),
-        ("stone_circles", "Stone Circles", Pantheon),
-        ("religious_idols", "Religious Idols", Pantheon),
-        ("river_goddess", "River Goddess", Pantheon),
-        ("earth_goddess", "Earth Goddess", Pantheon),
-        ("fire_goddess", "Fire Goddess", Pantheon),
-        ("sacred_path", "Sacred Path", Pantheon),
-        ("dance_of_the_aurora", "Dance of the Aurora", Pantheon),
-        ("desert_folklore", "Desert Folklore", Pantheon),
-        ("god_of_craftsmen", "God of Craftsmen", Pantheon),
-        ("goddess_of_festivals", "Goddess of Festivals", Pantheon),
-        (
-            "lady_of_the_reeds_and_marshes",
-            "Lady of the Reeds and Marshes",
-            Pantheon,
-        ),
-        ("tithe", "Tithe", Founder),
-        (
-            "cross_cultural_dialogue",
-            "Cross-Cultural Dialogue",
-            Founder,
-        ),
-        ("world_church", "World Church", Founder),
-        ("pilgrimage", "Pilgrimage", Founder),
-        ("stewardship", "Stewardship", Founder),
-        ("lay_ministry", "Lay Ministry", Founder),
-        ("sacred_places", "Sacred Places", Founder),
-        ("religious_unity", "Religious Unity", Founder),
-        ("feed_the_world", "Feed the World", Follower),
-        ("divine_inspiration", "Divine Inspiration", Follower),
-        ("work_ethic", "Work Ethic", Follower),
-        ("religious_community", "Religious Community", Follower),
-        ("zen_meditation", "Zen Meditation", Follower),
-        ("choral_music", "Choral Music", Follower),
-        ("jesuit_education", "Jesuit Education", Follower),
-    ]
-    .iter()
-    .copied()
-    .map(belief)
-    .chain(WORSHIP_BELIEFS.iter().copied())
-    .chain(
-        [
-            ("holy_order", "Holy Order", Enhancer),
-            ("scripture", "Scripture", Enhancer),
-            ("itinerant_preachers", "Itinerant Preachers", Enhancer),
-            ("monastic_isolation", "Monastic Isolation", Enhancer),
-        ]
-        .iter()
-        .copied()
-        .map(belief),
-    )
-}
-/// Only selectable beliefs with implemented effects are registered.
-pub fn beliefs() -> Vec<Belief> {
-    definitions().collect()
-}
-
-pub(super) fn definition(key: &str) -> Option<Belief> {
-    definitions().find(|belief| belief.key == key)
-}
-
-fn stock_pantheon_plot_rule(key: &str) -> Option<&'static Rule> {
+fn stock_pantheon_plot_rule(id: BeliefId) -> Option<&'static Rule> {
     use crate::{modifier::Condition, rules::ResourceClass::*};
     use RecipientCondition::{
         AnyOf, AppealAtLeast, ExtractingResourceClass, Fact, HasFeature, OperatingImprovement,
@@ -145,7 +22,7 @@ fn stock_pantheon_plot_rule(key: &str) -> Option<&'static Rule> {
     };
     use Value::{Culture, Faith, Food, Production};
 
-    static RULES: LazyLock<BTreeMap<&str, Rule>> = LazyLock::new(|| {
+    static RULES: LazyLock<BTreeMap<BeliefId, Rule>> = LazyLock::new(|| {
         let rule = |conditions, yields: &[Value]| Rule {
             recipient: RecipientKind::OwnedPlot,
             conditions,
@@ -155,24 +32,27 @@ fn stock_pantheon_plot_rule(key: &str) -> Option<&'static Rule> {
             |kind: &str, yields: &[Value]| rule(vec![OperatingImprovement(kind.into())], yields);
         BTreeMap::from([
             (
-                "god_of_the_sea",
+                BeliefId::GodOfTheSea,
                 improvement_yields("fishing_boats", &[Production(100)]),
             ),
             (
-                "god_of_the_open_sky",
+                BeliefId::GodOfTheOpenSky,
                 improvement_yields("pasture", &[Culture(100)]),
             ),
             (
-                "goddess_of_the_hunt",
+                BeliefId::GoddessOfTheHunt,
                 improvement_yields("camp", &[Food(100), Production(100)]),
             ),
-            ("stone_circles", improvement_yields("quarry", &[Faith(200)])),
             (
-                "goddess_of_festivals",
+                BeliefId::StoneCircles,
+                improvement_yields("quarry", &[Faith(200)]),
+            ),
+            (
+                BeliefId::GoddessOfFestivals,
                 improvement_yields("plantation", &[Culture(100)]),
             ),
             (
-                "religious_idols",
+                BeliefId::ReligiousIdols,
                 rule(
                     vec![
                         OperatingImprovement("mine".into()),
@@ -185,15 +65,18 @@ fn stock_pantheon_plot_rule(key: &str) -> Option<&'static Rule> {
                 ),
             ),
             (
-                "god_of_craftsmen",
+                BeliefId::GodOfCraftsmen,
                 rule(
                     vec![ExtractingResourceClass(Strategic)],
                     &[Production(100), Faith(100)],
                 ),
             ),
-            ("earth_goddess", rule(vec![AppealAtLeast(4)], &[Faith(100)])),
             (
-                "fire_goddess",
+                BeliefId::EarthGoddess,
+                rule(vec![AppealAtLeast(4)], &[Faith(100)]),
+            ),
+            (
+                BeliefId::FireGoddess,
                 rule(
                     vec![AnyOf(vec![
                         vec![HasFeature(Feature::Geothermal)],
@@ -203,7 +86,7 @@ fn stock_pantheon_plot_rule(key: &str) -> Option<&'static Rule> {
                 ),
             ),
             (
-                "lady_of_the_reeds_and_marshes",
+                BeliefId::LadyOfTheReedsAndMarshes,
                 rule(
                     vec![AnyOf(vec![
                         vec![HasFeature(Feature::Marsh)],
@@ -218,18 +101,23 @@ fn stock_pantheon_plot_rule(key: &str) -> Option<&'static Rule> {
             ),
         ])
     });
-    RULES.get(key)
+    RULES.get(&id)
 }
 
-fn stock_pantheon_adjacency_modifier(key: &str) -> Option<&'static DistrictAdjacencyYieldModifier> {
+fn stock_pantheon_adjacency_modifier(
+    id: BeliefId,
+) -> Option<&'static DistrictAdjacencyYieldModifier> {
     use AdjacentPlotCondition as Adjacent;
 
-    static MODIFIERS: LazyLock<BTreeMap<&str, DistrictAdjacencyYieldModifier>> =
+    static MODIFIERS: LazyLock<BTreeMap<BeliefId, DistrictAdjacencyYieldModifier>> =
         LazyLock::new(|| {
             [
-                ("sacred_path", Adjacent::Feature(Feature::Rainforest)),
-                ("dance_of_the_aurora", Adjacent::Terrain(Terrain::Tundra)),
-                ("desert_folklore", Adjacent::Terrain(Terrain::Desert)),
+                (BeliefId::SacredPath, Adjacent::Feature(Feature::Rainforest)),
+                (
+                    BeliefId::DanceOfTheAurora,
+                    Adjacent::Terrain(Terrain::Tundra),
+                ),
+                (BeliefId::DesertFolklore, Adjacent::Terrain(Terrain::Desert)),
             ]
             .into_iter()
             .map(|(key, adjacent)| {
@@ -246,12 +134,12 @@ fn stock_pantheon_adjacency_modifier(key: &str) -> Option<&'static DistrictAdjac
             })
             .collect()
         });
-    MODIFIERS.get(key)
+    MODIFIERS.get(&id)
 }
 
 pub(crate) fn pantheon_adjacency_modifiers<'a>(
     rules: &'a Ruleset,
-    pantheon: Option<&str>,
+    pantheon: Option<&BeliefKey>,
     kind: &str,
     family: &'a str,
 ) -> impl Iterator<Item = &'a DistrictAdjacencyYieldModifier> {
@@ -259,11 +147,12 @@ pub(crate) fn pantheon_adjacency_modifiers<'a>(
         .map(|key| {
             rules
                 .beliefs
-                .get(key)
+                .get(key.as_str())
                 .map(|belief| belief.adjacency_modifiers.as_slice())
                 .filter(|modifiers| !modifiers.is_empty())
                 .unwrap_or_else(|| {
-                    stock_pantheon_adjacency_modifier(key)
+                    key.id()
+                        .and_then(stock_pantheon_adjacency_modifier)
                         .map(std::slice::from_ref)
                         .unwrap_or_default()
                 })
@@ -284,7 +173,7 @@ pub(crate) fn pantheon_adjacency_modifiers<'a>(
         .filter(move |modifier| modifier.applies_to(family))
 }
 
-fn stock_city_belief_rules(key: &str) -> &'static [Rule] {
+fn stock_city_belief_rules(id: BeliefId) -> &'static [Rule] {
     use Operation::Add;
     use RecipientCondition::{City, CityOperatingDistrictOnRiver, CityPlacedSpecialtyDistricts};
     use Value::{Amenities, GreatPersonPoints, Housing};
@@ -342,17 +231,17 @@ fn stock_city_belief_rules(key: &str) -> &'static [Rule] {
             operations: vec![Add(Value::Faith(400))],
         }]
     });
-    match key {
-        "river_goddess" => RIVER_GODDESS.as_slice(),
-        "zen_meditation" => ZEN_MEDITATION.as_slice(),
-        "divine_spark" => DIVINE_SPARK.as_slice(),
-        "choral_music" => CHORAL_MUSIC.as_slice(),
-        "divine_inspiration" => DIVINE_INSPIRATION.as_slice(),
+    match id {
+        BeliefId::RiverGoddess => RIVER_GODDESS.as_slice(),
+        BeliefId::ZenMeditation => ZEN_MEDITATION.as_slice(),
+        BeliefId::DivineSpark => DIVINE_SPARK.as_slice(),
+        BeliefId::ChoralMusic => CHORAL_MUSIC.as_slice(),
+        BeliefId::DivineInspiration => DIVINE_INSPIRATION.as_slice(),
         _ => &[],
     }
 }
 
-fn stock_follower_district_rule(key: &str) -> Option<&'static Rule> {
+fn stock_follower_district_rule(id: BeliefId) -> Option<&'static Rule> {
     static WORK_ETHIC: LazyLock<Rule> = LazyLock::new(|| Rule {
         recipient: RecipientKind::District,
         conditions: vec![RecipientCondition::DistrictFamily("holy_site".into())],
@@ -363,13 +252,13 @@ fn stock_follower_district_rule(key: &str) -> Option<&'static Rule> {
             },
         ))],
     });
-    match key {
-        "work_ethic" => Some(&WORK_ETHIC),
+    match id {
+        BeliefId::WorkEthic => Some(&WORK_ETHIC),
         _ => None,
     }
 }
 
-fn stock_trade_route_belief_rules(key: &str) -> &'static [Rule] {
+fn stock_trade_route_belief_rules(id: BeliefId) -> &'static [Rule] {
     static RELIGIOUS_COMMUNITY: LazyLock<[Rule; 2]> = LazyLock::new(|| {
         let rule = |recipient| Rule {
             recipient,
@@ -385,14 +274,14 @@ fn stock_trade_route_belief_rules(key: &str) -> &'static [Rule] {
             rule(RecipientKind::TradeRouteOriginPerOperatingBuilding),
         ]
     });
-    match key {
-        "religious_community" => RELIGIOUS_COMMUNITY.as_slice(),
+    match id {
+        BeliefId::ReligiousCommunity => RELIGIOUS_COMMUNITY.as_slice(),
         _ => &[],
     }
 }
 
 pub(super) fn stock_pantheon_production_modifier(
-    key: &str,
+    id: BeliefId,
 ) -> Option<&'static CityItemProductionModifier> {
     static CITY_PATRON_GODDESS: LazyLock<CityItemProductionModifier> =
         LazyLock::new(|| CityItemProductionModifier {
@@ -413,9 +302,9 @@ pub(super) fn stock_pantheon_production_modifier(
                 operation: Operation::AddPercent(Value::Production(15)),
             },
         });
-    match key {
-        "city_patron_goddess" => Some(&CITY_PATRON_GODDESS),
-        "monument_to_the_gods" => Some(&MONUMENT_TO_THE_GODS),
+    match id {
+        BeliefId::CityPatronGoddess => Some(&CITY_PATRON_GODDESS),
+        BeliefId::MonumentToTheGods => Some(&MONUMENT_TO_THE_GODS),
         _ => None,
     }
 }
@@ -434,8 +323,9 @@ pub fn install_rules(rules: &mut Ruleset) {
     ] {
         rules.beliefs.remove(key);
     }
-    for b in beliefs() {
-        let modifier_rules = if b.key == "feed_the_world" {
+    for &id in BeliefId::ALL {
+        let b = id.definition();
+        let modifier_rules = if id == BeliefId::FeedTheWorld {
             ["shrine", "temple"]
                 .into_iter()
                 .filter(|&key| rules.buildings.contains_key(key))
@@ -451,11 +341,11 @@ pub fn install_rules(rules: &mut Ruleset) {
                 })
                 .collect()
         } else {
-            stock_pantheon_plot_rule(b.key)
+            stock_pantheon_plot_rule(id)
                 .into_iter()
-                .chain(stock_city_belief_rules(b.key))
-                .chain(stock_trade_route_belief_rules(b.key))
-                .chain(stock_follower_district_rule(b.key))
+                .chain(stock_city_belief_rules(id))
+                .chain(stock_trade_route_belief_rules(id))
+                .chain(stock_follower_district_rule(id))
                 .filter(|rule| {
                     rule.conditions.iter().all(|condition| match condition {
                         RecipientCondition::OperatingImprovement(kind) => {
@@ -485,11 +375,11 @@ pub fn install_rules(rules: &mut Ruleset) {
             BeliefDef {
                 name: b.name.into(),
                 modifier_rules,
-                item_production_modifiers: stock_pantheon_production_modifier(b.key)
+                item_production_modifiers: stock_pantheon_production_modifier(id)
                     .cloned()
                     .into_iter()
                     .collect(),
-                adjacency_modifiers: stock_pantheon_adjacency_modifier(b.key)
+                adjacency_modifiers: stock_pantheon_adjacency_modifier(id)
                     .filter(|modifier| modifier.is_valid(rules))
                     .cloned()
                     .into_iter()
@@ -557,7 +447,7 @@ pub fn install_rules(rules: &mut Ruleset) {
             ..Default::default()
         },
     );
-    for b in WORSHIP_BELIEFS {
+    for b in worship_beliefs() {
         let mut yields = Yields {
             faith: 300,
             ..Yields::ZERO
@@ -580,8 +470,7 @@ pub fn install_rules(rules: &mut Ruleset) {
                 amenities: i32::from(b.key == "stupa"),
                 housing: i32::from(b.key == "gurdwara"),
                 prerequisite_building: Some("temple".into()),
-                mutually_exclusive_buildings: WORSHIP_BELIEFS
-                    .iter()
+                mutually_exclusive_buildings: worship_beliefs()
                     .filter(|other| other.key != b.key)
                     .map(|other| other.key.into())
                     .collect(),
@@ -590,19 +479,29 @@ pub fn install_rules(rules: &mut Ruleset) {
         );
     }
 }
-fn pantheon(game: &Game, owner: PlayerId, key: &str) -> bool {
+fn worship_beliefs() -> impl Iterator<Item = Belief> {
+    BeliefId::ALL
+        .iter()
+        .copied()
+        .filter(|id| id.category() == Category::Worship)
+        .map(BeliefId::definition)
+}
+
+pub(super) fn pantheon(game: &Game, owner: PlayerId, id: BeliefId) -> bool {
     game.players
         .get(owner)
-        .is_some_and(|p| p.pantheon.as_deref() == Some(key))
+        .and_then(|player| player.pantheon.as_ref())
+        .and_then(BeliefKey::id)
+        == Some(id)
 }
-fn active_pantheon<'a>(
-    rules: &'a Ruleset,
-    game: &Game,
+
+fn active_pantheon<'r, 'g>(
+    rules: &'r Ruleset,
+    game: &'g Game,
     owner: PlayerId,
-) -> Option<(&'a str, &'a BeliefDef)> {
-    let key = game.players.get(owner)?.pantheon.as_deref()?;
-    let (key, definition) = rules.beliefs.get_key_value(key)?;
-    Some((key, definition))
+) -> Option<(&'g BeliefKey, &'r BeliefDef)> {
+    let key = game.players.get(owner)?.pantheon.as_ref()?;
+    Some((key, rules.beliefs.get(key.as_str())?))
 }
 
 pub(super) fn plot_yields(rules: &Ruleset, game: &Game, owner: PlayerId, plot: PlotId) -> Yields {
@@ -611,7 +510,7 @@ pub(super) fn plot_yields(rules: &Ruleset, game: &Game, owner: PlayerId, plot: P
     };
     let modifiers = if belief.modifier_rules.is_empty() {
         // Older rulesets omit typed rules for the stock plot-yield Pantheons.
-        let Some(rule) = stock_pantheon_plot_rule(key) else {
+        let Some(rule) = key.id().and_then(stock_pantheon_plot_rule) else {
             return Yields::ZERO;
         };
         std::slice::from_ref(rule)
@@ -638,7 +537,7 @@ fn matching_city_belief_rules<'a: 'f, 'f>(
 }
 
 fn selected_city_rules<'a>(
-    key: &str,
+    id: BeliefId,
     belief: &'a BeliefDef,
     recipient: RecipientKind,
     selects: fn(Operation) -> bool,
@@ -650,7 +549,7 @@ fn selected_city_rules<'a>(
     let first = remaining.find(selects_rule);
     // Legacy definitions may declare other effects while relying on this stock city channel.
     if first.is_none() {
-        remaining = stock_city_belief_rules(key).iter();
+        remaining = stock_city_belief_rules(id).iter();
     }
     first.into_iter().chain(remaining.filter(selects_rule))
 }
@@ -662,24 +561,15 @@ fn pantheon_city_rules<'a>(
     selects: fn(Operation) -> bool,
 ) -> impl Iterator<Item = (&'static str, &'a Rule)> + use<'a> {
     active_pantheon(rules, game, owner)
-        .into_iter()
-        .flat_map(move |(key, belief)| {
-            let catalog = std::cell::LazyCell::new(move || {
-                definition(key).filter(|belief| belief.category == Category::Pantheon)
-            });
-            selected_city_rules(key, belief, RecipientKind::City, selects)
-                .filter_map(move |rule| Some((catalog.as_ref()?.key, rule)))
+        .and_then(|(key, belief)| {
+            let id = key.id().filter(|id| id.category() == Category::Pantheon)?;
+            Some((id, belief))
         })
-}
-
-fn follower_catalog_key(key: &str) -> Option<&'static str> {
-    static KEYS: LazyLock<Vec<&str>> = LazyLock::new(|| {
-        definitions()
-            .filter(|belief| belief.category == Category::Follower)
-            .map(|belief| belief.key)
-            .collect()
-    });
-    KEYS.iter().copied().find(|candidate| *candidate == key)
+        .into_iter()
+        .flat_map(move |(id, belief)| {
+            selected_city_rules(id, belief, RecipientKind::City, selects)
+                .map(move |rule| (id.key(), rule))
+        })
 }
 
 pub(super) fn city_yields(rules: &Ruleset, game: &Game, city: CityId) -> Yields {
@@ -727,12 +617,12 @@ pub(crate) fn add_follower_trade_yields(
         return;
     }
     let benefits = FollowerBenefits::new(rules, game, origin);
-    for (key, belief) in benefits.active_definitions() {
+    for (id, belief) in benefits.active_definitions() {
         let mut remaining = belief.modifier_rules.iter();
         let first = remaining.find(|rule| rule.counts_trade_route_infrastructure());
         // Older definitions omit the stock Trade Route channel, even if they have city rules.
         if first.is_none() {
-            remaining = stock_trade_route_belief_rules(key).iter();
+            remaining = stock_trade_route_belief_rules(id).iter();
         }
         for rule in first
             .into_iter()
@@ -817,7 +707,7 @@ pub fn great_person_bonus(rules: &Ruleset, game: &Game, city: CityId, class: &st
         .fold(0, i32::saturating_add)
 }
 pub fn border_growth_percent(game: &Game, owner: PlayerId) -> i32 {
-    if pantheon(game, owner, "religious_settlements") {
+    if pantheon(game, owner, BeliefId::ReligiousSettlements) {
         15
     } else {
         0
@@ -827,7 +717,7 @@ pub fn population_growth_percent(game: &Game, city: CityId) -> i32 {
     if game
         .cities
         .get(city)
-        .is_some_and(|c| pantheon(game, c.owner, "fertility_rites"))
+        .is_some_and(|c| pantheon(game, c.owner, BeliefId::FertilityRites))
     {
         10
     } else {
@@ -877,37 +767,33 @@ pub(crate) fn righteousness_worship_discount(
         let belief = worship_base(rules, building)?;
         let id = majority(game.cities.get(city)?)?;
         let faith = game.world.religions.get(id)?;
-        faith.beliefs.contains(belief.key).then_some(())?;
+        faith.beliefs.contains_id(belief).then_some(())?;
         let founder = game.players.get(faith.founder)?;
         has_trait(rules, founder, Trait::Righteousness).then_some(90)
     };
     eligible().unwrap_or_default()
 }
 
-fn worship_base(rules: &Ruleset, key: &str) -> Option<Belief> {
-    let catalog_position = |key: &str| WORSHIP_BELIEFS.iter().position(|belief| belief.key == key);
+fn worship_base(rules: &Ruleset, key: &str) -> Option<BeliefId> {
+    let worship_id =
+        |key: &str| BeliefId::from_key(key).filter(|id| id.category() == Category::Worship);
     // A key without a replacement declaration can match only itself.
     if !rules.unique_content.contains_key(key) {
-        let index = catalog_position(key)?;
-        return rules
-            .buildings
-            .contains_key(key)
-            .then_some(WORSHIP_BELIEFS[index]);
+        return worship_id(key).filter(|_| rules.buildings.contains_key(key));
     }
     // Validate the chain through its root before looking for the earliest catalog match.
     infrastructure::root(rules, ContentKind::Building, key).ok()?;
     std::iter::successors(Some(key), |&ancestor| {
         rules.unique_content.get(ancestor)?.replaces.as_deref()
     })
-    .filter_map(catalog_position)
+    .filter_map(worship_id)
     .min()
-    .map(|index| WORSHIP_BELIEFS[index])
 }
-fn city_has_worship_belief(game: &Game, city: CityId, belief: Belief) -> bool {
+fn city_has_worship_belief(game: &Game, city: CityId, belief: BeliefId) -> bool {
     game.cities
         .get(city)
         .and_then(majority)
-        .is_some_and(|religion| has(game, religion, belief.key))
+        .is_some_and(|religion| has(game, religion, belief))
 }
 pub fn worship_building_allowed(rules: &Ruleset, game: &Game, city: CityId, key: &str) -> bool {
     worship_base(rules, key).is_none_or(|belief| city_has_worship_belief(game, city, belief))
@@ -964,24 +850,25 @@ impl<'a> FollowerBenefits<'a> {
         )
     }
 
-    fn includes(&self, key: &str) -> bool {
-        self.active_religions()
-            .any(|religion| religion.beliefs.contains(key))
-            && self.rules.beliefs.contains_key(key)
-            && definition(key).is_some_and(|belief| belief.category == Category::Follower)
+    fn includes(&self, id: BeliefId) -> bool {
+        id.category() == Category::Follower
+            && self
+                .active_religions()
+                .any(|religion| religion.beliefs.contains_id(id))
+            && self.rules.beliefs.contains_key(id.key())
     }
 
-    fn active_definitions(&self) -> impl Iterator<Item = (&'static str, &'a BeliefDef)> + Clone {
-        let mut seen = BTreeSet::new();
+    fn active_definitions(&self) -> impl Iterator<Item = (BeliefId, &'a BeliefDef)> + Clone {
+        let mut seen = BeliefSet::default();
         self.active_religions()
-            .flat_map(|religion| &religion.beliefs)
-            .filter_map(|key| follower_catalog_key(key))
-            .filter(move |&key| !self.dharma || seen.insert(key))
-            .filter_map(|key| Some((key, self.rules.beliefs.get(key)?)))
+            .flat_map(|religion| religion.beliefs.iter_ids())
+            .filter(|id| id.category() == Category::Follower)
+            .filter(move |&id| !self.dharma || seen.insert_id(id))
+            .filter_map(|id| Some((id, self.rules.beliefs.get(id.key())?)))
     }
 
     fn district_yield_modifiers(&self) -> impl Iterator<Item = DistrictYieldModifier<'a>> + Clone {
-        self.active_definitions().flat_map(|(key, belief)| {
+        self.active_definitions().flat_map(|(id, belief)| {
             let mut authored = belief
                 .modifier_rules
                 .iter()
@@ -989,7 +876,7 @@ impl<'a> FollowerBenefits<'a> {
             let first = authored.next();
             // Older definitions can supply rules in other channels and omit this stock rule.
             let fallback = if first.is_none() {
-                stock_follower_district_rule(key).and_then(Rule::follower_district_adjacency_copy)
+                stock_follower_district_rule(id).and_then(Rule::follower_district_adjacency_copy)
             } else {
                 None
             };
@@ -1012,8 +899,8 @@ impl<'a> FollowerBenefits<'a> {
         recipient: RecipientKind,
         selects: fn(Operation) -> bool,
     ) -> impl Iterator<Item = (&'static str, &'a Rule)> {
-        self.active_definitions().flat_map(move |(key, installed)| {
-            selected_city_rules(key, installed, recipient, selects).map(move |rule| (key, rule))
+        self.active_definitions().flat_map(move |(id, installed)| {
+            selected_city_rules(id, installed, recipient, selects).map(move |rule| (id.key(), rule))
         })
     }
 
@@ -1086,9 +973,9 @@ impl<'a> FollowerBenefits<'a> {
 
 /// Each installed follower belief contributes once from eligible religions.
 pub fn follower_belief_active(rules: &Ruleset, game: &Game, city: CityId, key: &str) -> bool {
-    game.cities
-        .get(city)
-        .is_some_and(|c| FollowerBenefits::new(rules, game, c).includes(key))
+    BeliefId::from_key(key)
+        .zip(game.cities.get(city))
+        .is_some_and(|(id, c)| FollowerBenefits::new(rules, game, c).includes(id))
 }
 
 #[cfg(test)]
@@ -1100,7 +987,7 @@ mod tests {
     fn worship_replacement_uses_the_first_catalog_match_in_a_valid_chain() {
         let mut rules = Ruleset::default();
         install_rules(&mut rules);
-        assert_eq!(worship_base(&rules, "mosque").unwrap().key, "mosque");
+        assert_eq!(worship_base(&rules, "mosque").unwrap().key(), "mosque");
         assert!(worship_base(&rules, "not_a_building").is_none());
 
         let replacement = |kind, parent: &str| UniqueContent {
@@ -1122,7 +1009,10 @@ mod tests {
                 .unique_content
                 .insert(key.into(), replacement(ContentKind::Building, parent));
         }
-        assert_eq!(worship_base(&rules, "new_worship").unwrap().key, "gurdwara");
+        assert_eq!(
+            worship_base(&rules, "new_worship").unwrap().key(),
+            "gurdwara"
+        );
 
         let wat = rules.buildings.remove("wat").unwrap();
         assert!(worship_base(&rules, "wat").is_none());

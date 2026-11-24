@@ -5,22 +5,23 @@ mod choices;
 mod effects;
 mod faith;
 mod founding;
+mod identity;
 mod promotions;
 mod purchase;
 use crate::lifecycle::remove_unit;
 use crate::{ids::*, model::*, rules::Ruleset, yields::Yields};
 use apostle_decisions::ApostleDecisionPlan;
-use beliefs::definition;
 pub(crate) use beliefs::pantheon_adjacency_modifiers;
-pub use beliefs::{Belief, Category, beliefs, install_rules, unsupported_beliefs};
 pub(crate) use beliefs::{
     add_follower_trade_yields, great_person_points, housing_sources, represented_religions,
 };
+pub use beliefs::{install_rules, unsupported_beliefs};
 pub(crate) use choices::Choices;
 pub use choices::Scope as DecisionScope;
 pub use effects::*;
 pub use faith::FaithBalance;
 use founding::{FoundReligionPlan, PantheonPlan};
+pub use identity::{Belief, BeliefId, BeliefKey, BeliefSet, Category, beliefs};
 pub(crate) use promotions::unacquired_promotion_choices;
 use promotions::{ApostlePromotionPlan, CondemnPlan, HeathenConversionPlan, prepare_condemn};
 pub use promotions::{apostle_promotions, promotion_choices};
@@ -161,18 +162,15 @@ pub fn founded_worship_building<'a>(
         .find(|(_, religion)| religion.founder == founder)?
         .1
         .beliefs
-        .iter()
-        .find(|key| {
-            definition(key).is_some_and(|belief| belief.category == Category::Worship)
-                && rules.buildings.contains_key(*key)
-        })
-        .map(String::as_str)
+        .iter_ids()
+        .find(|id| id.category() == Category::Worship && rules.buildings.contains_key(id.key()))
+        .map(BeliefId::key)
 }
-fn has(game: &Game, religion: ReligionId, key: &str) -> bool {
+fn has(game: &Game, religion: ReligionId, belief: BeliefId) -> bool {
     game.world
         .religions
         .get(religion)
-        .is_some_and(|r| r.beliefs.contains(key))
+        .is_some_and(|r| r.beliefs.contains_id(belief))
 }
 
 /// Pantheon founding cost in hundredths of Faith for a resolved Game Speed percentage.
@@ -181,18 +179,18 @@ pub fn pantheon_faith_cost(speed_percent: u32) -> i32 {
     whole_faith as i32 * 100
 }
 
-fn available(rules: &Ruleset, game: &Game, key: &str, category: Category) -> bool {
-    rules.beliefs.contains_key(key)
-        && definition(key).is_some_and(|b| b.category == category)
+fn available(rules: &Ruleset, game: &Game, belief: BeliefId, category: Category) -> bool {
+    belief.category() == category
+        && rules.beliefs.contains_key(belief.key())
         && !game
             .world
             .religions
             .iter()
-            .any(|(_, r)| r.beliefs.contains(key))
+            .any(|(_, r)| r.beliefs.contains_id(belief))
         && !game
             .players
             .iter()
-            .any(|(_, p)| p.pantheon.as_deref() == Some(key))
+            .any(|(_, p)| p.pantheon.as_ref().and_then(BeliefKey::id) == Some(belief))
 }
 pub fn majority(city: &City) -> Option<ReligionId> {
     majority_at_population(city, city.population)
@@ -1191,7 +1189,7 @@ fn notify_majority_changed_by(
         // Exodus belongs to the founded faith's existing first-conversion hook.
         // Semantic converter attribution (e.g. Fez) above does not transfer it.
         crate::environment::religion_converted(game, founder, city);
-        if has(game, religion, "religious_unity") {
+        if has(game, religion, BeliefId::ReligiousUnity) {
             let owner = game.cities.get(city).unwrap().owner;
             if game
                 .players
@@ -1655,7 +1653,7 @@ impl TheologicalCombatPlan {
             .filter(|(_, city)| near(game, city.plot, loser.plot, 10))
             .map(|(id, _)| id)
             .collect();
-        let protected = has(game, loser.religion, "monastic_isolation");
+        let protected = has(game, loser.religion, BeliefId::MonasticIsolation);
         for city in cities {
             if !protected {
                 let city = game.cities.get_mut(city).unwrap();
@@ -1817,7 +1815,7 @@ pub(crate) fn settle_passive_spread(rules: &Ruleset, game: &mut Game, actor: Pla
     else {
         return false;
     };
-    let range = if faith.beliefs.contains("itinerant_preachers") {
+    let range = if faith.beliefs.contains_id(BeliefId::ItinerantPreachers) {
         13
     } else {
         10
@@ -1870,7 +1868,7 @@ pub(crate) fn settle_passive_spread(rules: &Ruleset, game: &mut Game, actor: Pla
         let source_player = game.players.get(source_owner).unwrap();
         let scripture_bonus = if source_player
             .religion
-            .is_some_and(|faith| has(game, faith, "scripture"))
+            .is_some_and(|faith| has(game, faith, BeliefId::Scripture))
         {
             if source_player.technologies.contains("printing") {
                 50
@@ -2136,7 +2134,7 @@ pub fn validate_state(_rules: &Ruleset, game: &Game) -> Result<(), String> {
     let mut claimed = BTreeSet::new();
     for (_, p) in game.players.iter() {
         if let Some(b) = &p.pantheon
-            && !claimed.insert(b.clone())
+            && !claimed.insert(b.as_str())
         {
             return Err("duplicate pantheon".into());
         }
@@ -2148,7 +2146,7 @@ pub fn validate_state(_rules: &Ruleset, game: &Game) -> Result<(), String> {
         {
             return Err("religion has dangling founder/holy city".into());
         }
-        for key in &r.beliefs {
+        for key in r.beliefs.iter() {
             if !beliefs_claimed.insert(key) {
                 return Err("duplicate religion belief".into());
             }

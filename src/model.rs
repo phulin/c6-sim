@@ -296,7 +296,7 @@ pub struct Player {
     pub opening_traders: u32,
     /// Founded religion; current empire majority is derived from owned cities.
     pub religion: Option<ReligionId>,
-    pub pantheon: Option<Key>,
+    pub pantheon: Option<crate::religion::BeliefKey>,
     pub great_people_points: crate::culture::GreatPersonPoints,
     pub governors: Vec<Governor>,
     /// Unspent Governor Titles available for appointments and promotions.
@@ -2181,7 +2181,7 @@ impl Diplomacy {
 pub struct Religion {
     pub founder: PlayerId,
     pub name: String,
-    pub beliefs: BTreeSet<Key>,
+    pub beliefs: crate::religion::BeliefSet,
     pub holy_city: Option<CityId>,
 }
 #[derive(Clone, Debug, Default, Serialize, Deserialize)]

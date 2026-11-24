@@ -2710,7 +2710,7 @@ fn district_adjacency_with_modifiers(
     let owned_by = tile
         .owner
         .and_then(|id| game.players.get(id).map(|player| (id, player)));
-    let pantheon = owned_by.and_then(|(_, player)| player.pantheon.as_deref());
+    let pantheon = owned_by.and_then(|(_, player)| player.pantheon.as_ref());
     let pantheon_modifiers =
         crate::religion::pantheon_adjacency_modifiers(rules, pantheon, kind, family);
     let (sources, pantheon_yields) =
@@ -2993,7 +2993,7 @@ pub(crate) fn modifiers<'a>(
         }
     }
     if let Some(religion) = player.religion.and_then(|id| game.world.religions.get(id)) {
-        for belief in &religion.beliefs {
+        for belief in religion.beliefs.iter() {
             if let Some(b) = rules.beliefs.get(belief) {
                 result.extend(b.modifiers.iter());
             }

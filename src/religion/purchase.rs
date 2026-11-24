@@ -88,7 +88,7 @@ fn quote(
                     .filter(|player| has_trait(rules, player, Trait::ReligiousConvert))
                     .and_then(|_| empire_majority(game, actor))
             });
-            eligible_faith.is_some_and(|id| has(game, id, "holy_order"))
+            eligible_faith.is_some_and(|id| has(game, id, BeliefId::HolyOrder))
         } else {
             false
         };
@@ -131,7 +131,7 @@ fn quote(
     cost = cost * i64::from(crate::environment::speed_percent(game)) / 100;
     if matches!(kind, PurchaseKind::Missionary | PurchaseKind::Apostle)
         && religion.is_some_and(|id| {
-            has(game, id, "holy_order") && effective_religion(game, actor) == Some(id)
+            has(game, id, BeliefId::HolyOrder) && effective_religion(game, actor) == Some(id)
         })
     {
         cost = cost * 70 / 100;
@@ -214,13 +214,13 @@ fn stock_warrior_monks_available(rules: &Ruleset, game: &Game, city: &City) -> b
         .get(city.owner)
         .is_some_and(|owner| has_trait(rules, owner, Trait::Dharma))
     {
-        return majority(city).is_some_and(|id| has(game, id, "warrior_monks"));
+        return majority(city).is_some_and(|id| has(game, id, BeliefId::WarriorMonks));
     }
     let mut enabling = game
         .world
         .religions
         .iter()
-        .filter(|(_, religion)| religion.beliefs.contains("warrior_monks"))
+        .filter(|(_, religion)| religion.beliefs.contains_id(BeliefId::WarriorMonks))
         .peekable();
     enabling.peek().is_some()
         && enabling.all(|(id, _)| {

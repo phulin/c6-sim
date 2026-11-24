@@ -342,7 +342,7 @@ impl ProductionContext<'_> {
             ProductionRuleSource::Civilization(k) => i32::from(self.player.civilization == *k),
             ProductionRuleSource::Leader(k) => i32::from(self.player.leader == *k),
             ProductionRuleSource::Pantheon(k) => {
-                i32::from(self.player.pantheon.as_ref() == Some(k))
+                i32::from(self.player.pantheon.as_deref() == Some(k.as_str()))
             }
             ProductionRuleSource::Mechanic(_) => 1,
             source => self

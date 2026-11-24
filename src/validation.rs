@@ -813,7 +813,7 @@ fn validate_world(rules: &Ruleset, game: &Game) -> Result<(), String> {
             game.players.contains(r.founder) && r.holy_city.is_none_or(|c| game.cities.contains(c)),
             "invalid religion founder or holy city",
         )?;
-        for k in &r.beliefs {
+        for k in r.beliefs.iter() {
             require(rules.beliefs.contains_key(k), "unknown religion belief")?;
         }
     }

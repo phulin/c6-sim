@@ -13,7 +13,7 @@ use c6_sim::{
     systems::SystemCommand,
     tactics::{self, EngineerWork},
 };
-use std::{collections::BTreeSet, sync::Arc};
+use std::sync::Arc;
 
 const POLAND: PlayerId = PlayerId(0);
 const FOREIGN: PlayerId = PlayerId(1);
@@ -135,7 +135,7 @@ fn religion(g: &mut Game, founder: PlayerId, city: CityId, name: &str) -> Religi
         founder,
         holy_city: Some(city),
         name: name.into(),
-        beliefs: BTreeSet::new(),
+        beliefs: Default::default(),
     });
     g.players.get_mut(founder).unwrap().religion = Some(id);
     religion::force_majority(g, city, id);
