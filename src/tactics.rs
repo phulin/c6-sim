@@ -650,7 +650,7 @@ fn spend_pillage_movement(
     }
     u.movement = u.movement.spend(cost);
 }
-/// No recipient means the captor's civilian slot is occupied.
+/// No recipient means the civilian is removed without a replacement.
 pub(crate) fn resolve_hostile_civilian_loss(
     rules: &Ruleset,
     game: &mut Game,
@@ -795,8 +795,6 @@ pub(crate) fn resolve_stock_hostile_entry(
         return;
     };
     let actor = unit.owner;
-    let formation_not_yet_on_plot =
-        unit.plot != plot && movement_participants(game, id).nth(1).is_some();
     let surface = crate::bridges::deck(rules, game, plot)
         .then(|| crate::bridges::deck_unit(rules, &unit.kind, embarked));
     for occupant in game
@@ -839,23 +837,7 @@ pub(crate) fn resolve_stock_hostile_entry(
                     continue;
                 };
                 if capturable_civilian(rules, game, target) {
-                    if formation_not_yet_on_plot {
-                        // A formed group cannot add a civilian on a different plot.
-                        resolve_hostile_civilian_loss(rules, game, target, None, events);
-                        events.push(
-                            "hostile civilian removed because the replacement could not be placed"
-                                .into(),
-                        );
-                    } else {
-                        resolve_entry_capture(
-                            rules,
-                            game,
-                            (actor, id),
-                            target,
-                            formation_has_civilian(rules, game, id),
-                            events,
-                        );
-                    }
+                    resolve_stock_entry_capture(rules, game, (actor, id), target, events);
                 } else if civilian_retreat::eligible_kind(rules, &victim.kind) {
                     crate::culture::displace_stock_civilian(rules, game, target, events);
                 } else if rules.units[victim.kind.as_str()].class == UnitClass::Support {
@@ -932,16 +914,16 @@ fn on_hostile_unit_entry(rules: &Ruleset, game: &mut Game, id: UnitId, events: &
         if !game.units.contains(target) {
             continue;
         }
-        let civilian_slot_occupied = if stock {
-            formation_has_civilian(rules, game, id)
-        } else {
-            game.units.iter().any(|(_, u)| {
-                u.owner == actor
-                    && u.plot == plot
-                    && civilian(rules, u)
-                    && (!deck || land == crate::bridges::deck_unit(rules, &u.kind, u.embarked))
-            })
-        };
+        if stock {
+            resolve_stock_entry_capture(rules, game, (actor, id), target, events);
+            continue;
+        }
+        let civilian_slot_occupied = game.units.iter().any(|(_, u)| {
+            u.owner == actor
+                && u.plot == plot
+                && civilian(rules, u)
+                && (!deck || land == crate::bridges::deck_unit(rules, &u.kind, u.embarked))
+        });
         resolve_entry_capture(
             rules,
             game,
@@ -953,11 +935,50 @@ fn on_hostile_unit_entry(rules: &Ruleset, game: &mut Game, id: UnitId, events: &
     }
 }
 
-fn formation_has_civilian(rules: &Ruleset, game: &Game, id: UnitId) -> bool {
-    movement_participants(game, id).any(|member| {
-        game.units
-            .get(member)
-            .is_some_and(|member| civilian(rules, member))
+fn resolve_stock_entry_capture(
+    rules: &Ruleset,
+    game: &mut Game,
+    captor: (PlayerId, UnitId),
+    target: UnitId,
+    events: &mut Vec<String>,
+) {
+    let allowed = stock_capture_formation_allows(rules, game, captor.1, target);
+    resolve_hostile_civilian_loss(rules, game, target, allowed.then_some(captor), events);
+    if !allowed {
+        events.push("hostile civilian removed because the replacement could not be placed".into());
+    }
+}
+
+fn stock_capture_formation_allows(
+    rules: &Ruleset,
+    game: &Game,
+    captor: UnitId,
+    target: UnitId,
+) -> bool {
+    let members = |id| {
+        movement_participants(game, id).filter_map(|member| {
+            let unit = game.units.get(member).filter(|unit| unit.hp > 0)?;
+            Some((member, rules.units[unit.kind.as_str()].formation_class()))
+        })
+    };
+    let captor_members: Vec<_> = members(captor).collect();
+    if captor_members.len() < 2 {
+        return true;
+    }
+    if game.units.get(captor).unwrap().plot != game.units.get(target).unwrap().plot {
+        return false;
+    }
+
+    // The stock admission check compares the full owner-local ID across owners.
+    let victim_id = game.units.stock_owner_unit_id(target);
+    captor_members.iter().all(|&(member, class)| {
+        if victim_id.is_some_and(|id| game.units.stock_owner_unit_id(member) == Some(id)) {
+            return false;
+        }
+        class != FormationClass::Air
+            && members(target).all(|(_, victim_class)| {
+                victim_class != FormationClass::Air && victim_class != class
+            })
     })
 }
 
@@ -1920,4 +1941,199 @@ pub(crate) fn support_attack_allowed_disclosed<'a>(
                         .is_some_and(|d| d.domain != Domain::Air)
             })
         }
+}
+
+#[cfg(test)]
+mod stock_capture_formation_tests {
+    use super::*;
+    use crate::{
+        MovementPoints,
+        engine::{Command as HostCommand, Simulator},
+        setup::{GameConfig, new_game},
+        systems::SystemCommand,
+    };
+    use std::sync::Arc;
+
+    const ACTOR: PlayerId = PlayerId(0);
+    const ENEMY: PlayerId = PlayerId(1);
+
+    fn add_unit(game: &mut Game, owner: PlayerId, kind: &str, plot: PlotId) -> UnitId {
+        crate::lifecycle::insert_unit(
+            game,
+            Unit {
+                owner,
+                kind: kind.into(),
+                plot,
+                hp: 100,
+                charges: u32::from(kind == "builder") * 3,
+                movement: MovementPoints::from_whole(2),
+                ..Unit::default()
+            },
+        )
+    }
+
+    fn movement_fixture(kind: &str) -> (Simulator, UnitId, UnitId, UnitId, PlotId) {
+        let rules = Arc::new(Ruleset::stock());
+        let mut game = new_game(
+            &rules,
+            GameConfig {
+                major_players: 2,
+                city_states: 0,
+                barbarians: false,
+                ..GameConfig::default()
+            },
+        )
+        .unwrap();
+        let warrior = game
+            .units
+            .ids_for_owner_in_slot_order(ACTOR)
+            .find(|&id| game.units.get(id).unwrap().kind == "warrior")
+            .unwrap();
+        let vacant_grassland = |id| {
+            let plot = game.board.get(id).unwrap();
+            plot.terrain == Terrain::Grassland
+                && plot.feature.is_none()
+                && !plot.hills
+                && game.units.ids_at_plot_in_entry_order(id).is_empty()
+                && !game.systems.npc.villages.contains(&id)
+        };
+        let (from, to) = (0..game.board.plots.len() as u32)
+            .map(PlotId)
+            .filter(|&id| vacant_grassland(id))
+            .find_map(|from| {
+                game.board
+                    .neighbors(from)
+                    .into_iter()
+                    .find(|&id| vacant_grassland(id))
+                    .map(|to| (from, to))
+            })
+            .unwrap();
+        game.units.relocate(warrior, from).unwrap();
+        let companion = add_unit(&mut game, ACTOR, kind, from);
+        let victim = add_unit(&mut game, ENEMY, "builder", to);
+        assert_eq!(
+            game.units.stock_owner_unit_id(companion),
+            game.units.stock_owner_unit_id(victim)
+        );
+        assert!(game.units.stock_owner_unit_id(victim).is_some());
+        game.diplomacy.relation_mut(ACTOR, ENEMY).at_war = true;
+        visibility::refresh_visibility(&rules, &mut game);
+        let mut sim = Simulator::new(rules, game).unwrap();
+        sim.execute(
+            ACTOR,
+            HostCommand::System(SystemCommand::Tactics(Command::LinkEscort {
+                military: warrior,
+                civilian: companion,
+            })),
+        )
+        .unwrap();
+        (sim, warrior, companion, victim, to)
+    }
+
+    fn assert_formation_entry(
+        mut sim: Simulator,
+        warrior: UnitId,
+        companion: UnitId,
+        victim: UnitId,
+        to: PlotId,
+        captures: bool,
+    ) {
+        let order = HostCommand::MoveTo {
+            unit: companion,
+            destination: to,
+        };
+        assert!(sim.player_view().unwrap().allows(&order).unwrap());
+        let report = sim.execute(ACTOR, order).unwrap();
+        assert!(!sim.game.units.contains(victim));
+        assert_eq!(escort_members(&sim.game, warrior), [warrior, companion]);
+        for member in [warrior, companion] {
+            assert_eq!(sim.game.units.get(member).unwrap().plot, to);
+        }
+        assert_eq!(
+            report
+                .events
+                .iter()
+                .any(|event| event == "civilian captured"),
+            captures
+        );
+        let captive = sim.game.systems.tactics.civilian_origins.iter().next();
+        assert_eq!(captive.is_some(), captures);
+        if let Some((&id, &owner)) = captive {
+            let unit = sim.game.units.get(id).unwrap();
+            assert_eq!(
+                (owner, unit.owner, unit.plot, unit.charges),
+                (ENEMY, ACTOR, to, 3)
+            );
+            assert!(unit.movement.is_empty());
+            assert!(escort_members(&sim.game, id).is_empty());
+        }
+    }
+
+    #[test]
+    fn stock_move_to_checks_known_owner_unit_ids_after_loading() {
+        let (sim, warrior, medic, victim, to) = movement_fixture("medic");
+        let saved = sim.snapshot_json().unwrap();
+        let tracked = Simulator::from_snapshot_json(sim.rules.clone(), &saved).unwrap();
+        assert_formation_entry(tracked, warrior, medic, victim, to, false);
+
+        let mut legacy: serde_json::Value = serde_json::from_str(&saved).unwrap();
+        let units = legacy["game"]["units"].as_object_mut().unwrap();
+        units.remove("stock_owner_unit_ids");
+        for roster in units["owner_rosters"].as_object_mut().unwrap().values_mut() {
+            roster.as_object_mut().unwrap().remove("stock_ids");
+        }
+        let legacy = Simulator::from_snapshot_json(sim.rules, &legacy.to_string()).unwrap();
+        assert_eq!(legacy.game.units.stock_owner_unit_id(victim), None);
+        assert_formation_entry(legacy, warrior, medic, victim, to, true);
+    }
+
+    #[test]
+    fn stock_move_to_allows_a_reused_slot_only_with_compatible_classes() {
+        for (kind, captures) in [("medic", true), ("builder", false)] {
+            let (mut sim, warrior, companion, victim, to) = movement_fixture(kind);
+            crate::lifecycle::remove_unit(&sim.rules, &mut sim.game, victim);
+            let victim = add_unit(&mut sim.game, ENEMY, "builder", to);
+            let slot = |owner, unit| {
+                sim.game
+                    .units
+                    .ids_for_owner_in_slot_order(owner)
+                    .position(|id| id == unit)
+                    .unwrap()
+            };
+            assert_eq!(slot(ACTOR, companion), slot(ENEMY, victim));
+            assert_ne!(
+                sim.game.units.stock_owner_unit_id(companion),
+                sim.game.units.stock_owner_unit_id(victim)
+            );
+            visibility::refresh_visibility(&sim.rules, &mut sim.game);
+            assert_formation_entry(sim, warrior, companion, victim, to, captures);
+        }
+    }
+
+    #[test]
+    fn stock_capture_checks_the_victims_other_formation_members() {
+        let (mut sim, warrior, medic, victim, to) = movement_fixture("medic");
+        crate::lifecycle::remove_unit(&sim.rules, &mut sim.game, victim);
+        let victim = add_unit(&mut sim.game, ENEMY, "builder", to);
+        let guard = add_unit(&mut sim.game, ENEMY, "warrior", to);
+        for member in [warrior, medic] {
+            sim.game.units.relocate(member, to).unwrap();
+        }
+        assert!(stock_capture_formation_allows(
+            &sim.rules, &sim.game, warrior, victim
+        ));
+
+        let link = escorts::Link::prepare(
+            &sim.rules,
+            &sim.game.systems.tactics.units,
+            guard,
+            victim,
+            |id| sim.game.units.get(id),
+        )
+        .unwrap();
+        link.apply(&sim.rules, &mut sim.game);
+        assert!(!stock_capture_formation_allows(
+            &sim.rules, &sim.game, warrior, victim
+        ));
+    }
 }
