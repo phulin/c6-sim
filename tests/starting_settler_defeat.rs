@@ -55,6 +55,13 @@ fn simulator(rules: Ruleset, major_players: u32, barbarians: bool) -> Simulator 
     sim
 }
 
+fn player_of_kind(game: &Game, kind: PlayerKind) -> PlayerId {
+    game.players
+        .iter()
+        .find_map(|(id, player)| (player.kind == kind).then_some(id))
+        .unwrap()
+}
+
 fn set_terrain(game: &mut Game, plot: PlotId, terrain: Terrain) {
     let tile = game.board.get_mut(plot).unwrap();
     tile.terrain = terrain;
@@ -234,6 +241,8 @@ fn coastal_capture_preserves_the_settlers_founding_rights() {
 
     end_turn(&mut sim, ACTOR);
     end_turn(&mut sim, THIRD);
+    let free_cities = player_of_kind(&sim.game, PlayerKind::FreeCities);
+    end_turn(&mut sim, free_cities);
     found(&mut sim, ACTOR, replacement);
     let claim = sim
         .game
@@ -313,12 +322,7 @@ fn an_acquired_city_protects_its_owner_after_settler_capture() {
 fn npc_route_stops_when_capture_eliminates_the_only_major() {
     for resumed in [false, true] {
         let mut sim = simulator(Ruleset::stock(), 1, true);
-        let barbarian = sim
-            .game
-            .players
-            .iter()
-            .find_map(|(id, player)| (player.kind == PlayerKind::Barbarian).then_some(id))
-            .unwrap();
+        let barbarian = player_of_kind(&sim.game, PlayerKind::Barbarian);
         let settler = starting_unit(&sim, ACTOR, "settler");
         sim.game.units.get_mut(settler).unwrap().plot = CAPTURE;
         let rival_warrior = starting_unit(&sim, ACTOR, "warrior");
@@ -352,14 +356,19 @@ fn npc_route_stops_when_capture_eliminates_the_only_major() {
             .push(attacker);
         refresh_visibility(&sim.rules, &mut sim.game);
 
-        let report = if resumed {
+        if resumed {
             sim.game.units.get_mut(attacker).unwrap().standing_order = StandingOrder::MoveTo {
                 destination,
                 allow_attack: false,
             };
-            end_turn(&mut sim, ACTOR)
+        }
+        end_turn(&mut sim, ACTOR);
+        let free_cities = player_of_kind(&sim.game, PlayerKind::FreeCities);
+        let activation = end_turn(&mut sim, free_cities);
+        let report = if resumed {
+            activation
         } else {
-            sim.game.active_player = barbarian;
+            assert_eq!(activation.next_player, Some(barbarian));
             sim.execute(
                 barbarian,
                 Command::MoveTo {

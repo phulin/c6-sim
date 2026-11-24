@@ -402,10 +402,19 @@ fn begin_round_awards_every_living_major_before_the_first_decision() {
         &[rome.clone(), rome],
     )
     .unwrap();
+    let player_of_kind = |kind| {
+        game.players
+            .iter()
+            .find_map(|(id, player)| (player.kind == kind).then_some(id))
+            .unwrap()
+    };
+    let city_state = player_of_kind(PlayerKind::CityState);
+    let free_cities = player_of_kind(PlayerKind::FreeCities);
+    let players = [OWNER, PARTNER, city_state, free_cities];
     let mut sim = Simulator::new(Arc::new(rules), game).unwrap();
     assert_eq!(sim.game.active_player, OWNER);
     assert!(sim.game.systems.congress.session.is_none());
-    assert_eq!([OWNER, PARTNER, RIVAL].map(|id| favor(&sim, id)), [2, 2, 0]);
+    assert_eq!(players.map(|id| favor(&sim, id)), [2, 2, 0, 0]);
 
     let initial_sample = c6_sim::environment::carbon_round_sample(&sim.game)
         .unwrap()
@@ -429,11 +438,13 @@ fn begin_round_awards_every_living_major_before_the_first_decision() {
         c6_sim::environment::carbon_round_sample(&sim.game),
         Some(&initial_sample)
     );
-    assert_eq!([OWNER, PARTNER, RIVAL].map(|id| favor(&sim, id)), [2, 2, 0]);
+    assert_eq!(players.map(|id| favor(&sim, id)), [2, 2, 0, 0]);
     sim.execute(PARTNER, Command::EndTurn).unwrap();
-    sim.execute(RIVAL, Command::EndTurn).unwrap();
+    sim.execute(city_state, Command::EndTurn).unwrap();
+    assert_eq!(players.map(|id| favor(&sim, id)), [2, 2, 0, 0]);
+    sim.execute(free_cities, Command::EndTurn).unwrap();
     assert_eq!(sim.game.active_player, OWNER);
-    assert_eq!([OWNER, PARTNER, RIVAL].map(|id| favor(&sim, id)), [4, 2, 0]);
+    assert_eq!(players.map(|id| favor(&sim, id)), [4, 2, 0, 0]);
     let sample = c6_sim::environment::carbon_round_sample(&sim.game).unwrap();
     assert_eq!(sample.turn, sim.game.turn);
     assert_eq!(sample.changes, [(OWNER, 0), (PARTNER, 12)].into());

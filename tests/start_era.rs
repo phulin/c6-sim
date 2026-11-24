@@ -2,7 +2,7 @@ use c6_sim::{
     Command, Simulator,
     civilization::CivilizationSelection,
     ids::{CityId, PlayerId, UnitId},
-    model::{Game, Production, VictoryKind},
+    model::{Game, PlayerKind, Production, VictoryConditions, VictoryKind},
     query,
     research::{self, ResearchKind},
     rules::Ruleset,
@@ -12,11 +12,20 @@ use std::{collections::BTreeSet, sync::Arc};
 
 const ACTOR: PlayerId = PlayerId(0);
 
-fn setup(rules: &Ruleset, start_era: StartEra, leader: (&str, &str)) -> Result<Game, String> {
+fn settlement_fixture(
+    rules: &Ruleset,
+    start_era: StartEra,
+    leader: (&str, &str),
+) -> Result<Game, String> {
     fixture(
         rules,
         GameConfig {
             start_era,
+            victory_conditions: VictoryConditions::from_enabled(
+                VictoryKind::ALL
+                    .into_iter()
+                    .filter(|&kind| kind != VictoryKind::Domination),
+            ),
             ..GameConfig::default()
         },
         leader,
@@ -357,7 +366,15 @@ fn custom_score_limit_counts_from_the_opening_turn() {
         },
     )
     .unwrap();
-    sim.execute(ACTOR, Command::EndTurn).unwrap();
+    let free_cities = sim
+        .game
+        .players
+        .iter()
+        .find_map(|(id, player)| (player.kind == PlayerKind::FreeCities).then_some(id))
+        .unwrap();
+    let report = sim.execute(ACTOR, Command::EndTurn).unwrap();
+    assert_eq!((report.round, report.next_player), (196, Some(free_cities)));
+    sim.execute(free_cities, Command::EndTurn).unwrap();
     assert_eq!(sim.game.turn, 197);
     assert_eq!(sim.game.world.era, StartEra::Renaissance.era());
     assert_eq!(sim.game.systems.environment.world_era_started, 196);
@@ -366,7 +383,7 @@ fn custom_score_limit_counts_from_the_opening_turn() {
 #[test]
 fn starting_settlers_deliver_saved_grants_and_later_cities_keep_the_founding_profile() {
     let rules = Arc::new(Ruleset::stock());
-    let game = setup(&rules, StartEra::Renaissance, ("rome", "trajan")).unwrap();
+    let game = settlement_fixture(&rules, StartEra::Renaissance, ("rome", "trajan")).unwrap();
     let settlers: Vec<_> = game
         .units
         .iter()
@@ -541,7 +558,7 @@ fn future_is_not_a_start_era() {
 fn later_starts_count_completed_research_in_plot_prices_and_block_past_wonders() {
     use c6_sim::city_economy;
     let rules = Arc::new(Ruleset::stock());
-    let game = setup(&rules, StartEra::Medieval, ("rome", "trajan")).unwrap();
+    let game = settlement_fixture(&rules, StartEra::Medieval, ("rome", "trajan")).unwrap();
     let settler = game
         .units
         .iter()

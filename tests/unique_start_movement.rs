@@ -79,7 +79,17 @@ fn add_at(s: &mut Simulator, owner: PlayerId, kind: &str, plot: PlotId) -> UnitI
 }
 fn activate(s: &mut Simulator) {
     s.execute(A, Command::EndTurn).unwrap();
+    finish_round(s);
+}
+fn finish_round(s: &mut Simulator) {
+    let free_cities = s
+        .game
+        .players
+        .iter()
+        .find_map(|(id, player)| (player.kind == PlayerKind::FreeCities).then_some(id))
+        .unwrap();
     s.execute(B, Command::EndTurn).unwrap();
+    s.execute(free_cities, Command::EndTurn).unwrap();
     assert_eq!(s.game.active_player, A);
 }
 fn budget(s: &Simulator, id: UnitId) -> Mp {
@@ -392,7 +402,7 @@ fn supply_convoy_covers_its_own_and_adjacent_hexes_without_stacking() {
 
     s.execute(A, Command::EndTurn).unwrap();
     assert_eq!(budget(&s, foreign), Mp::from_whole(2));
-    s.execute(B, Command::EndTurn).unwrap();
+    finish_round(&mut s);
 
     assert_eq!(budget(&s, convoy), Mp::from_whole(5));
     assert_eq!(budget(&s, second_convoy), Mp::from_whole(5));

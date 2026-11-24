@@ -15,7 +15,6 @@ use std::{collections::BTreeSet, sync::Arc};
 
 const FIRST: PlayerId = PlayerId(0);
 const SECOND: PlayerId = PlayerId(1);
-const CITY_STATE: PlayerId = PlayerId(2);
 
 fn game(rules: &Ruleset, config: GameConfig) -> Game {
     let rome = CivilizationSelection {
@@ -35,6 +34,13 @@ fn config(difficulty: Option<GameDifficulty>) -> GameConfig {
         difficulty,
         ..GameConfig::default()
     }
+}
+
+fn player_of_kind(game: &Game, kind: PlayerKind) -> PlayerId {
+    game.players
+        .iter()
+        .find_map(|(id, player)| (player.kind == kind).then_some(id))
+        .unwrap()
 }
 
 fn unit_count(game: &Game, actor: PlayerId, kind: &str) -> usize {
@@ -116,20 +122,21 @@ fn omitted_difficulty_keeps_symmetric_legacy_saves_and_prince_enables_opponent_b
         saved
     );
 
+    let city_state = player_of_kind(&prince.game, PlayerKind::CityState);
     for invalid in [
         GameConfig {
             difficulty_human: Some(FIRST),
             ..config(None)
         },
         GameConfig {
-            difficulty_human: Some(CITY_STATE),
+            difficulty_human: Some(city_state),
             ..config(Some(GameDifficulty::Prince))
         },
     ] {
         assert!(c6_sim::setup::new_game(&rules, invalid).is_err());
     }
     let mut invalid: serde_json::Value = serde_json::from_str(&saved).unwrap();
-    invalid["game"]["world"]["difficulty"]["human_player"] = 2.into();
+    invalid["game"]["world"]["difficulty"]["human_player"] = city_state.0.into();
     assert!(Simulator::from_snapshot_json(rules, &invalid.to_string()).is_err());
 }
 
@@ -145,7 +152,8 @@ fn deity_roles_drive_starting_rosters_walls_combat_and_xp() {
         serde_json::to_vec(&hard).unwrap(),
         serde_json::to_vec(&game(&rules, selected)).unwrap()
     );
-    let city = hard.players.get(CITY_STATE).unwrap().cities[0];
+    let city_state = player_of_kind(&hard, PlayerKind::CityState);
+    let city = hard.players.get(city_state).unwrap().cities[0];
     assert_eq!(fortifications::city_remaining(&rules, &hard, city), 100);
     assert_eq!(unit_count(&hard, FIRST, "settler"), 3);
     assert_eq!(unit_count(&hard, FIRST, "warrior"), 5);
@@ -208,7 +216,7 @@ fn deity_roles_drive_starting_rosters_walls_combat_and_xp() {
     for (actor, hard_combat, easy_combat, hard_xp, easy_xp) in [
         (FIRST, 4, -1, 15, 10),
         (SECOND, 0, 3, 10, 15),
-        (CITY_STATE, 0, 0, 10, 10),
+        (city_state, 0, 0, 10, 10),
     ] {
         let unit = hard
             .units
@@ -263,7 +271,8 @@ fn high_difficulty_city_states_deploy_ancient_warriors_on_separate_plots() {
         (Some(GameDifficulty::Deity), 5),
     ] {
         let game = game(&rules, config(difficulty));
-        let player = game.players.get(CITY_STATE).unwrap();
+        let city_state = player_of_kind(&game, PlayerKind::CityState);
+        let player = game.players.get(city_state).unwrap();
         let city = game.cities.get(player.cities[0]).unwrap();
         let units: Vec<_> = player
             .units
@@ -354,14 +363,15 @@ fn later_city_state_openings_get_era_units_and_the_city_center_trader() {
                 ..config(Some(difficulty))
             },
         );
-        let player = game.players.get(CITY_STATE).unwrap();
+        let city_state = player_of_kind(&game, PlayerKind::CityState);
+        let player = game.players.get(city_state).unwrap();
         assert_eq!(
             player.units.len(),
             roster.iter().map(|(_, count)| count).sum::<usize>()
         );
         for (kind, count) in roster {
             assert_eq!(
-                unit_count(&game, CITY_STATE, kind),
+                unit_count(&game, city_state, kind),
                 *count,
                 "{start_era:?} {kind}"
             );
@@ -455,8 +465,10 @@ fn prince_recurring_yields_apply_to_production_and_settlement() {
     ] {
         sim.execute(SECOND, command).unwrap();
     }
-    let city_state = sim.game.active_player;
+    let city_state = player_of_kind(&sim.game, PlayerKind::CityState);
+    let free_cities = player_of_kind(&sim.game, PlayerKind::FreeCities);
     sim.execute(city_state, Command::EndTurn).unwrap();
+    sim.execute(free_cities, Command::EndTurn).unwrap();
     assert_eq!(sim.game.active_player, FIRST);
     let player = sim.game.players.get(FIRST).unwrap();
     assert_eq!(player.gold.cents() - gold, baseline.gold * 120 / 100);
