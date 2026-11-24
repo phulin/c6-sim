@@ -1,3 +1,4 @@
+use super::{ResourcePlacements, record_resource_placement};
 use super::{
     columns,
     natural_wonders::{Ranked, rank},
@@ -6,7 +7,7 @@ use crate::{
     geography::{WonderId, WonderInstance, wonder_allows_generated_resource},
     hex::Board,
     ids::PlotId,
-    model::{Feature, Plot, ResourceKind, Terrain},
+    model::{Feature, Plot, Terrain},
     rng::Rng,
     setup::resource_options::stock_budgets::StockResourceBudgets,
 };
@@ -49,20 +50,20 @@ pub(super) fn place(
     starts: &BTreeSet<PlotId>,
     budgets: &StockResourceBudgets,
     rng: &mut Rng,
-) -> Vec<(PlotId, ResourceKind)> {
+) -> ResourcePlacements {
     let shuffled = shuffle_types(rng);
     let (eligible_plots, counts) = count_candidates(board, &shuffled, wonders, starts);
     let ordered = rank_types(shuffled, &counts);
     let quotas: Vec<_> = budgets.land_bonus(eligible_plots).collect();
 
-    let mut placed = Vec::new();
+    let mut placed = ResourcePlacements::default();
     for bonus in ordered {
         let quota = &quotas[bonus as usize];
         let candidates = rank_candidates(board, bonus, wonders, starts, rng);
         for candidate in candidates.into_iter().take(quota.plots) {
             let plot = candidate.value;
             board.get_mut(plot).unwrap().resource = Some(quota.resource.clone());
-            placed.push((plot, quota.resource.clone()));
+            record_resource_placement(&mut placed, plot, &quota.resource);
         }
     }
     placed
@@ -199,6 +200,7 @@ pub(super) mod tests {
     use crate::{
         geography::{ContinentStamp, NaturalWonder},
         ids::CityId,
+        model::ResourceKind,
         setup::{MapProfile, Resources, StartPosition},
     };
 

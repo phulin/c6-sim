@@ -6,17 +6,12 @@ pub(super) mod continents;
 mod features;
 mod floodplains;
 mod lakes;
-#[cfg(test)]
 mod land_bonuses;
-#[cfg(test)]
 mod land_luxuries;
-#[cfg(test)]
 mod land_strategics;
 mod natural_wonders;
 pub(super) mod rivers;
-#[cfg(test)]
 mod sea_bonuses;
-#[cfg(test)]
 mod sea_luxuries;
 
 use super::{SeaLevel, StockGeography, StockMap, largest_landmass};
@@ -29,7 +24,10 @@ use crate::{
     ids::PlotId,
     model::{MapSize, Terrain},
     rng::Rng,
-    setup::{GameConfig, Rainfall, Temperature, WorldAge},
+    setup::{
+        GameConfig, Rainfall, Temperature, WorldAge,
+        resource_options::stock_budgets::{SeaResourceSlots, StockResourceBudgets},
+    },
 };
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -159,6 +157,47 @@ pub(super) fn place_natural_wonders(
                 })
                 .collect()
         })
+}
+
+pub(super) fn place_resources(
+    board: &mut Board,
+    config: &GameConfig,
+    stamps: &[ContinentStamp],
+    wonders: &BTreeMap<WonderId, WonderInstance>,
+    rng: &mut Rng,
+) {
+    let starts = BTreeSet::new();
+    let slots = SeaResourceSlots::for_map(config.map_profile, config.map_size)
+        .expect("stock Duel Pangaea sea resource slots");
+    let budgets = StockResourceBudgets::new(
+        config.resources,
+        config.map_profile,
+        config.start_position,
+        rng,
+    );
+    land_luxuries::place(board, stamps, wonders, &starts, &budgets, rng);
+    sea_luxuries::place(board, wonders, &starts, &budgets, slots, rng);
+    land_strategics::place(board, stamps, wonders, &starts, &budgets, rng);
+    sea_luxuries::place_strategics(board, wonders, &starts, &budgets, slots, rng);
+    land_bonuses::place(board, wonders, &starts, &budgets, rng);
+    sea_bonuses::place(board, wonders, &starts, &budgets, rng);
+    sea_bonuses::remove_duplicates(board);
+}
+
+// Stage tests retain placement order without allocating a trace during setup.
+#[cfg(test)]
+type ResourcePlacements = Vec<(PlotId, crate::model::ResourceKind)>;
+#[cfg(not(test))]
+#[derive(Default)]
+struct ResourcePlacements {}
+
+fn record_resource_placement(
+    _placements: &mut ResourcePlacements,
+    _plot: PlotId,
+    _kind: &crate::model::ResourceKind,
+) {
+    #[cfg(test)]
+    _placements.push((_plot, _kind.clone()));
 }
 
 #[derive(Debug, PartialEq, Eq)]

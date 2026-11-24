@@ -90,15 +90,6 @@ pub(in crate::setup) enum ResourcePass {
 }
 
 impl ResourcePass {
-    pub(in crate::setup) const ORDER: [Self; 6] = [
-        Self::LandLuxury,
-        Self::SeaLuxury,
-        Self::LandStrategic,
-        Self::SeaStrategic,
-        Self::LandBonus,
-        Self::SeaBonus,
-    ];
-
     pub(in crate::setup) fn catalog(self) -> &'static [StockResource] {
         match self {
             Self::LandLuxury => LAND_LUXURIES,
@@ -431,19 +422,8 @@ mod tests {
     }
 
     #[test]
-    fn pass_order_and_catalog_sizes_are_stock() {
+    fn resource_catalog_sizes_are_stock() {
         use ResourcePass::*;
-        assert_eq!(
-            ResourcePass::ORDER,
-            [
-                LandLuxury,
-                SeaLuxury,
-                LandStrategic,
-                SeaStrategic,
-                LandBonus,
-                SeaBonus
-            ]
-        );
         let rules = Ruleset::stock();
         for (pass, count, total, class) in [
             (LandLuxury, 24, 48.0, crate::rules::ResourceClass::Luxury),

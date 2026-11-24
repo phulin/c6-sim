@@ -627,15 +627,17 @@ pub fn new_game_with_roster(
     let wrap_x = !inland_sea && config.map_profile != MapProfile::TiltedAxis;
     let mut board = Board::new(config.width, config.height, wrap_x, Plot::default());
     let stock_rules = rules.id == crate::content::STOCK_RULESET_ID;
-    let stock_map = map_profiles::generate_stock_map(
+    let stock_map = map_profiles::generate_stock_map_with_resources(
         &mut board,
         &config,
         stock_rules,
         natural_wonders.as_ref(),
+        &mut Rng::stock_gameplay(config.map_seed.unwrap_or(config.seed)),
     );
     let has_stock_coast = stock_map.is_some();
+    let has_stock_resources = stock_map.as_ref().is_some_and(|(_, placed)| *placed);
     let (mask, snow_line, continent_stamps, volcanoes, stock_geography) =
-        if let Some(stock_map) = stock_map {
+        if let Some((stock_map, _)) = stock_map {
             let snow_line = stock_map.geography.is_none().then(|| {
                 map_options::place_vegetation_on_stock_terrain(
                     &mut board,
@@ -670,7 +672,8 @@ pub fn new_game_with_roster(
     let empty_wonders = BTreeMap::new();
     let wonders_on_map = generated_wonders.as_ref().unwrap_or(&empty_wonders);
     let resource_names = crate::resources::ResourceTypeNames::new(rules);
-    let mut resources = resource_options::ResourceDistribution::new(config.resources, &rng.map);
+    let mut approximate_resources =
+        resource_options::ResourceDistribution::new(config.resources, &rng.map);
     let projection =
         map_options::LatitudeProjection::new(config.map_profile, board.width, board.height);
     let mut river_edges = Vec::new();
@@ -709,8 +712,10 @@ pub fn new_game_with_roster(
             plot.hills = false;
             plot.feature = Some(Feature::Reef);
         }
-        if crate::geography::wonder_allows_generated_resource(wonders_on_map, &board, id) {
-            resources.place(
+        if !has_stock_resources
+            && crate::geography::wonder_allows_generated_resource(wonders_on_map, &board, id)
+        {
+            approximate_resources.place(
                 board.get_mut(id).unwrap(),
                 rules,
                 &resource_names,
@@ -718,6 +723,7 @@ pub fn new_game_with_roster(
             );
         }
     }
+    // Approximate starting positions use the simulator's independent map stream.
     let offset = rng.map.below(area).unwrap();
     let mainland = (config.map_profile == MapProfile::Terra)
         .then(|| map_profiles::largest_landmass(&board, &mask));
@@ -1124,12 +1130,13 @@ pub fn new_game_with_roster(
     } else {
         &empty_wonders
     };
+    // Apply approximate start-neighborhood adjustments after initial deposits.
     config.start_position.enrich(
         &mut game.board,
         rules,
         &resource_names,
         &starts[..roster.len()],
-        resources.start_deposit_limit(),
+        approximate_resources.start_deposit_limit(),
         wonders_on_map,
     );
     if let Some(snow_line) = snow_line {

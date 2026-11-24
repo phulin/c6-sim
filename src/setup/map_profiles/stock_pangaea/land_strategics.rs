@@ -1,4 +1,5 @@
 use super::natural_wonders::{Ranked, rank};
+use super::{ResourcePlacements, record_resource_placement};
 use crate::{
     geography::{ContinentStamp, WonderId, WonderInstance, wonder_allows_generated_resource},
     hex::Board,
@@ -17,7 +18,7 @@ pub(super) fn place(
     starts: &BTreeSet<PlotId>,
     budgets: &StockResourceBudgets,
     rng: &mut Rng,
-) -> Vec<(PlotId, ResourceKind)> {
+) -> ResourcePlacements {
     let mut continents: Vec<_> = stamps
         .iter()
         .filter(|stamp| !stamp.plots.is_empty())
@@ -26,7 +27,7 @@ pub(super) fn place(
     let weights = shuffled(budgets.land_strategic_weights(continents.len()), rng);
     let mut catalog = ResourcePass::LandStrategic.catalog().to_vec();
 
-    let mut placed = Vec::new();
+    let mut placed = ResourcePlacements::default();
     for (index, continent) in continents.into_iter().enumerate() {
         let weight = weights.get(index).copied().unwrap_or_default();
         // The next continent shuffles this permutation. Ranking uses a separate copy.
@@ -39,7 +40,7 @@ pub(super) fn place(
             let candidates = rank_candidates(board, &plots, &quota.resource, wonders, starts, rng);
             for candidate in candidates.into_iter().take(quota.plots) {
                 board.get_mut(candidate.value).unwrap().resource = Some(quota.resource.clone());
-                placed.push((candidate.value, quota.resource.clone()));
+                record_resource_placement(&mut placed, candidate.value, &quota.resource);
             }
         }
     }

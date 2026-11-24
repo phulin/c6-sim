@@ -1,4 +1,5 @@
 use super::columns;
+use super::{ResourcePlacements, record_resource_placement};
 use crate::{
     geography::{
         WonderId, WonderInstance, lake_from_water_knowledge, wonder_allows_generated_resource,
@@ -22,7 +23,7 @@ pub(super) fn place(
     budgets: &StockResourceBudgets,
     slots: SeaResourceSlots,
     rng: &mut Rng,
-) -> Vec<(PlotId, ResourceKind)> {
+) -> ResourcePlacements {
     place_banded(
         SeaPlacementPass::Luxury,
         board,
@@ -42,7 +43,7 @@ pub(super) fn place_strategics(
     budgets: &StockResourceBudgets,
     slots: SeaResourceSlots,
     rng: &mut Rng,
-) -> Vec<(PlotId, ResourceKind)> {
+) -> ResourcePlacements {
     place_banded(
         SeaPlacementPass::Strategic,
         board,
@@ -62,7 +63,7 @@ fn place_banded(
     budgets: &StockResourceBudgets,
     slots: SeaResourceSlots,
     rng: &mut Rng,
-) -> Vec<(PlotId, ResourceKind)> {
+) -> ResourcePlacements {
     let mut remaining = pass.catalog().to_vec();
     let mut catalog = Vec::with_capacity(remaining.len());
     while !remaining.is_empty() {
@@ -70,7 +71,7 @@ fn place_banded(
         catalog.push(remaining.remove(index));
     }
 
-    let mut placements = Vec::new();
+    let mut placements = ResourcePlacements::default();
     let Some(base) = budgets.sea_occurrence(pass, count_coast(board), slots) else {
         return placements;
     };
@@ -78,7 +79,7 @@ fn place_banded(
     let threshold = 85.0 + 5.0 * base;
     let adjacency_factor = budgets.sea_adjacency_factor(pass);
     let slots = pass.slots(slots);
-    let mut preserve_head = slots % 2 != 0;
+    let mut preserve_head = !slots.is_multiple_of(2);
     let (width, height) = (board.width as usize, board.height as usize);
     let mut buffer = [PlotId(0); 6];
     for band in SeaResourceBand::ORDER {
@@ -112,7 +113,7 @@ fn place_banded(
                 let score = roll / divisor;
                 if score * frequency >= threshold {
                     board.get_mut(plot).unwrap().resource = Some(kind.clone());
-                    placements.push((plot, kind.clone()));
+                    record_resource_placement(&mut placements, plot, &kind);
                     if placed == 0 && !std::mem::take(&mut preserve_head) {
                         catalog.remove(0);
                     }

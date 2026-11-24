@@ -1,3 +1,4 @@
+use super::{ResourcePlacements, record_resource_placement};
 use super::{
     columns,
     land_bonuses::{bonus_score, eligible_plot},
@@ -20,7 +21,7 @@ pub(super) fn place(
     starts: &BTreeSet<PlotId>,
     budgets: &StockResourceBudgets,
     rng: &mut Rng,
-) -> Vec<(PlotId, ResourceKind)> {
+) -> ResourcePlacements {
     let eligible_plots = count_candidates(board, wonders, starts);
     let mut remaining: Vec<_> = budgets.sea_bonus(eligible_plots).collect();
     // The type rank looks up counts at raw indices 1 and 2, which are zero for
@@ -31,13 +32,13 @@ pub(super) fn place(
             remaining.remove(index)
         })
         .collect();
-    let mut placed = Vec::new();
+    let mut placed = ResourcePlacements::default();
     for quota in quotas {
         let candidates = rank_candidates(board, &quota.resource, wonders, starts, rng);
         for candidate in candidates.into_iter().take(quota.plots) {
             let plot = candidate.value;
             board.get_mut(plot).unwrap().resource = Some(quota.resource.clone());
-            placed.push((plot, quota.resource.clone()));
+            record_resource_placement(&mut placed, plot, &quota.resource);
         }
     }
     placed
@@ -97,13 +98,13 @@ fn accepts(kind: &ResourceKind, tile: &Plot) -> bool {
 }
 
 /// Remove crowded Bonus deposits after all six placement passes have run.
-pub(super) fn remove_duplicates(board: &mut Board) -> Vec<(PlotId, ResourceKind)> {
+pub(super) fn remove_duplicates(board: &mut Board) -> ResourcePlacements {
     let bonus_kinds: Vec<_> = [ResourcePass::LandBonus, ResourcePass::SeaBonus]
         .into_iter()
         .flat_map(ResourcePass::catalog)
         .map(|resource| resource.kind())
         .collect();
-    let mut removed = Vec::new();
+    let mut removed = ResourcePlacements::default();
     let mut neighbors = [PlotId(0); 6];
     for (_, _, index) in columns(board.width as usize, board.height as usize) {
         let plot = PlotId(index as u32);
@@ -119,8 +120,8 @@ pub(super) fn remove_duplicates(board: &mut Board) -> Vec<(PlotId, ResourceKind)
                 .count()
                 == 2
         {
-            let kind = board.get_mut(plot).unwrap().resource.take().unwrap();
-            removed.push((plot, kind));
+            record_resource_placement(&mut removed, plot, kind);
+            board.get_mut(plot).unwrap().resource = None;
         }
     }
     removed

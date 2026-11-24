@@ -8,7 +8,6 @@ use crate::{
 use serde::{Deserialize, Serialize};
 use std::{str::FromStr, sync::Arc};
 
-#[cfg(test)]
 pub(super) mod stock_budgets;
 
 /// Controls the density of ordinary map resources during setup.

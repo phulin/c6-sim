@@ -127,31 +127,53 @@ fn has_stock_dimensions(board: &Board, size: MapSize) -> bool {
     board.wrap_x && (board.width, board.height) == dimensions
 }
 
-pub(super) fn generate_stock_map(
+fn generate_stock_geography(
+    board: &mut Board,
+    config: &GameConfig,
+    stock_rules: bool,
+    wonder_pool: Option<&BTreeSet<NaturalWonder>>,
+    rng: &mut Rng,
+) -> Option<StockMap> {
+    if !stock_rules || !has_stock_dimensions(board, config.map_size) {
+        return None;
+    }
+    match config.map_profile {
+        MapProfile::Pangaea => Some(stock_pangaea::generate(board, config, wonder_pool, rng)),
+        MapProfile::Continents => Some(stock_continents::generate(board, config, wonder_pool, rng)),
+        _ => None,
+    }
+}
+
+#[cfg(test)]
+fn generate_stock_map(
     board: &mut Board,
     config: &GameConfig,
     stock_rules: bool,
     wonder_pool: Option<&BTreeSet<NaturalWonder>>,
 ) -> Option<StockMap> {
-    if !stock_rules || !has_stock_dimensions(board, config.map_size) {
-        return None;
-    }
     let mut rng = Rng::stock_gameplay(config.map_seed.unwrap_or(config.seed));
-    match config.map_profile {
-        MapProfile::Pangaea => Some(stock_pangaea::generate(
-            board,
-            config,
-            wonder_pool,
-            &mut rng,
-        )),
-        MapProfile::Continents => Some(stock_continents::generate(
-            board,
-            config,
-            wonder_pool,
-            &mut rng,
-        )),
-        _ => None,
+    generate_stock_geography(board, config, stock_rules, wonder_pool, &mut rng)
+}
+
+pub(super) fn generate_stock_map_with_resources(
+    board: &mut Board,
+    config: &GameConfig,
+    stock_rules: bool,
+    wonder_pool: Option<&BTreeSet<NaturalWonder>>,
+    rng: &mut Rng,
+) -> Option<(StockMap, bool)> {
+    let map = generate_stock_geography(board, config, stock_rules, wonder_pool, rng)?;
+    let mut resources_placed = false;
+    if (config.map_profile, config.map_size) == (MapProfile::Pangaea, MapSize::Duel)
+        && let Some(wonders) = map
+            .geography
+            .as_ref()
+            .and_then(|geography| geography.natural_wonders.as_ref())
+    {
+        stock_pangaea::place_resources(board, config, &map.continent_stamps, wonders, rng);
+        resources_placed = true;
     }
+    Some((map, resources_placed))
 }
 
 pub(super) fn generate_land_mask(board: &Board, rng: &mut Rng, config: &GameConfig) -> Vec<bool> {
@@ -815,4 +837,152 @@ fn island_plates(board: &Board, rng: &mut Rng, adjustment: i32) -> Vec<bool> {
         }
     }
     tiles.into_iter().map(|tile| tile == Tile::Inside).collect()
+}
+
+#[cfg(test)]
+mod stock_resources_tests {
+    use super::*;
+    use crate::{
+        model::{Plot, ResourceKind},
+        resources::ResourceTypeNames,
+        setup::{Rainfall, StartPosition, new_game, start_positions},
+    };
+
+    fn wet_duel_config() -> GameConfig {
+        GameConfig {
+            map_size: MapSize::Duel,
+            map_profile: MapProfile::Pangaea,
+            width: 44,
+            height: 26,
+            seed: 591945,
+            map_seed: Some(917431),
+            rainfall: Rainfall::Wet,
+            major_players: 2,
+            city_states: 0,
+            barbarians: false,
+            tribal_villages: false,
+            ..GameConfig::default()
+        }
+    }
+
+    fn deposits(board: &Board) -> impl Iterator<Item = (PlotId, &ResourceKind)> {
+        board
+            .ids()
+            .filter_map(|id| Some((id, board.get(id)?.resource.as_ref()?)))
+    }
+
+    fn deposit_hash(board: &Board) -> u64 {
+        deposits(board)
+            .flat_map(|(plot, kind)| {
+                plot.0
+                    .to_le_bytes()
+                    .into_iter()
+                    .chain(b"RESOURCE_".iter().copied())
+                    .chain(kind.as_str().bytes().map(|byte| byte.to_ascii_uppercase()))
+                    .chain([0])
+            })
+            .fold(0xcbf29ce484222325, |hash, byte| {
+                (hash ^ u64::from(byte)).wrapping_mul(0x100000001b3)
+            })
+    }
+
+    #[test]
+    fn wet_duel_stock_resource_board_matches_start_position_handoff() {
+        let config = wet_duel_config();
+        let mut board = Board::new(config.width, config.height, true, Plot::default());
+        let mut map_rand = Rng::stock_gameplay(config.map_seed.unwrap());
+        generate_stock_geography(&mut board, &config, true, None, &mut map_rand).unwrap();
+
+        // Count draws by advancing the stock recurrence from the common map seed.
+        let mut expected_rng = Rng::stock_gameplay(config.map_seed.unwrap());
+        for _ in 0..343499 {
+            expected_rng.next_u64();
+        }
+        assert_eq!(map_rand, expected_rng);
+        assert_eq!(map_rand.state, 0xa41ea0da);
+
+        let rules = crate::content::stock_ruleset();
+        for (start_position, draws, state, count, hash) in [
+            (
+                StartPosition::Balanced,
+                345786,
+                0xd05d8115,
+                156,
+                0x9d66e9b60ebe7daf,
+            ),
+            (
+                StartPosition::Standard,
+                345814,
+                0x3b2f5739,
+                155,
+                0x22e6837f7f850a2c,
+            ),
+        ] {
+            let config = GameConfig {
+                start_position,
+                ..config.clone()
+            };
+            let mut board = Board::new(config.width, config.height, true, Plot::default());
+            let mut map_rand = Rng::stock_gameplay(config.map_seed.unwrap());
+            let (map, stock_resources) =
+                generate_stock_map_with_resources(&mut board, &config, true, None, &mut map_rand)
+                    .unwrap();
+            assert!(stock_resources);
+            let mut expected_rng = expected_rng.clone();
+            for _ in 343499..draws {
+                expected_rng.next_u64();
+            }
+            assert_eq!(map_rand, expected_rng, "{start_position:?}");
+            assert_eq!(map_rand.state, state, "{start_position:?}");
+            assert_eq!(deposits(&board).count(), count, "{start_position:?}");
+            assert_eq!(deposit_hash(&board), hash, "{start_position:?}");
+
+            let game = new_game(&rules, config).unwrap();
+            let starts: Vec<_> = game
+                .systems
+                .culture
+                .people_effects
+                .starting_plots
+                .values()
+                .copied()
+                .collect();
+            let wonders = map.geography.unwrap().natural_wonders.unwrap();
+            start_positions::balance_land_starts(&mut board, &rules, &starts, &wonders);
+            start_position.enrich(
+                &mut board,
+                &rules,
+                &ResourceTypeNames::new(&rules),
+                &starts,
+                2,
+                &wonders,
+            );
+            assert_eq!(
+                deposits(&game.board).collect::<Vec<_>>(),
+                deposits(&board).collect::<Vec<_>>()
+            );
+        }
+    }
+
+    #[test]
+    fn unsupported_duel_wonder_pool_keeps_approximate_deposits() {
+        let wonder = NaturalWonder::FountainOfYouth;
+        let config = GameConfig {
+            natural_wonder_pool: Some(vec!["fountain_of_youth".into()]),
+            ..wet_duel_config()
+        };
+        let mut board = Board::new(config.width, config.height, true, Plot::default());
+        let mut map_rand = Rng::stock_gameplay(config.map_seed.unwrap());
+        let (_, stock_resources) = generate_stock_map_with_resources(
+            &mut board,
+            &config,
+            true,
+            Some(&BTreeSet::from([wonder])),
+            &mut map_rand,
+        )
+        .unwrap();
+        assert!(!stock_resources);
+        assert_eq!(deposits(&board).count(), 0);
+        let game = new_game(&crate::content::stock_ruleset(), config).unwrap();
+        assert!(deposits(&game.board).next().is_some());
+    }
 }
