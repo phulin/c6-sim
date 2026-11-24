@@ -982,6 +982,15 @@ mod publication_tests {
         assert_eq!(game.systems.air.aircraft[&fighter].patrol, Some(patrol));
         assert!(game.players.get(actor).unwrap().visible.contains(&patrol));
 
+        // The rival's borders are open until Early Empire.
+        game.players
+            .get_mut(rival)
+            .unwrap()
+            .civics
+            .insert("early_empire".into());
+        assert!(!crate::diplomacy::has_open_borders(
+            &rules, &game, rival, actor
+        ));
         game.board.get_mut(patrol).unwrap().owner = Some(rival);
         let mut reconciled = game.clone();
         assert!(crate::air::reconcile(&rules, &mut reconciled).is_empty());
