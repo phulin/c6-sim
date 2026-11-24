@@ -4330,6 +4330,235 @@ fn embarked_land_unit_can_airlift_from_an_airport_neighborhood() {
     assert!(builder.movement.is_empty());
 }
 
+fn clear_contamination_order(unit: UnitId) -> Core {
+    Core::System(SystemCommand::Air(Command::CleanFallout { unit }))
+}
+
+fn assert_contamination_admission(sim: &Simulator, unit: UnitId, expected: bool) {
+    let order = clear_contamination_order(unit);
+    let view = sim.player_view().unwrap();
+    assert_eq!(view.allows(&order).unwrap(), expected);
+    assert_eq!(sim.validate(PlayerId(0), &order).is_ok(), expected);
+    let scoped = view
+        .air_scope_options(air::DecisionScope::Unit(unit))
+        .into_iter()
+        .any(|family| {
+            family.availability == Availability::Known
+                && matches!(
+                    family.choices,
+                    ActionFamily::Air(commands)
+                        if commands.contains(&Command::CleanFallout { unit })
+                )
+        });
+    assert_eq!(scoped, expected);
+    let open = view.action_space().unwrap().families.iter().any(|family| {
+        matches!(
+            &family.choices,
+            ActionFamily::Air(commands) if commands.contains(&Command::CleanFallout { unit })
+        )
+    });
+    assert_eq!(open, expected);
+}
+
+#[test]
+fn clear_contamination_on_foreign_and_neutral_plots_settles_build_charges() {
+    use c6_sim::MovementPoints;
+
+    let (mut rules, mut game) = fixture();
+    let actor = PlayerId(0);
+    let foreign = PlayerId(1);
+    city(&mut game, actor.0, 0);
+    city(&mut game, foreign.0, 6);
+    game.diplomacy.relation_mut(actor, foreign).at_war = false;
+    configuration_fixture::repair_state(&mut rules, &mut game, actor);
+
+    let foreign_plot = PlotId(1);
+    let neutral_plot = PlotId(2);
+    game.board.get_mut(foreign_plot).unwrap().owner = Some(foreign);
+    game.board.get_mut(foreign_plot).unwrap().improvement = Some(Improvement {
+        kind: "mine".into(),
+        pillaged: true,
+    });
+    let legion = unit(&mut game, actor.0, "legion", foreign_plot.0);
+    let builder = unit(&mut game, actor.0, "builder", neutral_plot.0);
+    let movement = MovementPoints::from_quarters(3);
+    let soldier = game.units.get_mut(legion).unwrap();
+    soldier.charges = 1;
+    soldier.movement = movement;
+    soldier.standing_order = StandingOrder::Waiting {
+        activity: WaitingActivity::Sentry,
+        operation: Some(WaitingOperation::Fortify),
+    };
+    soldier.fortified = true;
+    soldier.fortified_turns = 2;
+    game.units.get_mut(builder).unwrap().charges = 2;
+    rules.units.get_mut("legion").unwrap().worker.clean_fallout = false;
+    for plot in [foreign_plot, neutral_plot] {
+        game.systems.air.fallout.insert(plot, game.turn + 2);
+    }
+    game.systems
+        .environment
+        .hazards
+        .entry(foreign_plot)
+        .or_default()
+        .fallout_until = game.turn + 4;
+    c6_sim::visibility::refresh_visibility(&rules, &mut game);
+    let mut sim = Simulator {
+        rules: rules.into(),
+        game,
+    };
+
+    assert_contamination_admission(&sim, legion, true);
+    assert_contamination_admission(&sim, builder, true);
+    let rng = sim.game.rng.clone();
+    sim.execute(actor, clear_contamination_order(legion))
+        .unwrap();
+    assert!(!air::fallout_at(&sim.game, foreign_plot));
+    assert_eq!(
+        sim.game.systems.environment.hazards[&foreign_plot].fallout_until,
+        0
+    );
+    assert!(
+        sim.game
+            .board
+            .get(foreign_plot)
+            .unwrap()
+            .improvement
+            .as_ref()
+            .unwrap()
+            .pillaged
+    );
+    assert!(air::fallout_at(&sim.game, neutral_plot));
+    let soldier = sim.game.units.get(legion).unwrap();
+    assert_eq!(soldier.charges, 0);
+    assert_eq!(soldier.movement, movement);
+    assert_eq!(soldier.standing_order, StandingOrder::None);
+    assert_eq!(soldier.fortified_turns, 2);
+
+    sim.execute(actor, clear_contamination_order(builder))
+        .unwrap();
+    assert!(!air::fallout_at(&sim.game, neutral_plot));
+    assert_eq!(sim.game.units.get(builder).unwrap().charges, 1);
+    assert_eq!(
+        sim.game.units.get(builder).unwrap().movement,
+        MovementPoints::ZERO
+    );
+    assert_eq!(sim.game.rng, rng);
+    assert_contamination_admission(&sim, legion, false);
+    assert_contamination_admission(&sim, builder, false);
+}
+
+#[test]
+fn clear_contamination_retires_embarked_noncombat_units_on_their_final_charge() {
+    let (mut rules, mut game) = fixture();
+    let actor = PlayerId(0);
+    city(&mut game, actor.0, 0);
+    configuration_fixture::repair_state(&mut rules, &mut game, actor);
+    let workers = [(PlotId(1), "builder"), (PlotId(2), "military_engineer")].map(|(plot, kind)| {
+        game.board.get_mut(plot).unwrap().terrain = Terrain::Coast;
+        game.systems.air.fallout.insert(plot, game.turn + 3);
+        let id = unit(&mut game, actor.0, kind, plot.0);
+        let worker = game.units.get_mut(id).unwrap();
+        worker.embarked = true;
+        worker.charges = 1;
+        (plot, id)
+    });
+    c6_sim::visibility::refresh_visibility(&rules, &mut game);
+    let mut sim = Simulator {
+        rules: rules.into(),
+        game,
+    };
+
+    for (plot, id) in workers {
+        assert_contamination_admission(&sim, id, true);
+        sim.execute(actor, clear_contamination_order(id)).unwrap();
+        assert!(!air::fallout_at(&sim.game, plot));
+        assert!(!sim.game.units.contains(id));
+        assert!(!sim.game.players.get(actor).unwrap().units.contains(&id));
+    }
+}
+
+#[test]
+fn clear_contamination_requires_current_known_fallout_and_a_build_charge() {
+    let (mut rules, mut game) = fixture();
+    let actor = PlayerId(0);
+    city(&mut game, actor.0, 0);
+    configuration_fixture::repair_state(&mut rules, &mut game, actor);
+    let plot = PlotId(1);
+    let builder = unit(&mut game, actor.0, "builder", plot.0);
+    let archaeologist = unit(&mut game, actor.0, "archaeologist", plot.0);
+    let prophet = unit(&mut game, actor.0, "great_prophet", plot.0);
+    let foreign = unit(&mut game, 1, "builder", plot.0);
+    c6_sim::visibility::refresh_visibility(&rules, &mut game);
+    game.systems.air.fallout.insert(plot, game.turn);
+    let mut sim = Simulator {
+        rules: rules.into(),
+        game,
+    };
+
+    assert_contamination_admission(&sim, builder, false);
+    assert!(
+        sim.execute(actor, clear_contamination_order(builder))
+            .is_err()
+    );
+    assert_eq!(sim.game.units.get(builder).unwrap().charges, 3);
+
+    sim.game.systems.air.fallout.insert(plot, sim.game.turn + 1);
+    assert_contamination_admission(&sim, builder, true);
+    for id in [archaeologist, prophet, foreign] {
+        assert_contamination_admission(&sim, id, false);
+    }
+    sim.game
+        .players
+        .get_mut(actor)
+        .unwrap()
+        .visible
+        .remove(&plot);
+    let order = clear_contamination_order(builder);
+    assert!(!sim.player_view().unwrap().allows(&order).unwrap());
+    assert!(sim.validate(actor, &order).is_ok());
+    sim.game
+        .players
+        .get_mut(actor)
+        .unwrap()
+        .visible
+        .insert(plot);
+    sim.game.units.get_mut(builder).unwrap().movement = c6_sim::MovementPoints::ZERO;
+    assert_contamination_admission(&sim, builder, false);
+    let worker = sim.game.units.get_mut(builder).unwrap();
+    worker.movement = c6_sim::MovementPoints::ONE;
+    worker.charges = 0;
+    assert_contamination_admission(&sim, builder, false);
+    assert!(air::fallout_at(&sim.game, plot));
+}
+
+#[test]
+fn clear_contamination_preserves_authored_ownership_capability_and_charge_rules() {
+    let (mut rules, mut game) = fixture();
+    rules.id = "authored_clear_contamination".into();
+    game.ruleset_id = rules.id.clone();
+    let actor = PlayerId(0);
+    let plot = PlotId(0);
+    let builder = unit(&mut game, actor.0, "builder", plot.0);
+    game.units.get_mut(builder).unwrap().charges = 1;
+    game.systems.air.fallout.insert(plot, game.turn + 2);
+    let order = Command::CleanFallout { unit: builder };
+    assert!(air::validate(&rules, &game, actor, &order).is_err());
+
+    game.board.get_mut(plot).unwrap().owner = Some(actor);
+    let worker = &mut rules.units.get_mut("builder").unwrap().worker;
+    worker.clean_fallout = false;
+    worker.survives_last_charge = true;
+    assert!(air::validate(&rules, &game, actor, &order).is_err());
+
+    rules.units.get_mut("builder").unwrap().worker.clean_fallout = true;
+    act(&rules, &mut game, order);
+    assert!(!air::fallout_at(&game, plot));
+    let builder = game.units.get(builder).unwrap();
+    assert_eq!(builder.charges, 0);
+    assert!(builder.movement.is_empty());
+}
+
 #[test]
 fn scoped_air_choices_match_complete_orders_and_availability() {
     use c6_sim::action_space::{ActionFamily, Availability};

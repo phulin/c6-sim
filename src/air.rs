@@ -4,6 +4,10 @@ pub(crate) use airlift::{
     Plan as AirliftPlan, apply_prepared as apply_airlift, prepare as prepare_airlift,
 };
 mod combat;
+mod contamination;
+pub(crate) use contamination::{
+    Plan as CleanFalloutPlan, apply as apply_clean_fallout, prepare as prepare_clean_fallout,
+};
 mod decision;
 mod orders;
 pub use orders::DecisionScope;
@@ -1130,23 +1134,7 @@ pub fn validate(
             plot,
         } => airlift::validate(rules, game, actor, *unit, *airport, *plot),
         Command::CleanFallout { unit } => {
-            let u = game.units.get(*unit).ok_or("missing cleanup unit")?;
-            if u.owner == actor
-                && !u.movement.is_empty()
-                && u.charges > 0
-                && !crate::trade::is_active_trader(game, *unit)
-                && crate::engine::workers::capabilities(rules, u).clean_fallout
-                && (game.systems.air.fallout.contains_key(&u.plot)
-                    || crate::environment::has_fallout(game, u.plot))
-                && game
-                    .board
-                    .get(u.plot)
-                    .is_some_and(|p| p.owner == Some(actor))
-            {
-                Ok(())
-            } else {
-                Err("cleanup requires charged capable worker on owned fallout".into())
-            }
+            prepare_clean_fallout(rules, game, actor, *unit).map(|_| ())
         }
         Command::Rebase { .. } | Command::Patrol { .. } | Command::ReturnToBase { .. } => {
             unreachable!("flight has a prepared operation")
@@ -1199,25 +1187,13 @@ pub fn apply(rules: &Ruleset, game: &mut Game, actor: PlayerId, cmd: Command) ->
             Err(error) => vec![error],
         };
     }
-    if let Err(e) = validate(rules, game, actor, &cmd) {
-        return vec![e];
+    let Command::CleanFallout { unit } = cmd else {
+        unreachable!("air operation has a prepared operation");
+    };
+    match prepare_clean_fallout(rules, game, actor, unit) {
+        Ok(plan) => apply_clean_fallout(rules, game, plan),
+        Err(error) => vec![error],
     }
-    match cmd {
-        Command::Pillage { .. } => unreachable!("pillage has a prepared operation"),
-        Command::Airlift { .. } => unreachable!("airlift has a prepared operation"),
-        Command::Rebase { .. } | Command::Patrol { .. } | Command::ReturnToBase { .. } => {
-            unreachable!("flight has a prepared operation")
-        }
-        Command::Strike { .. } => unreachable!("strike has a prepared operation"),
-        Command::Launch { .. } => unreachable!("launch has a prepared operation"),
-        Command::CleanFallout { unit } => {
-            let plot = game.units.get(unit).unwrap().plot;
-            clear_fallout(game, plot);
-            crate::resources::reconcile_luxury_amenities(rules, game);
-            crate::engine::workers::consume_charge(rules, game, unit);
-        }
-    }
-    complete_operation(rules, game, Vec::new())
 }
 
 fn complete_operation(rules: &Ruleset, game: &mut Game, mut events: Vec<String>) -> Vec<String> {

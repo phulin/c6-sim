@@ -472,19 +472,7 @@ impl<'a> Orders<'a> {
     }
 
     fn can_clean_fallout(&self, id: UnitId) -> bool {
-        self.facts.owned_unit(id).is_some_and(|unit| {
-            unit.hp > 0
-                && !unit.movement.is_empty()
-                && unit.charges > 0
-                && (self.game.systems.air.fallout.contains_key(&unit.plot)
-                    || crate::environment::has_fallout(self.game, unit.plot))
-                && crate::engine::workers::capabilities(self.rules, unit).clean_fallout
-                && !crate::trade::is_active_trader(self.game, id)
-                && self
-                    .facts
-                    .visible_tile(unit.plot)
-                    .is_some_and(|tile| tile.owner == Some(self.actor))
-        })
+        contamination::allows(self.rules, self.facts, id)
     }
 
     fn in_range(&self, from: PlotId, to: PlotId, range: u32) -> bool {

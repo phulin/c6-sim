@@ -80,6 +80,7 @@ pub(super) enum PreparedAction<'r, C> {
     AirFlight(crate::air::FlightPlan),
     AirStrike(crate::air::StrikePlan),
     AirLaunch(crate::air::LaunchPlan),
+    CleanFallout(crate::air::CleanFalloutPlan),
     Jump(crate::tactics::JumpPlan),
     Paradrop {
         attempt: MovementAttempt,
@@ -692,6 +693,10 @@ fn prepare_admitted<'r, C: Borrow<Command>>(
             require(p.alive, "player eliminated")?;
             return crate::air::prepare_launch(rules, game, actor, *launcher, *device, *plot)
                 .map(PreparedAction::AirLaunch);
+        }
+        Command::System(SystemCommand::Air(crate::air::Command::CleanFallout { unit })) => {
+            return crate::air::prepare_clean_fallout(rules, game, actor, *unit)
+                .map(PreparedAction::CleanFallout);
         }
         Command::System(SystemCommand::Tactics(crate::tactics::Command::Jump { unit, to })) => {
             return crate::tactics::prepare_jump(rules, game, actor, *unit, *to)
@@ -1310,6 +1315,9 @@ pub(super) fn apply(
         }
         PreparedAction::AirLaunch(plan) => {
             events.extend(crate::air::apply_launch(rules, game, plan));
+        }
+        PreparedAction::CleanFallout(plan) => {
+            events.extend(crate::air::apply_clean_fallout(rules, game, plan));
         }
         PreparedAction::Jump(plan) => {
             events.extend(plan.apply(rules, game));
