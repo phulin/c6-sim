@@ -127,12 +127,24 @@ fn select_wonder(rules: &Ruleset, game: &mut Game, city: CityId, kind: &str, plo
 #[test]
 fn pyramids_credits_each_eligible_unit_once_across_completion_training_and_capture() {
     const WONDER: &str = "pyramids";
-    const BUILDER: &str = "custom_builder";
+    const CUSTOM_BUILDER: &str = "custom_builder";
     let (stock, template) = fixture();
-    for legacy in [None, Some(1), Some(0)] {
+    for (stock_rules, legacy) in [
+        (true, None),
+        (false, None),
+        (false, Some(1)),
+        (false, Some(0)),
+    ] {
         let amount = legacy.unwrap_or(1);
         let mut rules = stock.clone();
         let mut game = template.clone();
+        let builder = if stock_rules {
+            "builder"
+        } else {
+            rules.id = "authored_pyramids".into();
+            game.ruleset_id.clone_from(&rules.id);
+            CUSTOM_BUILDER
+        };
         if let Some(legacy) = legacy {
             let definition = rules.wonders.get_mut(WONDER).unwrap();
             definition
@@ -143,7 +155,9 @@ fn pyramids_credits_each_eligible_unit_once_across_completion_training_and_captu
                 .push(WonderEffect::BuilderCharges(legacy));
         }
         let builder_definition = rules.units["builder"].clone();
-        rules.units.insert(BUILDER.into(), builder_definition);
+        rules
+            .units
+            .insert(CUSTOM_BUILDER.into(), builder_definition);
         let host = city(&mut game, OWNER, 4, 4);
         let rival_home = city(&mut game, RIVAL, 15, 4);
         let site = plot(&game, 5, 4);
@@ -165,9 +179,10 @@ fn pyramids_credits_each_eligible_unit_once_across_completion_training_and_captu
             game.players.get_mut(owner).unwrap().units.push(id);
             id
         };
-        let original = add_unit(OWNER, 7, BUILDER);
-        let rival = add_unit(RIVAL, 14, BUILDER);
+        let original = add_unit(OWNER, 7, builder);
+        let rival = add_unit(RIVAL, 14, builder);
         let settler = add_unit(OWNER, 8, "settler");
+        let custom = stock_rules.then(|| add_unit(OWNER, 6, CUSTOM_BUILDER));
         let charges = |game: &Game, id| game.units.get(id).unwrap().charges;
 
         select_wonder(&rules, &mut game, host, WONDER, site);
@@ -177,6 +192,9 @@ fn pyramids_credits_each_eligible_unit_once_across_completion_training_and_captu
             host,
             &mut Vec::new(),
         ));
+        if stock_rules {
+            assert_eq!(charges(&game, original), 1 + amount);
+        }
         let completion = game.flow.pending_events.pop_back().unwrap();
         for _ in 0..2 {
             ordinary_content::on_event(&rules, &mut game, &completion);
@@ -187,7 +205,7 @@ fn pyramids_credits_each_eligible_unit_once_across_completion_training_and_captu
         let free_builders: Vec<_> = game
             .units
             .iter()
-            .filter(|(_, unit)| unit.kind == "builder")
+            .filter(|(id, unit)| *id != original && *id != rival && unit.kind == "builder")
             .collect();
         assert_eq!(free_builders.len(), 1);
         let free = free_builders[0].0;
@@ -211,10 +229,10 @@ fn pyramids_credits_each_eligible_unit_once_across_completion_training_and_captu
             &rules,
             &mut game,
             rival_home,
-            Production::Unit(BUILDER.into()),
+            Production::Unit(builder.into()),
         )
         .unwrap();
-        production::add(&rules, &mut game, rival_home, rules.units[BUILDER].cost).unwrap();
+        production::add(&rules, &mut game, rival_home, rules.units[builder].cost).unwrap();
         assert!(engine::complete_city_production(
             &rules,
             &mut game,
@@ -224,7 +242,7 @@ fn pyramids_credits_each_eligible_unit_once_across_completion_training_and_captu
         let trained = game
             .units
             .iter()
-            .find(|(id, unit)| *id != rival && unit.owner == RIVAL && unit.kind == BUILDER)
+            .find(|(id, unit)| *id != rival && unit.owner == RIVAL && unit.kind == builder)
             .unwrap()
             .0;
         assert_eq!(charges(&game, trained), 3 + amount);
@@ -241,6 +259,10 @@ fn pyramids_credits_each_eligible_unit_once_across_completion_training_and_captu
         assert!(ledger.contains(&free));
         assert!(ledger.contains(&trained));
         assert!(!ledger.contains(&settler));
+        if let Some(custom) = custom {
+            assert_eq!(charges(&game, custom), 1);
+            assert!(!ledger.contains(&custom));
+        }
     }
 }
 
@@ -1026,19 +1048,22 @@ fn colosseum_uses_the_completed_plot_and_its_current_owner() {
     let recipient = round.cities.get_mut(six).unwrap();
     recipient.loyalty = 50;
     recipient.amenities_bonus += 2;
+    let culture_bonus = 5;
     recipient.modifiers.push(Modifier {
         target: Target::City,
         condition: Condition::Always,
         effect: Effect::FlatYields(Yields {
-            culture: 5,
+            culture: culture_bonus,
             ..Yields::ZERO
         }),
     });
-    // Culture receives the flat bonus, then 10% from happiness and 50% from loyalty.
-    // An odd total lets rounding distinguish the order of the two multipliers.
+    // Stock Culture combines +10% from Happiness and -50% from Loyalty at
+    // native precision. Its base includes the wonder, the modifier, and one citizen.
+    let culture_q8 = (200 + culture_bonus) * 256 / 100 + 30 * 256 / 100;
+    let reduced_q8 = culture_q8 + culture_q8 * (10 - 50) / 100;
     assert_eq!(
         query::city_yields(&rules, &round, six).culture,
-        (six_y.0 + 5) * 110 / 100 * 50 / 100
+        reduced_q8 * 100 / 256
     );
     let delta = diplomacy::loyalty_breakdown(&rules, &round, six).total();
     diplomacy::settle_city_loyalty(&rules, &mut round, six);
@@ -2618,14 +2643,15 @@ fn stock_local_percent_rules_stack_before_rounding_and_preserve_legacy_pipeline(
     }
     // Odd hundredths distinguish one additive percentage application from
     // sequential multiplication or rounding each source's bonus separately.
+    let flat_bonus = 137;
     game.cities.get_mut(host).unwrap().modifiers.push(Modifier {
         target: Target::City,
         condition: Condition::Always,
         effect: Effect::FlatYields(Yields {
-            production: 137,
-            science: 137,
-            culture: 137,
-            faith: 137,
+            production: flat_bonus,
+            science: flat_bonus,
+            culture: flat_bonus,
+            faith: flat_bonus,
             ..Yields::ZERO
         }),
     });
@@ -2669,13 +2695,17 @@ fn stock_local_percent_rules_stack_before_rounding_and_preserve_legacy_pipeline(
             },
         ));
     let actual = query::city_yields(&rules, &game, host);
+    // The City Center supplies 1 Production, and the citizen contributes
+    // 0.50 Science and 0.30 Culture. Project hundredths after scaling in Q8.
+    let to_q8 = |hundredths| hundredths * 256 / 100;
+    let scaled = |base_q8| (base_q8 + base_q8 * 40 / 100) * 100 / 256;
     assert_eq!(
         actual,
         Yields {
-            production: base.production * 140 / 100,
-            science: base.science * 140 / 100,
-            culture: base.culture * 140 / 100,
-            faith: base.faith * 140 / 100,
+            production: scaled(to_q8(100 + flat_bonus)),
+            science: scaled(to_q8(flat_bonus) + to_q8(50)),
+            culture: scaled(to_q8(flat_bonus) + to_q8(30)),
+            faith: scaled(to_q8(flat_bonus)),
             ..base
         }
     );
