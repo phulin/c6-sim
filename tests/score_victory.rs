@@ -1053,9 +1053,23 @@ fn a_surviving_teammate_retains_the_teams_original_callback_order() {
     }
     game.world.stock_activation_victory = None;
     let mut sim = Simulator::new(rules, game).unwrap();
-    for unit in sim.game.players.get(A).unwrap().units.clone() {
-        sim.execute(A, Command::DisbandUnit { unit }).unwrap();
-    }
+    let settler = sim
+        .game
+        .players
+        .get(A)
+        .unwrap()
+        .units
+        .iter()
+        .copied()
+        .find(|&unit| {
+            sim.game
+                .units
+                .get(unit)
+                .is_some_and(|unit| unit.kind == "settler")
+        })
+        .unwrap();
+    sim.execute(A, Command::DisbandUnit { unit: settler })
+        .unwrap();
     assert!(!sim.game.players.get(A).unwrap().alive);
     assert_eq!(sim.game.active_player, B);
     end_first_activation(&mut sim, B);

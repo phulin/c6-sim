@@ -1527,7 +1527,7 @@ fn purchase_composition_district_truth_and_debit_for_gold_and_faith() {
         .unwrap();
         let construction = query::production_cost_in_city(&s.rules, &s.game, c, &item).unwrap();
         let expected = if currency == Currency::Gold {
-            construction * 4 * 65 / 100
+            (construction / 100 * 4 * 65 / 100) / 5 * 500
         } else {
             (construction / 100 * 2 * 65 / 100) / 5 * 500
         };

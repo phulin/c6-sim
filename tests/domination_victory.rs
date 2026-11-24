@@ -190,10 +190,23 @@ fn removing_the_last_rival_triggers_domination_before_the_round_advances() {
     .unwrap();
     let mut sim = Simulator::new(rules, game).unwrap();
     end_turn(&mut sim, survivor);
-    let units = sim.game.players.get(rival).unwrap().units.clone();
-    for unit in units {
-        sim.execute(rival, Command::DisbandUnit { unit }).unwrap();
-    }
+    let settler = sim
+        .game
+        .players
+        .get(rival)
+        .unwrap()
+        .units
+        .iter()
+        .copied()
+        .find(|&unit| {
+            sim.game
+                .units
+                .get(unit)
+                .is_some_and(|unit| unit.kind == "settler")
+        })
+        .unwrap();
+    sim.execute(rival, Command::DisbandUnit { unit: settler })
+        .unwrap();
     let winner = sim.game.world.winner.as_ref().unwrap();
     assert_eq!(
         (winner.player, winner.kind, winner.turn),
