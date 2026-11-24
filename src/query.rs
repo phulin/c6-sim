@@ -409,8 +409,10 @@ pub(crate) fn terrain_feature_yields(p: &Plot) -> Yields {
     }
     match p.feature {
         Some(Feature::Woods) => y.production += 100,
-        Some(Feature::Rainforest | Feature::Marsh | Feature::Floodplains | Feature::Oasis) => {
-            y.food += 100
+        Some(Feature::Rainforest | Feature::Marsh | Feature::Floodplains) => y.food += 100,
+        Some(Feature::Oasis) => {
+            y.food += 300;
+            y.gold += 100;
         }
         Some(Feature::Reef) => {
             y.food += 100;
@@ -4918,6 +4920,45 @@ mod tests {
         hex::Board,
         setup::{GameConfig, new_game},
     };
+
+    #[test]
+    fn oasis_and_geothermal_yields_add_to_terrain() {
+        let mut plot = Plot {
+            terrain: Terrain::Desert,
+            feature: Some(Feature::Oasis),
+            ..Plot::default()
+        };
+        assert_eq!(
+            terrain_feature_yields(&plot),
+            Yields {
+                food: 300,
+                gold: 100,
+                ..Yields::ZERO
+            }
+        );
+
+        plot.terrain = Terrain::Plains;
+        assert_eq!(
+            terrain_feature_yields(&plot),
+            Yields {
+                food: 400,
+                production: 100,
+                gold: 100,
+                ..Yields::ZERO
+            }
+        );
+
+        plot.feature = Some(Feature::Geothermal);
+        assert_eq!(
+            terrain_feature_yields(&plot),
+            Yields {
+                food: 100,
+                production: 100,
+                science: 100,
+                ..Yields::ZERO
+            }
+        );
+    }
 
     #[test]
     fn stock_route_allowance_uses_each_projected_surface() {
