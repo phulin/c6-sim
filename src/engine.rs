@@ -553,12 +553,7 @@ impl Simulator {
                 player.faith.normalize_stock();
             }
         }
-        if matches!(
-            game.systems.district_pricing,
-            crate::district_pricing::State::Uninitialized
-        ) {
-            crate::district_pricing::initialize(&rules, &mut game);
-        }
+        crate::district_pricing::initialize(&rules, &mut game);
         crate::bridges::normalize_legacy_embarkation(&rules, &mut game);
         crate::espionage::restore_legacy_detached_spies(&rules, &mut game);
         crate::validation::validate_game(&rules, &game).map_err(Error::Snapshot)?;
@@ -927,6 +922,9 @@ pub(crate) fn grant_research_with_planning(
         },
     );
     crate::research::advance_destination(rules, game, actor, kind, compiled);
+    if crate::district_pricing::uses_stock_prices(rules) {
+        crate::district_pricing::refresh(rules, game, actor);
+    }
     Ok(true)
 }
 

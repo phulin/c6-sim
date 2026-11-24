@@ -117,7 +117,7 @@ pub fn validate_game(rules: &Ruleset, game: &Game) -> Result<(), String> {
     )?;
     let errors = crate::culture::validate_state(game);
     require(errors.is_empty(), errors.join("; "))?;
-    crate::district_pricing::validate(game)?;
+    crate::district_pricing::validate_against(rules, game)?;
     Ok(())
 }
 
@@ -576,12 +576,16 @@ fn validate_entities(rules: &Ruleset, game: &Game) -> Result<(), String> {
                     .is_some_and(|p| p.district == Some(id)),
             "invalid district kind or plot link",
         )?;
+        let valid_fixed_cost = d.kind != "city_center"
+            && if crate::district_pricing::uses_late_start_prices(game.world.start_era) {
+                d.construction_cost == crate::district_pricing::LATE_START_CONSTRUCTION_COST
+            } else {
+                crate::district_pricing::uses_stock_prices(rules)
+                    && d.construction_cost > 0
+                    && d.construction_cost % 100 == 0
+            };
         require(
-            !d.construction_cost_is_fixed
-                || (d.kind != "city_center"
-                    && crate::district_pricing::uses_late_start_prices(game.world.start_era)
-                    && d.construction_cost
-                        == crate::district_pricing::LATE_START_CONSTRUCTION_COST),
+            !d.construction_cost_is_fixed || valid_fixed_cost,
             "invalid fixed district construction cost",
         )?;
         for k in d.buildings.installed() {

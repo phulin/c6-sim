@@ -189,15 +189,15 @@ pub(super) fn apply_investment(
                 layout: layout.clone(),
                 construction: ConstructionStatus::Placed,
                 construction_cost: cost_basis.expect("finite district quote"),
-                construction_cost_is_fixed: crate::district_pricing::uses_late_start_prices(
-                    game.world.start_era,
-                ),
+                construction_cost_is_fixed: crate::district_pricing::uses_stock_prices(rules)
+                    || crate::district_pricing::uses_late_start_prices(game.world.start_era),
                 city,
                 kind: kind.clone(),
                 plot: *plot,
                 ..District::default()
             });
             game.cities.get_mut(city).unwrap().districts.push(id);
+            crate::district_pricing::refresh_type(rules, game, owner, kind);
             crate::fortifications::initialize_district(rules, game, id);
             let preserve_feature = crate::civilization::traits::has(
                 rules,

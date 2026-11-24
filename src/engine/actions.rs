@@ -2967,9 +2967,12 @@ pub(super) fn complete_production(
                     let id = game.insert_district(District {
                         layout,
                         construction_cost,
-                        construction_cost_is_fixed: crate::district_pricing::uses_late_start_prices(
-                            game.world.start_era,
-                        ),
+                        construction_cost_is_fixed: crate::district_pricing::uses_stock_prices(
+                            rules,
+                        )
+                            || crate::district_pricing::uses_late_start_prices(
+                                game.world.start_era,
+                            ),
                         city,
                         kind: kind.clone(),
                         plot,
@@ -3000,6 +3003,7 @@ pub(super) fn complete_production(
                     id
                 }
             };
+            crate::district_pricing::refresh_type(rules, game, actor, &kind);
             if kind == "dam" {
                 crate::environment::on_dam_completed(rules, game, city, plot);
             }

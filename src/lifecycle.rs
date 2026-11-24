@@ -702,6 +702,10 @@ impl CityTransfer {
         crate::diplomacy::preserve_stock_grievance_occupations(game);
         lose_city(game, old_owner, city);
         clear_governors(game, city);
+        if stock {
+            // The recipient's City Center refresh precedes restoration of inherited districts.
+            crate::district_pricing::refresh(rules, game, recipient);
+        }
         gain_city(game, recipient, city);
         crate::ordinary_content::move_city_policy_slot_grants(
             rules,
@@ -795,9 +799,10 @@ impl CityTransfer {
         for (actor, slots) in previous_slots {
             crate::government::slots_changed(rules, game, actor, slots, false);
         }
-        crate::district_pricing::refresh(rules, game, old_owner);
-        let recipient = game.cities.get(city).unwrap().owner;
-        crate::district_pricing::refresh(rules, game, recipient);
+        if !stock {
+            crate::district_pricing::refresh(rules, game, old_owner);
+            crate::district_pricing::refresh(rules, game, recipient);
+        }
         crate::resources::reconcile_luxuries_after_city_loss(rules, game, luxury_loss);
         if crate::city_economy::uses_stored_workforce(rules) {
             crate::city_economy::assign_citizens(rules, game, city);
@@ -975,7 +980,9 @@ pub(crate) fn apply_city_raze(rules: &Ruleset, game: &mut Game, plan: CityRaze) 
     crate::espionage::reconcile(rules, game);
     let _ = crate::air::reconcile(rules, game);
     crate::government::slots_changed(rules, game, owner, previous_slots, false);
-    crate::district_pricing::refresh(rules, game, owner);
+    if rules.id != crate::content::STOCK_RULESET_ID {
+        crate::district_pricing::refresh(rules, game, owner);
+    }
     crate::resources::reconcile_luxuries_after_city_loss(rules, game, luxury_loss);
 }
 

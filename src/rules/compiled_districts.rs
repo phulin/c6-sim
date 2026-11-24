@@ -1,6 +1,7 @@
 //! Dense district identities scoped to one installed ruleset.
 use super::{DistrictDef, Ruleset, rule_keys::rule_kind};
 use crate::ids::Id;
+use std::borrow::Borrow;
 use std::sync::Arc;
 
 rule_kind!(
@@ -33,6 +34,12 @@ impl DistrictKind {
 impl PartialEq<str> for DistrictKind {
     fn eq(&self, other: &str) -> bool {
         self.as_str() == other
+    }
+}
+
+impl Borrow<str> for DistrictKind {
+    fn borrow(&self) -> &str {
+        self.as_str()
     }
 }
 

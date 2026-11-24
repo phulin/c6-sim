@@ -3354,7 +3354,12 @@ pub fn production_cost_in_city(
             crate::production::placed_district(game, city, kind, *plot)
                 .and_then(|id| game.districts.get(id))
                 .map_or_else(
-                    || !crate::district_pricing::uses_late_start_prices(game.world.start_era),
+                    || {
+                        !crate::district_pricing::uses_stock_prices(rules)
+                            && !crate::district_pricing::uses_late_start_prices(
+                                game.world.start_era,
+                            )
+                    },
                     |district| !district.construction_cost_is_fixed,
                 )
         }
@@ -3383,7 +3388,7 @@ pub(crate) fn unit_production_cost_basis(unit: &UnitDef, order: &UnitOrder, perc
     )
 }
 
-/// Current cost before game speed. District sites retain this basis for repairs and purchases.
+/// Current cost basis. Stock district quotes already include Game Speed.
 pub(crate) fn production_cost_basis(
     rules: &Ruleset,
     game: &Game,

@@ -226,7 +226,9 @@ pub(super) fn dispatch_event(
     trace.extend(crate::diplomacy::on_game_event(rules, game, &event));
     trace.extend(crate::diplomacy::on_citystate_event(rules, game, &event));
     trace.extend(crate::civilization::traits::on_event(rules, game, event));
-    if let Some(actor) = research_actor {
+    if let Some(actor) = research_actor
+        && !crate::district_pricing::uses_stock_prices(rules)
+    {
         crate::district_pricing::refresh(rules, game, actor);
     }
 }
