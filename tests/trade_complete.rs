@@ -176,9 +176,24 @@ fn launch_moves_immediately_and_later_steps_run_on_owner_closing() {
         tile.route_pillaged = true;
     }
     for (_, player) in game.players.iter_mut() {
-        player.research.selected = Some("pottery".into());
         player.civic_research.selected = Some("code_of_laws".into());
     }
+    game.players.get_mut(other).unwrap().research.selected = Some("pottery".into());
+    // Horseback Riding completes at the owner's next opening, after the launch step.
+    let research_cost = c6_sim::research::full_cost(
+        &rules,
+        &game,
+        c6_sim::research::ResearchKind::Technology,
+        "horseback_riding",
+    )
+    .unwrap();
+    let player = game.players.get_mut(actor).unwrap();
+    player.technologies.insert("animal_husbandry".into());
+    player.technologies.insert("archery".into());
+    player
+        .research
+        .investments
+        .insert("horseback_riding".into(), research_cost - 1);
     let road = |sim: &Simulator, plot: u32| {
         let tile = sim.game.board.get(PlotId(plot)).unwrap();
         (tile.road, tile.route_pillaged)
@@ -187,6 +202,13 @@ fn launch_moves_immediately_and_later_steps_run_on_owner_closing() {
         rules: Arc::new(rules),
         game,
     };
+    sim.execute(
+        actor,
+        EngineCommand::ChooseResearch {
+            technology: "horseback_riding".into(),
+        },
+    )
+    .unwrap();
     for city in [origin, destination] {
         sim.execute(
             actor,
@@ -220,7 +242,10 @@ fn launch_moves_immediately_and_later_steps_run_on_owner_closing() {
     let unit = sim.game.units.get(trader).unwrap();
     assert_eq!(unit.plot, PlotId(1));
     assert_eq!(unit.movement, c6_sim::MovementPoints::from_whole(0));
-    sim.game.players.get_mut(actor).unwrap().era = Era::Classical;
+    let player = sim.game.players.get(actor).unwrap();
+    assert!(player.technologies.contains("horseback_riding"));
+    assert_eq!(player.era, Era::Classical);
+    assert_eq!(road(&sim, 2), (RouteTier::Ancient, true));
     next_activation(&mut sim, actor);
     assert_eq!(sim.game.units.get(trader).unwrap().plot, PlotId(2));
     assert_eq!(road(&sim, 1), (RouteTier::Ancient, false));
