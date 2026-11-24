@@ -3592,6 +3592,7 @@ fn counted_wonder_trade_gold_preserves_legacy_serialization_and_saturated_order(
     c6_sim::culture::record_culture(&mut game, neighbor, 10000);
     let pressure = c6_sim::culture::tourist_threshold(&game);
     c6_sim::culture::accrue_tourism(&mut game, actor, neighbor, pressure);
+    c6_sim::culture::on_player_turn(&rules, &mut game, actor);
     assert!(c6_sim::culture::culturally_dominates(
         &game, actor, neighbor
     ));
