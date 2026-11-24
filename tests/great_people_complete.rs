@@ -144,6 +144,7 @@ fn civilian_endpoint_is_shared_by_unit_and_person_movement() {
     let scientist = person(&mut game, "euclid", source);
     let builder = stacking_unit(&mut game, actor, "builder", target);
     let warrior = stacking_unit(&mut game, actor, "warrior", target);
+    game.units.get_mut(warrior).unwrap().attacks_remaining = 1;
     remember_stacking_map(&mut game, actor);
     let mut sim = Simulator {
         rules: rules.into(),
@@ -639,6 +640,7 @@ fn foreign_people_are_visible_only_in_sight_and_retreat_on_hostile_entry() {
     let target = PlotId(66);
     let writer = person(&mut game, "homer", target);
     let warrior = stacking_unit(&mut game, actor, "warrior", PlotId(67));
+    game.units.get_mut(warrior).unwrap().attacks_remaining = 1;
     remember_stacking_map(&mut game, actor);
     let mut sim = Simulator {
         rules: rules.into(),
@@ -1361,10 +1363,17 @@ fn great_engineer_uses_banked_production_and_wonder_bonus_without_generating_car
     c6_sim::production::select(&rules, &mut game, city, order.clone()).unwrap();
     let cost = c6_sim::query::production_cost_in_city(&rules, &game, city, &order).unwrap();
     c6_sim::production::add(&rules, &mut game, city, cost - 42_000).unwrap();
-    game.cities.get_mut(city).unwrap().production_bank.overflow = 2_500.into();
+    let carry = 2_500;
+    game.cities.get_mut(city).unwrap().production_bank.overflow = carry.into();
+    // Corvée applies its 15% bonus to Imhotep's 350 Production and the banked
+    // carry in Q8. The quote projects the resulting work back to hundredths.
+    let combined = 35_000 + carry;
+    let combined_q8 = combined * 256 / 100;
+    let corvee_factor_q8 = 256 + 15 * 256 / 100;
+    let expected_q8 = combined_q8 * corvee_factor_q8 / 256;
     assert_eq!(
-        c6_sim::query::production_yield(&rules, &game, city, 37_500),
-        43_125
+        c6_sim::query::production_yield(&rules, &game, city, combined),
+        expected_q8 * 100 / 256
     );
     let id = person(&mut game, "imhotep", PlotId(65));
     activate(&rules, &mut game, id, Target::City(city));
