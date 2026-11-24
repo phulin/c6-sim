@@ -1160,7 +1160,23 @@ fn fractional_civic_work_survives_snapshot_and_accumulates_toward_domestic_touri
     let mut sim = simulator();
     let actor = sim.game.active_player;
     let key = "code_of_laws";
-    record_culture(&mut sim.game, actor, 9_999);
+
+    // Opening Inspirations can already contribute to lifetime Culture.
+    let opening_culture = sim
+        .game
+        .systems
+        .culture
+        .lifetime_culture
+        .get(&actor)
+        .copied()
+        .unwrap_or_default()
+        .hundredths();
+    let top_up = i32::try_from(9_999 - opening_culture).unwrap();
+    record_culture(&mut sim.game, actor, top_up);
+    assert_eq!(
+        sim.game.systems.culture.lifetime_culture[&actor].hundredths(),
+        9_999
+    );
     sim.game
         .players
         .get_mut(actor)

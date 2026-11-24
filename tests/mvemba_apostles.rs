@@ -85,6 +85,8 @@ fn fixture(leader: &str) -> (Simulator, CityId, ReligionId) {
     p.gold.set_cents(10_000_000);
     p.technologies.extend(rules.technologies.keys().cloned());
     p.civics.extend(rules.civics.keys().cloned());
+    p.research = Default::default();
+    p.civic_research = Default::default();
     p.visible.extend((0..144).map(PlotId));
     p.discovered.extend((0..144).map(PlotId));
     c6_sim::visibility::refresh_visibility(&rules, &mut game);

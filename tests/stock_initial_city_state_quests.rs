@@ -160,20 +160,20 @@ fn parameter_draws_use_stock_definition_order() {
             Quest::ConstructDistrict("encampment".into()),
             3_055_414_739,
         ),
-        (
-            2,
-            Quest::BoostTechnology("irrigation".into()),
-            1_495_354_192,
-        ),
+        (2, Quest::BoostTechnology("archery".into()), 1_495_354_192),
         (3, Quest::BoostCivic("craftsmanship".into()), 465_823_161),
     ] {
         let mut sim = fixture(seed);
         let player = sim.game.players.get(MAJOR).unwrap();
+        // Opening sight triggers the Astrology Eureka, so it drops out of the pool.
+        assert!(player.boosted_techs.contains("astrology"));
         assert!(!player.technologies.contains("bronze_working"));
         assert!(player.cities.is_empty());
+        let mut expected_rng = sim.game.rng.clone();
+        expected_rng.gameplay = Rng::stock_gameplay(rng_state);
         encounter(&mut sim, MAJOR, ISSUER);
         assert_eq!(quest(&sim), Some(&requested), "seed {seed}");
-        assert_eq!(sim.game.rng.gameplay.state, rng_state, "seed {seed}");
+        assert_eq!(sim.game.rng, expected_rng, "seed {seed}");
     }
 }
 
@@ -182,7 +182,7 @@ fn eureka_completes_before_founding_and_envoy_credit_requires_contact() {
     for has_contact in [true, false] {
         let mut sim = fixture(2);
         encounter(&mut sim, MAJOR, ISSUER);
-        let objective = Quest::BoostTechnology("irrigation".into());
+        let objective = Quest::BoostTechnology("archery".into());
         assert_eq!(quest(&sim), Some(&objective));
         if !has_contact {
             sim.game.players.get_mut(MAJOR).unwrap().met.remove(&ISSUER);
@@ -194,7 +194,7 @@ fn eureka_completes_before_founding_and_envoy_credit_requires_contact() {
                 &sim.rules,
                 &mut sim.game,
                 MAJOR,
-                "irrigation",
+                "archery",
                 ResearchKind::Technology,
             )
             .unwrap()
