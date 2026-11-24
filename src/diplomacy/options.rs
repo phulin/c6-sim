@@ -129,7 +129,7 @@ struct PeerFacts<'a> {
     turn: u32,
     relation: &'a Relationship,
     permanent_alliance: bool,
-    war: Option<&'a War>,
+    war_allows_peace_offer: bool,
     denouncements: [Option<&'a Denouncement>; 2],
 }
 
@@ -167,10 +167,7 @@ impl PeerFacts<'_> {
         proposed_offer_expiry(self.turn).is_ok()
             && (self.kind == PlayerKind::Major || !stock && self.relation.at_war)
             && !pending
-            && (!self.relation.at_war
-                || self
-                    .war
-                    .is_none_or(|w| self.turn.saturating_sub(w.started) >= 10))
+            && self.war_allows_peace_offer
     }
 
     fn war_availability(

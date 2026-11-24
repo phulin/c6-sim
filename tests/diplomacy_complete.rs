@@ -2850,7 +2850,7 @@ fn known_finite_diplomacy_choices_validate() {
     assert!(tested > 10);
 }
 #[test]
-fn major_peace_deal_family_requires_public_war_and_ten_elapsed_turns() {
+fn major_peace_deal_family_requires_public_war_and_nine_elapsed_quick_turns() {
     use c6_sim::action_space::ActionFamily;
     let (r, mut g) = fixture_at_speed(GameSpeed::Quick);
     let actor = PlayerId(0);
@@ -2880,9 +2880,9 @@ fn major_peace_deal_family_requires_public_war_and_ten_elapsed_turns() {
             casus_belli: CasusBelli::Surprise,
         },
     );
-    g.turn = 9;
+    g.turn = 8;
     assert!(peace_deal(&g).is_none());
-    g.turn = 10;
+    g.turn = 9;
     let deal = peace_deal(&g).unwrap();
     assert_eq!((deal.duration.min, deal.duration.max), (6, 20));
     let terms = Terms {
@@ -2906,7 +2906,7 @@ fn major_peace_deal_family_requires_public_war_and_ten_elapsed_turns() {
             accept: true,
         },
     );
-    assert_eq!(g.diplomacy.relation(actor, target).unwrap().peace_until, 20);
+    assert_eq!(g.diplomacy.relation(actor, target).unwrap().peace_until, 18);
     assert!(g.systems.diplomacy.treaties.is_empty());
 }
 

@@ -404,7 +404,8 @@ impl<'a> BorrowedDiplomacy<'a> {
             turn: self.game.turn,
             relation,
             permanent_alliance: treaties::has_permanent_alliance(self.game, self.actor, target),
-            war: self.state().wars.get(&Diplomacy::key(self.actor, target)),
+            war_allows_peace_offer: !relation.at_war
+                || treaties::pending_peace_deal_wait(self.game, self.actor, target).is_none(),
             denouncements: [denouncements.next(), denouncements.next()],
         })
     }
