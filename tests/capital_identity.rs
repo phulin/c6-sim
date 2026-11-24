@@ -3,6 +3,7 @@ use c6_sim::{
     capital,
     civilization::CivilizationSelection,
     culture::{Slot, Work, WorkKind, slots},
+    diplomacy,
     engine::{AttackTarget, Command, Simulator},
     geography::ContinentId,
     ids::*,
@@ -201,6 +202,72 @@ fn disable_domination(sim: &mut Simulator) {
 }
 
 #[test]
+fn equally_populous_replacements_follow_reused_city_slots() {
+    let mut sim = fixture();
+    disable_domination(&mut sim);
+    let original = found(&mut sim, DIDO, PlotId(100));
+    let displaced = found(&mut sim, DIDO, PlotId(110));
+    let older = found(&mut sim, DIDO, PlotId(210));
+    found(&mut sim, ROME, PlotId(300));
+
+    capture(&mut sim, ROME, displaced);
+    keep(&mut sim, ROME, displaced);
+    let newer = found(&mut sim, DIDO, PlotId(120));
+    assert!(older < newer);
+    assert_eq!(
+        sim.game.players.get(DIDO).unwrap().cities,
+        [original, newer, older]
+    );
+    assert_eq!(
+        sim.game.cities.get(newer).unwrap().population,
+        sim.game.cities.get(older).unwrap().population
+    );
+
+    capture(&mut sim, ROME, original);
+    assert_eq!(capital_seat(&sim, DIDO), Some(newer));
+    assert!(capital::has_palace(&sim.game, newer));
+    assert_eq!(capital::domination_city(&sim.game, DIDO), Some(original));
+}
+
+#[test]
+fn losing_the_capital_with_only_occupied_cities_leaves_the_seat_vacant() {
+    let mut sim = fixture();
+    disable_domination(&mut sim);
+    let original = found(&mut sim, DIDO, PlotId(100));
+    found(&mut sim, ROME, PlotId(300));
+    let foreign = found(&mut sim, ROME, PlotId(320));
+
+    capture(&mut sim, DIDO, foreign);
+    keep(&mut sim, DIDO, foreign);
+    assert!(sim.game.cities.get(foreign).unwrap().occupied);
+
+    capture(&mut sim, ROME, original);
+    keep(&mut sim, ROME, original);
+    let dido = sim.game.players.get(DIDO).unwrap();
+    assert!(dido.alive);
+    assert_eq!(dido.cities, [foreign]);
+    assert_eq!(capital_seat(&sim, DIDO), None);
+    assert!(!capital::has_palace(&sim.game, foreign));
+    assert_eq!(capital::domination_city(&sim.game, DIDO), Some(original));
+
+    let snapshot = sim.snapshot_json().unwrap();
+    let mut restored = Simulator::from_snapshot_json(sim.rules.clone(), &snapshot).unwrap();
+    assert_eq!(capital_seat(&restored, DIDO), None);
+
+    capture(&mut restored, DIDO, original);
+    assert_eq!(capital_seat(&restored, DIDO), None);
+    assert!(!capital::has_palace(&restored.game, original));
+
+    let founded = found(&mut restored, DIDO, PlotId(210));
+    assert_eq!(capital_seat(&restored, DIDO), None);
+    assert!(!capital::has_palace(&restored.game, founded));
+    assert_eq!(
+        capital::domination_city(&restored.game, DIDO),
+        Some(original)
+    );
+}
+
+#[test]
 fn move_capital_updates_the_claim_before_the_next_domination_retest() {
     let mut sim = fixture();
     let first = found(&mut sim, DIDO, PlotId(100));
@@ -378,10 +445,26 @@ fn relocation_completes_in_live_settlement_and_transfers_protection_and_palace()
     keep(&mut sim, ROME, next);
     sim.game.players.get_mut(ROME).unwrap().diplomatic_favor = 20;
     sim.game.turn += 1;
+    // Keep the same Grievance balances to isolate the occupied-capital penalty.
+    let mut without_foreign_claim = sim.game.clone();
+    without_foreign_claim
+        .players
+        .get_mut(DIDO)
+        .unwrap()
+        .capital_identity
+        .as_mut()
+        .unwrap()
+        .domination_city = parallel;
     c6_sim::congress::on_round(&sim.rules, &mut sim.game);
-    // Keeping the relocated capital claim incurs exactly the existing -5
-    // occupied-capital penalty, without the removed flat +1 upkeep grant.
-    assert_eq!(sim.game.players.get(ROME).unwrap().diplomatic_favor, 15);
+    c6_sim::congress::on_round(&sim.rules, &mut without_foreign_claim);
+    assert_eq!(
+        sim.game.players.get(ROME).unwrap().diplomatic_favor + 5,
+        without_foreign_claim
+            .players
+            .get(ROME)
+            .unwrap()
+            .diplomatic_favor
+    );
 }
 
 #[test]
@@ -420,16 +503,55 @@ fn lost_claim_stays_fixed_while_the_palace_moves_and_recapture_restores_eligibil
     assert!(!has_domination_claims(&sim, DIDO));
 
     sim.game.cities.get_mut(foreign).unwrap().population = 5;
+    assert!(sim.game.cities.get(foreign).unwrap().occupied);
+
+    let mut after_peace = Simulator {
+        rules: sim.rules.clone(),
+        game: sim.game.clone(),
+    };
+    after_peace.game.turn += 10;
+    let terms = diplomacy::Terms {
+        peace: true,
+        ..Default::default()
+    };
+    diplomacy::apply_checked(
+        &after_peace.rules,
+        &mut after_peace.game,
+        DIDO,
+        diplomacy::Command::Propose {
+            target: ROME,
+            give: terms.clone(),
+            receive: terms,
+            duration: 10,
+        },
+    )
+    .unwrap();
+    diplomacy::apply_checked(
+        &after_peace.rules,
+        &mut after_peace.game,
+        ROME,
+        diplomacy::Command::Respond {
+            offer: 0,
+            accept: true,
+        },
+    )
+    .unwrap();
+    assert!(!after_peace.game.cities.get(foreign).unwrap().occupied);
+    after_peace.game.turn += 10;
+    capture(&mut after_peace, ROME, small);
+    assert_eq!(capital_seat(&after_peace, DIDO), Some(foreign));
+
     capture(&mut sim, ROME, small);
     keep(&mut sim, ROME, small);
-    assert_eq!(capital_seat(&sim, DIDO), Some(foreign));
-    assert_eq!(palace_slots(&sim, foreign), 1);
+    assert_eq!(capital_seat(&sim, DIDO), Some(large));
+    assert_eq!(palace_slots(&sim, large), 1);
+    assert_eq!(palace_slots(&sim, foreign), 0);
     assert_eq!(capital::domination_city(&sim.game, DIDO), Some(original));
     assert_eq!(sim.game.cities.get(foreign).unwrap().founder, ROME);
 
     capture(&mut sim, DIDO, original);
     assert!(!sim.game.systems.pending_captures.contains_key(&original));
-    assert_eq!(capital_seat(&sim, DIDO), Some(foreign));
+    assert_eq!(capital_seat(&sim, DIDO), Some(large));
     assert_eq!(sim.game.cities.get(original).unwrap().founder, DIDO);
     assert!(has_domination_claims(&sim, DIDO));
     relocate(&mut sim, original);

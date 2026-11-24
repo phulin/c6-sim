@@ -86,8 +86,12 @@ pub(crate) fn city_founded(game: &mut Game, actor: PlayerId, city: CityId) {
     city_gained(game, actor, city);
 }
 
+/// Call after adding the city to its owner's roster.
 pub(crate) fn city_gained(game: &mut Game, actor: PlayerId, city: CityId) {
-    if game.players.get(actor).unwrap().capital.is_none() {
+    let player = game.players.get(actor).unwrap();
+    if player.capital.is_none()
+        && (game.ruleset_id != crate::content::STOCK_RULESET_ID || player.cities.len() == 1)
+    {
         set_seat(game, actor, Some(city));
     }
 }
@@ -98,11 +102,23 @@ pub(crate) fn city_lost(game: &mut Game, actor: PlayerId, city: CityId) {
     if p.capital != Some(city) {
         return;
     }
-    let replacement = p
-        .cities
-        .iter()
-        .copied()
-        .min_by_key(|id| (Reverse(game.cities.get(*id).unwrap().population), *id));
+    let replacement = if game.ruleset_id == crate::content::STOCK_RULESET_ID {
+        // The roster is in owner-local slot order. `min_by_key` keeps the first tie.
+        p.cities
+            .iter()
+            .filter_map(|&id| {
+                let candidate = game.cities.get(id).unwrap();
+                (!candidate.occupied && candidate.population > 0)
+                    .then_some((id, candidate.population))
+            })
+            .min_by_key(|&(_, population)| Reverse(population))
+            .map(|(id, _)| id)
+    } else {
+        p.cities
+            .iter()
+            .copied()
+            .min_by_key(|id| (Reverse(game.cities.get(*id).unwrap().population), *id))
+    };
     set_seat(game, actor, replacement);
 }
 
