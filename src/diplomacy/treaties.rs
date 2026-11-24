@@ -2476,10 +2476,10 @@ pub(crate) fn record_city_occupation(
         return;
     };
     let legacy = legacy_final_capture(game, attacker, city, captured_from).is_some();
+    let eligible_previous_owner = victim.alive && victim.kind != PlayerKind::FreeCities;
     // Non-major conquerors keep automatically before the attack finishes
     // removing the defeated immediate owner's remaining units.
-    let last_city = !victim.alive
-        || victim.kind == PlayerKind::FreeCities
+    let last_city = !eligible_previous_owner
         || victim.cities.is_empty()
             && (victim.kind == PlayerKind::CityState
                 || victim.kind == PlayerKind::Major && previous == captured_from);
@@ -2487,7 +2487,9 @@ pub(crate) fn record_city_occupation(
     let state = game.cities.get_mut(city).unwrap();
     state.occupied = occupied;
     state.owner_before_occupation = Some(previous);
-    set_stock_grievance_occupation(game, attacker, previous, true);
+    if eligible_previous_owner {
+        set_stock_grievance_occupation(game, attacker, previous, true);
+    }
     // Pending captures from older saves can already carry their occupation charge.
     let occupations = &mut game.systems.diplomacy.occupations;
     let previously_charged = occupations

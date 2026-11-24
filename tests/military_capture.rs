@@ -317,6 +317,14 @@ fn a_city_held_through_two_captures_is_ceded_by_the_owner_before_occupation() {
     keep(&mut sim, captor, city);
     assert_eq!(diplomacy::grievances(&sim.game, prior_owner, captor), 75);
     assert!(!sim.game.cities.get(city).unwrap().occupied);
+    assert!(
+        sim.game
+            .systems
+            .diplomacy
+            .grievance_occupations
+            .as_ref()
+            .is_some_and(|pairs| pairs.contains(&diplomacy::directed_key(captor, prior_owner)))
+    );
 
     let cede = diplomacy::Command::Propose {
         target: captor,
@@ -342,6 +350,27 @@ fn a_city_held_through_two_captures_is_ceded_by_the_owner_before_occupation() {
     assert_eq!(sim.game.cities.get(city).unwrap().owner, captor);
     assert_eq!(diplomacy::grievances(&sim.game, prior_owner, captor), 150);
     assert_eq!(diplomacy::grievances(&sim.game, occupier, captor), 0);
+}
+
+#[test]
+fn keeping_the_final_city_does_not_flag_occupation_of_the_defeated_owner() {
+    let (mut sim, _, city, _, _) = fixture_without_domination();
+    let (captor, previous) = (PlayerId(0), PlayerId(1));
+    let spare = sim.game.players.get(previous).unwrap().cities[1];
+    engine::transfer_city(&sim.rules, &mut sim.game, spare, captor).unwrap();
+    capture(&mut sim, captor, city);
+    assert!(!sim.game.players.get(previous).unwrap().alive);
+
+    keep(&mut sim, captor, city);
+
+    assert!(
+        !sim.game
+            .systems
+            .diplomacy
+            .grievance_occupations
+            .as_ref()
+            .is_some_and(|pairs| pairs.contains(&diplomacy::directed_key(captor, previous)))
+    );
 }
 
 #[test]
