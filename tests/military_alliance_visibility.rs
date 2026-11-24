@@ -6,7 +6,7 @@ use c6_sim::{
     diplomacy::{self, Alliance, AllianceKind, Terms},
     hex::Board,
     ids::{CityId, PlayerId, PlotId, UnitId},
-    model::{Diplomacy, Game, Plot, Terrain, Unit},
+    model::{Diplomacy, Game, PlayerKind, Plot, Terrain, Unit},
     setup::{GameConfig, new_game},
     systems::SystemCommand,
     visibility,
@@ -89,7 +89,14 @@ fn stock_setup_assigns_teams_before_sight_and_victory_initialization() {
         let ally_start = game.units.get(ally.units[0]).unwrap().plot;
         assert_eq!(player.team, Some(7));
         assert_eq!(ally.team, Some(7));
-        assert!(game.players.iter().skip(2).all(|(_, p)| p.team.is_none()));
+        assert_eq!(game.players.get(THIRD).unwrap().team, Some(0));
+        let city_state = game
+            .players
+            .iter()
+            .find(|(_, p)| p.kind == PlayerKind::CityState)
+            .unwrap()
+            .1;
+        assert_eq!(city_state.team, Some(1));
         assert_eq!(sees(&game, PLAYER, ally_start), shares_sight);
         assert_eq!(sees(&game, ALLY, player_start), shares_sight);
         assert_eq!(player.discovered.contains(&ally_start), shares_sight);
@@ -98,7 +105,7 @@ fn stock_setup_assigns_teams_before_sight_and_victory_initialization() {
         let teams = serde_json::to_value(&game.world.stock_activation_victory).unwrap();
         assert_eq!(
             teams["teams"],
-            serde_json::json!([{"Explicit": 7}, {"Solo": 2}])
+            serde_json::json!([{"Explicit": 7}, {"Explicit": 0}])
         );
         let victory = serde_json::to_value(&game.world.religious_victory).unwrap();
         assert_eq!(
@@ -156,7 +163,7 @@ fn stock_setup_assigns_teams_before_sight_and_victory_initialization() {
 }
 
 #[test]
-fn stock_setup_requires_one_team_assignment_per_major_and_defaults_to_unassigned() {
+fn stock_setup_requires_one_team_assignment_per_major_and_defaults_to_singletons() {
     let rules = stock_ruleset();
     let config = GameConfig {
         major_players: 2,
@@ -185,11 +192,66 @@ fn stock_setup_requires_one_team_assignment_per_major_and_defaults_to_unassigned
         },
     )
     .unwrap();
-    assert!(game.players.iter().all(|(_, player)| player.team.is_none()));
+    for (id, player) in game
+        .players
+        .iter()
+        .filter(|(_, p)| matches!(p.kind, PlayerKind::Major | PlayerKind::CityState))
+    {
+        assert_eq!(player.team, Some(id.0));
+    }
     let default_game = serde_json::to_vec(&game).unwrap();
     assert_eq!(
         default_game,
         serde_json::to_vec(&explicitly_unassigned).unwrap()
+    );
+}
+
+#[test]
+fn stock_setup_reserves_configured_team_ids_before_filling_unset_seats() {
+    let rules = stock_ruleset();
+    let config = GameConfig {
+        major_players: 5,
+        major_teams: Some(vec![None, Some(0), None, Some(2), Some(0)]),
+        city_states: 2,
+        ..Default::default()
+    };
+
+    let game = new_game(&rules, config.clone()).unwrap();
+    let teams = |game: &Game| {
+        game.players
+            .iter()
+            .map(|(_, p)| (p.kind, p.team))
+            .collect::<Vec<_>>()
+    };
+    assert_eq!(
+        teams(&game),
+        [
+            (PlayerKind::Major, Some(1)),
+            (PlayerKind::Major, Some(0)),
+            (PlayerKind::Major, Some(3)),
+            (PlayerKind::Major, Some(2)),
+            (PlayerKind::Major, Some(0)),
+            (PlayerKind::CityState, Some(4)),
+            (PlayerKind::CityState, Some(5)),
+            (PlayerKind::Barbarian, Some(6)),
+        ]
+    );
+
+    let mut authored_rules = rules;
+    authored_rules.id = "authored_team_setup".into();
+    let authored_game = new_game(&authored_rules, config).unwrap();
+    assert_eq!(
+        teams(&authored_game),
+        [
+            (PlayerKind::Major, None),
+            (PlayerKind::Major, Some(0)),
+            (PlayerKind::Major, None),
+            (PlayerKind::Major, Some(2)),
+            (PlayerKind::Major, Some(0)),
+            (PlayerKind::CityState, None),
+            (PlayerKind::CityState, None),
+            (PlayerKind::Barbarian, None),
+        ]
     );
 }
 

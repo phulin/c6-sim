@@ -70,8 +70,8 @@ pub struct GameConfig {
     pub width: u32,
     pub height: u32,
     pub major_players: u32,
-    /// Team IDs in major roster order. An omitted array leaves every major unassigned.
-    /// An individual `None` entry leaves that major unassigned.
+    /// Team IDs in major roster order. Omitting the array or an individual
+    /// team ID allows stock setup to allocate a separate team for that seat.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub major_teams: Option<Vec<Option<u32>>>,
     /// The stock Teams Share Visibility option.
@@ -975,6 +975,16 @@ pub fn new_game_with_roster(
             alive: true,
             ..Player::default()
         });
+    }
+    if rules.id == crate::content::STOCK_RULESET_ID {
+        let configured_teams: BTreeSet<_> =
+            game.players.iter().filter_map(|(_, p)| p.team).collect();
+        let mut unused = (0..=u32::MAX).filter(|id| !configured_teams.contains(id));
+        for (_, player) in game.players.iter_mut() {
+            if player.team.is_none() {
+                player.team = unused.next();
+            }
+        }
     }
     crate::diplomacy::first_impressions::initialize(&mut game);
     crate::diplomacy::agendas::initialize(&mut game);

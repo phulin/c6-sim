@@ -41,6 +41,7 @@ Use a positive number of rounds for Custom or none for No Turn Limit, which disa
 --difficulty enables human-side and opponent bonuses for a new game (default symmetric).\n\
 --difficulty-human selects the zero-based major roster ID (default 0).\n\
 --teams takes one comma-separated team ID or none per major, in roster order.\n\
+Stock setup gives each unset seat its own team.\n\
 --teams-share-visibility sets Teams Share Visibility for a new game (default true).\n\
 Inland Sea requires Standard Sea Level.\n\
 --city-state-picker sets the pool for a new game using comma-separated keys or none.\n\

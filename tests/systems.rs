@@ -559,11 +559,11 @@ fn domination_pools_capitals_held_by_teammates() {
     add_city(&mut game, rival, rival, PlotId(12), false);
     add_city(&mut game, representative, representative, PlotId(0), true);
     add_city(&mut game, teammate, teammate, PlotId(4), true);
-    game.players.get_mut(representative).unwrap().team = Some(teammate.0);
+    game.players.get_mut(representative).unwrap().team = Some(19);
     c6_sim::engine::transfer_city(&rules, &mut game, opposing_capital, teammate).unwrap();
     assert!(game.players.get(rival).unwrap().alive);
     assert!(!won(&rules, &game, representative, VictoryKind::Domination));
-    game.players.get_mut(teammate).unwrap().team = Some(teammate.0);
+    game.players.get_mut(teammate).unwrap().team = Some(19);
     assert!(won(&rules, &game, representative, VictoryKind::Domination));
     assert!(!won(&rules, &game, teammate, VictoryKind::Domination));
 }

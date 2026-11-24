@@ -188,7 +188,13 @@ fn stock_peace_treaty_ends_wars_between_living_teams_and_pays_only_the_signatori
     {
         declare(&rules, &mut game, from, to);
     }
-    for (id, team) in [(A, 5), (RIVAL, 5), (B, 2), (B_TEAMMATE, 2), (DEFEATED, 2)] {
+    for (id, team) in [
+        (A, 70),
+        (RIVAL, 70),
+        (B, 71),
+        (B_TEAMMATE, 71),
+        (DEFEATED, 71),
+    ] {
         game.players.get_mut(id).unwrap().team = Some(team);
     }
     game.players.get_mut(DEFEATED).unwrap().alive = false;
