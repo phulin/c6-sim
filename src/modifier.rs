@@ -7,6 +7,7 @@ use serde::{Deserialize, Serialize};
 
 mod builder_charges;
 mod building_yield;
+pub(crate) mod city_state_production;
 mod combat;
 mod conditional;
 mod district_adjacency;
@@ -88,9 +89,11 @@ pub use upgrade_cost::{UpgradeCostChannel, UpgradeCostModifier, UpgradeCostRecip
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub enum ItemProductionSelector {
     Buildings(Vec<Key>),
+    ExactBuildings(Vec<Key>),
     DefensiveBuildings,
     AllDistricts,
     Districts(Vec<Key>),
+    ExactDistricts(Vec<Key>),
     DistrictsAndBuildings(Vec<Key>),
     NonSpecialtyDistricts,
     Wonders { from: Era, through: Era },
@@ -130,10 +133,12 @@ impl ItemProductionModifier {
 impl ItemProductionSelector {
     pub(crate) fn is_valid(&self, rules: &crate::rules::Ruleset) -> bool {
         match self {
-            Self::Buildings(keys) => {
+            Self::Buildings(keys) | Self::ExactBuildings(keys) => {
                 !keys.is_empty() && keys.iter().all(|k| rules.buildings.contains_key(k))
             }
-            Self::Districts(keys) | Self::DistrictsAndBuildings(keys) => {
+            Self::Districts(keys)
+            | Self::ExactDistricts(keys)
+            | Self::DistrictsAndBuildings(keys) => {
                 !keys.is_empty() && keys.iter().all(|k| rules.districts.contains_key(k))
             }
             Self::Wonders { from, through } => from <= through,
@@ -167,12 +172,18 @@ impl ItemProductionSelector {
             (Self::Buildings(keys), Production::Building(kind)) => keys
                 .iter()
                 .any(|base| is_kind(rules, ContentKind::Building, kind, base)),
+            (Self::ExactBuildings(keys), Production::Building(kind)) => {
+                keys.iter().any(|key| kind.as_str() == key)
+            }
             (Self::DefensiveBuildings, Production::Building(kind)) => rules
                 .buildings
                 .get(kind.as_str())
                 .is_some_and(|building| building.defense > 0),
             (Self::AllDistricts, Production::District { .. }) => true,
             (Self::Districts(keys), _) => Self::districts_match(rules, item, keys, false),
+            (Self::ExactDistricts(keys), Production::District { kind, .. }) => {
+                keys.iter().any(|key| kind.as_str() == key)
+            }
             (Self::DistrictsAndBuildings(keys), _) => {
                 Self::districts_match(rules, item, keys, true)
             }

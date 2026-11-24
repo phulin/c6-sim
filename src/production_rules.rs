@@ -1,7 +1,7 @@
 //! Unit production *rate* rules. Costs, purchases and maintenance are separate domains.
 //!
-//! The evaluator borrows domain state and explicit facts; it does not inspect a world,
-//! execute policies, or consult stock content tables. The adapter resolves world facts.
+//! The evaluator matches production rules against domain state and explicit facts.
+//! The adapter resolves world facts.
 use crate::{
     diplomacy::CityStateCategory,
     ids::PlotId,
@@ -11,7 +11,7 @@ use crate::{
     },
     ordinary_content::{PolicyEffect, ProductionSelector},
     production::{government_factor_q8, mul_q8, percent_q8},
-    rules::{Domain, Ruleset, UnitClass, UnitDef},
+    rules::{Domain, FormationClass, Ruleset, UnitClass, UnitDef},
 };
 use serde::{Deserialize, Serialize};
 use std::ops::RangeBounds;
@@ -25,6 +25,7 @@ pub enum ProductionRuleSource {
     Government(Key),
     Civilization(Key),
     Leader(Key),
+    CityStateLeader,
     Wonder(Key),
     District(Key),
     Building(Key),
@@ -60,6 +61,7 @@ pub enum UnitSelector {
     },
     CombatStrength,
     MeleeStrength,
+    NonCivilianFormation,
     Naval {
         through: Era,
     },
@@ -105,6 +107,7 @@ impl UnitSelector {
             }
             Self::CombatStrength => unit.melee > 0 || unit.ranged > 0 || unit.bombard > 0,
             Self::MeleeStrength => unit.melee > 0,
+            Self::NonCivilianFormation => unit.formation_class() != FormationClass::Civilian,
             Self::Naval { through } => {
                 unit.domain == Domain::Sea
                     && unit.class != UnitClass::NavalCarrier
@@ -140,6 +143,7 @@ pub enum ProductionFactKind {
     MilitaristicSuzerains,
     MultipleMilitaristicSuzerains,
     LiveSuzerainties(CityStateCategory),
+    FewerThanTenCombatUnits,
 }
 #[derive(Clone, Copy, Debug)]
 pub struct ProductionFact {
@@ -341,6 +345,9 @@ impl ProductionContext<'_> {
             }
             ProductionRuleSource::Civilization(k) => i32::from(self.player.civilization == *k),
             ProductionRuleSource::Leader(k) => i32::from(self.player.leader == *k),
+            ProductionRuleSource::CityStateLeader => i32::from(
+                crate::modifier::city_state_production::profile(self.rules, self.player).is_some(),
+            ),
             ProductionRuleSource::Pantheon(k) => {
                 i32::from(self.player.pantheon.as_deref() == Some(k.as_str()))
             }
@@ -498,7 +505,13 @@ fn total_percent(
             }
         }
     }
-    for rule in &context.rules.unit_production_rules {
+    let city_state = crate::modifier::city_state_production::profile(context.rules, context.player);
+    for rule in context
+        .rules
+        .unit_production_rules
+        .iter()
+        .chain(city_state.into_iter().flat_map(|profile| &profile.units))
+    {
         let instances = context.quantity(rule);
         let percent = context.declared_percent(
             &rule.selector,

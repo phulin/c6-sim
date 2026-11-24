@@ -6,8 +6,8 @@ use crate::{
     culture::{EmpireBonusKind, WorkKind},
     diplomacy::{CityStateCategory, GovernorKind, allied_common_war},
     environment::Dedication,
-    ids::CityId,
-    model::{Game, UnitFormation, UnitOrder},
+    ids::{CityId, PlayerId},
+    model::{Game, OwnerRosterUnit, UnitFormation, UnitOrder},
     production::WorkRate,
 };
 use std::{cell::OnceCell, collections::BTreeMap};
@@ -340,6 +340,9 @@ fn unit_production_total(
                 let count = live_suzerainties.count(category);
                 return i32::try_from(count).unwrap_or(i32::MAX);
             }
+            Fact::FewerThanTenCombatUnits => {
+                return i32::from(fewer_than_ten_combat_units(rules, game, c.owner));
+            }
             _ => return context.fact(kind),
         };
         let count = militaristic_suzerains.get_or_init(|| {
@@ -352,4 +355,32 @@ fn unit_production_total(
         i32::from(*count >= threshold)
     };
     Some(total_percent(&context, fact, contributions))
+}
+
+fn fewer_than_ten_combat_units(rules: &Ruleset, game: &Game, owner: PlayerId) -> bool {
+    game.units
+        .owner_roster(owner)
+        .map(|(_, unit)| unit)
+        .filter(|unit| {
+            let Some(definition) = rules.units.get_kind(unit.kind()) else {
+                return false;
+            };
+            let melee = match unit {
+                OwnerRosterUnit::Placed(unit, None) if unit.owner == owner && unit.hp > 0 => {
+                    crate::query::unit_base_melee_defense(game, unit, definition)
+                }
+                OwnerRosterUnit::Unplaced(unit, false) if unit.owner == owner => {
+                    if definition.class == UnitClass::Religious {
+                        0
+                    } else {
+                        crate::diplomacy::live_unit_melee(game, &unit.kind, owner, definition.melee)
+                    }
+                }
+                _ => return false,
+            };
+            melee > 0 || definition.ranged > 0 || definition.bombard > 0
+        })
+        .take(10)
+        .count()
+        < 10
 }

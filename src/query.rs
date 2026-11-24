@@ -22,7 +22,7 @@ use crate::formation_production::pricing::{
 };
 use crate::modifier::{
     Adjustments, Context, Effect, Modifier, PoweredBuildingAmenities, RegionalBuildingAmenities,
-    Target, WonderChannel, city_modifiers,
+    Target, WonderChannel, city_modifiers, city_state_production,
 };
 use crate::production::{BuildProduction, ProductionWork};
 use crate::resources::ResourceBalances;
@@ -937,6 +937,7 @@ pub(crate) struct CityYieldInputs<'a> {
     wonder_modifiers: Adjustments,
     project: Option<&'a ProjectDef>,
     typed_production_percent: i32,
+    stock_city_state_production: bool,
     owner: PlayerId,
 }
 
@@ -1110,6 +1111,14 @@ impl<'a> CityYieldInputs<'a> {
                         as i64
                 };
                 let modifier = self.percent.production.saturating_add(typed_percent);
+                let city_work = if self.stock_city_state_production {
+                    // Native negative modifiers truncate the signed adjustment
+                    // before adding it to the original Production.
+                    let base = i128::from(base);
+                    (base + base * i128::from(modifier.max(-100)) / 100) as i64
+                } else {
+                    scale(base, modifier)
+                };
                 let diplomacy = ProductionWork::from_stock_source(
                     after_diplomacy.saturating_sub(base_production),
                 )
@@ -1121,7 +1130,7 @@ impl<'a> CityYieldInputs<'a> {
                     self.difficulty_production_percent,
                 ]
                 .into_iter()
-                .fold(scale(base, modifier).saturating_add(diplomacy), scale);
+                .fold(city_work.saturating_add(diplomacy), scale);
                 ProductionWork::from_raw_q8(raw)
             };
             let generic = calculate(0, 0);
@@ -1554,6 +1563,10 @@ fn city_yield_inputs<'a>(
         } else {
             0
         },
+        stock_city_state_production: game
+            .players
+            .get(c.owner)
+            .is_some_and(|owner| city_state_production::profile(rules, owner).is_some()),
         owner: c.owner,
     }
 }
@@ -3055,6 +3068,9 @@ pub(crate) fn modifiers<'a>(
     };
     let mut result: Vec<_> = player.modifiers.iter().collect();
     result.extend(civilization::modifiers(rules, player));
+    if let Some(profile) = city_state_production::profile(rules, player) {
+        result.push(&profile.city);
+    }
     if let Some(government) = player
         .active_government()
         .and_then(|key| rules.governments.get(key))
@@ -3524,6 +3540,31 @@ fn item_production_terms(
     sources.extend(crate::ordinary_content::policy_production_percents(
         rules, game, city, p,
     ));
+    if let Some(profile) = city_state_production::profile(rules, player) {
+        let category = game
+            .systems
+            .diplomacy
+            .city_states
+            .get(&c.owner)
+            .map(|state| state.category);
+        let district_repair = match p {
+            Production::Repair(RepairTarget::District(id)) => game
+                .districts
+                .get(*id)
+                .filter(|district| district.city == city)
+                .map(|district| Production::District {
+                    kind: district.kind.clone(),
+                    plot: district.plot,
+                    layout: district.layout.clone(),
+                }),
+            _ => None,
+        };
+        sources.extend(profile.item_percents(
+            rules,
+            category,
+            district_repair.as_ref().unwrap_or(p),
+        ));
+    }
     let wonder_percent =
         crate::ordinary_content::wonder_infrastructure_production_percent(rules, game, city, p);
     let mut extra_category_q8 = if stock {
