@@ -375,22 +375,31 @@ impl PublicationChanges {
         }
     }
 
+    fn record_placement(
+        &mut self,
+        game: &Game,
+        actor: PlayerId,
+        unit: UnitId,
+        from: PlotId,
+        to: PlotId,
+    ) {
+        self.moved_units.push(unit);
+        if !self.full {
+            self.sight.insert(actor);
+            self.changed_entities.extend([from, to]);
+            self.city_center(game, from);
+            self.city_center(game, to);
+        }
+    }
+
     fn event(&mut self, game: &Game, event: &GameEvent) {
-        if let GameEvent::UnitMoved { unit, .. } = *event {
-            self.moved_units.push(unit);
-        }
-        if self.full {
-            return;
-        }
         match *event {
             GameEvent::UnitMoved {
-                actor, from, to, ..
-            } => {
-                self.sight.insert(actor);
-                self.changed_entities.extend([from, to]);
-                self.city_center(game, from);
-                self.city_center(game, to);
-            }
+                actor,
+                unit,
+                from,
+                to,
+            } => self.record_placement(game, actor, unit, from, to),
             // Semantic listeners can mutate remote actors and plots.
             _ => self.require_full(),
         }
@@ -562,6 +571,22 @@ impl<'r> PublicationState<'r> {
         }
         // A stopped step can temporarily add its attempted destination to visible.
         changes.sight.insert(actor);
+        changes
+    }
+
+    pub(super) fn route_return(
+        &self,
+        game: &Game,
+        actor: PlayerId,
+        unit: UnitId,
+        from: PlotId,
+        to: PlotId,
+    ) -> PublicationChanges {
+        let mut changes = self.movement(game, actor, unit, &[to]);
+        changes.ordinary_move = None;
+        for id in crate::tactics::movement_participants(game, unit) {
+            changes.record_placement(game, actor, id, from, to);
+        }
         changes
     }
 

@@ -54,6 +54,7 @@ pub(crate) struct PlannedRoute {
     stops: Vec<usize>,
     first_ready: bool,
     first_turn_stop: Option<usize>,
+    stock_turns: Vec<u32>,
 }
 
 impl PlannedRoute {
@@ -72,8 +73,14 @@ impl PlannedRoute {
         self.first_turn_stop.map(|stop| self.plots[stop - 1])
     }
 
-    pub(crate) fn ready_through(&self, end: usize) -> bool {
-        self.first_turn_stop.is_none_or(|stop| end <= stop)
+    pub(crate) fn stock_edge(&self, offset: usize) -> Option<(PlotId, u32)> {
+        Some((*self.plots.get(offset)?, *self.stock_turns.get(offset)?))
+    }
+
+    pub(crate) fn stock_segment_ready(&self, offset: usize) -> bool {
+        self.segment_from(offset)
+            .and_then(|segment| self.stock_edge(offset + segment.len() - 1))
+            .is_some_and(|(_, turn)| turn == 1)
     }
 
     pub(crate) fn first_hidden(&self, mut visible: impl FnMut(PlotId) -> bool) -> Option<usize> {
@@ -462,6 +469,7 @@ fn plan_route(
                             stops: vec![1],
                             first_ready: true,
                             first_turn_stop: None,
+                            stock_turns: Vec::new(),
                         });
                     }
                     uncharted.is_some()
@@ -491,6 +499,7 @@ fn plan_route(
                 stops,
                 first_ready,
                 first_turn_stop: None,
+                stock_turns: Vec::new(),
             });
         }
         if expanded == MAX_EXPANDED_STATES {

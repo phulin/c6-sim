@@ -35,7 +35,7 @@ impl PlotLayer {
     }
 }
 
-pub(super) fn overstacked(rules: &Ruleset, game: &Game, id: UnitId) -> bool {
+pub(crate) fn overstacked(rules: &Ruleset, game: &Game, id: UnitId) -> bool {
     overstacked_with(
         rules,
         game,

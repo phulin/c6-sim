@@ -1,7 +1,8 @@
 use c6_sim::{
     Command, MovementPoints as Mp, RouteTier, Simulator,
     ids::{PlayerId, PlotId, UnitId},
-    model::{Production, Religion, StandingOrder, Terrain, Unit},
+    model::{Production, Religion, StandingOrder, Terrain, Unit, WonderLayout, WonderSite},
+    production::ConstructionStatus,
     query,
     rules::Ruleset,
     setup::{GameConfig, new_game},
@@ -174,6 +175,10 @@ fn queued_passage_waits_at_a_legal_stop_until_its_budget_refreshes() {
     add(&mut sim, ACTOR, "archer", line[1]);
     sim.game.units.get_mut(unit).unwrap().movement = Mp::ONE;
     reveal(&mut sim, &line);
+    assert_eq!(
+        sim.player_view().unwrap().plan_move_to(unit, line[2]),
+        Some(line[1..=2].to_vec())
+    );
     move_to(&mut sim, unit, line[2]);
     let mover = sim.game.units.get(unit).unwrap();
     assert_eq!(mover.plot, line[0]);
@@ -191,6 +196,102 @@ fn queued_passage_waits_at_a_legal_stop_until_its_budget_refreshes() {
         sim.game.active_player != ACTOR
     } {}
     assert_eq!(sim.game.units.get(unit).unwrap().plot, line[2]);
+}
+
+#[test]
+fn occupied_bridge_retains_live_placement_when_the_exit_cost_no_longer_fits() {
+    let (mut sim, line) = fixture();
+    let [water, bridge, bank, ..] = line;
+    let player = sim.game.players.get_mut(ACTOR).unwrap();
+    player
+        .technologies
+        .extend(["shipbuilding".into(), "square_rigging".into()]);
+    let city = player.cities[0];
+    sim.game
+        .cities
+        .get_mut(city)
+        .unwrap()
+        .territory
+        .insert(bridge);
+    sim.game.board.get_mut(water).unwrap().terrain = Terrain::Coast;
+    let tile = sim.game.board.get_mut(bridge).unwrap();
+    tile.terrain = Terrain::Coast;
+    tile.owner = Some(ACTOR);
+    tile.wonder = Some("golden_gate_bridge".into());
+    sim.game
+        .world
+        .wonders
+        .insert("golden_gate_bridge".into(), city);
+    sim.game.world.wonder_sites.insert(
+        bridge,
+        WonderSite {
+            city,
+            kind: "golden_gate_bridge".into(),
+            layout: WonderLayout::Bridge { axis: 0 },
+            status: ConstructionStatus::Complete,
+            admitted_feature: None,
+        },
+    );
+    sim.game.board.get_mut(bank).unwrap().hills = true;
+    let unit = add(&mut sim, ACTOR, "warrior", water);
+    sim.game.units.get_mut(unit).unwrap().embarked = true;
+    let embarked_movement = query::unit_stats(&sim.rules, &sim.game, unit)
+        .unwrap()
+        .movement;
+    let mover = sim.game.units.get_mut(unit).unwrap();
+    mover.movement = embarked_movement;
+    mover.movement_start = Some(embarked_movement);
+    let blocker = add(&mut sim, ACTOR, "archer", bridge);
+    reveal(&mut sim, &line);
+
+    for (land_base, remaining) in [(1, Mp::ZERO), (2, Mp::ONE)] {
+        let mut sim = Simulator {
+            rules: sim.rules.clone(),
+            game: sim.game.clone(),
+        };
+        Arc::make_mut(&mut sim.rules)
+            .units
+            .get_mut("warrior")
+            .unwrap()
+            .movement = land_base;
+        assert_eq!(
+            sim.player_view().unwrap().plan_move_to(unit, bank),
+            Some(vec![bridge, bank])
+        );
+        move_to(&mut sim, unit, bank);
+        let mover = sim.game.units.get(unit).unwrap();
+        assert_eq!(mover.plot, bridge);
+        assert_eq!(mover.movement, remaining);
+        assert!(!mover.embarked);
+        assert_eq!(
+            mover.standing_order,
+            StandingOrder::MoveTo {
+                destination: bank,
+                allow_attack: true
+            }
+        );
+        assert_eq!(
+            sim.game.units.ids_at_plot_in_entry_order(bridge),
+            [blocker, unit]
+        );
+
+        let mut loaded =
+            Simulator::from_snapshot_json(sim.rules.clone(), &sim.snapshot_json().unwrap())
+                .unwrap();
+        for sim in [&mut sim, &mut loaded] {
+            while {
+                sim.execute(sim.game.active_player, Command::EndTurn)
+                    .unwrap();
+                sim.game.active_player != ACTOR
+            } {}
+            assert_eq!(sim.game.units.get(unit).unwrap().plot, bank);
+            assert_eq!(sim.game.units.get(blocker).unwrap().plot, bridge);
+        }
+        assert_eq!(
+            sim.snapshot_json().unwrap(),
+            loaded.snapshot_json().unwrap()
+        );
+    }
 }
 
 #[test]
@@ -375,11 +476,24 @@ fn religious_zone_of_control_at_peace_uses_unit_religion_and_visible_projection(
             (!visible).then_some(line[1..=2].to_vec())
         );
     }
+    sim.game
+        .players
+        .get_mut(ACTOR)
+        .unwrap()
+        .visible
+        .remove(&projection);
     move_to(&mut sim, unit, line[2]);
-    assert_eq!(sim.game.units.get(unit).unwrap().plot, line[0]);
+    let mover = sim.game.units.get(unit).unwrap();
+    assert_eq!(mover.plot, line[1]);
+    assert_eq!(mover.movement, Mp::from_whole(3));
+    assert!(matches!(mover.standing_order, StandingOrder::MoveTo { .. }));
 
     sim.game.units.get_mut(enemy).unwrap().religion = Some(faith);
-    move_to(&mut sim, unit, line[2]);
+    while {
+        sim.execute(sim.game.active_player, Command::EndTurn)
+            .unwrap();
+        sim.game.active_player != ACTOR
+    } {}
     assert_eq!(sim.game.units.get(unit).unwrap().plot, line[2]);
 }
 
@@ -427,17 +541,21 @@ fn suppression_blocks_a_route_through_an_occupied_hex_at_war() {
 }
 
 #[test]
-fn hidden_exit_blocker_stops_the_passage_without_effects_on_the_waypoint() {
+fn hidden_exit_blocker_returns_to_the_last_legal_plot_without_refunding_entry() {
     let (mut sim, line) = fixture();
+    let rules = Arc::make_mut(&mut sim.rules);
+    rules.units.get_mut("warrior").unwrap().sight = 1;
+    rules.units.get_mut("archer").unwrap().sight = 0;
     let unit = add(&mut sim, ACTOR, "warrior", line[0]);
     add(&mut sim, ACTOR, "warrior", line[1]);
+    add(&mut sim, ACTOR, "archer", line[2]);
     sim.game.diplomacy.relation_mut(ACTOR, RIVAL).at_war = true;
-    let hostile = add(&mut sim, RIVAL, "warrior", line[2]);
+    let hostile = add(&mut sim, RIVAL, "warrior", line[3]);
     // The hidden land defender's ZOC does not cross this river, leaving
     // exactly the observer-selected exit obstructed.
-    sim.game.board.set_river(line[1], line[2], true);
-    for &plot in &line[..=2] {
-        sim.game.board.get_mut(plot).unwrap().road = RouteTier::Classical;
+    sim.game.board.set_river(line[2], line[3], true);
+    for &plot in &line[..=3] {
+        sim.game.board.get_mut(plot).unwrap().road = RouteTier::Railroad;
     }
     reveal(&mut sim, &line);
     sim.game
@@ -445,31 +563,45 @@ fn hidden_exit_blocker_stops_the_passage_without_effects_on_the_waypoint() {
         .get_mut(ACTOR)
         .unwrap()
         .visible
-        .remove(&line[2]);
+        .remove(&line[3]);
     assert_eq!(
-        sim.player_view().unwrap().plan_move_to(unit, line[2]),
-        Some(line[1..=2].to_vec())
+        sim.player_view().unwrap().plan_move_to(unit, line[3]),
+        Some(line[1..=3].to_vec())
     );
     let rng = sim.game.rng.clone();
-    let budget = sim.game.units.get(unit).unwrap().movement;
     let report = sim
+        .decision_session()
         .execute(
             ACTOR,
             Command::MoveTo {
                 unit,
-                destination: line[2],
+                destination: line[3],
             },
         )
         .unwrap();
+    let moves: Vec<_> = report
+        .events
+        .iter()
+        .filter(|event| event.contains(" moved to "))
+        .cloned()
+        .collect();
+    assert_eq!(
+        moves,
+        [line[1], line[2]].map(|plot| format!("Unit {} moved to {}", unit.0, plot.0))
+    );
     assert!(
         report
             .events
             .iter()
-            .any(|line| line.contains("movement stopped"))
+            .any(|event| { event == &format!("Unit {} returned to plot {}", unit.0, line[0].0) })
     );
     assert_eq!(sim.game.units.get(unit).unwrap().plot, line[0]);
-    assert_eq!(sim.game.units.get(unit).unwrap().movement, budget);
-    assert_eq!(sim.game.units.get(hostile).unwrap().plot, line[2]);
+    assert_eq!(
+        sim.game.units.get(unit).unwrap().movement,
+        Mp::from_quarters(6)
+    );
+    assert!(sim.game.units.get(unit).unwrap().needs_orders());
+    assert_eq!(sim.game.units.get(hostile).unwrap().plot, line[3]);
     assert_eq!(sim.game.rng, rng);
 }
 

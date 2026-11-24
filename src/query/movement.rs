@@ -19,8 +19,8 @@ pub(crate) use observed::Navigation;
 use observed::{Facts, Occupant};
 mod transit;
 pub(crate) use transit::{
-    PreparedTransit, TransitBudget, TransitWaypoint, prepare_transit, route_transit_budget,
-    route_transit_edge,
+    PreparedTransit, StockRouteStep, TransitBudget, TransitWaypoint, prepare_stock_route_return,
+    prepare_stock_route_step, prepare_transit, route_transit_budget, route_transit_edge,
 };
 
 /// Cost rules known to the unit's owner, independent of destination state.
@@ -1287,9 +1287,39 @@ fn resolve_step(
         cost = cost.combine(peer_cost);
         hidden_block |= peer_block;
     }
+    let plan = settle_step_cost(rules, game, id, (to, destination), cost, group)
+        .map_err(StepSettlementError::reason)?;
+    if hidden_block {
+        return Ok(stopped_step(game, id));
+    }
+    Ok(plan)
+}
+
+enum StepSettlementError {
+    Obstructed(&'static str),
+    Unaffordable(&'static str),
+}
+
+impl StepSettlementError {
+    fn reason(self) -> &'static str {
+        match self {
+            Self::Obstructed(reason) | Self::Unaffordable(reason) => reason,
+        }
+    }
+}
+
+fn settle_step_cost(
+    rules: &Ruleset,
+    game: &Game,
+    id: UnitId,
+    (to, destination): (PlotId, PlotId),
+    cost: StepCost,
+    group: Option<tactics::EscortGroup<'_>>,
+) -> Result<StepPlan, StepSettlementError> {
+    use StepSettlementError::{Obstructed, Unaffordable};
     let mut cost = cost
         .with_tunnel()
-        .ok_or("known tunnel route is obstructed")?;
+        .ok_or(Obstructed("known tunnel route is obstructed"))?;
     if let Some(group) = group {
         let landing = |member| {
             let unit = game.units.get(member).unwrap();
@@ -1302,7 +1332,7 @@ fn resolve_step(
             embarked,
             group.companions.iter().copied().map(landing),
         ) {
-            return Err("destination would break the escort formation".into());
+            return Err(Obstructed("destination would break the escort formation"));
         }
     }
     let stock = rules.id == STOCK_RULESET_ID;
@@ -1330,15 +1360,18 @@ fn resolve_step(
         if formation_affordability(Some(cost), budget, group.has_moved(rules, game))
             != Affordability::Affordable
         {
-            return Err("insufficient movement for terrain".into());
+            return Err(Unaffordable("insufficient movement for terrain"));
         }
     }
     let step = |id| {
-        let unit = game.units.get(id).ok_or("missing movement participant")?;
+        let unit = game
+            .units
+            .get(id)
+            .ok_or(Obstructed("missing movement participant"))?;
         if stock_group.is_some() {
             Ok(charged_step(rules, game, id, unit, to, cost))
         } else {
-            member_step(rules, game, id, unit, to, cost)
+            member_step(rules, game, id, unit, to, cost).map_err(Unaffordable)
         }
     };
     let member = step(id)?;
@@ -1346,9 +1379,6 @@ fn resolve_step(
         .skip(1)
         .map(step)
         .collect::<Result<_, _>>()?;
-    if hidden_block {
-        return Ok(stopped_step(game, id));
-    }
     Ok(StepPlan::Move { member, companions })
 }
 

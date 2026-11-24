@@ -9,11 +9,11 @@ use crate::{
     ids::{PlayerId, PlotId, UnitId},
     model::{Game, Phase, StandingOrder},
     player_view::PlayerView,
-    query::movement::{self, Affordability, StepPlan, observed::Facts},
+    query::movement::{self, Affordability, StepPlan, StockRouteStep, observed::Facts},
     rules::{Domain, Ruleset},
     unit_orders::{
-        PlannedRoute, exploration_stop_reason, has_route_domain, plan_exploration_route,
-        plan_move_to_route,
+        PlannedRoute, exploration_stop_reason, has_route_domain, hold_placement,
+        plan_exploration_route, plan_move_to_route,
     },
 };
 use std::collections::BTreeSet;
@@ -86,7 +86,13 @@ pub(super) fn advance(
     publication: &mut PublicationState,
 ) {
     let actor = game.active_player;
-    let mut retained: Option<RetainedRoute> = None;
+    if rules.id == STOCK_RULESET_ID
+        && let Some(unit) = game.units.get(id).filter(|unit| unit.owner == actor)
+        && matches!(unit.standing_order, StandingOrder::MoveTo { .. })
+    {
+        advance_stock_move(rules, game, id, events, publication);
+        return;
+    }
     for step_index in 0..MAX_SEGMENTS_PER_ACTIVATION {
         let Some(unit) = game.units.get(id).filter(|u| u.owner == actor) else {
             return;
@@ -105,18 +111,8 @@ pub(super) fn advance(
         if blocked(rules, game) {
             return;
         }
-        let attack_destination = match order {
-            StandingOrder::MoveTo {
-                destination,
-                allow_attack: true,
-            } if rules.id == STOCK_RULESET_ID => Some(destination),
-            _ => None,
-        };
         let movement_stopped = movement::ordinary_move_stopped(rules, game, id);
-        if movement_stopped
-            && !attack_destination
-                .is_some_and(|plot| game.board.distance(unit.plot, plot) == Some(1))
-        {
+        if movement_stopped {
             if matches!(order, StandingOrder::MoveTo { .. }) {
                 report_control_stop(id, events);
             }
@@ -140,114 +136,28 @@ pub(super) fn advance(
         let view = view.with_published_sightings(publication.has_published_sightings());
         let facts = view.movement_facts();
         let published = view.has_published_sightings();
-        let stock_move = rules.id == STOCK_RULESET_ID && !exploring;
-        let cached = retained.take();
-        let mut was_cached = false;
         let next = match order {
             StandingOrder::MoveTo { destination, .. } => {
-                let mut intermediary = None;
-                let mut next = None;
-                if let Some(cached) = cached
-                    && let Some(segment) = cached.route.segment_from(cached.offset)
-                {
-                    let end = cached.offset + segment.len();
-                    if !cached.route.ready_through(end) {
-                        return;
-                    }
-                    if !(cached.destination_was_hidden && facts.visible(destination)) {
-                        let flagged = cached.first_hidden.is_some_and(|index| index < end)
-                            || cached.destination_was_hidden && segment.contains(&destination);
-                        if flagged {
-                            intermediary =
-                                cached.route.first_turn_end().filter(|&plot| plot != from);
-                        } else {
-                            was_cached = true;
-                            next = Some(cached);
-                        }
-                    }
-                }
-                next.or_else(|| {
-                    let route = intermediary
-                        .filter(|&plot| plot != destination)
-                        .and_then(|plot| {
-                            plan_move_to_route(rules, facts, published, id, plot, false)
-                        })
-                        .or_else(|| {
-                            plan_move_to_route(
-                                rules,
-                                facts,
-                                published,
-                                id,
-                                destination,
-                                attack_destination.is_some(),
-                            )
-                        })?;
-                    let first_hidden = stock_move
-                        .then(|| route.first_hidden(|plot| facts.visible(plot)))
-                        .flatten();
-                    Some(RetainedRoute {
-                        route,
-                        offset: 0,
-                        first_hidden,
-                        destination_was_hidden: stock_move && !facts.visible(destination),
-                    })
-                })
+                plan_move_to_route(rules, facts, published, id, destination, false)
             }
             StandingOrder::AutomateExploration => {
-                plan_exploration_route(rules, facts, published, id).map(|route| RetainedRoute {
-                    route,
-                    offset: 0,
-                    first_hidden: None,
-                    destination_was_hidden: false,
-                })
+                plan_exploration_route(rules, facts, published, id)
             }
             _ => unreachable!(),
         };
-        let Some(mut next) = next else {
-            if movement_stopped {
-                report_control_stop(id, events);
-            } else {
-                stop(game, id, "no reachable frontier was found", events);
-            }
+        let Some(next) = next else {
+            stop(game, id, "no reachable frontier was found", events);
             return;
         };
-        if next.offset == 0 && !next.route.first_ready() {
+        if !next.first_ready() {
             return;
         }
-        let segment = if next.offset == 0 {
-            next.route.first_segment()
-        } else {
-            next.route
-                .segment_from(next.offset)
-                .expect("route contains a step")
-        };
-        let end = next.offset + segment.len();
+        let segment = next.first_segment();
         let to = *segment.last().expect("route has a step");
         let destination = match order {
             StandingOrder::MoveTo { destination, .. } => destination,
             _ => to,
         };
-        if segment.len() == 1
-            && attack_destination == Some(to)
-            && facts.visible(to)
-            && game.board.distance(from, to) == Some(1)
-            && let Some((command, action)) = prepare_melee(rules, facts, published, id, to)
-        {
-            let changes = publication.command(rules, game, actor, &command);
-            publication.start(game, &changes);
-            events.extend(actions::apply(rules, game, actor, action, None).events);
-            if let Some(unit) = game.units.get_mut(id)
-                && unit.standing_order == order
-            {
-                unit.resume_attention();
-            }
-            publication.publish(rules, game, events, None, changes);
-            return;
-        }
-        if movement_stopped && segment.len() > 1 {
-            report_control_stop(id, events);
-            return;
-        }
         if land_explorer && facts.visible_village(to) {
             stop(
                 game,
@@ -261,9 +171,8 @@ pub(super) fn advance(
         let changes = publication.movement(game, actor, id, segment);
         let mut passage = None;
         let (moved, hidden_village) = if segment.len() == 1 {
-            if !movement_stopped
-                && movement::fact_affordability(rules, facts, published, id, to)
-                    == Affordability::Unaffordable
+            if movement::fact_affordability(rules, facts, published, id, to)
+                == Affordability::Unaffordable
             {
                 // The route is still usable when the formation's budget refreshes.
                 return;
@@ -271,16 +180,9 @@ pub(super) fn advance(
             // The destination is fixed by the observation. Any undisclosed
             // obstruction now settles as an attempted step.
             let Ok(mut plan) = movement::prepare_placement(rules, game, id, to, destination) else {
-                if was_cached {
-                    continue;
-                }
                 stop(game, id, "the plotted step is obstructed", events);
                 return;
             };
-            if movement_stopped {
-                report_control_stop(id, events);
-                return;
-            }
             let planned_entry = matches!(plan, StepPlan::Move { .. });
             let hidden_village =
                 planned_entry && land_explorer && game.systems.npc.villages.contains(&to);
@@ -304,7 +206,6 @@ pub(super) fn advance(
                     ));
                     (true, false)
                 }
-                Err(_) if was_cached => continue,
                 blocked => {
                     let attempted = blocked.err().unwrap_or(to);
                     let attempt = MovementAttempt::new(id, from, attempted);
@@ -350,13 +251,6 @@ pub(super) fn advance(
             .is_none_or(|unit| unit.standing_order != order)
         {
             return;
-        }
-        if stock_move {
-            if next.first_hidden.is_some_and(|index| index < end) {
-                next.first_hidden = None;
-            }
-            next.offset = end;
-            retained = Some(next);
         }
         if exploring
             && let Some(passage) = &passage
@@ -430,6 +324,212 @@ fn prepare_melee<'r>(
     };
     let plan = actions::prepare(rules, game, facts.actor(), command.clone(), None).ok()?;
     Some((command, plan))
+}
+
+fn advance_stock_move(
+    rules: &Ruleset,
+    game: &mut Game,
+    id: UnitId,
+    events: &mut Vec<String>,
+    publication: &mut PublicationState,
+) {
+    let actor = game.active_player;
+    let mut retained: Option<RetainedRoute> = None;
+    // Each processing pass starts with the unit's actual position, even after an occupied pause.
+    let mut return_plot = game.units.get(id).map(|unit| unit.plot);
+    for _ in 0..MAX_SEGMENTS_PER_ACTIVATION {
+        let Some(unit) = game.units.get(id).filter(|unit| unit.owner == actor) else {
+            return;
+        };
+        let order @ StandingOrder::MoveTo {
+            destination,
+            allow_attack,
+        } = unit.standing_order
+        else {
+            return;
+        };
+        if blocked(rules, game) {
+            return;
+        }
+        if crate::query::remaining_movement(rules, game, id).is_empty() {
+            return;
+        }
+        let from = unit.plot;
+        let overstacked = hold_placement::overstacked(rules, game, id);
+        if !overstacked {
+            return_plot = Some(from);
+        }
+        let can_attack = allow_attack && !overstacked;
+        let controlled = movement::ordinary_move_stopped(rules, game, id);
+        if controlled && !(can_attack && game.board.distance(from, destination) == Some(1)) {
+            report_control_stop(id, events);
+            return;
+        }
+        if !has_route_domain(rules, unit) || crate::trade::is_active_trader(game, id) {
+            stop(game, id, "the unit cannot move on this order", events);
+            return;
+        }
+        let Ok(view) = PlayerView::new(rules, game) else {
+            stop(game, id, "movement facts are unavailable", events);
+            return;
+        };
+        let view = view.with_published_sightings(publication.has_published_sightings());
+        let facts = view.movement_facts();
+        let published = view.has_published_sightings();
+        let mut intermediary = None;
+        let cached = retained.take().filter(|cached| {
+            let Some((to, turn)) = cached.route.stock_edge(cached.offset) else {
+                return false;
+            };
+            if cached.destination_was_hidden && facts.visible(destination) {
+                return false;
+            }
+            let first_hidden = cached.first_hidden == Some(cached.offset);
+            if turn > 1 && !(first_hidden && facts.visible(to)) {
+                return true;
+            }
+            if first_hidden || cached.destination_was_hidden && to == destination {
+                intermediary = cached.route.first_turn_end().filter(|&plot| plot != from);
+                return false;
+            }
+            true
+        });
+        let was_cached = cached.is_some();
+        let next = cached.or_else(|| {
+            let route = intermediary
+                .filter(|&plot| plot != destination)
+                .and_then(|plot| plan_move_to_route(rules, facts, published, id, plot, false))
+                .or_else(|| {
+                    plan_move_to_route(rules, facts, published, id, destination, can_attack)
+                })?;
+            let first_hidden = route.first_hidden(|plot| facts.visible(plot));
+            Some(RetainedRoute {
+                route,
+                offset: 0,
+                first_hidden,
+                destination_was_hidden: !facts.visible(destination),
+            })
+        });
+        let Some(mut next) = next else {
+            if controlled {
+                report_control_stop(id, events);
+            } else {
+                finish_stock_failure(rules, game, id, return_plot, events, publication);
+            }
+            return;
+        };
+        // Preview admission can wait at a legal stop. Once on the waypoint,
+        // process the next cached edge independently and keep any live pause there.
+        if next.offset == 0 && !next.route.first_ready()
+            || !overstacked && !next.route.stock_segment_ready(next.offset)
+        {
+            return;
+        }
+        let (to, turn) = next
+            .route
+            .stock_edge(next.offset)
+            .expect("route contains a step");
+        if turn > 1 {
+            return;
+        }
+        if can_attack
+            && to == destination
+            && facts.visible(to)
+            && game.board.distance(from, to) == Some(1)
+            && let Some((command, action)) = prepare_melee(rules, facts, published, id, to)
+        {
+            let changes = publication.command(rules, game, actor, &command);
+            publication.start(game, &changes);
+            events.extend(actions::apply(rules, game, actor, action, None).events);
+            if let Some(unit) = game.units.get_mut(id)
+                && unit.standing_order == order
+            {
+                unit.resume_attention();
+            }
+            publication.publish(rules, game, events, None, changes);
+            return;
+        }
+        let attempt = MovementAttempt::new(id, from, to);
+        let prepared = movement::prepare_stock_route_step(rules, game, id, to, destination);
+        if controlled && !matches!(prepared, StockRouteStep::Obstructed { undisclosed: false }) {
+            report_control_stop(id, events);
+            return;
+        }
+        let plan = match prepared {
+            StockRouteStep::Enter(plan) => plan,
+            StockRouteStep::Pause => return,
+            StockRouteStep::Obstructed { undisclosed } => {
+                if !undisclosed && was_cached {
+                    continue;
+                }
+                if undisclosed {
+                    let changes = publication.movement(game, actor, id, &[to]);
+                    actions::apply_move(
+                        rules,
+                        game,
+                        actor,
+                        &attempt,
+                        movement::stopped_step(game, id),
+                        events,
+                    );
+                    publication.publish(rules, game, events, None, changes);
+                }
+                finish_stock_failure(rules, game, id, return_plot, events, publication);
+                return;
+            }
+        };
+        let changes = publication.movement(game, actor, id, &[to]);
+        actions::apply_move(rules, game, actor, &attempt, plan, events);
+        let arrived = game
+            .units
+            .get(id)
+            .is_some_and(|unit| unit.owner == actor && unit.plot == to);
+        if arrived {
+            if to == destination {
+                events.push(format!("Unit {} reached its Move To destination", id.0));
+            } else {
+                game.units.get_mut(id).unwrap().standing_order = order;
+            }
+        }
+        publication.publish(rules, game, events, None, changes);
+        if !arrived || to == destination {
+            return;
+        }
+        if next.first_hidden == Some(next.offset) {
+            next.first_hidden = None;
+        }
+        next.offset += 1;
+        retained = Some(next);
+    }
+}
+
+fn finish_stock_failure(
+    rules: &Ruleset,
+    game: &mut Game,
+    id: UnitId,
+    return_plot: Option<PlotId>,
+    events: &mut Vec<String>,
+    publication: &mut PublicationState,
+) {
+    let Some(unit) = game.units.get(id) else {
+        return;
+    };
+    let from = unit.plot;
+    let actor = unit.owner;
+    if unit.standing_order.automates_movement() {
+        stop(game, id, "the plotted step is obstructed", events);
+    }
+    if let Some(to) = return_plot.filter(|&plot| plot != from)
+        && hold_placement::overstacked(rules, game, id)
+        && let Some(steps) = movement::prepare_stock_route_return(rules, game, id, to)
+    {
+        let changes = publication.route_return(game, actor, id, from, to);
+        for step in steps {
+            crate::tactics::place_moving_unit(game, step.id, to, step.remaining, step.embarked);
+        }
+        events.push(format!("Unit {} returned to plot {}", id.0, to.0));
+        publication.publish(rules, game, events, None, changes);
+    }
 }
 
 fn report_control_stop(id: UnitId, events: &mut Vec<String>) {

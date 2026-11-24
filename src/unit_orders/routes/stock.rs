@@ -506,6 +506,7 @@ impl Search<'_, '_> {
 
     fn reconstruct(&self, mut key: Key) -> Option<PlannedRoute> {
         let mut plots = Vec::new();
+        let mut stock_turns = Vec::new();
         let mut stops = Vec::new();
         let mut first_ready = false;
         let mut steps_after_first_turn = None;
@@ -519,6 +520,7 @@ impl Search<'_, '_> {
                 first_ready = label.travel.turn == 1 && label.ready_from_origin;
             }
             plots.push(key.plot);
+            stock_turns.push(label.travel.turn);
             key = label.parent?;
             if plots.len() > self.records.len() {
                 return None;
@@ -526,6 +528,7 @@ impl Search<'_, '_> {
         }
         let length = plots.len();
         plots.reverse();
+        stock_turns.reverse();
         stops.reverse();
         for end in &mut stops {
             *end = length - *end;
@@ -535,6 +538,7 @@ impl Search<'_, '_> {
             stops,
             first_ready,
             first_turn_stop: steps_after_first_turn.map(|after| length - after),
+            stock_turns,
         })
     }
 }

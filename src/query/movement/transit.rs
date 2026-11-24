@@ -1,4 +1,4 @@
-//! Quote an occupied-tile passage without putting a unit on a transit plot.
+//! Prepare movement through occupied tiles.
 use super::super::attack_ended_movement;
 use super::{
     Entry, Facts, Landing, MemberStep, RouteEdge, StepCost, StepPlan, ZoneOfControlTarget,
@@ -321,6 +321,99 @@ fn route_forced_stop(
             && rules.units[unit.kind.as_str()].domain == Domain::Land
             && (facts.player_kind() == PlayerKind::Major && facts.visible_village(to)
                 || facts.player_kind() != PlayerKind::Barbarian && facts.visible_outpost(to))
+}
+
+pub(crate) enum StockRouteStep {
+    Enter(StepPlan),
+    Pause,
+    Obstructed { undisclosed: bool },
+}
+
+pub(crate) fn prepare_stock_route_step(
+    rules: &Ruleset,
+    game: &Game,
+    id: UnitId,
+    to: PlotId,
+    destination: PlotId,
+) -> StockRouteStep {
+    let visible_obstruction = StockRouteStep::Obstructed { undisclosed: false };
+    let Some(lead) = game.units.get(id) else {
+        return visible_obstruction;
+    };
+    let visible = game
+        .players
+        .get(lead.owner)
+        .is_some_and(|p| p.visible.contains(&to));
+    let group = tactics::active_escort(rules, game, id);
+    if group.is_none() && tactics::is_escorted(game, id) {
+        return visible_obstruction;
+    }
+    let members: Vec<_> = tactics::movement_participants(game, id).collect();
+    let intermediate = to != destination;
+    let mut landing = Landing::Open;
+    let mut cost = None::<StepCost>;
+    for &id in &members {
+        let Some(unit) = game.units.get(id) else {
+            return visible_obstruction;
+        };
+        let Some(profile) = cost_profile(rules, game, id) else {
+            return visible_obstruction;
+        };
+        let Ok((price, entry)) = member_cost_for(
+            rules,
+            game,
+            (id, unit, profile),
+            to,
+            super::EntryOptions {
+                classify_hidden: true,
+                formation_capture: true,
+                excluded: &members,
+            },
+        ) else {
+            return StockRouteStep::Obstructed {
+                undisclosed: !visible,
+            };
+        };
+        let Entry::Known(entry) = entry else {
+            return StockRouteStep::Obstructed { undisclosed: true };
+        };
+        landing = landing.combine(entry);
+        cost = Some(cost.map_or(price, |own| own.combine(price)));
+    }
+    if !(landing.can_stop() || intermediate && landing == Landing::PassThrough) {
+        return visible_obstruction;
+    }
+    let Some(cost) = cost else {
+        return visible_obstruction;
+    };
+    match super::settle_step_cost(rules, game, id, (to, destination), cost, group) {
+        Ok(plan) => StockRouteStep::Enter(plan),
+        Err(super::StepSettlementError::Unaffordable(_)) => StockRouteStep::Pause,
+        Err(super::StepSettlementError::Obstructed(_)) => StockRouteStep::Obstructed {
+            undisclosed: !visible,
+        },
+    }
+}
+
+pub(crate) fn prepare_stock_route_return(
+    rules: &Ruleset,
+    game: &Game,
+    id: UnitId,
+    to: PlotId,
+) -> Option<Vec<MemberStep>> {
+    tactics::movement_participants(game, id)
+        .map(|id| {
+            let unit = game.units.get(id)?;
+            let embarked = crate::bridges::embarked_after(rules, game, unit, to);
+            let cap = truth_transition_cap(rules, game, id, unit, to, embarked);
+            Some(MemberStep {
+                id,
+                remaining: unit.movement.min(cap.unwrap_or(unit.movement)),
+                allowance: unit.movement_start,
+                embarked,
+            })
+        })
+        .collect()
 }
 
 pub(crate) struct TransitWaypoint {
