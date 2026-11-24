@@ -2819,6 +2819,265 @@ fn early_empire_completion_enforces_the_researchers_borders_before_the_next_deci
 }
 
 #[test]
+fn stock_open_borders_expiry_uses_revealed_axial_landings_after_settlement() {
+    let (rules, mut game) = border_expiry_fixture();
+    let (owner, visitor) = (PlayerId(0), PlayerId(1));
+    let outsider = PlayerId(2);
+    game.players.get_mut(outsider).unwrap().kind = PlayerKind::Major;
+    let giver = game
+        .players
+        .insert(game.players.get(owner).unwrap().clone());
+    game.players.get_mut(outsider).unwrap().met.insert(giver);
+    border_plot(&mut game, 8, Some(owner), Terrain::Grassland);
+    border_plot(&mut game, 9, Some(visitor), Terrain::Grassland);
+    for at in [0, 15] {
+        border_plot(&mut game, at, None, Terrain::Grassland);
+    }
+    let unit = border_unit(&mut game, visitor, 8, "warrior");
+    let reverse = border_unit(&mut game, owner, 9, "warrior");
+    let missionary = border_unit(&mut game, visitor, 8, "missionary");
+    game.players.get_mut(visitor).unwrap().discovered = [PlotId(0), PlotId(15)].into();
+    accept_border_agreement(
+        &rules,
+        &mut game,
+        owner,
+        visitor,
+        open_borders_terms(),
+        Terms::default(),
+        30,
+    );
+    game.turn = 1;
+    accept_border_agreement(
+        &rules,
+        &mut game,
+        visitor,
+        owner,
+        open_borders_terms(),
+        Terms::default(),
+        30,
+    );
+    game.turn = 30;
+    d::on_round(&rules, &mut game);
+    assert!(d::has_open_borders(&rules, &game, owner, visitor));
+    assert_eq!(game.units.get(unit).unwrap().plot, PlotId(8));
+
+    let rng = game.rng.clone();
+    let events = enact_gift_for_open_borders_settlement(&rules, &mut game, giver, outsider);
+    assert!(
+        events
+            .iter()
+            .any(|event| event == "A unit was expelled after Open Borders expired")
+    );
+    assert!(!d::has_open_borders(&rules, &game, owner, visitor));
+    assert!(d::has_open_borders(&rules, &game, visitor, owner));
+    assert_eq!(game.units.get(unit).unwrap().plot, PlotId(15));
+    assert_eq!(game.units.get(reverse).unwrap().plot, PlotId(9));
+    assert_eq!(game.units.get(missionary).unwrap().plot, PlotId(8));
+    assert_eq!(game.rng, rng);
+}
+
+#[test]
+fn stock_open_borders_expiry_defers_until_the_last_directional_grant() {
+    let (rules, mut game) = border_expiry_fixture();
+    let (owner, visitor) = (PlayerId(0), PlayerId(1));
+    border_plot(&mut game, 8, Some(owner), Terrain::Grassland);
+    border_plot(&mut game, 15, None, Terrain::Grassland);
+    let unit = border_unit(&mut game, visitor, 8, "warrior");
+    game.players.get_mut(visitor).unwrap().discovered = [PlotId(15)].into();
+    accept_border_agreement(
+        &rules,
+        &mut game,
+        owner,
+        visitor,
+        open_borders_terms(),
+        Terms::default(),
+        30,
+    );
+    // The policy command rejects a redundant grant. Retain the older deal
+    // while arranging a fixture with two references to the same access.
+    let older = std::mem::take(&mut game.systems.diplomacy.treaties);
+    game.turn = 1;
+    accept_border_agreement(
+        &rules,
+        &mut game,
+        owner,
+        visitor,
+        open_borders_terms(),
+        Terms::default(),
+        30,
+    );
+    game.systems.diplomacy.treaties.splice(..0, older);
+
+    game.turn = 30;
+    let events = enact_gift_for_open_borders_settlement(&rules, &mut game, owner, visitor);
+    assert!(events.iter().all(|event| !event.contains("expelled")));
+    assert!(d::has_open_borders(&rules, &game, owner, visitor));
+    assert_eq!(game.units.get(unit).unwrap().plot, PlotId(8));
+
+    game.turn = 31;
+    let mut at_war = game.clone();
+    at_war.world.turn_limit = 500;
+    at_war.diplomacy.relation_mut(owner, visitor).at_war = true;
+    let mut allied = game.clone();
+    allied.diplomacy.relation_mut(owner, visitor).alliance = true;
+    let events = enact_gift_for_open_borders_settlement(&rules, &mut allied, owner, visitor);
+    assert!(events.iter().all(|event| !event.contains("expelled")));
+    assert!(d::has_open_borders(&rules, &allied, owner, visitor));
+    assert_eq!(allied.units.get(unit).unwrap().plot, PlotId(8));
+
+    let mut teammates = game.clone();
+    for id in [owner, visitor] {
+        teammates.players.get_mut(id).unwrap().team = Some(0);
+    }
+    let events = enact_gift_for_open_borders_settlement(&rules, &mut teammates, owner, visitor);
+    assert!(events.iter().all(|event| !event.contains("expelled")));
+    assert!(teammates.systems.diplomacy.treaties.is_empty());
+    assert_eq!(teammates.units.get(unit).unwrap().plot, PlotId(8));
+
+    let mut early = game.clone();
+    early
+        .players
+        .get_mut(owner)
+        .unwrap()
+        .civics
+        .remove("early_empire");
+    enact_gift_for_open_borders_settlement(&rules, &mut early, owner, visitor);
+    assert_eq!(early.units.get(unit).unwrap().plot, PlotId(15));
+
+    let events = enact_gift_for_open_borders_settlement(&rules, &mut game, owner, visitor);
+    assert!(
+        events
+            .iter()
+            .any(|event| event == "A unit was expelled after Open Borders expired")
+    );
+    assert!(!d::has_open_borders(&rules, &game, owner, visitor));
+    assert_eq!(game.units.get(unit).unwrap().plot, PlotId(15));
+
+    for (side, at) in [(owner, 17), (visitor, 28)] {
+        border_plot(&mut at_war, at, Some(side), Terrain::Grassland);
+        border_unit(&mut at_war, side, at, "settler");
+    }
+    for (_, player) in at_war.players.iter_mut() {
+        player.visible.clear();
+        player.discovered.clear();
+        player.known_plots.clear();
+        player.known_cliff_edges.clear();
+    }
+    let mut sim = Simulator::new(Arc::new(rules), at_war).unwrap();
+    owner_activation::next_activation(&mut sim, owner);
+    assert!(sim.game.systems.diplomacy.treaties.is_empty());
+    assert_eq!(sim.game.units.get(unit).unwrap().plot, PlotId(8));
+}
+
+#[test]
+fn stock_open_borders_expiry_moves_units_after_each_grant_is_revoked() {
+    let (rules, mut game) = border_expiry_fixture();
+    let (first_owner, visitor, second_owner) = (PlayerId(0), PlayerId(1), PlayerId(2));
+    game.players.get_mut(second_owner).unwrap().kind = PlayerKind::Major;
+    for (plot, owner) in [
+        (8, Some(first_owner)),
+        (15, Some(second_owner)),
+        (0, None),
+        (14, None),
+    ] {
+        border_plot(&mut game, plot, owner, Terrain::Grassland);
+    }
+    let unit = border_unit(&mut game, visitor, 8, "warrior");
+    game.players.get_mut(visitor).unwrap().discovered = [PlotId(0), PlotId(14), PlotId(15)].into();
+
+    for (grantors, expected_plot, expected_expulsions) in [
+        ([first_owner, second_owner], PlotId(14), 2),
+        ([second_owner, first_owner], PlotId(0), 1),
+    ] {
+        let mut game = game.clone();
+        for owner in grantors {
+            accept_border_agreement(
+                &rules,
+                &mut game,
+                owner,
+                visitor,
+                open_borders_terms(),
+                Terms::default(),
+                30,
+            );
+        }
+        game.turn = 30;
+        let events =
+            enact_gift_for_open_borders_settlement(&rules, &mut game, first_owner, visitor);
+        assert_eq!(game.units.get(unit).unwrap().plot, expected_plot);
+        assert_eq!(
+            events
+                .iter()
+                .filter(|&event| event == "A unit was expelled after Open Borders expired")
+                .count(),
+            expected_expulsions,
+        );
+    }
+}
+
+#[test]
+fn stock_open_borders_expiry_keeps_units_without_a_revealed_landing() {
+    let (rules, mut game) = border_expiry_fixture();
+    let (owner, visitor) = (PlayerId(0), PlayerId(1));
+    border_plot(&mut game, 8, Some(owner), Terrain::Grassland);
+    border_plot(&mut game, 13, None, Terrain::Grassland);
+    let unit = border_unit(&mut game, visitor, 8, "warrior");
+    game.players.get_mut(visitor).unwrap().discovered = [PlotId(8)].into();
+    accept_border_agreement(
+        &rules,
+        &mut game,
+        owner,
+        visitor,
+        open_borders_terms(),
+        Terms::default(),
+        30,
+    );
+    let before = serde_json::to_value(game.units.get(unit).unwrap()).unwrap();
+
+    game.turn = 30;
+    let events = enact_gift_for_open_borders_settlement(&rules, &mut game, owner, visitor);
+    assert!(events.iter().all(|event| !event.contains("expelled")));
+    assert!(!d::has_open_borders(&rules, &game, owner, visitor));
+    assert_eq!(
+        serde_json::to_value(game.units.get(unit).unwrap()).unwrap(),
+        before
+    );
+}
+
+fn enact_gift_for_open_borders_settlement(
+    rules: &Ruleset,
+    game: &mut Game,
+    from: PlayerId,
+    to: PlayerId,
+) -> Vec<String> {
+    let offer = game.systems.diplomacy.offers.len() as u32;
+    act(
+        rules,
+        game,
+        from,
+        Command::Propose {
+            target: to,
+            give: Terms {
+                gold: 100,
+                ..Terms::default()
+            },
+            receive: Terms::default(),
+            duration: 30,
+        },
+    );
+    d::apply_checked(
+        rules,
+        game,
+        to,
+        Command::Respond {
+            offer,
+            accept: true,
+        },
+    )
+    .unwrap()
+}
+
+#[test]
 fn open_borders_expiry_is_directional_with_wrapped_stable_landing_slots() {
     let (rules, mut game) = authored_border_expiry_fixture();
     let (owner, visitor) = (PlayerId(0), PlayerId(1));

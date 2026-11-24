@@ -14,6 +14,7 @@ use std::collections::{BTreeMap, BTreeSet, VecDeque};
 
 pub(crate) enum StockBorderCause {
     WarDeclaration,
+    OpenBordersExpired,
 }
 
 pub(crate) enum AccessLoss<'a> {
@@ -76,11 +77,7 @@ impl AccessLoss<'_> {
         }
         if matches!(
             self,
-            Self::DeclaredWars(_)
-                | Self::StockDirectionalBorder {
-                    cause: StockBorderCause::WarDeclaration,
-                    ..
-                }
+            Self::DeclaredWars(_) | Self::StockDirectionalBorder { .. }
         ) {
             let class = rules.units[unit.kind.as_str()].class;
             return !unit_ignores_closed_borders(rules, game, unit, class);
@@ -96,8 +93,7 @@ impl AccessLoss<'_> {
                     || crate::rock_bands::may_enter(rules, game, id, unit.plot) == Some(false))
     }
 
-    // These restrictions apply only to the forced landing. Ordinary entry
-    // into enemy territory is legal once the war has begun.
+    // A forced landing cannot return a unit to the territory it must leave.
     fn forbids_landing(
         &self,
         rules: &Ruleset,
@@ -109,9 +105,7 @@ impl AccessLoss<'_> {
         match self {
             Self::DeclaredWars(pairs) => pairs.contains(&(owner, unit.owner)),
             Self::StockDirectionalBorder {
-                territory_owner,
-                cause: StockBorderCause::WarDeclaration,
-                ..
+                territory_owner, ..
             } => owner == *territory_owner,
             Self::CityTransfer(plots) => {
                 plots.contains(&plot) && crate::systems::is_at_war(game, owner, unit.owner)
@@ -144,7 +138,11 @@ pub(crate) fn relocate(
 ) {
     let (expelled, blocked) = match loss {
         AccessLoss::ExpiredAgreements(grants) if grants.is_empty() => return,
-        AccessLoss::ExpiredAgreements(_) => (
+        AccessLoss::ExpiredAgreements(_)
+        | AccessLoss::StockDirectionalBorder {
+            cause: StockBorderCause::OpenBordersExpired,
+            ..
+        } => (
             "A unit was expelled after Open Borders expired",
             "Open Borders expired with no legal tile for a displaced unit",
         ),

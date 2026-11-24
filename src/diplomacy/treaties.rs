@@ -1768,6 +1768,7 @@ fn settle_stock_deals(
     let mut remove = BTreeSet::new();
     let mut unregister = BTreeMap::new();
     let mut expired_access = BTreeSet::new();
+    let mut expiring_major_borders = Vec::new();
     let mut luxury_changes = BTreeSet::new();
     for treaty in &state.treaties {
         let Some(offer) = state.offers.get(treaty.agreement as usize) else {
@@ -1803,11 +1804,22 @@ fn settle_stock_deals(
                 luxury_changes.extend([treaty.from, treaty.to]);
             }
             if borders_expire && living_parties {
-                if offer.give.open_borders {
-                    expired_access.insert((treaty.from, treaty.to));
-                }
-                if offer.receive.open_borders {
-                    expired_access.insert((treaty.to, treaty.from));
+                let major_parties = [treaty.from, treaty.to].into_iter().all(|party| {
+                    game.players
+                        .get(party)
+                        .is_some_and(|p| p.kind == PlayerKind::Major)
+                });
+                if major_parties {
+                    if !war {
+                        expiring_major_borders.push((participant, treaty.agreement, terms));
+                    }
+                } else {
+                    if offer.give.open_borders {
+                        expired_access.insert((treaty.from, treaty.to));
+                    }
+                    if offer.receive.open_borders {
+                        expired_access.insert((treaty.to, treaty.from));
+                    }
                 }
             }
             if fully_expired {
@@ -1824,6 +1836,20 @@ fn settle_stock_deals(
             }
         }
     }
+    // Owner Deal Manager upkeep precedes the global sweep. Both visit deals
+    // in enactment order and remove access before processing the next deal.
+    expiring_major_borders.sort_by_key(|&(participant, _, _)| !participant);
+    let mut expulsion_events = Vec::new();
+    for (_, agreement, terms) in expiring_major_borders {
+        expire_stock_major_open_borders(
+            rules,
+            game,
+            agreement,
+            terms,
+            actor,
+            &mut expulsion_events,
+        );
+    }
     let state = &mut game.systems.diplomacy;
     state
         .gold_installments
@@ -1837,6 +1863,7 @@ fn settle_stock_deals(
             true
         }
     });
+    events.extend(expulsion_events);
     super::border_expulsion::relocate(
         rules,
         game,
@@ -1845,6 +1872,48 @@ fn settle_stock_deals(
     );
     for owner in luxury_changes {
         crate::resources::note_resource_owner_change(game, owner);
+    }
+}
+
+fn expire_stock_major_open_borders(
+    rules: &Ruleset,
+    game: &mut Game,
+    agreement: u32,
+    mut terms: OngoingDealTerms,
+    actor: Option<PlayerId>,
+    events: &mut Vec<String>,
+) {
+    use super::border_expulsion::{self, AccessLoss, StockBorderCause};
+
+    let state = &mut game.systems.diplomacy;
+    let offer = &state.offers[agreement as usize];
+    let (proposer, target) = (offer.proposer, offer.target);
+    let mut directions = [
+        (offer.give.open_borders, proposer, target),
+        (offer.receive.open_borders, target, proposer),
+    ];
+    if actor == Some(target) {
+        directions.reverse();
+    }
+    terms.open_borders_registered = Some(false);
+    state.gold_installments.insert(agreement, terms);
+    let team = game.players.get(proposer).and_then(|player| player.team);
+    if team.is_some() && team == game.players.get(target).and_then(|player| player.team) {
+        return;
+    }
+    for (granted, territory_owner, visitor) in directions {
+        if granted && !has_actual_open_borders(game, territory_owner, visitor) {
+            border_expulsion::relocate(
+                rules,
+                game,
+                AccessLoss::StockDirectionalBorder {
+                    territory_owner,
+                    visitor,
+                    cause: StockBorderCause::OpenBordersExpired,
+                },
+                events,
+            );
+        }
     }
 }
 
