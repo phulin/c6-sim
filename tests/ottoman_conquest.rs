@@ -1,11 +1,14 @@
 //! Independent public-rules profile; no native parity claim.
+#[path = "support/owner_activation.rs"]
+mod owner_activation;
+
 use c6_sim::city_economy::FoodBank;
 use c6_sim::{
     civilization::{Ability, CivilizationSelection, complete, traits::Trait},
     diplomacy::{self, Terms},
     engine::{AttackMode, AttackTarget, Command, Simulator},
     ids::*,
-    model::{City, OriginalVegetation, Production, Terrain, Unit},
+    model::{City, OriginalVegetation, Terrain, Unit},
     query,
     rules::Ruleset,
     setup::{GameConfig, new_game_with_roster},
@@ -256,54 +259,6 @@ fn gift(s: &mut Simulator, city: CityId, to: PlayerId) {
     .unwrap();
     assert_eq!(s.game.cities.get(city).unwrap().owner, to);
 }
-fn end(s: &mut Simulator) {
-    let actor = s.game.active_player;
-    if s.game
-        .players
-        .get(actor)
-        .unwrap()
-        .research
-        .selected
-        .is_none()
-    {
-        s.execute(
-            actor,
-            Command::ChooseResearch {
-                technology: "pottery".into(),
-            },
-        )
-        .unwrap();
-    }
-    if s.game
-        .players
-        .get(actor)
-        .unwrap()
-        .civic_research
-        .selected
-        .is_none()
-    {
-        s.execute(
-            actor,
-            Command::ChooseCivic {
-                civic: "code_of_laws".into(),
-            },
-        )
-        .unwrap();
-    }
-    for city in s.game.players.get(actor).unwrap().cities.clone() {
-        if s.game.cities.get(city).unwrap().production.is_none() {
-            s.execute(
-                actor,
-                Command::SetProduction {
-                    city,
-                    production: Production::Unit("warrior".into()),
-                },
-            )
-            .unwrap();
-        }
-    }
-    s.execute(actor, Command::EndTurn).unwrap();
-}
 #[test]
 fn peaceful_transfers_apply_recurring_loyalty_and_amenity_then_remove_them() {
     let (mut s, city) = fixture();
@@ -332,8 +287,7 @@ fn peaceful_transfers_apply_recurring_loyalty_and_amenity_then_remove_them() {
     let forecast = diplomacy::loyalty_breakdown(&s.rules, &s.game, city);
     assert_eq!(forecast.civilization, 4);
     let expected = 30 * City::LOYALTY_SCALE + forecast.total_units();
-    end(&mut s);
-    end(&mut s);
+    owner_activation::next_activation(&mut s, O);
     assert_eq!(
         s.game.cities.get(city).unwrap().loyalty_units(),
         expected.clamp(0, City::MAX_LOYALTY_UNITS)
@@ -347,8 +301,7 @@ fn peaceful_transfers_apply_recurring_loyalty_and_amenity_then_remove_them() {
     let forecast = diplomacy::loyalty_breakdown(&s.rules, &s.game, city);
     assert_eq!(forecast.civilization, 4);
     let expected = 10 * City::LOYALTY_SCALE + forecast.total_units();
-    end(&mut s);
-    end(&mut s);
+    owner_activation::next_activation(&mut s, O);
     assert_eq!(
         s.game.cities.get(city).unwrap().loyalty_units(),
         expected.clamp(0, City::MAX_LOYALTY_UNITS)
@@ -358,8 +311,7 @@ fn peaceful_transfers_apply_recurring_loyalty_and_amenity_then_remove_them() {
     s.game.cities.get_mut(city).unwrap().food =
         FoodBank::from_hundredths(c6_sim::city_economy::growth_threshold(6));
     assert!(query::city_yields(&s.rules, &s.game, city).food > 1200);
-    end(&mut s);
-    end(&mut s);
+    owner_activation::next_activation(&mut s, O);
     assert_eq!(s.game.cities.get(city).unwrap().population, 7);
     assert_eq!(
         s.game

@@ -10,7 +10,8 @@ use c6_sim::{
     engine::{AttackMode, AttackTarget, Error, Report, transfer_city},
     ids::{PlayerId, PlotId},
     model::{
-        OriginalVegetation, Phase, PlayerKind, Religion, Terrain, VictoryConditions, VictoryKind,
+        Game, OriginalVegetation, Phase, PlayerKind, Religion, Terrain, VictoryConditions,
+        VictoryKind,
     },
     religion,
     rules::Ruleset,
@@ -19,6 +20,14 @@ use c6_sim::{
     tactics,
     visibility::refresh_visibility,
 };
+
+fn free_cities(game: &Game) -> PlayerId {
+    game.players
+        .iter()
+        .find(|(_, player)| player.kind == PlayerKind::FreeCities)
+        .unwrap()
+        .0
+}
 
 fn end_turn(sim: &mut Simulator, actor: PlayerId) {
     for _ in 0..16 {
@@ -68,8 +77,8 @@ fn found_capital(sim: &mut Simulator, actor: PlayerId) -> Report {
 fn first_founding_triggers_domination_only_when_it_changes_the_requirement() {
     let rules = Arc::new(Ruleset::stock());
     let actor = PlayerId(0);
-    for city_states in [0, 1] {
-        let game = new_game(
+    for (city_states, free_cities_alive) in [(0, true), (0, false), (1, false)] {
+        let mut game = new_game(
             &rules,
             GameConfig {
                 width: 24,
@@ -86,18 +95,27 @@ fn first_founding_triggers_domination_only_when_it_changes_the_requirement() {
             },
         )
         .unwrap();
+        let free = free_cities(&game);
+        // A dormant faction models the legacy roster for the single-team shortcut.
+        let faction = game.players.get_mut(free).unwrap();
+        assert!(faction.alive);
+        if !free_cities_alive {
+            faction.alive = false;
+            game.world.domination = None;
+        }
+        let shortcut_satisfied = city_states == 0 && !free_cities_alive;
         let sim = Simulator::new(Arc::clone(&rules), game).unwrap();
         assert_eq!(sim.game.phase, Phase::Decisions);
         assert_eq!(
             systems::victories(&sim.rules, &sim.game).len(),
-            usize::from(city_states == 0)
+            usize::from(shortcut_satisfied)
         );
 
         let snapshot = sim.snapshot_json().unwrap();
         let mut sim = Simulator::from_snapshot_json(Arc::clone(&rules), &snapshot).unwrap();
         let report = found_capital(&mut sim, actor);
         assert_eq!(sim.game.turn, 1);
-        if city_states == 0 {
+        if shortcut_satisfied {
             assert_eq!(report.next_player, Some(actor));
             end_turn(&mut sim, actor);
             assert_eq!(sim.game.phase, Phase::Decisions);
@@ -109,12 +127,10 @@ fn first_founding_triggers_domination_only_when_it_changes_the_requirement() {
                 (actor, VictoryKind::Score, 3)
             );
         } else {
-            assert!(
-                sim.game
-                    .players
-                    .iter()
-                    .any(|(_, player)| player.alive && player.kind == PlayerKind::CityState)
-            );
+            assert!(sim.game.players.iter().any(|(_, player)| {
+                player.alive
+                    && matches!(player.kind, PlayerKind::CityState | PlayerKind::FreeCities)
+            }));
             assert_eq!(report.next_player, None);
             let winner = sim.game.world.winner.as_ref().unwrap();
             assert_eq!(
@@ -172,7 +188,7 @@ fn transfer_retests_while_the_city_still_counts_for_its_previous_holder() {
 }
 
 #[test]
-fn removing_the_last_rival_triggers_domination_before_the_round_advances() {
+fn removing_the_last_major_rival_checks_the_all_living_team_shortcut() {
     let rules = Arc::new(Ruleset::stock());
     let [survivor, rival] = [PlayerId(0), PlayerId(1)];
     let game = new_game(
@@ -188,34 +204,55 @@ fn removing_the_last_rival_triggers_domination_before_the_round_advances() {
         },
     )
     .unwrap();
-    let mut sim = Simulator::new(rules, game).unwrap();
-    end_turn(&mut sim, survivor);
-    let settler = sim
-        .game
-        .players
-        .get(rival)
-        .unwrap()
-        .units
-        .iter()
-        .copied()
-        .find(|&unit| {
-            sim.game
-                .units
-                .get(unit)
-                .is_some_and(|unit| unit.kind == "settler")
-        })
-        .unwrap();
-    sim.execute(rival, Command::DisbandUnit { unit: settler })
-        .unwrap();
-    let winner = sim.game.world.winner.as_ref().unwrap();
-    assert_eq!(
-        (winner.player, winner.kind, winner.turn),
-        (survivor, VictoryKind::Domination, 1)
-    );
-    assert_eq!(sim.game.active_player, survivor);
-    let snapshot = sim.snapshot_json().unwrap();
-    let restored = Simulator::from_snapshot_json(Arc::clone(&sim.rules), &snapshot).unwrap();
-    assert_eq!(restored.snapshot_json().unwrap(), snapshot);
+    let free = free_cities(&game);
+    for free_cities_alive in [true, false] {
+        let mut game = game.clone();
+        let faction = game.players.get_mut(free).unwrap();
+        assert!(faction.alive);
+        if !free_cities_alive {
+            faction.alive = false;
+        }
+        let mut sim = Simulator::new(rules.clone(), game).unwrap();
+        end_turn(&mut sim, survivor);
+        let settler = sim
+            .game
+            .players
+            .get(rival)
+            .unwrap()
+            .units
+            .iter()
+            .copied()
+            .find(|&unit| {
+                sim.game
+                    .units
+                    .get(unit)
+                    .is_some_and(|unit| unit.kind == "settler")
+            })
+            .unwrap();
+        let report = sim
+            .execute(rival, Command::DisbandUnit { unit: settler })
+            .unwrap();
+        assert!(!sim.game.players.get(rival).unwrap().alive);
+        assert_eq!(report.round, 1);
+        if free_cities_alive {
+            assert_eq!(report.next_player, Some(free));
+            assert!(sim.game.world.winner.is_none());
+            assert!(systems::victories(&sim.rules, &sim.game).is_empty());
+            let report = sim.execute(free, Command::EndTurn).unwrap();
+            assert_eq!((report.round, report.next_player), (2, Some(survivor)));
+            assert!(sim.game.world.winner.is_none());
+        } else {
+            let winner = sim.game.world.winner.as_ref().unwrap();
+            assert_eq!(
+                (winner.player, winner.kind, winner.turn),
+                (survivor, VictoryKind::Domination, 1)
+            );
+            assert_eq!(sim.game.active_player, survivor);
+        }
+        let snapshot = sim.snapshot_json().unwrap();
+        let restored = Simulator::from_snapshot_json(Arc::clone(&sim.rules), &snapshot).unwrap();
+        assert_eq!(restored.snapshot_json().unwrap(), snapshot);
+    }
 }
 
 #[test]
@@ -326,6 +363,8 @@ fn final_capital_capture_wins_on_the_current_turn_after_an_unfounded_rival_is_el
     .unwrap();
     let rival_capital = sim.game.players.get(rival).unwrap().capital.unwrap();
     end_turn(&mut sim, rival);
+    sim.execute(free_cities(&sim.game), Command::EndTurn)
+        .unwrap();
 
     assert_eq!(sim.game.active_player, conqueror);
     assert_eq!(sim.game.phase, Phase::Decisions);

@@ -8,7 +8,7 @@ use c6_sim::{
     engine::{AttackMode, AttackTarget, Command, Simulator},
     fortifications::{self as f, FortifiedSiteId as S},
     ids::*,
-    model::{Feature, Game, Improvement, Production, Terrain},
+    model::{Feature, Game, Improvement, PlayerKind, Production, Terrain},
     modifier::{Operation, RecipientCondition, RecipientKind, Rule, Value, city_policy_modifiers},
     ordinary_content::{CityCondition, PolicyEffect},
     production,
@@ -18,6 +18,19 @@ use c6_sim::{
 use support::*;
 fn view(sim: &Simulator, id: S) -> f::FortifiedSite {
     f::site(&sim.rules, &sim.game, id).unwrap()
+}
+
+fn free_cities(game: &Game) -> PlayerId {
+    game.players
+        .iter()
+        .find(|(_, player)| player.kind == PlayerKind::FreeCities)
+        .unwrap()
+        .0
+}
+
+fn finish_stock_round(s: &mut Simulator) {
+    finish_activation(s);
+    s.execute(free_cities(&s.game), Command::EndTurn).unwrap();
 }
 
 fn siege_city(sim: &Simulator) -> CityId {
@@ -62,16 +75,16 @@ fn enemy_ranged_units_close_only_the_hexes_they_occupy_and_recovery_resumes() {
     f::set_inner(&mut s.game, site, 179);
     assert!(f::under_siege(&s.rules, &s.game, site));
     activate(&mut s, PlayerId(1));
-    finish_activation(&mut s);
+    finish_stock_round(&mut s);
     assert_eq!(view(&s, site).inner_hp, 179);
 
     s.game.units.get_mut(last).unwrap().plot = PlotId(120);
     assert!(!f::under_siege(&s.rules, &s.game, site));
     activate(&mut s, PlayerId(1));
-    finish_activation(&mut s);
+    finish_stock_round(&mut s);
     assert_eq!(view(&s, site).inner_hp, 199);
     activate(&mut s, PlayerId(1));
-    finish_activation(&mut s);
+    finish_stock_round(&mut s);
     assert_eq!(view(&s, site).inner_hp, 200);
 }
 
@@ -198,7 +211,7 @@ fn district_siege_and_defense_logistics_apply_to_each_site_separately() {
     assert!(!f::under_siege(&s.rules, &s.game, center));
     assert!(f::under_siege(&s.rules, &s.game, district));
     activate(&mut s, PlayerId(1));
-    finish_activation(&mut s);
+    finish_stock_round(&mut s);
     assert_eq!(view(&s, center).inner_hp, 170);
     assert_eq!(view(&s, district).inner_hp, 40);
 
@@ -232,7 +245,7 @@ fn district_siege_and_defense_logistics_apply_to_each_site_separately() {
     assert!(!f::under_siege(&s.rules, &s.game, center));
     assert!(!f::under_siege(&s.rules, &s.game, district));
     activate(&mut s, PlayerId(1));
-    finish_activation(&mut s);
+    finish_stock_round(&mut s);
     assert_eq!(view(&s, center).inner_hp, 190);
     assert_eq!(view(&s, district).inner_hp, 60);
     assert_eq!(view(&s, center).damage, 20);
@@ -403,6 +416,10 @@ fn stock_round_close_recovers_garrisons_after_each_owners_units() {
     .unwrap();
     assert_eq!(s.game.units.get(late_archer).unwrap().plot, gaps[0]);
     finish_activation(&mut s);
+    assert_eq!(s.game.turn, turn);
+    assert_eq!(view(&s, first).inner_hp, 170);
+    assert_eq!(view(&s, second).inner_hp, 170);
+    s.execute(free_cities(&s.game), Command::EndTurn).unwrap();
 
     assert_eq!(s.game.turn, turn + 1);
     assert!(!s.game.units.contains(early_archer));
@@ -412,7 +429,7 @@ fn stock_round_close_recovers_garrisons_after_each_owners_units() {
     assert_eq!(view(&s, second).last_damage_turn, Some(turn));
 
     finish_activation(&mut s);
-    finish_activation(&mut s);
+    finish_stock_round(&mut s);
     assert_eq!(view(&s, first).inner_hp, 190);
     assert_eq!(view(&s, second).inner_hp, 200);
 }
@@ -467,7 +484,7 @@ fn stock_round_close_uses_sight_after_a_fallout_casualty() {
     let turn = s.game.turn;
     s.game.systems.air.fallout.insert(lookout_plot, turn + 1);
     finish_activation(&mut s);
-    finish_activation(&mut s);
+    finish_stock_round(&mut s);
 
     assert_eq!(s.game.turn, turn + 1);
     assert!(!s.game.units.contains(lookout));
@@ -502,7 +519,7 @@ fn stock_round_close_waits_until_world_congress_resolves() {
             ballots: Default::default(),
         }],
     });
-    finish_activation(&mut s);
+    finish_stock_round(&mut s);
     assert!(matches!(s.game.phase, Phase::WorldCongress(_)));
     assert_eq!(s.game.turn, turn);
     assert_eq!(view(&s, site).inner_hp, 170);
@@ -1331,7 +1348,7 @@ fn defeated_placed_encampment_round_trips_and_can_finish_construction() {
     );
     assert_eq!(city_state.production_bank.invested(&item), invested);
 
-    finish_activation(&mut loaded);
+    finish_stock_round(&mut loaded);
     finish_activation(&mut loaded);
     assert_eq!(view(&loaded, site).inner_hp, 0);
     loaded
@@ -1344,13 +1361,13 @@ fn defeated_placed_encampment_round_trips_and_can_finish_construction() {
         )
         .unwrap();
     assert_eq!(loaded.game.units.get(attacker).unwrap().plot, from);
-    finish_activation(&mut loaded);
+    finish_stock_round(&mut loaded);
     assert_eq!(view(&loaded, site).inner_hp, 20);
 
     let progress = production::progress(&loaded.game, city);
     production::add(&loaded.rules, &mut loaded.game, city, cost - progress).unwrap();
     finish_activation(&mut loaded);
-    finish_activation(&mut loaded);
+    finish_stock_round(&mut loaded);
     assert_eq!(view(&loaded, site).inner_hp, 40);
     assert_eq!(view(&loaded, site).last_damage_turn, Some(round));
     assert!(production::district_operational(
@@ -2719,7 +2736,7 @@ fn simultaneous_lethal_city_stays_melee_target_and_round_close_recovers_inner() 
     // unclaimed City Center; zero HP never prevents a subsequent melee capture.
     s.game.units.get_mut(next).unwrap().plot = PlotId(10);
     s.game.active_player = PlayerId(1);
-    finish_activation(&mut s);
+    finish_stock_round(&mut s);
     assert_eq!(s.game.cities.get(c).unwrap().hp, 20);
     assert!(f::protects(&s.game, PlayerId(1), plot));
 }
@@ -3134,7 +3151,7 @@ fn nonmajor_attacks_use_the_original_capital_claim_and_break_outer_defenses() {
 fn nonmajor_city_defeat_uses_founder_and_saved_owner_protections() {
     use c6_sim::{
         diplomacy::{Alliance, AllianceKind, Occupation},
-        model::{Diplomacy, Player, PlayerKind},
+        model::{Diplomacy, Player},
     };
 
     let original = PlayerId(0);
@@ -3170,14 +3187,7 @@ fn nonmajor_city_defeat_uses_founder_and_saved_owner_protections() {
         for legacy_occupation in [false, true] {
             let (mut sim, _, target, _, _) = fixture();
             sim.game.diplomacy.relation_mut(original, defender).at_war = false;
-            assert_eq!(
-                sim.game.players.insert(Player {
-                    kind: PlayerKind::FreeCities,
-                    alive: true,
-                    ..Default::default()
-                }),
-                actor,
-            );
+            assert_eq!(free_cities(&sim.game), actor);
             assert_eq!(
                 sim.game.players.insert(Player {
                     alive: true,
@@ -3262,6 +3272,9 @@ fn nonmajor_city_defeat_eliminates_only_sovereign_defenders_and_keeps_naval_unit
     };
 
     let add_nonmajor = |sim: &mut Simulator, kind| {
+        if kind == PlayerKind::FreeCities {
+            return free_cities(&sim.game);
+        }
         let mut player = Player {
             alive: true,
             kind,

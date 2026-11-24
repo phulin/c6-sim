@@ -46,13 +46,15 @@ fn fixture(old: &str, new: &str, kind: &str) -> (Ruleset, Game, CityId, District
     g.units = Default::default();
     g.systems.geography = Default::default();
     for (id, p) in g.players.iter_mut() {
-        p.civilization = if id == OLD { old } else { new }.into();
-        p.leader = r.civilizations[&p.civilization].default_leader.clone();
+        if p.kind == PlayerKind::Major {
+            p.civilization = if id == OLD { old } else { new }.into();
+            p.leader = r.civilizations[&p.civilization].default_leader.clone();
+            p.met.insert(if id == OLD { NEW } else { OLD });
+        }
         p.units.clear();
         p.known_cliff_edges.clear();
         p.visible.extend((0..144).map(PlotId));
         p.discovered.extend((0..144).map(PlotId));
-        p.met.insert(if id == OLD { NEW } else { OLD });
     }
     let city = add_city(&mut g, OLD, PlotId(65));
     // Keep a distinct original capital; this city can be traded/liberated.
@@ -74,6 +76,13 @@ fn fixture(old: &str, new: &str, kind: &str) -> (Ruleset, Game, CityId, District
     tile.district = Some(d);
     tile.owner = Some(OLD);
     (r, g, city, d)
+}
+fn free_cities(game: &Game) -> PlayerId {
+    game.players
+        .iter()
+        .find(|(_, player)| player.kind == PlayerKind::FreeCities)
+        .unwrap()
+        .0
 }
 fn authored_fixture(old: &str, new: &str, kind: &str) -> (Ruleset, Game, CityId, DistrictId) {
     let (mut rules, mut game, city, district) = fixture(old, new, kind);
@@ -456,8 +465,9 @@ fn great_work_slot_errors_match_across_transfer_end_turn_and_import() {
     }
     configuration_fixture::repair_state(&mut rules, &mut game, OLD);
     configuration_fixture::repair_state(&mut rules, &mut game, NEW);
-    ready_turn(&rules, &mut game, NEW);
-    game.active_player = NEW;
+    // Round-closing EndTurn checks every prospective rebellion transfer.
+    let free = free_cities(&game);
+    game.active_player = free;
     work(&mut game, city, "stave_church", 0, WorkKind::Relic);
 
     let rules = Arc::new(rules);
@@ -476,7 +486,7 @@ fn great_work_slot_errors_match_across_transfer_end_turn_and_import() {
             expected
         );
         assert_eq!(
-            simulator.execute(NEW, Command::EndTurn).unwrap_err(),
+            simulator.execute(free, Command::EndTurn).unwrap_err(),
             engine::Error::Invalid(format!("unsupported automatic city transfer: {expected}"))
         );
         assert_eq!(simulator.snapshot_json().unwrap(), before);
@@ -508,8 +518,9 @@ fn authored_linked_canal_reservation_requires_unchanged_side_kind() {
     c6_sim::district_pricing::initialize(&rules, &mut game);
     configuration_fixture::repair_state(&mut rules, &mut game, OLD);
     configuration_fixture::repair_state(&mut rules, &mut game, NEW);
-    ready_turn(&rules, &mut game, NEW);
-    game.active_player = NEW;
+    // Round-closing EndTurn checks every prospective rebellion transfer.
+    let free = free_cities(&game);
+    game.active_player = free;
     let side = game.districts.get(district).unwrap().plot;
     let board = &game.board;
     let plot = board.id_at(board.hex(side).unwrap().neighbor(0)).unwrap();
@@ -582,7 +593,7 @@ fn authored_linked_canal_reservation_requires_unchanged_side_kind() {
                 expected
             );
             assert_eq!(
-                simulator.execute(NEW, Command::EndTurn).unwrap_err(),
+                simulator.execute(free, Command::EndTurn).unwrap_err(),
                 engine::Error::Invalid(format!("unsupported automatic city transfer: {expected}"))
             );
             assert_eq!(simulator.snapshot_json().unwrap(), snapshot);
@@ -1553,7 +1564,9 @@ fn unsupported_automatic_rebellion_rejects_snapshot_and_end_turn_before_progress
     let (mut rules, mut game, city, district) = authored_fixture("mongolia", "rome", "encampment");
     configuration_fixture::repair_state(&mut rules, &mut game, OLD);
     configuration_fixture::repair_state(&mut rules, &mut game, NEW);
-    game.active_player = NEW;
+    // Round-closing EndTurn checks every prospective rebellion transfer.
+    let free = free_cities(&game);
+    game.active_player = free;
     // Both map to the Free Cities Stable; preserve the two distinct payments.
     bank(&mut game, city, Production::Building("ordu".into()), 23);
     bank(&mut game, city, Production::Building("stable".into()), 47);
@@ -1581,7 +1594,7 @@ fn unsupported_automatic_rebellion_rejects_snapshot_and_end_turn_before_progress
         game,
     };
     let before = serde_json::to_value(&simulator.game).unwrap();
-    let error = simulator.execute(NEW, Command::EndTurn).unwrap_err();
+    let error = simulator.execute(free, Command::EndTurn).unwrap_err();
     assert!(
         format!("{error:?}").contains("unsupported automatic city transfer"),
         "{error:?}"
@@ -1765,6 +1778,10 @@ fn round_wrap_incoming_activation_completes_loyalty_transfer_and_normalization()
             .iter()
             .any(|event| event.contains("success=true"))
     );
+    let free = free_cities(&simulator.game);
+    assert_eq!((report.round, report.next_player), (turn, Some(free)));
+    assert_eq!(simulator.game.cities.get(city).unwrap().owner, OLD);
+    simulator.execute(free, Command::EndTurn).unwrap();
     assert_eq!(simulator.game.turn, turn + 1);
     let owner = simulator.game.cities.get(city).unwrap().owner;
     assert_eq!(

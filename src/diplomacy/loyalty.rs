@@ -620,6 +620,8 @@ pub(super) fn settle_loyalty_city_loss(rules: &Ruleset, game: &mut Game, owner: 
         player.cities.is_empty()
             && (player.units.is_empty()
                 || player.kind == PlayerKind::Major && player.capital_identity.is_some())
+            && !(player.kind == PlayerKind::FreeCities
+                && rules.id == crate::content::STOCK_RULESET_ID)
     }) {
         crate::lifecycle::eliminate_player(rules, game, owner);
     }

@@ -40,6 +40,19 @@ fn fixture() -> (Ruleset, Game) {
     (rules, game)
 }
 
+fn free_cities(game: &Game) -> PlayerId {
+    game.players
+        .iter()
+        .find(|(_, player)| player.kind == PlayerKind::FreeCities)
+        .unwrap()
+        .0
+}
+
+fn end_free_cities_activation(sim: &mut Simulator) -> Report {
+    sim.execute(free_cities(&sim.game), Command::EndTurn)
+        .unwrap()
+}
+
 fn player_rankings(sim: &Simulator) -> WorldRankings {
     let view = sim.player_view().unwrap();
     assert_eq!(view.player(), A);
@@ -252,11 +265,10 @@ fn tied_teams_use_lowest_team_number_and_other_victories_take_precedence() {
         era_score: 100,
         ..Player::default()
     });
-    for kind in [
-        PlayerKind::CityState,
-        PlayerKind::FreeCities,
-        PlayerKind::Barbarian,
-    ] {
+    let free = free_cities(&game);
+    game.players.get_mut(free).unwrap().era_score = 100;
+    assert_eq!(score_breakdown(&rules, &game, free), None);
+    for kind in [PlayerKind::CityState, PlayerKind::Barbarian] {
         let id = game.players.insert(Player {
             kind,
             alive: true,
@@ -358,7 +370,8 @@ fn end_turn_stores_score_winner_at_the_round_limit() {
     let (rules, game) = fixture();
     let mut sim = Simulator::new(Arc::new(rules), game).unwrap();
     end_first_activation(&mut sim, A);
-    let report = end_first_activation(&mut sim, B);
+    end_first_activation(&mut sim, B);
+    let report = end_free_cities_activation(&mut sim);
     assert_eq!((report.round, report.next_player), (2, Some(A)));
     assert_eq!(sim.game.phase, Phase::Decisions);
     assert!(victories(&sim.rules, &sim.game).is_empty());
@@ -367,7 +380,8 @@ fn end_turn_stores_score_winner_at_the_round_limit() {
     sim.game.players.get_mut(B).unwrap().era_score = 1;
     let unit = sim.game.players.get(A).unwrap().units[0];
     sim.game.units.get_mut(unit).unwrap().movement = MovementPoints::ZERO;
-    let report = sim.execute(B, Command::EndTurn).unwrap();
+    sim.execute(B, Command::EndTurn).unwrap();
+    let report = end_free_cities_activation(&mut sim);
     assert_eq!((report.round, report.next_player), (3, None));
     assert_eq!(sim.game.phase, Phase::Finished);
     let winner = sim.game.world.winner.as_ref().unwrap();
@@ -782,10 +796,12 @@ fn winnerless_turn_limit_finishes_and_resumes_with_persisted_settings() {
     let json = sim.snapshot_json().unwrap();
     let mut resumed = Simulator::from_snapshot_json(rules.clone(), &json).unwrap();
     assert_eq!(resumed.game.world.victory_conditions, settings);
-    let report = end_first_activation(&mut resumed, B);
+    end_first_activation(&mut resumed, B);
+    let report = end_free_cities_activation(&mut resumed);
     assert_eq!((report.round, report.next_player), (2, Some(A)));
     resumed.execute(A, Command::EndTurn).unwrap();
-    let report = resumed.execute(B, Command::EndTurn).unwrap();
+    resumed.execute(B, Command::EndTurn).unwrap();
+    let report = end_free_cities_activation(&mut resumed);
     assert_eq!(report.round, 3);
     assert_eq!(report.next_player, None);
     assert!(
@@ -862,6 +878,7 @@ fn time_defeat_precedes_a_diplomatic_callback_when_score_is_disabled() {
         end_first_activation(&mut sim, actor);
     }
     sim.execute(city_state, Command::EndTurn).unwrap();
+    end_free_cities_activation(&mut sim);
     sim.execute(A, Command::EndTurn).unwrap();
     sim.execute(B, Command::EndTurn).unwrap();
     sim.game
@@ -934,7 +951,8 @@ fn time_defeat_precedes_a_diplomatic_callback_when_score_is_disabled() {
         .collect();
     let npc_units = sim.game.players.get(city_state).unwrap().units.clone();
     assert!(!npc_units.is_empty());
-    let report = sim.execute(city_state, Command::EndTurn).unwrap();
+    sim.execute(city_state, Command::EndTurn).unwrap();
+    let report = end_free_cities_activation(&mut sim);
     assert_eq!((report.round, report.next_player), (3, None));
     assert_eq!(sim.game.active_player, A);
     assert_eq!(sim.game.phase, Phase::Finished);
@@ -1013,6 +1031,7 @@ fn score_and_diplomatic_callbacks_use_team_registration_order_at_the_limit() {
         let mut sim = Simulator::new(rules, game).unwrap();
         end_first_activation(&mut sim, A);
         end_first_activation(&mut sim, B);
+        end_free_cities_activation(&mut sim);
         sim.execute(A, Command::EndTurn).unwrap();
         sim.game
             .players
@@ -1025,7 +1044,8 @@ fn score_and_diplomatic_callbacks_use_team_registration_order_at_the_limit() {
             .unwrap()
             .diplomatic_victory_points = 20;
 
-        let report = sim.execute(B, Command::EndTurn).unwrap();
+        sim.execute(B, Command::EndTurn).unwrap();
+        let report = end_free_cities_activation(&mut sim);
         assert_eq!((report.round, report.next_player), (3, None));
         let winner = sim.game.world.winner.as_ref().unwrap();
         assert_eq!(
@@ -1073,7 +1093,8 @@ fn a_surviving_teammate_retains_the_teams_original_callback_order() {
     assert!(!sim.game.players.get(A).unwrap().alive);
     assert_eq!(sim.game.active_player, B);
     end_first_activation(&mut sim, B);
-    assert_eq!(end_first_activation(&mut sim, c).next_player, Some(B));
+    end_first_activation(&mut sim, c);
+    assert_eq!(end_free_cities_activation(&mut sim).next_player, Some(B));
     sim.execute(B, Command::EndTurn).unwrap();
     sim.game.players.get_mut(c).unwrap().era_score += 20;
     sim.game
@@ -1082,7 +1103,8 @@ fn a_surviving_teammate_retains_the_teams_original_callback_order() {
         .unwrap()
         .diplomatic_victory_points = 20;
 
-    let report = sim.execute(c, Command::EndTurn).unwrap();
+    sim.execute(c, Command::EndTurn).unwrap();
+    let report = end_free_cities_activation(&mut sim);
     assert_eq!((report.round, report.next_player), (3, None));
     let winner = sim.game.world.winner.as_ref().unwrap();
     assert_eq!(
@@ -1122,7 +1144,8 @@ fn no_turn_limit_disables_score_and_keeps_other_victories_after_turn_500() {
     game.turn = 500;
     let mut sim = Simulator::new(rules.clone(), game).unwrap();
     end_first_activation(&mut sim, A);
-    let report = end_first_activation(&mut sim, B);
+    end_first_activation(&mut sim, B);
+    let report = end_free_cities_activation(&mut sim);
     assert_eq!((report.round, report.next_player), (501, Some(A)));
     assert!(victories(&rules, &sim.game).is_empty());
 
