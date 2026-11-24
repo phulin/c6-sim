@@ -31,6 +31,8 @@ use std::sync::Arc;
 mod district_slots;
 pub(crate) use district_slots::{DistrictOwnerSlots, DistrictSlotSite};
 pub(crate) mod improvement_ownership;
+mod plot_entries;
+pub(crate) use plot_entries::MainPlotOccupant;
 mod shared;
 mod treasury;
 pub use improvement_ownership::ImprovementOwnership;
@@ -1323,6 +1325,7 @@ pub struct Unit {
 pub struct UnitStore {
     store: Store<UnitId, Shared<StoredUnit>>,
     last_plot_entry: u64,
+    person_plot_entries: Shared<BTreeMap<u32, PlotEntry>>,
     unplaced: Shared<BTreeMap<UnitId, UnplacedUnit>>,
     owner_rosters: Shared<BTreeMap<PlayerId, Shared<OwnerUnitRoster>>>,
     detached_owner_units: Option<Shared<BTreeSet<UnitId>>>,
@@ -1498,15 +1501,20 @@ impl Serialize for UnitStore {
 
         let has_rosters = !self.owner_rosters.is_empty();
         let has_unplaced = !self.unplaced.is_empty();
+        let has_person_entries = !self.person_plot_entries.is_empty();
         let mut saved = serializer.serialize_struct(
             "UnitStore",
             3 + usize::from(has_rosters)
                 + usize::from(has_unplaced)
+                + usize::from(has_person_entries)
                 + usize::from(self.detached_owner_units.is_some()),
         )?;
         saved.serialize_field("slots", &Slots(&self.store))?;
         saved.serialize_field("last_plot_entry", &self.last_plot_entry)?;
         saved.serialize_field("plot_entries", &PlotEntries(&self.store))?;
+        if has_person_entries {
+            saved.serialize_field("person_plot_entries", &self.person_plot_entries)?;
+        }
         if has_unplaced {
             saved.serialize_field("unplaced", &self.unplaced)?;
         }
@@ -1520,32 +1528,34 @@ impl Serialize for UnitStore {
     }
 }
 
-fn deserialize_plot_entries<'de, D: serde::Deserializer<'de>>(
-    deserializer: D,
-) -> Result<BTreeMap<UnitId, PlotEntry>, D::Error> {
+fn deserialize_plot_entries<'de, D, I>(deserializer: D) -> Result<BTreeMap<I, PlotEntry>, D::Error>
+where
+    D: serde::Deserializer<'de>,
+    I: Deserialize<'de> + Ord,
+{
     use serde::de::{Error, MapAccess, Visitor};
 
-    struct PlotEntries;
+    struct PlotEntries<I>(std::marker::PhantomData<I>);
 
-    impl<'de> Visitor<'de> for PlotEntries {
-        type Value = BTreeMap<UnitId, PlotEntry>;
+    impl<'de, I: Deserialize<'de> + Ord> Visitor<'de> for PlotEntries<I> {
+        type Value = BTreeMap<I, PlotEntry>;
 
         fn expecting(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-            formatter.write_str("a map from unit IDs to plot entries")
+            formatter.write_str("a map from occupant IDs to plot entries")
         }
 
         fn visit_map<A: MapAccess<'de>>(self, mut map: A) -> Result<Self::Value, A::Error> {
             let mut entries = BTreeMap::new();
             while let Some((id, entry)) = map.next_entry()? {
                 if entries.insert(id, entry).is_some() {
-                    return Err(A::Error::custom("duplicate plot entry for unit"));
+                    return Err(A::Error::custom("duplicate plot entry for occupant"));
                 }
             }
             Ok(entries)
         }
     }
 
-    deserializer.deserialize_map(PlotEntries)
+    deserializer.deserialize_map(PlotEntries(std::marker::PhantomData))
 }
 
 impl<'de> Deserialize<'de> for UnitStore {
@@ -1558,6 +1568,8 @@ impl<'de> Deserialize<'de> for UnitStore {
             last_plot_entry: u64,
             #[serde(default, deserialize_with = "deserialize_plot_entries")]
             plot_entries: BTreeMap<UnitId, PlotEntry>,
+            #[serde(default, deserialize_with = "deserialize_plot_entries")]
+            person_plot_entries: BTreeMap<u32, PlotEntry>,
             #[serde(default)]
             owner_rosters: Option<BTreeMap<PlayerId, Shared<OwnerUnitRoster>>>,
             #[serde(default)]
@@ -1570,6 +1582,7 @@ impl<'de> Deserialize<'de> for UnitStore {
             mut store,
             last_plot_entry,
             plot_entries,
+            person_plot_entries,
             owner_rosters,
             detached_owner_units,
             unplaced,
@@ -1592,13 +1605,11 @@ impl<'de> Deserialize<'de> for UnitStore {
             slot.plot_entry = Some(entry);
         }
         let mut used_orders = BTreeSet::new();
-        for (_, slot) in store.iter() {
-            if let Some(entry) = slot.plot_entry
-                && (entry.order == 0
-                    || entry.order > last_plot_entry
-                    || !used_orders.insert(entry.order))
+        let unit_entries = store.iter().filter_map(|(_, slot)| slot.plot_entry);
+        for entry in unit_entries.chain(person_plot_entries.values().copied()) {
+            if entry.order == 0 || entry.order > last_plot_entry || !used_orders.insert(entry.order)
             {
-                return Err(serde::de::Error::custom("invalid unit plot entry order"));
+                return Err(serde::de::Error::custom("invalid plot entry order"));
             }
         }
         let owner_rosters = owner_rosters.unwrap_or_else(|| {
@@ -1613,6 +1624,7 @@ impl<'de> Deserialize<'de> for UnitStore {
         let units = Self {
             store,
             last_plot_entry,
+            person_plot_entries: person_plot_entries.into(),
             owner_rosters: owner_rosters.into(),
             detached_owner_units,
             unplaced,
@@ -1821,13 +1833,15 @@ impl UnitStore {
         recipient: PlayerId,
         held: Option<HeldUnitFacts>,
     ) -> Option<&mut Unit> {
-        let owner = self.get(id)?.owner;
+        let unit = self.get(id)?;
+        let (owner, plot) = (unit.owner, unit.plot);
         if owner != recipient {
             let detached = self
                 .detached_owner_units
                 .as_ref()
                 .is_some_and(|units| units.contains(&id));
             if !detached {
+                let stock = held.is_some();
                 let held = held.map(|facts| OwnerUnitSlot::Held {
                     id,
                     unit: self.get(id).unwrap().clone().into(),
@@ -1835,6 +1849,10 @@ impl UnitStore {
                 });
                 self.release_owner_slot(owner, id, held);
                 self.owner_rosters.entry(recipient).or_default().insert(id);
+                if stock {
+                    // Stock ownership transfers replace the unit at its current plot.
+                    self.place(id, plot);
+                }
             }
             let slot = self.store.get_mut(id).unwrap();
             slot.original_owner.get_or_insert(owner);
@@ -1898,15 +1916,21 @@ impl UnitStore {
         }
     }
 
-    /// Update a validated placement and return the unit for the caller's action bookkeeping.
+    /// Move between plots, leaving placement order intact when already at the destination.
     pub(crate) fn relocate(&mut self, id: UnitId, plot: PlotId) -> Option<&mut Unit> {
-        let previous = self.get(id)?.plot;
-        let entry = (previous != plot).then(|| self.next_plot_entry(plot));
-        let slot = self.store.get_mut(id).unwrap();
-        if let Some(entry) = entry {
-            slot.plot_entry = Some(entry);
-            slot.unit.plot = plot;
+        if self.get(id)?.plot == plot {
+            return self.get_mut(id);
         }
+        self.place(id, plot)
+    }
+
+    /// Commit a placement, appending even when the destination is the current plot.
+    pub(crate) fn place(&mut self, id: UnitId, plot: PlotId) -> Option<&mut Unit> {
+        self.get(id)?;
+        let entry = self.next_plot_entry(plot);
+        let slot = self.store.get_mut(id).unwrap();
+        slot.plot_entry = Some(entry);
+        slot.unit.plot = plot;
         Some(&mut slot.unit)
     }
 
@@ -1914,7 +1938,7 @@ impl UnitStore {
         self.last_plot_entry = self
             .last_plot_entry
             .checked_add(1)
-            .expect("unit plot entry order exhausted");
+            .expect("plot entry order exhausted");
         PlotEntry {
             plot,
             order: self.last_plot_entry,
@@ -1925,19 +1949,27 @@ impl UnitStore {
     /// with no matching stamp precede tracked entries in stable unit ID order.
     pub fn ids_at_plot_in_entry_order(&self, plot: PlotId) -> Vec<UnitId> {
         let mut residents: Vec<_> = self
-            .store
+            .units_at_plot_with_order(plot)
+            .map(|(id, _, order)| (order, id))
+            .collect();
+        residents.sort_unstable();
+        residents.into_iter().map(|(_, id)| id).collect()
+    }
+
+    fn units_at_plot_with_order(
+        &self,
+        plot: PlotId,
+    ) -> impl Iterator<Item = (UnitId, &Unit, Option<u64>)> {
+        self.store
             .iter()
-            .filter(|(_, slot)| slot.unit.plot == plot)
-            .map(|(id, slot)| {
+            .filter(move |(_, slot)| slot.unit.plot == plot)
+            .map(move |(id, slot)| {
                 let order = slot
                     .plot_entry
                     .filter(|entry| entry.plot == plot)
                     .map(|entry| entry.order);
-                (order, id)
+                (id, &slot.unit, order)
             })
-            .collect();
-        residents.sort_unstable();
-        residents.into_iter().map(|(_, id)| id).collect()
     }
 
     pub fn get(&self, id: UnitId) -> Option<&Unit> {
@@ -3076,7 +3108,7 @@ mod plot_entry_tests {
             serde_json::from_str::<UnitStore>(&duplicate_key)
                 .unwrap_err()
                 .to_string()
-                .contains("duplicate plot entry for unit")
+                .contains("duplicate plot entry for occupant")
         );
     }
 }

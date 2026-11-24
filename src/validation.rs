@@ -122,6 +122,10 @@ pub fn validate_game(rules: &Ruleset, game: &Game) -> Result<(), String> {
     )?;
     let errors = crate::culture::validate_state(game);
     require(errors.is_empty(), errors.join("; "))?;
+    require(
+        game.person_plot_entries_valid(),
+        "invalid Great Person plot entry",
+    )?;
     crate::district_pricing::validate_against(rules, game)?;
     Ok(())
 }

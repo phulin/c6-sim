@@ -3424,6 +3424,9 @@ fn record_person_grant(
         PersonLocation::Unplaced
     };
     let index = game.systems.culture.people.len() as u32;
+    if let PersonLocation::OnMap { plot, .. } = location {
+        game.units.place_person(index, plot);
+    }
     game.systems.culture.people.push(Person {
         definition: id.into(),
         owner: actor,
@@ -3725,6 +3728,7 @@ pub(super) fn retire_person(rules: &Ruleset, game: &mut Game, index: usize) {
     let p = &mut game.systems.culture.people[index];
     p.location = PersonLocation::Retired;
     p.charges = 0;
+    game.units.remove_person_placement(index as u32);
     game.systems
         .culture
         .people_effects
@@ -4081,6 +4085,7 @@ pub fn refresh_people_charge_grants(rules: &Ruleset, game: &mut Game, actor: Pla
             p.charges = p.charges.saturating_sub(1);
             if p.charges == 0 {
                 p.location = PersonLocation::Retired;
+                game.units.remove_person_placement(index as u32);
                 state
                     .people_effects
                     .person_movement_start
@@ -4235,12 +4240,13 @@ fn move_person_on_surface(
 ) {
     match game.systems.culture.people[index as usize].location {
         PersonLocation::Unit(id) => {
-            let u = game.units.relocate(id, plot).unwrap();
+            let u = game.units.place(id, plot).unwrap();
             u.mark_activity();
             u.embarked = embarked;
             u.movement = movement;
         }
         PersonLocation::OnMap { .. } => {
+            game.units.place_person(index, plot);
             game.systems.culture.people[index as usize].location = PersonLocation::OnMap {
                 plot,
                 movement,
@@ -4274,14 +4280,14 @@ pub fn reconcile_people(rules: &Ruleset, game: &mut Game) {
     for index in eliminated {
         retire_person(rules, game, index);
     }
-    for p in &mut game.systems.culture.people {
+    for (index, p) in game.systems.culture.people.iter_mut().enumerate() {
         match p.location {
-            PersonLocation::OnMap { .. } if p.charges == 0 => p.location = PersonLocation::Retired,
-            PersonLocation::Unit(id) if !game.units.contains(id) => {
-                p.location = PersonLocation::Retired
-            }
-            _ => {}
+            PersonLocation::OnMap { .. } if p.charges == 0 => {}
+            PersonLocation::Unit(id) if !game.units.contains(id) => {}
+            _ => continue,
         }
+        p.location = PersonLocation::Retired;
+        game.units.remove_person_placement(index as u32);
     }
     let effects = &mut game.systems.culture.people_effects;
     effects.person_movement_start.retain(|index, _| {

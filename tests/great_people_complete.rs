@@ -2551,6 +2551,56 @@ fn great_person_definition_keys_preserve_snapshot_behavior() {
 }
 
 #[test]
+fn standalone_great_person_recruitment_saves_a_shared_plot_entry() {
+    use c6_sim::engine::{Command as EngineCommand, Error, Simulator};
+
+    let mut sim = stock_patronage_game();
+    let actor = sim.game.active_player;
+    let settler = sim
+        .game
+        .units
+        .iter()
+        .find_map(|(id, unit)| (unit.owner == actor && unit.kind == "settler").then_some(id))
+        .unwrap();
+    sim.execute(
+        actor,
+        EngineCommand::FoundCity {
+            settler,
+            name: "Recruitment city".into(),
+        },
+    )
+    .unwrap();
+    let before = serde_json::to_value(&sim.game.units).unwrap();
+    culture::grant_person(&sim.rules, &mut sim.game, actor, Class::Writer).unwrap();
+    let plot = culture::person_position(&sim.game, 0).unwrap().0;
+    let snapshot = sim.snapshot_json().unwrap();
+    let wire: serde_json::Value = serde_json::from_str(&snapshot).unwrap();
+    let units = &wire["game"]["units"];
+    let order = before["last_plot_entry"].as_u64().unwrap() + 1;
+    assert_eq!(units["last_plot_entry"], order);
+    assert_eq!(
+        units["person_plot_entries"]["0"],
+        serde_json::json!({"plot": plot, "order": order})
+    );
+    let restored = Simulator::from_snapshot_json(sim.rules.clone(), &snapshot).unwrap();
+    assert_eq!(restored.snapshot_json().unwrap(), snapshot);
+
+    let mut displaced = wire.clone();
+    displaced["game"]["units"]["person_plot_entries"]["0"]["plot"] = (plot.0 + 1).into();
+    assert!(matches!(
+        Simulator::from_snapshot_json(sim.rules.clone(), &displaced.to_string()),
+        Err(Error::Snapshot(reason)) if reason == "invalid Great Person plot entry"
+    ));
+    let mut legacy = wire;
+    legacy["game"]["units"]
+        .as_object_mut()
+        .unwrap()
+        .remove("person_plot_entries");
+    let restored = Simulator::from_snapshot_json(sim.rules, &legacy.to_string()).unwrap();
+    assert_eq!(culture::person_position(&restored.game, 0).unwrap().0, plot);
+}
+
+#[test]
 fn immutable_gpp_metadata_and_city_modifiers_use_individual_building_rates() {
     let (mut r, mut g, c) = fixture();
     let actor = PlayerId(0);
@@ -3077,6 +3127,12 @@ fn hostile_entry_retreats_linked_prophet_and_mobile_person_without_capture() {
     add_retreat_city(&mut game, PlayerId(0), fallback_plot);
     game.diplomacy.relation_mut(PlayerId(0), PlayerId(1)).at_war = true;
     let abstract_person = person(&mut game, "homer", PlotId(66));
+    culture::move_person_to(
+        &mut game,
+        abstract_person,
+        PlotId(66),
+        c6_sim::MovementPoints::from_whole(4),
+    );
     let prophet_person = person(&mut game, "confucius", PlotId(66));
     let prophet = game.units.insert(Unit {
         owner: PlayerId(0),
@@ -3149,6 +3205,16 @@ fn hostile_entry_retreats_linked_prophet_and_mobile_person_without_capture() {
     assert_eq!(game.units.get(prophet).unwrap().owner, PlayerId(0));
     assert_eq!(game.units.get(prophet).unwrap().charges, 1);
     assert!(game.systems.culture.claimed.contains("confucius"));
+    let placements = serde_json::to_value(&game.units).unwrap();
+    let standalone = &placements["person_plot_entries"][abstract_person.to_string()];
+    let linked = &placements["plot_entries"][prophet.0.to_string()];
+    assert_eq!(standalone["plot"], destination.0);
+    assert_eq!(linked["plot"], destination.0);
+    assert!(
+        placements["person_plot_entries"]
+            .get(prophet_person.to_string())
+            .is_none()
+    );
     assert_eq!(
         serde_json::to_value(before).unwrap(),
         serde_json::to_value(&game.rng).unwrap()
@@ -3167,6 +3233,8 @@ fn hostile_entry_retreats_linked_prophet_and_mobile_person_without_capture() {
         culture::PersonLocation::Retired
     );
     assert!(!game.units.contains(prophet));
+    let placements = serde_json::to_value(&game.units).unwrap();
+    assert!(placements.get("person_plot_entries").is_none());
 }
 
 #[test]
