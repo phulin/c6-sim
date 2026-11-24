@@ -46,6 +46,7 @@ fn core_families_preserve_opening_and_construction_order() {
     );
     let mut sim = simulator(rules);
     let actor = sim.game.active_player;
+    sim.game.players.get_mut(actor).unwrap().civic_research.selected = None;
     let opening = sim.player_view().unwrap().action_space().unwrap();
     assert_eq!(
         opening.obligations,

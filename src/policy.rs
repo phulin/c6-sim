@@ -177,6 +177,8 @@ mod borrowed_research_tests {
         )
         .unwrap();
         let mut sim = Simulator::new(rules, game).unwrap();
+        let actor = sim.game.active_player;
+        sim.game.players.get_mut(actor).unwrap().civic_research.selected = None;
         let mut session = sim.decision_session();
         let mut borrowed = StockPolicy::Random(RandomPolicy::new(17));
         for remaining in [2, 1] {
