@@ -54,17 +54,31 @@ impl Savings {
         self.cached_bank_q8 = bank_q8;
     }
 
-    pub(super) fn permits_unit_purchase(&self, price_q8: i64) -> bool {
+    fn permits_unit_purchase(&self, price_q8: i64) -> bool {
         let slush = self.accounts_q8[SLUSH];
         let units = self.accounts_q8[UNITS];
         price_q8 >= 0 && slush + units > price_q8 && (units * 2 > price_q8 || slush > price_q8 * 2)
     }
 
-    pub(super) fn spend_on_unit(&mut self, price_q8: i64) {
-        debug_assert!(self.permits_unit_purchase(price_q8));
-        let units = self.accounts_q8[UNITS].min(price_q8);
-        self.accounts_q8[UNITS] -= units;
-        self.accounts_q8[SLUSH] -= price_q8 - units;
+    pub(super) fn permits_builder_purchase(&self, price_q8: i64, threatened: bool) -> bool {
+        self.permits_unit_purchase(price_q8)
+            || (threatened && price_q8 >= 0 && self.cached_bank_q8 >= price_q8)
+    }
+
+    pub(super) fn spend_on_unit(&mut self, price_q8: i64, threatened: bool) {
+        debug_assert!(self.permits_builder_purchase(price_q8, threatened));
+        let spend_order: &[usize] = if threatened {
+            &[SLUSH, UNITS, PLOTS, GREAT_PEOPLE]
+        } else {
+            &[UNITS, SLUSH]
+        };
+        let mut remaining = price_q8;
+        for &index in spend_order {
+            let account = &mut self.accounts_q8[index];
+            let debit = (*account).min(remaining);
+            *account -= debit;
+            remaining -= debit;
+        }
         self.cached_bank_q8 -= price_q8;
     }
 
@@ -88,7 +102,7 @@ mod tests {
         savings.refresh(257 * SCALE, true);
         assert_eq!(savings.accounts_q8, [22_359, 29_041, 7_196, 7_196]);
         assert!(savings.permits_unit_purchase(price));
-        savings.spend_on_unit(price);
+        savings.spend_on_unit(price, false);
         assert_eq!(savings.accounts_q8, [200, 0, 7_196, 7_196]);
         assert_eq!(savings.cached_bank_q8, 57 * SCALE);
 
@@ -98,6 +112,39 @@ mod tests {
         let mut fractional = Savings::default();
         fractional.refresh(256 * SCALE - 1, true);
         assert!(fractional.permits_unit_purchase(price));
+    }
+
+    #[test]
+    fn threat_allows_actual_gold_and_drains_savings_in_account_order() {
+        let price = 200 * SCALE;
+        let mut savings = Savings::default();
+        savings.refresh(250 * SCALE, true);
+        assert!(!savings.permits_builder_purchase(price, false));
+        assert!(savings.permits_builder_purchase(price, true));
+        savings.spend_on_unit(price, true);
+        assert_eq!(savings.accounts_q8, [0, 0, 5_800, 7_000]);
+        assert_eq!(savings.cached_bank_q8, 50 * SCALE);
+
+        let mut exact = Savings::default();
+        exact.refresh(price, true);
+        assert!(exact.permits_builder_purchase(price, true));
+        exact.spend_on_unit(price, true);
+        assert_eq!(exact.accounts_q8, [0; 4]);
+        assert_eq!(exact.cached_bank_q8, 0);
+
+        let mut funded = Savings::default();
+        funded.refresh(257 * SCALE, true);
+        assert!(funded.permits_builder_purchase(price, false));
+        funded.spend_on_unit(price, true);
+        assert_eq!(funded.accounts_q8, [0, 200, 7_196, 7_196]);
+
+        let mut unallocated = Savings {
+            accounts_q8: [1, 2, 3, 4],
+            cached_bank_q8: price,
+        };
+        unallocated.spend_on_unit(price, true);
+        assert_eq!(unallocated.accounts_q8, [0; 4]);
+        assert_eq!(unallocated.cached_bank_q8, 0);
     }
 
     #[test]

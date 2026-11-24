@@ -457,6 +457,7 @@ fn settle_city_state_builder_requests(
 ) {
     use crate::npc::city_state_improvements as improvements;
 
+    improvements::refresh_city_build_targets(rules, game, actor);
     let mut build_requests = Vec::new();
     for city in improvements::begin_activation(rules, game, actor) {
         let Some(purchase) = improvements::purchase_order(game, city) else {
@@ -468,18 +469,20 @@ fn settle_city_state_builder_requests(
             build_requests.push(city);
             continue;
         };
-        match improvements::regular_purchase_funding(game, actor, city, currency_cost) {
-            Some(true) => {
+        match improvements::builder_funding(game, actor, city, currency_cost) {
+            improvements::BuilderFunding::Purchase { threatened } => {
                 events.extend(actions::apply(rules, game, actor, action, compiled).events);
-                improvements::debit_unit_savings(game, actor, currency_cost);
+                improvements::debit_unit_savings(game, actor, currency_cost, threatened);
             }
-            Some(false) => build_requests.push(city),
-            None => {}
+            improvements::BuilderFunding::Insufficient => build_requests.push(city),
+            improvements::BuilderFunding::Unsupported => {}
         }
     }
     if !game.flow.pending_events.is_empty() {
         settle_semantic_effects(rules, game, events);
     }
+    // Economic reads the previous CityBuild result. Publish this activation before training.
+    improvements::publish_city_build_threats(rules, game, actor);
     for city in build_requests {
         let Some((command, value_q8)) = improvements::training_order(rules, game, city) else {
             continue;

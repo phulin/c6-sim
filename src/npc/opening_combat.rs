@@ -84,6 +84,8 @@ struct Activation {
     warrior_count: Option<u32>,
     scan_pending: bool,
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    late_scan_pending: bool,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     awaiting_city_settlement: bool,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     city_build: Option<CityStateBuildCombat>,
@@ -140,6 +142,7 @@ pub(crate) fn begin_activation(rules: &Ruleset, game: &mut Game, actor: PlayerId
         turn: game.turn,
         warrior_count,
         scan_pending: true,
+        late_scan_pending: false,
         awaiting_city_settlement: !unseated,
         city_build: None,
     });
@@ -213,6 +216,14 @@ pub(crate) fn freeze_city_build(rules: &Ruleset, game: &mut Game, actor: PlayerI
 }
 
 pub(crate) fn scan(rules: &Ruleset, game: &mut Game) {
+    refresh_targets(rules, game, false);
+}
+
+pub(super) fn scan_for_city_build(rules: &Ruleset, game: &mut Game) {
+    refresh_targets(rules, game, true);
+}
+
+fn refresh_targets(rules: &Ruleset, game: &mut Game, before_city_build: bool) {
     let Some(active) = game
         .systems
         .npc
@@ -222,7 +233,8 @@ pub(crate) fn scan(rules: &Ruleset, game: &mut Game) {
     else {
         return;
     };
-    if !active.scan_pending
+    let age = active.scan_pending;
+    if !(age || !before_city_build && active.late_scan_pending)
         || active.awaiting_city_settlement
         || (active.actor, active.turn) != (game.active_player, game.turn)
     {
@@ -231,9 +243,13 @@ pub(crate) fn scan(rules: &Ruleset, game: &mut Game) {
     let actor = active.actor;
     let observations = visible_units(rules, game, actor);
     let knowledge = game.systems.npc.opening_combat.as_mut().unwrap();
-    knowledge.active.as_mut().unwrap().scan_pending = false;
+    let active = knowledge.active.as_mut().unwrap();
+    active.scan_pending = false;
+    active.late_scan_pending = before_city_build;
     let records = knowledge.observers.entry(actor).or_default();
-    records.age();
+    if age {
+        records.age();
+    }
     for (id, sighting) in observations {
         records.remember(id, sighting);
     }

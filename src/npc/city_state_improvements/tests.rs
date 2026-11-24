@@ -133,6 +133,7 @@ fn stock_continents_city_states_request_and_start_builders_in_separate_activatio
         let actor = session.game().active_player;
         session.execute(actor, Command::EndTurn).unwrap();
     }
+    let before_geneva_city_build = session.game().clone();
     let mut retained = Vec::new();
     for ((actor, city, item), expected_value) in cities.iter().zip([38_144, 28_416]) {
         let state = session.game().cities.get(*city).unwrap();
@@ -149,6 +150,18 @@ fn stock_continents_city_states_request_and_start_builders_in_separate_activatio
         retained.push(invested);
     }
     let (geneva, geneva_city, monument) = &cities[1];
+    let plan_plot = session.game().systems.npc.city_state_improvements.cities[geneva_city]
+        .improvement
+        .as_ref()
+        .unwrap()
+        .plot;
+    purchases_with_previous_city_build_threat(
+        &rules,
+        before_geneva_city_build,
+        *geneva,
+        *geneva_city,
+        plan_plot,
+    );
     let mut funded_game = session.game().clone();
     funded_game.players.get_mut(*geneva).unwrap().gold =
         crate::model::Treasury::from_stock_q8(257 * Q8 as i32);
@@ -276,4 +289,121 @@ fn stock_continents_city_states_request_and_start_builders_in_separate_activatio
         "farm"
     );
     assert!(!assigned_builder(&work.game, unit));
+}
+
+fn purchases_with_previous_city_build_threat(
+    rules: &Arc<Ruleset>,
+    mut game: Game,
+    city_state: PlayerId,
+    city: CityId,
+    plan_plot: PlotId,
+) {
+    let major = PlayerId(0);
+    let center = game.cities.get(city).unwrap().plot;
+    let nearby = game
+        .board
+        .neighbors(center)
+        .into_iter()
+        .filter(|&plot| plot != plan_plot)
+        .find(|&plot| {
+            game.board
+                .get(plot)
+                .is_some_and(|tile| !query::is_water(tile) && tile.terrain != Terrain::Mountain)
+                && game.units.ids_at_plot_in_entry_order(plot).is_empty()
+        })
+        .unwrap();
+    let invader = game.units.insert(Unit {
+        owner: major,
+        kind: "spearman".into(),
+        plot: nearby,
+        hp: 100,
+        ..Unit::default()
+    });
+    game.players.get_mut(major).unwrap().units.push(invader);
+    game.diplomacy.relation_mut(city_state, major).at_war = true;
+    crate::visibility::refresh_visibility(rules, &mut game);
+    let mut threatened = Simulator::new(rules.clone(), game).unwrap();
+    while threatened.game.active_player != city_state {
+        let actor = threatened.game.active_player;
+        threatened.execute(actor, Command::EndTurn).unwrap();
+    }
+    assert_eq!(threatened.game.turn, 2);
+    let defense = crate::tactics::city_defense_for_threat(rules, &threatened.game, city)
+        .unwrap()
+        .without_garrison;
+    assert!((defense + 5..defense + 20).contains(&rules.units["spearman"].melee));
+    assert!(
+        threatened
+            .game
+            .systems
+            .entity_knowledge
+            .for_player(city_state)
+            .and_then(|knowledge| knowledge.units.current(invader))
+            .is_some()
+    );
+    assert_eq!(
+        threatened
+            .game
+            .systems
+            .npc
+            .city_state_threats
+            .published(city),
+        Some(true)
+    );
+    threatened
+        .game
+        .diplomacy
+        .relation_mut(city_state, major)
+        .at_war = false;
+    threatened.execute(city_state, Command::EndTurn).unwrap();
+
+    let mut funded = threatened.game;
+    funded.players.get_mut(city_state).unwrap().gold =
+        crate::model::Treasury::from_stock_q8(200 * Q8 as i32);
+    retained_contracts_can_retry_purchases(rules, &funded, city_state, city);
+
+    let mut funded = Simulator::new(rules.clone(), funded).unwrap();
+    while (funded.game.turn, funded.game.active_player) != (3, city_state) {
+        let actor = funded.game.active_player;
+        funded.execute(actor, Command::EndTurn).unwrap();
+    }
+    assert_eq!(
+        funded.game.systems.npc.city_state_threats.published(city),
+        Some(false)
+    );
+    let plan = funded.game.systems.npc.city_state_improvements.cities[&city]
+        .improvement
+        .as_ref()
+        .unwrap();
+    assert!(matches!(plan.builder, BuilderContract::Assigned(_)));
+    assert!(
+        funded
+            .game
+            .players
+            .get(city_state)
+            .unwrap()
+            .gold
+            .floor_whole()
+            < 10
+    );
+}
+
+fn retained_contracts_can_retry_purchases(
+    rules: &Ruleset,
+    game: &Game,
+    owner: PlayerId,
+    city: CityId,
+) {
+    let mut game = game.clone();
+    let request = pending_request(&game, city).unwrap();
+    game.turn = request.submitted_turn + 3;
+    settle_savings(&mut game, owner);
+    assert!(purchase_order(&game, city).is_some());
+    assert!(matches!(
+        builder_funding(&game, owner, city, 20_000),
+        BuilderFunding::Purchase { threatened: true }
+    ));
+    training_started(&mut game, city, Q8);
+    assert!(begin_activation(rules, &mut game, owner).is_empty());
+    assert!(purchase_order(&game, city).is_none());
 }

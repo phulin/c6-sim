@@ -5,27 +5,27 @@ use crate::{
     tactics::{CombatStrength, city_defense_for_threat, formation_strength_bonus},
 };
 use serde::{Deserialize, Serialize};
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::BTreeMap;
 
 #[derive(Clone, Debug, Default, Serialize, Deserialize)]
 #[serde(transparent)]
-pub struct CityStateThreats(BTreeSet<CityId>);
+pub struct CityStateThreats(BTreeMap<CityId, bool>);
 
 impl CityStateThreats {
     pub(super) fn is_empty(&self) -> bool {
         self.0.is_empty()
     }
 
-    pub(crate) fn is_threatened(&self, city: CityId) -> bool {
-        self.0.contains(&city)
+    pub(crate) fn published(&self, city: CityId) -> Option<bool> {
+        self.0.get(&city).copied()
     }
 
     fn publish(&mut self, city: CityId, threatened: bool) {
-        if threatened {
-            self.0.insert(city);
-        } else {
-            self.0.remove(&city);
-        }
+        self.0.insert(city, threatened);
+    }
+
+    pub(super) fn remove(&mut self, city: CityId) {
+        self.0.remove(&city);
     }
 }
 

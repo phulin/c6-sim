@@ -126,8 +126,12 @@ struct BuilderRequest {
     value_q8: i64,
     #[serde(default)]
     unmatched_waits: u8,
-    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
-    regular_purchase_context: bool,
+    #[serde(
+        default,
+        rename = "regular_purchase_context",
+        skip_serializing_if = "std::ops::Not::not"
+    )]
+    legacy_peaceful_context: bool,
 }
 
 impl BuilderRequest {
@@ -137,7 +141,7 @@ impl BuilderRequest {
             submitted_turn: turn,
             value_q8,
             unmatched_waits: 0,
-            regular_purchase_context: false,
+            legacy_peaceful_context: false,
         })
     }
 
@@ -241,6 +245,7 @@ pub(crate) fn retire_order(game: &mut Game, city: CityId) {
 }
 
 pub(crate) fn remove_city(game: &mut Game, city: CityId) {
+    game.systems.npc.city_state_threats.remove(city);
     game.systems
         .npc
         .city_state_improvements
@@ -472,19 +477,9 @@ pub(crate) fn finish_activation(rules: &Ruleset, game: &mut Game, owner: PlayerI
         let Some((plot, improvement, value)) = pick_improvement(rules, game, city, state) else {
             continue;
         };
-        let Some(mut request) = BuilderRequest::new(game.turn, value) else {
+        let Some(request) = BuilderRequest::new(game.turn, value) else {
             continue;
         };
-        request.regular_purchase_context = state.founded_turn == 1
-            && city_state_build_combat(game, owner)
-                .is_some_and(|combat| !combat.has_foreign_combat)
-            && !game.players.iter().any(|(other, player)| {
-                player.alive
-                    && (player.kind != PlayerKind::FreeCities
-                        || !player.cities.is_empty()
-                        || !player.units.is_empty())
-                    && query::at_war(game, owner, other)
-            });
         let builder = matching_builder(rules, game, owner, plot).map_or(
             BuilderContract::Requested(request),
             BuilderContract::Assigned,
@@ -560,8 +555,12 @@ pub(crate) fn begin_activation(rules: &Ruleset, game: &mut Game, owner: PlayerId
                 if let Some(builder) = matching_builder(rules, game, owner, plan.plot) {
                     BuilderContract::Assigned(builder)
                 } else if request.tick_unmatched_wait() {
-                    requests.push((std::cmp::Reverse(request.value_q8), city));
-                    BuilderContract::Requested(request)
+                    if matches!(plan.builder, BuilderContract::Requested(_)) {
+                        requests.push((std::cmp::Reverse(request.value_q8), city));
+                        BuilderContract::Requested(request)
+                    } else {
+                        BuilderContract::Training(request)
+                    }
                 } else {
                     clear_plan(game, city);
                     continue;
@@ -623,29 +622,56 @@ fn settle_savings(game: &mut Game, owner: PlayerId) {
         .insert(owner, savings);
 }
 
-pub(crate) fn regular_purchase_funding(
+pub(crate) enum BuilderFunding {
+    Purchase { threatened: bool },
+    Insufficient,
+    Unsupported,
+}
+
+pub(crate) fn builder_funding(
     game: &Game,
     owner: PlayerId,
     city: CityId,
     price_cents: i32,
-) -> Option<bool> {
-    let request = pending_request(game, city)?;
-    // The first Economic check uses the preceding CityBuild assessment.
-    if !request.regular_purchase_context || game.turn != request.submitted_turn.saturating_add(1) {
-        return None;
+) -> BuilderFunding {
+    let Some(request) = pending_request(game, city) else {
+        return BuilderFunding::Unsupported;
+    };
+    if !game.cities.get(city).is_some_and(|state| {
+        state.owner == owner && state.founded_turn == 1 && game.turn > request.submitted_turn
+    }) {
+        return BuilderFunding::Unsupported;
     }
+    let Some(threatened) = game
+        .systems
+        .npc
+        .city_state_threats
+        .published(city)
+        .or_else(|| request.legacy_peaceful_context.then_some(false))
+    else {
+        return BuilderFunding::Unsupported;
+    };
     let price_q8 = crate::model::stock_q8_from_cents(i64::from(price_cents));
-    Some(
-        game.systems
-            .npc
-            .city_state_improvements
-            .savings
-            .get(&owner)
-            .is_some_and(|savings| savings.permits_unit_purchase(price_q8)),
-    )
+    if game
+        .systems
+        .npc
+        .city_state_improvements
+        .savings
+        .get(&owner)
+        .is_some_and(|savings| savings.permits_builder_purchase(price_q8, threatened))
+    {
+        BuilderFunding::Purchase { threatened }
+    } else {
+        BuilderFunding::Insufficient
+    }
 }
 
-pub(crate) fn debit_unit_savings(game: &mut Game, owner: PlayerId, price_cents: i32) {
+pub(crate) fn debit_unit_savings(
+    game: &mut Game,
+    owner: PlayerId,
+    price_cents: i32,
+    threatened: bool,
+) {
     let price_q8 = crate::model::stock_q8_from_cents(i64::from(price_cents));
     game.systems
         .npc
@@ -653,7 +679,32 @@ pub(crate) fn debit_unit_savings(game: &mut Game, owner: PlayerId, price_cents: 
         .savings
         .get_mut(&owner)
         .expect("validated City-State unit savings")
-        .spend_on_unit(price_q8);
+        .spend_on_unit(price_q8, threatened);
+}
+
+pub(crate) fn refresh_city_build_targets(rules: &Ruleset, game: &mut Game, owner: PlayerId) {
+    if !stock_city_states(rules, game, owner) || game.players.get(owner).unwrap().cities.is_empty()
+    {
+        return;
+    }
+    crate::visibility::refresh_visibility_for_owners(
+        rules,
+        game,
+        None,
+        &std::collections::BTreeSet::from([owner]),
+        &[],
+    );
+    super::opening_combat::scan_for_city_build(rules, game);
+}
+
+pub(crate) fn publish_city_build_threats(rules: &Ruleset, game: &mut Game, owner: PlayerId) {
+    if !stock_city_states(rules, game, owner) {
+        return;
+    }
+    let cities = game.players.get(owner).unwrap().cities.clone();
+    for city in cities {
+        super::city_state_threat::publish_city_build(rules, game, city);
+    }
 }
 
 fn pending_request(game: &Game, city: CityId) -> Option<BuilderRequest> {

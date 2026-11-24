@@ -312,9 +312,12 @@ fn previous_city_build_result_survives_a_game_save_until_publication() {
             .and_then(|knowledge| knowledge.units.current(enemy))
             .is_some()
     );
-    assert!(!f.game.systems.npc.city_state_threats.is_threatened(city));
+    assert_eq!(f.game.systems.npc.city_state_threats.published(city), None);
     publish_city_build(&f.rules, &mut f.game, city);
-    assert!(f.game.systems.npc.city_state_threats.is_threatened(city));
+    assert_eq!(
+        f.game.systems.npc.city_state_threats.published(city),
+        Some(true)
+    );
     let saved = serde_json::to_string(&f.game).unwrap();
     f.game = serde_json::from_str(&saved).unwrap();
     f.game.units.get_mut(enemy).unwrap().plot = PlotId(6);
@@ -322,11 +325,61 @@ fn previous_city_build_result_survives_a_game_save_until_publication() {
         f.game.turn += 1;
         scan(&mut f);
         publish_city_build(&f.rules, &mut f.game, city);
-        assert!(f.game.systems.npc.city_state_threats.is_threatened(city));
+        assert_eq!(
+            f.game.systems.npc.city_state_threats.published(city),
+            Some(true)
+        );
     }
     f.game.turn += 1;
     scan(&mut f);
-    assert!(f.game.systems.npc.city_state_threats.is_threatened(city));
+    assert_eq!(
+        f.game.systems.npc.city_state_threats.published(city),
+        Some(true)
+    );
     publish_city_build(&f.rules, &mut f.game, city);
-    assert!(!f.game.systems.npc.city_state_threats.is_threatened(city));
+    assert_eq!(
+        f.game.systems.npc.city_state_threats.published(city),
+        Some(false)
+    );
+    crate::npc::city_state_improvements::remove_city(&mut f.game, city);
+    assert_eq!(f.game.systems.npc.city_state_threats.published(city), None);
+}
+
+#[test]
+fn late_targets_publication_refreshes_sightings_without_aging_twice() {
+    use crate::npc::opening_combat;
+
+    let mut f = Fixture::new();
+    f.game.active_player = f.owner;
+    f.game.systems.npc.opening_combat = Some(Default::default());
+    let owner = f.game.players.get_mut(f.owner).unwrap();
+    owner.capital = Some(f.city);
+    owner.cities.push(f.city);
+    f.add_warrior(f.owner, CENTER);
+    let lost = f.add_warrior(MAJOR, PlotId(1));
+
+    let begin = |f: &mut Fixture| {
+        crate::visibility::refresh_visibility(&f.rules, &mut f.game);
+        opening_combat::begin_activation(&f.rules, &mut f.game, f.owner);
+        opening_combat::freeze_city_build(&f.rules, &mut f.game, f.owner);
+    };
+    begin(&mut f);
+    opening_combat::scan(&f.rules, &mut f.game);
+    f.game.units.get_mut(lost).unwrap().plot = PlotId(6);
+    f.game.turn += 1;
+    begin(&mut f);
+    opening_combat::scan_for_city_build(&f.rules, &mut f.game);
+
+    let ages = |f: &Fixture| {
+        opening_combat::targets_sightings(&f.game, f.owner)
+            .unwrap()
+            .filter(|sighting| sighting.owner != f.owner)
+            .map(|sighting| (sighting.owner, sighting.age))
+            .collect::<BTreeMap<_, _>>()
+    };
+    assert_eq!(ages(&f), BTreeMap::from([(MAJOR, 1)]));
+    f.add_warrior(OTHER_MAJOR, PlotId(1));
+    crate::visibility::refresh_visibility(&f.rules, &mut f.game);
+    opening_combat::scan(&f.rules, &mut f.game);
+    assert_eq!(ages(&f), BTreeMap::from([(MAJOR, 1), (OTHER_MAJOR, 0)]));
 }
