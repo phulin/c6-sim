@@ -36,7 +36,7 @@ pub(crate) struct ConstructionView<'a, 'r> {
     catalog: Option<ConstructionCatalog<'a, 'r>>,
     replacements: OnceCell<ReplacementIndex<'r>>,
     luxury_player: OnceCell<Player>,
-    trader_capacity: OnceCell<bool>,
+    trader_capacity: OnceCell<TraderRecruitmentCapacity<'r>>,
     district_pricing: OnceCell<Option<crate::district_pricing::Context>>,
     empire_districts: OnceCell<Vec<(DistrictId, DistrictFacts<'r>)>>,
     own_wonders_in_progress: OnceCell<BTreeMap<&'r str, BTreeSet<CityId>>>,
@@ -987,11 +987,18 @@ impl CityConstruction<'_, '_, '_> {
                 Some("Coastal Lowland territory is not currently visible".into());
         }
         let mut facts = ConstructionFacts::default();
-        if orders().any(|item| matches!(item, Production::Unit(order) if rules.units.get(order.as_str()).is_some_and(|u| u.can_trade))) {
-            let actor = self.view.quotes.actor;
-            facts.trader_capacity_available = Some(*self.view.trader_capacity.get_or_init(|| {
-                owned_trader_count(rules, game, actor) < trade_capacity(rules, game, actor)
-            }));
+        let mut trade_orders = orders()
+            .filter_map(|item| trade_capable_order(rules, item))
+            .peekable();
+        if trade_orders.peek().is_some() {
+            let capacity = self.view.trader_capacity.get_or_init(|| {
+                TraderRecruitmentCapacity::new(self.view.quotes.rules, game, self.view.quotes.actor)
+            });
+            facts.available_trade_recruitment.extend(
+                trade_orders
+                    .filter(|kind| capacity.is_available(self.id, kind))
+                    .cloned(),
+            );
         }
         let spatial_map = spatial_site(item)
             .map(|plot| self.spatial_facts(item, plot, currency, &mut facts, &mut order_facts));

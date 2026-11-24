@@ -2888,6 +2888,17 @@ pub fn deployment_plot(rules: &Ruleset, game: &Game, city: CityId, key: &str) ->
     construction::truth_unit_deployment(rules, game, city, key).map(|deployment| deployment.plot)
 }
 
+fn trade_capable_order<'a>(rules: &Ruleset, item: &'a Production) -> Option<&'a UnitKind> {
+    let Production::Unit(order) = item else {
+        return None;
+    };
+    rules
+        .units
+        .get_kind(&order.kind)
+        .is_some_and(|def| def.can_trade)
+        .then_some(&order.kind)
+}
+
 /// Every owned installed trade-capable unit occupies acquisition capacity, idle or active.
 /// Explicit grants use their own source rules; this does not constrain the spawn factory.
 pub fn owned_trader_count(rules: &Ruleset, game: &Game, actor: PlayerId) -> usize {
@@ -2904,6 +2915,90 @@ pub fn owned_trader_count(rules: &Ruleset, game: &Game, actor: PlayerId) -> usiz
                     .is_some_and(|def| def.can_trade)
         })
         .count()
+}
+
+#[derive(Default)]
+struct StockTraderUsage {
+    live_traders: usize,
+    current_orders: BTreeSet<CityId>,
+}
+
+fn stock_trader_usage<'a>(
+    rules: &Ruleset,
+    game: &'a Game,
+    actor: PlayerId,
+) -> BTreeMap<&'a str, StockTraderUsage> {
+    let mut usage = BTreeMap::<_, StockTraderUsage>::new();
+    // Live roster slots include units that were created without a legal plot.
+    for id in game.units.ids_for_owner_in_slot_order(actor) {
+        let kind = match game.units.get(id) {
+            Some(unit) if unit.hp > 0 => Some(&unit.kind),
+            Some(_) => None,
+            None => game.units.unplaced(id).map(|unit| &unit.kind),
+        };
+        if let Some(kind) = kind
+            && rules.units.get_kind(kind).is_some_and(|def| def.can_trade)
+            && !crate::diplomacy::is_levied_unit(game, id)
+        {
+            usage.entry(kind.as_str()).or_default().live_traders += 1;
+        }
+    }
+    let Some(player) = game.players.get(actor) else {
+        return usage;
+    };
+    // Only the order currently at the front reserves capacity for other cities.
+    for &id in &player.cities {
+        if let Some(kind) = game
+            .cities
+            .get(id)
+            .filter(|city| city.owner == actor)
+            .and_then(|city| city.production.as_ref())
+            .and_then(|item| trade_capable_order(rules, item))
+        {
+            usage
+                .entry(kind.as_str())
+                .or_default()
+                .current_orders
+                .insert(id);
+        }
+    }
+    usage
+}
+
+enum TraderRecruitmentUsage<'a> {
+    Stock(BTreeMap<&'a str, StockTraderUsage>),
+    Authored(usize),
+}
+
+struct TraderRecruitmentCapacity<'a> {
+    slots: usize,
+    usage: TraderRecruitmentUsage<'a>,
+}
+
+impl<'a> TraderRecruitmentCapacity<'a> {
+    fn new(rules: &'a Ruleset, game: &'a Game, actor: PlayerId) -> Self {
+        let usage = if rules.id == crate::content::STOCK_RULESET_ID {
+            TraderRecruitmentUsage::Stock(stock_trader_usage(rules, game, actor))
+        } else {
+            TraderRecruitmentUsage::Authored(owned_trader_count(rules, game, actor))
+        };
+        Self {
+            slots: trade_capacity(rules, game, actor),
+            usage,
+        }
+    }
+
+    fn is_available(&self, city: CityId, kind: &UnitKind) -> bool {
+        let used = match &self.usage {
+            TraderRecruitmentUsage::Stock(stock) => stock.get(kind.as_str()).map_or(0, |usage| {
+                let other_orders =
+                    usage.current_orders.len() - usize::from(usage.current_orders.contains(&city));
+                usage.live_traders.saturating_add(other_orders)
+            }),
+            TraderRecruitmentUsage::Authored(count) => *count,
+        };
+        used < self.slots
+    }
 }
 
 /// Empire trade capacity; global sources apply once, local building/wonder sources once per instance.

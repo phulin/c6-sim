@@ -281,9 +281,9 @@ pub struct ConstructionFacts {
     pub start_era: crate::setup::StartEra,
     #[serde(default)]
     pub district_pricing: Option<crate::district_pricing::Context>,
-    /// Owner-wide acquisition fact; absent imported context fails closed.
+    /// Trade-capable unit types with room for recruitment in the assessed city.
     #[serde(default)]
-    pub trader_capacity_available: Option<bool>,
+    pub available_trade_recruitment: BTreeSet<UnitKind>,
     pub cities: BTreeMap<CityId, CityConstructionFacts>,
     pub protected_plots: BTreeSet<PlotId>,
     /// Owned and currently visible physical reservations, including inactive orders.
@@ -2362,7 +2362,7 @@ fn can_recruit_successor(
         return false;
     }
     let key = PurchaseItem::Unit(order.clone());
-    if def.can_trade && facts.trader_capacity_available != Some(true)
+    if def.can_trade && !facts.available_trade_recruitment.contains(&order.kind)
         || facts.blocked_production.contains(&key)
         || !city_facts
             .unit_recruitment
@@ -2468,14 +2468,13 @@ fn eligibility(
                 _ => {}
             }
             gate(cf.unit_recruitment.get(k), unknown)?;
-            // Selected orders finish even if capacity falls. Switching away retains the
-            // bank but resuming is a new selection; simultaneous orders do not reserve slots.
+            // Stock training checks capacity when work arrives. Deployment needs
+            // no second check once the order has finished training.
             if d.can_trade
-                && !matches!(
-                    method,
-                    AcquisitionMethod::Production | AcquisitionMethod::UpdatingUnit
-                )
-                && facts.trader_capacity_available != Some(true)
+                && !matches!(method, AcquisitionMethod::Production)
+                && (!matches!(method, AcquisitionMethod::UpdatingUnit)
+                    || rules.id == crate::content::STOCK_RULESET_ID)
+                && !facts.available_trade_recruitment.contains(&k.kind)
             {
                 return Err("trader capacity reached".into());
             }
@@ -3304,17 +3303,18 @@ fn truth_acquisition_assessment(
     if matches!(item, Production::District { .. }) {
         facts.district_pricing = crate::district_pricing::context(rules, game, c.owner);
     }
-    // Unrelated construction and automatic production continuation need no capacity scan.
-    if !matches!(method, AcquisitionMethod::Production)
-        && orders.clone().any(|item| {
-            matches!(item, Production::Unit(order)
-            if rules.units.get(order.as_str()).is_some_and(|def| def.can_trade))
-        })
-    {
-        facts.trader_capacity_available = Some(
-            super::owned_trader_count(rules, game, c.owner)
-                < super::trade_capacity(rules, game, c.owner),
-        );
+    if !matches!(method, AcquisitionMethod::Production) {
+        let mut trade_orders = orders
+            .filter_map(|item| trade_capable_order(rules, item))
+            .peekable();
+        if trade_orders.peek().is_some() {
+            let capacity = TraderRecruitmentCapacity::new(rules, game, c.owner);
+            facts.available_trade_recruitment.extend(
+                trade_orders
+                    .filter(|kind| capacity.is_available(city, kind))
+                    .cloned(),
+            );
+        }
     }
     facts.protected_plots.extend(
         c.territory

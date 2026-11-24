@@ -4,12 +4,13 @@ use c6_sim::{
     Command as EngineCommand, Simulator,
     content::stock_ruleset,
     engine::{self, Currency},
+    environment::{Age, Dedication},
     hex::Board,
     ids::*,
     model::*,
     modifier::{Operation, RecipientCondition, RecipientKind, Rule, Value},
     ordinary_content::{BuildingEffect, WonderEffect},
-    production::{self, ConstructionStatus},
+    production::{self, ConstructionStatus, QueueEdit},
     query,
     rules::Ruleset,
     setup::{GameConfig, new_game},
@@ -554,29 +555,150 @@ fn idle_traders_fill_acquisition_capacity_but_can_establish_and_change_origin() 
     );
 }
 #[test]
-fn selected_orders_finish_without_reservations_banks_resume_only_with_room() {
+fn current_owned_trader_orders_reserve_capacity_in_other_cities() {
+    let (r, mut g, a, b, _) = fixture(8);
+    unlock(&r, &mut g);
+    install(&mut g, a, "commercial_hub", Some("market"), 1);
+    let rival = city(&mut g, PlayerId(1), PlotId(4));
+    let actor = PlayerId(0);
+    let era = g.systems.environment.eras.entry(actor).or_default();
+    era.age = Age::Golden;
+    era.dedications.insert(Dedication::Monumentality);
+    g.players.get_mut(actor).unwrap().faith = 100_000.into();
+    let trader = Production::Unit("trader".into());
+    let monument = Production::Building("monument".into());
+    production::select(&r, &mut g, rival, trader.clone()).unwrap();
+    production::select(&r, &mut g, b, monument.clone()).unwrap();
+    let mut sim = Simulator {
+        rules: r.into(),
+        game: g,
+    };
+    let select = |city, production| EngineCommand::SetProduction { city, production };
+    let purchase = |city, currency| EngineCommand::Purchase {
+        city,
+        item: trader.clone(),
+        currency,
+    };
+    let append = EngineCommand::EditProductionQueue {
+        city: b,
+        edit: QueueEdit::Append {
+            item: trader.clone(),
+        },
+    };
+    assert_eq!(capacity(&sim.rules, &sim.game), 2);
+    assert!(sim.player_view().unwrap().allows(&append).unwrap());
+    sim.execute(actor, append.clone()).unwrap();
+
+    // The idle Trader uses one slot. The rival's active order and our waiting
+    // order leave the second slot available.
+    let start = select(a, trader.clone());
+    assert!(sim.player_view().unwrap().allows(&start).unwrap());
+    sim.execute(actor, start).unwrap();
+    assert!(query::can_produce(&sim.rules, &sim.game, a, &trader).is_ok());
+    let blocked = [
+        select(b, trader.clone()),
+        append,
+        EngineCommand::EditProductionQueue {
+            city: b,
+            edit: QueueEdit::SwapActive { index: 0 },
+        },
+        purchase(b, Currency::Gold),
+        purchase(b, Currency::Faith),
+    ];
+    let before = serde_json::to_value(&sim.game).unwrap();
+    let view = sim.player_view().unwrap();
+    for currency in [Currency::Gold, Currency::Faith] {
+        assert!(view.allows(&purchase(a, currency)).unwrap());
+    }
+    for command in &blocked {
+        assert!(!view.allows(command).unwrap());
+    }
+    for command in blocked {
+        assert!(matches!(
+            sim.execute(actor, command),
+            Err(engine::Error::Invalid(ref reason)) if reason == "trader capacity reached"
+        ));
+        assert_eq!(before, serde_json::to_value(&sim.game).unwrap());
+    }
+    for currency in [Currency::Gold, Currency::Faith] {
+        let mut purchased = Simulator {
+            rules: sim.rules.clone(),
+            game: sim.game.clone(),
+        };
+        purchased.execute(actor, purchase(a, currency)).unwrap();
+        assert_eq!(
+            purchased.game.cities.get(a).unwrap().production.as_ref(),
+            Some(&trader)
+        );
+        production::add(&purchased.rules, &mut purchased.game, a, 100).unwrap();
+        assert_eq!(purchased.game.cities.get(a).unwrap().production, None);
+    }
+
+    let switch = select(a, monument);
+    assert!(sim.player_view().unwrap().allows(&switch).unwrap());
+    sim.execute(actor, switch).unwrap();
+    let remove = EngineCommand::EditProductionQueue {
+        city: b,
+        edit: QueueEdit::RemoveActive,
+    };
+    assert!(sim.player_view().unwrap().allows(&remove).unwrap());
+    sim.execute(actor, remove).unwrap();
+    assert_eq!(
+        sim.game.cities.get(b).unwrap().production.as_ref(),
+        Some(&trader)
+    );
+    assert!(
+        sim.game
+            .cities
+            .get(b)
+            .unwrap()
+            .production_bank
+            .queue
+            .is_empty()
+    );
+}
+
+#[test]
+fn capacity_loss_drops_trader_orders_and_preserves_work_for_later_reselection() {
     let (r, mut g, a, b, trader) = fixture(8);
     unlock(&r, &mut g);
     g.units.remove(trader);
     g.players.get_mut(PlayerId(0)).unwrap().units.clear();
     let item = Production::Unit("trader".into());
-    ready(&r, &mut g, a, item.clone());
-    ready(&r, &mut g, b, item.clone());
-    let invested = g.cities.get(b).unwrap().production_bank.invested(&item);
-    assert!(engine::complete_city_production(&r, &mut g, a, &mut vec![]));
-    assert!(query::can_produce(&r, &g, b, &item).is_err());
-    assert!(engine::complete_city_production(&r, &mut g, b, &mut vec![]));
-    assert_eq!(query::owned_trader_count(&r, &g, PlayerId(0)), 2);
-    assert!(invested > 0);
-
     let d = install(&mut g, a, "commercial_hub", Some("market"), 1);
-    // Increase the same installed capability to open a slot, then bank a partial order.
-    let mut r = r;
-    r.buildings
-        .get_mut("market")
-        .unwrap()
-        .effects
-        .push(BuildingEffect::CityTradeCapacity(3));
+    ready(&r, &mut g, a, item.clone());
+    production::select(&r, &mut g, b, item.clone()).unwrap();
+    production::add(&r, &mut g, b, 125).unwrap();
+    let monument = Production::Building("monument".into());
+    let mut sim = Simulator {
+        rules: r.into(),
+        game: g,
+    };
+    for queued in [item.clone(), monument.clone()] {
+        sim.execute(
+            PlayerId(0),
+            EngineCommand::EditProductionQueue {
+                city: b,
+                edit: QueueEdit::Append { item: queued },
+            },
+        )
+        .unwrap();
+    }
+    let Simulator {
+        rules: r,
+        game: mut g,
+    } = sim;
+    g.districts.get_mut(d).unwrap().pillaged = true;
+    production::add(&r, &mut g, b, 150).unwrap();
+    let city = g.cities.get(b).unwrap();
+    assert_eq!(city.production.as_ref(), Some(&monument));
+    assert!(city.production_bank.queue.is_empty());
+    assert_eq!(city.production_bank.invested(&item), 125);
+    assert_eq!(city.production_bank.invested(&monument), 0);
+    assert!(engine::complete_city_production(&r, &mut g, a, &mut vec![]));
+    assert_eq!(query::owned_trader_count(&r, &g, PlayerId(0)), 1);
+
+    g.districts.get_mut(d).unwrap().pillaged = false;
     production::select(&r, &mut g, a, item.clone()).unwrap();
     production::add(&r, &mut g, a, 123).unwrap();
     let bank =
@@ -596,11 +718,12 @@ fn selected_orders_finish_without_reservations_banks_resume_only_with_room() {
         bank,
         serde_json::to_value(g.cities.get(a).unwrap().production_bank.investment(&item)).unwrap()
     );
-    g.districts.get_mut(d).unwrap().pillaged = true;
     let cost = query::production_cost_in_city(&r, &g, a, &item).unwrap();
     production::add(&r, &mut g, a, cost - 123).unwrap();
+    // The capacity check already ran as the final work arrived.
+    g.districts.get_mut(d).unwrap().pillaged = true;
     assert!(engine::complete_city_production(&r, &mut g, a, &mut vec![]));
-    assert_eq!(query::owned_trader_count(&r, &g, PlayerId(0)), 3);
+    assert_eq!(query::owned_trader_count(&r, &g, PlayerId(0)), 2);
 }
 #[test]
 fn capacity_loss_preserves_routes_and_roundtrips_without_auto_decisions() {
@@ -717,8 +840,55 @@ fn capacity_loss_preserves_routes_and_roundtrips_without_auto_decisions() {
     .unwrap();
 }
 #[test]
-fn acquisition_uses_installed_unit_capability() {
+fn stock_recruitment_counts_matching_types_and_excludes_levied_units() {
+    let (mut r, mut g, a, b, trader) = fixture(8);
+    let alternate = r.units["trader"].clone();
+    r.units.insert("alternate_trader".into(), alternate);
+    g.units.get_mut(trader).unwrap().kind = "alternate_trader".into();
+    let actor = PlayerId(0);
+    let stock_order = EngineCommand::SetProduction {
+        city: a,
+        production: Production::Unit("trader".into()),
+    };
+    let alternate_order = EngineCommand::SetProduction {
+        city: b,
+        production: Production::Unit("alternate_trader".into()),
+    };
+    let mut sim = Simulator {
+        rules: r.into(),
+        game: g,
+    };
+    let view = sim.player_view().unwrap();
+    assert!(view.allows(&stock_order).unwrap());
+    assert!(!view.allows(&alternate_order).unwrap());
+    assert!(matches!(
+        sim.execute(actor, alternate_order.clone()),
+        Err(engine::Error::Invalid(ref reason)) if reason == "trader capacity reached"
+    ));
+    sim.execute(actor, stock_order).unwrap();
+
+    // Model an installed trade-capable unit under levy. Ordinary Traders cannot be levied.
+    sim.game
+        .systems
+        .diplomacy
+        .levies
+        .push(c6_sim::diplomacy::ArmyLevy {
+            city_state: PlayerId(1),
+            controller: actor,
+            units: vec![trader],
+            expires: sim.game.turn + 1,
+            paid: 0,
+            returned: false,
+            stock_turns_remaining: Some(1),
+        });
+    assert!(sim.player_view().unwrap().allows(&alternate_order).unwrap());
+    sim.execute(actor, alternate_order).unwrap();
+}
+
+#[test]
+fn authored_acquisition_uses_installed_unit_capability() {
     let (mut r, mut g, a, _, trader) = fixture(8);
+    r.id = "authored".into();
     let mut custom = r.units["trader"].clone();
     custom.requirements = Default::default();
     r.units.insert("custom_trader".into(), custom);
