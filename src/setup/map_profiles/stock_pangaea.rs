@@ -6,6 +6,8 @@ pub(super) mod continents;
 mod features;
 mod floodplains;
 mod lakes;
+#[cfg(test)]
+mod land_luxuries;
 mod natural_wonders;
 pub(super) mod rivers;
 #[cfg(test)]
