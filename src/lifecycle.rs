@@ -221,7 +221,7 @@ fn remove_unit_core(rules: &Ruleset, game: &mut Game, unit: UnitId, held: Option
             !units.is_empty()
         });
     // Carrier cargo follows the rules-aware air checkpoint, which reports its loss.
-    game.systems.air.aircraft.remove(&unit);
+    game.systems.air.unpair_aircraft(unit);
     crate::espionage::unit_removed(game, unit);
 }
 

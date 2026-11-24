@@ -60,12 +60,47 @@ pub struct Arsenal {
 #[derive(Clone, Debug, Default, Serialize, Deserialize)]
 pub struct State {
     pub aircraft: BTreeMap<UnitId, Aircraft>,
+    /// Stock children in attachment order, shared across bases. Older saves
+    /// without this history use UnitId order for their existing pairings.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub attachment_order: Vec<UnitId>,
     /// Ownership of stock Airstrips built separately from the plot's territory.
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub airstrip_owners: BTreeMap<PlotId, PlayerId>,
     pub arsenals: BTreeMap<PlayerId, Arsenal>,
     pub fallout: BTreeMap<PlotId, u32>,
     pub detonations: u32,
+}
+
+impl State {
+    pub(crate) fn pair_aircraft(&mut self, rules: &Ruleset, id: UnitId, aircraft: Aircraft) {
+        let base = aircraft.base;
+        let previous = self.aircraft.insert(id, aircraft);
+        if rebase::stock(rules) && previous.as_ref().is_none_or(|old| old.base != base) {
+            if previous.is_some() {
+                self.attachment_order.retain(|&child| child != id);
+            }
+            self.attachment_order.push(id);
+        }
+    }
+
+    pub(crate) fn unpair_aircraft(&mut self, id: UnitId) -> Option<Aircraft> {
+        let aircraft = self.aircraft.remove(&id)?;
+        self.attachment_order.retain(|&child| child != id);
+        Some(aircraft)
+    }
+
+    fn aircraft_in_attachment_order(&self) -> impl Iterator<Item = (UnitId, &Aircraft)> {
+        let attached: BTreeSet<_> = self.attachment_order.iter().copied().collect();
+        self.aircraft
+            .iter()
+            .filter_map(move |(&id, aircraft)| (!attached.contains(&id)).then_some((id, aircraft)))
+            .chain(
+                self.attachment_order
+                    .iter()
+                    .filter_map(|&id| self.aircraft.get(&id).map(|aircraft| (id, aircraft))),
+            )
+    }
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -710,7 +745,7 @@ pub(crate) fn prepare_flight(
 pub(crate) fn apply_flight(rules: &Ruleset, game: &mut Game, plan: FlightPlan) -> Vec<String> {
     match plan.settlement {
         FlightSettlement::StockRebase => {
-            settle_stock_rebase(game, plan.unit, plan.plot, plan.aircraft);
+            settle_stock_rebase(rules, game, plan.unit, plan.plot, plan.aircraft);
         }
         FlightSettlement::Flight | FlightSettlement::Recall => {
             let spend_movement = matches!(plan.settlement, FlightSettlement::Flight);
@@ -728,7 +763,13 @@ pub(crate) fn apply_flight(rules: &Ruleset, game: &mut Game, plan: FlightPlan) -
     complete_operation(rules, game, Vec::new())
 }
 
-fn settle_stock_rebase(game: &mut Game, id: UnitId, plot: PlotId, aircraft: Aircraft) {
+fn settle_stock_rebase(
+    rules: &Ruleset,
+    game: &mut Game,
+    id: UnitId,
+    plot: PlotId,
+    aircraft: Aircraft,
+) {
     if game.units.get(id).unwrap().plot != plot {
         crate::tactics::update_recovery_after_action(game, id);
         game.units.relocate(id, plot).unwrap().mark_activity();
@@ -739,7 +780,7 @@ fn settle_stock_rebase(game: &mut Game, id: UnitId, plot: PlotId, aircraft: Airc
         operation: None,
     };
     unit.movement = crate::MovementPoints::ZERO;
-    game.systems.air.aircraft.insert(id, aircraft);
+    game.systems.air.pair_aircraft(rules, id, aircraft);
 }
 
 pub(crate) fn relocate_annexed_aircraft(
@@ -757,7 +798,7 @@ pub(crate) fn relocate_annexed_aircraft(
         game.units.relocate(id, plot).unwrap().resume_attention();
         game.systems.air.aircraft.get_mut(&id).unwrap().patrol = None;
     } else if let Some((base, plot)) = rebase::StockRebase::forced_from_position(rules, game, id) {
-        settle_stock_rebase(game, id, plot, Aircraft { base, patrol: None });
+        settle_stock_rebase(rules, game, id, plot, Aircraft { base, patrol: None });
         events.push("An aircraft was displaced after a tile was annexed".into());
     } else {
         events.push("Air base overrun".into());
@@ -1319,7 +1360,7 @@ pub(crate) fn reconcile_with_changes(
     for id in ids {
         let a = game.systems.air.aircraft[&id].clone();
         let Some(u) = game.units.get(id) else {
-            game.systems.air.aircraft.remove(&id);
+            game.systems.air.unpair_aircraft(id);
             changed = true;
             continue;
         };
@@ -1405,8 +1446,7 @@ pub(crate) fn reconcile_with_changes(
         }) {
             game.systems
                 .air
-                .aircraft
-                .insert(id, Aircraft { base, patrol: None });
+                .pair_aircraft(rules, id, Aircraft { base, patrol: None });
         } else {
             remove_unit(rules, game, id);
             events.push("unbased aircraft lost: no available air slot".into());
@@ -1525,6 +1565,12 @@ pub fn validate_state(rules: &Ruleset, game: &Game) -> Result<(), String> {
     for (&plot, &owner) in &game.systems.air.airstrip_owners {
         if !game.players.contains(owner) || !game.board.get(plot).is_some_and(is_airstrip) {
             return Err("airstrip ownership references a missing improvement or player".into());
+        }
+    }
+    let mut attached = BTreeSet::new();
+    for &id in &game.systems.air.attachment_order {
+        if !game.systems.air.aircraft.contains_key(&id) || !attached.insert(id) {
+            return Err("invalid aircraft attachment order".into());
         }
     }
     for (id, u) in game.units.iter() {
@@ -1865,7 +1911,7 @@ fn evacuate_stock_bases_in_order(
         return BTreeSet::new();
     }
     let mut aircraft: BTreeMap<Base, Vec<UnitId>> = BTreeMap::new();
-    for (&id, state) in &game.systems.air.aircraft {
+    for (id, state) in game.systems.air.aircraft_in_attachment_order() {
         if excluded.contains_key(&state.base) && matches_parent(game, id, state.base) {
             aircraft.entry(state.base).or_default().push(id);
         }
@@ -1880,7 +1926,7 @@ fn evacuate_stock_bases_in_order(
             if let Some((base, plot)) =
                 rebase::StockRebase::forced(rules, game, id, origin, excluded)
             {
-                settle_stock_rebase(game, id, plot, Aircraft { base, patrol: None });
+                settle_stock_rebase(rules, game, id, plot, Aircraft { base, patrol: None });
                 relocated.insert(id);
             } else {
                 remove_unit(rules, game, id);

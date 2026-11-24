@@ -560,7 +560,7 @@ fn transfer_stock_levied_unit(
         crate::lifecycle::UnitTransfer::Levy,
     )
     .expect("validated levy players and units exist");
-    game.systems.air.aircraft.remove(&id);
+    game.systems.air.unpair_aircraft(id);
     if !super::border_expulsion::recheck_levied_unit_placement(rules, game, id) {
         crate::lifecycle::remove_unit_with_delayed_owner_slot(rules, game, id);
         return false;

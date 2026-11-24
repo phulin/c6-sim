@@ -3423,6 +3423,103 @@ fn occupied_aerodrome_closes_arrivals_and_evacuates_during_owner_activation() {
 }
 
 #[test]
+fn occupied_airstrip_evacuates_aircraft_in_attachment_order_after_rebase_and_reload() {
+    let (mut sim, _, raider) = airfield_occupation_fixture();
+    let attacker = PlayerId(0);
+    let owner = PlayerId(1);
+    let strip = PlotId(1);
+    let base = Base::Airstrip(strip);
+    let tile = sim.game.board.get_mut(strip).unwrap();
+    tile.owner = Some(owner);
+    tile.improvement = Some(Improvement {
+        kind: "airstrip".into(),
+        pillaged: false,
+    });
+    let carrier_plot = PlotId(3);
+    sim.game.board.get_mut(carrier_plot).unwrap().terrain = Terrain::Coast;
+    let carrier = unit(&mut sim.game, owner.0, "aircraft_carrier", carrier_plot.0);
+    let occupied_slot = unit(&mut sim.game, owner.0, "biplane", carrier_plot.0);
+    let returning = unit(&mut sim.game, owner.0, "biplane", strip.0);
+    let oldest = unit(&mut sim.game, owner.0, "biplane", strip.0);
+    let other = unit(&mut sim.game, owner.0, "biplane", strip.0);
+    air::reconcile(&sim.rules, &mut sim.game);
+
+    for (id, command) in [
+        (
+            returning,
+            Command::Rebase {
+                unit: returning,
+                base: Base::Carrier(carrier),
+            },
+        ),
+        (
+            returning,
+            Command::Rebase {
+                unit: returning,
+                base,
+            },
+        ),
+        (
+            oldest,
+            Command::Patrol {
+                unit: oldest,
+                plot: strip,
+            },
+        ),
+        (oldest, Command::Rebase { unit: oldest, base }),
+    ] {
+        sim.game.units.get_mut(id).unwrap().movement = c6_sim::MovementPoints::ONE;
+        air::validate(&sim.rules, &sim.game, owner, &command).unwrap();
+        air::apply(&sim.rules, &mut sim.game, owner, command);
+    }
+
+    let mut snapshot = serde_json::to_value(&sim.game).unwrap();
+    let loaded = serde_json::from_value(snapshot.clone()).unwrap();
+    snapshot["systems"]["air"]
+        .as_object_mut()
+        .unwrap()
+        .remove("attachment_order")
+        .unwrap();
+    let legacy = serde_json::from_value(snapshot).unwrap();
+    for invalid_id in [oldest, raider] {
+        let mut invalid = sim.game.clone();
+        invalid.systems.air.attachment_order.push(invalid_id);
+        assert_eq!(
+            air::validate_state(&sim.rules, &invalid),
+            Err("invalid aircraft attachment order".into())
+        );
+    }
+    for (game, survivor) in [
+        (sim.game.clone(), oldest),
+        (loaded, oldest),
+        (legacy, returning),
+    ] {
+        sim.game = game;
+        c6_sim::visibility::refresh_visibility(&sim.rules, &mut sim.game);
+        sim.execute(
+            attacker,
+            Core::MoveUnit {
+                unit: raider,
+                to: strip,
+            },
+        )
+        .unwrap();
+        sim.execute(attacker, Core::EndTurn).unwrap();
+
+        for id in [occupied_slot, survivor] {
+            assert_eq!(
+                sim.game.systems.air.aircraft[&id].base,
+                Base::Carrier(carrier)
+            );
+        }
+        for id in [returning, oldest, other] {
+            assert_eq!(sim.game.units.contains(id), id == survivor);
+        }
+        air::validate_state(&sim.rules, &sim.game).unwrap();
+    }
+}
+
+#[test]
 fn an_airstrip_occupation_on_a_standing_route_evacuates_its_distant_patrol() {
     let (mut sim, _, raider) = airfield_occupation_fixture();
     let owner = PlayerId(1);

@@ -1894,7 +1894,7 @@ fn replace_upgraded_unit(rules: &Ruleset, game: &mut Game, old_id: UnitId, targe
             Some((levy, position))
         })
         .collect();
-    let aircraft = game.systems.air.aircraft.remove(&old_id);
+    let aircraft = game.systems.air.unpair_aircraft(old_id);
     // Retain existing simulator bookkeeping for civilization effects and Fjord visits.
     let civilization = game.systems.civilization.units.get(&old_id).cloned();
     let gifts = game.systems.geography.unit_gifts.remove(&old_id);
@@ -1946,7 +1946,7 @@ fn replace_upgraded_unit(rules: &Ruleset, game: &mut Game, old_id: UnitId, targe
     if let Some(aircraft) = aircraft
         && definition.domain == Domain::Air
     {
-        game.systems.air.aircraft.insert(id, aircraft);
+        game.systems.air.pair_aircraft(rules, id, aircraft);
     }
     if let Some(state) = civilization {
         game.systems.civilization.units.insert(id, state);
@@ -3048,10 +3048,11 @@ pub(super) fn complete_production(
                     source.into(),
                 );
                 if let Some(base) = deployment.air_base {
-                    game.systems
-                        .air
-                        .aircraft
-                        .insert(unit, crate::air::Aircraft { base, patrol: None });
+                    game.systems.air.pair_aircraft(
+                        rules,
+                        unit,
+                        crate::air::Aircraft { base, patrol: None },
+                    );
                 }
                 crate::formation_production::grant(rules, game, unit, &k);
                 events.push(format!("City {} completed {k}", city.0));
