@@ -59,8 +59,9 @@ fn seeded_setup_is_reproducible_with_map_and_research_streams() {
 }
 
 #[test]
-fn major_starts_are_fertile_separated_and_have_both_units() {
+fn major_starts_have_fertile_rings_and_both_units() {
     let rules = stock_ruleset();
+    let mut saw_non_grassland_center = false;
     for seed in 0..16 {
         let game = new_game(
             &rules,
@@ -88,6 +89,10 @@ fn major_starts_are_fertile_separated_and_have_both_units() {
             );
             assert!(units.iter().any(|(_, u)| u.kind == starting_military));
             let start = units[0].1.plot;
+            assert!(units.iter().all(|(_, unit)| unit.plot == start));
+            let center = game.board.get(start).unwrap();
+            assert!(query::is_passable_land(center));
+            saw_non_grassland_center |= center.terrain != Terrain::Grassland;
             assert!(game.board.has_river(start));
             assert!(
                 game.board
@@ -107,7 +112,6 @@ fn major_starts_are_fertile_separated_and_have_both_units() {
                     "seed {seed}, player {id:?}: generated wonder replaced start patch {plot:?}"
                 );
             }
-            assert!(query::tile_yields(&rules, &game, start).food >= 200);
             for previous in &starts {
                 assert!(game.board.distance(start, *previous).unwrap() >= 4);
             }
@@ -118,6 +122,7 @@ fn major_starts_are_fertile_separated_and_have_both_units() {
         assert!(game.world.camps.is_empty());
         assert!(game.systems.npc.spawn_new_camps);
     }
+    assert!(saw_non_grassland_center);
 }
 
 #[test]

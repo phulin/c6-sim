@@ -51,7 +51,7 @@ impl StartPosition {
             return;
         }
         for &start in starts {
-            let ring = workable_ring(board, start);
+            let ring = workable_ring(board, start, starts);
             add_hills(board, rules, &ring, 2);
             add_food(board, rules, names, start, &ring, 1, deposit_limit);
             if self == Self::Legendary {
@@ -313,26 +313,28 @@ pub(super) fn choose_land_starts(
     .into())
 }
 
-fn workable_ring(board: &Board, start: PlotId) -> Vec<PlotId> {
+fn workable_ring(board: &Board, start: PlotId, starts: &[PlotId]) -> Vec<PlotId> {
     let mut ring = board.neighbors(start);
     // Use the seeded start ID to rotate priorities without drawing RNG.
     let offset = start.0 as usize % ring.len();
     ring.rotate_left(offset);
-    ring.retain(|&p| is_passable_land(board.get(p).unwrap()));
+    ring.retain(|p| !starts.contains(p) && is_passable_land(board.get(*p).unwrap()));
     ring
 }
 
 pub(super) fn balance_land_starts(board: &mut Board, rules: &Ruleset, starts: &[PlotId]) {
     for &start in starts {
-        // Keep a clear, fertile city center. Preserve the generated ring
-        // unless it needs more workable land producing at least two Food.
-        // Use the terrain and features so the Resources setting cannot affect baseline fertility.
-        let center = board.get_mut(start).unwrap();
-        center.hills = false;
-        center.feature = None;
-        make_grassland(rules, center);
+        if rules.id != crate::content::STOCK_RULESET_ID {
+            // Authored rules retain a clear, fertile City Center.
+            let center = board.get_mut(start).unwrap();
+            center.hills = false;
+            center.feature = None;
+            make_grassland(rules, center);
+        }
 
-        let ring = workable_ring(board, start);
+        // Preserve the generated ring unless it needs more workable land
+        // producing at least two Food before accounting for resources.
+        let ring = workable_ring(board, start, starts);
         let mut fertile = 0;
         let mut deficient = Vec::new();
         for id in ring {
@@ -542,8 +544,8 @@ mod tests {
     }
 
     #[test]
-    fn tundra_bias_favors_cold_land_while_balancing_the_city_center() {
-        let rules = Ruleset::stock();
+    fn tundra_bias_favors_cold_land_and_preserves_the_center() {
+        let mut rules = Ruleset::stock();
         let mut board = Board::new(12, 8, false, Plot::default());
         for index in 0..24 {
             board.get_mut(PlotId(index)).unwrap().terrain = Terrain::Tundra;
@@ -561,13 +563,118 @@ mod tests {
         };
         let starts = choose_land_starts(&board, &[preference], 1, None, 48, 0).unwrap();
         balance_land_starts(&mut board, &rules, &starts);
-        assert_eq!(board.get(starts[0]).unwrap().terrain, Terrain::Grassland);
+        assert_eq!(board.get(starts[0]).unwrap().terrain, Terrain::Tundra);
         assert!(
             board
                 .neighbors(starts[0])
                 .iter()
                 .any(|&id| { board.get(id).unwrap().terrain == Terrain::Tundra })
         );
+
+        rules.id = "authored".into();
+        balance_land_starts(&mut board, &rules, &starts);
+        assert_eq!(board.get(starts[0]).unwrap().terrain, Terrain::Grassland);
+    }
+
+    #[test]
+    fn stock_start_modes_preserve_featured_major_and_city_state_centers() {
+        let rules = Ruleset::stock();
+        let names = ResourceTypeNames::new(&rules);
+        let preferences = [StartPreference::default(); 2];
+        let centers = [PlotId(26), PlotId(69)];
+        for features in [
+            [Feature::Woods, Feature::Rainforest],
+            [Feature::Rainforest, Feature::Floodplains],
+            [Feature::Floodplains, Feature::Woods],
+        ] {
+            let mut board = Board::new(
+                12,
+                8,
+                false,
+                Plot {
+                    terrain: Terrain::Tundra,
+                    ..Plot::default()
+                },
+            );
+            for (center, feature) in centers.into_iter().zip(features) {
+                let plot = board.get_mut(center).unwrap();
+                plot.terrain = Terrain::Plains;
+                plot.hills = feature != Feature::Floodplains;
+                plot.feature = Some(feature);
+                if feature == Feature::Floodplains {
+                    board.set_river(center, board.neighbors(center)[0], true);
+                }
+            }
+            let starts = choose_land_starts(&board, &preferences, 1, None, 26, 0).unwrap();
+            assert_eq!(starts, centers);
+            for mode in [
+                StartPosition::Standard,
+                StartPosition::Balanced,
+                StartPosition::Legendary,
+            ] {
+                let mut balanced = board.clone();
+                balance_land_starts(&mut balanced, &rules, &starts);
+                mode.enrich(&mut balanced, &rules, &names, &starts[..1], 2);
+                for start in centers {
+                    assert_eq!(balanced.get(start), board.get(start), "{mode:?}");
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn generated_ancient_starts_keep_vegetation_through_opening_placement() {
+        use crate::{
+            model::PlayerKind,
+            setup::{GameConfig, Rainfall, new_game},
+        };
+
+        let rules = Ruleset::stock();
+        let mut major_has_vegetation = false;
+        let mut city_state_has_vegetation = false;
+        for seed in 0..16 {
+            let game = new_game(
+                &rules,
+                GameConfig {
+                    seed,
+                    rainfall: Rainfall::Wet,
+                    ..GameConfig::default()
+                },
+            )
+            .unwrap();
+            for (&owner, &start) in &game.systems.culture.people_effects.starting_plots {
+                let player = game.players.get(owner).unwrap();
+                if !matches!(
+                    game.board.get(start).unwrap().feature,
+                    Some(Feature::Woods | Feature::Rainforest)
+                ) {
+                    continue;
+                }
+                match player.kind {
+                    PlayerKind::Major => {
+                        assert!(
+                            player.units.iter().any(|&id| {
+                                let unit = game.units.get(id).unwrap();
+                                unit.kind == "settler" && unit.plot == start
+                            }),
+                            "featured start for {owner:?}"
+                        );
+                        major_has_vegetation = true;
+                    }
+                    PlayerKind::CityState => {
+                        let city = game.board.get(start).unwrap().city.unwrap();
+                        assert_eq!(game.cities.get(city).unwrap().owner, owner);
+                        city_state_has_vegetation = true;
+                    }
+                    _ => unreachable!("only land starts are recorded, got {owner:?}"),
+                }
+            }
+            if major_has_vegetation && city_state_has_vegetation {
+                break;
+            }
+        }
+        assert!(major_has_vegetation);
+        assert!(city_state_has_vegetation);
     }
 
     #[test]

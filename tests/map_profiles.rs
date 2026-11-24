@@ -63,7 +63,6 @@ fn assert_balanced_starts(rules: &Ruleset, game: &Game, count: usize) {
     {
         let start = game.units.get(player.units[0]).unwrap().plot;
         assert!(game.board.has_river(start));
-        assert!(tile_yields(rules, game, start).food >= 200);
         assert!(is_passable_land(game.board.get(start).unwrap()));
         let ring = game.board.neighbors(start);
         assert!(
