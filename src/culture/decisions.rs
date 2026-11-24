@@ -391,7 +391,7 @@ impl<'a> Decisions<'a> {
                             .is_some()
                     });
         }
-        let quote = RecruitmentQuote::new(self.game, self.actor, id.definition());
+        let quote = RecruitmentQuote::for_candidate(self.game, self.actor, id);
         quote.can_pay_points()
             || !self.player.cities.is_empty()
                 && crate::civilization::complete::can_earn_person(self.rules, self.player, class)
@@ -418,7 +418,7 @@ impl<'a> Decisions<'a> {
     ) -> Option<Availability> {
         let id = self.unpassed_candidate(class)?;
         let definition = id.definition();
-        let quote = RecruitmentQuote::new(self.game, self.actor, definition);
+        let quote = RecruitmentQuote::for_candidate(self.game, self.actor, id);
         let people = &self.game.systems.culture.people_effects;
         let stock = people.stock_timeline_initialized;
         let Some(payment) = payment else {

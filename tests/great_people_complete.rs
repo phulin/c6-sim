@@ -1752,6 +1752,77 @@ fn stock_patronage_game() -> c6_sim::Simulator {
 }
 
 #[test]
+fn race_candidate_and_pass_discounts_read_legacy_string_keys() {
+    use c6_sim::culture::Payment;
+
+    let sim = stock_patronage_game();
+    let actor = sim.game.active_player;
+    let class = Class::Scientist;
+    let mut authored = culture::candidate(&sim.game, class).unwrap().clone();
+    authored.id = "authored_scientist".into();
+    let mut old_save: serde_json::Value =
+        serde_json::from_str(&sim.snapshot_json().unwrap()).unwrap();
+    let people = &mut old_save["game"]["systems"]["culture"]["people_effects"];
+    people["races"]["Scientist"]["definition"] = serde_json::json!(authored.id);
+    people["races"]["Scientist"]["cost"] = serde_json::json!(8_000);
+    people["pass_discounts"] = serde_json::json!({
+        "hypatia": 200,
+        "authored_scientist": 1250,
+        "artemisia": 100,
+    });
+    let mut restored =
+        c6_sim::Simulator::from_snapshot_json(sim.rules, &old_save.to_string()).unwrap();
+    assert!(culture::candidate(&restored.game, class).is_none());
+    for command in [
+        Command::Pass { class },
+        Command::Recruit {
+            class,
+            payment: Payment::Points,
+        },
+    ] {
+        assert!(
+            restored
+                .validate(actor, &stacking_command(command))
+                .is_err()
+        );
+    }
+
+    let people = &restored.game.systems.culture.people_effects;
+    assert_eq!(people.races[&class].definition.id(), None);
+    assert_eq!(people.pass_discounts.get("hypatia"), Some(&200));
+    assert_eq!(
+        people.pass_discounts.get("authored_scientist"),
+        Some(&1_250)
+    );
+    assert_eq!(
+        culture::recruitment_cost(&restored.game, actor, &authored),
+        6_750
+    );
+    assert_eq!(
+        culture::patronage_cost(&restored.game, actor, &authored),
+        120_500
+    );
+    let saved = restored.snapshot_json().unwrap();
+    assert!(saved.contains(r#""definition":"authored_scientist""#));
+    assert!(
+        saved.contains(
+            r#""pass_discounts":{"artemisia":100,"authored_scientist":1250,"hypatia":200}"#
+        )
+    );
+
+    let people = &mut restored.game.systems.culture.people_effects;
+    people.stock_timeline_initialized = false;
+    assert_ne!(
+        culture::candidate(&restored.game, class).unwrap().id,
+        authored.id
+    );
+    assert_eq!(
+        culture::patronage_cost(&restored.game, actor, &authored),
+        121_250
+    );
+}
+
+#[test]
 fn stock_patronage_quotes_and_debits_the_same_whole_currency() {
     use c6_sim::culture::{EmpireBonusKind, Payment};
 

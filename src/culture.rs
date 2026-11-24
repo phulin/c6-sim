@@ -687,8 +687,12 @@ struct RecruitmentQuote {
 }
 
 impl RecruitmentQuote {
-    fn new(game: &Game, actor: PlayerId, definition: &PersonDef) -> Self {
-        if let Some(points) = people::stock_candidate_cost(game, definition) {
+    fn for_candidate(game: &Game, actor: PlayerId, id: PersonDefId) -> Self {
+        Self::new(game, actor, id.definition(), Some(id))
+    }
+
+    fn new(game: &Game, actor: PlayerId, definition: &PersonDef, id: Option<PersonDefId>) -> Self {
+        if let Some(points) = people::stock_candidate_cost(game, definition, id) {
             return Self {
                 class: definition.class,
                 points,
@@ -702,7 +706,7 @@ impl RecruitmentQuote {
         }
         Self {
             class: definition.class,
-            points: recruitment_cost(game, actor, definition),
+            points: people::recruitment_cost_resolved(game, actor, definition, id),
             balance: i64::from(
                 game.players
                     .get(actor)
@@ -774,10 +778,10 @@ impl RecruitmentQuote {
 }
 
 pub fn patronage_cost(game: &Game, actor: PlayerId, d: &PersonDef) -> i32 {
-    RecruitmentQuote::new(game, actor, d).gold(game, actor)
+    RecruitmentQuote::new(game, actor, d, PersonDefId::from_key(&d.id)).gold(game, actor)
 }
 pub fn faith_patronage_cost(rules: &Ruleset, game: &Game, actor: PlayerId, d: &PersonDef) -> i32 {
-    RecruitmentQuote::new(game, actor, d).faith(rules, game, actor)
+    RecruitmentQuote::new(game, actor, d, PersonDefId::from_key(&d.id)).faith(rules, game, actor)
 }
 
 const COMMAND_PREREQUISITES: &str = "culture command prerequisites unmet or ability unsupported";

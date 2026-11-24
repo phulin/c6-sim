@@ -234,7 +234,8 @@ mod tests {
         let rules = Ruleset::stock();
         let mut game = game(&rules, StartEra::Ancient);
         let class = Class::Prophet;
-        let first = active_race_candidate(&game, class).unwrap();
+        let first_id = active_race_candidate_id(&game, class).unwrap();
+        let first = first_id.definition();
         assert_eq!(pending(&game), &BTreeSet::from([ARABIA]));
         assert!(!has_received_prophet(&game, ARABIA));
         let mut rng = game.rng.gameplay.clone();
@@ -253,7 +254,7 @@ mod tests {
         player.gold.set_cents(3000);
         player.faith = 4000.into();
         add_empire(&mut game, ARABIA, EmpireBonusKind::FreePeoplePoints, 100);
-        let cost = stock_shared_cost(&game, first);
+        let cost = stock_shared_cost(&game, first_id);
         crate::culture::earn_person_points(&rules, &mut game, RIVAL, class, cost);
 
         prepare_recruitment(&rules, &game, RIVAL, class, &Payment::Points)
@@ -569,7 +570,7 @@ mod tests {
         );
 
         let class = Class::Prophet;
-        let candidate = active_race_candidate(&game, class).unwrap();
+        let candidate = active_race_candidate_id(&game, class).unwrap();
         let cost = stock_shared_cost(&game, candidate);
         crate::culture::earn_person_points(&rules, &mut game, ARABIA, class, cost);
         let command = Command::Recruit {

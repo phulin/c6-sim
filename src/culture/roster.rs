@@ -5,7 +5,7 @@ use std::fmt;
 use std::sync::OnceLock;
 
 /// A dense index into the installed Great Person roster.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub struct PersonDefId(u16);
 
 impl PersonDefId {
