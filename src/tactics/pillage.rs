@@ -462,6 +462,7 @@ pub(crate) fn apply_repair(
         let damage = InfrastructureDamage::on_tile(plot, tile, target);
         set_infrastructure_damage(rules, game, &damage, true);
         if improvement {
+            crate::research_boosts::improvement_repaired_or_purchased(rules, game, plot);
             crate::city_economy::builder_plot_changed(rules, game, plot);
         }
     }

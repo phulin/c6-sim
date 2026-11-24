@@ -692,6 +692,7 @@ impl Plan {
                 events.extend(claim(rules, game, city, plot));
                 let s = game.systems.city_economy.cities.entry(city).or_default();
                 s.purchased_tiles = s.purchased_tiles.saturating_add(1);
+                crate::research_boosts::improvement_repaired_or_purchased(rules, game, plot);
             }
             Operation::SwapTile { from_city, plot } => {
                 game.cities

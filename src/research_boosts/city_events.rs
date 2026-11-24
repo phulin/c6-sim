@@ -1,11 +1,6 @@
-use super::{Condition, Event, Historical, Metric, catalog, record};
+use super::{Condition, Event, Historical, Metric, catalog, grant_callback, record};
 use crate::{
-    content::STOCK_RULESET_ID,
-    geography,
-    ids::{CityId, PlayerId},
-    model::Game,
-    query,
-    research::{self, ResearchKind},
+    content::STOCK_RULESET_ID, geography, ids::CityId, model::Game, query, research::ResearchKind,
     rules::Ruleset,
 };
 
@@ -47,7 +42,7 @@ pub(crate) fn city_population_changed(rules: &Ruleset, game: &mut Game, city: Ci
             _ => false,
         };
         if met {
-            grant(rules, game, owner, entry);
+            grant_callback(rules, game, owner, entry);
         }
     }
 }
@@ -76,15 +71,7 @@ pub(crate) fn city_created(rules: &Ruleset, game: &mut Game, city: CityId) {
             && let Some(entry) =
                 catalog::automatic_entry(rules, ResearchKind::Technology, "sailing")
         {
-            grant(rules, game, owner, entry);
+            grant_callback(rules, game, owner, entry);
         }
-    }
-}
-
-fn grant(rules: &Ruleset, game: &mut Game, owner: PlayerId, entry: catalog::Automatic) {
-    if research::grant_boost(rules, game, owner, entry.key, entry.kind)
-        .expect("city event trigger references known research")
-    {
-        game.flow.pending_research_boosts.push(entry.key);
     }
 }

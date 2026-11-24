@@ -790,6 +790,7 @@ impl Plan {
                     kind: improvement.clone(),
                     pillaged: false,
                 });
+                crate::research_boosts::improvement_created(rules, game, plot);
                 if changes_free_power {
                     crate::environment::refresh_plot_free_power(rules, game, plot);
                 }

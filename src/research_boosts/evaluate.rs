@@ -63,6 +63,12 @@ struct ImprovedPlot<'a> {
     resource: Option<&'a str>,
 }
 
+#[derive(Default)]
+struct UnpillagedImprovementCounts<'a> {
+    by_kind: BTreeMap<&'a str, u32>,
+    total: u32,
+}
+
 struct OwnedUnit<'a> {
     kind: &'a UnitKind,
     base_kind: &'a str,
@@ -172,6 +178,7 @@ pub(super) struct Evaluation<'a> {
     units: OnceCell<Vec<OwnedUnit<'a>>>,
     improvement_sources: PlotSources<'a>,
     improvements: OnceCell<Vec<ImprovedPlot<'a>>>,
+    unpillaged: OnceCell<UnpillagedImprovementCounts<'a>>,
 }
 
 impl<'a> Evaluation<'a> {
@@ -196,6 +203,7 @@ impl<'a> Evaluation<'a> {
             units: OnceCell::new(),
             improvement_sources,
             improvements: OnceCell::new(),
+            unpillaged: OnceCell::new(),
         }
     }
 
@@ -379,6 +387,27 @@ impl<'a> Evaluation<'a> {
             resource: tile.resource.as_deref(),
         })
     }
+
+    fn unpillaged_improvements(&self) -> &UnpillagedImprovementCounts<'a> {
+        self.unpillaged.get_or_init(|| {
+            let mut counts = UnpillagedImprovementCounts::default();
+            for tile in &self.game.board.plots {
+                let Some(improvement) = tile
+                    .improvement
+                    .as_ref()
+                    .filter(|work| !work.pillaged && tile.owner == Some(self.actor))
+                else {
+                    continue;
+                };
+                *counts.by_kind.entry(improvement.kind.as_str()).or_default() += 1;
+                // Barbarian Outposts are separate from plot improvements in Game.
+                if tile.district.is_none() && tile.city.is_none() {
+                    counts.total += 1;
+                }
+            }
+            counts
+        })
+    }
 }
 
 fn count(evaluation: &Evaluation<'_>, metric: &Metric) -> u32 {
@@ -454,6 +483,12 @@ fn count(evaluation: &Evaluation<'_>, metric: &Metric) -> u32 {
             .iter()
             .filter(|plot| plot.kind == *key && plot.resource.is_some())
             .count() as u32,
+        UnpillagedImprovements(kind) => {
+            let counts = evaluation.unpillaged_improvements();
+            kind.map_or(counts.total, |kind| {
+                counts.by_kind.get(kind).copied().unwrap_or_default()
+            })
+        }
         ResourceImproved(key) => evaluation
             .improvements()
             .iter()

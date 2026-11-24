@@ -20,6 +20,8 @@ pub enum Metric {
     ImprovementResources(&'static str),
     ResourceImproved(&'static str),
     ImprovementOnResource(&'static str, &'static str),
+    /// Exact stock improvement type, or all ordinary improvements when absent.
+    UnpillagedImprovements(Option<&'static str>),
     SpecialtyKinds,
     DistrictsTotal,
     ImprovementsTotal,
@@ -120,19 +122,27 @@ pub(super) const DISTRICT_COMPLETION: &[(ResearchKind, &str)] = &[
     (Technology, "synthetic_materials"),
 ];
 
+pub(super) const IMPROVEMENT_CREATION: &[(ResearchKind, &str)] = &[
+    (Civic, "craftsmanship"),
+    (Civic, "feudalism"),
+    (Technology, "celestial_navigation"),
+    (Technology, "apprenticeship"),
+    (Technology, "steel"),
+];
+
 fn at_publication(stock: bool, kind: ResearchKind, key: &str) -> bool {
     if !stock {
         return true;
     }
     match (kind, key) {
-        // Keep publication for the separate improvement path.
-        (Technology, "steel") => true,
-        (Technology, "sailing")
-        | (Civic, "early_empire" | "civil_service" | "urbanization") => false,
+        (Technology, "sailing") | (Civic, "early_empire" | "civil_service" | "urbanization") => {
+            false
+        }
         row => {
             !WONDER_COMPLETION.contains(&row)
                 && !UNIT_CREATION.contains(&row)
                 && !DISTRICT_COMPLETION.contains(&row)
+                && !IMPROVEMENT_CREATION.contains(&row)
         }
     }
 }
@@ -344,6 +354,16 @@ fn installed_condition(
         ])
     });
     match (kind, key) {
+        (Civic, "craftsmanship") => &Condition::AtLeast(Metric::UnpillagedImprovements(None), 3),
+        (Civic, "feudalism") => {
+            &Condition::AtLeast(Metric::UnpillagedImprovements(Some("farm")), 6)
+        }
+        (Technology, "celestial_navigation") => {
+            &Condition::AtLeast(Metric::UnpillagedImprovements(Some("fishing_boats")), 2)
+        }
+        (Technology, "apprenticeship") => {
+            &Condition::AtLeast(Metric::UnpillagedImprovements(Some("mine")), 3)
+        }
         (Civic, "drama_and_poetry") => &Condition::WorldWonder,
         (Civic, "scorched_earth") => &Condition::AtLeast(Metric::Units("field_cannon"), 2),
         (Civic, "military_training") => {

@@ -202,11 +202,13 @@ pub fn record(game: &mut Game, actor: PlayerId, event: Event) {
 pub mod catalog;
 mod city_events;
 mod evaluate;
+mod improvement_events;
 mod incremental;
 mod unit_events;
 pub use catalog::{Condition, Definition, Metric};
 pub(crate) use city_events::{city_created, city_population_changed};
 use evaluate::{Evaluation, ImprovementSources, PlotSources, ReplacementBases, RequiredInput};
+pub(crate) use improvement_events::{improvement_created, improvement_repaired_or_purchased};
 pub(crate) use incremental::*;
 pub(crate) use unit_events::{formation_changed, unit_registered};
 
@@ -695,6 +697,14 @@ fn grant_eligible(
         .collect()
 }
 
+fn grant_callback(rules: &Ruleset, game: &mut Game, owner: PlayerId, entry: catalog::Automatic) {
+    if crate::research::grant_boost(rules, game, owner, entry.key, entry.kind)
+        .expect("stock event trigger references known research")
+    {
+        game.flow.pending_research_boosts.push(entry.key);
+    }
+}
+
 /// Named authoritative inputs needed by a condition. Historical inputs cannot be
 /// reconstructed from an endpoint snapshot after the triggering objects vanish.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -734,6 +744,7 @@ pub fn input_requirements(condition: &Condition) -> Vec<InputRequirement> {
             }
             M::Improvements(_)
             | M::ImprovementsTotal
+            | M::UnpillagedImprovements(_)
             | M::ImprovementResources(_)
             | M::ImprovementOnResource(_, _)
             | M::ResourceImproved(_) => I::Improvements,
@@ -777,9 +788,12 @@ pub fn missing_references(rules: &Ruleset, condition: &Condition) -> Vec<String>
         C::AtLeast(M::Districts(key) | M::CompletedDistricts(key), _) => {
             (!rules.districts.contains_key(*key)).then_some(*key)
         }
-        C::AtLeast(M::Improvements(key) | M::ImprovementResources(key), _) => {
-            (!rules.improvements.contains_key(*key)).then_some(*key)
-        }
+        C::AtLeast(
+            M::Improvements(key)
+            | M::ImprovementResources(key)
+            | M::UnpillagedImprovements(Some(key)),
+            _,
+        ) => (!rules.improvements.contains_key(*key)).then_some(*key),
         C::AtLeast(M::ResourceImproved(key), _) => {
             (!rules.resources.contains_key(*key)).then_some(*key)
         }

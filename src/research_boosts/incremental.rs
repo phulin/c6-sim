@@ -55,6 +55,7 @@ fn dependencies(condition: &Condition, add: &mut impl FnMut(Source)) {
             }
             M::Improvements(_)
             | M::ImprovementsTotal
+            | M::UnpillagedImprovements(_)
             | M::ImprovementResources(_)
             | M::ImprovementOnResource(_, _)
             | M::ResourceImproved(_) => S::Improvements,
@@ -467,7 +468,9 @@ mod tests {
 
     #[test]
     fn triggered_improvement_bonuses_use_changed_tile_owner_and_operational_state() {
-        let (rules, mut game) = fixture();
+        let (mut rules, mut game) = fixture();
+        rules.id = "authored".into();
+        game.ruleset_id = rules.id.clone();
         let actor = PlayerId(1);
         let plots = [PlotId(1), PlotId(15), PlotId(42)];
         for plot in plots {

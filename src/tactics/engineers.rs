@@ -499,6 +499,7 @@ impl Plan {
                     kind: game.improvement_kind_for_key(kind),
                     pillaged: false,
                 });
+                crate::research_boosts::improvement_created(rules, game, plot);
                 if *kind == "airstrip" {
                     crate::air::record_airstrip_builder(rules, game, plot, actor);
                 }
