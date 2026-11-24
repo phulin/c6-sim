@@ -2783,12 +2783,19 @@ fn combat_displace(
     if following.is_none() {
         crate::tactics::detach_unit(rules, game, id);
     }
+    let fortified_turns = if rules.id == crate::content::STOCK_RULESET_ID {
+        crate::tactics::stock_entry_fortification_turns(rules, game, to)
+    } else {
+        0
+    };
     let movement = game.units.get(id).unwrap().movement;
-    crate::tactics::move_escort(rules, game, id, to, movement);
     let following = following.unwrap_or_default();
-    for &(peer, remaining) in &following {
-        crate::tactics::update_recovery_after_action(game, peer);
-        crate::tactics::move_escort(rules, game, peer, to, remaining);
+    for (member, remaining) in std::iter::once((id, movement)).chain(following.iter().copied()) {
+        if member != id {
+            crate::tactics::update_recovery_after_action(game, member);
+        }
+        crate::tactics::move_escort(rules, game, member, to, remaining);
+        game.units.get_mut(member).unwrap().fortified_turns = fortified_turns;
     }
     // Commit every position before pending entry effects inspect the group.
     for member in std::iter::once(id).chain(following.into_iter().map(|(peer, _)| peer)) {

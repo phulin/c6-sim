@@ -154,6 +154,108 @@ fn checked_stock_move_stores_destination_fortification_even_for_civilians() {
 }
 
 #[test]
+fn checked_stock_melee_grants_fortification_only_on_entry_to_an_intact_fort() {
+    let (rules, game) = fixture();
+    let rules = Arc::new(rules);
+    let actor = PlayerId(0);
+    let from = PlotId(0);
+    let to = game.board.neighbors(from)[0];
+    for (defender_hp, pillaged, expected_plot, expected_turns) in
+        [(100, false, from, 0), (1, true, to, 0), (1, false, to, 2)]
+    {
+        let mut sim = Simulator {
+            rules: rules.clone(),
+            game: game.clone(),
+        };
+        let attacker = unit(&mut sim.game, actor, "warrior", from);
+        let escort = unit(&mut sim.game, actor, "builder", from);
+        let defender = unit(&mut sim.game, PlayerId(1), "warrior", to);
+        improvement(&mut sim.game, from, "fort");
+        sim.game.board.get_mut(to).unwrap().improvement = Some(Improvement {
+            kind: "fort".into(),
+            pillaged,
+        });
+        sim.game.units.get_mut(defender).unwrap().hp = defender_hp;
+
+        sim.execute(
+            actor,
+            Command::System(SystemCommand::Tactics(tactics::Command::LinkEscort {
+                military: attacker,
+                civilian: escort,
+            })),
+        )
+        .unwrap();
+        sim.game.units.get_mut(attacker).unwrap().fortified_turns = 2;
+        sim.execute(
+            actor,
+            Command::Attack {
+                mode: AttackMode::Melee,
+                attacker,
+                target: AttackTarget::Unit(defender),
+            },
+        )
+        .unwrap();
+
+        for id in [attacker, escort] {
+            let state = sim.game.units.get(id).unwrap();
+            assert_eq!(state.plot, expected_plot, "{id:?}");
+            assert_eq!(state.fortified_turns, expected_turns, "{id:?}");
+            assert!(!state.fortified, "{id:?}");
+            assert_eq!(state.standing_order, StandingOrder::None, "{id:?}");
+        }
+        let state = sim.game.units.get(attacker).unwrap();
+        assert_eq!(state.activity, UnitActivity::Attacked);
+        assert_eq!(tactics::escort(&sim.game, attacker), Some(escort));
+    }
+}
+
+#[test]
+fn checked_stock_knockback_grants_fortification_to_both_units_that_move() {
+    let (mut rules, mut game) = fixture();
+    rules.units.get_mut("winged_hussar").unwrap().melee = 55;
+    rules.units.get_mut("warrior").unwrap().melee = 40;
+    game.board.clear_rivers();
+    let actor = PlayerId(0);
+    let from = PlotId(50);
+    let to = game.board.neighbors(from)[0];
+    let attacker = unit(&mut game, actor, "winged_hussar", from);
+    let defender = unit(&mut game, PlayerId(1), "warrior", to);
+    let retreats: Vec<_> = game
+        .board
+        .neighbors(to)
+        .into_iter()
+        .filter(|&plot| game.board.distance(from, plot).unwrap() > 1)
+        .collect();
+    for plot in std::iter::once(to).chain(retreats.iter().copied()) {
+        improvement(&mut game, plot, "fort");
+    }
+    let mut sim = Simulator {
+        rules: Arc::new(rules),
+        game,
+    };
+
+    sim.execute(
+        actor,
+        Command::Attack {
+            mode: AttackMode::Melee,
+            attacker,
+            target: AttackTarget::Unit(defender),
+        },
+    )
+    .unwrap();
+
+    assert_eq!(sim.game.units.get(attacker).unwrap().plot, to);
+    let defender_state = sim.game.units.get(defender).unwrap();
+    assert!(retreats.contains(&defender_state.plot));
+    for id in [attacker, defender] {
+        let state = sim.game.units.get(id).unwrap();
+        assert_eq!(state.fortified_turns, 2, "{id:?}");
+        assert!(!state.fortified, "{id:?}");
+        assert_eq!(state.standing_order, StandingOrder::None, "{id:?}");
+    }
+}
+
+#[test]
 fn checked_stock_move_grants_fortification_on_the_wonder_tile() {
     let (rules, game) = fixture();
     let rules = Arc::new(rules);
