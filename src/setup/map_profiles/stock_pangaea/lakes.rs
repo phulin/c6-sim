@@ -8,11 +8,19 @@ use crate::{
 
 // Native clockwise compass order is NE, E, SE, SW, W, NW.
 const LAKE_DIRECTIONS: [usize; 6] = [5, 0, 1, 2, 3, 4];
-// Duel stamps one continent, giving a large-lake quota of ceil(1.5).
-const LARGE_LAKE_LIMIT: usize = 2;
+
+pub(super) fn place_duel_lakes(board: &mut Board, volcanoes: &[PlotId], rng: &mut Rng) {
+    // Pangaea rounds 1.5 times the map size's continent count up. Duel has one continent.
+    place(board, volcanoes, 2, rng);
+}
 
 /// Carve inland lakes after rivers and before features and natural wonders.
-pub(super) fn place_duel_lakes(board: &mut Board, volcanoes: &[PlotId], rng: &mut Rng) {
+pub(in crate::setup::map_profiles) fn place(
+    board: &mut Board,
+    volcanoes: &[PlotId],
+    large_lake_limit: usize,
+    rng: &mut Rng,
+) {
     let mut large_lakes = 0;
     for index in 0..board.plots.len() {
         let origin = PlotId(index as u32);
@@ -21,7 +29,7 @@ pub(super) fn place_duel_lakes(board: &mut Board, volcanoes: &[PlotId], rng: &mu
         }
 
         let mut expansion = Vec::new();
-        if large_lakes < LARGE_LAKE_LIMIT {
+        if large_lakes < large_lake_limit {
             let hex = board.hex(origin).unwrap();
             for direction in LAKE_DIRECTIONS {
                 let Some(neighbor) = board.id_at(hex.neighbor(direction)) else {
@@ -109,18 +117,33 @@ mod tests {
 
     #[test]
     fn quota_counts_only_large_expansions_and_allows_later_single_lakes() {
-        let mut board = Board::new(10, 10, true, Plot::default());
-        let mut rng = Rng::stock_gameplay(101);
+        // Origins 4, 58, and 75 add two, three, and three neighbors. Origin
+        // 83 is a single-tile lake with budget 2 and expands with budget 4.
+        for (limit, expected, end_state) in [
+            (
+                2,
+                [4, 5, 14, 48, 57, 58, 65, 69, 75, 76, 83, 86].as_slice(),
+                0xa993c749,
+            ),
+            (
+                4,
+                [4, 5, 14, 48, 57, 58, 65, 69, 75, 76, 83, 86, 92, 93].as_slice(),
+                0xf2c88f05,
+            ),
+        ] {
+            let mut board = Board::new(10, 10, true, Plot::default());
+            let mut rng = Rng::stock_gameplay(101);
 
-        place_duel_lakes(&mut board, &[], &mut rng);
+            place(&mut board, &[], limit, &mut rng);
 
-        // Origins 4, 58, and 75 add two, three, and three neighbors. Origin 83
-        // is reached after the quota and consumes only its placement roll.
-        assert_eq!(
-            coast(&board),
-            [4, 5, 14, 48, 57, 58, 65, 69, 75, 76, 83, 86].map(PlotId)
-        );
-        assert_eq!(rng.state, 0xa993c749);
+            assert!(
+                coast(&board)
+                    .into_iter()
+                    .map(|plot| plot.0)
+                    .eq(expected.iter().copied())
+            );
+            assert_eq!(rng.state, end_state);
+        }
     }
 
     #[test]
