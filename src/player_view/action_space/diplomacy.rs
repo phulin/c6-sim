@@ -63,6 +63,7 @@ mod tests {
                 ..Terms::default()
             },
             receive: Terms::default(),
+            alliance_renewal: None,
             duration: 10,
             expires: game.turn + 10,
             resolved: false,

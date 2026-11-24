@@ -111,6 +111,7 @@ impl<'a> BorrowedDiplomacy<'a> {
             Command::RequestPromise { target, kind } => self
                 .can_request_promise(&self.peer(*target)?, *kind)
                 .then_some(Admission::Known),
+            Command::RenewAlliance { target } => self.renewal_admission(*target),
             Command::Propose {
                 target,
                 give,
@@ -290,6 +291,13 @@ impl<'a> BorrowedDiplomacy<'a> {
     fn relationship_choices(&self, facts: &PeerFacts<'_>, pending: bool) -> Vec<Family> {
         let mut out = Vec::new();
         let target = facts.target;
+        if facts.permanent_alliance && !pending && self.renewal_admission(target).is_some() {
+            finite(
+                &mut out,
+                Command::RenewAlliance { target },
+                Availability::Known,
+            );
+        }
         if facts.kind == PlayerKind::CityState {
             city_state_families(
                 &mut out,
@@ -431,6 +439,12 @@ impl<'a> BorrowedDiplomacy<'a> {
                 .promises
                 .get(id as usize)
                 .is_some_and(|p| p.pending_for(self.actor, self.game.turn))
+    }
+
+    fn renewal_admission(&self, target: PlayerId) -> Option<Admission> {
+        OfferProposal::prepare_renewal(self.game, self.actor, target)
+            .is_ok()
+            .then_some(Admission::Known)
     }
 
     fn pending_proposal(&self, target: PlayerId) -> bool {

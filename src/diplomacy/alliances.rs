@@ -41,6 +41,22 @@ pub struct Alliance {
 pub(super) struct StockAllianceDeclaration {
     pub turn: u32,
     pub agreement: u32,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub renewal: Option<StockAllianceRenewal>,
+}
+
+#[derive(Clone, Copy, Debug, Serialize, Deserialize)]
+pub(super) struct StockAllianceRenewal {
+    pub turn: u32,
+    pub offer: u32,
+    /// The original agreement's end, independently of the renewed Alliance.
+    pub initial_until: u32,
+}
+
+impl StockAllianceDeclaration {
+    pub fn declared_turn(self) -> u32 {
+        self.renewal.map_or(self.turn, |renewal| renewal.turn)
+    }
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -140,26 +156,111 @@ pub(super) fn stock_alliance_until(game: &Game, declared: u32) -> u32 {
         .saturating_add(1)
 }
 
-fn stock_alliance_declared_turn(game: &Game, key: u64, alliance: &Alliance) -> Option<u32> {
+fn stock_alliance_declaration(
+    game: &Game,
+    key: u64,
+    alliance: &Alliance,
+) -> Option<StockAllianceDeclaration> {
     let state = &game.systems.diplomacy;
-    if let Some(declaration) = state.stock_alliance_declarations.get(&key) {
-        return Some(declaration.turn);
+    if let Some(&declaration) = state.stock_alliance_declarations.get(&key) {
+        return Some(declaration);
     }
 
     // Old saves can recover the declaration from their one matching retained deal.
     let mut matching = state.treaties.iter().filter_map(|treaty| {
         let offer = state.offers.get(treaty.agreement as usize)?;
-        (treaty.from == offer.proposer
-            && treaty.to == offer.target
-            && Diplomacy::key(treaty.from, treaty.to) == key
-            && treaty.until == alliance.until
-            && treaty.terms.alliance == Some(alliance.kind)
-            && offer.outcome == Some(OfferOutcome::Accepted))
-        .then(|| treaty.until.checked_sub(offer.duration))
-        .flatten()
+        if treaty.from != offer.proposer
+            || treaty.to != offer.target
+            || Diplomacy::key(treaty.from, treaty.to) != key
+            || treaty.until != alliance.until
+            || treaty.terms.alliance != Some(alliance.kind)
+            || offer.outcome != Some(OfferOutcome::Accepted)
+        {
+            return None;
+        }
+        Some(StockAllianceDeclaration {
+            turn: treaty.until.checked_sub(offer.duration)?,
+            agreement: treaty.agreement,
+            renewal: None,
+        })
     });
     let declared = matching.next()?;
-    (matching.next().is_none() && declared <= game.turn).then_some(declared)
+    (matching.next().is_none() && declared.turn <= game.turn).then_some(declared)
+}
+
+pub(super) struct AllianceRenewal {
+    key: u64,
+    declaration: StockAllianceDeclaration,
+    pub kind: AllianceKind,
+    initial_until: u32,
+}
+
+impl AllianceRenewal {
+    pub(super) fn prepare(game: &Game, actor: PlayerId, target: PlayerId) -> Result<Self, String> {
+        if !super::treaties::has_permanent_alliance(game, actor, target)
+            || !contact(game, actor, target)
+            || ![actor, target].into_iter().all(|id| {
+                game.players
+                    .get(id)
+                    .is_some_and(|player| player.alive && player.kind == PlayerKind::Major)
+            })
+        {
+            return Err("Renew Alliance requires permanent teammates".into());
+        }
+        if [actor, target].into_iter().any(|id| {
+            !game
+                .players
+                .get(id)
+                .is_some_and(|player| player.civics.contains("civil_service"))
+        }) {
+            return Err("both partners require Civil Service".into());
+        }
+        let key = Diplomacy::key(actor, target);
+        let alliance = game
+            .systems
+            .diplomacy
+            .alliances
+            .get(&key)
+            .filter(|alliance| alliance.partner(actor) == Some(target))
+            .filter(|_| {
+                game.diplomacy
+                    .relation(actor, target)
+                    .is_some_and(|relation| relation.alliance && !relation.at_war)
+            })
+            .ok_or("Renew Alliance requires an existing typed Alliance")?;
+        let declaration = stock_alliance_declaration(game, key, alliance)
+            .ok_or("Renew Alliance requires an Alliance declaration turn")?;
+        let due = u64::from(declaration.declared_turn()) + u64::from(stock_alliance_duration(game));
+        if due > u64::from(game.turn) + 5 {
+            return Err(
+                "Renew Alliance is available when the Alliance has five turns or less remaining"
+                    .into(),
+            );
+        }
+        Ok(Self {
+            key,
+            declaration,
+            kind: alliance.kind,
+            initial_until: declaration
+                .renewal
+                .map_or(alliance.until, |renewal| renewal.initial_until),
+        })
+    }
+
+    pub(super) fn apply(mut self, game: &mut Game, offer: u32) -> Vec<String> {
+        let until = stock_alliance_until(game, game.turn);
+        let state = &mut game.systems.diplomacy;
+        state.alliances.get_mut(&self.key).unwrap().until = until;
+        self.declaration.renewal = Some(StockAllianceRenewal {
+            turn: game.turn,
+            offer,
+            initial_until: self.initial_until,
+        });
+        state
+            .stock_alliance_declarations
+            .insert(self.key, self.declaration);
+        vec!["Alliance renewed".into()]
+    }
 }
 
 /// Eligible Research Alliance rounds per Eureka opportunity at the saved Game Speed.
@@ -506,7 +607,9 @@ pub(super) fn advance_alliances(rules: &Ruleset, game: &mut Game) {
                 .diplomacy
                 .stock_alliance_declarations
                 .get(&key)
-                .is_none_or(|declaration| a.until == stock_alliance_until(game, declaration.turn));
+                .is_none_or(|declaration| {
+                    a.until == stock_alliance_until(game, declaration.declared_turn())
+                });
         if !active && !expires_this_round {
             if a.until > game.turn {
                 a.until = game.turn;
@@ -515,8 +618,9 @@ pub(super) fn advance_alliances(rules: &Ruleset, game: &mut Game) {
             continue;
         }
         let declared = stock
-            .then(|| stock_alliance_declared_turn(game, key, &a))
-            .flatten();
+            .then(|| stock_alliance_declaration(game, key, &a))
+            .flatten()
+            .map(StockAllianceDeclaration::declared_turn);
         if declared == Some(game.turn) {
             continue;
         }
@@ -539,7 +643,7 @@ pub(super) fn advance_alliances(rules: &Ruleset, game: &mut Game) {
                 );
             }
         }
-        if expires_this_round {
+        if expires_this_round && !super::treaties::has_permanent_alliance(game, a.a, a.b) {
             super::treaties::end_stock_alliance_friendship(game, key);
         }
         if active && a.kind == AllianceKind::Research && level >= 2 {

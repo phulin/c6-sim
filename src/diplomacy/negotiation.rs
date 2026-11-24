@@ -516,6 +516,7 @@ impl MissionProposal {
                 target,
                 duration: negotiated_deal_duration(crate::environment::speed_percent(game)).max,
                 expires: proposed_offer_expiry(game.turn)?,
+                alliance_renewal: None,
             },
             embassy,
         })

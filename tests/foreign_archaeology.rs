@@ -216,6 +216,7 @@ fn grant(sim: &mut Simulator, from: PlayerId, to: PlayerId) {
         target: to,
         give: give.clone(),
         receive: Terms::default(),
+        alliance_renewal: None,
         duration: 30,
         expires: sim.game.turn + 10,
         resolved: true,

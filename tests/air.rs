@@ -1476,6 +1476,7 @@ fn nuclear_launch_settles_direct_wars_and_uses_the_original_blast_footprint() {
         target: defender,
         give: give.clone(),
         receive: receive.clone(),
+        alliance_renewal: None,
         duration: 10,
         expires: game.turn + 10,
         resolved: true,

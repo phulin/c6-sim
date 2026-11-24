@@ -172,6 +172,9 @@ pub enum Command {
         /// Gold per Turn always has its own duration.
         duration: u32,
     },
+    RenewAlliance {
+        target: PlayerId,
+    },
     Respond {
         offer: u32,
         accept: bool,
@@ -596,6 +599,9 @@ pub fn validate(
             return OfferProposal::prepare(rules, game, actor, *target, (give, receive), *duration)
                 .map(|_| ());
         }
+        Command::RenewAlliance { target } => {
+            return OfferProposal::prepare_renewal(game, actor, *target).map(|_| ());
+        }
         Command::SendMission { target, embassy } => {
             return MissionProposal::prepare(game, actor, *target, *embassy).map(|_| ());
         }
@@ -639,6 +645,7 @@ pub fn validate(
     match cmd {
         Command::LevyArmy { city_state } => validate_levy(rules, game, actor, *city_state),
         Command::Propose { .. }
+        | Command::RenewAlliance { .. }
         | Command::SendMission { .. }
         | Command::Withdraw { .. }
         | Command::Denounce { .. }
@@ -668,8 +675,10 @@ fn require_no_pending_offer(game: &Game, actor: PlayerId, target: PlayerId) -> R
     Ok(())
 }
 
+const OFFER_RESPONSE_TURNS: u32 = 10;
+
 fn proposed_offer_expiry(turn: u32) -> Result<u32, &'static str> {
-    turn.checked_add(10)
+    turn.checked_add(OFFER_RESPONSE_TURNS)
         .ok_or("diplomatic offer expiry exceeds the supported turn range")
 }
 
@@ -678,6 +687,7 @@ pub(crate) struct OfferProposal {
     target: PlayerId,
     duration: u32,
     expires: u32,
+    alliance_renewal: Option<AllianceKind>,
 }
 
 impl OfferProposal {
@@ -698,6 +708,23 @@ impl OfferProposal {
             target,
             duration,
             expires,
+            alliance_renewal: None,
+        })
+    }
+
+    pub(super) fn prepare_renewal(
+        game: &Game,
+        proposer: PlayerId,
+        target: PlayerId,
+    ) -> Result<Self, String> {
+        let renewal = alliances::AllianceRenewal::prepare(game, proposer, target)?;
+        require_no_pending_offer(game, proposer, target)?;
+        Ok(Self {
+            proposer,
+            target,
+            duration: 0,
+            expires: proposed_offer_expiry(game.turn)?,
+            alliance_renewal: Some(renewal.kind),
         })
     }
 
@@ -713,6 +740,7 @@ impl OfferProposal {
             target: self.target,
             give,
             receive,
+            alliance_renewal: self.alliance_renewal,
             duration: self.duration,
             expires: self.expires,
             resolved: false,
@@ -756,6 +784,7 @@ pub(crate) struct OfferResponse {
 
 enum ResponseOutcome {
     Accepted(Box<AcceptedOffer>),
+    AllianceRenewed(alliances::AllianceRenewal),
     Declined,
     Unavailable,
 }
@@ -773,13 +802,21 @@ pub(crate) fn prepare_offer_response(
 
 impl OfferResponse {
     fn prepare(rules: &Ruleset, game: &Game, id: u32, offer: &Offer, accept: bool) -> Self {
-        let outcome = if accept {
+        let outcome = if !accept {
+            ResponseOutcome::Declined
+        } else if let Some(kind) = offer.alliance_renewal {
+            let renewal = alliances::AllianceRenewal::prepare(game, offer.proposer, offer.target);
+            match renewal {
+                Ok(plan) if plan.kind == kind && offer.has_valid_renewal_shape(game) => {
+                    ResponseOutcome::AllianceRenewed(plan)
+                }
+                _ => ResponseOutcome::Unavailable,
+            }
+        } else {
             match prepare_acceptance(rules, game, offer) {
                 Ok(plan) => ResponseOutcome::Accepted(Box::new(plan)),
                 Err(_) => ResponseOutcome::Unavailable,
             }
-        } else {
-            ResponseOutcome::Declined
         };
         Self { id, outcome }
     }
@@ -788,12 +825,15 @@ impl OfferResponse {
         let offer = &mut game.systems.diplomacy.offers[self.id as usize];
         offer.resolved = true;
         offer.outcome = Some(match &self.outcome {
-            ResponseOutcome::Accepted(_) => OfferOutcome::Accepted,
+            ResponseOutcome::Accepted(_) | ResponseOutcome::AllianceRenewed(_) => {
+                OfferOutcome::Accepted
+            }
             ResponseOutcome::Declined => OfferOutcome::Declined,
             ResponseOutcome::Unavailable => OfferOutcome::Unavailable,
         });
         match self.outcome {
             ResponseOutcome::Accepted(plan) => accept_offer(rules, game, self.id, *plan),
+            ResponseOutcome::AllianceRenewed(plan) => plan.apply(game, self.id),
             ResponseOutcome::Declined => {
                 let mut events = Vec::new();
                 finish_action(rules, game, &mut events);
@@ -890,6 +930,7 @@ impl DenouncementPlan {
 pub fn apply(_rules: &Ruleset, game: &mut Game, actor: PlayerId, cmd: Command) -> Vec<String> {
     match cmd {
         offer @ (Command::Propose { .. }
+        | Command::RenewAlliance { .. }
         | Command::SendMission { .. }
         | Command::Withdraw { .. }
         | Command::Respond { .. }) => match apply_offer_command(_rules, game, actor, offer) {
@@ -1507,6 +1548,7 @@ pub fn validate_state(_rules: &Ruleset, game: &Game) -> Result<(), String> {
     }
     for d in &game.systems.diplomacy.offers {
         if d.proposer == d.target
+            || d.alliance_renewal.is_some() && !d.has_valid_renewal_shape(game)
             || game.players.get(d.proposer).is_none()
             || game.players.get(d.target).is_none()
             || !d.has_valid_stored_duration(game)
@@ -1520,7 +1562,7 @@ pub fn validate_state(_rules: &Ruleset, game: &Game) -> Result<(), String> {
     let state = &game.systems.diplomacy;
     for (&key, declaration) in &state.stock_alliance_declarations {
         let valid = game.ruleset_id == crate::content::STOCK_RULESET_ID
-            && declaration.turn <= game.turn
+            && declaration.declared_turn() <= game.turn
             && state.alliances.get(&key).is_some_and(|alliance| {
                 state
                     .offers
@@ -1531,7 +1573,25 @@ pub fn validate_state(_rules: &Ruleset, game: &Game) -> Result<(), String> {
                             && Diplomacy::key(offer.proposer, offer.target) == key
                             && offer.give.alliance == Some(alliance.kind)
                             && offer.receive.alliance == Some(alliance.kind)
-                            && declaration.turn <= alliance.until
+                            && declaration.declared_turn() <= alliance.until
+                    })
+                    && declaration.renewal.is_none_or(|renewal| {
+                        renewal.turn >= declaration.turn
+                            && renewal.initial_until >= declaration.turn
+                            && state
+                                .offers
+                                .get(renewal.offer as usize)
+                                .is_some_and(|offer| {
+                                    offer.resolved
+                                        && offer.outcome == Some(OfferOutcome::Accepted)
+                                        && Diplomacy::key(offer.proposer, offer.target) == key
+                                        && offer.alliance_renewal == Some(alliance.kind)
+                                        && offer
+                                            .expires
+                                            .checked_sub(OFFER_RESPONSE_TURNS)
+                                            .is_some_and(|requested| requested <= renewal.turn)
+                                        && renewal.turn < offer.expires
+                                })
                     })
             });
         if !valid {
@@ -1687,6 +1747,10 @@ fn apply_offer_command(
                 OfferProposal::prepare(rules, game, actor, target, (&give, &receive), duration)?;
             Ok(plan.apply(rules, game, give, receive))
         }
+        Command::RenewAlliance { target } => {
+            let plan = OfferProposal::prepare_renewal(game, actor, target)?;
+            Ok(plan.apply(rules, game, Terms::default(), Terms::default()))
+        }
         Command::SendMission { target, embassy } => {
             Ok(MissionProposal::prepare(game, actor, target, embassy)?.apply(rules, game))
         }
@@ -1710,6 +1774,7 @@ pub fn apply_checked(
 ) -> Result<Vec<String>, String> {
     let mut events = match command {
         offer @ (Command::Propose { .. }
+        | Command::RenewAlliance { .. }
         | Command::SendMission { .. }
         | Command::Withdraw { .. }
         | Command::Respond { .. }) => apply_offer_command(rules, game, actor, offer)?,

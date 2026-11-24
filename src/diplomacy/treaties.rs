@@ -173,6 +173,9 @@ pub struct Offer {
     pub target: PlayerId,
     pub give: Terms,
     pub receive: Terms,
+    /// The type of Alliance named by a dedicated Renew Alliance request.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub alliance_renewal: Option<AllianceKind>,
     pub duration: u32,
     pub expires: u32,
     pub resolved: bool,
@@ -189,7 +192,28 @@ impl Offer {
         kind == PlayerKind::Major && self.proposer == actor && !self.resolved && self.expires > turn
     }
 
+    pub(super) fn has_valid_renewal_shape(&self, game: &Game) -> bool {
+        self.alliance_renewal.is_some()
+            && has_permanent_alliance(game, self.proposer, self.target)
+            && [self.proposer, self.target].into_iter().all(|id| {
+                game.players
+                    .get(id)
+                    .is_some_and(|player| player.kind == PlayerKind::Major)
+            })
+            && self.duration == 0
+            && self.give.is_empty()
+            && self.receive.is_empty()
+            && self
+                .expires
+                .checked_sub(OFFER_RESPONSE_TURNS)
+                .is_some_and(|turn| turn <= game.turn)
+            && self.resolved == self.outcome.is_some()
+    }
+
     pub(super) fn has_valid_stored_duration(&self, game: &Game) -> bool {
+        if self.alliance_renewal.is_some() {
+            return self.duration == 0;
+        }
         // Older Game state used the Standard range at every speed.
         negotiated_deal_duration(crate::environment::speed_percent(game)).contains(self.duration)
             || negotiated_deal_duration(100).contains(self.duration)
@@ -249,7 +273,9 @@ fn stock_treaty_until(state: &State, treaty: &Treaty) -> u32 {
         let key = Diplomacy::key(treaty.from, treaty.to);
         if let Some(declaration) = state.stock_alliance_declarations.get(&key) {
             return if treaty.agreement == declaration.agreement {
-                state.alliances[&key].until
+                declaration
+                    .renewal
+                    .map_or(state.alliances[&key].until, |renewal| renewal.initial_until)
             } else {
                 treaty.until.min(declaration.turn)
             };
@@ -1074,6 +1100,7 @@ pub(super) fn accept_offer(
             super::alliances::StockAllianceDeclaration {
                 turn: game.turn,
                 agreement,
+                renewal: None,
             },
         );
         super::alliances::stock_alliance_until(game, game.turn)
@@ -1926,6 +1953,12 @@ pub(super) fn expire_relations(game: &mut Game) {
         .retain(|_, d| d.is_active(game.turn));
     let stock = stock_deals(game);
     let state = &game.systems.diplomacy;
+    let permanent_typed_alliances: BTreeMap<_, _> = state
+        .alliances
+        .iter()
+        .filter(|(_, alliance)| has_permanent_alliance(game, alliance.a, alliance.b))
+        .map(|(&key, alliance)| (key, alliance.active(game)))
+        .collect();
     for (&key, relation) in &mut game.diplomacy.relations {
         let active = || {
             state.treaties.iter().filter(|t| {
@@ -1941,7 +1974,10 @@ pub(super) fn expire_relations(game: &mut Game) {
                         .all(|party| game.players.get(party).is_some_and(|p| p.alive))
             })
         };
-        relation.alliance = active().any(|t| t.terms.alliance.is_some());
+        relation.alliance = permanent_typed_alliances
+            .get(&key)
+            .copied()
+            .unwrap_or_else(|| active().any(|t| t.terms.alliance.is_some()));
         relation.friendship = (stock && relation.alliance) || active().any(|t| t.terms.friendship);
         // Grievances are recorded in the diplomacy system.
         relation.grievances = 0;

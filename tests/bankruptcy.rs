@@ -474,6 +474,7 @@ fn expiring_installment_counts_at_first_tax_and_survives_snapshot() {
         target: rival,
         give: give.clone(),
         receive: receive.clone(),
+        alliance_renewal: None,
         duration: 10,
         expires: enacted + 10,
         resolved: true,

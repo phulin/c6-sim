@@ -3122,6 +3122,7 @@ fn stock_city_state_offers_from_older_saves_remain_answerable_and_revalidate() {
         target: city_state,
         give,
         receive,
+        alliance_renewal: None,
         duration: 10,
         expires: 20,
         resolved: false,

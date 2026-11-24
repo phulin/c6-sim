@@ -24,3 +24,5 @@ mod military_alliance_visibility;
 mod owner_activation;
 #[path = "../peace_border_access.rs"]
 mod peace_border_access;
+#[path = "../team_alliances.rs"]
+mod team_alliances;
