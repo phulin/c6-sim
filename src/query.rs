@@ -2467,25 +2467,6 @@ pub fn can_enter(rules: &Ruleset, game: &Game, id: UnitId, to: PlotId) -> bool {
     matches!(assess_entry(rules, game, id, to, false), Entry::Known(landing) if landing.can_stop())
 }
 
-/// A stock melee advance resolves hostile noncombat occupants before placement.
-pub(crate) fn can_follow_stock_melee_advance(
-    rules: &Ruleset,
-    game: &Game,
-    id: UnitId,
-    to: PlotId,
-) -> bool {
-    let Some(unit) = game.units.get(id) else {
-        return false;
-    };
-    matches!(
-        assess_entry_for(rules, game, id, unit, to, EntryOptions {
-            resolve_hostile_noncombat: true,
-            ..EntryOptions::default()
-        }),
-        Entry::Known(landing) if landing.can_stop()
-    )
-}
-
 #[derive(PartialEq, Eq)]
 enum Entry {
     Known(Landing),
@@ -2496,7 +2477,6 @@ enum Entry {
 struct EntryOptions<'a> {
     classify_hidden: bool,
     formation_capture: bool,
-    resolve_hostile_noncombat: bool,
     excluded: &'a [UnitId],
 }
 
@@ -2536,7 +2516,6 @@ fn assess_entry_for(
     let EntryOptions {
         classify_hidden,
         formation_capture,
-        resolve_hostile_noncombat,
         excluded,
     } = options;
     if crate::trade::is_trader(&u.kind) {
@@ -2598,9 +2577,6 @@ fn assess_entry_for(
         let surface = bridge_deck.then_some(arriving_on_deck);
         for person in people {
             let hostile = at_war(game, u.owner, person.owner);
-            if resolve_hostile_noncombat && hostile {
-                continue;
-            }
             let entry = person.landing(mover, d, u.owner, surface, hostile);
             if classify_hidden
                 && matches!(entry, Landing::Blocked | Landing::PassThrough)
@@ -2625,12 +2601,6 @@ fn assess_entry_for(
                 continue;
             }
             let hostile = at_war(game, u.owner, v.owner);
-            if resolve_hostile_noncombat
-                && hostile
-                && crate::tactics::stock_hostile_noncombat_unit(rules, v)
-            {
-                continue;
-            }
             let entry = occupancy_landing(
                 mover,
                 OccupancyLayer::for_unit_kind(rules, &v.kind, v.embarked),

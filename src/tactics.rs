@@ -769,18 +769,26 @@ pub(crate) fn resolve_stock_movement_entry(
             })
         })
         .unwrap_or(id);
-    let embarked = game.units.get(captor).unwrap().embarked;
-    resolve_stock_hostile_entry(rules, game, captor, plot, embarked, events);
+    let unit = game.units.get(captor).unwrap();
+    let surface = crate::bridges::deck(rules, game, plot)
+        .then(|| crate::bridges::deck_unit(rules, &unit.kind, unit.embarked));
+    resolve_stock_hostile_entry(
+        rules,
+        game,
+        captor,
+        plot,
+        surface,
+        |rules, _, unit| stock_movement_noncombat_unit(rules, unit),
+        events,
+    );
 }
 
-pub(crate) fn stock_hostile_noncombat_unit(rules: &Ruleset, unit: &Unit) -> bool {
-    unit.hp > 0
-        && unit.kind != "spy"
-        && (unit.kind == "great_prophet"
-            || matches!(
-                query::OccupancyLayer::for_unit(rules, &unit.kind, unit.embarked),
-                Some(query::OccupancyLayer::Civilian | query::OccupancyLayer::Support)
-            ))
+fn stock_movement_noncombat_unit(rules: &Ruleset, unit: &Unit) -> bool {
+    unit.kind == "great_prophet"
+        || matches!(
+            query::OccupancyLayer::for_unit(rules, &unit.kind, unit.embarked),
+            Some(query::OccupancyLayer::Civilian | query::OccupancyLayer::Support)
+        )
 }
 
 pub(crate) fn resolve_stock_hostile_entry(
@@ -788,15 +796,14 @@ pub(crate) fn resolve_stock_hostile_entry(
     game: &mut Game,
     id: UnitId,
     plot: PlotId,
-    embarked: bool,
+    surface: Option<bool>,
+    is_noncombat: impl Fn(&Ruleset, &Game, &Unit) -> bool,
     events: &mut Vec<String>,
 ) {
     let Some(unit) = game.units.get(id).filter(|unit| military(rules, unit)) else {
         return;
     };
     let actor = unit.owner;
-    let surface = crate::bridges::deck(rules, game, plot)
-        .then(|| crate::bridges::deck_unit(rules, &unit.kind, embarked));
     for occupant in game
         .main_plot_occupants_in_entry_order(rules, plot)
         .into_iter()
@@ -827,12 +834,13 @@ pub(crate) fn resolve_stock_hostile_entry(
             MainPlotOccupant::Unit(target) => {
                 // Capture and elimination can remove later residents from this scan.
                 let Some(victim) = game.units.get(target).filter(|victim| {
-                    stock_hostile_noncombat_unit(rules, victim)
+                    victim.hp > 0
                         && victim.plot == plot
                         && surface.is_none_or(|land| {
                             land == crate::bridges::deck_unit(rules, &victim.kind, victim.embarked)
                         })
                         && crate::systems::is_at_war(game, actor, victim.owner)
+                        && is_noncombat(rules, game, victim)
                 }) else {
                     continue;
                 };
@@ -842,7 +850,7 @@ pub(crate) fn resolve_stock_hostile_entry(
                     crate::culture::displace_stock_civilian(rules, game, target, events);
                 } else if rules.units[victim.kind.as_str()].class == UnitClass::Support {
                     destroy_hostile_support(rules, game, id, target, events);
-                } else if civilian(rules, victim) {
+                } else {
                     resolve_hostile_civilian_loss(rules, game, target, None, events);
                     events.push("hostile noncapturable unit destroyed".into());
                 }

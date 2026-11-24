@@ -18,6 +18,8 @@ use crate::{
 };
 use std::{borrow::Borrow, collections::BTreeSet};
 
+mod armed_advance;
+
 pub(crate) fn own_unit(game: &Game, actor: PlayerId, id: UnitId) -> Result<&Unit, String> {
     game.units
         .get(id)
@@ -2343,6 +2345,14 @@ fn combat(
         AttackTarget::Unit(t) => Some(t),
         _ => None,
     };
+    let stock_armed_melee = stock
+        && !ranged
+        && matches!(attacker_def.domain, Domain::Land | Domain::Sea)
+        && defender
+            .as_ref()
+            .is_some_and(|unit| armed_advance::armed(rules, game, unit));
+    let armed_advance_has_room =
+        stock_armed_melee && armed_advance::has_room_before_damage(rules, game, plot);
     let attack_ctx = crate::tactics::CombatContext {
         opponent: Some(target),
         attacking: true,
@@ -2599,7 +2609,7 @@ fn combat(
                 defender_killed = super::defeat::resolve(rules, game, t, &attacking_killer, events);
                 advance = true;
             } else if let crate::tactics::Knockback::Retreat(to) = knockback {
-                combat_displace(rules, game, t, to, &[], None, false, events);
+                combat_displace(rules, game, t, to, &[], None, events);
                 advance = true;
                 events.push(format!("Unit {} retreated to {}", t.0, to.0));
             }
@@ -2772,19 +2782,16 @@ fn combat(
     let attacker_killed = if game.units.get(id).unwrap().hp <= 0 {
         super::defeat::resolve(rules, game, id, &defending_killer, events)
     } else {
-        if advance && !ranged && advance_slot_open(rules, game, id, &attacker, plot) {
-            // A successful military capture can fill the defeated unit's slot.
+        if defender_killed && stock_armed_melee {
+            if armed_advance_has_room {
+                armed_advance::apply(rules, game, id, plot, melee_cost, &advancing_escort, events);
+            }
+        } else if advance && !ranged && advance_slot_open(rules, game, id, &attacker, plot) {
             let follower_cost = stock.then_some(if unit_target {
                 melee_cost
             } else {
                 crate::MovementPoints::ZERO
             });
-            let hostile_entry_first = stock
-                && defender_killed
-                && defender.as_ref().is_some_and(|defender| {
-                    query::OccupancyLayer::for_unit(rules, &defender.kind, defender.embarked)
-                        .is_some_and(query::OccupancyLayer::is_surface_combat)
-                });
             combat_displace(
                 rules,
                 game,
@@ -2792,7 +2799,6 @@ fn combat(
                 plot,
                 &advancing_escort,
                 follower_cost,
-                hostile_entry_first,
                 events,
             );
         }
@@ -2876,23 +2882,12 @@ fn combat_displace(
     to: PlotId,
     advancing_escort: &[(UnitId, crate::MovementPoints)],
     follower_cost: Option<crate::MovementPoints>,
-    hostile_entry_first: bool,
     events: &mut Vec<String>,
 ) {
     let from = game.units.get(id).unwrap().plot;
     let actor = game.units.get(id).unwrap().owner;
     let following = (!advancing_escort.is_empty())
-        .then(|| {
-            combat_followers(
-                rules,
-                game,
-                id,
-                to,
-                advancing_escort,
-                follower_cost,
-                hostile_entry_first,
-            )
-        })
+        .then(|| combat_followers(rules, game, id, to, advancing_escort, follower_cost))
         .flatten();
     if following.is_none() {
         crate::tactics::detach_unit(rules, game, id);
@@ -2904,15 +2899,6 @@ fn combat_displace(
     };
     let movement = game.units.get(id).unwrap().movement;
     let following = following.unwrap_or_default();
-    if hostile_entry_first {
-        // Melee advance spends the formation's movement before resolving the vacated plot.
-        for &(peer, remaining) in &following {
-            game.units.get_mut(peer).unwrap().movement = remaining;
-        }
-        let attacker = game.units.get(id).unwrap();
-        let embarked = crate::bridges::embarked_after(rules, game, attacker, to);
-        crate::tactics::resolve_stock_hostile_entry(rules, game, id, to, embarked, events);
-    }
     for (member, remaining) in std::iter::once((id, movement)).chain(following.iter().copied()) {
         if member != id {
             crate::tactics::update_recovery_after_action(game, member);
@@ -2922,24 +2908,37 @@ fn combat_displace(
     }
     // Commit every position before pending entry effects inspect the group.
     for member in std::iter::once(id).chain(following.into_iter().map(|(peer, _)| peer)) {
-        events.extend(if hostile_entry_first {
-            crate::tactics::on_unit_enter_without_capture(rules, game, member)
-        } else {
-            crate::tactics::on_unit_enter(rules, game, member)
-        });
-        crate::geography::unit_moved(rules, game, member);
-        let actual_to = game.units.get(member).map_or(to, |unit| unit.plot);
-        emit_game_event(
-            game,
-            GameEvent::UnitMoved {
-                actor,
-                unit: member,
-                from,
-                to: actual_to,
-            },
-        );
+        emit_combat_entry(rules, game, actor, member, from, to, true, events);
     }
     crate::religion::on_unit_moved(rules, game);
+}
+
+fn emit_combat_entry(
+    rules: &Ruleset,
+    game: &mut Game,
+    actor: PlayerId,
+    member: UnitId,
+    from: PlotId,
+    to: PlotId,
+    capture: bool,
+    events: &mut Vec<String>,
+) {
+    events.extend(if capture {
+        crate::tactics::on_unit_enter(rules, game, member)
+    } else {
+        crate::tactics::on_unit_enter_without_capture(rules, game, member)
+    });
+    crate::geography::unit_moved(rules, game, member);
+    let actual_to = game.units.get(member).map_or(to, |unit| unit.plot);
+    emit_game_event(
+        game,
+        GameEvent::UnitMoved {
+            actor,
+            unit: member,
+            from,
+            to: actual_to,
+        },
+    );
 }
 
 fn combat_followers(
@@ -2949,20 +2948,15 @@ fn combat_followers(
     to: PlotId,
     original: &[(UnitId, crate::MovementPoints)],
     follower_cost: Option<crate::MovementPoints>,
-    hostile_entry_first: bool,
 ) -> Option<Vec<(UnitId, crate::MovementPoints)>> {
     let group = crate::tactics::active_escort(rules, game, id)?;
     if !group
         .members()
         .filter(|&member| member != id)
         .eq(original.iter().map(|&(peer, _)| peer))
-        || original.iter().any(|&(peer, _)| {
-            if hostile_entry_first {
-                !query::can_follow_stock_melee_advance(rules, game, peer, to)
-            } else {
-                !query::can_enter(rules, game, peer, to)
-            }
-        })
+        || original
+            .iter()
+            .any(|&(peer, _)| !query::can_enter(rules, game, peer, to))
     {
         return None;
     }

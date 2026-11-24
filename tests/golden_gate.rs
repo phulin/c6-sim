@@ -801,58 +801,71 @@ fn maritime_trade_crosses_bridge_without_a_port_and_reembarks_afterward() {
 }
 
 #[test]
-fn land_melee_advances_onto_the_bridge_with_escort() {
-    let (rules, mut game, actor, city, plot, ends) = bridge_arena();
-    production::select(&rules, &mut game, city, bridge_order(plot, 0)).unwrap();
-    finish(&rules, &mut game, city);
-    let other = game.players.iter().find(|(p, _)| *p != actor).unwrap().0;
-    game.diplomacy
-        .relations
-        .entry(Diplomacy::key(actor, other))
-        .or_default()
-        .at_war = true;
-    let attacker = add_unit(&mut game, actor, "warrior", ends[0], false);
-    let civilian = add_unit(&mut game, actor, "builder", ends[0], false);
-    game.units.get_mut(attacker).unwrap().attacks_remaining = 1;
-    // The land defender must win plot arbitration before the bridge-surface check.
-    let enemy = add_unit(&mut game, other, "swordsman", plot, false);
-    game.units.get_mut(enemy).unwrap().hp = 1;
-    let ship = add_unit(&mut game, other, "galley", plot, false);
-    visibility::refresh_visibility(&rules, &mut game);
-    let mut sim = Simulator::new(Arc::new(rules.clone()), game).unwrap();
-    sim.execute(
-        actor,
-        Command::System(c6_sim::systems::SystemCommand::Tactics(
-            c6_sim::tactics::Command::LinkEscort {
-                military: attacker,
-                civilian,
-            },
-        )),
-    )
-    .unwrap();
-    let attack = Command::Attack {
-        attacker,
-        target: engine::AttackTarget::Unit(enemy),
-        mode: engine::AttackMode::Melee,
-    };
-    assert!(sim.player_view().unwrap().allows(&attack).unwrap());
-    assert!(
+fn armed_melee_counts_units_below_the_bridge_before_advancing() {
+    for with_ship in [false, true] {
+        let (rules, mut game, actor, city, plot, ends) = bridge_arena();
+        production::select(&rules, &mut game, city, bridge_order(plot, 0)).unwrap();
+        finish(&rules, &mut game, city);
+        let other = game.players.iter().find(|(p, _)| *p != actor).unwrap().0;
+        game.diplomacy
+            .relations
+            .entry(Diplomacy::key(actor, other))
+            .or_default()
+            .at_war = true;
+        let attacker = add_unit(&mut game, actor, "swordsman", ends[0], false);
+        let civilian = add_unit(&mut game, actor, "builder", ends[0], false);
+        game.units.get_mut(attacker).unwrap().attacks_remaining = 1;
+        // The Swordsman wins plot selection when the Galley is also present.
+        let enemy = add_unit(&mut game, other, "swordsman", plot, false);
+        game.units.get_mut(enemy).unwrap().hp = 1;
+        let ship = with_ship.then(|| add_unit(&mut game, other, "galley", plot, false));
+        let admiral = add_person(&mut game, other, "artemisia", plot, false);
+        visibility::refresh_visibility(&rules, &mut game);
+        let mut sim = Simulator::new(Arc::new(rules.clone()), game).unwrap();
         sim.execute(
             actor,
-            Command::Attack {
-                attacker,
-                target: engine::AttackTarget::Unit(ship),
-                mode: engine::AttackMode::Melee
-            }
+            Command::System(c6_sim::systems::SystemCommand::Tactics(
+                c6_sim::tactics::Command::LinkEscort {
+                    military: attacker,
+                    civilian,
+                },
+            )),
         )
-        .is_err()
-    );
-    sim.execute(actor, attack).unwrap();
-    assert!(!sim.game.units.contains(enemy));
-    assert!(sim.game.units.contains(ship));
-    for unit in [attacker, civilian] {
-        assert_eq!(sim.game.units.get(unit).unwrap().plot, plot);
-        assert!(!sim.game.units.get(unit).unwrap().embarked);
+        .unwrap();
+        let attack = Command::Attack {
+            attacker,
+            target: engine::AttackTarget::Plot(plot),
+            mode: engine::AttackMode::Melee,
+        };
+        assert!(sim.player_view().unwrap().allows(&attack).unwrap());
+        if let Some(ship) = ship {
+            assert!(
+                sim.execute(
+                    actor,
+                    Command::Attack {
+                        attacker,
+                        target: engine::AttackTarget::Unit(ship),
+                        mode: engine::AttackMode::Melee
+                    }
+                )
+                .is_err()
+            );
+        }
+        sim.execute(actor, attack).unwrap();
+        assert!(!sim.game.units.contains(enemy));
+        if let Some(ship) = ship {
+            assert!(sim.game.units.contains(ship));
+        }
+        let admiral = &sim.game.systems.culture.people[admiral as usize];
+        assert_eq!(
+            admiral.on_map().map(|(at, _)| at),
+            with_ship.then_some(plot)
+        );
+        let destination = if with_ship { ends[0] } else { plot };
+        for unit in [attacker, civilian] {
+            assert_eq!(sim.game.units.get(unit).unwrap().plot, destination);
+            assert!(!sim.game.units.get(unit).unwrap().embarked);
+        }
     }
 }
 

@@ -989,6 +989,144 @@ fn melee_advance_keeps_the_escort_and_removes_the_builder_before_placement() {
 }
 
 #[test]
+fn stock_armed_melee_counts_all_combat_residents_before_damage() {
+    for co_resident in [None, Some("warrior"), Some("fighter")] {
+        let (rules, mut game) = fixture();
+        let (actor, enemy) = (PlayerId(0), PlayerId(1));
+        let from = PlotId(0);
+        let to = game.board.neighbors(from)[0];
+        let attacker = unit(&mut game, actor.0, "swordsman", from, 100);
+        let defender = unit(&mut game, enemy.0, "warrior", to, 1);
+        let builder = unit(&mut game, enemy.0, "builder", to, 100);
+        game.units.get_mut(builder).unwrap().charges = 2;
+        let other = co_resident.map(|kind| {
+            let owner = if kind == "fighter" {
+                actor
+            } else {
+                game.players.insert(Player {
+                    name: "Neutral".into(),
+                    team: Some(17),
+                    alive: true,
+                    ..game.players.get(actor).unwrap().clone()
+                })
+            };
+            assert!(!c6_sim::query::at_war(&game, actor, owner));
+            let resident = unit(&mut game, owner.0, kind, to, 1);
+            if kind == "fighter" {
+                let home = city(&mut game, actor.0, from);
+                game.systems.air.aircraft.insert(
+                    resident,
+                    air::Aircraft {
+                        base: air::Base::City(home),
+                        patrol: Some(to),
+                    },
+                );
+            }
+            resident
+        });
+        air::reconcile(&rules, &mut game);
+        assert!(other.is_none_or(|id| game.units.get(id).is_some_and(|unit| unit.plot == to)));
+        c6_sim::visibility::refresh_visibility(&rules, &mut game);
+        let mut sim = sim(rules, game);
+        let command = attack(&sim, attacker, defender);
+        assert!(sim.player_view().unwrap().allows(&command).unwrap());
+        sim.validate(actor, &command).unwrap();
+        sim.execute(actor, command).unwrap();
+        assert_clean(&sim.game, defender);
+        if let Some(other) = other {
+            assert_eq!(sim.game.units.get(attacker).unwrap().plot, from);
+            assert_eq!(sim.game.units.get(builder).unwrap().owner, enemy);
+            assert_eq!(sim.game.units.get(other).unwrap().hp, 1);
+        } else {
+            assert_eq!(sim.game.units.get(attacker).unwrap().plot, to);
+            assert_clean(&sim.game, builder);
+            let arrivals = sim.game.units.ids_at_plot_in_entry_order(to);
+            let [captured, arrived] = arrivals.as_slice() else {
+                panic!("expected the captured Builder and attacking Swordsman");
+            };
+            assert_eq!(*arrived, attacker);
+            let captured = sim.game.units.get(*captured).unwrap();
+            assert_eq!(
+                (captured.owner, captured.kind.as_str(), captured.charges),
+                (actor, "builder", 2)
+            );
+        }
+    }
+}
+
+#[test]
+fn stock_armed_melee_keeps_civilian_outcomes_and_partial_placement() {
+    let (rules, mut game) = fixture();
+    let (actor, enemy) = (PlayerId(0), PlayerId(1));
+    let neutral = game.players.insert(Player {
+        name: "Neutral".into(),
+        team: Some(17),
+        ..game.players.get(actor).unwrap().clone()
+    });
+    let from = PlotId(0);
+    let to = game.board.neighbors(from)[0];
+    let attacker = unit(&mut game, actor.0, "swordsman", from, 100);
+    let attacking_unit = game.units.get_mut(attacker).unwrap();
+    attacking_unit.promotions.insert("elite_guard".into());
+    attacking_unit.attacks_remaining = 2;
+    let companion = unit(&mut game, actor.0, "battering_ram", from, 100);
+    let defender = unit(&mut game, enemy.0, "warrior", to, 1);
+    let support = unit(&mut game, enemy.0, "battering_ram", to, 100);
+    let builder = unit(&mut game, neutral.0, "builder", to, 100);
+    c6_sim::visibility::refresh_visibility(&rules, &mut game);
+    let mut sim = sim(rules, game);
+    sim.execute(
+        actor,
+        Command::System(SystemCommand::Tactics(tactics::Command::LinkEscort {
+            military: attacker,
+            civilian: companion,
+        })),
+    )
+    .unwrap();
+    let command = attack(&sim, attacker, defender);
+    sim.validate(actor, &command).unwrap();
+    let report = sim.execute(actor, command).unwrap();
+
+    assert_clean(&sim.game, defender);
+    assert_clean(&sim.game, support);
+    assert!(
+        report
+            .events
+            .iter()
+            .any(|event| event == "hostile noncapturable unit destroyed")
+    );
+    assert_eq!(sim.game.units.get(builder).unwrap().plot, to);
+    assert_eq!(sim.game.units.get(attacker).unwrap().plot, from);
+    assert_eq!(sim.game.units.get(companion).unwrap().plot, to);
+    for member in [attacker, companion] {
+        assert_eq!(
+            sim.game.units.get(member).unwrap().movement,
+            c6_sim::MovementPoints::from_whole(9)
+        );
+    }
+    assert_eq!(
+        tactics::escort_members(&sim.game, attacker),
+        [attacker, companion]
+    );
+
+    let next = sim
+        .game
+        .board
+        .neighbors(from)
+        .into_iter()
+        .find(|&candidate| sim.game.board.distance(to, candidate) == Some(1))
+        .unwrap();
+    let next_defender = unit(&mut sim.game, enemy.0, "warrior", next, 1);
+    c6_sim::visibility::refresh_visibility(&sim.rules, &mut sim.game);
+    let command = attack(&sim, attacker, next_defender);
+    sim.validate(actor, &command).unwrap();
+    sim.execute(actor, command).unwrap();
+    for member in [attacker, companion] {
+        assert_eq!(sim.game.units.get(member).unwrap().plot, next);
+    }
+}
+
+#[test]
 fn physically_armed_authored_support_uses_the_existing_melee_result() {
     let (mut r, mut g) = fixture();
     r.units.get_mut("battering_ram").unwrap().ranged = 15;
@@ -1382,7 +1520,7 @@ fn successful_eagle_capture_keeps_builder_and_has_one_capture_roll() {
     assert_eq!(s.game.rng, expected);
 }
 #[test]
-fn successful_mongol_capture_uses_freed_slot_and_holds_attacker_origin() {
+fn successful_mongol_capture_uses_freed_slot_before_attacker_advances() {
     let (mut r, mut g) = fixture();
     let to = g.board.neighbors(PlotId(0))[0];
     let civ = g.players.get(PlayerId(0)).unwrap().civilization.as_str();
@@ -1417,7 +1555,7 @@ fn successful_mongol_capture_uses_freed_slot_and_holds_attacker_origin() {
     assert_eq!(captured.plot, to);
     assert_eq!(captured.hp, 50);
     assert!(captured.movement.is_empty());
-    assert_eq!(s.game.units.get(a).unwrap().plot, PlotId(0));
+    assert_eq!(s.game.units.get(a).unwrap().plot, to);
     assert_eq!(s.game.rng, expected);
     assert_eq!(
         s.game
@@ -1425,6 +1563,6 @@ fn successful_mongol_capture_uses_freed_slot_and_holds_attacker_origin() {
             .iter()
             .filter(|(_, u)| u.owner == PlayerId(0) && u.plot == to)
             .count(),
-        1
+        2
     );
 }
