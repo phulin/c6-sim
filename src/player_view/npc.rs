@@ -1,5 +1,12 @@
 use super::*;
 
+pub(crate) struct OpeningProductionChoices {
+    pub(crate) tile_production_q8: i64,
+    pub(crate) happiness_percent: i32,
+    pub(crate) speed_percent: u32,
+    pub(crate) choices: Vec<(Command, i32)>,
+}
+
 impl PlayerView<'_> {
     /// Whether the plot currently shows a Tribal Village.
     pub fn visible_tribal_village(&self, plot: PlotId) -> bool {
@@ -17,6 +24,82 @@ impl PlayerView<'_> {
             .mission(unit)
     }
 
+    fn npc_founding_capital(&self) -> Option<(CityId, &City)> {
+        if self.rules.id != crate::content::STOCK_RULESET_ID
+            || self.kind() != PlayerKind::CityState
+            || !self.game.world.start_era.is_ancient()
+        {
+            return None;
+        }
+        let id = self.player.capital?;
+        let city = self.owned_city(id)?;
+        (city.founder == self.actor && city.founded_turn == self.turn()).then_some((id, city))
+    }
+
+    pub(crate) fn npc_opening_production_choices(&self) -> Option<OpeningProductionChoices> {
+        use crate::{city_economy, production::ProductionWork, query};
+
+        let (city, state) = self.npc_founding_capital()?;
+        let speed_percent = crate::environment::speed_percent(self.game);
+        if !self.is_alive()
+            || !matches!(self.game.phase, Phase::Decisions)
+            || self.difficulty()?.level != crate::setup::GameDifficulty::Prince
+            || !matches!(speed_percent, 50 | 67 | 100 | 150 | 300)
+            || self.turn() != 1
+            || state.production.is_some()
+            || !state.production_bank.queue.is_empty()
+            || !state.production_bank.investments.is_empty()
+            || state.production_bank.overflow != ProductionWork::ZERO
+            || state.production_bank.pending_wonder_salvage != ProductionWork::ZERO
+        {
+            return None;
+        }
+        if self
+            .npc_sightings()
+            .units
+            .current_entries()
+            .any(|(_, unit)| {
+                unit.hp > 0
+                    && self.game.players.get(unit.owner).is_some_and(|p| p.alive)
+                    && self
+                        .rules
+                        .units
+                        .get(unit.kind.as_str())
+                        .is_some_and(|def| !def.attack_modes.is_empty())
+            })
+        {
+            return None;
+        }
+
+        let tile_production_q8 = std::iter::once(state.plot)
+            .chain(city_economy::citizen_tiles(self.rules, self.game, city))
+            .map(|plot| {
+                let amount =
+                    query::worked_plot_yields(self.rules, self.game, city, plot).production;
+                ProductionWork::from_stock_source(amount).raw_q8()
+            })
+            .sum();
+        let choices = self
+            .npc_production_orders(vec![city], false)
+            .into_iter()
+            .filter_map(|command| {
+                let Command::SetProduction { production, .. } = &command else {
+                    return None;
+                };
+                let cost = query::production_cost_in_city(self.rules, self.game, city, production)?;
+                Some((command, cost))
+            })
+            .collect();
+        Some(OpeningProductionChoices {
+            tile_production_q8,
+            // Stock plans the first order before the Palace grants Amenities.
+            happiness_percent: query::happiness(self.rules, self.game, city)
+                .non_food_yield_percent(),
+            speed_percent,
+            choices,
+        })
+    }
+
     pub(crate) fn npc_production_orders(
         &self,
         cities: Vec<CityId>,
@@ -25,19 +108,12 @@ impl PlayerView<'_> {
         use ConstructionCategory::{Buildings, Districts, Projects, Repairs, Units, Wonders};
 
         let construction = self.construction();
-        let stock_city_state_start = self.rules.id == crate::content::STOCK_RULESET_ID
-            && self.kind() == PlayerKind::CityState
-            && self.game.world.start_era.is_ancient();
+        let founding_capital = self.npc_founding_capital().map(|(id, _)| id);
         let mut commands = Vec::new();
         for city in cities {
             let Ok(local) = construction.city(city) else {
                 continue;
             };
-            let founding_capital = stock_city_state_start
-                && self.player.capital == Some(city)
-                && self.owned_city(city).is_some_and(|city| {
-                    city.founder == self.actor && city.founded_turn == self.turn()
-                });
             for category in [Units, Buildings, Projects, Districts, Wonders, Repairs] {
                 for (production, choice) in local.candidates(category, ConstructionMethod::Select) {
                     if matches!(choice.availability, Availability::Unconfirmed { .. }) {
@@ -45,7 +121,7 @@ impl PlayerView<'_> {
                     }
                     // The ordinary opening chooser leaves Settlers and charged workers
                     // to dedicated AI requests.
-                    if founding_capital
+                    if founding_capital == Some(city)
                         && let Production::Unit(unit) = &production
                         && self
                             .rules

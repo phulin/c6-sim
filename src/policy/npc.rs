@@ -1,4 +1,5 @@
 mod borrowed;
+mod production;
 
 use super::{Activation, Policy};
 use crate::{
@@ -212,6 +213,11 @@ impl NpcPolicy {
 }
 impl Policy for NpcPolicy {
     fn choose_view(&mut self, view: &PlayerView<'_>) -> Result<Option<Command>, Error> {
+        if let Some(command) = production::opening_order(self, view) {
+            self.activation.begin(view.turn(), view.player());
+            self.activation.record(&command);
+            return Ok(Some(command));
+        }
         let choices = self.borrowed_choices(view)?;
         self.activation.begin(view.turn(), view.player());
         if choices.commands.is_empty() {
