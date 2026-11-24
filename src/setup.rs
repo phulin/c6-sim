@@ -8,6 +8,7 @@ pub(crate) mod game_difficulty;
 mod game_speed;
 mod map_options;
 mod map_profiles;
+mod placement_rank;
 mod resource_options;
 pub(crate) mod start_era;
 mod start_positions;
