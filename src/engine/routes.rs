@@ -444,7 +444,8 @@ fn advance_stock_move(
             return;
         }
         let attempt = MovementAttempt::new(id, from, to);
-        let prepared = movement::prepare_stock_route_step(rules, game, id, to, destination);
+        let prepared =
+            movement::prepare_stock_route_step(rules, game, id, to, destination, can_attack);
         if controlled && !matches!(prepared, StockRouteStep::Obstructed { undisclosed: false }) {
             report_control_stop(id, events);
             return;

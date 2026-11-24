@@ -8,7 +8,7 @@ use crate::{
     query::{
         Landing,
         movement::{
-            self, RouteEdgeFacts, RouteMemberFacts, TransitBudget,
+            self, RouteEdgeFacts, RouteLanding, RouteMemberFacts, TransitBudget,
             observed::{Facts, Occupant},
         },
     },
@@ -163,6 +163,7 @@ struct RouteSearch<'a, 'r> {
     published: bool,
     goal: Goal,
     attacker: Option<UnitId>,
+    allows_attack_placement: bool,
     members: Vec<(UnitId, Unit)>,
     member_facts: Vec<RouteMemberFacts<'r>>,
     origin: Position,
@@ -213,6 +214,10 @@ impl<'a, 'r> RouteSearch<'a, 'r> {
         } else {
             None
         };
+        let allows_attack_placement = allow_attack
+            && members
+                .iter()
+                .any(|(_, member)| movement::member_can_attack(rules, member));
         let can_use_tunnels = member_facts
             .iter()
             .all(|member| member.domain() == Domain::Land);
@@ -231,6 +236,7 @@ impl<'a, 'r> RouteSearch<'a, 'r> {
             published,
             goal,
             attacker,
+            allows_attack_placement,
             members,
             member_facts,
             origin,
@@ -354,16 +360,29 @@ impl<'a, 'r> RouteSearch<'a, 'r> {
         {
             return None;
         }
-        let assault = can_attack_from
-            && edge.adjacent
+        let attack_placement = can_attack_from
+            && self.allows_attack_placement
             && matches!(goal, Goal::Destination(destination) if *destination == to)
-            && facts.visible(to)
+            && facts.visible(to);
+        let zero_garrison = attack_placement
+            && facts
+                .stock_enemy_defensive_district(rules, to)
+                .is_some_and(movement::garrison_depleted);
+        let assault = attack_placement
+            && edge.adjacent
             && self.attacker.is_some_and(|id| {
                 let (_, attacker) = members.iter().find(|(member, _)| *member == id).unwrap();
                 facts
                     .move_to_target(rules, attacker, to, occupants)
                     .is_some()
             });
+        let mode = if assault {
+            RouteLanding::Attack
+        } else if zero_garrison {
+            RouteLanding::AttackPlacement
+        } else {
+            RouteLanding::Move
+        };
         let mut landing = Landing::Open;
         let mut cost: Option<movement::StepCost> = None;
         let mut embarked = 0;
@@ -372,7 +391,7 @@ impl<'a, 'r> RouteSearch<'a, 'r> {
             members.iter().zip(&self.member_facts).enumerate()
         {
             let member_landing =
-                member_facts.landing(&edge_facts, member, (published, assault), |test| {
+                member_facts.landing(&edge_facts, member, (published, mode), |test| {
                     occupants.iter().copied().any(test)
                 });
             landing = landing.combine(member_landing);

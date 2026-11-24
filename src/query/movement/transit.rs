@@ -345,6 +345,7 @@ pub(crate) fn prepare_stock_route_step(
     id: UnitId,
     to: PlotId,
     destination: PlotId,
+    allow_attack: bool,
 ) -> StockRouteStep {
     let visible_obstruction = StockRouteStep::Obstructed { undisclosed: false };
     let Some(lead) = game.units.get(id) else {
@@ -360,6 +361,13 @@ pub(crate) fn prepare_stock_route_step(
     }
     let members: Vec<_> = tactics::movement_participants(game, id).collect();
     let intermediate = to != destination;
+    let attack_placement = allow_attack
+        && !intermediate
+        && members.iter().any(|&member| {
+            game.units
+                .get(member)
+                .is_some_and(|unit| member_can_attack(rules, unit))
+        });
     let mut landing = Landing::Open;
     let mut cost = None::<StepCost>;
     for &id in &members {
@@ -377,8 +385,8 @@ pub(crate) fn prepare_stock_route_step(
             super::EntryOptions {
                 classify_hidden: true,
                 formation_capture: true,
+                attack_placement,
                 excluded: &members,
-                ..super::EntryOptions::default()
             },
         ) else {
             return StockRouteStep::Obstructed {

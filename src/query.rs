@@ -2538,6 +2538,7 @@ enum Entry {
 struct EntryOptions<'a> {
     classify_hidden: bool,
     formation_capture: bool,
+    attack_placement: bool,
     excluded: &'a [UnitId],
 }
 
@@ -2577,6 +2578,7 @@ fn assess_entry_for(
     let EntryOptions {
         classify_hidden,
         formation_capture,
+        attack_placement,
         excluded,
     } = options;
     if crate::trade::is_trader(&u.kind) {
@@ -2588,11 +2590,20 @@ fn assess_entry_for(
     let Some(p) = game.board.get(to) else {
         return Entry::Known(Landing::Blocked);
     };
+    let defensive_district = movement::stock_enemy_defensive_district(rules, game, u.owner, to, p);
+    if defensive_district.is_some_and(|district| {
+        !attack_placement
+            || !movement::garrison_depleted(district)
+            || !movement::may_enter_defensive_district(rules, game, id, u, d)
+    }) {
+        return Entry::Known(Landing::Blocked);
+    }
     let capabilities = movement_capabilities(rules, game, id);
     if crate::cliffs::blocked_for(rules, game, u, to)
         || d.domain == Domain::Sea && !crate::canals::naval_edge(rules, game, u.plot, to)
         || !crate::geography::passable(game, to)
-        || crate::fortifications::blocks_entry(game, u.owner, to)
+        || rules.id != crate::content::STOCK_RULESET_ID
+            && crate::fortifications::blocks_entry(game, u.owner, to)
         || p.city
             .and_then(|id| game.cities.get(id))
             .is_some_and(|c| c.owner != u.owner)
@@ -2662,23 +2673,32 @@ fn assess_entry_for(
                 continue;
             }
             let hostile = at_war(game, u.owner, v.owner);
-            let entry = occupancy_landing(
-                mover,
-                OccupancyLayer::for_unit_kind(rules, &v.kind, v.embarked),
-                v.owner == u.owner,
-                hostile,
-                hostile
-                    && (crate::tactics::hostile_entry_allowed_for(rules, game, u, other, v)
-                        || formation_capture
-                            && crate::tactics::stock_escort_can_enter_civilian_tile(
-                                rules,
-                                game,
-                                id,
-                                (u.embarked, embarked),
-                                (&v.kind, v.embarked),
-                            )),
-                v.kind == "spy",
-            );
+            let entry = if defensive_district.is_some()
+                && hostile
+                && v.hp > 0
+                && movement::blocks_attack_placement(rules, &u.kind, &v.kind, || {
+                    crate::air::deployed(game, other)
+                }) {
+                Landing::Blocked
+            } else {
+                occupancy_landing(
+                    mover,
+                    OccupancyLayer::for_unit_kind(rules, &v.kind, v.embarked),
+                    v.owner == u.owner,
+                    hostile,
+                    hostile
+                        && (crate::tactics::hostile_entry_allowed_for(rules, game, u, other, v)
+                            || formation_capture
+                                && crate::tactics::stock_escort_can_enter_civilian_tile(
+                                    rules,
+                                    game,
+                                    id,
+                                    (u.embarked, embarked),
+                                    (&v.kind, v.embarked),
+                                )),
+                    v.kind == "spy",
+                )
+            };
             if classify_hidden
                 && matches!(entry, Landing::Blocked | Landing::PassThrough)
                 && !crate::visibility::unit_visible(rules, game, u.owner, other)

@@ -1268,6 +1268,159 @@ fn district_melee_defeat_occupant_callbacks_entry_and_economic_damage() {
     assert!(c6_sim::query::can_enter(&s.rules, &s.game, a, plot));
 }
 #[test]
+fn stock_move_to_attacks_or_enters_a_depleted_encampment() {
+    let actor = PlayerId(0);
+    let (mut s, _, _, district, _) = fixture();
+    let site = S::District(district);
+    let to = view(&s, site).plot;
+    let from = s.game.board.neighbors(to)[0];
+    let mover = unit(&mut s, actor.0, "tank", from);
+    f::set_inner(&mut s.game, site, 0);
+    activate(&mut s, actor);
+    assert_eq!(view(&s, site).capacity, 0);
+
+    let move_step = Command::MoveUnit { unit: mover, to };
+    let move_to = Command::MoveTo {
+        unit: mover,
+        destination: to,
+    };
+    let melee = attack(mover, AttackTarget::Plot(to), AttackMode::Melee);
+    let original = s.game.clone();
+    for (kind, attacks, route, pillaged, civilian) in [
+        ("tank", 1, true, true, false),
+        ("tank", 0, true, false, false),
+        ("tank", 0, true, false, true),
+        ("archer", 1, false, false, false),
+        ("archer", 0, false, false, false),
+        ("builder", 0, false, false, false),
+    ] {
+        s.game = original.clone();
+        let moving = s.game.units.get_mut(mover).unwrap();
+        moving.kind = kind.into();
+        moving.attacks_remaining = attacks;
+        moving.promotions.insert("breakthrough".into());
+        if civilian {
+            unit(&mut s, 1, "builder", to);
+        }
+        activate(&mut s, actor);
+
+        let player = s.player_view().unwrap();
+        assert!(
+            !player.move_unit_destinations(mover).contains(&to),
+            "{kind}"
+        );
+        assert_eq!(
+            player.plan_move_to(mover, to),
+            route.then(|| vec![to]),
+            "{kind} with {attacks} attacks and civilian resident {civilian}"
+        );
+        assert!(!c6_sim::query::can_enter(&s.rules, &s.game, mover, to));
+        assert!(s.validate(actor, &move_step).is_err());
+        assert_eq!(s.validate(actor, &melee).is_ok(), pillaged);
+        let rng_before = s.game.rng.gameplay.clone();
+
+        s.execute(actor, move_to.clone()).unwrap();
+        assert_eq!(
+            s.game.units.get(mover).unwrap().plot,
+            if route { to } else { from }
+        );
+        assert_eq!(s.game.districts.get(district).unwrap().pillaged, pillaged);
+        assert_eq!(view(&s, site).inner_hp, 0);
+        assert_eq!(s.game.rng.gameplay == rng_before, !pillaged);
+        if civilian {
+            assert!(s.game.units.iter().any(|(_, unit)| {
+                unit.owner == actor && unit.kind == "builder" && unit.plot == to
+            }));
+        }
+    }
+}
+
+#[test]
+fn stock_move_to_cannot_bypass_a_depleted_encampments_enemy_or_movement_checks() {
+    let actor = PlayerId(0);
+    let (mut s, _, _, district, _) = fixture();
+    let site = S::District(district);
+    let to = view(&s, site).plot;
+    let from = s.game.board.neighbors(to)[0];
+    let mover = unit(&mut s, actor.0, "cossack", from);
+    s.game.units.get_mut(mover).unwrap().attacks_remaining = 0;
+    f::set_inner(&mut s.game, site, 0);
+    activate(&mut s, actor);
+    let game = s.game.clone();
+    for (resident, controlled, hidden) in [
+        (true, false, false),
+        (false, true, false),
+        (false, false, true),
+    ] {
+        s.game = game.clone();
+        if resident {
+            unit(&mut s, 1, "warrior", to);
+            activate(&mut s, actor);
+            assert_eq!(
+                s.player_view().unwrap().plan_move_to(mover, to),
+                Some(vec![to])
+            );
+        }
+        if controlled {
+            s.game
+                .systems
+                .tactics
+                .units
+                .entry(mover)
+                .or_default()
+                .moved_into_zone_of_control = true;
+        }
+        if hidden {
+            s.game.players.get_mut(actor).unwrap().visible.remove(&to);
+        }
+        let rng = s.game.rng.gameplay.clone();
+        let movement = s.game.units.get(mover).unwrap().movement;
+        s.execute(
+            actor,
+            Command::MoveTo {
+                unit: mover,
+                destination: to,
+            },
+        )
+        .unwrap();
+        let moving = s.game.units.get(mover).unwrap();
+        assert_eq!(moving.plot, from);
+        assert_eq!(moving.movement, movement);
+        assert!(!s.game.districts.get(district).unwrap().pillaged);
+        assert_eq!(s.game.rng.gameplay, rng);
+    }
+}
+
+#[test]
+fn stock_ordinary_movement_can_enter_a_nonoperational_encampment() {
+    let actor = PlayerId(0);
+    for placed in [true, false] {
+        let (mut s, _, _, district, _) = fixture();
+        let site = S::District(district);
+        let to = view(&s, site).plot;
+        let from = s.game.board.neighbors(to)[0];
+        let mover = unit(&mut s, actor.0, "archer", from);
+        let fort = s.game.districts.get_mut(district).unwrap();
+        if placed {
+            fort.construction = production::ConstructionStatus::Placed;
+        } else {
+            fort.pillaged = true;
+        }
+        activate(&mut s, actor);
+        assert_eq!(view(&s, site).inner_hp, 100);
+        let player = s.player_view().unwrap();
+        assert!(player.move_unit_destinations(mover).contains(&to));
+        assert_eq!(player.plan_move_to(mover, to), Some(vec![to]));
+        assert!(c6_sim::query::can_enter(&s.rules, &s.game, mover, to));
+        s.execute(actor, Command::MoveUnit { unit: mover, to })
+            .unwrap();
+        assert_eq!(s.game.units.get(mover).unwrap().plot, to);
+        assert_eq!(view(&s, site).inner_hp, 100);
+        assert_eq!(s.game.districts.get(district).unwrap().pillaged, !placed);
+    }
+}
+
+#[test]
 fn stock_melee_targets_the_resident_of_a_placed_encampment() {
     let (mut s, _, _, district, _) = fixture();
     let actor = PlayerId(0);

@@ -305,7 +305,7 @@ pub(super) fn truth_zone_of_control(
     })
 }
 
-fn member_can_attack(rules: &Ruleset, unit: &Unit) -> bool {
+pub(crate) fn member_can_attack(rules: &Ruleset, unit: &Unit) -> bool {
     !matches!(unit.kind.as_str(), "missionary" | "guru")
         && rules.units.get_kind(&unit.kind).is_some_and(|definition| {
             definition.melee > 0
@@ -1133,10 +1133,80 @@ pub(crate) fn enemy_defensible_district(
     game.board.get(plot).is_some_and(|tile| {
         tile.owner
             .is_some_and(|owner| super::at_war(game, actor, owner))
-            && (tile.city.is_some()
-                || defensible_district_on_tile(rules, game, tile)
-                    .is_some_and(crate::production::district_operational))
+            && (tile.city.is_some() || operational_defensive_district(rules, game, tile).is_some())
     })
+}
+
+fn operational_defensive_district<'a>(
+    rules: &Ruleset,
+    game: &'a Game,
+    tile: &Plot,
+) -> Option<&'a crate::model::District> {
+    defensible_district_on_tile(rules, game, tile)
+        .filter(|district| crate::production::district_operational(district))
+}
+
+pub(crate) fn stock_enemy_defensive_district<'a>(
+    rules: &Ruleset,
+    game: &'a Game,
+    actor: PlayerId,
+    plot: PlotId,
+    tile: &Plot,
+) -> Option<&'a crate::model::District> {
+    if rules.id != STOCK_RULESET_ID || tile.city.is_some() {
+        return None;
+    }
+    let district = operational_defensive_district(rules, game, tile)?;
+    let city = game.cities.get(district.city)?;
+    (district.plot == plot && super::at_war(game, actor, city.owner)).then_some(district)
+}
+
+pub(crate) fn garrison_depleted(district: &crate::model::District) -> bool {
+    district
+        .fortification
+        .as_ref()
+        .is_some_and(|fort| fort.inner_hp == 0)
+}
+
+pub(super) fn blocks_attack_placement(
+    rules: &Ruleset,
+    mover: &UnitKind,
+    resident: &UnitKind,
+    patrolling: impl FnOnce() -> bool,
+) -> bool {
+    rules.stock_unit_location_layer(mover) == rules.stock_unit_location_layer(resident)
+        && tactics::military_kind(rules, resident)
+        && rules
+            .units
+            .get_kind(resident)
+            .is_some_and(|definition| definition.domain != Domain::Air || patrolling())
+}
+
+pub(super) fn may_enter_defensive_district(
+    rules: &Ruleset,
+    game: &Game,
+    id: UnitId,
+    unit: &Unit,
+    definition: &UnitDef,
+) -> bool {
+    let formation = tactics::formation_base_strength(game, id);
+    let land_bonus = if definition.domain == Domain::Land {
+        tactics::formation_strength(rules, game, id) - formation
+    } else {
+        0
+    };
+    let melee = super::unit_base_melee_defense(game, unit, definition);
+    let with_bonus = |strength: i32, bonus| {
+        if strength > 0 {
+            strength.saturating_add(bonus)
+        } else {
+            strength
+        }
+    };
+    let melee = with_bonus(melee, formation + land_bonus);
+    let ranged = with_bonus(definition.ranged, formation + land_bonus);
+    let bombard = with_bonus(definition.bombard, formation);
+    ranged <= melee && bombard <= melee
 }
 
 pub(crate) fn defensible_district_on_tile<'a>(
@@ -1940,15 +2010,31 @@ fn zone_of_control_on_disclosed_edges(
 
 type OccupantTest<'a, 'f> = dyn FnMut(Occupant<'a>) -> bool + 'f;
 
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(crate) enum RouteLanding {
+    Move,
+    Attack,
+    AttackPlacement,
+}
+
 fn fact_member_landing<'a>(
     rules: &Ruleset,
     facts: Facts<'a>,
     (id, unit, def): (UnitId, &Unit, &UnitDef),
     (plot, tile, bridge): (PlotId, &'a Plot, crate::bridges::Step),
-    (published, assault): (bool, bool),
+    (published, mode): (bool, RouteLanding),
     capabilities: impl FnOnce() -> Option<super::MovementCapabilities>,
     occupants: impl FnOnce(&mut OccupantTest<'a, '_>) -> bool,
 ) -> Landing {
+    let assault = mode == RouteLanding::Attack;
+    let defensive_district = facts.stock_enemy_defensive_district(rules, plot);
+    if defensive_district.is_some_and(|district| {
+        mode == RouteLanding::Move
+            || mode == RouteLanding::AttackPlacement && !garrison_depleted(district)
+            || !may_enter_defensive_district(rules, facts.game, id, unit, def)
+    }) {
+        return Landing::Blocked;
+    }
     let water = super::is_water(tile);
     // Ordinary land entry only needs capabilities for an Archaeologist's
     // closed-border exception.
@@ -1959,7 +2045,7 @@ fn fact_member_landing<'a>(
         || unit.kind == "archaeologist")
         .then(capabilities)
         .flatten();
-    if !assault && facts.protected(tile, plot)
+    if !assault && rules.id != STOCK_RULESET_ID && facts.protected(tile, plot)
         || def.domain == Domain::Land
             && !water
             && !bridge.dry_exit_allowed(caps.is_some_and(|caps| caps.can_embark), unit.embarked)
@@ -2015,6 +2101,14 @@ fn fact_member_landing<'a>(
             return false;
         }
         let hostile = facts.at_war(other.owner);
+        if defensive_district.is_some()
+            && hostile
+            && other.hp > 0
+            && blocks_attack_placement(rules, &unit.kind, other.kind, || other.patrolling)
+        {
+            landing = Landing::Blocked;
+            return true;
+        }
         let hostile_entry = hostile
             && (tactics::hostile_entry_allowed_on_surface(
                 rules,
@@ -2236,7 +2330,7 @@ impl<'r> RouteMemberFacts<'r> {
         &self,
         edge: &RouteEdgeFacts<'a, '_>,
         unit: &Unit,
-        flags: (bool, bool),
+        flags: (bool, RouteLanding),
         occupants: impl FnOnce(&mut OccupantTest<'a, '_>) -> bool,
     ) -> Landing {
         let (rules, facts, to) = (edge.rules, edge.facts, edge.to);
@@ -2504,7 +2598,7 @@ impl<'a> StepQuery<'a, '_> {
                                     self.facts,
                                     (member, unit, def),
                                     (to, tile, bridge),
-                                    (self.published, false),
+                                    (self.published, RouteLanding::Move),
                                     || self.facts.capabilities(self.rules, member),
                                     &occupants,
                                 )

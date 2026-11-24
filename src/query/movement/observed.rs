@@ -19,6 +19,7 @@ pub(crate) struct Occupant<'a> {
     pub kind: &'a UnitKind,
     pub embarked: bool,
     pub hp: i32,
+    pub patrolling: bool,
     pub grounded_at_airfield: bool,
 }
 
@@ -283,6 +284,17 @@ impl<'a> Facts<'a> {
             })
     }
 
+    pub(crate) fn stock_enemy_defensive_district(
+        self,
+        rules: &Ruleset,
+        plot: PlotId,
+    ) -> Option<&'a District> {
+        if !self.visible(plot) {
+            return None;
+        }
+        super::stock_enemy_defensive_district(rules, self.game, self.actor, plot, self.tile(plot)?)
+    }
+
     pub fn foreign_city(self, plot: PlotId, published: bool) -> bool {
         let Self { game, actor, .. } = self;
 
@@ -335,6 +347,9 @@ impl<'a> Facts<'a> {
                 .cities
                 .get(id)
                 .is_some_and(|city| city.plot == plot && self.at_war(city.owner));
+        }
+        if rules.id == STOCK_RULESET_ID {
+            return self.stock_enemy_defensive_district(rules, plot).is_some();
         }
         self.visible_or_owned_district(plot)
             .is_some_and(|district| {
@@ -396,6 +411,7 @@ impl<'a> Facts<'a> {
             kind: &unit.kind,
             hp: unit.hp,
             embarked: unit.embarked,
+            patrolling: crate::air::deployed(game, id),
             grounded_at_airfield: game.systems.air.aircraft.contains_key(&id)
                 && crate::air::grounded_at_airfield(rules, game, id, unit),
         };
@@ -417,6 +433,7 @@ impl<'a> Facts<'a> {
                     kind: &unit.kind,
                     hp: unit.hp,
                     embarked: unit.embarked,
+                    patrolling: unit.patrolling,
                     grounded_at_airfield: unit.grounded_at_airfield,
                 })
             });
