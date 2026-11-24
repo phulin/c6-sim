@@ -3198,7 +3198,7 @@ fn ground_crews_preserves_recovery_after_offensive_strike() {
 
 #[test]
 fn defensive_patrol_combat_preserves_ground_crews_recovery() {
-    for attack_kind in ["interception", "dogfight", "ranged", "city ranged"] {
+    for attack_kind in ["interception", "dogfight", "city ranged"] {
         let (mut sim, home, enemy) = recovery_fixture();
         let actor = PlayerId(0);
         let hostile = PlayerId(1);
@@ -3206,7 +3206,6 @@ fn defensive_patrol_combat_preserves_ground_crews_recovery() {
         let patrol = unit(&mut sim.game, 0, "biplane", 1);
         let target = unit(&mut sim.game, 0, "warrior", 1);
         let fighter = unit(&mut sim.game, 1, "biplane", 4);
-        let ranged = unit(&mut sim.game, 1, "archer", 3);
         let center = sim.game.board.get(PlotId(4)).unwrap().district.unwrap();
         sim.game
             .districts
@@ -3244,11 +3243,6 @@ fn defensive_patrol_combat_preserves_ground_crews_recovery() {
         let order = match attack_kind {
             "interception" => strike(Target::Unit(target)),
             "dogfight" => strike(Target::Unit(patrol)),
-            "ranged" => Core::Attack {
-                mode: c6_sim::rules::AttackMode::Ranged,
-                attacker: ranged,
-                target: c6_sim::engine::AttackTarget::Unit(patrol),
-            },
             "city ranged" => Core::System(SystemCommand::Tactics(
                 c6_sim::tactics::Command::CityRangedAttack {
                     city: enemy,

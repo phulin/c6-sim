@@ -488,6 +488,7 @@ fn stock_anti_air_uses_fractional_embarked_support_and_excludes_direct_defender(
         assert_eq!(game.rng, expected);
     };
     let mut direct = game.clone();
+    direct.units.get_mut(tank).unwrap().plot = PlotId(4);
     attack(&mut game, tank);
     // A 70-HP contributor gives 900/256 strength. A base roll of 27
     // gives 31 damage with this fraction and 30 or 32 at 3 or 4 strength.
@@ -1189,7 +1190,7 @@ fn stock_neutral_and_allied_fighters_and_aa_can_fire() {
             );
         }
         air::reconcile(&r, &mut g);
-        patrol(&mut g, fighter, 3);
+        patrol(&mut g, fighter, 2);
         let cmd = order(a, target);
         assert!(advertised(&r, &g, &cmd));
         let mut expected = g.rng.clone();
@@ -1445,8 +1446,9 @@ fn stock_anti_air_ranks_without_adjacency_support() {
 }
 #[test]
 fn directly_targeted_aa_shares_support_and_gdr_upgrade_strength() {
-    let (r, mut g, bomber, _, aa) = aa_fixture();
+    let (r, mut g, bomber, tank, aa) = aa_fixture();
     g.units.get_mut(aa).unwrap().kind = "destroyer".into();
+    g.units.get_mut(tank).unwrap().plot = PlotId(4);
     let target_hp = |game: Game| {
         let mut sim = c6_sim::engine::Simulator {
             rules: r.clone().into(),
@@ -1471,6 +1473,7 @@ fn directly_targeted_aa_shares_support_and_gdr_upgrade_strength() {
     // The upgraded GDR must strengthen both its interception and direct defense.
     let (mut r, mut g, bomber, target, _) = aa_fixture();
     let gdr = unit(&mut g, 1, "giant_death_robot", 3);
+    g.units.get_mut(target).unwrap().plot = PlotId(4);
     r.units.get_mut("bomber").unwrap().melee = 130;
     r.units.get_mut("bomber").unwrap().bombard = 100;
     for embarked in [false, true] {

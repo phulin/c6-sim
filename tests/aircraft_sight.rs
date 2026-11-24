@@ -141,7 +141,7 @@ fn patrol_sight_reveals_strike_targets_beyond_terrain_and_drops_on_recall() {
 
     let strike = air_order(air::Command::Strike {
         unit: bomber,
-        target: Target::Unit(target),
+        target: Target::Plot(target_plot),
     });
     let deploy = |plot| {
         air_order(air::Command::Patrol {
