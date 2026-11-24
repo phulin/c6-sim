@@ -199,27 +199,37 @@ fn stock_cards_credit_fixed_national_income_and_pre_growth_city_yields_once() {
             ..Yields::ZERO
         }
     );
+    let science_base_q8 = 640 + 2 + 512;
+    let culture_base_q8 = 844 + 17 + 512;
+    let science_q8 = science_base_q8 + science_base_q8 * 5 / 100;
+    let culture_q8 = culture_base_q8 + culture_base_q8 * 5 / 100;
+    let cents = |raw| (raw * 100 / 256) as i32;
     assert_eq!(
         query::player_recurring_science(&s.rules, &s.game, A),
-        (local.science + 200) * 105 / 100
+        cents(science_q8)
     );
     assert_eq!(
         query::player_recurring_culture(&s.rules, &s.game, A),
-        (local.culture + 200) * 105 / 100
+        cents(culture_q8)
     );
-    let science = query::player_recurring_science(&s.rules, &s.game, A);
-    let culture = query::player_recurring_culture(&s.rules, &s.game, A);
     let before = s.game.players.get(A).unwrap().clone();
     next_activation(&mut s, A);
     assert_eq!(s.game.cities.get(c).unwrap().population, population + 1);
     let after_growth = query::city_yields(&s.rules, &s.game, c);
     assert!(after_growth.science > local.science);
     assert!(after_growth.culture > local.culture);
-    assert_eq!(investment(&s, false), science);
-    assert_eq!(investment(&s, true), culture);
+    let player = s.game.players.get(A).unwrap();
+    assert_eq!(
+        player.research.invested_work("pottery").raw_q8(),
+        science_q8
+    );
+    assert_eq!(
+        player.civic_research.invested_work("code_of_laws").raw_q8(),
+        culture_q8
+    );
     assert_eq!(
         s.game.systems.culture.lifetime_culture[&A].hundredths(),
-        i64::from(culture)
+        i64::from(cents(culture_q8))
     );
     assert_eq!(
         s.game.players.get(A).unwrap().gold.cents() - before.gold.cents(),
@@ -434,10 +444,10 @@ fn living_cityless_kupe_and_world_church_flow_once_through_national_culture() {
         level: GameDifficulty::Prince,
         human_player: PlayerId(1),
     });
-    // Culture adds Kupe, World Church and Raj. Science adds Kupe and Raj.
-    // Both apply the 5% policy and 8% Game Difficulty bonuses to that sum.
-    assert_eq!(query::player_recurring_culture(&s.rules, &s.game, A), 678);
-    assert_eq!(query::player_recurring_science(&s.rules, &s.game, A), 452);
+    // Kupe, World Church and Raj add 6 Culture. Kupe and Raj add 4 Science.
+    // A policy adds 5% to each national rate. Difficulty applies at the city.
+    assert_eq!(query::player_recurring_culture(&s.rules, &s.game, A), 629);
+    assert_eq!(query::player_recurring_science(&s.rules, &s.game, A), 419);
     let mut anarchy = fork(&s);
     let player = anarchy.game.players.get_mut(A).unwrap();
     *player
@@ -445,9 +455,10 @@ fn living_cityless_kupe_and_world_church_flow_once_through_national_culture() {
         .get_mut(&player.government)
         .unwrap() = 2;
     player.policies.clear();
-    player.government_phase = GovernmentPhase::Anarchy {
-        remaining_owner_settlements: 1,
+    player.government_phase = GovernmentPhase::StockAnarchy {
+        end_turn: anarchy.game.turn + 3,
     };
+    player.last_government_adoption_turn = Some(anarchy.game.turn);
     assert_eq!(
         query::player_recurring_science(&anarchy.rules, &anarchy.game, A),
         0
@@ -469,13 +480,13 @@ fn living_cityless_kupe_and_world_church_flow_once_through_national_culture() {
         .unwrap_or_default()
         .hundredths();
     next_activation(&mut s, A);
-    assert_eq!(investment(&s, true) - prior_culture, 678);
-    assert_eq!(investment(&s, false) - prior_science, 452);
+    assert_eq!(investment(&s, true) - prior_culture, 629);
+    assert_eq!(investment(&s, false) - prior_science, 419);
     assert_eq!(
         s.game.systems.culture.lifetime_culture[&A].hundredths() - historical,
-        678
+        629
     );
-    assert_eq!(s.game.players.get(A).unwrap().faith.hundredths(), 216);
+    assert_eq!(s.game.players.get(A).unwrap().faith.hundredths(), 200);
     next_activation(&mut anarchy, A);
     assert_eq!(investment(&anarchy, true), prior_culture);
     assert_eq!(investment(&anarchy, false), prior_science);
@@ -690,6 +701,12 @@ fn large_counts_and_rates_saturate_without_wrapping() {
     assert_eq!(income(&s).science, i32::MAX);
     assert_eq!(
         query::player_recurring_culture(&s.rules, &s.game, A),
+        (i64::from(i32::MAX) * 100 / 256) as i32
+    );
+    Arc::make_mut(&mut s.rules).id = "authored-large-national-rates".into();
+    s.game.ruleset_id = s.rules.id.clone();
+    assert_eq!(
+        query::player_recurring_culture(&s.rules, &s.game, A),
         i32::MAX
     );
     assert_eq!(query::apply_recurring_culture(i64::MAX, i32::MAX), i32::MAX);
@@ -883,7 +900,7 @@ fn civic_completion_overflow_and_historical_culture_use_existing_spent_credit_ow
     next_activation(&mut s, A);
     let p = s.game.players.get(A).unwrap();
     assert!(p.civics.contains("code_of_laws"));
-    assert_eq!(p.civic_research.overflow, expected - 100);
+    assert_eq!(p.civic_research.overflow.raw_q8(), 1167);
     assert_eq!(
         s.game.systems.culture.lifetime_culture[&A].hundredths(),
         100

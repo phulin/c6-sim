@@ -199,12 +199,25 @@ fn recurring_empire_stage_uses_installed_government_and_preserves_instant_credit
         .push(modifier(Target::Player, 37));
     assert_eq!(query::recurring_science_percent(&s.rules, &s.game, a), -13);
     let expected = query::player_recurring_science(&s.rules, &s.game, a);
-    let before = s.game.players.get(a).unwrap().research.invested("pottery");
+    let before = s
+        .game
+        .players
+        .get(a)
+        .unwrap()
+        .research
+        .invested_work("pottery");
     resume_and_end(&mut s);
-    assert_eq!(
-        s.game.players.get(a).unwrap().research.invested("pottery") - before,
-        expected
-    );
+    let after = s
+        .game
+        .players
+        .get(a)
+        .unwrap()
+        .research
+        .invested_work("pottery");
+    let city_raw = 640 + 640 * 20 / 100;
+    let amount = city_raw + city_raw * -13 / 100;
+    assert_eq!(after.raw_q8() - before.raw_q8(), amount);
+    assert_eq!(expected, (amount * 100 / 256) as i32);
 }
 #[test]
 fn two_city_fractional_science_rounds_once_after_aggregation() {
@@ -222,6 +235,7 @@ fn two_city_fractional_science_rounds_once_after_aggregation() {
         population: 1,
         loyalty: 100,
         hp: 200,
+        amenities_bonus: 1,
         ..Default::default()
     });
     s.game.board.get_mut(plot).unwrap().city = Some(other);
@@ -234,35 +248,42 @@ fn two_city_fractional_science_rounds_once_after_aggregation() {
         },
     )
     .unwrap();
-    // Force each local Science result odd without changing empire arithmetic.
+    // Two hundredths contribute 5 raw ticks, so both city results are odd.
     for id in [city, other] {
-        let base = query::city_yields(&s.rules, &s.game, id).science;
-        if base % 2 == 0 {
-            s.game.cities.get_mut(id).unwrap().modifiers.push(Modifier {
-                target: Target::City,
-                condition: Condition::Always,
-                effect: Effect::FlatYields(Yields {
-                    science: 1,
-                    ..Yields::ZERO
-                }),
-            });
-        }
-        assert_eq!(query::city_yields(&s.rules, &s.game, id).science % 2, 1);
+        s.game.cities.get_mut(id).unwrap().modifiers.push(Modifier {
+            target: Target::City,
+            condition: Condition::Always,
+            effect: Effect::FlatYields(Yields {
+                science: 2,
+                ..Yields::ZERO
+            }),
+        });
     }
-    let x = query::city_yields(&s.rules, &s.game, city).science;
-    let y = query::city_yields(&s.rules, &s.game, other).science;
-    let expected = (x + y) / 2;
+    let x = 640 + 5;
+    let y = 128 + 5;
+    let total = x + y;
+    let expected = total + total * -50 / 100;
     assert_eq!(
         query::player_recurring_science(&s.rules, &s.game, a),
-        expected
+        (expected * 100 / 256) as i32
     );
-    assert_eq!(expected, x / 2 + y / 2 + 1);
-    let before = s.game.players.get(a).unwrap().research.invested("pottery");
+    assert_eq!(expected + 1, (x + x * -50 / 100) + (y + y * -50 / 100));
+    let before = s
+        .game
+        .players
+        .get(a)
+        .unwrap()
+        .research
+        .invested_work("pottery");
     s.execute(a, Command::EndTurn).unwrap();
-    assert_eq!(
-        s.game.players.get(a).unwrap().research.invested("pottery") - before,
-        expected
-    );
+    let after = s
+        .game
+        .players
+        .get(a)
+        .unwrap()
+        .research
+        .invested_work("pottery");
+    assert_eq!(after.raw_q8() - before.raw_q8(), expected);
 }
 fn founder(s: &mut Simulator, city: CityId, belief: &str) {
     let religion = s.game.world.religions.insert(Religion {
@@ -1237,11 +1258,13 @@ fn kupe_pre_founding_science_uses_the_recurring_empire_stage() {
         .push(modifier(Target::Player, 25));
     assert!(s.game.players.get(a).unwrap().cities.is_empty());
     assert_eq!(query::player_recurring_science(&s.rules, &s.game, a), 250);
-    let before = s.game.players.get(a).unwrap().research.invested("pottery");
+    let track = &s.game.players.get(a).unwrap().research;
+    let before = track.invested_work("pottery").raw_q8() + track.overflow.raw_q8();
     resume_and_end(&mut s);
+    let track = &s.game.players.get(a).unwrap().research;
     assert_eq!(
-        s.game.players.get(a).unwrap().research.invested("pottery") - before,
-        250
+        track.invested_work("pottery").raw_q8() + track.overflow.raw_q8() - before,
+        640
     );
 }
 

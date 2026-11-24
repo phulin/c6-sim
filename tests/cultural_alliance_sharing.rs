@@ -7,9 +7,12 @@ use c6_sim::{
     government::GovernmentPhase,
     ids::*,
     model::*,
+    modifier::{Condition, Effect, Modifier, Target},
     query, religion,
+    research::ResearchWork,
     rules::{DistrictAdjacencyRule, DistrictAdjacencySource, ProjectDef, Ruleset},
     setup::{DifficultySettings, GameConfig, GameDifficulty, new_game_with_roster},
+    yields::Yields,
 };
 use std::{num::NonZeroU8, sync::Arc};
 
@@ -175,7 +178,7 @@ fn both_partners_share_city_culture_through_the_normal_civic_settlement() {
     let b_cities = [partner_city(&mut sim.game), partner_city(&mut sim.game)];
     let rules = Arc::make_mut(&mut sim.rules);
     let square = rules.districts.get_mut("theater_square").unwrap();
-    square.base_yields.culture = 109;
+    square.base_yields.culture = 110;
     square.adjacency_rules.clear();
     for city in b_cities {
         let plot = neutral_plot(&sim.game);
@@ -202,15 +205,39 @@ fn both_partners_share_city_culture_through_the_normal_civic_settlement() {
         level: GameDifficulty::Deity,
         human_player: C,
     });
+    sim.game
+        .players
+        .get_mut(A)
+        .unwrap()
+        .modifiers
+        .push(Modifier {
+            target: Target::Player,
+            condition: Condition::Always,
+            effect: Effect::YieldPercent(Yields {
+                culture: 20,
+                ..Yields::ZERO
+            }),
+        });
 
     let a_local = query::city_yields(&sim.rules, &sim.game, a_city);
     let b_local = b_cities.map(|city| query::city_yields(&sim.rules, &sim.game, city).culture);
-    let b_total = b_local.iter().map(|&value| i64::from(value)).sum::<i64>();
-    let b_share = b_total / 10;
-    assert!(b_share > b_local.iter().map(|&value| i64::from(value / 10)).sum());
-    let a_percent = query::recurring_culture_percent(&sim.rules, &sim.game, A);
-    let b_percent = query::recurring_culture_percent(&sim.rules, &sim.game, B);
-    assert!(a_percent > 0 && b_percent > 0);
+    // Palace, monument and population in A's city. B's cities both have a
+    // Theater Square and one has a Palace. Deity adds 40% and the city
+    // without a Palace loses 10% for Displeased Happiness.
+    let a_raw = 1181i64;
+    let b_raw = [858i64, 464];
+    let b_share = 83 + 45;
+    let cents = |raw| (raw * 100 / 256) as i32;
+    assert_eq!(a_local.culture, cents(a_raw));
+    assert_eq!(b_local, b_raw.map(cents));
+    assert_eq!(
+        query::recurring_culture_percent(&sim.rules, &sim.game, A),
+        20
+    );
+    assert_eq!(
+        query::recurring_culture_percent(&sim.rules, &sim.game, B),
+        0
+    );
     let before_c = recurring_culture(&sim, C);
     let before_science = query::player_recurring_science(&sim.rules, &sim.game, A);
     let mut level_two = Simulator {
@@ -218,19 +245,17 @@ fn both_partners_share_city_culture_through_the_normal_civic_settlement() {
         game: sim.game.clone(),
     };
     alliance(&mut level_two.game).experience = 8_000;
-    let level_two_income = recurring_culture(&level_two, A);
-    assert_eq!(
-        level_two_income,
-        query::apply_recurring_culture(i64::from(a_local.culture), a_percent)
-    );
+    let baseline_a = a_raw + a_raw * 20 / 100;
+    assert_eq!(recurring_culture(&level_two, A), cents(baseline_a));
 
     alliance(&mut sim.game).experience = 24_000;
-    let expected = query::apply_recurring_culture(i64::from(a_local.culture) + b_share, a_percent);
-    assert_eq!(recurring_culture(&sim, A), expected);
-    assert_eq!(
-        recurring_culture(&sim, B),
-        query::apply_recurring_culture(b_total + 100 + i64::from(a_local.culture / 10), b_percent)
-    );
+    let a_bonus = b_share * 25_600 / baseline_a;
+    let expected_a = a_raw + a_raw * (20 * 256 + a_bonus) / 25_600;
+    let baseline_b = b_raw.into_iter().sum::<i64>() + 256; // Lay Ministry.
+    let b_bonus = (a_raw * 25 / 256) * 25_600 / baseline_b;
+    let expected_b = baseline_b + baseline_b * b_bonus / 25_600;
+    assert_eq!(recurring_culture(&sim, A), cents(expected_a));
+    assert_eq!(recurring_culture(&sim, B), cents(expected_b));
     assert_eq!(recurring_culture(&sim, C), before_c);
     assert_eq!(
         query::player_recurring_science(&sim.rules, &sim.game, A),
@@ -240,15 +265,94 @@ fn both_partners_share_city_culture_through_the_normal_civic_settlement() {
     next_activation(&mut sim, A);
     next_activation(&mut level_two, A);
     let a = sim.game.players.get(A).unwrap();
-    assert_eq!(a.civic_research.invested("code_of_laws"), expected);
+    assert_eq!(a.research.invested_work("pottery").raw_q8(), 896);
+    assert_eq!(
+        a.civic_research.invested_work("code_of_laws").raw_q8(),
+        expected_a
+    );
+    assert_eq!(
+        level_two
+            .game
+            .players
+            .get(A)
+            .unwrap()
+            .civic_research
+            .invested_work("code_of_laws")
+            .raw_q8(),
+        baseline_a
+    );
     assert_eq!(
         sim.game.systems.culture.lifetime_culture[&A].hundredths(),
-        level_two.game.systems.culture.lifetime_culture[&A].hundredths()
-            + i64::from(expected - level_two_income)
+        i64::from(cents(expected_a))
     );
     assert_eq!(
         sim.game.systems.city_economy.cities[&a_city].border_culture,
         level_two.game.systems.city_economy.cities[&a_city].border_culture
+    );
+}
+
+#[test]
+fn stock_alliance_culture_requires_a_nonzero_recipient_rate() {
+    let (mut sim, _) = fixture();
+    let city = partner_city(&mut sim.game);
+    assert!(query::city_yields(&sim.rules, &sim.game, city).culture > 0);
+    alliance(&mut sim.game).experience = 24_000;
+    let recipient = sim.game.players.get_mut(A).unwrap();
+    recipient.cities.clear();
+    recipient.capital = None;
+    assert_eq!(recurring_culture(&sim, A), 0);
+}
+
+#[test]
+fn stock_anarchy_spends_research_overflow_without_fresh_city_income() {
+    let (mut sim, city) = fixture();
+    let normal = query::city_yields(&sim.rules, &sim.game, city);
+    assert!(normal.science > 0 && normal.culture > 0);
+
+    let player = sim.game.players.get_mut(A).unwrap();
+    player.research.overflow = ResearchWork::from_raw_q8(51);
+    player.civic_research.overflow = ResearchWork::from_raw_q8(77);
+    player.government_phase = GovernmentPhase::StockAnarchy {
+        end_turn: sim.game.turn + 3,
+    };
+    player.last_government_adoption_turn = Some(sim.game.turn);
+    *player
+        .government_history
+        .get_mut(&player.government)
+        .unwrap() = 2;
+    assert_eq!(query::player_recurring_science(&sim.rules, &sim.game, A), 0);
+    assert_eq!(recurring_culture(&sim, A), 0);
+
+    next_activation(&mut sim, A);
+    let player = sim.game.players.get(A).unwrap();
+    assert_eq!(player.research.invested_work("pottery").raw_q8(), 51);
+    assert_eq!(
+        player.civic_research.invested_work("code_of_laws").raw_q8(),
+        77
+    );
+}
+
+#[test]
+fn authored_cultural_alliance_shares_the_partner_city_subtotal() {
+    let (mut sim, recipient) = fixture();
+    let donor_cities = [partner_city(&mut sim.game), partner_city(&mut sim.game)];
+    Arc::make_mut(&mut sim.rules).id = "authored-culture-sharing".into();
+    sim.game.ruleset_id = sim.rules.id.clone();
+    sim.game.world.difficulty = Some(DifficultySettings {
+        level: GameDifficulty::Deity,
+        human_player: C,
+    });
+    alliance(&mut sim.game).experience = 24_000;
+
+    let local = query::city_yields(&sim.rules, &sim.game, recipient).culture;
+    let donor_culture = donor_cities
+        .map(|city| query::city_yields(&sim.rules, &sim.game, city).culture)
+        .into_iter()
+        .sum::<i32>();
+    assert!(donor_culture > 0);
+    assert_eq!(
+        recurring_culture(&sim, A),
+        (local + donor_culture / 10) * 140 / 100
     );
 }
 
@@ -455,7 +559,7 @@ fn sharing_follows_ownership_anarchy_war_death_and_expiry() {
     assert_eq!(recurring_culture(&sim, A), 0);
     sim.game.players.get_mut(A).unwrap().government_phase = GovernmentPhase::Stable;
     sim.game.players.get_mut(B).unwrap().government_phase = anarchy;
-    assert_eq!(recurring_culture(&sim, A), normal_culture);
+    assert_eq!(recurring_culture(&sim, A), shared_culture);
     sim.game.players.get_mut(B).unwrap().government_phase = GovernmentPhase::Stable;
 
     let assert_inactive = |game| {

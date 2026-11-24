@@ -101,11 +101,11 @@ fn omitted_difficulty_keeps_symmetric_legacy_saves_and_prince_enables_opponent_b
     assert!(opponent.research.invested(tech) > 0);
     assert_eq!(
         query::recurring_science_percent(&rules, &prince.game, SECOND),
-        8
+        0
     );
     assert_eq!(
         query::recurring_culture_percent(&rules, &prince.game, SECOND),
-        8
+        0
     );
     let saved = prince.snapshot_json().unwrap();
     assert_eq!(
@@ -415,14 +415,18 @@ fn prince_recurring_yields_apply_to_production_and_settlement() {
     let yields = query::city_yields(&rules, &sim.game, city);
     assert_eq!(yields.food, baseline.food);
     assert_eq!(yields.production, baseline.production * 120 / 100);
+    let science_q8 = 640 + 640 * 8 / 100;
+    let culture_q8 = 844 + 844 * 8 / 100;
     assert_eq!(
         query::player_recurring_science(&rules, &sim.game, FIRST),
-        baseline.science * 108 / 100
+        (science_q8 * 100 / 256) as i32
     );
     assert_eq!(
         query::player_recurring_culture(&rules, &sim.game, FIRST),
-        baseline.culture * 108 / 100
+        (culture_q8 * 100 / 256) as i32
     );
+    assert_eq!(yields.science, (science_q8 * 100 / 256) as i32);
+    assert_eq!(yields.culture, (culture_q8 * 100 / 256) as i32);
     use c6_sim::action_space::{ActionFamily, Knowledge};
 
     sim.game.players.get_mut(FIRST).unwrap().met.insert(SECOND);
@@ -462,12 +466,12 @@ fn prince_recurring_yields_apply_to_production_and_settlement() {
         city_faith_q8 + city_faith_q8 * 8 / 100
     );
     assert_eq!(
-        player.research.invested("pottery"),
-        baseline.science * 108 / 100
+        player.research.invested_work("pottery").raw_q8(),
+        science_q8
     );
     assert_eq!(
-        player.civic_research.invested("code_of_laws"),
-        baseline.culture * 108 / 100
+        player.civic_research.invested_work("code_of_laws").raw_q8(),
+        culture_q8
     );
     assert_eq!(production::progress(&sim.game, city), yields.production);
 }
@@ -552,7 +556,7 @@ fn later_era_opening_roster_uses_its_era_package() {
             ordinary.players.get(actor).unwrap().units.len()
         );
     }
-    assert_eq!(query::recurring_science_percent(&rules, &hard, SECOND), 40);
+    assert_eq!(query::recurring_science_percent(&rules, &hard, SECOND), 0);
 }
 
 #[test]
