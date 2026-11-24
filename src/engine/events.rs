@@ -239,10 +239,9 @@ fn reconcile_entities(
 ) {
     game.flow.phase = ResolutionPhase::EntityReconciliation;
     crate::environment::reconcile_barriers(game);
-    let previous_trace = trace.len();
-    trace.extend(crate::diplomacy::advance_levies(rules, game));
-    trace.extend(crate::air::reconcile(rules, game));
-    if trace.len() != previous_trace {
+    let levies_changed = crate::diplomacy::advance_levies_with_changes(rules, game, trace);
+    let air_changed = crate::air::reconcile_with_changes(rules, game, trace);
+    if levies_changed || air_changed {
         changes.require_full();
     }
     if changes.full {
@@ -748,18 +747,206 @@ pub(super) fn finish_if_no_surviving_majors(game: &mut Game, trace: &mut Vec<Str
 mod publication_tests {
     use super::*;
     use crate::{
+        air::{Aircraft, Base},
         civilization::CivilizationSelection,
         content::stock_ruleset,
+        diplomacy,
+        engine::Simulator,
         model::Unit,
+        player_view::PlayerView,
+        query,
         research_boosts::{self, Event},
         rules::UnitClass,
-        setup::{GameConfig, new_game_with_roster},
+        setup::{GameConfig, new_game, new_game_with_roster},
     };
+
+    fn reconciliation_game(rules: &Ruleset, city_states: u32) -> Game {
+        new_game(
+            rules,
+            GameConfig {
+                major_players: 2,
+                city_states,
+                barbarians: false,
+                tribal_villages: false,
+                ..Default::default()
+            },
+        )
+        .unwrap()
+    }
+
+    fn managed_baseline(rules: &Ruleset, game: &mut Game) -> PublicationState {
+        let mut state = PublicationState::managed(true);
+        let changes = PublicationChanges::full();
+        state.start(game, &changes);
+        state.publish(rules, game, &mut Vec::new(), None, changes);
+        if !state.settled {
+            state.publish(
+                rules,
+                game,
+                &mut Vec::new(),
+                None,
+                PublicationChanges::full(),
+            );
+        }
+        assert!(state.settled);
+        state
+    }
+
+    fn execute_scoped_order_with_full_oracle(
+        rules: &Ruleset,
+        game: &mut Game,
+        state: &mut PublicationState,
+        unit: UnitId,
+    ) -> Vec<String> {
+        let actor = game.active_player;
+        let command = Command::SkipUnit { unit };
+        assert!(!state.command(rules, game, actor, &command).full);
+        let mut full = Simulator {
+            rules: rules.clone().into(),
+            game: game.clone(),
+        };
+        research_boosts::untrack(&mut full.game);
+        let expected = full.execute(actor, command.clone()).unwrap();
+        let before = state.counts();
+        let report =
+            Simulator::execute_with_publication(rules, game, actor, command, state, None).unwrap();
+
+        assert_eq!(state.counts(), (before.0, before.1 + 1));
+        assert_eq!(
+            serde_json::to_value(&report).unwrap(),
+            serde_json::to_value(&expected).unwrap()
+        );
+        assert_eq!(game.rng, full.game.rng);
+        assert_eq!(
+            game.systems.entity_knowledge,
+            full.game.systems.entity_knowledge
+        );
+        super::super::assert_publication_equivalent(game, &full.game, "entity reconciliation");
+        let choices = |game| {
+            PlayerView::new(rules, game)
+                .unwrap()
+                .with_published_sightings(true)
+                .action_space()
+                .unwrap()
+                .representative_commands()
+        };
+        assert_eq!(choices(game), choices(&full.game));
+        report.events
+    }
+
+    #[test]
+    fn silent_patrol_recall_refreshes_managed_publication() {
+        let rules = stock_ruleset();
+        let mut game = reconciliation_game(&rules, 0);
+        let actor = game.active_player;
+        let rival = game.players.ids().find(|&id| id != actor).unwrap();
+        let starting_units = &game.players.get(actor).unwrap().units;
+        let skip = starting_units[0];
+        let (home, patrol) = game
+            .board
+            .ids()
+            .filter(|&plot| game.board.get(plot).is_some_and(query::is_navigable_water))
+            .find_map(|home| {
+                game.board
+                    .ids()
+                    .find(|&plot| {
+                        game.board.distance(home, plot) == Some(4)
+                            && game.board.get(plot).unwrap().owner.is_none()
+                            && starting_units.iter().all(|&id| {
+                                let start = game.units.get(id).unwrap().plot;
+                                game.board.distance(start, plot).is_some_and(|d| d > 4)
+                            })
+                    })
+                    .map(|patrol| (home, patrol))
+            })
+            .unwrap();
+        let carrier = crate::lifecycle::insert_unit(
+            &mut game,
+            Unit {
+                owner: actor,
+                plot: home,
+                kind: "aircraft_carrier".into(),
+                hp: 100,
+                ..Unit::default()
+            },
+        );
+        let fighter = crate::lifecycle::insert_unit(
+            &mut game,
+            Unit {
+                owner: actor,
+                plot: patrol,
+                kind: "fighter".into(),
+                hp: 100,
+                ..Unit::default()
+            },
+        );
+        game.systems.air.aircraft.insert(
+            fighter,
+            Aircraft {
+                base: Base::Carrier(carrier),
+                patrol: Some(patrol),
+            },
+        );
+        let mut state = managed_baseline(&rules, &mut game);
+        assert_eq!(game.systems.air.aircraft[&fighter].patrol, Some(patrol));
+        assert!(game.players.get(actor).unwrap().visible.contains(&patrol));
+
+        game.board.get_mut(patrol).unwrap().owner = Some(rival);
+        let mut reconciled = game.clone();
+        assert!(crate::air::reconcile(&rules, &mut reconciled).is_empty());
+        execute_scoped_order_with_full_oracle(&rules, &mut game, &mut state, skip);
+        assert_eq!(game.units.get(fighter).unwrap().plot, home);
+        assert_eq!(game.systems.air.aircraft[&fighter].patrol, None);
+        assert!(!game.players.get(actor).unwrap().visible.contains(&patrol));
+    }
+
+    #[test]
+    fn levy_return_refreshes_managed_publication_and_keeps_report() {
+        let rules = stock_ruleset();
+        let mut game = reconciliation_game(&rules, 1);
+        let actor = game.active_player;
+        let city_state = game
+            .players
+            .iter()
+            .find(|(_, player)| player.kind == PlayerKind::CityState)
+            .unwrap()
+            .0;
+        let player = game.players.get_mut(actor).unwrap();
+        let skip = player.units[0];
+        player.met.insert(city_state);
+        player.gold.set_cents(100_000);
+        diplomacy::grant_envoys(&rules, &mut game, actor, city_state, 3);
+        diplomacy::levy_army(&rules, &mut game, actor, city_state);
+        let units = game.systems.diplomacy.levies[0].units.clone();
+        assert!(!units.is_empty());
+        assert!(
+            units
+                .iter()
+                .all(|&id| game.units.get(id).unwrap().owner == actor)
+        );
+        let mut state = managed_baseline(&rules, &mut game);
+
+        game.players
+            .get_mut(actor)
+            .unwrap()
+            .envoys
+            .remove(&city_state);
+        assert_eq!(diplomacy::suzerain(&game, city_state), None);
+        let events = execute_scoped_order_with_full_oracle(&rules, &mut game, &mut state, skip);
+        assert_eq!(
+            events,
+            [format!("City-state {} levy returned", city_state.0)]
+        );
+        assert!(game.systems.diplomacy.levies[0].returned);
+        assert!(
+            units
+                .iter()
+                .all(|&id| game.units.get(id).unwrap().owner == city_state)
+        );
+    }
 
     #[test]
     fn movement_publication_admission_tracks_hidden_hostile_occupants() {
-        use crate::player_view::PlayerView;
-        use crate::setup::new_game;
         use crate::visibility::refresh_visibility;
 
         let rules = stock_ruleset();

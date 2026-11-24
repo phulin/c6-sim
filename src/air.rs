@@ -1248,23 +1248,34 @@ pub(crate) fn aa_strength(rules: &Ruleset, u: &Unit) -> i32 {
 
 /// Synchronizes cargo and recalls patrols that lose access to their airspace.
 pub fn reconcile(rules: &Ruleset, game: &mut Game) -> Vec<String> {
+    let mut events = Vec::new();
+    reconcile_with_changes(rules, game, &mut events);
+    events
+}
+
+pub(crate) fn reconcile_with_changes(
+    rules: &Ruleset,
+    game: &mut Game,
+    events: &mut Vec<String>,
+) -> bool {
     let stock = rebase::stock(rules);
-    game.systems
-        .air
-        .airstrip_owners
-        .retain(|&plot, _| game.board.get(plot).is_some_and(is_airstrip));
-    let occupied_aerodromes = if stock {
-        BTreeSet::new()
+    let owners = &mut game.systems.air.airstrip_owners;
+    let owners_before = owners.len();
+    owners.retain(|&plot, _| game.board.get(plot).is_some_and(is_airstrip));
+    let mut changed = owners.len() != owners_before;
+    let (occupied_aerodromes, evacuated) = if stock {
+        (BTreeSet::new(), false)
     } else {
         evacuate_authored_airfields(rules, game)
     };
+    changed |= evacuated;
     let ids: Vec<_> = game.systems.air.aircraft.keys().copied().collect();
-    let mut e = vec![];
     let mut occupied: BTreeMap<Base, usize> = BTreeMap::new();
     for id in ids {
         let a = game.systems.air.aircraft[&id].clone();
         let Some(u) = game.units.get(id) else {
             game.systems.air.aircraft.remove(&id);
+            changed = true;
             continue;
         };
         let owner = u.owner;
@@ -1286,7 +1297,8 @@ pub fn reconcile(rules: &Ruleset, game: &mut Game) -> Vec<String> {
                     let count = occupied.entry(a.base).or_default();
                     if *count >= capacity {
                         remove_unit(rules, game, id);
-                        e.push("aircraft lost after air base capacity reduction".into());
+                        events.push("aircraft lost after air base capacity reduction".into());
+                        changed = true;
                         continue;
                     }
                     *count += 1;
@@ -1307,14 +1319,17 @@ pub fn reconcile(rules: &Ruleset, game: &mut Game) -> Vec<String> {
                     u.recovery_eligible = Some(false);
                     u.mark_activity();
                     game.systems.air.aircraft.get_mut(&id).unwrap().patrol = None;
+                    changed = true;
                 } else if a.patrol.is_none() && u.plot != p {
                     // Carried aircraft have not flown: transport does not break their rest.
                     game.units.relocate(id, p).unwrap();
+                    changed = true;
                 }
             }
             None => {
                 remove_unit(rules, game, id);
-                e.push("aircraft lost with air base".into())
+                events.push("aircraft lost with air base".into());
+                changed = true;
             }
         }
     }
@@ -1340,10 +1355,11 @@ pub fn reconcile(rules: &Ruleset, game: &mut Game) -> Vec<String> {
                 .insert(id, Aircraft { base, patrol: None });
         } else {
             remove_unit(rules, game, id);
-            e.push("unbased aircraft lost: no available air slot".into())
+            events.push("unbased aircraft lost: no available air slot".into());
         }
+        changed = true;
     }
-    e
+    changed
 }
 pub fn on_player_turn(rules: &Ruleset, game: &mut Game, actor: PlayerId) -> Vec<String> {
     let events = reconcile(rules, game);
@@ -1731,7 +1747,7 @@ pub(crate) fn scatter_pillaged_base(rules: &Ruleset, game: &mut Game, base: Base
     }
 }
 
-fn evacuate_authored_airfields(rules: &Ruleset, game: &mut Game) -> BTreeSet<Base> {
+fn evacuate_authored_airfields(rules: &Ruleset, game: &mut Game) -> (BTreeSet<Base>, bool) {
     let airfields: BTreeSet<_> = game
         .systems
         .air
@@ -1740,27 +1756,28 @@ fn evacuate_authored_airfields(rules: &Ruleset, game: &mut Game) -> BTreeSet<Bas
         .filter_map(|a| fixed_airfield(a.base).then_some(a.base))
         .collect();
     let mut occupied_aerodromes = BTreeSet::new();
+    let mut changed = false;
     for base in airfields {
         if matches!(base, Base::Airstrip(_)) {
-            evacuate_base_overflow(rules, game, base);
+            changed |= evacuate_base_overflow(rules, game, base);
         } else if let Some((Some(owner), plot, _)) = base_info(rules, game, base)
             && !has_base_access(rules, game, owner, base, Some(owner), plot)
         {
             occupied_aerodromes.insert(base);
-            evacuate_base(rules, game, base, Some(plot), None);
+            changed |= evacuate_base(rules, game, base, Some(plot), None);
         }
     }
-    occupied_aerodromes
+    (occupied_aerodromes, changed)
 }
 
-fn evacuate_base_overflow(rules: &Ruleset, game: &mut Game, base: Base) {
+fn evacuate_base_overflow(rules: &Ruleset, game: &mut Game, base: Base) -> bool {
     let capacity = base_info(rules, game, base).map_or(0, |(_, _, capacity)| capacity);
     let origin = match base {
         Base::Aerodrome(id) => game.districts.get(id).map(|d| d.plot),
         Base::Airstrip(plot) => Some(plot),
         _ => None,
     };
-    evacuate_base(rules, game, base, origin, Some(capacity));
+    evacuate_base(rules, game, base, origin, Some(capacity))
 }
 
 fn evacuate_base(
@@ -1769,7 +1786,7 @@ fn evacuate_base(
     base: Base,
     origin: Option<PlotId>,
     retained_capacity: Option<usize>,
-) {
+) -> bool {
     let aircraft: Vec<_> = game
         .systems
         .air
@@ -1779,6 +1796,7 @@ fn evacuate_base(
         .map(|(id, _)| *id)
         .collect();
     let mut retained = 0;
+    let mut changed = false;
     for id in aircraft {
         let accessible = game
             .units
@@ -1816,5 +1834,7 @@ fn evacuate_base(
         } else {
             remove_unit(rules, game, id);
         }
+        changed = true;
     }
+    changed
 }

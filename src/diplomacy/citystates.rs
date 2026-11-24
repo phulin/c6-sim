@@ -582,7 +582,17 @@ pub fn levy_army(
     }]
 }
 pub fn advance_levies(rules: &Ruleset, game: &mut Game) -> Vec<String> {
-    settle_levies(rules, game, None)
+    let mut events = Vec::new();
+    advance_levies_with_changes(rules, game, &mut events);
+    events
+}
+
+pub(crate) fn advance_levies_with_changes(
+    rules: &Ruleset,
+    game: &mut Game,
+    events: &mut Vec<String>,
+) -> bool {
+    settle_levies(rules, game, None, events)
 }
 
 pub(super) fn advance_stock_levy_activation(
@@ -601,14 +611,17 @@ pub(super) fn advance_stock_levy_activation(
             *remaining = remaining.saturating_sub(1);
         }
     }
-    settle_levies(rules, game, Some(actor))
+    let mut events = Vec::new();
+    settle_levies(rules, game, Some(actor), &mut events);
+    events
 }
 
 fn settle_levies(
     rules: &Ruleset,
     game: &mut Game,
     city_state_turn: Option<PlayerId>,
-) -> Vec<String> {
+    events: &mut Vec<String>,
+) -> bool {
     let stock = rules.id == crate::content::STOCK_RULESET_ID;
     let returning: Vec<_> = game
         .systems
@@ -632,7 +645,7 @@ fn settle_levies(
         })
         .map(|(i, _)| i)
         .collect();
-    let mut events = vec![];
+    let changed = !returning.is_empty();
     for i in returning {
         let levy = &game.systems.diplomacy.levies[i];
         let cs = levy.city_state;
@@ -676,7 +689,7 @@ fn settle_levies(
         }
         events.push(format!("City-state {} levy returned", cs.0));
     }
-    events
+    changed
 }
 
 pub(super) fn interrupted_envoy_levy(
