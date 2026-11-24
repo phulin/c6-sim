@@ -90,10 +90,11 @@ impl DualGraph {
                         let Some(canonical) = board.hex(plot) else {
                             continue;
                         };
-                        let dx = ((canonical.q - anchor.q) << 8) - fraction_q;
-                        let dy = ((canonical.r - anchor.r) << 8) - fraction_r;
-                        let diagonal = dx + dy / 2;
-                        let squared = qmul(diagonal, diagonal) + qmul(qmul(dy, dy), 192);
+                        let dx = (canonical.q.wrapping_sub(anchor.q) << 8).wrapping_sub(fraction_q);
+                        let dy = (canonical.r.wrapping_sub(anchor.r) << 8).wrapping_sub(fraction_r);
+                        let diagonal = dx.wrapping_add(dy / 2);
+                        let squared =
+                            qmul(diagonal, diagonal).wrapping_add(qmul(qmul(dy, dy), 192));
                         let distance =
                             ((squared as f32 / Q8_ONE as f32).sqrt() * Q8_ONE as f32) as i32;
                         circle.radius = circle.radius.min(distance);
