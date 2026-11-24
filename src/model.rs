@@ -31,11 +31,13 @@ use std::sync::Arc;
 mod district_slots;
 pub(crate) use district_slots::{DistrictOwnerSlots, DistrictSlotSite};
 pub(crate) mod improvement_ownership;
+mod owner_unit_ids;
 mod plot_entries;
 pub(crate) use plot_entries::MainPlotOccupant;
 mod shared;
 mod treasury;
 pub use improvement_ownership::ImprovementOwnership;
+use owner_unit_ids::{StockOwnerUnitId, StockOwnerUnitIds};
 pub use shared::Shared;
 pub use treasury::Treasury;
 pub(crate) use treasury::{GOLD_Q8_SCALE, stock_q8_from_cents, stock_q8_to_cents};
@@ -1328,6 +1330,8 @@ pub struct UnitStore {
     person_plot_entries: Shared<BTreeMap<u32, PlotEntry>>,
     unplaced: Shared<BTreeMap<UnitId, UnplacedUnit>>,
     owner_rosters: Shared<BTreeMap<PlayerId, Shared<OwnerUnitRoster>>>,
+    /// Saves without this marker have unknown stock allocator histories.
+    stock_owner_unit_ids: bool,
     detached_owner_units: Option<Shared<BTreeSet<UnitId>>>,
     names: Option<Arc<UnitTypeNames>>,
 }
@@ -1346,6 +1350,8 @@ pub(crate) struct UnplacedUnit {
 struct OwnerUnitRoster {
     slots: Vec<Option<OwnerUnitSlot>>,
     released: Vec<usize>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    stock_ids: Option<StockOwnerUnitIds>,
 }
 
 #[derive(Clone, Copy, Debug, Default, Serialize, Deserialize)]
@@ -1394,12 +1400,24 @@ impl<'a> OwnerRosterUnit<'a> {
 }
 
 impl OwnerUnitRoster {
-    fn insert(&mut self, id: UnitId) {
+    fn insert(&mut self, id: UnitId, track_stock_ids: bool) {
         let live = Some(OwnerUnitSlot::Live(id));
-        if let Some(slot) = self.released.pop() {
-            self.slots[slot] = live;
-        } else {
+        let slot = self.released.pop().unwrap_or(self.slots.len());
+        if track_stock_ids {
+            self.stock_ids.get_or_insert_default().register(slot);
+        }
+        if slot == self.slots.len() {
             self.slots.push(live);
+        } else {
+            self.slots[slot] = live;
+        }
+    }
+
+    fn release_slot(&mut self, slot: usize) {
+        self.slots[slot] = None;
+        self.released.push(slot);
+        if let Some(ids) = &mut self.stock_ids {
+            ids.release(slot);
         }
     }
 
@@ -1411,10 +1429,11 @@ impl OwnerUnitRoster {
         else {
             return false;
         };
-        if held.is_none() {
-            self.released.push(slot);
+        if held.is_some() {
+            self.slots[slot] = held;
+        } else {
+            self.release_slot(slot);
         }
-        self.slots[slot] = held;
         true
     }
 }
@@ -1453,8 +1472,7 @@ impl OwnerUnitClose {
                 roster.slots[slot],
                 Some(OwnerUnitSlot::Held { .. } | OwnerUnitSlot::HeldUnplaced { .. })
             ));
-            roster.slots[slot] = None;
-            roster.released.push(slot);
+            roster.release_slot(slot);
         }
     }
 }
@@ -1507,6 +1525,7 @@ impl Serialize for UnitStore {
             3 + usize::from(has_rosters)
                 + usize::from(has_unplaced)
                 + usize::from(has_person_entries)
+                + usize::from(self.stock_owner_unit_ids)
                 + usize::from(self.detached_owner_units.is_some()),
         )?;
         saved.serialize_field("slots", &Slots(&self.store))?;
@@ -1520,6 +1539,9 @@ impl Serialize for UnitStore {
         }
         if has_rosters {
             saved.serialize_field("owner_rosters", &self.owner_rosters)?;
+        }
+        if self.stock_owner_unit_ids {
+            saved.serialize_field("stock_owner_unit_ids", &true)?;
         }
         if let Some(detached) = &self.detached_owner_units {
             saved.serialize_field("detached_owner_units", detached)?;
@@ -1573,6 +1595,8 @@ impl<'de> Deserialize<'de> for UnitStore {
             #[serde(default)]
             owner_rosters: Option<BTreeMap<PlayerId, Shared<OwnerUnitRoster>>>,
             #[serde(default)]
+            stock_owner_unit_ids: bool,
+            #[serde(default)]
             unplaced: Shared<BTreeMap<UnitId, UnplacedUnit>>,
             #[serde(default)]
             detached_owner_units: Option<Shared<BTreeSet<UnitId>>>,
@@ -1584,6 +1608,7 @@ impl<'de> Deserialize<'de> for UnitStore {
             plot_entries,
             person_plot_entries,
             owner_rosters,
+            stock_owner_unit_ids,
             detached_owner_units,
             unplaced,
         } = Saved::deserialize(deserializer)?;
@@ -1617,7 +1642,10 @@ impl<'de> Deserialize<'de> for UnitStore {
             // Allocate their live units in stable ID order.
             let mut rosters: BTreeMap<PlayerId, Shared<OwnerUnitRoster>> = BTreeMap::new();
             for (id, slot) in store.iter() {
-                rosters.entry(slot.unit.owner).or_default().insert(id);
+                rosters
+                    .entry(slot.unit.owner)
+                    .or_default()
+                    .insert(id, false);
             }
             rosters
         });
@@ -1626,6 +1654,7 @@ impl<'de> Deserialize<'de> for UnitStore {
             last_plot_entry,
             person_plot_entries: person_plot_entries.into(),
             owner_rosters: owner_rosters.into(),
+            stock_owner_unit_ids,
             detached_owner_units,
             unplaced,
             names: None,
@@ -1642,6 +1671,34 @@ impl UnitStore {
         Self::default()
     }
 
+    pub(crate) fn new_stock() -> Self {
+        Self {
+            stock_owner_unit_ids: true,
+            ..Self::default()
+        }
+    }
+
+    pub(crate) fn tracks_stock_owner_unit_ids(&self) -> bool {
+        self.stock_owner_unit_ids
+    }
+
+    fn register_owner_slot(&mut self, owner: PlayerId, id: UnitId) {
+        let track_stock_ids = self.tracks_stock_owner_unit_ids();
+        self.owner_rosters
+            .entry(owner)
+            .or_default()
+            .insert(id, track_stock_ids);
+    }
+
+    /// The stock ID word for a unit's current registration when its allocator history is known.
+    pub(crate) fn stock_owner_unit_id(&self, id: UnitId) -> Option<StockOwnerUnitId> {
+        let owner = self
+            .get(id)
+            .map(|unit| unit.owner)
+            .or_else(|| self.unplaced(id).map(|unit| unit.owner))?;
+        self.owner_rosters.get(&owner)?.stock_id(id)
+    }
+
     pub fn insert(&mut self, mut unit: Unit) -> UnitId {
         if let Some(names) = &self.names {
             unit.kind.bind(names);
@@ -1656,13 +1713,13 @@ impl UnitStore {
             }
             .into(),
         );
-        self.owner_rosters.entry(owner).or_default().insert(id);
+        self.register_owner_slot(owner, id);
         id
     }
 
     pub(crate) fn insert_unplaced(&mut self, unit: UnplacedUnit) -> UnitId {
         let id = self.store.reserve();
-        self.owner_rosters.entry(unit.owner).or_default().insert(id);
+        self.register_owner_slot(unit.owner, id);
         self.unplaced.insert(id, unit);
         id
     }
@@ -1770,6 +1827,7 @@ impl UnitStore {
                 || roster.slots.is_empty()
                 || released.len() != roster.released.len()
                 || released.iter().any(|&slot| slot >= roster.slots.len())
+                || !roster.stock_ids_valid(self.stock_owner_unit_ids)
             {
                 return false;
             }
@@ -1848,7 +1906,7 @@ impl UnitStore {
                     facts,
                 });
                 self.release_owner_slot(owner, id, held);
-                self.owner_rosters.entry(recipient).or_default().insert(id);
+                self.register_owner_slot(recipient, id);
                 if stock {
                     // Stock ownership transfers replace the unit at its current plot.
                     self.place(id, plot);
@@ -1900,7 +1958,7 @@ impl UnitStore {
             .is_some_and(|units| units.remove(&id))
             && let Some(owner) = self.get(id).map(|unit| unit.owner)
         {
-            self.owner_rosters.entry(owner).or_default().insert(id);
+            self.register_owner_slot(owner, id);
         }
     }
 

@@ -39,8 +39,10 @@ pub fn validate_game(rules: &Ruleset, game: &Game) -> Result<(), String> {
     )?;
     validate_players(rules, game)?;
     require(
-        game.units
-            .owner_rosters_valid(|owner| game.players.contains(owner)),
+        (!game.units.tracks_stock_owner_unit_ids() || rules.id == crate::content::STOCK_RULESET_ID)
+            && game
+                .units
+                .owner_rosters_valid(|owner| game.players.contains(owner)),
         "invalid owner-local unit roster",
     )?;
     for owner in game.players.ids() {
