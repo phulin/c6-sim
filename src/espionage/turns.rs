@@ -6,6 +6,7 @@ pub(super) fn kill(rules: &Ruleset, game: &mut Game, id: UnitId) {
 
 pub(crate) fn unit_removed(game: &mut Game, id: UnitId) {
     game.systems.espionage.spies.remove(&id);
+    game.systems.espionage.forget_stock_deployment(id);
     game.systems
         .espionage
         .pursuit
@@ -470,18 +471,6 @@ pub fn on_player_turn(rules: &Ruleset, game: &mut Game, actor: PlayerId) -> Vec<
     events
 }
 
-fn stock_deployment(spy: &Spy) -> Option<(CityId, PlayerId, u32)> {
-    match spy.status {
-        MissionState::Traveling {
-            city,
-            owner,
-            due,
-            journey: Some(Journey::StockDeployment),
-        } => Some((city, owner, due)),
-        _ => None,
-    }
-}
-
 pub(crate) fn settle_opening_deployments(
     rules: &Ruleset,
     game: &mut Game,
@@ -490,13 +479,19 @@ pub(crate) fn settle_opening_deployments(
     if !travel::stock(rules) || game.players.get(actor).is_none_or(|player| !player.alive) {
         return vec![];
     }
-    let deployments: Vec<_> = game
-        .systems
-        .espionage
+    let state = &game.systems.espionage;
+    let recorded: BTreeSet<_> = state.stock_deployment_order.iter().copied().collect();
+    // An older snapshot's departures precede any departures recorded after loading it.
+    let deployments: Vec<_> = state
         .spies
-        .iter()
-        .filter(|(id, spy)| spy.owner == actor && own_spy(game, actor, **id))
-        .filter_map(|(&id, spy)| Some((id, stock_deployment(spy)?)))
+        .keys()
+        .filter(|id| !recorded.contains(id))
+        .chain(&state.stock_deployment_order)
+        .filter_map(|&id| {
+            let spy = state.spies.get(&id)?;
+            let deployment = stock_deployment(spy)?;
+            (spy.owner == actor && own_spy(game, actor, id)).then_some((id, deployment))
+        })
         .collect();
     let mut events = vec![];
     for (id, (city, host, due)) in deployments {
@@ -532,6 +527,7 @@ fn establish(
         restore_stock_selections(game, id);
     }
     game.units.reattach_owner_slot(id);
+    game.systems.espionage.forget_stock_deployment(id);
     game.systems.espionage.spies.get_mut(&id).unwrap().status = MissionState::Ready { city, owner };
     refresh(rules, game, id, city);
     events.push(format!("spy {} established", id.0));
@@ -701,6 +697,14 @@ pub fn on_round(rules: &Ruleset, game: &mut Game) -> Vec<String> {
 
 pub fn validate_state(rules: &Ruleset, game: &Game) -> Result<(), String> {
     let state = &game.systems.espionage;
+    let mut deployments = BTreeSet::new();
+    if state.stock_deployment_order.iter().any(|&id| {
+        !travel::stock(rules)
+            || !deployments.insert(id)
+            || state.spies.get(&id).and_then(stock_deployment).is_none()
+    }) {
+        return Err("invalid stock Spy deployment order".into());
+    }
     let detached = game.units.detached_owner_units();
     if detached.is_some_and(|ids| {
         ids.iter().any(|id| {

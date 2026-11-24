@@ -39,9 +39,15 @@ pub struct State {
     stock_promotion_selections: BTreeMap<PlayerId, BTreeMap<Promotion, u32>>,
     #[serde(skip_serializing_if = "BTreeMap::is_empty")]
     stock_escape_plots: BTreeMap<UnitId, PlotId>,
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    stock_deployment_order: Vec<UnitId>,
 }
 
 impl State {
+    fn forget_stock_deployment(&mut self, id: UnitId) {
+        self.stock_deployment_order.retain(|&spy| spy != id);
+    }
+
     pub(crate) fn owned_spy(&self, actor: PlayerId, id: UnitId) -> Option<&Spy> {
         self.spies.get(&id).filter(|spy| spy.owner == actor)
     }
@@ -603,6 +609,7 @@ pub(crate) fn return_home(game: &mut Game, spy: UnitId) {
     game.systems.espionage.pursuit.remove(&spy);
     game.systems.espionage.siphon_estimates.remove(&spy);
     game.systems.espionage.stock_escape_plots.remove(&spy);
+    game.systems.espionage.forget_stock_deployment(spy);
     if released_owner.is_some() {
         let spy_state = game.systems.espionage.spies.get_mut(&spy).unwrap();
         spy_state.promotion_pending = false;
@@ -630,6 +637,18 @@ fn off_map_status(status: &MissionState) -> bool {
     )
 }
 
+fn stock_deployment(spy: &Spy) -> Option<(CityId, PlayerId, u32)> {
+    match spy.status {
+        MissionState::Traveling {
+            city,
+            owner,
+            due,
+            journey: Some(Journey::StockDeployment),
+        } => Some((city, owner, due)),
+        _ => None,
+    }
+}
+
 pub(crate) fn restore_legacy_detached_spies(rules: &Ruleset, game: &mut Game) {
     if travel::stock(rules) {
         let off_map = game
@@ -646,6 +665,10 @@ fn send_off_map(game: &mut Game, spy: UnitId) {
     if game.ruleset_id == crate::content::STOCK_RULESET_ID {
         let facts = crate::lifecycle::held_unit_facts(game, spy);
         game.units.detach_owner_slot(spy, Some(facts));
+        let state = &mut game.systems.espionage;
+        if stock_deployment(&state.spies[&spy]).is_some() {
+            state.stock_deployment_order.push(spy);
+        }
     }
 }
 

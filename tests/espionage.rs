@@ -412,6 +412,12 @@ fn end_activation(sim: &mut Simulator) -> Report {
 }
 
 fn deploy_spy(sim: &mut Simulator, destination: CityId) -> UnitId {
+    let spy = add_spy_for_travel(sim, destination);
+    travel_spy(sim, spy, destination);
+    spy
+}
+
+fn add_spy_for_travel(sim: &mut Simulator, destination: CityId) -> UnitId {
     let actor = sim.game.active_player;
     let city = sim.game.cities.get(destination).unwrap();
     let (host, target) = (city.owner, city.plot);
@@ -432,13 +438,16 @@ fn deploy_spy(sim: &mut Simulator, destination: CityId) -> UnitId {
         ..Default::default()
     });
     player.units.push(spy);
+    spy
+}
+
+fn travel_spy(sim: &mut Simulator, spy: UnitId, destination: CityId) {
     let order = EngineCommand::System(SystemCommand::Espionage(Command::Travel {
         spy,
         city: destination,
     }));
     assert!(sim.player_view().unwrap().allows(&order).unwrap());
-    sim.execute(actor, order).unwrap();
-    spy
+    sim.execute(sim.game.active_player, order).unwrap();
 }
 
 fn prepare_spy_diplomacy(sim: &mut Simulator) {
@@ -915,6 +924,72 @@ fn stock_deployment_keeps_one_off_map_timer_and_replays_at_owner_opening() {
 }
 
 #[test]
+fn stock_deployments_due_together_restore_in_departure_order_after_reload() {
+    let owner = PlayerId(0);
+    let (mut sim, city, _) = siphon_fixture(2, PlayerId(1));
+    let earlier_id = add_spy_for_travel(&mut sim, city);
+    let later_id = deploy_spy(&mut sim, city);
+    travel_spy(&mut sim, earlier_id, city);
+    let status = &sim.game.systems.espionage.spies[&later_id].status;
+    let MissionState::Traveling { due, .. } = *status else {
+        panic!("expected a stock deployment");
+    };
+    assert_eq!(
+        sim.game.systems.espionage.spies[&earlier_id].status,
+        *status
+    );
+
+    let saved = sim.snapshot_json().unwrap();
+    let mut loaded = Simulator::from_snapshot_json(sim.rules.clone(), &saved).unwrap();
+    let mut legacy: serde_json::Value = serde_json::from_str(&saved).unwrap();
+    legacy["game"]["systems"]["espionage"]
+        .as_object_mut()
+        .unwrap()
+        .remove("stock_deployment_order");
+    let mut legacy = Simulator::from_snapshot_json(sim.rules.clone(), &legacy.to_string()).unwrap();
+    let established = |id: UnitId| format!("spy {} established", id.0);
+    let finish = |sim: &mut Simulator| {
+        for _ in 0..8 {
+            let report = end_activation(sim);
+            let events: Vec<_> = report
+                .events
+                .into_iter()
+                .filter(|event| event.starts_with("spy ") && event.ends_with(" established"))
+                .collect();
+            if sim.game.turn == due && sim.game.active_player == owner {
+                let wire = serde_json::to_value(&sim.game).unwrap();
+                assert!(
+                    wire["systems"]["espionage"]
+                        .get("stock_deployment_order")
+                        .is_none()
+                );
+                return (events, wire["units"]["owner_rosters"]["0"]["slots"].clone());
+            }
+            assert!(events.is_empty());
+        }
+        panic!("owner never reached the recorded deployment turn");
+    };
+    let expected = (
+        vec![established(later_id), established(earlier_id)],
+        // The original slots were released in ascending order and are reused from the end.
+        serde_json::json!([earlier_id, later_id]),
+    );
+    assert_eq!(finish(&mut sim), expected);
+    assert_eq!(finish(&mut loaded), expected);
+    assert_eq!(
+        sim.snapshot_json().unwrap(),
+        loaded.snapshot_json().unwrap()
+    );
+    assert_eq!(
+        finish(&mut legacy),
+        (
+            vec![established(earlier_id), established(later_id)],
+            serde_json::json!([later_id, earlier_id]),
+        ),
+    );
+}
+
+#[test]
 fn zero_turn_stock_deployment_to_own_city_waits_for_next_opening() {
     let actor = PlayerId(0);
     let (mut sim, home, district) = siphon_fixture(2, actor);
@@ -1114,6 +1189,17 @@ fn stock_deployment_handles_lost_destination_before_due() {
         Command::Travel { spy, city: away },
     );
     assert_eq!(upkeep(&game), opening_upkeep - spy_upkeep);
+
+    let mut canceled = game.clone();
+    canceled.players.get_mut(PlayerId(1)).unwrap().alive = false;
+    espionage::reconcile(&rules, &mut canceled);
+    assert_eq!(
+        canceled.systems.espionage.spies[&spy].status,
+        MissionState::Home
+    );
+    assert_eq!(upkeep(&canceled), opening_upkeep);
+    espionage::validate_state(&rules, &canceled).unwrap();
+
     let barbarian = game
         .players
         .iter()
@@ -1137,6 +1223,8 @@ fn stock_deployment_handles_lost_destination_before_due() {
         espionage::validate_state(&rules, &loaded).unwrap();
         loaded.turn += 1;
         espionage::on_player_turn(&rules, &mut loaded, actor);
+        let wire = serde_json::to_value(&loaded.systems.espionage).unwrap();
+        assert!(wire.get("stock_deployment_order").is_none());
         if let Some(city) = capital {
             assert!(loaded.units.contains(spy));
             assert_eq!(upkeep(&loaded), opening_upkeep);
@@ -2092,6 +2180,8 @@ fn stock_escape_matches_the_police_district_exactly_and_returns_on_owner_opening
                 journey: Some(Journey::StockDeployment),
             };
             assert_eq!(game.systems.espionage.spies[&spy].status, traveling);
+            let wire = serde_json::to_value(&game.systems.espionage).unwrap();
+            assert_eq!(wire["stock_deployment_order"], serde_json::json!([spy]));
             let roster = serde_json::to_value(&game.units).unwrap();
             assert_eq!(roster["detached_owner_units"], serde_json::json!([spy]));
             game.turn = due - 1;
