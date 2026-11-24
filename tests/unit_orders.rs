@@ -121,6 +121,16 @@ fn activate(sim: &mut Simulator) {
         }
     }
 }
+
+fn end_free_cities_turn(sim: &mut Simulator) {
+    let free_cities = sim.game.active_player;
+    assert_eq!(
+        sim.game.players.get(free_cities).unwrap().kind,
+        PlayerKind::FreeCities
+    );
+    sim.execute(free_cities, Command::EndTurn).unwrap();
+}
+
 #[test]
 fn persistence_rest_and_wake_are_independent_of_activation_budgets() {
     for order in [
@@ -409,6 +419,8 @@ fn zero_move_fortify_keeps_its_queue_through_the_next_activation() {
         }
     );
     sim.execute(PlayerId(1), Command::EndTurn).unwrap();
+    end_free_cities_turn(&mut sim);
+    assert_eq!(sim.game.active_player, OWNER);
     assert_eq!(standing_order(&sim, unit), awake_with_queue);
     assert!(!sim.game.units.get(unit).unwrap().movement.is_empty());
     assert!(sim.validate(OWNER, &wake).is_err());
@@ -492,6 +504,7 @@ fn skip_turn_releases_at_round_close_even_before_the_owner_activates() {
     let snapshot = sim.snapshot_json().unwrap();
     let mut sim = Simulator::from_snapshot_json(sim.rules.clone(), &snapshot).unwrap();
     sim.execute(PlayerId(2), Command::EndTurn).unwrap();
+    end_free_cities_turn(&mut sim);
     assert_eq!(sim.game.active_player, OWNER);
     assert_eq!(standing_order(&sim, unit), StandingOrder::None);
     assert!(sim.game.units.get(unit).unwrap().movement.is_empty());
@@ -1094,6 +1107,7 @@ fn healing_completes_fortify_at_round_close_and_rest_and_repair_at_owner_start()
     }
 
     sim.execute(PlayerId(2), Command::EndTurn).unwrap();
+    end_free_cities_turn(&mut sim);
     assert_eq!(sim.game.active_player, OWNER);
     let healed = sim.game.units.get(warrior).unwrap();
     assert_eq!(healed.hp, 100);
@@ -2250,6 +2264,7 @@ fn alert_start_uses_current_surface_sight_before_decisions_are_published() {
     add(&mut sim, OWNER, "scout", adjacent);
     assert!(!enemy_disclosed(&sim, enemy));
     sim.execute(rival, Command::EndTurn).unwrap();
+    end_free_cities_turn(&mut sim);
     assert_eq!(sim.game.active_player, OWNER);
     assert!(enemy_disclosed(&sim, enemy));
     assert_eq!(standing_order(&sim, observer), StandingOrder::None);
@@ -2434,6 +2449,7 @@ fn alert_checks_hostile_movement_at_the_owners_next_activation() {
     assert_eq!(sim.game.active_player, PlayerId(1));
     assert_eq!(report.next_player, Some(PlayerId(1)));
     sim.execute(PlayerId(1), Command::EndTurn).unwrap();
+    end_free_cities_turn(&mut sim);
     assert_eq!(sim.game.active_player, OWNER);
     assert!(sim.game.units.get(observer).unwrap().needs_orders());
 }
