@@ -2945,17 +2945,19 @@ pub fn trade_capacity(rules: &Ruleset, game: &Game, actor: PlayerId) -> usize {
 /// Production-only bonuses are evaluated against the selected item, so unit policies
 /// cannot multiply unrelated city yields or district construction.
 pub fn production_yield(rules: &Ruleset, game: &Game, city: CityId, base: i32) -> i32 {
-    let percent = production_percent(rules, game, city);
     if game
         .cities
         .get(city)
         .and_then(|c| c.production.as_ref())
         .is_some_and(|item| crate::fortifications::recovery(rules, item))
     {
+        let percent = production_percent(rules, game, city);
         let work = crate::fortifications::modified_repair_work(rules, game, city, base, percent);
         crate::fortifications::repair_work_hundredths(work)
+    } else if rules.id == crate::content::STOCK_RULESET_ID {
+        stock_production_work_rate(rules, game, city).quote(base)
     } else {
-        production_work_rate(rules, game, city, percent).quote(base)
+        crate::production::WorkRate::Authored(production_percent(rules, game, city)).quote(base)
     }
 }
 
@@ -2965,10 +2967,19 @@ pub(crate) fn production_work_rate(
     city: CityId,
     authored_percent: i64,
 ) -> crate::production::WorkRate {
-    use crate::production::{WorkRate, government_factor_q8, mul_q8, percent_q8};
-    if rules.id != crate::content::STOCK_RULESET_ID {
-        return WorkRate::Authored(authored_percent);
+    if rules.id == crate::content::STOCK_RULESET_ID {
+        stock_production_work_rate(rules, game, city)
+    } else {
+        crate::production::WorkRate::Authored(authored_percent)
     }
+}
+
+fn stock_production_work_rate(
+    rules: &Ruleset,
+    game: &Game,
+    city: CityId,
+) -> crate::production::WorkRate {
+    use crate::production::{WorkRate, government_factor_q8, mul_q8, percent_q8};
     let Some(c) = game.cities.get(city) else {
         return WorkRate::Stock(0);
     };
