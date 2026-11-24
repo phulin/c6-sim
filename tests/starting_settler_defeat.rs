@@ -223,7 +223,9 @@ fn coastal_capture_preserves_the_settlers_founding_rights() {
     let mut sim = fixture(Ruleset::stock());
     let target = starting_unit(&sim, RIVAL, "settler");
     let ship = starting_unit(&sim, ACTOR, "warrior");
-    sim.game.units.get_mut(ship).unwrap().kind = "privateer".into();
+    let raider = sim.game.units.get_mut(ship).unwrap();
+    raider.kind = "privateer".into();
+    raider.movement = MovementPoints::from_whole(3);
     sim.game.board.get_mut(APPROACH).unwrap().terrain = Terrain::Coast;
     refresh_visibility(&sim.rules, &mut sim.game);
     sim.execute(

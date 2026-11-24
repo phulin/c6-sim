@@ -374,11 +374,11 @@ fn actual_city_attack_and_air_encounter_share_without_extra_rng() {
     assert_eq!(sim.game.rng, expected_rng);
 }
 #[test]
-fn coastal_infrastructure_raid_shares_base_and_scaled_loot_once() {
+fn coastal_infrastructure_raid_shares_pillage_and_credits_scaled_loot_to_the_raider() {
     use c6_sim::{engine, systems::SystemCommand};
     use std::sync::Arc;
 
-    for (saved_speed, loot) in [(0, 5000), (67, 3350), (300, 15000)] {
+    for (saved_speed, loot) in [(0, 5000), (67, 3300), (300, 15000)] {
         let (mut r, mut g) = fixture();
         r.policies.retain(|key, _| key == "raid");
         g.systems.environment.speed_percent = saved_speed;
@@ -428,17 +428,17 @@ fn coastal_infrastructure_raid_shares_base_and_scaled_loot_once() {
         }));
         sim.execute(actor, c.clone()).unwrap();
         assert!(sim.execute(actor, c).is_err());
-        for (id, before) in [actor, ally].into_iter().zip(before) {
+        for ((id, before), bonus) in [actor, ally].into_iter().zip(before).zip([loot, 0]) {
             assert_eq!(
                 sim.game.players.get(id).unwrap().gold.cents() - before,
-                base_gold + loot
+                base_gold + bonus
             );
         }
     }
 }
 
 #[test]
-fn coastal_tribal_village_reward_is_independent_of_loot() {
+fn coastal_tribal_village_awards_loot_in_addition_to_the_village_reward() {
     use c6_sim::{engine, systems::SystemCommand};
     use std::sync::Arc;
 
@@ -474,7 +474,7 @@ fn coastal_tribal_village_reward_is_independent_of_loot() {
     assert!(!promoted.game.systems.npc.villages.contains(&village));
     assert_eq!(
         promoted.game.players.get(actor).unwrap().gold.cents(),
-        plain.game.players.get(actor).unwrap().gold.cents()
+        plain.game.players.get(actor).unwrap().gold.cents() + 15000
     );
 }
 #[test]

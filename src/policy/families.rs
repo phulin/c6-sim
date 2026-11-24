@@ -1437,7 +1437,7 @@ mod tests {
             .board
             .neighbors(sea)
             .into_iter()
-            .find(vacant)
+            .find(|&plot| vacant(&plot) && sim.game.board.get(plot).unwrap().owner.is_none())
             .unwrap();
         let sea_tile = sim.game.board.get_mut(sea).unwrap();
         *sea_tile = Plot {
@@ -1445,9 +1445,7 @@ mod tests {
             terrain: Terrain::Coast,
             ..Default::default()
         };
-        let village_tile = sim.game.board.get_mut(village).unwrap();
-        *village_tile = Plot {
-            owner: village_tile.owner,
+        *sim.game.board.get_mut(village).unwrap() = Plot {
             terrain: Terrain::Grassland,
             ..Default::default()
         };
@@ -1457,7 +1455,7 @@ mod tests {
             plot: sea,
             kind: "privateer".into(),
             hp: 100,
-            movement: crate::MovementPoints::ONE,
+            movement: crate::MovementPoints::from_whole(3),
             ..Default::default()
         });
         sim.game.players.get_mut(actor).unwrap().units.push(raider);

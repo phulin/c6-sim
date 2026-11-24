@@ -107,7 +107,7 @@ impl<'a> Orders<'a> {
             return true;
         }
         if unit.movement.is_empty() {
-            return false;
+            return self.stock_raid(id).is_some();
         }
         if crate::civilization::complete::can_coastal_raid(self.rules, self.game, id)
             || unit.kind == "military_engineer"
@@ -144,6 +144,7 @@ impl<'a> Orders<'a> {
         self.escort_options(id, unit, &mut options.known);
         options.escort_count = options.known.len();
         if unit.movement.is_empty() {
+            self.stock_coastal(id, unit.plot, &mut options);
             return options;
         }
         options.paradrop = paradrop::borrowed_options(
@@ -162,14 +163,12 @@ impl<'a> Orders<'a> {
                 .map(|work| Command::Engineer { unit: id, work }),
         );
         self.formation_options(id, unit, &mut options.known);
-        let coastal = crate::civilization::complete::can_coastal_raid(self.rules, self.game, id);
-        let adjacent = if coastal {
-            self.game.board.neighbors(unit.plot)
-        } else {
-            Vec::new()
-        };
-        for &plot in &adjacent {
-            self.coastal(id, plot, &mut options);
+        if self.rules.id == crate::content::STOCK_RULESET_ID {
+            self.stock_coastal(id, unit.plot, &mut options);
+        } else if crate::civilization::complete::can_coastal_raid(self.rules, self.game, id) {
+            for plot in self.game.board.neighbors(unit.plot) {
+                self.coastal(id, plot, &mut options);
+            }
         }
         options.after_capture.extend(
             self.jump_targets(id, unit)
@@ -195,6 +194,16 @@ impl<'a> Orders<'a> {
                 self.tile(state.plot)
                     .is_some_and(|tile| self.repair_allowed(state, tile, target))
             }),
+            Command::CoastalRaid {
+                unit,
+                plot,
+                ref target,
+            } if self.rules.id == crate::content::STOCK_RULESET_ID => {
+                self.stock_raid(unit)
+                    .and_then(|raid| self.stock_coastal_target(&raid, plot))
+                    .as_ref()
+                    == Some(target)
+            }
             Command::CoastalRaid {
                 unit,
                 plot,
@@ -621,6 +630,54 @@ impl<'a> Orders<'a> {
     fn coastal_tile(&self, plot: PlotId) -> Option<&'a Plot> {
         self.tile(plot)
             .filter(|tile| self.visible(plot) && coastal::land_target(tile))
+    }
+
+    fn stock_raid(&self, id: UnitId) -> Option<coastal::StockRaid<'a>> {
+        (self.rules.id == crate::content::STOCK_RULESET_ID)
+            .then(|| coastal::StockRaid::ready(self.rules, self.game, self.actor, id))
+            .flatten()
+    }
+
+    fn stock_coastal_target(
+        &self,
+        raid: &coastal::StockRaid<'a>,
+        plot: PlotId,
+    ) -> Option<PillageTarget> {
+        let tile = self.coastal_tile(plot)?;
+        if raid.has_standalone_great_person(plot) {
+            return None;
+        }
+        raid.target(plot, tile, |id, unit| {
+            unit.owner == self.actor
+                || self.sightings.map_or_else(
+                    || visibility::unit_visible(self.rules, self.game, self.actor, id),
+                    |sightings| {
+                        sightings.units.current(id).is_some_and(|contact| {
+                            contact.plot == plot
+                                && contact.owner == unit.owner
+                                && contact.kind == unit.kind
+                        })
+                    },
+                )
+        })
+        .filter(|target| !raid.requires_retreat(target))
+    }
+
+    fn stock_coastal(&self, unit: UnitId, source: PlotId, options: &mut UnitOptions) {
+        let Some(raid) = self.stock_raid(unit) else {
+            return;
+        };
+        for plot in self.game.board.neighbors(source) {
+            let Some(target) = self.stock_coastal_target(&raid, plot) else {
+                continue;
+            };
+            let orders = if matches!(target, PillageTarget::District | PillageTarget::Building(_)) {
+                &mut options.known
+            } else {
+                &mut options.after_capture
+            };
+            orders.push(Command::CoastalRaid { unit, plot, target });
+        }
     }
 
     fn coastal_target_allowed(&self, plot: PlotId, tile: &Plot, target: &PillageTarget) -> bool {

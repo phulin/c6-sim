@@ -1119,13 +1119,8 @@ fn direct_and_coastal_pillage_credit_installed_passage_when_the_family_has_no_aw
         set_passage(&mut sim, false);
         let choices = district_choices(&sim.player_view().unwrap(), unit);
         let valid = sim.validate(ACTOR, &tactical(building.clone())).is_ok();
-        if coastal {
-            assert!(choices.is_empty());
-            assert!(!valid);
-        } else {
-            assert_eq!(choices, std::slice::from_ref(&building));
-            assert!(valid);
-        }
+        assert_eq!(choices, std::slice::from_ref(&building));
+        assert!(valid);
         set_passage(&mut sim, true);
 
         let before = [ACTOR, ally].map(|id| sim.game.players.get(id).unwrap().gold.cents());
@@ -1259,10 +1254,322 @@ fn coastal_raids_use_actual_prerequisites_and_visible_guards() {
     sim.execute(ACTOR, tactical(university)).unwrap();
     assert_eq!(sim.game.units.get(unit).unwrap().plot, ORIGIN);
     assert_eq!(sim.game.rng, before);
+    assert!(district_choices(&sim.player_view().unwrap(), unit).is_empty());
+    sim.game.units.get_mut(unit).unwrap().movement = MovementPoints::from_whole(4);
     assert_eq!(
         district_choices(&sim.player_view().unwrap(), unit),
         [library]
     );
+}
+
+fn assert_coastal_admission(
+    sim: &Simulator,
+    unit: UnitId,
+    plot: PlotId,
+    target: PillageTarget,
+    expected: bool,
+) {
+    let command = tactical(Command::CoastalRaid { unit, plot, target });
+    let view = sim.player_view().unwrap();
+    assert_eq!(
+        view.tactical_options(unit)
+            .iter()
+            .any(|family| family.choices.contains(&command)),
+        expected
+    );
+    assert_eq!(view.allows(&command).unwrap(), expected);
+    assert_eq!(sim.validate(ACTOR, &command).is_ok(), expected);
+}
+
+#[test]
+fn stock_coastal_raid_uses_the_current_movement_allowance_and_corsair_ability() {
+    let mut sim = fixture();
+    let plot = sim.game.board.neighbors(ORIGIN)[0];
+    let unit = add_unit(&mut sim.game, ACTOR, "privateer", ORIGIN);
+    let tile = sim.game.board.get_mut(plot).unwrap();
+    tile.improvement = Some(Improvement {
+        kind: "mine".into(),
+        pillaged: false,
+    });
+    tile.road = RouteTier::Ancient;
+    refresh_visibility(&sim.rules, &mut sim.game);
+
+    let improvement = PillageTarget::Improvement;
+    assert_coastal_admission(&sim, unit, plot, improvement.clone(), false);
+    sim.game.board.get_mut(ORIGIN).unwrap().terrain = Terrain::Coast;
+    refresh_visibility(&sim.rules, &mut sim.game);
+    for (quarters, expected) in [(0, false), (8, false), (11, false), (12, true)] {
+        sim.game.units.get_mut(unit).unwrap().movement = MovementPoints::from_quarters(quarters);
+        assert_coastal_admission(&sim, unit, plot, improvement.clone(), expected);
+    }
+    assert_coastal_admission(&sim, unit, plot, PillageTarget::Route, false);
+    Arc::make_mut(&mut sim.rules)
+        .units
+        .get_mut("privateer")
+        .unwrap()
+        .movement = 2;
+    sim.game.units.get_mut(unit).unwrap().movement = MovementPoints::from_whole(2);
+    assert_coastal_admission(&sim, unit, plot, improvement.clone(), true);
+
+    let command = tactical(Command::CoastalRaid {
+        unit,
+        plot,
+        target: improvement.clone(),
+    });
+    let corsair = sim.game.units.get_mut(unit).unwrap();
+    corsair.kind = "barbary_corsair".into();
+    corsair.movement = MovementPoints::ZERO;
+    refresh_visibility(&sim.rules, &mut sim.game);
+    assert_coastal_admission(&sim, unit, plot, improvement.clone(), true);
+    for movement in [MovementPoints::ZERO, MovementPoints::ONE] {
+        sim.game.units.get_mut(unit).unwrap().movement = movement;
+        sim.game
+            .board
+            .get_mut(plot)
+            .unwrap()
+            .improvement
+            .as_mut()
+            .unwrap()
+            .pillaged = false;
+        refresh_visibility(&sim.rules, &mut sim.game);
+        sim.execute(ACTOR, command.clone()).unwrap();
+        let raider = sim.game.units.get(unit).unwrap();
+        assert_eq!(raider.movement, movement);
+        assert_eq!(raider.attacks_remaining, 1);
+        assert_eq!(raider.plot, ORIGIN);
+        assert!(
+            sim.game
+                .board
+                .get(plot)
+                .unwrap()
+                .improvement
+                .as_ref()
+                .unwrap()
+                .pillaged
+        );
+    }
+}
+
+#[test]
+fn stock_coastal_raid_selects_the_first_hostile_noncombat_occupant() {
+    let mut sim = fixture_with_players(3);
+    let plot = sim.game.board.neighbors(ORIGIN)[0];
+    sim.game.board.get_mut(ORIGIN).unwrap().terrain = Terrain::Coast;
+    let ship = add_unit(&mut sim.game, ACTOR, "privateer", ORIGIN);
+    let support = add_unit(&mut sim.game, ENEMY, "battering_ram", plot);
+    let builder = add_unit(&mut sim.game, ENEMY, "builder", plot);
+    let tile = sim.game.board.get_mut(plot).unwrap();
+    tile.owner = Some(PlayerId(2));
+    tile.improvement = Some(Improvement {
+        kind: "mine".into(),
+        pillaged: false,
+    });
+    refresh_visibility(&sim.rules, &mut sim.game);
+
+    assert_coastal_admission(&sim, ship, plot, PillageTarget::Civilian(builder), false);
+    assert_coastal_admission(&sim, ship, plot, PillageTarget::Improvement, false);
+    assert_coastal_admission(&sim, ship, plot, PillageTarget::Civilian(support), true);
+    sim.execute(
+        ACTOR,
+        tactical(Command::CoastalRaid {
+            unit: ship,
+            plot,
+            target: PillageTarget::Civilian(support),
+        }),
+    )
+    .unwrap();
+    assert!(!sim.game.units.contains(support));
+    assert!(sim.game.units.contains(builder));
+    sim.game.units.get_mut(ship).unwrap().movement = MovementPoints::from_whole(3);
+    refresh_visibility(&sim.rules, &mut sim.game);
+    assert_coastal_admission(&sim, ship, plot, PillageTarget::Civilian(builder), true);
+    sim.execute(
+        ACTOR,
+        tactical(Command::CoastalRaid {
+            unit: ship,
+            plot,
+            target: PillageTarget::Civilian(builder),
+        }),
+    )
+    .unwrap();
+    assert!(!sim.game.units.contains(builder));
+    assert!(sim.game.units.get(ship).unwrap().movement.is_empty());
+    assert!(
+        !sim.game
+            .board
+            .get(plot)
+            .unwrap()
+            .improvement
+            .as_ref()
+            .unwrap()
+            .pillaged
+    );
+}
+
+#[test]
+fn stock_coastal_raid_keeps_hidden_targets_out_of_player_options() {
+    let mut sim = fixture();
+    let plot = sim.game.board.neighbors(ORIGIN)[0];
+    sim.game.board.get_mut(ORIGIN).unwrap().terrain = Terrain::Coast;
+    let ship = add_unit(&mut sim.game, ACTOR, "privateer", ORIGIN);
+    sim.game.board.get_mut(plot).unwrap().improvement = Some(Improvement {
+        kind: "mine".into(),
+        pillaged: false,
+    });
+    refresh_visibility(&sim.rules, &mut sim.game);
+    let target = PillageTarget::Improvement;
+    assert_coastal_admission(&sim, ship, plot, target.clone(), true);
+    sim.game
+        .players
+        .get_mut(ACTOR)
+        .unwrap()
+        .visible
+        .remove(&plot);
+
+    let command = tactical(Command::CoastalRaid {
+        unit: ship,
+        plot,
+        target,
+    });
+    let view = sim.player_view().unwrap();
+    assert!(view.tactical_options(ship).is_empty());
+    assert!(!view.allows(&command).unwrap());
+    sim.validate(ACTOR, &command).unwrap();
+}
+
+#[test]
+fn stock_coastal_raid_can_loot_a_neutral_airstrip_without_a_pillage_award() {
+    let mut sim = fixture();
+    Arc::make_mut(&mut sim.rules)
+        .improvements
+        .get_mut("airstrip")
+        .unwrap()
+        .can_pillage = false;
+    let plot = sim.game.board.neighbors(ORIGIN)[0];
+    sim.game.board.get_mut(ORIGIN).unwrap().terrain = Terrain::Coast;
+    let ship = add_unit(&mut sim.game, ACTOR, "privateer", ORIGIN);
+    sim.game
+        .units
+        .get_mut(ship)
+        .unwrap()
+        .promotions
+        .insert("loot".into());
+    sim.game.systems.environment.speed_percent = 67;
+    sim.game.diplomacy.relation_mut(ACTOR, ENEMY).at_war = false;
+    sim.game.board.get_mut(plot).unwrap().improvement = Some(Improvement {
+        kind: "airstrip".into(),
+        pillaged: false,
+    });
+    let target = PillageTarget::Improvement;
+
+    sim.game.systems.air.airstrip_owners.insert(plot, ACTOR);
+    refresh_visibility(&sim.rules, &mut sim.game);
+    assert_coastal_admission(&sim, ship, plot, target.clone(), false);
+
+    sim.game.systems.air.airstrip_owners.insert(plot, ENEMY);
+    sim.game.board.get_mut(plot).unwrap().owner = Some(ENEMY);
+    refresh_visibility(&sim.rules, &mut sim.game);
+    assert_coastal_admission(&sim, ship, plot, target.clone(), false);
+
+    sim.game.board.get_mut(plot).unwrap().owner = None;
+    refresh_visibility(&sim.rules, &mut sim.game);
+    assert_coastal_admission(&sim, ship, plot, target.clone(), true);
+    let gold = sim.game.players.get(ACTOR).unwrap().gold.cents();
+    sim.execute(
+        ACTOR,
+        tactical(Command::CoastalRaid {
+            unit: ship,
+            plot,
+            target,
+        }),
+    )
+    .unwrap();
+    assert_eq!(
+        sim.game.players.get(ACTOR).unwrap().gold.cents(),
+        gold + 3300
+    );
+    assert!(
+        sim.game
+            .board
+            .get(plot)
+            .unwrap()
+            .improvement
+            .as_ref()
+            .unwrap()
+            .pillaged
+    );
+}
+
+#[test]
+fn stock_coastal_raid_ignores_other_map_layers_and_rejects_unmodeled_retreats() {
+    let mut sim = fixture();
+    let plot = sim.game.board.neighbors(ORIGIN)[0];
+    sim.game.board.get_mut(ORIGIN).unwrap().terrain = Terrain::Coast;
+    let ship = add_unit(&mut sim.game, ACTOR, "privateer", ORIGIN);
+    let trader = add_unit(&mut sim.game, ENEMY, "trader", plot);
+    let spy = add_unit(&mut sim.game, ACTOR, "spy", plot);
+    let missionary = add_unit(&mut sim.game, ACTOR, "missionary", plot);
+    sim.game.board.get_mut(plot).unwrap().improvement = Some(Improvement {
+        kind: "mine".into(),
+        pillaged: false,
+    });
+    refresh_visibility(&sim.rules, &mut sim.game);
+
+    let improvement = PillageTarget::Improvement;
+    assert_coastal_admission(&sim, ship, plot, PillageTarget::Civilian(trader), false);
+    assert_coastal_admission(&sim, ship, plot, improvement.clone(), true);
+    let pillage = tactical(Command::CoastalRaid {
+        unit: ship,
+        plot,
+        target: improvement,
+    });
+    sim.game
+        .systems
+        .culture
+        .people
+        .push(c6_sim::culture::Person {
+            definition: "boudica".into(),
+            owner: ENEMY,
+            charges: 1,
+            location: c6_sim::culture::PersonLocation::OnMap {
+                embarked: false,
+                plot,
+                movement: MovementPoints::ONE,
+            },
+            activations: 0,
+            charge_grants: Default::default(),
+        });
+    assert!(!sim.player_view().unwrap().allows(&pillage).unwrap());
+    assert_eq!(
+        sim.validate(ACTOR, &pillage).unwrap_err(),
+        Error::Invalid(
+            "Coastal Raid cannot resolve a Great Person occupying the target plot".into()
+        )
+    );
+    sim.game.systems.culture.people.pop();
+    sim.execute(ACTOR, pillage).unwrap();
+    for id in [trader, spy, missionary] {
+        assert!(sim.game.units.contains(id));
+    }
+
+    let naturalist = add_unit(&mut sim.game, ENEMY, "naturalist", plot);
+    let raid = |id| {
+        tactical(Command::CoastalRaid {
+            unit: ship,
+            plot,
+            target: PillageTarget::Civilian(id),
+        })
+    };
+    sim.game.units.get_mut(ship).unwrap().movement = MovementPoints::from_whole(3);
+    refresh_visibility(&sim.rules, &mut sim.game);
+    let before = serde_json::to_value(&sim.game).unwrap();
+    let command = raid(naturalist);
+    assert!(!sim.player_view().unwrap().allows(&command).unwrap());
+    assert_eq!(
+        sim.execute(ACTOR, command).unwrap_err(),
+        Error::Invalid("Coastal Raid cannot resolve this civilian's forced retreat".into())
+    );
+    assert_eq!(serde_json::to_value(&sim.game).unwrap(), before);
 }
 
 #[test]

@@ -2034,6 +2034,7 @@ mod tests {
             pillaged: false,
         });
         let raider = add_unit(&mut sim.game, actor, water, "privateer", 100);
+        sim.game.units.get_mut(raider).unwrap().movement = MovementPoints::from_whole(3);
         let trader = add_unit(&mut sim.game, rival, water, "trader", 100);
         let civilian = add_unit(&mut sim.game, rival, land, "builder", 100);
         sim.game.systems.npc.villages.insert(land);
@@ -2060,8 +2061,6 @@ mod tests {
             route,
         };
         let expected = [
-            raid(PillageTarget::TribalVillage),
-            raid(PillageTarget::Improvement),
             raid(PillageTarget::Civilian(civilian)),
             plunder.clone(),
         ];

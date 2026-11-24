@@ -377,10 +377,8 @@ fn coastal_raids_preserve_ship_position_and_reject_guarded_targets() {
         Some("tactical action completed")
     );
     assert_eq!(s.game.units.get(id).unwrap().plot, plot);
-    assert_eq!(
-        s.game.units.get(id).unwrap().movement,
-        c6_sim::MovementPoints::from_whole(1)
-    );
+    assert!(s.game.units.get(id).unwrap().movement.is_empty());
+    assert_eq!(s.game.units.get(id).unwrap().attacks_remaining, 1);
     assert!(
         s.game
             .board
@@ -420,7 +418,7 @@ fn coastal_raids_preserve_ship_position_and_reject_guarded_targets() {
 }
 
 #[test]
-fn direct_coastal_raid_captures_the_selected_civilian_and_grants_loot() {
+fn direct_coastal_raid_captures_the_selected_civilian() {
     let (rules, mut game) = fixture();
     let actor = PlayerId(0);
     let rival = PlayerId(1);
@@ -457,7 +455,7 @@ fn direct_coastal_raid_captures_the_selected_civilian_and_grants_loot() {
     assert_eq!(game.units.get(other).unwrap().owner, rival);
     assert_eq!(game.units.get(ship).unwrap().plot, sea);
     assert!(game.units.get(ship).unwrap().movement.is_empty());
-    assert_eq!(game.players.get(actor).unwrap().gold.cents(), gold + 3350);
+    assert_eq!(game.players.get(actor).unwrap().gold.cents(), gold);
     assert_eq!(game.rng, before);
 }
 
@@ -588,23 +586,57 @@ fn district_pillage_and_coastal_raid_require_disclosed_hostile_ownership() {
         assert_eq!(availability(&sim, command), None);
         assert!(sim.validate(actor, command).is_err());
     }
+    let mut coastal = Simulator {
+        rules: Arc::clone(&sim.rules),
+        game: sim.game.clone(),
+    };
+    let warriors = [own_pillager, district_pillager, building_pillager];
+    for id in warriors {
+        coastal.game.units.remove(id);
+    }
+    coastal
+        .game
+        .players
+        .get_mut(actor)
+        .unwrap()
+        .units
+        .retain(|id| !warriors.contains(id));
+    refresh_visibility(&coastal.rules, &mut coastal.game);
+    let is_raid = |command: &EngineCommand| {
+        matches!(
+            command,
+            EngineCommand::System(SystemCommand::Tactics(Command::CoastalRaid { .. }))
+        )
+    };
     for command in &rival_targets {
-        assert_eq!(availability(&sim, command), Some(Availability::Known));
-        sim.validate(actor, command).unwrap();
+        let fixture = if is_raid(command) {
+            assert_eq!(availability(&sim, command), None);
+            assert!(sim.validate(actor, command).is_err());
+            &coastal
+        } else {
+            &sim
+        };
+        assert_eq!(availability(fixture, command), Some(Availability::Known));
+        fixture.validate(actor, command).unwrap();
     }
 
     // Inventory disclosure can coexist with stale tile ownership in the view.
-    let remembered = &mut sim.game.players.get_mut(actor).unwrap().known_plots;
-    remembered.get_mut(&empty).unwrap().owner = Some(actor);
-    remembered.get_mut(&developed).unwrap().owner = None;
-    let view = sim.player_view().unwrap();
-    assert!(view.is_visible(empty));
-    assert!(view.is_visible(developed));
-    assert_eq!(view.known_plot(empty).unwrap().owner, Some(actor));
-    assert_eq!(view.known_plot(developed).unwrap().owner, None);
-    for command in &rival_targets {
-        assert_eq!(availability(&sim, command), None);
-        sim.validate(actor, command).unwrap();
+    for (fixture, raiding) in [(&mut sim, false), (&mut coastal, true)] {
+        let remembered = &mut fixture.game.players.get_mut(actor).unwrap().known_plots;
+        remembered.get_mut(&empty).unwrap().owner = Some(actor);
+        remembered.get_mut(&developed).unwrap().owner = None;
+        let view = fixture.player_view().unwrap();
+        assert!(view.is_visible(empty));
+        assert!(view.is_visible(developed));
+        assert_eq!(view.known_plot(empty).unwrap().owner, Some(actor));
+        assert_eq!(view.known_plot(developed).unwrap().owner, None);
+        for command in rival_targets
+            .iter()
+            .filter(|command| is_raid(command) == raiding)
+        {
+            assert_eq!(availability(fixture, command), None);
+            fixture.validate(actor, command).unwrap();
+        }
     }
 }
 #[test]

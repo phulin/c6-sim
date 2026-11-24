@@ -118,7 +118,7 @@ pub(super) fn scale_reward(
     (yields, healing)
 }
 
-fn reward_for_kind(rules: &Ruleset, kind: &str, district: bool) -> Option<Plunder> {
+pub(super) fn reward_for_kind(rules: &Ruleset, kind: &str, district: bool) -> Option<Plunder> {
     if district {
         if kind == "oppidum" {
             return None;
@@ -209,7 +209,7 @@ fn building_is_exposed<'a>(
     present
 }
 
-fn base_kind<'a>(rules: &'a Ruleset, kind: &'a str) -> &'a str {
+pub(super) fn base_kind<'a>(rules: &'a Ruleset, kind: &'a str) -> &'a str {
     rules
         .unique_content
         .get(kind)

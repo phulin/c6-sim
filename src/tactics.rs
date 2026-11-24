@@ -244,7 +244,7 @@ pub fn validate(
             engineers::prepare_for_player(rules, game, actor, p, *unit, work).is_some()
         }
         Command::CoastalRaid { unit, plot, target } => {
-            coastal::prepare_for_player(rules, game, actor, p, *unit, *plot, target).is_some()
+            return coastal::prepare(rules, game, actor, *unit, *plot, target).map(|_| ());
         }
         Command::Pillage { .. } | Command::Repair { .. } => {
             pillage::prepare_for_player(rules, game, actor, cmd).is_some()
