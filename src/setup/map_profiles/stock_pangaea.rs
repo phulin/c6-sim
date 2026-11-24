@@ -1,13 +1,65 @@
-use crate::{hex::Hex, rng::Rng};
+use super::{SeaLevel, largest_landmass};
+use crate::{
+    hex::{Board, Hex},
+    model::MapSize,
+    rng::Rng,
+    setup::{GameConfig, Temperature, WorldAge},
+};
 
-const DUEL_WIDTH: usize = 44;
-const DUEL_HEIGHT: usize = 26;
+// The stock plate lookup uses an integer Map Size against named keys and falls back to four.
+const RIDGE_PLATES: usize = 4;
 
-fn duel_land_candidate(rng: &mut Rng, water_percent: u8) -> Vec<bool> {
+pub(super) fn generate(board: &Board, config: &GameConfig) -> Option<Vec<bool>> {
+    let dimensions = match config.map_size {
+        MapSize::Duel => (44, 26),
+        MapSize::Tiny => (60, 38),
+        MapSize::Small => (74, 46),
+        MapSize::Standard => (84, 54),
+        MapSize::Large => (96, 60),
+        MapSize::Huge => (106, 66),
+    };
+    if (board.width, board.height) != dimensions {
+        return None;
+    }
+    let (width, height) = (board.width as usize, board.height as usize);
+
+    // MapRand drives the initial land mask. Terrain and placement use the
+    // simulator's map stream once the continent has been selected.
+    let mut rng = Rng::stock_gameplay(config.map_seed.unwrap_or(config.seed));
+    if config.temperature == Temperature::Random {
+        rng.native_below(3);
+    }
+    if config.world_age == WorldAge::Random {
+        rng.native_below(4);
+    }
+    let water_percent = match config.sea_level {
+        SeaLevel::Low => 53,
+        SeaLevel::Standard => 58,
+        SeaLevel::High => 63,
+        SeaLevel::Random => 54 + rng.native_below(10) as u8,
+    };
+
+    loop {
+        let land = land_candidate::<RIDGE_PLATES>(&mut rng, width, height, water_percent);
+        let largest = largest_landmass(board, &land);
+        let land_count = land.iter().filter(|&&is_land| is_land).count();
+        let largest_count = largest.iter().filter(|&&is_land| is_land).count();
+        if largest_count * 100 >= land_count * 84 {
+            return Some(land);
+        }
+    }
+}
+
+fn land_candidate<const N: usize>(
+    rng: &mut Rng,
+    width: usize,
+    height: usize,
+    water_percent: u8,
+) -> Vec<bool> {
     let mut field = generate_continent(rng, 6, 5);
-    let seeds = ridge_seeds(rng, field.x_extent as u16, field.y_extent as u16);
+    let seeds = ridge_seeds::<N>(rng, field.x_extent as u16, field.y_extent as u16);
     field.apply_ridges(seeds);
-    field.land_mask(DUEL_WIDTH, DUEL_HEIGHT, water_percent)
+    field.land_mask(width, height, water_percent)
 }
 
 fn roll_grains(rng: &mut Rng) -> (u32, u32) {
@@ -39,8 +91,8 @@ fn axial(x: i32, y: i32) -> Hex {
     Hex { q: x - y / 2, r: y }
 }
 
-fn ridge_seeds(rng: &mut Rng, width: u16, height: u16) -> [Hex; 3] {
-    let mut seeds = [Hex { q: 0, r: 0 }; 3];
+fn ridge_seeds<const N: usize>(rng: &mut Rng, width: u16, height: u16) -> [Hex; N] {
+    let mut seeds = [Hex { q: 0, r: 0 }; N];
     for index in 0..seeds.len() {
         let y = rng.native_below(height) as i32;
         let x = rng.native_below(width) as i32;
@@ -225,7 +277,7 @@ impl HeightField {
         254
     }
 
-    fn apply_ridges(&mut self, seeds: [Hex; 3]) {
+    fn apply_ridges<const N: usize>(&mut self, seeds: [Hex; N]) {
         for x in 0..self.x_extent {
             for y in 0..self.y_extent {
                 let tile = axial(x as i32, y as i32);
@@ -253,6 +305,10 @@ impl HeightField {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::{model::Plot, setup::MapProfile};
+
+    const DUEL_WIDTH: usize = 44;
+    const DUEL_HEIGHT: usize = 26;
 
     fn height_checksums(
         width: usize,
@@ -418,10 +474,10 @@ mod tests {
     }
 
     #[test]
-    fn duel_ridges_and_initial_land_mask_match_stock() {
+    fn three_plate_ridges_match_stock_ridge_builder() {
         let mut rng = Rng::stock_gameplay(917431);
         let mut field = generate_continent(&mut rng, 6, 5);
-        let seeds = ridge_seeds(&mut rng, 64, 32);
+        let seeds = ridge_seeds::<3>(&mut rng, 64, 32);
         assert_eq!(
             seeds.map(|seed| (seed.q, seed.r)),
             [(30, 9), (46, 9), (9, 0)]
@@ -446,14 +502,17 @@ mod tests {
         );
 
         let mut first_attempt_rng = Rng::stock_gameplay(917431);
-        assert_eq!(duel_land_candidate(&mut first_attempt_rng, 58), land);
+        assert_eq!(
+            land_candidate::<3>(&mut first_attempt_rng, DUEL_WIDTH, DUEL_HEIGHT, 58),
+            land
+        );
         assert_eq!(first_attempt_rng.state, rng.state);
     }
 
     #[test]
     fn ridge_seed_retries_use_axial_coordinates_and_two_draws() {
         let mut rng = Rng::stock_gameplay(5);
-        let seeds = ridge_seeds(&mut rng, 64, 32);
+        let seeds = ridge_seeds::<3>(&mut rng, 64, 32);
 
         // The third seed rejects (47, 11) and (32, 15) before accepting (23, 9).
         assert_eq!(
@@ -461,5 +520,68 @@ mod tests {
             [(36, 9), (51, 8), (23, 9)]
         );
         assert_eq!(rng.state, 0x4e6fbed6);
+    }
+
+    #[test]
+    fn duel_pangaea_dispatch_uses_map_random_seed_and_preserves_setup_stream() {
+        let config = GameConfig {
+            map_size: MapSize::Duel,
+            map_profile: MapProfile::Pangaea,
+            width: DUEL_WIDTH as u32,
+            height: DUEL_HEIGHT as u32,
+            seed: 591945,
+            map_seed: Some(917431),
+            ..GameConfig::default()
+        };
+        let board = Board::new(config.width, config.height, true, Plot::default());
+        let mut setup_rng = Rng::new(512);
+        let original_setup_rng = setup_rng.clone();
+        let land = super::super::generate_land_mask(&board, &mut setup_rng, &config, true);
+
+        // Closed native maps confirm this shoreline with six inland lakes carved afterward.
+        assert_eq!(
+            height_checksums(DUEL_WIDTH, DUEL_HEIGHT, |x, y| {
+                u8::from(land[y * DUEL_WIDTH + x])
+            }),
+            (0x7d306085, 460)
+        );
+        let largest = largest_landmass(&board, &land);
+        assert_eq!(largest.into_iter().filter(|&is_land| is_land).count(), 460);
+        assert_eq!(setup_rng, original_setup_rng);
+
+        let mut candidate_rng = Rng::stock_gameplay(917431);
+        assert_eq!(
+            land_candidate::<4>(&mut candidate_rng, DUEL_WIDTH, DUEL_HEIGHT, 58),
+            land
+        );
+        assert_eq!(candidate_rng.state, 0x5033f3f5);
+
+        let custom_land = super::super::generate_land_mask(&board, &mut setup_rng, &config, false);
+        assert_ne!(custom_land, land);
+        assert_ne!(setup_rng, original_setup_rng);
+    }
+
+    #[test]
+    fn standard_pangaea_projects_the_landmask_to_its_stock_dimensions() {
+        let config = GameConfig {
+            map_size: MapSize::Standard,
+            map_profile: MapProfile::Pangaea,
+            width: 84,
+            height: 54,
+            seed: (9 << 32) | 917431,
+            ..GameConfig::default()
+        };
+        let board = Board::new(config.width, config.height, true, Plot::default());
+        let mut setup_rng = Rng::new(512);
+        let land = super::super::generate_land_mask(&board, &mut setup_rng, &config, true);
+
+        // Independently computed by projecting the verified lattice onto the Standard grid.
+        assert_eq!(
+            height_checksums(84, 54, |x, y| u8::from(land[y * 84 + x])),
+            (0x212631f6, 1835)
+        );
+
+        let custom_board = Board::new(44, 26, true, Plot::default());
+        assert!(generate(&custom_board, &config).is_none());
     }
 }

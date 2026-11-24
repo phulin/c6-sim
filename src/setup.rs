@@ -607,8 +607,8 @@ pub fn new_game_with_roster(
     let mask = map_profiles::generate_land_mask(
         &board,
         &mut rng.map,
-        config.map_profile,
-        config.sea_level,
+        &config,
+        rules.id == crate::content::STOCK_RULESET_ID,
     );
     let snow_line = map_options::generate_terrain(&mut board, &mask, &config, &mut rng.map);
     let resource_names = crate::resources::ResourceTypeNames::new(rules);

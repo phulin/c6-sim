@@ -1,8 +1,8 @@
+use super::GameConfig;
 use crate::{hex::Board, ids::PlotId, rng::Rng};
 use serde::{Deserialize, Serialize};
 use std::{ops::Range, str::FromStr};
 
-#[cfg(test)]
 mod stock_pangaea;
 
 /// Landmass generation for a new game.
@@ -93,20 +93,26 @@ impl FromStr for SeaLevel {
 pub(super) fn generate_land_mask(
     board: &Board,
     rng: &mut Rng,
-    profile: MapProfile,
-    sea_level: SeaLevel,
+    config: &GameConfig,
+    stock_rules: bool,
 ) -> Vec<bool> {
-    let adjustment = sea_level.land_adjustment(rng);
-    match profile {
+    let adjustment = config.sea_level.land_adjustment(rng);
+    match config.map_profile {
         MapProfile::Continents => continents(board.width, board.height, rng, adjustment),
         MapProfile::ContinentsAndIslands => continents_and_islands(board, rng, adjustment),
-        MapProfile::Pangaea => pangaea(board, rng, adjustment),
+        MapProfile::Pangaea => {
+            if stock_rules && let Some(land) = stock_pangaea::generate(board, config) {
+                land
+            } else {
+                pangaea(board, rng, adjustment)
+            }
+        }
         MapProfile::IslandPlates => island_plates(board, rng, adjustment),
         MapProfile::Fractal | MapProfile::SplinteredFractal => fractal(
             board,
             rng,
             adjustment,
-            profile == MapProfile::SplinteredFractal,
+            config.map_profile == MapProfile::SplinteredFractal,
         ),
         MapProfile::Terra => terra(board, rng, adjustment),
         MapProfile::InlandSea => inland_sea(board, rng),
