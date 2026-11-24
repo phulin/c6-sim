@@ -5,7 +5,9 @@ use c6_sim::{
     geography::{natural_wonder_at, volcano_profile},
     hex::{Board, HexGeometry},
     ids::{PlayerId, PlotId},
-    model::{Feature, Game, OriginalVegetation, PlayerKind, Plot, Terrain, Unit, VegetationKind},
+    model::{
+        Feature, Game, MapSize, OriginalVegetation, PlayerKind, Plot, Terrain, Unit, VegetationKind,
+    },
     query::{can_enter, is_passable_land, is_water, movement_capabilities, tile_yields},
     rng::Rng,
     rules::{ResourceClass, Ruleset},
@@ -108,10 +110,9 @@ fn assert_balanced_starts(rules: &Ruleset, game: &Game, count: usize) {
     assert_eq!(starts.len(), count);
 }
 
-#[test]
-fn standard_continents_places_assigned_starts_and_tribal_villages() {
-    let rules = Ruleset::stock();
-    let config = GameConfig {
+fn standard_continents_config() -> GameConfig {
+    GameConfig {
+        map_size: MapSize::Standard,
         map_profile: MapProfile::Continents,
         width: 84,
         height: 54,
@@ -119,9 +120,29 @@ fn standard_continents_places_assigned_starts_and_tribal_villages() {
         map_seed: Some(917_431),
         major_players: 8,
         city_states: 12,
-        barbarians: false,
         tribal_villages: false,
         ..GameConfig::default()
+    }
+}
+
+fn standard_continents_starting_settlers(game: &Game) -> impl Iterator<Item = (&str, u32)> {
+    game.players
+        .iter()
+        .filter(|(_, player)| matches!(player.kind, PlayerKind::Major | PlayerKind::CityState))
+        .map(move |(actor, player)| {
+            (
+                player.civilization.as_str(),
+                starting_settler_plot(game, actor).0,
+            )
+        })
+}
+
+#[test]
+fn standard_continents_places_assigned_starts_and_tribal_villages() {
+    let rules = Ruleset::stock();
+    let config = GameConfig {
+        barbarians: false,
+        ..standard_continents_config()
     };
     let without_villages = new_game(&rules, config.clone()).unwrap();
     let game = new_game(
@@ -132,17 +153,7 @@ fn standard_continents_places_assigned_starts_and_tribal_villages() {
         },
     )
     .unwrap();
-    let seated_starts: Vec<_> = game
-        .players
-        .iter()
-        .filter(|(_, player)| matches!(player.kind, PlayerKind::Major | PlayerKind::CityState))
-        .map(|(actor, player)| {
-            (
-                player.civilization.as_str(),
-                starting_settler_plot(&game, actor).0,
-            )
-        })
-        .collect();
+    let seated_starts: Vec<_> = standard_continents_starting_settlers(&game).collect();
     // The simulator's ordinary roster on the verified resource handoff board.
     assert_eq!(
         seated_starts,
@@ -173,15 +184,15 @@ fn standard_continents_places_assigned_starts_and_tribal_villages() {
         game.systems.npc.villages,
         BTreeSet::from(
             [
-                446, 696, 704, 855, 859, 876, 897, 993, 1125, 1305, 1324, 1358, 1617, 1860, 1898,
-                2128, 2159, 2200, 2280, 2394, 2509, 2536, 2759, 3085, 3208, 3246, 3315, 3426, 3544,
-                3580, 3906, 3995,
+                444, 775, 856, 876, 897, 1041, 1190, 1289, 1305, 1329, 1403, 1444, 1492, 1860,
+                1898, 1958, 2047, 2201, 2250, 2280, 2394, 2423, 2457, 2535, 3162, 3207, 3337, 3483,
+                3576, 3664, 3906,
             ]
             .map(PlotId)
         )
     );
     assert_eq!(game.rng.map, Rng::stock_gameplay(0x86c19f1f));
-    assert_eq!(without_villages.rng.map, Rng::stock_gameplay(0x53d707fe));
+    assert_eq!(without_villages.rng.map, Rng::stock_gameplay(0x1c9929ac));
     assert!(without_villages.systems.npc.villages.is_empty());
     assert_eq!(
         game.systems.culture.people_effects.starting_plots,
@@ -193,6 +204,76 @@ fn standard_continents_places_assigned_starts_and_tribal_villages() {
     );
     assert_eq!(game.rng.gameplay, without_villages.rng.gameplay);
     assert_eq!(game.rng.policy, without_villages.rng.policy);
+}
+
+#[test]
+fn standard_continents_matches_native_start_and_village_handoff() {
+    let rules = Ruleset::stock();
+    let roster = [
+        ("america", "teddy_roosevelt"),
+        ("japan", "hojo_tokimune"),
+        ("arabia", "saladin"),
+        ("brazil", "pedro_ii"),
+        ("canada", "wilfrid_laurier"),
+        ("england", "victoria"),
+        ("france", "catherine_de_medici"),
+        ("germany", "frederick_barbarossa"),
+    ]
+    .map(|(civilization, leader)| CivilizationSelection {
+        civilization: civilization.into(),
+        leader: leader.into(),
+    });
+    let config = standard_continents_config();
+    let without_villages = new_game_with_roster(&rules, config.clone(), &roster).unwrap();
+    let game = new_game_with_roster(
+        &rules,
+        GameConfig {
+            tribal_villages: true,
+            ..config
+        },
+        &roster,
+    )
+    .unwrap();
+
+    let starts: Vec<_> = standard_continents_starting_settlers(&game).collect();
+    assert_eq!(
+        starts,
+        [
+            ("america", 1741),
+            ("japan", 1228),
+            ("arabia", 1865),
+            ("brazil", 2633),
+            ("canada", 3656),
+            ("england", 1709),
+            ("france", 3004),
+            ("germany", 3553),
+            ("preslav", 1664),
+            ("geneva", 1817),
+            ("brussels", 3760),
+            ("rapa_nui", 2415),
+            ("buenos_aires", 2792),
+            ("nazca", 1280),
+            ("vilnius", 2870),
+            ("zanzibar", 2039),
+            ("nan_madol", 1799),
+            ("kumasi", 2795),
+            ("la_venta", 3223),
+            ("mohenjo_daro", 952),
+        ]
+    );
+    assert_eq!(
+        game.systems.npc.villages,
+        BTreeSet::from(
+            [
+                444, 451, 813, 855, 909, 960, 988, 1041, 1191, 1442, 1473, 1617, 2028, 2212, 2283,
+                2287, 2364, 2411, 2507, 2670, 3162, 3218, 3291, 3315, 3576, 3580, 3652, 3713, 3830,
+                3925, 4074,
+            ]
+            .map(PlotId)
+        )
+    );
+    assert_eq!(without_villages.rng.map, Rng::stock_gameplay(0xbef15675));
+    assert_eq!(game.rng.map, Rng::stock_gameplay(0xc29d0035));
 }
 
 #[test]

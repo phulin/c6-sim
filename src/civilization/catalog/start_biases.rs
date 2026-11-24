@@ -33,8 +33,18 @@ pub(super) fn civilization(id: &str) -> Vec<TieredStartBias> {
         "babylon" | "france" | "khmer" | "sumeria" => add(Three, River),
         "brazil" => add(Two, StartBias::Feature(Feature::Rainforest)),
         "canada" => {
-            add(One, terrain(Tundra));
-            add(Five, terrain(Snow));
+            // Stock setup shuffles one entry for each terrain row.
+            for (tier, terrain) in [(One, Tundra), (Five, Snow)] {
+                for hills in [false, true] {
+                    add(
+                        tier,
+                        StartBias::Terrain {
+                            terrain,
+                            hills: Some(hills),
+                        },
+                    );
+                }
+            }
         }
         "egypt" => {
             add(Two, StartBias::Feature(Feature::Floodplains));
