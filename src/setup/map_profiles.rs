@@ -164,11 +164,13 @@ pub(super) fn generate_stock_map_with_resources(
 ) -> Option<(StockMap, bool)> {
     let map = generate_stock_geography(board, config, stock_rules, wonder_pool, rng)?;
     let mut resources_placed = false;
-    if (config.map_profile, config.map_size) == (MapProfile::Pangaea, MapSize::Duel)
-        && let Some(wonders) = map
-            .geography
-            .as_ref()
-            .and_then(|geography| geography.natural_wonders.as_ref())
+    if matches!(
+        (config.map_profile, config.map_size),
+        (MapProfile::Pangaea, MapSize::Duel) | (MapProfile::Continents, MapSize::Standard)
+    ) && let Some(wonders) = map
+        .geography
+        .as_ref()
+        .and_then(|geography| geography.natural_wonders.as_ref())
     {
         stock_pangaea::place_resources(board, config, &map.continent_stamps, wonders, rng);
         resources_placed = true;
@@ -865,6 +867,20 @@ mod stock_resources_tests {
         }
     }
 
+    fn standard_continents_config() -> GameConfig {
+        GameConfig {
+            map_size: MapSize::Standard,
+            map_profile: MapProfile::Continents,
+            width: 84,
+            height: 54,
+            seed: 591941,
+            map_seed: Some(917431),
+            major_players: 8,
+            city_states: 12,
+            ..GameConfig::default()
+        }
+    }
+
     fn deposits(board: &Board) -> impl Iterator<Item = (PlotId, &ResourceKind)> {
         board
             .ids()
@@ -964,25 +980,75 @@ mod stock_resources_tests {
     }
 
     #[test]
-    fn unsupported_duel_wonder_pool_keeps_approximate_deposits() {
-        let wonder = NaturalWonder::FountainOfYouth;
-        let config = GameConfig {
-            natural_wonder_pool: Some(vec!["fountain_of_youth".into()]),
-            ..wet_duel_config()
-        };
+    fn standard_continents_stock_resource_board_matches_start_position_handoff() {
+        use crate::rules::ResourceClass;
+
+        let config = standard_continents_config();
         let mut board = Board::new(config.width, config.height, true, Plot::default());
         let mut map_rand = Rng::stock_gameplay(config.map_seed.unwrap());
-        let (_, stock_resources) = generate_stock_map_with_resources(
-            &mut board,
-            &config,
-            true,
-            Some(&BTreeSet::from([wonder])),
-            &mut map_rand,
-        )
-        .unwrap();
-        assert!(!stock_resources);
-        assert_eq!(deposits(&board).count(), 0);
-        let game = new_game(&crate::content::stock_ruleset(), config).unwrap();
-        assert!(deposits(&game.board).next().is_some());
+        let (map, stock_resources) =
+            generate_stock_map_with_resources(&mut board, &config, true, None, &mut map_rand)
+                .unwrap();
+        assert!(stock_resources);
+
+        let mut expected_rng = Rng::stock_gameplay(config.map_seed.unwrap());
+        for _ in 0..371224 {
+            expected_rng.next_u64();
+        }
+        assert_eq!(map_rand, expected_rng);
+        assert_eq!(map_rand.state, 0x0a8c179f);
+        assert_eq!(deposit_hash(&board), 0x136bdfcad1439212);
+
+        let rules = crate::content::stock_ruleset();
+        let mut counts = [0; 3];
+        for (_, kind) in deposits(&board) {
+            let index = match rules.resources[kind.as_str()].class {
+                ResourceClass::Bonus => 0,
+                ResourceClass::Luxury => 1,
+                ResourceClass::Strategic => 2,
+            };
+            counts[index] += 1;
+        }
+        assert_eq!(counts, [300, 98, 92]);
+
+        let game = new_game(&rules, config).unwrap();
+        let starts: Vec<_> = game
+            .systems
+            .culture
+            .people_effects
+            .starting_plots
+            .values()
+            .copied()
+            .collect();
+        let wonders = map.geography.unwrap().natural_wonders.unwrap();
+        start_positions::balance_land_starts(&mut board, &rules, &starts, &wonders);
+        assert_eq!(
+            deposits(&game.board).collect::<Vec<_>>(),
+            deposits(&board).collect::<Vec<_>>()
+        );
+    }
+
+    #[test]
+    fn unsupported_stock_wonder_pools_keep_approximate_deposits() {
+        let rules = crate::content::stock_ruleset();
+        let pool = BTreeSet::from([NaturalWonder::FountainOfYouth]);
+        for mut config in [wet_duel_config(), standard_continents_config()] {
+            config.natural_wonder_pool = Some(vec!["fountain_of_youth".into()]);
+            let profile = config.map_profile;
+            let mut board = Board::new(config.width, config.height, true, Plot::default());
+            let mut map_rand = Rng::stock_gameplay(config.map_seed.unwrap());
+            let (_, stock_resources) = generate_stock_map_with_resources(
+                &mut board,
+                &config,
+                true,
+                Some(&pool),
+                &mut map_rand,
+            )
+            .unwrap();
+            assert!(!stock_resources, "{profile:?}");
+            assert_eq!(deposits(&board).count(), 0, "{profile:?}");
+            let game = new_game(&rules, config).unwrap();
+            assert!(deposits(&game.board).next().is_some(), "{profile:?}");
+        }
     }
 }

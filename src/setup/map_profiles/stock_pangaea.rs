@@ -168,7 +168,7 @@ pub(super) fn place_resources(
 ) {
     let starts = BTreeSet::new();
     let slots = SeaResourceSlots::for_map(config.map_profile, config.map_size)
-        .expect("stock Duel Pangaea sea resource slots");
+        .expect("sea resource slots for supported stock map");
     let budgets = StockResourceBudgets::new(
         config.resources,
         config.map_profile,
