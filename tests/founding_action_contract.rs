@@ -20,18 +20,24 @@ use std::collections::BTreeSet;
 const ACTOR: PlayerId = PlayerId(0);
 const OWNER: PlayerId = PlayerId(1);
 const SITE: PlotId = PlotId(0);
+const SIGHT_HILL: PlotId = PlotId(1);
 const NEAR: PlotId = PlotId(3);
 fn fixture() -> (Simulator, UnitId) {
-    fixture_with_rules(stock_ruleset())
+    fixture_with_rules(stock_ruleset(), None)
+}
+
+fn hidden_city_fixture() -> (Simulator, UnitId) {
+    // A hill screens the flat city site three hexes east of the Settler.
+    fixture_with_rules(stock_ruleset(), Some(SIGHT_HILL))
 }
 
 fn authored_fixture() -> (Simulator, UnitId) {
     let mut rules = stock_ruleset();
     rules.id = "authored-founding-test".into();
-    fixture_with_rules(rules)
+    fixture_with_rules(rules, None)
 }
 
-fn fixture_with_rules(rules: c6_sim::rules::Ruleset) -> (Simulator, UnitId) {
+fn fixture_with_rules(rules: c6_sim::rules::Ruleset, hill: Option<PlotId>) -> (Simulator, UnitId) {
     let mut game = new_game(
         &rules,
         GameConfig {
@@ -65,6 +71,9 @@ fn fixture_with_rules(rules: c6_sim::rules::Ruleset) -> (Simulator, UnitId) {
             terrain: Terrain::Grassland,
             ..Default::default()
         };
+    }
+    if let Some(hill) = hill {
+        game.board.get_mut(hill).unwrap().hills = true;
     }
     let unit = game.units.insert(Unit {
         owner: ACTOR,
@@ -125,8 +134,8 @@ fn reject_atomic(sim: &mut Simulator, unit: UnitId) {
 }
 #[test]
 fn hidden_spacing_changes_only_bounded_permission_without_revealing_city() {
-    let (clear, unit) = fixture();
-    let (mut blocked, _) = fixture();
+    let (clear, unit) = hidden_city_fixture();
+    let (mut blocked, _) = hidden_city_fixture();
     assert_eq!(clear.game.board.distance(SITE, NEAR), Some(3));
     let hidden = city(&mut blocked, NEAR);
     assert!(
@@ -160,24 +169,18 @@ fn hidden_spacing_changes_only_bounded_permission_without_revealing_city() {
 }
 #[test]
 fn fogged_city_and_stale_memory_use_current_permission_not_live_city_views() {
-    let (mut sim, unit) = fixture();
+    let (mut sim, unit) = hidden_city_fixture();
     let id = city(&mut sim, NEAR);
-    let remembered = sim.game.board.get(NEAR).unwrap().clone();
-    sim.game
-        .players
-        .get_mut(ACTOR)
-        .unwrap()
-        .known_plots
-        .insert(NEAR, remembered);
+    sim.game.units.get_mut(unit).unwrap().plot = SIGHT_HILL;
+    visibility::refresh_visibility(&sim.rules, &mut sim.game);
+    assert!(sim.player_view().unwrap().is_visible(NEAR));
+    sim.game.units.get_mut(unit).unwrap().plot = SITE;
+    visibility::refresh_visibility(&sim.rules, &mut sim.game);
     let view = sim.player_view().unwrap();
     assert!(!view.is_visible(NEAR));
-    assert!(
-        view.entity_knowledge()
-            .unwrap()
-            .cities
-            .current(id)
-            .is_none()
-    );
+    let knowledge = view.entity_knowledge().unwrap();
+    assert!(knowledge.cities.last_seen(id).is_some());
+    assert!(knowledge.cities.current(id).is_none());
     reject_atomic(&mut sim, unit);
     sim.game.cities.remove(id);
     sim.game.players.get_mut(OWNER).unwrap().cities.clear();

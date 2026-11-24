@@ -304,12 +304,14 @@ fn hidden_obstruction_is_an_accepted_stopped_order_not_a_legal_list_probe() {
         .find(|(_, u)| u.owner != actor && u.kind == "warrior")
         .map(|(id, u)| (id, u.owner))
         .unwrap();
-    let [from, to, rival_start] = [26, 27, 33].map(PlotId);
+    let [settler_start, from, to, rival_start] = [24, 26, 27, 34].map(PlotId);
     game.board = Board::new(12, 5, false, Plot::default());
     game.systems = Default::default();
-    for (_, unit) in game.units.iter_mut() {
-        unit.plot = if unit.owner == actor {
+    for (id, placed) in game.units.iter_mut() {
+        placed.plot = if id == unit {
             from
+        } else if placed.owner == actor {
+            settler_start
         } else {
             rival_start
         };
@@ -323,12 +325,14 @@ fn hidden_obstruction_is_an_accepted_stopped_order_not_a_legal_list_probe() {
     game.players.get_mut(actor).unwrap().met.insert(rival);
     game.players.get_mut(rival).unwrap().met.insert(actor);
 
-    // The banks are outside opening sight. From the obstruction, the rival can see Plot 29.
+    // Both Settlers start outside sight of the river banks.
+    // The rival Warrior sees the shared bank at Plot 29 from the obstruction.
     let rivers = [RiverId(1), RiverId(2)];
     assert!(game.board.set_river_id(PlotId(29), PlotId(30), rivers[0]));
     assert!(game.board.set_river_id(PlotId(29), PlotId(41), rivers[1]));
     refresh_visibility(&rules, &mut game);
     assert!(game.systems.geography.river_names.is_empty());
+    // Supply an observation from before the adjacent destination came into sight.
     let player = game.players.get_mut(actor).unwrap();
     player.visible.remove(&to);
     player.discovered.remove(&to);
