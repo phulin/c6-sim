@@ -10,7 +10,8 @@ use c6_sim::{
     geography::Discovery,
     ids::{CityId, PlayerId, PlotId, UnitId},
     model::{
-        Feature, Game, MapSize, PlayerKind, Production, Terrain, Treasury, Unit, VictoryConditions,
+        Feature, Game, MapSize, Phase, PlayerKind, Production, StandingOrder, Terrain, Treasury,
+        Unit, VictoryConditions,
     },
     modifier::{Operation, RecipientCondition, RecipientKind, Rule, Value},
     ordinary_content::{PendingUnitGrant, UnitGrantSource, WonderPlacement, pending_unit_grants},
@@ -18,10 +19,12 @@ use c6_sim::{
     research::{self, ResearchKind, ResearchWork},
     rules::{Ruleset, WonderDef},
     setup::{
-        GameConfig, GameDifficulty, GameSpeed, MapProfile, StartEra, new_game, new_game_with_roster,
+        GameConfig, GameDifficulty, GameSpeed, MapProfile, Rainfall, StartEra, StartPosition,
+        new_game, new_game_with_roster,
     },
     systems::SystemCommand,
     visibility,
+    yields::Yields,
 };
 use std::sync::Arc;
 
@@ -617,6 +620,201 @@ fn granary_completion_and_growth_match_recorded_gathering_storm_activation() {
     );
     assert_eq!(yields.production, 500);
     assert!(view.obligations().contains(&Obligation::Production(city)));
+}
+
+fn new_wet_duel() -> Simulator {
+    let rules = Arc::new(Ruleset::stock());
+    let game = new_game_with_roster(
+        &rules,
+        GameConfig {
+            map_size: MapSize::Duel,
+            map_profile: MapProfile::Pangaea,
+            width: 44,
+            height: 26,
+            seed: 591_945,
+            map_seed: Some(917_431),
+            rainfall: Rainfall::Wet,
+            start_position: StartPosition::Standard,
+            game_speed: GameSpeed::Standard,
+            start_era: StartEra::Ancient,
+            difficulty: Some(GameDifficulty::Prince),
+            major_players: 2,
+            city_states: 0,
+            barbarians: true,
+            tribal_villages: true,
+            ..Default::default()
+        },
+        &[
+            CivilizationSelection {
+                civilization: "america".into(),
+                leader: "teddy_roosevelt".into(),
+            },
+            CivilizationSelection {
+                civilization: "japan".into(),
+                leader: "hojo_tokimune".into(),
+            },
+        ],
+    )
+    .unwrap();
+    Simulator::new(rules, game).unwrap()
+}
+
+#[test]
+fn recorded_wet_duel_hands_off_to_japan_without_paying_america() {
+    // The first Japan decision on turn 1 follows America's capital and Warrior orders.
+    let mut sim = new_wet_duel();
+    let rules = sim.rules.clone();
+    let mut replay = sim.decision_session();
+    let (america, japan) = (PlayerId(0), PlayerId(1));
+    let opening_rng = replay.game().rng.clone();
+    let view = replay.player_view().unwrap();
+    assert_eq!((view.turn(), view.player()), (1, america));
+    let monument = Production::Building("monument".into());
+    let (city, founder, warrior) =
+        play_wet_duel_capital(&mut replay, america, "Washington", &monument);
+    let gold_before = replay.game().players.get(america).unwrap().gold;
+    let report = opening_command(&mut replay, america, Command::EndTurn);
+    assert_eq!((report.round, report.next_player), (1, Some(japan)));
+
+    let view = replay.player_view().unwrap();
+    assert_eq!((view.turn(), view.player()), (1, japan));
+    assert!(view.owned_cities().next().is_none());
+    assert!(view.research_queue(ResearchKind::Technology).is_empty());
+    assert_eq!(view.research_queue(ResearchKind::Civic), ["code_of_laws"]);
+    for (kind, plot) in [("settler", PlotId(741)), ("warrior", PlotId(740))] {
+        let (id, unit) = view
+            .owned_units()
+            .find(|(_, unit)| unit.kind == kind)
+            .unwrap();
+        assert_eq!(unit.plot, plot, "Japan turn 1 {kind}");
+        assert_eq!(unit.movement, c6_sim::MovementPoints::from_whole(2));
+        assert!(view.allows(&Command::SkipUnit { unit: id }).unwrap());
+        if kind == "settler" {
+            assert!(
+                view.allows(&Command::FoundCity {
+                    settler: id,
+                    name: "Kyoto".into(),
+                })
+                .unwrap()
+            );
+        }
+    }
+
+    let game = replay.game();
+    assert_eq!(game.phase, Phase::Decisions);
+    assert_eq!(game.flow.phase, ResolutionPhase::Decisions);
+    assert!(game.flow.pending_events.is_empty());
+    assert!(game.units.get(founder).is_none());
+    let held = game.units.get(warrior).unwrap();
+    assert_eq!(held.plot, PlotId(676));
+    assert_eq!(held.movement, c6_sim::MovementPoints::from_whole(2));
+    assert_eq!(held.standing_order, StandingOrder::Hold);
+    assert!(!held.needs_orders());
+
+    let washington = game.cities.get(city).unwrap();
+    assert_eq!(washington.name, "Washington");
+    assert_eq!(
+        (washington.owner, washington.plot, washington.population),
+        (america, PlotId(677), 1)
+    );
+    assert_eq!(washington.production.as_ref(), Some(&monument));
+    assert!(washington.production_bank.queue.is_empty());
+    assert_eq!(
+        washington.production_bank.exact_investment(&monument),
+        production::ProductionWork::ZERO
+    );
+    assert_eq!(washington.food.raw_q8(), 0);
+    // The city-yield query reports hundredths. Native Culture was 332/256.
+    assert_eq!(
+        query::city_yields(&rules, game, city),
+        Yields {
+            food: 300,
+            production: 600,
+            gold: 500,
+            science: 250,
+            culture: 129,
+            faith: 0,
+        }
+    );
+
+    let american = game.players.get(america).unwrap();
+    let japanese = game.players.get(japan).unwrap();
+    assert_eq!(american.gold, gold_before);
+    assert_eq!(american.research.selected.as_deref(), Some("pottery"));
+    assert_eq!(
+        american.research.invested_work("pottery"),
+        ResearchWork::ZERO
+    );
+    for player in [american, japanese] {
+        assert_eq!(
+            player.civic_research.selected.as_deref(),
+            Some("code_of_laws")
+        );
+        assert_eq!(
+            player.civic_research.invested_work("code_of_laws"),
+            ResearchWork::ZERO
+        );
+    }
+    assert_eq!(game.rng, opening_rng);
+    assert_eq!(game.rng.map.state, 0xbc10afeb);
+    assert_eq!(game.rng.gameplay.state, 0xa12c7558, "Japan turn 1");
+    assert!(
+        !view.obligations().contains(&Obligation::Research),
+        "Japan turn 1"
+    );
+    assert!(
+        !view.obligations().contains(&Obligation::Civic),
+        "Japan turn 1"
+    );
+}
+
+fn play_wet_duel_capital(
+    replay: &mut DecisionSession<'_>,
+    actor: PlayerId,
+    name: &str,
+    monument: &Production,
+) -> (CityId, UnitId, UnitId) {
+    let view = replay.player_view().unwrap();
+    let [settler, warrior] = ["settler", "warrior"].map(|kind| {
+        view.owned_units()
+            .find_map(|(id, unit)| (unit.kind == kind).then_some(id))
+            .unwrap_or_else(|| panic!("missing starting {kind} for {name}"))
+    });
+    assert!(replay.game().units.get(warrior).unwrap().needs_orders());
+    opening_command(
+        replay,
+        actor,
+        Command::FoundCity {
+            settler,
+            name: name.into(),
+        },
+    );
+    let city = replay.game().players.get(actor).unwrap().capital.unwrap();
+    let view = replay.player_view().unwrap();
+    assert!(view.obligations().contains(&Obligation::Research), "{name}");
+    assert!(
+        view.obligations().contains(&Obligation::Production(city)),
+        "{name}"
+    );
+    opening_command(
+        replay,
+        actor,
+        Command::ChooseResearch {
+            technology: "pottery".into(),
+        },
+    );
+    opening_command(
+        replay,
+        actor,
+        Command::EditProductionQueue {
+            city,
+            edit: production::QueueEdit::Append {
+                item: monument.clone(),
+            },
+        },
+    );
+    opening_command(replay, actor, Command::SkipUnit { unit: warrior });
+    (city, settler, warrior)
 }
 
 #[test]
