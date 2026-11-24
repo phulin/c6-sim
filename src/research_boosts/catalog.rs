@@ -105,6 +105,21 @@ pub(super) const WONDER_COMPLETION: &[(ResearchKind, &str)] = &[
     (Technology, "buttress"),
 ];
 
+// The native district completion callback interleaves named and specialty rows.
+pub(super) const DISTRICT_COMPLETION: &[(ResearchKind, &str)] = &[
+    (Civic, "state_workforce"),
+    (Civic, "military_training"),
+    (Civic, "recorded_history"),
+    (Civic, "civil_engineering"),
+    (Civic, "professional_sports"),
+    (Civic, "space_race"),
+    (Technology, "mathematics"),
+    (Technology, "military_engineering"),
+    (Technology, "cartography"),
+    (Technology, "sanitation"),
+    (Technology, "synthetic_materials"),
+];
+
 fn at_publication(stock: bool, kind: ResearchKind, key: &str) -> bool {
     if !stock {
         return true;
@@ -112,9 +127,13 @@ fn at_publication(stock: bool, kind: ResearchKind, key: &str) -> bool {
     match (kind, key) {
         // Keep publication for the separate formation and improvement paths.
         (Civic, "mobilization") | (Technology, "combined_arms" | "steel") => true,
-        (Technology, "cartography" | "sailing")
+        (Technology, "sailing")
         | (Civic, "early_empire" | "civil_service" | "urbanization") => false,
-        row => !WONDER_COMPLETION.contains(&row) && !UNIT_CREATION.contains(&row),
+        row => {
+            !WONDER_COMPLETION.contains(&row)
+                && !UNIT_CREATION.contains(&row)
+                && !DISTRICT_COMPLETION.contains(&row)
+        }
     }
 }
 
@@ -327,7 +346,24 @@ fn installed_condition(
     match (kind, key) {
         (Civic, "drama_and_poetry") => &Condition::WorldWonder,
         (Civic, "scorched_earth") => &Condition::AtLeast(Metric::Units("field_cannon"), 2),
+        (Civic, "military_training") => {
+            &Condition::AtLeast(Metric::CompletedDistricts("encampment"), 1)
+        }
+        (Civic, "recorded_history") => &Condition::AtLeast(Metric::CompletedDistricts("campus"), 2),
+        (Civic, "professional_sports") => {
+            &Condition::AtLeast(Metric::CompletedDistricts("entertainment_complex"), 2)
+        }
+        (Civic, "space_race") => &Condition::AtLeast(Metric::CompletedDistricts("spaceport"), 1),
+        (Technology, "military_engineering") => {
+            &Condition::AtLeast(Metric::CompletedDistricts("aqueduct"), 1)
+        }
         (Technology, "cartography") => &Condition::AtLeast(Metric::CompletedDistricts("harbor"), 2),
+        (Technology, "sanitation") => {
+            &Condition::AtLeast(Metric::CompletedDistricts("neighborhood"), 2)
+        }
+        (Technology, "synthetic_materials") => {
+            &Condition::AtLeast(Metric::CompletedDistricts("aerodrome"), 2)
+        }
         (Technology, "steel") => &STEEL,
         _ => authored,
     }

@@ -367,45 +367,145 @@ fn stock_specialty_threshold_counts_completed_installed_types_even_when_pillaged
     assert!(has(&rules, &game, actor, "civil_engineering", true));
     assert!(!has(&authored, &game, actor, "civil_engineering", true));
 
-    emit_game_event(
-        &mut game,
-        GameEvent::ProductionCompleted {
-            actor,
-            city,
-            item: Production::District {
-                kind: "theater_square".into(),
-                plot: PlotId(7),
-                layout: Default::default(),
-            },
-            source: ProductionSource::Production,
-            plaza_legacy_resolved: false,
-        },
-    );
+    district(&mut game, city, "aqueduct", &[], PlotId(8));
     let unit = game.players.get(actor).unwrap().units[0];
-    let mut sim = Simulator {
-        rules: rules.into(),
-        game,
-    };
-    let report = sim.execute(actor, Command::SkipUnit { unit }).unwrap();
-    let expected = [
+    let rules = std::sync::Arc::new(rules);
+    let tracked = [
         "Research boost: state_workforce",
+        "Research boost: recorded_history",
         "Research boost: civil_engineering",
         "Research boost: mathematics",
+        "Research boost: military_engineering",
     ];
-    let observed: Vec<_> = report
-        .events
-        .iter()
-        .map(String::as_str)
-        .filter(|event| expected.contains(event))
-        .collect();
-    assert_eq!(observed, expected);
+    for (completion, expected) in [
+        (None, Vec::new()),
+        (Some(("campus", PlotId(2))), tracked[..4].to_vec()),
+        (
+            Some(("aqueduct", PlotId(8))),
+            vec![tracked[0], tracked[2], tracked[3], tracked[4]],
+        ),
+    ] {
+        let mut game = game.clone();
+        if let Some((kind, plot)) = completion {
+            emit_game_event(
+                &mut game,
+                GameEvent::ProductionCompleted {
+                    actor,
+                    city,
+                    item: Production::District {
+                        kind: kind.into(),
+                        plot,
+                        layout: Default::default(),
+                    },
+                    source: ProductionSource::Production,
+                    plaza_legacy_resolved: false,
+                },
+            );
+        }
+        let report = Simulator {
+            rules: rules.clone(),
+            game,
+        }
+        .execute(actor, Command::SkipUnit { unit })
+        .unwrap();
+        let observed: Vec<_> = report
+            .events
+            .iter()
+            .map(String::as_str)
+            .filter(|event| tracked.contains(event))
+            .collect();
+        assert_eq!(observed, expected);
+    }
+}
+
+#[test]
+fn stock_named_district_boosts_require_matching_completion_events() {
+    use c6_sim::{
+        Command, Simulator,
+        engine::{GameEvent, ProductionSource, emit_game_event},
+    };
+
+    for (key, civic, kind, count) in [
+        ("military_training", true, "encampment", 1),
+        ("recorded_history", true, "seowon", 2),
+        ("professional_sports", true, "entertainment_complex", 2),
+        ("space_race", true, "spaceport", 1),
+        ("military_engineering", false, "aqueduct", 1),
+        ("cartography", false, "harbor", 2),
+        ("sanitation", false, "neighborhood", 2),
+        ("synthetic_materials", false, "aerodrome", 2),
+    ] {
+        let (rules, mut game, actor, city) = fixture();
+        let unrelated = if kind == "seowon" {
+            let player = game.players.get_mut(actor).unwrap();
+            player.civilization = "korea".into();
+            player.leader = "seondeok".into();
+            "campus"
+        } else {
+            "holy_site"
+        };
+        let unrelated_plot = PlotId(3);
+        district(&mut game, city, unrelated, &[], unrelated_plot);
+        for plot in 1..count {
+            district(&mut game, city, kind, &[], PlotId(plot));
+        }
+        let plot = PlotId(count);
+        let latest = district(&mut game, city, kind, &[], plot);
+        let data = game.districts.get_mut(latest).unwrap();
+        data.pillaged = true;
+        data.construction = ConstructionStatus::Placed;
+        assert!(!has(&rules, &game, actor, key, civic), "{key}");
+
+        game.districts.get_mut(latest).unwrap().construction = ConstructionStatus::Complete;
+        assert!(has(&rules, &game, actor, key, civic), "{key}");
+
+        let unit = game.players.get(actor).unwrap().units[0];
+        let rules = std::sync::Arc::new(rules);
+        for (completion, expected) in [
+            (None, false),
+            (Some((unrelated, unrelated_plot)), false),
+            (Some((kind, plot)), true),
+        ] {
+            let mut game = game.clone();
+            if let Some((event_kind, plot)) = completion {
+                emit_game_event(
+                    &mut game,
+                    GameEvent::ProductionCompleted {
+                        actor,
+                        city,
+                        item: Production::District {
+                            kind: event_kind.into(),
+                            plot,
+                            layout: Default::default(),
+                        },
+                        source: ProductionSource::Production,
+                        plaza_legacy_resolved: false,
+                    },
+                );
+            }
+            let report = Simulator {
+                rules: rules.clone(),
+                game,
+            }
+            .decision_session()
+            .execute(actor, Command::SkipUnit { unit })
+            .unwrap();
+            assert_eq!(
+                report.events.contains(&format!("Research boost: {key}")),
+                expected,
+                "{key} with completion {completion:?}"
+            );
+        }
+    }
 }
 
 #[test]
 fn indexed_trigger_bounds_preserve_district_and_history_thresholds() {
     use c6_sim::{Command, Simulator};
 
-    let (rules, mut game, actor, city) = fixture();
+    let (mut rules, mut game, actor, city) = fixture();
+    rules.id = "authored".into();
+    game.ruleset_id = rules.id.clone();
     let campuses =
         [PlotId(0), PlotId(1)].map(|plot| district(&mut game, city, "campus", &[], plot));
     game.systems
@@ -777,6 +877,7 @@ fn stock_production_boosts_complete_research_before_the_next_city() {
         (ResearchKind::Technology, "machinery", "archer", 6_000),
         (ResearchKind::Technology, "flight", "eiffel_tower", 6_000),
         (ResearchKind::Civic, "state_workforce", "campus", 2_000),
+        (ResearchKind::Civic, "recorded_history", "campus", 2_000),
     ] {
         let (mut sim, actor, [first, second]) = public_engine_with_two_cities();
         let rival = PlayerId(1);
@@ -801,6 +902,11 @@ fn stock_production_boosts_complete_research_before_the_next_city() {
         ]);
         let first_order = if kind.is_civic() {
             player.civics.insert("craftsmanship".into());
+            if key == "recorded_history" {
+                player
+                    .civics
+                    .extend(["political_philosophy", "drama_and_poetry"].map(str::to_owned));
+            }
             player.civic_research.selected = Some(key.into());
             player
                 .civic_research
@@ -818,6 +924,18 @@ fn stock_production_boosts_complete_research_before_the_next_city() {
                     query::can_place_district(&sim.rules, &sim.game, first, *plot, asset).is_ok()
                 })
                 .unwrap();
+            if key == "recorded_history" {
+                let other = sim.game.cities.get(second).unwrap();
+                let other_plot = other
+                    .territory
+                    .iter()
+                    .copied()
+                    .find(|&plot| plot != other.plot)
+                    .unwrap();
+                let campus = district(&mut sim.game, second, asset, &[], other_plot);
+                sim.game.districts.get_mut(campus).unwrap().pillaged = true;
+                sim.game.board.get_mut(other_plot).unwrap().district = Some(campus);
+            }
             Production::District {
                 kind: asset.into(),
                 plot,

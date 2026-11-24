@@ -291,7 +291,7 @@ pub(crate) fn apply_completion_triggers(
     game: &mut Game,
     event: &GameEvent,
 ) -> Vec<Boost> {
-    use ResearchKind::{Civic, Technology};
+    use ResearchKind::Civic;
 
     if rules.id != crate::content::STOCK_RULESET_ID {
         return Vec::new();
@@ -339,25 +339,10 @@ pub(crate) fn apply_completion_triggers(
         }
         GameEvent::ProductionCompleted {
             actor,
-            item: Production::District { kind, .. },
+            item: Production::District { .. },
             source: ProductionSource::Production | ProductionSource::Purchase,
             ..
-        } if rules
-            .districts
-            .get(kind.as_str())
-            .is_some_and(|definition| definition.specialty) =>
-        {
-            (
-                *actor,
-                // The stock callback walks the Boosts rows in this order.
-                &[
-                    (Civic, "state_workforce"),
-                    (Civic, "civil_engineering"),
-                    (Technology, "mathematics"),
-                    (Technology, "cartography"),
-                ],
-            )
-        }
+        } => (*actor, catalog::DISTRICT_COMPLETION),
         GameEvent::ProductionCompleted {
             actor,
             item: Production::Wonder { kind, .. },
