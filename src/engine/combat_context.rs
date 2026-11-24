@@ -22,7 +22,7 @@ pub(crate) fn terrain_and_fortification_defense(
     let Some(unit) = game.units.get(id) else {
         return 0;
     };
-    let Some(definition) = rules.units.get(unit.kind.as_str()) else {
+    let Some(definition) = rules.units.get_kind(&unit.kind) else {
         return 0;
     };
     let stock = rules.id == crate::content::STOCK_RULESET_ID;
@@ -50,14 +50,14 @@ pub fn class_modifier(rules: &Ruleset, game: &Game, unit: UnitId, enemy: UnitId)
     let Some(a) = game
         .units
         .get(unit)
-        .and_then(|u| rules.units.get(u.kind.as_str()))
+        .and_then(|u| rules.units.get_kind(&u.kind))
     else {
         return 0;
     };
     let Some(b) = game
         .units
         .get(enemy)
-        .and_then(|u| rules.units.get(u.kind.as_str()))
+        .and_then(|u| rules.units.get_kind(&u.kind))
     else {
         return 0;
     };
@@ -79,7 +79,7 @@ pub(super) fn has_physical_combat_strength(game: &Game, unit: &Unit, definition:
 }
 
 fn contributes_to_adjacency(rules: &Ruleset, game: &Game, unit: &Unit, flanking: bool) -> bool {
-    let Some(definition) = rules.units.get(unit.kind.as_str()) else {
+    let Some(definition) = rules.units.get_kind(&unit.kind) else {
         return false;
     };
     if flanking && (unit.embarked || definition.domain == Domain::Air) {
@@ -105,8 +105,8 @@ pub(super) fn adjacency_modifier(
         return 0;
     };
     let (Some(own_definition), Some(enemy_definition)) = (
-        rules.units.get(unit.kind.as_str()),
-        rules.units.get(enemy.kind.as_str()),
+        rules.units.get_kind(&unit.kind),
+        rules.units.get_kind(&enemy.kind),
     ) else {
         return 0;
     };

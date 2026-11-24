@@ -385,7 +385,7 @@ fn site_under_siege(
 
     let contributes = |id: UnitId, unit: &Unit| {
         unit.hp > 0
-            && rules.units.get(unit.kind.as_str()).is_some_and(|def| {
+            && rules.units.get_kind(&unit.kind).is_some_and(|def| {
                 matches!(def.domain, Domain::Land | Domain::Sea)
                     && def.melee > 0
                     && query::stacking_layer(def.class) == 0
@@ -834,7 +834,7 @@ fn defeat_occupants(
                 && plots.contains(&u.plot)
                 && (rules.id != crate::content::STOCK_RULESET_ID
                     || !crate::air::deployed(game, *id))
-                && rules.units.get(u.kind.as_str()).is_some_and(|d| {
+                && rules.units.get_kind(&u.kind).is_some_and(|d| {
                     !matches!(
                         d.class,
                         crate::rules::UnitClass::Civilian | crate::rules::UnitClass::Religious
@@ -884,7 +884,13 @@ pub(crate) fn clear_city_capture_garrisons(
             }
             let layer = if crate::trade::is_trader(&unit.kind) {
                 2
-            } else if rules.units[unit.kind.as_str()].class == UnitClass::Religious {
+            } else if rules
+                .units
+                .get_kind(&unit.kind)
+                .expect("garrison unit definition")
+                .class
+                == UnitClass::Religious
+            {
                 1
             } else {
                 0
@@ -986,7 +992,7 @@ pub(crate) fn ready_shot<'g>(
                 .any(|(_, u)| u.plot == s.plot && crate::query::at_war(game, actor, u.owner))
     })?;
     let defender = game.units.get(target).filter(|u| {
-        rules.units.get(u.kind.as_str()).is_some_and(|d| {
+        rules.units.get_kind(&u.kind).is_some_and(|d| {
             d.melee > 0
                 && !matches!(
                     d.class,

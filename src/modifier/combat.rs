@@ -76,7 +76,7 @@ impl<'a> CombatFacts<'a> {
             rules,
             game,
             unit,
-            class: rules.units.get(unit.kind.as_str())?.class,
+            class: rules.units.get_kind(&unit.kind)?.class,
             context,
         })
     }
@@ -137,7 +137,7 @@ impl<'a> CombatFacts<'a> {
                 .is_some_and(|(own, opponent)| own != opponent),
             OpponentUnitEraAtLeast(era) => self
                 .opponent_unit()
-                .and_then(|unit| self.rules.units.get(unit.kind.as_str()))
+                .and_then(|unit| self.rules.units.get_kind(&unit.kind))
                 .is_some_and(|def| def.era >= *era),
             OpponentCity => self.context.city().is_some(),
             OpponentUnit => self.context.unit().is_some(),

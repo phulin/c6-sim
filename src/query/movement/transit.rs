@@ -240,7 +240,7 @@ pub(crate) fn route_transit_edge(
                     || facts
                         .bridge_step(rules, unit.plot, to)
                         .land_arrives_embarked(unit.embarked, true));
-            let definition = rules.units.get(unit.kind.as_str())?;
+            let definition = rules.units.get_kind(&unit.kind)?;
             cost.stop =
                 ZoneOfControlTarget::target(definition, unit, in_water).is_some_and(|target| {
                     fact_zone_of_control(rules, facts, geometry, to, target, published)
@@ -293,8 +293,13 @@ pub(crate) fn route_transit_edge(
             if route_forced_stop(rules, facts, unit, to, embarked & (1 << index) != 0) {
                 return None;
             }
-            budget.ignores_hills |=
-                geography::entry_hill_discount(&rules.units[unit.kind.as_str()], wonders());
+            budget.ignores_hills |= geography::entry_hill_discount(
+                rules
+                    .units
+                    .get_kind(&unit.kind)
+                    .expect("transit unit definition"),
+                wonders(),
+            );
         }
         if !budgets.can_continue(
             rules,
@@ -318,7 +323,12 @@ fn route_forced_stop(
 ) -> bool {
     facts.wonder(to).is_some_and(geography::entry_displaces)
         || !embarked
-            && rules.units[unit.kind.as_str()].domain == Domain::Land
+            && rules
+                .units
+                .get_kind(&unit.kind)
+                .expect("transit unit definition")
+                .domain
+                == Domain::Land
             && (facts.player_kind() == PlayerKind::Major && facts.visible_village(to)
                 || facts.player_kind() != PlayerKind::Barbarian && facts.visible_outpost(to))
 }
@@ -605,7 +615,10 @@ pub(crate) fn prepare_transit(
                 if !profile.ignores_hills {
                     profile.ignores_hills = geography::truth_entry_hill_discount(
                         game,
-                        &rules.units[unit.kind.as_str()],
+                        rules
+                            .units
+                            .get_kind(&unit.kind)
+                            .expect("transit unit definition"),
                         to,
                     );
                 }
@@ -665,7 +678,12 @@ fn forced_stop(rules: &Ruleset, game: &Game, id: UnitId, unit: &Unit, to: PlotId
     geography::natural_wonder_at(game, to)
         .is_some_and(|(_, wonder)| geography::entry_displaces(wonder))
         || !unit.embarked
-            && rules.units[unit.kind.as_str()].domain == Domain::Land
+            && rules
+                .units
+                .get_kind(&unit.kind)
+                .expect("transit unit definition")
+                .domain
+                == Domain::Land
             && (crate::npc::village_available(game, id, to)
                 || game.world.camps.contains_key(&to)
                     && game
