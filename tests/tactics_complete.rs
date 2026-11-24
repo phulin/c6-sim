@@ -801,20 +801,22 @@ fn stock_civilian_capture_uses_the_movers_shore_transition() {
                 "{kind} {from_water} {to_water}"
             );
         }
-        if kind != "galley" {
-            let attack = EngineCommand::Attack {
-                attacker: mover,
-                target: c6_sim::engine::AttackTarget::Unit(target),
-                mode: c6_sim::engine::AttackMode::Melee,
-            };
-            assert!(!view.allows(&attack).unwrap());
-            assert!(sim.validate(actor, &attack).is_err());
-        }
+        let attack = EngineCommand::Attack {
+            attacker: mover,
+            target: c6_sim::engine::AttackTarget::Unit(target),
+            mode: c6_sim::engine::AttackMode::Melee,
+        };
+        let melee_allowed = kind == "galley" || (kind == "warrior" && !to_water);
+        assert_eq!(view.allows(&attack).unwrap(), melee_allowed);
+        assert_eq!(sim.validate(actor, &attack).is_ok(), melee_allowed);
         if !allowed {
             continue;
         }
         let before_rng = game.rng.clone();
-        for command in [direct, capture, routed] {
+        for command in [direct, capture, routed]
+            .into_iter()
+            .chain(melee_allowed.then_some(attack))
+        {
             let mut result = Simulator {
                 rules: rules.clone(),
                 game: game.clone(),
@@ -1003,6 +1005,83 @@ fn galley_melee_captures_an_embarked_civilian_before_attempting_advance() {
             assert_eq!(unit.hp, 100);
         }
     }
+}
+
+#[test]
+fn direct_melee_uses_current_plot_entry_order_for_equal_strength_defenders() {
+    use c6_sim::{
+        action_space::ActionFamily,
+        engine::{AttackMode, AttackTarget},
+    };
+
+    let (rules, mut game) = fixture();
+    let actor = PlayerId(0);
+    let defender = PlayerId(1);
+    let from = PlotId(0);
+    let to = game.board.neighbors(from)[0];
+    let spare = game
+        .board
+        .neighbors(to)
+        .into_iter()
+        .find(|&p| game.board.distance(from, p) == Some(2))
+        .unwrap();
+    for plot in [from, to, spare] {
+        game.board.get_mut(plot).unwrap().terrain = Terrain::Coast;
+    }
+    game.players
+        .get_mut(defender)
+        .unwrap()
+        .technologies
+        .insert("shipbuilding".into());
+    let attacker = unit(&mut game, actor.0, "galley", from);
+    let support = unit(&mut game, defender.0, "medic", to);
+    let civilian = unit(&mut game, defender.0, "builder", to);
+    for id in [support, civilian] {
+        game.units.get_mut(id).unwrap().embarked = true;
+    }
+    refresh_visibility(&rules, &mut game);
+    let mut sim = Simulator {
+        rules: Arc::new(rules),
+        game,
+    };
+    let attack = |id| EngineCommand::Attack {
+        attacker,
+        target: AttackTarget::Unit(id),
+        mode: AttackMode::Melee,
+    };
+    let verify = |sim: &Simulator, selected, other| {
+        let view = sim.player_view().unwrap();
+        let targets: Vec<_> = view
+            .attack_options(attacker)
+            .into_iter()
+            .flat_map(|family| match family.choices {
+                ActionFamily::Attack(options) => options.targets,
+                _ => vec![],
+            })
+            .collect();
+        assert_eq!(targets, [AttackTarget::Unit(selected)]);
+        assert!(view.allows(&attack(selected)).unwrap());
+        assert!(sim.validate(actor, &attack(selected)).is_ok());
+        assert!(!view.allows(&attack(other)).unwrap());
+        assert!(sim.validate(actor, &attack(other)).is_err());
+    };
+    verify(&sim, support, civilian);
+
+    sim.game.active_player = defender;
+    for to in [spare, to] {
+        sim.execute(defender, EngineCommand::MoveUnit { unit: support, to })
+            .unwrap();
+    }
+    sim.game.active_player = actor;
+    sim.game = serde_json::from_str(&serde_json::to_string(&sim.game).unwrap()).unwrap();
+    verify(&sim, civilian, support);
+
+    let rng = sim.game.rng.clone();
+    sim.execute(actor, attack(civilian)).unwrap();
+    assert!(!sim.game.units.contains(civilian));
+    assert_eq!(sim.game.units.get(support).unwrap().hp, 100);
+    assert_eq!(sim.game.units.get(attacker).unwrap().plot, from);
+    assert_eq!(sim.game.rng, rng);
 }
 
 #[test]

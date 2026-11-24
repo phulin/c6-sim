@@ -203,7 +203,11 @@ fn confirmed_sight_candidates_validate_and_execute_on_equivalent_states() {
 }
 #[test]
 fn category_and_initiator_gates_are_shared() {
-    for kind in ["builder", "missionary", "battering_ram"] {
+    for (kind, allowed) in [
+        ("builder", true),
+        ("missionary", false),
+        ("battering_ram", false),
+    ] {
         let (mut s, a, b) = arena("warrior", 1);
         s.game.units.get_mut(b).unwrap().kind = kind.into();
         // A same-plot defender protects the support target.
@@ -213,11 +217,12 @@ fn category_and_initiator_gates_are_shared() {
         }
         visibility::refresh_visibility(&s.rules, &mut s.game);
         let c = command(a, b, AttackMode::Melee);
-        assert!(
-            !attacks(&s).iter().any(|(_, offered)| offered == &c),
+        assert_eq!(
+            attacks(&s).iter().any(|(_, offered)| offered == &c),
+            allowed,
             "{kind}"
         );
-        assert!(s.validate(PlayerId(0), &c).is_err());
+        assert_eq!(s.validate(PlayerId(0), &c).is_ok(), allowed, "{kind}");
     }
     // Custom definitions with a military strength/mode still cannot initiate
     // ordinary combat from Support, Civilian or Religious classes.

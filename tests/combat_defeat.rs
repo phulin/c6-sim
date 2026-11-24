@@ -416,6 +416,207 @@ fn exposed_support_melee_advances_past_units_on_other_map_layers() {
         assert_eq!(s.game.units.get(occupant).unwrap().hp, 100);
     }
 }
+
+#[test]
+fn a_visible_great_person_participates_in_direct_melee_defender_priority() {
+    use c6_sim::culture::{Person, PersonLocation, move_person_to};
+
+    let (rules, mut game) = fixture();
+    let from = PlotId(0);
+    let to = game.board.neighbors(from)[0];
+    let other = game
+        .board
+        .neighbors(to)
+        .into_iter()
+        .find(|&p| p != from)
+        .unwrap();
+    let attacker = unit(&mut game, 0, "warrior", from, 100);
+    game.systems.culture.people.push(Person {
+        definition: "timur".into(),
+        owner: PlayerId(1),
+        location: PersonLocation::OnMap {
+            plot: to,
+            movement: c6_sim::MovementPoints::ONE,
+            embarked: false,
+        },
+        charges: 1,
+        activations: 0,
+        charge_grants: Default::default(),
+    });
+    let target = unit(&mut game, 1, "medic", to, 100);
+    c6_sim::visibility::refresh_visibility(&rules, &mut game);
+    let mut simulator = sim(rules, game);
+    let command = attack(&simulator, attacker, target);
+    assert!(!simulator.player_view().unwrap().allows(&command).unwrap());
+    assert!(simulator.validate(PlayerId(0), &command).is_err());
+    for plot in [other, to] {
+        move_person_to(&mut simulator.game, 0, plot, c6_sim::MovementPoints::ZERO);
+    }
+    assert!(simulator.player_view().unwrap().allows(&command).unwrap());
+    execute(&mut simulator, command);
+
+    assert_clean(&simulator.game, target);
+    assert_eq!(simulator.game.units.get(attacker).unwrap().plot, from);
+    assert_eq!(
+        simulator.game.systems.culture.people[0].on_map().unwrap().0,
+        to
+    );
+}
+
+#[test]
+fn a_direct_land_melee_attack_captures_an_exposed_builder() {
+    let (rules, mut game) = fixture();
+    let from = PlotId(0);
+    let to = game.board.neighbors(from)[0];
+    let attacker = unit(&mut game, 0, "warrior", from, 53);
+    let builder = unit(&mut game, 1, "builder", to, 84);
+    game.units.get_mut(builder).unwrap().charges = 2;
+    c6_sim::visibility::refresh_visibility(&rules, &mut game);
+    let rng = game.rng.clone();
+    let mut simulator = sim(rules, game);
+    let command = attack(&simulator, attacker, builder);
+    assert!(simulator.player_view().unwrap().allows(&command).unwrap());
+    execute(&mut simulator, command);
+
+    assert_clean(&simulator.game, builder);
+    let warrior = simulator.game.units.get(attacker).unwrap();
+    assert_eq!(warrior.plot, to);
+    assert_eq!(warrior.attacks_remaining, 1);
+    assert_eq!(warrior.hp, 53);
+    let (_, captive) = simulator
+        .game
+        .units
+        .iter()
+        .find(|(_, u)| u.kind == "builder")
+        .unwrap();
+    assert_eq!(
+        (captive.owner, captive.plot, captive.hp, captive.charges),
+        (PlayerId(0), to, 84, 2)
+    );
+    assert_eq!(simulator.game.rng, rng);
+}
+
+#[test]
+fn a_naval_defender_in_a_canal_preempts_a_land_melee_attack_on_support() {
+    let (rules, mut game) = fixture();
+    let to = PlotId(game.board.width * 2 + 2);
+    let hex = game.board.hex(to).unwrap();
+    let neighbor = |direction| game.board.id_at(hex.neighbor(direction)).unwrap();
+    let from = neighbor(1);
+    let mut ports = [neighbor(0), neighbor(3)];
+    ports.sort();
+    for port in ports {
+        game.board.get_mut(port).unwrap().terrain = Terrain::Coast;
+    }
+    let city = city(&mut game, 1, PlotId(0));
+    let canal = game.districts.insert(District {
+        city,
+        kind: "canal".into(),
+        plot: to,
+        layout: DistrictLayout::NavalPassage { ports },
+        ..District::default()
+    });
+    let host = game.cities.get_mut(city).unwrap();
+    host.districts.push(canal);
+    host.territory.insert(to);
+    let tile = game.board.get_mut(to).unwrap();
+    tile.owner = Some(PlayerId(1));
+    tile.district = Some(canal);
+    assert!(c6_sim::canals::naval_passage(&rules, &game, to));
+    let attacker = unit(&mut game, 0, "warrior", from, 100);
+    let support = unit(&mut game, 1, "medic", to, 100);
+    let galley = unit(&mut game, 1, "galley", to, 1);
+    c6_sim::visibility::refresh_visibility(&rules, &mut game);
+    let simulator = sim(rules, game);
+    for target in [support, galley] {
+        let command = attack(&simulator, attacker, target);
+        assert!(!simulator.player_view().unwrap().allows(&command).unwrap());
+        assert!(simulator.validate(PlayerId(0), &command).is_err());
+    }
+}
+
+#[test]
+fn direct_melee_defeats_a_builder_before_the_linked_formation_advances() {
+    let (rules, mut game) = fixture();
+    let actor = PlayerId(0);
+    let from = PlotId(0);
+    let to = game.board.neighbors(from)[0];
+    let attacker = unit(&mut game, actor.0, "warrior", from, 100);
+    let support = unit(&mut game, actor.0, "medic", from, 100);
+    let builder = unit(&mut game, 1, "builder", to, 100);
+    c6_sim::visibility::refresh_visibility(&rules, &mut game);
+    let rng = game.rng.clone();
+    let mut simulator = sim(rules, game);
+    execute(
+        &mut simulator,
+        Command::System(SystemCommand::Tactics(tactics::Command::LinkEscort {
+            military: attacker,
+            civilian: support,
+        })),
+    );
+    let command = attack(&simulator, attacker, builder);
+    assert!(simulator.player_view().unwrap().allows(&command).unwrap());
+    execute(&mut simulator, command);
+
+    assert_clean(&simulator.game, builder);
+    assert!(
+        !simulator
+            .game
+            .units
+            .iter()
+            .any(|(_, unit)| unit.kind == "builder")
+    );
+    for id in [attacker, support] {
+        assert_eq!(simulator.game.units.get(id).unwrap().plot, to);
+    }
+    assert_eq!(simulator.game.rng, rng);
+}
+
+#[test]
+fn a_direct_land_melee_attack_resolves_civilian_retreat_before_advancing() {
+    for retreat in [true, false] {
+        let (rules, mut game) = fixture();
+        let from = PlotId(0);
+        let to = game.board.neighbors(from)[0];
+        let home = PlotId((game.board.plots.len() - 1) as u32);
+        if retreat {
+            let city = city(&mut game, 1, home);
+            let center = game.districts.insert(District {
+                city,
+                kind: "city_center".into(),
+                plot: home,
+                ..District::default()
+            });
+            game.cities.get_mut(city).unwrap().districts.push(center);
+            game.board.get_mut(home).unwrap().district = Some(center);
+        }
+        let attacker = unit(&mut game, 0, "warrior", from, 53);
+        let naturalist = unit(&mut game, 1, "naturalist", to, 84);
+        game.units.get_mut(naturalist).unwrap().charges = 1;
+        c6_sim::visibility::refresh_visibility(&rules, &mut game);
+        let rng = game.rng.clone();
+        let mut simulator = sim(rules, game);
+        let command = attack(&simulator, attacker, naturalist);
+        assert!(simulator.player_view().unwrap().allows(&command).unwrap());
+        execute(&mut simulator, command);
+
+        let warrior = simulator.game.units.get(attacker).unwrap();
+        assert_eq!(warrior.plot, to);
+        assert_eq!(warrior.attacks_remaining, 1);
+        assert_eq!(warrior.hp, 53);
+        if retreat {
+            let survivor = simulator.game.units.get(naturalist).unwrap();
+            assert_eq!(survivor.owner, PlayerId(1));
+            assert_eq!(survivor.plot, home);
+            assert_eq!(survivor.movement, c6_sim::MovementPoints::ZERO);
+            assert_eq!((survivor.hp, survivor.charges), (84, 1));
+        } else {
+            assert_clean(&simulator.game, naturalist);
+        }
+        assert_eq!(simulator.game.rng, rng);
+    }
+}
+
 #[test]
 fn exposed_support_melee_does_not_change_barbarian_outpost_boldness() {
     use c6_sim::npc::{Camp, CampKind, CampTribeName, CampTribeNameVariant, CampUnit, Role};

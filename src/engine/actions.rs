@@ -4,14 +4,14 @@ use crate::{
     city_economy, civilization,
     content::STOCK_RULESET_ID,
     hex::Hex,
-    model::Player,
+    model::{MainPlotOccupant, Player},
     modifier::UnitAcquisitionSource,
     query, religion,
     research_boosts::{self, Event as BoostEvent, Historical},
     rock_bands,
     rules::{Domain, Ruleset},
     systems::SystemCommand,
-    tactics::CombatDamageRoll,
+    tactics::{CombatDamageRoll, combat_assessment::DirectMeleeCivilian},
 };
 use std::{borrow::Borrow, collections::BTreeSet};
 
@@ -2150,7 +2150,7 @@ fn melee_resolve_noncombat_defender(
     game: &mut Game,
     id: UnitId,
     target: UnitId,
-    capture: bool,
+    civilian: Option<DirectMeleeCivilian>,
     events: &mut Vec<String>,
 ) {
     let defender = game.units.get_mut(target).unwrap();
@@ -2162,7 +2162,7 @@ fn melee_resolve_noncombat_defender(
     let embarked_without_combat =
         defender.embarked && !rules.units[defender.kind.as_str()].can_fight_while_embarked;
     // The outgoing roll applies to exposed Support on land or able to fight while embarked.
-    if !capture && (!stock || !embarked_without_combat) {
+    if civilian.is_none() && (!stock || !embarked_without_combat) {
         crate::tactics::roll_damage_base(&mut game.rng.gameplay);
     }
     let (actor, from) = {
@@ -2175,36 +2175,76 @@ fn melee_resolve_noncombat_defender(
         (attacker.owner, attacker.plot)
     };
 
-    if capture {
-        crate::tactics::resolve_hostile_civilian_loss(
-            rules,
-            game,
-            target,
-            Some((actor, id)),
-            events,
-        );
-    } else {
-        let killer = super::defeat::Killer::attack(game, id);
-        game.units.get_mut(target).unwrap().hp = 0;
-        super::defeat::resolve(rules, game, target, &killer, events);
-        events.push(format!("Unit {} defeated Support unit {}", id.0, target.0));
+    match civilian {
+        // At this point a linked formation is still at its original plot.
+        Some(DirectMeleeCivilian::Capture)
+            if crate::tactics::active_escort(rules, game, id).is_none() =>
+        {
+            crate::tactics::resolve_hostile_civilian_loss(
+                rules,
+                game,
+                target,
+                Some((actor, id)),
+                events,
+            );
+        }
+        Some(DirectMeleeCivilian::Retreat)
+            if crate::tactics::civilian_retreat::try_retreat_unit(rules, game, target, None) =>
+        {
+            let survivor = game.units.get(target).unwrap();
+            events.push(format!(
+                "{} retreated",
+                rules.units[survivor.kind.as_str()].name
+            ));
+        }
+        _ => {
+            let killer = super::defeat::Killer::attack(game, id);
+            let defender = game.units.get_mut(target).unwrap();
+            let kind = defender.kind.as_str();
+            let subject = if civilian.is_some() {
+                rules.units[kind].name.as_str()
+            } else {
+                "Support unit"
+            };
+            defender.hp = 0;
+            super::defeat::resolve(rules, game, target, &killer, events);
+            events.push(format!("Unit {} defeated {subject} {}", id.0, target.0));
+        }
     }
 
-    // Recheck the surface layer after the outcome. Traders, spies and religious
-    // units do not prevent the ordinary movement step.
-    if game.units.iter().any(|(other, unit)| {
-        unit.plot == to
-            && unit.hp > 0
-            && unit.kind != "spy"
-            && !crate::trade::is_trader(&unit.kind)
-            && rules.units[unit.kind.as_str()].class != crate::rules::UnitClass::Religious
-            && game
-                .players
-                .get(unit.owner)
-                .is_some_and(|owner| owner.alive)
-            && query::at_war(game, actor, unit.owner)
-            && crate::visibility::unit_visible(rules, game, actor, other)
-    }) {
+    let hostile = |owner| {
+        game.players.get(owner).is_some_and(|owner| owner.alive)
+            && query::at_war(game, actor, owner)
+    };
+    let enemy_remains = if stock {
+        game.main_plot_occupants_in_entry_order(rules, to)
+            .into_iter()
+            .any(|occupant| match occupant {
+                MainPlotOccupant::Unit(other) => {
+                    let unit = game.units.get(other).unwrap();
+                    unit.hp > 0
+                        && hostile(unit.owner)
+                        && crate::visibility::unit_visible(rules, game, actor, other)
+                }
+                MainPlotOccupant::GreatPerson(index) => {
+                    crate::tactics::combat_assessment::visible_melee_person_owner(
+                        game, actor, index, to,
+                    )
+                    .is_some_and(hostile)
+                }
+            })
+    } else {
+        game.units.iter().any(|(other, unit)| {
+            unit.plot == to
+                && unit.hp > 0
+                && unit.kind != "spy"
+                && !crate::trade::is_trader(&unit.kind)
+                && rules.units[unit.kind.as_str()].class != crate::rules::UnitClass::Religious
+                && hostile(unit.owner)
+                && crate::visibility::unit_visible(rules, game, actor, other)
+        })
+    };
+    if enemy_remains {
         return;
     }
     if let Ok(plan @ query::movement::StepPlan::Move { .. }) =
@@ -2238,15 +2278,17 @@ fn combat(
     {
         let defender = game.units.get(target).unwrap();
         let definition = &rules.units[defender.kind.as_str()];
-        let capture = stock
-            && attacker_def.domain == Domain::Sea
-            && defender.embarked
-            && crate::tactics::capturable_civilian(rules, game, target);
+        let civilian = crate::tactics::combat_assessment::stock_direct_melee_civilian(
+            rules,
+            attacker_def.domain,
+            &defender.kind,
+            defender.embarked,
+        );
         let exposed_support = (stock || attacker_def.domain == Domain::Land)
             && definition.formation_class() == crate::rules::FormationClass::Support
             && !super::combat_context::has_physical_combat_strength(game, defender, definition);
-        if capture || exposed_support {
-            melee_resolve_noncombat_defender(rules, game, id, target, capture, events);
+        if civilian.is_some() || exposed_support {
+            melee_resolve_noncombat_defender(rules, game, id, target, civilian, events);
             return;
         }
     }

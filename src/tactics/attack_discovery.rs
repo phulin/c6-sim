@@ -68,7 +68,7 @@ pub(crate) fn attack_options_with_entities(
                     .entities
                     .units
                     .current_in_plots(start, end)
-                    .map(|(id, unit)| (AttackTarget::Unit(id), CurrentTarget::Unit(unit)));
+                    .map(|(id, unit)| (AttackTarget::Unit(id), CurrentTarget::Unit(id, unit)));
                 let cities = disclosed
                     .entities
                     .cities

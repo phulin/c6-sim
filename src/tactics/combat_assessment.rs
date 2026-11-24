@@ -23,7 +23,7 @@ pub(super) struct Disclosed<'a> {
 }
 
 pub(super) enum CurrentTarget<'a> {
-    Unit(&'a PublicUnit),
+    Unit(UnitId, &'a PublicUnit),
     City(&'a PublicCity),
     District(DistrictId, &'a PublicDistrict),
 }
@@ -36,6 +36,46 @@ struct DisclosedUnit<'a> {
     embarked: bool,
     hp: i32,
     patrolling: bool,
+}
+
+pub(crate) enum DirectMeleeCivilian {
+    Capture,
+    Retreat,
+}
+
+pub(crate) fn stock_direct_melee_civilian(
+    rules: &Ruleset,
+    attacker: Domain,
+    kind: &str,
+    embarked: bool,
+) -> Option<DirectMeleeCivilian> {
+    let same_surface = match attacker {
+        Domain::Land => !embarked,
+        Domain::Sea => embarked,
+        Domain::Air => false,
+    };
+    if rules.id != crate::content::STOCK_RULESET_ID || !same_surface {
+        return None;
+    }
+    if capturable_civilian_kind(rules, kind) {
+        Some(DirectMeleeCivilian::Capture)
+    } else if civilian_retreat::eligible_kind(rules, kind) {
+        Some(DirectMeleeCivilian::Retreat)
+    } else {
+        None
+    }
+}
+
+pub(crate) fn visible_melee_person_owner(
+    game: &Game,
+    actor: PlayerId,
+    index: u32,
+    plot: PlotId,
+) -> Option<PlayerId> {
+    let person = game.systems.culture.people.get(index as usize)?;
+    let (at, _) = person.on_map()?;
+    (at == plot && person.charges > 0 && game.players.get(actor)?.visible.contains(&plot))
+        .then_some(person.owner)
 }
 
 impl<'a> Disclosed<'a> {
@@ -62,7 +102,7 @@ impl<'a> Disclosed<'a> {
 
     pub(super) fn current(self, target: AttackTarget) -> Option<CurrentTarget<'a>> {
         Some(match target {
-            AttackTarget::Unit(id) => CurrentTarget::Unit(self.entities.units.current(id)?),
+            AttackTarget::Unit(id) => CurrentTarget::Unit(id, self.entities.units.current(id)?),
             AttackTarget::City(id) => CurrentTarget::City(self.entities.cities.current(id)?),
             AttackTarget::District(id) => {
                 CurrentTarget::District(id, self.entities.districts.current(id)?)
@@ -241,7 +281,7 @@ struct Target<'a> {
     district_hp: Option<i32>,
     definition: Option<&'a crate::rules::UnitDef>,
     embarked: bool,
-    melee_capture: bool,
+    melee_civilian: bool,
     at_war: bool,
     visible: bool,
     distance: Option<u32>,
@@ -479,7 +519,7 @@ impl<'a> Assessment<'a> {
         let Knowledge::Actor { game, actor } = self.knowledge else {
             unreachable!()
         };
-        let (owner, plot, district_hp, definition, embarked, melee_capture) = match target {
+        let (owner, plot, district_hp, definition, embarked, melee_civilian) = match target {
             AttackTarget::Unit(id) => {
                 let u = game.units.get(*id).ok_or("target does not exist")?;
                 require(
@@ -497,7 +537,7 @@ impl<'a> Assessment<'a> {
                             .ok_or("unknown target kind")?,
                     ),
                     u.embarked,
-                    u.hp > 0 && mode.can_melee_capture(&u.kind, u.embarked),
+                    u.hp > 0 && mode.can_melee_target_civilian(&u.kind, u.embarked),
                 )
             }
             AttackTarget::District(id) => {
@@ -530,7 +570,7 @@ impl<'a> Assessment<'a> {
             district_hp,
             definition,
             embarked,
-            melee_capture,
+            melee_civilian,
             at_war: owner != actor && crate::query::at_war(game, actor, owner),
             visible: game
                 .players
@@ -540,24 +580,18 @@ impl<'a> Assessment<'a> {
         };
         mode.target(&facts)?;
         if let AttackTarget::Unit(id) = target {
+            let stock_noncombat = mode.stock_noncombat_target(&facts);
             mode.protection(
                 &facts,
                 Protection {
-                    support_allowed: support_attack_allowed(self.rules, game, self.id, *id),
+                    support_allowed: stock_noncombat
+                        || support_attack_allowed(self.rules, game, self.id, *id),
                     unit_visible: crate::visibility::unit_visible(self.rules, game, actor, *id),
                     exposed_aircraft: crate::air::ranged_target_allowed(self.rules, game, *id),
                 },
             )?;
-            if facts.melee_capture {
-                require(
-                    !game.units.iter().any(|(guard_id, guard)| {
-                        guard.plot == plot
-                            && guard.hp > 0
-                            && mode.civilian_guard(guard.owner, &guard.kind, guard.embarked, plot)
-                            && crate::visibility::unit_visible(self.rules, game, actor, guard_id)
-                    }),
-                    "civilian is protected by a military defender",
-                )?;
+            if stock_noncombat {
+                mode.require_stock_defender(*id, plot)?;
             }
         }
         mode.approach(facts)
@@ -565,30 +599,99 @@ impl<'a> Assessment<'a> {
 }
 
 impl<'a> ModeAssessment<'_, 'a> {
-    fn can_melee_capture(&self, kind: &str, embarked: bool) -> bool {
-        self.attacker.rules.id == crate::content::STOCK_RULESET_ID
-            && self.mode == AttackMode::Melee
-            && self.attacker.definition.domain == Domain::Sea
-            && embarked
-            && capturable_civilian_kind(self.attacker.rules, kind)
+    fn can_melee_target_civilian(&self, kind: &str, embarked: bool) -> bool {
+        self.mode == AttackMode::Melee
+            && stock_direct_melee_civilian(
+                self.attacker.rules,
+                self.attacker.definition.domain,
+                kind,
+                embarked,
+            )
+            .is_some()
     }
 
-    fn civilian_guard(&self, owner: PlayerId, kind: &str, embarked: bool, plot: PlotId) -> bool {
+    fn stock_noncombat_target(&self, target: &Target<'_>) -> bool {
+        self.attacker.rules.id == crate::content::STOCK_RULESET_ID
+            && self.mode == AttackMode::Melee
+            && (target.melee_civilian
+                || target.definition.is_some_and(|d| {
+                    d.formation_class() == crate::rules::FormationClass::Support
+                        && d.melee <= 0
+                        && d.ranged <= 0
+                        && d.bombard <= 0
+                }))
+    }
+
+    fn require_stock_defender(&self, target: UnitId, plot: PlotId) -> Result<(), &'static str> {
+        use std::cmp::Reverse;
+
         let a = self.attacker;
-        if !military_kind(a.rules, kind) || a.rules.units[kind].domain == Domain::Air {
-            return false;
-        }
-        let (war, deck) = match a.knowledge {
-            Knowledge::Actor { game, actor } => (
-                crate::query::at_war(game, actor, owner),
-                crate::bridges::deck(a.rules, game, plot),
-            ),
-            Knowledge::Borrowed(disclosed) => (
-                crate::query::at_war(disclosed.game, disclosed.actor, owner),
-                disclosed.deck(a.rules, plot),
-            ),
+        let (game, actor) = match a.knowledge {
+            Knowledge::Actor { game, actor } => (game, actor),
+            Knowledge::Borrowed(disclosed) => (disclosed.game, disclosed.actor),
         };
-        war && (!deck || !crate::bridges::deck_unit(a.rules, kind, embarked))
+        let hostile = |owner| {
+            game.players.get(owner).is_some_and(|player| player.alive)
+                && crate::query::at_war(game, actor, owner)
+        };
+        // Every positive-strength defender wins against the noncombat target.
+        let best = game
+            .main_plot_occupants_in_entry_order(a.rules, plot)
+            .into_iter()
+            .enumerate()
+            .filter_map(|(order, occupant)| {
+                let id = match occupant {
+                    MainPlotOccupant::Unit(id) => id,
+                    MainPlotOccupant::GreatPerson(index) => {
+                        let owner = visible_melee_person_owner(game, actor, index, plot)?;
+                        return hostile(owner).then_some((occupant, false, Reverse(order)));
+                    }
+                };
+                let (owner, definition, hp, armed) = match a.knowledge {
+                    Knowledge::Actor { .. } => {
+                        if !crate::visibility::unit_visible(a.rules, game, actor, id) {
+                            return None;
+                        }
+                        let unit = game.units.get(id)?;
+                        let definition = a.rules.units.get_kind(&unit.kind)?;
+                        (
+                            unit.owner,
+                            definition,
+                            unit.hp,
+                            crate::query::unit_base_melee_defense(game, unit, definition) > 0,
+                        )
+                    }
+                    Knowledge::Borrowed(disclosed) => {
+                        let unit = disclosed.entities.units.current(id)?;
+                        if unit.plot != plot {
+                            return None;
+                        }
+                        let definition = a.rules.units.get_kind(&unit.kind)?;
+                        (
+                            unit.owner,
+                            definition,
+                            unit.hp,
+                            definition.melee > 0
+                                || unit.embarked
+                                    && !definition.can_fight_while_embarked
+                                    && !matches!(
+                                        definition.formation_class(),
+                                        FormationClass::Civilian | FormationClass::Support
+                                    ),
+                        )
+                    }
+                };
+                (hp > 0 && hostile(owner) && definition.domain != Domain::Air).then_some((
+                    occupant,
+                    armed,
+                    Reverse(order),
+                ))
+            })
+            .max_by_key(|&(_, armed, order)| (armed, order));
+        require(
+            best.is_some_and(|(occupant, _, _)| occupant == MainPlotOccupant::Unit(target)),
+            "another unit is the melee defender for this plot",
+        )
     }
 
     pub(super) fn max_target_distance(&self) -> u32 {
@@ -611,7 +714,7 @@ impl<'a> ModeAssessment<'_, 'a> {
         if let Some(d) = target.definition {
             require(
                 !matches!(d.class, UnitClass::Religious | UnitClass::Civilian)
-                    || target.melee_capture,
+                    || target.melee_civilian,
                 "use CaptureCivilian for civilians or theological combat for religious units",
             )?;
             require(
@@ -654,14 +757,17 @@ impl<'a> ModeAssessment<'_, 'a> {
             unreachable!()
         };
         match target {
-            CurrentTarget::Unit(unit) => self.disclosed_unit(DisclosedUnit {
-                owner: unit.owner,
-                plot: unit.plot,
-                kind: unit.kind.as_str(),
-                embarked: unit.embarked,
-                hp: unit.hp,
-                patrolling: unit.patrolling,
-            }),
+            CurrentTarget::Unit(id, unit) => self.disclosed_unit(
+                id,
+                DisclosedUnit {
+                    owner: unit.owner,
+                    plot: unit.plot,
+                    kind: unit.kind.as_str(),
+                    embarked: unit.embarked,
+                    hp: unit.hp,
+                    patrolling: unit.patrolling,
+                },
+            ),
             CurrentTarget::City(city) => {
                 let target = self.disclosed_target(city.owner, city.plot, None, None)?;
                 self.approach(target)
@@ -707,8 +813,8 @@ impl<'a> ModeAssessment<'_, 'a> {
             district_hp,
             definition: unit.as_ref().map(|(definition, _)| *definition),
             embarked: unit.as_ref().is_some_and(|(_, unit)| unit.embarked),
-            melee_capture: unit.is_some_and(|(_, unit)| {
-                unit.hp > 0 && self.can_melee_capture(unit.kind, unit.embarked)
+            melee_civilian: unit.is_some_and(|(_, unit)| {
+                unit.hp > 0 && self.can_melee_target_civilian(unit.kind, unit.embarked)
             }),
             at_war,
             visible,
@@ -718,47 +824,35 @@ impl<'a> ModeAssessment<'_, 'a> {
         Ok(target)
     }
 
-    fn disclosed_unit(&self, unit: DisclosedUnit<'_>) -> Result<Sight, &'static str> {
+    fn disclosed_unit(&self, id: UnitId, unit: DisclosedUnit<'_>) -> Result<Sight, &'static str> {
         let a = self.attacker;
         let definition = a.rules.units.get(unit.kind).ok_or("unknown target kind")?;
         let target =
             self.disclosed_target(unit.owner, unit.plot, None, Some((definition, unit)))?;
         let airborne = definition.domain == Domain::Air;
+        let stock_noncombat = self.stock_noncombat_target(&target);
         let (support_allowed, exposed_aircraft) = match a.knowledge {
             Knowledge::Borrowed(disclosed) => {
                 require(
                     !disclosed.protects(unit.owner, unit.plot),
                     "unit protected by fortified site",
                 )?;
-                if target.melee_capture {
-                    require(
-                        !disclosed
-                            .entities
-                            .current_units_at(unit.plot)
-                            .any(|(_, guard)| {
-                                guard.hp > 0
-                                    && self.civilian_guard(
-                                        guard.owner,
-                                        &guard.kind,
-                                        guard.embarked,
-                                        unit.plot,
-                                    )
-                            }),
-                        "civilian is protected by a military defender",
-                    )?;
+                if stock_noncombat {
+                    self.require_stock_defender(id, unit.plot)?;
                 }
                 (
-                    support_attack_allowed_disclosed(
-                        a.rules,
-                        a.unit,
-                        (unit.kind, unit.embarked),
-                        || disclosed.deck(a.rules, unit.plot),
-                        disclosed
-                            .entities
-                            .current_units_at(unit.plot)
-                            .filter(|(_, guard)| guard.owner == unit.owner)
-                            .map(|(_, guard)| (guard.kind.as_str(), guard.embarked)),
-                    ),
+                    stock_noncombat
+                        || support_attack_allowed_disclosed(
+                            a.rules,
+                            a.unit,
+                            (unit.kind, unit.embarked),
+                            || disclosed.deck(a.rules, unit.plot),
+                            disclosed
+                                .entities
+                                .current_units_at(unit.plot)
+                                .filter(|(_, guard)| guard.owner == unit.owner)
+                                .map(|(_, guard)| (guard.kind.as_str(), guard.embarked)),
+                        ),
                     !airborne || (unit.patrolling && !disclosed.protected_patrol(unit.plot)),
                 )
             }
