@@ -1,4 +1,5 @@
 mod stock_candidates;
+mod stock_city_state_sites;
 mod stock_major_bias;
 mod stock_major_sites;
 mod stock_regions;
@@ -26,6 +27,9 @@ use std::{
     str::FromStr,
     sync::Arc,
 };
+
+// Standard has eight default majors. Stock adds ceil(8 × 1.25) and floor(8 × 1.5).
+const STANDARD_MAJOR_LUXURY_SEAT_LIMIT: usize = 10 + 12;
 
 pub(super) fn choose_stock_duel_land_starts(
     board: &mut Board,
@@ -57,6 +61,111 @@ pub(super) fn choose_stock_duel_land_starts(
         true,
         &mut rng,
     );
+    let starts = assign_stock_major_starts(&adjusted, &mut rng, &sites, preferences)?;
+    if !usable_stock_starts(
+        &adjusted,
+        &starts,
+        preferences
+            .iter()
+            .map(|preference| preference.opening_plots),
+        wonders,
+    ) {
+        return None;
+    }
+    *board = adjusted;
+    *map_rand = rng;
+    Some(starts)
+}
+
+/// Assigned major starts in seat order and selected City-State sites in region order.
+#[cfg_attr(
+    not(test),
+    allow(dead_code, reason = "awaits stock Continents setup integration")
+)]
+pub(super) struct StockContinentsStarts {
+    pub(super) major_starts: Vec<PlotId>,
+    pub(super) city_state_sites: Vec<PlotId>,
+}
+
+/// Select starts on the finalized Ancient Era Standard Continents resource board.
+/// Commit site adjustments and map RNG draws only when every requested start is usable.
+#[cfg_attr(
+    not(test),
+    allow(dead_code, reason = "awaits stock Continents setup integration")
+)]
+pub(super) fn choose_stock_continents_land_starts(
+    board: &mut Board,
+    rules: &Ruleset,
+    wonders: &BTreeMap<WonderId, WonderInstance>,
+    continent_stamps: &[ContinentStamp],
+    major_preferences: &[StartPreference<'_>],
+    city_state_opening_plots: &[usize],
+    map_rand: &mut Rng,
+) -> Option<StockContinentsStarts> {
+    let regions = stock_regions::major_regions(
+        &stock_candidates::StockMajorStartCandidates {
+            board,
+            rules,
+            wonders,
+        },
+        continent_stamps,
+        major_preferences.len(),
+    );
+    let mut adjusted = board.clone();
+    let mut rng = map_rand.clone();
+    let require_luxury =
+        major_preferences.len() + city_state_opening_plots.len() < STANDARD_MAJOR_LUXURY_SEAT_LIMIT;
+    let major_sites = stock_major_sites::select_major_sites(
+        &mut adjusted,
+        rules,
+        wonders,
+        &regions,
+        major_preferences.len(),
+        require_luxury,
+        &mut rng,
+    );
+    let major_starts =
+        assign_stock_major_starts(&adjusted, &mut rng, &major_sites, major_preferences)?;
+    // Selection excludes the original major sites. Weighting uses the registered starts.
+    let city_state_sites = stock_city_state_sites::select_sites(
+        &mut adjusted,
+        rules,
+        wonders,
+        &regions,
+        &major_sites,
+        &major_starts,
+        city_state_opening_plots.len(),
+    );
+    if city_state_sites.len() != city_state_opening_plots.len() {
+        return None;
+    }
+    let starts: Vec<_> = major_starts
+        .iter()
+        .chain(&city_state_sites)
+        .copied()
+        .collect();
+    let openings = major_preferences
+        .iter()
+        .map(|preference| preference.opening_plots)
+        .chain(city_state_opening_plots.iter().copied());
+    if !usable_stock_starts(&adjusted, &starts, openings, wonders) {
+        return None;
+    }
+
+    *board = adjusted;
+    *map_rand = rng;
+    Some(StockContinentsStarts {
+        major_starts,
+        city_state_sites,
+    })
+}
+
+fn assign_stock_major_starts(
+    board: &Board,
+    rng: &mut Rng,
+    sites: &[PlotId],
+    preferences: &[StartPreference<'_>],
+) -> Option<Vec<PlotId>> {
     if sites.len() != preferences.len() {
         return None;
     }
@@ -64,32 +173,26 @@ pub(super) fn choose_stock_duel_land_starts(
         .iter()
         .map(|preference| preference.biases)
         .collect();
-    let starts: Vec<_> = stock_major_bias::assign(&adjusted, &mut rng, &sites, &biases)
+    stock_major_bias::assign(board, rng, sites, &biases)
         .into_iter()
-        .collect::<Option<_>>()?;
+        .collect()
+}
+
+fn usable_stock_starts(
+    board: &Board,
+    starts: &[PlotId],
+    opening_plots: impl Iterator<Item = usize>,
+    wonders: &BTreeMap<WonderId, WonderInstance>,
+) -> bool {
     let usable = starts.iter().all(|&start| {
-        let tile = adjusted.get(start).unwrap();
-        is_passable_land(tile)
-            && tile.feature != Some(Feature::Oasis)
-            && wonder_on_plot(wonders, start).is_none()
+        board.get(start).is_some_and(|tile| {
+            is_passable_land(tile)
+                && tile.feature != Some(Feature::Oasis)
+                && wonder_on_plot(wonders, start).is_none()
+        })
     });
     let distinct = starts.iter().copied().collect::<BTreeSet<_>>().len() == starts.len();
-    if !usable
-        || !distinct
-        || !super::start_era::openings_fit(
-            &adjusted,
-            &starts,
-            preferences
-                .iter()
-                .map(|preference| preference.opening_plots),
-            wonders,
-        )
-    {
-        return None;
-    }
-    *board = adjusted;
-    *map_rand = rng;
-    Some(starts)
+    usable && distinct && super::start_era::openings_fit(board, starts, opening_plots, wonders)
 }
 
 /// Controls the quality of major civilizations' starting neighborhoods.
@@ -626,6 +729,119 @@ fn add_food(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn standard_continents_composes_the_resource_board_handoff_atomically() {
+        use crate::{
+            model::MapSize,
+            setup::{GameConfig, MapProfile, map_profiles::generate_stock_map_with_resources},
+        };
+
+        let config = GameConfig {
+            map_size: MapSize::Standard,
+            map_profile: MapProfile::Continents,
+            width: 84,
+            height: 54,
+            seed: 591_941,
+            map_seed: Some(917_431),
+            major_players: 8,
+            city_states: 12,
+            ..GameConfig::default()
+        };
+        let rules = crate::content::stock_ruleset();
+        let mut board = Board::new(config.width, config.height, true, Plot::default());
+        let mut map_rand = Rng::stock_gameplay(config.map_seed.unwrap());
+        let (map, stock_resources) =
+            generate_stock_map_with_resources(&mut board, &config, true, None, &mut map_rand)
+                .unwrap();
+        assert!(stock_resources);
+        assert_eq!(map_rand.state, 0x0a8c179f);
+        let wonders = map.geography.unwrap().natural_wonders.unwrap();
+        let continents = &map.continent_stamps;
+
+        // Exercise both start stages from the verified resource handoff. These biases are
+        // test inputs, and the expected outputs come from the individual placement stages.
+        let mut majors = [StartPreference {
+            opening_plots: 1,
+            ..Default::default()
+        }; 8];
+        majors[1].biases = &rules.civilizations["japan"].start_biases;
+        let mut city_state_openings = [1; 12];
+
+        let regions = stock_regions::major_regions(
+            &stock_candidates::StockMajorStartCandidates {
+                board: &board,
+                rules: &rules,
+                wonders: &wonders,
+            },
+            continents,
+            majors.len(),
+        );
+        let mut expected_board = board.clone();
+        let mut expected_rng = map_rand.clone();
+        let major_sites = stock_major_sites::select_major_sites(
+            &mut expected_board,
+            &rules,
+            &wonders,
+            &regions,
+            majors.len(),
+            true,
+            &mut expected_rng,
+        );
+        let biases = majors.map(|major| major.biases);
+        let expected_majors: Vec<_> =
+            stock_major_bias::assign(&expected_board, &mut expected_rng, &major_sites, &biases)
+                .into_iter()
+                .collect::<Option<_>>()
+                .unwrap();
+        let expected_city_states = stock_city_state_sites::select_sites(
+            &mut expected_board,
+            &rules,
+            &wonders,
+            &regions,
+            &major_sites,
+            &expected_majors,
+            city_state_openings.len(),
+        );
+        assert_eq!(expected_city_states.len(), city_state_openings.len());
+        assert_ne!(expected_board.plots, board.plots);
+        assert_ne!(expected_rng, map_rand);
+
+        let mut board_after = board.clone();
+        let mut rng_after = map_rand.clone();
+        let starts = choose_stock_continents_land_starts(
+            &mut board_after,
+            &rules,
+            &wonders,
+            continents,
+            &majors,
+            &city_state_openings,
+            &mut rng_after,
+        )
+        .expect("the representative opening rosters fit");
+        assert_eq!(starts.major_starts, expected_majors);
+        assert_eq!(starts.city_state_sites, expected_city_states);
+        assert_eq!(board_after.plots, expected_board.plots);
+        assert_eq!(rng_after, expected_rng);
+
+        let before = board.plots.clone();
+        let rng_before = map_rand.clone();
+        city_state_openings[11] = 20;
+        assert!(
+            choose_stock_continents_land_starts(
+                &mut board,
+                &rules,
+                &wonders,
+                continents,
+                &majors,
+                &city_state_openings,
+                &mut map_rand,
+            )
+            .is_none()
+        );
+        assert_eq!(board.plots, before);
+        assert_eq!(map_rand, rng_before);
+    }
 
     fn coastal() -> StartPreference<'static> {
         StartPreference {

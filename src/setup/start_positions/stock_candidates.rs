@@ -200,7 +200,7 @@ impl StockMajorStartCandidates<'_> {
         }) {
             return fallback(Land);
         }
-        let mut nearby = axial_scan(self.board.geometry(), self.board.hex(plot)?);
+        let mut nearby = axial_scan(self.board.geometry(), self.board.hex(plot)?, 2);
         let water_fallback = if require_luxury {
             if !nearby.clone().any(|id| {
                 // Board deposits represent presence with Some and have no quantity.
@@ -241,11 +241,11 @@ impl StockMajorStartCandidates<'_> {
         Some(CandidateGrade::Full)
     }
 
-    fn wonder(&self, plot: PlotId) -> Option<NaturalWonder> {
+    pub(super) fn wonder(&self, plot: PlotId) -> Option<NaturalWonder> {
         wonder_on_plot(self.wonders, plot).map(|(_, kind)| kind)
     }
 
-    fn passable(&self, plot: PlotId, tile: &Plot) -> bool {
+    pub(super) fn passable(&self, plot: PlotId, tile: &Plot) -> bool {
         (is_passable_land(tile) || is_water(tile))
             && tile.feature != Some(Feature::Ice)
             && self
@@ -294,9 +294,13 @@ impl StockMajorStartCandidates<'_> {
     }
 }
 
-fn axial_scan(geometry: HexGeometry, center: Hex) -> impl Iterator<Item = PlotId> + Clone {
-    (-2..=2).flat_map(move |dq| {
-        (-2..=2).filter_map(move |dr| {
+pub(super) fn axial_scan(
+    geometry: HexGeometry,
+    center: Hex,
+    radius: i32,
+) -> impl Iterator<Item = PlotId> + Clone {
+    (-radius..=radius).flat_map(move |dq| {
+        (-radius..=radius).filter_map(move |dr| {
             geometry.id_at(Hex {
                 q: center.q + dq,
                 r: center.r + dr,

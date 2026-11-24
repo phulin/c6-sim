@@ -7,7 +7,6 @@ use crate::{
 };
 use std::collections::BTreeMap;
 
-#[cfg(test)]
 const CONTINENTS_MAJOR_FERTILITY: u32 = 150;
 pub(super) const PANGAEA_MAJOR_FERTILITY: u32 = 300;
 const MINOR_FERTILITY: u32 = 50;
@@ -22,10 +21,6 @@ pub(super) struct StockStartRegion {
 
 pub(super) struct StockStartRegions {
     pub(super) majors: Vec<StockStartRegion>,
-    #[cfg_attr(
-        not(test),
-        expect(dead_code, reason = "awaits stock City-State placement")
-    )]
     pub(super) minor_only: Vec<StockStartRegion>,
     geometry: HexGeometry,
     group_at: Vec<Option<usize>>,
@@ -50,9 +45,35 @@ impl StockStartRegions {
             })
         })
     }
+
+    pub(super) fn city_state_regions(
+        &self,
+        fertility: &[u32],
+        weighted_fertility: impl Fn(PlotId) -> u32,
+        requested: usize,
+    ) -> Vec<StockStartRegion> {
+        // Allocation uses the weighted totals. Cuts consume unweighted strips.
+        let pool = self
+            .minor_only
+            .iter()
+            .chain(&self.majors)
+            .map(|&region| StockStartRegion {
+                fertility: self
+                    .plots_in_region(region)
+                    .map(&weighted_fertility)
+                    .fold(0u32, u32::wrapping_add),
+                ..region
+            })
+            .collect();
+        RegionPlots {
+            geometry: self.geometry,
+            group_at: &self.group_at,
+            fertility,
+        }
+        .allocate(pool, requested)
+    }
 }
 
-#[cfg(test)]
 pub(super) fn major_regions(
     candidates: &StockMajorStartCandidates<'_>,
     continent_stamps: &[ContinentStamp],
@@ -106,11 +127,7 @@ fn build_regions(
         group_at: &group_at,
         fertility,
     };
-    let mut majors = Vec::new();
-    for award in apportion(groups, land_majors) {
-        plots.subdivide(award.region, award.assigned, &mut majors);
-    }
-    sort_descending(&mut majors, |region| region.fertility);
+    let majors = plots.allocate(groups, land_majors);
     StockStartRegions {
         majors,
         minor_only,
@@ -212,7 +229,7 @@ struct Award {
     assigned: u32,
 }
 
-fn apportion(regions: Vec<StockStartRegion>, land_majors: usize) -> Vec<Award> {
+fn apportion(regions: Vec<StockStartRegion>, requested: usize) -> Vec<Award> {
     let mut awards: Vec<_> = regions
         .into_iter()
         .map(|region| Award {
@@ -223,7 +240,7 @@ fn apportion(regions: Vec<StockStartRegion>, land_majors: usize) -> Vec<Award> {
     if awards.is_empty() {
         return awards;
     }
-    for _ in 0..land_majors {
+    for _ in 0..requested {
         sort_descending(&mut awards, |award| {
             award.region.fertility / (award.assigned + 1)
         });
@@ -245,6 +262,15 @@ struct RegionPlots<'a> {
 }
 
 impl RegionPlots<'_> {
+    fn allocate(&self, regions: Vec<StockStartRegion>, requested: usize) -> Vec<StockStartRegion> {
+        let mut leaves = Vec::new();
+        for award in apportion(regions, requested) {
+            self.subdivide(award.region, award.assigned, &mut leaves);
+        }
+        sort_descending(&mut leaves, |region| region.fertility);
+        leaves
+    }
+
     fn subdivide(
         &self,
         region: StockStartRegion,
@@ -577,6 +603,44 @@ mod tests {
                 .map(|award| (award.region.fertility, award.assigned))
                 .collect::<Vec<_>>(),
             [(300, 2), (301, 1), (150, 0)]
+        );
+    }
+
+    #[test]
+    fn city_state_pool_keeps_zero_awards_and_uses_live_unweighted_strips() {
+        let board = Board::new(10, 3, false, Plot::default());
+        let stamps = [
+            stamp(0, board.ids().filter(|id| id.0 % 10 < 5)),
+            stamp(1, board.ids().filter(|id| id.0 % 10 >= 7)),
+        ];
+        let regions = build_regions(
+            &board,
+            &stamps,
+            &vec![10; board.plots.len()],
+            1,
+            CONTINENTS_MAJOR_FERTILITY,
+        );
+        let live: Vec<_> = board
+            .ids()
+            .map(|id| if id.0 % 10 < 5 { 25 } else { 10 })
+            .collect();
+        let ties = regions.city_state_regions(&live, |_| 0, 1);
+        assert_eq!(
+            ties.iter().copied().map(bounds).collect::<Vec<_>>(),
+            [[7, 9, 0, 2], [0, 4, 0, 2]]
+        );
+
+        let split = regions.city_state_regions(&live, |id| u32::from(id.0 % 10 < 5), 2);
+        assert_eq!(
+            split.iter().copied().map(bounds).collect::<Vec<_>>(),
+            [[1, 4, 0, 2], [0, 0, 0, 2], [7, 9, 0, 2]]
+        );
+        assert_eq!(
+            split
+                .iter()
+                .map(|region| region.fertility)
+                .collect::<Vec<_>>(),
+            [15u32.wrapping_sub(75), 75, 0]
         );
     }
 
