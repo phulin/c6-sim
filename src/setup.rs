@@ -657,8 +657,14 @@ pub fn new_game_with_roster(
             (mask, Some(snow_line), None, None, None)
         };
     let has_stock_geography = stock_geography.is_some();
-    let (ice_melt_phases, generated_wonders) = stock_geography
-        .map(|geography| (Some(geography.ice_melt_phases), geography.natural_wonders))
+    let (ice_melt_phases, generated_wonders, coastal_lowlands) = stock_geography
+        .map(|geography| {
+            (
+                Some(geography.ice_melt_phases),
+                geography.natural_wonders,
+                geography.coastal_lowlands,
+            )
+        })
         .unwrap_or_default();
     let has_generated_wonders = generated_wonders.is_some();
     let empty_wonders = BTreeMap::new();
@@ -1144,7 +1150,11 @@ pub fn new_game_with_roster(
     game.systems.culture.visiting_tourists_by_origin = Some(BTreeMap::new());
     crate::vegetation::initialize(&mut game);
     if let Some(volcanoes) = volcanoes {
-        crate::environment::init_game_with_volcano_sites(&mut game, volcanoes);
+        crate::environment::init_game_with_generated_hazards(
+            &mut game,
+            volcanoes,
+            coastal_lowlands.as_ref(),
+        );
     } else if config.map_profile == MapProfile::Primordial {
         crate::environment::init_game_with_hazard_density(
             &mut game,

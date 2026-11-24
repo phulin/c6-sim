@@ -415,17 +415,27 @@ pub(crate) enum InitialHazardDensity {
 }
 
 pub(crate) fn init_game_with_hazard_density(game: &mut Game, density: InitialHazardDensity) {
-    initialize_hazards(game, density, None);
+    initialize_hazards(game, density, None, None);
 }
 
-pub(crate) fn init_game_with_volcano_sites(game: &mut Game, volcanoes: Vec<PlotId>) {
-    initialize_hazards(game, InitialHazardDensity::Standard, Some(volcanoes));
+pub(crate) fn init_game_with_generated_hazards(
+    game: &mut Game,
+    volcanoes: Vec<PlotId>,
+    coastal_lowlands: Option<&BTreeMap<PlotId, u8>>,
+) {
+    initialize_hazards(
+        game,
+        InitialHazardDensity::Standard,
+        Some(volcanoes),
+        coastal_lowlands,
+    );
 }
 
 fn initialize_hazards(
     game: &mut Game,
     density: InitialHazardDensity,
     volcanoes: Option<Vec<PlotId>>,
+    coastal_lowlands: Option<&BTreeMap<PlotId, u8>>,
 ) {
     game.systems
         .environment
@@ -486,7 +496,8 @@ fn initialize_hazards(
                 *best = (*best).min(candidate);
             }
         }
-        if query::is_passable_land(p)
+        if coastal_lowlands.is_none()
+            && query::is_passable_land(p)
             && !p.hills
             && !stock_wonder_tiles.contains(&id)
             && game
@@ -500,6 +511,7 @@ fn initialize_hazards(
         hazards.insert(
             id,
             HazardMetadata {
+                lowland: coastal_lowlands.and_then(|marks| marks.get(&id).copied()),
                 volcano,
                 ..Default::default()
             },

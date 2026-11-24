@@ -1,5 +1,6 @@
 pub(super) mod boundary_relief;
 mod cliffs;
+mod coastal_lowlands;
 pub(super) mod continents;
 mod features;
 mod floodplains;
@@ -119,9 +120,13 @@ pub(super) fn generate(
         for (tile, is_land) in board.plots.iter().zip(&mut land) {
             *is_land = !crate::query::is_water(tile);
         }
+        let coastal_lowlands = natural_wonders
+            .as_ref()
+            .map(|wonders| coastal_lowlands::place(board, &volcanoes, wonders));
         StockGeography {
             ice_melt_phases,
             natural_wonders,
+            coastal_lowlands,
         }
     });
     StockMap {

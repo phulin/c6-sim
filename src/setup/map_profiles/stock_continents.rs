@@ -49,6 +49,7 @@ pub(super) fn generate(board: &mut Board, config: &GameConfig, rng: &mut Rng) ->
         geography: Some(StockGeography {
             ice_melt_phases,
             natural_wonders: None,
+            coastal_lowlands: None,
         }),
     }
 }

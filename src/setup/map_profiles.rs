@@ -112,6 +112,7 @@ pub(super) struct StockMap {
 pub(super) struct StockGeography {
     pub ice_melt_phases: BTreeMap<PlotId, u8>,
     pub natural_wonders: Option<BTreeMap<WonderId, WonderInstance>>,
+    pub coastal_lowlands: Option<BTreeMap<PlotId, u8>>,
 }
 
 fn has_stock_dimensions(board: &Board, size: MapSize) -> bool {

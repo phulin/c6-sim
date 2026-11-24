@@ -441,13 +441,13 @@ fn candidates<'a>(
         .collect()
 }
 
-struct Ranked<T> {
-    value: T,
-    score: u32,
+pub(super) struct Ranked<T> {
+    pub(super) value: T,
+    pub(super) score: u32,
 }
 
-// The stock partition changes tie order, which can change the winning anchor.
-fn rank<T>(entries: &mut [Ranked<T>]) {
+// The stock partition changes the order of tied scores.
+pub(super) fn rank<T>(entries: &mut [Ranked<T>]) {
     let Some(last) = entries.len().checked_sub(1) else {
         return;
     };
