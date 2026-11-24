@@ -9,6 +9,7 @@ use crate::{
 use std::{
     borrow::Cow,
     collections::{BTreeMap, BTreeSet},
+    sync::OnceLock,
 };
 
 /// A transfer checks whole families, including ambiguous authored replacements.
@@ -143,16 +144,16 @@ pub(crate) fn validate_automatic_transfer_state(
     validate_automatic_transfers(rules, game, None)
 }
 
-fn free_cities_fallback() -> Player {
-    Player {
+fn free_cities(game: &Game) -> &Player {
+    if let Some((_, player)) = crate::lifecycle::free_cities_recipient(game) {
+        return player;
+    }
+    static FALLBACK: OnceLock<Player> = OnceLock::new();
+    FALLBACK.get_or_init(|| Player {
         kind: PlayerKind::FreeCities,
         alive: true,
         ..Player::default()
-    }
-}
-
-fn free_cities<'a>(game: &'a Game, fallback: &'a Player) -> &'a Player {
-    crate::lifecycle::free_cities_recipient(game).map_or(fallback, |(_, p)| p)
+    })
 }
 
 fn validate_automatic_transfers(
@@ -160,8 +161,7 @@ fn validate_automatic_transfers(
     game: &Game,
     owner: Option<PlayerId>,
 ) -> Result<(), String> {
-    let fallback = free_cities_fallback();
-    let free = Recipient::new(rules, free_cities(game, &fallback));
+    let free = Recipient::new(rules, free_cities(game));
     // Reject ambiguous prospective Free Cities configuration even before a city
     // installs that family; ancestor aliases remain a single comparable choice.
     let mut families = BTreeSet::new();
@@ -208,8 +208,7 @@ pub(crate) fn preflight_end_turn(
 ) -> Result<(), String> {
     // Simulator construction validated the immutable ruleset and its prospective
     // Free Cities families, so only the cities that may transfer are rechecked here.
-    let fallback = free_cities_fallback();
-    let free = Recipient::new(rules, free_cities(game, &fallback));
+    let free = Recipient::new(rules, free_cities(game));
     validate_city_transfers(rules, game, &free, owner)
 }
 /// Pure preflight, shared by command admission and the direct transfer helper.
