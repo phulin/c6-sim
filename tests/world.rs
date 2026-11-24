@@ -227,6 +227,8 @@ fn visibility_contacts_use_unit_detection_and_stable_first_viewer_order() {
             unit.plot = initial_viewer;
         }
     }
+    // The authored map and units need a fixed stream for their first-contact quests.
+    game.rng.gameplay = Rng::stock_gameplay(1206);
     let rng = game.rng.clone();
     visibility::refresh_visibility(&rules, &mut game);
     for viewer in [first, second] {
