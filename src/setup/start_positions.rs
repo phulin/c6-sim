@@ -1,5 +1,7 @@
 #[allow(dead_code)]
 mod stock_candidates;
+#[allow(dead_code)]
+mod stock_regions;
 
 use super::resource_options::stock_feature_blocks_deposit;
 use crate::{
