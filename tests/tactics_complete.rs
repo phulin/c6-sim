@@ -1857,6 +1857,8 @@ fn formation_combines_raw_experience_and_level_and_retains_actor_state() {
     let merged = s.game.units.get_mut(survivor).unwrap();
     merged.movement = c6_sim::MovementPoints::from_whole(2);
     merged.experience -= 1;
+    s.execute(actor, EngineCommand::WakeUnit { unit: survivor })
+        .unwrap();
     execute(
         &mut s,
         Command::Promote {
