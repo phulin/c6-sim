@@ -6,7 +6,8 @@ use super::{
 use crate::rules::FormationClass;
 use crate::tactics::combat_assessment::visible_melee_person_owner;
 use crate::tactics::{
-    AttackMethod, CombatContext, CombatStrength, Experience, stock_raw_combat_strengths,
+    AttackMethod, CombatContext, CombatStrength, Experience, StockRawCombatStrengths,
+    stock_raw_combat_strengths,
 };
 
 pub(super) fn stock_conventional(rules: &Ruleset) -> bool {
@@ -133,7 +134,7 @@ pub(super) struct StrikeQuery<'a, 'r> {
     attacker: &'a Unit,
     range: u32,
     fighter: bool,
-    stock_stats: Option<crate::query::UnitStats>,
+    stock_stats: Option<StockRawCombatStrengths>,
 }
 
 #[derive(Clone, Copy)]
@@ -162,25 +163,15 @@ impl<'a, 'r> StrikeQuery<'a, 'r> {
             .units
             .get_kind(&attacker.kind)
             .ok_or("unknown aircraft type")?;
-        let stock_stats = if stock {
-            Some(
-                crate::query::unescorted_unit_stats(rules, facts.game, id)
-                    .ok_or("invalid aircraft")?,
-            )
-        } else {
-            None
-        };
         Ok(Self {
             rules,
             facts,
             id,
             attacker,
-            range: stock_stats.as_ref().map_or_else(
-                || facts.range(rules, id, definition.range),
-                |stats| stats.range,
-            ),
+            range: facts.range(rules, id, definition.range),
             fighter: definition.class == UnitClass::AirFighter,
-            stock_stats,
+            stock_stats: stock
+                .then(|| stock_raw_combat_strengths(rules, facts.game, id, attacker, definition)),
         })
     }
 
@@ -350,7 +341,8 @@ impl<'a, 'r> StrikeQuery<'a, 'r> {
                         let definition = self.rules.units.get_kind(&unit.kind)?;
                         (
                             unit.owner,
-                            stock_raw_combat_strengths(self.rules, game, id, unit, definition).melee,
+                            stock_raw_combat_strengths(self.rules, game, id, unit, definition)
+                                .melee,
                             definition.domain == Domain::Air,
                         )
                     }
@@ -382,7 +374,7 @@ impl<'a, 'r> StrikeQuery<'a, 'r> {
         &self,
         target: MainPlotOccupant,
         owner: PlayerId,
-        stats: &crate::query::UnitStats,
+        stats: &StockRawCombatStrengths,
     ) -> bool {
         let game = self.facts.game;
         let MainPlotOccupant::Unit(id) = target else {
@@ -395,7 +387,7 @@ impl<'a, 'r> StrikeQuery<'a, 'r> {
         else {
             return false;
         };
-        crate::tactics::military_kind(self.rules, &self.attacker.kind)
+        stats.is_combat()
             && (definition.domain == Domain::Air
                 || definition.formation_class() != FormationClass::Civilian
                     && (stats.ranged > 0 || stats.bombard > 0))

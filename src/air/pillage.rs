@@ -1,7 +1,7 @@
 //! Strategic bombing uses public physical targets and automatic air interception.
 use super::decision::Facts;
 use super::*;
-use crate::tactics::PillageTarget;
+use crate::tactics::{PillageTarget, StockRawCombatStrengths, stock_raw_combat_strengths};
 
 /// Exact infrastructure selected by the external policy. Routes and units are excluded.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -100,7 +100,7 @@ fn is_land(rules: &Ruleset, kind: &UnitKind) -> bool {
 pub(super) fn stock_location_eligible(
     facts: Facts<'_>,
     bomber: &Unit,
-    stats: &crate::query::UnitStats,
+    stats: &StockRawCombatStrengths,
     plot: PlotId,
     tile: &Plot,
     support_damage: i32,
@@ -181,7 +181,8 @@ pub(super) fn apply_stock_location(
     let tile = game.board.get(plot).expect("prepared Air Attack plot");
     let facts = Facts::borrowed(game, actor, false).expect("prepared Air Attack player");
     let bomber = game.units.get(unit).expect("prepared Air Attack unit");
-    let stats = crate::query::unescorted_unit_stats(rules, game, unit).unwrap();
+    let definition = required_unit_definition(rules, &bomber.kind);
+    let stats = stock_raw_combat_strengths(rules, game, unit, bomber, definition);
     let damage = reactions.damage();
     let target = stock_location_eligible(facts, bomber, &stats, plot, tile, damage)
         .then(|| stock_location_pillage_target(rules, game, tile))
