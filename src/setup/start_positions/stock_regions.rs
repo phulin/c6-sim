@@ -7,7 +7,8 @@ use crate::{
 };
 use std::collections::BTreeMap;
 
-const MAJOR_FERTILITY: u32 = 150;
+const CONTINENTS_MAJOR_FERTILITY: u32 = 150;
+pub(super) const PANGAEA_MAJOR_FERTILITY: u32 = 300;
 const MINOR_FERTILITY: u32 = 50;
 
 #[derive(Clone, Copy, Debug)]
@@ -51,13 +52,33 @@ pub(super) fn major_regions(
     continent_stamps: &[ContinentStamp],
     land_majors: usize,
 ) -> StockStartRegions {
+    major_regions_with_minimum(
+        candidates,
+        continent_stamps,
+        land_majors,
+        CONTINENTS_MAJOR_FERTILITY,
+    )
+}
+
+pub(super) fn major_regions_with_minimum(
+    candidates: &StockMajorStartCandidates<'_>,
+    continent_stamps: &[ContinentStamp],
+    land_majors: usize,
+    minimum_major_fertility: u32,
+) -> StockStartRegions {
     let board = candidates.board;
     // Subdivision uses the original unpenalized scores, before starts change plots.
     let fertility: Vec<_> = board
         .ids()
         .map(|plot| candidates.fertility(plot, None).unwrap())
         .collect();
-    build_regions(board, continent_stamps, &fertility, land_majors)
+    build_regions(
+        board,
+        continent_stamps,
+        &fertility,
+        land_majors,
+        minimum_major_fertility,
+    )
 }
 
 fn build_regions(
@@ -65,12 +86,13 @@ fn build_regions(
     continent_stamps: &[ContinentStamp],
     fertility: &[u32],
     land_majors: usize,
+    minimum_major_fertility: u32,
 ) -> StockStartRegions {
     let (mut groups, group_at) = group_plots(board, continent_stamps, fertility);
     sort_descending(&mut groups, |region| region.fertility);
     groups.truncate(groups.partition_point(|region| region.fertility >= MINOR_FERTILITY));
-    let minor_only =
-        groups.split_off(groups.partition_point(|region| region.fertility >= MAJOR_FERTILITY));
+    let minor_only = groups
+        .split_off(groups.partition_point(|region| region.fertility >= minimum_major_fertility));
 
     let geometry = board.geometry();
     let plots = RegionPlots {
@@ -494,7 +516,7 @@ mod tests {
             stamp(0, [sea, ice, island, seam, mountain]),
         ];
 
-        let regions = build_regions(&board, &stamps, &fertility, 1);
+        let regions = build_regions(&board, &stamps, &fertility, 1, CONTINENTS_MAJOR_FERTILITY);
         assert_eq!(regions.majors.len(), 1);
         assert_eq!(regions.minor_only.len(), 2);
         let major = regions.majors[0];
@@ -519,7 +541,13 @@ mod tests {
     fn raw_bounds_change_at_most_one_extremum_per_plot() {
         let board = Board::new(5, 3, true, Plot::default());
         let plots = [(3, 2), (1, 1), (2, 0)].map(|(x, y)| plot(&board, x, y));
-        let regions = build_regions(&board, &[stamp(0, plots)], &vec![50; board.plots.len()], 1);
+        let regions = build_regions(
+            &board,
+            &[stamp(0, plots)],
+            &vec![50; board.plots.len()],
+            1,
+            CONTINENTS_MAJOR_FERTILITY,
+        );
         let major = regions.majors[0];
         assert_eq!(major.plot_count, 3);
         assert_eq!(major.fertility, 150);
@@ -554,6 +582,7 @@ mod tests {
             &[stamp(0, board.ids())],
             &vec![10; board.plots.len()],
             4,
+            CONTINENTS_MAJOR_FERTILITY,
         );
         let leaves = regions.majors;
         assert_eq!(
@@ -585,7 +614,13 @@ mod tests {
             .ids()
             .map(|plot| if plot.0 % 9 == 7 { 21 } else { 10 })
             .collect();
-        let regions = build_regions(&board, &[stamp(0, board.ids())], &fertility, 3);
+        let regions = build_regions(
+            &board,
+            &[stamp(0, board.ids())],
+            &fertility,
+            3,
+            CONTINENTS_MAJOR_FERTILITY,
+        );
         let leaves = regions.majors;
         assert_eq!(
             leaves
@@ -608,10 +643,10 @@ mod tests {
         let mut fertility = vec![400; board.plots.len()];
         fertility[95] = 150;
         let stamps = [continent, unassigned];
-        let regions = build_regions(&board, &stamps, &fertility, 20);
+        let regions = build_regions(&board, &stamps, &fertility, 20, CONTINENTS_MAJOR_FERTILITY);
         assert_eq!(regions.majors.len(), 25);
         assert_eq!(regions.majors[24].fertility, 150);
-        let regions = build_regions(&board, &stamps, &fertility, 25);
+        let regions = build_regions(&board, &stamps, &fertility, 25, CONTINENTS_MAJOR_FERTILITY);
         assert_eq!(regions.majors.len(), 1);
         assert_eq!(regions.majors[0].fertility, 150);
     }
@@ -619,7 +654,13 @@ mod tests {
     #[test]
     fn subdivision_compares_the_wrapped_accumulator_as_signed() {
         let board = Board::new(1, 3, true, Plot::default());
-        let regions = build_regions(&board, &[stamp(0, board.ids())], &[0x8000_0000, 3, 147], 2);
+        let regions = build_regions(
+            &board,
+            &[stamp(0, board.ids())],
+            &[0x8000_0000, 3, 147],
+            2,
+            CONTINENTS_MAJOR_FERTILITY,
+        );
         assert_eq!(
             regions
                 .majors
@@ -627,6 +668,35 @@ mod tests {
                 .map(|&region| (bounds(region), region.fertility))
                 .collect::<Vec<_>>(),
             [([0, 0, 0, 1], 0x8000_0003), ([0, 0, 2, 2], 147)]
+        );
+    }
+
+    #[test]
+    fn pangaea_raises_the_major_threshold_and_keeps_the_minor_threshold() {
+        let board = Board::new(4, 1, true, Plot::default());
+        let stamps: Vec<_> = (0..4).map(|id| stamp(id, [PlotId(id)])).collect();
+        let regions = build_regions(
+            &board,
+            &stamps,
+            &[299, 300, 50, 49],
+            1,
+            PANGAEA_MAJOR_FERTILITY,
+        );
+        assert_eq!(
+            regions
+                .majors
+                .iter()
+                .map(|region| region.fertility)
+                .collect::<Vec<_>>(),
+            [300]
+        );
+        assert_eq!(
+            regions
+                .minor_only
+                .iter()
+                .map(|region| region.fertility)
+                .collect::<Vec<_>>(),
+            [299, 50]
         );
     }
 
