@@ -161,15 +161,21 @@ pub(crate) fn claim_stock_territory(
     rules: &Ruleset,
     game: &mut Game,
     city: CityId,
-    bonus: u32,
     donors: &mut BTreeSet<CityId>,
     events: &mut Vec<String>,
 ) {
-    let founded = game.cities.get(city).unwrap();
-    let owner = founded.owner;
+    let city_state = game.cities.get(city).unwrap();
+    let owner = city_state.owner;
+    let player = game.players.get(owner).unwrap();
+    let base: u32 = match player.kind {
+        PlayerKind::Major => 6 + game.world.start_era.city(false).extra_tiles,
+        PlayerKind::CityState => 5,
+        PlayerKind::FreeCities | PlayerKind::Barbarian => 0,
+    };
+    let mut remaining =
+        base.saturating_add(crate::civilization::founding_extra_tiles(rules, player));
     let geometry = game.board.geometry();
-    let center = geometry.hex(founded.plot).unwrap();
-    let mut remaining = 6u32.saturating_add(bonus);
+    let center = geometry.hex(city_state.plot).unwrap();
     for (dq, dr) in [(0, 1), (-1, 0), (1, -1), (0, -1), (1, 0), (-1, 1)] {
         let Some(plot) = geometry.id_at(Hex {
             q: center.q + dq,
@@ -185,7 +191,7 @@ pub(crate) fn claim_stock_territory(
             crate::lifecycle::take_founding_plot(game, city, plot, donors);
         }
         crate::city_economy::claim_founding_plot(rules, game, city, plot, events);
-        remaining -= 1;
+        remaining = remaining.saturating_sub(1);
     }
     for _ in 0..remaining {
         let Some(plot) = crate::city_economy::draw_border_tile(rules, game, city) else {

@@ -2555,7 +2555,7 @@ fn combat(
                         crate::fortifications::capture_plan(rules, game, c, attacker.owner);
                     // Combat changes HP and outer-defense damage, leaving
                     // ownership, infrastructure and investments intact.
-                    transfer.apply_military_capture(rules, game, population);
+                    transfer.apply_military_capture(rules, game, population, events);
                     crate::fortifications::military_aftermath(rules, game, &fortification_capture);
                     crate::fortifications::defeat_city_occupants(
                         rules,
@@ -3250,7 +3250,7 @@ fn found_city(
     }
     crate::capital::city_founded(game, actor, city);
     if stock {
-        crate::founding::claim_stock_territory(rules, game, city, extra, &mut donors, events);
+        crate::founding::claim_stock_territory(rules, game, city, &mut donors, events);
         use crate::diplomacy::border_expulsion::{AccessLoss, relocate};
         relocate(
             rules,

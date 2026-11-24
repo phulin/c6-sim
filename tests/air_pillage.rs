@@ -412,6 +412,7 @@ fn negotiated_city_transfer_evacuates_only_aircraft_based_in_transferred_infrast
     use c6_sim::diplomacy::{self, Command as Deal, Terms};
 
     let (mut r, mut g, recipient_bomber) = fixture();
+    g.systems.npc.villages.clear();
     let (recipient, former_owner) = (PlayerId(0), PlayerId(1));
     g.diplomacy.relation_mut(recipient, former_owner).at_war = false;
     r.units.get_mut("fighter").unwrap().movement = 3;
@@ -478,7 +479,11 @@ fn negotiated_city_transfer_evacuates_only_aircraft_based_in_transferred_infrast
         },
     )
     .unwrap();
-    let rng = g.rng.clone();
+    let mut rng = g.rng.clone();
+    // The City Center is on the map edge, so four adjacent claims leave two draws.
+    for _ in 0..2 {
+        rng.gameplay.next_u64();
+    }
     diplomacy::apply_checked(
         &r,
         &mut g,

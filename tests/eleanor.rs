@@ -143,6 +143,7 @@ fn placement_unit(game: &mut Game, owner: PlayerId, plot: u32, kind: &str) -> Un
 #[test]
 fn free_city_flip_uses_the_new_owners_borders_and_preserves_ordinary_exemptions() {
     let (rules, mut game, target) = placement_fixture(&[6, 7, 8, 9, 10]);
+    game.systems.npc.villages.clear();
     game.players.get_mut(E).unwrap().leader = "trajan".into();
     let other_city = city(&mut game, E, 13, 1);
     game.cities
@@ -162,7 +163,11 @@ fn free_city_flip_uses_the_new_owners_borders_and_preserves_ordinary_exemptions(
     let missionary = placement_unit(&mut game, RIVAL, 7, "missionary");
     let visitor = placement_unit(&mut game, RIVAL, 8, "warrior");
     let visitor_before = game.units.get(visitor).unwrap().clone();
-    let rng = game.rng.clone();
+    let mut rng = game.rng.clone();
+    // The receiving major has four eligible adjacent plots on the edge.
+    for _ in 0..2 {
+        rng.gameplay.next_u64();
+    }
     let recipient = placement_unit(&mut game, E, 9, "warrior");
     let trader = placement_unit(&mut game, RIVAL, 10, "trader");
     let outside = placement_unit(&mut game, RIVAL, 14, "warrior");
@@ -327,7 +332,12 @@ fn actual_work_creation_move_distance_and_settlement_for_both_civilizations() {
 #[test]
 fn direct_accession_requires_external_response_and_survives_snapshot() {
     let (rules, mut game, _, target) = accession_fixture();
-    let rng = game.rng.clone();
+    game.systems.npc.villages.clear();
+    let mut rng = game.rng.clone();
+    // The adjacent City Center blocks one of the four valid plots on the edge.
+    for _ in 0..3 {
+        rng.gameplay.next_u64();
+    }
     let before = serde_json::to_string(&game).unwrap();
     d::settle_city_loyalty(&rules, &mut game, target);
     let mut replay: Game = serde_json::from_str(&before).unwrap();

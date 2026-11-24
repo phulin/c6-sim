@@ -15,6 +15,7 @@ fn actual_capture_all_era_matrix_inventory_clock_and_disposition() {
             for tier in 0..=4 {
                 for depleted in [false, true] {
                     let (mut s, _, c, d1, d2) = fixture();
+                    s.game.systems.npc.villages.clear();
                     walls(&mut s.game, c, tier);
                     // Tsikhe is normalized using the real owner/replacement graph during transfer.
                     if tier == 4 {
@@ -279,6 +280,7 @@ fn liberation_adds_no_second_damage_and_raze_removes_real_site_state() {
 fn actual_peaceful_trade_and_external_loyalty_acceptance_preserve_damage() {
     use c6_sim::diplomacy::{self as d, Command as D, DefectionKind, Terms};
     let (mut s, _, c, district, _) = fixture();
+    s.game.systems.npc.villages.clear();
     walls(&mut s.game, c, 1);
     let center = center(&s.game, c);
     s.game

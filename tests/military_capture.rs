@@ -420,12 +420,46 @@ fn stock_warrior_melee_matches_recorded_capture_and_keep_settlement() {
     assert_eq!(sim.game.turn, 1);
 
     let city = sim.game.players.get(japan).unwrap().cities[1];
+    let district = center(&sim.game, city);
+    let previous = sim.game.cities.get(city).unwrap().plot;
+    let old_tile = sim.game.board.get_mut(previous).unwrap();
+    old_tile.city = None;
+    old_tile.district = None;
+    old_tile.owner = None;
+    // Transpose the recorded (29, 0) edge neighborhood onto this smaller board.
+    let plot = PlotId(13);
+    let origin = PlotId(29);
+    let inherited = [
+        PlotId(12),
+        plot,
+        PlotId(14),
+        PlotId(27),
+        PlotId(28),
+        origin,
+        PlotId(45),
+    ];
+    let newly_claimed = PlotId(46);
     let target = sim.game.cities.get_mut(city).unwrap();
     target.hp = 1;
     target.population = 1;
-    let plot = target.plot;
-    let origin = sim.game.board.neighbors(plot)[0];
-    for location in [origin, plot] {
+    target.plot = plot;
+    target.territory = inherited.into();
+    sim.game.districts.get_mut(district).unwrap().plot = plot;
+    for location in inherited {
+        sim.game.board.get_mut(location).unwrap().owner = Some(japan);
+    }
+    let center = sim.game.board.get_mut(plot).unwrap();
+    center.city = Some(city);
+    center.district = Some(district);
+    sim.game.systems.npc.villages.clear();
+
+    // Reproduce the recorded frontier. Crabs rank first, then three Snow Hills
+    // tie after that inherited Coast plot is annexed.
+    sim.game.board.get_mut(PlotId(27)).unwrap().resource = Some("crabs".into());
+    for coast in [11, 15, 26, 27, 30, 43].map(PlotId) {
+        sim.game.board.get_mut(coast).unwrap().terrain = Terrain::Coast;
+    }
+    for location in [origin, plot, PlotId(44), PlotId(45), newly_claimed] {
         let tile = sim.game.board.get_mut(location).unwrap();
         tile.terrain = Terrain::Snow;
         tile.hills = true;
@@ -493,6 +527,7 @@ fn stock_warrior_melee_matches_recorded_capture_and_keep_settlement() {
 
     // The recorded combat started at this synchronous gameplay seed.
     sim.game.rng.gameplay.state = 2_245_938_985;
+    let before_capture_rng = sim.game.rng.clone();
     sim.execute(
         america,
         attack(attacker, AttackTarget::City(city), AttackMode::Melee),
@@ -509,6 +544,16 @@ fn stock_warrior_melee_matches_recorded_capture_and_keep_settlement() {
     assert_eq!(warrior_state(&sim), advanced);
     assert!(!sim.game.cities.get(city).unwrap().occupied);
     assert_eq!(sim.game.board.get(plot).unwrap().owner, Some(america));
+    assert_eq!(
+        sim.game.cities.get(city).unwrap().territory,
+        inherited.into_iter().chain([newly_claimed]).collect(),
+    );
+    for location in inherited.into_iter().chain([newly_claimed]) {
+        assert_eq!(sim.game.board.get(location).unwrap().owner, Some(america));
+    }
+    assert_eq!(sim.game.rng.gameplay.state, 3_853_515_706);
+    assert_eq!(sim.game.rng.map, before_capture_rng.map);
+    assert_eq!(sim.game.rng.policy, before_capture_rng.policy);
     assert_eq!(
         sim.game.players.get(japan).unwrap().capital,
         Some(japanese_capital)
@@ -551,6 +596,72 @@ fn stock_warrior_melee_matches_recorded_capture_and_keep_settlement() {
         (japan, america, 75, "city occupied"),
     );
     assert_eq!(sim.game.rng, capture_rng);
+}
+
+#[test]
+fn stock_transfer_to_free_cities_annexes_eligible_first_ring_without_border_draws() {
+    let (mut sim, donor, city, first, second) = fixture();
+    let (recipient, previous, third_party) = (PlayerId(0), PlayerId(1), add_major(&mut sim));
+    sim.game.players.get_mut(recipient).unwrap().kind = PlayerKind::FreeCities;
+    sim.game.systems.npc.villages.clear();
+    let center = sim.game.cities.get(city).unwrap().plot;
+    let ring = sim.game.board.neighbors(center);
+    let borrowed = ring[0];
+    let blocked = ring[1];
+    let outer = PlotId(69);
+    assert_eq!(sim.game.board.distance(center, outer), Some(3));
+
+    for (plot, owner) in [
+        (borrowed, recipient),
+        (blocked, third_party),
+        (outer, previous),
+    ] {
+        sim.game.board.get_mut(plot).unwrap().owner = Some(owner);
+    }
+    sim.game
+        .cities
+        .get_mut(donor)
+        .unwrap()
+        .territory
+        .insert(borrowed);
+    sim.game
+        .cities
+        .get_mut(city)
+        .unwrap()
+        .territory
+        .insert(outer);
+    let rng = sim.game.rng.clone();
+
+    engine::transfer_city(&sim.rules, &mut sim.game, city, recipient).unwrap();
+
+    let city_state = sim.game.cities.get(city).unwrap();
+    assert_eq!(
+        city_state.territory,
+        ring.into_iter()
+            .filter(|&plot| plot != blocked)
+            .chain([center, outer])
+            .collect(),
+    );
+    assert!(
+        !sim.game
+            .cities
+            .get(donor)
+            .unwrap()
+            .territory
+            .contains(&borrowed)
+    );
+    assert_eq!(
+        sim.game.board.get(blocked).unwrap().owner,
+        Some(third_party)
+    );
+    for district in [first, second] {
+        let district_plot = sim.game.districts.get(district).unwrap().plot;
+        assert_eq!(
+            sim.game.board.get(district_plot).unwrap().district,
+            Some(district)
+        );
+    }
+    assert_eq!(sim.game.rng, rng);
 }
 
 #[test]

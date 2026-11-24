@@ -695,8 +695,16 @@ fn city_transfer_does_not_redeem_a_village_on_previously_claimed_land() {
     let mut sim = blank();
     let rival = PlayerId(1);
     let city = found(&mut sim, PlotId(130));
-    let owned = sim.game.board.neighbors(PlotId(130))[0];
-    // Older games may contain a village on a plot already held by a city.
+    let owned = PlotId(133);
+    assert_eq!(sim.game.board.distance(PlotId(130), owned), Some(3));
+    sim.game
+        .cities
+        .get_mut(city)
+        .unwrap()
+        .territory
+        .insert(owned);
+    sim.game.board.get_mut(owned).unwrap().owner = Some(PlayerId(0));
+    // A legacy village outside the starter claims is restored with its plot.
     sim.game.systems.npc.villages.insert(owned);
     let rng = sim.game.rng.clone();
     c6_sim::engine::transfer_city(&sim.rules, &mut sim.game, city, rival).unwrap();
