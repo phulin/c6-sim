@@ -17,7 +17,7 @@ World Age shifts hills and mountains, Temperature shifts terrain bands, Rainfall
 
 Land starts keep their generated shoreline and have at least two workable first-ring land tiles with at least 2 Food each. Start placement considers tiered preferences for Coast, rivers, nearby terrain, features and resources. Tier 1 has the highest priority. Starts can fall back to other viable sites when the preferred geography is scarce. Mountain preferences use the board's shared Mountain terrain. Standard, Balanced, and Legendary use the same starting sites. Balanced and Legendary add hills and eligible bonus resources to major first rings when the existing land falls short of their production and food targets. [Civilization VI start bias tiers](https://steamcommunity.com/sharedfiles/filedetails/?id=2544889936)
 
-A connected body of water is a Lake when it contains at most nine plots. Both Coast and Ocean count, including plots covered by Ice. Placement uses visible and remembered terrain. If an unexplored connection could change whether the water is a Lake, a placement that otherwise meets its requirements is conditional.
+A connected body of water is a Lake when it contains at most nine plots. Both Coast and Ocean count, including plots covered by Ice. Stock construction checks Lake and coast eligibility using the full connected water body. The surrounding plots retain their normal fog of war. Authored rules use visible and remembered terrain and report conditional eligibility when unexplored connections could change the result.
 
 ## Exploration and NPCs
 

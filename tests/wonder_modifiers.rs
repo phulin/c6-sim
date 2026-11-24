@@ -1689,10 +1689,12 @@ fn wonder_neighborhood_amenity_rules_require_host_scope_range_and_flat_values() 
 }
 
 #[test]
-fn huey_placement_uses_charted_water_without_disclosing_hidden_connections() {
+fn authored_huey_placement_uses_charted_water_without_disclosing_hidden_connections() {
     use c6_sim::action_space::Availability;
 
-    let (rules, mut game) = fixture();
+    let (mut rules, mut game) = fixture();
+    rules.id = "authored_lake_placement".into();
+    game.ruleset_id.clone_from(&rules.id);
     let host = city(&mut game, OWNER, 4, 4);
     let center = game.cities.get(host).unwrap().plot;
     let site = plot(&game, 5, 4);

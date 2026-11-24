@@ -1666,6 +1666,91 @@ mod tests {
     }
 
     #[test]
+    fn stock_water_construction_uses_uncharted_connections_without_revealing_plots() {
+        for key in ["huey_teocalli", "aqueduct", "kilwa_kisiwani"] {
+            let (mut sim, [city, _], _) = fixture();
+            let actor = sim.game.active_player;
+            let center = sim.game.cities.get(city).unwrap().plot;
+            let site = PlotId(12);
+            let first_water = if key == "huey_teocalli" { site.0 } else { 13 };
+            let extending_water = PlotId(first_water + 9);
+            sim.game.board.clear_rivers();
+            sim.game.systems.geography = Default::default();
+            for tile in &mut sim.game.board.plots {
+                tile.terrain = TileTerrain::Grassland;
+                tile.feature = None;
+                tile.resource = None;
+                tile.hills = false;
+            }
+            for index in first_water..extending_water.0 {
+                sim.game.board.get_mut(PlotId(index)).unwrap().terrain = TileTerrain::Coast;
+            }
+            let player = sim.game.players.get_mut(actor).unwrap();
+            player
+                .technologies
+                .extend(["military_tactics", "engineering", "machinery"].map(str::to_owned));
+            player.visible = [center, site].into_iter().collect();
+            player.discovered.clone_from(&player.visible);
+            player.known_plots = [center, site]
+                .into_iter()
+                .map(|plot| (plot, sim.game.board.get(plot).unwrap().clone()))
+                .collect::<BTreeMap<_, _>>()
+                .into();
+            let item = if key == "aqueduct" {
+                Production::District {
+                    kind: key.into(),
+                    plot: site,
+                    layout: DistrictLayout::SinglePlot,
+                }
+            } else {
+                Production::Wonder {
+                    kind: key.into(),
+                    plot: site,
+                    layout: WonderLayout::SinglePlot,
+                }
+            };
+            let command = crate::engine::Command::SetProduction {
+                city,
+                production: item.clone(),
+            };
+            let category = category(&item);
+            for lake in [true, false] {
+                if !lake {
+                    let tile = sim.game.board.get_mut(extending_water).unwrap();
+                    tile.terrain = TileTerrain::Ocean;
+                    tile.feature = Some(Feature::Ice);
+                }
+                let eligible = lake != (key == "kilwa_kisiwani");
+                let view = sim.player_view().unwrap();
+                assert!(!view.is_visible(extending_water));
+                assert!(view.known_plot(extending_water).is_none());
+                assert!(view.known_plot(PlotId(13)).is_none());
+                let choices = view
+                    .construction_candidates(city, category, ConstructionMethod::Select)
+                    .unwrap();
+                assert_eq!(
+                    choices
+                        .iter()
+                        .find(|(candidate, _)| candidate == &item)
+                        .map(|(_, choice)| &choice.availability),
+                    eligible.then_some(&Availability::Known),
+                    "{key}, Lake {lake}"
+                );
+                assert_eq!(
+                    view.allows(&command).unwrap(),
+                    eligible,
+                    "{key}, Lake {lake}"
+                );
+                assert_eq!(
+                    sim.validate(actor, &command).is_ok(),
+                    eligible,
+                    "{key}, Lake {lake}"
+                );
+            }
+        }
+    }
+
+    #[test]
     fn stock_purchase_deployment_screens_policies_without_changing_quotes() {
         let (mut sim, [city, _], _) = fixture();
         let actor = sim.game.active_player;

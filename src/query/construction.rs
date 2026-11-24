@@ -1354,6 +1354,10 @@ impl<'a> PlacementMap<'a> {
         })
         .map_or(Check::Unknown, Check::from)
     }
+    fn discloses_stock_water_placement(&self, rules: &Ruleset, site: PlotId) -> bool {
+        // The stock chooser reports the water condition for a charted build site.
+        rules.id == crate::content::STOCK_RULESET_ID && self.charted_water(site).is_some()
+    }
     fn district(
         &self,
         rules: &Ruleset,
@@ -1594,6 +1598,7 @@ fn district_unlock(
 }
 
 fn ordinary_district_site(
+    rules: &Ruleset,
     map: &PlacementMap<'_>,
     plot: PlotId,
     center: PlotId,
@@ -1606,18 +1611,31 @@ fn ordinary_district_site(
             if map.geometry.distance(plot, center) != Some(1) {
                 return Err("Aqueduct requires an adjacent City Center".into());
             }
-            let sources = map
+            let mut sources = map
                 .geometry
                 .neighbors(plot)
                 .into_iter()
                 .filter(|&p| p != center);
+            let missing_source = "Aqueduct requires an adjacent Mountain, Oasis, Lake, or river edge away from the City Center";
+            let spring = |tile: &Plot| {
+                tile.terrain == TileTerrain::Mountain || tile.feature == Some(Feature::Oasis)
+            };
+            if map.discloses_stock_water_placement(rules, plot) {
+                let board = &map.game.board;
+                return require(
+                    Check::from(sources.any(|source| {
+                        board.is_river_crossing(plot, source)
+                            || board.get(source).is_some_and(spring)
+                            || crate::geography::is_lake(map.game, source)
+                    })),
+                    missing_source,
+                    uncertain,
+                );
+            }
             let mut possible_lake = false;
             let check = map.any(sources, |p| {
                 let river = map.river_edge(plot, p);
-                let spring = map.check(p, |tile| {
-                    tile.terrain == TileTerrain::Mountain || tile.feature == Some(Feature::Oasis)
-                });
-                let alternate = river.or(spring);
+                let alternate = river.or(map.check(p, spring));
                 if alternate == Check::Yes {
                     return Check::Yes;
                 }
@@ -1629,11 +1647,7 @@ fn ordinary_district_site(
                 *lake_boundary_unconfirmed = true;
                 return Ok(());
             }
-            require(
-                check,
-                "Aqueduct requires an adjacent Mountain, Oasis, Lake, or river edge away from the City Center",
-                uncertain,
-            )
+            require(check, missing_source, uncertain)
         }
         "encampment" | "preserve" => {
             let adjacent_center =
@@ -1834,6 +1848,7 @@ fn district_placement<'a>(
     )?;
     if let Some(family) = family {
         ordinary_district_site(
+            rules,
             map,
             plot,
             c.plot,
@@ -2172,6 +2187,14 @@ fn wonder_placement(
         uncertain,
     )?;
     let adjacent = map.geometry.neighbors(plot);
+    let stock_water = map.discloses_stock_water_placement(rules, plot);
+    let lake = |plot| {
+        if stock_water {
+            Check::from(crate::geography::is_lake(map.game, plot))
+        } else {
+            map.lake(plot)
+        }
+    };
     for placement in &def.placement {
         use WonderPlacement::*;
         let mut lake_boundary = false;
@@ -2185,12 +2208,12 @@ fn wonder_placement(
             Water => check_tile(tile, super::is_water),
             Coast => {
                 let coast = check_tile(tile, |p| p.terrain == TileTerrain::Coast);
-                let lake = map.lake(plot);
+                let lake = lake(plot);
                 lake_boundary = coast == Check::Yes && lake == Check::Unknown;
                 coast.and(lake.not())
             }
             Lake => {
-                let lake = map.lake(plot);
+                let lake = lake(plot);
                 lake_boundary = lake == Check::Unknown && map.charted_water(plot) == Some(true);
                 lake
             }
@@ -2198,6 +2221,13 @@ fn wonder_placement(
             AdjacentLand => map.any(adjacent.iter().copied(), |id| {
                 map.check(id, |p| !super::is_water(p))
             }),
+            AdjacentCoast if stock_water => Check::from(adjacent.iter().copied().any(|id| {
+                map.game
+                    .board
+                    .get(id)
+                    .is_some_and(|tile| stock_naval_water(map.game, id, tile))
+                    && lake(id) == Check::No
+            })),
             AdjacentCoast => map.any(adjacent.iter().copied(), |id| {
                 let water = map.charted_water(id).map_or(Check::Unknown, Check::from);
                 let lake = map.lake(id);
