@@ -553,12 +553,13 @@ impl PlayerSight {
     }
 }
 
-/// Direct teammates under the stock Teams Share Visibility default.
+/// Direct teammates when the stock Teams Share Visibility option is enabled.
 fn permanent_team_vision_partners(
     game: &Game,
     actor: PlayerId,
 ) -> impl Iterator<Item = PlayerId> + '_ {
     let eligible = game.ruleset_id == crate::content::STOCK_RULESET_ID
+        && game.teams_share_visibility
         && game
             .players
             .get(actor)

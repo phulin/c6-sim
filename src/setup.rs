@@ -70,6 +70,16 @@ pub struct GameConfig {
     pub width: u32,
     pub height: u32,
     pub major_players: u32,
+    /// Team IDs in major roster order. An omitted array leaves every major unassigned.
+    /// An individual `None` entry leaves that major unassigned.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub major_teams: Option<Vec<Option<u32>>>,
+    /// The stock Teams Share Visibility option.
+    #[serde(
+        default = "default_teams_share_visibility",
+        skip_serializing_if = "team_visibility_enabled"
+    )]
+    pub teams_share_visibility: bool,
     pub city_states: u32,
     /// Eligible City-State Picker keys. An omitted pool uses the stock Gathering Storm roster.
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -118,6 +128,8 @@ impl Default for GameConfig {
             width: 36,
             height: 24,
             major_players: 4,
+            major_teams: None,
+            teams_share_visibility: default_teams_share_visibility(),
             city_states: 3,
             city_state_pool: None,
             natural_wonder_pool: None,
@@ -513,6 +525,13 @@ pub fn new_game_with_roster(
     if roster.len() != config.major_players as usize {
         return Err("roster must have one selection per major player".into());
     }
+    if config
+        .major_teams
+        .as_ref()
+        .is_some_and(|teams| teams.len() != roster.len())
+    {
+        return Err("team assignments must have one entry per major player".into());
+    }
     for selection in roster {
         crate::civilization::validate_selection(rules, selection)?;
     }
@@ -713,6 +732,7 @@ pub fn new_game_with_roster(
         ruleset_id: rules.id.clone(),
         seed: config.seed,
         map_seed: config.map_seed,
+        teams_share_visibility: config.teams_share_visibility,
         turn: opening_turn,
         active_player: PlayerId(0),
         phase: Phase::Decisions,
@@ -778,6 +798,10 @@ pub fn new_game_with_roster(
             civilization,
             leader,
             kind,
+            team: config
+                .major_teams
+                .as_ref()
+                .and_then(|teams| teams.get(i).copied().flatten()),
             alive: true,
             gold: if stock {
                 crate::model::Treasury::from_stock_q8(starting_gold * 256)

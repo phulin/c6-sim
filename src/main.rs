@@ -24,6 +24,7 @@ Usage: c6-sim [--seed N] [--map-seed N] [--turns speed|N|none] [--width N] [--he
               [--start-position standard|balanced|legendary]\n\
               [--map-size duel|tiny|small|standard|large|huge] [--max-religions N]\n\
               [--players N] [--city-states N] [--barbarians true|false] [--tribal-villages true|false]\n\
+              [--teams IDS] [--teams-share-visibility true|false]\n\
               [--city-state-picker none|KEYS] [--natural-wonder-picker none|KEYS]\n\
               [--victories all|none|TYPES]\n\
               [--monopolies-and-corporations]\n\
@@ -39,6 +40,8 @@ Use a positive number of rounds for Custom or none for No Turn Limit, which disa
 --start-era sets the opening era for a new game (default ancient).\n\
 --difficulty enables human-side and opponent bonuses for a new game (default symmetric).\n\
 --difficulty-human selects the zero-based major roster ID (default 0).\n\
+--teams takes one comma-separated team ID or none per major, in roster order.\n\
+--teams-share-visibility sets Teams Share Visibility for a new game (default true).\n\
 Inland Sea requires Standard Sea Level.\n\
 --city-state-picker sets the pool for a new game using comma-separated keys or none.\n\
 --city-states sets the requested count (default 3), capped by the selected pool size.\n\
@@ -114,6 +117,7 @@ fn parse() -> Result<Option<Args>, String> {
     let mut turn_limit_mode = None;
     let mut disaster_intensity = None;
     let mut city_states = None;
+    let mut teams_share_visibility = None;
     let mut args = std::env::args().skip(1);
     while let Some(arg) = args.next() {
         if arg == "--help" || arg == "-h" {
@@ -190,6 +194,19 @@ fn parse() -> Result<Option<Args>, String> {
                 let value = args.next().ok_or("missing value for --victories")?;
                 victory_conditions = Some(parse_victory_conditions(&value)?);
             }
+            "--teams" => {
+                let value = args.next().ok_or("missing value for --teams")?;
+                let teams = value
+                    .split(',')
+                    .map(|team| match team.trim() {
+                        "none" => Ok(None),
+                        id => id.parse::<u32>().map(Some).map_err(
+                            |_| "--teams requires comma-separated nonnegative team IDs or none",
+                        ),
+                    })
+                    .collect::<Result<Vec<_>, _>>()?;
+                out.config.major_teams = Some(teams);
+            }
             "--map-size" => out.config.map_size = args.next().ok_or("missing map size")?.parse()?,
             "--max-religions" => {
                 out.config.max_religions = Some(
@@ -240,8 +257,18 @@ fn parse() -> Result<Option<Args>, String> {
                     }
                 }
             }
-            "--seed" | "--map-seed" | "--width" | "--height" | "--players" | "--city-states"
-            | "--games" | "--load" | "--save" | "--barbarians" | "--tribal-villages" => {
+            "--seed"
+            | "--map-seed"
+            | "--width"
+            | "--height"
+            | "--players"
+            | "--city-states"
+            | "--games"
+            | "--load"
+            | "--save"
+            | "--barbarians"
+            | "--tribal-villages"
+            | "--teams-share-visibility" => {
                 let v = args
                     .next()
                     .ok_or_else(|| format!("missing value for {arg}"))?;
@@ -253,16 +280,20 @@ fn parse() -> Result<Option<Args>, String> {
                     out.save = Some(v.into());
                     continue;
                 }
-                if matches!(arg.as_str(), "--barbarians" | "--tribal-villages") {
+                if matches!(
+                    arg.as_str(),
+                    "--barbarians" | "--tribal-villages" | "--teams-share-visibility"
+                ) {
                     let enabled = match v.as_str() {
                         "true" | "yes" | "1" => true,
                         "false" | "no" | "0" => false,
                         _ => return Err(format!("{arg} requires true or false")),
                     };
-                    if arg == "--barbarians" {
-                        out.config.barbarians = enabled;
-                    } else {
-                        out.config.tribal_villages = enabled;
+                    match arg.as_str() {
+                        "--barbarians" => out.config.barbarians = enabled,
+                        "--tribal-villages" => out.config.tribal_villages = enabled,
+                        "--teams-share-visibility" => teams_share_visibility = Some(enabled),
+                        _ => unreachable!(),
                     }
                     continue;
                 }
@@ -302,6 +333,15 @@ fn parse() -> Result<Option<Args>, String> {
     }
     if out.load.is_some() && (out.civilizations.is_some() || out.leaders.is_some()) {
         return Err("--load uses the saved roster; roster flags only apply to new games".into());
+    }
+    if out.load.is_some() && out.config.major_teams.is_some() {
+        return Err("--teams only applies to new games".into());
+    }
+    if let Some(enabled) = teams_share_visibility {
+        if out.load.is_some() {
+            return Err("--teams-share-visibility only applies to new games".into());
+        }
+        out.config.teams_share_visibility = enabled;
     }
     if out.load.is_some() && out.config.city_state_pool.is_some() {
         return Err("--city-state-picker only applies to new games".into());

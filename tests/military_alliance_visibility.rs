@@ -20,6 +20,10 @@ const ALLY_PLOT: PlotId = PlotId(10);
 const THIRD_PLOT: PlotId = PlotId(18);
 
 fn fixture() -> Simulator {
+    sight_fixture(GameConfig::default())
+}
+
+fn sight_fixture(config: GameConfig) -> Simulator {
     let rules = stock_ruleset();
     let mut game = new_game(
         &rules,
@@ -28,7 +32,7 @@ fn fixture() -> Simulator {
             city_states: 0,
             barbarians: false,
             tribal_villages: false,
-            ..Default::default()
+            ..config
         },
     )
     .unwrap();
@@ -55,6 +59,180 @@ fn fixture() -> Simulator {
     Simulator {
         game,
         rules: rules.into(),
+    }
+}
+
+#[test]
+fn stock_setup_assigns_teams_before_sight_and_victory_initialization() {
+    let rules = std::sync::Arc::new(stock_ruleset());
+    let config = GameConfig {
+        major_players: 3,
+        major_teams: Some(vec![Some(7), Some(7), None]),
+        city_states: 1,
+        ..Default::default()
+    };
+    let default_options = serde_json::to_value(&config).unwrap();
+    assert!(default_options.get("teams_share_visibility").is_none());
+
+    for enabled in [None, Some(true), Some(false)] {
+        let mut options = default_options.clone();
+        if let Some(enabled) = enabled {
+            options["teams_share_visibility"] = enabled.into();
+        }
+        let config: GameConfig = serde_json::from_value(options).unwrap();
+        let shares_sight = enabled.unwrap_or(true);
+        assert_eq!(config.teams_share_visibility, shares_sight);
+        let game = new_game(&rules, config).unwrap();
+        let player = game.players.get(PLAYER).unwrap();
+        let ally = game.players.get(ALLY).unwrap();
+        let player_start = game.units.get(player.units[0]).unwrap().plot;
+        let ally_start = game.units.get(ally.units[0]).unwrap().plot;
+        assert_eq!(player.team, Some(7));
+        assert_eq!(ally.team, Some(7));
+        assert!(game.players.iter().skip(2).all(|(_, p)| p.team.is_none()));
+        assert_eq!(sees(&game, PLAYER, ally_start), shares_sight);
+        assert_eq!(sees(&game, ALLY, player_start), shares_sight);
+        assert_eq!(player.discovered.contains(&ally_start), shares_sight);
+        assert_eq!(player.met.contains(&ALLY), shares_sight);
+
+        let teams = serde_json::to_value(&game.world.stock_activation_victory).unwrap();
+        assert_eq!(
+            teams["teams"],
+            serde_json::json!([{"Explicit": 7}, {"Solo": 2}])
+        );
+        let victory = serde_json::to_value(&game.world.religious_victory).unwrap();
+        assert_eq!(
+            victory["requirements"][0],
+            serde_json::json!({"team": {"Explicit": 7}, "members": {
+                "0": {"2": false},
+                "1": {"2": false}
+            }})
+        );
+        let sim = Simulator::new(rules.clone(), game).unwrap();
+        let snapshot = sim.snapshot_json().unwrap();
+        assert_eq!(
+            snapshot.contains("\"teams_share_visibility\":"),
+            !shares_sight
+        );
+        let mut loaded = Simulator::from_snapshot_json(rules.clone(), &snapshot).unwrap();
+        assert_eq!(snapshot, loaded.snapshot_json().unwrap());
+        assert_eq!(loaded.game.teams_share_visibility, shares_sight);
+        assert_eq!(loaded.game.players.get(ALLY).unwrap().team, Some(7));
+
+        let board = &loaded.game.board;
+        let scout_plot = board
+            .neighbors(ally_start)
+            .into_iter()
+            .find(|&plot| c6_sim::query::is_passable_land(board.get(plot).unwrap()))
+            .unwrap();
+        let concealed = add_unit(&mut loaded.game, THIRD, "scout", scout_plot);
+        loaded
+            .game
+            .units
+            .get_mut(concealed)
+            .unwrap()
+            .promotions
+            .insert("camouflage".into());
+        visibility::refresh_visibility(&rules, &mut loaded.game);
+        let detects = |player| visibility::unit_visible(&rules, &loaded.game, player, concealed);
+        assert!(detects(ALLY));
+        assert_eq!(detects(PLAYER), shares_sight);
+
+        for id in [PLAYER, ALLY, THIRD] {
+            loaded
+                .game
+                .players
+                .get_mut(id)
+                .unwrap()
+                .civics
+                .insert("early_empire".into());
+        }
+        let access =
+            |owner, visitor| diplomacy::has_open_borders(&rules, &loaded.game, owner, visitor);
+        assert!(access(PLAYER, ALLY));
+        assert!(access(ALLY, PLAYER));
+        assert!(!access(PLAYER, THIRD));
+    }
+}
+
+#[test]
+fn stock_setup_requires_one_team_assignment_per_major_and_defaults_to_unassigned() {
+    let rules = stock_ruleset();
+    let config = GameConfig {
+        major_players: 2,
+        ..Default::default()
+    };
+    for assignments in [vec![], vec![Some(0)], vec![Some(0), None, None]] {
+        let error = new_game(
+            &rules,
+            GameConfig {
+                major_teams: Some(assignments),
+                ..config.clone()
+            },
+        )
+        .unwrap_err();
+        assert_eq!(
+            error,
+            "team assignments must have one entry per major player"
+        );
+    }
+    let game = new_game(&rules, config.clone()).unwrap();
+    let explicitly_unassigned = new_game(
+        &rules,
+        GameConfig {
+            major_teams: Some(vec![None, None]),
+            ..config
+        },
+    )
+    .unwrap();
+    assert!(game.players.iter().all(|(_, player)| player.team.is_none()));
+    let default_game = serde_json::to_vec(&game).unwrap();
+    assert_eq!(
+        default_game,
+        serde_json::to_vec(&explicitly_unassigned).unwrap()
+    );
+}
+
+#[test]
+fn stock_forced_landings_share_map_knowledge_when_team_visibility_is_enabled() {
+    for enabled in [true, false] {
+        let mut sim = sight_fixture(GameConfig {
+            major_teams: Some(vec![Some(7), Some(7), None]),
+            teams_share_visibility: enabled,
+            ..Default::default()
+        });
+        let landing = PlotId(11);
+        let revealed = PlotId(13);
+        let game = &mut sim.game;
+        game.board.get_mut(ALLY_PLOT).unwrap().owner = Some(THIRD);
+        game.players.get_mut(THIRD).unwrap().met.insert(ALLY);
+        let ally = game.players.get_mut(ALLY).unwrap();
+        let mover = ally.units[0];
+        ally.met.insert(THIRD);
+        ally.discovered.insert(landing);
+        let discovered = |game: &Game, player| {
+            game.players
+                .get(player)
+                .unwrap()
+                .discovered
+                .contains(&revealed)
+        };
+        assert!(!discovered(game, PLAYER));
+
+        diplomacy::apply_checked(
+            &sim.rules,
+            game,
+            ALLY,
+            diplomacy::Command::DeclareWar {
+                target: THIRD,
+                casus_belli: diplomacy::CasusBelli::Surprise,
+            },
+        )
+        .unwrap();
+
+        assert_eq!(game.units.get(mover).unwrap().plot, landing);
+        assert!(discovered(game, ALLY));
+        assert_eq!(discovered(game, PLAYER), enabled);
     }
 }
 

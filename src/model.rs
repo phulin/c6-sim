@@ -2310,6 +2310,15 @@ pub enum Phase {
     WorldCongress(crate::congress::VotingSession),
     Finished,
 }
+
+pub(crate) const fn default_teams_share_visibility() -> bool {
+    true
+}
+
+pub(crate) const fn team_visibility_enabled(enabled: &bool) -> bool {
+    *enabled
+}
+
 #[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct Game {
     /// Required authoritative setup facts; loading never regenerates these.
@@ -2326,6 +2335,12 @@ pub struct Game {
     /// Explicit Map Random Seed recorded at setup. The live stream is `rng.map`.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub map_seed: Option<u64>,
+    /// The stock Teams Share Visibility option.
+    #[serde(
+        default = "default_teams_share_visibility",
+        skip_serializing_if = "team_visibility_enabled"
+    )]
+    pub teams_share_visibility: bool,
     pub turn: u32,
     pub active_player: PlayerId,
     pub phase: Phase,
