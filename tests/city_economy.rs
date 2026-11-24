@@ -649,10 +649,9 @@ fn cultural_expansion_uses_saved_speed_and_unscaled_turn_income() {
             economy::border_culture_threshold_for_game(&sim.game, 1),
             next
         );
-        let culture = query::city_yields(&sim.rules, &sim.game, city).culture;
-        assert!(culture > 0);
         let next_raw = BorderCulture::from_hundredths(next).raw_q8();
-        let credit = BorderCulture::from_hundredths(culture).raw_q8();
+        // The Palace, one resident, and Teddy Roosevelt's worked tile credit 1, 0.3, and 2 Culture.
+        let credit = 844;
         let state = sim
             .game
             .systems
@@ -677,14 +676,10 @@ fn cultural_expansion_uses_saved_speed_and_unscaled_turn_income() {
                 .raw_q8(),
             next_raw - 1
         );
-        let culture = query::city_yields(&sim.rules, &sim.game, city).culture;
         let expected = economy::next_border_tile(&sim.rules, &sim.game, city).unwrap();
         owner_activation::next_activation(&mut sim, actor);
         let state = &sim.game.systems.city_economy.cities[&city];
-        assert_eq!(
-            state.border_culture.raw_q8(),
-            BorderCulture::from_hundredths(culture).raw_q8() - 1
-        );
+        assert_eq!(state.border_culture.raw_q8(), credit - 1);
         assert_eq!(state.culture_tiles, 2);
         let new_territory = &sim.game.cities.get(city).unwrap().territory;
         assert_eq!(

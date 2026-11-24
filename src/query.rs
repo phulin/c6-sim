@@ -12,7 +12,7 @@ use std::{
     collections::{BTreeMap, BTreeSet},
 };
 
-use crate::city_economy::{CityJobs, HappinessLevel, amenity_demand};
+use crate::city_economy::{BorderCulture, CityJobs, HappinessLevel, amenity_demand};
 use crate::civilization::{self, ContentKind};
 use crate::engine::Currency;
 use crate::formation_production::pricing::{
@@ -580,6 +580,16 @@ pub(crate) struct CityYieldFacts {
     pub(crate) stock_culture_q8: i32,
 }
 
+impl CityYieldFacts {
+    pub(crate) fn border_culture(&self, rules: &Ruleset) -> BorderCulture {
+        if crate::city_economy::uses_stored_workforce(rules) {
+            BorderCulture::from_raw_q8(i64::from(self.stock_culture_q8))
+        } else {
+            BorderCulture::from_hundredths(self.yields.culture)
+        }
+    }
+}
+
 pub(crate) fn city_yield_facts(rules: &Ruleset, game: &Game, id: CityId) -> Option<CityYieldFacts> {
     let city = game.cities.get(id)?;
     Some(city_yields_inner(
@@ -663,14 +673,16 @@ impl<'r> CitySettlementQueries<'r> {
         game: &Game,
         cities: &[CityId],
         id: CityId,
-    ) -> (Yields, CityJobs, BuildProduction) {
+    ) -> (Yields, CityJobs, BuildProduction, BorderCulture) {
         let city = game.cities.get(id).expect("settling city exists");
         let context = self.context(game, cities, city, None);
         let facts = city_yields_inner(rules, game, id, city, context, true);
+        let border_culture = facts.border_culture(rules);
         (
             facts.yields,
             facts.opening_jobs.expect("requested opening jobs"),
             facts.build_production,
+            border_culture,
         )
     }
 
@@ -690,18 +702,16 @@ impl<'r> CitySettlementQueries<'r> {
     }
 
     /// Read current Culture after growth changes the workforce.
-    pub(crate) fn city_culture(
+    pub(crate) fn city_border_culture(
         &self,
         rules: &Ruleset,
         game: &Game,
         cities: &[CityId],
         id: CityId,
-    ) -> i32 {
+    ) -> BorderCulture {
         let city = game.cities.get(id).expect("settling city exists");
         let context = self.context(game, cities, city, None);
-        city_yields_inner(rules, game, id, city, context, false)
-            .yields
-            .culture
+        city_yields_inner(rules, game, id, city, context, false).border_culture(rules)
     }
 
     /// Revalue the opening workforce and all city Food sources after Production.
@@ -721,19 +731,19 @@ impl<'r> CitySettlementQueries<'r> {
     }
 
     /// Revalue the opening workforce and current city Culture sources for borders.
-    pub(crate) fn city_culture_with_jobs(
+    pub(crate) fn city_border_culture_with_jobs(
         &self,
         rules: &Ruleset,
         game: &Game,
         cities: &[CityId],
         id: CityId,
         jobs: &CityJobs,
-    ) -> i32 {
+    ) -> BorderCulture {
         let city = game.cities.get(id).expect("settling city exists");
         let context = self.context(game, cities, city, None);
         let inputs = city_yield_inputs(rules, game, id, city, context, true);
         let yields = jobs.revalue(rules, game, id, city.population, &inputs);
-        inputs.finish(rules, game, id, yields).0.culture
+        BorderCulture::from_hundredths(inputs.finish(rules, game, id, yields).0.culture)
     }
 }
 

@@ -5,7 +5,7 @@ use super::{
 use std::collections::BTreeSet;
 
 use crate::{
-    city_economy::CityJobs,
+    city_economy::{BorderCulture, CityJobs},
     model::{Era, GOLD_Q8_SCALE, Victory},
     query,
     research::ResearchKind,
@@ -696,6 +696,7 @@ struct CitySettlement {
     id: CityId,
     yields: Yields,
     stock_gold_q8: i32,
+    border_culture: BorderCulture,
     jobs: CityJobs,
     build_production: crate::production::BuildProduction,
 }
@@ -767,6 +768,7 @@ impl<'r> OwnerIncome<'r> {
                 id,
                 yields,
                 stock_gold_q8: facts.stock_gold_q8,
+                border_culture: facts.border_culture(rules),
                 jobs: facts.opening_jobs.expect("requested opening jobs"),
                 build_production: facts.build_production,
             });
@@ -976,13 +978,14 @@ fn settle_cities(
             cached = Default::default();
             queries.invalidate_amenities();
         }
-        let (yields, jobs, build_production) = match cached.next() {
+        let (yields, jobs, build_production, opening_border_culture) = match cached.next() {
             Some(settlement) => {
                 debug_assert_eq!(settlement.id, id);
                 (
                     settlement.yields,
                     settlement.jobs,
                     settlement.build_production,
+                    settlement.border_culture,
                 )
             }
             None => queries.city_yields_and_jobs(rules, game, &cities, id),
@@ -1066,15 +1069,15 @@ fn settle_cities(
             crate::religion::on_population_changed(game, id, old_population);
             cached = Default::default();
             queries.invalidate_amenities();
-            queries.city_culture(rules, game, &cities, id)
+            queries.city_border_culture(rules, game, &cities, id)
         } else if production_changed || conversion_before != conversion_after {
             if stock {
-                queries.city_culture(rules, game, &cities, id)
+                queries.city_border_culture(rules, game, &cities, id)
             } else {
-                queries.city_culture_with_jobs(rules, game, &cities, id, &jobs)
+                queries.city_border_culture_with_jobs(rules, game, &cities, id, &jobs)
             }
         } else {
-            yields.culture
+            opening_border_culture
         };
         let borders = crate::city_economy::settle_borders(rules, game, id, culture);
         let amenities_changed = crate::resources::reconcile_luxury_amenities(rules, game);

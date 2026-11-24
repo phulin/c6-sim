@@ -3,15 +3,20 @@ use c6_sim::{
     city_economy,
     civilization::CivilizationSelection,
     culture::{self, Class, Payment},
-    engine::{AttackTarget, Command, Obligation, ResolutionPhase, Simulator},
+    engine::{
+        AttackTarget, Command, DecisionSession, Obligation, Report, ResolutionPhase, Simulator,
+    },
     geography::Discovery,
     ids::{CityId, PlayerId, PlotId, UnitId},
-    model::{Feature, PlayerKind, Production, Terrain, Unit},
+    model::{Feature, MapSize, PlayerKind, Production, Terrain, Treasury, Unit},
     modifier::{Operation, RecipientCondition, RecipientKind, Rule, Value},
     ordinary_content::{PendingUnitGrant, UnitGrantSource, WonderPlacement, pending_unit_grants},
     production, query,
+    research::{self, ResearchKind, ResearchWork},
     rules::{Ruleset, WonderDef},
-    setup::{GameConfig, GameDifficulty, GameSpeed, StartEra, new_game, new_game_with_roster},
+    setup::{
+        GameConfig, GameDifficulty, GameSpeed, MapProfile, StartEra, new_game, new_game_with_roster,
+    },
     systems::SystemCommand,
     visibility,
 };
@@ -530,6 +535,355 @@ fn granary_completion_and_growth_match_recorded_gathering_storm_activation() {
     );
     assert_eq!(yields.production, 500);
     assert!(view.obligations().contains(&Obligation::Production(city)));
+}
+
+#[test]
+fn recorded_gathering_storm_opening_replays_capital_development() {
+    let rules = Arc::new(Ruleset::stock());
+    let mut game = new_game_with_roster(
+        &rules,
+        GameConfig {
+            map_size: MapSize::Duel,
+            map_profile: MapProfile::Pangaea,
+            major_players: 2,
+            city_states: 0,
+            width: 44,
+            height: 26,
+            natural_wonder_pool: Some(vec![]),
+            game_speed: GameSpeed::Standard,
+            start_era: StartEra::Ancient,
+            difficulty: Some(GameDifficulty::Prince),
+            seed: 591_945,
+            map_seed: Some(917_431),
+            barbarians: false,
+            tribal_villages: false,
+            ..Default::default()
+        },
+        &[
+            CivilizationSelection {
+                civilization: "america".into(),
+                leader: "teddy_roosevelt".into(),
+            },
+            CivilizationSelection {
+                civilization: "japan".into(),
+                leader: "hojo_tokimune".into(),
+            },
+        ],
+    )
+    .unwrap();
+    let (owner, other) = (PlayerId(0), PlayerId(1));
+
+    // The owner-ready checkpoints come from linux-exploration-city-development/native-1/action.
+    // Stage the T6 decision boundary with the recorded center, Copper and Cocoa plots.
+    // The surrounding low-yield terrain isolates the recorded border acquisition.
+    game.turn = 6;
+    game.players.get_mut(owner).unwrap().gold = Treasury::from_stock_q8(2_560);
+    let (center, copper_plot, cocoa_plot) = (PlotId(502), PlotId(459), PlotId(591));
+    let local_plots: Vec<_> = game
+        .board
+        .ids()
+        .filter(|&plot| game.board.distance(center, plot).unwrap() <= 2)
+        .collect();
+    game.board
+        .cliff_edges
+        .retain(|(a, b)| !local_plots.contains(a) && !local_plots.contains(b));
+    for plot in local_plots {
+        let tile = game.board.get_mut(plot).unwrap();
+        tile.terrain = if plot == center || plot == copper_plot {
+            Terrain::Grassland
+        } else if plot == cocoa_plot {
+            Terrain::Plains
+        } else {
+            Terrain::Snow
+        };
+        tile.hills = tile.terrain != Terrain::Snow;
+        tile.feature = (plot == cocoa_plot).then_some(Feature::Rainforest);
+        tile.original_vegetation = if plot == cocoa_plot {
+            c6_sim::model::OriginalVegetation::Intact(c6_sim::model::VegetationKind::Rainforest)
+        } else {
+            Default::default()
+        };
+        tile.resource = match plot {
+            p if p == copper_plot => Some("copper".into()),
+            p if p == cocoa_plot => Some("cocoa".into()),
+            _ => None,
+        };
+        tile.improvement = None;
+    }
+    assert!(game.board.set_river(center, copper_plot, true));
+    let [founder, warrior] = game.players.get(owner).unwrap().units[..] else {
+        panic!("expected the two Ancient starting units");
+    };
+    for unit in [founder, warrior] {
+        game.units.get_mut(unit).unwrap().plot = center;
+    }
+    let scout = game.units.insert(Unit {
+        owner,
+        kind: "scout".into(),
+        plot: copper_plot,
+        hp: 100,
+        movement: c6_sim::MovementPoints::from_whole(rules.units["scout"].movement),
+        attacks_remaining: 1,
+        ..Default::default()
+    });
+    game.players.get_mut(owner).unwrap().units.push(scout);
+    let [other_settler, other_warrior] = game.players.get(other).unwrap().units[..] else {
+        panic!("expected the two rival Ancient starting units");
+    };
+    // The American research targets and boosts precede this replay. Idle Japanese
+    // targets let the other hotseat turn advance; its economy is outside the comparison.
+    for actor in [owner, other] {
+        research::select(
+            &rules,
+            &mut game,
+            actor,
+            ResearchKind::Technology,
+            "pottery".into(),
+        )
+        .unwrap();
+        research::select(
+            &rules,
+            &mut game,
+            actor,
+            ResearchKind::Civic,
+            "code_of_laws".into(),
+        )
+        .unwrap();
+    }
+    for tech in ["astrology", "bronze_working"] {
+        research::grant_boost(&rules, &mut game, owner, tech, ResearchKind::Technology).unwrap();
+    }
+    visibility::refresh_visibility(&rules, &mut game);
+
+    let mut sim = Simulator::new(Arc::clone(&rules), game).unwrap();
+    let mut replay = sim.decision_session();
+    let player = replay.game().players.get(owner).unwrap();
+    assert_eq!(player.research.invested_work("pottery"), ResearchWork::ZERO);
+    assert_eq!(
+        player.civic_research.invested_work("code_of_laws"),
+        ResearchWork::ZERO
+    );
+    assert_eq!(replay.player_view().unwrap().turn(), 6);
+    opening_command(
+        &mut replay,
+        owner,
+        Command::FoundCity {
+            settler: founder,
+            name: "Washington".into(),
+        },
+    );
+    let city = replay.game().players.get(owner).unwrap().capital.unwrap();
+    let monument = Production::Building("monument".into());
+    let granary = Production::Building("granary".into());
+    opening_command(
+        &mut replay,
+        owner,
+        Command::SetProduction {
+            city,
+            production: monument.clone(),
+        },
+    );
+
+    assert_eq!(
+        replay.game().players.get(owner).unwrap().gold,
+        Treasury::from_stock_q8(2_560)
+    );
+
+    // Q8 columns are Food, current Production, current Technology, current Civic,
+    // then Treasury and local border Culture at the sampled balances.
+    let checkpoints = [
+        (7, 512, 1_024, 640, 332, Some(4_352), None),
+        (8, 1_024, 2_048, 1_280, 664, Some(6_144), None),
+        (9, 1_536, 3_072, 1_920, 996, Some(7_936), None),
+        (10, 2_048, 4_096, 2_560, 1_328, None, None),
+        (11, 2_560, 5_120, 3_200, 1_660, None, None),
+        (12, 3_072, 6_144, 3_840, 1_992, None, None),
+        (13, 3_584, 7_168, 4_480, 2_324, None, Some(2_324)),
+        (14, 256, 8_192, 5_120, 2_656, Some(16_896), Some(173)),
+        (15, 768, 9_728, 5_888, 3_065, Some(19_456), Some(582)),
+        (16, 1_280, 11_264, 0, 3_474, Some(22_016), Some(991)),
+        (17, 1_792, 12_800, 1_024, 3_883, Some(24_576), Some(1_400)),
+        (18, 2_304, 14_336, 1_792, 4_292, Some(27_136), Some(1_809)),
+        (19, 2_816, 0, 2_560, 4_701, Some(29_696), Some(2_730)),
+        (20, 3_328, 2_048, 3_328, 0, Some(32_256), Some(3_651)),
+        (21, 3_840, 3_840, 4_096, 1_423, Some(34_816), Some(4_572)),
+    ];
+    for (turn, food, work, science, culture, gold, border_culture) in checkpoints {
+        for (actor, units, next, expected_turn) in [
+            (owner, [scout, warrior], other, turn - 1),
+            (other, [other_settler, other_warrior], owner, turn),
+        ] {
+            for unit in units {
+                opening_command(&mut replay, actor, Command::SkipUnit { unit });
+            }
+            let report = opening_command(&mut replay, actor, Command::EndTurn);
+            assert_eq!(
+                (report.round, report.next_player),
+                (expected_turn, Some(next))
+            );
+        }
+        let view = replay.player_view().unwrap();
+        assert_eq!((view.turn(), view.player()), (turn, owner));
+        let player = replay.game().players.get(owner).unwrap();
+        let technology = match turn {
+            ..=15 => Some("pottery"),
+            16 => None,
+            _ => Some("animal_husbandry"),
+        };
+        let civic = match turn {
+            ..=19 => Some("code_of_laws"),
+            20 => None,
+            _ => Some("craftsmanship"),
+        };
+        for (track, selected, expected) in [
+            (&player.research, technology, science),
+            (&player.civic_research, civic, culture),
+        ] {
+            assert_eq!(
+                track.selected.as_deref(),
+                selected,
+                "T{turn} research target"
+            );
+            if let Some(key) = selected {
+                assert_eq!(
+                    track.invested_work(key),
+                    ResearchWork::from_raw_q8(expected),
+                    "T{turn} {key}"
+                );
+            }
+        }
+        assert_eq!(player.technologies.contains("pottery"), turn >= 16);
+        assert_eq!(player.civics.contains("code_of_laws"), turn >= 20);
+        assert_eq!(
+            player.civic_research.overflow,
+            ResearchWork::from_raw_q8(if turn == 20 { 502 } else { 0 }),
+            "T{turn} Civic overflow"
+        );
+        if let Some(gold) = gold {
+            assert_eq!(player.gold, Treasury::from_stock_q8(gold), "T{turn} Gold");
+        }
+        let capital = replay.game().cities.get(city).unwrap();
+        let grew = turn >= 14;
+        let borders = &replay.game().systems.city_economy.cities[&city];
+        assert_eq!(borders.culture_tiles, u32::from(grew), "T{turn} expansions");
+        if let Some(bank) = border_culture {
+            assert_eq!(
+                borders.border_culture.raw_q8(),
+                bank,
+                "T{turn} border Culture"
+            );
+        }
+        assert_eq!(
+            query::housing(&rules, replay.game(), city),
+            6,
+            "T{turn} Housing"
+        );
+        assert_eq!(
+            capital.territory.contains(&cocoa_plot),
+            grew,
+            "T{turn} Cocoa annexation"
+        );
+        assert_eq!(
+            capital.population,
+            if grew { 2 } else { 1 },
+            "T{turn} population"
+        );
+        assert_eq!(capital.food.raw_q8(), food, "T{turn} Food");
+        assert_eq!(
+            capital.worked_plots,
+            std::iter::once(copper_plot)
+                .chain(grew.then_some(cocoa_plot))
+                .collect(),
+            "T{turn} worked plots"
+        );
+        let construction = match turn {
+            ..=18 => Some(&monument),
+            19 => None,
+            _ => Some(&granary),
+        };
+        assert_eq!(
+            capital.production.as_ref(),
+            construction,
+            "T{turn} production"
+        );
+        if let Some(item) = construction {
+            assert_eq!(
+                capital.production_bank.exact_investment(item),
+                production::ProductionWork::from_raw_q8(work),
+                "T{turn} {item:?}"
+            );
+        }
+        assert_eq!(
+            capital.production_bank.overflow,
+            production::ProductionWork::from_raw_q8(if turn == 19 { 512 } else { 0 }),
+            "T{turn} Production overflow"
+        );
+        assert_eq!(
+            c6_sim::ordinary_content::has_building(&rules, replay.game(), city, "monument"),
+            turn >= 19
+        );
+        match turn {
+            16 => {
+                assert!(view.obligations().contains(&Obligation::Research));
+                opening_command(
+                    &mut replay,
+                    owner,
+                    Command::ChooseResearch {
+                        technology: "animal_husbandry".into(),
+                    },
+                );
+            }
+            19 => {
+                assert!(view.obligations().contains(&Obligation::Production(city)));
+                opening_command(
+                    &mut replay,
+                    owner,
+                    Command::SetProduction {
+                        city,
+                        production: granary.clone(),
+                    },
+                );
+            }
+            20 => {
+                assert!(view.obligations().contains(&Obligation::Civic));
+                assert!(view.obligations().contains(&Obligation::PolicyLoadout));
+                opening_command(
+                    &mut replay,
+                    owner,
+                    Command::SetPolicies {
+                        policies: vec!["discipline".into(), "urban_planning".into()],
+                    },
+                );
+                opening_command(
+                    &mut replay,
+                    owner,
+                    Command::ChooseCivic {
+                        civic: "craftsmanship".into(),
+                    },
+                );
+            }
+            21 => {
+                assert!(player.policies.contains("discipline"));
+                assert!(player.policies.contains("urban_planning"));
+            }
+            _ => {}
+        }
+    }
+}
+
+fn opening_command(replay: &mut DecisionSession<'_>, actor: PlayerId, command: Command) -> Report {
+    let view = replay.player_view().unwrap();
+    let turn = view.turn();
+    assert_eq!(view.player(), actor, "T{turn} {command:?}");
+    assert!(
+        view.allows(&command).unwrap(),
+        "T{turn} {actor:?} {command:?} unavailable with {:?}",
+        view.obligations()
+    );
+    let description = format!("T{turn} {actor:?} {command:?}");
+    replay
+        .execute(actor, command)
+        .unwrap_or_else(|error| panic!("{description}: {error}"))
 }
 
 #[test]

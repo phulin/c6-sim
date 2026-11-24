@@ -1328,7 +1328,12 @@ pub fn advance_borders(
     city: CityId,
     culture_yield: i32,
 ) -> Vec<String> {
-    let settlement = settle_borders(rules, game, city, culture_yield);
+    let settlement = settle_borders(
+        rules,
+        game,
+        city,
+        BorderCulture::from_hundredths(culture_yield),
+    );
     if settlement.claimed_plot.is_some() || !uses_stored_workforce(rules) {
         assign_citizens(rules, game, city);
     }
@@ -1345,7 +1350,7 @@ pub(crate) fn settle_borders(
     rules: &Ruleset,
     game: &mut Game,
     city: CityId,
-    culture_yield: i32,
+    culture_yield: BorderCulture,
 ) -> BorderSettlement {
     let Some(c) = game.cities.get(city) else {
         return BorderSettlement::default();
@@ -1361,7 +1366,7 @@ pub(crate) fn settle_borders(
     }
     let modifier = i64::from(crate::religion::border_growth_percent(game, owner))
         + i64::from(crate::diplomacy::border_growth_percent(game, city));
-    let raw_yield = BorderCulture::from_hundredths(culture_yield).raw_q8();
+    let raw_yield = culture_yield.raw_q8();
     let increment = if modifier == 0 {
         raw_yield
     } else {
