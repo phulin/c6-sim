@@ -1,6 +1,6 @@
 # Working on c6-sim
 
-The end goal is a fully faithful simulation of Civilization VI. Get the basic mechanics of an ordinary Gathering Storm match right first, then increase fidelity. Give highest priority to core systems such as the turn flow, movement, combat, city economy, production, research, diplomacy and victory. Defer optional game modes and long-tail civilization and leader work unless the user prioritizes them.
+The end goal is a fully faithful simulation of Civilization VI. Get the basic mechanics of an ordinary Gathering Storm match right first, then increase fidelity. Give highest priority to core systems such as the turn flow, movement, combat, city economy, production, research, diplomacy and victory. Limit stock map fidelity work to Duel Pangaea and Standard-size Continents. Defer optional game modes and long-tail civilization and leader work unless the user prioritizes them.
 
 Use verified game binary behavior as the source of truth for stock mechanics. When a published description disagrees, have a separate scoped investigator independently check the relevant executable path and rules data, then follow the verified behavior. Use memory and public documentation where binary evidence is unavailable. Describe unresolved behavior accurately and reject unsupported commands with an explicit reason. Use established player-facing names in interfaces, documentation and reports.
 
