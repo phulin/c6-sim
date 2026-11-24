@@ -336,6 +336,7 @@ impl<'a> Choices<'a> {
             additional_beliefs,
             followers,
             excluded,
+            symbols::available_symbols(self.rules, self.game),
         ))
     }
 
@@ -371,7 +372,7 @@ impl<'a> Choices<'a> {
                             && self.pantheon_deployment(belief, &construction()).is_some()
                     })
             }
-            Command::Found { .. } => {
+            Command::Found { .. } | Command::FoundWithSymbol { .. } => {
                 founding::validate_founding(self.rules, self.game, self.actor, command).is_ok()
             }
             Command::Evangelize { apostle, belief } => self
@@ -791,6 +792,7 @@ fn founding_family(
     additional_beliefs: Vec<String>,
     followers: Vec<String>,
     excluded: Vec<String>,
+    symbols: Vec<ReligionSymbol>,
 ) -> crate::action_space::Family {
     use crate::action_space::{
         ActionFamily, Availability, Family, NameConstraint, ReligionFoundingOptions,
@@ -809,6 +811,7 @@ fn founding_family(
             cities,
             additional_beliefs,
             followers,
+            symbols,
             name: NameConstraint {
                 max_bytes: 80,
                 excluded,

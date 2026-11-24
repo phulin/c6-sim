@@ -63,7 +63,7 @@ impl PlayerView<'_> {
         })
     }
 
-    /// Founding choices for one owned Great Prophet, including the name constraint.
+    /// Founding choices for one owned Great Prophet, including available stock symbols.
     pub fn religion_founding_options(&self, prophet: UnitId) -> Option<Family> {
         self.religion_choices()?.founding_options(prophet)
     }

@@ -8,6 +8,7 @@ mod founding;
 mod identity;
 mod promotions;
 mod purchase;
+mod symbols;
 use crate::lifecycle::remove_unit;
 use crate::tactics::PromotionId;
 use crate::{ids::*, model::*, rules::Ruleset, yields::Yields};
@@ -32,6 +33,10 @@ use purchase::{PurchaseKind, PurchasePlan, apply_purchase, prepare_purchase};
 pub use purchase::{purchase_allowed, purchase_cost};
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, BTreeSet};
+pub use symbols::{
+    CustomReligionSymbol, NamedReligionSymbol, ReligionSymbol, ReligionSymbolChoice,
+    religion_symbol,
+};
 /// Public-rule source facts used by conversion rewards and diplomatic consequences.
 /// Passive includes population/founding and anonymous pressure imports: no invented actor.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -90,6 +95,9 @@ pub struct State {
     pub wonder_rewards: BTreeSet<String>,
     #[serde(default)]
     pub pending_unit_grants: Vec<PendingReligiousUnit>,
+    /// Stock symbols chosen by founded religions, including defeated founders.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub religion_symbols: BTreeMap<ReligionId, ReligionSymbol>,
 }
 
 pub(crate) fn unit_removed(game: &mut Game, unit: UnitId) {
@@ -122,6 +130,13 @@ pub enum Command {
         name: String,
         /// Additional founding belief: founder, worship, or enhancer category.
         #[serde(alias = "founder")]
+        additional_belief: String,
+        follower: String,
+    },
+    FoundWithSymbol {
+        prophet: UnitId,
+        city: CityId,
+        choice: ReligionSymbolChoice,
         additional_belief: String,
         follower: String,
     },
@@ -663,7 +678,7 @@ pub(crate) fn prepare(
         Command::SelectPantheon { belief } => {
             PantheonPlan::prepare(rules, game, actor, belief).map(Plan::SelectPantheon)
         }
-        Command::Found { .. } => {
+        Command::Found { .. } | Command::FoundWithSymbol { .. } => {
             FoundReligionPlan::prepare(rules, game, actor, cmd).map(Plan::Found)
         }
         Command::Evangelize { .. } | Command::LaunchInquisition { .. } => {
@@ -2067,7 +2082,8 @@ pub use beliefs::{
 };
 
 /// Validate canonical cross references without inventing omitted beliefs or followers.
-pub fn validate_state(_rules: &Ruleset, game: &Game) -> Result<(), String> {
+pub fn validate_state(rules: &Ruleset, game: &Game) -> Result<(), String> {
+    symbols::validate_symbols(rules, game)?;
     if game
         .systems
         .religion

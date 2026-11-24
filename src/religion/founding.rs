@@ -110,6 +110,7 @@ struct FoundingSelection<'a> {
     prophet_plot: PlotId,
     city: CityId,
     name: &'a str,
+    symbol: Option<ReligionSymbol>,
     pantheon: &'a BeliefKey,
     additional_belief: BeliefId,
     follower: BeliefId,
@@ -121,13 +122,20 @@ fn assess_founding<'a>(
     actor: PlayerId,
     command: &'a Command,
 ) -> Result<FoundingSelection<'a>, String> {
-    let Command::Found {
+    let (Command::Found {
         prophet,
         city,
-        name,
         additional_belief,
         follower,
-    } = command
+        ..
+    }
+    | Command::FoundWithSymbol {
+        prophet,
+        city,
+        additional_belief,
+        follower,
+        ..
+    }) = command
     else {
         unreachable!("religion founding requires its founding command");
     };
@@ -144,9 +152,6 @@ fn assess_founding<'a>(
     let follower = BeliefId::from_key(follower).ok_or(requirements)?;
     if !can_found(rules, game, actor, player)
         || !on_founding_site(rules, game, *city, city_state, prophet_plot)
-        || name.trim().is_empty()
-        || name.len() > 80
-        || game.world.religions.iter().any(|(_, r)| r.name == *name)
         || !matches!(
             additional_belief.category(),
             Category::Founder | Category::Worship | Category::Enhancer
@@ -156,11 +161,37 @@ fn assess_founding<'a>(
     {
         return Err(requirements.into());
     }
+    let (name, symbol) = match command {
+        Command::Found { name, .. } => {
+            if name.trim().is_empty()
+                || name.len() > 80
+                || game.world.religions.iter().any(|(_, r)| r.name == *name)
+            {
+                return Err(requirements.into());
+            }
+            (name.as_str(), None)
+        }
+        Command::FoundWithSymbol { choice, .. } => {
+            if rules.id != crate::content::STOCK_RULESET_ID {
+                return Err("religion symbols require the stock ruleset".into());
+            }
+            let symbol = choice.symbol();
+            if symbols::symbol_is_claimed(game, symbol) {
+                return Err("this religion symbol was already founded".into());
+            }
+            let name = choice
+                .checked_display_name()
+                .ok_or("invalid custom religion name")?;
+            (name, Some(symbol))
+        }
+        _ => unreachable!("religion founding requires its founding command"),
+    };
     Ok(FoundingSelection {
         prophet: *prophet,
         prophet_plot,
         city: *city,
         name,
+        symbol,
         pantheon,
         additional_belief,
         follower,
@@ -182,6 +213,7 @@ pub(crate) struct FoundReligionPlan {
     prophet_plot: PlotId,
     city: CityId,
     name: String,
+    symbol: Option<ReligionSymbol>,
     beliefs: BeliefSet,
     conversions: Vec<CityId>,
 }
@@ -228,6 +260,7 @@ impl FoundReligionPlan {
             prophet_plot: selection.prophet_plot,
             city: selection.city,
             name: selection.name.into(),
+            symbol: selection.symbol,
             beliefs,
             conversions,
         })
@@ -240,6 +273,7 @@ impl FoundReligionPlan {
             prophet_plot,
             city,
             name,
+            symbol,
             beliefs,
             conversions,
         } = self;
@@ -249,6 +283,12 @@ impl FoundReligionPlan {
             beliefs,
             holy_city: Some(city),
         });
+        if let Some(symbol) = symbol {
+            game.systems
+                .religion
+                .religion_symbols
+                .insert(religion, symbol);
+        }
         game.players.get_mut(actor).unwrap().religion = Some(religion);
         let stock = game.ruleset_id == crate::content::STOCK_RULESET_ID;
         for city in conversions {

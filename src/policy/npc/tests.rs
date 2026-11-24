@@ -998,7 +998,7 @@ fn npc_optional_founding_uses_the_draws_after_move_to_representatives() {
     let is_founding = |command: &Command| {
         matches!(
             command,
-            Command::System(SystemCommand::Religion(Religion::Found { .. }))
+            Command::System(SystemCommand::Religion(Religion::FoundWithSymbol { .. }))
         )
     };
     let actions = view.action_space().unwrap();

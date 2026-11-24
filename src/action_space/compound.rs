@@ -7,6 +7,9 @@ use crate::{
     },
     engine::Obligation,
     ids::*,
+    religion::{
+        Command as ReligionCommand, CustomReligionSymbol, ReligionSymbol, ReligionSymbolChoice,
+    },
     rng::Rng,
     rules::PolicySlot,
 };
@@ -655,35 +658,89 @@ pub struct ReligionFoundingOptions {
     pub cities: Vec<CityId>,
     pub additional_beliefs: Vec<String>,
     pub followers: Vec<String>,
+    /// Available stock symbols in founding catalog order.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub symbols: Vec<ReligionSymbol>,
+    /// Name constraint for the original free-form founding command.
     pub name: NameConstraint,
     pub suggested_name: String,
 }
 impl ReligionFoundingOptions {
-    pub fn contains(&self, c: &crate::religion::Command) -> bool {
-        match c {
-            crate::religion::Command::Found {
+    pub fn contains(&self, c: &ReligionCommand) -> bool {
+        let (prophet, city, additional_belief, follower, name_allowed) = match c {
+            ReligionCommand::Found {
                 prophet,
                 city,
                 name,
                 additional_belief,
                 follower,
-            } => {
-                *prophet == self.prophet
-                    && self.cities.contains(city)
-                    && self.name.contains(name)
-                    && self.additional_beliefs.contains(additional_belief)
-                    && self.followers.contains(follower)
-            }
-            _ => false,
-        }
+            } => (
+                prophet,
+                city,
+                additional_belief,
+                follower,
+                self.name.contains(name),
+            ),
+            ReligionCommand::FoundWithSymbol {
+                prophet,
+                city,
+                choice,
+                additional_belief,
+                follower,
+            } => (
+                prophet,
+                city,
+                additional_belief,
+                follower,
+                self.symbols.contains(&choice.symbol()) && choice.checked_display_name().is_some(),
+            ),
+            _ => return false,
+        };
+        *prophet == self.prophet
+            && self.cities.contains(city)
+            && name_allowed
+            && self.additional_beliefs.contains(additional_belief)
+            && self.followers.contains(follower)
     }
-    pub fn sample(&self, rng: &mut Rng) -> Option<crate::religion::Command> {
-        Some(crate::religion::Command::Found {
-            prophet: self.prophet,
-            city: pick(rng, &self.cities)?,
-            name: self.suggested_name.clone(),
-            additional_belief: pick(rng, &self.additional_beliefs)?,
-            follower: pick(rng, &self.followers)?,
+
+    pub fn sample(&self, rng: &mut Rng) -> Option<ReligionCommand> {
+        let prophet = self.prophet;
+        let city = pick(rng, &self.cities)?;
+        let additional_belief = pick(rng, &self.additional_beliefs)?;
+        let follower = pick(rng, &self.followers)?;
+        Some(match self.suggested_symbol_choice() {
+            Some(choice) => ReligionCommand::FoundWithSymbol {
+                prophet,
+                city,
+                choice,
+                additional_belief,
+                follower,
+            },
+            None => ReligionCommand::Found {
+                prophet,
+                city,
+                name: self.suggested_name.clone(),
+                additional_belief,
+                follower,
+            },
+        })
+    }
+
+    fn suggested_symbol_choice(&self) -> Option<ReligionSymbolChoice> {
+        if CustomReligionSymbol::accepts_name(&self.suggested_name)
+            && let Some(symbol) = self.symbols.iter().find_map(|symbol| match symbol {
+                ReligionSymbol::Custom(symbol) => Some(*symbol),
+                ReligionSymbol::Named(_) => None,
+            })
+        {
+            return Some(ReligionSymbolChoice::Custom {
+                symbol,
+                name: self.suggested_name.clone(),
+            });
+        }
+        self.symbols.iter().find_map(|symbol| match symbol {
+            ReligionSymbol::Named(symbol) => Some(ReligionSymbolChoice::Named(*symbol)),
+            ReligionSymbol::Custom(_) => None,
         })
     }
 }

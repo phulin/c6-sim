@@ -3112,6 +3112,236 @@ fn founding_choices_expose_full_additional_categories_and_name_constraints() {
 }
 
 #[test]
+fn stock_founding_symbol_catalog_and_sampling_are_independent_of_legacy_names() {
+    use c6_sim::{
+        Simulator,
+        action_space::ActionFamily,
+        religion::{
+            CustomReligionSymbol, NamedReligionSymbol, ReligionSymbol, ReligionSymbolChoice,
+        },
+        rng::Rng,
+        systems::SystemCommand,
+    };
+
+    let (rules, mut game, city, _) = fixture();
+    let actor = PlayerId(0);
+    let plot = game.cities.get(city).unwrap().plot;
+    let prophet = add_unit(&mut game, actor, plot, "great_prophet", None, 0);
+    game.players.get_mut(actor).unwrap().pantheon = Some("god_of_the_sea".into());
+    let legacy = game.world.religions.insert(Religion {
+        founder: PlayerId(1),
+        name: "Catholicism".into(),
+        ..Default::default()
+    });
+    let mut sim = Simulator {
+        rules: rules.into(),
+        game,
+    };
+    let view = sim.player_view().unwrap();
+    let ActionFamily::FoundReligion(options) =
+        view.religion_founding_options(prophet).unwrap().choices
+    else {
+        panic!("expected compound founding choices");
+    };
+    assert_eq!(options.symbols, ReligionSymbol::ALL);
+    assert_eq!(
+        options
+            .symbols
+            .iter()
+            .map(|s| s.native_order())
+            .collect::<Vec<_>>(),
+        (0..24).collect::<Vec<_>>()
+    );
+    assert_eq!(
+        options.symbols[0],
+        ReligionSymbol::Named(NamedReligionSymbol::Buddhism)
+    );
+    assert_eq!(
+        options.symbols[23],
+        ReligionSymbol::Custom(CustomReligionSymbol::Twelve)
+    );
+
+    let mut stock_rng = Rng::new(19);
+    let mut legacy_rng = stock_rng.clone();
+    let mut symbol_free = options.clone();
+    symbol_free.symbols.clear();
+    let sample = options.sample(&mut stock_rng).unwrap();
+    assert!(options.contains(&sample));
+    let Command::FoundWithSymbol {
+        prophet,
+        city,
+        choice,
+        additional_belief,
+        follower,
+    } = sample
+    else {
+        panic!("stock sampling should select a symbol");
+    };
+    assert_eq!(
+        choice,
+        ReligionSymbolChoice::Custom {
+            symbol: CustomReligionSymbol::One,
+            name: options.suggested_name.clone(),
+        }
+    );
+    assert_eq!(
+        symbol_free.sample(&mut legacy_rng).unwrap(),
+        Command::Found {
+            prophet,
+            city,
+            name: options.suggested_name,
+            additional_belief,
+            follower,
+        }
+    );
+    assert_eq!(stock_rng, legacy_rng);
+
+    let symbol = NamedReligionSymbol::Catholicism;
+    let command = c6_sim::Command::System(SystemCommand::Religion(Command::FoundWithSymbol {
+        prophet,
+        city,
+        choice: ReligionSymbolChoice::Named(symbol),
+        additional_belief: "tithe".into(),
+        follower: "choral_music".into(),
+    }));
+    assert!(view.allows(&command).unwrap());
+    assert!(view.action_space().unwrap().contains(&command));
+    sim.execute(actor, command).unwrap();
+    let id = sim.game.players.get(actor).unwrap().religion.unwrap();
+    assert_eq!(
+        sim.game.world.religions.get(id).unwrap().name,
+        "Catholicism"
+    );
+    assert_eq!(
+        religion::religion_symbol(&sim.game, id),
+        Some(ReligionSymbol::Named(symbol))
+    );
+    assert_eq!(religion::religion_symbol(&sim.game, legacy), None);
+}
+
+#[test]
+fn stock_custom_symbols_stay_claimed_after_defeat_and_allow_duplicate_labels() {
+    use c6_sim::{
+        Simulator,
+        action_space::ActionFamily,
+        religion::{CustomReligionSymbol, ReligionSymbol, ReligionSymbolChoice},
+        systems::SystemCommand,
+    };
+
+    let (rules, mut game, home, rival) = fixture();
+    let founder = PlayerId(0);
+    let next = PlayerId(1);
+    let home_plot = game.cities.get(home).unwrap().plot;
+    let rival_plot = game.cities.get(rival).unwrap().plot;
+    let home_prophet = add_unit(&mut game, founder, home_plot, "great_prophet", None, 0);
+    let rival_prophet = add_unit(&mut game, next, rival_plot, "great_prophet", None, 0);
+    game.players.get_mut(founder).unwrap().pantheon = Some("god_of_the_sea".into());
+    game.players.get_mut(next).unwrap().pantheon = Some("divine_spark".into());
+    let mut sim = Simulator {
+        rules: rules.into(),
+        game,
+    };
+    let custom = |prophet, city, symbol, name: &str, additional: &str, follower: &str| {
+        c6_sim::Command::System(SystemCommand::Religion(Command::FoundWithSymbol {
+            prophet,
+            city,
+            choice: ReligionSymbolChoice::Custom {
+                symbol,
+                name: name.into(),
+            },
+            additional_belief: additional.into(),
+            follower: follower.into(),
+        }))
+    };
+    let first = |name| {
+        custom(
+            home_prophet,
+            home,
+            CustomReligionSymbol::One,
+            name,
+            "tithe",
+            "choral_music",
+        )
+    };
+    let original = serde_json::to_value(&sim.game).unwrap();
+    assert!(
+        original["systems"]["religion"]
+            .get("religion_symbols")
+            .is_none()
+    );
+    let legacy: Game = serde_json::from_value(original.clone()).unwrap();
+    assert!(legacy.systems.religion.religion_symbols.is_empty());
+    let overlong = "x".repeat(33);
+    for name in ["", "   ", "sET RELIGION NAME", &overlong] {
+        let invalid = first(name);
+        let view = sim.player_view().unwrap();
+        assert!(!view.allows(&invalid).unwrap());
+        assert!(!view.action_space().unwrap().contains(&invalid));
+        assert!(sim.execute(founder, invalid).is_err());
+        assert_eq!(serde_json::to_value(&sim.game).unwrap(), original);
+    }
+
+    let label = "  Shared Label  ";
+    sim.execute(founder, first(label)).unwrap();
+    let first_id = sim.game.players.get(founder).unwrap().religion.unwrap();
+    sim.game.players.get_mut(founder).unwrap().alive = false;
+    sim.game.active_player = next;
+    sim.game = serde_json::from_str(&serde_json::to_string(&sim.game).unwrap()).unwrap();
+    assert!(religion::validate_state(&sim.rules, &sim.game).is_ok());
+    let second = |symbol| {
+        custom(
+            rival_prophet,
+            rival,
+            symbol,
+            label,
+            "mosque",
+            "feed_the_world",
+        )
+    };
+    let view = sim.player_view().unwrap();
+    let ActionFamily::FoundReligion(options) = view
+        .religion_founding_options(rival_prophet)
+        .unwrap()
+        .choices
+    else {
+        panic!("expected compound founding choices");
+    };
+    assert!(
+        !options
+            .symbols
+            .contains(&ReligionSymbol::Custom(CustomReligionSymbol::One))
+    );
+    assert!(
+        options
+            .symbols
+            .contains(&ReligionSymbol::Custom(CustomReligionSymbol::Two))
+    );
+    let colliding = second(CustomReligionSymbol::One);
+    let distinct = second(CustomReligionSymbol::Two);
+    assert!(!view.allows(&colliding).unwrap());
+    assert!(view.allows(&distinct).unwrap());
+    assert!(!view.action_space().unwrap().contains(&colliding));
+    assert!(view.action_space().unwrap().contains(&distinct));
+    let before_collision = serde_json::to_value(&sim.game).unwrap();
+    assert!(sim.execute(next, colliding).is_err());
+    assert_eq!(serde_json::to_value(&sim.game).unwrap(), before_collision);
+    sim.execute(next, distinct).unwrap();
+    let second_id = sim.game.players.get(next).unwrap().religion.unwrap();
+    assert_ne!(first_id, second_id);
+    for (id, symbol) in [
+        (first_id, CustomReligionSymbol::One),
+        (second_id, CustomReligionSymbol::Two),
+    ] {
+        assert_eq!(
+            religion::religion_symbol(&sim.game, id),
+            Some(ReligionSymbol::Custom(symbol))
+        );
+        assert_eq!(sim.game.world.religions.get(id).unwrap().name, label);
+    }
+    assert!(religion::validate_state(&sim.rules, &sim.game).is_ok());
+}
+
+#[test]
 fn stock_prophet_founding_settles_completed_sites_against_remaining_pressure() {
     use c6_sim::{production::ConstructionStatus, setup::GameSpeed};
 
