@@ -660,7 +660,6 @@ impl<'a> Orders<'a> {
                     },
                 )
         })
-        .filter(|target| !raid.requires_retreat(target))
     }
 
     fn stock_coastal(&self, unit: UnitId, source: PlotId, options: &mut UnitOptions) {

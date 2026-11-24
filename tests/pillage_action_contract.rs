@@ -1501,7 +1501,7 @@ fn stock_coastal_raid_can_loot_a_neutral_airstrip_without_a_pillage_award() {
 }
 
 #[test]
-fn stock_coastal_raid_ignores_other_map_layers_and_rejects_unmodeled_retreats() {
+fn stock_coastal_raid_ignores_other_map_layers_and_rejects_standalone_great_people() {
     let mut sim = fixture();
     let plot = sim.game.board.neighbors(ORIGIN)[0];
     sim.game.board.get_mut(ORIGIN).unwrap().terrain = Terrain::Coast;
@@ -1551,25 +1551,135 @@ fn stock_coastal_raid_ignores_other_map_layers_and_rejects_unmodeled_retreats() 
     for id in [trader, spy, missionary] {
         assert!(sim.game.units.contains(id));
     }
+}
 
-    let naturalist = add_unit(&mut sim.game, ENEMY, "naturalist", plot);
-    let raid = |id| {
-        tactical(Command::CoastalRaid {
-            unit: ship,
-            plot,
-            target: PillageTarget::Civilian(id),
-        })
-    };
-    sim.game.units.get_mut(ship).unwrap().movement = MovementPoints::from_whole(3);
-    refresh_visibility(&sim.rules, &mut sim.game);
-    let before = serde_json::to_value(&sim.game).unwrap();
-    let command = raid(naturalist);
-    assert!(!sim.player_view().unwrap().allows(&command).unwrap());
-    assert_eq!(
-        sim.execute(ACTOR, command).unwrap_err(),
-        Error::Invalid("Coastal Raid cannot resolve this civilian's forced retreat".into())
-    );
-    assert_eq!(serde_json::to_value(&sim.game).unwrap(), before);
+#[test]
+fn stock_coastal_raid_resolves_physical_retreat_before_any_other_target() {
+    for (kind, raider, can_retreat) in [
+        ("naturalist", "privateer", true),
+        ("rock_band", "privateer", false),
+        ("archaeologist", "barbary_corsair", false),
+    ] {
+        let mut sim = fixture();
+        let plot = sim.game.board.neighbors(ORIGIN)[0];
+        let destination = sim
+            .game
+            .board
+            .neighbors(plot)
+            .into_iter()
+            .find(|&neighbor| sim.game.board.distance(ORIGIN, neighbor) == Some(2))
+            .unwrap();
+        sim.game.board.get_mut(ORIGIN).unwrap().terrain = Terrain::Coast;
+        if can_retreat {
+            let center = add_district(&mut sim.game, destination, "city_center", &[]);
+            let city = sim.game.districts.get(center).unwrap().city;
+            let record = sim.game.cities.get_mut(city).unwrap();
+            record.plot = destination;
+            record.territory.insert(destination);
+            sim.game.board.get_mut(destination).unwrap().city = Some(city);
+        }
+        let ship = add_unit(&mut sim.game, ACTOR, raider, ORIGIN);
+        let ship_unit = sim.game.units.get_mut(ship).unwrap();
+        let ship_movement = if raider == "barbary_corsair" {
+            MovementPoints::ONE
+        } else {
+            ship_unit.movement
+        };
+        ship_unit.movement = ship_movement;
+        ship_unit.promotions.insert("loot".into());
+        let victim = add_unit(&mut sim.game, ENEMY, kind, plot);
+        let victim_unit = sim.game.units.get_mut(victim).unwrap();
+        victim_unit.hp = 73;
+        victim_unit.charges = 2;
+        victim_unit.attacks_remaining = 0;
+        victim_unit.movement_start = Some(MovementPoints::from_whole(4));
+        victim_unit.standing_order = StandingOrder::MoveTo {
+            destination,
+            allow_attack: false,
+        };
+        let victim_before = victim_unit.clone();
+        let builder = add_unit(&mut sim.game, ENEMY, "builder", plot);
+        sim.game.board.get_mut(plot).unwrap().improvement = Some(Improvement {
+            kind: "mine".into(),
+            pillaged: false,
+        });
+        refresh_visibility(&sim.rules, &mut sim.game);
+
+        let target = PillageTarget::Civilian(victim);
+        assert_coastal_admission(&sim, ship, plot, target.clone(), true);
+        assert_coastal_admission(&sim, ship, plot, PillageTarget::Civilian(builder), false);
+        assert_coastal_admission(&sim, ship, plot, PillageTarget::Improvement, false);
+        let gold = sim.game.players.get(ACTOR).unwrap().gold;
+        let enemy_units = sim.game.players.get(ENEMY).unwrap().units.clone();
+        let mut session = sim.decision_session();
+        assert_eq!(
+            session
+                .player_view()
+                .unwrap()
+                .entity_knowledge()
+                .unwrap()
+                .units
+                .current(victim)
+                .unwrap()
+                .plot,
+            plot
+        );
+        session
+            .execute(
+                ACTOR,
+                tactical(Command::CoastalRaid {
+                    unit: ship,
+                    plot,
+                    target,
+                }),
+            )
+            .unwrap();
+
+        let game = session.game();
+        let ship = game.units.get(ship).unwrap();
+        assert_eq!(ship.plot, ORIGIN);
+        assert_eq!(ship.attacks_remaining, 1);
+        assert_eq!(
+            ship.movement,
+            if raider == "barbary_corsair" {
+                ship_movement
+            } else {
+                MovementPoints::ZERO
+            }
+        );
+        assert_eq!(game.players.get(ACTOR).unwrap().gold, gold);
+        assert_eq!(game.players.get(ENEMY).unwrap().units, enemy_units);
+        assert_eq!(game.units.get(builder).unwrap().plot, plot);
+        assert!(
+            !game
+                .board
+                .get(plot)
+                .unwrap()
+                .improvement
+                .as_ref()
+                .unwrap()
+                .pillaged
+        );
+        let mut expected = victim_before;
+        if can_retreat {
+            expected.plot = destination;
+            expected.movement = MovementPoints::ZERO;
+            expected.standing_order = StandingOrder::None;
+            expected.activity = UnitActivity::Active;
+            expected.recovery_eligible = Some(false);
+        }
+        assert_eq!(
+            serde_json::to_value(game.units.get(victim).unwrap()).unwrap(),
+            serde_json::to_value(&expected).unwrap()
+        );
+        let view = session.player_view().unwrap();
+        let knowledge = view.entity_knowledge().unwrap();
+        assert_eq!(knowledge.units.current(victim).unwrap().plot, expected.plot);
+        assert_eq!(
+            knowledge.current_units_at(plot).any(|(id, _)| id == victim),
+            !can_retreat
+        );
+    }
 }
 
 #[test]

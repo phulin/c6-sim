@@ -41,9 +41,6 @@ pub(crate) fn prepare(
     if raid.has_standalone_great_person(plot) {
         return Err("Coastal Raid cannot resolve a Great Person occupying the target plot".into());
     }
-    if raid.requires_retreat(&selected) {
-        return Err("Coastal Raid cannot resolve this civilian's forced retreat".into());
-    }
     let target = match selected {
         PillageTarget::Civilian(id) => Target::Civilian(id),
         PillageTarget::Outpost => Target::Outpost(plot),
@@ -262,18 +259,6 @@ impl<'a> StockRaid<'a> {
         Some(civilian.unwrap_or(site))
     }
 
-    pub(super) fn requires_retreat(&self, target: &PillageTarget) -> bool {
-        let PillageTarget::Civilian(id) = target else {
-            return false;
-        };
-        self.game.units.get(*id).is_some_and(|unit| {
-            matches!(
-                unit.kind.as_str(),
-                "archaeologist" | "great_prophet" | "naturalist" | "rock_band"
-            )
-        })
-    }
-
     pub(super) fn has_standalone_great_person(&self, plot: PlotId) -> bool {
         query::great_person_occupants(self.game, |at| at == plot)
             .next()
@@ -364,15 +349,16 @@ impl Plan {
                 }
             }
             Target::Civilian(target) => {
-                let victim = game.units.get(target).unwrap();
                 if !stock || capturable_civilian(rules, game, target) {
                     resolve_hostile_civilian_loss(rules, game, target, Some((actor, unit)), events);
-                } else if rules
-                    .units
-                    .get_kind(&victim.kind)
-                    .is_some_and(|def| def.class == UnitClass::Support)
-                {
-                    crate::lifecycle::destroy_unit_with_delayed_owner_slot(rules, game, target);
+                } else {
+                    let victim = game.units.get(target).unwrap();
+                    let definition = &rules.units[victim.kind.as_str()];
+                    if civilian_retreat::try_retreat_unit(rules, game, target, None) {
+                        events.push(format!("{} retreated", definition.name));
+                    } else if definition.class == UnitClass::Support {
+                        crate::lifecycle::destroy_unit_with_delayed_owner_slot(rules, game, target);
+                    }
                 }
                 finish_raid_movement(game, unit, free_raid);
             }
