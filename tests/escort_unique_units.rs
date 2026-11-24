@@ -597,7 +597,7 @@ fn promotion_provides_a_group_allowance_without_refilling_the_exhausted_companio
     let horseman = s.game.units.get(h).unwrap();
     assert_eq!(horseman.hp, 100);
     assert_eq!(horseman.experience, 0);
-    assert_eq!(horseman.activity, UnitActivity::Active);
+    assert_eq!(horseman.activity, UnitActivity::Idle);
     assert!(horseman.promotions.contains("escort_mobility"));
     assert_eq!(horseman.movement, remaining);
     assert_eq!(horseman.movement_start, Some(horseman_allowance));

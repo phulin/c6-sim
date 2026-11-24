@@ -770,6 +770,101 @@ fn class_promotions_are_explicit_and_conditional() {
         .is_err()
     );
 }
+
+#[test]
+fn stock_promotion_requires_movement_and_no_queued_order() {
+    use UnitActivity::{Active, Attacked, Idle};
+    use c6_sim::{
+        MovementPoints, Simulator, engine::Command as EngineCommand, systems::SystemCommand,
+    };
+
+    let actor = PlayerId(0);
+    let partial = MovementPoints::from_quarters(1);
+    let no_order = StandingOrder::None;
+    let queued_fortify = StandingOrder::Waiting {
+        activity: WaitingActivity::Operation,
+        operation: Some(WaitingOperation::Fortify),
+    };
+    let sentry = StandingOrder::Waiting {
+        activity: WaitingActivity::Sentry,
+        operation: None,
+    };
+    let route = StandingOrder::MoveTo {
+        destination: PlotId(1),
+        allow_attack: false,
+    };
+    let explore = StandingOrder::AutomateExploration;
+    for (authored, movement, order, activity, allowed) in [
+        (false, MovementPoints::ZERO, no_order, Idle, false),
+        (false, partial, queued_fortify, Idle, false),
+        (false, partial, route, Active, false),
+        (false, partial, explore, Active, false),
+        (false, partial, sentry, Idle, true),
+        (false, partial, StandingOrder::Hold, Idle, true),
+        (false, partial, StandingOrder::Sleep, Idle, true),
+        (false, partial, no_order, Active, true),
+        (false, partial, no_order, Attacked, true),
+        (true, partial, queued_fortify, Idle, true),
+        (true, partial, route, Active, true),
+    ] {
+        let (mut rules, mut game) = fixture();
+        if authored {
+            rules.id = "authored-tactics".into();
+            game.ruleset_id.clone_from(&rules.id);
+        }
+        let veteran = unit(&mut game, actor.0, "warrior", 0);
+        let state = game.units.get_mut(veteran).unwrap();
+        let attacks_remaining = u32::from(activity != Attacked);
+        let fortified = order == sentry;
+        state.hp = 30;
+        state.experience = 15;
+        state.movement = movement;
+        state.standing_order = order;
+        state.activity = activity;
+        state.attacks_remaining = attacks_remaining;
+        state.fortified = fortified;
+        state.fortified_turns = 2 * u8::from(fortified);
+        let mut sim = Simulator {
+            rules: rules.into(),
+            game,
+        };
+        let tactical = Command::Promote {
+            unit: veteran,
+            promotion: "battlecry".into(),
+        };
+        let command = EngineCommand::System(SystemCommand::Tactics(tactical.clone()));
+
+        let view = sim.player_view().unwrap();
+        assert_eq!(view.can_promote(veteran, "battlecry"), allowed);
+        assert_eq!(view.action_space().unwrap().contains(&command), allowed);
+        assert_eq!(
+            tactics::validate(&sim.rules, &sim.game, actor, &tactical).is_ok(),
+            allowed
+        );
+        assert_eq!(sim.execute(actor, command).is_ok(), allowed);
+        let state = sim.game.units.get(veteran).unwrap();
+        assert_eq!(state.promotions.contains("battlecry"), allowed);
+        assert_eq!(state.attacks_remaining, attacks_remaining);
+        assert_eq!(state.experience, 15);
+        assert_eq!(state.fortified, fortified);
+        assert_eq!(state.fortified_turns, 2 * u8::from(fortified));
+        assert_eq!(state.hp, if allowed { 80 } else { 30 });
+        assert_eq!(
+            state.movement,
+            if allowed {
+                MovementPoints::ZERO
+            } else {
+                movement
+            }
+        );
+        if !authored {
+            assert_eq!(state.activity, activity);
+            assert_eq!(state.standing_order, order);
+            assert_eq!(state.recovery_eligible, None);
+        }
+    }
+}
+
 #[test]
 fn stock_promotion_thresholds_are_fixed_and_authored_thresholds_scale() {
     use c6_sim::{Simulator, engine::Command as EngineCommand, systems::SystemCommand};

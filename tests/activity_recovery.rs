@@ -382,7 +382,14 @@ fn stationary_pillage_and_promotion_preserve_recovery_eligibility() {
     for id in [raider, veteran, walker] {
         let state = sim.game.units.get(id).unwrap();
         assert_eq!(state.movement.is_empty(), id == veteran);
-        assert_eq!(state.activity, UnitActivity::Active);
+        assert_eq!(
+            state.activity,
+            if id == veteran {
+                UnitActivity::Idle
+            } else {
+                UnitActivity::Active
+            }
+        );
     }
 
     let snapshot = sim.snapshot_json().unwrap();
