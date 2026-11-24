@@ -1003,7 +1003,11 @@ fn peace_with_the_former_owner_leaves_the_capture_disposition_pending() {
     assert!(view.action_space().unwrap().contains(&accept));
     sim.validate(PlayerId(0), &accept).unwrap();
     sim.execute(PlayerId(0), accept).unwrap();
-    assert!(!d::is_at_war(&sim.game, PlayerId(0), PlayerId(1)));
+    assert!(!c6_sim::systems::is_at_war(
+        &sim.game,
+        PlayerId(0),
+        PlayerId(1)
+    ));
     assert!(sim.game.systems.pending_captures.contains_key(&city));
     assert_eq!(event_cost(&sim, "city occupied"), 0);
 
