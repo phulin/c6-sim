@@ -261,18 +261,28 @@ impl<'a> Evaluation<'a> {
 
     fn districts(&self) -> &[&'a District] {
         self.districts.get_or_init(|| {
-            self.cities()
-                .iter()
-                .flat_map(|&(city_id, city)| {
-                    city.districts.iter().filter_map(move |&id| {
-                        self.game.districts.get(id).filter(|district| {
-                            district.city == city_id
-                                && crate::production::district_operational(district)
-                        })
-                    })
-                })
+            self.owned_districts()
+                .filter(|district| crate::production::district_operational(district))
                 .collect()
         })
+    }
+
+    fn owned_districts(&self) -> impl Iterator<Item = &'a District> + '_ {
+        self.cities().iter().flat_map(move |&(city_id, city)| {
+            city.districts.iter().filter_map(move |&id| {
+                self.game
+                    .districts
+                    .get(id)
+                    .filter(|district| district.city == city_id)
+            })
+        })
+    }
+
+    fn is_specialty(&self, district: &District) -> bool {
+        self.rules
+            .districts
+            .get(district.kind.as_str())
+            .is_some_and(|definition| definition.specialty)
     }
 
     fn units(&self) -> &[OwnedUnit<'a>] {
@@ -432,15 +442,16 @@ fn count(evaluation: &Evaluation<'_>, metric: &Metric) -> u32 {
             .filter(|plot| plot.resource == Some(*key))
             .count() as u32,
         DistrictsTotal => evaluation.districts().len() as u32,
+        SpecialtyKinds if rules.id == crate::content::STOCK_RULESET_ID => evaluation
+            .owned_districts()
+            .filter(|d| crate::production::district_completed(d) && evaluation.is_specialty(d))
+            .map(|d| d.kind.as_str())
+            .collect::<BTreeSet<_>>()
+            .len() as u32,
         SpecialtyKinds => evaluation
             .districts()
             .iter()
-            .filter(|d| {
-                rules
-                    .districts
-                    .get(d.kind.as_str())
-                    .is_some_and(|d| d.specialty)
-            })
+            .filter(|d| evaluation.is_specialty(d))
             .map(|d| evaluation.base(&d.kind))
             .collect::<BTreeSet<_>>()
             .len() as u32,
@@ -596,7 +607,6 @@ fn count(evaluation: &Evaluation<'_>, metric: &Metric) -> u32 {
 }
 pub(super) fn matches(evaluation: &Evaluation<'_>, condition: &Condition) -> bool {
     let Evaluation {
-        rules,
         game,
         actor,
         player: p,
@@ -632,20 +642,9 @@ pub(super) fn matches(evaluation: &Evaluation<'_>, condition: &Condition) -> boo
                     }
             })
         }),
-        Condition::CompletedSpecialtyDistrict => {
-            evaluation.cities().iter().any(|&(city_id, city)| {
-                city.districts.iter().any(|&district_id| {
-                    game.districts.get(district_id).is_some_and(|district| {
-                        district.city == city_id
-                            && crate::production::district_completed(district)
-                            && rules
-                                .districts
-                                .get(district.kind.as_str())
-                                .is_some_and(|definition| definition.specialty)
-                    })
-                })
-            })
-        }
+        Condition::CompletedSpecialtyDistrict => evaluation
+            .owned_districts()
+            .any(|d| crate::production::district_completed(d) && evaluation.is_specialty(d)),
         Condition::UniversityByMountain => evaluation.districts().iter().any(|d| {
             evaluation.has_building(d, "university")
                 && game.board.neighbors(d.plot).iter().any(|p| {

@@ -309,6 +309,110 @@ fn current_assets_follow_ownership_and_district_back_references() {
 }
 
 #[test]
+fn stock_granted_armory_triggers_gunpowder_in_a_pillaged_encampment() {
+    use c6_sim::{Command, Simulator, engine::grant_building};
+
+    let (rules, mut game, actor, city) = fixture();
+    let encampment = district(&mut game, city, "encampment", &["barracks"], PlotId(1));
+    game.districts.get_mut(encampment).unwrap().pillaged = true;
+    assert!(grant_building(&rules, &mut game, city, "armory").unwrap());
+    assert!(!has(&rules, &game, actor, "gunpowder", false));
+
+    let unit = game.players.get(actor).unwrap().units[0];
+    let mut sim = Simulator {
+        rules: rules.into(),
+        game,
+    };
+    let report = sim.execute(actor, Command::SkipUnit { unit }).unwrap();
+    assert!(
+        report
+            .events
+            .iter()
+            .any(|event| event == "Research boost: gunpowder")
+    );
+    assert!(
+        sim.game
+            .players
+            .get(actor)
+            .unwrap()
+            .boosted_techs
+            .contains("gunpowder")
+    );
+}
+
+#[test]
+fn stock_specialty_threshold_counts_completed_installed_types_even_when_pillaged() {
+    use c6_sim::{
+        Command, Simulator,
+        engine::{GameEvent, ProductionSource, emit_game_event},
+    };
+
+    let (rules, mut game, actor, city) = fixture();
+    let mut authored = rules.clone();
+    authored.id = "authored".into();
+    district(&mut game, city, "campus", &[], PlotId(0));
+    district(&mut game, city, "seowon", &[], PlotId(1));
+    district(&mut game, city, "campus", &[], PlotId(2));
+    let harbor = district(&mut game, city, "harbor", &[], PlotId(3));
+    let data = game.districts.get_mut(harbor).unwrap();
+    data.construction = ConstructionStatus::Placed;
+    data.pillaged = true;
+    assert!(!has(&rules, &game, actor, "mathematics", false));
+
+    game.districts.get_mut(harbor).unwrap().construction = ConstructionStatus::Complete;
+    assert!(has(&rules, &game, actor, "mathematics", false));
+    assert!(!has(&authored, &game, actor, "mathematics", false));
+    assert!(!has(&rules, &game, actor, "civil_engineering", true));
+
+    for (offset, kind) in [
+        "holy_site",
+        "encampment",
+        "commercial_hub",
+        "theater_square",
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        district(&mut game, city, kind, &[], PlotId(4 + offset as u32));
+    }
+    assert!(has(&rules, &game, actor, "civil_engineering", true));
+    assert!(!has(&authored, &game, actor, "civil_engineering", true));
+
+    emit_game_event(
+        &mut game,
+        GameEvent::ProductionCompleted {
+            actor,
+            city,
+            item: Production::District {
+                kind: "theater_square".into(),
+                plot: PlotId(7),
+                layout: Default::default(),
+            },
+            source: ProductionSource::Production,
+            plaza_legacy_resolved: false,
+        },
+    );
+    let unit = game.players.get(actor).unwrap().units[0];
+    let mut sim = Simulator {
+        rules: rules.into(),
+        game,
+    };
+    let report = sim.execute(actor, Command::SkipUnit { unit }).unwrap();
+    let expected = [
+        "Research boost: state_workforce",
+        "Research boost: civil_engineering",
+        "Research boost: mathematics",
+    ];
+    let observed: Vec<_> = report
+        .events
+        .iter()
+        .map(String::as_str)
+        .filter(|event| expected.contains(event))
+        .collect();
+    assert_eq!(observed, expected);
+}
+
+#[test]
 fn indexed_trigger_bounds_preserve_district_and_history_thresholds() {
     use c6_sim::{Command, Simulator};
 
@@ -582,9 +686,8 @@ fn public_engine_resource_farm_awards_once_and_completes_selected_research() {
     );
 }
 
-#[test]
-fn public_engine_industrialization_eureka_fires_once_on_second_workshop_completion() {
-    use c6_sim::{Command, Simulator, production, query};
+fn public_engine_with_two_cities() -> (c6_sim::Simulator, PlayerId, [CityId; 2]) {
+    use c6_sim::{Command, Simulator};
 
     let rules = stock_ruleset();
     let game = new_game(
@@ -635,7 +738,6 @@ fn public_engine_industrialization_eureka_fires_once_on_second_workshop_completi
     });
     let player = sim.game.players.get_mut(actor).unwrap();
     player.units.push(settler);
-    player.technologies.insert("apprenticeship".into());
     sim.execute(
         actor,
         Command::FoundCity {
@@ -645,6 +747,153 @@ fn public_engine_industrialization_eureka_fires_once_on_second_workshop_completi
     )
     .unwrap();
     let second = sim.game.players.get(actor).unwrap().cities[1];
+    (sim, actor, [first, second])
+}
+
+#[test]
+fn stock_production_boosts_complete_research_before_the_next_city() {
+    use c6_sim::{
+        Command, production, query,
+        research::{self, ResearchKind},
+    };
+
+    for (kind, key, asset, remaining) in [
+        (
+            ResearchKind::Technology,
+            "engineering",
+            "ancient_walls",
+            6_000,
+        ),
+        (
+            ResearchKind::Technology,
+            "construction",
+            "water_mill",
+            6_000,
+        ),
+        (ResearchKind::Civic, "state_workforce", "campus", 2_000),
+    ] {
+        let (mut sim, actor, [first, second]) = public_engine_with_two_cities();
+        let rival = PlayerId(1);
+        let free_cities = sim
+            .game
+            .players
+            .iter()
+            .find_map(|(id, p)| (p.kind == PlayerKind::FreeCities).then_some(id))
+            .unwrap();
+        let price = research::full_cost(&sim.rules, &sim.game, kind, key).unwrap();
+        for owner in [actor, rival] {
+            let player = sim.game.players.get_mut(owner).unwrap();
+            player.research.selected = Some("pottery".into());
+            player.civic_research.selected = Some("code_of_laws".into());
+        }
+        let player = sim.game.players.get_mut(actor).unwrap();
+        player.technologies.extend([
+            "masonry".into(),
+            "wheel".into(),
+            "horseback_riding".into(),
+            "writing".into(),
+        ]);
+        let first_order = if kind.is_civic() {
+            player.civics.insert("craftsmanship".into());
+            player.civic_research.selected = Some(key.into());
+            player
+                .civic_research
+                .investments
+                .insert(key.into(), price - remaining);
+            let plot = sim
+                .game
+                .cities
+                .get(first)
+                .unwrap()
+                .territory
+                .iter()
+                .copied()
+                .find(|plot| {
+                    query::can_place_district(&sim.rules, &sim.game, first, *plot, asset).is_ok()
+                })
+                .unwrap();
+            Production::District {
+                kind: asset.into(),
+                plot,
+                layout: Default::default(),
+            }
+        } else {
+            player.research.selected = Some(key.into());
+            player
+                .research
+                .investments
+                .insert(key.into(), price - remaining);
+            if asset == "water_mill" {
+                let center = sim.game.cities.get(first).unwrap().plot;
+                let neighbor = sim.game.board.neighbors(center)[0];
+                assert!(sim.game.board.set_river(center, neighbor, true));
+            }
+            Production::Building(asset.into())
+        };
+        if kind.is_civic() {
+            sim.execute(
+                actor,
+                Command::SetPolicies {
+                    policies: vec!["agoge".into(), "ilkum".into()],
+                },
+            )
+            .unwrap();
+        }
+        for (city, item) in [
+            (first, first_order),
+            (second, Production::Building("monument".into())),
+        ] {
+            sim.execute(
+                actor,
+                Command::SetProduction {
+                    city,
+                    production: item.clone(),
+                },
+            )
+            .unwrap();
+            let cost = query::production_cost_in_city(&sim.rules, &sim.game, city, &item).unwrap();
+            production::add(&sim.rules, &mut sim.game, city, cost).unwrap();
+        }
+        sim.execute(actor, Command::EndTurn).unwrap();
+        sim.execute(rival, Command::EndTurn).unwrap();
+        let report = sim.execute(free_cities, Command::EndTurn).unwrap();
+        let (produced, researched) = if kind.is_civic() {
+            (
+                format!("Completed {asset}"),
+                format!("Completed civic {key}"),
+            )
+        } else {
+            (
+                format!("City {} completed {asset}", first.0),
+                format!("Researched {key}"),
+            )
+        };
+        let mut expected = vec![produced, format!("Research boost: {key}"), researched];
+        if key == "construction" {
+            expected.push("Research boost: games_and_recreation".into());
+        }
+        expected.push(format!("City {} completed monument", second.0));
+        let observed: Vec<_> = report
+            .events
+            .iter()
+            .filter(|event| expected.contains(event))
+            .cloned()
+            .collect();
+        assert_eq!(observed, expected, "{:?}", report.events);
+    }
+}
+
+#[test]
+fn public_engine_industrialization_eureka_fires_once_on_second_workshop_completion() {
+    use c6_sim::{Command, production, query};
+
+    let (mut sim, actor, [first, second]) = public_engine_with_two_cities();
+    sim.game
+        .players
+        .get_mut(actor)
+        .unwrap()
+        .technologies
+        .insert("apprenticeship".into());
     let workshop = Production::Building("workshop".into());
     for city in [first, second] {
         let city_data = sim.game.cities.get(city).unwrap();

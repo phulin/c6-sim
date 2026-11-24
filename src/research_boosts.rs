@@ -1,7 +1,8 @@
 //! Typed, deterministic research triggers for the approximate Gathering Storm rules.
 use crate::{
+    engine::{GameEvent, ProductionSource},
     ids::PlayerId,
-    model::{Game, Player},
+    model::{Game, Player, Production},
     research::{
         ResearchKind,
         membership::{CivicId, Domains, TechnologyId},
@@ -278,6 +279,92 @@ fn matching_boosts(
 
 pub fn apply(rules: &Ruleset, game: &mut Game, actor: PlayerId) -> Vec<Boost> {
     let boosts = eligible(rules, game, actor);
+    grant_eligible(rules, game, actor, boosts)
+}
+
+/// Stock completion callbacks can grant progress before the next city is processed.
+pub(crate) fn apply_completion_triggers(
+    rules: &Ruleset,
+    game: &mut Game,
+    event: &GameEvent,
+) -> Vec<Boost> {
+    use ResearchKind::{Civic, Technology};
+
+    if rules.id != crate::content::STOCK_RULESET_ID {
+        return Vec::new();
+    }
+    let (actor, triggers): (_, &[_]) = match event {
+        GameEvent::ProductionCompleted {
+            actor,
+            item: Production::Building(building),
+            source:
+                ProductionSource::Production | ProductionSource::Purchase | ProductionSource::Grant,
+            ..
+        } => {
+            let base = evaluate::base(rules, building);
+            let key = match base {
+                "ancient_walls" => "engineering",
+                "armory" => "gunpowder",
+                "water_mill" => "construction",
+                _ => return Vec::new(),
+            };
+            let Some(player) = game.players.get(*actor) else {
+                return Vec::new();
+            };
+            use crate::civilization::{ContentKind, replacement_for};
+            if !Technology.can_receive_boost(player, key)
+                || catalog::automatic_entry(rules, Technology, key).is_none()
+                || replacement_for(rules, player, ContentKind::Building, base) != building.as_str()
+            {
+                return Vec::new();
+            }
+            // Construction itself satisfies this callback, even in a pillaged district.
+            return grant_eligible(
+                rules,
+                game,
+                *actor,
+                vec![Boost {
+                    key: key.into(),
+                    civic: false,
+                }],
+            );
+        }
+        GameEvent::ProductionCompleted {
+            actor,
+            item: Production::District { kind, .. },
+            source: ProductionSource::Production | ProductionSource::Purchase,
+            ..
+        } if rules
+            .districts
+            .get(kind.as_str())
+            .is_some_and(|definition| definition.specialty) =>
+        {
+            (
+                *actor,
+                // The stock callback walks the Boosts rows in this order.
+                &[
+                    (Civic, "state_workforce"),
+                    (Civic, "civil_engineering"),
+                    (Technology, "mathematics"),
+                ],
+            )
+        }
+        GameEvent::ResearchCompleted {
+            actor,
+            key,
+            civic: false,
+        } if key == "construction" => (*actor, &[(Civic, "games_and_recreation")]),
+        _ => return Vec::new(),
+    };
+    let boosts = eligible_with_sources(
+        rules,
+        game,
+        actor,
+        triggers
+            .iter()
+            .filter_map(|&(kind, key)| catalog::automatic_entry(rules, kind, key)),
+        PlotSources::Board,
+    );
     grant_eligible(rules, game, actor, boosts)
 }
 

@@ -240,6 +240,9 @@ pub(super) fn dispatch_event(
     } else {
         None
     };
+    for boost in crate::research_boosts::apply_completion_triggers(rules, game, &event) {
+        trace.push(format!("Research boost: {}", boost.key));
+    }
     crate::congress::on_event(rules, game, &event);
     trace.extend(crate::ordinary_content::on_event(rules, game, &event));
     crate::culture::on_great_people_event(rules, game, &event);

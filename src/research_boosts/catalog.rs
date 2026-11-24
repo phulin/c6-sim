@@ -291,6 +291,27 @@ pub(super) struct Automatic {
     pub(super) condition: &'static Condition,
 }
 
+pub(super) fn automatic_entry(
+    rules: &Ruleset,
+    kind: ResearchKind,
+    key: &'static str,
+) -> Option<Automatic> {
+    if !kind.definitions(rules).contains_key(key) {
+        return None;
+    }
+    let entries = entries(kind);
+    let (_, condition) = &entries[entries.binary_search_by_key(&key, |entry| entry.0).ok()?];
+    (!matches!(
+        condition,
+        Condition::ExternalOnly(_) | Condition::Unavailable(_)
+    ))
+    .then_some(Automatic {
+        key,
+        kind,
+        condition,
+    })
+}
+
 pub(super) fn stock_automatic() -> impl Iterator<Item = Automatic> {
     ResearchKind::ALL.into_iter().flat_map(|kind| {
         entries(kind)
