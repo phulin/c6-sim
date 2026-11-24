@@ -1,5 +1,6 @@
 use c6_sim::{
     civilization::CivilizationSelection,
+    cliffs,
     district_pricing::{self as pricing, Discount, State},
     engine::{Command, Currency, Simulator, grant_research},
     ids::*,
@@ -112,6 +113,7 @@ fn fixture_for(
             tile.resource = None;
         }
     }
+    cliffs::reconcile(&mut sim.game.board);
     c6_sim::visibility::refresh_visibility(&rules, &mut sim.game);
     (rules, sim.game, actor, [cities[0], cities[1]])
 }
@@ -1610,6 +1612,7 @@ fn purchased_diplomatic_quarter_awards_envoy_only_beside_its_city_center() {
             tile.original_vegetation = OriginalVegetation::Absent;
             tile.resource = None;
             game.cities.get_mut(host).unwrap().territory.insert(plot);
+            cliffs::reconcile(&mut game.board);
             c6_sim::visibility::refresh_visibility(&rules, &mut game);
             Production::District {
                 kind: kind.into(),
