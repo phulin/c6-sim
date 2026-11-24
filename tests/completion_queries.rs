@@ -267,28 +267,44 @@ fn fractional_fishery_housing_and_loyalty_affect_growth_without_rounding_early()
 
 #[test]
 fn governor_district_currency_is_local_and_requires_establishment() {
-    let (rules, mut game, a, b) = fixture();
-    let city_id = city(&mut game, a, PlotId(20));
-    let other = city(&mut game, b, PlotId(90));
-    let item = Production::District {
-        kind: "campus".into(),
-        plot: PlotId(21), layout: Default::default() };
-    assert!(query::purchase_cost(&rules, &game, a, city_id, &item, false).is_none());
-    game.players.get_mut(a).unwrap().governors.push(Governor {
-        kind: "reyna".into(),
-        city: Some(city_id),
-        promotions: ["contractor".into()].into(),
-        established_turn: game.turn + 1,
-        ..Governor::default()
-    });
-    assert!(query::purchase_cost(&rules, &game, a, city_id, &item, false).is_none());
-    game.turn += 1;
-    assert_eq!(
-        query::purchase_cost(&rules, &game, a, city_id, &item, false),
-        query::production_cost_in_city(&rules, &game, city_id, &item).map(|n| n * 4)
-    );
-    assert!(query::purchase_cost(&rules, &game, a, city_id, &item, true).is_none());
-    assert!(query::purchase_cost(&rules, &game, a, other, &item, false).is_none());
+    // A 54 Production Campus costs 4x Gold or 2x Faith, rounded down to a
+    // multiple of five in the purchase currency.
+    for (kind, promotion, faith, price) in [
+        ("reyna", "contractor", false, 21_500),
+        ("moksha", "divine_architect", true, 10_500),
+    ] {
+        let (rules, mut game, a, b) = fixture();
+        let city_id = city(&mut game, a, PlotId(20));
+        let other = city(&mut game, a, PlotId(40));
+        let foreign = city(&mut game, b, PlotId(90));
+        let campus = |plot| Production::District {
+            kind: "campus".into(),
+            plot: PlotId(plot),
+            layout: Default::default(),
+        };
+        let item = campus(21);
+        assert_eq!(
+            query::production_cost_in_city(&rules, &game, city_id, &item),
+            Some(5_400)
+        );
+        assert!(query::purchase_cost(&rules, &game, a, city_id, &item, faith).is_none());
+        game.players.get_mut(a).unwrap().governors.push(Governor {
+            kind: kind.into(),
+            city: Some(city_id),
+            promotions: [promotion.into()].into(),
+            established_turn: game.turn + 1,
+            ..Governor::default()
+        });
+        assert!(query::purchase_cost(&rules, &game, a, city_id, &item, faith).is_none());
+        game.turn += 1;
+        assert_eq!(
+            query::purchase_cost(&rules, &game, a, city_id, &item, faith),
+            Some(price)
+        );
+        assert!(query::purchase_cost(&rules, &game, a, city_id, &item, !faith).is_none());
+        assert!(query::purchase_cost(&rules, &game, a, other, &campus(41), faith).is_none());
+        assert!(query::purchase_cost(&rules, &game, a, foreign, &campus(91), faith).is_none());
+    }
 }
 
 #[test]
