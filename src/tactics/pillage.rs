@@ -389,7 +389,7 @@ impl Plan {
             }
             Operation::PillageRoute(plot, cost) => {
                 game.board.get_mut(plot).unwrap().route_pillaged = true;
-                spend_pillage_movement(game, unit, cost);
+                spend_pillage_movement(rules, game, unit, cost);
             }
             Operation::Repair(plot, target) => {
                 apply_repair(rules, game, unit, plot, target);

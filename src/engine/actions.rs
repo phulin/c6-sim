@@ -1526,6 +1526,11 @@ fn apply_move_with_passage(
         query::movement::StepPlan::Move { member, companions } => {
             let steps = || std::iter::once(&member).chain(&companions);
             let stock = rules.id == crate::content::STOCK_RULESET_ID;
+            let fortified_turns = if stock {
+                crate::tactics::stock_entry_fortification_turns(rules, game, to)
+            } else {
+                0
+            };
             let mut newly_embarked = 0u8;
             for (index, step) in steps().enumerate() {
                 crate::tactics::update_recovery_after_action(game, step.id);
@@ -1542,7 +1547,9 @@ fn apply_move_with_passage(
                     step.remaining
                 };
                 crate::tactics::place_moving_unit(game, step.id, to, remaining, step.embarked);
-                game.units.get_mut(step.id).unwrap().movement_start = step.allowance;
+                let moved = game.units.get_mut(step.id).unwrap();
+                moved.movement_start = step.allowance;
+                moved.fortified_turns = fortified_turns;
             }
             if stock {
                 // Formation entry resolves a civilian on the joined roster before charging the step.

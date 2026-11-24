@@ -166,7 +166,18 @@ pub(crate) fn combat_modifier_at(
                 5
             }
             SpikingTheGuns if class == Some(UnitClass::Siege) => 7,
-            Charge if ctx.attacking && enemy.is_some_and(|e| e.fortified) => 10,
+            Charge
+                if ctx.attacking
+                    && enemy.is_some_and(|enemy| {
+                        if rules.id == crate::content::STOCK_RULESET_ID {
+                            enemy.fortified_turns > 0
+                        } else {
+                            enemy.fortified
+                        }
+                    }) =>
+            {
+                10
+            }
             Barding if !ctx.attacking && ctx.method.is_ranged() => 7,
             Marauding if enemy.is_some() && district => 7,
             Rout if enemy.is_some_and(|e| e.hp < 100) => 5,
@@ -918,39 +929,96 @@ pub fn fort_defense_bonus(game: &Game, plot: PlotId) -> i32 {
             }),
     )
 }
+
+pub(crate) fn stock_entry_fortification_turns(rules: &Ruleset, game: &Game, plot: PlotId) -> u8 {
+    let Some(tile) = game.board.get(plot) else {
+        return 0;
+    };
+    // An installed improvement owns the entry check even when pillaged.
+    if let Some(improvement) = &tile.improvement {
+        return improvement_fortification_turns(rules, improvement);
+    }
+    let Some(wonder) = tile.wonder.as_ref().filter(|kind| {
+        game.world
+            .wonders
+            .get(*kind)
+            .and_then(|&city| game.cities.get(city))
+            .is_some_and(|city| city.territory.contains(&plot))
+    }) else {
+        return 0;
+    };
+    rules.wonders.get(wonder.as_str()).map_or(0, |definition| {
+        definition
+            .effects
+            .iter()
+            .find_map(|effect| match effect {
+                crate::ordinary_content::WonderEffect::GrantFortification(turns) if *turns > 0 => {
+                    Some(*turns)
+                }
+                _ => None,
+            })
+            .unwrap_or(0)
+    })
+}
+
+pub(crate) fn improvement_fortification_turns(rules: &Ruleset, improvement: &Improvement) -> u8 {
+    2 * u8::from(
+        !improvement.pillaged
+            && rules
+                .improvements
+                .get(improvement.kind.as_str())
+                .is_some_and(|definition| definition.automatic_fortification),
+    )
+}
+
+pub(crate) fn grant_built_improvement_fortification(
+    rules: &Ruleset,
+    game: &mut Game,
+    plot: PlotId,
+) {
+    if rules.id != crate::content::STOCK_RULESET_ID {
+        return;
+    }
+    let turns = game
+        .board
+        .get(plot)
+        .and_then(|tile| tile.improvement.as_ref())
+        .map_or(0, |improvement| {
+            improvement_fortification_turns(rules, improvement)
+        });
+    if turns > 0 {
+        for (_, unit) in game.units.iter_mut().filter(|(_, unit)| unit.plot == plot) {
+            unit.fortified_turns = turns;
+        }
+    }
+}
+
 pub fn fortification_bonus(rules: &Ruleset, game: &Game, id: UnitId) -> i32 {
     let Some(u) = game.units.get(id) else {
         return 0;
     };
+    if rules.id == crate::content::STOCK_RULESET_ID {
+        return 3 * i32::from(u.fortified_turns);
+    }
     let ordinary = if rules
         .units
         .get(u.kind.as_str())
         .is_some_and(|d| d.can_fortify)
-        && (rules.id == crate::content::STOCK_RULESET_ID
-            || (u.fortified && u.activity == crate::model::UnitActivity::Idle))
+        && u.fortified
+        && u.activity == crate::model::UnitActivity::Idle
     {
         3 * i32::from(u.fortified_turns.min(2))
     } else {
         0
     };
-    ordinary.max(
-        if game
-            .board
-            .get(u.plot)
-            .and_then(|p| p.improvement.as_ref())
-            .is_some_and(|i| {
-                !i.pillaged
-                    && rules
-                        .improvements
-                        .get(i.kind.as_str())
-                        .is_some_and(|d| d.automatic_fortification)
-            })
-        {
-            6
-        } else {
-            0
-        },
-    )
+    let improvement_bonus = game
+        .board
+        .get(u.plot)
+        .and_then(|tile| tile.improvement.as_ref())
+        .map_or(0, |improvement| {
+            3 * i32::from(improvement_fortification_turns(rules, improvement))
+        });
+    ordinary.max(improvement_bonus)
 }
 
 /// Immutable encounter consequence, computed before damage or defeat callbacks.

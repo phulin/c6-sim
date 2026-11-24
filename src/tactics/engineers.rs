@@ -386,6 +386,9 @@ impl Plan {
         if engineer.charges == 0 {
             remove_unit(rules, game, unit);
         }
+        if let Effect::Improvement(_) = effect {
+            super::grant_built_improvement_fortification(rules, game, plot);
+        }
         if let Effect::Contribute { city, .. } = effect {
             crate::engine::complete_city_production(rules, game, city, &mut Vec::new());
         }

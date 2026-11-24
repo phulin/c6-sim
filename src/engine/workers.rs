@@ -801,6 +801,7 @@ impl Plan {
                     &improvement,
                     events,
                 );
+                crate::tactics::grant_built_improvement_fortification(rules, game, plot);
             }
             Self::Repair { unit, plot } => {
                 if pillage::apply_repair(rules, game, unit, plot, PillageTarget::Improvement) {

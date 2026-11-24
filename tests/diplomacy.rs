@@ -2574,6 +2574,44 @@ fn stock_war_expulsion_resets_fortification_for_an_escort_member_already_at_the_
 }
 
 #[test]
+fn stock_war_expulsion_applies_landing_improvement_fortification() {
+    let (rules, mut game) = stock_war_displacement_board(8, 3);
+    let (attacker, defender) = (PlayerId(0), PlayerId(1));
+    let landing = PlotId(11);
+    let origin = PlotId(12);
+    border_plot(&mut game, landing.0, None, Terrain::Grassland);
+    border_plot(&mut game, origin.0, Some(defender), Terrain::Grassland);
+    let warrior = border_unit(&mut game, attacker, origin.0, "warrior");
+    game.units.get_mut(warrior).unwrap().fortified_turns = 1;
+    game.players
+        .get_mut(attacker)
+        .unwrap()
+        .discovered
+        .extend([landing, origin]);
+
+    for (pillaged, expected) in [(false, 2), (true, 0)] {
+        let mut game = game.clone();
+        game.board.get_mut(landing).unwrap().improvement = Some(Improvement {
+            kind: "fort".into(),
+            pillaged,
+        });
+        d::apply_checked(
+            &rules,
+            &mut game,
+            attacker,
+            Command::DeclareWar {
+                target: defender,
+                casus_belli: CasusBelli::Surprise,
+            },
+        )
+        .unwrap();
+        let unit = game.units.get(warrior).unwrap();
+        assert_eq!(unit.plot, landing);
+        assert_eq!(unit.fortified_turns, expected, "pillaged = {pillaged}");
+    }
+}
+
+#[test]
 fn stock_war_expulsion_uses_native_plot_order_for_equal_scores() {
     let (rules, mut game) = stock_war_displacement_board(9, 5);
     let (attacker, defender) = (PlayerId(0), PlayerId(1));

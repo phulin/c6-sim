@@ -819,11 +819,12 @@ fn relocate_stock_unit(
     plot: PlotId,
     embarked: bool,
 ) -> bool {
+    let fortified_turns = tactics::stock_entry_fortification_turns(rules, game, plot);
     let unit = game.units.relocate(id, plot).unwrap();
     let cap_movement = unit.embarked != embarked;
     unit.embarked = embarked;
     unit.fortified = false;
-    unit.fortified_turns = 0;
+    unit.fortified_turns = fortified_turns;
     let carrier = rules.units[unit.kind.as_str()].class == UnitClass::NavalCarrier;
     if cap_movement && let Some(stats) = query::unescorted_unit_stats(rules, game, id) {
         let unit = game.units.get_mut(id).unwrap();

@@ -345,6 +345,8 @@ pub enum WonderEffect {
         radius: u32,
     },
     FortDefense(i32),
+    /// Fortification turns granted when a unit is placed on the wonder's plot.
+    GrantFortification(u8),
     MarshAdjacentAppeal(i32),
     CityYields(CityCondition, Yields),
     CityYieldPercent(CityCondition, Yields),

@@ -642,14 +642,27 @@ impl Simulator {
         .map_err(|e| Error::Snapshot(e.to_string()))
     }
     pub fn from_snapshot_json(rules: Arc<Ruleset>, json: &str) -> Result<Self, Error> {
-        let snapshot: Snapshot =
+        let mut snapshot: Snapshot =
             serde_json::from_str(json).map_err(|e| Error::Snapshot(e.to_string()))?;
         if snapshot.format != "c6-sim"
             || snapshot.version != SNAPSHOT_VERSION
             || snapshot.ruleset != rules.id
-            || snapshot.rules_digest != rules_digest(&rules)?
         {
             return Err(Error::Snapshot("snapshot format or rules mismatch".into()));
+        }
+        if snapshot.rules_digest != rules_digest(&rules)? {
+            if !legacy_fortification_digest_matches(&rules, &snapshot.rules_digest)? {
+                return Err(Error::Snapshot("snapshot format or rules mismatch".into()));
+            }
+            let board = &snapshot.game.board;
+            for (_, unit) in snapshot.game.units.iter_mut() {
+                if let Some(improvement) = board.get(unit.plot).and_then(|p| p.improvement.as_ref())
+                {
+                    let grant =
+                        crate::tactics::improvement_fortification_turns(&rules, improvement);
+                    unit.fortified_turns = unit.fortified_turns.max(grant);
+                }
+            }
         }
         if matches!(
             snapshot.game.systems.district_pricing,
@@ -786,6 +799,25 @@ fn rules_digest(rules: &Ruleset) -> Result<String, Error> {
         hash = hash.wrapping_mul(0x100000001b3);
     }
     Ok(format!("fnv1a64:{hash:016x}"))
+}
+
+fn legacy_fortification_digest_matches(rules: &Ruleset, digest: &str) -> Result<bool, Error> {
+    use crate::ordinary_content::WonderEffect::GrantFortification;
+
+    if rules.id != crate::content::STOCK_RULESET_ID {
+        return Ok(false);
+    }
+    // The preceding stock catalog had the same definitions without these grants.
+    let mut legacy = rules.clone();
+    for wonder in ["alhambra", "mont_st_michel"] {
+        let Some(definition) = legacy.wonders.get_mut(wonder) else {
+            return Ok(false);
+        };
+        if !matches!(definition.effects.pop(), Some(GrantFortification(2))) {
+            return Ok(false);
+        }
+    }
+    Ok(rules_digest(&legacy)? == digest)
 }
 
 /// Transfer ownership while keeping authoritative membership and plot references coherent.

@@ -702,7 +702,7 @@ fn finish_pillage(
     pillage: InfrastructurePillage,
     effects: PillageEffects,
 ) {
-    spend_pillage_movement(game, unit, effects.movement_cost);
+    spend_pillage_movement(rules, game, unit, effects.movement_cost);
     let bonus = crate::civilization::complete::pillage_bonus(rules, game, unit, &pillage.family);
     let (mut reward, healing) = pillage::scale_reward(
         rules,
@@ -722,10 +722,19 @@ fn finish_pillage(
     crate::npc::on_pillage(rules, game, unit);
 }
 
-fn spend_pillage_movement(game: &mut Game, unit: UnitId, cost: crate::MovementPoints) {
+fn spend_pillage_movement(
+    rules: &Ruleset,
+    game: &mut Game,
+    unit: UnitId,
+    cost: crate::MovementPoints,
+) {
     let u = game.units.get_mut(unit).unwrap();
+    let fortified_turns = u.fortified_turns;
     u.preserve_legacy_recovery_eligibility();
     u.mark_activity();
+    if rules.id == crate::content::STOCK_RULESET_ID {
+        u.fortified_turns = fortified_turns;
+    }
     u.movement = u.movement.spend(cost);
 }
 /// No recipient means the captor's civilian slot is occupied.

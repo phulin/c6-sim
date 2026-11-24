@@ -144,6 +144,7 @@ fn build_wonder_rules() -> Vec<WonderRule> {
             effects: vec![
                 PolicySlot(crate::rules::PolicySlot::Military),
                 FortDefense(4),
+                GrantFortification(2),
             ],
             modifier_rules: vec![local_great_person_points(&[(Class::General, 200)])],
             grants: vec![],
@@ -799,7 +800,11 @@ fn build_wonder_rules() -> Vec<WonderRule> {
                 ),
             ],
             amenities: 0,
-            effects: vec![GreatWorkSlotsRelics(2), ApostleMartyrPromotion],
+            effects: vec![
+                GreatWorkSlotsRelics(2),
+                ApostleMartyrPromotion,
+                GrantFortification(2),
+            ],
             modifier_rules: vec![local_city_modifier(vec![Add(Value::Faith(200))])],
             grants: vec![],
         },

@@ -3540,6 +3540,7 @@ fn religious_defender_receives_independent_fort_automatic_fortification() {
         kind: "fort".into(),
         pillaged: false,
     });
+    fortified.units.get_mut(defender).unwrap().fortified_turns = 2;
     assert!(!r.units["apostle"].can_fortify);
     let command = Command::TheologicalCombat { attacker, defender };
     religion::apply(&r, &mut plain, PlayerId(0), command.clone());
