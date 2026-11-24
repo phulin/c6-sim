@@ -526,7 +526,7 @@ fn specialist_limit(
         .map(|available| (available as u32).min(slots))
 }
 
-pub(crate) fn validate_focus_change(
+fn validate_focus_change(
     rules: &Ruleset,
     city: &City,
     focus: CitizenFocus,
@@ -563,6 +563,7 @@ pub(crate) struct Plan {
 }
 
 enum Operation {
+    SetFocus(CitizenFocus),
     BuyTile {
         actor: PlayerId,
         plot: PlotId,
@@ -580,6 +581,21 @@ enum Operation {
         district: DistrictId,
         count: Option<u32>,
     },
+}
+
+pub(crate) fn prepare_focus(
+    rules: &Ruleset,
+    game: &Game,
+    actor: PlayerId,
+    city: CityId,
+    focus: CitizenFocus,
+) -> Result<Plan, String> {
+    let owned = owned_city(game, actor, city).map_err(|_| "city is not owned")?;
+    validate_focus_change(rules, owned, focus)?;
+    Ok(Plan {
+        city,
+        operation: Operation::SetFocus(focus),
+    })
 }
 
 pub(crate) fn prepare(
@@ -665,8 +681,12 @@ pub fn apply(rules: &Ruleset, game: &mut Game, actor: PlayerId, command: Command
 impl Plan {
     pub(crate) fn apply(self, rules: &Ruleset, game: &mut Game) -> Vec<String> {
         let Self { city, operation } = self;
-        let mut events = vec!["City economy decision applied".into()];
+        let mut events = match operation {
+            Operation::SetFocus(_) => Vec::new(),
+            _ => vec!["City economy decision applied".into()],
+        };
         match operation {
+            Operation::SetFocus(focus) => game.cities.get_mut(city).unwrap().focus = focus,
             Operation::BuyTile { actor, plot, cost } => {
                 game.players.get_mut(actor).unwrap().gold.spend_cents(cost);
                 events.extend(claim(rules, game, city, plot));

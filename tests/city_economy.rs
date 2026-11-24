@@ -5,7 +5,7 @@ use c6_sim::{
     hex::Board,
     ids::*,
     model::*,
-    modifier::{Condition, Effect, Modifier, Target},
+    modifier::{Condition, Effect, Modifier, Target, YieldChannel},
     query,
     research::{self, ResearchKind},
     rules::Ruleset,
@@ -1418,21 +1418,23 @@ fn tile_locks_survive_focus_change_and_specialists_consume_citizens() {
     };
     economy::validate(&rules, &game, actor, &command).unwrap();
     economy::apply(&rules, &mut game, actor, command);
-    game.cities.get_mut(city).unwrap().focus = CitizenFocus::Science;
-    economy::assign_citizens(&rules, &mut game, city);
-    assert!(game.cities.get(city).unwrap().worked_plots.contains(&tile));
+    let district_plot = c6_sim::query::workable_plots(&game, city)
+        .into_iter()
+        .find(|p| *p != center && *p != tile)
+        .unwrap();
     let district = game.districts.insert(District {
         fortification: None,
         layout: Default::default(),
         city,
         kind: "campus".into(),
-        plot: center,
+        plot: district_plot,
         buildings: ["library".into()].into(),
         pillaged: false,
         construction: Default::default(),
         construction_cost: 0,
         construction_cost_is_fixed: false,
     });
+    game.board.get_mut(district_plot).unwrap().district = Some(district);
     game.cities.get_mut(city).unwrap().districts.push(district);
     let command = Command::AssignSpecialists {
         city,
@@ -1441,6 +1443,32 @@ fn tile_locks_survive_focus_change_and_specialists_consume_citizens() {
     };
     economy::validate(&rules, &game, actor, &command).unwrap();
     economy::apply(&rules, &mut game, actor, command);
+    let mut sim = Simulator::new(Arc::new(rules), game).unwrap();
+    for (focus, events) in [
+        (
+            CitizenFocus::Science,
+            &["Research boost: state_workforce"][..],
+        ),
+        (CitizenFocus::Science.cycle(YieldChannel::Food), &[]),
+    ] {
+        let command = EngineCommand::SetCitizenFocus { city, focus };
+        assert!(sim.player_view().unwrap().allows(&command).unwrap());
+        let round = sim.game.turn;
+        let report = sim.execute(actor, command).unwrap();
+        assert_eq!(report.events, events);
+        assert!(report.movement.is_none());
+        assert_eq!(report.next_player, Some(actor));
+        assert_eq!(report.round, round);
+        assert_eq!(sim.game.cities.get(city).unwrap().focus, focus);
+        assert_eq!(
+            sim.game.cities.get(city).unwrap().worked_plots,
+            [tile].into()
+        );
+        let state = &sim.game.systems.city_economy.cities[&city];
+        assert_eq!(state.locked_tiles, [tile].into());
+        assert_eq!(state.specialists.get(&district), Some(&1));
+    }
+    let (rules, mut game) = (sim.rules, sim.game);
     assert_eq!(economy::citizen_tiles(&rules, &game, city), vec![tile]);
     assert_eq!(economy::specialist_yields(&rules, &game, city).science, 200);
     let with_specialist = query::city_yields(&rules, &game, city);

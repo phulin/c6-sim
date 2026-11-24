@@ -586,9 +586,8 @@ fn prepare_admitted<'r, C: Borrow<Command>>(
                 .map(PreparedAction::CityEconomy);
         }
         Command::SetCitizenFocus { city, focus } => {
-            let c = own_city(game, actor, *city)?;
-            city_economy::validate_focus_change(rules, c, *focus)?;
-            Ok(())
+            return city_economy::prepare_focus(rules, game, actor, *city, *focus)
+                .map(PreparedAction::CityEconomy);
         }
         Command::SetGovernment { government } => {
             require(
@@ -1737,7 +1736,9 @@ fn apply_legacy(
         | Command::CancelResearchDestination { .. } => {
             unreachable!("research selections carry a prepared action")
         }
-        Command::AssignCitizen { .. } | Command::System(SystemCommand::CityEconomy(_)) => {
+        Command::AssignCitizen { .. }
+        | Command::SetCitizenFocus { .. }
+        | Command::System(SystemCommand::CityEconomy(_)) => {
             unreachable!("city economy decisions carry a prepared action")
         }
         Command::System(SystemCommand::RockBand(_)) => {
@@ -1745,10 +1746,6 @@ fn apply_legacy(
         }
         Command::System(SystemCommand::Civilization(_)) => {
             unreachable!("civilization commands carry a prepared action")
-        }
-        Command::SetCitizenFocus { city, focus } => {
-            game.cities.get_mut(city).unwrap().focus = focus;
-            assign_citizens(rules, game, city);
         }
         Command::UnlockPolicies | Command::SetGovernment { .. } | Command::SetPolicies { .. } => {
             unreachable!("configuration has a prepared action")
