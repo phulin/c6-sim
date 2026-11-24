@@ -712,10 +712,8 @@ impl CityTransfer {
         } else {
             false
         };
-        let air_bases = crate::air::city_transfer_bases(rules, game, city);
-        if stock {
-            crate::air::evacuate_destroyed_stock_bases(rules, game, &air_bases);
-        }
+        let authored_air_bases =
+            (!stock).then(|| crate::air::city_transfer_bases(rules, game, city));
         let transfers_free_power_wonder =
             crate::environment::city_has_free_power_wonder(rules, game, city);
         let previous_slots = [old_owner, recipient].map(|actor| {
@@ -728,6 +726,9 @@ impl CityTransfer {
             crate::culture::stock_city_center_replaced(game, city);
             game.release_city_district_slots(city)
         });
+        let stock_air_bases = previous_districts
+            .as_deref()
+            .and_then(|districts| crate::air::StockTransferAirBases::save(game, city, districts));
         crate::production::owner_changed(rules, game, city);
         let building_keys = crate::captured_infrastructure::apply(rules, game, normalization);
         let improvements = if stock {
@@ -740,6 +741,9 @@ impl CityTransfer {
         crate::trade::city_owner_changed(game, city);
         crate::diplomacy::preserve_stock_grievance_occupations(game);
         lose_city(game, old_owner, city);
+        if let Some(air_bases) = stock_air_bases {
+            air_bases.evacuate(rules, game, &improvements);
+        }
         clear_governors(game, city);
         if stock {
             // The recipient's City Center refresh precedes restoration of inherited districts.
@@ -819,7 +823,7 @@ impl CityTransfer {
         } else {
             crate::environment::refresh_city_free_power(rules, game, city);
         }
-        if !stock {
+        if let Some(air_bases) = authored_air_bases {
             crate::air::evacuate_transferred_bases(rules, game, air_bases);
         }
         clear_ownership_decisions(game, city);

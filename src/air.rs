@@ -1672,6 +1672,79 @@ pub(crate) fn evacuate_destroyed_stock_bases(
     evacuate_stock_bases(rules, game, bases, |_, _| {});
 }
 
+pub(crate) struct StockTransferAirBases {
+    old_owner: PlayerId,
+    district_parents: Vec<(Base, PlotId)>,
+}
+
+impl StockTransferAirBases {
+    pub(crate) fn save(game: &Game, city: CityId, districts: &[DistrictSlotSite]) -> Option<Self> {
+        if game.systems.air.aircraft.is_empty() {
+            return None;
+        }
+        let state = game.cities.get(city).unwrap();
+        let center = Base::City(city);
+        let mut district_parents: Vec<_> = districts
+            .iter()
+            .filter_map(|&site| {
+                let DistrictSlotSite::District(id) = site else {
+                    return None;
+                };
+                let district = game.districts.get(id)?;
+                let base = match district.kind.as_str() {
+                    "city_center" => center,
+                    "aerodrome" => Base::Aerodrome(id),
+                    _ => return None,
+                };
+                Some((base, district.plot))
+            })
+            .collect();
+        if !district_parents.iter().any(|&(base, _)| base == center) {
+            // Older layouts can represent the City Center only through its city.
+            district_parents.insert(0, (center, state.plot));
+        }
+        Some(Self {
+            old_owner: state.owner,
+            district_parents,
+        })
+    }
+
+    pub(crate) fn evacuate(
+        self,
+        rules: &Ruleset,
+        game: &mut Game,
+        improvements: &[(PlotId, Improvement)],
+    ) {
+        let Self {
+            old_owner,
+            district_parents,
+        } = self;
+        let ordered_parents: Vec<_> = improvements
+            .iter()
+            .filter(|(_, improvement)| improvement.kind == "airstrip")
+            .map(|&(plot, _)| (Base::Airstrip(plot), plot))
+            .chain(district_parents)
+            .collect();
+
+        // Transfer keeps stable city and district IDs for placement, but none of
+        // the departing installations are available to the forced rebase search.
+        let excluded = ordered_parents.iter().copied().collect();
+        evacuate_stock_bases_in_order(
+            rules,
+            game,
+            &excluded,
+            ordered_parents,
+            // A removed Airstrip is still the parent of its old owner's aircraft.
+            |game, id, _| {
+                game.units
+                    .get(id)
+                    .is_some_and(|unit| unit.owner == old_owner)
+            },
+            |_, _| {},
+        );
+    }
+}
+
 pub(crate) fn evacuate_transferred_bases(
     rules: &Ruleset,
     game: &mut Game,
@@ -1768,25 +1841,44 @@ fn evacuate_stock_bases(
     rules: &Ruleset,
     game: &mut Game,
     bases: &BTreeMap<Base, PlotId>,
+    ready: impl FnMut(&mut Game, UnitId),
+) -> BTreeSet<UnitId> {
+    evacuate_stock_bases_in_order(
+        rules,
+        game,
+        bases,
+        bases.iter().map(|(&base, &plot)| (base, plot)),
+        matches_installed_base,
+        ready,
+    )
+}
+
+fn evacuate_stock_bases_in_order(
+    rules: &Ruleset,
+    game: &mut Game,
+    excluded: &BTreeMap<Base, PlotId>,
+    ordered_parents: impl IntoIterator<Item = (Base, PlotId)>,
+    matches_parent: impl Fn(&Game, UnitId, Base) -> bool,
     mut ready: impl FnMut(&mut Game, UnitId),
 ) -> BTreeSet<UnitId> {
-    if bases.is_empty() {
+    if excluded.is_empty() {
         return BTreeSet::new();
     }
     let mut aircraft: BTreeMap<Base, Vec<UnitId>> = BTreeMap::new();
     for (&id, state) in &game.systems.air.aircraft {
-        if bases.contains_key(&state.base) && matches_installed_base(game, id, state.base) {
+        if excluded.contains_key(&state.base) && matches_parent(game, id, state.base) {
             aircraft.entry(state.base).or_default().push(id);
         }
     }
     let mut relocated = BTreeSet::new();
-    for (&base, &origin) in bases {
+    for (base, origin) in ordered_parents {
         for id in aircraft.remove(&base).into_iter().flatten() {
             if game.units.get(id).is_none() {
                 continue;
             }
             ready(game, id);
-            if let Some((base, plot)) = rebase::StockRebase::forced(rules, game, id, origin, bases)
+            if let Some((base, plot)) =
+                rebase::StockRebase::forced(rules, game, id, origin, excluded)
             {
                 settle_stock_rebase(game, id, plot, Aircraft { base, patrol: None });
                 relocated.insert(id);

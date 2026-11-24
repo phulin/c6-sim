@@ -532,7 +532,7 @@ fn negotiated_city_transfer_evacuates_only_aircraft_based_in_transferred_infrast
         unit(&mut g, 1, "fighter", 12),
     ];
     let evacuated_bomber = unit(&mut g, 1, "bomber", 10);
-    let lost_bomber = unit(&mut g, 1, "bomber", 10);
+    let second_bomber = unit(&mut g, 1, "bomber", 10);
     let patrolling_fighter = unit(&mut g, 1, "fighter", 6);
     // Share the plot in the fixture so that only the recorded base distinguishes them.
     let carrier = unit(&mut g, 0, "aircraft_carrier", 10);
@@ -552,9 +552,12 @@ fn negotiated_city_transfer_evacuates_only_aircraft_based_in_transferred_infrast
     );
     assert_eq!(g.systems.air.aircraft[&evacuated_bomber].base, airstrip);
 
-    // The last slot at the fallback Airstrip is out of reach from the patrol plot.
+    // The fallback Airstrip is the only candidate in range of the Aerodrome.
+    // Its remaining slot goes to a bomber from the departing Airstrip first.
     assert_eq!(g.board.distance(PlotId(6), PlotId(12)), Some(6));
-    assert_eq!(g.board.distance(PlotId(4), PlotId(12)), Some(8));
+    for plot in [PlotId(13), PlotId(17), PlotId(29)] {
+        assert!(g.board.distance(PlotId(6), plot).unwrap() > 6);
+    }
     assert!(air::can_deploy(&r, &g, former_owner, PlotId(29)));
     assert!(g.board.distance(PlotId(10), PlotId(29)).unwrap() > 10);
 
@@ -592,28 +595,28 @@ fn negotiated_city_transfer_evacuates_only_aircraft_based_in_transferred_infrast
     assert_eq!(g.cities.get(transferred).unwrap().owner, recipient);
     assert_eq!(g.rng, rng);
     assert_eq!(
-        g.systems.air.aircraft[&patrolling_fighter],
+        g.systems.air.aircraft[&second_bomber],
         air::Aircraft {
             base: fallback,
             patrol: None,
         }
     );
-    let fighter = g.units.get(patrolling_fighter).unwrap();
-    assert_eq!((fighter.owner, fighter.plot), (former_owner, PlotId(12)));
-    assert_eq!(fighter.movement, MovementPoints::ZERO);
+    let bomber = g.units.get(second_bomber).unwrap();
+    assert_eq!((bomber.owner, bomber.plot), (former_owner, PlotId(12)));
+    assert_eq!(bomber.movement, MovementPoints::ZERO);
     assert_eq!(
         g.systems.air.aircraft[&evacuated_bomber].base,
         Base::City(refuge)
     );
-    assert!(!g.units.contains(lost_bomber));
+    assert!(!g.units.contains(patrolling_fighter));
     assert!(
         !g.players
             .get(former_owner)
             .unwrap()
             .units
-            .contains(&lost_bomber)
+            .contains(&patrolling_fighter)
     );
-    assert!(!g.systems.air.aircraft.contains_key(&lost_bomber));
+    assert!(!g.systems.air.aircraft.contains_key(&patrolling_fighter));
     for plane in residents {
         assert_eq!(g.systems.air.aircraft[&plane].base, fallback);
         assert!(!g.units.get(plane).unwrap().movement.is_empty());
@@ -652,6 +655,116 @@ fn negotiated_city_transfer_evacuates_only_aircraft_based_in_transferred_infrast
         .is_err()
     );
     air::validate_state(&r, &g).unwrap();
+}
+
+#[test]
+fn city_transfer_evacuates_parked_and_deployed_airstrip_children_after_improvement_removal() {
+    let (mut r, mut g, recipient_bomber) = fixture();
+    g.systems.npc.villages.clear();
+    g.board.clear_rivers();
+    g.systems.geography = Default::default();
+    g.systems.environment = Default::default();
+    let (recipient, former_owner) = (PlayerId(0), PlayerId(1));
+    let transferred = g.players.get(former_owner).unwrap().cities[0];
+    let origin = PlotId(10);
+    let refuge = PlotId(14);
+    let occupied = PlotId(13);
+    let patrol = PlotId(9);
+    let fallback = Base::Airstrip(refuge);
+    r.units.get_mut("fighter").unwrap().movement = 2;
+    g.cities
+        .get_mut(transferred)
+        .unwrap()
+        .territory
+        .extend([PlotId(8), origin, occupied]);
+    for (id, city) in g.cities.iter_mut() {
+        city.territory.insert(city.plot);
+        let center = g.districts.insert(District {
+            city: id,
+            kind: "city_center".into(),
+            plot: city.plot,
+            ..Default::default()
+        });
+        city.districts.push(center);
+        g.board.get_mut(city.plot).unwrap().district = Some(center);
+    }
+    improvement(&mut g, origin.0, "airstrip");
+    improvement(&mut g, refuge.0, "airstrip");
+    improvement(&mut g, occupied.0, "mine");
+    unit(&mut g, former_owner.0, "fighter", refuge.0);
+    let parked = unit(&mut g, former_owner.0, "fighter", origin.0);
+    let deployed = unit(&mut g, former_owner.0, "fighter", origin.0);
+    let lost = unit(&mut g, former_owner.0, "fighter", origin.0);
+    air::reconcile(&r, &mut g);
+    for aircraft in [parked, deployed, lost] {
+        assert_eq!(
+            g.systems.air.aircraft[&aircraft].base,
+            Base::Airstrip(origin)
+        );
+    }
+    g.units.get_mut(deployed).unwrap().plot = patrol;
+    g.systems.air.aircraft.get_mut(&deployed).unwrap().patrol = Some(patrol);
+    unit(&mut g, recipient.0, "tank", occupied.0);
+    sync(&mut g);
+    assert_eq!(g.board.distance(origin, refuge), Some(4));
+    assert_eq!(g.board.distance(patrol, refuge), Some(5));
+
+    // While the old owner still has an improvement on this occupied plot,
+    // stock Airstrip occupation prevents pairing any Airstrip destination.
+    assert!(
+        air::validate(
+            &r,
+            &g,
+            former_owner,
+            &Command::Rebase {
+                unit: parked,
+                base: fallback,
+            }
+        )
+        .is_err()
+    );
+    engine::transfer_city(&r, &mut g, transferred, recipient).unwrap();
+
+    for aircraft in [parked, deployed] {
+        let unit = g.units.get(aircraft).unwrap();
+        assert_eq!(unit.plot, refuge);
+        assert_eq!(unit.owner, former_owner);
+        assert_eq!(unit.movement, MovementPoints::ZERO);
+        assert_eq!(
+            g.systems.air.aircraft[&aircraft],
+            air::Aircraft {
+                base: fallback,
+                patrol: None,
+            }
+        );
+    }
+    assert!(!g.units.contains(lost));
+    assert!(!g.systems.air.aircraft.contains_key(&lost));
+    assert_eq!(g.improvement_owner(origin), Some(recipient));
+
+    let mut sim = Simulator {
+        rules: r.into(),
+        game: g,
+    };
+    sim.execute(
+        recipient,
+        engine_command(Command::Rebase {
+            unit: recipient_bomber,
+            base: Base::Airstrip(origin),
+        }),
+    )
+    .unwrap();
+    let loaded =
+        Simulator::from_snapshot_json(sim.rules.clone(), &sim.snapshot_json().unwrap()).unwrap();
+    assert_eq!(loaded.game.improvement_owner(origin), Some(recipient));
+    for (aircraft, base) in [
+        (recipient_bomber, Base::Airstrip(origin)),
+        (parked, fallback),
+        (deployed, fallback),
+    ] {
+        assert_eq!(loaded.game.systems.air.aircraft[&aircraft].base, base);
+    }
+    assert!(!loaded.game.units.contains(lost));
 }
 
 #[test]
