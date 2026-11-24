@@ -271,23 +271,32 @@ fn naval_arrival_uses_water_and_land_arrival_from_water_clears_embarkation() {
     let passenger = add_unit(&mut game, actor, "builder", from, true);
     visibility::refresh_visibility(&rules, &mut game);
     let mut sim = Simulator::new(Arc::new(rules.clone()), game).unwrap();
-    for unit in [ship, passenger] {
+    for (unit, deck_remaining, water_remaining) in [
+        (
+            ship,
+            MovementPoints::from_whole(7),
+            MovementPoints::from_whole(6),
+        ),
+        (passenger, MovementPoints::ONE, MovementPoints::ZERO),
+    ] {
+        assert_eq!(
+            query::movement_cost(&sim.rules, &sim.game, unit, plot),
+            Ok(MovementPoints::ONE)
+        );
         sim.execute(actor, Command::MoveUnit { unit, to: plot })
             .unwrap();
         assert!(!sim.game.units.get(unit).unwrap().embarked);
+        assert_eq!(sim.game.units.get(unit).unwrap().movement, deck_remaining);
         assert_eq!(
-            sim.game.units.get(unit).unwrap().movement,
-            MovementPoints::from_whole(7)
+            query::movement_cost(&sim.rules, &sim.game, unit, to),
+            Ok(MovementPoints::ONE)
         );
         sim.execute(actor, Command::MoveUnit { unit, to }).unwrap();
         assert_eq!(
             sim.game.units.get(unit).unwrap().embarked,
             unit == passenger
         );
-        assert_eq!(
-            sim.game.units.get(unit).unwrap().movement,
-            MovementPoints::from_whole(6)
-        );
+        assert_eq!(sim.game.units.get(unit).unwrap().movement, water_remaining);
     }
     let recipient = sim
         .game
