@@ -619,19 +619,21 @@ pub fn new_game_with_roster(
     );
     let has_stock_coast = stock_pangaea.is_some();
     let (mask, snow_line, duel_geography) = if let Some(pangaea) = stock_pangaea {
-        let snow_line = map_options::place_pangaea_vegetation(
-            &mut board,
-            &config,
-            pangaea.temperature,
-            &mut rng.map,
-        );
+        let snow_line = pangaea.duel_geography.is_none().then(|| {
+            map_options::place_pangaea_vegetation(
+                &mut board,
+                &config,
+                pangaea.temperature,
+                &mut rng.map,
+            )
+        });
         (pangaea.land, snow_line, pangaea.duel_geography)
     } else {
         let mask = map_profiles::generate_land_mask(&board, &mut rng.map, &config);
         let snow_line = map_options::generate_terrain(&mut board, &mask, &config, &mut rng.map);
-        (mask, snow_line, None)
+        (mask, Some(snow_line), None)
     };
-    let has_stock_rivers = duel_geography.is_some();
+    let has_stock_duel_geography = duel_geography.is_some();
     let resource_names = crate::resources::ResourceTypeNames::new(rules);
     let mut resources = resource_options::ResourceDistribution::new(config.resources, &rng.map);
     let projection =
@@ -650,7 +652,7 @@ pub fn new_game_with_roster(
         {
             board.get_mut(id).unwrap().terrain = Terrain::Coast;
         }
-        if !has_stock_rivers
+        if !has_stock_duel_geography
             && crate::query::is_passable_land(board.get(id).unwrap())
             && rng.map.below(100).unwrap() < 9
         {
@@ -662,7 +664,8 @@ pub fn new_game_with_roster(
         // Independent map profile: ordinary reefs on 12% of coast plots within
         // 55 degrees of the equator. Generated before resource eligibility checks.
         let tile = board.get(id).unwrap();
-        if tile.terrain == Terrain::Coast
+        if !has_stock_duel_geography
+            && tile.terrain == Terrain::Coast
             && tile.feature.is_none()
             && projection.reef_latitude(id) <= 61
             && rng.map.below(100).unwrap() < 12
@@ -737,7 +740,7 @@ pub fn new_game_with_roster(
     )?;
     start_positions::balance_land_starts(&mut board, rules, &starts);
     crate::cliffs::generate(&mut board, &mut rng.map);
-    let start_banks = if has_stock_rivers {
+    let start_banks = if has_stock_duel_geography {
         BTreeSet::new()
     } else {
         seed_start_rivers(
@@ -1034,11 +1037,15 @@ pub fn new_game_with_roster(
             row == 0 || row == height - 1 || inland_sea && (col == 0 || col == width - 1)
         }));
     }
-    let (continent_stamp, volcanoes) = if let Some(geography) = duel_geography {
+    let (continent_stamp, volcanoes, ice_melt_phases) = if let Some(geography) = duel_geography {
         wonder_reservations.extend(geography.volcanoes.iter().copied());
-        (Some(geography.continent), Some(geography.volcanoes))
+        (
+            Some(geography.continent),
+            Some(geography.volcanoes),
+            Some(geography.ice_melt_phases),
+        )
     } else {
-        (None, None)
+        (None, None, None)
     };
     crate::geography::initialize_with_continent_stamp(
         rules,
@@ -1053,7 +1060,7 @@ pub fn new_game_with_roster(
     if config.tribal_villages {
         crate::npc::seed_villages(&mut game, &starts, config.major_players as usize);
     }
-    if !has_stock_rivers {
+    if !has_stock_duel_geography {
         seed_floodplains(&mut game, &starts, &start_banks, &river_edges);
     }
     config.start_position.enrich(
@@ -1063,7 +1070,9 @@ pub fn new_game_with_roster(
         &starts[..roster.len()],
         resources.start_deposit_limit(),
     );
-    map_options::place_polar_sea_ice(&mut game, config.map_profile, snow_line);
+    if let Some(snow_line) = snow_line {
+        map_options::place_polar_sea_ice(&mut game, config.map_profile, snow_line);
+    }
     place_ocean_starts(rules, &mut game, &starts, mainland.as_deref());
     let movement: Vec<_> = game
         .units
@@ -1087,6 +1096,9 @@ pub fn new_game_with_roster(
         );
     } else {
         crate::environment::init_game(&mut game);
+    }
+    if let Some(phases) = ice_melt_phases {
+        crate::environment::set_generated_ice_melt_phases(&mut game, phases);
     }
     crate::diplomacy::ensure_city_states(&mut game);
     if rules.id == crate::content::STOCK_RULESET_ID {

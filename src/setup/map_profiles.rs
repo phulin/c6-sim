@@ -1,7 +1,7 @@
 use super::GameConfig;
 use crate::{geography::ContinentStamp, hex::Board, ids::PlotId, rng::Rng};
 use serde::{Deserialize, Serialize};
-use std::{ops::Range, str::FromStr};
+use std::{collections::BTreeMap, ops::Range, str::FromStr};
 
 mod stock_pangaea;
 
@@ -99,6 +99,7 @@ pub(super) struct StockPangaea {
 pub(super) struct DuelPangaeaGeography {
     pub continent: ContinentStamp,
     pub volcanoes: Vec<PlotId>,
+    pub ice_melt_phases: BTreeMap<PlotId, u8>,
 }
 
 pub(super) fn generate_stock_pangaea(

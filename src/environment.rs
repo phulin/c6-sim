@@ -314,6 +314,9 @@ pub struct State {
     /// Future thaw dates for temporary Ice. Permanent Ice has no entry.
     #[serde(skip_serializing_if = "BTreeMap::is_empty")]
     pub ice_melt_phases: BTreeMap<PlotId, u8>,
+    /// A generated map can have only permanent Ice and an empty schedule.
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    ice_melt_schedule_initialized: bool,
     pub world_era_started: u32,
     /// The round at which the current World Era's announced countdown ends.
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -1486,6 +1489,17 @@ fn apply_disaster_footprint(
         crate::congress::disaster(game, victim);
     }
 }
+pub(crate) fn set_generated_ice_melt_phases(game: &mut Game, mut phases: BTreeMap<PlotId, u8>) {
+    phases.retain(|&plot, _| {
+        game.board
+            .get(plot)
+            .is_some_and(|tile| tile.feature == Some(Feature::Ice))
+    });
+    let state = &mut game.systems.environment;
+    state.ice_melt_phases = phases;
+    state.ice_melt_schedule_initialized = true;
+}
+
 fn plan_ice_melt(game: &mut Game) {
     const ICE_MELT_SALT: u64 = 0xc07a_441d_c41e_28db;
     const CUMULATIVE_MELT_PERCENT: [usize; 7] = [10, 20, 30, 40, 55, 70, 85];
@@ -1934,7 +1948,7 @@ pub(crate) fn settle_round_climate(game: &mut Game) -> Option<u8> {
 
 fn apply_climate_phase(rules: &Ruleset, game: &mut Game, phase: u8) {
     let current = game.systems.environment.climate_phase;
-    if current == 0 {
+    if current == 0 && !game.systems.environment.ice_melt_schedule_initialized {
         plan_ice_melt(game);
     }
     melt_ice(game, phase);
@@ -2177,7 +2191,7 @@ pub fn validate_state(_rules: &Ruleset, game: &Game) -> Result<(), String> {
         return Err("invalid climate phase".into());
     }
     if state.ice_melt_phases.iter().any(|(&plot, &phase)| {
-        state.climate_phase == 0
+        (state.climate_phase == 0 && !state.ice_melt_schedule_initialized)
             || phase <= state.climate_phase
             || phase > 7
             || game

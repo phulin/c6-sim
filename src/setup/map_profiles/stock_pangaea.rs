@@ -1,3 +1,4 @@
+mod features;
 mod floodplains;
 mod lakes;
 mod rivers;
@@ -85,13 +86,14 @@ pub(super) fn generate(board: &mut Board, config: &GameConfig) -> Option<StockPa
         let volcanoes = place_duel_volcanoes(board, &land, options.world_age, &mut rng);
         rivers::generate(board, &mut rng);
         lakes::place_duel_lakes(board, &volcanoes, &mut rng);
-        floodplains::generate(board);
+        let ice_melt_phases = features::generate(board, config.rainfall, &mut rng);
         for (tile, is_land) in board.plots.iter().zip(&mut land) {
             *is_land = !crate::query::is_water(tile);
         }
         DuelPangaeaGeography {
             continent,
             volcanoes,
+            ice_melt_phases,
         }
     });
     Some(StockPangaea {
@@ -1361,7 +1363,13 @@ mod tests {
         for id in volcanoes {
             assert_eq!(game.board.get(id).unwrap().terrain, Terrain::Mountain);
         }
-        for feature in [Feature::Woods, Feature::Rainforest, Feature::Marsh] {
+        for feature in [
+            Feature::Woods,
+            Feature::Rainforest,
+            Feature::Marsh,
+            Feature::Ice,
+            Feature::Reef,
+        ] {
             assert!(
                 game.board
                     .plots
@@ -1383,6 +1391,63 @@ mod tests {
                         .any(|&n| { !crate::query::is_water(authored.board.get(n).unwrap()) })
                 );
             }
+        }
+    }
+
+    #[test]
+    fn generated_ice_melt_schedule_survives_snapshot_and_first_climate_phase() {
+        use crate::{Simulator, environment, model::Feature};
+        use std::sync::Arc;
+
+        let rules = Arc::new(crate::content::stock_ruleset());
+        let config = GameConfig {
+            map_size: MapSize::Duel,
+            map_profile: MapProfile::Pangaea,
+            width: 44,
+            height: 26,
+            seed: 591945,
+            map_seed: Some(917431),
+            major_players: 2,
+            city_states: 0,
+            natural_wonder_pool: Some(Vec::new()),
+            ..GameConfig::default()
+        };
+        let game = crate::setup::new_game(&rules, config.clone()).unwrap();
+        let mut before_setup = Board::new(config.width, config.height, true, Plot::default());
+        let generated = generate(&mut before_setup, &config).unwrap();
+        let phases = generated.duel_geography.unwrap().ice_melt_phases;
+
+        assert_eq!(game.systems.environment.ice_melt_phases, phases);
+        assert!(phases.values().any(|&phase| phase == 1));
+        let ice = |board: &Board| {
+            board
+                .ids()
+                .filter(|&plot| board.get(plot).unwrap().feature == Some(Feature::Ice))
+                .collect::<Vec<_>>()
+        };
+        assert_eq!(ice(&game.board), ice(&before_setup));
+
+        for phases in [phases, Default::default()] {
+            let mut game = game.clone();
+            environment::set_generated_ice_melt_phases(&mut game, phases.clone());
+            let initial = ice(&game.board);
+            let snapshot = Simulator::new(rules.clone(), game)
+                .unwrap()
+                .snapshot_json()
+                .unwrap();
+            let mut resumed = Simulator::from_snapshot_json(rules.clone(), &snapshot).unwrap();
+            assert_eq!(resumed.game.systems.environment.ice_melt_phases, phases);
+
+            resumed.game.systems.environment.co2_per_point = 1000;
+            resumed.game.world.co2 = 2500;
+            environment::on_round(&rules, &mut resumed.game);
+
+            assert_eq!(resumed.game.systems.environment.climate_phase, 1);
+            let expected: Vec<_> = initial
+                .into_iter()
+                .filter(|plot| phases.get(plot) != Some(&1))
+                .collect();
+            assert_eq!(ice(&resumed.game.board), expected);
         }
     }
 
