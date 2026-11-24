@@ -928,8 +928,24 @@ fn zero_turn_stock_deployment_to_own_city_waits_for_next_opening() {
         journey: Some(Journey::StockDeployment),
     };
     assert_eq!(sim.game.systems.espionage.spies[&spy].status, traveling);
+    sim.game
+        .players
+        .get_mut(actor)
+        .unwrap()
+        .gold
+        .add_cents(10_000);
+    let mut control = Simulator {
+        rules: sim.rules.clone(),
+        game: sim.game.clone(),
+    };
+    Arc::make_mut(&mut control.rules)
+        .units
+        .get_mut("spy")
+        .unwrap()
+        .maintenance = 0;
     for _ in 0..4 {
         end_activation(&mut sim);
+        end_activation(&mut control);
         if sim.game.active_player == actor {
             assert_eq!(sim.game.turn, turn + 1);
             assert_eq!(
@@ -938,6 +954,10 @@ fn zero_turn_stock_deployment_to_own_city_waits_for_next_opening() {
                     city: home,
                     owner: actor
                 }
+            );
+            assert_eq!(
+                sim.game.players.get(actor).unwrap().gold,
+                control.game.players.get(actor).unwrap().gold,
             );
             return;
         }
@@ -978,6 +998,10 @@ fn due_stock_counterspy_finishes_before_the_owners_decisions() {
         sim.game.systems.espionage.spies[&spy].status,
         MissionState::Ready { city: home, owner },
     );
+    let guard = &sim.game.systems.espionage.spies[&spy];
+    assert_eq!(guard.level, 0);
+    assert!(!guard.promotion_pending);
+    assert!(guard.promotion_offers.is_empty());
     assert!(
         completed
             .events
@@ -986,6 +1010,93 @@ fn due_stock_counterspy_finishes_before_the_owners_decisions() {
     );
     assert!(sim.player_view().unwrap().allows(&order).unwrap());
     assert!(sim.validate(owner, &order).is_ok());
+}
+
+#[test]
+fn stock_gain_sources_finishes_before_the_owners_decisions() {
+    let (owner, host) = (PlayerId(0), PlayerId(1));
+    let (mut sim, city, district) = siphon_fixture(2, host);
+    let capital = sim.game.players.get(owner).unwrap().capital.unwrap();
+    let reserve = sim.game.units.insert(Unit {
+        owner,
+        kind: "warrior".into(),
+        plot: sim.game.cities.get(capital).unwrap().plot,
+        hp: 100,
+        ..Default::default()
+    });
+    sim.game.players.get_mut(owner).unwrap().units.push(reserve);
+    let spy = deploy_spy(&mut sim, city);
+    let MissionState::Traveling { due, .. } = sim.game.systems.espionage.spies[&spy].status else {
+        panic!("Spy must be traveling");
+    };
+    before_spy_opening(&mut sim, owner, due);
+    end_activation(&mut sim);
+
+    // The second Spy reuses the earlier owner slot despite having a larger ID.
+    sim.game.units.remove(reserve).unwrap();
+    sim.game
+        .players
+        .get_mut(owner)
+        .unwrap()
+        .units
+        .retain(|&id| id != reserve);
+    let (siphon_spy, siphon_due) = start_siphon(&mut sim, city, district);
+    assert!(spy < siphon_spy);
+    let gain_sources = EngineCommand::System(SystemCommand::Espionage(Command::Start {
+        spy,
+        mission: Mission::GainSources,
+        district: None,
+    }));
+    sim.execute(owner, gain_sources).unwrap();
+    let MissionState::Active { due, .. } = sim.game.systems.espionage.spies[&spy].status else {
+        panic!("Gain Sources must be active");
+    };
+    assert_eq!(due, siphon_due);
+    before_spy_opening(&mut sim, owner, due);
+    assert!(matches!(
+        sim.game.systems.espionage.spies[&spy].status,
+        MissionState::Active {
+            mission: Mission::GainSources,
+            ..
+        },
+    ));
+
+    Arc::make_mut(&mut sim.rules)
+        .units
+        .get_mut("scout")
+        .unwrap()
+        .cost = 100;
+    let report = end_activation(&mut sim);
+    let view = sim.player_view().unwrap();
+    assert_eq!((view.player(), sim.game.turn), (owner, due));
+    assert_eq!(
+        view.spy_status(spy),
+        Some(&MissionState::Ready { city, owner: host })
+    );
+    assert_eq!(view.spy_sources_until(spy), Some(due + 12));
+    let siphon = EngineCommand::System(SystemCommand::Espionage(Command::Start {
+        spy,
+        mission: Mission::SiphonFunds,
+        district: Some(district),
+    }));
+    assert!(view.allows(&siphon).unwrap());
+    let find_event = |message: String| {
+        report
+            .events
+            .iter()
+            .position(|event| event == &message)
+            .unwrap_or_else(|| panic!("Missing event {message:?} in {:?}", report.events))
+    };
+    let production = find_event(format!("City {} completed scout", capital.0));
+    let operation = find_event(format!("spy {} completed GainSources", spy.0));
+    let siphon_event = format!("spy {} SiphonFunds:", siphon_spy.0);
+    let siphon_operation = report
+        .events
+        .iter()
+        .position(|event| event.starts_with(&siphon_event))
+        .unwrap();
+    assert!(production < siphon_operation);
+    assert!(siphon_operation < operation);
 }
 
 #[test]
@@ -2195,6 +2306,7 @@ fn stolen_eureka_depends_on_escape_but_sabotage_persists() {
                 district: Some(district),
             },
         );
+        let initial_boosts = game.players.get(actor).unwrap().boosted_techs.clone();
         let detected_success = if steals_eureka { 135..181 } else { 160..196 };
         game.rng.gameplay = mission_rng(detected_success);
         let mut expected_rng = game.rng.clone();
@@ -2216,7 +2328,10 @@ fn stolen_eureka_depends_on_escape_but_sabotage_persists() {
                 captor: defender
             }
         );
-        assert!(game.players.get(actor).unwrap().boosted_techs.is_empty());
+        assert_eq!(
+            game.players.get(actor).unwrap().boosted_techs,
+            initial_boosts
+        );
         assert_eq!(
             game.districts.get(district).unwrap().pillaged,
             !steals_eureka
@@ -2246,11 +2361,11 @@ fn stolen_eureka_depends_on_escape_but_sabotage_persists() {
                 },
             );
             let boosts = &game.players.get(actor).unwrap().boosted_techs;
-            let expected: Vec<_> = expected_eureka.filter(|_| escape).into_iter().collect();
-            assert_eq!(
-                boosts.iter().map(String::as_str).collect::<Vec<_>>(),
-                expected
-            );
+            let mut expected = initial_boosts.clone();
+            if let Some(technology) = expected_eureka.filter(|_| escape) {
+                assert!(expected.insert(technology.into()));
+            }
+            assert_eq!(boosts, &expected);
             assert_eq!(
                 game.districts.get(district).unwrap().pillaged,
                 !steals_eureka

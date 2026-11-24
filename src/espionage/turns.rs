@@ -461,8 +461,12 @@ fn reward_counterspy(rules: &Ruleset, game: &mut Game, id: UnitId) {
 }
 
 pub fn on_player_turn(rules: &Ruleset, game: &mut Game, actor: PlayerId) -> Vec<String> {
+    if !travel::stock(rules) {
+        return advance_spies(rules, game, actor, false, |_| true);
+    }
     let mut events = settle_opening_deployments(rules, game, actor);
-    events.extend(advance_spies(rules, game, actor, |_| true));
+    events.extend(settle_opening_operations(rules, game, actor));
+    events.extend(settle_closing_spies(rules, game, actor));
     events
 }
 
@@ -533,53 +537,30 @@ fn establish(
     events.push(format!("spy {} established", id.0));
 }
 
-pub(crate) fn settle_opening_siphons(
+fn is_opening_operation(rules: &Ruleset, spy: &Spy) -> bool {
+    if travel::stock(rules) {
+        matches!(spy.status, MissionState::Active { .. })
+    } else {
+        siphon_target(spy).is_some()
+    }
+}
+
+pub(crate) fn settle_opening_operations(
     rules: &Ruleset,
     game: &mut Game,
     actor: PlayerId,
 ) -> Vec<String> {
-    let active_siphon = |spy: &Spy| siphon_target(spy).is_some();
+    let opening_operation = |spy: &Spy| is_opening_operation(rules, spy);
     if !game
         .systems
         .espionage
         .spies
         .values()
-        .any(|spy| spy.owner == actor && active_siphon(spy))
+        .any(|spy| spy.owner == actor && opening_operation(spy))
     {
         return vec![];
     }
-    advance_spies(rules, game, actor, active_siphon)
-}
-
-fn counterspy_due_turn(spy: &Spy) -> Option<u32> {
-    match spy.status {
-        MissionState::Active {
-            mission: Mission::Counterspy,
-            due,
-            ..
-        } => Some(due),
-        _ => None,
-    }
-}
-
-pub(crate) fn settle_opening_counterspies(
-    rules: &Ruleset,
-    game: &mut Game,
-    actor: PlayerId,
-) -> Vec<String> {
-    let turn = game.turn;
-    let ready = |spy: &Spy| counterspy_due_turn(spy).is_some_and(|due| due <= turn);
-    if !travel::stock(rules)
-        || !game
-            .systems
-            .espionage
-            .spies
-            .values()
-            .any(|spy| spy.owner == actor && ready(spy))
-    {
-        return vec![];
-    }
-    advance_spies(rules, game, actor, ready)
+    advance_spies(rules, game, actor, travel::stock(rules), opening_operation)
 }
 
 pub(crate) fn settle_closing_spies(
@@ -587,9 +568,8 @@ pub(crate) fn settle_closing_spies(
     game: &mut Game,
     actor: PlayerId,
 ) -> Vec<String> {
-    advance_spies(rules, game, actor, |spy| {
-        siphon_target(spy).is_none()
-            && (!travel::stock(rules) || counterspy_due_turn(spy).is_none())
+    advance_spies(rules, game, actor, false, |spy| {
+        !is_opening_operation(rules, spy)
     })
 }
 
@@ -597,15 +577,22 @@ fn advance_spies(
     rules: &Ruleset,
     game: &mut Game,
     actor: PlayerId,
+    owner_slot_order: bool,
     include: impl Fn(&Spy) -> bool,
 ) -> Vec<String> {
     reconcile(rules, game);
-    let units: Vec<_> = game
-        .units
-        .iter()
-        .filter(|(_, u)| u.owner == actor && u.kind == "spy")
-        .map(|(id, _)| id)
-        .collect();
+    let units: Vec<_> = if owner_slot_order {
+        game.units
+            .ids_for_owner_in_slot_order(actor)
+            .filter(|&id| own_spy(game, actor, id))
+            .collect()
+    } else {
+        game.units
+            .iter()
+            .filter(|(_, u)| u.owner == actor && u.kind == "spy")
+            .map(|(id, _)| id)
+            .collect()
+    };
     let mut events = vec![];
     for id in units {
         initialize(rules, game, id, actor);

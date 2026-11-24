@@ -397,9 +397,6 @@ fn begin_activation(
     emit_game_event(game, GameEvent::TurnStarted { actor });
     // Deferred grants that can deploy now join the same readiness reset.
     settle_semantic_effects(rules, game, events);
-    events.extend(crate::espionage::settle_opening_deployments(
-        rules, game, actor,
-    ));
     crate::setup::game_difficulty::deploy_pending_builder(rules, game, actor, events);
     let early_aircraft = if stock {
         let can_recover = game.players.get(actor).unwrap().kind != PlayerKind::Barbarian;
@@ -456,8 +453,7 @@ fn settle_opening_readiness(
     events: &mut Vec<String>,
     research: Option<&Compiled>,
 ) {
-    events.extend(crate::espionage::settle_opening_siphons(rules, game, actor));
-    events.extend(crate::espionage::settle_opening_counterspies(
+    events.extend(crate::espionage::settle_opening_operations(
         rules, game, actor,
     ));
     settle_semantic_effects(rules, game, events);
@@ -620,8 +616,12 @@ fn settle_owner_economy(
     let stock = rules.id == crate::content::STOCK_RULESET_ID;
     let speed = crate::space_race::expedition_speed(rules, game, actor);
     let mut opening_cities = settle_owner_income(rules, game, actor, events, compiled);
-    // City production and Barbarian research catch-up follow the stock era check.
     if stock && game.players.get(actor).unwrap().alive {
+        // Spies still in transit were absent from this activation's Treasury budget.
+        events.extend(crate::espionage::settle_opening_deployments(
+            rules, game, actor,
+        ));
+        // City production and Barbarian research catch-up follow the stock era check.
         settle_personal_era(rules, game, actor);
     }
     if crate::religion::settle_passive_spread(rules, game, actor) {
