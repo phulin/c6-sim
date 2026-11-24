@@ -225,6 +225,16 @@ pub fn city_state_definition(key: &str) -> Option<&'static CityStateDefinition> 
     CITY_STATE_ROSTER.iter().find(|d| d.key == key)
 }
 pub fn has_suzerain_ability(game: &Game, actor: PlayerId, ability: SuzerainAbility) -> bool {
+    // Only a living Major can have its own Suzerain ability. An alliance can
+    // still grant one through a partner, so keep that path when alliances exist.
+    if game.systems.diplomacy.alliances.is_empty()
+        && !game
+            .players
+            .get(actor)
+            .is_some_and(|player| player.alive && player.kind == PlayerKind::Major)
+    {
+        return false;
+    }
     game.systems.diplomacy.city_states.iter().any(|(&id, s)| {
         crate::congress::citystate_unique_allowed(game, s.category)
             && city_state_definition(s.identity.key()).is_some_and(|d| d.ability == ability)
