@@ -81,18 +81,24 @@ fn fallout_damages_units_that_stay_when_the_round_closes() {
     let vulnerable = unit(&sim.game, SECOND, "warrior");
     let other = unit(&sim.game, SECOND, "settler");
     let overlap = sim.game.units.get(escaping).unwrap().plot;
-    let reactor_only = sim.game.units.get(vulnerable).unwrap().plot;
+    let reactor_only = sim.game.units.get(other).unwrap().plot;
+    assert_ne!(overlap, reactor_only);
+    sim.game.units.get_mut(staying).unwrap().plot = overlap;
+    let vulnerable_unit = sim.game.units.get_mut(vulnerable).unwrap();
+    vulnerable_unit.plot = reactor_only;
+    vulnerable_unit.hp = 50;
+
     let until = sim.game.turn + 1;
     sim.game.systems.air.fallout.insert(overlap, until);
     reactor_fallout(&mut sim.game, overlap, until);
     reactor_fallout(&mut sim.game, reactor_only, until);
-    sim.game.units.get_mut(vulnerable).unwrap().hp = 50;
 
     let order = sim
         .game
         .board
         .neighbors(overlap)
         .into_iter()
+        .filter(|&destination| !air::fallout_at(&sim.game, destination))
         .map(|destination| Command::MoveTo {
             unit: escaping,
             destination,
@@ -133,6 +139,7 @@ fn fallout_damages_units_that_stay_when_the_round_closes() {
     assert_eq!(sim.game.turn, turn + 1);
     assert!(!air::fallout_at(&sim.game, overlap));
     assert!(!air::fallout_at(&sim.game, reactor_only));
+    assert_eq!(sim.game.units.get(escaping).unwrap().hp, 100);
     assert_eq!(sim.game.units.get(staying).unwrap().hp, 50);
     assert_eq!(sim.game.units.get(other).unwrap().hp, 50);
     assert!(!sim.game.units.contains(vulnerable));
