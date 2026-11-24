@@ -5,11 +5,11 @@ mod support;
 use c6_sim::{
     Simulator,
     capital::CapitalIdentity,
-    diplomacy::{self, Command, DefectionKind},
+    diplomacy::{self, Command, DefectionKind, GovernorKind, Promotion, Quest},
     engine::{self, AttackMode, AttackTarget},
     espionage::{self, Mission, MissionState, Spy},
     ids::*,
-    model::{City, Era, Game, PlayerKind, Production, Terrain, WonderLayout},
+    model::{City, Era, Game, Governor, Player, PlayerKind, Production, Terrain, WonderLayout},
     production,
     rng::Rng,
     systems::SystemCommand,
@@ -17,6 +17,230 @@ use c6_sim::{
 
 const CHALLENGER: PlayerId = PlayerId(0);
 const OUTGOING: PlayerId = PlayerId(1);
+
+fn pressured_city_state() -> (Simulator, PlayerId, CityId, PlayerId) {
+    let (mut sim, source, ..) = support::fixture();
+    let game = &mut sim.game;
+    game.board.wrap_x = false;
+    let free = game
+        .players
+        .iter()
+        .find(|(_, player)| player.kind == PlayerKind::FreeCities)
+        .unwrap()
+        .0;
+    let city_state = game.players.insert(Player {
+        name: "Geneva".into(),
+        civilization: "geneva".into(),
+        kind: PlayerKind::CityState,
+        alive: true,
+        government: "chiefdom".into(),
+        government_history: c6_sim::government::initial_history("chiefdom"),
+        met: [CHALLENGER, OUTGOING].into(),
+        ..Default::default()
+    });
+    let plot = PlotId(4);
+    let city = support::city(game, city_state.0, plot);
+    let state = game.players.get_mut(city_state).unwrap();
+    state.capital = Some(city);
+    state.capital_identity = Some(CapitalIdentity {
+        first_founded_plot: plot,
+        domination_city: city,
+    });
+    let target = game.cities.get_mut(city).unwrap();
+    target.population = 6;
+    target.food = FoodBank::from_hundredths(1200);
+    let territory: Vec<_> = game
+        .board
+        .ids()
+        .filter(|&tile| game.board.distance(plot, tile).is_some_and(|d| d <= 2))
+        .collect();
+    for tile in territory {
+        game.board.get_mut(tile).unwrap().owner = Some(city_state);
+        game.cities.get_mut(city).unwrap().territory.insert(tile);
+    }
+    let challenger = game.players.get_mut(CHALLENGER).unwrap();
+    challenger.capital = Some(source);
+    challenger.met.insert(city_state);
+    challenger.research.selected = Some("pottery".into());
+    challenger.civic_research.selected = Some("code_of_laws".into());
+    challenger.governors.push(Governor {
+        kind: GovernorKind::Amani.into(),
+        city: Some(source),
+        promotions: [Promotion::Emissary.key().into()].into_iter().collect(),
+        ..Default::default()
+    });
+    game.players
+        .get_mut(OUTGOING)
+        .unwrap()
+        .met
+        .insert(city_state);
+    let source_city = game.cities.get_mut(source).unwrap();
+    source_city.population = 45;
+    source_city.governor = Some(GovernorKind::Amani.key().into());
+    production::select(&sim.rules, game, source, Production::Unit("warrior".into())).unwrap();
+    diplomacy::ensure_city_states(game);
+    diplomacy::grant_envoys(&sim.rules, game, CHALLENGER, city_state, 1);
+    crate::disable_domination(game);
+    (sim, city_state, city, free)
+}
+
+#[test]
+fn city_state_loyalty_uses_the_largest_living_effective_envoy_delegation() {
+    let (mut sim, city_state, city, free) = pressured_city_state();
+    let envoys = |sim: &Simulator| diplomacy::loyalty_breakdown(&sim.rules, &sim.game, city).envoys;
+    assert_eq!(envoys(&sim), 2);
+    sim.game
+        .players
+        .get_mut(OUTGOING)
+        .unwrap()
+        .envoys
+        .insert(city_state, 1);
+    assert_eq!(envoys(&sim), 2);
+    sim.game
+        .players
+        .get_mut(OUTGOING)
+        .unwrap()
+        .governors
+        .push(Governor {
+            kind: GovernorKind::Amani.into(),
+            city: Some(city),
+            promotions: [Promotion::Puppeteer.key().into()].into_iter().collect(),
+            ..Default::default()
+        });
+    assert_eq!(
+        diplomacy::effective_envoys(&sim.game, OUTGOING, city_state),
+        6
+    );
+    assert_eq!(envoys(&sim), 12);
+    sim.game.players.get_mut(OUTGOING).unwrap().alive = false;
+    assert_eq!(envoys(&sim), 2);
+
+    // Count the living roster even without contact, peace, or Suzerain status.
+    sim.game.players.get_mut(free).unwrap().alive = true;
+    sim.game
+        .players
+        .get_mut(free)
+        .unwrap()
+        .envoys
+        .insert(city_state, 40);
+    sim.game.diplomacy.relation_mut(free, city_state).at_war = true;
+    assert_eq!(envoys(&sim), 80);
+    std::sync::Arc::make_mut(&mut sim.rules).id = "authored".into();
+    assert_eq!(envoys(&sim), 0);
+    assert_eq!(
+        diplomacy::loyalty_breakdown(&sim.rules, &sim.game, city).city_state,
+        20
+    );
+}
+
+#[test]
+fn last_city_state_city_revolts_and_defeats_its_owner_during_activation() {
+    for court_of_love in [false, true] {
+        let (mut sim, city_state, city, free) = pressured_city_state();
+        if court_of_love {
+            let challenger = sim.game.players.get_mut(CHALLENGER).unwrap();
+            challenger.civilization = "france".into();
+            challenger.leader = "eleanor".into();
+        }
+        let unit = support::unit(&mut sim, city_state.0, "warrior", PlotId(100));
+        support::activate(&mut sim, city_state);
+        sim.execute(
+            city_state,
+            engine::Command::System(SystemCommand::Diplomacy(Command::IssueQuest {
+                target: CHALLENGER,
+                quest: Quest::BoostTechnology("pottery".into()),
+            })),
+        )
+        .unwrap();
+        diplomacy::enact_war_obligation(&mut sim.game, OUTGOING, city_state).unwrap();
+        let forecast = sim.player_view().unwrap().city_loyalty(city).unwrap();
+        assert!(!forecast.always_full);
+        assert_eq!(forecast.population, -20);
+        assert_eq!(forecast.happiness, -3);
+        assert_eq!(forecast.governor_auras, -2);
+        assert_eq!(forecast.city_state, 20);
+        assert_eq!(forecast.envoys, 2);
+        assert_eq!(forecast.total(), -3);
+
+        sim.game.cities.get_mut(city).unwrap().set_loyalty(7);
+        let forecast = sim.player_view().unwrap().city_loyalty(city).unwrap();
+        assert_eq!(forecast.starvation, -4);
+        assert_eq!(forecast.total(), -7);
+        support::activate(&mut sim, free);
+        sim.game.systems.district_pricing = Default::default();
+        let mut sim = Simulator::new(sim.rules, sim.game).unwrap();
+        let snapshot = sim.snapshot_json().unwrap();
+        let mut restored = Simulator::from_snapshot_json(sim.rules.clone(), &snapshot).unwrap();
+        for instance in [&mut sim, &mut restored] {
+            let report = instance.execute(free, engine::Command::EndTurn).unwrap();
+            assert_eq!(report.next_player, Some(CHALLENGER));
+            let game = &instance.game;
+            let rebelling = game.cities.get(city).unwrap();
+            assert_eq!(
+                rebelling.owner,
+                if court_of_love { CHALLENGER } else { free }
+            );
+            assert_eq!(rebelling.loyalty_units(), City::MAX_LOYALTY_UNITS);
+            assert_eq!(rebelling.founder, city_state);
+            let former = game.players.get(city_state).unwrap();
+            assert!(!former.alive);
+            assert!(former.cities.is_empty());
+            assert!(former.units.is_empty());
+            assert!(former.capital.is_none());
+            assert_eq!(former.capital_identity.unwrap().domination_city, city);
+            assert!(!game.units.contains(unit));
+            assert_eq!(diplomacy::effective_envoys(game, CHALLENGER, city_state), 0);
+            assert!(
+                game.systems.diplomacy.city_states[&city_state]
+                    .quests
+                    .is_empty()
+            );
+            assert!(!c6_sim::systems::is_at_war(game, OUTGOING, city_state));
+            if court_of_love {
+                assert_eq!(
+                    game.systems.diplomacy.defections[&city].kind,
+                    DefectionKind::CourtOfLove
+                );
+            } else {
+                assert_eq!(defenders(game, city).len(), 2);
+            }
+        }
+        assert!(sim.snapshot_json().unwrap() == restored.snapshot_json().unwrap());
+    }
+}
+
+#[test]
+fn city_state_survives_a_revolt_if_it_has_another_city() {
+    let (mut sim, city_state, city, free) = pressured_city_state();
+    let reserve = support::city(&mut sim.game, city_state.0, PlotId(185));
+    sim.game.cities.get_mut(reserve).unwrap().population = 1;
+    let unit = support::unit(&mut sim, city_state.0, "warrior", PlotId(185));
+    support::activate(&mut sim, free);
+    sim.game.cities.get_mut(city).unwrap().set_loyalty(8);
+    let mut just_short = Simulator {
+        rules: sim.rules.clone(),
+        game: sim.game.clone(),
+    };
+    just_short.execute(free, engine::Command::EndTurn).unwrap();
+    assert_eq!(
+        just_short.game.cities.get(city).unwrap().loyalty_units(),
+        City::LOYALTY_SCALE
+    );
+
+    sim.game.cities.get_mut(city).unwrap().set_loyalty(7);
+    let report = sim.execute(free, engine::Command::EndTurn).unwrap();
+    assert_eq!(report.next_player, Some(city_state));
+    assert_eq!(sim.game.cities.get(city).unwrap().owner, free);
+    let former = sim.game.players.get(city_state).unwrap();
+    assert!(former.alive);
+    assert_eq!(former.cities, [reserve]);
+    assert_eq!(former.units, [unit]);
+    assert_eq!(sim.game.units.get(unit).unwrap().owner, city_state);
+    assert_eq!(
+        diplomacy::effective_envoys(&sim.game, CHALLENGER, city_state),
+        1
+    );
+}
 
 fn pressured_city() -> (Simulator, CityId) {
     let (mut sim, _, target, _, _) = support::fixture();

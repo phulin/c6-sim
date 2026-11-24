@@ -1290,34 +1290,60 @@ fn city_state_standings_and_private_diplomacy_follow_the_active_players_knowledg
     );
 }
 #[test]
-fn conquest_clears_envoys_and_liberation_restores_era_suzerainty() {
-    let (r, mut g, _) = fixture();
+fn final_city_loss_clears_envoys_and_liberation_restores_era_suzerainty() {
+    use c6_sim::systems::{CaptureDisposition, PendingCapture, SystemCommand};
+
+    let (rules, game, _) = fixture();
+    let mut sim = Simulator {
+        rules: rules.into(),
+        game,
+    };
     let actor = PlayerId(0);
     let cs = PlayerId(2);
-    let c = g.players.get(cs).unwrap().capital.unwrap();
-    g.players.get_mut(actor).unwrap().envoys.insert(cs, 8);
-    g.players.get_mut(PlayerId(1)).unwrap().envoys.insert(cs, 7);
-    c6_sim::engine::transfer_city(&r, &mut g, c, actor).unwrap();
-    d::on_citystate_event(
-        &r,
-        &mut g,
-        &c6_sim::engine::GameEvent::CityCaptured {
-            actor,
-            city: c,
+    let city = sim.game.players.get(cs).unwrap().capital.unwrap();
+    sim.game
+        .players
+        .get_mut(actor)
+        .unwrap()
+        .envoys
+        .insert(cs, 8);
+    sim.game
+        .players
+        .get_mut(PlayerId(1))
+        .unwrap()
+        .envoys
+        .insert(cs, 7);
+    engine::transfer_city(&sim.rules, &mut sim.game, city, actor).unwrap();
+    assert!(!sim.game.players.get(cs).unwrap().alive);
+    assert_eq!(d::suzerain(&sim.game, cs), None);
+    assert!(
+        !sim.game
+            .players
+            .get(actor)
+            .unwrap()
+            .envoys
+            .contains_key(&cs)
+    );
+    sim.game.world.era = Era::Renaissance;
+    sim.game.active_player = actor;
+    sim.game.systems.pending_captures.insert(
+        city,
+        PendingCapture {
+            captor: actor,
             previous_owner: cs,
         },
     );
-    assert_eq!(d::suzerain(&g, cs), None);
-    assert!(!g.players.get(actor).unwrap().envoys.contains_key(&cs));
-    c6_sim::engine::transfer_city(&r, &mut g, c, cs).unwrap();
-    g.world.era = Era::Renaissance;
-    d::on_citystate_event(
-        &r,
-        &mut g,
-        &c6_sim::engine::GameEvent::CityLiberated { actor, city: c },
-    );
-    assert_eq!(d::effective_envoys(&g, actor, cs), 6);
-    assert_eq!(d::suzerain(&g, cs), Some(actor));
+    sim.execute(
+        actor,
+        engine::Command::System(SystemCommand::ResolveCapturedCity {
+            city,
+            disposition: CaptureDisposition::Liberate,
+        }),
+    )
+    .unwrap();
+    assert!(sim.game.players.get(cs).unwrap().alive);
+    assert_eq!(d::effective_envoys(&sim.game, actor, cs), 6);
+    assert_eq!(d::suzerain(&sim.game, cs), Some(actor));
 }
 #[test]
 fn johannesburg_counts_resource_types_without_working_duplicate_tiles() {

@@ -747,7 +747,7 @@ impl CityTransfer {
             air_bases.evacuate(rules, game, &improvements);
         }
         clear_governors(game, city);
-        if stock && conquest_population.is_some() {
+        if stock {
             let previous_owner = game.players.get(old_owner).unwrap();
             if previous_owner.alive
                 && previous_owner.kind == PlayerKind::CityState
@@ -756,8 +756,6 @@ impl CityTransfer {
             {
                 eliminate_player(rules, game, old_owner);
             }
-        }
-        if stock {
             // The recipient's City Center refresh precedes restoration of inherited districts.
             crate::district_pricing::refresh(rules, game, recipient);
         }

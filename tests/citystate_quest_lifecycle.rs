@@ -15,7 +15,7 @@ use c6_sim::{
     production, query, religion,
     research::{self, ResearchKind},
     setup::{GameConfig, new_game},
-    systems::SystemCommand,
+    systems::{CaptureDisposition, PendingCapture, SystemCommand},
 };
 const A: PlayerId = PlayerId(0);
 const B: PlayerId = PlayerId(1);
@@ -1775,13 +1775,14 @@ fn elimination_discards_pending_without_reward_and_liberation_retains_barrier() 
     );
     assert!(pending(&s, A).is_some());
     d::enact_war_obligation(&mut s.game, CS, A).unwrap();
-    engine::transfer_city(&s.rules, &mut s.game, first, B).unwrap();
+    engine::transfer_city(&s.rules, &mut s.game, first, A).unwrap();
     // Final structural loss discards requests before any semantic capture callback.
     assert!(pending(&s, B).is_none());
+    assert!(!s.game.players.get(CS).unwrap().alive);
     event(
         &mut s,
         GameEvent::CityCaptured {
-            actor: B,
+            actor: A,
             city: first,
             previous_owner: CS,
         },
@@ -1790,15 +1791,22 @@ fn elimination_discards_pending_without_reward_and_liberation_retains_barrier() 
     assert!(!resolution(&s, B, true));
     assert!(!resolution(&s, B, false));
     assert!(resolution(&s, A, false));
-    engine::transfer_city(&s.rules, &mut s.game, first, CS).unwrap();
-    d::peace_after_liberation(&mut s.game, A, CS);
-    event(
-        &mut s,
-        GameEvent::CityLiberated {
-            actor: A,
-            city: first,
+    s.game.active_player = A;
+    s.game.systems.pending_captures.insert(
+        first,
+        PendingCapture {
+            captor: A,
+            previous_owner: CS,
         },
     );
+    s.execute(
+        A,
+        Command::System(SystemCommand::ResolveCapturedCity {
+            city: first,
+            disposition: CaptureDisposition::Liberate,
+        }),
+    )
+    .unwrap();
     assert_eq!(envoys(&s, A), 2);
     assert!(pending(&s, A).is_none());
     assert!(pending(&s, B).is_none());

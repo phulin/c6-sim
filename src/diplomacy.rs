@@ -1352,6 +1352,15 @@ pub fn effective_envoys(game: &Game, actor: PlayerId, city_state: PlayerId) -> u
     })
 }
 
+pub(crate) fn max_effective_envoys_received(game: &Game, city_state: PlayerId) -> u32 {
+    game.players
+        .iter()
+        .filter(|(_, player)| player.alive)
+        .map(|(_, player)| effective_envoys_at(game, player, city_state, 0, game.turn))
+        .max()
+        .unwrap_or_default()
+}
+
 fn effective_envoys_at(
     game: &Game,
     p: &Player,

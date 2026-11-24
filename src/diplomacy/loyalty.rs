@@ -47,6 +47,9 @@ pub struct LoyaltyBreakdown {
     pub policy: i32,
     pub governor_auras: i32,
     pub city_state: i32,
+    /// Loyalty from the largest single Envoy delegation to a City-State.
+    #[serde(default)]
+    pub envoys: i32,
     /// The base Loyalty bonus for independent Free Cities.
     #[serde(default)]
     pub free_city: i32,
@@ -103,6 +106,7 @@ impl LoyaltyBreakdown {
             self.policy,
             self.governor_auras,
             self.city_state,
+            self.envoys,
             self.free_city,
             self.congress,
             self.wonders,
@@ -278,6 +282,12 @@ fn loyalty_breakdown_with_facts(
         governor_auras: governors::governor_loyalty_auras(rules, game, city),
         city_state: if p.kind == PlayerKind::CityState {
             20
+        } else {
+            0
+        },
+        envoys: if p.kind == PlayerKind::CityState && rules.id == crate::content::STOCK_RULESET_ID {
+            (i64::from(max_effective_envoys_received(game, c.owner)) * 2).min(i64::from(i32::MAX))
+                as i32
         } else {
             0
         },
@@ -620,8 +630,8 @@ pub(super) fn settle_loyalty_city_loss(rules: &Ruleset, game: &mut Game, owner: 
         player.cities.is_empty()
             && (player.units.is_empty()
                 || player.kind == PlayerKind::Major && player.capital_identity.is_some())
-            && !(player.kind == PlayerKind::FreeCities
-                && rules.id == crate::content::STOCK_RULESET_ID)
+            && !(rules.id == crate::content::STOCK_RULESET_ID
+                && matches!(player.kind, PlayerKind::CityState | PlayerKind::FreeCities))
     }) {
         crate::lifecycle::eliminate_player(rules, game, owner);
     }
