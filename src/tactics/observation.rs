@@ -13,8 +13,8 @@ pub fn concealed(rules: &Ruleset, game: &Game, id: UnitId) -> bool {
             .units
             .get(u.kind.as_str())
             .is_some_and(|d| d.class == UnitClass::NavalRaider)
-            || u.promotions.contains("camouflage")
-            || u.promotions.contains("twilight_veil")
+            || u.promotions.contains_id(PromotionId::Camouflage)
+            || u.promotions.contains_id(PromotionId::TwilightVeil)
     })
 }
 /// These units detect stealth inside their own visible sight, beyond adjacency.
@@ -96,6 +96,30 @@ mod tests {
             .into_iter()
             .map(|choice| choice.target)
             .collect()
+    }
+
+    #[test]
+    fn twilight_veil_conceals_warrior_monks_beyond_adjacency_after_reload() {
+        let (rules, mut game) = fixture();
+        place(&mut game, ACTOR, "warrior", PlotId(0), false);
+        let monk = place(&mut game, RIVAL, "warrior_monk", PlotId(2), false);
+        refresh_visibility(&rules, &mut game);
+        assert!(crate::visibility::unit_visible(&rules, &game, ACTOR, monk));
+
+        game.units
+            .get_mut(monk)
+            .unwrap()
+            .promotions
+            .insert_id(PromotionId::TwilightVeil);
+        let mut saved: Game = serde_json::from_slice(&serde_json::to_vec(&game).unwrap()).unwrap();
+        refresh_visibility(&rules, &mut saved);
+        assert!(!crate::visibility::unit_visible(
+            &rules, &saved, ACTOR, monk
+        ));
+
+        place(&mut saved, ACTOR, "warrior", PlotId(1), false);
+        refresh_visibility(&rules, &mut saved);
+        assert!(crate::visibility::unit_visible(&rules, &saved, ACTOR, monk));
     }
 
     #[test]

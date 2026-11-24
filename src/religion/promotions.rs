@@ -1,16 +1,19 @@
 use super::*;
+
+pub(super) const APOSTLE_PROMOTIONS: [PromotionId; 9] = [
+    PromotionId::Orator,
+    PromotionId::Proselytizer,
+    PromotionId::Translator,
+    PromotionId::Pilgrim,
+    PromotionId::IndulgenceVendor,
+    PromotionId::HeathenConversion,
+    PromotionId::Debater,
+    PromotionId::Martyr,
+    PromotionId::Chaplain,
+];
+
 pub fn apostle_promotions() -> [&'static str; 9] {
-    [
-        "orator",
-        "proselytizer",
-        "translator",
-        "pilgrim",
-        "indulgence_vendor",
-        "heathen_conversion",
-        "debater",
-        "martyr",
-        "chaplain",
-    ]
+    APOSTLE_PROMOTIONS.map(PromotionId::key)
 }
 pub fn promotion_choices(game: &Game, id: UnitId) -> Vec<String> {
     game.units
@@ -46,47 +49,42 @@ pub(super) fn offer(rules: &Ruleset, game: &mut Game, actor: PlayerId, id: UnitI
             .get_mut(id)
             .unwrap()
             .promotions
-            .insert("martyr".into());
+            .insert_id(PromotionId::Martyr);
     }
-    let all = apostle_promotions();
     let yerevan = crate::diplomacy::has_suzerain_ability(
         game,
         actor,
         crate::diplomacy::SuzerainAbility::Yerevan,
     );
+    let unit = game.units.get(id);
+    let unacquired = APOSTLE_PROMOTIONS
+        .into_iter()
+        .filter(|&promotion| unit.is_none_or(|u| !u.promotions.contains_id(promotion)));
     let used = game
         .systems
         .religion
         .promotion_cycle
         .entry(actor)
         .or_default();
-    if all
-        .iter()
-        .filter(|k| game.units.get(id).is_none_or(|u| !u.promotions.contains(k)))
-        .all(|k| used.contains(*k))
+    if unacquired
+        .clone()
+        .all(|promotion| used.contains(promotion.key()))
     {
         used.clear();
     }
-    let mut pool: Vec<String> = all
-        .into_iter()
-        .filter(|k| {
-            !used.contains(*k) && game.units.get(id).is_none_or(|u| !u.promotions.contains(k))
-        })
-        .map(String::from)
-        .collect();
-    let mut choices = vec![];
-    if yerevan {
-        choices = apostle_promotions()
-            .into_iter()
-            .filter(|k| game.units.get(id).is_none_or(|u| !u.promotions.contains(k)))
-            .map(String::from)
-            .collect();
+    let choices = if yerevan {
+        unacquired.map(|promotion| promotion.key().into()).collect()
     } else {
+        let mut pool: Vec<_> = unacquired
+            .filter(|promotion| !used.contains(promotion.key()))
+            .collect();
+        let mut choices = Vec::new();
         while !pool.is_empty() && choices.len() < 3 {
             let n = game.rng.gameplay.below(pool.len() as u32).unwrap() as usize;
-            choices.push(pool.remove(n));
+            choices.push(pool.remove(n).key().into());
         }
-    }
+        choices
+    };
     game.systems.religion.promotion_choices.insert(id, choices);
 }
 pub(super) fn promotion_ready(unit: &Unit, key: &str) -> bool {
@@ -130,10 +128,14 @@ impl ApostlePromotionPlan {
 
     pub(crate) fn apply(self, rules: &Ruleset, game: &mut Game) -> Vec<String> {
         let u = game.units.get_mut(self.apostle).unwrap();
-        if self.promotion == "orator" {
-            u.charges += 2;
+        if let Some(promotion) = PromotionId::from_key(&self.promotion) {
+            if promotion == PromotionId::Orator {
+                u.charges += 2;
+            }
+            u.promotions.insert_id(promotion);
+        } else {
+            u.promotions.insert(self.promotion.clone());
         }
-        u.promotions.insert(self.promotion.clone());
         u.mark_activity();
         u.movement = crate::MovementPoints::ZERO;
         let state = &mut game.systems.religion;
@@ -153,7 +155,9 @@ impl ApostlePromotionPlan {
 }
 
 pub(super) fn heathen_conversion_ready(u: &Unit) -> bool {
-    u.charges > 0 && !u.movement.is_empty() && u.promotions.contains("heathen_conversion")
+    u.charges > 0
+        && !u.movement.is_empty()
+        && u.promotions.contains_id(PromotionId::HeathenConversion)
 }
 
 pub(crate) struct HeathenConversionPlan {
@@ -313,7 +317,7 @@ pub fn refresh_pilgrims(rules: &Ruleset, game: &mut Game) {
         .iter_mut()
         .filter(|(_, u)| u.kind == "apostle" && owners.contains(&u.owner))
     {
-        u.promotions.insert("martyr".into());
+        u.promotions.insert_id(PromotionId::Martyr);
     }
 
     let empty: Vec<_> = game
@@ -341,7 +345,7 @@ pub fn refresh_pilgrims(rules: &Ruleset, game: &mut Game) {
 }
 
 fn pilgrim_can_visit(u: &crate::model::Unit) -> bool {
-    u.promotions.contains("pilgrim") && !u.promotions.contains("pilgrim_visited")
+    u.promotions.contains_id(PromotionId::Pilgrim) && !u.promotions.contains("pilgrim_visited")
 }
 
 fn pilgrim_site(game: &Game, plot: crate::ids::PlotId) -> bool {

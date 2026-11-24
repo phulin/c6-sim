@@ -9,6 +9,7 @@ mod identity;
 mod promotions;
 mod purchase;
 use crate::lifecycle::remove_unit;
+use crate::tactics::PromotionId;
 use crate::{ids::*, model::*, rules::Ruleset, yields::Yields};
 use apostle_decisions::ApostleDecisionPlan;
 pub(crate) use beliefs::pantheon_adjacency_modifiers;
@@ -23,7 +24,9 @@ pub use faith::FaithBalance;
 use founding::{FoundReligionPlan, PantheonPlan};
 pub use identity::{Belief, BeliefId, BeliefKey, BeliefSet, Category, beliefs};
 pub(crate) use promotions::unacquired_promotion_choices;
-use promotions::{ApostlePromotionPlan, CondemnPlan, HeathenConversionPlan, prepare_condemn};
+use promotions::{
+    APOSTLE_PROMOTIONS, ApostlePromotionPlan, CondemnPlan, HeathenConversionPlan, prepare_condemn,
+};
 pub use promotions::{apostle_promotions, promotion_choices};
 use purchase::{PurchaseKind, PurchasePlan, apply_purchase, prepare_purchase};
 pub use purchase::{purchase_allowed, purchase_cost};
@@ -533,7 +536,7 @@ impl TheologicalCombatant {
         stock: bool,
     ) -> crate::tactics::CombatStrength {
         let unit = game.units.get(self.unit).unwrap();
-        let debater = i32::from(unit.promotions.contains("debater")) * 20;
+        let debater = i32::from(unit.promotions.contains_id(PromotionId::Debater)) * 20;
         let civilization = crate::civilization::complete::religious_strength_bonus(
             rules,
             game,
@@ -617,7 +620,7 @@ fn prepare_theological_combat(
         owner: state.owner,
         plot: state.plot,
         religion: state.religion.unwrap(),
-        martyr: state.promotions.contains("martyr"),
+        martyr: state.promotions.contains_id(PromotionId::Martyr),
     };
     Ok(TheologicalCombatPlan {
         attacker: combatant(attacker, a),
@@ -1260,7 +1263,7 @@ impl SpreadPlan {
         } = self;
         let u = game.units.get(unit).unwrap();
         let c = game.cities.get(city).unwrap();
-        let multiplier = if c.owner != actor && u.promotions.contains("translator") {
+        let multiplier = if c.owner != actor && u.promotions.contains_id(PromotionId::Translator) {
             3
         } else {
             1
@@ -1269,8 +1272,8 @@ impl SpreadPlan {
             .max(0)
             .saturating_mul(multiplier)
             .min(i64::from(i32::MAX)) as i32;
-        let indulgence = u.promotions.contains("indulgence_vendor");
-        let proselytizer = u.promotions.contains("proselytizer");
+        let indulgence = u.promotions.contains_id(PromotionId::IndulgenceVendor);
+        let proselytizer = u.promotions.contains_id(PromotionId::Proselytizer);
         let (percent, source) = match kind {
             SpreadKind::Spread => {
                 let base = if u.kind == "apostle" { 25 } else { 10 };
@@ -1331,18 +1334,19 @@ impl SpreadPlan {
             SpreadKind::Spread => {
                 let u = game.units.get(unit).unwrap();
                 let c = game.cities.get(city).unwrap();
-                let can_earn_gold =
-                    u.promotions.contains("indulgence_vendor") && majority(c) != Some(religion);
-                let multiplier = if c.owner != actor && u.promotions.contains("translator") {
-                    3
-                } else {
-                    1
-                };
+                let can_earn_gold = u.promotions.contains_id(PromotionId::IndulgenceVendor)
+                    && majority(c) != Some(religion);
+                let multiplier =
+                    if c.owner != actor && u.promotions.contains_id(PromotionId::Translator) {
+                        3
+                    } else {
+                        1
+                    };
                 let amount =
                     (i64::from(u.religious_strength.max(1)) * i64::from(u.hp) * 2 * multiplier
                         / 100)
                         .clamp(0, i64::from(i32::MAX)) as i32;
-                let remove_percent = if u.promotions.contains("proselytizer") {
+                let remove_percent = if u.promotions.contains_id(PromotionId::Proselytizer) {
                     75
                 } else if u.kind == "apostle" {
                     25
@@ -2081,9 +2085,10 @@ pub fn validate_state(_rules: &Ruleset, game: &Game) -> Result<(), String> {
         if game.units.get(id).is_none_or(|u| u.kind != "apostle")
             || choices.is_empty()
             || choices.len() != choices.iter().collect::<BTreeSet<_>>().len()
-            || choices
-                .iter()
-                .any(|s| !apostle_promotions().contains(&s.as_str()))
+            || choices.iter().any(|key| {
+                PromotionId::from_key(key)
+                    .is_none_or(|promotion| !APOSTLE_PROMOTIONS.contains(&promotion))
+            })
         {
             return Err("invalid pending apostle promotion".into());
         }

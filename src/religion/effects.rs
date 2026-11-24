@@ -225,7 +225,7 @@ fn nearby_chaplains<'a>(game: &'a Game, unit: &'a Unit) -> impl Iterator<Item = 
         .map(|(_, source)| source)
         .filter(move |u| {
             u.owner == unit.owner
-                && u.promotions.contains("chaplain")
+                && u.promotions.contains_id(PromotionId::Chaplain)
                 && near(game, u.plot, unit.plot, 1)
         })
 }
@@ -267,7 +267,7 @@ pub fn on_military_kill(rules: &Ruleset, game: &mut Game, winner: &Unit, loser: 
             .add_generated_faith(&game.ruleset_id, reward.faith);
     }
     if winner.kind == "warrior_monk"
-        && winner.promotions.contains("disciples")
+        && winner.promotions.contains_id(PromotionId::Disciples)
         && game
             .players
             .get(loser.owner)
