@@ -98,16 +98,28 @@ fn ancient_starts_have_opening_units_and_city_states_found_on_their_turn() {
             assert!(p.alive);
             let units: Vec<_> = game.units.iter().filter(|(_, u)| u.owner == id).collect();
             assert_eq!(units.len(), 2);
-            assert!(units.iter().any(|(_, u)| u.kind == "settler"));
+            let start = units
+                .iter()
+                .find(|(_, unit)| unit.kind == "settler")
+                .unwrap()
+                .1
+                .plot;
             let starting_military = c6_sim::civilization::replacement_for(
                 &rules,
                 p,
                 c6_sim::civilization::ContentKind::Unit,
                 "warrior",
             );
-            assert!(units.iter().any(|(_, u)| u.kind == starting_military));
-            let start = units[0].1.plot;
-            assert!(units.iter().all(|(_, unit)| unit.plot == start));
+            let military_plot = units
+                .iter()
+                .find(|(_, unit)| unit.kind == starting_military)
+                .unwrap()
+                .1
+                .plot;
+            assert!(query::is_passable_land(
+                game.board.get(military_plot).unwrap()
+            ));
+            assert!((1..=2).contains(&game.board.distance(start, military_plot).unwrap()));
             let center = game.board.get(start).unwrap();
             assert!(query::is_passable_land(center));
             saw_non_grassland_center |= center.terrain != Terrain::Grassland;

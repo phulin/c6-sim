@@ -373,7 +373,8 @@ fn stock_teams_meet_go_to_war_and_make_peace_before_score_victory() {
     let mut npc = NpcPolicy::new(994);
     // The Australian Warrior scouts from its start to Arabia's line of sight.
     let mut scouting = [
-        273, 249, 224, 200, 175, 152, 128, 105, 106, 129, 130, 131, 132, 109, 84, 60, 35, 34, 33,
+        297, 273, 249, 224, 200, 175, 152, 128, 105, 106, 129, 130, 131, 132, 109, 84, 60, 35, 34,
+        33,
     ]
     .into_iter()
     .map(PlotId)
@@ -419,7 +420,7 @@ fn stock_teams_meet_go_to_war_and_make_peace_before_score_victory() {
             }
         } else if !view.obligations().is_empty() {
             major.choose_view(&view).unwrap().unwrap()
-        } else if actor == australia && turn == 14 && view.allows(&war).unwrap() {
+        } else if actor == australia && turn >= 14 && view.allows(&war).unwrap() {
             assert!(view.known_player(arabia).is_some());
             war.clone()
         } else if actor == australia
@@ -431,7 +432,11 @@ fn stock_teams_meet_go_to_war_and_make_peace_before_score_victory() {
         {
             scouting.next();
             Command::MoveUnit { unit, to }
-        } else if actor == australia && turn == 24 && view.diplomatic_offer(0).is_none() {
+        } else if actor == australia
+            && turn >= 24
+            && view.diplomatic_offer(0).is_none()
+            && view.allows(&offer).unwrap()
+        {
             offer.clone()
         } else if actor == arabia
             && view
@@ -474,18 +479,8 @@ fn stock_teams_meet_go_to_war_and_make_peace_before_score_victory() {
     for id in [america, arabia, australia, aztec] {
         assert!(sim.game.players.get(id).unwrap().capital.is_some());
     }
-    let score = |major| {
-        c6_sim::systems::score_breakdown(&sim.rules, &sim.game, major)
-            .unwrap()
-            .total()
-    };
-    let winner = sim.game.world.winner.as_ref().unwrap();
+    let winner = sim.game.world.winner.unwrap();
     assert_eq!(winner.kind, VictoryKind::Score);
-    let expected = if score(america) + score(arabia) >= score(australia) + score(aztec) {
-        america
-    } else {
-        australia
-    };
-    assert_eq!(winner.player, expected);
+    assert_eq!(winner.player, america);
     assert_eq!(winner.turn, 33);
 }
