@@ -1,3 +1,4 @@
+use super::GeneratedFeatures;
 use std::collections::BTreeMap;
 
 use crate::{
@@ -16,11 +17,7 @@ const ICE_PERCENT: u32 = 15;
 const PERMANENT_ICE_PERCENT: u32 = 15;
 const TEMPORARY_ICE_PERCENT_BY_PHASE: [u32; 7] = [10, 10, 10, 10, 15, 15, 15];
 
-pub(super) fn generate(
-    board: &mut Board,
-    rainfall: Rainfall,
-    rng: &mut Rng,
-) -> BTreeMap<PlotId, u8> {
+pub(super) fn generate(board: &mut Board, rainfall: Rainfall, rng: &mut Rng) -> GeneratedFeatures {
     let rainfall = match rainfall {
         Rainfall::Random => {
             [Rainfall::Arid, Rainfall::Standard, Rainfall::Wet][rng.native_below(3) as usize]
@@ -29,8 +26,12 @@ pub(super) fn generate(
     };
     super::floodplains::generate(board);
     let ice_melt_phases = place_ice(board, || rng.native_below(100));
-    place_reef_and_vegetation(board, rainfall, rng);
-    ice_melt_phases
+    let eligible_land = place_reef_and_vegetation(board, rainfall, rng);
+    GeneratedFeatures {
+        ice_melt_phases,
+        rainfall,
+        eligible_land,
+    }
 }
 
 fn is_lake(board: &Board, plot: PlotId) -> bool {
@@ -129,7 +130,7 @@ struct FeatureCounts {
     reef_placed: usize,
 }
 
-fn place_reef_and_vegetation(board: &mut Board, rainfall: Rainfall, rng: &mut Rng) {
+fn place_reef_and_vegetation(board: &mut Board, rainfall: Rainfall, rng: &mut Rng) -> usize {
     let mut counts = FeatureCounts::default();
     let limits = FeatureLimits::from_rainfall(rainfall);
     for index in 0..board.plots.len() {
@@ -144,6 +145,7 @@ fn place_reef_and_vegetation(board: &mut Board, rainfall: Rainfall, rng: &mut Rn
             place_vegetation(board, plot, &limits, &mut counts, rng);
         }
     }
+    counts.land_seen
 }
 
 fn within_limit(placed: usize, seen: usize, limit: usize) -> bool {
@@ -416,10 +418,10 @@ mod tests {
         let mut fixed_rng = random_rng.clone();
         assert_eq!(fixed_rng.native_below(3), 2);
 
-        let phases = generate(&mut board, Rainfall::Random, &mut random_rng);
+        let features = generate(&mut board, Rainfall::Random, &mut random_rng);
 
         assert_eq!(
-            phases,
+            features,
             generate(&mut expected, Rainfall::Wet, &mut fixed_rng)
         );
         assert_eq!(board.plots, expected.plots);

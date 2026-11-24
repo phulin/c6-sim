@@ -143,7 +143,7 @@ fn place_fissures(
 #[cfg(test)]
 mod tests {
     use super::super::{
-        MapOptions, features, floodplains, generate_base_terrain_with_biomes, lakes,
+        MapOptions, features, floodplains, generate, generate_base_terrain_with_biomes, lakes,
         natural_wonders, place_duel_volcanoes, rivers, stamp_duel_continent,
     };
     use super::*;
@@ -184,7 +184,9 @@ mod tests {
             .filter(|tile| is_passable_land(tile) && tile.feature.is_none())
             .count();
 
-        features::generate(&mut board, config.rainfall, &mut rng);
+        let features = features::generate(&mut board, config.rainfall, &mut rng);
+        assert_eq!(features.eligible_land, eligible_land);
+        assert_eq!(features.rainfall, Rainfall::Wet);
         cliffs::generate(&mut board, &base_hills, &eligible_areas);
         let wonders = natural_wonders::place(&mut board, &biomes, &volcanoes, None, 2, &mut rng);
         assert_eq!(continent.id, ContinentId(27));
@@ -201,22 +203,29 @@ mod tests {
             eligible_land,
             &mut rng,
         );
-        let placed = |feature| {
+        let placed = |board: &Board, feature| {
             board
                 .ids()
                 .filter(|&plot| board.plots[plot.index()].feature == Some(feature))
                 .collect::<Vec<_>>()
         };
-        let fissures = placed(Feature::Geothermal);
+        let fissures = placed(&board, Feature::Geothermal);
         let hash = fissures
             .iter()
             .flat_map(|plot| plot.0.to_le_bytes())
             .fold(0xcbf29ce484222325_u64, |hash, byte| {
                 (hash ^ u64::from(byte)).wrapping_mul(0x100000001b3)
             });
-        assert!(placed(Feature::Oasis).is_empty());
+        assert!(placed(&board, Feature::Oasis).is_empty());
         assert_eq!((fissures.len(), hash), (2, 0x4816e4aaefbead3e));
         assert_eq!(rng.state, 0xa41ea0da);
+
+        let mut generated = Board::new(config.width, config.height, true, Plot::default());
+        let mut generator_rng = Rng::stock_gameplay(config.map_seed.unwrap());
+        generate(&mut generated, &config, None, &mut generator_rng);
+        assert_eq!(generator_rng, rng);
+        assert_eq!(placed(&generated, Feature::Geothermal), fissures);
+        assert!(placed(&generated, Feature::Oasis).is_empty());
     }
 
     #[test]

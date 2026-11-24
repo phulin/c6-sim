@@ -99,9 +99,8 @@ pub(super) fn generate(
             .collect::<Vec<_>>();
         rivers::generate(board, rng);
         // Pangaea rounds 1.5 times the Duel continent count up.
-        let ice_melt_phases =
-            generate_shoreline(board, &base_hills, &volcanoes, 2, config.rainfall, rng);
-        let natural_wonders = wonder_pool
+        let features = generate_shoreline(board, &base_hills, &volcanoes, 2, config.rainfall, rng);
+        let natural_wonders: Option<BTreeMap<_, _>> = wonder_pool
             .is_none_or(natural_wonders::supports_pool)
             .then(|| {
                 natural_wonders::place(board, &biomes, &volcanoes, wonder_pool, 2, rng)
@@ -118,6 +117,19 @@ pub(super) fn generate(
                     })
                     .collect()
             });
+        if let Some(wonders) = &natural_wonders {
+            continent_features::place(
+                board,
+                &continent_stamps,
+                &volcanoes,
+                wonders
+                    .values()
+                    .flat_map(|wonder| wonder.tiles.iter().copied()),
+                features.rainfall,
+                features.eligible_land,
+                rng,
+            );
+        }
         for (tile, is_land) in board.plots.iter().zip(&mut land) {
             *is_land = !crate::query::is_water(tile);
         }
@@ -125,7 +137,7 @@ pub(super) fn generate(
             .as_ref()
             .map(|wonders| coastal_lowlands::place(board, &volcanoes, wonders));
         StockGeography {
-            ice_melt_phases,
+            ice_melt_phases: features.ice_melt_phases,
             natural_wonders,
             coastal_lowlands,
         }
@@ -139,6 +151,14 @@ pub(super) fn generate(
     }
 }
 
+#[derive(Debug, PartialEq, Eq)]
+pub(super) struct GeneratedFeatures {
+    pub(super) ice_melt_phases: BTreeMap<PlotId, u8>,
+    rainfall: Rainfall,
+    // Feature-free passable land counted when the vegetation pass first visits it.
+    eligible_land: usize,
+}
+
 pub(super) fn generate_shoreline(
     board: &mut Board,
     base_hills: &[bool],
@@ -146,13 +166,13 @@ pub(super) fn generate_shoreline(
     large_lake_limit: usize,
     rainfall: Rainfall,
     rng: &mut Rng,
-) -> BTreeMap<PlotId, u8> {
+) -> GeneratedFeatures {
     let previous_landmass = cliffs::landmass_sizes(board);
     lakes::place(board, volcanoes, large_lake_limit, rng);
     let eligible_areas = cliffs::cache_area_eligibility(board, &previous_landmass);
-    let ice_melt_phases = features::generate(board, rainfall, rng);
+    let features = features::generate(board, rainfall, rng);
     cliffs::generate(board, base_hills, &eligible_areas);
-    ice_melt_phases
+    features
 }
 
 #[cfg(test)]

@@ -245,7 +245,10 @@ pub(super) fn choose_land_starts(
         .filter_map(|i| {
             let plot = PlotId((i + offset) % area);
             let center = board.get(plot)?;
-            if !is_passable_land(center) || wonder_on_plot(wonders, plot).is_some() {
+            if !is_passable_land(center)
+                || center.feature == Some(Feature::Oasis)
+                || wonder_on_plot(wonders, plot).is_some()
+            {
                 return None;
             }
             let mut land = 0;
@@ -412,7 +415,7 @@ pub(super) fn balance_land_starts(
             let food = terrain_feature_yields(tile).food;
             if food >= 200 {
                 fertile += 1;
-            } else {
+            } else if tile.feature != Some(Feature::Oasis) {
                 deficient.push((Reverse(food), id));
             }
         }
@@ -465,7 +468,10 @@ fn add_hills(board: &mut Board, rules: &Ruleset, ring: &[PlotId], target: usize)
         let plot = board.get_mut(id).unwrap();
         let resource = deposit(rules, plot);
         if plot.hills
-            || matches!(plot.feature, Some(Feature::Floodplains | Feature::Marsh))
+            || matches!(
+                plot.feature,
+                Some(Feature::Floodplains | Feature::Marsh | Feature::Oasis)
+            )
             || !(0..100).contains(&opening_land_yields(rules, plot).production)
         {
             continue;
@@ -656,6 +662,72 @@ mod tests {
         rules.id = "authored".into();
         balance_land_starts(&mut board, &rules, &starts, &BTreeMap::new());
         assert_eq!(board.get(starts[0]).unwrap().terrain, Terrain::Grassland);
+    }
+
+    #[test]
+    fn desert_start_bias_excludes_an_oasis_center() {
+        let mut board = Board::new(
+            12,
+            8,
+            false,
+            Plot {
+                terrain: Terrain::Tundra,
+                ..Plot::default()
+            },
+        );
+        let oasis = PlotId(26);
+        let fallback = PlotId(69);
+        board.get_mut(fallback).unwrap().terrain = Terrain::Plains;
+        let center = board.get_mut(oasis).unwrap();
+        center.terrain = Terrain::Desert;
+        center.feature = Some(Feature::Oasis);
+        let desert_bias = [TieredStartBias {
+            tier: StartBiasTier::One,
+            target: StartBias::Terrain {
+                terrain: Terrain::Desert,
+                hills: Some(false),
+            },
+        }];
+        let preference = StartPreference {
+            biases: &desert_bias,
+            ..Default::default()
+        };
+
+        let starts = choose_land_starts(&board, &[preference], 1, None, oasis.0, 0, None).unwrap();
+
+        assert_eq!(starts, [fallback]);
+    }
+
+    #[test]
+    fn start_balancing_and_enrichment_preserve_an_oasis() {
+        let rules = Ruleset::stock();
+        let mut board = Board::new(
+            8,
+            8,
+            true,
+            Plot {
+                terrain: Terrain::Desert,
+                ..Plot::default()
+            },
+        );
+        let start = PlotId(30);
+        board.get_mut(start).unwrap().terrain = Terrain::Plains;
+        let oasis = board.neighbors(start)[0];
+        board.get_mut(oasis).unwrap().feature = Some(Feature::Oasis);
+        let baseline = board.get(oasis).unwrap().clone();
+        let wonders = BTreeMap::new();
+
+        balance_land_starts(&mut board, &rules, &[start], &wonders);
+        assert_eq!(board.get(oasis).unwrap(), &baseline);
+        StartPosition::Legendary.enrich(
+            &mut board,
+            &rules,
+            &ResourceTypeNames::new(&rules),
+            &[start],
+            2,
+            &wonders,
+        );
+        assert_eq!(board.get(oasis).unwrap(), &baseline);
     }
 
     #[test]

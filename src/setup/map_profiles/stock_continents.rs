@@ -33,7 +33,7 @@ pub(super) struct RiverStage {
 
 pub(super) fn generate(board: &mut Board, config: &GameConfig, rng: &mut Rng) -> StockMap {
     let stage = generate_through_rivers(board, rng, config);
-    let ice_melt_phases = generate_shoreline(
+    let features = generate_shoreline(
         board,
         &stage.base_hills,
         &stage.volcanoes,
@@ -47,7 +47,7 @@ pub(super) fn generate(board: &mut Board, config: &GameConfig, rng: &mut Rng) ->
         continent_stamps: stage.continent_stamps,
         volcanoes: stage.volcanoes,
         geography: Some(StockGeography {
-            ice_melt_phases,
+            ice_melt_phases: features.ice_melt_phases,
             natural_wonders: None,
             coastal_lowlands: None,
         }),
