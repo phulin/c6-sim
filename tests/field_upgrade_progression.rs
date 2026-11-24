@@ -3,6 +3,7 @@
 mod configuration_fixture;
 #[path = "support/upgrade_replacement.rs"]
 mod upgrade_replacement;
+use super::city_state_opening::found_city_state_capital;
 use c6_sim::{
     Command, GameConfig, MovementPoints, Simulator,
     civilization::{CivilizationSelection, ContentKind, UniqueContent},
@@ -185,7 +186,7 @@ fn city_state_actor_waives_strategic_cost_but_its_suzerain_pays() {
         .iter()
         .find_map(|(id, player)| (player.kind == PlayerKind::CityState).then_some(id))
         .unwrap();
-    let city = sim.game.players.get(state).unwrap().cities[0];
+    let city = found_city_state_capital(&mut sim, state);
     let plot = sim.game.cities.get(city).unwrap().plot;
     sim.game.units.get_mut(visitor).unwrap().plot = plot;
     let major_player = sim.game.players.get_mut(major).unwrap();
