@@ -483,29 +483,33 @@ fn settle_opening_readiness(
         crate::npc::finish_scout_activation(rules, game);
         settle_semantic_effects(rules, game, events);
     }
-    settle_personal_era(rules, game, actor);
+    if rules.id != crate::content::STOCK_RULESET_ID {
+        settle_personal_era(rules, game, actor);
+    }
 }
 
 fn settle_personal_era(rules: &Ruleset, game: &mut Game, actor: PlayerId) {
+    let stock = rules.id == crate::content::STOCK_RULESET_ID;
     let player = game.players.get_mut(actor).unwrap();
     let mut previous = player.era;
-    if player.kind == PlayerKind::Major {
-        // A late start enters its configured era with only earlier research completed.
+    if !stock && player.kind == PlayerKind::Major {
         previous = previous.max(game.world.start_era.era());
     }
+    let minimum = if stock { Era::Ancient } else { previous };
     player.era = player
         .technologies
         .iter()
         .filter_map(|key| rules.technologies.get(key))
         .chain(player.civics.iter().filter_map(|key| rules.civics.get(key)))
         .map(|definition| definition.era)
-        .fold(previous, Era::max);
+        .fold(minimum, Era::max);
     if player.era != previous
         && matches!(player.era, Era::Classical | Era::Industrial | Era::Modern)
     {
         let road = crate::RouteTier::for_era(player.era);
         for tile in &mut game.board.plots {
-            if tile.owner == Some(actor) && tile.road.exists() {
+            if tile.owner == Some(actor) && tile.road.exists() && (!stock || !query::is_water(tile))
+            {
                 tile.upgrade_route(road);
             }
         }
@@ -616,6 +620,10 @@ fn settle_owner_economy(
     let stock = rules.id == crate::content::STOCK_RULESET_ID;
     let speed = crate::space_race::expedition_speed(rules, game, actor);
     let mut opening_cities = settle_owner_income(rules, game, actor, events, compiled);
+    // City production and Barbarian research catch-up follow the stock era check.
+    if stock && game.players.get(actor).unwrap().alive {
+        settle_personal_era(rules, game, actor);
+    }
     if crate::religion::settle_passive_spread(rules, game, actor) {
         settle_semantic_effects(rules, game, events);
         opening_cities = OwnerIncome::read(

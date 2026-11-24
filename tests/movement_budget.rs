@@ -390,6 +390,10 @@ fn matching_personal_eras_upgrade_existing_owned_routes_on_activation() {
         tile.road = road;
         tile.route_pillaged = pillaged;
     }
+    let coast = sim.game.board.get_mut(PlotId(7)).unwrap();
+    coast.owner = Some(ACTOR);
+    coast.terrain = Terrain::Coast;
+    coast.road = RouteTier::Ancient;
     let mut previous = (Era::Ancient, RouteTier::Ancient);
     for (key, civic, era, road) in [
         ("iron_working", false, Era::Classical, RouteTier::Classical),
@@ -415,6 +419,7 @@ fn matching_personal_eras_upgrade_existing_owned_routes_on_activation() {
                 (PlotId(4), RouteTier::Ancient, false),
                 (PlotId(5), RouteTier::None, false),
                 (PlotId(6), RouteTier::Modern, false),
+                (PlotId(7), RouteTier::Ancient, false),
             ] {
                 let tile = resumed.game.board.get(plot).unwrap();
                 assert_eq!((tile.road, tile.route_pillaged), (expected, pillaged));
@@ -474,39 +479,56 @@ fn activation_compares_both_research_tracks_before_triggering_a_road_sweep() {
 }
 
 #[test]
-fn configured_late_start_repairs_a_low_saved_personal_era_without_an_era_change_sweep() {
-    let rules = stock_ruleset();
-    let game = new_game(
-        &rules,
-        GameConfig {
-            start_era: StartEra::Industrial,
-            major_players: 2,
-            city_states: 0,
-            barbarians: false,
-            ..Default::default()
-        },
-    )
-    .unwrap();
-    let mut sim = Simulator::new(rules.into(), game).unwrap();
-    let player = sim.game.players.get_mut(ACTOR).unwrap();
-    assert_eq!(player.era, Era::Industrial);
-    player.era = Era::Ancient;
-    let plot = sim
-        .game
-        .board
-        .ids()
-        .find(|&plot| query::is_passable_land(sim.game.board.get(plot).unwrap()))
+fn late_start_personal_era_drives_the_stock_road_sweep() {
+    for (authored, personal_era, road) in [
+        (false, Era::Classical, RouteTier::Classical),
+        (true, Era::Medieval, RouteTier::Ancient),
+    ] {
+        let mut rules = stock_ruleset();
+        if authored {
+            rules.id = "authored".into();
+        }
+        let game = new_game(
+            &rules,
+            GameConfig {
+                start_era: StartEra::Medieval,
+                major_players: 2,
+                city_states: 0,
+                barbarians: false,
+                natural_wonder_pool: Some(Vec::new()),
+                ..Default::default()
+            },
+        )
         .unwrap();
-    let tile = sim.game.board.get_mut(plot).unwrap();
-    tile.owner = Some(ACTOR);
-    tile.road = RouteTier::Ancient;
-    let snapshot = sim.snapshot_json().unwrap();
-    let mut sim = Simulator::from_snapshot_json(sim.rules.clone(), &snapshot).unwrap();
-    assert_eq!(sim.game.players.get(ACTOR).unwrap().era, Era::Ancient);
+        let mut sim = Simulator::new(rules.into(), game).unwrap();
+        assert_eq!(sim.game.world.era, Era::Medieval);
+        assert_eq!(sim.game.players.get(ACTOR).unwrap().era, personal_era);
+        assert_eq!(sim.game.players.get(RIVAL).unwrap().era, Era::Medieval);
+        let plot = sim
+            .game
+            .board
+            .ids()
+            .find(|&plot| query::is_passable_land(sim.game.board.get(plot).unwrap()))
+            .unwrap();
+        let tile = sim.game.board.get_mut(plot).unwrap();
+        tile.owner = Some(RIVAL);
+        tile.road = RouteTier::Ancient;
+        let snapshot = sim.snapshot_json().unwrap();
+        let mut sim = Simulator::from_snapshot_json(sim.rules.clone(), &snapshot).unwrap();
+        assert_eq!(sim.game.players.get(RIVAL).unwrap().era, Era::Medieval);
 
-    owner_activation::next_activation(&mut sim, ACTOR);
-    assert_eq!(sim.game.players.get(ACTOR).unwrap().era, Era::Industrial);
-    assert_eq!(sim.game.board.get(plot).unwrap().road, RouteTier::Ancient);
+        owner_activation::next_activation(&mut sim, ACTOR);
+        assert_eq!(
+            sim.game.players.get(RIVAL).unwrap().era,
+            personal_era,
+            "authored rules {authored}"
+        );
+        assert_eq!(
+            sim.game.board.get(plot).unwrap().road,
+            road,
+            "authored rules {authored}"
+        );
+    }
 }
 
 #[test]

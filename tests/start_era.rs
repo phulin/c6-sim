@@ -2,7 +2,7 @@ use c6_sim::{
     Command, Simulator,
     civilization::CivilizationSelection,
     ids::{CityId, PlayerId, UnitId},
-    model::{Game, PlayerKind, Production, VictoryConditions, VictoryKind},
+    model::{Era, Game, PlayerKind, Production, VictoryConditions, VictoryKind},
     query,
     research::{self, ResearchKind},
     rules::Ruleset,
@@ -93,11 +93,24 @@ fn every_start_era_initializes_a_valid_deterministic_opening_with_prior_civic_re
         (70, 60),
         (70, 75),
     ];
-    for (((start, turn, gold, faith, envoys, points, units, settlers), (melee, ranged)), titles) in
-        openings
-            .into_iter()
-            .zip(starting_strengths)
-            .zip(governor_titles)
+    let highest_granted_eras = [
+        Era::Ancient,
+        Era::Ancient,
+        Era::Classical,
+        Era::Medieval,
+        Era::Renaissance,
+        Era::Industrial,
+        Era::Modern,
+        Era::Atomic,
+    ];
+    for (
+        (((start, turn, gold, faith, envoys, points, units, settlers), (melee, ranged)), titles),
+        personal_era,
+    ) in openings
+        .into_iter()
+        .zip(starting_strengths)
+        .zip(governor_titles)
+        .zip(highest_granted_eras)
     {
         // Isolate the era's historical grants from live opening discoveries.
         let config = GameConfig {
@@ -115,7 +128,7 @@ fn every_start_era_initializes_a_valid_deterministic_opening_with_prior_civic_re
         );
         assert_eq!(
             (game.turn, game.world.era, player.era),
-            (turn, start.era(), start.era())
+            (turn, start.era(), personal_era)
         );
         assert_eq!(game.world.turn_limit, 501);
         assert_eq!(game.systems.environment.world_era_started, turn);

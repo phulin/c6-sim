@@ -1,7 +1,7 @@
 use crate::city_state_opening::found_city_state_capital;
 use c6_sim::city_economy::FoodBank;
 use c6_sim::{
-    city_economy,
+    RouteTier, city_economy,
     civilization::CivilizationSelection,
     culture::{self, Class, Payment},
     engine::{
@@ -10,11 +10,13 @@ use c6_sim::{
     geography::Discovery,
     ids::{CityId, PlayerId, PlotId, UnitId},
     model::{
-        Feature, Game, MapSize, Phase, PlayerKind, Production, StandingOrder, Terrain, Treasury,
-        Unit, VictoryConditions,
+        Era, Feature, Game, MapSize, Phase, PlayerKind, Production, StandingOrder, Terrain,
+        Treasury, Unit, VictoryConditions,
     },
     modifier::{Operation, RecipientCondition, RecipientKind, Rule, Value},
-    ordinary_content::{PendingUnitGrant, UnitGrantSource, WonderPlacement, pending_unit_grants},
+    ordinary_content::{
+        PendingUnitGrant, UnitGrantSource, WonderGrant, WonderPlacement, pending_unit_grants,
+    },
     policy::{NpcPolicy, Policy},
     production, query,
     research::{self, ResearchKind, ResearchWork},
@@ -236,6 +238,109 @@ fn babylon_opening_eureka_finishes_research_before_publication() {
     assert!(player.technologies.contains("astrology"));
     assert_eq!(game.flow.phase, ResolutionPhase::Decisions);
     assert!(game.flow.pending_events.is_empty());
+}
+
+#[test]
+fn wonder_research_updates_personal_era_on_the_following_activation() {
+    const WONDER: &str = "research_library";
+    let mut rules = Ruleset::stock();
+    rules.wonders.insert(
+        WONDER.into(),
+        WonderDef {
+            name: "Research Library".into(),
+            cost: 2_000,
+            placement: vec![WonderPlacement::Land],
+            grants: vec![WonderGrant::Technology(1)],
+            ..Default::default()
+        },
+    );
+    let mut sim = fixture_with_rules(rules, 1, 0);
+    sim.game.world.victory_conditions = VictoryConditions::from_enabled([]);
+    let actor = PlayerId(0);
+    let founder = settler(&sim, actor);
+    let city = found_city(&mut sim, actor, founder);
+    let plot = sim.game.cities.get(city).unwrap().plot;
+    sim.game.board.get_mut(plot).unwrap().road = RouteTier::Ancient;
+    // The wonder's one eligible grant is guaranteed to be a Classical Technology.
+    let ancient = sim
+        .rules
+        .technologies
+        .iter()
+        .filter(|(_, def)| def.era == Era::Ancient)
+        .map(|(key, _)| key.clone());
+    sim.game
+        .players
+        .get_mut(actor)
+        .unwrap()
+        .technologies
+        .extend(ancient);
+    sim.execute(
+        actor,
+        Command::ChooseResearch {
+            technology: "engineering".into(),
+        },
+    )
+    .unwrap();
+
+    let wonder = sim
+        .game
+        .cities
+        .get(city)
+        .unwrap()
+        .territory
+        .iter()
+        .map(|&plot| Production::Wonder {
+            kind: WONDER.into(),
+            plot,
+            layout: Default::default(),
+        })
+        .find(|item| query::can_produce(&sim.rules, &sim.game, city, item).is_ok())
+        .unwrap();
+    sim.execute(
+        actor,
+        Command::SetProduction {
+            city,
+            production: wonder.clone(),
+        },
+    )
+    .unwrap();
+    let cost = query::production_cost_in_city(&sim.rules, &sim.game, city, &wonder).unwrap();
+    production::add(&sim.rules, &mut sim.game, city, cost).unwrap();
+    end_turn_through_free_cities(&mut sim, actor);
+
+    assert_eq!(sim.game.world.wonders.get(WONDER), Some(&city));
+    let player = sim.game.players.get(actor).unwrap();
+    assert_eq!(
+        player
+            .technologies
+            .iter()
+            .filter(|key| sim.rules.technologies[*key].era == Era::Classical)
+            .count(),
+        1
+    );
+    assert_eq!(player.era, Era::Ancient);
+    assert_eq!(sim.game.board.get(plot).unwrap().road, RouteTier::Ancient);
+
+    if player.research.selected.is_none() {
+        sim.execute(
+            actor,
+            Command::ChooseResearch {
+                technology: "shipbuilding".into(),
+            },
+        )
+        .unwrap();
+    }
+    sim.execute(
+        actor,
+        Command::SetProduction {
+            city,
+            production: Production::Unit("warrior".into()),
+        },
+    )
+    .unwrap();
+    end_turn_through_free_cities(&mut sim, actor);
+    assert_eq!(sim.game.players.get(actor).unwrap().era, Era::Classical);
+    assert_eq!(sim.game.board.get(plot).unwrap().road, RouteTier::Classical);
 }
 
 #[test]
@@ -885,6 +990,11 @@ fn recorded_wet_duel_regions_place_the_first_barbarian_outpost() {
         assert_eq!((view.turn(), view.kind()), (1, kind));
         assert_eq!(replay.game().rng.gameplay.state, gameplay_state);
         let actor = view.player();
+        if kind == PlayerKind::Barbarian {
+            let player = replay.game().players.get(actor).unwrap();
+            assert!(player.technologies.contains("shipbuilding"));
+            assert_eq!(player.era, Era::Ancient);
+        }
         let mut policy = NpcPolicy::new(policy_rng.next_u64());
         while report.next_player == Some(actor) {
             let view = replay.player_view().unwrap();
