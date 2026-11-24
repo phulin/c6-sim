@@ -984,7 +984,15 @@ pub fn new_game_with_roster(
                 let charges = def
                     .charges
                     .saturating_add(crate::civilization::unit_charge_bonus(rules, player, kind));
-                crate::lifecycle::insert_unit(
+                let deploy_on_alternate = stock
+                    && base == "warrior"
+                    && def.domain == crate::rules::Domain::Land
+                    && !crate::civilization::traits::has(
+                        rules,
+                        player,
+                        crate::civilization::traits::Trait::Kupe,
+                    );
+                let unit = crate::lifecycle::insert_unit(
                     &mut game,
                     Unit {
                         owner,
@@ -997,6 +1005,10 @@ pub fn new_game_with_roster(
                         ..Unit::default()
                     },
                 );
+                if deploy_on_alternate {
+                    let alternate = start_era::starting_warrior_plot(rules, &game, unit);
+                    game.units.relocate(unit, alternate);
+                }
             }
         } else if city_states_start_with_settler {
             start_era::place_roster(

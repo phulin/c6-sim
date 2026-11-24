@@ -3,11 +3,11 @@ use super::GameSpeed;
 use crate::{
     civilization::{self, ContentKind},
     geography::{WonderId, WonderInstance, wonder_passable},
-    hex::Board,
-    ids::{PlayerId, PlotId},
+    hex::{Board, Hex},
+    ids::{Id, PlayerId, PlotId, UnitId},
     model::{Era, Game, Key, Player},
     research::{self, ResearchKind},
-    rules::{Domain, Ruleset},
+    rules::{Domain, Ruleset, UnitDef},
 };
 use serde::{Deserialize, Serialize};
 use std::{
@@ -481,6 +481,116 @@ pub(super) fn resolve_roster_unit<'a>(
     Ok((key, def))
 }
 
+pub(super) fn starting_warrior_plot(rules: &Ruleset, game: &Game, id: UnitId) -> PlotId {
+    let warrior = game.units.get(id).unwrap();
+    let origin = warrior.plot;
+    let owner = warrior.owner;
+    let player = game.players.get(owner).unwrap();
+    let definition = rules.units.get_kind(&warrior.kind).unwrap();
+    // Initial placement supplies sight before the first decision is published.
+    let initial_sight: Vec<_> = player
+        .units
+        .iter()
+        .filter_map(|&unit| crate::visibility::unit_sight(rules, game, unit))
+        .collect();
+    let board = &game.board;
+    let center = board.hex(origin).unwrap();
+    let mut candidates = Vec::new();
+    // Starting plots are passable land, so a valid neighbor shares the origin's Area.
+    for dq in -2..=2 {
+        for dr in -2..=2 {
+            let Some(plot) = board.id_at(Hex {
+                q: center.q + dq,
+                r: center.r + dr,
+            }) else {
+                continue;
+            };
+            let distance = board.distance(origin, plot).unwrap();
+            let tile = board.get(plot).unwrap();
+            if !(1..=2).contains(&distance)
+                || !starting_land_passable(game, plot)
+                || !(player.discovered.contains(&plot)
+                    || initial_sight.iter().any(|sight| sight.sees_plot(plot)))
+                || !crate::query::movement::territorial_entry_allowed(rules, game, id, tile.owner)
+                || crate::fortifications::blocks_entry(game, owner, plot)
+                || tile
+                    .city
+                    .and_then(|city| game.cities.get(city))
+                    .is_some_and(|city| city.owner != owner)
+                || starting_warrior_slot_blocked(rules, game, plot, owner, definition)
+            {
+                continue;
+            }
+            if distance == 1 {
+                return plot;
+            }
+            candidates.push((plot, distance));
+        }
+    }
+    if candidates.is_empty() {
+        return origin;
+    }
+
+    let area = starting_land_area(game, origin);
+    candidates
+        .into_iter()
+        .min_by_key(|&(plot, distance)| {
+            if area[plot.index()] {
+                distance
+            } else {
+                3 * distance
+            }
+        })
+        .map_or(origin, |(plot, _)| plot)
+}
+
+fn starting_warrior_slot_blocked(
+    rules: &Ruleset,
+    game: &Game,
+    plot: PlotId,
+    owner: PlayerId,
+    definition: &UnitDef,
+) -> bool {
+    let armed = |def: &UnitDef| def.melee > 0 || def.range > 0;
+    game.units.iter().any(|(_, occupant)| {
+        occupant.plot == plot
+            && occupant.hp > 0
+            && (occupant.owner != owner
+                || rules.units.get_kind(&occupant.kind).is_some_and(|other| {
+                    !other.can_trade
+                        && crate::unit_orders::hold_placement::shares_formation_type(
+                            definition,
+                            other.domain,
+                            other.formation_class(),
+                        )
+                        && armed(other) == armed(definition)
+                }))
+    })
+}
+
+fn starting_land_passable(game: &Game, plot: PlotId) -> bool {
+    let tile = game.board.get(plot).unwrap();
+    crate::query::is_passable_land(tile)
+        && tile.feature != Some(crate::model::Feature::Ice)
+        && crate::geography::passable(game, plot)
+}
+
+fn starting_land_area(game: &Game, origin: PlotId) -> Vec<bool> {
+    let mut area = vec![false; game.board.plots.len()];
+    area[origin.index()] = true;
+    let mut pending = vec![origin];
+    let mut neighbors = [PlotId(0); 6];
+    while let Some(plot) = pending.pop() {
+        for &next in game.board.neighbors_into(plot, &mut neighbors) {
+            if !area[next.index()] && starting_land_passable(game, next) {
+                area[next.index()] = true;
+                pending.push(next);
+            }
+        }
+    }
+    area
+}
+
 /// Each stacking layer uses the same ordered candidate list. The largest layer
 /// therefore determines how many distinct land plots this roster needs.
 pub(super) fn opening_plot_count(
@@ -621,5 +731,114 @@ pub(crate) fn deploy_founding_units(
         .collect();
     for key in grants {
         crate::ordinary_content::grant_units(rules, game, actor, city, key, 1);
+    }
+}
+
+#[cfg(test)]
+mod starting_warrior_tests {
+    use super::*;
+    use crate::{
+        model::{Plot, Terrain},
+        setup::{GameConfig, new_game},
+    };
+
+    fn opening(rules: &Ruleset) -> (Game, UnitId, UnitId) {
+        let game = new_game(
+            rules,
+            GameConfig {
+                major_players: 1,
+                city_states: 0,
+                barbarians: false,
+                tribal_villages: false,
+                natural_wonder_pool: Some(Vec::new()),
+                ..GameConfig::default()
+            },
+        )
+        .unwrap();
+        let units = &game.players.get(game.active_player).unwrap().units;
+        let settler = units[0];
+        let warrior = units[1];
+        (game, settler, warrior)
+    }
+
+    fn relocate_to_origin(game: &mut Game, settler: UnitId, warrior: UnitId, origin: PlotId) {
+        game.players
+            .get_mut(game.active_player)
+            .unwrap()
+            .discovered
+            .clear();
+        game.units.relocate(settler, origin).unwrap();
+        game.units.relocate(warrior, origin).unwrap();
+    }
+
+    #[test]
+    fn stock_ancient_new_game_deploys_the_warrior_ready_at_an_alternate_plot() {
+        let rules = Ruleset::stock();
+        let (game, settler, warrior) = opening(&rules);
+        let anchor = game.systems.culture.people_effects.starting_plots[&game.active_player];
+        let settler = game.units.get(settler).unwrap();
+        let warrior = game.units.get(warrior).unwrap();
+        assert_eq!(settler.kind, "settler");
+        assert_eq!(settler.plot, anchor);
+        assert_eq!(warrior.kind, "warrior");
+        assert_eq!(game.board.distance(anchor, warrior.plot), Some(1));
+        assert_eq!(warrior.movement, crate::MovementPoints::from_whole(2));
+        assert_eq!(warrior.attacks_remaining, 1);
+    }
+
+    #[test]
+    fn stock_ancient_search_uses_wrapped_axial_order_and_rejects_occupied_plots() {
+        let rules = Ruleset::stock();
+        let (mut game, settler, warrior) = opening(&rules);
+        game.board = Board::new(8, 8, true, Plot::default());
+        let [origin, west, next, third] = [(-2, 4), (-3, 4), (-3, 5), (-2, 3)]
+            .map(|(q, r)| game.board.id_at(Hex { q, r }).unwrap());
+        assert_eq!(west, PlotId(39));
+        relocate_to_origin(&mut game, settler, warrior, origin);
+        let owner = game.active_player;
+        let rng = game.rng.clone();
+        assert_eq!(starting_warrior_plot(&rules, &game, warrior), west);
+        let foreign = game.players.insert(Player::default());
+        crate::engine::create_unit(&rules, &mut game, foreign, "settler", west);
+        assert_eq!(starting_warrior_plot(&rules, &game, warrior), next);
+        crate::engine::create_unit(&rules, &mut game, owner, "spearman", next);
+        crate::engine::create_unit(&rules, &mut game, owner, "settler", third);
+        assert_eq!(starting_warrior_plot(&rules, &game, warrior), third);
+        assert_eq!(game.rng, rng);
+    }
+
+    #[test]
+    fn stock_ancient_search_prefers_revealed_plots_in_the_same_area() {
+        let rules = Ruleset::stock();
+        let (mut game, settler, warrior) = opening(&rules);
+        game.board = Board::new(
+            8,
+            8,
+            false,
+            Plot {
+                terrain: Terrain::Mountain,
+                ..Plot::default()
+            },
+        );
+        let [origin, island, occupied, connected] =
+            [(2, 4), (0, 4), (3, 4), (4, 4)].map(|(q, r)| game.board.id_at(Hex { q, r }).unwrap());
+        for plot in [origin, island] {
+            game.board.get_mut(plot).unwrap().terrain = Terrain::Grassland;
+        }
+        relocate_to_origin(&mut game, settler, warrior, origin);
+        // A mountain screens the other Area, so a newly created Warrior stays put.
+        assert_eq!(starting_warrior_plot(&rules, &game, warrior), origin);
+        let owner = game.active_player;
+        game.players
+            .get_mut(owner)
+            .unwrap()
+            .discovered
+            .insert(island);
+        assert_eq!(starting_warrior_plot(&rules, &game, warrior), island);
+        for plot in [occupied, connected] {
+            game.board.get_mut(plot).unwrap().terrain = Terrain::Grassland;
+        }
+        crate::engine::create_unit(&rules, &mut game, owner, "warrior", occupied);
+        assert_eq!(starting_warrior_plot(&rules, &game, warrior), connected);
     }
 }
