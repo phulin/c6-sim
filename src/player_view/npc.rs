@@ -93,8 +93,10 @@ impl PlayerView<'_> {
         Some(OpeningProductionChoices {
             tile_production_q8,
             // Stock plans the first order before the Palace grants Amenities.
-            happiness_percent: query::happiness(self.rules, self.game, city)
-                .non_food_yield_percent(),
+            happiness_percent: city_economy::HappinessLevel::from_amenities(
+                query::amenities_before_palace(self.rules, self.game, city),
+            )
+            .non_food_yield_percent(),
             speed_percent,
             choices,
         })

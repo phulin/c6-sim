@@ -213,7 +213,7 @@ fn city_defense(rules: &Ruleset, game: &Game, city: CityId) -> CombatStrength {
     let modifiers = outer_bonus
         + district_bonus
         + envoy_bonus
-        + 3 * i64::from(crate::capital::has_operational_palace(game, city))
+        + i64::from(crate::capital::palace_defense_strength(game, city))
         + i64::from(crate::diplomacy::combat_bonus(game, city));
     let damage_percent = (200 - c.hp.clamp(0, 200)) / 2;
     let defense = baseline.with_modifiers(modifiers);

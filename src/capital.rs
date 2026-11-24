@@ -33,11 +33,22 @@ pub fn has_operational_palace(game: &Game, city: CityId) -> bool {
     palace_owner(game, city).is_some_and(|p| !p.palace_pillaged)
 }
 
+pub(crate) fn palace_defense_strength(game: &Game, city: CityId) -> i32 {
+    3 * i32::from(has_operational_palace(game, city))
+}
+
+fn receives_palace(kind: PlayerKind, stock: bool) -> bool {
+    kind == PlayerKind::Major || (stock && kind == PlayerKind::CityState)
+}
+
 fn palace_owner(game: &Game, city: CityId) -> Option<&Player> {
     game.cities
         .get(city)
         .and_then(|c| game.players.get(c.owner))
-        .filter(|p| p.kind == PlayerKind::Major && p.capital == Some(city))
+        .filter(|p| {
+            p.capital == Some(city)
+                && receives_palace(p.kind, game.ruleset_id == crate::content::STOCK_RULESET_ID)
+        })
 }
 
 pub(crate) fn pillage_palace(game: &mut Game, city: CityId) {
@@ -144,9 +155,10 @@ pub(crate) fn move_capital(game: &mut Game, actor: PlayerId, city: CityId) {
 }
 
 fn set_seat(game: &mut Game, actor: PlayerId, next: Option<CityId>) {
+    let stock = game.ruleset_id == crate::content::STOCK_RULESET_ID;
     let p = game.players.get_mut(actor).unwrap();
     let previous = std::mem::replace(&mut p.capital, next);
-    if p.kind != PlayerKind::Major || previous == next {
+    if previous == next || !receives_palace(p.kind, stock) {
         return;
     }
     p.palace_pillaged = false;
@@ -158,7 +170,9 @@ fn set_seat(game: &mut Game, actor: PlayerId, next: Option<CityId>) {
             && !culture.destroyed_works.contains(&(i as u32))
         {
             if let Some(next) = next {
-                if let crate::culture::WorkLocation::Slotted(slot) = &mut work.location { slot.city = next; }
+                if let crate::culture::WorkLocation::Slotted(slot) = &mut work.location {
+                    slot.city = next;
+                }
             } else {
                 culture.destroyed_works.insert(i as u32);
             }

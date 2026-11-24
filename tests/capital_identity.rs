@@ -20,6 +20,10 @@ const DIDO: PlayerId = PlayerId(0);
 const ROME: PlayerId = PlayerId(1);
 
 fn fixture() -> Simulator {
+    fixture_with_city_states(0)
+}
+
+fn fixture_with_city_states(city_states: u32) -> Simulator {
     let rules = Arc::new(Ruleset::stock());
     let roster = [("phoenicia", "dido"), ("rome", "trajan")].map(|(civilization, leader)| {
         CivilizationSelection {
@@ -33,7 +37,7 @@ fn fixture() -> Simulator {
             width: 24,
             height: 16,
             major_players: 2,
-            city_states: 0,
+            city_states,
             barbarians: false,
             tribal_villages: false,
             ..Default::default()
@@ -199,6 +203,117 @@ fn disable_domination(sim: &mut Simulator) {
             .into_iter()
             .filter(|&kind| kind != VictoryKind::Domination),
     );
+}
+
+#[test]
+fn stock_city_state_palace_is_granted_on_founding_and_restored_on_liberation() {
+    let mut sim = fixture_with_city_states(1);
+    let city_state = PlayerId(2);
+    let capital = found(&mut sim, city_state, PlotId(100));
+    let dido = found(&mut sim, DIDO, PlotId(300));
+    let rome = found(&mut sim, ROME, PlotId(210));
+    assert_eq!(capital_seat(&sim, city_state), Some(capital));
+    assert!(capital::has_operational_palace(&sim.game, capital));
+    assert_eq!(palace_slots(&sim, capital), 1);
+
+    // Keep Happiness equal while measuring the capital building's flat yields.
+    sim.game.cities.get_mut(capital).unwrap().amenities_bonus = 1;
+    let mut pillaged = sim.game.clone();
+    let state = pillaged.players.get_mut(city_state).unwrap();
+    state.palace_pillaged = true;
+    assert_eq!(
+        query::city_yields(&sim.rules, &sim.game, capital)
+            - query::city_yields(&sim.rules, &pillaged, capital),
+        c6_sim::yields::Yields {
+            production: 100, // The City-State leader's -50% applies to the Palace's +2.
+            gold: 500,
+            science: 200,
+            culture: 100,
+            ..Default::default()
+        }
+    );
+    assert_eq!(
+        query::housing(&sim.rules, &sim.game, capital)
+            - query::housing(&sim.rules, &pillaged, capital),
+        1
+    );
+    assert_eq!(
+        query::amenities(&sim.rules, &sim.game, capital)
+            - query::amenities(&sim.rules, &pillaged, capital),
+        2
+    );
+    assert_eq!(
+        c6_sim::tactics::city_defense_strength(&sim.rules, &sim.game, capital)
+            - c6_sim::tactics::city_defense_strength(&sim.rules, &pillaged, capital),
+        3
+    );
+
+    capture(&mut sim, DIDO, capital);
+    assert_eq!(capital_seat(&sim, city_state), None);
+    assert!(!capital::has_palace(&sim.game, capital));
+    assert_eq!(palace_slots(&sim, capital), 0);
+    assert!(capital::has_operational_palace(&sim.game, dido));
+    keep(&mut sim, DIDO, capital);
+    // Stage the defeated City-State used by the liberation flow.
+    sim.game.players.get_mut(city_state).unwrap().alive = false;
+
+    capture(&mut sim, ROME, capital);
+    assert!(capital::has_operational_palace(&sim.game, rome));
+    assert!(!capital::has_palace(&sim.game, capital));
+    sim.execute(ROME, disposition(capital, CaptureDisposition::Liberate))
+        .unwrap();
+    assert!(sim.game.players.get(city_state).unwrap().alive);
+    assert_eq!(sim.game.cities.get(capital).unwrap().owner, city_state);
+    assert_eq!(capital_seat(&sim, city_state), Some(capital));
+    let restored =
+        Simulator::from_snapshot_json(sim.rules.clone(), &sim.snapshot_json().unwrap()).unwrap();
+    assert!(capital::has_operational_palace(&restored.game, capital));
+    assert_eq!(palace_slots(&restored, capital), 1);
+}
+
+#[test]
+fn stock_city_state_palace_relocates_to_its_remaining_city() {
+    let mut sim = fixture_with_city_states(1);
+    let city_state = PlayerId(2);
+    let capital = found(&mut sim, city_state, PlotId(100));
+    found(&mut sim, DIDO, PlotId(300));
+    let replacement = found(&mut sim, DIDO, PlotId(110));
+    c6_sim::engine::transfer_city(&sim.rules, &mut sim.game, replacement, city_state).unwrap();
+    assert!(!capital::has_palace(&sim.game, replacement));
+    let state = sim.game.players.get_mut(city_state).unwrap();
+    state.palace_pillaged = true;
+
+    capture(&mut sim, DIDO, capital);
+    assert_eq!(capital_seat(&sim, city_state), Some(replacement));
+    assert!(!capital::has_palace(&sim.game, capital));
+    assert!(capital::has_operational_palace(&sim.game, replacement));
+    assert_eq!(palace_slots(&sim, replacement), 1);
+}
+
+#[test]
+fn stock_palace_strengthens_its_capitals_encampment() {
+    let mut sim = fixture();
+    let city = found(&mut sim, DIDO, PlotId(100));
+    let plot = PlotId(102);
+    let encampment = sim.game.districts.insert(District {
+        city,
+        kind: "encampment".into(),
+        plot,
+        ..Default::default()
+    });
+    let state = sim.game.cities.get_mut(city).unwrap();
+    state.districts.push(encampment);
+    state.territory.insert(plot);
+    let tile = sim.game.board.get_mut(plot).unwrap();
+    tile.district = Some(encampment);
+    tile.owner = Some(DIDO);
+    c6_sim::fortifications::initialize_district(&sim.rules, &mut sim.game, encampment);
+    let defense = |sim: &Simulator| {
+        c6_sim::fortifications::district_defense(&sim.rules, &sim.game, encampment)
+    };
+    let with_palace = defense(&sim);
+    sim.game.players.get_mut(DIDO).unwrap().palace_pillaged = true;
+    assert_eq!(with_palace - defense(&sim), 3);
 }
 
 #[test]

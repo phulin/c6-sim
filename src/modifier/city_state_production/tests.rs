@@ -20,7 +20,7 @@ fn fixture(mut rules: Ruleset) -> (Simulator, PlayerId, CityId) {
         .get_mut("city_center")
         .unwrap()
         .base_yields
-        .production = 202;
+        .production = 2;
     let game = new_game(
         &rules,
         GameConfig {
@@ -56,7 +56,7 @@ fn fixture(mut rules: Ruleset) -> (Simulator, PlayerId, CityId) {
     let city = sim.game.players.get(owner).unwrap().capital.unwrap();
     sim.game.active_player = major;
     let state = sim.game.cities.get_mut(city).unwrap();
-    state.amenities_bonus = 1;
+    state.amenities_bonus = -1;
     for &plot in &state.territory {
         let tile = sim.game.board.get_mut(plot).unwrap();
         tile.terrain = Terrain::Desert;
@@ -126,7 +126,7 @@ fn city_state_production_credits_signed_q8_city_work_before_the_item_factor() {
     // adjustment produces 387 Q8. Deity's major AI rate does not apply here.
     assert_eq!(city_rate(&sim), 387);
 
-    sim.game.cities.get_mut(city).unwrap().amenities_bonus = 0;
+    sim.game.cities.get_mut(city).unwrap().amenities_bonus = -2;
     assert_eq!(
         query::happiness(&sim.rules, &sim.game, city),
         HappinessLevel::Displeased

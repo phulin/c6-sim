@@ -142,12 +142,28 @@ pub fn housing(rules: &Ruleset, game: &Game, city: CityId) -> i32 {
 }
 /// Net Amenities after population demand.
 pub fn amenities(rules: &Ruleset, game: &Game, city: CityId) -> i32 {
+    amenities_with_base_adjustment(rules, game, city, 0)
+}
+
+/// The first City-State build is scored before its capital buildings are granted.
+pub(crate) fn amenities_before_palace(rules: &Ruleset, game: &Game, city: CityId) -> i32 {
+    amenities_with_base_adjustment(rules, game, city, -palace_amenities(game, city))
+}
+
+fn amenities_with_base_adjustment(
+    rules: &Ruleset,
+    game: &Game,
+    city: CityId,
+    adjustment: i32,
+) -> i32 {
     let Some(c) = game.cities.get(city) else {
         return 0;
     };
     let context = CityAmenities::new(rules, game, c.owner);
     city_amenities_with_luxuries(rules, game, city, c, &context, None, |powered, inputs| {
-        non_luxury_amenities(rules, game, city, c, powered, inputs)
+        let mut balance = non_luxury_amenities(rules, game, city, c, powered, inputs);
+        balance.base = balance.base.saturating_add(adjustment);
+        balance
     })
 }
 
@@ -228,6 +244,10 @@ fn non_luxury_amenities(
     )
 }
 
+fn palace_amenities(game: &Game, city: CityId) -> i32 {
+    2 * i32::from(crate::capital::has_operational_palace(game, city))
+}
+
 fn non_luxury_amenities_with_modifiers(
     rules: &Ruleset,
     game: &Game,
@@ -236,8 +256,7 @@ fn non_luxury_amenities_with_modifiers(
     powered: &PoweredBuildingAmenities<'_>,
     modifiers: CityAmenityModifiers,
 ) -> AmenityBalance {
-    let mut total =
-        city.amenities_bonus + 2 * i32::from(crate::capital::has_operational_palace(game, city_id));
+    let mut total = city.amenities_bonus + palace_amenities(game, city_id);
     for id in &city.districts {
         let Some(d) = game.districts.get(*id) else {
             continue;

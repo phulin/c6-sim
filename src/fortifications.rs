@@ -800,6 +800,17 @@ pub fn district_defense(rules: &Ruleset, game: &Game, district: DistrictId) -> i
     let city = game.cities.get(s.city).expect("fortified site's city");
     let baseline = crate::tactics::garrisoned_district_base_strength(rules, game, city, d.plot);
     let policy = crate::modifier::city_policy_defense_strength(rules, game, s.city);
+    let palace = if rules.id == STOCK_RULESET_ID
+        && crate::civilization::is_kind(
+            rules,
+            crate::civilization::ContentKind::District,
+            &d.kind,
+            "encampment",
+        ) {
+        crate::capital::palace_defense_strength(game, s.city)
+    } else {
+        0
+    };
     (baseline
         + 3 * i32::from(game.board.get(d.plot).is_some_and(|t| t.hills))
         + if s.remaining > 0 {
@@ -808,6 +819,7 @@ pub fn district_defense(rules: &Ruleset, game: &Game, district: DistrictId) -> i
             0
         }
         + policy
+        + palace
         + crate::diplomacy::combat_bonus(game, s.city)
         - (100 - s.inner_hp).max(0) / 10)
         .max(1)

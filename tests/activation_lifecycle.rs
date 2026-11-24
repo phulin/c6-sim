@@ -432,6 +432,7 @@ fn first_city_state_activation_credits_yields_and_production_once() {
     let major = PlayerId(0);
     let owner = player_of_kind(&sim.game, PlayerKind::CityState);
     let city = found_city_state_capital(&mut sim, owner);
+    assert!(c6_sim::capital::has_operational_palace(&sim.game, city));
     let item = Production::Unit("warrior".into());
     production::select(&sim.rules, &mut sim.game, city, item).unwrap();
     let initial_food = sim.game.cities.get(city).unwrap().food;
