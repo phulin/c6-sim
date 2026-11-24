@@ -54,14 +54,31 @@ fn land_components(board: &Board) -> Vec<usize> {
     connected_landmasses(board).iter().map(Vec::len).collect()
 }
 
+fn starting_settler_plot(game: &Game, actor: PlayerId) -> PlotId {
+    let player = game.players.get(actor).unwrap();
+    assert_eq!(player.capital, None);
+    let start = player
+        .units
+        .iter()
+        .map(|&id| game.units.get(id).unwrap())
+        .find(|unit| unit.kind == "settler")
+        .unwrap()
+        .plot;
+    assert_eq!(
+        game.systems.culture.people_effects.starting_plots[&actor],
+        start
+    );
+    start
+}
+
 fn assert_balanced_starts(rules: &Ruleset, game: &Game, count: usize) {
     let mut starts = Vec::new();
-    for (_, player) in game
+    for (actor, _) in game
         .players
         .iter()
         .filter(|(_, p)| matches!(p.kind, PlayerKind::Major | PlayerKind::CityState))
     {
-        let start = game.units.get(player.units[0]).unwrap().plot;
+        let start = starting_settler_plot(game, actor);
         assert!(game.board.has_river(start));
         assert!(is_passable_land(game.board.get(start).unwrap()));
         let ring = game.board.neighbors(start);
@@ -448,7 +465,7 @@ fn small_continents_has_playable_land_regions_and_smaller_offshore_islands() {
                     .players
                     .iter()
                     .filter(|(_, p)| matches!(p.kind, PlayerKind::Major | PlayerKind::CityState))
-                    .map(|(_, player)| game.units.get(player.units[0]).unwrap().plot)
+                    .map(|(actor, _)| starting_settler_plot(&game, actor))
                     .collect();
                 assert!(
                     continents
@@ -1022,7 +1039,10 @@ fn terra_places_major_land_starts_on_the_largest_landmass() {
                     assert!(mainland.contains(&unit.plot), "seed {seed}, {unit:?}");
                 }
             }
-            assert!(game.cities.iter().any(|(_, c)| overseas.contains(&c.plot)));
+            assert!(game.players.iter().any(|(actor, player)| {
+                player.kind == PlayerKind::CityState
+                    && overseas.contains(&starting_settler_plot(&game, actor))
+            }));
             assert_balanced_starts(&rules, &game, (major_players + city_states) as usize);
         }
     }
@@ -1052,7 +1072,10 @@ fn terra_returns_an_error_when_major_starts_do_not_fit_the_mainland() {
     )
     .unwrap();
     let overseas = &connected_landmasses(&game.board)[1];
-    assert!(game.cities.iter().any(|(_, c)| overseas.contains(&c.plot)));
+    assert!(game.players.iter().any(|(actor, player)| {
+        player.kind == PlayerKind::CityState
+            && overseas.contains(&starting_settler_plot(&game, actor))
+    }));
 }
 
 #[test]

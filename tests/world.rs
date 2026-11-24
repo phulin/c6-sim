@@ -1,16 +1,34 @@
 use c6_sim::{
-    Simulator,
+    Command, Simulator,
     content::stock_ruleset,
     culture::Class,
     diplomacy::Quest,
     ids::*,
     model::*,
+    policy::{NpcPolicy, Policy},
     query,
     rng::{Rng, RngStreams},
+    rules::Ruleset,
     setup::{GameConfig, new_game},
     visibility,
 };
 use std::sync::Arc;
+
+#[path = "support/city_state_opening.rs"]
+mod city_state_opening;
+use city_state_opening::found_city_state_capital;
+
+fn founded_city_state_game(rules: &Ruleset) -> (Game, CityId) {
+    let game = new_game(rules, GameConfig::default()).unwrap();
+    let actor = game
+        .players
+        .iter()
+        .find_map(|(id, player)| (player.kind == PlayerKind::CityState).then_some(id))
+        .unwrap();
+    let mut sim = Simulator::new(Arc::new(rules.clone()), game).unwrap();
+    let city = found_city_state_capital(&mut sim, actor);
+    (sim.game, city)
+}
 
 #[test]
 fn seeded_setup_is_reproducible_with_map_and_research_streams() {
@@ -59,8 +77,8 @@ fn seeded_setup_is_reproducible_with_map_and_research_streams() {
 }
 
 #[test]
-fn major_starts_have_fertile_rings_and_both_units() {
-    let rules = stock_ruleset();
+fn ancient_starts_have_opening_units_and_city_states_found_on_their_turn() {
+    let rules = Arc::new(stock_ruleset());
     let mut saw_non_grassland_center = false;
     for seed in 0..16 {
         let game = new_game(
@@ -118,9 +136,68 @@ fn major_starts_have_fertile_rings_and_both_units() {
             starts.push(start);
         }
         assert_eq!(starts.len(), 4);
-        assert_eq!(game.cities.len(), 3);
+        assert!(game.cities.is_empty());
         assert!(game.world.camps.is_empty());
         assert!(game.systems.npc.spawn_new_camps);
+
+        let city_states: Vec<_> = game
+            .players
+            .iter()
+            .filter(|(_, player)| player.kind == PlayerKind::CityState)
+            .map(|(actor, player)| {
+                assert!(player.alive);
+                assert_eq!(player.capital, None);
+                assert_eq!(player.units.len(), 3);
+                let settler = player
+                    .units
+                    .iter()
+                    .copied()
+                    .find(|&unit| game.units.get(unit).unwrap().kind == "settler")
+                    .unwrap();
+                let start = game.units.get(settler).unwrap().plot;
+                assert_eq!(
+                    game.systems.culture.people_effects.starting_plots[&actor],
+                    start
+                );
+                for &unit in player.units.iter().filter(|&&unit| unit != settler) {
+                    assert_eq!(game.units.get(unit).unwrap().kind, "warrior");
+                }
+                (actor, settler, start)
+            })
+            .collect();
+        assert_eq!(city_states.len(), 3);
+        let mut sim = Simulator::new(rules.clone(), game).unwrap();
+        for actor in (0..4).map(PlayerId) {
+            for command in [
+                Command::ChooseResearch {
+                    technology: "pottery".into(),
+                },
+                Command::ChooseCivic {
+                    civic: "code_of_laws".into(),
+                },
+                Command::EndTurn,
+            ] {
+                sim.execute(actor, command).unwrap();
+            }
+        }
+        let mut npc = NpcPolicy::new(seed);
+        for (index, (actor, settler, start)) in city_states.into_iter().enumerate() {
+            assert_eq!((sim.game.turn, sim.game.active_player), (1, actor));
+            assert_eq!(sim.game.cities.len(), index);
+            assert_eq!(sim.game.players.get(actor).unwrap().capital, None);
+            let action = npc
+                .choose_view(&sim.player_view().unwrap())
+                .unwrap()
+                .unwrap();
+            assert!(
+                matches!(action, Command::FoundCity { settler: chosen, .. } if chosen == settler)
+            );
+            sim.execute(actor, action).unwrap();
+            let capital = sim.game.players.get(actor).unwrap().capital.unwrap();
+            assert_eq!(sim.game.cities.get(capital).unwrap().plot, start);
+            assert!(!sim.game.units.contains(settler));
+            sim.execute(actor, Command::EndTurn).unwrap();
+        }
     }
     assert!(saw_non_grassland_center);
 }
@@ -172,7 +249,7 @@ fn visibility_contacts_use_unit_detection_and_stable_first_viewer_order() {
     let mut rules = stock_ruleset();
     // Keep the scout from initiating contact while it is two tiles away.
     rules.units.get_mut("scout").unwrap().sight = 1;
-    let mut game = new_game(
+    let game = new_game(
         &rules,
         GameConfig {
             major_players: 2,
@@ -185,9 +262,10 @@ fn visibility_contacts_use_unit_detection_and_stable_first_viewer_order() {
     let first = PlayerId(0);
     let second = PlayerId(1);
     let city_state = PlayerId(2);
-    let city_state_player = game.players.get(city_state).unwrap();
-    let scout = city_state_player.units[0];
-    let capital = city_state_player.capital.unwrap();
+    let mut sim = Simulator::new(Arc::new(rules), game).unwrap();
+    let capital = found_city_state_capital(&mut sim, city_state);
+    let Simulator { rules, mut game } = sim;
+    let scout = game.players.get(city_state).unwrap().units[0];
     let center = game.cities.get(capital).unwrap().plot;
     let initial_viewer = game
         .board
@@ -214,6 +292,13 @@ fn visibility_contacts_use_unit_detection_and_stable_first_viewer_order() {
     }
     game.systems.geography = Default::default();
     game.systems.diplomacy.first_meet_envoys.clear();
+    game.systems
+        .diplomacy
+        .city_states
+        .get_mut(&city_state)
+        .unwrap()
+        .quests
+        .clear();
     for (_, player) in game.players.iter_mut() {
         player.met.clear();
         player.envoys.clear();
@@ -315,13 +400,8 @@ fn invalid_generation_config_is_an_error() {
 #[test]
 fn derived_economy_obeys_catalog_and_active_modifiers() {
     let rules = stock_ruleset();
-    let mut game = new_game(&rules, GameConfig::default()).unwrap();
-    let (city, owner) = game
-        .cities
-        .iter()
-        .next()
-        .map(|(id, c)| (id, c.owner))
-        .unwrap();
+    let (mut game, city) = founded_city_state_game(&rules);
+    let owner = game.cities.get(city).unwrap().owner;
     game.cities.get_mut(city).unwrap().amenities_bonus = 1;
     let before = query::city_yields(&rules, &game, city);
     let housing = query::housing(&rules, &game, city);
@@ -340,8 +420,15 @@ fn derived_economy_obeys_catalog_and_active_modifiers() {
         before.production + 100
     );
     game.players.get_mut(owner).unwrap().government = "monarchy".into();
-    game.players.get_mut(owner).unwrap().government_history = c6_sim::government::initial_history(&game.players.get_mut(owner).unwrap().government);
-    game.players.get_mut(owner).unwrap().last_adopted_government_by_tier = c6_sim::government::initial_tier_history(&rules, &game.players.get_mut(owner).unwrap().government);
+    game.players.get_mut(owner).unwrap().government_history =
+        c6_sim::government::initial_history(&game.players.get_mut(owner).unwrap().government);
+    game.players
+        .get_mut(owner)
+        .unwrap()
+        .last_adopted_government_by_tier = c6_sim::government::initial_tier_history(
+        &rules,
+        &game.players.get_mut(owner).unwrap().government,
+    );
     // Monarchy has no flat Housing grant in a city without operational walls.
     assert_eq!(query::housing(&rules, &game, city), housing);
     let center = game
@@ -383,8 +470,7 @@ fn derived_economy_obeys_catalog_and_active_modifiers() {
 #[test]
 fn theater_adjacency_counts_actual_wonder_tiles_and_respects_placement() {
     let mut rules = stock_ruleset();
-    let mut game = new_game(&rules, GameConfig::default()).unwrap();
-    let city = game.cities.ids().next().unwrap();
+    let (mut game, city) = founded_city_state_game(&rules);
     let center = game.cities.get(city).unwrap().plot;
     let neighbors = game.board.neighbors(center);
     for n in &neighbors {
@@ -401,7 +487,9 @@ fn theater_adjacency_counts_actual_wonder_tiles_and_respects_placement() {
     game.board.get_mut(wonder).unwrap().wonder = Some("pyramids".into());
     assert_eq!(
         query::district_adjacency(&rules, &game, center, "theater_square"),
-        rules.districts["theater_square"].adjacency.scale_percent(200)
+        rules.districts["theater_square"]
+            .adjacency
+            .scale_percent(200)
     );
     assert_eq!(
         query::tile_yields(&rules, &game, wonder),
@@ -513,15 +601,14 @@ fn completed_trade_routes_stop_income_and_keep_the_live_trader() {
 fn trade_capacity_applies_global_and_active_local_sources_once() {
     use c6_sim::modifier::{Condition, Effect, Modifier, Target};
     let mut rules = stock_ruleset();
-    let mut game = new_game(&rules, GameConfig::default()).unwrap();
-    let (city, owner) = game
-        .cities
-        .iter()
-        .next()
-        .map(|(id, c)| (id, c.owner))
-        .unwrap();
+    let (mut game, city) = founded_city_state_game(&rules);
+    let owner = game.cities.get(city).unwrap().owner;
     assert_eq!(query::trade_capacity(&rules, &game, owner), 0);
-    game.players.get_mut(owner).unwrap().civics.insert("foreign_trade".into());
+    game.players
+        .get_mut(owner)
+        .unwrap()
+        .civics
+        .insert("foreign_trade".into());
     assert_eq!(query::trade_capacity(&rules, &game, owner), 1);
     // A synthetic global modifier isolates accumulation from named policy balance.
     game.players
@@ -614,8 +701,15 @@ fn trade_capacity_applies_global_and_active_local_sources_once() {
     game.players.get_mut(owner).unwrap().modifiers.clear();
     game.players.get_mut(owner).unwrap().policies.clear();
     game.players.get_mut(owner).unwrap().government = "chiefdom".into();
-    game.players.get_mut(owner).unwrap().government_history = c6_sim::government::initial_history(&game.players.get_mut(owner).unwrap().government);
-    game.players.get_mut(owner).unwrap().last_adopted_government_by_tier = c6_sim::government::initial_tier_history(&rules, &game.players.get_mut(owner).unwrap().government);
+    game.players.get_mut(owner).unwrap().government_history =
+        c6_sim::government::initial_history(&game.players.get_mut(owner).unwrap().government);
+    game.players
+        .get_mut(owner)
+        .unwrap()
+        .last_adopted_government_by_tier = c6_sim::government::initial_tier_history(
+        &rules,
+        &game.players.get_mut(owner).unwrap().government,
+    );
     assert_eq!(query::trade_capacity(&rules, &game, owner), 1);
     game.players
         .get_mut(owner)
@@ -639,13 +733,8 @@ fn trade_capacity_applies_global_and_active_local_sources_once() {
 fn unit_modifiers_include_owned_wonders_and_unpillaged_buildings_once() {
     use c6_sim::modifier::{Condition, Effect, Modifier, Target};
     let mut rules = stock_ruleset();
-    let mut game = new_game(&rules, GameConfig::default()).unwrap();
-    let (city, owner) = game
-        .cities
-        .iter()
-        .next()
-        .map(|(id, c)| (id, c.owner))
-        .unwrap();
+    let (mut game, city) = founded_city_state_game(&rules);
+    let owner = game.cities.get(city).unwrap().owner;
     let unit = game.players.get(owner).unwrap().units[0];
     let baseline = query::unit_stats(&rules, &game, unit).unwrap().movement;
     rules
