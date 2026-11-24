@@ -721,12 +721,25 @@ fn neutralization_preserves_history_but_requires_recovery_then_external_assignme
     };
     let turns_until_due = due - s.game.turn;
     rounds(&mut s, turns_until_due);
+    // B's opening draws its city's border nomination before resolving the mission.
+    s.game.rng.gameplay = (0..1000)
+        .map(c6_sim::rng::Rng::stock_gameplay)
+        .find(|rng| {
+            let mut draws = rng.clone();
+            draws.next_u64();
+            draws.below(216).unwrap() == 215
+        })
+        .unwrap();
     end_active_turn(&mut s);
     assert_eq!((s.game.turn, s.game.active_player), (due, B));
-    s.game.rng.gameplay = (0..1000)
-        .map(c6_sim::rng::Rng::new)
-        .find(|rng| rng.clone().below(216).unwrap() == 215)
-        .unwrap();
+    assert_eq!(
+        s.game.systems.espionage.spies[&spy].status,
+        MissionState::Ready {
+            city: home,
+            owner: A,
+        }
+    );
+    assert!(governor(&s, GovernorKind::Victor).city.is_none());
     rounds(&mut s, 1);
     let g = governor(&s, GovernorKind::Victor);
     assert!(g.city.is_none());
