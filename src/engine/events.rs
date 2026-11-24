@@ -169,8 +169,8 @@ pub struct Flow {
     pub phase: ResolutionPhase,
     pub pending_events: std::collections::VecDeque<GameEvent>,
     /// Reports for boosts already credited by synchronous callbacks.
-    #[serde(skip)]
-    pub(crate) pending_research_boosts: Vec<&'static str>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub(crate) pending_research_boosts: Vec<String>,
 }
 
 pub fn emit_game_event(game: &mut Game, event: GameEvent) {

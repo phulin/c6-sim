@@ -1011,9 +1011,19 @@ fn pending_court_snapshot_envelope_restores_obligation_and_command_continuation(
         assert_eq!(restored.game.cities.get(target).unwrap().owner, E);
         assert_empty_free_cities(&restored.game, free);
         let unit = original.game.players.get(E).unwrap().units[0];
-        for command in [response, EngineCommand::SkipUnit { unit }] {
+        for (command, expected_boost_reports) in
+            [(response, 1), (EngineCommand::SkipUnit { unit }, 0)]
+        {
             let left = original.execute(E, command.clone()).unwrap();
             let right = restored.execute(E, command).unwrap();
+            assert_eq!(
+                right
+                    .events
+                    .iter()
+                    .filter(|event| event.as_str() == "Research boost: early_empire")
+                    .count(),
+                expected_boost_reports
+            );
             assert_eq!(
                 serde_json::to_value(left).unwrap(),
                 serde_json::to_value(right).unwrap()
@@ -1048,6 +1058,19 @@ fn pending_court_snapshot_envelope_restores_obligation_and_command_continuation(
         Simulator::from_snapshot_json(restored.rules.clone(), &restored.snapshot_json().unwrap())
             .unwrap();
     }
+}
+
+#[test]
+fn pending_research_boost_reports_round_trip_in_order() {
+    use c6_sim::engine::Flow;
+
+    let mut saved = serde_json::json!({"phase": "Decisions", "pending_events": []});
+    let legacy: Flow = serde_json::from_value(saved.clone()).unwrap();
+    assert_eq!(serde_json::to_value(legacy).unwrap(), saved);
+
+    saved["pending_research_boosts"] = serde_json::json!(["shipbuilding", "early_empire"]);
+    let restored: Flow = serde_json::from_value(saved.clone()).unwrap();
+    assert_eq!(serde_json::to_value(restored).unwrap(), saved);
 }
 
 #[test]

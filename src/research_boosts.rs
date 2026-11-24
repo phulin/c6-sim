@@ -703,7 +703,7 @@ fn grant_callback(rules: &Ruleset, game: &mut Game, owner: PlayerId, entry: cata
     if crate::research::grant_boost(rules, game, owner, entry.key, entry.kind)
         .expect("stock event trigger references known research")
     {
-        game.flow.pending_research_boosts.push(entry.key);
+        game.flow.pending_research_boosts.push(entry.key.to_owned());
     }
 }
 

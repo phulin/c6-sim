@@ -67,7 +67,7 @@ fn apply(
         if research::grant_boost(rules, game, owner, entry.key, entry.kind)
             .expect("unit event trigger references known research")
         {
-            game.flow.pending_research_boosts.push(entry.key);
+            game.flow.pending_research_boosts.push(entry.key.to_owned());
         }
     }
 }
