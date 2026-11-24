@@ -1164,11 +1164,17 @@ fn stock_escort_capture_respects_the_formation_civilian_slot() {
             target,
         }));
         assert!(sim.player_view().unwrap().allows(&capture).unwrap());
-        let route = EngineCommand::MoveTo {
-            unit: mover,
+        let route = |unit| EngineCommand::MoveTo {
+            unit,
             destination: to,
         };
-        for command in [capture, route] {
+        // The Warrior initiates direct melee. Issuing the route to its companion
+        // instead lets the formation capture through ordinary movement.
+        for (command, creates_replacement) in [
+            (capture, captures),
+            (route(mover), false),
+            (route(escort), captures),
+        ] {
             let mut result = Simulator {
                 rules: sim.rules.clone(),
                 game: sim.game.clone(),
@@ -1183,7 +1189,7 @@ fn stock_escort_capture_respects_the_formation_civilian_slot() {
                 .units
                 .iter()
                 .find(|(_, u)| u.owner == actor && u.plot == to && u.kind == "settler");
-            assert_eq!(replacement.is_some(), captures);
+            assert_eq!(replacement.is_some(), creates_replacement);
             if let Some((replacement, _)) = replacement {
                 assert_eq!(tactics::escort(&result.game, replacement), None);
             }

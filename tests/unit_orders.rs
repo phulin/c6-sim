@@ -3160,36 +3160,38 @@ fn move_to_escort_plans_with_its_members_and_attacks_with_its_issuer() {
 fn attack_enabled_move_to_uses_the_plot_order_for_an_exposed_great_person() {
     use c6_sim::culture::{Person, PersonLocation};
 
-    let (mut sim, line) = move_to_fixture();
-    let rival = PlayerId(1);
-    let [origin, destination, ..] = line;
-    let unit = add(&mut sim, OWNER, "warrior", origin);
-    sim.game.systems.culture.people.push(Person {
-        definition: "timur".into(),
-        owner: rival,
-        location: PersonLocation::OnMap {
-            plot: destination,
-            movement: MovementPoints::ONE,
-            embarked: false,
-        },
-        charges: 1,
-        activations: 0,
-        charge_grants: Default::default(),
-    });
-    let support = add(&mut sim, rival, "medic", destination);
-    sim.game.diplomacy.relation_mut(OWNER, rival).at_war = true;
-    visibility::refresh_visibility(&sim.rules, &mut sim.game);
+    for other_kind in ["medic", "builder"] {
+        let (mut sim, line) = move_to_fixture();
+        let rival = PlayerId(1);
+        let [origin, destination, ..] = line;
+        let unit = add(&mut sim, OWNER, "warrior", origin);
+        sim.game.systems.culture.people.push(Person {
+            definition: "timur".into(),
+            owner: rival,
+            location: PersonLocation::OnMap {
+                plot: destination,
+                movement: MovementPoints::ONE,
+                embarked: false,
+            },
+            charges: 1,
+            activations: 0,
+            charge_grants: Default::default(),
+        });
+        let other = add(&mut sim, rival, other_kind, destination);
+        sim.game.diplomacy.relation_mut(OWNER, rival).at_war = true;
+        visibility::refresh_visibility(&sim.rules, &mut sim.game);
 
-    sim.execute(OWNER, Command::MoveTo { unit, destination })
-        .unwrap();
+        sim.execute(OWNER, Command::MoveTo { unit, destination })
+            .unwrap();
 
-    assert_eq!(sim.game.units.get(unit).unwrap().plot, origin);
-    assert_eq!(sim.game.units.get(support).unwrap().plot, destination);
-    assert!(
-        !sim.game.systems.culture.people[0]
-            .on_map()
-            .is_some_and(|(plot, _)| plot == destination)
-    );
+        assert_eq!(sim.game.units.get(unit).unwrap().plot, origin);
+        assert_eq!(sim.game.units.get(other).unwrap().plot, destination);
+        assert!(
+            !sim.game.systems.culture.people[0]
+                .on_map()
+                .is_some_and(|(plot, _)| plot == destination)
+        );
+    }
 }
 
 #[test]
