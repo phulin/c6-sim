@@ -1,8 +1,8 @@
-use super::{RandomPolicy, StockPolicy, run_self_play_with_action_budget};
+use super::{RandomPolicy, StockPolicy, execute_policy_decision, run_self_play_with_action_budget};
 use crate::{
-    engine::{Command, Error, Simulator},
+    engine::{Command, Currency, Error, Simulator},
     ids::PlayerId,
-    model::{Phase, PlayerKind, Victory, VictoryKind},
+    model::{Phase, PlayerKind, Production, Victory, VictoryKind},
     rng::Rng,
     rules::Ruleset,
     setup::{GameConfig, new_game},
@@ -109,6 +109,58 @@ fn live_stock_choices_replay_self_play() {
     assert_eq!(
         manual.snapshot_json().unwrap(),
         replay.snapshot_json().unwrap()
+    );
+}
+
+#[test]
+fn self_play_recovers_only_the_stock_unit_deployment_rejection() {
+    let rules = Arc::new(Ruleset::stock());
+    let game = new_game(&rules, GameConfig::default()).unwrap();
+    let mut sim = Simulator::new(rules, game).unwrap();
+    let actor = sim.game.active_player;
+    let mut policy = RandomPolicy::new(17);
+    let city = loop {
+        let view = sim.player_view().unwrap();
+        if let Some((id, _)) = view.owned_cities().next() {
+            break id;
+        }
+        let command = policy.choose_stock_view(&view).unwrap().unwrap();
+        sim.execute(actor, command).unwrap();
+    };
+    let center = sim.game.cities.get(city).unwrap().plot;
+    let (warrior, _) = sim
+        .game
+        .units
+        .iter()
+        .find(|(_, unit)| unit.owner == actor && unit.kind == "warrior")
+        .unwrap();
+    sim.game.units.get_mut(warrior).unwrap().plot = center;
+    sim.game
+        .players
+        .get_mut(actor)
+        .unwrap()
+        .gold
+        .set_cents(100_000);
+
+    let purchase = Command::Purchase {
+        city,
+        item: Production::Unit("scout".into()),
+        currency: Currency::Gold,
+    };
+    assert_eq!(
+        sim.validate(actor, &purchase),
+        Err(Error::Invalid("no room for purchased unit".into()))
+    );
+    let mut session = sim.decision_session();
+    let before = serde_json::to_value(session.game()).unwrap();
+    assert_eq!(
+        execute_policy_decision(&mut session, actor, purchase.clone()),
+        Ok(false)
+    );
+    assert_eq!(serde_json::to_value(session.game()).unwrap(), before);
+    assert_eq!(
+        execute_policy_decision(&mut session, PlayerId(u32::MAX), purchase),
+        Err(Error::WrongPlayer)
     );
 }
 

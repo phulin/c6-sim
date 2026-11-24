@@ -8,9 +8,9 @@ mod required;
 mod tests;
 pub use npc::NpcPolicy;
 
-use crate::engine::{Command, Error, Simulator};
+use crate::engine::{Command, DecisionSession, Error, Simulator};
 use crate::ids::PlayerId;
-use crate::model::{Phase, PlayerKind};
+use crate::model::{Phase, PlayerKind, Production};
 use crate::player_view::PlayerView;
 use crate::rng::Rng;
 use serde::{Deserialize, Serialize};
@@ -261,9 +261,11 @@ fn run_self_play_inner(
         let command = command.ok_or_else(|| {
             format!("policy has no legal action at turn {turn} player {player:?}")
         })?;
-        session
-            .execute(player, command)
-            .map_err(|e| e.to_string())?;
+        if !execute_policy_decision(&mut session, player, command).map_err(|e| e.to_string())? {
+            // Both stock policies record a purchase on selection. The next
+            // choice excludes that purchase and still uses the activation budget.
+            continue;
+        }
         actions += 1;
         if safety_limit.is_some_and(|limit| actions > limit) {
             return Err("self-play action safety limit reached".into());
@@ -284,4 +286,28 @@ fn run_self_play_inner(
         cities: game.cities.len(),
         units: game.units.len(),
     })
+}
+
+fn execute_policy_decision(
+    session: &mut DecisionSession<'_>,
+    player: PlayerId,
+    command: Command,
+) -> Result<bool, Error> {
+    let stock_unit_purchase = session.game().ruleset_id == crate::content::STOCK_RULESET_ID
+        && matches!(
+            command,
+            Command::Purchase {
+                item: Production::Unit(_),
+                ..
+            }
+        );
+    match session.execute(player, command) {
+        Ok(_) => Ok(true),
+        Err(Error::Invalid(reason))
+            if stock_unit_purchase && reason == "no room for purchased unit" =>
+        {
+            Ok(false)
+        }
+        Err(error) => Err(error),
+    }
 }
