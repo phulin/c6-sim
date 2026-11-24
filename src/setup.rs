@@ -626,16 +626,15 @@ pub fn new_game_with_roster(
     let research_layout = crate::research::layout::generate(rules, &mut rng.gameplay)?;
     let wrap_x = !inland_sea && config.map_profile != MapProfile::TiltedAxis;
     let mut board = Board::new(config.width, config.height, wrap_x, Plot::default());
-    let stock_pangaea = map_profiles::generate_stock_pangaea(
-        &mut board,
-        &config,
-        rules.id == crate::content::STOCK_RULESET_ID,
-    );
-    let has_stock_coast = stock_pangaea.is_some();
+    let stock_rules = rules.id == crate::content::STOCK_RULESET_ID;
+    let stock_pangaea = map_profiles::generate_stock_pangaea(&mut board, &config, stock_rules);
+    let stock_continents =
+        map_profiles::generate_stock_continents(&mut board, &config, stock_rules);
+    let has_stock_coast = stock_pangaea.is_some() || stock_continents.is_some();
     let (mask, snow_line, continent_stamps, volcanoes, duel_geography) =
         if let Some(pangaea) = stock_pangaea {
             let snow_line = pangaea.duel_geography.is_none().then(|| {
-                map_options::place_pangaea_vegetation(
+                map_options::place_vegetation_on_stock_terrain(
                     &mut board,
                     &config,
                     pangaea.temperature,
@@ -649,6 +648,14 @@ pub fn new_game_with_roster(
                 Some(pangaea.volcanoes),
                 pangaea.duel_geography,
             )
+        } else if let Some((land, temperature)) = stock_continents {
+            let snow_line = map_options::place_vegetation_on_stock_terrain(
+                &mut board,
+                &config,
+                temperature,
+                &mut rng.map,
+            );
+            (land, Some(snow_line), None, None, None)
         } else {
             let mask = map_profiles::generate_land_mask(&board, &mut rng.map, &config);
             let snow_line = map_options::generate_terrain(&mut board, &mask, &config, &mut rng.map);

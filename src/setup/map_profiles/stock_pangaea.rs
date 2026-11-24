@@ -6,7 +6,7 @@ mod floodplains;
 mod lakes;
 mod rivers;
 
-use super::{DuelPangaeaGeography, SeaLevel, StockPangaea, largest_landmass};
+use super::{DuelPangaeaGeography, SeaLevel, StockPangaea, has_stock_dimensions, largest_landmass};
 use crate::{
     geography::{ContinentId, ContinentStamp, lake_from_water_knowledge},
     hex::{Board, Hex},
@@ -50,18 +50,6 @@ impl MapOptions {
             water_percent,
         }
     }
-}
-
-fn has_stock_dimensions(board: &Board, size: MapSize) -> bool {
-    let dimensions = match size {
-        MapSize::Duel => (44, 26),
-        MapSize::Tiny => (60, 38),
-        MapSize::Small => (74, 46),
-        MapSize::Standard => (84, 54),
-        MapSize::Large => (96, 60),
-        MapSize::Huge => (106, 66),
-    };
-    board.wrap_x && (board.width, board.height) == dimensions
 }
 
 fn accepted_land(board: &Board, rng: &mut Rng, water_percent: u8) -> Vec<bool> {
@@ -325,7 +313,6 @@ impl ReliefSettings {
         lower_mountains_on_coast: true,
     };
 
-    #[cfg(test)]
     pub(super) const CONTINENTS: Self = Self {
         ridge_height_weight: 5,
         mountain_percent: 92,

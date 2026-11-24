@@ -289,7 +289,7 @@ fn vegetation(
     }
 }
 
-pub(super) fn place_pangaea_vegetation(
+pub(super) fn place_vegetation_on_stock_terrain(
     board: &mut Board,
     config: &GameConfig,
     temperature: Temperature,

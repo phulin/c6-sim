@@ -1,9 +1,8 @@
-use super::GameConfig;
-use crate::{geography::ContinentStamp, hex::Board, ids::PlotId, rng::Rng};
+use super::{GameConfig, Temperature};
+use crate::{geography::ContinentStamp, hex::Board, ids::PlotId, model::MapSize, rng::Rng};
 use serde::{Deserialize, Serialize};
 use std::{collections::BTreeMap, ops::Range, str::FromStr};
 
-#[cfg(test)]
 mod stock_continents;
 mod stock_pangaea;
 
@@ -104,6 +103,18 @@ pub(super) struct DuelPangaeaGeography {
     pub ice_melt_phases: BTreeMap<PlotId, u8>,
 }
 
+fn has_stock_dimensions(board: &Board, size: MapSize) -> bool {
+    let dimensions = match size {
+        MapSize::Duel => (44, 26),
+        MapSize::Tiny => (60, 38),
+        MapSize::Small => (74, 46),
+        MapSize::Standard => (84, 54),
+        MapSize::Large => (96, 60),
+        MapSize::Huge => (106, 66),
+    };
+    board.wrap_x && (board.width, board.height) == dimensions
+}
+
 pub(super) fn generate_stock_pangaea(
     board: &mut Board,
     config: &GameConfig,
@@ -114,6 +125,22 @@ pub(super) fn generate_stock_pangaea(
     } else {
         None
     }
+}
+
+pub(super) fn generate_stock_continents(
+    board: &mut Board,
+    config: &GameConfig,
+    stock_rules: bool,
+) -> Option<(Vec<bool>, Temperature)> {
+    if !stock_rules
+        || config.map_profile != MapProfile::Continents
+        || !has_stock_dimensions(board, config.map_size)
+    {
+        return None;
+    }
+    let mut rng = Rng::stock_gameplay(config.map_seed.unwrap_or(config.seed));
+    let (stage, _) = stock_continents::generate_base_terrain(board, &mut rng, config);
+    Some((stage.land, stage.temperature))
 }
 
 pub(super) fn generate_land_mask(board: &Board, rng: &mut Rng, config: &GameConfig) -> Vec<bool> {

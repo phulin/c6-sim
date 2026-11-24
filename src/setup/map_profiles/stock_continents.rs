@@ -18,7 +18,7 @@ const RIDGE_PLATES: usize = 4;
 pub(super) struct LandStage {
     pub(super) land: Vec<bool>,
     pub(super) temperature: Temperature,
-    pub(super) world_age: u8,
+    world_age: u8,
 }
 
 pub(super) fn generate_base_terrain(
@@ -74,7 +74,7 @@ fn add_lonely_mountains(board: &Board, relief: &mut [Relief], rng: &mut Rng, wor
     }
 }
 
-pub(super) fn generate_land(board: &Board, rng: &mut Rng, config: &GameConfig) -> LandStage {
+fn generate_land(board: &Board, rng: &mut Rng, config: &GameConfig) -> LandStage {
     let temperature = match config.temperature {
         Temperature::Random => [Temperature::Hot, Temperature::Standard, Temperature::Cold]
             [rng.native_below(3) as usize],
@@ -475,5 +475,67 @@ mod tests {
                 [19, 6, 1]
             ]
         );
+    }
+
+    #[test]
+    fn new_game_keeps_stock_continents_land_and_coast() {
+        let config = GameConfig {
+            seed: 591945,
+            map_seed: Some(917431),
+            width: 84,
+            height: 54,
+            major_players: 8,
+            city_states: 0,
+            natural_wonder_pool: Some(Vec::new()),
+            ..GameConfig::default()
+        };
+        let rules = crate::content::stock_ruleset();
+        let game = crate::setup::new_game(&rules, config).unwrap();
+        let plots = &game.board.plots;
+        assert_eq!(
+            hash(
+                plots
+                    .iter()
+                    .map(|plot| u8::from(!crate::query::is_water(plot)))
+            ),
+            0xcb891372,
+        );
+        assert_eq!(
+            hash(
+                plots
+                    .iter()
+                    .map(|plot| u8::from(plot.terrain == Terrain::Coast))
+            ),
+            0xf5a8d042,
+        );
+        assert_eq!(
+            game.units
+                .iter()
+                .filter(|(_, unit)| unit.kind == "settler")
+                .count(),
+            8
+        );
+    }
+
+    #[test]
+    fn stock_continents_declines_authored_rules_and_custom_boards() {
+        let config = GameConfig {
+            width: 84,
+            height: 54,
+            ..GameConfig::default()
+        };
+        for (stock_rules, width, wrap_x) in [(false, 84, true), (true, 83, true), (true, 84, false)]
+        {
+            let mut board = Board::new(width, 54, wrap_x, Plot::default());
+            assert!(
+                super::super::generate_stock_continents(&mut board, &config, stock_rules).is_none()
+            );
+            assert!(
+                board
+                    .plots
+                    .iter()
+                    .all(|plot| plot.terrain == Terrain::Grassland)
+            );
+        }
     }
 }
