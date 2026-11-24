@@ -557,7 +557,11 @@ fn cultural_expansion_escalates_and_serializes_without_changing_civic_progress()
     let civic = game.players.get(actor).unwrap().civic_research.clone();
     let rng = game.rng.clone();
     let expected = economy::next_border_tile(&rules, &game, city).unwrap();
-    economy::advance_borders(&rules, &mut game, city, 1000);
+    let events = economy::advance_borders(&rules, &mut game, city, 1000);
+    assert_eq!(
+        events.first(),
+        Some(&format!("City {} expanded to plot {}", city.0, expected.0))
+    );
     let c = game.cities.get(city).unwrap();
     assert_eq!(c.territory.len(), before.len() + 1);
     for p in c.territory.difference(&before) {
@@ -730,14 +734,14 @@ fn blocked_cultural_expansion_spends_without_a_tile_counter_or_rng_change() {
         }
     }
     let territory = game.cities.get(city).unwrap().territory.clone();
-    let rng = game.rng.gameplay.clone();
+    let rng = game.rng.clone();
     assert_eq!(economy::next_border_tile(&rules, &game, city), None);
     assert!(economy::advance_borders(&rules, &mut game, city, 2500).is_empty());
     let state = &game.systems.city_economy.cities[&city];
     assert_eq!(state.border_culture, BorderCulture::from_hundredths(1500));
     assert_eq!(state.culture_tiles, 0);
     assert_eq!(game.cities.get(city).unwrap().territory, territory);
-    assert_eq!(game.rng.gameplay, rng);
+    assert_eq!(game.rng, rng);
 }
 
 #[test]

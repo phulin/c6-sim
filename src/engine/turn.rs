@@ -1062,14 +1062,14 @@ fn settle_cities(
         } else {
             yields.culture
         };
-        let border_events = crate::city_economy::settle_borders(rules, game, id, culture);
+        let borders = crate::city_economy::settle_borders(rules, game, id, culture);
         let amenities_changed = crate::resources::reconcile_luxury_amenities(rules, game);
         let loyalty_before = game.cities.get(id).map(City::loyalty_units);
         let loyalty_transfer =
             crate::diplomacy::record_city_loyalty_with_food(rules, game, id, food);
         let loyalty_changed = game.cities.get(id).map(City::loyalty_units) != loyalty_before;
         // Changed Loyalty can affect Amenity allocation through conditional modifiers.
-        if !border_events.is_empty()
+        if borders.claimed_plot.is_some()
             || amenities_changed
             || loyalty_changed
             || loyalty_transfer.is_some()
@@ -1077,7 +1077,7 @@ fn settle_cities(
             cached = Default::default();
             queries.invalidate_amenities();
         }
-        events.extend(border_events);
+        events.extend(borders.events);
         loyalty_transfers.extend(loyalty_transfer);
         crate::city_economy::assign_citizens(rules, game, id);
         if !game.flow.pending_events.is_empty() {

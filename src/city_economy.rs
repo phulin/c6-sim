@@ -1324,11 +1324,17 @@ pub fn advance_borders(
     city: CityId,
     culture_yield: i32,
 ) -> Vec<String> {
-    let events = settle_borders(rules, game, city, culture_yield);
-    if !events.is_empty() || !uses_stored_workforce(rules) {
+    let settlement = settle_borders(rules, game, city, culture_yield);
+    if settlement.claimed_plot.is_some() || !uses_stored_workforce(rules) {
         assign_citizens(rules, game, city);
     }
-    events
+    settlement.events
+}
+
+#[derive(Default)]
+pub(crate) struct BorderSettlement {
+    pub(crate) claimed_plot: Option<PlotId>,
+    pub(crate) events: Vec<String>,
 }
 
 pub(crate) fn settle_borders(
@@ -1336,9 +1342,9 @@ pub(crate) fn settle_borders(
     game: &mut Game,
     city: CityId,
     culture_yield: i32,
-) -> Vec<String> {
+) -> BorderSettlement {
     let Some(c) = game.cities.get(city) else {
-        return vec![];
+        return BorderSettlement::default();
     };
     let owner = c.owner;
     if game
@@ -1347,7 +1353,7 @@ pub(crate) fn settle_borders(
         .is_some_and(|p| p.kind == PlayerKind::CityState)
         || !crate::congress::border_growth_allowed(game, owner)
     {
-        return vec![];
+        return BorderSettlement::default();
     }
     let modifier = i64::from(crate::religion::border_growth_percent(game, owner))
         + i64::from(crate::diplomacy::border_growth_percent(game, city));
@@ -1363,19 +1369,22 @@ pub(crate) fn settle_borders(
     let needed = border_culture_whole_threshold(s.culture_tiles, speed_percent)
         * i128::from(BorderCulture::UNITS_PER_CULTURE);
     if i128::from(s.border_culture.raw_q8) < needed {
-        return vec![];
+        return BorderSettlement::default();
     }
     s.border_culture.raw_q8 -= needed as i64;
 
     let Some(plot) = draw_border_tile(rules, game, city) else {
-        return vec![];
+        return BorderSettlement::default();
     };
     let reward = claim(rules, game, city, plot);
     let s = game.systems.city_economy.cities.get_mut(&city).unwrap();
     s.culture_tiles = s.culture_tiles.saturating_add(1);
     let mut events = vec![format!("City {} expanded to plot {}", city.0, plot.0)];
     events.extend(reward);
-    events
+    BorderSettlement {
+        claimed_plot: Some(plot),
+        events,
+    }
 }
 pub fn research_progress_percent(rules: &Ruleset, player: &Player) -> i32 {
     let tech = player.technologies.len() as u64 * 100 / rules.technologies.len().max(1) as u64;
