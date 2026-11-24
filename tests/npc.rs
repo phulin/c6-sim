@@ -558,7 +558,7 @@ fn growth_purchase_free_expansion_and_culture_bombs_redeem_the_same_village() {
         .unwrap()
         .gold
         .set_cents(original_gold);
-    sim.game.rng.gameplay = Rng::stock_gameplay(40);
+    sim.game.rng.gameplay = Rng::stock_gameplay(44);
     let mut territorial_rng = sim.game.rng.clone();
     territorial_rng.gameplay.next_u64(); // Culture border selection.
     let mut direct_rng = sim.game.rng.clone();
@@ -618,7 +618,7 @@ fn territorial_village_rewards_have_no_visitor_and_continue_after_ancient() {
     // Extra Production makes this plot win even after reseeding the gameplay RNG.
     sim.game.board.get_mut(village).unwrap().hills = true;
     npc::place_village(&mut sim.game, village).unwrap();
-    let scout = unit(&mut sim.game, actor, "scout", PlotId(130));
+    let scout = unit(&mut sim.game, actor, "scout", village);
     sim.game.units.get_mut(scout).unwrap().hp = 50;
     sim.game.rng.gameplay = Rng::new(37);
     let mut by_unit = sim.game.clone();
@@ -632,13 +632,23 @@ fn territorial_village_rewards_have_no_visitor_and_continue_after_ancient() {
     assert_eq!(by_unit.units.get(scout).unwrap().experience, 15);
 
     let original_units = sim.game.units.iter().count();
+    let original_population = sim.game.cities.get(city).unwrap().population;
+    let original_gold = sim.game.players.get(actor).unwrap().gold.cents();
     let score = sim.game.players.get(actor).unwrap().era_score;
     sim.game.rng.gameplay = Rng::stock_gameplay(10);
     city_economy::grant_border_tiles(&sim.rules, &mut sim.game, city, 1);
     assert!(!sim.game.systems.npc.villages.contains(&village));
     assert_eq!(sim.game.units.get(scout).unwrap().hp, 50);
     assert_eq!(sim.game.units.get(scout).unwrap().experience, 0);
-    assert_eq!(sim.game.units.iter().count(), original_units + 1);
+    assert_eq!(sim.game.units.iter().count(), original_units);
+    assert_eq!(
+        sim.game.cities.get(city).unwrap().population,
+        original_population
+    );
+    assert_eq!(
+        sim.game.players.get(actor).unwrap().gold.cents(),
+        original_gold + 4_000
+    );
     assert_eq!(sim.game.players.get(actor).unwrap().era_score, score);
     assert!(village_moments(&sim.game).is_empty());
 }

@@ -481,9 +481,9 @@ fn first_stock_callback_wins_even_if_a_later_candidate_has_a_lower_player_id() {
     let [defender, conqueror] = [PlayerId(0), PlayerId(1)];
     let founder = defender;
     let (mut sim, target, own, _, _) = fortified_sites::fixture();
-    // The flattened map still has generated Tribal Villages in the NPC state.
-    // A population reward during starter tile claims can notify Religion early.
+    let village = PlotId(32);
     sim.game.systems.npc.villages.clear();
+    c6_sim::npc::place_village(&mut sim.game, village).unwrap();
     let survivor = fortified_sites::city(&mut sim.game, defender.0, PlotId(131));
     for (actor, city) in [(defender, target), (conqueror, own)] {
         let player = sim.game.players.get_mut(actor).unwrap();
@@ -517,6 +517,8 @@ fn first_stock_callback_wins_even_if_a_later_candidate_has_a_lower_player_id() {
             fortified_sites::attack(attacker, AttackTarget::City(target), AttackMode::Melee),
         )
         .unwrap();
+    assert_eq!(sim.game.board.get(village).unwrap().owner, Some(conqueror));
+    assert!(!sim.game.systems.npc.villages.contains(&village));
     assert!(sim.game.systems.pending_captures.contains_key(&target));
     assert_eq!(report.next_player, None);
     let discovered = systems::victories(&sim.rules, &sim.game);

@@ -180,6 +180,7 @@ fn eligible_rewards(
     use {Grant::Fixed, RewardCategory::*};
     let p = game.players.get(actor).expect("validated reward recipient");
     let cities = city_order(game, actor, plot);
+    let stock = rules.id == crate::content::STOCK_RULESET_ID;
     let speed = crate::environment::speed_percent(game);
     let mut out = BTreeMap::<_, Vec<_>>::new();
     let mut add = |category, weight, minimum_turn, grant| {
@@ -198,11 +199,7 @@ fn eligible_rewards(
         }
         for (amount, weight, turn) in [(100i32, 15, 60u32), (60, 30, 40), (20, 55, 20)] {
             let cents = amount.saturating_mul(speed as i32);
-            let cents = if rules.id == crate::content::STOCK_RULESET_ID {
-                cents / 100 * 100
-            } else {
-                cents
-            };
+            let cents = if stock { cents / 100 * 100 } else { cents };
             add(Faith, weight, turn, Fixed(Reward::Faith(cents)));
         }
         if crate::culture::can_create_relic(game, actor, Some(city)) {
@@ -215,15 +212,29 @@ fn eligible_rewards(
                 },
             );
         }
-        add(Survivors, 40, 0, Fixed(Reward::Population { city }));
-        if let Some(grant) = reward_unit(rules, game, actor, &cities, "builder") {
-            add(Survivors, 35, 0, grant);
-        }
-        if let Some(grant) = reward_unit(rules, game, actor, &cities, "trader") {
-            add(Survivors, 25, 15, grant);
-        }
-        if let Some(grant) = reward_unit(rules, game, actor, &cities, "recon") {
-            add(Military, 35, 0, grant);
+        if !stock || visitor.is_some() {
+            let population_city = visitor
+                .filter(|_| stock)
+                .map(|unit| game.units.get(unit).expect("validated reward unit").plot)
+                .filter(|&unit_plot| unit_plot != plot)
+                .map_or(city, |unit_plot| city_order(game, actor, unit_plot)[0]);
+            add(
+                Survivors,
+                40,
+                0,
+                Fixed(Reward::Population {
+                    city: population_city,
+                }),
+            );
+            if let Some(grant) = reward_unit(rules, game, actor, &cities, "builder") {
+                add(Survivors, 35, 0, grant);
+            }
+            if let Some(grant) = reward_unit(rules, game, actor, &cities, "trader") {
+                add(Survivors, 25, 15, grant);
+            }
+            if let Some(grant) = reward_unit(rules, game, actor, &cities, "recon") {
+                add(Military, 35, 0, grant);
+            }
         }
         if !free_technologies(rules, game, actor).is_empty() {
             add(Science, 15, 50, Grant::Technology);
@@ -492,6 +503,79 @@ fn settle_village(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn stock_village_rewards_requiring_a_unit_are_only_available_to_a_visitor() {
+        let mut rules = Ruleset::stock();
+        let mut game = crate::setup::new_game(&rules, crate::setup::GameConfig::default()).unwrap();
+        game.turn = 20;
+        let actor = game.active_player;
+        game.units = Default::default();
+        let player = game.players.get_mut(actor).unwrap();
+        player.units.clear();
+        player.civics.insert("foreign_trade".into());
+        let [village, near_village, near_visitor, visitor_plot] = [0, 1, 10, 11].map(PlotId);
+        for tile in &mut game.board.plots {
+            *tile = crate::model::Plot {
+                terrain: crate::model::Terrain::Grassland,
+                ..Default::default()
+            };
+        }
+        let [village_city, visitor_city] = [near_village, near_visitor].map(|plot| {
+            let city = game.cities.insert(crate::model::City {
+                owner: actor,
+                plot,
+                territory: [plot].into(),
+                ..Default::default()
+            });
+            game.players.get_mut(actor).unwrap().cities.push(city);
+            let tile = game.board.get_mut(plot).unwrap();
+            tile.city = Some(city);
+            tile.owner = Some(actor);
+            city
+        });
+        let visitor = game.units.insert(crate::model::Unit {
+            owner: actor,
+            kind: "warrior".into(),
+            plot: visitor_plot,
+            hp: 50,
+            ..Default::default()
+        });
+        game.players.get_mut(actor).unwrap().units.push(visitor);
+
+        use RewardCategory::*;
+        let claimed = eligible_rewards(&rules, &game, actor, None, village);
+        assert!(!claimed.contains_key(&Survivors));
+        assert!(!claimed.contains_key(&Military));
+        assert!(claimed.contains_key(&Gold));
+
+        let visited = eligible_rewards(&rules, &game, actor, Some(visitor), village);
+        let survivors = &visited[&Survivors];
+        assert!(matches!(
+            survivors.as_slice(),
+            [
+                (40, Grant::Fixed(Reward::Population { city })),
+                (35, Grant::Unit { kind: builder, .. }),
+                (25, Grant::Unit { kind: trader, .. }),
+            ] if *city == visitor_city && builder == "builder" && trader == "trader"
+        ));
+        let military = &visited[&Military];
+        assert!(matches!(
+            military.as_slice(),
+            [
+                (35, Grant::Unit { kind: scout, .. }),
+                (20, Grant::Experience { unit: xp_unit, .. }),
+                (25, Grant::Fixed(Reward::Heal { unit: heal_unit })),
+            ] if scout == "scout" && *xp_unit == visitor && *heal_unit == visitor
+        ));
+
+        rules.id = "authored".into();
+        let claimed = eligible_rewards(&rules, &game, actor, None, village);
+        assert!(matches!(
+            &claimed[&Survivors][0].1,
+            Grant::Fixed(Reward::Population { city }) if *city == village_city
+        ));
+    }
 
     #[test]
     fn stock_village_faith_is_whole_and_bypasses_anarchy() {
