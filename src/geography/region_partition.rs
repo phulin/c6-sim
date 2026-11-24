@@ -1,15 +1,13 @@
 //! Region flood fill during map setup.
-use super::map_regions::{Area, AreaId, MapRegion, MapRegionId, Partition};
+use super::{
+    chokepoints::ChokepointLine,
+    map_regions::{Area, AreaId, MapRegion, MapRegionId, Partition},
+};
 use crate::{
     hex::{Board, Hex, HexGeometry},
     ids::PlotId,
 };
 use std::collections::{BTreeMap, BTreeSet};
-
-pub(crate) struct ChokepointLine {
-    pub(crate) endpoints: [PlotId; 2],
-    pub(crate) interior: BTreeSet<PlotId>,
-}
 
 /// Build a setup-only partition from Area labels present only on passable land.
 pub(crate) fn build(
@@ -172,7 +170,10 @@ impl Segment {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::model::{Plot, Terrain};
+    use crate::{
+        geography::{State, chokepoints::Chokepoints as ChokepointHistory, map_areas},
+        model::{Plot, Terrain},
+    };
 
     const GEOMETRY_WIDTH: u32 = 4;
 
@@ -327,6 +328,93 @@ mod tests {
         );
         assert_eq!(partition.areas[&shared_area].size, 2);
         assert!(partition.validate(&board).is_ok());
+    }
+
+    #[test]
+    fn captured_areas_and_chokepoint_history_build_a_saved_region_partition() {
+        let water = Plot {
+            terrain: Terrain::Coast,
+            ..Plot::default()
+        };
+        let mut board = Board::new(5, 4, true, water);
+        let [west, east, left, middle, right, south] = [0, 4, 11, 12, 13, 17].map(PlotId);
+        for plot in [west, east, left, middle, right, south] {
+            board.get_mut(plot).unwrap().terrain = Terrain::Grassland;
+        }
+        let assignment = map_areas::assign(&board, &BTreeMap::new()).unwrap();
+        let passable_land = assignment.passable_land_areas();
+        // Later terrain changes leave the captured passable land and Area sizes intact.
+        board.get_mut(middle).unwrap().terrain = Terrain::Mountain;
+
+        let geometry = HexGeometry::new(board.width, board.height, board.wrap_x).unwrap();
+        let segment = [PlotId(10), PlotId(14)];
+        let mut chokepoints = ChokepointHistory::default();
+        chokepoints.analyze(geometry, |plot| assignment.area_at(plot), [segment]);
+        assert_eq!(
+            chokepoints.lines,
+            [chokepoint(segment, [left, middle, right])]
+        );
+        assert_eq!(chokepoints.active, [left, middle, right, segment[1]].into());
+
+        let partition = build(
+            &board,
+            &passable_land,
+            assignment.areas.clone(),
+            &chokepoints.lines,
+            &chokepoints.active,
+        );
+        assert_eq!(
+            partition.plot_regions,
+            [
+                (west, MapRegionId(0)),
+                (east, MapRegionId(1)),
+                (left, MapRegionId(2)),
+                (middle, MapRegionId(2)),
+                (right, MapRegionId(2)),
+                (south, MapRegionId(3)),
+            ]
+            .into()
+        );
+        assert_eq!(
+            partition
+                .regions
+                .iter()
+                .map(|region| region.area)
+                .collect::<Vec<_>>(),
+            [
+                Some(AreaId(0)),
+                Some(AreaId(0)),
+                Some(AreaId(11)),
+                Some(AreaId(11))
+            ]
+        );
+        assert_eq!(partition.areas[&AreaId(0)].size, 2);
+        assert_eq!(partition.areas[&AreaId(11)].size, 4);
+
+        chokepoints.analyze(geometry, |plot| assignment.area_at(plot), []);
+        assert_eq!(
+            chokepoints.lines,
+            [chokepoint(segment, [left, middle, right])]
+        );
+        assert!(chokepoints.active.is_empty());
+        let merged = build(
+            &board,
+            &passable_land,
+            assignment.areas,
+            &chokepoints.lines,
+            &chokepoints.active,
+        );
+        assert_eq!(merged.regions.len(), 3);
+        assert_eq!(merged.plot_regions[&south], merged.plot_regions[&middle]);
+
+        let state = State {
+            map_regions: Some(partition.clone()),
+            ..State::default()
+        };
+        let saved = serde_json::to_vec(&state).unwrap();
+        let restored: State = serde_json::from_slice(&saved).unwrap();
+        assert_eq!(restored.map_regions.as_ref(), Some(&partition));
+        assert!(restored.map_regions.unwrap().validate(&board).is_ok());
     }
 
     #[test]

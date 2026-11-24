@@ -1,4 +1,4 @@
-//! Map Regions and their associated passable Areas as recorded during map setup.
+//! Map Regions and Area sizes recorded during map setup.
 use crate::{hex::Board, ids::PlotId};
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
@@ -8,7 +8,7 @@ use std::collections::BTreeMap;
 #[serde(transparent)]
 pub struct MapRegionId(pub u32);
 
-/// Stable ID within a map's passable Areas.
+/// Stable ID within a map's Areas.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
 #[serde(transparent)]
 pub struct AreaId(pub u32);
@@ -70,7 +70,7 @@ impl Partition {
         let mut remaining = board.plots.len();
         for area in self.areas.values() {
             if area.size == 0 || area.size > remaining {
-                return Err("invalid passable Area size".into());
+                return Err("invalid Area size".into());
             }
             remaining -= area.size;
         }
