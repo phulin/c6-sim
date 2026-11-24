@@ -222,7 +222,7 @@ pub(crate) fn release_plan(game: &mut Game, city: CityId, plan: &CanalPlan) {
             })
         {
             game.board.get_mut(side.plot).unwrap().district = None;
-            game.districts.remove(id);
+            game.remove_district(id);
             game.cities
                 .get_mut(city)
                 .unwrap()

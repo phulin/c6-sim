@@ -787,10 +787,11 @@ pub(crate) fn on_hostile_unit_entry(
                     .units
                     .get(v.kind.as_str())
                     .is_some_and(|d| d.class == UnitClass::Support)
-                    || matches!(
-                        v.kind.as_str(),
-                        "naturalist" | "archaeologist" | "rock_band"
-                    ))
+                    || !stock
+                        && matches!(
+                            v.kind.as_str(),
+                            "naturalist" | "archaeologist" | "rock_band"
+                        ))
         })
         .map(|(id, _)| id)
         .collect();
@@ -936,6 +937,7 @@ pub(crate) use repair::{pillage_building, repair_building_prerequisites_met};
 mod coastal;
 pub(crate) use coastal::{Plan as CoastalRaidPlan, prepare as prepare_coastal_raid};
 mod civilian_actions;
+pub(crate) mod civilian_retreat;
 pub(crate) use civilian_actions::{
     CapturePlan as CivilianCapturePlan, prepare_capture as prepare_civilian_capture,
     stock_escort_can_enter_civilian_tile, stock_replacement_slot_open,

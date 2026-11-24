@@ -110,11 +110,12 @@ pub(crate) fn place_wonder(
         status: ConstructionStatus::Placed,
         admitted_feature,
     };
+    let owner = game.cities.get(city).unwrap().owner;
+    game.register_wonder_district(owner, plot);
     assert!(
         game.world.wonder_sites.insert(plot, site).is_none(),
         "validated unoccupied wonder site"
     );
-    let owner = game.cities.get(city).unwrap().owner;
     let road = crate::RouteTier::for_era(game.players.get(owner).unwrap().era);
     if !preserve_feature {
         crate::vegetation::set_feature(game, plot, None);
@@ -208,6 +209,9 @@ pub(crate) fn placed_wonder_site_removed(game: &mut Game, plot: PlotId) {
 }
 
 fn remove_wonder_site(game: &mut Game, plot: PlotId) {
+    if let Some(site) = game.world.wonder_sites.get(&plot) {
+        game.forget_wonder_district(site.city, plot);
+    }
     let Some(site) = game.world.wonder_sites.remove(&plot) else {
         return;
     };
@@ -231,12 +235,13 @@ fn remove_wonder_site(game: &mut Game, plot: PlotId) {
 
 /// The caller owns order removal and destruction of any incomplete Canal districts.
 pub(super) fn remove_placed_wonder_marker(game: &mut Game, plot: PlotId) {
-    if game
+    if let Some(site) = game
         .world
         .wonder_sites
         .get(&plot)
-        .is_some_and(|site| site.status == ConstructionStatus::Placed)
+        .filter(|site| site.status == ConstructionStatus::Placed)
     {
+        game.forget_wonder_district(site.city, plot);
         game.world.wonder_sites.remove(&plot);
     }
 }

@@ -401,6 +401,19 @@ fn add_stacking_city(game: &mut Game, owner: PlayerId, plot: PlotId) -> CityId {
     city
 }
 
+fn add_retreat_city(game: &mut Game, owner: PlayerId, plot: PlotId) -> CityId {
+    let city = add_stacking_city(game, owner, plot);
+    let center = game.districts.insert(District {
+        city,
+        kind: "city_center".into(),
+        plot,
+        ..District::default()
+    });
+    game.cities.get_mut(city).unwrap().districts.push(center);
+    game.board.get_mut(plot).unwrap().district = Some(center);
+    city
+}
+
 #[test]
 fn admiral_transfer_requires_a_free_maritime_slot_and_city_center_origin() {
     use c6_sim::engine::Simulator;
@@ -635,8 +648,8 @@ fn foreign_people_are_visible_only_in_sight_and_retreat_on_hostile_entry() {
     game.active_player = actor;
     let home = game.cities.get(capital).unwrap().plot;
     let fallback_plot = PlotId(90);
-    add_stacking_city(&mut game, owner, fallback_plot);
-    stacking_unit(&mut game, owner, "builder", home);
+    add_retreat_city(&mut game, owner, fallback_plot);
+    stacking_unit(&mut game, actor, "warrior", home);
     let target = PlotId(66);
     let writer = person(&mut game, "homer", target);
     let warrior = stacking_unit(&mut game, actor, "warrior", PlotId(67));
@@ -3061,7 +3074,7 @@ fn borrowed_transfer_uses_a_linked_prophets_unit_charge() {
 fn hostile_entry_retreats_linked_prophet_and_mobile_person_without_capture() {
     let (rules, mut game, city) = fixture();
     let fallback_plot = PlotId(90);
-    add_stacking_city(&mut game, PlayerId(0), fallback_plot);
+    add_retreat_city(&mut game, PlayerId(0), fallback_plot);
     game.diplomacy.relation_mut(PlayerId(0), PlayerId(1)).at_war = true;
     let abstract_person = person(&mut game, "homer", PlotId(66));
     let prophet_person = person(&mut game, "confucius", PlotId(66));
@@ -3127,7 +3140,7 @@ fn hostile_entry_retreats_linked_prophet_and_mobile_person_without_capture() {
     );
     assert_eq!(
         culture::person_position(&game, prophet_person),
-        Some((fallback_plot, c6_sim::MovementPoints::ZERO))
+        Some((destination, c6_sim::MovementPoints::ZERO))
     );
     assert_eq!(
         game.systems.culture.people[prophet_person as usize].location,
@@ -3154,6 +3167,116 @@ fn hostile_entry_retreats_linked_prophet_and_mobile_person_without_capture() {
         culture::PersonLocation::Retired
     );
     assert!(!game.units.contains(prophet));
+}
+
+#[test]
+fn stock_land_move_retreats_naturalist_archaeologist_and_rock_band() {
+    use c6_sim::{
+        MovementPoints,
+        engine::{Command as EngineCommand, Simulator},
+    };
+
+    let owner = PlayerId(0);
+    let actor = PlayerId(1);
+    let from = PlotId(67);
+    let target = PlotId(66);
+    let fallback = PlotId(90);
+    for kind in ["naturalist", "archaeologist", "rock_band"] {
+        let (rules, mut game, home) = fixture();
+        game.active_player = actor;
+        game.diplomacy.relation_mut(actor, owner).at_war = true;
+        add_retreat_city(&mut game, owner, fallback);
+        // A foreign resident blocks the nearer City Center.
+        let center = game.cities.get(home).unwrap().plot;
+        stacking_unit(&mut game, PlayerId(2), "builder", center);
+        stacking_unit(&mut game, owner, "builder", fallback);
+        let victim = stacking_unit(&mut game, owner, kind, target);
+        if kind == "archaeologist" {
+            let theater = district(&game, home, "theater_square");
+            game.districts
+                .get_mut(theater)
+                .unwrap()
+                .buildings
+                .install("archaeological_museum".into());
+            game.systems
+                .culture
+                .archaeologist_museum
+                .insert(victim, home);
+            game.units.get_mut(victim).unwrap().charges = 3;
+        }
+        let attacker = stacking_unit(&mut game, actor, "warrior", from);
+        game.units.get_mut(attacker).unwrap().attacks_remaining = 1;
+        remember_stacking_map(&mut game, actor);
+        let mut sim = Simulator {
+            rules: rules.into(),
+            game,
+        };
+        let before = sim.game.units.get(victim).unwrap().clone();
+        let rng = sim.game.rng.clone();
+        let command = EngineCommand::MoveUnit {
+            unit: attacker,
+            to: target,
+        };
+        assert!(
+            sim.player_view().unwrap().allows(&command).unwrap(),
+            "{kind}"
+        );
+        sim.execute(actor, command).unwrap();
+        let retreated = sim.game.units.get(victim).unwrap();
+        assert_eq!(
+            (retreated.owner, retreated.plot, retreated.movement),
+            (owner, fallback, MovementPoints::ZERO),
+            "{kind}"
+        );
+        assert_eq!(retreated.charges, before.charges, "{kind}");
+        assert_eq!(sim.game.units.get(attacker).unwrap().plot, target);
+        assert_eq!(
+            sim.game.systems.culture.archaeologist_museum.get(&victim),
+            (kind == "archaeologist").then_some(&home)
+        );
+        assert_eq!(
+            serde_json::to_value(rng).unwrap(),
+            serde_json::to_value(&sim.game.rng).unwrap()
+        );
+    }
+}
+
+#[test]
+fn stock_great_admiral_can_retreat_to_a_water_park() {
+    let (rules, mut game, city) = fixture();
+    let owner = PlayerId(0);
+    let actor = PlayerId(1);
+    let origin = PlotId(66);
+    let park = PlotId(68);
+    let center = game.cities.get(city).unwrap().plot;
+    stacking_unit(&mut game, PlayerId(2), "scout", center);
+    for plot in [origin, park] {
+        game.board.get_mut(plot).unwrap().terrain = Terrain::Coast;
+    }
+    let id = game.districts.insert(District {
+        city,
+        kind: "water_park".into(),
+        plot: park,
+        ..District::default()
+    });
+    let state = game.cities.get_mut(city).unwrap();
+    state.districts.push(id);
+    state.territory.insert(park);
+    let tile = game.board.get_mut(park).unwrap();
+    tile.owner = Some(owner);
+    tile.district = Some(id);
+    let admiral = person(&mut game, "artemisia", origin);
+    game.diplomacy.relation_mut(owner, actor).at_war = true;
+
+    assert_eq!(
+        culture::on_hostile_person_entry(&rules, &mut game, actor, origin).len(),
+        1
+    );
+    assert_eq!(
+        culture::person_position(&game, admiral),
+        Some((park, c6_sim::MovementPoints::ZERO))
+    );
+    assert!(!game.systems.culture.people[admiral as usize].embarked(&game));
 }
 
 #[test]

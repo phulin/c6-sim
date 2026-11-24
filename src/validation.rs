@@ -72,6 +72,10 @@ pub fn validate_game(rules: &Ruleset, game: &Game) -> Result<(), String> {
     }
     crate::movement::portals::validate(rules, game)?;
     validate_entities(rules, game)?;
+    require(
+        game.district_owner_slots_valid(),
+        "invalid owner-local district roster",
+    )?;
     crate::ordinary_content::validate_plaza_state(rules, game)?;
     validate_world(rules, game)?;
     crate::npc::validate_state(game)?;

@@ -28,6 +28,8 @@ pub struct SystemsState {
     )]
     pub entity_knowledge: crate::visibility::intelligence::EntityKnowledge,
     pub district_pricing: crate::district_pricing::State,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(crate) district_owner_slots: Option<BTreeMap<PlayerId, crate::model::DistrictOwnerSlots>>,
     #[serde(default)]
     pub bankruptcy: crate::bankruptcy::State,
     #[serde(default)]

@@ -56,6 +56,18 @@ pub(crate) const DISTRICTS: &[&str] = &[
     "government_plaza", "water_park", "copacabana", "canal", "dam", "cothon", "suguba",
 ];
 
+/// Relative order of World Wonders in the verified ordinary Building rows.
+#[rustfmt::skip]
+pub(crate) const WONDERS: &[&str] = &[
+    "stonehenge", "hanging_gardens", "pyramids", "oracle", "great_lighthouse", "colossus", "petra",
+    "colosseum", "great_library", "mahabodhi_temple", "terracotta_army", "hagia_sophia", "alhambra",
+    "chichen_itza", "mont_st_michel", "venetian_arsenal", "great_zimbabwe", "forbidden_city",
+    "potala_palace", "ruhr_valley", "bolshoi_theatre", "oxford_university", "big_ben", "hermitage",
+    "eiffel_tower", "broadway", "cristo_redentor", "estadio_do_maracana", "sydney_opera_house",
+    "great_bath", "machu_picchu", "meenakshi_temple", "university_of_sankore", "orszaghaz",
+    "panama_canal", "golden_gate_bridge",
+];
+
 #[rustfmt::skip]
 pub(crate) const TECHNOLOGIES: &[&str] = &[
     "pottery", "animal_husbandry", "mining", "sailing", "astrology", "irrigation", "archery", "writing",

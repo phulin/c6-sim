@@ -724,6 +724,7 @@ impl CityTransfer {
                 crate::ordinary_content::policy_slots(rules, game, actor).ok(),
             )
         });
+        let previous_districts = stock.then(|| game.release_city_district_slots(city));
         crate::production::owner_changed(rules, game, city);
         let building_keys = crate::captured_infrastructure::apply(rules, game, normalization);
         let tunnels: Vec<_> = if rules.id == crate::content::STOCK_RULESET_ID {
@@ -801,6 +802,9 @@ impl CityTransfer {
         } else {
             None
         };
+        if let Some(districts) = previous_districts {
+            game.restore_city_district_slots(city, districts);
+        }
         crate::systems::retest_domination_after_city_change(game);
         if let Some(religion) = stock_religion {
             crate::geography::record_city_home_continent(game, city);
@@ -1018,6 +1022,9 @@ pub(crate) fn apply_city_raze(rules: &Ruleset, game: &mut Game, plan: CityRaze) 
     }
     let previous_slots = crate::ordinary_content::policy_slots(rules, game, owner).ok();
     crate::production::retire_active(rules, game, city);
+    if rules.id == crate::content::STOCK_RULESET_ID {
+        game.release_city_district_slots(city);
+    }
     lose_city(game, owner, city);
     crate::trade::city_removed(game, city);
     crate::culture::retire_city_archaeologists(rules, game, city);
@@ -1220,7 +1227,7 @@ fn clear_ownership_decisions(game: &mut Game, city: CityId) {
 
 /// Destroy one physical district and its site-owned state. No completion rewards.
 pub(crate) fn remove_district(rules: &Ruleset, game: &mut Game, id: DistrictId) {
-    let Some(district) = game.districts.remove(id) else {
+    let Some(district) = game.remove_district(id) else {
         return;
     };
     crate::ordinary_content::plaza_buildings_destroyed(rules, game, &district);

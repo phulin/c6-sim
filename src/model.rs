@@ -28,6 +28,8 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::num::NonZeroU32;
 use std::sync::Arc;
 
+mod district_slots;
+pub(crate) use district_slots::{DistrictOwnerSlots, DistrictSlotSite};
 mod shared;
 mod treasury;
 pub use shared::Shared;
@@ -2468,7 +2470,16 @@ impl Game {
         if let Some(names) = &self.systems.building_names {
             district.buildings.bind(names);
         }
-        self.districts.insert(district)
+        let owner = self.cities.get(district.city).map(|city| city.owner);
+        self.ensure_stock_district_slots();
+        let id = self.districts.insert(district);
+        if let (Some(owner), Some(slots)) = (owner, &mut self.systems.district_owner_slots) {
+            slots
+                .entry(owner)
+                .or_default()
+                .insert(DistrictSlotSite::District(id));
+        }
+        id
     }
 
     pub(crate) fn bind_district_kind(&self, kind: &mut DistrictKind) {

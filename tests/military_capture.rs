@@ -355,15 +355,10 @@ fn assert_city_capture_garrison_cleanup(attacker_kind: PlayerKind) {
         .position(|event| event == &format!("great person {prophet_definition} retreated"))
         .unwrap();
     assert!(replacement_failed < prophet_retreated);
-    // The first Prophet occupies the only retreat site when the Encampment is swept.
-    assert!(!builder_entered_last.game.units.contains(prophet));
-    let units = serde_json::to_value(&builder_entered_last.game.units).unwrap();
-    assert!(
-        units["owner_rosters"][defender.0.to_string()]["slots"]
-            .as_array()
-            .unwrap()
-            .iter()
-            .any(|slot| slot["id"] == prophet.0 && slot["unit"].is_object())
+    // A friendly Prophet can share the destination of a forced retreat.
+    assert_eq!(
+        builder_entered_last.game.units.get(prophet).unwrap().plot,
+        retreat_plot
     );
 }
 

@@ -3627,7 +3627,7 @@ pub(crate) fn person_step_cost(from: &Plot, to: &Plot, river: bool) -> crate::Mo
         )
     })
 }
-fn retreat_destination(
+fn authored_retreat_destination(
     rules: &Ruleset,
     game: &Game,
     owner: PlayerId,
@@ -3791,6 +3791,9 @@ pub(crate) fn retreat_city_garrison_unit(
     city: CityId,
     events: &mut Vec<String>,
 ) -> bool {
+    if rules.id == crate::content::STOCK_RULESET_ID {
+        return try_retreat_stock_unit(rules, game, id, Some(city), events);
+    }
     let unit = game.units.get(id).unwrap();
     let plot = unit.plot;
     match game
@@ -3815,6 +3818,8 @@ fn displace_people(
     plot: PlotId,
     surface: Option<bool>,
 ) -> Vec<String> {
+    let stock = rules.id == crate::content::STOCK_RULESET_ID;
+    // Standalone people retain their saved order and have no unit entry stamps.
     let affected: Vec<_> = game
         .systems
         .culture
@@ -3823,6 +3828,7 @@ fn displace_people(
         .enumerate()
         .filter(|(_, p)| {
             p.owner != actor
+                && (!stock || p.on_map().is_some())
                 && surface.is_none_or(|deck| match p.location {
                     PersonLocation::Unit(id) => game.units.get(id).is_some_and(|u| {
                         crate::bridges::deck_unit(rules, &u.kind, u.embarked) == deck
@@ -3844,6 +3850,10 @@ fn displace_people(
             retire_person(rules, game, index);
             events.push("great person removed: no city available for retreat".into());
         }
+    }
+    if stock {
+        displace_stock_civilians(rules, game, actor, plot, surface, &mut events);
+        return events;
     }
     // Imported or directly granted Prophets may predate a recruitment record.
     let prophets: Vec<_> = game
@@ -3875,6 +3885,76 @@ fn displace_people(
     events
 }
 
+fn displace_stock_civilians(
+    rules: &Ruleset,
+    game: &mut Game,
+    actor: PlayerId,
+    plot: PlotId,
+    surface: Option<bool>,
+    events: &mut Vec<String>,
+) {
+    for id in game
+        .units
+        .ids_at_plot_in_entry_order(plot)
+        .into_iter()
+        .rev()
+    {
+        let eligible = game.units.get(id).is_some_and(|unit| {
+            unit.hp > 0
+                && crate::tactics::civilian_retreat::eligible_kind(rules, &unit.kind)
+                && surface.is_none_or(|deck| {
+                    crate::bridges::deck_unit(rules, &unit.kind, unit.embarked) == deck
+                })
+                && crate::systems::is_at_war(game, unit.owner, actor)
+        });
+        if !eligible {
+            continue;
+        }
+        if !try_retreat_stock_unit(rules, game, id, None, events) {
+            let unit = game.units.get(id).unwrap();
+            events.push(format!(
+                "{} removed: no district available for retreat",
+                rules.units[unit.kind.as_str()].name
+            ));
+            let person = game
+                .systems
+                .culture
+                .people
+                .iter()
+                .position(|p| p.location == PersonLocation::Unit(id));
+            crate::lifecycle::remove_unit_with_delayed_owner_slot(rules, game, id);
+            if let Some(person) = person {
+                retire_person(rules, game, person);
+            }
+        }
+    }
+}
+
+fn try_retreat_stock_unit(
+    rules: &Ruleset,
+    game: &mut Game,
+    id: UnitId,
+    excluded_city: Option<CityId>,
+    events: &mut Vec<String>,
+) -> bool {
+    if !crate::tactics::civilian_retreat::try_retreat_unit(rules, game, id, excluded_city) {
+        return false;
+    }
+    let unit = game.units.get(id).unwrap();
+    let subject = game
+        .systems
+        .culture
+        .people
+        .iter()
+        .find(|person| person.location == PersonLocation::Unit(id))
+        .map_or_else(
+            || rules.units[unit.kind.as_str()].name.clone(),
+            |person| format!("great person {}", person.definition),
+        );
+    events.push(format!("{subject} retreated"));
+    true
+}
+
 fn try_retreat_person(
     rules: &Ruleset,
     game: &mut Game,
@@ -3884,14 +3964,21 @@ fn try_retreat_person(
     events: &mut Vec<String>,
 ) -> bool {
     let person = &game.systems.culture.people[index];
-    let Some(to) = retreat_destination(
-        rules,
-        game,
-        person.owner,
-        plot,
-        person_is_admiral(person),
-        excluded_city,
-    ) else {
+    let admiral = person_is_admiral(person);
+    let stock = rules.id == crate::content::STOCK_RULESET_ID;
+    let to = if stock {
+        crate::tactics::civilian_retreat::destination(
+            rules,
+            game,
+            person.owner,
+            plot,
+            if admiral { Domain::Sea } else { Domain::Land },
+            excluded_city,
+        )
+    } else {
+        authored_retreat_destination(rules, game, person.owner, plot, admiral, excluded_city)
+    };
+    let Some(to) = to else {
         return false;
     };
     if let PersonLocation::Unit(unit) = person.location {
@@ -3914,7 +4001,8 @@ fn try_retreat_unrecorded_prophet(
     events: &mut Vec<String>,
 ) -> bool {
     let owner = game.units.get(id).unwrap().owner;
-    let Some(to) = retreat_destination(rules, game, owner, plot, false, excluded_city) else {
+    let Some(to) = authored_retreat_destination(rules, game, owner, plot, false, excluded_city)
+    else {
         return false;
     };
     crate::tactics::detach_unit(rules, game, id);
