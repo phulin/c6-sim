@@ -464,6 +464,71 @@ fn a_visible_great_person_participates_in_direct_melee_defender_priority() {
 }
 
 #[test]
+fn stock_plot_melee_resolves_an_exposed_standalone_great_person() {
+    use c6_sim::culture::{Person, PersonLocation};
+    use c6_sim::engine::AttackMode;
+
+    for retreat in [true, false] {
+        let (rules, mut game) = fixture();
+        let actor = PlayerId(0);
+        let from = PlotId(0);
+        let to = game.board.neighbors(from)[0];
+        let home = PlotId((game.board.plots.len() - 1) as u32);
+        if retreat {
+            let city = city(&mut game, 1, home);
+            let center = game.districts.insert(District {
+                city,
+                kind: "city_center".into(),
+                plot: home,
+                ..District::default()
+            });
+            game.cities.get_mut(city).unwrap().districts.push(center);
+            game.board.get_mut(home).unwrap().district = Some(center);
+        }
+        let attacker = unit(&mut game, 0, "warrior", from, 53);
+        game.systems.culture.people.push(Person {
+            definition: "timur".into(),
+            owner: PlayerId(1),
+            location: PersonLocation::OnMap {
+                plot: to,
+                movement: c6_sim::MovementPoints::ONE,
+                embarked: false,
+            },
+            charges: 1,
+            activations: 0,
+            charge_grants: Default::default(),
+        });
+        c6_sim::visibility::refresh_visibility(&rules, &mut game);
+        let rng = game.rng.clone();
+        let mut sim = sim(rules, game);
+        let order = Command::Attack {
+            attacker,
+            mode: AttackMode::Melee,
+            target: AttackTarget::Plot(to),
+        };
+        let serialized = serde_json::to_vec(&order).unwrap();
+        let order = serde_json::from_slice(&serialized).unwrap();
+        let view = sim.player_view().unwrap();
+        assert!(view.allows(&order).unwrap());
+        assert!(view.action_space().unwrap().contains(&order));
+        sim.execute(actor, order).unwrap();
+
+        let fighting_unit = sim.game.units.get(attacker).unwrap();
+        assert_eq!(fighting_unit.plot, to);
+        assert_eq!(fighting_unit.hp, 53);
+        assert_eq!(fighting_unit.attacks_remaining, 1);
+        let person = &sim.game.systems.culture.people[0];
+        if retreat {
+            assert_eq!(person.on_map(), Some((home, c6_sim::MovementPoints::ZERO)));
+            assert_eq!(person.charges, 1);
+        } else {
+            assert_eq!(person.location, PersonLocation::Retired);
+        }
+        assert_eq!(sim.game.rng, rng);
+    }
+}
+
+#[test]
 fn a_direct_land_melee_attack_captures_an_exposed_builder() {
     let (rules, mut game) = fixture();
     let from = PlotId(0);
@@ -533,6 +598,13 @@ fn a_naval_defender_in_a_canal_preempts_a_land_melee_attack_on_support() {
         assert!(!simulator.player_view().unwrap().allows(&command).unwrap());
         assert!(simulator.validate(PlayerId(0), &command).is_err());
     }
+    let order = Command::Attack {
+        attacker,
+        mode: c6_sim::engine::AttackMode::Melee,
+        target: AttackTarget::Plot(to),
+    };
+    assert!(!simulator.player_view().unwrap().allows(&order).unwrap());
+    assert!(simulator.validate(PlayerId(0), &order).is_err());
 }
 
 #[test]

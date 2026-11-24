@@ -319,6 +319,32 @@ impl<'a> PolicyFacts<'a> {
                 self.player.visible.contains(&city.plot).then_some(city.hp)
             }
             AttackTarget::District(id) => self.foreign_fort_hp(id),
+            AttackTarget::Plot(_) => None,
+        }
+    }
+
+    pub(crate) fn plot_melee_defender(
+        &self,
+        attacker: UnitId,
+        plot: PlotId,
+    ) -> Option<crate::tactics::combat_assessment::DisclosedMeleeDefender> {
+        crate::tactics::combat_assessment::disclosed_plot_melee_defender(
+            self.rules,
+            self.game,
+            self.actor,
+            self.entities?,
+            attacker,
+            plot,
+        )
+    }
+
+    pub(crate) fn attacks_city(&self, attacker: UnitId, target: AttackTarget) -> bool {
+        match target {
+            AttackTarget::City(_) => true,
+            AttackTarget::Plot(plot) => self
+                .plot_melee_defender(attacker, plot)
+                .is_some_and(|defender| defender.city),
+            _ => false,
         }
     }
 }
@@ -361,9 +387,8 @@ impl PolicyFacts<'_> {
             match command {
                 Command::System(SystemCommand::Tactics(_)) => return Some(9500),
                 Command::Attack {
-                    target: AttackTarget::City(_),
-                    ..
-                } => return Some(0),
+                    attacker, target, ..
+                } if self.attacks_city(*attacker, *target) => return Some(0),
                 Command::MoveUnit { to, .. }
                     if self.known_plot(*to).is_some_and(|tile| {
                         tile.owner

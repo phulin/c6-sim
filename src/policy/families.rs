@@ -1910,6 +1910,7 @@ mod tests {
         let mut sim = optional_sim(0, false);
         let (attacker, target) = adjacent_enemy(&mut sim);
 
+        let plot = sim.game.units.get(target).unwrap().plot;
         let view = sim.player_view().unwrap();
         let mut stock = StockPolicy::Random(RandomPolicy::new(seed_for_previous_kind(&view, 2, 5)));
         let command = stock.choose_view(&view).unwrap().unwrap();
@@ -1918,7 +1919,7 @@ mod tests {
             Command::Attack {
                 mode: crate::engine::AttackMode::Melee,
                 attacker,
-                target: crate::engine::AttackTarget::Unit(target),
+                target: crate::engine::AttackTarget::Plot(plot),
             }
         );
         assert!(view.allows(&command).unwrap());

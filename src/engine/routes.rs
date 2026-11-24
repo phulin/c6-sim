@@ -5,7 +5,7 @@ use super::{
 };
 use crate::{
     content::STOCK_RULESET_ID,
-    engine::{AttackMode, Command, ObligationPriority},
+    engine::{AttackMode, AttackTarget, Command, ObligationPriority},
     ids::{PlayerId, PlotId, UnitId},
     model::{Game, Phase, StandingOrder},
     player_view::PlayerView,
@@ -298,7 +298,6 @@ pub(super) fn advance(
 fn prepare_melee<'r>(
     rules: &'r Ruleset,
     facts: Facts<'_>,
-    published: bool,
     attacker: UnitId,
     plot: PlotId,
 ) -> Option<(Command, PreparedAction<'r, Command>)> {
@@ -312,14 +311,9 @@ fn prepare_melee<'r>(
     {
         return None;
     }
-    let mut occupants = Vec::new();
-    facts.units_at_with_publication(rules, plot, published, |other| {
-        occupants.push(other);
-        false
-    });
     let command = Command::Attack {
         attacker,
-        target: facts.move_to_target(rules, mover, plot, &occupants)?,
+        target: AttackTarget::Plot(plot),
         mode: AttackMode::Melee,
     };
     let plan = actions::prepare(rules, game, facts.actor(), command.clone(), None).ok()?;
@@ -436,7 +430,7 @@ fn advance_stock_move(
             && to == destination
             && facts.visible(to)
             && game.board.distance(from, to) == Some(1)
-            && let Some((command, action)) = prepare_melee(rules, facts, published, id, to)
+            && let Some((command, action)) = prepare_melee(rules, facts, id, to)
         {
             let changes = publication.command(rules, game, actor, &command);
             publication.start(game, &changes);

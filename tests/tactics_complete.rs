@@ -1059,7 +1059,7 @@ fn direct_melee_uses_current_plot_entry_order_for_equal_strength_defenders() {
                 _ => vec![],
             })
             .collect();
-        assert_eq!(targets, [AttackTarget::Unit(selected)]);
+        assert_eq!(targets, [AttackTarget::Plot(to)]);
         assert!(view.allows(&attack(selected)).unwrap());
         assert!(sim.validate(actor, &attack(selected)).is_ok());
         assert!(!view.allows(&attack(other)).unwrap());

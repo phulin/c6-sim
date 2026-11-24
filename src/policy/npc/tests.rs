@@ -674,19 +674,21 @@ fn borrowed_raider_attacks_tie_in_attacker_and_target_order() {
         .into_iter()
         .find(|plot| neighbors.contains(plot) && *plot != neighbors[0])
         .unwrap();
-    let target = place_npc_unit(&mut sim, PlayerId(0), shared, "warrior", 25);
-    let second_target = place_npc_unit(&mut sim, PlayerId(0), neighbors[3], "warrior", 25);
+    place_npc_unit(&mut sim, PlayerId(0), shared, "warrior", 25);
+    place_npc_unit(&mut sim, PlayerId(0), neighbors[3], "warrior", 25);
     sim.game.players.get_mut(actor).unwrap().units.reverse();
     crate::visibility::refresh_visibility(&sim.rules, &mut sim.game);
     let attack = |attacker, target| Command::Attack {
         attacker,
         mode: AttackMode::Melee,
-        target: AttackTarget::Unit(target),
+        target: AttackTarget::Plot(target),
     };
+    let mut targets = [shared, neighbors[3]];
+    targets.sort_unstable();
     let tied = [
-        attack(first, target),
-        attack(first, second_target),
-        attack(second, target),
+        attack(first, targets[0]),
+        attack(first, targets[1]),
+        attack(second, shared),
     ];
     assert_ranked_choices(&sim, &tied);
     let view = sim.player_view().unwrap();
@@ -955,7 +957,7 @@ fn first_npc_session_uses_redacted_sight_after_authored_unit_changes() {
         &[Command::Attack {
             attacker,
             mode: crate::engine::AttackMode::Melee,
-            target: AttackTarget::Unit(new),
+            target: AttackTarget::Plot(neighbors[2]),
         }],
     );
 }

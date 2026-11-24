@@ -164,19 +164,19 @@ fn npc_attacks_visible_vulnerable_enemy() {
     let origin = PlotId(100);
     let attacker = add_unit(&mut sim, ACTOR, "warrior", origin, 100);
     let neighbors = sim.game.board.neighbors(origin);
-    let strong = add_unit(&mut sim, RIVAL, "warrior", neighbors[0], 90);
-    let weak = add_unit(&mut sim, RIVAL, "warrior", neighbors[1], 15);
-    let attack = |unit| Command::Attack {
+    add_unit(&mut sim, RIVAL, "warrior", neighbors[0], 90);
+    add_unit(&mut sim, RIVAL, "warrior", neighbors[1], 15);
+    let attack = |plot| Command::Attack {
         mode: AttackMode::Melee,
         attacker,
-        target: AttackTarget::Unit(unit),
+        target: AttackTarget::Plot(plot),
     };
     let view = sim.player_view().unwrap();
-    assert!(view.allows(&attack(strong)).unwrap());
-    assert!(view.allows(&attack(weak)).unwrap());
+    assert!(view.allows(&attack(neighbors[0])).unwrap());
+    assert!(view.allows(&attack(neighbors[1])).unwrap());
     assert_eq!(
         NpcPolicy::new(1).choose_view(&view).unwrap(),
-        Some(attack(weak))
+        Some(attack(neighbors[1]))
     );
 }
 
@@ -210,11 +210,11 @@ fn city_states_and_free_cities_do_not_conquer_other_cities() {
         let origin = PlotId(100);
         let attacker = add_unit(&mut sim, ACTOR, "warrior", origin, 100);
         let rival_plot = sim.game.board.neighbors(origin)[0];
-        let city = add_city(&mut sim, RIVAL, rival_plot);
+        add_city(&mut sim, RIVAL, rival_plot);
         let attack = Command::Attack {
             mode: AttackMode::Melee,
             attacker,
-            target: AttackTarget::City(city),
+            target: AttackTarget::Plot(rival_plot),
         };
         let view = sim.player_view().unwrap();
         assert!(view.allows(&attack).unwrap());

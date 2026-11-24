@@ -37,8 +37,16 @@ impl NpcPolicy {
                     10000
                 }
             }
-            Command::Attack { target, .. } => {
-                let hp = facts.attack_target_hp(*target).unwrap_or(200);
+            Command::Attack {
+                attacker, target, ..
+            } => {
+                let hp = match target {
+                    AttackTarget::Plot(plot) => facts
+                        .plot_melee_defender(*attacker, *plot)
+                        .and_then(|defender| defender.hp),
+                    target => facts.attack_target_hp(*target),
+                }
+                .unwrap_or(200);
                 9000 - i64::from(hp)
             }
             Command::System(crate::systems::SystemCommand::Tactics(command)) => {
@@ -164,9 +172,12 @@ impl NpcPolicy {
             Command::ChooseResearchDestination { kind, .. } => facts.needs_research(*kind),
             // City states defend their territory without conquering a second city.
             Command::Attack {
-                target: AttackTarget::City(_),
-                ..
-            } if matches!(facts.kind(), PlayerKind::CityState | PlayerKind::FreeCities) => false,
+                attacker, target, ..
+            } if matches!(facts.kind(), PlayerKind::CityState | PlayerKind::FreeCities)
+                && facts.attacks_city(*attacker, *target) =>
+            {
+                false
+            }
             _ => true,
         };
         useful && npc_unit_ready(facts, command)

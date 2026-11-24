@@ -816,6 +816,7 @@ impl<'g> PlayerView<'g> {
     }
 
     /// Tactical choices for one owned attacker, grouped by mode and availability.
+    /// Stock melee choices identify the destination plot, which selects the defender.
     pub fn attack_options(&self, attacker: UnitId) -> Vec<Family> {
         if !self.can_offer_attacks() {
             return Vec::new();
@@ -823,7 +824,8 @@ impl<'g> PlayerView<'g> {
         crate::tactics::attack_options(self.rules, self.game, self.actor, attacker)
     }
 
-    /// Availability of one attack against a currently observed target.
+    /// Availability of one attack against a currently observed target. A typed
+    /// stock melee target is eligible when it is the defender selected for its plot.
     pub fn attack_availability(
         &self,
         attacker: UnitId,

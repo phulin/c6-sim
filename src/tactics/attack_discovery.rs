@@ -1,5 +1,7 @@
 //! Local candidate selection before combat admission.
-use super::super::combat_assessment::{Assessment, CurrentTarget, Disclosed};
+use super::super::combat_assessment::{
+    Assessment, CurrentTarget, Disclosed, visible_melee_person_owner,
+};
 use crate::{
     action_space::{ActionFamily, AttackOptions, Availability, Family},
     engine::{AttackMode, AttackTarget},
@@ -20,9 +22,13 @@ pub(crate) fn attack_sight(
     target: AttackTarget,
 ) -> Option<Sight> {
     let disclosed = Disclosed::new(game, actor)?;
-    let target = disclosed.current(target)?;
     let assessment = Assessment::borrowed(rules, disclosed, attacker).ok()?;
-    assessment.mode(mode).ok()?.borrowed_target(target).ok()
+    assessment
+        .mode(mode)
+        .ok()?
+        .borrowed_attack(target)
+        .ok()
+        .map(|(sight, _)| sight)
 }
 
 pub(crate) fn attack_options(
@@ -57,42 +63,87 @@ pub(crate) fn attack_options_with_entities(
         };
         let board = &game.board;
         let mut targets = AttackTargets::default();
-        visit_plot_ranges(
-            board.width,
-            board.height,
-            board.wrap_x,
-            assessment.plot(),
-            mode_assessment.max_target_distance(),
-            |start, end| {
-                let units = disclosed
-                    .entities
-                    .units
-                    .current_in_plots(start, end)
-                    .map(|(id, unit)| (AttackTarget::Unit(id), CurrentTarget::Unit(id, unit)));
-                let cities = disclosed
-                    .entities
-                    .cities
-                    .current_in_plots(start, end)
-                    .map(|(id, city)| (AttackTarget::City(id), CurrentTarget::City(city)));
-                let districts = disclosed
-                    .entities
-                    .districts
-                    .current_in_plots(start, end)
-                    .map(|(id, site)| {
-                        (
-                            AttackTarget::District(id),
-                            CurrentTarget::District(id, site),
-                        )
-                    });
-                for (id, target) in units.chain(cities).chain(districts) {
-                    targets.record(id, mode_assessment.borrowed_target(target));
+        if mode_assessment.stock_plot_melee() {
+            for plot in board.neighbors(assessment.plot()) {
+                if !has_melee_contacts(disclosed, game, actor, plot) {
+                    continue;
                 }
-            },
-        );
+                let target = AttackTarget::Plot(plot);
+                targets.record(
+                    target,
+                    mode_assessment
+                        .borrowed_attack(target)
+                        .map(|(sight, _)| sight),
+                );
+            }
+        } else {
+            visit_plot_ranges(
+                board.width,
+                board.height,
+                board.wrap_x,
+                assessment.plot(),
+                mode_assessment.max_target_distance(),
+                |start, end| {
+                    let units = disclosed
+                        .entities
+                        .units
+                        .current_in_plots(start, end)
+                        .map(|(id, unit)| (AttackTarget::Unit(id), CurrentTarget::Unit(unit)));
+                    let cities = disclosed
+                        .entities
+                        .cities
+                        .current_in_plots(start, end)
+                        .map(|(id, city)| (AttackTarget::City(id), CurrentTarget::City(city)));
+                    let districts = disclosed
+                        .entities
+                        .districts
+                        .current_in_plots(start, end)
+                        .map(|(id, site)| {
+                            (
+                                AttackTarget::District(id),
+                                CurrentTarget::District(id, site),
+                            )
+                        });
+                    for (id, target) in units.chain(cities).chain(districts) {
+                        targets.record(id, mode_assessment.borrowed_target(target));
+                    }
+                },
+            );
+        }
         targets.sort();
         out.extend(targets.families(attacker, mode));
     }
     out
+}
+
+fn has_melee_contacts(
+    disclosed: Disclosed<'_>,
+    game: &Game,
+    actor: PlayerId,
+    plot: PlotId,
+) -> bool {
+    let hostile = |owner| crate::query::at_war(game, actor, owner);
+    disclosed
+        .entities
+        .current_units_at(plot)
+        .any(|(_, unit)| hostile(unit.owner))
+        || disclosed
+            .entities
+            .current_cities_at(plot)
+            .any(|(_, city)| hostile(city.owner))
+        || disclosed
+            .entities
+            .current_districts_at(plot)
+            .any(|(_, district)| hostile(district.owner))
+        || game
+            .systems
+            .culture
+            .people
+            .iter()
+            .enumerate()
+            .any(|(index, _)| {
+                visible_melee_person_owner(game, actor, index as u32, plot).is_some_and(hostile)
+            })
 }
 
 pub(crate) fn attack_availability(sight: Sight) -> Option<Availability> {
@@ -128,9 +179,11 @@ impl AttackTargets {
                 AttackTarget::Unit(id) => (0, id.0),
                 AttackTarget::City(id) => (1, id.0),
                 AttackTarget::District(id) => (2, id.0),
+                AttackTarget::Plot(id) => (3, id.0),
             }
         }
         self.confirmed.sort_unstable_by_key(order);
+        self.confirmed.dedup();
         self.unconfirmed.sort_unstable_by_key(order);
     }
 

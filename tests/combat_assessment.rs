@@ -134,6 +134,14 @@ fn command(a: UnitId, b: UnitId, mode: AttackMode) -> Command {
     }
 }
 
+fn melee_plot(attacker: UnitId, plot: PlotId) -> Command {
+    Command::Attack {
+        attacker,
+        mode: AttackMode::Melee,
+        target: AttackTarget::Plot(plot),
+    }
+}
+
 fn assert_scoped_attacks_match_action_space(s: &Simulator, attacker: UnitId) {
     let view = s.player_view().unwrap();
     let borrowed = view.attack_options(attacker);
@@ -177,7 +185,11 @@ fn confirmed_sight_candidates_validate_and_execute_on_equivalent_states() {
         let (mut s, a, b) = arena(kind, distance);
         visibility::refresh_visibility(&s.rules, &mut s.game);
         assert_scoped_attacks_match_action_space(&s, a);
-        let expected = command(a, b, mode);
+        let expected = if mode == AttackMode::Melee {
+            melee_plot(a, s.game.units.get(b).unwrap().plot)
+        } else {
+            command(a, b, mode)
+        };
         let offered = attacks(&s);
         assert!(
             offered.iter().any(|(availability, c)| !matches!(
@@ -218,7 +230,7 @@ fn category_and_initiator_gates_are_shared() {
         visibility::refresh_visibility(&s.rules, &mut s.game);
         let c = command(a, b, AttackMode::Melee);
         assert_eq!(
-            attacks(&s).iter().any(|(_, offered)| offered == &c),
+            s.player_view().unwrap().allows(&c).unwrap(),
             allowed,
             "{kind}"
         );
@@ -238,10 +250,245 @@ fn category_and_initiator_gates_are_shared() {
             .unwrap()
             .class = class;
         let c = command(a, b, AttackMode::Melee);
-        assert!(!attacks(&s).iter().any(|(_, offered)| offered == &c));
+        assert!(attacks(&s).is_empty());
         assert!(s.validate(PlayerId(0), &c).is_err());
     }
 }
+#[test]
+fn stock_plot_melee_ranks_live_base_strength_before_wounds() {
+    let (mut sim, attacker, first) = arena("warrior", 1);
+    let actor = PlayerId(0);
+    let plot = sim.game.units.get(first).unwrap().plot;
+    sim.game.units.get_mut(first).unwrap().kind = "eagle_warrior".into();
+    let corps = unit(&sim.rules, &mut sim.game, 1, "warrior", plot);
+    sim.game.units.get_mut(corps).unwrap().hp = 1;
+    sim.game
+        .systems
+        .tactics
+        .units
+        .entry(corps)
+        .or_default()
+        .formation = 2;
+    visibility::refresh_visibility(&sim.rules, &mut sim.game);
+
+    let plot_order = melee_plot(attacker, plot);
+    assert_eq!(attacks(&sim).len(), 1);
+    assert_eq!(attacks(&sim)[0].1, plot_order);
+    assert!(
+        sim.validate(actor, &command(attacker, first, AttackMode::Melee))
+            .is_err()
+    );
+    assert!(
+        sim.validate(actor, &command(attacker, corps, AttackMode::Melee))
+            .is_ok()
+    );
+    sim.execute(actor, plot_order).unwrap();
+    assert!(!sim.game.units.contains(corps));
+    assert_eq!(sim.game.units.get(first).unwrap().hp, 100);
+}
+
+#[test]
+fn stock_plot_melee_keeps_first_armed_defender_on_a_tie_after_reload() {
+    let (mut sim, attacker, first) = arena("warrior", 1);
+    let actor = PlayerId(0);
+    let plot = sim.game.units.get(first).unwrap().plot;
+    let second = unit(&sim.rules, &mut sim.game, 1, "warrior", plot);
+    sim.game.units.get_mut(first).unwrap().hp = 1;
+    visibility::refresh_visibility(&sim.rules, &mut sim.game);
+
+    sim.game = serde_json::from_slice(&serde_json::to_vec(&sim.game).unwrap()).unwrap();
+    assert!(
+        sim.validate(actor, &command(attacker, first, AttackMode::Melee))
+            .is_ok()
+    );
+    assert!(
+        sim.validate(actor, &command(attacker, second, AttackMode::Melee))
+            .is_err()
+    );
+    sim.execute(actor, melee_plot(attacker, plot)).unwrap();
+    assert!(!sim.game.units.contains(first));
+    assert_eq!(sim.game.units.get(second).unwrap().hp, 100);
+}
+
+#[test]
+fn stock_plot_melee_does_not_rank_a_concealed_contact_from_last_seen_intelligence() {
+    let (mut sim, attacker, visible) = arena("warrior", 2);
+    let actor = PlayerId(0);
+    let origin = sim.game.units.get(attacker).unwrap().plot;
+    let plot = sim.game.units.get(visible).unwrap().plot;
+    let adjacent = sim
+        .game
+        .board
+        .neighbors(origin)
+        .into_iter()
+        .find(|&other| sim.game.board.distance(other, plot) == Some(1))
+        .unwrap();
+    let concealed = unit(&sim.rules, &mut sim.game, 1, "ranger", plot);
+    visibility::refresh_visibility(&sim.rules, &mut sim.game);
+    sim.game
+        .units
+        .get_mut(concealed)
+        .unwrap()
+        .promotions
+        .insert("camouflage".into());
+    let mut absent = Simulator {
+        rules: sim.rules.clone(),
+        game: sim.game.clone(),
+    };
+    absent.game.units.remove(concealed).unwrap();
+    absent
+        .game
+        .players
+        .get_mut(PlayerId(1))
+        .unwrap()
+        .units
+        .retain(|&id| id != concealed);
+    for world in [&mut sim, &mut absent] {
+        visibility::refresh_visibility(&world.rules, &mut world.game);
+        let entities = world.player_view().unwrap().entity_knowledge().unwrap();
+        assert!(entities.units.current(concealed).is_none());
+        assert!(entities.units.last_seen(concealed).is_some());
+
+        // The query uses published contacts even if the attacker's location changes
+        // before the next publication, which can reveal an adjacent concealed unit.
+        world.game.units.get_mut(attacker).unwrap().plot = adjacent;
+        let view = world.player_view().unwrap();
+        let plot_order = melee_plot(attacker, plot);
+        assert!(view.allows(&plot_order).unwrap());
+        assert_eq!(attacks(world)[0].1, plot_order);
+        assert!(
+            view.allows(&command(attacker, visible, AttackMode::Melee))
+                .unwrap()
+        );
+        assert!(
+            !view
+                .allows(&command(attacker, concealed, AttackMode::Melee))
+                .unwrap()
+        );
+    }
+    assert_eq!(attacks(&sim), attacks(&absent));
+
+    visibility::refresh_visibility(&sim.rules, &mut sim.game);
+    let visible_order = command(attacker, visible, AttackMode::Melee);
+    assert!(!sim.player_view().unwrap().allows(&visible_order).unwrap());
+    assert!(sim.validate(actor, &visible_order).is_err());
+    assert!(
+        sim.validate(actor, &command(attacker, concealed, AttackMode::Melee))
+            .is_ok()
+    );
+}
+
+#[test]
+fn stock_plot_targets_require_adjacent_melee_and_reject_authored_rules() {
+    let (mut sim, attacker, target) = arena("immortal", 1);
+    let actor = PlayerId(0);
+    let plot = sim.game.units.get(target).unwrap().plot;
+    let ranged = Command::Attack {
+        attacker,
+        mode: AttackMode::Ranged,
+        target: AttackTarget::Plot(plot),
+    };
+    let origin = sim.game.units.get(attacker).unwrap().plot;
+    for invalid in [
+        ranged,
+        melee_plot(attacker, origin),
+        melee_plot(attacker, PlotId(u32::MAX)),
+    ] {
+        assert!(!sim.player_view().unwrap().allows(&invalid).unwrap());
+        assert!(sim.validate(actor, &invalid).is_err());
+    }
+    Arc::make_mut(&mut sim.rules).id = "authored".into();
+    let invalid = melee_plot(attacker, plot);
+    assert!(!sim.player_view().unwrap().allows(&invalid).unwrap());
+    assert!(sim.validate(actor, &invalid).is_err());
+    assert!(
+        sim.validate(actor, &command(attacker, target, AttackMode::Melee))
+            .is_ok()
+    );
+}
+
+#[test]
+fn neutral_borders_are_checked_before_selecting_a_hostile_defender() {
+    let (mut sim, attacker, defender) = arena("warrior", 1);
+    let actor = PlayerId(0);
+    let plot = sim.game.units.get(defender).unwrap().plot;
+    let neutral = sim.game.players.insert(Player {
+        kind: PlayerKind::Major,
+        alive: true,
+        civics: ["early_empire".into()].into(),
+        ..Player::default()
+    });
+    sim.game.board.get_mut(plot).unwrap().owner = Some(neutral);
+    visibility::refresh_visibility(&sim.rules, &mut sim.game);
+
+    let order = melee_plot(attacker, plot);
+    assert!(!sim.player_view().unwrap().allows(&order).unwrap());
+    assert!(sim.validate(actor, &order).is_err());
+    sim.game
+        .players
+        .get_mut(neutral)
+        .unwrap()
+        .civics
+        .remove("early_empire");
+    assert!(sim.player_view().unwrap().allows(&order).unwrap());
+    assert!(sim.validate(actor, &order).is_ok());
+}
+
+#[test]
+fn a_neutral_district_checks_historical_defense_even_while_pillaged() {
+    let (mut sim, attacker, defender) = arena("warrior", 1);
+    let actor = PlayerId(0);
+    let plot = sim.game.units.get(defender).unwrap().plot;
+    let neutral = sim.game.players.insert(Player {
+        kind: PlayerKind::Major,
+        alive: true,
+        ..Player::default()
+    });
+    let city_plot = sim
+        .game
+        .board
+        .neighbors(plot)
+        .into_iter()
+        .find(|&other| other != sim.game.units.get(attacker).unwrap().plot)
+        .unwrap();
+    let city = sim.game.cities.insert(City {
+        owner: neutral,
+        founder: neutral,
+        plot: city_plot,
+        hp: 200,
+        ..City::default()
+    });
+    sim.game.players.get_mut(neutral).unwrap().cities.push(city);
+    let district = sim.game.districts.insert(District {
+        kind: "encampment".into(),
+        city,
+        plot,
+        pillaged: true,
+        ..District::default()
+    });
+    sim.game
+        .cities
+        .get_mut(city)
+        .unwrap()
+        .districts
+        .push(district);
+    let center = sim.game.board.get_mut(city_plot).unwrap();
+    center.city = Some(city);
+    center.owner = Some(neutral);
+    let tile = sim.game.board.get_mut(plot).unwrap();
+    tile.district = Some(district);
+    tile.owner = Some(neutral);
+    visibility::refresh_visibility(&sim.rules, &mut sim.game);
+
+    let order = melee_plot(attacker, plot);
+    assert!(sim.player_view().unwrap().allows(&order).unwrap());
+    assert!(sim.validate(actor, &order).is_ok());
+
+    sim.game.systems.tactics.strongest_melee.insert(neutral, 20);
+    assert!(!sim.player_view().unwrap().allows(&order).unwrap());
+    assert!(sim.validate(actor, &order).is_err());
+}
+
 #[test]
 fn hidden_changes_do_not_change_actor_attack_facts_or_consume_rng() {
     let (mut s, _, b) = arena("archer", 2);
@@ -420,6 +667,17 @@ fn borrowed_attacks_distinguish_a_city_and_its_fortified_district() {
                 .allows(&command(attacker, guard, AttackMode::Ranged))
                 .unwrap()
         );
+    }
+    let garrison = unit(&s.rules, &mut s.game, 1, "warrior", city_plot);
+    visibility::refresh_visibility(&s.rules, &mut s.game);
+    for (plot, defender) in [(city_plot, garrison), (site_plot, guard)] {
+        let plot_order = melee_plot(attacker, plot);
+        let forced_unit = command(attacker, defender, AttackMode::Melee);
+        let view = s.player_view().unwrap();
+        assert!(view.allows(&plot_order).unwrap());
+        assert!(!view.allows(&forced_unit).unwrap());
+        assert!(s.validate(PlayerId(0), &plot_order).is_ok());
+        assert!(s.validate(PlayerId(0), &forced_unit).is_err());
     }
     let mut ranged_attack = Simulator {
         rules: s.rules.clone(),

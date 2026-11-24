@@ -6,6 +6,8 @@ pub enum AttackTarget {
     Unit(UnitId),
     City(CityId),
     District(DistrictId),
+    /// Resolve the defender of an adjacent plot for an ordinary stock melee attack.
+    Plot(PlotId),
 }
 pub use crate::model::Production;
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]

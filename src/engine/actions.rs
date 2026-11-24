@@ -11,7 +11,10 @@ use crate::{
     rock_bands,
     rules::{Domain, Ruleset},
     systems::SystemCommand,
-    tactics::{CombatDamageRoll, combat_assessment::DirectMeleeCivilian},
+    tactics::{
+        CombatDamageRoll,
+        combat_assessment::{DirectMeleeCivilian, ResolvedAttackTarget},
+    },
 };
 use std::{borrow::Borrow, collections::BTreeSet};
 
@@ -32,6 +35,7 @@ fn require(ok: bool, message: &str) -> Result<(), String> {
 }
 fn target_data(game: &Game, target: &AttackTarget) -> Result<(PlayerId, PlotId, i32), String> {
     match target {
+        AttackTarget::Plot(_) => unreachable!("plot targets are resolved before combat"),
         AttackTarget::Unit(id) => game.units.get(*id).map(|u| (u.owner, u.plot, u.hp)),
         AttackTarget::City(id) => game.cities.get(*id).map(|c| (c.owner, c.plot, c.hp)),
         AttackTarget::District(id) => game.districts.get(*id).and_then(|d| {
@@ -56,7 +60,7 @@ pub(super) enum CityDefeat {
 pub(super) enum PreparedAction<'r, C> {
     Attack {
         attacker: UnitId,
-        target: AttackTarget,
+        target: ResolvedAttackTarget,
         method: crate::tactics::AttackMethod,
         city_defeat: Option<CityDefeat>,
     },
@@ -358,7 +362,8 @@ fn prepare_admitted<'r, C: Borrow<Command>>(
             let assessment = crate::tactics::combat_assessment::Assessment::actor(
                 rules, game, actor, *attacker,
             )?;
-            match assessment.attack(*mode, target)? {
+            let (sight, target) = assessment.attack(*mode, *target)?;
+            match sight {
                 crate::geography::Sight::Clear => {}
                 crate::geography::Sight::Blocked => return Err("ranged target obscured".into()),
                 crate::geography::Sight::Unconfirmed => {
@@ -366,26 +371,30 @@ fn prepare_admitted<'r, C: Borrow<Command>>(
                 }
             }
             let city_defeat = match target {
-                AttackTarget::City(city)
+                ResolvedAttackTarget::Physical(AttackTarget::City(city))
                     if *mode == AttackMode::Melee && p.kind == PlayerKind::Major =>
                 {
                     Some(CityDefeat::Capture(
-                        crate::lifecycle::CityTransfer::prepare(rules, game, *city, actor)?,
+                        crate::lifecycle::CityTransfer::prepare(rules, game, city, actor)?,
                     ))
                 }
-                AttackTarget::City(city) if p.kind == PlayerKind::Major => {
-                    crate::captured_infrastructure::prepare(rules, game, *city, actor)?;
+                ResolvedAttackTarget::Physical(AttackTarget::City(city))
+                    if p.kind == PlayerKind::Major =>
+                {
+                    crate::captured_infrastructure::prepare(rules, game, city, actor)?;
                     None
                 }
-                AttackTarget::City(city) if *mode == AttackMode::Melee => {
-                    crate::lifecycle::prepare_combat_city_destruction(game, *city, actor)?
+                ResolvedAttackTarget::Physical(AttackTarget::City(city))
+                    if *mode == AttackMode::Melee =>
+                {
+                    crate::lifecycle::prepare_combat_city_destruction(game, city, actor)?
                         .map(CityDefeat::Destroy)
                 }
                 _ => None,
             };
             return Ok(PreparedAction::Attack {
                 attacker: *attacker,
-                target: *target,
+                target,
                 method: (*mode).into(),
                 city_defeat,
             });
@@ -1248,7 +1257,7 @@ pub(super) fn apply(
         }
         PreparedAction::Attack {
             attacker,
-            target,
+            target: ResolvedAttackTarget::Physical(target),
             method,
             city_defeat,
         } => combat(
@@ -1260,6 +1269,25 @@ pub(super) fn apply(
             city_defeat,
             &mut events,
         ),
+        PreparedAction::Attack {
+            attacker,
+            target: ResolvedAttackTarget::GreatPerson(index, plot),
+            ..
+        } => {
+            let (actor, from) = begin_direct_melee(game, attacker);
+            crate::culture::displace_hostile_person(rules, game, index as usize, plot, &mut events);
+            finish_direct_noncombat_melee(
+                rules,
+                game,
+                actor,
+                MovementAttempt {
+                    unit: attacker,
+                    from,
+                    to: plot,
+                },
+                &mut events,
+            );
+        }
         PreparedAction::FoundCity {
             settler,
             plot,
@@ -2149,15 +2177,7 @@ fn melee_resolve_noncombat_defender(
     if civilian.is_none() && (!stock || !embarked_without_combat) {
         crate::tactics::roll_damage_base(&mut game.rng.gameplay);
     }
-    let (actor, from) = {
-        let attacker = game.units.get_mut(id).unwrap();
-        attacker.fortified = false;
-        attacker.fortified_turns = 0;
-        if attacker.standing_order.automates_movement() {
-            attacker.resume_attention();
-        }
-        (attacker.owner, attacker.plot)
-    };
+    let (actor, from) = begin_direct_melee(game, id);
 
     match civilian {
         // At this point a linked formation is still at its original plot.
@@ -2196,6 +2216,34 @@ fn melee_resolve_noncombat_defender(
         }
     }
 
+    finish_direct_noncombat_melee(
+        rules,
+        game,
+        actor,
+        MovementAttempt { unit: id, from, to },
+        events,
+    );
+}
+
+fn begin_direct_melee(game: &mut Game, id: UnitId) -> (PlayerId, PlotId) {
+    let attacker = game.units.get_mut(id).unwrap();
+    attacker.fortified = false;
+    attacker.fortified_turns = 0;
+    if attacker.standing_order.automates_movement() {
+        attacker.resume_attention();
+    }
+    (attacker.owner, attacker.plot)
+}
+
+fn finish_direct_noncombat_melee(
+    rules: &Ruleset,
+    game: &mut Game,
+    actor: PlayerId,
+    attempt: MovementAttempt,
+    events: &mut Vec<String>,
+) {
+    let MovementAttempt { unit: id, to, .. } = attempt;
+    let stock = rules.id == STOCK_RULESET_ID;
     let hostile = |owner| {
         game.players.get(owner).is_some_and(|owner| owner.alive)
             && query::at_war(game, actor, owner)
@@ -2234,14 +2282,7 @@ fn melee_resolve_noncombat_defender(
     if let Ok(plan @ query::movement::StepPlan::Move { .. }) =
         query::movement::prepare_placement(rules, game, id, to, to)
     {
-        apply_move(
-            rules,
-            game,
-            actor,
-            &MovementAttempt { unit: id, from, to },
-            plan,
-            events,
-        );
+        apply_move(rules, game, actor, &attempt, plan, events);
     }
 }
 
@@ -2396,6 +2437,7 @@ fn combat(
         AttackTarget::City(c) => {
             crate::tactics::city_defense_in_combat(rules, game, *c, id, &attack_ctx)
         }
+        AttackTarget::Plot(_) => unreachable!("plot targets are resolved before combat"),
         AttackTarget::District(d) => {
             crate::fortifications::district_defense(rules, game, *d).into()
         }
@@ -2562,6 +2604,7 @@ fn combat(
                 events.push(format!("Unit {} retreated to {}", t.0, to.0));
             }
         }
+        AttackTarget::Plot(_) => unreachable!("plot targets are resolved before combat"),
         AttackTarget::City(_) | AttackTarget::District(_) => {
             let site_id = match target {
                 AttackTarget::City(id) => crate::fortifications::FortifiedSiteId::City(id),
@@ -2780,6 +2823,7 @@ fn combat(
             killed: defender_killed,
         },
         AttackTarget::City(_) | AttackTarget::District(_) => BattleParticipant::District(owner),
+        AttackTarget::Plot(_) => unreachable!("plot targets are resolved before combat"),
     };
     crate::diplomacy::record_stock_battle(
         rules,

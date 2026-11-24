@@ -127,7 +127,7 @@ impl NpcPolicy {
                         Command::System(SystemCommand::Tactics(
                             Tactical::DistrictRangedAttack { target, .. }
                             | Tactical::CityRangedAttack { target, .. },
-                        )) => view.npc_attack_owner_disclosed(AttackTarget::Unit(*target)),
+                        )) => view.npc_attack_owner_disclosed(None, AttackTarget::Unit(*target)),
                         _ => false,
                     })
                     .filter(&allowed),
@@ -268,7 +268,7 @@ fn attack_orders(
             attack
                 .targets
                 .into_iter()
-                .filter(|&target| view.npc_attack_owner_disclosed(target))
+                .filter(move |&target| view.npc_attack_owner_disclosed(Some(attacker), target))
                 .map(move |target| Command::Attack {
                     attacker,
                     mode: attack.mode,
@@ -302,7 +302,7 @@ fn captures(view: &PlayerView<'_>, unit: UnitId, state: &Unit) -> impl Iterator<
     };
     targets.into_iter().filter_map(move |target| {
         (target.availability == TacticalAvailability::Conditional
-            && view.npc_attack_owner_disclosed(AttackTarget::Unit(target.target)))
+            && view.npc_attack_owner_disclosed(None, AttackTarget::Unit(target.target)))
         .then_some(tactical(Tactical::CaptureCivilian {
             unit,
             target: target.target,
