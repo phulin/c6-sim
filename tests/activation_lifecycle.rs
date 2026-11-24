@@ -6,12 +6,12 @@ use c6_sim::{
     engine::{AttackTarget, Command, Obligation, ResolutionPhase, Simulator},
     geography::Discovery,
     ids::{CityId, PlayerId, PlotId, UnitId},
-    model::{PlayerKind, Production, Terrain, Unit},
+    model::{Feature, PlayerKind, Production, Terrain, Unit},
     modifier::{Operation, RecipientCondition, RecipientKind, Rule, Value},
     ordinary_content::{PendingUnitGrant, UnitGrantSource, WonderPlacement, pending_unit_grants},
     production, query,
     rules::{Ruleset, WonderDef},
-    setup::{GameConfig, new_game, new_game_with_roster},
+    setup::{GameConfig, GameDifficulty, GameSpeed, StartEra, new_game, new_game_with_roster},
     systems::SystemCommand,
     visibility,
 };
@@ -348,6 +348,188 @@ fn granary_food_and_housing_feed_growth_before_borders_and_loyalty() {
             .obligations()
             .contains(&Obligation::Production(city))
     );
+}
+
+#[test]
+fn granary_completion_and_growth_match_recorded_gathering_storm_activation() {
+    let rules = Arc::new(Ruleset::stock());
+    let game = new_game_with_roster(
+        &rules,
+        GameConfig {
+            major_players: 2,
+            city_states: 0,
+            game_speed: GameSpeed::Standard,
+            start_era: StartEra::Ancient,
+            difficulty: Some(GameDifficulty::Prince),
+            barbarians: false,
+            tribal_villages: false,
+            ..Default::default()
+        },
+        &[
+            CivilizationSelection {
+                civilization: "america".into(),
+                leader: "teddy_roosevelt".into(),
+            },
+            CivilizationSelection {
+                civilization: "japan".into(),
+                leader: "hojo_tokimune".into(),
+            },
+        ],
+    )
+    .unwrap();
+    let mut sim = Simulator::new(rules, game).unwrap();
+    let (owner, other) = (PlayerId(0), PlayerId(1));
+    let founder = settler(&sim, owner);
+    let center = sim.game.units.get(founder).unwrap().plot;
+    let neighbors = sim.game.board.neighbors(center);
+    let (first_worker, second_worker) = (neighbors[0], neighbors[1]);
+
+    // Reproduce the capital's worked yields from the granary-growth/native-1
+    // recording in a controlled local plot ring.
+    for plot in std::iter::once(center).chain(neighbors) {
+        let tile = sim.game.board.get_mut(plot).unwrap();
+        assert!(tile.wonder.is_none());
+        tile.terrain = if [center, first_worker, second_worker].contains(&plot) {
+            Terrain::Grassland
+        } else {
+            Terrain::Snow
+        };
+        tile.hills = plot == center || plot == first_worker;
+        tile.feature = (plot == second_worker).then_some(Feature::Woods);
+        tile.original_vegetation = if plot == second_worker {
+            c6_sim::model::OriginalVegetation::Intact(c6_sim::model::VegetationKind::Woods)
+        } else {
+            Default::default()
+        };
+        tile.resource = (plot == first_worker).then(|| "copper".into());
+        tile.improvement = None;
+    }
+    assert!(sim.game.board.set_river(center, first_worker, true));
+    let city = found_city(&mut sim, owner, founder);
+    select_research(&mut sim, owner);
+    c6_sim::engine::grant_research(&sim.rules, &mut sim.game, owner, "pottery", false).unwrap();
+    sim.execute(
+        owner,
+        Command::ChooseResearch {
+            technology: "mining".into(),
+        },
+    )
+    .unwrap();
+    let granary = Production::Building("granary".into());
+    sim.execute(
+        owner,
+        Command::SetProduction {
+            city,
+            production: granary.clone(),
+        },
+    )
+    .unwrap();
+
+    // Seed the two starting ledgers at the exact Q8 precision of the recording.
+    let c = sim.game.cities.get_mut(city).unwrap();
+    c.food = FoodBank::from_raw_q8(3839);
+    c.production_bank
+        .investments
+        .iter_mut()
+        .find(|investment| investment.item == granary)
+        .unwrap()
+        .invested = production::ProductionWork::from_raw_q8(16_639);
+
+    let report = sim.execute(owner, Command::EndTurn).unwrap();
+    assert_eq!((report.round, report.next_player), (1, Some(other)));
+    select_research(&mut sim, other);
+    let food_consumed_per_citizen_q8 = 512;
+    let c = sim.game.cities.get(city).unwrap();
+    assert!(c6_sim::capital::has_operational_palace(&sim.game, city));
+    assert!(!c.occupied);
+    assert_eq!(c.population, 1);
+    assert_eq!(c.food.raw_q8(), 3839);
+    assert_eq!(
+        FoodBank::from_hundredths(city_economy::growth_threshold_for_game(
+            &sim.game,
+            c.population
+        ))
+        .raw_q8(),
+        3840
+    );
+    assert_eq!(c.worked_plots, [first_worker].into());
+    assert_eq!(query::housing(&sim.rules, &sim.game, city), 6);
+    assert_eq!(
+        city_economy::growth_percent(&sim.rules, &sim.game, city),
+        100
+    );
+    let yields = query::city_yields(&sim.rules, &sim.game, city);
+    let gross_food = FoodBank::from_hundredths(yields.food).raw_q8();
+    assert_eq!(gross_food, 1024);
+    assert_eq!(
+        gross_food - food_consumed_per_citizen_q8 * c.population as i32,
+        512
+    );
+    assert_eq!(
+        query::production_yield(&sim.rules, &sim.game, city, yields.production),
+        400
+    );
+    assert_eq!(c.production.as_ref(), Some(&granary));
+    assert!(c.production_bank.queue.is_empty());
+    assert_eq!(c.production_bank.overflow, production::ProductionWork::ZERO);
+    assert_eq!(
+        c.production_bank.pending_wonder_salvage,
+        production::ProductionWork::ZERO
+    );
+    assert_eq!(
+        c.production_bank.exact_investment(&granary).raw_q8(),
+        16_639
+    );
+    assert_eq!(
+        query::production_cost_in_city(&sim.rules, &sim.game, city, &granary)
+            .map(|cost| production::ProductionWork::from_hundredths(cost).raw_q8()),
+        Some(16_640)
+    );
+
+    let report = sim.execute(other, Command::EndTurn).unwrap();
+    assert_eq!((report.round, report.next_player), (2, Some(owner)));
+    let view = sim.player_view().unwrap();
+    assert_eq!((view.turn(), view.player()), (2, owner));
+    let completion = report
+        .events
+        .iter()
+        .position(|event| event.ends_with("completed granary"))
+        .unwrap();
+    let growth = report
+        .events
+        .iter()
+        .position(|event| event.ends_with("grew to 2"))
+        .unwrap();
+    assert!(completion < growth);
+
+    let c = sim.game.cities.get(city).unwrap();
+    assert!(c6_sim::ordinary_content::has_building(
+        &sim.rules, &sim.game, city, "granary"
+    ));
+    assert!(c.production.is_none());
+    assert!(c.production_bank.queue.is_empty());
+    assert!(c.production_bank.investment(&granary).is_none());
+    assert_eq!(c.production_bank.overflow.raw_q8(), 1023);
+    assert_eq!(c.population, 2);
+    assert_eq!(c.food.raw_q8(), 767);
+    let threshold = FoodBank::from_hundredths(city_economy::growth_threshold_for_game(
+        &sim.game,
+        c.population,
+    ))
+    .raw_q8();
+    assert_eq!(threshold, 6144);
+    assert_eq!(threshold - c.food.raw_q8(), 5377);
+    assert_eq!(c.worked_plots, [first_worker, second_worker].into());
+    assert_eq!(query::housing(&sim.rules, &sim.game, city), 8);
+    let yields = query::city_yields(&sim.rules, &sim.game, city);
+    let gross_food = FoodBank::from_hundredths(yields.food).raw_q8();
+    assert_eq!(gross_food, 1792);
+    assert_eq!(
+        gross_food - food_consumed_per_citizen_q8 * c.population as i32,
+        768
+    );
+    assert_eq!(yields.production, 500);
+    assert!(view.obligations().contains(&Obligation::Production(city)));
 }
 
 #[test]
