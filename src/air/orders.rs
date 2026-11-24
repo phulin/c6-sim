@@ -110,7 +110,8 @@ impl<'a> Orders<'a> {
                 };
                 let aircraft = self.facts.aircraft(id);
                 if unit.movement.is_empty() {
-                    return aircraft.is_some_and(|aircraft| aircraft.patrol.is_some());
+                    return aircraft.is_some_and(|aircraft| aircraft.patrol.is_some())
+                        || self.stock_aircraft(unit) && unit.attacks_remaining > 0;
                 }
                 aircraft.is_some()
                     || self.stock_aircraft(unit)
@@ -152,7 +153,7 @@ impl<'a> Orders<'a> {
             }
             Command::Strike { unit, target } => {
                 combat::StrikeQuery::new(self.rules, self.facts, unit)
-                    .is_some_and(|strikes| strikes.allows(target))
+                    .is_ok_and(|strikes| strikes.allows(target))
             }
             Command::Launch {
                 launcher,
@@ -212,10 +213,10 @@ impl<'a> Orders<'a> {
                             .then_some(Command::Patrol { unit: id, plot })
                     }));
             }
-            if let Some(strikes) = combat::StrikeQuery::new(self.rules, self.facts, id) {
-                options.strikes.extend(strikes.commands(id));
-            }
             self.launch_commands(Launcher::Bomber(id), &mut options.launches);
+        }
+        if let Ok(strikes) = combat::StrikeQuery::new(self.rules, self.facts, id) {
+            options.strikes.extend(strikes.commands(id));
         }
         if unit.kind == "nuclear_submarine" {
             self.launch_commands(Launcher::NuclearSubmarine(id), &mut options.launches);

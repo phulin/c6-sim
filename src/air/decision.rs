@@ -96,6 +96,16 @@ impl<'a> Facts<'a> {
         self.player.known_plots.get(&plot)
     }
 
+    pub fn strike_tile(self, plot: PlotId) -> Option<&'a Plot> {
+        if self.sightings.is_some() {
+            return self.visible_tile(plot);
+        }
+        self.visible_plots()
+            .contains(&plot)
+            .then(|| self.game.board.get(plot))
+            .flatten()
+    }
+
     pub fn visible_district(self, id: DistrictId) -> Option<VisibleDistrict<'a>> {
         let district = {
             let Self {
@@ -246,6 +256,22 @@ impl<'a> Facts<'a> {
         Some((game.cities.get(district.city)?.owner, visible.plot))
     }
 
+    pub fn strike_district(self, id: DistrictId) -> Option<(PlayerId, VisibleDistrict<'a>)> {
+        let district = self.game.districts.get(id)?;
+        let owner = self.game.cities.get(district.city)?.owner;
+        let visible = self.visible_district(id)?;
+        if owner != self.actor
+            && let Some(sightings) = self.sightings
+            && !sightings
+                .districts
+                .current(id)
+                .is_some_and(|known| known.owner == owner && known.plot == district.plot)
+        {
+            return None;
+        }
+        Some((owner, visible))
+    }
+
     pub fn foreign_targets(self, start: PlotId, end: PlotId) -> Vec<Target> {
         let mut targets = Vec::new();
         match self {
@@ -275,6 +301,7 @@ impl<'a> Facts<'a> {
                     Target::Unit(id) => (0, id.0),
                     Target::City(id) => (1, id.0),
                     Target::District(id) => (2, id.0),
+                    Target::Plot(id) => (3, id.0),
                 });
             }
             Self {

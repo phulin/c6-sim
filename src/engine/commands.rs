@@ -315,6 +315,7 @@ impl From<crate::air::Target> for AttackTarget {
             crate::air::Target::City(id) => Self::City(id),
             crate::air::Target::District(id) => Self::District(id),
             crate::air::Target::Unit(id) => Self::Unit(id),
+            crate::air::Target::Plot(id) => Self::Plot(id),
         }
     }
 }

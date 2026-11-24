@@ -81,6 +81,17 @@ fn order(unit: UnitId, target: UnitId) -> c6_sim::engine::Command {
         target: Target::Unit(target),
     }))
 }
+
+fn plot_strike(unit: UnitId, plot: u32) -> Command {
+    Command::Strike {
+        unit,
+        target: Target::Plot(PlotId(plot)),
+    }
+}
+
+fn engine_air(command: Command) -> c6_sim::Command {
+    c6_sim::Command::System(c6_sim::systems::SystemCommand::Air(command))
+}
 fn advertised(r: &Ruleset, g: &Game, order: &c6_sim::engine::Command) -> bool {
     let mut sim = Simulator {
         rules: r.clone().into(),
@@ -94,6 +105,215 @@ fn advertised(r: &Ruleset, g: &Game, order: &c6_sim::engine::Command) -> bool {
 fn patrol(g: &mut Game, id: UnitId, plot: u32) {
     g.units.get_mut(id).unwrap().plot = PlotId(plot);
     g.systems.air.aircraft.get_mut(&id).unwrap().patrol = Some(PlotId(plot));
+}
+
+#[test]
+fn stock_air_attack_targets_a_combat_guard_before_zero_strength_support() {
+    let (rules, mut game) = fixture();
+    let actor = PlayerId(0);
+    city(&mut game, 0, 0);
+    let bomber = unit(&mut game, 0, "bomber", 0);
+    let support = unit(&mut game, 1, "battering_ram", 2);
+    let guard = unit(&mut game, 1, "tank", 2);
+    air::reconcile(&rules, &mut game);
+    let mut exposed = game.clone();
+    exposed.units.get_mut(guard).unwrap().plot = PlotId(3);
+
+    for (mut game, defender) in [(game, guard), (exposed, support)] {
+        c6_sim::visibility::refresh_visibility(&rules, &mut game);
+        let mut sim = Simulator {
+            rules: rules.clone().into(),
+            game,
+        };
+        let strike = engine_air(plot_strike(bomber, 2));
+        let view = sim.player_view().unwrap();
+        assert!(view.allows(&strike).unwrap());
+        assert!(view.allows(&order(bomber, defender)).unwrap());
+        let strikes_at_plot = view
+            .air_options(bomber)
+            .iter()
+            .filter(|family| family.choices.contains(&strike))
+            .count();
+        assert_eq!(strikes_at_plot, 1);
+        sim.execute(actor, strike).unwrap();
+        assert!(
+            sim.game
+                .units
+                .get(defender)
+                .is_none_or(|unit| unit.hp < 100)
+        );
+        if defender == guard {
+            assert_eq!(sim.game.units.get(support).unwrap().hp, 100);
+        }
+    }
+}
+
+#[test]
+fn stock_air_attack_checks_aircraft_and_selects_execution_defender_independently() {
+    let (rules, mut game) = fixture();
+    let actor = PlayerId(0);
+    city(&mut game, 0, 0);
+    city(&mut game, 0, 1);
+    city(&mut game, 1, 5);
+    let bomber = unit(&mut game, 0, "bomber", 0);
+    let fighter = unit(&mut game, 0, "fighter", 1);
+    let aircraft = unit(&mut game, 1, "jet_fighter", 3);
+    let guard = unit(&mut game, 1, "warrior", 3);
+    let tile = game.board.get_mut(PlotId(3)).unwrap();
+    tile.owner = Some(PlayerId(1));
+    tile.improvement = Some(Improvement {
+        kind: "airstrip".into(),
+        pillaged: false,
+    });
+    air::reconcile(&rules, &mut game);
+    assert_eq!(
+        game.systems.air.aircraft[&aircraft].base,
+        air::Base::Airstrip(PlotId(3))
+    );
+    let mut veto = game.clone();
+    veto.units.get_mut(aircraft).unwrap().owner = PlayerId(2);
+    veto.players.get_mut(actor).unwrap().team = Some(4);
+    veto.players.get_mut(PlayerId(2)).unwrap().team = Some(4);
+    assert!(air::validate(&rules, &veto, actor, &plot_strike(bomber, 3)).is_err());
+    assert!(
+        air::validate(
+            &rules,
+            &game,
+            actor,
+            &Command::Strike {
+                unit: bomber,
+                target: Target::Unit(aircraft),
+            }
+        )
+        .is_err()
+    );
+    air::apply(&rules, &mut game, actor, plot_strike(bomber, 3));
+    assert!(game.units.get(guard).is_none_or(|unit| unit.hp < 100));
+    assert_eq!(game.units.get(aircraft).unwrap().hp, 100);
+    air::apply(&rules, &mut game, actor, plot_strike(fighter, 3));
+    assert!(game.units.get(aircraft).is_none_or(|unit| unit.hp < 100));
+}
+
+#[test]
+fn stock_air_attack_location_can_resolve_without_primary_damage() {
+    let (rules, mut game) = fixture();
+    let actor = PlayerId(0);
+    city(&mut game, 0, 0);
+    city(&mut game, 1, 4);
+    let bomber = unit(&mut game, 0, "bomber", 0);
+    let aircraft = unit(&mut game, 1, "jet_fighter", 4);
+    air::reconcile(&rules, &mut game);
+    patrol(&mut game, aircraft, 3);
+    game.units.get_mut(bomber).unwrap().attacks_remaining = 2;
+    let movement = game.units.get(bomber).unwrap().movement;
+    let mut expected = game.rng.clone();
+    for _ in 0..2 {
+        expected.gameplay.below(12).unwrap();
+    }
+    let strike = plot_strike(bomber, 3);
+    air::validate(&rules, &game, actor, &strike).unwrap();
+    air::apply(&rules, &mut game, actor, strike);
+    assert_eq!(game.rng, expected);
+    assert_eq!(game.units.get(bomber).unwrap().attacks_remaining, 1);
+    assert_eq!(game.units.get(bomber).unwrap().movement, movement);
+}
+
+#[test]
+fn stock_air_attack_hits_a_defensible_site_before_armed_residents() {
+    let (rules, mut game) = fixture();
+    let actor = PlayerId(0);
+    city(&mut game, 0, 0);
+    let defender_city = city(&mut game, 1, 4);
+    let fighter = unit(&mut game, 0, "fighter", 0);
+    let resident = unit(&mut game, 1, "modern_armor", 3);
+    let plot = PlotId(3);
+    let district = game.districts.insert(District {
+        city: defender_city,
+        kind: "encampment".into(),
+        plot,
+        fortification: Some(fortifications::DistrictFortification {
+            inner_hp: 0,
+            ..Default::default()
+        }),
+        ..Default::default()
+    });
+    game.cities
+        .get_mut(defender_city)
+        .unwrap()
+        .districts
+        .push(district);
+    let tile = game.board.get_mut(plot).unwrap();
+    tile.district = Some(district);
+    tile.owner = Some(PlayerId(1));
+    air::reconcile(&rules, &mut game);
+    assert!(
+        air::validate(
+            &rules,
+            &game,
+            actor,
+            &Command::Strike {
+                unit: fighter,
+                target: Target::Unit(resident),
+            }
+        )
+        .is_err()
+    );
+    game.units.get_mut(fighter).unwrap().attacks_remaining = 2;
+    let movement = game.units.get(fighter).unwrap().movement;
+    let strike = plot_strike(fighter, plot.0);
+    air::validate(&rules, &game, actor, &strike).unwrap();
+    air::apply(&rules, &mut game, actor, strike.clone());
+    assert_eq!(game.units.get(resident).unwrap().hp, 100);
+    let attacker = game.units.get(fighter).unwrap();
+    assert_eq!(attacker.attacks_remaining, 1);
+    assert_eq!(attacker.movement, movement);
+    air::apply(&rules, &mut game, actor, strike);
+    assert!(game.units.get(fighter).unwrap().movement.is_empty());
+}
+
+#[test]
+fn stock_air_attack_after_deploy_uses_patrol_origin_and_finishes_unit_strikes() {
+    let (mut rules, mut game) = fixture();
+    let actor = PlayerId(0);
+    rules.units.get_mut("fighter").unwrap().range = 2;
+    let home = city(&mut game, 0, 0);
+    let fighter = unit(&mut game, 0, "fighter", 0);
+    let defender = unit(&mut game, 1, "tank", 4);
+    air::reconcile(&rules, &mut game);
+    let strike = plot_strike(fighter, 4);
+    assert!(air::validate(&rules, &game, actor, &strike).is_err());
+    air::apply(
+        &rules,
+        &mut game,
+        actor,
+        Command::Patrol {
+            unit: fighter,
+            plot: PlotId(2),
+        },
+    );
+    assert!(game.units.get(fighter).unwrap().movement.is_empty());
+    assert!(air::validate(&rules, &game, actor, &strike).is_ok());
+    let unit = game.units.get_mut(fighter).unwrap();
+    unit.movement = c6_sim::MovementPoints::ONE;
+    unit.attacks_remaining = 2;
+    unit.standing_order = StandingOrder::Alert;
+    air::apply(&rules, &mut game, actor, strike);
+    let unit = game.units.get(fighter).unwrap();
+    assert_eq!(unit.attacks_remaining, 1);
+    assert!(unit.movement.is_empty());
+    assert_eq!(unit.standing_order, StandingOrder::Alert);
+    assert_eq!(unit.plot, PlotId(2));
+    assert_eq!(
+        game.systems.air.aircraft[&fighter].base,
+        air::Base::City(home)
+    );
+    assert_eq!(game.systems.air.aircraft[&fighter].patrol, Some(PlotId(2)));
+    assert!(game.units.get(defender).unwrap().hp < 100);
+    assert!(!advertised(
+        &rules,
+        &game,
+        &engine_air(plot_strike(fighter, 0))
+    ));
 }
 
 #[test]
@@ -235,7 +455,7 @@ fn stock_unit_and_city_strikes_land_after_lethal_fighter_and_consume_later_rolls
         match target {
             Target::Unit(id) => assert!(game.units.get(id).unwrap().hp < 100),
             Target::City(id) => assert!(game.cities.get(id).unwrap().hp < 200),
-            Target::District(_) => unreachable!(),
+            Target::District(_) | Target::Plot(_) => unreachable!(),
         }
     }
 }
@@ -688,7 +908,7 @@ fn air_strikes_resolve_city_and_encampment_defense_layers_separately() {
                 let defense = match target {
                     Target::City(id) => c6_sim::tactics::city_defense_strength(&rules, &game, id),
                     Target::District(id) => fortifications::district_defense(&rules, &game, id),
-                    Target::Unit(_) => unreachable!(),
+                    Target::Unit(_) | Target::Plot(_) => unreachable!(),
                 };
                 let def = rules.units.get_mut(kind).unwrap();
                 if def.class == c6_sim::rules::UnitClass::AirFighter {
@@ -757,7 +977,10 @@ fn dogfight_discovery_execution_and_snapshot_state() {
     // Ranged strength must not drive a dogfight, and no base information is exposed.
     r.units.get_mut("fighter").unwrap().ranged = 1000;
     let before = g.rng.clone();
-    let cmd = order(a, d);
+    let cmd = c6_sim::Command::System(c6_sim::systems::SystemCommand::Air(Command::Strike {
+        unit: a,
+        target: Target::Plot(PlotId(3)),
+    }));
     assert!(advertised(&r, &g, &cmd));
     let mut sim = Simulator {
         rules: r.into(),
@@ -895,8 +1118,9 @@ fn stock_hidden_fighter_reacts_without_diverting_or_changing_admission() {
     assert!(sim.game.units.get(d).unwrap().hp < 100);
 }
 #[test]
-fn visible_patrol_guards_underlying_unit_and_protected_city_hides_patrol_target() {
-    let (r, mut g) = fixture();
+fn stronger_visible_patrol_wins_unit_selection_until_it_occupies_a_city() {
+    let (mut r, mut g) = fixture();
+    r.units.get_mut("fighter").unwrap().melee = 95;
     city(&mut g, 0, 0);
     city(&mut g, 1, 4);
     let a = unit(&mut g, 0, "fighter", 0);
@@ -925,7 +1149,7 @@ fn visible_patrol_guards_underlying_unit_and_protected_city_hides_patrol_target(
         target: Target::Unit(d),
     };
     let engine_order = order(a, d);
-    let message = "invalid strike target or range";
+    let message = "The specified target is not the selected Air Attack defender";
     let error = c6_sim::engine::Error::Invalid(message.into());
     assert_eq!(
         air::validate(&sim.rules, &sim.game, actor, &strike),

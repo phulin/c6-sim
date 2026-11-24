@@ -152,6 +152,88 @@ fn refresh_bomber(g: &mut Game, id: UnitId) {
 }
 
 #[test]
+fn stock_air_attack_pillages_an_exposed_improvement_with_no_damage_roll() {
+    let (rules, mut game, bomber) = fixture();
+    let actor = PlayerId(0);
+    let plot = PlotId(4);
+    let strike = Command::Strike {
+        unit: bomber,
+        target: air::Target::Plot(plot),
+    };
+    game.units.get_mut(bomber).unwrap().hp = 49;
+    assert!(air::validate(&rules, &game, actor, &strike).is_err());
+    game.units
+        .get_mut(bomber)
+        .unwrap()
+        .promotions
+        .insert("superfortress".into());
+    let rng = game.rng.clone();
+    let gold = game.players.get(actor).unwrap().gold.cents();
+    let mover = game.units.get_mut(bomber).unwrap();
+    mover.attacks_remaining = 2;
+    let movement = mover.movement;
+    let mut sim = Simulator {
+        rules: rules.into(),
+        game,
+    };
+    let strike = engine_command(strike);
+    let view = sim.player_view().unwrap();
+    assert!(view.allows(&strike).unwrap());
+    assert!(
+        view.air_options(bomber)
+            .iter()
+            .any(|family| family.choices.contains(&strike))
+    );
+    sim.execute(actor, strike).unwrap();
+    let tile = sim.game.board.get(plot).unwrap();
+    assert!(tile.improvement.as_ref().unwrap().pillaged);
+    assert_eq!(sim.game.rng, rng);
+    assert_eq!(sim.game.players.get(actor).unwrap().gold.cents(), gold);
+    let bomber = sim.game.units.get(bomber).unwrap();
+    assert_eq!(bomber.attacks_remaining, 1);
+    assert_eq!(bomber.movement, movement);
+}
+
+#[test]
+fn stock_air_attack_pillages_the_highest_cost_building_before_its_district() {
+    let (rules, mut game, bomber) = fixture();
+    let actor = PlayerId(0);
+    let plot = PlotId(3);
+    let campus = district(
+        &mut game,
+        plot.0,
+        "campus",
+        &["library", "university", "research_lab"],
+    );
+    let strike = Command::Strike {
+        unit: bomber,
+        target: air::Target::Plot(plot),
+    };
+    let mut damaged = game.clone();
+    damaged.districts.get_mut(campus).unwrap().pillaged = true;
+    air::apply(&rules, &mut damaged, actor, strike.clone());
+    assert!(
+        !damaged
+            .districts
+            .get(campus)
+            .unwrap()
+            .buildings
+            .is_unpillaged("research_lab")
+    );
+    for building in ["research_lab", "university", "library"] {
+        refresh_bomber(&mut game, bomber);
+        air::validate(&rules, &game, actor, &strike).unwrap();
+        air::apply(&rules, &mut game, actor, strike.clone());
+        let district = game.districts.get(campus).unwrap();
+        assert!(!district.buildings.is_unpillaged(building));
+        assert!(!district.pillaged);
+    }
+    refresh_bomber(&mut game, bomber);
+    air::apply(&rules, &mut game, actor, strike);
+    assert!(game.districts.get(campus).unwrap().pillaged);
+}
+
+#[test]
 fn improvement_engine_execution_costs_one_attack_no_loot_healing_or_rng() {
     let (r, mut g, bomber) = fixture();
     let command = command(bomber, BombingTarget::Improvement(PlotId(4)));

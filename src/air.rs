@@ -109,6 +109,36 @@ pub enum Target {
     Unit(UnitId),
     City(CityId),
     District(DistrictId),
+    /// The coordinate selected by a stock Air Attack order.
+    Plot(PlotId),
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum StrikeTarget {
+    Unit(UnitId),
+    City(CityId),
+    District(DistrictId),
+}
+
+impl StrikeTarget {
+    fn from_alias(target: Target) -> Option<Self> {
+        Some(match target {
+            Target::Unit(id) => Self::Unit(id),
+            Target::City(id) => Self::City(id),
+            Target::District(id) => Self::District(id),
+            Target::Plot(_) => return None,
+        })
+    }
+}
+
+impl From<StrikeTarget> for crate::engine::AttackTarget {
+    fn from(target: StrikeTarget) -> Self {
+        match target {
+            StrikeTarget::Unit(id) => Self::Unit(id),
+            StrikeTarget::City(id) => Self::City(id),
+            StrikeTarget::District(id) => Self::District(id),
+        }
+    }
 }
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub enum Command {
@@ -518,7 +548,11 @@ fn ready_for_air_attack<'a>(
     id: UnitId,
 ) -> Result<&'a Unit, String> {
     if rebase::stock(rules) {
-        let unit = ready_owned_unit(game, actor, id)?;
+        let unit = game
+            .units
+            .get(id)
+            .filter(|unit| unit.owner == actor && unit.hp > 0 && unit.attacks_remaining > 0)
+            .ok_or("aircraft not ready")?;
         if game.board.get(unit.plot).is_none()
             || !rules
                 .units
@@ -526,6 +560,9 @@ fn ready_for_air_attack<'a>(
                 .is_some_and(|definition| definition.domain == Domain::Air)
         {
             return Err("unit is not an on-map aircraft".into());
+        }
+        if !crate::tactics::can_attack_after_moving(rules, game, id) {
+            return Err("aircraft cannot attack after moving".into());
         }
         return Ok(unit);
     }
@@ -605,14 +642,13 @@ fn patrol_origin(
     }
     None
 }
-fn target_info(game: &Game, t: &Target) -> Option<(PlayerId, PlotId)> {
+fn target_info(game: &Game, t: StrikeTarget) -> Option<(PlayerId, PlotId)> {
     match t {
-        Target::Unit(id) => game.units.get(*id).map(|u| (u.owner, u.plot)),
-        Target::City(id) => game.cities.get(*id).map(|c| (c.owner, c.plot)),
-        Target::District(id) => game
+        StrikeTarget::Unit(id) => game.units.get(id).map(|u| (u.owner, u.plot)),
+        StrikeTarget::City(id) => game.cities.get(id).map(|c| (c.owner, c.plot)),
+        StrikeTarget::District(id) => game
             .districts
-            .get(*id)
-            .filter(|d| d.fortification.as_ref().is_some_and(|f| f.inner_hp > 0))
+            .get(id)
             .and_then(|d| Some((game.cities.get(d.city)?.owner, d.plot))),
     }
 }
@@ -810,7 +846,7 @@ pub(crate) fn relocate_annexed_aircraft(
 pub(crate) struct StrikePlan {
     actor: PlayerId,
     unit: UnitId,
-    target: Target,
+    target: Option<StrikeTarget>,
     plot: PlotId,
 }
 
@@ -826,8 +862,20 @@ pub(crate) fn prepare_strike(
         .get(actor)
         .filter(|p| p.alive)
         .ok_or("unknown or eliminated player")?;
+    if combat::stock_conventional(rules) {
+        let facts = decision::Facts::borrowed(game, actor, false).ok_or("unknown player")?;
+        let query = combat::StrikeQuery::new(rules, facts, unit)?;
+        let (plot, target) = query.stock_target(target)?;
+        return Ok(StrikePlan {
+            actor,
+            unit,
+            target,
+            plot,
+        });
+    }
     let u = ready_for_air_attack(rules, game, actor, unit)?;
-    let (owner, plot) = target_info(game, &target).ok_or("missing strike target")?;
+    let target = StrikeTarget::from_alias(target).ok_or("plot targets require stock Air Attack")?;
+    let (owner, plot) = target_info(game, target).ok_or("missing strike target")?;
     if u.attacks_remaining == 0
         || !crate::systems::is_at_war(game, actor, owner)
         || !player.visible.contains(&plot)
@@ -835,20 +883,22 @@ pub(crate) fn prepare_strike(
             d <= required_unit_definition(rules, &u.kind).range
                 + crate::tactics::range_bonus(rules, game, unit)
         })
-        || matches!(target,Target::Unit(id) if !crate::visibility::unit_visible(rules, game, actor, id) || !crate::tactics::support_attack_allowed(rules, game, unit, id))
-        || matches!(target, Target::Unit(id) if !combat::strike_target_allowed(rules, game, actor, unit, id))
+        || matches!(target, StrikeTarget::Unit(id) if !crate::visibility::unit_visible(rules, game, actor, id) || !crate::tactics::support_attack_allowed(rules, game, unit, id))
+        || matches!(target, StrikeTarget::Unit(id) if !combat::strike_target_allowed(rules, game, actor, unit, id))
+        || matches!(target, StrikeTarget::District(id) if !game.districts.get(id).and_then(|district| district.fortification.as_ref()).is_some_and(|fort| fort.inner_hp > 0))
     {
         return Err("invalid strike target or range".into());
     }
     Ok(StrikePlan {
         actor,
         unit,
-        target,
+        target: Some(target),
         plot,
     })
 }
 
 pub(crate) fn apply_strike(rules: &Ruleset, game: &mut Game, plan: StrikePlan) -> Vec<String> {
+    use StrikeTarget as Target;
     let StrikePlan {
         actor,
         unit,
@@ -863,19 +913,45 @@ pub(crate) fn apply_strike(rules: &Ruleset, game: &mut Game, plan: StrikePlan) -
     );
     let class = required_unit_definition(rules, &game.units.get(unit).unwrap().kind).class;
     let fighter = class == UnitClass::AirFighter;
-    let dogfight = matches!(target, Target::Unit(id) if required_unit_definition(rules, &game.units.get(id).unwrap().kind).domain == Domain::Air);
+    let stock = combat::stock_conventional(rules);
+    let patrolling = stock && deployed(game, unit);
     // Admission is complete: spend the initiating order even when intercepted or diverted.
     crate::tactics::update_recovery_after_action(game, unit);
     let u = game.units.get_mut(unit).unwrap();
     u.attacks_remaining -= 1;
+    let standing_order = u.standing_order;
     u.mark_attack();
-    u.movement = crate::MovementPoints::ZERO;
+    if patrolling {
+        u.standing_order = standing_order;
+    }
     let target_unit = match target {
-        Target::Unit(id) => Some(id),
+        Some(Target::Unit(id)) => Some(id),
         _ => None,
     };
-    let stock = combat::stock_conventional(rules);
+    if !stock || target_unit.is_some() || crate::tactics::attack_finishes_movement(game, unit) {
+        let participants: Vec<_> = if stock {
+            crate::tactics::movement_participants(game, unit).collect()
+        } else {
+            vec![unit]
+        };
+        for id in participants {
+            game.units.get_mut(id).unwrap().movement = crate::MovementPoints::ZERO;
+        }
+    }
     let reactions = stock.then(|| combat::Reactions::roll(rules, game, unit, plot, target_unit));
+    let Some(target) = target else {
+        pillage::apply_stock_location(
+            rules,
+            game,
+            actor,
+            unit,
+            plot,
+            reactions.expect("stock location strike"),
+            &mut combat_events,
+        );
+        return complete_operation(rules, game, combat_events);
+    };
+    let dogfight = matches!(target, Target::Unit(id) if required_unit_definition(rules, &game.units.get(id).unwrap().kind).domain == Domain::Air);
     let diverted = !stock
         && intercept(
             rules,
@@ -895,7 +971,7 @@ pub(crate) fn apply_strike(rules: &Ruleset, game: &mut Game, plan: StrikePlan) -
         let killer = crate::engine::defeat::Killer::unit(game, unit);
         let attacker_owner = u.owner;
         // Read the defender's current owner after interception and its defeat callbacks.
-        let defender_owner = target_info(game, &target).unwrap().0;
+        let defender_owner = target_info(game, target).unwrap().0;
         let stats = crate::query::unit_stats(rules, game, unit).unwrap();
         let definition = required_unit_definition(rules, &u.kind);
         let (attack, attack_base, method) = if stock && dogfight {

@@ -329,7 +329,7 @@ fn stock_aircraft_can_operate_from_a_removed_or_foreign_rebuilt_airstrip() {
     let fighter = unit(&mut sim.game, actor.0, "fighter", strip.0);
     let bomber = unit(&mut sim.game, actor.0, "bomber", strip.0);
     let engineer = unit(&mut sim.game, actor.0, "military_engineer", strip.0);
-    let target = unit(&mut sim.game, foreign.0, "warrior", target_plot.0);
+    unit(&mut sim.game, foreign.0, "warrior", target_plot.0);
     unit(&mut sim.game, actor.0, "scout", target_plot.0 - 1);
     unit(&mut sim.game, actor.0, "scout", redeploy.0);
     for project in ["manhattan_project", "build_nuclear_device"] {
@@ -388,7 +388,7 @@ fn stock_aircraft_can_operate_from_a_removed_or_foreign_rebuilt_airstrip() {
         };
         let strike = Command::Strike {
             unit: fighter,
-            target: Target::Unit(target),
+            target: Target::Plot(target_plot),
         };
         let launch = Command::Launch {
             launcher: Launcher::Bomber(bomber),
@@ -486,11 +486,11 @@ fn stock_air_attacks_require_a_ready_aircraft_but_no_operational_parent() {
 
     let strike = Command::Strike {
         unit: fighter,
-        target: Target::City(enemy),
+        target: Target::Plot(sim.game.cities.get(enemy).unwrap().plot),
     };
     let bomber_strike = Command::Strike {
         unit: bomber,
-        target: Target::City(enemy),
+        target: Target::Plot(sim.game.cities.get(enemy).unwrap().plot),
     };
     let launch = Command::Launch {
         launcher: Launcher::Bomber(bomber),
@@ -664,7 +664,7 @@ fn patrol_intercepts_and_queries_preserve_rng() {
     let commands = air_orders(&sim, bomber);
     assert!(commands.contains(&Command::Strike {
         unit: bomber,
-        target: Target::Unit(target)
+        target: Target::Plot(PlotId(3))
     }));
     assert_eq!(before, sim.game.rng);
     act(
@@ -1945,7 +1945,9 @@ fn nuclear_launch_settles_direct_wars_and_uses_the_original_blast_footprint() {
             .unwrap()
             .open_borders
     );
-    assert!(!diplomacy::has_open_borders(&sim.rules, game, defender, actor));
+    assert!(!diplomacy::has_open_borders(
+        &sim.rules, game, defender, actor
+    ));
     assert_eq!(state.treaties.len(), 2);
     assert!(!state.missions.contains_key(&mission));
     assert!(!game.trade_routes.contains(route));

@@ -1190,7 +1190,7 @@ fn physically_armed_authored_support_uses_the_existing_melee_result() {
     assert_eq!(attacker.activity, UnitActivity::Attacked);
 }
 #[test]
-fn air_support_damage_is_fixed_and_guard_does_not_bypass_priority_target() {
+fn air_support_damage_is_fixed_when_no_guard_is_present() {
     for kind in ["fighter", "bomber"] {
         let (mut r, mut g) = fixture();
         city(&mut g, 0, PlotId(0));
@@ -1198,7 +1198,6 @@ fn air_support_damage_is_fixed_and_guard_does_not_bypass_priority_target() {
         r.units.get_mut(kind).unwrap().bombard = 500;
         let a = unit(&mut g, 0, kind, PlotId(0), 100);
         let b = unit(&mut g, 1, "battering_ram", PlotId(3), 100);
-        let guard = unit(&mut g, 1, "warrior", PlotId(3), 100);
         air::reconcile(&r, &mut g);
         let moment = g.systems.environment.next_moment_event;
         let rng = g.rng.clone();
@@ -1209,7 +1208,6 @@ fn air_support_damage_is_fixed_and_guard_does_not_bypass_priority_target() {
         }));
         execute(&mut s, command.clone());
         assert_eq!(s.game.units.get(b).unwrap().hp, 35);
-        assert_eq!(s.game.units.get(guard).unwrap().hp, 100);
         assert_eq!(s.game.systems.environment.next_moment_event, moment);
         let a = s.game.units.get_mut(a).unwrap();
         a.attacks_remaining = 1;

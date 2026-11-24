@@ -3,20 +3,34 @@ use super::{
     decision::{Facts, ObservedUnit},
     *,
 };
-use crate::tactics::{AttackMethod, CombatContext, CombatStrength, Experience};
+use crate::rules::FormationClass;
+use crate::tactics::combat_assessment::visible_melee_person_owner;
+use crate::tactics::{
+    AttackMethod, CombatContext, CombatStrength, Experience, stock_raw_combat_strengths,
+};
 
 pub(super) fn stock_conventional(rules: &Ruleset) -> bool {
     rules.id == crate::content::STOCK_RULESET_ID
 }
 
+pub(super) fn stock_can_attack_owner(rules: &Ruleset, facts: Facts<'_>, owner: PlayerId) -> bool {
+    let Facts { game, actor, .. } = facts;
+    owner != actor
+        && !crate::diplomacy::has_permanent_alliance(game, actor, owner)
+        && (facts.at_war(owner)
+            || crate::diplomacy::WarDeclarationPlan::prepare(
+                rules,
+                game,
+                actor,
+                owner,
+                crate::diplomacy::CasusBelli::Surprise,
+            )
+            .is_ok())
+}
+
 fn can_strike_air(rules: &Ruleset, game: &Game, striker: UnitId) -> bool {
-    if stock_conventional(rules) {
-        crate::query::unit_stats(rules, game, striker)
-            .is_some_and(|stats| stats.bombard <= stats.ranged)
-    } else {
-        let unit = game.units.get(striker).unwrap();
-        required_unit_definition(rules, &unit.kind).class == UnitClass::AirFighter
-    }
+    let unit = game.units.get(striker).unwrap();
+    required_unit_definition(rules, &unit.kind).class == UnitClass::AirFighter
 }
 
 fn protected_patrol(game: &Game, plot: PlotId) -> bool {
@@ -109,29 +123,61 @@ pub(super) struct StrikeQuery<'a, 'r> {
     attacker: &'a Unit,
     range: u32,
     fighter: bool,
+    stock_stats: Option<crate::query::UnitStats>,
+}
+
+#[derive(Clone, Copy)]
+enum StockSelection {
+    Check,
+    Execute { exclude_air: bool },
 }
 
 impl<'a, 'r> StrikeQuery<'a, 'r> {
-    pub fn new(rules: &'r Ruleset, facts: Facts<'a>, id: UnitId) -> Option<Self> {
-        let attacker = if stock_conventional(rules) {
-            ready_for_air_attack(rules, facts.game, facts.actor, id).ok()?
+    pub fn new(rules: &'r Ruleset, facts: Facts<'a>, id: UnitId) -> Result<Self, String> {
+        let stock = stock_conventional(rules);
+        let attacker = if stock {
+            ready_for_air_attack(rules, facts.game, facts.actor, id)?
         } else {
-            facts.owned_unit(id).filter(|unit| {
-                unit.hp > 0 && !unit.movement.is_empty() && facts.aircraft(id).is_some()
-            })?
+            facts
+                .owned_unit(id)
+                .filter(|unit| {
+                    unit.hp > 0 && !unit.movement.is_empty() && facts.aircraft(id).is_some()
+                })
+                .ok_or("aircraft not ready")?
         };
-        let definition = rules.units.get_kind(&attacker.kind)?;
-        (attacker.attacks_remaining > 0).then(|| Self {
+        if attacker.attacks_remaining == 0 {
+            return Err("aircraft has no attacks remaining".into());
+        }
+        let definition = rules
+            .units
+            .get_kind(&attacker.kind)
+            .ok_or("unknown aircraft type")?;
+        let stock_stats = if stock {
+            Some(
+                crate::query::unescorted_unit_stats(rules, facts.game, id)
+                    .ok_or("invalid aircraft")?,
+            )
+        } else {
+            None
+        };
+        Ok(Self {
             rules,
             facts,
             id,
             attacker,
-            range: facts.range(rules, id, definition.range),
+            range: stock_stats.as_ref().map_or_else(
+                || facts.range(rules, id, definition.range),
+                |stats| stats.range,
+            ),
             fighter: definition.class == UnitClass::AirFighter,
+            stock_stats,
         })
     }
 
     pub fn allows(&self, target: Target) -> bool {
+        if self.stock_stats.is_some() {
+            return self.stock_target(target).is_ok();
+        }
         match target {
             Target::Unit(id) => self
                 .facts
@@ -147,18 +193,211 @@ impl<'a, 'r> StrikeQuery<'a, 'r> {
                 .facts
                 .visible_fortified_site(id)
                 .is_some_and(|(owner, plot)| self.reaches_enemy(owner, plot)),
+            Target::Plot(_) => false,
         }
     }
 
     pub fn commands(&self, unit: UnitId) -> impl Iterator<Item = Command> + '_ {
         let (start, end) = self.facts.range_rows(self.attacker.plot, self.range);
-        self.facts
-            .foreign_targets(start, end)
+        let mut targets = self.facts.foreign_targets(start, end);
+        if let Some(stats) = &self.stock_stats {
+            let mut plots: BTreeSet<_> = targets
+                .into_iter()
+                .filter_map(|target| self.stock_alias_plot(target))
+                .collect();
+            if stats.bombard > stats.ranged {
+                plots.extend(
+                    self.facts
+                        .visible_within(self.attacker.plot, self.range)
+                        .filter(|&plot| {
+                            self.facts.strike_tile(plot).is_some_and(|tile| {
+                                tile.improvement.is_some() || tile.district.is_some()
+                            })
+                        }),
+                );
+            }
+            targets = plots.into_iter().map(Target::Plot).collect();
+        }
+        targets.into_iter().filter_map(move |target| {
+            self.allows(target)
+                .then_some(Command::Strike { unit, target })
+        })
+    }
+
+    pub(super) fn stock_target(
+        &self,
+        target: Target,
+    ) -> Result<(PlotId, Option<StrikeTarget>), &'static str> {
+        let plot = self
+            .stock_alias_plot(target)
+            .ok_or("missing Air Attack target")?;
+        if !self
+            .facts
+            .distance(self.attacker.plot, plot)
+            .is_some_and(|distance| distance <= self.range)
+        {
+            return Err("Air Attack target is out of range");
+        }
+        let tile = self
+            .facts
+            .strike_tile(plot)
+            .ok_or("Air Attack target plot is not visible")?;
+        if let Some(site) = self.stock_site(plot, tile) {
+            return self.stock_alias_matches(target, plot, Some(site));
+        }
+        let stats = self.stock_stats.as_ref().ok_or("invalid aircraft")?;
+        let Some((checked, owner)) = self.stock_defender(plot, StockSelection::Check) else {
+            if pillage::stock_location_eligible(
+                self.rules,
+                self.facts,
+                self.attacker,
+                stats,
+                plot,
+                tile,
+                0,
+            ) {
+                return self.stock_alias_matches(target, plot, None);
+            }
+            return Err("Air Attack found no eligible target on the plot");
+        };
+        if !self.stock_checked_unit_allowed(checked, owner, stats) {
+            return Err("The selected Air Attack defender cannot be attacked");
+        }
+        let defender = match self.stock_defender(
+            plot,
+            StockSelection::Execute {
+                exclude_air: stats.bombard > stats.ranged,
+            },
+        ) {
+            Some((MainPlotOccupant::Unit(id), _)) => Some(StrikeTarget::Unit(id)),
+            Some((MainPlotOccupant::GreatPerson(_), _)) => {
+                return Err("Air Attack resolution against this Great Person is unsupported");
+            }
+            None => None,
+        };
+        self.stock_alias_matches(target, plot, defender)
+    }
+
+    fn stock_alias_plot(&self, target: Target) -> Option<PlotId> {
+        match target {
+            Target::Plot(plot) => Some(plot),
+            Target::Unit(id) => self
+                .facts
+                .observed_unit(self.rules, id)
+                .map(|unit| unit.plot),
+            Target::City(id) => self.facts.visible_city(id).map(|(_, plot)| plot),
+            Target::District(id) => self.facts.strike_district(id).map(|(_, site)| site.plot),
+        }
+    }
+
+    fn stock_alias_matches(
+        &self,
+        requested: Target,
+        plot: PlotId,
+        selected: Option<StrikeTarget>,
+    ) -> Result<(PlotId, Option<StrikeTarget>), &'static str> {
+        if !matches!(requested, Target::Plot(_)) && StrikeTarget::from_alias(requested) != selected
+        {
+            return Err("The specified target is not the selected Air Attack defender");
+        }
+        Ok((plot, selected))
+    }
+
+    fn stock_site(&self, plot: PlotId, tile: &Plot) -> Option<StrikeTarget> {
+        if let Some(id) = tile.city {
+            let (owner, city_plot) = self.facts.visible_city(id)?;
+            return (city_plot == plot && self.facts.at_war(owner))
+                .then_some(StrikeTarget::City(id));
+        }
+        let id = tile.district?;
+        let (owner, site) = self.facts.strike_district(id)?;
+        (site.plot == plot
+            && site.construction == crate::production::ConstructionStatus::Complete
+            && !site.pillaged
+            && self.facts.at_war(owner)
+            && self
+                .rules
+                .districts
+                .get(site.kind)
+                .is_some_and(|def| def.defensible)
+            && self.facts.game.districts.get(id)?.fortification.is_some())
+        .then_some(StrikeTarget::District(id))
+    }
+
+    fn stock_defender(
+        &self,
+        plot: PlotId,
+        selection: StockSelection,
+    ) -> Option<(MainPlotOccupant, PlayerId)> {
+        let Facts { game, actor, .. } = self.facts;
+        game.main_plot_occupants_in_entry_order(self.rules, plot)
             .into_iter()
-            .filter_map(move |target| {
-                self.allows(target)
-                    .then_some(Command::Strike { unit, target })
+            .filter_map(|occupant| {
+                let (owner, rank, air) = match occupant {
+                    MainPlotOccupant::Unit(id) => {
+                        let seen = self.facts.observed_unit(self.rules, id)?;
+                        let unit = game.units.get(id)?;
+                        if seen.plot != plot
+                            || seen.owner != unit.owner
+                            || seen.kind != &unit.kind
+                            || seen.hp <= 0
+                            || unit.hp <= 0
+                        {
+                            return None;
+                        }
+                        let definition = self.rules.units.get_kind(&unit.kind)?;
+                        (
+                            unit.owner,
+                            stock_raw_combat_strengths(self.rules, game, id, unit, definition).melee,
+                            definition.domain == Domain::Air,
+                        )
+                    }
+                    MainPlotOccupant::GreatPerson(index) => (
+                        visible_melee_person_owner(game, actor, index, plot)?,
+                        0,
+                        false,
+                    ),
+                };
+                let eligible = match selection {
+                    StockSelection::Check => owner != actor,
+                    StockSelection::Execute { exclude_air } => {
+                        self.facts.at_war(owner) && (!exclude_air || !air)
+                    }
+                };
+                eligible.then_some((occupant, owner, rank))
             })
+            .reduce(|best, candidate| {
+                if candidate.2 > best.2 {
+                    candidate
+                } else {
+                    best
+                }
+            })
+            .map(|(occupant, owner, _)| (occupant, owner))
+    }
+
+    fn stock_checked_unit_allowed(
+        &self,
+        target: MainPlotOccupant,
+        owner: PlayerId,
+        stats: &crate::query::UnitStats,
+    ) -> bool {
+        let game = self.facts.game;
+        let MainPlotOccupant::Unit(id) = target else {
+            return false;
+        };
+        let Some(definition) = game
+            .units
+            .get(id)
+            .and_then(|unit| self.rules.units.get_kind(&unit.kind))
+        else {
+            return false;
+        };
+        crate::tactics::military_kind(self.rules, &self.attacker.kind)
+            && (definition.domain == Domain::Air
+                || definition.formation_class() != FormationClass::Civilian
+                    && (stats.ranged > 0 || stats.bombard > 0))
+            && stock_can_attack_owner(self.rules, self.facts, owner)
     }
 
     fn reaches_enemy(&self, owner: PlayerId, plot: PlotId) -> bool {

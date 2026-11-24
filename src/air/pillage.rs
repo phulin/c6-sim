@@ -97,6 +97,121 @@ fn is_land(rules: &Ruleset, kind: &UnitKind) -> bool {
         .is_some_and(|d| d.domain == Domain::Land)
 }
 
+pub(super) fn stock_location_eligible(
+    rules: &Ruleset,
+    facts: Facts<'_>,
+    bomber: &Unit,
+    stats: &crate::query::UnitStats,
+    plot: PlotId,
+    tile: &Plot,
+    support_damage: i32,
+) -> bool {
+    let minimum_hp = if bomber.promotions.contains("superfortress") {
+        1
+    } else {
+        50
+    };
+    if stats.bombard <= stats.ranged.max(0)
+        || bomber.hp - support_damage < minimum_hp
+        || tile.owner.is_none_or(|owner| owner == facts.actor)
+    {
+        return false;
+    }
+    let attackable = |owner| combat::stock_can_attack_owner(rules, facts, owner);
+    tile.district
+        .and_then(|id| facts.strike_district(id))
+        .is_some_and(|(owner, district)| {
+            district.plot == plot
+                && district.construction == crate::production::ConstructionStatus::Complete
+                && attackable(owner)
+        })
+        || (stock_improvement_pillage_changes(facts.game, plot, tile)
+            && facts
+                .game
+                .improvement_owner_at(plot, tile)
+                .is_some_and(attackable))
+}
+
+fn stock_improvement_pillage_changes(game: &Game, plot: PlotId, tile: &Plot) -> bool {
+    tile.improvement
+        .as_ref()
+        .is_some_and(|improvement| !improvement.pillaged)
+        && tile.terrain != Terrain::Mountain
+        && tile.feature != Some(Feature::Ice)
+        && crate::geography::passable(game, plot)
+}
+
+fn stock_location_pillage_target(
+    rules: &Ruleset,
+    game: &Game,
+    tile: &Plot,
+) -> Option<PillageTarget> {
+    if tile.improvement.is_some() {
+        return Some(PillageTarget::Improvement);
+    }
+    let district = game.districts.get(tile.district?)?;
+    if !crate::production::district_completed(district) {
+        return None;
+    }
+    let defensible = tile.city.is_some()
+        || rules
+            .districts
+            .get(district.kind.as_str())
+            .is_some_and(|def| def.defensible);
+    if !defensible
+        && let Some((key, _)) = district
+            .buildings
+            .unpillaged()
+            .filter_map(|key| rules.buildings.get(key.as_str()).map(|def| (key, def.cost)))
+            .max_by_key(|(key, cost)| (*cost, std::cmp::Reverse(*key)))
+    {
+        return Some(PillageTarget::Building(key.clone()));
+    }
+    (!district.pillaged).then_some(PillageTarget::District)
+}
+
+pub(super) fn apply_stock_location(
+    rules: &Ruleset,
+    game: &mut Game,
+    actor: PlayerId,
+    unit: UnitId,
+    plot: PlotId,
+    reactions: combat::Reactions,
+    events: &mut Vec<String>,
+) {
+    let tile = game.board.get(plot).expect("prepared Air Attack plot");
+    let facts = Facts::borrowed(game, actor, false).expect("prepared Air Attack player");
+    let bomber = game.units.get(unit).expect("prepared Air Attack unit");
+    let stats = crate::query::unescorted_unit_stats(rules, game, unit).unwrap();
+    let damage = reactions.damage();
+    let target = stock_location_eligible(rules, facts, bomber, &stats, plot, tile, damage)
+        .then(|| stock_location_pillage_target(rules, game, tile))
+        .flatten();
+    let improvement_changes = stock_improvement_pillage_changes(game, plot, tile);
+    reactions.apply(rules, game, unit, None, events);
+    if let Some(target) = target {
+        if target != PillageTarget::Improvement || improvement_changes {
+            crate::tactics::damage_infrastructure(rules, game, plot, &target);
+        }
+        crate::npc::on_pillage(rules, game, unit);
+        events.push("Air Attack pillaged infrastructure without plunder".into());
+    }
+    if let Some(owner) = game.board.get(plot).and_then(|tile| tile.owner) {
+        use crate::diplomacy::BattleParticipant;
+        crate::diplomacy::record_stock_battle(
+            rules,
+            game,
+            plot,
+            BattleParticipant::Unit {
+                owner: actor,
+                killed: !game.units.contains(unit),
+            },
+            BattleParticipant::Location(owner),
+            false,
+        );
+    }
+}
+
 struct Bomber {
     from: PlotId,
     range: u32,
