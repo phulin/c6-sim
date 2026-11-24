@@ -1017,6 +1017,23 @@ mod stock_resources_tests {
                 game.systems.culture.people_effects.starting_plots,
                 BTreeMap::from([(PlayerId(0), starts[0]), (PlayerId(1), starts[1])])
             );
+            let unit_positions: BTreeMap<_, _> = game
+                .units
+                .iter()
+                .map(|(_, unit)| {
+                    assert_eq!(unit.movement, crate::MovementPoints::from_whole(2));
+                    ((unit.owner, unit.kind.as_str()), unit.plot)
+                })
+                .collect();
+            assert_eq!(
+                unit_positions,
+                BTreeMap::from([
+                    ((PlayerId(0), "settler"), starts[0]),
+                    ((PlayerId(0), "warrior"), PlotId(676)),
+                    ((PlayerId(1), "settler"), starts[1]),
+                    ((PlayerId(1), "warrior"), PlotId(740)),
+                ])
+            );
             assert_eq!(deposits(&game.board).count(), 155);
             assert_eq!(deposit_hash(&game.board), 0x0fb62b18ed18c347);
             assert!(game.board.get(PlotId(677)).unwrap().resource.is_none());
