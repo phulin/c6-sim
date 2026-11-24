@@ -1,6 +1,7 @@
 //! Publicly documented geography with independent deterministic map geometry and LOS.
 mod catalog;
 pub mod river_names;
+pub mod terrain_territories;
 mod water;
 use crate::{
     hex::{Board, Hex, HexGeometry},
@@ -70,6 +71,8 @@ pub struct State {
     pub continent_names: BTreeMap<ContinentId, String>,
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub river_names: BTreeMap<RiverId, river_names::NamedRiver>,
+    #[serde(default, skip_serializing_if = "terrain_territories::State::is_empty")]
+    pub terrain_territories: terrain_territories::State,
     pub wonders: BTreeMap<WonderId, WonderInstance>,
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub retired_wonders: BTreeMap<WonderId, RetiredWonder>,
@@ -1987,6 +1990,7 @@ pub fn turn(rules: &Ruleset, game: &mut Game, actor: PlayerId) {
 }
 pub fn validate_state(rules: &Ruleset, game: &Game) -> Result<(), String> {
     river_names::validate(rules, game)?;
+    terrain_territories::validate(rules, game)?;
     let s = &game.systems.geography;
     let mut plots = BTreeSet::new();
     let mut kinds = BTreeSet::new();
