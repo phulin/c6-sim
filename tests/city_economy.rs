@@ -1483,21 +1483,23 @@ fn tile_locks_survive_focus_change_and_specialists_consume_citizens() {
     economy::validate(&rules, &game, actor, &command).unwrap();
     economy::apply(&rules, &mut game, actor, command);
     let mut sim = Simulator::new(Arc::new(rules), game).unwrap();
-    for (focus, events) in [
-        (
-            CitizenFocus::Science,
-            &["Research boost: state_workforce"][..],
-        ),
-        (CitizenFocus::Science.cycle(YieldChannel::Food), &[]),
+    let state_workforce_boosted = |game: &Game| {
+        ResearchKind::Civic.boosted(game.players.get(actor).unwrap(), "state_workforce")
+    };
+    assert!(!state_workforce_boosted(&sim.game));
+    for focus in [
+        CitizenFocus::Science,
+        CitizenFocus::Science.cycle(YieldChannel::Food),
     ] {
         let command = EngineCommand::SetCitizenFocus { city, focus };
         assert!(sim.player_view().unwrap().allows(&command).unwrap());
         let round = sim.game.turn;
         let report = sim.execute(actor, command).unwrap();
-        assert_eq!(report.events, events);
+        assert!(report.events.is_empty());
         assert!(report.movement.is_none());
         assert_eq!(report.next_player, Some(actor));
         assert_eq!(report.round, round);
+        assert!(!state_workforce_boosted(&sim.game));
         assert_eq!(sim.game.cities.get(city).unwrap().focus, focus);
         assert_eq!(
             sim.game.cities.get(city).unwrap().worked_plots,
