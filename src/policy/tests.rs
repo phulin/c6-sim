@@ -1,4 +1,7 @@
-use super::{RandomPolicy, StockPolicy, execute_policy_decision, run_self_play_with_action_budget};
+use super::{
+    Activation, RandomPolicy, StockPolicy, execute_policy_decision,
+    run_self_play_with_action_budget,
+};
 use crate::{
     engine::{Command, Currency, Error, Simulator},
     ids::PlayerId,
@@ -152,14 +155,15 @@ fn self_play_recovers_only_the_stock_unit_deployment_rejection() {
         Err(Error::Invalid("no room for purchased unit".into()))
     );
     let mut session = sim.decision_session();
+    let mut activation = Activation::new(1);
     let before = serde_json::to_value(session.game()).unwrap();
     assert_eq!(
-        execute_policy_decision(&mut session, actor, purchase.clone()),
+        execute_policy_decision(&mut session, actor, purchase.clone(), &mut activation),
         Ok(false)
     );
     assert_eq!(serde_json::to_value(session.game()).unwrap(), before);
     assert_eq!(
-        execute_policy_decision(&mut session, PlayerId(u32::MAX), purchase),
+        execute_policy_decision(&mut session, PlayerId(u32::MAX), purchase, &mut activation),
         Err(Error::WrongPlayer)
     );
 }

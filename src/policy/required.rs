@@ -184,8 +184,9 @@ impl RandomPolicy {
         let mut categories = vec![Units, Buildings, Projects, Districts, Wonders, Repairs];
         while let Some(category) = draw(&mut self.rng, &mut categories) {
             let mut items = local.candidates(category, ConstructionMethod::Select);
-            items.retain(|(_, choice)| {
+            items.retain(|(item, choice)| {
                 !matches!(choice.availability, Availability::Unconfirmed { .. })
+                    && !self.activation.production_rejected(city, item)
             });
             if let Some((item, _)) = draw(&mut self.rng, &mut items) {
                 return Some(
@@ -942,7 +943,7 @@ mod tests {
     }
 
     #[test]
-    fn borrowed_required_retries_admitted_conditional_production_after_engine_denial() {
+    fn borrowed_required_excludes_both_forms_after_conditional_production_denial() {
         let (mut sim, city, site) = district_game("dam");
         let actor = sim.game.active_player;
         let geometry = sim.game.board.geometry();
@@ -1016,8 +1017,9 @@ mod tests {
             edit: QueueEdit::Append { item },
         };
         let mut policy = RandomPolicy::with_budget(17, 1);
-        for attempt in 1..=5 {
-            let view = sim.player_view().unwrap();
+        let mut session = sim.decision_session();
+        let order = {
+            let view = session.player_view().unwrap();
             let actions = view.action_space().unwrap();
             for command in [&select, &append] {
                 assert!(matches!(
@@ -1027,9 +1029,126 @@ mod tests {
             }
             let order = policy.choose_stock_view(&view).unwrap().unwrap();
             assert!(order == select || order == append);
-            assert!(matches!(sim.execute(actor, order), Err(Error::Invalid(_))));
-            assert_eq!(policy.activation.count, attempt);
-            assert!(sim.game.cities.get(city).unwrap().production.is_none());
-        }
+            order
+        };
+        assert_eq!(
+            super::super::execute_policy_decision(
+                &mut session,
+                actor,
+                order,
+                &mut policy.activation
+            ),
+            Ok(false)
+        );
+        let view = session.player_view().unwrap();
+        assert_eq!(policy.choose_stock_view(&view).unwrap(), None);
+        assert_eq!(policy.activation.count, 1);
+        assert!(
+            session
+                .game()
+                .cities
+                .get(city)
+                .unwrap()
+                .production
+                .is_none()
+        );
+    }
+
+    #[test]
+    fn city_state_self_play_recovers_from_an_unnamed_dam_river() {
+        use super::super::{StockPolicy, execute_policy_decision};
+        use crate::{
+            hex::{OwnedRiverEdge, RiverFlow, RiverSide},
+            ids::RiverId,
+            model::PlayerKind,
+        };
+
+        let (mut sim, city, site) = district_game("dam");
+        let actor = sim.game.active_player;
+        let scout = Production::Unit("scout".into());
+        Arc::make_mut(&mut sim.rules)
+            .units
+            .insert("scout".into(), Ruleset::stock().units["scout"].clone());
+
+        let board = &mut sim.game.board;
+        board.clear_rivers();
+        let edge = [RiverSide::East, RiverSide::Southeast, RiverSide::Southwest]
+            .into_iter()
+            .map(|side| OwnedRiverEdge { owner: site, side })
+            .find(|edge| edge.opposite(board).is_some())
+            .unwrap();
+        let river = RiverId(1);
+        board.register_native_river_edge(edge, RiverFlow::North, river);
+        board.register_native_river_edge(edge, RiverFlow::South, river);
+        assert!(board.set_river_floodplains(river, [site]));
+        let tile = board.get_mut(site).unwrap();
+        tile.feature = Some(Feature::Floodplains);
+        sim.game.systems.geography.river_names.clear();
+        let player = sim.game.players.get_mut(actor).unwrap();
+        player.kind = PlayerKind::CityState;
+        player.known_plots.insert(site, tile.clone());
+
+        let item = Production::District {
+            kind: "dam".into(),
+            plot: site,
+            layout: DistrictLayout::SinglePlot,
+        };
+        let dam = Command::SetProduction {
+            city,
+            production: item.clone(),
+        };
+        let unnamed_river = Error::Invalid("Dam requires a named river".into());
+        assert_eq!(sim.validate(actor, &dam), Err(unnamed_river.clone()));
+
+        let mut session = sim.decision_session();
+        let mut policy = StockPolicy::new(PlayerKind::CityState, 17);
+        let view = session.player_view().unwrap();
+        assert!(view.obligations().is_empty());
+        assert!(matches!(
+            view.assess_construction(city, &item, ConstructionMethod::Select)
+                .unwrap()
+                .availability,
+            Availability::Conditional { .. }
+        ));
+        assert_eq!(policy.choose_view(&view).unwrap(), Some(dam.clone()));
+        let before = serde_json::to_value(session.game()).unwrap();
+        assert_eq!(
+            execute_policy_decision(&mut session, actor, dam.clone(), policy.activation_mut()),
+            Ok(false)
+        );
+        assert_eq!(serde_json::to_value(session.game()).unwrap(), before);
+        let view = session.player_view().unwrap();
+        let order = policy.choose_view(&view).unwrap().unwrap();
+        assert_eq!(
+            order,
+            Command::SetProduction {
+                city,
+                production: scout.clone(),
+            }
+        );
+        assert_eq!(
+            execute_policy_decision(&mut session, actor, order, policy.activation_mut()),
+            Ok(true)
+        );
+        assert_eq!(
+            session.game().cities.get(city).unwrap().production,
+            Some(scout)
+        );
+        drop(session);
+
+        // Once the entire map is charted, the choice no longer has conditional availability.
+        let board = &sim.game.board;
+        let player = sim.game.players.get_mut(actor).unwrap();
+        player.known_plots = board
+            .ids()
+            .map(|plot| (plot, board.get(plot).unwrap().clone()))
+            .collect::<std::collections::BTreeMap<_, _>>()
+            .into();
+        player.discovered = board.ids().collect();
+        let mut session = sim.decision_session();
+        assert_eq!(
+            execute_policy_decision(&mut session, actor, dam, policy.activation_mut()),
+            Err(unnamed_river)
+        );
     }
 }

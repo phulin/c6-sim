@@ -8,10 +8,13 @@ mod required;
 mod tests;
 pub use npc::NpcPolicy;
 
+use crate::action_space::Availability;
 use crate::engine::{Command, DecisionSession, Error, Simulator};
-use crate::ids::PlayerId;
+use crate::ids::{CityId, PlayerId};
 use crate::model::{Phase, PlayerKind, Production};
-use crate::player_view::PlayerView;
+use crate::player_view::{ConstructionMethod, PlayerView};
+use crate::production::QueueEdit;
+use crate::query::construction::dam_river_placement_denied;
 use crate::rng::Rng;
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
@@ -26,6 +29,7 @@ pub trait Policy {
 struct Activation {
     current: Option<(u32, PlayerId)>,
     used: Vec<Command>,
+    rejected_production: Vec<(CityId, Production)>,
     count: usize,
     budget: usize,
 }
@@ -34,6 +38,7 @@ impl Activation {
         Self {
             current: None,
             used: Vec::new(),
+            rejected_production: Vec::new(),
             count: 0,
             budget: budget.max(1),
         }
@@ -42,11 +47,22 @@ impl Activation {
         if self.current != Some((turn, player)) {
             self.current = Some((turn, player));
             self.used.clear();
+            self.rejected_production.clear();
             self.count = 0;
         }
     }
     fn unused(&self, c: &Command) -> bool {
         !self.used.contains(c)
+    }
+    fn production_rejected(&self, city: CityId, item: &Production) -> bool {
+        self.rejected_production
+            .iter()
+            .any(|(rejected_city, rejected_item)| *rejected_city == city && rejected_item == item)
+    }
+    fn can_attempt_production(&self, command: &Command) -> bool {
+        self.rejected_production.is_empty()
+            || production_order(command)
+                .is_none_or(|(city, item, _)| !self.production_rejected(city, item))
     }
     fn can_choose_optional(&self, command: &Command) -> bool {
         self.unused(command)
@@ -148,6 +164,13 @@ impl StockPolicy {
         match self {
             Self::Random(policy) => policy.choose_view(view),
             Self::Npc(policy) => policy.choose_view(view),
+        }
+    }
+
+    fn activation_mut(&mut self) -> &mut Activation {
+        match self {
+            Self::Random(policy) => &mut policy.activation,
+            Self::Npc(policy) => &mut policy.activation,
         }
     }
 }
@@ -264,9 +287,8 @@ fn run_self_play_inner(
             let seed = session.game().rng.policy.clone().next_u64();
             policies.insert(player, StockPolicy::new(view.kind(), seed));
         }
-        let command = policies
-            .get_mut(&player)
-            .unwrap()
+        let policy = policies.get_mut(&player).unwrap();
+        let command = policy
             .choose_view(&view)
             .map_err(|error| error.to_string())?;
         if starts_activation {
@@ -276,9 +298,10 @@ fn run_self_play_inner(
         let command = command.ok_or_else(|| {
             format!("policy has no legal action at turn {turn} player {player:?}")
         })?;
-        if !execute_policy_decision(&mut session, player, command).map_err(|e| e.to_string())? {
-            // Both stock policies record a purchase on selection. The next
-            // choice excludes that purchase and still uses the activation budget.
+        if !execute_policy_decision(&mut session, player, command, policy.activation_mut())
+            .map_err(|e| e.to_string())?
+        {
+            // Selection uses the activation budget and the next choice excludes the failed order.
             continue;
         }
         actions += 1;
@@ -307,8 +330,10 @@ fn execute_policy_decision(
     session: &mut DecisionSession<'_>,
     player: PlayerId,
     command: Command,
+    activation: &mut Activation,
 ) -> Result<bool, Error> {
-    let stock_unit_purchase = session.game().ruleset_id == crate::content::STOCK_RULESET_ID
+    let stock = session.game().ruleset_id == crate::content::STOCK_RULESET_ID;
+    let stock_unit_purchase = stock
         && matches!(
             command,
             Command::Purchase {
@@ -316,6 +341,11 @@ fn execute_policy_decision(
                 ..
             }
         );
+    let dam = production_order(&command)
+        .filter(|(_, item, _)| {
+            stock && matches!(item, Production::District { kind, .. } if kind == "dam")
+        })
+        .map(|(city, item, method)| (city, item.clone(), method));
     match session.execute(player, command) {
         Ok(_) => Ok(true),
         Err(Error::Invalid(reason))
@@ -323,6 +353,34 @@ fn execute_policy_decision(
         {
             Ok(false)
         }
+        Err(Error::Invalid(reason)) if dam_river_placement_denied(&reason) => {
+            // Execution rejects invalid orders before mutating game state.
+            if let Some((city, item, method)) = dam
+                && session.player_view().is_ok_and(|view| {
+                    view.assess_construction(city, &item, method)
+                        .is_ok_and(|choice| {
+                            matches!(choice.availability, Availability::Conditional { .. })
+                        })
+                })
+            {
+                activation.rejected_production.push((city, item));
+                return Ok(false);
+            }
+            Err(Error::Invalid(reason))
+        }
         Err(error) => Err(error),
+    }
+}
+
+fn production_order(command: &Command) -> Option<(CityId, &Production, ConstructionMethod)> {
+    match command {
+        Command::SetProduction { city, production } => {
+            Some((*city, production, ConstructionMethod::Select))
+        }
+        Command::EditProductionQueue {
+            city,
+            edit: QueueEdit::Append { item },
+        } => Some((*city, item, ConstructionMethod::Append)),
+        _ => None,
     }
 }

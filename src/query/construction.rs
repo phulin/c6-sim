@@ -28,6 +28,21 @@ pub(crate) mod player;
 
 const LAKE_BOUNDARY_UNCONFIRMED: &str = "Lake status depends on unexplored water connections";
 const DAM_RIVER_UNCONFIRMED: &str = "Dam river availability depends on unexplored or fogged banks";
+const DAM_WITHOUT_RIVER: &str = "Dam requires Floodplains registered to a river";
+const DAM_WITHOUT_RIVER_NAME: &str = "Dam requires a named river";
+const DAM_WITHOUT_TWO_RIVER_SIDES: &str = "Dam requires the same river on at least two sides";
+const DAM_BLOCKED_ON_RIVER: &str = "Dam placement unavailable on this river";
+
+/// River placement denials that may depend on unexplored or fogged banks.
+pub(crate) fn dam_river_placement_denied(reason: &str) -> bool {
+    matches!(
+        reason,
+        DAM_WITHOUT_RIVER
+            | DAM_WITHOUT_RIVER_NAME
+            | DAM_WITHOUT_TWO_RIVER_SIDES
+            | DAM_BLOCKED_ON_RIVER
+    )
+}
 
 pub(crate) fn can_afford_purchase(player: &Player, currency: Currency, cost: i32) -> bool {
     match currency {
@@ -1218,7 +1233,7 @@ impl<'a> PlacementMap<'a> {
             let (river, members) = board
                 .rivers()
                 .find(|(_, members)| members.contains(&plot))
-                .ok_or("Dam requires Floodplains registered to a river")?;
+                .ok_or(DAM_WITHOUT_RIVER)?;
             if !self
                 .game
                 .systems
@@ -1227,7 +1242,7 @@ impl<'a> PlacementMap<'a> {
                 .get(&river)
                 .is_some_and(|name| name.stock_name_ordinal.is_some())
             {
-                return Err("Dam requires a named river".into());
+                return Err(DAM_WITHOUT_RIVER_NAME.into());
             }
             if board
                 .river_registrations()
@@ -1239,10 +1254,10 @@ impl<'a> PlacementMap<'a> {
                 .nth(1)
                 .is_none()
             {
-                return Err("Dam requires the same river on at least two sides".into());
+                return Err(DAM_WITHOUT_TWO_RIVER_SIDES.into());
             }
             if members.iter().copied().any(blocks) {
-                return Err("Dam placement unavailable on this river".into());
+                return Err(DAM_BLOCKED_ON_RIVER.into());
             }
             return Ok(!fully_visible);
         }
@@ -1271,14 +1286,14 @@ impl<'a> PlacementMap<'a> {
             let sides = sides.get(&river).copied().unwrap_or_default();
             if sides < 2 {
                 if sides + unknown_sides < 2 {
-                    return Err("Dam requires the same river on at least two sides".into());
+                    return Err(DAM_WITHOUT_TWO_RIVER_SIDES.into());
                 }
                 uncertain.get_or_insert("Dam river sides unconfirmed".into());
             }
             // An earlier uncharted member can only rescue a blocked placement
             // if at least two of its edges at this site are uncharted.
             if unknown_sides < 2 && members.iter().copied().filter(|&p| known(p)).any(blocks) {
-                return Err("Dam placement unavailable on this river".into());
+                return Err(DAM_BLOCKED_ON_RIVER.into());
             }
             return Ok(!fully_charted || !fully_visible);
         }
@@ -1319,7 +1334,7 @@ impl<'a> PlacementMap<'a> {
                 .filter(|&p| edges.contains(&(plot.min(p), plot.max(p))))
                 .count();
             if !incomplete || charted_sides + unknown_sides < 2 {
-                return Err("Dam requires the same river on at least two sides".into());
+                return Err(DAM_WITHOUT_TWO_RIVER_SIDES.into());
             }
             uncertain.get_or_insert("Dam river sides unconfirmed".into());
         }
@@ -1332,7 +1347,7 @@ impl<'a> PlacementMap<'a> {
                         && network.river_at(bank).is_some_and(|(id, _)| id == river)
                 })
             {
-                return Err("Dam placement unavailable on this river".into());
+                return Err(DAM_BLOCKED_ON_RIVER.into());
             }
             // Uncharted memberships may override the inferred river, even when
             // this component's local geometry is fully charted.

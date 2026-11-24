@@ -41,7 +41,10 @@ impl NpcPolicy {
             return Ok(fixed(commands));
         }
         if !obligations.is_empty() {
-            let commands = required_orders(view);
+            let mut commands = required_orders(view);
+            if self.activation.current == Some((view.turn(), view.player())) {
+                commands.retain(|command| self.activation.can_attempt_production(command));
+            }
             if !commands.is_empty() {
                 return Ok(fixed(commands));
             }
@@ -139,7 +142,9 @@ impl NpcPolicy {
         } else {
             Vec::new()
         };
-        production.retain(&allowed);
+        production.retain(|command| {
+            allowed(command) && (!current || self.activation.can_attempt_production(command))
+        });
         highest = highest.max(max_score(&facts, &routes, &production));
         if highest <= 2000 && view.kind() == crate::model::PlayerKind::CityState {
             let mut quests = view.npc_quest_orders();
