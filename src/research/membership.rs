@@ -58,6 +58,13 @@ impl<I: Id> Domain<I> {
         &self.keys
     }
 
+    pub(crate) fn entries(&self) -> impl Iterator<Item = (I, &Key)> {
+        self.keys
+            .iter()
+            .enumerate()
+            .map(|(index, key)| (I::from_index(index), key))
+    }
+
     pub(crate) fn id<Q: Ord + ?Sized>(&self, key: &Q) -> Option<I>
     where
         Key: Borrow<Q>,

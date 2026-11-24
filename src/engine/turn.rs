@@ -422,7 +422,14 @@ fn begin_activation(
         return true;
     }
     if actor_alive {
-        settle_opening_readiness(rules, game, actor, &early_aircraft, events);
+        settle_opening_readiness(
+            rules,
+            game,
+            actor,
+            &early_aircraft,
+            events,
+            compiled.map(|(research, _)| research),
+        );
     }
     if stock {
         latch_pending_stock_victory(game);
@@ -446,6 +453,7 @@ fn settle_opening_readiness(
     actor: PlayerId,
     early_aircraft: &BTreeSet<UnitId>,
     events: &mut Vec<String>,
+    research: Option<&Compiled>,
 ) {
     events.extend(crate::espionage::settle_opening_siphons(rules, game, actor));
     events.extend(crate::espionage::settle_opening_counterspies(
@@ -455,7 +463,12 @@ fn settle_opening_readiness(
     crate::congress::refresh_stock_emergency_proposals(game, actor);
     ready_player(rules, game, actor, early_aircraft);
     if rules.id == crate::content::STOCK_RULESET_ID && crate::npc::barbarian(game) == Some(actor) {
-        events.extend(crate::npc::begin_scout_activation(rules, game));
+        let domains = research.map(Compiled::domains);
+        events.extend(crate::npc::begin_scout_activation(
+            rules,
+            game,
+            domains.as_ref(),
+        ));
         settle_semantic_effects(rules, game, events);
         if crate::npc::scout_birth_sight_pending(game) {
             crate::visibility::refresh_visibility_for_owners(
