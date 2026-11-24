@@ -153,7 +153,7 @@ pub fn validate_state(game: &Game) -> Vec<String> {
     if culture
         .remaining_domestic_tourists
         .keys()
-        .any(|&origin| !major(origin))
+        .any(|&origin| !game.players.contains(origin))
     {
         errors.push("invalid Domestic Tourist origin".into());
     }
