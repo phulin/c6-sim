@@ -544,7 +544,7 @@ mod tests {
         MovementPoints,
         hex::Board,
         ids::PlayerId,
-        model::{Game, Plot, Unit},
+        model::{City, Feature, Game, Plot, Unit},
         player_view::PlayerView,
         setup::{GameConfig, new_game},
         visibility,
@@ -622,6 +622,17 @@ mod tests {
                 .unwrap();
                 assert_eq!(route.first_segment(), [PlotId(1), destination]);
                 assert_eq!(route.first_ready(), ready);
+                assert_eq!(
+                    movement::prepare_transit(
+                        &rules,
+                        &game,
+                        mover,
+                        route.first_segment(),
+                        destination
+                    )
+                    .is_ok(),
+                    ready
+                );
                 assert_eq!(view.plan_move_to(mover, destination), Some(route.plots));
             }
         }
@@ -644,6 +655,176 @@ mod tests {
         assert_eq!(
             view.plan_move_to(mover, destination),
             Some(vec![PlotId(7), PlotId(8), destination])
+        );
+    }
+
+    #[test]
+    fn stock_move_to_projects_shore_exit_cost_on_the_following_step() {
+        let (rules, mut game, mover, blocker) = line();
+        let (origin, shore, destination) = (PlotId(0), PlotId(1), PlotId(2));
+        game.board.get_mut(origin).unwrap().terrain = Terrain::Coast;
+        game.board.get_mut(destination).unwrap().hills = true;
+        game.units.get_mut(blocker).unwrap().plot = PlotId(6);
+        let builder = game.units.get_mut(mover).unwrap();
+        builder.kind = "builder".into();
+        builder.embarked = true;
+        let player = game.players.get_mut(ACTOR).unwrap();
+        player.civilization = "norway".into();
+        player.leader = "harald_hardrada".into();
+        player.technologies.insert("shipbuilding".into());
+        let port = game.cities.insert(City {
+            owner: ACTOR,
+            plot: PlotId(5),
+            ..Default::default()
+        });
+        game.world.wonders.insert("great_lighthouse".into(), port);
+        visibility::refresh_visibility(&rules, &mut game);
+        for (dedication, whole_movement) in [(false, 3), (true, 5)] {
+            if dedication {
+                let era = game.systems.environment.eras.entry(ACTOR).or_default();
+                era.age = crate::environment::Age::Golden;
+                era.dedications
+                    .insert(crate::environment::Dedication::HicSuntDracones);
+            }
+            let movement = MovementPoints::from_whole(whole_movement);
+            let builder = game.units.get_mut(mover).unwrap();
+            builder.movement = movement;
+            builder.movement_start = Some(movement);
+            assert_eq!(
+                crate::query::stock_route_base_movement(&rules, &game, mover,),
+                Some([MovementPoints::from_whole(2), movement])
+            );
+            assert_eq!(
+                crate::query::unit_stats(&rules, &game, mover)
+                    .unwrap()
+                    .movement,
+                movement
+            );
+            let view = PlayerView::new(&rules, &game).unwrap();
+            let route = plan_move_to_route(
+                &rules,
+                view.movement_facts(),
+                false,
+                mover,
+                destination,
+                false,
+            )
+            .unwrap();
+            assert_eq!(route.plots, [shore, destination]);
+            assert_eq!(route.first_segment(), [shore]);
+            assert!(route.first_ready());
+            assert_eq!(route.first_turn_end(), Some(shore));
+            assert!(!route.ready_through(2));
+        }
+        for (kind, embarked) in [("galley", false), ("giant_death_robot", true)] {
+            let unit = game.units.get_mut(mover).unwrap();
+            unit.kind = kind.into();
+            unit.embarked = embarked;
+            let base = MovementPoints::from_whole(rules.units[kind].movement);
+            let land_base = if embarked { base } else { MovementPoints::ZERO };
+            assert_eq!(
+                crate::query::stock_route_base_movement(&rules, &game, mover),
+                Some([land_base, base])
+            );
+            let live_bonus = if embarked { 0 } else { 3 };
+            assert_eq!(
+                crate::query::unit_stats(&rules, &game, mover)
+                    .unwrap()
+                    .movement,
+                base.with_whole_bonus(live_bonus)
+            );
+        }
+    }
+
+    #[test]
+    fn stock_move_to_uses_the_slowest_escort_base_on_arrival() {
+        let (rules, mut game, keshig, blocker) = line();
+        let (origin, shore, destination) = (PlotId(0), PlotId(1), PlotId(2));
+        game.board.get_mut(origin).unwrap().terrain = Terrain::Coast;
+        game.board.get_mut(destination).unwrap().hills = true;
+        game.units.get_mut(blocker).unwrap().plot = PlotId(6);
+        let player = game.players.get_mut(ACTOR).unwrap();
+        player.civilization = "norway".into();
+        player.leader = "harald_hardrada".into();
+        for technology in ["shipbuilding", "square_rigging"] {
+            player.technologies.insert(technology.into());
+        }
+        let movement = MovementPoints::from_whole(3);
+        let military = game.units.get_mut(keshig).unwrap();
+        military.kind = "keshig".into();
+        military.embarked = true;
+        military.movement = movement;
+        military.movement_start = Some(movement);
+        let builder = crate::lifecycle::insert_unit(
+            &mut game,
+            Unit {
+                owner: ACTOR,
+                kind: "builder".into(),
+                plot: origin,
+                hp: 100,
+                embarked: true,
+                movement,
+                movement_start: Some(movement),
+                ..Default::default()
+            },
+        );
+        let link = crate::tactics::Command::LinkEscort {
+            military: keshig,
+            civilian: builder,
+        };
+        crate::tactics::prepare_escort(&rules, &game, ACTOR, &link)
+            .unwrap()
+            .apply(&rules, &mut game);
+        visibility::refresh_visibility(&rules, &mut game);
+
+        assert!(crate::tactics::grants_escort_movement(
+            &rules, &game, keshig
+        ));
+        let view = PlayerView::new(&rules, &game).unwrap();
+        let route = plan_move_to_route(
+            &rules,
+            view.movement_facts(),
+            false,
+            builder,
+            destination,
+            false,
+        )
+        .unwrap();
+        assert_eq!(route.plots, [shore, destination]);
+        assert!(route.first_ready());
+        assert_eq!(route.first_turn_end(), Some(shore));
+    }
+
+    #[test]
+    fn stock_move_to_uses_the_domain_base_after_exhaustion() {
+        let (rules, mut game, mover, blocker) = line();
+        game.board = Board::new(7, 2, false, Plot::default());
+        let (road, destination) = (PlotId(1), PlotId(7));
+        game.units.get_mut(blocker).unwrap().plot = PlotId(6);
+        game.units.get_mut(mover).unwrap().movement = MovementPoints::ZERO;
+        game.board.get_mut(road).unwrap().road = crate::RouteTier::Ancient;
+        let rough = game.board.get_mut(destination).unwrap();
+        rough.road = crate::RouteTier::Ancient;
+        rough.hills = true;
+        rough.feature = Some(Feature::Woods);
+        game.systems
+            .civilization
+            .players
+            .entry(ACTOR)
+            .or_default()
+            .movement_until = game.turn + 1;
+        visibility::refresh_visibility(&rules, &mut game);
+
+        assert_eq!(
+            crate::query::unit_stats(&rules, &game, mover)
+                .unwrap()
+                .movement,
+            MovementPoints::from_whole(4)
+        );
+        let view = PlayerView::new(&rules, &game).unwrap();
+        assert_eq!(
+            view.plan_move_to(mover, destination),
+            Some(vec![destination])
         );
     }
 

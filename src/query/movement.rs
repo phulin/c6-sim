@@ -730,6 +730,11 @@ impl StepCost {
             .map_or(Some(self), |open| open.then(|| Self::tunnel(self.stop)))
     }
 
+    pub(crate) fn route_shore_transition(self) -> bool {
+        self.with_tunnel()
+            .is_some_and(|cost| cost.spend_up_to_price)
+    }
+
     fn stock_settlement(mut self, remaining: MovementPoints, can_attack: bool) -> Self {
         if self.stop && !can_attack {
             self.price = self.price.max(remaining);
@@ -2183,7 +2188,6 @@ pub(crate) struct RouteMemberFacts<'r> {
     definition: &'r UnitDef,
     profile: OnceCell<Option<MovementCostProfile>>,
     capabilities: OnceCell<Option<super::MovementCapabilities>>,
-    movement: OnceCell<super::RouteMovement>,
 }
 
 impl<'r> RouteMemberFacts<'r> {
@@ -2194,7 +2198,6 @@ impl<'r> RouteMemberFacts<'r> {
             definition,
             profile: OnceCell::new(),
             capabilities: OnceCell::new(),
-            movement: OnceCell::new(),
         })
     }
 
@@ -2298,43 +2301,6 @@ pub(crate) fn stock_route_has_moved(rules: &Ruleset, facts: Facts<'_>, id: UnitI
         tactics::escort_movement_marked(facts.game, id)
             || movement_start(rules, facts.game, id, unit).is_some_and(|full| unit.movement < full)
     })
-}
-
-/// Formation pace after projecting every member onto the disclosed surface.
-pub(crate) fn stock_route_allowance(
-    rules: &Ruleset,
-    facts: Facts<'_>,
-    members: &[(UnitId, Unit)],
-    member_facts: &[RouteMemberFacts<'_>],
-) -> Option<MovementPoints> {
-    let (id, first) = members.first()?;
-    let tile = facts.tile(first.plot)?;
-    let individual = |member| {
-        let ((_, unit), member_facts) = members
-            .iter()
-            .zip(member_facts)
-            .find(|((id, _), _)| *id == member)?;
-        let route = member_facts
-            .movement
-            .get_or_init(|| super::RouteMovement::new(rules, facts.game, member, unit));
-        super::projected_movement(
-            rules,
-            facts.game,
-            member,
-            member_facts.definition,
-            unit,
-            (tile, facts.movement_bonus(unit.owner, tile)),
-            Some(route),
-        )
-    };
-    let id = *id;
-    if let Some(group) = tactics::active_escort(rules, facts.game, id) {
-        Some(group.movement_allowance(rules, facts.game, |member| {
-            individual(member).unwrap_or_default()
-        }))
-    } else {
-        individual(id)
-    }
 }
 
 pub(crate) fn stock_route_controlled(

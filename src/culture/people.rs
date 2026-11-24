@@ -2188,21 +2188,8 @@ impl PersonMovementAllowances {
         if rules.id == crate::content::STOCK_RULESET_ID
             && let Some(owner) = game.players.get(actor)
         {
-            let lighthouse = game
-                .world
-                .operational_wonder("great_lighthouse")
-                .and_then(|city| game.cities.get(city))
-                .is_some_and(|city| city.owner == actor);
-            let dedication = crate::environment::golden_dedication(
-                game,
-                actor,
-                crate::environment::Dedication::HicSuntDracones,
-            );
-            embarked_base = MovementPoints::from_whole(
-                query::stock_embarked_base(owner)
-                    + i32::from(lighthouse)
-                    + 2 * i32::from(dedication),
-            );
+            embarked_base =
+                MovementPoints::from_whole(query::stock_embarked_base(game, actor, owner));
         }
         Self {
             policy_bonuses,

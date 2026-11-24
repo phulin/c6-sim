@@ -5,7 +5,7 @@ use crate::{
     hex::HexGeometry,
     ids::{PlotId, UnitId},
     model::PlayerKind,
-    query::{Landing, movement},
+    query::{self, Landing, movement},
 };
 use std::collections::{BTreeMap, VecDeque};
 
@@ -124,6 +124,7 @@ struct Travel {
     // Turn 1 is the current activation.
     turn: u32,
     remaining: MovementPoints,
+    exit_cost: MovementPoints,
 }
 
 impl Travel {
@@ -131,15 +132,17 @@ impl Travel {
         self,
         nominal: MovementPoints,
         renewed_allowance: Option<MovementPoints>,
+        shore_arrival_base: Option<MovementPoints>,
         slowed: bool,
         untouched_origin: bool,
     ) -> (Self, MovementPoints) {
         let renewed = renewed_allowance.is_some();
         let budget = renewed_allowance.unwrap_or(self.remaining);
         let nominal = if slowed { nominal.max(budget) } else { nominal };
+        let nominal = MovementPoints::from_quarters(nominal.quarters() + self.exit_cost.quarters());
         let mut turn = self.turn + u32::from(renewed);
         let mut charged = nominal;
-        if nominal > budget {
+        if nominal > budget && !budget.is_empty() {
             if renewed || untouched_origin {
                 charged = budget;
             } else {
@@ -150,6 +153,11 @@ impl Travel {
             Self {
                 turn,
                 remaining: budget.spend(nominal),
+                // A shore transition charges movement above the new domain's
+                // base when leaving this plot, even if arrival spends the budget exactly.
+                exit_cost: shore_arrival_base
+                    .filter(|_| nominal <= budget)
+                    .map_or(MovementPoints::ZERO, |base| budget.spend(base)),
             },
             charged,
         )
@@ -177,6 +185,7 @@ struct Edge {
     passing: bool,
     occupied: bool,
     price: MovementPoints,
+    shore_transition: bool,
     slowed: bool,
     exhausted_cost: u64,
     water_cost: u64,
@@ -197,12 +206,24 @@ pub(super) fn plan(
         position: search.origin,
         travel: Travel {
             turn: 1,
-            remaining: crate::query::remaining_movement(search.rules, search.facts.game, id),
+            remaining: query::remaining_movement(search.rules, search.facts.game, id),
+            exit_cost: MovementPoints::ZERO,
         },
         ready_from_origin: true,
         priority: StockPriority::default(),
     };
     let has_moved = movement::stock_route_has_moved(search.rules, search.facts, id);
+    // The live budget may be lent by an escort. The explicit domain base for
+    // a projected turn is the minimum among all members.
+    let mut member_bases = search
+        .members
+        .iter()
+        .map(|(id, _)| query::stock_route_base_movement(search.rules, search.facts.game, *id));
+    let first_base = member_bases.next()??;
+    let base_movement = member_bases.try_fold(first_base, |current, member| {
+        let member = member?;
+        Some([current[0].min(member[0]), current[1].min(member[1])])
+    })?;
     let mut route = Search {
         search,
         geometry,
@@ -216,7 +237,7 @@ pub(super) fn plan(
                 children: Vec::new(),
             },
         )]),
-        renewed_allowances: BTreeMap::new(),
+        base_movement,
         controlled_plots: BTreeMap::new(),
         open: StockOpen(VecDeque::from([(label.priority, origin)])),
         work_remaining: MAX_EXPANDED_STATES,
@@ -240,7 +261,7 @@ struct Search<'a, 'r> {
     has_moved: bool,
     destination: PlotId,
     records: BTreeMap<Key, Record>,
-    renewed_allowances: BTreeMap<Position, Option<MovementPoints>>,
+    base_movement: [MovementPoints; 2],
     controlled_plots: BTreeMap<(PlotId, u8), bool>,
     open: StockOpen<Key>,
     work_remaining: usize,
@@ -298,6 +319,7 @@ impl Search<'_, '_> {
             passing: landing == Landing::PassThrough,
             occupied,
             price,
+            shore_transition: cost.route_shore_transition(),
             slowed,
             exhausted_cost: if plot.owner == Some(facts.actor()) {
                 6
@@ -333,37 +355,29 @@ impl Search<'_, '_> {
         } else {
             (None, edge.price, true)
         };
+        let base_at = |position: Position| {
+            let plot = self.search.facts.tile(position.plot)?;
+            Some(self.base_movement[usize::from(query::is_water(plot))])
+        };
+        let shore_arrival_base = if edge.shore_transition {
+            Some(base_at(edge.position)?)
+        } else {
+            None
+        };
         let turn_allowance = if label.travel.remaining.is_empty() {
             let allowance_at = if edge.slowed {
                 label.position
             } else {
                 edge.position
             };
-            // The query projects every member onto this position before
-            // reading its stats. Other inputs stay fixed for the search.
-            let allowance = self
-                .renewed_allowances
-                .entry(allowance_at)
-                .or_insert_with(|| {
-                    self.search.set_position(allowance_at);
-                    movement::stock_route_allowance(
-                        self.search.rules,
-                        self.search.facts,
-                        &self.search.members,
-                        &self.search.member_facts,
-                    )
-                });
-            let allowance = (*allowance)?;
-            if allowance.is_empty() {
-                return None;
-            }
-            Some(allowance)
+            Some(base_at(allowance_at)?)
         } else {
             None
         };
         let (travel, charged) = label.travel.step(
             price,
             turn_allowance,
+            shore_arrival_base,
             edge.slowed,
             parent == self.origin && !self.has_moved,
         );
@@ -535,26 +549,96 @@ mod tests {
         let start = Travel {
             turn: 1,
             remaining: points(2),
+            exit_cost: MovementPoints::ZERO,
         };
-        let (fresh, charged) = start.step(points(3), None, false, true);
+        let (fresh, charged) = start.step(points(3), None, None, false, true);
         assert_eq!(
             (fresh.turn, fresh.remaining, charged),
             (1, points(0), points(2))
         );
-        let (moved, charged) = start.step(points(3), None, false, false);
+        let (moved, charged) = start.step(points(3), None, None, false, false);
         assert_eq!(
             (moved.turn, moved.remaining, charged),
             (2, points(0), points(3))
         );
-        let (renewed, charged) = fresh.step(points(3), Some(points(2)), false, false);
+        let (renewed, charged) = fresh.step(points(3), Some(points(2)), None, false, false);
         assert_eq!(
             (renewed.turn, renewed.remaining, charged),
             (2, points(0), points(2))
         );
-        let (slowed, charged) = start.step(points(1), None, true, false);
+        let (slowed, charged) = start.step(points(1), None, None, true, false);
         assert_eq!(
             (slowed.turn, slowed.remaining, charged),
             (1, points(0), points(2))
+        );
+    }
+
+    #[test]
+    fn stock_shore_movement_charges_excess_on_departure() {
+        let points = MovementPoints::from_whole;
+        let start = Travel {
+            turn: 1,
+            remaining: points(4),
+            exit_cost: MovementPoints::ZERO,
+        };
+        let (landing, charged) = start.step(points(1), None, Some(points(2)), false, true);
+        assert_eq!(
+            (landing.remaining, landing.exit_cost, charged),
+            (points(3), points(2), points(1))
+        );
+        let (departure, charged) = landing.step(points(1), None, None, false, false);
+        assert_eq!(
+            (departure.remaining, departure.exit_cost, charged),
+            (points(0), points(0), points(3))
+        );
+    }
+
+    #[test]
+    fn stock_shore_movement_retains_exit_cost_only_if_arrival_does_not_overrun() {
+        let points = MovementPoints::from_whole;
+        let start = Travel {
+            turn: 1,
+            remaining: points(3),
+            exit_cost: MovementPoints::ZERO,
+        };
+        for (arrival_price, expected_exit) in [(3, 1), (4, 0)] {
+            let (landing, _) =
+                start.step(points(arrival_price), None, Some(points(2)), false, true);
+            assert_eq!(landing.remaining, points(0));
+            assert_eq!(landing.exit_cost, points(expected_exit));
+            let (departure, charged) = landing.step(points(1), Some(points(2)), None, false, false);
+            assert_eq!(departure.turn, 2);
+            assert_eq!(departure.remaining, points(1 - expected_exit));
+            assert_eq!(charged, points(1 + expected_exit));
+        }
+    }
+
+    #[test]
+    fn stock_shore_exit_cost_can_overrun_zone_of_control_price() {
+        let points = MovementPoints::from_whole;
+        let shore = Travel {
+            turn: 1,
+            remaining: points(2),
+            exit_cost: points(1),
+        };
+        let (departure, charged) = shore.step(points(1), None, None, true, false);
+        assert_eq!(departure.turn, 2);
+        assert_eq!(departure.remaining, points(0));
+        assert_eq!(charged, points(3));
+    }
+
+    #[test]
+    fn stock_zero_base_renews_without_reducing_the_edge_price() {
+        let points = MovementPoints::from_whole;
+        let exhausted = Travel {
+            turn: 1,
+            remaining: points(0),
+            exit_cost: points(0),
+        };
+        let (next, charged) = exhausted.step(points(1), Some(points(0)), None, false, false);
+        assert_eq!(
+            (next.turn, next.remaining, charged),
+            (2, points(0), points(1))
         );
     }
 
