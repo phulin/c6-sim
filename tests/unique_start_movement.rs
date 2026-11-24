@@ -989,6 +989,7 @@ fn escorts_limit_readiness_and_mobility_provider_lends_conditional_budget() {
 fn ownership_transfer_exhausts_without_fresh_bonus_and_next_activation_reevaluates() {
     let mut s = fixture();
     let id = add(&mut s, "berserker");
+    add_at(&mut s, A, "settler", PlotId(12));
     activate(&mut s);
     s.game.board.get_mut(PlotId(0)).unwrap().owner = Some(A);
     s.game.diplomacy.relation_mut(A, B).at_war = true;
