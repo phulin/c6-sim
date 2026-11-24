@@ -260,7 +260,7 @@ fn owner_unit_maintenance<'a>(
         .flat_map(|player| &player.units)
         .filter_map(move |&id| {
             let unit = game.units.get(id).filter(|unit| unit.owner == actor)?;
-            let def = rules.units.get(unit.kind.as_str())?;
+            let def = rules.units.get_kind(&unit.kind)?;
             let mut discount = trait_discount;
             let mut surcharge: i32 = 0;
             for operation in policy_effects

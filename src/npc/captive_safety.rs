@@ -25,13 +25,9 @@ pub(crate) fn candidates(rules: &Ruleset, game: &Game, actor: PlayerId) -> Vec<U
                     && unit.owner == actor
                     && !unit.movement.is_empty()
                     && !crate::tactics::is_escorted(game, id)
-                    && rules
-                        .units
-                        .get(unit.kind.as_str())
-                        .is_some_and(|definition| {
-                            definition.class == UnitClass::Civilian
-                                && definition.domain == Domain::Land
-                        })
+                    && rules.units.get_kind(&unit.kind).is_some_and(|definition| {
+                        definition.class == UnitClass::Civilian && definition.domain == Domain::Land
+                    })
             })
         })
         .collect()

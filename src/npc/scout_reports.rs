@@ -261,7 +261,6 @@ pub(crate) fn on_unit_combat(rules: &Ruleset, game: &mut Game, attacker: UnitId,
     } else {
         attacking
     };
-    let key = defeated.kind.as_str();
     let stock = rules.id == crate::content::STOCK_RULESET_ID;
     let explore = game
         .systems
@@ -275,11 +274,11 @@ pub(crate) fn on_unit_combat(rules: &Ruleset, game: &mut Game, attacker: UnitId,
                     .is_some_and(|state| state.recruited_scouts.contains(&casualty))
         })
         // These recruits retain Explore AI even when they have no Scout mission.
-        || (stock && matches!(key, "ranger" | "skirmisher"));
+        || (stock && matches!(defeated.kind.as_str(), "ranger" | "skirmisher"));
     if own_loss && !explore && stock {
         let support = rules
             .units
-            .get(key)
+            .get_kind(&defeated.kind)
             .is_some_and(|def| def.formation_class() == FormationClass::Support);
         if !support {
             let reinforcements = camps::stock_reinforcements(game, home);
@@ -523,7 +522,7 @@ fn has_return_route(
     if unit.plot == home
         || rules
             .units
-            .get(unit.kind.as_str())
+            .get_kind(&unit.kind)
             .is_none_or(|def| def.domain != Domain::Land)
     {
         return false;
@@ -795,7 +794,11 @@ mod tests {
 
     #[test]
     fn outpost_losses_decrement_the_signed_military_count_except_scouts_and_support() {
-        let (rules, mut game, owner) = fixture(CampKind::Land, CampTribeNameVariant::One);
+        let (mut rules, mut game, owner) = fixture(CampKind::Land, CampTribeNameVariant::One);
+        game.units.bind_types(&rules);
+        rules
+            .units
+            .insert("authored_ram".into(), rules.units["battering_ram"].clone());
         let attacker = add_unit(&mut game, PlayerId(0), "warrior", PlotId(72));
         for (kind, role, count, boldness) in [
             ("spearman", Role::Guardian, -1, -10),
@@ -803,6 +806,8 @@ mod tests {
             ("battering_ram", Role::Raider { target: None }, -1, -25),
             ("ranger", Role::Raider { target: None }, -1, -30),
             ("warrior", Role::Raider { target: None }, -2, -40),
+            ("authored_ram", Role::Raider { target: None }, -2, -50),
+            ("unknown_unit", Role::Raider { target: None }, -3, -60),
         ] {
             let casualty = add_unit(&mut game, owner, kind, PlotId(73));
             game.units.get_mut(casualty).unwrap().hp = 0;

@@ -264,7 +264,7 @@ fn approached<'a>(
         }
         if rules
             .units
-            .get(unit.kind.as_str())
+            .get_kind(&unit.kind)
             .is_none_or(|def| def.can_paradrop)
         {
             continue;

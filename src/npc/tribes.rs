@@ -484,7 +484,7 @@ fn alternate_occupied(
         if occupant.plot != target || crate::trade::is_trader(occupant.kind.as_str()) {
             return false;
         }
-        rules.units.get(occupant.kind.as_str()).is_none_or(|other| {
+        rules.units.get_kind(&occupant.kind).is_none_or(|other| {
             if occupant.owner == owner {
                 other.domain == unit.domain && other.formation_class() == unit.formation_class()
             } else {
