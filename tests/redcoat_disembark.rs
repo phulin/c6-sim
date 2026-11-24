@@ -75,6 +75,9 @@ fn check_step(sim: &mut Simulator, id: UnitId, price: Mp, remainder: Mp) {
     let command = Command::MoveUnit { unit: id, to: TO };
     let before = sim.snapshot_json().unwrap();
     let rng = sim.game.rng.clone();
+    let unit = sim.game.units.get(id).unwrap();
+    let embarked = unit.embarked;
+    let allowance = unit.movement_start;
     assert_eq!(
         query::movement_cost(&sim.rules, &sim.game, id, TO).unwrap(),
         price
@@ -98,7 +101,10 @@ fn check_step(sim: &mut Simulator, id: UnitId, price: Mp, remainder: Mp) {
     );
     assert_eq!(outcome.result, MovementResult::Moved { to: TO });
     assert_eq!(outcome.remaining, Some(remainder));
-    assert!(!sim.game.units.get(id).unwrap().embarked);
+    let unit = sim.game.units.get(id).unwrap();
+    assert_ne!(unit.embarked, embarked);
+    assert_eq!(unit.movement, remainder);
+    assert_eq!(unit.movement_start, allowance);
     assert_eq!(sim.game.rng, rng);
 }
 
@@ -108,6 +114,9 @@ fn redcoat_landing_waives_the_shore_surcharge_but_pays_for_the_step() {
         for road in [RouteTier::None, RouteTier::Railroad] {
             let budget = Mp::from_quarters(13);
             let (mut sim, id) = landing("redcoat", budget);
+            let unit = sim.game.units.get_mut(id).unwrap();
+            unit.training_movement_bonus = 2;
+            unit.movement_start = Some(Mp::from_whole(4));
             let tile = sim.game.board.get_mut(TO).unwrap();
             tile.hills = true;
             tile.feature = terrain;
@@ -118,6 +127,90 @@ fn redcoat_landing_waives_the_shore_surcharge_but_pays_for_the_step() {
             check_step(&mut sim, id, price, budget.spend(price));
         }
     }
+}
+
+#[test]
+fn independent_embarkation_caps_movement_before_charging_the_shore_price() {
+    let mut sim = fixture();
+    sim.game.board.get_mut(TO).unwrap().terrain = Terrain::Coast;
+    sim.game
+        .players
+        .get_mut(ACTOR)
+        .unwrap()
+        .technologies
+        .insert("square_rigging".into());
+    let id = unit(&mut sim, "horseman", FROM, ACTOR, Mp::from_whole(4));
+    check_step(&mut sim, id, Mp::from_whole(3), Mp::ZERO);
+}
+
+#[test]
+fn independent_disembarkation_caps_movement_at_the_land_allowance() {
+    for (amphibious, price, remaining) in [(false, 3, 0), (true, 1, 1)] {
+        let budget = Mp::from_whole(5);
+        let (mut sim, id) = landing("warrior", budget);
+        sim.game
+            .players
+            .get_mut(ACTOR)
+            .unwrap()
+            .technologies
+            .extend(["square_rigging".into(), "steam_power".into()]);
+        let unit = sim.game.units.get_mut(id).unwrap();
+        unit.movement_start = Some(budget);
+        if amphibious {
+            unit.promotions.insert("amphibious".into());
+        }
+        check_step(
+            &mut sim,
+            id,
+            Mp::from_whole(price),
+            Mp::from_whole(remaining),
+        );
+    }
+}
+
+#[test]
+fn independent_move_to_settles_disembarkation_after_passing_an_occupied_tile() {
+    let budget = Mp::from_whole(5);
+    let (mut sim, id) = landing("warrior", budget);
+    let destination = PlotId(2);
+    let line = [FROM, TO, destination];
+    for plot in line {
+        for neighbor in sim.game.board.neighbors(plot) {
+            if !line.contains(&neighbor) {
+                sim.game.board.get_mut(neighbor).unwrap().terrain = Terrain::Mountain;
+            }
+        }
+    }
+    sim.game.board.get_mut(TO).unwrap().terrain = Terrain::Coast;
+    sim.game
+        .players
+        .get_mut(ACTOR)
+        .unwrap()
+        .technologies
+        .extend(["square_rigging".into(), "steam_power".into()]);
+    let mover = sim.game.units.get_mut(id).unwrap();
+    mover.movement_start = Some(budget);
+    mover.promotions.insert("amphibious".into());
+    let blocker = unit(&mut sim, "archer", TO, ACTOR, budget);
+    visibility::refresh_visibility(&sim.rules, &mut sim.game);
+    assert_eq!(
+        sim.player_view().unwrap().plan_move_to(id, destination),
+        Some(vec![TO, destination])
+    );
+    sim.execute(
+        ACTOR,
+        Command::MoveTo {
+            unit: id,
+            destination,
+        },
+    )
+    .unwrap();
+    let mover = sim.game.units.get(id).unwrap();
+    assert_eq!(mover.plot, destination);
+    assert!(!mover.embarked);
+    assert_eq!(mover.movement, Mp::ONE);
+    assert_eq!(mover.movement_start, Some(budget));
+    assert_eq!(sim.game.units.get(blocker).unwrap().plot, TO);
 }
 
 #[test]
@@ -293,6 +386,7 @@ fn concealed_impassable_landing_stops_the_redcoat() {
             view.move_unit_affordability(id, TO),
             Affordability::Unresolved
         );
+        assert_eq!(view.move_unit_remaining(id, TO), None);
         assert!(view.allows(&command).unwrap());
     }
     blocked.validate(ACTOR, &command).unwrap();

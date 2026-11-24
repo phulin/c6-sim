@@ -2,10 +2,10 @@
 use super::super::attack_ended_movement;
 use super::{
     Entry, Facts, Landing, MemberStep, RouteEdge, StepCost, StepPlan, ZoneOfControlTarget,
-    control_member, cost_profile, fact_formation_transition_cap, fact_step_cost,
-    fact_zone_of_control, formation_affordability, formation_ignores_zone_of_control,
-    member_affordability, member_can_attack, member_cost_for, movement_start, stock_control_domain,
-    stock_route_controlled, stock_truth_zone_of_control, truth_formation_transition_cap,
+    control_member, cost_profile, fact_step_cost, fact_transition_cap, fact_zone_of_control,
+    formation_affordability, formation_ignores_zone_of_control, member_affordability,
+    member_can_attack, member_cost_for, movement_start, stock_control_domain,
+    stock_route_controlled, stock_truth_zone_of_control, truth_transition_cap,
 };
 use crate::{
     MovementPoints,
@@ -34,7 +34,13 @@ impl MemberBudget {
         }
     }
 
-    fn after(mut self, cost: StepCost, delta: i32, stock_has_moved: Option<bool>) -> Option<Self> {
+    fn after(
+        mut self,
+        cost: StepCost,
+        delta: i32,
+        stock_has_moved: Option<bool>,
+        cap: Option<MovementPoints>,
+    ) -> Option<Self> {
         if self.remaining.is_empty() || stock_has_moved.is_some() && self.attack_ended_movement {
             return None;
         }
@@ -47,7 +53,7 @@ impl MemberBudget {
         if affordability != super::Affordability::Affordable {
             return None;
         }
-        self.remaining = cost.remaining(budget);
+        self.remaining = cost.remaining_after_cap(budget, cap);
         Some(self)
     }
 
@@ -143,7 +149,7 @@ impl TransitBudget {
                 *budget = budget.charge(cost, delta, cap(index));
             }
         } else {
-            for budget in budgets {
+            for (index, budget) in budgets.iter_mut().enumerate() {
                 let (cost, has_moved) = if stock {
                     (
                         cost.stock_settlement(budget.remaining.with_whole_bonus(delta), can_attack),
@@ -155,7 +161,7 @@ impl TransitBudget {
                 } else {
                     (cost, None)
                 };
-                *budget = budget.after(cost, delta, has_moved)?;
+                *budget = budget.after(cost, delta, has_moved, cap(index))?;
             }
         }
         self.formation_has_moved |= stock;
@@ -275,8 +281,11 @@ pub(crate) fn route_transit_edge(
         (cost, can_attack),
         delta,
         |index| {
+            // Keep the existing formation projection. Independent Move To previews
+            // project the edge price without settling the destination cap here.
+            group?;
             let (id, unit) = &members[index];
-            fact_formation_transition_cap(rules, facts, *id, unit, to, embarked & (1 << index) != 0)
+            fact_transition_cap(rules, facts, *id, unit, to, embarked & (1 << index) != 0)
         },
     )?;
     if passing_through {
@@ -482,7 +491,7 @@ pub(crate) fn prepare_transit(
                 |index| {
                     let (id, unit, _) = &members[index];
                     let embarked = crate::bridges::embarked_after(rules, game, unit, to);
-                    truth_formation_transition_cap(rules, game, *id, unit, to, embarked)
+                    truth_transition_cap(rules, game, *id, unit, to, embarked)
                 },
             )
             .ok_or(to)?;

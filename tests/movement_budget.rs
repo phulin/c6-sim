@@ -233,7 +233,7 @@ fn sea_and_shore_costs_do_not_use_roads_or_refill_budget() {
     sim.execute(ACTOR, Command::MoveUnit { unit: id, to: TO })
         .unwrap();
     assert!(sim.game.units.get(id).unwrap().embarked);
-    assert_eq!(sim.game.units.get(id).unwrap().movement, Mp::ONE);
+    assert_eq!(sim.game.units.get(id).unwrap().movement, Mp::ZERO);
     let return_to_shore = Command::MoveUnit { unit: id, to: FROM };
     assert!(sim.validate(ACTOR, &return_to_shore).is_err());
     assert!(!sim.player_view().unwrap().allows(&return_to_shore).unwrap());

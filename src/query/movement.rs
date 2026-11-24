@@ -1367,11 +1367,13 @@ fn member_step(
     {
         return Err("insufficient movement for terrain");
     }
+    let embarked = crate::bridges::embarked_after(rules, game, unit, to);
+    let cap = truth_transition_cap(rules, game, id, unit, to, embarked);
     Ok(MemberStep {
         id,
-        remaining: cost.remaining(budget),
+        remaining: cost.remaining_after_cap(budget, cap),
         allowance,
-        embarked: crate::bridges::embarked_after(rules, game, unit, to),
+        embarked,
     })
 }
 
@@ -1401,7 +1403,7 @@ fn charged_step(
 ) -> MemberStep {
     let delta = emergency_movement_delta(game, unit, to);
     let embarked = crate::bridges::embarked_after(rules, game, unit, to);
-    let cap = truth_formation_transition_cap(rules, game, id, unit, to, embarked);
+    let cap = truth_transition_cap(rules, game, id, unit, to, embarked);
     MemberStep {
         id,
         remaining: cost.remaining_after_cap(unit.movement.with_whole_bonus(delta), cap),
@@ -1411,7 +1413,7 @@ fn charged_step(
     }
 }
 
-fn formation_transition_cap(
+fn transition_cap(
     rules: &Ruleset,
     game: &Game,
     id: UnitId,
@@ -1419,13 +1421,13 @@ fn formation_transition_cap(
     destination: (PlotId, &Plot, i32),
     embarked: bool,
 ) -> Option<MovementPoints> {
-    if unit.embarked == embarked {
+    if rules.id != STOCK_RULESET_ID || unit.embarked == embarked {
         return None;
     }
     super::personal_movement_on_surface(rules, game, id, unit, destination, embarked)
 }
 
-fn truth_formation_transition_cap(
+fn truth_transition_cap(
     rules: &Ruleset,
     game: &Game,
     id: UnitId,
@@ -1433,7 +1435,7 @@ fn truth_formation_transition_cap(
     to: PlotId,
     embarked: bool,
 ) -> Option<MovementPoints> {
-    formation_transition_cap(
+    transition_cap(
         rules,
         game,
         id,
@@ -1447,7 +1449,7 @@ fn truth_formation_transition_cap(
     )
 }
 
-fn fact_formation_transition_cap(
+fn fact_transition_cap(
     rules: &Ruleset,
     facts: Facts<'_>,
     id: UnitId,
@@ -1456,7 +1458,7 @@ fn fact_formation_transition_cap(
     embarked: bool,
 ) -> Option<MovementPoints> {
     let tile = facts.tile(to)?;
-    formation_transition_cap(
+    transition_cap(
         rules,
         facts.game,
         id,
@@ -2716,9 +2718,8 @@ impl<'a> StepQuery<'a, '_> {
                         let unit = own_unit(id).unwrap();
                         let embarked = fact_embarked_after(self.rules, self.facts, unit, to)
                             .unwrap_or(unit.embarked);
-                        let cap = fact_formation_transition_cap(
-                            self.rules, self.facts, id, unit, to, embarked,
-                        );
+                        let cap =
+                            fact_transition_cap(self.rules, self.facts, id, unit, to, embarked);
                         let budget = unit.movement.with_whole_bonus(delta);
                         super::effective_personal_movement(
                             self.rules,
@@ -2758,7 +2759,14 @@ impl<'a> StepQuery<'a, '_> {
                 full.map(|allowance| allowance.with_whole_bonus(delta)),
             ));
             if id == self.id {
-                remaining = combined.map(|cost| cost.remaining(budget));
+                let cap = if stock && quote_remaining {
+                    fact_embarked_after(self.rules, self.facts, unit, to).and_then(|embarked| {
+                        fact_transition_cap(self.rules, self.facts, id, unit, to, embarked)
+                    })
+                } else {
+                    None
+                };
+                remaining = combined.map(|cost| cost.remaining_after_cap(budget, cap));
             }
         }
         match result {
