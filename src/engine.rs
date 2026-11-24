@@ -684,16 +684,19 @@ impl Simulator {
             return Err(Error::Snapshot("snapshot format or rules mismatch".into()));
         }
         if snapshot.rules_digest != rules_digest(&rules)? {
-            if !legacy_fortification_digest_matches(&rules, &snapshot.rules_digest)? {
+            let Some(legacy) = legacy_stock_rules(&rules, &snapshot.rules_digest)? else {
                 return Err(Error::Snapshot("snapshot format or rules mismatch".into()));
-            }
-            let board = &snapshot.game.board;
-            for (_, unit) in snapshot.game.units.iter_mut() {
-                if let Some(improvement) = board.get(unit.plot).and_then(|p| p.improvement.as_ref())
-                {
-                    let grant =
-                        crate::tactics::improvement_fortification_turns(&rules, improvement);
-                    unit.fortified_turns = unit.fortified_turns.max(grant);
+            };
+            if matches!(legacy, LegacyStockRules::Fortification) {
+                let board = &snapshot.game.board;
+                for (_, unit) in snapshot.game.units.iter_mut() {
+                    if let Some(improvement) =
+                        board.get(unit.plot).and_then(|p| p.improvement.as_ref())
+                    {
+                        let grant =
+                            crate::tactics::improvement_fortification_turns(&rules, improvement);
+                        unit.fortified_turns = unit.fortified_turns.max(grant);
+                    }
                 }
             }
         }
@@ -835,12 +838,37 @@ fn rules_digest(rules: &Ruleset) -> Result<String, Error> {
     Ok(format!("fnv1a64:{hash:016x}"))
 }
 
+enum LegacyStockRules {
+    OilRevelation,
+    Fortification,
+}
+
+fn legacy_stock_rules(rules: &Ruleset, digest: &str) -> Result<Option<LegacyStockRules>, Error> {
+    if rules.id != crate::content::STOCK_RULESET_ID {
+        return Ok(None);
+    }
+    if legacy_fortification_digest_matches(rules, digest)? {
+        return Ok(Some(LegacyStockRules::Fortification));
+    }
+    if !rules
+        .resources
+        .get("oil")
+        .is_some_and(|oil| oil.reveal_technology.as_deref() == Some("refining"))
+    {
+        return Ok(None);
+    }
+    let mut legacy = rules.clone();
+    legacy.resources.get_mut("oil").unwrap().reveal_technology = Some("combustion".into());
+    if rules_digest(&legacy)? == digest {
+        return Ok(Some(LegacyStockRules::OilRevelation));
+    }
+    Ok(legacy_fortification_digest_matches(&legacy, digest)?
+        .then_some(LegacyStockRules::Fortification))
+}
+
 fn legacy_fortification_digest_matches(rules: &Ruleset, digest: &str) -> Result<bool, Error> {
     use crate::ordinary_content::WonderEffect::GrantFortification;
 
-    if rules.id != crate::content::STOCK_RULESET_ID {
-        return Ok(false);
-    }
     // The preceding stock catalog had the same definitions without these grants.
     let mut legacy = rules.clone();
     for wonder in ["alhambra", "mont_st_michel"] {

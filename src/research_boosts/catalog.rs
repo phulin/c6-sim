@@ -61,6 +61,12 @@ pub enum Condition {
     BreathtakingNeighborhood,
     /// Historical construction of an Aerodrome or Airstrip on a foreign continent.
     ForeignContinentAirfield,
+    /// Creation of this improvement on the revealed resource, or explicit revelation
+    /// of the resource underneath an operating improvement that acquires it.
+    ResourceImprovementEvent {
+        improvement: &'static str,
+        resource: &'static str,
+    },
     ThemedBuilding,
     All(Vec<Condition>),
     /// No automatic trigger exists. Explicit great-person/spy rewards use their own APIs.
@@ -124,13 +130,20 @@ pub(super) const DISTRICT_COMPLETION: &[(ResearchKind, &str)] = &[
 
 pub(super) struct ImprovementTrigger {
     pub(super) research: (ResearchKind, &'static str),
-    pub(super) counted: Option<CountedImprovement>,
+    pub(super) source: ImprovementSource,
+    condition: Option<Condition>,
 }
 
-pub(super) struct CountedImprovement {
-    pub(super) kind: &'static str,
-    pub(super) resource: ResourceRequirement,
-    condition: Condition,
+pub(super) enum ImprovementSource {
+    Creation,
+    Counted {
+        kind: &'static str,
+        resource: ResourceRequirement,
+    },
+    ExactResource {
+        improvement: &'static str,
+        resource: &'static str,
+    },
 }
 
 pub(super) enum ResourceRequirement {
@@ -143,7 +156,8 @@ use ResourceRequirement::{Revealed, Unrestricted};
 const fn creation(research: (ResearchKind, &'static str)) -> ImprovementTrigger {
     ImprovementTrigger {
         research,
-        counted: None,
+        source: ImprovementSource::Creation,
+        condition: None,
     }
 }
 
@@ -155,10 +169,28 @@ const fn counted(
 ) -> ImprovementTrigger {
     ImprovementTrigger {
         research,
-        counted: Some(CountedImprovement {
-            kind,
+        source: ImprovementSource::Counted { kind, resource },
+        condition: Some(Condition::AtLeast(
+            Metric::UnpillagedImprovements(Some(kind)),
+            minimum,
+        )),
+    }
+}
+
+const fn exact_resource(
+    research: (ResearchKind, &'static str),
+    improvement: &'static str,
+    resource: &'static str,
+) -> ImprovementTrigger {
+    ImprovementTrigger {
+        research,
+        source: ImprovementSource::ExactResource {
+            improvement,
             resource,
-            condition: Condition::AtLeast(Metric::UnpillagedImprovements(Some(kind)), minimum),
+        },
+        condition: Some(Condition::ResourceImprovementEvent {
+            improvement,
+            resource,
         }),
     }
 }
@@ -177,6 +209,7 @@ pub(super) const IMPROVEMENT_TRIGGERS: &[ImprovementTrigger] = &[
         Revealed,
     ),
     counted((Technology, "horseback_riding"), "pasture", 1, Revealed),
+    exact_resource((Technology, "iron_working"), "mine", "iron"),
     counted((Technology, "apprenticeship"), "mine", 3, Unrestricted),
     counted(
         (Technology, "mass_production"),
@@ -185,8 +218,12 @@ pub(super) const IMPROVEMENT_TRIGGERS: &[ImprovementTrigger] = &[
         Unrestricted,
     ),
     counted((Technology, "ballistics"), "fort", 2, Unrestricted),
+    exact_resource((Technology, "rifling"), "mine", "niter"),
     creation((Technology, "steel")),
+    exact_resource((Technology, "plastics"), "oil_well", "oil"),
+    exact_resource((Technology, "nanotechnology"), "mine", "aluminum"),
     counted((Civic, "environmentalism"), "solar_farm", 2, Unrestricted),
+    exact_resource((Civic, "corporate_libertarianism"), "mine", "uranium"),
 ];
 
 fn at_publication(stock: bool, kind: ResearchKind, key: &str) -> bool {
@@ -408,12 +445,12 @@ fn installed_condition(
     if !stock {
         return authored;
     }
-    if let Some(counted) = IMPROVEMENT_TRIGGERS
+    if let Some(condition) = IMPROVEMENT_TRIGGERS
         .iter()
         .find(|entry| entry.research == (kind, key))
-        .and_then(|entry| entry.counted.as_ref())
+        .and_then(|entry| entry.condition.as_ref())
     {
-        return &counted.condition;
+        return condition;
     }
     static STEEL: LazyLock<Condition> = LazyLock::new(|| {
         Condition::All(vec![

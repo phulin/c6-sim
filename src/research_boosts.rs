@@ -208,7 +208,9 @@ mod unit_events;
 pub use catalog::{Condition, Definition, Metric};
 pub(crate) use city_events::{city_created, city_population_changed};
 use evaluate::{Evaluation, ImprovementSources, PlotSources, ReplacementBases, RequiredInput};
-pub(crate) use improvement_events::{improvement_created, improvement_repaired_or_purchased};
+pub(crate) use improvement_events::{
+    improvement_created, improvement_repaired_or_purchased, resource_revealed_under_improvement,
+};
 pub(crate) use incremental::*;
 pub(crate) use unit_events::{formation_changed, unit_registered};
 
@@ -717,6 +719,7 @@ pub enum InputRequirement {
     Wonders,
     Districts,
     Improvements,
+    ResourceImprovementEvent,
     Cities,
     Contacts,
     TradeRoutes,
@@ -767,6 +770,7 @@ pub fn input_requirements(condition: &Condition) -> Vec<InputRequirement> {
         Condition::ForeignContinentAirfield => {
             vec![I::Cities, I::Districts, I::Improvements, I::Geography]
         }
+        Condition::ResourceImprovementEvent { .. } => vec![I::ResourceImprovementEvent],
         Condition::ThemedBuilding => vec![I::Culture],
         Condition::All(items) => items.iter().flat_map(input_requirements).collect(),
         Condition::ExternalOnly(reason) => vec![I::ExternalReward(reason)],
@@ -797,7 +801,11 @@ pub fn missing_references(rules: &Ruleset, condition: &Condition) -> Vec<String>
         C::AtLeast(M::ResourceImproved(key), _) => {
             (!rules.resources.contains_key(*key)).then_some(*key)
         }
-        C::AtLeast(M::ImprovementOnResource(improvement, resource), _) => {
+        C::AtLeast(M::ImprovementOnResource(improvement, resource), _)
+        | C::ResourceImprovementEvent {
+            improvement,
+            resource,
+        } => {
             return [
                 (!rules.improvements.contains_key(*improvement), *improvement),
                 (!rules.resources.contains_key(*resource), *resource),

@@ -1028,6 +1028,268 @@ fn stock_mine_creation_and_repair_apply_their_own_boosts() {
     }
 }
 
+const STOCK_RESOURCE_BOOSTS: [(&str, bool, &str, &str, &str); 5] = [
+    ("iron_working", false, "mine", "iron", "bronze_working"),
+    ("rifling", false, "mine", "niter", "military_engineering"),
+    ("plastics", false, "oil_well", "oil", "refining"),
+    ("nanotechnology", false, "mine", "aluminum", "radio"),
+    (
+        "corporate_libertarianism",
+        true,
+        "mine",
+        "uranium",
+        "combined_arms",
+    ),
+];
+
+#[test]
+fn stock_exact_resource_boosts_use_the_created_improvement_and_revealed_deposit() {
+    use c6_sim::Command;
+
+    for (key, civic, improvement, resource, technology) in STOCK_RESOURCE_BOOSTS {
+        for (revealed, repair) in [(false, false), (true, true), (true, false)] {
+            if improvement == "oil_well" && !revealed {
+                continue;
+            }
+            let (mut sim, actor, [city, _]) = public_engine_with_two_cities();
+            let state = sim.game.cities.get(city).unwrap();
+            let mut territory = state.territory.iter().copied().filter(|&p| p != state.plot);
+            let [plot, first, second] = std::array::from_fn(|_| territory.next().unwrap());
+            for supporting in [first, second] {
+                sim.game.board.get_mut(supporting).unwrap().improvement = Some(Improvement {
+                    kind: "mine".into(),
+                    pillaged: false,
+                });
+            }
+            let tile = sim.game.board.get_mut(plot).unwrap();
+            tile.terrain = Terrain::Desert;
+            tile.hills = improvement == "mine";
+            tile.feature = None;
+            tile.resource = Some(resource.into());
+            tile.improvement = repair.then(|| Improvement {
+                kind: improvement.into(),
+                pillaged: true,
+            });
+            let player = sim.game.players.get_mut(actor).unwrap();
+            player.technologies.insert("mining".into());
+            if revealed {
+                player.technologies.insert(technology.into());
+            }
+            player.known_plots.get_mut(&plot).unwrap().resource = revealed.then(|| resource.into());
+
+            let builder = place_improvement_worker(&mut sim.game, actor, plot, "builder");
+            let command = if repair {
+                Command::RepairTile { builder }
+            } else {
+                Command::ImproveTile {
+                    builder,
+                    plot,
+                    improvement: improvement.into(),
+                }
+            };
+            let report = sim.execute(actor, command).unwrap();
+            let receipt = format!("Research boost: {key}");
+            assert_eq!(
+                report.events.contains(&receipt),
+                revealed && !repair,
+                "{key}"
+            );
+            assert!(!has(&sim.rules, &sim.game, actor, key, civic));
+            if key == "iron_working" && revealed && !repair {
+                let boosts: Vec<_> = report
+                    .events
+                    .iter()
+                    .filter_map(|event| event.strip_prefix("Research boost: "))
+                    .collect();
+                assert_eq!(boosts, ["craftsmanship", "wheel", key, "apprenticeship"]);
+            }
+        }
+    }
+}
+
+#[test]
+fn stock_explicit_resource_reveals_boost_only_explored_owned_operating_extractors() {
+    use c6_sim::{Command, engine::grant_research};
+
+    for (key, civic, improvement, resource, technology) in STOCK_RESOURCE_BOOSTS {
+        let (mut sim, actor, _) = public_engine_with_two_cities();
+        let plot = sim
+            .game
+            .board
+            .ids()
+            .find(|plot| {
+                !sim.game
+                    .players
+                    .get(actor)
+                    .unwrap()
+                    .discovered
+                    .contains(plot)
+            })
+            .unwrap();
+        let tile = sim.game.board.get_mut(plot).unwrap();
+        tile.terrain = if resource == "oil" {
+            Terrain::Coast
+        } else {
+            Terrain::Plains
+        };
+        tile.resource = Some(resource.into());
+        let kind = if resource == "oil" {
+            "offshore_oil_rig"
+        } else {
+            improvement
+        };
+        for (explored, owned, pillaged, matching, cached) in [
+            (false, true, false, true, false),
+            (true, false, false, true, false),
+            (true, true, true, true, false),
+            (true, true, false, false, false),
+            (true, true, false, true, false),
+            (true, true, false, true, true),
+        ] {
+            let mut sim = c6_sim::Simulator {
+                rules: sim.rules.clone(),
+                game: sim.game.clone(),
+            };
+            let tile = sim.game.board.get_mut(plot).unwrap();
+            tile.owner = Some(if owned { actor } else { PlayerId(1) });
+            tile.improvement = Some(Improvement {
+                kind: if matching { kind } else { "farm" }.into(),
+                pillaged,
+            });
+            if explored {
+                let player = sim.game.players.get_mut(actor).unwrap();
+                player.discovered.insert(plot);
+                player.known_plots.entry(plot).or_default().resource =
+                    cached.then(|| resource.into());
+            }
+            assert!(!sim.player_view().unwrap().is_visible(plot));
+            assert!(!has(&sim.rules, &sim.game, actor, key, civic));
+            assert!(grant_research(&sim.rules, &mut sim.game, actor, technology, false).unwrap());
+            let report = sim
+                .execute(
+                    actor,
+                    Command::ChooseResearch {
+                        technology: "pottery".into(),
+                    },
+                )
+                .unwrap();
+            let expected = explored && owned && !pillaged && matching;
+            assert_eq!(
+                report.events.contains(&format!("Research boost: {key}")),
+                expected,
+                "{key} {explored} {owned} {pillaged} {matching} {cached}"
+            );
+            let player = sim.game.players.get(actor).unwrap();
+            let boosted = if civic {
+                player.boosted_civics.contains(key)
+            } else {
+                player.boosted_techs.contains(key)
+            };
+            assert_eq!(boosted, expected);
+            assert_eq!(
+                player
+                    .known_plots
+                    .get(&plot)
+                    .and_then(|known| known.resource.as_deref()),
+                explored.then_some(resource)
+            );
+        }
+    }
+}
+
+#[test]
+fn stock_prior_oil_snapshots_keep_research_deposits_and_plot_knowledge() {
+    use c6_sim::{Command, Simulator, engine::grant_research, ordinary_content::WonderEffect};
+    use std::sync::Arc;
+
+    let (mut sim, actor, [city, _]) = public_engine_with_two_cities();
+    let state = sim.game.cities.get(city).unwrap();
+    let plot = state
+        .territory
+        .iter()
+        .copied()
+        .find(|&plot| {
+            plot != state.plot
+                && matches!(
+                    sim.game.board.get(plot).unwrap().terrain,
+                    Terrain::Grassland | Terrain::Plains
+                )
+        })
+        .unwrap();
+    let tile = sim.game.board.get_mut(plot).unwrap();
+    tile.resource = Some("oil".into());
+    tile.improvement = Some(Improvement {
+        kind: "oil_well".into(),
+        pillaged: false,
+    });
+    let player = sim.game.players.get_mut(actor).unwrap();
+    player.technologies.insert("combustion".into());
+    player.resources.insert("oil".into(), 3);
+    player.known_plots.get_mut(&plot).unwrap().resource = Some("oil".into());
+    boosts::record(
+        &mut sim.game,
+        actor,
+        Event::Occurred(Historical::OilWellBuilt),
+    );
+
+    for prior_fortification in [false, true] {
+        let mut prior_rules = (*sim.rules).clone();
+        prior_rules
+            .resources
+            .get_mut("oil")
+            .unwrap()
+            .reveal_technology = Some("combustion".into());
+        if prior_fortification {
+            for wonder in ["alhambra", "mont_st_michel"] {
+                assert!(matches!(
+                    prior_rules.wonders.get_mut(wonder).unwrap().effects.pop(),
+                    Some(WonderEffect::GrantFortification(2))
+                ));
+            }
+        }
+        let legacy = Simulator {
+            rules: Arc::new(prior_rules),
+            game: sim.game.clone(),
+        };
+        let mut loaded =
+            Simulator::from_snapshot_json(sim.rules.clone(), &legacy.snapshot_json().unwrap())
+                .unwrap();
+        let player = loaded.game.players.get(actor).unwrap();
+        assert_eq!(player.known_plots[&plot].resource.as_deref(), Some("oil"));
+        assert_eq!(player.available_resource("oil"), 3);
+        assert!(!player.boosted_techs.contains("plastics"));
+        assert_eq!(
+            loaded.game.systems.research_boosts.players[&actor].counters[&Historical::OilWellBuilt],
+            1
+        );
+
+        assert!(grant_research(&loaded.rules, &mut loaded.game, actor, "refining", false).unwrap());
+        let report = loaded
+            .execute(
+                actor,
+                Command::ChooseResearch {
+                    technology: "pottery".into(),
+                },
+            )
+            .unwrap();
+        assert!(
+            report
+                .events
+                .iter()
+                .any(|event| event == "Research boost: plastics")
+        );
+        assert_eq!(
+            loaded
+                .game
+                .players
+                .get(actor)
+                .unwrap()
+                .available_resource("oil"),
+            4
+        );
+    }
+}
+
 #[test]
 fn stock_gold_plot_purchase_rechecks_the_matching_improvement_even_if_pillaged() {
     use c6_sim::{Command, city_economy, systems::SystemCommand};

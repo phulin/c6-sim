@@ -70,41 +70,33 @@ pub(crate) fn resolve_resource_revelation(
     if !resource_revealed(rules, game, actor, key) {
         return;
     }
-    let mut deposits = 0_i32;
-    let mut memory_updates = Vec::new();
-    for &plot in player.discovered.iter() {
-        let Some(tile) = game
-            .board
-            .get(plot)
-            .filter(|tile| tile.resource.as_deref() == Some(key))
-        else {
-            continue;
-        };
-        if player
-            .known_plots
-            .get(&plot)
-            .is_some_and(|known| known.resource != tile.resource)
-        {
-            memory_updates.push((plot, tile.resource.clone()));
-        }
-        if definition.class == ResourceClass::Strategic
+    let matching_plots: Vec<_> = player
+        .discovered
+        .iter()
+        .copied()
+        .filter(|&plot| {
+            game.board
+                .get(plot)
+                .is_some_and(|tile| tile.resource.as_deref() == Some(key))
+        })
+        .collect();
+    for plot in matching_plots {
+        let tile = game.board.get(plot).unwrap();
+        let credit = definition.class == ResourceClass::Strategic
             && tile.owner == Some(actor)
             && (extracting_improvement(rules, tile, key, definition)
-                || revelation_district(game, actor, plot, tile))
+                || revelation_district(game, actor, plot, tile));
+        let player = game.players.get_mut(actor).unwrap();
+        if let Some(known) = player.known_plots.get_mut(&plot)
+            && known.resource != tile.resource
         {
-            deposits = deposits.saturating_add(1);
+            known.resource.clone_from(&tile.resource);
         }
-    }
-    if deposits == 0 && memory_updates.is_empty() {
-        return;
-    }
-    let player = game.players.get_mut(actor).unwrap();
-    for (plot, resource) in memory_updates {
-        player.known_plots.get_mut(&plot).unwrap().resource = resource;
-    }
-    if deposits > 0 {
-        let stock = player.resources.entry(key.into()).or_default();
-        *stock = stock.saturating_add(deposits);
+        if credit {
+            let stock = player.resources.entry(key.into()).or_default();
+            *stock = stock.saturating_add(1);
+        }
+        crate::research_boosts::resource_revealed_under_improvement(rules, game, actor, plot, key);
     }
 }
 

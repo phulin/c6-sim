@@ -1656,7 +1656,7 @@ fn add_improvements_resources(r: &mut Ruleset) {
             ResourceClass::Strategic,
             yields(0, 3, 0, 0, 0, 0),
             "oil_well",
-            "combustion",
+            "refining",
             vec![Desert, Tundra, Snow, Coast, Ocean],
         ),
         (

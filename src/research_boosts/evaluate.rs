@@ -755,6 +755,8 @@ pub(super) fn matches(evaluation: &Evaluation<'_>, condition: &Condition) -> boo
                 .any(|b| crate::culture::themed(game, *id, b))
         }),
         Condition::All(items) => items.iter().all(|c| matches(evaluation, c)),
-        Condition::ExternalOnly(_) | Condition::Unavailable(_) => false,
+        Condition::ResourceImprovementEvent { .. }
+        | Condition::ExternalOnly(_)
+        | Condition::Unavailable(_) => false,
     }
 }

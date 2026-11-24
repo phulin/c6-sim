@@ -108,7 +108,9 @@ fn dependencies(condition: &Condition, add: &mut impl FnMut(Source)) {
                 dependencies(child, add);
             }
         }
-        Condition::ExternalOnly(_) | Condition::Unavailable(_) => {}
+        Condition::ResourceImprovementEvent { .. }
+        | Condition::ExternalOnly(_)
+        | Condition::Unavailable(_) => {}
     }
 }
 

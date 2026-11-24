@@ -425,6 +425,26 @@ fn great_person_and_technology_each_credit_their_first_resource_revelation() {
     sim.game.board.get_mut(plot).unwrap().terrain = Terrain::Plains;
     clear_city_deposits(&mut sim, city);
     sim.game.board.get_mut(center).unwrap().resource = Some("oil".into());
+    let offshore = sim
+        .game
+        .cities
+        .get(city)
+        .unwrap()
+        .territory
+        .iter()
+        .copied()
+        .find(|&site| site != center && site != plot)
+        .unwrap();
+    let install_extractor = |sim: &mut Simulator| {
+        let tile = sim.game.board.get_mut(offshore).unwrap();
+        tile.terrain = Terrain::Coast;
+        tile.feature = None;
+        tile.resource = Some("oil".into());
+        tile.improvement = Some(Improvement {
+            kind: "offshore_oil_rig".into(),
+            pillaged: false,
+        });
+    };
     let technology = sim.rules.resources["oil"]
         .reveal_technology
         .clone()
@@ -455,7 +475,9 @@ fn great_person_and_technology_each_credit_their_first_resource_revelation() {
     let complete_technology =
         |sim: &mut Simulator| grant_reveal_technology(sim, actor, &technology);
 
-    for technology_first in [false, true] {
+    for (technology_first, extractor_first) in
+        [(false, false), (false, true), (true, false), (true, true)]
+    {
         let mut attempt = Simulator {
             rules: sim.rules.clone(),
             game: sim.game.clone(),
@@ -467,20 +489,37 @@ fn great_person_and_technology_each_credit_their_first_resource_revelation() {
                 .unwrap()
                 .available_resource("oil")
         };
+        let boosted = |sim: &Simulator| {
+            sim.game
+                .players
+                .get(actor)
+                .unwrap()
+                .boosted_techs
+                .contains("plastics")
+        };
+        if extractor_first {
+            install_extractor(&mut attempt);
+        }
         if technology_first {
             complete_technology(&mut attempt);
         } else {
             activate(&mut attempt);
         }
-        assert_eq!(stock(&attempt), 1);
+        assert_eq!(stock(&attempt), 1 + i32::from(extractor_first));
+        assert_eq!(boosted(&attempt), extractor_first);
+        if !extractor_first {
+            install_extractor(&mut attempt);
+        }
         if technology_first {
             activate(&mut attempt);
         } else {
             complete_technology(&mut attempt);
         }
-        assert_eq!(stock(&attempt), 2);
+        let expected = 3 + i32::from(extractor_first);
+        assert_eq!(stock(&attempt), expected);
+        assert!(boosted(&attempt));
         activate(&mut attempt);
-        assert_eq!(stock(&attempt), 2);
+        assert_eq!(stock(&attempt), expected);
     }
 }
 
