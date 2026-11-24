@@ -258,6 +258,135 @@ fn placement(
     }
 }
 
+struct ImprovementSite<'a> {
+    game: &'a Game,
+    actor: PlayerId,
+    player: &'a Player,
+    tile: &'a Plot,
+    resource: Option<&'a str>,
+    target: PlotId,
+}
+
+impl ImprovementSite<'_> {
+    fn assess(
+        &self,
+        rules: &Ruleset,
+        kind: &ImprovementKind,
+        definition: &ImprovementDef,
+        has_resource: impl FnOnce(&str) -> bool,
+    ) -> Result<(), &'static str> {
+        let improvement = kind.as_str();
+        let tile = self.tile;
+        let resource = self.resource;
+        if !civilization::content_available(rules, self.player, ContentKind::Improvement, improvement)
+            || !requirements(self.player, &definition.requirements, has_resource)
+        {
+            return Err("improvement unavailable or prerequisites missing");
+        }
+        if tile.improvement.is_some() {
+            return Err("plot already improved");
+        }
+        if definition.requires_resource_free && resource.is_some() {
+            return Err("improvement requires a resource-free plot");
+        }
+        if tile
+            .feature
+            .is_some_and(|f| f == Feature::Ice || definition.forbidden_features.contains(&f))
+        {
+            return Err("improvement forbids this feature");
+        }
+        if improvement == "lumber_mill"
+            && !(tile.feature == Some(Feature::Woods)
+                || (tile.feature == Some(Feature::Rainforest)
+                    && self.player.civics.contains("mercantilism")))
+        {
+            return Err("lumber mill requires woods or rainforest with Mercantilism");
+        }
+        if definition.requires_hills
+            && !tile.hills
+            && !resource.is_some_and(|r| definition.valid_resources.iter().any(|key| key == r))
+        {
+            return Err("improvement requires hills");
+        }
+        if !definition.valid_terrains.is_empty() && !definition.valid_terrains.contains(&tile.terrain)
+        {
+            return Err("invalid improvement terrain");
+        }
+        if !definition.valid_resources.is_empty()
+            && !matches!(improvement, "farm" | "mine")
+            && !resource.is_some_and(|r| definition.valid_resources.iter().any(|key| key == r))
+        {
+            return Err("improvement requires matching resource");
+        }
+        // Placement may depend on a hidden blocker. Keep the rejection local.
+        placement_truth_for(rules, self.game, self.actor, self.target, (kind, definition))
+            .map_err(|_| "improvement placement permission unavailable")
+    }
+}
+
+fn check_work_site(tile: &Plot, actor: PlayerId, unrestricted: bool) -> Result<(), &'static str> {
+    if tile.feature.is_some_and(Feature::is_fire_affected) {
+        return Err("wait for vegetation to regrow before working this tile");
+    }
+    if !unrestricted
+        || tile.owner != Some(actor)
+        || tile.city.is_some()
+        || tile.district.is_some()
+        || tile.wonder.is_some()
+    {
+        return Err("work target must be owned, undeveloped and unprotected");
+    }
+    Ok(())
+}
+
+/// Check the site without requiring an existing Builder to stand on it.
+pub(crate) fn assess_improvement_site(
+    rules: &Ruleset,
+    game: &Game,
+    actor: PlayerId,
+    target: PlotId,
+    kind: &ImprovementKind,
+    definition: &ImprovementDef,
+) -> Result<(), &'static str> {
+    let player = game.players.get(actor).ok_or("unknown player")?;
+    let tile = game.board.get(target).ok_or("unknown work target")?;
+    check_work_site(tile, actor, unrestricted(game, target))?;
+    ImprovementSite {
+        game,
+        actor,
+        player,
+        tile,
+        resource: revealed_resource(rules, game, actor, tile),
+        target,
+    }
+    .assess(rules, kind, definition, |key| stored_resource(player, key))
+}
+
+/// Value a future clear without changing the execution technology gate.
+pub(crate) fn forecast_feature_harvest(
+    rules: &Ruleset,
+    game: &Game,
+    actor: PlayerId,
+    city: CityId,
+    plot: PlotId,
+) -> Option<crate::yields::Yields> {
+    let tile = game.board.get(plot)?;
+    let feature = tile.feature?;
+    let removal = crate::feature_removal::definition(feature)?;
+    if feature == Feature::Woods && !crate::vegetation::old_growth(tile) {
+        return Some(crate::yields::Yields::ZERO);
+    }
+    let food = super::harvest::scaled_credit(rules, game, actor, Some(city), removal.food);
+    let production =
+        super::harvest::scaled_credit(rules, game, actor, Some(city), removal.production);
+    Some(crate::yields::Yields {
+        food,
+        production,
+        gold: crate::congress::feature_clear_gold(game, feature, food, production),
+        ..crate::yields::Yields::ZERO
+    })
+}
+
 fn assess_core<'a>(
     rules: &Ruleset,
     input: Input<'_>,
@@ -293,17 +422,7 @@ fn assess_core<'a>(
     if !ready || u.owner != actor || u.movement.is_empty() || u.charges == 0 {
         return Err("worker needs a charge and movement without pending orders");
     }
-    if tile.feature.is_some_and(Feature::is_fire_affected) {
-        return Err("wait for vegetation to regrow before working this tile");
-    }
-    if !unrestricted
-        || tile.owner != Some(actor)
-        || tile.city.is_some()
-        || tile.district.is_some()
-        || tile.wonder.is_some()
-    {
-        return Err("work target must be owned, undeveloped and unprotected");
-    }
+    check_work_site(tile, actor, unrestricted)?;
     match work {
         Work::Improve { plot, improvement } => {
             if plot != target {
@@ -325,54 +444,15 @@ fn assess_core<'a>(
             {
                 return Err("improvement work target is out of range");
             }
-            if !civilization::content_available(
-                rules,
+            ImprovementSite {
+                game,
+                actor,
                 player,
-                ContentKind::Improvement,
-                improvement,
-            ) || !requirements(player, &d.requirements, has_resource)
-            {
-                return Err("improvement unavailable or prerequisites missing");
+                tile,
+                resource,
+                target,
             }
-            if tile.improvement.is_some() {
-                return Err("plot already improved");
-            }
-            if d.requires_resource_free && resource.is_some() {
-                return Err("improvement requires a resource-free plot");
-            }
-            if tile
-                .feature
-                .is_some_and(|f| f == Feature::Ice || d.forbidden_features.contains(&f))
-            {
-                return Err("improvement forbids this feature");
-            }
-            if improvement == "lumber_mill"
-                && !(tile.feature == Some(Feature::Woods)
-                    || (tile.feature == Some(Feature::Rainforest)
-                        && player.civics.contains("mercantilism")))
-            {
-                return Err("lumber mill requires woods or rainforest with Mercantilism");
-            }
-            if d.requires_hills
-                && !tile.hills
-                && !resource.is_some_and(|r| d.valid_resources.iter().any(|key| key == r))
-            {
-                return Err("improvement requires hills");
-            }
-            if !d.valid_terrains.is_empty() && !d.valid_terrains.contains(&tile.terrain) {
-                return Err("invalid improvement terrain");
-            }
-            if !d.valid_resources.is_empty()
-                && !matches!(improvement, "farm" | "mine")
-                && !resource.is_some_and(|r| d.valid_resources.iter().any(|key| key == r))
-            {
-                return Err("improvement requires matching resource");
-            }
-            // Placement may depend on a hidden blocker. Return only the local
-            // permission without naming the blocker.
-            if placement_truth_for(rules, game, actor, target, (&kind, d)).is_err() {
-                return Err("improvement placement permission unavailable");
-            }
+            .assess(rules, &kind, d, has_resource)?;
             Ok(Plan::Construct {
                 unit: builder,
                 plot,
@@ -801,6 +881,9 @@ impl Plan {
                     events,
                 );
                 crate::tactics::grant_built_improvement_fortification(rules, game, plot);
+                crate::npc::city_state_improvements::constructed_improvement(
+                    game, actor, plot, improvement.as_str(),
+                );
             }
             Self::Repair { unit, plot } => {
                 if pillage::apply_repair(rules, game, unit, plot, PillageTarget::Improvement) {

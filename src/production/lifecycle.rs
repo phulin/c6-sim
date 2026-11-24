@@ -59,6 +59,12 @@ pub struct SelectionPlan {
     explicit_wonder_front: Option<Production>,
 }
 
+impl SelectionPlan {
+    pub(crate) fn order(&self) -> (CityId, &Production) {
+        (self.city, &self.item)
+    }
+}
+
 pub fn plan_start_or_resume(
     rules: &Ruleset,
     game: &Game,
@@ -376,6 +382,7 @@ pub(crate) fn retire_active(rules: &Ruleset, game: &mut Game, city: CityId) -> O
     let c = game.cities.get_mut(city)?;
     c.production_bank.explicit_wonder_front = None;
     let item = c.production.take()?;
+    crate::npc::city_state_improvements::retire_order(game, city);
     release_unstarted(rules, game, city, &item);
     Some(item)
 }
@@ -865,6 +872,7 @@ fn clear_acquired_order(game: &mut Game, city: CityId, item: &Production, clear_
         if c.production.as_ref() == Some(item) {
             c.production = None;
             c.production_bank.explicit_wonder_front = None;
+            crate::npc::city_state_improvements::retire_order(game, city);
         }
     }
 }

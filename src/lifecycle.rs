@@ -741,6 +741,7 @@ impl CityTransfer {
             .and_then(|districts| crate::air::StockTransferAirBases::save(game, city, districts));
         let spy_positions = stock.then(|| crate::espionage::stock_stationed_spy_positions(game));
         crate::production::owner_changed(rules, game, city);
+        crate::npc::city_state_improvements::remove_city(game, city);
         let building_keys = crate::captured_infrastructure::apply(rules, game, normalization);
         let improvements = if stock {
             remove_stock_city_improvements(rules, game, city, old_owner)
@@ -1085,6 +1086,7 @@ pub(crate) fn apply_city_raze(rules: &Ruleset, game: &mut Game, plan: CityRaze) 
     }
     let previous_slots = crate::ordinary_content::policy_slots(rules, game, owner).ok();
     crate::production::retire_active(rules, game, city);
+    crate::npc::city_state_improvements::remove_city(game, city);
     if stock {
         game.release_city_district_slots(city);
     }

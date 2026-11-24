@@ -16,7 +16,8 @@ use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, BTreeSet};
 
 pub(crate) use assignments::{
-    CityJobs, add_citizen_yields, assigned_specialists, population_changed, uses_stored_workforce,
+    CityJobs, add_citizen_yields, assigned_specialists, population_changed, stock_city_plots,
+    uses_stored_workforce,
 };
 pub use assignments::{assign_citizens, citizen_tiles, specialist_yields};
 pub use reconciliation::reconcile;

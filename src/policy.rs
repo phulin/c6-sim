@@ -2,7 +2,7 @@
 //! NPC priorities are approximate strategies, not the original game's AI.
 mod civilization;
 mod families;
-mod npc;
+pub(crate) mod npc;
 mod required;
 #[cfg(test)]
 mod tests;

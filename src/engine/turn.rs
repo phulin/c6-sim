@@ -49,6 +49,7 @@ pub(super) fn end_turn(
     events.extend(crate::systems::settle_end_turn(rules, game, actor));
     settle_semantic_effects(rules, game, events);
     crate::unit_economy::trim_stockpile(rules, game, actor);
+    crate::npc::city_state_improvements::finish_activation(rules, game, actor);
     advance_after_activation(rules, game, actor, events, compiled);
 }
 
@@ -433,6 +434,9 @@ fn begin_activation(
             events,
             compiled.map(|(research, _)| research),
         );
+        if game.world.winner.is_none() {
+            settle_city_state_builder_requests(rules, game, actor, events, compiled);
+        }
     }
     if stock {
         latch_pending_stock_victory(game);
@@ -442,6 +446,50 @@ fn begin_activation(
         return true;
     }
     actor_alive
+}
+
+fn settle_city_state_builder_requests(
+    rules: &Ruleset,
+    game: &mut Game,
+    actor: PlayerId,
+    events: &mut Vec<String>,
+    compiled: Option<ActivationRules<'_, '_>>,
+) {
+    use crate::npc::city_state_improvements as improvements;
+
+    let mut build_requests = Vec::new();
+    for city in improvements::begin_activation(rules, game, actor) {
+        let Some(purchase) = improvements::purchase_order(game, city) else {
+            continue;
+        };
+        let Ok(action @ actions::PreparedAction::Purchase { currency_cost, .. }) =
+            actions::prepare(rules, game, actor, purchase, None)
+        else {
+            build_requests.push(city);
+            continue;
+        };
+        match improvements::regular_purchase_funding(game, actor, city, currency_cost) {
+            Some(true) => {
+                events.extend(actions::apply(rules, game, actor, action, compiled).events);
+                improvements::debit_unit_savings(game, actor, currency_cost);
+            }
+            Some(false) => build_requests.push(city),
+            None => {}
+        }
+    }
+    if !game.flow.pending_events.is_empty() {
+        settle_semantic_effects(rules, game, events);
+    }
+    for city in build_requests {
+        let Some((command, value_q8)) = improvements::training_order(rules, game, city) else {
+            continue;
+        };
+        let Ok(action) = actions::prepare(rules, game, actor, command, None) else {
+            continue;
+        };
+        events.extend(actions::apply(rules, game, actor, action, compiled).events);
+        improvements::training_started(game, city, value_q8);
+    }
 }
 
 fn latch_pending_stock_victory(game: &mut Game) {

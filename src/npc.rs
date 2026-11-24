@@ -2,6 +2,7 @@
 mod camp_placement;
 mod camps;
 pub(crate) mod captive_safety;
+pub(crate) mod city_state_improvements;
 pub(crate) mod opening_combat;
 mod operations;
 mod rewards;
@@ -140,6 +141,8 @@ pub struct State {
     pub opening_combat: Option<OpeningCombatKnowledge>,
     pub units: BTreeMap<UnitId, CampUnit>,
     pub villages: BTreeSet<PlotId>,
+    #[serde(default, skip_serializing_if = "city_state_improvements::CityImprovements::is_empty")]
+    pub city_state_improvements: city_state_improvements::CityImprovements,
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub village_reward_receipts: BTreeMap<PlayerId, BTreeMap<RewardCategory, u32>>,
     /// Enables automatic outpost placement during Barbarian activations.
@@ -249,6 +252,9 @@ pub(crate) fn reconcile_with_mission_validation(
 }
 
 pub(crate) fn validate_state(game: &crate::model::Game) -> Result<(), String> {
+    if !game.systems.npc.city_state_improvements.valid(game) {
+        return Err("invalid City-State improvement plan".into());
+    }
     let land = |plot| {
         game.board
             .get(plot)

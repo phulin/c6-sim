@@ -9,6 +9,17 @@ pub(crate) struct OpeningProductionChoices {
 }
 
 impl PlayerView<'_> {
+    pub(crate) fn npc_improvement_order(&self) -> Option<Command> {
+        (self.kind() == PlayerKind::CityState)
+            .then(|| crate::npc::city_state_improvements::worker_order(self, self.game))
+            .flatten()
+    }
+
+    pub(crate) fn npc_assigned_builder(&self, unit: UnitId) -> bool {
+        self.kind() == PlayerKind::CityState
+            && crate::npc::city_state_improvements::assigned_builder(self.game, unit)
+    }
+
     /// Whether the plot currently shows a Tribal Village.
     pub fn visible_tribal_village(&self, plot: PlotId) -> bool {
         self.movement_facts().visible_village(plot)

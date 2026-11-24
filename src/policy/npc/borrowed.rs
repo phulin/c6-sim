@@ -66,7 +66,9 @@ impl NpcPolicy {
         let eligible_orders = |orders: Vec<_>| orders.into_iter().filter(&allowed);
         let mut units: Vec<_> = view
             .owned_units()
-            .filter(|&(id, unit)| unit.hp > 0 && unit_ready(&facts, id))
+            .filter(|&(id, unit)| {
+                unit.hp > 0 && unit_ready(&facts, id) && !view.npc_assigned_builder(id)
+            })
             .collect();
         units.sort_unstable_by_key(|(id, _)| *id);
 

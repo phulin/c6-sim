@@ -1409,7 +1409,14 @@ pub(super) fn apply(
                 .expect("validated research selection");
         }
         PreparedAction::SelectProduction(plan) => {
+            let (city, item) = plan.order();
+            let rating = crate::npc::city_state_improvements::selected_order_rating(
+                rules, game, city, item,
+            );
             crate::production::apply_direct_selection(rules, game, plan);
+            if let Some(rating) = rating {
+                crate::npc::city_state_improvements::remember_selected_order(game, city, rating);
+            }
         }
         PreparedAction::EditProductionQueue(plan) => {
             crate::production::apply_queue_edit(rules, game, plan);
@@ -3138,6 +3145,11 @@ pub(super) fn complete_production(
                 crate::formation_production::grant(rules, game, unit, &k);
                 if source == ProductionSource::Production {
                     crate::npc::opening_combat::observe_trained_unit(rules, game, actor, unit);
+                }
+                if k.as_str() == "builder"
+                    && matches!(source, ProductionSource::Production | ProductionSource::Purchase)
+                {
+                    crate::npc::city_state_improvements::builder_created(game, city, actor, unit);
                 }
                 events.push(format!("City {} completed {k}", city.0));
                 unit

@@ -1,5 +1,5 @@
 mod borrowed;
-mod production;
+pub(crate) mod production;
 
 use super::{Activation, Policy};
 use crate::{
@@ -220,6 +220,15 @@ impl NpcPolicy {
 }
 impl Policy for NpcPolicy {
     fn choose_view(&mut self, view: &PlayerView<'_>) -> Result<Option<Command>, Error> {
+        let current = self.activation.current == Some((view.turn(), view.player()));
+        if (!current || self.activation.count < self.activation.budget)
+            && let Some(command) = view.npc_improvement_order()
+            && (!current || self.activation.unused(&command))
+        {
+            self.activation.begin(view.turn(), view.player());
+            self.activation.record(&command);
+            return Ok(Some(command));
+        }
         if let Some(command) = production::opening_order(self, view) {
             self.activation.begin(view.turn(), view.player());
             self.activation.record(&command);

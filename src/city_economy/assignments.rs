@@ -909,7 +909,7 @@ const STOCK_CITY_OFFSETS: [Hex; 36] = {
 };
 
 // Translate each offset separately so wrapping retains the ring order.
-fn stock_city_plots(board: &Board, center: PlotId) -> impl Iterator<Item = PlotId> {
+pub(crate) fn stock_city_plots(board: &Board, center: PlotId) -> impl Iterator<Item = PlotId> {
     let geometry = board.geometry();
     let center = geometry.hex(center);
     STOCK_CITY_OFFSETS.iter().filter_map(move |offset| {

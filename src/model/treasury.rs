@@ -47,6 +47,10 @@ impl Treasury {
         self.ticks().div_euclid(TICKS_PER_GOLD) as i32
     }
 
+    pub(crate) fn raw_stock_q8(self) -> i64 {
+        self.ticks().div_euclid(TICKS_PER_Q8)
+    }
+
     pub(crate) fn spendable_cents(self) -> i32 {
         match self.0 {
             Balance::Cents(cents) => cents,
