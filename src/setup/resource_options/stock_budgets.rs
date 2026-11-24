@@ -74,7 +74,7 @@ impl StockResource {
         self.0.into()
     }
 
-    fn frequency(self) -> f64 {
+    pub(in crate::setup) fn frequency(self) -> f64 {
         f64::from(self.1)
     }
 }
@@ -256,15 +256,21 @@ impl StockResourceBudgets {
         slots: SeaResourceSlots,
         resource: StockResource,
     ) -> Option<ResourceQuota> {
-        let per_band = SeaResourceSlots::per_band(slots.luxury);
-        if per_band == 0 {
-            return None;
-        }
-        let base = self.density * coast_plots as f64 * LUXURY_SHARE / per_band as f64 / 2.0;
+        let base = self.sea_luxury_base(coast_plots, slots)?;
         Some(ResourceQuota::new(
             resource,
             (base * resource.frequency()) as usize + 1,
         ))
+    }
+
+    pub(in crate::setup) fn sea_luxury_base(
+        &self,
+        coast_plots: usize,
+        slots: SeaResourceSlots,
+    ) -> Option<f64> {
+        let per_band = SeaResourceSlots::per_band(slots.luxury);
+        (per_band != 0)
+            .then(|| self.density * coast_plots as f64 * LUXURY_SHARE / per_band as f64 / 2.0)
     }
 
     pub(in crate::setup) fn sea_strategic(
