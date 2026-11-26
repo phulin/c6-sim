@@ -300,12 +300,15 @@ fn outlying_population_and_civilian_losses_happen_without_a_city_center_hit() {
 }
 
 #[test]
-fn civilian_deaths_preserve_the_collected_count_after_settler_defeat() {
+fn civilian_deaths_preserve_the_collected_count_after_owner_defeat() {
     let rules = Ruleset::stock();
     let mut game = fixture(&rules, 0);
     let owner = game.active_player;
     let visitor = game.players.ids().find(|&id| id != owner).unwrap();
+    // Losing its last city already put this owner on the city-based defeat check.
+    game.players.get_mut(owner).unwrap().free_city_slots.push(0);
     let settler = add_unit(&mut game, owner, "settler", false);
+    let visitor_builder = add_unit(&mut game, visitor, "builder", false);
     let builder = add_unit(&mut game, owner, "builder", false);
     let warrior = add_unit(&mut game, owner, "warrior", false);
     let survivor = add_unit(&mut game, visitor, "scout", false);
@@ -317,7 +320,8 @@ fn civilian_deaths_preserve_the_collected_count_after_settler_defeat() {
     });
 
     assert!(!game.players.get(owner).unwrap().alive);
-    assert_eq!(civilian_deaths, [owner, owner]);
+    assert_eq!(civilian_deaths, [owner, visitor, owner]);
+    assert!(!game.units.contains(visitor_builder));
     assert_eq!(game.units.ids_at_plot_in_entry_order(OUTLYING), [survivor]);
     let held: Vec<_> = game
         .units
@@ -332,6 +336,8 @@ fn storm_aid_requires_four_direct_civilian_deaths_without_property_damage() {
     let rules = Ruleset::stock();
     let mut game = fixture(&rules, 50);
     let owner = game.active_player;
+    let reserve = add_unit(&mut game, owner, "warrior", false);
+    game.units.get_mut(reserve).unwrap().plot = CENTER;
     for _ in 0..3 {
         add_unit(&mut game, owner, "builder", false);
     }
@@ -347,7 +353,10 @@ fn storm_aid_requires_four_direct_civilian_deaths_without_property_damage() {
             StormStrength::Full,
             &[OUTLYING],
         );
-        assert!(state.units.is_empty());
+        assert!(state.players.get(owner).unwrap().alive);
+        assert_eq!(state.players.get(owner).unwrap().units, [reserve]);
+        assert_eq!(state.units.get(reserve).unwrap().hp, 100);
+        assert!(state.units.ids_at_plot_in_entry_order(OUTLYING).is_empty());
     }
 
     assert!(game.systems.congress.opportunities.is_empty());

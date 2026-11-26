@@ -141,36 +141,47 @@ mod tests {
     #[test]
     fn major_flood_resolves_civilians_then_live_land_units_in_river_order() {
         let rules = Ruleset::stock();
-        let mut game = fixture(&rules, 4);
-        let doomed = game.active_player;
-        let visitor = game.players.ids().find(|&id| id != doomed).unwrap();
-        let [first, middle, last] = FLOODPLAINS;
-        let settler = add_unit(&mut game, doomed, middle, "settler", 100);
-        let escort = add_unit(&mut game, doomed, middle, "warrior", 100);
-        let first_scout = add_unit(&mut game, visitor, first, "scout", 1);
-        let last_scout = add_unit(&mut game, visitor, last, "scout", 100);
-        let unrelated = add_unit(&mut game, visitor, PlotId(3), "warrior", 0);
+        for (has_lost_city, rng_state, last_scout_hp) in
+            [(false, 3_485_954_550, 59), (true, 445_279_889, 67)]
+        {
+            let mut game = fixture(&rules, 4);
+            let owner = game.active_player;
+            let visitor = game.players.ids().find(|&id| id != owner).unwrap();
+            if has_lost_city {
+                game.players.get_mut(owner).unwrap().free_city_slots.push(0);
+            }
+            let [first, middle, last] = FLOODPLAINS;
+            let settler = add_unit(&mut game, owner, middle, "settler", 100);
+            let escort = add_unit(&mut game, owner, middle, "warrior", 100);
+            let first_scout = add_unit(&mut game, visitor, first, "scout", 1);
+            let last_scout = add_unit(&mut game, visitor, last, "scout", 100);
+            let unrelated = add_unit(&mut game, visitor, PlotId(3), "warrior", 0);
 
-        schedule(&rules, &mut game, 2);
+            schedule(&rules, &mut game, 2);
 
-        assert_eq!(game.rng.gameplay.state, 445_279_889);
-        assert!(!game.players.get(doomed).unwrap().alive);
-        assert_eq!(game.units.get(last_scout).unwrap().hp, 67);
-        assert!(game.units.contains(unrelated));
-        for (owner, id, hp) in [
-            (doomed, settler, 100),
-            (doomed, escort, 100),
-            (visitor, first_scout, 0),
-        ] {
-            assert!(!game.units.contains(id));
-            assert!(
+            // Only a surviving escort consumes a land damage roll between the scouts.
+            assert_eq!(game.rng.gameplay.state, rng_state);
+            assert_eq!(game.players.get(owner).unwrap().alive, !has_lost_city);
+            assert_eq!(game.units.get(last_scout).unwrap().hp, last_scout_hp);
+            assert!(game.units.contains(unrelated));
+            let is_held = |owner, id, hp| {
                 game.units
                     .units_for_owner_in_slot_order_including_held(owner)
                     .any(|(held, unit, facts)| held == id && unit.hp == hp && facts.is_some())
-            );
+            };
+            assert!(!game.units.contains(settler));
+            assert!(is_held(owner, settler, 100));
+            assert!(!game.units.contains(first_scout));
+            assert!(is_held(visitor, first_scout, 0));
+            if has_lost_city {
+                assert!(!game.units.contains(escort));
+                assert!(is_held(owner, escort, 100));
+            } else {
+                assert_eq!(game.units.get(escort).unwrap().hp, 62);
+            }
+            assert_eq!(river_flood_count(&game, RIVER), 1);
+            assert!(game.systems.congress.opportunities.is_empty());
         }
-        assert_eq!(river_flood_count(&game, RIVER), 1);
-        assert!(game.systems.congress.opportunities.is_empty());
     }
 
     #[test]

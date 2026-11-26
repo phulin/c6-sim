@@ -513,7 +513,23 @@ fn winning_diplomacy_keeps_the_result_after_later_science_arrival_and_upkeep() {
 #[test]
 fn post_victory_elimination_cannot_replace_the_historical_winner_with_domination() {
     let mut sim = fixture_with_conditions(2, [VictoryKind::Diplomacy, VictoryKind::Domination]);
-    // A paid Settler triggers stock cityless defeat when bankruptcy disbands it.
+    // Keep B eligible for Domination once A is the only player eliminated.
+    let free = free_cities(&sim);
+    sim.game.players.get_mut(free).unwrap().alive = false;
+    assert!(victories(&sim.rules, &sim.game).is_empty());
+    // Leave the Settler as A's last unit so bankruptcy eliminates A.
+    let roster = &mut sim.game.players.get_mut(A).unwrap().units;
+    roster.retain(|&id| {
+        if sim.game.units.get(id).unwrap().kind == "settler" {
+            true
+        } else {
+            sim.game.units.remove(id);
+            false
+        }
+    });
+    let &[settler] = roster.as_slice() else {
+        panic!("expected a single starting Settler");
+    };
     Arc::make_mut(&mut sim.rules)
         .units
         .get_mut("settler")
@@ -524,11 +540,19 @@ fn post_victory_elimination_cannot_replace_the_historical_winner_with_domination
     set_points(&mut sim, A, 20);
 
     assert_eq!(end_first_turn(&mut sim, A).next_player, Some(B));
-    end_first_turn(&mut sim, B);
-    let report = end_free_cities_turn(&mut sim);
+    let report = end_first_turn(&mut sim, B);
     assert_eq!((report.round, report.next_player), (2, None));
     assert_eq!(sim.game.active_player, A);
     assert!(!sim.game.players.get(A).unwrap().alive);
+    assert!(!sim.game.units.contains(settler));
+    assert_eq!(
+        victories(&sim.rules, &sim.game),
+        [Victory {
+            player: B,
+            kind: VictoryKind::Domination,
+            turn: 2,
+        }]
+    );
     assert!(matches!(
         sim.game.world.winner,
         Some(Victory {

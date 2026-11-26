@@ -2822,7 +2822,7 @@ fn damaged_loaded_carrier_stays_illegal_and_atomic_with_patrol() {
 }
 
 #[test]
-fn disbanding_a_cityless_owners_last_carrier_removes_cargo() {
+fn disbanding_a_cityless_owners_last_carrier_removes_cargo_and_defeats_the_owner() {
     let mut sim = fixture();
     sim.game.world.victory_conditions = VictoryConditions::from_enabled([VictoryKind::Science]);
     let (carrier, cargo) = load_carrier(&mut sim, 2, true);
@@ -2833,11 +2833,15 @@ fn disbanding_a_cityless_owners_last_carrier_removes_cargo() {
     let report = sim
         .execute(OWNER, Command::DisbandUnit { unit: carrier })
         .unwrap();
-    assert!(sim.game.players.get(OWNER).unwrap().alive);
+    assert!(!sim.game.players.get(OWNER).unwrap().alive);
     assert!(sim.game.players.get(OWNER).unwrap().units.is_empty());
-    assert!(cargo.iter().all(|id| !sim.game.units.contains(*id)));
-    assert_eq!(sim.game.active_player, OWNER);
-    assert_eq!(report.next_player, Some(OWNER));
+    assert!(!sim.game.units.contains(carrier));
+    for id in cargo {
+        assert!(!sim.game.units.contains(id));
+        assert!(!sim.game.systems.air.aircraft.contains_key(&id));
+    }
+    assert_eq!(sim.game.active_player, PlayerId(1));
+    assert_eq!(report.next_player, Some(PlayerId(1)));
     Simulator::from_snapshot_json(sim.rules.clone(), &sim.snapshot_json().unwrap()).unwrap();
 }
 

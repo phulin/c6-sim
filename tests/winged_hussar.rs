@@ -453,6 +453,8 @@ fn stock_retreat_sweeps_the_defender_plot_after_retaliation_kills_the_hussar() {
         let contested = sim.game.board.neighbors(origin)[0];
         let attacker = unit(&mut sim, "winged_hussar", origin.0, ACTOR);
         sim.game.units.get_mut(attacker).unwrap().hp = 1;
+        // Keep the attacker owner in the war after the Hussar dies.
+        let reserve = unit(&mut sim, "warrior", 0, ACTOR);
         let defender = unit(&mut sim, "man_at_arms", contested.0, RIVAL);
         let [_, _, northeast] = eastward_retreats(&sim, defender);
         let builder = unit(&mut sim, "builder", contested.0, RIVAL);
@@ -495,16 +497,20 @@ fn stock_retreat_sweeps_the_defender_plot_after_retaliation_kills_the_hussar() {
                 && !history.victims_by_unit.contains_key("battering_ram")
         }));
         assert_eq!(history[&RIVAL].kills_by_unit.get("man_at_arms"), Some(&1));
+        assert!(sim.game.players.get(ACTOR).unwrap().alive);
+        assert_eq!(sim.game.units.get(reserve).unwrap().plot, PlotId(0));
         if let Some(peaceful) = peaceful {
             assert_eq!(sim.game.units.get(peaceful).unwrap().plot, contested);
-            assert!(sim.game.players.get(ACTOR).unwrap().units.is_empty());
+            assert_eq!(sim.game.players.get(ACTOR).unwrap().units, [reserve]);
             assert!(report.events.iter().any(|event| {
                 event == "hostile civilian removed because the replacement could not be placed"
             }));
         } else {
-            let &[replacement] = sim.game.players.get(ACTOR).unwrap().units.as_slice() else {
-                panic!("expected only the captured Builder in the attacker owner's roster");
+            let &[remaining, replacement] = sim.game.players.get(ACTOR).unwrap().units.as_slice()
+            else {
+                panic!("expected the reserve and captured Builder in the attacker owner's roster");
             };
+            assert_eq!(remaining, reserve);
             let captured = sim.game.units.get(replacement).unwrap();
             assert_eq!((captured.kind.as_str(), captured.owner), ("builder", ACTOR));
             assert_eq!((captured.plot, captured.charges), (contested, 2));

@@ -920,12 +920,15 @@ fn strategic_upkeep_counts_held_units_before_new_city_units() {
 }
 
 #[test]
-fn only_settler_disbanding_rechecks_stock_defeat_for_a_cityless_major() {
-    for (destroyed_kind, survivor_kind, remains_alive) in [
-        ("archer", "warrior", true),
-        ("settler", "warrior", false),
-        ("settler", "settler", true),
+fn bankruptcy_defeats_a_major_on_its_last_unit_loss_before_founding() {
+    for (destroyed_kind, survivor_kind) in [
+        ("archer", None),
+        ("archer", Some("warrior")),
+        ("settler", None),
+        ("settler", Some("warrior")),
+        ("settler", Some("settler")),
     ] {
+        let remains_alive = survivor_kind.is_some();
         let rules = Arc::new(Ruleset::stock());
         let game = new_game(
             &rules,
@@ -948,8 +951,8 @@ fn only_settler_disbanding_rechecks_stock_defeat_for_a_cityless_major() {
         }
         sim.game.players.get_mut(OWNER).unwrap().units.clear();
         let unit = add(&mut sim, OWNER, destroyed_kind, PlotId(0));
-        let survivor = add(&mut sim, OWNER, survivor_kind, PlotId(1));
-        // A positive Settler cost lets this fixture exercise the typed destruction listener.
+        let survivor = survivor_kind.map(|kind| add(&mut sim, OWNER, kind, PlotId(1)));
+        // A positive maintenance cost lets bankruptcy disband this unit.
         set_cost(&mut sim, destroyed_kind, 1000);
         sim.game.players.get_mut(OWNER).unwrap().research.selected = Some("pottery".into());
         sim.game
@@ -969,7 +972,7 @@ fn only_settler_disbanding_rechecks_stock_defeat_for_a_cityless_major() {
             .set_cents(10_000);
         sim.execute(OWNER, Command::EndTurn).unwrap();
         assert!(sim.game.units.contains(unit));
-        assert!(sim.game.units.contains(survivor));
+        assert!(survivor.is_none_or(|id| sim.game.units.contains(id)));
         assert_eq!(sim.game.active_player, rival);
         for command in [
             Command::ChooseResearch {
@@ -979,10 +982,19 @@ fn only_settler_disbanding_rechecks_stock_defeat_for_a_cityless_major() {
         ] {
             sim.execute(rival, command).unwrap();
         }
-        super::end_free_cities_turn(&mut sim);
+        let report = super::end_free_cities_turn(&mut sim);
         assert!(!sim.game.units.contains(unit));
-        assert_eq!(sim.game.players.get(OWNER).unwrap().alive, remains_alive);
-        assert_eq!(sim.game.units.contains(survivor), remains_alive);
+        let player = sim.game.players.get(OWNER).unwrap();
+        assert_eq!(player.alive, remains_alive);
+        assert!(player.units.iter().copied().eq(survivor));
+        assert!(survivor.is_none_or(|id| sim.game.units.contains(id)));
+        assert_eq!(
+            report
+                .events
+                .iter()
+                .any(|event| event == "Player 0 eliminated after bankruptcy"),
+            !remains_alive
+        );
         assert_eq!(
             sim.game.active_player,
             if remains_alive { OWNER } else { rival }
@@ -990,7 +1002,7 @@ fn only_settler_disbanding_rechecks_stock_defeat_for_a_cityless_major() {
         assert_eq!(
             sim.game.phase,
             c6_sim::model::Phase::Decisions,
-            "destroyed {destroyed_kind} with {survivor_kind} remaining; winner: {:?}",
+            "destroyed {destroyed_kind} with {survivor_kind:?} remaining; winner: {:?}",
             sim.game.world.winner
         );
     }
@@ -1287,7 +1299,7 @@ fn city_state_budget_still_charges_buildings_and_disbands_at_unfunded_threshold(
 }
 
 #[test]
-fn disbanding_a_nonsettler_does_not_recheck_stock_city_state_defeat() {
+fn disbanding_a_nonsettler_rechecks_stock_city_state_defeat_after_city_loss() {
     let mut sim = fixture();
     let owner = npc_owner(&mut sim, c6_sim::model::PlayerKind::CityState);
     let plot = open_plot(&sim);
@@ -1311,10 +1323,21 @@ fn disbanding_a_nonsettler_does_not_recheck_stock_city_state_defeat() {
         "Bankruptcy disbanded unit {} for player {}",
         unit.0, owner.0
     );
-    assert!(report.events.contains(&disband));
-    assert!(sim.game.players.get(owner).unwrap().alive);
-    assert!(sim.game.units.contains(survivor));
-    assert_eq!(sim.game.active_player, owner);
+    let defeat = format!("Player {} eliminated after bankruptcy", owner.0);
+    let disband_index = report
+        .events
+        .iter()
+        .position(|event| event == &disband)
+        .unwrap();
+    let defeat_index = report
+        .events
+        .iter()
+        .position(|event| event == &defeat)
+        .unwrap();
+    assert!(disband_index < defeat_index);
+    assert!(!sim.game.players.get(owner).unwrap().alive);
+    assert!(!sim.game.units.contains(survivor));
+    assert_ne!(report.next_player, Some(owner));
 }
 
 #[test]
