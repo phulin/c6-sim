@@ -400,9 +400,9 @@ fn lysefjord_grants_one_next_promotion_per_ship_type() {
     tile.owner = Some(actor);
     let mut ship = unit(&mut game, actor, "galley", (1, 3));
     // Keep the unfounded player alive while the visiting Galley is replaced.
-    let reserve = at(&game, 10, 10);
+    let reserve = at(&game, 5, 10);
     game.board.get_mut(reserve).unwrap().terrain = Terrain::Coast;
-    unit(&mut game, actor, "galley", (10, 10));
+    unit(&mut game, actor, "galley", (5, 10));
     game.units.get_mut(ship).unwrap().experience = 15;
     let player = game.players.get_mut(actor).unwrap();
     player.technologies.insert("cartography".into());
