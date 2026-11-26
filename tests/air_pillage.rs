@@ -753,6 +753,10 @@ fn city_transfer_evacuates_parked_and_deployed_airstrip_children_after_improveme
     let occupied = PlotId(13);
     let patrol = PlotId(9);
     let fallback = Base::Airstrip(refuge);
+    // The former owner retains a city beyond the Fighters' rebase range.
+    let retained_center = PlotId(16);
+    let retained = city(&mut g, former_owner.0, retained_center.0);
+    g.cities.get_mut(retained).unwrap().territory.insert(refuge);
     r.units.get_mut("fighter").unwrap().movement = 2;
     g.cities
         .get_mut(transferred)
@@ -790,6 +794,7 @@ fn city_transfer_evacuates_parked_and_deployed_airstrip_children_after_improveme
     sync(&mut g);
     assert_eq!(g.board.distance(origin, refuge), Some(4));
     assert_eq!(g.board.distance(patrol, refuge), Some(5));
+    assert_eq!(g.board.distance(origin, retained_center), Some(6));
 
     // While the old owner still has an improvement on this occupied plot,
     // stock Airstrip occupation prevents pairing any Airstrip destination.

@@ -344,8 +344,16 @@ fn mission_current_capital_yields_original_capital_loyalty_and_captured_owner() 
         .as_mut()
         .unwrap()
         .pillaged = false;
-    // Peaceful ownership uses existing transfer; Mission is retained and obeys new owner's research/capital.
+    let mut roman_recipient = g.clone();
+    roman_recipient.players.get_mut(B).unwrap().civilization = "rome".into();
+    c6_sim::engine::transfer_city(&r, &mut roman_recipient, c[1], B).unwrap();
+    let tile = roman_recipient.board.get(plot).unwrap();
+    assert!(tile.improvement.is_none());
+
+    // A Spanish recipient keeps the Mission and applies its own capital and research.
+    g.players.get_mut(B).unwrap().civilization = "spain".into();
     c6_sim::engine::transfer_city(&r, &mut g, c[1], B).unwrap();
+    assert_eq!(g.improvement_owner(plot), Some(B));
     g.players
         .get_mut(B)
         .unwrap()

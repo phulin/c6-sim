@@ -665,7 +665,12 @@ fn stock_founding_displaces_center_units_to_first_revealed_legal_landing() {
 
 #[test]
 fn stock_foundation_removes_trapped_center_units_and_leaves_trapped_ring_units() {
-    for (kind, defeated) in [("warrior", false), ("settler", true)] {
+    for (kind, has_ring_unit) in [
+        ("warrior", true),
+        ("settler", true),
+        ("warrior", false),
+        ("settler", false),
+    ] {
         let (mut sim, settler) = fixture();
         let geometry = sim.game.board.geometry();
         let center = geometry.id_at(Hex { q: 5, r: 5 }).unwrap();
@@ -673,16 +678,13 @@ fn stock_foundation_removes_trapped_center_units_and_leaves_trapped_ring_units()
         sim.game.units.get_mut(settler).unwrap().plot = center;
         close_borders(&mut sim);
         let at_center = place_unit(&mut sim, OWNER, kind, center);
-        let at_ring = place_unit(&mut sim, OWNER, "warrior", ring);
+        let at_ring = has_ring_unit.then(|| place_unit(&mut sim, OWNER, "warrior", ring));
         sim.execute(ACTOR, command(settler)).unwrap();
         assert!(sim.game.units.get(at_center).is_none());
-        assert_eq!(sim.game.players.get(OWNER).unwrap().alive, !defeated);
+        assert_eq!(sim.game.players.get(OWNER).unwrap().alive, has_ring_unit);
         let foreign_slots = saved_owner_slots(&sim, OWNER);
         assert_eq!(foreign_slots[0]["id"], serde_json::json!(at_center));
-        if defeated {
-            assert!(!sim.game.units.contains(at_ring));
-            assert_eq!(foreign_slots[1]["id"], serde_json::json!(at_ring));
-        } else {
+        if let Some(at_ring) = at_ring {
             assert_eq!(foreign_slots[1], serde_json::json!(at_ring));
             assert_eq!(sim.game.units.get(at_ring).unwrap().plot, ring);
         }

@@ -641,6 +641,7 @@ fn city_peace_deal_excludes_hostile_visitors_only_on_transferred_plots() {
     let retained = deal_city(&mut game, proposer, 28, &[8, 31]);
     deal_city(&mut game, recipient, 4, &[12, 25]);
     let third_party_city = deal_city(&mut game, third_party, 26, &[]);
+    game.players.get_mut(third_party).unwrap().capital = Some(third_party_city);
     for plot in [18, 19, 25] {
         game.board.get_mut(PlotId(plot)).unwrap().terrain = Terrain::Coast;
     }
@@ -749,7 +750,7 @@ fn city_peace_deal_excludes_hostile_visitors_only_on_transferred_plots() {
         (carrier, 25),
         (fighter, 25),
         (trader, 27),
-        (spy, 9),
+        (spy, 26),
     ] {
         assert_eq!(
             game.units.get(id).unwrap().plot,
@@ -761,7 +762,10 @@ fn city_peace_deal_excludes_hostile_visitors_only_on_transferred_plots() {
     assert_eq!(c6_sim::trade::unit_route(&game, trader), Some(route));
     assert_eq!(
         game.systems.espionage.spies[&spy].status,
-        MissionState::Home
+        MissionState::Ready {
+            city: third_party_city,
+            owner: third_party,
+        }
     );
     assert_eq!(
         events
