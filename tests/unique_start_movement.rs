@@ -1080,6 +1080,9 @@ fn fresh_production_and_purchase_assign_the_same_initial_readiness() {
 fn upgrading_exhausts_current_orders_and_does_not_carry_the_old_capability() {
     let mut s = fixture();
     let id = add(&mut s, "maryannu_chariot_archer");
+    // The reserve keeps the unfounded player alive through the upgrade.
+    let reserve = s.game.board.ids().last().unwrap();
+    add_at(&mut s, A, "warrior", reserve);
     activate(&mut s);
     s.game.board.get_mut(PlotId(0)).unwrap().owner = Some(A);
     let p = s.game.players.get_mut(A).unwrap();

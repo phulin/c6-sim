@@ -76,12 +76,13 @@ fn offers_order(sim: &Simulator, command: &Command) -> bool {
 fn battle(kind: &str) -> (Simulator, UnitId, Command) {
     let mut sim = fixture();
     let attacker = unit(&mut sim, kind, 0, ACTOR);
-    let target = unit(&mut sim, "warrior", 3, RIVAL);
+    let target = PlotId(3);
+    unit(&mut sim, "warrior", target.0, RIVAL);
     visibility::refresh_visibility(&sim.rules, &mut sim.game);
     let attack = Command::Attack {
         mode: c6_sim::engine::AttackMode::Bombard,
         attacker,
-        target: AttackTarget::Unit(target),
+        target: AttackTarget::Plot(target),
     };
     (sim, attacker, attack)
 }
@@ -190,7 +191,7 @@ fn catapult_move_and_fire_follows_the_live_great_general_aura() {
         });
         let start = if enters_aura { staging } else { before };
         let id = unit(&mut sim, "catapult", start.0, ACTOR);
-        let target_id = unit(&mut sim, "warrior", target.0, RIVAL);
+        unit(&mut sim, "warrior", target.0, RIVAL);
         let base = Mp::from_whole(sim.rules.units["catapult"].movement);
         let boosted = base.with_whole_bonus(1);
         let allowance = query::unit_stats(&sim.rules, &sim.game, id)
@@ -233,7 +234,7 @@ fn catapult_move_and_fire_follows_the_live_great_general_aura() {
         let attack = Command::Attack {
             mode: c6_sim::engine::AttackMode::Bombard,
             attacker: id,
-            target: AttackTarget::Unit(target_id),
+            target: AttackTarget::Plot(target),
         };
         assert_eq!(
             tactics::can_attack_after_moving(&sim.rules, &sim.game, id),
