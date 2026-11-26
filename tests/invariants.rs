@@ -1,7 +1,7 @@
 //! Cross-module invariants over real command execution, rather than formula copies.
 use c6_sim::action_space::resolves;
 use c6_sim::{
-    engine::{Command, Simulator},
+    engine::{Command, Error, Simulator},
     ids::*,
     model::*,
     setup::{GameConfig, new_game},
@@ -113,8 +113,28 @@ fn check(game: &Game) {
 #[test]
 fn rejected_commands_leave_all_state_and_rng_unchanged() {
     let mut sim = simulator(1);
-    let before = sim.snapshot_json().unwrap();
     let actor = sim.game.active_player;
+    let found = sim
+        .player_view()
+        .unwrap()
+        .founding_options()
+        .next()
+        .unwrap();
+    sim.execute(
+        actor,
+        Command::FoundCity {
+            settler: found.settler,
+            name: found.suggested_name,
+        },
+    )
+    .unwrap();
+    let before = sim.snapshot_json().unwrap();
+    assert!(matches!(
+        sim.execute(actor, Command::EndTurn),
+        Err(Error::Invalid(message)) if message == "mandatory decisions remain"
+    ));
+    assert_eq!(sim.snapshot_json().unwrap(), before);
+
     for command in [
         Command::MoveUnit {
             unit: UnitId(u32::MAX),
@@ -123,7 +143,6 @@ fn rejected_commands_leave_all_state_and_rng_unchanged() {
         Command::ChooseResearch {
             technology: "does_not_exist".into(),
         },
-        Command::EndTurn,
         // Ambiguous legacy decisions must reject rather than choose policies for callers.
         Command::System(c6_sim::systems::SystemCommand::FoundReligion {
             city: CityId(0),
@@ -148,7 +167,7 @@ fn rejected_commands_leave_all_state_and_rng_unchanged() {
         let error = sim.execute(actor, command).unwrap_err();
         if requires_explicit_choice {
             assert!(
-                matches!(error, c6_sim::engine::Error::Invalid(ref message) if message.contains("explicit")),
+                matches!(error, Error::Invalid(ref message) if message.contains("explicit")),
                 "expected explicit-choice rejection, got {error}"
             );
         }

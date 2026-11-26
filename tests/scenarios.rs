@@ -334,7 +334,7 @@ fn stock_teams_meet_go_to_war_and_make_peace_before_score_victory() {
         model::{PlayerKind, VictoryKind},
         policy::{NpcPolicy, Policy, RandomPolicy},
         setup::MapProfile,
-        systems::{SystemCommand, is_at_war},
+        systems::{SystemCommand, is_at_war, score_breakdown},
     };
 
     let rules = Arc::new(c6_sim::content::stock_ruleset());
@@ -479,8 +479,18 @@ fn stock_teams_meet_go_to_war_and_make_peace_before_score_victory() {
     for id in [america, arabia, australia, aztec] {
         assert!(sim.game.players.get(id).unwrap().capital.is_some());
     }
+    let score = |id| score_breakdown(&sim.rules, &sim.game, id).unwrap().total();
+    let first_team_score = score(america) + score(arabia);
+    let second_team_score = score(australia) + score(aztec);
+    // A tie goes to the lower team ID.
+    let winning_team_representative = if first_team_score >= second_team_score {
+        america
+    } else {
+        australia
+    };
+    assert_eq!(sim.game.phase, Phase::Finished);
     let winner = sim.game.world.winner.unwrap();
     assert_eq!(winner.kind, VictoryKind::Score);
-    assert_eq!(winner.player, america);
+    assert_eq!(winner.player, winning_team_representative);
     assert_eq!(winner.turn, 33);
 }
