@@ -36,6 +36,7 @@ fn fixture() -> (Ruleset, Game) {
     .unwrap();
     let owner = game.players.get_mut(OWNER).unwrap();
     owner.civics.insert("code_of_laws".into());
+    owner.civic_research.selected = None;
     owner.free_configuration = true;
     (rules, game)
 }

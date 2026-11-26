@@ -23,6 +23,7 @@ fn simulator() -> Simulator {
     p.last_adopted_government_by_tier =
         c6_sim::government::initial_tier_history(&rules, &p.government);
     p.civics.extend(rules.civics.keys().cloned());
+    p.civic_research.selected = None;
     Simulator { rules, game }
 }
 
