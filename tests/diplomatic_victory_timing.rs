@@ -545,14 +545,14 @@ fn post_victory_elimination_cannot_replace_the_historical_winner_with_domination
     assert_eq!(sim.game.active_player, A);
     assert!(!sim.game.players.get(A).unwrap().alive);
     assert!(!sim.game.units.contains(settler));
-    assert_eq!(
-        victories(&sim.rules, &sim.game),
+    assert!(matches!(
+        victories(&sim.rules, &sim.game).as_slice(),
         [Victory {
             player: B,
             kind: VictoryKind::Domination,
             turn: 2,
         }]
-    );
+    ));
     assert!(matches!(
         sim.game.world.winner,
         Some(Victory {
