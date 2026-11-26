@@ -60,7 +60,7 @@ fn fixture(rules: &Ruleset) -> Game {
         game.players.insert(Player {
             name: "Power fixture".into(),
             civilization: "rome".into(),
-            leader: rules.civilizations["rome"].default_leader.clone(),
+            leader: rules.civilizations["rome"].default_leader.as_str().into(),
             government: "chiefdom".into(),
             alive: true,
             era: Era::Future,
