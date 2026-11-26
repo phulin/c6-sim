@@ -524,11 +524,12 @@ fn air_kills_and_fighter_interception_preserve_opponent_kind() {
         let (r, mut g) = fixture(true, kind);
         city(&mut g, 0, 0);
         let plane = unit(&mut g, 0, "bomber", PlotId(0), 100);
-        let victim = unit(&mut g, 1, "warrior", PlotId(3), 1);
+        let target_plot = PlotId(3);
+        let victim = unit(&mut g, 1, "warrior", target_plot, 1);
         air::reconcile(&r, &mut g);
         let c = AirCommand::Strike {
             unit: plane,
-            target: Target::Unit(victim),
+            target: Target::Plot(target_plot),
         };
         let mut sim = Simulator {
             rules: r.into(),

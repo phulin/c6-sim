@@ -1264,6 +1264,7 @@ fn builder_capture_and_recapture_create_fresh_units_for_each_captor() {
         let to = game.board.neighbors(from)[0];
         let captor_ship = unit(&mut game, captor.0, "galley", from);
         let victim = unit(&mut game, original.0, "builder", to);
+        unit(&mut game, original.0, "warrior", PlotId(100));
         for plot in [from, to] {
             game.board.get_mut(plot).unwrap().terrain = Terrain::Coast;
         }
