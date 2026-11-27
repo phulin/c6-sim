@@ -68,15 +68,16 @@ pub(crate) struct ResourceRevealRequirements<'r> {
 }
 
 struct ResourceRevealRequirement<'r> {
-    resource: HiddenResource<'r>,
+    name: &'r str,
+    resource_id: Option<ResourceTypeId>,
     technology: &'r str,
     technology_id: Option<TechnologyId>,
 }
 
-#[derive(Clone, Copy)]
-pub(crate) struct HiddenResource<'r> {
-    name: &'r str,
-    id: Option<ResourceTypeId>,
+#[derive(Default)]
+pub(crate) struct HiddenResources<'r> {
+    by_id: Vec<bool>,
+    by_name: Vec<&'r str>,
 }
 
 impl<'r> ResourceRevealRequirements<'r> {
@@ -103,12 +104,10 @@ impl<'r> ResourceRevealRequirements<'r> {
             .filter_map(|(resource, definition)| {
                 let technology = definition.reveal_technology.as_deref()?;
                 Some(ResourceRevealRequirement {
-                    resource: HiddenResource {
-                        name: resource,
-                        id: resource_names
-                            .as_ref()
-                            .and_then(|names| names.resolve(resource)),
-                    },
+                    name: resource,
+                    resource_id: resource_names
+                        .as_ref()
+                        .and_then(|names| names.resolve(resource)),
                     technology,
                     technology_id: technologies
                         .as_ref()
@@ -127,7 +126,7 @@ impl<'r> ResourceRevealRequirements<'r> {
         &self,
         player: &Player,
         grants: Option<&BTreeSet<Key>>,
-        hidden: &mut Vec<HiddenResource<'r>>,
+        hidden: &mut HiddenResources<'r>,
     ) {
         let membership = self
             .technologies
@@ -135,26 +134,37 @@ impl<'r> ResourceRevealRequirements<'r> {
             .map_or(MembershipLookup::ByName(&player.technologies), |domain| {
                 player.technologies.lookup(domain)
             });
-        hidden.clear();
-        hidden.extend(self.requirements.iter().filter_map(|requirement| {
+        hidden.by_id.resize(
+            self.resource_names
+                .as_ref()
+                .map_or(0, |names| names.keys().len()),
+            false,
+        );
+        hidden.by_id.fill(false);
+        hidden.by_name.clear();
+        for requirement in &self.requirements {
             let completed = match requirement.technology_id {
                 Some(id) => membership.contains(id, || requirement.technology),
                 None => membership.contains_undefined(requirement.technology),
             };
-            (!completed && !grants.is_some_and(|grants| grants.contains(requirement.resource.name)))
-                .then_some(requirement.resource)
-        }));
+            if !completed && !grants.is_some_and(|grants| grants.contains(requirement.name)) {
+                hidden.by_name.push(requirement.name);
+                if let Some(id) = requirement.resource_id {
+                    hidden.by_id[id.index()] = true;
+                }
+            }
+        }
     }
 
-    pub(crate) fn is_hidden(&self, kind: &ResourceKind, hidden: &[HiddenResource<'_>]) -> bool {
+    pub(crate) fn is_hidden(&self, kind: &ResourceKind, hidden: &HiddenResources<'_>) -> bool {
         if let Some(id) = self
             .resource_names
             .as_ref()
             .and_then(|names| kind.0.bound_id(names))
         {
-            return hidden.iter().any(|resource| resource.id == Some(id));
+            return hidden.by_id[id.index()];
         }
-        hidden.iter().any(|resource| resource.name == kind.as_str())
+        hidden.by_name.contains(&kind.as_str())
     }
 }
 
@@ -214,6 +224,7 @@ mod tests {
         );
         let names = ResourceTypeNames::new(&edited);
         let bonus = names.kind(names.resolve("bonus").unwrap());
+        let bound_ore = names.kind(names.resolve("ore").unwrap());
         let reassigned = names.kind(names.resolve("reassigned").unwrap());
         assert_eq!(
             old_ore.0.bound_id(&original_names),
@@ -229,12 +240,18 @@ mod tests {
         // The old completion is outside the edited domain. Rebinding keeps it as a name.
         let requirements = ResourceRevealRequirements::new(&edited, names, domains.technologies);
         let check = |game: &Game| {
-            let mut hidden = Vec::new();
+            let mut hidden = HiddenResources::default();
             let player = game.players.get(actor).unwrap();
             requirements.collect_hidden(player, None, &mut hidden);
             assert!(requirements.is_hidden(&old_ore, &hidden));
+            assert!(requirements.is_hidden(&bound_ore, &hidden));
             assert!(!requirements.is_hidden(&bonus, &hidden));
             assert!(!requirements.is_hidden(&reassigned, &hidden));
+
+            let grants = BTreeSet::from(["ore".into()]);
+            requirements.collect_hidden(player, Some(&grants), &mut hidden);
+            assert!(!requirements.is_hidden(&old_ore, &hidden));
+            assert!(!requirements.is_hidden(&bound_ore, &hidden));
         };
         check(&game);
         research.bind_membership(&mut game);

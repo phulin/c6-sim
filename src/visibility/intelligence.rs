@@ -168,7 +168,7 @@ impl<I: Copy + Ord, T> Sightings<I, T> {
     fn update(
         &mut self,
         observer: &Observer<'_>,
-        found: BTreeMap<I, (T, bool)>,
+        found: Vec<(I, (T, bool))>,
         position: impl Fn(&T) -> PlotId,
         mut could_remain_undetected: impl FnMut(&T) -> bool,
     ) {
@@ -191,7 +191,7 @@ impl<I: Copy + Ord, T> Sightings<I, T> {
         observer.observed.visit(&self.records_by_plot, |plot, ids| {
             absent.extend(
                 ids.iter()
-                    .filter(|id| !found.contains_key(id))
+                    .filter(|&id| found.binary_search_by_key(id, |&(id, _)| id).is_err())
                     .map(|&id| (plot, id)),
             );
         });
@@ -213,10 +213,13 @@ impl<I: Copy + Ord, T> Sightings<I, T> {
                 remove_from_bucket(&mut self.records_by_plot, old_plot, id);
                 self.clear_current(id, old_plot);
             }
-            self.records_by_plot.entry(plot).or_default().insert(id);
+            if old_plot != Some(plot) {
+                self.records_by_plot.entry(plot).or_default().insert(id);
+            }
             if current {
-                self.current.insert(id);
-                self.current_by_plot.entry(plot).or_default().insert(id);
+                if self.current.insert(id) {
+                    self.current_by_plot.entry(plot).or_default().insert(id);
+                }
             } else {
                 self.clear_current(id, plot);
             }
@@ -652,7 +655,7 @@ impl<'marks> ObservedPlots<'_, 'marks> {
             self.plots.len().saturating_mul(8)
         };
         if sites.len() < scan_limit {
-            for (&plot, facts) in sites {
+            let mut assess = |(&plot, facts): (&PlotId, &T)| {
                 // The ordered set also holds any plot IDs outside the board.
                 let observed = self
                     .membership
@@ -661,6 +664,13 @@ impl<'marks> ObservedPlots<'_, 'marks> {
                 if observed {
                     visit(plot, facts);
                 }
+            };
+            if sites.len() > 16 {
+                if let Some((&first, &last)) = self.plots.first().zip(self.plots.last()) {
+                    sites.range(first..=last).for_each(assess);
+                }
+            } else {
+                sites.iter().for_each(&mut assess);
             }
         } else {
             for &plot in self.plots {
@@ -704,9 +714,11 @@ impl Observer<'_> {
                 sites.units_of(game, owners),
             )
         };
-        let mut units = BTreeMap::new();
-        let mut cities = BTreeMap::new();
-        let mut districts = BTreeMap::new();
+        let mut units = Vec::new();
+        let mut cities = Vec::new();
+        let mut districts = Vec::new();
+        // An assessment outside a movement passage is confined to current sight.
+        let currently_visible = |plot| self.passage.is_none() || self.visible.contains(&plot);
         self.observed.visit(&sites.units, |plot, ids| {
             for &id in ids {
                 let Some(unit) = game
@@ -718,25 +730,25 @@ impl Observer<'_> {
                 };
                 let detected = foreign_unit_detectable(rules, game, id, unit, || detected_at(plot));
                 if detected || self.passage_spots(rules, game, id) {
-                    let current = detected && self.visible.contains(&plot);
-                    units.insert(id, (PublicUnit::new(rules, game, id, unit), current));
+                    let current = detected && currently_visible(plot);
+                    units.push((id, (PublicUnit::new(rules, game, id, unit), current)));
                 }
             }
         });
         self.observed.visit(&sites.cities, |plot, ids| {
-            let current = self.visible.contains(&plot);
+            let current = currently_visible(plot);
             for &id in ids {
                 if let Some(city) = game
                     .cities
                     .get(id)
                     .filter(|c| c.plot == plot && c.owner != self.actor)
                 {
-                    cities.insert(id, (PublicCity::new(rules, game, id, city), current));
+                    cities.push((id, (PublicCity::new(rules, game, id, city), current)));
                 }
             }
         });
         self.observed.visit(&sites.districts, |plot, ids| {
-            let current = self.visible.contains(&plot);
+            let current = currently_visible(plot);
             for &id in ids {
                 let Some(district) = game.districts.get(id).filter(|d| d.plot == plot) else {
                     continue;
@@ -756,15 +768,18 @@ impl Observer<'_> {
                     construction: district.construction,
                     pillaged: district.pillaged,
                 };
-                districts.insert(id, (facts, current));
+                districts.push((id, (facts, current)));
             }
         });
         // Unit encounters precede city encounters, each in stable entity ID order.
+        units.sort_unstable_by_key(|&(id, _)| id);
+        cities.sort_unstable_by_key(|&(id, _)| id);
+        districts.sort_unstable_by_key(|&(id, _)| id);
         let mut encountered = BTreeSet::new();
         let new_contacts = units
-            .values()
-            .map(|(unit, _)| unit.owner)
-            .chain(cities.values().map(|(city, _)| city.owner))
+            .iter()
+            .map(|(_, (unit, _))| unit.owner)
+            .chain(cities.iter().map(|(_, (city, _))| city.owner))
             .filter(|target| !player.met.contains(target) && encountered.insert(*target))
             .collect();
         if self.reconcile_roster {
@@ -899,7 +914,7 @@ mod tests {
 
     #[test]
     fn observed_site_traversal_intersects_in_plot_order_from_either_side() {
-        let sites = [
+        let mut sites: BTreeMap<_, _> = [
             (PlotId(7), vec![1, 0]),
             (PlotId(2), vec![4]),
             (PlotId(4), vec![3]),
@@ -919,6 +934,14 @@ mod tests {
             });
             assert_eq!(results, [(PlotId(2), vec![4]), (PlotId(7), vec![1, 0])]);
         }
+        sites.extend((15..35).map(|plot| (PlotId(plot), vec![plot])));
+        let observed = (7..=15).map(PlotId).collect();
+        let mut marks = ObservedPlotMarks::new(14);
+        let mut results = Vec::new();
+        marks
+            .observe(&observed)
+            .visit(&sites, |plot, _| results.push(plot));
+        assert_eq!(results, [PlotId(7), PlotId(15)]);
     }
 
     #[test]
@@ -997,5 +1020,9 @@ mod tests {
         assert_eq!(known.last_seen(4), Some(&(4, PlotId(8))));
         assert!(known.current(4).is_none());
         assert_eq!(known.current(5), Some(&(5, PlotId(6))));
+        assert_eq!(known.current_at(PlotId(6)).count(), 1);
+        assert_eq!(known.current_at(PlotId(2)).count(), 0);
+        known.update(&observer, vec![record(5, 6)], position, |_| true);
+        assert_eq!(known.current_at(PlotId(6)).count(), 1);
     }
 }

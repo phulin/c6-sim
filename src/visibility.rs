@@ -4,7 +4,7 @@ use crate::{
     geography::{self, GroundSight, river_names, terrain_territories},
     ids::*,
     model::*,
-    rules::compiled_resources::ResourceRevealRequirements,
+    rules::compiled_resources::{HiddenResources, ResourceRevealRequirements},
     space_race::SpaceRacePhase,
 };
 use std::{
@@ -124,7 +124,7 @@ pub(crate) fn remember_forced_landing(rules: &crate::rules::Ruleset, game: &mut 
     }
 
     let requirements = ResourceRevealRequirements::by_name(rules);
-    let mut hidden_resources = Vec::new();
+    let mut hidden_resources = HiddenResources::default();
     for actor in observers {
         let player = game.players.get(actor).unwrap();
         let newly_discovered: Vec<_> = observed.difference(&player.discovered).copied().collect();
@@ -908,7 +908,7 @@ fn refresh(
     let mut passage_players = BTreeSet::new();
     let mut cliff_sight = None;
     let reveal_requirements = OnceCell::new();
-    let mut hidden_resources = Vec::new();
+    let mut hidden_resources = HiddenResources::default();
     let mut entity_knowledge = std::mem::take(&mut game.systems.entity_knowledge);
     let mut observed_marks = intelligence::ObservedPlotMarks::new(plot_count);
     let mut geography_observers = Vec::with_capacity(observers.len());
