@@ -440,12 +440,10 @@ mod tests {
         assert!(err.contains("actor 1 rejected: WrongPlayer"), "{err}");
     }
 
-    // Controlled native case 38257 measured this first settlement of city
-    // income on Duel Pangaea. The generated Balanced opening places the
-    // Settler elsewhere. Align the city site and worked tile explicitly
-    // so the checks start at the comparable city economy handoff.
+    // Controlled native case 38257 measured Washington's first income on
+    // Balanced Duel Pangaea with game seed 591941 and map seed 917431.
     #[test]
-    fn aligned_duel_capital_matches_measured_first_activation_income() {
+    fn balanced_duel_capital_matches_measured_first_activation_income() {
         use c6_sim::{
             civilization::CivilizationSelection,
             setup::{GameDifficulty, StartPosition, new_game_with_roster},
@@ -499,29 +497,16 @@ mod tests {
             city,
             production: Production::Building("monument".into()),
         };
-        sim.game.units.get_mut(settler).unwrap().plot = city_plot;
-        sim.game.board.get_mut(city_plot).unwrap().resource = None;
-        sim.game.board.get_mut(worked_plot).unwrap().resource = Some("copper".into());
-        c6_sim::visibility::refresh_visibility(&sim.rules, &mut sim.game);
+        assert_eq!(sim.game.units.get(settler).unwrap().plot, city_plot);
+        assert_eq!(sim.game.board.get(city_plot).unwrap().resource, None);
+        assert_eq!(
+            sim.game.board.get(worked_plot).unwrap().resource.as_deref(),
+            Some("copper")
+        );
         sim.execute(owner, capital).unwrap();
-        if !sim
-            .game
-            .cities
-            .get(city)
-            .unwrap()
-            .worked_plots
-            .contains(&worked_plot)
-        {
-            sim.execute(
-                owner,
-                Command::AssignCitizen {
-                    city,
-                    plot: worked_plot,
-                    worked: true,
-                },
-            )
-            .unwrap();
-        }
+        let washington = sim.game.cities.get(city).unwrap();
+        assert_eq!(washington.plot, city_plot);
+        assert!(washington.worked_plots.contains(&worked_plot));
         sim.execute(owner, monument).unwrap();
         sim.execute(
             owner,
@@ -530,7 +515,7 @@ mod tests {
             },
         )
         .unwrap();
-        let p = sim.game.players.get_mut(owner).unwrap();
+        let p = sim.game.players.get(owner).unwrap();
         if p.civic_research.selected.as_deref() != Some("code_of_laws") {
             sim.execute(
                 owner,
@@ -540,6 +525,8 @@ mod tests {
             )
             .unwrap();
         }
+        // The native capture preloaded 20 Science and 17 Culture before
+        // ending the opening turn.
         let p = sim.game.players.get_mut(owner).unwrap();
         p.research.investments.insert("pottery".into(), 2000);
         p.civic_research
