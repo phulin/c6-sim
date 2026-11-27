@@ -1102,6 +1102,8 @@ fn free_city_wander_uses_native_plot_order_and_one_gameplay_draw() {
     for plot in ordered {
         sim.game.board.get_mut(plot).unwrap().owner = Some(actor);
     }
+    // A wounded defender without enemy contact still wanders.
+    sim.game.units.get_mut(unit).unwrap().hp = 75;
     crate::visibility::refresh_visibility(&sim.rules, &mut sim.game);
     let mut expected = sim.game.rng.gameplay.clone();
     let chosen = ordered[expected.native_below(6) as usize];

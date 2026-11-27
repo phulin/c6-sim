@@ -168,24 +168,8 @@ impl NpcPolicy {
         if highest <= 600
             && let Some(wander) = view.npc_wander_near_camp_orders().find(&allowed)
         {
-            // Let a wounded defender take its available recovery order before
-            // processing the remaining defenders in the stock owner-slot order.
-            let recovery: Vec<_> = commands
-                .iter()
-                .filter(|command| {
-                    matches!(
-                        command,
-                        Command::FortifyUntilHealed { .. } | Command::RestAndRepair { .. }
-                    )
-                })
-                .cloned()
-                .collect();
             return BorrowedChoices {
-                commands: if recovery.is_empty() {
-                    vec![wander]
-                } else {
-                    recovery
-                },
+                commands: vec![wander],
                 routes,
             };
         }
