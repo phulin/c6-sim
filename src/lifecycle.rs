@@ -162,6 +162,7 @@ fn remove_unit_core(
     unit: UnitId,
     held: Option<HeldUnitFacts>,
 ) -> Option<PlayerId> {
+    game.systems.npc.free_city_defenders.remove(&unit);
     let Some(owner) = game.units.get(unit).map(|u| u.owner) else {
         let owner = game.units.remove_unplaced(unit, held.is_some())?.owner;
         crate::research_boosts::mark(game, owner, crate::research_boosts::Source::Units);
@@ -345,6 +346,7 @@ fn remove_unplaced_owner_units(game: &mut Game, owner: PlayerId, delayed: bool) 
         .collect();
     for id in ids {
         game.units.remove_unplaced(id, delayed);
+        game.systems.npc.free_city_defenders.remove(&id);
     }
 }
 
@@ -407,6 +409,7 @@ pub(crate) fn transfer_unit(
         game.systems.npc.units.remove(&unit);
         game.systems.npc.captives.remove(&unit);
     }
+    game.systems.npc.free_city_defenders.remove(&unit);
     let stock = rules.id == crate::content::STOCK_RULESET_ID;
     let stock_registration = stock
         && !game
@@ -696,8 +699,14 @@ impl CityTransfer {
             revive_recipient,
             normalization,
         } = self;
-        let luxury_loss = crate::resources::prepare_city_luxury_loss(rules, game, city);
         let stock = rules.id == crate::content::STOCK_RULESET_ID;
+        if stock
+            && old_owner != recipient
+            && game.players.get(old_owner).unwrap().kind == PlayerKind::FreeCities
+        {
+            retire_free_city_defenders(rules, game, old_owner, city);
+        }
+        let luxury_loss = crate::resources::prepare_city_luxury_loss(rules, game, city);
         let mut stock_religion = stock.then(|| {
             crate::religion::prepare_stock_transfer_religion(rules, game, city, recipient)
         });
@@ -868,6 +877,18 @@ impl CityTransfer {
         if revived {
             crate::systems::retest_victory_after_player_change(game, recipient);
         }
+    }
+}
+
+fn retire_free_city_defenders(rules: &Ruleset, game: &mut Game, owner: PlayerId, city: CityId) {
+    let associations = &game.systems.npc.free_city_defenders;
+    let defenders: Vec<_> = game
+        .units
+        .ids_for_owner_in_slot_order(owner)
+        .filter(|unit| associations.get(unit) == Some(&city))
+        .collect();
+    for unit in defenders {
+        remove_unit_with_delayed_owner_slot(rules, game, unit);
     }
 }
 
@@ -1109,6 +1130,11 @@ pub(crate) fn apply_city_raze(rules: &Ruleset, game: &mut Game, plan: CityRaze) 
         remove_district(rules, game, district);
     }
     let state = game.cities.remove(city).unwrap();
+    // Direct destruction skips the transfer notification and only drops the association.
+    game.systems
+        .npc
+        .free_city_defenders
+        .retain(|_, home| *home != city);
     crate::systems::retest_domination_after_city_change(game);
     let mut territory: Vec<_> = state.territory.into_iter().collect();
     if stock {
@@ -1407,6 +1433,61 @@ mod tests {
             id == unplaced && matches!(unit, OwnerRosterUnit::Unplaced(_, true))
         }));
         assert_eq!(crate::diplomacy::suzerain(&game, owner), None);
+    }
+
+    #[test]
+    fn stock_free_city_transfer_and_destruction_handle_unplaced_defenders_differently() {
+        let rules = Ruleset::stock();
+        let mut game = new_game(&rules, GameConfig::default()).unwrap();
+        let owner = free_cities_recipient(&game).unwrap().0;
+        let recipient = PlayerId(0);
+        let plot = game
+            .board
+            .ids()
+            .find(|&plot| {
+                game.board.get(plot).is_some_and(|tile| {
+                    tile.owner.is_none() && crate::query::is_passable_land(tile)
+                })
+            })
+            .unwrap();
+        let city = insert_city(
+            &mut game,
+            City {
+                owner,
+                founder: recipient,
+                plot,
+                population: 1,
+                territory: [plot].into(),
+                ..Default::default()
+            },
+        );
+        game.board.get_mut(plot).unwrap().city = Some(city);
+        let defender = insert_unplaced_unit(&mut game, owner, &"warrior".into());
+        let unrelated = insert_unplaced_unit(&mut game, owner, &"warrior".into());
+        game.systems.npc.free_city_defenders.insert(defender, city);
+        crate::npc::validate_state(&game).unwrap();
+
+        let mut razed = game.clone();
+        let removal = prepare_city_removal(&razed, city).unwrap();
+        destroy_city_in_combat(&rules, &mut razed, removal);
+        assert!(razed.units.unplaced(defender).is_some());
+        assert!(razed.systems.npc.free_city_defenders.is_empty());
+
+        transfer_city(&rules, &mut game, city, recipient).unwrap();
+
+        assert!(game.units.unplaced(defender).is_none());
+        assert!(game.units.owner_roster(owner).any(|(id, unit)| {
+            id == defender && matches!(unit, OwnerRosterUnit::Unplaced(_, true))
+        }));
+        assert!(game.units.unplaced(unrelated).is_some());
+        assert!(game.systems.npc.free_city_defenders.is_empty());
+        game.systems.npc.free_city_defenders.insert(defender, city);
+        assert_eq!(
+            crate::npc::validate_state(&game),
+            Err("invalid Free City defender association".into())
+        );
+        crate::npc::reconcile(&mut game);
+        assert!(game.systems.npc.free_city_defenders.is_empty());
     }
 
     #[test]

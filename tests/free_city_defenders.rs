@@ -588,12 +588,133 @@ fn stock_revolt_deploys_two_generic_melee_units_without_paying_for_them() {
     diplomacy::validate(&sim.rules, &sim.game, intent.recipient, &command).unwrap();
     diplomacy::apply(&sim.rules, &mut sim.game, intent.recipient, command);
     assert_eq!(sim.game.cities.get(city).unwrap().owner, intent.recipient);
-    assert_eq!(sim.game.players.get(free_cities).unwrap().units, ids);
-    assert_eq!(sim.game.units.len(), ids.len());
+    assert!(sim.game.players.get(free_cities).unwrap().units.is_empty());
+    assert!(sim.game.units.is_empty());
+}
+
+fn two_revolts() -> (Simulator, CityId, CityId, PlayerId) {
+    let (mut sim, first, second) = neighboring_loyalty_cities();
+    crate::disable_domination(&mut sim.game);
+    let source = sim.game.players.get(CHALLENGER).unwrap().cities[0];
+    sim.game.cities.get_mut(source).unwrap().production = None;
+    for city in [first, second] {
+        diplomacy::settle_city_loyalty(&sim.rules, &mut sim.game, city);
+    }
+    let free = sim.game.cities.get(first).unwrap().owner;
+    assert_eq!(sim.game.cities.get(second).unwrap().owner, free);
+    assert_eq!(
+        sim.game.players.get(free).unwrap().kind,
+        PlayerKind::FreeCities
+    );
+    assert_eq!(sim.game.players.get(free).unwrap().units.len(), 4);
+    (sim, first, second, free)
+}
+
+fn associated_defenders(game: &Game, city: CityId) -> Vec<UnitId> {
+    game.systems
+        .npc
+        .free_city_defenders
+        .iter()
+        .filter_map(|(&unit, &home)| (city == home).then_some(unit))
+        .collect()
 }
 
 #[test]
-fn stock_revolt_skips_recruitable_units_with_build_charges() {
+fn stock_accession_removes_only_the_departing_city_defenders_after_snapshot_restore() {
+    let (mut sim, first, second, free) = two_revolts();
+    let first_defenders = associated_defenders(&sim.game, first);
+    let second_defenders = associated_defenders(&sim.game, second);
+    assert_eq!(first_defenders.len(), 2);
+    assert_eq!(second_defenders.len(), 2);
+    let far = PlotId(160);
+    let center = sim.game.cities.get(first).unwrap().plot;
+    assert!(sim.game.board.distance(center, far).unwrap() > 3);
+    assert!(!sim.game.cities.get(first).unwrap().territory.contains(&far));
+    sim.game.units.get_mut(first_defenders[0]).unwrap().plot = far;
+    let unrelated = support::unit(&mut sim, free.0, "warrior", PlotId(161));
+
+    let sim = Simulator::new(sim.rules, sim.game).unwrap();
+    let mut restored =
+        Simulator::from_snapshot_json(sim.rules.clone(), &sim.snapshot_json().unwrap()).unwrap();
+    assert_eq!(associated_defenders(&restored.game, first), first_defenders);
+    assert_eq!(
+        associated_defenders(&restored.game, second),
+        second_defenders
+    );
+
+    let target = restored.game.cities.get_mut(first).unwrap();
+    target.population = 1;
+    target.set_loyalty(1);
+    assert!(diplomacy::loyalty_change(&restored.rules, &restored.game, first) < 0);
+    diplomacy::settle_city_loyalty(&restored.rules, &mut restored.game, first);
+
+    assert_eq!(restored.game.cities.get(first).unwrap().owner, CHALLENGER);
+    assert_eq!(restored.game.cities.get(second).unwrap().owner, free);
+    assert!(
+        first_defenders
+            .iter()
+            .all(|&unit| !restored.game.units.contains(unit))
+    );
+    assert!(associated_defenders(&restored.game, first).is_empty());
+    assert_eq!(
+        associated_defenders(&restored.game, second),
+        second_defenders
+    );
+    assert!(
+        second_defenders
+            .iter()
+            .all(|&unit| restored.game.units.contains(unit))
+    );
+    assert!(restored.game.units.contains(unrelated));
+    let saved = restored.snapshot_json().unwrap();
+    Simulator::from_snapshot_json(restored.rules.clone(), &saved).unwrap();
+}
+
+#[test]
+fn stock_capture_removes_remaining_defenders_after_an_ordinary_unit_loss() {
+    let (mut sim, first, second, free) = two_revolts();
+    let first_defenders = associated_defenders(&sim.game, first);
+    let second_defenders = associated_defenders(&sim.game, second);
+    support::activate(&mut sim, free);
+    sim.execute(
+        free,
+        engine::Command::DisbandUnit {
+            unit: first_defenders[0],
+        },
+    )
+    .unwrap();
+    assert_eq!(associated_defenders(&sim.game, first), first_defenders[1..]);
+
+    let target = sim.game.cities.get_mut(first).unwrap();
+    target.hp = 1;
+    let origin = sim
+        .game
+        .board
+        .neighbors(target.plot)
+        .into_iter()
+        .find(|&plot| sim.game.units.ids_at_plot_in_entry_order(plot).is_empty())
+        .unwrap();
+    let attacker = support::unit(&mut sim, CHALLENGER.0, "tank", origin);
+    support::activate(&mut sim, CHALLENGER);
+    sim.execute(
+        CHALLENGER,
+        support::attack(attacker, AttackTarget::City(first), AttackMode::Melee),
+    )
+    .unwrap();
+
+    assert_eq!(sim.game.cities.get(first).unwrap().owner, CHALLENGER);
+    assert!(!sim.game.units.contains(first_defenders[1]));
+    assert!(associated_defenders(&sim.game, first).is_empty());
+    assert_eq!(associated_defenders(&sim.game, second), second_defenders);
+    assert!(
+        second_defenders
+            .iter()
+            .all(|&unit| sim.game.units.contains(unit))
+    );
+}
+
+#[test]
+fn stock_revolt_can_use_a_legion_to_select_the_generic_swordsman() {
     let (mut sim, city) = pressured_city();
     let previous = sim.game.players.get_mut(OUTGOING).unwrap();
     previous.technologies.insert("iron_working".into());
@@ -620,7 +741,9 @@ fn stock_revolt_skips_recruitable_units_with_build_charges() {
 
     diplomacy::settle_city_loyalty(&sim.rules, &mut sim.game, city);
 
-    assert!(defenders(&sim.game, city).is_empty());
+    let spawned = defenders(&sim.game, city);
+    assert_eq!(spawned.len(), 2);
+    assert!(spawned.iter().all(|&(_, kind, _)| kind == "swordsman"));
 }
 
 #[test]

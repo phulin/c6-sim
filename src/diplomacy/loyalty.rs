@@ -11,7 +11,7 @@ use crate::{
         city_infrastructure_loyalty, loyalty_immune, loyalty_wonder_areas, ungoverned_loyalty,
     },
     query::{self, CityYieldFacts, city_yield_facts},
-    rules::{AttackMode, Domain, UnitAcquisition, UnitClass},
+    rules::{AttackMode, Domain, FormationClass, UnitAcquisition, UnitClass},
 };
 use std::{cell::OnceCell, cmp::Reverse, collections::BTreeSet};
 
@@ -599,7 +599,8 @@ pub(super) fn commit_free_city_transfer(
         transfer.apply_with_pre_transfer(rules, game, |game, owner| {
             if let Some(kind) = defender {
                 for plot in stock_revolt_plots(rules, game, owner, center) {
-                    crate::engine::create_unit(rules, game, owner, kind, plot);
+                    let unit = crate::engine::create_unit(rules, game, owner, kind, plot);
+                    game.systems.npc.free_city_defenders.insert(unit, city);
                 }
             }
         });
@@ -672,7 +673,9 @@ fn stock_free_city_defender<'r>(rules: &'r Ruleset, game: &Game, city: CityId) -
         .units
         .iter()
         .filter_map(|(key, unit)| {
-            if unit.acquisition != UnitAcquisition::Trainable || unit.charges > 0 {
+            if unit.acquisition != UnitAcquisition::Trainable
+                || unit.formation_class() == FormationClass::Civilian && unit.charges == 0
+            {
                 return None;
             }
             let generic = match rules.unique_content.get(key) {

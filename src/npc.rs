@@ -142,6 +142,9 @@ pub struct State {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub opening_combat: Option<OpeningCombatKnowledge>,
     pub units: BTreeMap<UnitId, CampUnit>,
+    /// Stock revolt defenders are assigned to their Free City wherever they deploy.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub free_city_defenders: BTreeMap<UnitId, CityId>,
     pub villages: BTreeSet<PlotId>,
     #[serde(default, skip_serializing_if = "city_state_improvements::CityImprovements::is_empty")]
     pub city_state_improvements: city_state_improvements::CityImprovements,
@@ -179,6 +182,28 @@ impl State {
         let index = self.camp_history.iter().rposition(|&entry| entry == plot)?;
         u32::try_from(index).ok()
     }
+}
+
+fn invalid_free_city_defenders(game: &Game) -> impl Iterator<Item = UnitId> + '_ {
+    game.systems
+        .npc
+        .free_city_defenders
+        .iter()
+        .filter_map(|(&id, &home)| {
+            let owner = game
+                .units
+                .get(id)
+                .map(|unit| unit.owner)
+                .or_else(|| game.units.unplaced(id).map(|unit| unit.owner));
+            let valid = game.cities.get(home).is_some_and(|city| {
+                owner == Some(city.owner)
+                    && game
+                        .players
+                        .get(city.owner)
+                        .is_some_and(|player| player.kind == PlayerKind::FreeCities)
+            });
+            (!valid).then_some(id)
+        })
 }
 
 pub(crate) fn record_captive(rules: &Ruleset, game: &mut Game, captor: UnitId, captive: UnitId) {
@@ -241,6 +266,10 @@ pub(crate) fn reconcile_with_mission_validation(
                         .is_some_and(|p| p.kind == crate::model::PlayerKind::Barbarian)
                 })
         });
+        let invalid: Vec<_> = invalid_free_city_defenders(game).collect();
+        for id in invalid {
+            game.systems.npc.free_city_defenders.remove(&id);
+        }
     }
     let missions = &game.systems.npc.units;
     for (&home, camp) in &mut game.world.camps {
@@ -257,6 +286,9 @@ pub(crate) fn reconcile_with_mission_validation(
 }
 
 pub(crate) fn validate_state(game: &crate::model::Game) -> Result<(), String> {
+    if invalid_free_city_defenders(game).next().is_some() {
+        return Err("invalid Free City defender association".into());
+    }
     if !game.systems.npc.city_state_improvements.valid(game) {
         return Err("invalid City-State improvement plan".into());
     }
