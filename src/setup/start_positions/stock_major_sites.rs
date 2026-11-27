@@ -1,5 +1,5 @@
 use super::{
-    deposit,
+    StartPosition, deposit,
     stock_candidates::{CandidateGrade, FallbackGrade, RegionBounds, StockMajorStartCandidates},
     stock_regions::StockStartRegions,
 };
@@ -19,7 +19,7 @@ use std::collections::BTreeMap;
 const DIRECTIONS: [usize; 6] = [5, 0, 1, 2, 3, 4];
 const PRODUCTION_BONUSES: [&str; 3] = ["copper", "deer", "stone"];
 
-/// Select Ancient Era major sites for Standard Start Position in region visit order.
+/// Select Ancient Era major sites in region visit order.
 pub(super) fn select_major_sites(
     board: &mut Board,
     rules: &Ruleset,
@@ -27,6 +27,7 @@ pub(super) fn select_major_sites(
     regions: &StockStartRegions,
     requested_count: usize,
     require_luxury: bool,
+    start_position: StartPosition,
     rng: &mut Rng,
 ) -> Vec<PlotId> {
     let visits = regions.majors.iter().copied().take(requested_count).rev();
@@ -43,6 +44,7 @@ pub(super) fn select_major_sites(
             region.bounds,
             &starts,
             require_luxury,
+            start_position,
         ) else {
             continue;
         };
@@ -61,6 +63,7 @@ fn choose_region_site(
     bounds: RegionBounds,
     prior_majors: &[PlotId],
     require_luxury: bool,
+    start_position: StartPosition,
 ) -> Option<(PlotId, CandidateGrade)> {
     let mut ranked: Vec<_> = plots
         .into_iter()
@@ -73,7 +76,7 @@ fn choose_region_site(
 
     let mut fallback = (ranked.first()?.value, FallbackGrade::Unchecked);
     for entry in ranked {
-        match candidates.grade(entry.value, prior_majors, require_luxury)? {
+        match candidates.grade(entry.value, prior_majors, require_luxury, start_position)? {
             CandidateGrade::Full => return Some((entry.value, CandidateGrade::Full)),
             CandidateGrade::Fallback(grade) if grade > fallback.1 => {
                 fallback = (entry.value, grade);
@@ -186,7 +189,7 @@ mod tests {
         geography::{ContinentId, ContinentStamp, NaturalWonder},
         model::MapSize,
         setup::{
-            GameConfig, MapProfile, Rainfall, Resources, StartPosition,
+            GameConfig, MapProfile, Rainfall, Resources,
             map_profiles::generate_stock_map_with_resources,
             start_positions::{
                 StartPreference, choose_stock_duel_land_starts,
@@ -214,6 +217,58 @@ mod tests {
                 .flat_map(|y| columns.clone().map(move |x| at(board, x, y)))
                 .collect(),
         }
+    }
+
+    #[test]
+    fn balanced_duel_selects_sites_and_adjusts_common_resources_before_bias() {
+        let config = GameConfig {
+            map_size: MapSize::Duel,
+            map_profile: MapProfile::Pangaea,
+            width: 44,
+            height: 26,
+            seed: 591_941,
+            map_seed: Some(917_431),
+            start_position: StartPosition::Balanced,
+            major_players: 2,
+            city_states: 0,
+            ..GameConfig::default()
+        };
+        let rules = Ruleset::stock();
+        let mut board = Board::new(config.width, config.height, true, Plot::default());
+        let mut rng = Rng::stock_gameplay(config.map_seed.unwrap());
+        let (map, placed) =
+            generate_stock_map_with_resources(&mut board, &config, true, None, &mut rng).unwrap();
+        assert!(placed);
+        assert_eq!(rng.state, 0x423c8e4e);
+        let wonders = map.geography.unwrap().natural_wonders.unwrap();
+        let regions = major_regions_with_minimum(
+            &StockMajorStartCandidates {
+                board: &board,
+                rules: &rules,
+                wonders: &wonders,
+            },
+            &map.continent_stamps,
+            2,
+            PANGAEA_MAJOR_FERTILITY,
+        );
+        let sites = select_major_sites(
+            &mut board,
+            &rules,
+            &wonders,
+            &regions,
+            2,
+            true,
+            StartPosition::Balanced,
+            &mut rng,
+        );
+        assert_eq!(sites, [PlotId(732), PlotId(502)]);
+        assert_eq!(rng.state, 0x586a0868);
+        assert_eq!(board.get(PlotId(732)).unwrap().resource, None);
+        assert_eq!(board.get(PlotId(502)).unwrap().resource, None);
+        assert_eq!(
+            board.get(PlotId(459)).unwrap().resource.as_deref(),
+            Some("copper")
+        );
     }
 
     #[test]
@@ -327,6 +382,7 @@ mod tests {
                     },
                     StartPreference::default(),
                 ],
+                StartPosition::Standard,
                 &mut rejected_rng,
             )
             .is_none()
@@ -345,7 +401,8 @@ mod tests {
                     regions.plots_in_region(region),
                     region.bounds,
                     prior,
-                    require_luxury
+                    require_luxury,
+                    StartPosition::Standard,
                 ),
                 Some((site, CandidateGrade::Full)),
             );
@@ -386,6 +443,7 @@ mod tests {
                 &regions,
                 config.major_players as usize,
                 require_luxury,
+                StartPosition::Standard,
                 &mut map_rand
             ),
             [eastern_site, western_site],
@@ -448,6 +506,7 @@ mod tests {
                 bounds,
                 &[],
                 false,
+                StartPosition::Standard,
             )
         };
 
@@ -505,7 +564,16 @@ mod tests {
         let mut rng = Rng::stock_gameplay(0);
         let initial_rng = rng.clone();
         assert_eq!(
-            select_major_sites(&mut board, &rules, &wonders, &regions, 2, false, &mut rng),
+            select_major_sites(
+                &mut board,
+                &rules,
+                &wonders,
+                &regions,
+                2,
+                false,
+                StartPosition::Standard,
+                &mut rng
+            ),
             [eastern_center, western_center],
         );
         assert_eq!(rng, initial_rng);
@@ -516,7 +584,16 @@ mod tests {
 
         // With only the first region requested, the same western plot passes admission.
         assert_eq!(
-            select_major_sites(&mut board, &rules, &wonders, &regions, 1, false, &mut rng),
+            select_major_sites(
+                &mut board,
+                &rules,
+                &wonders,
+                &regions,
+                1,
+                false,
+                StartPosition::Standard,
+                &mut rng
+            ),
             [western_center],
         );
         assert_eq!(board.get(western_center).unwrap().resource, None);
@@ -553,6 +630,7 @@ mod tests {
                 western_region.bounds,
                 &[eastern_site],
                 false,
+                StartPosition::Standard,
             ),
             Some((
                 western_center,
@@ -562,7 +640,16 @@ mod tests {
 
         let mut rng = Rng::stock_gameplay(0);
         assert_eq!(
-            select_major_sites(&mut board, &rules, &wonders, &regions, 2, false, &mut rng),
+            select_major_sites(
+                &mut board,
+                &rules,
+                &wonders,
+                &regions,
+                2,
+                false,
+                StartPosition::Standard,
+                &mut rng
+            ),
             [eastern_site, western_neighbor],
         );
         assert_eq!(board.get(eastern_site).unwrap().resource, None);

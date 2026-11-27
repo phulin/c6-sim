@@ -19,10 +19,11 @@ use crate::{
     geography::{
         ContinentId, ContinentStamp, NaturalWonder, WonderId, WonderInstance,
         chokepoints::RegionAnalysis, lake_from_water_knowledge, map_regions::Partition,
+        wonder_allows_generated_resource,
     },
     hex::{Board, Hex},
     ids::PlotId,
-    model::{MapSize, Terrain},
+    model::{MapSize, ResourceKind, Terrain},
     rng::Rng,
     setup::{
         GameConfig, Rainfall, Temperature, WorldAge,
@@ -194,6 +195,27 @@ pub(super) fn place_resources(
     land_bonuses::place(board, wonders, &starts, &budgets, rng);
     sea_bonuses::place(board, wonders, &starts, &budgets, rng);
     sea_bonuses::remove_duplicates(board);
+}
+
+/// Starting deposits use the same resource and feature eligibility as map generation.
+pub(in crate::setup) fn can_place_start_resource(
+    board: &Board,
+    wonders: &BTreeMap<WonderId, WonderInstance>,
+    plot: PlotId,
+    kind: &ResourceKind,
+) -> bool {
+    let Some(tile) = board.get(plot) else {
+        return false;
+    };
+    tile.resource.is_none()
+        && tile.city.is_none()
+        && tile.wonder.is_none()
+        && wonder_allows_generated_resource(wonders, board, plot)
+        && match kind.as_str() {
+            "horses" | "iron" => land_strategics::accepts(kind, tile),
+            "crabs" | "fish" => sea_bonuses::accepts(kind, tile),
+            _ => land_bonuses::accepts_kind(kind, tile),
+        }
 }
 
 // Stage tests retain placement order without allocating a trace during setup.

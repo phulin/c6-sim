@@ -111,7 +111,7 @@ fn rank_candidates(
     candidates
 }
 
-fn accepts(kind: &ResourceKind, plot: &Plot) -> bool {
+pub(super) fn accepts(kind: &ResourceKind, plot: &Plot) -> bool {
     use Feature::*;
     use Terrain::*;
 

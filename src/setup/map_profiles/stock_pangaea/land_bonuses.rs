@@ -7,7 +7,7 @@ use crate::{
     geography::{WonderId, WonderInstance, wonder_allows_generated_resource},
     hex::Board,
     ids::PlotId,
-    model::{Feature, Plot, Terrain},
+    model::{Feature, Plot, ResourceKind, Terrain},
     rng::Rng,
     setup::resource_options::stock_budgets::StockResourceBudgets,
 };
@@ -165,6 +165,22 @@ pub(super) fn eligible_plot<'a>(
         && !starts.contains(&plot)
         && wonder_allows_generated_resource(wonders, board, plot))
     .then_some(tile)
+}
+
+pub(super) fn accepts_kind(kind: &ResourceKind, plot: &Plot) -> bool {
+    use LandBonus::*;
+    let bonus = match kind.as_str() {
+        "bananas" => Bananas,
+        "cattle" => Cattle,
+        "copper" => Copper,
+        "deer" => Deer,
+        "rice" => Rice,
+        "sheep" => Sheep,
+        "stone" => Stone,
+        "wheat" => Wheat,
+        _ => return false,
+    };
+    accepts(bonus, plot)
 }
 
 fn accepts(bonus: LandBonus, plot: &Plot) -> bool {

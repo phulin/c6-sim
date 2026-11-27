@@ -16,6 +16,8 @@ use std::{
 mod stock_continents;
 mod stock_pangaea;
 
+pub(super) use stock_pangaea::can_place_start_resource;
+
 /// Landmass generation for a new game.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "kebab-case")]
@@ -849,11 +851,7 @@ mod stock_resources_tests {
         civilization::CivilizationSelection,
         ids::PlayerId,
         model::{Plot, ResourceKind},
-        resources::ResourceTypeNames,
-        setup::{
-            Rainfall, StartPosition, new_game, new_game_with_roster, start_positions,
-            stock_tribal_villages,
-        },
+        setup::{Rainfall, StartPosition, new_game, new_game_with_roster, stock_tribal_villages},
     };
 
     fn wet_duel_config() -> GameConfig {
@@ -923,7 +921,6 @@ mod stock_resources_tests {
         assert_eq!(map_rand, expected_rng);
         assert_eq!(map_rand.state, 0xa41ea0da);
 
-        let rules = crate::content::stock_ruleset();
         for (start_position, draws, state, count, hash) in [
             (
                 StartPosition::Balanced,
@@ -946,7 +943,7 @@ mod stock_resources_tests {
             };
             let mut board = Board::new(config.width, config.height, true, Plot::default());
             let mut map_rand = Rng::stock_gameplay(config.map_seed.unwrap());
-            let (map, stock_resources) =
+            let (_, stock_resources) =
                 generate_stock_map_with_resources(&mut board, &config, true, None, &mut map_rand)
                     .unwrap();
             assert!(stock_resources);
@@ -958,33 +955,37 @@ mod stock_resources_tests {
             assert_eq!(map_rand.state, state, "{start_position:?}");
             assert_eq!(deposits(&board).count(), count, "{start_position:?}");
             assert_eq!(deposit_hash(&board), hash, "{start_position:?}");
+        }
+    }
 
-            if start_position == StartPosition::Standard {
-                continue;
+    #[test]
+    fn normal_duel_stock_resource_board_matches_start_position_handoff() {
+        for (start_position, draws, hash) in [
+            (StartPosition::Standard, 345_911, 0x45a77f8d27f0dd2c),
+            (StartPosition::Balanced, 345_927, 0x21741c4c16f5cf24),
+        ] {
+            let config = GameConfig {
+                seed: 591_941,
+                rainfall: Rainfall::Standard,
+                start_position,
+                ..wet_duel_config()
+            };
+            let mut board = Board::new(config.width, config.height, true, Plot::default());
+            let mut map_rand = Rng::stock_gameplay(config.map_seed.unwrap());
+            let (_, stock_resources) =
+                generate_stock_map_with_resources(&mut board, &config, true, None, &mut map_rand)
+                    .unwrap();
+            assert!(stock_resources);
+            let mut expected_rng = Rng::stock_gameplay(config.map_seed.unwrap());
+            for _ in 0..draws {
+                expected_rng.next_u64();
             }
-            let game = new_game(&rules, config).unwrap();
-            let starts: Vec<_> = game
-                .systems
-                .culture
-                .people_effects
-                .starting_plots
-                .values()
-                .copied()
-                .collect();
-            let wonders = map.geography.unwrap().natural_wonders.unwrap();
-            start_positions::balance_land_starts(&mut board, &rules, &starts, &wonders);
-            start_position.enrich(
-                &mut board,
-                &rules,
-                &ResourceTypeNames::new(&rules),
-                &starts,
-                2,
-                &wonders,
-            );
             assert_eq!(
-                deposits(&game.board).collect::<Vec<_>>(),
-                deposits(&board).collect::<Vec<_>>()
+                map_rand, expected_rng,
+                "{start_position:?} after {draws} draws"
             );
+            assert_eq!(deposits(&board).count(), 158, "{start_position:?}");
+            assert_eq!(deposit_hash(&board), hash, "{start_position:?}");
         }
     }
 

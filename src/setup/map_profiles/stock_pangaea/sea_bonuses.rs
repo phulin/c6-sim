@@ -89,7 +89,7 @@ fn rank_candidates(
     candidates
 }
 
-fn accepts(kind: &ResourceKind, tile: &Plot) -> bool {
+pub(super) fn accepts(kind: &ResourceKind, tile: &Plot) -> bool {
     match tile.feature {
         None => tile.terrain == Terrain::Coast,
         Some(Feature::Reef) => kind.as_str() == "fish",

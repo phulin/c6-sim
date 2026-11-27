@@ -794,7 +794,6 @@ pub fn new_game_with_roster(
     }
     let ordinary_stock_land_starts = has_stock_resources
         && config.start_era.is_ancient()
-        && config.start_position.is_standard()
         && roster.iter().all(|selection| {
             use crate::civilization::traits::{Trait, has};
             let player = Player {
@@ -805,6 +804,10 @@ pub fn new_game_with_roster(
             !has(rules, &player, Trait::Kupe)
         });
     let stock_duel_starts = if ordinary_stock_land_starts
+        && matches!(
+            config.start_position,
+            StartPosition::Standard | StartPosition::Balanced
+        )
         && config.map_profile == MapProfile::Pangaea
         && config.map_size == MapSize::Duel
         && roster.len() == 2
@@ -816,6 +819,7 @@ pub fn new_game_with_roster(
             wonders_on_map,
             continent_stamps.as_deref().unwrap(),
             &preferences,
+            config.start_position,
             &mut map_rand,
         )
     } else {
@@ -829,6 +833,7 @@ pub fn new_game_with_roster(
             .iter()
             .all(|selection| matches!(selection.civilization.as_str(), "america" | "japan"));
     let stock_continents_starts = if ordinary_stock_land_starts
+        && config.start_position.is_standard()
         && config.map_profile == MapProfile::Continents
         && config.map_size == MapSize::Standard
     {

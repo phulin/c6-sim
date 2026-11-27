@@ -12,8 +12,8 @@ use c6_sim::{
     rng::Rng,
     rules::{ResourceClass, Ruleset},
     setup::{
-        GameConfig, MapProfile, Rainfall, Resources, SeaLevel, Temperature, WorldAge, new_game,
-        new_game_with_roster,
+        GameConfig, GameDifficulty, MapProfile, Rainfall, Resources, SeaLevel, StartPosition,
+        Temperature, WorldAge, new_game, new_game_with_roster,
     },
 };
 use std::{
@@ -108,6 +108,88 @@ fn assert_balanced_starts(rules: &Ruleset, game: &Game, count: usize) {
         starts.push(start);
     }
     assert_eq!(starts.len(), count);
+}
+
+#[test]
+fn balanced_duel_pangaea_places_the_stock_ancient_opening() {
+    let rules = Ruleset::stock();
+    let roster = [
+        CivilizationSelection {
+            civilization: "america".into(),
+            leader: "teddy_roosevelt".into(),
+        },
+        CivilizationSelection {
+            civilization: "japan".into(),
+            leader: "hojo_tokimune".into(),
+        },
+    ];
+    let game = new_game_with_roster(
+        &rules,
+        GameConfig {
+            width: 44,
+            height: 26,
+            map_profile: MapProfile::Pangaea,
+            map_size: MapSize::Duel,
+            major_players: 2,
+            city_states: 0,
+            seed: 591_941,
+            map_seed: Some(917_431),
+            start_position: StartPosition::Balanced,
+            difficulty: Some(GameDifficulty::Prince),
+            tribal_villages: false,
+            ..GameConfig::default()
+        },
+        &roster,
+    )
+    .unwrap();
+    for (actor, settler, warrior) in [
+        (PlayerId(0), PlotId(502), PlotId(501)),
+        (PlayerId(1), PlotId(732), PlotId(731)),
+    ] {
+        assert_eq!(starting_settler_plot(&game, actor), settler);
+        let (_, unit) = game
+            .units
+            .iter()
+            .find(|(_, unit)| unit.owner == actor && unit.kind == "warrior")
+            .unwrap();
+        assert_eq!(unit.plot, warrior);
+    }
+    for (plot, resource) in [
+        (456, Some("horses")),
+        (459, Some("copper")),
+        (500, Some("iron")),
+        (502, None),
+        (545, None),
+        (641, Some("horses")),
+        (646, Some("iron")),
+        (732, None),
+    ] {
+        assert_eq!(
+            game.board.get(PlotId(plot)).unwrap().resource.as_deref(),
+            resource
+        );
+    }
+    let deposits: Vec<_> = game
+        .board
+        .ids()
+        .filter_map(|plot| Some((plot, game.board.get(plot)?.resource.as_ref()?)))
+        .collect();
+    assert_eq!(deposits.len(), 159);
+    let hash = deposits
+        .into_iter()
+        .flat_map(|(plot, kind)| {
+            plot.0
+                .to_le_bytes()
+                .into_iter()
+                .chain(b"RESOURCE_".iter().copied())
+                .chain(kind.as_str().bytes().map(|byte| byte.to_ascii_uppercase()))
+                .chain([0])
+        })
+        .fold(0xcbf29ce484222325_u64, |hash, byte| {
+            (hash ^ u64::from(byte)).wrapping_mul(0x100000001b3)
+        });
+    assert_eq!(hash, 0x6731ef2e1138e523);
+    assert_eq!(game.rng.map, Rng::stock_gameplay(0xdc257481));
 }
 
 fn standard_continents_config() -> GameConfig {

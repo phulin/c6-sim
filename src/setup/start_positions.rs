@@ -1,3 +1,4 @@
+mod stock_balanced_sites;
 mod stock_candidates;
 mod stock_city_state_sites;
 mod stock_major_bias;
@@ -37,6 +38,7 @@ pub(super) fn choose_stock_duel_land_starts(
     wonders: &BTreeMap<WonderId, WonderInstance>,
     continent_stamps: &[ContinentStamp],
     preferences: &[StartPreference<'_>],
+    start_position: StartPosition,
     map_rand: &mut Rng,
 ) -> Option<Vec<PlotId>> {
     let regions = stock_regions::major_regions_with_minimum(
@@ -59,6 +61,7 @@ pub(super) fn choose_stock_duel_land_starts(
         &regions,
         preferences.len(),
         true,
+        start_position,
         &mut rng,
     );
     let starts = assign_stock_major_starts(&adjusted, &mut rng, &sites, preferences)?;
@@ -71,6 +74,16 @@ pub(super) fn choose_stock_duel_land_starts(
         wonders,
     ) {
         return None;
+    }
+    if start_position == StartPosition::Balanced {
+        stock_balanced_sites::augment(
+            &mut adjusted,
+            rules,
+            wonders,
+            continent_stamps,
+            &sites,
+            &mut rng,
+        );
     }
     *board = adjusted;
     *map_rand = rng;
@@ -120,6 +133,7 @@ pub(super) fn choose_stock_continents_land_starts(
         &regions,
         major_preferences.len(),
         require_luxury,
+        StartPosition::Standard,
         &mut rng,
     );
     let major_starts =
@@ -812,6 +826,7 @@ mod tests {
             &regions,
             majors.len(),
             true,
+            StartPosition::Standard,
             &mut expected_rng,
         );
         let biases = majors.map(|major| major.biases);

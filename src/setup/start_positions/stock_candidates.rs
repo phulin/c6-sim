@@ -1,4 +1,4 @@
-use super::deposit;
+use super::{StartPosition, deposit};
 use crate::{
     geography::{
         NaturalWonder, WonderId, WonderInstance, definition, lake_from_water_knowledge,
@@ -74,7 +74,7 @@ impl RegionBounds {
     }
 }
 
-/// Ancient Era major start scoring and admission for Standard Continents.
+/// Ancient Era major start scoring and admission on stock maps.
 pub(super) struct StockMajorStartCandidates<'a> {
     pub(super) board: &'a Board,
     pub(super) rules: &'a Ruleset,
@@ -183,6 +183,7 @@ impl StockMajorStartCandidates<'_> {
         plot: PlotId,
         prior_majors: &[PlotId],
         require_luxury: bool,
+        start_position: StartPosition,
     ) -> Option<CandidateGrade> {
         use FallbackGrade::*;
         let fallback = |grade| Some(CandidateGrade::Fallback(grade));
@@ -224,7 +225,7 @@ impl StockMajorStartCandidates<'_> {
         {
             return fallback(water_fallback);
         }
-        if !self.standard_ring(plot, tile, ring) {
+        if !self.admits_ring(plot, tile, ring, start_position) {
             return fallback(WaterAccess);
         }
         if nearby.any(|id| self.wonder(id).is_some()) {
@@ -270,7 +271,13 @@ impl StockMajorStartCandidates<'_> {
                 }))
     }
 
-    fn standard_ring(&self, plot: PlotId, tile: &Plot, ring: &[PlotId]) -> bool {
+    fn admits_ring(
+        &self,
+        plot: PlotId,
+        tile: &Plot,
+        ring: &[PlotId],
+        start_position: StartPosition,
+    ) -> bool {
         let height = u64::from(self.board.height);
         let excluded_rows = (height * 15).div_ceil(100);
         let y = u64::from(plot.0 / self.board.width);
@@ -290,7 +297,12 @@ impl StockMajorStartCandidates<'_> {
             desert += usize::from(neighbor.terrain == Terrain::Desert);
             snow += usize::from(neighbor.terrain == Terrain::Snow);
         }
-        impassable <= 1 && water <= 2 && impassable + water <= 3 && desert <= 2 && snow <= 1
+        let allowance = usize::from(start_position == StartPosition::Balanced);
+        impassable + allowance <= 1
+            && water + allowance <= 2
+            && impassable + water + allowance <= 3
+            && desert + allowance <= 2
+            && snow + allowance <= 1
     }
 }
 
@@ -361,7 +373,7 @@ mod tests {
                 rules: &rules,
                 wonders,
             }
-            .grade(center, starts, false)
+            .grade(center, starts, false, StartPosition::Standard)
         };
 
         assert_eq!(board.distance(center, too_close), Some(10));
@@ -404,7 +416,7 @@ mod tests {
                 rules: &rules,
                 wonders,
             }
-            .grade(center, &[], require_luxury)
+            .grade(center, &[], require_luxury, StartPosition::Standard)
         };
 
         board.get_mut(corner).unwrap().resource = Some("wheat".into());
@@ -429,7 +441,7 @@ mod tests {
                 rules: &rules,
                 wonders: &empty,
             }
-            .grade(center, &[], false)
+            .grade(center, &[], false, StartPosition::Standard)
         };
         board.set_river(center, offset(&board, center, 1, 0), true);
         assert_eq!(grade(&board), Some(Full));
@@ -457,7 +469,7 @@ mod tests {
                 rules: &rules,
                 wonders: &empty,
             }
-            .grade(plot, &[], false)
+            .grade(plot, &[], false, StartPosition::Standard)
         };
         for (y, expected) in [
             (7, Fallback(WaterAccess)),
@@ -498,6 +510,39 @@ mod tests {
     }
 
     #[test]
+    fn balanced_admission_has_stricter_neighbor_limits() {
+        let mut board = board();
+        let rules = Ruleset::stock();
+        let wonders = BTreeMap::new();
+        let center = at(&board, 15, 19);
+        let ring = board.neighbors(center);
+        assert!(board.set_river(center, ring[0], true));
+        let grade = |board: &Board, position| {
+            StockMajorStartCandidates {
+                board,
+                rules: &rules,
+                wonders: &wonders,
+            }
+            .grade(center, &[], false, position)
+        };
+        assert_eq!(grade(&board, StartPosition::Balanced), Some(Full));
+        for (first, second) in [
+            (Terrain::Mountain, Terrain::Plains),
+            (Terrain::Coast, Terrain::Coast),
+            (Terrain::Desert, Terrain::Desert),
+            (Terrain::Snow, Terrain::Plains),
+        ] {
+            terrain(&mut board, ring[0], first);
+            terrain(&mut board, ring[1], second);
+            assert_eq!(grade(&board, StartPosition::Standard), Some(Full));
+            assert_eq!(
+                grade(&board, StartPosition::Balanced),
+                Some(Fallback(WaterAccess))
+            );
+        }
+    }
+
+    #[test]
     fn lakes_and_seas_have_distinct_fertility_but_both_satisfy_water_access() {
         let mut board = board();
         let rules = Ruleset::stock();
@@ -510,7 +555,7 @@ mod tests {
                 wonders: &empty,
             };
             (
-                candidates.grade(center, &[], false),
+                candidates.grade(center, &[], false, StartPosition::Standard),
                 candidates.fertility(center, None),
             )
         };
