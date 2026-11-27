@@ -1,4 +1,5 @@
 use crate::{
+    fortifications::{self, FortifiedSiteId},
     ids::{CityId, PlayerId, PlotId},
     model::{Game, PlayerKind, UnitKind},
     rules::{Ruleset, UnitClass},
@@ -9,7 +10,32 @@ use std::collections::BTreeMap;
 
 #[derive(Clone, Debug, Default, Serialize, Deserialize)]
 #[serde(transparent)]
-pub struct CityStateThreats(BTreeMap<CityId, bool>);
+pub struct CityStateThreats(BTreeMap<CityId, PublishedThreat>);
+
+#[derive(Clone, Copy, Debug, Serialize, Deserialize)]
+#[serde(untagged)]
+enum PublishedThreat {
+    Current(ThreatFacts),
+    Legacy(bool),
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+struct ThreatFacts {
+    threatened: bool,
+    extra_close_units: bool,
+}
+
+impl PublishedThreat {
+    fn facts(self) -> ThreatFacts {
+        match self {
+            Self::Current(facts) => facts,
+            Self::Legacy(threatened) => ThreatFacts {
+                threatened,
+                extra_close_units: false,
+            },
+        }
+    }
+}
 
 impl CityStateThreats {
     pub(super) fn is_empty(&self) -> bool {
@@ -17,11 +43,21 @@ impl CityStateThreats {
     }
 
     pub(crate) fn published(&self, city: CityId) -> Option<bool> {
-        self.0.get(&city).copied()
+        self.0.get(&city).map(|threat| threat.facts().threatened)
     }
 
-    fn publish(&mut self, city: CityId, threatened: bool) {
-        self.0.insert(city, threatened);
+    pub(super) fn defensive_builds_only(&self, rules: &Ruleset, game: &Game, city: CityId) -> bool {
+        let Some(facts) = self.0.get(&city).map(|threat| threat.facts()) else {
+            return false;
+        };
+        facts.threatened
+            && (facts.extra_close_units
+                || fortifications::site(rules, game, FortifiedSiteId::City(city))
+                    .is_some_and(|site| site.inner_hp < site.inner_max))
+    }
+
+    fn publish(&mut self, city: CityId, facts: ThreatFacts) {
+        self.0.insert(city, PublishedThreat::Current(facts));
     }
 
     pub(super) fn remove(&mut self, city: CityId) {
@@ -36,11 +72,8 @@ pub(crate) fn publish_city_build(rules: &Ruleset, game: &mut Game, city: CityId)
     let Some(sightings) = super::opening_combat::targets_sightings(game, owner) else {
         return;
     };
-    let threatened = evaluate(rules, game, city, sightings);
-    game.systems
-        .npc
-        .city_state_threats
-        .publish(city, threatened);
+    let facts = evaluate(rules, game, city, sightings);
+    game.systems.npc.city_state_threats.publish(city, facts);
 }
 
 #[derive(Clone, Copy)]
@@ -65,9 +98,9 @@ fn evaluate<'a>(
     game: &Game,
     city: CityId,
     sightings: impl IntoIterator<Item = TargetsUnitSighting<'a>>,
-) -> bool {
+) -> ThreatFacts {
     let Some(center) = game.cities.get(city) else {
-        return false;
+        return ThreatFacts::default();
     };
     if rules.id != crate::content::STOCK_RULESET_ID
         || !game
@@ -75,10 +108,10 @@ fn evaluate<'a>(
             .get(center.owner)
             .is_some_and(|player| player.alive && player.kind == PlayerKind::CityState)
     {
-        return false;
+        return ThreatFacts::default();
     }
     let Some(defense) = city_defense_for_threat(rules, game, city) else {
-        return false;
+        return ThreatFacts::default();
     };
     let city_strength = i64::from(defense.without_garrison);
     let mut armies = BTreeMap::<PlayerId, ObservedArmy>::new();
@@ -134,21 +167,24 @@ fn evaluate<'a>(
         }
     }
 
-    armies.into_iter().any(|(opponent, army)| {
+    // The close-unit flag carries over between eligible opponents and survives the first threat.
+    let mut facts = ThreatFacts::default();
+    for (opponent, army) in armies {
         if army.army_strength <= 0 {
-            return false;
+            continue;
         }
         let player = game.players.get(opponent).expect("sighting owner exists");
         let relation = game.diplomacy.relation(center.owner, opponent);
         if relation.is_some_and(|relation| relation.friendship) {
-            return false;
+            continue;
         }
         // Free Cities are eligible here only if a recorded war involves the City-State.
         let war = relation.is_some_and(|relation| relation.at_war);
         let barbarian = player.kind == PlayerKind::Barbarian;
         if player.kind != PlayerKind::Major && !barbarian && !war {
-            return false;
+            continue;
         }
+        facts.extra_close_units |= army.close_units >= 3;
         let denounced =
             crate::diplomacy::pair_denouncements(&game.systems.diplomacy, center.owner, opponent)
                 .any(|denouncement| game.turn < denouncement.until);
@@ -159,10 +195,14 @@ fn evaluate<'a>(
                 .modifiers_with_garrison
                 .max(CombatStrength::from(20))
         };
-        CombatStrength::from(0).with_modifiers(army.qualifying_strength)
+        facts.threatened = CombatStrength::from(0).with_modifiers(army.qualifying_strength)
             >= margin.with_modifiers(city_strength)
-            || (war && !barbarian && army.close_units >= 3)
-    })
+            || (war && !barbarian && facts.extra_close_units);
+        if facts.threatened {
+            break;
+        }
+    }
+    facts
 }
 
 #[cfg(test)]

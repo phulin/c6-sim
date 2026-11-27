@@ -65,6 +65,10 @@ impl Fixture {
     }
 
     fn threatened<const N: usize>(&self, sightings: [TargetsUnitSighting<'_>; N]) -> bool {
+        self.facts(sightings).threatened
+    }
+
+    fn facts<const N: usize>(&self, sightings: [TargetsUnitSighting<'_>; N]) -> ThreatFacts {
         evaluate(&self.rules, &self.game, self.city, sightings)
     }
 
@@ -174,11 +178,78 @@ fn three_close_scouts_threaten_a_city_at_war() {
     f.game.systems.tactics.strongest_melee.insert(f.owner, 60);
     let scout = "scout".into();
     let nearby = || seen(MAJOR, &scout, 2, 2);
-    assert!(!f.threatened([nearby(), nearby(), nearby()]));
+    assert_eq!(
+        f.facts([nearby(), nearby(), nearby()]),
+        ThreatFacts {
+            threatened: false,
+            extra_close_units: true,
+        }
+    );
     f.war(MAJOR);
     assert!(!f.threatened([nearby(), nearby()]));
     assert!(!f.threatened([nearby(), nearby(), seen(MAJOR, &scout, 3, 2)]));
     assert!(f.threatened([nearby(), nearby(), nearby()]));
+}
+
+#[test]
+fn close_count_is_shared_only_by_eligible_opponents_examined_before_return() {
+    let mut f = Fixture::new();
+    let scout = "scout".into();
+    let warrior = "warrior".into();
+    let peaceful = seen(MAJOR, &scout, 2, 2);
+    let wartime = seen(OTHER_MAJOR, &scout, 4, 0);
+    f.war(OTHER_MAJOR);
+    assert_eq!(
+        f.facts([wartime, peaceful, peaceful, peaceful]),
+        ThreatFacts {
+            threatened: true,
+            extra_close_units: true,
+        }
+    );
+    f.game.diplomacy.relation_mut(f.owner, MAJOR).friendship = true;
+    assert_eq!(
+        f.facts([wartime, peaceful, peaceful, peaceful]),
+        ThreatFacts::default()
+    );
+
+    f.game.diplomacy.relation_mut(f.owner, MAJOR).friendship = false;
+    f.war(MAJOR);
+    let earlier_threat = seen(MAJOR, &warrior, 4, 0);
+    let later_group = seen(OTHER_MAJOR, &scout, 2, 0);
+    assert_eq!(
+        f.facts([later_group, later_group, later_group, earlier_threat]),
+        ThreatFacts {
+            threatened: true,
+            extra_close_units: false,
+        }
+    );
+}
+
+#[test]
+fn legacy_threat_snapshots_keep_plain_threat_and_use_live_inner_damage() {
+    let mut f = Fixture::new();
+    let legacy = serde_json::to_string(&BTreeMap::from([(f.city, true)])).unwrap();
+    let mut threats: CityStateThreats = serde_json::from_str(&legacy).unwrap();
+    let defensive = |threats: &CityStateThreats, f: &Fixture| {
+        threats.defensive_builds_only(&f.rules, &f.game, f.city)
+    };
+    assert_eq!(threats.published(f.city), Some(true));
+    f.game.cities.get_mut(f.city).unwrap().outer_defense.damage = 30;
+    assert!(!defensive(&threats, &f));
+    f.game.cities.get_mut(f.city).unwrap().hp -= 1;
+    assert!(defensive(&threats, &f));
+    f.game.cities.get_mut(f.city).unwrap().hp += 1;
+
+    threats.publish(
+        f.city,
+        ThreatFacts {
+            threatened: true,
+            extra_close_units: true,
+        },
+    );
+    let saved = serde_json::to_string(&threats).unwrap();
+    let loaded = serde_json::from_str(&saved).unwrap();
+    assert!(defensive(&loaded, &f));
 }
 
 #[test]

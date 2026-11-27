@@ -175,7 +175,7 @@ impl BuilderRequest {
     }
 }
 
-fn is_builder(item: &Production) -> bool {
+pub(crate) fn is_builder(item: &Production) -> bool {
     matches!(item, Production::Unit(unit) if unit.as_str() == BUILDER)
 }
 
@@ -532,6 +532,7 @@ fn plan_improvement(
     );
     if food_growth.is_none()
         && matches!(builder, BuilderContract::Requested(_))
+        && !defensive_builds_only(rules, game, city)
         && request.can_override(
             state,
             game.turn,
@@ -603,6 +604,11 @@ pub(crate) fn begin_activation(
     activation.cities = game.players.get(owner).unwrap().cities.clone();
     let mut requests = Vec::new();
     for &city in &activation.cities {
+        // The existing contract observes the last CityBuild result, with live City Center HP.
+        if retire_defensive_builder(rules, game, city) {
+            production::advance_queue(rules, game, city);
+            continue;
+        }
         let Some(state) = game.cities.get(city) else {
             continue;
         };
@@ -787,7 +793,47 @@ pub(crate) fn publish_city_build_threats(rules: &Ruleset, game: &mut Game, owner
     let cities = game.players.get(owner).unwrap().cities.clone();
     for city in cities {
         super::city_state_threat::publish_city_build(rules, game, city);
+        if retire_defensive_builder(rules, game, city) {
+            // CityBuild replaces the working nondefensive contract and its waiting queue.
+            game.cities
+                .get_mut(city)
+                .unwrap()
+                .production_bank
+                .queue
+                .clear();
+        }
     }
+}
+
+pub(crate) fn defensive_builds_only(rules: &Ruleset, game: &Game, city: CityId) -> bool {
+    game.systems
+        .npc
+        .city_state_threats
+        .defensive_builds_only(rules, game, city)
+}
+
+fn retire_defensive_builder(rules: &Ruleset, game: &mut Game, city: CityId) -> bool {
+    let Some(state) = game.cities.get(city) else {
+        return false;
+    };
+    if !state.production.as_ref().is_some_and(is_builder)
+        || !game
+            .systems
+            .npc
+            .city_state_improvements
+            .cities
+            .get(&city)
+            .and_then(|planner| planner.improvement.as_ref())
+            .is_some_and(|plan| {
+                plan.owner == state.owner && matches!(plan.builder, BuilderContract::Training(_))
+            })
+        || !defensive_builds_only(rules, game, city)
+    {
+        return false;
+    }
+    production::retire_active(rules, game, city);
+    clear_plan(game, city);
+    true
 }
 
 fn pending_request(game: &Game, city: CityId) -> Option<BuilderRequest> {
@@ -899,7 +945,10 @@ fn city_build_ratings(rules: &Ruleset, game: &Game, city: CityId) -> Option<City
 pub(crate) fn training_order(rules: &Ruleset, game: &Game, city: CityId) -> Option<(Command, i64)> {
     let request = pending_request(game, city)?;
     let state = game.cities.get(city)?;
-    if state.production.is_some() || !state.production_bank.queue.is_empty() {
+    if state.production.is_some()
+        || !state.production_bank.queue.is_empty()
+        || defensive_builds_only(rules, game, city)
+    {
         return None;
     }
     let ratings = city_build_ratings(rules, game, city)?;

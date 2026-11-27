@@ -162,6 +162,13 @@ fn stock_continents_city_states_request_and_start_builders_in_separate_activatio
         *geneva_city,
         plan_plot,
     );
+    defensive_builds_gate_builder_training(
+        &rules,
+        session.game(),
+        *geneva,
+        *geneva_city,
+        plan_plot,
+    );
     let mut funded_game = session.game().clone();
     funded_game.players.get_mut(*geneva).unwrap().gold =
         crate::model::Treasury::from_stock_q8(257 * Q8 as i32);
@@ -209,6 +216,15 @@ fn stock_continents_city_states_request_and_start_builders_in_separate_activatio
             .as_ref()
             .unwrap();
         assert!(matches!(plan.builder, BuilderContract::Training(_)));
+        if actor == geneva {
+            defensive_builds_retire_only_working_builders(
+                &rules,
+                session.game(),
+                *actor,
+                *city,
+                plan.plot,
+            );
+        }
         session.execute(*actor, Command::EndTurn).unwrap();
     }
     let (geneva, city, monument) = &cities[1];
@@ -427,29 +443,8 @@ fn purchases_with_previous_city_build_threat(
     city: CityId,
     plan_plot: PlotId,
 ) {
+    let invader = add_invaders(&mut game, city_state, city, plan_plot, "spearman", 1)[0];
     let major = PlayerId(0);
-    let center = game.cities.get(city).unwrap().plot;
-    let nearby = game
-        .board
-        .neighbors(center)
-        .into_iter()
-        .filter(|&plot| plot != plan_plot)
-        .find(|&plot| {
-            game.board
-                .get(plot)
-                .is_some_and(|tile| !query::is_water(tile) && tile.terrain != Terrain::Mountain)
-                && game.units.ids_at_plot_in_entry_order(plot).is_empty()
-        })
-        .unwrap();
-    let invader = game.units.insert(Unit {
-        owner: major,
-        kind: "spearman".into(),
-        plot: nearby,
-        hp: 100,
-        ..Unit::default()
-    });
-    game.players.get_mut(major).unwrap().units.push(invader);
-    game.diplomacy.relation_mut(city_state, major).at_war = true;
     crate::visibility::refresh_visibility(rules, &mut game);
     let mut threatened = Simulator::new(rules.clone(), game).unwrap();
     while threatened.game.active_player != city_state {
@@ -479,6 +474,18 @@ fn purchases_with_previous_city_build_threat(
             .published(city),
         Some(true)
     );
+    let mut damaged = threatened.game.clone();
+    let state = damaged.cities.get_mut(city).unwrap();
+    state.hp -= 1;
+    let opening_order = state.production.clone().unwrap();
+    let mut damaged = Simulator::new(rules.clone(), damaged).unwrap();
+    damaged.execute(city_state, Command::EndTurn).unwrap();
+    assert_eq!(
+        damaged.game.cities.get(city).unwrap().production,
+        Some(opening_order)
+    );
+    assert!(pending_request(&damaged.game, city).is_some());
+
     threatened
         .game
         .diplomacy
@@ -492,10 +499,7 @@ fn purchases_with_previous_city_build_threat(
     retained_contracts_can_retry_purchases(rules, &funded, city_state, city);
 
     let mut funded = Simulator::new(rules.clone(), funded).unwrap();
-    while (funded.game.turn, funded.game.active_player) != (3, city_state) {
-        let actor = funded.game.active_player;
-        funded.execute(actor, Command::EndTurn).unwrap();
-    }
+    reach_activation(&mut funded, city_state, 3);
     assert_eq!(
         funded.game.systems.npc.city_state_threats.published(city),
         Some(false)
@@ -515,6 +519,184 @@ fn purchases_with_previous_city_build_threat(
             .floor_whole()
             < 10
     );
+}
+
+fn add_invaders(
+    game: &mut Game,
+    city_state: PlayerId,
+    city: CityId,
+    plan_plot: PlotId,
+    kind: &str,
+    count: usize,
+) -> Vec<UnitId> {
+    let major = PlayerId(0);
+    let center = game.cities.get(city).unwrap().plot;
+    let nearby = game
+        .board
+        .neighbors(center)
+        .into_iter()
+        .filter(|&plot| plot != plan_plot)
+        .filter(|&plot| {
+            game.board
+                .get(plot)
+                .is_some_and(|tile| !query::is_water(tile) && tile.terrain != Terrain::Mountain)
+                && game.units.ids_at_plot_in_entry_order(plot).is_empty()
+        })
+        .take(count)
+        .collect::<Vec<_>>();
+    assert_eq!(nearby.len(), count);
+    game.diplomacy.relation_mut(city_state, major).at_war = true;
+    nearby
+        .into_iter()
+        .map(|plot| {
+            let id = game.units.insert(Unit {
+                owner: major,
+                kind: kind.into(),
+                plot,
+                hp: 100,
+                ..Unit::default()
+            });
+            game.players.get_mut(major).unwrap().units.push(id);
+            id
+        })
+        .collect()
+}
+
+fn defensive_builds_gate_builder_training(
+    rules: &Arc<Ruleset>,
+    game: &Game,
+    owner: PlayerId,
+    city: CityId,
+    plot: PlotId,
+) {
+    for (kind, count, inner_damage, outer_damage, blocked) in [
+        ("spearman", 1, 0, 0, false),
+        ("spearman", 1, 50, 0, true),
+        ("spearman", 1, 0, 40, false),
+        ("scout", 3, 0, 0, true),
+    ] {
+        let mut game = game.clone();
+        add_invaders(&mut game, owner, city, plot, kind, count);
+        if kind == "scout" {
+            game.systems.tactics.strongest_melee.insert(owner, 30);
+        }
+        let state = game.cities.get_mut(city).unwrap();
+        state.hp -= inner_damage;
+        state.outer_defense.damage = outer_damage;
+        if outer_damage > 0 {
+            game.players
+                .get_mut(owner)
+                .unwrap()
+                .technologies
+                .insert("steel".into());
+        }
+        crate::visibility::refresh_visibility(rules, &mut game);
+        let mut sim = Simulator::new(rules.clone(), game).unwrap();
+        reach_activation(&mut sim, owner, 3);
+        let state = sim.game.cities.get(city).unwrap();
+        if kind == "scout" {
+            let defense = crate::tactics::city_defense_for_threat(rules, &sim.game, city).unwrap();
+            assert!(rules.units[kind].melee <= defense.without_garrison - 5);
+        }
+        assert_eq!(
+            sim.game.systems.npc.city_state_threats.published(city),
+            Some(true),
+            "{kind}, count {count}, inner damage {inner_damage}, outer damage {outer_damage}"
+        );
+        assert_eq!(defensive_builds_only(rules, &sim.game, city), blocked);
+        assert_eq!(state.production.as_ref().is_some_and(is_builder), !blocked);
+        assert_eq!(pending_request(&sim.game, city).is_some(), blocked);
+        if blocked {
+            let view = sim.player_view().unwrap();
+            let builder = Command::SetProduction {
+                city,
+                production: Production::Unit(BUILDER.into()),
+            };
+            assert!(view.allows(&builder).unwrap());
+            for required in [false, true] {
+                let orders = view.npc_production_orders(vec![city], required);
+                assert!(!orders.is_empty());
+                assert!(!orders.contains(&builder));
+            }
+        }
+        if count == 1 && !blocked && outer_damage == 0 {
+            check_defensive_builder_retirement(rules, &sim.game, owner, city, true, true);
+        }
+    }
+}
+
+fn defensive_builds_retire_only_working_builders(
+    rules: &Arc<Ruleset>,
+    game: &Game,
+    owner: PlayerId,
+    city: CityId,
+    plot: PlotId,
+) {
+    let mut game = game.clone();
+    add_invaders(&mut game, owner, city, plot, "spearman", 1);
+    crate::visibility::refresh_visibility(rules, &mut game);
+    let retired = check_defensive_builder_retirement(rules, &game, owner, city, false, true);
+    let kept = check_defensive_builder_retirement(rules, &game, owner, city, false, false);
+    assert_eq!(retired, kept);
+}
+
+fn check_defensive_builder_retirement(
+    rules: &Arc<Ruleset>,
+    game: &Game,
+    owner: PlayerId,
+    city: CityId,
+    prior_threat: bool,
+    working_contract: bool,
+) -> ProductionWork {
+    assert_eq!(
+        game.systems.npc.city_state_threats.published(city),
+        Some(prior_threat)
+    );
+    let mut game = game.clone();
+    let warrior = Production::Unit("warrior".into());
+    let slinger = Production::Unit("slinger".into());
+    let builder = Production::Unit(BUILDER.into());
+    let state = game.cities.get_mut(city).unwrap();
+    state.hp -= 50;
+    state.production_bank.queue.push(warrior.clone());
+    state.production_bank.queue.push(slinger.clone());
+    if !working_contract {
+        clear_plan(&mut game, city);
+    }
+    let mut sim = Simulator::new(rules.clone(), game).unwrap();
+    sim.execute(owner, Command::EndTurn).unwrap();
+    reach_activation(&mut sim, owner, 4);
+
+    let state = sim.game.cities.get(city).unwrap();
+    assert!(defensive_builds_only(rules, &sim.game, city));
+    assert_eq!(
+        state.production,
+        if prior_threat {
+            Some(warrior.clone())
+        } else if working_contract {
+            None
+        } else {
+            Some(builder.clone())
+        }
+    );
+    assert_eq!(
+        state.production_bank.queue,
+        if prior_threat {
+            vec![slinger]
+        } else if working_contract {
+            vec![]
+        } else {
+            vec![warrior, slinger]
+        }
+    );
+    let invested = state.production_bank.exact_investment(&builder);
+    assert!(invested > ProductionWork::ZERO);
+    assert!(
+        sim.game.systems.npc.city_state_improvements.cities[&city]
+            .improvement
+            .is_none()
+    );
+    invested
 }
 
 fn retained_contracts_can_retry_purchases(

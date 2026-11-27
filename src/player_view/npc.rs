@@ -129,6 +129,7 @@ impl PlayerView<'_> {
         cities: Vec<CityId>,
         required: bool,
     ) -> Vec<Command> {
+        use crate::npc::city_state_improvements as improvements;
         use ConstructionCategory::{Buildings, Districts, Projects, Repairs, Units, Wonders};
 
         let construction = self.construction();
@@ -138,9 +139,14 @@ impl PlayerView<'_> {
             let Ok(local) = construction.city(city) else {
                 continue;
             };
+            let defensive_builds = self.kind() == PlayerKind::CityState
+                && self.rules.id == crate::content::STOCK_RULESET_ID
+                && improvements::defensive_builds_only(self.rules, self.game, city);
             for category in [Units, Buildings, Projects, Districts, Wonders, Repairs] {
                 for (production, choice) in local.candidates(category, ConstructionMethod::Select) {
-                    if matches!(choice.availability, Availability::Unconfirmed { .. }) {
+                    if matches!(choice.availability, Availability::Unconfirmed { .. })
+                        || defensive_builds && improvements::is_builder(&production)
+                    {
                         continue;
                     }
                     // The ordinary opening chooser leaves Settlers and charged workers
