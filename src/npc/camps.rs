@@ -1102,7 +1102,7 @@ fn advance_stock_recruitment(rules: &Ruleset, game: &mut Game, home: PlotId) {
             mission.role
         };
         operation.members.insert(id, original);
-        operation.new_members.insert(id);
+        operation.new_members.push(id);
         mission.role = Role::Raider {
             target: Some(target),
         };

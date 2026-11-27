@@ -9,6 +9,7 @@ use std::collections::{BTreeMap, BTreeSet};
 const APPROACH_RADIUS: u32 = 2;
 const RALLY_RADIUS: u32 = 2;
 const RETURN_RADIUS: u32 = 1;
+const RETURN_CLUSTER_RADIUS: u32 = 4;
 const RAID_SCORE_REQUIRED: u32 = 10;
 const PILLAGE_SCORE: u32 = 5;
 const HARASSMENT_LIMIT: u32 = 10;
@@ -37,8 +38,10 @@ pub struct StockOperation {
     pub stage: StockOperationStage,
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub members: BTreeMap<UnitId, Role>,
-    #[serde(default, skip_serializing_if = "BTreeSet::is_empty")]
-    pub new_members: BTreeSet<UnitId>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub new_members: Vec<UnitId>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub(super) return_pending: Vec<UnitId>,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -71,7 +74,8 @@ impl StockOperation {
             city,
             stage: StockOperationStage::Recruiting { since: turn },
             members: BTreeMap::new(),
-            new_members: BTreeSet::new(),
+            new_members: Vec::new(),
+            return_pending: Vec::new(),
         }
     }
 
@@ -115,6 +119,9 @@ pub(super) fn reconcile(game: &mut Game) {
             operation
                 .new_members
                 .retain(|id| operation.members.contains_key(id));
+            operation
+                .return_pending
+                .retain(|id| operation.members.contains_key(id));
         }
     }
 }
@@ -152,16 +159,41 @@ pub(super) fn advance(rules: &Ruleset, game: &mut Game, home: PlotId) {
                     StockOperationKind::CityAttack => Attacking,
                 }
             }
-            Harassing { since }
+            Harassing { since } => {
                 if game.world.camps[&home].stock_operations.raid_pillage_score
                     >= RAID_SCORE_REQUIRED
-                    || turn.saturating_sub(since)
-                        >= super::camps::scaled_interval(game, HARASSMENT_LIMIT) =>
-            {
-                Returning
+                {
+                    Returning
+                } else if controlled().next().is_none()
+                    && operation.city.resolve(game) == Some(operation.target)
+                    && knows_city_at(game, operation.target.plot)
+                {
+                    end(game, home);
+                    return;
+                } else if turn.saturating_sub(since)
+                    >= (HARASSMENT_LIMIT + 1)
+                        .max(super::camps::scaled_interval(game, HARASSMENT_LIMIT))
+                {
+                    Returning
+                } else {
+                    return;
+                }
             }
-            Returning if within(game, controlled(), home, RETURN_RADIUS) => {
+            Returning => {
                 let city = operation.city;
+                let (returned, pending) = return_to_camp(rules, game, home, operation);
+                if !returned {
+                    game.world
+                        .camps
+                        .get_mut(&home)
+                        .unwrap()
+                        .stock_operations
+                        .active
+                        .as_mut()
+                        .unwrap()
+                        .return_pending = pending;
+                    return;
+                }
                 if city.resolve(game).is_some() {
                     game.world
                         .camps
@@ -285,11 +317,105 @@ fn approached<'a>(
     })
 }
 
+fn return_to_camp(
+    rules: &Ruleset,
+    game: &Game,
+    home: PlotId,
+    operation: &StockOperation,
+) -> (bool, Vec<UnitId>) {
+    // The operation team clears its new-member list at the next refresh.
+    let mut pending_ids = operation.return_pending.clone();
+    for &id in &operation.new_members {
+        if !pending_ids.contains(&id) {
+            pending_ids.push(id);
+        }
+    }
+    let controlled: BTreeMap<_, _> = controlled_units(game, home, operation).collect();
+    let mut pending: Vec<_> = pending_ids
+        .iter()
+        .filter_map(|id| {
+            let plot = controlled.get(id)?.plot;
+            Some((*id, plot, game.board.distance(plot, home)?))
+        })
+        .collect();
+    let mut regular: Vec<_> = controlled
+        .into_iter()
+        .filter(|(id, unit)| {
+            !pending_ids.contains(id)
+                && !rules
+                    .units
+                    .get_kind(&unit.kind)
+                    .is_some_and(|def| def.can_paradrop)
+        })
+        .map(|(_, unit)| unit.plot)
+        .collect();
+    let near_camp = |plot| {
+        game.board
+            .distance(plot, home)
+            .is_some_and(|distance| distance <= RETURN_RADIUS)
+    };
+    if regular.is_empty() {
+        // Pending order breaks equal-distance ties.
+        if let Some((index, _)) = pending
+            .iter()
+            .enumerate()
+            .min_by_key(|(_, (_, _, distance))| *distance)
+        {
+            regular.push(pending.remove(index).1);
+        }
+    } else if !regular.iter().copied().any(near_camp) {
+        pending.retain(|&(_, plot, distance)| {
+            if distance <= RETURN_RADIUS {
+                regular.push(plot);
+                false
+            } else {
+                true
+            }
+        });
+    }
+
+    let regular_arrived = regular.iter().copied().any(near_camp);
+    let team_size = regular.len();
+    let near = |a, b| {
+        game.board
+            .distance(a, b)
+            .is_some_and(|distance| distance <= RETURN_CLUSTER_RADIUS)
+    };
+    // Explore every regular member connected to the camp by gaps of at most four.
+    let mut cluster = vec![home];
+    let mut next = 0;
+    while next < cluster.len() {
+        let from = cluster[next];
+        regular.retain(|&plot| {
+            if near(from, plot) {
+                cluster.push(plot);
+                false
+            } else {
+                true
+            }
+        });
+        next += 1;
+    }
+    if regular_arrived && cluster.len() - 1 > team_size / 2 {
+        return (true, Vec::new());
+    }
+
+    pending.retain(|&(_, plot, _)| !cluster[1..].iter().any(|&member| near(member, plot)));
+    let pending_arrived = pending
+        .iter()
+        .any(|&(_, _, distance)| distance <= RETURN_RADIUS);
+    (
+        pending_arrived,
+        pending.into_iter().map(|(id, _, _)| id).collect(),
+    )
+}
+
 pub(super) fn end(game: &mut Game, home: PlotId) {
     let camp = game.world.camps.get_mut(&home).unwrap();
     let operation = camp.stock_operations.active.as_mut().unwrap();
     operation.stage = StockOperationStage::Ended;
     operation.new_members.clear();
+    operation.return_pending.clear();
     let assigned = Role::Raider {
         target: Some(operation.target),
     };
@@ -352,10 +478,14 @@ pub(super) fn valid_state(game: &Game, home: PlotId, camp: &Camp) -> bool {
                                     }
                         })
                     })
-                    && operation
-                        .new_members
-                        .iter()
-                        .all(|unit| operation.members.contains_key(unit))
+                    && [operation.new_members.as_slice(), &operation.return_pending]
+                        .into_iter()
+                        .all(|members| {
+                            members.iter().all(|id| operation.members.contains_key(id))
+                                && members.iter().collect::<BTreeSet<_>>().len() == members.len()
+                        })
+                    && (operation.return_pending.is_empty()
+                        || operation.stage == StockOperationStage::Returning)
                     && match operation.stage {
                         StockOperationStage::Recruiting { since } => {
                             since <= game.turn && operation.members.is_empty()

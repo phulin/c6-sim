@@ -840,6 +840,17 @@ mod tests {
             .unwrap()
     }
 
+    fn operation_mut(game: &mut Game) -> &mut crate::npc::StockOperation {
+        game.world
+            .camps
+            .get_mut(&CAMP)
+            .unwrap()
+            .stock_operations
+            .active
+            .as_mut()
+            .unwrap()
+    }
+
     fn plot_at_distance(game: &Game, center: PlotId, distance: u32) -> PlotId {
         (0..game.board.plots.len())
             .map(|index| PlotId(index as u32))
@@ -857,6 +868,41 @@ mod tests {
             },
         );
         unit
+    }
+
+    fn start_active_raid(
+        rules: &Ruleset,
+        game: &mut Game,
+        owner: PlayerId,
+        stage: crate::npc::StockOperationStage,
+    ) -> CityComponent {
+        let center = PlotId(145);
+        let target = city(game, PlayerId(0), center, PlotId(144));
+        game.board.get_mut(center).unwrap().city = Some(target.city);
+        game.players
+            .get_mut(owner)
+            .unwrap()
+            .discovered
+            .insert(center);
+        let report = CityComponent::for_target(game, target).unwrap();
+        camps::start_reported_raid(rules, game, CAMP, target, report);
+        operation_mut(game).stage = stage;
+        game.world.camps.get_mut(&CAMP).unwrap().phase = CampPhase::Scouting;
+        report
+    }
+
+    fn assign_raid_member(game: &mut Game, owner: PlayerId, kind: &str, plot: PlotId) -> UnitId {
+        let id = recruit(game, owner, kind, plot);
+        let target = operation(game).target;
+        let mission = game.systems.npc.units.get_mut(&id).unwrap();
+        let original = std::mem::replace(
+            &mut mission.role,
+            Role::Raider {
+                target: Some(target),
+            },
+        );
+        operation_mut(game).members.insert(id, original);
+        id
     }
 
     #[test]
@@ -983,6 +1029,168 @@ mod tests {
     }
 
     #[test]
+    fn stock_raid_returns_with_a_strict_majority_connected_across_the_map_seam() {
+        use crate::npc::StockOperationStage::{Ended, Returning};
+        let (mut rules, mut game, owner) = fixture(CampKind::Land, CampTribeNameVariant::One);
+        game.board = Board::new(30, 15, true, Plot::default());
+        let report = start_active_raid(&rules, &mut game, owner, Returning);
+
+        let arrival = assign_raid_member(&mut game, owner, "warrior", PlotId(64));
+        for plot in [PlotId(64), PlotId(61)] {
+            game.board.get_mut(plot).unwrap().terrain = Terrain::Coast;
+        }
+        let unit = game.units.get_mut(arrival).unwrap();
+        unit.embarked = true;
+        unit.movement = MovementPoints::ZERO;
+        assign_raid_member(&mut game, owner, "galley", PlotId(61));
+        let third = assign_raid_member(&mut game, owner, "warrior", PlotId(77));
+        assign_raid_member(&mut game, owner, "warrior", PlotId(78));
+
+        let mut paradrop = rules.units["warrior"].clone();
+        paradrop.can_paradrop = true;
+        rules.units.insert("authored_paradrop".into(), paradrop);
+        for plot in [PlotId(76), PlotId(79)] {
+            assign_raid_member(&mut game, owner, "authored_paradrop", plot);
+        }
+
+        camps::advance_stock_operation(&rules, &mut game, CAMP);
+        assert_eq!(operation(&game).stage, Returning, "two out of four");
+
+        let across_seam = PlotId(87);
+        assert_eq!(game.board.distance(CAMP, across_seam), Some(8));
+        assert_eq!(game.board.distance(PlotId(61), across_seam), Some(4));
+        game.units.get_mut(third).unwrap().plot = across_seam;
+        camps::advance_stock_operation(&rules, &mut game, CAMP);
+        assert_eq!(operation(&game).stage, Ended, "three out of four");
+        assert_eq!(
+            game.world.camps[&CAMP].stock_operations.attack_targets,
+            [report]
+        );
+    }
+
+    #[test]
+    fn stock_raid_keeps_pending_return_members_across_save_and_team_refresh() {
+        use crate::npc::StockOperationStage::{Ended, Returning};
+        let (rules, mut game, owner) = fixture(CampKind::Land, CampTribeNameVariant::One);
+        start_active_raid(&rules, &mut game, owner, Returning);
+        assign_raid_member(&mut game, owner, "warrior", PlotId(64));
+        assign_raid_member(&mut game, owner, "warrior", PlotId(73));
+        let pending = assign_raid_member(&mut game, owner, "warrior", PlotId(74));
+        operation_mut(&mut game).new_members.push(pending);
+        camps::advance_stock_operation(&rules, &mut game, CAMP);
+        assert_eq!(operation(&game).return_pending, [pending]);
+
+        let saved = serde_json::to_string(&game).unwrap();
+        let mut restored: Game = serde_json::from_str(&saved).unwrap();
+        crate::npc::validate_state(&restored).unwrap();
+        restored.turn += 1;
+        activate_upkeep(&rules, &mut restored, CAMP);
+        assert!(operation(&restored).new_members.is_empty());
+        assert_eq!(operation(&restored).return_pending, [pending]);
+
+        restored.units.get_mut(pending).unwrap().plot = PlotId(66);
+        camps::advance_stock_operation(&rules, &mut restored, CAMP);
+        assert_eq!(operation(&restored).stage, Returning);
+        assert!(operation(&restored).return_pending.is_empty());
+
+        restored.turn += 1;
+        activate_upkeep(&rules, &mut restored, CAMP);
+        camps::advance_stock_operation(&rules, &mut restored, CAMP);
+        assert_eq!(operation(&restored).stage, Ended);
+    }
+
+    #[test]
+    fn stock_raid_promotes_the_first_assigned_of_equally_close_pending_members() {
+        use crate::npc::StockOperationStage::Returning;
+        let (rules, mut game, owner) = fixture(CampKind::Land, CampTribeNameVariant::One);
+        start_active_raid(&rules, &mut game, owner, Returning);
+        let other = assign_raid_member(&mut game, owner, "warrior", PlotId(60));
+        let first = assign_raid_member(&mut game, owner, "warrior", PlotId(70));
+        assert_eq!(game.board.distance(CAMP, PlotId(60)), Some(5));
+        assert_eq!(game.board.distance(CAMP, PlotId(70)), Some(5));
+        operation_mut(&mut game).new_members = vec![first, other];
+
+        camps::advance_stock_operation(&rules, &mut game, CAMP);
+        assert_eq!(operation(&game).stage, Returning);
+        assert_eq!(operation(&game).return_pending, [other]);
+    }
+
+    #[test]
+    fn stock_raid_promotes_all_pending_arrivals_when_no_regular_member_has_arrived() {
+        use crate::npc::StockOperationStage::{Ended, Returning};
+        let (rules, mut game, owner) = fixture(CampKind::Land, CampTribeNameVariant::One);
+        start_active_raid(&rules, &mut game, owner, Returning);
+        assign_raid_member(&mut game, owner, "warrior", PlotId(72));
+        assign_raid_member(&mut game, owner, "warrior", PlotId(73));
+        for plot in [PlotId(64), PlotId(66), PlotId(50)] {
+            let id = assign_raid_member(&mut game, owner, "warrior", plot);
+            assert_eq!(game.board.distance(CAMP, plot), Some(1));
+            operation_mut(&mut game).new_members.push(id);
+        }
+
+        camps::advance_stock_operation(&rules, &mut game, CAMP);
+        assert_eq!(operation(&game).stage, Ended);
+    }
+
+    #[test]
+    fn stock_raid_casualties_end_harassment_below_the_required_score() {
+        use crate::npc::StockOperationStage::{Ended, Harassing, Returning};
+        for (score, expected) in [(5, Ended), (10, Returning)] {
+            let (rules, mut game, owner) = fixture(CampKind::Land, CampTribeNameVariant::One);
+            let since = game.turn;
+            start_active_raid(&rules, &mut game, owner, Harassing { since });
+            let raider = assign_raid_member(&mut game, owner, "warrior", CAMP);
+            game.units.get_mut(raider).unwrap().hp = 0;
+            game.world
+                .camps
+                .get_mut(&CAMP)
+                .unwrap()
+                .stock_operations
+                .raid_pillage_score = score;
+
+            camps::advance_stock_operation(&rules, &mut game, CAMP);
+            assert_eq!(operation(&game).stage, expected);
+            assert!(
+                game.world.camps[&CAMP]
+                    .stock_operations
+                    .attack_targets
+                    .is_empty()
+            );
+            if expected == Returning {
+                game.turn += 100;
+                activate_upkeep(&rules, &mut game, CAMP);
+                camps::advance_stock_operation(&rules, &mut game, CAMP);
+                assert_eq!(operation(&game).stage, Returning);
+                assert!(
+                    game.world.camps[&CAMP]
+                        .stock_operations
+                        .attack_targets
+                        .is_empty()
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn stock_raid_harassment_timer_requires_the_raw_and_speed_adjusted_limits() {
+        use crate::npc::StockOperationStage::{Harassing, Returning};
+        for (speed, timeout) in [(50, 11), (67, 11), (100, 11), (150, 15), (300, 30)] {
+            let (rules, mut game, owner) = fixture(CampKind::Land, CampTribeNameVariant::One);
+            game.systems.environment.speed_percent = speed;
+            let since = game.turn;
+            start_active_raid(&rules, &mut game, owner, Harassing { since });
+            assign_raid_member(&mut game, owner, "warrior", PlotId(73));
+
+            game.turn = since + timeout - 1;
+            camps::advance_stock_operation(&rules, &mut game, CAMP);
+            assert_eq!(operation(&game).stage, Harassing { since }, "{speed}");
+            game.turn += 1;
+            camps::advance_stock_operation(&rules, &mut game, CAMP);
+            assert_eq!(operation(&game).stage, Returning, "{speed}");
+        }
+    }
+
+    #[test]
     fn stock_raid_approach_projects_only_for_the_nearest_eligible_member() {
         use crate::npc::StockOperationStage::*;
         let (rules, mut game, owner) = fixture(CampKind::Land, CampTribeNameVariant::One);
@@ -991,14 +1199,15 @@ mod tests {
         let report = CityComponent::for_target(&game, target).unwrap();
         let closer = plot_at_distance(&game, center, 3);
         let farther = plot_at_distance(&game, center, 4);
+        let ranged = recruit(&mut game, owner, "slinger", CAMP);
         let nearest = recruit(&mut game, owner, "warrior", closer);
         let other = recruit(&mut game, owner, "warrior", farther);
-        recruit(&mut game, owner, "slinger", CAMP);
         game.units.get_mut(nearest).unwrap().movement = MovementPoints::ZERO;
         game.units.get_mut(other).unwrap().movement = MovementPoints::from_whole(4);
         camps::start_reported_raid(&rules, &mut game, CAMP, target, report);
         camps::advance_stock_operation(&rules, &mut game, CAMP);
         assert_eq!(operation(&game).stage, Approaching);
+        assert_eq!(operation(&game).new_members, [nearest, other, ranged]);
 
         game.units.get_mut(nearest).unwrap().movement = MovementPoints::from_whole(3);
         camps::advance_stock_operation(&rules, &mut game, CAMP);
