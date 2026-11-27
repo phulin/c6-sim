@@ -45,6 +45,12 @@ cargo test --locked --test game_setup natural_wonder_picker::
 
 The standalone [invariants](../tests/invariants.rs) target covers generated decisions, state consistency and rejection. The standalone [scenarios](../tests/scenarios.rs) target exercises progression, explicit command replay and seeded games.
 
+To compare a controlled stock trace, supply an aligned c6-sim snapshot and an ordered JSON trace with expected post-command values. Replay stops at the first rejected command or mismatched field. [Replay input format](../examples/replay_checkpoints.rs)
+
+```sh
+cargo run --locked --release --example replay_checkpoints -- start.json trace.json
+```
+
 ## Benchmark
 
 Build before timing to exclude compilation:
