@@ -4,6 +4,7 @@ mod camps;
 pub(crate) mod captive_safety;
 pub(crate) mod city_state_improvements;
 pub(crate) mod city_state_threat;
+pub(crate) mod free_cities;
 pub(crate) mod opening_combat;
 mod operations;
 mod rewards;
@@ -142,9 +143,12 @@ pub struct State {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub opening_combat: Option<OpeningCombatKnowledge>,
     pub units: BTreeMap<UnitId, CampUnit>,
-    /// Stock revolt defenders are assigned to their Free City wherever they deploy.
+    /// Stock units deployed by a revolt or later reinforcement attempts.
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub free_city_defenders: BTreeMap<UnitId, CityId>,
+    /// Active stock revolt instances in revolt order.
+    #[serde(default, skip_serializing_if = "free_cities::Reinforcements::is_empty")]
+    pub free_city_reinforcements: free_cities::Reinforcements,
     pub villages: BTreeSet<PlotId>,
     #[serde(default, skip_serializing_if = "city_state_improvements::CityImprovements::is_empty")]
     pub city_state_improvements: city_state_improvements::CityImprovements,
@@ -288,6 +292,9 @@ pub(crate) fn reconcile_with_mission_validation(
 pub(crate) fn validate_state(game: &crate::model::Game) -> Result<(), String> {
     if invalid_free_city_defenders(game).next().is_some() {
         return Err("invalid Free City defender association".into());
+    }
+    if !game.systems.npc.free_city_reinforcements.valid(game) {
+        return Err("invalid Free City reinforcement instance".into());
     }
     if !game.systems.npc.city_state_improvements.valid(game) {
         return Err("invalid City-State improvement plan".into());

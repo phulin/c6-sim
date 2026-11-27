@@ -656,6 +656,9 @@ fn stock_accession_removes_only_the_departing_city_defenders_after_snapshot_rest
             .all(|&unit| !restored.game.units.contains(unit))
     );
     assert!(associated_defenders(&restored.game, first).is_empty());
+    let instances = &restored.game.systems.npc.free_city_reinforcements;
+    assert!(instances.for_city(first).is_none());
+    assert!(instances.for_city(second).is_some());
     assert_eq!(
         associated_defenders(&restored.game, second),
         second_defenders
@@ -925,4 +928,298 @@ fn military_capture_does_not_grant_revolt_defenders() {
     .unwrap();
     assert_eq!(sim.game.cities.get(city).unwrap().owner, CHALLENGER);
     assert_eq!(sim.game.units.len(), 1);
+}
+
+const REINFORCEMENT_CENTER: PlotId = PlotId(68);
+const REINFORCEMENT_PLOT: PlotId = PlotId(52);
+const RANGED_DRAW: u64 = 0x838ccd13;
+const LIGHT_CAVALRY_DRAW: u64 = 0xc5531b80;
+
+fn reinforcement_fixture() -> (Simulator, CityId, PlayerId) {
+    let (mut sim, ..) = support::fixture();
+    sim.game.board.wrap_x = false;
+    let source = support::city(&mut sim.game, CHALLENGER.0, PlotId(73));
+    sim.game.cities.get_mut(source).unwrap().population = 60;
+    let city = support::city(&mut sim.game, OUTGOING.0, REINFORCEMENT_CENTER);
+    let target = sim.game.cities.get_mut(city).unwrap();
+    target.population = 1;
+    target.set_loyalty(1);
+    for (actor, other) in [(CHALLENGER, OUTGOING), (OUTGOING, CHALLENGER)] {
+        let player = sim.game.players.get_mut(actor).unwrap();
+        player.met.insert(other);
+        player.research.selected = Some("pottery".into());
+        player.civic_research.selected = Some("code_of_laws".into());
+    }
+    assert!(diplomacy::loyalty_change(&sim.rules, &sim.game, city) < 0);
+    crate::disable_domination(&mut sim.game);
+    diplomacy::settle_city_loyalty(&sim.rules, &mut sim.game, city);
+    let owner = sim.game.cities.get(city).unwrap().owner;
+    assert_eq!(
+        defenders(&sim.game, city)
+            .into_iter()
+            .map(|(_, name, plot)| (name, plot))
+            .collect::<Vec<_>>(),
+        [("warrior", PlotId(84)), ("warrior", PlotId(67))]
+    );
+    for (_, state) in sim.game.cities.iter_mut() {
+        state.population = 1;
+    }
+    let cities = sim.game.players.get(OUTGOING).unwrap().cities.clone();
+    for city in cities {
+        production::select(
+            &sim.rules,
+            &mut sim.game,
+            city,
+            Production::Unit("warrior".into()),
+        )
+        .unwrap();
+    }
+    sim.game.systems.district_pricing = Default::default();
+    (Simulator::new(sim.rules, sim.game).unwrap(), city, owner)
+}
+
+fn activate_free_cities(sim: &mut Simulator, owner: PlayerId) {
+    sim.game.turn += 1;
+    support::activate(sim, OUTGOING);
+    let report = sim.execute(OUTGOING, engine::Command::EndTurn).unwrap();
+    assert_eq!(report.next_player, Some(owner));
+}
+
+fn reinforcement_counter(game: &Game, city: CityId) -> u32 {
+    game.systems
+        .npc
+        .free_city_reinforcements
+        .for_city(city)
+        .unwrap()
+        .turns_since_attempt
+}
+
+#[test]
+fn stock_reinforcements_attempt_on_fifth_activation_and_use_the_revolt_roster_after_restore() {
+    let (mut sim, city, owner) = reinforcement_fixture();
+    sim.game
+        .players
+        .get_mut(OUTGOING)
+        .unwrap()
+        .technologies
+        .extend(["archery".into(), "horseback_riding".into()]);
+    for expected in 1..=4 {
+        activate_free_cities(&mut sim, owner);
+        assert_eq!(reinforcement_counter(&sim.game, city), expected);
+        assert_eq!(associated_defenders(&sim.game, city).len(), 2);
+    }
+    let snapshot = sim.snapshot_json().unwrap();
+    for (seed, next_rng, expected) in [
+        (2, RANGED_DRAW, Some("slinger")),
+        (3, LIGHT_CAVALRY_DRAW, None),
+    ] {
+        let mut restored = Simulator::from_snapshot_json(sim.rules.clone(), &snapshot).unwrap();
+        restored.game.rng.gameplay = Rng::stock_gameplay(seed);
+        activate_free_cities(&mut restored, owner);
+        assert_eq!(restored.game.rng.gameplay.state, next_rng);
+        assert_eq!(reinforcement_counter(&restored.game, city), 0);
+        let defenders = defenders(&restored.game, city);
+        assert_eq!(defenders.len(), 2 + usize::from(expected.is_some()));
+        if let Some(kind) = expected {
+            let (id, name, plot) = defenders[2];
+            assert_eq!((name, plot), (kind, REINFORCEMENT_PLOT));
+            assert_eq!(restored.game.systems.npc.free_city_defenders[&id], city);
+            let unit = restored.game.units.get(id).unwrap();
+            assert_eq!(unit.hp, 100);
+            assert_eq!(unit.movement, c6_sim::MovementPoints::from_whole(2));
+            assert_eq!(unit.attacks_remaining, 1);
+        }
+        activate_free_cities(&mut restored, owner);
+        assert_eq!(reinforcement_counter(&restored.game, city), 1);
+        assert_eq!(restored.game.rng.gameplay.state, next_rng);
+    }
+}
+
+#[test]
+fn old_free_city_save_keeps_defenders_without_inventing_a_revolt_roster() {
+    let (sim, city, owner) = reinforcement_fixture();
+    let mut snapshot: serde_json::Value =
+        serde_json::from_str(&sim.snapshot_json().unwrap()).unwrap();
+    snapshot["game"]["systems"]["npc"]
+        .as_object_mut()
+        .unwrap()
+        .remove("free_city_reinforcements");
+    let mut restored =
+        Simulator::from_snapshot_json(sim.rules.clone(), &snapshot.to_string()).unwrap();
+    restored.game.rng.gameplay = Rng::stock_gameplay(2);
+    for _ in 0..6 {
+        activate_free_cities(&mut restored, owner);
+    }
+    assert_eq!(associated_defenders(&restored.game, city).len(), 2);
+    assert_eq!(restored.game.rng.gameplay.state, 2);
+    assert!(
+        restored
+            .game
+            .systems
+            .npc
+            .free_city_reinforcements
+            .for_city(city)
+            .is_none()
+    );
+}
+
+#[test]
+fn stock_reinforcement_cap_defers_the_attempt_until_an_associated_unit_is_lost() {
+    let (mut sim, city, owner) = reinforcement_fixture();
+    for plot in [140, 141, 142, 143] {
+        let unit = support::unit(&mut sim, owner.0, "warrior", PlotId(plot));
+        sim.game.systems.npc.free_city_defenders.insert(unit, city);
+    }
+    support::unit(&mut sim, owner.0, "warrior", PlotId(144));
+    sim.game.rng.gameplay = Rng::stock_gameplay(2);
+    for expected in 1..=6 {
+        activate_free_cities(&mut sim, owner);
+        assert_eq!(reinforcement_counter(&sim.game, city), expected);
+        assert_eq!(sim.game.rng.gameplay.state, 2);
+        assert_eq!(associated_defenders(&sim.game, city).len(), 6);
+    }
+    let unit = *associated_defenders(&sim.game, city).last().unwrap();
+    sim.execute(owner, engine::Command::DisbandUnit { unit })
+        .unwrap();
+    activate_free_cities(&mut sim, owner);
+    assert_eq!(reinforcement_counter(&sim.game, city), 0);
+    assert_eq!(sim.game.rng.gameplay.state, RANGED_DRAW);
+    assert_eq!(associated_defenders(&sim.game, city).len(), 6);
+}
+
+#[test]
+fn stock_free_cities_attempt_a_builder_for_foreign_repairs_without_drawing_a_class() {
+    let (mut sim, city, owner) = reinforcement_fixture();
+    let repair = PlotId(71);
+    assert_eq!(
+        sim.game.board.distance(REINFORCEMENT_CENTER, repair),
+        Some(3)
+    );
+    sim.game.board.get_mut(repair).unwrap().owner = Some(CHALLENGER);
+    sim.game.board.get_mut(repair).unwrap().improvement = Some(c6_sim::model::Improvement {
+        kind: "farm".into(),
+        pillaged: true,
+    });
+    for _ in 0..4 {
+        activate_free_cities(&mut sim, owner);
+    }
+    sim.game.rng.gameplay = Rng::stock_gameplay(2);
+    activate_free_cities(&mut sim, owner);
+    assert_eq!(reinforcement_counter(&sim.game, city), 0);
+    assert_eq!(sim.game.rng.gameplay.state, 2);
+    let (builder, kind, plot) = defenders(&sim.game, city)[2];
+    assert_eq!((kind, plot), ("builder", REINFORCEMENT_PLOT));
+    assert_eq!(sim.game.units.get(builder).unwrap().charges, 3);
+
+    for _ in 0..5 {
+        activate_free_cities(&mut sim, owner);
+    }
+    assert_eq!(reinforcement_counter(&sim.game, city), 0);
+    assert_eq!(sim.game.rng.gameplay.state, RANGED_DRAW);
+    assert_eq!(defenders(&sim.game, city)[3].1, "slinger");
+}
+
+#[test]
+fn stock_free_city_repairs_use_the_previous_priority_cache_and_current_target_plot() {
+    for (seen_before_attempt, current, expected) in [
+        (false, PlotId(70), "builder"),
+        (true, PlotId(70), "slinger"),
+        (true, PlotId(74), "builder"),
+    ] {
+        let (mut sim, city, owner) = reinforcement_fixture();
+        sim.game.board.get_mut(PlotId(71)).unwrap().improvement =
+            Some(c6_sim::model::Improvement {
+                kind: "farm".into(),
+                pillaged: true,
+            });
+        for _ in 0..3 {
+            activate_free_cities(&mut sim, owner);
+        }
+        let target = seen_before_attempt
+            .then(|| support::unit(&mut sim, CHALLENGER.0, "warrior", PlotId(70)));
+        activate_free_cities(&mut sim, owner);
+        if let Some(target) = target {
+            assert!(c6_sim::visibility::unit_visible(
+                &sim.rules, &sim.game, owner, target
+            ));
+            sim.game.units.get_mut(target).unwrap().plot = current;
+        } else {
+            support::unit(&mut sim, CHALLENGER.0, "warrior", current);
+        }
+        sim.game.rng.gameplay = Rng::stock_gameplay(2);
+        activate_free_cities(&mut sim, owner);
+        assert_eq!(reinforcement_counter(&sim.game, city), 0);
+        assert_eq!(defenders(&sim.game, city)[2].1, expected);
+        assert_eq!(
+            sim.game.rng.gameplay.state,
+            if expected == "slinger" {
+                RANGED_DRAW
+            } else {
+                2
+            }
+        );
+    }
+}
+
+#[test]
+fn stock_free_city_target_memory_is_limited_to_one_targets_activation() {
+    for (visible_at, expected) in [(2, "builder"), (3, "slinger")] {
+        let (mut sim, city, owner) = reinforcement_fixture();
+        sim.game.board.get_mut(PlotId(71)).unwrap().improvement =
+            Some(c6_sim::model::Improvement {
+                kind: "farm".into(),
+                pillaged: true,
+            });
+        for _ in 1..visible_at {
+            activate_free_cities(&mut sim, owner);
+        }
+        let target = support::unit(&mut sim, CHALLENGER.0, "warrior", PlotId(70));
+        // The stronger defender gets the visible plot target, but the weaker unit is
+        // still remembered if it moves into fog and the stronger defender leaves.
+        let stronger = support::unit(&mut sim, OUTGOING.0, "tank", PlotId(70));
+        activate_free_cities(&mut sim, owner);
+        assert!(c6_sim::visibility::unit_visible(
+            &sim.rules, &sim.game, owner, target
+        ));
+        sim.game.units.get_mut(target).unwrap().plot = PlotId(71);
+        sim.game.units.get_mut(stronger).unwrap().plot = PlotId(79);
+        for _ in visible_at..4 {
+            activate_free_cities(&mut sim, owner);
+            assert!(!c6_sim::visibility::unit_visible(
+                &sim.rules, &sim.game, owner, target
+            ));
+        }
+        let snapshot = sim.snapshot_json().unwrap();
+        let mut restored = Simulator::from_snapshot_json(sim.rules.clone(), &snapshot).unwrap();
+        restored.game.rng.gameplay = Rng::stock_gameplay(2);
+        activate_free_cities(&mut restored, owner);
+        assert_eq!(reinforcement_counter(&restored.game, city), 0);
+        assert_eq!(defenders(&restored.game, city)[2].1, expected);
+    }
+}
+
+#[test]
+fn stock_free_cities_consume_the_class_draw_when_no_deployment_plot_is_open() {
+    let (mut sim, city, owner) = reinforcement_fixture();
+    for _ in 0..4 {
+        activate_free_cities(&mut sim, owner);
+    }
+    let unoccupied: Vec<_> = sim
+        .game
+        .board
+        .ids()
+        .filter(|&plot| {
+            sim.game.board.distance(REINFORCEMENT_CENTER, plot).unwrap() <= 3
+                && sim.game.board.get(plot).unwrap().district.is_none()
+                && sim.game.units.ids_at_plot_in_entry_order(plot).is_empty()
+        })
+        .collect();
+    for plot in unoccupied {
+        sim.game.board.get_mut(plot).unwrap().terrain = Terrain::Mountain;
+    }
+    sim.game.rng.gameplay = Rng::stock_gameplay(2);
+    activate_free_cities(&mut sim, owner);
+    assert_eq!(reinforcement_counter(&sim.game, city), 0);
+    assert_eq!(sim.game.rng.gameplay.state, RANGED_DRAW);
+    assert_eq!(associated_defenders(&sim.game, city).len(), 2);
 }

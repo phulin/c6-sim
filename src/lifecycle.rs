@@ -704,6 +704,7 @@ impl CityTransfer {
             && old_owner != recipient
             && game.players.get(old_owner).unwrap().kind == PlayerKind::FreeCities
         {
+            crate::npc::free_cities::remove_city(game, city);
             retire_free_city_defenders(rules, game, old_owner, city);
         }
         let luxury_loss = crate::resources::prepare_city_luxury_loss(rules, game, city);
@@ -1129,8 +1130,9 @@ pub(crate) fn apply_city_raze(rules: &Ruleset, game: &mut Game, plan: CityRaze) 
     for district in districts {
         remove_district(rules, game, district);
     }
+    // Direct destruction skips the transfer notification and leaves the units alive.
+    crate::npc::free_cities::remove_city(game, city);
     let state = game.cities.remove(city).unwrap();
-    // Direct destruction skips the transfer notification and only drops the association.
     game.systems
         .npc
         .free_city_defenders

@@ -26,6 +26,7 @@ pub(super) fn end_turn(
     let stock = rules.id == crate::content::STOCK_RULESET_ID;
     if stock {
         crate::npc::opening_combat::end_activation(rules, game, actor);
+        crate::npc::free_cities::remember_at_deactivation(rules, game, actor);
         crate::unit_orders::deactivate(rules, game, actor);
     }
     let player = game.players.get_mut(actor).unwrap();
@@ -517,6 +518,7 @@ fn settle_opening_readiness(
     settle_semantic_effects(rules, game, events);
     crate::congress::refresh_stock_emergency_proposals(game, actor);
     ready_player(rules, game, actor, early_aircraft);
+    crate::npc::free_cities::activate(rules, game, actor);
     if rules.id == crate::content::STOCK_RULESET_ID && crate::npc::barbarian(game) == Some(actor) {
         let domains = research.map(Compiled::domains);
         events.extend(crate::npc::begin_scout_activation(

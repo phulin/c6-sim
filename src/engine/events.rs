@@ -245,6 +245,9 @@ pub(super) fn dispatch_event(
         }
         return;
     }
+    if let GameEvent::WarDeclared { actor, target } = &event {
+        crate::npc::free_cities::note_war(game, *actor, *target);
+    }
     let research_actor = if let GameEvent::ResearchCompleted { actor, key, civic } = &event {
         crate::research::catch_up_minor_research(
             rules,
@@ -821,6 +824,7 @@ fn publish(
     }
     report_pending_research_boosts(game, trace);
     crate::npc::opening_combat::scan(rules, game);
+    crate::npc::free_cities::refresh_targets(rules, game);
     game.flow.phase = ResolutionPhase::Decisions;
     (changes.full, changes.followup_full)
 }

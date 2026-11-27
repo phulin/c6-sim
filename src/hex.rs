@@ -90,6 +90,26 @@ impl RiverRegistration {
     }
 }
 
+pub(crate) fn visit_plot_rings(center: Hex, radius: i32, mut visit: impl FnMut(Hex)) {
+    // Walk unwrapped rings. The caller resolves each coordinate to a plot.
+    const CORNERS: [usize; 6] = [5, 3, 1, 2, 0, 4];
+    const EDGES: [usize; 6] = [3, 1, 5, 0, 4, 2];
+    visit(center);
+    for ring in 1..=radius {
+        for (corner, edge) in CORNERS.into_iter().zip(EDGES) {
+            let corner = Hex::DIRECTIONS[corner];
+            let mut hex = Hex {
+                q: center.q + ring * corner.q,
+                r: center.r + ring * corner.r,
+            };
+            for _ in 0..ring {
+                visit(hex);
+                hex = hex.neighbor(edge);
+            }
+        }
+    }
+}
+
 /// Axial coordinates. Board storage uses odd-row horizontal offset coordinates.
 #[derive(
     Clone, Copy, Debug, Default, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize,
