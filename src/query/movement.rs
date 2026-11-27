@@ -2289,6 +2289,7 @@ pub(crate) struct RouteEdgeFacts<'a, 'r> {
     from: PlotId,
     to: PlotId,
     destination: &'a Plot,
+    actual_terrain: bool,
     source: OnceCell<Option<&'a Plot>>,
     bridge: OnceCell<crate::bridges::Step>,
 }
@@ -2307,13 +2308,27 @@ impl<'a, 'r> RouteEdgeFacts<'a, 'r> {
             from,
             to,
             destination,
+            actual_terrain: false,
             source: OnceCell::new(),
             bridge: OnceCell::new(),
         }
     }
 
+    /// Stock NPC reachability prices terrain from the board, even at an unrevealed
+    /// frontier. Occupants and diplomacy still use the acting owner's observations.
+    pub(crate) fn with_actual_terrain(mut self) -> Self {
+        self.actual_terrain = true;
+        self
+    }
+
     fn source(&self) -> Option<&'a Plot> {
-        *self.source.get_or_init(|| self.facts.tile(self.from))
+        *self.source.get_or_init(|| {
+            if self.actual_terrain {
+                self.facts.game.board.get(self.from)
+            } else {
+                self.facts.tile(self.from)
+            }
+        })
     }
 
     fn bridge(&self) -> crate::bridges::Step {
@@ -2326,7 +2341,15 @@ impl<'a, 'r> RouteEdgeFacts<'a, 'r> {
         })
     }
 
-    fn terrain(&self, profile: MovementCostProfile) -> Option<StepTerrain<'a>> {
+    fn terrain(
+        &self,
+        unit: &Unit,
+        domain: Domain,
+        profile: MovementCostProfile,
+    ) -> Option<StepTerrain<'a>> {
+        if self.actual_terrain {
+            return truth_step_terrain(self.rules, self.facts.game, unit, self.to, domain).ok();
+        }
         let from = self.source()?;
         Some(StepTerrain {
             from,
@@ -2415,7 +2438,7 @@ impl<'r> RouteMemberFacts<'r> {
             (self.id, unit, profile),
             adjacent,
             || tunnel,
-            || edge_facts.terrain(profile),
+            || edge_facts.terrain(unit, self.domain(), profile),
         )?;
         let embarked = self.domain() == Domain::Land
             && edge_facts

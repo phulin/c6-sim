@@ -24,6 +24,7 @@ const MAX_EXPANDED_STATES: usize = 4_096;
 const MAX_TUNNEL_TILE_READS: usize = 16_384;
 
 mod stock;
+pub(crate) use stock::stock_free_city_wander_destinations;
 
 #[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
 struct Position {
@@ -100,6 +101,7 @@ impl PlannedRoute {
 enum Goal {
     Destination(PlotId),
     Frontier,
+    ReachableLand,
 }
 
 pub(crate) fn validate_move_to_endpoint(
@@ -310,7 +312,7 @@ impl<'a, 'r> RouteSearch<'a, 'r> {
                     passing_through,
                     match goal {
                         Goal::Destination(destination) => Some(*destination),
-                        Goal::Frontier => None,
+                        Goal::Frontier | Goal::ReachableLand => None,
                     },
                 ),
                 budget,
@@ -343,11 +345,25 @@ impl<'a, 'r> RouteSearch<'a, 'r> {
         } = self;
         let (rules, facts, published) = (*rules, *facts, *published);
         let to = edge.to;
-        let tile = facts.tile(to)?;
+        let actual_terrain = matches!(goal, Goal::ReachableLand);
+        let tile = if actual_terrain {
+            let tile = facts.game.board.get(to)?;
+            if crate::query::is_water(tile)
+                || crate::geography::natural_wonder_at(facts.game, to)
+                    .is_some_and(|(_, wonder)| !crate::geography::definition(wonder).passable)
+            {
+                return None;
+            }
+            tile
+        } else {
+            facts.tile(to)?
+        };
         let occupants = self.occupants.entry(to).or_insert_with(|| {
             let mut at = Vec::new();
             facts.units_at_with_publication(rules, to, published, |other| {
-                if !members.iter().any(|(member, _)| *member == other.id) {
+                if (!actual_terrain || other.hp > 0)
+                    && !members.iter().any(|(member, _)| *member == other.id)
+                {
                     at.push(other);
                 }
                 false
@@ -362,7 +378,8 @@ impl<'a, 'r> RouteSearch<'a, 'r> {
         }
         let attack_placement = can_attack_from
             && self.allows_attack_placement
-            && matches!(goal, Goal::Destination(destination) if *destination == to)
+            && (actual_terrain
+                || matches!(goal, Goal::Destination(destination) if *destination == to))
             && facts.visible(to);
         let zero_garrison = attack_placement
             && facts
@@ -386,7 +403,10 @@ impl<'a, 'r> RouteSearch<'a, 'r> {
         let mut landing = Landing::Open;
         let mut cost: Option<movement::StepCost> = None;
         let mut embarked = 0;
-        let edge_facts = RouteEdgeFacts::new(rules, facts, members[0].1.plot, to, tile);
+        let mut edge_facts = RouteEdgeFacts::new(rules, facts, members[0].1.plot, to, tile);
+        if actual_terrain {
+            edge_facts = edge_facts.with_actual_terrain();
+        }
         for (index, ((_, member), member_facts)) in
             members.iter().zip(&self.member_facts).enumerate()
         {
@@ -493,6 +513,7 @@ fn plan_route(
                     }
                     uncharted.is_some()
                 }
+                Goal::ReachableLand => unreachable!("stock reachability uses its own search"),
             };
         if reached_goal {
             let mut cursor = node;

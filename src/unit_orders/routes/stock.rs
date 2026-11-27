@@ -9,6 +9,9 @@ use crate::{
 };
 use std::collections::{BTreeMap, VecDeque};
 
+mod reachable;
+pub(crate) use reachable::stock_free_city_wander_destinations;
+
 #[derive(Clone, Copy, Default, Debug, PartialEq, Eq, PartialOrd, Ord)]
 struct StockScore(u64);
 
