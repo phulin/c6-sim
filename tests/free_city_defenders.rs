@@ -965,6 +965,17 @@ fn reinforcement_fixture() -> (Simulator, CityId, PlayerId) {
         state.population = 1;
     }
     let cities = sim.game.players.get(OUTGOING).unwrap().cities.clone();
+    // Stock cities draw a border nomination on activation. Occupy the remaining
+    // frontier so the fixture isolates the reinforcement draws.
+    for plot in sim.game.board.neighbors(REINFORCEMENT_CENTER) {
+        sim.game.board.get_mut(plot).unwrap().owner = Some(OUTGOING);
+        sim.game
+            .cities
+            .get_mut(cities[0])
+            .unwrap()
+            .territory
+            .insert(plot);
+    }
     for city in cities {
         production::select(
             &sim.rules,
@@ -1183,6 +1194,7 @@ fn stock_free_city_target_memory_is_limited_to_one_targets_activation() {
         ));
         sim.game.units.get_mut(target).unwrap().plot = PlotId(71);
         sim.game.units.get_mut(stronger).unwrap().plot = PlotId(79);
+        sim.game.board.get_mut(PlotId(70)).unwrap().terrain = Terrain::Mountain;
         for _ in visible_at..4 {
             activate_free_cities(&mut sim, owner);
             assert!(!c6_sim::visibility::unit_visible(
