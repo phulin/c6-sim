@@ -152,6 +152,9 @@ fn evaluate<'a>(
             let wounded = i64::from((100 - sighting.hp.clamp(0, 100)) / 10);
             army.army_strength += i64::from(combat_strength) + formed - wounded;
         }
+        if distance <= 2 && combat_strength >= 5 {
+            army.close_units += 1;
+        }
 
         if player.kind == PlayerKind::Barbarian && unit.class == UnitClass::AntiCavalry {
             continue;
@@ -162,18 +165,17 @@ fn evaluate<'a>(
         } else if strength > 0 && strength > city_strength - if unit.ranged > 0 { 15 } else { 5 } {
             army.qualifying_strength += strength;
         }
-        if distance <= 2 && combat_strength >= 5 {
-            army.close_units += 1;
-        }
     }
 
-    // The close-unit flag carries over between eligible opponents and survives the first threat.
+    // Player storage follows allocation order. The close-unit flag survives the first threat.
     let mut facts = ThreatFacts::default();
-    for (opponent, army) in armies {
+    for (opponent, player) in game.players.iter() {
+        let Some(army) = armies.get(&opponent) else {
+            continue;
+        };
         if army.army_strength <= 0 {
             continue;
         }
-        let player = game.players.get(opponent).expect("sighting owner exists");
         let relation = game.diplomacy.relation(center.owner, opponent);
         if relation.is_some_and(|relation| relation.friendship) {
             continue;

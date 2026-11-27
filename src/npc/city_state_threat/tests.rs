@@ -167,6 +167,26 @@ fn barbarians_except_anti_cavalry_are_threats_without_recorded_war() {
     let missionary = "missionary".into();
     assert!(f.threatened([seen(barbarians, &warrior, 3, 0)]));
     assert!(!f.threatened([seen(barbarians, &spearman, 3, 0)]));
+    let close_defender = seen(barbarians, &spearman, 2, 0);
+    assert_eq!(
+        f.facts([close_defender; 3]),
+        ThreatFacts {
+            threatened: false,
+            extra_close_units: true,
+        }
+    );
+    assert_eq!(
+        f.facts([
+            close_defender,
+            close_defender,
+            close_defender,
+            seen(barbarians, &warrior, 3, 0),
+        ]),
+        ThreatFacts {
+            threatened: true,
+            extra_close_units: true,
+        }
+    );
     f.war(MAJOR);
     assert!(f.threatened([seen(MAJOR, &spearman, 3, 0)]));
     assert!(!f.threatened([seen(MAJOR, &missionary, 1, 0)]));

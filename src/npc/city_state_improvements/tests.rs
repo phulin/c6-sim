@@ -584,11 +584,12 @@ fn defensive_builds_gate_builder_training(
         state.hp -= inner_damage;
         state.outer_defense.damage = outer_damage;
         if outer_damage > 0 {
-            game.players
-                .get_mut(owner)
+            let center = game.board.get(state.plot).unwrap().district.unwrap();
+            game.districts
+                .get_mut(center)
                 .unwrap()
-                .technologies
-                .insert("steel".into());
+                .buildings
+                .install("ancient_walls".into());
         }
         crate::visibility::refresh_visibility(rules, &mut game);
         let mut sim = Simulator::new(rules.clone(), game).unwrap();
@@ -604,7 +605,12 @@ fn defensive_builds_gate_builder_training(
             "{kind}, count {count}, inner damage {inner_damage}, outer damage {outer_damage}"
         );
         assert_eq!(defensive_builds_only(rules, &sim.game, city), blocked);
-        assert_eq!(state.production.as_ref().is_some_and(is_builder), !blocked);
+        assert_eq!(
+            state.production.as_ref().is_some_and(is_builder),
+            !blocked,
+            "{kind}, count {count}, inner damage {inner_damage}, outer damage {outer_damage}, ratings {:?}",
+            city_build_ratings(rules, &sim.game, city)
+        );
         assert_eq!(pending_request(&sim.game, city).is_some(), blocked);
         if blocked {
             let view = sim.player_view().unwrap();
