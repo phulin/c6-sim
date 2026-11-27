@@ -1,7 +1,7 @@
 #[path = "support/policy_configuration.rs"]
 mod configuration_fixture;
 use c6_sim::{
-    Command, MovementPoints, Simulator,
+    Command, MovementPoints, Simulator, diplomacy,
     engine::{
         AttackMode, AttackTarget, Error, Obligation, Report, complete_city_production,
         transfer_city,
@@ -220,7 +220,7 @@ fn found_additional_city(sim: &mut Simulator, actor: PlayerId) -> CityId {
     found_city_near(sim, actor, None)
 }
 
-fn found_city_near(sim: &mut Simulator, actor: PlayerId, near: Option<PlotId>) -> CityId {
+fn found_city_near(sim: &mut Simulator, actor: PlayerId, near: Option<(PlotId, u32)>) -> CityId {
     let game = &mut sim.game;
     let plot = game
         .board
@@ -230,7 +230,9 @@ fn found_city_near(sim: &mut Simulator, actor: PlayerId, near: Option<PlotId>) -
             query::is_passable_land(tile)
                 && tile.owner.is_none()
                 && c6_sim::geography::natural_wonder_at(game, plot).is_none()
-                && near.is_none_or(|origin| game.board.distance(origin, plot).unwrap() <= 8)
+                && near.is_none_or(|(origin, radius)| {
+                    game.board.distance(origin, plot).unwrap() <= radius
+                })
                 && !game.units.iter().any(|(_, unit)| unit.plot == plot)
                 && game
                     .cities
@@ -258,7 +260,12 @@ fn found_city_near(sim: &mut Simulator, actor: PlayerId, near: Option<PlotId>) -
     sim.game.board.get(plot).unwrap().city.unwrap()
 }
 
-fn install_district(sim: &mut Simulator, city: CityId, kind: &str, buildings: &[&str]) {
+fn install_district(
+    sim: &mut Simulator,
+    city: CityId,
+    kind: &str,
+    buildings: &[&str],
+) -> DistrictId {
     let c = sim.game.cities.get(city).unwrap();
     let plot = c
         .territory
@@ -280,6 +287,7 @@ fn install_district(sim: &mut Simulator, city: CityId, kind: &str, buildings: &[
         .districts
         .push(district);
     sim.game.board.get_mut(plot).unwrap().district = Some(district);
+    district
 }
 
 #[test]
@@ -831,7 +839,7 @@ fn passive_religious_victory_precedes_expedition_arrival_in_the_same_activation(
     end_turn(&mut sim, actor);
     let rival = sim.game.active_player;
     let origin = sim.game.cities.get(city).unwrap().plot;
-    let rival_city = found_city_near(&mut sim, rival, Some(origin));
+    let rival_city = found_city_near(&mut sim, rival, Some((origin, 8)));
     let religion = sim.game.world.religions.insert(Religion {
         founder: actor,
         name: "Test faith".into(),
@@ -887,7 +895,7 @@ fn science_victory_survives_losing_the_final_city_to_loyalty_during_activation()
     end_turn(&mut sim, actor);
     let rival = sim.game.active_player;
     let origin = sim.game.cities.get(city).unwrap().plot;
-    let rival_city = found_city_near(&mut sim, rival, Some(origin));
+    let rival_city = found_city_near(&mut sim, rival, Some((origin, 8)));
     let city_state = sim.game.cities.get_mut(rival_city).unwrap();
     let old_population = city_state.population;
     city_state.population = 20;
@@ -1214,6 +1222,154 @@ fn transferred_launch_and_lagrange_sources_stop_without_erasing_distance() {
     end_turn(&mut sim, actor);
     end_turn(&mut sim, rival);
     assert_eq!(expedition(&sim, actor).light_years, 2);
+}
+
+#[test]
+fn city_transfer_between_activations_stalls_only_the_former_owners_expedition() {
+    let (mut sim, rival, rival_capital, _) = fixture_with_config(GameConfig {
+        victory_conditions: VictoryConditions::from_enabled([VictoryKind::Science]),
+        ..Default::default()
+    });
+    let launch = SpaceProject::ExoplanetExpedition;
+    let lagrange = SpaceProject::LagrangeLaser;
+    let terrestrial = SpaceProject::TerrestrialLaser;
+    launch_to_mars(&mut sim, rival, rival_capital);
+    sim.execute(rival, project_order(rival_capital, launch))
+        .unwrap();
+    complete(&mut sim, rival_capital);
+    let technologies = sim.game.players.get(rival).unwrap().technologies.clone();
+    let actor = end_turn(&mut sim, rival).next_player.unwrap();
+    let capital = found_additional_city(&mut sim, actor);
+    // The capital supplies Power so the laser is the transferred city's only load.
+    let industrial_zone = install_district(
+        &mut sim,
+        capital,
+        "industrial_zone",
+        &["workshop", "factory", "coal_power_plant"],
+    );
+    let power_plant = sim.game.districts.get(industrial_zone).unwrap().plot;
+    let city = found_city_near(&mut sim, actor, Some((power_plant, 6)));
+    for id in [capital, city] {
+        install_district(&mut sim, id, SPACEPORT, &[]);
+    }
+    let player = sim.game.players.get_mut(actor).unwrap();
+    player.civic_research.selected = None;
+    player.technologies = technologies;
+    player.resources.insert("aluminum".into(), 60);
+    player.resources.insert("coal".into(), 12);
+    for (from, to) in [(actor, rival), (rival, actor)] {
+        if sim.game.players.get_mut(from).unwrap().met.insert(to) {
+            diplomacy::on_players_met(&sim.rules, &mut sim.game, from, to);
+        }
+    }
+    launch_to_mars(&mut sim, actor, city);
+    for project in [launch, lagrange, terrestrial] {
+        sim.execute(actor, project_order(city, project)).unwrap();
+        complete(&mut sim, city);
+    }
+
+    let speed =
+        |run: &Simulator, player| space_race::expedition_speed(&run.rules, &run.game, player);
+    let distance = |run: &Simulator, player| expedition(run, player).light_years;
+    let offer_city = |run: &mut Simulator, from, target| {
+        configuration_fixture::repair(run, from);
+        let offer = run.game.systems.diplomacy.offers.len() as u32;
+        run.execute(
+            from,
+            Command::System(SystemCommand::Diplomacy(diplomacy::Command::Propose {
+                target,
+                give: diplomacy::Terms {
+                    cities: vec![city],
+                    ..Default::default()
+                },
+                receive: Default::default(),
+                duration: 30,
+            })),
+        )
+        .unwrap();
+        Command::System(SystemCommand::Diplomacy(diplomacy::Command::Respond {
+            offer,
+            accept: true,
+        }))
+    };
+
+    end_turn(&mut sim, actor);
+    end_turn(&mut sim, rival);
+    let power = environment::effective_power(&sim.rules, &sim.game, city);
+    assert_eq!(power.demand, 5);
+    assert!(power.is_powered());
+    assert_eq!(speed(&sim, actor), Some(3));
+    let accept = offer_city(&mut sim, actor, rival);
+    let actor_before = expedition(&sim, actor);
+    assert_eq!(actor_before.lagrange_stations, 1);
+    assert!(actor_before.light_years > 0);
+    let rival_before = distance(&sim, rival);
+    assert_eq!(end_turn(&mut sim, actor).next_player, Some(rival));
+    assert_eq!(distance(&sim, rival), rival_before + 1);
+    assert_eq!(speed(&sim, rival), Some(1));
+    assert_eq!(expedition(&sim, actor), actor_before);
+    assert_eq!(speed(&sim, actor), Some(3));
+
+    configuration_fixture::repair(&mut sim, rival);
+    let saved = sim.snapshot_json().unwrap();
+    let mut replay = Simulator::from_snapshot_json(sim.rules.clone(), &saved).unwrap();
+    for run in [&mut sim, &mut replay] {
+        run.execute(rival, accept.clone()).unwrap();
+        let transferred = run.game.cities.get(city).unwrap();
+        assert_eq!(transferred.owner, rival);
+        for project in [launch, lagrange, terrestrial] {
+            assert!(!transferred.completed_projects.contains_key(project.key()));
+        }
+        assert_eq!(
+            environment::effective_power(&run.rules, &run.game, city).demand,
+            0
+        );
+        assert_eq!(expedition(run, actor), actor_before);
+        assert_eq!(speed(run, actor), Some(0));
+        assert_eq!(distance(run, rival), rival_before + 1);
+        assert_eq!(speed(run, rival), Some(1));
+
+        assert_eq!(end_turn(run, rival).next_player, Some(actor));
+        assert_eq!(expedition(run, actor), actor_before);
+        assert_eq!(end_turn(run, actor).next_player, Some(rival));
+        assert_eq!(distance(run, rival), rival_before + 2);
+        let accept_return = offer_city(run, rival, actor);
+        assert_eq!(end_turn(run, rival).next_player, Some(actor));
+        configuration_fixture::repair(run, actor);
+        run.execute(actor, accept_return).unwrap();
+        assert_eq!(run.game.cities.get(city).unwrap().owner, actor);
+        assert_eq!(
+            environment::effective_power(&run.rules, &run.game, city).demand,
+            0
+        );
+        assert_eq!(expedition(run, actor), actor_before);
+        assert_eq!(speed(run, actor), Some(0));
+        assert_eq!(distance(run, rival), rival_before + 2);
+        assert_eq!(speed(run, rival), Some(1));
+
+        assert!(run.execute(actor, project_order(capital, launch)).is_err());
+        run.execute(actor, project_order(capital, lagrange))
+            .unwrap();
+        fund_active_order(run, capital);
+        end_turn(run, actor);
+        end_turn(run, rival);
+        assert_eq!(
+            expedition(run, actor),
+            Expedition {
+                lagrange_stations: 2,
+                ..actor_before
+            }
+        );
+        assert_eq!(speed(run, actor), Some(1));
+        end_turn(run, actor);
+        end_turn(run, rival);
+        assert_eq!(distance(run, actor), actor_before.light_years + 1);
+        assert!(run.game.world.winner.is_none());
+    }
+    assert_eq!(
+        sim.snapshot_json().unwrap(),
+        replay.snapshot_json().unwrap()
+    );
 }
 
 #[test]
