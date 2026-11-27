@@ -79,8 +79,15 @@ pub(crate) fn opening_delay(cost: i32, rate_q8: i64) -> Option<u32> {
 }
 
 pub(crate) fn opening_discount(turns: u32, amount_q8: u32, speed_percent: u32) -> i64 {
+    discount_income_stream(i64::from(turns), i64::from(amount_q8), speed_percent)
+}
+
+pub(crate) fn discount_income_stream(turns: i64, amount_q8: i64, speed_percent: u32) -> i64 {
+    if turns < 0 {
+        return 0;
+    }
     if turns == 0 {
-        return i64::from(amount_q8);
+        return amount_q8;
     }
     let turns = i128::from(turns);
     let scale = 100 * Q8;
@@ -90,7 +97,7 @@ pub(crate) fn opening_discount(turns: u32, amount_q8: u32, speed_percent: u32) -
     let cubic = (quadratic * discount_rate / scale) * (turns - 2);
     let sum = linear + quadratic / 2 + cubic * 42 / Q8;
     let divisor = ((sum + Q8) * discount_rate / scale).max(2);
-    ((i128::from(amount_q8) * sum / Q8) * Q8 / divisor) as i64
+    (((i128::from(amount_q8) * sum) >> 8) * Q8 / divisor) as i64
 }
 
 pub(crate) fn opening_value(delay: u32, amount_q8: u32, speed_percent: u32) -> i64 {

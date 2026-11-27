@@ -49,7 +49,7 @@ pub(super) fn end_turn(
     events.extend(crate::systems::settle_end_turn(rules, game, actor));
     settle_semantic_effects(rules, game, events);
     crate::unit_economy::trim_stockpile(rules, game, actor);
-    crate::npc::city_state_improvements::finish_activation(rules, game, actor);
+    crate::npc::city_state_improvements::finish_opening_activation(rules, game, actor);
     advance_after_activation(rules, game, actor, events, compiled);
 }
 
@@ -435,7 +435,7 @@ fn begin_activation(
             compiled.map(|(research, _)| research),
         );
         if game.world.winner.is_none() {
-            settle_city_state_builder_requests(rules, game, actor, events, compiled);
+            settle_city_state_improvements(rules, game, actor, events, compiled);
         }
     }
     if stock {
@@ -448,7 +448,7 @@ fn begin_activation(
     actor_alive
 }
 
-fn settle_city_state_builder_requests(
+fn settle_city_state_improvements(
     rules: &Ruleset,
     game: &mut Game,
     actor: PlayerId,
@@ -458,8 +458,9 @@ fn settle_city_state_builder_requests(
     use crate::npc::city_state_improvements as improvements;
 
     improvements::refresh_city_build_targets(rules, game, actor);
+    let activation = improvements::begin_activation(rules, game, actor);
     let mut build_requests = Vec::new();
-    for city in improvements::begin_activation(rules, game, actor) {
+    for &city in &activation.pending_requests {
         let Some(purchase) = improvements::purchase_order(game, city) else {
             continue;
         };
@@ -493,6 +494,7 @@ fn settle_city_state_builder_requests(
         events.extend(actions::apply(rules, game, actor, action, compiled).events);
         improvements::training_started(game, city, value_q8);
     }
+    activation.check_for_improvements(rules, game, actor);
 }
 
 fn latch_pending_stock_victory(game: &mut Game) {

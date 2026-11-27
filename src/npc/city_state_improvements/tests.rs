@@ -238,7 +238,7 @@ fn stock_continents_city_states_request_and_start_builders_in_separate_activatio
     worker.movement = crate::MovementPoints::ONE;
     let initial_charges = worker.charges;
     crate::visibility::refresh_visibility(&rules, &mut work_game);
-    let mut work = Simulator::new(rules, work_game).unwrap();
+    let mut work = Simulator::new(rules.clone(), work_game).unwrap();
     assert!(
         work.player_view()
             .unwrap()
@@ -259,10 +259,9 @@ fn stock_continents_city_states_request_and_start_builders_in_separate_activatio
         initial_charges - 1
     );
     assert!(work.game.board.get(plot).unwrap().feature.is_none());
-    while (work.game.turn, work.game.active_player) != (10, *geneva) {
-        work.execute(work.game.active_player, Command::EndTurn)
-            .unwrap();
-    }
+    reach_activation(&mut work, *geneva, 10);
+    let next_plot = prepare_next_farm_site(&mut work, *city, plot);
+    let mut stale = work.game.clone();
     let improve = work.player_view().unwrap().npc_improvement_order().unwrap();
     assert_eq!(
         improve,
@@ -289,6 +288,136 @@ fn stock_continents_city_states_request_and_start_builders_in_separate_activatio
         "farm"
     );
     assert!(!assigned_builder(&work.game, unit));
+    assert!(
+        work.game
+            .systems
+            .npc
+            .city_state_improvements
+            .cities
+            .get(city)
+            .is_none_or(|planner| planner.improvement.is_none())
+    );
+    assert_replans_after_save(work, *geneva, unit, next_plot);
+
+    stale.install_improvement(plot, stale.improvement_kind_for_key("farm"), *geneva);
+    let mut stale = Simulator::new(rules, stale).unwrap();
+    reach_activation(&mut stale, *geneva, 11);
+    assert!(!assigned_builder(&stale.game, unit));
+    assert!(
+        stale
+            .player_view()
+            .unwrap()
+            .npc_improvement_order()
+            .is_none()
+    );
+    reach_activation(&mut stale, *geneva, 12);
+    assert_eq!(
+        stale.player_view().unwrap().npc_improvement_order(),
+        Some(Command::MoveTo {
+            unit,
+            destination: next_plot,
+        })
+    );
+}
+
+fn reach_activation(sim: &mut Simulator, owner: PlayerId, turn: u32) {
+    while (sim.game.turn, sim.game.active_player) != (turn, owner) {
+        assert!(sim.game.turn <= turn);
+        sim.execute(sim.game.active_player, Command::EndTurn)
+            .unwrap();
+    }
+}
+
+fn prepare_next_farm_site(sim: &mut Simulator, city: CityId, plot: PlotId) -> PlotId {
+    let state = sim.game.cities.get(city).unwrap();
+    let next_plot = sim
+        .game
+        .board
+        .neighbors(plot)
+        .into_iter()
+        .find(|&neighbor| {
+            state.territory.contains(&neighbor)
+                && sim.game.board.get(neighbor).is_some_and(|tile| {
+                    tile.owner == Some(state.owner)
+                        && !query::is_water(tile)
+                        && tile.terrain != Terrain::Mountain
+                        && tile.city.is_none()
+                        && tile.district.is_none()
+                        && tile.wonder.is_none()
+                        && tile.improvement.is_none()
+                })
+                && sim
+                    .game
+                    .units
+                    .ids_at_plot_in_entry_order(neighbor)
+                    .is_empty()
+        })
+        .unwrap();
+    let territory = state.territory.clone();
+    for candidate in territory {
+        let tile = sim.game.board.get_mut(candidate).unwrap();
+        if candidate == next_plot {
+            tile.terrain = Terrain::Grassland;
+            tile.hills = false;
+            tile.feature = None;
+            tile.original_vegetation = Default::default();
+            tile.resource = None;
+        } else if candidate != plot && tile.city.is_none() && tile.improvement.is_none() {
+            tile.hills = true;
+        }
+    }
+    next_plot
+}
+
+fn assert_replans_after_save(
+    mut work: Simulator,
+    geneva: PlayerId,
+    unit: UnitId,
+    next_plot: PlotId,
+) {
+    assert!(
+        work.player_view()
+            .unwrap()
+            .npc_improvement_order()
+            .is_none()
+    );
+    let saved = work.snapshot_json().unwrap();
+    let mut resumed = Simulator::from_snapshot_json(work.rules.clone(), &saved).unwrap();
+    for game in [&mut work, &mut resumed] {
+        reach_activation(game, geneva, 11);
+        let movement = game.player_view().unwrap().npc_improvement_order().unwrap();
+        assert_eq!(
+            movement,
+            Command::MoveTo {
+                unit,
+                destination: next_plot,
+            }
+        );
+        game.execute(geneva, movement).unwrap();
+        if game.game.units.get(unit).unwrap().movement.is_empty() {
+            reach_activation(game, geneva, 12);
+        }
+        let improve = game.player_view().unwrap().npc_improvement_order().unwrap();
+        assert_eq!(
+            improve,
+            Command::ImproveTile {
+                builder: unit,
+                plot: next_plot,
+                improvement: "farm".into(),
+            }
+        );
+        game.execute(geneva, improve).unwrap();
+        assert!(game.game.units.get(unit).is_none());
+        assert!(
+            game.game
+                .board
+                .get(next_plot)
+                .unwrap()
+                .improvement
+                .as_ref()
+                .is_some_and(|farm| farm.kind == "farm")
+        );
+    }
 }
 
 fn purchases_with_previous_city_build_threat(
@@ -404,6 +533,10 @@ fn retained_contracts_can_retry_purchases(
         BuilderFunding::Purchase { threatened: true }
     ));
     training_started(&mut game, city, Q8);
-    assert!(begin_activation(rules, &mut game, owner).is_empty());
+    assert!(
+        begin_activation(rules, &mut game, owner)
+            .pending_requests
+            .is_empty()
+    );
     assert!(purchase_order(&game, city).is_none());
 }

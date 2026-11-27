@@ -1,7 +1,9 @@
 //! Stock City-State Builder requests issued by a city's improvement planner.
 
 mod economy;
+mod food_curve;
 
+use self::food_curve::{FoodCurve, FoodGrowth};
 use super::opening_combat::city_state_build_combat;
 use crate::{
     action_space::Availability,
@@ -41,11 +43,9 @@ impl CityImprovements {
     }
 
     fn prune(&mut self, city: CityId) {
-        if self
-            .cities
-            .get(&city)
-            .is_some_and(|state| state.rated_order.is_none() && state.improvement.is_none())
-        {
+        if self.cities.get(&city).is_some_and(|state| {
+            state.rated_order.is_none() && state.improvement.is_none() && state.food_curve.is_none()
+        }) {
             self.cities.remove(&city);
         }
     }
@@ -73,6 +73,7 @@ impl CityImprovements {
                 && planner.rated_order.as_ref().is_none_or(|rating| {
                     rating.owner == city.owner && city.production.as_ref() == Some(&rating.item)
                 })
+                && planner.food_curve.as_ref().is_none_or(FoodCurve::valid)
                 && planner.improvement.as_ref().is_none_or(|plan| {
                     plan.owner == city.owner
                         && game.board.get(plan.plot).is_some()
@@ -96,6 +97,8 @@ struct CityPlanner {
     rated_order: Option<RatedOrder>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     improvement: Option<ImprovementPlan>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    food_curve: Option<FoodCurve>,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -374,16 +377,17 @@ fn score_plot(
     city: CityId,
     plot: PlotId,
     charge_cost_q8: i64,
+    housing_value_q8: Option<i64>,
 ) -> Option<i64> {
     let state = game.cities.get(city)?;
     let tile = game.board.get(plot)?;
     let farm = rules.improvements.get("farm")?;
-    // The verified early valuation covers flat, resource-free Farm sites.
-    // Housing, resources, and other feature combinations can change the ranking.
+    // Later valuations cover flat, resource-free Farm sites without a feature to clear.
     if tile.hills
         || !matches!(tile.terrain, Terrain::Grassland | Terrain::Plains)
         || workers::revealed_resource(rules, game, state.owner, tile).is_some()
         || !matches!(tile.feature, None | Some(Feature::Woods))
+        || housing_value_q8.is_some() && tile.feature.is_some()
     {
         return None;
     }
@@ -397,7 +401,7 @@ fn score_plot(
         u32::try_from(Q8 * 3 + weighted(farm.yields)).ok()?,
         speed,
     );
-    let mut value = gross - charge_cost_q8;
+    let mut value = gross + housing_value_q8.unwrap_or_default() - charge_cost_q8;
     if let Some(feature) = feature_to_clear(game, plot) {
         if !crate::congress::feature_clear_allowed(game, feature) {
             return None;
@@ -429,18 +433,38 @@ fn pick_improvement(
     game: &Game,
     city: CityId,
     state: &City,
+    housing_value_q8: Option<i64>,
 ) -> Option<(PlotId, ImprovementKind, i64)> {
     let builder = Production::Unit(BUILDER.into());
     let cost = query::production_cost_in_city(rules, game, city, &builder)?;
-    let charges = i32::try_from(rules.units.get(BUILDER)?.charges).ok()?;
-    let charge_cost_q8 = i64::from(cost.checked_div(charges)?.checked_div(100)?) * Q8;
+    let mut charges = rules.units.get(BUILDER)?.charges;
+    if housing_value_q8.is_some() {
+        let player = game.players.get(state.owner)?;
+        if player.civics.contains("feudalism") || player.technologies.contains("replaceable_parts")
+        {
+            return None;
+        }
+        charges = charges
+            .saturating_add(crate::ordinary_content::builder_charges(
+                rules,
+                game,
+                state.owner,
+            ))
+            .saturating_add(crate::ordinary_content::trained_builder_charges(
+                rules,
+                game,
+                state.owner,
+            ))
+            .max(1);
+    }
+    let charge_cost_q8 = i64::from(cost / 100).checked_div(i64::from(charges))? * Q8;
     let farm = game.improvement_kind_for_key("farm");
     let mut best = None;
     for plot in city_economy::stock_city_plots(&game.board, state.plot) {
         if !plot_is_available(rules, game, city, state, plot, &farm) {
             continue;
         }
-        if let Some(value) = score_plot(rules, game, city, plot, charge_cost_q8)
+        if let Some(value) = score_plot(rules, game, city, plot, charge_cost_q8, housing_value_q8)
             && best.is_none_or(|(_, prior)| value > prior)
         {
             best = Some((plot, value));
@@ -449,82 +473,139 @@ fn pick_improvement(
     best.map(|(plot, value)| (plot, farm, value))
 }
 
+fn opening_check(turn: u32, city: &City) -> bool {
+    city.founder == city.owner && turn == city.founded_turn.saturating_add(1)
+}
+
 /// The first full activation uses the empty Housing curve seeded at founding.
 /// Its improvement request participates in the next activation.
-pub(crate) fn finish_activation(rules: &Ruleset, game: &mut Game, owner: PlayerId) {
+pub(crate) fn finish_opening_activation(rules: &Ruleset, game: &mut Game, owner: PlayerId) {
     if !stock_city_states(rules, game, owner) {
         return;
     }
     let cities = game.players.get(owner).unwrap().cities.clone();
     for city in cities {
-        let Some(state) = game.cities.get(city).filter(|state| {
-            state.owner == owner
-                && state.founder == owner
-                && game.turn == state.founded_turn.saturating_add(1)
-        }) else {
-            continue;
-        };
         if game
-            .systems
-            .npc
-            .city_state_improvements
             .cities
-            .get(&city)
-            .is_some_and(|plan| plan.improvement.is_some())
+            .get(city)
+            .is_some_and(|state| state.owner == owner && opening_check(game.turn, state))
         {
-            continue;
+            plan_improvement(rules, game, owner, city, None);
         }
-        let Some((plot, improvement, value)) = pick_improvement(rules, game, city, state) else {
-            continue;
-        };
-        let Some(request) = BuilderRequest::new(game.turn, value) else {
-            continue;
-        };
-        let builder = matching_builder(rules, game, owner, plot).map_or(
-            BuilderContract::Requested(request),
-            BuilderContract::Assigned,
-        );
-        let prev = game.systems.npc.city_state_improvements.cities.get(&city);
-        let clear = matches!(builder, BuilderContract::Requested(_))
-            && request.can_override(
-                state,
-                game.turn,
-                prev.and_then(|plan| plan.rated_order.as_ref()),
-            );
-        if clear {
-            production::retire_active(rules, game, city);
-            game.cities
-                .get_mut(city)
-                .unwrap()
-                .production_bank
-                .queue
-                .clear();
+    }
+}
+
+fn plan_improvement(
+    rules: &Ruleset,
+    game: &mut Game,
+    owner: PlayerId,
+    city: CityId,
+    food_growth: Option<&FoodGrowth>,
+) {
+    let Some(state) = game.cities.get(city).filter(|state| state.owner == owner) else {
+        return;
+    };
+    let prev = game.systems.npc.city_state_improvements.cities.get(&city);
+    if prev.is_some_and(|plan| plan.improvement.is_some()) {
+        return;
+    }
+    let housing_value_q8 = match food_growth {
+        Some(food) => {
+            let Some(curve) = prev.and_then(|plan| plan.food_curve.as_ref()) else {
+                return;
+            };
+            Some(curve.farm_housing_value(food))
         }
-        game.systems
-            .npc
-            .city_state_improvements
-            .cities
-            .entry(city)
-            .or_default()
-            .improvement = Some(ImprovementPlan {
-            owner,
-            plot,
-            improvement,
-            builder,
-        });
+        None => None,
+    };
+    let Some((plot, improvement, value)) =
+        pick_improvement(rules, game, city, state, housing_value_q8)
+    else {
+        return;
+    };
+    let Some(request) = BuilderRequest::new(game.turn, value) else {
+        return;
+    };
+    let builder = matching_builder(rules, game, owner, plot).map_or(
+        BuilderContract::Requested(request),
+        BuilderContract::Assigned,
+    );
+    if food_growth.is_none()
+        && matches!(builder, BuilderContract::Requested(_))
+        && request.can_override(
+            state,
+            game.turn,
+            prev.and_then(|plan| plan.rated_order.as_ref()),
+        )
+    {
+        production::retire_active(rules, game, city);
+        game.cities
+            .get_mut(city)
+            .unwrap()
+            .production_bank
+            .queue
+            .clear();
+    }
+    game.systems
+        .npc
+        .city_state_improvements
+        .cities
+        .entry(city)
+        .or_default()
+        .improvement = Some(ImprovementPlan {
+        owner,
+        plot,
+        improvement,
+        builder,
+    });
+}
+
+#[derive(Default)]
+pub(crate) struct ImprovementActivation {
+    pub(crate) pending_requests: Vec<CityId>,
+    unplanned_cities: Vec<CityId>,
+    cities: Vec<CityId>,
+}
+
+impl ImprovementActivation {
+    pub(crate) fn check_for_improvements(self, rules: &Ruleset, game: &mut Game, owner: PlayerId) {
+        for city in self.cities {
+            let Some(state) = game.cities.get(city).filter(|state| state.owner == owner) else {
+                continue;
+            };
+            let food = FoodGrowth::read(rules, game, city, state);
+            if self.unplanned_cities.contains(&city) {
+                plan_improvement(rules, game, owner, city, Some(&food));
+            }
+            game.systems
+                .npc
+                .city_state_improvements
+                .cities
+                .entry(city)
+                .or_default()
+                .food_curve = Some(food.project());
+        }
     }
 }
 
 /// Visit each existing improvement plan once, before the Economic AI considers
 /// its pending Builder contracts. A selected Builder is an in-progress request.
-pub(crate) fn begin_activation(rules: &Ruleset, game: &mut Game, owner: PlayerId) -> Vec<CityId> {
+pub(crate) fn begin_activation(
+    rules: &Ruleset,
+    game: &mut Game,
+    owner: PlayerId,
+) -> ImprovementActivation {
+    let mut activation = ImprovementActivation::default();
     if !stock_city_states(rules, game, owner) {
-        return Vec::new();
+        return activation;
     }
     settle_savings(game, owner);
-    let cities = game.players.get(owner).unwrap().cities.clone();
+    activation.cities = game.players.get(owner).unwrap().cities.clone();
     let mut requests = Vec::new();
-    for city in cities {
+    for &city in &activation.cities {
+        let Some(state) = game.cities.get(city) else {
+            continue;
+        };
         let Some(plan) = game
             .systems
             .npc
@@ -533,9 +614,10 @@ pub(crate) fn begin_activation(rules: &Ruleset, game: &mut Game, owner: PlayerId
             .get(&city)
             .and_then(|state| state.improvement.as_ref())
         else {
-            continue;
-        };
-        let Some(state) = game.cities.get(city) else {
+            // A live plan blocks this check even if it retires later this activation.
+            if !opening_check(game.turn, state) {
+                activation.unplanned_cities.push(city);
+            }
             continue;
         };
         let builder_is_selected = state.production.as_ref().is_some_and(is_builder);
@@ -586,7 +668,8 @@ pub(crate) fn begin_activation(rules: &Ruleset, game: &mut Game, owner: PlayerId
             .builder = updated;
     }
     requests.sort_by_key(|&(priority, _)| priority);
-    requests.into_iter().map(|(_, city)| city).collect()
+    activation.pending_requests = requests.into_iter().map(|(_, city)| city).collect();
+    activation
 }
 
 pub(crate) fn purchase_order(game: &Game, city: CityId) -> Option<Command> {

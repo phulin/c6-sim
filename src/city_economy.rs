@@ -978,7 +978,7 @@ fn growth_threshold_at_speed(population: u32, speed: u32) -> i32 {
     whole_food * 100
 }
 
-fn growth_threshold_q8(population: u32, speed: u32) -> i32 {
+pub(crate) fn growth_threshold_q8(population: u32, speed: u32) -> i32 {
     let n = population.saturating_sub(1);
     let unit = i128::from(FoodBank::UNITS_PER_FOOD);
     let linear = (15 + 8 * i128::from(n)) * unit;
@@ -1009,6 +1009,10 @@ pub fn growth_percent(rules: &Ruleset, game: &Game, city: CityId) -> i32 {
     let unit = i128::from(FoodBank::UNITS_PER_FOOD);
     (base * i128::from(factors.housing) * i128::from(factors.loyalty) / (unit * unit))
         .min(i128::from(i32::MAX)) as i32
+}
+
+pub(crate) fn growth_multiplier_q8(rules: &Ruleset, game: &Game, city: CityId, data: &City) -> i32 {
+    GrowthFactors::new(rules, game, city, data).apply(FoodBank::UNITS_PER_FOOD)
 }
 
 struct GrowthFactors {
@@ -1094,6 +1098,10 @@ impl FoodBalance {
 
     pub(crate) fn is_starving(&self) -> bool {
         self.0 < 0
+    }
+
+    pub(crate) fn raw_q8(self) -> i32 {
+        self.0
     }
 
     fn whole_food_needed(self) -> i64 {
