@@ -967,7 +967,17 @@ fn reinforcement_fixture() -> (Simulator, CityId, PlayerId) {
     let cities = sim.game.players.get(OUTGOING).unwrap().cities.clone();
     // Stock cities draw a border nomination on activation. Occupy the remaining
     // frontier so the fixture isolates the reinforcement draws.
-    for plot in sim.game.board.neighbors(REINFORCEMENT_CENTER) {
+    let frontier: std::collections::BTreeSet<_> = sim
+        .game
+        .cities
+        .get(city)
+        .unwrap()
+        .territory
+        .iter()
+        .flat_map(|&plot| sim.game.board.neighbors(plot))
+        .filter(|&plot| sim.game.board.get(plot).unwrap().owner.is_none())
+        .collect();
+    for plot in frontier {
         sim.game.board.get_mut(plot).unwrap().owner = Some(OUTGOING);
         sim.game
             .cities
