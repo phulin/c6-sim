@@ -278,7 +278,7 @@ fn shipwreck_firsts_dedication_artifact_boost_charges_and_rng_resume() {
     site(&mut sim, PlotId(150), SiteKind::Shipwreck);
     let old_score = sim.game.players.get(actor).unwrap().era_score;
     let mut expected_rng = sim.game.rng.clone();
-    for index in 0..3 {
+    for index in 0..3u8 {
         let plot = PlotId(100 + u32::from(index));
         *sim.game.board.get_mut(plot).unwrap() = Plot {
             terrain: Terrain::Coast,
