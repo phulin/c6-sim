@@ -342,19 +342,25 @@ pub(crate) fn on_gp_points_delta(
         if c.resolved || c.deadline <= game.turn || !c.members.contains(&actor) {
             continue;
         }
-        let increment = if stock_ruleset
-            && c.kind == ScoredKind::WorldsFair
-            && state.is_stock_scored(index, c.kind)
-        {
-            scoring::stock_worlds_fair_score(class, whole_points)
-        } else {
-            // ScoreEvent uses whole game units. Convert credited hundredths to thousandths here.
-            let weight = c
+        let stock = stock_ruleset && state.is_stock_scored(index, c.kind);
+        let increment = match (stock, c.kind) {
+            (true, ScoredKind::WorldsFair) => scoring::stock_worlds_fair_score(class, whole_points),
+            (true, ScoredKind::NobelPhysics | ScoredKind::NobelLiterature) => c
                 .kind
-                .event_score(ScoreEvent::GreatPersonPoints { class, points: 1 });
-            i64::from(hundredths.max(0))
-                .saturating_mul(10)
-                .saturating_mul(weight)
+                .event_score(ScoreEvent::GreatPersonPoints {
+                    class,
+                    points: whole_points,
+                })
+                .saturating_mul(1000),
+            _ => {
+                // ScoreEvent uses whole game units. Convert credited hundredths to thousandths.
+                let weight = c
+                    .kind
+                    .event_score(ScoreEvent::GreatPersonPoints { class, points: 1 });
+                i64::from(hundredths.max(0))
+                    .saturating_mul(10)
+                    .saturating_mul(weight)
+            }
         };
         if increment > 0 {
             let score = state.scored[index].scores.entry(actor).or_default();

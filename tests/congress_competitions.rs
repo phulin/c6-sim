@@ -187,7 +187,7 @@ fn finish(rules: &Ruleset, game: &mut Game) {
     c::on_round(rules, game);
 }
 
-fn complete(rules: &Ruleset, game: &mut Game, city: CityId, project: &str) {
+fn complete_project(rules: &Ruleset, game: &mut Game, city: CityId, project: &str) {
     production::select(rules, game, city, Production::Project(project.into())).unwrap();
     let cost = rules.projects[project].cost;
     production::add(rules, game, city, cost).unwrap();
@@ -197,6 +197,10 @@ fn complete(rules: &Ruleset, game: &mut Game, city: CityId, project: &str) {
         city,
         &mut vec![]
     ));
+}
+
+fn complete(rules: &Ruleset, game: &mut Game, city: CityId, project: &str) {
+    complete_project(rules, game, city, project);
     let actor = game.cities.get(city).unwrap().owner;
     let mut sim = c6_sim::Simulator {
         rules: std::sync::Arc::new(rules.clone()),
@@ -933,16 +937,6 @@ fn stock_worlds_fair_truncates_each_project_credit_after_the_balance_clamp() {
     let city = game.players.get(actor).unwrap().cities[0];
     district(&mut game, city, "campus", &[]);
     let key = "campus_research_grants";
-    let complete_grant = |rules: &Ruleset, game: &mut Game| {
-        production::select(rules, game, city, Production::Project(key.into())).unwrap();
-        production::add(rules, game, city, rules.projects[key].cost).unwrap();
-        assert!(engine::complete_city_production(
-            rules,
-            game,
-            city,
-            &mut Vec::new()
-        ));
-    };
     let project = rules.projects.get_mut(key).unwrap();
     project.district_economy = None;
     project.great_person_class = Some("scientist".into());
@@ -956,7 +950,7 @@ fn stock_worlds_fair_truncates_each_project_credit_after_the_balance_clamp() {
     assert_eq!(game.systems.congress.scored[0].deadline, game.turn + 30);
 
     for balance in [75, 150] {
-        complete_grant(&rules, &mut game);
+        complete_project(&rules, &mut game, city, key);
         assert_eq!(
             game.players.get(actor).unwrap().great_people_points["scientist"],
             balance
@@ -967,7 +961,7 @@ fn stock_worlds_fair_truncates_each_project_credit_after_the_balance_clamp() {
     let mut replay: Game = serde_json::from_str(&serde_json::to_string(&game).unwrap()).unwrap();
     rules.projects.get_mut(key).unwrap().great_person_points = 150;
     for state in [&mut game, &mut replay] {
-        complete_grant(&rules, state);
+        complete_project(&rules, state, city, key);
         assert_eq!(
             state.players.get(actor).unwrap().great_people_points["scientist"],
             300
@@ -980,7 +974,7 @@ fn stock_worlds_fair_truncates_each_project_credit_after_the_balance_clamp() {
                 "scientist": {"hundredths": i32::MAX - 100, "remainder": 25},
             }))
             .unwrap();
-        complete_grant(&rules, state);
+        complete_project(&rules, state, city, key);
         assert_eq!(
             state.players.get(actor).unwrap().great_people_points["scientist"],
             i32::MAX
@@ -1182,7 +1176,7 @@ fn stock_worlds_fair_ignores_alfred_nobel_and_spent_points() {
 }
 
 #[test]
-fn gp_income_filters_nobel_classes_and_fair_adds_free_points_to_each_class() {
+fn worlds_fair_adds_free_points_to_each_class() {
     let (rules, mut game) = fixture();
     let actor = PlayerId(0);
     let city = game.players.get(actor).unwrap().cities[0];
@@ -1229,12 +1223,100 @@ fn gp_income_filters_nobel_classes_and_fair_adds_free_points_to_each_class() {
         culture::patronage_cost(&game, actor, engineer)
             < culture::patronage_cost(&baseline, actor, engineer)
     );
+}
+
+#[test]
+fn stock_nobel_physics_and_literature_score_whole_points_per_award() {
+    let actor = PlayerId(0);
+    let key = "campus_research_grants";
+    for (kind, qualifying) in [
+        (
+            ScoredKind::NobelPhysics,
+            [Class::Engineer, Class::Merchant, Class::Scientist],
+        ),
+        (
+            ScoredKind::NobelLiterature,
+            [Class::Writer, Class::Artist, Class::Musician],
+        ),
+    ] {
+        let (mut rules, mut game) = fixture();
+        let player = game.players.get_mut(actor).unwrap();
+        let city = player.cities[0];
+        player.technologies.insert("writing".into());
+        district(&mut game, city, "campus", &[]);
+        let project = rules.projects.get_mut(key).unwrap();
+        project.district_economy = None;
+        project.great_person_class = Some(qualifying[0].key().into());
+        project.great_person_points = 75;
+        start(&rules, &mut game, kind);
+
+        for balance in [75, 150] {
+            complete_project(&rules, &mut game, city, key);
+            assert_eq!(
+                game.players.get(actor).unwrap().great_people_points[qualifying[0].key()],
+                balance
+            );
+            assert_eq!(game.systems.congress.scored[0].scores[&actor], 0);
+        }
+
+        rules.projects.get_mut(key).unwrap().great_person_points = 275;
+        let mut score = 0;
+        for class in Class::ALL {
+            let project = rules.projects.get_mut(key).unwrap();
+            project.great_person_class = Some(class.key().into());
+            let before = game
+                .players
+                .get(actor)
+                .unwrap()
+                .great_people_points
+                .get_class(class)
+                .copied()
+                .unwrap_or_default();
+            complete_project(&rules, &mut game, city, key);
+            assert_eq!(
+                game.players.get(actor).unwrap().great_people_points[class.key()],
+                before + 275
+            );
+            if qualifying.contains(&class) {
+                score += 2_000;
+            }
+            assert_eq!(game.systems.congress.scored[0].scores[&actor], score);
+        }
+        let nonmember = PlayerId(3);
+        c::on_gp_points(&mut game, nonmember, qualifying[0], 275);
+        assert!(
+            !game.systems.congress.scored[0]
+                .scores
+                .contains_key(&nonmember)
+        );
+
+        game.turn += 1;
+        c::on_round(&rules, &mut game);
+        assert_eq!(game.systems.congress.scored[0].scores[&actor], 6_000);
+        finish(&rules, &mut game);
+        assert!(game.systems.congress.scored[0].resolved);
+        c::on_gp_points(&mut game, actor, qualifying[0], 275);
+        assert_eq!(game.systems.congress.scored[0].scores[&actor], 6_000);
+    }
+}
+
+#[test]
+fn authored_nobel_physics_and_literature_keep_fractional_scoring() {
+    let actor = PlayerId(0);
     for (kind, included, excluded) in [
         (ScoredKind::NobelPhysics, Class::Scientist, Class::Writer),
         (ScoredKind::NobelLiterature, Class::Writer, Class::Engineer),
     ] {
-        let (rules, mut game) = fixture();
-        start(&rules, &mut game, kind);
+        let (_, mut game) = fixture();
+        game.systems.congress.scored.push(c::ScoredCompetition {
+            kind,
+            opened: game.turn,
+            deadline: game.turn + 30,
+            members: vec![actor],
+            scores: BTreeMap::from([(actor, 0)]),
+            last_scored_turn: game.turn,
+            resolved: false,
+        });
         c::on_gp_points(&mut game, actor, included, 123);
         c::on_gp_points(&mut game, actor, excluded, 456);
         c::on_gp_points(&mut game, PlayerId(3), included, 999);
