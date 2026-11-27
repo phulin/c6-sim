@@ -372,6 +372,7 @@ fn required_orders(view: &PlayerView<'_>) -> Vec<Command> {
         obligations.iter().filter_map(|need| match need {
             Obligation::Defection(city) => view.defection_options(*city),
             Obligation::GreatPerson(class) => view.reserved_great_person_options(*class),
+            Obligation::ArtifactOrigin => view.artifact_origin_options(),
             _ => None,
         }),
         sample,
@@ -504,6 +505,8 @@ fn residual_domain_orders(view: &PlayerView<'_>) -> Vec<Command> {
             | Culture::CreateCorporation { .. } => 3,
             Culture::MoveWork { .. } | Culture::SwapWorks { .. } => 4,
             Culture::Excavate { .. }
+            | Culture::Dig { .. }
+            | Culture::ChooseArtifactOrigin { .. }
             | Culture::FoundPark { .. }
             | Culture::BuildIndustry { .. } => 5,
         };

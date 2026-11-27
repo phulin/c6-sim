@@ -157,6 +157,7 @@ pub enum Obligation {
     Civic,
     Production(CityId),
     GreatPerson(crate::culture::Class),
+    ArtifactOrigin,
 }
 
 /// Higher priorities take precedence when several decisions are pending.
@@ -253,6 +254,12 @@ impl Obligation {
                     },
                 )),
             ) => a == class,
+            (
+                Self::ArtifactOrigin,
+                Command::System(S::Culture(crate::culture::Command::ChooseArtifactOrigin {
+                    ..
+                })),
+            ) => true,
             (
                 Self::Dedication,
                 Command::System(S::Environment(crate::environment::Command::ChooseDedication {

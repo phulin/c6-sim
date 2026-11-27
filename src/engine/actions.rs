@@ -108,6 +108,7 @@ pub(super) enum PreparedAction<'r, C> {
     ActivateGreatPerson(crate::culture::PersonActivation),
     RelocateGreatWork(crate::culture::WorkRelocation),
     Excavate(crate::culture::Excavation),
+    ChooseArtifactOrigin(crate::culture::ArtifactOriginSelection),
     PurchaseNaturalist(crate::culture::NaturalistPurchase),
     DesignateNationalPark(crate::culture::ParkDesignation),
     SelectResearch(research::SelectionPlan),
@@ -1048,17 +1049,19 @@ fn prepare_admitted<'r, C: Borrow<Command>>(
             return crate::culture::WorkRelocation::prepare(game, actor, cmd)
                 .map(PreparedAction::RelocateGreatWork);
         }
-        Command::System(SystemCommand::Culture(crate::culture::Command::Excavate {
-            unit,
-            site,
-            origin,
-            to,
-        })) => {
+        Command::System(SystemCommand::Culture(
+            command @ (crate::culture::Command::Excavate { .. }
+            | crate::culture::Command::Dig { .. }),
+        )) => {
             require(p.alive, "player eliminated")?;
-            return crate::culture::Excavation::prepare(
-                rules, game, actor, *unit, *site, *origin, to,
-            )
-            .map(PreparedAction::Excavate);
+            return crate::culture::Excavation::prepare(rules, game, actor, command)
+                .map(PreparedAction::Excavate);
+        }
+        Command::System(SystemCommand::Culture(
+            crate::culture::Command::ChooseArtifactOrigin { origin },
+        )) => {
+            return crate::culture::ArtifactOriginSelection::prepare(rules, game, actor, *origin)
+                .map(PreparedAction::ChooseArtifactOrigin);
         }
         Command::System(SystemCommand::Culture(crate::culture::Command::PurchaseNaturalist {
             city,
@@ -1174,6 +1177,11 @@ pub(crate) fn obligations(
     out.extend(
         crate::culture::reserved_recruitments(rules, game, actor).map(Obligation::GreatPerson),
     );
+    if rules.id == STOCK_RULESET_ID
+        && crate::culture::pending_artifact_choice(game, actor).is_some()
+    {
+        out.push(Obligation::ArtifactOrigin);
+    }
     out.extend(
         game.systems
             .diplomacy
@@ -1391,6 +1399,9 @@ pub(super) fn apply(
             events.extend(plan.apply(rules, game));
         }
         PreparedAction::Excavate(plan) => {
+            events.extend(plan.apply(rules, game));
+        }
+        PreparedAction::ChooseArtifactOrigin(plan) => {
             events.extend(plan.apply(rules, game));
         }
         PreparedAction::PurchaseNaturalist(plan) => {

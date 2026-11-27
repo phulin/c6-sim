@@ -2,8 +2,8 @@ use super::PlayerView;
 use crate::{
     action_space::{ActionFamily, Availability, Family},
     culture::{
-        self, ArtifactProvenance, Command, DecisionChoice, DecisionScope, Decisions, PersonKey,
-        PersonLocation, Site,
+        self, ArtifactChoice, ArtifactProvenance, Command, DecisionChoice, DecisionScope,
+        Decisions, PersonKey, PersonLocation, Site,
     },
     engine::{Command as EngineCommand, Obligation},
     ids::{CityId, PlayerId, PlotId, UnitId},
@@ -139,6 +139,33 @@ impl PlayerView<'_> {
     /// One visible archaeological site revealed by the actor's civics.
     pub fn archaeology_site(&self, plot: PlotId) -> Option<&Site> {
         culture::visible_site(self.game, self.player, plot)
+    }
+
+    /// The actor's next Artifact choice, in the Archaeologists' owner-local slot order.
+    pub fn pending_artifact_choice(&self) -> Option<ArtifactChoice> {
+        culture::pending_artifact_choice(self.game, self.actor)
+    }
+
+    /// Selectable origins for the actor's next Artifact choice.
+    pub fn artifact_origin_options(&self) -> Option<Family> {
+        let need = Obligation::ArtifactOrigin;
+        if !self.obligations().contains(&need) {
+            return None;
+        }
+        let choice = self.pending_artifact_choice()?;
+        let commands: Vec<_> = self
+            .culture_options(DecisionScope::Unit(choice.unit))
+            .into_iter()
+            .filter_map(|candidate| {
+                matches!(candidate.command, Command::ChooseArtifactOrigin { .. })
+                    .then_some(candidate.command)
+            })
+            .collect();
+        (!commands.is_empty()).then_some(Family {
+            choices: ActionFamily::Culture(commands),
+            availability: Availability::Known,
+            resolves: vec![need],
+        })
     }
 
     /// The actor's recurring Tourism, in hundredths, before rival modifiers.

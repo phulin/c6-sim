@@ -89,20 +89,20 @@ fn site(sim: &mut Simulator, plot: PlotId, kind: SiteKind) {
         },
     );
 }
-fn dig(unit: UnitId, plot: PlotId, city: CityId, index: u8) -> Dig {
-    Dig::Excavate {
-        unit,
-        site: plot,
-        origin: PlayerId(1),
-        to: Slot {
-            city,
-            building: "archaeological_museum".into(),
-            index,
-        },
-    }
+fn dig(unit: UnitId, plot: PlotId) -> Dig {
+    Dig::Dig { unit, site: plot }
+}
+fn choose(sim: &mut Simulator, actor: PlayerId, origin: PlayerId) {
+    sim.execute(
+        actor,
+        Command::System(c6_sim::systems::SystemCommand::Culture(
+            Dig::ChooseArtifactOrigin { origin },
+        )),
+    )
+    .unwrap();
 }
 fn has_choice(sim: &Simulator, command: &Dig) -> bool {
-    let Dig::Excavate { unit, .. } = command else {
+    let Dig::Dig { unit, .. } = command else {
         panic!("expected an excavation");
     };
     sim.player_view()
@@ -113,12 +113,12 @@ fn has_choice(sim: &Simulator, command: &Dig) -> bool {
 }
 #[test]
 fn borrowed_excavation_requires_a_current_civic_revealed_site() {
-    let (mut sim, city, unit, actor) = fixture();
+    let (mut sim, _, unit, actor) = fixture();
     configuration_fixture::repair(&mut sim, actor);
     let plot = sim.game.units.get(unit).unwrap().plot;
     site(&mut sim, plot, SiteKind::Antiquity);
     visibility::refresh_visibility(&sim.rules, &mut sim.game);
-    let order = dig(unit, plot, city, 0);
+    let order = dig(unit, plot);
     let command = Command::System(c6_sim::systems::SystemCommand::Culture(order.clone()));
     let compare = |sim: &Simulator, allowed| {
         let view = sim.player_view().unwrap();
@@ -240,21 +240,22 @@ fn move_to(sim: &mut Simulator, actor: PlayerId, unit: UnitId, plot: PlotId) {
 }
 fn excavation(
     sim: &mut Simulator,
-    city: CityId,
     unit: UnitId,
     actor: PlayerId,
     plot: PlotId,
-    index: u8,
 ) -> c6_sim::engine::Report {
     sim.game.active_player = actor;
     sim.game.units.get_mut(unit).unwrap().movement = c6_sim::MovementPoints::from_whole(2);
-    let command = dig(unit, plot, city, index);
+    let command = dig(unit, plot);
     assert!(has_choice(sim, &command));
-    sim.execute(
-        actor,
-        Command::System(c6_sim::systems::SystemCommand::Culture(command)),
-    )
-    .unwrap()
+    let report = sim
+        .execute(
+            actor,
+            Command::System(c6_sim::systems::SystemCommand::Culture(command)),
+        )
+        .unwrap();
+    choose(sim, actor, PlayerId(1));
+    report
 }
 fn diplomacy(sim: &mut Simulator, actor: PlayerId, cmd: d::Command) {
     sim.game.active_player = actor;
@@ -327,8 +328,20 @@ fn real_foreign_digs_acceptance_rewards_and_retirement_are_once_only() {
     let (mut sim, city, unit, actor, plot) = foreign();
     grant(&mut sim, PlayerId(1), actor);
     move_to(&mut sim, actor, unit, plot);
-    let rng = sim.game.rng.clone();
-    let report = excavation(&mut sim, city, unit, actor, plot, 0);
+    let mut rng = sim.game.rng.clone();
+    rng.gameplay.below(5).unwrap();
+    sim.game.units.get_mut(unit).unwrap().movement = c6_sim::MovementPoints::from_whole(2);
+    let report = sim
+        .execute(
+            actor,
+            Command::System(c6_sim::systems::SystemCommand::Culture(dig(unit, plot))),
+        )
+        .unwrap();
+    assert_eq!(sim.game.systems.diplomacy.incidents.len(), 1);
+    assert_eq!(sim.game.systems.diplomacy.incidents[0].victim, PlayerId(1));
+    assert_eq!(d::grievances(&sim.game, PlayerId(1), actor), 0);
+    assert_eq!(sim.game.systems.culture.works[0].origin, actor);
+    choose(&mut sim, actor, PlayerId(1));
     assert_eq!(report.events.first().unwrap(), "culture action completed");
     assert!(
         report
@@ -345,8 +358,10 @@ fn real_foreign_digs_acceptance_rewards_and_retirement_are_once_only() {
     assert_eq!(artifact.kind, culture::WorkKind::Artifact);
     assert_eq!(artifact.era, Era::Classical);
     assert_eq!(artifact.origin, PlayerId(1));
-    let Dig::Excavate { to, .. } = dig(unit, plot, city, 0) else {
-        unreachable!();
+    let to = Slot {
+        city,
+        building: "archaeological_museum".into(),
+        index: 0,
     };
     assert_eq!(artifact.location.slot(), Some(&to));
     assert_eq!(culture.archaeologist_museum.get(&unit), Some(&city));
@@ -363,9 +378,7 @@ fn real_foreign_digs_acceptance_rewards_and_retirement_are_once_only() {
     assert!(
         sim.execute(
             actor,
-            Command::System(c6_sim::systems::SystemCommand::Culture(dig(
-                unit, plot, city, 0
-            )))
+            Command::System(c6_sim::systems::SystemCommand::Culture(dig(unit, plot)))
         )
         .is_err()
     );
@@ -374,10 +387,10 @@ fn real_foreign_digs_acceptance_rewards_and_retirement_are_once_only() {
     roundtrip(&mut sim);
     respond(&mut sim, actor, 0, true);
     roundtrip(&mut sim);
-    for (index, expected) in [(1, 100), (2, 125)] {
+    for expected in [100, 125] {
         let next = next_site(&sim);
         fresh(&mut sim, unit, next);
-        excavation(&mut sim, city, unit, actor, next, index);
+        excavation(&mut sim, unit, actor, next);
         assert_eq!(d::grievances(&sim.game, PlayerId(1), actor), expected);
         roundtrip(&mut sim);
     }
@@ -395,7 +408,7 @@ fn real_foreign_digs_acceptance_rewards_and_retirement_are_once_only() {
 }
 #[test]
 fn entry_direction_current_revocation_and_failed_dig_are_atomic() {
-    let (mut sim, city, unit, actor, plot) = foreign();
+    let (mut sim, _, unit, actor, plot) = foreign();
     let move_cmd = Command::MoveUnit { unit, to: plot };
     assert!(sim.execute(actor, move_cmd.clone()).is_err());
     grant(&mut sim, actor, PlayerId(1));
@@ -403,7 +416,7 @@ fn entry_direction_current_revocation_and_failed_dig_are_atomic() {
     grant(&mut sim, PlayerId(1), actor);
     move_to(&mut sim, actor, unit, plot);
     sim.game.systems.diplomacy.treaties.clear();
-    let command = dig(unit, plot, city, 0);
+    let command = dig(unit, plot);
     assert!(!has_choice(&sim, &command));
     let before = serde_json::to_string(&sim.game).unwrap();
     assert!(
@@ -415,10 +428,14 @@ fn entry_direction_current_revocation_and_failed_dig_are_atomic() {
     );
     assert_eq!(before, serde_json::to_string(&sim.game).unwrap());
     grant(&mut sim, PlayerId(1), actor);
-    let mut invalid = command;
-    if let Dig::Excavate { origin, .. } = &mut invalid {
-        *origin = PlayerId(999);
-    }
+    sim.execute(
+        actor,
+        Command::System(c6_sim::systems::SystemCommand::Culture(command)),
+    )
+    .unwrap();
+    let invalid = Dig::ChooseArtifactOrigin {
+        origin: PlayerId(999),
+    };
     let before = serde_json::to_string(&sim.game).unwrap();
     assert!(
         sim.execute(
@@ -466,12 +483,12 @@ fn terracotta_is_owned_unit_permission_and_does_not_grant_other_civilians_access
     );
     sim.game.units.get_mut(unit).unwrap().kind = old_kind;
     move_to(&mut sim, actor, unit, plot);
-    excavation(&mut sim, city, unit, actor, plot, 0);
+    excavation(&mut sim, unit, actor, plot);
     assert_eq!(sim.game.systems.diplomacy.incidents.len(), 1);
 }
 #[test]
 fn territorial_owner_awareness_is_not_contact_or_artifact_origin() {
-    let (mut sim, city, unit, actor, plot) = foreign();
+    let (mut sim, _, unit, actor, plot) = foreign();
     grant(&mut sim, PlayerId(1), actor);
     for who in [actor, PlayerId(1)] {
         sim.game.players.get_mut(who).unwrap().met.clear();
@@ -479,15 +496,12 @@ fn territorial_owner_awareness_is_not_contact_or_artifact_origin() {
     move_to(&mut sim, actor, unit, plot);
     sim.game.active_player = actor;
     sim.game.units.get_mut(unit).unwrap().movement = c6_sim::MovementPoints::from_whole(2);
-    let mut command = dig(unit, plot, city, 0);
-    if let Dig::Excavate { origin, .. } = &mut command {
-        *origin = actor;
-    }
     sim.execute(
         actor,
-        Command::System(c6_sim::systems::SystemCommand::Culture(command)),
+        Command::System(c6_sim::systems::SystemCommand::Culture(dig(unit, plot))),
     )
     .unwrap();
+    choose(&mut sim, actor, actor);
     assert_eq!(sim.game.systems.culture.works[0].origin, actor);
     assert!(
         !sim.game
@@ -587,7 +601,7 @@ fn existing_permission_policy_applies_to_entry_and_dig_with_documented_incident_
         ("own", true, false),
         ("unowned", true, false),
     ] {
-        let (mut sim, city, unit, actor, plot) = foreign();
+        let (mut sim, _, unit, actor, plot) = foreign();
         match case {
             "pre_early_empire" => {
                 sim.game
@@ -647,7 +661,7 @@ fn existing_permission_policy_applies_to_entry_and_dig_with_documented_incident_
         );
         if allowed {
             move_to(&mut sim, actor, unit, plot);
-            excavation(&mut sim, city, unit, actor, plot, 0);
+            excavation(&mut sim, unit, actor, plot);
             assert_eq!(
                 !sim.game.systems.diplomacy.incidents.is_empty(),
                 incident,
@@ -724,17 +738,17 @@ fn terracotta_escort_checks_each_member_and_stale_border_observations_remain_con
 
 #[test]
 fn actual_refused_digs_allow_later_same_round_requests_without_stacking() {
-    let (mut sim, city, unit, actor, plot) = foreign();
+    let (mut sim, _, unit, actor, plot) = foreign();
     let victim = PlayerId(1);
     grant(&mut sim, victim, actor);
     move_to(&mut sim, actor, unit, plot);
-    excavation(&mut sim, city, unit, actor, plot, 0);
+    excavation(&mut sim, unit, actor, plot);
     request(&mut sim, actor, victim, PromiseKind::StopDigging);
     respond(&mut sim, actor, 0, false);
     roundtrip(&mut sim);
     let next = next_site(&sim);
     fresh(&mut sim, unit, next);
-    excavation(&mut sim, city, unit, actor, next, 1);
+    excavation(&mut sim, unit, actor, next);
     assert_eq!(d::grievances(&sim.game, victim, actor), 50);
     sim.game.active_player = victim;
     let req = Command::System(c6_sim::systems::SystemCommand::Diplomacy(
@@ -748,7 +762,7 @@ fn actual_refused_digs_allow_later_same_round_requests_without_stacking() {
     respond(&mut sim, actor, 1, false);
     let next = next_site(&sim);
     fresh(&mut sim, unit, next);
-    excavation(&mut sim, city, unit, actor, next, 2);
+    excavation(&mut sim, unit, actor, next);
     assert_eq!(d::grievances(&sim.game, victim, actor), 100);
     assert_eq!(sim.game.systems.diplomacy.promises[0].offenses, 1);
     assert_eq!(sim.game.systems.diplomacy.promises[1].offenses, 1);
@@ -758,37 +772,35 @@ fn actual_refused_digs_allow_later_same_round_requests_without_stacking() {
 #[test]
 fn excavation_prerequisite_failures_preserve_full_game_and_rng() {
     for failure in [
-        "slot",
-        "occupied slot",
+        "occupied museum",
         "home",
         "charge",
         "movement",
         "site",
         "revelation",
         "visibility",
-        "origin",
         "closed borders",
     ] {
         let (mut sim, city, unit, actor, plot) = foreign();
         grant(&mut sim, PlayerId(1), actor);
         move_to(&mut sim, actor, unit, plot);
         sim.game.units.get_mut(unit).unwrap().movement = c6_sim::MovementPoints::from_whole(2);
-        let mut cmd = dig(unit, plot, city, 0);
+        let cmd = dig(unit, plot);
         match failure {
-            "slot" => {
-                if let Dig::Excavate { to, .. } = &mut cmd {
-                    to.index = 99;
-                }
-            }
-            "occupied slot" => {
-                if let Dig::Excavate { to, .. } = &cmd {
+            "occupied museum" => {
+                for index in 0..3 {
                     sim.game.systems.culture.works.push(culture::Work {
                         name: "Occupied".into(),
                         creator: "other site".into(),
                         kind: culture::WorkKind::Artifact,
                         era: Era::Ancient,
                         origin: actor,
-                        location: to.clone().into(),
+                        location: Slot {
+                            city,
+                            building: "archaeological_museum".into(),
+                            index,
+                        }
+                        .into(),
                     });
                 }
             }
@@ -819,11 +831,6 @@ fn excavation_prerequisite_failures_preserve_full_game_and_rng() {
                     .unwrap()
                     .visible
                     .remove(&plot);
-            }
-            "origin" => {
-                if let Dig::Excavate { origin, .. } = &mut cmd {
-                    *origin = PlayerId(999);
-                }
             }
             "closed borders" => {
                 sim.game.systems.diplomacy.treaties.clear();
@@ -961,10 +968,10 @@ fn finish_activation(sim: &mut Simulator) {
 }
 #[test]
 fn dig_pending_request_resume_and_real_end_turn_do_not_choose_a_response() {
-    let (mut sim, city, unit, actor, plot) = foreign();
+    let (mut sim, _, unit, actor, plot) = foreign();
     grant(&mut sim, PlayerId(1), actor);
     move_to(&mut sim, actor, unit, plot);
-    excavation(&mut sim, city, unit, actor, plot, 0);
+    excavation(&mut sim, unit, actor, plot);
     roundtrip(&mut sim); // Extracted state before request.
     request(&mut sim, actor, PlayerId(1), PromiseKind::StopDigging);
     roundtrip(&mut sim);

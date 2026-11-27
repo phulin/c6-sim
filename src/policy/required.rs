@@ -113,6 +113,9 @@ impl RandomPolicy {
                 GreatPerson(class) => view
                     .reserved_great_person_options(*class)
                     .map(RequiredFamily::System),
+                Obligation::ArtifactOrigin => {
+                    view.artifact_origin_options().map(RequiredFamily::System)
+                }
                 _ => None,
             }
         }));

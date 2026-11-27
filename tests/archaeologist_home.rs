@@ -230,39 +230,123 @@ fn final_dig_is_home_only_and_preserves_external_origin_and_snapshot() {
         .unwrap()
         .visible
         .insert(plot);
+    let other = PlayerId(1);
+    let provenance = culture::ArtifactProvenance {
+        artifact_type: culture::ArtifactType::LandBattle,
+        actor: culture::ArtifactOrigin {
+            civilization: actor,
+            era: Era::Classical,
+        },
+        target: Some(culture::ArtifactOrigin {
+            civilization: other,
+            era: Era::Medieval,
+        }),
+    };
     sim.game.systems.culture.sites.insert(
         plot,
         culture::Site {
             kind: culture::SiteKind::Antiquity,
             era: Era::Classical,
-            civilizations: vec![PlayerId(1), actor],
-            provenance: None,
+            civilizations: vec![actor, other],
+            provenance: Some(provenance),
         },
     );
-    let invalid = Culture::Excavate {
+    let order = |command| Command::System(c6_sim::systems::SystemCommand::Culture(command));
+    let dig = order(Culture::Dig {
         unit: id,
         site: plot,
-        origin: PlayerId(1),
-        to: Slot {
-            city,
-            building: "palace".into(),
-            index: 0,
-        },
-    };
-    assert!(culture::validate(&sim.rules, &sim.game, actor, &invalid).is_err());
+    });
+    let select = order(Culture::ChooseArtifactOrigin { origin: other });
+    let mut expected_rng = sim.game.rng.clone();
+    let variant = expected_rng.gameplay.below(5).unwrap() as u8;
+    let report = sim.execute(actor, dig).unwrap();
+    assert_eq!(report.next_player, Some(actor));
+    assert!(
+        report
+            .events
+            .iter()
+            .any(|event| event == "choose an Artifact origin")
+    );
+    assert_eq!(sim.game.rng, expected_rng);
+    assert!(!sim.game.systems.culture.sites.contains_key(&plot));
+    let archaeologist = sim.game.units.get(id).unwrap();
+    assert!(archaeologist.movement.is_empty());
+    assert_eq!(archaeologist.charges, 1);
+    assert_eq!(culture::museum_vacancies(&sim.game)[&city], 1);
+    let state = &sim.game.systems.culture;
+    assert_eq!(state.works[2].origin, actor);
+    assert_eq!(
+        state.works[2].location,
+        culture::WorkLocation::CarriedByArchaeologist { unit: id }
+    );
+    assert_eq!(state.artifact_provenance[&2], provenance);
+    assert_eq!(state.artifact_catalog_variants[&2], variant);
+    assert!(!culture::work_move_allowed(&sim.game, 2));
+
+    let choose = Culture::ChooseArtifactOrigin { origin: other };
+    assert!(culture::validate(&sim.rules, &sim.game, other, &choose).is_err());
     let snapshot = sim.snapshot_json().unwrap();
+    let mut invalid: serde_json::Value = serde_json::from_str(&snapshot).unwrap();
+    invalid["game"]["systems"]["culture"]
+        .as_object_mut()
+        .unwrap()
+        .remove("pending_artifact_choices");
+    assert!(Simulator::from_snapshot_json(sim.rules.clone(), &invalid.to_string()).is_err());
     let mut replay = Simulator::from_snapshot_json(sim.rules.clone(), &snapshot).unwrap();
-    let cmd = Culture::Excavate {
-        unit: id,
-        site: plot,
-        origin: PlayerId(1),
-        to: slot(city, 2),
-    };
-    let command = Command::System(c6_sim::systems::SystemCommand::Culture(cmd));
+    replay.game.active_player = other;
+    assert!(
+        replay
+            .player_view()
+            .unwrap()
+            .pending_artifact_choice()
+            .is_none()
+    );
+    assert!(
+        replay
+            .player_view()
+            .unwrap()
+            .artifact_origin_options()
+            .is_none()
+    );
+    replay.game.active_player = actor;
     for run in [&mut sim, &mut replay] {
-        let report = run.execute(actor, command.clone()).unwrap();
+        let view = run.player_view().unwrap();
+        let pending = view.pending_artifact_choice().unwrap();
+        assert_eq!((pending.unit, pending.site, pending.work), (id, plot, 2));
+        assert_eq!(pending.origins().collect::<Vec<_>>(), [actor, other]);
+        assert!(!view.culture_work_ids().any(|work| work == pending.work));
+        let obligation = c6_sim::engine::Obligation::ArtifactOrigin;
+        assert!(view.obligations().contains(&obligation));
+        assert_eq!(
+            view.artifact_origin_options().unwrap().resolves,
+            [obligation]
+        );
+        assert!(view.allows(&select).unwrap());
+        assert!(view.action_space().unwrap().contains(&select));
+        assert!(!view.allows(&Command::EndTurn).unwrap());
+        assert!(run.execute(actor, Command::EndTurn).is_err());
+        assert!(
+            run.execute(
+                actor,
+                order(Culture::ChooseArtifactOrigin {
+                    origin: PlayerId(999)
+                })
+            )
+            .is_err()
+        );
+        assert_eq!(run.snapshot_json().unwrap(), snapshot);
+        let report = run.execute(actor, select.clone()).unwrap();
         assert_eq!(report.next_player, Some(actor));
+        assert_eq!(run.game.rng, expected_rng);
+        let view = run.player_view().unwrap();
+        assert!(view.pending_artifact_choice().is_none());
+        assert!(view.artifact_origin_options().is_none());
     }
+    assert_eq!(sim.game.systems.culture.works[2].location, slot(city, 2));
+    assert_eq!(
+        sim.game.systems.culture.artifact_catalog_variants[&2],
+        variant
+    );
     assert!(!sim.game.units.contains(id));
     assert!(sim.game.players.get(actor).unwrap().alive);
     assert!(sim.game.systems.culture.archaeologist_museum.is_empty());
@@ -345,11 +429,9 @@ fn pillaged_museum_preserves_home_until_city_ownership_changes() {
             provenance: None,
         },
     );
-    let dig = Culture::Excavate {
+    let dig = Culture::Dig {
         unit: id,
         site: plot,
-        origin: actor,
-        to: slot(city, 1),
     };
     assert!(
         sim.player_view()
@@ -367,6 +449,16 @@ fn pillaged_museum_preserves_home_until_city_ownership_changes() {
             .contains(&dig)
     );
     sim.execute(actor, dig).unwrap();
+    let view = sim.player_view().unwrap();
+    let options = view.culture_options(culture::DecisionScope::Unit(id));
+    let choice = Culture::ChooseArtifactOrigin { origin: actor };
+    assert_eq!(options.len(), 1);
+    assert_eq!(options[0].command, choice);
+    sim.execute(
+        actor,
+        Command::System(c6_sim::systems::SystemCommand::Culture(choice)),
+    )
+    .unwrap();
     assert_eq!(sim.game.systems.culture.works[1].location, slot(city, 1));
     assert_eq!(sim.game.units.get(id).unwrap().charges, 1);
     sim.game
@@ -443,6 +535,155 @@ fn other_museum(sim: &mut Simulator, owner: PlayerId) -> (CityId, DistrictId) {
     t.district = Some(d);
     (city, d)
 }
+
+#[test]
+fn multiple_pending_digs_follow_the_live_owner_slot_order() {
+    let (mut sim, first_city, actor) = fixture(0);
+    purchase(&mut sim, first_city, actor).unwrap();
+    let old = unit(&sim);
+    let (second_city, _) = other_museum(&mut sim, actor);
+    purchase(&mut sim, second_city, actor).unwrap();
+    let second = *sim
+        .game
+        .systems
+        .culture
+        .archaeologist_museum
+        .keys()
+        .last()
+        .unwrap();
+
+    // Release one earlier owner-local slot, then insert a newer global unit there.
+    sim.game.units.remove(old).unwrap();
+    sim.game
+        .players
+        .get_mut(actor)
+        .unwrap()
+        .units
+        .retain(|&id| id != old);
+    culture::reconcile_archaeologists(&sim.rules, &mut sim.game);
+    purchase(&mut sim, first_city, actor).unwrap();
+    let first = *sim
+        .game
+        .systems
+        .culture
+        .archaeologist_museum
+        .keys()
+        .last()
+        .unwrap();
+    assert!(second < first);
+
+    let order = |command| Command::System(c6_sim::systems::SystemCommand::Culture(command));
+    let mut expected_rng = sim.game.rng.clone();
+    expected_rng.gameplay.below(5).unwrap();
+    expected_rng.gameplay.below(4).unwrap();
+    for unit in [second, first] {
+        let site = sim.game.units.get(unit).unwrap().plot;
+        sim.game
+            .players
+            .get_mut(actor)
+            .unwrap()
+            .visible
+            .insert(site);
+        sim.game.systems.culture.sites.insert(
+            site,
+            culture::Site {
+                kind: culture::SiteKind::Antiquity,
+                era: Era::Ancient,
+                civilizations: vec![actor, PlayerId(1)],
+                provenance: None,
+            },
+        );
+        sim.execute(actor, order(Culture::Dig { unit, site }))
+            .unwrap();
+    }
+
+    let choose = order(Culture::ChooseArtifactOrigin {
+        origin: PlayerId(1),
+    });
+    assert_eq!(sim.game.rng, expected_rng);
+    let view = sim.player_view().unwrap();
+    assert_eq!(view.pending_artifact_choice().unwrap().unit, first);
+    assert!(
+        view.culture_options(culture::DecisionScope::Unit(second))
+            .is_empty()
+    );
+    sim.execute(actor, choose.clone()).unwrap();
+    assert_eq!(
+        sim.game.systems.culture.works[1].location,
+        slot(first_city, 0)
+    );
+    assert_eq!(
+        sim.game.systems.culture.works[0].location,
+        culture::WorkLocation::CarriedByArchaeologist { unit: second }
+    );
+    assert_eq!(
+        sim.player_view()
+            .unwrap()
+            .pending_artifact_choice()
+            .unwrap()
+            .unit,
+        second
+    );
+    sim.execute(actor, choose).unwrap();
+    assert_eq!(
+        sim.game.systems.culture.works[0].location,
+        slot(second_city, 0)
+    );
+    assert!(
+        sim.player_view()
+            .unwrap()
+            .pending_artifact_choice()
+            .is_none()
+    );
+    assert_eq!(sim.game.rng, expected_rng);
+}
+
+#[test]
+fn losing_an_archaeologist_expires_the_choice_and_preserves_catalog_identity() {
+    let (mut sim, city, actor) = fixture(0);
+    purchase(&mut sim, city, actor).unwrap();
+    let unit = unit(&sim);
+    let site = sim.game.units.get(unit).unwrap().plot;
+    sim.game.systems.culture.sites.insert(
+        site,
+        culture::Site {
+            kind: culture::SiteKind::Antiquity,
+            era: Era::Ancient,
+            civilizations: vec![actor],
+            provenance: None,
+        },
+    );
+    sim.execute(
+        actor,
+        Command::System(c6_sim::systems::SystemCommand::Culture(Culture::Dig {
+            unit,
+            site,
+        })),
+    )
+    .unwrap();
+    let variant = sim.game.systems.culture.artifact_catalog_variants[&0];
+    sim.execute(actor, Command::DisbandUnit { unit }).unwrap();
+    assert!(
+        sim.player_view()
+            .unwrap()
+            .pending_artifact_choice()
+            .is_none()
+    );
+    assert!(
+        !sim.player_view()
+            .unwrap()
+            .obligations()
+            .contains(&c6_sim::engine::Obligation::ArtifactOrigin)
+    );
+    assert_eq!(culture::museum_vacancies(&sim.game)[&city], 3);
+    let snapshot = sim.snapshot_json().unwrap();
+    let replay = Simulator::from_snapshot_json(sim.rules.clone(), &snapshot).unwrap();
+    let state = &replay.game.systems.culture;
+    assert!(state.destroyed_works.contains(&0));
+    assert_eq!(state.works[0].origin, actor);
+    assert_eq!(state.artifact_catalog_variants[&0], variant);
+}
+
 #[test]
 fn choices_use_only_home_even_with_many_compatible_museums_and_no_truth_leak() {
     let (mut sim, city, actor) = fixture(0);
@@ -502,19 +743,23 @@ fn choices_use_only_home_even_with_many_compatible_museums_and_no_truth_leak() {
     assert!(!view.culture_scopes().contains(&foreign_scope));
     assert!(view.culture_options(foreign_scope).is_empty());
     let digs = view.culture_options(scope);
-    assert_eq!(digs.len(), 6);
-    for origin in [actor, PlayerId(1)] {
-        for index in 0..3 {
-            let command = Culture::Excavate {
-                unit: id,
-                site: plot,
-                origin,
-                to: slot(city, index),
-            };
-            assert!(digs.iter().any(|choice| choice.command == command));
-            culture::validate(&sim.rules, &sim.game, actor, &command).unwrap();
-        }
-    }
+    let dig = Culture::Dig {
+        unit: id,
+        site: plot,
+    };
+    assert_eq!(digs.len(), 1);
+    assert_eq!(digs[0].command, dig);
+    culture::validate(&sim.rules, &sim.game, actor, &dig).unwrap();
+    culture::apply(&sim.rules, &mut sim.game, actor, dig);
+    culture::apply(
+        &sim.rules,
+        &mut sim.game,
+        actor,
+        Culture::ChooseArtifactOrigin {
+            origin: PlayerId(1),
+        },
+    );
+    assert_eq!(sim.game.systems.culture.works[0].location, slot(city, 0));
 }
 #[test]
 fn trade_final_fill_retires_collection_at_transaction_boundary() {

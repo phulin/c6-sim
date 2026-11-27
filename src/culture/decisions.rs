@@ -1,6 +1,7 @@
 use super::*;
 use crate::{
     action_space::Availability,
+    content::STOCK_RULESET_ID,
     query::{construction::player::ConstructionView, movement::observed::Facts},
 };
 use std::cell::OnceCell;
@@ -140,21 +141,23 @@ impl<'a> Decisions<'a> {
             }));
         }
 
+        let choosing = self.pending_artifact_choice().map(|choice| choice.unit);
         let mut units: Vec<_> = self
             .player
             .units
             .iter()
             .copied()
             .filter(|&id| {
-                self.unit(id).is_some_and(|unit| {
-                    unit.charges > 0
-                        && !unit.movement.is_empty()
-                        && (unit.kind == "archaeologist"
-                            || self.park_unit(unit)
-                            || corporations.enabled
-                                && unit.kind == "builder"
-                                && self.player.technologies.contains("currency"))
-                })
+                Some(id) == choosing
+                    || self.unit(id).is_some_and(|unit| {
+                        unit.charges > 0
+                            && !unit.movement.is_empty()
+                            && (unit.kind == "archaeologist"
+                                || self.park_unit(unit)
+                                || corporations.enabled
+                                    && unit.kind == "builder"
+                                    && self.player.technologies.contains("currency"))
+                    })
             })
             .collect();
         units.sort_unstable();
@@ -173,6 +176,10 @@ impl<'a> Decisions<'a> {
         .then_some(home)
     }
 
+    fn pending_artifact_choice(&self) -> Option<ArtifactChoice> {
+        archaeology::pending_artifact_choice(self.game, self.actor)
+    }
+
     fn ready_excavation(&self, id: UnitId, plot: PlotId) -> Option<&'a Site> {
         let unit = self.unit(id)?;
         let owner = self.known_tile(plot)?.owner;
@@ -180,6 +187,12 @@ impl<'a> Decisions<'a> {
             || unit.plot != plot
             || unit.charges == 0
             || unit.movement.is_empty()
+            || self
+                .game
+                .systems
+                .culture
+                .pending_artifact_choices
+                .contains_key(&id)
             || !self.player.visible.contains(&plot)
         {
             return None;
@@ -741,11 +754,23 @@ impl<'a> Decisions<'a> {
                 origin,
                 to,
             } => {
-                self.ready_excavation(*unit, *site)
-                    .is_some_and(|site| site.civilizations.contains(origin))
+                self.rules.id != STOCK_RULESET_ID
+                    && self
+                        .ready_excavation(*unit, *site)
+                        .is_some_and(|site| site.civilizations.contains(origin))
                     && self.excavation_home(*unit) == Some(to.city)
                     && archaeology::archaeologist_destination(self.game, *unit, to)
                     && free(self.game, to)
+            }
+            Command::Dig { unit, site } => {
+                self.rules.id == STOCK_RULESET_ID
+                    && self.ready_excavation(*unit, *site).is_some()
+                    && self.excavation_home(*unit).is_some_and(|home| {
+                        archaeology::first_vacant_museum_slot(self.game, home).is_some()
+                    })
+            }
+            Command::ChooseArtifactOrigin { origin } => {
+                ArtifactOriginSelection::prepare(self.rules, self.game, self.actor, *origin).is_ok()
             }
             Command::FoundPark { unit, city, plots } => {
                 let unit = self.unit(*unit)?;
@@ -847,47 +872,62 @@ impl<'a> Decisions<'a> {
                 }
             }
             DecisionScope::Unit(unit) => {
-                let Some(state) = self
+                if let Some(choice) = self
+                    .pending_artifact_choice()
+                    .filter(|choice| choice.unit == unit)
+                {
+                    commands.extend(
+                        choice
+                            .origins()
+                            .map(|origin| Command::ChooseArtifactOrigin { origin }),
+                    );
+                } else if let Some(state) = self
                     .unit(unit)
                     .filter(|state| state.charges > 0 && !state.movement.is_empty())
-                else {
-                    return Vec::new();
-                };
-                let current = state.plot;
-                if let Some(site) = self.ready_excavation(unit, current)
-                    && let Some(home) = self.excavation_home(unit)
                 {
-                    for &origin in &site.civilizations {
-                        commands.extend(archaeology::museum_slots(home).map(|to| {
-                            Command::Excavate {
+                    let current = state.plot;
+                    if let Some(site) = self.ready_excavation(unit, current)
+                        && let Some(home) = self.excavation_home(unit)
+                    {
+                        if self.rules.id == STOCK_RULESET_ID {
+                            commands.push(Command::Dig {
                                 unit,
                                 site: current,
-                                origin,
-                                to,
+                            });
+                        } else {
+                            for &origin in &site.civilizations {
+                                commands.extend(archaeology::museum_slots(home).map(|to| {
+                                    Command::Excavate {
+                                        unit,
+                                        site: current,
+                                        origin,
+                                        to,
+                                    }
+                                }));
                             }
-                        }));
+                        }
                     }
-                }
-                if self.park_unit(state) {
-                    let geometry = self.game.board.geometry();
-                    for left in std::iter::once(current).chain(geometry.neighbors(current)) {
-                        let Some(plots) = national_parks::park_diamond(geometry, left)
-                            .filter(|plots| plots.contains(&current))
-                        else {
-                            continue;
-                        };
-                        commands.extend(
-                            self.cities()
-                                .filter(|(_, city)| city.territory.contains(&current))
-                                .map(|(city, _)| Command::FoundPark { unit, city, plots }),
-                        );
+                    if self.park_unit(state) {
+                        let geometry = self.game.board.geometry();
+                        for left in std::iter::once(current).chain(geometry.neighbors(current)) {
+                            let Some(plots) = national_parks::park_diamond(geometry, left)
+                                .filter(|plots| plots.contains(&current))
+                            else {
+                                continue;
+                            };
+                            commands.extend(
+                                self.cities()
+                                    .filter(|(_, city)| city.territory.contains(&current))
+                                    .map(|(city, _)| Command::FoundPark { unit, city, plots }),
+                            );
+                        }
                     }
-                }
-                if state.kind == "builder" && self.game.systems.culture.corporations.enabled {
-                    commands.push(Command::BuildIndustry {
-                        unit,
-                        plot: current,
-                    });
+                    if state.kind == "builder" && self.game.systems.culture.corporations.enabled {
+                        commands.push(Command::BuildIndustry {
+                            unit,
+                            plot: current,
+                        });
+                    }
                 }
             }
             _ => (),

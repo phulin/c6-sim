@@ -105,7 +105,11 @@ pub(super) fn passes_placement_lock(
         WorkKind::Art(_) => placed_turns
             .get(&id)
             .is_none_or(|&placed| turn.saturating_sub(placed) >= 10),
-        WorkKind::Artifact => work.location.slot().is_none_or(museum_full),
+        WorkKind::Artifact => match &work.location {
+            WorkLocation::Slotted(slot) => museum_full(slot),
+            WorkLocation::Reserve { .. } => true,
+            WorkLocation::CarriedByArchaeologist { .. } => false,
+        },
         _ => true,
     }
 }

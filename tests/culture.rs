@@ -726,45 +726,47 @@ fn prophet_recruit_spawns_real_unit_and_no_alternate_founding() {
 }
 #[test]
 fn archaeology_creates_artifacts_with_external_origin_choice() {
-    let (r, mut g, city) = fixture();
-    let actor = PlayerId(0);
-    let plot = g.cities.get(city).unwrap().plot;
-    let d = g.cities.get(city).unwrap().districts[0];
-    g.districts
-        .get_mut(d)
-        .unwrap()
-        .buildings
-        .install("archaeological_museum".into());
-    g.players
-        .get_mut(actor)
-        .unwrap()
-        .civics
-        .insert("natural_history".into());
-    g.players.get_mut(actor).unwrap().visible.insert(plot);
-    g.systems.culture.sites.insert(
-        plot,
-        culture::Site {
-            kind: culture::SiteKind::Antiquity,
-            era: Era::Ancient,
-            civilizations: vec![PlayerId(0), PlayerId(1)],
-            provenance: None,
-        },
-    );
-    let unit = g.units.insert(Unit {
-        owner: actor,
-        kind: "archaeologist".into(),
-        plot,
-        hp: 100,
-        movement: c6_sim::MovementPoints::from_whole(400),
-        charges: 3,
-        ..Unit::default()
-    });
-    g.players.get_mut(actor).unwrap().units.push(unit);
-    g.systems.culture.archaeologist_museum.insert(unit, city);
-    execute(
-        &r,
-        &mut g,
-        Command::Excavate {
+    for stock in [true, false] {
+        let (mut r, mut g, city) = fixture();
+        if !stock {
+            r.id = "authored archaeology".into();
+            g.ruleset_id = r.id.clone();
+        }
+        let actor = PlayerId(0);
+        let plot = g.cities.get(city).unwrap().plot;
+        let d = g.cities.get(city).unwrap().districts[0];
+        g.districts
+            .get_mut(d)
+            .unwrap()
+            .buildings
+            .install("archaeological_museum".into());
+        g.players
+            .get_mut(actor)
+            .unwrap()
+            .civics
+            .insert("natural_history".into());
+        g.players.get_mut(actor).unwrap().visible.insert(plot);
+        g.systems.culture.sites.insert(
+            plot,
+            culture::Site {
+                kind: culture::SiteKind::Antiquity,
+                era: Era::Ancient,
+                civilizations: vec![PlayerId(0), PlayerId(1)],
+                provenance: None,
+            },
+        );
+        let unit = g.units.insert(Unit {
+            owner: actor,
+            kind: "archaeologist".into(),
+            plot,
+            hp: 100,
+            movement: c6_sim::MovementPoints::from_whole(400),
+            charges: 3,
+            ..Unit::default()
+        });
+        g.players.get_mut(actor).unwrap().units.push(unit);
+        g.systems.culture.archaeologist_museum.insert(unit, city);
+        let legacy = Command::Excavate {
             unit,
             site: plot,
             origin: PlayerId(1),
@@ -773,18 +775,31 @@ fn archaeology_creates_artifacts_with_external_origin_choice() {
                 building: "archaeological_museum".into(),
                 index: 0,
             },
-        },
-    );
-    assert_eq!(g.systems.culture.works[0].kind, WorkKind::Artifact);
-    assert_eq!(g.systems.culture.works[0].origin, PlayerId(1));
-    assert!(g.systems.culture.exhausted_sites.contains(&plot));
-    assert!(!g.systems.culture.sites.contains_key(&plot));
-    assert_eq!(g.units.get(unit).unwrap().charges, 2);
-    assert_eq!(
-        g.systems.research_boosts.players[&actor].counters
-            [&c6_sim::research_boosts::Historical::ArtifactExtracted],
-        1
-    );
+        };
+        let dig = Command::Dig { unit, site: plot };
+        let choice = Command::ChooseArtifactOrigin {
+            origin: PlayerId(1),
+        };
+        if stock {
+            assert!(culture::validate(&r, &g, actor, &legacy).is_err());
+            execute(&r, &mut g, dig);
+            execute(&r, &mut g, choice);
+        } else {
+            assert!(culture::validate(&r, &g, actor, &dig).is_err());
+            assert!(culture::validate(&r, &g, actor, &choice).is_err());
+            execute(&r, &mut g, legacy);
+        }
+        assert_eq!(g.systems.culture.works[0].kind, WorkKind::Artifact);
+        assert_eq!(g.systems.culture.works[0].origin, PlayerId(1));
+        assert!(g.systems.culture.exhausted_sites.contains(&plot));
+        assert!(!g.systems.culture.sites.contains_key(&plot));
+        assert_eq!(g.units.get(unit).unwrap().charges, 2);
+        assert_eq!(
+            g.systems.research_boosts.players[&actor].counters
+                [&c6_sim::research_boosts::Historical::ArtifactExtracted],
+            1
+        );
+    }
 }
 #[test]
 fn naturalist_speed_prices_match_quotes_and_checked_purchases() {

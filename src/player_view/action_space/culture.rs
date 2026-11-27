@@ -8,6 +8,7 @@ use crate::{
 
 pub(super) fn add(view: &PlayerView<'_>, out: &mut ActionSpace) {
     if let Some(decisions) = view.culture_decisions() {
+        out.families.extend(view.artifact_origin_options());
         let mut known = Vec::new();
         let mut conditional = Vec::new();
         let mut conditional_availability = None;
@@ -20,7 +21,9 @@ pub(super) fn add(view: &PlayerView<'_>, out: &mut ActionSpace) {
                 continue;
             }
             for choice in decisions.options(scope) {
-                if choice.availability == Availability::Known {
+                if matches!(choice.command, Command::ChooseArtifactOrigin { .. }) {
+                    continue;
+                } else if choice.availability == Availability::Known {
                     known.push(choice.command);
                 } else {
                     conditional.push(choice.command);
@@ -85,7 +88,11 @@ fn culture_stage(command: &Command) -> u8 {
         | Command::Activate { .. }
         | Command::CreateCorporation { .. } => 3,
         Command::MoveWork { .. } | Command::SwapWorks { .. } => 4,
-        Command::Excavate { .. } | Command::FoundPark { .. } | Command::BuildIndustry { .. } => 5,
+        Command::Excavate { .. }
+        | Command::Dig { .. }
+        | Command::ChooseArtifactOrigin { .. }
+        | Command::FoundPark { .. }
+        | Command::BuildIndustry { .. } => 5,
     }
 }
 

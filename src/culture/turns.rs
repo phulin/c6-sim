@@ -217,6 +217,9 @@ pub fn validate_state(game: &Game) -> Vec<String> {
     if !archaeology::valid_artifact_catalog(game) {
         errors.push("invalid excavated artifact catalog variant".into());
     }
+    if !archaeology::valid_pending_artifact_choices(game) {
+        errors.push("invalid pending Artifact origin choice or carried Artifact".into());
+    }
     for (plot, site) in &game.systems.culture.sites {
         if game.board.get(*plot).and_then(site_kind_for_plot) != Some(site.kind)
             || !crate::geography::passable(game, *plot)
@@ -259,6 +262,7 @@ pub fn validate_state(game: &Game) -> Vec<String> {
                     errors.push("invalid great work reserve owner".into());
                 }
             }
+            WorkLocation::CarriedByArchaeologist { .. } => {}
         }
     }
     let people = &game.systems.culture.people_effects;

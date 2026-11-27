@@ -6,7 +6,6 @@ mod vegetation_fixture;
 use c6_sim::{
     culture::{
         self, ArtifactOrigin, ArtifactProvenance, ArtifactType, Command as Dig, Site, SiteKind,
-        Slot,
     },
     engine::{self, Command, Simulator},
     environment::{self, Dedication},
@@ -102,20 +101,16 @@ fn site(sim: &mut Simulator, plot: PlotId, kind: SiteKind) {
         },
     );
 }
-fn dig(unit: UnitId, plot: PlotId, city: CityId, index: u8) -> Dig {
-    Dig::Excavate {
-        unit,
-        site: plot,
-        origin: PlayerId(1),
-        to: Slot {
-            city,
-            building: "archaeological_museum".into(),
-            index,
-        },
-    }
+fn dig(unit: UnitId, plot: PlotId) -> Dig {
+    Dig::Dig { unit, site: plot }
+}
+fn choose(sim: &mut Simulator, actor: PlayerId, origin: PlayerId) {
+    let command = Dig::ChooseArtifactOrigin { origin };
+    culture::validate(&sim.rules, &sim.game, actor, &command).unwrap();
+    culture::apply(&sim.rules, &mut sim.game, actor, command);
 }
 fn has_choice(sim: &Simulator, command: &Dig) -> bool {
-    let Dig::Excavate { unit, .. } = command else {
+    let Dig::Dig { unit, .. } = command else {
         panic!("expected an excavation");
     };
     sim.player_view()
@@ -135,7 +130,7 @@ fn nearby(sim: &Simulator, unit: UnitId) -> PlotId {
 }
 #[test]
 fn revelation_is_actor_local_and_all_choice_paths_agree_without_mutation() {
-    let (mut sim, city, unit, actor) = fixture();
+    let (mut sim, _, unit, actor) = fixture();
     let plot = sim.game.units.get(unit).unwrap().plot;
     let other = PlayerId(1);
     for kind in [SiteKind::Antiquity, SiteKind::Shipwreck] {
@@ -171,7 +166,7 @@ fn revelation_is_actor_local_and_all_choice_paths_agree_without_mutation() {
             .into(),
         );
         configuration_fixture::repair(&mut sim, actor);
-        let command = dig(unit, plot, city, 0);
+        let command = dig(unit, plot);
         let order = Command::System(SystemCommand::Culture(command.clone()));
         assert!(!culture::site_revealed(&sim.game, actor, plot));
         assert!(culture::site_revealed(&sim.game, other, plot));
@@ -201,10 +196,7 @@ fn revelation_is_actor_local_and_all_choice_paths_agree_without_mutation() {
         );
         assert!(sim.player_view().unwrap().allows(&order).unwrap());
         assert!(culture::validate(&sim.rules, &sim.game, actor, &command).is_ok());
-        let mut invalid = command.clone();
-        if let Dig::Excavate { to, .. } = &mut invalid {
-            to.index = 3;
-        }
+        let invalid = dig(unit, PlotId(u32::MAX));
         assert!(!has_choice(&sim, &invalid));
         assert!(culture::validate(&sim.rules, &sim.game, actor, &invalid).is_err());
         sim.game
@@ -228,7 +220,7 @@ fn real_water_navigation_uses_technology_and_civilization_capabilities() {
         ("norway", true, false, true, true),
     ] {
         for (terrain, allowed) in [(Terrain::Coast, coast_ok), (Terrain::Ocean, ocean_ok)] {
-            let (mut sim, city, unit, actor) = fixture();
+            let (mut sim, _, unit, actor) = fixture();
             let plot = nearby(&sim, unit);
             let p = sim.game.players.get_mut(actor).unwrap();
             p.civilization = civilization.into();
@@ -256,7 +248,7 @@ fn real_water_navigation_uses_technology_and_civilization_capabilities() {
             if allowed {
                 sim.game.units.get_mut(unit).unwrap().movement =
                     c6_sim::MovementPoints::from_whole(2);
-                let command = dig(unit, plot, city, 0);
+                let command = dig(unit, plot);
                 assert!(culture::validate(&sim.rules, &sim.game, actor, &command).is_ok());
                 assert!(has_choice(&sim, &command));
                 culture::apply(&sim.rules, &mut sim.game, actor, command);
@@ -267,7 +259,7 @@ fn real_water_navigation_uses_technology_and_civilization_capabilities() {
 }
 #[test]
 fn shipwreck_firsts_dedication_artifact_boost_charges_and_rng_resume() {
-    let (mut sim, city, unit, actor) = fixture();
+    let (mut sim, _, unit, actor) = fixture();
     sim.game
         .players
         .get_mut(actor)
@@ -285,7 +277,7 @@ fn shipwreck_firsts_dedication_artifact_boost_charges_and_rng_resume() {
     sim.game.board.get_mut(PlotId(150)).unwrap().terrain = Terrain::Coast;
     site(&mut sim, PlotId(150), SiteKind::Shipwreck);
     let old_score = sim.game.players.get(actor).unwrap().era_score;
-    let rng = serde_json::to_string(&sim.game.rng).unwrap();
+    let mut expected_rng = sim.game.rng.clone();
     for index in 0..3 {
         let plot = PlotId(100 + u32::from(index));
         *sim.game.board.get_mut(plot).unwrap() = Plot {
@@ -301,11 +293,15 @@ fn shipwreck_firsts_dedication_artifact_boost_charges_and_rng_resume() {
             .unwrap()
             .visible
             .insert(plot);
-        let cmd = dig(unit, plot, city, index);
+        let cmd = dig(unit, plot);
         assert!(culture::validate(&sim.rules, &sim.game, actor, &cmd).is_ok());
         culture::apply(&sim.rules, &mut sim.game, actor, cmd.clone());
         assert!(culture::validate(&sim.rules, &sim.game, actor, &cmd).is_err());
         assert!(!sim.game.systems.culture.sites.contains_key(&plot));
+        expected_rng.gameplay.below(5 - u32::from(index)).unwrap();
+        assert_eq!(sim.game.rng, expected_rng);
+        choose(&mut sim, actor, PlayerId(1));
+        assert_eq!(sim.game.rng, expected_rng);
         assert_eq!(
             sim.game.systems.culture.works[index as usize].origin,
             PlayerId(1)
@@ -340,7 +336,6 @@ fn shipwreck_firsts_dedication_artifact_boost_charges_and_rng_resume() {
             [&c6_sim::research_boosts::Historical::ArtifactExtracted],
         3
     );
-    assert_eq!(rng, serde_json::to_string(&sim.game.rng).unwrap());
     let other = PlayerId(1);
     let before = sim.game.players.get(other).unwrap().era_score;
     let plot = PlotId(151);
@@ -401,7 +396,7 @@ fn shipwreck_firsts_dedication_artifact_boost_charges_and_rng_resume() {
         .archaeologist_museum
         .insert(other_unit, home);
     site(&mut sim, plot, SiteKind::Shipwreck);
-    let command = dig(other_unit, plot, home, 0);
+    let command = dig(other_unit, plot);
     assert!(culture::validate(&sim.rules, &sim.game, other, &command).is_ok());
     culture::apply(&sim.rules, &mut sim.game, other, command.clone());
     assert!(culture::validate(&sim.rules, &sim.game, other, &command).is_err());
@@ -506,7 +501,7 @@ fn aquarium_and_stave_church_use_revealed_owned_typed_sites_and_intact_buildings
         .unwrap()
         .visible
         .insert(plot);
-    culture::apply(&sim.rules, &mut sim.game, actor, dig(unit, plot, city, 0));
+    culture::apply(&sim.rules, &mut sim.game, actor, dig(unit, plot));
     assert_eq!(yields(&sim).science, 0);
     assert_eq!(yields(&sim).production, 0);
     site(&mut sim, plot, SiteKind::Antiquity);
@@ -763,16 +758,7 @@ fn excavation_balances_the_catalog_and_themes_independently_of_historical_roles(
             .unwrap()
             .visible
             .insert(plot);
-        let command_for = |origin| Dig::Excavate {
-            unit,
-            site: plot,
-            origin,
-            to: Slot {
-                city,
-                building: "archaeological_museum".into(),
-                index: index as u8,
-            },
-        };
+        let command = dig(unit, plot);
         let expected_pool: Vec<_> = match index {
             0 => vec![4],
             1 => (0..5).collect(),
@@ -783,23 +769,24 @@ fn excavation_balances_the_catalog_and_themes_independently_of_historical_roles(
             .below(expected_pool.len() as u32)
             .unwrap();
         previous = expected_pool[draw as usize];
+        culture::validate(&sim.rules, &sim.game, collector, &command).unwrap();
+        culture::apply(&sim.rules, &mut sim.game, collector, command);
+        assert_eq!(sim.game.systems.culture.works[id as usize].origin, other);
+        assert_eq!(sim.game.rng, expected_rng);
         if index == 0 {
             c6_sim::cliffs::reconcile(&mut sim.game.board);
-            let before = sim.snapshot_json().unwrap();
+            let pending = sim.snapshot_json().unwrap();
             culture::apply(
                 &sim.rules,
                 &mut sim.game,
                 collector,
-                command_for(PlayerId(999)),
+                Dig::ChooseArtifactOrigin {
+                    origin: PlayerId(999),
+                },
             );
-            assert_eq!(sim.snapshot_json().unwrap(), before);
-            let mut replay = Simulator::from_snapshot_json(sim.rules.clone(), &before).unwrap();
-            culture::apply(
-                &replay.rules,
-                &mut replay.game,
-                collector,
-                command_for(other),
-            );
+            assert_eq!(sim.snapshot_json().unwrap(), pending);
+            let mut replay = Simulator::from_snapshot_json(sim.rules.clone(), &pending).unwrap();
+            choose(&mut replay, collector, other);
             let state = &replay.game.systems.culture;
             let work = &state.works[id as usize];
             assert_eq!((work.origin, work.era), (other, Era::Ancient));
@@ -807,13 +794,7 @@ fn excavation_balances_the_catalog_and_themes_independently_of_historical_roles(
             assert_eq!(state.artifact_provenance[&id], provenance);
             assert_eq!(replay.game.rng, expected_rng);
         }
-        culture::validate(&sim.rules, &sim.game, collector, &command_for(civilization)).unwrap();
-        culture::apply(
-            &sim.rules,
-            &mut sim.game,
-            collector,
-            command_for(civilization),
-        );
+        choose(&mut sim, collector, civilization);
         let state = &sim.game.systems.culture;
         let work = &state.works[id as usize];
         assert_eq!((work.origin, work.era), (civilization, Era::Ancient));

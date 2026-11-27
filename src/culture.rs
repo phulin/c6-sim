@@ -144,6 +144,8 @@ pub struct State {
     pub work_created_turn: BTreeMap<u32, u32>,
     #[serde(default)]
     pub archaeologist_museum: BTreeMap<UnitId, CityId>,
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub pending_artifact_choices: BTreeMap<UnitId, PendingArtifactChoice>,
     #[serde(default)]
     pub initial_major_count: Option<u32>,
     #[serde(default)]
@@ -201,6 +203,10 @@ pub(crate) fn unit_removed(game: &mut Game, unit: UnitId) {
     let state = &mut game.systems.culture;
     state.rock_bands.bands.remove(&unit);
     state.archaeologist_museum.remove(&unit);
+    if let Some(pending) = state.pending_artifact_choices.remove(&unit) {
+        // The orphaned Artifact retains its global identity for catalog counts.
+        state.destroyed_works.insert(pending.work);
+    }
     state.people_effects.unit_experience_percent.remove(&unit);
     state.people_effects.unit_movement.remove(&unit);
     for person in &mut state.people {
@@ -227,28 +233,43 @@ pub struct Slot {
     pub building: String,
     pub index: u8,
 }
-/// One authoritative location: reserves are owned assets without physical slots.
+/// One authoritative location for each Great Work.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub enum WorkLocation {
     Slotted(Slot),
     Reserve { owner: PlayerId },
+    CarriedByArchaeologist { unit: UnitId },
 }
 impl From<Slot> for WorkLocation {
-    fn from(slot: Slot) -> Self { Self::Slotted(slot) }
+    fn from(slot: Slot) -> Self {
+        Self::Slotted(slot)
+    }
 }
 impl PartialEq<Slot> for WorkLocation {
-    fn eq(&self, slot: &Slot) -> bool { self.slot() == Some(slot) }
+    fn eq(&self, slot: &Slot) -> bool {
+        self.slot() == Some(slot)
+    }
 }
 impl WorkLocation {
     pub fn slot(&self) -> Option<&Slot> {
-        match self { Self::Slotted(slot) => Some(slot), Self::Reserve { .. } => None }
+        match self {
+            Self::Slotted(slot) => Some(slot),
+            Self::Reserve { .. } | Self::CarriedByArchaeologist { .. } => None,
+        }
     }
-    pub fn city(&self) -> Option<CityId> { self.slot().map(|s| s.city) }
-    pub fn building(&self) -> Option<&str> { self.slot().map(|s| s.building.as_str()) }
+    pub fn city(&self) -> Option<CityId> {
+        self.slot().map(|s| s.city)
+    }
+    pub fn building(&self) -> Option<&str> {
+        self.slot().map(|s| s.building.as_str())
+    }
+    /// Owner of an installed or reserve work. Carried Artifacts enter the
+    /// Archaeologist's collection when their origin is chosen.
     pub fn owner(&self, game: &Game) -> Option<PlayerId> {
         match self {
             Self::Slotted(slot) => game.cities.get(slot.city).map(|c| c.owner),
             Self::Reserve { owner } => Some(*owner),
+            Self::CarriedByArchaeologist { .. } => None,
         }
     }
 }
@@ -376,6 +397,13 @@ pub enum Command {
         site: PlotId,
         origin: PlayerId,
         to: Slot,
+    },
+    Dig {
+        unit: UnitId,
+        site: PlotId,
+    },
+    ChooseArtifactOrigin {
+        origin: PlayerId,
     },
     FoundPark {
         unit: UnitId,
@@ -853,13 +881,11 @@ pub fn validate(
         Command::MoveWork { .. } | Command::SwapWorks { .. } => {
             return WorkRelocation::prepare(game, actor, cmd).map(|_| ());
         }
-        Command::Excavate {
-            unit,
-            site,
-            origin,
-            to,
-        } => {
-            return Excavation::prepare(rules, game, actor, *unit, *site, *origin, to).map(|_| ());
+        Command::Excavate { .. } | Command::Dig { .. } => {
+            return Excavation::prepare(rules, game, actor, cmd).map(|_| ());
+        }
+        Command::ChooseArtifactOrigin { origin } => {
+            return ArtifactOriginSelection::prepare(rules, game, actor, *origin).map(|_| ());
         }
         Command::FoundPark { unit, city, plots } => {
             return ParkDesignation::prepare(rules, game, actor, *unit, *city, *plots).map(|_| ());
@@ -934,14 +960,15 @@ pub fn apply(rules: &Ruleset, game: &mut Game, actor: PlayerId, cmd: Command) ->
                 Err(error) => vec![error],
             };
         }
-        Command::Excavate {
-            unit,
-            site,
-            origin,
-            to,
-        } => {
-            return match Excavation::prepare(rules, game, actor, unit, site, origin, &to) {
+        Command::Excavate { .. } | Command::Dig { .. } => {
+            return match Excavation::prepare(rules, game, actor, &cmd) {
                 Ok(excavation) => excavation.apply(rules, game),
+                Err(error) => vec![error],
+            };
+        }
+        Command::ChooseArtifactOrigin { origin } => {
+            return match ArtifactOriginSelection::prepare(rules, game, actor, origin) {
+                Ok(selection) => selection.apply(rules, game),
                 Err(error) => vec![error],
             };
         }
