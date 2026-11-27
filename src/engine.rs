@@ -791,9 +791,10 @@ impl Simulator {
         let changes = publication.command(rules, game, actor, &command);
         let action =
             actions::prepare(rules, game, actor, command, compiled).map_err(Error::Invalid)?;
-        let routed_unit = match &action {
-            actions::PreparedAction::UnitOrder(plan) => plan.routed_unit(),
-            _ => None,
+        let (routed_unit, wanderer) = match &action {
+            actions::PreparedAction::UnitOrder(plan) => (plan.routed_unit(), None),
+            actions::PreparedAction::WanderNearCamp { unit, .. } => (Some(*unit), Some(*unit)),
+            _ => (None, None),
         };
         let resume_routes = routes::resolves_gate(rules, game, actor, &action);
         let activation_rules =
@@ -805,6 +806,15 @@ impl Simulator {
         } = actions::apply(rules, game, actor, action, activation_rules);
         if let Some(unit) = routed_unit {
             routes::advance(rules, game, unit, &mut events, publication);
+        }
+        if let Some(unit) = wanderer {
+            let members: Vec<_> = crate::tactics::movement_participants(game, unit).collect();
+            for member in members {
+                if let Some(state) = game.units.get_mut(member) {
+                    // Finish the tactical activation while keeping any pending Move To.
+                    state.movement = crate::MovementPoints::ZERO;
+                }
+            }
         }
         publication.publish(rules, game, &mut events, None, changes);
         let mut resume_routes =

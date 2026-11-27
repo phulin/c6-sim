@@ -29,6 +29,10 @@ pub enum Command {
         unit: UnitId,
         destination: PlotId,
     },
+    /// Stock Free City tactical fallback for a defender associated with a city.
+    WanderNearCamp {
+        unit: UnitId,
+    },
     AutomateExploration {
         unit: UnitId,
     },

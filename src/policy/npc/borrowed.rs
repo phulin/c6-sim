@@ -52,6 +52,12 @@ impl NpcPolicy {
         if self.activation.current == Some((view.turn(), view.player()))
             && self.activation.count >= self.activation.budget
         {
+            if let Some(wander) = view
+                .npc_wander_near_camp_orders()
+                .find(|order| self.activation.unused(order))
+            {
+                return Ok(fixed(vec![wander]));
+            }
             return Ok(fixed(view.end_turn_option().into_iter().collect()));
         }
         Ok(self.borrowed_optional(view))
@@ -67,7 +73,10 @@ impl NpcPolicy {
         let mut units: Vec<_> = view
             .owned_units()
             .filter(|&(id, unit)| {
-                unit.hp > 0 && unit_ready(&facts, id) && !view.npc_assigned_builder(id)
+                unit.hp > 0
+                    && unit_ready(&facts, id)
+                    && !view.npc_assigned_builder(id)
+                    && !view.npc_spent_free_city_defender(id)
             })
             .collect();
         units.sort_unstable_by_key(|(id, _)| *id);
@@ -155,6 +164,30 @@ impl NpcPolicy {
             if highest > 0 {
                 commands.extend(quests);
             }
+        }
+        if highest <= 600
+            && let Some(wander) = view.npc_wander_near_camp_orders().find(&allowed)
+        {
+            // Let a wounded defender take its available recovery order before
+            // processing the remaining defenders in the stock owner-slot order.
+            let recovery: Vec<_> = commands
+                .iter()
+                .filter(|command| {
+                    matches!(
+                        command,
+                        Command::FortifyUntilHealed { .. } | Command::RestAndRepair { .. }
+                    )
+                })
+                .cloned()
+                .collect();
+            return BorrowedChoices {
+                commands: if recovery.is_empty() {
+                    vec![wander]
+                } else {
+                    recovery
+                },
+                routes,
+            };
         }
         if highest <= 0 {
             // Primitive and domain choices at zero can tie even when all

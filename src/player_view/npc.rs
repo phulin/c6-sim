@@ -9,6 +9,30 @@ pub(crate) struct OpeningProductionChoices {
 }
 
 impl PlayerView<'_> {
+    pub(crate) fn npc_wander_near_camp_orders(&self) -> impl Iterator<Item = Command> + '_ {
+        self.game
+            .units
+            .ids_for_owner_in_slot_order(self.actor)
+            .filter_map(|unit| {
+                crate::unit_orders::stock_free_city_wander_home(
+                    self.rules, self.game, self.actor, unit,
+                )
+                .map(|_| Command::WanderNearCamp { unit })
+            })
+    }
+
+    pub(crate) fn npc_spent_free_city_defender(&self, unit: UnitId) -> bool {
+        self.rules.id == crate::content::STOCK_RULESET_ID
+            && self.kind() == PlayerKind::FreeCities
+            && self
+                .game
+                .systems
+                .npc
+                .free_city_defenders
+                .contains_key(&unit)
+            && crate::query::remaining_movement(self.rules, self.game, unit).is_empty()
+    }
+
     pub(crate) fn npc_improvement_order(&self) -> Option<Command> {
         (self.kind() == PlayerKind::CityState)
             .then(|| crate::npc::city_state_improvements::worker_order(self, self.game))

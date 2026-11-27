@@ -21,6 +21,30 @@ pub(crate) fn has_route_domain(rules: &Ruleset, unit: &Unit) -> bool {
     route_definition(rules, unit).is_some()
 }
 
+pub(crate) fn stock_free_city_wander_home(
+    rules: &Ruleset,
+    game: &Game,
+    actor: PlayerId,
+    id: UnitId,
+) -> Option<crate::ids::CityId> {
+    if rules.id != STOCK_RULESET_ID || game.players.get(actor)?.kind != PlayerKind::FreeCities {
+        return None;
+    }
+    let unit = game.units.get(id)?;
+    if unit.owner != actor
+        || unit.hp <= 0
+        || unit.embarked
+        || !unit.needs_orders()
+        || route_definition(rules, unit)?.domain != Domain::Land
+        || !crate::tactics::military_kind(rules, &unit.kind)
+        || crate::query::remaining_movement(rules, game, id).is_empty()
+    {
+        return None;
+    }
+    let home = *game.systems.npc.free_city_defenders.get(&id)?;
+    (game.cities.get(home)?.owner == actor).then_some(home)
+}
+
 pub(crate) fn route_definition<'r>(rules: &'r Ruleset, unit: &Unit) -> Option<&'r UnitDef> {
     if unit.kind == "spy" || crate::trade::is_trader(&unit.kind) {
         return None;

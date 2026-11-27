@@ -239,6 +239,10 @@ impl Policy for NpcPolicy {
         if choices.commands.is_empty() {
             return Ok(None);
         }
+        if let [command @ Command::WanderNearCamp { .. }] = choices.commands.as_slice() {
+            self.activation.record(command);
+            return Ok(Some(command.clone()));
+        }
         Ok(self.choose_best(
             &view.npc_policy_facts(),
             choices.commands.iter(),

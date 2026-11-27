@@ -1067,6 +1067,162 @@ fn free_city_zero_score_orders_keep_citizen_choices_and_activation_order() {
     assert!(selected_citizens);
 }
 
+fn free_city_wander_fixture(home_distance: i32) -> (Simulator, PlayerId, CityId, UnitId, PlotId) {
+    let (mut sim, actor) = flat_npc_fixture(PlayerKind::FreeCities);
+    let geometry = sim.game.board.geometry();
+    let origin = PlotId(4 * sim.game.board.width + 5);
+    let point = geometry.hex(origin).unwrap();
+    let home_plot = geometry
+        .id_at(crate::hex::Hex {
+            q: point.q + home_distance,
+            r: point.r,
+        })
+        .unwrap();
+    let home = authored_city(&mut sim, actor, home_plot);
+    sim.game.cities.get_mut(home).unwrap().production = Some(Production::Unit("warrior".into()));
+    let unit = place_npc_unit(&mut sim, actor, origin, "warrior", 100);
+    sim.game.systems.npc.free_city_defenders.insert(unit, home);
+    crate::visibility::refresh_visibility(&sim.rules, &mut sim.game);
+    (sim, actor, home, unit, origin)
+}
+
+#[test]
+fn free_city_wander_uses_native_plot_order_and_one_gameplay_draw() {
+    let (mut sim, actor, home, unit, origin) = free_city_wander_fixture(0);
+    let geometry = sim.game.board.geometry();
+    let center = geometry.hex(origin).unwrap();
+    let ordered =
+        [4, 3, 2, 1, 0, 5].map(|direction| geometry.id_at(center.neighbor(direction)).unwrap());
+    sim.game
+        .cities
+        .get_mut(home)
+        .unwrap()
+        .territory
+        .extend(ordered);
+    for plot in ordered {
+        sim.game.board.get_mut(plot).unwrap().owner = Some(actor);
+    }
+    crate::visibility::refresh_visibility(&sim.rules, &mut sim.game);
+    let mut expected = sim.game.rng.gameplay.clone();
+    let chosen = ordered[expected.native_below(6) as usize];
+    let mut policy = NpcPolicy::new(19);
+    let policy_rng = policy.rng.clone();
+    let mut session = sim.decision_session();
+    let view = session.player_view().unwrap();
+    let command = policy.choose_view(&view).unwrap().unwrap();
+    assert_eq!(command, Command::WanderNearCamp { unit });
+    assert_eq!(policy.rng, policy_rng);
+    assert!(view.allows(&command).unwrap());
+
+    session.execute(actor, command.clone()).unwrap();
+    assert_eq!(session.game().rng.gameplay, expected);
+    let state = session.game().units.get(unit).unwrap();
+    assert_eq!(state.plot, chosen);
+    assert!(state.movement.is_empty());
+    let view = session.player_view().unwrap();
+    assert!(!view.allows(&command).unwrap());
+    assert!(!matches!(
+        NpcPolicy::new(19).choose_view(&view).unwrap(),
+        Some(
+            Command::WanderNearCamp { .. }
+                | Command::FortifyUnit { .. }
+                | Command::AlertUnit { .. }
+        )
+    ));
+}
+
+#[test]
+fn free_city_wander_visits_reused_owner_slots_before_later_units() {
+    let (mut sim, actor, home, original, origin) = free_city_wander_fixture(0);
+    let geometry = sim.game.board.geometry();
+    let east = geometry
+        .id_at(geometry.hex(origin).unwrap().neighbor(0))
+        .unwrap();
+    let other = place_npc_unit(&mut sim, actor, east, "warrior", 100);
+    crate::lifecycle::remove_unit(&sim.rules, &mut sim.game, original);
+    let replacement = place_npc_unit(&mut sim, actor, origin, "warrior", 100);
+    sim.game.systems.npc.free_city_defenders.insert(other, home);
+    sim.game
+        .systems
+        .npc
+        .free_city_defenders
+        .insert(replacement, home);
+    assert!(replacement > other);
+    assert_eq!(
+        sim.game
+            .units
+            .ids_for_owner_in_slot_order(actor)
+            .collect::<Vec<_>>(),
+        [replacement, other]
+    );
+    crate::visibility::refresh_visibility(&sim.rules, &mut sim.game);
+    assert_eq!(
+        NpcPolicy::new(19)
+            .choose_view(&sim.player_view().unwrap())
+            .unwrap(),
+        Some(Command::WanderNearCamp { unit: replacement })
+    );
+}
+
+#[test]
+fn free_city_wander_draws_for_a_singleton_and_moves_with_its_live_budget() {
+    let (mut sim, actor, home, unit, origin) = free_city_wander_fixture(2);
+    let destination = sim.game.cities.get(home).unwrap().plot;
+    sim.game.units.get_mut(unit).unwrap().movement = MovementPoints::ONE;
+    assert_eq!(
+        crate::unit_orders::stock_free_city_wander_destinations(
+            &sim.rules, &sim.game, actor, unit, home
+        ),
+        [destination]
+    );
+    let mut expected = sim.game.rng.gameplay.clone();
+    expected.native_below(1);
+    sim.execute(actor, Command::WanderNearCamp { unit })
+        .unwrap();
+    assert_eq!(sim.game.rng.gameplay, expected);
+    let state = sim.game.units.get(unit).unwrap();
+    assert_eq!(sim.game.board.distance(origin, state.plot), Some(1));
+    assert_eq!(sim.game.board.distance(state.plot, destination), Some(1));
+    assert!(state.movement.is_empty());
+}
+
+#[test]
+fn free_city_wander_returns_home_without_drawing_and_preserves_move_to() {
+    let (mut sim, actor, home, unit, origin) = free_city_wander_fixture(4);
+    let destination = sim.game.cities.get(home).unwrap().plot;
+    assert!(
+        crate::unit_orders::stock_free_city_wander_destinations(
+            &sim.rules, &sim.game, actor, unit, home
+        )
+        .is_empty()
+    );
+    sim.game.units.get_mut(unit).unwrap().movement = MovementPoints::ONE;
+    let expected = sim.game.rng.gameplay.clone();
+    sim.execute(actor, Command::WanderNearCamp { unit })
+        .unwrap();
+    assert_eq!(sim.game.rng.gameplay, expected);
+    let state = sim.game.units.get(unit).unwrap();
+    assert_eq!(sim.game.board.distance(origin, state.plot), Some(1));
+    assert!(state.movement.is_empty());
+    assert!(matches!(state.standing_order, StandingOrder::MoveTo {
+        destination: target, ..
+    } if target == destination));
+
+    let saved = sim.snapshot_json().unwrap();
+    let restored = Simulator::from_snapshot_json(sim.rules.clone(), &saved).unwrap();
+    let restored_state = restored.game.units.get(unit).unwrap();
+    assert_eq!(restored_state.standing_order, state.standing_order);
+    assert!(restored_state.movement.is_empty());
+    assert_eq!(restored.game.rng.gameplay, expected);
+    assert!(
+        !restored
+            .player_view()
+            .unwrap()
+            .allows(&Command::WanderNearCamp { unit })
+            .unwrap()
+    );
+}
+
 #[test]
 fn borrowed_tactical_pillage_preserves_base_worker_ties() {
     use crate::{

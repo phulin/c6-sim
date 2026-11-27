@@ -308,6 +308,11 @@ impl<'g> PlayerView<'g> {
             Command::MoveTo { unit, destination } => Ok(self
                 .navigation(*unit)
                 .is_some_and(|navigation| navigation.accepts_move_to(*destination))),
+            Command::WanderNearCamp { unit } => Ok(self.is_alive()
+                && crate::unit_orders::stock_free_city_wander_home(
+                    self.rules, self.game, self.actor, *unit,
+                )
+                .is_some()),
             Command::Attack {
                 attacker,
                 mode,

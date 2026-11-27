@@ -84,6 +84,11 @@ pub(super) enum PreparedAction<'r, C> {
         plan: query::movement::StepPlan,
     },
     UnitOrder(crate::unit_orders::Plan),
+    WanderNearCamp {
+        unit: UnitId,
+        home: PlotId,
+        destinations: Vec<PlotId>,
+    },
     AirPillage {
         plan: crate::air::AirPillagePlan,
     },
@@ -363,6 +368,19 @@ fn prepare_admitted<'r, C: Borrow<Command>>(
             let owned = own_unit(game, actor, *unit)?;
             return crate::unit_orders::Plan::prepare(rules, game, *unit, owned, cmd)
                 .map(PreparedAction::UnitOrder);
+        }
+        Command::WanderNearCamp { unit } => {
+            let home =
+                crate::unit_orders::stock_free_city_wander_home(rules, game, actor, *unit)
+                    .ok_or("Wander Near Camp requires a stock Free City defender ready to move")?;
+            let destinations = crate::unit_orders::stock_free_city_wander_destinations(
+                rules, game, actor, *unit, home,
+            );
+            return Ok(PreparedAction::WanderNearCamp {
+                unit: *unit,
+                home: game.cities.get(home).unwrap().plot,
+                destinations,
+            });
         }
         Command::Attack {
             attacker,
@@ -1351,6 +1369,30 @@ pub(super) fn apply(
                 }
             }
         }
+        PreparedAction::WanderNearCamp {
+            unit,
+            home,
+            destinations,
+        } => {
+            let destination = if destinations.is_empty() {
+                home
+            } else {
+                // The pool fits inside the five-tile radius. Even its singleton
+                // case consumes one draw from the synchronous gameplay stream.
+                let index = game.rng.gameplay.native_below(destinations.len() as u16) as usize;
+                destinations[index]
+            };
+            let state = game.units.get(unit).expect("prepared Free City defender");
+            if let Ok(order) = crate::unit_orders::Plan::prepare(
+                rules,
+                game,
+                unit,
+                state,
+                &Command::MoveTo { unit, destination },
+            ) {
+                order.apply(rules, game);
+            }
+        }
         PreparedAction::AirPillage { plan } => {
             events.extend(crate::air::apply_pillage(rules, game, plan));
         }
@@ -1802,6 +1844,9 @@ fn apply_legacy(
         | Command::MoveTo { .. }
         | Command::AutomateExploration { .. } => {
             unreachable!("unit orders carry a prepared action")
+        }
+        Command::WanderNearCamp { .. } => {
+            unreachable!("Wander Near Camp carries its candidate pool")
         }
         Command::PromoteUnit { .. } => unreachable!("implicit unit promotions are rejected"),
         Command::System(SystemCommand::Tactics(crate::tactics::Command::Jump { .. })) => {
