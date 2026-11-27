@@ -324,20 +324,7 @@ impl<'a, 'r: 'a> ConstructionView<'a, 'r> {
     }
 
     fn fallout(&self, plot: PlotId) -> bool {
-        let game = self.quotes.game;
-        self.actor.visible.contains(&plot)
-            && (game
-                .systems
-                .air
-                .fallout
-                .get(&plot)
-                .is_some_and(|&until| until > game.turn)
-                || game
-                    .systems
-                    .environment
-                    .hazards
-                    .get(&plot)
-                    .is_some_and(|h| h.fallout_until > game.turn))
+        self.actor.visible.contains(&plot) && crate::air::fallout_at(self.quotes.game, plot)
     }
 
     fn content_for(&self, item: &Production) -> ContentAccess<'_> {
@@ -622,7 +609,7 @@ impl<'a, 'r: 'a> CityConstruction<'_, 'a, 'r> {
                     Some((id, DistrictFacts::from_district(district, true)))
                 })
                 .collect();
-            let contaminated = districts
+            let known_fallout = districts
                 .values()
                 .map(|district| district.plot)
                 .filter(|&plot| view.fallout(plot))
@@ -638,7 +625,7 @@ impl<'a, 'r: 'a> CityConstruction<'_, 'a, 'r> {
                 districts,
                 natural_wonders: BTreeSet::new(),
                 continents: &game.systems.geography.continents,
-                contaminated,
+                known_fallout,
                 game,
             }
         })
@@ -1347,7 +1334,7 @@ impl<'a, 'r: 'a> CityConstruction<'_, 'a, 'r> {
             std::iter::once(plot).chain(neighbors.iter().copied().filter(|_| is_panama));
         facts.start_era = game.world.start_era;
         let mut natural_wonders = BTreeSet::new();
-        let mut contaminated = map.contaminated.clone();
+        let mut known_fallout = map.known_fallout.clone();
         let geography = &game.systems.geography;
         for site in relevant_plots {
             if let Some(current) = self.view.disclosed_wonder_site(site) {
@@ -1357,7 +1344,7 @@ impl<'a, 'r: 'a> CityConstruction<'_, 'a, 'r> {
                 facts.protected_plots.insert(site);
             }
             if self.view.fallout(site) {
-                contaminated.insert(site);
+                known_fallout.insert(site);
             }
             if player.discovered.contains(&site)
                 && geography.knowledge.get(&actor).is_some_and(|known| {
@@ -1436,7 +1423,7 @@ impl<'a, 'r: 'a> CityConstruction<'_, 'a, 'r> {
             districts,
             natural_wonders,
             continents: map.continents,
-            contaminated,
+            known_fallout,
             game,
         }
     }

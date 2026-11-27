@@ -1096,7 +1096,7 @@ struct PlacementMap<'a> {
     districts: BTreeMap<DistrictId, DistrictFacts<'a>>,
     natural_wonders: BTreeSet<PlotId>,
     continents: &'a BTreeMap<PlotId, ContinentId>,
-    contaminated: BTreeSet<PlotId>,
+    known_fallout: BTreeSet<PlotId>,
     game: &'a Game,
 }
 impl<'a> PlacementMap<'a> {
@@ -1148,6 +1148,12 @@ impl<'a> PlacementMap<'a> {
     fn coastal_flooded(&self, id: PlotId) -> Option<bool> {
         self.tile(id)?;
         Some(flood_at(self.game, id))
+    }
+    fn contaminated(&self, plot: PlotId) -> bool {
+        match self.tiles {
+            Tiles::Truth(_) => crate::air::fallout_at(self.game, plot),
+            Tiles::Known { .. } => self.known_fallout.contains(&plot),
+        }
     }
     fn continent(&self, id: PlotId) -> Option<&ContinentId> {
         if let Tiles::Known { discovered, .. } = self.tiles
@@ -1471,23 +1477,6 @@ impl<'a> PlacementMap<'a> {
         }
     }
 }
-fn active_fallout(game: &Game) -> impl Iterator<Item = PlotId> {
-    game.systems
-        .air
-        .fallout
-        .iter()
-        .filter(|(_, until)| **until > game.turn)
-        .map(|(id, _)| *id)
-        .chain(
-            game.systems
-                .environment
-                .hazards
-                .iter()
-                .filter(|(_, h)| h.fallout_until > game.turn)
-                .map(|(id, _)| *id),
-        )
-}
-
 fn truth_map(game: &Game) -> PlacementMap<'_> {
     PlacementMap {
         geometry: game.board.geometry(),
@@ -1506,7 +1495,7 @@ fn truth_map(game: &Game) -> PlacementMap<'_> {
             .flat_map(|w| w.tiles.iter().copied())
             .collect(),
         continents: &game.systems.geography.continents,
-        contaminated: active_fallout(game).collect(),
+        known_fallout: BTreeSet::new(),
         game,
     }
 }
@@ -1587,8 +1576,8 @@ pub(crate) fn confirm_spatial_acquisition(
         districts,
         natural_wonders,
         continents: &geography.continents,
-        contaminated: active_fallout(game)
-            .filter(|p| *p == site && player.visible.contains(p))
+        known_fallout: std::iter::once(site)
+            .filter(|&plot| player.visible.contains(&plot) && crate::air::fallout_at(game, plot))
             .collect(),
         game,
     };
@@ -1801,7 +1790,7 @@ fn district_placement<'a>(
         })
         .map(|(&id, _)| id);
     if let Some(id) = placed {
-        if map.contaminated.contains(&plot) {
+        if map.contaminated(plot) {
             return Err("district construction is contaminated by fallout".into());
         }
         require(
@@ -2190,7 +2179,7 @@ fn wonder_placement(
         if site.city != city || site.kind != kind || site.status != ConstructionStatus::Placed {
             return Err("plot reserved by another wonder site".into());
         }
-        if map.contaminated.contains(&plot) {
+        if map.contaminated(plot) {
             return Err("wonder construction is contaminated by fallout".into());
         }
         require(
@@ -2211,7 +2200,7 @@ fn wonder_placement(
     if rules.id != crate::content::STOCK_RULESET_ID && commitments.is_some() {
         return Err("another city already started this wonder".into());
     }
-    if map.contaminated.contains(&plot) {
+    if map.contaminated(plot) {
         return Err("wonder construction is contaminated by fallout".into());
     }
     match map.coastal_flooded(plot) {
@@ -2723,7 +2712,7 @@ fn eligibility(
                         )
                 })
                 .ok_or("building district missing")?;
-            if map.contaminated.contains(&district.plot) {
+            if map.contaminated(district.plot) {
                 return Err("building district is contaminated by fallout".into());
             }
             let buildings = district.buildings.ok_or("own building state unavailable")?;
@@ -2976,7 +2965,7 @@ fn eligibility(
                 method,
                 AcquisitionMethod::Production | AcquisitionMethod::QueuePromotion
             ) && matches!(target, RepairTarget::District(_));
-            if !continuing_district_repair && map.contaminated.contains(&district.plot) {
+            if !continuing_district_repair && map.contaminated(district.plot) {
                 return Err("repair district is contaminated by fallout".into());
             }
             if (district.kind == "city_center" && matches!(target, RepairTarget::District(_))
@@ -3786,7 +3775,7 @@ fn stock_training_site(
     let first_plot = first_district
         .map(|district| district.plot)
         .or_else(|| (kind == "city_center").then_some(city.plot));
-    let contaminated = |plot| map.check(plot, |_| map.contaminated.contains(&plot));
+    let contaminated = |plot| map.check(plot, |_| map.contaminated(plot));
     let fallout = if first_district.is_some() {
         map.any(districts().map(|district| district.plot), contaminated)
     } else {
@@ -4166,6 +4155,42 @@ mod tests {
             "{command:?}"
         );
         assert_eq!(view.allows(command).unwrap(), known, "{command:?}");
+    }
+
+    #[test]
+    fn building_construction_checks_local_fallout_from_either_source_until_expiry() {
+        for stock in [true, false] {
+            let mut rules = Ruleset::stock();
+            if !stock {
+                rules.id = "authored-construction-fallout".into();
+            }
+            let (mut sim, _, city) = founded_city(rules);
+            let center = sim.game.cities.get(city).unwrap().plot;
+            let neighbor = sim.game.board.neighbors(center)[0];
+            let turn = sim.game.turn;
+            let check = |sim: &Simulator| {
+                truth_can_construct_building(&sim.rules, &sim.game, city, "monument")
+            };
+            let denied = Err("building district is contaminated by fallout".to_owned());
+
+            sim.game.systems.air.fallout.insert(neighbor, turn + 2);
+            assert_eq!(check(&sim), Ok(()));
+            sim.game.systems.air.fallout.insert(center, turn + 1);
+            assert_eq!(check(&sim), denied);
+            sim.game.systems.air.fallout.insert(center, turn);
+            assert_eq!(check(&sim), Ok(()));
+
+            sim.game
+                .systems
+                .environment
+                .hazards
+                .entry(center)
+                .or_default()
+                .fallout_until = turn + 1;
+            assert_eq!(check(&sim), denied);
+            sim.game.turn = turn + 1;
+            assert_eq!(check(&sim), Ok(()));
+        }
     }
 
     #[test]
