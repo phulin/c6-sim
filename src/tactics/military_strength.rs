@@ -204,6 +204,14 @@ mod tests {
         transfer_unit(&rules, &mut sim.game, original, FIRST).unwrap();
         assert_eq!(stock_land_military_strength(&sim.game, SECOND), Some(11));
         assert_eq!(stock_land_military_strength(&sim.game, FIRST), Some(20));
+        sim.execute(
+            SECOND,
+            Command::SetProduction {
+                city,
+                production: Production::Building("monument".into()),
+            },
+        )
+        .unwrap();
         advance_to(&mut sim, FIRST);
         assert_eq!(stock_land_military_strength(&sim.game, FIRST), Some(35));
         assert_eq!(stock_land_military_strength(&sim.game, SECOND), Some(11));
