@@ -1189,7 +1189,7 @@ mod cities;
 pub(crate) use cities::{
     city_defense_for_threat, city_defense_in_combat,
     formation_strength as formation_strength_bonus, garrisoned_district_base_strength,
-    historical_district_base_strength,
+    historical_district_base_strength, sample_district_defense,
 };
 pub use cities::{city_defense_strength, city_ranged_strength, formation_base_strength};
 mod experience;

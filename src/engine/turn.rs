@@ -26,6 +26,7 @@ pub(super) fn end_turn(
     let stock = rules.id == crate::content::STOCK_RULESET_ID;
     if stock {
         crate::npc::opening_combat::end_activation(rules, game, actor);
+        crate::npc::city_state_assault_knowledge::sweep_deactivation(rules, game, actor);
         crate::npc::free_cities::remember_at_deactivation(rules, game, actor);
         crate::unit_orders::deactivate(rules, game, actor);
     }

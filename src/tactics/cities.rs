@@ -192,13 +192,14 @@ fn city_defense(rules: &Ruleset, game: &Game, city: CityId) -> CombatStrength {
 enum DefenseUse {
     Combat,
     Threat,
+    Assault { outer_remaining: bool },
 }
 
 impl DefenseUse {
     fn installed_bonus(self, value: i32) -> i64 {
         i64::from(match self {
             Self::Combat => value,
-            Self::Threat => value.max(0),
+            Self::Threat | Self::Assault { .. } => value.max(0),
         })
     }
 }
@@ -216,7 +217,11 @@ fn city_defense_modifiers(
         .filter(|district| crate::production::district_operational(district))
         .map(|district| purpose.installed_bonus(district_city_strength(rules, district)))
         .sum::<i64>();
-    let outer_bonus = if crate::fortifications::city_remaining(rules, game, city) > 0 {
+    let outer_remaining = match purpose {
+        DefenseUse::Assault { outer_remaining } => outer_remaining,
+        _ => fortifications::city_remaining(rules, game, city) > 0,
+    };
+    let outer_bonus = if outer_remaining {
         let wall_strength = districts()
             .flat_map(|district| district.buildings.installed())
             .filter_map(|kind| {
@@ -226,31 +231,33 @@ fn city_defense_modifiers(
                     .map(|definition| (kind, definition))
             })
             .map(|(kind, definition)| {
-                purpose.installed_bonus(definition.outer_defense_strength.unwrap_or_else(|| {
-                    3 * i32::from(crate::fortifications::wall_family(rules, kind))
-                }))
+                let strength = definition
+                    .outer_defense_strength
+                    .unwrap_or_else(|| 3 * i32::from(fortifications::wall_family(rules, kind)));
+                if matches!(purpose, DefenseUse::Threat) {
+                    i64::from(strength.max(0))
+                } else {
+                    i64::from(strength)
+                }
             })
             .sum::<i64>();
-        wall_strength
-            + if wall_strength > 0 || matches!(purpose, DefenseUse::Threat) {
-                i64::from(crate::modifier::city_policy_defense_strength(
+        if wall_strength > 0 || matches!(purpose, DefenseUse::Threat) {
+            wall_strength
+                + i64::from(crate::modifier::city_policy_defense_strength(
                     rules, game, city,
                 ))
-            } else {
-                0
-            }
+        } else if matches!(purpose, DefenseUse::Assault { .. }) {
+            0
+        } else {
+            wall_strength
+        }
     } else {
         0
     };
     let envoy_bonus = if owner_kind == PlayerKind::CityState {
-        i64::from(
-            game.players
-                .iter()
-                .filter(|(_, player)| player.alive)
-                .map(|(id, _)| crate::diplomacy::effective_envoys(game, id, c.owner))
-                .max()
-                .unwrap_or(0),
-        )
+        i64::from(crate::diplomacy::max_effective_envoys_received(
+            game, c.owner,
+        ))
     } else {
         0
     };
@@ -259,6 +266,87 @@ fn city_defense_modifiers(
         + envoy_bonus
         + i64::from(crate::capital::palace_defense_strength(game, city))
         + i64::from(crate::diplomacy::combat_bonus(game, city))
+}
+
+pub(crate) struct SampledDistrictDefense {
+    pub(crate) defense: CombatStrength,
+    pub(crate) walled_defense: CombatStrength,
+    pub(crate) strike: i32,
+}
+
+pub(crate) fn sample_district_defense(
+    rules: &Ruleset,
+    game: &Game,
+    id: DistrictId,
+) -> Option<SampledDistrictDefense> {
+    if rules.id != crate::content::STOCK_RULESET_ID {
+        return None;
+    }
+    let district = game.districts.get(id)?;
+    let city = game.cities.get(district.city)?;
+    let owner = game.players.get(city.owner)?;
+    let definition = rules.districts.get(district.kind.as_str())?;
+    let tile = game.board.get(district.plot)?;
+    if tile.district != Some(id) {
+        return None;
+    }
+    // The City Center has its own site in Game. Other districts use the
+    // ruleset's defensible flag for a district with a Garrison.
+    let site = if district.kind == "city_center" && city.plot == district.plot {
+        FortifiedSiteId::City(district.city)
+    } else if definition.defensible {
+        FortifiedSiteId::District(id)
+    } else {
+        return None;
+    };
+    let outer_remaining =
+        fortifications::site(rules, game, site).is_some_and(|site| site.remaining > 0);
+    let baseline = CombatStrength::from(historical_district_base_strength(game, city));
+    let garrison = game
+        .units
+        .ids_at_plot_in_entry_order(district.plot)
+        .into_iter()
+        .filter_map(|id| {
+            let unit = game.units.get(id)?;
+            let def = rules.units.get(unit.kind.as_str())?;
+            if unit.hp <= 0
+                || def.domain == Domain::Air
+                || rules.stock_unit_location_layer(&unit.kind)
+                    != Some(crate::rules::StockUnitLocationLayer::Main)
+            {
+                return None;
+            }
+            let strengths = stock_raw_combat_strengths(rules, game, id, unit, def);
+            strengths.is_combat().then_some((id, unit, strengths.melee))
+        })
+        // Rank unwounded strength in plot entry order, then account for the winner's wounds.
+        .reduce(|first, next| if next.2 > first.2 { next } else { first });
+    let garrison_strength = garrison.map_or(baseline, |garrison| {
+        wounded_garrison_strength(rules, game, garrison)
+    });
+    let defense = baseline
+        .max(garrison_strength)
+        .with_modifiers(city_defense_modifiers(
+            rules,
+            game,
+            district.city,
+            city,
+            owner.kind,
+            DefenseUse::Assault { outer_remaining },
+        ));
+    let (walled_defense, strike) = if outer_remaining {
+        (
+            defense,
+            uninjured_city_ranged_strength(rules, game, district.city, city.owner),
+        )
+    } else {
+        (0.into(), 0)
+    };
+    Some(SampledDistrictDefense {
+        defense,
+        walled_defense,
+        strike,
+    })
 }
 
 pub(crate) struct CityDefenseForThreat {

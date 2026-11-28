@@ -2,10 +2,11 @@
 use crate::{
     capital,
     content::STOCK_RULESET_ID,
-    ids::{CityId, PlayerId, PlotId},
+    ids::{CityId, DistrictId, PlayerId, PlotId},
     model::{Game, Player, PlayerKind, WonderKind},
     query,
     rules::Ruleset,
+    tactics::{CombatStrength, sample_district_defense},
 };
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, BTreeSet};
@@ -31,8 +32,19 @@ pub(crate) struct KnownCity {
     pub(crate) culture: i32,
     #[serde(default, skip_serializing_if = "BTreeSet::is_empty")]
     pub(crate) wonders: BTreeSet<WonderKind>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub(crate) defensive_districts: Vec<KnownDefensiveDistrict>,
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     sampled_this_activation: bool,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub(crate) struct KnownDefensiveDistrict {
+    pub(crate) district: DistrictId,
+    pub(crate) plot: PlotId,
+    pub(crate) defense_q8: i64,
+    pub(crate) walled_defense_q8: i64,
+    pub(crate) strike: i32,
 }
 
 impl KnownCity {
@@ -49,6 +61,54 @@ impl KnownCity {
             + 80 * self.wonders.len() as i64
             + 7 * yields;
         value.clamp(i64::from(i32::MIN), i64::from(i32::MAX)) as i32
+    }
+
+    pub(crate) fn num_defensive_districts(&self) -> usize {
+        self.defensive_districts.len()
+    }
+
+    pub(crate) fn num_defenses(&self) -> usize {
+        self.defensive_districts
+            .iter()
+            .map(|site| usize::from(site.defense_q8 > 0) + usize::from(site.walled_defense_q8 > 0))
+            .sum()
+    }
+
+    pub(crate) fn defense(&self, include_all: bool) -> i32 {
+        let scale = CombatStrength::SCALE;
+        let strongest = self
+            .defensive_districts
+            .iter()
+            .map(|site| {
+                (site.defense_q8.div_euclid(scale) - 10)
+                    .max(site.walled_defense_q8.div_euclid(scale))
+            })
+            .max()
+            .unwrap_or(0)
+            .max(0);
+        let total = if include_all {
+            self.defensive_districts
+                .iter()
+                .map(|site| {
+                    if site.walled_defense_q8 > 0 {
+                        i128::from(strongest + 10) * i128::from(scale)
+                    } else {
+                        i128::from(site.defense_q8)
+                    }
+                })
+                .sum::<i128>()
+                .div_euclid(i128::from(scale))
+        } else {
+            i128::from(strongest)
+        };
+        total.clamp(i128::from(i32::MIN), i128::from(i32::MAX)) as i32
+    }
+
+    pub(crate) fn positive_strikes(&self) -> impl Iterator<Item = (PlotId, i32)> + '_ {
+        self.defensive_districts
+            .iter()
+            .filter(|site| site.strike > 0)
+            .map(|site| (site.plot, site.strike))
     }
 }
 
@@ -73,11 +133,30 @@ impl ObserverKnowledge {
         let Some(tile) = game.board.get(plot) else {
             return;
         };
-        if let Some(district) = tile.district {
-            let Some(district) = game.districts.get(district).filter(|d| d.plot == plot) else {
+        if let Some(id) = tile.district {
+            let Some(district) = game.districts.get(id).filter(|d| d.plot == plot) else {
                 return;
             };
-            self.observe_city(rules, game, district.city);
+            if let Some(known) = self.observe_city(rules, game, district.city)
+                && let Some(defense) = sample_district_defense(rules, game, id)
+            {
+                let observation = KnownDefensiveDistrict {
+                    district: id,
+                    plot,
+                    defense_q8: defense.defense.raw_q8(),
+                    walled_defense_q8: defense.walled_defense.raw_q8(),
+                    strike: defense.strike,
+                };
+                if let Some(site) = known
+                    .defensive_districts
+                    .iter_mut()
+                    .find(|site| site.district == id)
+                {
+                    *site = observation;
+                } else {
+                    known.defensive_districts.push(observation);
+                }
+            }
         } else if check_wonder {
             let wonder = game
                 .world
@@ -121,11 +200,13 @@ impl ObserverKnowledge {
             science: facts.stock_science_q8.div_euclid(256),
             culture: facts.stock_culture_q8.div_euclid(256),
             wonders: BTreeSet::new(),
+            defensive_districts: Vec::new(),
             sampled_this_activation: true,
         };
         if let Some(index) = index {
             let known = &mut self.0[index];
             snapshot.wonders = std::mem::take(&mut known.wonders);
+            snapshot.defensive_districts = std::mem::take(&mut known.defensive_districts);
             *known = snapshot;
             Some(known)
         } else {
@@ -157,12 +238,22 @@ pub(crate) fn on_plot_revealed(rules: &Ruleset, game: &mut Game, actor: PlayerId
 
 /// Start a new sampling window and visit revealed plots in ascending order.
 pub(crate) fn sweep_activation(rules: &Ruleset, game: &mut Game, actor: PlayerId) {
+    sweep_revealed(rules, game, actor, true);
+}
+
+pub(crate) fn sweep_deactivation(rules: &Ruleset, game: &mut Game, actor: PlayerId) {
+    sweep_revealed(rules, game, actor, false);
+}
+
+fn sweep_revealed(rules: &Ruleset, game: &mut Game, actor: PlayerId, new_activation: bool) {
     if observer(rules, game, actor).is_none() {
         return;
     }
     let mut knowledge = take_knowledge(game, actor);
-    for city in &mut knowledge.0 {
-        city.sampled_this_activation = false;
+    if new_activation {
+        for city in &mut knowledge.0 {
+            city.sampled_this_activation = false;
+        }
     }
     let player = game.players.get(actor).expect("City-State observer");
     for &plot in player.discovered.union(&player.visible) {
@@ -206,10 +297,11 @@ pub(crate) fn forget_city(game: &mut Game, city: CityId) {
 mod tests {
     use super::*;
     use crate::{
-        engine::initialize_first_activation,
+        engine::{Command, Simulator, initialize_first_activation},
+        fortifications::{self, FortifiedSiteId},
         hex::Board,
         lifecycle::{self, CityTransfer},
-        model::{City, District, Plot, WonderLayout, WonderSite},
+        model::{City, District, Plot, Unit, WonderLayout, WonderSite},
         npc::city_state_assault_trade::has_connection,
         production::ConstructionStatus,
         setup::{GameConfig, StartEra, new_game},
@@ -271,7 +363,7 @@ mod tests {
             city
         }
 
-        fn district(&mut self, city: CityId, plot: u32, kind: &str) {
+        fn district(&mut self, city: CityId, plot: u32, kind: &str) -> DistrictId {
             let plot = PlotId(plot);
             let district = self.game.insert_district(District {
                 city,
@@ -285,6 +377,8 @@ mod tests {
             let tile = self.game.board.get_mut(plot).unwrap();
             tile.district = Some(district);
             tile.owner = Some(live.owner);
+            fortifications::initialize_district(&self.rules, &mut self.game, district);
+            district
         }
 
         fn reveal(&mut self, plot: u32, visible: bool) {
@@ -316,6 +410,207 @@ mod tests {
                 .city_state_assault_knowledge
                 .known_cities(self.observer)
         }
+    }
+
+    #[test]
+    fn samples_only_revealed_defensive_sites_even_after_base_city_was_cached() {
+        let mut f = Fixture::new();
+        let city = f.city(MAJOR, 4);
+        let encampment = f.district(city, 2, "encampment");
+        let center = f.game.board.get(PlotId(4)).unwrap().district.unwrap();
+        f.game.systems.tactics.strongest_melee.insert(MAJOR, 20);
+        f.game.cities.get_mut(city).unwrap().hp = 0;
+        fortifications::set_inner(&mut f.game, FortifiedSiteId::District(encampment), 0);
+
+        f.reveal(2, true);
+        let known = &f.records()[0];
+        assert_eq!(known.center, PlotId(4));
+        assert_eq!(known.num_defensive_districts(), 1);
+        assert_eq!(known.num_defenses(), 1);
+        assert_eq!(known.defensive_districts[0].district, encampment);
+        assert_eq!(known.defense(false), 2);
+        assert_eq!(known.defense(true), 12);
+
+        f.game.cities.get_mut(city).unwrap().population = 5;
+        f.reveal(4, true);
+        let known = &f.records()[0];
+        assert_eq!(known.population, 3);
+        assert_eq!(known.defensive_districts[1].district, center);
+        assert_eq!(known.num_defenses(), 2);
+        assert_eq!(known.defense(true), 24);
+    }
+
+    #[test]
+    fn fog_sweep_resamples_live_sites_and_retains_removed_district_ids() {
+        let mut f = Fixture::new();
+        let city = f.city(MAJOR, 0);
+        let encampment = f.district(city, 1, "encampment");
+        f.game.systems.tactics.strongest_melee.insert(MAJOR, 20);
+        f.reveal(1, false);
+        f.reveal(0, false);
+        let first = f.records()[0].defensive_districts[0].clone();
+        assert_eq!(first.district, encampment);
+        assert_eq!(first.defense_q8, 12 * 256);
+
+        f.game.systems.tactics.strongest_melee.insert(MAJOR, 25);
+        f.sweep();
+        let resampled = f.records()[0].defensive_districts[0].clone();
+        assert_eq!(resampled.district, first.district);
+        assert_eq!(resampled.defense_q8, 17 * 256);
+        lifecycle::remove_district(&f.rules, &mut f.game, encampment);
+        let replacement = f.district(city, 1, "encampment");
+        f.sweep();
+        assert_eq!(f.records()[0].defensive_districts[0], resampled);
+        assert_eq!(f.records()[0].defensive_districts[2].district, replacement);
+
+        let records = f.records().to_vec();
+        f.game = serde_json::from_str(&serde_json::to_string(&f.game).unwrap()).unwrap();
+        assert_eq!(f.records(), records);
+        let mut legacy = serde_json::to_value(&records[0]).unwrap();
+        legacy
+            .as_object_mut()
+            .unwrap()
+            .remove("defensive_districts");
+        let legacy: KnownCity = serde_json::from_value(legacy).unwrap();
+        assert_eq!(legacy.num_defensive_districts(), 0);
+        assert_eq!(legacy.defense(true), 0);
+    }
+
+    #[test]
+    fn strongest_foreign_plot_defender_wins_on_unwounded_strength_and_entry_order() {
+        let mut f = Fixture::new();
+        let city = f.city(MAJOR, 4);
+        f.game.systems.tactics.strongest_melee.insert(MAJOR, 20);
+        for (owner, kind, hp) in [
+            (OTHER_MAJOR, "warrior", 37),
+            (MAJOR, "archer", 100),
+            (MAJOR, "warrior", 100),
+            (MAJOR, "fighter", 100),
+        ] {
+            f.game.units.insert(Unit {
+                owner,
+                kind: kind.into(),
+                plot: PlotId(4),
+                hp,
+                ..Unit::default()
+            });
+        }
+        f.game.cities.get_mut(city).unwrap().hp = 1;
+        f.game.board.get_mut(PlotId(4)).unwrap().hills = true;
+        f.reveal(4, true);
+
+        let known = &f.records()[0];
+        assert_eq!(known.defensive_districts[0].defense_q8, 20 * 256 - 10 * 161);
+        assert_eq!(known.defense(false), 3);
+        assert_eq!(known.defense(true), 13);
+    }
+
+    #[test]
+    fn wall_strength_and_strike_follow_each_sites_remaining_outer_defense() {
+        let mut f = Fixture::new();
+        let city = f.city(MAJOR, 0);
+        let encampment = f.district(city, 1, "encampment");
+        let center = f.game.board.get(PlotId(0)).unwrap().district.unwrap();
+        f.game.systems.tactics.strongest_melee.insert(MAJOR, 30);
+        f.game.systems.tactics.strongest_ranged.insert(MAJOR, 22);
+        let center_buildings = &mut f.game.districts.get_mut(center).unwrap().buildings;
+        center_buildings.install("ancient_walls".into());
+        f.game.cities.get_mut(city).unwrap().outer_defense.damage = 99;
+        let district_fort = f
+            .game
+            .districts
+            .get_mut(encampment)
+            .unwrap()
+            .fortification
+            .as_mut()
+            .unwrap();
+        district_fort.outer.damage = 100;
+        f.game.cities.get_mut(city).unwrap().hp = 100;
+        f.game.systems.tactics.city_attacks.insert(city);
+        f.reveal(0, true);
+        f.reveal(1, true);
+
+        let known = &f.records()[0];
+        assert_eq!(known.defensive_districts[0].defense_q8, 25 * 256);
+        assert_eq!(known.defensive_districts[0].walled_defense_q8, 25 * 256);
+        assert_eq!(known.defensive_districts[1].defense_q8, 22 * 256);
+        assert_eq!(known.defensive_districts[1].walled_defense_q8, 0);
+        assert_eq!(known.num_defenses(), 3);
+        assert_eq!(
+            known.positive_strikes().collect::<Vec<_>>(),
+            [(PlotId(0), 22)]
+        );
+        assert_eq!(known.defense(false), 25);
+        assert_eq!(known.defense(true), 57);
+
+        f.game
+            .districts
+            .get_mut(center)
+            .unwrap()
+            .buildings
+            .remove("ancient_walls");
+        f.game
+            .players
+            .get_mut(MAJOR)
+            .unwrap()
+            .technologies
+            .insert("steel".into());
+        f.sweep();
+        let known = &f.records()[0];
+        assert_eq!(known.num_defenses(), 4);
+        assert_eq!(known.defense(false), 22);
+        assert_eq!(known.defense(true), 64);
+        assert_eq!(
+            known.positive_strikes().collect::<Vec<_>>(),
+            [(PlotId(0), 22), (PlotId(1), 22)],
+        );
+    }
+
+    #[test]
+    fn signed_q8_defense_is_summed_before_flooring_and_strike_does_not_count() {
+        let mut f = Fixture::new();
+        let city = f.city(MAJOR, 0);
+        f.district(city, 1, "encampment");
+        f.reveal(0, true);
+        f.reveal(1, true);
+        let mut knowledge = f.records()[0].clone();
+        let sites = &mut knowledge.defensive_districts;
+        sites[0].defense_q8 = 13 * 256 + 192;
+        sites[1].defense_q8 = -2 * 256 + 192;
+        sites[1].strike = 3;
+
+        assert_eq!(knowledge.num_defensive_districts(), 2);
+        assert_eq!(knowledge.num_defenses(), 1);
+        assert_eq!(knowledge.defense(false), 3);
+        assert_eq!(knowledge.defense(true), 12);
+        assert_eq!(
+            knowledge.positive_strikes().collect::<Vec<_>>(),
+            [(PlotId(1), 3)]
+        );
+    }
+
+    #[test]
+    fn end_turn_resamples_revealed_defense_without_resetting_base_city_samples() {
+        let mut f = Fixture::new_at_era(StartEra::Classical);
+        let city = f.city(MAJOR, 0);
+        f.city(OTHER_MAJOR, 2);
+        f.game.active_player = f.observer;
+        f.game.systems.tactics.strongest_melee.insert(MAJOR, 25);
+        f.reveal(0, false);
+        f.game.cities.get_mut(city).unwrap().population = 5;
+        f.game.systems.tactics.strongest_melee.insert(MAJOR, 30);
+
+        let mut sim = Simulator {
+            rules: f.rules.clone().into(),
+            game: f.game,
+        };
+        sim.execute(f.observer, Command::EndTurn).unwrap();
+        f.game = sim.game;
+        assert_ne!(f.game.active_player, f.observer);
+        assert_eq!(f.records()[0].population, 3);
+        assert_eq!(f.records()[0].defense(true), 20);
+        f.sweep();
+        assert_eq!(f.records()[0].population, 5);
     }
 
     #[test]
@@ -483,6 +778,7 @@ mod tests {
         f.sweep();
         assert_eq!(f.ids(), [wonder_city, district_city]);
         assert_eq!(f.records()[0].wonders, BTreeSet::from(["pyramids".into()]));
+        assert_eq!(f.records()[0].num_defensive_districts(), 0);
 
         f.game.world.wonder_sites.remove(&PlotId(1));
         f.game.board.get_mut(PlotId(3)).unwrap().wonder = Some("stonehenge".into());
@@ -532,6 +828,7 @@ mod tests {
             science: -3,
             culture: 1,
             wonders: BTreeSet::from(["pyramids".into(), "oracle".into()]),
+            defensive_districts: Vec::new(),
             sampled_this_activation: true,
         };
         assert_eq!(known.neutral_city_value(), 952);

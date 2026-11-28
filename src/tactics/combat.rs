@@ -739,7 +739,7 @@ pub(crate) struct CombatStrength(i64);
 
 impl CombatStrength {
     const FRACTION_BITS: u32 = 8;
-    const SCALE: i64 = 1 << Self::FRACTION_BITS;
+    pub(crate) const SCALE: i64 = 1 << Self::FRACTION_BITS;
 
     fn whole(points: i64) -> Self {
         Self(points * Self::SCALE)
@@ -765,6 +765,10 @@ impl CombatStrength {
     pub(crate) fn rounded(self) -> i32 {
         ((self.0 + Self::SCALE / 2).div_euclid(Self::SCALE))
             .clamp(i64::from(i32::MIN), i64::from(i32::MAX)) as i32
+    }
+
+    pub(crate) fn raw_q8(self) -> i64 {
+        self.0
     }
 }
 
