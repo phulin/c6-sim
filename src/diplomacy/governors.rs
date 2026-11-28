@@ -1047,9 +1047,16 @@ pub fn production_percent(game: &Game, city: CityId, production: &Production) ->
             && governor_has(
                 game,
                 city,
-                GovernorKind::Pingala,
-                Some(Promotion::SpaceInitiative),
-            )))
+                GovernorKind::Victor,
+                Some(Promotion::ArmsRaceProponent),
+            ))
+            || (crate::space_race::SpaceProject::from_kind(*key).is_some()
+                && governor_has(
+                    game,
+                    city,
+                    GovernorKind::Pingala,
+                    Some(Promotion::SpaceInitiative),
+                )))
     {
         return 30;
     }

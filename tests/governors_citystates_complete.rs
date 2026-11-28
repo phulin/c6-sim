@@ -923,6 +923,18 @@ fn governor_effect_families_read_city_context() {
         Some(d::GovernorPurchaseCurrency::Faith)
     );
     assign(&mut g, GovernorKind::Pingala);
+    assert_eq!(
+        d::production_percent(
+            &g,
+            c,
+            &Production::Project(ProjectKind::LaunchEarthSatellite)
+        ),
+        30
+    );
+    assert_eq!(
+        d::production_percent(&g, c, &Production::Project(ProjectKind::BuildNuclearDevice)),
+        0
+    );
     assert_eq!(d::great_people_percent(&g, c), 100);
     assert_eq!(
         d::great_work_tourism_percent(&g, c, c6_sim::culture::WorkKind::Relic),
