@@ -4668,11 +4668,10 @@ mod tests {
         );
 
         let (mut sim, actor, city) = founded_city(rules);
-        // Edit after setup so the fixture represents a missing definition in an installed catalog.
-        Arc::get_mut(&mut sim.rules)
-            .unwrap()
-            .technologies
-            .remove(HARVEST);
+        // Keep the stock IDs but leave their definitions missing after setup.
+        let rules = Arc::get_mut(&mut sim.rules).unwrap();
+        rules.technologies.remove(HARVEST);
+        rules.resources.remove(ResourceKind::Cosmetics);
         let c = sim.game.cities.get(city).unwrap();
         let site = c
             .territory
