@@ -14,4 +14,6 @@ Set every poll and wait timeout to at least five minutes (300 seconds). Let the 
 
 Set `max_output_tokens` or `max_tokens`, whichever the tool supports for limiting returned output, to 10,000.
 
+Batch independent file reads and searches into a single tool call when practical.
+
 Never run cargo fmt across the workspace. Format owned files only with `rustfmt --edition 2024 --config skip_children=true path...`. Write and run focused tests for the behavior you own from your assigned slot. Reuse its Cargo target directory and keep generated test files there. Root coordinates broader checks when needed. Avoid dependencies beyond serde and serde_json without concrete need. Keep deterministic ordering, checked command validation and serializable stable IDs. Rust model fields are public to implementation modules; engine commands validate caller inputs.
