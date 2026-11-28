@@ -10,9 +10,11 @@ use c6_sim::{
     espionage::{self, Mission, MissionState, Spy},
     ids::*,
     model::{City, Era, Game, Governor, Player, PlayerKind, Production, Terrain, WonderLayout},
+    policy::{NpcPolicy, Policy},
     production,
     rng::Rng,
     systems::SystemCommand,
+    tactics::RepairTarget,
 };
 
 const CHALLENGER: PlayerId = PlayerId(0);
@@ -936,6 +938,12 @@ const RANGED_DRAW: u64 = 0x838ccd13;
 const LIGHT_CAVALRY_DRAW: u64 = 0xc5531b80;
 
 fn reinforcement_fixture() -> (Simulator, CityId, PlayerId) {
+    reinforcement_fixture_with(|_, _| {})
+}
+
+fn reinforcement_fixture_with(
+    before_revolt: impl FnOnce(&mut Simulator, CityId),
+) -> (Simulator, CityId, PlayerId) {
     let (mut sim, ..) = support::fixture();
     sim.game.board.wrap_x = false;
     let source = support::city(&mut sim.game, CHALLENGER.0, PlotId(73));
@@ -952,6 +960,7 @@ fn reinforcement_fixture() -> (Simulator, CityId, PlayerId) {
     }
     assert!(diplomacy::loyalty_change(&sim.rules, &sim.game, city) < 0);
     crate::disable_domination(&mut sim.game);
+    before_revolt(&mut sim, city);
     diplomacy::settle_city_loyalty(&sim.rules, &mut sim.game, city);
     let owner = sim.game.cities.get(city).unwrap().owner;
     assert_eq!(
@@ -1013,6 +1022,240 @@ fn reinforcement_counter(game: &Game, city: CityId) -> u32 {
         .for_city(city)
         .unwrap()
         .turns_since_attempt
+}
+
+#[test]
+fn stock_free_city_revolt_clears_orders_and_banks_unassigned_production() {
+    let warrior = Production::Unit("warrior".into());
+    let (mut sim, city, owner) = reinforcement_fixture_with(|sim, city| {
+        support::activate(sim, OUTGOING);
+        sim.execute(
+            OUTGOING,
+            engine::Command::SetProduction {
+                city,
+                production: warrior.clone(),
+            },
+        )
+        .unwrap();
+        production::add(&sim.rules, &mut sim.game, city, 300).unwrap();
+        sim.execute(
+            OUTGOING,
+            engine::Command::EditProductionQueue {
+                city,
+                edit: production::QueueEdit::Append {
+                    item: Production::Building("monument".into()),
+                },
+            },
+        )
+        .unwrap();
+        let state = sim.game.cities.get(city).unwrap();
+        assert!(!state.production_bank.queue.is_empty());
+        assert_eq!(
+            state
+                .production_bank
+                .exact_investment(&warrior)
+                .hundredths(),
+            300
+        );
+    });
+    let state = sim.game.cities.get(city).unwrap();
+    assert!(state.production.is_none());
+    assert!(state.production_bank.queue.is_empty());
+    assert!(state.production_bank.investments.is_empty());
+    assert_eq!(
+        state.production_bank.overflow,
+        production::ProductionWork::ZERO
+    );
+
+    // Incoming research alone cannot add walls to the revolt's saved choices.
+    sim.game
+        .players
+        .get_mut(owner)
+        .unwrap()
+        .technologies
+        .insert("masonry".into());
+    activate_free_cities(&mut sim, owner);
+    let state = sim.game.cities.get(city).unwrap();
+    let carry = state.production_bank.overflow.raw_q8();
+    assert!(carry > 0);
+    assert!(state.production.is_none());
+    for unit in associated_defenders(&sim.game, city) {
+        sim.execute(owner, engine::Command::DisbandUnit { unit })
+            .unwrap();
+    }
+    let view = sim.player_view().unwrap();
+    assert!(view.obligations().is_empty());
+    let command = NpcPolicy::new(1).choose_view(&view).unwrap();
+    assert!(!matches!(
+        command,
+        Some(engine::Command::SetProduction { .. } | engine::Command::EditProductionQueue { .. })
+    ));
+
+    for activation in 2..=5 {
+        activate_free_cities(&mut sim, owner);
+        let state = sim.game.cities.get(city).unwrap();
+        assert!(state.production.is_none());
+        assert_eq!(state.production_bank.overflow.raw_q8(), carry * activation);
+    }
+
+    sim.execute(
+        owner,
+        engine::Command::SetProduction {
+            city,
+            production: warrior.clone(),
+        },
+    )
+    .unwrap();
+    activate_free_cities(&mut sim, owner);
+    let state = sim.game.cities.get(city).unwrap();
+    assert_eq!(state.production, Some(warrior.clone()));
+    assert!(state.production_bank.exact_investment(&warrior).raw_q8() > 0);
+}
+
+#[test]
+fn stock_free_city_uses_saved_walls_with_current_research_and_prerequisites() {
+    let (mut sim, city, owner) = reinforcement_fixture_with(|sim, _| {
+        sim.game
+            .players
+            .get_mut(OUTGOING)
+            .unwrap()
+            .technologies
+            .extend(["masonry".into(), "castles".into()]);
+    });
+    let state = sim.game.cities.get(city).unwrap();
+    assert!(state.production.is_none());
+    assert_eq!(
+        sim.game
+            .systems
+            .npc
+            .free_city_reinforcements
+            .for_city(city)
+            .unwrap()
+            .defensive_buildings,
+        ["ancient_walls".into(), "medieval_walls".into()].into()
+    );
+    let snapshot = sim.snapshot_json().unwrap();
+    let mut sim = Simulator::from_snapshot_json(sim.rules.clone(), &snapshot).unwrap();
+    activate_free_cities(&mut sim, owner);
+    assert!(sim.game.cities.get(city).unwrap().production.is_none());
+
+    sim.game
+        .players
+        .get_mut(owner)
+        .unwrap()
+        .technologies
+        .extend(["masonry".into(), "castles".into(), "siege_tactics".into()]);
+    let ancient = Production::Building("ancient_walls".into());
+    let medieval = Production::Building("medieval_walls".into());
+    activate_free_cities(&mut sim, owner);
+    let state = sim.game.cities.get(city).unwrap();
+    assert_eq!(state.production, Some(ancient.clone()));
+    assert_eq!(
+        state.production_bank.exact_investment(&ancient),
+        production::ProductionWork::ZERO
+    );
+    assert!(state.production_bank.overflow.raw_q8() > 0);
+
+    production::add(
+        &sim.rules,
+        &mut sim.game,
+        city,
+        sim.rules.buildings["ancient_walls"].cost,
+    )
+    .unwrap();
+    activate_free_cities(&mut sim, owner);
+    let state = sim.game.cities.get(city).unwrap();
+    assert_eq!(state.production, Some(medieval.clone()));
+    assert_eq!(
+        state.production_bank.exact_investment(&medieval),
+        production::ProductionWork::ZERO
+    );
+    production::add(
+        &sim.rules,
+        &mut sim.game,
+        city,
+        sim.rules.buildings["medieval_walls"].cost,
+    )
+    .unwrap();
+    activate_free_cities(&mut sim, owner);
+    assert!(sim.game.cities.get(city).unwrap().production.is_none());
+}
+
+#[test]
+fn stock_free_city_repairs_districts_then_buildings_in_definition_order() {
+    let (mut sim, city, owner) = reinforcement_fixture_with(|sim, city| {
+        for (kind, plot) in [("encampment", PlotId(69)), ("campus", PlotId(70))] {
+            let id = support::district(&sim.rules, &mut sim.game, city, kind, plot, true);
+            sim.game.districts.get_mut(id).unwrap().pillaged = true;
+        }
+        let center = support::center(&sim.game, city);
+        let buildings = &mut sim.game.districts.get_mut(center).unwrap().buildings;
+        for key in ["granary", "monument"] {
+            buildings.install(key.into());
+            buildings.set_pillaged(key, true);
+        }
+        sim.game
+            .players
+            .get_mut(OUTGOING)
+            .unwrap()
+            .technologies
+            .insert("masonry".into());
+    });
+    sim.game
+        .players
+        .get_mut(owner)
+        .unwrap()
+        .technologies
+        .extend(["masonry".into(), "pottery".into()]);
+    let center = support::center(&sim.game, city);
+    let district = |sim: &Simulator, plot| sim.game.board.get(plot).unwrap().district.unwrap();
+    let choices = [
+        Production::Repair(RepairTarget::District(district(&sim, PlotId(70)))),
+        Production::Repair(RepairTarget::District(district(&sim, PlotId(69)))),
+        Production::Repair(RepairTarget::Building {
+            district: center,
+            building: "monument".into(),
+        }),
+        Production::Repair(RepairTarget::Building {
+            district: center,
+            building: "granary".into(),
+        }),
+        Production::Building("ancient_walls".into()),
+    ];
+    for item in choices {
+        activate_free_cities(&mut sim, owner);
+        let state = sim.game.cities.get(city).unwrap();
+        assert_eq!(state.production, Some(item.clone()));
+        assert_eq!(
+            state.production_bank.exact_investment(&item),
+            production::ProductionWork::ZERO
+        );
+        let cost =
+            c6_sim::query::production_cost_in_city(&sim.rules, &sim.game, city, &item).unwrap();
+        production::add(&sim.rules, &mut sim.game, city, cost).unwrap();
+    }
+}
+
+#[test]
+fn stock_free_city_skips_a_district_type_with_an_intact_instance() {
+    let (mut sim, city, owner) = reinforcement_fixture_with(|sim, city| {
+        let pillaged =
+            support::district(&sim.rules, &mut sim.game, city, "campus", PlotId(69), true);
+        support::district(&sim.rules, &mut sim.game, city, "campus", PlotId(70), true);
+        sim.game.districts.get_mut(pillaged).unwrap().pillaged = true;
+        let center = support::center(&sim.game, city);
+        let buildings = &mut sim.game.districts.get_mut(center).unwrap().buildings;
+        buildings.install("monument".into());
+        buildings.set_pillaged("monument", true);
+    });
+    activate_free_cities(&mut sim, owner);
+    assert_eq!(
+        sim.game.cities.get(city).unwrap().production,
+        Some(Production::Repair(RepairTarget::Building {
+            district: support::center(&sim.game, city),
+            building: "monument".into(),
+        }))
+    );
 }
 
 #[test]

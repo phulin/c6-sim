@@ -153,6 +153,11 @@ impl PlayerView<'_> {
         use crate::npc::city_state_improvements as improvements;
         use ConstructionCategory::{Buildings, Districts, Projects, Repairs, Units, Wonders};
 
+        if self.rules.id == crate::content::STOCK_RULESET_ID
+            && self.kind() == PlayerKind::FreeCities
+        {
+            return Vec::new();
+        }
         let construction = self.construction();
         let founding_capital = self.npc_founding_capital().map(|(id, _)| id);
         let mut commands = Vec::new();

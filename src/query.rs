@@ -2964,6 +2964,7 @@ pub fn can_place_district(
 enum AcquisitionMethod {
     Production,
     UpdatingUnit,
+    RevoltBuildingSnapshot,
     QueuePromotion,
     Selection,
     Queue,

@@ -3,9 +3,10 @@ use crate::{
     hex::visit_plot_rings,
     ids::{CityId, PlayerId, PlotId, UnitId},
     model::{Game, Key, PlayerKind, Production, Unit, UnitKind},
-    query,
+    production, query,
     rules::{Domain, FormationClass, Ruleset, StockUnitLocationLayer, UnitAcquisition, UnitClass},
-    standard_rules::definition_order::unit_entries,
+    standard_rules::definition_order::{BUILDINGS, DISTRICTS, entries, unit_entries},
+    tactics::RepairTarget,
 };
 use serde::{Deserialize, Serialize};
 use std::{
@@ -26,6 +27,9 @@ pub struct Revolt {
     pub turns_since_attempt: u32,
     /// Generic unit types made available by the former owner's last training checks.
     pub trainable: BTreeSet<Key>,
+    /// Outer Defense buildings the former owner could start at the revolt.
+    #[serde(default, skip_serializing_if = "BTreeSet::is_empty")]
+    pub defensive_buildings: BTreeSet<Key>,
 }
 
 #[derive(Clone, Debug, Default, Serialize, Deserialize)]
@@ -76,6 +80,16 @@ pub(crate) fn start_revolt(rules: &Ruleset, game: &mut Game, city: CityId, owner
         city,
         turns_since_attempt: 0,
         trainable: trainable_types(rules, game, city),
+        defensive_buildings: rules
+            .buildings
+            .iter()
+            .filter(|(key, building)| {
+                building.defense > 0
+                    && query::construction::check_revolt_building_snapshot(rules, game, city, key)
+                        .is_ok()
+            })
+            .map(|(key, _)| key.clone())
+            .collect(),
     };
     let defender = best_combat_unit(rules, &revolt.trainable, UnitClass::Melee);
     game.systems
@@ -182,56 +196,8 @@ pub(crate) fn activate(rules: &Ruleset, game: &mut Game, owner: PlayerId) {
         return;
     }
     for (index, city) in slots {
-        let counter =
-            &mut game.systems.npc.free_city_reinforcements.revolts[index].turns_since_attempt;
-        let due = *counter >= 4;
-        *counter = counter.saturating_add(1);
-        if !due {
-            continue;
-        }
-
-        // Associated Free City units have no other stock controller in the simulator.
-        let (mut military, mut workers) = (0, 0);
-        for (&id, &home) in &game.systems.npc.free_city_defenders {
-            if home != city {
-                continue;
-            }
-            let charges = if let Some(unit) = game.units.get(id) {
-                (unit.owner == owner && unit.hp > 0).then_some(unit.charges)
-            } else {
-                game.units
-                    .unplaced(id)
-                    .filter(|unit| unit.owner == owner)
-                    .and_then(|unit| rules.units.get_kind(&unit.kind))
-                    .map(|definition| definition.charges)
-            };
-            match charges {
-                Some(0) => military += 1,
-                Some(_) => workers += 1,
-                None => {}
-            }
-        }
-        if military >= 6 {
-            continue;
-        }
-
-        let center = game.cities.get(city).unwrap().plot;
-        let repair = workers == 0
-            && needs_repair(game, center)
-            && !nearby_cached_threat(game, owner, center);
-        let class = (!repair).then(|| {
-            [UnitClass::Melee, UnitClass::Ranged, UnitClass::LightCavalry]
-                [game.rng.gameplay.native_below(3) as usize]
-        });
-        let revolt = &mut game.systems.npc.free_city_reinforcements.revolts[index];
-        revolt.turns_since_attempt = 0;
-        let kind = match class {
-            Some(class) => best_combat_unit(rules, &revolt.trainable, class),
-            None => revolt.trainable.contains("builder").then_some("builder"),
-        };
-        if let Some(kind) = kind {
-            deploy(rules, game, owner, city, kind, 1);
-        }
+        reinforce(rules, game, owner, index, city);
+        choose_production(rules, game, index, city);
     }
     let targets = game
         .systems
@@ -242,6 +208,104 @@ pub(crate) fn activate(rules: &Ruleset, game: &mut Game, owner: PlayerId) {
         .or_default();
     targets.refresh_pending = true;
     targets.age_pending = true;
+}
+
+fn reinforce(rules: &Ruleset, game: &mut Game, owner: PlayerId, index: usize, city: CityId) {
+    let counter = &mut game.systems.npc.free_city_reinforcements.revolts[index].turns_since_attempt;
+    let due = *counter >= 4;
+    *counter = counter.saturating_add(1);
+    if !due {
+        return;
+    }
+
+    // Associated Free City units have no other stock controller in the simulator.
+    let (mut military, mut workers) = (0, 0);
+    for (&id, &home) in &game.systems.npc.free_city_defenders {
+        if home != city {
+            continue;
+        }
+        let charges = if let Some(unit) = game.units.get(id) {
+            (unit.owner == owner && unit.hp > 0).then_some(unit.charges)
+        } else {
+            game.units
+                .unplaced(id)
+                .filter(|unit| unit.owner == owner)
+                .and_then(|unit| rules.units.get_kind(&unit.kind))
+                .map(|definition| definition.charges)
+        };
+        match charges {
+            Some(0) => military += 1,
+            Some(_) => workers += 1,
+            None => {}
+        }
+    }
+    if military >= 6 {
+        return;
+    }
+
+    let center = game.cities.get(city).unwrap().plot;
+    let repair =
+        workers == 0 && needs_repair(game, center) && !nearby_cached_threat(game, owner, center);
+    let class = (!repair).then(|| {
+        [UnitClass::Melee, UnitClass::Ranged, UnitClass::LightCavalry]
+            [game.rng.gameplay.native_below(3) as usize]
+    });
+    let revolt = &mut game.systems.npc.free_city_reinforcements.revolts[index];
+    revolt.turns_since_attempt = 0;
+    let kind = match class {
+        Some(class) => best_combat_unit(rules, &revolt.trainable, class),
+        None => revolt.trainable.contains("builder").then_some("builder"),
+    };
+    if let Some(kind) = kind {
+        deploy(rules, game, owner, city, kind, 1);
+    }
+}
+
+fn choose_production(rules: &Ruleset, game: &mut Game, index: usize, city: CityId) {
+    let state = game.cities.get(city).unwrap();
+    if state.production.is_some() || !state.production_bank.queue.is_empty() {
+        return;
+    }
+    let districts = || {
+        state
+            .districts
+            .iter()
+            .filter_map(|&id| game.districts.get(id).map(|district| (id, district)))
+    };
+    let plan = |item| production::plan_direct_selection(rules, game, city, item, None).ok();
+    let district_repair = entries(&rules.districts, DISTRICTS).find_map(|(kind, _)| {
+        let mut matching = districts().filter(|(_, district)| district.kind == kind.as_str());
+        let (id, first) = matching.next()?;
+        if !first.pillaged || !matching.clone().all(|(_, district)| district.pillaged) {
+            return None;
+        }
+        std::iter::once(id)
+            .chain(matching.map(|(id, _)| id))
+            .find_map(|id| plan(Production::Repair(RepairTarget::District(id))))
+    });
+    let selection = district_repair.or_else(|| {
+        entries(&rules.buildings, BUILDINGS).find_map(|(building, _)| {
+            districts()
+                .filter(|(_, district)| district.buildings.is_pillaged(building))
+                .find_map(|(district, _)| {
+                    plan(Production::Repair(RepairTarget::Building {
+                        district,
+                        building: building.clone(),
+                    }))
+                })
+        })
+    });
+    let selection = selection.or_else(|| {
+        let saved = &game.systems.npc.free_city_reinforcements.revolts[index].defensive_buildings;
+        // Stock keeps scanning after it finds a legal defensive building.
+        entries(&rules.buildings, BUILDINGS)
+            .filter(|(building, _)| saved.contains(*building))
+            .filter_map(|(building, _)| plan(Production::Building(building.as_str().into())))
+            .last()
+    });
+    if let Some(selection) = selection {
+        production::apply_direct_selection(rules, game, selection);
+    }
 }
 
 fn needs_repair(game: &Game, center: PlotId) -> bool {

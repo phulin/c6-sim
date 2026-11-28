@@ -56,6 +56,22 @@ pub(crate) const DISTRICTS: &[&str] = &[
     "government_plaza", "water_park", "copacabana", "canal", "dam", "cothon", "suguba",
 ];
 
+/// Relative order of ordinary Buildings in the Gathering Storm catalog.
+#[rustfmt::skip]
+pub(crate) const BUILDINGS: &[&str] = &[
+    "monument", "palace", "barracks", "granary", "library", "shrine", "ancient_walls", "water_mill",
+    "arena", "lighthouse", "market", "stable", "temple", "stave_church", "amphitheater", "medieval_walls",
+    "university", "madrasa", "workshop", "armory", "shipyard", "bank", "renaissance_walls", "art_museum",
+    "archaeological_museum", "factory", "electronics_factory", "stock_exchange", "military_academy",
+    "sewer", "zoo", "hangar", "seaport", "nuclear_power_plant", "broadcast_center", "film_studio",
+    "research_lab", "airport", "stadium", "cathedral", "gurdwara", "meeting_house", "mosque", "pagoda",
+    "synagogue", "wat", "stupa", "dar_e_mehr", "ferris_wheel", "aquarium", "aquatic_center",
+    "audience_chamber", "ancestral_hall", "warlords_throne", "foreign_ministry", "intelligence_agency",
+    "grand_masters_chapel", "war_department", "national_history_museum", "royal_society", "food_market",
+    "shopping_mall", "flood_barrier", "hydroelectric_dam", "coal_power_plant", "oil_power_plant",
+    "grand_bazaar", "marae", "queens_bibliotheque", "thermal_bath",
+];
+
 /// Relative order of World Wonders in the verified ordinary Building rows.
 #[rustfmt::skip]
 pub(crate) const WONDERS: &[&str] = &[

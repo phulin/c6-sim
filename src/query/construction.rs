@@ -2490,7 +2490,9 @@ fn unit_needs_booking(city: &City, item: &Production) -> bool {
 
 fn new_unit_commitment(city: &City, item: &Production, method: AcquisitionMethod) -> bool {
     match method {
-        AcquisitionMethod::Production | AcquisitionMethod::UpdatingUnit => false,
+        AcquisitionMethod::Production
+        | AcquisitionMethod::UpdatingUnit
+        | AcquisitionMethod::RevoltBuildingSnapshot => false,
         AcquisitionMethod::Purchase { .. } => true,
         AcquisitionMethod::Selection | AcquisitionMethod::QueuePromotion => {
             unit_needs_booking(city, item)
@@ -2740,17 +2742,8 @@ fn eligibility(
                 Some(BuildingStatus::Intact) => return Err("building already present".into()),
                 None => {}
             }
-            if d.prerequisite_building.as_ref().is_some_and(|key| {
-                !buildings
-                    .unpillaged()
-                    .map(String::as_str)
-                    .chain(scheduled_buildings())
-                    .any(|actual| civilization::is_kind(rules, ContentKind::Building, actual, key))
-            }) {
-                return Err("prerequisite building missing".into());
-            }
-            if !d.prerequisite_building_any.is_empty()
-                && !d.prerequisite_building_any.iter().any(|base| {
+            if !matches!(method, AcquisitionMethod::RevoltBuildingSnapshot) {
+                let has_prerequisite = |base: &str| {
                     buildings
                         .unpillaged()
                         .map(String::as_str)
@@ -2758,9 +2751,21 @@ fn eligibility(
                         .any(|actual| {
                             civilization::is_kind(rules, ContentKind::Building, actual, base)
                         })
-                })
-            {
-                return Err("alternative prerequisite building missing".into());
+                };
+                if d.prerequisite_building
+                    .as_deref()
+                    .is_some_and(|base| !has_prerequisite(base))
+                {
+                    return Err("prerequisite building missing".into());
+                }
+                if !d.prerequisite_building_any.is_empty()
+                    && !d
+                        .prerequisite_building_any
+                        .iter()
+                        .any(|base| has_prerequisite(base))
+                {
+                    return Err("alternative prerequisite building missing".into());
+                }
             }
             if d.mutually_exclusive_buildings.iter().any(|base| {
                 buildings
@@ -3584,6 +3589,21 @@ pub(crate) fn check_active_unit_training(
     item: &Production,
 ) -> Result<(), String> {
     truth_can_acquire(rules, game, city, item, AcquisitionMethod::UpdatingUnit)
+}
+
+pub(crate) fn check_revolt_building_snapshot(
+    rules: &Ruleset,
+    game: &Game,
+    city: CityId,
+    building: &str,
+) -> Result<(), String> {
+    truth_can_acquire(
+        rules,
+        game,
+        city,
+        &Production::Building(game.building_kind_for_key(building)),
+        AcquisitionMethod::RevoltBuildingSnapshot,
+    )
 }
 
 pub(crate) fn truth_can_enqueue(
