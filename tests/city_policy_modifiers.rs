@@ -2,6 +2,7 @@ use c6_sim::model::BuildingKind;
 use c6_sim::model::GovernmentKind;
 use c6_sim::model::PolicyKind;
 use c6_sim::model::{DistrictKind, WonderKind};
+use c6_sim::research::membership::CivicId;
 use c6_sim::{
     Command, GameConfig, Simulator,
     ids::{CityId, DistrictId, PlayerId, PlotId},
@@ -35,7 +36,7 @@ fn fixture() -> (Ruleset, Game) {
     )
     .unwrap();
     let owner = game.players.get_mut(OWNER).unwrap();
-    owner.civics.insert("code_of_laws".into());
+    owner.civics.insert(CivicId::CodeOfLaws);
     owner.civic_research.selected = None;
     owner.free_configuration = true;
     (rules, game)

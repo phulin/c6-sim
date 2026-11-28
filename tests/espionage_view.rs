@@ -1,4 +1,5 @@
 use c6_sim::model::DistrictKind;
+use c6_sim::research::membership::CivicId;
 use c6_sim::{
     action_space::{ActionFamily, Availability, Family},
     content::stock_ruleset,
@@ -74,7 +75,7 @@ fn fixture() -> (Ruleset, Game, UnitId, CityId, CityId, DistrictId) {
         tile.district = Some(center);
     }
     let p = g.players.get_mut(a).unwrap();
-    p.civics.insert("diplomatic_service".into());
+    p.civics.insert(CivicId::DiplomaticService);
     p.met.insert(b);
     p.known_plots
         .insert(PlotId(5), g.board.get(PlotId(5)).unwrap().clone());
@@ -1129,7 +1130,7 @@ fn borrowed_escape_and_release_respect_actor_scope_and_preemption() {
         .get_mut(actor)
         .unwrap()
         .civics
-        .insert("code_of_laws".into());
+        .insert(CivicId::CodeOfLaws);
     assert!(
         sim.player_view()
             .unwrap()

@@ -4,6 +4,7 @@ use c6_sim::model::DistrictKind;
 use c6_sim::model::LeaderKind;
 use c6_sim::model::PlayerCivilization;
 use c6_sim::religion::BeliefId;
+use c6_sim::research::membership::TechnologyId;
 
 use c6_sim::{
     engine::{self},
@@ -283,7 +284,7 @@ fn atomic_start_keeps_the_civilization_first_and_mbanza_stays_unique() {
     let player = game.players.get_mut(B).unwrap();
     player.civilization = Some(PlayerCivilization::Major(CivilizationKind::Kongo));
     player.leader = rules.civilizations[CivilizationKind::Kongo].default_leader;
-    player.technologies.insert("mining".into());
+    player.technologies.insert(TechnologyId::Mining);
     game.board.get_mut(kongo_plot).unwrap().feature = Some(Feature::Woods);
     build(
         &rules,

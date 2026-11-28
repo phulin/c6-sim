@@ -1,5 +1,6 @@
 use c6_sim::model::BuildingKind;
 use c6_sim::model::DistrictKind;
+use c6_sim::research::{ResearchKey, membership::CivicId, membership::TechnologyId};
 #[path = "support/fortified_sites.rs"]
 mod fortified_sites;
 
@@ -651,8 +652,8 @@ fn military_proposal_fixture() -> (Ruleset, Game, CityId, CityId) {
     game.turn = 20;
     game.world.era = Era::Classical;
     for (_, player) in game.players.iter_mut() {
-        player.research.selected = Some("pottery".into());
-        player.civic_research.selected = Some("code_of_laws".into());
+        player.research.selected = Some(ResearchKey::Technology(TechnologyId::Pottery));
+        player.civic_research.selected = Some(ResearchKey::Civic(CivicId::CodeOfLaws));
         player.diplomatic_favor = 0;
     }
     let plots: Vec<_> = game
@@ -776,8 +777,10 @@ fn active_building_bans_block_construction_choices_until_expiry() {
     owner.cities.push(city);
     owner
         .technologies
-        .extend(rules.technologies.keys().cloned());
-    owner.civics.extend(rules.civics.keys().cloned());
+        .extend(rules.technologies.keys().filter_map(|key| key.technology()));
+    owner
+        .civics
+        .extend(rules.civics.keys().filter_map(|key| key.civic()));
     let tile = game.board.get_mut(center).unwrap();
     tile.owner = Some(actor);
     tile.city = Some(city);
@@ -845,8 +848,8 @@ fn special_voting_uses_the_round_boundary_and_defers_a_due_regular_session() {
     let actors = [PlayerId(0), PlayerId(1), PlayerId(2)];
     game.turn = 29;
     for (_, player) in game.players.iter_mut() {
-        player.research.selected = Some("pottery".into());
-        player.civic_research.selected = Some("code_of_laws".into());
+        player.research.selected = Some(ResearchKey::Technology(TechnologyId::Pottery));
+        player.civic_research.selected = Some(ResearchKey::Civic(CivicId::CodeOfLaws));
     }
 
     let mut sim = Simulator::new(Arc::new(rules), game).unwrap();
@@ -1037,8 +1040,8 @@ fn old_snapshot_preserves_normal_activations_and_previously_cast_ballots() {
     let actors = [PlayerId(0), PlayerId(1), PlayerId(2)];
     game.turn = 30;
     for (_, player) in game.players.iter_mut() {
-        player.research.selected = Some("pottery".into());
-        player.civic_research.selected = Some("code_of_laws".into());
+        player.research.selected = Some(ResearchKey::Technology(TechnologyId::Pottery));
+        player.civic_research.selected = Some(ResearchKey::Civic(CivicId::CodeOfLaws));
     }
     session(&mut game, Resolution::DiplomaticVictory);
     game.systems.congress.last_session = game.turn;

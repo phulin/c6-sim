@@ -1,4 +1,5 @@
 use crate::model::LeaderKind;
+use crate::research::membership::CivicId;
 use crate::{
     ids::PlayerId,
     model::{Era, Game, PlayerKind},
@@ -302,7 +303,7 @@ fn fallback_candidate(agenda: HiddenAgenda) -> Option<HiddenAgenda> {
     })
 }
 
-const NATIONALISM: &str = "nationalism";
+const NATIONALISM: CivicId = CivicId::Nationalism;
 
 pub(crate) fn initialize(game: &mut Game) {
     // Setup inserts majors in ascending native seat order.
@@ -320,10 +321,10 @@ pub(crate) fn initialize(game: &mut Game) {
     }
 }
 
-pub(super) fn on_civic_completed(game: &mut Game, actor: PlayerId, key: &str) {
+pub(super) fn on_civic_completed(game: &mut Game, actor: PlayerId, key: CivicId) {
     if key == NATIONALISM
         && game.players.get(actor).is_some_and(|player| {
-            player.kind == PlayerKind::Major && player.alive && player.civics.contains(key)
+            player.kind == PlayerKind::Major && player.alive && player.civics.contains(&key)
         })
     {
         assign(game, actor, AgendaVisibility::Secret);

@@ -191,6 +191,7 @@ impl<'a> AssaultRoster<'a> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::research::membership::CivicId;
     use crate::{
         model::{UnitStore, UnplacedUnit},
         setup::{GameConfig, new_game},
@@ -229,14 +230,13 @@ mod tests {
     #[test]
     fn checked_recruits_exclude_nonresident_units_and_obey_supplied_eligibility() {
         let mut rules = Ruleset::stock();
-        rules.units.get_mut("warrior").unwrap().obsolete_civic =
-            Some("political_philosophy".into());
+        rules.units.get_mut("warrior").unwrap().obsolete_civic = Some(CivicId::PoliticalPhilosophy);
         let mut game = game(&rules, UnitStore::new_stock());
         game.players
             .get_mut(OWNER)
             .unwrap()
             .civics
-            .insert("political_philosophy".into());
+            .insert(CivicId::PoliticalPhilosophy);
         let obsolete = place(&mut game, "warrior", OWNER, RALLY);
         let available = place(&mut game, "archer", OWNER, RALLY);
         let detached = place(&mut game, "spy", OWNER, RALLY);

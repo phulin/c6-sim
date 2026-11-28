@@ -1,8 +1,9 @@
-use c6_sim::model::PolicyKind;
 use super::owner_activation::next_activation;
-use c6_sim::model::ProjectKind;
 use c6_sim::model::BuildingKind;
+use c6_sim::model::PolicyKind;
+use c6_sim::model::ProjectKind;
 use c6_sim::model::{DistrictKind, WonderKind};
+use c6_sim::research::{ResearchKey, membership::CivicId, membership::TechnologyId};
 use c6_sim::{
     engine::{Command, Simulator, complete_city_production, grant_research},
     ids::{CityId, DistrictId, PlayerId},
@@ -34,8 +35,8 @@ fn fixture(rules: Ruleset) -> (Simulator, PlayerId, CityId) {
     let actor = sim.game.active_player;
     crate::founding::found_first_city(&mut sim, actor);
     let player = sim.game.players.get_mut(actor).unwrap();
-    player.research.selected = Some("pottery".into());
-    player.civic_research.selected = Some("code_of_laws".into());
+    player.research.selected = Some(ResearchKey::Technology(TechnologyId::Pottery));
+    player.civic_research.selected = Some(ResearchKey::Civic(CivicId::CodeOfLaws));
     let city = player.cities[0];
     (sim, actor, city)
 }
@@ -85,7 +86,10 @@ fn finish_active(sim: &mut Simulator, city: CityId) {
 
 fn university_fixture(rules: Ruleset) -> (Simulator, PlayerId, CityId, DistrictId) {
     let (mut sim, actor, city) = fixture(rules);
-    for tech in ["writing", "education"] {
+    for tech in [
+        &ResearchKey::Technology(TechnologyId::Writing),
+        &ResearchKey::Technology(TechnologyId::Education),
+    ] {
         grant_research(&sim.rules, &mut sim.game, actor, tech, false).unwrap();
     }
     let plot = current(&sim, city)
@@ -186,8 +190,8 @@ fn recurring_work_keeps_the_original_building_yield_and_uses_the_next_orders_rat
     player.envoys.insert(state, 1);
     player
         .civics
-        .extend(["code_of_laws".into(), "craftsmanship".into()]);
-    player.civic_research.selected = Some("foreign_trade".into());
+        .extend([CivicId::CodeOfLaws, CivicId::Craftsmanship]);
+    player.civic_research.selected = Some(ResearchKey::Civic(CivicId::ForeignTrade));
     player.policies = [PolicyKind::Agoge, PolicyKind::GodKing].into();
     let university = building(BuildingKind::University);
     let warrior = unit("warrior");
@@ -279,8 +283,8 @@ fn owner_activation_carries_only_raw_work_to_the_next_order() {
         let player = sim.game.players.get_mut(actor).unwrap();
         player
             .civics
-            .extend(["code_of_laws".into(), "craftsmanship".into()]);
-        player.civic_research.selected = Some("foreign_trade".into());
+            .extend([CivicId::CodeOfLaws, CivicId::Craftsmanship]);
+        player.civic_research.selected = Some(ResearchKey::Civic(CivicId::ForeignTrade));
         player.policies = [policy, PolicyKind::GodKing].into();
         let warrior = unit("warrior");
         let next = building(BuildingKind::Monument);
@@ -352,7 +356,7 @@ fn queued_district_places_and_locks_current_cost_when_it_reaches_the_front() {
         .get_mut(actor)
         .unwrap()
         .technologies
-        .insert("writing".into());
+        .insert(TechnologyId::Writing);
     let monument = building(BuildingKind::Monument);
     let library = building(BuildingKind::Library);
     let grants = Production::Project(ProjectKind::CampusResearchGrants);
@@ -410,7 +414,16 @@ fn queued_district_places_and_locks_current_cost_when_it_reaches_the_front() {
     };
     check_dependents_blocked(&mut sim);
 
-    assert!(grant_research(&sim.rules, &mut sim.game, actor, "mining", false).unwrap());
+    assert!(
+        grant_research(
+            &sim.rules,
+            &mut sim.game,
+            actor,
+            &ResearchKey::Technology(TechnologyId::Mining),
+            false
+        )
+        .unwrap()
+    );
     let live_price = query::production_cost_in_city(&sim.rules, &sim.game, city, &place).unwrap();
     assert_ne!(original_price, live_price);
     add_to_completion(&mut sim, city, 83);
@@ -499,7 +512,7 @@ fn district_order_round_trips_from_pause_through_queued_completion() {
         .get_mut(actor)
         .unwrap()
         .technologies
-        .insert("writing".into());
+        .insert(TechnologyId::Writing);
     let plot = current(&sim, city)
         .territory
         .iter()
@@ -591,7 +604,7 @@ fn pyramids_fixture() -> (Simulator, PlayerId, CityId, [Production; 2]) {
         .get_mut(actor)
         .unwrap()
         .technologies
-        .insert("masonry".into());
+        .insert(TechnologyId::Masonry);
     let c = current(&sim, city);
     let mut plots = c.territory.iter().copied().filter(|&plot| {
         plot != c.plot

@@ -4,6 +4,7 @@ use c6_sim::model::ImprovementKind;
 use c6_sim::model::LeaderKind;
 use c6_sim::model::PlayerCivilization;
 use c6_sim::model::{DistrictKind, WonderKind};
+use c6_sim::research::{membership::CivicId, membership::TechnologyId};
 #[path = "support/policy_configuration.rs"]
 mod configuration_fixture;
 use c6_sim::{
@@ -80,11 +81,11 @@ fn policies(rules: &mut Ruleset, game: &mut Game, keys: &[PolicyKind]) {
     for key in keys {
         if let Some(civic) = &rules.policies[*key].requirements.civic {
             p.civics.insert(civic.clone());
-            p.civic_research.investments.remove(civic);
+            p.civic_research.investments.remove(&(*civic).into());
         }
         if let Some(tech) = &rules.policies[*key].requirements.technology {
             p.technologies.insert(tech.clone());
-            p.research.investments.remove(tech);
+            p.research.investments.remove(&(*tech).into());
         }
     }
     configuration_fixture::neutral_government(
@@ -282,7 +283,7 @@ fn hippodrome_district_and_building_grants_record_training_strength() {
     let player = opening.players.get_mut(actor).unwrap();
     player.civilization = Some(PlayerCivilization::Major(CivilizationKind::Byzantium));
     player.leader = Some(LeaderKind::BasilIi);
-    player.technologies.insert("wheel".into());
+    player.technologies.insert(TechnologyId::Wheel);
     let plot = PlotId(66);
     district(
         &mut opening,
@@ -328,7 +329,7 @@ fn emancipation_district_and_building_grants_record_base_strength() {
     let player = opening.players.get_mut(actor).unwrap();
     player.civilization = Some(PlayerCivilization::Major(CivilizationKind::America));
     player.leader = Some(LeaderKind::AbrahamLincoln);
-    player.technologies.insert("apprenticeship".into());
+    player.technologies.insert(TechnologyId::Apprenticeship);
     let plot = PlotId(66);
     district(
         &mut opening,
@@ -375,7 +376,7 @@ fn pax_britannica_foreign_continent_grant_records_base_strength() {
     let player = game.players.get_mut(actor).unwrap();
     player.civilization = Some(PlayerCivilization::Major(CivilizationKind::England));
     player.leader = Some(LeaderKind::Victoria);
-    player.technologies.insert("apprenticeship".into());
+    player.technologies.insert(TechnologyId::Apprenticeship);
 
     let home = game.cities.get(capital).unwrap().plot;
     let plot = PlotId(30);
@@ -458,7 +459,7 @@ fn ordinary_building_abilities_have_live_yield_housing_and_pillage_consumers() {
 fn policy_projection_and_loadout_validation_share_slots_and_missing_effect_reasons() {
     let (r, mut g, c) = fixture();
     let p = g.players.get_mut(PlayerId(0)).unwrap();
-    p.civics.extend(["code_of_laws".into(), "cold_war".into()]);
+    p.civics.extend([CivicId::CodeOfLaws, CivicId::ColdWar]);
     let rng = g.rng.clone();
     let view = ordinary::policy_loadout(&r, &g, PlayerId(0)).unwrap();
     assert_eq!(
@@ -547,7 +548,9 @@ fn projected_policy_status_does_not_reveal_hidden_opponent_state() {
     opponent.gold.set_cents(123456);
     opponent.faith = 98765.into();
     opponent.policies.insert(PolicyKind::Cryptography);
-    opponent.civics.extend(r.civics.keys().cloned());
+    opponent
+        .civics
+        .extend(r.civics.keys().filter_map(|key| key.civic()));
     assert_eq!(
         ordinary::policy_loadout(&r, &g, PlayerId(0)).unwrap(),
         ordinary::policy_loadout(&r, &other, PlayerId(0)).unwrap()

@@ -1,4 +1,5 @@
 use c6_sim::model::ImprovementKind;
+use c6_sim::research::{ResearchKey, membership::CivicId, membership::TechnologyId};
 use c6_sim::{
     MovementPoints,
     engine::{Command, Simulator},
@@ -239,8 +240,8 @@ fn exploration() -> RouteFixture {
     let game = &mut fixture.sim.game;
     game.systems.npc.units.get_mut(&fixture.scout).unwrap().role = Role::Scout { report: None };
     let player = game.players.get_mut(fixture.barbarian).unwrap();
-    player.research.selected = Some("pottery".into());
-    player.civic_research.selected = Some("code_of_laws".into());
+    player.research.selected = Some(ResearchKey::Technology(TechnologyId::Pottery));
+    player.civic_research.selected = Some(ResearchKey::Civic(CivicId::CodeOfLaws));
     // The Scout has remembered terrain around both offered moves. The only
     // frontier lies beyond several steps of the passable detour.
     player.known_plots = game
@@ -574,7 +575,7 @@ fn searching_scout_preserves_tied_first_steps_across_the_wrap_with_many_offers()
     // The first offer's Cliff blocks its edge. The later offer can still reach the same merge.
     assert!(starts[0] < starts[1]);
     let player = sim.game.players.get_mut(barbarian).unwrap();
-    player.technologies.insert("shipbuilding".into());
+    player.technologies.insert(TechnologyId::Shipbuilding);
     sim.game.board.get_mut(starts[0]).unwrap().terrain = Terrain::Coast;
     player.known_plots.get_mut(&starts[0]).unwrap().terrain = Terrain::Coast;
     let view = sim.player_view().unwrap();

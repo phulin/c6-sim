@@ -1,3 +1,4 @@
+use c6_sim::research::{membership::CivicId, membership::TechnologyId};
 use c6_sim::{
     Simulator,
     action_space::{ActionFamily, Availability},
@@ -31,7 +32,7 @@ fn fixture(speed: GameSpeed) -> Simulator {
         player
             .met
             .extend([A, B, C].into_iter().filter(|&peer| peer != id));
-        player.civics.insert("civil_service".into());
+        player.civics.insert(CivicId::CivilService);
     }
     let mut sim = Simulator::new(rules.into(), game).unwrap();
     for actor in [B, C, A] {
@@ -260,7 +261,7 @@ fn renewal_restarts_research_alliance_eureka_cadence() {
         .get_mut(A)
         .unwrap()
         .technologies
-        .insert("pottery".into());
+        .insert(TechnologyId::Pottery);
     advance_to(&mut sim, starting_turn + 25);
     run(&mut sim, B, Command::RenewAlliance { target: A });
     run(
@@ -278,7 +279,7 @@ fn renewal_restarts_research_alliance_eureka_cadence() {
             .get(B)
             .unwrap()
             .boosted_techs
-            .contains("pottery")
+            .contains(&TechnologyId::Pottery)
     );
     advance_to(&mut sim, starting_turn + 55);
     assert!(
@@ -287,6 +288,6 @@ fn renewal_restarts_research_alliance_eureka_cadence() {
             .get(B)
             .unwrap()
             .boosted_techs
-            .contains("pottery")
+            .contains(&TechnologyId::Pottery)
     );
 }

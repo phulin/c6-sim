@@ -1,6 +1,6 @@
 //! Prerequisite vector ordering for the ordinary Gathering Storm trees.
 
-use super::{ResearchKind, layout};
+use super::{ResearchKey, ResearchKind, layout};
 use crate::{
     model::{Era, Game},
     rules::Ruleset,
@@ -62,11 +62,11 @@ impl Graphs {
 
 #[derive(Clone, Debug)]
 pub(super) struct Graph {
-    ids: BTreeMap<&'static str, usize>,
-    keys: &'static [&'static str],
+    ids: BTreeMap<ResearchKey, usize>,
+    keys: &'static [ResearchKey],
     base_costs: Vec<i32>,
     prerequisites: Vec<Vec<usize>>,
-    paths: Vec<OnceLock<Vec<&'static str>>>,
+    paths: Vec<OnceLock<Vec<ResearchKey>>>,
 }
 
 impl Graph {
@@ -86,15 +86,12 @@ impl Graph {
         // Authored changes fall back per route. The global sort still sees every
         // stock definition and each generated entry, regardless of disclosure.
         for &(key, _, era, base_cost, parents) in crate::standard_rules::stock_tree_rows(kind) {
-            let id = ids[key];
+            let id = ids[&key];
             let (cost, parents) = if era == Era::Future {
-                let node = layout.track(kind).get(key)?;
+                let node = layout.track(kind).get(&key)?;
                 (
                     node.cost,
-                    node.prerequisites
-                        .iter()
-                        .map(String::as_str)
-                        .collect::<Vec<_>>(),
+                    node.prerequisites.iter().copied().collect::<Vec<_>>(),
                 )
             } else {
                 (base_cost * 100, parents.to_vec())
@@ -102,7 +99,7 @@ impl Graph {
             base_costs[id] = cost;
             indegree[id] = parents.len();
             for parent in parents {
-                dependents[*ids.get(parent)?].push(id);
+                dependents[*ids.get(&parent)?].push(id);
             }
         }
         let mut work: Vec<_> = base_costs
@@ -157,24 +154,24 @@ impl Graph {
         rules: &Ruleset,
         game: &Game,
         kind: ResearchKind,
-        items: &[&str],
+        items: &[ResearchKey],
     ) -> bool {
         items.iter().all(|&key| {
-            let id = self.ids[key];
+            let id = self.ids[&key];
             let parents = &self.prerequisites[id];
-            layout::resolve(rules, game, kind, key).is_some_and(|node| {
+            layout::resolve(rules, game, kind, &key).is_some_and(|node| {
                 node.cost == self.base_costs[id]
                     && node.prerequisites.len() == parents.len()
                     && parents.iter().all(|&id| {
                         node.prerequisites
                             .iter()
-                            .any(|parent| parent == self.keys[id])
+                            .any(|parent| *parent == self.keys[id])
                     })
             })
         })
     }
 
-    pub(super) fn ordered_items(&self, destination: &str) -> Option<&[&'static str]> {
+    pub(super) fn ordered_items(&self, destination: &ResearchKey) -> Option<&[ResearchKey]> {
         let id = *self.ids.get(destination)?;
         Some(self.paths[id].get_or_init(|| path(id, &self.prerequisites, self.keys)))
     }
@@ -184,7 +181,7 @@ impl Graph {
         rules: &Ruleset,
         game: &Game,
         kind: ResearchKind,
-    ) -> Vec<&'static str> {
+    ) -> Vec<ResearchKey> {
         self.keys
             .iter()
             .copied()
@@ -196,8 +193,8 @@ impl Graph {
 fn path(
     destination: usize,
     prerequisites: &[Vec<usize>],
-    keys: &[&'static str],
-) -> Vec<&'static str> {
+    keys: &[ResearchKey],
+) -> Vec<ResearchKey> {
     let mut layer = vec![destination];
     let mut next = Vec::new();
     let mut visited = vec![false; keys.len()];
@@ -282,6 +279,7 @@ fn partition_ranges(work: &mut [Candidate], depth: u32) {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::research::membership::{CivicId, TechnologyId};
     use crate::{
         rng::Rng,
         setup::{GameConfig, new_game},
@@ -308,7 +306,7 @@ mod tests {
                     }
                     assert!(
                         graph
-                            .ordered_items(key)
+                            .ordered_items(&key)
                             .unwrap()
                             .iter()
                             .copied()
@@ -339,24 +337,24 @@ mod tests {
                 95,
                 &[][..],
                 [
-                    "code_of_laws",
-                    "foreign_trade",
-                    "craftsmanship",
-                    "early_empire",
-                    "state_workforce",
-                    "political_philosophy",
+                    ResearchKey::Civic(CivicId::CodeOfLaws),
+                    ResearchKey::Civic(CivicId::ForeignTrade),
+                    ResearchKey::Civic(CivicId::Craftsmanship),
+                    ResearchKey::Civic(CivicId::EarlyEmpire),
+                    ResearchKey::Civic(CivicId::StateWorkforce),
+                    ResearchKey::Civic(CivicId::PoliticalPhilosophy),
                 ],
             ),
             (
                 39,
-                &["cultural_hegemony"][..],
+                &[ResearchKey::Civic(CivicId::CulturalHegemony)][..],
                 [
-                    "code_of_laws",
-                    "craftsmanship",
-                    "foreign_trade",
-                    "state_workforce",
-                    "early_empire",
-                    "political_philosophy",
+                    ResearchKey::Civic(CivicId::CodeOfLaws),
+                    ResearchKey::Civic(CivicId::Craftsmanship),
+                    ResearchKey::Civic(CivicId::ForeignTrade),
+                    ResearchKey::Civic(CivicId::StateWorkforce),
+                    ResearchKey::Civic(CivicId::EarlyEmpire),
+                    ResearchKey::Civic(CivicId::PoliticalPhilosophy),
                 ],
             ),
         ];
@@ -368,19 +366,27 @@ mod tests {
                     .civics
                     .iter()
                     .filter(|(_, node)| node.cost == 330_000)
-                    .map(|(key, _)| key.as_str())
+                    .map(|(key, _)| *key)
                     .eq(second_group.iter().copied())
             );
             let graphs = Graphs::get(&rules, &game);
             let civic = graphs.track(ResearchKind::Civic).unwrap();
             let technology = graphs.track(ResearchKind::Technology).unwrap();
             assert_eq!(
-                civic.ordered_items("political_philosophy"),
+                civic.ordered_items(&ResearchKey::Civic(CivicId::PoliticalPhilosophy)),
                 Some(expected.as_slice())
             );
             assert_eq!(
-                technology.ordered_items("celestial_navigation"),
-                Some(["sailing", "astrology", "celestial_navigation"].as_slice())
+                technology
+                    .ordered_items(&ResearchKey::Technology(TechnologyId::CelestialNavigation)),
+                Some(
+                    [
+                        ResearchKey::Technology(TechnologyId::Sailing),
+                        ResearchKey::Technology(TechnologyId::Astrology),
+                        ResearchKey::Technology(TechnologyId::CelestialNavigation)
+                    ]
+                    .as_slice()
+                )
             );
         }
     }

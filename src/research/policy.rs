@@ -1,5 +1,7 @@
 //! Actor-scoped eligibility and candidates for the Technology and Civics Trees.
-use super::{ResearchKind, SelectionPlan, planning, planning::Compiled, scheduled_items, stock};
+use super::{
+    ResearchKey, ResearchKind, SelectionPlan, planning, planning::Compiled, scheduled_items, stock,
+};
 use crate::{
     engine::{Command, Obligation, blocking_obligations},
     ids::PlayerId,
@@ -45,9 +47,11 @@ impl<'a> Choices<'a> {
     pub(crate) fn contains(&self, command: &Command) -> Option<bool> {
         let available = match command {
             Command::ChooseResearch { technology } => {
-                self.can_select_direct(ResearchKind::Technology, technology)
+                self.can_select_direct(ResearchKind::Technology, &(*technology).into())
             }
-            Command::ChooseCivic { civic } => self.can_select_direct(ResearchKind::Civic, civic),
+            Command::ChooseCivic { civic } => {
+                self.can_select_direct(ResearchKind::Civic, &(*civic).into())
+            }
             Command::ChooseResearchDestination { kind, destination } => self
                 .player
                 .and_then(|player| {
@@ -87,7 +91,7 @@ impl<'a> Choices<'a> {
         self.direct(kind).chain(self.destination_orders(kind))
     }
 
-    fn reachable_destinations(&self, kind: ResearchKind) -> Vec<&str> {
+    fn reachable_destinations(&self, kind: ResearchKind) -> Vec<&ResearchKey> {
         self.player
             .map_or_else(Vec::new, |player| match self.compiled {
                 Some(graph) => graph.reachable_destinations(player, kind),
@@ -133,13 +137,13 @@ impl<'a> Choices<'a> {
                 if SelectionPlan::changes_destination(track, &plan.items) {
                     replacements.push(Command::ChooseResearchDestination {
                         kind,
-                        destination: key.to_owned(),
+                        destination: *key,
                     });
                 }
                 if plan.items.iter().any(|key| !scheduled.contains(key)) {
                     appends.push(Command::AppendResearchDestination {
                         kind,
-                        destination: key.to_owned(),
+                        destination: *key,
                     });
                 }
             }
@@ -162,15 +166,12 @@ impl<'a> Choices<'a> {
                 .definitions(self.rules)
                 .keys()
                 .filter(|key| self.can_select_direct(kind, key))
-                .map(String::as_str)
                 .collect(),
             (None, _) => Vec::new(),
         };
-        candidates.into_iter().map(move |key| match kind {
-            ResearchKind::Technology => Command::ChooseResearch {
-                technology: key.into(),
-            },
-            ResearchKind::Civic => Command::ChooseCivic { civic: key.into() },
+        candidates.into_iter().map(|key| match *key {
+            ResearchKey::Technology(technology) => Command::ChooseResearch { technology },
+            ResearchKey::Civic(civic) => Command::ChooseCivic { civic },
         })
     }
 
@@ -181,7 +182,7 @@ impl<'a> Choices<'a> {
         }
     }
 
-    fn can_select_direct(&self, kind: ResearchKind, key: &str) -> bool {
+    fn can_select_direct(&self, kind: ResearchKind, key: &ResearchKey) -> bool {
         self.direct_player(kind).is_some_and(|player| {
             SelectionPlan::can_select_direct(self.rules, self.game, player, kind, key)
         })
@@ -191,6 +192,7 @@ impl<'a> Choices<'a> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::research::membership::{CivicId, TechnologyId};
     use crate::{
         action_space::ActionFamily,
         engine::{Obligation, Simulator},
@@ -206,28 +208,36 @@ mod tests {
     fn simulator_with_custom_definitions() -> Simulator {
         let mut rules = Ruleset::stock();
         for (kind, key, prerequisites) in [
-            (ResearchKind::Technology, "a_custom_ready", &[][..]),
             (
                 ResearchKind::Technology,
-                "a_custom_deep",
-                &["a_custom_ready"],
+                ResearchKey::Technology(TechnologyId::Mining),
+                &[][..],
             ),
             (
                 ResearchKind::Technology,
-                "a_custom_future",
-                &["future_tech"],
+                ResearchKey::Technology(TechnologyId::Masonry),
+                &[ResearchKey::Technology(TechnologyId::Mining)],
             ),
-            (ResearchKind::Civic, "a_custom_civic", &[][..]),
+            (
+                ResearchKind::Technology,
+                ResearchKey::Technology(TechnologyId::StealthTechnology),
+                &[ResearchKey::Technology(TechnologyId::FutureTech)],
+            ),
+            (
+                ResearchKind::Civic,
+                ResearchKey::Civic(CivicId::MilitaryTradition),
+                &[][..],
+            ),
         ] {
             let definitions = match kind {
                 ResearchKind::Technology => &mut rules.technologies,
                 ResearchKind::Civic => &mut rules.civics,
             };
             definitions.insert(
-                key.into(),
+                key,
                 ResearchDef {
                     cost: 100,
-                    prerequisites: prerequisites.iter().map(|&key| key.into()).collect(),
+                    prerequisites: prerequisites.to_vec(),
                     ..ResearchDef::default()
                 },
             );
@@ -245,23 +255,23 @@ mod tests {
         )
         .unwrap();
         rules.technologies.insert(
-            "a_custom_external".into(),
+            ResearchKey::Technology(TechnologyId::Telecommunications),
             ResearchDef {
                 cost: 100,
-                prerequisites: vec!["external_prerequisite".into()],
+                prerequisites: vec![ResearchKey::Technology(TechnologyId::CelestialNavigation)],
                 ..ResearchDef::default()
             },
         );
         game.research_layout
             .technologies
-            .get_mut("future_tech")
+            .get_mut(&ResearchKey::Technology(TechnologyId::FutureTech))
             .unwrap()
-            .prerequisites = vec!["pottery".into()];
+            .prerequisites = vec![ResearchKey::Technology(TechnologyId::Pottery)];
         game.research_layout
             .civics
-            .get_mut("future_civic")
+            .get_mut(&ResearchKey::Civic(CivicId::FutureCivic))
             .unwrap()
-            .prerequisites = vec!["code_of_laws".into()];
+            .prerequisites = vec![ResearchKey::Civic(CivicId::CodeOfLaws)];
         crate::research::initialize_graphs(&rules, &mut game);
         Simulator {
             rules: Arc::new(rules),
@@ -269,10 +279,10 @@ mod tests {
         }
     }
 
-    fn destination(kind: ResearchKind, key: &str) -> Command {
+    fn destination(kind: ResearchKind, key: &ResearchKey) -> Command {
         Command::ChooseResearchDestination {
             kind,
-            destination: key.into(),
+            destination: *key,
         }
     }
 
@@ -294,9 +304,9 @@ mod tests {
             .into_iter()
             .flat_map(|kind| baseline.research_options(kind))
             .collect::<Vec<_>>();
-        let mut bound = sim.game.clone();
+        let bound: crate::model::Game =
+            serde_json::from_slice(&serde_json::to_vec(&sim.game).unwrap()).unwrap();
         let compiled = Compiled::new(&sim.rules, &bound);
-        compiled.bind_membership(&mut bound);
         for (game, graph) in [
             (&sim.game, None),
             (&sim.game, Some(&compiled)),
@@ -315,25 +325,23 @@ mod tests {
                     .cloned()
                     .collect();
                 assert_eq!(view.research_options(kind), track);
-                let keys = kind
-                    .definitions(&sim.rules)
-                    .keys()
-                    .map(String::as_str)
-                    .chain(["_unknown_"]);
+                let keys = kind.definitions(&sim.rules).keys();
                 for command in keys
                     .flat_map(|key| {
                         let direct = match kind {
                             ResearchKind::Technology => Command::ChooseResearch {
-                                technology: key.into(),
+                                technology: key.technology().unwrap(),
                             },
-                            ResearchKind::Civic => Command::ChooseCivic { civic: key.into() },
+                            ResearchKind::Civic => Command::ChooseCivic {
+                                civic: key.civic().unwrap(),
+                            },
                         };
                         [
                             direct,
                             destination(kind, key),
                             Command::AppendResearchDestination {
                                 kind,
-                                destination: key.to_owned(),
+                                destination: *key,
                             },
                         ]
                     })
@@ -358,16 +366,23 @@ mod tests {
         use ResearchKind::{Civic, Technology};
         let mut sim = simulator_with_custom_definitions();
         let actor = sim.game.active_player;
-        let future_destination = destination(Technology, "future_tech");
-        let child_destination = destination(Technology, "a_custom_future");
-        let custom_destination = destination(Technology, "a_custom_deep");
+        let future_destination = destination(
+            Technology,
+            &ResearchKey::Technology(TechnologyId::FutureTech),
+        );
+        let child_destination = destination(
+            Technology,
+            &ResearchKey::Technology(TechnologyId::StealthTechnology),
+        );
+        let custom_destination =
+            destination(Technology, &ResearchKey::Technology(TechnologyId::Masonry));
         let custom_direct = Command::ChooseResearch {
-            technology: "a_custom_ready".into(),
+            technology: TechnologyId::Mining,
         };
         let cancel = Command::CancelResearchDestination { kind: Technology };
 
         let external = Command::ChooseResearch {
-            technology: "a_custom_external".into(),
+            technology: TechnologyId::Telecommunications,
         };
         let opening = assert_research_admission(&sim);
         assert!(!opening.contains(&external));
@@ -375,7 +390,10 @@ mod tests {
         assert!(opening.contains(&custom_direct));
         assert!(!opening.contains(&future_destination));
         assert!(!opening.contains(&child_destination));
-        assert!(!opening.contains(&destination(Civic, "future_civic")));
+        assert!(!opening.contains(&destination(
+            Civic,
+            &ResearchKey::Civic(CivicId::FutureCivic)
+        )));
 
         sim.execute(actor, custom_destination.clone()).unwrap();
         let queued = assert_research_admission(&sim);
@@ -384,19 +402,21 @@ mod tests {
         assert!(queued.contains(&cancel));
 
         let player = sim.game.players.get_mut(actor).unwrap();
-        player.boosted_techs.insert("future_tech".into());
+        player.boosted_techs.insert(TechnologyId::FutureTech);
         let revealed = assert_research_admission(&sim);
         assert!(revealed.contains(&future_destination));
         assert!(revealed.contains(&child_destination));
         let repeat = Command::ChooseResearch {
-            technology: "future_tech".into(),
+            technology: TechnologyId::FutureTech,
         };
         assert!(!revealed.contains(&repeat));
 
         let player = sim.game.players.get_mut(actor).unwrap();
-        player.technologies.insert("pottery".into());
-        player.technologies.insert("external_prerequisite".into());
-        player.technologies.insert("future_tech".into());
+        player.technologies.insert(TechnologyId::Pottery);
+        player
+            .technologies
+            .insert(TechnologyId::CelestialNavigation);
+        player.technologies.insert(TechnologyId::FutureTech);
         let completed = assert_research_admission(&sim);
         assert!(completed.contains(&repeat));
         assert!(completed.contains(&external));

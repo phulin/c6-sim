@@ -1,5 +1,6 @@
 //! Tactical orders derived from an owned unit and its disclosed surroundings.
 use super::{local_actions::TacticalAvailability, *};
+use crate::research::membership::TechnologyId;
 use crate::{
     action_space::{ActionFamily, Availability, Family},
     trade,
@@ -112,7 +113,10 @@ impl<'a> Orders<'a> {
         if crate::civilization::complete::can_coastal_raid(self.rules, self.game, id)
             || unit.kind == "military_engineer"
             || def.class == UnitClass::GiantDeathRobot
-                && self.player.technologies.contains("cybernetics")
+                && self
+                    .player
+                    .technologies
+                    .contains(&crate::research::membership::TechnologyId::Cybernetics)
             || def.can_paradrop && def.domain == Domain::Land
         {
             return true;
@@ -216,7 +220,7 @@ impl<'a> Orders<'a> {
                 .ready(unit)
                 .is_some_and(|state| self.engineer_orders(unit, state).contains(work)),
             Command::Jump { unit, to } => self.ready(unit).is_some_and(|state| {
-                return gdr_upgrade(self.rules, self.game, unit, "cybernetics")
+                return gdr_upgrade(self.rules, self.game, unit, TechnologyId::Cybernetics)
                     && self.stock_jump(unit, state).is_some_and(|jump| {
                         jump.landing(to, PlacementView::Disclosed(self.sightings))
                             .is_some()
@@ -415,7 +419,7 @@ impl<'a> Orders<'a> {
     }
 
     fn jump_targets(&self, id: UnitId, unit: &'a Unit) -> BTreeSet<PlotId> {
-        if !gdr_upgrade(self.rules, self.game, id, "cybernetics") {
+        if !gdr_upgrade(self.rules, self.game, id, TechnologyId::Cybernetics) {
             return BTreeSet::new();
         }
         let Some(jump) = self.stock_jump(id, unit) else {

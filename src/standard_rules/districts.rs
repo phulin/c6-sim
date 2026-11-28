@@ -1,6 +1,7 @@
 //! Standard Gathering Storm district costs, upkeep, unlocks and ordinary adjacency.
 use crate::model::DistrictKind;
 use crate::model::ImprovementKind;
+use crate::research::membership::{CivicId, TechnologyId};
 use crate::{
     geography::NaturalWonder::{GreatBarrierReef, Pamukkale},
     model::Feature::{Geothermal, Rainforest, Reef, Woods},
@@ -11,30 +12,27 @@ use crate::{
 };
 use std::num::NonZeroU8;
 #[rustfmt::skip]
-const DISTRICTS: &[(DistrictKind, &str, i32, i32, &str, &str)] = &[
+const DISTRICTS: &[(DistrictKind, &str, i32, i32, Option<TechnologyId>, Option<CivicId>)] = &[
     // Key, name, Production cost, Gold maintenance, technology, civic.
-    (DistrictKind::Campus, "Campus", 54, 1, "writing", ""),
-    (DistrictKind::HolySite, "Holy Site", 54, 1, "astrology", ""),
-    (DistrictKind::Encampment, "Encampment", 54, 1, "bronze_working", ""),
-    (DistrictKind::Harbor, "Harbor", 54, 0, "celestial_navigation", ""),
-    (DistrictKind::CommercialHub, "Commercial Hub", 54, 0, "currency", ""),
-    (DistrictKind::EntertainmentComplex, "Entertainment Complex", 54, 1, "", "games_and_recreation"),
-    (DistrictKind::TheaterSquare, "Theater Square", 54, 1, "", "drama_and_poetry"),
-    (DistrictKind::IndustrialZone, "Industrial Zone", 54, 1, "apprenticeship", ""),
-    (DistrictKind::Aqueduct, "Aqueduct", 36, 0, "engineering", ""),
-    (DistrictKind::Neighborhood, "Neighborhood", 54, 0, "", "urbanization"),
-    (DistrictKind::Aerodrome, "Aerodrome", 54, 1, "flight", ""),
-    (DistrictKind::Spaceport, "Spaceport", 1800, 0, "rocketry", ""),
-    (DistrictKind::GovernmentPlaza, "Government Plaza", 30, 1, "", "state_workforce"),
-    (DistrictKind::WaterPark, "Water Park", 54, 1, "", "natural_history"),
-    (DistrictKind::Dam, "Dam", 81, 0, "buttress", ""),
-    (DistrictKind::Canal, "Canal", 81, 0, "steam_power", ""),
-    (DistrictKind::DiplomaticQuarter, "Diplomatic Quarter", 30, 1, "mathematics", ""),
-    (DistrictKind::Preserve, "Preserve", 54, 0, "", "mysticism"),
+    (DistrictKind::Campus, "Campus", 54, 1, Some(TechnologyId::Writing), None),
+    (DistrictKind::HolySite, "Holy Site", 54, 1, Some(TechnologyId::Astrology), None),
+    (DistrictKind::Encampment, "Encampment", 54, 1, Some(TechnologyId::BronzeWorking), None),
+    (DistrictKind::Harbor, "Harbor", 54, 0, Some(TechnologyId::CelestialNavigation), None),
+    (DistrictKind::CommercialHub, "Commercial Hub", 54, 0, Some(TechnologyId::Currency), None),
+    (DistrictKind::EntertainmentComplex, "Entertainment Complex", 54, 1, None, Some(CivicId::GamesAndRecreation)),
+    (DistrictKind::TheaterSquare, "Theater Square", 54, 1, None, Some(CivicId::DramaAndPoetry)),
+    (DistrictKind::IndustrialZone, "Industrial Zone", 54, 1, Some(TechnologyId::Apprenticeship), None),
+    (DistrictKind::Aqueduct, "Aqueduct", 36, 0, Some(TechnologyId::Engineering), None),
+    (DistrictKind::Neighborhood, "Neighborhood", 54, 0, None, Some(CivicId::Urbanization)),
+    (DistrictKind::Aerodrome, "Aerodrome", 54, 1, Some(TechnologyId::Flight), None),
+    (DistrictKind::Spaceport, "Spaceport", 1800, 0, Some(TechnologyId::Rocketry), None),
+    (DistrictKind::GovernmentPlaza, "Government Plaza", 30, 1, None, Some(CivicId::StateWorkforce)),
+    (DistrictKind::WaterPark, "Water Park", 54, 1, None, Some(CivicId::NaturalHistory)),
+    (DistrictKind::Dam, "Dam", 81, 0, Some(TechnologyId::Buttress), None),
+    (DistrictKind::Canal, "Canal", 81, 0, Some(TechnologyId::SteamPower), None),
+    (DistrictKind::DiplomaticQuarter, "Diplomatic Quarter", 30, 1, Some(TechnologyId::Mathematics), None),
+    (DistrictKind::Preserve, "Preserve", 54, 0, None, Some(CivicId::Mysticism)),
 ];
-fn key(s: &str) -> Option<String> {
-    (!s.is_empty()).then(|| s.into())
-}
 
 /// Stock yields paid to the origin for each completed destination district.
 pub(crate) fn trade_route_yields(district: DistrictKind, international: bool) -> Yields {
@@ -214,8 +212,8 @@ pub(super) fn install(rules: &mut Ruleset) {
         definition.maintenance = maintenance * 100;
         definition.adjacency_rules = adjacency_rules(id);
         definition.requirements = Requirements {
-            technology: key(technology),
-            civic: key(civic),
+            technology,
+            civic,
             resource: None,
         };
     }

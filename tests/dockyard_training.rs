@@ -5,6 +5,7 @@ use c6_sim::model::LeaderKind;
 use c6_sim::model::PlayerCivilization;
 use c6_sim::model::ResourceKind;
 use c6_sim::model::{DistrictKind, WonderKind};
+use c6_sim::research::{membership::CivicId, membership::TechnologyId};
 #[path = "support/policy_configuration.rs"]
 mod configuration_fixture;
 #[path = "support/upgrade_replacement.rs"]
@@ -103,8 +104,11 @@ fn fixture_for(leader: LeaderKind) -> (Simulator, CityId, DistrictId) {
     p.cities.push(city);
     p.capital = Some(city);
     p.gold.set_cents(10_000_000);
-    p.technologies
-        .extend(["sailing", "celestial_navigation", "shipbuilding"].map(str::to_owned));
+    p.technologies.extend([
+        TechnologyId::Sailing,
+        TechnologyId::CelestialNavigation,
+        TechnologyId::Shipbuilding,
+    ]);
     p.resources.insert(ResourceKind::Horses, 1000);
     p.visible.extend((0..144).map(PlotId));
     p.discovered.extend((0..144).map(PlotId));
@@ -154,7 +158,7 @@ fn fixture_for(leader: LeaderKind) -> (Simulator, CityId, DistrictId) {
         sim.execute(
             actor,
             Command::ChooseResearch {
-                technology: "pottery".into(),
+                technology: TechnologyId::Pottery,
             },
         )
         .unwrap();
@@ -280,7 +284,7 @@ fn stock_ship_keeps_dockyard_training_when_production_cannot_place_it() {
         .production_bank
         .overflow = 0.into();
     let player = sim.game.players.get_mut(actor).unwrap();
-    player.technologies.remove("shipbuilding");
+    player.technologies.remove(&TechnologyId::Shipbuilding);
     let harbor = sim.game.districts.get_mut(dockyard).unwrap();
     for building in [
         BuildingKind::Lighthouse,
@@ -330,7 +334,7 @@ fn stock_ship_keeps_dockyard_training_when_production_cannot_place_it() {
     assert!(home.production_bank.investment(&item).is_none());
     assert_eq!(home.production_bank.overflow, 100);
     let player = sim.game.players.get(actor).unwrap();
-    assert!(player.boosted_techs.contains("shipbuilding"));
+    assert!(player.boosted_techs.contains(&TechnologyId::Shipbuilding));
 
     let view = sim.player_view().unwrap();
     let (id, registration) = view.owned_unplaced_units().next().unwrap();
@@ -468,7 +472,7 @@ fn instruction_survives_upgrade_merge_and_activation_without_stacking() {
         .get_mut(PlayerId(0))
         .unwrap()
         .civics
-        .insert("nationalism".into());
+        .insert(CivicId::Nationalism);
     configuration_fixture::repair(&mut sim, PlayerId(0));
     sim.execute(
         PlayerId(0),
@@ -491,7 +495,7 @@ fn instruction_survives_upgrade_merge_and_activation_without_stacking() {
         .get_mut(PlayerId(0))
         .unwrap()
         .technologies
-        .insert("cartography".into());
+        .insert(TechnologyId::Cartography);
     sim.game.units.get_mut(survivor).unwrap().movement = c6_sim::MovementPoints::from_whole(5);
     let survivor = upgrade_replacement::upgrade(&mut sim, PlayerId(0), survivor);
     assert_eq!(sim.game.units.get(survivor).unwrap().kind, "caravel");
@@ -519,7 +523,7 @@ fn instruction_survives_upgrade_merge_and_activation_without_stacking() {
         sim.execute(
             actor,
             Command::ChooseResearch {
-                technology: "pottery".into(),
+                technology: TechnologyId::Pottery,
             },
         )
         .unwrap();
@@ -621,7 +625,7 @@ fn military_alliance_and_embrasure_offer_one_spy_promotion() {
             .get_mut(actor)
             .unwrap()
             .civics
-            .insert("diplomatic_service".into());
+            .insert(CivicId::DiplomaticService);
         configuration_fixture::repair(&mut sim, actor);
         let item = Production::Unit("spy".into());
         sim.execute(

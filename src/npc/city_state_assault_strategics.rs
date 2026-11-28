@@ -1,5 +1,6 @@
 //! Buyer-side Strategic Resource value for a remembered City Assault target.
 use crate::model::ResourceKind;
+use crate::research::membership::TechnologyId;
 use std::collections::{BTreeMap, BTreeSet};
 
 use serde::{Deserialize, Serialize};
@@ -7,7 +8,7 @@ use serde::{Deserialize, Serialize};
 use crate::{
     civilization::{ContentAccess, ContentKind},
     ids::PlayerId,
-    model::{Game, Key, Player, PlayerKind, ProjectKind},
+    model::{Game, Player, PlayerKind, ProjectKind},
     research::{ResearchKind, layout},
     rules::{ResourceClass, Ruleset, UnitAcquisition},
     unit_economy,
@@ -27,9 +28,9 @@ struct OwnerSnapshot {
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     demand: BTreeMap<ResourceKind, i64>,
     #[serde(default, skip_serializing_if = "BTreeSet::is_empty")]
-    prior_research: BTreeSet<Key>,
+    prior_research: BTreeSet<TechnologyId>,
     #[serde(default, skip_serializing_if = "BTreeSet::is_empty")]
-    pending_research: BTreeSet<Key>,
+    pending_research: BTreeSet<TechnologyId>,
 }
 
 impl StrategicSnapshots {
@@ -68,18 +69,19 @@ fn in_research_forecast(
     rules: &Ruleset,
     game: &Game,
     player: &Player,
-    technology: &str,
+    technology: TechnologyId,
     layers: u8,
 ) -> bool {
-    player.technologies.contains(technology)
+    player.technologies.contains(&technology)
         || (layers > 0
-            && layout::resolve(rules, game, ResearchKind::Technology, technology).is_some_and(
-                |node| {
+            && layout::resolve(rules, game, ResearchKind::Technology, &technology.into())
+                .is_some_and(|node| {
                     node.prerequisites.iter().all(|prerequisite| {
-                        in_research_forecast(rules, game, player, prerequisite, layers - 1)
+                        prerequisite.technology().is_some_and(|id| {
+                            in_research_forecast(rules, game, player, id, layers - 1)
+                        })
                     })
-                },
-            ))
+                }))
 }
 
 /// Sample the Research analysis after this activation's technology and civic settlement.
@@ -97,12 +99,12 @@ pub(crate) fn sample_research(rules: &Ruleset, game: &mut Game, owner: PlayerId)
                 && unit.acquisition == UnitAcquisition::Trainable
                 && content.available(ContentKind::Unit, kind)
         })
-        .filter_map(|(_, unit)| unit.requirements.technology.as_deref())
+        .filter_map(|(_, unit)| unit.requirements.technology.as_ref())
         .filter(|&key| !player.technologies.contains(key))
         .collect::<BTreeSet<_>>()
         .into_iter()
-        .filter(|key| in_research_forecast(rules, game, player, key, FORECAST_LAYERS))
-        .map(str::to_owned)
+        .filter(|key| in_research_forecast(rules, game, player, **key, FORECAST_LAYERS))
+        .copied()
         .collect();
     game.systems
         .npc

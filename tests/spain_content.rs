@@ -3,6 +3,7 @@ use c6_sim::model::CivilizationKind;
 use c6_sim::model::ImprovementKind;
 use c6_sim::model::PlayerCivilization;
 use c6_sim::model::{DistrictKind, WonderKind};
+use c6_sim::research::{membership::CivicId, membership::TechnologyId};
 #[path = "support/policy_configuration.rs"]
 mod configuration_fixture;
 #[path = "support/owner_activation.rs"]
@@ -269,7 +270,7 @@ fn mission_yields_research_and_district_replacements_use_installed_definition() 
         .get_mut(A)
         .unwrap()
         .civics
-        .insert("cultural_heritage".into());
+        .insert(CivicId::CulturalHeritage);
     assert_eq!(delta(&r, &g, plot).science, 500);
     let d = g.board.get(PlotId(55)).unwrap().district.unwrap();
     g.districts.get_mut(d).unwrap().pillaged = true;
@@ -280,7 +281,7 @@ fn mission_yields_research_and_district_replacements_use_installed_definition() 
     // No runtime content-key dispatch: scale and rename, remove original definition.
     let mut custom = r.improvements.remove(ImprovementKind::Mission).unwrap();
     custom.effects = vec![ImprovementEffect::CivicYields {
-        civic: "cultural_heritage".into(),
+        civic: CivicId::CulturalHeritage,
         yields: Yields {
             science: 750,
             ..Yields::ZERO
@@ -367,7 +368,7 @@ fn mission_current_capital_yields_original_capital_loyalty_and_captured_owner() 
         .get_mut(B)
         .unwrap()
         .civics
-        .insert("cultural_heritage".into());
+        .insert(CivicId::CulturalHeritage);
     assert_eq!(
         delta(&r, &g, plot),
         Yields {
@@ -401,7 +402,7 @@ fn mission_commands_education_unlock_and_features_rejected_transactionally() {
             .get_mut(A)
             .unwrap()
             .civics
-            .insert("exploration".into());
+            .insert(CivicId::Exploration);
         let mut s = Simulator {
             rules: Arc::new(r),
             game: g,
@@ -418,7 +419,7 @@ fn mission_commands_education_unlock_and_features_rejected_transactionally() {
             .get_mut(A)
             .unwrap()
             .technologies
-            .insert("education".into());
+            .insert(TechnologyId::Education);
         if feature.is_none() {
             let rng = serde_json::to_value(&s.game.rng).unwrap();
             s.execute(A, command).unwrap();
@@ -622,7 +623,7 @@ fn transfer_conversion_uses_the_nearby_capability_regardless_of_ownership() {
 }
 #[test]
 fn treasure_fleet_formation_commands_enable_fleet_and_armada_at_mercantilism() {
-    for civic in [None, Some("mercantilism")] {
+    for civic in [None, Some(CivicId::Mercantilism)] {
         let (r, mut g, _) = scenario();
         let plot = PlotId(40);
         let neighbors = g.board.neighbors(plot);
@@ -631,7 +632,7 @@ fn treasure_fleet_formation_commands_enable_fleet_and_armada_at_mercantilism() {
             unit(&mut g, A, "galley", plot)
         });
         if let Some(civic) = civic {
-            g.players.get_mut(A).unwrap().civics.insert(civic.into());
+            g.players.get_mut(A).unwrap().civics.insert(civic);
         }
         let mut s = Simulator {
             rules: Arc::new(r),
@@ -876,7 +877,7 @@ fn mission_definition_pillage_scales_and_credits_faith_during_anarchy() {
             g.diplomacy.relation_mut(A, B).at_war = true;
             let p = g.players.get_mut(A).unwrap();
             if raid {
-                p.civics.insert("military_training".into());
+                p.civics.insert(CivicId::MilitaryTraining);
                 p.government = Some(GovernmentKind::Autocracy);
                 p.government_history = c6_sim::government::initial_history(p.government);
                 p.last_adopted_government_by_tier =
@@ -1233,7 +1234,7 @@ fn worked_mission_collected_in_actual_owner_settlement() {
         .get_mut(A)
         .unwrap()
         .civics
-        .insert("cultural_heritage".into());
+        .insert(CivicId::CulturalHeritage);
     let mut s = Simulator {
         rules: Arc::new(r),
         game: g,

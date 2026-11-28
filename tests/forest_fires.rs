@@ -1,5 +1,6 @@
 use c6_sim::diplomacy::{GovernorKind, Promotion};
 use c6_sim::model::ImprovementKind;
+use c6_sim::research::{ResearchKey, membership::CivicId, membership::TechnologyId};
 #[path = "support/vegetation.rs"]
 mod vegetation_fixture;
 
@@ -356,7 +357,11 @@ fn worker_site(sim: &mut Simulator) -> (PlayerId, CityId, UnitId, PlotId) {
         .get_mut(actor)
         .unwrap()
         .technologies
-        .extend(["mining", "writing", "construction"].map(str::to_owned));
+        .extend([
+            TechnologyId::Mining,
+            TechnologyId::Writing,
+            TechnologyId::Construction,
+        ]);
     let builder = unit(&mut sim.game, actor, plot, "builder");
     (actor, city, builder, plot)
 }
@@ -405,8 +410,8 @@ fn a_builder_can_leave_the_fire_before_end_turn() {
     let (actor, city, builder, plot) = worker_site(&mut sim);
     let center = sim.game.cities.get(city).unwrap().plot;
     let player = sim.game.players.get_mut(actor).unwrap();
-    player.research.selected = Some("pottery".into());
-    player.civic_research.selected = Some("code_of_laws".into());
+    player.research.selected = Some(ResearchKey::Technology(TechnologyId::Pottery));
+    player.civic_research.selected = Some(ResearchKey::Civic(CivicId::CodeOfLaws));
     c6_sim::production::select(
         &sim.rules,
         &mut sim.game,

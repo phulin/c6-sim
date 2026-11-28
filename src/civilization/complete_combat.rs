@@ -2,6 +2,7 @@
 use super::*;
 use crate::civilization::traits::trait_check;
 use crate::model::ImprovementKind;
+use crate::research::membership::CivicId;
 
 /// Flat strength contributed by civilization/leader conditions and unique unit abilities.
 pub fn strength(
@@ -479,7 +480,10 @@ pub fn can_enter_ocean(r: &Ruleset, g: &Game, id: UnitId) -> bool {
 
 pub(crate) fn can_enter_ocean_for_player(r: &Ruleset, p: &Player) -> bool {
     let has = trait_check(r, p);
-    has(Trait::Mana) || has(Trait::Knarr) && p.technologies.contains("shipbuilding")
+    has(Trait::Mana)
+        || has(Trait::Knarr)
+            && p.technologies
+                .contains(&crate::research::membership::TechnologyId::Shipbuilding)
 }
 
 pub fn can_embark(r: &Ruleset, g: &Game, id: UnitId) -> bool {
@@ -674,19 +678,19 @@ pub fn religious_strength_bonus(
     n
 }
 
-pub fn formation_civic(r: &Ruleset, p: &Player, naval: bool, size: u8) -> &'static str {
+pub fn formation_civic(r: &Ruleset, p: &Player, naval: bool, size: u8) -> CivicId {
     if naval && has(r, p, Trait::TreasureFleet) {
-        "mercantilism"
+        CivicId::Mercantilism
     } else if !naval && has(r, p, Trait::Amabutho) {
         if size >= 3 {
-            "nationalism"
+            CivicId::Nationalism
         } else {
-            "mercenaries"
+            CivicId::Mercenaries
         }
     } else if size >= 3 {
-        "mobilization"
+        CivicId::Mobilization
     } else {
-        "nationalism"
+        CivicId::Nationalism
     }
 }
 pub fn formation_strength_bonus(r: &Ruleset, p: &Player, size: u8) -> i32 {

@@ -1,5 +1,6 @@
 use c6_sim::model::DistrictKind;
 use c6_sim::model::{CivilizationKind, LeaderKind, PlayerCivilization};
+use c6_sim::research::membership::TechnologyId;
 use c6_sim::{
     Command, MovementPoints as Mp, RouteTier, Simulator,
     content::stock_ruleset,
@@ -34,7 +35,7 @@ fn fixture() -> Simulator {
     for (_, player) in game.players.iter_mut() {
         player.units.clear();
         player.visible.extend(game.board.ids());
-        player.technologies.insert("shipbuilding".into());
+        player.technologies.insert(TechnologyId::Shipbuilding);
     }
     game.board.cliff_edges.clear();
     for (_, player) in game.players.iter_mut() {
@@ -140,7 +141,7 @@ fn independent_embarkation_caps_movement_before_charging_the_shore_price() {
         .get_mut(ACTOR)
         .unwrap()
         .technologies
-        .insert("square_rigging".into());
+        .insert(TechnologyId::SquareRigging);
     let id = unit(&mut sim, "horseman", FROM, ACTOR, Mp::from_whole(4));
     check_step(&mut sim, id, Mp::from_whole(3), Mp::ZERO);
 }
@@ -155,7 +156,7 @@ fn independent_disembarkation_caps_movement_at_the_land_allowance() {
             .get_mut(ACTOR)
             .unwrap()
             .technologies
-            .extend(["square_rigging".into(), "steam_power".into()]);
+            .extend([TechnologyId::SquareRigging, TechnologyId::SteamPower]);
         let unit = sim.game.units.get_mut(id).unwrap();
         unit.movement_start = Some(budget);
         if amphibious {
@@ -189,7 +190,7 @@ fn independent_move_to_settles_disembarkation_after_passing_an_occupied_tile() {
         .get_mut(ACTOR)
         .unwrap()
         .technologies
-        .extend(["square_rigging".into(), "steam_power".into()]);
+        .extend([TechnologyId::SquareRigging, TechnologyId::SteamPower]);
     let mover = sim.game.units.get_mut(id).unwrap();
     mover.movement_start = Some(budget);
     mover.promotions.insert("amphibious".into());

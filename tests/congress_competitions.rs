@@ -1,6 +1,7 @@
 //! Scored competition scheduling, ballots, scoring, and prize integration.
 use c6_sim::model::BuildingKind;
 use c6_sim::model::DistrictKind;
+use c6_sim::research::{membership::CivicId, membership::TechnologyId};
 use c6_sim::{
     congress::{self as c, Resolution, ScoredKind, Side},
     content::stock_ruleset,
@@ -218,7 +219,7 @@ fn complete(rules: &Ruleset, game: &mut Game, city: CityId, project: ProjectKind
     sim.execute(
         actor,
         engine::Command::ChooseResearch {
-            technology: "pottery".into(),
+            technology: TechnologyId::Pottery,
         },
     )
     .unwrap();
@@ -439,7 +440,7 @@ fn nobel_physics_resources_and_literature_prices_apply_to_real_domains() {
         .get_mut(actor)
         .unwrap()
         .technologies
-        .insert("bronze_working".into());
+        .insert(TechnologyId::BronzeWorking);
     let income = c6_sim::unit_economy::resource_income(&rules, &game, actor)[&ResourceKind::Iron];
     start(&rules, &mut game, ScoredKind::NobelPhysics);
     c::on_gp_points(&mut game, actor, Class::Scientist, 100);
@@ -581,7 +582,7 @@ fn literature_prize_changes_concert_tourism_for_an_already_purchased_band() {
     );
     let player = game.players.get_mut(actor).unwrap();
     player.faith = 500_000.into();
-    player.civics.insert("cold_war".into());
+    player.civics.insert(CivicId::ColdWar);
     let purchase = Command::Purchase {
         city,
         name: "Public Competition".into(),
@@ -713,7 +714,7 @@ fn prepared_harvest_completes_only_an_active_competition_project() {
     });
     let player = game.players.get_mut(actor).unwrap();
     player.units.push(builder);
-    player.technologies.insert("masonry".into());
+    player.technologies.insert(TechnologyId::Masonry);
     c6_sim::visibility::refresh_visibility(&rules, &mut game);
     let mut expired = game.clone();
     finish(&rules, &mut expired);

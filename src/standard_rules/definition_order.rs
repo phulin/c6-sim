@@ -2,18 +2,16 @@
 use crate::model::BuildingKind;
 use crate::model::{DistrictKind, WonderKind};
 
+use crate::research::{
+    ResearchKey,
+    ResearchKey::{Civic as civic, Technology as tech},
+    membership::{CivicId, TechnologyId},
+};
+
 use crate::{
     model::Key,
     rules::{DistrictDef, UnitCatalog, UnitDef, stock_kinds::KindMap},
 };
-use std::collections::BTreeMap;
-
-pub(crate) fn entries<'a, T>(
-    catalog: &'a BTreeMap<Key, T>,
-    order: &'static [&'static str],
-) -> impl Iterator<Item = (&'a Key, &'a T)> + 'a {
-    ordered_entries(order, |key| catalog.get_key_value(key), catalog.iter())
-}
 
 /// District entries in stock order, then any remaining districts in key order.
 pub(crate) fn district_entries(
@@ -134,34 +132,34 @@ pub(crate) const WONDERS: &[WonderKind] = &[
 ];
 
 #[rustfmt::skip]
-pub(crate) const TECHNOLOGIES: &[&str] = &[
-    "pottery", "animal_husbandry", "mining", "sailing", "astrology", "irrigation", "archery", "writing",
-    "masonry", "bronze_working", "wheel", "celestial_navigation", "currency", "horseback_riding", "iron_working",
-    "shipbuilding", "mathematics", "construction", "engineering", "military_tactics", "apprenticeship",
-    "machinery", "education", "stirrups", "military_engineering", "castles", "cartography", "mass_production",
-    "banking", "gunpowder", "printing", "square_rigging", "astronomy", "metal_casting", "siege_tactics",
-    "industrialization", "scientific_theory", "ballistics", "military_science", "steam_power", "sanitation",
-    "economics", "rifling", "flight", "replaceable_parts", "steel", "electricity", "radio", "chemistry",
-    "combustion", "advanced_flight", "rocketry", "advanced_ballistics", "combined_arms", "plastics", "computers",
-    "nuclear_fission", "synthetic_materials", "telecommunications", "satellites", "guidance_systems", "lasers",
-    "composites", "stealth_technology", "robotics", "nanotechnology", "nuclear_fusion", "buttress", "refining",
-    "seasteads", "advanced_ai", "advanced_power_cells", "cybernetics", "smart_materials", "predictive_systems",
-    "offworld_mission", "future_tech",
+pub(crate) const TECHNOLOGIES: &[ResearchKey] = &[
+    tech(TechnologyId::Pottery), tech(TechnologyId::AnimalHusbandry), tech(TechnologyId::Mining), tech(TechnologyId::Sailing), tech(TechnologyId::Astrology), tech(TechnologyId::Irrigation), tech(TechnologyId::Archery), tech(TechnologyId::Writing),
+    tech(TechnologyId::Masonry), tech(TechnologyId::BronzeWorking), tech(TechnologyId::Wheel), tech(TechnologyId::CelestialNavigation), tech(TechnologyId::Currency), tech(TechnologyId::HorsebackRiding), tech(TechnologyId::IronWorking),
+    tech(TechnologyId::Shipbuilding), tech(TechnologyId::Mathematics), tech(TechnologyId::Construction), tech(TechnologyId::Engineering), tech(TechnologyId::MilitaryTactics), tech(TechnologyId::Apprenticeship),
+    tech(TechnologyId::Machinery), tech(TechnologyId::Education), tech(TechnologyId::Stirrups), tech(TechnologyId::MilitaryEngineering), tech(TechnologyId::Castles), tech(TechnologyId::Cartography), tech(TechnologyId::MassProduction),
+    tech(TechnologyId::Banking), tech(TechnologyId::Gunpowder), tech(TechnologyId::Printing), tech(TechnologyId::SquareRigging), tech(TechnologyId::Astronomy), tech(TechnologyId::MetalCasting), tech(TechnologyId::SiegeTactics),
+    tech(TechnologyId::Industrialization), tech(TechnologyId::ScientificTheory), tech(TechnologyId::Ballistics), tech(TechnologyId::MilitaryScience), tech(TechnologyId::SteamPower), tech(TechnologyId::Sanitation),
+    tech(TechnologyId::Economics), tech(TechnologyId::Rifling), tech(TechnologyId::Flight), tech(TechnologyId::ReplaceableParts), tech(TechnologyId::Steel), tech(TechnologyId::Electricity), tech(TechnologyId::Radio), tech(TechnologyId::Chemistry),
+    tech(TechnologyId::Combustion), tech(TechnologyId::AdvancedFlight), tech(TechnologyId::Rocketry), tech(TechnologyId::AdvancedBallistics), tech(TechnologyId::CombinedArms), tech(TechnologyId::Plastics), tech(TechnologyId::Computers),
+    tech(TechnologyId::NuclearFission), tech(TechnologyId::SyntheticMaterials), tech(TechnologyId::Telecommunications), tech(TechnologyId::Satellites), tech(TechnologyId::GuidanceSystems), tech(TechnologyId::Lasers),
+    tech(TechnologyId::Composites), tech(TechnologyId::StealthTechnology), tech(TechnologyId::Robotics), tech(TechnologyId::Nanotechnology), tech(TechnologyId::NuclearFusion), tech(TechnologyId::Buttress), tech(TechnologyId::Refining),
+    tech(TechnologyId::Seasteads), tech(TechnologyId::AdvancedAi), tech(TechnologyId::AdvancedPowerCells), tech(TechnologyId::Cybernetics), tech(TechnologyId::SmartMaterials), tech(TechnologyId::PredictiveSystems),
+    tech(TechnologyId::OffworldMission), tech(TechnologyId::FutureTech),
 ];
 
 #[rustfmt::skip]
-pub(crate) const CIVICS: &[&str] = &[
-    "code_of_laws", "craftsmanship", "foreign_trade", "military_tradition", "state_workforce", "early_empire",
-    "mysticism", "games_and_recreation", "political_philosophy", "drama_and_poetry", "military_training",
-    "defensive_tactics", "recorded_history", "theology", "naval_tradition", "feudalism", "civil_service",
-    "mercenaries", "medieval_faires", "guilds", "divine_right", "exploration", "humanism", "diplomatic_service",
-    "reformed_church", "mercantilism", "enlightenment", "colonialism", "civil_engineering", "nationalism",
-    "opera_and_ballet", "natural_history", "scorched_earth", "urbanization", "conservation", "capitalism",
-    "nuclear_program", "mass_media", "mobilization", "ideology", "democracy", "fascism", "communism", "cold_war",
-    "professional_sports", "cultural_heritage", "rapid_deployment", "space_race", "globalization", "social_media",
-    "future_civic", "environmentalism", "corporate_libertarianism", "digital_democracy", "synthetic_technocracy",
-    "near_future_governance", "global_warming_mitigation", "smart_power_doctrine", "information_warfare",
-    "exodus_imperative", "cultural_hegemony",
+pub(crate) const CIVICS: &[ResearchKey] = &[
+    civic(CivicId::CodeOfLaws), civic(CivicId::Craftsmanship), civic(CivicId::ForeignTrade), civic(CivicId::MilitaryTradition), civic(CivicId::StateWorkforce), civic(CivicId::EarlyEmpire),
+    civic(CivicId::Mysticism), civic(CivicId::GamesAndRecreation), civic(CivicId::PoliticalPhilosophy), civic(CivicId::DramaAndPoetry), civic(CivicId::MilitaryTraining),
+    civic(CivicId::DefensiveTactics), civic(CivicId::RecordedHistory), civic(CivicId::Theology), civic(CivicId::NavalTradition), civic(CivicId::Feudalism), civic(CivicId::CivilService),
+    civic(CivicId::Mercenaries), civic(CivicId::MedievalFaires), civic(CivicId::Guilds), civic(CivicId::DivineRight), civic(CivicId::Exploration), civic(CivicId::Humanism), civic(CivicId::DiplomaticService),
+    civic(CivicId::ReformedChurch), civic(CivicId::Mercantilism), civic(CivicId::Enlightenment), civic(CivicId::Colonialism), civic(CivicId::CivilEngineering), civic(CivicId::Nationalism),
+    civic(CivicId::OperaAndBallet), civic(CivicId::NaturalHistory), civic(CivicId::ScorchedEarth), civic(CivicId::Urbanization), civic(CivicId::Conservation), civic(CivicId::Capitalism),
+    civic(CivicId::NuclearProgram), civic(CivicId::MassMedia), civic(CivicId::Mobilization), civic(CivicId::Ideology), civic(CivicId::Democracy), civic(CivicId::Fascism), civic(CivicId::Communism), civic(CivicId::ColdWar),
+    civic(CivicId::ProfessionalSports), civic(CivicId::CulturalHeritage), civic(CivicId::RapidDeployment), civic(CivicId::SpaceRace), civic(CivicId::Globalization), civic(CivicId::SocialMedia),
+    civic(CivicId::FutureCivic), civic(CivicId::Environmentalism), civic(CivicId::CorporateLibertarianism), civic(CivicId::DigitalDemocracy), civic(CivicId::SyntheticTechnocracy),
+    civic(CivicId::NearFutureGovernance), civic(CivicId::GlobalWarmingMitigation), civic(CivicId::SmartPowerDoctrine), civic(CivicId::InformationWarfare),
+    civic(CivicId::ExodusImperative), civic(CivicId::CulturalHegemony),
 ];
 
 #[cfg(test)]

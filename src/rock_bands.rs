@@ -2,6 +2,7 @@
 use crate::model::BuildingKind;
 use crate::model::DistrictKind;
 use crate::model::ImprovementKind;
+use crate::research::membership::CivicId;
 mod decisions;
 use crate::{culture, ids::*, model::*, rules::*};
 pub use decisions::DecisionScope;
@@ -337,7 +338,9 @@ pub(crate) fn prepare(
     let operation = match cmd {
         Command::Purchase { city, name } => {
             if !valid_name(name)
-                || !p.civics.contains("cold_war")
+                || !p
+                    .civics
+                    .contains(&crate::research::membership::CivicId::ColdWar)
                 || !game.cities.get(*city).is_some_and(|c| c.owner == actor)
             {
                 return Err(unmet.into());
@@ -716,7 +719,7 @@ pub fn install_rules(rules: &mut Ruleset) {
             movement: 4,
             sight: 2,
             requirements: Requirements {
-                civic: Some("cold_war".into()),
+                civic: Some(CivicId::ColdWar),
                 ..Requirements::default()
             },
             ..UnitDef::default()

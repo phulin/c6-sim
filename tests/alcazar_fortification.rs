@@ -1,4 +1,5 @@
 use c6_sim::model::ImprovementKind;
+use c6_sim::research::membership::TechnologyId;
 use c6_sim::{
     content::stock_ruleset,
     diplomacy::{self, CityState, CityStateCategory, CityStateIdentity},
@@ -284,7 +285,7 @@ fn checked_stock_build_grants_fortification_to_all_units_on_the_plot() {
             .get_mut(actor)
             .unwrap()
             .technologies
-            .insert("siege_tactics".into());
+            .insert(TechnologyId::SiegeTactics);
         let worker = unit(&mut game, actor, worker_kind, plot);
         let warrior = unit(&mut game, actor, "warrior", plot);
         let visitor = unit(&mut game, PlayerId(1), "apostle", plot);

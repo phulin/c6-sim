@@ -460,12 +460,15 @@ fn validate_players(rules: &Ruleset, game: &Game) -> Result<(), String> {
         crate::space_race::validate_player(rules, p, expedition_destination)?;
         for k in p.technologies.iter().chain(p.boosted_techs.iter()) {
             require(
-                rules.technologies.contains_key(k),
+                rules.technologies.contains_key(&(*k).into()),
                 format!("unknown technology {k}"),
             )?;
         }
         for k in p.civics.iter().chain(p.boosted_civics.iter()) {
-            require(rules.civics.contains_key(k), format!("unknown civic {k}"))?;
+            require(
+                rules.civics.contains_key(&(*k).into()),
+                format!("unknown civic {k}"),
+            )?;
         }
         for k in &p.policies {
             require(
@@ -882,10 +885,13 @@ pub(crate) fn validate_modifier_condition(
 ) -> Result<(), String> {
     match condition {
         Condition::HasTechnology(k) => require(
-            rules.technologies.contains_key(k),
+            rules.technologies.contains_key(&(*k).into()),
             "unknown modifier technology",
         ),
-        Condition::HasCivic(k) => require(rules.civics.contains_key(k), "unknown modifier civic"),
+        Condition::HasCivic(k) => require(
+            rules.civics.contains_key(&(*k).into()),
+            "unknown modifier civic",
+        ),
         Condition::District(k) => require(
             rules.districts.contains_key(*k),
             "unknown modifier district",
@@ -1638,10 +1644,10 @@ fn validate_requirements(rules: &Ruleset, r: &Requirements) -> Result<(), String
     require(
         r.technology
             .as_ref()
-            .is_none_or(|k| rules.technologies.contains_key(k))
+            .is_none_or(|k| rules.technologies.contains_key(&(*k).into()))
             && r.civic
                 .as_ref()
-                .is_none_or(|k| rules.civics.contains_key(k))
+                .is_none_or(|k| rules.civics.contains_key(&(*k).into()))
             && r.resource
                 .as_ref()
                 .is_none_or(|k| rules.resources.contains_key(*k)),
@@ -1664,7 +1670,9 @@ fn validate_rules(rules: &Ruleset) -> Result<(), String> {
         let map = kind.definitions(rules);
         for (key, def) in map {
             require(
-                def.cost > 0
+                key.kind() == kind
+                    && def.cost > 0
+                    && def.prerequisites.iter().all(|key| key.kind() == kind)
                     && (rules.future_layout.contains(kind, key)
                         || def
                             .prerequisites
@@ -1681,10 +1689,10 @@ fn validate_rules(rules: &Ruleset) -> Result<(), String> {
         require(
             d.obsolete_technology
                 .as_ref()
-                .is_none_or(|k| rules.technologies.contains_key(k))
+                .is_none_or(|k| rules.technologies.contains_key(&(*k).into()))
                 && d.obsolete_civic
                     .as_ref()
-                    .is_none_or(|k| rules.civics.contains_key(k)),
+                    .is_none_or(|k| rules.civics.contains_key(&(*k).into())),
             format!("invalid unit obsolescence research: {key}"),
         )?;
         require(
@@ -1779,7 +1787,7 @@ fn validate_rules(rules: &Ruleset) -> Result<(), String> {
         for effect in &d.effects {
             if let crate::rules::ImprovementEffect::CivicYields { civic, .. } = effect {
                 require(
-                    rules.civics.contains_key(civic),
+                    rules.civics.contains_key(&(*civic).into()),
                     "unknown improvement effect civic",
                 )?;
             }
@@ -1816,7 +1824,7 @@ fn validate_rules(rules: &Ruleset) -> Result<(), String> {
             }) && d
                 .reveal_technology
                 .as_ref()
-                .is_none_or(|k| rules.technologies.contains_key(k)),
+                .is_none_or(|k| rules.technologies.contains_key(&(*k).into())),
             "invalid resource definition",
         )?;
         require(
@@ -1834,7 +1842,7 @@ fn validate_rules(rules: &Ruleset) -> Result<(), String> {
                 d.class == crate::rules::ResourceClass::Bonus
                     && d.acquisition == crate::rules::ResourceAcquisition::Map
                     && harvest.base_yield > 0
-                    && rules.technologies.contains_key(&harvest.technology)
+                    && rules.technologies.contains_key(&harvest.technology.into())
             }),
             "invalid resource harvest definition",
         )?;

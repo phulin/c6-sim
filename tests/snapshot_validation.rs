@@ -1,6 +1,7 @@
 use c6_sim::action_space::resolves;
 use c6_sim::model::PolicyKind;
 use c6_sim::model::{DistrictKind, WonderKind};
+use c6_sim::research::membership::TechnologyId;
 use c6_sim::{
     Simulator,
     engine::{Command, Error},
@@ -441,7 +442,7 @@ fn legacy_modifier_admission_preserves_supported_effects_and_item_conditions() {
         modifier(Target::Player, Condition::Always, Effect::TradeCapacity(-1)),
         modifier(
             Target::Player,
-            Condition::HasTechnology("pottery".into()),
+            Condition::HasTechnology(TechnologyId::Pottery),
             Effect::YieldPercent(Yields {
                 science: -20,
                 ..Yields::ZERO

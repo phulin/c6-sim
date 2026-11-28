@@ -93,7 +93,9 @@ fn stock_route_tier(
         rules,
         player.era,
         plot_owner,
-        player.technologies.contains("steam_power"),
+        player
+            .technologies
+            .contains(&crate::research::membership::TechnologyId::SteamPower),
     );
     if tile.road >= tier {
         return Err("this tile already has a route of the available tier or better");
@@ -257,7 +259,7 @@ fn prepare_site_work(
                 && t.owner == Some(actor)
                 && empty_site
                 && !t.hills
-                && tech("rocketry") =>
+                && tech(&crate::research::membership::TechnologyId::Rocketry) =>
         {
             Effect::Improvement(ImprovementKind::MissileSilo)
         }
@@ -270,13 +272,13 @@ fn prepare_site_work(
                 && neutral_or_owned
                 && empty_site
                 && t.feature.is_none()
-                && tech("siege_tactics") =>
+                && tech(&crate::research::membership::TechnologyId::SiegeTactics) =>
         {
             Effect::Improvement(ImprovementKind::Fort)
         }
         EngineerWork::Airstrip
             if u.hp > 0
-                && tech("flight")
+                && tech(&crate::research::membership::TechnologyId::Flight)
                 && airstrip_site(t, actor)
                 && crate::engine::workers::unrestricted(game, plot) =>
         {
@@ -286,7 +288,7 @@ fn prepare_site_work(
             if ordinary_land
                 && neutral_or_owned
                 && t.road != crate::RouteTier::Railroad
-                && tech("steam_power") =>
+                && tech(&crate::research::membership::TechnologyId::SteamPower) =>
         {
             let cost = RailroadCost::STANDARD;
             if !cost.affordable(player) {
@@ -299,7 +301,7 @@ fn prepare_site_work(
         }
         EngineerWork::MountainTunnel { .. }
             if game.board.distance(u.plot, plot) == Some(1)
-                && tech("chemistry")
+                && tech(&crate::research::membership::TechnologyId::Chemistry)
                 && t.terrain == Terrain::Mountain
                 && t.owner == Some(actor)
                 && t.improvement.is_none() =>

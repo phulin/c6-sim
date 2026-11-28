@@ -1,6 +1,9 @@
 use super::{
     Boost, Condition, Historical, Metric, catalog, eligible_with_sources, evaluate, grant_eligible,
 };
+use crate::research::ResearchKey;
+#[cfg(test)]
+use crate::research::{membership::CivicId, membership::TechnologyId};
 use crate::{
     engine::{GameEvent, Production},
     ids::{PlayerId, PlotId},
@@ -20,7 +23,7 @@ pub(crate) enum Source {
     Killer(String),
     Victim(String),
     WonderEra(Era),
-    Research { civic: bool, key: String },
+    Research(ResearchKey),
     Units,
     Buildings,
     Districts,
@@ -68,10 +71,8 @@ fn dependencies(condition: &Condition, add: &mut impl FnMut(Source)) {
             M::Parks => S::Parks,
             M::GovernmentSlots | M::GovernmentTier | M::Policies => S::Government,
         }),
-        Condition::Technology(key) | Condition::Civic(key) => add(S::Research {
-            civic: matches!(condition, Condition::Civic(_)),
-            key: (*key).into(),
-        }),
+        Condition::Technology(key) => add(S::Research((*key).into())),
+        Condition::Civic(key) => add(S::Research((*key).into())),
         Condition::Pantheon => add(S::Pantheon),
         Condition::Religion => add(S::Religion),
         Condition::Alliance => add(S::Alliance),
@@ -288,7 +289,7 @@ pub(crate) fn apply_dirty(rules: &Ruleset, game: &mut Game, actor: PlayerId) -> 
             source => source,
         };
         for entry in dependents().get(&source).into_iter().flatten() {
-            if entry.kind.definitions(rules).contains_key(entry.key) {
+            if entry.kind.definitions(rules).contains_key(&entry.key) {
                 candidates.insert((entry.kind.is_civic(), entry.key), *entry);
             }
         }
@@ -316,14 +317,9 @@ pub(crate) fn on_event(game: &mut Game, event: &GameEvent) {
         return;
     }
     match event {
-        GameEvent::ResearchCompleted { actor, key, civic } => mark(
-            game,
-            *actor,
-            S::Research {
-                civic: *civic,
-                key: key.clone(),
-            },
-        ),
+        GameEvent::ResearchCompleted { actor, key, .. } => {
+            mark(game, *actor, Source::Research(*key))
+        }
         GameEvent::GreatPersonRecruited { actor, .. } => mark(game, *actor, S::GreatPeople),
         GameEvent::PantheonFounded { actor } => mark(game, *actor, S::Pantheon),
         GameEvent::ReligionFounded { actor, .. } => {
@@ -432,11 +428,11 @@ mod tests {
         let actual = apply_dirty(&rules, &mut game, actor);
         let expected = TriggerPass::new(&rules).apply(&mut full, actor);
         assert_eq!(
-            actual
-                .iter()
-                .map(|boost| boost.key.as_str())
-                .collect::<Vec<_>>(),
-            ["astrology", "military_tradition"]
+            actual.iter().map(|boost| boost.key).collect::<Vec<_>>(),
+            [
+                ResearchKey::Technology(TechnologyId::Astrology),
+                ResearchKey::Civic(CivicId::MilitaryTradition)
+            ]
         );
         assert_eq!(actual, expected);
         assert_eq!(next_dirty_actor(&game, None), None);
@@ -485,7 +481,7 @@ mod tests {
                 .get(actor)
                 .unwrap()
                 .boosted_techs
-                .contains("apprenticeship")
+                .contains(&TechnologyId::Apprenticeship)
         );
 
         crate::lifecycle::set_plot_owner(&mut game, plot, None);
@@ -500,7 +496,7 @@ mod tests {
                 .get(actor)
                 .unwrap()
                 .boosted_techs
-                .contains("apprenticeship")
+                .contains(&TechnologyId::Apprenticeship)
         );
         crate::research_boosts::improvement_created(&rules, &mut game, replacement);
         assert!(
@@ -508,7 +504,7 @@ mod tests {
                 .get(actor)
                 .unwrap()
                 .boosted_techs
-                .contains("apprenticeship")
+                .contains(&TechnologyId::Apprenticeship)
         );
     }
 
@@ -573,7 +569,7 @@ mod tests {
         assert_eq!(
             actual,
             [Boost {
-                key: "conservation".into(),
+                key: ResearchKey::Civic(CivicId::Conservation),
                 civic: true
             }]
         );
@@ -587,12 +583,19 @@ mod tests {
         track(&mut game);
         begin_full_pass(&mut game);
         for actor in [later, earlier] {
-            crate::engine::grant_research(&rules, &mut game, actor, "construction", false).unwrap();
+            crate::engine::grant_research(
+                &rules,
+                &mut game,
+                actor,
+                &ResearchKey::Technology(TechnologyId::Construction),
+                false,
+            )
+            .unwrap();
             on_event(
                 &mut game,
                 &GameEvent::ResearchCompleted {
                     actor,
-                    key: "construction".into(),
+                    key: ResearchKey::Technology(TechnologyId::Construction),
                     civic: false,
                 },
             );
@@ -602,7 +605,7 @@ mod tests {
         assert_eq!(
             actual,
             [Boost {
-                key: "games_and_recreation".into(),
+                key: ResearchKey::Civic(CivicId::GamesAndRecreation),
                 civic: true
             }]
         );

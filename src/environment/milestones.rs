@@ -1,6 +1,7 @@
 use crate::culture::PersonDefId;
 use crate::ids::DistrictId;
 use crate::model::{BuildingKind, DistrictKind, ImprovementKind, ProjectKind, WonderKind};
+use crate::research::ResearchKey;
 use serde::{Deserialize, Deserializer, Serialize, Serializer};
 use std::{collections::BTreeSet, fmt};
 
@@ -76,6 +77,7 @@ impl BuildingMilestone {
 
 #[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord)]
 pub(super) enum StockMilestone {
+    ResearchBoost(ResearchKey),
     Building(BuildingMilestone, DistrictId, BuildingKind),
     Wonder(WonderKind),
     Project(ProjectKind),
@@ -87,6 +89,14 @@ impl StockMilestone {
     fn from_wire(key: &str) -> Option<Self> {
         let (prefix, value) = key.split_once(':')?;
         match prefix {
+            "eureka" => value
+                .parse()
+                .ok()
+                .map(|id| Self::ResearchBoost(ResearchKey::Technology(id))),
+            "inspiration" => value
+                .parse()
+                .ok()
+                .map(|id| Self::ResearchBoost(ResearchKey::Civic(id))),
             "wonder" => value.parse().ok().map(Self::Wonder),
             "great-person" => PersonDefId::from_key(value).map(Self::GreatPerson),
             "project" => value.parse().ok().map(Self::Project),
@@ -112,6 +122,10 @@ impl fmt::Display for StockMilestone {
             Self::Building(category, district, kind) => {
                 write!(formatter, "{}:{}:{kind}", category.prefix(), district.0)
             }
+            Self::ResearchBoost(key) => match key {
+                ResearchKey::Technology(id) => write!(formatter, "eureka:{id}"),
+                ResearchKey::Civic(id) => write!(formatter, "inspiration:{id}"),
+            },
             Self::Wonder(kind) => write!(formatter, "wonder:{kind}"),
             Self::Project(kind) => write!(formatter, "project:{kind}"),
             Self::GreatPerson(id) => write!(formatter, "great-person:{id}"),
@@ -127,6 +141,10 @@ pub(super) enum MilestoneKey {
 }
 
 impl MilestoneKey {
+    pub(super) fn research_boost(key: ResearchKey) -> Self {
+        Self::Stock(StockMilestone::ResearchBoost(key))
+    }
+
     pub(super) fn building(
         category: BuildingMilestone,
         district: DistrictId,
@@ -257,6 +275,7 @@ impl<'de> Deserialize<'de> for Milestones {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::research::membership::TechnologyId;
 
     #[test]
     fn stock_milestones_keep_legacy_lexical_save_representation() {
@@ -280,7 +299,7 @@ mod tests {
         assert!(!ledger.insert(MilestoneKey::wonder(WonderKind::GreatLibrary)));
         assert!(!ledger.insert(MilestoneKey::project(ProjectKind::LaunchEarthSatellite)));
         assert!(!ledger.insert(MilestoneKey::great_person(PersonDefId::Artemisia)));
-        assert!(ledger.contains("eureka:pottery"));
+        assert!(!ledger.insert(MilestoneKey::research_boost(TechnologyId::Pottery.into())));
         assert_eq!(serde_json::to_string(&ledger).unwrap(), wire);
     }
 }

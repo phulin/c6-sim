@@ -1,5 +1,6 @@
 use super::*;
 use crate::model::{DistrictKind, bookkeeping::DistrictMembership};
+use crate::research::ResearchKey;
 use crate::{culture::Class, research::ResearchKind, standard_rules::definition_order};
 
 enum Candidates {
@@ -187,11 +188,11 @@ fn can_request_district(
     let technology = requirements
         .technology
         .as_ref()
-        .and_then(|key| rules.technologies.get(key));
+        .and_then(|key| rules.technologies.get(&(*key).into()));
     let civic = requirements
         .civic
         .as_ref()
-        .and_then(|key| rules.civics.get(key));
+        .and_then(|key| rules.civics.get(&(*key).into()));
     definition.specialty
         && content.district_available(key)
         && civilization::complete::validate_new_district_owner(
@@ -224,13 +225,14 @@ fn boosts<'a>(
         ResearchKind::Technology => (&rules.technologies, definition_order::TECHNOLOGIES),
         ResearchKind::Civic => (&rules.civics, definition_order::CIVICS),
     };
-    definition_order::entries(catalog, order).filter_map(move |(key, definition)| {
+    order.iter().filter_map(move |key| {
+        let definition = catalog.get(key)?;
         (definition.era == player.era
             && stock_boost_percent(kind, key).is_some()
             && kind.can_receive_boost(player, key))
-        .then(|| match kind {
-            ResearchKind::Technology => Quest::BoostTechnology(key.clone()),
-            ResearchKind::Civic => Quest::BoostCivic(key.clone()),
+        .then(|| match *key {
+            ResearchKey::Technology(id) => Quest::BoostTechnology(id),
+            ResearchKey::Civic(id) => Quest::BoostCivic(id),
         })
     })
 }

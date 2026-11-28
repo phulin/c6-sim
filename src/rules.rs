@@ -4,7 +4,10 @@ use crate::{
         CityItemProductionModifier, DistrictAdjacencyYieldModifier, FounderYieldModifier, Modifier,
         Rule,
     },
-    research::membership::Domains,
+    research::{
+        ResearchKey,
+        membership::{CivicId, TechnologyId},
+    },
     yields::Yields,
 };
 use serde::{Deserialize, Serialize};
@@ -54,10 +57,8 @@ impl<'r> DecisionRules<'r> {
     pub(crate) fn new(
         rules: &'r Ruleset,
         unit_names: std::sync::Arc<compiled_units::UnitTypeNames>,
-        research_domains: Domains,
     ) -> Self {
-        let construction =
-            compiled_construction::CompiledConstruction::new(rules, research_domains);
+        let construction = compiled_construction::CompiledConstruction::new(rules);
         let districts = compiled_districts::CompiledDistricts::new(rules, &construction);
         let infrastructure =
             crate::civilization::infrastructure::CompiledInfrastructure::new(rules);
@@ -90,8 +91,8 @@ pub struct Ruleset {
     pub unique_districts: stock_kinds::KindMap<DistrictKind, crate::civilization::UniqueDistrict>,
     pub name: String,
     pub units: UnitCatalog,
-    pub technologies: BTreeMap<Key, ResearchDef>,
-    pub civics: BTreeMap<Key, ResearchDef>,
+    pub technologies: BTreeMap<ResearchKey, ResearchDef>,
+    pub civics: BTreeMap<ResearchKey, ResearchDef>,
     #[serde(default)]
     pub research_completion_rewards: ResearchCompletionRewards,
     pub districts: stock_kinds::KindMap<DistrictKind, DistrictDef>,
@@ -174,12 +175,12 @@ impl Ruleset {
         let technology = requirements
             .technology
             .as_ref()
-            .and_then(|key| self.technologies.get(key))
+            .and_then(|key| self.technologies.get(&(*key).into()))
             .map(|definition| definition.era);
         let civic = requirements
             .civic
             .as_ref()
-            .and_then(|key| self.civics.get(key))
+            .and_then(|key| self.civics.get(&(*key).into()))
             .map(|definition| definition.era);
         technology.max(civic)
     }
@@ -187,8 +188,8 @@ impl Ruleset {
 
 #[derive(Clone, Debug, Default, Serialize, Deserialize)]
 pub struct Requirements {
-    pub technology: Option<Key>,
-    pub civic: Option<Key>,
+    pub technology: Option<TechnologyId>,
+    pub civic: Option<CivicId>,
     pub resource: Option<ResourceKind>,
 }
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -380,10 +381,10 @@ pub struct UnitDef {
     pub upgrades_to: Option<Key>,
     /// Explicit permanent acquisition cutoff; independent of upgrade lineage.
     #[serde(default)]
-    pub obsolete_technology: Option<Key>,
+    pub obsolete_technology: Option<TechnologyId>,
     /// Either researched cutoff blocks new production and purchases.
     #[serde(default)]
-    pub obsolete_civic: Option<Key>,
+    pub obsolete_civic: Option<CivicId>,
     /// Operating building required in the recruiting city for training and purchase.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub required_local_building: Option<BuildingKind>,
@@ -453,21 +454,21 @@ pub struct ResearchDef {
     pub name: String,
     pub era: Era,
     pub cost: i32,
-    pub prerequisites: Vec<Key>,
+    pub prerequisites: Vec<ResearchKey>,
     pub boost_description: String,
 }
 /// Rewards awarded on the first completion of an individual research item.
 #[derive(Clone, Debug, Default, Serialize, Deserialize)]
 pub struct ResearchCompletionRewards {
-    pub technologies: BTreeMap<Key, ResearchCompletionReward>,
-    pub civics: BTreeMap<Key, ResearchCompletionReward>,
+    pub technologies: BTreeMap<ResearchKey, ResearchCompletionReward>,
+    pub civics: BTreeMap<ResearchKey, ResearchCompletionReward>,
 }
 
 impl ResearchCompletionRewards {
     pub fn get(
         &self,
         kind: crate::research::ResearchKind,
-        key: &str,
+        key: &ResearchKey,
     ) -> Option<&ResearchCompletionReward> {
         match kind {
             crate::research::ResearchKind::Technology => self.technologies.get(key),
@@ -663,7 +664,7 @@ pub enum Plunder {
 pub enum ImprovementEffect {
     ForeignCapitalContinentYields(Yields),
     CivicYields {
-        civic: Key,
+        civic: CivicId,
         yields: Yields,
     },
     /// One bonus per city, using the strongest adjacent operating source.
@@ -771,7 +772,7 @@ pub enum HarvestYield {
 }
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct ResourceHarvest {
-    pub technology: Key,
+    pub technology: TechnologyId,
     pub yield_kind: HarvestYield,
     /// Base one-time yield in hundredths.
     pub base_yield: i32,
@@ -822,7 +823,7 @@ pub struct ResourceDef {
     pub valid_terrains: Vec<Terrain>,
     #[serde(with = "optional_improvement_key")]
     pub improvement: Option<ImprovementKind>,
-    pub reveal_technology: Option<Key>,
+    pub reveal_technology: Option<TechnologyId>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub harvest: Option<ResourceHarvest>,
     /// Empty preserves legacy terrain-only generation for custom definitions.

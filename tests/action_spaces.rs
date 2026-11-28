@@ -1,4 +1,5 @@
 use c6_sim::model::PolicyKind;
+use c6_sim::research::membership::TechnologyId;
 use c6_sim::{action_space::*, engine::Command, ids::*, rng::Rng, rules::PolicySlot};
 use std::collections::BTreeSet;
 
@@ -50,7 +51,7 @@ fn only_mandatory_families_are_sampled_when_a_decision_is_pending() {
     );
     space.push(
         ActionFamily::Base(vec![Command::ChooseResearch {
-            technology: "pottery".into(),
+            technology: TechnologyId::Pottery,
         }]),
         Availability::Known,
         vec![c6_sim::engine::Obligation::Research],

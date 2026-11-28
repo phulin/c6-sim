@@ -7,6 +7,7 @@ use c6_sim::model::LeaderKind;
 use c6_sim::model::PlayerCivilization;
 use c6_sim::model::ResourceKind;
 use c6_sim::model::{DistrictKind, WonderKind};
+use c6_sim::research::{ResearchKey, membership::CivicId, membership::TechnologyId};
 #[path = "support/fortified_sites.rs"]
 mod support;
 
@@ -73,8 +74,8 @@ fn pressured_city_state() -> (Simulator, PlayerId, CityId, PlayerId) {
     let challenger = game.players.get_mut(CHALLENGER).unwrap();
     challenger.capital = Some(source);
     challenger.met.insert(city_state);
-    challenger.research.selected = Some("pottery".into());
-    challenger.civic_research.selected = Some("code_of_laws".into());
+    challenger.research.selected = Some(ResearchKey::Technology(TechnologyId::Pottery));
+    challenger.civic_research.selected = Some(ResearchKey::Civic(CivicId::CodeOfLaws));
     challenger.governors.push(Governor {
         city: Some(source),
         promotions: [Promotion::Emissary].into(),
@@ -156,7 +157,7 @@ fn last_city_state_city_revolts_and_defeats_its_owner_during_activation() {
             city_state,
             engine::Command::System(SystemCommand::Diplomacy(Command::IssueQuest {
                 target: CHALLENGER,
-                quest: Quest::BoostTechnology("pottery".into()),
+                quest: Quest::BoostTechnology(TechnologyId::Pottery),
             })),
         )
         .unwrap();
@@ -324,8 +325,8 @@ fn neighboring_loyalty_cities() -> (Simulator, CityId, CityId) {
     let game = &mut sim.game;
     game.board.wrap_x = false;
     let challenger = game.players.get_mut(CHALLENGER).unwrap();
-    challenger.research.selected = Some("pottery".into());
-    challenger.civic_research.selected = Some("code_of_laws".into());
+    challenger.research.selected = Some(ResearchKey::Technology(TechnologyId::Pottery));
+    challenger.civic_research.selected = Some(ResearchKey::Civic(CivicId::CodeOfLaws));
     challenger.met.insert(OUTGOING);
     let challenger_city = challenger.cities[0];
     let state = game.cities.get_mut(challenger_city).unwrap();
@@ -452,8 +453,8 @@ fn final_city_revolt_eliminates_a_founded_major_before_readiness() {
         crate::disable_domination(&mut sim.game);
         assert!(diplomacy::loyalty_change(&sim.rules, &sim.game, city) < 0);
         let challenger = sim.game.players.get_mut(CHALLENGER).unwrap();
-        challenger.research.selected = Some("pottery".into());
-        challenger.civic_research.selected = Some("code_of_laws".into());
+        challenger.research.selected = Some(ResearchKey::Technology(TechnologyId::Pottery));
+        challenger.civic_research.selected = Some(ResearchKey::Civic(CivicId::CodeOfLaws));
         for &city in &challenger.cities {
             sim.game.cities.get_mut(city).unwrap().production =
                 Some(Production::Unit("warrior".into()));
@@ -553,12 +554,12 @@ fn stock_revolt_deploys_two_generic_melee_units_without_paying_for_them() {
         .get_mut(CHALLENGER)
         .unwrap()
         .technologies
-        .insert("satellites".into());
+        .insert(TechnologyId::Satellites);
     let previous = sim.game.players.get_mut(OUTGOING).unwrap();
     previous.civilization = Some(PlayerCivilization::Major(CivilizationKind::Kongo));
     previous.leader = Some(LeaderKind::MvembaANzinga);
     previous.era = Era::Future;
-    previous.technologies.insert("iron_working".into());
+    previous.technologies.insert(TechnologyId::IronWorking);
     previous.resources.clear();
     sim.game.world.era = Era::Future;
 
@@ -674,7 +675,7 @@ fn stock_capture_removes_remaining_defenders_after_an_ordinary_unit_loss() {
 fn stock_revolt_can_use_a_legion_to_select_the_generic_swordsman() {
     let (mut sim, city) = pressured_city();
     let previous = sim.game.players.get_mut(OUTGOING).unwrap();
-    previous.technologies.insert("iron_working".into());
+    previous.technologies.insert(TechnologyId::IronWorking);
     previous.resources.insert(ResourceKind::Iron, 20);
     assert_eq!(previous.major_civilization(), Some(CivilizationKind::Rome));
     assert!(
@@ -712,7 +713,7 @@ fn stock_revolt_breaks_combat_ties_in_definition_order_after_trainability() {
         let previous = sim.game.players.get_mut(OUTGOING).unwrap();
         previous.civilization = Some(PlayerCivilization::Major(CivilizationKind::France));
         previous.leader = Some(LeaderKind::CatherineDeMedici);
-        previous.technologies.insert("iron_working".into());
+        previous.technologies.insert(TechnologyId::IronWorking);
         if iron > 0 {
             previous.resources.insert(ResourceKind::Iron, iron);
         }
@@ -864,8 +865,8 @@ fn reinforcement_fixture_with(
     for (actor, other) in [(CHALLENGER, OUTGOING), (OUTGOING, CHALLENGER)] {
         let player = sim.game.players.get_mut(actor).unwrap();
         player.met.insert(other);
-        player.research.selected = Some("pottery".into());
-        player.civic_research.selected = Some("code_of_laws".into());
+        player.research.selected = Some(ResearchKey::Technology(TechnologyId::Pottery));
+        player.civic_research.selected = Some(ResearchKey::Civic(CivicId::CodeOfLaws));
     }
     assert!(diplomacy::loyalty_change(&sim.rules, &sim.game, city) < 0);
     crate::disable_domination(&mut sim.game);
@@ -984,7 +985,7 @@ fn stock_free_city_revolt_clears_orders_and_banks_unassigned_production() {
         .get_mut(owner)
         .unwrap()
         .technologies
-        .insert("masonry".into());
+        .insert(TechnologyId::Masonry);
     activate_free_cities(&mut sim, owner);
     let state = sim.game.cities.get(city).unwrap();
     let carry = state.production_bank.overflow.raw_q8();
@@ -1031,7 +1032,7 @@ fn stock_free_city_uses_saved_walls_with_current_research_and_prerequisites() {
             .get_mut(OUTGOING)
             .unwrap()
             .technologies
-            .extend(["masonry".into(), "castles".into()]);
+            .extend([TechnologyId::Masonry, TechnologyId::Castles]);
     });
     let state = sim.game.cities.get(city).unwrap();
     assert!(state.production.is_none());
@@ -1055,7 +1056,11 @@ fn stock_free_city_uses_saved_walls_with_current_research_and_prerequisites() {
         .get_mut(owner)
         .unwrap()
         .technologies
-        .extend(["masonry".into(), "castles".into(), "siege_tactics".into()]);
+        .extend([
+            TechnologyId::Masonry,
+            TechnologyId::Castles,
+            TechnologyId::SiegeTactics,
+        ]);
     let ancient = Production::Building(BuildingKind::AncientWalls);
     let medieval = Production::Building(BuildingKind::MedievalWalls);
     activate_free_cities(&mut sim, owner);
@@ -1113,14 +1118,14 @@ fn stock_free_city_repairs_districts_then_buildings_in_definition_order() {
             .get_mut(OUTGOING)
             .unwrap()
             .technologies
-            .insert("masonry".into());
+            .insert(TechnologyId::Masonry);
     });
     sim.game
         .players
         .get_mut(owner)
         .unwrap()
         .technologies
-        .extend(["masonry".into(), "pottery".into()]);
+        .extend([TechnologyId::Masonry, TechnologyId::Pottery]);
     let center = support::center(&sim.game, city);
     let district = |sim: &Simulator, plot| sim.game.board.get(plot).unwrap().district.unwrap();
     let choices = [
@@ -1193,7 +1198,7 @@ fn stock_reinforcements_attempt_on_fifth_activation_and_use_the_revolt_roster_af
         .get_mut(OUTGOING)
         .unwrap()
         .technologies
-        .extend(["archery".into(), "horseback_riding".into()]);
+        .extend([TechnologyId::Archery, TechnologyId::HorsebackRiding]);
     for expected in 1..=4 {
         activate_free_cities(&mut sim, owner);
         assert_eq!(reinforcement_counter(&sim.game, city), expected);
@@ -1348,8 +1353,8 @@ fn stock_free_city_builder_skips_with_a_pillaged_farm_in_its_city() {
         let (builder, kind, spawn) = defenders(&sim.game, city)[2];
         assert_eq!((kind, spawn), ("builder", REINFORCEMENT_PLOT));
         let player = sim.game.players.get_mut(owner).unwrap();
-        player.research.selected = Some("pottery".into());
-        player.civic_research.selected = Some("code_of_laws".into());
+        player.research.selected = Some(ResearchKey::Technology(TechnologyId::Pottery));
+        player.civic_research.selected = Some(ResearchKey::Civic(CivicId::CodeOfLaws));
         production::select(
             &sim.rules,
             &mut sim.game,

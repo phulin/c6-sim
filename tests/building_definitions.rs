@@ -1,8 +1,9 @@
-use c6_sim::model::PolicyKind;
-use c6_sim::model::ResourceKind;
 use c6_sim::model::BuildingKind;
 use c6_sim::model::DistrictKind;
 use c6_sim::model::ImprovementKind;
+use c6_sim::model::PolicyKind;
+use c6_sim::model::ResourceKind;
+use c6_sim::research::membership::TechnologyId;
 use c6_sim::{
     Simulator, culture,
     hex::Board,
@@ -57,7 +58,7 @@ fn custom_building_plot_rules_follow_assignment_when_composing_worked_yields_and
     let actor = PlayerId(0);
     let player = game.players.get_mut(actor).unwrap();
     player.cities.push(city);
-    player.technologies.insert("flight".into());
+    player.technologies.insert(TechnologyId::Flight);
     rules
         .improvements
         .get_mut(ImprovementKind::Farm)

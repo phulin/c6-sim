@@ -4,6 +4,8 @@ use crate::action_space::{PolicyLoadoutOptions, PolicyOption};
 use crate::culture::{self, Class};
 use crate::model::GovernmentKind;
 use crate::model::{DistrictKind, InstalledPolicies};
+#[cfg(test)]
+use crate::research::{membership::CivicId, membership::TechnologyId};
 use std::cmp::Reverse;
 
 pub(crate) fn city_condition_references_valid(rules: &Ruleset, condition: &CityCondition) -> bool {
@@ -748,7 +750,7 @@ pub(crate) fn carry_policy_loadout(
                 card.requirements
                     .civic
                     .as_ref()
-                    .and_then(|civic| rules.civics.get(civic))
+                    .and_then(|civic| rules.civics.get(&(*civic).into()))
                     .map_or(0, |civic| civic.cost),
             )
         });
@@ -1139,13 +1141,12 @@ mod tests {
     use super::*;
     use crate::model::ResourceKind;
     use crate::{
-        research::{membership::MembershipLookup, planning::Compiled},
         rules::compiled_units::UnitTypeNames,
         setup::{GameConfig, new_game},
     };
 
-    fn compile<'r>(rules: &'r Ruleset, research: &Compiled) -> DecisionRules<'r> {
-        DecisionRules::new(rules, UnitTypeNames::new(rules), research.domains())
+    fn compile<'r>(rules: &'r Ruleset) -> DecisionRules<'r> {
+        DecisionRules::new(rules, UnitTypeNames::new(rules))
     }
 
     #[test]
@@ -1157,8 +1158,8 @@ mod tests {
                 PolicyDef {
                     slot: PolicySlot::Military,
                     requirements: Requirements {
-                        technology: Some("pottery".into()),
-                        civic: Some("code_of_laws".into()),
+                        technology: Some(TechnologyId::Pottery),
+                        civic: Some(CivicId::CodeOfLaws),
                         resource: Some(ResourceKind::Iron),
                     },
                     eligibility: PolicyEligibility {
@@ -1173,8 +1174,8 @@ mod tests {
                 PolicyKind::Agoge,
                 PolicyDef {
                     requirements: Requirements {
-                        technology: Some("writing".into()),
-                        civic: Some("craftsmanship".into()),
+                        technology: Some(TechnologyId::Writing),
+                        civic: Some(CivicId::Craftsmanship),
                         ..Default::default()
                     },
                     ..Default::default()
@@ -1196,9 +1197,7 @@ mod tests {
         )
         .unwrap();
         let actor = game.active_player;
-        let research = Compiled::new(&rules, &game);
-        research.bind_membership(&mut game);
-        let compiled = compile(&rules, &research);
+        let compiled = compile(&rules);
         let check = |rules: &Ruleset, game: &Game, compiled: &DecisionRules<'_>, reason| {
             let player = game.players.get(actor).unwrap();
             for carrying in [false, true] {
@@ -1234,14 +1233,10 @@ mod tests {
             );
         };
         let player = game.players.get_mut(actor).unwrap();
-        assert!(matches!(
-            player.civics.lookup(&research.domains().civics),
-            MembershipLookup::Bound(_)
-        ));
-        player.technologies.insert("pottery".into());
-        player.technologies.remove("writing");
-        player.civics.insert("code_of_laws".into());
-        player.civics.insert("craftsmanship".into());
+        player.technologies.insert(TechnologyId::Pottery);
+        player.technologies.remove(&TechnologyId::Writing);
+        player.civics.insert(CivicId::CodeOfLaws);
+        player.civics.insert(CivicId::Craftsmanship);
         player.resources.insert(ResourceKind::Iron, 0);
         player.gold.set_cents(100_000);
         player.government = Some(GovernmentKind::Autocracy);
@@ -1280,7 +1275,7 @@ mod tests {
             .get_mut(actor)
             .unwrap()
             .civics
-            .remove("craftsmanship");
+            .remove(&CivicId::Craftsmanship);
         check(&rules, &game, &compiled, None);
         let options = policy_loadout_options(
             &rules,
@@ -1305,7 +1300,7 @@ mod tests {
         check(&rules, &game, &compiled, None);
 
         let mut edited = rules.clone();
-        edited.technologies.remove("pottery");
+        edited.technologies.remove(&TechnologyId::Pottery.into());
         edited.resources.remove(ResourceKind::Iron);
         edited
             .policies
@@ -1315,17 +1310,15 @@ mod tests {
             .get_mut(PolicyKind::Agoge)
             .unwrap()
             .requirements
-            .civic = Some("authored_civic".into());
-        let edited_research = Compiled::new(&edited, &game);
-        edited_research.bind_membership(&mut game);
+            .civic = Some(CivicId::MilitaryTradition);
         check(&rules, &game, &compiled, None);
-        let edited_compiled = compile(&edited, &edited_research);
+        let edited_compiled = compile(&edited);
         check(&edited, &game, &edited_compiled, None);
         game.players
             .get_mut(actor)
             .unwrap()
             .civics
-            .insert("authored_civic".into());
+            .insert(CivicId::MilitaryTradition);
         check(&edited, &game, &edited_compiled, Some("policy is obsolete"));
         check(&edited, &game, &compiled, Some("policy is obsolete"));
         check(&rules, &game, &compiled, None);

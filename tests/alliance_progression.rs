@@ -1,6 +1,7 @@
 use c6_sim::model::CivilizationKind;
 use c6_sim::model::LeaderKind;
 use c6_sim::model::PlayerCivilization;
+use c6_sim::research::{ResearchKey, membership::CivicId, membership::TechnologyId};
 use c6_sim::{
     Simulator,
     action_space::ActionFamily,
@@ -47,7 +48,7 @@ fn fixture_with_rules(rules: Ruleset, game_speed: GameSpeed) -> Simulator {
         player.civilization = Some(PlayerCivilization::Major(CivilizationKind::Rome));
         player.leader = Some(LeaderKind::Trajan);
         player.met.extend([A, B, C]);
-        player.civics.insert("civil_service".into());
+        player.civics.insert(CivicId::CivilService);
     }
     Simulator::new(rules.into(), game).unwrap()
 }
@@ -271,12 +272,12 @@ fn eureka_opportunities_follow_speed_and_check_eligible_donors_in_both_direction
             .get_mut(A)
             .unwrap()
             .technologies
-            .insert("pottery".into());
+            .insert(TechnologyId::Pottery);
         research::grant_boost(
             &sim.rules,
             &mut sim.game,
             B,
-            "mining",
+            &ResearchKey::Technology(TechnologyId::Mining),
             ResearchKind::Technology,
         )
         .unwrap();
@@ -300,7 +301,7 @@ fn eureka_opportunities_follow_speed_and_check_eligible_donors_in_both_direction
                 .get(A)
                 .unwrap()
                 .boosted_techs
-                .contains("mining")
+                .contains(&TechnologyId::Mining)
         );
         assert!(
             !sim.game
@@ -308,17 +309,17 @@ fn eureka_opportunities_follow_speed_and_check_eligible_donors_in_both_direction
                 .get(B)
                 .unwrap()
                 .boosted_techs
-                .contains("pottery")
+                .contains(&TechnologyId::Pottery)
         );
         advance(&mut sim);
         assert_eq!(sim.game.rng, starting_rng);
         let progress = sim.player_view().unwrap().alliance_progress(B).unwrap();
         assert_eq!(progress.level, 2);
         assert_eq!(progress.eureka_interval, Some(interval));
-        for (actor, tech) in [(A, "mining"), (B, "pottery")] {
+        for (actor, tech) in [(A, TechnologyId::Mining), (B, TechnologyId::Pottery)] {
             let player = sim.game.players.get(actor).unwrap();
-            assert!(player.boosted_techs.contains(tech));
-            assert_eq!(player.research.invested(tech), 0);
+            assert!(player.boosted_techs.contains(&tech));
+            assert_eq!(player.research.invested(&tech.into()), 0);
         }
     }
 }
@@ -331,15 +332,18 @@ fn stock_eurekas_use_critical_priority_definition_order_and_ascending_recipients
     (record.a, record.b) = (B, A);
     record.boost_elapsed = 29;
     for (actor, techs) in [
-        (A, &["irrigation", "iron_working"][..]),
+        (
+            A,
+            &[TechnologyId::Irrigation, TechnologyId::IronWorking][..],
+        ),
         (
             B,
             &[
-                "rocketry",
-                "nuclear_fission",
-                "lasers",
-                "robotics",
-                "future_tech",
+                TechnologyId::Rocketry,
+                TechnologyId::NuclearFission,
+                TechnologyId::Lasers,
+                TechnologyId::Robotics,
+                TechnologyId::FutureTech,
             ][..],
         ),
     ] {
@@ -348,16 +352,22 @@ fn stock_eurekas_use_critical_priority_definition_order_and_ascending_recipients
             .get_mut(actor)
             .unwrap()
             .technologies
-            .extend(techs.iter().map(|key| (*key).into()));
+            .extend(techs.iter().copied());
     }
-    for (recipient, key) in [(A, "lasers"), (B, "iron_working")] {
+    for (recipient, key) in [
+        (A, &ResearchKey::Technology(TechnologyId::Lasers)),
+        (B, &ResearchKey::Technology(TechnologyId::IronWorking)),
+    ] {
         let cost =
             research::full_cost(&sim.rules, &sim.game, ResearchKind::Technology, key).unwrap();
         let player = sim.game.players.get_mut(recipient).unwrap();
-        player
-            .technologies
-            .extend(sim.rules.technologies[key].prerequisites.iter().cloned());
-        player.research.investments.insert(key.into(), cost - 100);
+        player.technologies.extend(
+            sim.rules.technologies[key]
+                .prerequisites
+                .iter()
+                .filter_map(|key| key.technology()),
+        );
+        player.research.investments.insert(*key, cost - 100);
     }
     let rng = sim.game.rng.clone();
     advance(&mut sim);
@@ -398,7 +408,8 @@ fn level_three_science_applies_when_partners_share_research_or_catch_up() {
     let mut sim = fixture(GameSpeed::Epic);
     seed_alliance(&mut sim.game, AllianceKind::Research, 35999);
     for actor in [A, B] {
-        sim.game.players.get_mut(actor).unwrap().research.selected = Some("pottery".into());
+        sim.game.players.get_mut(actor).unwrap().research.selected =
+            Some(ResearchKey::Technology(TechnologyId::Pottery));
         assert_eq!(d::alliance_science_percent(&sim.game, actor), 0);
     }
     let base = [A, B].map(|actor| recurring_science_percent(&sim.rules, &sim.game, actor));
@@ -411,7 +422,7 @@ fn level_three_science_applies_when_partners_share_research_or_catch_up() {
     }
 
     let a = sim.game.players.get_mut(A).unwrap();
-    a.research.selected = Some("mining".into());
+    a.research.selected = Some(ResearchKey::Technology(TechnologyId::Mining));
     assert_eq!(d::alliance_science_percent(&sim.game, A), 0);
     assert_eq!(d::alliance_science_percent(&sim.game, B), 0);
     sim.game
@@ -419,7 +430,7 @@ fn level_three_science_applies_when_partners_share_research_or_catch_up() {
         .get_mut(A)
         .unwrap()
         .technologies
-        .insert("pottery".into());
+        .insert(TechnologyId::Pottery);
     assert_eq!(d::alliance_science_percent(&sim.game, B), 10);
     for actor in [A, B] {
         sim.game.players.get_mut(actor).unwrap().research.selected = None;

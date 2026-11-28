@@ -128,6 +128,7 @@ pub fn on_round(rules: &Ruleset, game: &mut Game) -> Vec<String> {
 mod tests {
     use super::*;
     use crate::model::ResourceKind;
+    use crate::research::membership::TechnologyId;
     use crate::{
         diplomacy::Quest,
         environment::{self, ActiveWeather, CarbonUsage, DisasterKind, Event},
@@ -189,12 +190,12 @@ mod tests {
             .get_mut(&city_state)
             .unwrap()
             .quests
-            .insert(actor, Quest::Research("pottery".into()));
+            .insert(actor, Quest::Research(TechnologyId::Pottery));
         game.players
             .get_mut(actor)
             .unwrap()
             .technologies
-            .insert("pottery".into());
+            .insert(TechnologyId::Pottery);
         environment::record_carbon_use(
             &mut game,
             actor,

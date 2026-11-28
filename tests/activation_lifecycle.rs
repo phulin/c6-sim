@@ -1,11 +1,12 @@
-use c6_sim::model::PolicyKind;
-use c6_sim::model::ResourceKind;
 use crate::city_state_opening::found_city_state_capital;
 use c6_sim::city_economy::FoodBank;
 use c6_sim::model::BuildingKind;
 use c6_sim::model::CivilizationKind;
 use c6_sim::model::LeaderKind;
+use c6_sim::model::PolicyKind;
+use c6_sim::model::ResourceKind;
 use c6_sim::model::{DistrictKind, WonderKind};
+use c6_sim::research::{ResearchKey, membership::CivicId, membership::TechnologyId};
 use c6_sim::{
     RouteTier, city_economy,
     civilization::CivilizationSelection,
@@ -60,7 +61,7 @@ fn select_research(sim: &mut Simulator, actor: PlayerId) {
     sim.execute(
         actor,
         Command::ChooseResearch {
-            technology: "pottery".into(),
+            technology: TechnologyId::Pottery,
         },
     )
     .unwrap();
@@ -76,7 +77,7 @@ fn select_research(sim: &mut Simulator, actor: PlayerId) {
         sim.execute(
             actor,
             Command::ChooseCivic {
-                civic: "code_of_laws".into(),
+                civic: CivicId::CodeOfLaws,
             },
         )
         .unwrap();
@@ -123,23 +124,18 @@ fn ancient_stock_majors_start_with_code_of_laws_in_their_civic_queue() {
     let game = new_game(&rules, GameConfig::default()).unwrap();
     assert_eq!(game.active_player, PlayerId(0));
     for (_, player) in game.players.iter() {
-        let expected = (player.kind == PlayerKind::Major).then_some("code_of_laws");
-        assert!(
-            player
-                .civic_research
-                .scheduled()
-                .map(|key| &**key)
-                .eq(expected)
-        );
+        let expected =
+            (player.kind == PlayerKind::Major).then_some(ResearchKey::Civic(CivicId::CodeOfLaws));
+        assert!(player.civic_research.scheduled().copied().eq(expected));
         assert!(player.civic_research.destination.is_none());
         assert!(
             player
                 .civic_research
                 .investments
-                .get("code_of_laws")
+                .get(&ResearchKey::Civic(CivicId::CodeOfLaws))
                 .is_none()
         );
-        assert!(!player.civics.contains("code_of_laws"));
+        assert!(!player.civics.contains(&CivicId::CodeOfLaws));
         assert!(player.research.selected.is_none());
     }
     let sim = Simulator::new(Arc::clone(&rules), game).unwrap();
@@ -149,12 +145,15 @@ fn ancient_stock_majors_start_with_code_of_laws_in_their_civic_queue() {
     for sim in [&sim, &resumed] {
         let view = sim.player_view().unwrap();
         assert_eq!((view.turn(), view.player()), (1, PlayerId(0)));
-        assert_eq!(view.research_queue(ResearchKind::Civic), ["code_of_laws"]);
+        assert_eq!(
+            view.research_queue(ResearchKind::Civic),
+            [ResearchKey::Civic(CivicId::CodeOfLaws)]
+        );
         assert!(view.research_queue(ResearchKind::Technology).is_empty());
         assert!(view.obligations().is_empty());
         assert!(view.can_end_turn());
         let choose_again = Command::ChooseCivic {
-            civic: "code_of_laws".into(),
+            civic: CivicId::CodeOfLaws,
         };
         assert!(!view.allows(&choose_again).unwrap());
         assert!(sim.validate(view.player(), &choose_again).is_err());
@@ -182,10 +181,13 @@ fn opening_discovery_credits_foreign_trade_before_any_command() {
         matches!(discovery, Discovery::Continent { player, foreign: true, .. } if *player == actor)
     }));
     let player = sim.game.players.get(actor).unwrap();
-    assert!(player.boosted_civics.contains("foreign_trade"));
-    let credit = player.civic_research.investments["foreign_trade"];
+    assert!(player.boosted_civics.contains(&CivicId::ForeignTrade));
+    let credit = player.civic_research.investments[&ResearchKey::Civic(CivicId::ForeignTrade)];
     assert_eq!(credit, 1_500);
-    assert_eq!(view.research_queue(ResearchKind::Civic), ["code_of_laws"]);
+    assert_eq!(
+        view.research_queue(ResearchKind::Civic),
+        [ResearchKey::Civic(CivicId::CodeOfLaws)]
+    );
     assert_eq!(sim.game.flow.phase, ResolutionPhase::Decisions);
     assert!(sim.game.flow.pending_events.is_empty());
 
@@ -201,7 +203,10 @@ fn opening_discovery_credits_foreign_trade_before_any_command() {
             .any(|event| event == "Research boost: foreign_trade")
     );
     let player = sim.game.players.get(actor).unwrap();
-    assert_eq!(player.civic_research.investments["foreign_trade"], credit);
+    assert_eq!(
+        player.civic_research.investments[&ResearchKey::Civic(CivicId::ForeignTrade)],
+        credit
+    );
     assert_eq!(sim.game.systems.geography.discoveries, discoveries);
     assert_eq!(sim.game.rng, rng);
 
@@ -216,7 +221,7 @@ fn opening_discovery_credits_foreign_trade_before_any_command() {
             .player_view()
             .unwrap()
             .research_queue(ResearchKind::Civic),
-        ["code_of_laws"]
+        [ResearchKey::Civic(CivicId::CodeOfLaws)]
     );
 }
 
@@ -240,8 +245,8 @@ fn babylon_opening_eureka_finishes_research_before_publication() {
     )
     .unwrap();
     let player = game.players.get(game.active_player).unwrap();
-    assert!(player.boosted_techs.contains("astrology"));
-    assert!(player.technologies.contains("astrology"));
+    assert!(player.boosted_techs.contains(&TechnologyId::Astrology));
+    assert!(player.technologies.contains(&TechnologyId::Astrology));
     assert_eq!(game.flow.phase, ResolutionPhase::Decisions);
     assert!(game.flow.pending_events.is_empty());
 }
@@ -279,11 +284,11 @@ fn wonder_research_updates_personal_era_on_the_following_activation() {
         .get_mut(actor)
         .unwrap()
         .technologies
-        .extend(ancient);
+        .extend(ancient.into_iter().filter_map(|key| key.technology()));
     sim.execute(
         actor,
         Command::ChooseResearch {
-            technology: "engineering".into(),
+            technology: TechnologyId::Engineering,
         },
     )
     .unwrap();
@@ -320,7 +325,7 @@ fn wonder_research_updates_personal_era_on_the_following_activation() {
         player
             .technologies
             .iter()
-            .filter(|key| sim.rules.technologies[*key].era == Era::Classical)
+            .filter(|key| sim.rules.technologies[&(**key).into()].era == Era::Classical)
             .count(),
         1
     );
@@ -331,7 +336,7 @@ fn wonder_research_updates_personal_era_on_the_following_activation() {
         sim.execute(
             actor,
             Command::ChooseResearch {
-                technology: "shipbuilding".into(),
+                technology: TechnologyId::Shipbuilding,
             },
         )
         .unwrap();
@@ -478,11 +483,18 @@ fn granary_food_and_housing_feed_growth_before_borders_and_loyalty() {
     let city = found_city(&mut sim, owner, founder);
     assert_eq!(sim.game.cities.get(city).unwrap().food, FoodBank::default());
     select_research(&mut sim, owner);
-    c6_sim::engine::grant_research(&sim.rules, &mut sim.game, owner, "pottery", false).unwrap();
+    c6_sim::engine::grant_research(
+        &sim.rules,
+        &mut sim.game,
+        owner,
+        &ResearchKey::Technology(TechnologyId::Pottery),
+        false,
+    )
+    .unwrap();
     sim.execute(
         owner,
         Command::ChooseResearch {
-            technology: "mining".into(),
+            technology: TechnologyId::Mining,
         },
     )
     .unwrap();
@@ -611,11 +623,18 @@ fn granary_completion_and_growth_match_recorded_gathering_storm_activation() {
     assert!(sim.game.board.set_river(center, first_worker, true));
     let city = found_city(&mut sim, owner, founder);
     select_research(&mut sim, owner);
-    c6_sim::engine::grant_research(&sim.rules, &mut sim.game, owner, "pottery", false).unwrap();
+    c6_sim::engine::grant_research(
+        &sim.rules,
+        &mut sim.game,
+        owner,
+        &ResearchKey::Technology(TechnologyId::Pottery),
+        false,
+    )
+    .unwrap();
     sim.execute(
         owner,
         Command::ChooseResearch {
-            technology: "mining".into(),
+            technology: TechnologyId::Mining,
         },
     )
     .unwrap();
@@ -797,7 +816,10 @@ fn recorded_wet_duel_hands_off_to_japan_without_paying_america() {
     assert_eq!((view.turn(), view.player()), (1, japan));
     assert!(view.owned_cities().next().is_none());
     assert!(view.research_queue(ResearchKind::Technology).is_empty());
-    assert_eq!(view.research_queue(ResearchKind::Civic), ["code_of_laws"]);
+    assert_eq!(
+        view.research_queue(ResearchKind::Civic),
+        [ResearchKey::Civic(CivicId::CodeOfLaws)]
+    );
     for (kind, plot) in [("settler", PlotId(741)), ("warrior", PlotId(740))] {
         let (id, unit) = view
             .owned_units()
@@ -857,18 +879,25 @@ fn recorded_wet_duel_hands_off_to_japan_without_paying_america() {
     let american = game.players.get(america).unwrap();
     let japanese = game.players.get(japan).unwrap();
     assert_eq!(american.gold, gold_before);
-    assert_eq!(american.research.selected.as_deref(), Some("pottery"));
     assert_eq!(
-        american.research.invested_work("pottery"),
+        american.research.selected,
+        Some(ResearchKey::Technology(TechnologyId::Pottery))
+    );
+    assert_eq!(
+        american
+            .research
+            .invested_work(&ResearchKey::Technology(TechnologyId::Pottery)),
         ResearchWork::ZERO
     );
     for player in [american, japanese] {
         assert_eq!(
-            player.civic_research.selected.as_deref(),
-            Some("code_of_laws")
+            player.civic_research.selected.as_ref(),
+            Some(&ResearchKey::Civic(CivicId::CodeOfLaws))
         );
         assert_eq!(
-            player.civic_research.invested_work("code_of_laws"),
+            player
+                .civic_research
+                .invested_work(&ResearchKey::Civic(CivicId::CodeOfLaws)),
             ResearchWork::ZERO
         );
     }
@@ -917,7 +946,7 @@ fn play_wet_duel_capital(
         replay,
         actor,
         Command::ChooseResearch {
-            technology: "pottery".into(),
+            technology: TechnologyId::Pottery,
         },
     );
     opening_command(
@@ -1003,7 +1032,7 @@ fn recorded_wet_duel_regions_place_the_first_barbarian_outpost() {
         let actor = view.player();
         if kind == PlayerKind::Barbarian {
             let player = replay.game().players.get(actor).unwrap();
-            assert!(player.technologies.contains("shipbuilding"));
+            assert!(player.technologies.contains(&TechnologyId::Shipbuilding));
             assert_eq!(player.era, Era::Ancient);
         }
         let mut policy = NpcPolicy::new(policy_rng.next_u64());
@@ -1171,11 +1200,14 @@ fn recorded_gathering_storm_opening_replays_capital_development() {
             &mut game,
             actor,
             ResearchKind::Technology,
-            "pottery".into(),
+            ResearchKey::Technology(TechnologyId::Pottery),
         )
         .unwrap();
     }
-    for tech in ["astrology", "bronze_working"] {
+    for tech in [
+        &ResearchKey::Technology(TechnologyId::Astrology),
+        &ResearchKey::Technology(TechnologyId::BronzeWorking),
+    ] {
         research::grant_boost(&rules, &mut game, owner, tech, ResearchKind::Technology).unwrap();
     }
     visibility::refresh_visibility(&rules, &mut game);
@@ -1184,9 +1216,16 @@ fn recorded_gathering_storm_opening_replays_capital_development() {
     let mut replay = sim.decision_session();
     let free_cities = player_of_kind(replay.game(), PlayerKind::FreeCities);
     let player = replay.game().players.get(owner).unwrap();
-    assert_eq!(player.research.invested_work("pottery"), ResearchWork::ZERO);
     assert_eq!(
-        player.civic_research.invested_work("code_of_laws"),
+        player
+            .research
+            .invested_work(&ResearchKey::Technology(TechnologyId::Pottery)),
+        ResearchWork::ZERO
+    );
+    assert_eq!(
+        player
+            .civic_research
+            .invested_work(&ResearchKey::Civic(CivicId::CodeOfLaws)),
         ResearchWork::ZERO
     );
     assert_eq!(replay.player_view().unwrap().turn(), 6);
@@ -1258,24 +1297,20 @@ fn recorded_gathering_storm_opening_replays_capital_development() {
         assert_eq!((view.turn(), view.player()), (turn, owner));
         let player = replay.game().players.get(owner).unwrap();
         let technology = match turn {
-            ..=15 => Some("pottery"),
+            ..=15 => Some(&ResearchKey::Technology(TechnologyId::Pottery)),
             16 => None,
-            _ => Some("animal_husbandry"),
+            _ => Some(&ResearchKey::Technology(TechnologyId::AnimalHusbandry)),
         };
         let civic = match turn {
-            ..=19 => Some("code_of_laws"),
+            ..=19 => Some(&ResearchKey::Civic(CivicId::CodeOfLaws)),
             20 => None,
-            _ => Some("craftsmanship"),
+            _ => Some(&ResearchKey::Civic(CivicId::Craftsmanship)),
         };
         for (track, selected, expected) in [
             (&player.research, technology, science),
             (&player.civic_research, civic, culture),
         ] {
-            assert_eq!(
-                track.selected.as_deref(),
-                selected,
-                "T{turn} research target"
-            );
+            assert_eq!(track.selected.as_ref(), selected, "T{turn} research target");
             if let Some(key) = selected {
                 assert_eq!(
                     track.invested_work(key),
@@ -1284,8 +1319,11 @@ fn recorded_gathering_storm_opening_replays_capital_development() {
                 );
             }
         }
-        assert_eq!(player.technologies.contains("pottery"), turn >= 16);
-        assert_eq!(player.civics.contains("code_of_laws"), turn >= 20);
+        assert_eq!(
+            player.technologies.contains(&TechnologyId::Pottery),
+            turn >= 16
+        );
+        assert_eq!(player.civics.contains(&CivicId::CodeOfLaws), turn >= 20);
         assert_eq!(
             player.civic_research.overflow,
             ResearchWork::from_raw_q8(if turn == 20 { 502 } else { 0 }),
@@ -1366,7 +1404,7 @@ fn recorded_gathering_storm_opening_replays_capital_development() {
                     &mut replay,
                     owner,
                     Command::ChooseResearch {
-                        technology: "animal_husbandry".into(),
+                        technology: TechnologyId::AnimalHusbandry,
                     },
                 );
             }
@@ -1395,7 +1433,7 @@ fn recorded_gathering_storm_opening_replays_capital_development() {
                     &mut replay,
                     owner,
                     Command::ChooseCivic {
-                        civic: "craftsmanship".into(),
+                        civic: CivicId::Craftsmanship,
                     },
                 );
             }
@@ -1576,7 +1614,14 @@ fn campus_begins_earning_great_person_points_at_the_following_owner_activation()
     let mut sim = Simulator::new(rules, game).unwrap();
     let first_settler = settler(&sim, actor);
     let city = found_city(&mut sim, actor, first_settler);
-    c6_sim::engine::grant_research(&sim.rules, &mut sim.game, actor, "writing", false).unwrap();
+    c6_sim::engine::grant_research(
+        &sim.rules,
+        &mut sim.game,
+        actor,
+        &ResearchKey::Technology(TechnologyId::Writing),
+        false,
+    )
+    .unwrap();
     select_research(&mut sim, actor);
     let plot = sim
         .game
@@ -1691,7 +1736,7 @@ fn campus_begins_earning_great_person_points_at_the_following_owner_activation()
 #[test]
 fn regional_wonder_production_reaches_later_cities_before_the_next_civic_income() {
     const WONDER: WonderKind = WonderKind::HangingGardens;
-    const CIVIC: &str = "code_of_laws";
+    const CIVIC: &ResearchKey = &ResearchKey::Civic(CivicId::CodeOfLaws);
     let mut rules = Ruleset::stock();
     rules.wonders.insert(
         WONDER,

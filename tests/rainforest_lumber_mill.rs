@@ -1,6 +1,7 @@
 //! Public-documentation-based approximate charged worker operations.
 use c6_sim::model::ImprovementKind;
 use c6_sim::model::ResourceKind;
+use c6_sim::research::{membership::CivicId, membership::TechnologyId};
 #[path = "support/policy_configuration.rs"]
 mod configuration_fixture;
 use c6_sim::{
@@ -85,10 +86,10 @@ fn command(unit: UnitId, plot: PlotId) -> Command {
 fn prerequisites(sim: &mut Simulator, actor: PlayerId, construction: bool, mercantilism: bool) {
     let player = sim.game.players.get_mut(actor).unwrap();
     if construction {
-        player.technologies.insert("construction".into());
+        player.technologies.insert(TechnologyId::Construction);
     }
     if mercantilism {
-        player.civics.insert("mercantilism".into());
+        player.civics.insert(CivicId::Mercantilism);
     }
     configuration_fixture::repair(sim, actor);
 }

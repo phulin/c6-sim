@@ -1,5 +1,6 @@
 //! Public GS ordinary improvement base and research-dependent yield facts.
 use crate::model::ImprovementKind;
+use crate::research::membership::{CivicId, TechnologyId};
 use crate::{
     model::{Player, Plot},
     rules::Ruleset,
@@ -7,30 +8,35 @@ use crate::{
 };
 
 // Improvement ID, technology (or empty), civic (or empty), F/P/G/S/C/F yields.
-type StageRow = (ImprovementKind, &'static str, &'static str, [i32; 6]);
+type StageRow = (
+    ImprovementKind,
+    Option<TechnologyId>,
+    Option<CivicId>,
+    [i32; 6],
+);
 #[rustfmt::skip]
 const STAGES: &[StageRow] = &[
-    (ImprovementKind::Mine, "apprenticeship", "", [0,1,0,0,0,0]),
-    (ImprovementKind::Mine, "industrialization", "", [0,1,0,0,0,0]),
-    (ImprovementKind::Mine, "smart_materials", "", [0,1,0,0,0,0]),
-    (ImprovementKind::Quarry, "gunpowder", "", [0,1,0,0,0,0]),
-    (ImprovementKind::Quarry, "rocketry", "", [0,1,0,0,0,0]),
-    (ImprovementKind::Quarry, "predictive_systems", "", [0,1,0,0,0,0]),
-    (ImprovementKind::Pasture, "stirrups", "", [1,0,0,0,0,0]),
-    (ImprovementKind::Pasture, "replaceable_parts", "", [0,1,0,0,0,0]),
-    (ImprovementKind::Pasture, "robotics", "", [1,0,0,0,0,0]),
-    (ImprovementKind::Camp, "", "mercantilism", [1,1,0,0,0,0]),
-    (ImprovementKind::Camp, "synthetic_materials", "", [0,0,2,0,0,0]),
-    (ImprovementKind::Plantation, "", "feudalism", [1,0,0,0,0,0]),
-    (ImprovementKind::Plantation, "scientific_theory", "", [1,0,0,0,0,0]),
-    (ImprovementKind::Plantation, "", "globalization", [0,0,2,0,0,0]),
-    (ImprovementKind::FishingBoats, "cartography", "", [0,0,2,0,0,0]),
-    (ImprovementKind::FishingBoats, "plastics", "", [1,0,0,0,0,0]),
-    (ImprovementKind::FishingBoats, "", "colonialism", [0,1,0,0,0,0]),
-    (ImprovementKind::LumberMill, "steel", "", [0,1,0,0,0,0]),
-    (ImprovementKind::LumberMill, "cybernetics", "", [0,1,0,0,0,0]),
-    (ImprovementKind::OilWell, "predictive_systems", "", [0,1,0,0,0,0]),
-    (ImprovementKind::OffshoreOilRig, "predictive_systems", "", [0,1,0,0,0,0]),
+    (ImprovementKind::Mine, Some(TechnologyId::Apprenticeship), None, [0,1,0,0,0,0]),
+    (ImprovementKind::Mine, Some(TechnologyId::Industrialization), None, [0,1,0,0,0,0]),
+    (ImprovementKind::Mine, Some(TechnologyId::SmartMaterials), None, [0,1,0,0,0,0]),
+    (ImprovementKind::Quarry, Some(TechnologyId::Gunpowder), None, [0,1,0,0,0,0]),
+    (ImprovementKind::Quarry, Some(TechnologyId::Rocketry), None, [0,1,0,0,0,0]),
+    (ImprovementKind::Quarry, Some(TechnologyId::PredictiveSystems), None, [0,1,0,0,0,0]),
+    (ImprovementKind::Pasture, Some(TechnologyId::Stirrups), None, [1,0,0,0,0,0]),
+    (ImprovementKind::Pasture, Some(TechnologyId::ReplaceableParts), None, [0,1,0,0,0,0]),
+    (ImprovementKind::Pasture, Some(TechnologyId::Robotics), None, [1,0,0,0,0,0]),
+    (ImprovementKind::Camp, None, Some(CivicId::Mercantilism), [1,1,0,0,0,0]),
+    (ImprovementKind::Camp, Some(TechnologyId::SyntheticMaterials), None, [0,0,2,0,0,0]),
+    (ImprovementKind::Plantation, None, Some(CivicId::Feudalism), [1,0,0,0,0,0]),
+    (ImprovementKind::Plantation, Some(TechnologyId::ScientificTheory), None, [1,0,0,0,0,0]),
+    (ImprovementKind::Plantation, None, Some(CivicId::Globalization), [0,0,2,0,0,0]),
+    (ImprovementKind::FishingBoats, Some(TechnologyId::Cartography), None, [0,0,2,0,0,0]),
+    (ImprovementKind::FishingBoats, Some(TechnologyId::Plastics), None, [1,0,0,0,0,0]),
+    (ImprovementKind::FishingBoats, None, Some(CivicId::Colonialism), [0,1,0,0,0,0]),
+    (ImprovementKind::LumberMill, Some(TechnologyId::Steel), None, [0,1,0,0,0,0]),
+    (ImprovementKind::LumberMill, Some(TechnologyId::Cybernetics), None, [0,1,0,0,0,0]),
+    (ImprovementKind::OilWell, Some(TechnologyId::PredictiveSystems), None, [0,1,0,0,0,0]),
+    (ImprovementKind::OffshoreOilRig, Some(TechnologyId::PredictiveSystems), None, [0,1,0,0,0,0]),
 ];
 
 fn yields(y: [i32; 6]) -> Yields {
@@ -54,7 +60,7 @@ pub(super) fn install(rules: &mut Ruleset) {
                 amenities: 1,
                 valid_terrains: vec![crate::model::Terrain::Mountain],
                 requirements: crate::rules::Requirements {
-                    civic: Some("professional_sports".into()),
+                    civic: Some(CivicId::ProfessionalSports),
                     ..Default::default()
                 },
                 work_target: crate::rules::WorkTarget::AdjacentOrUnderUnit,
@@ -66,10 +72,10 @@ pub(super) fn install(rules: &mut Ruleset) {
             }
         });
     for (id, tech) in [
-        (ImprovementKind::Fort, "siege_tactics"),
-        (ImprovementKind::Airstrip, "flight"),
-        (ImprovementKind::MissileSilo, "rocketry"),
-        (ImprovementKind::MountainTunnel, "chemistry"),
+        (ImprovementKind::Fort, TechnologyId::SiegeTactics),
+        (ImprovementKind::Airstrip, TechnologyId::Flight),
+        (ImprovementKind::MissileSilo, TechnologyId::Rocketry),
+        (ImprovementKind::MountainTunnel, TechnologyId::Chemistry),
     ] {
         rules
             .improvements
@@ -83,7 +89,7 @@ pub(super) fn install(rules: &mut Ruleset) {
                 workable: true,
                 name: id.as_str().replace('_', " "),
                 requirements: crate::rules::Requirements {
-                    technology: Some(tech.into()),
+                    technology: Some(tech),
                     ..Default::default()
                 },
                 valid_terrains: if id == ImprovementKind::MountainTunnel {
@@ -109,7 +115,7 @@ pub(super) fn install(rules: &mut Ruleset) {
             housing_hundredths: 200,
             valid_terrains: vec![crate::model::Terrain::Coast, crate::model::Terrain::Ocean],
             requirements: crate::rules::Requirements {
-                technology: Some("seasteads".into()),
+                technology: Some(TechnologyId::Seasteads),
                 ..Default::default()
             },
             disallow_adjacent_same_kind: true,
@@ -148,41 +154,61 @@ pub(super) fn install(rules: &mut Ruleset) {
     // Fractional improvement housing/placement and adjacency are separate from
     // these base yield/gate facts. Preserve existing simulator fields for those.
     for (id, base, tech) in [
-        (ImprovementKind::Farm, [1, 0, 0, 0, 0, 0], ""),
-        (ImprovementKind::Mine, [0, 1, 0, 0, 0, 0], "mining"),
-        (ImprovementKind::Quarry, [0, 1, 0, 0, 0, 0], "mining"),
+        (ImprovementKind::Farm, [1, 0, 0, 0, 0, 0], None),
+        (
+            ImprovementKind::Mine,
+            [0, 1, 0, 0, 0, 0],
+            Some(TechnologyId::Mining),
+        ),
+        (
+            ImprovementKind::Quarry,
+            [0, 1, 0, 0, 0, 0],
+            Some(TechnologyId::Mining),
+        ),
         (
             ImprovementKind::Pasture,
             [0, 1, 0, 0, 0, 0],
-            "animal_husbandry",
+            Some(TechnologyId::AnimalHusbandry),
         ),
         (
             ImprovementKind::Camp,
             [0, 0, 2, 0, 0, 0],
-            "animal_husbandry",
+            Some(TechnologyId::AnimalHusbandry),
         ),
         (
             ImprovementKind::Plantation,
             [0, 0, 2, 0, 0, 0],
-            "irrigation",
+            Some(TechnologyId::Irrigation),
         ),
-        (ImprovementKind::FishingBoats, [1, 0, 0, 0, 0, 0], "sailing"),
+        (
+            ImprovementKind::FishingBoats,
+            [1, 0, 0, 0, 0, 0],
+            Some(TechnologyId::Sailing),
+        ),
         (
             ImprovementKind::LumberMill,
             [0, 2, 0, 0, 0, 0],
-            "construction",
+            Some(TechnologyId::Construction),
         ),
-        (ImprovementKind::OilWell, [0, 2, 0, 0, 0, 0], "refining"),
+        (
+            ImprovementKind::OilWell,
+            [0, 2, 0, 0, 0, 0],
+            Some(TechnologyId::Refining),
+        ),
         (
             ImprovementKind::OffshoreOilRig,
             [0, 2, 0, 0, 0, 0],
-            "plastics",
+            Some(TechnologyId::Plastics),
         ),
-        (ImprovementKind::SolarFarm, [0, 1, 1, 0, 0, 0], "satellites"),
+        (
+            ImprovementKind::SolarFarm,
+            [0, 1, 1, 0, 0, 0],
+            Some(TechnologyId::Satellites),
+        ),
     ] {
         if let Some(improvement) = rules.improvements.get_mut(id) {
             improvement.yields = yields(base);
-            improvement.requirements.technology = (!tech.is_empty()).then(|| tech.into());
+            improvement.requirements.technology = tech;
         }
     }
 }
@@ -201,8 +227,10 @@ pub fn yield_bonus(player: &Player, plot: &Plot) -> Yields {
         .iter()
         .filter(|(id, tech, civic, _)| {
             improvement.kind == *id
-                && (tech.is_empty() || player.technologies.contains(*tech))
-                && (civic.is_empty() || player.civics.contains(*civic))
+                && tech
+                    .as_ref()
+                    .is_none_or(|id| player.technologies.contains(id))
+                && civic.as_ref().is_none_or(|id| player.civics.contains(id))
         })
         .fold(Yields::ZERO, |mut result, (_, _, _, value)| {
             result += yields(*value);

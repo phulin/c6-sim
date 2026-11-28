@@ -1,6 +1,7 @@
 //! Golden Gate Bridge traversal and lifecycle regressions.
 use crate::{configuration_fixture, flat_owned_city::flat_owned_city};
 use c6_sim::model::{DistrictKind, WonderKind};
+use c6_sim::research::membership::TechnologyId;
 #[path = "support/vegetation.rs"]
 mod vegetation_fixture;
 use c6_sim::{
@@ -147,7 +148,7 @@ fn completed_bridge_grants_roads_and_shore_technology_controls_dry_approach() {
         .get_mut(actor)
         .unwrap()
         .technologies
-        .insert("shipbuilding".into());
+        .insert(TechnologyId::Shipbuilding);
     assert!(query::can_enter(&rules, &game, unit, plot));
     assert_eq!(
         query::movement_cost(&rules, &game, unit, plot).unwrap(),
@@ -257,7 +258,7 @@ fn directional_bridge_loses_its_deck_when_its_layout_is_removed() {
         .get_mut(actor)
         .unwrap()
         .technologies
-        .remove("shipbuilding");
+        .remove(&TechnologyId::Shipbuilding);
     let walker = add_unit(&mut game, actor, "warrior", ends[0], false);
     visibility::refresh_visibility(&rules, &mut game);
     assert!(query::can_enter(&rules, &game, walker, plot));
@@ -446,12 +447,15 @@ fn only_an_eligible_port_before_a_bridge_refills_trade_range() {
     for &at in &line {
         game.board.get_mut(at).unwrap().terrain = Terrain::Grassland;
     }
-    for key in ["celestial_navigation", "shipbuilding"] {
+    for key in [
+        TechnologyId::CelestialNavigation,
+        TechnologyId::Shipbuilding,
+    ] {
         game.players
             .get_mut(actor)
             .unwrap()
             .technologies
-            .remove(key);
+            .remove(&key);
     }
     let bridge = line[7];
     water(&mut game, bridge);
@@ -792,7 +796,7 @@ fn civilian_capture_checks_the_stock_shore_and_uses_the_landing_surface() {
             .get_mut(actor)
             .unwrap()
             .technologies
-            .remove("shipbuilding");
+            .remove(&TechnologyId::Shipbuilding);
         let origin = if from_water { coast } else { ends[0] };
         let soldier = add_unit(&mut game, actor, "warrior", origin, from_water);
         let target = add_unit(&mut game, other, "builder", plot, false);
@@ -813,7 +817,7 @@ fn civilian_capture_checks_the_stock_shore_and_uses_the_landing_surface() {
                 .get_mut(actor)
                 .unwrap()
                 .technologies
-                .insert("shipbuilding".into());
+                .insert(TechnologyId::Shipbuilding);
         }
         assert!(sim.player_view().unwrap().allows(&capture).unwrap());
         sim.execute(actor, capture).unwrap();
@@ -991,8 +995,8 @@ fn stock_bridge_lands_a_forced_embarked_builder_and_checks_embarkation_on_exit()
     let coast = at(&game, plot, 1);
     let unit = add_unit(&mut game, actor, "builder", coast, true);
     let technologies = &mut game.players.get_mut(actor).unwrap().technologies;
-    assert!(technologies.remove("shipbuilding"));
-    assert!(technologies.remove("sailing"));
+    assert!(technologies.remove(&TechnologyId::Shipbuilding));
+    assert!(technologies.remove(&TechnologyId::Sailing));
     assert!(
         !query::movement_capabilities(&rules, &game, unit)
             .unwrap()
@@ -1017,7 +1021,7 @@ fn stock_bridge_lands_a_forced_embarked_builder_and_checks_embarkation_on_exit()
             .get_mut(actor)
             .unwrap()
             .technologies
-            .insert("sailing".into());
+            .insert(TechnologyId::Sailing);
         assert!(query::can_enter(
             &with_sailing.rules,
             &with_sailing.game,
@@ -1077,7 +1081,7 @@ fn great_people_match_stock_bridge_shore_admission_and_embarkation() {
         .get_mut(actor)
         .unwrap()
         .technologies
-        .remove("shipbuilding");
+        .remove(&TechnologyId::Shipbuilding);
     visibility::refresh_visibility(&rules, &mut game);
     let mut sim = Simulator::new(Arc::new(rules), game).unwrap();
     assert_eq!(
@@ -1099,7 +1103,7 @@ fn great_people_match_stock_bridge_shore_admission_and_embarkation() {
         .get_mut(actor)
         .unwrap()
         .technologies
-        .insert("shipbuilding".into());
+        .insert(TechnologyId::Shipbuilding);
     assert!(!sim.player_view().unwrap().allows(&leave).unwrap());
     sim.game.board.set_cliff(bank, plot, false);
     visibility::refresh_visibility(&sim.rules, &mut sim.game);

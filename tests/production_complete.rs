@@ -2,6 +2,7 @@ use c6_sim::diplomacy::{GovernorKind, Promotion};
 use c6_sim::model::BuildingKind;
 use c6_sim::model::DistrictKind;
 use c6_sim::model::ResourceKind;
+use c6_sim::research::{ResearchKey, membership::CivicId, membership::TechnologyId};
 #[path = "support/vegetation.rs"]
 mod vegetation_fixture;
 use super::owner_activation::next_activation;
@@ -99,7 +100,7 @@ fn placed_district_has_identity_locked_quote_and_cannot_move() {
         .get_mut(actor)
         .unwrap()
         .technologies
-        .insert("writing".into());
+        .insert(TechnologyId::Writing);
     let plot = game
         .cities
         .get(city)
@@ -132,7 +133,7 @@ fn placed_district_has_identity_locked_quote_and_cannot_move() {
         .get_mut(actor)
         .unwrap()
         .technologies
-        .extend(rules.technologies.keys().cloned());
+        .extend(rules.technologies.keys().filter_map(|key| key.technology()));
     assert_eq!(
         c6_sim::query::production_cost_in_city(&rules, &game, city, &target),
         Some(cost)
@@ -198,7 +199,7 @@ fn fallout_repair_fixture() -> (Simulator, PlayerId, CityId, DistrictId, PlotId)
         .get_mut(actor)
         .unwrap()
         .technologies
-        .insert("writing".into());
+        .insert(TechnologyId::Writing);
     let plot = game
         .cities
         .get(city)
@@ -383,7 +384,7 @@ fn district_purchase_uses_the_advertised_placed_site_and_current_quote() {
 
     let (rules, mut game, actor, city) = fixture();
     let player = game.players.get_mut(actor).unwrap();
-    player.technologies.insert("writing".into());
+    player.technologies.insert(TechnologyId::Writing);
     player.governors.push(Governor {
         city: Some(city),
         promotions: [
@@ -422,7 +423,7 @@ fn district_purchase_uses_the_advertised_placed_site_and_current_quote() {
     let player = game.players.get_mut(actor).unwrap();
     player
         .technologies
-        .extend(rules.technologies.keys().cloned());
+        .extend(rules.technologies.keys().filter_map(|key| key.technology()));
     // Directly completing this track also consumes any setup boost investments.
     player.research = Default::default();
     c6_sim::district_pricing::refresh(&rules, &mut game, actor);
@@ -472,7 +473,7 @@ fn sea_rise_releases_destroyed_site_and_matching_order() {
         .get_mut(actor)
         .unwrap()
         .technologies
-        .insert("writing".into());
+        .insert(TechnologyId::Writing);
     let plot = game
         .cities
         .get(city)
@@ -527,8 +528,8 @@ fn owner_activation_migrates_an_unlocked_unit_and_pays_for_the_successor() {
     .to_owned();
     let payment = c6_sim::unit_economy::acquisition_cost(&rules.units[&target], 100).unwrap();
     let player = game.players.get_mut(actor).unwrap();
-    player.research.selected = Some("pottery".into());
-    player.civic_research.selected = Some("code_of_laws".into());
+    player.research.selected = Some(ResearchKey::Technology(TechnologyId::Pottery));
+    player.civic_research.selected = Some(ResearchKey::Civic(CivicId::CodeOfLaws));
     let mut sim = Simulator::new(Arc::new(rules), game).unwrap();
     let warrior = Production::Unit("warrior".into());
     sim.execute(

@@ -1,4 +1,5 @@
 use c6_sim::model::WonderKind;
+use c6_sim::research::membership::TechnologyId;
 use c6_sim::{
     Simulator,
     action_space::Availability,
@@ -61,7 +62,7 @@ fn fixture(width: u32, wrap: bool, plot: PlotId) -> (Simulator, CityId) {
     });
     let player = game.players.get_mut(actor).unwrap();
     player.cities.push(city);
-    player.technologies.insert("combustion".into());
+    player.technologies.insert(TechnologyId::Combustion);
     *game.board.get_mut(city_plot).unwrap() = Plot {
         city: Some(city),
         owner: Some(actor),

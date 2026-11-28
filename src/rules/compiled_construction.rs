@@ -7,15 +7,13 @@ use super::{
 use crate::{
     civilization::infrastructure::CompiledBuildingAdmission,
     feature_removal,
-    ids::{Id, PlayerId},
+    ids::PlayerId,
     model::{
         BuildingKind, DistrictKind, Era, Feature, Player, ProjectKind, ResourceKind, UnitKind,
         WonderKind,
     },
     query::{self, construction::player::ConstructionCategory},
-    research::membership::{
-        CivicId, Domain, Domains, MembershipLookup, ResearchMembership, TechnologyId,
-    },
+    research::membership::{CivicId, ResearchMembership, TechnologyId},
 };
 use std::{
     cell::OnceCell,
@@ -24,41 +22,12 @@ use std::{
 };
 
 #[derive(Clone, Copy, PartialEq, Eq)]
-pub(super) enum ResearchRequirement<'r, I> {
-    Installed { id: I, key: &'r str },
-    Named(&'r str),
+pub(super) struct ResearchPrerequisites {
+    technology: Option<TechnologyId>,
+    civic: Option<CivicId>,
 }
 
-impl<'r, I: Id> ResearchRequirement<'r, I> {
-    pub(super) fn new(domain: &Domain<I>, key: &'r str) -> Self {
-        domain
-            .id(key)
-            .map_or(Self::Named(key), |id| Self::Installed { id, key })
-    }
-
-    fn same_key(&self, other: &Self) -> bool {
-        match (self, other) {
-            (Self::Installed { id, .. }, Self::Installed { id: other, .. }) => id == other,
-            (Self::Named(key), Self::Named(other)) => key == other,
-            _ => false,
-        }
-    }
-
-    pub(super) fn completed(&self, membership: &MembershipLookup<'_, I>) -> bool {
-        match *self {
-            Self::Installed { id, key } => membership.contains(id, || key),
-            Self::Named(key) => membership.contains_undefined(key),
-        }
-    }
-}
-
-#[derive(Clone, Copy, PartialEq, Eq)]
-pub(super) struct ResearchPrerequisites<'r> {
-    technology: Option<ResearchRequirement<'r, TechnologyId>>,
-    civic: Option<ResearchRequirement<'r, CivicId>>,
-}
-
-impl ResearchPrerequisites<'_> {
+impl ResearchPrerequisites {
     pub(super) fn met(&self, research: &ResearchCompletions<'_>) -> bool {
         self.met_with_alternate_technology(research, |_| false)
     }
@@ -66,41 +35,41 @@ impl ResearchPrerequisites<'_> {
     fn met_with_alternate_technology(
         &self,
         research: &ResearchCompletions<'_>,
-        alternate: impl FnOnce(&ResearchRequirement<'_, TechnologyId>) -> bool,
+        alternate: impl FnOnce(&TechnologyId) -> bool,
     ) -> bool {
         self.technology.as_ref().is_none_or(|requirement| {
-            requirement.completed(&research.technologies) || alternate(requirement)
+            research.technologies.contains(requirement) || alternate(requirement)
         }) && self
             .civic
             .as_ref()
-            .is_none_or(|requirement| requirement.completed(&research.civics))
+            .is_none_or(|requirement| research.civics.contains(requirement))
     }
 
     pub(super) fn any_completed(&self, research: &ResearchCompletions<'_>) -> bool {
         self.technology
             .as_ref()
-            .is_some_and(|requirement| requirement.completed(&research.technologies))
+            .is_some_and(|requirement| research.technologies.contains(requirement))
             || self.civic_completed(research)
     }
 
     fn civic_completed(&self, research: &ResearchCompletions<'_>) -> bool {
         self.civic
             .as_ref()
-            .is_some_and(|requirement| requirement.completed(&research.civics))
+            .is_some_and(|requirement| research.civics.contains(requirement))
     }
 }
 
 pub(super) struct ResearchCompletions<'a> {
-    technologies: MembershipLookup<'a, TechnologyId>,
-    civics: MembershipLookup<'a, CivicId>,
+    technologies: &'a ResearchMembership<TechnologyId>,
+    civics: &'a ResearchMembership<CivicId>,
 }
 
-pub(super) struct Prerequisites<'r> {
-    research: ResearchPrerequisites<'r>,
+pub(super) struct Prerequisites {
+    research: ResearchPrerequisites,
     resource: Option<ResourceKind>,
 }
 
-impl Prerequisites<'_> {
+impl Prerequisites {
     pub(super) fn required_civic_completed(&self, research: &ResearchCompletions<'_>) -> bool {
         self.research.civic_completed(research)
     }
@@ -113,7 +82,7 @@ pub(crate) enum AcquisitionPrerequisites<'a, 'r> {
 
 pub(crate) struct InstalledPrerequisites<'a, 'r> {
     construction: &'a CompiledConstruction<'r>,
-    prerequisites: &'a Prerequisites<'r>,
+    prerequisites: &'a Prerequisites,
 }
 
 impl AcquisitionPrerequisites<'_, '_> {
@@ -147,14 +116,14 @@ impl AcquisitionPrerequisites<'_, '_> {
     pub(crate) fn district_met(&self, player: &Player, early_canal: impl FnOnce() -> bool) -> bool {
         match self {
             Self::Named(requirements) => {
-                requirements.technology.as_deref().is_none_or(|key| {
+                requirements.technology.as_ref().is_none_or(|key| {
                     player.technologies.contains(key)
-                        || key == "steam_power"
+                        || *key == TechnologyId::SteamPower
                             && early_canal()
-                            && player.technologies.contains("masonry")
+                            && player.technologies.contains(&TechnologyId::Masonry)
                 }) && requirements
                     .civic
-                    .as_deref()
+                    .as_ref()
                     .is_none_or(|key| player.civics.contains(key))
                     && requirements
                         .resource
@@ -168,9 +137,9 @@ impl AcquisitionPrerequisites<'_, '_> {
                 prerequisites
                     .research
                     .met_with_alternate_technology(&research, |requirement| {
-                        requirement.same_key(&construction.steam_power)
+                        *requirement == TechnologyId::SteamPower
                             && early_canal()
-                            && construction.masonry.completed(&research.technologies)
+                            && research.technologies.contains(&TechnologyId::Masonry)
                     })
                     && prerequisites
                         .resource
@@ -181,30 +150,16 @@ impl AcquisitionPrerequisites<'_, '_> {
 }
 
 pub(super) struct CompiledConstruction<'r> {
-    research: Domains,
-    steam_power: ResearchRequirement<'static, TechnologyId>,
-    masonry: ResearchRequirement<'static, TechnologyId>,
-    resources: CompiledResources<'r>,
-    feature_removal:
-        [(Feature, ResearchRequirement<'static, TechnologyId>); feature_removal::DEFINITIONS.len()],
-    buildings: KindMap<BuildingKind, (&'r BuildingDef, Prerequisites<'r>)>,
+    resources: CompiledResources,
+    buildings: KindMap<BuildingKind, (&'r BuildingDef, Prerequisites)>,
     category_luxuries: [bool; ConstructionCategory::ALL.len()],
     research_eligibility: RwLock<BTreeMap<PlayerId, Arc<ResearchEligibility>>>,
 }
 
 impl<'r> CompiledConstruction<'r> {
-    pub(super) fn new(rules: &'r Ruleset, research: Domains) -> Self {
+    pub(super) fn new(rules: &'r Ruleset) -> Self {
         let mut compiled = Self {
-            steam_power: ResearchRequirement::new(&research.technologies, "steam_power"),
-            masonry: ResearchRequirement::new(&research.technologies, "masonry"),
-            resources: CompiledResources::new(rules, &research.technologies),
-            feature_removal: feature_removal::DEFINITIONS.map(|(feature, removal)| {
-                (
-                    feature,
-                    ResearchRequirement::new(&research.technologies, removal.technology),
-                )
-            }),
-            research,
+            resources: CompiledResources::new(rules),
             buildings: KindMap::new(),
             category_luxuries: ConstructionCategory::ALL
                 .map(|category| category.needs_luxuries(rules)),
@@ -219,32 +174,25 @@ impl<'r> CompiledConstruction<'r> {
         compiled
     }
 
-    pub(super) fn compile(&self, requirements: &'r Requirements) -> Prerequisites<'r> {
+    pub(super) fn compile(&self, requirements: &Requirements) -> Prerequisites {
         Prerequisites {
-            research: self.compile_research(
-                requirements.technology.as_deref(),
-                requirements.civic.as_deref(),
-            ),
+            research: self.compile_research(requirements.technology, requirements.civic),
             resource: requirements.resource,
         }
     }
 
     pub(super) fn compile_research(
         &self,
-        technology: Option<&'r str>,
-        civic: Option<&'r str>,
-    ) -> ResearchPrerequisites<'r> {
-        ResearchPrerequisites {
-            technology: technology
-                .map(|key| ResearchRequirement::new(&self.research.technologies, key)),
-            civic: civic.map(|key| ResearchRequirement::new(&self.research.civics, key)),
-        }
+        technology: Option<TechnologyId>,
+        civic: Option<CivicId>,
+    ) -> ResearchPrerequisites {
+        ResearchPrerequisites { technology, civic }
     }
 
     pub(super) fn research_completions<'a>(&self, player: &'a Player) -> ResearchCompletions<'a> {
         ResearchCompletions {
-            technologies: player.technologies.lookup(&self.research.technologies),
-            civics: player.civics.lookup(&self.research.civics),
+            technologies: &player.technologies,
+            civics: &player.civics,
         }
     }
 
@@ -268,7 +216,7 @@ impl<'r> CompiledConstruction<'r> {
 
     pub(super) fn requirements_met(
         &self,
-        prerequisites: &Prerequisites<'_>,
+        prerequisites: &Prerequisites,
         player: &Player,
         research: &ResearchCompletions<'_>,
     ) -> bool {
@@ -324,30 +272,17 @@ impl<'a, 'r> ConstructionCatalog<'a, 'r> {
         self.rules.improvements
     }
 
-    pub(crate) fn resources(&self) -> &'a CompiledResources<'r> {
+    pub(crate) fn resources(&self) -> &'a CompiledResources {
         &self.rules.construction.resources
-    }
-
-    pub(crate) fn technology_completions<'p>(
-        &self,
-        player: &'p Player,
-    ) -> MembershipLookup<'p, TechnologyId> {
-        player
-            .technologies
-            .lookup(&self.rules.construction.research.technologies)
     }
 
     pub(crate) fn feature_removal_researched(
         &self,
         feature: Feature,
-        technologies: &MembershipLookup<'_, TechnologyId>,
+        technologies: &ResearchMembership<TechnologyId>,
     ) -> bool {
-        self.rules
-            .construction
-            .feature_removal
-            .iter()
-            .find(|(kind, _)| *kind == feature)
-            .is_none_or(|(_, requirement)| requirement.completed(technologies))
+        feature_removal::definition(feature)
+            .is_none_or(|removal| technologies.contains(&removal.technology))
     }
 
     pub(crate) fn infrastructure(
@@ -461,7 +396,7 @@ impl<'a, 'r> ConstructionCatalog<'a, 'r> {
 
     fn installed_requirements<'b>(
         &'b self,
-        prerequisites: &'b Prerequisites<'r>,
+        prerequisites: &'b Prerequisites,
     ) -> AcquisitionPrerequisites<'b, 'r> {
         AcquisitionPrerequisites::Installed(InstalledPrerequisites {
             construction: &self.rules.construction,
@@ -607,10 +542,10 @@ mod tests {
         let mut rules = Ruleset::default();
         rules
             .technologies
-            .insert("unlock".into(), ResearchDef::default());
+            .insert(TechnologyId::Pottery.into(), ResearchDef::default());
         rules
             .technologies
-            .insert("obsolete".into(), ResearchDef::default());
+            .insert(TechnologyId::Writing.into(), ResearchDef::default());
         rules
             .resources
             .insert(ResourceKind::Iron, Default::default());
@@ -619,17 +554,16 @@ mod tests {
                 format!("unit_{index:03}"),
                 UnitDef {
                     requirements: Requirements {
-                        technology: (index % 2 == 0).then(|| "unlock".into()),
-                        civic: (index % 3 == 0).then(|| "named_civic".into()),
+                        technology: (index % 2 == 0).then_some(TechnologyId::Pottery),
+                        civic: (index % 3 == 0).then_some(CivicId::CodeOfLaws),
                         resource: (index % 4 == 0).then_some(ResourceKind::Iron),
                     },
-                    obsolete_technology: (index % 5 == 0).then(|| "obsolete".into()),
+                    obsolete_technology: (index % 5 == 0).then_some(TechnologyId::Writing),
                     ..UnitDef::default()
                 },
             );
         }
-        let domains = Domains::new(&rules);
-        let decision_rules = DecisionRules::new(&rules, UnitTypeNames::new(&rules), domains);
+        let decision_rules = DecisionRules::new(&rules, UnitTypeNames::new(&rules));
         let check = |player: &Player| {
             let content = ContentAccess::new(&rules, player);
             let expected: Vec<_> = rules
@@ -651,7 +585,7 @@ mod tests {
                 .map(|(key, _)| key.as_str())
                 .collect();
             let actual: Vec<_> = ConstructionCatalog::new(&decision_rules)
-                .for_actor(PlayerId::from_index(0))
+                .for_actor(PlayerId(0))
                 .eligible_units(player)
                 .map(|(kind, _)| kind.as_str().to_owned())
                 .collect();
@@ -660,12 +594,12 @@ mod tests {
 
         let mut player = Player::default();
         check(&player);
-        player.technologies.insert("unlock".into());
-        player.civics.insert("named_civic".into());
+        player.technologies.insert(TechnologyId::Pottery);
+        player.civics.insert(CivicId::CodeOfLaws);
         check(&player);
         player.resources.insert(ResourceKind::Iron, 1);
         check(&player);
-        player.technologies.insert("obsolete".into());
+        player.technologies.insert(TechnologyId::Writing);
         check(&player);
         player.resources.insert(ResourceKind::Iron, 0);
         check(&player);

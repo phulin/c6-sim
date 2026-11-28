@@ -1,7 +1,8 @@
 //! Public-prose colonial policy profile, independently authored; no native parity claim.
-use c6_sim::model::ProjectKind;
 use c6_sim::city_economy::FoodBank;
 use c6_sim::model::PolicyKind;
+use c6_sim::model::ProjectKind;
+use c6_sim::research::{ResearchKey, membership::CivicId, membership::TechnologyId};
 #[path = "support/policy_configuration.rs"]
 mod policy_configuration;
 
@@ -86,10 +87,13 @@ fn fixture() -> (Simulator, [CityId; 3]) {
         p.units.clear();
         p.known_cliff_edges.clear();
         p.gold.set_cents(1_000_000);
-        p.civics
-            .extend(["exploration", "colonialism", "craftsmanship"].map(str::to_owned));
-        p.research.selected = Some("pottery".into());
-        p.civic_research.selected = Some("code_of_laws".into());
+        p.civics.extend([
+            CivicId::Exploration,
+            CivicId::Colonialism,
+            CivicId::Craftsmanship,
+        ]);
+        p.research.selected = Some(ResearchKey::Technology(TechnologyId::Pottery));
+        p.civic_research.selected = Some(ResearchKey::Civic(CivicId::CodeOfLaws));
     }
     for tile in &mut game.board.plots {
         tile.terrain = Terrain::Grassland;
@@ -356,13 +360,13 @@ fn unslot_anarchy_and_ineligible_retained_cards_suppress_the_whole_family() {
         .get_mut(A)
         .unwrap()
         .civics
-        .remove("exploration");
+        .remove(&CivicId::Exploration);
     sim.game
         .players
         .get_mut(A)
         .unwrap()
         .civics
-        .remove("colonialism");
+        .remove(&CivicId::Colonialism);
     assert!(
         sim.game
             .players

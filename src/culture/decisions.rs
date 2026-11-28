@@ -156,7 +156,9 @@ impl<'a> Decisions<'a> {
                                 || self.park_unit(unit)
                                 || corporations.enabled
                                     && unit.kind == "builder"
-                                    && self.player.technologies.contains("currency"))
+                                    && self.player.technologies.contains(
+                                        &crate::research::membership::TechnologyId::Currency,
+                                    ))
                     })
             })
             .collect();
@@ -208,7 +210,9 @@ impl<'a> Decisions<'a> {
     }
 
     fn park_unit(&self, unit: &Unit) -> bool {
-        self.player.civics.contains("conservation")
+        self.player
+            .civics
+            .contains(&crate::research::membership::CivicId::Conservation)
             && unit.charges > 0
             && !unit.movement.is_empty()
             && self
@@ -317,7 +321,10 @@ impl<'a> Decisions<'a> {
             && unit.plot == plot
             && unit.charges > 0
             && !unit.movement.is_empty()
-            && self.player.technologies.contains("currency")
+            && self
+                .player
+                .technologies
+                .contains(&crate::research::membership::TechnologyId::Currency)
             && self.player.visible.contains(&plot)
             && !crate::trade::is_active_trader(self.game, id)
             && has_worker_site
@@ -398,7 +405,10 @@ impl<'a> Decisions<'a> {
     }
 
     fn naturalist_enabled(&self) -> bool {
-        self.player.civics.contains("conservation") && self.rules.units.contains_key("naturalist")
+        self.player
+            .civics
+            .contains(&crate::research::membership::CivicId::Conservation)
+            && self.rules.units.contains_key("naturalist")
     }
 
     fn can_afford_naturalist(&self, city: CityId) -> bool {
@@ -658,7 +668,10 @@ impl<'a> Decisions<'a> {
             && person.activations == 0
             && current == plot
             && !movement.is_empty()
-            && self.player.technologies.contains("economics")
+            && self
+                .player
+                .technologies
+                .contains(&crate::research::membership::TechnologyId::Economics)
             && tile.owner == Some(self.actor)
             && tile.resource.is_some_and(|key| {
                 corporations::control_count(self.rules, self.game, self.actor, key) >= 2

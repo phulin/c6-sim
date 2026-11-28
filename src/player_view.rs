@@ -5,6 +5,9 @@ use crate::model::CivilizationKind;
 use crate::model::LeaderKind;
 #[cfg(test)]
 use crate::model::PlayerCivilization;
+use crate::research::ResearchKey;
+#[cfg(test)]
+use crate::research::{membership::CivicId, membership::TechnologyId};
 mod action_space;
 mod air;
 mod city;
@@ -613,7 +616,11 @@ impl<'g> PlayerView<'g> {
     }
 
     /// One disclosed Future Era node and its current price for the active player.
-    pub fn future_research_node(&self, kind: ResearchKind, key: &str) -> Option<layout::NodeView> {
+    pub fn future_research_node(
+        &self,
+        kind: ResearchKind,
+        key: &ResearchKey,
+    ) -> Option<layout::NodeView> {
         layout::disclosed_node(self.rules, self.game, self.player, kind, key)
     }
 
@@ -622,7 +629,7 @@ impl<'g> PlayerView<'g> {
     pub fn research_destination_quote(
         &self,
         kind: ResearchKind,
-        destination: &str,
+        destination: &ResearchKey,
     ) -> Option<planning::Plan> {
         planning::plan(
             self.rules,
@@ -635,11 +642,10 @@ impl<'g> PlayerView<'g> {
     }
 
     /// The selected task followed by its scheduled successors in this tree.
-    pub fn research_queue(&self, kind: ResearchKind) -> Vec<String> {
+    pub fn research_queue(&self, kind: ResearchKind) -> Vec<ResearchKey> {
         crate::research::scheduled_items(self.rules, self.game, self.player, kind)
             .into_iter()
             .filter(|key| layout::revealed(self.rules, self.game, kind, self.player, key))
-            .map(|key| key.to_string())
             .collect()
     }
 
@@ -647,7 +653,7 @@ impl<'g> PlayerView<'g> {
     pub fn research_append_quote(
         &self,
         kind: ResearchKind,
-        destination: &str,
+        destination: &ResearchKey,
     ) -> Option<planning::Plan> {
         crate::research::SelectionPlan::append_quote(
             self.rules,
@@ -1090,11 +1096,12 @@ fn city_name_constraint() -> NameConstraint {
 
 #[cfg(test)]
 mod tests {
-    use crate::model::{PolicyKind, ResourceKind};
     use super::*;
     use crate::diplomacy::{GovernorKind, Promotion};
     use crate::model::DistrictKind;
     use crate::model::ImprovementKind;
+    use crate::model::PolicyKind;
+    use crate::model::ResourceKind;
     use crate::{
         MovementPoints,
         engine::Simulator,
@@ -1155,7 +1162,7 @@ mod tests {
                 player.discovered.clear();
                 player.known_plots.clear();
                 player.known_cliff_edges.clear();
-                player.civics.insert("early_empire".into());
+                player.civics.insert(CivicId::EarlyEmpire);
             }
             let actor = sim.game.active_player;
             let rival = PlayerId(1);
@@ -1371,7 +1378,7 @@ mod tests {
                 let player = sim.game.players.get_mut(actor).unwrap();
                 player
                     .civics
-                    .extend(["code_of_laws".into(), "foreign_trade".into()]);
+                    .extend([CivicId::CodeOfLaws, CivicId::ForeignTrade]);
                 player.policies.insert(PolicyKind::Discipline);
                 player.policies.insert(PolicyKind::GodKing);
                 let mut add_city = |owner, plot: PlotId| {
@@ -1693,17 +1700,24 @@ mod tests {
             let city = add_beneficiary(&mut sim, actor, resource_plot);
 
             let harvest_tech = if authored {
-                "legacy_harvest"
+                TechnologyId::Irrigation
             } else {
-                "pottery"
+                TechnologyId::Pottery
             };
             let rules = Arc::make_mut(&mut sim.rules);
             if authored {
-                rules.technologies.remove("mining").unwrap();
+                rules
+                    .technologies
+                    .remove(&TechnologyId::Mining.into())
+                    .unwrap();
+                rules
+                    .technologies
+                    .remove(&TechnologyId::Irrigation.into())
+                    .unwrap();
             }
             let rice = rules.resources.get_mut(ResourceKind::Rice).unwrap();
-            rice.harvest.as_mut().unwrap().technology = harvest_tech.into();
-            rice.reveal_technology = Some("writing".into());
+            rice.harvest.as_mut().unwrap().technology = harvest_tech;
+            rice.reveal_technology = Some(TechnologyId::Writing);
             remember_work_plot(&mut sim, resource_plot);
             remember_work_plot(&mut sim, feature_plot);
 
@@ -1751,8 +1765,8 @@ mod tests {
             }
 
             let player = sim.game.players.get_mut(actor).unwrap();
-            player.technologies.insert(harvest_tech.into());
-            player.technologies.insert("mining".into());
+            player.technologies.insert(harvest_tech);
+            player.technologies.insert(TechnologyId::Mining);
             let orders = [(harvester, harvest), (forester, clear)];
             let mut standalone = Simulator {
                 rules: Arc::clone(&sim.rules),
@@ -2036,19 +2050,15 @@ mod tests {
         work_tile(&mut sim, army);
         work_tile(&mut sim, formation_peer);
         let player = sim.game.players.get_mut(actor).unwrap();
-        player.civics.insert("nationalism".into());
-        player.technologies.extend(
-            [
-                "steam_power",
-                "siege_tactics",
-                "rocketry",
-                "flight",
-                "chemistry",
-                "cybernetics",
-            ]
-            .into_iter()
-            .map(str::to_owned),
-        );
+        player.civics.insert(CivicId::Nationalism);
+        player.technologies.extend([
+            TechnologyId::SteamPower,
+            TechnologyId::SiegeTactics,
+            TechnologyId::Rocketry,
+            TechnologyId::Flight,
+            TechnologyId::Chemistry,
+            TechnologyId::Cybernetics,
+        ]);
         player.resources.insert(ResourceKind::Iron, 10);
         player.resources.insert(ResourceKind::Coal, 10);
         crate::visibility::refresh_visibility(&sim.rules, &mut sim.game);
@@ -2196,7 +2206,7 @@ mod tests {
         remember_work_plot(&mut sim, plot);
         let unit = add_unit(&mut sim.game, actor, plot, "warrior", 100);
         let player = sim.game.players.get_mut(actor).unwrap();
-        player.technologies.insert("iron_working".into());
+        player.technologies.insert(TechnologyId::IronWorking);
         player.gold.set_cents(11_000);
         player.resources.insert(ResourceKind::Iron, 20);
         (sim, actor, unit, plot)

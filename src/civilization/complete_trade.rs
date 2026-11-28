@@ -17,10 +17,16 @@ pub fn trade_capacity_bonus(r: &Ruleset, g: &Game, actor: PlayerId) -> usize {
     if has(r, p, Trait::PaxBritannica) {
         n += history.map_or(0, |h| h.settled_continents.len());
     }
-    if has(r, p, Trait::Nihithaw) && p.technologies.contains("pottery") {
+    if has(r, p, Trait::Nihithaw)
+        && p.technologies
+            .contains(&crate::research::membership::TechnologyId::Pottery)
+    {
         n += 1;
     }
-    if has(r, p, Trait::Satrapies) && p.civics.contains("political_philosophy") {
+    if has(r, p, Trait::Satrapies)
+        && p.civics
+            .contains(&crate::research::membership::CivicId::PoliticalPhilosophy)
+    {
         n += 1;
     }
     if has(r, p, Trait::PortaCerco) {

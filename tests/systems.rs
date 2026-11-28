@@ -1,5 +1,6 @@
 use c6_sim::model::DistrictKind;
 use c6_sim::religion::BeliefId;
+use c6_sim::research::{ResearchKey, membership::CivicId, membership::TechnologyId};
 use c6_sim::{
     Simulator,
     content::stock_ruleset,
@@ -112,7 +113,7 @@ fn legal_targets_do_not_reveal_hidden_foreign_cities() {
         .get_mut(actor)
         .unwrap()
         .civics
-        .insert("foreign_trade".into());
+        .insert(CivicId::ForeignTrade);
     configuration_fixture::repair_state(&mut rules, &mut game, actor);
     let other = PlayerId(1);
     let a = game.cities.insert(City {
@@ -840,8 +841,8 @@ fn completed_route_retains_trader_identity_and_rules_movement() {
     let rival = PlayerId(1);
     for id in [actor, rival] {
         let player = sim.game.players.get_mut(id).unwrap();
-        player.research.selected = Some("pottery".into());
-        player.civic_research.selected = Some("code_of_laws".into());
+        player.research.selected = Some(ResearchKey::Technology(TechnologyId::Pottery));
+        player.civic_research.selected = Some(ResearchKey::Civic(CivicId::CodeOfLaws));
     }
     for city in [origin, destination] {
         sim.execute(
@@ -1006,7 +1007,7 @@ fn trade_capacity_modifiers_change_command_eligibility() {
         .get_mut(actor)
         .unwrap()
         .civics
-        .insert("foreign_trade".into());
+        .insert(CivicId::ForeignTrade);
     configuration_fixture::repair_state(&mut rules, &mut game, actor);
     let origin = add_city(&mut game, actor, actor, PlotId(0), true);
     let destination = add_city(&mut game, actor, actor, PlotId(4), false);

@@ -44,14 +44,14 @@ pub fn early_casus(
     g: &Game,
     actor: PlayerId,
     casus: crate::diplomacy::CasusBelli,
-) -> Option<&'static str> {
+) -> Option<crate::research::membership::CivicId> {
     let (_, l) = identity(g, actor)?;
     match (l, casus) {
         (Some(LeaderKind::RobertTheBruce), crate::diplomacy::CasusBelli::Liberation) => {
-            Some("defensive_tactics")
+            Some(crate::research::membership::CivicId::DefensiveTactics)
         }
         (Some(LeaderKind::Chandragupta), crate::diplomacy::CasusBelli::TerritorialExpansion) => {
-            Some("military_training")
+            Some(crate::research::membership::CivicId::MilitaryTraining)
         }
         _ => None,
     }

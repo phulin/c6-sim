@@ -1,7 +1,8 @@
-use c6_sim::model::ProjectKind;
 use c6_sim::diplomacy::{GovernorKind, Promotion};
 use c6_sim::model::BuildingKind;
+use c6_sim::model::ProjectKind;
 use c6_sim::model::{DistrictKind, WonderKind};
+use c6_sim::research::{ResearchKey, membership::TechnologyId};
 use c6_sim::{
     city_economy,
     engine::{Command, Simulator, complete_city_production, grant_research},
@@ -197,7 +198,14 @@ fn progressive_project_uses_the_saved_speed_on_resume_and_completion() {
         sim.execute(actor, Command::SetProduction { city, production })
             .unwrap();
     };
-    grant_research(&sim.rules, &mut sim.game, actor, "writing", false).unwrap();
+    grant_research(
+        &sim.rules,
+        &mut sim.game,
+        actor,
+        &ResearchKey::Technology(TechnologyId::Writing),
+        false,
+    )
+    .unwrap();
     let plot = sim
         .game
         .cities
@@ -290,7 +298,7 @@ fn district_reservation_survives_research_and_restore_with_current_purchase_pric
     let speed_percent = 67;
     let (mut sim, actor, city) = fixture(Ruleset::stock(), speed_percent);
     let player = sim.game.players.get_mut(actor).unwrap();
-    player.technologies.insert("writing".into());
+    player.technologies.insert(TechnologyId::Writing);
     player.governors.push(Governor {
         city: Some(city),
         promotions: [
@@ -355,9 +363,12 @@ fn district_reservation_survives_research_and_restore_with_current_purchase_pric
     .unwrap();
 
     let player = sim.game.players.get_mut(actor).unwrap();
-    player
-        .technologies
-        .extend(sim.rules.technologies.keys().cloned());
+    player.technologies.extend(
+        sim.rules
+            .technologies
+            .keys()
+            .filter_map(|key| key.technology()),
+    );
     player.research = Default::default();
     c6_sim::district_pricing::refresh(&sim.rules, &mut sim.game, actor);
     let new_basis =

@@ -1,13 +1,16 @@
 //! Conditions are data, never parsed from localized description strings.
-use crate::model::ResourceKind;
 use super::Historical as H;
 use crate::model::BuildingKind;
 use crate::model::DistrictKind;
 use crate::model::ImprovementKind;
+use crate::model::ResourceKind;
 use crate::{
     culture::Class,
     model::Era,
-    research::ResearchKind,
+    research::{
+        ResearchKey, ResearchKind,
+        membership::{CivicId, TechnologyId},
+    },
     rules::{Ruleset, UnitClass},
 };
 use std::{cmp::Ordering, sync::LazyLock};
@@ -53,8 +56,8 @@ pub enum Metric {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Condition {
     AtLeast(Metric, u32),
-    Technology(&'static str),
-    Civic(&'static str),
+    Technology(TechnologyId),
+    Civic(CivicId),
     Pantheon,
     Religion,
     Alliance,
@@ -79,61 +82,100 @@ pub enum Condition {
 }
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Definition {
-    pub key: String,
+    pub key: ResearchKey,
     pub civic: bool,
     pub condition: Condition,
 }
 
-type Entry = (&'static str, Condition);
+type Entry = (ResearchKey, Condition);
 
 use ResearchKind::{Civic, Technology};
 
 // The native unit creation callbacks walk the installed Boosts rows in this order.
-pub(super) const UNIT_CREATION: &[(ResearchKind, &str)] = &[
-    (Civic, "mercenaries"),
-    (Civic, "exploration"),
-    (Civic, "humanism"),
-    (Civic, "mercantilism"),
-    (Civic, "scorched_earth"),
-    (Civic, "mobilization"),
-    (Technology, "shipbuilding"),
-    (Technology, "machinery"),
-    (Technology, "education"),
-    (Technology, "metal_casting"),
-    (Technology, "siege_tactics"),
-    (Technology, "replaceable_parts"),
-    (Technology, "steel"),
-    (Technology, "electricity"),
-    (Technology, "advanced_flight"),
-    (Technology, "combined_arms"),
-    (Technology, "lasers"),
-    (Technology, "composites"),
-    (Civic, "digital_democracy"),
+pub(super) const UNIT_CREATION: &[(ResearchKind, ResearchKey)] = &[
+    (Civic, ResearchKey::Civic(CivicId::Mercenaries)),
+    (Civic, ResearchKey::Civic(CivicId::Exploration)),
+    (Civic, ResearchKey::Civic(CivicId::Humanism)),
+    (Civic, ResearchKey::Civic(CivicId::Mercantilism)),
+    (Civic, ResearchKey::Civic(CivicId::ScorchedEarth)),
+    (Civic, ResearchKey::Civic(CivicId::Mobilization)),
+    (
+        Technology,
+        ResearchKey::Technology(TechnologyId::Shipbuilding),
+    ),
+    (Technology, ResearchKey::Technology(TechnologyId::Machinery)),
+    (Technology, ResearchKey::Technology(TechnologyId::Education)),
+    (
+        Technology,
+        ResearchKey::Technology(TechnologyId::MetalCasting),
+    ),
+    (
+        Technology,
+        ResearchKey::Technology(TechnologyId::SiegeTactics),
+    ),
+    (
+        Technology,
+        ResearchKey::Technology(TechnologyId::ReplaceableParts),
+    ),
+    (Technology, ResearchKey::Technology(TechnologyId::Steel)),
+    (
+        Technology,
+        ResearchKey::Technology(TechnologyId::Electricity),
+    ),
+    (
+        Technology,
+        ResearchKey::Technology(TechnologyId::AdvancedFlight),
+    ),
+    (
+        Technology,
+        ResearchKey::Technology(TechnologyId::CombinedArms),
+    ),
+    (Technology, ResearchKey::Technology(TechnologyId::Lasers)),
+    (
+        Technology,
+        ResearchKey::Technology(TechnologyId::Composites),
+    ),
+    (Civic, ResearchKey::Civic(CivicId::DigitalDemocracy)),
 ];
 
-pub(super) const WONDER_COMPLETION: &[(ResearchKind, &str)] = &[
-    (Civic, "drama_and_poetry"),
-    (Technology, "flight"),
-    (Technology, "buttress"),
+pub(super) const WONDER_COMPLETION: &[(ResearchKind, ResearchKey)] = &[
+    (Civic, ResearchKey::Civic(CivicId::DramaAndPoetry)),
+    (Technology, ResearchKey::Technology(TechnologyId::Flight)),
+    (Technology, ResearchKey::Technology(TechnologyId::Buttress)),
 ];
 
 // The native district completion callback interleaves named and specialty rows.
-pub(super) const DISTRICT_COMPLETION: &[(ResearchKind, &str)] = &[
-    (Civic, "state_workforce"),
-    (Civic, "military_training"),
-    (Civic, "recorded_history"),
-    (Civic, "civil_engineering"),
-    (Civic, "professional_sports"),
-    (Civic, "space_race"),
-    (Technology, "mathematics"),
-    (Technology, "military_engineering"),
-    (Technology, "cartography"),
-    (Technology, "sanitation"),
-    (Technology, "synthetic_materials"),
+pub(super) const DISTRICT_COMPLETION: &[(ResearchKind, ResearchKey)] = &[
+    (Civic, ResearchKey::Civic(CivicId::StateWorkforce)),
+    (Civic, ResearchKey::Civic(CivicId::MilitaryTraining)),
+    (Civic, ResearchKey::Civic(CivicId::RecordedHistory)),
+    (Civic, ResearchKey::Civic(CivicId::CivilEngineering)),
+    (Civic, ResearchKey::Civic(CivicId::ProfessionalSports)),
+    (Civic, ResearchKey::Civic(CivicId::SpaceRace)),
+    (
+        Technology,
+        ResearchKey::Technology(TechnologyId::Mathematics),
+    ),
+    (
+        Technology,
+        ResearchKey::Technology(TechnologyId::MilitaryEngineering),
+    ),
+    (
+        Technology,
+        ResearchKey::Technology(TechnologyId::Cartography),
+    ),
+    (
+        Technology,
+        ResearchKey::Technology(TechnologyId::Sanitation),
+    ),
+    (
+        Technology,
+        ResearchKey::Technology(TechnologyId::SyntheticMaterials),
+    ),
 ];
 
 pub(super) struct ImprovementTrigger {
-    pub(super) research: (ResearchKind, &'static str),
+    pub(super) research: (ResearchKind, ResearchKey),
     pub(super) source: ImprovementSource,
     condition: Option<Condition>,
 }
@@ -157,7 +199,7 @@ pub(super) enum ResourceRequirement {
 
 use ResourceRequirement::{Revealed, Unrestricted};
 
-const fn creation(research: (ResearchKind, &'static str)) -> ImprovementTrigger {
+const fn creation(research: (ResearchKind, ResearchKey)) -> ImprovementTrigger {
     ImprovementTrigger {
         research,
         source: ImprovementSource::Creation,
@@ -166,7 +208,7 @@ const fn creation(research: (ResearchKind, &'static str)) -> ImprovementTrigger 
 }
 
 const fn counted(
-    research: (ResearchKind, &'static str),
+    research: (ResearchKind, ResearchKey),
     kind: ImprovementKind,
     minimum: u32,
     resource: ResourceRequirement,
@@ -182,7 +224,7 @@ const fn counted(
 }
 
 const fn exact_resource(
-    research: (ResearchKind, &'static str),
+    research: (ResearchKind, ResearchKey),
     improvement: ImprovementKind,
     resource: ResourceKind,
 ) -> ImprovementTrigger {
@@ -201,90 +243,128 @@ const fn exact_resource(
 
 // Creation callbacks walk these rows in stock order. Counted rows also run on repair and purchase.
 pub(super) const IMPROVEMENT_TRIGGERS: &[ImprovementTrigger] = &[
-    creation((Civic, "craftsmanship")),
-    counted((Civic, "feudalism"), ImprovementKind::Farm, 6, Unrestricted),
+    creation((Civic, ResearchKey::Civic(CivicId::Craftsmanship))),
     counted(
-        (Technology, "irrigation"),
+        (Civic, ResearchKey::Civic(CivicId::Feudalism)),
+        ImprovementKind::Farm,
+        6,
+        Unrestricted,
+    ),
+    counted(
+        (
+            Technology,
+            ResearchKey::Technology(TechnologyId::Irrigation),
+        ),
         ImprovementKind::Farm,
         1,
         Revealed,
     ),
     counted(
-        (Technology, "masonry"),
+        (Technology, ResearchKey::Technology(TechnologyId::Masonry)),
         ImprovementKind::Quarry,
         1,
         Revealed,
     ),
-    counted((Technology, "wheel"), ImprovementKind::Mine, 1, Revealed),
     counted(
-        (Technology, "celestial_navigation"),
+        (Technology, ResearchKey::Technology(TechnologyId::Wheel)),
+        ImprovementKind::Mine,
+        1,
+        Revealed,
+    ),
+    counted(
+        (
+            Technology,
+            ResearchKey::Technology(TechnologyId::CelestialNavigation),
+        ),
         ImprovementKind::FishingBoats,
         2,
         Revealed,
     ),
     counted(
-        (Technology, "horseback_riding"),
+        (
+            Technology,
+            ResearchKey::Technology(TechnologyId::HorsebackRiding),
+        ),
         ImprovementKind::Pasture,
         1,
         Revealed,
     ),
     exact_resource(
-        (Technology, "iron_working"),
+        (
+            Technology,
+            ResearchKey::Technology(TechnologyId::IronWorking),
+        ),
         ImprovementKind::Mine,
         ResourceKind::Iron,
     ),
     counted(
-        (Technology, "apprenticeship"),
+        (
+            Technology,
+            ResearchKey::Technology(TechnologyId::Apprenticeship),
+        ),
         ImprovementKind::Mine,
         3,
         Unrestricted,
     ),
     counted(
-        (Technology, "mass_production"),
+        (
+            Technology,
+            ResearchKey::Technology(TechnologyId::MassProduction),
+        ),
         ImprovementKind::LumberMill,
         1,
         Unrestricted,
     ),
     counted(
-        (Technology, "ballistics"),
+        (
+            Technology,
+            ResearchKey::Technology(TechnologyId::Ballistics),
+        ),
         ImprovementKind::Fort,
         2,
         Unrestricted,
     ),
     exact_resource(
-        (Technology, "rifling"),
+        (Technology, ResearchKey::Technology(TechnologyId::Rifling)),
         ImprovementKind::Mine,
         ResourceKind::Niter,
     ),
-    creation((Technology, "steel")),
+    creation((Technology, ResearchKey::Technology(TechnologyId::Steel))),
     exact_resource(
-        (Technology, "plastics"),
+        (Technology, ResearchKey::Technology(TechnologyId::Plastics)),
         ImprovementKind::OilWell,
         ResourceKind::Oil,
     ),
     exact_resource(
-        (Technology, "nanotechnology"),
+        (
+            Technology,
+            ResearchKey::Technology(TechnologyId::Nanotechnology),
+        ),
         ImprovementKind::Mine,
         ResourceKind::Aluminum,
     ),
     counted(
-        (Civic, "environmentalism"),
+        (Civic, ResearchKey::Civic(CivicId::Environmentalism)),
         ImprovementKind::SolarFarm,
         2,
         Unrestricted,
     ),
     exact_resource(
-        (Civic, "corporate_libertarianism"),
+        (Civic, ResearchKey::Civic(CivicId::CorporateLibertarianism)),
         ImprovementKind::Mine,
         ResourceKind::Uranium,
     ),
 ];
 
-fn at_publication(kind: ResearchKind, key: &str) -> bool {
+fn at_publication(kind: ResearchKind, key: ResearchKey) -> bool {
     match (kind, key) {
-        (Technology, "sailing") | (Civic, "early_empire" | "civil_service" | "urbanization") => {
-            false
-        }
+        (Technology, ResearchKey::Technology(TechnologyId::Sailing))
+        | (
+            Civic,
+            ResearchKey::Civic(CivicId::EarlyEmpire)
+            | ResearchKey::Civic(CivicId::CivilService)
+            | ResearchKey::Civic(CivicId::Urbanization),
+        ) => false,
         row => {
             !WONDER_COMPLETION.contains(&row)
                 && !UNIT_CREATION.contains(&row)
@@ -301,7 +381,7 @@ fn ordered(mut entries: Vec<Entry>) -> Vec<Entry> {
     entries
 }
 
-fn at_least(key: &'static str, metric: Metric, count: u32) -> Entry {
+fn at_least(key: ResearchKey, metric: Metric, count: u32) -> Entry {
     (key, Condition::AtLeast(metric, count))
 }
 
@@ -309,105 +389,363 @@ static TECHNOLOGIES: LazyLock<Vec<Entry>> = LazyLock::new(|| {
     use Condition::*;
     use Metric::*;
     ordered(vec![
-        at_least("archery", Kills("slinger"), 1),
-        at_least("astrology", Historical(H::NaturalWonderDiscovered), 1),
-        at_least("bronze_working", Historical(H::BarbarianKills), 3),
-        at_least("irrigation", Historical(H::ResourceFarmBuilt), 1),
-        at_least("masonry", Historical(H::QuarryBuilt), 1),
-        at_least("sailing", Historical(H::CoastalCityFounded), 1),
-        at_least("wheel", Historical(H::ResourceMineBuilt), 1),
-        at_least("writing", MetMajors, 1),
         at_least(
-            "celestial_navigation",
+            ResearchKey::Technology(TechnologyId::Archery),
+            Kills("slinger"),
+            1,
+        ),
+        at_least(
+            ResearchKey::Technology(TechnologyId::Astrology),
+            Historical(H::NaturalWonderDiscovered),
+            1,
+        ),
+        at_least(
+            ResearchKey::Technology(TechnologyId::BronzeWorking),
+            Historical(H::BarbarianKills),
+            3,
+        ),
+        at_least(
+            ResearchKey::Technology(TechnologyId::Irrigation),
+            Historical(H::ResourceFarmBuilt),
+            1,
+        ),
+        at_least(
+            ResearchKey::Technology(TechnologyId::Masonry),
+            Historical(H::QuarryBuilt),
+            1,
+        ),
+        at_least(
+            ResearchKey::Technology(TechnologyId::Sailing),
+            Historical(H::CoastalCityFounded),
+            1,
+        ),
+        at_least(
+            ResearchKey::Technology(TechnologyId::Wheel),
+            Historical(H::ResourceMineBuilt),
+            1,
+        ),
+        at_least(ResearchKey::Technology(TechnologyId::Writing), MetMajors, 1),
+        at_least(
+            ResearchKey::Technology(TechnologyId::CelestialNavigation),
             ImprovementResources(ImprovementKind::FishingBoats),
             2,
         ),
-        at_least("construction", Buildings(BuildingKind::WaterMill), 1),
-        at_least("currency", TradeRoutes, 1),
-        at_least("engineering", Buildings(BuildingKind::AncientWalls), 1),
-        at_least("horseback_riding", Historical(H::PastureBuilt), 1),
-        at_least("iron_working", Historical(H::IronMineBuilt), 1),
-        at_least("mathematics", SpecialtyKinds, 3),
-        at_least("shipbuilding", Units("galley"), 2),
-        at_least("apprenticeship", Improvements(ImprovementKind::Mine), 3),
-        ("buttress", WonderEraAtLeast(Era::Classical)),
-        at_least("castles", GovernmentSlots, 6),
-        at_least("education", GreatPeopleClass(Class::Scientist), 1),
-        at_least("machinery", Units("archer"), 3),
-        at_least("military_engineering", Districts(DistrictKind::Aqueduct), 1),
-        at_least("military_tactics", Kills("spearman"), 1),
-        ("stirrups", Civic("feudalism")),
-        ("astronomy", UniversityByMountain),
-        ("banking", Civic("guilds")),
-        at_least("cartography", Units("caravel"), 2),
-        at_least("gunpowder", Buildings(BuildingKind::Armory), 1),
         at_least(
-            "mass_production",
+            ResearchKey::Technology(TechnologyId::Construction),
+            Buildings(BuildingKind::WaterMill),
+            1,
+        ),
+        at_least(
+            ResearchKey::Technology(TechnologyId::Currency),
+            TradeRoutes,
+            1,
+        ),
+        at_least(
+            ResearchKey::Technology(TechnologyId::Engineering),
+            Buildings(BuildingKind::AncientWalls),
+            1,
+        ),
+        at_least(
+            ResearchKey::Technology(TechnologyId::HorsebackRiding),
+            Historical(H::PastureBuilt),
+            1,
+        ),
+        at_least(
+            ResearchKey::Technology(TechnologyId::IronWorking),
+            Historical(H::IronMineBuilt),
+            1,
+        ),
+        at_least(
+            ResearchKey::Technology(TechnologyId::Mathematics),
+            SpecialtyKinds,
+            3,
+        ),
+        at_least(
+            ResearchKey::Technology(TechnologyId::Shipbuilding),
+            Units("galley"),
+            2,
+        ),
+        at_least(
+            ResearchKey::Technology(TechnologyId::Apprenticeship),
+            Improvements(ImprovementKind::Mine),
+            3,
+        ),
+        (
+            ResearchKey::Technology(TechnologyId::Buttress),
+            WonderEraAtLeast(Era::Classical),
+        ),
+        at_least(
+            ResearchKey::Technology(TechnologyId::Castles),
+            GovernmentSlots,
+            6,
+        ),
+        at_least(
+            ResearchKey::Technology(TechnologyId::Education),
+            GreatPeopleClass(Class::Scientist),
+            1,
+        ),
+        at_least(
+            ResearchKey::Technology(TechnologyId::Machinery),
+            Units("archer"),
+            3,
+        ),
+        at_least(
+            ResearchKey::Technology(TechnologyId::MilitaryEngineering),
+            Districts(DistrictKind::Aqueduct),
+            1,
+        ),
+        at_least(
+            ResearchKey::Technology(TechnologyId::MilitaryTactics),
+            Kills("spearman"),
+            1,
+        ),
+        (
+            ResearchKey::Technology(TechnologyId::Stirrups),
+            Civic(CivicId::Feudalism),
+        ),
+        (
+            ResearchKey::Technology(TechnologyId::Astronomy),
+            UniversityByMountain,
+        ),
+        (
+            ResearchKey::Technology(TechnologyId::Banking),
+            Civic(CivicId::Guilds),
+        ),
+        at_least(
+            ResearchKey::Technology(TechnologyId::Cartography),
+            Units("caravel"),
+            2,
+        ),
+        at_least(
+            ResearchKey::Technology(TechnologyId::Gunpowder),
+            Buildings(BuildingKind::Armory),
+            1,
+        ),
+        at_least(
+            ResearchKey::Technology(TechnologyId::MassProduction),
             Improvements(ImprovementKind::LumberMill),
             1,
         ),
-        at_least("metal_casting", Units("crossbowman"), 2),
-        at_least("printing", Buildings(BuildingKind::University), 2),
-        at_least("siege_tactics", Units("trebuchet"), 2),
-        at_least("square_rigging", Kills("musketman"), 1),
-        at_least("ballistics", Historical(H::FortBuilt), 2),
-        at_least("economics", Buildings(BuildingKind::Bank), 2),
-        at_least("industrialization", Buildings(BuildingKind::Workshop), 2),
-        at_least("military_science", Kills("knight"), 1),
-        at_least("rifling", Historical(H::NiterMineBuilt), 1),
-        at_least("sanitation", Districts(DistrictKind::Neighborhood), 2),
-        ("scientific_theory", Civic("enlightenment")),
-        at_least("steam_power", Buildings(BuildingKind::Shipyard), 2),
-        at_least("chemistry", Historical(H::AllianceLevelTwo), 1),
-        at_least("combustion", Historical(H::ArtifactExtracted), 1),
-        at_least("electricity", Units("privateer"), 2),
-        ("flight", WonderEraAtLeast(Era::Industrial)),
-        at_least("radio", Parks, 1),
-        at_least("refining", Buildings(BuildingKind::CoalPowerPlant), 1),
-        at_least("replaceable_parts", Units("line_infantry"), 3),
+        at_least(
+            ResearchKey::Technology(TechnologyId::MetalCasting),
+            Units("crossbowman"),
+            2,
+        ),
+        at_least(
+            ResearchKey::Technology(TechnologyId::Printing),
+            Buildings(BuildingKind::University),
+            2,
+        ),
+        at_least(
+            ResearchKey::Technology(TechnologyId::SiegeTactics),
+            Units("trebuchet"),
+            2,
+        ),
+        at_least(
+            ResearchKey::Technology(TechnologyId::SquareRigging),
+            Kills("musketman"),
+            1,
+        ),
+        at_least(
+            ResearchKey::Technology(TechnologyId::Ballistics),
+            Historical(H::FortBuilt),
+            2,
+        ),
+        at_least(
+            ResearchKey::Technology(TechnologyId::Economics),
+            Buildings(BuildingKind::Bank),
+            2,
+        ),
+        at_least(
+            ResearchKey::Technology(TechnologyId::Industrialization),
+            Buildings(BuildingKind::Workshop),
+            2,
+        ),
+        at_least(
+            ResearchKey::Technology(TechnologyId::MilitaryScience),
+            Kills("knight"),
+            1,
+        ),
+        at_least(
+            ResearchKey::Technology(TechnologyId::Rifling),
+            Historical(H::NiterMineBuilt),
+            1,
+        ),
+        at_least(
+            ResearchKey::Technology(TechnologyId::Sanitation),
+            Districts(DistrictKind::Neighborhood),
+            2,
+        ),
         (
-            "steel",
+            ResearchKey::Technology(TechnologyId::ScientificTheory),
+            Civic(CivicId::Enlightenment),
+        ),
+        at_least(
+            ResearchKey::Technology(TechnologyId::SteamPower),
+            Buildings(BuildingKind::Shipyard),
+            2,
+        ),
+        at_least(
+            ResearchKey::Technology(TechnologyId::Chemistry),
+            Historical(H::AllianceLevelTwo),
+            1,
+        ),
+        at_least(
+            ResearchKey::Technology(TechnologyId::Combustion),
+            Historical(H::ArtifactExtracted),
+            1,
+        ),
+        at_least(
+            ResearchKey::Technology(TechnologyId::Electricity),
+            Units("privateer"),
+            2,
+        ),
+        (
+            ResearchKey::Technology(TechnologyId::Flight),
+            WonderEraAtLeast(Era::Industrial),
+        ),
+        at_least(ResearchKey::Technology(TechnologyId::Radio), Parks, 1),
+        at_least(
+            ResearchKey::Technology(TechnologyId::Refining),
+            Buildings(BuildingKind::CoalPowerPlant),
+            1,
+        ),
+        at_least(
+            ResearchKey::Technology(TechnologyId::ReplaceableParts),
+            Units("line_infantry"),
+            3,
+        ),
+        (
+            ResearchKey::Technology(TechnologyId::Steel),
             All(vec![
                 AtLeast(Historical(H::CoalMineBuilt), 1),
                 AtLeast(Units("ironclad"), 1),
             ]),
         ),
         at_least(
-            "advanced_ballistics",
+            ResearchKey::Technology(TechnologyId::AdvancedBallistics),
             Buildings(BuildingKind::OilPowerPlant),
             1,
         ),
-        at_least("advanced_flight", Units("biplane"), 2),
-        at_least("combined_arms", Armies, 3),
-        at_least("computers", GovernmentSlots, 8),
-        ("nuclear_fission", ExternalOnly("great scientist or spy")),
-        at_least("plastics", Historical(H::OilWellBuilt), 1),
-        ("rocketry", ExternalOnly("great scientist or spy")),
-        at_least("synthetic_materials", Districts(DistrictKind::Aerodrome), 2),
-        at_least("composites", Units("tank"), 3),
-        at_least("guidance_systems", Victims("fighter"), 1),
-        at_least("lasers", Units("drone"), 2),
-        at_least("nanotechnology", Historical(H::AluminumMineBuilt), 1),
         at_least(
-            "nuclear_fusion",
+            ResearchKey::Technology(TechnologyId::AdvancedFlight),
+            Units("biplane"),
+            2,
+        ),
+        at_least(
+            ResearchKey::Technology(TechnologyId::CombinedArms),
+            Armies,
+            3,
+        ),
+        at_least(
+            ResearchKey::Technology(TechnologyId::Computers),
+            GovernmentSlots,
+            8,
+        ),
+        (
+            ResearchKey::Technology(TechnologyId::NuclearFission),
+            ExternalOnly("great scientist or spy"),
+        ),
+        at_least(
+            ResearchKey::Technology(TechnologyId::Plastics),
+            Historical(H::OilWellBuilt),
+            1,
+        ),
+        (
+            ResearchKey::Technology(TechnologyId::Rocketry),
+            ExternalOnly("great scientist or spy"),
+        ),
+        at_least(
+            ResearchKey::Technology(TechnologyId::SyntheticMaterials),
+            Districts(DistrictKind::Aerodrome),
+            2,
+        ),
+        at_least(
+            ResearchKey::Technology(TechnologyId::Composites),
+            Units("tank"),
+            3,
+        ),
+        at_least(
+            ResearchKey::Technology(TechnologyId::GuidanceSystems),
+            Victims("fighter"),
+            1,
+        ),
+        at_least(
+            ResearchKey::Technology(TechnologyId::Lasers),
+            Units("drone"),
+            2,
+        ),
+        at_least(
+            ResearchKey::Technology(TechnologyId::Nanotechnology),
+            Historical(H::AluminumMineBuilt),
+            1,
+        ),
+        at_least(
+            ResearchKey::Technology(TechnologyId::NuclearFusion),
             Buildings(BuildingKind::NuclearPowerPlant),
             1,
         ),
-        ("robotics", Civic("globalization")),
-        at_least("satellites", Buildings(BuildingKind::BroadcastCenter), 2),
-        ("stealth_technology", ExternalOnly("great scientist or spy")),
-        ("telecommunications", ExternalOnly("great scientist or spy")),
-        ("advanced_ai", ExternalOnly("spy")),
-        ("advanced_power_cells", ExternalOnly("spy")),
-        ("cybernetics", ExternalOnly("spy")),
-        ("offworld_mission", ExternalOnly("spy")),
-        ("predictive_systems", ExternalOnly("spy")),
-        ("seasteads", ExternalOnly("spy")),
-        ("smart_materials", ExternalOnly("spy")),
-        ("animal_husbandry", Unavailable("no ordinary Eureka")),
-        ("mining", Unavailable("no ordinary Eureka")),
-        ("pottery", Unavailable("no ordinary Eureka")),
-        ("future_tech", Unavailable("no ordinary Eureka")),
+        (
+            ResearchKey::Technology(TechnologyId::Robotics),
+            Civic(CivicId::Globalization),
+        ),
+        at_least(
+            ResearchKey::Technology(TechnologyId::Satellites),
+            Buildings(BuildingKind::BroadcastCenter),
+            2,
+        ),
+        (
+            ResearchKey::Technology(TechnologyId::StealthTechnology),
+            ExternalOnly("great scientist or spy"),
+        ),
+        (
+            ResearchKey::Technology(TechnologyId::Telecommunications),
+            ExternalOnly("great scientist or spy"),
+        ),
+        (
+            ResearchKey::Technology(TechnologyId::AdvancedAi),
+            ExternalOnly("spy"),
+        ),
+        (
+            ResearchKey::Technology(TechnologyId::AdvancedPowerCells),
+            ExternalOnly("spy"),
+        ),
+        (
+            ResearchKey::Technology(TechnologyId::Cybernetics),
+            ExternalOnly("spy"),
+        ),
+        (
+            ResearchKey::Technology(TechnologyId::OffworldMission),
+            ExternalOnly("spy"),
+        ),
+        (
+            ResearchKey::Technology(TechnologyId::PredictiveSystems),
+            ExternalOnly("spy"),
+        ),
+        (
+            ResearchKey::Technology(TechnologyId::Seasteads),
+            ExternalOnly("spy"),
+        ),
+        (
+            ResearchKey::Technology(TechnologyId::SmartMaterials),
+            ExternalOnly("spy"),
+        ),
+        (
+            ResearchKey::Technology(TechnologyId::AnimalHusbandry),
+            Unavailable("no ordinary Eureka"),
+        ),
+        (
+            ResearchKey::Technology(TechnologyId::Mining),
+            Unavailable("no ordinary Eureka"),
+        ),
+        (
+            ResearchKey::Technology(TechnologyId::Pottery),
+            Unavailable("no ordinary Eureka"),
+        ),
+        (
+            ResearchKey::Technology(TechnologyId::FutureTech),
+            Unavailable("no ordinary Eureka"),
+        ),
     ])
 });
 
@@ -415,94 +753,259 @@ static CIVICS: LazyLock<Vec<Entry>> = LazyLock::new(|| {
     use Condition::*;
     use Metric::*;
     ordered(vec![
-        at_least("craftsmanship", ImprovementsTotal, 3),
-        at_least("early_empire", CityPopulation, 6),
-        at_least("foreign_trade", Historical(H::ContinentDiscovered), 1),
-        at_least("military_tradition", Historical(H::CampCleared), 1),
-        ("mysticism", Pantheon),
-        ("state_workforce", CompletedSpecialtyDistrict),
         at_least(
-            "defensive_tactics",
+            ResearchKey::Civic(CivicId::Craftsmanship),
+            ImprovementsTotal,
+            3,
+        ),
+        at_least(ResearchKey::Civic(CivicId::EarlyEmpire), CityPopulation, 6),
+        at_least(
+            ResearchKey::Civic(CivicId::ForeignTrade),
+            Historical(H::ContinentDiscovered),
+            1,
+        ),
+        at_least(
+            ResearchKey::Civic(CivicId::MilitaryTradition),
+            Historical(H::CampCleared),
+            1,
+        ),
+        (ResearchKey::Civic(CivicId::Mysticism), Pantheon),
+        (
+            ResearchKey::Civic(CivicId::StateWorkforce),
+            CompletedSpecialtyDistrict,
+        ),
+        at_least(
+            ResearchKey::Civic(CivicId::DefensiveTactics),
             Historical(H::DeclarationOfWarReceived),
             1,
         ),
-        at_least("drama_and_poetry", Historical(H::WonderBuilt), 1),
-        ("games_and_recreation", Technology("construction")),
-        at_least("military_training", Districts(DistrictKind::Encampment), 1),
-        at_least("political_philosophy", MetCityStates, 3),
-        at_least("recorded_history", Districts(DistrictKind::Campus), 2),
-        ("theology", Religion),
-        at_least("civil_service", MaximumPopulation, 10),
-        at_least("divine_right", Buildings(BuildingKind::Temple), 2),
-        at_least("feudalism", Improvements(ImprovementKind::Farm), 6),
-        at_least("guilds", Buildings(BuildingKind::Market), 2),
-        at_least("medieval_faires", TradeRoutes, 4),
-        at_least("mercenaries", LandCombatUnits, 8),
-        at_least("naval_tradition", Kills("quadrireme"), 1),
-        ("diplomatic_service", Alliance),
-        at_least("exploration", Units("caravel"), 2),
-        at_least("humanism", GreatPeopleClass(Class::Artist), 1),
-        at_least("mercantilism", GreatPeopleClass(Class::Merchant), 1),
-        at_least("reformed_church", ReligionCities, 6),
-        at_least("enlightenment", GreatPeople, 3),
-        at_least("civil_engineering", SpecialtyKinds, 7),
-        ("colonialism", Technology("astronomy")),
-        at_least("nationalism", Historical(H::WarDeclaredWithCasusBelli), 1),
         at_least(
-            "natural_history",
+            ResearchKey::Civic(CivicId::DramaAndPoetry),
+            Historical(H::WonderBuilt),
+            1,
+        ),
+        (
+            ResearchKey::Civic(CivicId::GamesAndRecreation),
+            Technology(TechnologyId::Construction),
+        ),
+        at_least(
+            ResearchKey::Civic(CivicId::MilitaryTraining),
+            Districts(DistrictKind::Encampment),
+            1,
+        ),
+        at_least(
+            ResearchKey::Civic(CivicId::PoliticalPhilosophy),
+            MetCityStates,
+            3,
+        ),
+        at_least(
+            ResearchKey::Civic(CivicId::RecordedHistory),
+            Districts(DistrictKind::Campus),
+            2,
+        ),
+        (ResearchKey::Civic(CivicId::Theology), Religion),
+        at_least(
+            ResearchKey::Civic(CivicId::CivilService),
+            MaximumPopulation,
+            10,
+        ),
+        at_least(
+            ResearchKey::Civic(CivicId::DivineRight),
+            Buildings(BuildingKind::Temple),
+            2,
+        ),
+        at_least(
+            ResearchKey::Civic(CivicId::Feudalism),
+            Improvements(ImprovementKind::Farm),
+            6,
+        ),
+        at_least(
+            ResearchKey::Civic(CivicId::Guilds),
+            Buildings(BuildingKind::Market),
+            2,
+        ),
+        at_least(ResearchKey::Civic(CivicId::MedievalFaires), TradeRoutes, 4),
+        at_least(ResearchKey::Civic(CivicId::Mercenaries), LandCombatUnits, 8),
+        at_least(
+            ResearchKey::Civic(CivicId::NavalTradition),
+            Kills("quadrireme"),
+            1,
+        ),
+        (ResearchKey::Civic(CivicId::DiplomaticService), Alliance),
+        at_least(
+            ResearchKey::Civic(CivicId::Exploration),
+            Units("caravel"),
+            2,
+        ),
+        at_least(
+            ResearchKey::Civic(CivicId::Humanism),
+            GreatPeopleClass(Class::Artist),
+            1,
+        ),
+        at_least(
+            ResearchKey::Civic(CivicId::Mercantilism),
+            GreatPeopleClass(Class::Merchant),
+            1,
+        ),
+        at_least(
+            ResearchKey::Civic(CivicId::ReformedChurch),
+            ReligionCities,
+            6,
+        ),
+        at_least(ResearchKey::Civic(CivicId::Enlightenment), GreatPeople, 3),
+        at_least(
+            ResearchKey::Civic(CivicId::CivilEngineering),
+            SpecialtyKinds,
+            7,
+        ),
+        (
+            ResearchKey::Civic(CivicId::Colonialism),
+            Technology(TechnologyId::Astronomy),
+        ),
+        at_least(
+            ResearchKey::Civic(CivicId::Nationalism),
+            Historical(H::WarDeclaredWithCasusBelli),
+            1,
+        ),
+        at_least(
+            ResearchKey::Civic(CivicId::NaturalHistory),
             Buildings(BuildingKind::ArchaeologicalMuseum),
             1,
         ),
-        at_least("opera_and_ballet", Buildings(BuildingKind::ArtMuseum), 1),
-        at_least("scorched_earth", Kills("field_cannon"), 1),
-        at_least("urbanization", MaximumPopulation, 15),
-        at_least("capitalism", Buildings(BuildingKind::StockExchange), 2),
-        at_least("communism", Buildings(BuildingKind::Factory), 3),
-        ("conservation", BreathtakingNeighborhood),
-        ("mass_media", Technology("radio")),
-        at_least("mobilization", Corps, 3),
-        at_least("nuclear_program", Buildings(BuildingKind::ResearchLab), 1),
-        at_least("democracy", Buildings(BuildingKind::Sewer), 4),
-        at_least("fascism", Buildings(BuildingKind::MilitaryAcademy), 3),
-        ("cold_war", Technology("nuclear_fission")),
-        ("cultural_heritage", ThemedBuilding),
         at_least(
-            "professional_sports",
+            ResearchKey::Civic(CivicId::OperaAndBallet),
+            Buildings(BuildingKind::ArtMuseum),
+            1,
+        ),
+        at_least(
+            ResearchKey::Civic(CivicId::ScorchedEarth),
+            Kills("field_cannon"),
+            1,
+        ),
+        at_least(
+            ResearchKey::Civic(CivicId::Urbanization),
+            MaximumPopulation,
+            15,
+        ),
+        at_least(
+            ResearchKey::Civic(CivicId::Capitalism),
+            Buildings(BuildingKind::StockExchange),
+            2,
+        ),
+        at_least(
+            ResearchKey::Civic(CivicId::Communism),
+            Buildings(BuildingKind::Factory),
+            3,
+        ),
+        (
+            ResearchKey::Civic(CivicId::Conservation),
+            BreathtakingNeighborhood,
+        ),
+        (
+            ResearchKey::Civic(CivicId::MassMedia),
+            Technology(TechnologyId::Radio),
+        ),
+        at_least(ResearchKey::Civic(CivicId::Mobilization), Corps, 3),
+        at_least(
+            ResearchKey::Civic(CivicId::NuclearProgram),
+            Buildings(BuildingKind::ResearchLab),
+            1,
+        ),
+        at_least(
+            ResearchKey::Civic(CivicId::Democracy),
+            Buildings(BuildingKind::Sewer),
+            4,
+        ),
+        at_least(
+            ResearchKey::Civic(CivicId::Fascism),
+            Buildings(BuildingKind::MilitaryAcademy),
+            3,
+        ),
+        (
+            ResearchKey::Civic(CivicId::ColdWar),
+            Technology(TechnologyId::NuclearFission),
+        ),
+        (
+            ResearchKey::Civic(CivicId::CulturalHeritage),
+            ThemedBuilding,
+        ),
+        at_least(
+            ResearchKey::Civic(CivicId::ProfessionalSports),
             Districts(DistrictKind::EntertainmentComplex),
             2,
         ),
-        ("rapid_deployment", ForeignContinentAirfield),
-        at_least("space_race", Districts(DistrictKind::Spaceport), 1),
+        (
+            ResearchKey::Civic(CivicId::RapidDeployment),
+            ForeignContinentAirfield,
+        ),
         at_least(
-            "environmentalism",
+            ResearchKey::Civic(CivicId::SpaceRace),
+            Districts(DistrictKind::Spaceport),
+            1,
+        ),
+        at_least(
+            ResearchKey::Civic(CivicId::Environmentalism),
             Improvements(ImprovementKind::SolarFarm),
             2,
         ),
-        at_least("globalization", Buildings(BuildingKind::Airport), 2),
-        ("social_media", Technology("telecommunications")),
-        at_least("digital_democracy", Units("rock_band"), 1),
-        ("synthetic_technocracy", Technology("robotics")),
         at_least(
-            "corporate_libertarianism",
+            ResearchKey::Civic(CivicId::Globalization),
+            Buildings(BuildingKind::Airport),
+            2,
+        ),
+        (
+            ResearchKey::Civic(CivicId::SocialMedia),
+            Technology(TechnologyId::Telecommunications),
+        ),
+        at_least(
+            ResearchKey::Civic(CivicId::DigitalDemocracy),
+            Units("rock_band"),
+            1,
+        ),
+        (
+            ResearchKey::Civic(CivicId::SyntheticTechnocracy),
+            Technology(TechnologyId::Robotics),
+        ),
+        at_least(
+            ResearchKey::Civic(CivicId::CorporateLibertarianism),
             ResourceImproved(ResourceKind::Uranium),
             1,
         ),
-        at_least("near_future_governance", GovernmentSlots, 10),
-        ("code_of_laws", Unavailable("no ordinary Inspiration")),
-        ("ideology", Unavailable("no ordinary Inspiration")),
-        ("cultural_hegemony", Unavailable("no ordinary Inspiration")),
-        ("exodus_imperative", Unavailable("no ordinary Inspiration")),
-        ("future_civic", Unavailable("no ordinary Inspiration")),
+        at_least(
+            ResearchKey::Civic(CivicId::NearFutureGovernance),
+            GovernmentSlots,
+            10,
+        ),
         (
-            "global_warming_mitigation",
+            ResearchKey::Civic(CivicId::CodeOfLaws),
             Unavailable("no ordinary Inspiration"),
         ),
         (
-            "information_warfare",
+            ResearchKey::Civic(CivicId::Ideology),
             Unavailable("no ordinary Inspiration"),
         ),
         (
-            "smart_power_doctrine",
+            ResearchKey::Civic(CivicId::CulturalHegemony),
+            Unavailable("no ordinary Inspiration"),
+        ),
+        (
+            ResearchKey::Civic(CivicId::ExodusImperative),
+            Unavailable("no ordinary Inspiration"),
+        ),
+        (
+            ResearchKey::Civic(CivicId::FutureCivic),
+            Unavailable("no ordinary Inspiration"),
+        ),
+        (
+            ResearchKey::Civic(CivicId::GlobalWarmingMitigation),
+            Unavailable("no ordinary Inspiration"),
+        ),
+        (
+            ResearchKey::Civic(CivicId::InformationWarfare),
+            Unavailable("no ordinary Inspiration"),
+        ),
+        (
+            ResearchKey::Civic(CivicId::SmartPowerDoctrine),
             Unavailable("no ordinary Inspiration"),
         ),
     ])
@@ -517,7 +1020,7 @@ fn entries(kind: ResearchKind) -> &'static [Entry] {
 
 fn installed_condition(
     kind: ResearchKind,
-    key: &str,
+    key: ResearchKey,
     authored: &'static Condition,
 ) -> &'static Condition {
     if let Some(condition) = IMPROVEMENT_TRIGGERS
@@ -537,66 +1040,72 @@ fn installed_condition(
         ])
     });
     match (kind, key) {
-        (Civic, "craftsmanship") => &Condition::AtLeast(Metric::UnpillagedImprovements(None), 3),
-        (Civic, "drama_and_poetry") => &Condition::WorldWonder,
-        (Civic, "scorched_earth") => &Condition::AtLeast(Metric::Units("field_cannon"), 2),
-        (Civic, "military_training") => {
+        (Civic, ResearchKey::Civic(CivicId::Craftsmanship)) => {
+            &Condition::AtLeast(Metric::UnpillagedImprovements(None), 3)
+        }
+        (Civic, ResearchKey::Civic(CivicId::DramaAndPoetry)) => &Condition::WorldWonder,
+        (Civic, ResearchKey::Civic(CivicId::ScorchedEarth)) => {
+            &Condition::AtLeast(Metric::Units("field_cannon"), 2)
+        }
+        (Civic, ResearchKey::Civic(CivicId::MilitaryTraining)) => {
             &Condition::AtLeast(Metric::CompletedDistricts(DistrictKind::Encampment), 1)
         }
-        (Civic, "recorded_history") => {
+        (Civic, ResearchKey::Civic(CivicId::RecordedHistory)) => {
             &Condition::AtLeast(Metric::CompletedDistricts(DistrictKind::Campus), 2)
         }
-        (Civic, "professional_sports") => &Condition::AtLeast(
+        (Civic, ResearchKey::Civic(CivicId::ProfessionalSports)) => &Condition::AtLeast(
             Metric::CompletedDistricts(DistrictKind::EntertainmentComplex),
             2,
         ),
-        (Civic, "space_race") => {
+        (Civic, ResearchKey::Civic(CivicId::SpaceRace)) => {
             &Condition::AtLeast(Metric::CompletedDistricts(DistrictKind::Spaceport), 1)
         }
-        (Technology, "military_engineering") => {
+        (Technology, ResearchKey::Technology(TechnologyId::MilitaryEngineering)) => {
             &Condition::AtLeast(Metric::CompletedDistricts(DistrictKind::Aqueduct), 1)
         }
-        (Technology, "cartography") => {
+        (Technology, ResearchKey::Technology(TechnologyId::Cartography)) => {
             &Condition::AtLeast(Metric::CompletedDistricts(DistrictKind::Harbor), 2)
         }
-        (Technology, "sanitation") => {
+        (Technology, ResearchKey::Technology(TechnologyId::Sanitation)) => {
             &Condition::AtLeast(Metric::CompletedDistricts(DistrictKind::Neighborhood), 2)
         }
-        (Technology, "synthetic_materials") => {
+        (Technology, ResearchKey::Technology(TechnologyId::SyntheticMaterials)) => {
             &Condition::AtLeast(Metric::CompletedDistricts(DistrictKind::Aerodrome), 2)
         }
-        (Technology, "steel") => &STEEL,
+        (Technology, ResearchKey::Technology(TechnologyId::Steel)) => &STEEL,
         _ => authored,
     }
 }
 
 /// Ordinary and external-only conditions both have a stock Boost row.
-pub(crate) fn stock_boost_percent(kind: ResearchKind, key: &str) -> Option<i32> {
+pub(crate) fn stock_boost_percent(kind: ResearchKind, key: &ResearchKey) -> Option<i32> {
     let catalog = entries(kind);
     let index = catalog.binary_search_by(|entry| entry.0.cmp(key)).ok()?;
     if matches!(catalog[index].1, Condition::Unavailable(_)) {
         return None;
     }
-    Some(if kind.is_civic() && key == "near_future_governance" {
-        90
-    } else {
-        40
-    })
+    Some(
+        if *key == ResearchKey::Civic(CivicId::NearFutureGovernance) {
+            90
+        } else {
+            40
+        },
+    )
 }
 
 /// Return the declared Boost condition for this research item.
-pub fn condition(key: &str, civic: bool) -> Condition {
+pub fn condition(key: &ResearchKey, civic: bool) -> Condition {
     let kind = ResearchKind::from_civic(civic);
     let entries = entries(kind);
     match entries.binary_search_by(|entry| entry.0.cmp(key)) {
-        Ok(index) => installed_condition(kind, key, &entries[index].1).clone(),
-        Err(_) => Condition::Unavailable("no declared trigger for custom research"),
+        Ok(index) => installed_condition(kind, *key, &entries[index].1).clone(),
+        Err(_) => Condition::Unavailable("no declared trigger for this research item"),
     }
 }
 
 #[derive(Clone, Copy)]
 pub(super) struct Automatic {
-    pub(super) key: &'static str,
+    pub(super) key: ResearchKey,
     pub(super) kind: ResearchKind,
     pub(super) condition: &'static Condition,
 }
@@ -604,9 +1113,9 @@ pub(super) struct Automatic {
 pub(super) fn automatic_entry(
     rules: &Ruleset,
     kind: ResearchKind,
-    key: &'static str,
+    key: ResearchKey,
 ) -> Option<Automatic> {
-    if !kind.definitions(rules).contains_key(key) {
+    if !kind.definitions(rules).contains_key(&key) {
         return None;
     }
     let entries = entries(kind);
@@ -662,7 +1171,7 @@ pub(super) fn automatic(rules: &Ruleset) -> impl Iterator<Item = Automatic> + '_
                     return None;
                 }
                 loop {
-                    match installed.peek()?.as_str().cmp(key) {
+                    match (*installed.peek()?).cmp(&key) {
                         Ordering::Less => {
                             installed.next();
                         }

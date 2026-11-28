@@ -1,4 +1,5 @@
 use c6_sim::model::ProjectKind;
+use c6_sim::research::{ResearchKey, membership::CivicId, membership::TechnologyId};
 use c6_sim::{
     action_space::TermsBudget,
     diplomacy::{self, OfferOutcome, Terms},
@@ -17,8 +18,16 @@ const BARRIER: c6_sim::model::BuildingKind = c6_sim::model::BuildingKind::FloodB
 
 fn fixture(owner: PlayerId) -> (Simulator, CityId, DistrictId, [PlotId; 3]) {
     let mut rules = Ruleset::stock();
-    rules.technologies.get_mut("pottery").unwrap().cost = 1_000_000;
-    rules.civics.get_mut("code_of_laws").unwrap().cost = 1_000_000;
+    rules
+        .technologies
+        .get_mut(&ResearchKey::Technology(TechnologyId::Pottery))
+        .unwrap()
+        .cost = 1_000_000;
+    rules
+        .civics
+        .get_mut(&ResearchKey::Civic(CivicId::CodeOfLaws))
+        .unwrap()
+        .cost = 1_000_000;
     rules.projects.insert(
         ProjectKind::HarborShipping,
         ProjectDef {
@@ -79,7 +88,7 @@ fn prepare_turn(sim: &mut Simulator, actor: PlayerId, city: Option<CityId>) {
     sim.execute(
         actor,
         Command::ChooseResearch {
-            technology: "pottery".into(),
+            technology: TechnologyId::Pottery,
         },
     )
     .unwrap();

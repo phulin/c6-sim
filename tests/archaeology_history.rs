@@ -1,5 +1,6 @@
 use c6_sim::model::ImprovementKind;
 use c6_sim::model::PlayerCivilization;
+use c6_sim::research::{ResearchKey, membership::CivicId};
 use c6_sim::{
     MovementPoints, air,
     culture::{self, ArtifactType, Site, SiteHistory, SiteHistorySource, SiteKind},
@@ -117,11 +118,11 @@ fn add_barbarian(sim: &mut Simulator) -> PlayerId {
     barbarian
 }
 
-fn grant_civic(sim: &mut Simulator, civic: &str, plot: PlotId) {
+fn grant_civic(sim: &mut Simulator, civic: CivicId, plot: PlotId) {
     let actor = sim.game.active_player;
     let scout = unit(&mut sim.game, actor, plot, "scout", 100);
-    assert!(engine::grant_research(&sim.rules, &mut sim.game, actor, civic, true).unwrap());
-    let kind = if civic == "natural_history" {
+    assert!(engine::grant_research(&sim.rules, &mut sim.game, actor, &civic.into(), true).unwrap());
+    let kind = if civic == CivicId::NaturalHistory {
         SiteKind::Antiquity
     } else {
         SiteKind::Shipwreck
@@ -211,7 +212,7 @@ fn military_defeats_supply_independent_land_and_naval_artifact_provenance() {
     let mut restored_old =
         Simulator::from_snapshot_json(sim.rules.clone(), &old.to_string()).unwrap();
     assert!(restored_old.game.systems.culture.site_history.is_empty());
-    grant_civic(&mut restored_old, "natural_history", PlotId(207));
+    grant_civic(&mut restored_old, CivicId::NaturalHistory, PlotId(207));
     let fallback = &restored_old.game.systems.culture.sites;
     assert_eq!(fallback.len(), 18);
     assert!(fallback.values().all(|site| site.era <= Era::Industrial));
@@ -225,7 +226,7 @@ fn military_defeats_supply_independent_land_and_naval_artifact_provenance() {
     for next in [&mut sim, &mut replay] {
         next.game.world.era = Era::Modern;
         // The losing attacker no longer provides visibility over the target plot.
-        grant_civic(next, "natural_history", PlotId(99));
+        grant_civic(next, CivicId::NaturalHistory, PlotId(99));
         let site = observed_site(next, land).unwrap();
         assert_eq!(site.kind, SiteKind::Antiquity);
         assert_eq!(site.era, Era::Medieval);
@@ -249,7 +250,7 @@ fn military_defeats_supply_independent_land_and_naval_artifact_provenance() {
         assert!(observed_site(next, land).is_none());
         next.game.active_player = ACTOR;
 
-        grant_civic(next, "cultural_heritage", PlotId(208));
+        grant_civic(next, CivicId::CulturalHeritage, PlotId(208));
         let site = observed_site(next, water).unwrap();
         assert_eq!(site.kind, SiteKind::Shipwreck);
         assert_eq!(site.era, Era::Medieval);
@@ -378,7 +379,7 @@ fn historical_sites_fit_the_budget_and_respect_authored_and_exhausted_plots() {
         .get_mut(ACTOR)
         .unwrap()
         .civics
-        .insert("natural_history".into());
+        .insert(CivicId::NaturalHistory);
     let snapshot = sim.snapshot_json().unwrap();
     let mut legacy = Simulator::from_snapshot_json(sim.rules.clone(), &snapshot).unwrap();
     let replay = &legacy.game;
@@ -459,7 +460,14 @@ fn fallback_attribution_counts_selected_history_and_draws_the_first_origins_era(
     assert_eq!(expected_rng.gameplay.below(27), Some(15));
 
     assert!(
-        engine::grant_research(&sim.rules, &mut sim.game, ACTOR, "natural_history", true).unwrap()
+        engine::grant_research(
+            &sim.rules,
+            &mut sim.game,
+            ACTOR,
+            &ResearchKey::Civic(CivicId::NaturalHistory),
+            true
+        )
+        .unwrap()
     );
     let sites = &sim.game.systems.culture.sites;
     assert_eq!(sites.len(), 3);
@@ -483,7 +491,7 @@ fn fallback_attribution_counts_selected_history_and_draws_the_first_origins_era(
             &sim.rules,
             &mut sim.game,
             BYSTANDER,
-            "natural_history",
+            &ResearchKey::Civic(CivicId::NaturalHistory),
             true
         )
         .unwrap()
@@ -572,9 +580,9 @@ fn actual_outpost_clear_archives_the_actor_and_survives_deferred_dispatch() {
     }
     let mut restored_legacy =
         Simulator::from_snapshot_json(sim.rules.clone(), &legacy.to_string()).unwrap();
-    grant_civic(&mut restored_legacy, "natural_history", PlotId(100));
-    grant_civic(&mut replay, "natural_history", PlotId(100));
-    grant_civic(&mut sim, "natural_history", PlotId(100));
+    grant_civic(&mut restored_legacy, CivicId::NaturalHistory, PlotId(100));
+    grant_civic(&mut replay, CivicId::NaturalHistory, PlotId(100));
+    grant_civic(&mut sim, CivicId::NaturalHistory, PlotId(100));
     assert_eq!(
         sim.snapshot_json().unwrap(),
         replay.snapshot_json().unwrap()

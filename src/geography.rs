@@ -4,6 +4,7 @@ use crate::model::CivilizationKind;
 use crate::model::DistrictKind;
 use crate::model::ImprovementKind;
 use crate::model::LeaderKind;
+use crate::research::membership::CivicId;
 mod catalog;
 pub(crate) mod chokepoint_circumcircle;
 pub(crate) mod chokepoint_edge_selection;
@@ -1457,9 +1458,9 @@ pub fn appeal_value(game: &Game, plot: PlotId) -> i16 {
                 .count() as i32;
         }
         if crate::vegetation::old_growth(p)
-            && (owner.civics.contains("conservation")
+            && (owner.civics.contains(&CivicId::Conservation)
                 || owner.major_civilization() == Some(CivilizationKind::Vietnam)
-                    && owner.civics.contains("medieval_faires"))
+                    && owner.civics.contains(&CivicId::MedievalFaires))
         {
             score += 1;
         }

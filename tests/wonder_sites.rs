@@ -1,9 +1,10 @@
 use c6_sim::model::ImprovementKind;
 use c6_sim::model::ResourceKind;
+use c6_sim::research::{ResearchKey, membership::CivicId, membership::TechnologyId};
 #[path = "support/vegetation.rs"]
 mod vegetation_fixture;
-use c6_sim::model::WonderKind;
 use c6_sim::model::BuildingKind;
+use c6_sim::model::WonderKind;
 use c6_sim::{
     engine::{self, Command, Simulator},
     ids::*,
@@ -74,9 +75,9 @@ fn found_pyramids_city(sim: &mut Simulator, actor: PlayerId) -> (CityId, PlotId)
     p.resource = None;
     p.improvement = None;
     let player = sim.game.players.get_mut(actor).unwrap();
-    player.technologies.insert("masonry".into());
-    player.research.selected = Some("pottery".into());
-    player.civic_research.selected = Some("code_of_laws".into());
+    player.technologies.insert(TechnologyId::Masonry);
+    player.research.selected = Some(ResearchKey::Technology(TechnologyId::Pottery));
+    player.civic_research.selected = Some(ResearchKey::Civic(CivicId::CodeOfLaws));
     visibility::refresh_visibility(&sim.rules, &mut sim.game);
     (city, plot)
 }
@@ -98,7 +99,11 @@ fn select(rules: &Ruleset, game: &mut Game, city: CityId, item: Production) {
 fn resource_and_clearance_rejections_are_atomic_including_special_reveal() {
     for (resource, feature, tech) in [
         (Some(ResourceKind::Diamonds), None, None),
-        (Some(ResourceKind::Iron), None, Some("bronze_working")),
+        (
+            Some(ResourceKind::Iron),
+            None,
+            Some(TechnologyId::BronzeWorking),
+        ),
         (Some(ResourceKind::Wheat), None, None),
         (None, Some(Feature::Woods), None),
         (None, Some(Feature::Marsh), None),
@@ -112,7 +117,7 @@ fn resource_and_clearance_rejections_are_atomic_including_special_reveal() {
                 .get_mut(actor)
                 .unwrap()
                 .technologies
-                .insert(tech.into());
+                .insert(tech);
         }
         let before = state(&game);
         assert!(
@@ -154,7 +159,7 @@ fn revealed_hidden_deposit_does_not_invalidate_site_and_connects_before_completi
         .get_mut(actor)
         .unwrap()
         .technologies
-        .insert("bronze_working".into());
+        .insert(TechnologyId::BronzeWorking);
     select(&rules, &mut game, city, order);
     assert_eq!(
         c6_sim::unit_economy::resource_income(&rules, &game, actor)[&ResourceKind::Iron],
@@ -204,7 +209,7 @@ fn active_wonder_salvage_finishes_replacement_and_carries_only_raw_refund() {
         let player = sim.game.players.get_mut(loser).unwrap();
         player
             .civics
-            .extend(["code_of_laws".into(), "craftsmanship".into()]);
+            .extend([CivicId::CodeOfLaws, CivicId::Craftsmanship]);
         player.policies = [PolicyKind::Agoge, PolicyKind::GodKing].into();
         let previous_units = player.units.len();
         sim.game
@@ -278,7 +283,7 @@ fn a_wonder_finished_by_salvage_settles_its_own_race_immediately() {
             .get_mut(owner)
             .unwrap()
             .technologies
-            .insert("pottery".into());
+            .insert(TechnologyId::Pottery);
         visibility::refresh_visibility(&sim.rules, &mut sim.game);
         wonder(WonderKind::GreatBath, plot)
     };

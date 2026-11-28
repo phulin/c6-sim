@@ -1,4 +1,5 @@
 use c6_sim::model::DistrictKind;
+use c6_sim::research::{ResearchKey, membership::CivicId, membership::TechnologyId};
 use c6_sim::{
     MovementPoints, Simulator,
     engine::{AttackMode, AttackTarget, Command, Obligation},
@@ -43,8 +44,8 @@ fn fixture(kind: PlayerKind) -> Simulator {
         player.visible.clear();
         player.discovered.clear();
         player.known_plots.clear();
-        player.research.selected = Some("pottery".into());
-        player.civic_research.selected = Some("code_of_laws".into());
+        player.research.selected = Some(ResearchKey::Technology(TechnologyId::Pottery));
+        player.civic_research.selected = Some(ResearchKey::Civic(CivicId::CodeOfLaws));
     }
     game.players.get_mut(ACTOR).unwrap().kind = kind;
     game.active_player = ACTOR;

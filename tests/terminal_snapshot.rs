@@ -1,4 +1,5 @@
 use c6_sim::model::WonderKind;
+use c6_sim::research::membership::TechnologyId;
 use c6_sim::{
     Simulator,
     engine::{Command, Error, Report},
@@ -53,7 +54,7 @@ fn select_research(sim: &mut Simulator, actor: PlayerId) {
     sim.execute(
         actor,
         Command::ChooseResearch {
-            technology: "pottery".into(),
+            technology: TechnologyId::Pottery,
         },
     )
     .unwrap();

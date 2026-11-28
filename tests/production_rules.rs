@@ -1,12 +1,13 @@
 //! Domain integration checks for the approximate simulator, not native parity.
-use c6_sim::model::PolicyKind;
 use super::owner_activation::next_activation;
 use c6_sim::model::BuildingKind;
 use c6_sim::model::CivilizationKind;
 use c6_sim::model::PlayerCivilization;
+use c6_sim::model::PolicyKind;
 use c6_sim::model::ProjectKind;
 use c6_sim::model::{DistrictKind, WonderKind};
 use c6_sim::religion::BeliefId;
+use c6_sim::research::{ResearchKey, membership::CivicId, membership::TechnologyId};
 use c6_sim::{
     engine::{Command, Simulator},
     ids::{CityId, PlotId},
@@ -175,7 +176,7 @@ fn signed_unit_production_rates_match_stock_breakdowns() {
     let player = game.players.get_mut(game.active_player).unwrap();
     player
         .civics
-        .extend(["code_of_laws".into(), "craftsmanship".into()]);
+        .extend([CivicId::CodeOfLaws, CivicId::Craftsmanship]);
     player.policies.insert(PolicyKind::Agoge);
     player.modifiers = [0, -15]
         .into_iter()
@@ -370,7 +371,7 @@ fn installed_replacement_controls_admission_production_and_snapshot_identity() {
         .execute(
             actor,
             Command::ChooseResearch {
-                technology: "pottery".into(),
+                technology: TechnologyId::Pottery,
             },
         )
         .unwrap();
@@ -417,7 +418,7 @@ fn owner_activation_accrues_using_installed_policy_effects() {
     sim.execute(
         actor,
         Command::ChooseResearch {
-            technology: "pottery".into(),
+            technology: TechnologyId::Pottery,
         },
     )
     .unwrap();
@@ -438,7 +439,7 @@ fn agoge_applies_once_to_eligible_training_without_increasing_displayed_city_pro
         production_rules::adapter::unit_production_breakdown(rules, game, city, key, 103).unwrap()
     };
     let player = game.players.get_mut(actor).unwrap();
-    player.civics.insert("code_of_laws".into());
+    player.civics.insert(CivicId::CodeOfLaws);
     player.civic_research.selected = None;
     player.policies = [PolicyKind::Agoge, PolicyKind::GodKing].into();
     assert_eq!(breakdown(&rules, &game, "warrior").amount, 103);
@@ -446,7 +447,7 @@ fn agoge_applies_once_to_eligible_training_without_increasing_displayed_city_pro
         .get_mut(actor)
         .unwrap()
         .civics
-        .insert("craftsmanship".into());
+        .insert(CivicId::Craftsmanship);
     for key in ["warrior", "swordsman", "archer", "spearman"] {
         let rate = breakdown(&rules, &game, key);
         assert_eq!((rate.percent, rate.amount), (50, 154), "{key}");
@@ -510,10 +511,10 @@ fn agoge_applies_once_to_eligible_training_without_increasing_displayed_city_pro
     let before = c6_sim::production::progress(&sim.game, city);
     for command in [
         Command::ChooseResearch {
-            technology: "pottery".into(),
+            technology: TechnologyId::Pottery,
         },
         Command::ChooseCivic {
-            civic: "foreign_trade".into(),
+            civic: CivicId::ForeignTrade,
         },
     ] {
         sim.execute(actor, command).unwrap();
@@ -699,11 +700,11 @@ fn monument_to_the_gods_uses_the_wonders_latest_prerequisite_era() {
         .wonders
         .insert(WonderKind::HangingGardens, prerequisite_free);
     let mut mixed_eras = rules.wonders[WonderKind::Pyramids].clone();
-    mixed_eras.requirements.civic = Some("divine_right".into());
+    mixed_eras.requirements.civic = Some(CivicId::DivineRight);
     rules.wonders.insert(WonderKind::Oracle, mixed_eras);
     let player = game.players.get_mut(actor).unwrap();
     player.pantheon = Some(BeliefId::MonumentToTheGods);
-    player.civics.insert("state_workforce".into());
+    player.civics.insert(CivicId::StateWorkforce);
     player.policies.insert(PolicyKind::Corvee);
     let mut legacy = rules.clone();
     legacy
@@ -789,7 +790,7 @@ fn authored_pantheon_production_uses_live_city_conditions_at_activation() {
             production: Production::Building(BuildingKind::Monument),
         },
         Command::ChooseResearch {
-            technology: "pottery".into(),
+            technology: TechnologyId::Pottery,
         },
     ] {
         sim.execute(actor, command).unwrap();
@@ -901,7 +902,7 @@ fn brussels_and_corvee_multiply_separate_wonder_factors() {
     );
     let player = game.players.get_mut(actor).unwrap();
     player.envoys.insert(brussels, 3);
-    player.civics.insert("state_workforce".into());
+    player.civics.insert(CivicId::StateWorkforce);
     player.policies.insert(PolicyKind::Corvee);
     let c = game.cities.get_mut(city).unwrap();
     c.production = Some(wonder_order(WonderKind::Pyramids, c.plot));
@@ -915,7 +916,14 @@ fn two_future_tech_completions_add_separately_quantized_project_production() {
     game.cities.get_mut(city).unwrap().production =
         Some(Production::Project(ProjectKind::CampusResearchGrants));
     for expected in [2_093, 2_187] {
-        c6_sim::engine::grant_research(&rules, &mut game, actor, "future_tech", false).unwrap();
+        c6_sim::engine::grant_research(
+            &rules,
+            &mut game,
+            actor,
+            &ResearchKey::Technology(TechnologyId::FutureTech),
+            false,
+        )
+        .unwrap();
         assert_eq!(
             query::production_yield(&rules, &game, city, 2_000),
             expected
@@ -928,7 +936,7 @@ fn integrated_space_cell_requires_operating_building_families() {
     let (mut rules, mut game, city) = fixture(Ruleset::stock());
     let actor = game.active_player;
     let player = game.players.get_mut(actor).unwrap();
-    player.civics.insert("space_race".into());
+    player.civics.insert(CivicId::SpaceRace);
     player.policies = [PolicyKind::IntegratedSpaceCell].into();
     let replacement = BuildingKind::Armory;
     rules.buildings.insert(

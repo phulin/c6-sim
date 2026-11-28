@@ -1,4 +1,5 @@
 use c6_sim::model::WonderKind;
+use c6_sim::research::membership::TechnologyId;
 use c6_sim::{
     RouteTier, bridges, engine,
     hex::Board,
@@ -51,7 +52,7 @@ fn fixture() -> (Ruleset, Game, CityId, PlotId) {
     });
     let player = game.players.get_mut(actor).unwrap();
     player.cities.push(city);
-    player.technologies.insert("combustion".into());
+    player.technologies.insert(TechnologyId::Combustion);
     *game.board.get_mut(center).unwrap() = Plot {
         city: Some(city),
         owner: Some(actor),

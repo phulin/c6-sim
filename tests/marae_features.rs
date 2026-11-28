@@ -2,6 +2,7 @@
 use c6_sim::model::BuildingKind;
 use c6_sim::model::DistrictKind;
 use c6_sim::model::ImprovementKind;
+use c6_sim::research::membership::TechnologyId;
 use c6_sim::{
     civilization::traits,
     culture, engine,
@@ -91,7 +92,7 @@ fn fly(g: &mut Game, actor: PlayerId) {
         .get_mut(actor)
         .unwrap()
         .technologies
-        .insert("flight".into());
+        .insert(TechnologyId::Flight);
 }
 
 #[test]

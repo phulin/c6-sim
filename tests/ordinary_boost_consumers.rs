@@ -2,6 +2,7 @@
 use c6_sim::model::CivilizationKind;
 use c6_sim::model::LeaderKind;
 use c6_sim::model::PlayerCivilization;
+use c6_sim::research::{ResearchKey, membership::CivicId, membership::TechnologyId};
 #[path = "support/policy_configuration.rs"]
 mod configuration_fixture;
 use c6_sim::{
@@ -51,7 +52,7 @@ fn fixture_with_city_states(city_states: u32) -> Simulator {
 fn act(s: &mut Simulator, who: PlayerId, cmd: d::Command) {
     d::apply_checked(&s.rules, &mut s.game, who, cmd).unwrap();
 }
-fn has(s: &Simulator, who: PlayerId, key: &str) -> bool {
+fn has(s: &Simulator, who: PlayerId, key: ResearchKey) -> bool {
     boosts::eligible(&s.rules, &s.game, who)
         .iter()
         .any(|b| b.key == key)
@@ -87,7 +88,7 @@ fn alliance(s: &mut Simulator, kind: AllianceKind) {
             .get_mut(who)
             .unwrap()
             .civics
-            .insert("civil_service".into());
+            .insert(CivicId::CivilService);
     }
     let friendship = propose(
         s,
@@ -111,7 +112,7 @@ fn alliance(s: &mut Simulator, kind: AllianceKind) {
             ..Default::default()
         },
     );
-    assert!(!has(s, A, "chemistry"));
+    assert!(!has(s, A, ResearchKey::Technology(TechnologyId::Chemistry)));
     act(
         s,
         B,
@@ -129,7 +130,11 @@ fn chemistry_consumes_real_level_advance_of_any_alliance_for_both_partners() {
     for kind in [AllianceKind::Research, AllianceKind::Cultural] {
         let mut s = fixture();
         alliance(&mut s, kind);
-        assert!(!has(&s, A, "chemistry"));
+        assert!(!has(
+            &s,
+            A,
+            ResearchKey::Technology(TechnologyId::Chemistry)
+        ));
         let key = Diplomacy::key(A, B);
         s.game
             .systems
@@ -144,9 +149,17 @@ fn chemistry_consumes_real_level_advance_of_any_alliance_for_both_partners() {
         assert_eq!(serde_json::to_string(&s.game.rng).unwrap(), before_rng);
         for who in [A, B] {
             assert_eq!(count(&s, who, Historical::AllianceLevelTwo), 1);
-            assert!(has(&s, who, "chemistry"));
+            assert!(has(
+                &s,
+                who,
+                ResearchKey::Technology(TechnologyId::Chemistry)
+            ));
         }
-        assert!(!has(&s, C, "chemistry"));
+        assert!(!has(
+            &s,
+            C,
+            ResearchKey::Technology(TechnologyId::Chemistry)
+        ));
         let mut r = replay(&s);
         for run in [&mut s, &mut r] {
             run.game.turn += 1;
@@ -169,9 +182,13 @@ fn chemistry_consumes_real_level_advance_of_any_alliance_for_both_partners() {
                         .get(who)
                         .unwrap()
                         .boosted_techs
-                        .contains("chemistry")
+                        .contains(&TechnologyId::Chemistry)
                 );
-                assert!(!has(run, who, "chemistry"));
+                assert!(!has(
+                    run,
+                    who,
+                    ResearchKey::Technology(TechnologyId::Chemistry)
+                ));
             }
         }
         assert_eq!(s.snapshot_json().unwrap(), r.snapshot_json().unwrap());
@@ -189,7 +206,11 @@ fn an_expired_level_one_does_not_award_chemistry() {
         .unwrap()
         .until = s.game.turn;
     d::on_round(&s.rules, &mut s.game);
-    assert!(!has(&s, A, "chemistry"));
+    assert!(!has(
+        &s,
+        A,
+        ResearchKey::Technology(TechnologyId::Chemistry)
+    ));
     assert_eq!(count(&s, A, Historical::AllianceLevelTwo), 0);
 }
 fn denounce(s: &mut Simulator) {
@@ -214,7 +235,7 @@ fn nationalism_uses_selected_casus_not_cyrus_penalty_or_defensive_participation(
                 .get_mut(A)
                 .unwrap()
                 .civics
-                .insert("early_empire".into());
+                .insert(CivicId::EarlyEmpire);
             d::record_diplomatic_incident(&mut s.game, B, A, d::PromiseKind::StopSpying);
             act(
                 &mut s,
@@ -242,10 +263,13 @@ fn nationalism_uses_selected_casus_not_cyrus_penalty_or_defensive_participation(
         act(&mut s, A, command.clone());
         assert_eq!(serde_json::to_string(&s.game.rng).unwrap(), rng);
         let qualifies = casus == CasusBelli::Retribution;
-        assert_eq!(has(&s, A, "nationalism"), qualifies);
-        assert!(!has(&s, B, "nationalism"));
-        assert!(!has(&s, C, "nationalism"));
-        assert!(has(&s, B, "defensive_tactics"));
+        assert_eq!(
+            has(&s, A, ResearchKey::Civic(CivicId::Nationalism)),
+            qualifies
+        );
+        assert!(!has(&s, B, ResearchKey::Civic(CivicId::Nationalism)));
+        assert!(!has(&s, C, ResearchKey::Civic(CivicId::Nationalism)));
+        assert!(has(&s, B, ResearchKey::Civic(CivicId::DefensiveTactics)));
         let saved = s.snapshot_json().unwrap();
         assert!(d::apply_checked(&s.rules, &mut s.game, A, command).is_err());
         assert_eq!(s.snapshot_json().unwrap(), saved);
@@ -269,7 +293,7 @@ fn purchased_band_awards_unselected_credit_and_replays_purchase_rng_once() {
     let mut s = fixture();
     let city = found(&mut s);
     let player = s.game.players.get_mut(A).unwrap();
-    player.civics.insert("cold_war".into());
+    player.civics.insert(CivicId::ColdWar);
     player.faith = 500000.into();
     configuration_fixture::repair(&mut s, A);
     let invalid = rock_bands::Command::Purchase {
@@ -295,7 +319,12 @@ fn purchased_band_awards_unselected_credit_and_replays_purchase_rng_once() {
         name: "Public Rules".into(),
     }));
     assert_eq!(
-        research::full_cost(&s.rules, &s.game, ResearchKind::Civic, "digital_democracy"),
+        research::full_cost(
+            &s.rules,
+            &s.game,
+            ResearchKind::Civic,
+            &ResearchKey::Civic(CivicId::DigitalDemocracy)
+        ),
         Some(360_000)
     );
     let price = rock_bands::purchase_cost(&s.rules, &s.game, A);
@@ -326,14 +355,18 @@ fn purchased_band_awards_unselected_credit_and_replays_purchase_rng_once() {
             c6_sim::MovementPoints::ZERO
         );
         assert_eq!(run.game.rng, expected_rng);
-        assert!(p.boosted_civics.contains("digital_democracy"));
-        assert_eq!(p.civic_research.invested("digital_democracy"), 143_400);
-        assert_ne!(
-            p.civic_research.selected.as_deref(),
-            Some("digital_democracy")
+        assert!(p.boosted_civics.contains(&CivicId::DigitalDemocracy));
+        assert_eq!(
+            p.civic_research
+                .invested(&ResearchKey::Civic(CivicId::DigitalDemocracy)),
+            143_400
         );
-        assert!(!has(run, B, "digital_democracy"));
-        assert!(!has(run, A, "digital_democracy"));
+        assert_ne!(
+            p.civic_research.selected,
+            Some(CivicId::DigitalDemocracy.into())
+        );
+        assert!(!has(run, B, ResearchKey::Civic(CivicId::DigitalDemocracy)));
+        assert!(!has(run, A, ResearchKey::Civic(CivicId::DigitalDemocracy)));
     }
     assert_eq!(s.snapshot_json().unwrap(), r.snapshot_json().unwrap());
     let mut loaded = replay(&s);
@@ -352,7 +385,7 @@ fn purchased_band_awards_unselected_credit_and_replays_purchase_rng_once() {
         .get(A)
         .unwrap()
         .civic_research
-        .invested("digital_democracy");
+        .invested(&ResearchKey::Civic(CivicId::DigitalDemocracy));
     loaded.game.world.era = Era::Future;
     loaded
         .execute(
@@ -370,13 +403,13 @@ fn purchased_band_awards_unselected_credit_and_replays_purchase_rng_once() {
             .get(A)
             .unwrap()
             .civic_research
-            .invested("digital_democracy"),
+            .invested(&ResearchKey::Civic(CivicId::DigitalDemocracy)),
         prior
     );
 }
 #[test]
 fn band_presence_is_current_ownership_and_does_not_infer_from_purchase_history() {
-    let key = "digital_democracy";
+    let key = &ResearchKey::Civic(CivicId::DigitalDemocracy);
     let visible_ownership = |s: &Simulator| {
         let mut diagnostic = Simulator {
             rules: s.rules.clone(),
@@ -389,14 +422,14 @@ fn band_presence_is_current_ownership_and_does_not_infer_from_purchase_history()
                 .get_mut(actor)
                 .unwrap()
                 .boosted_civics
-                .remove(key);
+                .remove(&key.civic().unwrap());
         }
-        [A, B].map(|actor| has(&diagnostic, actor, key))
+        [A, B].map(|actor| has(&diagnostic, actor, *key))
     };
     let mut s = fixture();
     let city = found(&mut s);
     let p = s.game.players.get_mut(A).unwrap();
-    p.civics.insert("cold_war".into());
+    p.civics.insert(CivicId::ColdWar);
     p.faith = 500000.into();
     let cmd = rock_bands::Command::Purchase {
         city,
@@ -454,31 +487,46 @@ fn chemistry_boost_completes_paused_research_and_emits_the_shared_callback_once(
         .get_mut(&Diplomacy::key(A, B))
         .unwrap()
         .experience = 7900;
-    let cost =
-        research::full_cost(&s.rules, &s.game, ResearchKind::Technology, "chemistry").unwrap();
+    let cost = research::full_cost(
+        &s.rules,
+        &s.game,
+        ResearchKind::Technology,
+        &ResearchKey::Technology(TechnologyId::Chemistry),
+    )
+    .unwrap();
     let p = s.game.players.get_mut(A).unwrap();
     p.technologies.extend(
-        s.rules.technologies["chemistry"]
+        s.rules.technologies[&ResearchKey::Technology(TechnologyId::Chemistry)]
             .prerequisites
             .iter()
-            .cloned(),
+            .filter_map(|key| key.technology()),
     );
-    p.research.selected = Some("pottery".into());
+    p.research.selected = Some(ResearchKey::Technology(TechnologyId::Pottery));
+    p.research.investments.insert(
+        ResearchKey::Technology(TechnologyId::Chemistry),
+        cost * 70 / 100,
+    );
     p.research
         .investments
-        .insert("chemistry".into(), cost * 70 / 100);
-    p.research.investments.insert("pottery".into(), 100);
+        .insert(ResearchKey::Technology(TechnologyId::Pottery), 100);
     s.game.turn += 1;
     d::on_round(&s.rules, &mut s.game);
     let rng = serde_json::to_string(&s.game.rng).unwrap();
     boosts::apply(&s.rules, &mut s.game, A);
     boosts::apply(&s.rules, &mut s.game, A);
     let p = s.game.players.get(A).unwrap();
-    assert!(p.technologies.contains("chemistry"));
-    assert_eq!(p.research.selected.as_deref(), Some("pottery"));
-    assert_eq!(p.research.invested("pottery"), 100);
+    assert!(p.technologies.contains(&TechnologyId::Chemistry));
+    assert_eq!(
+        p.research.selected,
+        Some(ResearchKey::Technology(TechnologyId::Pottery))
+    );
+    assert_eq!(
+        p.research
+            .invested(&ResearchKey::Technology(TechnologyId::Pottery)),
+        100
+    );
     assert_eq!(p.research.overflow, 0);
-    assert_eq!(s.game.flow.pending_events.iter().filter(|e| matches!(e, GameEvent::ResearchCompleted { actor: A, key, civic: false } if key == "chemistry")).count(), 1);
+    assert_eq!(s.game.flow.pending_events.iter().filter(|e| matches!(e, GameEvent::ResearchCompleted { actor: A, key, civic: false } if key == &ResearchKey::Technology(TechnologyId::Chemistry))).count(), 1);
     assert_eq!(serde_json::to_string(&s.game.rng).unwrap(), rng);
 }
 
@@ -496,30 +544,39 @@ fn supplied_research_scope_and_custom_unavailability_remain_authoritative() {
     s.game.turn += 1;
     d::on_round(&s.rules, &mut s.game);
     let rules = Arc::make_mut(&mut s.rules);
-    let def = rules.technologies.remove("chemistry").unwrap();
-    rules.technologies.insert("custom_chemistry".into(), def);
-    assert!(!has(&s, A, "chemistry"));
-    assert!(!has(&s, A, "custom_chemistry"));
+    let def = rules
+        .technologies
+        .remove(&TechnologyId::Chemistry.into())
+        .unwrap();
+    rules.technologies.insert(TechnologyId::Mining.into(), def);
+    assert!(!has(
+        &s,
+        A,
+        ResearchKey::Technology(TechnologyId::Chemistry)
+    ));
+    assert!(!has(&s, A, ResearchKey::Technology(TechnologyId::Mining)));
     assert!(
         !boosts::apply(&s.rules, &mut s.game, A)
             .iter()
-            .any(|b| b.key.contains("chemistry"))
+            .any(|b| b.key == ResearchKey::Technology(TechnologyId::Chemistry))
     );
     assert!(matches!(
-        boosts::catalog::condition("custom_chemistry", false),
+        boosts::catalog::condition(&ResearchKey::Technology(TechnologyId::Mining), false),
         boosts::Condition::Unavailable(_)
     ));
 
     let rules = Arc::make_mut(&mut s.rules);
-    let mut def = rules.technologies["custom_chemistry"].clone();
+    let mut def = rules.technologies[&ResearchKey::Technology(TechnologyId::Mining)].clone();
     def.boost_description = "Custom description".into();
-    rules.technologies.insert("chemistry".into(), def);
-    assert!(has(&s, A, "chemistry"));
-    assert!(!has(&s, A, "custom_chemistry"));
+    rules
+        .technologies
+        .insert(ResearchKey::Technology(TechnologyId::Chemistry), def);
+    assert!(has(&s, A, ResearchKey::Technology(TechnologyId::Chemistry)));
+    assert!(!has(&s, A, ResearchKey::Technology(TechnologyId::Mining)));
     assert!(
         boosts::apply(&s.rules, &mut s.game, A)
             .iter()
-            .any(|b| b.key == "chemistry")
+            .any(|b| b.key == ResearchKey::Technology(TechnologyId::Chemistry))
     );
 }
 
@@ -542,14 +599,14 @@ fn accepted_joint_war_credits_only_new_declarers_and_never_an_offer_or_decline()
         .get_mut(A)
         .unwrap()
         .civics
-        .insert("diplomatic_service".into());
+        .insert(CivicId::DiplomaticService);
     for who in [A, B] {
         s.game
             .players
             .get_mut(who)
             .unwrap()
             .civics
-            .insert("foreign_trade".into());
+            .insert(CivicId::ForeignTrade);
     }
     d::record_conversion(&mut s.game, C, city);
     act(&mut s, A, d::Command::Denounce { target: C });
@@ -569,7 +626,7 @@ fn accepted_joint_war_credits_only_new_declarers_and_never_an_offer_or_decline()
         ..Default::default()
     };
     let offer = propose(&mut s, terms.clone());
-    assert!(!has(&s, B, "nationalism"));
+    assert!(!has(&s, B, ResearchKey::Civic(CivicId::Nationalism)));
     act(
         &mut s,
         B,
@@ -578,7 +635,7 @@ fn accepted_joint_war_credits_only_new_declarers_and_never_an_offer_or_decline()
             accept: false,
         },
     );
-    assert!(!has(&s, B, "nationalism"));
+    assert!(!has(&s, B, ResearchKey::Civic(CivicId::Nationalism)));
     let offer = propose(&mut s, terms.clone());
     act(
         &mut s,
@@ -590,9 +647,9 @@ fn accepted_joint_war_credits_only_new_declarers_and_never_an_offer_or_decline()
     );
     for who in [A, B] {
         assert_eq!(count(&s, who, Historical::WarDeclaredWithCasusBelli), 1);
-        assert!(has(&s, who, "nationalism"));
+        assert!(has(&s, who, ResearchKey::Civic(CivicId::Nationalism)));
     }
-    assert!(!has(&s, C, "nationalism"));
+    assert!(!has(&s, C, ResearchKey::Civic(CivicId::Nationalism)));
     // Reaffirming an existing joint war cannot fabricate a fresh declaration.
     let offer = propose(&mut s, terms);
     act(
@@ -627,6 +684,6 @@ fn war_against_an_npc_city_state_does_not_invent_a_qualifying_casus() {
     assert_eq!(count(&s, npc, Historical::DeclarationOfWarReceived), 1);
     assert_eq!(count(&s, A, Historical::WarDeclaredWithCasusBelli), 0);
     for who in [A, npc] {
-        assert!(!has(&s, who, "nationalism"));
+        assert!(!has(&s, who, ResearchKey::Civic(CivicId::Nationalism)));
     }
 }

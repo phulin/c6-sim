@@ -1,4 +1,5 @@
 //! Archaeology history and one-time site placement.
+use crate::research::{ResearchKey, membership::CivicId};
 mod placement;
 use super::*;
 use crate::engine::GameEvent;
@@ -218,12 +219,12 @@ pub(crate) fn on_archaeology_event(rules: &Ruleset, game: &mut Game, event: &Gam
         }
         GameEvent::ResearchCompleted {
             actor,
-            key,
+            key: ResearchKey::Civic(civic),
             civic: true,
         } => {
             // The stock completion hook normally runs synchronously. This event
             // can also be pending in a snapshot made before that hook existed.
-            if let Some(kind) = revealed_kind(game, *actor, key) {
+            if let Some(kind) = revealed_kind(game, *actor, *civic) {
                 materialize(rules, game, kind);
             }
         }
@@ -236,7 +237,7 @@ pub(crate) fn on_stock_archaeology_civic_completed(
     rules: &Ruleset,
     game: &mut Game,
     actor: PlayerId,
-    civic: &str,
+    civic: CivicId,
 ) {
     if let Some(kind) = revealed_kind(game, actor, civic)
         && !game.systems.culture.generated_site_kinds.contains(&kind)
@@ -246,7 +247,7 @@ pub(crate) fn on_stock_archaeology_civic_completed(
     }
 }
 
-fn revealed_kind(game: &Game, actor: PlayerId, civic: &str) -> Option<SiteKind> {
+fn revealed_kind(game: &Game, actor: PlayerId, civic: CivicId) -> Option<SiteKind> {
     SiteKind::ALL
         .into_iter()
         .find(|&kind| civic == kind.reveal_civic() && has_reveal(game, actor, kind))
@@ -260,8 +261,8 @@ fn has_reveal(game: &Game, actor: PlayerId, kind: SiteKind) -> bool {
 
 fn pending_completion(game: &Game, kind: SiteKind) -> bool {
     game.flow.pending_events.iter().any(|event| {
-        matches!(event, GameEvent::ResearchCompleted { actor, key, civic: true }
-            if key == kind.reveal_civic() && has_reveal(game, *actor, kind))
+        matches!(event, GameEvent::ResearchCompleted { actor, key: ResearchKey::Civic(civic), civic: true }
+            if *civic == kind.reveal_civic() && has_reveal(game, *actor, kind))
     })
 }
 

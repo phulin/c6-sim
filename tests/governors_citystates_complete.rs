@@ -6,6 +6,7 @@ use c6_sim::model::DistrictKind;
 use c6_sim::model::ImprovementKind;
 use c6_sim::model::LeaderKind;
 use c6_sim::model::PlayerCivilization;
+use c6_sim::research::{ResearchKey, membership::CivicId, membership::TechnologyId};
 use c6_sim::{
     content::stock_ruleset,
     diplomacy::{self as d, CityStateIdentity, Command, GovernorKind, Promotion},
@@ -408,8 +409,8 @@ fn ordinary_revolt_resets_loyalty_and_free_city_resistance_offsets_pressure() {
     target.loyalty = 1;
     for actor in [owner, rival] {
         let player = game.players.get_mut(actor).unwrap();
-        player.research.selected = Some("pottery".into());
-        player.civic_research.selected = Some("code_of_laws".into());
+        player.research.selected = Some(ResearchKey::Technology(TechnologyId::Pottery));
+        player.civic_research.selected = Some(ResearchKey::Civic(CivicId::CodeOfLaws));
     }
     for id in [city, source] {
         c6_sim::production::select(&rules, &mut game, id, Production::Unit("warrior".into()))
@@ -488,8 +489,8 @@ fn starvation_costs_loyalty_while_the_city_draws_down_its_food_reserves() {
     site.loyalty = 76;
     for actor in [owner, PlayerId(1)] {
         let player = game.players.get_mut(actor).unwrap();
-        player.research.selected = Some("pottery".into());
-        player.civic_research.selected = Some("code_of_laws".into());
+        player.research.selected = Some(ResearchKey::Technology(TechnologyId::Pottery));
+        player.civic_research.selected = Some(ResearchKey::Civic(CivicId::CodeOfLaws));
     }
 
     assert_eq!(c6_sim::query::city_yields(&rules, &game, city).food, 200);
@@ -845,7 +846,7 @@ fn special_improvement_conditions_apply_after_loss_of_suzerainty() {
         .get_mut(actor)
         .unwrap()
         .technologies
-        .insert("scientific_theory".into());
+        .insert(TechnologyId::ScientificTheory);
     assert_eq!(d::special_improvement_yields(&r, &g, c, plot).science, 200);
 }
 #[test]
@@ -1358,7 +1359,9 @@ fn stock_nihang_purchase_records_current_strength_once() {
 
     let player = sim.game.players.get_mut(owner).unwrap();
     player.envoys.remove(&lahore);
-    player.technologies.insert("military_engineering".into());
+    player
+        .technologies
+        .insert(TechnologyId::MilitaryEngineering);
     assert!(!d::citystate_unit_available(&sim.game, owner, "nihang"));
     let repair = Production::Repair(RepairTarget::Building {
         district,

@@ -710,11 +710,11 @@ fn award_stock_boosts(
         .iter()
         .copied()
         .filter_map(|key| {
-            let era = definitions.get(key)?.era;
+            let era = definitions.get(&key)?.era;
             (eras.contains(&era)
-                && crate::research_boosts::catalog::stock_boost_percent(kind, key).is_some()
-                && kind.can_receive_boost(player, key)
-                && crate::research::full_cost(rules, game, kind, key).is_some())
+                && crate::research_boosts::catalog::stock_boost_percent(kind, &key).is_some()
+                && kind.can_receive_boost(player, &key)
+                && crate::research::full_cost(rules, game, kind, &key).is_some())
             .then_some((key, era))
         })
         .collect();
@@ -726,7 +726,7 @@ fn award_stock_boosts(
         }
         let index = game.rng.gameplay.native_below(choices.len() as u16) as usize;
         let (key, _) = choices.remove(index);
-        let _ = crate::research::grant_boost(rules, game, actor, key, kind);
+        let _ = crate::research::grant_boost(rules, game, actor, &key, kind);
     }
 }
 
@@ -765,7 +765,7 @@ fn award_prizes(
             .filter(|(_, d)| {
                 d.prerequisites
                     .iter()
-                    .all(|k| player.technologies.contains(k))
+                    .all(|k| crate::research::ResearchKind::Technology.completed(player, k))
             })
             .copied()
             .collect();

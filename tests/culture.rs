@@ -1,6 +1,7 @@
 use c6_sim::diplomacy::{GovernorKind, Promotion};
 use c6_sim::model::BuildingKind;
 use c6_sim::model::DistrictKind;
+use c6_sim::research::membership::CivicId;
 use c6_sim::{
     Simulator,
     content::stock_ruleset,
@@ -639,7 +640,7 @@ fn park_appeal_fixture() -> (Simulator, Command, PlotId) {
     });
     let player = game.players.get_mut(actor).unwrap();
     player.units.push(unit);
-    player.civics.insert("conservation".into());
+    player.civics.insert(CivicId::Conservation);
     player.discovered.clear();
     player.known_plots.clear();
     configuration_fixture::repair_state(&mut rules, &mut game, actor);

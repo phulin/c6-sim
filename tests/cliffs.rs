@@ -1,4 +1,5 @@
 //! Public-documentation simulator profile, without original-engine comparison.
+use c6_sim::research::membership::TechnologyId;
 #[path = "support/vegetation.rs"]
 mod vegetation_fixture;
 
@@ -48,8 +49,8 @@ fn fixture() -> Simulator {
         p.known_cliff_edges.clear();
         p.visible.clear();
         p.discovered.clear();
-        p.technologies.insert("shipbuilding".into());
-        p.technologies.insert("cartography".into());
+        p.technologies.insert(TechnologyId::Shipbuilding);
+        p.technologies.insert(TechnologyId::Cartography);
     }
     Simulator::new(rules.into(), g).unwrap()
 }

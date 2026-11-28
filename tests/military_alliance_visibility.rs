@@ -1,6 +1,7 @@
-use c6_sim::model::PolicyKind;
 use c6_sim::model::LeaderKind;
+use c6_sim::model::PolicyKind;
 use c6_sim::model::ResourceKind;
+use c6_sim::research::{ResearchKey, membership::CivicId, membership::TechnologyId};
 use c6_sim::{
     Command, MovementPoints, Simulator,
     content::stock_ruleset,
@@ -46,8 +47,8 @@ fn sight_fixture(config: GameConfig) -> Simulator {
         player.known_cliff_edges.clear();
         player.discovered.clear();
         player.known_plots.clear();
-        player.research.selected = Some("pottery".into());
-        player.civic_research.selected = Some("code_of_laws".into());
+        player.research.selected = Some(ResearchKey::Technology(TechnologyId::Pottery));
+        player.civic_research.selected = Some(ResearchKey::Civic(CivicId::CodeOfLaws));
     }
     add_unit(&mut game, PLAYER, "warrior", PLAYER_PLOT);
     add_unit(&mut game, ALLY, "warrior", ALLY_PLOT);
@@ -55,7 +56,7 @@ fn sight_fixture(config: GameConfig) -> Simulator {
     for (actor, partner) in [(PLAYER, ALLY), (ALLY, PLAYER)] {
         let p = game.players.get_mut(actor).unwrap();
         p.met.insert(partner);
-        p.civics.insert("civil_service".into());
+        p.civics.insert(CivicId::CivilService);
         p.policies = [PolicyKind::CivilPrestige, PolicyKind::Retainers].into();
     }
     Simulator {
@@ -169,7 +170,7 @@ fn empty_free_cities_activate_before_the_barbarians_in_stock_games() {
     sim.execute(
         PLAYER,
         Command::ChooseResearch {
-            technology: "pottery".into(),
+            technology: TechnologyId::Pottery,
         },
     )
     .unwrap();
@@ -496,7 +497,7 @@ fn renewing_and_moving_share_current_tiles_with_viewer_redaction() {
     let new_plot = PlotId(13);
     sim.game.board.get_mut(ALLY_PLOT).unwrap().resource = Some(ResourceKind::Uranium);
     let ally = sim.game.players.get_mut(ALLY).unwrap();
-    ally.technologies.insert("combined_arms".into());
+    ally.technologies.insert(TechnologyId::CombinedArms);
     let explored = PlotId(23);
     ally.discovered.insert(explored);
     ally.known_plots.insert(explored, Plot::default());

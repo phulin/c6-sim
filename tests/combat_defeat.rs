@@ -1,5 +1,6 @@
 //! End-to-end command regressions for the simulator's shared military defeat policy.
 use c6_sim::model::DistrictKind;
+use c6_sim::research::membership::TechnologyId;
 #[path = "support/legacy_fortifications.rs"]
 mod legacy_fortifications;
 use c6_sim::{
@@ -453,7 +454,7 @@ fn embarkation_checks_placement_before_resolving_hostile_civilians() {
             .get_mut(actor)
             .unwrap()
             .technologies
-            .insert("shipbuilding".into());
+            .insert(TechnologyId::Shipbuilding);
         let attacker = unit(&mut game, actor.0, "warrior", from, 100);
         let builder = unit(&mut game, enemy.0, "builder", to, 100);
         game.units.get_mut(builder).unwrap().embarked = true;

@@ -4,6 +4,7 @@ use c6_sim::model::CivilizationKind;
 use c6_sim::model::DistrictKind;
 use c6_sim::model::LeaderKind;
 use c6_sim::model::PlayerCivilization;
+use c6_sim::research::{ResearchKey, membership::CivicId, membership::TechnologyId};
 #[path = "support/policy_configuration.rs"]
 mod configuration_fixture;
 use c6_sim::{
@@ -20,8 +21,16 @@ use std::sync::Arc;
 const ACTOR: PlayerId = PlayerId(0);
 
 fn fixture(mut rules: Ruleset) -> (Simulator, CityId, PlotId) {
-    rules.technologies.get_mut("pottery").unwrap().cost = 1_000_000;
-    rules.civics.get_mut("code_of_laws").unwrap().cost = 1_000_000;
+    rules
+        .technologies
+        .get_mut(&ResearchKey::Technology(TechnologyId::Pottery))
+        .unwrap()
+        .cost = 1_000_000;
+    rules
+        .civics
+        .get_mut(&ResearchKey::Civic(CivicId::CodeOfLaws))
+        .unwrap()
+        .cost = 1_000_000;
     let game = new_game(
         &rules,
         GameConfig {
@@ -59,17 +68,17 @@ fn fixture(mut rules: Ruleset) -> (Simulator, CityId, PlotId) {
     s.game.cities.get_mut(city).unwrap().population = 10;
     for (_, p) in s.game.players.iter_mut() {
         p.gold.set_cents(1_000_000);
-        p.research.selected = Some("pottery".into());
-        p.civic_research.selected = Some("code_of_laws".into());
+        p.research.selected = Some(ResearchKey::Technology(TechnologyId::Pottery));
+        p.civic_research.selected = Some(ResearchKey::Civic(CivicId::CodeOfLaws));
     }
-    unlock(&mut s, "state_workforce");
+    unlock(&mut s, CivicId::StateWorkforce);
     c6_sim::visibility::refresh_visibility(&s.rules, &mut s.game);
     (s, city, neighbors[0])
 }
 fn adopt(s: &mut Simulator, key: GovernmentKind) {
     if let Some(civic) = &s.rules.governments[key].requirements.civic {
         let civic = civic.clone();
-        unlock(s, &civic);
+        unlock(s, civic);
     }
     // Fixture adoptions build the comparison state without settling a world turn.
     let player = s.game.players.get_mut(ACTOR).unwrap();
@@ -91,10 +100,10 @@ fn order(s: &mut Simulator, city: CityId, item: Production) {
     )
     .unwrap_or_else(|e| panic!("{description}: {e:?}; {:?}", s.game.cities.get(city)));
 }
-fn unlock(s: &mut Simulator, civic: &str) {
+fn unlock(s: &mut Simulator, civic: CivicId) {
     let p = s.game.players.get_mut(ACTOR).unwrap();
-    p.civics.insert(civic.into());
-    p.civic_research.investments.remove(civic);
+    p.civics.insert(civic);
+    p.civic_research.investments.remove(&civic.into());
 }
 fn flush(s: &mut Simulator, city: CityId) {
     let key =
@@ -331,7 +340,7 @@ fn transfer_destroys_plaza_sites_buildings_work_slots_and_pending_investments() 
         .game
         .board
         .neighbors(s.game.cities.get(city).unwrap().plot)[1];
-    unlock(&mut s, "drama_and_poetry");
+    unlock(&mut s, CivicId::DramaAndPoetry);
     complete(
         &mut s,
         city,
@@ -490,7 +499,7 @@ fn actual_capture_removes_plaza_before_external_keep_and_liberation() {
     );
     found_extra(&mut s, ACTOR);
     adopt(&mut s, GovernmentKind::Monarchy);
-    unlock(&mut s, "mysticism");
+    unlock(&mut s, CivicId::Mysticism);
     configuration_fixture::select(
         &mut s,
         ACTOR,
@@ -707,7 +716,7 @@ fn deferred_ancestral_hall_builder_uses_current_policy_on_snapshot_replay() {
     ));
 
     for sim in [&mut s, &mut restored] {
-        unlock(sim, "feudalism");
+        unlock(sim, CivicId::Feudalism);
         configuration_fixture::select(sim, ACTOR, &[PolicyKind::Serfdom]);
         sim.execute(ACTOR, Command::DisbandUnit { unit: blockers[0] })
             .unwrap();

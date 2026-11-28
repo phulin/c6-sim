@@ -17,7 +17,11 @@ impl NaturalistPurchase {
         city: CityId,
     ) -> Result<Self, String> {
         let player = living_major(game, actor)?;
-        if !owned(game, actor, city) || !player.civics.contains("conservation") {
+        if !owned(game, actor, city)
+            || !player
+                .civics
+                .contains(&crate::research::membership::CivicId::Conservation)
+        {
             return Err(COMMAND_PREREQUISITES.into());
         }
         let cost =
@@ -122,7 +126,9 @@ impl ParkDesignation {
             .filter(|city| city.owner == actor)
             .ok_or(COMMAND_PREREQUISITES)?
             .territory;
-        if !player.civics.contains("conservation")
+        if !player
+            .civics
+            .contains(&crate::research::membership::CivicId::Conservation)
             || plots.iter().copied().collect::<BTreeSet<_>>().len() != 4
         {
             return Err(COMMAND_PREREQUISITES.into());

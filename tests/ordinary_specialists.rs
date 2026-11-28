@@ -7,6 +7,7 @@ use c6_sim::model::DistrictKind;
 use c6_sim::model::ImprovementKind;
 use c6_sim::model::LeaderKind;
 use c6_sim::model::PlayerCivilization;
+use c6_sim::research::membership::TechnologyId;
 use c6_sim::{
     city_economy::{self as economy, Command as Economy},
     engine::{Command, Simulator},
@@ -795,7 +796,7 @@ fn actual_building_repair_keeps_the_lock_from_the_earlier_assignment_pass() {
         .get_mut(owner)
         .unwrap()
         .technologies
-        .insert("chemistry".into());
+        .insert(TechnologyId::Chemistry);
     assign(&mut sim, owner, city, d, 3);
     let attacker = sim.game.players.ids().find(|p| *p != owner).unwrap();
     sim.game.active_player = attacker;
@@ -1071,7 +1072,7 @@ fn actual_district_pillage_and_repairs_keep_worker_locks_separate() {
         .get_mut(owner)
         .unwrap()
         .technologies
-        .insert("writing".into());
+        .insert(TechnologyId::Writing);
     assign(&mut sim, owner, city, d, 1);
     let attacker = sim.game.players.ids().find(|p| *p != owner).unwrap();
     sim.game.active_player = attacker;
@@ -1562,7 +1563,7 @@ fn granary_completion_reassigns_before_food_settlement() {
         .get_mut(actor)
         .unwrap()
         .technologies
-        .insert("pottery".into());
+        .insert(TechnologyId::Pottery);
     choose_required(&mut sim, actor);
     let production = Production::Building(BuildingKind::Granary);
     let cost =

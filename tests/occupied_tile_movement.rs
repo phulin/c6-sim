@@ -1,4 +1,5 @@
 use c6_sim::model::WonderKind;
+use c6_sim::research::{ResearchKey, membership::CivicId, membership::TechnologyId};
 use c6_sim::{
     Command, MovementPoints as Mp, RouteTier, Simulator,
     ids::{PlayerId, PlotId, UnitId},
@@ -53,8 +54,8 @@ fn fixture() -> (Simulator, [PlotId; 6]) {
         .unwrap();
         let player = sim.game.players.get_mut(actor).unwrap();
         let city = player.cities[0];
-        player.research.selected = Some("pottery".into());
-        player.civic_research.selected = Some("code_of_laws".into());
+        player.research.selected = Some(ResearchKey::Technology(TechnologyId::Pottery));
+        player.civic_research.selected = Some(ResearchKey::Civic(CivicId::CodeOfLaws));
         player.units.clear();
         sim.execute(
             actor,
@@ -206,7 +207,7 @@ fn occupied_bridge_retains_live_placement_when_the_exit_cost_no_longer_fits() {
     let player = sim.game.players.get_mut(ACTOR).unwrap();
     player
         .technologies
-        .extend(["shipbuilding".into(), "square_rigging".into()]);
+        .extend([TechnologyId::Shipbuilding, TechnologyId::SquareRigging]);
     let city = player.cities[0];
     sim.game
         .cities
@@ -386,7 +387,7 @@ fn zone_of_control_and_exhausting_embarkation_make_a_stack_impassable() {
                 .get_mut(ACTOR)
                 .unwrap()
                 .technologies
-                .insert("shipbuilding".into());
+                .insert(TechnologyId::Shipbuilding);
         } else {
             let projection = sim
                 .game

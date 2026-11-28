@@ -1,6 +1,10 @@
-use crate::model::ResourceKind;
 use super::*;
 use crate::ids::PlayerId;
+use crate::model::ResourceKind;
+use crate::research::{
+    ResearchKey,
+    membership::{CivicId, TechnologyId},
+};
 use crate::{
     model::{Game, Key, PlayerKind},
     research::ResearchKind,
@@ -38,9 +42,9 @@ impl RewardCategory {
 pub enum Reward {
     Gold(i32),
     Faith(i32),
-    Eurekas(Vec<Key>),
-    Inspirations(Vec<Key>),
-    Technology(Key),
+    Eurekas(Vec<TechnologyId>),
+    Inspirations(Vec<CivicId>),
+    Technology(TechnologyId),
     Relic,
     Envoy,
     Favor(i32),
@@ -110,7 +114,12 @@ fn city_order(game: &Game, actor: PlayerId, plot: PlotId) -> Vec<CityId> {
     cities.into_iter().map(|(_, id)| id).collect()
 }
 
-fn boost_keys(rules: &Ruleset, game: &Game, actor: PlayerId, kind: ResearchKind) -> Vec<Key> {
+fn boost_keys(
+    rules: &Ruleset,
+    game: &Game,
+    actor: PlayerId,
+    kind: ResearchKind,
+) -> Vec<ResearchKey> {
     let p = game.players.get(actor).expect("validated reward recipient");
     kind.definitions(rules)
         .iter()
@@ -119,7 +128,7 @@ fn boost_keys(rules: &Ruleset, game: &Game, actor: PlayerId, kind: ResearchKind)
         .collect()
 }
 
-fn free_technologies(rules: &Ruleset, game: &Game, actor: PlayerId) -> Vec<Key> {
+fn free_technologies(rules: &Ruleset, game: &Game, actor: PlayerId) -> Vec<ResearchKey> {
     let p = game.players.get(actor).expect("validated reward recipient");
     rules
         .technologies
@@ -287,7 +296,7 @@ fn eligible_rewards(
             (
                 d.reveal_technology
                     .as_ref()
-                    .and_then(|t| rules.technologies.get(t))
+                    .and_then(|t| rules.technologies.get(&(*t).into()))
                     .map(|t| t.era),
                 *key,
             )
@@ -392,8 +401,15 @@ fn apply(rules: &Ruleset, game: &mut Game, actor: PlayerId, grant: Grant) -> Rew
                 granted.push(key);
             }
             match kind {
-                ResearchKind::Technology => Reward::Eurekas(granted),
-                ResearchKind::Civic => Reward::Inspirations(granted),
+                ResearchKind::Technology => Reward::Eurekas(
+                    granted
+                        .into_iter()
+                        .filter_map(ResearchKey::technology)
+                        .collect(),
+                ),
+                ResearchKind::Civic => Reward::Inspirations(
+                    granted.into_iter().filter_map(ResearchKey::civic).collect(),
+                ),
             }
         }
         Grant::Technology => {
@@ -402,7 +418,7 @@ fn apply(rules: &Ruleset, game: &mut Game, actor: PlayerId, grant: Grant) -> Rew
             let key = &keys[index];
             crate::engine::grant_research(rules, game, actor, key, false)
                 .expect("preflighted village technology");
-            Reward::Technology(key.clone())
+            Reward::Technology(key.technology().expect("technology reward"))
         }
         Grant::Relic { preferred_city } => {
             assert!(
@@ -516,7 +532,7 @@ mod tests {
         game.units = Default::default();
         let player = game.players.get_mut(actor).unwrap();
         player.units.clear();
-        player.civics.insert("foreign_trade".into());
+        player.civics.insert(CivicId::ForeignTrade);
         let [village, near_village, near_visitor, visitor_plot] = [0, 1, 10, 11].map(PlotId);
         for tile in &mut game.board.plots {
             *tile = crate::model::Plot {
@@ -644,7 +660,7 @@ mod tests {
         let player = game.players.get_mut(actor).unwrap();
         player
             .technologies
-            .extend(["combined_arms".into(), "refining".into()]);
+            .extend([TechnologyId::CombinedArms, TechnologyId::Refining]);
         player.resources.insert(ResourceKind::Uranium, cap);
         player.resources.insert(ResourceKind::Oil, cap + 2);
         player.reserved_resources.insert(ResourceKind::Oil, 3);

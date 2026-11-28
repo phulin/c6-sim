@@ -131,12 +131,12 @@ pub fn scaled_pillage_amount(rules: &Ruleset, game: &Game, actor: PlayerId, base
     let tech = player
         .technologies
         .iter()
-        .filter(|k| rules.technologies.contains_key(*k))
+        .filter(|k| rules.technologies.contains_key(&(**k).into()))
         .count() as i128;
     let civic = player
         .civics
         .iter()
-        .filter(|k| rules.civics.contains_key(*k))
+        .filter(|k| rules.civics.contains_key(&(**k).into()))
         .count() as i128;
     let tech_percent = 100 * tech / rules.technologies.len().max(1) as i128;
     let civic_percent = 100 * civic / rules.civics.len().max(1) as i128;

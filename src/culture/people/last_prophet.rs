@@ -4,6 +4,9 @@ use crate::civilization::traits::{self, Trait};
 use crate::model::CivilizationKind;
 #[cfg(test)]
 use crate::model::LeaderKind;
+#[cfg(test)]
+use crate::research::membership::CivicId;
+use crate::research::membership::TechnologyId;
 
 #[cfg(test)]
 use crate::culture::roster::stock_timeline_definitions;
@@ -115,7 +118,7 @@ pub(super) fn stock_prophet_placement(
 ) -> Option<PlotId> {
     let tile = game.board.get(destination)?;
     let player = game.players.get(actor)?;
-    let shipbuilding = player.technologies.contains("shipbuilding");
+    let shipbuilding = player.technologies.contains(&TechnologyId::Shipbuilding);
     let mana = traits::has(rules, player, Trait::Mana);
     let caps = query::MovementCapabilities {
         domain: Domain::Land,
@@ -635,7 +638,7 @@ mod tests {
             .get_mut(RIVAL)
             .unwrap()
             .civics
-            .insert("early_empire".into());
+            .insert(CivicId::EarlyEmpire);
         let rng = game.rng.gameplay.clone();
 
         check_last_prophet(&rules, &mut game);
@@ -657,8 +660,8 @@ mod tests {
         let mut game = game(&rules, StartEra::Ancient);
         let start = game.systems.culture.people_effects.starting_plots[&ARABIA];
         let player = game.players.get_mut(ARABIA).unwrap();
-        player.technologies.insert("shipbuilding".into());
-        assert!(!player.technologies.contains("cartography"));
+        player.technologies.insert(TechnologyId::Shipbuilding);
+        assert!(!player.technologies.contains(&TechnologyId::Cartography));
         game.board.get_mut(start).unwrap().terrain = Terrain::Ocean;
         game.systems
             .culture

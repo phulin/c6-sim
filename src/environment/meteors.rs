@@ -72,7 +72,8 @@ fn strongest_cavalry<'a>(rules: &'a Ruleset, player: &Player) -> Option<&'a str>
             let available = availability_with_content(&content, kind).expect("unit definition");
             available.can_train()
                 || kind.as_str() == "heavy_chariot"
-                    && def.requirements.technology.as_deref() == Some("wheel")
+                    && def.requirements.technology
+                        == Some(crate::research::membership::TechnologyId::Wheel)
                     && def
                         .requirements
                         .civic

@@ -1,5 +1,6 @@
 //! Synthetic public-reference tests; no original-game parity claims.
 use c6_sim::model::DistrictKind;
+use c6_sim::research::{membership::CivicId, membership::TechnologyId};
 use c6_sim::{
     culture::{self, CityBonusKind},
     hex::Board,
@@ -74,7 +75,7 @@ fn fly(g: &mut Game, p: PlayerId) {
         .get_mut(p)
         .unwrap()
         .technologies
-        .insert("flight".into());
+        .insert(TechnologyId::Flight);
 }
 fn source(r: &Ruleset, g: &Game, p: PlayerId) -> i64 {
     culture::tourism_sources(r, g, p).secular
@@ -157,12 +158,12 @@ fn modifiers_kenzo_and_live_per_rival_settlement_do_not_double_convert() {
         .get_mut(PlayerId(0))
         .unwrap()
         .technologies
-        .insert("computers".into());
+        .insert(TechnologyId::Computers);
     g.players
         .get_mut(PlayerId(0))
         .unwrap()
         .civics
-        .insert("environmentalism".into());
+        .insert(CivicId::Environmentalism);
     assert_eq!(source(&r, &g, PlayerId(0)), 300);
     assert_eq!(culture::tourism_with_rules(&r, &g, PlayerId(0)), 300);
     g.systems

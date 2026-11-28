@@ -1,4 +1,6 @@
 use super::{StockOpen, StockPriority, StockScore, Travel, stock_adjacent};
+#[cfg(test)]
+use crate::research::{membership::CivicId, membership::TechnologyId};
 use crate::{
     MovementPoints,
     ids::{CityId, PlayerId, PlotId, UnitId},
@@ -494,7 +496,7 @@ mod tests {
         let (rules, mut game, mover) = defense_fixture(board, PlotId(0));
         let player = game.players.get_mut(FREE_CITIES).unwrap();
         player.known_cliff_edges.clear();
-        player.technologies.insert("shipbuilding".into());
+        player.technologies.insert(TechnologyId::Shipbuilding);
         (rules, game, mover)
     }
 
@@ -508,7 +510,7 @@ mod tests {
             .get_mut(RIVAL)
             .unwrap()
             .civics
-            .insert("early_empire".into());
+            .insert(CivicId::EarlyEmpire);
         game.players
             .get_mut(FREE_CITIES)
             .unwrap()

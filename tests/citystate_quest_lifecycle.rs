@@ -3,6 +3,7 @@ use c6_sim::model::CivilizationKind;
 use c6_sim::model::LeaderKind;
 use c6_sim::model::PlayerCivilization;
 use c6_sim::model::{DistrictKind, WonderKind};
+use c6_sim::research::{ResearchKey, membership::CivicId, membership::TechnologyId};
 #[path = "support/policy_configuration.rs"]
 mod configuration_fixture;
 use super::city_state_opening::found_city_state_capital;
@@ -188,7 +189,7 @@ fn district_order(
         .get_mut(actor)
         .unwrap()
         .technologies
-        .insert("writing".into());
+        .insert(TechnologyId::Writing);
     let city = s.game.players.get(actor).unwrap().cities[0];
     let plot = s
         .game
@@ -220,7 +221,7 @@ fn holy_site_offer_respects_mvembas_construction_ban() {
         let player = s.game.players.get_mut(actor).unwrap();
         player.civilization = Some(PlayerCivilization::Major(CivilizationKind::Kongo));
         player.leader = Some(leader);
-        assert!(!player.technologies.contains("astrology"));
+        assert!(!player.technologies.contains(&TechnologyId::Astrology));
     }
     let request = |target| {
         Command::System(SystemCommand::Diplomacy(d::Command::IssueQuest {
@@ -246,7 +247,14 @@ fn holy_site_offer_respects_mvembas_construction_ban() {
     );
 
     found_capital(&mut s, A);
-    engine::grant_research(&s.rules, &mut s.game, A, "astrology", false).unwrap();
+    engine::grant_research(
+        &s.rules,
+        &mut s.game,
+        A,
+        &ResearchKey::Technology(TechnologyId::Astrology),
+        false,
+    )
+    .unwrap();
     let city = s.game.players.get(A).unwrap().cities[0];
     let capital = s.game.cities.get(city).unwrap();
     let plot = *capital
@@ -317,7 +325,7 @@ fn trade_route_rewards_its_recipient_and_issuer_at_establishment() {
         .get_mut(A)
         .unwrap()
         .civics
-        .insert("foreign_trade".into());
+        .insert(CivicId::ForeignTrade);
     configuration_fixture::repair(&mut s, A);
     let trader = s.game.units.insert(Unit {
         owner: A,
@@ -599,15 +607,18 @@ fn prophet_quests_wait_for_recruitment_events_after_round_settlement() {
 
 #[test]
 fn boost_success_precedes_instant_research_and_duplicate_callbacks() {
-    for (civic, key) in [(false, "pottery"), (true, "craftsmanship")] {
+    for (civic, key) in [
+        (false, &ResearchKey::Technology(TechnologyId::Pottery)),
+        (true, &ResearchKey::Civic(CivicId::Craftsmanship)),
+    ] {
         let mut s = fixture();
         issue(
             &mut s,
             A,
             if civic {
-                Quest::BoostCivic(key.into())
+                Quest::BoostCivic(key.civic().unwrap())
             } else {
-                Quest::BoostTechnology(key.into())
+                Quest::BoostTechnology(key.technology().unwrap())
             },
         );
         if !civic {
@@ -622,13 +633,13 @@ fn boost_success_precedes_instant_research_and_duplicate_callbacks() {
                 .unwrap()
                 .civic_research
                 .investments
-                .insert(key.into(), price - 1);
+                .insert(*key, price - 1);
             s.game
                 .players
                 .get_mut(A)
                 .unwrap()
                 .civics
-                .insert("code_of_laws".into());
+                .insert(CivicId::CodeOfLaws);
         }
         let rng = serde_json::to_string(&s.game.rng).unwrap();
         research::grant_boost(
@@ -648,7 +659,7 @@ fn boost_success_precedes_instant_research_and_duplicate_callbacks() {
             &mut s,
             GameEvent::ResearchCompleted {
                 actor: A,
-                key: key.into(),
+                key: *key,
                 civic,
             },
         );
@@ -656,7 +667,7 @@ fn boost_success_precedes_instant_research_and_duplicate_callbacks() {
             &mut s,
             GameEvent::ResearchCompleted {
                 actor: A,
-                key: key.into(),
+                key: *key,
                 civic,
             },
         );
@@ -669,11 +680,11 @@ fn boost_success_precedes_instant_research_and_duplicate_callbacks() {
 fn boost_quests_settle_from_events_after_a_research_state_change() {
     for boosted in [false, true] {
         let mut s = fixture();
-        issue(&mut s, A, Quest::BoostTechnology("pottery".into()));
+        issue(&mut s, A, Quest::BoostTechnology(TechnologyId::Pottery));
         let p = s.game.players.get_mut(A).unwrap();
-        p.technologies.insert("pottery".into());
+        p.technologies.insert(TechnologyId::Pottery);
         if boosted {
-            p.boosted_techs.insert("pottery".into());
+            p.boosted_techs.insert(TechnologyId::Pottery);
         }
         d::on_round(&s.rules, &mut s.game);
         assert!(pending(&s, A).is_some());
@@ -681,7 +692,7 @@ fn boost_quests_settle_from_events_after_a_research_state_change() {
             &mut s,
             GameEvent::ResearchCompleted {
                 actor: A,
-                key: "pottery".into(),
+                key: ResearchKey::Technology(TechnologyId::Pottery),
                 civic: false,
             },
         );
@@ -724,7 +735,14 @@ fn quest_offer_requires_a_prerequisite_era_but_an_existing_scout_quest_can_be_le
     let archer_quest = Quest::TrainUnit("archer".into());
     let archer = Production::Unit("archer".into());
     assert!(!offers_quest(&s, B, &scout_quest));
-    engine::grant_research(&s.rules, &mut s.game, B, "machinery", false).unwrap();
+    engine::grant_research(
+        &s.rules,
+        &mut s.game,
+        B,
+        &ResearchKey::Technology(TechnologyId::Machinery),
+        false,
+    )
+    .unwrap();
     let fresh = s.execute(
         B,
         Command::SetProduction {
@@ -760,14 +778,21 @@ fn quest_offer_requires_a_prerequisite_era_but_an_existing_scout_quest_can_be_le
             .get(A)
             .unwrap()
             .technologies
-            .contains("archery")
+            .contains(&TechnologyId::Archery)
     );
     assert!(offers_quest(&s, A, &archer_quest));
     issue(&mut s, A, archer_quest.clone());
     finish_round(&mut s);
     assert_eq!(pending(&s, A), Some(&archer_quest));
 
-    engine::grant_research(&s.rules, &mut s.game, A, "archery", false).unwrap();
+    engine::grant_research(
+        &s.rules,
+        &mut s.game,
+        A,
+        &ResearchKey::Technology(TechnologyId::Archery),
+        false,
+    )
+    .unwrap();
     s.execute(
         A,
         Command::SetProduction {
@@ -877,7 +902,14 @@ fn statue_of_zeus_archers_respect_earlier_research_cancellation() {
         );
         if cancel {
             // This event precedes any UnitCreated event appended by the wonder listener.
-            engine::grant_research(&s.rules, &mut s.game, A, "machinery", false).unwrap();
+            engine::grant_research(
+                &s.rules,
+                &mut s.game,
+                A,
+                &ResearchKey::Technology(TechnologyId::Machinery),
+                false,
+            )
+            .unwrap();
         }
         assert_eq!(pending(&s, A), Some(&quest));
         finish_round(&mut s);
@@ -915,7 +947,10 @@ fn royal_navy_dockyard_free_galley_completes_victorias_quest() {
     }
     let galley = Quest::TrainUnit("galley".into());
     issue(&mut s, A, galley);
-    for key in ["sailing", "celestial_navigation"] {
+    for key in [
+        &ResearchKey::Technology(TechnologyId::Sailing),
+        &ResearchKey::Technology(TechnologyId::CelestialNavigation),
+    ] {
         engine::grant_research(&s.rules, &mut s.game, A, key, false).unwrap();
     }
     let (_, dockyard, plot) = district_order(&mut s, A, DistrictKind::RoyalNavyDockyard);
@@ -950,7 +985,14 @@ fn purchased_archer_completes_the_exact_recipient_quest() {
     let quest = Quest::TrainUnit("archer".into());
     issue(&mut s, A, quest.clone());
     issue(&mut s, B, quest.clone());
-    engine::grant_research(&s.rules, &mut s.game, A, "archery", false).unwrap();
+    engine::grant_research(
+        &s.rules,
+        &mut s.game,
+        A,
+        &ResearchKey::Technology(TechnologyId::Archery),
+        false,
+    )
+    .unwrap();
     s.game.active_player = A;
     let item = Production::Unit("archer".into());
     let cost = query::purchase_cost(&s.rules, &s.game, A, city, &item, false).unwrap();
@@ -975,7 +1017,14 @@ fn training_before_queued_successor_research_completes_the_quest() {
     let mut s = fixture();
     let city = american_capital(&mut s, A);
     let quest = Quest::TrainUnit("archer".into());
-    engine::grant_research(&s.rules, &mut s.game, A, "archery", false).unwrap();
+    engine::grant_research(
+        &s.rules,
+        &mut s.game,
+        A,
+        &ResearchKey::Technology(TechnologyId::Archery),
+        false,
+    )
+    .unwrap();
     issue(&mut s, A, quest.clone());
     open_land_unit_deployment(&mut s, city);
     let order = Production::Unit("archer".into());
@@ -988,7 +1037,14 @@ fn training_before_queued_successor_research_completes_the_quest() {
         city,
         &mut Vec::new()
     ));
-    engine::grant_research(&s.rules, &mut s.game, A, "machinery", false).unwrap();
+    engine::grant_research(
+        &s.rules,
+        &mut s.game,
+        A,
+        &ResearchKey::Technology(TechnologyId::Machinery),
+        false,
+    )
+    .unwrap();
     assert_eq!(pending(&s, A), Some(&quest));
 
     let snapshot = s.snapshot_json().unwrap();
@@ -1056,7 +1112,14 @@ fn scout_quest_fails_before_retained_production_rolls_over_to_skirmisher() {
         .unwrap()
         .quests
         .insert(A, quest);
-    engine::grant_research(&s.rules, &mut s.game, A, "machinery", false).unwrap();
+    engine::grant_research(
+        &s.rules,
+        &mut s.game,
+        A,
+        &ResearchKey::Technology(TechnologyId::Machinery),
+        false,
+    )
+    .unwrap();
     s.execute(A, select(&skirmisher)).unwrap();
     let skirmisher_cost =
         query::production_cost_in_city(&s.rules, &s.game, city, &skirmisher).unwrap();
@@ -1120,15 +1183,36 @@ fn civic_cancels_only_when_the_exact_direct_upgrade_is_available() {
         .replaces = Some("crossbowman".into());
     let crossbowman = rules.units.get_mut("crossbowman").unwrap();
     crossbowman.requirements.technology = None;
-    crossbowman.requirements.civic = Some("craftsmanship".into());
+    crossbowman.requirements.civic = Some(CivicId::Craftsmanship);
     let quest = Quest::TrainUnit("archer".into());
     for actor in [A, B] {
         issue(&mut s, actor, quest.clone());
     }
 
-    engine::grant_research(&s.rules, &mut s.game, B, "machinery", false).unwrap();
-    engine::grant_research(&s.rules, &mut s.game, A, "craftsmanship", true).unwrap();
-    engine::grant_research(&s.rules, &mut s.game, B, "craftsmanship", true).unwrap();
+    engine::grant_research(
+        &s.rules,
+        &mut s.game,
+        B,
+        &ResearchKey::Technology(TechnologyId::Machinery),
+        false,
+    )
+    .unwrap();
+    engine::grant_research(
+        &s.rules,
+        &mut s.game,
+        A,
+        &ResearchKey::Civic(CivicId::Craftsmanship),
+        true,
+    )
+    .unwrap();
+    engine::grant_research(
+        &s.rules,
+        &mut s.game,
+        B,
+        &ResearchKey::Civic(CivicId::Craftsmanship),
+        true,
+    )
+    .unwrap();
     finish_round(&mut s);
     assert!(pending(&s, A).is_none());
     assert!(resolution(&s, A, false));
@@ -1195,7 +1279,10 @@ fn late_outpost_event_cannot_reward_a_different_new_objective() {
 }
 #[test]
 fn opening_yields_fail_unboosted_requests_before_next_decision() {
-    for (civic, key) in [(false, "pottery"), (true, "craftsmanship")] {
+    for (civic, key) in [
+        (false, &ResearchKey::Technology(TechnologyId::Pottery)),
+        (true, &ResearchKey::Civic(CivicId::Craftsmanship)),
+    ] {
         let mut s = fixture();
         s.game.active_player = A;
         let settler = s
@@ -1214,7 +1301,14 @@ fn opening_yields_fail_unboosted_requests_before_next_decision() {
         )
         .unwrap();
         if civic {
-            engine::grant_research(&s.rules, &mut s.game, A, "code_of_laws", true).unwrap();
+            engine::grant_research(
+                &s.rules,
+                &mut s.game,
+                A,
+                &ResearchKey::Civic(CivicId::CodeOfLaws),
+                true,
+            )
+            .unwrap();
             configuration_fixture::repair(&mut s, A);
         }
         let kind = ResearchKind::from_civic(civic);
@@ -1223,34 +1317,36 @@ fn opening_yields_fail_unboosted_requests_before_next_decision() {
             &mut s,
             A,
             if civic {
-                Quest::BoostCivic(key.into())
+                Quest::BoostCivic(key.civic().unwrap())
             } else {
-                Quest::BoostTechnology(key.into())
+                Quest::BoostTechnology(key.technology().unwrap())
             },
         );
         s.game.active_player = A;
         s.execute(
             A,
             if civic {
-                Command::ChooseCivic { civic: key.into() }
+                Command::ChooseCivic {
+                    civic: key.civic().unwrap(),
+                }
             } else {
                 Command::ChooseResearch {
-                    technology: key.into(),
+                    technology: key.technology().unwrap(),
                 }
             },
         )
         .unwrap();
         let p = s.game.players.get_mut(A).unwrap();
         if civic {
-            p.civic_research.investments.insert(key.into(), price - 1);
+            p.civic_research.investments.insert(*key, price - 1);
         } else {
-            p.research.investments.insert(key.into(), price - 1);
+            p.research.investments.insert(*key, price - 1);
         }
         if civic {
             s.execute(
                 A,
                 Command::ChooseResearch {
-                    technology: "pottery".into(),
+                    technology: TechnologyId::Pottery,
                 },
             )
             .unwrap();
@@ -1325,12 +1421,19 @@ fn structural_final_city_loss_discards_before_earlier_queued_research_callbacks(
                 &mut s,
                 A,
                 if boost_objective {
-                    Quest::BoostTechnology("pottery".into())
+                    Quest::BoostTechnology(TechnologyId::Pottery)
                 } else {
-                    Quest::Research("pottery".into())
+                    Quest::Research(TechnologyId::Pottery)
                 },
             );
-            engine::grant_research(&s.rules, &mut s.game, A, "pottery", false).unwrap();
+            engine::grant_research(
+                &s.rules,
+                &mut s.game,
+                A,
+                &ResearchKey::Technology(TechnologyId::Pottery),
+                false,
+            )
+            .unwrap();
             let city = s.game.players.get(CS).unwrap().cities[0];
             engine::transfer_city(&s.rules, &mut s.game, city, B).unwrap();
             assert!(pending(&s, A).is_none());
@@ -1379,8 +1482,15 @@ fn cityless_living_issuer_can_settle_an_existing_quest_but_cannot_offer_a_new_on
 fn failed_boost_quest_is_recorded_without_an_envoy_for_an_ineligible_recipient() {
     for dead in [false, true] {
         let mut s = fixture();
-        issue(&mut s, A, Quest::BoostTechnology("pottery".into()));
-        engine::grant_research(&s.rules, &mut s.game, A, "pottery", false).unwrap();
+        issue(&mut s, A, Quest::BoostTechnology(TechnologyId::Pottery));
+        engine::grant_research(
+            &s.rules,
+            &mut s.game,
+            A,
+            &ResearchKey::Technology(TechnologyId::Pottery),
+            false,
+        )
+        .unwrap();
         let p = s.game.players.get_mut(A).unwrap();
         if dead {
             p.alive = false;
@@ -1391,7 +1501,7 @@ fn failed_boost_quest_is_recorded_without_an_envoy_for_an_ineligible_recipient()
             &mut s,
             GameEvent::ResearchCompleted {
                 actor: A,
-                key: "pottery".into(),
+                key: ResearchKey::Technology(TechnologyId::Pottery),
                 civic: false,
             },
         );

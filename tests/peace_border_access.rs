@@ -1,4 +1,5 @@
 use c6_sim::model::PolicyKind;
+use c6_sim::research::membership::CivicId;
 use c6_sim::{
     MovementPoints,
     content::stock_ruleset,
@@ -68,7 +69,7 @@ fn fixture_with_rules(rules: Ruleset, major_players: u32) -> (Ruleset, Game) {
             .copied()
             .filter(|&other| other != id)
             .collect();
-        player.civics.insert("early_empire".into());
+        player.civics.insert(CivicId::EarlyEmpire);
         player.gold.set_cents(10000);
     }
     for (at, owner) in [
@@ -186,7 +187,7 @@ fn online_peace_and_redeclaration_open_on_the_eighth_turn() {
         }
         game.active_player = A;
         let actor = game.players.get_mut(A).unwrap();
-        actor.civics.insert("code_of_laws".into());
+        actor.civics.insert(CivicId::CodeOfLaws);
         actor.policies = [PolicyKind::Discipline, PolicyKind::UrbanPlanning].into();
         let mut sim = Simulator {
             rules: Arc::new(rules),
@@ -270,7 +271,7 @@ fn checked_peace_displaces_both_sides_and_preserves_escorts_and_rng() {
 
     game.active_player = B;
     let recipient = game.players.get_mut(B).unwrap();
-    recipient.civics.insert("code_of_laws".into());
+    recipient.civics.insert(CivicId::CodeOfLaws);
     recipient.civic_research.selected = None;
     recipient.policies = [PolicyKind::Discipline, PolicyKind::UrbanPlanning].into();
     let mut sim = Simulator::new(Arc::new(rules), game).unwrap();
@@ -349,7 +350,7 @@ fn stock_peace_expels_ordinary_units_with_early_passage_and_preserves_legal_reli
         .get_mut(A)
         .unwrap()
         .civics
-        .remove("early_empire");
+        .remove(&CivicId::EarlyEmpire);
     declare(&rules, &mut game, A, B);
     let early_visitor = unit(&mut game, B, 8, "warrior");
     let missionary = unit(&mut game, A, 28, "missionary");

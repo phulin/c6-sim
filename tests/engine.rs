@@ -1,6 +1,7 @@
 use c6_sim::model::ImprovementKind;
 use c6_sim::model::PolicyKind;
 use c6_sim::model::{DistrictKind, WonderKind};
+use c6_sim::research::{ResearchKey, membership::CivicId, membership::TechnologyId};
 #[path = "support/policy_configuration.rs"]
 mod configuration_fixture;
 #[path = "support/vegetation.rs"]
@@ -142,18 +143,18 @@ fn production_research_growth_and_snapshot_resume() {
     .unwrap();
     c6_sim::production::add(&s.rules, &mut s.game, city, cost).unwrap();
     let player = s.game.players.get_mut(actor).unwrap();
-    player
-        .research
-        .investments
-        .insert("pottery".into(), s.rules.technologies["pottery"].cost - 1);
+    player.research.investments.insert(
+        ResearchKey::Technology(TechnologyId::Pottery),
+        s.rules.technologies[&ResearchKey::Technology(TechnologyId::Pottery)].cost - 1,
+    );
     player.civic_research.investments.insert(
-        "code_of_laws".into(),
-        s.rules.civics["code_of_laws"].cost - 1,
+        ResearchKey::Civic(CivicId::CodeOfLaws),
+        s.rules.civics[&ResearchKey::Civic(CivicId::CodeOfLaws)].cost - 1,
     );
     s.execute(
         actor,
         Command::ChooseResearch {
-            technology: "pottery".into(),
+            technology: TechnologyId::Pottery,
         },
     )
     .unwrap();
@@ -177,7 +178,7 @@ fn production_research_growth_and_snapshot_resume() {
             .get(actor)
             .unwrap()
             .technologies
-            .contains("pottery")
+            .contains(&TechnologyId::Pottery)
     );
     assert!(s.game.cities.get(city).unwrap().production.is_none());
     assert_eq!(s.game.active_player, actor);
@@ -188,7 +189,7 @@ fn finish_other_opening(s: &mut Simulator) -> Report {
     s.execute(
         actor,
         Command::ChooseResearch {
-            technology: "pottery".into(),
+            technology: TechnologyId::Pottery,
         },
     )
     .unwrap();
@@ -285,7 +286,7 @@ fn wonder_completion_occupies_a_typed_plot_and_blocks_redevelopment() {
         .get_mut(actor)
         .unwrap()
         .technologies
-        .extend(["masonry".into(), "mining".into()]);
+        .extend([TechnologyId::Masonry, TechnologyId::Mining]);
     c6_sim::visibility::refresh_visibility(&s.rules, &mut s.game);
     let cleared_before = vegetation_fixture::removed(&s.game);
     s.execute(
@@ -319,7 +320,7 @@ fn wonder_completion_occupies_a_typed_plot_and_blocks_redevelopment() {
     s.execute(
         actor,
         Command::ChooseResearch {
-            technology: "pottery".into(),
+            technology: TechnologyId::Pottery,
         },
     )
     .unwrap();
@@ -455,7 +456,7 @@ fn movement_modifiers_apply_on_spawn_and_next_activation_without_refunding_spent
         .get_mut(actor)
         .unwrap()
         .civics
-        .insert("mercantilism".into());
+        .insert(CivicId::Mercantilism);
     configuration_fixture::select(&mut s, actor, &[PolicyKind::Logistics]);
     assert_eq!(
         s.game.units.get(warrior).unwrap().movement,
@@ -510,7 +511,7 @@ fn movement_modifiers_apply_on_spawn_and_next_activation_without_refunding_spent
     s.execute(
         actor,
         Command::ChooseResearch {
-            technology: "pottery".into(),
+            technology: TechnologyId::Pottery,
         },
     )
     .unwrap();
@@ -555,10 +556,10 @@ fn stock_research_obligations_begin_with_the_first_city() {
     let mut s = sim();
     let actor = s.game.active_player;
     let research = Command::ChooseResearch {
-        technology: "pottery".into(),
+        technology: TechnologyId::Pottery,
     };
     let civic = Command::ChooseCivic {
-        civic: "code_of_laws".into(),
+        civic: CivicId::CodeOfLaws,
     };
     let player = s.game.players.get_mut(actor).unwrap();
     player.civic_research.selected = None;
@@ -610,10 +611,13 @@ fn stock_research_obligations_begin_with_the_first_city() {
         &[Obligation::Production(city)]
     );
     let player = loaded.game.players.get(actor).unwrap();
-    assert_eq!(player.research.selected.as_deref(), Some("pottery"));
     assert_eq!(
-        player.civic_research.selected.as_deref(),
-        Some("code_of_laws")
+        player.research.selected,
+        Some(ResearchKey::Technology(TechnologyId::Pottery))
+    );
+    assert_eq!(
+        player.civic_research.selected.as_ref(),
+        Some(&ResearchKey::Civic(CivicId::CodeOfLaws))
     );
 }
 

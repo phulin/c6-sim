@@ -1,5 +1,6 @@
 //! Explicit approximate tactical choices; no native game dependency.
 use crate::lifecycle::remove_unit;
+use crate::research::membership::TechnologyId;
 use crate::{
     culture::{CombatResultDamage, record_stock_combat},
     environment::{FormationKind, HistoricMoment, historic_moment},
@@ -1516,7 +1517,7 @@ pub(crate) fn prepare_jump(
         .filter(|state| state.owner == actor && state.hp > 0 && !state.movement.is_empty())
         .ok_or("tactical prerequisites unmet")?;
     let invalid = || "tactical prerequisites unmet".to_owned();
-    if !gdr_upgrade(rules, game, unit, "cybernetics") {
+    if !gdr_upgrade(rules, game, unit, TechnologyId::Cybernetics) {
         return Err(invalid());
     }
     let embarked = {
@@ -1643,7 +1644,7 @@ impl FormationPlan {
             domain == Domain::Sea,
             rank.size(),
         );
-        player.civics.contains(civic).then_some(Self {
+        player.civics.contains(&civic).then_some(Self {
             actor,
             survivor,
             consumed,

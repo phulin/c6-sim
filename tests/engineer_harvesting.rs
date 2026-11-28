@@ -1,5 +1,4 @@
 //! Military Engineer work and recruitment through the external-policy contract.
-use c6_sim::model::ResourceKind;
 use crate::adjacent_worker::adjacent_worker;
 use c6_sim::model::BuildingKind;
 use c6_sim::model::CivilizationKind;
@@ -7,6 +6,8 @@ use c6_sim::model::DistrictKind;
 use c6_sim::model::ImprovementKind;
 use c6_sim::model::LeaderKind;
 use c6_sim::model::PlayerCivilization;
+use c6_sim::model::ResourceKind;
+use c6_sim::research::{ResearchKey, membership::CivicId, membership::TechnologyId};
 use c6_sim::{
     MovementPoints, Simulator, city_economy,
     engine::{Command, Currency, complete_city_production, grant_building},
@@ -91,7 +92,7 @@ fn stock_military_engineer_can_clear_features_but_cannot_harvest_resources() {
         .get_mut(actor)
         .unwrap()
         .technologies
-        .insert("irrigation".into());
+        .insert(TechnologyId::Irrigation);
     visibility::refresh_visibility(&sim.rules, &mut sim.game);
     let clear = Command::RemoveFeature { builder: engineer };
     let view = sim.player_view().unwrap();
@@ -164,7 +165,7 @@ fn builder_harvest_gates_match_observed_choices_and_rejections_are_atomic() {
                     .get_mut(actor)
                     .unwrap()
                     .technologies
-                    .remove("pottery");
+                    .remove(&TechnologyId::Pottery);
             }
             1 => {
                 sim.game.units.get_mut(builder).unwrap().charges = 0;
@@ -201,7 +202,7 @@ fn builder_harvest_gates_match_observed_choices_and_rejections_are_atomic() {
                     .resources
                     .get_mut(ResourceKind::Rice)
                     .unwrap()
-                    .reveal_technology = Some("future_tech".into());
+                    .reveal_technology = Some(TechnologyId::FutureTech);
                 sim.rules = Arc::new(rules);
             }
             _ => unreachable!(),
@@ -236,9 +237,11 @@ fn recruitment_fixture() -> (Simulator, PlayerId, CityId, DistrictId) {
         .districts
         .push(district);
     let player = sim.game.players.get_mut(actor).unwrap();
-    player.technologies.insert("military_engineering".into());
-    player.research.selected = Some("mining".into());
-    player.civic_research.selected = Some("code_of_laws".into());
+    player
+        .technologies
+        .insert(TechnologyId::MilitaryEngineering);
+    player.research.selected = Some(ResearchKey::Technology(TechnologyId::Mining));
+    player.civic_research.selected = Some(ResearchKey::Civic(CivicId::CodeOfLaws));
     player.gold.set_cents(100_000);
     assert!(grant_building(&sim.rules, &mut sim.game, city, BuildingKind::Barracks).unwrap());
     (sim, actor, city, district)
@@ -324,14 +327,16 @@ fn recruitment_choices_and_commands_require_an_intact_local_armory() {
     sim.game.districts.get_mut(district).unwrap().pillaged = false;
 
     let player = sim.game.players.get_mut(actor).unwrap();
-    player.technologies.remove("military_engineering");
+    player
+        .technologies
+        .remove(&TechnologyId::MilitaryEngineering);
     check(&mut sim, Some("research requirements missing"));
     sim.game
         .players
         .get_mut(actor)
         .unwrap()
         .technologies
-        .insert("military_engineering".into());
+        .insert(TechnologyId::MilitaryEngineering);
     check(&mut sim, None);
 
     let other = sim.game.cities.insert(c6_sim::model::City {

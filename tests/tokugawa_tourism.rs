@@ -5,6 +5,7 @@ use c6_sim::model::LeaderKind;
 use c6_sim::model::PlayerCivilization;
 use c6_sim::model::ResourceKind;
 use c6_sim::model::{DistrictKind, WonderKind};
+use c6_sim::research::{ResearchKey, membership::CivicId, membership::TechnologyId};
 use c6_sim::{
     MovementPoints,
     civilization::{Ability, traits::Trait},
@@ -58,9 +59,9 @@ fn fixture() -> (Ruleset, Game, [CityId; 3]) {
         p.capital = Some(city);
         p.met = [PlayerId(0), PlayerId(1), PlayerId(2)].into();
         p.known_cliff_edges.clear();
-        p.civics.insert("early_empire".into());
-        p.research.selected = Some("pottery".into());
-        p.civic_research.selected = Some("code_of_laws".into());
+        p.civics.insert(CivicId::EarlyEmpire);
+        p.research.selected = Some(ResearchKey::Technology(TechnologyId::Pottery));
+        p.civic_research.selected = Some(ResearchKey::Civic(CivicId::CodeOfLaws));
         g.board.get_mut(plot).unwrap().owner = Some(actor);
         g.board.get_mut(plot).unwrap().city = Some(city);
         cities.push(city);
@@ -213,10 +214,10 @@ fn stacks_with_government_merchant_policy_and_open_borders_once() {
     route(&r, &mut g, PlayerId(0), a, b);
     grant_open_borders(&mut g);
     let p = g.players.get_mut(PlayerId(0)).unwrap();
-    p.technologies.insert("computers".into());
-    p.civics.insert("environmentalism".into());
+    p.technologies.insert(TechnologyId::Computers);
+    p.civics.insert(CivicId::Environmentalism);
     p.government = Some(GovernmentKind::SyntheticTechnocracy);
-    p.civics.insert("social_media".into());
+    p.civics.insert(CivicId::SocialMedia);
     p.policies.insert(PolicyKind::OnlineCommunities);
     g.players.get_mut(PlayerId(1)).unwrap().government = Some(GovernmentKind::SyntheticTechnocracy);
     g.systems
@@ -242,9 +243,9 @@ fn normal_sources_and_kenzo_share_the_same_route_modifier() {
     let (r, mut g, [a, b, _]) = fixture();
     writing(&mut g, a);
     let p = g.players.get_mut(PlayerId(0)).unwrap();
-    p.technologies.insert("flight".into());
+    p.technologies.insert(TechnologyId::Flight);
     p.capital = None; // Isolate route effects from the separately tested district source.
-    p.civics.insert("conservation".into());
+    p.civics.insert(CivicId::Conservation);
     district(&mut g, a, PlotId(66), DistrictKind::Thanh, &[]);
     let center = g.cities.get(a).unwrap().plot;
     district(
@@ -442,7 +443,7 @@ fn district_source_tracks_completion_pillage_rules_trait_and_current_ownership()
         .get_mut(PlayerId(0))
         .unwrap()
         .technologies
-        .insert("flight".into());
+        .insert(TechnologyId::Flight);
     let campus = g
         .districts
         .iter()
@@ -492,7 +493,7 @@ fn district_source_uses_current_owned_capital_and_recomputes_after_relocation() 
         .get_mut(PlayerId(0))
         .unwrap()
         .technologies
-        .insert("flight".into());
+        .insert(TechnologyId::Flight);
     assert_eq!(secular(&r, &g), 400);
     g.players.get_mut(PlayerId(0)).unwrap().capital = Some(far);
     assert_eq!(secular(&r, &g), 400); // Old center at7 drops; far city's aqueduct activates.

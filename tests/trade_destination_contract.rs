@@ -2,6 +2,7 @@ use c6_sim::model::CivilizationKind;
 use c6_sim::model::DistrictKind;
 use c6_sim::model::LeaderKind;
 use c6_sim::model::PlayerCivilization;
+use c6_sim::research::{membership::CivicId, membership::TechnologyId};
 #[path = "support/policy_configuration.rs"]
 mod configuration_fixture;
 use c6_sim::{
@@ -64,7 +65,7 @@ fn route_fixture(
         p.leader = Some(LeaderKind::TeddyRoosevelt);
         p.visible = g.board.ids().collect();
         p.discovered = (*p.visible).clone();
-        p.civics.insert("foreign_trade".into());
+        p.civics.insert(CivicId::ForeignTrade);
         p.met.insert(peer);
     }
     let a = city(&mut g, PlayerId(0), origin);
@@ -353,7 +354,7 @@ fn stock_trade_prefers_a_sea_detour_to_a_hard_domain_switch() {
         .get_mut(actor)
         .unwrap()
         .technologies
-        .insert("shipbuilding".into());
+        .insert(TechnologyId::Shipbuilding);
     let harbor = game.districts.insert(District {
         city: destination,
         kind: DistrictKind::Harbor,
@@ -387,7 +388,7 @@ fn stock_destination_harbor_gives_exactly_three_edges_after_departure() {
                 .get_mut(actor)
                 .unwrap()
                 .technologies
-                .insert("celestial_navigation".into());
+                .insert(TechnologyId::CelestialNavigation);
             let plot = PlotId(harbor_x);
             let harbor = game.districts.insert(District {
                 city: destination,

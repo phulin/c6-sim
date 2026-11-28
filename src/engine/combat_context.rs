@@ -132,10 +132,11 @@ pub(super) fn adjacency_modifier(
             && defender_formation == FormationClass::Support
             && unit_base_melee_defense(game, unit, defender) == 0
             && crate::air::aa_strength(rules, unit) == 0)
-        || game
-            .players
-            .get(unit.owner)
-            .is_none_or(|player| !player.civics.contains("military_tradition"))
+        || game.players.get(unit.owner).is_none_or(|player| {
+            !player
+                .civics
+                .contains(&crate::research::membership::CivicId::MilitaryTradition)
+        })
     {
         return 0;
     }

@@ -1,5 +1,6 @@
 //! Approximate, deterministic diplomatic rules. Decisions are external commands.
 use crate::model::DistrictKind;
+use crate::research::membership::{CivicId, TechnologyId};
 pub(crate) mod agendas;
 mod alliances;
 pub(crate) mod border_expulsion;
@@ -270,12 +271,12 @@ pub struct CityState {
 }
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub enum Quest {
-    BoostTechnology(String),
-    BoostCivic(String),
+    BoostTechnology(TechnologyId),
+    BoostCivic(CivicId),
     RecruitGreatPerson(crate::culture::Class),
     TrainUnit(String),
     ConvertReligion,
-    Research(String),
+    Research(TechnologyId),
     ConstructDistrict(DistrictKind),
     TradeRoute,
     /// A particular live outpost; centralized removal resolves this before plot reuse.
@@ -406,17 +407,16 @@ fn eligible_quest_kind(
 ) -> bool {
     match quest {
         Quest::BoostTechnology(k) => {
-            rules.technologies.contains_key(k)
+            rules.technologies.contains_key(&(*k).into())
                 && game.players.get(*target).is_some_and(|p| {
-                    crate::research::ResearchKind::Technology.can_receive_boost(p, k)
+                    crate::research::ResearchKind::Technology.can_receive_boost(p, &(*k).into())
                 })
         }
         Quest::BoostCivic(k) => {
-            rules.civics.contains_key(k)
-                && game
-                    .players
-                    .get(*target)
-                    .is_some_and(|p| crate::research::ResearchKind::Civic.can_receive_boost(p, k))
+            rules.civics.contains_key(&(*k).into())
+                && game.players.get(*target).is_some_and(|p| {
+                    crate::research::ResearchKind::Civic.can_receive_boost(p, &(*k).into())
+                })
         }
         Quest::RecruitGreatPerson(class) => {
             crate::culture::race_is_open(game, *class)
@@ -435,7 +435,7 @@ fn eligible_quest_kind(
                     && crate::religion::empire_majority(game, actor) != Some(faith)
             }),
         Quest::Research(k) => {
-            rules.technologies.contains_key(k)
+            rules.technologies.contains_key(&(*k).into())
                 && game
                     .players
                     .get(*target)

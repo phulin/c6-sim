@@ -1,6 +1,7 @@
 //! Admission/discovery regressions for this independent approximate simulator.
 use c6_sim::model::BuildingKind;
 use c6_sim::model::{DistrictKind, WonderKind};
+use c6_sim::research::{ResearchKey, membership::CivicId, membership::TechnologyId};
 use c6_sim::{
     MovementPoints as Mp,
     action_space::{ActionFamily, Availability},
@@ -69,8 +70,8 @@ fn unit(rules: &Ruleset, game: &mut Game, owner: u32, kind: &str, plot: PlotId) 
 fn arena(kind: &str, distance: u32) -> (Simulator, UnitId, UnitId) {
     let (rules, mut game) = fixture();
     for (_, p) in game.players.iter_mut() {
-        p.research.selected = Some("pottery".into());
-        p.civic_research.selected = Some("code_of_laws".into());
+        p.research.selected = Some(ResearchKey::Technology(TechnologyId::Pottery));
+        p.civic_research.selected = Some(ResearchKey::Civic(CivicId::CodeOfLaws));
     }
     let from = PlotId(0);
     let to = game
@@ -639,7 +640,7 @@ fn walls_and_urban_defenses_elevate_ranged_units_at_the_city_center() {
                 .get_mut(owner)
                 .unwrap()
                 .technologies
-                .insert("steel".into());
+                .insert(TechnologyId::Steel);
         }
         if depleted {
             sim.game.cities.get_mut(city).unwrap().outer_defense.damage =
@@ -1092,7 +1093,7 @@ fn robot_bridge_assault_uses_any_passable_land_bank() {
         .get_mut(PlayerId(0))
         .unwrap()
         .technologies
-        .insert("shipbuilding".into());
+        .insert(TechnologyId::Shipbuilding);
 
     assert!(attacks(&s).iter().any(|(availability, offered)| {
         offered == &plot_attack && !matches!(availability, Availability::Unconfirmed { .. })

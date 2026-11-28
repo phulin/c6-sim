@@ -1,6 +1,8 @@
 //! Physical resource connections, revelation credits and static luxury availability.
 //! Recurring strategic accumulation remains in `unit_economy`.
+
 use crate::model::ImprovementKind;
+use crate::research::membership::TechnologyId;
 use crate::{
     ids::{CityId, PlayerId, PlotId},
     model::{Game, Plot, ResourceKind},
@@ -39,10 +41,10 @@ pub(crate) fn reveal_technology_resources(
     rules: &Ruleset,
     game: &mut Game,
     actor: PlayerId,
-    technology: &str,
+    technology: TechnologyId,
 ) {
     for (key, definition) in rules.resources.iter() {
-        if definition.reveal_technology.as_deref() == Some(technology) {
+        if definition.reveal_technology == Some(technology) {
             resolve_resource_revelation(rules, game, actor, key);
         }
     }

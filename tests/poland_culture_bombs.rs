@@ -6,6 +6,7 @@ use c6_sim::model::ImprovementKind;
 use c6_sim::model::LeaderKind;
 use c6_sim::model::PlayerCivilization;
 use c6_sim::model::{DistrictKind, WonderKind};
+use c6_sim::research::{membership::CivicId, membership::TechnologyId};
 use c6_sim::{
     Command, Simulator,
     civilization::complete,
@@ -121,7 +122,7 @@ fn fixture() -> (Simulator, CityId, CityId, UnitId) {
     p.civilization = Some(PlayerCivilization::Major(CivilizationKind::Poland));
     p.leader = Some(LeaderKind::Jadwiga);
     p.technologies
-        .extend(["siege_tactics".into(), "bronze_working".into()]);
+        .extend([TechnologyId::SiegeTactics, TechnologyId::BronzeWorking]);
     let own = city(&mut g, POLAND, ORIGIN);
     let foreign = city(&mut g, FOREIGN, PlotId(65));
     claim(&mut g, own, TRIGGER);
@@ -177,7 +178,7 @@ fn foreign_warrior(game: &mut Game) -> UnitId {
     let player = game.players.get_mut(POLAND).unwrap();
     player
         .civics
-        .extend(["code_of_laws".into(), "early_empire".into()]);
+        .extend([CivicId::CodeOfLaws, CivicId::EarlyEmpire]);
     player.policies = [PolicyKind::Discipline, PolicyKind::UrbanPlanning].into();
     // Keep the first legal landing outside the plots that the Culture Bomb will claim.
     let shared_neighbor = game.board.neighbors(TRIGGER)[1];
@@ -206,7 +207,7 @@ fn fort_reports_expulsion_and_village_reward_in_annexation_order() {
         .get_mut(POLAND)
         .unwrap()
         .technologies
-        .remove("bronze_working");
+        .remove(&TechnologyId::BronzeWorking);
     sim.game.rng.gameplay = c6_sim::rng::Rng::stock_gameplay(2);
     let mut expected_rng = sim.game.rng.clone();
     expected_rng.gameplay.next_u64();
@@ -243,15 +244,15 @@ fn district_purchases_report_expulsion_at_the_culture_bomb_boundary() {
     };
 
     for (kind, tech) in [
-        (DistrictKind::Encampment, "bronze_working"),
-        (DistrictKind::Campus, "writing"),
-        (DistrictKind::IndustrialZone, "apprenticeship"),
-        (DistrictKind::HolySite, "astrology"),
+        (DistrictKind::Encampment, TechnologyId::BronzeWorking),
+        (DistrictKind::Campus, TechnologyId::Writing),
+        (DistrictKind::IndustrialZone, TechnologyId::Apprenticeship),
+        (DistrictKind::HolySite, TechnologyId::Astrology),
     ] {
         let (mut sim, own, _, _) = fixture();
         let warrior = foreign_warrior(&mut sim.game);
         let player = sim.game.players.get_mut(POLAND).unwrap();
-        player.technologies.insert(tech.into());
+        player.technologies.insert(tech);
         player.gold.set_cents(100_000);
         player.governors.push(Governor {
             city: Some(own),

@@ -5,6 +5,7 @@ use c6_sim::model::PolicyKind;
 use c6_sim::model::LeaderKind;
 use c6_sim::model::PlayerCivilization;
 use c6_sim::model::ResourceKind;
+use c6_sim::research::{ResearchKey, membership::CivicId, membership::TechnologyId};
 #[path = "support/city_state_opening.rs"]
 mod city_state_opening;
 #[path = "support/policy_configuration.rs"]
@@ -68,7 +69,7 @@ fn fixture() -> (Simulator, PlayerId, PlayerId, PlayerId, UnitId) {
     p.met.extend([peer, cs]);
     p.gold.set_cents(100_000);
     p.resources.insert(ResourceKind::Iron, 100);
-    p.technologies.insert("iron_working".into());
+    p.technologies.insert(TechnologyId::IronWorking);
     (sim, actor, peer, cs, unit)
 }
 fn alliance(sim: &mut Simulator, a: PlayerId, b: PlayerId) {
@@ -272,8 +273,8 @@ fn recover_next_activation(sim: &mut Simulator, actor: PlayerId, cs: PlayerId) {
     let cities = sim.game.players.get(cs).unwrap().cities.clone();
     {
         let p = sim.game.players.get_mut(cs).unwrap();
-        p.research.selected = Some("pottery".into());
-        p.civic_research.selected = Some("code_of_laws".into());
+        p.research.selected = Some(ResearchKey::Technology(TechnologyId::Pottery));
+        p.civic_research.selected = Some(ResearchKey::Civic(CivicId::CodeOfLaws));
     }
     for city in cities {
         if sim.game.cities.get(city).unwrap().production.is_some() {
@@ -387,7 +388,7 @@ fn knarr_grants_neutral_recovery_to_naval_melee_and_stacks_with_auxiliary_ships(
         player.civilization = Some(PlayerCivilization::Major(CivilizationKind::Norway));
         player.leader = Some(LeaderKind::HaraldHardrada);
         if terrain == Ocean {
-            player.technologies.insert("shipbuilding".into());
+            player.technologies.insert(TechnologyId::Shipbuilding);
         }
         prepare_naval_recovery(&mut sim, u, kind, terrain, b, territory);
         let unit = sim.game.units.get_mut(u).unwrap();

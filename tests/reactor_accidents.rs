@@ -1,7 +1,8 @@
-use c6_sim::model::{ProjectKind, ResourceKind};
 use c6_sim::model::BuildingKind;
 use c6_sim::model::DistrictKind;
 use c6_sim::model::ImprovementKind;
+use c6_sim::model::{ProjectKind, ResourceKind};
+use c6_sim::research::{ResearchKey, membership::CivicId, membership::TechnologyId};
 use std::sync::Arc;
 
 use c6_sim::{
@@ -46,14 +47,14 @@ fn fixture() -> (Simulator, PlayerId, CityId, DistrictId, PlotId) {
         .iter_mut()
         .filter(|(_, player)| player.kind == PlayerKind::Major)
     {
-        player.research.selected = Some("pottery".into());
-        player.civic_research.selected = Some("code_of_laws".into());
+        player.research.selected = Some(ResearchKey::Technology(TechnologyId::Pottery));
+        player.civic_research.selected = Some(ResearchKey::Civic(CivicId::CodeOfLaws));
     }
     let player = sim.game.players.get_mut(actor).unwrap();
     player.technologies.extend([
-        "nuclear_fission".into(),
-        "electricity".into(),
-        "steel".into(),
+        TechnologyId::NuclearFission,
+        TechnologyId::Electricity,
+        TechnologyId::Steel,
     ]);
     player.resources.insert(ResourceKind::Uranium, 5);
     let city = player.cities[0];

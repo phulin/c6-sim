@@ -1,5 +1,6 @@
 //! Public-reference, approximate Seastead behavior; no original-engine comparison.
 use c6_sim::model::ImprovementKind;
+use c6_sim::research::membership::TechnologyId;
 use c6_sim::{
     MovementPoints, Simulator, canals, city_economy, culture,
     engine::Command,
@@ -79,7 +80,7 @@ fn fixture() -> (Simulator, PlayerId, CityId, UnitId, PlotId) {
     });
     let player = sim.game.players.get_mut(actor).unwrap();
     player.units.push(builder);
-    player.technologies.insert("seasteads".into());
+    player.technologies.insert(TechnologyId::Seasteads);
     visibility::refresh_visibility(&sim.rules, &mut sim.game);
     (sim, actor, city, builder, plot)
 }

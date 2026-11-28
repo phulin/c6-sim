@@ -76,12 +76,12 @@ impl Rush {
                         def.requirements
                             .technology
                             .as_ref()
-                            .and_then(|key| r.technologies.get(key))
+                            .and_then(|key| r.technologies.get(&(*key).into()))
                             .or_else(|| {
                                 def.requirements
                                     .civic
                                     .as_ref()
-                                    .and_then(|key| r.civics.get(key))
+                                    .and_then(|key| r.civics.get(&(*key).into()))
                             })
                             .is_none_or(|unlock| unlock.era <= Era::Classical)
                     }) =>
@@ -114,7 +114,11 @@ impl Infrastructure {
             "legion" => Some(Self::RomanFort),
             "toa" => Some(Self::Pa),
             "nau" if r.improvements.contains_key(ImprovementKind::Feitoria) => Some(Self::Feitoria),
-            "builder" if has(r, p, Trait::QhapaqNan) && p.civics.contains("foreign_trade") => {
+            "builder"
+                if has(r, p, Trait::QhapaqNan)
+                    && p.civics
+                        .contains(&crate::research::membership::CivicId::ForeignTrade) =>
+            {
                 Some(Self::QhapaqNan)
             }
             _ => None,

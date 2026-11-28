@@ -1,6 +1,5 @@
 //! Synthetic scaling probe, not a full-game benchmark.
 //! cargo run --release --example query_bench -- 200
-use c6_sim::model::ResourceKind;
 use c6_sim::model::BuildingKind;
 use c6_sim::model::CivilizationKind;
 use c6_sim::model::DistrictKind;
@@ -8,6 +7,8 @@ use c6_sim::model::GovernmentKind;
 use c6_sim::model::ImprovementKind;
 use c6_sim::model::LeaderKind;
 use c6_sim::model::PlayerCivilization;
+use c6_sim::model::ResourceKind;
+use c6_sim::research::{ResearchKey, membership::CivicId, membership::TechnologyId};
 use c6_sim::{
     MovementPoints,
     action_space::ActionFamily,
@@ -87,7 +88,7 @@ fn local_tactics_probe(
             .get_mut(actor)
             .unwrap()
             .civics
-            .insert("nationalism".into());
+            .insert(CivicId::Nationalism);
         configure_policies(&mut sim)?;
         let game = &mut sim.game;
         game.board = Board::new(48, 32, true, Plot::default());
@@ -345,8 +346,8 @@ fn trade_probe(rules: &Arc<Ruleset>, iterations: u32) -> Result<(), Box<dyn std:
             player.leader = Some(LeaderKind::Trajan);
         }
         let player = sim.game.players.get_mut(actor).unwrap();
-        player.civics.insert("foreign_trade".into());
-        player.technologies.insert("shipbuilding".into());
+        player.civics.insert(CivicId::ForeignTrade);
+        player.technologies.insert(TechnologyId::Shipbuilding);
         configure_policies(&mut sim)?;
 
         let game = &mut sim.game;
@@ -492,8 +493,10 @@ fn construction_probe(
         if unlocked {
             player
                 .technologies
-                .extend(rules.technologies.keys().cloned());
-            player.civics.extend(rules.civics.keys().cloned());
+                .extend(rules.technologies.keys().filter_map(|key| key.technology()));
+            player
+                .civics
+                .extend(rules.civics.keys().filter_map(|key| key.civic()));
         }
         let cities = player.cities.clone();
         assert_eq!(cities.len(), count);
@@ -791,14 +794,14 @@ fn research_triggers_probe(
                     .technologies
                     .iter()
                     .filter(|(_, item)| item.era < Era::Renaissance)
-                    .map(|(key, _)| key.clone()),
+                    .filter_map(|(key, _)| key.technology()),
             );
             player.civics.extend(
                 rules
                     .civics
                     .iter()
                     .filter(|(_, item)| item.era < Era::Renaissance)
-                    .map(|(key, _)| key.clone()),
+                    .filter_map(|(key, _)| key.civic()),
             );
             player.government = Some(GovernmentKind::MerchantRepublic);
             research_boosts::record(
@@ -943,8 +946,8 @@ fn city_yield_settlement_probe(
             )?;
         }
         let player = sim.game.players.get_mut(actor).unwrap();
-        player.research.selected = Some("pottery".into());
-        player.civic_research.selected = Some("code_of_laws".into());
+        player.research.selected = Some(ResearchKey::Technology(TechnologyId::Pottery));
+        player.civic_research.selected = Some(ResearchKey::Civic(CivicId::CodeOfLaws));
         for city in player.cities.clone() {
             sim.execute(
                 actor,

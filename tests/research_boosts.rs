@@ -1,6 +1,7 @@
 use c6_sim::model::BuildingKind;
 use c6_sim::model::ImprovementKind;
 use c6_sim::model::{DistrictKind, WonderKind};
+use c6_sim::research::{ResearchKey, membership::CivicId, membership::TechnologyId};
 #[path = "support/city_state_opening.rs"]
 mod city_state_opening;
 use c6_sim::{
@@ -35,7 +36,7 @@ fn fixture() -> (Ruleset, Game, PlayerId, CityId) {
     g.players.get_mut(actor).unwrap().cities.push(city);
     (r, g, actor, city)
 }
-fn has(r: &Ruleset, g: &Game, a: PlayerId, key: &str, civic: bool) -> bool {
+fn has(r: &Ruleset, g: &Game, a: PlayerId, key: ResearchKey, civic: bool) -> bool {
     boosts::eligible(r, g, a)
         .iter()
         .any(|b| b.key == key && b.civic == civic)
@@ -77,11 +78,11 @@ fn every_full_tree_condition_has_valid_references_and_declared_inputs() {
         );
     }
     assert!(matches!(
-        boosts::catalog::condition("future_tech", false),
+        boosts::catalog::condition(&ResearchKey::Technology(TechnologyId::FutureTech), false),
         Condition::Unavailable(_)
     ));
     assert!(matches!(
-        boosts::catalog::condition("advanced_ai", false),
+        boosts::catalog::condition(&ResearchKey::Technology(TechnologyId::AdvancedAi), false),
         Condition::ExternalOnly(_)
     ));
 }
@@ -104,23 +105,47 @@ fn captured_unique_replacements_count_in_completed_operating_districts() {
         &[BuildingKind::University],
         PlotId(1),
     );
-    assert!(has(&r, &g, a, "printing", false));
+    assert!(has(
+        &r,
+        &g,
+        a,
+        ResearchKey::Technology(TechnologyId::Printing),
+        false
+    ));
 
     g.districts
         .get_mut(d)
         .unwrap()
         .buildings
         .set_pillaged(BuildingKind::University, true);
-    assert!(!has(&r, &g, a, "printing", false));
+    assert!(!has(
+        &r,
+        &g,
+        a,
+        ResearchKey::Technology(TechnologyId::Printing),
+        false
+    ));
     g.districts
         .get_mut(d)
         .unwrap()
         .buildings
         .set_pillaged(BuildingKind::University, false);
-    assert!(has(&r, &g, a, "printing", false));
+    assert!(has(
+        &r,
+        &g,
+        a,
+        ResearchKey::Technology(TechnologyId::Printing),
+        false
+    ));
 
     g.districts.get_mut(d).unwrap().pillaged = true;
-    assert!(!has(&r, &g, a, "printing", false));
+    assert!(!has(
+        &r,
+        &g,
+        a,
+        ResearchKey::Technology(TechnologyId::Printing),
+        false
+    ));
 }
 
 #[test]
@@ -138,11 +163,29 @@ fn stock_specialty_threshold_counts_completed_installed_types_even_when_pillaged
     let data = game.districts.get_mut(harbor).unwrap();
     data.construction = ConstructionStatus::Placed;
     data.pillaged = true;
-    assert!(!has(&rules, &game, actor, "mathematics", false));
+    assert!(!has(
+        &rules,
+        &game,
+        actor,
+        ResearchKey::Technology(TechnologyId::Mathematics),
+        false
+    ));
 
     game.districts.get_mut(harbor).unwrap().construction = ConstructionStatus::Complete;
-    assert!(has(&rules, &game, actor, "mathematics", false));
-    assert!(!has(&rules, &game, actor, "civil_engineering", true));
+    assert!(has(
+        &rules,
+        &game,
+        actor,
+        ResearchKey::Technology(TechnologyId::Mathematics),
+        false
+    ));
+    assert!(!has(
+        &rules,
+        &game,
+        actor,
+        ResearchKey::Civic(CivicId::CivilEngineering),
+        true
+    ));
 
     for (offset, kind) in [
         DistrictKind::HolySite,
@@ -155,7 +198,13 @@ fn stock_specialty_threshold_counts_completed_installed_types_even_when_pillaged
     {
         district(&mut game, city, kind, &[], PlotId(4 + offset as u32));
     }
-    assert!(has(&rules, &game, actor, "civil_engineering", true));
+    assert!(has(
+        &rules,
+        &game,
+        actor,
+        ResearchKey::Civic(CivicId::CivilEngineering),
+        true
+    ));
 
     district(&mut game, city, DistrictKind::Aqueduct, &[], PlotId(8));
     let unit = game.players.get(actor).unwrap().units[0];
@@ -219,8 +268,8 @@ fn eligibility_uses_cross_player_facts_and_preserves_catalog_order() {
     let player = g.players.get_mut(actor).unwrap();
     player.religion = Some(religion);
     player.met.insert(rival);
-    player.technologies.insert("writing".into());
-    player.boosted_civics.insert("theology".into());
+    player.technologies.insert(TechnologyId::Writing);
+    player.boosted_civics.insert(CivicId::Theology);
     g.cities
         .get_mut(origin)
         .unwrap()
@@ -278,7 +327,13 @@ fn eligibility_uses_cross_player_facts_and_preserves_catalog_order() {
         .religion_followers
         .insert(religion, 2);
     boosts::record(&mut g, actor, Event::Occurred(Historical::CoalMineBuilt));
-    assert!(!has(&r, &g, actor, "steel", false));
+    assert!(!has(
+        &r,
+        &g,
+        actor,
+        ResearchKey::Technology(TechnologyId::Steel),
+        false
+    ));
     let coal = &mut g.board.plots[2];
     coal.owner = Some(actor);
     coal.resource = Some(ResourceKind::Coal);
@@ -288,15 +343,15 @@ fn eligibility_uses_cross_player_facts_and_preserves_catalog_order() {
     });
     let expected = [
         Boost {
-            key: "currency".into(),
+            key: ResearchKey::Technology(TechnologyId::Currency),
             civic: false,
         },
         Boost {
-            key: "steel".into(),
+            key: ResearchKey::Technology(TechnologyId::Steel),
             civic: false,
         },
         Boost {
-            key: "reformed_church".into(),
+            key: ResearchKey::Civic(CivicId::ReformedChurch),
             civic: true,
         },
     ];
@@ -407,7 +462,7 @@ fn stock_steel_uses_owned_improvement_creation_and_the_current_coal_mine() {
     });
     let player = sim.game.players.get_mut(actor).unwrap();
     player.units.push(ironclad);
-    player.technologies.insert("siege_tactics".into());
+    player.technologies.insert(TechnologyId::SiegeTactics);
 
     let tile = sim.game.board.get_mut(mine).unwrap();
     tile.resource = Some(ResourceKind::Coal);
@@ -429,9 +484,15 @@ fn stock_steel_uses_owned_improvement_creation_and_the_current_coal_mine() {
             .get(actor)
             .unwrap()
             .boosted_techs
-            .contains("steel")
+            .contains(&TechnologyId::Steel)
     };
-    assert!(has(&sim.rules, &sim.game, actor, "steel", false));
+    assert!(has(
+        &sim.rules,
+        &sim.game,
+        actor,
+        ResearchKey::Technology(TechnologyId::Steel),
+        false
+    ));
 
     sim.execute(actor, Command::SkipUnit { unit: ironclad })
         .unwrap();
@@ -496,7 +557,7 @@ fn stock_prior_oil_snapshots_keep_research_deposits_and_plot_knowledge() {
         pillaged: false,
     });
     let player = sim.game.players.get_mut(actor).unwrap();
-    player.technologies.insert("combustion".into());
+    player.technologies.insert(TechnologyId::Combustion);
     player.resources.insert(ResourceKind::Oil, 3);
     player.known_plots.get_mut(&plot).unwrap().resource = Some(ResourceKind::Oil);
     boosts::record(
@@ -511,7 +572,7 @@ fn stock_prior_oil_snapshots_keep_research_deposits_and_plot_knowledge() {
             .resources
             .get_mut(ResourceKind::Oil)
             .unwrap()
-            .reveal_technology = Some("combustion".into());
+            .reveal_technology = Some(TechnologyId::Combustion);
         if prior_fortification {
             for wonder in [WonderKind::Alhambra, WonderKind::MontStMichel] {
                 assert!(matches!(
@@ -530,18 +591,27 @@ fn stock_prior_oil_snapshots_keep_research_deposits_and_plot_knowledge() {
         let player = loaded.game.players.get(actor).unwrap();
         assert_eq!(player.known_plots[&plot].resource, Some(ResourceKind::Oil));
         assert_eq!(player.available_resource(ResourceKind::Oil), 3);
-        assert!(!player.boosted_techs.contains("plastics"));
+        assert!(!player.boosted_techs.contains(&TechnologyId::Plastics));
         assert_eq!(
             loaded.game.systems.research_boosts.players[&actor].counters[&Historical::OilWellBuilt],
             1
         );
 
-        assert!(grant_research(&loaded.rules, &mut loaded.game, actor, "refining", false).unwrap());
+        assert!(
+            grant_research(
+                &loaded.rules,
+                &mut loaded.game,
+                actor,
+                &ResearchKey::Technology(TechnologyId::Refining),
+                false
+            )
+            .unwrap()
+        );
         let report = loaded
             .execute(
                 actor,
                 Command::ChooseResearch {
-                    technology: "pottery".into(),
+                    technology: TechnologyId::Pottery,
                 },
             )
             .unwrap();
@@ -568,10 +638,30 @@ fn stock_ungated_improvement_boosts_count_current_owned_exact_types() {
     use c6_sim::Command;
 
     for (key, improvement, minimum, civic) in [
-        ("feudalism", ImprovementKind::Farm, 6, true),
-        ("mass_production", ImprovementKind::LumberMill, 1, false),
-        ("ballistics", ImprovementKind::Fort, 2, false),
-        ("environmentalism", ImprovementKind::SolarFarm, 2, true),
+        (
+            ResearchKey::Civic(CivicId::Feudalism),
+            ImprovementKind::Farm,
+            6,
+            true,
+        ),
+        (
+            ResearchKey::Technology(TechnologyId::MassProduction),
+            ImprovementKind::LumberMill,
+            1,
+            false,
+        ),
+        (
+            ResearchKey::Technology(TechnologyId::Ballistics),
+            ImprovementKind::Fort,
+            2,
+            false,
+        ),
+        (
+            ResearchKey::Civic(CivicId::Environmentalism),
+            ImprovementKind::SolarFarm,
+            2,
+            true,
+        ),
     ] {
         let (mut sim, actor, cities) = public_engine_with_two_cities();
         let mut plots = cities.into_iter().flat_map(|city| {

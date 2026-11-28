@@ -7,6 +7,7 @@ use c6_sim::model::CivilizationKind;
 use c6_sim::model::ImprovementKind;
 use c6_sim::model::LeaderKind;
 use c6_sim::model::PlayerCivilization;
+use c6_sim::research::{ResearchKey, membership::CivicId, membership::TechnologyId};
 use c6_sim::{
     Command, Simulator, diplomacy,
     ids::*,
@@ -271,8 +272,8 @@ fn destination_turn_credits_gold_and_culture_research_and_callback() {
     route(&mut g, a, b, u);
     g.active_player = PlayerId(1);
     for (_, p) in g.players.iter_mut() {
-        p.research.selected = Some("pottery".into());
-        p.civic_research.selected = Some("code_of_laws".into());
+        p.research.selected = Some(ResearchKey::Technology(TechnologyId::Pottery));
+        p.civic_research.selected = Some(ResearchKey::Civic(CivicId::CodeOfLaws));
     }
     let mut control_game = g.clone();
     control_game.trade_routes = Default::default();
@@ -290,7 +291,7 @@ fn destination_turn_credits_gold_and_culture_research_and_callback() {
         &sim.rules,
         &sim.game,
         c6_sim::research::ResearchKind::Civic,
-        "code_of_laws",
+        &ResearchKey::Civic(CivicId::CodeOfLaws),
     )
     .unwrap();
     let base_culture = c6_sim::query::city_yields(&control.rules, &control.game, b).culture;
@@ -302,7 +303,10 @@ fn destination_turn_credits_gold_and_culture_research_and_callback() {
             .unwrap()
             .civic_research
             .investments
-            .insert("code_of_laws".into(), (cost - base_culture - 100).max(0));
+            .insert(
+                ResearchKey::Civic(CivicId::CodeOfLaws),
+                (cost - base_culture - 100).max(0),
+            );
     }
     let before = sim.game.players.get(PlayerId(1)).unwrap().gold.cents();
     let control_before = control.game.players.get(PlayerId(1)).unwrap().gold.cents();
@@ -351,7 +355,7 @@ fn destination_turn_credits_gold_and_culture_research_and_callback() {
             .get(PlayerId(1))
             .unwrap()
             .civics
-            .contains("code_of_laws")
+            .contains(&CivicId::CodeOfLaws)
     );
     assert!(
         !control
@@ -360,7 +364,7 @@ fn destination_turn_credits_gold_and_culture_research_and_callback() {
             .get(PlayerId(1))
             .unwrap()
             .civics
-            .contains("code_of_laws")
+            .contains(&CivicId::CodeOfLaws)
     );
 }
 #[test]
@@ -394,8 +398,8 @@ fn origin_turn_settles_combined_cree_and_egypt_food() {
     improvements(&mut g, b);
     route(&mut g, a, b, u);
     for (_, p) in g.players.iter_mut() {
-        p.research.selected = Some("pottery".into());
-        p.civic_research.selected = Some("code_of_laws".into());
+        p.research.selected = Some(ResearchKey::Technology(TechnologyId::Pottery));
+        p.civic_research.selected = Some(ResearchKey::Civic(CivicId::CodeOfLaws));
     }
     let mut baseline = g.clone();
     baseline.trade_routes = Default::default();
@@ -461,7 +465,7 @@ fn establish_wisselbanken_route(
     let player = sim.game.players.get_mut(actor).unwrap();
     player
         .civics
-        .extend(["political_philosophy".into(), "diplomatic_service".into()]);
+        .extend([CivicId::PoliticalPhilosophy, CivicId::DiplomaticService]);
     player.free_configuration = true;
     sim.execute(
         actor,
@@ -533,8 +537,8 @@ fn wisselbanken_recomputes_both_route_endpoints_when_suzerainty_changes() {
     assert_wisselbanken_endpoint_yields(&sim, id, 200);
 
     let player = sim.game.players.get_mut(actor).unwrap();
-    player.research.selected = Some("pottery".into());
-    player.civic_research.selected = Some("code_of_laws".into());
+    player.research.selected = Some(ResearchKey::Technology(TechnologyId::Pottery));
+    player.civic_research.selected = Some(ResearchKey::Civic(CivicId::CodeOfLaws));
     sim.execute(
         actor,
         Command::SetProduction {

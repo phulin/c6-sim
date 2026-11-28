@@ -1,5 +1,6 @@
 use c6_sim::model::DistrictKind;
 use c6_sim::model::{CivilizationKind, LeaderKind};
+use c6_sim::research::{ResearchKey, membership::CivicId, membership::TechnologyId};
 use c6_sim::{
     Command, GameConfig, GameDifficulty, Simulator,
     civilization::CivilizationSelection,
@@ -73,21 +74,21 @@ fn deity_roles_drive_starting_rosters_combat_and_xp() {
     assert_eq!(unit_count(&hard, SECOND, "builder"), 0);
     let player = hard.players.get(FIRST).unwrap();
     assert_eq!(
-        player
-            .boosted_techs
-            .iter()
-            .map(String::as_str)
-            .collect::<Vec<_>>(),
-        ["archery", "astrology", "bronze_working"]
+        player.boosted_techs.iter().copied().collect::<Vec<_>>(),
+        [
+            TechnologyId::Archery,
+            TechnologyId::Astrology,
+            TechnologyId::BronzeWorking
+        ]
     );
     assert_eq!(
         player
             .boosted_civics
             .iter()
-            .map(String::as_str)
-            .filter(|&key| key != "foreign_trade")
+            .copied()
+            .filter(|&key| key != CivicId::ForeignTrade)
             .collect::<Vec<_>>(),
-        ["craftsmanship", "early_empire"]
+        [CivicId::Craftsmanship, CivicId::EarlyEmpire]
     );
     // First-decision publication also awards the Inspiration earned by discovery.
     assert!(hard.systems.geography.discoveries.iter().any(|discovery| {
@@ -100,7 +101,7 @@ fn deity_roles_drive_starting_rosters_combat_and_xp() {
             }
         )
     }));
-    assert!(player.boosted_civics.contains("foreign_trade"));
+    assert!(player.boosted_civics.contains(&CivicId::ForeignTrade));
     let occupied: BTreeSet<_> = player
         .units
         .iter()
@@ -325,7 +326,7 @@ fn prince_recurring_yields_apply_to_production_and_settlement() {
     sim.execute(
         FIRST,
         Command::ChooseResearch {
-            technology: "pottery".into(),
+            technology: TechnologyId::Pottery,
         },
     )
     .unwrap();
@@ -366,7 +367,7 @@ fn prince_recurring_yields_apply_to_production_and_settlement() {
     sim.execute(FIRST, Command::EndTurn).unwrap();
     for command in [
         Command::ChooseResearch {
-            technology: "pottery".into(),
+            technology: TechnologyId::Pottery,
         },
         Command::EndTurn,
     ] {
@@ -385,11 +386,17 @@ fn prince_recurring_yields_apply_to_production_and_settlement() {
         city_faith_q8 + city_faith_q8 * 8 / 100
     );
     assert_eq!(
-        player.research.invested_work("pottery").raw_q8(),
+        player
+            .research
+            .invested_work(&ResearchKey::Technology(TechnologyId::Pottery))
+            .raw_q8(),
         science_q8
     );
     assert_eq!(
-        player.civic_research.invested_work("code_of_laws").raw_q8(),
+        player
+            .civic_research
+            .invested_work(&ResearchKey::Civic(CivicId::CodeOfLaws))
+            .raw_q8(),
         culture_q8
     );
     assert_eq!(production::progress(&sim.game, city), yields.production);
@@ -406,8 +413,14 @@ fn king_builder_is_granted_once_on_the_first_completed_district() {
     let city = found_capital(&mut sim, FIRST);
     assert_eq!(unit_count(&sim.game, FIRST, "builder"), 0);
     for (tech, kind) in [
-        ("writing", DistrictKind::Campus),
-        ("astrology", DistrictKind::HolySite),
+        (
+            &ResearchKey::Technology(TechnologyId::Writing),
+            DistrictKind::Campus,
+        ),
+        (
+            &ResearchKey::Technology(TechnologyId::Astrology),
+            DistrictKind::HolySite,
+        ),
     ] {
         grant_research(&rules, &mut sim.game, FIRST, tech, false).unwrap();
         sim.game.cities.get_mut(city).unwrap().population = 4;
@@ -495,8 +508,8 @@ fn camp_reward_follows_the_human_seat_and_game_speed() {
     };
     for (_, player) in sim.game.players.iter_mut() {
         if player.kind == PlayerKind::Major {
-            player.research.selected = Some("pottery".into());
-            player.civic_research.selected = Some("code_of_laws".into());
+            player.research.selected = Some(ResearchKey::Technology(TechnologyId::Pottery));
+            player.civic_research.selected = Some(ResearchKey::Civic(CivicId::CodeOfLaws));
         }
     }
     while sim.game.players.get(sim.game.active_player).unwrap().kind != PlayerKind::Barbarian {

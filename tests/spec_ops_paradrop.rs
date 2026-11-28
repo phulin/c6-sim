@@ -1,5 +1,6 @@
 use c6_sim::model::DistrictKind;
 use c6_sim::model::ImprovementKind;
+use c6_sim::research::membership::CivicId;
 use c6_sim::{
     Command, MovementPoints, Simulator,
     action_space::{ActionFamily, Availability},
@@ -290,7 +291,7 @@ fn visible_terrain_borders_and_launch_zone_of_control_have_distinct_rules() {
         .get_mut(OTHER)
         .unwrap()
         .civics
-        .insert("early_empire".into());
+        .insert(CivicId::EarlyEmpire);
     show_all(&mut sim);
     allowed(&sim, unit, SEVEN_WRAPPED, false);
 

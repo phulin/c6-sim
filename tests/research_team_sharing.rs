@@ -1,5 +1,6 @@
 use c6_sim::model::CivilizationKind;
 use c6_sim::model::LeaderKind;
+use c6_sim::research::{ResearchKey, membership::CivicId, membership::TechnologyId};
 use std::sync::Arc;
 
 use c6_sim::{
@@ -46,7 +47,7 @@ fn join_team(sim: &mut Simulator, ids: &[PlayerId]) {
     }
 }
 
-fn completion_actors(sim: &Simulator, kind: ResearchKind, key: &str) -> Vec<PlayerId> {
+fn completion_actors(sim: &Simulator, kind: ResearchKind, key: &ResearchKey) -> Vec<PlayerId> {
     sim.game
         .flow
         .pending_events
@@ -71,7 +72,7 @@ fn grant_shares_with_living_teammates_regardless_of_contact_or_prerequisites() {
     let boosted = PlayerId(4);
     let ally = PlayerId(5);
     let city_state = PlayerId(6);
-    let key = "archery";
+    let key = &ResearchKey::Technology(TechnologyId::Archery);
     join_team(
         &mut sim,
         &[ACTOR, teammate, defeated, known, boosted, city_state],
@@ -82,7 +83,7 @@ fn grant_shares_with_living_teammates_regardless_of_contact_or_prerequisites() {
         .get_mut(known)
         .unwrap()
         .technologies
-        .insert(key.into());
+        .insert(key.technology().unwrap());
     sim.game.players.get_mut(ally).unwrap().team = Some(2);
     sim.game.systems.diplomacy.alliances.insert(
         Diplomacy::key(ACTOR, ally),
@@ -118,7 +119,7 @@ fn grant_shares_with_living_teammates_regardless_of_contact_or_prerequisites() {
     }
     assert_eq!(completion_actors(&sim, Technology, key), [ACTOR]);
 
-    let key = "astrology";
+    let key = &ResearchKey::Technology(TechnologyId::Astrology);
     sim.game.players.get_mut(ACTOR).unwrap().team = None;
     sim.game.players.get_mut(teammate).unwrap().team = None;
     assert!(grant_research(&sim.rules, &mut sim.game, ACTOR, key, false).unwrap());
@@ -129,7 +130,7 @@ fn grant_shares_with_living_teammates_regardless_of_contact_or_prerequisites() {
 fn earned_civic_completion_credits_teammates_inspiration_and_lifetime_culture() {
     let mut sim = simulator(3);
     let teammate = PlayerId(1);
-    let key = "craftsmanship";
+    let key = &ResearchKey::Civic(CivicId::Craftsmanship);
     join_team(&mut sim, &[ACTOR, teammate]);
     let era = sim
         .game
@@ -140,7 +141,16 @@ fn earned_civic_completion_credits_teammates_inspiration_and_lifetime_culture() 
         .or_default();
     era.age = Age::Golden;
     era.dedications.insert(Dedication::PenBrushVoice);
-    assert!(grant_research(&sim.rules, &mut sim.game, ACTOR, "code_of_laws", true).unwrap());
+    assert!(
+        grant_research(
+            &sim.rules,
+            &mut sim.game,
+            ACTOR,
+            &ResearchKey::Civic(CivicId::CodeOfLaws),
+            true
+        )
+        .unwrap()
+    );
     let price = research::full_cost(&sim.rules, &sim.game, Civic, key).unwrap();
     let previous = sim
         .game
@@ -151,7 +161,7 @@ fn earned_civic_completion_credits_teammates_inspiration_and_lifetime_culture() 
         .copied()
         .unwrap_or_default();
 
-    research::select(&sim.rules, &mut sim.game, ACTOR, Civic, key.into()).unwrap();
+    research::select(&sim.rules, &mut sim.game, ACTOR, Civic, *key).unwrap();
     research::credit_income(&sim.rules, &mut sim.game, ACTOR, Civic, price).unwrap();
 
     let player = sim.game.players.get(teammate).unwrap();
@@ -172,15 +182,24 @@ fn boosts_that_finish_research_publish_nested_completions_in_replay_order() {
     let first = PlayerId(1);
     let second = PlayerId(2);
     let city_state = PlayerId(4);
-    let key = "archery";
-    assert!(grant_research(&sim.rules, &mut sim.game, first, "animal_husbandry", false).unwrap());
-    research::select(&sim.rules, &mut sim.game, first, Technology, key.into()).unwrap();
+    let key = &ResearchKey::Technology(TechnologyId::Archery);
+    assert!(
+        grant_research(
+            &sim.rules,
+            &mut sim.game,
+            first,
+            &ResearchKey::Technology(TechnologyId::AnimalHusbandry),
+            false
+        )
+        .unwrap()
+    );
+    research::select(&sim.rules, &mut sim.game, first, Technology, *key).unwrap();
     let price = research::full_cost(&sim.rules, &sim.game, Technology, key).unwrap();
     research::credit_income(&sim.rules, &mut sim.game, first, Technology, price - 1).unwrap();
     let player = sim.game.players.get(second).unwrap();
     assert!(!Technology.available(&sim.rules, &sim.game, player, key));
     let player = sim.game.players.get_mut(second).unwrap();
-    player.research.investments.insert(key.into(), price - 1);
+    player.research.investments.insert(*key, price - 1);
     join_team(&mut sim, &[ACTOR, first, second]);
     assert!(grant_research(&sim.rules, &mut sim.game, ACTOR, key, false).unwrap());
     assert_eq!(
@@ -207,7 +226,7 @@ fn boosts_that_finish_research_publish_nested_completions_in_replay_order() {
             .execute(
                 ACTOR,
                 Command::ChooseResearch {
-                    technology: "mining".into(),
+                    technology: TechnologyId::Mining,
                 },
             )
             .unwrap();
@@ -236,22 +255,39 @@ fn absent_boost_rows_only_mark_the_one_time_trigger() {
     let recipient = PlayerId(1);
     let defeated_donor = PlayerId(2);
     let city_state_donor = PlayerId(3);
-    let custom_key = "custom_research";
+    let custom_key = &ResearchKey::Technology(TechnologyId::Mining);
     let rules = Arc::make_mut(&mut sim.rules);
-    rules
-        .technologies
-        .insert(custom_key.into(), rules.technologies["pottery"].clone());
+    rules.technologies.insert(
+        *custom_key,
+        rules.technologies[&ResearchKey::Technology(TechnologyId::Pottery)].clone(),
+    );
     join_team(&mut sim, &[recipient, defeated_donor, city_state_donor]);
     sim.game.players.get_mut(defeated_donor).unwrap().alive = false;
 
     let culture = sim.game.systems.culture.lifetime_culture.clone();
     let moment_count = sim.game.systems.environment.events.len();
     for (donor, key, kind) in [
-        (city_state_donor, "pottery", Technology),
+        (
+            city_state_donor,
+            &ResearchKey::Technology(TechnologyId::Pottery),
+            Technology,
+        ),
         (defeated_donor, custom_key, Technology),
-        (defeated_donor, "code_of_laws", Civic),
-        (city_state_donor, "future_tech", Technology),
-        (city_state_donor, "future_civic", Civic),
+        (
+            defeated_donor,
+            &ResearchKey::Civic(CivicId::CodeOfLaws),
+            Civic,
+        ),
+        (
+            city_state_donor,
+            &ResearchKey::Technology(TechnologyId::FutureTech),
+            Technology,
+        ),
+        (
+            city_state_donor,
+            &ResearchKey::Civic(CivicId::FutureCivic),
+            Civic,
+        ),
     ] {
         assert!(grant_research(&sim.rules, &mut sim.game, donor, key, kind.is_civic()).unwrap());
         let player = sim.game.players.get(recipient).unwrap();
@@ -266,6 +302,6 @@ fn absent_boost_rows_only_mark_the_one_time_trigger() {
     let snapshot = sim.snapshot_json().unwrap();
     let replay = Simulator::from_snapshot_json(sim.rules.clone(), &snapshot).unwrap();
     let player = replay.game.players.get(recipient).unwrap();
-    assert!(Technology.boosted(player, "future_tech"));
-    assert!(Civic.boosted(player, "future_civic"));
+    assert!(Technology.boosted(player, &ResearchKey::Technology(TechnologyId::FutureTech)));
+    assert!(Civic.boosted(player, &ResearchKey::Civic(CivicId::FutureCivic)));
 }

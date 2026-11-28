@@ -1,5 +1,6 @@
 use super::*;
 use crate::model::ResourceKind;
+use crate::research::membership::TechnologyId;
 
 const Q8: i64 = 256;
 
@@ -205,7 +206,10 @@ pub(crate) fn record_carbon_use(
     let mut weighted_q8 = raw_q8;
     if usage == CarbonUsage::Unit {
         weighted_q8 /= 2;
-        if player.technologies.contains("advanced_power_cells") {
+        if player
+            .technologies
+            .contains(&TechnologyId::AdvancedPowerCells)
+        {
             raw_q8 /= 2;
             weighted_q8 /= 2;
         }

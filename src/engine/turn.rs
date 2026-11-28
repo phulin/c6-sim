@@ -402,14 +402,7 @@ fn begin_activation(
         return true;
     }
     if actor_alive {
-        settle_opening_readiness(
-            rules,
-            game,
-            actor,
-            &early_aircraft,
-            events,
-            compiled.map(|(research, _)| research),
-        );
+        settle_opening_readiness(rules, game, actor, &early_aircraft, events);
         if game.world.winner.is_none() {
             war_score::decay_at_targets_activation(rules, game, actor);
             if game.players.get(actor).unwrap().kind == PlayerKind::CityState {
@@ -542,7 +535,6 @@ fn settle_opening_readiness(
     actor: PlayerId,
     early_aircraft: &BTreeSet<UnitId>,
     events: &mut Vec<String>,
-    research: Option<&Compiled>,
 ) {
     events.extend(crate::espionage::settle_opening_operations(
         rules, game, actor,
@@ -552,12 +544,7 @@ fn settle_opening_readiness(
     ready_player(rules, game, actor, early_aircraft);
     crate::npc::free_cities::activate(rules, game, actor);
     if crate::npc::barbarian(game) == Some(actor) {
-        let domains = research.map(Compiled::domains);
-        events.extend(crate::npc::begin_scout_activation(
-            rules,
-            game,
-            domains.as_ref(),
-        ));
+        events.extend(crate::npc::begin_scout_activation(rules, game));
         settle_semantic_effects(rules, game, events);
         if crate::npc::scout_birth_sight_pending(game) {
             crate::visibility::refresh_visibility_for_owners(
@@ -580,8 +567,13 @@ fn settle_personal_era(rules: &Ruleset, game: &mut Game, actor: PlayerId) {
     player.era = player
         .technologies
         .iter()
-        .filter_map(|key| rules.technologies.get(key))
-        .chain(player.civics.iter().filter_map(|key| rules.civics.get(key)))
+        .filter_map(|key| rules.technologies.get(&(*key).into()))
+        .chain(
+            player
+                .civics
+                .iter()
+                .filter_map(|key| rules.civics.get(&(*key).into())),
+        )
         .map(|definition| definition.era)
         .fold(minimum, Era::max);
     if player.era != previous

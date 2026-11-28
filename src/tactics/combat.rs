@@ -1,6 +1,7 @@
 //! Conditional promotion effects and support auras. All queries are pure.
 use super::*;
 use crate::model::ImprovementKind;
+use crate::research::membership::TechnologyId;
 use PromotionId::*;
 /// The method used by the initiating side, shared by both sides of an encounter.
 /// Unit promotion class is separate: naval ranged fire is Ranged, not Bombard.
@@ -106,10 +107,14 @@ pub(crate) fn combat_modifier_at(
             ctx.attacking
                 && ctx.method == AttackMethod::Ranged
                 && ctx.city().is_some()
-                && p.technologies.contains("advanced_power_cells"),
+                && p.technologies
+                    .contains(&crate::research::membership::TechnologyId::AdvancedPowerCells),
         ) * 30
             + i32::from(
-                !ctx.attacking && (land || sea) && p.technologies.contains("smart_materials"),
+                !ctx.attacking
+                    && (land || sea)
+                    && p.technologies
+                        .contains(&crate::research::membership::TechnologyId::SmartMaterials),
             ) * 10
     } else {
         0
@@ -319,7 +324,12 @@ pub(crate) fn intrinsic_movement_bonus(
     definition: Option<&UnitDef>,
     promotions: Option<&PromotionSet>,
 ) -> i32 {
-    let gdr = i32::from(gdr_has_technology(game, owner, definition, "cybernetics")) * 3;
+    let gdr = i32::from(gdr_has_technology(
+        game,
+        owner,
+        definition,
+        TechnologyId::Cybernetics,
+    )) * 3;
     [
         Commando,
         Redeploy,
@@ -561,7 +571,9 @@ pub fn site_wall_multiplier(
     {
         return 100;
     }
-    if method == AttackMethod::Ranged && gdr_upgrade(rules, game, id, "advanced_power_cells") {
+    if method == AttackMethod::Ranged
+        && gdr_upgrade(rules, game, id, TechnologyId::AdvancedPowerCells)
+    {
         return 100;
     }
     if !matches!(u.kind.as_str(), "nihang" | "warrior_monk")
@@ -652,11 +664,10 @@ pub fn wall_level(game: &Game, city: CityId) -> u8 {
     let Some(c) = game.cities.get(city) else {
         return 0;
     };
-    if game
-        .players
-        .get(c.owner)
-        .is_some_and(|p| p.technologies.contains("steel"))
-    {
+    if game.players.get(c.owner).is_some_and(|p| {
+        p.technologies
+            .contains(&crate::research::membership::TechnologyId::Steel)
+    }) {
         return 4;
     }
     c.districts
@@ -852,7 +863,7 @@ pub fn ignores_wounded_penalty(game: &Game, id: UnitId) -> bool {
     has_id(game, id, Sanjo)
 }
 
-pub fn gdr_upgrade(rules: &Ruleset, game: &Game, id: UnitId, technology: &str) -> bool {
+pub fn gdr_upgrade(rules: &Ruleset, game: &Game, id: UnitId, technology: TechnologyId) -> bool {
     game.units.get(id).is_some_and(|u| {
         gdr_has_technology(game, u.owner, rules.units.get_kind(&u.kind), technology)
     })
@@ -862,13 +873,13 @@ fn gdr_has_technology(
     game: &Game,
     owner: PlayerId,
     definition: Option<&UnitDef>,
-    technology: &str,
+    technology: TechnologyId,
 ) -> bool {
     definition.is_some_and(|d| d.class == UnitClass::GiantDeathRobot)
         && game
             .players
             .get(owner)
-            .is_some_and(|p| p.technologies.contains(technology))
+            .is_some_and(|p| p.technologies.contains(&technology))
 }
 
 pub fn anti_air_defense_bonus(game: &Game, id: UnitId) -> i32 {

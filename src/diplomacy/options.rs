@@ -3,6 +3,7 @@ use super::*;
 use crate::model::CivilizationKind;
 use crate::model::GovernmentKind;
 use crate::model::ResourceKind;
+use crate::research::membership::{CivicId, TechnologyId};
 use crate::{
     action_space::{
         ActionFamily, Amount, Availability, DealOptions, Family, JointWarOption, Knowledge,
@@ -178,7 +179,7 @@ impl PeerFacts<'_> {
         rules: &Ruleset,
         cause: CasusBelli,
         pact_locked: impl FnOnce() -> bool,
-        own_civic: Option<&str>,
+        own_civic: Option<CivicId>,
         broken_promise: impl FnOnce() -> bool,
         golden_war: impl FnOnce() -> bool,
     ) -> Option<Admission> {
@@ -191,7 +192,7 @@ impl PeerFacts<'_> {
             || self.kind == PlayerKind::CityState && cause != CasusBelli::Surprise
             || own_civic
                 .or(cause.civic())
-                .is_some_and(|key| !self.player.civics.contains(key))
+                .is_some_and(|key| !self.player.civics.contains(&key))
         {
             return None;
         }
@@ -322,7 +323,10 @@ fn relationship_families(
         for embassy in [false, true] {
             if mission_available(
                 facts.player.gold.spendable_cents(),
-                facts.player.civics.contains("diplomatic_service"),
+                facts
+                    .player
+                    .civics
+                    .contains(&crate::research::membership::CivicId::DiplomaticService),
                 mission,
                 embassy,
             ) {
@@ -366,13 +370,15 @@ fn quest_candidates<'a>(
     rules
         .technologies
         .keys()
-        .flat_map(|k| {
-            [
-                Quest::Research(k.clone()),
-                Quest::BoostTechnology(k.clone()),
-            ]
-        })
-        .chain(rules.civics.keys().cloned().map(Quest::BoostCivic))
+        .filter_map(|key| key.technology())
+        .flat_map(|id| [Quest::Research(id), Quest::BoostTechnology(id)])
+        .chain(
+            rules
+                .civics
+                .keys()
+                .filter_map(|key| key.civic())
+                .map(Quest::BoostCivic),
+        )
         .chain(rules.districts.keys().map(Quest::ConstructDistrict))
         .chain(rules.units.keys().cloned().map(Quest::TrainUnit))
         .chain(
@@ -383,10 +389,8 @@ fn quest_candidates<'a>(
         .chain([Quest::TradeRoute, Quest::ConvertReligion])
         .chain(nearby_quest_outposts(game, actor))
         .filter(|quest| match quest {
-            Quest::BoostTechnology(key) => {
-                key != crate::research::ResearchKind::Technology.repeatable_key()
-            }
-            Quest::BoostCivic(key) => key != crate::research::ResearchKind::Civic.repeatable_key(),
+            Quest::BoostTechnology(key) => *key != TechnologyId::FutureTech,
+            Quest::BoostCivic(key) => *key != CivicId::FutureCivic,
             _ => true,
         })
 }
@@ -529,7 +533,12 @@ fn set_relationship_terms<'a>(
     let declared_friends = facts.permanent_alliance || relation.friendship;
     give.friendship = !declared_friends && !relation.alliance;
     receive.friendship = give.friendship;
-    if declared_friends && !relation.alliance && player.civics.contains("civil_service") {
+    if declared_friends
+        && !relation.alliance
+        && player
+            .civics
+            .contains(&crate::research::membership::CivicId::CivilService)
+    {
         let active: Vec<_> = alliances
             .filter(|a| a.until > facts.turn)
             .map(|a| a.kind)
@@ -542,16 +551,25 @@ fn set_relationship_terms<'a>(
         receive.alliances = kinds;
     }
     // Counterpart civics and affordability remain conditional.
-    if player.civics.contains("early_empire") && !relation.alliance {
+    if player
+        .civics
+        .contains(&crate::research::membership::CivicId::EarlyEmpire)
+        && !relation.alliance
+    {
         give.open_borders = !border_treaties[0];
         receive.open_borders = !border_treaties[1];
     }
-    let service = player.civics.contains("diplomatic_service");
+    let service = player
+        .civics
+        .contains(&crate::research::membership::CivicId::DiplomaticService);
     give.delegation = mission_available(player.gold.spendable_cents(), service, missions[0], false);
     give.embassy = mission_available(player.gold.spendable_cents(), service, missions[0], true);
     receive.delegation = missions[1].is_none();
     receive.embassy = missions[1].is_none_or(|m| !m.embassy);
-    if player.civics.contains("foreign_trade") {
+    if player
+        .civics
+        .contains(&crate::research::membership::CivicId::ForeignTrade)
+    {
         give.joint_wars = joint_wars();
         receive.joint_wars = give.joint_wars.clone();
     }

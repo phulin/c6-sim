@@ -1,6 +1,7 @@
-use c6_sim::model::ProjectKind;
 use c6_sim::model::DistrictKind;
+use c6_sim::model::ProjectKind;
 use c6_sim::religion::BeliefId;
+use c6_sim::research::{ResearchKey, membership::CivicId, membership::TechnologyId};
 use c6_sim::{
     congress::{Enactment, Resolution, Side, Target},
     diplomacy,
@@ -17,8 +18,16 @@ use std::sync::Arc;
 
 fn fixture(speed: GameSpeed) -> (Simulator, PlayerId, CityId) {
     let mut rules = Ruleset::stock();
-    rules.technologies.get_mut("pottery").unwrap().cost = 1_000_000;
-    rules.civics.get_mut("code_of_laws").unwrap().cost = 1_000_000;
+    rules
+        .technologies
+        .get_mut(&ResearchKey::Technology(TechnologyId::Pottery))
+        .unwrap()
+        .cost = 1_000_000;
+    rules
+        .civics
+        .get_mut(&ResearchKey::Civic(CivicId::CodeOfLaws))
+        .unwrap()
+        .cost = 1_000_000;
     let game = new_game(
         &rules,
         GameConfig {
@@ -42,8 +51,8 @@ fn fixture(speed: GameSpeed) -> (Simulator, PlayerId, CityId) {
         .iter_mut()
         .filter(|(_, player)| player.kind == PlayerKind::Major)
     {
-        player.research.selected = Some("pottery".into());
-        player.civic_research.selected = Some("code_of_laws".into());
+        player.research.selected = Some(ResearchKey::Technology(TechnologyId::Pottery));
+        player.civic_research.selected = Some(ResearchKey::Civic(CivicId::CodeOfLaws));
     }
     let city = sim.game.players.get(actor).unwrap().cities[0];
     (sim, actor, city)
@@ -135,8 +144,8 @@ fn found_nearby_city(sim: &mut Simulator, owner: PlayerId, source: CityId) -> Ci
     );
     sim.execute(owner, command).unwrap();
     let player = sim.game.players.get_mut(owner).unwrap();
-    player.research.selected = Some("pottery".into());
-    player.civic_research.selected = Some("code_of_laws".into());
+    player.research.selected = Some(ResearchKey::Technology(TechnologyId::Pottery));
+    player.civic_research.selected = Some(ResearchKey::Civic(CivicId::CodeOfLaws));
     player.cities[0]
 }
 
@@ -254,10 +263,18 @@ fn district_project_conversion_is_paid_at_the_following_owner_activation() {
             (
                 p.gold.cents() - c.gold.cents(),
                 p.faith.hundredths() - c.faith.hundredths(),
-                p.research.invested_work("pottery").raw_q8()
-                    - c.research.invested_work("pottery").raw_q8(),
-                p.civic_research.invested_work("code_of_laws").raw_q8()
-                    - c.civic_research.invested_work("code_of_laws").raw_q8(),
+                p.research
+                    .invested_work(&ResearchKey::Technology(TechnologyId::Pottery))
+                    .raw_q8()
+                    - c.research
+                        .invested_work(&ResearchKey::Technology(TechnologyId::Pottery))
+                        .raw_q8(),
+                p.civic_research
+                    .invested_work(&ResearchKey::Civic(CivicId::CodeOfLaws))
+                    .raw_q8()
+                    - c.civic_research
+                        .invested_work(&ResearchKey::Civic(CivicId::CodeOfLaws))
+                        .raw_q8(),
             )
         };
         assert_eq!(income_difference(&sim, &control), (0, 0, 0, 0), "{key}");
@@ -286,7 +303,6 @@ fn district_project_conversion_is_paid_at_the_following_owner_activation() {
     }
 }
 
-
 #[test]
 fn district_project_floors_research_before_quick_speed_and_awards_whole_points() {
     let (mut sim, actor, city) = fixture(GameSpeed::Quick);
@@ -300,7 +316,13 @@ fn district_project_floors_research_before_quick_speed_and_awards_whole_points()
     select(&mut sim, actor, city, item.clone());
 
     let player = sim.game.players.get_mut(actor).unwrap();
-    player.civics = sim.rules.civics.keys().take(15).cloned().collect();
+    player.civics = sim
+        .rules
+        .civics
+        .keys()
+        .take(15)
+        .filter_map(|key| key.civic())
+        .collect();
     player.civic_research.selected = None;
     assert_eq!(
         query::production_cost_in_city(&sim.rules, &sim.game, city, &item),
@@ -370,7 +392,11 @@ fn festival_rewards_follow_patronage_and_overflow_starts_the_next_copy() {
     assert_eq!(p.great_people_points[c6_sim::culture::Class::Artist], 1_000);
     assert_eq!(p.great_people_points[c6_sim::culture::Class::Musician], 500);
     assert_eq!(p.faith.hundredths(), before_faith);
-    assert_eq!(p.civic_research.invested("code_of_laws"), 0);
+    assert_eq!(
+        p.civic_research
+            .invested(&ResearchKey::Civic(CivicId::CodeOfLaws)),
+        0
+    );
     let c = sim.game.cities.get(city).unwrap();
     assert_eq!(c.completed_projects[&key], 1);
     assert_eq!(c.production.as_ref(), Some(&item));
@@ -562,9 +588,12 @@ fn bread_and_circuses_project_discovery_cost_and_repeatable_completion() {
         };
         assert_eq!(cost(&sim), 7_500);
         let player = sim.game.players.get_mut(actor).unwrap();
-        player
-            .technologies
-            .extend(sim.rules.technologies.keys().cloned());
+        player.technologies.extend(
+            sim.rules
+                .technologies
+                .keys()
+                .filter_map(|key| key.technology()),
+        );
         player.research.selected = None;
         assert_eq!(cost(&sim), 112_500);
 

@@ -4,6 +4,7 @@ use c6_sim::model::PolicyKind;
 use c6_sim::model::LeaderKind;
 use c6_sim::model::PlayerCivilization;
 use c6_sim::model::ResourceKind;
+use c6_sim::research::{ResearchKey, membership::CivicId, membership::TechnologyId};
 #[path = "support/vegetation.rs"]
 mod vegetation_fixture;
 use c6_sim::{
@@ -201,8 +202,8 @@ fn stock_outpost_placement_uses_gameplay_rng_in_the_barbarian_activation() {
         .unwrap();
     for (_, player) in game.players.iter_mut() {
         if player.kind == PlayerKind::Major {
-            player.research.selected = Some("pottery".into());
-            player.civic_research.selected = Some("code_of_laws".into());
+            player.research.selected = Some(ResearchKey::Technology(TechnologyId::Pottery));
+            player.civic_research.selected = Some(ResearchKey::Civic(CivicId::CodeOfLaws));
         }
     }
     let mut sim = Simulator { rules, game };
@@ -273,7 +274,7 @@ fn survey_increases_the_guaranteed_recon_village_award() {
         let mut sim = blank();
         let actor = PlayerId(0);
         let p = sim.game.players.get_mut(actor).unwrap();
-        p.civics.insert("code_of_laws".into());
+        p.civics.insert(CivicId::CodeOfLaws);
         p.free_configuration = true;
         sim.execute(
             actor,
@@ -712,7 +713,7 @@ fn grant_shipbuilding(sim: &mut Simulator) {
         .get_mut(PlayerId(0))
         .unwrap()
         .technologies
-        .extend(["sailing", "shipbuilding"].map(str::to_owned));
+        .extend([TechnologyId::Sailing, TechnologyId::Shipbuilding]);
 }
 
 #[test]
@@ -734,7 +735,11 @@ fn stock_infantry_raid_spawns_warriors_and_advances_to_swordsmen() {
         .get_mut(PlayerId(0))
         .unwrap()
         .technologies
-        .extend(["mining", "bronze_working", "iron_working"].map(str::to_owned));
+        .extend([
+            TechnologyId::Mining,
+            TechnologyId::BronzeWorking,
+            TechnologyId::IronWorking,
+        ]);
     rng.gameplay.below(6).unwrap(); // Mining removes itself and unlocks Masonry and the Wheel.
     let selected = rng.gameplay.below(5).unwrap() as usize; // Iron Working removes itself.
     for offset in 3..=5 {
@@ -754,15 +759,15 @@ fn stock_infantry_raid_spawns_warriors_and_advances_to_swordsmen() {
         .unwrap()
         .1;
     let candidates = [
-        "pottery",
-        "animal_husbandry",
-        "astrology",
-        "masonry",
-        "wheel",
+        TechnologyId::Pottery,
+        TechnologyId::AnimalHusbandry,
+        TechnologyId::Astrology,
+        TechnologyId::Masonry,
+        TechnologyId::Wheel,
     ];
     assert_eq!(
-        barbarian.research.selected.as_deref(),
-        Some(candidates[selected])
+        barbarian.research.selected.as_ref(),
+        Some(&candidates[selected].into())
     );
 }
 
@@ -847,8 +852,8 @@ fn saved_raid_keeps_due_round_and_consumes_a_blocked_slot() {
     grant_shipbuilding(&mut sim);
     for (_, player) in sim.game.players.iter_mut() {
         if player.kind == PlayerKind::Major {
-            player.research.selected = Some("pottery".into());
-            player.civic_research.selected = Some("code_of_laws".into());
+            player.research.selected = Some(ResearchKey::Technology(TechnologyId::Pottery));
+            player.civic_research.selected = Some(ResearchKey::Civic(CivicId::CodeOfLaws));
         }
     }
     sim.execute(
@@ -989,7 +994,7 @@ fn reported_mounted_raid_uses_skirmishers_after_machinery_unlocks() {
         .get_mut(PlayerId(0))
         .unwrap()
         .technologies
-        .insert("archery".into());
+        .insert(TechnologyId::Archery);
     rng.gameplay.below(6).unwrap(); // Archery makes Horseback Riding available.
     for offset in 1..=4 {
         sim.game.turn = report_turn + offset;
@@ -1011,7 +1016,7 @@ fn reported_mounted_raid_uses_skirmishers_after_machinery_unlocks() {
         .get_mut(PlayerId(0))
         .unwrap()
         .technologies
-        .insert("machinery".into());
+        .insert(TechnologyId::Machinery);
     rng.gameplay.below(7).unwrap(); // Machinery makes Printing available.
     sim.game.turn = report_turn + 5;
     npc::on_round(&sim.rules, &mut sim.game);
@@ -1039,7 +1044,7 @@ fn mounted_raid_keeps_mobile_ranged_class_without_a_horse_archer() {
         .get_mut(PlayerId(0))
         .unwrap()
         .technologies
-        .insert("machinery".into());
+        .insert(TechnologyId::Machinery);
     for _ in 0..3 {
         sim.game.turn += 2;
         npc::on_round(&sim.rules, &mut sim.game);
@@ -1095,8 +1100,11 @@ fn mounted_wave_uses_generated_raiders_and_progresses_as_majors_research() {
         if index == 2 {
             for game in [&mut sim.game, &mut replay.game] {
                 let researched = &mut game.players.get_mut(actor).unwrap().technologies;
-                researched
-                    .extend(["animal_husbandry", "archery", "horseback_riding"].map(str::to_owned));
+                researched.extend([
+                    TechnologyId::AnimalHusbandry,
+                    TechnologyId::Archery,
+                    TechnologyId::HorsebackRiding,
+                ]);
             }
             rng.gameplay.below(5).unwrap(); // Animal Husbandry opens Archery.
             rng.gameplay.below(5).unwrap(); // Archery opens Horseback Riding.
@@ -1400,7 +1408,7 @@ fn early_village_pool_filters_unavailable_effects_and_credits_named_boosts() {
                 assert_eq!(keys.len(), 1);
                 let player = game.players.get(actor).unwrap();
                 assert!(player.boosted_techs.contains(&keys[0]));
-                assert!(player.research.invested(&keys[0]) > 0);
+                assert!(player.research.invested(&keys[0].into()) > 0);
             }
             Reward::Faith(_)
             | Reward::Technology(_)
@@ -1578,8 +1586,8 @@ fn captured_unit_at(sim: &Simulator, owner: PlayerId, kind: &str, plot: PlotId) 
 fn next_barbarian_activation(sim: &mut Simulator, barbarian: PlayerId) {
     for id in [PlayerId(0), PlayerId(1), barbarian] {
         let player = sim.game.players.get_mut(id).unwrap();
-        player.research.selected = Some("pottery".into());
-        player.civic_research.selected = Some("code_of_laws".into());
+        player.research.selected = Some(ResearchKey::Technology(TechnologyId::Pottery));
+        player.civic_research.selected = Some(ResearchKey::Civic(CivicId::CodeOfLaws));
     }
     assert_eq!(sim.game.active_player, barbarian);
     next_round_barbarian_activation(sim);
@@ -1724,8 +1732,8 @@ fn barbarian_captive_safety_prefers_spending_movement_and_avoids_fallout() {
     let mut sim = blank();
     let barbarians = barbarian(&mut sim.game);
     let player = sim.game.players.get_mut(barbarians).unwrap();
-    player.research.selected = Some("pottery".into());
-    player.civic_research.selected = Some("code_of_laws".into());
+    player.research.selected = Some(ResearchKey::Technology(TechnologyId::Pottery));
+    player.civic_research.selected = Some(ResearchKey::Civic(CivicId::CodeOfLaws));
     let origin = PlotId(100);
     let flat = PlotId(124);
     let hill = PlotId(101);

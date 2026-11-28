@@ -4,6 +4,7 @@ use c6_sim::model::DistrictKind;
 use c6_sim::model::ImprovementKind;
 use c6_sim::model::LeaderKind;
 use c6_sim::model::PlayerCivilization;
+use c6_sim::research::{membership::CivicId, membership::TechnologyId};
 #[path = "support/policy_configuration.rs"]
 mod configuration_fixture;
 use c6_sim::{
@@ -88,9 +89,13 @@ fn fixture_with_rules(rules: Ruleset) -> (Simulator, CityId, UnitId, PlotId) {
     sim.game.players.get_mut(actor).unwrap().units.push(builder);
     for (_, p) in sim.game.players.iter_mut() {
         p.gold.set_cents(100_000);
-        p.technologies
-            .extend(["animal_husbandry", "mining", "sailing", "irrigation"].map(String::from));
-        p.civics.insert("early_empire".into());
+        p.technologies.extend([
+            TechnologyId::AnimalHusbandry,
+            TechnologyId::Mining,
+            TechnologyId::Sailing,
+            TechnologyId::Irrigation,
+        ]);
+        p.civics.insert(CivicId::EarlyEmpire);
     }
     for id in 0..4 {
         sim.game.players.get_mut(PlayerId(id)).unwrap().met =
@@ -279,14 +284,14 @@ fn metadata_terrain_pillage_capture_reveal_and_covered_sources() {
         .resources
         .get_mut(ResourceKind::Amber)
         .unwrap()
-        .reveal_technology = Some("radio".into());
+        .reveal_technology = Some(TechnologyId::Radio);
     assert_eq!(copies(&sim, 1, ResourceKind::Amber), 0);
     sim.game
         .players
         .get_mut(PlayerId(1))
         .unwrap()
         .technologies
-        .insert("radio".into());
+        .insert(TechnologyId::Radio);
     assert_eq!(copies(&sim, 1, ResourceKind::Amber), 1);
 }
 fn tile_mut(sim: &mut Simulator, plot: PlotId) -> &mut Plot {

@@ -2,6 +2,7 @@ use c6_sim::model::BuildingKind;
 use c6_sim::model::ImprovementKind;
 use c6_sim::model::PlayerCivilization;
 use c6_sim::model::{DistrictKind, WonderKind};
+use c6_sim::research::{ResearchKey, membership::CivicId, membership::TechnologyId};
 use c6_sim::{
     action_space::Availability,
     content::stock_ruleset,
@@ -160,7 +161,7 @@ fn offers_require_acceptance_and_gold_outlasts_quick_open_borders() {
             .get_mut(actor)
             .unwrap()
             .civics
-            .insert("early_empire".into());
+            .insert(CivicId::EarlyEmpire);
     }
     act(
         &rules,
@@ -533,7 +534,7 @@ fn citystate_quest_completion_awards_exactly_one_envoy() {
         cs,
         Command::IssueQuest {
             target: a,
-            quest: d::Quest::Research(tech.clone()),
+            quest: d::Quest::Research(tech.technology().unwrap()),
         },
     );
     assert!(
@@ -548,7 +549,11 @@ fn citystate_quest_completion_awards_exactly_one_envoy() {
         )
         .is_err()
     );
-    game.players.get_mut(a).unwrap().technologies.insert(tech);
+    game.players
+        .get_mut(a)
+        .unwrap()
+        .technologies
+        .insert(tech.technology().unwrap());
     game.turn = 1;
     d::on_round(&rules, &mut game);
     assert_eq!(d::effective_envoys(&game, a, cs), 1);
@@ -1092,7 +1097,7 @@ fn border_expiry_fixture() -> (Ruleset, Game) {
         player.capital_identity = None;
         player
             .civics
-            .extend(["early_empire".into(), "civil_service".into()]);
+            .extend([CivicId::EarlyEmpire, CivicId::CivilService]);
     }
     (rules, game)
 }
@@ -1273,7 +1278,7 @@ fn war_declaration_reports_a_blocked_landing_before_and_after_early_empire() {
         .get_mut(defender)
         .unwrap()
         .civics
-        .remove("early_empire");
+        .remove(&CivicId::EarlyEmpire);
     let events = d::apply_checked(&rules, &mut early, attacker, declaration.clone()).unwrap();
     assert!(events.iter().any(|event| event.contains("no legal tile")));
     assert_eq!(early.units.get(galley).unwrap().plot, PlotId(8));
@@ -1313,7 +1318,7 @@ fn stock_war_displacement_board(width: u32, height: u32) -> (Ruleset, Game) {
         },
     );
     for (_, player) in game.players.iter_mut() {
-        player.civics.remove("early_empire");
+        player.civics.remove(&CivicId::EarlyEmpire);
         player.known_cliff_edges = Default::default();
         player.known_plots = Default::default();
         player.discovered.clear();
@@ -1339,7 +1344,7 @@ fn stock_war_expulsion_prefers_a_revealed_same_area_landing() {
     prepared.fortified = true;
     prepared.fortified_turns = 2;
     let player = game.players.get_mut(attacker).unwrap();
-    player.technologies.insert("shipbuilding".into());
+    player.technologies.insert(TechnologyId::Shipbuilding);
     player.discovered.extend([20, 22, 23, 31].map(PlotId));
     let declaration = Command::DeclareWar {
         target: defender,
@@ -2130,7 +2135,7 @@ fn accepted_joint_war_expels_only_newly_declaring_partners() {
     let second_unit = border_unit(&mut game, second, 9, "warrior");
     for partner in [first, second] {
         let player = game.players.get_mut(partner).unwrap();
-        player.civics.insert("foreign_trade".into());
+        player.civics.insert(CivicId::ForeignTrade);
         player.met.insert(next_defender);
         accept_border_agreement(
             &rules,
@@ -2276,16 +2281,16 @@ fn early_empire_completion_enforces_the_researchers_borders_before_the_next_deci
     let invader = border_unit(&mut sim.game, enemy, enemy_plot.0, "warrior");
     sim.game.diplomacy.relation_mut(owner, enemy).at_war = true;
     let player = sim.game.players.get_mut(owner).unwrap();
-    for civic in ["code_of_laws", "foreign_trade"] {
-        player.civics.insert(civic.into());
-        player.civic_research.investments.remove(civic);
+    for civic in [CivicId::CodeOfLaws, CivicId::ForeignTrade] {
+        player.civics.insert(civic);
+        player.civic_research.investments.remove(&civic.into());
     }
     let cost = research::remaining_cost(
         &sim.rules,
         &sim.game,
         owner,
         ResearchKind::Civic,
-        "early_empire",
+        &ResearchKey::Civic(CivicId::EarlyEmpire),
     )
     .unwrap();
     sim.game
@@ -2294,16 +2299,16 @@ fn early_empire_completion_enforces_the_researchers_borders_before_the_next_deci
         .unwrap()
         .civic_research
         .investments
-        .insert("early_empire".into(), cost - 1);
+        .insert(ResearchKey::Civic(CivicId::EarlyEmpire), cost - 1);
     for command in [
         EngineCommand::SetPolicies {
             policies: vec![PolicyKind::Discipline, PolicyKind::UrbanPlanning],
         },
         EngineCommand::ChooseResearch {
-            technology: "pottery".into(),
+            technology: TechnologyId::Pottery,
         },
         EngineCommand::ChooseCivic {
-            civic: "early_empire".into(),
+            civic: CivicId::EarlyEmpire,
         },
         EngineCommand::SetProduction {
             city,
@@ -2323,7 +2328,7 @@ fn early_empire_completion_enforces_the_researchers_borders_before_the_next_deci
         sim.execute(
             actor,
             EngineCommand::ChooseResearch {
-                technology: "pottery".into(),
+                technology: TechnologyId::Pottery,
             },
         )
         .unwrap();
@@ -2377,7 +2382,7 @@ fn early_empire_completion_enforces_the_researchers_borders_before_the_next_deci
     sim.execute(
         owner,
         EngineCommand::ChooseCivic {
-            civic: "craftsmanship".into(),
+            civic: CivicId::Craftsmanship,
         },
     )
     .unwrap();
@@ -2522,7 +2527,7 @@ fn stock_open_borders_expiry_defers_until_the_last_directional_grant() {
         .get_mut(owner)
         .unwrap()
         .civics
-        .remove("early_empire");
+        .remove(&CivicId::EarlyEmpire);
     enact_gift_for_open_borders_settlement(&rules, &mut early, owner, visitor);
     assert_eq!(early.units.get(unit).unwrap().plot, PlotId(15));
 

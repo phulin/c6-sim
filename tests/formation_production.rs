@@ -5,6 +5,7 @@ use c6_sim::model::LeaderKind;
 use c6_sim::model::PlayerCivilization;
 use c6_sim::model::ResourceKind;
 use c6_sim::model::{DistrictKind, WonderKind};
+use c6_sim::research::{membership::CivicId, membership::TechnologyId};
 #[path = "support/policy_configuration.rs"]
 mod configuration_fixture;
 #[path = "support/upgrade_replacement.rs"]
@@ -77,8 +78,8 @@ fn fixture_with_rules(rules: Ruleset) -> (Simulator, CityId, DistrictId) {
     s.game.board.get_mut(plot).unwrap().district = Some(district);
     let p = s.game.players.get_mut(a).unwrap();
     p.civics
-        .extend(["nationalism".into(), "mobilization".into()]);
-    p.technologies.insert("sailing".into());
+        .extend([CivicId::Nationalism, CivicId::Mobilization]);
+    p.technologies.insert(TechnologyId::Sailing);
     p.gold.set_cents(10_000_000);
     p.faith = 10_000_000.into();
     configuration_fixture::repair(&mut s, a);
@@ -165,7 +166,7 @@ fn nihang_faith_recruitment_uses_the_stock_basis_at_every_rank() {
         .technologies
         .keys()
         .take(s.rules.technologies.len().div_ceil(2))
-        .cloned()
+        .filter_map(|key| key.technology())
         .collect();
     assert_eq!(
         c6_sim::city_economy::research_progress_percent(&s.rules, player),
@@ -287,7 +288,9 @@ fn nihang_faith_recruitment_applies_speed_facility_and_currency_modifiers() {
     let ngazargamu = add_purchase_city_state(&mut s.game, "ngazargamu");
     let player = s.game.players.get_mut(actor).unwrap();
     player.envoys.extend([(lahore, 3), (ngazargamu, 3)]);
-    player.civics.extend(s.rules.civics.keys().cloned());
+    player
+        .civics
+        .extend(s.rules.civics.keys().filter_map(|key| key.civic()));
     assert_eq!(
         c6_sim::city_economy::research_progress_percent(&s.rules, player),
         100
@@ -528,7 +531,7 @@ fn aircraft_record_the_operating_hangar_and_airport_bonus_at_training() {
     );
     let actor = s.game.active_player;
     let player = s.game.players.get_mut(actor).unwrap();
-    player.technologies.insert("flight".into());
+    player.technologies.insert(TechnologyId::Flight);
     player.resources.insert(ResourceKind::Oil, 40);
 
     let item = Production::Unit("biplane".into());
@@ -859,7 +862,7 @@ fn unit_work_is_shared_and_completion_uses_the_selected_formation() {
         .get_mut(a)
         .unwrap()
         .technologies
-        .insert("iron_working".into());
+        .insert(TechnologyId::IronWorking);
     s.game
         .players
         .get_mut(a)
@@ -959,8 +962,8 @@ fn ikanda_and_academy_stack_for_formation_training_and_both_currencies() {
     let player = s.game.players.get_mut(actor).unwrap();
     player.civilization = Some(PlayerCivilization::Major(CivilizationKind::Zulu));
     player.leader = Some(LeaderKind::Shaka);
-    player.civics.insert("mercenaries".into());
-    player.technologies.insert("iron_working".into());
+    player.civics.insert(CivicId::Mercenaries);
+    player.technologies.insert(TechnologyId::IronWorking);
     configuration_fixture::select(&mut s, actor, &[]);
     install_training_district(
         &mut s,
@@ -1089,7 +1092,7 @@ fn spanish_naval_and_shaka_land_formations_use_their_early_civics() {
         .get_mut(a)
         .unwrap()
         .civics
-        .insert("mercantilism".into());
+        .insert(CivicId::Mercantilism);
     assert_eq!(query::can_produce(&s.rules, &s.game, city, &fleet), Ok(()));
     let ids: Vec<_> = s.game.units.ids().collect();
     s.execute(
@@ -1110,7 +1113,7 @@ fn spanish_naval_and_shaka_land_formations_use_their_early_civics() {
     p.civilization = Some(PlayerCivilization::Major(CivilizationKind::Zulu));
     p.leader = Some(LeaderKind::Shaka);
     p.civics.clear();
-    p.civics.insert("mercenaries".into());
+    p.civics.insert(CivicId::Mercenaries);
     configuration_fixture::repair(&mut s, a);
     let d = s.game.districts.get_mut(district).unwrap();
     d.kind = DistrictKind::Ikanda;
@@ -1138,7 +1141,7 @@ fn spanish_naval_and_shaka_land_formations_use_their_early_civics() {
         .get_mut(a)
         .unwrap()
         .civics
-        .insert("nationalism".into());
+        .insert(CivicId::Nationalism);
     assert!(
         query::can_produce(
             &s.rules,
@@ -1198,7 +1201,7 @@ fn turn_completion_and_upgrade_keep_order_identity() {
         .get_mut(a)
         .unwrap()
         .technologies
-        .insert("iron_working".into());
+        .insert(TechnologyId::IronWorking);
     s.game
         .players
         .get_mut(a)
@@ -1227,7 +1230,7 @@ fn stock_city_factory_checks_unit_creation_before_restoring_formation() {
             let (mut s, city, district) = fixture();
             let actor = s.game.active_player;
             let player = s.game.players.get_mut(actor).unwrap();
-            player.technologies.insert("combustion".into());
+            player.technologies.insert(TechnologyId::Combustion);
             player.resources.insert(ResourceKind::Oil, 100);
             let center = s.game.cities.get(city).unwrap().plot;
             let site = s.game.districts.get(district).unwrap().plot;

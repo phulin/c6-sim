@@ -5,6 +5,7 @@ use c6_sim::model::ImprovementKind;
 use c6_sim::model::LeaderKind;
 use c6_sim::model::PlayerCivilization;
 use c6_sim::religion::BeliefId;
+use c6_sim::research::membership::TechnologyId;
 #[path = "support/vegetation.rs"]
 mod vegetation_fixture;
 use c6_sim::{
@@ -251,7 +252,7 @@ fn corporation_consumes_merchant_once_even_with_multiple_unused_charges() {
         .get_mut(actor)
         .unwrap()
         .technologies
-        .extend(["currency".into(), "economics".into()]);
+        .extend([TechnologyId::Currency, TechnologyId::Economics]);
     let center = sim.game.cities.get(city).unwrap().plot;
     let plots: Vec<_> = sim
         .game

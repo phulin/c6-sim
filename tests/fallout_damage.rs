@@ -1,3 +1,4 @@
+use c6_sim::research::{ResearchKey, membership::CivicId, membership::TechnologyId};
 use c6_sim::{
     Simulator, air,
     ids::{PlayerId, PlotId, UnitId},
@@ -28,8 +29,8 @@ fn fixture(city_states: u32, barbarians: bool) -> Simulator {
         .filter(|(_, p)| p.kind == PlayerKind::Major)
     {
         player.gold.set_cents(100_000);
-        player.research.selected = Some("pottery".into());
-        player.civic_research.selected = Some("code_of_laws".into());
+        player.research.selected = Some(ResearchKey::Technology(TechnologyId::Pottery));
+        player.civic_research.selected = Some(ResearchKey::Civic(CivicId::CodeOfLaws));
     }
     Simulator::new(rules, game).unwrap()
 }

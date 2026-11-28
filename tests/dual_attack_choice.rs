@@ -1,5 +1,6 @@
 //! Explicit player choices for dual melee/ranged units in the independent simulator.
 //! See docs/tactics.md for public references; these are simulator regressions.
+use c6_sim::research::membership::TechnologyId;
 #[path = "support/legacy_fortifications.rs"]
 mod legacy_fortifications;
 use c6_sim::{
@@ -278,7 +279,7 @@ fn gdr_particle_beam_bonus_applies_only_to_the_chosen_ranged_method() {
             .get_mut(PlayerId(0))
             .unwrap()
             .technologies
-            .insert("advanced_power_cells".into());
+            .insert(TechnologyId::AdvancedPowerCells);
         let after = c6_sim::tactics::combat_modifier(&s.rules, &s.game, a, &context);
         assert_eq!(
             c6_sim::tactics::siege_wall_multiplier(&s.rules, &s.game, a, c, mode.into()),
@@ -293,7 +294,7 @@ fn gdr_particle_beam_bonus_applies_only_to_the_chosen_ranged_method() {
             .get_mut(PlayerId(0))
             .unwrap()
             .technologies
-            .remove("advanced_power_cells");
+            .remove(&TechnologyId::AdvancedPowerCells);
     }
 }
 #[test]

@@ -131,8 +131,12 @@ fn base_fixture(rules: Arc<Ruleset>) -> Result<(Game, Vec<PlotId>), Box<dyn std:
                 .insert(plot);
         }
         let player = sim.game.players.get_mut(actor).unwrap();
-        player.technologies = rules.technologies.keys().cloned().collect();
-        player.civics = rules.civics.keys().cloned().collect();
+        player.technologies = rules
+            .technologies
+            .keys()
+            .filter_map(|key| key.technology())
+            .collect();
+        player.civics = rules.civics.keys().filter_map(|key| key.civic()).collect();
         player.research = Default::default();
         player.civic_research = Default::default();
         // Complete the actor's stock political configuration before timing worker queries.

@@ -1,4 +1,6 @@
 use c6_sim::model::PlayerCivilization;
+use c6_sim::research::membership::CivicId;
+use c6_sim::research::{ResearchKey, membership::TechnologyId};
 #[path = "support/policy_configuration.rs"]
 mod configuration_fixture;
 use c6_sim::model::PolicyKind;
@@ -41,8 +43,8 @@ fn fixture() -> Simulator {
         p.known_cliff_edges.clear();
         p.visible.extend(game.board.ids());
         p.discovered = (*p.visible).clone();
-        p.research.selected = Some("pottery".into());
-        p.civic_research.selected = Some("code_of_laws".into());
+        p.research.selected = Some(ResearchKey::Technology(TechnologyId::Pottery));
+        p.civic_research.selected = Some(ResearchKey::Civic(CivicId::CodeOfLaws));
     }
     for tile in &mut game.board.plots {
         *tile = Default::default();
@@ -221,7 +223,7 @@ fn logistics_and_escorts_use_chariot_activation_budget() {
                 .get_mut(A)
                 .unwrap()
                 .civics
-                .insert("mercantilism".into());
+                .insert(CivicId::Mercantilism);
             configuration_fixture::repair(&mut s, A);
             s.game.board.get_mut(PlotId(0)).unwrap().owner = Some(A);
             let peer = mobility.map(|lend| {
@@ -303,18 +305,22 @@ fn generated_horse_camp_chariots_receive_same_deployment_readiness() {
         .get_mut(A)
         .unwrap()
         .technologies
-        .insert("wheel".into());
+        .insert(TechnologyId::Wheel);
     let owner = s.game.players.insert(Player {
         kind: PlayerKind::Barbarian,
         alive: true,
         civilization: Some(PlayerCivilization::Barbarian),
         // Start with research synchronized to isolate the RNG use of camp deployment.
-        technologies: ["sailing", "bronze_working", "shipbuilding", "wheel"]
-            .into_iter()
-            .map(Into::into)
-            .collect(),
+        technologies: [
+            TechnologyId::Sailing,
+            TechnologyId::BronzeWorking,
+            TechnologyId::Shipbuilding,
+            TechnologyId::Wheel,
+        ]
+        .into_iter()
+        .collect(),
         research: ResearchTrack {
-            selected: Some("pottery".into()),
+            selected: Some(ResearchKey::Technology(TechnologyId::Pottery)),
             ..Default::default()
         },
         ..Default::default()

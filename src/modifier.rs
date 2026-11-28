@@ -253,8 +253,8 @@ pub enum Target {
 pub enum Condition {
     Always,
     Terrain(Terrain),
-    HasTechnology(Key),
-    HasCivic(Key),
+    HasTechnology(TechnologyId),
+    HasCivic(CivicId),
     AtWar,
     Capital,
     District(DistrictKind),

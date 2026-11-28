@@ -1,6 +1,7 @@
 //! Public-rule approximation: typed revelation and ordinary water archaeology.
 use c6_sim::model::BuildingKind;
 use c6_sim::model::{DistrictKind, WonderKind};
+use c6_sim::research::membership::CivicId;
 #[path = "support/policy_configuration.rs"]
 mod configuration_fixture;
 use c6_sim::{
@@ -134,7 +135,7 @@ fn borrowed_excavation_requires_a_current_civic_revealed_site() {
         .get_mut(actor)
         .unwrap()
         .civics
-        .insert("natural_history".into());
+        .insert(CivicId::NaturalHistory);
     compare(&sim, true);
     sim.game
         .players
@@ -176,8 +177,8 @@ fn foreign() -> (Simulator, CityId, UnitId, PlayerId, PlotId) {
     let other = PlayerId(1);
     for p in [actor, other] {
         let player = sim.game.players.get_mut(p).unwrap();
-        player.civics.insert("early_empire".into());
-        player.civics.insert("natural_history".into());
+        player.civics.insert(CivicId::EarlyEmpire);
+        player.civics.insert(CivicId::NaturalHistory);
         player.diplomatic_favor = 200;
         player.met.insert(if p == actor { other } else { actor });
         player.visible.insert(plot);
@@ -577,7 +578,7 @@ fn existing_permission_policy_applies_to_entry_and_dig_with_documented_incident_
                     .get_mut(PlayerId(1))
                     .unwrap()
                     .civics
-                    .remove("early_empire");
+                    .remove(&CivicId::EarlyEmpire);
             }
             "alliance" => {
                 sim.game.diplomacy.relation_mut(actor, PlayerId(1)).alliance = true;
@@ -593,7 +594,7 @@ fn existing_permission_policy_applies_to_entry_and_dig_with_documented_incident_
                         .get_mut(actor)
                         .unwrap()
                         .civics
-                        .remove("early_empire");
+                        .remove(&CivicId::EarlyEmpire);
                 }
             }
             "dead" => {
@@ -790,7 +791,7 @@ fn excavation_prerequisite_failures_preserve_full_game_and_rng() {
                     .get_mut(actor)
                     .unwrap()
                     .civics
-                    .remove("natural_history");
+                    .remove(&CivicId::NaturalHistory);
             }
             "visibility" => {
                 sim.game

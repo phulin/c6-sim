@@ -1,9 +1,9 @@
-use crate::model::ResourceKind;
 use super::{
     Evaluation, PlotSources,
     catalog::{self, ImprovementSource, ResourceRequirement},
     evaluate, grant_callback,
 };
+use crate::model::ResourceKind;
 use crate::{
     ids::{PlayerId, PlotId},
     model::Game,
@@ -57,7 +57,7 @@ fn check_improvement_boosts(rules: &Ruleset, game: &mut Game, plot: PlotId, crea
         .filter_map(|trigger| {
             let (kind, key) = trigger.research;
             let entry = catalog::automatic_entry(rules, kind, key)?;
-            (kind.can_receive_boost(player, key)
+            (kind.can_receive_boost(player, &key)
                 && (matches!(trigger.source, ImprovementSource::ExactResource { .. })
                     || evaluate::matches(&evaluation, entry.condition)))
             .then_some(entry)

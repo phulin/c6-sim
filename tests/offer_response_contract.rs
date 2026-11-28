@@ -2,6 +2,7 @@
 use c6_sim::model::DistrictKind;
 use c6_sim::model::PolicyKind;
 use c6_sim::model::ResourceKind;
+use c6_sim::research::membership::CivicId;
 use c6_sim::{
     Command as EngineCommand, MovementPoints, Simulator,
     action_space::{ActionFamily, Availability},
@@ -248,9 +249,9 @@ fn city_deal_fixture() -> (Ruleset, Game) {
         player.known_cliff_edges.clear();
         player.civic_research = Default::default();
         player.civics.extend([
-            "code_of_laws".into(),
-            "foreign_trade".into(),
-            "early_empire".into(),
+            CivicId::CodeOfLaws,
+            CivicId::ForeignTrade,
+            CivicId::EarlyEmpire,
         ]);
         player
             .policies

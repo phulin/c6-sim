@@ -1,8 +1,9 @@
 //! Unit attention and route orders.
-use c6_sim::model::ResourceKind;
 use c6_sim::model::BuildingKind;
 use c6_sim::model::DistrictKind;
 use c6_sim::model::ImprovementKind;
+use c6_sim::model::ResourceKind;
+use c6_sim::research::{ResearchKey, membership::CivicId, membership::TechnologyId};
 #[path = "support/fortified_sites.rs"]
 mod fortified_sites;
 
@@ -82,8 +83,8 @@ fn fixture_with_rules(rules: Ruleset, major_players: u32) -> Simulator {
         )
         .unwrap();
         let player = sim.game.players.get_mut(owner).unwrap();
-        player.research.selected = Some("pottery".into());
-        player.civic_research.selected = Some("code_of_laws".into());
+        player.research.selected = Some(ResearchKey::Technology(TechnologyId::Pottery));
+        player.civic_research.selected = Some(ResearchKey::Civic(CivicId::CodeOfLaws));
         player.units.clear();
     }
     sim.game.units = Default::default();
@@ -3354,7 +3355,7 @@ fn move_to_follows_naval_routes_and_preserves_embarkation_transitions() {
         .get_mut(OWNER)
         .unwrap()
         .technologies
-        .insert("shipbuilding".into());
+        .insert(TechnologyId::Shipbuilding);
     c6_sim::visibility::refresh_visibility(&land.rules, &mut land.game);
     land.execute(
         OWNER,

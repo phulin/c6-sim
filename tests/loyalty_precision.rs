@@ -1,6 +1,7 @@
 use c6_sim::model::CivilizationKind;
 use c6_sim::model::LeaderKind;
 use c6_sim::model::PlayerCivilization;
+use c6_sim::research::{ResearchKey, membership::CivicId, membership::TechnologyId};
 #[path = "support/fortified_sites.rs"]
 mod support;
 
@@ -108,8 +109,8 @@ fn dracones_fixture(age: Age) -> (Simulator, CityId, CityId) {
     let rival = PlayerId(0);
     let owner = PlayerId(1);
     let rival_state = sim.game.players.get_mut(rival).unwrap();
-    rival_state.research.selected = Some("pottery".into());
-    rival_state.civic_research.selected = Some("code_of_laws".into());
+    rival_state.research.selected = Some(ResearchKey::Technology(TechnologyId::Pottery));
+    rival_state.civic_research.selected = Some(ResearchKey::Civic(CivicId::CodeOfLaws));
     sim.game.cities.get_mut(rival_city).unwrap().production =
         Some(Production::Building(c6_sim::model::BuildingKind::Monument));
     let player = sim.game.players.get_mut(owner).unwrap();

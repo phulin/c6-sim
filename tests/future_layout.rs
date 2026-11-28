@@ -1,3 +1,4 @@
+use c6_sim::research::{ResearchKey, membership::CivicId, membership::TechnologyId};
 use c6_sim::{
     Simulator,
     engine::Command,
@@ -81,12 +82,22 @@ fn seed_changes_shape_edges_and_costs_while_preserving_public_constraints() {
             }
         }
         assert_eq!(
-            generated.technologies["future_tech"].prerequisites,
-            ["offworld_mission"]
+            generated.technologies[&ResearchKey::Technology(TechnologyId::FutureTech)]
+                .prerequisites,
+            [ResearchKey::Technology(TechnologyId::OffworldMission)]
         );
-        assert_eq!(generated.technologies["offworld_mission"].cost, 250000);
-        assert_eq!(generated.technologies["future_tech"].cost, 260000);
-        assert_eq!(generated.civics["future_civic"].cost, 350000);
+        assert_eq!(
+            generated.technologies[&ResearchKey::Technology(TechnologyId::OffworldMission)].cost,
+            250000
+        );
+        assert_eq!(
+            generated.technologies[&ResearchKey::Technology(TechnologyId::FutureTech)].cost,
+            260000
+        );
+        assert_eq!(
+            generated.civics[&ResearchKey::Civic(CivicId::FutureCivic)].cost,
+            350000
+        );
         graphs.insert(serde_json::to_string(&generated).unwrap());
     }
     assert!(graphs.len() > 50);
@@ -150,12 +161,12 @@ fn revealed_graph_controls_legal_selection_boost_cost_completion_and_repeats() {
                 query::research_cost(&sim.rules, &sim.game, actor, &key, kind.is_civic()),
                 Some(node.cost)
             );
-            if !kind.is_civic() && key != "future_tech" {
+            if !kind.is_civic() && key != ResearchKey::Technology(TechnologyId::FutureTech) {
                 assert!(
                     research::grant_boost(&sim.rules, &mut sim.game, actor, &key, kind).unwrap()
                 );
-                let rounded_remainder = match (key.as_str(), node.cost) {
-                    ("offworld_mission", 250_000) => 150_400,
+                let rounded_remainder = match (key, node.cost) {
+                    (ResearchKey::Technology(TechnologyId::OffworldMission), 250_000) => 150_400,
                     (_, 220_000) => 132_400,
                     (_, 230_000) => 138_400,
                     (_, cost) => panic!("unexpected Future Era technology cost for {key}: {cost}"),
@@ -169,10 +180,12 @@ fn revealed_graph_controls_legal_selection_boost_cost_completion_and_repeats() {
             let remaining =
                 research::remaining_cost(&sim.rules, &sim.game, actor, kind, &key).unwrap();
             let command = if kind.is_civic() {
-                Command::ChooseCivic { civic: key.clone() }
+                Command::ChooseCivic {
+                    civic: key.civic().unwrap(),
+                }
             } else {
                 Command::ChooseResearch {
-                    technology: key.clone(),
+                    technology: key.technology().unwrap(),
                 }
             };
             sim.execute(actor, command).unwrap();
@@ -186,7 +199,7 @@ fn revealed_graph_controls_legal_selection_boost_cost_completion_and_repeats() {
             &mut sim.game,
             actor,
             kind,
-            kind.repeatable_key().into(),
+            *kind.repeatable_key(),
         )
         .unwrap();
         let price =
@@ -216,11 +229,23 @@ fn future_research_facts_stay_hidden_until_discovery_or_boost_without_rng() {
             );
         }
     }
-    assert!(view.future_research_node(Technology, "pottery").is_none());
-    assert!(view.future_research_node(Technology, "unknown").is_none());
+    assert!(
+        view.future_research_node(Technology, &ResearchKey::Technology(TechnologyId::Pottery))
+            .is_none()
+    );
+    assert!(
+        view.future_research_node(Technology, &ResearchKey::Civic(CivicId::CodeOfLaws))
+            .is_none()
+    );
     assert_eq!(sim.game.rng, rng);
     assert_eq!(
-        query::research_cost(&sim.rules, &sim.game, actor, "smart_materials", false),
+        query::research_cost(
+            &sim.rules,
+            &sim.game,
+            actor,
+            &ResearchKey::Technology(TechnologyId::SmartMaterials),
+            false
+        ),
         None
     );
 
@@ -244,7 +269,7 @@ fn future_research_facts_stay_hidden_until_discovery_or_boost_without_rng() {
     assert_eq!(fact.hidden_prerequisites, node.prerequisites.len());
     assert!(!fact.available);
     let select = Command::ChooseResearch {
-        technology: key.clone(),
+        technology: key.technology().unwrap(),
     };
     assert!(
         !sim.player_view()
@@ -288,7 +313,7 @@ fn persisted_graph_and_rng_continue_without_regeneration_and_reject_corruption()
         .get_mut(actor)
         .unwrap()
         .technologies
-        .extend(node.prerequisites.clone());
+        .extend(node.prerequisites.iter().filter_map(|key| key.technology()));
     research::select(&sim.rules, &mut sim.game, actor, Technology, key.clone()).unwrap();
     research::credit_income(&sim.rules, &mut sim.game, actor, Technology, 1234).unwrap();
     let json = sim.snapshot_json().unwrap();
@@ -310,7 +335,7 @@ fn persisted_graph_and_rng_continue_without_regeneration_and_reject_corruption()
         sim.snapshot_json().unwrap()
     );
     let mut bad: serde_json::Value = serde_json::from_str(&json).unwrap();
-    bad["game"]["research_layout"]["technologies"][&key]["prerequisites"] =
+    bad["game"]["research_layout"]["technologies"][key.as_str()]["prerequisites"] =
         serde_json::json!([key]);
     assert!(Simulator::from_snapshot_json(sim.rules.clone(), &bad.to_string()).is_err());
     bad["game"]
@@ -324,12 +349,12 @@ fn persisted_graph_and_rng_continue_without_regeneration_and_reject_corruption()
 fn explicit_custom_membership_removals_and_static_profiles_remain_authoritative() {
     let mut rules = Ruleset::stock();
     rules.technologies.insert(
-        "custom_future".into(),
+        ResearchKey::Technology(TechnologyId::StealthTechnology),
         ResearchDef {
             name: "Custom".into(),
             era: Era::Future,
             cost: 98765,
-            prerequisites: vec!["mining".into()],
+            prerequisites: vec![ResearchKey::Technology(TechnologyId::Mining)],
             boost_description: String::new(),
         },
     );
@@ -339,18 +364,23 @@ fn explicit_custom_membership_removals_and_static_profiles_remain_authoritative(
         .get_mut(actor)
         .unwrap()
         .technologies
-        .insert("mining".into());
+        .insert(TechnologyId::Mining);
     assert!(query::can_research(
         &rules,
         &g,
         actor,
-        "custom_future",
+        &ResearchKey::Technology(TechnologyId::StealthTechnology),
         false
     ));
     assert_eq!(
-        layout::resolve(&rules, &g, Technology, "custom_future")
-            .unwrap()
-            .cost,
+        layout::resolve(
+            &rules,
+            &g,
+            Technology,
+            &ResearchKey::Technology(TechnologyId::StealthTechnology)
+        )
+        .unwrap()
+        .cost,
         98765
     );
     rules
@@ -360,14 +390,24 @@ fn explicit_custom_membership_removals_and_static_profiles_remain_authoritative(
         .unwrap()
         .members
         .push(RandomCostNode {
-            key: "custom_future".into(),
+            key: ResearchKey::Technology(TechnologyId::StealthTechnology),
             cost_groups: vec![230_000],
         });
-    rules.technologies.remove("seasteads");
+    rules
+        .technologies
+        .remove(&ResearchKey::Technology(TechnologyId::Seasteads));
     g.research_layout = layout::generate(&rules, &mut g.rng.gameplay).unwrap();
     layout::validate(&rules, &g).unwrap();
-    assert!(g.research_layout.technologies.contains_key("custom_future"));
-    assert!(!g.research_layout.technologies.contains_key("seasteads"));
+    assert!(
+        g.research_layout
+            .technologies
+            .contains_key(&ResearchKey::Technology(TechnologyId::StealthTechnology))
+    );
+    assert!(
+        !g.research_layout
+            .technologies
+            .contains_key(&ResearchKey::Technology(TechnologyId::Seasteads))
+    );
     let saved_rules = rules.clone();
     for key in rules
         .future_layout
@@ -379,12 +419,14 @@ fn explicit_custom_membership_removals_and_static_profiles_remain_authoritative(
     {
         rules.technologies.remove(&key.key);
     }
-    rules.technologies.remove("offworld_mission");
+    rules
+        .technologies
+        .remove(&ResearchKey::Technology(TechnologyId::OffworldMission));
     g.research_layout = layout::generate(&rules, &mut g.rng.gameplay).unwrap();
     layout::validate(&rules, &g).unwrap();
     assert_eq!(g.research_layout.technologies.len(), 1);
     assert!(
-        g.research_layout.technologies["future_tech"]
+        g.research_layout.technologies[&ResearchKey::Technology(TechnologyId::FutureTech)]
             .prerequisites
             .iter()
             .all(|p| rules
@@ -400,17 +442,32 @@ fn explicit_custom_membership_removals_and_static_profiles_remain_authoritative(
     g.research_layout = layout::generate(&rules, &mut g.rng.gameplay).unwrap();
     assert!(g.research_layout.technologies.is_empty());
     assert_eq!(
-        layout::resolve(&rules, &g, Technology, "custom_future")
-            .unwrap()
-            .prerequisites,
-        ["mining"]
+        layout::resolve(
+            &rules,
+            &g,
+            Technology,
+            &ResearchKey::Technology(TechnologyId::StealthTechnology)
+        )
+        .unwrap()
+        .prerequisites,
+        [ResearchKey::Technology(TechnologyId::Mining)]
     );
-    assert!(Technology.available(&rules, &g, g.players.get(actor).unwrap(), "custom_future"));
+    assert!(Technology.available(
+        &rules,
+        &g,
+        g.players.get(actor).unwrap(),
+        &ResearchKey::Technology(TechnologyId::StealthTechnology)
+    ));
     assert_eq!(
-        layout::resolve(&rules, &g, Technology, "writing")
-            .unwrap()
-            .prerequisites,
-        rules.technologies["writing"].prerequisites
+        layout::resolve(
+            &rules,
+            &g,
+            Technology,
+            &ResearchKey::Technology(TechnologyId::Writing)
+        )
+        .unwrap()
+        .prerequisites,
+        rules.technologies[&ResearchKey::Technology(TechnologyId::Writing)].prerequisites
     );
 }
 
@@ -451,7 +508,10 @@ fn setup_layout_does_not_change_geography_starts_or_map_policy_streams() {
         static_expected.below(size).unwrap();
         expected.below(size).unwrap();
     }
-    for (game, rng) in [(&generated, &mut expected), (&static_game, &mut static_expected)] {
+    for (game, rng) in [
+        (&generated, &mut expected),
+        (&static_game, &mut static_expected),
+    ] {
         let named_volcanoes = game
             .systems
             .environment
@@ -479,7 +539,7 @@ fn invalid_custom_configuration_is_rejected_without_consuming_rng() {
         .as_mut()
         .unwrap()
         .terminals
-        .push("future_tech".into());
+        .push(ResearchKey::Technology(TechnologyId::FutureTech));
     assert!(layout::generate(&rules, &mut rng).is_err());
     assert_eq!(rng, before);
     rules
@@ -489,13 +549,14 @@ fn invalid_custom_configuration_is_rejected_without_consuming_rng() {
         .unwrap()
         .terminals
         .pop();
+    rules.technologies.remove(&TechnologyId::Pottery.into());
     rules
         .future_layout
         .technologies
         .as_mut()
         .unwrap()
         .entry_prerequisites
-        .push("missing_anchor".into());
+        .push(ResearchKey::Technology(TechnologyId::Pottery));
     assert!(layout::generate(&rules, &mut rng).is_err());
     assert_eq!(rng, before);
 }

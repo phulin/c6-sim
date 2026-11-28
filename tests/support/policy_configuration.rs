@@ -1,5 +1,6 @@
 //! Explicit external fixture choices. Neutral fillers isolate other mechanics from card perks.
 use c6_sim::model::GovernmentKind;
+use c6_sim::research::membership::CivicId;
 use c6_sim::{
     Command, Simulator,
     ids::PlayerId,
@@ -27,20 +28,25 @@ pub fn repair(s: &mut Simulator, actor: PlayerId) {
     select(s, actor, &keys);
 }
 pub fn select(s: &mut Simulator, actor: PlayerId, requested: &[PolicyKind]) {
-    let marker = format!("fixture_configuration_player_{}", actor.0);
+    const MARKERS: [CivicId; 8] = [
+        CivicId::MilitaryTradition,
+        CivicId::NavalTradition,
+        CivicId::MilitaryTraining,
+        CivicId::Mercenaries,
+        CivicId::RecordedHistory,
+        CivicId::Theology,
+        CivicId::DramaAndPoetry,
+        CivicId::DivineRight,
+    ];
+    let marker = MARKERS[actor.0 as usize];
     std::sync::Arc::make_mut(&mut s.rules)
         .civics
-        .entry(marker.clone())
+        .entry(marker.into())
         .or_insert_with(|| c6_sim::rules::ResearchDef {
             cost: 1,
             ..Default::default()
         });
-    s.game
-        .players
-        .get_mut(actor)
-        .unwrap()
-        .civics
-        .insert(marker.clone());
+    s.game.players.get_mut(actor).unwrap().civics.insert(marker);
     let slots = ordinary_content::policy_slots(&s.rules, &s.game, actor).unwrap();
     let kinds = [
         PolicySlot::Military,
@@ -122,10 +128,8 @@ pub fn select(s: &mut Simulator, actor: PlayerId, requested: &[PolicyKind]) {
                 continue;
             }
             let catalog = &mut std::sync::Arc::make_mut(&mut s.rules).policies;
-            if let Some(civic) = catalog
-                .get(key)
-                .and_then(|card| card.requirements.civic.as_deref())
-                && civic.starts_with("fixture_configuration_player_")
+            if let Some(civic) = catalog.get(key).and_then(|card| card.requirements.civic)
+                && MARKERS.contains(&civic)
                 && civic != marker
             {
                 continue;
@@ -135,7 +139,7 @@ pub fn select(s: &mut Simulator, actor: PlayerId, requested: &[PolicyKind]) {
                 PolicyDef {
                     slot: kinds[i],
                     requirements: c6_sim::rules::Requirements {
-                        civic: Some(marker.clone()),
+                        civic: Some(marker),
                         ..Default::default()
                     },
                     ..Default::default()

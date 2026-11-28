@@ -1108,6 +1108,7 @@ mod tests {
     use super::*;
     use crate::model::DistrictKind;
     use crate::model::ImprovementKind;
+    use crate::research::membership::CivicId;
     use crate::{
         MovementPoints,
         content::stock_ruleset,
@@ -1155,7 +1156,7 @@ mod tests {
             .get_mut(FORMER_OPPONENT)
             .unwrap()
             .civics
-            .insert("early_empire".into());
+            .insert(CivicId::EarlyEmpire);
         for plot in [PlotId(1), PlotId(2)] {
             game.board.get_mut(plot).unwrap().owner = Some(FORMER_OPPONENT);
         }
@@ -1393,7 +1394,7 @@ mod tests {
             .get_mut(VISITOR)
             .unwrap()
             .civics
-            .insert("early_empire".into());
+            .insert(CivicId::EarlyEmpire);
         let fighter = unit(&mut game, "fighter", origin);
         let foreign = game.units.insert(Unit {
             owner: FORMER_OPPONENT,

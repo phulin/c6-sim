@@ -1,4 +1,5 @@
 use c6_sim::model::DistrictKind;
+use c6_sim::research::{membership::CivicId, membership::TechnologyId};
 use c6_sim::{
     Command, MovementPoints as Mp, Simulator,
     content::stock_ruleset,
@@ -176,7 +177,7 @@ fn terrain_water_occupancy_and_borders_exclude_destinations() {
             .get_mut(PlayerId(2))
             .unwrap()
             .civics
-            .insert("early_empire".into());
+            .insert(CivicId::EarlyEmpire);
         for to in destinations(&sim, a, d) {
             match reason {
                 0 => sim.game.board.get_mut(to).unwrap().terrain = c6_sim::model::Terrain::Mountain,
@@ -382,7 +383,12 @@ fn equal_damage_does_not_trigger_knockback() {
 }
 #[test]
 fn fortified_site_requires_targeting_the_site_before_its_defender() {
-    for district in [None, Some(DistrictKind::Encampment), Some(DistrictKind::Ikanda), Some(DistrictKind::Thanh)] {
+    for district in [
+        None,
+        Some(DistrictKind::Encampment),
+        Some(DistrictKind::Ikanda),
+        Some(DistrictKind::Thanh),
+    ] {
         let (mut sim, a, d) = battle();
         let dp = sim.game.units.get(d).unwrap().plot;
         let city = sim.game.cities.insert(c6_sim::model::City {
@@ -440,7 +446,7 @@ fn wrapped_edge_retreat_and_embarkation_are_legal() {
         .get_mut(RIVAL)
         .unwrap()
         .technologies
-        .insert("shipbuilding".into());
+        .insert(TechnologyId::Shipbuilding);
     let dest = *destinations(&sim, a, d).iter().min().unwrap();
     for to in destinations(&sim, a, d) {
         sim.game.board.get_mut(to).unwrap().terrain = if to == dest {
@@ -472,7 +478,7 @@ fn stock_retreat_accepts_a_detour_around_an_adjacent_cliff() {
         .get_mut(RIVAL)
         .unwrap()
         .technologies
-        .insert("shipbuilding".into());
+        .insert(TechnologyId::Shipbuilding);
     sim.game.units.get_mut(d).unwrap().movement = Mp::ZERO;
     assert!(sim.game.board.set_cliff(from, straight, true));
     visibility::refresh_visibility(&sim.rules, &mut sim.game);

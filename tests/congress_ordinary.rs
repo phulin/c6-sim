@@ -5,6 +5,7 @@ use c6_sim::model::CivilizationKind;
 use c6_sim::model::DistrictKind;
 use c6_sim::model::LeaderKind;
 use c6_sim::model::PlayerCivilization;
+use c6_sim::research::{membership::CivicId, membership::TechnologyId};
 use c6_sim::{
     action_space::ActionFamily,
     congress::{self as congress, *},
@@ -344,7 +345,7 @@ fn heritage_selects_and_expires_great_work_tourism_with_printing() {
         .get_mut(ACTOR)
         .unwrap()
         .technologies
-        .insert("printing".into());
+        .insert(TechnologyId::Printing);
     game.systems.culture.works.push(Work {
         name: "fixture".into(),
         origin: ACTOR,
@@ -411,7 +412,7 @@ fn ideology_keeps_overfull_cards_pending_an_external_modal_choice_including_expi
         player.government_history = c6_sim::government::initial_history(player.government);
         player.last_adopted_government_by_tier =
             c6_sim::government::initial_tier_history(&rules, player.government);
-        player.civics.insert("code_of_laws".into());
+        player.civics.insert(CivicId::CodeOfLaws);
         player.civic_research.selected = None;
     }
     game.systems.congress.active.push(Enactment {
@@ -453,7 +454,7 @@ fn ideology_keeps_overfull_cards_pending_an_external_modal_choice_including_expi
             .validate(
                 ACTOR,
                 &EngineCommand::ChooseResearch {
-                    technology: "mining".into()
+                    technology: TechnologyId::Mining
                 }
             )
             .is_err()
@@ -517,7 +518,7 @@ fn border_ban_preserves_culture_bank_and_district_completion_bombs_its_city() {
         .get_mut(ACTOR)
         .unwrap()
         .technologies
-        .insert("writing".into());
+        .insert(TechnologyId::Writing);
     game.cities.get_mut(id).unwrap().territory.insert(plot);
     *game.board.get_mut(plot).unwrap() = Plot {
         owner: Some(ACTOR),
@@ -701,12 +702,12 @@ fn deforestation_pays_real_gold_and_blocks_builder_and_observed_placement_until_
         .get_mut(ACTOR)
         .unwrap()
         .technologies
-        .insert("writing".into());
+        .insert(TechnologyId::Writing);
     game.players
         .get_mut(ACTOR)
         .unwrap()
         .technologies
-        .insert("mining".into());
+        .insert(TechnologyId::Mining);
     enact(
         &rules,
         &mut game,
@@ -778,7 +779,7 @@ fn espionage_ban_cancels_running_operation_without_rng_and_keeps_observation_pri
     let spy = unit(&mut game, ACTOR, plot, "spy");
     let commercial = district(&mut game, away, PlotId(6), DistrictKind::CommercialHub, &[]);
     let p = game.players.get_mut(ACTOR).unwrap();
-    p.civics.insert("diplomatic_service".into());
+    p.civics.insert(CivicId::DiplomaticService);
     p.met.insert(PlayerId(1));
     p.known_plots
         .insert(PlotId(5), game.board.get(PlotId(5)).unwrap().clone());
@@ -867,7 +868,7 @@ fn negative_ideology_preserves_foreign_commitments_and_yields_their_policy_choic
         p.last_adopted_government_by_tier =
             c6_sim::government::initial_tier_history(&rules, p.government);
         p.civics
-            .extend(["code_of_laws".into(), "political_philosophy".into()]);
+            .extend([CivicId::CodeOfLaws, CivicId::PoliticalPhilosophy]);
         p.policies.insert(PolicyKind::Discipline);
     }
     assert_eq!(

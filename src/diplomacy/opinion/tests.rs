@@ -1,5 +1,6 @@
 use super::*;
 use crate::model::ImprovementKind;
+use crate::research::{membership::CivicId, membership::TechnologyId};
 use crate::{
     MovementPoints, culture,
     diplomacy::{
@@ -286,7 +287,7 @@ fn only_a_successful_park_designation_changes_exploitative_opinion() {
         .get_mut(SUBJECT)
         .unwrap()
         .civics
-        .insert("conservation".into());
+        .insert(CivicId::Conservation);
     assert_eq!(
         culture::apply(&rules, &mut game, SUBJECT, command),
         ["culture action completed"]
@@ -377,7 +378,7 @@ fn opinion_shows_incoming_scores_and_discloses_reasons_and_identities_separately
         .get_mut(SUBJECT)
         .unwrap()
         .technologies
-        .insert("printing".into());
+        .insert(TechnologyId::Printing);
     let view = PlayerView::new(&rules, &game).unwrap();
     assert_eq!(
         view.diplomatic_opinion(OWNER).unwrap()[0].source,
@@ -417,7 +418,7 @@ fn both_agendas_contribute_and_their_sources_require_separate_access_levels() {
         .get_mut(SUBJECT)
         .unwrap()
         .technologies
-        .insert("printing".into());
+        .insert(TechnologyId::Printing);
     game.systems.diplomacy.missions.insert(
         directed_key(SUBJECT, OWNER),
         DiplomaticMission {

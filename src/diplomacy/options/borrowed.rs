@@ -107,7 +107,9 @@ impl<'a> BorrowedDiplomacy<'a> {
                 (facts.can_negotiate_mission(self.pending_proposal(*target))
                     && mission_available(
                         self.player.gold.spendable_cents(),
-                        self.player.civics.contains("diplomatic_service"),
+                        self.player
+                            .civics
+                            .contains(&crate::research::membership::CivicId::DiplomaticService),
                         self.mission(self.actor, *target),
                         *embassy,
                     ))

@@ -1,5 +1,7 @@
 //! Semantic effects emitted once by authoritative transitions and resolved in a fixed order.
+
 use crate::model::ImprovementKind;
+use crate::research::ResearchKey;
 use crate::{
     city_economy::CitizenChanges,
     ids::*,
@@ -87,7 +89,7 @@ pub enum GameEvent {
     },
     ResearchCompleted {
         actor: PlayerId,
-        key: String,
+        key: ResearchKey,
         civic: bool,
     },
     UnitCreated {
@@ -178,7 +180,7 @@ pub struct Flow {
     pub(crate) revived_players: BTreeSet<PlayerId>,
     /// Reports for boosts already credited by synchronous callbacks.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
-    pub(crate) pending_research_boosts: Vec<String>,
+    pub(crate) pending_research_boosts: Vec<ResearchKey>,
 }
 
 pub fn emit_game_event(game: &mut Game, event: GameEvent) {
@@ -256,9 +258,9 @@ pub(super) fn dispatch_event(
             crate::research::ResearchKind::from_civic(*civic),
             key,
         );
-        if !civic {
-            crate::resources::reveal_technology_resources(rules, game, *actor, key);
-            crate::resources::note_luxury_revelation(rules, game, key);
+        if let ResearchKey::Technology(id) = key {
+            crate::resources::reveal_technology_resources(rules, game, *actor, *id);
+            crate::resources::note_luxury_revelation(rules, game, *id);
         }
         Some(*actor)
     } else {
@@ -363,7 +365,7 @@ fn settle_effects(
 
 /// Provenance scoped to one exclusive simulator session.
 #[derive(Default)]
-pub(super) struct PublicationState<'r> {
+pub(super) struct PublicationState {
     managed: bool,
     tracking: bool,
     settled: bool,
@@ -371,7 +373,7 @@ pub(super) struct PublicationState<'r> {
     scoped_count: u64,
     sites: Option<crate::visibility::intelligence::Sites>,
     boost_catalog: Option<crate::research_boosts::IndexedTriggers>,
-    resource_reveals: Option<ResourceRevealRequirements<'r>>,
+    resource_reveals: Option<ResourceRevealRequirements>,
 }
 
 #[derive(Default)]
@@ -435,7 +437,7 @@ impl PublicationChanges {
     }
 }
 
-impl<'r> PublicationState<'r> {
+impl PublicationState {
     pub(super) fn managed(managed: bool) -> Self {
         Self {
             managed,
@@ -454,7 +456,7 @@ impl<'r> PublicationState<'r> {
 
     pub(super) fn with_resource_reveals(
         mut self,
-        requirements: ResourceRevealRequirements<'r>,
+        requirements: ResourceRevealRequirements,
     ) -> Self {
         self.resource_reveals = Some(requirements);
         self
@@ -704,7 +706,7 @@ fn publish(
     mut changes: PublicationChanges,
     mut sites: Option<&mut crate::visibility::intelligence::Sites>,
     boost_catalog: Option<&crate::research_boosts::IndexedTriggers>,
-    resource_reveals: Option<&ResourceRevealRequirements<'_>>,
+    resource_reveals: Option<&ResourceRevealRequirements>,
 ) -> (bool, bool) {
     if !changes.full
         && let Some(plot) = changes.changed_plot
@@ -892,7 +894,7 @@ mod publication_tests {
         .unwrap()
     }
 
-    fn managed_baseline(rules: &Ruleset, game: &mut Game) -> PublicationState<'static> {
+    fn managed_baseline(rules: &Ruleset, game: &mut Game) -> PublicationState {
         let mut state = PublicationState::managed(true);
         let changes = PublicationChanges::full();
         state.start(game, &changes);
@@ -977,8 +979,16 @@ mod publication_tests {
         let mut sim = Simulator::new(rules.clone().into(), reconciliation_game(&rules, 0)).unwrap();
         let actor = sim.game.active_player;
         assert!(
-            super::super::grant_research(&rules, &mut sim.game, actor, "code_of_laws", true)
-                .unwrap()
+            super::super::grant_research(
+                &rules,
+                &mut sim.game,
+                actor,
+                &crate::research::ResearchKey::Civic(
+                    crate::research::membership::CivicId::CodeOfLaws
+                ),
+                true
+            )
+            .unwrap()
         );
         sim.execute(
             actor,
@@ -1156,7 +1166,7 @@ mod publication_tests {
             .get_mut(rival)
             .unwrap()
             .civics
-            .insert("early_empire".into());
+            .insert(crate::research::membership::CivicId::EarlyEmpire);
         assert!(!crate::diplomacy::has_open_borders(
             &rules, &game, rival, actor
         ));

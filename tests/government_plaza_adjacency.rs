@@ -1,10 +1,11 @@
 use c6_sim::model::CivilizationKind;
 use c6_sim::model::DistrictKind;
 use c6_sim::model::ImprovementKind;
-use c6_sim::model::PolicyKind;
-use c6_sim::model::ResourceKind;
 use c6_sim::model::LeaderKind;
 use c6_sim::model::PlayerCivilization;
+use c6_sim::model::PolicyKind;
+use c6_sim::model::ResourceKind;
+use c6_sim::research::{membership::CivicId, membership::TechnologyId};
 use c6_sim::{
     engine,
     hex::{Board, Hex},
@@ -44,12 +45,12 @@ fn fixture_with_campus_center(center: Hex) -> (Ruleset, Game, CityId, CityId, Pl
     let player = game.players.get_mut(CAMPUS_OWNER).unwrap();
     player.civilization = Some(PlayerCivilization::Major(CivilizationKind::Rome));
     player.leader = Some(LeaderKind::Trajan);
-    player.technologies.insert("writing".into());
+    player.technologies.insert(TechnologyId::Writing);
     game.players
         .get_mut(PLAZA_OWNER)
         .unwrap()
         .civics
-        .insert("state_workforce".into());
+        .insert(CivicId::StateWorkforce);
     let campus_city = city(&mut game, CAMPUS_OWNER, center);
     let plaza_city = city(&mut game, PLAZA_OWNER, Hex { q: 7, r: 5 });
     let campus = claim(&mut game, campus_city, Hex { q: 3, r: 5 });
@@ -149,7 +150,7 @@ fn live_plaza_contributes_across_city_and_empire_borders_and_scales_city_income(
     assert_eq!(campus_science(&game), 100);
 
     let player = game.players.get_mut(CAMPUS_OWNER).unwrap();
-    player.civics.insert("recorded_history".into());
+    player.civics.insert(CivicId::RecordedHistory);
     player.policies.insert(PolicyKind::NaturalPhilosophy);
     assert_eq!(campus_science(&game), 200);
     assert_eq!(city_science(&game), baseline_income + 200);
@@ -170,10 +171,6 @@ fn live_plaza_contributes_across_city_and_empire_borders_and_scales_city_income(
     assert_eq!(game.board.get(plaza).unwrap().district, None);
     assert_eq!(campus_science(&game), 0);
 }
-
-
-
-
 
 #[test]
 fn seowon_and_observatory_keep_their_own_adjacency_formulas() {

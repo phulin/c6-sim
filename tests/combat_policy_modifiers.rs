@@ -1,5 +1,6 @@
 use c6_sim::model::GovernmentKind;
 use c6_sim::model::PolicyKind;
+use c6_sim::research::membership::CivicId;
 use c6_sim::{
     GameConfig,
     engine::AttackTarget,
@@ -91,10 +92,10 @@ fn slot(game: &mut Game, cards: &[PolicyKind], era: Era) {
     let player = game.players.get_mut(OWNER).unwrap();
     player.government = Some(GovernmentKind::Democracy);
     player.civics.extend([
-        "code_of_laws".into(),
-        "democracy".into(),
-        "reformed_church".into(),
-        "smart_power_doctrine".into(),
+        CivicId::CodeOfLaws,
+        CivicId::Democracy,
+        CivicId::ReformedChurch,
+        CivicId::SmartPowerDoctrine,
     ]);
     player.policies = cards.iter().copied().collect();
     game.systems.ordinary_content.legacy_cards.insert(

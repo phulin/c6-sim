@@ -1,4 +1,5 @@
 use c6_sim::model::DistrictKind;
+use c6_sim::research::{ResearchKey, membership::CivicId, membership::TechnologyId};
 #[path = "support/policy_configuration.rs"]
 mod configuration_fixture;
 use c6_sim::{
@@ -67,7 +68,7 @@ fn fixture() -> (Ruleset, Game, UnitId, CityId, CityId, DistrictId) {
     }
     g.players.get_mut(b).unwrap().met.insert(a);
     let p = g.players.get_mut(a).unwrap();
-    p.civics.insert("diplomatic_service".into());
+    p.civics.insert(CivicId::DiplomaticService);
     p.met.insert(b);
     p.known_plots
         .insert(PlotId(5), g.board.get(PlotId(5)).unwrap().clone());
@@ -394,8 +395,8 @@ fn end_turn_pays_route_preview_and_applies_dominance_loyalty() {
         .lifetime_culture
         .insert(third, 100000000.into());
     for (_, p) in g.players.iter_mut() {
-        p.research.selected = Some("pottery".into());
-        p.civic_research.selected = Some("code_of_laws".into());
+        p.research.selected = Some(ResearchKey::Technology(TechnologyId::Pottery));
+        p.civic_research.selected = Some(ResearchKey::Civic(CivicId::CodeOfLaws));
         p.gold.set_cents(100000);
     }
     for (_, c) in g.cities.iter_mut() {
@@ -408,7 +409,7 @@ fn end_turn_pays_route_preview_and_applies_dominance_loyalty() {
         .get_mut(A)
         .unwrap()
         .civics
-        .insert("foreign_trade".into());
+        .insert(CivicId::ForeignTrade);
     g.players.get_mut(A).unwrap().visible = g.board.ids().collect();
     g.players.get_mut(A).unwrap().discovered = g.board.ids().collect();
     let trader = g.units.insert(Unit {

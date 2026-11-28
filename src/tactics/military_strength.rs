@@ -1,6 +1,8 @@
 //! Cached stock Land Military Strength.
 
 use super::{combat::stock_raw_combat_strengths_with_melee, formation};
+#[cfg(test)]
+use crate::research::{ResearchKey, membership::CivicId, membership::TechnologyId};
 use crate::{
     ids::PlayerId,
     model::{Era, Game, OwnerRosterUnit, PlayerKind, UnitFormation},
@@ -109,8 +111,8 @@ mod tests {
         .unwrap();
         for (_, player) in game.players.iter_mut() {
             if player.kind == PlayerKind::Major {
-                player.research.selected = Some("pottery".into());
-                player.civic_research.selected = Some("code_of_laws".into());
+                player.research.selected = Some(ResearchKey::Technology(TechnologyId::Pottery));
+                player.civic_research.selected = Some(ResearchKey::Civic(CivicId::CodeOfLaws));
             }
         }
         game

@@ -2,6 +2,7 @@ use super::city_state_opening::found_city_state_capital;
 use super::configuration_fixture;
 use c6_sim::model::DistrictKind;
 use c6_sim::model::LeaderKind;
+use c6_sim::research::{ResearchKey, membership::CivicId, membership::TechnologyId};
 use c6_sim::{
     content::stock_ruleset,
     diplomacy::{
@@ -38,22 +39,19 @@ fn fixture_at_speed(game_speed: GameSpeed) -> (Ruleset, Game) {
         let p = g.players.get_mut(PlayerId(a)).unwrap();
         p.gold.set_cents(100000);
         p.diplomatic_favor = 100;
-        p.civics.extend(
-            [
-                "civil_service",
-                "diplomatic_service",
-                "defensive_tactics",
-                "nationalism",
-                "mobilization",
-                "early_empire",
-                "ideology",
-                "foreign_trade",
-            ]
-            .map(String::from),
-        );
+        p.civics.extend([
+            CivicId::CivilService,
+            CivicId::DiplomaticService,
+            CivicId::DefensiveTactics,
+            CivicId::Nationalism,
+            CivicId::Mobilization,
+            CivicId::EarlyEmpire,
+            CivicId::Ideology,
+            CivicId::ForeignTrade,
+        ]);
         p.civic_research
             .investments
-            .retain(|key, _| !p.civics.contains(key));
+            .retain(|key, _| !key.civic().is_some_and(|id| p.civics.contains(&id)));
         p.met.extend((0..4).filter(|b| *b != a).map(PlayerId));
     }
     let mut sim = Simulator {
@@ -259,7 +257,7 @@ fn grievance_decay_uses_the_offender_policy_and_established_ibrahim_and_holder_a
     holder.leader = Some(LeaderKind::Gorgo);
     let debtor = game.players.get_mut(offender).unwrap();
     debtor.government = Some(GovernmentKind::Democracy);
-    debtor.civics.insert("democracy".into());
+    debtor.civics.insert(CivicId::Democracy);
     debtor.policies = [PolicyKind::CyberWarfare].into_iter().collect();
     debtor.governors.push(Governor {
         city: Some(capital),
@@ -372,12 +370,16 @@ fn alliances_gain_levels_keep_experience_and_apply_typed_benefits() {
         .get_mut(PlayerId(0))
         .unwrap()
         .technologies
-        .insert("writing".into());
+        .insert(TechnologyId::Writing);
     g.turn = 30;
     d::on_round(&r, &mut g);
     let ally = g.players.get(PlayerId(1)).unwrap();
-    assert!(ally.boosted_techs.contains("writing"));
-    assert_eq!(ally.research.invested("writing"), 1900);
+    assert!(ally.boosted_techs.contains(&TechnologyId::Writing));
+    assert_eq!(
+        ally.research
+            .invested(&ResearchKey::Technology(TechnologyId::Writing)),
+        1900
+    );
 
     let a = g.systems.diplomacy.alliances.get_mut(&key).unwrap();
     a.experience = 24000;
@@ -600,7 +602,7 @@ fn diplomatic_engine_fixture() -> (Ruleset, Game) {
     g.turn = 1;
     for actor in [PlayerId(0), PlayerId(1)] {
         let player = g.players.get_mut(actor).unwrap();
-        player.civics.insert("code_of_laws".into());
+        player.civics.insert(CivicId::CodeOfLaws);
         player.civic_research.selected = None;
         player
             .policies
@@ -639,7 +641,7 @@ fn stock_teammate_friendship_satisfies_typed_alliance_prerequisite() {
                 .get_mut(actor)
                 .unwrap()
                 .civics
-                .remove("civil_service");
+                .remove(&CivicId::CivilService);
         }
         let sim = Simulator::new(Arc::clone(&rules), game).unwrap();
         let view = sim.player_view().unwrap();
@@ -1181,12 +1183,13 @@ fn all_five_alliance_kinds_have_distinct_effects() {
         .insert(own, 3);
     assert!(d::alliance_blocks_religious_pressure(&g, c, other));
     g.systems.diplomacy.alliances.get_mut(&key).unwrap().kind = AllianceKind::Research;
-    g.players.get_mut(a).unwrap().research.selected = Some("writing".into());
+    g.players.get_mut(a).unwrap().research.selected =
+        Some(ResearchKey::Technology(TechnologyId::Writing));
     g.players
         .get_mut(b)
         .unwrap()
         .technologies
-        .insert("writing".into());
+        .insert(TechnologyId::Writing);
     assert_eq!(d::alliance_science_percent(&g, a), 10);
     g.systems.diplomacy.alliances.get_mut(&key).unwrap().kind = AllianceKind::Military;
     g.diplomacy.relation_mut(a, PlayerId(2)).at_war = true;
@@ -1547,7 +1550,11 @@ fn open_borders_respect_early_empire_and_directional_ownership() {
     let (r, mut g) = fixture();
     let a = PlayerId(0);
     let b = PlayerId(1);
-    g.players.get_mut(a).unwrap().civics.remove("early_empire");
+    g.players
+        .get_mut(a)
+        .unwrap()
+        .civics
+        .remove(&CivicId::EarlyEmpire);
     assert!(d::has_open_borders(&r, &g, a, b));
     assert!(!d::has_open_borders(&r, &g, b, a));
     let proposal = Command::Propose {
@@ -1564,10 +1571,14 @@ fn open_borders_respect_early_empire_and_directional_ownership() {
         .get_mut(a)
         .unwrap()
         .civics
-        .insert("early_empire".into());
+        .insert(CivicId::EarlyEmpire);
     assert!(d::validate(&r, &g, a, &proposal).is_ok());
     assert!(!d::has_open_borders(&r, &g, PlayerId(3), a));
-    g.players.get_mut(a).unwrap().civics.remove("early_empire");
+    g.players
+        .get_mut(a)
+        .unwrap()
+        .civics
+        .remove(&CivicId::EarlyEmpire);
     assert!(d::has_open_borders(&r, &g, PlayerId(3), a));
 }
 #[test]
@@ -2588,7 +2599,7 @@ fn quick_open_borders_expire_before_the_same_deals_luxury() {
             .get_mut(actor)
             .unwrap()
             .civics
-            .insert("early_empire".into());
+            .insert(CivicId::EarlyEmpire);
     }
     game.players
         .get_mut(giver)

@@ -1,5 +1,6 @@
 use c6_sim::model::BuildingKind;
 use c6_sim::model::ImprovementKind;
+use c6_sim::research::{ResearchKey, membership::CivicId, membership::TechnologyId};
 use c6_sim::{model::Era, rules::Ruleset, standard_rules};
 use std::collections::BTreeSet;
 
@@ -32,30 +33,58 @@ fn standard_research_declarations_are_closed_and_acyclic() {
 fn gathering_storm_values_and_intermediate_unlocks() {
     let mut rules = Ruleset::default();
     standard_rules::install(&mut rules);
-    assert_eq!(rules.technologies["apprenticeship"].cost, 30_000);
     assert_eq!(
-        rules.technologies["military_tactics"].prerequisites,
-        ["mathematics"]
+        rules.technologies[&ResearchKey::Technology(TechnologyId::Apprenticeship)].cost,
+        30_000
     );
     assert_eq!(
-        rules.technologies["rifling"].prerequisites,
-        ["ballistics", "military_science"]
+        rules.technologies[&ResearchKey::Technology(TechnologyId::MilitaryTactics)].prerequisites,
+        [ResearchKey::Technology(TechnologyId::Mathematics)]
     );
     assert_eq!(
-        rules.technologies["buttress"].prerequisites,
-        ["shipbuilding", "mathematics"]
+        rules.technologies[&ResearchKey::Technology(TechnologyId::Rifling)].prerequisites,
+        [
+            ResearchKey::Technology(TechnologyId::Ballistics),
+            ResearchKey::Technology(TechnologyId::MilitaryScience)
+        ]
     );
-    assert_eq!(rules.civics["games_and_recreation"].cost, 11_000);
-    assert_eq!(rules.civics["mercantilism"].prerequisites, ["humanism"]);
-    assert_eq!(rules.civics["democracy"].name, "Suffrage");
-    assert_eq!(rules.civics["near_future_governance"].era, Era::Information);
-    assert_eq!(rules.technologies["offworld_mission"].cost, 250_000);
+    assert_eq!(
+        rules.technologies[&ResearchKey::Technology(TechnologyId::Buttress)].prerequisites,
+        [
+            ResearchKey::Technology(TechnologyId::Shipbuilding),
+            ResearchKey::Technology(TechnologyId::Mathematics)
+        ]
+    );
+    assert_eq!(
+        rules.civics[&ResearchKey::Civic(CivicId::GamesAndRecreation)].cost,
+        11_000
+    );
+    assert_eq!(
+        rules.civics[&ResearchKey::Civic(CivicId::Mercantilism)].prerequisites,
+        [ResearchKey::Civic(CivicId::Humanism)]
+    );
+    assert_eq!(
+        rules.civics[&ResearchKey::Civic(CivicId::Democracy)].name,
+        "Suffrage"
+    );
+    assert_eq!(
+        rules.civics[&ResearchKey::Civic(CivicId::NearFutureGovernance)].era,
+        Era::Information
+    );
+    assert_eq!(
+        rules.technologies[&ResearchKey::Technology(TechnologyId::OffworldMission)].cost,
+        250_000
+    );
     // Future definitions declare costs; each Game owns its generated edges.
-    assert!(rules.technologies["future_tech"].prerequisites.is_empty());
+    assert!(
+        rules.technologies[&ResearchKey::Technology(TechnologyId::FutureTech)]
+            .prerequisites
+            .is_empty()
+    );
     let layout = c6_sim::research::layout::generate(&rules, &mut c6_sim::rng::Rng::new(0)).unwrap();
     assert_eq!(
-        layout.technologies["future_tech"].prerequisites,
-        ["offworld_mission"]
+        layout.technologies[&ResearchKey::Technology(TechnologyId::FutureTech)].prerequisites,
+        [ResearchKey::Technology(TechnologyId::OffworldMission)]
     );
 }
 
@@ -116,19 +145,16 @@ fn ordinary_upgrade_chains_retain_intermediate_units_and_late_unlocks() {
     assert_eq!(rules.units["knight"].cost, 22_000);
     assert_eq!(rules.units["tank"].melee, 85);
     assert_eq!(
-        rules.units["rocket_artillery"]
-            .requirements
-            .technology
-            .as_deref(),
-        Some("guidance_systems")
+        rules.units["rocket_artillery"].requirements.technology,
+        Some(TechnologyId::GuidanceSystems)
     );
     assert_eq!(
-        rules.units["helicopter"].requirements.technology.as_deref(),
-        Some("synthetic_materials")
+        rules.units["helicopter"].requirements.technology,
+        Some(TechnologyId::SyntheticMaterials)
     );
     assert_eq!(
-        rules.units["frigate"].requirements.technology.as_deref(),
-        Some("square_rigging")
+        rules.units["frigate"].requirements.technology,
+        Some(TechnologyId::SquareRigging)
     );
 }
 
@@ -148,9 +174,8 @@ fn ordinary_building_requirements_and_unpowered_values() {
     assert_eq!(
         rules.buildings[BuildingKind::RenaissanceWalls]
             .requirements
-            .technology
-            .as_deref(),
-        Some("siege_tactics")
+            .technology,
+        Some(TechnologyId::SiegeTactics)
     );
     assert_eq!(
         rules.buildings[BuildingKind::Armory].prerequisite_building_any,
@@ -196,9 +221,11 @@ fn ordinary_improvement_research_stages_are_additive_and_pillage_safe() {
         standard_rules::improvement_yield_bonus(&player, &plot).production,
         0
     );
-    player
-        .technologies
-        .extend(["apprenticeship", "industrialization", "smart_materials"].map(String::from));
+    player.technologies.extend([
+        TechnologyId::Apprenticeship,
+        TechnologyId::Industrialization,
+        TechnologyId::SmartMaterials,
+    ]);
     assert_eq!(
         standard_rules::improvement_yield_bonus(&player, &plot).production,
         300
@@ -212,8 +239,8 @@ fn ordinary_improvement_research_stages_are_additive_and_pillage_safe() {
         kind: ImprovementKind::Camp,
         pillaged: false,
     });
-    player.civics.insert("mercantilism".into());
-    player.technologies.insert("synthetic_materials".into());
+    player.civics.insert(CivicId::Mercantilism);
+    player.technologies.insert(TechnologyId::SyntheticMaterials);
     let bonus = standard_rules::improvement_yield_bonus(&player, &plot);
     assert_eq!((bonus.food, bonus.production, bonus.gold), (100, 100, 200));
     plot.road = c6_sim::RouteTier::Ancient;

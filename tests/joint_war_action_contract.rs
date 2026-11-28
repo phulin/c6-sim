@@ -2,6 +2,7 @@ use super::configuration_fixture;
 use c6_sim::model::CivilizationKind;
 use c6_sim::model::PlayerCivilization;
 use c6_sim::model::ResourceKind;
+use c6_sim::research::{ResearchKey, membership::CivicId};
 use c6_sim::{
     Command, Simulator,
     action_space::{self, ActionFamily},
@@ -31,8 +32,11 @@ fn fixture() -> Simulator {
     .unwrap();
     for a in [ACTOR, PARTNER, ENEMY, CS] {
         let player = game.players.get_mut(a).unwrap();
-        player.civics.insert("foreign_trade".into());
-        player.civic_research.investments.remove("foreign_trade");
+        player.civics.insert(CivicId::ForeignTrade);
+        player
+            .civic_research
+            .investments
+            .remove(&ResearchKey::Civic(CivicId::ForeignTrade));
         player.gold.set_cents(100000);
         player
             .met
@@ -126,14 +130,14 @@ fn peaceful_contact_and_civic_boundaries_and_canada_are_shared() {
         .get_mut(ACTOR)
         .unwrap()
         .civics
-        .remove("foreign_trade");
+        .remove(&CivicId::ForeignTrade);
     assert!(!admits(&sim, &formal));
     sim.game
         .players
         .get_mut(ACTOR)
         .unwrap()
         .civics
-        .insert("foreign_trade".into());
+        .insert(CivicId::ForeignTrade);
     sim.game.players.get_mut(ENEMY).unwrap().civilization =
         Some(PlayerCivilization::Major(CivilizationKind::Canada));
     assert!(!admits(&sim, &proposal(ENEMY, CasusBelli::Surprise)));
@@ -171,7 +175,7 @@ fn recipient_private_contact_civics_and_treaties_do_not_filter_proposals() {
         .get_mut(PARTNER)
         .unwrap()
         .civics
-        .remove("foreign_trade");
+        .remove(&CivicId::ForeignTrade);
     sim.game.diplomacy.relation_mut(PARTNER, ENEMY).friendship = true;
     assert_eq!(baseline, serde_json::to_value(options(&sim)).unwrap());
     let command = proposal(ENEMY, CasusBelli::Formal);
@@ -248,7 +252,7 @@ fn suzerainty_and_active_emergency_membership_block_owned_commitments() {
 fn scoped_peer_and_deal_options_match_decision_and_leave_foreign_assets_unknown() {
     let mut sim = fixture();
     let actor = sim.game.players.get_mut(ACTOR).unwrap();
-    actor.civics.insert("early_empire".into());
+    actor.civics.insert(CivicId::EarlyEmpire);
     actor.resources.insert(ResourceKind::Iron, 10);
     sim.game.players.get_mut(PARTNER).unwrap().gold.set_cents(0);
 

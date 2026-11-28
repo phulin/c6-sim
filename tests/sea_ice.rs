@@ -1,3 +1,4 @@
+use c6_sim::research::membership::TechnologyId;
 #[path = "support/vegetation.rs"]
 mod vegetation_fixture;
 
@@ -43,9 +44,11 @@ fn fixture() -> Simulator {
     player.known_plots.clear();
     player.visible.clear();
     player.discovered.clear();
-    player
-        .technologies
-        .extend(["shipbuilding", "cartography", "celestial_navigation"].map(str::to_owned));
+    player.technologies.extend([
+        TechnologyId::Shipbuilding,
+        TechnologyId::Cartography,
+        TechnologyId::CelestialNavigation,
+    ]);
     Simulator::new(rules.into(), game).unwrap()
 }
 

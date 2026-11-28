@@ -1,6 +1,7 @@
 //! Public-reference approximate Flight conversion, through construction and settlement.
 use c6_sim::model::ImprovementKind;
 use c6_sim::model::ResourceKind;
+use c6_sim::research::{membership::CivicId, membership::TechnologyId};
 use c6_sim::{
     MovementPoints, Simulator, culture,
     diplomacy::CityStateIdentity,
@@ -90,7 +91,7 @@ fn fixture(kind: ImprovementKind) -> (Simulator, PlayerId, CityId, UnitId, PlotI
         .get_mut(PlayerId(1))
         .unwrap()
         .civics
-        .insert("early_empire".into());
+        .insert(CivicId::EarlyEmpire);
     visibility::refresh_visibility(&sim.rules, &mut sim.game);
     sim.execute(
         actor,
@@ -115,7 +116,7 @@ fn flight(s: &mut Simulator, a: PlayerId) {
         .get_mut(a)
         .unwrap()
         .technologies
-        .insert("flight".into());
+        .insert(TechnologyId::Flight);
 }
 fn tourism(s: &Simulator, a: PlayerId) -> i32 {
     culture::tourism(&s.rules, &s.game, a)
@@ -152,7 +153,7 @@ fn constructed_unworked_improvements_convert_dynamic_yields() {
         .get_mut(a)
         .unwrap()
         .civics
-        .insert("exploration".into());
+        .insert(CivicId::Exploration);
     assert_eq!(tourism(&s, a), 500);
 
     let (mut s, a, _, _, plot) = fixture(ImprovementKind::ColossalHead);
@@ -167,7 +168,7 @@ fn constructed_unworked_improvements_convert_dynamic_yields() {
         .get_mut(a)
         .unwrap()
         .civics
-        .insert("humanism".into());
+        .insert(CivicId::Humanism);
     assert_eq!(tourism(&s, a), 400);
     // Extra Faith is supplied by the same special tile composition used for work.
     s.game.board.get_mut(neighbors[2]).unwrap().improvement = Some(Improvement {
@@ -207,7 +208,7 @@ fn constructed_unworked_improvements_convert_dynamic_yields() {
         .get_mut(a)
         .unwrap()
         .civics
-        .insert("medieval_faires".into());
+        .insert(CivicId::MedievalFaires);
     assert_eq!(tourism(&s, a), 300);
 }
 
@@ -222,13 +223,13 @@ fn range_definition_authority_intrinsic_exclusions_and_multipliers() {
         .get_mut(a)
         .unwrap()
         .technologies
-        .insert("computers".into());
+        .insert(TechnologyId::Computers);
     s.game
         .players
         .get_mut(a)
         .unwrap()
         .civics
-        .insert("environmentalism".into());
+        .insert(CivicId::Environmentalism);
     assert_eq!(tourism(&s, a), 300);
     assert_eq!(culture::tourism_to(&s.rules, &s.game, a, PlayerId(1)), 300);
     s.game
@@ -329,7 +330,7 @@ fn owner_activation_settles_tourism_into_cultural_victory_ledger() {
     s.execute(
         a,
         Command::ChooseResearch {
-            technology: "pottery".into(),
+            technology: TechnologyId::Pottery,
         },
     )
     .unwrap();

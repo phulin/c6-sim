@@ -1,3 +1,4 @@
+use c6_sim::research::{ResearchKey, membership::CivicId, membership::TechnologyId};
 use std::sync::Arc;
 
 use c6_sim::{
@@ -42,13 +43,13 @@ fn an_existing_speed_aware_clock_uses_the_scale_once() {
     let sim = Simulator::new(rules.clone(), game).unwrap();
     let reloaded = Simulator::from_snapshot_json(rules, &sim.snapshot_json().unwrap()).unwrap();
     assert_eq!(trade::remaining_turns(&reloaded.game, &route), 26);
-    let base = reloaded.rules.technologies["pottery"].cost;
+    let base = reloaded.rules.technologies[&ResearchKey::Technology(TechnologyId::Pottery)].cost;
     assert_eq!(
         research::full_cost(
             &reloaded.rules,
             &reloaded.game,
             ResearchKind::Technology,
-            "pottery"
+            &ResearchKey::Technology(TechnologyId::Pottery)
         ),
         Some(base * 125 / 10_000 * 100),
     );
@@ -57,8 +58,16 @@ fn an_existing_speed_aware_clock_uses_the_scale_once() {
 #[test]
 fn technology_and_civic_queries_boosts_and_completion_share_the_scaled_price() {
     let mut rules = Ruleset::stock();
-    rules.technologies.get_mut("pottery").unwrap().cost = 2502;
-    rules.civics.get_mut("code_of_laws").unwrap().cost = 2002;
+    rules
+        .technologies
+        .get_mut(&ResearchKey::Technology(TechnologyId::Pottery))
+        .unwrap()
+        .cost = 2502;
+    rules
+        .civics
+        .get_mut(&ResearchKey::Civic(CivicId::CodeOfLaws))
+        .unwrap()
+        .cost = 2002;
     let rules = Arc::new(rules);
     let game = new_game(
         &rules,
@@ -74,13 +83,21 @@ fn technology_and_civic_queries_boosts_and_completion_share_the_scaled_price() {
     sim.execute(
         actor,
         Command::ChooseResearch {
-            technology: "pottery".into(),
+            technology: TechnologyId::Pottery,
         },
     )
     .unwrap();
     for (kind, key, price) in [
-        (ResearchKind::Technology, "pottery", 1300),
-        (ResearchKind::Civic, "code_of_laws", 1000),
+        (
+            ResearchKind::Technology,
+            &ResearchKey::Technology(TechnologyId::Pottery),
+            1300,
+        ),
+        (
+            ResearchKind::Civic,
+            &ResearchKey::Civic(CivicId::CodeOfLaws),
+            1000,
+        ),
     ] {
         assert_eq!(
             query::research_cost(&sim.rules, &sim.game, actor, key, kind.is_civic()),

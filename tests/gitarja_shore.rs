@@ -2,6 +2,7 @@ use c6_sim::model::CivilizationKind;
 use c6_sim::model::DistrictKind;
 use c6_sim::model::LeaderKind;
 use c6_sim::model::PlayerCivilization;
+use c6_sim::research::membership::TechnologyId;
 use c6_sim::{
     Command, MovementPoints as Mp, Simulator,
     content::stock_ruleset,
@@ -37,7 +38,7 @@ fn fixture() -> Simulator {
         player.units.clear();
         player.known_cliff_edges.clear();
         player.visible.extend(game.board.ids());
-        player.technologies.insert("shipbuilding".into());
+        player.technologies.insert(TechnologyId::Shipbuilding);
     }
     for plot in &mut game.board.plots {
         *plot = Default::default();

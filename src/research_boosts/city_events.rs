@@ -1,4 +1,5 @@
 use super::{Condition, Event, Historical, Metric, catalog, grant_callback, record};
+use crate::research::{ResearchKey, membership::CivicId};
 use crate::{geography, ids::CityId, model::Game, query, research::ResearchKind, rules::Ruleset};
 
 pub(crate) fn city_population_changed(rules: &Ruleset, game: &mut Game, city: CityId) {
@@ -10,14 +11,18 @@ pub(crate) fn city_population_changed(rules: &Ruleset, game: &mut Game, city: Ci
 
     // Early Empire uses the acting player's total. The other rows read the
     // city that dispatched the event, including after a loss of citizens.
-    for key in ["early_empire", "civil_service", "urbanization"] {
+    for key in [
+        ResearchKey::Civic(CivicId::EarlyEmpire),
+        ResearchKey::Civic(CivicId::CivilService),
+        ResearchKey::Civic(CivicId::Urbanization),
+    ] {
         let Some(entry) = catalog::automatic_entry(rules, ResearchKind::Civic, key) else {
             continue;
         };
         let Some(player) = game
             .players
             .get(owner)
-            .filter(|player| entry.kind.can_receive_boost(player, entry.key))
+            .filter(|player| entry.kind.can_receive_boost(player, &entry.key))
         else {
             continue;
         };
@@ -59,7 +64,13 @@ pub(crate) fn city_created(rules: &Ruleset, game: &mut Game, city: CityId) {
     });
     if coastal {
         record(game, owner, Event::Occurred(Historical::CoastalCityFounded));
-        if let Some(entry) = catalog::automatic_entry(rules, ResearchKind::Technology, "sailing") {
+        if let Some(entry) = catalog::automatic_entry(
+            rules,
+            ResearchKind::Technology,
+            crate::research::ResearchKey::Technology(
+                crate::research::membership::TechnologyId::Sailing,
+            ),
+        ) {
             grant_callback(rules, game, owner, entry);
         }
     }

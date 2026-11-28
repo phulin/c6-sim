@@ -1,4 +1,5 @@
 use super::*;
+use crate::research::membership::TechnologyId;
 use crate::{
     Command, Simulator, culture,
     setup::{GameConfig, new_game},
@@ -226,7 +227,7 @@ fn choose_opening_research(sim: &mut Simulator, actor: PlayerId) {
     sim.execute(
         actor,
         Command::ChooseResearch {
-            technology: "mining".into(),
+            technology: TechnologyId::Mining,
         },
     )
     .unwrap();

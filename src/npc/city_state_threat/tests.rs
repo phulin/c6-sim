@@ -1,5 +1,6 @@
 use super::*;
 use crate::model::PolicyKind;
+use crate::research::{membership::CivicId, membership::TechnologyId};
 use crate::{
     diplomacy::{Denouncement, directed_key},
     hex::Board,
@@ -442,9 +443,9 @@ fn garrison_and_largest_envoy_count_raise_defense_independently() {
 fn outer_strength_modifier_applies_to_steel_defenses_while_they_have_hp() {
     let mut f = Fixture::new();
     let owner = f.game.players.get_mut(f.owner).unwrap();
-    owner.civics.insert("defensive_tactics".into());
+    owner.civics.insert(CivicId::DefensiveTactics);
     owner.policies.insert(PolicyKind::Bastions);
-    owner.technologies.insert("steel".into());
+    owner.technologies.insert(TechnologyId::Steel);
     let defense = |f: &Fixture| city_defense_for_threat(&f.rules, &f.game, f.city).unwrap();
     assert_eq!(defense(&f).without_garrison, 21);
     assert_eq!(defense(&f).modifiers_with_garrison, CombatStrength::from(6));

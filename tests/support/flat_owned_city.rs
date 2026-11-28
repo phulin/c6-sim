@@ -67,10 +67,15 @@ pub fn flat_owned_city() -> (Simulator, PlayerId, CityId) {
         }
     }
     let player = game.players.get_mut(actor).unwrap();
+    player.technologies.extend(
+        sim.rules
+            .technologies
+            .keys()
+            .filter_map(|key| key.technology()),
+    );
     player
-        .technologies
-        .extend(sim.rules.technologies.keys().cloned());
-    player.civics.extend(sim.rules.civics.keys().cloned());
+        .civics
+        .extend(sim.rules.civics.keys().filter_map(|key| key.civic()));
     player.research = Default::default();
     player.civic_research = Default::default();
     (sim, actor, city)

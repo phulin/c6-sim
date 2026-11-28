@@ -5,6 +5,7 @@ use c6_sim::model::DistrictKind;
 use c6_sim::model::ImprovementKind;
 use c6_sim::model::LeaderKind;
 use c6_sim::model::PlayerCivilization;
+use c6_sim::research::{ResearchKey, membership::CivicId, membership::TechnologyId};
 #[path = "support/policy_configuration.rs"]
 mod configuration_fixture;
 use c6_sim::{
@@ -103,7 +104,7 @@ fn aztec_district_rush_spends_one_builder_charge_and_twenty_percent_of_original_
         .get_mut(a)
         .unwrap()
         .technologies
-        .insert("writing".into());
+        .insert(TechnologyId::Writing);
     let target = g
         .board
         .neighbors(plot)
@@ -238,7 +239,7 @@ fn canada_war_rules_and_explicit_early_casus_do_not_leak_to_other_leaders() {
     g.players.get_mut(a).unwrap().leader = Some(LeaderKind::RobertTheBruce);
     assert_eq!(
         civ::early_casus(&g, a, c6_sim::diplomacy::CasusBelli::Liberation),
-        Some("defensive_tactics")
+        Some(CivicId::DefensiveTactics)
     );
     assert_eq!(
         civ::early_casus(&g, a, c6_sim::diplomacy::CasusBelli::TerritorialExpansion),
@@ -257,12 +258,12 @@ fn civilization_choices_use_only_observed_owner_and_terrain_facts() {
         .get_mut(a)
         .unwrap()
         .civics
-        .insert("conservation".into());
+        .insert(CivicId::Conservation);
     g.players
         .get_mut(a)
         .unwrap()
         .technologies
-        .insert("writing".into());
+        .insert(TechnologyId::Writing);
     let site = g
         .board
         .neighbors(center)
@@ -340,7 +341,7 @@ fn qhapaq_nan_remembered_mountain_keeps_placement_conditional() {
         .get_mut(actor)
         .unwrap()
         .civics
-        .insert("foreign_trade".into());
+        .insert(CivicId::ForeignTrade);
     configuration_fixture::repair_state(&mut rules, &mut game, actor);
     let tile = game.board.get_mut(mountain).unwrap();
     tile.terrain = Terrain::Mountain;
@@ -410,16 +411,21 @@ fn civilization_starting_research_is_available_before_any_city_is_founded() {
     .unwrap();
     assert!(game.cities.is_empty());
     let maori = game.players.get(PlayerId(0)).unwrap();
-    assert!(maori.technologies.contains("sailing"));
-    assert!(maori.technologies.contains("shipbuilding"));
-    assert!(!maori.boosted_techs.contains("writing"));
+    assert!(maori.technologies.contains(&TechnologyId::Sailing));
+    assert!(maori.technologies.contains(&TechnologyId::Shipbuilding));
+    assert!(!maori.boosted_techs.contains(&TechnologyId::Writing));
     let phoenician = game.players.get(PlayerId(1)).unwrap();
-    assert!(phoenician.boosted_techs.contains("writing"));
-    assert!(!phoenician.technologies.contains("writing"));
-    assert_eq!(phoenician.research.invested("writing"), 1900);
+    assert!(phoenician.boosted_techs.contains(&TechnologyId::Writing));
+    assert!(!phoenician.technologies.contains(&TechnologyId::Writing));
+    assert_eq!(
+        phoenician
+            .research
+            .invested(&ResearchKey::Technology(TechnologyId::Writing)),
+        1900
+    );
     let roman = game.players.get(PlayerId(2)).unwrap();
-    assert!(!roman.technologies.contains("sailing"));
-    assert!(!roman.boosted_techs.contains("writing"));
+    assert!(!roman.technologies.contains(&TechnologyId::Sailing));
+    assert!(!roman.boosted_techs.contains(&TechnologyId::Writing));
 }
 
 #[test]
@@ -429,7 +435,7 @@ fn palgum_city_placement_requires_a_river_in_addition_to_its_research() {
         .get_mut(a)
         .unwrap()
         .technologies
-        .insert("irrigation".into());
+        .insert(TechnologyId::Irrigation);
     let item = Production::Building(BuildingKind::Palgum);
     assert!(c6_sim::query::can_produce(&r, &g, c, &item).is_err());
     let center = g.cities.get(c).unwrap().plot;

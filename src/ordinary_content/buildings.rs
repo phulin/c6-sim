@@ -10,6 +10,7 @@ use crate::modifier::{
     Rule, Value, city_building_modifiers_without_power, plot_building_effects,
     regional_building_amenities,
 };
+use crate::research::membership::TechnologyId;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -726,7 +727,7 @@ pub fn building_tourism(rules: &Ruleset, game: &Game, city: CityId) -> i32 {
                 if game
                     .players
                     .get(c.owner)
-                    .is_some_and(|p| p.technologies.contains("flight")) =>
+                    .is_some_and(|p| p.technologies.contains(&TechnologyId::Flight)) =>
             {
                 c.territory
                     .iter()

@@ -1,5 +1,6 @@
 use c6_sim::model::DistrictKind;
 use c6_sim::model::ResourceKind;
+use c6_sim::research::membership::CivicId;
 use c6_sim::{
     Command, GameConfig, Simulator, content::stock_ruleset, diplomacy, environment, ids::*,
     model::*, ordinary_content, setup::new_game, unit_economy, visibility,
@@ -24,7 +25,8 @@ fn simulator() -> Simulator {
     p.government_history = c6_sim::government::initial_history(p.government);
     p.last_adopted_government_by_tier =
         c6_sim::government::initial_tier_history(&rules, p.government);
-    p.civics.extend(rules.civics.keys().cloned());
+    p.civics
+        .extend(rules.civics.keys().filter_map(|key| key.civic()));
     p.civic_research.selected = None;
     Simulator { rules, game }
 }
@@ -83,7 +85,7 @@ fn gunboat_opens_city_state_borders_and_rogue_state_stops_influence() {
         .get_mut(other_major)
         .unwrap()
         .civics
-        .insert("early_empire".into());
+        .insert(CivicId::EarlyEmpire);
     assert!(!diplomacy::has_open_borders(
         &sim.rules, &sim.game, city_state, actor
     ));

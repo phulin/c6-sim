@@ -3,6 +3,7 @@ use crate::trade_fixture::{make_destination_foreign as foreign, two_city_trade};
 use c6_sim::model::CivilizationKind;
 use c6_sim::model::ImprovementKind;
 use c6_sim::model::PlayerCivilization;
+use c6_sim::research::{ResearchKey, membership::CivicId, membership::TechnologyId};
 use c6_sim::{
     ids::*,
     model::*,
@@ -18,7 +19,7 @@ fn fixture() -> (Ruleset, Game, CityId, CityId, UnitId, UnitId) {
     g.players.get_mut(PlayerId(0)).unwrap().civilization =
         Some(PlayerCivilization::Major(CivilizationKind::Portugal));
     for (_, p) in g.players.iter_mut() {
-        p.technologies.insert("cartography".into());
+        p.technologies.insert(TechnologyId::Cartography);
     }
     // The host has not closed its borders; ordinary diplomatic access applies.
     for id in [2, 6] {
@@ -111,8 +112,8 @@ fn charges_host_yields_routes_stack_and_live_turn_income() {
     };
     for s in [&mut sim, &mut control] {
         for (_, p) in s.game.players.iter_mut() {
-            p.research.selected = Some("pottery".into());
-            p.civic_research.selected = Some("code_of_laws".into());
+            p.research.selected = Some(ResearchKey::Technology(TechnologyId::Pottery));
+            p.civic_research.selected = Some(ResearchKey::Civic(CivicId::CodeOfLaws));
         }
         s.execute(
             PlayerId(0),
@@ -142,7 +143,7 @@ fn admission_rejects_closed_borders_strategic_and_adjacent_atomically() {
         .get_mut(PlayerId(1))
         .unwrap()
         .civics
-        .insert("early_empire".into());
+        .insert(CivicId::EarlyEmpire);
     let before = serde_json::to_value(&g).unwrap();
     assert!(c6_sim::civilization::actions::validate(&r, &g, PlayerId(0), &cmd).is_err());
     assert_eq!(before, serde_json::to_value(&g).unwrap());
@@ -150,7 +151,7 @@ fn admission_rejects_closed_borders_strategic_and_adjacent_atomically() {
         .get_mut(PlayerId(1))
         .unwrap()
         .civics
-        .remove("early_empire");
+        .remove(&CivicId::EarlyEmpire);
     for id in g.board.neighbors(PlotId(2)) {
         g.board.get_mut(id).unwrap().resource = Some(ResourceKind::Iron);
     }
@@ -353,7 +354,7 @@ fn options_share_placement_and_keep_hidden_neighbors_conditional() {
         .get_mut(host)
         .unwrap()
         .civics
-        .insert("early_empire".into());
+        .insert(CivicId::EarlyEmpire);
     c6_sim::visibility::refresh_visibility(&sim.rules, &mut sim.game);
     assert!(
         !sim.player_view()
@@ -488,7 +489,7 @@ fn stock_purchase_and_culture_bomb_recreate_mines_with_different_pillage() {
     let known_tile = tile.clone();
     let player = base.players.get_mut(buyer).unwrap();
     player.gold.add_cents(20_000);
-    player.technologies.insert("bronze_working".into());
+    player.technologies.insert(TechnologyId::BronzeWorking);
     player.known_plots.insert(plot, known_tile);
     let before_iron = player.resources.clone();
 
@@ -530,7 +531,7 @@ fn stock_purchase_and_culture_bomb_recreate_mines_with_different_pillage() {
         assert_eq!(provenance.owner, Some(buyer));
         assert_eq!(provenance.original_builder, Some(buyer));
         let player = game.players.get(buyer).unwrap();
-        assert!(player.boosted_techs.contains("iron_working"));
+        assert!(player.boosted_techs.contains(&TechnologyId::IronWorking));
         assert_eq!(player.resources, before_iron);
         assert!(!game.flow.pending_events.iter().any(|event| {
             matches!(event, GameEvent::ImprovementBuilt { plot: built, .. } if *built == plot)
@@ -575,7 +576,7 @@ fn stock_culture_bomb_checks_foreign_feitorias_against_the_receiving_civilizatio
         let mut game = base.clone();
         let player = game.players.get_mut(builder).unwrap();
         player.civilization = Some(PlayerCivilization::Major(recipient));
-        player.technologies.remove("cartography");
+        player.technologies.remove(&TechnologyId::Cartography);
         let tile = game.board.get_mut(plot).unwrap();
         tile.owner = land_owner;
         tile.resource = Some(ResourceKind::Iron);

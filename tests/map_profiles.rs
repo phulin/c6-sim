@@ -1,6 +1,7 @@
 use c6_sim::model::CivilizationKind;
 use c6_sim::model::LeaderKind;
 use c6_sim::model::ResourceKind;
+use c6_sim::research::membership::TechnologyId;
 use c6_sim::{
     civilization::CivilizationSelection,
     engine::{Command as GameCommand, Error, Simulator},
@@ -611,7 +612,7 @@ fn inland_sea_keeps_normal_sight_and_navigation_at_hard_edges_after_loading() {
     let mut sim = Simulator::new(rules.clone(), game).unwrap();
     for cmd in [
         GameCommand::ChooseResearch {
-            technology: "pottery".into(),
+            technology: TechnologyId::Pottery,
         },
         GameCommand::EndTurn,
     ] {

@@ -1,5 +1,6 @@
 //! Independent public-rule profile; these are simulator regressions, not native parity.
 use c6_sim::model::PlayerCivilization;
+use c6_sim::research::{ResearchKey, membership::CivicId, membership::TechnologyId};
 #[path = "support/policy_configuration.rs"]
 mod configuration_fixture;
 #[path = "support/vegetation.rs"]
@@ -469,34 +470,47 @@ fn clearing_producer_preserves_callback_state_and_research_event_fifo() {
     };
     let p = s.game.players.get_mut(A).unwrap();
     p.pantheon = Some(BeliefId::InitiationRites);
-    p.technologies.insert("pottery".into());
-    p.civics.insert("code_of_laws".into());
-    p.civics.insert("craftsmanship".into());
+    p.technologies.insert(TechnologyId::Pottery);
+    p.civics.insert(CivicId::CodeOfLaws);
+    p.civics.insert(CivicId::Craftsmanship);
     configuration_fixture::repair(&mut s, A);
-    let price =
-        research::full_cost(&s.rules, &s.game, ResearchKind::Civic, "military_tradition").unwrap();
+    let price = research::full_cost(
+        &s.rules,
+        &s.game,
+        ResearchKind::Civic,
+        &ResearchKey::Civic(CivicId::MilitaryTradition),
+    )
+    .unwrap();
     s.game
         .players
         .get_mut(A)
         .unwrap()
         .civic_research
         .investments
-        .insert("military_tradition".into(), price - 1);
-    let tech_price =
-        research::full_cost(&s.rules, &s.game, ResearchKind::Technology, "irrigation").unwrap();
+        .insert(ResearchKey::Civic(CivicId::MilitaryTradition), price - 1);
+    let tech_price = research::full_cost(
+        &s.rules,
+        &s.game,
+        ResearchKind::Technology,
+        &ResearchKey::Technology(TechnologyId::Irrigation),
+    )
+    .unwrap();
     s.game
         .players
         .get_mut(A)
         .unwrap()
         .research
         .investments
-        .insert("irrigation".into(), tech_price - 1);
+        .insert(
+            ResearchKey::Technology(TechnologyId::Irrigation),
+            tech_price - 1,
+        );
     // A real previously queued completion must retain its place before dispersal.
     research::grant_boost(
         &s.rules,
         &mut s.game,
         A,
-        "irrigation",
+        &ResearchKey::Technology(TechnologyId::Irrigation),
         ResearchKind::Technology,
     )
     .unwrap();
@@ -537,11 +551,11 @@ fn clearing_producer_preserves_callback_state_and_research_event_fifo() {
         .iter()
         .position(|e| matches!(e, GameEvent::OutpostCleared { .. }))
         .unwrap();
-    let completed=events.iter().position(|e|matches!(e,GameEvent::ResearchCompleted{key,civic:true,..} if key=="military_tradition")).unwrap();
+    let completed=events.iter().position(|e|matches!(e,GameEvent::ResearchCompleted{key,civic:true,..} if key==&ResearchKey::Civic(CivicId::MilitaryTradition))).unwrap();
     let predecessor = events
         .iter()
         .position(
-            |e| matches!(e,GameEvent::ResearchCompleted{key,civic:false,..} if key=="irrigation"),
+            |e| matches!(e,GameEvent::ResearchCompleted{key,civic:false,..} if key==&ResearchKey::Technology(TechnologyId::Irrigation)),
         )
         .unwrap();
     assert!(predecessor < clearing && clearing < completed);

@@ -1,6 +1,7 @@
 //! Canal construction, placement, and naval movement.
 use crate::{configuration_fixture, flat_owned_city::flat_owned_city};
 use c6_sim::model::{DistrictKind, WonderKind};
+use c6_sim::research::membership::TechnologyId;
 use c6_sim::{
     MovementPoints, Simulator, canals,
     engine::{self, Command},
@@ -540,13 +541,13 @@ fn two_side_panama_feature_resource_gates_and_explicit_choice() {
         .get_mut(actor)
         .unwrap()
         .technologies
-        .remove("mining");
+        .remove(&TechnologyId::Mining);
     assert!(production::select(&rules, &mut game, city, order.clone()).is_err());
     game.players
         .get_mut(actor)
         .unwrap()
         .technologies
-        .insert("mining".into());
+        .insert(TechnologyId::Mining);
     // The western Canal's neighboring tiles extend beyond the city's sight.
     let warrior = game
         .players
@@ -1101,7 +1102,7 @@ fn on_map_people_keep_land_canal_surface_and_admiral_maritime_passage() {
         .get_mut(actor)
         .unwrap()
         .technologies
-        .remove("shipbuilding");
+        .remove(&TechnologyId::Shipbuilding);
     visibility::refresh_visibility(&rules, &mut game);
     let mut sim = Simulator::new(Arc::new(rules), game).unwrap();
     let move_person = |person, to| {

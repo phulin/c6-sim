@@ -5,6 +5,7 @@ use c6_sim::model::ImprovementKind;
 use c6_sim::model::LeaderKind;
 use c6_sim::model::PlayerCivilization;
 use c6_sim::model::{DistrictKind, WonderKind};
+use c6_sim::research::{membership::CivicId, membership::TechnologyId};
 #[path = "support/policy_configuration.rs"]
 mod configuration_fixture;
 use c6_sim::{
@@ -737,7 +738,7 @@ fn physical_travel_and_activation_reject_remote_city_and_replenish_on_turn() {
             .get(PlayerId(0))
             .unwrap()
             .boosted_techs
-            .contains("mathematics")
+            .contains(&TechnologyId::Mathematics)
     );
     assert_eq!(g.systems.culture.people[id as usize].charges, 0);
 }
@@ -1094,7 +1095,7 @@ fn alfred_nobel_scales_lifetime_recruitment_credit_at_activation() {
         let new_boosts: Vec<_> = boosted.difference(&boosted_before).collect();
         assert_eq!(new_boosts.len(), 1);
         assert!(matches!(
-            rules.technologies[new_boosts[0]].era,
+            rules.technologies[&(*new_boosts[0]).into()].era,
             Era::Modern | Era::Atomic
         ));
         assert!(sim.execute(actor, activate.clone()).is_err());
@@ -1213,7 +1214,7 @@ fn charge_used_merchant_cannot_be_turned_into_a_corporation() {
         .get_mut(PlayerId(0))
         .unwrap()
         .technologies
-        .insert("economics".into());
+        .insert(TechnologyId::Economics);
     let tile = g.board.get_mut(PlotId(65)).unwrap();
     tile.resource = Some(ResourceKind::Tea);
     tile.improvement = Some(Improvement {
@@ -1404,7 +1405,7 @@ fn immutable_gpp_metadata_and_city_modifiers_use_individual_building_rates() {
         .get_mut(actor)
         .unwrap()
         .civics
-        .insert("humanism".into());
+        .insert(CivicId::Humanism);
     configuration_fixture::neutral_government(&mut r, &mut g, actor, [0, 0, 0, 1]);
     let points = culture::great_people_points_per_turn(&r, &g, actor);
     assert_eq!(points[&Class::Artist], 1200);
@@ -1563,7 +1564,7 @@ fn flat_policy_points_are_settled_to_their_class() {
     configuration_fixture::neutral_government(&mut rules, &mut game, actor, [0, 0, 0, 1]);
     let baseline = culture::great_people_points_per_turn(&rules, &game, actor);
     let player = game.players.get_mut(actor).unwrap();
-    player.civics.insert("mysticism".into());
+    player.civics.insert(CivicId::Mysticism);
     player.policies.insert(PolicyKind::Revelation);
 
     let forecast = culture::great_people_points_per_turn(&rules, &game, actor);
@@ -2159,7 +2160,7 @@ fn unneeded_prophet_earnings_convert_during_the_next_faith_settlement() {
     let player = game.players.get_mut(actor).unwrap();
     player.civilization = Some(PlayerCivilization::Major(CivilizationKind::Brazil));
     player.leader = Some(LeaderKind::PedroIi);
-    player.technologies.insert("astrology".into());
+    player.technologies.insert(TechnologyId::Astrology);
     let start_faith = player.faith.hundredths();
     let key = ProjectKind::HolySitePrayers;
     let prayer_points = 1_000;
@@ -2263,7 +2264,7 @@ fn great_person_awards_score_actual_points_even_after_the_race_is_exhausted() {
     let candidate = culture::candidate(&game, Class::Scientist).unwrap();
     let cost = culture::recruitment_cost(&game, actor, candidate);
     let player = game.players.get_mut(actor).unwrap();
-    player.technologies.insert("writing".into());
+    player.technologies.insert(TechnologyId::Writing);
     player
         .great_people_points
         .insert_class(c6_sim::culture::Class::Scientist, cost);
@@ -2350,7 +2351,7 @@ fn congress_can_block_recurring_and_project_points_for_a_class() {
     let class = Class::Scientist;
     let key = ProjectKind::CampusResearchGrants;
     let player = game.players.get_mut(actor).unwrap();
-    player.technologies.insert("writing".into());
+    player.technologies.insert(TechnologyId::Writing);
     let government = rules
         .governments
         .get_mut(player.government.unwrap())

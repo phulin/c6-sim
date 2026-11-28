@@ -2,6 +2,7 @@ use c6_sim::model::BuildingKind;
 use c6_sim::model::LeaderKind;
 use c6_sim::model::ResourceKind;
 use c6_sim::model::{DistrictKind, WonderKind};
+use c6_sim::research::{ResearchKey, membership::CivicId, membership::TechnologyId};
 #[path = "support/policy_configuration.rs"]
 mod configuration_fixture;
 use c6_sim::{
@@ -562,8 +563,8 @@ fn end_park_fixture_activation(sim: &mut c6_sim::Simulator) {
     let actor = sim.game.active_player;
     configuration_fixture::repair(sim, actor);
     let player = sim.game.players.get_mut(actor).unwrap();
-    player.research.selected = Some("pottery".into());
-    player.civic_research.selected = Some("code_of_laws".into());
+    player.research.selected = Some(ResearchKey::Technology(TechnologyId::Pottery));
+    player.civic_research.selected = Some(ResearchKey::Civic(CivicId::CodeOfLaws));
     for city in player.cities.clone() {
         if sim.game.cities.get(city).unwrap().production.is_none() {
             c6_sim::production::select(

@@ -7,6 +7,7 @@ use crate::model::DistrictKind;
 use crate::model::ImprovementKind;
 use crate::ordinary_content::{PolicyEffect, active_policy_effects};
 use crate::query::{self, OccupancyLayer, construction::GreatPersonPlacement};
+use crate::research::{ResearchKey, membership::TechnologyId};
 use crate::resources::ResourceBalances;
 
 mod last_prophet;
@@ -62,7 +63,7 @@ pub enum DistrictBonusKind {
 #[derive(Clone, Debug, Serialize, Deserialize)]
 pub enum PersonEffect {
     Boost {
-        technology: String,
+        technology: TechnologyId,
         complete_if_boosted: bool,
     },
     RandomResearch {
@@ -836,7 +837,9 @@ impl PersonStepSurface {
             return person_terrain_access(game, actor, player, true, tile);
         }
         if !query::is_water(tile) {
-            let can_embark = player.technologies.contains("shipbuilding");
+            let can_embark = player
+                .technologies
+                .contains(&crate::research::membership::TechnologyId::Shipbuilding);
             return (!self.submerged_coast || can_embark)
                 && self.bridge.dry_exit_allowed(can_embark, self.embarked);
         }
@@ -1633,7 +1636,7 @@ fn boost(
     rules: &Ruleset,
     game: &mut Game,
     actor: PlayerId,
-    key: String,
+    key: ResearchKey,
     civic: bool,
     complete: bool,
 ) {
@@ -1676,7 +1679,7 @@ impl EffectActivation {
                             .unwrap()
                             .boosted_techs
                             .contains(&technology);
-                    boost(rules, game, actor, technology, false, complete);
+                    boost(rules, game, actor, technology.into(), false, complete);
                 }
                 PersonEffect::RandomResearch {
                     count,
@@ -1772,7 +1775,7 @@ impl EffectActivation {
                 } => {
                     production_credited = true;
                     let c = city.unwrap();
-                    let double=early_double&&game.cities.get(c).and_then(|c|c.production.as_ref()).is_some_and(|p|matches!(p,Production::Wonder{kind,..} if rules.wonders.get(*kind).is_some_and(|w|w.requirements.technology.as_ref().and_then(|k|rules.technologies.get(k)).is_none_or(|d|d.era<=Era::Classical)&&w.requirements.civic.as_ref().and_then(|k|rules.civics.get(k)).is_none_or(|d|d.era<=Era::Classical))));
+                    let double=early_double&&game.cities.get(c).and_then(|c|c.production.as_ref()).is_some_and(|p|matches!(p,Production::Wonder{kind,..} if rules.wonders.get(*kind).is_some_and(|w|w.requirements.technology.as_ref().and_then(|k|rules.technologies.get(&(*k).into())).is_none_or(|d|d.era<=Era::Classical)&&w.requirements.civic.as_ref().and_then(|k|rules.civics.get(&(*k).into())).is_none_or(|d|d.era<=Era::Classical))));
                     crate::production::add_great_person(
                         rules,
                         game,
@@ -2385,8 +2388,8 @@ pub(super) fn complete_definition(d: &mut PersonDef) {
         PersonDefId::Aethelflaed | PersonDefId::Sudirman => ActivationSite::OwnedCityCenter,
         _ => ActivationSite::Ordinary,
     };
-    let b = |k: &str| Boost {
-        technology: k.into(),
+    let b = |technology| Boost {
+        technology,
         complete_if_boosted: false,
     };
     let random = |count, first, last| RandomResearch {
@@ -2467,7 +2470,10 @@ pub(super) fn complete_definition(d: &mut PersonDef) {
         PersonDefId::Aryabhata => vec![random(3, Era::Classical, Era::Medieval)],
         PersonDefId::Boudica => vec![ConvertBarbarians],
         PersonDefId::Colaeus => vec![TileLuxury, faith(10000)],
-        PersonDefId::Euclid => vec![b("mathematics"), random(1, Era::Medieval, Era::Medieval)],
+        PersonDefId::Euclid => vec![
+            b(TechnologyId::Mathematics),
+            random(1, Era::Medieval, Era::Medieval),
+        ],
         PersonDefId::GaiusDuilius => vec![Formation(crate::tactics::Formation::CorpsOrFleet)],
         PersonDefId::HannibalBarca => vec![promote(0)],
         PersonDefId::HannoTheNavigator => vec![NavalMelee],
@@ -2489,15 +2495,15 @@ pub(super) fn complete_definition(d: &mut PersonDef) {
         PersonDefId::TrungTrac => vec![empire(EmpireBonusKind::WarWearinessReduction, 25)],
         PersonDefId::ZhangHeng => vec![
             Boost {
-                technology: "celestial_navigation".into(),
+                technology: TechnologyId::CelestialNavigation,
                 complete_if_boosted: true,
             },
             Boost {
-                technology: "mathematics".into(),
+                technology: TechnologyId::Mathematics,
                 complete_if_boosted: true,
             },
             Boost {
-                technology: "engineering".into(),
+                technology: TechnologyId::Engineering,
                 complete_if_boosted: true,
             },
         ],
@@ -2509,7 +2515,7 @@ pub(super) fn complete_definition(d: &mut PersonDef) {
             empire(EmpireBonusKind::LandHealing, 5),
         ],
         PersonDefId::Aethelflaed => vec![city(CityBonusKind::AethelflaedLoyalty, 2)],
-        PersonDefId::BiSheng => vec![ExtraDistrict, b("printing")],
+        PersonDefId::BiSheng => vec![ExtraDistrict, b(TechnologyId::Printing)],
         PersonDefId::ElCid => vec![Formation(crate::tactics::Formation::CorpsOrFleet)],
         PersonDefId::HildegardOfBingen => vec![
             district(DistrictBonusKind::FaithAdjacencyScience, 1),
@@ -2613,7 +2619,7 @@ pub(super) fn complete_definition(d: &mut PersonDef) {
             },
         ],
         PersonDefId::ZhouDaguan => vec![CityStateEnvoys(3)],
-        PersonDefId::AdaLovelace => vec![ExtraDistrict, b("computers")],
+        PersonDefId::AdaLovelace => vec![ExtraDistrict, b(TechnologyId::Computers)],
         PersonDefId::AdamSmith => vec![GovernorTitle, gold(50000)],
         PersonDefId::CharlesDarwin => vec![AdjacentScience {
             feature: ScienceFeature::NaturalWonder,
@@ -2622,7 +2628,10 @@ pub(super) fn complete_definition(d: &mut PersonDef) {
         PersonDefId::ChingShih => vec![gold(50000), empire(EmpireBonusKind::SeaPlunder, 60)],
         PersonDefId::Dandara => vec![spawn("warrior_monk", true)],
         PersonDefId::DmitriMendeleev => {
-            vec![b("chemistry"), random(1, Era::Industrial, Era::Industrial)]
+            vec![
+                b(TechnologyId::Chemistry),
+                random(1, Era::Industrial, Era::Industrial),
+            ]
         }
         PersonDefId::GustaveEiffel => vec![wonder(48000, false)],
         PersonDefId::HoratioNelson => vec![
@@ -2651,7 +2660,10 @@ pub(super) fn complete_definition(d: &mut PersonDef) {
         PersonDefId::NapoleonBonaparte => vec![Formation(crate::tactics::Formation::ArmyOrArmada)],
         PersonDefId::RaniLakshmibai => vec![spawn("cavalry", true)],
         PersonDefId::SimonBolivar => vec![Envoys(4)],
-        PersonDefId::AlanTuring => vec![b("computers"), random(1, Era::Modern, Era::Modern)],
+        PersonDefId::AlanTuring => vec![
+            b(TechnologyId::Computers),
+            random(1, Era::Modern, Era::Modern),
+        ],
         PersonDefId::AlbertEinstein => vec![
             by(
                 BuildingKind::ResearchLab,
@@ -2692,7 +2704,10 @@ pub(super) fn complete_definition(d: &mut PersonDef) {
             district(DistrictBonusKind::RegionalProduction, 200),
         ],
         PersonDefId::RobertGoddard => {
-            vec![empire(EmpireBonusKind::SpaceProduction, 20), b("rocketry")]
+            vec![
+                empire(EmpireBonusKind::SpaceProduction, 20),
+                b(TechnologyId::Rocketry),
+            ]
         }
         PersonDefId::SamoriTure => vec![SpawnWithPromotionExperience("spec_ops".into())],
         PersonDefId::SarahBreedlove => vec![empire(EmpireBonusKind::TradeTourism, 25)],
@@ -4001,9 +4016,14 @@ fn person_terrain_access(
     if !crate::query::is_water(t) {
         return true;
     }
-    (admiral || owner.technologies.contains("shipbuilding"))
+    (admiral
+        || owner
+            .technologies
+            .contains(&crate::research::membership::TechnologyId::Shipbuilding))
         && (t.terrain != Terrain::Ocean
-            || owner.technologies.contains("cartography")
+            || owner
+                .technologies
+                .contains(&crate::research::membership::TechnologyId::Cartography)
             || admiral && empire_bonus(game, actor, EmpireBonusKind::NavalOcean) > 0)
 }
 pub fn install_people_rules(rules: &mut Ruleset) {
@@ -4747,8 +4767,12 @@ mod stock_timeline_tests {
         let actor = PlayerId(0);
         let first_rival = PlayerId(1);
         let player = game.players.get_mut(actor).unwrap();
-        player.research.selected = Some("pottery".into());
-        player.civic_research.selected = Some("code_of_laws".into());
+        player.research.selected = Some(crate::research::ResearchKey::Technology(
+            crate::research::membership::TechnologyId::Pottery,
+        ));
+        player.civic_research.selected = Some(crate::research::ResearchKey::Civic(
+            crate::research::membership::CivicId::CodeOfLaws,
+        ));
         let id = race_candidate_id(&game, class).unwrap();
         let current = id.definition();
         let cost = stock_shared_cost(&game, id);

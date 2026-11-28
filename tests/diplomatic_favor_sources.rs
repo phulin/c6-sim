@@ -3,6 +3,7 @@ use c6_sim::model::BuildingKind;
 use c6_sim::model::CivilizationKind;
 use c6_sim::model::LeaderKind;
 use c6_sim::model::{DistrictKind, WonderKind};
+use c6_sim::research::{ResearchKey, membership::CivicId, membership::TechnologyId};
 use c6_sim::{
     Command, MovementPoints, Simulator,
     civilization::CivilizationSelection,
@@ -25,8 +26,16 @@ const THIRD: PlayerId = PlayerId(3);
 
 fn fixture() -> (Simulator, CityId, PlotId) {
     let mut rules = Ruleset::stock();
-    rules.technologies.get_mut("pottery").unwrap().cost = 1_000_000;
-    rules.civics.get_mut("code_of_laws").unwrap().cost = 1_000_000;
+    rules
+        .technologies
+        .get_mut(&ResearchKey::Technology(TechnologyId::Pottery))
+        .unwrap()
+        .cost = 1_000_000;
+    rules
+        .civics
+        .get_mut(&ResearchKey::Civic(CivicId::CodeOfLaws))
+        .unwrap()
+        .cost = 1_000_000;
     let rome = CivilizationSelection {
         civilization: CivilizationKind::Rome,
         leader: LeaderKind::Trajan,
@@ -67,8 +76,8 @@ fn fixture() -> (Simulator, CityId, PlotId) {
     for (id, player) in sim.game.players.iter_mut() {
         player.gold.set_cents(1_000_000);
         player.diplomatic_favor = 100;
-        player.research.selected = Some("pottery".into());
-        player.civic_research.selected = Some("code_of_laws".into());
+        player.research.selected = Some(ResearchKey::Technology(TechnologyId::Pottery));
+        player.civic_research.selected = Some(ResearchKey::Civic(CivicId::CodeOfLaws));
         player.met.extend(
             [OWNER, PARTNER, RIVAL, THIRD]
                 .into_iter()
@@ -226,7 +235,7 @@ fn diplomatic_quarter_counts_live_incoming_partners_through_mission_and_city_cha
         .get_mut(OWNER)
         .unwrap()
         .technologies
-        .insert("mathematics".into());
+        .insert(TechnologyId::Mathematics);
     prepare_completion(
         &mut sim,
         city,
@@ -249,7 +258,7 @@ fn diplomatic_quarter_counts_live_incoming_partners_through_mission_and_city_cha
         .get_mut(PARTNER)
         .unwrap()
         .civics
-        .insert("diplomatic_service".into());
+        .insert(CivicId::DiplomaticService);
     mission(&mut sim, PARTNER, OWNER, true, true);
     assert_eq!(round_favor(&sim, OWNER), 1);
     diplomacy(
@@ -337,7 +346,7 @@ fn orszaghaz_scales_current_suzerainty_after_treaty_organization() {
         .get_mut(OWNER)
         .unwrap()
         .technologies
-        .insert("sanitation".into());
+        .insert(TechnologyId::Sanitation);
     prepare_completion(
         &mut sim,
         city,
@@ -423,8 +432,8 @@ fn begin_round_awards_every_living_major_before_the_first_decision() {
 
     for id in [OWNER, PARTNER] {
         let player = sim.game.players.get_mut(id).unwrap();
-        player.research.selected = Some("pottery".into());
-        player.civic_research.selected = Some("code_of_laws".into());
+        player.research.selected = Some(ResearchKey::Technology(TechnologyId::Pottery));
+        player.civic_research.selected = Some(ResearchKey::Civic(CivicId::CodeOfLaws));
     }
     sim.execute(OWNER, Command::EndTurn).unwrap();
     assert_eq!(sim.game.active_player, PARTNER);

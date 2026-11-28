@@ -7,6 +7,7 @@ use super::*;
 use crate::model::BuildingKind;
 #[cfg(test)]
 use crate::model::DistrictKind;
+use crate::research::membership::CivicId;
 
 /// Run the Culture turn hooks for standalone callers.
 pub fn on_player_turn(rules: &Ruleset, game: &mut Game, actor: PlayerId) -> Vec<String> {
@@ -337,7 +338,7 @@ pub fn install_rules(rules: &mut Ruleset) {
             "Amphitheater",
             DistrictKind::TheaterSquare,
             15000,
-            "drama_and_poetry",
+            CivicId::DramaAndPoetry,
             None,
         ),
         (
@@ -345,7 +346,7 @@ pub fn install_rules(rules: &mut Ruleset) {
             "Art Museum",
             DistrictKind::TheaterSquare,
             29000,
-            "humanism",
+            CivicId::Humanism,
             Some(BuildingKind::Amphitheater),
         ),
         (
@@ -353,7 +354,7 @@ pub fn install_rules(rules: &mut Ruleset) {
             "Archaeological Museum",
             DistrictKind::TheaterSquare,
             29000,
-            "humanism",
+            CivicId::Humanism,
             Some(BuildingKind::Amphitheater),
         ),
         (
@@ -361,7 +362,7 @@ pub fn install_rules(rules: &mut Ruleset) {
             "Broadcast Center",
             DistrictKind::TheaterSquare,
             58000,
-            "mass_media",
+            CivicId::MassMedia,
             None,
         ),
     ] {
@@ -372,7 +373,7 @@ pub fn install_rules(rules: &mut Ruleset) {
             gold_cost: cost * 4,
             maintenance: 100,
             requirements: Requirements {
-                civic: Some(req.into()),
+                civic: Some(req),
                 ..Requirements::default()
             },
             prerequisite_building: prereq,
@@ -380,8 +381,8 @@ pub fn install_rules(rules: &mut Ruleset) {
         });
     }
     for (key, civic, cost, faith, charges) in [
-        ("archaeologist", "natural_history", 40000, 0, 3),
-        ("naturalist", "conservation", 0, 60000, 1),
+        ("archaeologist", CivicId::NaturalHistory, 40000, 0, 3),
+        ("naturalist", CivicId::Conservation, 0, 60000, 1),
     ] {
         rules.units.entry(key.into()).or_insert_with(|| UnitDef {
             worker: Default::default(),
@@ -400,7 +401,7 @@ pub fn install_rules(rules: &mut Ruleset) {
             gold_cost: if cost > 0 { cost * 4 } else { 0 },
             charges,
             requirements: Requirements {
-                civic: Some(civic.into()),
+                civic: Some(civic),
                 ..Requirements::default()
             },
             ..UnitDef::default()

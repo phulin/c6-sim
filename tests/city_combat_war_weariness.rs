@@ -1,3 +1,4 @@
+use c6_sim::research::membership::CivicId;
 #[path = "support/fortified_sites.rs"]
 mod support;
 
@@ -50,7 +51,7 @@ fn defense_of_the_motherland_does_not_reduce_district_weariness() {
     let (mut sim, _, city, _, _) = fixture();
     let owner = sim.game.players.get_mut(CITY_OWNER).unwrap();
     owner.government = Some(GovernmentKind::Communism);
-    owner.civics.insert("communism".into());
+    owner.civics.insert(CivicId::Communism);
     owner.policies = [PolicyKind::DefenseOfMotherland].into();
     assert!(
         active_policy_effects(&sim.rules, &sim.game, CITY_OWNER)

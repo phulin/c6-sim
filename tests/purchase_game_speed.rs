@@ -1,8 +1,9 @@
 //! Focused approximate currency-price regressions; no native-parity claim.
-use c6_sim::model::PolicyKind;
 use c6_sim::model::BuildingKind;
 use c6_sim::model::CivilizationKind;
 use c6_sim::model::DistrictKind;
+use c6_sim::model::PolicyKind;
+use c6_sim::research::{membership::CivicId, membership::TechnologyId};
 use c6_sim::{
     civilization::CivilizationSelection,
     engine::{Command, Currency, Simulator},
@@ -80,7 +81,7 @@ fn fixture_with_city_states(city_states: u32) -> (Simulator, PlayerId, CityId) {
         .get_mut(actor)
         .unwrap()
         .technologies
-        .insert("currency".into());
+        .insert(TechnologyId::Currency);
     (sim, actor, city)
 }
 
@@ -93,7 +94,6 @@ fn quoted(
 ) -> Option<i32> {
     query::purchase_cost(&sim.rules, &sim.game, actor, city, item, faith)
 }
-
 
 #[test]
 fn discovery_and_checked_execution_use_the_scaled_quote_for_both_currencies() {
@@ -221,7 +221,7 @@ fn policy_modifiers_keep_their_order_with_congress_formations_and_speed() {
         .effects
         .push(PolicyEffect::UnitProductionCostPercent(50));
     let player = sim.game.players.get_mut(actor).unwrap();
-    player.civics.insert("code_of_laws".into());
+    player.civics.insert(CivicId::CodeOfLaws);
     player.policies = [PolicyKind::GodKing].into();
     sim.game.systems.environment.speed_percent = 67;
     for currency in ["gold", "faith"] {
@@ -241,7 +241,6 @@ fn policy_modifiers_keep_their_order_with_congress_formations_and_speed() {
     assert_eq!(quoted(&sim, actor, city, &corps, true), Some(8_000));
 }
 
-
 #[test]
 fn faith_building_permission_ignores_unrelated_custom_policy_amounts() {
     use c6_sim::ordinary_content::PolicyEffect;
@@ -259,7 +258,7 @@ fn faith_building_permission_ignores_unrelated_custom_policy_amounts() {
             PolicyEffect::FaithEntertainmentPurchase,
         ]);
     let player = sim.game.players.get_mut(actor).unwrap();
-    player.civics.insert("code_of_laws".into());
+    player.civics.insert(CivicId::CodeOfLaws);
     player.policies.insert(PolicyKind::GodKing);
     let arena = Production::Building(BuildingKind::Arena);
     assert!(query::faith_purchase_allowed(
@@ -270,7 +269,6 @@ fn faith_building_permission_ignores_unrelated_custom_policy_amounts() {
         Some(sim.rules.buildings[BuildingKind::Arena].cost * 2 * 80 / 100)
     );
 }
-
 
 #[test]
 fn building_candidates_match_stock_and_authored_prices_in_both_catalog_modes() {

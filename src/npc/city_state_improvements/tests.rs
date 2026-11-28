@@ -1,6 +1,7 @@
 use super::*;
 use crate::model::ImprovementKind;
 use crate::model::{CivilizationKind, LeaderKind};
+use crate::research::membership::TechnologyId;
 use crate::{
     Simulator,
     civilization::CivilizationSelection,
@@ -268,7 +269,7 @@ fn stock_continents_city_states_request_and_start_builders_in_separate_activatio
         .get_mut(*geneva)
         .unwrap()
         .technologies
-        .insert("mining".into());
+        .insert(TechnologyId::Mining);
     let clear = work.player_view().unwrap().npc_improvement_order().unwrap();
     assert_eq!(clear, Command::RemoveFeature { builder: unit });
     work.execute(*geneva, clear).unwrap();

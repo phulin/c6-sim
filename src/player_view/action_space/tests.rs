@@ -1,5 +1,6 @@
 use super::*;
 use crate::model::{DistrictKind, PolicyKind};
+use crate::research::{membership::CivicId, membership::TechnologyId};
 use crate::{
     engine::{AttackMode, AttackTarget, Obligation, Simulator},
     hex::Board,
@@ -31,7 +32,7 @@ fn simulator(rules: Ruleset) -> Simulator {
 fn core_families_preserve_opening_and_construction_order() {
     let mut rules = Ruleset::stock();
     rules.technologies.insert(
-        "authored_technology".into(),
+        TechnologyId::Archery.into(),
         ResearchDef {
             cost: 100,
             ..ResearchDef::default()
@@ -56,7 +57,7 @@ fn core_families_preserve_opening_and_construction_order() {
     let opening = sim.player_view().unwrap().action_space().unwrap();
     assert!(opening.obligations.is_empty());
     let research = Command::ChooseResearch {
-        technology: "authored_technology".into(),
+        technology: TechnologyId::Archery,
     };
     let commands = opening.representative_commands();
     let research_index = commands
@@ -78,7 +79,7 @@ fn core_families_preserve_opening_and_construction_order() {
     sim.execute(actor, founder).unwrap();
 
     let player = sim.game.players.get_mut(actor).unwrap();
-    player.technologies.insert("writing".into());
+    player.technologies.insert(TechnologyId::Writing);
     player.gold.set_cents(100_000);
     let city = player.capital.unwrap();
     let output = sim.player_view().unwrap().action_space().unwrap();
@@ -154,14 +155,14 @@ fn capture_and_policy_families_coexist_while_sampling_prefers_capture() {
         .get_mut(actor)
         .unwrap()
         .civics
-        .insert("code_of_laws".into());
+        .insert(CivicId::CodeOfLaws);
     let policy = sim.player_view().unwrap().action_space().unwrap();
     assert_eq!(policy.obligations[0], Obligation::PolicyLoadout);
     let policies = Command::SetPolicies {
         policies: vec![PolicyKind::Discipline, PolicyKind::GodKing],
     };
     let research = Command::ChooseResearch {
-        technology: "pottery".into(),
+        technology: TechnologyId::Pottery,
     };
     assert_eq!(policy.availability(&policies), Some(&Availability::Known));
     assert_eq!(policy.availability(&research), None);

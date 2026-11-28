@@ -1,6 +1,8 @@
 use c6_sim::diplomacy::{GovernorKind, Promotion};
 use c6_sim::model::ImprovementKind;
 use c6_sim::model::{DistrictKind, WonderKind};
+use c6_sim::research::ResearchKey;
+use c6_sim::research::{membership::CivicId, membership::TechnologyId};
 #[path = "support/owner_activation.rs"]
 mod owner_activation;
 #[path = "support/upgrade_replacement.rs"]
@@ -166,7 +168,7 @@ fn lysefjord_grants_one_next_promotion_per_ship_type() {
     unit(&mut game, actor, "galley", (5, 10));
     game.units.get_mut(ship).unwrap().experience = 15;
     let player = game.players.get_mut(actor).unwrap();
-    player.technologies.insert("cartography".into());
+    player.technologies.insert(TechnologyId::Cartography);
     player.gold.set_cents(100_000);
     c6_sim::visibility::refresh_visibility(&rules, &mut game);
     let mut sim = Simulator {
@@ -268,7 +270,7 @@ fn adjacent_harbor_grants_lysefjord_promotion_at_alternate_deployment() {
     let player = sim.game.players.get_mut(actor).unwrap();
     let city = player.cities[0];
     player.gold.set_cents(100_000);
-    player.technologies.insert("sailing".into());
+    player.technologies.insert(TechnologyId::Sailing);
     let district = sim.game.districts.insert(District {
         city,
         kind: DistrictKind::Harbor,
@@ -859,7 +861,7 @@ fn full_game_snapshot_preserves_geography_ids_knowledge_and_streams() {
     );
     assert_eq!(json, resumed.snapshot_json().unwrap());
 }
-fn has_boost(r: &Ruleset, g: &Game, p: PlayerId, key: &str, civic: bool) -> bool {
+fn has_boost(r: &Ruleset, g: &Game, p: PlayerId, key: ResearchKey, civic: bool) -> bool {
     c6_sim::research_boosts::eligible(r, g, p)
         .iter()
         .any(|b| b.key == key && b.civic == civic)
@@ -871,26 +873,48 @@ fn astrology_and_foreign_trade_require_real_discovery_and_ocean_start_learns_fir
         .get_mut(p)
         .unwrap()
         .technologies
-        .remove("astrology");
+        .remove(&TechnologyId::Astrology);
     g.players
         .get_mut(p)
         .unwrap()
         .boosted_techs
-        .remove("astrology");
-    g.players.get_mut(p).unwrap().civics.remove("foreign_trade");
+        .remove(&TechnologyId::Astrology);
+    g.players
+        .get_mut(p)
+        .unwrap()
+        .civics
+        .remove(&CivicId::ForeignTrade);
     g.players
         .get_mut(p)
         .unwrap()
         .boosted_civics
-        .remove("foreign_trade");
-    assert!(!has_boost(&r, &g, p, "astrology", false));
+        .remove(&CivicId::ForeignTrade);
+    assert!(!has_boost(
+        &r,
+        &g,
+        p,
+        ResearchKey::Technology(TechnologyId::Astrology),
+        false
+    ));
     let id = put(&mut g, NaturalWonder::ChocolateHills);
     let seen = *g.systems.geography.wonders[&id].tiles.first().unwrap();
     g.players.get_mut(p).unwrap().visible.insert(seen);
     refresh_discoveries(&r, &mut g);
-    assert!(has_boost(&r, &g, p, "astrology", false));
+    assert!(has_boost(
+        &r,
+        &g,
+        p,
+        ResearchKey::Technology(TechnologyId::Astrology),
+        false
+    ));
     g.players.get_mut(p).unwrap().visible.clear();
-    assert!(has_boost(&r, &g, p, "astrology", false));
+    assert!(has_boost(
+        &r,
+        &g,
+        p,
+        ResearchKey::Technology(TechnologyId::Astrology),
+        false
+    ));
     let (r, mut g, p) = fixture();
     g.board.cliff_edges.clear();
     for (_, player) in g.players.iter_mut() {
@@ -919,14 +943,26 @@ fn astrology_and_foreign_trade_require_real_discovery_and_ocean_start_learns_fir
     let rng = g.rng.clone();
     g.players.get_mut(p).unwrap().visible = [home].into();
     refresh_discoveries(&r, &mut g);
-    assert!(!has_boost(&r, &g, p, "foreign_trade", true));
+    assert!(!has_boost(
+        &r,
+        &g,
+        p,
+        ResearchKey::Civic(CivicId::ForeignTrade),
+        true
+    ));
     assert_eq!(
         g.systems.geography.knowledge[&p].home_continent,
         Some(ContinentId(0))
     );
     g.players.get_mut(p).unwrap().visible = [foreign].into();
     refresh_discoveries(&r, &mut g);
-    assert!(has_boost(&r, &g, p, "foreign_trade", true));
+    assert!(has_boost(
+        &r,
+        &g,
+        p,
+        ResearchKey::Civic(CivicId::ForeignTrade),
+        true
+    ));
     assert_eq!(g.rng, rng);
 }
 #[test]
@@ -988,7 +1024,13 @@ fn rapid_deployment_requires_actual_foreign_airfield_construction_and_preserves_
             pillaged: false,
         });
     }
-    assert!(!has_boost(&r, &g, p, "rapid_deployment", true));
+    assert!(!has_boost(
+        &r,
+        &g,
+        p,
+        ResearchKey::Civic(CivicId::RapidDeployment),
+        true
+    ));
     on_event(
         &r,
         &mut g,
@@ -998,7 +1040,13 @@ fn rapid_deployment_requires_actual_foreign_airfield_construction_and_preserves_
             kind: ImprovementKind::Airstrip,
         },
     );
-    assert!(!has_boost(&r, &g, p, "rapid_deployment", true));
+    assert!(!has_boost(
+        &r,
+        &g,
+        p,
+        ResearchKey::Civic(CivicId::RapidDeployment),
+        true
+    ));
     let rng = g.rng.clone();
     on_event(
         &r,
@@ -1009,13 +1057,31 @@ fn rapid_deployment_requires_actual_foreign_airfield_construction_and_preserves_
             kind: ImprovementKind::Airstrip,
         },
     );
-    assert!(has_boost(&r, &g, p, "rapid_deployment", true));
+    assert!(has_boost(
+        &r,
+        &g,
+        p,
+        ResearchKey::Civic(CivicId::RapidDeployment),
+        true
+    ));
     g.board.get_mut(away).unwrap().improvement = None;
-    assert!(has_boost(&r, &g, p, "rapid_deployment", true));
+    assert!(has_boost(
+        &r,
+        &g,
+        p,
+        ResearchKey::Civic(CivicId::RapidDeployment),
+        true
+    ));
     assert_eq!(g.rng, rng);
     let snapshot = serde_json::to_string(&g.systems.geography).unwrap();
     g.systems.geography = serde_json::from_str(&snapshot).unwrap();
-    assert!(has_boost(&r, &g, p, "rapid_deployment", true));
+    assert!(has_boost(
+        &r,
+        &g,
+        p,
+        ResearchKey::Civic(CivicId::RapidDeployment),
+        true
+    ));
     g.systems.geography.foreign_airfields_built.clear();
     let d = g.districts.insert(District {
         city: c,
@@ -1039,5 +1105,11 @@ fn rapid_deployment_requires_actual_foreign_airfield_construction_and_preserves_
             plaza_legacy_resolved: false,
         },
     );
-    assert!(has_boost(&r, &g, p, "rapid_deployment", true));
+    assert!(has_boost(
+        &r,
+        &g,
+        p,
+        ResearchKey::Civic(CivicId::RapidDeployment),
+        true
+    ));
 }

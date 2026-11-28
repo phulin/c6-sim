@@ -1,6 +1,7 @@
-use c6_sim::model::ProjectKind;
-use c6_sim::model::DistrictKind;
 use c6_sim::model::BuildingKind;
+use c6_sim::model::DistrictKind;
+use c6_sim::model::ProjectKind;
+use c6_sim::research::membership::TechnologyId;
 use c6_sim::{
     Command, GameConfig, Simulator,
     ids::{CityId, PlayerId, PlotId},
@@ -75,7 +76,7 @@ fn power_projects_discard_only_the_plant_repair_they_supersede() {
         .get_mut(actor)
         .unwrap()
         .technologies
-        .insert("nuclear_fission".into());
+        .insert(TechnologyId::NuclearFission);
     let item = Production::Repair(RepairTarget::Building {
         district,
         building: plant,

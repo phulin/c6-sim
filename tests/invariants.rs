@@ -1,4 +1,5 @@
 //! Cross-module invariants over real command execution, rather than formula copies.
+use c6_sim::research::membership::TechnologyId;
 #[path = "support/founding.rs"]
 mod founding;
 use c6_sim::action_space::resolves;
@@ -131,7 +132,7 @@ fn rejected_commands_leave_all_state_and_rng_unchanged() {
             to: PlotId(0),
         },
         Command::ChooseResearch {
-            technology: "does_not_exist".into(),
+            technology: TechnologyId::FutureTech,
         },
         // Ambiguous legacy decisions must reject rather than choose policies for callers.
         Command::System(c6_sim::systems::SystemCommand::FoundReligion {

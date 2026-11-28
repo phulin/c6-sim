@@ -2,6 +2,7 @@
 use c6_sim::model::CivilizationKind;
 use c6_sim::model::LeaderKind;
 use c6_sim::model::PlayerCivilization;
+use c6_sim::research::{ResearchKey, membership::CivicId, membership::TechnologyId};
 #[path = "support/policy_configuration.rs"]
 mod configuration_fixture;
 #[path = "support/owner_activation.rs"]
@@ -116,7 +117,7 @@ fn unfounded_maori_upgrade_fixture() -> (Simulator, PlayerId, UnitId, UnitId) {
         .get_mut(city_state)
         .unwrap()
         .civics
-        .insert("early_empire".into());
+        .insert(CivicId::EarlyEmpire);
     let city = sim.game.cities.get(capital).unwrap();
     let plot = city
         .territory
@@ -367,13 +368,13 @@ fn stock_field_upgrade_dispatches_defeat_before_registering_the_replacement() {
                 .get_mut(city_state)
                 .unwrap()
                 .civics
-                .remove("early_empire");
+                .remove(&CivicId::EarlyEmpire);
             sim.game
                 .players
                 .get_mut(actor)
                 .unwrap()
                 .civics
-                .insert("early_empire".into());
+                .insert(CivicId::EarlyEmpire);
             configuration_fixture::repair(&mut sim, actor);
         }
         if last_unit {
@@ -911,7 +912,7 @@ fn embarked_field_upgrade_records_melee_and_ranged_history_independently() {
     tile.original_vegetation = OriginalVegetation::Absent;
     let player = sim.game.players.get_mut(actor).unwrap();
     player.era = Era::Medieval;
-    player.technologies.insert("shipbuilding".into());
+    player.technologies.insert(TechnologyId::Shipbuilding);
     unlock(&mut sim, actor, &["crossbowman"]);
 
     sim.game.units.get_mut(unit).unwrap().kind = "archer".into();
@@ -1057,8 +1058,8 @@ fn stock_upgrade_can_replace_a_unit_mid_fortify_and_move_the_replacement_later()
     )
     .unwrap();
     let player = sim.game.players.get_mut(actor).unwrap();
-    player.research.selected = Some("pottery".into());
-    player.civic_research.selected = Some("code_of_laws".into());
+    player.research.selected = Some(ResearchKey::Technology(TechnologyId::Pottery));
+    player.civic_research.selected = Some(ResearchKey::Civic(CivicId::CodeOfLaws));
     sim.execute(actor, Command::FortifyUnit { unit: old })
         .unwrap();
     let source = sim.game.units.get(old).unwrap();
@@ -1343,8 +1344,8 @@ fn first_research_gap_rejects_and_later_gap_stops_at_last_unlocked_edge() {
 fn unique_rules(sim: &mut Simulator) {
     let rules = Arc::make_mut(&mut sim.rules);
     let mut actual = rules.units["swordsman"].clone();
-    actual.requirements.technology = Some("pottery".into());
-    actual.requirements.civic = Some("craftsmanship".into());
+    actual.requirements.technology = Some(TechnologyId::Pottery);
+    actual.requirements.civic = Some(CivicId::Craftsmanship);
     actual.upgrades_to = Some("musketman".into());
     actual.cost += 1234;
     rules.units.insert("test_unique".into(), actual);
@@ -1369,27 +1370,27 @@ fn actual_owner_replacement_uses_own_research_cost_and_successor() {
         .get_mut(actor)
         .unwrap()
         .technologies
-        .remove("pottery");
+        .remove(&TechnologyId::Pottery);
     sim.game
         .players
         .get_mut(actor)
         .unwrap()
         .civics
-        .remove("craftsmanship");
+        .remove(&CivicId::Craftsmanship);
     rejects_atomically(&mut sim, actor, unit, "research");
     sim.game
         .players
         .get_mut(actor)
         .unwrap()
         .technologies
-        .insert("pottery".into());
+        .insert(TechnologyId::Pottery);
     rejects_atomically(&mut sim, actor, unit, "research");
     sim.game
         .players
         .get_mut(actor)
         .unwrap()
         .civics
-        .insert("craftsmanship".into());
+        .insert(CivicId::Craftsmanship);
     configuration_fixture::repair(&mut sim, actor);
     let gunpowder = sim.rules.units["musketman"]
         .requirements
@@ -1473,7 +1474,7 @@ fn training_hard_stops_do_not_block_field_chain_and_only_final_quest_completes()
     unlock(&mut sim, actor, &["swordsman", "man_at_arms", "musketman"]);
     let rules = Arc::make_mut(&mut sim.rules);
     for kind in ["warrior", "swordsman", "man_at_arms", "musketman"] {
-        rules.units.get_mut(kind).unwrap().obsolete_technology = Some("iron_working".into());
+        rules.units.get_mut(kind).unwrap().obsolete_technology = Some(TechnologyId::IronWorking);
     }
     let states: Vec<_> = sim
         .game

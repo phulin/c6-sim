@@ -3,6 +3,7 @@ use c6_sim::model::CivilizationKind;
 use c6_sim::model::DistrictKind;
 use c6_sim::model::LeaderKind;
 use c6_sim::model::PlayerCivilization;
+use c6_sim::research::{ResearchKey, membership::CivicId, membership::TechnologyId};
 use c6_sim::{
     MovementPoints,
     congress::{Enactment, Resolution, Side, Target},
@@ -52,8 +53,8 @@ fn fixture(cyrus: bool) -> (Simulator, CityId, UnitId) {
         p.discovered.clear();
         p.known_plots.clear();
         p.met.extend((0..3).map(PlayerId));
-        p.research.selected = Some("pottery".into());
-        p.civic_research.selected = Some("code_of_laws".into());
+        p.research.selected = Some(ResearchKey::Technology(TechnologyId::Pottery));
+        p.civic_research.selected = Some(ResearchKey::Civic(CivicId::CodeOfLaws));
     }
     let actor = game.players.get_mut(PlayerId(0)).unwrap();
     actor.civilization = Some(PlayerCivilization::Major(if cyrus {
@@ -435,7 +436,7 @@ fn joint_war_partner_receives_no_grievances_for_keeping_the_last_capital() {
             .get_mut(player)
             .unwrap()
             .civics
-            .insert("foreign_trade".into());
+            .insert(CivicId::ForeignTrade);
     }
     super::configuration_fixture::repair(&mut sim, captor);
     declare(&mut sim);

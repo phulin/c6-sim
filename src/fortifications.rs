@@ -74,9 +74,10 @@ pub fn wall_family(rules: &Ruleset, key: BuildingKind) -> bool {
         .any(|base| crate::civilization::is_building(rules, key, *base))
 }
 pub fn steel(game: &Game, owner: PlayerId) -> bool {
-    game.players
-        .get(owner)
-        .is_some_and(|p| p.technologies.contains("steel"))
+    game.players.get(owner).is_some_and(|p| {
+        p.technologies
+            .contains(&crate::research::membership::TechnologyId::Steel)
+    })
 }
 pub fn capacity(rules: &Ruleset, game: &Game, city: CityId) -> u32 {
     let Some(c) = game.cities.get(city) else {

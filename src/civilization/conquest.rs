@@ -47,7 +47,7 @@ pub(crate) fn on_military_city_capture(
     };
     let civic =
         super::complete::formation_civic(rules, player, def.domain == Domain::Sea, next.size());
-    if player.civics.contains(civic) {
+    if player.civics.contains(&civic) {
         tactics::grant_formation(rules, game, captor, next)
             .expect("eligible military capture formation");
     }

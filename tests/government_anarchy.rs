@@ -2,6 +2,7 @@
 use c6_sim::model::CivilizationKind;
 use c6_sim::model::PlayerCivilization;
 use c6_sim::model::ResourceKind;
+use c6_sim::research::{ResearchKey, membership::CivicId, membership::TechnologyId};
 use c6_sim::{
     Command, Simulator, engine,
     government::GovernmentPhase,
@@ -19,8 +20,14 @@ fn fixture() -> (Simulator, CityId) {
 }
 
 fn fixture_with_rules(mut r: Ruleset) -> (Simulator, CityId) {
-    r.technologies.get_mut("pottery").unwrap().cost = 1_000_000;
-    r.civics.get_mut("code_of_laws").unwrap().cost = 1_000_000;
+    r.technologies
+        .get_mut(&ResearchKey::Technology(TechnologyId::Pottery))
+        .unwrap()
+        .cost = 1_000_000;
+    r.civics
+        .get_mut(&ResearchKey::Civic(CivicId::CodeOfLaws))
+        .unwrap()
+        .cost = 1_000_000;
     r.governments
         .insert(GovernmentKind::Autocracy, GovernmentDef::default());
     r.governments
@@ -50,8 +57,8 @@ fn fixture_with_rules(mut r: Ruleset) -> (Simulator, CityId) {
     crate::founding::found_first_city(&mut s, actor);
     let city = s.game.players.get(actor).unwrap().cities[0];
     for (_, p) in s.game.players.iter_mut() {
-        p.research.selected = Some("pottery".into());
-        p.civic_research.selected = Some("code_of_laws".into());
+        p.research.selected = Some(ResearchKey::Technology(TechnologyId::Pottery));
+        p.civic_research.selected = Some(ResearchKey::Civic(CivicId::CodeOfLaws));
         p.gold.set_cents(1_000_000);
     }
     s.execute(
@@ -163,7 +170,7 @@ fn snapshots_and_invalid_history_are_strict_and_boosts_are_non_yield_grants() {
             &a.rules,
             &mut a.game,
             PlayerId(0),
-            "pottery",
+            &ResearchKey::Technology(TechnologyId::Pottery),
             ResearchKind::Technology
         )
         .unwrap()
@@ -174,17 +181,24 @@ fn snapshots_and_invalid_history_are_strict_and_boosts_are_non_yield_grants() {
             .get(PlayerId(0))
             .unwrap()
             .research
-            .investments["pottery"]
+            .investments[&ResearchKey::Technology(TechnologyId::Pottery)]
             > c6_sim::research::ResearchWork::ZERO
     );
-    engine::grant_research(&a.rules, &mut a.game, PlayerId(0), "mining", false).unwrap();
+    engine::grant_research(
+        &a.rules,
+        &mut a.game,
+        PlayerId(0),
+        &ResearchKey::Technology(TechnologyId::Mining),
+        false,
+    )
+    .unwrap();
     assert!(
         a.game
             .players
             .get(PlayerId(0))
             .unwrap()
             .technologies
-            .contains("mining")
+            .contains(&TechnologyId::Mining)
     );
 }
 
@@ -203,7 +217,9 @@ fn maintenance_strategic_upkeep_and_stored_investments_survive() {
     s.rules = Arc::new(rules);
     let p = s.game.players.get_mut(actor).unwrap();
     p.resources.insert(ResourceKind::Iron, 10);
-    p.research.investments.insert("pottery".into(), 1234);
+    p.research
+        .investments
+        .insert(ResearchKey::Technology(TechnologyId::Pottery), 1234);
     p.faith = 1000.into();
     production::add(&s.rules, &mut s.game, city, 2345).unwrap();
     return_chiefdom(&mut s);
@@ -216,7 +232,10 @@ fn maintenance_strategic_upkeep_and_stored_investments_survive() {
     assert_eq!(p.gold.cents(), gold - maintenance);
     assert_eq!(p.faith.hundredths(), 1000);
     assert_eq!(p.resources[ResourceKind::Iron], 8);
-    assert_eq!(p.research.investments["pottery"], 1234);
+    assert_eq!(
+        p.research.investments[&ResearchKey::Technology(TechnologyId::Pottery)],
+        1234
+    );
     assert!(production::progress(&s.game, city) > 2345);
 }
 

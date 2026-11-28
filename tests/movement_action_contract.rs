@@ -1,3 +1,4 @@
+use c6_sim::research::{membership::CivicId, membership::TechnologyId};
 use c6_sim::{
     Command, MovementPoints, Simulator,
     content::stock_ruleset,
@@ -57,7 +58,7 @@ fn fixture() -> (Simulator, UnitId) {
         .get_mut(OWNER)
         .unwrap()
         .civics
-        .insert("early_empire".into());
+        .insert(CivicId::EarlyEmpire);
     let unit = game.units.insert(Unit {
         owner: ACTOR,
         kind: "warrior".into(),
@@ -110,7 +111,7 @@ fn city_with_only_center_deployment() -> (Simulator, CityId) {
     .unwrap();
     let player = sim.game.players.get_mut(ACTOR).unwrap();
     let city = player.cities[0];
-    player.technologies.insert("masonry".into());
+    player.technologies.insert(TechnologyId::Masonry);
     player.gold.set_cents(100_000);
     for neighbor in sim.game.board.neighbors(FROM) {
         sim.game.board.get_mut(neighbor).unwrap().terrain = Terrain::Mountain;
@@ -154,7 +155,7 @@ fn naturalist_purchase_choices_use_the_city_center_beside_support() {
     let (mut sim, city) = city_with_only_center_deployment();
     add_friendly_unit(&mut sim, "battering_ram", FROM);
     let player = sim.game.players.get_mut(ACTOR).unwrap();
-    player.civics.insert("conservation".into());
+    player.civics.insert(CivicId::Conservation);
     player.faith = 100_000.into();
     configuration_fixture::repair(&mut sim, ACTOR);
     visibility::refresh_visibility(&sim.rules, &mut sim.game);
@@ -180,7 +181,7 @@ fn visible_unmet_owner_grants_and_war_match_step_execution() {
                 .get_mut(OWNER)
                 .unwrap()
                 .civics
-                .remove("early_empire");
+                .remove(&CivicId::EarlyEmpire);
         }
         let view = sim.player_view().unwrap();
         assert!(view.is_visible(TO));

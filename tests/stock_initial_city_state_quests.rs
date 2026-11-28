@@ -1,5 +1,6 @@
 use super::city_state_opening::found_city_state_capital;
 use c6_sim::model::DistrictKind;
+use c6_sim::research::{membership::CivicId, membership::TechnologyId};
 use c6_sim::{
     Command, Simulator,
     diplomacy::{self, Quest},
@@ -134,14 +135,18 @@ fn parameter_draws_use_stock_definition_order() {
             Quest::ConstructDistrict(DistrictKind::Encampment),
             3_055_414_739,
         ),
-        (2, Quest::BoostTechnology("archery".into()), 1_495_354_192),
-        (3, Quest::BoostCivic("craftsmanship".into()), 465_823_161),
+        (
+            2,
+            Quest::BoostTechnology(TechnologyId::Archery),
+            1_495_354_192,
+        ),
+        (3, Quest::BoostCivic(CivicId::Craftsmanship), 465_823_161),
     ] {
         let mut sim = fixture(seed);
         let player = sim.game.players.get(MAJOR).unwrap();
         // Opening sight triggers the Astrology Eureka, so it drops out of the pool.
-        assert!(player.boosted_techs.contains("astrology"));
-        assert!(!player.technologies.contains("bronze_working"));
+        assert!(player.boosted_techs.contains(&TechnologyId::Astrology));
+        assert!(!player.technologies.contains(&TechnologyId::BronzeWorking));
         assert!(player.cities.is_empty());
         let mut expected_rng = sim.game.rng.clone();
         expected_rng.gameplay = Rng::stock_gameplay(rng_state);
@@ -379,7 +384,7 @@ fn wartime_contact_and_an_existing_offer_skip_the_lottery() {
     assert_eq!(at_war.game.rng.gameplay.state, 1);
 
     let mut offered = fixture(2);
-    let authored = Quest::Research("pottery".into());
+    let authored = Quest::Research(TechnologyId::Pottery);
     offered
         .game
         .systems

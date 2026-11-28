@@ -3,20 +3,21 @@ use super::*;
 use crate::model::CivilizationKind;
 use crate::model::DistrictKind;
 use crate::model::ImprovementKind;
+use crate::research::{ResearchKey, membership::TechnologyId};
 
 /// Research known before the first player decision, independent of city founding.
-pub fn starting_technologies(r: &Ruleset, player: &Player) -> &'static [&'static str] {
+pub fn starting_technologies(r: &Ruleset, player: &Player) -> &'static [TechnologyId] {
     if has(r, player, Trait::Mana) {
-        &["sailing", "shipbuilding"]
+        &[TechnologyId::Sailing, TechnologyId::Shipbuilding]
     } else {
         &[]
     }
 }
 
 /// Initial Eurekas are distinct from discoveries and do not require a city.
-pub fn starting_technology_boosts(r: &Ruleset, player: &Player) -> &'static [&'static str] {
+pub fn starting_technology_boosts(r: &Ruleset, player: &Player) -> &'static [TechnologyId] {
     if has(r, player, Trait::MediterraneanColonies) {
-        &["writing"]
+        &[TechnologyId::Writing]
     } else {
         &[]
     }
@@ -233,7 +234,15 @@ pub fn on_event(r: &Ruleset, g: &mut Game, event: Event) -> Vec<String> {
                         g.players.get_mut(actor).unwrap().unassigned_envoys += 1;
                     }
                     if *kind == DistrictKind::Oppidum {
-                        grant_boost(r, g, actor, "apprenticeship", false);
+                        grant_boost(
+                            r,
+                            g,
+                            actor,
+                            &crate::research::ResearchKey::Technology(
+                                crate::research::membership::TechnologyId::Apprenticeship,
+                            ),
+                            false,
+                        );
                     }
                     if owns(r, g, actor, Trait::Emancipation) && fam == DistrictKind::IndustrialZone
                     {
@@ -311,9 +320,12 @@ pub fn on_event(r: &Ruleset, g: &mut Game, event: Event) -> Vec<String> {
                                 w.requirements
                                     .technology
                                     .as_ref()
-                                    .and_then(|k| r.technologies.get(k))
+                                    .and_then(|k| r.technologies.get(&(*k).into()))
                                     .or_else(|| {
-                                        w.requirements.civic.as_ref().and_then(|k| r.civics.get(k))
+                                        w.requirements
+                                            .civic
+                                            .as_ref()
+                                            .and_then(|k| r.civics.get(&(*k).into()))
                                     })
                             })
                             .map(|d| d.era);
@@ -330,8 +342,18 @@ pub fn on_event(r: &Ruleset, g: &mut Game, event: Event) -> Vec<String> {
             }
         }
         Event::ResearchCompleted { actor, key, civic } => {
-            let spy = (!civic && key == "castles" && owns(r, g, actor, Trait::FlyingSquadron))
-                || (civic && key == "defensive_tactics" && owns(r, g, actor, Trait::Entrapment));
+            let spy = (!civic
+                && key
+                    == crate::research::ResearchKey::Technology(
+                        crate::research::membership::TechnologyId::Castles,
+                    )
+                && owns(r, g, actor, Trait::FlyingSquadron))
+                || (civic
+                    && key
+                        == crate::research::ResearchKey::Civic(
+                            crate::research::membership::CivicId::DefensiveTactics,
+                        )
+                    && owns(r, g, actor, Trait::Entrapment));
             if spy
                 && !g
                     .systems
@@ -357,7 +379,13 @@ pub fn on_event(r: &Ruleset, g: &mut Game, event: Event) -> Vec<String> {
                     spawn(r, g, actor, "spy", plot);
                 }
             }
-            if !civic && key == "gunpowder" && owns(r, g, actor, Trait::GrandVizier) {
+            if !civic
+                && key
+                    == crate::research::ResearchKey::Technology(
+                        crate::research::membership::TechnologyId::Gunpowder,
+                    )
+                && owns(r, g, actor, Trait::GrandVizier)
+            {
                 g.players
                     .get_mut(actor)
                     .unwrap()
@@ -365,7 +393,10 @@ pub fn on_event(r: &Ruleset, g: &mut Game, event: Event) -> Vec<String> {
             }
 
             if !civic
-                && key == "pottery"
+                && key
+                    == crate::research::ResearchKey::Technology(
+                        crate::research::membership::TechnologyId::Pottery,
+                    )
                 && owns(r, g, actor, Trait::Nihithaw)
                 && !g
                     .systems
@@ -888,7 +919,7 @@ pub fn spawn(
     Some(crate::engine::create_unit(r, g, actor, kind, plot))
 }
 /// Grant a boost once. Babylon directly discovers technologies, including completion callbacks.
-pub fn grant_boost(r: &Ruleset, g: &mut Game, actor: PlayerId, key: &str, civic: bool) {
+pub fn grant_boost(r: &Ruleset, g: &mut Game, actor: PlayerId, key: &ResearchKey, civic: bool) {
     let _ = crate::research::grant_boost(
         r,
         g,

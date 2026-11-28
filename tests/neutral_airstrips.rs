@@ -3,6 +3,7 @@ use c6_sim::model::CivilizationKind;
 use c6_sim::model::ImprovementKind;
 use c6_sim::model::PlayerCivilization;
 use c6_sim::model::{DistrictKind, WonderKind};
+use c6_sim::research::membership::TechnologyId;
 use c6_sim::{
     Simulator,
     air::{self, Base, Command, Target},
@@ -43,7 +44,7 @@ fn engineer(r: &Ruleset, g: &mut Game, owner: u32, plot: u32, work: EngineerWork
         .get_mut(PlayerId(owner))
         .unwrap()
         .technologies
-        .extend(["siege_tactics".into(), "flight".into()]);
+        .extend([TechnologyId::SiegeTactics, TechnologyId::Flight]);
     let cmd = tactics::Command::Engineer { unit: id, work };
     tactics::validate(r, g, PlayerId(owner), &cmd).unwrap();
     tactics::apply(r, g, PlayerId(owner), cmd);
@@ -261,7 +262,7 @@ fn construction_deployment_does_not_treat_neutral_airstrip_as_recruitment_infras
     assert_eq!(g.systems.air.aircraft[&fighter].base, Base::City(home));
     let blocker = unit(&mut g, 1, "warrior", strip.0);
     let player = g.players.get_mut(actor).unwrap();
-    player.technologies.insert("advanced_flight".into());
+    player.technologies.insert(TechnologyId::AdvancedFlight);
     player.resources.insert(ResourceKind::Aluminum, 100);
     player.gold.set_cents(10_000);
 
@@ -330,7 +331,7 @@ fn offered_neutral_construction_and_rebase_are_admitted_and_pure() {
         .get_mut(PlayerId(0))
         .unwrap()
         .technologies
-        .extend(["flight".into(), "siege_tactics".into()]);
+        .extend([TechnologyId::Flight, TechnologyId::SiegeTactics]);
     let mut sim = Simulator {
         rules: r.into(),
         game: g,
@@ -384,7 +385,7 @@ fn airstrip_construction_respects_shared_worker_site_protection() {
     let worker = unit(&mut g, actor.0, "military_engineer", plot.0);
     let tile = g.board.get(plot).unwrap().clone();
     let player = g.players.get_mut(actor).unwrap();
-    player.technologies.insert("flight".into());
+    player.technologies.insert(TechnologyId::Flight);
     player.known_plots.insert(plot, tile);
     let command = tactics::Command::Engineer {
         unit: worker,
@@ -448,7 +449,7 @@ fn bath_assistance_uses_canonical_family_progress_cost_and_last_charge() {
         .get_mut(PlayerId(0))
         .unwrap()
         .technologies
-        .insert("engineering".into());
+        .insert(TechnologyId::Engineering);
     for plot in [0, 1] {
         g.board.get_mut(PlotId(plot)).unwrap().owner = Some(PlayerId(0));
     }
@@ -611,7 +612,7 @@ fn engine_commands_neutral_strip_observation_and_snapshot_roundtrip() {
         .get_mut(actor)
         .unwrap()
         .technologies
-        .insert("flight".into());
+        .insert(TechnologyId::Flight);
     g.players.get_mut(actor).unwrap().visible.insert(plot);
     let mut sim = Simulator {
         rules: r.clone(),

@@ -3,6 +3,7 @@ use c6_sim::model::CivilizationKind;
 use c6_sim::model::DistrictKind;
 use c6_sim::model::LeaderKind;
 use c6_sim::model::PlayerCivilization;
+use c6_sim::research::membership::TechnologyId;
 use c6_sim::{
     civilization::{Ability, traits::Trait},
     content::stock_ruleset,
@@ -67,7 +68,7 @@ fn fixture() -> (Ruleset, Game, CityId, CityId) {
     let indian = game.players.get_mut(INDIA).unwrap();
     indian.civilization = Some(PlayerCivilization::Major(TRAIT_OWNER));
     indian.leader = Some(LeaderKind::Gandhi);
-    indian.technologies.insert("writing".into());
+    indian.technologies.insert(TechnologyId::Writing);
     for plot in &mut game.board.plots {
         *plot = Plot {
             terrain: Terrain::Grassland,

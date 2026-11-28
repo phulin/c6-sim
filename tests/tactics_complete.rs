@@ -1,6 +1,7 @@
 use c6_sim::model::BuildingKind;
 use c6_sim::model::DistrictKind;
 use c6_sim::model::ImprovementKind;
+use c6_sim::research::{membership::CivicId, membership::TechnologyId};
 #[path = "support/policy_configuration.rs"]
 mod configuration_fixture;
 use c6_sim::{
@@ -448,7 +449,7 @@ fn routed_civilian_capture_uses_the_last_transit_waypoint_as_the_shore() {
         .get_mut(actor)
         .unwrap()
         .technologies
-        .insert("shipbuilding".into());
+        .insert(TechnologyId::Shipbuilding);
     let mover = unit(&mut game, actor.0, "warrior", from);
     game.units.get_mut(mover).unwrap().embarked = true;
     let allowance = unit_stats(&rules, &game, mover).unwrap().movement;
@@ -513,7 +514,7 @@ fn galley_melee_captures_an_embarked_civilian_before_attempting_advance() {
             .get_mut(PlayerId(1))
             .unwrap()
             .technologies
-            .insert("sailing".into());
+            .insert(TechnologyId::Sailing);
         let attacker = unit(&mut game, actor.0, "galley", from);
         game.units.get_mut(attacker).unwrap().fortified = true;
         game.units.get_mut(attacker).unwrap().fortified_turns = 2;
@@ -586,7 +587,7 @@ fn a_visible_naval_escort_takes_precedence_over_an_embarked_civilian() {
         .get_mut(actor)
         .unwrap()
         .technologies
-        .insert("shipbuilding".into());
+        .insert(TechnologyId::Shipbuilding);
     let attacker = unit(&mut game, actor.0, "galley", from);
     let escort = unit(&mut game, 1, "galley", to);
     let civilian = unit(&mut game, 1, "builder", to);
@@ -669,9 +670,9 @@ fn blocked_stock_capture_replacement_keeps_the_captors_move() {
 #[test]
 fn embarked_capture_uses_the_previous_owners_live_unit_type_unlock() {
     for (kind, technology, allowed) in [
-        ("builder", "sailing", true),
-        ("settler", "sailing", false),
-        ("settler", "shipbuilding", true),
+        ("builder", TechnologyId::Sailing, true),
+        ("settler", TechnologyId::Sailing, false),
+        ("settler", TechnologyId::Shipbuilding, true),
     ] {
         let (rules, mut game) = fixture();
         let actor = PlayerId(0);
@@ -682,8 +683,8 @@ fn embarked_capture_uses_the_previous_owners_live_unit_type_unlock() {
             game.board.get_mut(plot).unwrap().terrain = Terrain::Coast;
         }
         let rival = game.players.get_mut(previous).unwrap();
-        rival.technologies.insert(technology.into());
-        rival.technologies.insert("cartography".into());
+        rival.technologies.insert(technology);
+        rival.technologies.insert(TechnologyId::Cartography);
         let mover = unit(&mut game, actor.0, "galley", from);
         let victim = unit(&mut game, previous.0, kind, to);
         game.units.get_mut(victim).unwrap().embarked = true;
@@ -746,7 +747,7 @@ fn embarked_capture_uses_the_previous_owners_live_unit_type_unlock() {
                 .get_mut(previous)
                 .unwrap()
                 .technologies
-                .remove(technology);
+                .remove(&technology);
             assert!(!capabilities(&sim).can_embark);
             assert!(!sim.player_view().unwrap().allows(&reembark).unwrap());
             assert!(sim.validate(actor, &reembark).is_err());
@@ -774,14 +775,16 @@ fn naval_capture_fails_to_place_a_replacement_without_its_own_ocean_access() {
             .or_default()
             .insert(EmpireBonusKind::NavalOcean, 1);
         let previous_owner = game.players.get_mut(rival).unwrap();
-        previous_owner.technologies.insert("sailing".into());
-        previous_owner.technologies.insert("cartography".into());
+        previous_owner.technologies.insert(TechnologyId::Sailing);
+        previous_owner
+            .technologies
+            .insert(TechnologyId::Cartography);
         if cartography {
             game.players
                 .get_mut(actor)
                 .unwrap()
                 .technologies
-                .insert("cartography".into());
+                .insert(TechnologyId::Cartography);
         }
         let mover = unit(&mut game, actor.0, "galley", from);
         let victim = unit(&mut game, rival.0, "builder", to);
@@ -820,16 +823,16 @@ fn gdr_automatic_tech_effects_require_the_owner_technology() {
         .get_mut(PlayerId(1))
         .unwrap()
         .technologies
-        .insert("advanced_power_cells".into());
+        .insert(TechnologyId::AdvancedPowerCells);
     assert_eq!(tactics::combat_modifier(&r, &g, id, &ctx), 0);
     g.players
         .get_mut(PlayerId(0))
         .unwrap()
         .technologies
         .extend([
-            "advanced_power_cells".into(),
-            "smart_materials".into(),
-            "cybernetics".into(),
+            TechnologyId::AdvancedPowerCells,
+            TechnologyId::SmartMaterials,
+            TechnologyId::Cybernetics,
         ]);
     assert_eq!(tactics::combat_modifier(&r, &g, id, &ctx), 30);
     assert_eq!(tactics::movement_bonus(&r, &g, id), 3);
@@ -922,7 +925,7 @@ fn formation_combines_raw_experience_and_level_and_retains_actor_state() {
         .get_mut(PlayerId(0))
         .unwrap()
         .civics
-        .insert("nationalism".into());
+        .insert(CivicId::Nationalism);
     configuration_fixture::repair_state(&mut r, &mut g, PlayerId(0));
     {
         let a = g.units.get_mut(survivor).unwrap();
@@ -1093,7 +1096,7 @@ fn formation_inherits_timurs_experience_ability_without_his_promotion_credit() {
         .get_mut(actor)
         .unwrap()
         .civics
-        .insert("nationalism".into());
+        .insert(CivicId::Nationalism);
     g.systems.culture.people.push(Person {
         definition: c6_sim::culture::PersonDefId::Timur,
         owner: actor,

@@ -782,8 +782,8 @@ pub(super) fn matches(evaluation: &Evaluation<'_>, condition: &Condition) -> boo
     } = *evaluation;
     match condition {
         Condition::AtLeast(metric, n) => *n == 0 || count(evaluation, metric) >= *n,
-        Condition::Technology(key) => p.technologies.contains(*key),
-        Condition::Civic(key) => p.civics.contains(*key),
+        Condition::Technology(key) => p.technologies.contains(key),
+        Condition::Civic(key) => p.civics.contains(key),
         Condition::Pantheon => p.pantheon.is_some(),
         Condition::Religion => p.religion.is_some(),
         Condition::Alliance => game.players.iter().any(|(other, _)| {

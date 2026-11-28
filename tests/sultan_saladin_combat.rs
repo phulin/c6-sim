@@ -3,6 +3,7 @@ use c6_sim::model::CivilizationKind;
 use c6_sim::model::LeaderKind;
 use c6_sim::model::PlayerCivilization;
 use c6_sim::model::{DistrictKind, WonderKind};
+use c6_sim::research::{ResearchKey, membership::CivicId, membership::TechnologyId};
 #[path = "support/policy_configuration.rs"]
 mod configuration_fixture;
 #[path = "support/fortified_sites.rs"]
@@ -38,9 +39,9 @@ fn fixture(sea: bool) -> (Ruleset, Game) {
         player.units.clear();
         player.civilization = Some(PlayerCivilization::Major(CivilizationKind::Arabia));
         player.leader = Some(LeaderKind::Saladin);
-        player.civics.insert("military_tradition".into());
-        player.research.selected = Some("pottery".into());
-        player.civic_research.selected = Some("code_of_laws".into());
+        player.civics.insert(CivicId::MilitaryTradition);
+        player.research.selected = Some(ResearchKey::Technology(TechnologyId::Pottery));
+        player.civic_research.selected = Some(ResearchKey::Civic(CivicId::CodeOfLaws));
         player.known_cliff_edges.clear();
         player
             .visible
@@ -176,7 +177,7 @@ fn check_strength(rules: Ruleset, game: Game, a: UnitId, b: UnitId, owner: u32, 
         .get_mut(PlayerId(owner))
         .unwrap()
         .civics
-        .remove("military_tradition");
+        .remove(&CivicId::MilitaryTradition);
     let id = if owner == 0 { a } else { b };
     let kind = control.units.get(id).unwrap().kind.clone();
     control_rules.units.get_mut(kind.as_str()).unwrap().melee += expected;
@@ -340,7 +341,7 @@ fn defensible_sites_ignore_flanking_and_adjacent_garrisons_contribute() {
             .get_mut(PlayerId(0))
             .unwrap()
             .civics
-            .remove("military_tradition");
+            .remove(&CivicId::MilitaryTradition);
         let actual = attack_target(r.clone(), g, a, target, AttackMode::Melee);
         let control = attack_target(r, control, a, target, AttackMode::Melee);
         same_combat(&actual, &control, a, b);
@@ -393,7 +394,7 @@ fn barbarians_use_the_military_tradition_persisted_by_activation() {
             .get(barbarian)
             .unwrap()
             .civics
-            .contains("military_tradition")
+            .contains(&CivicId::MilitaryTradition)
     };
 
     for actor in [PlayerId(0), PlayerId(2)] {
@@ -401,7 +402,7 @@ fn barbarians_use_the_military_tradition_persisted_by_activation() {
             .get_mut(actor)
             .unwrap()
             .civics
-            .remove("military_tradition");
+            .remove(&CivicId::MilitaryTradition);
     }
     c6_sim::npc::on_round(&r, &mut g);
     assert!(!unlocked(&g));

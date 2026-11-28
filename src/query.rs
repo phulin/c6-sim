@@ -8,6 +8,8 @@ use crate::model::ImprovementKind;
 use crate::model::LeaderKind;
 #[cfg(test)]
 use crate::model::PlayerCivilization;
+use crate::research::membership::TechnologyId;
+use crate::research::{ResearchKey, membership::CivicId};
 pub mod construction;
 pub(crate) mod district_adjacency;
 pub mod housing;
@@ -1975,10 +1977,14 @@ pub(crate) fn stock_embarked_base(game: &Game, actor: PlayerId, owner: &Player) 
         actor,
         crate::environment::Dedication::HicSuntDracones,
     );
-    2 + [("square_rigging", 1), ("steam_power", 2), ("combustion", 1)]
-        .into_iter()
-        .filter_map(|(technology, bonus)| owner.technologies.contains(technology).then_some(bonus))
-        .sum::<i32>()
+    2 + [
+        (TechnologyId::SquareRigging, 1),
+        (TechnologyId::SteamPower, 2),
+        (TechnologyId::Combustion, 1),
+    ]
+    .into_iter()
+    .filter_map(|(technology, bonus)| owner.technologies.contains(&technology).then_some(bonus))
+    .sum::<i32>()
         + i32::from(lighthouse)
         + 2 * i32::from(dedication)
 }
@@ -2259,13 +2265,13 @@ pub(crate) fn movement_capabilities_for_unit(
         domain: definition.domain,
         archaeologist_borders: unit.kind == "archaeologist" && access,
         can_embark: definition.domain == Domain::Land
-            && (player.technologies.contains("shipbuilding")
+            && (player.technologies.contains(&TechnologyId::Shipbuilding)
                 || crate::civilization::complete::can_embark_for_player(
                     rules,
                     player,
                     definition.can_trade,
                 )),
-        can_enter_ocean: player.technologies.contains("cartography")
+        can_enter_ocean: player.technologies.contains(&TechnologyId::Cartography)
             || crate::civilization::complete::can_enter_ocean_for_player(rules, player)
             || definition.domain == Domain::Sea
                 && crate::culture::empire_bonus(
@@ -2289,8 +2295,8 @@ pub(crate) fn stock_civilian_movement_capabilities(
     let has = trait_check(rules, player);
     let mana = has(Trait::Mana);
     let embark_technology = |player: &Player| {
-        player.technologies.contains("shipbuilding")
-            || kind == "builder" && player.technologies.contains("sailing")
+        player.technologies.contains(&TechnologyId::Shipbuilding)
+            || kind == "builder" && player.technologies.contains(&TechnologyId::Sailing)
     };
     let previous = previous_owner
         .filter(|&previous| previous != owner)
@@ -2298,9 +2304,9 @@ pub(crate) fn stock_civilian_movement_capabilities(
     MovementCapabilities {
         domain: Domain::Land,
         can_embark: mana || embark_technology(player) || previous.is_some_and(embark_technology),
-        can_enter_ocean: player.technologies.contains("cartography")
+        can_enter_ocean: player.technologies.contains(&TechnologyId::Cartography)
             || mana
-            || has(Trait::Knarr) && player.technologies.contains("shipbuilding"),
+            || has(Trait::Knarr) && player.technologies.contains(&TechnologyId::Shipbuilding),
         archaeologist_borders: false,
     }
 }
@@ -3371,7 +3377,10 @@ pub fn trade_capacity(rules: &Ruleset, game: &Game, actor: PlayerId) -> usize {
         .sum();
     // Foreign Trade supplies the initial slot only while its civic is installed and completed.
     let initial = i64::from(
-        rules.civics.contains_key("foreign_trade") && player.civics.contains("foreign_trade"),
+        rules
+            .civics
+            .contains_key(&ResearchKey::Civic(CivicId::ForeignTrade))
+            && player.civics.contains(&CivicId::ForeignTrade),
     );
     (initial
         + bonus
@@ -3708,7 +3717,7 @@ pub fn research_cost(
     rules: &Ruleset,
     game: &Game,
     owner: PlayerId,
-    key: &str,
+    key: &crate::research::ResearchKey,
     civic: bool,
 ) -> Option<i32> {
     let kind = crate::research::ResearchKind::from_civic(civic);
@@ -5095,7 +5104,13 @@ fn luxury_rank(
 }
 
 /// Contextual eligibility; generated Future Era prerequisites are authoritative.
-pub fn can_research(rules: &Ruleset, game: &Game, owner: PlayerId, key: &str, civic: bool) -> bool {
+pub fn can_research(
+    rules: &Ruleset,
+    game: &Game,
+    owner: PlayerId,
+    key: &crate::research::ResearchKey,
+    civic: bool,
+) -> bool {
     game.players.get(owner).is_some_and(|p| {
         crate::research::ResearchKind::from_civic(civic).available(rules, game, p, key)
     })
@@ -5199,7 +5214,7 @@ mod tests {
         player
             .known_plots
             .insert(coast, game.board.get(coast).unwrap().clone());
-        player.technologies.insert("steam_power".into());
+        player.technologies.insert(TechnologyId::SteamPower);
         player.modifiers.push(Modifier {
             target: Target::Unit,
             condition: crate::modifier::Condition::Terrain(Terrain::Coast),
@@ -5274,7 +5289,7 @@ mod tests {
         };
         let iron = rules.resources.get_mut(ResourceKind::Iron).unwrap();
         iron.yields.science = 300;
-        iron.reveal_technology = Some("bronze_working".into());
+        iron.reveal_technology = Some(TechnologyId::BronzeWorking);
         rules
             .civilizations
             .get_mut(CivilizationKind::Rome)
@@ -5312,7 +5327,7 @@ mod tests {
         let player = game.players.get_mut(actor).unwrap();
         player.civilization = Some(PlayerCivilization::Major(CivilizationKind::Rome));
         player.leader = Some(LeaderKind::Trajan);
-        player.technologies.remove("bronze_working");
+        player.technologies.remove(&TechnologyId::BronzeWorking);
 
         let (center, plot, line) = (PlotId(0), PlotId(1), PlotId(2));
         let city = game.cities.insert(City {

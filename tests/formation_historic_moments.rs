@@ -2,6 +2,7 @@ use c6_sim::model::BuildingKind;
 use c6_sim::model::CivilizationKind;
 use c6_sim::model::LeaderKind;
 use c6_sim::model::PlayerCivilization;
+use c6_sim::research::{membership::CivicId, membership::TechnologyId};
 #[path = "support/policy_configuration.rs"]
 mod configuration_fixture;
 
@@ -59,8 +60,8 @@ fn fixture() -> Simulator {
         player.leader = Some(LeaderKind::Trajan);
         player
             .civics
-            .extend(["nationalism".into(), "mobilization".into()]);
-        player.technologies.insert("sailing".into());
+            .extend([CivicId::Nationalism, CivicId::Mobilization]);
+        player.technologies.insert(TechnologyId::Sailing);
         player.gold.set_cents(1_000_000);
     }
     let mut sim = Simulator { rules, game };

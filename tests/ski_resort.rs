@@ -1,6 +1,7 @@
 use c6_sim::model::CivilizationKind;
 use c6_sim::model::ImprovementKind;
 use c6_sim::model::PlayerCivilization;
+use c6_sim::research::membership::CivicId;
 #[path = "support/policy_configuration.rs"]
 mod configuration_fixture;
 #[path = "support/vegetation.rs"]
@@ -63,7 +64,7 @@ fn fixture() -> (Simulator, PlayerId, CityId, UnitId, PlotId) {
         .get_mut(actor)
         .unwrap()
         .civics
-        .insert("professional_sports".into());
+        .insert(CivicId::ProfessionalSports);
     configuration_fixture::repair(&mut sim, actor);
     reveal(&mut sim);
     (sim, actor, city, builder, target)
@@ -118,14 +119,14 @@ fn prerequisites_and_terrain_reject_atomically() {
         .get_mut(actor)
         .unwrap()
         .civics
-        .remove("professional_sports");
+        .remove(&CivicId::ProfessionalSports);
     reject_unchanged(&mut sim, actor, builder, target);
     sim.game
         .players
         .get_mut(actor)
         .unwrap()
         .civics
-        .insert("professional_sports".into());
+        .insert(CivicId::ProfessionalSports);
     sim.game.units.get_mut(builder).unwrap().charges = 0;
     reject_unchanged(&mut sim, actor, builder, target);
     sim.game.units.get_mut(builder).unwrap().charges = 3;

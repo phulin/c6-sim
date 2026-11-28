@@ -4,6 +4,7 @@ use c6_sim::model::ImprovementKind;
 use c6_sim::model::LeaderKind;
 use c6_sim::model::PlayerCivilization;
 use c6_sim::model::ResourceKind;
+use c6_sim::research::{membership::CivicId, membership::TechnologyId};
 #[path = "support/policy_configuration.rs"]
 mod configuration_fixture;
 #[path = "support/vegetation.rs"]
@@ -67,8 +68,8 @@ fn fixture() -> (Simulator, PlayerId, CityId, UnitId, PlotId) {
     p.units.push(builder);
     p.civilization = Some(PlayerCivilization::Major(CivilizationKind::Rome));
     p.leader = Some(LeaderKind::Trajan);
-    p.civics.insert("conservation".into());
-    p.technologies.insert("mining".into());
+    p.civics.insert(CivicId::Conservation);
+    p.technologies.insert(TechnologyId::Mining);
     configuration_fixture::repair(&mut sim, actor);
     visibility::refresh_visibility(&sim.rules, &mut sim.game);
     (sim, actor, city, builder, plot)
@@ -117,7 +118,7 @@ fn planting_admission_matches_known_choices_and_rejection_is_atomic() {
                     .get_mut(actor)
                     .unwrap()
                     .civics
-                    .remove("conservation");
+                    .remove(&CivicId::Conservation);
             }
             1 => sim.game.units.get_mut(builder).unwrap().charges = 0,
             2 => sim.game.units.get_mut(builder).unwrap().movement = MovementPoints::ZERO,
@@ -212,7 +213,7 @@ fn old_growth_appeal_depends_on_owner_unlock_and_history_only() {
         .get_mut(actor)
         .unwrap()
         .civics
-        .remove("conservation");
+        .remove(&CivicId::Conservation);
     assert_eq!(
         c6_sim::geography::appeal_value(&sim.game, plot),
         planted_appeal
@@ -220,7 +221,7 @@ fn old_growth_appeal_depends_on_owner_unlock_and_history_only() {
     let p = sim.game.players.get_mut(actor).unwrap();
     p.civilization = Some(PlayerCivilization::Major(CivilizationKind::Vietnam));
     p.leader = Some(LeaderKind::BaTrieu);
-    p.civics.insert("medieval_faires".into());
+    p.civics.insert(CivicId::MedievalFaires);
     assert_eq!(
         c6_sim::geography::appeal_value(&sim.game, plot),
         planted_appeal + 1
@@ -234,7 +235,7 @@ fn old_growth_appeal_depends_on_owner_unlock_and_history_only() {
     let p = sim.game.players.get_mut(other).unwrap();
     p.civilization = Some(PlayerCivilization::Major(CivilizationKind::Rome));
     p.leader = Some(LeaderKind::Trajan);
-    p.civics.remove("conservation");
+    p.civics.remove(&CivicId::Conservation);
     sim.game.board.get_mut(plot).unwrap().owner = Some(other);
     assert_eq!(
         c6_sim::geography::appeal_value(&sim.game, plot),
@@ -245,7 +246,7 @@ fn old_growth_appeal_depends_on_owner_unlock_and_history_only() {
         .get_mut(other)
         .unwrap()
         .civics
-        .insert("conservation".into());
+        .insert(CivicId::Conservation);
     assert_eq!(
         c6_sim::geography::appeal_value(&sim.game, plot),
         planted_appeal + 1

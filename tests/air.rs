@@ -1,6 +1,7 @@
 use c6_sim::model::BuildingKind;
 use c6_sim::model::ImprovementKind;
 use c6_sim::model::{DistrictKind, WonderKind};
+use c6_sim::research::{ResearchKey, membership::CivicId, membership::TechnologyId};
 #[path = "support/policy_configuration.rs"]
 mod configuration_fixture;
 #[path = "support/legacy_fortifications.rs"]
@@ -137,12 +138,13 @@ fn engine_silo_launch(device: Device) -> Core {
     Core::System(SystemCommand::Air(silo_launch(device)))
 }
 fn nuclear_sim(rules: Ruleset, mut game: Game) -> Simulator {
-    game.players.get_mut(PlayerId(0)).unwrap().research.selected = Some("pottery".into());
+    game.players.get_mut(PlayerId(0)).unwrap().research.selected =
+        Some(ResearchKey::Technology(TechnologyId::Pottery));
     game.players
         .get_mut(PlayerId(0))
         .unwrap()
         .civic_research
-        .selected = Some("code_of_laws".into());
+        .selected = Some(ResearchKey::Civic(CivicId::CodeOfLaws));
     Simulator::new(Arc::new(rules), game).unwrap()
 }
 
@@ -1003,14 +1005,22 @@ fn nuclear_spy_evacuation_returns_on_owner_opening_after_reload() {
     let tile = game.board.get_mut(hit).unwrap();
     tile.owner = Some(enemy);
     tile.district = Some(district);
-    rules.technologies.get_mut("pottery").unwrap().cost = 100_000;
-    rules.civics.get_mut("code_of_laws").unwrap().cost = 100_000;
+    rules
+        .technologies
+        .get_mut(&ResearchKey::Technology(TechnologyId::Pottery))
+        .unwrap()
+        .cost = 100_000;
+    rules
+        .civics
+        .get_mut(&ResearchKey::Civic(CivicId::CodeOfLaws))
+        .unwrap()
+        .cost = 100_000;
     for (actor, capital) in [(owner, home), (enemy, target)] {
         game.cities.get_mut(capital).unwrap().loyalty = 100;
         let player = game.players.get_mut(actor).unwrap();
         player.capital = Some(capital);
-        player.research.selected = Some("pottery".into());
-        player.civic_research.selected = Some("code_of_laws".into());
+        player.research.selected = Some(ResearchKey::Technology(TechnologyId::Pottery));
+        player.civic_research.selected = Some(ResearchKey::Civic(CivicId::CodeOfLaws));
     }
     stock_silo(&mut game);
     let spy = unit(&mut game, owner.0, "spy", hit.0);
@@ -1372,13 +1382,13 @@ fn nuclear_launch_against_an_existing_war_preserves_its_aggressor_start_and_casu
         .get_mut(defender)
         .unwrap()
         .research
-        .selected = Some("pottery".into());
+        .selected = Some(ResearchKey::Technology(TechnologyId::Pottery));
     sim.game
         .players
         .get_mut(defender)
         .unwrap()
         .civic_research
-        .selected = Some("code_of_laws".into());
+        .selected = Some(ResearchKey::Civic(CivicId::CodeOfLaws));
     sim.game.active_player = defender;
     sim.execute(
         defender,
@@ -1817,7 +1827,7 @@ fn city_production_unlocks_and_builds_device_through_engine() {
     sim.execute(
         actor,
         Core::ChooseResearch {
-            technology: "pottery".into(),
+            technology: TechnologyId::Pottery,
         },
     )
     .unwrap();
@@ -1845,7 +1855,7 @@ fn city_production_unlocks_and_builds_device_through_engine() {
         .get_mut(actor)
         .unwrap()
         .technologies
-        .insert("nuclear_fission".into());
+        .insert(TechnologyId::NuclearFission);
     sim.game
         .players
         .get_mut(actor)
@@ -1917,7 +1927,7 @@ fn device_projects_reserve_shared_stock_and_spend_at_first_update() {
         let player = game.players.get_mut(actor).unwrap();
         player
             .technologies
-            .extend(["nuclear_fission".into(), "nuclear_fusion".into()]);
+            .extend([TechnologyId::NuclearFission, TechnologyId::NuclearFusion]);
         player.resources.insert(ResourceKind::Uranium, total - 1);
         let mut sim = nuclear_sim(rules, game);
         let balances = |sim: &Simulator| {
@@ -2070,11 +2080,19 @@ fn recovery_fixture() -> (Simulator, CityId, CityId) {
     let (mut rules, mut game) = fixture();
     let home = city(&mut game, 0, 0);
     let enemy = city(&mut game, 1, 4);
-    rules.technologies.get_mut("pottery").unwrap().cost = 100_000;
-    rules.civics.get_mut("code_of_laws").unwrap().cost = 100_000;
+    rules
+        .technologies
+        .get_mut(&ResearchKey::Technology(TechnologyId::Pottery))
+        .unwrap()
+        .cost = 100_000;
+    rules
+        .civics
+        .get_mut(&ResearchKey::Civic(CivicId::CodeOfLaws))
+        .unwrap()
+        .cost = 100_000;
     for (_, p) in game.players.iter_mut() {
-        p.research.selected = Some("pottery".into());
-        p.civic_research.selected = Some("code_of_laws".into());
+        p.research.selected = Some(ResearchKey::Technology(TechnologyId::Pottery));
+        p.civic_research.selected = Some(ResearchKey::Civic(CivicId::CodeOfLaws));
         p.resources.insert(ResourceKind::Oil, 50);
         p.resources.insert(ResourceKind::Aluminum, 50);
         p.gold.set_cents(100_000);
@@ -2294,8 +2312,8 @@ fn airfield_occupation_fixture() -> (Simulator, CityId, UnitId) {
     let home = city(&mut game, 1, 2);
     let raider = unit(&mut game, 0, "warrior", 0);
     for (_, p) in game.players.iter_mut() {
-        p.research.selected = Some("pottery".into());
-        p.civic_research.selected = Some("code_of_laws".into());
+        p.research.selected = Some(ResearchKey::Technology(TechnologyId::Pottery));
+        p.civic_research.selected = Some(ResearchKey::Civic(CivicId::CodeOfLaws));
     }
     for city in [attacker_city, home] {
         game.cities.get_mut(city).unwrap().loyalty = 100;
@@ -2466,11 +2484,11 @@ fn recruitment_fixture() -> (Simulator, CityId, PlotId) {
         .find(|&plot| game.board.distance(center, plot) == Some(3))
         .unwrap();
     let p = game.players.get_mut(actor).unwrap();
-    p.technologies.insert("flight".into());
+    p.technologies.insert(TechnologyId::Flight);
     p.resources.insert(ResourceKind::Oil, 40);
     p.gold.set_cents(2_000_000);
-    p.research.selected = Some("pottery".into());
-    p.civic_research.selected = Some("code_of_laws".into());
+    p.research.selected = Some(ResearchKey::Technology(TechnologyId::Pottery));
+    p.civic_research.selected = Some(ResearchKey::Civic(CivicId::CodeOfLaws));
     (
         Simulator {
             rules: rules.into(),
@@ -2830,7 +2848,7 @@ fn builder_harvest_deploys_trained_aircraft_at_a_peacefully_occupied_aerodrome()
         .get_mut(actor)
         .unwrap()
         .technologies
-        .insert("masonry".into());
+        .insert(TechnologyId::Masonry);
     c6_sim::visibility::refresh_visibility(&sim.rules, &mut sim.game);
     let harvest = Core::HarvestResource {
         builder,
@@ -3023,7 +3041,7 @@ fn airlift_is_discovered_and_transports_a_linked_land_formation_with_fractional_
         .get_mut(actor)
         .unwrap()
         .civics
-        .insert("rapid_deployment".into());
+        .insert(CivicId::RapidDeployment);
     configuration_fixture::repair_state(&mut r, &mut g, PlayerId(0));
     let companion = g.units.get_mut(civilian).unwrap();
     companion.movement = MovementPoints::from_quarters(1);
@@ -3098,7 +3116,7 @@ fn airlift_requires_own_operational_airports_and_admissible_land_tiles() {
         .get_mut(actor)
         .unwrap()
         .civics
-        .insert("rapid_deployment".into());
+        .insert(CivicId::RapidDeployment);
     configuration_fixture::repair_state(&mut r, &mut g, PlayerId(0));
     assert!(airlift_advertised(&r, &g, &order));
     rejected(&r, &g, &airlift_order(soldier, source, 2));
@@ -3195,7 +3213,7 @@ fn airlift_applies_great_person_stacking_to_every_landing_participant() {
         .get_mut(actor)
         .unwrap()
         .civics
-        .insert("rapid_deployment".into());
+        .insert(CivicId::RapidDeployment);
     configuration_fixture::repair_state(&mut rules, &mut game, actor);
     c6_sim::visibility::refresh_visibility(&rules, &mut game);
 
@@ -3283,7 +3301,7 @@ fn concealed_landing_blocker_does_not_change_airlift_admission() {
         .get_mut(actor)
         .unwrap()
         .civics
-        .insert("rapid_deployment".into());
+        .insert(CivicId::RapidDeployment);
     configuration_fixture::repair_state(&mut r, &mut g, PlayerId(0));
     c6_sim::visibility::refresh_visibility(&r, &mut g);
     let order = airlift_order(soldier, destination, 9);
@@ -3354,7 +3372,7 @@ fn airlift_escort_attempt_uses_only_the_selected_units_movement_for_admission() 
         .get_mut(actor)
         .unwrap()
         .civics
-        .insert("rapid_deployment".into());
+        .insert(CivicId::RapidDeployment);
     configuration_fixture::repair_state(&mut r, &mut g, PlayerId(0));
     c6_sim::visibility::refresh_visibility(&r, &mut g);
     let order = airlift_order(civilian, destination, 9);
@@ -3398,7 +3416,7 @@ fn embarked_land_unit_can_airlift_from_an_airport_neighborhood() {
         .get_mut(actor)
         .unwrap()
         .civics
-        .insert("rapid_deployment".into());
+        .insert(CivicId::RapidDeployment);
     configuration_fixture::repair_state(&mut rules, &mut game, actor);
     c6_sim::visibility::refresh_visibility(&rules, &mut game);
     let order = airlift_order(builder, destination, 9);
@@ -3654,7 +3672,7 @@ fn air_strikes_exhaust_city_walls_and_apply_original_capital_protection() {
                 domination_city: target,
             });
         }
-        player.technologies.insert("steel".into());
+        player.technologies.insert(TechnologyId::Steel);
         let state = game.cities.get_mut(target).unwrap();
         state.hp = 1;
         state.outer_defense.damage = 399;

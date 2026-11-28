@@ -90,9 +90,13 @@ pub(crate) fn planting(
     {
         return Err("a ready Builder at a visible permitted site is required".into());
     }
-    if !(player.civics.contains("conservation")
+    if !(player
+        .civics
+        .contains(&crate::research::membership::CivicId::Conservation)
         || has(rules, player, Trait::NineDragonRiverDelta)
-            && player.civics.contains("medieval_faires"))
+            && player
+                .civics
+                .contains(&crate::research::membership::CivicId::MedievalFaires))
     {
         return Err("Woods planting civic not researched".into());
     }

@@ -1,6 +1,7 @@
 use c6_sim::model::CivilizationKind;
 use c6_sim::model::LeaderKind;
 use c6_sim::model::PlayerCivilization;
+use c6_sim::research::{ResearchKey, membership::CivicId, membership::TechnologyId};
 #[path = "support/policy_configuration.rs"]
 mod configuration_fixture;
 #[path = "support/upgrade_replacement.rs"]
@@ -41,12 +42,12 @@ fn fixture() -> Simulator {
     game.board.cliff_edges.clear();
     for (_, p) in game.players.iter_mut() {
         p.units.clear();
-        p.technologies.insert("cartography".into());
+        p.technologies.insert(TechnologyId::Cartography);
         p.known_cliff_edges.clear();
         p.visible.extend(game.board.ids());
         p.discovered = (*p.visible).clone();
-        p.research.selected = Some("pottery".into());
-        p.civic_research.selected = Some("code_of_laws".into());
+        p.research.selected = Some(ResearchKey::Technology(TechnologyId::Pottery));
+        p.civic_research.selected = Some(ResearchKey::Civic(CivicId::CodeOfLaws));
     }
     for tile in &mut game.board.plots {
         *tile = Default::default();
@@ -261,7 +262,7 @@ fn policy_stacks_and_transfer_or_upgrade_never_grants_midturn_movement() {
     p.government_history = c6_sim::government::initial_history(p.government);
     p.last_adopted_government_by_tier =
         c6_sim::government::initial_tier_history(&s.rules, p.government);
-    p.civics.insert("mercantilism".into());
+    p.civics.insert(CivicId::Mercantilism);
     p.policies.insert(PolicyKind::Logistics);
     configuration_fixture::repair(&mut s, A);
     activate(&mut s);
@@ -300,8 +301,8 @@ fn production_and_purchase_use_deployment_terrain_then_next_coast_activation() {
         let p = s.game.players.get_mut(A).unwrap();
         p.civilization = Some(PlayerCivilization::Major(CivilizationKind::Norway));
         p.leader = Some(LeaderKind::HaraldHardrada);
-        p.technologies.remove("cartography");
-        p.technologies.insert("sailing".into());
+        p.technologies.remove(&TechnologyId::Cartography);
+        p.technologies.insert(TechnologyId::Sailing);
         p.gold.set_cents(1_000_000);
         let item = Production::Unit("viking_longship".into());
         if purchase {

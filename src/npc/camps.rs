@@ -4,7 +4,6 @@ use crate::{
     environment::HazardMetadata,
     hex::Hex,
     model::{Plot, Terrain, UnitActivity},
-    research::membership::Domains,
     rules::{AttackMode, Domain, Ruleset, UnitAcquisition, UnitClass, UnitDef},
     setup::GameDifficulty,
 };
@@ -1116,7 +1115,7 @@ fn advance_stock_recruitment(rules: &Ruleset, game: &mut Game, home: PlotId) {
 
 /// Advance outpost gameplay independently of NPC action selection.
 pub fn on_round(rules: &Ruleset, game: &mut Game) -> Vec<String> {
-    let events = begin_scout_activation(rules, game, None);
+    let events = begin_scout_activation(rules, game);
     if scout_reports::scout_birth_sight_pending(game) {
         // Standalone rounds have no managed activation publication.
         crate::visibility::refresh_visibility(rules, game);
@@ -1134,18 +1133,14 @@ pub(crate) fn finish_scout_activation(rules: &Ruleset, game: &mut Game) {
 
 /// Camp upkeep runs before the movement planner and scouting behavior nodes.
 /// If provided, the domains come from the managed activation's current rules.
-pub(crate) fn begin_scout_activation(
-    rules: &Ruleset,
-    game: &mut Game,
-    domains: Option<&Domains>,
-) -> Vec<String> {
+pub(crate) fn begin_scout_activation(rules: &Ruleset, game: &mut Game) -> Vec<String> {
     super::reconcile(game);
     let Some(owner) = barbarian(game) else {
         return vec![];
     };
 
     {
-        tribes::synchronize_research(rules, game, owner, domains);
+        tribes::synchronize_research(rules, game, owner);
         if game.systems.npc.spawn_new_camps {
             place_outposts(rules, game, owner, false);
         }

@@ -79,7 +79,7 @@ pub(crate) struct CompiledProjects<'r> {
 
 pub(super) struct ProjectType<'r> {
     pub(super) definition: &'r ProjectDef,
-    pub(super) prerequisites: Prerequisites<'r>,
+    pub(super) prerequisites: Prerequisites,
     // The definition records whether an unresolved district was required.
     pub(super) required_district: Option<DistrictKind>,
 }

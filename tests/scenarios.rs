@@ -1,5 +1,6 @@
 use c6_sim::action_space::resolves;
 use c6_sim::model::ImprovementKind;
+use c6_sim::research::membership::TechnologyId;
 use c6_sim::{
     engine::{Command, Production, Simulator},
     model::Phase,
@@ -80,7 +81,7 @@ fn founding_production_research_and_builder_lifecycle() {
     submit(
         &mut sim,
         Command::ChooseResearch {
-            technology: "pottery".into(),
+            technology: TechnologyId::Pottery,
         },
     );
     // Exercise upkeep until the city trains a Builder and Pottery completes.
@@ -91,7 +92,7 @@ fn founding_production_research_and_builder_lifecycle() {
             .get(actor)
             .unwrap()
             .technologies
-            .contains("pottery")
+            .contains(&TechnologyId::Pottery)
             && sim
                 .game
                 .units
@@ -109,7 +110,7 @@ fn founding_production_research_and_builder_lifecycle() {
             .get(actor)
             .unwrap()
             .technologies
-            .contains("pottery")
+            .contains(&TechnologyId::Pottery)
     );
     let builder = sim
         .game

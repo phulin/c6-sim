@@ -4,6 +4,7 @@ use c6_sim::model::DistrictKind;
 use c6_sim::model::ImprovementKind;
 use c6_sim::model::LeaderKind;
 use c6_sim::model::PlayerCivilization;
+use c6_sim::research::{ResearchKey, membership::CivicId, membership::TechnologyId};
 #[path = "support/policy_configuration.rs"]
 mod configuration_fixture;
 use c6_sim::{
@@ -24,8 +25,16 @@ fn fixture() -> (Simulator, [CityId; 3]) {
 
 fn fixture_at_speed(game_speed: GameSpeed) -> (Simulator, [CityId; 3]) {
     let mut rules = stock_ruleset();
-    rules.technologies.get_mut("pottery").unwrap().cost = 1_000_000;
-    rules.civics.get_mut("code_of_laws").unwrap().cost = 1_000_000;
+    rules
+        .technologies
+        .get_mut(&ResearchKey::Technology(TechnologyId::Pottery))
+        .unwrap()
+        .cost = 1_000_000;
+    rules
+        .civics
+        .get_mut(&ResearchKey::Civic(CivicId::CodeOfLaws))
+        .unwrap()
+        .cost = 1_000_000;
     let mut game = new_game(
         &rules,
         GameConfig {
@@ -41,8 +50,8 @@ fn fixture_at_speed(game_speed: GameSpeed) -> (Simulator, [CityId; 3]) {
     for (_, player) in game.players.iter_mut() {
         player.gold.set_cents(1_000_000);
         player.governor_titles = 20;
-        player.research.selected = Some("pottery".into());
-        player.civic_research.selected = Some("code_of_laws".into());
+        player.research.selected = Some(ResearchKey::Technology(TechnologyId::Pottery));
+        player.civic_research.selected = Some(ResearchKey::Civic(CivicId::CodeOfLaws));
         player.met.extend([A, B]);
     }
     let cities = [(A, PlotId(0)), (A, PlotId(10)), (B, PlotId(50))].map(|(owner, plot)| {

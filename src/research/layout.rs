@@ -1,7 +1,7 @@
 //! Seeded Future Era cost groups and prerequisites.
-use super::ResearchKind;
+use super::{ResearchKey, ResearchKind};
 use crate::{
-    model::{Era, Game, Key, Player},
+    model::{Era, Game, Player},
     rng::Rng,
     rules::{ResearchDef, Ruleset},
 };
@@ -19,23 +19,23 @@ pub struct TrackConfig {
     /// The member order is the research definition order for cost draws and edge draws.
     pub members: Vec<RandomCostNode>,
     /// The fixed-cost group before the first generated group, in definition order.
-    pub entry_prerequisites: Vec<Key>,
+    pub entry_prerequisites: Vec<ResearchKey>,
     /// Fixed-cost nodes included in prerequisite generation.
-    pub terminals: Vec<Key>,
+    pub terminals: Vec<ResearchKey>,
     /// A random cost group is eligible while its current size is at most this value.
     pub max_existing_group_size: usize,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct RandomCostNode {
-    pub key: Key,
+    pub key: ResearchKey,
     /// Costs in fixed-point hundredths, in draw order.
     pub cost_groups: Vec<i32>,
 }
 
 impl TrackConfig {
-    pub fn contains(&self, key: &str) -> bool {
-        self.members.iter().any(|member| member.key == key)
+    pub fn contains(&self, key: &ResearchKey) -> bool {
+        self.members.iter().any(|member| &member.key == key)
             || self.terminals.iter().any(|terminal| terminal == key)
     }
 }
@@ -46,24 +46,24 @@ impl Config {
             ResearchKind::Civic => self.civics.as_ref(),
         }
     }
-    pub fn contains(&self, kind: ResearchKind, key: &str) -> bool {
+    pub fn contains(&self, kind: ResearchKind, key: &ResearchKey) -> bool {
         self.track(kind).is_some_and(|c| c.contains(key))
     }
 }
 /// Authoritative generated facts are serialized in Game, never re-created on load.
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Layout {
-    pub technologies: BTreeMap<Key, Node>,
-    pub civics: BTreeMap<Key, Node>,
+    pub technologies: BTreeMap<ResearchKey, Node>,
+    pub civics: BTreeMap<ResearchKey, Node>,
 }
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Node {
     pub layer: u8,
     pub cost: i32,
-    pub prerequisites: Vec<Key>,
+    pub prerequisites: Vec<ResearchKey>,
 }
 impl Layout {
-    pub fn track(&self, kind: ResearchKind) -> &BTreeMap<Key, Node> {
+    pub fn track(&self, kind: ResearchKind) -> &BTreeMap<ResearchKey, Node> {
         match kind {
             ResearchKind::Technology => &self.technologies,
             ResearchKind::Civic => &self.civics,
@@ -74,14 +74,14 @@ impl Layout {
 #[derive(Clone, Copy, Debug)]
 pub struct Resolved<'a> {
     pub cost: i32,
-    pub prerequisites: &'a [Key],
+    pub prerequisites: &'a [ResearchKey],
     pub layer: Option<u8>,
 }
 pub fn resolve<'a>(
     rules: &'a Ruleset,
     game: &'a Game,
     kind: ResearchKind,
-    key: &str,
+    key: &ResearchKey,
 ) -> Option<Resolved<'a>> {
     let definition = kind.definitions(rules).get(key)?;
     resolve_definition(rules, game, kind, key, definition)
@@ -91,9 +91,12 @@ pub(super) fn resolve_definition<'a>(
     rules: &Ruleset,
     game: &'a Game,
     kind: ResearchKind,
-    key: &str,
+    key: &ResearchKey,
     definition: &'a ResearchDef,
 ) -> Option<Resolved<'a>> {
+    if key.kind() != kind {
+        return None;
+    }
     if rules.future_layout.contains(kind, key) {
         let n = game.research_layout.track(kind).get(key)?;
         Some(Resolved {
@@ -116,11 +119,11 @@ fn prerequisite_count_bound(previous: usize, current: usize) -> u32 {
 }
 
 fn draw_prerequisites(
-    parents: &[&Key],
+    parents: &[&ResearchKey],
     weights: &mut [u32],
     bound: u32,
     rng: &mut Rng,
-) -> Vec<Key> {
+) -> Vec<ResearchKey> {
     let mut result = BTreeSet::new();
     let count = parents
         .len()
@@ -132,7 +135,7 @@ fn draw_prerequisites(
         for (index, weight) in weights.iter_mut().enumerate() {
             if roll < *weight {
                 *weight = 1;
-                result.insert(parents[index].clone());
+                result.insert(*parents[index]);
                 break;
             }
             roll -= *weight;
@@ -156,7 +159,7 @@ pub fn generate(rules: &Ruleset, rng: &mut Rng) -> Result<Layout, String> {
             continue;
         };
         let defs = kind.definitions(rules);
-        let mut groups = BTreeMap::<i32, Vec<&Key>>::new();
+        let mut groups = BTreeMap::<i32, Vec<&ResearchKey>>::new();
         for member in &config.members {
             let Some(def) = defs.get(&member.key) else {
                 continue;
@@ -185,7 +188,7 @@ pub fn generate(rules: &Ruleset, rng: &mut Rng) -> Result<Layout, String> {
             for key in &children {
                 let prerequisites = draw_prerequisites(&parents, &mut weights, bound, rng);
                 nodes.insert(
-                    (*key).clone(),
+                    **key,
                     Node {
                         layer: layer as u8,
                         cost,
@@ -217,7 +220,8 @@ pub fn validate_config(rules: &Ruleset) -> Result<(), String> {
             .collect();
         let entry: BTreeSet<_> = config.entry_prerequisites.iter().collect();
         let generated: BTreeSet<_> = keys.iter().copied().collect();
-        if keys.len() > 128
+        if keys.iter().chain(&entry).any(|key| key.kind() != kind)
+            || keys.len() > 128
             || generated.len() != keys.len()
             || entry.is_empty()
             || entry.len() > 128
@@ -302,7 +306,7 @@ pub fn validate(rules: &Ruleset, game: &Game) -> Result<(), String> {
                 return Err("invalid Future layout terminal cost".into());
             }
         }
-        let mut groups = BTreeMap::<i32, BTreeSet<&Key>>::new();
+        let mut groups = BTreeMap::<i32, BTreeSet<&ResearchKey>>::new();
         for (key, node) in nodes {
             groups.entry(node.cost).or_default().insert(key);
         }
@@ -372,7 +376,7 @@ pub fn revealed(
     game: &Game,
     kind: ResearchKind,
     player: &Player,
-    key: &str,
+    key: &ResearchKey,
 ) -> bool {
     !rules.future_layout.contains(kind, key)
         || kind.completed(player, key)
@@ -387,7 +391,7 @@ pub struct NodeView {
     pub base_cost: i32,
     pub cost: i32,
     pub remaining_cost: i32,
-    pub prerequisites: Vec<Key>,
+    pub prerequisites: Vec<ResearchKey>,
     pub hidden_prerequisites: usize,
     pub available: bool,
 }
@@ -396,7 +400,7 @@ pub(crate) fn disclosed_node(
     game: &Game,
     player: &Player,
     kind: ResearchKind,
-    key: &str,
+    key: &ResearchKey,
 ) -> Option<NodeView> {
     let resolved = resolve(rules, game, kind, key)?;
     let layer = resolved.layer?;
@@ -409,7 +413,7 @@ pub(crate) fn disclosed_node(
         .prerequisites
         .iter()
         .filter(|p| revealed(rules, game, kind, player, p))
-        .cloned()
+        .copied()
         .collect();
     Some(NodeView {
         layer,
@@ -425,10 +429,14 @@ pub(crate) fn disclosed_node(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::research::membership::TechnologyId;
 
     #[test]
     fn shared_weights_still_allow_duplicate_draws() {
-        let keys = [String::from("a"), String::from("b")];
+        let keys = [
+            ResearchKey::Technology(TechnologyId::Archery),
+            ResearchKey::Technology(TechnologyId::Astrology),
+        ];
         let parents = [&keys[0], &keys[1]];
         let mut rng = Rng::new(486);
         let mut expected = rng.clone();
@@ -436,7 +444,7 @@ mod tests {
         // Two draws of b produce one edge, while b remains eligible at weight one.
         assert_eq!(
             draw_prerequisites(&parents, &mut weights, 2, &mut rng),
-            ["b"]
+            [keys[1]]
         );
         assert_eq!(weights, [100, 1]);
         assert_eq!(expected.below(2), Some(1));
@@ -446,7 +454,7 @@ mod tests {
         // The second sibling still uses the lowered weight for b.
         assert_eq!(
             draw_prerequisites(&parents, &mut weights, 2, &mut rng),
-            ["a", "b"]
+            keys
         );
         assert_eq!(weights, [1, 1]);
     }
@@ -457,8 +465,14 @@ mod tests {
         let game = crate::setup::new_game(&rules, crate::setup::GameConfig::default()).unwrap();
         validate(&rules, &game).unwrap();
 
-        for key in ["writing", "unknown_prerequisite"] {
-            rules.technologies.get_mut("pottery").unwrap().prerequisites = vec![key.into()];
+        let missing = ResearchKey::Technology(TechnologyId::Archery);
+        rules.technologies.remove(&missing);
+        for key in [ResearchKey::Technology(TechnologyId::Writing), missing] {
+            rules
+                .technologies
+                .get_mut(&ResearchKey::Technology(TechnologyId::Pottery))
+                .unwrap()
+                .prerequisites = vec![key];
             assert_eq!(
                 validate(&rules, &game).unwrap_err(),
                 "research graph has a cycle or missing prerequisite"

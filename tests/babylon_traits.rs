@@ -6,6 +6,7 @@ use c6_sim::model::LeaderKind;
 use c6_sim::model::PlayerCivilization;
 use c6_sim::model::{DistrictKind, WonderKind};
 use c6_sim::religion::BeliefId;
+use c6_sim::research::{ResearchKey, membership::CivicId, membership::TechnologyId};
 #[path = "support/policy_configuration.rs"]
 mod configuration_fixture;
 #[path = "support/vegetation.rs"]
@@ -28,8 +29,14 @@ use std::sync::Arc;
 
 fn fixture() -> (Simulator, CityId) {
     let mut r = Ruleset::stock();
-    r.technologies.get_mut("pottery").unwrap().cost = 1_000_000;
-    r.civics.get_mut("code_of_laws").unwrap().cost = 1_000_000;
+    r.technologies
+        .get_mut(&ResearchKey::Technology(TechnologyId::Pottery))
+        .unwrap()
+        .cost = 1_000_000;
+    r.civics
+        .get_mut(&ResearchKey::Civic(CivicId::CodeOfLaws))
+        .unwrap()
+        .cost = 1_000_000;
     r.projects.insert(
         ProjectKind::HarborShipping,
         ProjectDef {
@@ -66,7 +73,7 @@ fn fixture() -> (Simulator, CityId) {
     s.execute(
         actor,
         Command::ChooseResearch {
-            technology: "pottery".into(),
+            technology: TechnologyId::Pottery,
         },
     )
     .unwrap();
@@ -187,10 +194,21 @@ fn recurring_empire_stage_uses_installed_government_and_preserves_instant_credit
         local * 60 / 100
     );
     let rng = s.game.rng.clone();
-    let before = s.game.players.get(a).unwrap().research.invested("pottery");
+    let before = s
+        .game
+        .players
+        .get(a)
+        .unwrap()
+        .research
+        .invested(&ResearchKey::Technology(TechnologyId::Pottery));
     research::credit_income(&s.rules, &mut s.game, a, ResearchKind::Technology, 101).unwrap();
     assert_eq!(
-        s.game.players.get(a).unwrap().research.invested("pottery"),
+        s.game
+            .players
+            .get(a)
+            .unwrap()
+            .research
+            .invested(&ResearchKey::Technology(TechnologyId::Pottery)),
         before + 101
     );
     assert_eq!(s.game.rng, rng);
@@ -215,7 +233,7 @@ fn recurring_empire_stage_uses_installed_government_and_preserves_instant_credit
         .get(a)
         .unwrap()
         .research
-        .invested_work("pottery");
+        .invested_work(&ResearchKey::Technology(TechnologyId::Pottery));
     resume_and_end(&mut s);
     let after = s
         .game
@@ -223,7 +241,7 @@ fn recurring_empire_stage_uses_installed_government_and_preserves_instant_credit
         .get(a)
         .unwrap()
         .research
-        .invested_work("pottery");
+        .invested_work(&ResearchKey::Technology(TechnologyId::Pottery));
     let city_raw = 640 + 640 * 20 / 100;
     let amount = city_raw + city_raw * -13 / 100;
     assert_eq!(after.raw_q8() - before.raw_q8(), amount);
@@ -284,7 +302,7 @@ fn two_city_fractional_science_rounds_once_after_aggregation() {
         .get(a)
         .unwrap()
         .research
-        .invested_work("pottery");
+        .invested_work(&ResearchKey::Technology(TechnologyId::Pottery));
     s.execute(a, Command::EndTurn).unwrap();
     s.execute(free_cities(&s.game), Command::EndTurn).unwrap();
     let after = s
@@ -293,7 +311,7 @@ fn two_city_fractional_science_rounds_once_after_aggregation() {
         .get(a)
         .unwrap()
         .research
-        .invested_work("pottery");
+        .invested_work(&ResearchKey::Technology(TechnologyId::Pottery));
     assert_eq!(after.raw_q8() - before.raw_q8(), expected);
 }
 fn founder(s: &mut Simulator, city: CityId, belief: BeliefId) {
@@ -311,7 +329,14 @@ fn founder_science_freezes_before_new_campus_and_anarchy_suppresses_generated_in
     let (mut s, city) = fixture();
     let a = PlayerId(0);
     founder(&mut s, city, BeliefId::Stewardship);
-    c6_sim::engine::grant_research(&s.rules, &mut s.game, a, "writing", false).unwrap();
+    c6_sim::engine::grant_research(
+        &s.rules,
+        &mut s.game,
+        a,
+        &ResearchKey::Technology(TechnologyId::Writing),
+        false,
+    )
+    .unwrap();
     let plot = s
         .game
         .cities
@@ -338,10 +363,22 @@ fn founder_science_freezes_before_new_campus_and_anarchy_suppresses_generated_in
         0
     );
     let expected = query::player_recurring_science(&s.rules, &s.game, a);
-    let before = s.game.players.get(a).unwrap().research.invested("pottery");
+    let before = s
+        .game
+        .players
+        .get(a)
+        .unwrap()
+        .research
+        .invested(&ResearchKey::Technology(TechnologyId::Pottery));
     resume_and_end(&mut s);
     assert_eq!(
-        s.game.players.get(a).unwrap().research.invested("pottery") - before,
+        s.game
+            .players
+            .get(a)
+            .unwrap()
+            .research
+            .invested(&ResearchKey::Technology(TechnologyId::Pottery))
+            - before,
         expected
     );
     assert_eq!(
@@ -361,10 +398,21 @@ fn founder_science_freezes_before_new_campus_and_anarchy_suppresses_generated_in
         remaining_owner_settlements: 1,
     };
     assert_eq!(query::player_recurring_science(&s.rules, &s.game, a), 0);
-    let before = s.game.players.get(a).unwrap().research.invested("pottery");
+    let before = s
+        .game
+        .players
+        .get(a)
+        .unwrap()
+        .research
+        .invested(&ResearchKey::Technology(TechnologyId::Pottery));
     research::credit_income(&s.rules, &mut s.game, a, ResearchKind::Technology, 900).unwrap();
     assert_eq!(
-        s.game.players.get(a).unwrap().research.invested("pottery"),
+        s.game
+            .players
+            .get(a)
+            .unwrap()
+            .research
+            .invested(&ResearchKey::Technology(TechnologyId::Pottery)),
         before
     );
     let rng = s.game.rng.clone();
@@ -373,7 +421,7 @@ fn founder_science_freezes_before_new_campus_and_anarchy_suppresses_generated_in
             &s.rules,
             &mut s.game,
             a,
-            "construction",
+            &ResearchKey::Technology(TechnologyId::Construction),
             ResearchKind::Technology
         )
         .unwrap()
@@ -384,7 +432,7 @@ fn founder_science_freezes_before_new_campus_and_anarchy_suppresses_generated_in
             .get(a)
             .unwrap()
             .technologies
-            .contains("construction")
+            .contains(&TechnologyId::Construction)
     );
     assert_eq!(s.game.rng, rng);
 }
@@ -397,7 +445,7 @@ fn ninu_selects_cheapest_currently_constructible_including_higher_tiers() {
         .get_mut(BuildingKind::Library)
         .unwrap()
         .requirements
-        .technology = Some("future_tech".into());
+        .technology = Some(TechnologyId::FutureTech);
     for (key, cost, prerequisite) in [
         (BuildingKind::Sewer, 300, None),
         (BuildingKind::WaterMill, 200, None),
@@ -504,7 +552,7 @@ fn no_candidate_consumes_history_and_pillaged_installed_family_is_preserved() {
         .get_mut(PlayerId(0))
         .unwrap()
         .technologies
-        .insert("writing".into());
+        .insert(TechnologyId::Writing);
     let next = install_district(&mut s, city, DistrictKind::Campus);
     completion(&mut s, city, next, ProductionSource::Production);
     assert!(s.game.districts.get(next).unwrap().buildings.is_empty());
@@ -518,7 +566,7 @@ fn palgum_construction_eureka_is_actual_immediate_discovery_and_replays() {
         .get_mut(a)
         .unwrap()
         .technologies
-        .insert("irrigation".into());
+        .insert(TechnologyId::Irrigation);
     let plot = s.game.cities.get(city).unwrap().plot;
     s.game.board.get_mut(plot).unwrap().river = true;
     assert_eq!(s.rules.buildings[BuildingKind::Palgum].cost, 8000);
@@ -540,7 +588,7 @@ fn palgum_construction_eureka_is_actual_immediate_discovery_and_replays() {
             .get(a)
             .unwrap()
             .technologies
-            .contains("construction")
+            .contains(&TechnologyId::Construction)
     );
     assert!(
         s.game
@@ -548,7 +596,7 @@ fn palgum_construction_eureka_is_actual_immediate_discovery_and_replays() {
             .get(a)
             .unwrap()
             .boosted_techs
-            .contains("construction")
+            .contains(&TechnologyId::Construction)
     );
     assert!(
         !s.game
@@ -556,7 +604,7 @@ fn palgum_construction_eureka_is_actual_immediate_discovery_and_replays() {
             .get(a)
             .unwrap()
             .technologies
-            .contains("masonry")
+            .contains(&TechnologyId::Masonry)
     );
 }
 #[test]
@@ -743,7 +791,7 @@ fn geneva_alliance_and_corporate_science_share_the_empire_bucket() {
     scientific_city_state(&mut s, "geneva");
     let partner = s.game.players.insert(Player {
         alive: true,
-        technologies: ["pottery".into()].into(),
+        technologies: [TechnologyId::Pottery].into(),
         ..Default::default()
     });
     s.game.systems.diplomacy.alliances.insert(
@@ -771,7 +819,7 @@ fn shared_ninu_eligibility_honors_exclusions_replacements_and_placement() {
             .get_mut(PlayerId(0))
             .unwrap()
             .technologies
-            .insert("writing".into());
+            .insert(TechnologyId::Writing);
         let d = install_district(&mut s, city, DistrictKind::Campus);
         let mut candidate = BuildingDef {
             district: DistrictKind::Campus,
@@ -805,7 +853,7 @@ fn shared_ninu_eligibility_honors_exclusions_replacements_and_placement() {
                     .mutually_exclusive_buildings
                     .push(BuildingKind::Granary);
             }
-            "research" => candidate.requirements.civic = Some("future_civic".into()),
+            "research" => candidate.requirements.civic = Some(CivicId::FutureCivic),
             "river" => {
                 candidate
                     .effects
@@ -914,7 +962,7 @@ fn capture_normalizes_palgum_without_consuming_or_rewarding_ninu_history() {
         .get_mut(a)
         .unwrap()
         .technologies
-        .insert("writing".into());
+        .insert(TechnologyId::Writing);
     let d = install_district(&mut s, city, DistrictKind::Campus);
     completion(&mut s, city, d, ProductionSource::Production);
     assert!(
@@ -936,7 +984,7 @@ fn governor_district_purchase_grants_once_without_requiring_building_purchase_pr
         .get_mut(a)
         .unwrap()
         .technologies
-        .insert("writing".into());
+        .insert(TechnologyId::Writing);
     s.game.players.get_mut(a).unwrap().governors.push(Governor {
         city: Some(city),
         established_turn: s.game.turn,
@@ -1103,10 +1151,22 @@ fn cross_cultural_dialogue_is_included_in_the_recurring_preview_and_credit() {
     let local = query::city_yields(&s.rules, &s.game, city).science;
     let expected = query::player_recurring_science(&s.rules, &s.game, a);
     assert_eq!(expected, (local + 100) / 2);
-    let before = s.game.players.get(a).unwrap().research.invested("pottery");
+    let before = s
+        .game
+        .players
+        .get(a)
+        .unwrap()
+        .research
+        .invested(&ResearchKey::Technology(TechnologyId::Pottery));
     resume_and_end(&mut s);
     assert_eq!(
-        s.game.players.get(a).unwrap().research.invested("pottery") - before,
+        s.game
+            .players
+            .get(a)
+            .unwrap()
+            .research
+            .invested(&ResearchKey::Technology(TechnologyId::Pottery))
+            - before,
         expected
     );
 }
@@ -1114,8 +1174,14 @@ fn cross_cultural_dialogue_is_included_in_the_recurring_preview_and_credit() {
 #[test]
 fn kupe_pre_founding_science_uses_the_recurring_empire_stage() {
     let mut r = Ruleset::stock();
-    r.technologies.get_mut("pottery").unwrap().cost = 1_000_000;
-    r.civics.get_mut("code_of_laws").unwrap().cost = 1_000_000;
+    r.technologies
+        .get_mut(&ResearchKey::Technology(TechnologyId::Pottery))
+        .unwrap()
+        .cost = 1_000_000;
+    r.civics
+        .get_mut(&ResearchKey::Civic(CivicId::CodeOfLaws))
+        .unwrap()
+        .cost = 1_000_000;
     let g = setup::new_game_with_roster(
         &r,
         GameConfig {
@@ -1138,7 +1204,7 @@ fn kupe_pre_founding_science_uses_the_recurring_empire_stage() {
     s.execute(
         a,
         Command::ChooseResearch {
-            technology: "pottery".into(),
+            technology: TechnologyId::Pottery,
         },
     )
     .unwrap();
@@ -1151,11 +1217,18 @@ fn kupe_pre_founding_science_uses_the_recurring_empire_stage() {
     assert!(s.game.players.get(a).unwrap().cities.is_empty());
     assert_eq!(query::player_recurring_science(&s.rules, &s.game, a), 250);
     let track = &s.game.players.get(a).unwrap().research;
-    let before = track.invested_work("pottery").raw_q8() + track.overflow.raw_q8();
+    let before = track
+        .invested_work(&ResearchKey::Technology(TechnologyId::Pottery))
+        .raw_q8()
+        + track.overflow.raw_q8();
     resume_and_end(&mut s);
     let track = &s.game.players.get(a).unwrap().research;
     assert_eq!(
-        track.invested_work("pottery").raw_q8() + track.overflow.raw_q8() - before,
+        track
+            .invested_work(&ResearchKey::Technology(TechnologyId::Pottery))
+            .raw_q8()
+            + track.overflow.raw_q8()
+            - before,
         640
     );
 }

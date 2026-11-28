@@ -36,6 +36,7 @@ pub fn reveals_concealed(rules: &Ruleset, game: &Game, id: UnitId) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::research::membership::TechnologyId;
     use crate::{
         content::stock_ruleset,
         hex::Board,
@@ -205,7 +206,7 @@ mod tests {
                     .get_mut(ACTOR)
                     .unwrap()
                     .technologies
-                    .insert("shipbuilding".into());
+                    .insert(TechnologyId::Shipbuilding);
             } else {
                 game.board.get_mut(from).unwrap().terrain = Terrain::Coast;
             }

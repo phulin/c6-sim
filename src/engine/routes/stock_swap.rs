@@ -161,7 +161,7 @@ pub(in crate::engine) fn apply(
     actor: PlayerId,
     plan: Plan,
     events: &mut Vec<String>,
-    publication: &mut PublicationState<'_>,
+    publication: &mut PublicationState,
 ) {
     // The target gets an ordinary live move to the saved source. Entry or
     // publication on the first leg can change the state seen by this quote.
@@ -185,7 +185,7 @@ fn move_leg(
     leg: &Leg,
     bypass: Option<UnitId>,
     events: &mut Vec<String>,
-    publication: &mut PublicationState<'_>,
+    publication: &mut PublicationState,
 ) -> bool {
     if game
         .units
@@ -224,7 +224,7 @@ pub(super) fn execute_npc_request(
     actor: PlayerId,
     (unit, to): (UnitId, PlotId),
     events: &mut Vec<String>,
-    publication: &mut PublicationState<'_>,
+    publication: &mut PublicationState,
 ) -> bool {
     if actions::own_unit(game, actor, unit).is_err() {
         return false;

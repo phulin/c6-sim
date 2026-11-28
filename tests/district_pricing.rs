@@ -2,6 +2,7 @@ use c6_sim::diplomacy::{GovernorKind, Promotion};
 use c6_sim::model::CivilizationKind;
 use c6_sim::model::DistrictKind;
 use c6_sim::model::LeaderKind;
+use c6_sim::research::{ResearchKey, membership::TechnologyId};
 use c6_sim::{
     civilization::CivilizationSelection,
     cliffs,
@@ -173,18 +174,15 @@ fn district_research_scaling_and_discount_truncate_before_game_speed() {
             leader: LeaderKind::MansaMusa,
         },
     );
-    game.players.get_mut(actor).unwrap().technologies.extend(
-        [
-            "astrology",
-            "pottery",
-            "writing",
-            "currency",
-            "mining",
-            "masonry",
-            "animal_husbandry",
-        ]
-        .map(String::from),
-    );
+    game.players.get_mut(actor).unwrap().technologies.extend([
+        TechnologyId::Astrology,
+        TechnologyId::Pottery,
+        TechnologyId::Writing,
+        TechnologyId::Currency,
+        TechnologyId::Mining,
+        TechnologyId::Masonry,
+        TechnologyId::AnimalHusbandry,
+    ]);
     let city = cities[0];
     let holy_site = item(&rules, &game, city, DistrictKind::HolySite);
     let suguba = item(&rules, &game, city, DistrictKind::Suguba);
@@ -292,7 +290,7 @@ fn reservations_consume_integer_and_fractional_average_eligibility_and_keep_lock
             .get_mut(actor)
             .unwrap()
             .technologies
-            .extend(rules.technologies.keys().cloned());
+            .extend(rules.technologies.keys().filter_map(|key| key.technology()));
         pricing::refresh(&rules, &mut game, actor);
         production::select(&rules, &mut game, cities[0], first.clone()).unwrap();
         assert_eq!(production::progress(&game, cities[0]), 123);
@@ -340,7 +338,16 @@ fn saved_district_prices_refresh_when_free_research_completes() {
         ),
         10_000
     );
-    assert!(grant_research(&restored.rules, &mut restored.game, actor, "mining", false).unwrap());
+    assert!(
+        grant_research(
+            &restored.rules,
+            &mut restored.game,
+            actor,
+            &ResearchKey::Technology(TechnologyId::Mining),
+            false
+        )
+        .unwrap()
+    );
     // Research completion publishes the refreshed owner quotes before the next decision.
     let json = restored.snapshot_json().unwrap();
     let mut restored = Simulator::from_snapshot_json(restored.rules.clone(), &json).unwrap();
@@ -404,7 +411,7 @@ fn installed_scaling_and_population_capacity_are_independent_and_custom_data_own
             .get_mut(actor)
             .unwrap()
             .technologies
-            .extend(rules.technologies.keys().cloned());
+            .extend(rules.technologies.keys().filter_map(|key| key.technology()));
         pricing::refresh(&rules, &mut game, actor);
         let after = quote(&rules, &game, cities[0], key);
         assert_eq!(
@@ -428,7 +435,7 @@ fn installed_scaling_and_population_capacity_are_independent_and_custom_data_own
         .get_mut(actor)
         .unwrap()
         .technologies
-        .extend(rules.technologies.keys().cloned());
+        .extend(rules.technologies.keys().filter_map(|key| key.technology()));
     pricing::refresh(&rules, &mut game, actor);
     assert_eq!(quote(&rules, &game, cities[0], DistrictKind::Campus), 300);
     assert_eq!(
@@ -821,7 +828,7 @@ fn unlocking_and_repeatable_research_refresh_the_owners_district_quotes() {
         .get_mut(DistrictKind::TheaterSquare)
         .unwrap()
         .requirements
-        .technology = Some("writing".into());
+        .technology = Some(TechnologyId::Writing);
     complete(&rules, &mut game, cities[0], DistrictKind::Campus);
     complete(&rules, &mut game, cities[0], DistrictKind::HolySite);
     pricing::refresh(&rules, &mut game, actor);
@@ -838,11 +845,29 @@ fn unlocking_and_repeatable_research_refresh_the_owners_district_quotes() {
             DistrictKind::TheaterSquare,
         )
     };
-    assert!(grant_research(&sim.rules, &mut sim.game, actor, "writing", false).unwrap());
+    assert!(
+        grant_research(
+            &sim.rules,
+            &mut sim.game,
+            actor,
+            &ResearchKey::Technology(TechnologyId::Writing),
+            false
+        )
+        .unwrap()
+    );
     assert_eq!(current(&sim), 10_000);
     complete(&sim.rules, &mut sim.game, cities[1], DistrictKind::Campus);
     assert_eq!(current(&sim), 10_000);
-    assert!(grant_research(&sim.rules, &mut sim.game, actor, "future_tech", false).unwrap());
+    assert!(
+        grant_research(
+            &sim.rules,
+            &mut sim.game,
+            actor,
+            &ResearchKey::Technology(TechnologyId::FutureTech),
+            false
+        )
+        .unwrap()
+    );
     assert_eq!(current(&sim), 6_000);
 }
 
@@ -854,7 +879,7 @@ fn diplomatic_quarter_reservation_blocks_other_cities_and_production_awards_one_
         .get_mut(actor)
         .unwrap()
         .technologies
-        .insert("mathematics".into());
+        .insert(TechnologyId::Mathematics);
     governor(&mut game, actor, other, false);
     game.players.get_mut(actor).unwrap().gold.set_cents(100_000);
     let quarter = item(&rules, &game, host, kind);
@@ -946,7 +971,7 @@ fn purchased_diplomatic_quarter_awards_envoy_only_beside_its_city_center() {
         let (rules, mut game, actor, [host, _]) = fixture();
         let kind = DistrictKind::DiplomaticQuarter;
         let player = game.players.get_mut(actor).unwrap();
-        player.technologies.insert("mathematics".into());
+        player.technologies.insert(TechnologyId::Mathematics);
         player.gold.set_cents(100_000);
         let before = player.unassigned_envoys;
         governor(&mut game, actor, host, false);

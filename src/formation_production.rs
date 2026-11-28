@@ -53,7 +53,7 @@ pub(crate) fn city_gate(
     let naval = domain == Domain::Sea;
     if !player
         .civics
-        .contains(crate::civilization::complete::formation_civic(
+        .contains(&crate::civilization::complete::formation_civic(
             rules,
             player,
             naval,

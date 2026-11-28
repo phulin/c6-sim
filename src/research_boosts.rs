@@ -1,4 +1,5 @@
 //! Typed, deterministic research triggers for the approximate Gathering Storm rules.
+
 use crate::civilization::district_for;
 use crate::model::BuildingKind;
 #[cfg(test)]
@@ -9,14 +10,15 @@ use crate::model::ImprovementKind;
 use crate::model::LeaderKind;
 #[cfg(test)]
 use crate::model::PlayerCivilization;
+use crate::research::{
+    ResearchKey,
+    membership::{CivicId, TechnologyId},
+};
 use crate::{
     engine::{GameEvent, ProductionSource},
     ids::PlayerId,
     model::{Game, Player, PlayerKind, Production},
-    research::{
-        ResearchKind,
-        membership::{CivicId, Domains, TechnologyId},
-    },
+    research::ResearchKind,
     rules::Ruleset,
 };
 use serde::{Deserialize, Serialize};
@@ -110,7 +112,7 @@ pub enum Event {
 }
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Boost {
-    pub key: String,
+    pub key: ResearchKey,
     pub civic: bool,
 }
 
@@ -239,7 +241,7 @@ fn wonder_era(history: Historical) -> Option<crate::model::Era> {
     })
 }
 
-fn research_keys(rules: &Ruleset) -> impl Iterator<Item = (bool, &String)> {
+fn research_keys(rules: &Ruleset) -> impl Iterator<Item = (bool, &ResearchKey)> {
     [(false, &rules.technologies), (true, &rules.civics)]
         .into_iter()
         .flat_map(|(civic, tree)| tree.keys().map(move |key| (civic, key)))
@@ -249,7 +251,7 @@ fn research_keys(rules: &Ruleset) -> impl Iterator<Item = (bool, &String)> {
 pub fn definitions(rules: &Ruleset) -> Vec<Definition> {
     research_keys(rules)
         .map(|(civic, key)| Definition {
-            key: key.clone(),
+            key: *key,
             civic,
             condition: catalog::condition(key, civic),
         })
@@ -279,7 +281,7 @@ fn eligible_with_sources(
     let evaluation = evaluate::Evaluation::new(rules, game, actor, player, sources, None);
     matching_boosts(
         &evaluation,
-        automatic.filter(|entry| entry.kind.can_receive_boost(player, entry.key)),
+        automatic.filter(|entry| entry.kind.can_receive_boost(player, &entry.key)),
     )
 }
 
@@ -290,7 +292,7 @@ fn matching_boosts(
     automatic
         .filter(|entry| evaluate::matches(evaluation, entry.condition))
         .map(|entry| Boost {
-            key: entry.key.into(),
+            key: entry.key,
             civic: entry.kind.is_civic(),
         })
         .collect()
@@ -319,9 +321,13 @@ pub(crate) fn apply_completion_triggers(
         } => {
             let base = evaluate::building_base(rules, *building);
             let key = match base {
-                BuildingKind::AncientWalls => Some("engineering"),
-                BuildingKind::Armory => Some("gunpowder"),
-                BuildingKind::WaterMill => Some("construction"),
+                BuildingKind::AncientWalls => {
+                    Some(ResearchKey::Technology(TechnologyId::Engineering))
+                }
+                BuildingKind::Armory => Some(ResearchKey::Technology(TechnologyId::Gunpowder)),
+                BuildingKind::WaterMill => {
+                    Some(ResearchKey::Technology(TechnologyId::Construction))
+                }
                 _ => None,
             };
             let Some(player) = stock_boost_player(game, *actor) else {
@@ -329,24 +335,23 @@ pub(crate) fn apply_completion_triggers(
             };
             use crate::civilization::building_for;
             let mut boosts = Vec::new();
-            if Civic.can_receive_boost(player, "drama_and_poetry")
-                && rules.civics.contains_key("drama_and_poetry")
+            if Civic.can_receive_boost(player, &ResearchKey::Civic(CivicId::DramaAndPoetry))
+                && rules
+                    .civics
+                    .contains_key(&ResearchKey::Civic(CivicId::DramaAndPoetry))
                 && evaluate::owns_world_wonder(game, *actor)
             {
                 boosts.push(Boost {
-                    key: "drama_and_poetry".into(),
+                    key: ResearchKey::Civic(CivicId::DramaAndPoetry),
                     civic: true,
                 });
             }
             // Construction itself satisfies this callback, even in a pillaged district.
             if let Some(key) = key
-                && rules.technologies.contains_key(key)
+                && rules.technologies.contains_key(&key)
                 && building_for(rules, player, base) == *building
             {
-                boosts.push(Boost {
-                    key: key.into(),
-                    civic: false,
-                });
+                boosts.push(Boost { key, civic: false });
             }
             return grant_eligible(rules, game, *actor, boosts);
         }
@@ -374,7 +379,7 @@ pub(crate) fn apply_completion_triggers(
                     _ => false,
                 })
                 .map(|entry| Boost {
-                    key: entry.key.into(),
+                    key: entry.key,
                     civic: entry.kind.is_civic(),
                 })
                 .collect();
@@ -385,7 +390,10 @@ pub(crate) fn apply_completion_triggers(
             actor,
             key,
             civic: false,
-        } if key == "construction" => (*actor, &[(Civic, "games_and_recreation")]),
+        } if *key == ResearchKey::Technology(TechnologyId::Construction) => (
+            *actor,
+            &[(Civic, ResearchKey::Civic(CivicId::GamesAndRecreation))],
+        ),
         _ => return Vec::new(),
     };
     if stock_boost_player(game, actor).is_none() {
@@ -437,15 +445,8 @@ fn matches_completion_event(
     }
 }
 
-#[derive(Clone, Copy)]
-enum TriggerId {
-    Technology(TechnologyId),
-    Civic(CivicId),
-}
-
 /// Automatic triggers for the research catalogs installed in a decision session.
 pub(crate) struct IndexedTriggers {
-    domains: Domains,
     batches: Vec<TriggerBatch>,
     replacement_bases: OnceLock<ReplacementBases>,
 }
@@ -461,14 +462,11 @@ struct TriggerBatch {
 }
 
 struct IndexedTrigger {
-    key: &'static str,
-    id: TriggerId,
+    key: ResearchKey,
     condition: IndexedCondition,
 }
 
 enum IndexedCondition {
-    Technology(Option<TechnologyId>, &'static str),
-    Civic(Option<CivicId>, &'static str),
     Buildings(BuildingKind, u32),
     Other(&'static Condition),
 }
@@ -525,34 +523,16 @@ impl TriggerBatch {
 }
 
 impl IndexedTriggers {
-    pub(crate) fn new(rules: &Ruleset, domains: Domains) -> Self {
+    pub(crate) fn new(rules: &Ruleset) -> Self {
         let mut batches = Vec::new();
         let mut batch = TriggerBatch::default();
         for entry in
-            catalog::publication(rules).filter(|entry| entry.key != entry.kind.repeatable_key())
+            catalog::publication(rules).filter(|entry| &entry.key != entry.kind.repeatable_key())
         {
-            let id = match entry.kind {
-                ResearchKind::Technology => TriggerId::Technology(
-                    domains
-                        .technologies
-                        .id(entry.key)
-                        .expect("installed technology trigger"),
-                ),
-                ResearchKind::Civic => TriggerId::Civic(
-                    domains
-                        .civics
-                        .id(entry.key)
-                        .expect("installed civic trigger"),
-                ),
-            };
             if batch.entries.len() == u128::BITS as usize {
                 batches.push(std::mem::take(&mut batch));
             }
             let condition = match entry.condition {
-                Condition::Technology(key) => {
-                    IndexedCondition::Technology(domains.technologies.id(*key), key)
-                }
-                Condition::Civic(key) => IndexedCondition::Civic(domains.civics.id(*key), key),
                 Condition::AtLeast(Metric::Buildings(key), minimum) => {
                     IndexedCondition::Buildings(*key, *minimum)
                 }
@@ -561,7 +541,6 @@ impl IndexedTriggers {
             batch.add(
                 IndexedTrigger {
                     key: entry.key,
-                    id,
                     condition,
                 },
                 entry.condition,
@@ -571,40 +550,20 @@ impl IndexedTriggers {
             batches.push(batch);
         }
         Self {
-            domains,
             batches,
             replacement_bases: OnceLock::new(),
         }
     }
 
     fn eligible(&self, player: &Player, evaluation: &Evaluation<'_>) -> Vec<Boost> {
-        let technologies = player.technologies.lookup(&self.domains.technologies);
-        let technology_boosts = player.boosted_techs.lookup(&self.domains.technologies);
-        let civics = player.civics.lookup(&self.domains.civics);
-        let civic_boosts = player.boosted_civics.lookup(&self.domains.civics);
         let mut boosts = Vec::new();
         for batch in &self.batches {
             for trigger in batch.candidates(evaluation) {
                 let key = trigger.key;
-                let pending = match trigger.id {
-                    TriggerId::Technology(id) => {
-                        !technologies.contains(id, || key)
-                            && !technology_boosts.contains(id, || key)
-                    }
-                    TriggerId::Civic(id) => {
-                        !civics.contains(id, || key) && !civic_boosts.contains(id, || key)
-                    }
-                };
-                if !pending {
+                if !key.kind().can_receive_boost(player, &key) {
                     continue;
                 }
                 let satisfied = match trigger.condition {
-                    IndexedCondition::Technology(Some(id), key) => {
-                        technologies.contains(id, || key)
-                    }
-                    IndexedCondition::Civic(Some(id), key) => civics.contains(id, || key),
-                    IndexedCondition::Technology(None, key) => technologies.contains_undefined(key),
-                    IndexedCondition::Civic(None, key) => civics.contains_undefined(key),
                     IndexedCondition::Buildings(key, minimum) => {
                         minimum == 0 || evaluation.operating_building_count(key) >= minimum
                     }
@@ -612,8 +571,8 @@ impl IndexedTriggers {
                 };
                 if satisfied {
                     boosts.push(Boost {
-                        key: key.into(),
-                        civic: matches!(trigger.id, TriggerId::Civic(_)),
+                        key,
+                        civic: key.kind().is_civic(),
                     });
                 }
             }
@@ -712,10 +671,10 @@ fn grant_eligible(
 }
 
 fn grant_callback(rules: &Ruleset, game: &mut Game, owner: PlayerId, entry: catalog::Automatic) {
-    if crate::research::grant_boost(rules, game, owner, entry.key, entry.kind)
+    if crate::research::grant_boost(rules, game, owner, &entry.key, entry.kind)
         .expect("stock event trigger references known research")
     {
-        game.flow.pending_research_boosts.push(entry.key.to_owned());
+        game.flow.pending_research_boosts.push(entry.key);
     }
 }
 
@@ -832,8 +791,10 @@ pub fn missing_references(rules: &Ruleset, condition: &Condition) -> Vec<String>
             .map(|(_, key)| key.to_string())
             .collect();
         }
-        C::Technology(key) => (!rules.technologies.contains_key(*key)).then_some(*key),
-        C::Civic(key) => (!rules.civics.contains_key(*key)).then_some(*key),
+        C::Technology(key) => {
+            (!rules.technologies.contains_key(&(*key).into())).then_some(key.as_str())
+        }
+        C::Civic(key) => (!rules.civics.contains_key(&(*key).into())).then_some(key.as_str()),
         C::ForeignContinentAirfield => {
             return [
                 (
@@ -864,20 +825,18 @@ pub fn missing_references(rules: &Ruleset, condition: &Condition) -> Vec<String>
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::{
-        research::planning::Compiled,
-        setup::{GameConfig, new_game},
-    };
+    use crate::setup::{GameConfig, new_game};
 
     #[test]
     fn indexed_full_pass_preserves_installed_triggers_and_grant_order() {
         let mut rules = Ruleset::stock();
         let mut original = new_game(&rules, GameConfig::default()).unwrap();
         let actor = original.active_player;
-        rules.technologies.remove("masonry");
-        rules
-            .technologies
-            .insert("a_custom_technology".into(), Default::default());
+        rules.technologies.remove(&TechnologyId::Masonry.into());
+        rules.technologies.insert(
+            TechnologyId::Mining.into(),
+            crate::rules::ResearchDef::default(),
+        );
         for event in [
             Event::Occurred(Historical::CampCleared),
             Event::Occurred(Historical::ContinentDiscovered),
@@ -891,25 +850,24 @@ mod tests {
             record(&mut original, actor, event);
         }
         let player = original.players.get_mut(actor).unwrap();
-        player.boosted_techs.insert("buttress".into());
-        player.civics.insert("drama_and_poetry".into());
+        player.boosted_techs.insert(TechnologyId::Buttress);
+        player.civics.insert(CivicId::DramaAndPoetry);
 
         let mut named = original.clone();
         let expected = TriggerPass::new(&rules).apply(&mut named, actor);
         assert_eq!(
-            expected
-                .iter()
-                .map(|boost| boost.key.as_str())
-                .collect::<Vec<_>>(),
-            ["astrology", "foreign_trade", "military_tradition"]
+            expected.iter().map(|boost| boost.key).collect::<Vec<_>>(),
+            [
+                ResearchKey::Technology(TechnologyId::Astrology),
+                ResearchKey::Civic(CivicId::ForeignTrade),
+                ResearchKey::Civic(CivicId::MilitaryTradition)
+            ]
         );
 
-        let compiled = Compiled::new(&rules, &original);
-        let triggers = IndexedTriggers::new(&rules, compiled.domains());
-        let mut bound = original.clone();
-        compiled.bind_membership(&mut bound);
+        let triggers = IndexedTriggers::new(&rules);
+        let restored = serde_json::from_slice(&serde_json::to_vec(&original).unwrap()).unwrap();
         let expected_state = serde_json::to_vec(&named).unwrap();
-        for mut game in [original, bound] {
+        for mut game in [original, restored] {
             assert_eq!(
                 TriggerPass::indexed(&rules, &triggers).apply(&mut game, actor),
                 expected
@@ -928,7 +886,7 @@ mod tests {
         let mut rules = Ruleset::stock();
         let mut game = new_game(&rules, GameConfig::default()).unwrap();
         let actor = game.active_player;
-        rules.civics.remove("feudalism");
+        rules.civics.remove(&CivicId::Feudalism.into());
         for (key, base) in [
             ("custom_galley", "intermediate_galley"),
             ("intermediate_galley", "galley"),
@@ -954,18 +912,23 @@ mod tests {
         }
         let player = game.players.get_mut(actor).unwrap();
         player.units.extend(units);
-        player.technologies.insert("construction".into());
-        player.civics.insert("feudalism".into());
+        player.technologies.insert(TechnologyId::Construction);
+        player.civics.insert(CivicId::Feudalism);
 
         let mut named = game.clone();
         let expected = TriggerPass::new(&rules).apply(&mut named, actor);
-        assert!(!expected.iter().any(|boost| boost.key == "shipbuilding"));
-        for key in ["stirrups", "games_and_recreation"] {
+        assert!(
+            !expected
+                .iter()
+                .any(|boost| boost.key == ResearchKey::Technology(TechnologyId::Shipbuilding))
+        );
+        for key in [
+            ResearchKey::Technology(TechnologyId::Stirrups),
+            ResearchKey::Civic(CivicId::GamesAndRecreation),
+        ] {
             assert!(expected.iter().any(|boost| boost.key == key), "{key}");
         }
-        let compiled = Compiled::new(&rules, &game);
-        let triggers = IndexedTriggers::new(&rules, compiled.domains());
-        compiled.bind_membership(&mut game);
+        let triggers = IndexedTriggers::new(&rules);
         assert!(triggers.replacement_bases.get().is_none());
         assert_eq!(
             TriggerPass::indexed(&rules, &triggers).apply(&mut game, actor),
@@ -997,9 +960,10 @@ mod tests {
             |game: &mut Game, kind: &str| crate::lifecycle::create_unit(&rules, game, unit(kind));
         let first_bireme = create(&mut game, "bireme");
         create(&mut game, "galley");
-        assert!(
-            !ResearchKind::Technology.boosted(game.players.get(actor).unwrap(), "shipbuilding")
-        );
+        assert!(!ResearchKind::Technology.boosted(
+            game.players.get(actor).unwrap(),
+            &ResearchKey::Technology(TechnologyId::Shipbuilding)
+        ));
 
         crate::lifecycle::remove_unit_with_delayed_owner_slot(&rules, &mut game, first_bireme);
         let fixture = crate::lifecycle::insert_unit(&mut game, unit("bireme"));
@@ -1008,15 +972,22 @@ mod tests {
             !TriggerPass::new(&rules)
                 .apply(&mut game, actor)
                 .iter()
-                .any(|boost| boost.key == "shipbuilding")
+                .any(|boost| boost.key == ResearchKey::Technology(TechnologyId::Shipbuilding))
         );
-        assert!(
-            !ResearchKind::Technology.boosted(game.players.get(actor).unwrap(), "shipbuilding")
-        );
+        assert!(!ResearchKind::Technology.boosted(
+            game.players.get(actor).unwrap(),
+            &ResearchKey::Technology(TechnologyId::Shipbuilding)
+        ));
         crate::lifecycle::remove_unit(&rules, &mut game, fixture);
         create(&mut game, "bireme");
-        assert!(ResearchKind::Technology.boosted(game.players.get(actor).unwrap(), "shipbuilding"));
-        assert_eq!(game.flow.pending_research_boosts, ["shipbuilding"]);
+        assert!(ResearchKind::Technology.boosted(
+            game.players.get(actor).unwrap(),
+            &ResearchKey::Technology(TechnologyId::Shipbuilding)
+        ));
+        assert_eq!(
+            game.flow.pending_research_boosts,
+            [ResearchKey::Technology(TechnologyId::Shipbuilding)]
+        );
     }
 
     #[test]
@@ -1037,12 +1008,13 @@ mod tests {
         assert!(
             !eligible(&rules, &game, actor)
                 .iter()
-                .any(|boost| boost.key == "scorched_earth")
+                .any(|boost| boost.key == ResearchKey::Civic(CivicId::ScorchedEarth))
         );
         for _ in 0..2 {
-            assert!(
-                !ResearchKind::Civic.boosted(game.players.get(actor).unwrap(), "scorched_earth")
-            );
+            assert!(!ResearchKind::Civic.boosted(
+                game.players.get(actor).unwrap(),
+                &ResearchKey::Civic(CivicId::ScorchedEarth)
+            ));
             crate::lifecycle::create_unit(
                 &rules,
                 &mut game,
@@ -1054,8 +1026,14 @@ mod tests {
                 },
             );
         }
-        assert!(ResearchKind::Civic.boosted(game.players.get(actor).unwrap(), "scorched_earth"));
-        assert_eq!(game.flow.pending_research_boosts, ["scorched_earth"]);
+        assert!(ResearchKind::Civic.boosted(
+            game.players.get(actor).unwrap(),
+            &ResearchKey::Civic(CivicId::ScorchedEarth)
+        ));
+        assert_eq!(
+            game.flow.pending_research_boosts,
+            [ResearchKey::Civic(CivicId::ScorchedEarth)]
+        );
     }
 
     #[test]
@@ -1090,7 +1068,7 @@ mod tests {
             assert!(
                 !eligible(&rules, &game, actor)
                     .iter()
-                    .any(|boost| boost.key == "cartography")
+                    .any(|boost| boost.key == ResearchKey::Technology(TechnologyId::Cartography))
             );
             if index == 1 {
                 game.districts.get_mut(harbor).unwrap().construction = ConstructionStatus::Complete;
@@ -1111,12 +1089,12 @@ mod tests {
         assert!(
             !apply_completion_triggers(&rules, &mut game, &completed(DistrictKind::Campus))
                 .iter()
-                .any(|boost| boost.key == "cartography")
+                .any(|boost| boost.key == ResearchKey::Technology(TechnologyId::Cartography))
         );
         assert!(
             apply_completion_triggers(&rules, &mut game, &completed(DistrictKind::Harbor))
                 .iter()
-                .any(|boost| boost.key == "cartography")
+                .any(|boost| boost.key == ResearchKey::Technology(TechnologyId::Cartography))
         );
     }
 }

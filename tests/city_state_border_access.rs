@@ -1,6 +1,7 @@
 use c6_sim::model::CivilizationKind;
 use c6_sim::model::LeaderKind;
 use c6_sim::model::PlayerCivilization;
+use c6_sim::research::{ResearchKey, membership::CivicId, membership::TechnologyId};
 #[path = "support/policy_configuration.rs"]
 mod configuration_fixture;
 
@@ -95,7 +96,7 @@ fn fixture() -> (Simulator, CityId) {
         p.visible.clear();
         p.known_plots.clear();
         if id != CITY_STATE {
-            p.civics.insert("early_empire".into());
+            p.civics.insert(CivicId::EarlyEmpire);
         }
     }
     add_city(&mut game, FORMER, PlotId(13), &[]);
@@ -247,7 +248,7 @@ fn early_passage_and_portugal_keep_access_after_suzerainty_ends() {
             p.civilization = Some(PlayerCivilization::Major(CivilizationKind::Portugal));
             p.leader = Some(LeaderKind::JoaoIii);
         } else {
-            p.civics.remove("early_empire");
+            p.civics.remove(&CivicId::EarlyEmpire);
         }
         let warrior = unit(&mut sim.game, FORMER, "warrior", BORDER);
 
@@ -287,7 +288,7 @@ fn aligned_wartime_dispatch_ends_the_war_and_expels_the_former_suzerains_unit() 
     let (mut sim, host) = fixture();
     sim.game.active_player = RIVAL;
     let rival = sim.game.players.get_mut(RIVAL).unwrap();
-    rival.civics.remove("early_empire");
+    rival.civics.remove(&CivicId::EarlyEmpire);
     rival.unassigned_envoys = 1;
     let warrior = unit(&mut sim.game, FORMER, "warrior", BORDER);
     let border_tiles = sim.game.cities.get(host).unwrap().territory.len();
@@ -466,8 +467,8 @@ fn amani_establishment_resolves_on_her_owners_activation() {
         ..Governor::new(GovernorKind::Amani)
     });
     let former = sim.game.players.get_mut(FORMER).unwrap();
-    former.research.selected = Some("pottery".into());
-    former.civic_research.selected = Some("code_of_laws".into());
+    former.research.selected = Some(ResearchKey::Technology(TechnologyId::Pottery));
+    former.civic_research.selected = Some(ResearchKey::Civic(CivicId::CodeOfLaws));
     let former_city = former.cities[0];
     let warrior = unit(&mut sim.game, FORMER, "warrior", BORDER);
     sim.game.active_player = CITY_STATE;

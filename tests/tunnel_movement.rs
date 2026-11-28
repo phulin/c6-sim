@@ -1,5 +1,6 @@
 use c6_sim::model::ImprovementKind;
 use c6_sim::model::{DistrictKind, WonderKind};
+use c6_sim::research::{membership::CivicId, membership::TechnologyId};
 use c6_sim::{
     Command, MovementPoints as Mp, RouteTier, Simulator,
     content::stock_ruleset,
@@ -104,7 +105,7 @@ fn build_stock_tunnels(sim: &mut Simulator, from: PlotId, to: PlotId, mountains:
         .get_mut(ACTOR)
         .unwrap()
         .technologies
-        .insert("chemistry".into());
+        .insert(TechnologyId::Chemistry);
     for source in [mountains[3], mountains[0]] {
         let plot = sim.game.board.get_mut(source).unwrap();
         plot.improvement = None;
@@ -196,7 +197,7 @@ fn machu_picchu_replaces_a_tunnel_source() {
     let player = sim.game.players.get_mut(ACTOR).unwrap();
     player.cities.push(city);
     player.capital = Some(city);
-    player.technologies.insert("engineering".into());
+    player.technologies.insert(TechnologyId::Engineering);
     assert!(offered(&sim, unit, to));
 
     sim.execute(
@@ -295,7 +296,7 @@ fn exit_borders_and_occupancy_apply_but_portal_ownership_does_not() {
         .get_mut(RIVAL)
         .unwrap()
         .civics
-        .insert("early_empire".into());
+        .insert(CivicId::EarlyEmpire);
     sim.game.board.get_mut(to).unwrap().owner = Some(RIVAL);
     know(&mut sim);
     assert!(!offered(&sim, id, to));

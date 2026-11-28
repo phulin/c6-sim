@@ -42,10 +42,11 @@ impl PlayerView<'_> {
 
 #[cfg(test)]
 mod tests {
-    use crate::model::PolicyKind;
     use super::*;
     use crate::model::DistrictKind;
     use crate::model::ImprovementKind;
+    use crate::model::PolicyKind;
+    use crate::research::membership::CivicId;
     use crate::{
         MovementPoints, Simulator,
         action_space::{ActionFamily, Availability},
@@ -302,7 +303,7 @@ mod tests {
                 ..Default::default()
             };
             let player = sim.game.players.get_mut(actor).unwrap();
-            player.civics.insert("conservation".into());
+            player.civics.insert(CivicId::Conservation);
             player.policies.insert(PolicyKind::ResourceManagement);
             let builder = spawn(&mut sim.game, actor, "builder", plot);
             let city = crate::lifecycle::insert_city(
@@ -360,7 +361,7 @@ mod tests {
         sim.game.board.get_mut(site).unwrap().terrain = Terrain::Mountain;
         let unit = spawn(&mut sim.game, actor, "builder", plot);
         let p = sim.game.players.get_mut(actor).unwrap();
-        p.civics.insert("foreign_trade".into());
+        p.civics.insert(CivicId::ForeignTrade);
         p.policies.insert(PolicyKind::Caravansaries);
         p.policies.insert(PolicyKind::MaritimeIndustries);
         p.visible.remove(&site);

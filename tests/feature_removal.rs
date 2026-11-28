@@ -1,12 +1,13 @@
 //! Feature clearing and charged worker operations.
-use c6_sim::diplomacy::{GovernorKind, Promotion};
-use c6_sim::model::ResourceKind;
 use crate::adjacent_worker::adjacent_worker;
 use c6_sim::city_economy::FoodBank;
+use c6_sim::diplomacy::{GovernorKind, Promotion};
 use c6_sim::model::CivilizationKind;
 use c6_sim::model::ImprovementKind;
 use c6_sim::model::PlayerCivilization;
+use c6_sim::model::ResourceKind;
 use c6_sim::model::{DistrictKind, WonderKind};
+use c6_sim::research::{membership::CivicId, membership::TechnologyId};
 #[path = "support/policy_configuration.rs"]
 mod configuration_fixture;
 #[path = "support/vegetation.rs"]
@@ -44,11 +45,11 @@ fn fixture(feature: Feature) -> (Simulator, PlayerId, CityId, UnitId, PlotId) {
 fn cmd(builder: UnitId) -> Command {
     Command::RemoveFeature { builder }
 }
-fn tech(feature: Feature) -> &'static str {
+fn tech(feature: Feature) -> TechnologyId {
     match feature {
-        Feature::Woods => "mining",
-        Feature::Rainforest => "bronze_working",
-        Feature::Marsh => "irrigation",
+        Feature::Woods => TechnologyId::Mining,
+        Feature::Rainforest => TechnologyId::BronzeWorking,
+        Feature::Marsh => TechnologyId::Irrigation,
         _ => unreachable!(),
     }
 }
@@ -58,7 +59,7 @@ fn research(sim: &mut Simulator, actor: PlayerId, feature: Feature) {
         .get_mut(actor)
         .unwrap()
         .technologies
-        .insert(tech(feature).into());
+        .insert(tech(feature));
     visibility::refresh_visibility(&sim.rules, &mut sim.game);
 }
 fn scaled(sim: &Simulator, actor: PlayerId, base: i32) -> i32 {
@@ -286,8 +287,12 @@ fn research_speed_magnus_and_congress_use_both_scaled_yields() {
     for speed in [50, 100, 150] {
         let (mut sim, actor, city, builder, _) = fixture(Feature::Rainforest);
         let p = sim.game.players.get_mut(actor).unwrap();
-        p.technologies
-            .extend(sim.rules.technologies.keys().cloned());
+        p.technologies.extend(
+            sim.rules
+                .technologies
+                .keys()
+                .filter_map(|key| key.technology()),
+        );
         p.governors.push(Governor {
             city: Some(city),
             established_turn: sim.game.turn,
@@ -345,7 +350,7 @@ fn destructive_districts_require_feature_and_resource_technology_without_reward(
             .get_mut(actor)
             .unwrap()
             .technologies
-            .insert("writing".into());
+            .insert(TechnologyId::Writing);
         let command = Command::SetProduction {
             city,
             production: Production::District {
@@ -370,7 +375,7 @@ fn destructive_districts_require_feature_and_resource_technology_without_reward(
         .get_mut(actor)
         .unwrap()
         .technologies
-        .insert("writing".into());
+        .insert(TechnologyId::Writing);
     let command = Command::SetProduction {
         city,
         production: Production::District {
@@ -385,7 +390,7 @@ fn destructive_districts_require_feature_and_resource_technology_without_reward(
         .get_mut(actor)
         .unwrap()
         .technologies
-        .insert("masonry".into());
+        .insert(TechnologyId::Masonry);
     sim.execute(actor, command).unwrap();
     assert!(sim.game.board.get(plot).unwrap().resource.is_none());
 }
@@ -399,7 +404,7 @@ fn feature_requiring_wonder_keeps_placement_requirement_and_removal_gate() {
         .get_mut(actor)
         .unwrap()
         .civics
-        .insert("guilds".into());
+        .insert(CivicId::Guilds);
     configuration_fixture::repair(&mut sim, actor);
     let command = Command::SetProduction {
         city,
@@ -426,7 +431,7 @@ fn completing_pyramids_with_a_chop_adds_a_builder_charge_before_spending_one() {
         .get_mut(actor)
         .unwrap()
         .technologies
-        .insert("masonry".into());
+        .insert(TechnologyId::Masonry);
     let target = sim
         .game
         .cities
@@ -507,7 +512,8 @@ fn district_purchase_records_only_new_destructive_sites() {
     for (vietnam, placed) in [(false, false), (false, true), (true, false)] {
         let (mut sim, actor, city, _, plot) = fixture(Feature::Woods);
         let p = sim.game.players.get_mut(actor).unwrap();
-        p.technologies.extend(["writing".into(), "mining".into()]);
+        p.technologies
+            .extend([TechnologyId::Writing, TechnologyId::Mining]);
         if vietnam {
             p.civilization = Some(PlayerCivilization::Major(CivilizationKind::Vietnam));
         }

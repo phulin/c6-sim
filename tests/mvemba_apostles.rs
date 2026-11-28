@@ -90,8 +90,10 @@ fn fixture(leader: LeaderKind) -> (Simulator, CityId, ReligionId) {
     p.cities.push(city);
     p.capital = Some(city);
     p.gold.set_cents(10_000_000);
-    p.technologies.extend(rules.technologies.keys().cloned());
-    p.civics.extend(rules.civics.keys().cloned());
+    p.technologies
+        .extend(rules.technologies.keys().filter_map(|key| key.technology()));
+    p.civics
+        .extend(rules.civics.keys().filter_map(|key| key.civic()));
     p.research = Default::default();
     p.civic_research = Default::default();
     p.visible.extend((0..144).map(PlotId));

@@ -1,18 +1,14 @@
 use super::{CampKind, Game, PlayerId, PlayerKind, PlotId, Role, camps::nearby_horses};
 use crate::{
     hex::Hex,
-    ids::Id,
-    model::{Key, Player, Plot},
+    model::Plot,
     query::{is_navigable_water, is_passable_land, is_water},
-    research::{
-        ResearchKind,
-        membership::{Domain as ResearchDomain, Domains, ResearchMembership},
-    },
+    research::{ResearchKey, ResearchKind, membership::TechnologyId},
     rules::{Domain, Ruleset, UnitAcquisition, UnitClass, UnitDef},
-    standard_rules::definition_order::{CIVICS, TECHNOLOGIES, entries},
+    standard_rules::definition_order::{CIVICS, TECHNOLOGIES},
 };
 use serde::{Deserialize, Serialize};
-use std::{collections::BTreeSet, fmt, sync::Arc};
+use std::{collections::BTreeSet, fmt};
 
 const SMALL_AREA_LIMIT: usize = 15;
 const COASTAL_NEIGHBORS: usize = 4;
@@ -172,59 +168,12 @@ pub(super) fn valid_history(game: &Game) -> bool {
         .all(|(&plot, camp)| camp_tribe_name(game, plot).is_none_or(|name| name.kind == camp.kind))
 }
 
-fn discover_research<'r, I: Copy, M>(
-    definitions: impl Iterator<Item = (I, &'r Key)>,
-    barbarian: &M,
-    majors: &[M],
-    is_free: impl Fn(I, &str) -> bool,
-    completed: impl Fn(&M, I, &str) -> bool,
-) -> Vec<&'r Key> {
-    let threshold = majors.len().div_ceil(2).max(1);
-    definitions
-        .filter_map(|(id, key)| {
-            (!completed(barbarian, id, key)
-                && (is_free(id, key)
-                    || majors
-                        .iter()
-                        .filter(|major| completed(major, id, key))
-                        .take(threshold)
-                        .count()
-                        == threshold))
-                .then_some(key)
-        })
-        .collect()
-}
-
-fn discover_compiled_research<'r, 'p, I: Id + 'p, const FREE: usize>(
-    domain: &'r Arc<ResearchDomain<I>>,
-    barbarian: &'p Player,
-    majors: &[&'p Player],
-    free: [&str; FREE],
-    completions: impl Fn(&'p Player) -> &'p ResearchMembership<I>,
-) -> Vec<&'r Key> {
-    let barbarian = completions(barbarian).lookup(domain);
-    let majors: Vec<_> = majors
-        .iter()
-        .map(|major| completions(major).lookup(domain))
-        .collect();
-    let free = free.map(|key| domain.id(key));
-    discover_research(
-        domain.entries(),
-        &barbarian,
-        &majors,
-        |id, _| free.contains(&Some(id)),
-        |set, id, key| set.contains(id, || key),
-    )
-}
-
-/// Managed activations supply the domains compiled from these same immutable rules.
-pub(super) fn synchronize_research(
-    rules: &Ruleset,
-    game: &mut Game,
-    owner: PlayerId,
-    domains: Option<&Domains>,
-) {
-    const FREE_TECHNOLOGIES: [&str; 3] = ["sailing", "bronze_working", "shipbuilding"];
+pub(super) fn synchronize_research(rules: &Ruleset, game: &mut Game, owner: PlayerId) {
+    const FREE_TECHNOLOGIES: [ResearchKey; 3] = [
+        ResearchKey::Technology(TechnologyId::Sailing),
+        ResearchKey::Technology(TechnologyId::BronzeWorking),
+        ResearchKey::Technology(TechnologyId::Shipbuilding),
+    ];
     let majors: Vec<_> = game
         .players
         .iter()
@@ -232,46 +181,35 @@ pub(super) fn synchronize_research(
             (player.alive && player.kind == PlayerKind::Major).then_some(player)
         })
         .collect();
+    let threshold = majors.len().div_ceil(2).max(1);
     let barbarian = game.players.get(owner).expect("living Barbarian player");
-    let discovered = match domains {
-        Some(domains) => [
-            discover_compiled_research(
-                &domains.technologies,
-                barbarian,
-                &majors,
-                FREE_TECHNOLOGIES,
-                |player| &player.technologies,
-            ),
-            discover_compiled_research(&domains.civics, barbarian, &majors, [], |player| {
-                &player.civics
-            }),
-        ],
-        None => ResearchKind::ALL.map(|kind| {
-            discover_research(
-                kind.definitions(rules).keys().map(|key| ((), key)),
-                &barbarian,
-                &majors,
-                |(), key| kind == ResearchKind::Technology && FREE_TECHNOLOGIES.contains(&key),
-                |player, (), key| kind.completed(player, key),
-            )
-        }),
-    };
-    for (kind, mut keys) in ResearchKind::ALL.into_iter().zip(discovered) {
+    let discovered = ResearchKind::ALL.map(|kind| {
         let order = if kind.is_civic() {
             CIVICS
         } else {
             TECHNOLOGIES
         };
-        // Eligibility depends only on existing completions. Apply eligible grants in definition
-        // order so each new Technology sees the earlier grants when it selects a successor.
-        keys.sort_by_cached_key(|key| {
-            order
-                .iter()
-                .position(|&stock_key| stock_key == key.as_str())
-                .unwrap_or(order.len())
-        });
+        order
+            .iter()
+            .copied()
+            .filter(|key| {
+                kind.definitions(rules).contains_key(key)
+                    && !kind.completed(barbarian, key)
+                    && (FREE_TECHNOLOGIES.contains(key)
+                        || majors
+                            .iter()
+                            .filter(|major| kind.completed(major, key))
+                            .take(threshold)
+                            .count()
+                            == threshold)
+            })
+            .collect::<Vec<_>>()
+    });
+    // Determine eligibility before granting any of the items. Publish each
+    // track in definition order so successive Technologies see earlier grants.
+    for (kind, keys) in ResearchKind::ALL.into_iter().zip(discovered) {
         for key in keys {
-            grant_research(rules, game, owner, kind, key);
+            grant_research(rules, game, owner, kind, &key);
         }
     }
 }
@@ -281,7 +219,7 @@ fn grant_research(
     game: &mut Game,
     owner: PlayerId,
     kind: ResearchKind,
-    key: &str,
+    key: &ResearchKey,
 ) {
     let barbarian = game.players.get_mut(owner).unwrap();
     kind.insert_completion(barbarian, key);
@@ -291,14 +229,14 @@ fn grant_research(
     }
     if kind.is_civic() {
         let track = kind.track_mut(barbarian);
-        if track.selected.as_deref() == Some(key) {
+        if track.selected.as_ref() == Some(key) {
             track.selected = None;
         }
         // Barbarian Civic completion leaves no automatic successor. A legacy route has to
         // be replanned after a grant, so retain only its still-active selection.
         if track.selected.is_none()
             || track.queue.is_none()
-            || track.destination.as_deref() == Some(key)
+            || track.destination.as_ref() == Some(key)
         {
             track.destination = None;
             track.queue = None;
@@ -317,8 +255,8 @@ pub(super) fn queue_missing_technology(rules: &Ruleset, game: &mut Game, owner: 
 fn select_next_technology(rules: &Ruleset, game: &mut Game, owner: PlayerId) {
     let kind = ResearchKind::Technology;
     let barbarian = game.players.get(owner).unwrap();
-    let candidates: Vec<_> = entries(&rules.technologies, TECHNOLOGIES)
-        .map(|(key, _)| key.as_str())
+    let candidates: Vec<_> = TECHNOLOGIES
+        .iter()
         .filter(|key| {
             !kind.completed(barbarian, key) && kind.available(rules, game, barbarian, key)
         })
@@ -372,12 +310,12 @@ pub(super) fn initial_unit<'a>(
                     .requirements
                     .technology
                     .as_ref()
-                    .is_none_or(|tech| barbarian.technologies.contains(tech.as_str()))
+                    .is_none_or(|tech| barbarian.technologies.contains(tech))
                 && def
                     .requirements
                     .civic
                     .as_ref()
-                    .is_none_or(|civic| barbarian.civics.contains(civic.as_str()))
+                    .is_none_or(|civic| barbarian.civics.contains(civic))
         })
         .max_by_key(|(_, def)| def.melee)
 }
@@ -426,7 +364,7 @@ pub(super) fn unit_site(
     let capabilities = crate::query::MovementCapabilities {
         domain: unit.domain,
         can_embark: false,
-        can_enter_ocean: barbarian.technologies.contains("cartography"),
+        can_enter_ocean: barbarian.technologies.contains(&TechnologyId::Cartography),
         archaeologist_borders: false,
     };
     let mut placements = candidates.filter(|&id| {
@@ -533,6 +471,7 @@ fn alternate_site(game: &Game, rejected: PlotId, valid: impl Fn(PlotId) -> bool)
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::research::membership::CivicId;
     use crate::{
         hex::Board,
         model::{Player, Terrain, Unit},
@@ -564,17 +503,24 @@ mod tests {
 
     #[test]
     fn compiled_stock_synchronization_matches_standalone_with_edited_definitions() {
-        use crate::research::planning::Compiled;
-
         for alive_majors in [2, 3] {
             let (mut rules, mut game, barbarian) = fixture(32, 1, false);
-            let foreign_rules = rules.clone();
-            let authored_technology = "authored_shared_technology";
-            rules.technologies.remove("shipbuilding").unwrap();
+
+            let authored_technology = TechnologyId::Cartography;
+            rules
+                .technologies
+                .remove(&TechnologyId::Shipbuilding.into())
+                .unwrap();
             rules.technologies.insert(
                 authored_technology.into(),
-                rules.technologies["steam_power"].clone(),
+                rules.technologies[&ResearchKey::Technology(TechnologyId::SteamPower)].clone(),
             );
+
+            let uninstalled = |kind| match kind {
+                ResearchKind::Technology => &ResearchKey::Technology(TechnologyId::Shipbuilding),
+                ResearchKind::Civic => &ResearchKey::Civic(CivicId::MilitaryTradition),
+            };
+            rules.civics.remove(uninstalled(ResearchKind::Civic));
 
             for (index, (_, major)) in game
                 .players
@@ -586,35 +532,30 @@ mod tests {
                 // Only one living major has these completions.
                 if index == 0 || !major.alive {
                     major.technologies.insert(authored_technology.into());
-                    major.civics.insert("code_of_laws".into());
+                    major.civics.insert(CivicId::CodeOfLaws);
                 }
                 for kind in ResearchKind::ALL {
                     kind.insert_completion(major, kind.repeatable_key());
-                    kind.insert_completion(major, "undefined_progress");
+                    kind.insert_completion(major, uninstalled(kind));
                 }
-                major.technologies.insert("shipbuilding".into());
+                major.technologies.insert(TechnologyId::Shipbuilding);
             }
             let player = game.players.get_mut(barbarian).unwrap();
             for kind in ResearchKind::ALL {
                 let investments = &mut kind.track_mut(player).investments;
-                investments.insert(kind.repeatable_key().into(), 100);
-                investments.insert("undefined_progress".into(), 200);
+                investments.insert(*kind.repeatable_key(), 100);
+                investments.insert(*uninstalled(kind), 200);
             }
 
-            let compiled = Compiled::new(&rules, &game);
-            let foreign = Compiled::new(&foreign_rules, &game);
-            let domains = compiled.domains();
             let mut standalone = game.clone();
             let events = crate::npc::on_round(&rules, &mut standalone);
             assert!(events.is_empty());
             let expected = serde_json::to_value(&standalone).unwrap();
-            for binding in [None, Some(&compiled), Some(&foreign)] {
-                let mut managed = game.clone();
-                if let Some(binding) = binding {
-                    binding.bind_membership(&mut managed);
-                }
+            {
+                let mut managed: Game =
+                    serde_json::from_slice(&serde_json::to_vec(&game).unwrap()).unwrap();
                 assert_eq!(
-                    crate::npc::begin_scout_activation(&rules, &mut managed, Some(&domains)),
+                    crate::npc::begin_scout_activation(&rules, &mut managed),
                     events
                 );
                 crate::npc::finish_scout_activation(&rules, &mut managed);
@@ -622,19 +563,22 @@ mod tests {
             }
 
             let player = standalone.players.get(barbarian).unwrap();
-            assert!(player.technologies.contains("sailing"));
-            assert!(player.technologies.contains("bronze_working"));
-            assert!(!player.technologies.contains("shipbuilding"));
+            assert!(player.technologies.contains(&TechnologyId::Sailing));
+            assert!(player.technologies.contains(&TechnologyId::BronzeWorking));
+            assert!(!player.technologies.contains(&TechnologyId::Shipbuilding));
             assert_eq!(
-                player.technologies.contains(authored_technology),
+                player.technologies.contains(&authored_technology),
                 alive_majors == 2
             );
-            assert_eq!(player.civics.contains("code_of_laws"), alive_majors == 2);
+            assert_eq!(
+                player.civics.contains(&CivicId::CodeOfLaws),
+                alive_majors == 2
+            );
             for kind in ResearchKind::ALL {
                 assert_eq!(kind.repeatable_completions(player), 1);
                 assert_eq!(kind.track(player).invested(kind.repeatable_key()), 100);
-                assert!(!kind.completed(player, "undefined_progress"));
-                assert_eq!(kind.track(player).invested("undefined_progress"), 200);
+                assert!(!kind.completed(player, uninstalled(kind)));
+                assert_eq!(kind.track(player).invested(uninstalled(kind)), 200);
             }
         }
     }

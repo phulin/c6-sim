@@ -4,6 +4,7 @@ use c6_sim::model::CivilizationKind;
 use c6_sim::model::DistrictKind;
 use c6_sim::model::LeaderKind;
 use c6_sim::model::PlayerCivilization;
+use c6_sim::research::{ResearchKey, membership::CivicId, membership::TechnologyId};
 use c6_sim::{
     MovementPoints, Simulator, canals, district_pricing,
     engine::{self, Command},
@@ -22,7 +23,7 @@ fn fixture() -> (Ruleset, Game, PlayerId, CityId) {
     let p = sim.game.players.get_mut(actor).unwrap();
     p.civilization = Some(PlayerCivilization::Major(CivilizationKind::China));
     p.leader = Some(LeaderKind::QinShiHuang);
-    p.technologies.remove("steam_power");
+    p.technologies.remove(&TechnologyId::SteamPower);
     configuration_fixture::repair(&mut sim, actor);
     let rules = (*sim.rules).clone();
     (rules, sim.game, actor, city)
@@ -61,16 +62,17 @@ fn ordinary(game: &Game, plot: PlotId) -> Production {
 fn arena() -> (Ruleset, Game, PlayerId, CityId, PlotId, Production) {
     let (mut rules, mut game, actor, city) = fixture();
     rules.technologies.insert(
-        "custom_technology".into(),
-        rules.technologies["writing"].clone(),
+        TechnologyId::Apprenticeship.into(),
+        rules.technologies[&ResearchKey::Technology(TechnologyId::Writing)].clone(),
     );
     rules.technologies.insert(
-        "custom_unlock".into(),
-        rules.technologies["writing"].clone(),
+        TechnologyId::Machinery.into(),
+        rules.technologies[&ResearchKey::Technology(TechnologyId::Writing)].clone(),
     );
-    rules
-        .civics
-        .insert("custom_civic".into(), rules.civics["code_of_laws"].clone());
+    rules.civics.insert(
+        CivicId::MilitaryTradition.into(),
+        rules.civics[&ResearchKey::Civic(CivicId::CodeOfLaws)].clone(),
+    );
     rules.resources.insert(
         ResourceKind::Coal,
         rules.resources[ResourceKind::Iron].clone(),
@@ -173,7 +175,7 @@ fn early_canal_commands_pause_snapshot_complete_and_naval_traversal() {
             .get(actor)
             .unwrap()
             .technologies
-            .contains("steam_power")
+            .contains(&TechnologyId::SteamPower)
     );
     let Production::District {
         layout: DistrictLayout::NavalPassage { ports },
@@ -237,7 +239,7 @@ fn missing_unlock_other_leaders_and_topology_reject_atomically() {
                     .get_mut(actor)
                     .unwrap()
                     .technologies
-                    .remove("masonry");
+                    .remove(&TechnologyId::Masonry);
             }
             Control::Hills => game.board.get_mut(plot).unwrap().hills = true,
             Control::Leader(LeaderKind::Victoria) => {
@@ -275,7 +277,7 @@ fn installed_custom_prerequisites_and_ability_removal_remain_authoritative() {
                     .get_mut(DistrictKind::Canal)
                     .unwrap()
                     .requirements
-                    .civic = Some("custom_civic".into())
+                    .civic = Some(CivicId::MilitaryTradition)
             }
             "resource" => {
                 rules
@@ -291,7 +293,7 @@ fn installed_custom_prerequisites_and_ability_removal_remain_authoritative() {
                     .get_mut(DistrictKind::Canal)
                     .unwrap()
                     .requirements
-                    .technology = Some("custom_technology".into())
+                    .technology = Some(TechnologyId::Apprenticeship)
             }
             "ability" => rules
                 .leaders
@@ -331,8 +333,8 @@ fn original_unlock_custom_technology_and_district_replacement_follow_definitions
         match control {
             "original" => {
                 let player = game.players.get_mut(actor).unwrap();
-                player.technologies.remove("masonry");
-                player.technologies.insert("steam_power".into());
+                player.technologies.remove(&TechnologyId::Masonry);
+                player.technologies.insert(TechnologyId::SteamPower);
                 player.leader = Some(LeaderKind::Yongle);
             }
             "custom" => {
@@ -341,17 +343,17 @@ fn original_unlock_custom_technology_and_district_replacement_follow_definitions
                     .get_mut(DistrictKind::Canal)
                     .unwrap()
                     .requirements
-                    .technology = Some("custom_unlock".into());
+                    .technology = Some(TechnologyId::Machinery);
                 game.players
                     .get_mut(actor)
                     .unwrap()
                     .technologies
-                    .insert("custom_unlock".into());
+                    .insert(TechnologyId::Machinery);
                 game.players
                     .get_mut(actor)
                     .unwrap()
                     .technologies
-                    .remove("masonry");
+                    .remove(&TechnologyId::Masonry);
             }
             "replacement" => {
                 rules.districts.insert(
@@ -383,7 +385,7 @@ fn original_unlock_custom_technology_and_district_replacement_follow_definitions
                     .get_mut(actor)
                     .unwrap()
                     .technologies
-                    .remove("masonry");
+                    .remove(&TechnologyId::Masonry);
             }
         }
         let mut sim = simulator_with_custom_catalog(rules, game);
@@ -393,8 +395,8 @@ fn original_unlock_custom_technology_and_district_replacement_follow_definitions
     // The added route never removes the original route for Qin either.
     let (rules, mut game, actor, city, _, item) = arena();
     let player = game.players.get_mut(actor).unwrap();
-    player.technologies.remove("masonry");
-    player.technologies.insert("steam_power".into());
+    player.technologies.remove(&TechnologyId::Masonry);
+    player.technologies.insert(TechnologyId::SteamPower);
     let mut sim = Simulator::new(Arc::new(rules), game).unwrap();
     assert!(menu(&sim, city, &item));
     sim.execute(actor, command(city, &item)).unwrap();
@@ -416,7 +418,7 @@ fn paused_site_rechecks_early_unlock_and_preserves_investment_on_rejection() {
         .get_mut(actor)
         .unwrap()
         .technologies
-        .remove("masonry");
+        .remove(&TechnologyId::Masonry);
     let mut sim = Simulator::new(Arc::new(rules), game).unwrap();
     let before = sim.snapshot_json().unwrap();
     assert!(!menu(&sim, city, &item));
@@ -432,25 +434,25 @@ fn compiled_canal_discovery_and_admission_match_named_research() {
         .get_mut(DistrictKind::Canal)
         .unwrap()
         .requirements;
-    requirements.civic = Some("custom_civic".into());
+    requirements.civic = Some(CivicId::MilitaryTradition);
     requirements.resource = Some(ResourceKind::Coal);
     for (technology, civic, stock, expected) in [
-        ("steam_power", true, 1, true),
-        ("steam_power", false, 1, false),
-        ("steam_power", true, 0, false),
-        ("custom_unlock", true, 1, false),
+        (TechnologyId::SteamPower, true, 1, true),
+        (TechnologyId::SteamPower, false, 1, false),
+        (TechnologyId::SteamPower, true, 0, false),
+        (TechnologyId::Machinery, true, 1, false),
     ] {
         rules
             .districts
             .get_mut(DistrictKind::Canal)
             .unwrap()
             .requirements
-            .technology = Some(technology.into());
+            .technology = Some(technology);
         let player = game.players.get_mut(actor).unwrap();
         if civic {
-            player.civics.insert("custom_civic".into());
+            player.civics.insert(CivicId::MilitaryTradition);
         } else {
-            player.civics.remove("custom_civic");
+            player.civics.remove(&CivicId::MilitaryTradition);
         }
         player.resources.insert(ResourceKind::Coal, stock);
         let mut managed = simulator_with_custom_catalog(rules.clone(), game.clone());
@@ -501,10 +503,10 @@ fn masonry_route_still_requires_and_accepts_custom_civic_and_resource() {
         .get_mut(DistrictKind::Canal)
         .unwrap()
         .requirements;
-    requirements.civic = Some("custom_civic".into());
+    requirements.civic = Some(CivicId::MilitaryTradition);
     requirements.resource = Some(ResourceKind::Coal);
     let player = game.players.get_mut(actor).unwrap();
-    player.civics.insert("custom_civic".into());
+    player.civics.insert(CivicId::MilitaryTradition);
     player.resources.insert(ResourceKind::Coal, 1);
     let mut sim = Simulator::new(Arc::new(rules), game).unwrap();
     assert!(menu(&sim, city, &item));

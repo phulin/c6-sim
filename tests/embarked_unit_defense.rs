@@ -1,4 +1,5 @@
 //! Command-level checks for embarkation and combat.
+use c6_sim::research::{ResearchKey, membership::CivicId, membership::TechnologyId};
 #[path = "support/owner_activation.rs"]
 mod owner_activation;
 #[path = "support/fortified_sites.rs"]
@@ -40,13 +41,13 @@ fn advertised(sim: &Simulator, command: &Command) -> bool {
     sim.player_view().unwrap().allows(command).unwrap()
 }
 
-fn grant_technology(sim: &mut Simulator, owner: PlayerId, technology: &str) {
+fn grant_technology(sim: &mut Simulator, owner: PlayerId, technology: TechnologyId) {
     sim.game
         .players
         .get_mut(owner)
         .unwrap()
         .technologies
-        .insert(technology.into());
+        .insert(technology);
 }
 
 #[test]
@@ -65,7 +66,7 @@ fn giant_death_robot_uses_standard_embarkation_and_retains_its_movement_allowanc
     );
     assert!(sim.execute(ACTOR, order(coast_tile)).is_err());
 
-    grant_technology(&mut sim, ACTOR, "shipbuilding");
+    grant_technology(&mut sim, ACTOR, TechnologyId::Shipbuilding);
     assert!(advertised(&sim, &order(coast_tile)));
     let remaining = sim
         .player_view()
@@ -84,7 +85,7 @@ fn giant_death_robot_uses_standard_embarkation_and_retains_its_movement_allowanc
     assert!(!advertised(&sim, &order(ocean)));
     assert!(sim.execute(ACTOR, order(ocean)).is_err());
 
-    grant_technology(&mut sim, ACTOR, "cartography");
+    grant_technology(&mut sim, ACTOR, TechnologyId::Cartography);
     assert!(advertised(&sim, &order(ocean)));
     assert_eq!(
         sim.player_view().unwrap().plan_move_to(robot, ocean),
@@ -167,7 +168,7 @@ fn compatible_snapshots_repair_legacy_robot_embarkation_and_current_sightings() 
 }
 
 fn ready_jump(sim: &mut Simulator, robot: UnitId) {
-    grant_technology(sim, ACTOR, "cybernetics");
+    grant_technology(sim, ACTOR, TechnologyId::Cybernetics);
     sim.game.units.get_mut(robot).unwrap().movement =
         c6_sim::readiness::movement_allowance(&sim.rules, &sim.game, robot);
 }
@@ -200,7 +201,7 @@ fn giant_death_robot_jump_updates_embarkation_on_landing() {
     .unwrap();
     assert_eq!(tactics::escort(&sim.game, robot), Some(builder));
 
-    grant_technology(&mut sim, ACTOR, "shipbuilding");
+    grant_technology(&mut sim, ACTOR, TechnologyId::Shipbuilding);
     assert!(advertised(&sim, &jump(water)));
     let report = sim.execute(ACTOR, jump(water)).unwrap();
     assert_eq!(report.movement, None);
@@ -421,7 +422,7 @@ fn giant_death_robot_jump_can_land_on_the_golden_gate_bridge_without_shipbuildin
             .get(ACTOR)
             .unwrap()
             .technologies
-            .contains("shipbuilding")
+            .contains(&TechnologyId::Shipbuilding)
     );
     assert!(advertised(&sim, &order));
     sim.execute(ACTOR, order).unwrap();
@@ -438,7 +439,7 @@ fn embarked_giant_death_robot_can_fire_at_water_targets_but_cannot_melee_them() 
         coast(&mut sim, water);
         coast(&mut sim, target);
         let robot = unit(&mut sim, ACTOR.0, "giant_death_robot", land);
-        grant_technology(&mut sim, ACTOR, "shipbuilding");
+        grant_technology(&mut sim, ACTOR, TechnologyId::Shipbuilding);
         activate(&mut sim, ACTOR);
         sim.execute(
             ACTOR,
@@ -621,7 +622,7 @@ fn embarked_giant_death_robot_keeps_its_base_and_retaliates_with_the_second_roll
         .find(|&plot| plot != origin && plot != CITY)
         .unwrap();
     let defender = unit(&mut sim, DEFENDER.0, "giant_death_robot", shore);
-    grant_technology(&mut sim, DEFENDER, "shipbuilding");
+    grant_technology(&mut sim, DEFENDER, TechnologyId::Shipbuilding);
     activate(&mut sim, DEFENDER);
     let move_to_water = Command::MoveUnit {
         unit: defender,
@@ -789,7 +790,7 @@ fn observers_and_validation_reject_embarked_ranged_fire_and_land_melee_into_wate
         .get_mut(ACTOR)
         .unwrap()
         .technologies
-        .insert("shipbuilding".into());
+        .insert(TechnologyId::Shipbuilding);
     let warrior = unit(&mut sim, ACTOR.0, "warrior", shore);
     let archer = embarked(&mut sim, ACTOR, "archer", water);
     let other_water = sim.game.board.neighbors(shore)[1];
@@ -857,8 +858,8 @@ fn resting_embarked_units_recover_only_in_friendly_waters() {
     let (mut sim, city, _, _, _) = fixture();
     sim.game.turn = 2;
     for (_, player) in sim.game.players.iter_mut() {
-        player.research.selected = Some("pottery".into());
-        player.civic_research.selected = Some("code_of_laws".into());
+        player.research.selected = Some(ResearchKey::Technology(TechnologyId::Pottery));
+        player.civic_research.selected = Some(ResearchKey::Civic(CivicId::CodeOfLaws));
     }
     sim.execute(
         ACTOR,

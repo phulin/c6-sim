@@ -1,5 +1,3 @@
-use c6_sim::model::PolicyKind;
-use c6_sim::model::ResourceKind;
 use c6_sim::model::BuildingKind;
 use c6_sim::model::CivilizationKind;
 use c6_sim::model::DistrictKind;
@@ -7,6 +5,9 @@ use c6_sim::model::GovernmentKind;
 use c6_sim::model::ImprovementKind;
 use c6_sim::model::LeaderKind;
 use c6_sim::model::PlayerCivilization;
+use c6_sim::model::PolicyKind;
+use c6_sim::model::ResourceKind;
+use c6_sim::research::{ResearchKey, membership::CivicId, membership::TechnologyId};
 #[path = "support/policy_configuration.rs"]
 mod configuration_fixture;
 #[path = "support/upgrade_replacement.rs"]
@@ -78,7 +79,7 @@ fn fixture_with_city_states(city_states: u32) -> (Simulator, PlayerId, CityId) {
     )
     .unwrap();
     let player = sim.game.players.get_mut(actor).unwrap();
-    player.technologies.insert("iron_working".into());
+    player.technologies.insert(TechnologyId::IronWorking);
     let city = player.cities[0];
     (sim, actor, city)
 }
@@ -162,18 +163,30 @@ fn stock_field_upgrade_applies_raven_king_before_policy_cost_reduction() {
             20,
             false,
             Some(PolicyKind::Retinues),
-            Some("mercenaries"),
+            Some(CivicId::Mercenaries),
             7,
         ),
-        (20, true, Some(PolicyKind::Retinues), Some("mercenaries"), 2),
+        (
+            20,
+            true,
+            Some(PolicyKind::Retinues),
+            Some(CivicId::Mercenaries),
+            2,
+        ),
         (
             20,
             true,
             Some(PolicyKind::ForceModernization),
-            Some("urbanization"),
+            Some(CivicId::Urbanization),
             2,
         ),
-        (1, true, Some(PolicyKind::Retinues), Some("mercenaries"), 0),
+        (
+            1,
+            true,
+            Some(PolicyKind::Retinues),
+            Some(CivicId::Mercenaries),
+            0,
+        ),
     ] {
         let (mut sim, actor, city) = fixture_with_city_states(1);
         let player = sim.game.players.get_mut(actor).unwrap();
@@ -225,7 +238,7 @@ fn stock_field_upgrade_applies_raven_king_before_policy_cost_reduction() {
                 .get_mut(actor)
                 .unwrap()
                 .civics
-                .insert(civic.into());
+                .insert(civic);
             configuration_fixture::select(&mut sim, actor, &[policy]);
         }
         refresh_visibility(&sim.rules, &mut sim.game);
@@ -368,8 +381,8 @@ fn purchasing_a_separate_copy_requires_its_own_stock_and_gold() {
 fn ready_to_settle(sim: &mut Simulator, actor: PlayerId, city: CityId) {
     configuration_fixture::repair(sim, actor);
     let p = sim.game.players.get_mut(actor).unwrap();
-    p.research.selected = Some("pottery".into());
-    p.civic_research.selected = Some("code_of_laws".into());
+    p.research.selected = Some(ResearchKey::Technology(TechnologyId::Pottery));
+    p.civic_research.selected = Some(ResearchKey::Civic(CivicId::CodeOfLaws));
     if sim.game.cities.get(city).unwrap().production.is_none() {
         sim.execute(
             actor,
@@ -468,7 +481,7 @@ fn stock_gold_rounds_corps_upkeep_before_the_owner_adjustment() {
         .get_mut(actor)
         .unwrap()
         .civics
-        .insert("state_workforce".into());
+        .insert(CivicId::StateWorkforce);
     sim.game
         .players
         .get_mut(actor)
@@ -546,7 +559,7 @@ fn strategic_income_connects_revealed_sites_and_can_exceed_capacity_until_end_tu
         .civic
         .clone()
         .unwrap();
-    c6_sim::engine::grant_research(&sim.rules, &mut sim.game, actor, &civic, true).unwrap();
+    c6_sim::engine::grant_research(&sim.rules, &mut sim.game, actor, &civic.into(), true).unwrap();
     add_district(
         &mut sim,
         city,
@@ -607,7 +620,7 @@ fn fuel_is_paid_before_power_and_recovery_checks_closing_stock() {
         .civic
         .clone()
         .unwrap();
-    c6_sim::engine::grant_research(&sim.rules, &mut sim.game, actor, &civic, true).unwrap();
+    c6_sim::engine::grant_research(&sim.rules, &mut sim.game, actor, &civic.into(), true).unwrap();
     assert_eq!(
         unit_economy::total_gold_maintenance(&sim.rules, &sim.game, actor),
         1500
@@ -668,7 +681,7 @@ fn fuel_is_paid_before_power_and_recovery_checks_closing_stock() {
     let p = sim.game.players.get_mut(actor).unwrap();
     p.reserved_resources.clear();
     p.resources.insert(ResourceKind::Oil, 4);
-    p.technologies.insert("advanced_power_cells".into());
+    p.technologies.insert(TechnologyId::AdvancedPowerCells);
     assert_eq!(
         unit_economy::shortage_strength(&sim.rules, &sim.game, first),
         -13

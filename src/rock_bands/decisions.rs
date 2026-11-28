@@ -95,7 +95,10 @@ impl<'a> Decisions<'a> {
     }
 
     fn purchase_enabled(&self) -> bool {
-        self.player.civics.contains("cold_war") && self.rules.units.contains_key("rock_band")
+        self.player
+            .civics
+            .contains(&crate::research::membership::CivicId::ColdWar)
+            && self.rules.units.contains_key("rock_band")
     }
 
     fn can_afford_purchase(&self, city: CityId) -> bool {

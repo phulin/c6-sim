@@ -4,6 +4,7 @@ use c6_sim::model::CivilizationKind;
 use c6_sim::model::DistrictKind;
 use c6_sim::model::LeaderKind;
 use c6_sim::model::PlayerCivilization;
+use c6_sim::research::membership::TechnologyId;
 #[path = "support/fortified_sites.rs"]
 mod support;
 use c6_sim::{
@@ -220,7 +221,7 @@ fn actual_capture_all_era_matrix_inventory_clock_and_disposition() {
                             .get_mut(PlayerId(1))
                             .unwrap()
                             .technologies
-                            .insert("steel".into());
+                            .insert(TechnologyId::Steel);
                     }
                     if new_steel {
                         s.game
@@ -228,7 +229,7 @@ fn actual_capture_all_era_matrix_inventory_clock_and_disposition() {
                             .get_mut(PlayerId(0))
                             .unwrap()
                             .technologies
-                            .insert("steel".into());
+                            .insert(TechnologyId::Steel);
                     }
                     let oldcap = f::capacity(&s.rules, &s.game, c);
                     if depleted {
@@ -334,7 +335,7 @@ fn peaceful_transfer_capacity_down_up_preserves_damage_history_and_inventory() {
         .get_mut(PlayerId(1))
         .unwrap()
         .technologies
-        .insert("steel".into());
+        .insert(TechnologyId::Steel);
     s.game.cities.get_mut(c).unwrap().outer_defense.damage = 250;
     s.game
         .cities
@@ -383,7 +384,7 @@ fn liberation_adds_no_second_damage_and_raze_removes_real_site_state() {
             .get_mut(PlayerId(0))
             .unwrap()
             .technologies
-            .insert("steel".into());
+            .insert(TechnologyId::Steel);
         let center = center(&s.game, c);
         s.game
             .districts
@@ -478,7 +479,7 @@ fn actual_peaceful_trade_and_external_loyalty_acceptance_preserve_damage() {
         .get_mut(PlayerId(0))
         .unwrap()
         .technologies
-        .insert("steel".into());
+        .insert(TechnologyId::Steel);
     let rng = s.game.rng.clone();
     d::apply_checked(
         &s.rules,
@@ -571,7 +572,7 @@ fn capture_created_oppidum_uses_old_parent_capacity_and_preserves_the_industrial
         .get_mut(PlayerId(0))
         .unwrap()
         .technologies
-        .insert("steel".into());
+        .insert(TechnologyId::Steel);
     let new_role = district(
         &s.rules,
         &mut s.game,

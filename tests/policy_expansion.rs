@@ -1,4 +1,5 @@
 use c6_sim::model::ImprovementKind;
+use c6_sim::research::{ResearchKey, membership::CivicId, membership::TechnologyId};
 use c6_sim::{
     Simulator,
     content::stock_ruleset,
@@ -20,8 +21,8 @@ fn fixture() -> Simulator {
     let game = new_game(&rules, GameConfig::default()).unwrap();
     let mut sim = Simulator { rules, game };
     let player = sim.game.players.get_mut(ACTOR).unwrap();
-    player.research.selected = Some("pottery".into());
-    player.civic_research.selected = Some("code_of_laws".into());
+    player.research.selected = Some(ResearchKey::Technology(TechnologyId::Pottery));
+    player.civic_research.selected = Some(ResearchKey::Civic(CivicId::CodeOfLaws));
     sim
 }
 

@@ -1,9 +1,10 @@
-use c6_sim::model::ResourceKind;
 use c6_sim::diplomacy::{GovernorKind, Promotion};
 use c6_sim::model::BuildingKind;
 use c6_sim::model::CivilizationKind;
 use c6_sim::model::ImprovementKind;
+use c6_sim::model::ResourceKind;
 use c6_sim::model::{DistrictKind, WonderKind};
+use c6_sim::research::{ResearchKey, membership::CivicId, membership::TechnologyId};
 #[path = "support/policy_configuration.rs"]
 mod configuration_fixture;
 #[path = "support/upgrade_replacement.rs"]
@@ -125,7 +126,7 @@ fn unlock_swordsman(sim: &mut Simulator, actor: PlayerId) {
         .get_mut(actor)
         .unwrap()
         .technologies
-        .insert("iron_working".into());
+        .insert(TechnologyId::IronWorking);
 }
 
 fn unit(kind: &str) -> Production {
@@ -166,19 +167,14 @@ fn clear_city_deposits(sim: &mut Simulator, city: CityId) {
     }
 }
 
-fn select_research(sim: &mut Simulator, actor: PlayerId, technology: &str) {
-    sim.execute(
-        actor,
-        Command::ChooseResearch {
-            technology: technology.into(),
-        },
-    )
-    .unwrap();
+fn select_research(sim: &mut Simulator, actor: PlayerId, technology: TechnologyId) {
+    sim.execute(actor, Command::ChooseResearch { technology })
+        .unwrap();
 }
 
-fn grant_reveal_technology(sim: &mut Simulator, actor: PlayerId, technology: &str) {
-    assert!(grant_research(&sim.rules, &mut sim.game, actor, technology, false).unwrap());
-    select_research(sim, actor, "pottery");
+fn grant_reveal_technology(sim: &mut Simulator, actor: PlayerId, technology: TechnologyId) {
+    assert!(grant_research(&sim.rules, &mut sim.game, actor, &technology.into(), false).unwrap());
+    select_research(sim, actor, TechnologyId::Pottery);
 }
 
 #[test]
@@ -207,7 +203,7 @@ fn bronze_working_activation_credits_unworked_iron_once_before_recurring_income(
     visibility::refresh_visibility(&sim.rules, &mut sim.game);
     let player = sim.game.players.get_mut(actor).unwrap();
     assert!(player.discovered.contains(&mine));
-    player.technologies.insert("mining".into());
+    player.technologies.insert(TechnologyId::Mining);
     assert!(
         !sim.game
             .cities
@@ -217,13 +213,13 @@ fn bronze_working_activation_credits_unworked_iron_once_before_recurring_income(
             .contains(&mine)
     );
 
-    select_research(&mut sim, actor, "bronze_working");
+    select_research(&mut sim, actor, TechnologyId::BronzeWorking);
     let cost = research::remaining_cost(
         &sim.rules,
         &sim.game,
         actor,
         ResearchKind::Technology,
-        "bronze_working",
+        &ResearchKey::Technology(TechnologyId::BronzeWorking),
     )
     .unwrap();
     sim.game
@@ -232,14 +228,17 @@ fn bronze_working_activation_credits_unworked_iron_once_before_recurring_income(
         .unwrap()
         .research
         .investments
-        .insert("bronze_working".into(), cost - 100);
+        .insert(
+            ResearchKey::Technology(TechnologyId::BronzeWorking),
+            cost - 100,
+        );
     sim.execute(actor, train(city, unit("scout"))).unwrap();
     configuration_fixture::repair(&mut sim, actor);
     let cap = resource_stockpile_capacity(&sim.rules, &sim.game, actor);
     set_iron(&mut sim, actor, cap);
     sim.execute(actor, Command::EndTurn).unwrap();
 
-    select_research(&mut sim, other, "pottery");
+    select_research(&mut sim, other, TechnologyId::Pottery);
     configuration_fixture::repair(&mut sim, other);
     sim.execute(other, Command::EndTurn).unwrap();
     let report = super::end_free_cities_turn(&mut sim);
@@ -263,7 +262,7 @@ fn bronze_working_activation_credits_unworked_iron_once_before_recurring_income(
         2
     );
 
-    select_research(&mut sim, actor, "pottery");
+    select_research(&mut sim, actor, TechnologyId::Pottery);
     sim.execute(actor, Command::EndTurn).unwrap();
     assert_eq!(iron(&sim, actor), cap);
     sim.execute(other, Command::EndTurn).unwrap();
@@ -351,7 +350,7 @@ fn revelation_credits_only_explored_owned_extractors_and_updates_fogged_resource
             .unwrap()
             .pillaged = center_pillaged;
         set_iron_deposit(&mut attempt, plot, Some(improvement));
-        grant_reveal_technology(&mut attempt, actor, "bronze_working");
+        grant_reveal_technology(&mut attempt, actor, TechnologyId::BronzeWorking);
         assert_eq!(iron(&attempt, actor), expected);
         let view = attempt.player_view().unwrap();
         assert!(!view.is_visible(foreign));
@@ -362,7 +361,7 @@ fn revelation_credits_only_explored_owned_extractors_and_updates_fogged_resource
                 &attempt.rules,
                 &mut attempt.game,
                 actor,
-                "bronze_working",
+                &ResearchKey::Technology(TechnologyId::BronzeWorking),
                 false
             )
             .unwrap()
@@ -402,7 +401,7 @@ fn revelation_credits_a_world_wonder_site_before_any_production() {
         .get_mut(actor)
         .unwrap()
         .civics
-        .insert("mysticism".into());
+        .insert(CivicId::Mysticism);
     visibility::refresh_visibility(&sim.rules, &mut sim.game);
     let mut unplaced = Simulator {
         rules: sim.rules.clone(),
@@ -426,7 +425,7 @@ fn revelation_credits_a_world_wonder_site_before_any_production() {
         ConstructionStatus::Placed
     );
     for (attempt, expected) in [(&mut sim, 1), (&mut unplaced, 0)] {
-        grant_reveal_technology(attempt, actor, "bronze_working");
+        grant_reveal_technology(attempt, actor, TechnologyId::BronzeWorking);
         let player = attempt.game.players.get(actor).unwrap();
         assert_eq!(player.available_resource(ResourceKind::Iron), expected);
     }
@@ -491,8 +490,7 @@ fn great_person_and_technology_each_credit_their_first_resource_revelation() {
         )
         .unwrap();
     };
-    let complete_technology =
-        |sim: &mut Simulator| grant_reveal_technology(sim, actor, &technology);
+    let complete_technology = |sim: &mut Simulator| grant_reveal_technology(sim, actor, technology);
 
     for (technology_first, extractor_first) in
         [(false, false), (false, true), (true, false), (true, true)]
@@ -514,7 +512,7 @@ fn great_person_and_technology_each_credit_their_first_resource_revelation() {
                 .get(actor)
                 .unwrap()
                 .boosted_techs
-                .contains("plastics")
+                .contains(&TechnologyId::Plastics)
         };
         if extractor_first {
             install_extractor(&mut attempt);
@@ -542,7 +540,6 @@ fn great_person_and_technology_each_credit_their_first_resource_revelation() {
     }
 }
 
-
 #[test]
 fn train_purchase_and_successor_checks_use_the_same_formation_threshold() {
     for (speed, material, _, _) in PROFILES {
@@ -562,7 +559,7 @@ fn train_purchase_and_successor_checks_use_the_same_formation_threshold() {
             .get_mut(actor)
             .unwrap()
             .civics
-            .insert("nationalism".into());
+            .insert(CivicId::Nationalism);
         configuration_fixture::repair(&mut sim, actor);
         let rank = UnitFormation::CorpsOrFleet;
         let swordsman = Production::Unit(UnitOrder::new("swordsman", rank));
@@ -632,7 +629,7 @@ fn gold_army_purchase_uses_the_operating_academy_quote_and_whole_stock() {
         .get_mut(actor)
         .unwrap()
         .civics
-        .insert("mobilization".into());
+        .insert(CivicId::Mobilization);
     configuration_fixture::repair(&mut sim, actor);
     let army = Production::Unit(UnitOrder::new("swordsman", UnitFormation::ArmyOrArmada));
     let cost = query::purchase_cost(&sim.rules, &sim.game, actor, city, &army, false).unwrap();
@@ -684,7 +681,7 @@ fn black_marketeer_rounds_after_the_academy_formation_discount() {
         ],
     );
     let player = sim.game.players.get_mut(actor).unwrap();
-    player.civics.insert("nationalism".into());
+    player.civics.insert(CivicId::Nationalism);
     player.governors.push(Governor {
         city: Some(city),
         promotions: [Promotion::Provision, Promotion::BlackMarketeer].into(),
@@ -735,7 +732,6 @@ fn black_marketeer_rounds_after_the_academy_formation_discount() {
     }
 }
 
-
 #[test]
 fn formation_discounts_leave_small_costs_whole() {
     let (mut sim, actor, city) = fixture(GameSpeed::Quick);
@@ -759,7 +755,7 @@ fn formation_discounts_leave_small_costs_whole() {
         .get_mut(actor)
         .unwrap()
         .civics
-        .extend(["nationalism".into(), "mobilization".into()]);
+        .extend([CivicId::Nationalism, CivicId::Mobilization]);
     configuration_fixture::repair(&mut sim, actor);
     for (formation, cost) in [
         (UnitFormation::Single, 1),
@@ -939,7 +935,6 @@ fn field_upgrade_discovery_and_execution_agree_on_the_strategic_threshold() {
         assert_eq!(sim.game.players.get(actor).unwrap().gold.cents(), 0);
     }
 }
-
 
 #[test]
 fn field_upgrade_gold_minimum_scales_before_the_levy_discount_and_display_rounding() {

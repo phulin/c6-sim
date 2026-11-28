@@ -1,6 +1,7 @@
 use c6_sim::model::CivilizationKind;
 use c6_sim::model::LeaderKind;
 use c6_sim::model::PlayerCivilization;
+use c6_sim::research::membership::TechnologyId;
 #[path = "support/upgrade_replacement.rs"]
 mod upgrade_replacement;
 use c6_sim::model::ResourceKind;
@@ -37,7 +38,7 @@ fn fixture(water: bool) -> Simulator {
             .extend((0..game.board.plots.len()).map(|i| PlotId(i as u32)));
         p.discovered = (*p.visible).clone();
         p.technologies
-            .extend(["shipbuilding".into(), "cartography".into()]);
+            .extend([TechnologyId::Shipbuilding, TechnologyId::Cartography]);
     }
     game.board.cliff_edges.clear();
     for (_, player) in game.players.iter_mut() {
@@ -496,7 +497,10 @@ fn leaving_an_escort_preserves_the_route_and_other_members_waiting_order() {
 fn formation_embarkation_clips_personal_movement_before_charging_the_edge() {
     for (technologies, remaining) in [
         (&[][..], Mp::ZERO),
-        (&["square_rigging", "steam_power"][..], Mp::ONE),
+        (
+            &[TechnologyId::SquareRigging, TechnologyId::SteamPower][..],
+            Mp::ONE,
+        ),
     ] {
         let mut s = fixture(false);
         let actor = PlayerId(0);
@@ -507,7 +511,7 @@ fn formation_embarkation_clips_personal_movement_before_charging_the_edge() {
             .get_mut(actor)
             .unwrap()
             .technologies
-            .extend(technologies.iter().map(|&key| key.into()));
+            .extend(technologies.iter().copied());
         linked(&mut s, military, civilian);
         let to = s.game.board.neighbors(PlotId(0))[0];
         s.game.board.get_mut(to).unwrap().terrain = Terrain::Coast;
@@ -644,7 +648,7 @@ fn upgrade_removes_unique_budget_and_bonus_and_preserves_companion() {
     s.game.board.get_mut(PlotId(0)).unwrap().owner = Some(PlayerId(0));
     let p = s.game.players.get_mut(PlayerId(0)).unwrap();
     p.gold.set_cents(1_000_000);
-    p.technologies.insert("refining".into());
+    p.technologies.insert(TechnologyId::Refining);
     p.resources.insert(ResourceKind::Coal, 100);
     let j = upgrade_replacement::upgrade(&mut s, PlayerId(0), j);
     assert_eq!(s.game.units.get(j).unwrap().kind, "battleship");
@@ -849,7 +853,7 @@ fn queued_escort_moves_all_three_across_an_embarkation_edge() {
         .get_mut(actor)
         .unwrap()
         .technologies
-        .insert("sailing".into());
+        .insert(TechnologyId::Sailing);
     linked(&mut s, military, builder);
     linked(&mut s, military, ram);
 

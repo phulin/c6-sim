@@ -5,6 +5,7 @@ use c6_sim::model::CivilizationKind;
 use c6_sim::model::DistrictKind;
 use c6_sim::model::LeaderKind;
 use c6_sim::religion::BeliefId;
+use c6_sim::research::{ResearchKey, membership::CivicId, membership::TechnologyId};
 #[path = "support/policy_configuration.rs"]
 mod configuration_fixture;
 use crate::owner_activation::next_activation;
@@ -42,8 +43,16 @@ fn fork(s: &Simulator) -> Simulator {
 
 fn fixture(found: bool, kupe: bool) -> Simulator {
     let mut rules = Ruleset::stock();
-    rules.technologies.get_mut("pottery").unwrap().cost = 1_000_000;
-    rules.civics.get_mut("code_of_laws").unwrap().cost = 1_000_000;
+    rules
+        .technologies
+        .get_mut(&ResearchKey::Technology(TechnologyId::Pottery))
+        .unwrap()
+        .cost = 1_000_000;
+    rules
+        .civics
+        .get_mut(&ResearchKey::Civic(CivicId::CodeOfLaws))
+        .unwrap()
+        .cost = 1_000_000;
     rules.projects.insert(
         ProjectKind::HarborShipping,
         ProjectDef {
@@ -98,7 +107,7 @@ fn fixture(found: bool, kupe: bool) -> Simulator {
     s.execute(
         A,
         Command::ChooseResearch {
-            technology: "pottery".into(),
+            technology: TechnologyId::Pottery,
         },
     )
     .unwrap();
@@ -110,8 +119,8 @@ fn fixture(found: bool, kupe: bool) -> Simulator {
         s.rules
             .civics
             .keys()
-            .filter(|key| key.as_str() != research::ResearchKind::Civic.repeatable_key())
-            .cloned(),
+            .filter(|key| *key != research::ResearchKind::Civic.repeatable_key())
+            .filter_map(|key| key.civic()),
     );
     s
 }
@@ -155,9 +164,13 @@ fn city(s: &Simulator) -> CityId {
 fn investment(s: &Simulator, civic: bool) -> i32 {
     let p = s.game.players.get(A).unwrap();
     if civic {
-        p.civic_research.invested("code_of_laws") + p.civic_research.overflow.hundredths()
+        p.civic_research
+            .invested(&ResearchKey::Civic(CivicId::CodeOfLaws))
+            + p.civic_research.overflow.hundredths()
     } else {
-        p.research.invested("pottery") + p.research.overflow.hundredths()
+        p.research
+            .invested(&ResearchKey::Technology(TechnologyId::Pottery))
+            + p.research.overflow.hundredths()
     }
 }
 #[test]
@@ -215,11 +228,17 @@ fn stock_cards_credit_fixed_national_income_and_pre_growth_city_yields_once() {
     assert!(after_growth.culture > local.culture);
     let player = s.game.players.get(A).unwrap();
     assert_eq!(
-        player.research.invested_work("pottery").raw_q8(),
+        player
+            .research
+            .invested_work(&ResearchKey::Technology(TechnologyId::Pottery))
+            .raw_q8(),
         science_q8
     );
     assert_eq!(
-        player.civic_research.invested_work("code_of_laws").raw_q8(),
+        player
+            .civic_research
+            .invested_work(&ResearchKey::Civic(CivicId::CodeOfLaws))
+            .raw_q8(),
         culture_q8
     );
     assert_eq!(
@@ -546,7 +565,7 @@ fn installed_definitions_and_eligibility_are_the_only_authority() {
         .get_mut(A)
         .unwrap()
         .civics
-        .remove("colonialism");
+        .remove(&CivicId::Colonialism);
     assert_eq!(income(&unavailable).gold, 0);
     select(&mut s, &[]);
     assert_eq!(income(&s), Yields::ZERO);
@@ -735,14 +754,14 @@ fn civic_completion_overflow_and_historical_culture_use_existing_spent_credit_ow
     select(&mut s, CARDS);
     Arc::make_mut(&mut s.rules)
         .civics
-        .get_mut("code_of_laws")
+        .get_mut(&ResearchKey::Civic(CivicId::CodeOfLaws))
         .unwrap()
         .cost = 100;
     let expected = query::player_recurring_culture(&s.rules, &s.game, A);
     assert!(expected > 100);
     next_activation(&mut s, A);
     let p = s.game.players.get(A).unwrap();
-    assert!(p.civics.contains("code_of_laws"));
+    assert!(p.civics.contains(&CivicId::CodeOfLaws));
     assert_eq!(p.civic_research.overflow.raw_q8(), 1167);
     assert_eq!(
         s.game.systems.culture.lifetime_culture[&A].hundredths(),

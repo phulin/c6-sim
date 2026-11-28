@@ -1,6 +1,7 @@
 //! Mission effects enter the same gameplay stores and transitions as ordinary actions.
 use super::*;
 use crate::model::DistrictKind;
+use crate::research::membership::TechnologyId;
 use crate::{culture::WorkKind, research::ResearchKind};
 
 pub(super) struct Operation {
@@ -18,7 +19,7 @@ pub(super) enum OperationEffect {
 #[derive(Clone, Debug, Serialize, Deserialize)]
 pub(super) enum Loot {
     Gold(i64),
-    Eureka(String),
+    Eureka(TechnologyId),
     GreatWork(u32),
 }
 
@@ -42,11 +43,17 @@ impl Loot {
                 gold > 0
             }
             Self::Eureka(key) => {
-                if !rules.technologies.contains_key(&key) {
+                if !rules.technologies.contains_key(&key.into()) {
                     return false;
                 }
-                crate::research::grant_boost(rules, game, actor, &key, ResearchKind::Technology)
-                    .expect("validated stolen Eureka target");
+                crate::research::grant_boost(
+                    rules,
+                    game,
+                    actor,
+                    &key.into(),
+                    ResearchKind::Technology,
+                )
+                .expect("validated stolen Eureka target");
                 true
             }
             Self::GreatWork(id) => {
@@ -178,15 +185,15 @@ pub(super) fn choose_stolen_eureka(
     game: &mut Game,
     actor: PlayerId,
     owner: PlayerId,
-) -> Option<String> {
+) -> Option<TechnologyId> {
     let attacker = game.players.get(actor).unwrap();
     let defender = game.players.get(owner).unwrap();
     let choices: Vec<_> = defender
         .technologies
         .iter()
         .filter(|key| {
-            rules.technologies.contains_key(*key)
-                && ResearchKind::Technology.can_receive_boost(attacker, key)
+            rules.technologies.contains_key(&(**key).into())
+                && ResearchKind::Technology.can_receive_boost(attacker, &(**key).into())
         })
         .cloned()
         .collect();

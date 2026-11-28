@@ -54,7 +54,7 @@ impl Default for DistrictKind {
 }
 
 pub(crate) struct CompiledDistricts<'r> {
-    entries: KindMap<DistrictKind, (&'r DistrictDef, Prerequisites<'r>)>,
+    entries: KindMap<DistrictKind, (&'r DistrictDef, Prerequisites)>,
 }
 
 impl<'r> CompiledDistricts<'r> {
@@ -71,7 +71,7 @@ impl<'r> CompiledDistricts<'r> {
     pub(super) fn entry_for(
         &self,
         kind: DistrictKind,
-    ) -> Option<(&'r DistrictDef, &Prerequisites<'r>)> {
+    ) -> Option<(&'r DistrictDef, &Prerequisites)> {
         self.entries
             .get(kind)
             .map(|(def, requirements)| (*def, requirements))
@@ -79,7 +79,7 @@ impl<'r> CompiledDistricts<'r> {
 
     pub(super) fn iter(
         &self,
-    ) -> impl Iterator<Item = (DistrictKind, &'r DistrictDef, &Prerequisites<'r>)> {
+    ) -> impl Iterator<Item = (DistrictKind, &'r DistrictDef, &Prerequisites)> {
         self.entries
             .iter()
             .map(|(kind, (def, requirements))| (kind, *def, requirements))

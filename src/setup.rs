@@ -606,10 +606,11 @@ pub fn new_game_with_roster(
         Some(
             rules
                 .civics
-                .get_key_value("code_of_laws")
+                .get_key_value(&crate::research::ResearchKey::Civic(
+                    crate::research::membership::CivicId::CodeOfLaws,
+                ))
                 .ok_or("Ancient Era setup requires Code of Laws")?
-                .0
-                .as_str(),
+                .0,
         )
     } else {
         None
@@ -1048,19 +1049,18 @@ pub fn new_game_with_roster(
             for &key in initial {
                 let era = rules
                     .technologies
-                    .get(key)
+                    .get(&key.into())
                     .ok_or("missing civilization starting technology")?
                     .era;
                 let player = game.players.get_mut(owner).unwrap();
-                player.technologies.insert(key.into());
+                player.technologies.insert(key);
                 player.era = player.era.max(era);
             }
             if !config.start_era.is_ancient() {
                 start_era::initialize_major(rules, &mut game, owner, *start, &starts)?;
                 continue;
             }
-            game.players.get_mut(owner).unwrap().civic_research.selected =
-                starting_civic.map(Into::into);
+            game.players.get_mut(owner).unwrap().civic_research.selected = starting_civic.copied();
             let boosts = crate::civilization::complete::starting_technology_boosts(
                 rules,
                 game.players.get(owner).unwrap(),
@@ -1070,7 +1070,7 @@ pub fn new_game_with_roster(
                     rules,
                     &mut game,
                     owner,
-                    key,
+                    &key.into(),
                     crate::research::ResearchKind::Technology,
                 )?;
             }
@@ -1436,7 +1436,9 @@ mod river_tests {
             )
             .unwrap();
         let player = loaded.game.players.get_mut(actor).unwrap();
-        player.technologies.insert("buttress".into());
+        player
+            .technologies
+            .insert(crate::research::membership::TechnologyId::Buttress);
         let city = player.capital.unwrap();
         assert!(loaded.game.board.neighbors(start).into_iter().any(|plot| {
             loaded.game.board.first_floodplain_river(plot).is_some()

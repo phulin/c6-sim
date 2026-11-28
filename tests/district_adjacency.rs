@@ -1,12 +1,13 @@
-use c6_sim::model::PolicyKind;
 use crate::owner_activation::next_activation;
 use c6_sim::model::CivilizationKind;
 use c6_sim::model::DistrictKind;
 use c6_sim::model::ImprovementKind;
 use c6_sim::model::LeaderKind;
 use c6_sim::model::PlayerCivilization;
+use c6_sim::model::PolicyKind;
 use c6_sim::model::ResourceKind;
 use c6_sim::religion::BeliefId;
+use c6_sim::research::{membership::CivicId, membership::TechnologyId};
 use std::{num::NonZeroU8, sync::Arc};
 
 use c6_sim::{
@@ -185,7 +186,7 @@ fn typed_pantheon_adjacency_is_shared_by_placement_and_work_ethic() {
     let (mut rules, mut game, city, plot, adjacent) = fixture();
     let player = game.players.get_mut(OWNER).unwrap();
     player.pantheon = Some(BeliefId::SacredPath);
-    player.civics.insert("theology".into());
+    player.civics.insert(CivicId::Theology);
     player.policies.insert(PolicyKind::Scripture);
     game.board.get_mut(adjacent[0]).unwrap().feature = Some(Feature::Rainforest);
     for &id in &adjacent[1..3] {
@@ -307,7 +308,7 @@ fn typed_pantheon_adjacency_is_shared_by_placement_and_work_ethic() {
     };
     for command in [
         Command::ChooseResearch {
-            technology: "pottery".into(),
+            technology: TechnologyId::Pottery,
         },
         Command::SetProduction {
             city,
@@ -495,7 +496,7 @@ fn scripture_scales_replacement_adjacency_and_leaves_direct_faith_alone() {
     }
     let player = game.players.get_mut(OWNER).unwrap();
     player.pantheon = Some(BeliefId::DesertFolklore);
-    player.civics.insert("theology".into());
+    player.civics.insert(CivicId::Theology);
     let baseline = query::city_yields(&rules, &game, city);
     assert!(baseline.faith > 301);
     game.players
@@ -600,7 +601,7 @@ fn adjacency_conversion_uses_the_multiplied_yield_of_a_harbor_replacement() {
         .get_mut(OWNER)
         .unwrap()
         .civics
-        .insert("naval_tradition".into());
+        .insert(CivicId::NavalTradition);
     assert_eq!(
         query::starting_district_adjacency(&rules, &game, plot, DistrictKind::Cothon),
         starting

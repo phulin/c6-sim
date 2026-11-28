@@ -1,6 +1,8 @@
 use c6_sim::model::BuildingKind;
 use c6_sim::model::ImprovementKind;
 use c6_sim::model::{DistrictKind, WonderKind};
+use c6_sim::research::membership::CivicId;
+use c6_sim::research::membership::TechnologyId;
 #[path = "support/owner_activation.rs"]
 mod owner_activation;
 #[path = "support/vegetation.rs"]
@@ -944,15 +946,12 @@ fn equip_great_person_movement_policies(sim: &mut Simulator, owner: PlayerId) {
         .unwrap()
         .wildcard_slots = 2;
     let player = sim.game.players.get_mut(owner).unwrap();
-    player.civics.extend(
-        [
-            "code_of_laws",
-            "scorched_earth",
-            "mercantilism",
-            "information_warfare",
-        ]
-        .map(str::to_owned),
-    );
+    player.civics.extend([
+        CivicId::CodeOfLaws,
+        CivicId::ScorchedEarth,
+        CivicId::Mercantilism,
+        CivicId::InformationWarfare,
+    ]);
     player.civic_research = Default::default();
     player.free_configuration = true;
     sim.execute(
@@ -1028,13 +1027,13 @@ fn great_people_refresh_from_their_embarkation_flag_and_owner_modifiers() {
         |sim: &Simulator| [0, 1, 2, 3].map(|id| culture::person_position(&sim.game, id).unwrap().1);
     let points = MovementPoints::from_whole;
     for (technology, base) in [
-        ("shipbuilding", 2),
-        ("square_rigging", 3),
-        ("steam_power", 5),
-        ("combustion", 6),
+        (TechnologyId::Shipbuilding, 2),
+        (TechnologyId::SquareRigging, 3),
+        (TechnologyId::SteamPower, 5),
+        (TechnologyId::Combustion, 6),
     ] {
         let player = sim.game.players.get_mut(owner).unwrap();
-        player.technologies.insert(technology.into());
+        player.technologies.insert(technology);
         player.research = Default::default();
         owner_activation::next_activation(&mut sim, owner);
         assert_eq!(movement(&sim), [4, base + 1, base + 3, 4].map(points));
@@ -1064,14 +1063,63 @@ fn a_stranded_great_person_uses_the_coast_for_movement_admission_and_price() {
 
     for (embark_technology, cliff, to_water, start, general, expected) in [
         (None, false, false, 4, false, None),
-        (Some("shipbuilding"), false, false, 4, false, Some((3, 1))),
-        (Some("shipbuilding"), false, false, 2, false, None),
-        (Some("shipbuilding"), true, false, 4, false, None),
+        (
+            Some(TechnologyId::Shipbuilding),
+            false,
+            false,
+            4,
+            false,
+            Some((3, 1)),
+        ),
+        (
+            Some(TechnologyId::Shipbuilding),
+            false,
+            false,
+            2,
+            false,
+            None,
+        ),
+        (
+            Some(TechnologyId::Shipbuilding),
+            true,
+            false,
+            4,
+            false,
+            None,
+        ),
         (None, false, true, 4, false, None),
-        (Some("shipbuilding"), false, true, 4, false, Some((1, 1))),
-        (Some("square_rigging"), false, true, 4, false, Some((1, 2))),
-        (Some("shipbuilding"), false, true, 6, true, Some((1, 4))),
-        (Some("shipbuilding"), false, true, 3, true, Some((1, 2))),
+        (
+            Some(TechnologyId::Shipbuilding),
+            false,
+            true,
+            4,
+            false,
+            Some((1, 1)),
+        ),
+        (
+            Some(TechnologyId::SquareRigging),
+            false,
+            true,
+            4,
+            false,
+            Some((1, 2)),
+        ),
+        (
+            Some(TechnologyId::Shipbuilding),
+            false,
+            true,
+            6,
+            true,
+            Some((1, 4)),
+        ),
+        (
+            Some(TechnologyId::Shipbuilding),
+            false,
+            true,
+            3,
+            true,
+            Some((1, 2)),
+        ),
     ] {
         let remaining = MovementPoints::from_whole(start);
         let (mut sim, owner, from) = great_person_after_submergence(remaining);
@@ -1108,9 +1156,9 @@ fn a_stranded_great_person_uses_the_coast_for_movement_admission_and_price() {
         }
         if let Some(technology) = embark_technology {
             let learned = &mut sim.game.players.get_mut(owner).unwrap().technologies;
-            learned.insert("shipbuilding".into());
-            if technology != "shipbuilding" {
-                learned.insert(technology.into());
+            learned.insert(TechnologyId::Shipbuilding);
+            if technology != TechnologyId::Shipbuilding {
+                learned.insert(technology);
             }
         }
         c6_sim::visibility::refresh_visibility(&sim.rules, &mut sim.game);
@@ -1353,7 +1401,7 @@ fn seeded_maps_offer_a_checked_dam_site_in_the_starting_city() {
             let actor = sim.game.active_player;
             crate::founding::found_first_city(&mut sim, actor);
             let player = sim.game.players.get_mut(actor).unwrap();
-            player.technologies.insert("buttress".into());
+            player.technologies.insert(TechnologyId::Buttress);
             let city = player.cities[0];
             let sites: Vec<_> = sim
                 .game
@@ -1401,7 +1449,7 @@ fn great_bath_rebuilds_missing_river_history_and_replays_future_floods() {
     let actor = sim.game.active_player;
     crate::founding::found_first_city(&mut sim, actor);
     let player = sim.game.players.get_mut(actor).unwrap();
-    player.technologies.insert("pottery".into());
+    player.technologies.insert(TechnologyId::Pottery);
     let city = player.cities[0];
     let host = sim.game.cities.get(city).unwrap();
     let center = host.plot;

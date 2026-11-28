@@ -1,3 +1,4 @@
+use c6_sim::research::membership::TechnologyId;
 use c6_sim::{
     Command, MovementPoints, Simulator,
     engine::complete_city_production,
@@ -153,7 +154,7 @@ fn satellite_charting_does_not_award_circumnavigation_or_contact() {
     let actor = sim.game.active_player;
     crate::founding::found_first_city(&mut sim, actor);
     let player = sim.game.players.get_mut(actor).unwrap();
-    player.technologies.insert("rocketry".into());
+    player.technologies.insert(TechnologyId::Rocketry);
     let city = player.cities[0];
     let spaceport = sim
         .game

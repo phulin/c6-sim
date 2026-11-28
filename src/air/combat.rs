@@ -4,6 +4,7 @@ use super::{
     *,
 };
 use crate::model::CivilizationKind;
+use crate::research::membership::TechnologyId;
 use crate::rules::FormationClass;
 use crate::tactics::combat_assessment::visible_melee_person_owner;
 use crate::tactics::{
@@ -417,7 +418,7 @@ fn aa_base(rules: &Ruleset, game: &Game, id: UnitId) -> i32 {
     if base == 0 {
         return 0;
     }
-    let base = if crate::tactics::gdr_upgrade(rules, game, id, "advanced_ai") {
+    let base = if crate::tactics::gdr_upgrade(rules, game, id, TechnologyId::AdvancedAi) {
         130
     } else {
         base
@@ -564,8 +565,13 @@ fn effective_aa(rules: &Ruleset, game: &Game, id: UnitId) -> i32 {
     if base <= 0 {
         return base;
     }
-    let unit_bonus = 40 * i32::from(crate::tactics::gdr_upgrade(rules, game, id, "advanced_ai"))
-        + crate::diplomacy::anti_air_bonus(game, unit.owner, unit.plot);
+    let unit_bonus =
+        40 * i32::from(crate::tactics::gdr_upgrade(
+            rules,
+            game,
+            id,
+            TechnologyId::AdvancedAi,
+        )) + crate::diplomacy::anti_air_bonus(game, unit.owner, unit.plot);
     base + crate::tactics::formation_anti_air_bonus(game, id) + unit_bonus.max(0)
 }
 

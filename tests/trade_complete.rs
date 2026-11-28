@@ -5,6 +5,7 @@ use c6_sim::model::LeaderKind;
 use c6_sim::model::PlayerCivilization;
 use c6_sim::model::{DistrictKind, WonderKind};
 use c6_sim::religion::BeliefId;
+use c6_sim::research::{ResearchKey, membership::CivicId, membership::TechnologyId};
 #[path = "support/policy_configuration.rs"]
 mod configuration_fixture;
 use super::owner_activation::next_activation;
@@ -62,7 +63,7 @@ fn fixture_with_city_states(
         if p.kind == PlayerKind::Major {
             p.civilization = Some(PlayerCivilization::Major(CivilizationKind::America));
             p.leader = Some(LeaderKind::TeddyRoosevelt);
-            p.civics.insert("foreign_trade".into());
+            p.civics.insert(CivicId::ForeignTrade);
             p.met.insert(PlayerId(1 - id.0));
         }
         p.visible = g.board.ids().collect();
@@ -179,24 +180,25 @@ fn launch_moves_immediately_and_later_steps_run_on_owner_closing() {
         tile.route_pillaged = true;
     }
     for (_, player) in game.players.iter_mut() {
-        player.civic_research.selected = Some("code_of_laws".into());
+        player.civic_research.selected = Some(ResearchKey::Civic(CivicId::CodeOfLaws));
     }
-    game.players.get_mut(other).unwrap().research.selected = Some("pottery".into());
+    game.players.get_mut(other).unwrap().research.selected =
+        Some(ResearchKey::Technology(TechnologyId::Pottery));
     // Horseback Riding completes at the owner's next opening, after the launch step.
     let research_cost = c6_sim::research::full_cost(
         &rules,
         &game,
         c6_sim::research::ResearchKind::Technology,
-        "horseback_riding",
+        &ResearchKey::Technology(TechnologyId::HorsebackRiding),
     )
     .unwrap();
     let player = game.players.get_mut(actor).unwrap();
-    player.technologies.insert("animal_husbandry".into());
-    player.technologies.insert("archery".into());
-    player
-        .research
-        .investments
-        .insert("horseback_riding".into(), research_cost - 1);
+    player.technologies.insert(TechnologyId::AnimalHusbandry);
+    player.technologies.insert(TechnologyId::Archery);
+    player.research.investments.insert(
+        ResearchKey::Technology(TechnologyId::HorsebackRiding),
+        research_cost - 1,
+    );
     let road = |sim: &Simulator, plot: u32| {
         let tile = sim.game.board.get(PlotId(plot)).unwrap();
         (tile.road, tile.route_pillaged)
@@ -208,7 +210,7 @@ fn launch_moves_immediately_and_later_steps_run_on_owner_closing() {
     sim.execute(
         actor,
         EngineCommand::ChooseResearch {
-            technology: "horseback_riding".into(),
+            technology: TechnologyId::HorsebackRiding,
         },
     )
     .unwrap();
@@ -246,7 +248,7 @@ fn launch_moves_immediately_and_later_steps_run_on_owner_closing() {
     assert_eq!(unit.plot, PlotId(1));
     assert_eq!(unit.movement, c6_sim::MovementPoints::from_whole(0));
     let player = sim.game.players.get(actor).unwrap();
-    assert!(player.technologies.contains("horseback_riding"));
+    assert!(player.technologies.contains(&TechnologyId::HorsebackRiding));
     assert_eq!(player.era, Era::Classical);
     assert_eq!(road(&sim, 2), (RouteTier::Ancient, true));
     next_activation(&mut sim, actor);
@@ -298,7 +300,7 @@ fn trader_does_not_build_roads_on_coast_or_golden_gate_deck() {
                 .get_mut(actor)
                 .unwrap()
                 .technologies
-                .insert("celestial_navigation".into());
+                .insert(TechnologyId::CelestialNavigation);
         }
         let mut sim = Simulator {
             rules: Arc::new(rules),
@@ -325,8 +327,8 @@ fn final_route_step_credits_income_before_releasing_the_original_trader() {
     let (actor, other) = (PlayerId(0), PlayerId(1));
     rules.units.get_mut("warrior").unwrap().cost = 100_000;
     for (_, player) in game.players.iter_mut() {
-        player.research.selected = Some("pottery".into());
-        player.civic_research.selected = Some("code_of_laws".into());
+        player.research.selected = Some(ResearchKey::Technology(TechnologyId::Pottery));
+        player.civic_research.selected = Some(ResearchKey::Civic(CivicId::CodeOfLaws));
     }
     let mut sim = Simulator {
         rules: Arc::new(rules),
@@ -433,7 +435,7 @@ fn stock_mixed_trade_route_refills_at_the_owners_active_post() {
             .get_mut(actor)
             .unwrap()
             .technologies
-            .insert("celestial_navigation".into());
+            .insert(TechnologyId::CelestialNavigation);
         let reachable =
             |g: &Game| trade::find_itinerary(&rules, g, actor, origin, destination).is_some();
         assert!(!reachable(&game));
@@ -511,7 +513,7 @@ fn sea_routes_require_technology_and_port_change() {
         .get_mut(PlayerId(0))
         .unwrap()
         .technologies
-        .insert("celestial_navigation".into());
+        .insert(TechnologyId::CelestialNavigation);
     assert_eq!(
         trade::find_path(&r, &g, PlayerId(0), a, b).unwrap().len(),
         20
@@ -702,7 +704,9 @@ fn declaring_war_immediately_recalls_both_traders_to_their_origins() {
         let remembered = game.board.get(plot).unwrap().clone();
         let player = game.players.get_mut(owner).unwrap();
         player.known_plots.insert(plot, remembered);
-        player.technologies.insert("celestial_navigation".into());
+        player
+            .technologies
+            .insert(TechnologyId::CelestialNavigation);
         let order = Command::Establish {
             trader,
             destination,
@@ -850,7 +854,7 @@ fn friendly_mandekalu_and_bireme_protect_the_trader_within_four_tiles() {
                 .get_mut(owner)
                 .unwrap()
                 .technologies
-                .insert("celestial_navigation".into());
+                .insert(TechnologyId::CelestialNavigation);
             for i in 1..7 {
                 game.board.get_mut(PlotId(i)).unwrap().terrain = Terrain::Coast;
             }
@@ -937,7 +941,7 @@ fn district_gold_alone_receives_transport_multiplier() {
         .get_mut(PlayerId(0))
         .unwrap()
         .technologies
-        .insert("celestial_navigation".into());
+        .insert(TechnologyId::CelestialNavigation);
     configuration_fixture::neutral_government(&mut r, &mut g, PlayerId(0), [0, 0, 0, 2]);
     g.players.get_mut(PlayerId(0)).unwrap().policies.clear();
     g.world.era = Era::Renaissance;
@@ -1022,8 +1026,8 @@ fn foreign_trading_posts_pay_gold_in_route_quotes_and_turn_settlement() {
         let preview = preview_gold(&game);
         let route = start(&rules, &mut game, trader, destination);
         let player = game.players.get_mut(owner).unwrap();
-        player.research.selected = Some("pottery".into());
-        player.civic_research.selected = Some("code_of_laws".into());
+        player.research.selected = Some(ResearchKey::Technology(TechnologyId::Pottery));
+        player.civic_research.selected = Some(ResearchKey::Civic(CivicId::CodeOfLaws));
         let opening_gold = player.gold.cents();
         let mut sim = Simulator {
             rules: Arc::new(rules.clone()),
@@ -1131,7 +1135,7 @@ fn sankore_pays_live_trade_yields_to_the_correct_endpoints() {
         .get_mut(actor)
         .unwrap()
         .technologies
-        .insert("education".into());
+        .insert(TechnologyId::Education);
 
     let order = Production::Wonder {
         kind: WONDER,
@@ -1522,8 +1526,8 @@ fn reform_the_coinage_pays_live_gold_for_foreign_specialty_districts() {
     let settle = |mut game: Game, age| {
         game.systems.environment.eras.get_mut(&actor).unwrap().age = age;
         let player = game.players.get_mut(actor).unwrap();
-        player.research.selected = Some("pottery".into());
-        player.civic_research.selected = Some("code_of_laws".into());
+        player.research.selected = Some(ResearchKey::Technology(TechnologyId::Pottery));
+        player.civic_research.selected = Some(ResearchKey::Civic(CivicId::CodeOfLaws));
         let mut sim = Simulator {
             rules: Arc::new(rules.clone()),
             game,
@@ -1554,8 +1558,8 @@ fn quick_medieval_routes_scale_base_and_era_turns_separately() {
     game.world.era = Era::Medieval;
     game.systems.environment.speed_percent = 67;
     for (_, player) in game.players.iter_mut() {
-        player.research.selected = Some("pottery".into());
-        player.civic_research.selected = Some("code_of_laws".into());
+        player.research.selected = Some(ResearchKey::Technology(TechnologyId::Pottery));
+        player.civic_research.selected = Some(ResearchKey::Civic(CivicId::CodeOfLaws));
     }
     let quote = trade::preview(&rules, &game, actor, trader, destination).unwrap();
     assert_eq!(quote.path.len(), 6);
@@ -1591,8 +1595,8 @@ fn quick_medieval_routes_scale_base_and_era_turns_separately() {
     let (rules, mut game, _, destination, trader) = fixture(5);
     game.systems.environment.speed_percent = 50;
     for (_, player) in game.players.iter_mut() {
-        player.research.selected = Some("pottery".into());
-        player.civic_research.selected = Some("code_of_laws".into());
+        player.research.selected = Some(ResearchKey::Technology(TechnologyId::Pottery));
+        player.civic_research.selected = Some(ResearchKey::Civic(CivicId::CodeOfLaws));
     }
     let mut sim = Simulator {
         rules: Arc::new(rules),

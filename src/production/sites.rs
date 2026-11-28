@@ -322,6 +322,7 @@ pub(crate) fn validate_wonder_sites(rules: &Ruleset, game: &Game) -> Result<(), 
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::research::membership::TechnologyId;
     use crate::{
         model::{City, PlayerKind, Terrain},
         setup::{GameConfig, new_game},
@@ -379,7 +380,7 @@ mod tests {
             .get_mut(owner)
             .unwrap()
             .technologies
-            .insert("masonry".into());
+            .insert(TechnologyId::Masonry);
         let target = Production::Wonder {
             kind: crate::model::WonderKind::Pyramids,
             plot: site_plot,
@@ -407,7 +408,7 @@ mod tests {
             .get_mut(recipient)
             .unwrap()
             .technologies
-            .insert("masonry".into());
+            .insert(TechnologyId::Masonry);
         super::super::select(&rules, &mut game, city, target).unwrap();
         super::super::add(&rules, &mut game, city, 50).unwrap();
         assert_eq!(game.world.wonder_sites[&site_plot].city, city);

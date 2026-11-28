@@ -1,5 +1,4 @@
 //! Combat and lifecycle regressions for fortified sites.
-use c6_sim::model::{PolicyKind, ProjectKind, ResourceKind};
 use c6_sim::model::BuildingKind;
 use c6_sim::model::CivilizationKind;
 use c6_sim::model::DistrictKind;
@@ -7,6 +6,8 @@ use c6_sim::model::GovernmentKind;
 use c6_sim::model::ImprovementKind;
 use c6_sim::model::LeaderKind;
 use c6_sim::model::PlayerCivilization;
+use c6_sim::model::{PolicyKind, ProjectKind, ResourceKind};
+use c6_sim::research::{ResearchKey, membership::CivicId, membership::TechnologyId};
 #[path = "support/fortified_sites.rs"]
 mod support;
 use c6_sim::action_space::resolves;
@@ -693,7 +694,7 @@ fn bastions_and_serialized_legacy_effects_strengthen_both_fortified_sites() {
     ];
     let baseline = commands.clone().map(|command| remaining_hp(&s, command));
     let owner = s.game.players.get_mut(actor).unwrap();
-    owner.civics.insert("defensive_tactics".into());
+    owner.civics.insert(CivicId::DefensiveTactics);
     owner.free_configuration = true;
     s.execute(
         actor,
@@ -876,7 +877,7 @@ fn bastions_defense_requires_remaining_outer_defenses_and_wall_strength() {
     let defense = |sim: &Simulator| tactics::city_defense_strength(&sim.rules, &sim.game, city);
     let baseline = defense(&sim);
     let owner = sim.game.players.get_mut(PlayerId(1)).unwrap();
-    owner.civics.insert("defensive_tactics".into());
+    owner.civics.insert(CivicId::DefensiveTactics);
     owner.policies.insert(PolicyKind::Bastions);
     assert_eq!(defense(&sim), baseline);
 
@@ -885,7 +886,7 @@ fn bastions_defense_requires_remaining_outer_defenses_and_wall_strength() {
         .get_mut(PlayerId(1))
         .unwrap()
         .technologies
-        .insert("steel".into());
+        .insert(TechnologyId::Steel);
     assert!(f::city_remaining(&sim.rules, &sim.game, city) > 0);
     assert_eq!(defense(&sim), baseline);
 
@@ -1355,7 +1356,7 @@ fn damaged_placed_encampment_round_trips_and_can_finish_construction() {
         .get_mut(owner)
         .unwrap()
         .technologies
-        .insert("bronze_working".into());
+        .insert(TechnologyId::BronzeWorking);
     s.game
         .players
         .get_mut(enemy)
@@ -1602,7 +1603,14 @@ fn inner_damage_uses_each_sites_pre_attack_outer_defense_integrity() {
     }
 
     // The same damage represents a smaller breach after Steel grants Urban Defenses.
-    c6_sim::engine::grant_research(&s.rules, &mut s.game, PlayerId(1), "steel", false).unwrap();
+    c6_sim::engine::grant_research(
+        &s.rules,
+        &mut s.game,
+        PlayerId(1),
+        &ResearchKey::Technology(TechnologyId::Steel),
+        false,
+    )
+    .unwrap();
     let site = S::District(encampment);
     f::set_inner(&mut s.game, site, 100);
     f::outer_mut(&mut s.game, site).unwrap().damage = 100;
@@ -1824,7 +1832,7 @@ fn city_center_fractional_injury_affects_both_damage_layers_and_melee_retaliatio
                 .strongest_melee
                 .insert(PlayerId(1), 50);
             let owner = sim.game.players.get_mut(PlayerId(1)).unwrap();
-            owner.civics.insert("nationalism".into());
+            owner.civics.insert(CivicId::Nationalism);
             owner.policies.insert(PolicyKind::NationalIdentity);
             if garrison {
                 unit(&mut sim, 1, "scout", plot);
@@ -2333,7 +2341,7 @@ fn wall_upgrade_requires_every_site_restored_and_steel_obsoletes_construction() 
         .get_mut(actor)
         .unwrap()
         .technologies
-        .extend(["masonry".into(), "castles".into()]);
+        .extend([TechnologyId::Masonry, TechnologyId::Castles]);
     f::outer_mut(&mut s.game, S::District(d)).unwrap().damage = 1;
     s.game.active_player = actor;
     let item = Production::Building(BuildingKind::MedievalWalls);
@@ -2384,7 +2392,14 @@ fn wall_upgrade_requires_every_site_restored_and_steel_obsoletes_construction() 
     f::apply_layers(&s.rules, &mut s.game, S::District(d), 0, 1, false);
     check_walls(&s, None);
     assert!(s.validate(actor, &cmd).is_ok());
-    c6_sim::engine::grant_research(&s.rules, &mut s.game, actor, "steel", false).unwrap();
+    c6_sim::engine::grant_research(
+        &s.rules,
+        &mut s.game,
+        actor,
+        &ResearchKey::Technology(TechnologyId::Steel),
+        false,
+    )
+    .unwrap();
     f::outer_mut(&mut s.game, S::District(d)).unwrap().damage = 1;
     check_walls(&s, Some(OBSOLETE));
     assert!(s.validate(actor, &cmd).is_err());
@@ -2401,7 +2416,7 @@ fn real_placed_shell_completion_preserves_inner_injury_and_inherits_outer_injury
         .get_mut(actor)
         .unwrap()
         .technologies
-        .insert("bronze_working".into());
+        .insert(TechnologyId::BronzeWorking);
     let plot = (0..s.game.board.plots.len())
         .map(|n| PlotId(n as u32))
         .find(|p| {
@@ -2910,7 +2925,7 @@ fn recovery_uses_project_modifiers_once_without_limes_building_bonus() {
         150
     );
     let p = s.game.players.get_mut(PlayerId(1)).unwrap();
-    p.civics.insert("defensive_tactics".into());
+    p.civics.insert(CivicId::DefensiveTactics);
     p.policies = [PolicyKind::Limes].into();
     assert_eq!(
         c6_sim::query::production_yield(&s.rules, &s.game, c, 100),
@@ -2923,7 +2938,14 @@ fn recovery_uses_project_modifiers_once_without_limes_building_bonus() {
 #[test]
 fn actual_found_city_after_steel_has_urban_capacity_without_wall_inventory() {
     let (mut s, _, _, _, _) = fixture();
-    c6_sim::engine::grant_research(&s.rules, &mut s.game, PlayerId(0), "steel", false).unwrap();
+    c6_sim::engine::grant_research(
+        &s.rules,
+        &mut s.game,
+        PlayerId(0),
+        &ResearchKey::Technology(TechnologyId::Steel),
+        false,
+    )
+    .unwrap();
     let plot = s
         .game
         .board
@@ -2976,7 +2998,10 @@ fn defeated_oppidum_loses_real_production_and_power_until_ordinary_repairs() {
         .get_mut(PlayerId(1))
         .unwrap()
         .technologies
-        .extend(["apprenticeship".into(), "industrialization".into()]);
+        .extend([
+            TechnologyId::Apprenticeship,
+            TechnologyId::Industrialization,
+        ]);
     s.game
         .players
         .get_mut(PlayerId(1))

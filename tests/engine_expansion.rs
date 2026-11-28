@@ -1,6 +1,7 @@
 use c6_sim::model::CivilizationKind;
 use c6_sim::model::DistrictKind;
 use c6_sim::model::LeaderKind;
+use c6_sim::research::{ResearchKey, membership::CivicId, membership::TechnologyId};
 #[path = "support/policy_configuration.rs"]
 mod configuration_fixture;
 use c6_sim::action_space::resolves;
@@ -104,13 +105,19 @@ fn founding_purchase_boost_and_snapshot_use_identity_effects() {
         &s.rules,
         &mut s.game,
         actor,
-        "pottery",
+        &ResearchKey::Technology(TechnologyId::Pottery),
         c6_sim::research::ResearchKind::Technology,
     )
     .unwrap();
     assert_eq!(
-        c6_sim::query::research_cost(&s.rules, &s.game, actor, "pottery", false),
-        Some(s.rules.technologies["pottery"].cost * 40 / 100)
+        c6_sim::query::research_cost(
+            &s.rules,
+            &s.game,
+            actor,
+            &ResearchKey::Technology(TechnologyId::Pottery),
+            false
+        ),
+        Some(s.rules.technologies[&ResearchKey::Technology(TechnologyId::Pottery)].cost * 40 / 100)
     );
     let saved = s.snapshot_json().unwrap();
     assert_eq!(
@@ -151,10 +158,20 @@ fn production_bonus_depends_on_selected_item_and_unique_units_are_scoped() {
         200
     );
     let player = s.game.players.get_mut(actor).unwrap();
-    player.technologies = s.rules.technologies.keys().cloned().collect();
+    player.technologies = s
+        .rules
+        .technologies
+        .keys()
+        .filter_map(|key| key.technology())
+        .collect();
     // Keep the Legion available before its Man-at-Arms upgrade.
-    player.technologies.remove("apprenticeship");
-    player.civics = s.rules.civics.keys().cloned().collect();
+    player.technologies.remove(&TechnologyId::Apprenticeship);
+    player.civics = s
+        .rules
+        .civics
+        .keys()
+        .filter_map(|key| key.civic())
+        .collect();
     player.resources = s.rules.resources.keys().map(|k| (k.clone(), 100)).collect();
     assert!(
         c6_sim::query::can_produce(&s.rules, &s.game, city, &Production::Unit("legion".into()))
@@ -235,12 +252,22 @@ fn spy_escape_is_a_mandatory_external_decision() {
         },
     );
     let p = s.game.players.get_mut(actor).unwrap();
-    p.technologies = s.rules.technologies.keys().cloned().collect();
-    p.civics = s.rules.civics.keys().cloned().collect();
+    p.technologies = s
+        .rules
+        .technologies
+        .keys()
+        .filter_map(|key| key.technology())
+        .collect();
+    p.civics = s
+        .rules
+        .civics
+        .keys()
+        .filter_map(|key| key.civic())
+        .collect();
     p.research = Default::default();
-    p.research.selected = Some("future_tech".into());
+    p.research.selected = Some(ResearchKey::Technology(TechnologyId::FutureTech));
     p.civic_research = Default::default();
-    p.civic_research.selected = Some("future_civic".into());
+    p.civic_research.selected = Some(ResearchKey::Civic(CivicId::FutureCivic));
     let home = p.cities[0];
     configuration_fixture::repair(&mut s, actor);
     s.execute(

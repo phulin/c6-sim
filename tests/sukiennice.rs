@@ -3,6 +3,7 @@ use c6_sim::model::CivilizationKind;
 use c6_sim::model::DistrictKind;
 use c6_sim::model::LeaderKind;
 use c6_sim::model::PlayerCivilization;
+use c6_sim::research::{ResearchKey, membership::CivicId, membership::TechnologyId};
 #[path = "support/policy_configuration.rs"]
 mod configuration_fixture;
 use c6_sim::{
@@ -50,7 +51,7 @@ fn fixture(width: u32) -> (Ruleset, Game, CityId, CityId, UnitId) {
         if p.kind == PlayerKind::Major {
             p.civilization = Some(PlayerCivilization::Major(CivilizationKind::America));
             p.leader = Some(LeaderKind::TeddyRoosevelt);
-            p.civics.insert("foreign_trade".into());
+            p.civics.insert(CivicId::ForeignTrade);
             p.met.insert(PlayerId(1 - id.0));
         }
     }
@@ -283,8 +284,8 @@ fn ordinary_activation_settles_bonus_once_and_preserves_rng() {
         }
         start(&r, &mut g, u, b);
         for (_, player) in g.players.iter_mut() {
-            player.research.selected = Some("pottery".into());
-            player.civic_research.selected = Some("code_of_laws".into());
+            player.research.selected = Some(ResearchKey::Technology(TechnologyId::Pottery));
+            player.civic_research.selected = Some(ResearchKey::Civic(CivicId::CodeOfLaws));
         }
         let mut baseline = Simulator {
             rules: Arc::new(without_effects(&r)),

@@ -2,6 +2,7 @@
 use crate::model::BuildingKind;
 use crate::model::DistrictKind;
 use crate::model::ImprovementKind;
+use crate::research::membership::{CivicId, TechnologyId};
 use crate::{
     geography,
     ids::*,
@@ -744,10 +745,10 @@ pub(crate) fn city_yield_adjustment_with_power(
         }
     }
     if electronics_factory
-        && game
-            .players
-            .get(c.owner)
-            .is_some_and(|p| p.technologies.contains("electricity"))
+        && game.players.get(c.owner).is_some_and(|p| {
+            p.technologies
+                .contains(&crate::research::membership::TechnologyId::Electricity)
+        })
     {
         result.culture += 400;
     }
@@ -930,10 +931,10 @@ pub(crate) fn prepare<'r>(
 fn dedication_baseline(game: &Game, actor: PlayerId, player: &Player) -> Vec<MilestoneKey> {
     let mut baseline = Vec::new();
     for t in player.boosted_techs.iter() {
-        baseline.push(MilestoneKey::other(format!("eureka:{t}")));
+        baseline.push(MilestoneKey::research_boost((*t).into()));
     }
     for t in player.boosted_civics.iter() {
-        baseline.push(MilestoneKey::other(format!("inspiration:{t}")));
+        baseline.push(MilestoneKey::research_boost((*t).into()));
     }
     for (id, d) in game
         .districts
@@ -1056,12 +1057,12 @@ fn settle_dedication(rules: &Ruleset, game: &mut Game, actor: PlayerId) {
     if let Some(p) = game.players.get(actor) {
         if dedication == Some(Dedication::FreeInquiry) {
             for t in p.boosted_techs.iter() {
-                milestones.push((MilestoneKey::other(format!("eureka:{t}")), 1));
+                milestones.push((MilestoneKey::research_boost((*t).into()), 1));
             }
         }
         if dedication == Some(Dedication::PenBrushVoice) {
             for t in p.boosted_civics.iter() {
-                milestones.push((MilestoneKey::other(format!("inspiration:{t}")), 1));
+                milestones.push((MilestoneKey::research_boost((*t).into()), 1));
             }
         }
         for &city in &p.cities {
@@ -1080,7 +1081,7 @@ fn settle_dedication(rules: &Ruleset, game: &mut Game, actor: PlayerId) {
                             .buildings
                             .get(b)
                             .and_then(|def| def.requirements.technology.as_ref())
-                            .and_then(|t| rules.technologies.get(t))
+                            .and_then(|t| rules.technologies.get(&(*t).into()))
                             .is_some_and(|t| t.era >= Era::Industrial)
                         {
                             milestones.push((
@@ -2184,8 +2185,8 @@ pub fn validate_state(_rules: &Ruleset, game: &Game) -> Result<(), String> {
 /// Add missing public-content infrastructure. Existing catalog entries retain their yields.
 pub fn install_rules(rules: &mut Ruleset) {
     use crate::rules::{BuildingDef, ImprovementDef, Requirements};
-    let req = |tech: &str| Requirements {
-        technology: Some(tech.into()),
+    let req = |tech| Requirements {
+        technology: Some(tech),
         ..Default::default()
     };
     for (key, name, district, cost, tech, prior, yields) in [
@@ -2194,7 +2195,7 @@ pub fn install_rules(rules: &mut Ruleset) {
             "Oil Power Plant",
             DistrictKind::IndustrialZone,
             360,
-            "electricity",
+            crate::research::membership::TechnologyId::Electricity,
             Some(BuildingKind::Factory),
             Yields {
                 production: 300,
@@ -2206,7 +2207,7 @@ pub fn install_rules(rules: &mut Ruleset) {
             "Flood Barrier",
             DistrictKind::CityCenter,
             80,
-            "computers",
+            crate::research::membership::TechnologyId::Computers,
             None,
             Yields::ZERO,
         ),
@@ -2234,7 +2235,7 @@ pub fn install_rules(rules: &mut Ruleset) {
             cost: 44000,
             gold_cost: 176000,
             maintenance: 100,
-            requirements: req("electricity"),
+            requirements: req(crate::research::membership::TechnologyId::Electricity),
             ..Default::default()
         });
     if let Some(d) = rules.buildings.get_mut(BuildingKind::CoalPowerPlant) {
@@ -2265,25 +2266,25 @@ pub fn install_rules(rules: &mut Ruleset) {
             ProjectKind::RecommissionNuclearReactor,
             "Recommission Nuclear Reactor",
             400,
-            "nuclear_fission",
+            TechnologyId::NuclearFission,
         ),
         (
             ProjectKind::ConvertToCoalPower,
             "Convert to Coal Power",
             300,
-            "industrialization",
+            TechnologyId::Industrialization,
         ),
         (
             ProjectKind::ConvertToOilPower,
             "Convert to Oil Power",
             300,
-            "electricity",
+            TechnologyId::Electricity,
         ),
         (
             ProjectKind::ConvertToNuclearPower,
             "Convert to Nuclear Power",
             300,
-            "nuclear_fission",
+            TechnologyId::NuclearFission,
         ),
     ] {
         rules
@@ -2303,7 +2304,7 @@ pub fn install_rules(rules: &mut Ruleset) {
             cost: 40000,
             district: Some(DistrictKind::IndustrialZone),
             requirements: Requirements {
-                civic: Some("global_warming_mitigation".into()),
+                civic: Some(CivicId::GlobalWarmingMitigation),
                 ..Default::default()
             },
             ..Default::default()
@@ -2312,14 +2313,14 @@ pub fn install_rules(rules: &mut Ruleset) {
         (
             ImprovementKind::SolarFarm,
             "Solar Farm",
-            "satellites",
+            TechnologyId::Satellites,
             vec![Terrain::Grassland, Terrain::Plains, Terrain::Desert],
             false,
         ),
         (
             ImprovementKind::WindFarm,
             "Wind Farm",
-            "composites",
+            TechnologyId::Composites,
             vec![
                 Terrain::Grassland,
                 Terrain::Plains,
@@ -2331,14 +2332,14 @@ pub fn install_rules(rules: &mut Ruleset) {
         (
             ImprovementKind::OffshoreWindFarm,
             "Offshore Wind Farm",
-            "composites",
+            TechnologyId::Composites,
             vec![Terrain::Coast],
             false,
         ),
         (
             ImprovementKind::GeothermalPlant,
             "Geothermal Plant",
-            "synthetic_materials",
+            TechnologyId::SyntheticMaterials,
             vec![
                 Terrain::Grassland,
                 Terrain::Plains,

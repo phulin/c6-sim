@@ -6,8 +6,8 @@ pub(crate) mod policy;
 mod stock;
 mod track;
 
+use membership::{CivicId, TechnologyId};
 pub(crate) use stock::Graphs as StockGraphs;
-use track::TrackDomain;
 pub use track::{ResearchInvestments, ResearchKey};
 
 use std::{
@@ -20,7 +20,7 @@ use serde::{Deserialize, Serialize};
 
 use crate::{
     ids::PlayerId,
-    model::{Era, Game, Key, Player, PlayerKind},
+    model::{Era, Game, Player, PlayerKind},
     rules::{ResearchDef, Ruleset},
 };
 
@@ -36,7 +36,7 @@ pub(crate) fn restore_legacy_queues(rules: &Ruleset, game: &mut Game) {
             if track.queue.is_some() {
                 continue;
             }
-            let Some(destination) = track.destination.as_deref() else {
+            let Some(destination) = track.destination.as_ref() else {
                 continue;
             };
             if planning::is_stock_destination(rules, game, kind, destination)
@@ -68,7 +68,7 @@ impl ResearchKind {
         matches!(self, Self::Civic)
     }
 
-    pub fn definitions(self, rules: &Ruleset) -> &BTreeMap<Key, ResearchDef> {
+    pub fn definitions(self, rules: &Ruleset) -> &BTreeMap<ResearchKey, ResearchDef> {
         match self {
             Self::Technology => &rules.technologies,
             Self::Civic => &rules.civics,
@@ -89,38 +89,42 @@ impl ResearchKind {
         }
     }
 
-    pub fn completed(self, player: &Player, key: &str) -> bool {
-        match self {
-            Self::Technology => player.technologies.contains(key),
-            Self::Civic => player.civics.contains(key),
+    pub fn completed(self, player: &Player, key: &ResearchKey) -> bool {
+        match (self, key) {
+            (Self::Technology, ResearchKey::Technology(id)) => player.technologies.contains(id),
+            (Self::Civic, ResearchKey::Civic(id)) => player.civics.contains(id),
+            _ => false,
         }
     }
 
-    pub(crate) fn insert_completion(self, player: &mut Player, key: &str) -> bool {
-        match self {
-            Self::Technology => player.technologies.insert_key(key),
-            Self::Civic => player.civics.insert_key(key),
+    pub(crate) fn insert_completion(self, player: &mut Player, key: &ResearchKey) -> bool {
+        match (self, key) {
+            (Self::Technology, ResearchKey::Technology(id)) => player.technologies.insert(*id),
+            (Self::Civic, ResearchKey::Civic(id)) => player.civics.insert(*id),
+            _ => false,
         }
     }
 
-    pub fn boosted(self, player: &Player, key: &str) -> bool {
-        match self {
-            Self::Technology => player.boosted_techs.contains(key),
-            Self::Civic => player.boosted_civics.contains(key),
+    pub fn boosted(self, player: &Player, key: &ResearchKey) -> bool {
+        match (self, key) {
+            (Self::Technology, ResearchKey::Technology(id)) => player.boosted_techs.contains(id),
+            (Self::Civic, ResearchKey::Civic(id)) => player.boosted_civics.contains(id),
+            _ => false,
         }
     }
 
-    pub(crate) fn insert_boost(self, player: &mut Player, key: &str) {
-        match self {
-            Self::Technology => player.boosted_techs.insert_key(key),
-            Self::Civic => player.boosted_civics.insert_key(key),
+    pub(crate) fn insert_boost(self, player: &mut Player, key: &ResearchKey) {
+        match (self, key) {
+            (Self::Technology, ResearchKey::Technology(id)) => player.boosted_techs.insert(*id),
+            (Self::Civic, ResearchKey::Civic(id)) => player.boosted_civics.insert(*id),
+            _ => unreachable!("boost applies to a checked research item"),
         };
     }
 
-    pub const fn repeatable_key(self) -> &'static str {
+    pub const fn repeatable_key(self) -> &'static ResearchKey {
         match self {
-            Self::Technology => "future_tech",
-            Self::Civic => "future_civic",
+            Self::Technology => &ResearchKey::Technology(TechnologyId::FutureTech),
+            Self::Civic => &ResearchKey::Civic(CivicId::FutureCivic),
         }
     }
 
@@ -131,18 +135,28 @@ impl ResearchKind {
     }
 
     /// Eligibility for a one-time credit on a key already checked against the rules.
-    pub fn can_receive_boost(self, player: &Player, key: &str) -> bool {
-        key != self.repeatable_key() && !self.completed(player, key) && !self.boosted(player, key)
+    pub fn can_receive_boost(self, player: &Player, key: &ResearchKey) -> bool {
+        key.kind() == self
+            && key != self.repeatable_key()
+            && !self.completed(player, key)
+            && !self.boosted(player, key)
     }
 
-    fn can_invest(self, player: &Player, key: &str) -> bool {
+    fn can_invest(self, player: &Player, key: &ResearchKey) -> bool {
         !self.completed(player, key)
             || (key == self.repeatable_key()
                 && self.track(player).additional_completions < u32::MAX)
     }
 
-    pub fn available(self, rules: &Ruleset, game: &Game, player: &Player, key: &str) -> bool {
+    pub fn available(
+        self,
+        rules: &Ruleset,
+        game: &Game,
+        player: &Player,
+        key: &ResearchKey,
+    ) -> bool {
         self.can_invest(player, key)
+            && key.kind() == self
             && layout::resolve(rules, game, self, key)
                 .is_some_and(|node| node.prerequisites.iter().all(|p| self.completed(player, p)))
     }
@@ -267,49 +281,23 @@ impl ResearchTrack {
         self.selected.iter().chain(self.queue.iter().flatten())
     }
 
-    pub fn invested(&self, key: &str) -> i32 {
+    pub fn invested(&self, key: &ResearchKey) -> i32 {
         self.invested_work(key).hundredths()
     }
 
-    pub fn invested_work(&self, key: &str) -> ResearchWork {
+    pub fn invested_work(&self, key: &ResearchKey) -> ResearchWork {
         self.investments.get(key).copied().unwrap_or_default()
     }
 
-    fn key(&self, key: &str) -> ResearchKey {
-        self.investments.resolve(key)
-    }
-
-    pub(crate) fn replace_direct_selection(&mut self, key: Option<&str>) {
-        self.selected = key.map(|key| self.key(key));
+    pub(crate) fn replace_direct_selection(&mut self, key: Option<&ResearchKey>) {
+        self.selected = key.copied();
         self.destination = None;
         self.queue = None;
     }
 
-    fn bind(&mut self, domain: &TrackDomain) {
-        for key in [&mut self.selected, &mut self.destination]
-            .into_iter()
-            .flatten()
-            .chain(self.queue.iter_mut().flatten())
-        {
-            key.bind(domain);
-        }
-        self.investments.bind(domain);
-    }
-
-    fn unbind(&mut self) {
-        for key in [&mut self.selected, &mut self.destination]
-            .into_iter()
-            .flatten()
-            .chain(self.queue.iter_mut().flatten())
-        {
-            key.unbind();
-        }
-        self.investments.unbind();
-    }
-
-    pub(crate) fn clear_completed(&mut self, key: &str) {
+    pub(crate) fn clear_completed(&mut self, key: &ResearchKey) {
         self.investments.remove(key);
-        if self.selected.as_deref() == Some(key) {
+        if self.selected.as_ref() == Some(key) {
             self.selected = None;
         }
     }
@@ -320,7 +308,12 @@ fn unpaid(price: ResearchWork, invested: ResearchWork) -> ResearchWork {
 }
 
 /// Full world-era and game-speed price before considering investment or banked overflow.
-pub fn full_cost(rules: &Ruleset, game: &Game, kind: ResearchKind, key: &str) -> Option<i32> {
+pub fn full_cost(
+    rules: &Ruleset,
+    game: &Game,
+    kind: ResearchKind,
+    key: &ResearchKey,
+) -> Option<i32> {
     let definition = kind.definitions(rules).get(key)?;
     let node = layout::resolve_definition(rules, game, kind, key, definition)?;
     Some(price_from_base(rules, game, definition.era, node.cost))
@@ -347,7 +340,7 @@ pub(crate) fn catch_up_minor_research(
     game: &mut Game,
     actor: PlayerId,
     kind: ResearchKind,
-    key: &str,
+    key: &ResearchKey,
 ) {
     if !game
         .players
@@ -400,7 +393,7 @@ pub fn remaining_cost(
     game: &Game,
     actor: PlayerId,
     kind: ResearchKind,
-    key: &str,
+    key: &ResearchKey,
 ) -> Option<i32> {
     let price = full_cost(rules, game, kind, key)?;
     let player = game.players.get(actor)?;
@@ -410,7 +403,7 @@ pub fn remaining_cost(
 pub(crate) fn remaining_at_price(
     player: &Player,
     kind: ResearchKind,
-    key: &str,
+    key: &ResearchKey,
     price: i32,
 ) -> i32 {
     remaining_work_at_price(player, kind, key, price).hundredths()
@@ -419,7 +412,7 @@ pub(crate) fn remaining_at_price(
 pub(crate) fn remaining_work_at_price(
     player: &Player,
     kind: ResearchKind,
-    key: &str,
+    key: &ResearchKey,
     price: i32,
 ) -> ResearchWork {
     if kind.can_invest(player, key) {
@@ -435,7 +428,7 @@ pub fn select(
     game: &mut Game,
     actor: PlayerId,
     kind: ResearchKind,
-    key: Key,
+    key: ResearchKey,
 ) -> Result<(), String> {
     let player = game.players.get(actor).ok_or("unknown player")?;
     SelectionPlan::direct(rules, game, player, kind, &key)
@@ -465,10 +458,10 @@ impl SelectionPlan {
         game: &Game,
         player: &Player,
         kind: ResearchKind,
-        key: &str,
+        key: &ResearchKey,
     ) -> bool {
         let track = kind.track(player);
-        (track.selected.as_deref() != Some(key)
+        (track.selected.as_ref() != Some(key)
             || track.queue.as_ref().is_some_and(|tail| !tail.is_empty()))
             && kind.available(rules, game, player, key)
     }
@@ -478,15 +471,15 @@ impl SelectionPlan {
         game: &Game,
         player: &Player,
         kind: ResearchKind,
-        key: &str,
+        key: &ResearchKey,
     ) -> Option<Self> {
         Self::can_select_direct(rules, game, player, kind, key).then(|| Self {
             kind,
             change: SelectionChange::Select {
-                key: kind.track(player).key(key),
+                key: *key,
                 destination: None,
                 queue: None,
-                start: kind.track(player).selected.as_deref() != Some(key),
+                start: kind.track(player).selected.as_ref() != Some(key),
             },
         })
     }
@@ -496,7 +489,7 @@ impl SelectionPlan {
         game: &Game,
         player: &Player,
         kind: ResearchKind,
-        destination: &str,
+        destination: &ResearchKey,
         compiled: Option<&Compiled>,
     ) -> Option<Self> {
         let track = kind.track(player);
@@ -511,7 +504,7 @@ impl SelectionPlan {
             change: SelectionChange::Select {
                 start: track.selected.as_ref() != Some(&key),
                 key,
-                destination: Some(track.key(destination)),
+                destination: Some(*destination),
                 queue: Some(items),
             },
         })
@@ -526,7 +519,7 @@ impl SelectionPlan {
         game: &Game,
         player: &Player,
         kind: ResearchKind,
-        destination: &str,
+        destination: &ResearchKey,
         compiled: Option<&Compiled>,
     ) -> Option<Self> {
         let track = kind.track(player);
@@ -559,7 +552,7 @@ impl SelectionPlan {
         game: &Game,
         player: &Player,
         kind: ResearchKind,
-        destination: &str,
+        destination: &ResearchKey,
         compiled: Option<&Compiled>,
     ) -> Option<planning::Plan> {
         let plan = Self::append(rules, game, player, kind, destination, compiled)?;
@@ -573,8 +566,7 @@ impl SelectionPlan {
             kind,
             std::iter::once(key)
                 .chain(queue.iter().flatten())
-                .filter(|key| layout::revealed(rules, game, kind, player, key))
-                .map(|key| &**key),
+                .filter(|key| layout::revealed(rules, game, kind, player, key)),
         ))
     }
 
@@ -635,7 +627,7 @@ pub(crate) fn scheduled_items(
 ) -> Vec<ResearchKey> {
     let track = kind.track(player);
     if track.queue.is_none()
-        && let Some(destination) = track.destination.as_deref()
+        && let Some(destination) = track.destination.as_ref()
         && let Some(items) = planning::legacy_items(rules, game, player, kind, destination)
     {
         return items;
@@ -653,8 +645,7 @@ fn next_destination(
 ) -> Option<ResearchKey> {
     match compiled {
         Some(graph) => graph.destination_step(player, kind, destination),
-        None => planning::next_item(rules, game, player, kind, destination)
-            .map(|key| kind.track(player).key(key)),
+        None => planning::next_item(rules, game, player, kind, destination).map(|key| *key),
     }
 }
 
@@ -780,7 +771,7 @@ fn spend_income(
     let price =
         ResearchWork::from_hundredths(full_cost(rules, game, kind, key).expect("known research"));
     let track = kind.track_mut(game.players.get_mut(actor).unwrap());
-    let old = track.investments.invested_item(key);
+    let old = track.invested_work(key);
     let (invested, credit) = {
         let proposed = old.wrapping_stock_add(available);
         let invested = proposed.min(price);
@@ -794,7 +785,7 @@ fn spend_income(
         if invested == ResearchWork::ZERO {
             track.investments.remove(key);
         } else {
-            track.investments.set_item(key, invested);
+            track.investments.insert_key(key, invested);
         }
     }
     if kind.is_civic() && credit > ResearchWork::ZERO {
@@ -851,7 +842,7 @@ pub(crate) fn share_completion_boost(
     rules: &Ruleset,
     game: &mut Game,
     actor: PlayerId,
-    key: &str,
+    key: &ResearchKey,
     kind: ResearchKind,
     compiled: Option<&Compiled>,
 ) {
@@ -898,7 +889,7 @@ pub fn grant_boost(
     rules: &Ruleset,
     game: &mut Game,
     actor: PlayerId,
-    key: &str,
+    key: &ResearchKey,
     kind: ResearchKind,
 ) -> Result<bool, String> {
     grant_explicit_boost(rules, game, actor, key, kind, true)
@@ -908,7 +899,7 @@ pub(crate) fn grant_stock_alliance_eureka(
     rules: &Ruleset,
     game: &mut Game,
     actor: PlayerId,
-    key: &str,
+    key: &ResearchKey,
 ) -> Result<bool, String> {
     grant_explicit_boost(rules, game, actor, key, ResearchKind::Technology, false)
 }
@@ -917,7 +908,7 @@ fn grant_explicit_boost(
     rules: &Ruleset,
     game: &mut Game,
     actor: PlayerId,
-    key: &str,
+    key: &ResearchKey,
     kind: ResearchKind,
     fallback: bool,
 ) -> Result<bool, String> {
@@ -942,7 +933,7 @@ fn grant_boost_at_price(
     rules: &Ruleset,
     game: &mut Game,
     actor: PlayerId,
-    key: &str,
+    key: &ResearchKey,
     kind: ResearchKind,
     price: i32,
     source: BoostSource<'_>,
@@ -1000,7 +991,7 @@ fn grant_boost_at_price(
         }
     })
     .min(remaining);
-    crate::diplomacy::on_quest_research_boosted(rules, game, actor, key, civic);
+    crate::diplomacy::on_quest_research_boosted(rules, game, actor, key);
     let player = game.players.get_mut(actor).unwrap();
     if credit > ResearchWork::ZERO && !babylon {
         kind.track_mut(player).investments.increase(key, credit);
@@ -1055,23 +1046,24 @@ pub(crate) fn validate_player(rules: &Ruleset, game: &Game, player: &Player) -> 
                 if !kind.completed(player, key)
                     && (!layout::revealed(rules, game, kind, player, key)
                         || !node.prerequisites.iter().all(|parent| {
-                            kind.completed(player, parent) || scheduled.contains(parent.as_str())
+                            kind.completed(player, parent) || scheduled.contains(parent)
                         }))
                 {
                     return Err(format!("unavailable queued research: {key}"));
                 }
-                if !scheduled.insert(&**key) {
+                if !scheduled.insert(*key) {
                     return Err(format!("duplicate queued research: {key}"));
                 }
             }
         } else if let Some(destination) = &track.destination {
             let next = planning::next_item(rules, game, player, kind, destination);
-            if next.is_none() || next != track.selected.as_deref() {
+            if next.is_none() || next != track.selected.as_ref() {
                 return Err(format!("invalid research destination: {destination}"));
             }
         }
         for (key, amount) in track.investments.iter() {
             if *amount == ResearchWork::ZERO
+                || key.kind() != kind
                 || !kind.definitions(rules).contains_key(key)
                 || !kind.can_invest(player, key)
             {

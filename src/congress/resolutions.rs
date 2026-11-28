@@ -130,13 +130,14 @@ fn district_available(rules: &Ruleset, key: DistrictKind, era: Era) -> bool {
         district.requirements.technology.as_ref().is_none_or(|key| {
             rules
                 .technologies
-                .get(key)
+                .get(&(*key).into())
                 .is_some_and(|tech| tech.era <= era)
-        }) && district
-            .requirements
-            .civic
-            .as_ref()
-            .is_none_or(|key| rules.civics.get(key).is_some_and(|civic| civic.era <= era))
+        }) && district.requirements.civic.as_ref().is_none_or(|key| {
+            rules
+                .civics
+                .get(&(*key).into())
+                .is_some_and(|civic| civic.era <= era)
+        })
     })
 }
 
@@ -416,6 +417,7 @@ pub(super) fn stored_target_valid(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::research::membership::CivicId;
     use crate::{
         culture::{ArtKind, WorkKind},
         rng::Rng,
@@ -862,7 +864,7 @@ mod tests {
     fn urban_development_checks_both_prerequisite_eras_and_installed_districts() {
         let (mut rules, mut game) = fixture();
         let campus = rules.districts.get_mut(DistrictKind::Campus).unwrap();
-        campus.requirements.civic = Some("natural_history".into());
+        campus.requirements.civic = Some(CivicId::NaturalHistory);
         let campus = Target::District(DistrictKind::Campus);
         let aerodrome = Target::District(DistrictKind::Aerodrome);
         let preserve = Target::District(DistrictKind::Preserve);

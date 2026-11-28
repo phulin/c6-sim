@@ -3,6 +3,7 @@ use c6_sim::city_economy::FoodBank;
 use c6_sim::model::BuildingKind;
 use c6_sim::model::ImprovementKind;
 use c6_sim::model::{DistrictKind, WonderKind};
+use c6_sim::research::membership::TechnologyId;
 #[path = "support/policy_configuration.rs"]
 mod configuration_fixture;
 use c6_sim::{
@@ -248,7 +249,7 @@ fn route_pillage_and_repair_leave_a_worked_iron_mine_connected() {
                 .reveal_technology
                 .clone()
                 .unwrap(),
-            "apprenticeship".into(),
+            TechnologyId::Apprenticeship,
         ]);
     game.diplomacy.relation_mut(attacker, defender).at_war = true;
     let warrior = game.units.insert(Unit {
@@ -548,8 +549,12 @@ fn construction_fixture() -> (Ruleset, Game, PlayerId, CityId) {
         .collect();
     let player = game.players.get_mut(actor).unwrap();
     player.capital = Some(id);
-    player.technologies = rules.technologies.keys().cloned().collect();
-    player.civics = rules.civics.keys().cloned().collect();
+    player.technologies = rules
+        .technologies
+        .keys()
+        .filter_map(|key| key.technology())
+        .collect();
+    player.civics = rules.civics.keys().filter_map(|key| key.civic()).collect();
     player.gold.set_cents(1_000_000);
     player.faith = 1_000_000.into();
     configuration_fixture::repair_state(&mut rules, &mut game, actor);

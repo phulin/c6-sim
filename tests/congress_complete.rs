@@ -363,10 +363,19 @@ fn staged_scored_lifecycle_preserves_deadlines_and_mechanical_prizes() {
         .civics
         .iter()
         .find(|(key, d)| {
-            !game.players.get(PlayerId(1)).unwrap().civics.contains(*key)
-                && d.prerequisites
-                    .iter()
-                    .all(|k| game.players.get(PlayerId(1)).unwrap().civics.contains(k))
+            !game
+                .players
+                .get(PlayerId(1))
+                .unwrap()
+                .civics
+                .contains(&key.civic().unwrap())
+                && d.prerequisites.iter().all(|k| {
+                    game.players
+                        .get(PlayerId(1))
+                        .unwrap()
+                        .civics
+                        .contains(&k.civic().unwrap())
+                })
         })
         .unwrap()
         .0
@@ -401,7 +410,7 @@ fn staged_scored_lifecycle_preserves_deadlines_and_mechanical_prizes() {
                 .get(PlayerId(1))
                 .unwrap()
                 .civics
-                .contains(&chosen)
+                .contains(&chosen.civic().unwrap())
         );
         assert_eq!(
             state

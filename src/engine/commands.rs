@@ -120,18 +120,18 @@ pub enum Command {
         currency: Currency,
     },
     ChooseResearch {
-        technology: String,
+        technology: crate::research::membership::TechnologyId,
     },
     ChooseCivic {
-        civic: String,
+        civic: crate::research::membership::CivicId,
     },
     ChooseResearchDestination {
         kind: crate::research::ResearchKind,
-        destination: String,
+        destination: crate::research::ResearchKey,
     },
     AppendResearchDestination {
         kind: crate::research::ResearchKind,
-        destination: String,
+        destination: crate::research::ResearchKey,
     },
     CancelResearchDestination {
         kind: crate::research::ResearchKind,

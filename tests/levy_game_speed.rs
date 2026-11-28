@@ -1,9 +1,10 @@
-use c6_sim::model::ResourceKind;
 use super::city_state_opening::found_city_state_capital;
 use crate::owner_activation;
 use c6_sim::model::CivilizationKind;
 use c6_sim::model::LeaderKind;
 use c6_sim::model::PlayerCivilization;
+use c6_sim::model::ResourceKind;
+use c6_sim::research::{ResearchKey, membership::TechnologyId};
 use c6_sim::{
     Command, Simulator,
     action_space::Availability,
@@ -282,8 +283,14 @@ fn a_field_upgraded_levy_can_return_and_be_levied_again() {
         .unwrap()
         .resources
         .insert(ResourceKind::Iron, 50);
-    c6_sim::engine::grant_research(&sim.rules, &mut sim.game, ACTOR, "iron_working", false)
-        .unwrap();
+    c6_sim::engine::grant_research(
+        &sim.rules,
+        &mut sim.game,
+        ACTOR,
+        &ResearchKey::Technology(TechnologyId::IronWorking),
+        false,
+    )
+    .unwrap();
     owner_activation::next_activation(&mut sim, ACTOR);
 
     sim.execute(ACTOR, Command::UpgradeUnit { unit: warrior })
@@ -322,8 +329,14 @@ fn apply_failed_levied_upgrade(sim: &mut Simulator, warrior: UnitId) -> UnitId {
     let actor = sim.game.players.get_mut(ACTOR).unwrap();
     actor.discovered = [origin].into_iter().collect();
     actor.resources.insert(ResourceKind::Iron, 50);
-    c6_sim::engine::grant_research(&sim.rules, &mut sim.game, ACTOR, "iron_working", false)
-        .unwrap();
+    c6_sim::engine::grant_research(
+        &sim.rules,
+        &mut sim.game,
+        ACTOR,
+        &ResearchKey::Technology(TechnologyId::IronWorking),
+        false,
+    )
+    .unwrap();
 
     let before = sim.game.systems.diplomacy.levies[0].units.clone();
     let report = sim

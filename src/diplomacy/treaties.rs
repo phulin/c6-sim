@@ -2,6 +2,7 @@ use super::*;
 use crate::action_space::{InstallmentCommitment, Quantity, TermsBudget};
 use crate::model::GovernmentKind;
 use crate::model::ResourceKind;
+use crate::research::membership::CivicId;
 use std::collections::BTreeSet;
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub enum CasusBelli {
@@ -19,15 +20,15 @@ pub enum CasusBelli {
 }
 
 impl CasusBelli {
-    pub(super) fn civic(self) -> Option<&'static str> {
+    pub(super) fn civic(self) -> Option<CivicId> {
         match self {
             Self::Surprise | Self::Formal | Self::GoldenAge => None,
-            Self::HolyWar | Self::Liberation => Some("diplomatic_service"),
-            Self::Reconquest | Self::Protectorate => Some("defensive_tactics"),
-            Self::Colonial => Some("nationalism"),
-            Self::TerritorialExpansion => Some("mobilization"),
-            Self::Retribution => Some("early_empire"),
-            Self::Ideological => Some("ideology"),
+            Self::HolyWar | Self::Liberation => Some(CivicId::DiplomaticService),
+            Self::Reconquest | Self::Protectorate => Some(CivicId::DefensiveTactics),
+            Self::Colonial => Some(CivicId::Nationalism),
+            Self::TerritorialExpansion => Some(CivicId::Mobilization),
+            Self::Retribution => Some(CivicId::EarlyEmpire),
+            Self::Ideological => Some(CivicId::Ideology),
         }
     }
 }
@@ -771,10 +772,10 @@ fn assess_offer(
     if give.alliance.is_some()
         && [actor, target].iter().any(|&p| {
             (!proposal || p == actor)
-                && game
-                    .players
-                    .get(p)
-                    .is_none_or(|p| !p.civics.contains("civil_service"))
+                && game.players.get(p).is_none_or(|p| {
+                    !p.civics
+                        .contains(&crate::research::membership::CivicId::CivilService)
+                })
         })
     {
         return Err("both partners require Civil Service".into());
@@ -798,10 +799,10 @@ fn assess_offer(
         if terms.open_borders
             && ([from, to].iter().any(|&id| {
                 (!proposal || id == actor)
-                    && game
-                        .players
-                        .get(id)
-                        .is_none_or(|p| !p.civics.contains("early_empire"))
+                    && game.players.get(id).is_none_or(|p| {
+                        !p.civics
+                            .contains(&crate::research::membership::CivicId::EarlyEmpire)
+                    })
             }) || has_active_denouncement(game, from, to))
         {
             return Err(
@@ -845,7 +846,10 @@ fn has_open_borders_with_enforcement(
         return true;
     }
     if game.players.get(owner).is_some_and(|p| {
-        (enforce_by_landowner || p.kind == PlayerKind::Major) && !p.civics.contains("early_empire")
+        (enforce_by_landowner || p.kind == PlayerKind::Major)
+            && !p
+                .civics
+                .contains(&crate::research::membership::CivicId::EarlyEmpire)
     }) {
         return true;
     }
@@ -854,10 +858,10 @@ fn has_open_borders_with_enforcement(
         .get(owner)
         .is_some_and(|p| p.kind == PlayerKind::CityState)
         && (!enforce_by_landowner
-            && game
-                .players
-                .get(visitor)
-                .is_some_and(|p| !p.civics.contains("early_empire"))
+            && game.players.get(visitor).is_some_and(|p| {
+                !p.civics
+                    .contains(&crate::research::membership::CivicId::EarlyEmpire)
+            })
             || crate::ordinary_content::active_policy_effects(rules, game, visitor)
                 .any(|effect| effect == &crate::ordinary_content::PolicyEffect::OpenCityStates)
             || suzerain(game, owner) == Some(visitor)
@@ -1372,7 +1376,10 @@ fn start_offensive_war(
         .get(actor)
         .is_some_and(|player| player.kind == PlayerKind::Major)
         && game.players.get(target).is_some_and(|player| {
-            player.kind == PlayerKind::Major && player.civics.contains("early_empire")
+            player.kind == PlayerKind::Major
+                && player
+                    .civics
+                    .contains(&crate::research::membership::CivicId::EarlyEmpire)
         });
     start_war(
         game,
@@ -2399,10 +2406,10 @@ pub(super) fn validate_joint_war_commitment(
 ) -> Result<(), String> {
     if target == participant
         || crate::congress::emergency_peace_locked(game, participant, target)
-        || !game
-            .players
-            .get(participant)
-            .is_some_and(|p| p.civics.contains("foreign_trade"))
+        || !game.players.get(participant).is_some_and(|p| {
+            p.civics
+                .contains(&crate::research::membership::CivicId::ForeignTrade)
+        })
     {
         return Err(
             "joint war requires Foreign Trade and a third party without an emergency peace lock"
@@ -2570,7 +2577,7 @@ fn validate_casus_belli(
     let p = game.players.get(actor).unwrap();
     let q = game.players.get(target).unwrap();
     let civic = crate::civilization::complete::early_casus(game, actor, casus).or(casus.civic());
-    if civic.is_some_and(|c| !p.civics.contains(c)) {
+    if civic.is_some_and(|c| !p.civics.contains(&c)) {
         return Err("casus belli civic not researched".into());
     }
     let eligible = match casus {

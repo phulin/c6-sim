@@ -1,5 +1,6 @@
 //! Home collections for ordinary GS-style museums; exceptional loss is simulator policy.
 use super::*;
+use crate::research::membership::CivicId;
 
 const MUSEUM: BuildingKind = BuildingKind::ArchaeologicalMuseum;
 const MUSEUM_SLOT_COUNT: u8 = 3;
@@ -358,16 +359,16 @@ pub(super) fn validate_archaeologists(game: &Game) -> Vec<String> {
 
 /// Civic revelation is actor-local; physical visibility remains a separate query gate.
 pub fn site_kind_revealed(player: &Player, kind: SiteKind) -> bool {
-    player.civics.contains(kind.reveal_civic())
+    player.civics.contains(&kind.reveal_civic())
 }
 
 impl SiteKind {
     pub(super) const ALL: [Self; 2] = [Self::Antiquity, Self::Shipwreck];
 
-    pub(super) fn reveal_civic(self) -> &'static str {
+    pub(super) fn reveal_civic(self) -> CivicId {
         match self {
-            Self::Antiquity => "natural_history",
-            Self::Shipwreck => "cultural_heritage",
+            Self::Antiquity => CivicId::NaturalHistory,
+            Self::Shipwreck => CivicId::CulturalHeritage,
         }
     }
 }

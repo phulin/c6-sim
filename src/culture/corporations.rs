@@ -2,6 +2,7 @@
 use super::*;
 use crate::model::DistrictKind;
 use crate::model::ImprovementKind;
+use crate::research::membership::TechnologyId;
 #[derive(Clone, Debug, Default, Serialize, Deserialize)]
 pub struct CorporationState {
     pub enabled: bool,
@@ -80,10 +81,11 @@ pub fn can_build_industry(
         return false;
     };
     game.systems.culture.corporations.enabled
-        && game
-            .players
-            .get(actor)
-            .is_some_and(|p| p.technologies.contains("currency") && p.visible.contains(&plot))
+        && game.players.get(actor).is_some_and(|p| {
+            p.technologies
+                .contains(&crate::research::membership::TechnologyId::Currency)
+                && p.visible.contains(&plot)
+        })
         && owned(game, actor, city)
         && tile.owner == Some(actor)
         && industry_site(rules, tile)
@@ -132,10 +134,10 @@ pub fn can_create_corporation(
         .filter(|t| t.resource == Some(key))
         .count();
     game.systems.culture.corporations.enabled
-        && game
-            .players
-            .get(actor)
-            .is_some_and(|p| p.technologies.contains("economics"))
+        && game.players.get(actor).is_some_and(|p| {
+            p.technologies
+                .contains(&crate::research::membership::TechnologyId::Economics)
+        })
         && owned(game, actor, city)
         && game
             .systems
@@ -506,8 +508,16 @@ pub fn monopoly_tourism_percent(rules: &Ruleset, game: &Game, actor: PlayerId) -
 }
 pub fn install_corporation_rules(rules: &mut Ruleset) {
     for (kind, name, tech) in [
-        (ImprovementKind::Industry, "Industry", "currency"),
-        (ImprovementKind::Corporation, "Corporation", "economics"),
+        (
+            ImprovementKind::Industry,
+            "Industry",
+            TechnologyId::Currency,
+        ),
+        (
+            ImprovementKind::Corporation,
+            "Corporation",
+            TechnologyId::Economics,
+        ),
     ] {
         rules.improvements.insert(
             kind,
@@ -522,7 +532,7 @@ pub fn install_corporation_rules(rules: &mut Ruleset) {
                 workable: true,
                 name: name.into(),
                 requirements: Requirements {
-                    technology: Some(tech.into()),
+                    technology: Some(tech),
                     ..Requirements::default()
                 },
                 ..ImprovementDef::default()
@@ -536,7 +546,7 @@ pub fn install_corporation_rules(rules: &mut Ruleset) {
             cost: 50000,
             district: Some(DistrictKind::CityCenter),
             requirements: Requirements {
-                technology: Some("economics".into()),
+                technology: Some(TechnologyId::Economics),
                 ..Requirements::default()
             },
             ..ProjectDef::default()

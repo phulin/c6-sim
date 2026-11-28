@@ -1,6 +1,7 @@
 use super::*;
 use crate::model::CivilizationKind;
 use crate::model::LeaderKind;
+use crate::research::{ResearchKey, membership::TechnologyId};
 use crate::{
     Simulator,
     civilization::CivilizationSelection,
@@ -303,7 +304,7 @@ fn disclosure_requires_contact_and_directional_open_access() {
         .get_mut(TEDDY)
         .unwrap()
         .technologies
-        .insert("printing".into());
+        .insert(TechnologyId::Printing);
     assert_eq!(diplomatic_visibility(&game, TEDDY, HOJO), 2);
     assert_eq!(
         PlayerView::new(&rules, &game)
@@ -450,12 +451,21 @@ fn nationalism_completion_assigns_only_the_completing_major() {
         simulator.execute(TEDDY, wait).unwrap();
     }
 
-    assert!(grant_research(&rules, &mut simulator.game, HOJO, "steel", false).unwrap());
+    assert!(
+        grant_research(
+            &rules,
+            &mut simulator.game,
+            HOJO,
+            &ResearchKey::Technology(TechnologyId::Steel),
+            false
+        )
+        .unwrap()
+    );
     settle(&mut simulator);
     assert_eq!(simulator.game.rng, before);
     assert_eq!(hidden_agendas(&simulator.game, HOJO), &[open(Exploitative)]);
 
-    assert!(grant_research(&rules, &mut simulator.game, HOJO, NATIONALISM, true).unwrap());
+    assert!(grant_research(&rules, &mut simulator.game, HOJO, &NATIONALISM.into(), true).unwrap());
     settle(&mut simulator);
     let assignment = hidden_agendas(&simulator.game, HOJO);
     assert_eq!(assignment.len(), 2);
@@ -469,7 +479,7 @@ fn nationalism_completion_assigns_only_the_completing_major() {
     let checkpoint = simulator.snapshot_json().unwrap();
     let mut restored = Simulator::from_snapshot_json(rules.clone(), &checkpoint).unwrap();
     assert_eq!(restored.snapshot_json().unwrap(), checkpoint);
-    assert!(!grant_research(&rules, &mut restored.game, HOJO, NATIONALISM, true).unwrap());
+    assert!(!grant_research(&rules, &mut restored.game, HOJO, &NATIONALISM.into(), true).unwrap());
     let rng = restored.game.rng.clone();
     emit_game_event(
         &mut restored.game,
@@ -505,7 +515,7 @@ fn later_starts_assign_hidden_agendas_from_seeded_civics() {
         for actor in [TEDDY, HOJO] {
             let player = game.players.get(actor).unwrap();
             let assignments = hidden_agendas(&game, actor);
-            assert_eq!(player.civics.contains(NATIONALISM), grant_nationalism);
+            assert_eq!(player.civics.contains(&NATIONALISM), grant_nationalism);
             assert_eq!(assignments.len(), 1 + usize::from(grant_nationalism));
             assert_eq!(assignments[0].visibility, AgendaVisibility::Open);
             if grant_nationalism {

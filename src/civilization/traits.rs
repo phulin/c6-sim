@@ -600,8 +600,15 @@ pub(crate) fn contextual_plot_yields_for(
     {
         out += y(
             0,
-            1 + i32::from(owner.civics.contains("mercantilism"))
-                + 2 * i32::from(owner.civics.contains("conservation")),
+            1 + i32::from(
+                owner
+                    .civics
+                    .contains(&crate::research::membership::CivicId::Mercantilism),
+            ) + 2 * i32::from(
+                owner
+                    .civics
+                    .contains(&crate::research::membership::CivicId::Conservation),
+            ),
             0,
             0,
             0,
@@ -928,8 +935,13 @@ pub(crate) fn contextual_production_percent_at(
             d.requirements
                 .technology
                 .as_ref()
-                .and_then(|k| r.technologies.get(k))
-                .or_else(|| d.requirements.civic.as_ref().and_then(|k| r.civics.get(k)))
+                .and_then(|k| r.technologies.get(&(*k).into()))
+                .or_else(|| {
+                    d.requirements
+                        .civic
+                        .as_ref()
+                        .and_then(|k| r.civics.get(&(*k).into()))
+                })
                 .is_some_and(|d| {
                     matches!(d.era, Era::Medieval | Era::Renaissance | Era::Industrial)
                 })
@@ -1121,7 +1133,11 @@ pub fn plot_tourism(g: &Game, id: PlotId) -> i32 {
     let mut out = super::complete::improvement_tourism(g, id);
     if let Some(i) = p.improvement.as_ref().filter(|i| !i.pillaged) {
         match i.kind {
-            ImprovementKind::Chemamull if owner.technologies.contains("flight") => {
+            ImprovementKind::Chemamull
+                if owner
+                    .technologies
+                    .contains(&crate::research::membership::TechnologyId::Flight) =>
+            {
                 out += (i32::from(crate::geography::appeal_value(g, id).max(0)) * 3 / 4) * 100
             }
             ImprovementKind::OpenAirMuseum => out += 200 * terrain_diversity(g, p.owner.unwrap()),

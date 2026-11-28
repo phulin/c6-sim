@@ -1,9 +1,10 @@
 //! Treasury bankruptcy exercised through real EndTurn settlement.
-use c6_sim::model::{ProjectKind, ResourceKind};
 use super::owner_activation::next_activation;
 use c6_sim::model::BuildingKind;
 use c6_sim::model::DistrictKind;
+use c6_sim::model::{ProjectKind, ResourceKind};
 use c6_sim::religion::BeliefId;
+use c6_sim::research::{ResearchKey, membership::CivicId, membership::TechnologyId};
 use c6_sim::{
     engine::{Command, Simulator},
     ids::{PlayerId, PlotId, UnitId},
@@ -60,8 +61,8 @@ fn fixture() -> Simulator {
         )
         .unwrap();
         let player = sim.game.players.get_mut(owner).unwrap();
-        player.research.selected = Some("pottery".into());
-        player.civic_research.selected = Some("code_of_laws".into());
+        player.research.selected = Some(ResearchKey::Technology(TechnologyId::Pottery));
+        player.civic_research.selected = Some(ResearchKey::Civic(CivicId::CodeOfLaws));
         player.units.clear();
     }
     sim.game.units = Default::default();
@@ -734,13 +735,14 @@ fn bankruptcy_defeats_a_major_on_its_last_unit_loss_before_founding() {
         let survivor = survivor_kind.map(|kind| add(&mut sim, OWNER, kind, PlotId(1)));
         // A positive maintenance cost lets bankruptcy disband this unit.
         set_cost(&mut sim, destroyed_kind, 1000);
-        sim.game.players.get_mut(OWNER).unwrap().research.selected = Some("pottery".into());
+        sim.game.players.get_mut(OWNER).unwrap().research.selected =
+            Some(ResearchKey::Technology(TechnologyId::Pottery));
         sim.game
             .players
             .get_mut(OWNER)
             .unwrap()
             .civic_research
-            .selected = Some("code_of_laws".into());
+            .selected = Some(ResearchKey::Civic(CivicId::CodeOfLaws));
         sim.game.players.get_mut(OWNER).unwrap().gold.set_cents(0);
         // The synthetic Settler cost also applies to the rival's starting unit.
         let rival = PlayerId(1);
@@ -756,7 +758,7 @@ fn bankruptcy_defeats_a_major_on_its_last_unit_loss_before_founding() {
         assert_eq!(sim.game.active_player, rival);
         for command in [
             Command::ChooseResearch {
-                technology: "pottery".into(),
+                technology: TechnologyId::Pottery,
             },
             Command::EndTurn,
         ] {

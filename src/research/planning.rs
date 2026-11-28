@@ -2,25 +2,22 @@
 use std::{
     cmp::Reverse,
     collections::{BTreeMap, BTreeSet, BinaryHeap},
-    sync::Arc,
 };
 
 use serde::{Deserialize, Serialize};
 
-use super::membership::{CivicId, Domain, Domains, ResearchMembership, TechnologyId};
-use super::track::TrackDomain;
+use super::membership::{CivicId, TechnologyId};
 use super::{
     ResearchKey, ResearchKind, ResearchWork, full_cost, layout, remaining_work_at_price, stock,
 };
 use crate::{
-    ids::Id,
-    model::{Game, Key, Player},
+    model::{Game, Player},
     rules::Ruleset,
 };
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Step {
-    pub key: Key,
+    pub key: ResearchKey,
     /// Current price after accounting for work already invested in this item.
     pub remaining_cost: i32,
 }
@@ -98,8 +95,8 @@ fn required_order<I: Copy + Ord, P: Copy, Edges: Iterator<Item = I>>(
     (ordered.len() == nodes.len()).then_some(ordered)
 }
 
-fn key_edges(prerequisites: &[Key]) -> impl Iterator<Item = &str> {
-    prerequisites.iter().map(String::as_str)
+fn key_edges(prerequisites: &[ResearchKey]) -> impl Iterator<Item = &ResearchKey> {
+    prerequisites.iter()
 }
 
 fn disclosed_prerequisites<'a>(
@@ -107,8 +104,8 @@ fn disclosed_prerequisites<'a>(
     game: &'a Game,
     player: &Player,
     kind: ResearchKind,
-    key: &str,
-) -> Option<&'a [Key]> {
+    key: &ResearchKey,
+) -> Option<&'a [ResearchKey]> {
     if !layout::revealed(rules, game, kind, player, key) {
         return None;
     }
@@ -120,8 +117,8 @@ fn ordered_items<'a>(
     game: &'a Game,
     player: &Player,
     kind: ResearchKind,
-    destination: &'a str,
-) -> Option<Vec<&'a str>> {
+    destination: &'a ResearchKey,
+) -> Option<Vec<&'a ResearchKey>> {
     required_order(
         destination,
         |key| disclosed_prerequisites(rules, game, player, kind, key),
@@ -140,8 +137,8 @@ fn stock_path<'a>(
     rules: &Ruleset,
     game: &Game,
     kind: ResearchKind,
-    destination: &str,
-) -> Option<&'a [&'static str]> {
+    destination: &ResearchKey,
+) -> Option<&'a [ResearchKey]> {
     let graph = graphs.track(kind)?;
     let items = graph.ordered_items(destination)?;
     graph
@@ -153,7 +150,7 @@ pub(super) fn is_stock_destination(
     rules: &Ruleset,
     game: &Game,
     kind: ResearchKind,
-    destination: &str,
+    destination: &ResearchKey,
 ) -> bool {
     stock_path(
         &stock::Graphs::get(rules, game),
@@ -171,7 +168,7 @@ pub(super) fn selection_items(
     game: &Game,
     player: &Player,
     kind: ResearchKind,
-    destination: &str,
+    destination: &ResearchKey,
     compiled: Option<&Compiled>,
 ) -> Option<Schedule> {
     if let Some(compiled) = compiled {
@@ -190,20 +187,19 @@ pub(super) fn selection_with_stock_path(
     game: &Game,
     player: &Player,
     kind: ResearchKind,
-    destination: &str,
-    stock_items: Option<&[&'static str]>,
+    destination: &ResearchKey,
+    stock_items: Option<&[ResearchKey]>,
 ) -> Option<Schedule> {
-    let track = kind.track(player);
     if let Some(items) = stock_items {
         let mut scheduled = Vec::new();
         for &key in items {
-            if kind.completed(player, key) {
+            if kind.completed(player, &key) {
                 continue;
             }
-            if !layout::revealed(rules, game, kind, player, key) {
+            if !layout::revealed(rules, game, kind, player, &key) {
                 return None;
             }
-            scheduled.push(track.key(key));
+            scheduled.push(key);
         }
         return Some(Schedule {
             items: scheduled,
@@ -221,12 +217,12 @@ pub(super) fn legacy_items(
     game: &Game,
     player: &Player,
     kind: ResearchKind,
-    destination: &str,
+    destination: &ResearchKey,
 ) -> Option<Vec<ResearchKey>> {
     Some(
         ordered_items(rules, game, player, kind, destination)?
             .into_iter()
-            .map(|key| kind.track(player).key(key))
+            .copied()
             .collect(),
     )
 }
@@ -236,8 +232,8 @@ pub(super) fn next_item<'a>(
     game: &'a Game,
     player: &Player,
     kind: ResearchKind,
-    destination: &'a str,
-) -> Option<&'a str> {
+    destination: &'a ResearchKey,
+) -> Option<&'a ResearchKey> {
     ordered_items(rules, game, player, kind, destination)?
         .into_iter()
         .next()
@@ -249,17 +245,11 @@ pub(crate) fn plan(
     game: &Game,
     player: &Player,
     kind: ResearchKind,
-    destination: &str,
+    destination: &ResearchKey,
     compiled: Option<&Compiled>,
 ) -> Option<Plan> {
     let items = selection_items(rules, game, player, kind, destination, compiled)?;
-    Some(quote_items(
-        rules,
-        game,
-        player,
-        kind,
-        items.items.iter().map(|key| &**key),
-    ))
+    Some(quote_items(rules, game, player, kind, items.items.iter()))
 }
 
 pub(super) fn quote_items<'a>(
@@ -267,7 +257,7 @@ pub(super) fn quote_items<'a>(
     game: &Game,
     player: &Player,
     kind: ResearchKind,
-    items: impl Iterator<Item = &'a str>,
+    items: impl Iterator<Item = &'a ResearchKey>,
 ) -> Plan {
     let track = kind.track(player);
     let mut remaining = -i128::from(track.overflow.lattice_units());
@@ -275,7 +265,7 @@ pub(super) fn quote_items<'a>(
         .enumerate()
         .map(|(index, key)| {
             let work = if kind.completed(player, key)
-                && (index != 0 || track.selected.as_deref() != Some(key))
+                && (index != 0 || track.selected.as_ref() != Some(key))
             {
                 ResearchWork::ZERO
             } else {
@@ -284,7 +274,7 @@ pub(super) fn quote_items<'a>(
             };
             remaining += i128::from(work.lattice_units());
             Step {
-                key: key.into(),
+                key: *key,
                 remaining_cost: work.hundredths(),
             }
         })
@@ -299,21 +289,20 @@ pub(super) fn quote_items<'a>(
 /// Research definitions and persisted Future Era overlays for an exclusive decision session.
 /// Prices, completion, boosts, and visibility still come from the current game.
 pub(crate) struct Compiled {
-    technologies: IndexedTrack<TechnologyId>,
-    civics: IndexedTrack<CivicId>,
+    technologies: IndexedTrack,
+    civics: IndexedTrack,
 }
 
-struct IndexedTrack<I> {
-    domain: Arc<Domain<I>>,
-    undefined_keys: Vec<Key>,
-    nodes: Vec<Option<IndexedNode<I>>>,
-    dependents: Vec<Vec<I>>,
-    stock_paths: Vec<Option<Vec<I>>>,
+struct IndexedTrack {
+    keys: Vec<ResearchKey>,
+    nodes: Vec<Option<IndexedNode>>,
+    dependents: Vec<Vec<ResearchKey>>,
+    stock_paths: Vec<Option<Vec<ResearchKey>>>,
 }
 
-struct IndexedNode<I> {
+struct IndexedNode {
     future: bool,
-    prerequisites: Vec<I>,
+    prerequisites: Vec<ResearchKey>,
 }
 
 #[derive(Clone, Copy)]
@@ -326,48 +315,37 @@ enum Visit {
 
 impl Compiled {
     pub(crate) fn new(rules: &Ruleset, game: &Game) -> Self {
-        let domains = Domains::new(rules);
         let graphs = stock::Graphs::get(rules, game);
         Self {
             technologies: IndexedTrack::new(
                 rules,
                 game,
                 ResearchKind::Technology,
-                domains.technologies,
+                TechnologyId::ALL
+                    .iter()
+                    .copied()
+                    .map(ResearchKey::Technology)
+                    .collect(),
                 &graphs,
             ),
-            civics: IndexedTrack::new(rules, game, ResearchKind::Civic, domains.civics, &graphs),
+            civics: IndexedTrack::new(
+                rules,
+                game,
+                ResearchKind::Civic,
+                CivicId::ALL
+                    .iter()
+                    .copied()
+                    .map(ResearchKey::Civic)
+                    .collect(),
+                &graphs,
+            ),
         }
     }
 
-    pub(crate) fn domains(&self) -> Domains {
-        Domains {
-            technologies: Arc::clone(&self.technologies.domain),
-            civics: Arc::clone(&self.civics.domain),
-        }
-    }
-
-    pub(crate) fn bind_membership(&self, game: &mut Game) {
-        let technology_domain = TrackDomain::Technology(Arc::clone(&self.technologies.domain));
-        let civic_domain = TrackDomain::Civic(Arc::clone(&self.civics.domain));
-        for (_, player) in game.players.iter_mut() {
-            player.technologies.bind(&self.technologies.domain);
-            player.civics.bind(&self.civics.domain);
-            player.boosted_techs.bind(&self.technologies.domain);
-            player.boosted_civics.bind(&self.civics.domain);
-            player.research.bind(&technology_domain);
-            player.civic_research.bind(&civic_domain);
-        }
-    }
-
-    pub(crate) fn unbind_membership(game: &mut Game) {
-        for (_, player) in game.players.iter_mut() {
-            player.technologies.unbind();
-            player.civics.unbind();
-            player.boosted_techs.unbind();
-            player.boosted_civics.unbind();
-            player.research.unbind();
-            player.civic_research.unbind();
+    fn track(&self, kind: ResearchKind) -> &IndexedTrack {
+        match kind {
+            ResearchKind::Technology => &self.technologies,
+            ResearchKind::Civic => &self.civics,
         }
     }
 
@@ -377,190 +355,112 @@ impl Compiled {
         kind: ResearchKind,
         destination: &ResearchKey,
     ) -> Option<ResearchKey> {
-        match kind {
-            ResearchKind::Technology => {
-                let track = &self.technologies;
-                let id = destination.technology_id(&track.domain)?;
-                let next = track.next_item(&player.technologies, &player.boosted_techs, id)?;
-                Some(ResearchKey::technology(&track.domain, next))
-            }
-            ResearchKind::Civic => {
-                let track = &self.civics;
-                let id = destination.civic_id(&track.domain)?;
-                let next = track.next_item(&player.civics, &player.boosted_civics, id)?;
-                Some(ResearchKey::civic(&track.domain, next))
-            }
-        }
+        self.track(kind)
+            .visit_order(player, kind, *destination, |_| {})
     }
 
     pub(super) fn selection_items(
         &self,
         player: &Player,
         kind: ResearchKind,
-        destination: &str,
+        destination: &ResearchKey,
     ) -> Option<Schedule> {
-        match kind {
-            ResearchKind::Technology => {
-                let track = &self.technologies;
-                track.selection_items(
-                    &player.technologies,
-                    &player.boosted_techs,
-                    track.domain.id(destination)?,
-                    |id| ResearchKey::technology(&track.domain, id),
-                )
-            }
-            ResearchKind::Civic => {
-                let track = &self.civics;
-                track.selection_items(
-                    &player.civics,
-                    &player.boosted_civics,
-                    track.domain.id(destination)?,
-                    |id| ResearchKey::civic(&track.domain, id),
-                )
-            }
-        }
+        self.track(kind).selection_items(player, kind, *destination)
     }
 
-    pub(super) fn direct_candidates(&self, player: &Player, kind: ResearchKind) -> Vec<&str> {
+    pub(super) fn direct_candidates(
+        &self,
+        player: &Player,
+        kind: ResearchKind,
+    ) -> Vec<&ResearchKey> {
         let track = kind.track(player);
         let selected = track
             .selected
-            .as_deref()
+            .as_ref()
             .filter(|_| track.queue.as_ref().is_none_or(Vec::is_empty));
         let repeatable = (track.additional_completions < u32::MAX).then_some(kind.repeatable_key());
-        match kind {
-            ResearchKind::Technology => {
-                self.technologies
-                    .direct_candidates(&player.technologies, selected, repeatable)
-            }
-            ResearchKind::Civic => {
-                self.civics
-                    .direct_candidates(&player.civics, selected, repeatable)
-            }
-        }
+        self.track(kind)
+            .direct_candidates(player, kind, selected, repeatable)
     }
 
-    pub(super) fn reachable_destinations(&self, player: &Player, kind: ResearchKind) -> Vec<&str> {
-        match kind {
-            ResearchKind::Technology => self
-                .technologies
-                .reachable_destinations(&player.technologies, &player.boosted_techs),
-            ResearchKind::Civic => self
-                .civics
-                .reachable_destinations(&player.civics, &player.boosted_civics),
-        }
+    pub(super) fn reachable_destinations(
+        &self,
+        player: &Player,
+        kind: ResearchKind,
+    ) -> Vec<&ResearchKey> {
+        self.track(kind).reachable_destinations(player, kind)
     }
 }
 
-impl<I: Id> IndexedTrack<I> {
+impl IndexedTrack {
     fn new(
         rules: &Ruleset,
         game: &Game,
         kind: ResearchKind,
-        domain: Arc<Domain<I>>,
+        keys: Vec<ResearchKey>,
         graphs: &stock::Graphs,
     ) -> Self {
-        let definitions = kind.definitions(rules);
-        // Only definitions can enter the ready queue. Their lexical order
-        // sets priority, while undefined prerequisites get their own IDs.
-        let mut undefined = BTreeMap::new();
-        let mut undefined_keys = Vec::new();
-        let mut dependents = vec![Vec::new(); definitions.len()];
-        let nodes = definitions
+        let mut dependents = vec![Vec::new(); keys.len()];
+        let nodes = keys
             .iter()
-            .enumerate()
-            .map(|(index, (key, definition))| {
-                let node = layout::resolve_definition(rules, game, kind, key, definition)?;
-                let id = I::from_index(index);
-                let in_future_layout = node.layer.is_some();
-                let prerequisites = node
+            .map(|&key| {
+                let node = layout::resolve(rules, game, kind, &key)?;
+                if node
                     .prerequisites
                     .iter()
-                    .map(|parent| match domain.id(parent) {
-                        Some(parent) => {
-                            dependents[parent.index()].push(id);
-                            parent
-                        }
-                        None => *undefined.entry(parent).or_insert_with(|| {
-                            let id = I::from_index(definitions.len() + undefined_keys.len());
-                            undefined_keys.push(parent.clone());
-                            id
-                        }),
-                    })
-                    .collect();
+                    .any(|parent| parent.kind() != kind)
+                {
+                    return None;
+                }
+                for parent in node.prerequisites {
+                    dependents[parent.index()].push(key);
+                }
                 Some(IndexedNode {
-                    future: in_future_layout,
-                    prerequisites,
+                    future: node.layer.is_some(),
+                    prerequisites: node.prerequisites.to_vec(),
                 })
             })
             .collect();
-        // Rules and the generated layout are fixed for the decision session.
-        // Validate each stock route once, including routes through edited rules.
         let stock_paths = graphs.track(kind).map_or_else(Vec::new, |graph| {
-            let matches: Vec<_> = domain
-                .keys()
+            let matches: Vec<_> = keys
                 .iter()
-                .map(|key| {
-                    graph.ordered_items(key).is_some()
-                        && graph.matches_path(rules, game, kind, &[key.as_str()])
-                })
+                .map(|key| graph.matches_path(rules, game, kind, &[*key]))
                 .collect();
-            domain
-                .keys()
-                .iter()
+            keys.iter()
                 .map(|key| {
-                    graph
-                        .ordered_items(key)?
-                        .iter()
-                        .map(|&key| domain.id(key).filter(|id| matches[id.index()]))
-                        .collect()
+                    let path = graph.ordered_items(key)?;
+                    path.iter()
+                        .all(|key| matches[key.index()])
+                        .then(|| path.to_vec())
                 })
                 .collect()
         });
         Self {
-            domain,
-            undefined_keys,
+            keys,
             nodes,
             dependents,
             stock_paths,
         }
     }
 
-    fn key(&self, id: I) -> &str {
-        let index = id.index();
-        self.domain.keys().get(index).map_or_else(
-            || self.undefined_keys[index - self.nodes.len()].as_str(),
-            String::as_str,
-        )
-    }
-
-    fn next_item(
-        &self,
-        completed: &ResearchMembership<I>,
-        boosted: &ResearchMembership<I>,
-        destination: I,
-    ) -> Option<I> {
-        self.visit_order(completed, boosted, destination, |_| {})
-    }
-
     fn selection_items(
         &self,
-        completed: &ResearchMembership<I>,
-        boosted: &ResearchMembership<I>,
-        destination: I,
-        key: impl Fn(I) -> ResearchKey,
+        player: &Player,
+        kind: ResearchKind,
+        destination: ResearchKey,
     ) -> Option<Schedule> {
+        if destination.kind() != kind {
+            return None;
+        }
         let mut items = Vec::new();
         let Some(Some(path)) = self.stock_paths.get(destination.index()) else {
-            self.visit_order(completed, boosted, destination, |id| items.push(key(id)))?;
+            self.visit_order(player, kind, destination, |id| items.push(id))?;
             return Some(Schedule {
                 items,
                 stock: false,
             });
         };
-        let completed = completed.lookup(&self.domain);
-        let boosted = boosted.lookup(&self.domain);
-        let is_completed = |id| completed.contains(id, || self.key(id));
+        let is_completed = |id| kind.completed(player, &id);
         if is_completed(destination) {
             return None;
         }
@@ -572,27 +472,28 @@ impl<I: Id> IndexedTrack<I> {
                 .as_ref()
                 .expect("validated stock node");
             if node.future
-                && !boosted.contains(id, || self.key(id))
+                && !kind.boosted(player, &id)
                 && !node.prerequisites.iter().copied().all(is_completed)
             {
                 return None;
             }
-            items.push(key(id));
+            items.push(id);
         }
         Some(Schedule { items, stock: true })
     }
 
     fn visit_order(
         &self,
-        completed: &ResearchMembership<I>,
-        boosted: &ResearchMembership<I>,
-        destination: I,
-        mut visit: impl FnMut(I),
-    ) -> Option<I> {
+        player: &Player,
+        kind: ResearchKind,
+        destination: ResearchKey,
+        mut visit: impl FnMut(ResearchKey),
+    ) -> Option<ResearchKey> {
+        if destination.kind() != kind {
+            return None;
+        }
         let node = self.nodes.get(destination.index())?.as_ref()?;
-        let completed = completed.lookup(&self.domain);
-        let boosted = boosted.lookup(&self.domain);
-        let is_completed = |id| completed.contains(id, || self.key(id));
+        let is_completed = |id| kind.completed(player, &id);
         if is_completed(destination) {
             return None;
         }
@@ -600,7 +501,7 @@ impl<I: Id> IndexedTrack<I> {
             visit(destination);
             return Some(destination);
         }
-        if node.future && !boosted.contains(destination, || self.key(destination)) {
+        if node.future && !kind.boosted(player, &destination) {
             // An unboosted Future Era destination is disclosed only when
             // its entire immediate prerequisite list is already complete.
             return node
@@ -613,7 +514,7 @@ impl<I: Id> IndexedTrack<I> {
                 });
         }
 
-        let mut visits = vec![Visit::Unseen; self.nodes.len() + self.undefined_keys.len()];
+        let mut visits = vec![Visit::Unseen; self.nodes.len()];
         visits[destination.index()] = Visit::Queued;
         let mut pending = vec![destination];
         let mut ready = BinaryHeap::new();
@@ -635,7 +536,7 @@ impl<I: Id> IndexedTrack<I> {
             }
             if count == 0 {
                 ready.push(Reverse(id));
-            } else if node.future && !boosted.contains(id, || self.key(id)) {
+            } else if node.future && !kind.boosted(player, &id) {
                 return None;
             }
             visits[id.index()] = Visit::Pending(count);
@@ -661,44 +562,36 @@ impl<I: Id> IndexedTrack<I> {
 
     fn direct_candidates(
         &self,
-        completed: &ResearchMembership<I>,
-        selected: Option<&str>,
-        repeatable: Option<&str>,
-    ) -> Vec<&str> {
-        let selected = selected.and_then(|key| self.domain.id(key));
-        let repeatable = repeatable.and_then(|key| self.domain.id(key));
-        let completed = completed.lookup(&self.domain);
-        let is_completed = |id| completed.contains(id, || self.key(id));
+        player: &Player,
+        kind: ResearchKind,
+        selected: Option<&ResearchKey>,
+        repeatable: Option<&ResearchKey>,
+    ) -> Vec<&ResearchKey> {
+        let is_completed = |id| kind.completed(player, &id);
 
         self.nodes
             .iter()
             .enumerate()
             .filter_map(|(index, node)| {
                 let node = node.as_ref()?;
-                let id = I::from_index(index);
-                (Some(id) != selected
-                    && (Some(id) == repeatable || !is_completed(id))
+                let id = self.keys[index];
+                (Some(&id) != selected
+                    && (Some(&id) == repeatable || !is_completed(id))
                     && node.prerequisites.iter().copied().all(is_completed))
-                .then(|| self.key(id))
+                .then(|| &self.keys[index])
             })
             .collect()
     }
 
-    fn reachability(
-        &self,
-        completed: &ResearchMembership<I>,
-        boosted: &ResearchMembership<I>,
-    ) -> Vec<Option<usize>> {
-        let completed = completed.lookup(&self.domain);
-        let boosted = boosted.lookup(&self.domain);
-        let unfinished = |id: I| !completed.contains(id, || self.key(id));
+    fn reachability(&self, player: &Player, kind: ResearchKind) -> Vec<Option<usize>> {
+        let unfinished = |id: ResearchKey| !kind.completed(player, &id);
         let mut ready = Vec::new();
         let mut prerequisites_left: Vec<_> = self
             .nodes
             .iter()
             .enumerate()
             .map(|(index, node)| {
-                let id = I::from_index(index);
+                let id = self.keys[index];
                 let node = node.as_ref().filter(|_| unfinished(id))?;
                 let count = node
                     .prerequisites
@@ -707,7 +600,7 @@ impl<I: Id> IndexedTrack<I> {
                     .count();
                 if count == 0 {
                     ready.push(id);
-                } else if node.future && !boosted.contains(id, || self.key(id)) {
+                } else if node.future && !kind.boosted(player, &id) {
                     return None;
                 }
                 Some(count)
@@ -726,16 +619,12 @@ impl<I: Id> IndexedTrack<I> {
         prerequisites_left
     }
 
-    fn reachable_destinations(
-        &self,
-        completed: &ResearchMembership<I>,
-        boosted: &ResearchMembership<I>,
-    ) -> Vec<&str> {
-        self.reachability(completed, boosted)
+    fn reachable_destinations(&self, player: &Player, kind: ResearchKind) -> Vec<&ResearchKey> {
+        self.reachability(player, kind)
             .into_iter()
             .enumerate()
             .filter(|&(_, count)| count == Some(0))
-            .map(|(index, _)| self.domain.keys()[index].as_str())
+            .map(|(index, _)| &self.keys[index])
             .collect()
     }
 }
@@ -745,8 +634,8 @@ pub(super) fn reachable_destinations<'a>(
     game: &'a Game,
     player: &Player,
     kind: ResearchKind,
-) -> Vec<&'a str> {
-    let unfinished = |key: &str| !kind.completed(player, key);
+) -> Vec<&'a ResearchKey> {
+    let unfinished = |key: &ResearchKey| !kind.completed(player, key);
     let disclosed: Vec<_> = kind
         .definitions(rules)
         .iter()
@@ -762,7 +651,7 @@ pub(super) fn reachable_destinations<'a>(
             {
                 return None;
             }
-            Some((key.as_str(), resolved.prerequisites))
+            Some((key, resolved.prerequisites))
         })
         .collect();
 
@@ -775,9 +664,7 @@ pub(super) fn reachable_destinations<'a>(
         for prerequisite in prerequisites.iter().filter(|p| unfinished(p)) {
             prerequisites_left[index] += 1;
             // An unfinished hidden or undefined prerequisite never clears.
-            if let Ok(parent) =
-                disclosed.binary_search_by_key(&prerequisite.as_str(), |(key, _)| *key)
-            {
+            if let Ok(parent) = disclosed.binary_search_by_key(&prerequisite, |(key, _)| *key) {
                 dependents[parent].push(index);
             }
         }
@@ -829,20 +716,28 @@ mod tests {
         let mut named = stock_game(&rules);
         let actor = named.active_player;
         let player = named.players.get_mut(actor).unwrap();
-        player.research.investments.insert("pottery".into(), 17);
+        player
+            .research
+            .investments
+            .insert(ResearchKey::Technology(TechnologyId::Pottery), 17);
         player.research.overflow = 13.into();
         player
             .civic_research
             .investments
-            .insert("code_of_laws".into(), 19);
+            .insert(ResearchKey::Civic(CivicId::CodeOfLaws), 19);
         player.civic_research.overflow = 11.into();
         let mut bound = named.clone();
         let compiled = Compiled::new(&rules, &bound);
-        compiled.bind_membership(&mut bound);
 
         for (kind, destination) in [
-            (ResearchKind::Technology, "writing"),
-            (ResearchKind::Civic, "craftsmanship"),
+            (
+                ResearchKind::Technology,
+                &ResearchKey::Technology(TechnologyId::Writing),
+            ),
+            (
+                ResearchKind::Civic,
+                &ResearchKey::Civic(CivicId::Craftsmanship),
+            ),
         ] {
             for key in kind.definitions(&rules).keys() {
                 assert_eq!(
@@ -889,11 +784,14 @@ mod tests {
         let mut rules = Ruleset::stock();
         let mut game = stock_game(&rules);
         // An authored cost edit disqualifies every stock path through Pottery.
-        rules.technologies.get_mut("pottery").unwrap().cost += 100;
+        rules
+            .technologies
+            .get_mut(&ResearchKey::Technology(TechnologyId::Pottery))
+            .unwrap()
+            .cost += 100;
         let compiled = Compiled::new(&rules, &game);
-        compiled.bind_membership(&mut game);
         let mut player = game.players.get(game.active_player).unwrap().clone();
-        let compare = |player: &Player, key: &str| {
+        let compare = |player: &Player, key: &ResearchKey| {
             let named = selection_items(&rules, &game, player, Technology, key, None);
             let dense = selection_items(&rules, &game, player, Technology, key, Some(&compiled));
             assert_eq!(
@@ -903,10 +801,22 @@ mod tests {
             );
             dense
         };
-        assert!(!compare(&player, "writing").unwrap().stock);
-        assert!(compare(&player, "mining").unwrap().stock);
-        player.technologies.insert("pottery".into());
-        assert!(!compare(&player, "writing").unwrap().stock);
+        assert!(
+            !compare(&player, &ResearchKey::Technology(TechnologyId::Writing))
+                .unwrap()
+                .stock
+        );
+        assert!(
+            compare(&player, &ResearchKey::Technology(TechnologyId::Mining))
+                .unwrap()
+                .stock
+        );
+        player.technologies.insert(TechnologyId::Pottery);
+        assert!(
+            !compare(&player, &ResearchKey::Technology(TechnologyId::Writing))
+                .unwrap()
+                .stock
+        );
     }
 
     #[test]
@@ -916,7 +826,6 @@ mod tests {
         let rules = Ruleset::stock();
         let mut game = stock_game(&rules);
         let compiled = Compiled::new(&rules, &game);
-        compiled.bind_membership(&mut game);
         let mut player = game.players.get(game.active_player).unwrap().clone();
         let future = &game.research_layout.technologies;
         let (destination, missing) = future
@@ -939,130 +848,150 @@ mod tests {
         };
         for key in rules.technologies.keys() {
             if key != destination && key != missing {
-                player.technologies.insert(key.clone());
+                player.technologies.insert(key.technology().unwrap());
             }
         }
         assert!(check_future(&player).is_none());
-        player.boosted_techs.insert(destination.clone());
+        player
+            .boosted_techs
+            .insert(destination.technology().unwrap());
         assert!(check_future(&player).unwrap().1);
-        player.boosted_techs.remove(destination);
-        player.technologies.insert(missing.clone());
+        player
+            .boosted_techs
+            .remove(&destination.technology().unwrap());
+        player.technologies.insert(missing.technology().unwrap());
         assert!(check_future(&player).unwrap().1);
-        player.technologies.insert(destination.clone());
+        player
+            .technologies
+            .insert(destination.technology().unwrap());
         assert!(check_future(&player).is_none());
     }
 
     #[test]
-    fn compiled_membership_uses_current_owner_and_keeps_unresolved_prerequisites() {
+    fn compiled_planning_uses_current_owner_and_keeps_uninstalled_prerequisites() {
         use ResearchKind::{Civic, Technology};
 
         let mut rules = Ruleset::stock();
         let mut game = stock_game(&rules);
-        rules.technologies.get_mut("pottery").unwrap().prerequisites = [
-            "foreign_prerequisite",
-            "mining",
-            "animal_husbandry",
-            "mining",
+        rules
+            .technologies
+            .get_mut(&ResearchKey::Technology(TechnologyId::Pottery))
+            .unwrap()
+            .prerequisites = [
+            ResearchKey::Technology(TechnologyId::Sailing),
+            ResearchKey::Technology(TechnologyId::Mining),
+            ResearchKey::Technology(TechnologyId::AnimalHusbandry),
+            ResearchKey::Technology(TechnologyId::Mining),
         ]
-        .map(Key::from)
         .into();
-        rules.technologies.get_mut("writing").unwrap().prerequisites =
-            ["offworld_mission", "pottery"].map(Key::from).into();
-        game.research_layout.technologies.remove("offworld_mission");
+        rules
+            .technologies
+            .get_mut(&ResearchKey::Technology(TechnologyId::Writing))
+            .unwrap()
+            .prerequisites = [
+            ResearchKey::Technology(TechnologyId::OffworldMission),
+            ResearchKey::Technology(TechnologyId::Pottery),
+        ]
+        .into();
+        let uninstalled_technology = ResearchKey::Technology(TechnologyId::Sailing);
+        let uninstalled_civic = ResearchKey::Civic(CivicId::MilitaryTradition);
+        rules.technologies.remove(&uninstalled_technology);
+        rules.civics.remove(&uninstalled_civic);
+        game.research_layout
+            .technologies
+            .remove(&ResearchKey::Technology(TechnologyId::OffworldMission));
         game.research_layout
             .civics
-            .get_mut("future_civic")
+            .get_mut(&ResearchKey::Civic(CivicId::FutureCivic))
             .unwrap()
-            .prerequisites = ["code_of_laws", "foreign_prerequisite"]
-            .map(Key::from)
-            .into();
+            .prerequisites = [ResearchKey::Civic(CivicId::CodeOfLaws), uninstalled_civic].into();
 
         let compiled = Compiled::new(&rules, &game);
-        compiled.bind_membership(&mut game);
         let mut player = game.players.get(game.active_player).unwrap().clone();
-        let check = |player: &Player, expected: [Option<&str>; 3]| {
-            let mut named = player.clone();
-            named.technologies.unbind();
-            named.civics.unbind();
-            named.boosted_techs.unbind();
-            named.boosted_civics.unbind();
+        let check = |player: &Player, expected: [Option<&ResearchKey>; 3]| {
             for ((kind, key), expected) in [
-                (Technology, "pottery"),
-                (Technology, "writing"),
-                (Civic, "future_civic"),
+                (Technology, &ResearchKey::Technology(TechnologyId::Pottery)),
+                (Technology, &ResearchKey::Technology(TechnologyId::Writing)),
+                (Civic, &ResearchKey::Civic(CivicId::FutureCivic)),
             ]
             .into_iter()
             .zip(expected)
             {
                 assert_eq!(
-                    compiled
-                        .destination_step(player, kind, &kind.track(player).key(key))
-                        .as_deref(),
+                    compiled.destination_step(player, kind, key).as_ref(),
                     expected
                 );
-                assert_eq!(next_item(&rules, &game, &named, kind, key), expected);
+                assert_eq!(next_item(&rules, &game, player, kind, key), expected);
                 let quote = plan(&rules, &game, player, kind, key, Some(&compiled));
-                assert_eq!(quote, plan(&rules, &game, &named, kind, key, None));
+                assert_eq!(quote, plan(&rules, &game, player, kind, key, None));
                 assert_eq!(
                     quote
                         .and_then(|plan| plan.steps.into_iter().next())
                         .as_ref()
-                        .map(|step| step.key.as_str()),
+                        .map(|step| &step.key),
                     expected,
                 );
             }
         };
 
         check(&player, [None; 3]);
-        player.boosted_civics.insert("future_civic".into());
-        player.boosted_civics.insert("foreign_inspiration".into());
-        let future = compiled.civics.domain.id("future_civic").unwrap();
-        assert!(
-            player
-                .boosted_civics
-                .lookup(&compiled.civics.domain)
-                .contains(future, || panic!("known ID"))
+        player.boosted_civics.insert(CivicId::FutureCivic);
+        player.technologies.insert(TechnologyId::Sailing);
+        check(
+            &player,
+            [
+                Some(&ResearchKey::Technology(TechnologyId::AnimalHusbandry)),
+                None,
+                None,
+            ],
         );
-        player.technologies.insert("foreign_prerequisite".into());
-        check(&player, [Some("animal_husbandry"), None, None]);
         assert!(
             plan(
                 &rules,
                 &game,
                 &player,
                 Technology,
-                "pottery",
+                &ResearchKey::Technology(TechnologyId::Pottery),
                 Some(&compiled)
             )
             .unwrap()
             .steps
             .iter()
-            .map(|step| step.key.as_str())
-            .eq(["animal_husbandry", "mining", "pottery"])
+            .map(|step| &step.key)
+            .copied()
+            .eq([
+                ResearchKey::Technology(TechnologyId::AnimalHusbandry),
+                ResearchKey::Technology(TechnologyId::Mining),
+                ResearchKey::Technology(TechnologyId::Pottery)
+            ])
         );
 
-        player.technologies.insert("offworld_mission".into());
-        player.civics.insert("foreign_prerequisite".into());
+        player.technologies.insert(TechnologyId::OffworldMission);
+        player.civics.insert(CivicId::MilitaryTradition);
         check(
             &player,
             [
-                Some("animal_husbandry"),
-                Some("animal_husbandry"),
-                Some("code_of_laws"),
+                Some(&ResearchKey::Technology(TechnologyId::AnimalHusbandry)),
+                Some(&ResearchKey::Technology(TechnologyId::AnimalHusbandry)),
+                Some(&ResearchKey::Civic(CivicId::CodeOfLaws)),
             ],
         );
-        player.boosted_civics.remove("future_civic");
-        check(
-            &player,
-            [Some("animal_husbandry"), Some("animal_husbandry"), None],
-        );
-        player.civics.insert("code_of_laws".into());
+        player.boosted_civics.remove(&CivicId::FutureCivic);
         check(
             &player,
             [
-                Some("animal_husbandry"),
-                Some("animal_husbandry"),
-                Some("future_civic"),
+                Some(&ResearchKey::Technology(TechnologyId::AnimalHusbandry)),
+                Some(&ResearchKey::Technology(TechnologyId::AnimalHusbandry)),
+                None,
+            ],
+        );
+        player.civics.insert(CivicId::CodeOfLaws);
+        check(
+            &player,
+            [
+                Some(&ResearchKey::Technology(TechnologyId::AnimalHusbandry)),
+                Some(&ResearchKey::Technology(TechnologyId::AnimalHusbandry)),
+                Some(&ResearchKey::Civic(CivicId::FutureCivic)),
             ],
         );
     }
@@ -1071,9 +1000,20 @@ mod tests {
     fn compiled_destination_rejects_a_cycle_with_an_initially_ready_item() {
         let mut rules = Ruleset::stock();
         let game = stock_game(&rules);
-        rules.technologies.get_mut("pottery").unwrap().prerequisites =
-            ["animal_husbandry", "mining"].map(Key::from).into();
-        rules.technologies.get_mut("mining").unwrap().prerequisites = vec!["pottery".into()];
+        rules
+            .technologies
+            .get_mut(&ResearchKey::Technology(TechnologyId::Pottery))
+            .unwrap()
+            .prerequisites = [
+            ResearchKey::Technology(TechnologyId::AnimalHusbandry),
+            ResearchKey::Technology(TechnologyId::Mining),
+        ]
+        .into();
+        rules
+            .technologies
+            .get_mut(&ResearchKey::Technology(TechnologyId::Mining))
+            .unwrap()
+            .prerequisites = vec![ResearchKey::Technology(TechnologyId::Pottery)];
 
         let compiled = Compiled::new(&rules, &game);
         let player = game.players.get(game.active_player).unwrap();
@@ -1083,7 +1023,7 @@ mod tests {
                 &game,
                 player,
                 ResearchKind::Technology,
-                "pottery",
+                &ResearchKey::Technology(TechnologyId::Pottery),
                 None
             )
             .is_none()
@@ -1094,15 +1034,19 @@ mod tests {
                 &game,
                 player,
                 ResearchKind::Technology,
-                "pottery",
+                &ResearchKey::Technology(TechnologyId::Pottery),
                 Some(&compiled)
             )
             .is_none()
         );
         assert_eq!(
             compiled
-                .destination_step(player, ResearchKind::Technology, &"pottery".into())
-                .as_deref(),
+                .destination_step(
+                    player,
+                    ResearchKind::Technology,
+                    &ResearchKey::Technology(TechnologyId::Pottery)
+                )
+                .as_ref(),
             None
         );
     }

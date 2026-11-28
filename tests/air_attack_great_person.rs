@@ -1,4 +1,5 @@
 use c6_sim::model::DistrictKind;
+use c6_sim::research::membership::TechnologyId;
 #[path = "support/owner_activation.rs"]
 mod owner_activation;
 
@@ -236,7 +237,7 @@ impl Fixture {
             .get_mut(DEFENDER)
             .unwrap()
             .technologies
-            .extend(["siege_tactics".into(), "flight".into()]);
+            .extend([TechnologyId::SiegeTactics, TechnologyId::Flight]);
         let build_airstrip = tactics::Command::Engineer {
             unit: engineer,
             work: EngineerWork::Airstrip,

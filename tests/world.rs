@@ -1,5 +1,6 @@
 use c6_sim::model::BuildingKind;
 use c6_sim::model::{DistrictKind, WonderKind};
+use c6_sim::research::{ResearchKey, membership::CivicId, membership::TechnologyId};
 use c6_sim::{
     Command, Simulator,
     content::stock_ruleset,
@@ -184,7 +185,7 @@ fn ancient_starts_have_opening_units_and_city_states_found_on_their_turn() {
         for actor in (0..4).map(PlayerId) {
             for command in [
                 Command::ChooseResearch {
-                    technology: "pottery".into(),
+                    technology: TechnologyId::Pottery,
                 },
                 Command::EndTurn,
             ] {
@@ -347,7 +348,7 @@ fn derived_economy_obeys_catalog_and_active_modifiers() {
         .get_mut(owner)
         .unwrap()
         .civics
-        .insert("code_of_laws".into());
+        .insert(CivicId::CodeOfLaws);
     // The stock City-State Production modifier halves Urban Planning's raw bonus.
     assert_eq!(
         query::city_yields(&rules, &game, city).production,
@@ -398,11 +399,29 @@ fn derived_economy_obeys_catalog_and_active_modifiers() {
         .buildings
         .set_pillaged(BuildingKind::RenaissanceWalls, true);
     assert_eq!(query::housing(&rules, &game, city), housing + 2);
-    assert!(query::can_research(&rules, &game, owner, "pottery", false));
-    assert!(!query::can_research(&rules, &game, owner, "writing", false));
+    assert!(query::can_research(
+        &rules,
+        &game,
+        owner,
+        &ResearchKey::Technology(TechnologyId::Pottery),
+        false
+    ));
+    assert!(!query::can_research(
+        &rules,
+        &game,
+        owner,
+        &ResearchKey::Technology(TechnologyId::Writing),
+        false
+    ));
     let player = game.players.get_mut(owner).unwrap();
-    player.technologies.insert("pottery".into());
-    assert!(query::can_research(&rules, &game, owner, "writing", false));
+    player.technologies.insert(TechnologyId::Pottery);
+    assert!(query::can_research(
+        &rules,
+        &game,
+        owner,
+        &ResearchKey::Technology(TechnologyId::Writing),
+        false
+    ));
 }
 
 #[test]
@@ -510,7 +529,7 @@ fn trade_capacity_applies_global_and_active_local_sources_once() {
         .get_mut(owner)
         .unwrap()
         .civics
-        .insert("foreign_trade".into());
+        .insert(CivicId::ForeignTrade);
     assert_eq!(query::trade_capacity(&rules, &game, owner), 1);
     // A synthetic global modifier isolates accumulation from named policy balance.
     game.players
@@ -619,7 +638,7 @@ fn trade_capacity_applies_global_and_active_local_sources_once() {
         .modifiers
         .push(Modifier {
             target: Target::Player,
-            condition: Condition::HasTechnology("pottery".into()),
+            condition: Condition::HasTechnology(TechnologyId::Pottery),
             effect: Effect::TradeCapacity(3),
         });
     assert_eq!(query::trade_capacity(&rules, &game, owner), 1);
@@ -627,7 +646,7 @@ fn trade_capacity_applies_global_and_active_local_sources_once() {
         .get_mut(owner)
         .unwrap()
         .technologies
-        .insert("pottery".into());
+        .insert(TechnologyId::Pottery);
     assert_eq!(query::trade_capacity(&rules, &game, owner), 4);
 }
 

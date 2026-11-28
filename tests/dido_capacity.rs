@@ -3,6 +3,7 @@ use c6_sim::model::BuildingKind;
 use c6_sim::model::CivilizationKind;
 use c6_sim::model::DistrictKind;
 use c6_sim::model::LeaderKind;
+use c6_sim::research::membership::CivicId;
 use c6_sim::{
     civilization::{self, UniqueDistrict},
     engine,
@@ -49,12 +50,12 @@ fn fixture() -> (Ruleset, Game, Vec<CityId>, DistrictId) {
     }
     for (_, p) in game.players.iter_mut() {
         p.units.clear();
-        p.civics.insert("foreign_trade".into());
+        p.civics.insert(CivicId::ForeignTrade);
     }
     game.players.get_mut(ACTOR).unwrap().civics.extend([
-        "state_workforce".into(),
-        "political_philosophy".into(),
-        "democracy".into(),
+        CivicId::StateWorkforce,
+        CivicId::PoliticalPhilosophy,
+        CivicId::Democracy,
     ]);
     let mut cities = Vec::new();
     for plot in [

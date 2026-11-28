@@ -1,4 +1,5 @@
 use c6_sim::model::ImprovementKind;
+use c6_sim::research::membership::CivicId;
 #[path = "support/policy_configuration.rs"]
 mod configuration_fixture;
 #[path = "support/legacy_fortifications.rs"]
@@ -103,7 +104,16 @@ fn improvement_repair_checks_charges_territory_drought_and_coastal_flooding() {
     let city_state_minor_envoys = (Some(city_state), 2);
     let city_state_suzerain = (Some(city_state), 3);
     let cases = [
-        ("builder", 1, 1, home, ImprovementKind::Farm, false, false, true),
+        (
+            "builder",
+            1,
+            1,
+            home,
+            ImprovementKind::Farm,
+            false,
+            false,
+            true,
+        ),
         (
             "military_engineer",
             0,
@@ -114,9 +124,36 @@ fn improvement_repair_checks_charges_territory_drought_and_coastal_flooding() {
             false,
             false,
         ),
-        ("legion", 1, 0, neutral, ImprovementKind::Farm, false, false, false),
-        ("legion", 1, 1, neutral, ImprovementKind::Farm, false, false, true),
-        ("toa", 1, 1, (Some(rival), 0), ImprovementKind::Farm, false, false, false),
+        (
+            "legion",
+            1,
+            0,
+            neutral,
+            ImprovementKind::Farm,
+            false,
+            false,
+            false,
+        ),
+        (
+            "legion",
+            1,
+            1,
+            neutral,
+            ImprovementKind::Farm,
+            false,
+            false,
+            true,
+        ),
+        (
+            "toa",
+            1,
+            1,
+            (Some(rival), 0),
+            ImprovementKind::Farm,
+            false,
+            false,
+            false,
+        ),
         (
             "toa",
             1,
@@ -127,10 +164,46 @@ fn improvement_repair_checks_charges_territory_drought_and_coastal_flooding() {
             false,
             false,
         ),
-        ("toa", 1, 1, city_state_suzerain, ImprovementKind::Farm, true, false, true),
-        ("builder", 1, 1, home, ImprovementKind::Farm, true, false, false),
-        ("builder", 1, 1, neutral, ImprovementKind::Farm, true, false, false),
-        ("builder", 1, 1, neutral, ImprovementKind::Mine, true, false, true),
+        (
+            "toa",
+            1,
+            1,
+            city_state_suzerain,
+            ImprovementKind::Farm,
+            true,
+            false,
+            true,
+        ),
+        (
+            "builder",
+            1,
+            1,
+            home,
+            ImprovementKind::Farm,
+            true,
+            false,
+            false,
+        ),
+        (
+            "builder",
+            1,
+            1,
+            neutral,
+            ImprovementKind::Farm,
+            true,
+            false,
+            false,
+        ),
+        (
+            "builder",
+            1,
+            1,
+            neutral,
+            ImprovementKind::Mine,
+            true,
+            false,
+            true,
+        ),
         (
             "builder",
             1,
@@ -141,8 +214,26 @@ fn improvement_repair_checks_charges_territory_drought_and_coastal_flooding() {
             true,
             false,
         ),
-        ("builder", 1, 1, home, ImprovementKind::Farm, false, true, false),
-        ("nau", 1, 1, neutral, ImprovementKind::FishingBoats, false, false, true),
+        (
+            "builder",
+            1,
+            1,
+            home,
+            ImprovementKind::Farm,
+            false,
+            true,
+            false,
+        ),
+        (
+            "nau",
+            1,
+            1,
+            neutral,
+            ImprovementKind::FishingBoats,
+            false,
+            false,
+            true,
+        ),
         (
             "builder",
             1,
@@ -153,11 +244,56 @@ fn improvement_repair_checks_charges_territory_drought_and_coastal_flooding() {
             false,
             true,
         ),
-        ("great_prophet", 1, 1, neutral, ImprovementKind::Farm, false, false, false),
-        ("missionary", 1, 1, neutral, ImprovementKind::Farm, false, false, false),
-        ("archaeologist", 1, 1, neutral, ImprovementKind::Farm, false, false, false),
-        ("naturalist", 1, 1, neutral, ImprovementKind::Farm, false, false, false),
-        ("mountie", 1, 1, neutral, ImprovementKind::Farm, false, false, false),
+        (
+            "great_prophet",
+            1,
+            1,
+            neutral,
+            ImprovementKind::Farm,
+            false,
+            false,
+            false,
+        ),
+        (
+            "missionary",
+            1,
+            1,
+            neutral,
+            ImprovementKind::Farm,
+            false,
+            false,
+            false,
+        ),
+        (
+            "archaeologist",
+            1,
+            1,
+            neutral,
+            ImprovementKind::Farm,
+            false,
+            false,
+            false,
+        ),
+        (
+            "naturalist",
+            1,
+            1,
+            neutral,
+            ImprovementKind::Farm,
+            false,
+            false,
+            false,
+        ),
+        (
+            "mountie",
+            1,
+            1,
+            neutral,
+            ImprovementKind::Farm,
+            false,
+            false,
+            false,
+        ),
     ];
     for case @ (kind, charges, quarters, (owner, envoys), improvement, drought, flooded, allowed) in
         cases
@@ -522,7 +658,7 @@ fn field_formation_admission_matches_checked_commands_and_action_masks() {
             .get_mut(actor)
             .unwrap()
             .civics
-            .insert("nationalism".into());
+            .insert(CivicId::Nationalism);
         let mut sim = Simulator {
             rules: rules.into(),
             game,
@@ -743,7 +879,7 @@ fn army_merges_three_and_uses_seventeen_strength() {
             .get_mut(PlayerId(0))
             .unwrap()
             .civics
-            .extend(["nationalism".into(), "mobilization".into()]);
+            .extend([CivicId::Nationalism, CivicId::Mobilization]);
         act(&r, &mut g, Command::FormFormation { unit: a, other: b });
         let (unit, other, plot) = if single_acts {
             (c, a, next)

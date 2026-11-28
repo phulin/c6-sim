@@ -278,9 +278,14 @@ fn capital_distance(g: &Game, actor: PlayerId, plot: PlotId) -> Option<u32> {
 
 fn caesar_gold(g: &Game, p: PlayerId) -> i32 {
     g.players.get(p).map_or(300, |p| {
-        if p.technologies.contains("steel") {
+        if p.technologies
+            .contains(&crate::research::membership::TechnologyId::Steel)
+        {
             700
-        } else if p.technologies.contains("metal_casting") {
+        } else if p
+            .technologies
+            .contains(&crate::research::membership::TechnologyId::MetalCasting)
+        {
             500
         } else {
             300

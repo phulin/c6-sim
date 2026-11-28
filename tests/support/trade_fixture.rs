@@ -2,6 +2,7 @@ use crate::configuration_fixture;
 use c6_sim::model::CivilizationKind;
 use c6_sim::model::LeaderKind;
 use c6_sim::model::PlayerCivilization;
+use c6_sim::research::membership::CivicId;
 use c6_sim::{
     MovementPoints,
     content::stock_ruleset,
@@ -53,7 +54,7 @@ pub fn two_city_trade(
         if player.kind == PlayerKind::Major {
             player.civilization = Some(PlayerCivilization::Major(CivilizationKind::America));
             player.leader = Some(LeaderKind::TeddyRoosevelt);
-            player.civics.insert("foreign_trade".into());
+            player.civics.insert(CivicId::ForeignTrade);
             player.met.insert(PlayerId(1 - id.0));
         }
     }

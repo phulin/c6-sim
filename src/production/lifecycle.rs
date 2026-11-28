@@ -1,4 +1,6 @@
 use super::*;
+#[cfg(test)]
+use crate::research::{membership::CivicId, membership::TechnologyId};
 use crate::{
     civilization::{ContentKind, replacement_for},
     environment::{CarbonUsage, record_carbon_payment, record_carbon_use},
@@ -1450,7 +1452,7 @@ pub fn validate_state(rules: &Ruleset, game: &Game) -> Result<(), String> {
 #[cfg(test)]
 mod tests {
     use super::*;
-use crate::model::{PolicyKind, ProjectKind};
+    use crate::model::{PolicyKind, ProjectKind};
     use crate::{
         ids::{PlayerId, PlotId},
         model::City,
@@ -1470,7 +1472,7 @@ use crate::model::{PolicyKind, ProjectKind};
         .unwrap();
         let actor = PlayerId(0);
         let player = game.players.get_mut(actor).unwrap();
-        player.civics.insert("craftsmanship".into());
+        player.civics.insert(CivicId::Craftsmanship);
         player.policies.insert(PolicyKind::Ilkum);
         let city = game.cities.insert(City {
             owner: actor,
@@ -1602,8 +1604,8 @@ use crate::model::{PolicyKind, ProjectKind};
         let actor = PlayerId(0);
         let player = game.players.get_mut(actor).unwrap();
         player.government = Some(crate::model::GovernmentKind::SyntheticTechnocracy);
-        player.technologies.insert("steel".into());
-        player.technologies.insert("future_tech".into());
+        player.technologies.insert(TechnologyId::Steel);
+        player.technologies.insert(TechnologyId::FutureTech);
         let plot = PlotId(0);
         let city = game.cities.insert(City {
             owner: actor,

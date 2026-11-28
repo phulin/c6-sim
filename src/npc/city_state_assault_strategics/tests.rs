@@ -1,6 +1,7 @@
 use super::*;
 use crate::model::DistrictKind;
 use crate::model::ImprovementKind;
+use crate::research::{ResearchKey, membership::TechnologyId};
 use crate::{
     Command, Simulator,
     ids::{PlotId, UnitId},
@@ -74,7 +75,7 @@ fn forecast_is_sampled_after_research_and_promoted_only_at_deactivation() {
     assert!(
         snapshots.0[&OWNER]
             .pending_research
-            .contains("iron_working")
+            .contains(&TechnologyId::IronWorking)
     );
     assert_eq!(value(&rules, &sim.game, ResourceKind::Iron), 0);
 
@@ -87,7 +88,7 @@ fn forecast_is_sampled_after_research_and_promoted_only_at_deactivation() {
     assert_eq!(value(&rules, &resumed.game, ResourceKind::Iron), 0);
     advance(&mut resumed);
     let snapshot = &resumed.game.systems.npc.city_state_assault_strategics.0[&OWNER];
-    assert!(snapshot.prior_research.contains("iron_working"));
+    assert!(snapshot.prior_research.contains(&TechnologyId::IronWorking));
     assert!(snapshot.pending_research.is_empty());
     assert_eq!(value(&rules, &resumed.game, ResourceKind::Iron), 960);
 
@@ -117,9 +118,9 @@ fn forecast_is_sampled_after_research_and_promoted_only_at_deactivation() {
 fn production_boost_enters_forecast_at_deactivation() {
     let mut rules = Ruleset::stock();
     for (key, prerequisite) in [
-        ("test_lower", "engineering"),
-        ("test_upper", "test_lower"),
-        ("test_goal", "test_upper"),
+        (TechnologyId::Archery, TechnologyId::Engineering),
+        (TechnologyId::Irrigation, TechnologyId::Archery),
+        (TechnologyId::HorsebackRiding, TechnologyId::Irrigation),
     ] {
         rules.technologies.insert(
             key.into(),
@@ -135,7 +136,7 @@ fn production_boost_enters_forecast_at_deactivation() {
         .get_mut("swordsman")
         .unwrap()
         .requirements
-        .technology = Some("test_goal".into());
+        .technology = Some(TechnologyId::HorsebackRiding);
     let mut game = game(&rules);
     game.active_player = OWNER;
 
@@ -167,19 +168,24 @@ fn production_boost_enters_forecast_at_deactivation() {
     tile.owner = Some(OWNER);
     tile.city = Some(city);
     tile.district = Some(district);
-    let price =
-        crate::research::full_cost(&rules, &game, ResearchKind::Technology, "engineering").unwrap();
+    let price = crate::research::full_cost(
+        &rules,
+        &game,
+        ResearchKind::Technology,
+        &ResearchKey::Technology(TechnologyId::Engineering),
+    )
+    .unwrap();
     let player = game.players.get_mut(OWNER).unwrap();
     player.cities.push(city);
     player.capital = Some(city);
     player
         .technologies
-        .extend(["masonry".into(), "wheel".into()]);
-    player.research.selected = Some("engineering".into());
-    player
-        .research
-        .investments
-        .insert("engineering".into(), price - 2_000);
+        .extend([TechnologyId::Masonry, TechnologyId::Wheel]);
+    player.research.selected = Some(ResearchKey::Technology(TechnologyId::Engineering));
+    player.research.investments.insert(
+        ResearchKey::Technology(TechnologyId::Engineering),
+        price - 2_000,
+    );
 
     let walls = Production::Building(crate::model::BuildingKind::AncientWalls);
     crate::production::select(&rules, &mut game, city, walls.clone()).unwrap();
@@ -193,12 +199,20 @@ fn production_boost_enters_forecast_at_deactivation() {
     let mut sim = Simulator::new(Arc::clone(&rules), game).unwrap();
     crate::engine::initialize_first_activation(&rules, &mut sim.game);
     let player = sim.game.players.get(OWNER).unwrap();
-    assert!(player.boosted_techs.contains("engineering"));
-    assert!(player.technologies.contains("engineering"));
+    assert!(player.boosted_techs.contains(&TechnologyId::Engineering));
+    assert!(player.technologies.contains(&TechnologyId::Engineering));
 
     let snapshot = &sim.game.systems.npc.city_state_assault_strategics.0[&OWNER];
-    assert!(!snapshot.prior_research.contains("test_goal"));
-    assert!(snapshot.pending_research.contains("test_goal"));
+    assert!(
+        !snapshot
+            .prior_research
+            .contains(&TechnologyId::HorsebackRiding)
+    );
+    assert!(
+        snapshot
+            .pending_research
+            .contains(&TechnologyId::HorsebackRiding)
+    );
     assert_eq!(value(&rules, &sim.game, ResourceKind::Iron), 0);
     advance(&mut sim);
     assert!(value(&rules, &sim.game, ResourceKind::Iron) > 0);
@@ -208,10 +222,13 @@ fn production_boost_enters_forecast_at_deactivation() {
 fn current_unlock_and_cutoff_do_not_rebuild_the_prior_forecast() {
     let mut rules = Ruleset::stock();
     for (key, prerequisites) in [
-        ("test_entry", vec![]),
-        ("test_lower", vec!["test_entry".into()]),
-        ("test_upper", vec!["test_lower".into()]),
-        ("test_goal", vec!["test_upper".into()]),
+        (TechnologyId::Astrology, vec![]),
+        (TechnologyId::Archery, vec![TechnologyId::Astrology.into()]),
+        (TechnologyId::Irrigation, vec![TechnologyId::Archery.into()]),
+        (
+            TechnologyId::HorsebackRiding,
+            vec![TechnologyId::Irrigation.into()],
+        ),
     ] {
         rules.technologies.insert(
             key.into(),
@@ -222,7 +239,7 @@ fn current_unlock_and_cutoff_do_not_rebuild_the_prior_forecast() {
         );
     }
     let swordsman = rules.units.get_mut("swordsman").unwrap();
-    swordsman.requirements.technology = Some("test_goal".into());
+    swordsman.requirements.technology = Some(TechnologyId::HorsebackRiding);
     let mut game = game(&rules);
     sample_research(&rules, &mut game, OWNER);
     finish_activation(&mut game, OWNER);
@@ -230,7 +247,7 @@ fn current_unlock_and_cutoff_do_not_rebuild_the_prior_forecast() {
         .get_mut(OWNER)
         .unwrap()
         .technologies
-        .insert_key("test_entry");
+        .insert(TechnologyId::Astrology);
     sample_research(&rules, &mut game, OWNER);
     assert_eq!(value(&rules, &game, ResourceKind::Iron), 0);
     finish_activation(&mut game, OWNER);
@@ -241,14 +258,14 @@ fn current_unlock_and_cutoff_do_not_rebuild_the_prior_forecast() {
         .get_mut(OWNER)
         .unwrap()
         .technologies
-        .insert_key("test_goal");
+        .insert(TechnologyId::HorsebackRiding);
     assert_eq!(value(&rules, &game, ResourceKind::Iron), 960);
     add_unit(&mut game, "swordsman", PlotId(0));
     game.players
         .get_mut(OWNER)
         .unwrap()
         .technologies
-        .insert_key("replaceable_parts");
+        .insert(TechnologyId::ReplaceableParts);
     assert_eq!(value(&rules, &game, ResourceKind::Iron), 0);
 }
 
@@ -274,7 +291,7 @@ fn captures_use_current_spendable_stock_and_apply_project_value_after_doubling()
         .set_demand(OWNER, BTreeMap::new());
 
     let player = game.players.get_mut(OWNER).unwrap();
-    player.technologies.insert_key("robotics");
+    player.technologies.insert(TechnologyId::Robotics);
     player.era = Era::Ancient;
     player.resources.insert(ResourceKind::Uranium, 62);
     assert_eq!(value(&rules, &game, ResourceKind::Uranium), 0);
@@ -308,7 +325,7 @@ fn shortfall_can_raise_the_unit_requirement_at_fractional_half_stock() {
     let rules = Ruleset::stock();
     let mut game = game(&rules);
     let owner = game.players.get_mut(OWNER).unwrap();
-    owner.technologies.insert_key("combustion");
+    owner.technologies.insert(TechnologyId::Combustion);
     owner.resources.insert(ResourceKind::Oil, 5);
     assert_eq!(value(&rules, &game, ResourceKind::Oil), 871);
 
@@ -353,7 +370,7 @@ fn rate_samples_purchased_deposits_independently_of_other_income() {
         .get_mut(OWNER)
         .unwrap()
         .technologies
-        .insert_key("refining");
+        .insert(TechnologyId::Refining);
     for plot in [
         center,
         covered,

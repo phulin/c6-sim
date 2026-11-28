@@ -1,3 +1,4 @@
+use c6_sim::research::membership::TechnologyId;
 #[path = "support/fortified_sites.rs"]
 mod fortified_sites;
 
@@ -176,7 +177,7 @@ fn transfer_retests_while_the_city_still_counts_for_its_previous_holder() {
     sim.execute(
         b,
         Command::ChooseResearch {
-            technology: "pottery".into(),
+            technology: TechnologyId::Pottery,
         },
     )
     .unwrap();

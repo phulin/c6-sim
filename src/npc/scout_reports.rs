@@ -599,6 +599,7 @@ mod tests {
     use super::*;
     use crate::model::DistrictKind;
     use crate::model::ImprovementKind;
+    use crate::research::membership::TechnologyId;
     use crate::{
         MovementPoints, air,
         engine::{AttackMode, AttackTarget, Command, Simulator},
@@ -1436,7 +1437,7 @@ mod tests {
             .get_mut(owner)
             .unwrap()
             .technologies
-            .extend(["engineering".into(), "masonry".into()]);
+            .extend([TechnologyId::Engineering, TechnologyId::Masonry]);
         let outside = plot_at_distance(&game, CAMP, 3);
         let rallying = recruit(&mut game, owner, "warrior", outside);
         let near_city = plot_at_distance(&game, center, 2);

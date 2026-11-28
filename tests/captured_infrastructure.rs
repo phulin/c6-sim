@@ -6,6 +6,7 @@ use c6_sim::model::DistrictKind;
 use c6_sim::model::ImprovementKind;
 use c6_sim::model::PlayerCivilization;
 use c6_sim::model::ResourceKind;
+use c6_sim::research::membership::TechnologyId;
 #[path = "support/policy_configuration.rs"]
 mod configuration_fixture;
 use c6_sim::{
@@ -763,7 +764,7 @@ fn stock_combat_recreates_owned_improvements_before_restoring_damage() {
     configuration_fixture::repair_state(&mut rules, &mut game, NEW);
     let player = game.players.get_mut(NEW).unwrap();
     player.units.push(attacker);
-    player.technologies.insert("bronze_working".into());
+    player.technologies.insert(TechnologyId::BronzeWorking);
     for plot in [farm, mine] {
         player
             .known_plots

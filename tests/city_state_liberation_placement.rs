@@ -1,3 +1,4 @@
+use c6_sim::research::{ResearchKey, membership::CivicId};
 #[path = "support/policy_configuration.rs"]
 mod configuration_fixture;
 #[path = "support/fortified_sites.rs"]
@@ -42,7 +43,7 @@ fn fixture(kind: PlayerKind) -> (Simulator, CityId) {
     );
     for major in [LIBERATOR, OCCUPIER] {
         let player = sim.game.players.get_mut(major).unwrap();
-        player.civics.insert("early_empire".into());
+        player.civics.insert(CivicId::EarlyEmpire);
         player.met.insert(FOUNDER);
     }
     if kind == PlayerKind::CityState {
@@ -244,7 +245,14 @@ fn final_military_capture_eliminates_city_state_before_disposition() {
     .unwrap();
     assert_eq!(sim.game.units.get(army).unwrap().owner, OCCUPIER);
     assert!(!sim.game.systems.diplomacy.levies[0].returned);
-    engine::grant_research(&sim.rules, &mut sim.game, OCCUPIER, "foreign_trade", true).unwrap();
+    engine::grant_research(
+        &sim.rules,
+        &mut sim.game,
+        OCCUPIER,
+        &ResearchKey::Civic(CivicId::ForeignTrade),
+        true,
+    )
+    .unwrap();
     let trader = unit(&mut sim, OCCUPIER.0, "trader", PlotId(39));
     activate(&mut sim, OCCUPIER);
     configuration_fixture::repair(&mut sim, OCCUPIER);

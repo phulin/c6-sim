@@ -1,3 +1,4 @@
+use c6_sim::research::membership::TechnologyId;
 use c6_sim::{
     Command, Simulator,
     environment::{self, Age},
@@ -78,7 +79,7 @@ fn city_count_and_exact_scores_take_effect_when_the_round_wraps() {
         sim.execute(
             actor,
             Command::ChooseResearch {
-                technology: "pottery".into(),
+                technology: TechnologyId::Pottery,
             },
         )
         .unwrap();

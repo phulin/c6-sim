@@ -1,3 +1,7 @@
+use crate::research::ResearchKey;
+#[cfg(test)]
+use crate::research::membership::CivicId;
+use crate::research::membership::TechnologyId;
 mod actions;
 pub(crate) mod capture;
 mod combat_context;
@@ -25,9 +29,9 @@ mod commands;
 mod routes;
 pub(crate) use routes::stock_swap::allows_observed as allows_observed_swap;
 mod turn;
-use crate::model::ResourceKind;
 use crate::civilization::is_district;
 use crate::model::BuildingKind;
+use crate::model::ResourceKind;
 use crate::{
     ids::*,
     model::{City, District, Feature, Game, Phase, Player, PlayerKind, Unit, WonderKind},
@@ -58,7 +62,7 @@ pub struct DecisionSession<'a> {
     rules: &'a Arc<Ruleset>,
     game: &'a mut Game,
     compiled_rules: DecisionRules<'a>,
-    publication: events::PublicationState<'a>,
+    publication: events::PublicationState,
     verify: bool,
     research: Compiled,
     terms_budget: OnceLock<crate::action_space::TermsBudget>,
@@ -101,7 +105,6 @@ impl DecisionSession<'_> {
             rules: Arc::clone(self.rules),
             game: self.game.clone(),
         };
-        Compiled::unbind_membership(&mut oracle.game);
         crate::research_boosts::untrack(&mut oracle.game);
         let command_description = format!("{command:?}");
         let expected = oracle.execute(actor, command.clone());
@@ -319,12 +322,21 @@ mod publication_tests {
         let actor = game.active_player;
         let technology = ResearchKind::Technology;
         let civic = ResearchKind::Civic;
-        let technology_budget = ["pottery", "writing"]
-            .iter()
-            .map(|key| research::full_cost(&rules, &game, technology, key).unwrap())
-            .sum();
+        let technology_budget = [
+            ResearchKey::Technology(TechnologyId::Pottery),
+            ResearchKey::Technology(TechnologyId::Writing),
+        ]
+        .iter()
+        .map(|key| research::full_cost(&rules, &game, technology, key).unwrap())
+        .sum();
         research::credit_income(&rules, &mut game, actor, technology, technology_budget).unwrap();
-        let civic_budget = research::full_cost(&rules, &game, civic, "code_of_laws").unwrap();
+        let civic_budget = research::full_cost(
+            &rules,
+            &game,
+            civic,
+            &ResearchKey::Civic(CivicId::CodeOfLaws),
+        )
+        .unwrap();
         research::credit_income(&rules, &mut game, actor, civic, civic_budget).unwrap();
         let mut managed = Simulator::new(Arc::clone(&rules), game.clone()).unwrap();
         let mut standalone = Simulator::new(rules, game).unwrap();
@@ -373,14 +385,14 @@ mod publication_tests {
             &mut managed,
             &mut standalone,
             Command::ChooseResearch {
-                technology: "pottery".into(),
+                technology: TechnologyId::Pottery,
             },
         );
         compare(
             &mut managed,
             &mut standalone,
             Command::ChooseCivic {
-                civic: "code_of_laws".into(),
+                civic: CivicId::CodeOfLaws,
             },
         );
         // Stock choices spend saved research work at the next activation.
@@ -397,7 +409,10 @@ mod publication_tests {
         compare(&mut managed, &mut standalone, policies);
 
         for simulator in [&mut managed, &mut standalone] {
-            for (kind, key) in [(technology, "writing"), (civic, "foreign_trade")] {
+            for (kind, key) in [
+                (technology, &ResearchKey::Technology(TechnologyId::Writing)),
+                (civic, &ResearchKey::Civic(CivicId::ForeignTrade)),
+            ] {
                 assert!(
                     research::grant_boost(&simulator.rules, &mut simulator.game, actor, key, kind,)
                         .unwrap()
@@ -410,8 +425,10 @@ mod publication_tests {
             };
             rules
                 .technologies
-                .insert("aaa_custom".into(), custom.clone());
-            rules.civics.insert("aaa_custom".into(), custom);
+                .insert(TechnologyId::Archery.into(), custom.clone());
+            rules
+                .civics
+                .insert(CivicId::MilitaryTradition.into(), custom);
         }
         let saved = managed.snapshot_json().unwrap();
         assert_eq!(saved, standalone.snapshot_json().unwrap());
@@ -420,21 +437,21 @@ mod publication_tests {
         assert_eq!(saved, restored.snapshot_json().unwrap());
         let command = Command::ChooseResearchDestination {
             kind: technology,
-            destination: "writing".into(),
+            destination: ResearchKey::Technology(TechnologyId::Writing),
         };
         compare(&mut managed, &mut restored, command);
         compare(
             &mut managed,
             &mut restored,
             Command::ChooseCivic {
-                civic: "foreign_trade".into(),
+                civic: CivicId::ForeignTrade,
             },
         );
         next_round(&mut managed, &mut restored);
         let player = managed.game.players.get(actor).unwrap();
-        assert!(player.technologies.contains("writing"));
-        assert!(player.boosted_techs.contains("writing"));
-        assert!(player.boosted_civics.contains("foreign_trade"));
+        assert!(player.technologies.contains(&TechnologyId::Writing));
+        assert!(player.boosted_techs.contains(&TechnologyId::Writing));
+        assert!(player.boosted_civics.contains(&CivicId::ForeignTrade));
         assert_eq!(
             managed.snapshot_json().unwrap(),
             restored.snapshot_json().unwrap()
@@ -445,13 +462,13 @@ mod publication_tests {
     fn managed_construction_rechecks_research_completions_and_obsolescence() {
         let mut rules = stock_ruleset();
         let requirements = crate::rules::Requirements {
-            technology: Some("pottery".into()),
-            civic: Some("code_of_laws".into()),
+            technology: Some(TechnologyId::Pottery),
+            civic: Some(CivicId::CodeOfLaws),
             ..Default::default()
         };
         let scout = rules.units.get_mut("scout").unwrap();
         scout.requirements = requirements.clone();
-        scout.obsolete_technology = Some("writing".into());
+        scout.obsolete_technology = Some(TechnologyId::Writing);
         rules
             .buildings
             .get_mut(BuildingKind::Monument)
@@ -468,10 +485,14 @@ mod publication_tests {
         let rules = Arc::new(rules);
         let (mut game, free_cities) = stock_research_replay_game(&rules);
         let actor = game.active_player;
-        let technology_budget = ["mining", "pottery", "writing"]
-            .iter()
-            .map(|key| research::full_cost(&rules, &game, ResearchKind::Technology, key).unwrap())
-            .sum();
+        let technology_budget = [
+            ResearchKey::Technology(TechnologyId::Mining),
+            ResearchKey::Technology(TechnologyId::Pottery),
+            ResearchKey::Technology(TechnologyId::Writing),
+        ]
+        .iter()
+        .map(|key| research::full_cost(&rules, &game, ResearchKind::Technology, key).unwrap())
+        .sum();
         research::credit_income(
             &rules,
             &mut game,
@@ -480,8 +501,13 @@ mod publication_tests {
             technology_budget,
         )
         .unwrap();
-        let civic_budget =
-            research::full_cost(&rules, &game, ResearchKind::Civic, "code_of_laws").unwrap();
+        let civic_budget = research::full_cost(
+            &rules,
+            &game,
+            ResearchKind::Civic,
+            &ResearchKey::Civic(CivicId::CodeOfLaws),
+        )
+        .unwrap();
         research::credit_income(&rules, &mut game, actor, ResearchKind::Civic, civic_budget)
             .unwrap();
         let mut managed = Simulator::new(Arc::clone(&rules), game.clone()).unwrap();
@@ -548,7 +574,7 @@ mod publication_tests {
             &mut session,
             &mut standalone,
             Command::ChooseResearch {
-                technology: "mining".into(),
+                technology: TechnologyId::Mining,
             },
         )
         .unwrap();
@@ -556,7 +582,7 @@ mod publication_tests {
             &mut session,
             &mut standalone,
             Command::ChooseCivic {
-                civic: "code_of_laws".into(),
+                civic: CivicId::CodeOfLaws,
             },
         )
         .unwrap();
@@ -572,7 +598,7 @@ mod publication_tests {
             &mut session,
             &mut standalone,
             Command::ChooseCivic {
-                civic: "craftsmanship".into(),
+                civic: CivicId::Craftsmanship,
             },
         )
         .unwrap();
@@ -580,7 +606,7 @@ mod publication_tests {
             &mut session,
             &mut standalone,
             Command::ChooseResearch {
-                technology: "pottery".into(),
+                technology: TechnologyId::Pottery,
             },
         )
         .unwrap();
@@ -590,7 +616,7 @@ mod publication_tests {
             &mut session,
             &mut standalone,
             Command::ChooseResearch {
-                technology: "writing".into(),
+                technology: TechnologyId::Writing,
             },
         )
         .unwrap();
@@ -732,17 +758,13 @@ impl Simulator {
     pub fn decision_session(&mut self) -> DecisionSession<'_> {
         let force_full = std::env::var_os("C6_FULL_PUBLICATION").is_some_and(|value| value == "1");
         let research = Compiled::new(&self.rules, &self.game);
-        research.bind_membership(&mut self.game);
         let unit_names = self.game.bind_unit_types(&self.rules);
-        let boost_catalog =
-            crate::research_boosts::IndexedTriggers::new(&self.rules, research.domains());
-        let resource_reveals = crate::rules::compiled_resources::ResourceRevealRequirements::new(
-            &self.rules,
-            research.domains().technologies,
-        );
+        let boost_catalog = crate::research_boosts::IndexedTriggers::new(&self.rules);
+        let resource_reveals =
+            crate::rules::compiled_resources::ResourceRevealRequirements::new(&self.rules);
         DecisionSession {
             rules: &self.rules,
-            compiled_rules: DecisionRules::new(&self.rules, unit_names, research.domains()),
+            compiled_rules: DecisionRules::new(&self.rules, unit_names),
             game: &mut self.game,
             publication: events::PublicationState::managed(!force_full)
                 .with_boost_catalog(boost_catalog)
@@ -769,7 +791,7 @@ impl Simulator {
         game: &mut Game,
         actor: PlayerId,
         command: Command,
-        publication: &mut events::PublicationState<'_>,
+        publication: &mut events::PublicationState,
         compiled: Option<(&Compiled, &ConstructionCatalog<'_, '_>)>,
     ) -> Result<Report, Error> {
         Self::validate_actor(game, actor)?;
@@ -882,7 +904,7 @@ fn legacy_stock_rules(rules: &Ruleset, digest: &str) -> Result<Option<LegacyStoc
     if !rules
         .resources
         .get(ResourceKind::Oil)
-        .is_some_and(|oil| oil.reveal_technology.as_deref() == Some("refining"))
+        .is_some_and(|oil| oil.reveal_technology == Some(TechnologyId::Refining))
     {
         return Ok(None);
     }
@@ -891,7 +913,7 @@ fn legacy_stock_rules(rules: &Ruleset, digest: &str) -> Result<Option<LegacyStoc
         .resources
         .get_mut(ResourceKind::Oil)
         .unwrap()
-        .reveal_technology = Some("combustion".into());
+        .reveal_technology = Some(TechnologyId::Combustion);
     if rules_digest(&legacy)? == digest {
         return Ok(Some(LegacyStockRules::OilRevelation));
     }
@@ -1056,7 +1078,7 @@ pub fn grant_research(
     rules: &Ruleset,
     game: &mut Game,
     actor: PlayerId,
-    key: &str,
+    key: &ResearchKey,
     civic: bool,
 ) -> Result<bool, String> {
     grant_research_with_planning(rules, game, actor, key, civic, None)
@@ -1066,11 +1088,14 @@ pub(crate) fn grant_research_with_planning(
     rules: &Ruleset,
     game: &mut Game,
     actor: PlayerId,
-    key: &str,
+    key: &ResearchKey,
     civic: bool,
     compiled: Option<&Compiled>,
 ) -> Result<bool, String> {
     let kind = crate::research::ResearchKind::from_civic(civic);
+    if key.kind() != kind {
+        return Err("research belongs to the other tree".into());
+    }
     kind.definitions(rules).get(key).ok_or("unknown research")?;
     let p = game.players.get_mut(actor).ok_or("unknown player")?;
     let repeatable = key == kind.repeatable_key();
@@ -1096,15 +1121,15 @@ pub(crate) fn grant_research_with_planning(
         p.grant_governor_titles(rules, 1);
         crate::congress::add_favor(game, actor, 50);
     }
-    if changed && civic {
-        crate::culture::on_stock_archaeology_civic_completed(rules, game, actor, key);
+    if changed && let ResearchKey::Civic(id) = key {
+        crate::culture::on_stock_archaeology_civic_completed(rules, game, actor, *id);
     }
     crate::research::share_completion_boost(rules, game, actor, key, kind, compiled);
     emit_game_event(
         game,
         GameEvent::ResearchCompleted {
             actor,
-            key: key.into(),
+            key: *key,
             civic,
         },
     );
@@ -1119,7 +1144,7 @@ pub(crate) fn apply_research_completion_reward(
     rules: &Ruleset,
     player: &mut Player,
     kind: crate::research::ResearchKind,
-    key: &str,
+    key: &ResearchKey,
 ) {
     if let Some(reward) = rules.research_completion_rewards.get(kind, key) {
         player.unassigned_envoys = player.unassigned_envoys.saturating_add(reward.envoys);

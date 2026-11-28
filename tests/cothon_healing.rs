@@ -1,6 +1,7 @@
 //! Public-description coverage for this independent approximate simulator.
 use c6_sim::model::DistrictKind;
 use c6_sim::model::ResourceKind;
+use c6_sim::research::{ResearchKey, membership::CivicId, membership::TechnologyId};
 #[path = "support/vegetation.rs"]
 mod vegetation_fixture;
 use c6_sim::{
@@ -65,8 +66,8 @@ fn fixture() -> (Simulator, CityId, DistrictId, PlotId) {
         )
         .unwrap();
         let player = sim.game.players.get_mut(owner).unwrap();
-        player.research.selected = Some("pottery".into());
-        player.civic_research.selected = Some("code_of_laws".into());
+        player.research.selected = Some(ResearchKey::Technology(TechnologyId::Pottery));
+        player.civic_research.selected = Some(ResearchKey::Civic(CivicId::CodeOfLaws));
         player.units.clear();
         player.gold.set_cents(100_000);
     }

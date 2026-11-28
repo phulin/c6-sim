@@ -1,4 +1,5 @@
 //! End-to-end command regressions for the simulator's shared military defeat policy.
+use c6_sim::research::membership::TechnologyId;
 use c6_sim::{
     air,
     civilization::Ability,
@@ -357,7 +358,7 @@ fn prize_berth_rejects_land_inaccessible_ocean_and_hostile_civilian() {
             .get_mut(PlayerId(0))
             .unwrap()
             .technologies
-            .remove("cartography");
+            .remove(&TechnologyId::Cartography);
         let mut civilian = None;
         match mode {
             0 => s.game.board.get_mut(candidates[0]).unwrap().terrain = Terrain::Grassland,

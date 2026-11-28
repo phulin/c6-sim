@@ -1693,6 +1693,8 @@ impl<'a, 'r: 'a> CityConstruction<'_, 'a, 'r> {
 mod tests {
     use super::*;
     use crate::model::ResourceKind;
+    use crate::research::membership::CivicId;
+    use crate::research::membership::TechnologyId;
     use crate::{
         engine::Simulator,
         setup::{GameConfig, new_game},
@@ -1719,7 +1721,7 @@ mod tests {
         let player = game.players.get_mut(owner).unwrap();
         player.cities.push(city);
         player.gold.set_cents(100_000);
-        player.technologies.insert("writing".into());
+        player.technologies.insert(TechnologyId::Writing);
         for (at, city, district) in [(plot, Some(city), Some(district)), (site, None, None)] {
             let tile = Plot {
                 owner: Some(owner),
@@ -1980,9 +1982,11 @@ mod tests {
                 sim.game.board.get_mut(PlotId(index)).unwrap().terrain = TileTerrain::Coast;
             }
             let player = sim.game.players.get_mut(actor).unwrap();
-            player
-                .technologies
-                .extend(["military_tactics", "engineering", "machinery"].map(str::to_owned));
+            player.technologies.extend([
+                TechnologyId::MilitaryTactics,
+                TechnologyId::Engineering,
+                TechnologyId::Machinery,
+            ]);
             player.visible = [center, site].into_iter().collect();
             player.discovered.clone_from(&player.visible);
             player.known_plots = [center, site]
@@ -2216,10 +2220,10 @@ mod tests {
         let actor = sim.game.active_player;
         let key = ProjectKind::HarborShipping;
         let building = BuildingKind::Workshop;
-        let civic_key = "authored_civic";
+        let civic_key = CivicId::MilitaryTradition;
         let requirements = Requirements {
-            technology: Some("legacy_technology".into()),
-            civic: Some(civic_key.into()),
+            technology: Some(TechnologyId::Pottery),
+            civic: Some(civic_key),
             resource: Some(ResourceKind::Iron),
         };
         let rules = Arc::make_mut(&mut sim.rules);
@@ -2283,14 +2287,14 @@ mod tests {
         ] {
             let player = sim.game.players.get_mut(actor).unwrap();
             if technology {
-                player.technologies.insert("legacy_technology".into());
+                player.technologies.insert(TechnologyId::Pottery);
             } else {
-                player.technologies.remove("legacy_technology");
+                player.technologies.remove(&TechnologyId::Pottery);
             }
             if civic {
-                player.civics.insert(civic_key.into());
+                player.civics.insert(civic_key);
             } else {
-                player.civics.remove(civic_key);
+                player.civics.remove(&civic_key);
             }
             player.resources.insert(ResourceKind::Iron, iron);
             let available = technology && civic && iron > 0;
@@ -2513,7 +2517,7 @@ mod tests {
         assert!(sim.game.board.set_river(site, left, true));
         assert!(sim.game.board.set_river(site, right, true));
         let player = sim.game.players.get_mut(actor).unwrap();
-        player.technologies.insert("buttress".into());
+        player.technologies.insert(TechnologyId::Buttress);
         for plot in [site, left, right] {
             let tile = Plot {
                 owner: Some(actor),

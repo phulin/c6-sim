@@ -1,3 +1,5 @@
+use c6_sim::research::membership::CivicId;
+use c6_sim::research::membership::TechnologyId;
 use c6_sim::{
     Command, Simulator, action_space,
     action_space::Availability,
@@ -135,17 +137,17 @@ fn city_state_advertises_only_executable_owned_quest_offers() {
 #[test]
 fn researched_and_boosted_targets_are_absent_and_stale_orders_reject_atomically() {
     let mut sim = fixture();
-    let key = "pottery";
-    let stale = issue(MAJOR, Quest::BoostTechnology(key.into()));
+    let key = TechnologyId::Pottery;
+    let stale = issue(MAJOR, Quest::BoostTechnology(key));
     assert!(space(&sim).contains(&stale));
     sim.game
         .players
         .get_mut(MAJOR)
         .unwrap()
         .technologies
-        .insert(key.into());
+        .insert(key);
     assert!(!space(&sim).contains(&stale));
-    assert!(!space(&sim).contains(&issue(MAJOR, Quest::Research(key.into()))));
+    assert!(!space(&sim).contains(&issue(MAJOR, Quest::Research(key))));
     let before = sim.snapshot_json().unwrap();
     assert!(sim.execute(ISSUER, stale).is_err());
     assert_eq!(sim.snapshot_json().unwrap(), before);
@@ -154,6 +156,6 @@ fn researched_and_boosted_targets_are_absent_and_stale_orders_reject_atomically(
         .get_mut(MAJOR)
         .unwrap()
         .boosted_civics
-        .insert("craftsmanship".into());
-    assert!(!space(&sim).contains(&issue(MAJOR, Quest::BoostCivic("craftsmanship".into()))));
+        .insert(CivicId::Craftsmanship);
+    assert!(!space(&sim).contains(&issue(MAJOR, Quest::BoostCivic(CivicId::Craftsmanship))));
 }

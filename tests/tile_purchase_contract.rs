@@ -1,6 +1,7 @@
 use c6_sim::model::CivilizationKind;
 use c6_sim::model::LeaderKind;
 use c6_sim::model::PlayerCivilization;
+use c6_sim::research::membership::CivicId;
 #[path = "support/policy_configuration.rs"]
 mod configuration_fixture;
 
@@ -162,7 +163,7 @@ fn last_best_west_halves_each_cold_terrain_quote_after_the_policy() {
         let player = sim.game.players.get_mut(actor).unwrap();
         player.civilization = Some(PlayerCivilization::Major(CivilizationKind::Canada));
         player.leader = Some(LeaderKind::WilfridLaurier);
-        player.civics.insert("early_empire".into());
+        player.civics.insert(CivicId::EarlyEmpire);
         player.policies.insert(PolicyKind::LandSurveyors);
         configuration_fixture::repair(&mut sim, actor);
         assert_quick_purchase(&mut sim, actor, city, plot, 100 - retained);

@@ -1,5 +1,6 @@
 use super::*;
 use crate::model::DistrictKind;
+use crate::research::{ResearchKey, membership::TechnologyId};
 use crate::{
     civilization::traits::Trait, culture::Class, research::ResearchKind,
     standard_rules::definition_order,
@@ -9,19 +10,19 @@ const RAW_POINT: u32 = 25;
 const LEVEL_TWO_EXPERIENCE: u32 = 8000;
 const LEVEL_THREE_EXPERIENCE: u32 = 24000;
 
-const CRITICAL_ALLIANCE_TECHNOLOGIES: &[&str] = &[
-    "rocketry",
-    "nuclear_fission",
-    "lasers",
-    "stealth_technology",
-    "nuclear_fusion",
-    "seasteads",
-    "advanced_ai",
-    "advanced_power_cells",
-    "cybernetics",
-    "smart_materials",
-    "predictive_systems",
-    "offworld_mission",
+const CRITICAL_ALLIANCE_TECHNOLOGIES: &[ResearchKey] = &[
+    ResearchKey::Technology(TechnologyId::Rocketry),
+    ResearchKey::Technology(TechnologyId::NuclearFission),
+    ResearchKey::Technology(TechnologyId::Lasers),
+    ResearchKey::Technology(TechnologyId::StealthTechnology),
+    ResearchKey::Technology(TechnologyId::NuclearFusion),
+    ResearchKey::Technology(TechnologyId::Seasteads),
+    ResearchKey::Technology(TechnologyId::AdvancedAi),
+    ResearchKey::Technology(TechnologyId::AdvancedPowerCells),
+    ResearchKey::Technology(TechnologyId::Cybernetics),
+    ResearchKey::Technology(TechnologyId::SmartMaterials),
+    ResearchKey::Technology(TechnologyId::PredictiveSystems),
+    ResearchKey::Technology(TechnologyId::OffworldMission),
 ];
 pub(crate) const CULTURE_SHARE_DIVISOR: i32 = 10;
 pub(crate) const TOURISM_SHARE_DIVISOR: i32 = 5;
@@ -206,10 +207,11 @@ impl AllianceRenewal {
             return Err("Renew Alliance requires permanent teammates".into());
         }
         if [actor, target].into_iter().any(|id| {
-            !game
-                .players
-                .get(id)
-                .is_some_and(|player| player.civics.contains("civil_service"))
+            !game.players.get(id).is_some_and(|player| {
+                player
+                    .civics
+                    .contains(&crate::research::membership::CivicId::CivilService)
+            })
         }) {
             return Err("both partners require Civil Service".into());
         }
@@ -369,7 +371,7 @@ pub fn alliance_science_percent(game: &Game, actor: PlayerId) -> i32 {
     let Some(p) = game.players.get(actor) else {
         return 0;
     };
-    let selected = p.research.selected.as_deref();
+    let selected = p.research.selected.as_ref();
 
     if game.systems.diplomacy.alliances.values().any(|a| {
         a.active(game)
@@ -378,10 +380,11 @@ pub fn alliance_science_percent(game: &Game, actor: PlayerId) -> i32 {
             && a.partner(actor)
                 .and_then(|id| game.players.get(id))
                 .is_some_and(|q| {
-                    let partner_selected = q.research.selected.as_deref();
+                    let partner_selected = q.research.selected.as_ref();
                     (selected == partner_selected)
-                        || selected.is_some_and(|t| q.technologies.contains(t))
-                        || partner_selected.is_some_and(|t| p.technologies.contains(t))
+                        || selected.is_some_and(|t| ResearchKind::Technology.completed(q, t))
+                        || partner_selected
+                            .is_some_and(|t| ResearchKind::Technology.completed(p, t))
                 })
     }) {
         10
@@ -543,13 +546,14 @@ fn grant_stock_alliance_eurekas(rules: &Ruleset, game: &mut Game, alliance: &All
             .iter()
             .copied()
             .filter(|&key| {
-                rules.technologies.contains_key(key)
-                    && (from.technologies.contains(key) || from.boosted_techs.contains(key))
-                    && ResearchKind::Technology.can_receive_boost(to, key)
+                rules.technologies.contains_key(&key)
+                    && (ResearchKind::Technology.completed(from, &key)
+                        || ResearchKind::Technology.boosted(from, &key))
+                    && ResearchKind::Technology.can_receive_boost(to, &key)
             })
             .max_by_key(|key| CRITICAL_ALLIANCE_TECHNOLOGIES.contains(key));
         if let Some(key) = tech {
-            crate::research::grant_stock_alliance_eureka(rules, game, recipient, key)
+            crate::research::grant_stock_alliance_eureka(rules, game, recipient, &key)
                 .expect("eligible stock Research Alliance Eureka");
         }
     }
@@ -630,9 +634,9 @@ pub(super) fn advance_alliances(rules: &Ruleset, game: &mut Game) {
                         .technologies
                         .union(&donor.boosted_techs)
                         .filter(|t| {
-                            rules.technologies.contains_key(*t)
+                            rules.technologies.contains_key(&(**t).into())
                                 && game.players.get(to).is_some_and(|p| {
-                                    ResearchKind::Technology.can_receive_boost(p, t)
+                                    ResearchKind::Technology.can_receive_boost(p, &(**t).into())
                                 })
                         })
                         .cloned()
@@ -642,7 +646,7 @@ pub(super) fn advance_alliances(rules: &Ruleset, game: &mut Game) {
                             rules,
                             game,
                             to,
-                            &boosts[index as usize],
+                            &boosts[index as usize].into(),
                             ResearchKind::Technology,
                         )
                         .expect("eligible research alliance Eureka");

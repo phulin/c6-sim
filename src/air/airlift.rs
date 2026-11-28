@@ -81,7 +81,11 @@ impl<'a> Network<'a> {
             player,
             ..
         } = facts;
-        if !player.alive || !player.civics.contains("rapid_deployment") {
+        if !player.alive
+            || !player
+                .civics
+                .contains(&crate::research::membership::CivicId::RapidDeployment)
+        {
             return None;
         }
         let geometry = game.board.geometry();

@@ -1,3 +1,4 @@
+use c6_sim::research::{ResearchKey, membership::CivicId, membership::TechnologyId};
 #[path = "support/policy_configuration.rs"]
 mod configuration_fixture;
 
@@ -130,7 +131,7 @@ fn diplomatic_league_bonus_counts_for_influence_then_the_next_dispatch_claims_on
     let (mut sim, city) = fixture();
     let player = sim.game.players.get_mut(A).unwrap();
     player.government = Some(GovernmentKind::ClassicalRepublic);
-    player.civics.insert("political_philosophy".into());
+    player.civics.insert(CivicId::PoliticalPhilosophy);
     sim.game.active_player = A;
     configuration_fixture::select(&mut sim, A, &[PolicyKind::DiplomaticLeague]);
 
@@ -175,7 +176,7 @@ fn a_completed_quest_uses_the_dispatch_growth_rule() {
         CS,
         Command::System(SystemCommand::Diplomacy(DiplomaticCommand::IssueQuest {
             target: A,
-            quest: Quest::BoostTechnology("pottery".into()),
+            quest: Quest::BoostTechnology(TechnologyId::Pottery),
         })),
     )
     .unwrap();
@@ -185,7 +186,7 @@ fn a_completed_quest_uses_the_dispatch_growth_rule() {
             &sim.rules,
             &mut sim.game,
             A,
-            "pottery",
+            &ResearchKey::Technology(TechnologyId::Pottery),
             ResearchKind::Technology,
         )
         .unwrap()

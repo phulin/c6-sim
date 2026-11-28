@@ -5,6 +5,7 @@ use c6_sim::model::PlayerCivilization;
 use c6_sim::model::ResourceKind;
 use c6_sim::model::{DistrictKind, WonderKind};
 use c6_sim::religion::BeliefId;
+use c6_sim::research::{membership::CivicId, membership::TechnologyId};
 use std::sync::Arc;
 
 use c6_sim::{
@@ -124,10 +125,10 @@ fn score_counts_completed_assets_and_historical_recruitment() {
     player.religion = Some(religion);
     player
         .technologies
-        .extend(["pottery".into(), "future_tech".into()]);
+        .extend([TechnologyId::Pottery, TechnologyId::FutureTech]);
     player
         .civics
-        .extend(["code_of_laws".into(), "future_civic".into()]);
+        .extend([CivicId::CodeOfLaws, CivicId::FutureCivic]);
     player.research.additional_completions = 2;
     player.civic_research.additional_completions = 1;
     player.era_score = 11;
@@ -306,7 +307,7 @@ fn tied_teams_use_lowest_team_number_and_other_victories_take_precedence() {
         .get_mut(B)
         .unwrap()
         .civics
-        .insert("code_of_laws".into());
+        .insert(CivicId::CodeOfLaws);
     let score = victories(&rules, &game);
     assert_eq!((score[0].player, score[0].kind), (A, VictoryKind::Score));
 
@@ -367,7 +368,7 @@ fn end_first_activation(sim: &mut Simulator, actor: PlayerId) -> Report {
     sim.execute(
         actor,
         Command::ChooseResearch {
-            technology: "mining".into(),
+            technology: TechnologyId::Mining,
         },
     )
     .unwrap();

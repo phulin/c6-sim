@@ -1,5 +1,6 @@
 use c6_sim::model::BuildingKind;
 use c6_sim::model::DistrictKind;
+use c6_sim::research::{ResearchKey, membership::CivicId, membership::TechnologyId};
 #[path = "support/policy_configuration.rs"]
 mod configuration_fixture;
 use c6_sim::{
@@ -84,7 +85,7 @@ fn fixture_with_barbarians(
         tile.district = Some(center);
     }
     let p = g.players.get_mut(a).unwrap();
-    p.civics.insert("diplomatic_service".into());
+    p.civics.insert(CivicId::DiplomaticService);
     p.met.insert(b);
     p.known_plots
         .insert(PlotId(5), g.board.get(PlotId(5)).unwrap().clone());
@@ -292,8 +293,16 @@ fn siphon_fixture_with_unfounded_player(
     unfounded: Option<PlayerId>,
 ) -> (Simulator, CityId, DistrictId) {
     let mut rules = stock_ruleset();
-    rules.technologies.get_mut("pottery").unwrap().cost = 100_000;
-    rules.civics.get_mut("code_of_laws").unwrap().cost = 100_000;
+    rules
+        .technologies
+        .get_mut(&ResearchKey::Technology(TechnologyId::Pottery))
+        .unwrap()
+        .cost = 100_000;
+    rules
+        .civics
+        .get_mut(&ResearchKey::Civic(CivicId::CodeOfLaws))
+        .unwrap()
+        .cost = 100_000;
     rules.units.get_mut("scout").unwrap().cost = 100_000;
     rules
         .buildings
@@ -355,8 +364,8 @@ fn siphon_fixture_with_unfounded_player(
         )
         .unwrap();
         let player = sim.game.players.get_mut(owner).unwrap();
-        player.research.selected = Some("pottery".into());
-        player.civic_research.selected = Some("code_of_laws".into());
+        player.research.selected = Some(ResearchKey::Technology(TechnologyId::Pottery));
+        player.civic_research.selected = Some(ResearchKey::Civic(CivicId::CodeOfLaws));
         player.units.clear();
     }
     sim.game.units = Default::default();
@@ -1084,7 +1093,7 @@ fn mission_effects_rng_and_promotion() {
             .get_mut(PlayerId(1))
             .unwrap()
             .technologies
-            .insert("pottery".into());
+            .insert(TechnologyId::Pottery);
         c6_sim::production::select(
             &r,
             &mut g,
@@ -1119,10 +1128,12 @@ fn mission_effects_rng_and_promotion() {
         match mission {
             Mission::StealTechBoost => {
                 let player = g.players.get(PlayerId(0)).unwrap();
-                assert!(player.boosted_techs.contains("pottery"));
+                assert!(player.boosted_techs.contains(&TechnologyId::Pottery));
                 assert_eq!(
-                    player.research.invested("pottery"),
-                    r.technologies["pottery"].cost * 40 / 100
+                    player
+                        .research
+                        .invested(&ResearchKey::Technology(TechnologyId::Pottery)),
+                    r.technologies[&ResearchKey::Technology(TechnologyId::Pottery)].cost * 40 / 100
                 );
             }
             Mission::SabotageProduction => {
@@ -1425,7 +1436,7 @@ fn stolen_eureka_depends_on_escape_but_sabotage_persists() {
             .get_mut(defender)
             .unwrap()
             .technologies
-            .extend(["animal_husbandry", "pottery"].map(String::from));
+            .extend([TechnologyId::AnimalHusbandry, TechnologyId::Pottery]);
         establish(&rules, &mut game, spy, city);
         act(
             &rules,
@@ -1443,7 +1454,8 @@ fn stolen_eureka_depends_on_escape_but_sabotage_persists() {
         let mut expected_rng = game.rng.clone();
         expected_rng.gameplay.below(216).unwrap();
         let expected_eureka = steals_eureka.then(|| {
-            ["animal_husbandry", "pottery"][expected_rng.gameplay.below(2).unwrap() as usize]
+            [TechnologyId::AnimalHusbandry, TechnologyId::Pottery]
+                [expected_rng.gameplay.below(2).unwrap() as usize]
         });
         if !steals_eureka {
             for available in (1..=17).rev() {
@@ -1494,7 +1506,7 @@ fn stolen_eureka_depends_on_escape_but_sabotage_persists() {
             let boosts = &game.players.get(actor).unwrap().boosted_techs;
             let mut expected = initial_boosts.clone();
             if let Some(technology) = expected_eureka.filter(|_| escape) {
-                assert!(expected.insert(technology.into()));
+                assert!(expected.insert(technology));
             }
             assert_eq!(boosts, &expected);
             assert_eq!(
@@ -1640,7 +1652,7 @@ fn spy_production_unlock_cost_queue_and_completion_recheck() {
         .get_mut(PlayerId(0))
         .unwrap()
         .civics
-        .remove("diplomatic_service");
+        .remove(&CivicId::DiplomaticService);
     assert!(!espionage::can_produce_spy_in_city(&g, PlayerId(0), home));
 }
 #[test]
@@ -1839,16 +1851,19 @@ fn standard_spy_cards_apply_through_policy_loadouts_and_hide_defender_cryptograp
     p.government_history = c6_sim::government::initial_history(p.government);
     p.last_adopted_government_by_tier =
         c6_sim::government::initial_tier_history(&rules, p.government);
-    p.civics
-        .extend(["cold_war", "nuclear_program", "cultural_hegemony"].map(String::from));
+    p.civics.extend([
+        CivicId::ColdWar,
+        CivicId::NuclearProgram,
+        CivicId::CulturalHegemony,
+    ]);
     let p = game.players.get_mut(defender).unwrap();
     p.government = Some(GovernmentKind::Democracy);
     p.government_history = c6_sim::government::initial_history(p.government);
     p.last_adopted_government_by_tier =
         c6_sim::government::initial_tier_history(&rules, p.government);
-    p.civics.insert("cold_war".into());
+    p.civics.insert(CivicId::ColdWar);
     p.technologies
-        .extend(["pottery", "animal_husbandry"].map(String::from));
+        .extend([TechnologyId::Pottery, TechnologyId::AnimalHusbandry]);
     game.districts.get_mut(district).unwrap().kind = DistrictKind::Campus;
     establish(&rules, &mut game, spy, away);
     let mut sim = Simulator {
@@ -1946,9 +1961,9 @@ fn standard_spy_cards_apply_through_policy_loadouts_and_hide_defender_cryptograp
     }
     let boosted = |game: &Game| {
         let p = game.players.get(actor).unwrap();
-        ["pottery", "animal_husbandry"]
+        [TechnologyId::Pottery, TechnologyId::AnimalHusbandry]
             .into_iter()
-            .filter(|key| p.boosted_techs.contains(*key))
+            .filter(|key| p.boosted_techs.contains(key))
             .count()
     };
     assert_eq!(boosted(&sim.game), 2);
@@ -2029,7 +2044,7 @@ fn consulate_protects_a_remote_city_with_an_operational_encampment_family() {
         .get_mut(defender)
         .unwrap()
         .technologies
-        .insert("pottery".into());
+        .insert(TechnologyId::Pottery);
     establish(&rules, &mut game, spy, target);
     let mission = Mission::StealTechBoost;
     let rng = mission_rng(185..186);
@@ -2070,7 +2085,7 @@ fn consulate_protects_a_remote_city_with_an_operational_encampment_family() {
                 .get(actor)
                 .unwrap()
                 .boosted_techs
-                .contains("pottery"),
+                .contains(&TechnologyId::Pottery),
             !protected
         );
     }

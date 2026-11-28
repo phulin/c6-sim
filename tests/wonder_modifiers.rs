@@ -4,6 +4,7 @@ use c6_sim::model::GovernmentKind;
 use c6_sim::model::ImprovementKind;
 use c6_sim::model::LeaderKind;
 use c6_sim::model::ResourceKind;
+use c6_sim::research::{membership::CivicId, membership::TechnologyId};
 #[path = "support/vegetation.rs"]
 mod vegetation_fixture;
 use super::configuration_fixture;
@@ -150,10 +151,10 @@ fn terracotta_army_fills_experience_to_the_next_promotion_once() {
     let site = plot(&game, 5, 4);
     claim(&mut game, host, site);
     let owner = game.players.get_mut(OWNER).unwrap();
-    owner.technologies.insert("construction".into());
+    owner.technologies.insert(TechnologyId::Construction);
     owner
         .civics
-        .extend(["diplomatic_service".into(), "nationalism".into()]);
+        .extend([CivicId::DiplomaticService, CivicId::Nationalism]);
     configuration_fixture::repair_state(&mut rules, &mut game, OWNER);
 
     let train_spy = |game: &mut Game| {
@@ -319,7 +320,7 @@ fn select_statue_of_liberty(rules: &Ruleset, game: &mut Game, host: CityId) -> P
         .get_mut(OWNER)
         .unwrap()
         .civics
-        .insert("civil_engineering".into());
+        .insert(CivicId::CivilEngineering);
     select_wonder(rules, game, host, WonderKind::StatueOfLiberty, site);
     site
 }
@@ -461,7 +462,7 @@ fn colossus_adds_host_gold_and_grants_one_trader_on_completion() {
         .get_mut(OWNER)
         .unwrap()
         .technologies
-        .insert("shipbuilding".into());
+        .insert(TechnologyId::Shipbuilding);
 
     select_wonder(&rules, &mut game, host, WonderKind::Colossus, site);
     let cities = [host, other, rival];
@@ -540,7 +541,7 @@ fn temple_of_artemis_amenities_follow_owned_improvements_and_tile_swaps() {
         },
     );
     let owner = game.players.get_mut(OWNER).unwrap();
-    owner.technologies.insert("archery".into());
+    owner.technologies.insert(TechnologyId::Archery);
     owner.resources.insert(ResourceKind::Jeans, 1);
     game.cities.get_mut(host).unwrap().amenities_bonus = 2;
     game.cities.get_mut(friendly).unwrap().amenities_bonus = 3;
@@ -678,7 +679,7 @@ fn wonder_appeal_uses_declared_plot_facts_and_keeps_serialized_flat_effects() {
         RecipientCondition::WithinRadius(1),
         RecipientCondition::HasFeature(Feature::Marsh),
         RecipientCondition::NoImprovement,
-        RecipientCondition::Fact(Condition::HasTechnology("writing".into())),
+        RecipientCondition::Fact(Condition::HasTechnology(TechnologyId::Writing)),
     ]);
     wonder.modifier_rules[0].operations = vec![
         Operation::Add(Value::Appeal(10)),
@@ -696,7 +697,7 @@ fn wonder_appeal_uses_declared_plot_facts_and_keeps_serialized_flat_effects() {
         .get_mut(OWNER)
         .unwrap()
         .technologies
-        .insert("writing".into());
+        .insert(TechnologyId::Writing);
     check(&game, [13, 9, 2]);
     game.board.get_mut(unassigned).unwrap().feature = None;
     check(&game, [13, 2, 2]);
@@ -861,7 +862,7 @@ fn huey_placement_uses_connected_water_without_publishing_the_hidden_tile() {
         .map(|id| (id, game.board.get(id).unwrap().clone()))
         .collect();
     let player = game.players.get_mut(OWNER).unwrap();
-    player.technologies.insert("military_tactics".into());
+    player.technologies.insert(TechnologyId::MilitaryTactics);
     player.visible = [site, center].into_iter().collect();
     player.discovered = charted.keys().copied().collect();
     player.known_plots = charted.into();
@@ -935,7 +936,7 @@ fn huey_lake_amenities_count_the_site_locally_and_yields_follow_the_owner() {
         .get_mut(OWNER)
         .unwrap()
         .technologies
-        .insert("military_tactics".into());
+        .insert(TechnologyId::MilitaryTactics);
     rules
         .wonders
         .get_mut(WonderKind::HueyTeocalli)
@@ -1140,7 +1141,7 @@ fn petra_adds_yields_only_to_the_host_citys_owned_desert_without_floodplains() {
         .get_mut(OWNER)
         .unwrap()
         .technologies
-        .insert("mathematics".into());
+        .insert(TechnologyId::Mathematics);
 
     select_wonder(&rules, &mut game, host, WonderKind::Petra, site);
     let command = city_economy::Command::LockTile {
@@ -1265,7 +1266,7 @@ fn wonder_points_stack_with_legacy_grants_and_follow_the_captured_city() {
     let owner = game.players.get_mut(OWNER).unwrap();
     owner
         .civics
-        .extend(["mass_media".into(), "political_philosophy".into()]);
+        .extend([CivicId::MassMedia, CivicId::PoliticalPhilosophy]);
     owner.government = Some(GovernmentKind::ClassicalRepublic);
     owner.governors.push(Governor {
         city: Some(host),

@@ -1,5 +1,7 @@
 //! Borrowed mandatory choices for ordinary major-player activations.
 use super::RandomPolicy;
+#[cfg(test)]
+use crate::research::{ResearchKey, membership::CivicId, membership::TechnologyId};
 use crate::{
     action_space::{ActionFamily, ActionSpace, Availability, Family},
     engine::{Command, Error, Obligation, ObligationPriority},
@@ -357,9 +359,9 @@ mod tests {
         let player = sim.game.players.get_mut(actor).unwrap();
         player
             .technologies
-            .extend(["writing".into(), "buttress".into()]);
-        player.research.selected = Some("pottery".into());
-        player.civic_research.selected = Some("code_of_laws".into());
+            .extend([TechnologyId::Writing, TechnologyId::Buttress]);
+        player.research.selected = Some(ResearchKey::Technology(TechnologyId::Pottery));
+        player.civic_research.selected = Some(ResearchKey::Civic(CivicId::CodeOfLaws));
         let tile = Plot {
             owner: Some(actor),
             terrain: TileTerrain::Grassland,
@@ -379,8 +381,8 @@ mod tests {
         let (mut sim, city) = first_city();
         let actor = sim.game.active_player;
         let player = sim.game.players.get_mut(actor).unwrap();
-        player.civics.insert("code_of_laws".into());
-        player.civics.insert("political_philosophy".into());
+        player.civics.insert(CivicId::CodeOfLaws);
+        player.civics.insert(CivicId::PoliticalPhilosophy);
         player.free_configuration = true;
         sim.game.systems.pending_captures.insert(
             city,
@@ -477,8 +479,8 @@ mod tests {
         let actor = sim.game.active_player;
         add_congress_decisions(&mut sim);
         let player = sim.game.players.get_mut(actor).unwrap();
-        player.research.selected = Some("pottery".into());
-        player.civic_research.selected = Some("code_of_laws".into());
+        player.research.selected = Some(ResearchKey::Technology(TechnologyId::Pottery));
+        player.civic_research.selected = Some(ResearchKey::Civic(CivicId::CodeOfLaws));
         sim.game.cities.get_mut(city).unwrap().production =
             Some(Production::Unit("warrior".into()));
 
@@ -603,8 +605,8 @@ mod tests {
         );
         let player = sim.game.players.get_mut(actor).unwrap();
         player.units.push(spy);
-        player.research.selected = Some("pottery".into());
-        player.civic_research.selected = Some("code_of_laws".into());
+        player.research.selected = Some(ResearchKey::Technology(TechnologyId::Pottery));
+        player.civic_research.selected = Some(ResearchKey::Civic(CivicId::CodeOfLaws));
         sim.game.cities.get_mut(home).unwrap().production =
             Some(Production::Unit("warrior".into()));
 

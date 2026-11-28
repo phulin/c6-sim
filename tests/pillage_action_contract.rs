@@ -1,6 +1,8 @@
 use c6_sim::model::BuildingKind;
 use c6_sim::model::DistrictKind;
 use c6_sim::model::ImprovementKind;
+use c6_sim::research::membership::CivicId;
+use c6_sim::research::{ResearchKey, membership::TechnologyId};
 use c6_sim::{
     MovementPoints, RouteTier,
     action_space::{ActionFamily, Availability},
@@ -207,12 +209,12 @@ fn pillage_credits_balances_and_research_progress_during_anarchy() {
 
     let mut sim = fixture();
     let science = ResearchKind::Technology;
-    let goal = "pottery";
-    research::select(&sim.rules, &mut sim.game, ACTOR, science, goal.into()).unwrap();
+    let goal = &ResearchKey::Technology(TechnologyId::Pottery);
+    research::select(&sim.rules, &mut sim.game, ACTOR, science, *goal).unwrap();
     let cost = research::full_cost(&sim.rules, &sim.game, science, goal).unwrap();
     let player = sim.game.players.get_mut(ACTOR).unwrap();
     player.civic_research.selected = None;
-    player.research.investments.insert(goal.into(), cost - 1000);
+    player.research.investments.insert(*goal, cost - 1000);
     player.government_phase = GovernmentPhase::Anarchy {
         remaining_owner_settlements: 1,
     };
@@ -259,7 +261,7 @@ fn pillage_credits_balances_and_research_progress_during_anarchy() {
     assert_eq!(player.gold.cents(), gold + 5000);
     assert_eq!(player.faith.hundredths(), faith + 2500);
     assert_eq!(player.civic_research.overflow, 2500);
-    assert!(player.technologies.contains(goal));
+    assert!(player.technologies.contains(&TechnologyId::Pottery));
     assert_eq!(player.research.overflow, 1500);
 }
 
@@ -267,23 +269,35 @@ fn pillage_credits_balances_and_research_progress_during_anarchy() {
 fn tile_pillage_progress_uses_the_pillagers_more_advanced_research_tree() {
     let mut sim = fixture();
     let rules = Arc::make_mut(&mut sim.rules);
-    let tech_keys: Vec<_> = rules.technologies.keys().take(6).cloned().collect();
+    let tech_keys: Vec<_> = rules
+        .technologies
+        .keys()
+        .take(6)
+        .filter_map(|key| key.technology())
+        .collect();
     let civic_keys: Vec<_> = rules
         .civics
         .keys()
-        .filter(|key| key.as_str() != "military_training")
+        .filter(|key| **key != ResearchKey::Civic(CivicId::MilitaryTraining))
         .take(6)
         .cloned()
-        .chain(std::iter::once("military_training".into()))
+        .chain(std::iter::once(ResearchKey::Civic(
+            CivicId::MilitaryTraining,
+        )))
         .collect();
-    rules.technologies.retain(|key, _| tech_keys.contains(key));
+    rules
+        .technologies
+        .retain(|key, _| key.technology().is_some_and(|id| tech_keys.contains(&id)));
     rules.civics.retain(|key, _| civic_keys.contains(key));
     let player = sim.game.players.get_mut(ACTOR).unwrap();
-    player.technologies = tech_keys[..1].iter().cloned().collect();
-    player.civics = civic_keys[..1].iter().cloned().collect();
+    player.technologies = tech_keys[..1].iter().copied().collect();
+    player.civics = civic_keys[..1]
+        .iter()
+        .filter_map(|key| key.civic())
+        .collect();
     let enemy = sim.game.players.get_mut(ENEMY).unwrap();
-    enemy.technologies = tech_keys.iter().cloned().collect();
-    enemy.civics = civic_keys.iter().cloned().collect();
+    enemy.technologies = tech_keys.iter().copied().collect();
+    enemy.civics = civic_keys.iter().filter_map(|key| key.civic()).collect();
 
     // One technology out of six contributes 16% progress.
     assert_eq!(
@@ -295,7 +309,7 @@ fn tile_pillage_progress_uses_the_pillagers_more_advanced_research_tree() {
         .get_mut(ACTOR)
         .unwrap()
         .civics
-        .insert(civic_keys[1].clone());
+        .insert(civic_keys[1].civic().unwrap());
     // Two civics out of seven contribute 28% progress.
     assert_eq!(
         tactics::scaled_pillage_amount(rules, &sim.game, ACTOR, 25),
@@ -317,7 +331,7 @@ fn tile_pillage_progress_uses_the_pillagers_more_advanced_research_tree() {
     // then Raid increases it to 55.
     let player = sim.game.players.get_mut(ACTOR).unwrap();
     player.technologies.clear();
-    player.civics = ["military_training".into()].into();
+    player.civics = [CivicId::MilitaryTraining].into();
     player.policies = [PolicyKind::Raid].into();
     sim.game.systems.environment.speed_percent = 67;
     let (yields, _) = tactics::pillage_reward(

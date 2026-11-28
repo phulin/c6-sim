@@ -9,6 +9,8 @@ use crate::modifier::{
     RecipientCondition, RecipientKind, Rule, TradeRouteCondition, TradeRouteContext, Value,
     YieldChannel, city_district_yields,
 };
+use crate::research::ResearchKey;
+use crate::research::membership::TechnologyId;
 use crate::rules::Domain;
 use std::sync::LazyLock;
 
@@ -881,16 +883,24 @@ pub fn dedication_chosen(
     }
     if dedication == Dedication::SkyAndStars {
         let keys = if game.world.era == Era::Future {
-            vec!["smart_materials", "predictive_systems", "offworld_mission"]
+            vec![
+                TechnologyId::SmartMaterials,
+                TechnologyId::PredictiveSystems,
+                TechnologyId::OffworldMission,
+            ]
         } else {
-            vec!["satellites", "nuclear_fusion", "nanotechnology"]
+            vec![
+                TechnologyId::Satellites,
+                TechnologyId::NuclearFusion,
+                TechnologyId::Nanotechnology,
+            ]
         };
         for key in keys {
             let _ = crate::research::grant_boost(
                 rules,
                 game,
                 actor,
-                key,
+                &key.into(),
                 crate::research::ResearchKind::Technology,
             );
         }
@@ -1098,7 +1108,7 @@ pub fn on_event(rules: &Ruleset, game: &mut Game, event: &crate::engine::GameEve
                     .wonders
                     .get(*kind)
                     .and_then(|d| d.requirements.technology.as_ref())
-                    .and_then(|t| rules.technologies.get(t))
+                    .and_then(|t| rules.technologies.get(&(*t).into()))
                     .map_or(game.world.era, |t| t.era);
                 moments.push((*actor, HistoricMoment::Wonder { key: *kind, era }));
             }
@@ -1460,17 +1470,17 @@ fn dedication_score(
         award_era_score(game, actor, points, &key.to_string());
     }
 }
-pub fn research_boosted(game: &mut Game, actor: PlayerId, key: &str, civic: bool) {
-    let (dedication, prefix) = if civic {
-        (Dedication::PenBrushVoice, "inspiration")
+pub fn research_boosted(game: &mut Game, actor: PlayerId, key: &ResearchKey, civic: bool) {
+    let dedication = if civic {
+        Dedication::PenBrushVoice
     } else {
-        (Dedication::FreeInquiry, "eureka")
+        Dedication::FreeInquiry
     };
     dedication_score(
         game,
         actor,
         dedication,
-        MilestoneKey::other(format!("{prefix}:{key}")),
+        MilestoneKey::research_boost(*key),
         1,
     );
 }
@@ -1482,12 +1492,12 @@ pub(super) fn building_era(rules: &Ruleset, key: BuildingKind) -> Era {
     d.requirements
         .technology
         .as_ref()
-        .and_then(|t| rules.technologies.get(t))
+        .and_then(|t| rules.technologies.get(&(*t).into()))
         .or_else(|| {
             d.requirements
                 .civic
                 .as_ref()
-                .and_then(|t| rules.civics.get(t))
+                .and_then(|t| rules.civics.get(&(*t).into()))
         })
         .map_or(Era::Ancient, |d| d.era)
 }

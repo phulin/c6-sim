@@ -8,13 +8,13 @@ pub fn spy_capacity_bonus(g: &Game, actor: PlayerId) -> usize {
                     .get(actor)
                     .unwrap()
                     .civics
-                    .contains("defensive_tactics")
+                    .contains(&crate::research::membership::CivicId::DefensiveTactics)
                 || leader == Some(LeaderKind::CatherineDeMedici)
                     && g.players
                         .get(actor)
                         .unwrap()
                         .technologies
-                        .contains("castles"),
+                        .contains(&crate::research::membership::TechnologyId::Castles),
         )
     })
 }

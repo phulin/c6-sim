@@ -1,5 +1,6 @@
 use c6_sim::model::CivilizationKind;
 use c6_sim::model::LeaderKind;
+use c6_sim::research::{ResearchKey, membership::CivicId, membership::TechnologyId};
 use std::sync::Arc;
 
 use c6_sim::{
@@ -45,12 +46,10 @@ fn player_of_kind(sim: &Simulator, kind: PlayerKind) -> PlayerId {
         .unwrap()
 }
 
-fn choose_technology(sim: &mut Simulator, key: &str) {
+fn choose_technology(sim: &mut Simulator, key: TechnologyId) {
     sim.execute(
         sim.game.active_player,
-        Command::ChooseResearch {
-            technology: key.into(),
-        },
+        Command::ChooseResearch { technology: key },
     )
     .unwrap();
 }
@@ -58,7 +57,7 @@ fn choose_technology(sim: &mut Simulator, key: &str) {
 #[test]
 fn discoveries_count_living_majors_individually_and_update_only_eligible_players() {
     let mut sim = simulator(4);
-    let key = "pottery";
+    let key = &ResearchKey::Technology(TechnologyId::Pottery);
     sim.game.world.era = Era::Classical;
     let price = research::full_cost(&sim.rules, &sim.game, Technology, key).unwrap();
     assert_eq!(price, 3000);
@@ -76,21 +75,21 @@ fn discoveries_count_living_majors_individually_and_update_only_eligible_players
     }
     let defeated = sim.game.players.get_mut(defeated_major).unwrap();
     defeated.alive = false;
-    defeated.technologies.insert(key.into());
+    defeated.technologies.insert(key.technology().unwrap());
     sim.game
         .players
         .get_mut(already_known_city_state)
         .unwrap()
         .technologies
-        .insert(key.into());
+        .insert(key.technology().unwrap());
     for (id, progress) in [(city_state, 120), (free_cities, price + 300)] {
         let player = sim.game.players.get_mut(id).unwrap();
         assert!(!player.met.contains(&teammate));
-        player.research.investments.insert(key.into(), progress);
+        player.research.investments.insert(*key, progress);
     }
 
     research::credit_income(&sim.rules, &mut sim.game, actor, Technology, price).unwrap();
-    choose_technology(&mut sim, key);
+    choose_technology(&mut sim, key.technology().unwrap());
     research::credit_income(&sim.rules, &mut sim.game, actor, Technology, 0).unwrap();
     assert_eq!(
         sim.game
@@ -103,11 +102,11 @@ fn discoveries_count_living_majors_individually_and_update_only_eligible_players
     );
 
     assert!(grant_research(&sim.rules, &mut sim.game, teammate, key, false).unwrap());
-    choose_technology(&mut sim, "mining");
+    choose_technology(&mut sim, TechnologyId::Mining);
     for id in [city_state, free_cities] {
         let player = sim.game.players.get(id).unwrap();
         assert_eq!(player.research.invested(key), price - 100);
-        assert!(!player.technologies.contains(key));
+        assert!(!player.technologies.contains(&key.technology().unwrap()));
         assert_eq!(player.research.selected, None);
     }
     for id in [surviving_rival, already_known_city_state, barbarian] {
@@ -119,14 +118,14 @@ fn discoveries_count_living_majors_individually_and_update_only_eligible_players
 #[test]
 fn civic_catch_up_settles_from_a_saved_completion_and_leaves_one_culture_to_spend() {
     let mut sim = simulator(2);
-    let key = "code_of_laws";
+    let key = &ResearchKey::Civic(CivicId::CodeOfLaws);
     let city_state = PlayerId(2);
     let other_city_state = PlayerId(3);
     let free_cities = player_of_kind(&sim, PlayerKind::FreeCities);
     let price = research::full_cost(&sim.rules, &sim.game, Civic, key).unwrap();
     let prior_progress = 120;
     for (recipient, progress) in [(city_state, prior_progress), (other_city_state, price - 50)] {
-        research::select(&sim.rules, &mut sim.game, recipient, Civic, key.into()).unwrap();
+        research::select(&sim.rules, &mut sim.game, recipient, Civic, *key).unwrap();
         research::credit_income(&sim.rules, &mut sim.game, recipient, Civic, progress).unwrap();
     }
     assert!(grant_research(&sim.rules, &mut sim.game, PlayerId(1), key, true).unwrap());
@@ -144,17 +143,17 @@ fn civic_catch_up_settles_from_a_saved_completion_and_leaves_one_culture_to_spen
         c6_sim::culture::record_culture(&mut expected, city_state, price - 100 - prior_progress);
         c6_sim::culture::record_culture(&mut expected, free_cities, price - 100);
         let rng = sim.game.rng.clone();
-        choose_technology(sim, "mining");
+        choose_technology(sim, TechnologyId::Mining);
         let player = sim.game.players.get(city_state).unwrap();
-        assert_eq!(player.civic_research.selected.as_deref(), Some(key));
+        assert_eq!(player.civic_research.selected.as_ref(), Some(key));
         assert_eq!(player.civic_research.invested(key), price - 100);
         assert_eq!(player.civic_research.overflow, 20);
-        assert!(!player.civics.contains(key));
-        assert!(!player.boosted_civics.contains(key));
+        assert!(!player.civics.contains(&key.civic().unwrap()));
+        assert!(!player.boosted_civics.contains(&key.civic().unwrap()));
         for recipient in [other_city_state, free_cities] {
             let player = sim.game.players.get(recipient).unwrap();
             assert_eq!(player.civic_research.invested(key), price - 100);
-            assert!(!player.civics.contains(key));
+            assert!(!player.civics.contains(&key.civic().unwrap()));
         }
         assert_eq!(
             sim.game.systems.culture.lifetime_culture,
@@ -164,7 +163,7 @@ fn civic_catch_up_settles_from_a_saved_completion_and_leaves_one_culture_to_spen
 
         research::credit_income(&sim.rules, &mut sim.game, city_state, Civic, 80).unwrap();
         let player = sim.game.players.get(city_state).unwrap();
-        assert!(player.civics.contains(key));
+        assert!(player.civics.contains(&key.civic().unwrap()));
         assert_eq!(player.civic_research.overflow, 0);
 
         let other_track = &mut sim
@@ -174,7 +173,7 @@ fn civic_catch_up_settles_from_a_saved_completion_and_leaves_one_culture_to_spen
             .unwrap()
             .civic_research;
         other_track.investments.remove(key);
-        choose_technology(sim, "pottery");
+        choose_technology(sim, TechnologyId::Pottery);
         let other_track = &sim
             .game
             .players

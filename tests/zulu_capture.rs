@@ -3,6 +3,7 @@ use c6_sim::model::CivilizationKind;
 use c6_sim::model::DistrictKind;
 use c6_sim::model::LeaderKind;
 use c6_sim::model::PlayerCivilization;
+use c6_sim::research::membership::CivicId;
 #[path = "support/policy_configuration.rs"]
 mod configuration_fixture;
 use c6_sim::{
@@ -16,7 +17,7 @@ use c6_sim::{
 };
 use std::sync::Arc;
 
-fn scenario(naval: bool, size: u8, civics: &[&str]) -> (Simulator, UnitId, CityId) {
+fn scenario(naval: bool, size: u8, civics: &[CivicId]) -> (Simulator, UnitId, CityId) {
     let mut r = Ruleset::stock();
     let mut g = new_game(
         &r,
@@ -51,7 +52,7 @@ fn scenario(naval: bool, size: u8, civics: &[&str]) -> (Simulator, UnitId, CityI
     let p = g.players.get_mut(PlayerId(0)).unwrap();
     p.civilization = Some(PlayerCivilization::Major(CivilizationKind::Zulu));
     p.leader = Some(LeaderKind::Shaka);
-    p.civics.extend(civics.iter().map(|s| (*s).to_string()));
+    p.civics.extend(civics.iter().copied());
     g.diplomacy.relation_mut(PlayerId(0), PlayerId(1)).at_war = true;
     let plot = g.board.neighbors(PlotId(0))[0];
     if naval {
@@ -132,10 +133,10 @@ fn capture(s: &mut Simulator, id: UnitId, city: CityId) {
 #[test]
 fn installed_traits_control_award_and_land_unlocks() {
     for (isibongo, amabutho, civics, expected) in [
-        (false, true, vec!["mercenaries"], 1),
-        (true, false, vec!["mercenaries"], 1),
-        (true, false, vec!["nationalism"], 2),
-        (true, true, vec!["mercenaries"], 2),
+        (false, true, vec![CivicId::Mercenaries], 1),
+        (true, false, vec![CivicId::Mercenaries], 1),
+        (true, false, vec![CivicId::Nationalism], 2),
+        (true, true, vec![CivicId::Mercenaries], 2),
     ] {
         let (mut s, id, city) = scenario(false, 1, &civics);
         let mut r = (*s.rules).clone();
@@ -174,7 +175,7 @@ fn installed_traits_control_award_and_land_unlocks() {
 }
 #[test]
 fn snapshot_continuation_exposes_award_and_disposition_does_not_repeat_it() {
-    let (mut s, id, city) = scenario(false, 1, &["mercenaries", "nationalism"]);
+    let (mut s, id, city) = scenario(false, 1, &[CivicId::Mercenaries, CivicId::Nationalism]);
     crate::disable_domination(&mut s.game);
     let json = s.snapshot_json().unwrap();
     let mut resumed = Simulator::from_snapshot_json(s.rules.clone(), &json).unwrap();
@@ -199,7 +200,7 @@ fn snapshot_continuation_exposes_award_and_disposition_does_not_repeat_it() {
 
 #[test]
 fn attacker_killed_in_city_combat_does_not_capture_or_award() {
-    let (mut s, id, city) = scenario(false, 1, &["mercenaries", "nationalism"]);
+    let (mut s, id, city) = scenario(false, 1, &[CivicId::Mercenaries, CivicId::Nationalism]);
     s.game.units.get_mut(id).unwrap().hp = 1;
     s.game
         .systems

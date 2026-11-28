@@ -44,7 +44,7 @@ impl UnitCatalog {
 pub(crate) struct CompiledUnits<'r> {
     names: Arc<UnitTypeNames>,
     entries: Vec<UnitType<'r>>,
-    research: Vec<Vec<UnitResearch<'r>>>,
+    research: Vec<Vec<UnitResearch>>,
 }
 
 pub(crate) struct UnitType<'r> {
@@ -122,9 +122,9 @@ fn first_replacement<'a, 'r>(
 
 // Within each consecutive block of 64 dense IDs, definitions with the same
 // research requirements share one test. Bit order preserves catalog order.
-struct UnitResearch<'r> {
-    unlock: ResearchPrerequisites<'r>,
-    obsolete: ResearchPrerequisites<'r>,
+struct UnitResearch {
+    unlock: ResearchPrerequisites,
+    obsolete: ResearchPrerequisites,
     mask: u64,
 }
 
@@ -139,7 +139,7 @@ impl<'r> CompiledUnits<'r> {
         } else {
             UnitTypeNames::new(rules)
         };
-        let mut research: Vec<Vec<UnitResearch<'r>>> = Vec::new();
+        let mut research: Vec<Vec<UnitResearch>> = Vec::new();
         let mut entries = Vec::with_capacity(rules.units.len());
         for (id, definition) in rules.units.values().enumerate() {
             let bit = id % u64::BITS as usize;
@@ -148,13 +148,11 @@ impl<'r> CompiledUnits<'r> {
             }
             let block = research.last_mut().expect("installed research block");
             let unlock = construction.compile_research(
-                definition.requirements.technology.as_deref(),
-                definition.requirements.civic.as_deref(),
+                definition.requirements.technology,
+                definition.requirements.civic,
             );
-            let obsolete = construction.compile_research(
-                definition.obsolete_technology.as_deref(),
-                definition.obsolete_civic.as_deref(),
-            );
+            let obsolete = construction
+                .compile_research(definition.obsolete_technology, definition.obsolete_civic);
             let mask = 1 << bit;
             let research_group = if let Some(index) = block
                 .iter()
@@ -285,11 +283,8 @@ impl UnitType<'_> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::model::{Unit, UnitStore};
     use crate::rules::rule_keys::RuleKey;
-    use crate::{
-        model::{Unit, UnitStore},
-        research::membership::Domains,
-    };
     use std::{cmp::Ordering, collections::HashSet};
 
     #[test]
@@ -349,11 +344,8 @@ mod tests {
         let removed = &units.get(removed).unwrap().kind;
         assert_eq!(removed.as_str(), "before");
         assert!(matches!(removed.0, RuleKey::Named(_)));
-        let compiled = CompiledUnits::with_names(
-            &second,
-            second_names,
-            &CompiledConstruction::new(&second, Domains::new(&second)),
-        );
+        let compiled =
+            CompiledUnits::with_names(&second, second_names, &CompiledConstruction::new(&second));
         assert!(std::ptr::eq(
             compiled
                 .get(bound.0.id_for(&compiled.names).unwrap())

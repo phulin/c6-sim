@@ -1,9 +1,10 @@
 //! Feature clearing and related yields. See `docs/city-economy.md#workers-features-and-resources`.
 use crate::model::{Feature, Plot};
+use crate::research::membership::TechnologyId;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) struct Removal {
-    pub technology: &'static str,
+    pub technology: TechnologyId,
     pub food: i32,
     pub production: i32,
 }
@@ -12,7 +13,7 @@ pub(crate) const DEFINITIONS: [(Feature, Removal); 3] = [
     (
         Feature::Woods,
         Removal {
-            technology: "mining",
+            technology: TechnologyId::Mining,
             food: 0,
             production: 2000,
         },
@@ -20,7 +21,7 @@ pub(crate) const DEFINITIONS: [(Feature, Removal); 3] = [
     (
         Feature::Rainforest,
         Removal {
-            technology: "bronze_working",
+            technology: TechnologyId::BronzeWorking,
             food: 1000,
             production: 1000,
         },
@@ -28,7 +29,7 @@ pub(crate) const DEFINITIONS: [(Feature, Removal); 3] = [
     (
         Feature::Marsh,
         Removal {
-            technology: "irrigation",
+            technology: TechnologyId::Irrigation,
             food: 2000,
             production: 0,
         },

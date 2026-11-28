@@ -962,7 +962,7 @@ pub fn validate_state(rules: &Ruleset, game: &Game) -> Result<(), String> {
         if let Pursuit::Loot { reward, .. } = pursuit {
             let valid = match reward {
                 Loot::Gold(gold) => *gold >= 0,
-                Loot::Eureka(key) => rules.technologies.contains_key(key),
+                Loot::Eureka(key) => rules.technologies.contains_key(&(*key).into()),
                 Loot::GreatWork(id) => *id != u32::MAX,
             };
             if !valid {

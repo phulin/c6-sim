@@ -1,9 +1,10 @@
-use c6_sim::model::{ProjectKind, ResourceKind};
 use c6_sim::model::BuildingKind;
 use c6_sim::model::CivilizationKind;
 use c6_sim::model::DistrictKind;
 use c6_sim::model::ImprovementKind;
 use c6_sim::model::LeaderKind;
+use c6_sim::model::{ProjectKind, ResourceKind};
+use c6_sim::research::membership::TechnologyId;
 #[path = "support/vegetation.rs"]
 mod vegetation_fixture;
 use c6_sim::{
@@ -96,9 +97,11 @@ fn fixture(enabled: bool) -> (Simulator, CityId, [(UnitId, PlotId); 2]) {
     let mut sim = Simulator::new(rules, game).unwrap();
     crate::founding::found_first_city(&mut sim, ACTOR);
     let player = sim.game.players.get_mut(ACTOR).unwrap();
-    player
-        .technologies
-        .extend(["currency", "economics", "irrigation"].map(String::from));
+    player.technologies.extend([
+        TechnologyId::Currency,
+        TechnologyId::Economics,
+        TechnologyId::Irrigation,
+    ]);
     player.gold.set_cents(1_000_000);
     let city = player.capital.unwrap();
     let center = sim.game.cities.get(city).unwrap().plot;

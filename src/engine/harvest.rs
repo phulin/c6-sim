@@ -4,7 +4,7 @@ use crate::model::ResourceKind;
 use crate::{
     civilization,
     model::{City, Player, Plot, Unit},
-    research::membership::{MembershipLookup, TechnologyId},
+    research::membership::{ResearchMembership, TechnologyId},
     rules::{
         FormationClass, HarvestYield, ResourceAcquisition, ResourceClass, ResourceDef,
         ResourceHarvest, compiled_improvements::CompiledImprovements,
@@ -63,8 +63,8 @@ pub(super) struct Site<'a> {
 struct SiteResource<'a, 'r> {
     key: ResourceKind,
     definition: &'r ResourceDef,
-    construction: ResourceConstruction<'r>,
-    technologies: MembershipLookup<'a, TechnologyId>,
+    construction: ResourceConstruction,
+    technologies: &'a ResearchMembership<TechnologyId>,
 }
 
 /// Both adapters provide borrowed facts for the same local eligibility predicate.
@@ -341,11 +341,11 @@ impl<'a> Site<'a> {
         let (construction, technologies) = match catalog {
             Some(catalog) => (
                 catalog.resources().construction(key)?,
-                catalog.technology_completions(self.player),
+                &self.player.technologies,
             ),
             None => (
-                ResourceConstruction::without_research_domain(definition),
-                MembershipLookup::ByName(&self.player.technologies),
+                ResourceConstruction::new(definition),
+                &self.player.technologies,
             ),
         };
         Some(SiteResource {

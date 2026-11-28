@@ -2,6 +2,7 @@ use crate::owner_activation::next_activation;
 use c6_sim::model::DistrictKind;
 use c6_sim::model::ImprovementKind;
 use c6_sim::religion::BeliefId;
+use c6_sim::research::{ResearchKey, membership::CivicId, membership::TechnologyId};
 use c6_sim::{
     civilization::CivilizationSelection,
     culture::{self, CityBonusKind, Slot, Work, WorkKind},
@@ -25,7 +26,11 @@ const D: PlayerId = PlayerId(3);
 
 fn fixture() -> (Simulator, CityId) {
     let mut rules = Ruleset::stock();
-    rules.civics.get_mut("code_of_laws").unwrap().cost = 1_000_000;
+    rules
+        .civics
+        .get_mut(&ResearchKey::Civic(CivicId::CodeOfLaws))
+        .unwrap()
+        .cost = 1_000_000;
     rules
         .improvements
         .get_mut(ImprovementKind::Mine)
@@ -60,7 +65,7 @@ fn fixture() -> (Simulator, CityId) {
     .unwrap();
     for peer in [B, C] {
         let player = game.players.get_mut(peer).unwrap();
-        player.civics.insert("early_empire".into());
+        player.civics.insert(CivicId::EarlyEmpire);
         player.met.insert(A);
     }
     game.players.get_mut(A).unwrap().met.extend([B, C]);
@@ -78,7 +83,7 @@ fn fixture() -> (Simulator, CityId) {
     sim.execute(
         A,
         Command::ChooseResearch {
-            technology: "pottery".into(),
+            technology: TechnologyId::Pottery,
         },
     )
     .unwrap();
@@ -257,9 +262,16 @@ fn both_partners_share_city_culture_through_the_normal_civic_settlement() {
     next_activation(&mut sim, A);
     next_activation(&mut level_two, A);
     let a = sim.game.players.get(A).unwrap();
-    assert_eq!(a.research.invested_work("pottery").raw_q8(), 896);
     assert_eq!(
-        a.civic_research.invested_work("code_of_laws").raw_q8(),
+        a.research
+            .invested_work(&ResearchKey::Technology(TechnologyId::Pottery))
+            .raw_q8(),
+        896
+    );
+    assert_eq!(
+        a.civic_research
+            .invested_work(&ResearchKey::Civic(CivicId::CodeOfLaws))
+            .raw_q8(),
         expected_a
     );
     assert_eq!(
@@ -269,7 +281,7 @@ fn both_partners_share_city_culture_through_the_normal_civic_settlement() {
             .get(A)
             .unwrap()
             .civic_research
-            .invested_work("code_of_laws")
+            .invested_work(&ResearchKey::Civic(CivicId::CodeOfLaws))
             .raw_q8(),
         baseline_a
     );
@@ -361,21 +373,21 @@ fn tourism_share_uses_current_city_sources_and_recipient_pressure() {
     donor.religion = Some(religion);
     donor
         .technologies
-        .extend(["printing".into(), "computers".into()]);
+        .extend([TechnologyId::Printing, TechnologyId::Computers]);
     sim.game
         .players
         .get_mut(A)
         .unwrap()
         .civics
-        .insert("environmentalism".into());
+        .insert(CivicId::Environmentalism);
     sim.game
         .players
         .get_mut(C)
         .unwrap()
         .civics
-        .insert("enlightenment".into());
+        .insert(CivicId::Enlightenment);
     let player = sim.game.players.get_mut(C).unwrap();
-    player.civics.insert("suffrage".into());
+    player.civics.insert(CivicId::Democracy);
     player.government = Some(GovernmentKind::Democracy);
     player.government_history =
         c6_sim::government::initial_history(Some(GovernmentKind::Democracy));

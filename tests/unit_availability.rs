@@ -1,10 +1,11 @@
 //! Independent approximate public-reference availability; no native parity claim.
 use c6_sim::diplomacy::{GovernorKind, Promotion};
-use c6_sim::model::ResourceKind;
 use c6_sim::model::BuildingKind;
 use c6_sim::model::CivilizationKind;
 use c6_sim::model::DistrictKind;
 use c6_sim::model::GovernmentKind;
+use c6_sim::model::ResourceKind;
+use c6_sim::research::{ResearchKey, membership::CivicId, membership::TechnologyId};
 #[path = "support/policy_configuration.rs"]
 mod configuration_fixture;
 #[path = "support/upgrade_replacement.rs"]
@@ -166,19 +167,19 @@ fn unlock(s: &mut Simulator, actor: PlayerId, kind: &str) {
         player.resources.insert(key.clone(), 100);
     }
 }
-fn cutoff(s: &mut Simulator, actor: PlayerId, kind: &str) -> (String, bool) {
+fn cutoff(s: &mut Simulator, actor: PlayerId, kind: &str) -> (ResearchKey, bool) {
     let def = &s.rules.units[kind];
     let player = s.game.players.get_mut(actor).unwrap();
     if let Some(key) = &def.obsolete_technology {
         player.technologies.insert(key.clone());
-        (key.clone(), false)
+        ((*key).into(), false)
     } else {
         let key = def.obsolete_civic.clone().unwrap();
         player.civics.insert(key.clone());
-        (key, true)
+        (key.into(), true)
     }
 }
-fn emit(s: &mut Simulator, actor: PlayerId, key: String, civic: bool) {
+fn emit(s: &mut Simulator, actor: PlayerId, key: ResearchKey, civic: bool) {
     d::on_citystate_event(
         &s.rules,
         &mut s.game,
@@ -195,8 +196,8 @@ fn formation_recruitment_respects_replacement_unlock_and_obsolescence() {
     let rules = Arc::make_mut(&mut s.rules);
     let replacement = "custom_scout";
     let mut def = rules.units["scout"].clone();
-    def.requirements.technology = Some("pottery".into());
-    def.obsolete_civic = Some("craftsmanship".into());
+    def.requirements.technology = Some(TechnologyId::Pottery);
+    def.obsolete_civic = Some(CivicId::Craftsmanship);
     def.upgrades_to = None;
     rules.units.insert(replacement.into(), def);
     rules.unique_content.items.insert(
@@ -216,14 +217,18 @@ fn formation_recruitment_respects_replacement_unlock_and_obsolescence() {
     s.game.cities.get_mut(city).unwrap().production = Some(Production::Unit("builder".into()));
     for (technology, civic, should_offer) in [
         (None, None, false),
-        (Some("pottery"), None, true),
-        (Some("pottery"), Some("craftsmanship"), false),
+        (Some(TechnologyId::Pottery), None, true),
+        (
+            Some(TechnologyId::Pottery),
+            Some(CivicId::Craftsmanship),
+            false,
+        ),
     ] {
         let player = s.game.players.get_mut(actor).unwrap();
-        player.technologies.remove("pottery");
-        player.civics.remove("craftsmanship");
-        player.technologies.extend(technology.map(str::to_owned));
-        player.civics.extend(civic.map(str::to_owned));
+        player.technologies.remove(&TechnologyId::Pottery);
+        player.civics.remove(&CivicId::Craftsmanship);
+        player.technologies.extend(technology);
+        player.civics.extend(civic);
         let view = s.player_view().unwrap();
         let choice = view.assess_production_queue(city, &append(replacement));
         assert_eq!(choice.is_ok(), should_offer, "{choice:?}");
@@ -243,7 +248,7 @@ fn quest_offers_use_exact_identity_trainability_and_the_prerequisite_era() {
     let rules = Arc::make_mut(&mut s.rules);
     let mut replacement = rules.units["swordsman"].clone();
     replacement.requirements.technology = None;
-    replacement.requirements.civic = Some("feudalism".into());
+    replacement.requirements.civic = Some(CivicId::Feudalism);
     replacement.obsolete_technology = None;
     replacement.obsolete_civic = None;
     rules.units.insert("custom_replacement".into(), replacement);
@@ -258,7 +263,7 @@ fn quest_offers_use_exact_identity_trainability_and_the_prerequisite_era() {
         },
     );
     let player = s.game.players.get_mut(actor).unwrap();
-    player.technologies.insert("iron_working".into());
+    player.technologies.insert(TechnologyId::IronWorking);
     player.era = Era::Classical;
     assert!(!available(&s, actor, "swordsman").owned_identity);
     assert!(!available(&s, actor, "custom_replacement").unlocked);
@@ -442,7 +447,7 @@ fn newer_affordable_kind_suppresses_past_unfunded_tiers_after_actual_unlocks() {
     let rules = Arc::make_mut(&mut s.rules);
     let mut replacement = rules.units["swordsman"].clone();
     replacement.requirements.technology = None;
-    replacement.requirements.civic = Some("feudalism".into());
+    replacement.requirements.civic = Some(CivicId::Feudalism);
     replacement.resource_cost.as_mut().unwrap().acquisition = 7;
     rules.units.insert("custom_replacement".into(), replacement);
     rules.unique_content.items.insert(
@@ -471,7 +476,7 @@ fn newer_affordable_kind_suppresses_past_unfunded_tiers_after_actual_unlocks() {
         .get_mut(actor)
         .unwrap()
         .civics
-        .insert("feudalism".into());
+        .insert(CivicId::Feudalism);
     for (iron, niter, expected) in [(6, 19, &warrior), (7, 19, &replacement), (6, 20, &newer)] {
         let player = s.game.players.get_mut(actor).unwrap();
         player.resources.insert(ResourceKind::Iron, iron);
@@ -528,7 +533,7 @@ fn enable_land_formations(s: &mut Simulator, actor: PlayerId, city: CityId) {
         .get_mut(actor)
         .unwrap()
         .civics
-        .extend(["nationalism".into(), "mobilization".into()]);
+        .extend([CivicId::Nationalism, CivicId::Mobilization]);
 }
 
 #[test]
@@ -538,7 +543,7 @@ fn ready_obsolete_front_can_deploy_when_successor_training_fails() {
         .units
         .get_mut("swordsman")
         .unwrap()
-        .obsolete_technology = Some("pottery".into());
+        .obsolete_technology = Some(TechnologyId::Pottery);
     unlock(&mut s, actor, "swordsman");
     let source = Production::Unit("swordsman".into());
     production::select(&s.rules, &mut s.game, city, source.clone()).unwrap();
@@ -547,7 +552,7 @@ fn ready_obsolete_front_can_deploy_when_successor_training_fails() {
     let player = s.game.players.get_mut(actor).unwrap();
     player
         .technologies
-        .extend(["pottery".into(), "apprenticeship".into()]);
+        .extend([TechnologyId::Pottery, TechnologyId::Apprenticeship]);
     player.resources.insert(ResourceKind::Iron, 19);
 
     production::add(&s.rules, &mut s.game, city, 200).unwrap();
@@ -689,7 +694,7 @@ fn rollover_overwrites_banked_successor_and_debits_full_formation_cost() {
     let player = s.game.players.get_mut(actor).unwrap();
     player
         .technologies
-        .extend(["apprenticeship".into(), "replaceable_parts".into()]);
+        .extend([TechnologyId::Apprenticeship, TechnologyId::ReplaceableParts]);
     player.resources.insert(ResourceKind::Iron, 25);
     let bank = &mut s.game.cities.get_mut(city).unwrap().production_bank;
     bank.overflow = 100.into();
@@ -759,13 +764,13 @@ fn owner_activation_migrates_selected_corps_past_hard_obsolete_successor() {
         production::add(&s.rules, &mut s.game, city, 123).unwrap();
 
         let player = s.game.players.get_mut(actor).unwrap();
-        player.research.selected = Some("pottery".into());
-        player.civic_research.selected = Some("code_of_laws".into());
+        player.research.selected = Some(ResearchKey::Technology(TechnologyId::Pottery));
+        player.civic_research.selected = Some(ResearchKey::Civic(CivicId::CodeOfLaws));
         player
             .technologies
-            .extend(["gunpowder".into(), "replaceable_parts".into()]);
+            .extend([TechnologyId::Gunpowder, TechnologyId::ReplaceableParts]);
         if case != Case::MissingIntermediateUnlock {
-            player.technologies.insert("apprenticeship".into());
+            player.technologies.insert(TechnologyId::Apprenticeship);
         }
         let niter = if case == Case::InsufficientStock {
             29
@@ -838,17 +843,29 @@ fn civil_engineering_reconciles_battering_ram_and_siege_tower_production() {
     for (kind, technologies, expected) in [
         (
             "battering_ram",
-            &["machinery", "sanitation"][..],
+            &[TechnologyId::Machinery, TechnologyId::Sanitation][..],
             Some("medic"),
         ),
-        ("siege_tower", &["sanitation"][..], Some("medic")),
+        (
+            "siege_tower",
+            &[TechnologyId::Sanitation][..],
+            Some("medic"),
+        ),
         (
             "battering_ram",
-            &["machinery", "sanitation", "combustion"][..],
+            &[
+                TechnologyId::Machinery,
+                TechnologyId::Sanitation,
+                TechnologyId::Combustion,
+            ][..],
             Some("supply_convoy"),
         ),
-        ("battering_ram", &["machinery"][..], Some("battering_ram")),
-        ("battering_ram", &["sanitation"][..], None),
+        (
+            "battering_ram",
+            &[TechnologyId::Machinery][..],
+            Some("battering_ram"),
+        ),
+        ("battering_ram", &[TechnologyId::Sanitation][..], None),
     ] {
         let (mut s, actor, city, _) = fixture();
         unlock(&mut s, actor, kind);
@@ -865,12 +882,17 @@ fn civil_engineering_reconciles_battering_ram_and_siege_tower_production() {
             .unwrap()
             .clone();
         let player = s.game.players.get_mut(actor).unwrap();
-        player
-            .technologies
-            .extend(technologies.iter().map(|key| (*key).into()));
+        player.technologies.extend(technologies.iter().copied());
         let stock = player.resources.clone();
 
-        engine::grant_research(&s.rules, &mut s.game, actor, "civil_engineering", true).unwrap();
+        engine::grant_research(
+            &s.rules,
+            &mut s.game,
+            actor,
+            &ResearchKey::Civic(CivicId::CivilEngineering),
+            true,
+        )
+        .unwrap();
         configuration_fixture::repair(&mut s, actor);
         assert_eq!(
             s.game.cities.get(city).unwrap().production.as_ref(),
@@ -929,7 +951,7 @@ fn owner_activation_carries_observation_balloon_production_to_drone() {
         .get_mut(actor)
         .unwrap()
         .civics
-        .insert("code_of_laws".into());
+        .insert(CivicId::CodeOfLaws);
     configuration_fixture::repair(&mut s, actor);
     let policy = s
         .game
@@ -950,9 +972,9 @@ fn owner_activation_carries_observation_balloon_production_to_drone() {
             50,
         ));
     let player = s.game.players.get_mut(actor).unwrap();
-    player.technologies.insert("computers".into());
-    player.research.selected = Some("pottery".into());
-    player.civic_research.selected = Some("craftsmanship".into());
+    player.technologies.insert(TechnologyId::Computers);
+    player.research.selected = Some(ResearchKey::Technology(TechnologyId::Pottery));
+    player.civic_research.selected = Some(ResearchKey::Civic(CivicId::Craftsmanship));
 
     let base = query::city_yields(&s.rules, &s.game, city).production;
     next_activation(&mut s, actor);
@@ -992,7 +1014,7 @@ fn existing_obsolete_field_unit_survives_and_upgrades_normally() {
         .get_mut(actor)
         .unwrap()
         .technologies
-        .insert("gunpowder".into());
+        .insert(TechnologyId::Gunpowder);
     assert_eq!(s.game.units.get(unit).unwrap().kind, "warrior");
     refresh_visibility(&s.rules, &mut s.game);
     let unit = upgrade_replacement::upgrade(&mut s, actor, unit);
@@ -1011,7 +1033,14 @@ fn warrior_cutoff_leaves_quest_pending_while_stale_order_waits_for_production_cr
     )
     .unwrap();
     production::add(&s.rules, &mut s.game, city, 123).unwrap();
-    engine::grant_research(&s.rules, &mut s.game, actor, "gunpowder", false).unwrap();
+    engine::grant_research(
+        &s.rules,
+        &mut s.game,
+        actor,
+        &ResearchKey::Technology(TechnologyId::Gunpowder),
+        false,
+    )
+    .unwrap();
     let unit = s.game.players.get(actor).unwrap().units[0];
     s.execute(actor, Command::SkipUnit { unit }).unwrap();
     assert_eq!(
@@ -1049,7 +1078,7 @@ fn rollover_single_precheck_keeps_old_front_until_stock_covers_the_successor() {
         .units
         .get_mut("swordsman")
         .unwrap()
-        .obsolete_technology = Some("replaceable_parts".into());
+        .obsolete_technology = Some(TechnologyId::ReplaceableParts);
     rules.units.get_mut("scout").unwrap().resource_cost =
         rules.units["swordsman"].resource_cost.clone();
     s.execute(
@@ -1074,7 +1103,7 @@ fn rollover_single_precheck_keeps_old_front_until_stock_covers_the_successor() {
     let player = s.game.players.get_mut(actor).unwrap();
     player
         .technologies
-        .extend(["apprenticeship".into(), "replaceable_parts".into()]);
+        .extend([TechnologyId::Apprenticeship, TechnologyId::ReplaceableParts]);
     // Thirty Iron belongs to the old Corps. Another city holds ten.
     player.reserved_resources.insert(ResourceKind::Iron, 40);
     player.resources.insert(ResourceKind::Iron, 59);
@@ -1136,7 +1165,7 @@ fn later_production_credits_do_not_repeat_the_rollover_payment() {
         .units
         .get_mut("swordsman")
         .unwrap()
-        .obsolete_technology = Some("pottery".into());
+        .obsolete_technology = Some(TechnologyId::Pottery);
     rules
         .units
         .get_mut("man_at_arms")
@@ -1153,7 +1182,7 @@ fn later_production_credits_do_not_repeat_the_rollover_payment() {
         .get_mut(actor)
         .unwrap()
         .technologies
-        .extend(["pottery".into(), "apprenticeship".into()]);
+        .extend([TechnologyId::Pottery, TechnologyId::Apprenticeship]);
     production::add(&s.rules, &mut s.game, city, 200).unwrap();
     production::add(&s.rules, &mut s.game, city, 100).unwrap();
     let next = Production::Unit("man_at_arms".into());
@@ -1179,7 +1208,7 @@ fn specialized_acquisition_modes_do_not_leak_into_train_unit_offers() {
         .get_mut(actor)
         .unwrap()
         .civics
-        .extend(["cold_war".into(), "conservation".into()]);
+        .extend([CivicId::ColdWar, CivicId::Conservation]);
     for kind in [
         "missionary",
         "apostle",
@@ -1218,7 +1247,7 @@ fn specialized_purchase_uses_domain_action_and_existing_exact_kind_quest_complet
         .get_mut(actor)
         .unwrap()
         .civics
-        .insert("cold_war".into());
+        .insert(CivicId::ColdWar);
     s.game.players.get_mut(actor).unwrap().faith = 1_000_000.into();
     configuration_fixture::repair(&mut s, actor);
     let item = Production::Unit("rock_band".into());

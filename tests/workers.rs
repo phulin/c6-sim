@@ -1,6 +1,7 @@
 //! Public-documentation-based approximate charged worker operations.
 use c6_sim::model::ImprovementKind;
 use c6_sim::model::ResourceKind;
+use c6_sim::research::membership::TechnologyId;
 #[path = "support/upgrade_replacement.rs"]
 mod upgrade_replacement;
 use c6_sim::{
@@ -96,7 +97,7 @@ fn builder_disappears_after_final_clearing_charge() {
         .get_mut(actor)
         .unwrap()
         .technologies
-        .insert("mining".into());
+        .insert(TechnologyId::Mining);
     sim.game.board.get_mut(plot).unwrap().feature = Some(Feature::Woods);
     sim.execute(actor, Command::RemoveFeature { builder: unit })
         .unwrap();
@@ -109,7 +110,7 @@ fn field_upgrade_initializes_the_replacement_worker_charges() {
     let p = sim.game.players.get_mut(actor).unwrap();
     p.gold.set_cents(1000000);
     p.resources.insert(ResourceKind::Iron, 1000);
-    p.technologies.insert("apprenticeship".into());
+    p.technologies.insert(TechnologyId::Apprenticeship);
     assert_eq!(sim.game.units.get(unit).unwrap().charges, 1);
 
     let unit = upgrade_replacement::upgrade(&mut sim, actor, unit);
@@ -188,7 +189,7 @@ fn drought_construction_reopens_at_expiry_and_allows_mines() {
         .get_mut(actor)
         .unwrap()
         .technologies
-        .insert("mining".into());
+        .insert(TechnologyId::Mining);
     reset(&mut sim, unit);
     let mine = Command::ImproveTile {
         builder: unit,

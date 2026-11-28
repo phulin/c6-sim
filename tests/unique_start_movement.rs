@@ -1,5 +1,6 @@
 use c6_sim::model::ImprovementKind;
 use c6_sim::model::PolicyKind;
+use c6_sim::research::{ResearchKey, membership::CivicId, membership::TechnologyId};
 #[path = "support/policy_configuration.rs"]
 mod configuration_fixture;
 #[path = "support/upgrade_replacement.rs"]
@@ -42,8 +43,8 @@ fn fixture() -> Simulator {
         p.known_cliff_edges.clear();
         p.visible.extend(game.board.ids());
         p.discovered = (*p.visible).clone();
-        p.research.selected = Some("pottery".into());
-        p.civic_research.selected = Some("code_of_laws".into());
+        p.research.selected = Some(ResearchKey::Technology(TechnologyId::Pottery));
+        p.civic_research.selected = Some(ResearchKey::Civic(CivicId::CodeOfLaws));
     }
     for tile in &mut game.board.plots {
         *tile = Default::default();

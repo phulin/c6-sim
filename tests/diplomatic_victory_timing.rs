@@ -1,4 +1,5 @@
 use c6_sim::model::{DistrictKind, WonderKind};
+use c6_sim::research::{ResearchKey, membership::CivicId, membership::TechnologyId};
 use std::sync::Arc;
 
 use c6_sim::{
@@ -74,7 +75,7 @@ fn choose_research(sim: &mut Simulator, actor: PlayerId) {
     sim.execute(
         actor,
         Command::ChooseResearch {
-            technology: "mining".into(),
+            technology: TechnologyId::Mining,
         },
     )
     .unwrap();
@@ -103,8 +104,8 @@ fn start_session(sim: &mut Simulator, resolutions: &[Resolution]) {
     for actor in [A, B, C] {
         let player = sim.game.players.get_mut(actor).unwrap();
         player.met.extend([A, B, C]);
-        player.research.selected = Some("mining".into());
-        player.civic_research.selected = Some("code_of_laws".into());
+        player.research.selected = Some(ResearchKey::Technology(TechnologyId::Mining));
+        player.civic_research.selected = Some(ResearchKey::Civic(CivicId::CodeOfLaws));
     }
     sim.game.phase = Phase::WorldCongress(congress::VotingSession::Regular);
     let congress = &mut sim.game.systems.congress;
@@ -198,7 +199,7 @@ fn a_completed_wonder_qualifies_its_owner_at_the_owners_next_activation() {
     set_points(&mut sim, A, 19);
     crate::founding::found_first_city(&mut sim, A);
     let player = sim.game.players.get_mut(A).unwrap();
-    player.technologies.insert("astronomy".into());
+    player.technologies.insert(TechnologyId::Astronomy);
     let city = player.cities[0];
     let host = sim.game.cities.get(city).unwrap();
     let plot = host

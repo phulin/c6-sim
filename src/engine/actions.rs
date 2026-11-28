@@ -1,7 +1,7 @@
-use crate::model::ResourceKind;
 use super::*;
 use crate::model::DistrictKind;
 use crate::model::ImprovementKind;
+use crate::model::ResourceKind;
 use crate::model::WonderKind;
 use crate::research::{self, ResearchKind};
 use crate::{
@@ -610,14 +610,20 @@ fn prepare_admitted<'r, C: Borrow<Command>>(
                 game,
                 p,
                 ResearchKind::Technology,
-                technology,
+                &(*technology).into(),
             )
             .ok_or("technology unavailable")?;
             return Ok(PreparedAction::SelectResearch(plan));
         }
         Command::ChooseCivic { civic } => {
-            let plan = research::SelectionPlan::direct(rules, game, p, ResearchKind::Civic, civic)
-                .ok_or("civic unavailable")?;
+            let plan = research::SelectionPlan::direct(
+                rules,
+                game,
+                p,
+                ResearchKind::Civic,
+                &(*civic).into(),
+            )
+            .ok_or("civic unavailable")?;
             return Ok(PreparedAction::SelectResearch(plan));
         }
         Command::ChooseResearchDestination { kind, destination } => {

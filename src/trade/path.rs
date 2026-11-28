@@ -109,8 +109,12 @@ fn step_access(
     if sea
         && !next_stock
         && player.major_civilization() != Some(CivilizationKind::Portugal)
-        && !player.technologies.contains("celestial_navigation")
-        && !player.technologies.contains("shipbuilding")
+        && !player
+            .technologies
+            .contains(&crate::research::membership::TechnologyId::CelestialNavigation)
+        && !player
+            .technologies
+            .contains(&crate::research::membership::TechnologyId::Shipbuilding)
     {
         return None;
     }

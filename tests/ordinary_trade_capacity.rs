@@ -1,6 +1,7 @@
 use crate::trade_fixture::{insert_city, two_city_trade};
 use c6_sim::model::BuildingKind;
 use c6_sim::model::{DistrictKind, WonderKind};
+use c6_sim::research::{ResearchKey, membership::CivicId};
 use c6_sim::{
     Command as EngineCommand, Simulator,
     content::stock_ruleset,
@@ -58,8 +59,12 @@ fn ready(r: &Ruleset, g: &mut Game, city: CityId, item: Production) {
 }
 fn unlock(r: &Ruleset, g: &mut Game) {
     let p = g.players.get_mut(PlayerId(0)).unwrap();
-    p.technologies = r.technologies.keys().cloned().collect();
-    p.civics = r.civics.keys().cloned().collect();
+    p.technologies = r
+        .technologies
+        .keys()
+        .filter_map(|key| key.technology())
+        .collect();
+    p.civics = r.civics.keys().filter_map(|key| key.civic()).collect();
     p.civic_research.selected = None;
     p.gold.set_cents(100_000);
 }
@@ -78,13 +83,31 @@ fn initial_slot_requires_installed_completed_foreign_trade() {
         .get_mut(PlayerId(0))
         .unwrap()
         .civics
-        .remove("foreign_trade");
+        .remove(&CivicId::ForeignTrade);
     assert_eq!(capacity(&r, &g), 0);
-    assert!(engine::grant_research(&r, &mut g, PlayerId(0), "foreign_trade", true).unwrap());
+    assert!(
+        engine::grant_research(
+            &r,
+            &mut g,
+            PlayerId(0),
+            &ResearchKey::Civic(CivicId::ForeignTrade),
+            true
+        )
+        .unwrap()
+    );
     assert_eq!(capacity(&r, &g), 1);
-    assert!(!engine::grant_research(&r, &mut g, PlayerId(0), "foreign_trade", true).unwrap());
+    assert!(
+        !engine::grant_research(
+            &r,
+            &mut g,
+            PlayerId(0),
+            &ResearchKey::Civic(CivicId::ForeignTrade),
+            true
+        )
+        .unwrap()
+    );
     assert_eq!(capacity(&r, &g), 1);
-    r.civics.remove("foreign_trade");
+    r.civics.remove(&CivicId::ForeignTrade.into());
     assert_eq!(capacity(&r, &g), 0);
     assert_eq!(query::trade_capacity(&r, &g, PlayerId(999)), 0);
     g.players

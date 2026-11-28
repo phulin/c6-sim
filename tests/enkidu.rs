@@ -3,6 +3,7 @@ use c6_sim::model::CivilizationKind;
 use c6_sim::model::ImprovementKind;
 use c6_sim::model::LeaderKind;
 use c6_sim::model::PlayerCivilization;
+use c6_sim::research::{ResearchKey, membership::CivicId, membership::TechnologyId};
 #[path = "support/legacy_fortifications.rs"]
 mod legacy_fortifications;
 use c6_sim::{
@@ -188,19 +189,21 @@ fn shared_norway_mine_science_finishes_research() {
         &r,
         &g,
         c6_sim::research::ResearchKind::Technology,
-        "pottery",
+        &ResearchKey::Technology(TechnologyId::Pottery),
     )
     .unwrap();
     let p = g.players.get_mut(PlayerId(0)).unwrap();
-    p.research.selected = Some("pottery".into());
-    p.research.investments.insert("pottery".into(), cost - 1);
+    p.research.selected = Some(ResearchKey::Technology(TechnologyId::Pottery));
+    p.research
+        .investments
+        .insert(ResearchKey::Technology(TechnologyId::Pottery), cost - 1);
     pillage(&r, &mut g, 1, a, ImprovementKind::Mine);
     assert!(
         g.players
             .get(PlayerId(0))
             .unwrap()
             .technologies
-            .contains("pottery")
+            .contains(&TechnologyId::Pottery)
     );
 }
 fn city(g: &mut Game, owner: u32, plot: u32) -> CityId {
@@ -312,7 +315,7 @@ fn coastal_infrastructure_raid_shares_pillage_and_credits_scaled_loot_to_the_rai
 
         let player = g.players.get_mut(actor).unwrap();
         player.government = Some(GovernmentKind::ClassicalRepublic);
-        player.civics.insert("military_training".into());
+        player.civics.insert(CivicId::MilitaryTraining);
         let baseline = tactics::pillage_reward(
             &r,
             &g,
@@ -463,7 +466,7 @@ fn accepted_joint_war_uses_common_pretransaction_exemption_state() {
             .get_mut(PlayerId(a))
             .unwrap()
             .civics
-            .insert("foreign_trade".into());
+            .insert(CivicId::ForeignTrade);
         g.diplomacy.relation_mut(PlayerId(a), PlayerId(2)).at_war = false;
         for b in [0, 1, 2] {
             g.players

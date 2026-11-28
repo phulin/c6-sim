@@ -1,9 +1,10 @@
 //! Independent public-rule regressions; these do not establish native Civ VI parity.
-use c6_sim::model::ResourceKind;
 use c6_sim::model::BuildingKind;
 use c6_sim::model::CivilizationKind;
 use c6_sim::model::DistrictKind;
 use c6_sim::model::ImprovementKind;
+use c6_sim::model::ResourceKind;
+use c6_sim::research::membership::TechnologyId;
 use c6_sim::{
     Command, GameConfig, Simulator, city_economy,
     civilization::CivilizationSelection,
@@ -67,7 +68,7 @@ fn fixture() -> (Simulator, PlayerId, CityId, DistrictId) {
         .districts
         .push(district);
     let p = sim.game.players.get_mut(actor).unwrap();
-    p.technologies.insert("banking".into());
+    p.technologies.insert(TechnologyId::Banking);
     p.gold.set_cents(1_000_000);
     (sim, actor, city, district)
 }

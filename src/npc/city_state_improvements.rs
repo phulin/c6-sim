@@ -1,5 +1,6 @@
 //! Stock City-State Builder requests issued by a city's improvement planner.
 
+use crate::research::{membership::CivicId, membership::TechnologyId};
 mod economy;
 mod food_curve;
 
@@ -437,7 +438,10 @@ fn pick_improvement(
     let mut charges = rules.units.get(BUILDER)?.charges;
     if housing_value_q8.is_some() {
         let player = game.players.get(state.owner)?;
-        if player.civics.contains("feudalism") || player.technologies.contains("replaceable_parts")
+        if player.civics.contains(&CivicId::Feudalism)
+            || player
+                .technologies
+                .contains(&TechnologyId::ReplaceableParts)
         {
             return None;
         }

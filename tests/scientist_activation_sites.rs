@@ -1,6 +1,7 @@
 //! Independent public-prose approximation; these are simulator contract tests.
 use c6_sim::model::BuildingKind;
 use c6_sim::model::DistrictKind;
+use c6_sim::research::{membership::CivicId, membership::TechnologyId};
 #[path = "support/policy_configuration.rs"]
 mod configuration_fixture;
 use c6_sim::systems::SystemCommand;
@@ -123,7 +124,7 @@ fn fixture(key: &str, foreign: bool) -> (Simulator, CityId, DistrictId) {
     sim.execute(
         ACTOR,
         Command::ChooseResearch {
-            technology: "pottery".into(),
+            technology: TechnologyId::Pottery,
         },
     )
     .unwrap();
@@ -571,22 +572,22 @@ fn mead_research_completion_yields_next_external_decision() {
     sim.execute(
         ACTOR,
         Command::ChooseResearch {
-            technology: "pottery".into(),
+            technology: TechnologyId::Pottery,
         },
     )
     .unwrap();
     sim.execute(
         ACTOR,
         Command::ChooseCivic {
-            civic: "code_of_laws".into(),
+            civic: CivicId::CodeOfLaws,
         },
     )
     .unwrap();
     sim.execute(ACTOR, command(Target::District(district)))
         .unwrap();
     let player = sim.game.players.get(ACTOR).unwrap();
-    assert!(player.technologies.contains("pottery"));
-    assert!(player.civics.contains("code_of_laws"));
+    assert!(player.technologies.contains(&TechnologyId::Pottery));
+    assert!(player.civics.contains(&CivicId::CodeOfLaws));
     assert!(player.research.selected.is_none());
     assert!(player.civic_research.selected.is_none());
     assert!(
@@ -607,7 +608,7 @@ fn mead_research_completion_yields_next_external_decision() {
         sim.validate(
             ACTOR,
             &Command::ChooseResearch {
-                technology: "animal_husbandry".into()
+                technology: TechnologyId::AnimalHusbandry
             }
         )
         .is_ok()

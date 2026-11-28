@@ -1,4 +1,5 @@
 use crate::owner_activation::next_activation;
+use c6_sim::research::{membership::CivicId, membership::TechnologyId};
 use c6_sim::{
     diplomacy::{self, AllianceKind, CasusBelli, Command, Terms},
     engine::{Command as Action, Simulator},
@@ -84,7 +85,7 @@ fn fixture() -> Simulator {
                 .into_iter()
                 .filter(|p| *p != id),
         );
-        player.civics.insert("civil_service".into());
+        player.civics.insert(CivicId::CivilService);
     }
     accept_deal(
         &rules,
@@ -172,7 +173,7 @@ fn military_alliance_production_follows_either_partners_diplomatic_war() {
     sim.execute(
         ACTOR,
         Action::ChooseResearch {
-            technology: "pottery".into(),
+            technology: TechnologyId::Pottery,
         },
     )
     .unwrap();

@@ -6,6 +6,7 @@ use crate::hex::{Board, Hex};
 use crate::model::BuildingKind;
 use crate::model::DistrictKind;
 use crate::model::ImprovementKind;
+use crate::research::membership::TechnologyId;
 use crate::rules::{BuildingDef, DistrictDef, ImprovementDef, ProjectDef, Requirements};
 use crate::unit_economy::{self, ResourcePayment};
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -739,25 +740,25 @@ pub(super) fn install_rules(rules: &mut Ruleset) {
         (
             ProjectKind::ManhattanProject,
             "manhattan project",
-            "nuclear_fission",
+            TechnologyId::NuclearFission,
             100000,
         ),
         (
             ProjectKind::OperationIvy,
             "operation ivy",
-            "nuclear_fusion",
+            TechnologyId::NuclearFusion,
             100000,
         ),
         (
             ProjectKind::BuildNuclearDevice,
             "build nuclear device",
-            "nuclear_fission",
+            TechnologyId::NuclearFission,
             80000,
         ),
         (
             ProjectKind::BuildThermonuclearDevice,
             "build thermonuclear device",
-            "nuclear_fusion",
+            TechnologyId::NuclearFusion,
             100000,
         ),
     ] {
@@ -767,7 +768,7 @@ pub(super) fn install_rules(rules: &mut Ruleset) {
             cost,
             start_resource: device_base_payment(key),
             requirements: Requirements {
-                technology: Some(tech.into()),
+                technology: Some(tech),
                 ..Default::default()
             },
             ..Default::default()
@@ -781,7 +782,7 @@ pub(super) fn install_rules(rules: &mut Ruleset) {
             specialty: true,
             population_required: 1,
             requirements: Requirements {
-                technology: Some("flight".into()),
+                technology: Some(TechnologyId::Flight),
                 ..Default::default()
             },
             ..Default::default()
@@ -797,22 +798,19 @@ pub(super) fn install_rules(rules: &mut Ruleset) {
             gold_cost: cost * 4,
             prerequisite_building: pre,
             requirements: Requirements {
-                technology: Some(
-                    if key == BuildingKind::Hangar {
-                        "flight"
-                    } else {
-                        "advanced_flight"
-                    }
-                    .into(),
-                ),
+                technology: Some(if key == BuildingKind::Hangar {
+                    TechnologyId::Flight
+                } else {
+                    TechnologyId::AdvancedFlight
+                }),
                 ..Default::default()
             },
             ..Default::default()
         });
     }
     for (key, tech) in [
-        (ImprovementKind::Airstrip, "flight"),
-        (ImprovementKind::MissileSilo, "rocketry"),
+        (ImprovementKind::Airstrip, TechnologyId::Flight),
+        (ImprovementKind::MissileSilo, TechnologyId::Rocketry),
     ] {
         rules
             .improvements
@@ -834,7 +832,7 @@ pub(super) fn install_rules(rules: &mut Ruleset) {
                     Terrain::Snow,
                 ],
                 requirements: Requirements {
-                    technology: Some(tech.into()),
+                    technology: Some(tech),
                     ..Default::default()
                 },
                 ..Default::default()

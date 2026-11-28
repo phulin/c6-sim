@@ -1,5 +1,6 @@
 use super::*;
 use crate::model::LeaderKind;
+use crate::research::{ResearchKey, membership::CivicId};
 
 /// Receipt of an offer authorizes its response even before reciprocal map contact.
 /// Asset eligibility remains deferred to acceptance; this grant reveals no inventory.
@@ -473,7 +474,8 @@ pub(super) fn validate_mission(
     let p = game.players.get(actor).unwrap();
     if !mission_available(
         p.gold.spendable_cents(),
-        p.civics.contains("diplomatic_service"),
+        p.civics
+            .contains(&crate::research::membership::CivicId::DiplomaticService),
         game.systems
             .diplomacy
             .missions
@@ -769,7 +771,10 @@ pub fn diplomatic_visibility(game: &Game, observer: PlayerId, target: PlayerId) 
         )
         + crate::civilization::complete::visibility_bonus(game, observer, target)
         + trade
-        + p.is_some_and(|p| p.technologies.contains("printing")) as i32
+        + p.is_some_and(|p| {
+            p.technologies
+                .contains(&crate::research::membership::TechnologyId::Printing)
+        }) as i32
         + alliance_or_listening_post)
         .min(4)
 }
@@ -1343,7 +1348,7 @@ pub enum GossipKind {
         city: CityId,
     },
     Research {
-        key: String,
+        key: ResearchKey,
         civic: bool,
     },
     Wonder {
@@ -1739,16 +1744,16 @@ pub fn on_game_event(
                 game,
                 *actor,
                 GossipKind::Research {
-                    key: key.clone(),
+                    key: *key,
                     civic: *civic,
                 },
                 3,
             );
-            if *civic {
-                super::agendas::on_civic_completed(game, *actor, key);
+            if let ResearchKey::Civic(id) = key {
+                super::agendas::on_civic_completed(game, *actor, *id);
             }
             if *civic
-                && key == "early_empire"
+                && *key == ResearchKey::Civic(CivicId::EarlyEmpire)
                 && game
                     .players
                     .get(*actor)

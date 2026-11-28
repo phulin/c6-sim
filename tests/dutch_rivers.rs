@@ -5,6 +5,8 @@ use c6_sim::model::CivilizationKind;
 use c6_sim::model::LeaderKind;
 use c6_sim::model::PlayerCivilization;
 use c6_sim::model::{DistrictKind, WonderKind};
+use c6_sim::research::ResearchKey;
+use c6_sim::research::membership::TechnologyId;
 #[path = "support/policy_configuration.rs"]
 mod configuration_fixture;
 use c6_sim::{
@@ -116,13 +118,13 @@ fn fixture() -> (Simulator, CityId, CityId, UnitId) {
     p.civilization = Some(PlayerCivilization::Major(CivilizationKind::Netherlands));
     p.leader = Some(LeaderKind::Wilhelmina);
     p.technologies
-        .extend(["celestial_navigation".into(), "computers".into()]);
+        .extend([TechnologyId::CelestialNavigation, TechnologyId::Computers]);
     g.systems.environment.hazards.clear();
     g.players
         .get_mut(FOREIGN)
         .unwrap()
         .technologies
-        .insert("celestial_navigation".into());
+        .insert(TechnologyId::CelestialNavigation);
     let own = city(&rules, &mut g, DUTCH, ORIGIN);
     let foreign = city(&rules, &mut g, FOREIGN, PlotId(65));
     claim(&mut g, own, TRIGGER);
@@ -205,27 +207,15 @@ fn finish(sim: &mut Simulator, city: CityId) {
         &mut vec![]
     ));
     // A normal public command publishes the queued semantic completion event.
-    let technology = if sim
-        .game
-        .players
-        .get(DUTCH)
-        .unwrap()
-        .research
-        .selected
-        .as_deref()
-        == Some("pottery")
+    let technology = if sim.game.players.get(DUTCH).unwrap().research.selected
+        == Some(ResearchKey::Technology(TechnologyId::Pottery))
     {
-        "mining"
+        TechnologyId::Mining
     } else {
-        "pottery"
+        TechnologyId::Pottery
     };
-    sim.execute(
-        DUTCH,
-        Command::ChooseResearch {
-            technology: technology.into(),
-        },
-    )
-    .unwrap();
+    sim.execute(DUTCH, Command::ChooseResearch { technology })
+        .unwrap();
 }
 fn neutral(sim: &Simulator) -> PlotId {
     sim.game
@@ -667,7 +657,7 @@ fn annexing_the_south_tip_changes_the_park_host_and_keeps_its_designator() {
         .get_mut(DUTCH)
         .unwrap()
         .technologies
-        .remove("computers");
+        .remove(&TechnologyId::Computers);
     let south = PlotId(77);
     let plots = [STOLEN, PlotId(64), PlotId(49), south];
     for plot in plots {

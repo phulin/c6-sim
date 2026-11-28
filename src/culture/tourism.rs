@@ -416,7 +416,12 @@ fn tourism_sources_in(
         match kind {
             WorkKind::Art(_) | WorkKind::Artifact => percent += art_tourism,
             WorkKind::Music => percent += music_tourism,
-            WorkKind::Writing if p.technologies.contains("printing") => percent += 100,
+            WorkKind::Writing
+                if p.technologies
+                    .contains(&crate::research::membership::TechnologyId::Printing) =>
+            {
+                percent += 100
+            }
             _ => {}
         }
         if kind == WorkKind::Artifact {
@@ -494,7 +499,9 @@ fn tourism_sources_in(
     // Public ability wording scopes Flight Tourism to cities near the current
     // capital. Use current ownership, not founder identity, and count all known
     // operational districts (including City Centers), before global modifiers.
-    let bakuhan_capital = (p.technologies.contains("flight")
+    let bakuhan_capital = (p
+        .technologies
+        .contains(&crate::research::membership::TechnologyId::Flight)
         && crate::civilization::traits::has(rules, p, crate::civilization::traits::Trait::Bakuhan))
     .then(|| p.capital.and_then(|id| game.cities.get(id)))
     .flatten()
@@ -527,7 +534,8 @@ fn tourism_sources_in(
         out.add_secular(d.city, i64::from(district_bonus));
         // Convert current Culture adjacency, excluding building and city Culture.
         // Ordinary global and per-rival Tourism modifiers apply downstream once.
-        if p.technologies.contains("flight")
+        if p.technologies
+            .contains(&crate::research::membership::TechnologyId::Flight)
             && crate::production::district_operational(d)
             && rules
                 .districts
@@ -547,7 +555,9 @@ fn tourism_sources_in(
             *out.religious_by_city.entry(city).or_default() += 800 * (100 + local) / 100;
         }
     }
-    if p.civics.contains("conservation") {
+    if p.civics
+        .contains(&crate::research::membership::CivicId::Conservation)
+    {
         for &c in p
             .cities
             .iter()
@@ -622,7 +632,9 @@ fn improvement_tourism(
         TourismScope::Empire | TourismScope::EmpireByCity { .. } => None,
         TourismScope::City(city) => Some(city),
     };
-    let has_flight = player.technologies.contains("flight");
+    let has_flight = player
+        .technologies
+        .contains(&crate::research::membership::TechnologyId::Flight);
     // Attribute each plot to its first eligible city if territories overlap.
     let mut counted = BTreeSet::new();
     for &city in &player.cities {
@@ -705,12 +717,18 @@ fn global_tourism_percent(rules: &Ruleset, game: &Game, actor: PlayerId) -> i32 
         return 100;
     };
     (100 + crate::government::tourism_percent(rules, game, actor)
-        + if p.technologies.contains("computers") {
+        + if p
+            .technologies
+            .contains(&crate::research::membership::TechnologyId::Computers)
+        {
             25
         } else {
             0
         }
-        + if p.civics.contains("environmentalism") {
+        + if p
+            .civics
+            .contains(&crate::research::membership::CivicId::Environmentalism)
+        {
             25
         } else {
             0
@@ -958,10 +976,9 @@ pub(super) fn tourism_pressure(
                 .filter(valid_religion)
                 .is_some_and(|rival| home != rival)
         });
-    // Custom rulesets may still define the key formerly recognized by Tourism.
-    let has_enlightenment = q.civics.contains("enlightenment")
-        || (q.civics.contains("the_enlightenment")
-            && rules.civics.contains_key("the_enlightenment"));
+    let has_enlightenment = q
+        .civics
+        .contains(&crate::research::membership::CivicId::Enlightenment);
     let reduced_by_enlightenment =
         has_enlightenment && !no_religious_tourism_penalty(rules, game, actor);
     let mut percent = 100 + i64::from(rival_government_tourism_percent(rules, p, q));

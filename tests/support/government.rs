@@ -1,4 +1,5 @@
 use c6_sim::model::GovernmentKind;
+use c6_sim::research::membership::CivicId;
 use c6_sim::{Command, Simulator, ids::PlayerId, model::Game, rules::Ruleset};
 /// Enter the return interval using actual validated government actions.
 pub fn enter(rules: &Ruleset, game: &mut Game, actor: PlayerId) {
@@ -13,7 +14,7 @@ pub fn enter(rules: &Ruleset, game: &mut Game, actor: PlayerId) {
         .get_mut(actor)
         .unwrap()
         .civics
-        .insert("political_philosophy".into());
+        .insert(CivicId::PoliticalPhilosophy);
     for key in [GovernmentKind::Autocracy, GovernmentKind::Chiefdom] {
         // Independent fixture opportunities preserve the zero-Gold anarchy scenario.
         let player = s.game.players.get_mut(actor).unwrap();

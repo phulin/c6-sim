@@ -629,6 +629,7 @@ fn culture_equivalent(a: &crate::culture::Command, b: &crate::culture::Command) 
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::research::membership::TechnologyId;
 
     #[test]
     fn finite_extension_uses_first_compatible_public_family() {
@@ -700,7 +701,7 @@ mod tests {
 
         let city = CityId(1);
         let research = Command::ChooseResearch {
-            technology: "pottery".into(),
+            technology: TechnologyId::Pottery,
         };
         let obligation = Obligation::CapturedCity(city);
         let obligations = [
@@ -782,7 +783,7 @@ mod tests {
     #[test]
     fn borrowed_filter_preserves_draws_when_it_empties_a_family() {
         let research = Command::ChooseResearch {
-            technology: "pottery".into(),
+            technology: TechnologyId::Pottery,
         };
         let mut space = ActionSpace::default();
         space.push(

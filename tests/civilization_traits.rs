@@ -5,6 +5,7 @@ use c6_sim::model::DistrictKind;
 use c6_sim::model::ImprovementKind;
 use c6_sim::model::LeaderKind;
 use c6_sim::model::PlayerCivilization;
+use c6_sim::research::{membership::CivicId, membership::TechnologyId};
 
 use c6_sim::{
     civilization::{self, traits},
@@ -272,7 +273,7 @@ fn mountain_working_and_maori_civic_scaling_are_actual_tile_queries() {
         .get_mut(p)
         .unwrap()
         .civics
-        .extend(["mercantilism".into(), "conservation".into()]);
+        .extend([CivicId::Mercantilism, CivicId::Conservation]);
     assert_eq!(query::tile_yields(&rules, &g, plot).production, early + 300);
     g.board.get_mut(plot).unwrap().improvement = Some(Improvement {
         kind: ImprovementKind::LumberMill,
@@ -342,15 +343,26 @@ fn age_of_steam_counts_completed_industrial_buildings_and_only_their_city() {
 fn peter_trade_catchup_counts_progress_not_disjoint_tech_branches() {
     let (rules, mut g, p, c) = fixture(CivilizationKind::Russia, LeaderKind::Peter);
     let other = g.players.insert(Player {
-        technologies: ["a".into(), "b".into(), "c".into()].into_iter().collect(),
+        technologies: [
+            TechnologyId::Pottery,
+            TechnologyId::AnimalHusbandry,
+            TechnologyId::Sailing,
+        ]
+        .into_iter()
+        .collect(),
         ..Player::default()
     });
     let foreign = g.cities.insert(City {
         owner: other,
         ..City::default()
     });
-    g.players.get_mut(p).unwrap().technologies =
-        ["d".into(), "e".into(), "f".into()].into_iter().collect();
+    g.players.get_mut(p).unwrap().technologies = [
+        TechnologyId::Mining,
+        TechnologyId::Masonry,
+        TechnologyId::Archery,
+    ]
+    .into_iter()
+    .collect();
     assert_eq!(
         traits::contextual_trade_yields(&rules, &g, c, foreign).science,
         0
@@ -380,7 +392,7 @@ fn chemamull_appeal_placement_rounding_and_flight_are_real_yields() {
         .get_mut(p)
         .unwrap()
         .technologies
-        .insert("flight".into());
+        .insert(TechnologyId::Flight);
     assert_eq!(traits::plot_tourism(&g, plot), 300);
     g.board
         .get_mut(plot)

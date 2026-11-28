@@ -136,7 +136,7 @@ pub(crate) fn remember_forced_landing(rules: &crate::rules::Ruleset, game: &mut 
         }
     }
 
-    let requirements = ResourceRevealRequirements::without_research_domain(rules);
+    let requirements = ResourceRevealRequirements::new(rules);
     let mut hidden_resources = HiddenResources::default();
     for actor in observers {
         let player = game.players.get(actor).unwrap();
@@ -452,7 +452,7 @@ pub(crate) fn refresh_visibility_with_sites(
     passage: Option<&PassageSight>,
     moved_units: &[UnitId],
     sites: &mut intelligence::Sites,
-    resource_reveals: Option<&ResourceRevealRequirements<'_>>,
+    resource_reveals: Option<&ResourceRevealRequirements>,
 ) {
     sites.reconcile_for_publication(game);
     let refresh_all_cliffs = sites.cliff_topology_changed(&game.board);
@@ -505,7 +505,7 @@ pub(crate) fn refresh_visibility_for_changes(
     changed_entities: &BTreeSet<PlotId>,
     moved_units: &[UnitId],
     sites: &mut intelligence::Sites,
-    resource_reveals: Option<&ResourceRevealRequirements<'_>>,
+    resource_reveals: Option<&ResourceRevealRequirements>,
 ) -> bool {
     if !sites.update_units(game, moved_units, changed_entities) {
         return false;
@@ -754,7 +754,7 @@ fn refresh(
     moved_units: &[UnitId],
     sites: &mut intelligence::Sites,
     refresh_all_cliffs: bool,
-    resource_reveals: Option<&ResourceRevealRequirements<'_>>,
+    resource_reveals: Option<&ResourceRevealRequirements>,
 ) {
     let plot_count = game.board.plots.len();
     let mut short_sight = game.bookkeeping.short_sight.take();
@@ -1166,8 +1166,7 @@ fn refresh(
                 .unwrap_or(observed);
             if !memory_plots.is_empty() {
                 let requirements = resource_reveals.unwrap_or_else(|| {
-                    reveal_requirements
-                        .get_or_init(|| ResourceRevealRequirements::without_research_domain(rules))
+                    reveal_requirements.get_or_init(|| ResourceRevealRequirements::new(rules))
                 });
                 requirements.collect_hidden(player, revealed_resources, &mut hidden_resources);
                 publish_observed_plots(
@@ -3102,8 +3101,6 @@ mod tests {
 
     #[test]
     fn compiled_resource_revelations_match_full_publication_and_preserve_fogged_memory() {
-        use crate::research::planning::Compiled;
-
         let mut rules = crate::rules::Ruleset::stock();
         let ore = ResourceKind::Iron;
         let technology = rules.resources[ore].reveal_technology.clone().unwrap();
@@ -3117,19 +3114,16 @@ mod tests {
             game.board.get_mut(plot).unwrap().resource = Some(ore);
         }
         game.board.get_mut(unknown).unwrap().resource = Some(ResourceKind::Cosmetics);
-        let research = Compiled::new(&rules, &game);
-        research.bind_membership(&mut game);
         game.players
             .get_mut(rival)
             .unwrap()
             .technologies
             .insert(technology);
 
-        let requirements = ResourceRevealRequirements::new(&rules, research.domains().technologies);
+        let requirements = ResourceRevealRequirements::new(&rules);
         let mut sites = intelligence::Sites::default();
         let full_publication = |game: &Game, moved: &[UnitId]| {
             let mut full = game.clone();
-            Compiled::unbind_membership(&mut full);
             refresh_visibility_with_passage(&rules, &mut full, None, moved);
             serde_json::to_vec(&full).unwrap()
         };

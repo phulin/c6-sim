@@ -384,6 +384,7 @@ mod tests {
     use super::*;
     use crate::model::DistrictKind;
     use crate::model::ImprovementKind;
+    use crate::research::membership::TechnologyId;
     use crate::{
         culture::{Slot, Work, WorkKind, WorkLocation},
         engine::{Command, Simulator, initialize_first_activation},
@@ -459,7 +460,7 @@ mod tests {
             .get_mut(f.observer)
             .unwrap()
             .technologies
-            .insert("bronze_working".into());
+            .insert(TechnologyId::BronzeWorking);
         f.reveal(4, false);
         let remembered = KnownCaptureAssets {
             great_works: vec![0],
@@ -478,7 +479,7 @@ mod tests {
             .get_mut(MAJOR)
             .unwrap()
             .technologies
-            .insert("bronze_working".into());
+            .insert(TechnologyId::BronzeWorking);
         f.game.systems.culture.works[0].location = WorkLocation::Reserve { owner: MAJOR };
         f.game.world.wonders.insert(WonderKind::Pyramids, city);
         f.game.board.get_mut(PlotId(9)).unwrap().wonder = Some(WonderKind::Pyramids);
@@ -744,7 +745,7 @@ mod tests {
             .get_mut(MAJOR)
             .unwrap()
             .technologies
-            .insert("steel".into());
+            .insert(TechnologyId::Steel);
         f.sweep();
         let known = &f.records()[0];
         assert_eq!(known.num_defenses(), 4);

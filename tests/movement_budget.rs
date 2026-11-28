@@ -1,3 +1,5 @@
+use c6_sim::research::membership::CivicId;
+use c6_sim::research::{ResearchKey, membership::TechnologyId};
 #[path = "support/policy_configuration.rs"]
 mod configuration_fixture;
 #[path = "support/owner_activation.rs"]
@@ -219,9 +221,24 @@ fn matching_personal_eras_upgrade_existing_owned_routes_on_activation() {
     coast.road = RouteTier::Ancient;
     let mut previous = (Era::Ancient, RouteTier::Ancient);
     for (key, civic, era, road) in [
-        ("iron_working", false, Era::Classical, RouteTier::Classical),
-        ("nationalism", true, Era::Industrial, RouteTier::Industrial),
-        ("steel", false, Era::Modern, RouteTier::Modern),
+        (
+            &ResearchKey::Technology(TechnologyId::IronWorking),
+            false,
+            Era::Classical,
+            RouteTier::Classical,
+        ),
+        (
+            &ResearchKey::Civic(CivicId::Nationalism),
+            true,
+            Era::Industrial,
+            RouteTier::Industrial,
+        ),
+        (
+            &ResearchKey::Technology(TechnologyId::Steel),
+            false,
+            Era::Modern,
+            RouteTier::Modern,
+        ),
     ] {
         assert!(grant_research(&sim.rules, &mut sim.game, ACTOR, key, civic).unwrap());
         assert_eq!(sim.game.players.get(ACTOR).unwrap().era, previous.0);
@@ -292,7 +309,7 @@ fn private_music_censorship_stops_an_admitted_rock_band() {
         .get_mut(RIVAL)
         .unwrap()
         .civics
-        .insert("space_race".into());
+        .insert(CivicId::SpaceRace);
     configuration_fixture::neutral_government(
         std::sync::Arc::make_mut(&mut clear.rules),
         &mut clear.game,

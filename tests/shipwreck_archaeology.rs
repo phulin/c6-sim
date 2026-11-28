@@ -2,6 +2,7 @@
 use c6_sim::model::BuildingKind;
 use c6_sim::model::DistrictKind;
 use c6_sim::model::{CivilizationKind, PlayerCivilization};
+use c6_sim::research::{ResearchKey, membership::CivicId, membership::TechnologyId};
 #[path = "support/policy_configuration.rs"]
 mod configuration_fixture;
 #[path = "support/vegetation.rs"]
@@ -136,15 +137,15 @@ fn real_water_navigation_uses_technology_and_civilization_capabilities() {
             let plot = nearby(&sim, unit);
             let p = sim.game.players.get_mut(actor).unwrap();
             p.civilization = Some(PlayerCivilization::Major(civilization));
-            p.technologies.remove("shipbuilding");
-            p.technologies.remove("cartography");
+            p.technologies.remove(&TechnologyId::Shipbuilding);
+            p.technologies.remove(&TechnologyId::Cartography);
             if shipbuilding {
-                p.technologies.insert("shipbuilding".into());
+                p.technologies.insert(TechnologyId::Shipbuilding);
             }
             if cartography {
-                p.technologies.insert("cartography".into());
+                p.technologies.insert(TechnologyId::Cartography);
             }
-            p.civics.insert("cultural_heritage".into());
+            p.civics.insert(CivicId::CulturalHeritage);
             configuration_fixture::repair(&mut sim, actor);
             *sim.game.board.get_mut(plot).unwrap() = Plot {
                 terrain,
@@ -177,7 +178,7 @@ fn shipwreck_firsts_dedication_artifact_boost_charges_and_rng_resume() {
         .get_mut(actor)
         .unwrap()
         .civics
-        .insert("cultural_heritage".into());
+        .insert(CivicId::CulturalHeritage);
     sim.game
         .systems
         .environment
@@ -280,7 +281,7 @@ fn shipwreck_firsts_dedication_artifact_boost_charges_and_rng_resume() {
         .get_mut(other)
         .unwrap()
         .civics
-        .insert("cultural_heritage".into());
+        .insert(CivicId::CulturalHeritage);
     sim.game
         .players
         .get_mut(other)
@@ -363,7 +364,7 @@ fn aquarium_and_stave_church_use_revealed_owned_typed_sites_and_intact_buildings
         .get_mut(actor)
         .unwrap()
         .civics
-        .insert("cultural_heritage".into());
+        .insert(CivicId::CulturalHeritage);
     assert_eq!(yields(&sim).science, 100);
     assert_eq!(yields(&sim).production, 100);
     sim.game.board.get_mut(plot).unwrap().owner = Some(PlayerId(1));
@@ -461,7 +462,14 @@ fn typed_generation_is_civic_bounded_and_malformed_kinds_are_rejected() {
     culture::on_round(&sim.rules, &mut sim.game);
     assert!(sim.game.systems.culture.sites.is_empty());
     assert!(
-        engine::grant_research(&sim.rules, &mut sim.game, actor, "natural_history", true).unwrap()
+        engine::grant_research(
+            &sim.rules,
+            &mut sim.game,
+            actor,
+            &ResearchKey::Civic(CivicId::NaturalHistory),
+            true
+        )
+        .unwrap()
     );
     assert_eq!(
         sim.game.systems.culture.sites[&PlotId(11)].kind,
@@ -469,8 +477,14 @@ fn typed_generation_is_civic_bounded_and_malformed_kinds_are_rejected() {
     );
     assert!(!sim.game.systems.culture.sites.contains_key(&PlotId(48)));
     assert!(
-        engine::grant_research(&sim.rules, &mut sim.game, actor, "cultural_heritage", true)
-            .unwrap()
+        engine::grant_research(
+            &sim.rules,
+            &mut sim.game,
+            actor,
+            &ResearchKey::Civic(CivicId::CulturalHeritage),
+            true
+        )
+        .unwrap()
     );
     for plot in [48, 87] {
         assert_eq!(
@@ -549,7 +563,7 @@ fn submergence_removes_site_without_rewards_or_replacement_and_replays() {
                 &next.rules,
                 &mut next.game,
                 actor,
-                "cultural_heritage",
+                &ResearchKey::Civic(CivicId::CulturalHeritage),
                 true
             )
             .unwrap()

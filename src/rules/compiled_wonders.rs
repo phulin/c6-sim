@@ -71,7 +71,7 @@ pub(crate) struct CompiledWonders<'r> {
 
 pub(super) struct WonderType<'r> {
     pub(super) definition: &'r WonderDef,
-    pub(super) requirements: Prerequisites<'r>,
+    pub(super) requirements: Prerequisites,
     pub(super) era: Era,
 }
 

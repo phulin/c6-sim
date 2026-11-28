@@ -1,5 +1,6 @@
 //! Approximate espionage with external mission, escape and promotion decisions.
 use crate::model::DistrictKind;
+use crate::research::membership::CivicId;
 mod additional_effects;
 mod assessment;
 mod context;
@@ -376,7 +377,7 @@ pub fn install_rules(rules: &mut Ruleset) {
             movement: 1,
             sight: 0,
             requirements: Requirements {
-                civic: Some("diplomatic_service".into()),
+                civic: Some(CivicId::DiplomaticService),
                 ..Requirements::default()
             },
             ..UnitDef::default()
@@ -390,11 +391,19 @@ pub fn capacity(game: &Game, actor: PlayerId) -> usize {
     if !p.alive || p.kind != PlayerKind::Major {
         return 0;
     }
-    ["diplomatic_service", "nationalism", "ideology", "cold_war"]
-        .iter()
-        .filter(|k| p.civics.contains(**k))
-        .count()
-        + usize::from(p.technologies.contains("computers"))
+    [
+        CivicId::DiplomaticService,
+        CivicId::Nationalism,
+        CivicId::Ideology,
+        CivicId::ColdWar,
+    ]
+    .iter()
+    .filter(|id| p.civics.contains(id))
+    .count()
+        + usize::from(
+            p.technologies
+                .contains(&crate::research::membership::TechnologyId::Computers),
+        )
         + crate::civilization::complete::spy_capacity_bonus(game, actor)
         + usize::from(game.districts.iter().any(|(_, d)| {
             crate::production::district_operational(d)

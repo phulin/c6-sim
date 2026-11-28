@@ -2,6 +2,7 @@ use c6_sim::city_economy::FoodBank;
 use c6_sim::model::BuildingKind;
 use c6_sim::model::DistrictKind;
 use c6_sim::model::ImprovementKind;
+use c6_sim::research::membership::CivicId;
 #[path = "support/policy_configuration.rs"]
 mod configuration_fixture;
 use c6_sim::{
@@ -161,7 +162,7 @@ fn fourth_ring_monastery_provides_colonialism_housing() {
         .get_mut(player)
         .unwrap()
         .civics
-        .insert("colonialism".into());
+        .insert(CivicId::Colonialism);
     let evaluation = breakdown(&rules, &game, city);
     assert_eq!(evaluation.hundredths, 350);
     assert!(evaluation.contributions.contains(&HousingContribution {

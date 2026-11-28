@@ -6,6 +6,7 @@ use c6_sim::model::DistrictKind;
 use c6_sim::model::ImprovementKind;
 use c6_sim::model::LeaderKind;
 use c6_sim::model::PlayerCivilization;
+use c6_sim::research::{ResearchKey, membership::CivicId, membership::TechnologyId};
 #[path = "support/policy_configuration.rs"]
 mod configuration_fixture;
 #[path = "support/vegetation.rs"]
@@ -27,8 +28,16 @@ use c6_sim::{
 };
 use std::sync::Arc;
 fn fixture(mut rules: Ruleset) -> (Simulator, CityId, Vec<PlotId>) {
-    rules.technologies.get_mut("pottery").unwrap().cost = 1_000_000;
-    rules.civics.get_mut("code_of_laws").unwrap().cost = 1_000_000;
+    rules
+        .technologies
+        .get_mut(&ResearchKey::Technology(TechnologyId::Pottery))
+        .unwrap()
+        .cost = 1_000_000;
+    rules
+        .civics
+        .get_mut(&ResearchKey::Civic(CivicId::CodeOfLaws))
+        .unwrap()
+        .cost = 1_000_000;
     // A control with no inherent yield, happiness, military or slot bonus.
     rules.governments.insert(
         GovernmentKind::Oligarchy,
@@ -73,8 +82,8 @@ fn fixture(mut rules: Ruleset) -> (Simulator, CityId, Vec<PlotId>) {
     vegetation_fixture::clear_feature(s.game.board.get_mut(center).unwrap());
     for (_, p) in s.game.players.iter_mut() {
         p.met.extend([PlayerId(0), PlayerId(1)]);
-        p.research.selected = Some("pottery".into());
-        p.civic_research.selected = Some("code_of_laws".into());
+        p.research.selected = Some(ResearchKey::Technology(TechnologyId::Pottery));
+        p.civic_research.selected = Some(ResearchKey::Civic(CivicId::CodeOfLaws));
         p.gold.set_cents(100_000);
         p.civilization = Some(PlayerCivilization::Major(CivilizationKind::Rome));
         p.leader = Some(LeaderKind::Trajan);
@@ -597,7 +606,7 @@ fn city_unit_prices_share_construction_and_research_progression() {
         .get_mut(actor)
         .unwrap()
         .technologies
-        .extend(technologies);
+        .extend(technologies.into_iter().filter_map(|key| key.technology()));
     let trader = Production::Unit("trader".into());
     assert_eq!(
         query::production_cost_in_city(&s.rules, &s.game, city, &trader),
@@ -718,7 +727,7 @@ fn purchase_composition_district_truth_and_debit_for_gold_and_faith() {
             .get_mut(PlayerId(0))
             .unwrap()
             .technologies
-            .insert("writing".into());
+            .insert(TechnologyId::Writing);
         s.game.cities.get_mut(c).unwrap().governor = Some(governor);
         s.game
             .players
@@ -914,7 +923,7 @@ fn theocracy_special_faith_purchases_debit_advertised_prices_and_preserve_reject
         .get_mut(PlayerId(0))
         .unwrap()
         .civics
-        .extend(["conservation".into(), "cold_war".into()]);
+        .extend([CivicId::Conservation, CivicId::ColdWar]);
     district(&mut s, c, p[1], DistrictKind::Suguba);
     for rock in [false, true] {
         let item = Production::Unit(if rock { "rock_band" } else { "naturalist" }.into());

@@ -1111,9 +1111,16 @@ mod stock_resources_tests {
         assert_eq!(game.phase, Phase::Decisions);
         for actor in [america, japan] {
             let research = &game.players.get(actor).unwrap().civic_research;
-            assert_eq!(research.selected.as_deref(), Some("code_of_laws"));
             assert_eq!(
-                research.invested_work("code_of_laws"),
+                research.selected,
+                Some(crate::research::ResearchKey::Civic(
+                    crate::research::membership::CivicId::CodeOfLaws
+                ))
+            );
+            assert_eq!(
+                research.invested_work(&crate::research::ResearchKey::Civic(
+                    crate::research::membership::CivicId::CodeOfLaws
+                )),
                 crate::research::ResearchWork::default()
             );
         }

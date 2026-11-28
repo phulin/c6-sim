@@ -1664,7 +1664,10 @@ pub(crate) fn settle_passive_spread(rules: &Ruleset, game: &mut Game, actor: Pla
             .religion
             .is_some_and(|faith| has(game, faith, BeliefId::Scripture))
         {
-            if source_player.technologies.contains("printing") {
+            if source_player
+                .technologies
+                .contains(&crate::research::membership::TechnologyId::Printing)
+            {
                 50
             } else {
                 25

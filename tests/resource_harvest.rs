@@ -1,14 +1,15 @@
 //! Resource harvest yields and the external-policy contract.
-use c6_sim::diplomacy::GovernorKind;
-use c6_sim::model::PolicyKind;
-use c6_sim::model::ResourceKind;
 use c6_sim::action_space::resolves;
 use c6_sim::city_economy::FoodBank;
+use c6_sim::diplomacy::GovernorKind;
 use c6_sim::model::CivilizationKind;
 use c6_sim::model::ImprovementKind;
 use c6_sim::model::LeaderKind;
 use c6_sim::model::PlayerCivilization;
+use c6_sim::model::PolicyKind;
+use c6_sim::model::ResourceKind;
 use c6_sim::model::WonderKind;
+use c6_sim::research::membership::TechnologyId;
 use c6_sim::{
     MovementPoints, Simulator, city_economy,
     engine::{Command, Obligation},
@@ -221,14 +222,14 @@ fn sea_resources_use_celestial_navigation_and_yield_types() {
             .get_mut(actor)
             .unwrap()
             .technologies
-            .remove("celestial_navigation");
+            .remove(&TechnologyId::CelestialNavigation);
         assert_rejected(&mut sim, actor, command(builder, city));
         sim.game
             .players
             .get_mut(actor)
             .unwrap()
             .technologies
-            .insert("celestial_navigation".into());
+            .insert(TechnologyId::CelestialNavigation);
         let grant = amount(&sim, actor, resource);
         let food = sim.game.cities.get(city).unwrap().food;
         let gold = sim.game.players.get(actor).unwrap().gold.cents();
@@ -350,7 +351,7 @@ fn rejected_commands_are_atomic_for_prerequisites_ownership_charges_and_restrict
                     .get_mut(actor)
                     .unwrap()
                     .technologies
-                    .remove("pottery");
+                    .remove(&TechnologyId::Pottery);
             }
             1 => {
                 sim.game.units.get_mut(builder).unwrap().charges = 0;
@@ -441,7 +442,7 @@ fn stock_resource_harvest_without_a_city_removes_the_resource_without_gold() {
         .get_mut(actor)
         .unwrap()
         .technologies
-        .insert("mining".into());
+        .insert(TechnologyId::Mining);
     visibility::refresh_visibility(&sim.rules, &mut sim.game);
     let gold = sim.game.players.get(actor).unwrap().gold.cents();
     let cmd = Command::HarvestResource {
@@ -476,7 +477,13 @@ fn progression_uses_the_more_advanced_installed_research_tree() {
             game: base.game.clone(),
         };
         let p = sim.game.players.get_mut(actor).unwrap();
-        p.civics = sim.rules.civics.keys().take(completed).cloned().collect();
+        p.civics = sim
+            .rules
+            .civics
+            .keys()
+            .take(completed)
+            .filter_map(|key| key.civic())
+            .collect();
         let progress = (p.technologies.len() * 100 / sim.rules.technologies.len())
             .max(completed * 100 / sim.rules.civics.len());
         let expected = 40 * (100 + 9 * progress as i32) / 100 * 100;

@@ -1,6 +1,7 @@
-use c6_sim::model::{ProjectKind, ResourceKind};
 use c6_sim::model::BuildingKind;
 use c6_sim::model::DistrictKind;
+use c6_sim::model::{ProjectKind, ResourceKind};
+use c6_sim::research::membership::TechnologyId;
 #[path = "support/policy_configuration.rs"]
 mod configuration_fixture;
 use c6_sim::{
@@ -61,16 +62,13 @@ fn fixture_with_players(
     let player = sim.game.players.get_mut(actor).unwrap();
     // The fixture starts with a vacant civic track so Moon Landing Culture can bank.
     player.civic_research.selected = None;
-    player.technologies.extend(
-        [
-            "rocketry",
-            "satellites",
-            "nanotechnology",
-            "smart_materials",
-            "offworld_mission",
-        ]
-        .map(str::to_owned),
-    );
+    player.technologies.extend([
+        TechnologyId::Rocketry,
+        TechnologyId::Satellites,
+        TechnologyId::Nanotechnology,
+        TechnologyId::SmartMaterials,
+        TechnologyId::OffworldMission,
+    ]);
     let city = player.cities[0];
     let c = sim.game.cities.get(city).unwrap();
     let plot = c.territory.iter().copied().find(|p| *p != c.plot).unwrap();
@@ -1675,7 +1673,7 @@ fn terrestrial_lasers_depend_on_paid_power_and_are_lost_on_city_transfer() {
         .get_mut(actor)
         .unwrap()
         .technologies
-        .insert("apprenticeship".into());
+        .insert(TechnologyId::Apprenticeship);
     sim.execute(
         actor,
         Command::SetProduction {

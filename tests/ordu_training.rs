@@ -4,6 +4,7 @@ use c6_sim::model::CivilizationKind;
 use c6_sim::model::LeaderKind;
 use c6_sim::model::ResourceKind;
 use c6_sim::model::{DistrictKind, WonderKind};
+use c6_sim::research::{membership::CivicId, membership::TechnologyId};
 #[path = "support/policy_configuration.rs"]
 mod configuration_fixture;
 use c6_sim::{
@@ -96,8 +97,11 @@ fn fixture() -> (Simulator, CityId, DistrictId) {
     p.cities.push(city);
     p.capital = Some(city);
     p.gold.set_cents(10_000_000);
-    p.technologies
-        .extend(["animal_husbandry", "bronze_working", "horseback_riding"].map(str::to_owned));
+    p.technologies.extend([
+        TechnologyId::AnimalHusbandry,
+        TechnologyId::BronzeWorking,
+        TechnologyId::HorsebackRiding,
+    ]);
     p.resources.insert(ResourceKind::Horses, 1000);
     p.visible.extend((0..144).map(PlotId));
     p.discovered.extend((0..144).map(PlotId));
@@ -264,7 +268,12 @@ fn production_and_purchase_record_permanent_instruction_on_cavalry_only() {
                 .get_mut(PlayerId(0))
                 .unwrap()
                 .technologies
-                .extend(["archery", "wheel", "engineering", "stirrups"].map(str::to_owned));
+                .extend([
+                    TechnologyId::Archery,
+                    TechnologyId::Wheel,
+                    TechnologyId::Engineering,
+                    TechnologyId::Stirrups,
+                ]);
             let id = train(&mut sim, city, kind, purchased);
             let u = sim.game.units.get(id).unwrap();
             assert_eq!(
@@ -413,7 +422,7 @@ fn instruction_is_not_retroactive_and_formation_inherits_consumed_gift() {
         .get_mut(PlayerId(0))
         .unwrap()
         .civics
-        .insert("nationalism".into());
+        .insert(CivicId::Nationalism);
     configuration_fixture::repair(&mut sim, PlayerId(0));
     sim.execute(
         PlayerId(0),

@@ -1,14 +1,13 @@
 //! Stock resource identities and construction requirements.
 use super::{
     ResourceClass, ResourceDef, Ruleset,
-    compiled_construction::ResearchRequirement,
     stock_kinds::{KindMap, stock_kind},
 };
 use crate::{
     model::Player,
-    research::membership::{Domain, MembershipLookup, TechnologyId},
+    research::membership::{ResearchMembership, TechnologyId},
 };
-use std::{collections::BTreeSet, sync::Arc};
+use std::collections::BTreeSet;
 
 stock_kind!(
     /// A stock map deposit or resource balance.
@@ -69,73 +68,62 @@ stock_kind!(
 );
 
 #[derive(Clone, Copy)]
-pub(crate) struct ResourceConstruction<'r> {
+pub(crate) struct ResourceConstruction {
     pub(crate) class: ResourceClass,
-    harvest: Option<ResearchRequirement<'r, TechnologyId>>,
-    reveal: Option<ResearchRequirement<'r, TechnologyId>>,
+    harvest: Option<TechnologyId>,
+    reveal: Option<TechnologyId>,
 }
 
-impl<'r> ResourceConstruction<'r> {
-    fn new(
-        definition: &'r ResourceDef,
-        requirement: impl Fn(&'r str) -> ResearchRequirement<'r, TechnologyId>,
-    ) -> Self {
+impl ResourceConstruction {
+    pub(crate) fn new(definition: &ResourceDef) -> Self {
         Self {
             class: definition.class,
             harvest: definition
                 .harvest
                 .as_ref()
-                .map(|harvest| requirement(&harvest.technology)),
-            reveal: definition.reveal_technology.as_deref().map(requirement),
+                .map(|harvest| harvest.technology),
+            reveal: definition.reveal_technology,
         }
     }
 
-    pub(crate) fn without_research_domain(definition: &'r ResourceDef) -> Self {
-        Self::new(definition, ResearchRequirement::Named)
-    }
-
-    pub(crate) fn can_harvest(&self, technologies: &MembershipLookup<'_, TechnologyId>) -> bool {
+    pub(crate) fn can_harvest(&self, technologies: &ResearchMembership<TechnologyId>) -> bool {
         self.harvest
-            .is_some_and(|requirement| requirement.completed(technologies))
+            .as_ref()
+            .is_some_and(|id| technologies.contains(id))
     }
 
     pub(crate) fn hidden_by_technology(
         &self,
-        technologies: &MembershipLookup<'_, TechnologyId>,
+        technologies: &ResearchMembership<TechnologyId>,
     ) -> bool {
         self.reveal
-            .is_some_and(|requirement| !requirement.completed(technologies))
+            .as_ref()
+            .is_some_and(|id| !technologies.contains(id))
     }
 }
 
-pub(crate) struct CompiledResources<'r> {
-    entries: KindMap<ResourceKind, ResourceConstruction<'r>>,
+pub(crate) struct CompiledResources {
+    entries: KindMap<ResourceKind, ResourceConstruction>,
 }
 
-impl<'r> CompiledResources<'r> {
-    pub(super) fn new(rules: &'r Ruleset, technologies: &Domain<TechnologyId>) -> Self {
+impl CompiledResources {
+    pub(super) fn new(rules: &Ruleset) -> Self {
         let entries = rules
             .resources
             .iter()
-            .map(|(kind, definition)| {
-                let construction = ResourceConstruction::new(definition, |key| {
-                    ResearchRequirement::new(technologies, key)
-                });
-                (kind, construction)
-            })
+            .map(|(kind, definition)| (kind, ResourceConstruction::new(definition)))
             .collect();
         Self { entries }
     }
 
-    pub(crate) fn construction(&self, kind: ResourceKind) -> Option<ResourceConstruction<'r>> {
+    pub(crate) fn construction(&self, kind: ResourceKind) -> Option<ResourceConstruction> {
         self.entries.get(kind).copied()
     }
 }
 
 /// Resource reveal requirements for the immutable rules of a publication session.
-pub(crate) struct ResourceRevealRequirements<'r> {
-    technologies: Option<Arc<Domain<TechnologyId>>>,
-    requirements: Vec<(ResourceKind, ResearchRequirement<'r, TechnologyId>)>,
+pub(crate) struct ResourceRevealRequirements {
+    requirements: Vec<(ResourceKind, TechnologyId)>,
 }
 
 pub(crate) struct HiddenResources([bool; ResourceKind::ALL.len()]);
@@ -152,33 +140,14 @@ impl HiddenResources {
     }
 }
 
-impl<'r> ResourceRevealRequirements<'r> {
-    pub(crate) fn new(rules: &'r Ruleset, technologies: Arc<Domain<TechnologyId>>) -> Self {
-        Self::from_rules(rules, Some(technologies))
-    }
-
-    pub(crate) fn without_research_domain(rules: &'r Ruleset) -> Self {
-        Self::from_rules(rules, None)
-    }
-
-    fn from_rules(rules: &'r Ruleset, technologies: Option<Arc<Domain<TechnologyId>>>) -> Self {
+impl ResourceRevealRequirements {
+    pub(crate) fn new(rules: &Ruleset) -> Self {
         let requirements = rules
             .resources
             .iter()
-            .filter_map(|(kind, definition)| {
-                let technology = definition.reveal_technology.as_deref()?;
-                let requirement = technologies
-                    .as_ref()
-                    .map_or(ResearchRequirement::Named(technology), |domain| {
-                        ResearchRequirement::new(domain, technology)
-                    });
-                Some((kind, requirement))
-            })
+            .filter_map(|(kind, definition)| Some((kind, definition.reveal_technology?)))
             .collect();
-        Self {
-            technologies,
-            requirements,
-        }
+        Self { requirements }
     }
 
     pub(crate) fn collect_hidden(
@@ -187,15 +156,9 @@ impl<'r> ResourceRevealRequirements<'r> {
         grants: Option<&BTreeSet<ResourceKind>>,
         hidden: &mut HiddenResources,
     ) {
-        let membership = self
-            .technologies
-            .as_ref()
-            .map_or(MembershipLookup::ByName(&player.technologies), |domain| {
-                player.technologies.lookup(domain)
-            });
         hidden.0.fill(false);
         for &(kind, requirement) in &self.requirements {
-            hidden.0[kind.index()] = !requirement.completed(&membership)
+            hidden.0[kind.index()] = !player.technologies.contains(&requirement)
                 && !grants.is_some_and(|grants| grants.contains(&kind));
         }
     }
@@ -206,7 +169,6 @@ mod tests {
     use super::*;
     use crate::{
         model::Game,
-        research::planning::Compiled,
         setup::{GameConfig, new_game},
     };
 
@@ -215,11 +177,11 @@ mod tests {
         let mut original = Ruleset::default();
         original
             .technologies
-            .insert("old_reveal".into(), Default::default());
+            .insert(TechnologyId::BronzeWorking.into(), Default::default());
         original.resources.insert(
             ResourceKind::Iron,
             ResourceDef {
-                reveal_technology: Some("old_reveal".into()),
+                reveal_technology: Some(TechnologyId::BronzeWorking),
                 ..Default::default()
             },
         );
@@ -229,39 +191,29 @@ mod tests {
             .get_mut(actor)
             .unwrap()
             .technologies
-            .insert("old_reveal".into());
-        let original_research = Compiled::new(&original, &game);
-        original_research.bind_membership(&mut game);
+            .insert(TechnologyId::BronzeWorking);
 
         let mut edited = original.clone();
         edited.technologies.clear();
         edited
             .technologies
-            .insert("new_reveal".into(), Default::default());
+            .insert(TechnologyId::IronWorking.into(), Default::default());
         edited
             .resources
             .get_mut(ResourceKind::Iron)
             .unwrap()
-            .reveal_technology = Some("new_reveal".into());
+            .reveal_technology = Some(TechnologyId::IronWorking);
         edited
             .resources
             .insert(ResourceKind::Wheat, ResourceDef::default());
         edited.resources.insert(
             ResourceKind::Coal,
             ResourceDef {
-                reveal_technology: Some("old_reveal".into()),
+                reveal_technology: Some(TechnologyId::BronzeWorking),
                 ..Default::default()
             },
         );
-        let research = Compiled::new(&edited, &game);
-        let domains = research.domains();
-        assert_eq!(
-            original_research.domains().technologies.id("old_reveal"),
-            domains.technologies.id("new_reveal")
-        );
-
-        // The old completion is outside the edited domain. Rebinding keeps it as a name.
-        let requirements = ResourceRevealRequirements::new(&edited, domains.technologies);
+        let requirements = ResourceRevealRequirements::new(&edited);
         let check = |game: &Game| {
             let mut hidden = HiddenResources::default();
             let player = game.players.get(actor).unwrap();
@@ -275,9 +227,7 @@ mod tests {
             assert!(!hidden.contains(ResourceKind::Iron));
         };
         check(&game);
-        research.bind_membership(&mut game);
-        check(&game);
-        Compiled::unbind_membership(&mut game);
-        check(&game);
+        let restored = serde_json::from_slice(&serde_json::to_vec(&game).unwrap()).unwrap();
+        check(&restored);
     }
 }

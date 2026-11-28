@@ -1,4 +1,5 @@
 use c6_sim::model::{CivilizationKind, LeaderKind};
+use c6_sim::research::{ResearchKey, membership::CivicId, membership::TechnologyId};
 use c6_sim::{
     Simulator,
     civilization::CivilizationSelection,
@@ -11,7 +12,6 @@ use c6_sim::{
     },
 };
 use std::{process::Command, sync::Arc};
-
 
 fn major_starts(game: &Game) -> Vec<PlotId> {
     game.players
@@ -70,8 +70,10 @@ fn seeded_start_modes_place_outposts_on_eligible_unseen_tiles_during_activation(
                 let opening = game.turn;
                 for (_, player) in game.players.iter_mut() {
                     if player.kind == PlayerKind::Major {
-                        player.research.selected = Some("pottery".into());
-                        player.civic_research.selected = Some("code_of_laws".into());
+                        player.research.selected =
+                            Some(ResearchKey::Technology(TechnologyId::Pottery));
+                        player.civic_research.selected =
+                            Some(ResearchKey::Civic(CivicId::CodeOfLaws));
                     }
                 }
                 let mut sim = Simulator {

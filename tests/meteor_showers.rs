@@ -3,6 +3,7 @@ use c6_sim::model::ImprovementKind;
 use c6_sim::model::LeaderKind;
 use c6_sim::model::PlayerCivilization;
 use c6_sim::model::ResourceKind;
+use c6_sim::research::membership::TechnologyId;
 #[path = "support/vegetation.rs"]
 mod vegetation_fixture;
 use std::sync::Arc;
@@ -280,7 +281,7 @@ fn reward_respects_unique_replacements_and_resource_exemption_is_per_unit() {
     let player = sim.game.players.get_mut(ACTOR).unwrap();
     player.civilization = Some(PlayerCivilization::Major(CivilizationKind::Sumeria));
     player.leader = Some(LeaderKind::Gilgamesh);
-    assert!(!player.technologies.contains("wheel"));
+    assert!(!player.technologies.contains(&TechnologyId::Wheel));
     let builder = add(&mut sim, "builder", APPROACH);
     refresh(&mut sim);
     strike(&mut sim, SITE);
@@ -289,8 +290,8 @@ fn reward_respects_unique_replacements_and_resource_exemption_is_per_unit() {
     assert!(cavalry(&sim.game, "heavy_chariot").is_empty());
 
     let player = sim.game.players.get_mut(ACTOR).unwrap();
-    player.technologies.insert("stirrups".into());
-    player.technologies.insert("combustion".into());
+    player.technologies.insert(TechnologyId::Stirrups);
+    player.technologies.insert(TechnologyId::Combustion);
     assert_eq!(
         player
             .resources

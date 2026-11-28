@@ -1,6 +1,8 @@
 use c6_sim::model::CivilizationKind;
 use c6_sim::model::LeaderKind;
 use c6_sim::model::PlayerCivilization;
+use c6_sim::research::membership::CivicId;
+use c6_sim::research::membership::TechnologyId;
 #[path = "support/founding.rs"]
 mod founding;
 use c6_sim::city_economy::FoodBank;
@@ -240,7 +242,7 @@ fn building_a_renewable_improvement_refreshes_stored_demand_immediately() {
     });
     let player = sim.game.players.get_mut(actor).unwrap();
     player.units.push(unit);
-    player.technologies.insert("satellites".into());
+    player.technologies.insert(TechnologyId::Satellites);
     c6_sim::visibility::refresh_visibility(&rules, &mut sim.game);
 
     assert_eq!(effective_power(&rules, &sim.game, city).demand, 3);
@@ -450,7 +452,7 @@ fn carbon_footprint_carries_fractional_fuel_per_resource_across_rounds_and_loads
         .get_mut(actor)
         .unwrap()
         .technologies
-        .insert("advanced_power_cells".into());
+        .insert(TechnologyId::AdvancedPowerCells);
     game.turn += 1;
     record_unit_resource_burn(&mut game, actor, ResourceKind::Coal, 2);
     record_unit_resource_burn(&mut game, actor, ResourceKind::Oil, 1);
@@ -671,7 +673,7 @@ fn late_golden_effects_and_player_view_redact_hidden_map() {
             .get(p)
             .unwrap()
             .boosted_techs
-            .contains("satellites")
+            .contains(&TechnologyId::Satellites)
     );
     let visible = g.players.get(p).unwrap().visible.clone();
     let sim = Simulator {
@@ -999,42 +1001,42 @@ fn golden_dedications_copy_boosted_adjacency_for_base_and_unique_districts() {
             DistrictKind::CommercialHub,
             CivilizationKind::Mali,
             Dedication::FreeInquiry,
-            "guilds",
+            CivicId::Guilds,
             PolicyKind::TownCharters,
         ),
         (
             DistrictKind::Suguba,
             CivilizationKind::Mali,
             Dedication::FreeInquiry,
-            "guilds",
+            CivicId::Guilds,
             PolicyKind::TownCharters,
         ),
         (
             DistrictKind::Harbor,
             CivilizationKind::Phoenicia,
             Dedication::FreeInquiry,
-            "naval_tradition",
+            CivicId::NavalTradition,
             PolicyKind::NavalInfrastructure,
         ),
         (
             DistrictKind::Cothon,
             CivilizationKind::Phoenicia,
             Dedication::FreeInquiry,
-            "naval_tradition",
+            CivicId::NavalTradition,
             PolicyKind::NavalInfrastructure,
         ),
         (
             DistrictKind::Campus,
             CivilizationKind::Korea,
             Dedication::HeartbeatOfSteam,
-            "recorded_history",
+            CivicId::RecordedHistory,
             PolicyKind::NaturalPhilosophy,
         ),
         (
             DistrictKind::Seowon,
             CivilizationKind::Korea,
             Dedication::HeartbeatOfSteam,
-            "recorded_history",
+            CivicId::RecordedHistory,
             PolicyKind::NaturalPhilosophy,
         ),
     ] {
@@ -1070,7 +1072,7 @@ fn golden_dedications_copy_boosted_adjacency_for_base_and_unique_districts() {
         let player = game.players.get_mut(owner).unwrap();
         player.civilization = Some(PlayerCivilization::Major(civilization));
         player.leader = rules.civilizations[civilization].default_leader;
-        player.civics.insert(civic.into());
+        player.civics.insert(civic);
         let city_state = game.cities.get_mut(city).unwrap();
         city_state.amenities_bonus = 3;
         city_state.loyalty = 100;
@@ -1921,7 +1923,7 @@ fn dam_placement_needs_two_sides_of_one_river_and_protection_follows_completion_
         .get_mut(actor)
         .unwrap()
         .technologies
-        .extend(["buttress".into(), "electricity".into()]);
+        .extend([TechnologyId::Buttress, TechnologyId::Electricity]);
     game.board.get_mut(dry_bend).unwrap().feature = None;
     for plot in [dry, dry_bend, one_side, coarse] {
         assert!(
@@ -2093,7 +2095,7 @@ fn dam_race() -> (c6_sim::Simulator, CityId, CityId, PlotId, PlotId) {
         t.owner = Some(actor);
         game.board.get_mut(site).unwrap().owner = Some(actor);
         let player = game.players.get_mut(actor).unwrap();
-        player.technologies.insert("buttress".into());
+        player.technologies.insert(TechnologyId::Buttress);
         player.cities.push(city);
         player.capital = Some(city);
         cities.push(city);

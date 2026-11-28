@@ -3,6 +3,7 @@ use super::*;
 use crate::model::BuildingKind;
 use crate::model::DistrictKind;
 use crate::model::GovernmentKind;
+use crate::research::membership::{CivicId, TechnologyId};
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum InfrastructureEffect {
     GovernorTitle,
@@ -37,8 +38,8 @@ pub struct InfrastructureRule {
     pub purchase: i32,
     pub maintenance: i32,
     pub tier: u8,
-    pub technology: Option<&'static str>,
-    pub civic: Option<&'static str>,
+    pub technology: Option<TechnologyId>,
+    pub civic: Option<CivicId>,
     pub prerequisites: &'static [BuildingKind],
     pub exclusive: &'static [BuildingKind],
     pub effects: &'static [InfrastructureEffect],
@@ -220,7 +221,7 @@ pub const INFRASTRUCTURE: &[InfrastructureRule] = &[
         purchase: 60000,
         maintenance: 100,
         tier: 0,
-        technology: Some("mathematics"),
+        technology: Some(TechnologyId::Mathematics),
         civic: None,
         prerequisites: &[],
         exclusive: &[],
@@ -235,7 +236,7 @@ pub const INFRASTRUCTURE: &[InfrastructureRule] = &[
         maintenance: 200,
         tier: 0,
         technology: None,
-        civic: Some("diplomatic_service"),
+        civic: Some(CivicId::DiplomaticService),
         prerequisites: &[BuildingKind::Consulate],
         exclusive: &[],
         effects: &[Influence(300), CapturedSpyScience(5000)],
@@ -249,7 +250,7 @@ pub const INFRASTRUCTURE: &[InfrastructureRule] = &[
         maintenance: 0,
         tier: 0,
         technology: None,
-        civic: Some("mysticism"),
+        civic: Some(CivicId::Mysticism),
         prerequisites: &[],
         exclusive: &[],
         effects: &[PreserveGrove],
@@ -263,7 +264,7 @@ pub const INFRASTRUCTURE: &[InfrastructureRule] = &[
         maintenance: 0,
         tier: 0,
         technology: None,
-        civic: Some("conservation"),
+        civic: Some(CivicId::Conservation),
         prerequisites: &[BuildingKind::Grove],
         exclusive: &[],
         effects: &[PreserveSanctuary],
@@ -302,8 +303,8 @@ pub(super) fn install(rules: &mut Ruleset) {
                     .filter(|s| *s != d.key)
                     .collect(),
                 requirements: Requirements {
-                    technology: d.technology.map(Into::into),
-                    civic: d.civic.map(Into::into),
+                    technology: d.technology,
+                    civic: d.civic,
                     resource: None,
                 },
                 ..BuildingDef::default()

@@ -1,10 +1,11 @@
 use c6_sim::diplomacy::GovernorKind;
 use c6_sim::model::CivilizationKind;
 use c6_sim::model::GovernmentKind;
-use c6_sim::model::PolicyKind;
 use c6_sim::model::LeaderKind;
 use c6_sim::model::PlayerCivilization;
+use c6_sim::model::PolicyKind;
 use c6_sim::model::ResourceKind;
+use c6_sim::research::{membership::CivicId, membership::TechnologyId};
 use c6_sim::{
     Command, MovementPoints, Simulator,
     content::stock_ruleset,
@@ -57,7 +58,7 @@ fn fixture() -> Simulator {
         p.discovered.clear();
         p.known_plots.clear();
         p.known_cliff_edges.clear();
-        p.civics.insert("code_of_laws".into());
+        p.civics.insert(CivicId::CodeOfLaws);
         p.policies = [PolicyKind::Discipline, PolicyKind::UrbanPlanning].into();
     }
     Simulator {
@@ -126,7 +127,7 @@ fn suzerain_sight_uses_city_geometry_and_stays_with_its_recipient() {
         .get_mut(CITY_STATE)
         .unwrap()
         .technologies
-        .insert("combined_arms".into());
+        .insert(TechnologyId::CombinedArms);
     let exposed = unit(game, SECOND_STATE, "warrior", shared);
     let concealed_plot = plot(29, 6);
     let concealed = unit(game, SECOND_STATE, "scout", concealed_plot);
@@ -182,7 +183,7 @@ fn suzerain_sight_uses_city_geometry_and_stays_with_its_recipient() {
         .get_mut(PLAYER)
         .unwrap()
         .technologies
-        .insert("combined_arms".into());
+        .insert(TechnologyId::CombinedArms);
     visibility::refresh_visibility(&sim.rules, game);
     assert_eq!(
         game.players.get(PLAYER).unwrap().known_plots[&shared].resource,
@@ -285,7 +286,7 @@ fn first_contact_cascade_settles_before_the_moving_player_observes() {
     p.leader = Some(LeaderKind::Tamar);
     p.civilization = Some(PlayerCivilization::Major(CivilizationKind::Georgia));
     p.government = Some(GovernmentKind::ClassicalRepublic);
-    p.civics.insert("political_philosophy".into());
+    p.civics.insert(CivicId::PoliticalPhilosophy);
     p.policies = [
         PolicyKind::DiplomaticLeague,
         PolicyKind::CharismaticLeader,

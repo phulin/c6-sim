@@ -1,4 +1,5 @@
 use c6_sim::model::DistrictKind;
+use c6_sim::research::{ResearchKey, membership::CivicId, membership::TechnologyId};
 #[path = "support/policy_configuration.rs"]
 mod configuration_fixture;
 
@@ -50,7 +51,7 @@ fn state_workforce_requires_a_completed_specialty_district() {
     let eligible = |game: &Game| {
         research_boosts::eligible(&rules, game, ACTOR)
             .iter()
-            .any(|boost| boost.civic && boost.key == "state_workforce")
+            .any(|boost| boost.civic && boost.key == ResearchKey::Civic(CivicId::StateWorkforce))
     };
 
     for (plot, (kind, construction)) in [
@@ -86,7 +87,7 @@ fn state_workforce_requires_a_completed_specialty_district() {
     assert!(
         research_boosts::apply(&rules, &mut game, ACTOR)
             .iter()
-            .any(|boost| boost.civic && boost.key == "state_workforce")
+            .any(|boost| boost.civic && boost.key == ResearchKey::Civic(CivicId::StateWorkforce))
     );
     assert!(!eligible(&game));
 }
@@ -97,36 +98,105 @@ fn cultural_income_and_inspiration_award_the_same_completion_rewards_as_direct_g
     let mut game = game(&rules, StartEra::Ancient);
     let kind = ResearchKind::Civic;
 
-    assert!(grant_research(&rules, &mut game, ACTOR, "craftsmanship", true).unwrap());
-    assert!(grant_research(&rules, &mut game, ACTOR, "foreign_trade", true).unwrap());
-    research::select(&rules, &mut game, ACTOR, kind, "state_workforce".into()).unwrap();
-    let workforce_cost = research::full_cost(&rules, &game, kind, "state_workforce").unwrap();
+    assert!(
+        grant_research(
+            &rules,
+            &mut game,
+            ACTOR,
+            &ResearchKey::Civic(CivicId::Craftsmanship),
+            true
+        )
+        .unwrap()
+    );
+    assert!(
+        grant_research(
+            &rules,
+            &mut game,
+            ACTOR,
+            &ResearchKey::Civic(CivicId::ForeignTrade),
+            true
+        )
+        .unwrap()
+    );
+    research::select(
+        &rules,
+        &mut game,
+        ACTOR,
+        kind,
+        ResearchKey::Civic(CivicId::StateWorkforce),
+    )
+    .unwrap();
+    let workforce_cost = research::full_cost(
+        &rules,
+        &game,
+        kind,
+        &ResearchKey::Civic(CivicId::StateWorkforce),
+    )
+    .unwrap();
     research::credit_income(&rules, &mut game, ACTOR, kind, workforce_cost).unwrap();
     assert_eq!(game.players.get(ACTOR).unwrap().governor_titles, 1);
 
-    research::select(&rules, &mut game, ACTOR, kind, "mysticism".into()).unwrap();
-    let mysticism_cost = research::full_cost(&rules, &game, kind, "mysticism").unwrap();
+    research::select(
+        &rules,
+        &mut game,
+        ACTOR,
+        kind,
+        ResearchKey::Civic(CivicId::Mysticism),
+    )
+    .unwrap();
+    let mysticism_cost =
+        research::full_cost(&rules, &game, kind, &ResearchKey::Civic(CivicId::Mysticism)).unwrap();
     research::credit_income(&rules, &mut game, ACTOR, kind, mysticism_cost - 1850).unwrap();
     let culture_before_boost = game.systems.culture.lifetime_culture[&ACTOR].hundredths();
     assert_eq!(game.players.get(ACTOR).unwrap().unassigned_envoys, 0);
-    assert!(research::grant_boost(&rules, &mut game, ACTOR, "mysticism", kind).unwrap());
+    assert!(
+        research::grant_boost(
+            &rules,
+            &mut game,
+            ACTOR,
+            &ResearchKey::Civic(CivicId::Mysticism),
+            kind
+        )
+        .unwrap()
+    );
     assert_eq!(game.players.get(ACTOR).unwrap().unassigned_envoys, 1);
     assert_eq!(
         game.systems.culture.lifetime_culture[&ACTOR].hundredths(),
         culture_before_boost + 1850
     );
 
-    assert!(grant_research(&rules, &mut game, ACTOR, "colonialism", true).unwrap());
-    assert!(grant_research(&rules, &mut game, ACTOR, "near_future_governance", true).unwrap());
+    assert!(
+        grant_research(
+            &rules,
+            &mut game,
+            ACTOR,
+            &ResearchKey::Civic(CivicId::Colonialism),
+            true
+        )
+        .unwrap()
+    );
+    assert!(
+        grant_research(
+            &rules,
+            &mut game,
+            ACTOR,
+            &ResearchKey::Civic(CivicId::NearFutureGovernance),
+            true
+        )
+        .unwrap()
+    );
     for civic in [
-        "state_workforce",
-        "mysticism",
-        "colonialism",
-        "near_future_governance",
+        &ResearchKey::Civic(CivicId::StateWorkforce),
+        &ResearchKey::Civic(CivicId::Mysticism),
+        &ResearchKey::Civic(CivicId::Colonialism),
+        &ResearchKey::Civic(CivicId::NearFutureGovernance),
     ] {
         assert!(!grant_research(&rules, &mut game, ACTOR, civic, true).unwrap());
     }
-    for civic in ["capitalism", "nuclear_program"] {
+    for civic in [
+        &ResearchKey::Civic(CivicId::Capitalism),
+        &ResearchKey::Civic(CivicId::NuclearProgram),
+    ] {
         assert!(grant_research(&rules, &mut game, ACTOR, civic, true).unwrap());
     }
     let player = game.players.get(ACTOR).unwrap();
@@ -143,7 +213,10 @@ fn late_research_points_use_the_existing_diplomatic_victory_total() {
         .get_mut(ACTOR)
         .unwrap()
         .diplomatic_victory_points = 18;
-    for (key, civic) in [("seasteads", false), ("global_warming_mitigation", true)] {
+    for (key, civic) in [
+        (&ResearchKey::Technology(TechnologyId::Seasteads), false),
+        (&ResearchKey::Civic(CivicId::GlobalWarmingMitigation), true),
+    ] {
         assert!(grant_research(&rules, &mut game, ACTOR, key, civic).unwrap());
         assert!(!grant_research(&rules, &mut game, ACTOR, key, civic).unwrap());
     }
@@ -162,20 +235,33 @@ fn era_freebies_and_saved_completions_preserve_existing_reward_totals() {
     let rules = Arc::new(Ruleset::stock());
     let mut game = game(&rules, StartEra::Industrial);
     let player = game.players.get(ACTOR).unwrap();
-    assert!(player.civics.contains("state_workforce"));
-    assert!(player.civics.contains("mysticism"));
+    assert!(player.civics.contains(&CivicId::StateWorkforce));
+    assert!(player.civics.contains(&CivicId::Mysticism));
     assert_eq!(player.governor_titles, 6);
     assert_eq!(player.unassigned_envoys, 5);
     assert_eq!(player.diplomatic_victory_points, 4);
 
-    assert!(grant_research(&rules, &mut game, ACTOR, "conservation", true).unwrap());
+    assert!(
+        grant_research(
+            &rules,
+            &mut game,
+            ACTOR,
+            &ResearchKey::Civic(CivicId::Conservation),
+            true
+        )
+        .unwrap()
+    );
     let sim = Simulator::new(Arc::clone(&rules), game).unwrap();
     let snapshot = sim.snapshot_json().unwrap();
     let mut restored = Simulator::from_snapshot_json(Arc::clone(&rules), &snapshot).unwrap();
     assert!(!restored.game.flow.pending_events.is_empty());
     configuration_fixture::repair(&mut restored, ACTOR);
     assert!(restored.game.flow.pending_events.is_empty());
-    for civic in ["state_workforce", "mysticism", "conservation"] {
+    for civic in [
+        &ResearchKey::Civic(CivicId::StateWorkforce),
+        &ResearchKey::Civic(CivicId::Mysticism),
+        &ResearchKey::Civic(CivicId::Conservation),
+    ] {
         assert!(!grant_research(&restored.rules, &mut restored.game, ACTOR, civic, true).unwrap());
     }
     let player = restored.game.players.get(ACTOR).unwrap();
@@ -187,11 +273,12 @@ fn era_freebies_and_saved_completions_preserve_existing_reward_totals() {
 #[test]
 fn editable_rewards_are_scoped_to_their_research_tree() {
     let mut rules = Ruleset::stock();
-    rules
-        .technologies
-        .insert("mysticism".into(), rules.civics["mysticism"].clone());
+    rules.technologies.insert(
+        ResearchKey::Civic(CivicId::Mysticism),
+        rules.civics[&ResearchKey::Civic(CivicId::Mysticism)].clone(),
+    );
     rules.research_completion_rewards.civics.insert(
-        "mysticism".into(),
+        ResearchKey::Civic(CivicId::Mysticism),
         ResearchCompletionReward {
             envoys: 4,
             ..Default::default()
@@ -199,9 +286,27 @@ fn editable_rewards_are_scoped_to_their_research_tree() {
     );
     let mut game = game(&rules, StartEra::Ancient);
 
-    assert!(grant_research(&rules, &mut game, ACTOR, "mysticism", false).unwrap());
+    assert!(
+        grant_research(
+            &rules,
+            &mut game,
+            ACTOR,
+            &ResearchKey::Civic(CivicId::Mysticism),
+            false
+        )
+        .unwrap()
+    );
     assert_eq!(game.players.get(ACTOR).unwrap().unassigned_envoys, 0);
-    assert!(grant_research(&rules, &mut game, ACTOR, "mysticism", true).unwrap());
+    assert!(
+        grant_research(
+            &rules,
+            &mut game,
+            ACTOR,
+            &ResearchKey::Civic(CivicId::Mysticism),
+            true
+        )
+        .unwrap()
+    );
     assert_eq!(game.players.get(ACTOR).unwrap().unassigned_envoys, 4);
 }
 
@@ -211,7 +316,7 @@ fn lifetime_governor_title_cap_survives_spending_and_reload() {
     rules
         .research_completion_rewards
         .civics
-        .get_mut("guilds")
+        .get_mut(&ResearchKey::Civic(CivicId::Guilds))
         .unwrap()
         .governor_titles = 3;
     let rules = Arc::new(rules);
@@ -233,12 +338,39 @@ fn lifetime_governor_title_cap_survives_spending_and_reload() {
     .unwrap();
     let city = sim.game.players.get(ACTOR).unwrap().capital.unwrap();
 
-    assert!(grant_research(&rules, &mut sim.game, ACTOR, "state_workforce", true).unwrap());
+    assert!(
+        grant_research(
+            &rules,
+            &mut sim.game,
+            ACTOR,
+            &ResearchKey::Civic(CivicId::StateWorkforce),
+            true
+        )
+        .unwrap()
+    );
     for _ in 0..46 {
-        assert!(grant_research(&rules, &mut sim.game, ACTOR, "future_civic", true).unwrap());
+        assert!(
+            grant_research(
+                &rules,
+                &mut sim.game,
+                ACTOR,
+                &ResearchKey::Civic(CivicId::FutureCivic),
+                true
+            )
+            .unwrap()
+        );
     }
     assert_eq!(sim.game.players.get(ACTOR).unwrap().governor_titles, 47);
-    assert!(grant_research(&rules, &mut sim.game, ACTOR, "guilds", true).unwrap());
+    assert!(
+        grant_research(
+            &rules,
+            &mut sim.game,
+            ACTOR,
+            &ResearchKey::Civic(CivicId::Guilds),
+            true
+        )
+        .unwrap()
+    );
     assert_eq!(sim.game.players.get(ACTOR).unwrap().governor_titles, 48);
 
     configuration_fixture::repair(&mut sim, ACTOR);
@@ -264,8 +396,26 @@ fn lifetime_governor_title_cap_survives_spending_and_reload() {
     let snapshot = sim.snapshot_json().unwrap();
     let mut restored = Simulator::from_snapshot_json(rules.clone(), &snapshot).unwrap();
 
-    assert!(grant_research(&rules, &mut restored.game, ACTOR, "early_empire", true).unwrap());
-    assert!(grant_research(&rules, &mut restored.game, ACTOR, "future_civic", true).unwrap());
+    assert!(
+        grant_research(
+            &rules,
+            &mut restored.game,
+            ACTOR,
+            &ResearchKey::Civic(CivicId::EarlyEmpire),
+            true
+        )
+        .unwrap()
+    );
+    assert!(
+        grant_research(
+            &rules,
+            &mut restored.game,
+            ACTOR,
+            &ResearchKey::Civic(CivicId::FutureCivic),
+            true
+        )
+        .unwrap()
+    );
     let player = restored.game.players.get(ACTOR).unwrap();
     assert_eq!(
         (player.governor_titles, player.governor_titles_spent),
@@ -301,7 +451,16 @@ fn older_snapshot_keeps_unspent_titles_without_inventing_spending_history() {
     );
     assert_eq!(player.governors.len(), 1);
 
-    assert!(grant_research(&rules, &mut restored.game, ACTOR, "future_civic", true).unwrap());
+    assert!(
+        grant_research(
+            &rules,
+            &mut restored.game,
+            ACTOR,
+            &ResearchKey::Civic(CivicId::FutureCivic),
+            true
+        )
+        .unwrap()
+    );
     let player = restored.game.players.get(ACTOR).unwrap();
     assert_eq!(
         (player.governor_titles, player.governor_titles_spent),
@@ -315,12 +474,21 @@ fn a_large_research_reward_respects_the_lifetime_governor_title_cap() {
     rules
         .research_completion_rewards
         .civics
-        .get_mut("state_workforce")
+        .get_mut(&ResearchKey::Civic(CivicId::StateWorkforce))
         .unwrap()
         .governor_titles = 50;
     let mut game = game(&rules, StartEra::Ancient);
 
-    assert!(grant_research(&rules, &mut game, ACTOR, "state_workforce", true).unwrap());
+    assert!(
+        grant_research(
+            &rules,
+            &mut game,
+            ACTOR,
+            &ResearchKey::Civic(CivicId::StateWorkforce),
+            true
+        )
+        .unwrap()
+    );
     let player = game.players.get(ACTOR).unwrap();
     assert_eq!(
         (player.governor_titles, player.governor_titles_spent),
@@ -339,9 +507,9 @@ fn stock_nonmajor_research_checks_title_eligibility_independently() {
     });
 
     for civic in [
-        "near_future_governance",
-        "global_warming_mitigation",
-        "future_civic",
+        &ResearchKey::Civic(CivicId::NearFutureGovernance),
+        &ResearchKey::Civic(CivicId::GlobalWarmingMitigation),
+        &ResearchKey::Civic(CivicId::FutureCivic),
     ] {
         assert!(grant_research(&rules, &mut game, city_state, civic, true).unwrap());
     }

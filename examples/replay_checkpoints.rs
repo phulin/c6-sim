@@ -37,6 +37,7 @@
 //! identifies the command index (one-based), pre-command turn, actor and field.
 //! Checks observe the state after the command and any automatic activation.
 
+use c6_sim::research::{membership::CivicId, membership::TechnologyId};
 use c6_sim::{
     Command, Simulator,
     content::stock_ruleset,
@@ -118,9 +119,9 @@ enum PlayerProperty {
     GoldHundredths,
     TechnologySelected,
     CivicSelected,
-    ResearchHundredths(String),
+    ResearchHundredths(TechnologyId),
     ResearchOverflowHundredths,
-    CivicHundredths(String),
+    CivicHundredths(CivicId),
 }
 
 #[derive(Deserialize, Serialize)]
@@ -171,15 +172,15 @@ impl Field {
                     PlayerProperty::TechnologySelected => json!(player.research.selected),
                     PlayerProperty::CivicSelected => json!(player.civic_research.selected),
                     PlayerProperty::ResearchHundredths(key) => {
-                        sim.rules.technologies.get(key.as_str())?;
-                        json!(player.research.invested(key))
+                        sim.rules.technologies.get(&(*key).into())?;
+                        json!(player.research.invested(&(*key).into()))
                     }
                     PlayerProperty::ResearchOverflowHundredths => {
                         json!(player.research.overflow.hundredths())
                     }
                     PlayerProperty::CivicHundredths(key) => {
-                        sim.rules.civics.get(key.as_str())?;
-                        json!(player.civic_research.invested(key))
+                        sim.rules.civics.get(&(*key).into())?;
+                        json!(player.civic_research.invested(&(*key).into()))
                     }
                 }
             }
@@ -354,7 +355,7 @@ mod tests {
             {"actor": actor, "command": Command::SetProduction {city, production: Production::Building(BuildingKind::Monument)}, "checks": [
                 {"field": {"subject": "city", "id": city, "property": "production_hundredths"}, "expected": 0}
             ]},
-            {"actor": actor, "command": Command::ChooseResearch {technology: "pottery".into()}, "checks": [
+            {"actor": actor, "command": Command::ChooseResearch {technology: TechnologyId::Pottery}, "checks": [
                 {"field": {"subject": "player", "id": actor, "property": "technology_selected"}, "expected": "pottery"},
                 {"field": {"subject": "player", "id": actor, "property": "civic_selected"}, "expected": "code_of_laws"},
                 {"field": {"subject": "player", "id": actor, "property": {"research_hundredths": "pottery"}}, "expected": 0}
@@ -512,16 +513,16 @@ mod tests {
         sim.execute(
             owner,
             Command::ChooseResearch {
-                technology: "pottery".into(),
+                technology: TechnologyId::Pottery,
             },
         )
         .unwrap();
         let p = sim.game.players.get(owner).unwrap();
-        if p.civic_research.selected.as_deref() != Some("code_of_laws") {
+        if p.civic_research.selected != Some(ResearchKey::Civic(CivicId::CodeOfLaws)) {
             sim.execute(
                 owner,
                 Command::ChooseCivic {
-                    civic: "code_of_laws".into(),
+                    civic: CivicId::CodeOfLaws,
                 },
             )
             .unwrap();
@@ -529,10 +530,12 @@ mod tests {
         // The native capture preloaded 20 Science and 17 Culture before
         // ending the opening turn.
         let p = sim.game.players.get_mut(owner).unwrap();
-        p.research.investments.insert("pottery".into(), 2000);
+        p.research
+            .investments
+            .insert(ResearchKey::Technology(TechnologyId::Pottery), 2000);
         p.civic_research
             .investments
-            .insert("code_of_laws".into(), 1700);
+            .insert(ResearchKey::Civic(CivicId::CodeOfLaws), 1700);
         let trace = json!([
             {"actor": owner, "command": Command::SkipUnit {unit: warrior}, "checks": [
                 {"field": {"subject": "city", "id": city, "property": {"worked_plot": worked_plot}}, "expected": true}

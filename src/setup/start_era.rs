@@ -8,7 +8,10 @@ use crate::{
     hex::{Board, Hex},
     ids::{Id, PlayerId, PlotId, UnitId},
     model::{Era, Game, Player},
-    research::{self, ResearchKind},
+    research::{
+        self, ResearchKey, ResearchKind,
+        membership::{CivicId, TechnologyId},
+    },
     rules::{Domain, Ruleset, UnitDef},
 };
 use serde::{Deserialize, Serialize};
@@ -149,8 +152,12 @@ impl StartEra {
                     ("spearman", 1),
                     ("builder", 1),
                 ],
-                tech_boosts: &["celestial_navigation", "horseback_riding", "iron_working"],
-                civic_boosts: &["political_philosophy", "drama_and_poetry"],
+                tech_boosts: &[
+                    TechnologyId::CelestialNavigation,
+                    TechnologyId::HorsebackRiding,
+                    TechnologyId::IronWorking,
+                ],
+                civic_boosts: &[CivicId::PoliticalPhilosophy, CivicId::DramaAndPoetry],
                 capital: FoundingProfile::new(4, 2, 1, 1),
                 city: FoundingProfile::new(1, 0, 0, 1),
                 ..Profile::default()
@@ -163,8 +170,12 @@ impl StartEra {
                 governor_titles: 4,
                 units: &[("settler", 2), ("scout", 1), ("archer", 1)],
                 traders: 1,
-                tech_boosts: &["military_tactics", "apprenticeship", "education"],
-                civic_boosts: &["naval_tradition", "feudalism"],
+                tech_boosts: &[
+                    TechnologyId::MilitaryTactics,
+                    TechnologyId::Apprenticeship,
+                    TechnologyId::Education,
+                ],
+                civic_boosts: &[CivicId::NavalTradition, CivicId::Feudalism],
                 capital: FoundingProfile::new(4, 2, 1, 2),
                 city: FoundingProfile::new(2, 1, 0, 2),
                 ..Profile::default()
@@ -178,12 +189,16 @@ impl StartEra {
                 units: &[("settler", 2), ("skirmisher", 2), ("crossbowman", 1)],
                 founded_unit: Some("pikeman"),
                 traders: 1,
-                tech_boosts: &["cartography", "mass_production", "banking"],
+                tech_boosts: &[
+                    TechnologyId::Cartography,
+                    TechnologyId::MassProduction,
+                    TechnologyId::Banking,
+                ],
                 civic_boosts: &[
-                    "humanism",
-                    "diplomatic_service",
-                    "mercantilism",
-                    "enlightenment",
+                    CivicId::Humanism,
+                    CivicId::DiplomaticService,
+                    CivicId::Mercantilism,
+                    CivicId::Enlightenment,
                 ],
                 capital: FoundingProfile::new(7, 5, 3, 3),
                 city: FoundingProfile::new(2, 1, 0, 3),
@@ -200,12 +215,12 @@ impl StartEra {
                 founded_unit: Some("pikeman"),
                 traders: 1,
                 tech_boosts: &[
-                    "scientific_theory",
-                    "ballistics",
-                    "military_science",
-                    "rifling",
+                    TechnologyId::ScientificTheory,
+                    TechnologyId::Ballistics,
+                    TechnologyId::MilitaryScience,
+                    TechnologyId::Rifling,
                 ],
-                civic_boosts: &["colonialism", "nationalism"],
+                civic_boosts: &[CivicId::Colonialism, CivicId::Nationalism],
                 capital: FoundingProfile::new(7, 5, 3, 4),
                 city: FoundingProfile::new(4, 2, 1, 4),
             },
@@ -219,8 +234,13 @@ impl StartEra {
                 units: &[("settler", 3), ("ranger", 3), ("field_cannon", 2)],
                 founded_unit: Some("pikeman"),
                 traders: 2,
-                tech_boosts: &["flight", "replaceable_parts", "steel", "refining"],
-                civic_boosts: &["mobilization"],
+                tech_boosts: &[
+                    TechnologyId::Flight,
+                    TechnologyId::ReplaceableParts,
+                    TechnologyId::Steel,
+                    TechnologyId::Refining,
+                ],
+                civic_boosts: &[CivicId::Mobilization],
                 capital: FoundingProfile::new(10, 8, 4, 5),
                 city: FoundingProfile::new(4, 2, 0, 5),
             },
@@ -234,7 +254,11 @@ impl StartEra {
                 units: &[("settler", 3), ("ranger", 3), ("field_cannon", 3)],
                 founded_unit: Some("anti_tank_crew"),
                 traders: 2,
-                tech_boosts: &["combined_arms", "plastics", "computers"],
+                tech_boosts: &[
+                    TechnologyId::CombinedArms,
+                    TechnologyId::Plastics,
+                    TechnologyId::Computers,
+                ],
                 civic_boosts: &[],
                 capital: FoundingProfile::new(10, 8, 4, 6),
                 city: FoundingProfile::new(6, 4, 2, 6),
@@ -249,7 +273,7 @@ impl StartEra {
                 units: &[("settler", 4), ("ranger", 3), ("machine_gun", 3)],
                 founded_unit: Some("anti_tank_crew"),
                 traders: 2,
-                tech_boosts: &["guidance_systems"],
+                tech_boosts: &[TechnologyId::GuidanceSystems],
                 civic_boosts: &[],
                 capital: FoundingProfile::new(13, 11, 6, 7),
                 city: FoundingProfile::new(6, 4, 2, 7),
@@ -262,13 +286,13 @@ pub(crate) fn wonder_era(rules: &Ruleset, def: &crate::rules::WonderDef) -> Era 
     def.requirements
         .technology
         .as_ref()
-        .and_then(|key| rules.technologies.get(key))
+        .and_then(|key| rules.technologies.get(&(*key).into()))
         .into_iter()
         .chain(
             def.requirements
                 .civic
                 .as_ref()
-                .and_then(|key| rules.civics.get(key)),
+                .and_then(|key| rules.civics.get(&(*key).into())),
         )
         .map(|research| research.era)
         .max()
@@ -304,8 +328,8 @@ struct Profile {
     units: &'static [(&'static str, u32)],
     founded_unit: Option<&'static str>,
     traders: u32,
-    tech_boosts: &'static [&'static str],
-    civic_boosts: &'static [&'static str],
+    tech_boosts: &'static [TechnologyId],
+    civic_boosts: &'static [CivicId],
     capital: FoundingProfile,
     city: FoundingProfile,
 }
@@ -396,20 +420,22 @@ pub(super) fn initialize_major(
         for (key, _) in kind
             .definitions(rules)
             .iter()
-            .filter(|(key, def)| def.era < start.era() && key.as_str() != kind.repeatable_key())
+            .filter(|(key, def)| def.era < start.era() && *key != kind.repeatable_key())
         {
             if kind.insert_completion(player, key) && kind.is_civic() {
                 crate::engine::apply_research_completion_reward(rules, player, kind, key);
             }
         }
     }
-    player.free_configuration = player.civics.contains("code_of_laws");
+    player.free_configuration = player
+        .civics
+        .contains(&crate::research::membership::CivicId::CodeOfLaws);
     let civ_boosts = civilization::complete::starting_technology_boosts(rules, player);
     for &key in profile.tech_boosts.iter().chain(civ_boosts) {
-        prepare_boost(rules, game, actor, key, ResearchKind::Technology)?;
+        prepare_boost(rules, game, actor, &key.into(), ResearchKind::Technology)?;
     }
     for &key in profile.civic_boosts {
-        prepare_boost(rules, game, actor, key, ResearchKind::Civic)?;
+        prepare_boost(rules, game, actor, &key.into(), ResearchKind::Civic)?;
     }
     if profile.traders > 0 {
         for key in [
@@ -435,7 +461,7 @@ pub(super) fn prepare_boost(
     rules: &Ruleset,
     game: &mut Game,
     actor: PlayerId,
-    key: &str,
+    key: &ResearchKey,
     kind: ResearchKind,
 ) -> Result<(), String> {
     let cost = research::full_cost(rules, game, kind, key)
@@ -456,9 +482,7 @@ pub(super) fn prepare_boost(
     }
     let investment = (i64::from(cost) * i64::from(percent) / 100) as i32;
     if investment > 0 {
-        kind.track_mut(player)
-            .investments
-            .insert(key.into(), investment);
+        kind.track_mut(player).investments.insert(*key, investment);
     }
     Ok(())
 }

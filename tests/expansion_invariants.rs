@@ -2,6 +2,7 @@
 use c6_sim::model::CivilizationKind;
 use c6_sim::model::ImprovementKind;
 use c6_sim::religion::BeliefId;
+use c6_sim::research::membership::TechnologyId;
 use c6_sim::{
     action_space::Availability,
     civilization::CivilizationSelection,
@@ -137,7 +138,7 @@ fn rejected_expanded_commands_leave_complete_state_unchanged() {
             dedication: Dedication::Monumentality,
         })),
         Command::ChooseResearch {
-            technology: "unknown_technology".into(),
+            technology: TechnologyId::FutureTech,
         },
     ];
     for command in bad {

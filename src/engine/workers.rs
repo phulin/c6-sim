@@ -301,7 +301,10 @@ impl ImprovementSite<'_> {
         if improvement == ImprovementKind::LumberMill
             && !(tile.feature == Some(Feature::Woods)
                 || (tile.feature == Some(Feature::Rainforest)
-                    && self.player.civics.contains("mercantilism")))
+                    && self
+                        .player
+                        .civics
+                        .contains(&crate::research::membership::CivicId::Mercantilism)))
         {
             return Err("lumber mill requires woods or rainforest with Mercantilism");
         }
@@ -494,13 +497,8 @@ fn assess_core<'a>(
                 feature,
                 removal: crate::feature_removal::assess_plot(tile, |feature, removal| {
                     catalog.map_or_else(
-                        || player.technologies.contains(removal.technology),
-                        |catalog| {
-                            catalog.feature_removal_researched(
-                                feature,
-                                &catalog.technology_completions(player),
-                            )
-                        },
+                        || player.technologies.contains(&removal.technology),
+                        |catalog| catalog.feature_removal_researched(feature, &player.technologies),
                     )
                 })?,
             })

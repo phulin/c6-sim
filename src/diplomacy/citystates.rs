@@ -5,6 +5,7 @@ use crate::model::CivilizationKind;
 use crate::model::DistrictKind;
 use crate::model::ImprovementKind;
 use crate::model::LeaderKind;
+use crate::research::{ResearchKey, ResearchKind};
 mod stock_quests;
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub enum SuzerainAbility {
@@ -861,11 +862,10 @@ pub fn citystate_extra_city_yields(rules: &Ruleset, game: &Game, city: CityId) -
             .filter(|k| rules.resources.contains_key(**k))
             .collect();
         out.production += types.len() as i32
-            * if game
-                .players
-                .get(c.owner)
-                .is_some_and(|p| p.technologies.contains("industrialization"))
-            {
+            * if game.players.get(c.owner).is_some_and(|p| {
+                p.technologies
+                    .contains(&crate::research::membership::TechnologyId::Industrialization)
+            }) {
                 200
             } else {
                 100
@@ -1757,10 +1757,16 @@ pub fn special_improvement_yields(
         if tile.resource.is_some() {
             y.faith += lines * 100;
         }
-        if tile.terrain == Terrain::Desert && p.civics.contains("civil_service") {
+        if tile.terrain == Terrain::Desert
+            && p.civics
+                .contains(&crate::research::membership::CivicId::CivilService)
+        {
             y.food += lines * 100;
         }
-        if !tile.hills && p.technologies.contains("mass_production") {
+        if !tile.hills
+            && p.technologies
+                .contains(&crate::research::membership::TechnologyId::MassProduction)
+        {
             y.production += lines * 100;
         }
     }
@@ -1793,7 +1799,10 @@ pub fn special_improvement_yields(
                         d.kind,
                         DistrictKind::Campus | DistrictKind::Observatory | DistrictKind::Seowon
                     ) {
-                        y.science += if p.technologies.contains("scientific_theory") {
+                        y.science += if p
+                            .technologies
+                            .contains(&crate::research::membership::TechnologyId::ScientificTheory)
+                        {
                             200
                         } else {
                             100
@@ -1806,9 +1815,14 @@ pub fn special_improvement_yields(
             }
         }
         ImprovementKind::CahokiaMounds => {
-            if p.technologies.contains("replaceable_parts") {
+            if p.technologies
+                .contains(&crate::research::membership::TechnologyId::ReplaceableParts)
+            {
                 y.food += district_count() * 100;
-            } else if p.civics.contains("feudalism") {
+            } else if p
+                .civics
+                .contains(&crate::research::membership::CivicId::Feudalism)
+            {
                 y.food += district_count() / 2 * 100;
             }
         }
@@ -1824,7 +1838,10 @@ pub fn special_improvement_yields(
                 })
                 .count() as i32;
             y.culture += count
-                * if p.civics.contains("exploration") {
+                * if p
+                    .civics
+                    .contains(&crate::research::membership::CivicId::Exploration)
+                {
                     200
                 } else {
                     100
@@ -1834,7 +1851,10 @@ pub fn special_improvement_yields(
             let count = neighbors()
                 .filter(|n| matches!(n.feature, Some(Feature::Woods | Feature::Rainforest)))
                 .count() as i32;
-            y.faith += if p.civics.contains("humanism") {
+            y.faith += if p
+                .civics
+                .contains(&crate::research::membership::CivicId::Humanism)
+            {
                 count * 100
             } else {
                 count / 2 * 100
@@ -1866,7 +1886,10 @@ pub fn special_improvement_yields(
                 }
                 coastal |= neighbor.terrain == Terrain::Coast;
             }
-            y.culture += if p.civics.contains("medieval_faires") {
+            y.culture += if p
+                .civics
+                .contains(&crate::research::membership::CivicId::MedievalFaires)
+            {
                 count * 100
             } else {
                 count / 2 * 100
@@ -2004,10 +2027,12 @@ fn special_improvement_housing_plots(
                 let improvement = game.board.get(id)?.improvement.as_ref()?;
                 (!improvement.pillaged
                     && match improvement.kind {
-                        ImprovementKind::CahokiaMounds => {
-                            player.civics.contains("cultural_heritage")
-                        }
-                        ImprovementKind::Monastery => player.civics.contains("colonialism"),
+                        ImprovementKind::CahokiaMounds => player
+                            .civics
+                            .contains(&crate::research::membership::CivicId::CulturalHeritage),
+                        ImprovementKind::Monastery => player
+                            .civics
+                            .contains(&crate::research::membership::CivicId::Colonialism),
                         _ => false,
                     })
                 .then_some((id, improvement.kind))
@@ -2032,11 +2057,10 @@ pub fn special_improvement_amenities(game: &Game, city: CityId) -> i32 {
                 .is_some_and(|i| !i.pillaged && i.kind == ImprovementKind::CahokiaMounds)
         })
         .count();
-    let cap = if game
-        .players
-        .get(c.owner)
-        .is_some_and(|p| p.civics.contains("natural_history"))
-    {
+    let cap = if game.players.get(c.owner).is_some_and(|p| {
+        p.civics
+            .contains(&crate::research::membership::CivicId::NaturalHistory)
+    }) {
         2
     } else {
         1
@@ -2109,7 +2133,7 @@ pub fn on_citystate_event(
                     .filter(|k| {
                         game.players
                             .get(*actor)
-                            .is_some_and(|p| !p.technologies.contains(*k))
+                            .is_some_and(|p| !ResearchKind::Technology.completed(p, k))
                     })
                     .cloned()
                     .collect();
@@ -2557,13 +2581,11 @@ pub(crate) fn on_quest_research_boosted(
     rules: &Ruleset,
     game: &mut Game,
     actor: PlayerId,
-    key: &str,
-    civic: bool,
+    key: &ResearchKey,
 ) {
-    let quest = if civic {
-        Quest::BoostCivic(key.into())
-    } else {
-        Quest::BoostTechnology(key.into())
+    let quest = match *key {
+        ResearchKey::Civic(id) => Quest::BoostCivic(id),
+        ResearchKey::Technology(id) => Quest::BoostTechnology(id),
     };
     let issuers: Vec<_> = game
         .systems
@@ -2745,13 +2767,13 @@ fn train_unit_quest_eligible(
         .requirements
         .technology
         .as_ref()
-        .and_then(|key| rules.technologies.get(key))
+        .and_then(|key| rules.technologies.get(&(*key).into()))
         .map(|research| research.era);
     let civic_era = unit
         .requirements
         .civic
         .as_ref()
-        .and_then(|key| rules.civics.get(key))
+        .and_then(|key| rules.civics.get(&(*key).into()))
         .map(|research| research.era);
     (unit.melee > 0 || unit.ranged > 0 || unit.bombard > 0)
         && unit.acquisition == crate::rules::UnitAcquisition::Trainable
@@ -2801,12 +2823,11 @@ fn complete_event_quests(
     trace: &mut Vec<String>,
 ) {
     use crate::engine::GameEvent;
-    if let GameEvent::ResearchCompleted { actor, key, civic } = event {
+    if let GameEvent::ResearchCompleted { actor, key, .. } = event {
         reconcile_train_unit_quests(rules, game, *actor);
-        let quest = if *civic {
-            Quest::BoostCivic(key.clone())
-        } else {
-            Quest::BoostTechnology(key.clone())
+        let quest = match *key {
+            ResearchKey::Civic(id) => Quest::BoostCivic(id),
+            ResearchKey::Technology(id) => Quest::BoostTechnology(id),
         };
         let issuers: Vec<_> = game
             .systems
@@ -2821,8 +2842,8 @@ fn complete_event_quests(
                 fail_quest(game, cs, *actor, &quest);
             }
         }
-        if !*civic {
-            let quest = Quest::Research(key.clone());
+        if let ResearchKey::Technology(id) = key {
+            let quest = Quest::Research(*id);
             let issuers: Vec<_> = game
                 .systems
                 .diplomacy

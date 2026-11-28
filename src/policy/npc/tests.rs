@@ -1,6 +1,7 @@
 use super::*;
 use crate::model::DistrictKind;
 use crate::model::ImprovementKind;
+use crate::research::{ResearchKey, membership::CivicId, membership::TechnologyId};
 use crate::{
     MovementPoints, Simulator,
     engine::Obligation,
@@ -299,8 +300,8 @@ fn flat_npc_fixture(kind: PlayerKind) -> (Simulator, PlayerId) {
         player.discovered.clear();
     }
     let player = sim.game.players.get_mut(actor).unwrap();
-    player.research.selected = Some("pottery".into());
-    player.civic_research.selected = Some("code_of_laws".into());
+    player.research.selected = Some(ResearchKey::Technology(TechnologyId::Pottery));
+    player.civic_research.selected = Some(ResearchKey::Civic(CivicId::CodeOfLaws));
     (sim, actor)
 }
 

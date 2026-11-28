@@ -1,4 +1,8 @@
 use super::{Condition, Metric, catalog, evaluate, stock_boost_player};
+use crate::research::{
+    ResearchKey,
+    membership::{CivicId, TechnologyId},
+};
 use crate::{
     civilization::{ContentKind, is_kind},
     ids::PlayerId,
@@ -25,8 +29,14 @@ pub(crate) fn unit_registered(rules: &Ruleset, game: &mut Game, owner: PlayerId,
 
 pub(crate) fn formation_changed(rules: &Ruleset, game: &mut Game, owner: PlayerId, size: u8) {
     let trigger = match size {
-        2 => (ResearchKind::Civic, "mobilization"),
-        3 => (ResearchKind::Technology, "combined_arms"),
+        2 => (
+            ResearchKind::Civic,
+            ResearchKey::Civic(CivicId::Mobilization),
+        ),
+        3 => (
+            ResearchKind::Technology,
+            ResearchKey::Technology(TechnologyId::CombinedArms),
+        ),
         _ => return,
     };
     apply(rules, game, owner, &[trigger], |_| true);
@@ -36,7 +46,7 @@ fn apply(
     rules: &Ruleset,
     game: &mut Game,
     owner: PlayerId,
-    triggers: &[(ResearchKind, &'static str)],
+    triggers: &[(ResearchKind, ResearchKey)],
     matches_event: impl Fn(&Condition) -> bool,
 ) {
     let Some(player) = stock_boost_player(game, owner) else {
@@ -54,16 +64,16 @@ fn apply(
         .iter()
         .filter_map(|&(kind, key)| catalog::automatic_entry(rules, kind, key))
         .filter(|entry| {
-            entry.kind.can_receive_boost(player, entry.key)
+            entry.kind.can_receive_boost(player, &entry.key)
                 && matches_event(entry.condition)
                 && evaluate::matches(&evaluation, entry.condition)
         })
         .collect();
     for entry in eligible {
-        if research::grant_boost(rules, game, owner, entry.key, entry.kind)
+        if research::grant_boost(rules, game, owner, &entry.key, entry.kind)
             .expect("unit event trigger references known research")
         {
-            game.flow.pending_research_boosts.push(entry.key.to_owned());
+            game.flow.pending_research_boosts.push(entry.key);
         }
     }
 }

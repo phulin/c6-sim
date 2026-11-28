@@ -106,7 +106,10 @@ impl<'a> Orders<'a> {
 
     pub(crate) fn scopes(&self) -> Vec<DecisionScope> {
         let has_arsenal = self.arsenal().is_some();
-        let has_airlift = self.player.civics.contains("rapid_deployment");
+        let has_airlift = self
+            .player
+            .civics
+            .contains(&crate::research::membership::CivicId::RapidDeployment);
         let mut units: Vec<_> = self
             .player
             .units

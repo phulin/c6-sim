@@ -2,6 +2,7 @@
 use c6_sim::diplomacy::{GovernorKind, Promotion};
 use c6_sim::model::BuildingKind;
 use c6_sim::model::{DistrictKind, ImprovementKind, WonderKind};
+use c6_sim::research::membership::CivicId;
 #[path = "support/policy_configuration.rs"]
 mod configuration_fixture;
 #[path = "support/vegetation.rs"]
@@ -54,7 +55,7 @@ fn fixture() -> (Simulator, CityId, Vec<PlotId>) {
     }
     for (_, p) in s.game.players.iter_mut() {
         p.met.extend([PlayerId(0), PlayerId(1)]);
-        p.civics.insert("early_empire".into());
+        p.civics.insert(CivicId::EarlyEmpire);
     }
     configuration_fixture::repair(&mut s, a);
     s.game.active_player = PlayerId(1);
@@ -117,7 +118,11 @@ fn live_operation_reyna_radius_and_ownership_share_generation() {
         c,
         p[4],
         DistrictKind::IndustrialZone,
-        &[BuildingKind::CoalPowerPlant, BuildingKind::OilPowerPlant, BuildingKind::NuclearPowerPlant],
+        &[
+            BuildingKind::CoalPowerPlant,
+            BuildingKind::OilPowerPlant,
+            BuildingKind::NuclearPowerPlant,
+        ],
     );
     s.game
         .cities
@@ -144,7 +149,13 @@ fn live_operation_reyna_radius_and_ownership_share_generation() {
         .unwrap()
         .effects = biosphere_effects;
 
-    let hydro = district(&mut s, c, p[1], DistrictKind::Dam, &[BuildingKind::HydroelectricDam]);
+    let hydro = district(
+        &mut s,
+        c,
+        p[1],
+        DistrictKind::Dam,
+        &[BuildingKind::HydroelectricDam],
+    );
     s.game
         .players
         .get_mut(PlayerId(0))

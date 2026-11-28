@@ -1,5 +1,6 @@
 use c6_sim::model::DistrictKind;
 use c6_sim::model::ResourceKind;
+use c6_sim::research::membership::TechnologyId;
 use c6_sim::{
     Command, MovementPoints, Simulator,
     action_space::Availability,
@@ -210,7 +211,7 @@ fn borrowed_swap_changes_territory_citizens_and_construction() {
         ..
     } = fixture();
     let p = sim.game.players.get_mut(actor).unwrap();
-    p.technologies.insert("writing".into());
+    p.technologies.insert(TechnologyId::Writing);
     p.gold.set_cents(0);
     sim.game.cities.get_mut(receiver).unwrap().population = 10;
     city_economy::assign_citizens(&sim.rules, &mut sim.game, receiver);
@@ -324,7 +325,7 @@ fn swapped_unworked_tile_credits_harvest_to_its_new_owning_city() {
     });
     let player = sim.game.players.get_mut(actor).unwrap();
     player.units.push(builder);
-    player.technologies.insert("masonry".into());
+    player.technologies.insert(TechnologyId::Masonry);
     sim.game.board.get_mut(plot).unwrap().resource = Some(ResourceKind::Stone);
     visibility::refresh_visibility(&sim.rules, &mut sim.game);
 
@@ -418,7 +419,7 @@ fn stock_culture_bomb_reclaims_the_owner_slot_of_an_incomplete_district() {
         .get_mut(rival)
         .unwrap()
         .technologies
-        .insert("writing".into());
+        .insert(TechnologyId::Writing);
     let district_order = Production::District {
         kind: DistrictKind::Campus,
         plot,

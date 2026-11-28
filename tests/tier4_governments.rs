@@ -5,6 +5,7 @@ use c6_sim::model::LeaderKind;
 use c6_sim::model::PlayerCivilization;
 use c6_sim::model::ResourceKind;
 use c6_sim::model::{DistrictKind, WonderKind};
+use c6_sim::research::{ResearchKey, membership::CivicId, membership::TechnologyId};
 #[path = "support/policy_configuration.rs"]
 mod configuration_fixture;
 #[path = "support/vegetation.rs"]
@@ -25,8 +26,16 @@ use c6_sim::{
 use std::sync::Arc;
 
 fn fixture(mut rules: Ruleset) -> (Simulator, CityId, Vec<PlotId>) {
-    rules.technologies.get_mut("pottery").unwrap().cost = 1_000_000;
-    rules.civics.get_mut("code_of_laws").unwrap().cost = 1_000_000;
+    rules
+        .technologies
+        .get_mut(&ResearchKey::Technology(TechnologyId::Pottery))
+        .unwrap()
+        .cost = 1_000_000;
+    rules
+        .civics
+        .get_mut(&ResearchKey::Civic(CivicId::CodeOfLaws))
+        .unwrap()
+        .cost = 1_000_000;
     // A control with no inherent yield, happiness, military or slot bonus.
     rules.governments.insert(
         GovernmentKind::Theocracy,
@@ -71,8 +80,8 @@ fn fixture(mut rules: Ruleset) -> (Simulator, CityId, Vec<PlotId>) {
     vegetation_fixture::clear_feature(s.game.board.get_mut(center).unwrap());
     for (_, p) in s.game.players.iter_mut() {
         p.met.extend([PlayerId(0), PlayerId(1)]);
-        p.research.selected = Some("pottery".into());
-        p.civic_research.selected = Some("code_of_laws".into());
+        p.research.selected = Some(ResearchKey::Technology(TechnologyId::Pottery));
+        p.civic_research.selected = Some(ResearchKey::Civic(CivicId::CodeOfLaws));
         p.gold.set_cents(100_000);
         p.civilization = Some(PlayerCivilization::Major(CivilizationKind::Rome));
         p.leader = Some(LeaderKind::Trajan);
@@ -171,11 +180,23 @@ fn correct_unlocks_slots_policy_reset_and_no_invented_yield_multipliers() {
         .get_mut(actor)
         .unwrap()
         .civics
-        .insert("near_future_governance".into());
-    for (key, slots) in [
-        (GovernmentKind::DigitalDemocracy, [1, 1, 3, 5]),
-        (GovernmentKind::SyntheticTechnocracy, [1, 3, 1, 5]),
-        (GovernmentKind::CorporateLibertarianism, [3, 1, 1, 5]),
+        .insert(CivicId::NearFutureGovernance);
+    for (key, civic, slots) in [
+        (
+            GovernmentKind::DigitalDemocracy,
+            CivicId::DigitalDemocracy,
+            [1, 1, 3, 5],
+        ),
+        (
+            GovernmentKind::SyntheticTechnocracy,
+            CivicId::SyntheticTechnocracy,
+            [1, 3, 1, 5],
+        ),
+        (
+            GovernmentKind::CorporateLibertarianism,
+            CivicId::CorporateLibertarianism,
+            [3, 1, 1, 5],
+        ),
     ] {
         let command = Command::SetGovernment { government: key };
         assert!(s.validate(actor, &command).is_err());
@@ -191,10 +212,7 @@ fn correct_unlocks_slots_policy_reset_and_no_invented_yield_multipliers() {
             ordinary_content::policy_slots(&s.rules, &s.game, actor).unwrap(),
             slots
         );
-        assert_eq!(
-            s.rules.governments[key].requirements.civic.as_deref(),
-            Some(key.as_str())
-        );
+        assert_eq!(s.rules.governments[key].requirements.civic, Some(civic));
         neutral(&mut s);
     }
     let base = query::city_yields(&s.rules, &s.game, c);
@@ -231,7 +249,7 @@ fn projects_add_with_existing_bonuses_and_never_boost_other_orders() {
         .get_mut(PlayerId(0))
         .unwrap()
         .technologies
-        .insert("writing".into());
+        .insert(TechnologyId::Writing);
     neutral(&mut s);
     order(
         &mut s,
@@ -341,7 +359,7 @@ fn accelerated_repeatable_project_completes_and_rewards_at_settlement() {
         .get_mut(PlayerId(0))
         .unwrap()
         .technologies
-        .insert("writing".into());
+        .insert(TechnologyId::Writing);
     adopt(&mut s, GovernmentKind::SyntheticTechnocracy);
     order(
         &mut s,
@@ -401,7 +419,7 @@ fn accelerated_repeatable_project_completes_and_rewards_at_settlement() {
             .get(PlayerId(0))
             .unwrap()
             .research
-            .invested("pottery")
+            .invested(&ResearchKey::Technology(TechnologyId::Pottery))
     };
     assert_eq!(progress(&s) - progress(&control), science_difference);
 }
@@ -415,7 +433,7 @@ fn space_project_and_continuous_process_use_same_project_rate() {
         .get_mut(PlayerId(0))
         .unwrap()
         .technologies
-        .insert("rocketry".into());
+        .insert(TechnologyId::Rocketry);
     adopt(&mut s, GovernmentKind::SyntheticTechnocracy);
     let key = SpaceProject::EarthSatellite.kind();
     order(&mut s, c, Production::Project(key));
@@ -519,7 +537,7 @@ fn digital_amenities_and_culture_share_operational_specialty_count() {
         .get(PlayerId(0))
         .unwrap()
         .civic_research
-        .invested("code_of_laws");
+        .invested(&ResearchKey::Civic(CivicId::CodeOfLaws));
     let expected = query::city_yields(&s.rules, &s.game, c).culture;
     end(&mut s);
     end(&mut s);
@@ -529,7 +547,7 @@ fn digital_amenities_and_culture_share_operational_specialty_count() {
             .get(PlayerId(0))
             .unwrap()
             .civic_research
-            .invested("code_of_laws")
+            .invested(&ResearchKey::Civic(CivicId::CodeOfLaws))
             - before,
         expected
     );
@@ -725,7 +743,7 @@ fn corporate_income_is_per_deposit_with_live_reveal_improvement_and_upkeep() {
         .get_mut(PlayerId(0))
         .unwrap()
         .technologies
-        .extend(["bronze_working".into(), "industrialization".into()]);
+        .extend([TechnologyId::BronzeWorking, TechnologyId::Industrialization]);
     // Two same-type deposits, one unconnected, one luxury, one hidden, one fuel.
     for (i, key) in [
         ResourceKind::Iron,
@@ -839,13 +857,13 @@ fn synthetic_tourism_applies_to_normal_and_adjacency_with_rival_modifiers() {
         .get_mut(PlayerId(0))
         .unwrap()
         .technologies
-        .insert("computers".into());
+        .insert(TechnologyId::Computers);
     s.game
         .players
         .get_mut(PlayerId(0))
         .unwrap()
         .civics
-        .insert("environmentalism".into());
+        .insert(CivicId::Environmentalism);
     adopt(&mut s, GovernmentKind::SyntheticTechnocracy);
     s.game.players.get_mut(PlayerId(1)).unwrap().government =
         Some(GovernmentKind::SyntheticTechnocracy);
@@ -869,7 +887,7 @@ fn synthetic_tourism_applies_to_normal_and_adjacency_with_rival_modifiers() {
         .get_mut(PlayerId(1))
         .unwrap()
         .civics
-        .insert("early_empire".into());
+        .insert(CivicId::EarlyEmpire);
     let ordinary = culture::tourism(&s.rules, &s.game, PlayerId(0));
     let total = culture::tourism_with_rules(&s.rules, &s.game, PlayerId(0));
     let bilateral = |percent| (i64::from(total) / 100 * 256) * percent / 100 * 100 / 256;
@@ -974,7 +992,7 @@ fn installed_capabilities_custom_removed_scaled_and_snapshot_rng_purity() {
         .get_mut(PlayerId(0))
         .unwrap()
         .technologies
-        .insert("writing".into());
+        .insert(TechnologyId::Writing);
     order(
         &mut s,
         c,
@@ -994,14 +1012,14 @@ fn installed_capabilities_custom_removed_scaled_and_snapshot_rng_purity() {
     assert_eq!(serde_json::to_string(&s.game).unwrap(), before);
     // Fixture unlocks are injected rather than researched; discard their old boost investments.
     for (_, player) in s.game.players.iter_mut() {
-        player
-            .research
-            .investments
-            .retain(|key, _| !player.technologies.contains(key));
+        player.research.investments.retain(|key, _| {
+            !key.technology()
+                .is_some_and(|id| player.technologies.contains(&id))
+        });
         player
             .civic_research
             .investments
-            .retain(|key, _| !player.civics.contains(key));
+            .retain(|key, _| !key.civic().is_some_and(|id| player.civics.contains(&id)));
     }
     let json = s.snapshot_json().unwrap();
     let roundtrip: Ruleset =
@@ -1121,7 +1139,7 @@ fn government_return_suppresses_tier4_power_production_and_reopens_slots() {
         .get_mut(PlayerId(0))
         .unwrap()
         .technologies
-        .insert("writing".into());
+        .insert(TechnologyId::Writing);
     adopt(&mut s, GovernmentKind::SyntheticTechnocracy);
     order(
         &mut s,

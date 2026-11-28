@@ -14,7 +14,7 @@ use crate::hex::{Board, HexGeometry, RiverRegistration};
 use crate::model::{BuildingKind, DistrictKind, Terrain as TileTerrain, WonderKind};
 use crate::ordinary_content::WonderPlacement;
 use crate::production::ConstructionStatus;
-use crate::research::membership::{MembershipLookup, TechnologyId};
+use crate::research::membership::{ResearchMembership, TechnologyId};
 use crate::rules::{
     ProjectDef, WonderDef,
     compiled_construction::{AcquisitionPrerequisites, ConstructionCatalog},
@@ -717,7 +717,7 @@ mod price_entries {
 
 fn check_feature_clearing(
     context: &ConstructionContext<'_>,
-    technologies: &MembershipLookup<'_, TechnologyId>,
+    technologies: &ResearchMembership<TechnologyId>,
     preserve_feature: bool,
     tile: Option<&Plot>,
     uncertain: &mut Option<String>,
@@ -740,7 +740,7 @@ fn check_feature_clearing(
                                     .content
                                     .player
                                     .technologies
-                                    .contains(removal.technology)
+                                    .contains(&removal.technology)
                             })
                         },
                         |catalog| catalog.feature_removal_researched(feature, technologies),
@@ -1053,7 +1053,7 @@ impl<'a> DistrictFacts<'a> {
 struct PlacementMap<'a> {
     geometry: HexGeometry,
     tiles: Tiles<'a>,
-    resources: Option<&'a CompiledResources<'a>>,
+    resources: Option<&'a CompiledResources>,
     districts: BTreeMap<DistrictId, DistrictFacts<'a>>,
     natural_wonders: BTreeSet<PlotId>,
     continents: &'a BTreeMap<PlotId, ContinentId>,
@@ -1065,13 +1065,10 @@ impl<'a> PlacementMap<'a> {
         &'r self,
         rules: &'r Ruleset,
         kind: ResourceKind,
-    ) -> Option<ResourceConstruction<'r>> {
+    ) -> Option<ResourceConstruction> {
         match self.resources {
             Some(resources) => resources.construction(kind),
-            None => rules
-                .resources
-                .get(kind)
-                .map(ResourceConstruction::without_research_domain),
+            None => rules.resources.get(kind).map(ResourceConstruction::new),
         }
     }
 
@@ -1595,12 +1592,8 @@ struct ConstructionContext<'a> {
 }
 
 impl ConstructionContext<'_> {
-    fn technology_completions(&self) -> MembershipLookup<'_, TechnologyId> {
-        let player = self.content.player;
-        self.catalog.map_or_else(
-            || MembershipLookup::ByName(&player.technologies),
-            |catalog| catalog.technology_completions(player),
-        )
+    fn technology_completions(&self) -> &ResearchMembership<TechnologyId> {
+        &self.content.player.technologies
     }
 }
 
@@ -1852,14 +1845,14 @@ fn district_placement<'a>(
     let preserve_feature = has(rules, player, Trait::NineDragonRiverDelta);
     let tile = map.tile(plot);
     let technologies = context.technology_completions();
-    check_feature_clearing(context, &technologies, preserve_feature, tile, uncertain)?;
+    check_feature_clearing(context, technologies, preserve_feature, tile, uncertain)?;
     let resource = tile
         .and_then(|tile| tile.resource.as_ref())
         .and_then(|key| map.resource_construction(rules, *key));
     require(
         check_tile(tile, |_| {
             resource.is_none_or(|resource| {
-                resource.class != ResourceClass::Bonus || resource.can_harvest(&technologies)
+                resource.class != ResourceClass::Bonus || resource.can_harvest(technologies)
             })
         }),
         "resource removal technology missing",
@@ -1871,7 +1864,7 @@ fn district_placement<'a>(
                 && !map.natural_wonders.contains(&plot)
                 && resource.is_none_or(|resource| {
                     resource.class == ResourceClass::Bonus
-                        || resource.hidden_by_technology(&technologies)
+                        || resource.hidden_by_technology(technologies)
                 })
         }),
         "invalid district plot",
@@ -2171,16 +2164,16 @@ fn wonder_placement(
     // the two explicitly vegetation-retaining wonders.
     let tile = map.tile(plot);
     let technologies = context.technology_completions();
-    check_feature_clearing(context, &technologies, false, tile, uncertain)?;
+    check_feature_clearing(context, technologies, false, tile, uncertain)?;
     require(
         check_tile(tile, |p| {
             p.resource.as_ref().is_none_or(|key| {
                 map.resource_construction(rules, *key)
                     .is_some_and(|resource| match resource.class {
-                        ResourceClass::Bonus => resource.can_harvest(&technologies),
+                        ResourceClass::Bonus => resource.can_harvest(technologies),
                         ResourceClass::Luxury => false,
                         ResourceClass::Strategic => {
-                            resource.hidden_by_technology(&technologies)
+                            resource.hidden_by_technology(technologies)
                                 && !facts.revealed_resources.contains(key)
                         }
                     })
@@ -2275,12 +2268,9 @@ fn wonder_placement(
                 let may_be_masked = matches!(map.tiles, Tiles::Known { .. })
                     && match map.resources {
                         Some(resources) => resources.construction(*k),
-                        None => rules
-                            .resources
-                            .get(*k)
-                            .map(ResourceConstruction::without_research_domain),
+                        None => rules.resources.get(*k).map(ResourceConstruction::new),
                     }
-                    .is_some_and(|resource| resource.hidden_by_technology(&technologies));
+                    .is_some_and(|resource| resource.hidden_by_technology(technologies));
                 map.any(adjacent.iter().copied(), |id| match map.tile(id) {
                     Some(p) if !may_be_masked || p.resource.is_some() => {
                         Check::from(p.resource == Some(*k))
@@ -4199,7 +4189,6 @@ mod tests {
         model::District,
         player_view::PlayerView,
         production::QueueEdit,
-        research::membership::Domains,
         rules::{DecisionRules, compiled_units::UnitTypeNames},
         setup::{GameConfig, new_game},
         visibility::refresh_visibility,
@@ -4434,7 +4423,7 @@ mod tests {
             .map(|plot| (plot, sim.game.board.get(plot).unwrap().clone()))
             .collect();
         let player = sim.game.players.get_mut(actor).unwrap();
-        player.technologies.insert("buttress".into());
+        player.technologies.insert(TechnologyId::Buttress);
         player.discovered = plots.keys().copied().collect();
         player.visible = player.discovered.clone().into();
         player.known_plots = plots.into();
@@ -4603,8 +4592,8 @@ mod tests {
 
         const BONUS: ResourceKind = ResourceKind::Wheat;
         const STRATEGIC: ResourceKind = ResourceKind::Iron;
-        const HARVEST: &str = "test_harvest_without_definition";
-        const REVEAL: &str = "test_reveal";
+        const HARVEST: TechnologyId = TechnologyId::Pottery;
+        const REVEAL: TechnologyId = TechnologyId::IronWorking;
         const DISTRICT: DistrictKind = DistrictKind::Aerodrome;
         const WONDER: WonderKind = WonderKind::HangingGardens;
 
@@ -4618,12 +4607,12 @@ mod tests {
         );
         rules
             .technologies
-            .insert(HARVEST.into(), rules.technologies[REVEAL].clone());
+            .insert(HARVEST.into(), rules.technologies[&REVEAL.into()].clone());
         let mut bonus = rules.resources[ResourceKind::Wheat].clone();
-        bonus.harvest.as_mut().unwrap().technology = HARVEST.into();
+        bonus.harvest.as_mut().unwrap().technology = HARVEST;
         rules.resources.insert(BONUS, bonus);
         let mut strategic = rules.resources[ResourceKind::Iron].clone();
-        strategic.reveal_technology = Some(REVEAL.into());
+        strategic.reveal_technology = Some(REVEAL);
         rules.resources.insert(STRATEGIC, strategic);
         rules.districts.insert(
             DISTRICT,
@@ -4644,7 +4633,7 @@ mod tests {
         let (mut sim, actor, city) = founded_city(rules);
         // Keep the stock IDs but leave their definitions missing after setup.
         let rules = Arc::get_mut(&mut sim.rules).unwrap();
-        rules.technologies.remove(HARVEST);
+        rules.technologies.remove(&HARVEST.into());
         rules.resources.remove(ResourceKind::Cosmetics);
         let c = sim.game.cities.get(city).unwrap();
         let site = c
@@ -4687,7 +4676,7 @@ mod tests {
         struct Case {
             resource: Option<ResourceKind>,
             feature: Option<Feature>,
-            technologies: &'static [&'static str],
+            technologies: &'static [TechnologyId],
             congress: bool,
             grant: bool,
             fogged: bool,
@@ -4711,19 +4700,23 @@ mod tests {
             ..clear
         };
         let harvest = Case {
-            technologies: &["mining", "irrigation", "bronze_working"],
+            technologies: &[
+                TechnologyId::Mining,
+                TechnologyId::Irrigation,
+                TechnologyId::BronzeWorking,
+            ],
             denials: [Some(DISTRICT_HARVEST), Some(WONDER_RESOURCE)],
             ..woods
         };
         let allowed = Case {
-            technologies: &["mining", HARVEST],
+            technologies: &[TechnologyId::Mining, HARVEST],
             denials: [None, None],
             ..woods
         };
         let hidden = Case {
             resource: Some(STRATEGIC),
             // The original reveal requirement must have no effect.
-            technologies: &["bronze_working"],
+            technologies: &[TechnologyId::BronzeWorking],
             ..clear
         };
         for case in [
@@ -4779,7 +4772,7 @@ mod tests {
             player.technologies.clear();
             player
                 .technologies
-                .extend(case.technologies.iter().copied().map(Key::from));
+                .extend(case.technologies.iter().copied());
             if case.congress {
                 game.systems.congress.active.push(Enactment {
                     resolution: Resolution::DeforestationTreaty,
@@ -4912,8 +4905,7 @@ mod tests {
                 buildings.install(BuildingKind::Monument);
                 buildings.set_pillaged(BuildingKind::Monument, status == BuildingStatus::Pillaged);
             }
-            let decision_rules =
-                DecisionRules::new(rules, UnitTypeNames::new(rules), Domains::new(rules));
+            let decision_rules = DecisionRules::new(rules, UnitTypeNames::new(rules));
             let named = PlayerView::new(rules, &game).unwrap();
             let managed = PlayerView::new(rules, &game)
                 .unwrap()
@@ -5330,7 +5322,7 @@ mod tests {
             .districts
             .push(district);
         sim.game.board.get_mut(plot).unwrap().district = Some(district);
-        let compiled = DecisionRules::new(rules, UnitTypeNames::new(rules), Domains::new(rules));
+        let compiled = DecisionRules::new(rules, UnitTypeNames::new(rules));
         for (project, actual, status, pillaged, available) in [
             (matched, branch, Complete, false, [true; 4]),
             (matched, child, Complete, false, [true; 4]),
@@ -5490,7 +5482,7 @@ mod tests {
                 ..crate::rules::ProjectDef::default()
             },
         );
-        let compiled = DecisionRules::new(rules, UnitTypeNames::new(rules), Domains::new(rules));
+        let compiled = DecisionRules::new(rules, UnitTypeNames::new(rules));
         let commands = [
             select(city, Production::Unit("scout".into())),
             select(city, Production::Building(BuildingKind::Monument)),

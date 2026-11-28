@@ -145,7 +145,13 @@ fn retry_units(rules: &Ruleset, game: &mut Game, actor: PlayerId) {
         }
     }
 }
-fn boost(rules: &Ruleset, game: &mut Game, actor: PlayerId, key: &str, civic: bool) {
+fn boost(
+    rules: &Ruleset,
+    game: &mut Game,
+    actor: PlayerId,
+    key: &crate::research::ResearchKey,
+    civic: bool,
+) {
     let _ = crate::research::grant_boost(
         rules,
         game,

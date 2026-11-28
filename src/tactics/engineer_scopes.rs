@@ -20,12 +20,18 @@ pub(super) fn site_work<'a>(
             && tile.district.is_none()
             && tile.improvement.is_none()
         {
-            if tile.feature.is_none() && player.technologies.contains("siege_tactics") {
+            if tile.feature.is_none()
+                && player
+                    .technologies
+                    .contains(&crate::research::membership::TechnologyId::SiegeTactics)
+            {
                 work.push(EngineerWork::Fort);
             }
             if tile.owner == Some(unit.owner)
                 && !tile.hills
-                && player.technologies.contains("rocketry")
+                && player
+                    .technologies
+                    .contains(&crate::research::membership::TechnologyId::Rocketry)
             {
                 work.push(EngineerWork::MissileSilo);
             }
@@ -33,13 +39,18 @@ pub(super) fn site_work<'a>(
     }
     if unit.charges > 0 {
         if unit.hp > 0
-            && player.technologies.contains("flight")
+            && player
+                .technologies
+                .contains(&crate::research::membership::TechnologyId::Flight)
             && engineers::airstrip_site(tile, unit.owner)
             && airstrip_site_granted()
         {
             work.push(EngineerWork::Airstrip);
         }
-        if player.technologies.contains("chemistry") {
+        if player
+            .technologies
+            .contains(&crate::research::membership::TechnologyId::Chemistry)
+        {
             work.extend(
                 adjacent
                     .iter()

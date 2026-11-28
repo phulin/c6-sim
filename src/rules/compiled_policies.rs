@@ -4,12 +4,9 @@ use super::{
     compiled_construction::{CompiledConstruction, Prerequisites, ResearchCompletions},
     stock_kinds::{KindMap, stock_kind},
 };
-use crate::{
-    model::Player,
-    research::membership::{CivicId, Domains, TechnologyId},
-};
+use crate::model::Player;
 use serde::{Deserialize, Deserializer, Serialize, Serializer};
-use std::{collections::BTreeSet, fmt, ops::Index, slice, sync::Arc};
+use std::{collections::BTreeSet, fmt, ops::Index, slice};
 
 stock_kind!(
     /// A stock policy card.
@@ -183,75 +180,22 @@ stock_kind!(
 #[serde(transparent)]
 pub struct PolicyCatalog {
     definitions: KindMap<PolicyKind, PolicyDef>,
-    #[serde(skip)]
-    research_hints: Option<Arc<KindMap<PolicyKind, PolicyResearchHints>>>,
-}
-
-#[derive(Clone, Copy, Debug)]
-struct PolicyResearchHints {
-    technology: Option<TechnologyId>,
-    civic: Option<CivicId>,
 }
 
 impl PolicyCatalog {
-    pub(crate) fn build_research_hints(&mut self, domains: &Domains) {
-        self.research_hints = Some(Arc::new(
-            self.iter()
-                .map(|(kind, definition)| {
-                    (
-                        kind,
-                        PolicyResearchHints {
-                            technology: definition
-                                .requirements
-                                .technology
-                                .as_ref()
-                                .and_then(|key| domains.technologies.id(key)),
-                            civic: definition
-                                .requirements
-                                .civic
-                                .as_ref()
-                                .and_then(|key| domains.civics.id(key)),
-                        },
-                    )
-                })
-                .collect(),
-        ));
-    }
-
     pub(crate) fn requirements_met(
         &self,
-        kind: PolicyKind,
+        _kind: PolicyKind,
         definition: &PolicyDef,
         player: &Player,
     ) -> bool {
-        let requirements = &definition.requirements;
-        let Some(hints) = &self.research_hints else {
-            return crate::query::requirements_met(player, requirements);
-        };
-        let hints = hints[kind];
-        requirements.technology.as_deref().is_none_or(|key| {
-            player
-                .technologies
-                .contains_with_hint(hints.technology, key)
-        }) && requirements
-            .civic
-            .as_deref()
-            .is_none_or(|key| player.civics.contains_with_hint(hints.civic, key))
-            && requirements
-                .resource
-                .is_none_or(|key| crate::query::has_resource(player, key))
+        crate::query::requirements_met(player, &definition.requirements)
     }
 
     pub(crate) fn successor_civic_completed(&self, kind: PolicyKind, player: &Player) -> bool {
-        self.get(kind).is_some_and(|successor| {
-            successor.requirements.civic.as_deref().is_some_and(|key| {
-                let hint = self
-                    .research_hints
-                    .as_ref()
-                    .and_then(|hints| hints[kind].civic);
-                player.civics.contains_with_hint(hint, key)
-            })
-        })
+        self.get(kind)
+            .and_then(|successor| successor.requirements.civic)
+            .is_some_and(|id| player.civics.contains(&id))
     }
 
     pub fn get(&self, kind: PolicyKind) -> Option<&PolicyDef> {
@@ -259,7 +203,6 @@ impl PolicyCatalog {
     }
 
     pub fn get_mut(&mut self, kind: PolicyKind) -> Option<&mut PolicyDef> {
-        self.research_hints = None;
         self.definitions.get_mut(kind)
     }
 
@@ -268,17 +211,14 @@ impl PolicyCatalog {
     }
 
     pub fn insert(&mut self, kind: PolicyKind, definition: PolicyDef) -> Option<PolicyDef> {
-        self.research_hints = None;
         self.definitions.insert(kind, definition)
     }
 
     pub fn remove(&mut self, kind: PolicyKind) -> Option<PolicyDef> {
-        self.research_hints = None;
         self.definitions.remove(kind)
     }
 
     pub fn retain(&mut self, keep: impl FnMut(PolicyKind, &mut PolicyDef) -> bool) {
-        self.research_hints = None;
         self.definitions.retain(keep);
     }
 
@@ -325,7 +265,6 @@ impl FromIterator<(PolicyKind, PolicyDef)> for PolicyCatalog {
     fn from_iter<T: IntoIterator<Item = (PolicyKind, PolicyDef)>>(entries: T) -> Self {
         Self {
             definitions: entries.into_iter().collect(),
-            research_hints: None,
         }
     }
 }
@@ -333,7 +272,7 @@ impl FromIterator<(PolicyKind, PolicyDef)> for PolicyCatalog {
 /// Policy prerequisites indexed by stock identity.
 pub(super) struct CompiledPolicies<'r> {
     catalog: &'r PolicyCatalog,
-    prerequisites: KindMap<PolicyKind, Prerequisites<'r>>,
+    prerequisites: KindMap<PolicyKind, Prerequisites>,
 }
 
 impl<'r> CompiledPolicies<'r> {
@@ -728,23 +667,13 @@ mod tests {
     }
 
     #[test]
-    fn stock_research_hints_follow_policy_ids_across_shifted_rules_and_saves() {
-        use crate::research::planning::Compiled;
+    fn stock_research_identity_is_stable_across_edited_rules_and_saves() {
+        use crate::research::membership::CivicId;
 
         let stock = Ruleset::stock();
         let mut authored = stock.clone();
-        let domains = Domains::new(&stock);
-        let original = domains.civics.id("code_of_laws").unwrap();
-        authored
-            .civics
-            .insert("aaa_authored".into(), Default::default());
-        let shifted = Domains::new(&authored);
-        let collision = shifted
-            .civics
-            .entries()
-            .find_map(|(id, key)| (id == original).then_some(key.clone()))
-            .unwrap();
-        assert_ne!(collision, "code_of_laws");
+        authored.civics.remove(&CivicId::CodeOfLaws.into());
+        let other_civic = CivicId::Craftsmanship;
 
         let mut game = new_game(&stock, GameConfig::default()).unwrap();
         let actor = game.active_player;
@@ -753,52 +682,37 @@ mod tests {
             let id = PolicyKind::Discipline;
             let definition = rules.policies.get(id).unwrap();
             assert_eq!(
-                rules.policies.research_hints.as_ref().unwrap()[id].civic,
-                Some(original)
-            );
-            assert_eq!(
                 rules.policies.requirements_met(id, definition, player),
                 completed
             );
             assert_eq!(
-                rules
-                    .policies
-                    .successor_civic_completed(PolicyKind::Discipline, player),
+                rules.policies.successor_civic_completed(id, player),
                 completed
             );
             assert_eq!(
-                crate::ordinary_content::policy_allowed(rules, game, actor, PolicyKind::Discipline)
-                    .is_ok(),
+                crate::ordinary_content::policy_allowed(rules, game, actor, id).is_ok(),
                 completed,
             );
         };
-        Compiled::new(&stock, &game).bind_membership(&mut game);
         game.players
             .get_mut(actor)
             .unwrap()
             .civics
-            .insert("code_of_laws".into());
+            .insert(CivicId::CodeOfLaws);
         check(&stock, &game, true);
 
-        let research = Compiled::new(&authored, &game);
-        research.bind_membership(&mut game);
         let player = game.players.get_mut(actor).unwrap();
         player.civics.clear();
-        player.civics.insert(collision);
+        player.civics.insert(other_civic);
         check(&authored, &game, false);
         game.players
             .get_mut(actor)
             .unwrap()
             .civics
-            .insert("code_of_laws".into());
+            .insert(CivicId::CodeOfLaws);
         check(&authored, &game, true);
 
-        authored.civics.remove("code_of_laws");
-        Compiled::new(&authored, &game).bind_membership(&mut game);
-        check(&authored, &game, true);
-        let mut loaded = serde_json::from_slice(&serde_json::to_vec(&game).unwrap()).unwrap();
-        check(&authored, &loaded, true);
-        Compiled::new(&authored, &loaded).bind_membership(&mut loaded);
+        let loaded = serde_json::from_slice(&serde_json::to_vec(&game).unwrap()).unwrap();
         check(&authored, &loaded, true);
     }
 }

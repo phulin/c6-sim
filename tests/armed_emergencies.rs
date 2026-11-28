@@ -1,6 +1,7 @@
 //! Independent public-reference emergency scenarios; no original-engine parity claim.
 use c6_sim::model::DistrictKind;
 use c6_sim::model::ImprovementKind;
+use c6_sim::research::{ResearchKey, membership::CivicId, membership::TechnologyId};
 use c6_sim::{
     MovementPoints,
     air::{self, Device, Launcher},
@@ -54,8 +55,8 @@ fn fixture() -> (Ruleset, Game) {
         p.met.extend((0..5).map(PlayerId));
         p.diplomatic_favor = 1000;
         p.gold.set_cents(100_000);
-        p.research.selected = Some("pottery".into());
-        p.civic_research.selected = Some("code_of_laws".into());
+        p.research.selected = Some(ResearchKey::Technology(TechnologyId::Pottery));
+        p.civic_research.selected = Some(ResearchKey::Civic(CivicId::CodeOfLaws));
     }
     game.turn = 15;
     game.world.era = Era::Modern;
@@ -348,12 +349,12 @@ fn shared_sight_is_fresh_nontransitive_redacted_and_uses_partner_detectors() {
         .get_mut(PlayerId(2))
         .unwrap()
         .technologies
-        .insert("combined_arms".into());
+        .insert(TechnologyId::CombinedArms);
     game.players
         .get_mut(PlayerId(1))
         .unwrap()
         .civics
-        .insert("early_empire".into());
+        .insert(CivicId::EarlyEmpire);
     let first = armed(&rules, &mut game, true, &[1, 2]);
     assert!(d::has_open_borders(&rules, &game, PlayerId(1), PlayerId(2)));
     armed(&rules, &mut game, false, &[2, 3]);

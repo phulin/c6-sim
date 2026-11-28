@@ -4,6 +4,7 @@ use c6_sim::model::ImprovementKind;
 use c6_sim::model::LeaderKind;
 use c6_sim::model::PlayerCivilization;
 use c6_sim::model::ResourceKind;
+use c6_sim::research::membership::TechnologyId;
 #[path = "support/policy_configuration.rs"]
 mod configuration_fixture;
 
@@ -60,7 +61,7 @@ fn fixture(wrap_x: bool) -> Simulator {
         player.leader = Some(LeaderKind::Trajan);
         player
             .technologies
-            .extend(["steam_power".into(), "chemistry".into()]);
+            .extend([TechnologyId::SteamPower, TechnologyId::Chemistry]);
         player.resources.insert(ResourceKind::Iron, 10);
         player.resources.insert(ResourceKind::Coal, 10);
     }

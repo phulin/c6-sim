@@ -5,7 +5,7 @@ use crate::{
     civilization::{self, ContentKind},
     ids::{CityId, PlayerId},
     model::{Era, Game, PlayerKind},
-    research::ResearchKind,
+    research::{ResearchKey, ResearchKind},
     rules::Ruleset,
 };
 use serde::{Deserialize, Serialize};
@@ -282,15 +282,17 @@ pub(super) fn grant_opening_boosts(
     let player = game.players.get(actor).unwrap();
     let candidates = |kind: ResearchKind, tree: &std::collections::BTreeMap<_, _>| {
         tree.iter()
-            .filter_map(move |(key, def): (&String, &crate::rules::ResearchDef)| {
-                (def.era == Era::Ancient
-                    && kind.can_receive_boost(player, key)
-                    && !matches!(
-                        crate::research_boosts::catalog::condition(key, kind.is_civic()),
-                        crate::research_boosts::Condition::Unavailable(_)
-                    ))
-                .then_some((kind, key.clone()))
-            })
+            .filter_map(
+                move |(key, def): (&ResearchKey, &crate::rules::ResearchDef)| {
+                    (def.era == Era::Ancient
+                        && kind.can_receive_boost(player, key)
+                        && !matches!(
+                            crate::research_boosts::catalog::condition(key, kind.is_civic()),
+                            crate::research_boosts::Condition::Unavailable(_)
+                        ))
+                    .then_some((kind, *key))
+                },
+            )
             .collect::<Vec<_>>()
     };
     let techs = candidates(ResearchKind::Technology, &rules.technologies);

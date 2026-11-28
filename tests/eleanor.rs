@@ -3,6 +3,7 @@ use c6_sim::model::CivilizationKind;
 use c6_sim::model::DistrictKind;
 use c6_sim::model::LeaderKind;
 use c6_sim::model::PlayerCivilization;
+use c6_sim::research::{ResearchKey, membership::CivicId, membership::TechnologyId};
 use c6_sim::{
     content::stock_ruleset,
     culture::{self, Class, Command as CultureCommand, Payment, Slot, Target},
@@ -142,7 +143,7 @@ fn placement_fixture(extra_territory: &[u32]) -> (Ruleset, Game, CityId) {
         .get_mut(E)
         .unwrap()
         .civics
-        .insert("early_empire".into());
+        .insert(CivicId::EarlyEmpire);
     city(&mut game, E, 1, 30);
     let target = city(&mut game, FOREIGN, 5, 1);
     let state = game.cities.get_mut(target).unwrap();
@@ -526,7 +527,7 @@ fn trade_and_heist_resolve_current_home_owner_without_work_counters() {
         .get_mut(E)
         .unwrap()
         .civics
-        .insert("diplomatic_service".into());
+        .insert(CivicId::DiplomaticService);
     game.players
         .get_mut(E)
         .unwrap()
@@ -645,8 +646,8 @@ fn court_decline_reuses_inactive_free_city_identity_across_cycles() {
         let mut roster_game = game.clone();
         roster_game.active_player = RIVAL;
         let rival = roster_game.players.get_mut(RIVAL).unwrap();
-        rival.research.selected = Some("pottery".into());
-        rival.civic_research.selected = Some("code_of_laws".into());
+        rival.research.selected = Some(ResearchKey::Technology(TechnologyId::Pottery));
+        rival.civic_research.selected = Some(ResearchKey::Civic(CivicId::CodeOfLaws));
         let mut sim = c6_sim::Simulator {
             rules: std::sync::Arc::new(rules.clone()),
             game: roster_game,
@@ -733,7 +734,7 @@ fn self_play_resolves_a_pending_defection_as_the_only_mandatory_decision() {
     let city = sim.game.players.get(E).unwrap().cities[0];
     for command in [
         EngineCommand::ChooseResearch {
-            technology: "pottery".into(),
+            technology: TechnologyId::Pottery,
         },
         EngineCommand::SetProduction {
             city,

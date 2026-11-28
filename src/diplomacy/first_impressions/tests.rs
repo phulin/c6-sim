@@ -1,4 +1,5 @@
 use super::*;
+use crate::research::{ResearchKey, membership::CivicId, membership::TechnologyId};
 use crate::{
     Simulator, diplomacy,
     engine::Command,
@@ -105,7 +106,7 @@ fn setup_maps_seated_city_states_and_reserved_factions() {
     for actor in [FIRST, SECOND] {
         for command in [
             Command::ChooseResearch {
-                technology: "pottery".into(),
+                technology: TechnologyId::Pottery,
             },
             Command::EndTurn,
         ] {
@@ -208,10 +209,10 @@ fn decay_uses_owner_activations_and_latches_zero_across_save_restore() {
     for (_, player) in game.players.iter_mut() {
         crate::research::ResearchKind::Technology
             .track_mut(player)
-            .selected = Some("mining".into());
+            .selected = Some(ResearchKey::Technology(TechnologyId::Mining));
         crate::research::ResearchKind::Civic
             .track_mut(player)
-            .selected = Some("code_of_laws".into());
+            .selected = Some(ResearchKey::Civic(CivicId::CodeOfLaws));
     }
     let rolls = game.systems.diplomacy.first_impressions.seats.clone();
     let free_cities = rolls[&FREE_CITIES_SEAT].player.unwrap();

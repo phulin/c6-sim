@@ -193,6 +193,7 @@ pub(crate) fn record_combat(
 mod tests {
     use super::*;
     use crate::model::DistrictKind;
+    use crate::research::membership::TechnologyId;
     use crate::{
         MovementPoints, diplomacy,
         engine::{AttackTarget, Command, Simulator},
@@ -417,7 +418,7 @@ mod tests {
             .get_mut(MAJOR)
             .unwrap()
             .technologies
-            .insert("steel".into());
+            .insert(TechnologyId::Steel);
         let site = fortifications::site(&rules, &game, FortifiedSiteId::City(city)).unwrap();
         assert!(site.remaining > 0);
         // An unchanged result and an outer-only hit both use the below-max factor.
@@ -496,7 +497,7 @@ mod tests {
                 .get_mut(MAJOR)
                 .unwrap()
                 .technologies
-                .insert("steel".into());
+                .insert(TechnologyId::Steel);
             game.players
                 .get_mut(MAJOR)
                 .unwrap()

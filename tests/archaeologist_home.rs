@@ -2,6 +2,7 @@
 use super::owner_activation::next_activation;
 use c6_sim::model::BuildingKind;
 use c6_sim::model::DistrictKind;
+use c6_sim::research::{ResearchKey, membership::CivicId, membership::TechnologyId};
 use c6_sim::{
     culture::{self, Command as Culture, Slot, Work, WorkKind},
     engine::{Command, Currency, Error, Simulator},
@@ -57,10 +58,10 @@ fn fixture(occupied: u8) -> (Simulator, CityId, PlayerId) {
         .push(district);
     sim.game.board.get_mut(plot).unwrap().district = Some(district);
     let p = sim.game.players.get_mut(actor).unwrap();
-    p.civics.insert("natural_history".into());
+    p.civics.insert(CivicId::NaturalHistory);
     p.gold.set_cents(1_000_000);
-    p.research.selected = Some("pottery".into());
-    p.civic_research.selected = Some("code_of_laws".into());
+    p.research.selected = Some(ResearchKey::Technology(TechnologyId::Pottery));
+    p.civic_research.selected = Some(ResearchKey::Civic(CivicId::CodeOfLaws));
     sim.game
         .systems
         .culture

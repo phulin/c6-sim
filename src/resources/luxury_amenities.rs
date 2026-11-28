@@ -1,4 +1,5 @@
 use crate::model::ResourceKind;
+use crate::research::membership::TechnologyId;
 use crate::{
     ids::{CityId, PlayerId, PlotId},
     model::{Game, PlayerKind},
@@ -144,14 +145,14 @@ pub(crate) fn note_luxury_plot_change(game: &mut Game, plot: PlotId) {
     }
 }
 
-pub(crate) fn note_luxury_revelation(rules: &Ruleset, game: &mut Game, technology: &str) {
+pub(crate) fn note_luxury_revelation(rules: &Ruleset, game: &mut Game, technology: TechnologyId) {
     let Some(state) = game.systems.luxury_amenities.as_mut() else {
         return;
     };
     let revealed = |key: ResourceKind| {
         rules.resources.get(key).is_some_and(|resource| {
             resource.class != ResourceClass::Strategic
-                && resource.reveal_technology.as_deref() == Some(technology)
+                && resource.reveal_technology == Some(technology)
         })
     };
     if !rules.resources.keys().any(|key| revealed(key)) {
