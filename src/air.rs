@@ -67,6 +67,9 @@ pub struct State {
     /// without this history use UnitId order for their existing pairings.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub attachment_order: Vec<UnitId>,
+    /// Destinations that accepted a pairing but refused a placed aircraft.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    failed_rebase_landings: BTreeMap<UnitId, PlotId>,
     /// Ownership of stock Airstrips built separately from the plot's territory.
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub airstrip_owners: BTreeMap<PlotId, PlayerId>,
@@ -77,6 +80,7 @@ pub struct State {
 
 impl State {
     pub(crate) fn pair_aircraft(&mut self, rules: &Ruleset, id: UnitId, aircraft: Aircraft) {
+        self.clear_failed_rebase_landing(id);
         let base = aircraft.base;
         let previous = self.aircraft.insert(id, aircraft);
         if rebase::stock(rules) && previous.as_ref().is_none_or(|old| old.base != base) {
@@ -89,8 +93,21 @@ impl State {
 
     pub(crate) fn unpair_aircraft(&mut self, id: UnitId) -> Option<Aircraft> {
         let aircraft = self.aircraft.remove(&id)?;
+        self.clear_failed_rebase_landing(id);
         self.attachment_order.retain(|&child| child != id);
         Some(aircraft)
+    }
+
+    pub(crate) fn failed_rebase_landing(&self, id: UnitId) -> Option<PlotId> {
+        self.failed_rebase_landings.get(&id).copied()
+    }
+
+    pub(crate) fn record_failed_rebase_landing(&mut self, id: UnitId, plot: PlotId) {
+        self.failed_rebase_landings.insert(id, plot);
+    }
+
+    pub(crate) fn clear_failed_rebase_landing(&mut self, id: UnitId) {
+        self.failed_rebase_landings.remove(&id);
     }
 
     fn aircraft_in_attachment_order(&self) -> impl Iterator<Item = (UnitId, &Aircraft)> {
@@ -875,7 +892,9 @@ pub(crate) fn apply_flight(rules: &Ruleset, game: &mut Game, plan: FlightPlan) -
             if spend_movement {
                 u.movement = crate::MovementPoints::ZERO;
             }
-            *game.systems.air.aircraft.get_mut(&plan.unit).unwrap() = plan.aircraft;
+            game.systems
+                .air
+                .pair_aircraft(rules, plan.unit, plan.aircraft);
         }
     }
     complete_operation(rules, game, Vec::new())
@@ -888,12 +907,18 @@ fn settle_stock_rebase(
     plot: PlotId,
     aircraft: Aircraft,
 ) {
+    game.systems.air.pair_aircraft(rules, id, aircraft);
     if game.units.get(id).unwrap().plot != plot {
-        crate::tactics::update_recovery_after_action(game, id);
-        game.units.relocate(id, plot).unwrap().mark_activity();
+        if crate::diplomacy::border_expulsion::stock_aircraft_placement_valid(rules, game, id, plot)
+        {
+            crate::tactics::update_recovery_after_action(game, id);
+            game.units.relocate(id, plot).unwrap().mark_activity();
+        } else {
+            // Pairing and readiness settle even if the formation cannot land.
+            game.systems.air.record_failed_rebase_landing(id, plot);
+        }
     }
     finish_stock_rebase(game.units.get_mut(id).unwrap());
-    game.systems.air.pair_aircraft(rules, id, aircraft);
 }
 
 fn finish_stock_rebase(unit: &mut Unit) {
@@ -955,6 +980,7 @@ pub(crate) fn relocate_annexed_aircraft(
     {
         game.units.relocate(id, plot).unwrap().resume_attention();
         game.systems.air.aircraft.get_mut(&id).unwrap().patrol = None;
+        game.systems.air.clear_failed_rebase_landing(id);
     } else if let Some((base, plot)) = rebase::StockRebase::forced_from_position(rules, game, id) {
         settle_stock_rebase(rules, game, id, plot, Aircraft { base, patrol: None });
         events.push("An aircraft was displaced after a tile was annexed".into());
@@ -1644,10 +1670,19 @@ pub(crate) fn reconcile_with_changes(
                     u.mark_activity();
                     game.systems.air.aircraft.get_mut(&id).unwrap().patrol = None;
                     changed = true;
-                } else if a.patrol.is_none() && u.plot != p {
-                    // Carried aircraft have not flown: transport does not break their rest.
-                    game.units.relocate(id, p).unwrap();
-                    changed = true;
+                } else if a.patrol.is_none() {
+                    if let Some(destination) = game.systems.air.failed_rebase_landing(id) {
+                        if !matches!(a.base, Base::Carrier(_)) || destination == p {
+                            continue;
+                        }
+                        game.systems.air.clear_failed_rebase_landing(id);
+                        changed = true;
+                    }
+                    // A carried aircraft follows its moving parent without breaking rest.
+                    if u.plot != p {
+                        game.units.relocate(id, p).unwrap();
+                        changed = true;
+                    }
                 }
             }
             None => {
@@ -1832,6 +1867,15 @@ pub fn validate_state(rules: &Ruleset, game: &Game) -> Result<(), String> {
             return Err("invalid aircraft attachment order".into());
         }
     }
+    if game
+        .systems
+        .air
+        .failed_rebase_landings
+        .keys()
+        .any(|id| !game.systems.air.aircraft.contains_key(id))
+    {
+        return Err("failed Rebase landing references missing aircraft".into());
+    }
     for (id, u) in game.units.iter() {
         if rules
             .units
@@ -1864,11 +1908,21 @@ pub fn validate_state(rules: &Ruleset, game: &Game) -> Result<(), String> {
             base_details(rules, game, a.base, stock).ok_or("aircraft references invalid base")?
         };
         let definition = rules.units.get_kind(kind).ok_or("invalid aircraft kind")?;
+        let failed_landing = game.systems.air.failed_rebase_landing(id);
+        if let Some(destination) = failed_landing
+            && (!stock
+                || a.patrol.is_some()
+                || destination != p
+                || unit_plot.is_none_or(|plot| plot == p))
+        {
+            return Err("invalid failed Rebase landing".into());
+        }
         if definition.domain != Domain::Air
             || !owner_access(unit_owner, owner)
             || (!stock
                 && (!base_access(rules, game, unit_owner, a.base) || occupancy(game, a.base) > n))
-            || unit_plot.is_some_and(|plot| a.patrol.unwrap_or(p) != plot)
+            || failed_landing.is_none()
+                && unit_plot.is_some_and(|plot| a.patrol.unwrap_or(p) != plot)
         {
             return Err("invalid aircraft basing or capacity".into());
         }

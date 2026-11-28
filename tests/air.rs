@@ -1073,6 +1073,265 @@ fn stock_manual_return_rebases_to_the_paired_parent() {
 }
 
 #[test]
+fn stock_rebase_commits_airstrip_pairing_when_a_foreign_civilian_blocks_landing() {
+    for paired in [false, true] {
+        let (mut sim, home, _) = recovery_fixture();
+        let actor = PlayerId(0);
+        let foreign = PlayerId(1);
+        sim.game.diplomacy.relation_mut(actor, foreign).at_war = false;
+        Arc::make_mut(&mut sim.rules)
+            .units
+            .get_mut("fighter")
+            .unwrap()
+            .movement = 2;
+        let strip = PlotId(1);
+        let base = Base::Airstrip(strip);
+        let station = PlotId(2);
+        let alternate_plot = PlotId(6);
+        assert_eq!(sim.game.board.distance(station, alternate_plot), Some(4));
+        assert_eq!(sim.game.board.distance(strip, alternate_plot), Some(5));
+        let alternate = Base::Aerodrome(aerodrome(&mut sim.game, home, alternate_plot));
+        let tile = sim.game.board.get_mut(strip).unwrap();
+        tile.owner = Some(actor);
+        tile.improvement = Some(Improvement {
+            kind: "airstrip".into(),
+            pillaged: false,
+        });
+        sim.game
+            .cities
+            .get_mut(home)
+            .unwrap()
+            .territory
+            .insert(strip);
+        let start = if paired { strip } else { PlotId(0) };
+        let fighter = unit(&mut sim.game, actor.0, "fighter", start.0);
+        air::reconcile(&sim.rules, &mut sim.game);
+        assert_eq!(
+            sim.game.systems.air.aircraft[&fighter].base,
+            if paired { base } else { Base::City(home) }
+        );
+        sim.execute(
+            actor,
+            Core::System(SystemCommand::Air(Command::Patrol {
+                unit: fighter,
+                plot: station,
+            })),
+        )
+        .unwrap();
+        let blocker = unit(&mut sim.game, foreign.0, "builder", strip.0);
+        let order = Command::Rebase {
+            unit: fighter,
+            base,
+        };
+        sim.game.units.get_mut(fighter).unwrap().movement = c6_sim::MovementPoints::ONE;
+        let before = sim.game.units.get(fighter).unwrap().clone();
+        let station_entries = sim.game.units.ids_at_plot_in_entry_order(station);
+        let rng = sim.game.rng.clone();
+        assert_air_order(&sim, fighter, &order, true);
+        let report = sim
+            .execute(actor, Core::System(SystemCommand::Air(order.clone())))
+            .unwrap();
+        assert_eq!(
+            report.events.first().map(String::as_str),
+            Some("air operation completed (approximate rules)")
+        );
+        assert!(report.movement.is_none());
+        assert_eq!(sim.game.rng, rng);
+        assert_eq!(
+            sim.game.systems.air.aircraft[&fighter],
+            air::Aircraft { base, patrol: None }
+        );
+        let after = sim.game.units.get(fighter).unwrap();
+        assert_eq!(after.plot, station);
+        assert_eq!(
+            sim.game.units.ids_at_plot_in_entry_order(station),
+            station_entries
+        );
+        assert_eq!(after.attacks_remaining, before.attacks_remaining);
+        assert_eq!(after.recovery_eligible, before.recovery_eligible);
+        assert_eq!(after.activity, before.activity);
+        assert!(after.movement.is_empty());
+        assert_eq!(
+            after.standing_order,
+            StandingOrder::Waiting {
+                activity: WaitingActivity::Heal,
+                operation: None
+            }
+        );
+        assert!(
+            !sim.game
+                .units
+                .ids_at_plot_in_entry_order(strip)
+                .contains(&fighter)
+        );
+        assert_air_order(&sim, fighter, &order, false);
+
+        sim = replay_landlocked_aircraft_fixture(&mut sim);
+        assert_eq!(sim.game.units.get(fighter).unwrap().plot, station);
+        assert_eq!(sim.game.units.get(blocker).unwrap().plot, strip);
+        let mut invalid: serde_json::Value =
+            serde_json::from_str(&sim.snapshot_json().unwrap()).unwrap();
+        let air = &mut invalid["game"]["systems"]["air"];
+        if paired {
+            air["failed_rebase_landings"][fighter.0.to_string()] =
+                serde_json::json!(alternate_plot);
+        } else {
+            air.as_object_mut()
+                .unwrap()
+                .remove("failed_rebase_landings");
+        }
+        assert!(Simulator::from_snapshot_json(sim.rules.clone(), &invalid.to_string()).is_err());
+        recover_next_activation(&mut sim);
+        assert_eq!(sim.game.units.get(fighter).unwrap().plot, station);
+        disband_rebase_blocker(&mut sim, blocker);
+        assert_eq!(sim.game.units.get(fighter).unwrap().plot, station);
+        assert_air_order(&sim, fighter, &order, false);
+        let alternate_order = Command::Rebase {
+            unit: fighter,
+            base: alternate,
+        };
+        assert_air_order(&sim, fighter, &alternate_order, true);
+        sim.execute(actor, Core::System(SystemCommand::Air(alternate_order)))
+            .unwrap();
+        assert_eq!(sim.game.units.get(fighter).unwrap().plot, alternate_plot);
+        assert_eq!(sim.game.systems.air.aircraft[&fighter].base, alternate);
+        let saved: serde_json::Value = serde_json::from_str(&sim.snapshot_json().unwrap()).unwrap();
+        assert!(
+            saved["game"]["systems"]["air"]
+                .get("failed_rebase_landings")
+                .is_none()
+        );
+    }
+}
+
+#[test]
+fn stock_occupied_airstrip_evacuates_aircraft_after_a_failed_rebase_landing() {
+    let (mut sim, home, _) = recovery_fixture();
+    let actor = PlayerId(0);
+    let origin = PlotId(0);
+    let occupied = PlotId(1);
+    let alternate = PlotId(3);
+    Arc::make_mut(&mut sim.rules)
+        .units
+        .get_mut("fighter")
+        .unwrap()
+        .movement = 1;
+    assert_eq!(sim.game.board.distance(origin, alternate), Some(3));
+    assert_eq!(sim.game.board.distance(occupied, alternate), Some(2));
+    for plot in [occupied, alternate] {
+        let tile = sim.game.board.get_mut(plot).unwrap();
+        tile.owner = Some(actor);
+        tile.improvement = Some(Improvement {
+            kind: "airstrip".into(),
+            pillaged: false,
+        });
+        sim.game
+            .cities
+            .get_mut(home)
+            .unwrap()
+            .territory
+            .insert(plot);
+    }
+    let fighter = unit(&mut sim.game, actor.0, "fighter", origin.0);
+    unit(&mut sim.game, actor.0, "warrior", alternate.0);
+    let blocker = unit(&mut sim.game, 1, "ranger", occupied.0);
+    sim.game
+        .units
+        .get_mut(blocker)
+        .unwrap()
+        .promotions
+        .insert("camouflage".into());
+    air::reconcile(&sim.rules, &mut sim.game);
+    assert!(!c6_sim::visibility::unit_visible(
+        &sim.rules, &sim.game, actor, blocker
+    ));
+    let order = Command::Rebase {
+        unit: fighter,
+        base: Base::Airstrip(occupied),
+    };
+    assert_air_order(&sim, fighter, &order, true);
+    sim.execute(actor, Core::System(SystemCommand::Air(order)))
+        .unwrap();
+    assert_eq!(sim.game.units.get(fighter).unwrap().plot, origin);
+    assert_eq!(
+        sim.game.systems.air.aircraft[&fighter].base,
+        Base::Airstrip(occupied)
+    );
+    recover_next_activation(&mut sim);
+    assert_eq!(sim.game.units.get(fighter).unwrap().plot, alternate);
+    assert_eq!(
+        sim.game.systems.air.aircraft[&fighter].base,
+        Base::Airstrip(alternate)
+    );
+    assert!(sim.game.units.get(fighter).unwrap().movement.is_empty());
+    air::validate_state(&sim.rules, &sim.game).unwrap();
+}
+
+#[test]
+fn stock_carrier_movement_transports_aircraft_after_a_failed_rebase_landing() {
+    let (mut sim, _, _) = recovery_fixture();
+    let actor = PlayerId(0);
+    let foreign = PlayerId(1);
+    sim.game.diplomacy.relation_mut(actor, foreign).at_war = false;
+    let origin = PlotId(0);
+    let harbor = PlotId(1);
+    let destination = PlotId(2);
+    for plot in [harbor, destination] {
+        sim.game.board.get_mut(plot).unwrap().terrain = Terrain::Coast;
+    }
+    let carrier = unit(&mut sim.game, actor.0, "aircraft_carrier", harbor.0);
+    let fighter = unit(&mut sim.game, actor.0, "fighter", origin.0);
+    let blocker = unit(&mut sim.game, foreign.0, "galley", harbor.0);
+    air::reconcile(&sim.rules, &mut sim.game);
+    let base = Base::Carrier(carrier);
+    let order = Command::Rebase {
+        unit: fighter,
+        base,
+    };
+    assert_air_order(&sim, fighter, &order, true);
+    sim.execute(actor, Core::System(SystemCommand::Air(order)))
+        .unwrap();
+    assert_eq!(sim.game.systems.air.aircraft[&fighter].base, base);
+    assert_eq!(sim.game.units.get(fighter).unwrap().plot, origin);
+
+    sim = replay_landlocked_aircraft_fixture(&mut sim);
+    disband_rebase_blocker(&mut sim, blocker);
+    assert_eq!(sim.game.units.get(fighter).unwrap().plot, origin);
+    unlock_aircraft_upgrade(&mut sim, actor, "jet_fighter");
+    let fighter = upgrade_replacement::upgrade(&mut sim, actor, fighter);
+    assert_eq!(sim.game.units.get(fighter).unwrap().plot, origin);
+    assert_eq!(sim.game.systems.air.aircraft[&fighter].base, base);
+    let before = sim.game.units.get(fighter).unwrap().clone();
+    let report = sim
+        .execute(
+            actor,
+            Core::MoveUnit {
+                unit: carrier,
+                to: destination,
+            },
+        )
+        .unwrap();
+    assert_eq!(
+        report.movement.unwrap().result,
+        c6_sim::engine::MovementResult::Moved { to: destination }
+    );
+    let after = sim.game.units.get(fighter).unwrap();
+    assert_eq!(after.plot, destination);
+    assert_eq!(after.movement, before.movement);
+    assert_eq!(after.recovery_eligible, before.recovery_eligible);
+    assert_eq!(sim.game.systems.air.aircraft[&fighter].base, base);
+    air::validate_state(&sim.rules, &sim.game).unwrap();
+}
+
+fn disband_rebase_blocker(sim: &mut Simulator, blocker: UnitId) {
+    sim.execute(PlayerId(0), Core::EndTurn).unwrap();
+    sim.execute(PlayerId(1), Core::DisbandUnit { unit: blocker })
+        .unwrap();
+    sim.execute(PlayerId(1), Core::EndTurn).unwrap();
+    end_free_cities_turn(sim);
+}
+
+#[test]
 fn patrol_reconciles_when_ownership_of_its_tile_changes() {
     let (rules, mut game) = fixture();
     let actor = PlayerId(0);

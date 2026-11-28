@@ -867,6 +867,7 @@ fn relocate_aircraft(
             .air
             .aircraft
             .insert(id, Aircraft { base, patrol: None });
+        game.systems.air.clear_failed_rebase_landing(id);
         events.push(displaced.into());
     } else {
         crate::lifecycle::remove_unit_with_delayed_owner_slot(rules, game, id);
@@ -1051,7 +1052,9 @@ fn occupied_plot(game: &Game, id: UnitId, unit: &Unit) -> PlotId {
         Some(Aircraft {
             base: Base::Carrier(carrier),
             patrol: None,
-        }) => game.units.get(*carrier).map_or(unit.plot, |home| home.plot),
+        }) if game.systems.air.failed_rebase_landing(id).is_none() => {
+            game.units.get(*carrier).map_or(unit.plot, |home| home.plot)
+        }
         _ => unit.plot,
     }
 }

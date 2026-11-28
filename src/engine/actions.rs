@@ -2015,6 +2015,7 @@ fn apply_field_upgrade(
             Some((levy, position))
         })
         .collect();
+    let failed_rebase_landing = game.systems.air.failed_rebase_landing(old_id);
     let aircraft = game.systems.air.unpair_aircraft(old_id);
     // Retain existing simulator bookkeeping for civilization effects and Fjord visits.
     let civilization = game.systems.civilization.units.get(&old_id).cloned();
@@ -2116,6 +2117,13 @@ fn apply_field_upgrade(
         && definition.domain == Domain::Air
     {
         game.systems.air.pair_aircraft(rules, id, aircraft);
+        if let Some(destination) = failed_rebase_landing
+            && game.units.get(id).is_some_and(|unit| unit.plot == old.plot)
+        {
+            game.systems
+                .air
+                .record_failed_rebase_landing(id, destination);
+        }
     }
     if let Some(unit) = game.units.get_mut(id) {
         if stock {
