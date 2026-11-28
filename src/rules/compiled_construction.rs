@@ -1,8 +1,8 @@
 use super::{
     BuildingDef, DecisionRules, DistrictDef, ProjectDef, Requirements, Ruleset, UnitDef, WonderDef,
-    compiled_buildings::BuildingTypeId, compiled_projects::ProjectId,
-    compiled_resources::CompiledResources, compiled_units::UnitTypeId,
-    compiled_wonders::WonderType,
+    compiled_buildings::BuildingTypeId, compiled_districts::DistrictTypeId,
+    compiled_projects::ProjectId, compiled_resources::CompiledResources,
+    compiled_units::UnitTypeId, compiled_wonders::WonderType,
 };
 use crate::{
     civilization::infrastructure::CompiledBuildingAdmission,
@@ -596,11 +596,16 @@ impl<'a, 'r> ConstructionCatalog<'a, 'r> {
     pub(crate) fn project_entry(
         &self,
         kind: &ProjectKind,
-    ) -> Option<(&'r ProjectDef, AcquisitionPrerequisites<'_, 'r>)> {
+    ) -> Option<(
+        &'r ProjectDef,
+        AcquisitionPrerequisites<'_, 'r>,
+        Option<DistrictTypeId>,
+    )> {
         let project = self.rules.projects.entry_for(kind)?;
         Some((
             project.definition,
             self.installed_requirements(&project.prerequisites),
+            project.required_district,
         ))
     }
 

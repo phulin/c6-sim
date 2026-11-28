@@ -2,6 +2,7 @@
 use super::{
     ProjectDef, Ruleset,
     compiled_construction::{CompiledConstruction, Prerequisites},
+    compiled_districts::{DistrictTypeId, DistrictTypeNames},
     rule_keys::rule_kind,
 };
 use crate::ids::Id;
@@ -44,6 +45,8 @@ pub(crate) struct CompiledProjects<'r> {
 pub(super) struct ProjectType<'r> {
     pub(super) definition: &'r ProjectDef,
     pub(super) prerequisites: Prerequisites<'r>,
+    // The definition records whether an unresolved district was required.
+    pub(super) required_district: Option<DistrictTypeId>,
 }
 
 impl<'r> CompiledProjects<'r> {
@@ -51,6 +54,7 @@ impl<'r> CompiledProjects<'r> {
         rules: &'r Ruleset,
         names: Arc<ProjectNames>,
         construction: &CompiledConstruction<'r>,
+        district_names: &DistrictTypeNames,
     ) -> Self {
         let names = if names.matches(rules) {
             names
@@ -65,6 +69,10 @@ impl<'r> CompiledProjects<'r> {
                 .map(|definition| ProjectType {
                     definition,
                     prerequisites: construction.compile(&definition.requirements),
+                    required_district: definition
+                        .district
+                        .as_deref()
+                        .and_then(|key| district_names.resolve(key)),
                 })
                 .collect(),
         }
@@ -162,6 +170,7 @@ mod tests {
                 Domains::new(&second),
                 ResourceTypeNames::new(&second),
             ),
+            &DistrictTypeNames::new(&second),
         );
         assert!(std::ptr::eq(
             compiled.definition_for(&older).unwrap(),

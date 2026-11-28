@@ -83,6 +83,7 @@ impl<'r> DecisionRules<'r> {
                 rules,
                 project_names,
                 &construction,
+                districts.names(),
             ),
             districts,
             improvements: compiled_improvements::CompiledImprovements::new(

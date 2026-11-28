@@ -3043,12 +3043,15 @@ fn eligibility(
         }
         Production::Project(k) => {
             let kind = k.as_str();
-            let (d, requirements) = match context.catalog {
+            let (d, requirements, required_district) = match context.catalog {
                 Some(catalog) => catalog.project_entry(k),
-                None => rules
-                    .projects
-                    .get(kind)
-                    .map(|def| (def, AcquisitionPrerequisites::Named(&def.requirements))),
+                None => rules.projects.get(kind).map(|def| {
+                    (
+                        def,
+                        AcquisitionPrerequisites::Named(&def.requirements),
+                        None,
+                    )
+                }),
             }
             .ok_or("unknown project")?;
             if facts.blocked_projects.contains(kind) {
@@ -3068,7 +3071,21 @@ fn eligibility(
                     };
                     district.city == city
                         && installed
-                        && civilization::is_kind(rules, ContentKind::District, district.kind, base)
+                        && context.catalog.map_or_else(
+                            || {
+                                civilization::is_kind(
+                                    rules,
+                                    ContentKind::District,
+                                    district.kind,
+                                    base,
+                                )
+                            },
+                            |catalog| {
+                                required_district.is_some_and(|id| {
+                                    catalog.infrastructure().matches_district(district.kind, id)
+                                })
+                            },
+                        )
                 })
             }) {
                 return Err("project district missing".into());
@@ -5403,6 +5420,138 @@ mod tests {
                 managed.snapshot_json().unwrap(),
                 standalone.snapshot_json().unwrap()
             );
+        }
+    }
+
+    #[test]
+    fn compiled_project_district_requirements_preserve_construction_admission() {
+        use AcquisitionMethod::{Production as Continue, Queue, QueuePromotion, Selection};
+        use ConstructionStatus::{Complete, Placed};
+
+        let branch = "campus_branch";
+        let child = "campus_child";
+        let sibling = "campus_sibling";
+        let undefined = "uninstalled_district";
+        let matched = "branch_project";
+        let missing = "missing_project";
+        let unrestricted = "unrestricted_project";
+        let mut rules = Ruleset::stock();
+        rules.id = "authored-project-districts".into();
+        for (key, replaces) in [(branch, "campus"), (child, branch), (sibling, "campus")] {
+            rules
+                .districts
+                .insert(key.into(), rules.districts["campus"].clone());
+            rules.unique_content.insert(
+                key.into(),
+                civilization::UniqueContent {
+                    kind: ContentKind::District,
+                    replaces: Some(replaces.into()),
+                    constructible: true,
+                    civilization: Some(if key == sibling { "germany" } else { "rome" }.into()),
+                    leader: None,
+                },
+            );
+        }
+        for (key, district) in [
+            (matched, Some(branch)),
+            (missing, Some(undefined)),
+            (unrestricted, None),
+        ] {
+            rules.projects.insert(
+                key.into(),
+                ProjectDef {
+                    cost: 100,
+                    district: district.map(Into::into),
+                    start_resource: (key == missing).then(|| ResourcePayment {
+                        resource: "iron".into(),
+                        amount: 1,
+                    }),
+                    ..Default::default()
+                },
+            );
+        }
+        let (mut sim, actor, city) = founded_city(rules);
+        let rules = &sim.rules;
+        let plot = sim
+            .game
+            .board
+            .neighbors(sim.game.cities.get(city).unwrap().plot)[0];
+        sim.game
+            .players
+            .get_mut(actor)
+            .unwrap()
+            .visible
+            .remove(&plot);
+        let district = sim.game.insert_district(District {
+            city,
+            plot,
+            ..Default::default()
+        });
+        sim.game
+            .cities
+            .get_mut(city)
+            .unwrap()
+            .districts
+            .push(district);
+        sim.game.board.get_mut(plot).unwrap().district = Some(district);
+        let compiled = DecisionRules::new(
+            rules,
+            UnitTypeNames::new(rules),
+            Domains::new(rules),
+            ResourceTypeNames::new(rules),
+            BuildingNames::new(rules),
+            ProjectNames::new(rules),
+            &sim.game.systems,
+        );
+        for (project, actual, status, pillaged, available) in [
+            (matched, branch, Complete, false, [true; 4]),
+            (matched, child, Complete, false, [true; 4]),
+            (matched, sibling, Complete, false, [false; 4]),
+            (matched, child, Complete, true, [false, false, true, true]),
+            (matched, child, Placed, false, [false, true, false, false]),
+            (matched, child, Placed, true, [false; 4]),
+            (missing, undefined, Complete, false, [false; 4]),
+            (unrestricted, undefined, Complete, false, [true; 4]),
+        ] {
+            let kind = sim.game.district_kind_for_key(actual);
+            let state = sim.game.districts.get_mut(district).unwrap();
+            state.kind = kind.clone();
+            state.construction = status;
+            state.pillaged = pillaged;
+            sim.game.cities.get_mut(city).unwrap().production = Some(Production::District {
+                kind,
+                plot,
+                layout: DistrictLayout::SinglePlot,
+            });
+            let catalog = ConstructionCatalog::new(&compiled);
+            let item = Production::Project(project.into());
+            for (method, allowed) in [Selection, Queue, QueuePromotion, Continue]
+                .into_iter()
+                .zip(available)
+            {
+                let expected = allowed
+                    .then_some(())
+                    .ok_or("project district missing".to_owned());
+                for catalog in [None, Some(&catalog)] {
+                    assert_eq!(
+                        truth_acquisition_assessment(
+                            rules, &sim.game, city, &item, method, catalog
+                        )
+                        .map(|_| ()),
+                        expected,
+                        "{project}, {actual}, {status:?}, pillaged {pillaged}",
+                    );
+                }
+            }
+
+            let standalone = PlayerView::new(rules, &sim.game).unwrap();
+            let managed = PlayerView::new(rules, &sim.game)
+                .unwrap()
+                .with_decision_rules(&compiled);
+            let command = select(city, item);
+            for view in [standalone, managed] {
+                assert_known(&view, &view.action_space().unwrap(), &command, available[0]);
+            }
         }
     }
 

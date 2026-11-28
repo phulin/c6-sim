@@ -238,6 +238,16 @@ impl CompiledInfrastructure {
         }
     }
 
+    pub(crate) fn matches_district(&self, kind: &DistrictKind, required: DistrictTypeId) -> bool {
+        let Some(actual) = kind.id_for(&self.district_names) else {
+            return false;
+        };
+        self.districts[actual.index()]
+            .ancestry
+            .as_ref()
+            .is_some_and(|facts| facts.ancestry.includes(actual, required))
+    }
+
     pub(crate) fn district_availability(
         &self,
         player: &Player,
@@ -272,21 +282,11 @@ impl CompiledBuildingAdmission<'_> {
     }
 
     pub(crate) fn matches_district(&self, kind: &DistrictKind) -> bool {
-        let Some(required) = self
-            .entry()
+        self.entry()
             .ancestry
             .as_ref()
             .and_then(|facts| facts.district)
-        else {
-            return false;
-        };
-        let Some(actual) = kind.id_for(&self.infrastructure.district_names) else {
-            return false;
-        };
-        self.infrastructure.districts[actual.index()]
-            .ancestry
-            .as_ref()
-            .is_some_and(|facts| facts.ancestry.includes(actual, required))
+            .is_some_and(|required| self.infrastructure.matches_district(kind, required))
     }
 
     pub(crate) fn has_other_family_member(&self, buildings: &BuildingInventory) -> bool {
