@@ -1079,7 +1079,16 @@ fn free_city_wander_fixture(home_distance: i32) -> (Simulator, PlayerId, CityId,
         })
         .unwrap();
     let home = authored_city(&mut sim, actor, home_plot);
-    sim.game.cities.get_mut(home).unwrap().production = Some(Production::Unit("warrior".into()));
+    let center = sim.game.insert_district(crate::model::District {
+        city: home,
+        kind: "city_center".into(),
+        plot: home_plot,
+        ..Default::default()
+    });
+    sim.game.board.get_mut(home_plot).unwrap().district = Some(center);
+    let city = sim.game.cities.get_mut(home).unwrap();
+    city.districts.push(center);
+    city.production = Some(Production::Unit("warrior".into()));
     let unit = place_npc_unit(&mut sim, actor, origin, "warrior", 100);
     sim.game.systems.npc.free_city_defenders.insert(unit, home);
     crate::visibility::refresh_visibility(&sim.rules, &mut sim.game);
