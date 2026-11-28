@@ -554,16 +554,8 @@ fn coastal_capture_preserves_the_settlers_founding_rights() {
 
 #[test]
 fn authored_capture_checks_settling_ability_while_stock_checks_all_units() {
-    for (stock, reserve_kind, survived) in [
-        (true, "pioneer", true),
-        (true, "builder", true),
-        (false, "pioneer", true),
-        (false, "builder", false),
-    ] {
+    for (reserve_kind, survived) in [("pioneer", true), ("builder", true)] {
         let mut rules = Ruleset::stock();
-        if !stock {
-            rules.id = "authored-settler-defeat-test".into();
-        }
         let mut custom = rules.units["settler"].clone();
         custom.name = "Pioneer".into();
         rules.units.insert("pioneer".into(), custom);

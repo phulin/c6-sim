@@ -154,8 +154,6 @@ fn cli_exposes_honest_catalog_and_validates_selected_rosters() {
             "false",
             "--turns",
             "2",
-            "--profile",
-            "gs",
             "--json",
         ])
         .output()

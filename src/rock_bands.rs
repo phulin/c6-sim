@@ -79,25 +79,9 @@ fn state_mut(game: &mut Game) -> &mut State {
 }
 /// Player-level price before discounts from a particular city.
 pub fn purchase_cost(rules: &Ruleset, game: &Game, actor: PlayerId) -> i32 {
-    if rules.id == crate::content::STOCK_RULESET_ID {
+    {
         return stock_purchase_cost(rules, game, actor, None).unwrap_or_default();
     }
-    let n = state(game)
-        .purchased
-        .get(&actor)
-        .copied()
-        .unwrap_or(0)
-        .min(100000);
-    let base = 60000i32.saturating_add(n as i32 * 10000);
-    let base = base
-        .saturating_mul(crate::environment::speed_percent(game).min(i32::MAX as u32) as i32)
-        / 100;
-    let base = (i64::from(base)
-        * i64::from((100 - crate::government::purchase_discount(rules, game, actor, true)).max(0))
-        / 100)
-        .clamp(0, i64::from(i32::MAX)) as i32;
-    (i64::from(base) * i64::from(100 - crate::congress::rock_purchase_discount(game, actor)) / 100)
-        as i32
 }
 
 fn stock_purchase_cost(
@@ -122,11 +106,7 @@ pub(crate) fn purchase_cost_in_city(
     actor: PlayerId,
     city: CityId,
 ) -> Option<i32> {
-    if rules.id == crate::content::STOCK_RULESET_ID {
-        stock_purchase_cost(rules, game, actor, Some(city))
-    } else {
-        Some(purchase_cost(rules, game, actor))
-    }
+    stock_purchase_cost(rules, game, actor, Some(city))
 }
 fn valid_name(name: &str) -> bool {
     !name.trim().is_empty() && name.chars().count() <= 80 && !name.chars().any(char::is_control)
@@ -172,9 +152,8 @@ pub fn venue(rules: &Ruleset, game: &Game, unit: UnitId) -> Option<Venue> {
 }
 
 fn venue_for(rules: &Ruleset, game: &Game, u: &Unit, b: &Band) -> Option<Venue> {
-    let stock = rules.id == crate::content::STOCK_RULESET_ID;
     let plot = game.board.get(u.plot)?;
-    if stock && !stock_concert_terrain(plot, || crate::geography::passable(game, u.plot)) {
+    if !stock_concert_terrain(plot, || crate::geography::passable(game, u.plot)) {
         return None;
     }
     let target = plot.owner?;
@@ -192,11 +171,7 @@ fn venue_for(rules: &Ruleset, game: &Game, u: &Unit, b: &Band) -> Option<Venue> 
         .iter()
         .find(|(_, c)| c.owner == target && c.territory.contains(&u.plot))
         .map(|(id, _)| id)?;
-    let (base_tourism, level_bonus) = if stock {
-        stock_venue_bonuses(game, u.plot, plot, b)?
-    } else {
-        authored_venue_bonuses(game, u.plot, plot, b)?
-    };
+    let (base_tourism, level_bonus) = { stock_venue_bonuses(game, u.plot, plot, b)? };
     Some(Venue {
         city,
         target,
@@ -311,109 +286,6 @@ fn stock_venue_bonuses(game: &Game, at: PlotId, plot: &Plot, band: &Band) -> Opt
     eligible.then_some((tourism, level))
 }
 
-fn authored_venue_bonuses(game: &Game, at: PlotId, plot: &Plot, band: &Band) -> Option<(i32, u8)> {
-    let has = |promotion| band.promotions.contains(&promotion);
-    let mut best = None;
-    let mut add = |tourism, levels| {
-        best = best.max(Some((tourism, levels)));
-    };
-    if plot
-        .wonder
-        .as_ref()
-        .is_some_and(|w| game.world.wonders.contains_key(w))
-    {
-        add(1000, u8::from(has(Promotion::AlbumCoverArt)));
-    }
-    if has(Promotion::MusicFestival) {
-        if game
-            .systems
-            .culture
-            .parks
-            .iter()
-            .any(|p| p.plots.contains(&at))
-        {
-            add(1000, 1);
-        }
-        if crate::geography::natural_wonder_at(game, at).is_some() {
-            add(1000, 1);
-        }
-    }
-    if seaside_resort_venue(plot, band)
-        && !crate::air::fallout_at(game, at)
-        && !crate::environment::flood_at(game, at)
-    {
-        add(500, 1);
-    }
-    if let Some(d) = plot
-        .district
-        .and_then(|d| game.districts.get(d))
-        .filter(|d| !d.pillaged)
-    {
-        let has_building = |keys: &[&str]| keys.iter().any(|k| d.building_operational(k));
-        let level = match d.kind {
-            DistrictKind::TheaterSquare if has(Promotion::GlamRock) => 2,
-            DistrictKind::EntertainmentComplex if has(Promotion::ArenaRock) => 2,
-            DistrictKind::WaterPark if has(Promotion::ReggaeRock) => 2,
-            _ => 0,
-        };
-        let (low, high) = match d.kind {
-            DistrictKind::TheaterSquare => (
-                has_building(&["amphitheater", "marae"]),
-                has_building(&["broadcast_center", "film_studio"]),
-            ),
-            DistrictKind::EntertainmentComplex => (
-                has_building(&["arena", "tlachtli"]),
-                has_building(&["stadium"]),
-            ),
-            DistrictKind::WaterPark => (
-                has_building(&["ferris_wheel"]),
-                has_building(&["aquatics_center"]),
-            ),
-            _ => (false, false),
-        };
-        if low || high {
-            add(
-                if high {
-                    750 + if low { 250 } else { 0 }
-                } else {
-                    250
-                },
-                level,
-            );
-        }
-        if d.kind == DistrictKind::Campus {
-            let university = has_building(&["university", "madrasa", "navigation_school"]);
-            if university || has(Promotion::SpaceRock) {
-                add(
-                    if university && has(Promotion::SpaceRock) {
-                        1000
-                    } else {
-                        500
-                    },
-                    u8::from(has(Promotion::SpaceRock)),
-                );
-            }
-        }
-        if d.kind == DistrictKind::Harbor {
-            let shipyard = has_building(&["shipyard"]);
-            if shipyard || has(Promotion::SurfBand) {
-                add(
-                    if shipyard && has(Promotion::SurfBand) {
-                        1000
-                    } else {
-                        500
-                    },
-                    u8::from(has(Promotion::SurfBand)),
-                );
-            }
-        }
-        if d.kind == DistrictKind::Spaceport && has(Promotion::SpaceRock) {
-            add(500, 1);
-        }
-    }
-    best
-}
-
 pub fn validate(
     rules: &Ruleset,
     game: &Game,
@@ -433,7 +305,6 @@ enum Operation {
         name: String,
         cost: i32,
         plot: PlotId,
-        authored_count: Option<u32>,
     },
     Name {
         unit: UnitId,
@@ -474,26 +345,12 @@ pub(crate) fn prepare(
             if !p.faith.can_afford(cost) {
                 return Err(unmet.into());
             }
-            let authored_count = if rules.id == crate::content::STOCK_RULESET_ID {
-                None
-            } else {
-                Some(
-                    band_state
-                        .purchased
-                        .get(&actor)
-                        .copied()
-                        .unwrap_or_default()
-                        .checked_add(1)
-                        .ok_or(unmet)?,
-                )
-            };
             let plot =
                 crate::query::deployment_plot(rules, game, *city, "rock_band").ok_or(unmet)?;
             Operation::Purchase {
                 name: name.clone(),
                 cost,
                 plot,
-                authored_count,
             }
         }
         Command::Name { unit, name }
@@ -555,7 +412,7 @@ pub(crate) fn promotion_choices<'a>(
     })
 }
 
-fn concert_readiness(rules: &Ruleset, unit: &Unit, band: &Band) -> Result<(), &'static str> {
+fn concert_readiness(_rules: &Ruleset, unit: &Unit, band: &Band) -> Result<(), &'static str> {
     if unit.kind != "rock_band" || band.owner != unit.owner {
         return Err("owned Rock Band required");
     }
@@ -564,9 +421,6 @@ fn concert_readiness(rules: &Ruleset, unit: &Unit, band: &Band) -> Result<(), &'
     }
     if !valid_name(&band.name) {
         return Err("Rock Band needs a name before performing");
-    }
-    if rules.id != crate::content::STOCK_RULESET_ID && !band.offered.is_empty() {
-        return Err("Rock Band has a pending promotion");
     }
     if band.performed.contains(&unit.plot) {
         return Err("Rock Band has already performed on this tile");
@@ -589,23 +443,7 @@ fn previous_selections(bands: &State, actor: PlayerId) -> BTreeMap<Promotion, u3
 }
 
 fn offer(rules: &Ruleset, game: &mut Game, actor: PlayerId, unit: UnitId) {
-    let offered = if rules.id != crate::content::STOCK_RULESET_ID {
-        let band = &state(game).bands[&unit];
-        let mut available: Vec<_> = PROMOTIONS
-            .into_iter()
-            .filter(|p| !band.promotions.contains(p))
-            .collect();
-        for i in 0..3.min(available.len()) {
-            let j = i + game
-                .rng
-                .gameplay
-                .below((available.len() - i) as u32)
-                .unwrap() as usize;
-            available.swap(i, j);
-        }
-        available.truncate(3);
-        available
-    } else if crate::ordinary_content::all_rock_band_promotions(rules, game, actor) {
+    let offered = if crate::ordinary_content::all_rock_band_promotions(rules, game, actor) {
         PROMOTIONS.to_vec()
     } else {
         let counts = previous_selections(state(game), actor);
@@ -645,27 +483,6 @@ pub fn performance_stars(rng: &mut crate::rng::Rng, level: u8) -> u8 {
     for (i, n) in weights.into_iter().enumerate() {
         if draw < n {
             return 6 - i as u8;
-        }
-        draw -= n;
-    }
-    unreachable!("concert draw must fall inside a result bucket")
-}
-
-fn authored_performance_stars(rng: &mut crate::rng::Rng, level: u8) -> u8 {
-    // Legacy rounded public table in ascending star order.
-    const WEIGHTS: [[u32; 6]; 6] = [
-        [184, 265, 265, 184, 82, 20],
-        [121, 223, 262, 223, 121, 49],
-        [76, 170, 245, 245, 170, 94],
-        [42, 116, 214, 251, 214, 163],
-        [19, 74, 167, 241, 241, 259],
-        [5, 42, 116, 213, 250, 375],
-    ];
-    let weights = WEIGHTS[(level.clamp(1, 6) - 1) as usize];
-    let mut draw = rng.below(weights.iter().sum()).unwrap();
-    for (i, n) in weights.into_iter().enumerate() {
-        if draw < n {
-            return i as u8 + 1;
         }
         draw -= n;
     }
@@ -722,7 +539,7 @@ fn settle_tourism(
     } else {
         BTreeSet::new()
     };
-    if rules.id == crate::content::STOCK_RULESET_ID {
+    {
         let sales = i128::from(band.album_sales) + i128::from(player_sales);
         let mut tourism =
             i128::from(venue.base_tourism) * (100 + i128::from(result_percent) + sales) / 100;
@@ -743,29 +560,6 @@ fn settle_tourism(
         }
         return venue_tourism;
     }
-    let sales = band.album_sales.saturating_add(player_sales);
-    let amount =
-        i64::from(venue.base_tourism) * (100 + i64::from(result_percent) + i64::from(sales));
-    let mut pressure = vec![(venue.target, amount)];
-    let mut venue_tourism = amount;
-    let peace_bonus = (i128::from(amount) * i128::from(peace_percent) / 100)
-        .clamp(0, i128::from(i64::MAX)) as i64;
-    if peace_bonus > 0 {
-        for (target, _) in game.players.iter().filter(|(id, p)| {
-            *id != actor
-                && p.alive
-                && p.kind == PlayerKind::Major
-                && !crate::systems::is_at_war(game, actor, *id)
-        }) {
-            pressure.push((target, peace_bonus));
-            if target == venue.target {
-                venue_tourism = venue_tourism.saturating_add(peace_bonus);
-            }
-        }
-    }
-    pressure.extend(targets.into_iter().map(|target| (target, amount / 2)));
-    culture::accrue_tourism_batch(game, actor, pressure);
-    venue_tourism
 }
 
 /// Apply a checked Rock Band command or report its rejection without changing the game.
@@ -779,12 +573,7 @@ pub fn apply(rules: &Ruleset, game: &mut Game, actor: PlayerId, cmd: Command) ->
 pub(crate) fn apply_plan(rules: &Ruleset, game: &mut Game, plan: Plan) -> Vec<String> {
     let Plan { actor, operation } = plan;
     match operation {
-        Operation::Purchase {
-            name,
-            cost,
-            plot,
-            authored_count,
-        } => {
+        Operation::Purchase { name, cost, plot } => {
             crate::formation_production::pricing::record_city_unit(rules, game, actor, "rock_band");
             let unit = crate::lifecycle::create_unit(
                 rules,
@@ -800,9 +589,6 @@ pub(crate) fn apply_plan(rules: &Ruleset, game: &mut Game, plan: Plan) -> Vec<St
             );
             let p = game.players.get_mut(actor).unwrap();
             p.faith.spend(cost);
-            if let Some(count) = authored_count {
-                state_mut(game).purchased.insert(actor, count);
-            }
             state_mut(game).bands.insert(
                 unit,
                 Band {
@@ -820,7 +606,7 @@ pub(crate) fn apply_plan(rules: &Ruleset, game: &mut Game, plan: Plan) -> Vec<St
         }
         Operation::Name { unit, name } => state_mut(game).bands.get_mut(&unit).unwrap().name = name,
         Operation::Promote { unit, promotion } => {
-            if rules.id == crate::content::STOCK_RULESET_ID {
+            {
                 let mut counts = previous_selections(state(game), actor);
                 let count = counts.entry(promotion).or_default();
                 *count = count.saturating_add(1);
@@ -842,12 +628,8 @@ pub(crate) fn apply_plan(rules: &Ruleset, game: &mut Game, plan: Plan) -> Vec<St
         } => {
             let b = state(game).bands[&unit].clone();
             let effective_level = b.level.saturating_add(v.level_bonus);
-            let stock = rules.id == crate::content::STOCK_RULESET_ID;
-            let stars = if stock {
-                performance_stars(&mut game.rng.gameplay, effective_level)
-            } else {
-                authored_performance_stars(&mut game.rng.gameplay, effective_level)
-            };
+
+            let stars = { performance_stars(&mut game.rng.gameplay, effective_level) };
             let (sales, bomb) = match stars {
                 1 => (0, -25),
                 2 => (0, 100),
@@ -859,30 +641,22 @@ pub(crate) fn apply_plan(rules: &Ruleset, game: &mut Game, plan: Plan) -> Vec<St
             let venue_tourism = settle_tourism(rules, game, &b, plot, v, bomb);
             if b.promotions.contains(&Promotion::PopStar) {
                 let p = game.players.get_mut(actor).unwrap();
-                if stock {
+                {
                     let gold = ((venue_tourism / 400) * 100).min(i64::from(i32::MAX)) as i32;
                     p.gold.add_cents(i64::from(gold));
-                } else {
-                    p.add_generated_gold_saturating(
-                        (venue_tourism / 4).min(i64::from(i32::MAX)) as i32
-                    );
                 }
             }
             if b.promotions.contains(&Promotion::Indie) {
-                if stock {
+                {
                     crate::diplomacy::change_loyalty_directly(game, v.city, -40);
-                } else {
-                    crate::diplomacy::change_loyalty(rules, game, v.city, -40);
                 }
             }
             if b.promotions.contains(&Promotion::ReligiousRock) {
-                if stock {
+                {
                     crate::religion::religious_rock_pressure(game, actor, v.city);
-                } else if let Some(religion) = game.players.get(actor).unwrap().religion {
-                    crate::religion::force_majority_by(game, actor, v.city, religion);
                 }
             }
-            if stock {
+            {
                 crate::environment::rock_band_concert_moment(game, actor);
             }
             let retired = stars <= 2;
@@ -898,7 +672,7 @@ pub(crate) fn apply_plan(rules: &Ruleset, game: &mut Game, plan: Plan) -> Vec<St
             };
             state_mut(game).concerts.push(concert);
             if retired {
-                if stock && !state(game).promotion_selection_counts.contains_key(&actor) {
+                if !state(game).promotion_selection_counts.contains_key(&actor) {
                     let counts = previous_selections(state(game), actor);
                     if !counts.is_empty() {
                         state_mut(game)

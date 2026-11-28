@@ -5,7 +5,6 @@ use super::city_state_assault::{
     finish_approach_evaluation, store_rally_hold,
 };
 use crate::{
-    content::STOCK_RULESET_ID,
     ids::{PlayerId, PlotId, UnitId},
     model::Game,
     query::movement::observed::Facts,
@@ -117,9 +116,6 @@ pub(crate) fn evaluate(
     owner: PlayerId,
     teams: &[ApproachTeam<'_>],
 ) -> Option<ApproachDecision> {
-    if rules.id != STOCK_RULESET_ID || game.ruleset_id != STOCK_RULESET_ID {
-        return None;
-    }
     let started = begin_approach_evaluation(game, owner)?;
     let assault = game.systems.npc.city_state_assaults.active(owner)?;
     let mut holds = assault.approach_holds.clone();

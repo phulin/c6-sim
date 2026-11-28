@@ -539,7 +539,6 @@ fn stock_harvest_uses_the_owning_city_before_nearest_city_and_uses_owner_order_f
         rules: sim.rules.clone(),
         game: sim.game.clone(),
     };
-    Arc::make_mut(&mut authored.rules).id = "authored-harvest".into();
     authored
         .game
         .cities
@@ -597,7 +596,6 @@ fn stock_harvest_automatically_resolves_omitted_city_and_reads_legacy_commands()
         rules: explicit.rules.clone(),
         game: explicit.game.clone(),
     };
-    Arc::make_mut(&mut authored.rules).id = "authored-harvest".into();
     assert_rejected(&mut authored, actor, automatic.clone());
 
     let snapshot = explicit.snapshot_json().unwrap();
@@ -1066,13 +1064,10 @@ fn removing_an_airstrip_settles_based_aircraft_for_each_rules_profile() {
         model::UnitActivity,
     };
 
-    for (stock, capital_occupied) in [(true, false), (true, true), (false, false), (false, true)] {
+    for capital_occupied in [false, true] {
         let mut rules = Ruleset::stock();
-        if !stock {
-            rules.id = "authored-airfield".into();
-        }
         let (mut sim, actor, capital, builder, plot) = fixture_with_rules("rice", rules);
-        let evacuates = !stock && !capital_occupied;
+
         let center = sim.game.cities.get(capital).unwrap().plot;
         sim.game.board.get_mut(plot).unwrap().improvement = Some(Improvement {
             kind: "airstrip".into(),
@@ -1098,7 +1093,7 @@ fn removing_an_airstrip_settles_based_aircraft_for_each_rules_profile() {
         };
         let aircraft = add_aircraft(plot, Base::Airstrip(plot));
         let capital_aircraft = capital_occupied.then(|| add_aircraft(center, Base::City(capital)));
-        let patrol = stock.then(|| add_aircraft(center, Base::Airstrip(plot)));
+        let patrol = Some(add_aircraft(center, Base::Airstrip(plot)));
         if let Some(id) = patrol {
             sim.game.systems.air.aircraft.get_mut(&id).unwrap().patrol = Some(center);
             sim.game.units.get_mut(id).unwrap().activity = UnitActivity::Attacked;
@@ -1124,7 +1119,7 @@ fn removing_an_airstrip_settles_based_aircraft_for_each_rules_profile() {
         assert!(!air::can_deploy(&sim.rules, &sim.game, actor, plot));
         assert_eq!(
             air::can_deploy(&sim.rules, &sim.game, actor, center),
-            stock && !capital_occupied
+            true && !capital_occupied
         );
         assert_eq!(
             sim.game
@@ -1134,10 +1129,10 @@ fn removing_an_airstrip_settles_based_aircraft_for_each_rules_profile() {
                 .values()
                 .filter(|a| a.base == Base::Airstrip(plot))
                 .count(),
-            if stock { 2 } else { 0 }
+            if true { 2 } else { 0 }
         );
 
-        if stock {
+        {
             for (id, expected_plot, activity) in [
                 (aircraft, plot, UnitActivity::Idle),
                 (patrol.unwrap(), center, UnitActivity::Attacked),
@@ -1147,29 +1142,6 @@ fn removing_an_airstrip_settles_based_aircraft_for_each_rules_profile() {
                 assert_eq!(unit.movement, MovementPoints::from_whole(4));
             }
             assert_eq!(sim.game.players.get(actor).unwrap().units, before_roster);
-        } else if !evacuates {
-            assert!(!sim.game.units.contains(aircraft));
-            assert!(!sim.game.systems.air.aircraft.contains_key(&aircraft));
-            assert!(!sim.game.systems.tactics.units.contains_key(&aircraft));
-            let mut expected_roster = before_roster;
-            expected_roster.retain(|id| *id != aircraft);
-            assert_eq!(sim.game.players.get(actor).unwrap().units, expected_roster);
-        } else {
-            let evacuated = sim.game.units.get(aircraft).unwrap();
-            assert_eq!(evacuated.owner, actor);
-            assert_eq!(evacuated.plot, center);
-            assert_eq!(evacuated.hp, 100);
-            assert_eq!(evacuated.movement, MovementPoints::ZERO);
-            assert_eq!(evacuated.activity, UnitActivity::Active);
-            assert_eq!(sim.game.players.get(actor).unwrap().units, before_roster);
-            assert!(sim.game.systems.tactics.units.contains_key(&aircraft));
-            assert_eq!(
-                sim.game.systems.air.aircraft[&aircraft],
-                Aircraft {
-                    base: Base::City(capital),
-                    patrol: None
-                }
-            );
         }
         if let Some(capital_aircraft) = capital_aircraft {
             let survivor = sim.game.units.get(capital_aircraft).unwrap();
@@ -1192,15 +1164,15 @@ fn removing_an_airstrip_settles_based_aircraft_for_each_rules_profile() {
                 .values()
                 .filter(|a| a.base == Base::City(capital))
                 .count(),
-            usize::from(capital_occupied || evacuates)
+            usize::from(capital_occupied || false)
         );
         air::validate_state(&sim.rules, &sim.game).unwrap();
         let snapshot = sim.snapshot_json().unwrap();
         let mut loaded = Simulator::from_snapshot_json(sim.rules.clone(), &snapshot).unwrap();
         assert_eq!(loaded.snapshot_json().unwrap(), snapshot);
         assert_eq!(loaded.game.rng, before_rng);
-        assert_eq!(loaded.game.units.contains(aircraft), stock || evacuates);
-        if stock && !capital_occupied {
+        assert_eq!(loaded.game.units.contains(aircraft), true || false);
+        if !capital_occupied {
             loaded
                 .execute(
                     actor,
@@ -1223,20 +1195,13 @@ fn removing_an_airstrip_settles_based_aircraft_for_each_rules_profile() {
 mod government_fixture;
 #[test]
 fn stock_gold_harvest_bypasses_anarchy_income_suppression() {
-    for stock in [true, false] {
+    {
         let (mut sim, actor, city, builder, plot) = fixture("copper");
-        if !stock {
-            Arc::make_mut(&mut sim.rules).id = "authored-harvest".into();
-        }
         government_fixture::enter(&sim.rules, &mut sim.game, actor);
         let gold = sim.game.players.get(actor).unwrap().gold.cents();
         let rng = sim.game.rng.clone();
         let charges = sim.game.units.get(builder).unwrap().charges;
-        let expected = if stock {
-            amount(&sim, actor, "copper")
-        } else {
-            0
-        };
+        let expected = { amount(&sim, actor, "copper") };
         sim.execute(actor, command(builder, city)).unwrap();
         assert_eq!(
             sim.game.players.get(actor).unwrap().gold.cents(),

@@ -86,23 +86,13 @@ pub(crate) fn assess(
     } else if crate::geography::natural_wonder_at(game, u.plot).is_some() {
         Some(Blocker::NaturalWonder)
     } else if let Some(tile) = game.board.get(u.plot) {
-        let stock = rules.id == crate::content::STOCK_RULESET_ID;
-        if !stock && crate::air::fallout_at(game, u.plot) {
-            Some(Blocker::Fallout)
-        } else if tile.feature.is_some_and(Feature::is_fire_affected) {
+        if tile.feature.is_some_and(Feature::is_fire_affected) {
             Some(Blocker::ForestFire)
-        } else if !stock
-            && tile
-                .feature
-                .is_some_and(|f| !crate::congress::feature_clear_allowed(game, f))
-        {
-            Some(Blocker::FeatureClearingBanned)
         } else if matches!(
             tile.terrain,
             Terrain::Mountain | Terrain::Ocean | Terrain::Coast
         ) || district_site(game, u.plot, tile)
-            || (stock && tile.feature == Some(Feature::Oasis))
-            || (!stock && crate::culture::protected_plot(game, u.plot))
+            || (tile.feature == Some(Feature::Oasis))
             || tile.owner.is_some_and(|owner| owner != actor)
         {
             Some(Blocker::InvalidLocation)

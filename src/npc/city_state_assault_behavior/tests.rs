@@ -4,7 +4,7 @@ use crate::{
     Command, Simulator,
     geography::map_regions::{Area, AreaId, MapRegion, MapRegionId, Partition},
     hex::Board,
-    ids::CityId,
+    ids::{CityId, PlotId},
     model::{City, District, Plot, StandingOrder, UnitStore},
     npc::{
         city_state_assault::{self, AssaultStage},

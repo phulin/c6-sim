@@ -1,7 +1,6 @@
 //! Trusted city observations used by stock City-State City Assault.
 use crate::{
     capital,
-    content::STOCK_RULESET_ID,
     ids::{CityId, DistrictId, PlayerId, PlotId},
     model::{Game, Player, PlayerKind, ResourceKind, WonderKind},
     query,
@@ -295,10 +294,10 @@ impl ObserverKnowledge {
     }
 }
 
-fn observer<'a>(rules: &Ruleset, game: &'a Game, actor: PlayerId) -> Option<&'a Player> {
-    game.players.get(actor).filter(|player| {
-        rules.id == STOCK_RULESET_ID && player.alive && player.kind == PlayerKind::CityState
-    })
+fn observer<'a>(_rules: &Ruleset, game: &'a Game, actor: PlayerId) -> Option<&'a Player> {
+    game.players
+        .get(actor)
+        .filter(|player| player.alive && player.kind == PlayerKind::CityState)
 }
 
 /// Accept a district reveal after its sight is published, in the caller's order.

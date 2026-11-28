@@ -602,12 +602,8 @@ pub(crate) struct CityYieldFacts {
 }
 
 impl CityYieldFacts {
-    pub(crate) fn border_culture(&self, rules: &Ruleset) -> BorderCulture {
-        if crate::city_economy::uses_stored_workforce(rules) {
-            BorderCulture::from_raw_q8(i64::from(self.stock_culture_q8))
-        } else {
-            BorderCulture::from_hundredths(self.yields.culture)
-        }
+    pub(crate) fn border_culture(&self, _rules: &Ruleset) -> BorderCulture {
+        BorderCulture::from_raw_q8(i64::from(self.stock_culture_q8))
     }
 }
 
@@ -639,9 +635,6 @@ pub(crate) fn city_build_base_yields(
     game: &Game,
     id: CityId,
 ) -> Option<CityBuildBaseYields> {
-    if rules.id != crate::content::STOCK_RULESET_ID {
-        return None;
-    }
     let city = game.cities.get(id)?;
     let mut inputs = city_yield_inputs(
         rules,
@@ -785,38 +778,6 @@ impl<'r> CitySettlementQueries<'r> {
         let context = self.context(game, cities, city, None);
         city_yields_inner(rules, game, id, city, context, false).border_culture(rules)
     }
-
-    /// Revalue the opening workforce and all city Food sources after Production.
-    pub(crate) fn city_food_with_jobs(
-        &self,
-        rules: &Ruleset,
-        game: &Game,
-        cities: &[CityId],
-        id: CityId,
-        jobs: &CityJobs,
-    ) -> i32 {
-        let city = game.cities.get(id).expect("settling city exists");
-        let context = self.context(game, cities, city, None);
-        let inputs = city_yield_inputs(rules, game, id, city, context, CityYieldScope::Food);
-        let yields = jobs.revalue(rules, game, id, city.population, &inputs);
-        inputs.food_projection(rules, game, id)(yields.food, yields.production)
-    }
-
-    /// Revalue the opening workforce and current city Culture sources for borders.
-    pub(crate) fn city_border_culture_with_jobs(
-        &self,
-        rules: &Ruleset,
-        game: &Game,
-        cities: &[CityId],
-        id: CityId,
-        jobs: &CityJobs,
-    ) -> BorderCulture {
-        let city = game.cities.get(id).expect("settling city exists");
-        let context = self.context(game, cities, city, None);
-        let inputs = city_yield_inputs(rules, game, id, city, context, CityYieldScope::All);
-        let yields = jobs.revalue(rules, game, id, city.population, &inputs);
-        BorderCulture::from_hundredths(inputs.finish(rules, game, id, yields).0.culture)
-    }
 }
 
 #[derive(Default)]
@@ -832,7 +793,7 @@ pub(crate) fn owner_gold_maintenance(rules: &Ruleset, game: &Game, owner: Player
     let Some(player) = game
         .players
         .get(owner)
-        .filter(|p| p.kind.uses_gold_budget_in(&rules.id))
+        .filter(|p| p.kind.uses_gold_budget())
     else {
         return 0;
     };
@@ -1090,8 +1051,8 @@ impl<'a> CityYieldInputs<'a> {
         for &addition in &self.additions.0 {
             y += addition;
         }
-        let stock = rules.id == crate::content::STOCK_RULESET_ID;
-        let include_stock_yields = stock && !matches!(scope, CityYieldScope::Food);
+
+        let include_stock_yields = !matches!(scope, CityYieldScope::Food);
         let city_build = matches!(scope, CityYieldScope::CityBuild);
         let unscaled_production = y.production;
         let unscaled_gold = y.gold;
@@ -1099,7 +1060,7 @@ impl<'a> CityYieldInputs<'a> {
         let unscaled_science = y.science;
         let unscaled_culture = y.culture;
         y = apply_yield_percent(y, self.percent);
-        if stock {
+        {
             // Keep diplomacy flat additions separate from the yields
             // entering the combined stock percentage.
             y.gold = 0;
@@ -1108,8 +1069,7 @@ impl<'a> CityYieldInputs<'a> {
             y.culture = 0;
         }
         let base_production = y.production;
-        let (y, diplomacy) =
-            crate::diplomacy::modify_city_yields_for_build(rules, game, id, y, stock);
+        let (y, diplomacy) = crate::diplomacy::modify_city_yields_for_build(rules, game, id, y);
         let envoy_production = diplomacy.envoy_production;
         let after_diplomacy = y.production;
         let stock_yields = if include_stock_yields {
@@ -1174,7 +1134,7 @@ impl<'a> CityYieldInputs<'a> {
         y.production = apply_percent(y.production, self.difficulty_production_percent);
         // Source definitions and flat yield providers still expose hundredths.
         // Convert that base once, then keep native work through each city-wide stage.
-        let production = if stock {
+        let production = {
             let calculate = |flat: i32, typed_percent: i32| {
                 let base =
                     ProductionWork::from_stock_source(unscaled_production.saturating_add(flat))
@@ -1216,8 +1176,6 @@ impl<'a> CityYieldInputs<'a> {
             };
             y.production = category.hundredths();
             BuildProduction { category, generic }
-        } else {
-            BuildProduction::authored(y.production)
         };
         if include_stock_yields {
             y.gold = crate::model::stock_q8_to_cents(stock_yields.gold_q8);
@@ -1237,14 +1195,14 @@ impl<'a> CityYieldInputs<'a> {
     ) -> (Yields, BuildProduction, StockCityYields) {
         let (mut y, mut build_production, mut stock_yields) =
             self.before_projects(rules, game, id, y, CityYieldScope::All);
-        let stock = rules.id == crate::content::STOCK_RULESET_ID;
+
         if let Some(project) = self.project {
             if let Some(process) = project.process {
                 match process {
                     ProjectProcess::Food => {
                         y.food += production_yield(rules, game, id, y.production) / 2;
                     }
-                    ProjectProcess::Faith if stock => {
+                    ProjectProcess::Faith => {
                         let amount = stock_production_work_rate(rules, game, id)
                             .apply(build_production.category)
                             .raw_q8()
@@ -1255,36 +1213,24 @@ impl<'a> CityYieldInputs<'a> {
                             as i32;
                         y.faith = crate::model::stock_q8_to_cents(stock_yields.faith_q8);
                     }
-                    ProjectProcess::Faith => {
-                        y.faith += production_yield(rules, game, id, y.production) / 2;
-                    }
+
                     ProjectProcess::Gold => {
                         let production = production_yield(rules, game, id, y.production);
-                        if stock {
+                        {
                             let credit = crate::model::stock_q8_from_cents(i64::from(production));
                             stock_yields.gold_q8 = (i64::from(stock_yields.gold_q8) + credit)
                                 .clamp(i64::from(i32::MIN), i64::from(i32::MAX))
                                 as i32;
                             y.gold = crate::model::stock_q8_to_cents(stock_yields.gold_q8);
-                        } else {
-                            y.gold += production;
                         }
                     }
                 }
                 y.production = 0;
                 build_production = BuildProduction::default();
-            } else if !stock {
-                y += crate::production::district_projects::recurring_yield(
-                    rules,
-                    game,
-                    id,
-                    project,
-                    y.production,
-                );
             }
         }
         let final_yields = crate::civilization::complete::final_city_yields(rules, game, id, y);
-        if stock {
+        {
             let apply_conversion = |raw, before, after| {
                 let conversion =
                     crate::model::stock_q8_from_cents(i64::from(after) - i64::from(before));
@@ -1381,8 +1327,8 @@ fn city_yield_inputs<'a>(
         };
     }
     let mut additions = CityYieldAdditions::default();
-    let stock = rules.id == crate::content::STOCK_RULESET_ID;
-    let stock_yields = stock && all_yields;
+
+    let stock_yields = all_yields;
     let (project_gold_q8, project_faith_q8, mut science_base_q8, mut culture_base_q8) =
         if stock_yields {
             let stored = |yield_kind| {
@@ -1404,8 +1350,6 @@ fn city_yield_inputs<'a>(
         let population = i64::from(c.population);
         science_base_q8 = science_base_q8.saturating_add(population * 50 * 256 / 100);
         culture_base_q8 = culture_base_q8.saturating_add(population * 30 * 256 / 100);
-    } else if !stock && all_yields {
-        additions += crate::city_economy::population_yields(c.population);
     }
     for id in &c.districts {
         let Some(d) = game.districts.get(*id) else {
@@ -1837,19 +1781,13 @@ pub(crate) fn remaining_movement(
     let Some(unit) = game.units.get(id) else {
         return crate::MovementPoints::ZERO;
     };
-    if rules.id == crate::content::STOCK_RULESET_ID
-        && let Some(group) = crate::tactics::active_escort(rules, game, id)
-    {
+    if let Some(group) = crate::tactics::active_escort(rules, game, id) {
         return group.movement_allowance(rules, game, |member| {
             let unit = game.units.get(member).unwrap();
             effective_personal_movement(rules, game, member, unit, unit.movement)
         });
     }
-    if rules.id == crate::content::STOCK_RULESET_ID {
-        effective_personal_movement(rules, game, id, unit, unit.movement)
-    } else {
-        unit.movement
-    }
+    effective_personal_movement(rules, game, id, unit, unit.movement)
 }
 
 fn effective_personal_movement(
@@ -1867,15 +1805,14 @@ fn effective_personal_movement(
 }
 
 fn attack_ended_movement(rules: &Ruleset, game: &Game, id: UnitId, unit: &Unit) -> bool {
-    let stock_military = rules.id == crate::content::STOCK_RULESET_ID
-        && rules.units.get_kind(&unit.kind).is_some_and(|definition| {
-            definition.domain != Domain::Air
-                && !definition.attack_modes.is_empty()
-                && !matches!(
-                    definition.class,
-                    UnitClass::Civilian | UnitClass::Religious | UnitClass::Support
-                )
-        });
+    let stock_military = rules.units.get_kind(&unit.kind).is_some_and(|definition| {
+        definition.domain != Domain::Air
+            && !definition.attack_modes.is_empty()
+            && !matches!(
+                definition.class,
+                UnitClass::Civilian | UnitClass::Religious | UnitClass::Support
+            )
+    });
     let attacked = if stock_military {
         unit.attacks_remaining < crate::tactics::attacks_per_turn(game, id)
     } else {
@@ -1886,16 +1823,13 @@ fn attack_ended_movement(rules: &Ruleset, game: &Game, id: UnitId, unit: &Unit) 
 
 /// Capture only the participants affected by a formation-changing operation.
 pub(crate) fn escort_allowances(
-    rules: &Ruleset,
-    game: &Game,
-    id: UnitId,
+    _rules: &Ruleset,
+    _game: &Game,
+    _id: UnitId,
 ) -> Vec<(UnitId, crate::MovementPoints)> {
-    if rules.id == crate::content::STOCK_RULESET_ID {
+    {
         return Vec::new();
     }
-    crate::tactics::movement_participants(game, id)
-        .filter_map(|member| unit_stats(rules, game, member).map(|s| (member, s.movement)))
-        .collect()
 }
 
 /// Preserve movement already spent and historical activation allowances. Empty
@@ -2078,17 +2012,13 @@ pub(crate) fn stock_route_base_movement(
 }
 
 fn base_unit_movement(
-    rules: &Ruleset,
+    _rules: &Ruleset,
     game: &Game,
     owner: &Player,
     unit: &Unit,
     definition: &UnitDef,
 ) -> i32 {
-    if rules.id == crate::content::STOCK_RULESET_ID
-        && unit.embarked
-        && definition.domain == Domain::Land
-        && !definition.can_fight_while_embarked
-    {
+    if unit.embarked && definition.domain == Domain::Land && !definition.can_fight_while_embarked {
         stock_embarked_base(game, unit.owner, owner)
     } else {
         definition.movement
@@ -2175,10 +2105,7 @@ impl FixedMovementBonuses {
         movement: i32,
         (tile, emergency_bonus): (Option<&Plot>, i32),
     ) -> crate::MovementPoints {
-        let naval_bonus = if rules.id == crate::content::STOCK_RULESET_ID
-            && unit.embarked
-            && definition.domain == Domain::Land
-        {
+        let naval_bonus = if unit.embarked && definition.domain == Domain::Land {
             0
         } else {
             crate::environment::naval_movement_bonus_for(rules, game, unit)
@@ -2317,8 +2244,7 @@ pub(crate) fn movement_capabilities_for_unit(
     access: bool,
 ) -> Option<MovementCapabilities> {
     let player = game.players.get(unit.owner)?;
-    if rules.id == crate::content::STOCK_RULESET_ID
-        && definition.domain == Domain::Land
+    if definition.domain == Domain::Land
         && crate::tactics::capturable_civilian_kind(rules, &unit.kind)
     {
         let previous_owner =
@@ -2411,15 +2337,12 @@ pub fn terrain_entry_allowed_with_passage(
 }
 
 pub(crate) fn terrain_entry_allowed_with_naval_access(
-    rules: &Ruleset,
+    _rules: &Ruleset,
     capabilities: &MovementCapabilities,
     plot: &Plot,
     naval_access: bool,
 ) -> bool {
-    if rules.id == crate::content::STOCK_RULESET_ID
-        && capabilities.domain == Domain::Sea
-        && !is_water(plot)
-    {
+    if capabilities.domain == Domain::Sea && !is_water(plot) {
         return naval_access
             && plot.terrain != Terrain::Mountain
             && plot.feature != Some(Feature::Ice);
@@ -2753,16 +2676,10 @@ fn assess_entry_for(
     }) {
         return Entry::Known(Landing::Blocked);
     }
-    let fortification_blocks_entry = if rules.id == crate::content::STOCK_RULESET_ID {
-        movement::stock_neutral_defensive_district_blocks_entry(rules, game, u.owner, to, p)
-    } else {
-        crate::fortifications::blocks_entry(game, u.owner, to)
-    };
+    let fortification_blocks_entry =
+        { movement::stock_neutral_defensive_district_blocks_entry(rules, game, u.owner, to, p) };
     let capabilities = movement_capabilities(rules, game, id);
     if crate::cliffs::blocked_for(rules, game, u, to)
-        || rules.id != crate::content::STOCK_RULESET_ID
-            && d.domain == Domain::Sea
-            && !crate::canals::naval_edge(rules, game, u.plot, to)
         || !crate::geography::passable(game, to)
         || fortification_blocks_entry
         || p.city
@@ -3417,38 +3334,25 @@ fn stock_trader_usage<'a>(
     usage
 }
 
-enum TraderRecruitmentUsage<'a> {
-    Stock(BTreeMap<&'a str, StockTraderUsage>),
-    Authored(usize),
-}
-
 struct TraderRecruitmentCapacity<'a> {
     slots: usize,
-    usage: TraderRecruitmentUsage<'a>,
+    usage: BTreeMap<&'a str, StockTraderUsage>,
 }
 
 impl<'a> TraderRecruitmentCapacity<'a> {
     fn new(rules: &'a Ruleset, game: &'a Game, actor: PlayerId) -> Self {
-        let usage = if rules.id == crate::content::STOCK_RULESET_ID {
-            TraderRecruitmentUsage::Stock(stock_trader_usage(rules, game, actor))
-        } else {
-            TraderRecruitmentUsage::Authored(owned_trader_count(rules, game, actor))
-        };
         Self {
             slots: trade_capacity(rules, game, actor),
-            usage,
+            usage: stock_trader_usage(rules, game, actor),
         }
     }
 
     fn is_available(&self, city: CityId, kind: &UnitKind) -> bool {
-        let used = match &self.usage {
-            TraderRecruitmentUsage::Stock(stock) => stock.get(kind.as_str()).map_or(0, |usage| {
-                let other_orders =
-                    usage.current_orders.len() - usize::from(usage.current_orders.contains(&city));
-                usage.live_traders.saturating_add(other_orders)
-            }),
-            TraderRecruitmentUsage::Authored(count) => *count,
-        };
+        let used = self.usage.get(kind.as_str()).map_or(0, |usage| {
+            let other_orders =
+                usage.current_orders.len() - usize::from(usage.current_orders.contains(&city));
+            usage.live_traders.saturating_add(other_orders)
+        });
         used < self.slots
     }
 }
@@ -3501,10 +3405,8 @@ pub fn production_yield(rules: &Ruleset, game: &Game, city: CityId, base: i32) -
         let percent = production_percent(rules, game, city);
         let work = crate::fortifications::modified_repair_work(rules, game, city, base, percent);
         crate::fortifications::repair_work_hundredths(work)
-    } else if rules.id == crate::content::STOCK_RULESET_ID {
-        stock_production_work_rate(rules, game, city).quote(base)
     } else {
-        crate::production::WorkRate::Authored(production_percent(rules, game, city)).quote(base)
+        stock_production_work_rate(rules, game, city).quote(base)
     }
 }
 
@@ -3515,19 +3417,19 @@ pub(crate) fn stock_production_work_rate(
 ) -> crate::production::WorkRate {
     use crate::production::{WorkRate, government_factor_q8, mul_q8, percent_q8};
     let Some(c) = game.cities.get(city) else {
-        return WorkRate::Stock(0);
+        return WorkRate(0);
     };
     let Some(order) = &c.production else {
-        return WorkRate::Stock(256);
+        return WorkRate(256);
     };
     if let Production::Unit(order) = order {
-        return WorkRate::Stock(
+        return WorkRate(
             crate::production_rules::adapter::unit_order_stock_factor(rules, game, city, order)
                 .unwrap_or(0),
         );
     }
     let Some(terms) = item_production_terms(rules, game, city) else {
-        return WorkRate::Stock(0);
+        return WorkRate(0);
     };
     let delta = |p: i32| percent_q8(i64::from(p));
     let factor = |p: i32| government_factor_q8(i64::from(p));
@@ -3560,7 +3462,7 @@ pub(crate) fn stock_production_work_rate(
         ),
         ProductionCategory::Other => category,
     };
-    WorkRate::Stock(factor)
+    WorkRate(factor)
 }
 
 enum ProductionCategory {
@@ -3624,25 +3526,18 @@ fn item_production_terms(
     let player = game.players.get(c.owner)?;
 
     let installed = match selected {
-        Production::Repair(target) if rules.id == crate::content::STOCK_RULESET_ID => {
-            match target {
-                RepairTarget::Building { building, .. } => {
-                    Some(Production::Building(building.into()))
-                }
-                RepairTarget::Wonder(plot) => {
-                    crate::production::pillaged_wonder_at(game, city, *plot).map(|kind| {
-                        Production::Wonder {
-                            kind: kind.clone(),
-                            plot: *plot,
-                            layout: crate::production::wonder_layout(game, *plot)
-                                .cloned()
-                                .unwrap_or_default(),
-                        }
-                    })
-                }
-                RepairTarget::District(_) => None,
-            }
-        }
+        Production::Repair(target) => match target {
+            RepairTarget::Building { building, .. } => Some(Production::Building(building.into())),
+            RepairTarget::Wonder(plot) => crate::production::pillaged_wonder_at(game, city, *plot)
+                .map(|kind| Production::Wonder {
+                    kind: kind.clone(),
+                    plot: *plot,
+                    layout: crate::production::wonder_layout(game, *plot)
+                        .cloned()
+                        .unwrap_or_default(),
+                }),
+            RepairTarget::District(_) => None,
+        },
         _ => None,
     };
     let p = installed.as_ref().unwrap_or(selected);
@@ -3660,7 +3555,7 @@ fn item_production_terms(
                 .unwrap_or(kind.as_str()),
         );
     }
-    let stock = rules.id == crate::content::STOCK_RULESET_ID;
+
     let site_river = crate::civilization::traits::production_on_river_percent(
         rules,
         game,
@@ -3681,7 +3576,7 @@ fn item_production_terms(
         construction_plot,
     ) - site_river
         - city_river
-        - if stock { plaza } else { 0 };
+        - { plaza };
     let building_district = match p {
         Production::Building(key) => {
             crate::congress::building_district_production_percent(rules, game, key)
@@ -3689,7 +3584,7 @@ fn item_production_terms(
         _ => 0,
     };
     let religion_percent = match p {
-        Production::District { .. } if stock => 0,
+        Production::District { .. } => 0,
         _ => crate::religion::production_bonus(rules, game, city, p),
     };
     let citystate_percent = crate::diplomacy::citystate_production_percent(game, city, p);
@@ -3755,7 +3650,7 @@ fn item_production_terms(
     }
     let wonder_percent =
         crate::ordinary_content::wonder_infrastructure_production_percent(rules, game, city, p);
-    let mut extra_category_q8 = if stock {
+    let mut extra_category_q8 = {
         use crate::production::percent_q8;
         percent_q8(i64::from(wonder_percent))
             - match p {
@@ -3766,9 +3661,6 @@ fn item_production_terms(
                 }
                 _ => 0,
             }
-    } else {
-        sources.push(wonder_percent);
-        0
     };
     for m in modifiers(rules, game, c.owner, Some(c)) {
         if m.target == Target::City
@@ -3785,7 +3677,7 @@ fn item_production_terms(
         Production::Wonder { .. } => ProductionCategory::Wonder,
         Production::District { .. } => ProductionCategory::District,
         Production::Project(key) => {
-            if stock && let Some(building) = crate::environment::conversion_target(key) {
+            if let Some(building) = crate::environment::conversion_target(key) {
                 let district =
                     crate::congress::building_district_production_percent(rules, game, building);
                 let building = Production::Building(building.into());
@@ -3794,7 +3686,7 @@ fn item_production_terms(
             }
             let completions =
                 crate::research::ResearchKind::Technology.repeatable_completions(player);
-            if stock && !crate::fortifications::recovery(rules, p) {
+            if !crate::fortifications::recovery(rules, p) {
                 let repeats = completions.min(i32::MAX as u64 / 5) as i64;
                 extra_category_q8 += repeats * crate::production::percent_q8(5);
             } else {
@@ -3863,8 +3755,7 @@ pub fn production_cost_in_city(
     let speed = crate::environment::speed_percent(game);
     if let Production::Unit(order) = item {
         let unit = rules.units.get_kind(&order.kind)?;
-        let stock_progression = rules.id == crate::content::STOCK_RULESET_ID
-            && has_stock_unit_progression(order.as_str());
+        let stock_progression = has_stock_unit_progression(order.as_str());
         let stock_formation =
             order.formation != UnitFormation::Single && uses_stock_formations(rules, unit);
         if stock_progression || stock_formation {
@@ -3910,13 +3801,8 @@ pub fn production_cost_in_city(
     let scaled = match item {
         Production::Unit(_) | Production::Wonder { .. } => true,
         Production::District { kind, plot, .. } => {
-            district_production_reservation(rules, game, city, kind, *plot).map_or_else(
-                || {
-                    !crate::district_pricing::uses_stock_prices(rules)
-                        && !crate::district_pricing::uses_late_start_prices(game.world.start_era)
-                },
-                |district| !district.construction_cost_is_fixed,
-            )
+            district_production_reservation(rules, game, city, kind, *plot)
+                .map_or_else(|| false, |district| !district.construction_cost_is_fixed)
         }
         Production::Building(key) => key.as_str() != "flood_barrier",
         Production::Project(_) => true,
@@ -3944,7 +3830,7 @@ pub(crate) fn unit_production_cost_basis(unit: &UnitDef, order: &UnitOrder, perc
 }
 
 fn district_production_reservation<'a>(
-    rules: &Ruleset,
+    _rules: &Ruleset,
     game: &'a Game,
     city: CityId,
     kind: &DistrictKind,
@@ -3952,9 +3838,7 @@ fn district_production_reservation<'a>(
 ) -> Option<&'a District> {
     crate::production::placed_district(game, city, kind, plot)
         .and_then(|id| game.districts.get(id))
-        .filter(|district| {
-            district.construction_cost > 0 || !crate::district_pricing::uses_stock_prices(rules)
-        })
+        .filter(|district| district.construction_cost > 0)
 }
 
 /// Current cost basis. Stock district quotes already include Game Speed.
@@ -3984,8 +3868,7 @@ pub(crate) fn production_cost_basis(
     } else if let Production::Unit(key) = item {
         let owner = game.cities.get(city)?.owner;
         let unit = rules.units.get(key.as_str())?;
-        if rules.id == crate::content::STOCK_RULESET_ID && has_stock_unit_progression(key.as_str())
-        {
+        if has_stock_unit_progression(key.as_str()) {
             return Some(
                 ProductionBasis::new(
                     stock_unit_production(rules, game, owner, key.as_str(), unit.cost),
@@ -4303,12 +4186,10 @@ impl<'a> PurchaseQuotes<'a> {
                 crate::ordinary_content::faith_unit_purchase_allowed(
                     unit,
                     || {
-                        if self.rules.id == crate::content::STOCK_RULESET_ID {
+                        {
                             // Ordinary trainable units in Monumentality's land civilian class.
                             (self.monumentality() || self.policies().faith_civilian)
                                 && self.monumentality_unit(key).is_some()
-                        } else {
-                            self.policies().faith_civilian
                         }
                     },
                     || {
@@ -4723,7 +4604,7 @@ impl<'q, 'a> CityPurchaseQuotes<'q, 'a> {
             return crate::religion::purchase_cost(rules, game, self.id, kind)
                 .map(UnitPurchaseTerms::Fixed);
         }
-        if faith && rules.id == crate::content::STOCK_RULESET_ID {
+        if faith {
             let allowed = unit.faith_cost > 0 || owner.allows_faith_unit(kind, Some(unit));
             return allowed.then(|| {
                 owner.stock_faith_unit_terms(
@@ -4735,10 +4616,7 @@ impl<'q, 'a> CityPurchaseQuotes<'q, 'a> {
                 )
             });
         }
-        if !faith
-            && rules.id == crate::content::STOCK_RULESET_ID
-            && has_stock_unit_progression(kind)
-        {
+        if !faith && has_stock_unit_progression(kind) {
             return (unit.gold_cost > 0).then(|| UnitPurchaseTerms::StockGold {
                 terms: StockUnitPurchaseTerms {
                     unit_production: stock_unit_production(rules, game, actor, kind, unit.cost),
@@ -4780,7 +4658,7 @@ impl<'q, 'a> CityPurchaseQuotes<'q, 'a> {
                 return None;
             }
             let discount = crate::diplomacy::citystate_building_faith_discount(game, actor, kind);
-            if rules.id == crate::content::STOCK_RULESET_ID {
+            {
                 let worship =
                     crate::religion::righteousness_worship_discount(rules, game, self.id, kind);
                 let discount = (100 - self.city_percent())
@@ -4793,8 +4671,6 @@ impl<'q, 'a> CityPurchaseQuotes<'q, 'a> {
                     discount,
                 ));
             }
-            let cost = building.cost.saturating_mul(2);
-            apply_percent(cost, -discount)
         } else if building.gold_cost > 0 {
             building.gold_cost
         } else {

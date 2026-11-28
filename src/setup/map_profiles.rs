@@ -133,11 +133,10 @@ fn has_stock_dimensions(board: &Board, size: MapSize) -> bool {
 fn generate_stock_geography(
     board: &mut Board,
     config: &GameConfig,
-    stock_rules: bool,
     wonder_pool: Option<&BTreeSet<NaturalWonder>>,
     rng: &mut Rng,
 ) -> Option<StockMap> {
-    if !stock_rules || !has_stock_dimensions(board, config.map_size) {
+    if !has_stock_dimensions(board, config.map_size) {
         return None;
     }
     match config.map_profile {
@@ -151,21 +150,19 @@ fn generate_stock_geography(
 fn generate_stock_map(
     board: &mut Board,
     config: &GameConfig,
-    stock_rules: bool,
     wonder_pool: Option<&BTreeSet<NaturalWonder>>,
 ) -> Option<StockMap> {
     let mut rng = Rng::stock_gameplay(config.map_seed.unwrap_or(config.seed));
-    generate_stock_geography(board, config, stock_rules, wonder_pool, &mut rng)
+    generate_stock_geography(board, config, wonder_pool, &mut rng)
 }
 
 pub(super) fn generate_stock_map_with_resources(
     board: &mut Board,
     config: &GameConfig,
-    stock_rules: bool,
     wonder_pool: Option<&BTreeSet<NaturalWonder>>,
     rng: &mut Rng,
 ) -> Option<(StockMap, bool)> {
-    let map = generate_stock_geography(board, config, stock_rules, wonder_pool, rng)?;
+    let map = generate_stock_geography(board, config, wonder_pool, rng)?;
     let mut resources_placed = false;
     if matches!(
         (config.map_profile, config.map_size),
@@ -911,7 +908,7 @@ mod stock_resources_tests {
         let config = wet_duel_config();
         let mut board = Board::new(config.width, config.height, true, Plot::default());
         let mut map_rand = Rng::stock_gameplay(config.map_seed.unwrap());
-        generate_stock_geography(&mut board, &config, true, None, &mut map_rand).unwrap();
+        generate_stock_geography(&mut board, &config, None, &mut map_rand).unwrap();
 
         // Count draws by advancing the stock recurrence from the common map seed.
         let mut expected_rng = Rng::stock_gameplay(config.map_seed.unwrap());
@@ -944,7 +941,7 @@ mod stock_resources_tests {
             let mut board = Board::new(config.width, config.height, true, Plot::default());
             let mut map_rand = Rng::stock_gameplay(config.map_seed.unwrap());
             let (_, stock_resources) =
-                generate_stock_map_with_resources(&mut board, &config, true, None, &mut map_rand)
+                generate_stock_map_with_resources(&mut board, &config, None, &mut map_rand)
                     .unwrap();
             assert!(stock_resources);
             let mut expected_rng = expected_rng.clone();
@@ -973,7 +970,7 @@ mod stock_resources_tests {
             let mut board = Board::new(config.width, config.height, true, Plot::default());
             let mut map_rand = Rng::stock_gameplay(config.map_seed.unwrap());
             let (_, stock_resources) =
-                generate_stock_map_with_resources(&mut board, &config, true, None, &mut map_rand)
+                generate_stock_map_with_resources(&mut board, &config, None, &mut map_rand)
                     .unwrap();
             assert!(stock_resources);
             let mut expected_rng = Rng::stock_gameplay(config.map_seed.unwrap());
@@ -1262,8 +1259,7 @@ mod stock_resources_tests {
         let mut board = Board::new(config.width, config.height, true, Plot::default());
         let mut map_rand = Rng::stock_gameplay(config.map_seed.unwrap());
         let (_, stock_resources) =
-            generate_stock_map_with_resources(&mut board, &config, true, None, &mut map_rand)
-                .unwrap();
+            generate_stock_map_with_resources(&mut board, &config, None, &mut map_rand).unwrap();
         assert!(stock_resources);
 
         let mut expected_rng = Rng::stock_gameplay(config.map_seed.unwrap());
@@ -1296,14 +1292,9 @@ mod stock_resources_tests {
             let profile = config.map_profile;
             let mut board = Board::new(config.width, config.height, true, Plot::default());
             let mut map_rand = Rng::stock_gameplay(config.map_seed.unwrap());
-            let (_, stock_resources) = generate_stock_map_with_resources(
-                &mut board,
-                &config,
-                true,
-                Some(&pool),
-                &mut map_rand,
-            )
-            .unwrap();
+            let (_, stock_resources) =
+                generate_stock_map_with_resources(&mut board, &config, Some(&pool), &mut map_rand)
+                    .unwrap();
             assert!(!stock_resources, "{profile:?}");
             assert_eq!(deposits(&board).count(), 0, "{profile:?}");
             let game = new_game(&rules, config).unwrap();

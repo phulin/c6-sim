@@ -27,62 +27,28 @@ pub(super) fn all_promotions(rules: &Ruleset, game: &Game, actor: PlayerId) -> b
 }
 
 pub(super) fn promotion_choices<'a>(
-    rules: &Ruleset,
+    _rules: &Ruleset,
     game: &Game,
     id: UnitId,
     spy: &'a Spy,
 ) -> impl Iterator<Item = Promotion> + 'a {
-    let stock = travel::stock(rules);
-    let rows = if stock {
-        &STOCK_PROMOTIONS
-    } else {
-        &PROMOTIONS
+    let rows = { &STOCK_PROMOTIONS };
+    let use_all = spy.promotion_offers.is_empty();
+    let eligible = spy.promotion_pending && spy.promotions.len() < 3 && {
+        game.units
+            .get(id)
+            .map(|unit| unit.movement)
+            .or_else(|| {
+                game.units
+                    .unplaced(id)?
+                    .readiness
+                    .map(|readiness| readiness.movement)
+            })
+            .is_some_and(|movement| !movement.is_empty())
     };
-    let use_all =
-        spy.promotion_offers.is_empty() || !stock && all_promotions(rules, game, spy.owner);
-    let eligible = spy.promotion_pending
-        && spy.promotions.len() < 3
-        && if stock {
-            game.units
-                .get(id)
-                .map(|unit| unit.movement)
-                .or_else(|| {
-                    game.units
-                        .unplaced(id)?
-                        .readiness
-                        .map(|readiness| readiness.movement)
-                })
-                .is_some_and(|movement| !movement.is_empty())
-        } else {
-            spy.promotions.len() < usize::from(spy.level)
-        };
     rows.iter().copied().filter(move |p| {
         eligible && !spy.promotions.contains(p) && (use_all || spy.promotion_offers.contains(p))
     })
-}
-
-fn offer_authored_promotions(game: &mut Game, id: UnitId) {
-    let s = &game.systems.espionage.spies[&id];
-    if !s.promotion_pending || !s.promotion_offers.is_empty() {
-        return;
-    }
-    let mut available: Vec<_> = PROMOTIONS
-        .into_iter()
-        .filter(|p| !s.promotions.contains(p))
-        .collect();
-    let mut offers = Vec::new();
-    // Authored games keep an ordinary offer even under Non-State Actors.
-    for _ in 0..3.min(available.len()) {
-        let index = game.rng.gameplay.below(available.len() as u32).unwrap() as usize;
-        offers.push(available.remove(index));
-    }
-    offers.sort_unstable();
-    game.systems
-        .espionage
-        .spies
-        .get_mut(&id)
-        .unwrap()
-        .promotion_offers = offers;
 }
 
 fn offer_stock_promotions(rules: &Ruleset, game: &mut Game, id: UnitId) {
@@ -135,7 +101,7 @@ pub(super) fn award_experience(rules: &Ruleset, game: &mut Game, id: UnitId) {
     if spy.level >= 3 {
         return;
     }
-    if travel::stock(rules) {
+    {
         if spy.promotion_pending {
             return;
         }
@@ -145,10 +111,6 @@ pub(super) fn award_experience(rules: &Ruleset, game: &mut Game, id: UnitId) {
             .insert(id, next_threshold(spy.level));
         spy.promotion_pending = true;
         offer_stock_promotions(rules, game, id);
-    } else {
-        spy.level += 1;
-        spy.promotion_pending = true;
-        offer_authored_promotions(game, id);
     }
 }
 
@@ -171,12 +133,17 @@ pub(super) fn restore_stock_selections(game: &mut Game, id: UnitId) {
     }
 }
 
-pub(super) fn select_promotion(rules: &Ruleset, game: &mut Game, id: UnitId, promotion: Promotion) {
+pub(super) fn select_promotion(
+    _rules: &Ruleset,
+    game: &mut Game,
+    id: UnitId,
+    promotion: Promotion,
+) {
     let state = &mut game.systems.espionage;
     let spy = state.spies.get_mut(&id).unwrap();
     spy.promotions.insert(promotion);
     spy.promotion_offers.clear();
-    if travel::stock(rules) {
+    {
         // Older snapshots advanced level at award time and only stored the pending choice.
         if state.stock_experience.contains_key(&id) {
             spy.level += 1;
@@ -189,9 +156,6 @@ pub(super) fn select_promotion(rules: &Ruleset, game: &mut Game, id: UnitId, pro
         spy.promotion_pending = false;
         let actor = spy.owner;
         record_selection(state, actor, promotion);
-    } else {
-        spy.promotion_pending = spy.promotions.len() < usize::from(spy.level);
-        offer_authored_promotions(game, id);
     }
 }
 
@@ -200,17 +164,11 @@ pub(crate) fn initialize(rules: &Ruleset, game: &mut Game, id: UnitId, actor: Pl
         return;
     }
     let initial_level = crate::civilization::complete::spy_initial_level(game, actor);
-    let mut spy = fresh(actor);
-    if !travel::stock(rules) {
-        spy.level = initial_level;
-        spy.promotion_pending = initial_level > 0;
-    }
+    let spy = fresh(actor);
     game.systems.espionage.spies.insert(id, spy);
-    if travel::stock(rules) {
+    {
         if initial_level > 0 {
             award_experience(rules, game, id);
         }
-    } else {
-        offer_authored_promotions(game, id);
     }
 }

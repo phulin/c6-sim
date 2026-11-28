@@ -348,8 +348,7 @@ impl<'a> Evaluation<'a> {
                 .is_some_and(|history| !history.victims_by_unit.is_empty()),
             Units(count) => {
                 self.player.units.len() >= count as usize
-                    || self.rules.id == crate::content::STOCK_RULESET_ID
-                        && self.game.units.owner_roster_count(self.actor) >= count as usize
+                    || self.game.units.owner_roster_count(self.actor) >= count as usize
             }
             Cities => !self.player.cities.is_empty(),
             DistrictSlots(count) => {
@@ -664,7 +663,7 @@ fn count(evaluation: &Evaluation<'_>, metric: &Metric) -> u32 {
             })
             .unwrap_or(0),
         // Stock count rows include delayed owner slots. Digital Democracy uses creation.
-        Units(key) if *key != "rock_band" && rules.id == crate::content::STOCK_RULESET_ID => {
+        Units(key) if *key != "rock_band" => {
             let kind = replacement_for(rules, p, ContentKind::Unit, key);
             game.units
                 .owner_roster(actor)
@@ -724,53 +723,33 @@ fn count(evaluation: &Evaluation<'_>, metric: &Metric) -> u32 {
             })
             .count() as u32,
         DistrictsTotal => evaluation.districts().len() as u32,
-        SpecialtyKinds if rules.id == crate::content::STOCK_RULESET_ID => evaluation
+        SpecialtyKinds => evaluation
             .owned_districts()
             .filter(|d| crate::production::district_completed(d) && evaluation.is_specialty(d))
             .map(|d| d.kind.as_str())
             .collect::<BTreeSet<_>>()
             .len() as u32,
-        SpecialtyKinds => evaluation
-            .districts()
-            .iter()
-            .filter(|d| evaluation.is_specialty(d))
-            .map(|d| evaluation.base(d.kind.as_str()))
-            .collect::<BTreeSet<_>>()
-            .len() as u32,
+
         ImprovementsTotal => evaluation.improvements().len() as u32,
-        LandCombatUnits | Corps | Armies if rules.id == crate::content::STOCK_RULESET_ID => {
-            evaluation
-                .units()
-                .iter()
-                .filter(|unit| {
-                    rules.units.get_kind(unit.kind).is_some_and(|d| {
-                        (d.melee > 0 || d.ranged > 0 || d.bombard > 0)
-                            && match metric {
-                                LandCombatUnits => d.domain == Domain::Land,
-                                Corps => d.domain == Domain::Land && unit.formation == 2,
-                                Armies => {
-                                    matches!(d.domain, Domain::Land | Domain::Sea)
-                                        && unit.formation == 3
-                                }
-                                _ => unreachable!(),
-                            }
-                    })
-                })
-                .count() as u32
-        }
-        LandCombatUnits => evaluation
+        LandCombatUnits | Corps | Armies => evaluation
             .units()
             .iter()
             .filter(|unit| {
                 rules.units.get_kind(unit.kind).is_some_and(|d| {
-                    d.domain == Domain::Land
-                        && !matches!(
-                            d.class,
-                            UnitClass::Civilian | UnitClass::Religious | UnitClass::Support
-                        )
+                    (d.melee > 0 || d.ranged > 0 || d.bombard > 0)
+                        && match metric {
+                            LandCombatUnits => d.domain == Domain::Land,
+                            Corps => d.domain == Domain::Land && unit.formation == 2,
+                            Armies => {
+                                matches!(d.domain, Domain::Land | Domain::Sea)
+                                    && unit.formation == 3
+                            }
+                            _ => unreachable!(),
+                        }
                 })
             })
             .count() as u32,
+
         CityPopulation => evaluation.cities().iter().map(|(_, c)| c.population).sum(),
         MaximumPopulation => evaluation
             .cities()
@@ -821,11 +800,7 @@ fn count(evaluation: &Evaluation<'_>, metric: &Metric) -> u32 {
                     .count() as u32
             })
             .unwrap_or(0),
-        Corps | Armies => evaluation
-            .units()
-            .iter()
-            .filter(|unit| unit.formation == if matches!(metric, Corps) { 2 } else { 3 })
-            .count() as u32,
+
         GreatPeople => game
             .systems
             .culture
@@ -1034,8 +1009,6 @@ mod tests {
     fn operating_buildings_count_districts_and_share_university_candidates() {
         let mut rules = stock_ruleset();
         let mut game = new_game(&rules, GameConfig::default()).unwrap();
-        rules.id = "authored".into();
-        game.ruleset_id = rules.id.clone();
         for (key, replaces) in [
             ("authored_university", "university"),
             ("installed_university", "authored_university"),

@@ -290,8 +290,6 @@ fn pyramids_credits_each_eligible_unit_once_across_completion_training_and_captu
         let builder = if stock_rules {
             "builder"
         } else {
-            rules.id = "authored_pyramids".into();
-            game.ruleset_id.clone_from(&rules.id);
             CUSTOM_BUILDER
         };
         if let Some(legacy) = legacy {
@@ -1879,8 +1877,6 @@ fn authored_huey_placement_uses_charted_water_without_disclosing_hidden_connecti
     use c6_sim::action_space::Availability;
 
     let (mut rules, mut game) = fixture();
-    rules.id = "authored_lake_placement".into();
-    game.ruleset_id.clone_from(&rules.id);
     let host = city(&mut game, OWNER, 4, 4);
     let center = game.cities.get(host).unwrap().plot;
     let site = plot(&game, 5, 4);

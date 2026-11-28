@@ -471,8 +471,7 @@ fn total_percent(
             };
             if percent != 0 {
                 let describe = || (format!("wonder:{key}:{index}"), activated.source.clone());
-                if context.rules.id == crate::content::STOCK_RULESET_ID
-                    && key == "kilwa_kisiwani"
+                if key == "kilwa_kisiwani"
                     && matches!(effect, WonderEffect::SuzerainYieldPercent(_))
                 {
                     total.describe(percent, describe);
@@ -497,7 +496,7 @@ fn total_percent(
                         activated.source.clone(),
                     )
                 };
-                if context.rules.id == crate::content::STOCK_RULESET_ID && key == "kilwa_kisiwani" {
+                if key == "kilwa_kisiwani" {
                     total.describe(percent, describe);
                 } else {
                     total.add(percent, describe);
@@ -523,8 +522,7 @@ fn total_percent(
         );
         if percent != 0 {
             let source = || (rule.id.clone(), rule.source.clone());
-            if context.rules.id == crate::content::STOCK_RULESET_ID
-                && matches!(&rule.source, ProductionRuleSource::Civilization(key) if key == "mali")
+            if matches!(&rule.source, ProductionRuleSource::Civilization(key) if key == "mali")
                 && rule.percent == -30
                 && matches!(rule.selector, UnitSelector::All)
             {

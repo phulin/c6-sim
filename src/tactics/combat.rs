@@ -167,18 +167,7 @@ pub(crate) fn combat_modifier_at(
                 5
             }
             SpikingTheGuns if class == Some(UnitClass::Siege) => 7,
-            Charge
-                if ctx.attacking
-                    && enemy.is_some_and(|enemy| {
-                        if rules.id == crate::content::STOCK_RULESET_ID {
-                            enemy.fortified_turns > 0
-                        } else {
-                            enemy.fortified
-                        }
-                    }) =>
-            {
-                10
-            }
+            Charge if ctx.attacking && enemy.is_some_and(|enemy| enemy.fortified_turns > 0) => 10,
             Barding if !ctx.attacking && ctx.method.is_ranged() => 7,
             Marauding if enemy.is_some() && district => 7,
             Rout if enemy.is_some_and(|e| e.hp < 100) => 5,
@@ -235,12 +224,7 @@ pub(crate) fn combat_modifier_at(
             Interceptor if class == Some(UnitClass::AirBomber) => 7,
             Strafe if ctx.attacking && land && !cavalry => 17,
             TankBuster if ctx.attacking && cavalry => 17,
-            BoxFormation
-                if class == Some(UnitClass::AirFighter)
-                    && (!ctx.attacking || rules.id == crate::content::STOCK_RULESET_ID) =>
-            {
-                7
-            }
+            BoxFormation if class == Some(UnitClass::AirFighter) => 7,
             TorpedoBomber if ctx.attacking && sea => 17,
             CloseAirSupport if ctx.attacking && land => 12,
             _ => 0,
@@ -387,23 +371,16 @@ pub(crate) fn attack_finishes_movement(game: &Game, id: UnitId) -> bool {
 }
 
 pub(super) fn attack_ready(
-    rules: &Ruleset,
+    _rules: &Ruleset,
     unit: &Unit,
-    definition: &crate::rules::UnitDef,
+    _definition: &crate::rules::UnitDef,
 ) -> bool {
     if unit.attacks_remaining == 0 {
         return false;
     }
-    if rules.id == crate::content::STOCK_RULESET_ID || !unit.movement.is_empty() {
+    {
         return true;
     }
-    // Authored Wolfpack follow-ups retain their allowance when movement ends.
-    !unit.upgrade_finished_moves
-        && definition.class == UnitClass::NavalRaider
-        && unit.activity == crate::model::UnitActivity::Attacked
-        && unit.attacks_remaining == 1
-        && unit.promotions.contains_id(Wolfpack)
-        && !unit.promotions.contains_id(SilentRunning)
 }
 
 pub fn attacks_per_turn(game: &Game, id: UnitId) -> u32 {
@@ -412,10 +389,10 @@ pub fn attacks_per_turn(game: &Game, id: UnitId) -> u32 {
 }
 
 pub(crate) fn attacks_per_turn_with_promotions(
-    game: &Game,
+    _game: &Game,
     promotions: Option<&PromotionSet>,
 ) -> u32 {
-    let mut bonuses = [
+    let bonuses = [
         EliteGuard,
         Breakthrough,
         Wolfpack,
@@ -424,11 +401,7 @@ pub(crate) fn attacks_per_turn_with_promotions(
     ]
     .into_iter()
     .filter(|&key| promotions.is_some_and(|set| set.contains_id(key)));
-    let extra = if game.ruleset_id == crate::content::STOCK_RULESET_ID {
-        bonuses.count() as u32
-    } else {
-        u32::from(bonuses.next().is_some())
-    };
+    let extra = { bonuses.count() as u32 };
     1 + extra
 }
 pub fn can_attack_after_moving(rules: &Ruleset, game: &Game, id: UnitId) -> bool {
@@ -443,18 +416,14 @@ pub fn can_attack_after_moving(rules: &Ruleset, game: &Game, id: UnitId) -> bool
         d,
         u,
         || {
-            let stats = if rules.id == crate::content::STOCK_RULESET_ID {
-                crate::query::unescorted_unit_stats(rules, game, id)
-            } else {
-                crate::query::unit_stats(rules, game, id)
-            };
+            let stats = { crate::query::unescorted_unit_stats(rules, game, id) };
             stats.map(|s| s.movement)
         },
         || near_support(game, id, &["supply_convoy"], 1),
     )
 }
 pub(super) fn attack_after_movement(
-    rules: &Ruleset,
+    _rules: &Ruleset,
     d: &crate::rules::UnitDef,
     u: &Unit,
     allowance: impl FnOnce() -> Option<crate::MovementPoints>,
@@ -464,7 +433,7 @@ pub(super) fn attack_after_movement(
         return true;
     }
     let base = crate::MovementPoints::from_whole(d.movement);
-    if rules.id == crate::content::STOCK_RULESET_ID {
+    {
         let maximum = allowance()
             .unwrap_or(base)
             .with_whole_bonus(i32::from(convoy()));
@@ -474,22 +443,6 @@ pub(super) fn attack_after_movement(
                 || u.movement >= maximum
                 || maximum > base);
     }
-    if (u.embarked && !d.can_fight_while_embarked) || u.movement.is_empty() {
-        return false;
-    }
-    if d.move_and_fire
-        || u.promotions.contains_id(ExpertCrew)
-        || (u.movement_start.is_some() && u.has_full_movement(base))
-    {
-        return true;
-    }
-    // A moved Siege unit uses its maximum at the firing position. Older
-    // snapshots use that same maximum as their fallback activation allowance.
-    let maximum = allowance().unwrap_or(base);
-    (u.movement_start.is_none() && u.has_full_movement(maximum))
-        || maximum.quarters() >= base.quarters() + crate::MovementPoints::ONE.quarters()
-        // Convoy movement is sampled at activation rather than included in UnitStats.
-        || convoy()
 }
 
 pub fn flanking_multiplier(game: &Game, id: UnitId) -> i32 {
@@ -890,7 +843,7 @@ pub(crate) fn on_kill_snapshot(rules: &Ruleset, game: &mut Game, killer: &Unit, 
         game.players
             .get_mut(killer.owner)
             .unwrap()
-            .add_generated_faith(&rules.id, strength * 50);
+            .add_generated_faith(strength * 50);
     }
 }
 pub fn ignores_wounded_penalty(game: &Game, id: UnitId) -> bool {
@@ -1072,9 +1025,6 @@ pub(crate) fn grant_built_improvement_fortification(
     game: &mut Game,
     plot: PlotId,
 ) {
-    if rules.id != crate::content::STOCK_RULESET_ID {
-        return;
-    }
     let turns = game
         .board
         .get(plot)
@@ -1089,109 +1039,13 @@ pub(crate) fn grant_built_improvement_fortification(
     }
 }
 
-pub fn fortification_bonus(rules: &Ruleset, game: &Game, id: UnitId) -> i32 {
+pub fn fortification_bonus(_rules: &Ruleset, game: &Game, id: UnitId) -> i32 {
     let Some(u) = game.units.get(id) else {
         return 0;
     };
-    if rules.id == crate::content::STOCK_RULESET_ID {
+    {
         return 3 * i32::from(u.fortified_turns);
     }
-    let ordinary = if rules.units.get_kind(&u.kind).is_some_and(|d| d.can_fortify)
-        && u.fortified
-        && u.activity == crate::model::UnitActivity::Idle
-    {
-        3 * i32::from(u.fortified_turns.min(2))
-    } else {
-        0
-    };
-    let improvement_bonus = game
-        .board
-        .get(u.plot)
-        .and_then(|tile| tile.improvement.as_ref())
-        .map_or(0, |improvement| {
-            3 * i32::from(improvement_fortification_turns(rules, improvement))
-        });
-    ordinary.max(improvement_bonus)
-}
-
-/// Immutable encounter consequence, computed before damage or defeat callbacks.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(crate) enum Knockback {
-    None,
-    Retreat(PlotId),
-    Blocked(i32),
-}
-
-/// In authored rules, surviving land military defenders outside city centers
-/// and Encampments retreat to a legal adjacent tile farther from the attacker.
-/// Plot ID breaks ties; an entirely blocked retreat adds half the normal damage
-/// (rounded up).
-pub(crate) fn authored_knockback_plan(
-    rules: &Ruleset,
-    game: &Game,
-    attacker: UnitId,
-    defender: UnitId,
-    method: AttackMethod,
-    damage: i32,
-    retaliation: i32,
-) -> Knockback {
-    let Some(a) = game.units.get(attacker) else {
-        return Knockback::None;
-    };
-    let Some(d) = game.units.get(defender) else {
-        return Knockback::None;
-    };
-    let tile = game.board.get(d.plot).expect("validated defender plot");
-    if method != AttackMethod::Melee
-        || !rules
-            .units
-            .get_kind(&a.kind)
-            .expect("no entry found for key")
-            .knockback
-        || a.hp <= retaliation
-        || d.hp <= damage
-        || damage <= retaliation
-        || rules
-            .units
-            .get_kind(&d.kind)
-            .expect("no entry found for key")
-            .domain
-            != Domain::Land
-        || !military(rules, d)
-        || tile.city.is_some()
-        || tile
-            .district
-            .and_then(|id| game.districts.get(id))
-            .is_some_and(|district| {
-                crate::civilization::is_kind(
-                    rules,
-                    crate::civilization::ContentKind::District,
-                    district.kind.as_str(),
-                    DistrictKind::Encampment.as_str(),
-                )
-            })
-    {
-        return Knockback::None;
-    }
-    let destination = game
-        .board
-        .neighbors(d.plot)
-        .into_iter()
-        .filter(|to| {
-            game.board
-                .distance(a.plot, *to)
-                .is_some_and(|distance| distance > 1)
-        })
-        .filter(|to| crate::query::can_enter(rules, game, defender, *to))
-        // Forced retreat cannot capture or destroy another participant on entry.
-        .filter(|to| {
-            !game
-                .units
-                .iter()
-                .any(|(_, u)| u.plot == *to && u.owner != d.owner)
-        })
-        .min();
-    destination.map_or(Knockback::Blocked((damage + 1) / 2), Knockback::Retreat)
 }
 
 /// The stock retreat tries the opposite direction first, then its clockwise and

@@ -277,7 +277,7 @@ pub(crate) fn on_unit_combat(rules: &Ruleset, game: &mut Game, attacker: UnitId,
     } else {
         attacking
     };
-    let stock = rules.id == crate::content::STOCK_RULESET_ID;
+
     let explore = game
         .systems
         .npc
@@ -290,8 +290,8 @@ pub(crate) fn on_unit_combat(rules: &Ruleset, game: &mut Game, attacker: UnitId,
                     .is_some_and(|state| state.recruited_scouts.contains(&casualty))
         })
         // These recruits retain Explore AI even when they have no Scout mission.
-        || (stock && matches!(defeated.kind.as_str(), "ranger" | "skirmisher"));
-    if own_loss && !explore && stock {
+        || (matches!(defeated.kind.as_str(), "ranger" | "skirmisher"));
+    if own_loss && !explore {
         let support = rules
             .units
             .get_kind(&defeated.kind)
@@ -331,7 +331,7 @@ pub(super) fn activate_upkeep(rules: &Ruleset, game: &mut Game, home: PlotId) {
     let scouting = &mut camp.scouting;
     scouting.boldness = scouting.boldness.wrapping_add(BOLDNESS_PER_ACTIVATION);
     scouting.return_tree_ended = false;
-    if rules.id == crate::content::STOCK_RULESET_ID {
+    {
         operations::refresh(camp);
         if handle_city_attack_queue(game, home) {
             return;

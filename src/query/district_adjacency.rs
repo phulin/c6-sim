@@ -82,12 +82,12 @@ pub(super) fn ordinary_adjacency<'a>(
     }
     let neighbors = || resolved[..adjacent.len()].iter().flatten();
     let owner = game.board.get(plot).and_then(|tile| tile.owner);
-    let stock = rules.id == crate::content::STOCK_RULESET_ID;
+
     let receiving_owner = district
         .and_then(|district| game.cities.get(district.city))
         .map(|city| city.owner)
         .or(owner);
-    let (ordinary_districts, districts_for_major_bonus) = if stock {
+    let (ordinary_districts, districts_for_major_bonus) = {
         neighbors()
             .filter_map(|neighbor| neighbor.district)
             .filter(|neighbor| {
@@ -100,11 +100,6 @@ pub(super) fn ordinary_adjacency<'a>(
             .fold((0, 0), |(operating, complete), district| {
                 (operating + i32::from(!district.pillaged), complete + 1)
             })
-    } else {
-        let districts = neighbors()
-            .filter(|n| n.operating_district().is_some())
-            .count() as i32;
-        (districts, districts)
     };
     let mut out = OrdinaryAdjacency {
         districts_for_major_bonus,
@@ -114,7 +109,7 @@ pub(super) fn ordinary_adjacency<'a>(
         ..OrdinaryAdjacency::default()
     };
     // The Hansa inherits the ordinary pair but uses its own infrastructure and resource rows.
-    let stock_hansa = stock && kind == DistrictKind::Hansa;
+    let stock_hansa = kind == DistrictKind::Hansa;
     for rule in definition
         .adjacency_rules
         .iter()

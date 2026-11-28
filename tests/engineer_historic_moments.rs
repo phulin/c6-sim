@@ -571,7 +571,6 @@ fn stock_railroad_on_a_mountain_tunnel_preserves_its_escorts_raw_movement() {
 #[test]
 fn authored_engineers_can_choose_road_or_railroad_after_steam_power() {
     let mut sim = fixture(false);
-    Arc::make_mut(&mut sim.rules).id = "authored-engineer-routes".into();
     let tile = plot(&sim.game, 5, 4);
     let engineer = unit(&mut sim.game, A, "military_engineer", tile);
     refresh_visibility(&sim.rules, &mut sim.game);

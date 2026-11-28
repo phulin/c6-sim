@@ -481,12 +481,11 @@ pub(super) fn end(game: &mut Game, home: PlotId) {
     camp.phase = CampPhase::Scouting;
 }
 
-pub(crate) fn on_pillage(rules: &Ruleset, game: &mut Game, unit: UnitId) {
-    if rules.id != crate::content::STOCK_RULESET_ID
-        || !game
-            .units
-            .get(unit)
-            .is_some_and(|unit| Some(unit.owner) == barbarian(game))
+pub(crate) fn on_pillage(_rules: &Ruleset, game: &mut Game, unit: UnitId) {
+    if !game
+        .units
+        .get(unit)
+        .is_some_and(|unit| Some(unit.owner) == barbarian(game))
     {
         return;
     }

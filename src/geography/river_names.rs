@@ -84,7 +84,7 @@ pub fn catalog(rules: &Ruleset) -> &[RiverNameDefinition] {
 }
 
 fn uses_stock_names(rules: &Ruleset) -> bool {
-    rules.river_names.is_none() && rules.id == crate::content::STOCK_RULESET_ID
+    rules.river_names.is_none()
 }
 
 /// Standalone display labels for existing saves that used the earlier name keys.

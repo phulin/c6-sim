@@ -3,10 +3,9 @@ mod archaeology;
 pub use archaeology::*;
 mod corporations;
 mod decisions;
-pub use decisions::{DecisionChoice, DecisionScope};
 pub(crate) use decisions::Decisions;
+pub use decisions::{DecisionChoice, DecisionScope};
 mod dominance;
-pub(crate) use dominance::{prune_authored_dominance, settle_authored_dominance};
 pub use dominance::{DominanceFacts, culturally_dominates, settle_dominance};
 mod national_parks;
 pub use national_parks::naturalist_cost;
@@ -16,12 +15,12 @@ mod people;
 pub use corporations::*;
 mod roster;
 mod site_history;
-pub use site_history::{SiteHistory, SiteHistorySource};
 pub(crate) use site_history::{
     CombatResultDamage, initialize_stock_archaeology, on_archaeology_event,
     on_stock_archaeology_civic_completed, record_outpost, record_stock_combat,
     record_tribal_village,
 };
+pub use site_history::{SiteHistory, SiteHistorySource};
 mod tourism;
 pub use people::*;
 mod points;
@@ -635,7 +634,7 @@ pub(crate) fn earn_person_points(
         game.players
             .get_mut(actor)
             .unwrap()
-            .add_generated_faith(&rules.id, amount);
+            .add_generated_faith(amount);
         return;
     }
     credit_person_points(rules, game, actor, class, amount);
@@ -1007,16 +1006,31 @@ pub fn unit_available(game: &Game, city: CityId, kind: &str) -> bool {
 /// Capacity loss on a surviving conversion preserves identity in an unslotted,
 /// recipient-owned reserve. It is not a native storage-mechanics assertion.
 pub(crate) fn normalize_captured_works(
-    game: &mut Game, city: CityId, owner: PlayerId,
+    game: &mut Game,
+    city: CityId,
+    owner: PlayerId,
     keys: &BTreeMap<String, String>,
 ) {
     let capacity = slots(game, city);
     for (index, work) in game.systems.culture.works.iter_mut().enumerate() {
-        if game.systems.culture.destroyed_works.contains(&(index as u32)) { continue; }
-        let Some(slot) = work.location.slot() else { continue; };
-        if slot.city != city { continue; }
+        if game
+            .systems
+            .culture
+            .destroyed_works
+            .contains(&(index as u32))
+        {
+            continue;
+        }
+        let Some(slot) = work.location.slot() else {
+            continue;
+        };
+        if slot.city != city {
+            continue;
+        }
         let mut next = slot.clone();
-        if let Some(key) = keys.get(&next.building) { next.building = key.clone(); }
+        if let Some(key) = keys.get(&next.building) {
+            next.building = key.clone();
+        }
         work.location = if capacity.contains(&next) && accepts(&next, work.kind) {
             WorkLocation::Slotted(next)
         } else {
@@ -1042,7 +1056,9 @@ pub(crate) fn preflight_captured_works<'a>(
         if game.systems.culture.destroyed_works.contains(&(id as u32)) || removed(&slot.building) {
             continue;
         }
-        if !capacity.get_or_insert_with(|| slots(game, city)).contains(slot)
+        if !capacity
+            .get_or_insert_with(|| slots(game, city))
+            .contains(slot)
             || !accepts(slot, work.kind)
         {
             return Err("invalid captured Great Work slot".into());

@@ -22,7 +22,7 @@ pub fn on_player_turn(rules: &Ruleset, game: &mut Game, actor: PlayerId) -> Vec<
         crate::espionage::on_player_turn,
         true,
     ));
-    if rules.id == crate::content::STOCK_RULESET_ID {
+    {
         crate::diplomacy::advance_stock_governor_activation(rules, game, actor, &mut events);
     }
     events
@@ -94,13 +94,6 @@ fn active_major(game: &Game, actor: PlayerId) -> bool {
 
 /// Settle the shared round-start systems before any owner decisions.
 pub(crate) fn settle_round_start(rules: &Ruleset, game: &mut Game, initial: bool) -> Vec<String> {
-    let stock = rules.id == crate::content::STOCK_RULESET_ID;
-    if initial && !stock {
-        crate::environment::sample_carbon_round(game);
-        crate::culture::initialize_people_races(game);
-        return crate::congress::on_round(rules, game);
-    }
-
     let sea_level = crate::environment::settle_round_climate(game);
     if initial {
         crate::culture::initialize_stock_people_timeline(rules, game);

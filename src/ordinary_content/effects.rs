@@ -1456,8 +1456,8 @@ pub fn unit_production_cost_percent(
 
 // Stock Flower Power uses city yield and purchase modifiers. Older installed
 // definitions encode both through the original positive cost effect.
-pub(crate) fn stock_flower_power(rules: &Ruleset, policy: &str) -> bool {
-    rules.id == crate::content::STOCK_RULESET_ID && policy == "flower_power"
+pub(crate) fn stock_flower_power(_rules: &Ruleset, policy: &str) -> bool {
+    policy == "flower_power"
 }
 
 pub(crate) fn flower_power_production_percent(
@@ -1486,11 +1486,6 @@ pub(crate) fn land_unit_cost_applies(key: &str, unit: Option<&UnitDef>) -> bool 
     key != "rock_band" && unit.is_some_and(|u| u.domain == Domain::Land)
 }
 
-pub(crate) fn land_unit_cost_increase(rules: &Ruleset, game: &Game, actor: PlayerId) -> i32 {
-    active_policy_effects(rules, game, actor)
-        .filter_map(unit_cost_effect)
-        .sum()
-}
 /// One activation's territory-dependent movement allowance, without mutating units.
 /// Apply after computing the ordinary allowance, on activation and initial deployment.
 pub fn turn_start_movement_bonus(rules: &Ruleset, game: &Game, unit: UnitId) -> i32 {

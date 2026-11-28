@@ -59,10 +59,9 @@ pub enum ConversionSource {
 impl ConversionSource {
     /// Independent profile: attributable religious/ability conversions qualify;
     /// anonymous pressure and military condemnation do not earn Fez rewards.
-    pub(crate) fn qualifies_for_fez(self, rules: &Ruleset) -> bool {
+    pub(crate) fn qualifies_for_fez(self, _rules: &Ruleset) -> bool {
         !matches!(self, Self::Passive | Self::Condemn)
-            && !(rules.id == crate::content::STOCK_RULESET_ID
-                && matches!(self, Self::Spread | Self::RemoveHeresy))
+            && !(matches!(self, Self::Spread | Self::RemoveHeresy))
     }
 }
 #[derive(Clone, Debug, Default, Serialize, Deserialize)]
@@ -265,16 +264,6 @@ pub(crate) fn empire_majority_with_secular_city(
         .find_map(|(religion, n)| (n > total / 2).then_some(religion))
 }
 
-pub(crate) fn has_empire_majority(game: &Game, actor: PlayerId, faith: ReligionId) -> bool {
-    let mut matching = 0;
-    let mut total = 0;
-    for (_, city) in empire_cities(game, actor) {
-        total += 1;
-        matching += usize::from(majority(city) == Some(faith));
-    }
-    matching > total / 2
-}
-
 fn near(game: &Game, a: PlotId, b: PlotId, radius: u32) -> bool {
     game.board.distance(a, b).is_some_and(|n| n <= radius)
 }
@@ -302,16 +291,6 @@ fn building(rules: &Ruleset, game: &Game, city: CityId, key: &str) -> bool {
                             key,
                         )
                     })
-            })
-        })
-    })
-}
-fn holy_site(rules: &Ruleset, game: &Game, city: CityId) -> bool {
-    game.cities.get(city).is_some_and(|c| {
-        c.districts.iter().any(|id| {
-            game.districts.get(*id).is_some_and(|d| {
-                district_is(rules, d.kind, DistrictKind::HolySite)
-                    && crate::production::district_operational(d)
             })
         })
     })
@@ -473,7 +452,7 @@ pub(crate) struct SpreadPlan {
 }
 
 fn prepare_spread(
-    rules: &Ruleset,
+    _rules: &Ruleset,
     game: &Game,
     actor: PlayerId,
     unit_id: UnitId,
@@ -489,7 +468,7 @@ fn prepare_spread(
     {
         return Err(requirements.into());
     }
-    if rules.id == crate::content::STOCK_RULESET_ID {
+    {
         let plots = stock_spread_plots(&game.board, u.plot).ok_or(requirements)?;
         let cities = game.cities.iter().map(|(id, c)| (id, c.owner, c.plot));
         if kind.stock_target(u, &plots, cities).map(|(_, id)| id) != Some(city) {
@@ -560,7 +539,6 @@ impl TheologicalCombatant {
         game: &Game,
         opponent: &Self,
         role: TheologyRole,
-        stock: bool,
     ) -> crate::tactics::CombatStrength {
         let unit = game.units.get(self.unit).unwrap();
         let debater = i32::from(unit.promotions.contains_id(PromotionId::Debater)) * 20;
@@ -584,27 +562,18 @@ impl TheologicalCombatant {
             aura,
             alliance,
             strength_bonus(rules, game, unit),
-            tactical_strength(rules, game, self.unit, opponent.unit, role, stock),
+            tactical_strength(rules, game, self.unit, opponent.unit, role),
         ];
         let strength = crate::tactics::CombatStrength::from(unit.religious_strength)
             .with_modifiers(sources.into_iter().map(i64::from).sum());
         let wounds = 100 - unit.hp;
-        if !stock {
-            strength.with_modifiers(i64::from(-wounds / 10))
-        } else if crate::tactics::ignores_wounded_penalty(game, self.unit) {
+        if crate::tactics::ignores_wounded_penalty(game, self.unit) {
             strength
         } else {
             strength.with_injury(
                 wounds,
                 crate::query::injury_reduction_percent(rules, game, self.owner),
             )
-        }
-    }
-
-    fn award_martyr_relic(&self, game: &mut Game) {
-        if self.martyr {
-            let city = game.players.get(self.owner).and_then(|p| p.capital);
-            crate::culture::create_relic(game, self.owner, city);
         }
     }
 }
@@ -754,25 +723,6 @@ pub fn recompute_followers(city: &mut City) {
     recompute_with_secular(city, population_secular_pressure(city.population));
 }
 
-pub(crate) fn recompute_followers_after_population_loss(
-    game: &mut Game,
-    city: CityId,
-    old_population: u32,
-) {
-    if game.ruleset_id == crate::content::STOCK_RULESET_ID {
-        on_population_changed(game, city, old_population);
-        return;
-    }
-    let state = game.cities.get(city).unwrap();
-    let before = majority_at_population(state, old_population);
-    recompute_city_followers(
-        game,
-        city,
-        population_secular_pressure(state.population),
-        before,
-    );
-}
-
 fn population_secular_pressure(population: u32) -> i32 {
     i32::try_from(population)
         .unwrap_or(i32::MAX)
@@ -844,7 +794,7 @@ fn majority_signal(
 
 fn initialize_city_religion_status(game: &mut Game, city: CityId, majority: Option<ReligionId>) {
     let state = game.cities.get(city).unwrap();
-    if game.ruleset_id != crate::content::STOCK_RULESET_ID || state.religion_status.is_some() {
+    if state.religion_status.is_some() {
         return;
     }
     let initiated = state
@@ -1273,10 +1223,8 @@ fn wonder_founding_site(rules: &Ruleset, game: &Game, city: CityId, plot: PlotId
 
 impl SpreadPlan {
     pub(crate) fn apply(self, rules: &Ruleset, game: &mut Game, actor: PlayerId) -> Vec<String> {
-        if rules.id == crate::content::STOCK_RULESET_ID {
+        {
             self.apply_stock(rules, game, actor);
-        } else {
-            self.apply_authored(rules, game, actor);
         }
         vec!["religion command completed".into()]
     }
@@ -1349,82 +1297,6 @@ impl SpreadPlan {
         }
         charge(rules, game, unit);
     }
-
-    fn apply_authored(self, rules: &Ruleset, game: &mut Game, actor: PlayerId) {
-        let Self {
-            unit,
-            city,
-            religion,
-            kind,
-        } = self;
-        match kind {
-            SpreadKind::Spread => {
-                let u = game.units.get(unit).unwrap();
-                let c = game.cities.get(city).unwrap();
-                let can_earn_gold = u.promotions.contains_id(PromotionId::IndulgenceVendor)
-                    && majority(c) != Some(religion);
-                let multiplier =
-                    if c.owner != actor && u.promotions.contains_id(PromotionId::Translator) {
-                        3
-                    } else {
-                        1
-                    };
-                let amount =
-                    (i64::from(u.religious_strength.max(1)) * i64::from(u.hp) * 2 * multiplier
-                        / 100)
-                        .clamp(0, i64::from(i32::MAX)) as i32;
-                let remove_percent = if u.promotions.contains_id(PromotionId::Proselytizer) {
-                    75
-                } else if u.kind == "apostle" {
-                    25
-                } else {
-                    10
-                };
-                pressure_by(
-                    game,
-                    city,
-                    religion,
-                    amount,
-                    remove_percent,
-                    Some(actor),
-                    ConversionSource::Spread,
-                );
-                if can_earn_gold
-                    && majority(game.cities.get(city).unwrap()) == Some(religion)
-                    && game.systems.religion.indulgence_cities.insert((unit, city))
-                {
-                    game.players
-                        .get_mut(actor)
-                        .unwrap()
-                        .add_generated_gold(10000);
-                }
-            }
-            SpreadKind::RemoveHeresy => {
-                let full_removal = game.players.get(actor).is_some_and(|p| {
-                    crate::civilization::traits::has(
-                        rules,
-                        p,
-                        crate::civilization::traits::Trait::ElEscorial,
-                    )
-                });
-                // Remove all competing presence, including unspent fractional passive
-                // pressure, without inventing pressure for the Inquisitor's own faith.
-                if full_removal {
-                    clear_competing_pressure_carry(game, city, religion);
-                }
-                pressure_by(
-                    game,
-                    city,
-                    religion,
-                    0,
-                    if full_removal { 100 } else { 75 },
-                    Some(actor),
-                    ConversionSource::RemoveHeresy,
-                );
-            }
-        }
-        charge(rules, game, unit);
-    }
 }
 
 fn clear_competing_pressure_carry(game: &mut Game, city: CityId, religion: ReligionId) {
@@ -1448,17 +1320,14 @@ impl TheologicalDamage {
         game: &mut Game,
         attacker: &TheologicalCombatant,
         defender: &TheologicalCombatant,
-        stock: bool,
     ) -> Self {
-        use crate::tactics::{CombatDamageRoll, combat_damage, roll_damage_base};
+        use crate::tactics::{CombatDamageRoll, roll_damage_base};
 
-        let attack_strength =
-            attacker.strength(rules, game, defender, TheologyRole::Attacker, stock);
-        let defense_strength =
-            defender.strength(rules, game, attacker, TheologyRole::Defender, stock);
+        let attack_strength = attacker.strength(rules, game, defender, TheologyRole::Attacker);
+        let defense_strength = defender.strength(rules, game, attacker, TheologyRole::Defender);
         let attack_roll = roll_damage_base(&mut game.rng.gameplay);
         let defense_roll = roll_damage_base(&mut game.rng.gameplay);
-        if stock {
+        {
             Self {
                 attacker: CombatDamageRoll::from_fixed_strengths(
                     defense_strength,
@@ -1477,14 +1346,6 @@ impl TheologicalDamage {
                 game.units.get(attacker.unit).unwrap().hp,
                 game.units.get(defender.unit).unwrap().hp,
             )
-        } else {
-            let difference = attack_strength
-                .rounded()
-                .saturating_sub(defense_strength.rounded());
-            Self {
-                attacker: combat_damage(difference.saturating_neg(), defense_roll),
-                defender: combat_damage(difference, attack_roll),
-            }
         }
     }
 
@@ -1509,43 +1370,43 @@ impl TheologicalCombatPlan {
             defender: b,
             attack_price,
         } = self;
-        let stock = rules.id == crate::content::STOCK_RULESET_ID;
+
         let attacker = a.unit;
         let defender = b.unit;
         let mut events = Vec::new();
-        let stock_may_advance = stock && Self::fewer_than_two_combatants(rules, game, b.plot);
-        let damage = TheologicalDamage::roll(rules, game, &a, &b, stock);
+        let stock_may_advance = Self::fewer_than_two_combatants(rules, game, b.plot);
+        let damage = TheologicalDamage::roll(rules, game, &a, &b);
         let result = [
             CombatResultDamage::unit(game.units.get(attacker).unwrap().hp, damage.attacker),
             CombatResultDamage::unit(game.units.get(defender).unwrap().hp, damage.defender),
         ];
-        let moves_after_attack = stock && crate::tactics::moves_after_attacking(game, attacker);
+        let moves_after_attack = crate::tactics::moves_after_attacking(game, attacker);
         game.units.get_mut(defender).unwrap().hp -= damage.defender;
         let unit = game.units.get_mut(attacker).unwrap();
         unit.hp -= damage.attacker;
         unit.attacks_remaining -= 1;
         unit.mark_attack();
         let attacker_defeated = unit.hp <= 0;
-        let remaining =
-            if stock && !attacker_defeated && (unit.attacks_remaining > 0 || moves_after_attack) {
-                let budget = unit.movement;
-                let price = if crate::query::movement::theological_zone_of_control(
-                    rules, game, attacker, b.plot,
-                ) {
-                    let maximum = crate::query::unit_stats(rules, game, attacker)
-                        .unwrap()
-                        .movement;
-                    attack_price.max(maximum)
-                } else {
-                    attack_price
-                };
-                budget.spend(price)
+        let remaining = if !attacker_defeated && (unit.attacks_remaining > 0 || moves_after_attack)
+        {
+            let budget = unit.movement;
+            let price = if crate::query::movement::theological_zone_of_control(
+                rules, game, attacker, b.plot,
+            ) {
+                let maximum = crate::query::unit_stats(rules, game, attacker)
+                    .unwrap()
+                    .movement;
+                attack_price.max(maximum)
             } else {
-                crate::MovementPoints::ZERO
+                attack_price
             };
+            budget.spend(price)
+        } else {
+            crate::MovementPoints::ZERO
+        };
         game.units.get_mut(attacker).unwrap().movement = remaining;
         let defender_defeated = game.units.get(defender).unwrap().hp <= 0;
-        if stock {
+        {
             let defeat = if attacker_defeated {
                 Some((&a, &b))
             } else if defender_defeated {
@@ -1582,19 +1443,6 @@ impl TheologicalCombatPlan {
             if let Some((loser, winner)) = defeat {
                 let winner_plot = game.units.get(winner.unit).unwrap().plot;
                 theological_defeat_pressure(game, winner_plot, winner, loser);
-            }
-        } else {
-            if defender_defeated && !attacker_defeated {
-                Self::advance(rules, game, &a, b.plot);
-            }
-            for (defeated, loser, winner) in
-                [(attacker_defeated, &a, &b), (defender_defeated, &b, &a)]
-            {
-                if defeated {
-                    Self::apply_authored_defeat(game, loser, winner);
-                    loser.award_martyr_relic(game);
-                    remove_unit(rules, game, loser.unit);
-                }
             }
         }
         record_stock_combat(game, b.plot, [a.owner, b.owner], result);
@@ -1671,35 +1519,6 @@ impl TheologicalCombatPlan {
                 && crate::visibility::unit_visible(rules, game, attacker.owner, id)
         })
     }
-
-    fn apply_authored_defeat(
-        game: &mut Game,
-        loser: &TheologicalCombatant,
-        winner: &TheologicalCombatant,
-    ) {
-        let cities: Vec<_> = game
-            .cities
-            .iter()
-            .filter(|(_, city)| near(game, city.plot, loser.plot, 10))
-            .map(|(id, _)| id)
-            .collect();
-        let protected = has(game, loser.religion, BeliefId::MonasticIsolation);
-        for city in cities {
-            if !protected {
-                let city = game.cities.get_mut(city).unwrap();
-                subtract_pressure(city, loser.religion, 250);
-            }
-            pressure_by(
-                game,
-                city,
-                winner.religion,
-                250,
-                0,
-                Some(winner.owner),
-                ConversionSource::TheologicalCombat,
-            );
-        }
-    }
 }
 
 pub fn apply(rules: &Ruleset, game: &mut Game, actor: PlayerId, cmd: Command) -> Vec<String> {
@@ -1716,9 +1535,7 @@ struct PassivePressure {
 
 pub(crate) fn restore_legacy_stock_passive_pressure(game: &mut Game) {
     let state = &game.systems.religion;
-    if game.ruleset_id != crate::content::STOCK_RULESET_ID
-        || (state.fractional_pressure.is_empty() && state.city_pressure_remainder.is_empty())
-    {
+    if state.fractional_pressure.is_empty() && state.city_pressure_remainder.is_empty() {
         return;
     }
     let speed = i64::from(crate::environment::speed_percent(game));
@@ -1782,51 +1599,12 @@ fn settle_stock_passive_pressure(game: &mut Game, city: CityId, religion: Religi
     notify_majority_changed(game, city, before);
 }
 
-fn settle_authored_passive_pressure(
-    game: &mut Game,
-    city: CityId,
-    religion: ReligionId,
-    addition: PassivePressure,
-    speed: i64,
-) -> bool {
-    let state = &mut game.systems.religion;
-    let residual = state.city_pressure_remainder.entry(city).or_default();
-    let city_numerator = addition.city * 100 + i64::from(residual.remove(&religion).unwrap_or(0));
-    let remainder = (city_numerator % speed) as u32;
-    if remainder > 0 {
-        residual.insert(religion, remainder);
-    } else if residual.is_empty() {
-        state.city_pressure_remainder.remove(&city);
-    }
-    let carry = state
-        .fractional_pressure
-        .entry(city)
-        .or_default()
-        .entry(religion)
-        .or_default();
-    let total = i64::from(*carry) + city_numerator / speed + addition.trade;
-    *carry = (total % 100) as i32;
-    record_pressure_bucket(game.cities.get_mut(city).unwrap(), religion);
-    if total < 100 {
-        return false;
-    }
-    pressure(
-        game,
-        city,
-        religion,
-        (total / 100).min(i64::from(i32::MAX)) as i32,
-        0,
-    );
-    true
-}
-
 /// Spread only the active founder's religion. Each city's current majority is
 /// read when that source is reached, including in cities owned by other players.
 pub(crate) fn settle_passive_spread(rules: &Ruleset, game: &mut Game, actor: PlayerId) -> bool {
     use crate::civilization::traits::{Trait, has as has_trait};
 
-    let stock = rules.id == crate::content::STOCK_RULESET_ID;
-    if stock {
+    {
         restore_legacy_stock_passive_pressure(game);
     }
     let Some(religion) = game
@@ -1858,10 +1636,9 @@ pub(crate) fn settle_passive_spread(rules: &Ruleset, game: &mut Game, actor: Pla
         .collect();
     let mut trade_pressure: BTreeMap<(CityId, CityId), i64> = BTreeMap::new();
     let mut operating_edges = BTreeSet::new();
-    let route_base = if stock { PRESSURE_SCALE } else { 100 };
+    let route_base = { PRESSURE_SCALE };
     for (_, route) in game.trade_routes.iter() {
-        if !route.is_operating(game)
-            || (stock && !operating_edges.insert((route.origin, route.destination)))
+        if !route.is_operating(game) || (!operating_edges.insert((route.origin, route.destination)))
         {
             continue;
         }
@@ -1909,8 +1686,8 @@ pub(crate) fn settle_passive_spread(rules: &Ruleset, game: &mut Game, actor: Pla
             0
         };
         let has_district = has_completed_holy_site(rules, game, city);
-        let has_site = has_district || has_prophet_founding_wonder(rules, game, source, stock);
-        let jerusalem = (has_district || (stock && has_site))
+        let has_site = has_district || has_prophet_founding_wonder(rules, game, source, true);
+        let jerusalem = (has_district || (has_site))
             && crate::diplomacy::has_suzerain_ability(
                 game,
                 source_owner,
@@ -1930,11 +1707,9 @@ pub(crate) fn settle_passive_spread(rules: &Ruleset, game: &mut Game, actor: Pla
         let percent = crate::diplomacy::religious_pressure_percent(game, source)
             + scripture_bonus
             + prayers_bonus;
-        let amount = if stock {
+        let amount = {
             let modified = base * PRESSURE_SCALE * i64::from(percent) / 100;
             (modified * 100 / speed).clamp(0, i64::from(i32::MAX))
-        } else {
-            base * i64::from(percent)
         };
         // Finish this source before reading any later city's majority.
         for &destination in &cities {
@@ -1964,7 +1739,7 @@ pub(crate) fn settle_passive_spread(rules: &Ruleset, game: &mut Game, actor: Pla
                     religion,
                 )
             {
-                if stock {
+                {
                     settle_stock_passive_pressure(
                         game,
                         destination,
@@ -1972,14 +1747,6 @@ pub(crate) fn settle_passive_spread(rules: &Ruleset, game: &mut Game, actor: Pla
                         addition.city + addition.trade,
                     );
                     changed = true;
-                } else {
-                    changed |= settle_authored_passive_pressure(
-                        game,
-                        destination,
-                        religion,
-                        addition,
-                        speed,
-                    );
                 }
             }
         }
@@ -2026,49 +1793,23 @@ pub(crate) fn settle_end_turn(rules: &Ruleset, game: &mut Game) {
 pub(crate) fn settle_recurring_income(rules: &Ruleset, game: &mut Game, actor: PlayerId) {
     let alliance = crate::diplomacy::alliance_religious_faith(game, actor);
     let founder = founder_recurring_yields(rules, game, actor);
-    let difficulty = crate::setup::game_difficulty::modifiers(game, actor);
-    let stock = rules.id == crate::content::STOCK_RULESET_ID;
-    let satyagraha = if stock {
-        crate::civilization::complete::stock_satyagraha_faith(rules, game, actor)
-    } else {
-        0
-    };
+    let _difficulty = crate::setup::game_difficulty::modifiers(game, actor);
+
+    let satyagraha = { crate::civilization::complete::stock_satyagraha_faith(rules, game, actor) };
     let p = game.players.get_mut(actor).unwrap();
-    let gold_percent = if stock { 0 } else { difficulty.production_gold };
+    let gold_percent = { 0 };
     credit_founder_gold(p, founder.gold, gold_percent);
-    if stock {
+    {
         credit_stock_recurring_faith(
             p,
             0,
             i64::from(alliance) + i64::from(founder.faith) + satyagraha,
-        );
-    } else {
-        credit_authored_recurring_faith(
-            p,
-            alliance,
-            founder.faith,
-            difficulty.science_culture_faith,
         );
     }
 }
 
 pub(crate) fn credit_founder_gold(player: &mut Player, founder: i32, percent: i32) {
     player.add_generated_gold_saturating(crate::query::apply_percent(founder, percent));
-}
-
-pub(crate) fn credit_authored_recurring_faith(
-    player: &mut Player,
-    alliance: i32,
-    founder: i32,
-    percent: i32,
-) {
-    player
-        .faith
-        .add_hundredths(player.generated_income(alliance));
-    player
-        .faith
-        .add_hundredths(player.generated_income(crate::query::apply_percent(founder, percent)));
-    player.faith.floor_at_zero();
 }
 
 pub(crate) fn credit_stock_recurring_faith(

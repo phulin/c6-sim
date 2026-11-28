@@ -677,7 +677,6 @@ fn wonder_race_refund_is_once_and_includes_switched_away_target() {
 #[test]
 fn authored_snapshot_preserves_investment_work_after_city_transfer() {
     let mut rules = Ruleset::stock();
-    rules.id = "authored-production-transfer".into();
     let (rules, mut game, actor, city) = fixture_for(rules);
     let recipient = game.players.ids().find(|&id| id != actor).unwrap();
     production::select(&rules, &mut game, city, Production::Unit("scout".into())).unwrap();
@@ -717,7 +716,6 @@ fn bank_allows_signed_unit_work_and_rejects_negative_buildings_and_duplicates() 
 #[test]
 fn authored_blocked_deployment_preserves_ready_investment_until_a_slot_opens() {
     let mut rules = Ruleset::stock();
-    rules.id = "authored_deployment".into();
     let (rules, mut game, actor, city) = fixture_for(rules);
     let target = Production::Unit("scout".into());
     production::select(&rules, &mut game, city, target.clone()).unwrap();

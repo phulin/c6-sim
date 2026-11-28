@@ -4,7 +4,6 @@ use super::{
 };
 use crate::model::DistrictKind;
 use crate::{
-    content::STOCK_RULESET_ID,
     diplomacy::CityStateCategory,
     model::{Player, PlayerKind, Production},
     production_rules::{
@@ -81,8 +80,8 @@ static DEFAULT_LEADER: LazyLock<CityStateProduction> = LazyLock::new(|| {
     }
 });
 
-pub(crate) fn profile(rules: &Ruleset, player: &Player) -> Option<&'static CityStateProduction> {
-    (rules.id == STOCK_RULESET_ID && player.kind == PlayerKind::CityState).then(|| &*DEFAULT_LEADER)
+pub(crate) fn profile(_rules: &Ruleset, player: &Player) -> Option<&'static CityStateProduction> {
+    (player.kind == PlayerKind::CityState).then(|| &*DEFAULT_LEADER)
 }
 
 impl CityStateProduction {

@@ -14,14 +14,7 @@ use c6_sim::{
     tactics::{self, EngineerWork, PillageTarget},
 };
 fn fixture() -> (Ruleset, Game) {
-    fixture_with_profile(false)
-}
-
-fn fixture_with_profile(stock: bool) -> (Ruleset, Game) {
     let mut r = stock_ruleset();
-    if !stock {
-        r.id = "authored-shared-airstrips".into();
-    }
     air::install_rules(&mut r);
     let mut g = new_game(
         &r,
@@ -111,7 +104,7 @@ fn engineer(r: &Ruleset, g: &mut Game, owner: u32, plot: u32, work: EngineerWork
 fn stock_airstrip_rebase_uses_builder_ownership_and_hides_unknown_sites() {
     use c6_sim::engine::Command as Core;
 
-    let (r, mut g) = fixture_with_profile(true);
+    let (r, mut g) = fixture();
     let actor = PlayerId(0);
     let rival = PlayerId(1);
     let plot = PlotId(3);
@@ -191,7 +184,7 @@ fn stock_airstrip_rebase_uses_builder_ownership_and_hides_unknown_sites() {
 
 #[test]
 fn stock_pillaged_airstrip_can_pair_aircraft_before_owner_sweep_and_capture() {
-    let (r, mut g) = fixture_with_profile(true);
+    let (r, mut g) = fixture();
     let actor = PlayerId(0);
     let rival = PlayerId(1);
     city(&mut g, actor.0, 0);
@@ -239,7 +232,7 @@ fn stock_pillaged_airstrip_can_pair_aircraft_before_owner_sweep_and_capture() {
 
 #[test]
 fn stock_airstrip_rebase_occupation_uses_the_improvement_ordinal_plot() {
-    let (r, mut g) = fixture_with_profile(true);
+    let (r, mut g) = fixture();
     let actor = PlayerId(0);
     city(&mut g, actor.0, 0);
     let unit_id = unit(&mut g, actor.0, "fighter", 0);
@@ -1007,7 +1000,7 @@ fn current_permission_excludes_hidden_capacity_and_stale_destroyed_bases() {
 }
 
 #[test]
-fn exhausted_aircraft_return_order_survives_large_neutral_memory() {
+fn exhausted_aircraft_orders_ignore_large_neutral_memory() {
     use c6_sim::action_space::ActionFamily;
 
     let (r, mut g) = fixture();
@@ -1025,7 +1018,7 @@ fn exhausted_aircraft_return_order_survives_large_neutral_memory() {
     }
     let mut sim = simulator(&r, &g);
     let expected = serde_json::to_value(sim.player_view().unwrap().air_options(fighter)).unwrap();
-    // These remembered plots are outside current sight and irrelevant to Return to Base.
+    // This remembered terrain is outside current sight and cannot create an order.
     sim.game
         .players
         .get_mut(PlayerId(0))
@@ -1039,7 +1032,7 @@ fn exhausted_aircraft_return_order_survives_large_neutral_memory() {
     let options = view.air_options(fighter);
     assert_eq!(serde_json::to_value(&options).unwrap(), expected);
     assert!(
-        options
+        !options
             .iter()
             .any(|f| matches!(&f.choices, ActionFamily::Air(commands)
         if commands.contains(&Command::ReturnToBase { unit: fighter })))

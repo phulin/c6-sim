@@ -239,7 +239,6 @@ fn stock_setup_reserves_configured_team_ids_before_filling_unset_seats() {
     );
 
     let mut authored_rules = rules;
-    authored_rules.id = "authored_team_setup".into();
     let authored_game = new_game(&authored_rules, config).unwrap();
     assert_eq!(
         teams(&authored_game),
@@ -436,11 +435,10 @@ fn stock_team_sight_uses_each_teammates_own_sources() {
 }
 
 #[test]
-fn authored_teams_keep_independent_sight() {
+fn teams_can_disable_shared_sight() {
     let mut sim = fixture();
-    sim.game.ruleset_id = "authored_team_sight".into();
-    std::sync::Arc::make_mut(&mut sim.rules).id = sim.game.ruleset_id.clone();
     assign_team(&mut sim.game);
+    sim.game.teams_share_visibility = false;
     visibility::refresh_visibility(&sim.rules, &mut sim.game);
 
     assert!(!sees(&sim.game, PLAYER, ALLY_PLOT));

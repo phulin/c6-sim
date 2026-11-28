@@ -451,15 +451,13 @@ fn initialize_hazards(
     };
     let mut hazards = BTreeMap::new();
     let seed = game.map_seed.unwrap_or(game.seed);
-    let stock_wonder_tiles: BTreeSet<_> = if game.ruleset_id == crate::content::STOCK_RULESET_ID {
+    let stock_wonder_tiles: BTreeSet<_> = {
         game.systems
             .geography
             .wonders
             .values()
             .flat_map(|wonder| wonder.tiles.iter().copied())
             .collect()
-    } else {
-        BTreeSet::new()
     };
     let use_generated_volcanoes = volcanoes.is_some();
     let protected = (!use_generated_volcanoes).then(|| protected_volcano_plots(game));
@@ -709,12 +707,12 @@ pub(crate) fn city_yield_adjustment_with_power(
     let mut adjacency_bonus = Yields::ZERO;
     let mut local_coal_production = 0i32;
     let mut electronics_factory = false;
-    let stock = rules.id == crate::content::STOCK_RULESET_ID;
+
     for district in city_districts(game, city, c) {
         let adjacency = std::cell::LazyCell::new(|| {
             query::district_adjacency(rules, game, district.plot, district.kind)
         });
-        for building in power::power_buildings(district, stock) {
+        for building in power::power_buildings(district) {
             electronics_factory |= building == "electronics_factory";
             let definition = rules.buildings.get(building);
             // A pillaged district supplies zero adjacency to its buildings.
@@ -1242,7 +1240,7 @@ fn resolve_selected_river_flood(
         severity,
         river,
     };
-    if scheduled && rules.id == crate::content::STOCK_RULESET_ID {
+    if scheduled {
         apply_scheduled_river_flood(rules, game, occurrence, &flood.affected, flood.protection);
         occurrence.record(game, flood.affected);
     } else {
@@ -1472,7 +1470,7 @@ fn apply_disaster_footprint(
             if city.hp < before.0 || city.population < before.1 || city.food < before.2 {
                 victims.insert(city.owner);
             }
-            if crate::city_economy::uses_stored_workforce(rules) {
+            {
                 crate::city_economy::population_changed(rules, game, cid, before.1);
             }
         }
@@ -1575,7 +1573,6 @@ fn melt_ice(game: &mut Game, phase: u8) {
 }
 
 fn sea_rise(rules: &Ruleset, game: &mut Game, phase: u8) {
-    let stock = rules.id == crate::content::STOCK_RULESET_ID;
     let transitions: Vec<_> = game
         .systems
         .environment
@@ -1586,12 +1583,10 @@ fn sea_rise(rules: &Ruleset, game: &mut Game, phase: u8) {
             let flood = flood_phase(level);
             let submerge = submerge_phase(level);
             let tile = game.board.get(plot).unwrap();
-            if stock {
+            {
                 if tile.city.is_some() || (phase != flood && phase != submerge) {
                     return None;
                 }
-            } else if hazard.submerged || phase < flood {
-                return None;
             }
             Some((plot, phase >= submerge && tile.city.is_none()))
         })
@@ -1600,7 +1595,7 @@ fn sea_rise(rules: &Ruleset, game: &mut Game, phase: u8) {
     let mut areas = coastal_units::Areas::default();
     for (plot, submerges) in transitions {
         let tile = game.board.get(plot).unwrap();
-        let owning_city = if stock {
+        let owning_city = {
             game.cities
                 .iter()
                 .find(|(_, city)| {
@@ -1608,37 +1603,22 @@ fn sea_rise(rules: &Ruleset, game: &mut Game, phase: u8) {
                         && tile.owner.is_none_or(|owner| owner == city.owner)
                 })
                 .map(|(id, _)| id)
-        } else {
-            None
         };
-        let protected = if stock {
+        let protected = {
             (!submerges || tile.owner.is_some())
                 && owning_city.is_some_and(|city| has_installed_flood_barrier(game, city))
-        } else {
-            game.cities.iter().any(|(city, state)| {
-                state.territory.contains(&plot)
-                    && buildings(game, city).any(|b| b == "flood_barrier")
-            })
         };
         if protected {
-            if !stock {
-                game.systems
-                    .environment
-                    .hazards
-                    .get_mut(&plot)
-                    .unwrap()
-                    .flooded = false;
-            }
             continue;
         }
 
         let changes_free_power =
             tile.district.is_some() || plot_has_renewable_improvement(game, plot);
-        if !stock || !submerges {
-            flood_coastal_plot(rules, game, plot, stock, owning_city);
+        if !submerges {
+            flood_coastal_plot(rules, game, plot, owning_city);
         }
         if submerges {
-            submerge_coastal_plot(rules, game, plot, stock, &mut areas);
+            submerge_coastal_plot(rules, game, plot, &mut areas);
         }
         crate::resources::note_luxury_plot_change(game, plot);
         if changes_free_power {
@@ -1662,13 +1642,7 @@ fn has_installed_flood_barrier(game: &Game, city: CityId) -> bool {
     })
 }
 
-fn flood_coastal_plot(
-    rules: &Ruleset,
-    game: &mut Game,
-    plot: PlotId,
-    stock: bool,
-    owning_city: Option<CityId>,
-) {
+fn flood_coastal_plot(rules: &Ruleset, game: &mut Game, plot: PlotId, owning_city: Option<CityId>) {
     game.systems
         .environment
         .hazards
@@ -1677,20 +1651,18 @@ fn flood_coastal_plot(
         .flooded = true;
     let tile = game.board.get_mut(plot).unwrap();
     tile.route_pillaged = tile.road.exists();
-    if stock
-        && (tile.owner.is_none()
-            || owning_city
-                .is_some_and(|city| crate::diplomacy::environmental_damage_immune(game, city)))
+    if tile.owner.is_none()
+        || owning_city.is_some_and(|city| crate::diplomacy::environmental_damage_immune(game, city))
     {
         return;
     }
     let tile = game.board.get_mut(plot).unwrap();
-    let tunnel = stock && crate::movement::portals::source_active(tile);
+    let tunnel = crate::movement::portals::source_active(tile);
     if let Some(improvement) = &mut tile.improvement {
         if !tunnel {
             improvement.pillaged = true;
         }
-        if stock {
+        {
             return;
         }
     }
@@ -1702,7 +1674,7 @@ fn flood_coastal_plot(
         return;
     };
     crate::religion::on_natural_disaster_district_pillaged(game, district);
-    if stock {
+    {
         pillage_buildings(rules, game, district);
     }
     game.districts.get_mut(district).unwrap().set_pillaged(true);
@@ -1712,13 +1684,12 @@ fn submerge_coastal_plot(
     rules: &Ruleset,
     game: &mut Game,
     plot: PlotId,
-    stock: bool,
     areas: &mut coastal_units::Areas,
 ) {
     let state = &mut game.systems.environment;
     let hazard = state.hazards.get_mut(&plot).unwrap();
     hazard.submerged = true;
-    if stock {
+    {
         hazard.flooded = false;
     }
     hazard.fertility = Yields::ZERO;
@@ -1733,7 +1704,7 @@ fn submerge_coastal_plot(
     hazard.fire_regrowth_until = 0;
     hazard.meteor_site = false;
 
-    if stock && hazard.volcano {
+    if hazard.volcano {
         hazard.volcano = false;
         state.volcano_active_until.remove(&plot);
         if let Some(sites) = &mut state.volcano_sites {
@@ -1741,25 +1712,17 @@ fn submerge_coastal_plot(
         }
     }
 
-    let active_spies = if stock {
-        coastal_units::active_spies(game, plot)
-    } else {
-        Vec::new()
-    };
+    let active_spies = { coastal_units::active_spies(game, plot) };
     crate::movement::portals::detach(rules, game, plot);
     let improvement = game.remove_improvement(plot);
     let district = game.board.get(plot).unwrap().district;
 
-    if !stock {
-        convert_coastal_terrain(rules, game, plot, false);
-    }
-    if !stock || improvement.is_none() {
+    if improvement.is_none() {
         if let Some(district) = district {
             crate::lifecycle::remove_district(rules, game, district);
         }
         crate::bridges::before_removal(rules, game, plot);
-        if stock
-            && let Some(wonder) = game.board.get(plot).and_then(|tile| tile.wonder.clone())
+        if let Some(wonder) = game.board.get(plot).and_then(|tile| tile.wonder.clone())
             && let Some(&city) = game.world.wonders.get(&wonder)
         {
             crate::culture::on_wonder_removed(game, city, &wonder);
@@ -1771,19 +1734,17 @@ fn submerge_coastal_plot(
     let tile = game.board.get_mut(plot).unwrap();
     tile.road = crate::RouteTier::None;
     tile.route_pillaged = false;
-    if stock {
+    {
         for spy in active_spies {
             crate::espionage::abort_submerged_operation(rules, game, spy, plot);
         }
         coastal_units::relocate(rules, game, plot, areas);
         areas.record_conversion(game, plot);
-    } else {
-        crate::culture::embark_people_at(game, plot);
     }
 
-    if stock {
+    {
         remove_submerged_natural_wonder(game, plot, areas);
-        convert_coastal_terrain(rules, game, plot, true);
+        convert_coastal_terrain(rules, game, plot);
     }
     crate::npc::remove_camp(game, plot);
     game.systems.npc.villages.remove(&plot);
@@ -1817,7 +1778,7 @@ fn remove_submerged_natural_wonder(
     geography::remove_wonder(game, id);
 }
 
-fn convert_coastal_terrain(rules: &Ruleset, game: &mut Game, plot: PlotId, stock: bool) {
+fn convert_coastal_terrain(rules: &Ruleset, game: &mut Game, plot: PlotId) {
     game.board.clear_native_river_flags_at(plot);
     let tile = game.board.get_mut(plot).unwrap();
     let owner =
@@ -1827,11 +1788,11 @@ fn convert_coastal_terrain(rules: &Ruleset, game: &mut Game, plot: PlotId, stock
         .deforestation
         .record_removed_feature(&game.players, owner);
     tile.terrain = Terrain::Coast;
-    if stock {
+    {
         tile.hills = false;
     }
     let resource = tile.resource.take();
-    if stock && let Some(resource) = resource {
+    if let Some(resource) = resource {
         restore_submerged_resource(rules, game, plot, resource);
     }
 }
@@ -2010,9 +1971,6 @@ pub(crate) fn settle_round_world_era(rules: &Ruleset, game: &mut Game) {
             e.remaining_dedications = if e.age == Age::Heroic { 3 } else { 1 };
             e.dedication = None;
             e.dedications.clear();
-            if !crate::government::uses_stock_access(rules) {
-                crate::government::open_configuration(game, id);
-            }
             crate::engine::emit_game_event(
                 game,
                 crate::engine::GameEvent::EraChanged { actor: id, era },

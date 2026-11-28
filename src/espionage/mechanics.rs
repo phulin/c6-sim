@@ -179,16 +179,6 @@ impl EscapeRoute {
             Self::Air => 1,
         }
     }
-
-    pub(super) fn escape_probability(self, spy: &Spy) -> u32 {
-        let base = match self {
-            Self::Foot => 80,
-            Self::Vehicle => 65,
-            Self::Boat => 60,
-            Self::Air => 50,
-        };
-        (base + 15 * u32::from(spy.promotions.contains(&Promotion::AceDriver))).min(95)
-    }
 }
 
 const POLICE_DISTRICTS: [(DistrictKind, u16); 7] = [

@@ -30,7 +30,7 @@ pub use upkeep::{
     State, UpkeepFact, can_heal, gold_maintenance, settle_resources, shortage_strength,
     total_gold_maintenance, validate,
 };
-pub(crate) use upkeep::{bankruptcy_candidates, pay_upkeep, stock_owner_maintenance_discount};
+pub(crate) use upkeep::{pay_upkeep, stock_owner_maintenance_discount};
 
 /// Definition/research availability, independent of funds, stock and deployment.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -412,15 +412,7 @@ pub fn upgrade_quote_at_speed(
         crate::query::scale_production_cost(old.cost, speed_percent),
         crate::query::scale_production_cost(next.cost, speed_percent),
     );
-    upgrade_quote_with_costs(
-        old,
-        next,
-        production_costs,
-        discount,
-        facts,
-        speed_percent,
-        false,
-    )
+    upgrade_quote_with_costs(old, next, production_costs, discount, facts, speed_percent)
 }
 
 fn upgrade_quote_with_costs(
@@ -430,7 +422,6 @@ fn upgrade_quote_with_costs(
     discount: UpgradeDiscount,
     facts: UpgradeFacts,
     speed_percent: u32,
-    stock: bool,
 ) -> UpgradeQuote {
     let size = i32::from(facts.formation_size.clamp(1, 3));
     let difference = (i128::from(next_cost) - i128::from(old_cost)).max(0);
@@ -440,7 +431,7 @@ fn upgrade_quote_with_costs(
     let minimum = 15 * i128::from(speed_percent) * 100;
     let after_levy = after_policy.max(minimum) * i128::from(levy_retained);
     let gold = (after_levy / (100 * 100 * 500) * 500).min(i128::from(i32::MAX / 500 * 500)) as i32;
-    let resource = upgrade_resource_payment(old, next, discount, facts, speed_percent, stock);
+    let resource = upgrade_resource_payment(old, next, discount, facts, speed_percent);
     UpgradeQuote { gold, resource }
 }
 
@@ -450,7 +441,6 @@ fn upgrade_resource_payment(
     discount: UpgradeDiscount,
     facts: UpgradeFacts,
     speed_percent: u32,
-    stock: bool,
 ) -> Option<ResourcePayment> {
     next.resource_cost.as_ref().and_then(|cost| {
         if facts.resource_exempt
@@ -465,15 +455,10 @@ fn upgrade_resource_payment(
         let levy_retained = 100 - facts.levied_discount.clamp(0, 100);
         let base = scale_resource_cost(cost.acquisition, speed_percent).saturating_mul(size);
         let policy_discount = discount.resource.clamp(0, 100);
-        let amount = if stock {
+        let amount = {
             let after_levy = i64::from(base) * i64::from(levy_retained) / 100;
             let saved = after_levy * i64::from(policy_discount) / 100;
             (after_levy - saved).max(i64::from(after_levy > 0)) as i32
-        } else {
-            retained_resource_amount(
-                retained_resource_amount(base, 100 - policy_discount),
-                levy_retained,
-            )
         };
         resource_payment(cost, amount)
     })
@@ -551,8 +536,7 @@ pub fn plan_upgrade_at_speed<'r>(
     mut facts: UpgradeFacts,
     speed_percent: u32,
 ) -> Result<UpgradePlan<'r>, String> {
-    let stock = rules.id == crate::content::STOCK_RULESET_ID;
-    if stock {
+    {
         if !player.alive || unit.hp <= 0 {
             return Err("upgrade requires a living unit and owner".into());
         }
@@ -607,11 +591,9 @@ pub fn plan_upgrade_at_speed<'r>(
         policy_upgrade_discount(rules, eligible_policies),
         facts,
         speed_percent,
-        stock,
     );
     // A stock governing city checks its resource pool even for a zero charge.
-    let unfunded_stock_resource = stock
-        && !facts.resource_exempt
+    let unfunded_stock_resource = !facts.resource_exempt
         && quote.resource.is_none()
         && next
             .resource_cost

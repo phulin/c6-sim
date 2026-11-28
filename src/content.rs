@@ -505,8 +505,6 @@ fn research(row: &ResearchRow) -> ResearchDef {
     }
 }
 
-pub(crate) const STOCK_RULESET_ID: &str = "c6-sim-stock-v1";
-
 /// Construct the stock approximate ruleset with deterministic, semantic string IDs.
 ///
 /// Values use the engine's hundredths convention for yields/costs; unit movement,
@@ -514,7 +512,6 @@ pub(crate) const STOCK_RULESET_ID: &str = "c6-sim-stock-v1";
 /// Callers may freely edit the returned owned definitions before creating a game.
 pub fn stock_ruleset() -> Ruleset {
     let mut rules = Ruleset {
-        id: STOCK_RULESET_ID.into(),
         name: "Broad Civ VI-inspired approximate rules".into(),
         ..Ruleset::default()
     };

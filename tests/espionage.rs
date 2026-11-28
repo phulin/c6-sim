@@ -3412,8 +3412,6 @@ fn scandal_targets_one_ranked_rival_and_supports_city_state_deployment() {
 #[test]
 fn authored_pursuit_credit_and_chancery_science_settle_after_escape_choice() {
     let (mut r, mut g, spy, _, away, d) = fixture();
-    r.id = "authored-counterspy".into();
-    g.ruleset_id = r.id.clone();
     let attacker = PlayerId(0);
     let defender = PlayerId(1);
     g.districts.get_mut(d).unwrap().kind = DistrictKind::Campus;

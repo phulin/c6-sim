@@ -709,9 +709,7 @@ fn friendship_and_alliance_restrictions_agree_without_revealing_hidden_targets()
     assert!(choices(&r, &g, actor).contains(&unrest));
     assert!(espionage::validate(&r, &g, actor, &unrest).is_ok());
     let mut authored_rules = r.clone();
-    authored_rules.id = "authored_spy_restrictions".into();
     let mut authored_game = g.clone();
-    authored_game.ruleset_id = authored_rules.id.clone();
     assert!(!choices(&authored_rules, &authored_game, actor).contains(&unrest));
     assert!(espionage::validate(&authored_rules, &authored_game, actor, &unrest).is_err());
     let attempt = Command::Start {
@@ -1033,8 +1031,6 @@ fn stock_travel_forecast_uses_disclosed_destination_districts_and_game_speed() {
 #[test]
 fn travel_quotes_use_known_road_sea_and_air_access() {
     let (mut rules, mut game, spy, home, away, _) = travel_fixture();
-    rules.id = "authored-travel".into();
-    game.ruleset_id = rules.id.clone();
     let actor = PlayerId(0);
     let quote = |game: &Game| travel_quote(&rules, game, actor, spy, away);
     let foot = quote(&game);
@@ -1162,8 +1158,6 @@ fn travel_commitment_locks_arrival_and_establishment_across_save_resume() {
     use c6_sim::{Command as EngineCommand, Simulator, systems::SystemCommand};
 
     let (mut rules, mut game, spy, _, away, district) = travel_fixture();
-    rules.id = "authored-travel".into();
-    game.ruleset_id = rules.id.clone();
     let actor = PlayerId(0);
     game.systems.environment.speed_percent = 67;
     let quote = travel_quote(&rules, &game, actor, spy, away);

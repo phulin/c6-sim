@@ -175,10 +175,7 @@ fn ordinary_melee_and_ranged_rewards_once_and_cleanup() {
 fn retaliation_and_mutual_death_preserve_killer_facts_without_capture_rng() {
     for defender_hp in [1, 100] {
         let (mut r, mut g) = fixture();
-        if defender_hp == 1 {
-            r.id = "authored-mutual-death".into();
-            g.ruleset_id = r.id.clone();
-        }
+        if defender_hp == 1 {}
         let to = g.board.neighbors(PlotId(0))[0];
         let a = unit(&mut g, 0, "eagle_warrior", PlotId(0), 1);
         let b = unit(&mut g, 1, "eagle_warrior", to, defender_hp);
@@ -489,10 +486,7 @@ fn unit_damage_distinguishes_effective_zero_strength_from_an_unarmed_defender() 
         (0, None, Some(35)),
     ] {
         let (mut rules, mut game) = fixture();
-        if base_melee == 0 {
-            rules.id = "authored".into();
-            game.ruleset_id = rules.id.clone();
-        }
+        if base_melee == 0 {}
         let to = game.board.neighbors(PlotId(0))[0];
         game.board.get_mut(to).unwrap().feature = feature;
         rules.units.get_mut("warrior").unwrap().melee = base_melee;
@@ -1529,8 +1523,6 @@ fn city_actor_loyalty_callback_has_no_live_attacker_dependency() {
 #[test]
 fn mutual_death_preserves_mandekalu_owner_rewards_without_resurrection() {
     let (mut r, mut g) = fixture();
-    r.id = "authored-mutual-death".into();
-    g.ruleset_id = r.id.clone();
     for civ in r.civilizations.values_mut() {
         civ.abilities.push(Ability::Rule(
             c6_sim::civilization::traits::Trait::KillerCyrus,
@@ -1596,8 +1588,6 @@ fn boarding_rewards_use_saved_speed_and_require_a_naval_victim() {
 #[test]
 fn destroyed_raider_still_gets_boarding_gold_for_simultaneous_defeat() {
     let (mut r, mut g) = fixture();
-    r.id = "authored-mutual-death".into();
-    g.ruleset_id = r.id.clone();
     g.systems.environment.speed_percent = 150;
     let to = g.board.neighbors(PlotId(0))[0];
     for p in [PlotId(0), to] {
@@ -1697,8 +1687,6 @@ fn anti_air_support_killer_gets_semantic_reward_without_promotion_xp() {
 #[test]
 fn authored_spec_ops_support_priority_uses_fixed_damage() {
     let (mut r, mut g) = fixture();
-    r.id = "authored".into();
-    g.ruleset_id = r.id.clone();
     let to = g.board.neighbors(PlotId(0))[0];
     let a = unit(&mut g, 0, "spec_ops", PlotId(0), 100);
     let b = unit(&mut g, 1, "battering_ram", to, 100);

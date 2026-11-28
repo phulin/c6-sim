@@ -31,19 +31,18 @@ impl Loot {
         city: CityId,
         owner: PlayerId,
     ) -> bool {
-        let stock = travel::stock(rules);
-        if stock && !game.cities.contains(city) {
+        if !game.cities.contains(city) {
             return false;
         }
         match self {
             Self::Gold(gold) => {
-                if !stock || gold > 0 {
+                if gold > 0 {
                     deliver_gold(game, actor, city, owner, gold);
                 }
                 gold > 0
             }
             Self::Eureka(key) => {
-                if stock && !rules.technologies.contains_key(&key) {
+                if !rules.technologies.contains_key(&key) {
                     return false;
                 }
                 crate::research::grant_boost(rules, game, actor, &key, ResearchKind::Technology)
@@ -51,9 +50,6 @@ impl Loot {
                 true
             }
             Self::GreatWork(id) => {
-                if !stock {
-                    return false;
-                }
                 if let Some(work) = game.systems.culture.works.get(id as usize)
                     && work.location.city() == Some(city)
                     && !game.systems.culture.destroyed_works.contains(&id)
@@ -104,7 +100,7 @@ impl Operation {
                 return choose_stolen_eureka(rules, game, actor, self.owner)
                     .map(|key| OperationEffect::Loot(Loot::Eureka(key)));
             }
-            Mission::GreatWorkHeist if travel::stock(rules) => {
+            Mission::GreatWorkHeist => {
                 return self.district.and_then(|district| {
                     stealable_works(game, self.city, district)
                         .into_iter()
@@ -112,9 +108,7 @@ impl Operation {
                         .map(|(id, _)| OperationEffect::Loot(Loot::GreatWork(id)))
                 });
             }
-            Mission::GreatWorkHeist => self
-                .district
-                .is_some_and(|d| steal_work(game, actor, self.city, d)),
+
             Mission::DisruptRocketry => self.district.is_some_and(|id| pillage_district(game, id)),
             Mission::SabotageProduction => {
                 self.district.is_some_and(|id| pillage_buildings(game, id))
@@ -137,13 +131,11 @@ impl Operation {
             }
             Mission::NeutralizeGovernor => {
                 let speed = crate::environment::speed_percent(game);
-                let turns = if travel::stock(rules) {
+                let turns = {
                     // The stored rank is zero-based. Mission bonuses affect odds only.
                     let native_level = u64::from(rank) + 1;
                     let speed_q8 = u64::from(speed) * 256 / 100;
                     ((6 + native_level) * speed_q8 / 256) as u32
-                } else {
-                    duration(7 + u32::from(rank), speed)
                 };
                 crate::diplomacy::neutralize_governor(rules, game, self.city, turns)
             }
@@ -438,11 +430,10 @@ pub(super) fn capture_or_kill(
         crate::research::credit_income(rules, game, captor, ResearchKind::Technology, science)
             .expect("valid Chancery research track");
     }
-    let stock_escape = travel::stock(rules)
-        && matches!(
-            game.systems.espionage.spies[&id].status,
-            MissionState::EscapeChoice { .. }
-        );
+    let stock_escape = matches!(
+        game.systems.espionage.spies[&id].status,
+        MissionState::EscapeChoice { .. }
+    );
     if killed
         || !stock_escape
             && game
@@ -461,7 +452,7 @@ pub(super) fn capture_or_kill(
         spy.status = MissionState::Captured { captor };
         spy.intel.clear();
         game.systems.espionage.stock_escape_plots.remove(&id);
-        if travel::stock(rules) {
+        {
             spy.promotion_pending = false;
             spy.promotion_offers.clear();
             game.systems.espionage.stock_experience.remove(&id);

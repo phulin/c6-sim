@@ -390,8 +390,7 @@ pub(crate) fn district_adjacency_with_sources(
     let contribution = sources.map_or(0, |s| s.contribution);
     let mut out = base;
     if has(Trait::MeijiRestoration)
-        && (r.id != crate::content::STOCK_RULESET_ID
-            || matches!(
+        && matches!(
                 fam,
                 Some(
                     DistrictKind::Campus
@@ -401,7 +400,7 @@ pub(crate) fn district_adjacency_with_sources(
                         | DistrictKind::TheaterSquare
                         | DistrictKind::IndustrialZone
                 )
-            ))
+            )
     {
         out += def
             .adjacency
@@ -517,30 +516,6 @@ pub(crate) fn district_adjacency_with_sources(
                 .map(|p| if p.district.is_some() { 100 } else { 200 })
                 .sum::<i32>(),
         );
-    }
-    if r.id != crate::content::STOCK_RULESET_ID && has(Trait::Hansa) && kind == DistrictKind::Hansa
-    {
-        let mut amount = districts * 50;
-        for n in &neighbors {
-            if n.resource.is_some() {
-                amount += 100;
-            }
-            if let Some(d) = n.district.and_then(|id| g.districts.get(id))
-                && [
-                    DistrictKind::CommercialHub,
-                    DistrictKind::Aqueduct,
-                    DistrictKind::Dam,
-                    DistrictKind::Canal,
-                ]
-                .iter()
-                .any(|k| is_kind(r, ContentKind::District, d.kind.as_str(), k.as_str()))
-            {
-                amount += 200;
-            }
-        }
-        out = def
-            .adjacency
-            .scale_percent(amount.saturating_add(contribution));
     }
     super::complete::district_adjacency_with_sources(r, g, plot, kind, out, sources, &has)
 }

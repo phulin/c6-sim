@@ -20,7 +20,7 @@ pub fn amenity_penalty(game: &Game, actor: PlayerId) -> i32 {
     if game
         .players
         .get(actor)
-        .is_none_or(|player| !player.kind.uses_gold_budget_in(&game.ruleset_id))
+        .is_none_or(|player| !player.kind.uses_gold_budget())
     {
         return 0;
     }
@@ -42,14 +42,11 @@ pub(crate) fn settle(rules: &Ruleset, game: &mut Game, actor: PlayerId) -> Vec<S
     let Some(player) = game.players.get_mut(actor) else {
         return Vec::new();
     };
-    if !player.kind.uses_gold_budget_in(&rules.id) {
+    if !player.kind.uses_gold_budget() {
         return Vec::new();
     }
-    let stock = rules.id == crate::content::STOCK_RULESET_ID;
+
     let shortfall = player.gold.shortfall_cents();
-    if !stock && shortfall > 0 {
-        player.gold.set_cents(0);
-    }
     game.systems
         .bankruptcy
         .last_shortfall
@@ -58,12 +55,10 @@ pub(crate) fn settle(rules: &Ruleset, game: &mut Game, actor: PlayerId) -> Vec<S
     let losses = (shortfall.div_ceil(100) / 10) as usize;
     let events = if losses == 0 {
         Vec::new()
-    } else if stock {
-        disband_stock_units(rules, game, actor, losses)
     } else {
-        disband_authored_units(rules, game, actor, losses)
+        disband_stock_units(rules, game, actor, losses)
     };
-    if stock && shortfall > 0 {
+    if shortfall > 0 {
         // Stock destruction and defeat callbacks run with the shortfall still in the treasury.
         game.players.get_mut(actor).unwrap().gold.set_cents(0);
     }
@@ -140,53 +135,6 @@ fn disband_stock_units(
     events
 }
 
-fn disband_authored_units(
-    rules: &Ruleset,
-    game: &mut Game,
-    actor: PlayerId,
-    losses: usize,
-) -> Vec<String> {
-    let mut events = Vec::new();
-    for _ in 0..losses {
-        let mut children_by_carrier = BTreeMap::<_, usize>::new();
-        for aircraft in game.systems.air.aircraft.values() {
-            if let crate::air::Base::Carrier(carrier) = aircraft.base {
-                *children_by_carrier.entry(carrier).or_default() += 1;
-            }
-        }
-        let mut chosen = None;
-        let mut fewest_children = usize::MAX;
-        let mut fewest_promotions = u32::MAX;
-        for id in crate::unit_economy::bankruptcy_candidates(rules, game, actor) {
-            let children = children_by_carrier.get(&id).copied().unwrap_or(0);
-            let promotions = crate::tactics::promotion_level(game, id);
-            if children < fewest_children {
-                chosen = Some(id);
-                fewest_children = children;
-            }
-            if promotions < fewest_promotions {
-                chosen = Some(id);
-                fewest_promotions = promotions;
-            }
-        }
-        let Some(id) = chosen else {
-            break;
-        };
-        crate::lifecycle::remove_unit_with_cargo(rules, game, id);
-        events.push(disband_event(actor, id));
-    }
-    let player = game.players.get_mut(actor).unwrap();
-    if !events.is_empty()
-        && player.kind == crate::model::PlayerKind::Major
-        && player.cities.is_empty()
-        && player.units.is_empty()
-    {
-        crate::lifecycle::eliminate_player(rules, game, actor);
-        events.push(format!("Player {} eliminated after bankruptcy", actor.0));
-    }
-    events
-}
-
 fn disband_event(actor: PlayerId, id: UnitId) -> String {
     format!("Bankruptcy disbanded unit {} for player {}", id.0, actor.0)
 }
@@ -200,7 +148,7 @@ pub(crate) fn validate_state(game: &Game) -> Result<(), String> {
         .any(|(id, shortfall)| {
             game.players
                 .get(*id)
-                .is_none_or(|player| !player.kind.uses_gold_budget_in(&game.ruleset_id))
+                .is_none_or(|player| !player.kind.uses_gold_budget())
                 || *shortfall > 2_147_483_648
         })
     {

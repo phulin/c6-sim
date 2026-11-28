@@ -3,7 +3,6 @@ use crate::model::DistrictKind;
 use crate::research::{self, ResearchKind};
 use crate::{
     city_economy, civilization,
-    content::STOCK_RULESET_ID,
     culture::{CombatResultDamage, record_stock_combat},
     hex::Hex,
     model::{MainPlotOccupant, Player, UnitFormation, UnitUpgradeProgress},
@@ -311,12 +310,10 @@ pub(crate) fn check_action_gate(
     cmd: &Command,
     compiled: Option<&DecisionRules<'_>>,
 ) -> Result<(), String> {
-    if rules.id == STOCK_RULESET_ID
-        && matches!(
-            cmd,
-            Command::System(SystemCommand::ResolveCapturedCity { .. })
-        )
-    {
+    if matches!(
+        cmd,
+        Command::System(SystemCommand::ResolveCapturedCity { .. })
+    ) {
         return Ok(());
     }
     let mut blocking = blocking_obligations_with_rules(rules, game, actor, compiled);
@@ -325,7 +322,6 @@ pub(crate) fn check_action_gate(
     {
         require(
             (priority == ObligationPriority::PolicyLoadout
-                && rules.id == STOCK_RULESET_ID
                 && matches!(cmd, Command::ChooseCivic { .. }))
                 || blocking.any(|need| priority.resolved_by(&need, cmd)),
             message,
@@ -1158,11 +1154,7 @@ pub(crate) fn blocking_obligations_with_rules<'a>(
     actor: PlayerId,
     compiled: Option<&DecisionRules<'_>>,
 ) -> impl Iterator<Item = Obligation> + Clone + 'a {
-    (rules.id != STOCK_RULESET_ID)
-        .then(|| capture_obligations(game, actor))
-        .into_iter()
-        .flatten()
-        .chain(policy_loadout_obligation(rules, game, actor, compiled))
+    policy_loadout_obligation(rules, game, actor, compiled).into_iter()
 }
 
 fn capture_obligations(
@@ -1220,9 +1212,7 @@ pub(crate) fn obligations(
     out.extend(
         crate::culture::reserved_recruitments(rules, game, actor).map(Obligation::GreatPerson),
     );
-    if rules.id == STOCK_RULESET_ID
-        && crate::culture::pending_artifact_choice(game, actor).is_some()
-    {
+    if crate::culture::pending_artifact_choice(game, actor).is_some() {
         out.push(Obligation::ArtifactOrigin);
     }
     out.extend(
@@ -1254,7 +1244,7 @@ pub(crate) fn obligations(
     {
         out.push(Obligation::Dedication);
     }
-    if rules.id == STOCK_RULESET_ID && p.cities.is_empty() {
+    if p.cities.is_empty() {
         return out;
     }
     for (kind, obligation) in [
@@ -1696,25 +1686,18 @@ fn apply_move_with_passage(
     match plan {
         query::movement::StepPlan::Move { member, companions } => {
             let steps = || std::iter::once(&member).chain(&companions);
-            let stock = rules.id == crate::content::STOCK_RULESET_ID;
-            let fortified_turns = if stock {
-                crate::tactics::stock_entry_fortification_turns(rules, game, to)
-            } else {
-                0
-            };
+
+            let fortified_turns =
+                { crate::tactics::stock_entry_fortification_turns(rules, game, to) };
             for step in steps() {
                 crate::tactics::update_recovery_after_action(game, step.id);
-                let remaining = if stock {
-                    game.units.get(step.id).unwrap().movement
-                } else {
-                    step.remaining
-                };
+                let remaining = { game.units.get(step.id).unwrap().movement };
                 crate::tactics::place_moving_unit(game, step.id, to, remaining, step.embarked);
                 let moved = game.units.get_mut(step.id).unwrap();
                 moved.movement_start = step.allowance;
                 moved.fortified_turns = fortified_turns;
             }
-            if stock {
+            {
                 // Resolve hostile residents with the formation in place before charging the step.
                 crate::tactics::resolve_stock_movement_entry(rules, game, unit, to, events);
                 for step in steps() {
@@ -1738,10 +1721,8 @@ fn apply_move_with_passage(
                 }
             }
             for step in steps() {
-                events.extend(if stock {
+                events.extend({
                     crate::tactics::on_unit_enter_without_capture(rules, game, step.id)
-                } else {
-                    crate::tactics::on_unit_enter(rules, game, step.id)
                 });
                 crate::geography::unit_moved(rules, game, step.id);
                 let actual_to = game.units.get(step.id).map_or(to, |u| u.plot);
@@ -1761,11 +1742,8 @@ fn apply_move_with_passage(
         query::movement::StepPlan::Stop { companions } => {
             for id in std::iter::once(unit).chain(companions) {
                 let member = game.units.get_mut(id).unwrap();
-                if rules.id == crate::content::STOCK_RULESET_ID {
+                {
                     member.resume_attention();
-                } else {
-                    member.mark_activity();
-                    member.movement = crate::MovementPoints::ZERO;
                 }
             }
             crate::visibility::reveal_attempted_plot(rules, game, actor, to);
@@ -1983,15 +1961,8 @@ fn apply_field_upgrade(
 ) -> UnitId {
     use crate::unit_economy::adapter::{stock_upgrade_materials, upgrade_facts};
 
-    let stock = rules.id == STOCK_RULESET_ID;
     let old = game.units.get(old_id).unwrap().clone();
-    if !stock {
-        let player = game.players.get_mut(old.owner).unwrap();
-        crate::unit_economy::pay_upgrade(player, &plan.quote)
-            .expect("upgrade quote is still funded");
-        record_upgrade_materials(game, old.owner, plan.quote.resource.as_ref());
-    }
-    let stock_facts = stock.then(|| upgrade_facts(game, old_id));
+    let stock_facts = Some(upgrade_facts(game, old_id));
     let original_owner = game
         .units
         .original_owner(old_id)
@@ -2005,7 +1976,7 @@ fn apply_field_upgrade(
         target,
         definition,
     );
-    if stock {
+    {
         progress.upgrade_experience_modifier_q8 =
             crate::tactics::stock_upgrade_experience_modifier(rules, game, old_id, &old);
     }
@@ -2030,22 +2001,21 @@ fn apply_field_upgrade(
     let fjord_visits = game.systems.geography.fjord_visits.remove(&old_id);
     // The stock loss callback can defeat the owner before the successor is registered.
     crate::lifecycle::destroy_unit_with_delayed_owner_slot(rules, game, old_id);
-    let landing = if stock
-        && (definition.domain == Domain::Air || crate::tactics::military_kind(rules, target))
-    {
-        let successor = Unit {
-            owner: old.owner,
-            kind: game.units.kind_for_key(target),
-            plot: old.plot,
-            embarked: old.embarked,
-            ..Default::default()
+    let landing =
+        if definition.domain == Domain::Air || crate::tactics::military_kind(rules, target) {
+            let successor = Unit {
+                owner: old.owner,
+                kind: game.units.kind_for_key(target),
+                plot: old.plot,
+                embarked: old.embarked,
+                ..Default::default()
+            };
+            crate::diplomacy::border_expulsion::stock_direct_unit_placement(
+                rules, game, &successor, definition,
+            )
+        } else {
+            Some((old.plot, old.embarked && definition.domain == Domain::Land))
         };
-        crate::diplomacy::border_expulsion::stock_direct_unit_placement(
-            rules, game, &successor, definition,
-        )
-    } else {
-        Some((old.plot, old.embarked && definition.domain == Domain::Land))
-    };
 
     let id = if let Some((plot, _)) = landing {
         spawn_unit_with_origin(
@@ -2062,7 +2032,7 @@ fn apply_field_upgrade(
         research_boosts::unit_registered(rules, game, old.owner, target);
         id
     };
-    if stock {
+    {
         let registered_experience = if let Some(unit) = game.units.get(id) {
             unit.experience
         } else {
@@ -2117,7 +2087,7 @@ fn apply_field_upgrade(
         let units = &mut game.systems.diplomacy.levies[levy].units;
         units.insert(position.min(units.len()), id);
     }
-    if stock && let Some(owner) = original_owner {
+    if let Some(owner) = original_owner {
         game.units.restore_original_owner(id, owner);
     }
     if let Some(aircraft) = aircraft
@@ -2133,10 +2103,8 @@ fn apply_field_upgrade(
         }
     }
     if let Some(unit) = game.units.get_mut(id) {
-        if stock {
+        {
             unit.standing_order = old.upgrade_waiting_order();
-        } else {
-            unit.activity = old.activity;
         }
         unit.movement = crate::MovementPoints::ZERO;
     }
@@ -2184,9 +2152,8 @@ pub(crate) fn replace_captured_civilian(
         .expect("validated capture target")
         .clone();
     let defeated = crate::lifecycle::destroy_unit_with_delayed_owner_slot(rules, game, victim);
-    let stock = rules.id == crate::content::STOCK_RULESET_ID;
-    let replacement_can_embark = !stock
-        || !previous.embarked
+
+    let replacement_can_embark = !previous.embarked
         || game.board.get(previous.plot).is_some_and(|plot| {
             let capabilities = query::stock_civilian_movement_capabilities(
                 rules,
@@ -2197,9 +2164,8 @@ pub(crate) fn replace_captured_civilian(
             );
             query::terrain_entry_allowed(&capabilities, plot)
         });
-    if stock
-        && (!replacement_can_embark
-            || !crate::tactics::stock_replacement_slot_open(rules, game, &previous, recipient))
+    if !replacement_can_embark
+        || !crate::tactics::stock_replacement_slot_open(rules, game, &previous, recipient)
     {
         let order = previous.kind.as_str().into();
         let id = crate::lifecycle::create_unplaced_unit(rules, game, recipient, &order);
@@ -2220,7 +2186,7 @@ pub(crate) fn replace_captured_civilian(
     unit.embarked = previous.embarked;
     unit.religion = previous.religion;
     unit.religious_strength = previous.religious_strength;
-    if previous.charges > 0 && (stock || rules.units[previous.kind.as_str()].can_improve) {
+    if previous.charges > 0 {
         unit.charges = previous.charges;
     }
     unit.mark_activity();
@@ -2303,8 +2269,7 @@ fn spawn_unit_with_order(
             crate::tactics::training_movement_instruction(rules, game, city, key)
         });
     let dockyard_after_readiness = movement_ability.filter(|(ability, _)| {
-        rules.id == STOCK_RULESET_ID
-            && source == UnitAcquisitionSource::Production
+        source == UnitAcquisitionSource::Production
             && *ability == crate::model::PermanentUnitAbility::RoyalNavyDockyardMovement
     });
     let unit = Unit {
@@ -2386,17 +2351,8 @@ fn spawn_unit_with_order(
         && source.is_trained()
     {
         crate::tactics::record_training_experience(rules, game, city, id);
-        if rules.id == STOCK_RULESET_ID {
+        {
             crate::tactics::award_stock_city_training_experience(rules, game, city, id);
-        } else {
-            let credits = u32::from(crate::diplomacy::trained_unit_experience(game, city) > 0)
-                + u32::from(crate::diplomacy::alliance_free_promotion(game, actor));
-            if credits > 0
-                && !crate::tactics::promotion_choices(rules, game.units.get(id).unwrap()).is_empty()
-            {
-                crate::tactics::grant_free_promotion(rules, game, id, credits)
-                    .expect("promotion eligibility checked");
-            }
         }
         if d.domain == crate::rules::Domain::Sea && d.melee > 0 {
             crate::geography::grant_lysefjord_training_promotions(rules, game, id, city);
@@ -2420,11 +2376,11 @@ fn melee_resolve_noncombat_defender(
     if defender.standing_order.automates_movement() {
         defender.resume_attention();
     }
-    let stock = rules.id == STOCK_RULESET_ID;
+
     let embarked_without_combat =
         defender.embarked && !rules.units[defender.kind.as_str()].can_fight_while_embarked;
     // The outgoing roll applies to exposed Support on land or able to fight while embarked.
-    if civilian.is_none() && (!stock || !embarked_without_combat) {
+    if civilian.is_none() && (!embarked_without_combat) {
         crate::tactics::roll_damage_base(&mut game.rng.gameplay);
     }
     let (actor, from) = begin_direct_melee(game, id);
@@ -2493,12 +2449,12 @@ fn finish_direct_noncombat_melee(
     events: &mut Vec<String>,
 ) {
     let MovementAttempt { unit: id, to, .. } = attempt;
-    let stock = rules.id == STOCK_RULESET_ID;
+
     let hostile = |owner| {
         game.players.get(owner).is_some_and(|owner| owner.alive)
             && query::at_war(game, actor, owner)
     };
-    let enemy_remains = if stock {
+    let enemy_remains = {
         game.main_plot_occupants_in_entry_order(rules, to)
             .into_iter()
             .any(|occupant| match occupant {
@@ -2515,16 +2471,6 @@ fn finish_direct_noncombat_melee(
                     .is_some_and(hostile)
                 }
             })
-    } else {
-        game.units.iter().any(|(other, unit)| {
-            unit.plot == to
-                && unit.hp > 0
-                && unit.kind != "spy"
-                && !crate::trade::is_trader(&unit.kind)
-                && rules.units[unit.kind.as_str()].class != crate::rules::UnitClass::Religious
-                && hostile(unit.owner)
-                && crate::visibility::unit_visible(rules, game, actor, other)
-        })
     };
     if enemy_remains {
         return;
@@ -2617,7 +2563,7 @@ fn combat(
     };
     let attacker = game.units.get(id).unwrap();
     let attacker_def = &rules.units[attacker.kind.as_str()];
-    let stock = rules.id == STOCK_RULESET_ID;
+
     if method == crate::tactics::AttackMethod::Melee
         && let AttackTarget::Unit(target) = target
     {
@@ -2629,8 +2575,7 @@ fn combat(
             &defender.kind,
             defender.embarked,
         );
-        let exposed_support = (stock || attacker_def.domain == Domain::Land)
-            && definition.formation_class() == crate::rules::FormationClass::Support
+        let exposed_support = definition.formation_class() == crate::rules::FormationClass::Support
             && !super::combat_context::has_physical_combat_strength(
                 rules, game, target, defender, definition,
             );
@@ -2651,7 +2596,7 @@ fn combat(
         AttackTarget::Unit(t) => super::defeat::Killer::unit(game, t),
         _ => super::defeat::Killer::city(target_data(game, &target).unwrap().0),
     };
-    let score_combat = stock && !priority_target;
+    let score_combat = !priority_target;
     let attacker_value = score_combat.then(|| UnitValue::snapshot(rules, game, id, &attacker));
     let defender_value = if score_combat {
         defending_killer
@@ -2665,7 +2610,7 @@ fn combat(
     let def = query::unit_stats(rules, game, id).unwrap();
     let ranged = method != crate::tactics::AttackMethod::Melee;
     let (owner, plot, _) = target_data(game, &target).unwrap();
-    let melee_cost = if stock && !ranged {
+    let melee_cost = if !ranged {
         query::movement::melee_entry_cost(rules, game, id, plot)
             .expect("checked melee attack has a terrain entry cost")
     } else {
@@ -2675,8 +2620,7 @@ fn combat(
         AttackTarget::Unit(t) => Some(t),
         _ => None,
     };
-    let stock_armed_melee = stock
-        && !ranged
+    let stock_armed_melee = !ranged
         && matches!(attacker_def.domain, Domain::Land | Domain::Sea)
         && defending_killer
             .unit
@@ -2819,36 +2763,11 @@ fn combat(
             },
         )
     };
-    let stock_site_melee = fortified_target
-        .filter(|_| stock && !ranged)
-        .map(|site_id| {
-            let mut plan = plan_site_damage(game, site_id, true);
-            plan.resolve_mutual_lethality(attacker.hp, &mut retaliation);
-            plan
-        });
-    let knockback = opponent
-        .filter(|_| !stock)
-        .map_or(crate::tactics::Knockback::None, |other| {
-            crate::tactics::authored_knockback_plan(
-                rules,
-                game,
-                id,
-                other,
-                method,
-                damage,
-                retaliation,
-            )
-        });
-    let damage = damage.saturating_add(match knockback {
-        crate::tactics::Knockback::Blocked(extra) => extra,
-        _ => 0,
+    let stock_site_melee = fortified_target.filter(|_| !ranged).map(|site_id| {
+        let mut plan = plan_site_damage(game, site_id, true);
+        plan.resolve_mutual_lethality(attacker.hp, &mut retaliation);
+        plan
     });
-    let expert_extra = !stock
-        && crate::tactics::has(game, id, "expert_marksman")
-        && attacker.attacks_remaining > 1
-        && attacker.has_full_movement(def.movement);
-    let moves_after = crate::tactics::moves_after_attacking(game, id);
-
     let victim_lost = match target {
         AttackTarget::Unit(t) => game.units.get(t).is_some_and(|u| u.hp <= damage),
         _ => false,
@@ -2922,22 +2841,11 @@ fn combat(
     let u = game.units.get_mut(id).unwrap();
     u.hp -= retaliation;
     u.mark_attack();
-    if !stock {
-        u.attacks_remaining -= 1;
-    }
-    u.movement = if stock {
-        attacker.movement.spend(melee_cost)
-    } else if expert_extra {
-        attacker.movement
-    } else if moves_after {
-        attacker.movement.spend(crate::MovementPoints::ONE)
-    } else {
-        crate::MovementPoints::ZERO
-    };
+    u.movement = attacker.movement.spend(melee_cost);
     u.fortified = false;
     u.fortified_turns = 0;
     let unit_target = matches!(target, AttackTarget::Unit(_));
-    if stock && !ranged && !unit_target {
+    if !ranged && !unit_target {
         // A melee attack on a fortified site charges the formation even if it stays put.
         for &(peer, _) in &advancing_escort {
             let unit = game.units.get_mut(peer).unwrap();
@@ -2965,10 +2873,6 @@ fn combat(
             if lost {
                 defender_killed = super::defeat::resolve(rules, game, t, &attacking_killer, events);
                 advance = true;
-            } else if let crate::tactics::Knockback::Retreat(to) = knockback {
-                combat_displace(rules, game, t, to, &[], None, events);
-                advance = true;
-                events.push(format!("Unit {} retreated to {}", t.0, to.0));
             }
             damage_result
         }
@@ -2982,7 +2886,7 @@ fn combat(
             let (c, inner_max, inner_hp) = (facts.city, facts.inner_max, facts.inner_hp);
             let already_zero = inner_hp <= 0;
             let result = plan.apply(game);
-            if stock && !ranged {
+            if !ranged {
                 final_damage = result.inner_damage.max(0);
             }
             let reduced_to_zero = result.reduced_to_zero;
@@ -2998,7 +2902,7 @@ fn combat(
             crate::tactics::award_experience(game, id, xp);
             crate::civilization::enkidu::share_xp(game, shared_attacker, shared_gain);
             if reduced_to_zero && !ranged && game.units.get(id).unwrap().hp > 0 {
-                if stock && city_defeat.is_some() {
+                if city_defeat.is_some() {
                     crate::fortifications::clear_city_capture_garrisons(rules, game, c, id, events);
                 }
                 if let AttackTarget::District(district) = target {
@@ -3025,11 +2929,7 @@ fn combat(
                     };
                     let automatic_keep =
                         city.founder == attacker.owner && before_occupation == attacker.owner;
-                    let capture_conversion = (!stock)
-                        .then(|| {
-                            crate::civilization::conquest::capture_conversion(rules, game, id, c)
-                        })
-                        .flatten();
+                    let capture_conversion = None.flatten();
                     let population = crate::civilization::complete::conquest_population(
                         rules,
                         game,
@@ -3042,17 +2942,6 @@ fn combat(
                     // ownership, infrastructure and investments intact.
                     transfer.apply_military_capture(rules, game, population, events);
                     crate::fortifications::military_aftermath(rules, game, &fortification_capture);
-                    if !stock {
-                        crate::fortifications::defeat_city_occupants(
-                            rules,
-                            game,
-                            c,
-                            owner,
-                            &fortification_capture.old_site_plots,
-                            &attacking_killer,
-                            events,
-                        );
-                    }
                     let city = game.cities.get_mut(c).unwrap();
                     city.hp = 100;
                     city.population = population;
@@ -3076,9 +2965,6 @@ fn combat(
                         before_occupation,
                     );
                     assign_citizens(rules, game, c);
-                    if !stock {
-                        normalize_followers(game, c);
-                    }
                     advance = true;
                     crate::civilization::conquest::on_military_city_capture(rules, game, id, c);
                     if let Some(conversion) = capture_conversion {
@@ -3113,7 +2999,7 @@ fn combat(
                 armed_advance::apply(rules, game, id, plot, melee_cost, &advancing_escort, events);
             }
         } else if advance && !ranged && advance_slot_open(rules, game, id, &attacker, plot) {
-            let follower_cost = stock.then_some(if unit_target {
+            let follower_cost = Some(if unit_target {
                 melee_cost
             } else {
                 crate::MovementPoints::ZERO
@@ -3128,7 +3014,7 @@ fn combat(
                 events,
             );
         }
-        if stock && let Some(unit) = game.units.get_mut(id) {
+        if let Some(unit) = game.units.get_mut(id) {
             unit.attacks_remaining -= 1;
             if crate::tactics::attack_finishes_movement(game, id) {
                 let members: Vec<_> = crate::tactics::movement_participants(game, id).collect();
@@ -3265,11 +3151,7 @@ fn combat_displace(
     if following.is_none() {
         crate::tactics::detach_unit(rules, game, id);
     }
-    let fortified_turns = if rules.id == crate::content::STOCK_RULESET_ID {
-        crate::tactics::stock_entry_fortification_turns(rules, game, to)
-    } else {
-        0
-    };
+    let fortified_turns = { crate::tactics::stock_entry_fortification_turns(rules, game, to) };
     let movement = game.units.get(id).unwrap().movement;
     let following = following.unwrap_or_default();
     for (member, remaining) in std::iter::once((id, movement)).chain(following.iter().copied()) {
@@ -3399,11 +3281,10 @@ pub(super) fn complete_production(
                 ),
             };
             let definition = &rules.units[k.as_str()];
-            let stock_training = rules.id == STOCK_RULESET_ID
-                && matches!(
-                    source,
-                    ProductionSource::Production | ProductionSource::Purchase
-                );
+            let stock_training = matches!(
+                source,
+                ProductionSource::Production | ProductionSource::Purchase
+            );
             let stock_trained_military =
                 stock_training && crate::formation_production::eligible(definition);
             crate::formation_production::pricing::record_city_unit(rules, game, actor, k.as_str());
@@ -3411,13 +3292,8 @@ pub(super) fn complete_production(
                 let c = game.cities.get_mut(city).unwrap();
                 let previous = c.population;
                 c.population = previous.saturating_sub(1).max(1);
-                if city_economy::uses_stored_workforce(rules) {
+                {
                     city_economy::population_changed(rules, game, city, previous);
-                } else {
-                    if !defer_citizens {
-                        assign_citizens(rules, game, city);
-                    }
-                    normalize_followers(game, city);
                 }
             }
             let unit = if let Some(deployment) = deployment {
@@ -3486,7 +3362,7 @@ pub(super) fn complete_production(
             ) {
                 crate::tactics::on_unit_created(rules, game, unit);
             }
-            if rules.id == STOCK_RULESET_ID && source == ProductionSource::Purchase {
+            if source == ProductionSource::Purchase {
                 if let Some(unit) = game.units.get_mut(unit) {
                     unit.movement = crate::MovementPoints::ZERO;
                 } else {
@@ -3541,12 +3417,7 @@ pub(super) fn complete_production(
                     let id = game.insert_district(District {
                         layout,
                         construction_cost,
-                        construction_cost_is_fixed: crate::district_pricing::uses_stock_prices(
-                            rules,
-                        )
-                            || crate::district_pricing::uses_late_start_prices(
-                                game.world.start_era,
-                            ),
+                        construction_cost_is_fixed: true,
                         city,
                         kind: kind.clone(),
                         plot,
@@ -3607,9 +3478,8 @@ pub(super) fn complete_production(
             events.push(format!("Completed {kind}"));
         }
         Production::Wonder { kind, plot, layout } => {
-            let stock = rules.id == crate::content::STOCK_RULESET_ID;
             let previous_slots = crate::ordinary_content::policy_slots(rules, game, actor).ok();
-            if stock {
+            {
                 crate::ordinary_content::prepare_wonder_policy_slot_grants(
                     rules, game, actor, &kind,
                 );
@@ -3621,13 +3491,8 @@ pub(super) fn complete_production(
             if let crate::model::WonderLayout::Bridge { axis } = &layout {
                 crate::bridges::complete(game, plot, *axis, kind.as_str());
             }
-            if !stock {
-                crate::ordinary_content::register_wonder_policy_slot_grants(
-                    rules, game, actor, &kind,
-                );
-            }
             game.world.wonders.insert(kind.clone(), city);
-            if stock {
+            {
                 if kind == "pyramids" {
                     // The Builder that finished the Wonder can still have a charge to spend.
                     crate::ordinary_content::grant_existing_builder_charges(
@@ -3650,9 +3515,6 @@ pub(super) fn complete_production(
                 .wonder_unlock_era(&kind)
                 .unwrap_or(crate::model::Era::Ancient);
             research_boosts::record(game, actor, BoostEvent::WonderCompleted { era });
-            if !stock {
-                events.push(format!("Completed wonder {kind}"));
-            }
         }
         Production::Project(project) => {
             let k = project.as_str();
@@ -3673,7 +3535,7 @@ pub(super) fn complete_production(
             let d = &rules.projects[k];
             let p = game.players.get_mut(actor).unwrap();
             p.add_generated_gold(d.completion_yields.gold);
-            p.add_generated_faith(&rules.id, d.completion_yields.faith);
+            p.add_generated_faith(d.completion_yields.faith);
             crate::production::district_projects::award_points(rules, game, actor, d);
             research::credit_yields(
                 rules,
@@ -3701,21 +3563,15 @@ pub(super) fn complete_production(
             events.push(format!("Completed project {k}"));
         }
     }
-    if rules.id == crate::content::STOCK_RULESET_ID
-        && matches!(completed_item, Production::District { .. })
-    {
+    if matches!(completed_item, Production::District { .. }) {
         crate::production::stock_district_acquisition_completed(game, city, &completed_item);
-    } else if rules.id != crate::content::STOCK_RULESET_ID
-        || !matches!(completed_item, Production::Wonder { .. })
-    {
+    } else if !matches!(completed_item, Production::Wonder { .. }) {
         crate::production::acquisition_completed(game, city, &completed_item);
     }
-    if city_economy::uses_stored_workforce(rules)
-        && matches!(
-            completed_item,
-            Production::Building(_) | Production::District { .. }
-        )
-    {
+    if matches!(
+        completed_item,
+        Production::Building(_) | Production::District { .. }
+    ) {
         assign_citizens(rules, game, city);
     }
     emit_game_event(
@@ -3729,77 +3585,6 @@ pub(super) fn complete_production(
         },
     );
 }
-fn normalize_followers(game: &mut Game, city: CityId) {
-    let old = game
-        .systems
-        .religion
-        .population
-        .get(&city)
-        .copied()
-        .unwrap_or_else(|| game.cities.get(city).unwrap().population);
-    crate::religion::on_population_changed(game, city, old);
-}
-
-fn founding_territory(
-    game: &Game,
-    actor: PlayerId,
-    center: PlotId,
-    bonus: u32,
-) -> BTreeSet<PlotId> {
-    const CLAIM_RADIUS: i32 = 3;
-
-    let geometry = game.board.geometry();
-    let origin = geometry.hex(center).unwrap();
-    // Count clipped directions separately from wrapped aliases of real plots.
-    let mut replacements = (0..Hex::DIRECTIONS.len())
-        .filter(|&direction| geometry.id_at(origin.neighbor(direction)).is_none())
-        .count() as u32;
-    let mut territory = BTreeSet::from([center]);
-    for plot in geometry.neighbors(center) {
-        let tile = game.board.get(plot).unwrap();
-        match tile.owner {
-            Some(owner) if owner != actor => replacements += 1,
-            Some(_) if crate::lifecycle::plot_anchors_city(game, plot, tile) => {}
-            _ => {
-                territory.insert(plot);
-            }
-        }
-    }
-
-    let extra = replacements.saturating_add(bonus);
-    if extra == 0 {
-        return territory;
-    }
-
-    let mut candidates = BTreeSet::new();
-    for dr in -CLAIM_RADIUS..=CLAIM_RADIUS {
-        let min_dq = (-CLAIM_RADIUS).max(-dr - CLAIM_RADIUS);
-        let max_dq = CLAIM_RADIUS.min(-dr + CLAIM_RADIUS);
-        for dq in min_dq..=max_dq {
-            let Some(plot) = geometry.id_at(Hex {
-                q: origin.q + dq,
-                r: origin.r + dr,
-            }) else {
-                continue;
-            };
-            if !territory.contains(&plot)
-                && game
-                    .board
-                    .get(plot)
-                    .is_some_and(|tile| tile.owner.is_none())
-            {
-                candidates.insert((geometry.distance(center, plot).unwrap(), plot));
-            }
-        }
-    }
-    territory.extend(
-        candidates
-            .into_iter()
-            .take(extra as usize)
-            .map(|(_, plot)| plot),
-    );
-    territory
-}
 
 fn found_city(
     rules: &Ruleset,
@@ -3812,39 +3597,30 @@ fn found_city(
 ) {
     let player = game.players.get(actor).unwrap();
     let first_city = player.capital_identity.is_none();
-    let stock = rules.id == crate::content::STOCK_RULESET_ID;
+
     let start = if player.kind == PlayerKind::Major {
         game.world.start_era
     } else {
         crate::setup::StartEra::Ancient
     };
-    let profile = start.city(if stock {
-        player.cities.is_empty()
-    } else {
-        first_city
-    });
+    let profile = start.city(player.cities.is_empty());
     let mut population =
         profile.population + crate::civilization::traits::founding_population(rules, player) - 1;
     let mut founding_religion = None;
-    if stock {
+    {
         population += crate::founding::hic_sunt_dracones_population_bonus(game, actor, plot);
         founding_religion = crate::religion::founding_religion(game, actor);
     }
     let opening_settler = game.units.get(settler).unwrap().opening_settler_for == Some(actor);
-    let extra =
+    let _extra =
         civilization::founding_extra_tiles(rules, player).saturating_add(profile.extra_tiles);
-    let territory = if stock {
-        BTreeSet::from([plot])
-    } else {
-        founding_territory(game, actor, plot, extra)
-    };
+    let territory = { BTreeSet::from([plot]) };
     let claimed_sites: Vec<_> = territory
         .iter()
         .copied()
         .filter(|&site| {
             game.board.get(site).unwrap().owner.is_none()
-                && (crate::environment::has_meteor_site(game, site)
-                    || (!stock && game.systems.npc.villages.contains(&site)))
+                && (crate::environment::has_meteor_site(game, site))
         })
         .collect();
     let founded = City {
@@ -3882,9 +3658,6 @@ fn found_city(
         ))
         .chain(starting_walls)
         .collect();
-    if !stock && game.board.get(plot).unwrap().feature != Some(Feature::Floodplains) {
-        crate::vegetation::set_feature(game, plot, None);
-    }
     let (city, donors) = crate::lifecycle::insert_founded_city(game, founded);
     let mut donors: BTreeSet<_> = donors.into_iter().collect();
     let district = game.insert_district(District {
@@ -3899,7 +3672,7 @@ fn found_city(
     let tile = game.board.get_mut(plot).unwrap();
     tile.city = Some(city);
     tile.district = Some(district);
-    if stock {
+    {
         if matches!(
             tile.feature,
             Some(Feature::Woods | Feature::Rainforest | Feature::Marsh)
@@ -3910,7 +3683,7 @@ fn found_city(
         crate::npc::remove_camp(game, plot);
     }
     crate::capital::city_founded(game, actor, city);
-    if stock {
+    {
         crate::religion::initialize_founding_population(game, city);
         crate::founding::claim_stock_territory(rules, game, city, &mut donors, events);
         use crate::diplomacy::border_expulsion::{AccessLoss, relocate};
@@ -3924,10 +3697,8 @@ fn found_city(
     crate::resources::note_luxury_plot_change(game, plot);
     crate::resources::reconcile_luxury_amenities(rules, game);
     crate::systems::retest_domination_after_city_change(game);
-    if stock {
+    {
         crate::lifecycle::remove_unit_with_delayed_owner_slot(rules, game, settler);
-    } else {
-        remove_unit(rules, game, settler);
     }
     if opening_settler {
         crate::setup::start_era::deploy_founding_units(rules, game, actor, city);
@@ -3943,13 +3714,10 @@ fn found_city(
     }
     crate::environment::refresh_city_free_power(rules, game, city);
     assign_citizens(rules, game, city);
-    if stock {
+    {
         research_boosts::city_population_changed(rules, game, city);
     }
     research_boosts::city_created(rules, game, city);
-    if !stock {
-        crate::religion::on_city_founded(game, city);
-    }
     crate::district_pricing::refresh(rules, game, actor);
     emit_game_event(game, GameEvent::CityFounded { actor, city });
     if let Some(religion) = founding_religion {

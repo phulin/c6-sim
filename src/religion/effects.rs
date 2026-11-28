@@ -273,7 +273,7 @@ pub fn on_military_kill(rules: &Ruleset, game: &mut Game, winner: &Unit, loser: 
         game.players
             .get_mut(winner.owner)
             .unwrap()
-            .add_generated_faith(&game.ruleset_id, reward.faith);
+            .add_generated_faith(reward.faith);
     }
     if winner.kind == "warrior_monk"
         && winner.promotions.contains_id(PromotionId::Disciples)
@@ -304,7 +304,7 @@ pub fn on_barbarian_camp_cleared(game: &mut Game, actor: PlayerId, unit: UnitId)
         game.players
             .get_mut(actor)
             .unwrap()
-            .add_generated_faith(&game.ruleset_id, reward.faith);
+            .add_generated_faith(reward.faith);
         if let Some(u) = game.units.get_mut(unit) {
             u.hp = 100;
         }
@@ -315,7 +315,7 @@ pub fn on_city_founded(game: &mut Game, city: CityId) {
         return;
     };
     let owner = c.owner;
-    if game.ruleset_id == crate::content::STOCK_RULESET_ID {
+    {
         initialize_founding_population(game, city);
     }
     let mut counts = BTreeMap::new();
@@ -391,7 +391,7 @@ pub fn on_population_changed(game: &mut Game, city: CityId, old: u32) {
         return;
     };
     let pop = c.population;
-    if pop == old && game.ruleset_id == crate::content::STOCK_RULESET_ID {
+    if pop == old {
         return;
     }
     let owner = c.owner;
@@ -608,7 +608,6 @@ pub(super) fn tactical_strength(
     id: UnitId,
     target: UnitId,
     role: TheologyRole,
-    stock: bool,
 ) -> i32 {
     let u = game.units.get(id).unwrap();
     let enemy = game.units.get(target).unwrap();
@@ -625,21 +624,14 @@ pub(super) fn tactical_strength(
         .units
         .iter()
         .filter(|(i, v)| {
-            *i != id
-                && if stock {
-                    v.hp > 0
-                        && v.religion == u.religion
-                        && game.board.distance(v.plot, support_site) == Some(1)
-                } else {
-                    v.owner == u.owner
-                        && v.religion.is_some()
-                        && near(game, v.plot, support_site, 1)
-                }
+            *i != id && {
+                v.hp > 0
+                    && v.religion == u.religion
+                    && game.board.distance(v.plot, support_site) == Some(1)
+            }
         })
         .count() as i32;
-    let adjacency_multiplier = if !stock {
-        crate::civilization::complete::player_flanking_multiplier(rules, game, u.owner)
-    } else if defending {
+    let adjacency_multiplier = if defending {
         crate::tactics::support_multiplier(game, id)
             * crate::civilization::complete::flanking_multiplier(rules, game, id)
     } else {
@@ -793,10 +785,8 @@ pub fn unit_created(rules: &Ruleset, game: &mut Game, unit: UnitId, city: CityId
         u.religious_strength = match kind.as_str() {
             "apostle" => 110,
             "missionary" => 100,
-            "inquisitor" if rules.id == crate::content::STOCK_RULESET_ID => {
-                rules.units.get("inquisitor").map_or(75, |def| def.melee)
-            }
-            "inquisitor" => 70,
+            "inquisitor" => rules.units.get("inquisitor").map_or(75, |def| def.melee),
+
             "guru" => 90,
             _ => 0,
         };
@@ -1307,23 +1297,6 @@ pub(crate) struct MilitaryCaptureConversion {
     religion: Option<ReligionId>,
     before: Option<ReligionId>,
     during_war: bool,
-}
-
-pub(crate) fn prepare_military_capture_conversion(
-    game: &Game,
-    actor: PlayerId,
-    city: CityId,
-) -> MilitaryCaptureConversion {
-    MilitaryCaptureConversion {
-        actor,
-        city,
-        religion: empire_majority(game, actor),
-        before: game.cities.get(city).and_then(majority),
-        during_war: game
-            .cities
-            .get(city)
-            .is_some_and(|c| crate::systems::is_at_war(game, actor, c.owner)),
-    }
 }
 
 /// Conversion follows the shared military capture kernel. Public GS descriptions

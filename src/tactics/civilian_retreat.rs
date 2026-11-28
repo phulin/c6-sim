@@ -156,8 +156,7 @@ mod tests {
         );
         rules.units.remove("naturalist");
         assert!(!eligible_kind(&rules, "naturalist"));
-        rules.id = "authored".into();
-        assert!(!eligible_kind(&rules, "archaeologist"));
+        assert!(eligible_kind(&rules, "archaeologist"));
     }
 
     #[test]

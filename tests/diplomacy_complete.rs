@@ -1925,8 +1925,6 @@ fn pending_city_disposition_cannot_be_bypassed_with_a_gift() {
 #[test]
 fn authored_installment_affordability_includes_existing_obligations_and_expiry() {
     let (mut r, mut g) = fixture();
-    r.id = "authored-deal-budget".into();
-    g.ruleset_id = r.id.clone();
     g.players.get_mut(PlayerId(0)).unwrap().gold.set_cents(3000);
     deal(
         &r,
@@ -2105,8 +2103,6 @@ fn joining_an_ongoing_war_inherits_its_casus_without_fabricating_a_denouncement(
 #[test]
 fn authored_peaceful_city_gifts_do_not_fabricate_reconquest_justification() {
     let (mut r, mut g) = fixture();
-    r.id = "authored-reconquest".into();
-    g.ruleset_id.clone_from(&r.id);
     let gifted = city(&mut g, 1, 0, 5);
     act(
         &r,

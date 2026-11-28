@@ -142,20 +142,14 @@ fn stock_great_person_city_center_steps_use_city_edge_prices() {
     let (city, bank, field) = (PlotId(65), PlotId(66), PlotId(67));
     let start = MovementPoints::from_quarters(14);
     let (rules, game, _) = fixture();
-    for (stock, from, to, road, price_quarters) in [
-        (true, bank, city, RouteTier::None, 4),
-        (true, city, bank, RouteTier::None, 12),
-        (true, bank, field, RouteTier::None, 20),
-        (true, city, bank, RouteTier::Ancient, 4),
-        (true, bank, city, RouteTier::Railroad, 1),
-        (false, bank, city, RouteTier::None, 16),
-        (false, city, bank, RouteTier::None, 20),
+    for (from, to, road, price_quarters) in [
+        (bank, city, RouteTier::None, 4),
+        (city, bank, RouteTier::None, 12),
+        (bank, field, RouteTier::None, 20),
+        (city, bank, RouteTier::Ancient, 4),
+        (bank, city, RouteTier::Railroad, 1),
     ] {
         let (mut rules, mut game) = (rules.clone(), game.clone());
-        if !stock {
-            rules.id = "authored_great_person_movement".into();
-            game.ruleset_id.clone_from(&rules.id);
-        }
         assert!(game.board.set_river(from, to, true));
         game.board.get_mut(from).unwrap().road = road;
         let destination = game.board.get_mut(to).unwrap();
@@ -182,7 +176,7 @@ fn stock_great_person_city_center_steps_use_city_edge_prices() {
         assert_eq!(
             culture::person_move_cost(&sim.rules, &sim.game, scientist, to),
             cost,
-            "stock {stock}, {from:?} to {to:?}, {road:?}"
+            "{from:?} to {to:?}, {road:?}"
         );
         let allowed = cost <= start;
         let view = sim.player_view().unwrap();
@@ -1450,10 +1444,10 @@ fn samori_uses_the_civilizations_stock_unit_replacement_and_preserves_authored_g
         tactics,
     };
 
-    for stock in [true, false] {
+    {
         let (mut rules, mut game, _) = fixture();
         let actor = game.active_player;
-        if stock {
+        {
             rules.unique_content.insert(
                 "ranger".into(),
                 UniqueContent {
@@ -1464,9 +1458,6 @@ fn samori_uses_the_civilizations_stock_unit_replacement_and_preserves_authored_g
                     replaces: Some("spec_ops".into()),
                 },
             );
-        } else {
-            rules.id = "authored_great_person_test".into();
-            game.ruleset_id.clone_from(&rules.id);
         }
         game.systems.tactics.strongest_melee.remove(&actor);
         game.systems.tactics.strongest_ranged.remove(&actor);
@@ -1484,31 +1475,13 @@ fn samori_uses_the_civilizations_stock_unit_replacement_and_preserves_authored_g
         assert!(sim.player_view().unwrap().allows(&command).unwrap());
         sim.execute(actor, command).unwrap();
         let (granted, unit) = sim.game.units.iter().next().unwrap();
-        if stock {
+        {
             assert_eq!(unit.kind, "ranger");
             assert_eq!(unit.experience, tactics::experience_required(0));
             assert_eq!(tactics::free_promotion_count(&sim.game, granted), 0);
             assert_eq!(
                 sim.game.systems.tactics.strongest_ranged[&actor],
                 sim.rules.units["ranger"].ranged
-            );
-        } else {
-            assert_eq!(unit.kind, "infantry");
-            assert_eq!(unit.experience, 0);
-            assert_eq!(tactics::free_promotion_count(&sim.game, granted), 1);
-            assert!(
-                !sim.game
-                    .systems
-                    .tactics
-                    .strongest_melee
-                    .contains_key(&actor)
-            );
-            assert!(
-                !sim.game
-                    .systems
-                    .tactics
-                    .strongest_ranged
-                    .contains_key(&actor)
             );
         }
     }
@@ -2196,7 +2169,6 @@ fn race_candidate_and_pass_discounts_read_legacy_string_keys() {
     let actor = sim.game.active_player;
     let class = Class::Scientist;
     let mut authored = culture::candidate(&sim.game, class).unwrap().clone();
-    authored.id = "authored_scientist".into();
     let mut old_save: serde_json::Value =
         serde_json::from_str(&sim.snapshot_json().unwrap()).unwrap();
     let people = &mut old_save["game"]["systems"]["culture"]["people_effects"];

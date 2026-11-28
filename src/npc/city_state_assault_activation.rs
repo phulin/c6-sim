@@ -20,7 +20,6 @@ use super::{
     city_state_assault_war_score::is_at_war_in_relations,
 };
 use crate::{
-    content::STOCK_RULESET_ID,
     ids::{PlayerId, PlotId},
     model::{Game, PlayerKind},
     rules::Ruleset,
@@ -264,9 +263,6 @@ pub(crate) fn freeze_candidate(
     game: &Game,
     owner: PlayerId,
 ) -> Option<AssaultCandidate> {
-    if rules.id != STOCK_RULESET_ID || game.ruleset_id != rules.id {
-        return None;
-    }
     let player = game
         .players
         .get(owner)

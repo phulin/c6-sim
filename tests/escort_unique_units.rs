@@ -177,8 +177,6 @@ fn formation_mobility_uses_the_providers_effective_movement_after_an_attack() {
 #[test]
 fn authored_escort_mobility_keeps_the_existing_copied_allowance() {
     let mut s = fixture(false);
-    Arc::make_mut(&mut s.rules).id = "authored-escort".into();
-    s.game.ruleset_id = s.rules.id.clone();
     let provider = add(&mut s, "keshig", Mp::from_whole(4));
     let civilian = add(&mut s, "builder", Mp::ZERO);
     linked(&mut s, provider, civilian);
@@ -296,14 +294,11 @@ fn solo_land_movement_prices_terrain_feature_and_river_independently() {
         ("helicopter", &[][..], Some(Feature::Woods), true, 1, 5),
     ];
     for (kind, promotions, feature, river, stock_cost, authored_cost) in cases {
-        for (authored, cost) in [(false, stock_cost), (true, authored_cost)] {
+        {
+            let cost = stock_cost;
             let mut s = fixture(false);
             s.game.systems.geography = Default::default();
             let rules = Arc::make_mut(&mut s.rules);
-            if authored {
-                rules.id = "authored-movement".into();
-                s.game.ruleset_id = rules.id.clone();
-            }
             // Make each price observable in the remaining movement after the step.
             rules.units.get_mut(kind).unwrap().movement = 6;
             let budget = Mp::from_whole(6);
@@ -330,7 +325,7 @@ fn solo_land_movement_prices_terrain_feature_and_river_independently() {
             assert_eq!(
                 query::movement_cost(&s.rules, &s.game, unit, to).unwrap(),
                 price,
-                "{kind} with {promotions:?} on {feature:?}, river {river}, authored {authored}"
+                "{kind} with {promotions:?} on {feature:?}, river {river}, "
             );
             assert!(view.allows(&command).unwrap());
             assert_eq!(view.move_unit_remaining(unit, to), Some(remaining));

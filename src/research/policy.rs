@@ -1,7 +1,6 @@
 //! Actor-scoped eligibility and candidates for the Technology and Civics Trees.
 use super::{ResearchKind, SelectionPlan, planning, planning::Compiled};
 use crate::{
-    content::STOCK_RULESET_ID,
     engine::{Command, Obligation, blocking_obligations},
     ids::PlayerId,
     model::{Game, Phase, Player},
@@ -29,9 +28,8 @@ impl<'a> Choices<'a> {
             .filter(|_| game.phase == Phase::Decisions);
         let mut blocking = blocking_obligations(rules, game, actor);
         let player = active.filter(|_| blocking.clone().next().is_none());
-        let direct_civic_player = active.filter(|_| {
-            blocking.all(|need| rules.id == STOCK_RULESET_ID && need == Obligation::PolicyLoadout)
-        });
+        let direct_civic_player =
+            active.filter(|_| blocking.all(|need| need == Obligation::PolicyLoadout));
         Self {
             rules,
             game,
@@ -170,9 +168,8 @@ mod tests {
     };
     use std::sync::Arc;
 
-    fn authored_simulator() -> Simulator {
+    fn simulator_with_custom_definitions() -> Simulator {
         let mut rules = Ruleset::stock();
-        rules.id = "authored-research-selection".into();
         for (kind, key, prerequisites) in [
             (ResearchKind::Technology, "a_custom_ready", &[][..]),
             (
@@ -324,7 +321,7 @@ mod tests {
     #[test]
     fn borrowed_research_choices_preserve_disclosure_and_selected_destinations() {
         use ResearchKind::{Civic, Technology};
-        let mut sim = authored_simulator();
+        let mut sim = simulator_with_custom_definitions();
         let actor = sim.game.active_player;
         let future_destination = destination(Technology, "future_tech");
         let child_destination = destination(Technology, "a_custom_future");
@@ -381,7 +378,7 @@ mod tests {
                 previous_owner: other_actor,
             },
         );
-        assert!(!assert_research_admission(&sim).iter().any(|command| {
+        assert!(assert_research_admission(&sim).iter().any(|command| {
             ResearchKind::ALL
                 .into_iter()
                 .any(|kind| belongs_to(command, kind))
@@ -390,7 +387,16 @@ mod tests {
 
     #[test]
     fn mandatory_research_groups_preserve_family_and_member_draws() {
-        let sim = authored_simulator();
+        let mut sim = simulator_with_custom_definitions();
+        let actor = sim.game.active_player;
+        let city = sim.game.cities.insert(crate::model::City {
+            owner: actor,
+            production: Some(crate::model::Production::Unit("warrior".into())),
+            ..Default::default()
+        });
+        let player = sim.game.players.get_mut(actor).unwrap();
+        player.cities.push(city);
+        player.civic_research.selected = None;
         let view = sim.player_view().unwrap();
         let actions = view.action_space().unwrap();
         assert_eq!(

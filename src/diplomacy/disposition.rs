@@ -9,12 +9,11 @@ pub(super) fn commit_loyalty_disposition(
     intent: DefectionIntent,
     events: &mut Vec<String>,
 ) -> Result<(), String> {
-    let transfer =
-        if intent.kind == DefectionKind::FreeCity && rules.id == crate::content::STOCK_RULESET_ID {
-            CityTransfer::prepare_loyalty_accession(rules, game, city, intent.recipient)?
-        } else {
-            CityTransfer::prepare(rules, game, city, intent.recipient)?
-        };
+    let transfer = if intent.kind == DefectionKind::FreeCity {
+        CityTransfer::prepare_loyalty_accession(rules, game, city, intent.recipient)?
+    } else {
+        CityTransfer::prepare(rules, game, city, intent.recipient)?
+    };
     let has_decision = game.players.get(intent.recipient).unwrap().alive;
     let identity = has_decision.then(|| CityIdentity::take(game, city));
     transfer.apply(rules, game);

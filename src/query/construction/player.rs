@@ -1215,16 +1215,9 @@ impl<'a, 'r: 'a> CityConstruction<'_, 'a, 'r> {
 
     fn owned_aircraft_at(&self, base: crate::air::Base) -> usize {
         let game = self.view.quotes.game;
-        if self.view.quotes.rules.id == crate::content::STOCK_RULESET_ID {
+        {
             return crate::air::occupancy(game, base);
         }
-        let aircraft = &game.systems.air.aircraft;
-        self.view
-            .actor
-            .units
-            .iter()
-            .filter(|id| aircraft.get(id).is_some_and(|state| state.base == base))
-            .count()
     }
 
     fn enemy_controls_airbase(&self, plot: PlotId) -> bool {
@@ -2428,7 +2421,6 @@ mod tests {
         let (mut sim, [city, _], _) = fixture();
         let actor = sim.game.active_player;
         let rules = Arc::make_mut(&mut sim.rules);
-        rules.id = "authored_construction_prices".into();
         let builder = rules.units.get_mut("builder").unwrap();
         builder.gold_cost = 50;
         builder.faith_cost = 10;
@@ -2534,10 +2526,9 @@ mod tests {
 
     #[test]
     fn purchase_candidates_omit_units_requiring_separate_acquisition() {
-        for ruleset in [crate::content::STOCK_RULESET_ID, "authored_acquisition"] {
+        {
             let (mut sim, [city, _], _) = fixture();
             let rules = Arc::make_mut(&mut sim.rules);
-            rules.id = ruleset.into();
             let scout = rules.units.get_mut("scout").unwrap();
             scout.acquisition = UnitAcquisition::Specialized;
             let slinger = rules.units.get_mut("slinger").unwrap();

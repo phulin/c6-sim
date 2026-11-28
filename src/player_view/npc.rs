@@ -22,8 +22,7 @@ impl PlayerView<'_> {
     }
 
     pub(crate) fn npc_spent_free_city_defender(&self, unit: UnitId) -> bool {
-        self.rules.id == crate::content::STOCK_RULESET_ID
-            && self.kind() == PlayerKind::FreeCities
+        self.kind() == PlayerKind::FreeCities
             && self
                 .game
                 .systems
@@ -45,8 +44,7 @@ impl PlayerView<'_> {
     }
 
     pub(crate) fn npc_free_city_worker(&self, unit: &Unit) -> bool {
-        self.rules.id == crate::content::STOCK_RULESET_ID
-            && self.kind() == PlayerKind::FreeCities
+        self.kind() == PlayerKind::FreeCities
             && self.rules.units.get_kind(&unit.kind).is_some_and(|def| {
                 def.class == crate::rules::UnitClass::Civilian
                     && def.domain == crate::rules::Domain::Land
@@ -82,10 +80,7 @@ impl PlayerView<'_> {
     }
 
     fn npc_founding_capital(&self) -> Option<(CityId, &City)> {
-        if self.rules.id != crate::content::STOCK_RULESET_ID
-            || self.kind() != PlayerKind::CityState
-            || !self.game.world.start_era.is_ancient()
-        {
+        if self.kind() != PlayerKind::CityState || !self.game.world.start_era.is_ancient() {
             return None;
         }
         let id = self.player.capital?;
@@ -153,9 +148,7 @@ impl PlayerView<'_> {
         use crate::npc::city_state_improvements as improvements;
         use ConstructionCategory::{Buildings, Districts, Projects, Repairs, Units, Wonders};
 
-        if self.rules.id == crate::content::STOCK_RULESET_ID
-            && self.kind() == PlayerKind::FreeCities
-        {
+        if self.kind() == PlayerKind::FreeCities {
             return Vec::new();
         }
         let construction = self.construction();
@@ -166,7 +159,6 @@ impl PlayerView<'_> {
                 continue;
             };
             let defensive_builds = self.kind() == PlayerKind::CityState
-                && self.rules.id == crate::content::STOCK_RULESET_ID
                 && improvements::defensive_builds_only(self.rules, self.game, city);
             for category in [Units, Buildings, Projects, Districts, Wonders, Repairs] {
                 for (production, choice) in local.candidates(category, ConstructionMethod::Select) {
@@ -208,8 +200,7 @@ impl PlayerView<'_> {
     pub(crate) fn npc_city_economy_orders(&self, domain: bool) -> Vec<Command> {
         use crate::city_economy::Command as CityOrder;
 
-        let stock_city_state = self.rules.id == crate::content::STOCK_RULESET_ID
-            && self.kind() == PlayerKind::CityState;
+        let stock_city_state = self.kind() == PlayerKind::CityState;
         if stock_city_state && !domain {
             return Vec::new();
         }
@@ -287,9 +278,8 @@ impl PlayerView<'_> {
     pub(crate) fn npc_diplomatic_scopes(
         &self,
     ) -> impl Iterator<Item = crate::diplomacy::DecisionScope> + '_ {
-        let stock = self.rules.id == crate::content::STOCK_RULESET_ID;
         self.diplomatic_scopes().filter(move |scope| {
-            !stock || !matches!(scope, crate::diplomacy::DecisionScope::QuestRecipient(_))
+            !matches!(scope, crate::diplomacy::DecisionScope::QuestRecipient(_))
         })
     }
 

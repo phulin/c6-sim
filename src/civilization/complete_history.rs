@@ -105,9 +105,7 @@ pub fn on_event(r: &Ruleset, g: &mut Game, event: Event) -> Vec<String> {
                     && let Some(key) = best_unit(r, g, actor, UnitClass::Melee)
                 {
                     let unit = spawn(r, g, actor, &key, c.plot);
-                    if r.id == crate::content::STOCK_RULESET_ID
-                        && let Some(id) = unit
-                    {
+                    if let Some(id) = unit {
                         crate::tactics::on_unit_created(r, g, id);
                     }
                 }
@@ -736,11 +734,10 @@ pub(crate) fn culture_bomb_plots(
 ) -> Vec<String> {
     use crate::model::improvement_ownership::{self, Recreation};
 
-    let stock = r.id == crate::content::STOCK_RULESET_ID;
     let mut lost_cities = BTreeSet::new();
     let mut receiving_cities = BTreeSet::new();
     let mut power_donors = BTreeSet::new();
-    let mut villages = Vec::new();
+    let villages = Vec::new();
     let mut events = Vec::new();
     for (id, city) in plots {
         let Some(center) = g
@@ -776,11 +773,8 @@ pub(crate) fn culture_bomb_plots(
             continue;
         }
         let unowned = tile.owner.is_none();
-        if !stock && unowned && g.systems.npc.villages.contains(&id) {
-            villages.push(id);
-        }
         let transfers_renewable =
-            stock && !unowned && crate::environment::plot_has_renewable_improvement(g, id);
+            !unowned && crate::environment::plot_has_renewable_improvement(g, id);
         // Collect the losing city before removing its territorial membership. A city
         // losing several plots converts once, after all ownership changes are resolved.
         for (loser, c) in g.cities.iter() {
@@ -818,7 +812,7 @@ pub(crate) fn culture_bomb_plots(
             c.worked_plots.remove(&id);
         }
         g.board.get_mut(id).unwrap().wonder = None;
-        if stock {
+        {
             // On foreign land, annexation displaces units with the old improvement absent.
             let improvement = if unowned {
                 None
@@ -841,9 +835,6 @@ pub(crate) fn culture_bomb_plots(
                     crate::environment::refresh_city_free_power(r, g, city);
                 }
             }
-        } else {
-            crate::lifecycle::set_plot_owner(g, id, Some(actor));
-            g.cities.get_mut(city).unwrap().territory.insert(id);
         }
         receiving_cities.insert(city);
     }
@@ -853,7 +844,7 @@ pub(crate) fn culture_bomb_plots(
     for id in villages {
         crate::npc::collect_claimed_village(r, g, actor, id);
     }
-    if crate::city_economy::uses_stored_workforce(r) {
+    {
         for &city in receiving_cities.union(&lost_cities) {
             crate::city_economy::assign_citizens(r, g, city);
         }
@@ -919,9 +910,6 @@ pub fn unit_created(
     let Some(u) = g.units.get(id).cloned() else {
         return;
     };
-    if r.id != crate::content::STOCK_RULESET_ID && unit_starts_with_promotion(&u.kind) {
-        let _ = crate::tactics::grant_free_promotion(r, g, id, 1);
-    }
     if source == crate::engine::ProductionSource::Production
         && owns(r, g, u.owner, Trait::Toqui)
         && let Some(c) = city.and_then(|id| g.cities.get(id))

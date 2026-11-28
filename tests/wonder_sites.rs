@@ -502,7 +502,6 @@ fn restored_legacy_active_site_can_finish_after_an_old_transfer_created_a_duplic
     production::add(&sim.rules, &mut sim.game, winning_city, cost).unwrap();
 
     let mut legacy_rules = (*sim.rules).clone();
-    legacy_rules.id = "legacy-transfer-fixture".into();
     engine::transfer_city(&legacy_rules, &mut sim.game, city, winner).unwrap();
     // At the time of this transfer, saves did not track owner-local district slots.
     let mut snapshot: serde_json::Value =

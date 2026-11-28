@@ -854,7 +854,6 @@ mod tests {
         authored
             .civics
             .insert("aaa_authored".into(), Default::default());
-        assert_eq!(stock.id, authored.id);
         let shifted = Domains::new(&authored);
         let collision = shifted
             .civics

@@ -127,10 +127,6 @@ impl<'a> Facts<'a> {
             })
     }
 
-    pub fn land_edge(self, rules: &Ruleset, from: PlotId, to: PlotId) -> bool {
-        self.bridge_step(rules, from, to).land_edge()
-    }
-
     pub fn bridge_step(self, rules: &Ruleset, from: PlotId, to: PlotId) -> crate::bridges::Step {
         crate::bridges::known_step(rules, self.game, self.actor, from, to)
     }
@@ -158,7 +154,7 @@ impl<'a> Facts<'a> {
     }
 
     pub fn naval_access(self, rules: &Ruleset, plot: PlotId) -> bool {
-        if rules.id == STOCK_RULESET_ID && self.visible(plot) {
+        if self.visible(plot) {
             return crate::canals::naval_access(rules, self.game, plot);
         }
         // Stale plot identity may still support a route. The live City Center
@@ -303,28 +299,12 @@ impl<'a> Facts<'a> {
     }
 
     pub fn protected(self, rules: &Ruleset, tile: &Plot, plot: PlotId) -> bool {
-        if rules.id == STOCK_RULESET_ID {
+        {
             return self.visible(plot)
                 && super::stock_neutral_defensive_district_blocks_entry(
                     rules, self.game, self.actor, plot, tile,
                 );
         }
-        let Some(owner) = tile.owner.filter(|owner| *owner != self.actor()) else {
-            return false;
-        };
-        let Self { game, .. } = self;
-
-        self.visible_or_owned_district(plot)
-            .is_some_and(|district| {
-                district
-                    .fortification
-                    .as_ref()
-                    .is_some_and(|fort| fort.inner_hp > 0)
-                    && game
-                        .cities
-                        .get(district.city)
-                        .is_some_and(|city| city.owner == owner)
-            })
     }
 
     pub(crate) fn stock_enemy_defensive_district(
@@ -391,22 +371,9 @@ impl<'a> Facts<'a> {
                 .get(id)
                 .is_some_and(|city| city.plot == plot && self.at_war(city.owner));
         }
-        if rules.id == STOCK_RULESET_ID {
+        {
             return self.stock_enemy_defensive_district(rules, plot).is_some();
         }
-        self.visible_or_owned_district(plot)
-            .is_some_and(|district| {
-                self.game
-                    .cities
-                    .get(district.city)
-                    .is_some_and(|city| self.at_war(city.owner))
-                    && crate::production::district_operational(district)
-                    && rules
-                        .districts
-                        .get(district.kind)
-                        .is_some_and(|definition| definition.defensible)
-                    && district.fortification.is_some()
-            })
     }
 
     pub fn visible_village(self, plot: PlotId) -> bool {
@@ -524,23 +491,14 @@ impl<'a> Facts<'a> {
         occupant: Occupant<'_>,
         definition: &UnitDef,
         target: ZoneOfControlTarget,
-        stock: bool,
     ) -> bool {
         self.game.units.get(occupant.id).is_some_and(|unit| {
             let suppression = unit.promotions.contains("suppression");
             let at_war = || self.at_war(occupant.owner);
             let hostile_faith = |religion| religious_hostility(unit.religion, religion);
-            if stock {
+            {
                 target.stock_source_projects(
                     occupant.kind.as_str(),
-                    definition,
-                    suppression,
-                    occupant.embarked,
-                    at_war,
-                    hostile_faith,
-                )
-            } else {
-                target.source_projects(
                     definition,
                     suppression,
                     occupant.embarked,

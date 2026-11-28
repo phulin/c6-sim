@@ -560,15 +560,16 @@ fn stock_visitors_from_teammates_count_toward_dominance_over_other_rivals() {
 }
 
 #[test]
-fn authored_dominance_still_settles_immediately() {
-    let (mut rules, mut game, ..) = fixture();
-    rules.id = "authored-dominance".into();
-    game.ruleset_id = rules.id.clone();
+fn cultural_dominance_changes_only_when_comparisons_settle() {
+    let (_, mut game, ..) = fixture();
     culture::record_culture(&mut game, B, 10_000);
     let threshold = culture::tourist_threshold(&game);
     culture::accrue_tourism(&mut game, A, B, threshold);
+    assert!(!culture::culturally_dominates(&game, A, B));
+    culture::settle_dominance(&mut game);
     assert!(culture::culturally_dominates(&game, A, B));
     culture::record_culture(&mut game, B, 20_000);
+    assert!(culture::culturally_dominates(&game, A, B));
+    culture::settle_dominance(&mut game);
     assert!(!culture::culturally_dominates(&game, A, B));
-    assert!(game.systems.culture.remaining_domestic_tourists.is_empty());
 }

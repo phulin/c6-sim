@@ -1733,8 +1733,6 @@ fn stock_yield_controls_cycle_through_player_view_and_snapshots() {
 #[test]
 fn authored_citizen_focus_choices_keep_the_named_presets() {
     let (mut sim, actor, city) = fixture();
-    Arc::make_mut(&mut sim.rules).id = "authored citizen focus".into();
-    sim.game.ruleset_id = sim.rules.id.clone();
     let order = |focus| Command::SetCitizenFocus { city, focus };
     let preset = order(CitizenFocus::Science);
     assert!(sim.player_view().unwrap().allows(&preset).unwrap());
@@ -1915,8 +1913,6 @@ fn authored_balanced_maximizes_feasible_score_after_fixed_food_loyalty_and_tile_
             ],
         );
     let authored_id = "authored city assignment".to_string();
-    Arc::make_mut(&mut sim.rules).id = authored_id.clone();
-    sim.game.ruleset_id = authored_id;
     economy::assign_citizens(&sim.rules, &mut sim.game, city);
     let tiles = |sim: &Simulator| sim.game.cities.get(city).unwrap().worked_plots.clone();
     let food = |sim: &Simulator| c6_sim::query::city_yields(&sim.rules, &sim.game, city).food;
@@ -2200,8 +2196,6 @@ fn old_stock_save_reconstructs_ordinary_and_forced_specialists_once() {
 #[test]
 fn authored_specialist_jobs_still_follow_current_capacity() {
     let (mut sim, owner, city) = fixture();
-    Arc::make_mut(&mut sim.rules).id = "authored specialists".into();
-    sim.game.ruleset_id = sim.rules.id.clone();
     let campus = district(
         &mut sim,
         city,

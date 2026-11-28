@@ -20,7 +20,7 @@ pub use events::{
     CombatKiller, Flow, GameEvent, ProductionSource, ResolutionPhase, emit_game_event,
 };
 /// Pre-release simulator snapshot contract; incompatible schemas reject explicitly.
-pub const SNAPSHOT_VERSION: u32 = 60;
+pub const SNAPSHOT_VERSION: u32 = 61;
 mod commands;
 mod routes;
 pub(crate) use routes::stock_swap::allows_observed as allows_observed_swap;
@@ -614,7 +614,6 @@ mod publication_tests {
 struct Snapshot {
     format: String,
     version: u32,
-    ruleset: String,
     rules_digest: String,
     game: Game,
 }
@@ -625,23 +624,18 @@ impl Simulator {
     }
 
     pub fn new(rules: Arc<Ruleset>, mut game: Game) -> Result<Self, Error> {
-        if game.schema_version != SNAPSHOT_VERSION || game.ruleset_id != rules.id {
-            return Err(Error::Snapshot(
-                "schema or ruleset identity mismatch".into(),
-            ));
+        if game.schema_version != SNAPSHOT_VERSION {
+            return Err(Error::Snapshot("unsupported game schema".into()));
         }
-        if rules.id == crate::content::STOCK_RULESET_ID {
-            for (_, player) in game.players.iter_mut() {
-                player.gold.use_stock_precision();
-                player.faith.normalize_stock();
-            }
+        for (_, player) in game.players.iter_mut() {
+            player.faith.normalize_stock();
         }
         game.bind_civilization_and_leader_types(&rules);
         crate::district_pricing::initialize(&rules, &mut game);
         crate::bridges::normalize_legacy_embarkation(&rules, &mut game);
         crate::espionage::restore_legacy_detached_spies(&rules, &mut game);
         crate::validation::validate_game(&rules, &game).map_err(Error::Snapshot)?;
-        if rules.id == crate::content::STOCK_RULESET_ID {
+        {
             crate::canals::initialize_missing_city_access(&mut game);
         }
         crate::diplomacy::restore_legacy_stock_governor_establishment(&mut game);
@@ -659,7 +653,6 @@ impl Simulator {
         game.bind_project_types(&rules);
         crate::environment::initialize_river_flood_history(&mut game);
         crate::culture::initialize_tourists(&mut game);
-        crate::culture::settle_authored_dominance(&mut game);
         crate::culture::initialize_stock_archaeology(&rules, &mut game);
         crate::visibility::intelligence::bootstrap(&rules, &mut game);
         crate::systems::initialize_domination(&mut game);
@@ -672,14 +665,12 @@ impl Simulator {
         struct SnapshotRef<'a> {
             format: &'a str,
             version: u32,
-            ruleset: &'a str,
             rules_digest: String,
             game: &'a Game,
         }
         serde_json::to_string(&SnapshotRef {
             format: "c6-sim",
             version: SNAPSHOT_VERSION,
-            ruleset: &self.rules.id,
             rules_digest: rules_digest(&self.rules)?,
             game: &self.game,
         })
@@ -688,10 +679,7 @@ impl Simulator {
     pub fn from_snapshot_json(rules: Arc<Ruleset>, json: &str) -> Result<Self, Error> {
         let mut snapshot: Snapshot =
             serde_json::from_str(json).map_err(|e| Error::Snapshot(e.to_string()))?;
-        if snapshot.format != "c6-sim"
-            || snapshot.version != SNAPSHOT_VERSION
-            || snapshot.ruleset != rules.id
-        {
+        if snapshot.format != "c6-sim" || snapshot.version != SNAPSHOT_VERSION {
             return Err(Error::Snapshot("snapshot format or rules mismatch".into()));
         }
         if snapshot.rules_digest != rules_digest(&rules)? {
@@ -720,7 +708,7 @@ impl Simulator {
             ));
         }
         let mut simulator = Self::new(rules, snapshot.game)?;
-        if simulator.rules.id == crate::content::STOCK_RULESET_ID {
+        {
             crate::canals::restore_stock_naval_access(&simulator.rules, &mut simulator.game);
             crate::npc::restore_raid_completion_notices(&mut simulator.game);
         }
@@ -851,10 +839,7 @@ impl Simulator {
                 routes::advance_activation(rules, game, &mut events, publication);
             }
             let active = game.active_player;
-            if rules.id != crate::content::STOCK_RULESET_ID
-                || game.phase != Phase::Decisions
-                || game.players.get(active).unwrap().alive
-            {
+            if game.phase != Phase::Decisions || game.players.get(active).unwrap().alive {
                 break;
             }
             // Finish the outgoing command before settling the incoming player's upkeep.
@@ -894,9 +879,6 @@ enum LegacyStockRules {
 }
 
 fn legacy_stock_rules(rules: &Ruleset, digest: &str) -> Result<Option<LegacyStockRules>, Error> {
-    if rules.id != crate::content::STOCK_RULESET_ID {
-        return Ok(None);
-    }
     if legacy_fortification_digest_matches(rules, digest)? {
         return Ok(Some(LegacyStockRules::Fortification));
     }
@@ -1005,7 +987,7 @@ fn resolve_city_production(
             .units
             .get(key.as_str())
             .is_some_and(|unit| unit.domain == crate::rules::Domain::Air);
-        if rules.id == crate::content::STOCK_RULESET_ID && aircraft {
+        if aircraft {
             Some(actions::CompletionPlacement::Unit {
                 deployment: actions::UnitCompletionDeployment::StockAircraft(
                     crate::air::stock_training_site(rules, game, city, key.as_str()),
@@ -1031,8 +1013,7 @@ fn resolve_city_production(
         }
         Some(actions::CompletionPlacement::Default)
     };
-    let defer_overflow =
-        rules.id == crate::content::STOCK_RULESET_ID && matches!(item, Production::Wonder { .. });
+    let defer_overflow = matches!(item, Production::Wonder { .. });
     let overflow = crate::production::take_completed_order(rules, game, city, &item, cost)
         .expect("ready production investment");
     if !defer_overflow {
@@ -1122,7 +1103,7 @@ pub(crate) fn grant_research_with_planning(
         p.grant_governor_titles(rules, 1);
         crate::congress::add_favor(game, actor, 50);
     }
-    if changed && civic && game.ruleset_id == crate::content::STOCK_RULESET_ID {
+    if changed && civic {
         crate::culture::on_stock_archaeology_civic_completed(rules, game, actor, key);
     }
     crate::research::share_completion_boost(rules, game, actor, key, kind, compiled);
@@ -1135,7 +1116,7 @@ pub(crate) fn grant_research_with_planning(
         },
     );
     crate::research::advance_destination(rules, game, actor, kind, compiled);
-    if crate::district_pricing::uses_stock_prices(rules) {
+    {
         crate::district_pricing::refresh(rules, game, actor);
     }
     Ok(true)
@@ -1147,9 +1128,7 @@ pub(crate) fn apply_research_completion_reward(
     kind: crate::research::ResearchKind,
     key: &str,
 ) {
-    if (player.kind == PlayerKind::Major || rules.id == crate::content::STOCK_RULESET_ID)
-        && let Some(reward) = rules.research_completion_rewards.get(kind, key)
-    {
+    if let Some(reward) = rules.research_completion_rewards.get(kind, key) {
         player.unassigned_envoys = player.unassigned_envoys.saturating_add(reward.envoys);
         player.grant_governor_titles(rules, reward.governor_titles);
         player.diplomatic_victory_points = player

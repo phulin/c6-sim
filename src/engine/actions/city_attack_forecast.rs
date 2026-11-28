@@ -1,6 +1,5 @@
 use super::physical_attack_strength;
 use crate::{
-    content::STOCK_RULESET_ID,
     engine::AttackTarget,
     fortifications::{self, Damage, FortifiedSiteId},
     ids::{CityId, UnitId},
@@ -32,9 +31,6 @@ pub(crate) fn city_attack_forecast(
     id: UnitId,
     city: CityId,
 ) -> Result<CityAttackForecast, &'static str> {
-    if rules.id != STOCK_RULESET_ID {
-        return Err("City Assault attack forecast requires stock rules");
-    }
     let attacker = game.units.get(id).ok_or("attacker has no plot")?;
     if attacker.hp <= 0 || game.board.get(attacker.plot).is_none() {
         return Err("attacker must be alive and placed");

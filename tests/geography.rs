@@ -674,8 +674,6 @@ fn sight_refresh_preserves_first_wonder_on_a_wrapped_ray() {
 #[test]
 fn authored_sight_radius_matches_canonical_rays_on_narrow_and_wide_boards() {
     let (mut rules, mut game, player) = fixture();
-    rules.id = "authored-sight-rays".into();
-    game.ruleset_id = rules.id.clone();
     let range = rules.units["scout"].sight;
     for (width, wrap_x) in [(1, true), (4, true), (5, true), (12, true), (12, false)] {
         game.board = Board::new(width, 6, wrap_x, Plot::default());

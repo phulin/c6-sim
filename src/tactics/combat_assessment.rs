@@ -73,7 +73,7 @@ pub(crate) fn stock_direct_melee_civilian(
         Domain::Sea => embarked,
         Domain::Air => false,
     };
-    if rules.id != crate::content::STOCK_RULESET_ID || !same_surface {
+    if !same_surface {
         return None;
     }
     if capturable_civilian_kind(rules, kind) {
@@ -450,18 +450,12 @@ impl<'a> Assessment<'a> {
             )?;
         }
         let stats = crate::query::unit_stats(rules, game, id).ok_or("unknown attacker kind")?;
-        let stock = rules.id == crate::content::STOCK_RULESET_ID;
+
         let after_moving = super::combat::attack_after_movement(
             rules,
             definition,
             unit,
-            || {
-                if stock {
-                    crate::query::unescorted_unit_stats(rules, game, id).map(|s| s.movement)
-                } else {
-                    Some(stats.movement)
-                }
-            },
+            || crate::query::unescorted_unit_stats(rules, game, id).map(|s| s.movement),
             || match knowledge {
                 Knowledge::Borrowed(disclosed) => disclosed.player.units.iter().any(|&id| {
                     game.units.get(id).is_some_and(|convoy| {
@@ -483,7 +477,7 @@ impl<'a> Assessment<'a> {
             definition,
             stats,
             capabilities: crate::query::movement_capabilities(rules, game, id),
-            melee_movement: !stock || !crate::query::remaining_movement(rules, game, id).is_empty(),
+            melee_movement: !crate::query::remaining_movement(rules, game, id).is_empty(),
             after_moving,
             elevated_source: elevated_garrison(rules, &knowledge, unit, definition),
             knowledge,
@@ -516,7 +510,7 @@ impl<'a> Assessment<'a> {
             } > 0,
             "attack mode has no strength",
         )?;
-        if self.rules.id == crate::content::STOCK_RULESET_ID && mode == AttackMode::Melee {
+        if mode == AttackMode::Melee {
             require(
                 self.unit.hp > 0 && self.melee_movement,
                 "unit cannot attack",
@@ -566,11 +560,7 @@ impl<'a> ModeAssessment<'_, 'a> {
             AttackTarget::Unit(id) => {
                 let u = game.units.get(id).ok_or("target does not exist")?;
                 // Stock plot attacks already prioritize the defensible site.
-                require(
-                    a.rules.id == crate::content::STOCK_RULESET_ID
-                        || !crate::fortifications::protects(game, u.owner, u.plot),
-                    "unit protected by fortified site",
-                )?;
+                require(true, "unit protected by fortified site")?;
                 (
                     u.owner,
                     u.plot,
@@ -592,10 +582,7 @@ impl<'a> ModeAssessment<'_, 'a> {
                     .as_ref()
                     .ok_or("district is not defensible")?
                     .inner_hp;
-                require(
-                    a.rules.id == crate::content::STOCK_RULESET_ID || hp > 0,
-                    "district already defeated",
-                )?;
+                require(true, "district already defeated")?;
                 (
                     game.cities
                         .get(d.city)
@@ -655,8 +642,7 @@ impl<'a> ModeAssessment<'_, 'a> {
     }
 
     fn stock_noncombat_target(&self, target: &Target<'_>) -> bool {
-        self.attacker.rules.id == crate::content::STOCK_RULESET_ID
-            && self.mode == AttackMode::Melee
+        self.mode == AttackMode::Melee
             && (target.melee_civilian
                 || target.definition.is_some_and(|d| {
                     d.formation_class() == crate::rules::FormationClass::Support
@@ -667,11 +653,11 @@ impl<'a> ModeAssessment<'_, 'a> {
     }
 
     pub(super) fn stock_plot_melee(&self) -> bool {
-        self.mode == AttackMode::Melee && self.attacker.rules.id == crate::content::STOCK_RULESET_ID
+        self.mode == AttackMode::Melee
     }
 
     pub(super) fn stock_plot_ranged(&self) -> bool {
-        self.mode != AttackMode::Melee && self.attacker.rules.id == crate::content::STOCK_RULESET_ID
+        self.mode != AttackMode::Melee
     }
 
     fn game_and_actor(&self) -> (&'a Game, PlayerId) {
@@ -1127,10 +1113,7 @@ impl<'a> ModeAssessment<'_, 'a> {
         plot: PlotId,
         hp: i32,
     ) -> Result<Sight, &'static str> {
-        require(
-            self.attacker.rules.id == crate::content::STOCK_RULESET_ID || hp > 0,
-            "district already defeated",
-        )?;
+        require(true, "district already defeated")?;
         let target = self.disclosed_target(owner, plot, Some(hp), None)?;
         self.approach(target)
     }
@@ -1176,11 +1159,7 @@ impl<'a> ModeAssessment<'_, 'a> {
         let stock_noncombat = self.stock_noncombat_target(&target);
         let (support_allowed, exposed_aircraft) = match a.knowledge {
             Knowledge::Borrowed(disclosed) => {
-                require(
-                    a.rules.id == crate::content::STOCK_RULESET_ID
-                        || !disclosed.protects(unit.owner, unit.plot),
-                    "unit protected by fortified site",
-                )?;
+                require(true, "unit protected by fortified site")?;
                 (
                     stock_noncombat
                         || support_attack_allowed_disclosed(

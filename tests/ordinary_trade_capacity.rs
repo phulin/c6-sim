@@ -945,7 +945,6 @@ fn stock_recruitment_counts_matching_types_and_excludes_levied_units() {
 #[test]
 fn authored_acquisition_uses_installed_unit_capability() {
     let (mut r, mut g, a, _, trader) = fixture(8);
-    r.id = "authored".into();
     let mut custom = r.units["trader"].clone();
     custom.requirements = Default::default();
     r.units.insert("custom_trader".into(), custom);

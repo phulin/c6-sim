@@ -6,7 +6,6 @@ use super::{
 };
 use crate::{
     Command,
-    content::STOCK_RULESET_ID,
     hex::visit_plot_rings,
     ids::{PlayerId, PlotId, UnitId},
     model::Game,
@@ -32,10 +31,7 @@ pub(crate) fn execute(
         Actual | Predicted { .. } => AssaultStage::Assault,
         StillApproaching | Deadline => AssaultStage::Approach,
     };
-    if rules.id != STOCK_RULESET_ID
-        || game.ruleset_id != STOCK_RULESET_ID
-        || game.active_player != owner
-    {
+    if game.active_player != owner {
         return;
     }
     let Some(assault) = game.systems.npc.city_state_assaults.active(owner) else {

@@ -1,7 +1,6 @@
 use super::{StockOpen, StockPriority, StockScore, Travel, stock_adjacent};
 use crate::{
     MovementPoints,
-    content::STOCK_RULESET_ID,
     ids::{CityId, PlayerId, PlotId, UnitId},
     model::{Game, PlayerKind, Plot},
     query::{
@@ -35,7 +34,7 @@ pub(crate) fn stock_free_city_wander_destinations(
     let Some(home) = game.cities.get(home).filter(|city| city.owner == actor) else {
         return Vec::new();
     };
-    if rules.id != STOCK_RULESET_ID || player.kind != PlayerKind::FreeCities {
+    if player.kind != PlayerKind::FreeCities {
         return Vec::new();
     }
     let facts = Facts {

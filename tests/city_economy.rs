@@ -966,7 +966,6 @@ fn another_citys_purchase_leaves_the_saved_nomination_until_culture_refreshes_it
 #[test]
 fn authored_border_preview_preserves_its_live_picker_and_rng() {
     let (mut rules, mut game, _, city) = fixture();
-    rules.id = "authored-border-test".into();
     let rng = game.rng.clone();
     let preview = economy::next_border_tile(&rules, &game, city).unwrap();
     assert!(economy::advance_borders(&rules, &mut game, city, 100).is_empty());
@@ -1749,8 +1748,6 @@ fn stock_first_ring(game: &Game, center: PlotId) -> Vec<PlotId> {
 #[test]
 fn authored_food_process_counts_building_production_in_citizen_assignment() {
     let (mut rules, mut game, actor, city) = fixture();
-    rules.id = "authored-food-process-test".into();
-    game.ruleset_id = rules.id.clone();
     let center = game.cities.get(city).unwrap().plot;
     let [hammers, grain, locked] = stock_first_ring(&game, center)[..3].try_into().unwrap();
     let district = game.board.get(center).unwrap().district.unwrap();

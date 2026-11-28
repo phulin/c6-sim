@@ -255,56 +255,12 @@ pub(crate) fn improvement_target_allowed(rules: &Ruleset, tile: &Plot) -> bool {
         .is_some_and(|i| improvement_target_reward(rules, i).is_some())
 }
 
-pub(super) fn prepare_infrastructure_pillage(
-    rules: &Ruleset,
-    game: &Game,
-    plot: PlotId,
-    tile: &Plot,
-    target: &PillageTarget,
-) -> Option<InfrastructurePillage> {
-    let (kind, reward) = match target {
-        PillageTarget::Improvement => {
-            let improvement = tile.improvement.as_ref()?;
-            (
-                improvement.kind.as_str(),
-                improvement_target_reward(rules, improvement)?,
-            )
-        }
-        PillageTarget::District | PillageTarget::Building(_) => {
-            let district = game.districts.get(tile.district?)?;
-            let reward = district_target_reward(
-                rules,
-                district.kind,
-                district.construction,
-                district.pillaged,
-                district.buildings.unpillaged().map(String::as_str),
-                target,
-            )?;
-            (district.kind.as_str(), reward)
-        }
-        _ => return None,
-    };
-    Some(InfrastructurePillage {
-        damage: InfrastructureDamage::on_tile(plot, tile, target.clone()),
-        family: base_kind(rules, kind).to_owned(),
-        reward,
-    })
-}
-
 pub(super) fn direct_pillager(rules: &Ruleset, unit: &Unit) -> bool {
     military(rules, unit) && !unit.embarked && rules.units[unit.kind.as_str()].domain != Domain::Air
 }
 
 pub(super) fn hostile_tile(tile: &Plot, at_war: impl FnOnce(PlayerId) -> bool) -> bool {
     tile.owner.is_some_and(at_war)
-}
-
-pub(super) fn defended(rules: &Ruleset, game: &Game, actor: PlayerId, plot: PlotId) -> bool {
-    game.units.iter().any(|(_, unit)| {
-        unit.plot == plot
-            && military(rules, unit)
-            && crate::systems::is_at_war(game, actor, unit.owner)
-    })
 }
 
 /// Neutral engineer infrastructure has no civilization owner in this profile.

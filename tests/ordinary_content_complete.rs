@@ -713,8 +713,6 @@ fn pax_britannica_foreign_continent_grant_records_base_strength() {
 #[test]
 fn government_chain_unlocks_and_completion_titles_and_legacy_are_explicit() {
     let (mut r, mut g, c) = fixture();
-    r.id = "authored-plaza-fixture".into();
-    g.ruleset_id = r.id.clone();
     let legacy = r.policies["gov_classical_republic"].clone();
     r.policies.insert("custom_legacy".into(), legacy);
     district(&mut g, c, DistrictKind::GovernmentPlaza, PlotId(64), &[]);

@@ -102,11 +102,10 @@ fn evaluate<'a>(
     let Some(center) = game.cities.get(city) else {
         return ThreatFacts::default();
     };
-    if rules.id != crate::content::STOCK_RULESET_ID
-        || !game
-            .players
-            .get(center.owner)
-            .is_some_and(|player| player.alive && player.kind == PlayerKind::CityState)
+    if !game
+        .players
+        .get(center.owner)
+        .is_some_and(|player| player.alive && player.kind == PlayerKind::CityState)
     {
         return ThreatFacts::default();
     }

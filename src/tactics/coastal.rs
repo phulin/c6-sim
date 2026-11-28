@@ -28,11 +28,8 @@ pub(crate) fn prepare(
     plot: PlotId,
     target: &PillageTarget,
 ) -> Result<Plan, String> {
-    let player = command_player(game, actor)?;
+    let _player = command_player(game, actor)?;
     let unmet = || "tactical prerequisites unmet".to_owned();
-    if rules.id != crate::content::STOCK_RULESET_ID {
-        return prepare_authored(rules, game, actor, player, unit, plot, target).ok_or_else(unmet);
-    }
 
     let raid = StockRaid::ready(rules, game, actor, unit).ok_or_else(unmet)?;
     let tile = game.board.get(plot).ok_or_else(unmet)?;
@@ -54,70 +51,6 @@ pub(crate) fn prepare(
         PillageTarget::Route => return Err(unmet()),
     };
     Ok(Plan::new(rules, game, actor, unit, tile, target))
-}
-
-fn prepare_authored(
-    rules: &Ruleset,
-    game: &Game,
-    actor: PlayerId,
-    player: &Player,
-    unit: UnitId,
-    plot: PlotId,
-    target: &PillageTarget,
-) -> Option<Plan> {
-    let u = game.units.get(unit)?;
-    let tile = game.board.get(plot)?;
-    if u.owner != actor
-        || u.hp <= 0
-        || u.movement.is_empty()
-        || !crate::civilization::complete::can_coastal_raid(rules, game, unit)
-        || game.board.distance(u.plot, plot) != Some(1)
-        || !player.visible.contains(&plot)
-        || !land_target(tile)
-        || (!matches!(
-            target,
-            PillageTarget::Outpost | PillageTarget::TribalVillage | PillageTarget::Civilian(_)
-        ) && !pillage::hostile_tile(tile, |owner| {
-            crate::systems::is_at_war(game, actor, owner)
-        }))
-    {
-        return None;
-    }
-    let target = match target {
-        PillageTarget::Civilian(target) => {
-            let victim = game.units.get(*target)?;
-            if victim.plot != plot
-                || !crate::visibility::unit_visible(rules, game, actor, *target)
-                || !capturable_civilian(rules, game, *target)
-                || !crate::systems::is_at_war(game, actor, victim.owner)
-                || game
-                    .units
-                    .iter()
-                    .any(|(_, v)| v.plot == plot && v.owner == actor && civilian(rules, v))
-            {
-                return None;
-            }
-            Target::Civilian(*target)
-        }
-        PillageTarget::Outpost
-            if game.world.camps.contains_key(&plot) && player.kind != PlayerKind::Barbarian =>
-        {
-            Target::Outpost(plot)
-        }
-        PillageTarget::TribalVillage if crate::npc::village_available(game, unit, plot) => {
-            Target::TribalVillage(plot)
-        }
-        PillageTarget::Improvement | PillageTarget::District | PillageTarget::Building(_) => {
-            Target::Infrastructure(pillage::prepare_infrastructure_pillage(
-                rules, game, plot, tile, target,
-            )?)
-        }
-        _ => return None,
-    };
-    if pillage::defended(rules, game, actor, plot) {
-        return None;
-    }
-    Some(Plan::new(rules, game, actor, unit, tile, target))
 }
 
 pub(super) struct StockRaid<'a> {
@@ -331,10 +264,10 @@ impl Plan {
             target,
             shared,
         } = self;
-        let stock = rules.id == crate::content::STOCK_RULESET_ID;
-        let free_raid = stock && stock_free_raid(game.units.get(unit).unwrap());
-        if stock && !matches!(target, Target::Civilian(_) | Target::GreatPerson { .. }) {
-            credit_loot(game, actor, unit, stock);
+
+        let free_raid = stock_free_raid(game.units.get(unit).unwrap());
+        if !matches!(target, Target::Civilian(_) | Target::GreatPerson { .. }) {
+            credit_loot(game, actor, unit);
         }
         match target {
             Target::TribalVillage(plot) => {
@@ -352,7 +285,7 @@ impl Plan {
                 }
             }
             Target::Civilian(target) => {
-                if !stock || capturable_civilian(rules, game, target) {
+                if capturable_civilian(rules, game, target) {
                     resolve_hostile_civilian_loss(rules, game, target, Some((actor, unit)), events);
                 } else {
                     let victim = game.units.get(target).unwrap();
@@ -376,7 +309,7 @@ impl Plan {
                 );
                 finish_raid_movement(game, unit, free_raid);
             }
-            Target::Infrastructure(pillage) if stock => {
+            Target::Infrastructure(pillage) => {
                 let movement_cost = if free_raid {
                     crate::MovementPoints::ZERO
                 } else {
@@ -395,32 +328,16 @@ impl Plan {
                     },
                 );
             }
-            Target::Infrastructure(pillage) => {
-                apply_pillage(rules, game, actor, unit, pillage, shared);
-            }
-        }
-        if !stock && has(game, unit, "loot") {
-            let gold = credit_loot(game, actor, unit, stock);
-            crate::civilization::enkidu::share_plunder(
-                rules,
-                game,
-                shared,
-                crate::yields::Yields {
-                    gold,
-                    ..crate::yields::Yields::ZERO
-                },
-                0,
-            );
         }
     }
 }
 
-fn credit_loot(game: &mut Game, actor: PlayerId, unit: UnitId, stock: bool) -> i32 {
+fn credit_loot(game: &mut Game, actor: PlayerId, unit: UnitId) -> i32 {
     if !has(game, unit, "loot") {
         return 0;
     }
     let scaled = combat::scaled_naval_promotion_gold(game, 50);
-    let gold = if stock { scaled / 100 * 100 } else { scaled };
+    let gold = { scaled / 100 * 100 };
     game.players
         .get_mut(actor)
         .unwrap()

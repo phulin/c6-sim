@@ -855,7 +855,7 @@ fn stock_trade_range_counts_edges_and_accepts_exact_bounds() {
 fn stock_destination_harbor_gives_exactly_three_edges_after_departure() {
     for (harbor_x, maritime_final_leg) in [(9, false), (30, false), (9, true), (30, true)] {
         for final_leg in [3, 4] {
-            let (mut rules, mut game, _, destination, trader) = fixture(harbor_x + final_leg + 1);
+            let (rules, mut game, _, destination, trader) = fixture(harbor_x + final_leg + 1);
             let actor = PlayerId(0);
             let last_water = if maritime_final_leg {
                 harbor_x + final_leg - 1
@@ -879,12 +879,6 @@ fn stock_destination_harbor_gives_exactly_three_edges_after_departure() {
             });
             game.board.get_mut(plot).unwrap().district = Some(harbor);
             assert_route_available(&rules, &game, trader, destination, final_leg == 3);
-            // Authored range still starts a full land leg when an eligible
-            // destination Harbor changes the route's traversal mode.
-            if !maritime_final_leg {
-                rules.id = "authored_trade_range_fixture".into();
-                assert_route_available(&rules, &game, trader, destination, true);
-            }
         }
     }
 }

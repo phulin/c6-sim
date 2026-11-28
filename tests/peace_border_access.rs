@@ -286,17 +286,16 @@ fn stock_peace_treaty_ends_wars_between_living_teams_and_pays_only_the_signatori
 }
 
 #[test]
-fn authored_peace_treaty_ends_only_the_signatories_war() {
-    let mut rules = stock_ruleset();
-    rules.id = "authored-team-peace".into();
+fn peace_treaty_preserves_a_separate_teams_war() {
+    let rules = stock_ruleset();
     let (rules, mut game) = fixture_with_rules(rules, 3);
     declare(&rules, &mut game, A, B);
     declare(&rules, &mut game, RIVAL, B);
-    for (id, team) in [(A, 5), (RIVAL, 5), (B, 2)] {
+    for (id, team) in [(A, 5), (RIVAL, 6), (B, 2)] {
         game.players.get_mut(id).unwrap().team = Some(team);
     }
 
-    game.turn = 10;
+    game.turn = 11;
     propose(&rules, &mut game, B, Default::default());
     diplomacy::apply_checked(&rules, &mut game, B, response(true)).unwrap();
     assert!(!is_at_war(&game, A, B));

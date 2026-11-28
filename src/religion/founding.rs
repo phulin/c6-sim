@@ -173,9 +173,6 @@ fn assess_founding<'a>(
             (name.as_str(), None)
         }
         Command::FoundWithSymbol { choice, .. } => {
-            if rules.id != crate::content::STOCK_RULESET_ID {
-                return Err("religion symbols require the stock ruleset".into());
-            }
             let symbol = choice.symbol();
             if symbols::symbol_is_claimed(game, symbol) {
                 return Err("this religion symbol was already founded".into());
@@ -227,7 +224,7 @@ impl FoundReligionPlan {
         command: &Command,
     ) -> Result<Self, String> {
         let selection = assess_founding(rules, game, actor, command)?;
-        let conversions = if game.ruleset_id == crate::content::STOCK_RULESET_ID {
+        let conversions = {
             game.players
                 .get(actor)
                 .unwrap()
@@ -241,14 +238,6 @@ impl FoundReligionPlan {
                                 || has_prophet_founding_wonder(rules, game, id, true))
                     })
                 })
-                .collect()
-        } else {
-            game.cities
-                .iter()
-                .filter(|(id, city)| {
-                    city.owner == actor && (*id == selection.city || holy_site(rules, game, *id))
-                })
-                .map(|(id, _)| id)
                 .collect()
         };
         let mut beliefs = BeliefSet::default();
@@ -291,12 +280,10 @@ impl FoundReligionPlan {
                 .insert(religion, symbol);
         }
         game.players.get_mut(actor).unwrap().religion = Some(religion);
-        let stock = game.ruleset_id == crate::content::STOCK_RULESET_ID;
+
         for city in conversions {
-            if stock {
+            {
                 establish_founded_religion(game, city, religion);
-            } else {
-                force_majority(game, city, religion);
             }
         }
         remove_unit(rules, game, prophet);

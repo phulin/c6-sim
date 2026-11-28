@@ -614,8 +614,6 @@ fn a_legacy_levy_returns_on_its_saved_round_and_can_be_levied_again() {
 fn authored_levy_keeps_fractional_prices_and_round_expiry() {
     let (mut sim, [warrior, ..]) = fixture(GameSpeed::Quick);
     let profile = "authored-levy-fixture";
-    std::sync::Arc::make_mut(&mut sim.rules).id = profile.into();
-    sim.game.ruleset_id = profile.into();
     sim.game
         .players
         .get_mut(ACTOR)

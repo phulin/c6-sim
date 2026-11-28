@@ -87,7 +87,7 @@ The bulk purchase list, the individual construction assessment and engine prepar
 
 `production_yield` first computes `production_percent` and then calls `production_work_rate`. For an ordinary stock unit the latter ignores the supplied percentage and calls the unit evaluator again for the fixed-point factor. For an ordinary stock building both paths collect the item's Production terms. The recurring settlement path already avoids the first evaluation for ordinary stock work by passing zero. That convention makes each caller responsible for knowing which input the callee consumes. [Quote](../src/query.rs#L2839) · [Stock factor](../src/query.rs#L2854) · [Percentage](../src/query.rs#L2934) · [Unit evaluator](../src/production_rules/adapter.rs#L48) · [Turn settlement](../src/engine/turn.rs#L984)
 
-Start at the quote entry point. Select stock or authored arithmetic before gathering modifiers and obtain the applicable `WorkRate` in one evaluation. Keep the distinct repair calculation, per-effect rounding and category multiplication order. Check a stock unit, a wonder with two multiplicative sources, an authored order and an outer-defense repair against their current quotes and credited work. The duplicate evaluation follows from the call graph. Its effect on match throughput needs measurement. [Production rate fixtures](../tests/production_rules.rs#L106) · [Wonder factor test](../tests/production_rules.rs#L1434)
+Start at the quote entry point. Obtain the applicable `WorkRate` in one evaluation. Keep the distinct repair calculation, per-effect rounding and category multiplication order. Check a stock unit, a wonder with two multiplicative sources and an outer-defense repair against their current quotes and credited work. The duplicate evaluation follows from the call graph. Its effect on match throughput needs measurement. [Production rate fixtures](../tests/production_rules.rs#L106) · [Wonder factor test](../tests/production_rules.rs#L1434)
 
 ### 4. Let domains own their command dispatch
 
@@ -101,7 +101,7 @@ Projects locally implement named and catalog-bound keys, lexical comparison acro
 
 ## A longer term ruleset decision
 
-The ruleset ID serves two purposes. It identifies a catalog for snapshots and selects stock versus authored mechanics across movement, research, Production, victory and other domains. Renaming a copy of the stock catalog can therefore change the simulation even when its definitions are identical. Several tests deliberately use a new ID to request authored behavior. First document that convention and put the decision behind a common predicate usable from both rules and game state. If independently named catalogs need stock behavior, introduce an explicit mechanics profile, preserve the existing ID-based default for older inputs, and include the resolved choice in snapshot admission. Treat the schema change as a separate compatibility decision. [Snapshot identity](../src/engine.rs#L606) · [Research pricing](../src/research.rs#L334) · [Victory](../src/systems/victory.rs#L57) · [Authored fixture](../tests/production_game_speed.rs#L53)
+The snapshot schema and definitions digest identify compatible simulator state. Every game runs the Gathering Storm mechanics. [Snapshot admission](../src/engine.rs)
 
 ## Verification
 

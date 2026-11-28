@@ -3,7 +3,6 @@ use super::{Adjustments, Operation, Value};
 use crate::model::DistrictKind;
 use crate::{
     civilization::{ContentKind, is_kind},
-    content::STOCK_RULESET_ID,
     ids::PlayerId,
     model::Game,
     production::district_operational,
@@ -219,7 +218,7 @@ pub(crate) fn recurring_income(rules: &Ruleset, game: &Game, actor: PlayerId) ->
             }
         }
     }
-    let stock = rules.id == STOCK_RULESET_ID;
+
     let mut income = FounderIncome::default();
     for effect in effects {
         let (count, divisor) = match &effect.scope {
@@ -230,7 +229,7 @@ pub(crate) fn recurring_income(rules: &Ruleset, game: &Game, actor: PlayerId) ->
         };
         let rate = effect.rate();
         income.yields += yields_per_group(rate, count / divisor);
-        if stock {
+        {
             let exact = |amount| {
                 (i128::from(ResearchWork::from_hundredths(amount).raw_q8()) * i128::from(count)
                     / i128::from(divisor)) as i32
@@ -239,7 +238,7 @@ pub(crate) fn recurring_income(rules: &Ruleset, game: &Game, actor: PlayerId) ->
             income.stock_culture_q8 = income.stock_culture_q8.wrapping_add(exact(rate.culture));
         }
     }
-    if stock {
+    {
         income.yields.science = ResearchWork::from_raw_q8(income.stock_science_q8).hundredths();
         income.yields.culture = ResearchWork::from_raw_q8(income.stock_culture_q8).hundredths();
     }

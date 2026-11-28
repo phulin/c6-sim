@@ -663,9 +663,7 @@ pub(crate) fn acquired_promotion_count(game: &Game, spy: UnitId) -> u8 {
 
 pub(crate) fn return_home(game: &mut Game, spy: UnitId) {
     let s = game.systems.espionage.spies.get_mut(&spy).unwrap();
-    let released_owner = (game.ruleset_id == crate::content::STOCK_RULESET_ID
-        && matches!(s.status, MissionState::Captured { .. }))
-    .then_some(s.owner);
+    let released_owner = (matches!(s.status, MissionState::Captured { .. })).then_some(s.owner);
     s.status = MissionState::Home;
     s.intel.clear();
     s.sources_until = 0;
@@ -733,8 +731,8 @@ fn stock_deployment(spy: &Spy) -> Option<(CityId, PlayerId, u32)> {
     }
 }
 
-pub(crate) fn restore_legacy_detached_spies(rules: &Ruleset, game: &mut Game) {
-    if travel::stock(rules) {
+pub(crate) fn restore_legacy_detached_spies(_rules: &Ruleset, game: &mut Game) {
+    {
         let off_map = game
             .systems
             .espionage
@@ -746,11 +744,10 @@ pub(crate) fn restore_legacy_detached_spies(rules: &Ruleset, game: &mut Game) {
 }
 
 fn register_off_map(game: &mut Game, spy: UnitId) -> Option<PlayerId> {
-    if game.ruleset_id != crate::content::STOCK_RULESET_ID
-        || game
-            .units
-            .detached_owner_units()
-            .is_some_and(|ids| ids.contains(&spy))
+    if game
+        .units
+        .detached_owner_units()
+        .is_some_and(|ids| ids.contains(&spy))
     {
         return None;
     }
@@ -823,12 +820,11 @@ pub(crate) fn evacuate_to_capital(game: &mut Game, id: UnitId) {
     let owner = game.systems.espionage.spies[&id].owner;
     return_home(game, id);
     if let Some(city) = game.players.get(owner).and_then(|player| player.capital) {
-        let stock = game.ruleset_id == crate::content::STOCK_RULESET_ID;
         game.systems.espionage.spies.get_mut(&id).unwrap().status = MissionState::Traveling {
             city,
             owner,
             due: game.turn.saturating_add(1),
-            journey: stock.then_some(Journey::StockDeployment),
+            journey: Some(Journey::StockDeployment),
         };
         register_off_map(game, id);
     }
@@ -919,11 +915,10 @@ fn apply_decision(rules: &Ruleset, game: &mut Game, actor: PlayerId, cmd: Comman
         // Release targets a foreign prisoner, rather than ordering an owned unit.
         Command::Release { spy } => release_prisoner(game, spy),
         Command::Promote { spy, promotion } => {
-            let finish_moves = travel::stock(rules)
-                && crate::civilization::complete::promotion_ends_movement(
-                    rules,
-                    game.players.get(actor).unwrap(),
-                );
+            let finish_moves = crate::civilization::complete::promotion_ends_movement(
+                rules,
+                game.players.get(actor).unwrap(),
+            );
             if let Some(unit) = game.units.get_mut(spy) {
                 unit.resume_attention();
                 if finish_moves {
@@ -946,39 +941,9 @@ fn apply_decision(rules: &Ruleset, game: &mut Game, actor: PlayerId, cmd: Comman
             let MissionState::EscapeChoice { city, captor } = s.status else {
                 unreachable!()
             };
-            if travel::stock(rules) {
+            {
                 resolve_stock_escape(rules, game, spy, actor, city, captor, route);
                 return;
-            }
-            let chance = route.escape_probability(s);
-            let roll = game.rng.gameplay.below(100).unwrap();
-            if roll < chance {
-                if let Some(Pursuit::Loot { reward, .. }) =
-                    game.systems.espionage.pursuit.remove(&spy)
-                {
-                    let promoted = matches!(reward, Loot::Gold(gold) if gold > 0);
-                    reward.deliver(rules, game, actor, city, captor);
-                    if promoted {
-                        award_experience(rules, game, spy);
-                    }
-                }
-                let city = game.players.get(actor).unwrap().capital;
-                let due = game.turn.saturating_add(duration(
-                    route.turns(),
-                    crate::environment::speed_percent(game),
-                ));
-                return_home(game, spy);
-                if let Some(city) = city {
-                    game.systems.espionage.spies.get_mut(&spy).unwrap().status =
-                        MissionState::Traveling {
-                            city,
-                            owner: actor,
-                            due,
-                            journey: None,
-                        };
-                }
-            } else {
-                capture_or_kill(rules, game, spy, captor, roll >= 95);
             }
         }
     }

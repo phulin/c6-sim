@@ -396,16 +396,16 @@ fn stock_eurekas_use_critical_priority_definition_order_and_ascending_recipients
 }
 
 #[test]
-fn authored_research_alliance_keeps_its_eligible_round_clock() {
-    let mut rules = stock_ruleset();
-    rules.id = "authored-alliance".into();
+fn research_alliance_uses_standard_duration_for_a_nonstandard_speed() {
+    let rules = stock_ruleset();
     let mut sim = fixture_with_rules(rules, GameSpeed::Standard);
     sim.game.systems.environment.speed_percent = 1;
     seed_alliance(&mut sim.game, AllianceKind::Research, 8000);
-    assert_eq!(d::research_alliance_eureka_interval(&sim.game), 1);
+    record_mut(&mut sim.game).boost_elapsed = 4;
+    assert_eq!(d::research_alliance_eureka_interval(&sim.game), 30);
     let starting_rng = serde_json::to_value(&sim.game.rng).unwrap();
     advance(&mut sim);
-    assert_eq!(record(&sim.game).boost_elapsed, 0);
+    assert_eq!(record(&sim.game).boost_elapsed, 5);
     assert_eq!(serde_json::to_value(&sim.game.rng).unwrap(), starting_rng);
 }
 

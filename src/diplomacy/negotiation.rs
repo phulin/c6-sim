@@ -227,26 +227,15 @@ fn append_grievances(
     game: &mut Game,
     victim: PlayerId,
     offender: PlayerId,
-    mut amount: i32,
+    amount: i32,
     reason: &str,
 ) {
     if victim == offender {
         return;
     }
-    if game.ruleset_id == crate::content::STOCK_RULESET_ID {
+    {
         let holder = if amount < 0 { offender } else { victim };
         stock_grievance_balance_mut(game, victim, offender).post(holder, i64::from(amount).abs());
-    } else {
-        if amount <= 0 {
-            return;
-        }
-        for old in &mut game.systems.diplomacy.grievances {
-            if old.victim == offender && old.offender == victim {
-                let offset = old.remaining.min(amount);
-                old.remaining -= offset;
-                amount -= offset;
-            }
-        }
     }
     game.systems.diplomacy.grievances.push(Grievance {
         victim,
@@ -839,8 +828,7 @@ pub(crate) fn record_stock_battle(
 ) {
     let a = attacker.owner();
     let d = defender.owner();
-    if rules.id != crate::content::STOCK_RULESET_ID
-        || a == d
+    if a == d
         || [a, d].into_iter().any(|owner| {
             game.players
                 .get(owner)
@@ -925,58 +913,30 @@ fn stock_leader_weariness_modifier(game: &Game, actor: PlayerId, opponent: Playe
 }
 
 pub(crate) fn record_battle(
-    rules: &Ruleset,
-    game: &mut Game,
-    attacker: PlayerId,
-    defender: PlayerId,
-    location: BattleLocation,
-    attacker_lost: bool,
-    defender_lost: bool,
+    _rules: &Ruleset,
+    _game: &mut Game,
+    _attacker: PlayerId,
+    _defender: PlayerId,
+    _location: BattleLocation,
+    _attacker_lost: bool,
+    _defender_lost: bool,
 ) {
-    if rules.id == crate::content::STOCK_RULESET_ID {
+    {
         return;
-    }
-    let (plot, city_owner) = match location {
-        BattleLocation::Plot(plot) => (plot, None),
-        BattleLocation::CityCenter {
-            target_plot,
-            city_owner,
-        } => (target_plot, Some(city_owner)),
-    };
-    for (actor, opponent, lost) in [
-        (attacker, defender, attacker_lost),
-        (defender, attacker, defender_lost),
-    ] {
-        let source = if city_owner == Some(actor) {
-            WearinessSource::CityCenterCombat
-        } else {
-            WearinessSource::Combat { lost }
-        };
-        record_weariness_at(rules, game, actor, opponent, plot, source);
     }
 }
 
 pub(crate) fn record_weariness_at(
-    rules: &Ruleset,
-    game: &mut Game,
-    actor: PlayerId,
-    opponent: PlayerId,
-    plot: PlotId,
-    source: WearinessSource,
+    _rules: &Ruleset,
+    _game: &mut Game,
+    _actor: PlayerId,
+    _opponent: PlayerId,
+    _plot: PlotId,
+    _source: WearinessSource,
 ) {
-    if rules.id == crate::content::STOCK_RULESET_ID {
+    {
         return;
     }
-    let territory = game.board.get(plot).and_then(|p| p.owner);
-    record_weariness(
-        rules,
-        game,
-        actor,
-        opponent,
-        territory != Some(actor),
-        source,
-        Some(plot),
-    );
 }
 
 pub fn record_combat(
@@ -1147,47 +1107,6 @@ pub(super) fn reduce_war_weariness(
     }
 }
 
-fn decay_authored_grievances(rules: &Ruleset, game: &mut Game) {
-    let mut decay = BTreeMap::new();
-    for g in &game.systems.diplomacy.grievances {
-        // A defeated player's historical war relation can outlast its participation.
-        let active_war = [g.victim, g.offender]
-            .iter()
-            .all(|&id| game.players.get(id).is_some_and(|p| p.alive))
-            && crate::systems::is_at_war(game, g.victim, g.offender);
-        if !active_war && !crate::ordinary_content::grievances_do_not_decay(rules, game, g.offender)
-        {
-            let occupation = |owner, founder| {
-                if crate::capital::domination_city(game, founder)
-                    .and_then(|city| game.cities.get(city))
-                    .is_some_and(|city| city.owner == owner)
-                {
-                    3
-                } else {
-                    i32::from(
-                        game.cities
-                            .iter()
-                            .any(|(_, city)| city.owner == owner && city.founder == founder),
-                    )
-                }
-            };
-            let rate = 10 - game.world.era as i32 - occupation(g.offender, g.victim)
-                + occupation(g.victim, g.offender)
-                + ibrahim_grievance_decay(game, g.offender, g.victim);
-            decay
-                .entry(directed_key(g.victim, g.offender))
-                .or_insert(rate.max(0));
-        }
-    }
-    for g in &mut game.systems.diplomacy.grievances {
-        if let Some(left) = decay.get_mut(&directed_key(g.victim, g.offender)) {
-            let d = (*left).min(g.remaining);
-            g.remaining -= d;
-            *left -= d;
-        }
-    }
-}
-
 fn stock_occupation_pairs(game: &Game) -> impl Iterator<Item = (PlayerId, PlayerId)> + '_ {
     let state = &game.systems.diplomacy;
     game.cities.iter().filter_map(move |(id, city)| {
@@ -1217,9 +1136,7 @@ pub(super) fn has_stock_occupation(game: &Game, occupier: PlayerId, previous: Pl
 }
 
 pub(crate) fn preserve_stock_grievance_occupations(game: &mut Game) {
-    if game.ruleset_id == crate::content::STOCK_RULESET_ID
-        && game.systems.diplomacy.grievance_occupations.is_none()
-    {
+    if game.systems.diplomacy.grievance_occupations.is_none() {
         let pairs = stock_occupation_pairs(game)
             .map(|(occupier, previous)| directed_key(occupier, previous))
             .collect();
@@ -1232,7 +1149,7 @@ pub(crate) fn refresh_stock_grievance_occupation(
     occupier: PlayerId,
     other: PlayerId,
 ) {
-    if game.ruleset_id != crate::content::STOCK_RULESET_ID || occupier == other {
+    if occupier == other {
         return;
     }
     let occupied = stock_occupation_pairs(game).any(|pair| pair == (occupier, other));
@@ -1245,7 +1162,7 @@ pub(super) fn set_stock_grievance_occupation(
     other: PlayerId,
     occupied: bool,
 ) {
-    if game.ruleset_id != crate::content::STOCK_RULESET_ID || occupier == other {
+    if occupier == other {
         return;
     }
     preserve_stock_grievance_occupations(game);
@@ -1375,10 +1292,7 @@ pub(super) fn advance_negotiation(rules: &Ruleset, game: &mut Game) {
             offer.outcome = Some(OfferOutcome::Expired);
         }
     }
-    let stock = rules.id == crate::content::STOCK_RULESET_ID;
-    if !stock {
-        decay_authored_grievances(rules, game);
-    }
+
     // Batch the latest resolved troop undertaking per directional pair. Select
     // before checking expiry so expired newer rows never revive older history.
     let promises = &game.systems.diplomacy.promises;
@@ -1424,7 +1338,7 @@ pub(super) fn advance_negotiation(rules: &Ruleset, game: &mut Game) {
     for (offender, victim) in lingering {
         record_promise_offense(game, offender, victim, PromiseKind::MoveTroops);
     }
-    if stock {
+    {
         decay_stock_grievances(rules, game);
     }
 }
@@ -1666,18 +1580,16 @@ pub(super) fn validate_negotiation_state(game: &Game) -> Result<(), String> {
             || !exists(g.victim)
             || !exists(g.offender)
             || g.remaining < 0
-                && (game.ruleset_id != crate::content::STOCK_RULESET_ID
-                    || !s
-                        .grievance_balances
-                        .contains_key(&Diplomacy::key(g.victim, g.offender)))
+                && (!s
+                    .grievance_balances
+                    .contains_key(&Diplomacy::key(g.victim, g.offender)))
         {
             return Err("invalid directional grievance".into());
         }
     }
     for (&key, balance) in &s.grievance_balances {
         let (first, second) = grievance_pair(key);
-        if game.ruleset_id != crate::content::STOCK_RULESET_ID
-            || first >= second
+        if first >= second
             || !exists(first)
             || !exists(second)
             || balance.amount < 0
@@ -1691,11 +1603,7 @@ pub(super) fn validate_negotiation_state(game: &Game) -> Result<(), String> {
     if let Some(occupations) = &s.grievance_occupations {
         for &key in occupations {
             let (occupier, previous) = grievance_pair(key);
-            if game.ruleset_id != crate::content::STOCK_RULESET_ID
-                || occupier == previous
-                || !exists(occupier)
-                || !exists(previous)
-            {
+            if occupier == previous || !exists(occupier) || !exists(previous) {
                 return Err("invalid grievance occupation identity".into());
             }
         }

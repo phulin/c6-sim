@@ -117,7 +117,6 @@ fn combat_history_survives_death_and_serialization_and_triggers_only_once() {
 #[test]
 fn improvements_require_threshold_and_historical_farm_requires_resource() {
     let (mut r, mut g, a, _) = fixture();
-    r.id = "authored".into();
     for n in 0..2 {
         let t = &mut g.board.plots[n];
         t.owner = Some(a);
@@ -150,7 +149,6 @@ fn improvements_require_threshold_and_historical_farm_requires_resource() {
 #[test]
 fn authored_improvement_boosts_require_owned_operating_improvements() {
     let (mut rules, mut game, actor, _) = fixture();
-    rules.id = "authored".into();
     let plots = [PlotId(1), PlotId(17), PlotId(125)];
     for plot in plots {
         let tile = game.board.get_mut(plot).unwrap();
@@ -250,14 +248,12 @@ fn stock_unit_counts_require_the_owners_exact_build_type() {
     }
     assert!(!has(&rules, &game, actor, "shipbuilding", false));
 
-    rules.id = "authored".into();
     assert!(has(&rules, &game, actor, "shipbuilding", false));
 }
 
 #[test]
 fn current_assets_follow_ownership_and_district_back_references() {
     let (mut rules, mut game, actor, city) = fixture();
-    rules.id = "authored".into();
     let rival = PlayerId(1);
     game.cities.get_mut(city).unwrap().population = 5;
     let foreign = game.cities.insert(City {
@@ -353,7 +349,6 @@ fn stock_specialty_threshold_counts_completed_installed_types_even_when_pillaged
 
     let (rules, mut game, actor, city) = fixture();
     let mut authored = rules.clone();
-    authored.id = "authored".into();
     district(&mut game, city, DistrictKind::Campus, &[], PlotId(0));
     district(&mut game, city, DistrictKind::Seowon, &[], PlotId(1));
     district(&mut game, city, DistrictKind::Campus, &[], PlotId(2));
@@ -527,8 +522,6 @@ fn indexed_trigger_bounds_preserve_district_and_history_thresholds() {
     use c6_sim::{Command, Simulator};
 
     let (mut rules, mut game, actor, city) = fixture();
-    rules.id = "authored".into();
-    game.ruleset_id = rules.id.clone();
     let campuses = [PlotId(0), PlotId(1)]
         .map(|plot| district(&mut game, city, DistrictKind::Campus, &[], plot));
     game.systems

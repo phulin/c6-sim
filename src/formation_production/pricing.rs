@@ -54,16 +54,12 @@ impl MercenaryCompanies {
     }
 }
 
-pub(crate) fn uses_stock_formations(rules: &Ruleset, unit: &UnitDef) -> bool {
-    rules.id == crate::content::STOCK_RULESET_ID
-        && unit.acquisition == UnitAcquisition::Trainable
-        && super::eligible(unit)
+pub(crate) fn uses_stock_formations(_rules: &Ruleset, unit: &UnitDef) -> bool {
+    unit.acquisition == UnitAcquisition::Trainable && super::eligible(unit)
 }
 
-pub(crate) fn uses_stock_nihang_basis(rules: &Ruleset, kind: &str, unit: &UnitDef) -> bool {
-    rules.id == crate::content::STOCK_RULESET_ID
-        && kind == "nihang"
-        && unit.acquisition == UnitAcquisition::PurchaseOnly
+pub(crate) fn uses_stock_nihang_basis(_rules: &Ruleset, kind: &str, unit: &UnitDef) -> bool {
+    kind == "nihang" && unit.acquisition == UnitAcquisition::PurchaseOnly
 }
 
 pub(crate) fn research_scaled_unit_production(base: i32, research_progress_percent: i32) -> i32 {
@@ -143,8 +139,8 @@ pub(crate) fn has_stock_unit_progression(kind: &str) -> bool {
     kind == "trader" || construction_cost(kind, 0).1 > 0
 }
 
-pub(crate) fn record_city_unit(rules: &Ruleset, game: &mut Game, actor: PlayerId, kind: &str) {
-    if rules.id != crate::content::STOCK_RULESET_ID || construction_cost(kind, 0).1 == 0 {
+pub(crate) fn record_city_unit(_rules: &Ruleset, game: &mut Game, actor: PlayerId, kind: &str) {
+    if construction_cost(kind, 0).1 == 0 {
         return;
     }
     let next = construction_count(game, actor, kind).saturating_add(1);

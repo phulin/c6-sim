@@ -397,11 +397,7 @@ pub fn install_rules(rules: &mut Ruleset) {
             },
         );
     }
-    let inquisitor_strength = if rules.id == crate::content::STOCK_RULESET_ID {
-        75
-    } else {
-        70
-    };
+    let inquisitor_strength = { 75 };
     for (kind, name, cost, strength, charges) in [
         ("missionary", "Missionary", 15000, 100, 3),
         ("apostle", "Apostle", 40000, 110, 3),

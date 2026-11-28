@@ -57,26 +57,17 @@ pub fn family<'a>(rules: &'a Ruleset, kind: &'a str) -> Option<&'a str> {
 }
 impl Context {
     /// Validate imported owner facts once before expanding spatial choices.
-    pub fn valid_for(&self, rules: &Ruleset, player: &Player, actor: PlayerId) -> bool {
+    pub fn valid_for(&self, rules: &Ruleset, _player: &Player, actor: PlayerId) -> bool {
         if self.actor != actor {
             return false;
         }
-        if uses_stock_prices(rules) {
+        {
             return self
                 .stock_costs
                 .as_deref()
                 .is_some_and(|costs| valid_costs(rules, costs));
         }
-        self.stock_costs.is_none()
-            && self.progress_percent
-                == crate::city_economy::research_progress_percent(rules, player)
-            && unlocked(rules, player).as_ref() == Some(&self.unlocked)
-            && self.copies.keys().all(|key| self.unlocked.contains(key))
     }
-}
-
-pub(crate) fn uses_stock_prices(rules: &Ruleset) -> bool {
-    rules.id == crate::content::STOCK_RULESET_ID
 }
 
 struct StockCounts {
@@ -253,18 +244,14 @@ fn counts(
 /// Initialize new games and upgrade the former stock owner-total format.
 pub fn initialize(rules: &Ruleset, game: &mut Game) {
     game.systems.district_pricing = match &game.systems.district_pricing {
-        State::Uninitialized if uses_stock_prices(rules) => State::Stock {
+        State::Uninitialized => State::Stock {
             costs: BTreeMap::new(),
         },
-        State::Uninitialized => State::Ready {
-            completed: BTreeMap::new(),
-        },
+
         // A legacy total does not record when each exact type was last priced.
-        State::Ready { completed } if uses_stock_prices(rules) && valid_owners(game, completed) => {
-            State::Stock {
-                costs: BTreeMap::new(),
-            }
-        }
+        State::Ready { completed } if valid_owners(game, completed) => State::Stock {
+            costs: BTreeMap::new(),
+        },
         _ => return,
     };
     let owners: Vec<_> = game.players.ids().collect();
@@ -357,13 +344,7 @@ pub fn validate(game: &Game) -> Result<(), String> {
 pub(crate) fn validate_against(rules: &Ruleset, game: &Game) -> Result<(), String> {
     validate(game)?;
     match &game.systems.district_pricing {
-        State::Ready { .. } if !uses_stock_prices(rules) => Ok(()),
-        State::Stock { costs }
-            if uses_stock_prices(rules)
-                && costs.values().all(|quotes| valid_costs(rules, quotes)) =>
-        {
-            Ok(())
-        }
+        State::Stock { costs } if costs.values().all(|quotes| valid_costs(rules, quotes)) => Ok(()),
         _ => Err("missing or malformed district pricing history".into()),
     }
 }
@@ -407,44 +388,14 @@ pub(crate) fn uses_late_start_prices(start_era: StartEra) -> bool {
 pub fn quote(
     rules: &Ruleset,
     context: &Context,
-    start_era: StartEra,
+    _start_era: StartEra,
     kind: DistrictKind,
-    purchase: bool,
+    _purchase: bool,
 ) -> Option<i32> {
-    let def = rules.districts.get(kind)?;
-    if uses_stock_prices(rules) {
+    let _def = rules.districts.get(kind)?;
+    {
         return context.stock_costs.as_ref()?.get(&kind).copied();
     }
-    if !(0..=100).contains(&context.progress_percent) {
-        return None;
-    }
-    let family = family(rules, kind.as_str())?;
-    if uses_late_start_prices(start_era) {
-        return Some(LATE_START_CONSTRUCTION_COST);
-    }
-    let copies = u64::from(*context.copies.get(family).unwrap_or(&0));
-    let denominator = context.unlocked.len() as u64;
-    let completed = u64::from(context.completed);
-    let eligible = denominator > 0
-        && completed >= denominator
-        && context.unlocked.contains(family)
-        && copies * denominator < completed
-        && (!purchase || copies > 0);
-    let progress = if def.research_scaling {
-        100 + 9 * i64::from(context.progress_percent)
-    } else {
-        100
-    };
-    // Whole-Production bases truncate both research scaling and the discount
-    // before Game Speed is applied. Keep hundredths for fractional custom bases.
-    let precision = if def.cost % 100 == 0 { 100 } else { 1 };
-    let price = (i64::from(def.cost) / precision) * progress / 100;
-    let price = if eligible {
-        price * (100 - def.discount.percent()) / 100
-    } else {
-        price
-    };
-    Some((price * precision).clamp(0, i64::from(i32::MAX)) as i32)
 }
 pub fn cost(
     rules: &Ruleset,

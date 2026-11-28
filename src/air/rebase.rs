@@ -2,10 +2,6 @@ use super::*;
 use crate::hex::Hex;
 use crate::model::DistrictKind;
 
-pub(super) fn stock(rules: &Ruleset) -> bool {
-    rules.id == crate::content::STOCK_RULESET_ID
-}
-
 /// Range uses the aircraft's current modified maximum, not its remaining
 /// movement or the allowance recorded at the start of the activation.
 fn stock_range(rules: &Ruleset, game: &Game, id: UnitId) -> Option<u32> {

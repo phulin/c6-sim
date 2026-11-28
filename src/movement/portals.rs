@@ -211,10 +211,8 @@ fn initialize(game: &mut Game, excluding: Option<PlotId>) {
     game.board.mountain_portals = Some(portals);
 }
 
-pub(crate) fn attach(rules: &Ruleset, game: &mut Game, plot: PlotId) {
-    if rules.id != crate::content::STOCK_RULESET_ID
-        || !game.board.get(plot).is_some_and(source_active)
-    {
+pub(crate) fn attach(_rules: &Ruleset, game: &mut Game, plot: PlotId) {
+    if !game.board.get(plot).is_some_and(source_active) {
         return;
     }
     initialize(game, Some(plot));
@@ -227,10 +225,8 @@ pub(crate) fn attach(rules: &Ruleset, game: &mut Game, plot: PlotId) {
         .attach(geometry, source, entrances);
 }
 
-pub(crate) fn detach(rules: &Ruleset, game: &mut Game, plot: PlotId) {
-    if rules.id != crate::content::STOCK_RULESET_ID
-        || !game.board.get(plot).is_some_and(source_active)
-    {
+pub(crate) fn detach(_rules: &Ruleset, game: &mut Game, plot: PlotId) {
+    if !game.board.get(plot).is_some_and(source_active) {
         return;
     }
     initialize(game, None);
@@ -243,13 +239,12 @@ pub(crate) fn detach(rules: &Ruleset, game: &mut Game, plot: PlotId) {
 }
 
 pub(crate) fn remove_entrance(game: &mut Game, plot: PlotId) {
-    if game.ruleset_id != crate::content::STOCK_RULESET_ID
-        || game.board.mountain_portals.is_none()
-            && !game
-                .board
-                .neighbors_into(plot, &mut [PlotId(0); 6])
-                .iter()
-                .any(|&neighbor| game.board.get(neighbor).is_some_and(source_active))
+    if game.board.mountain_portals.is_none()
+        && !game
+            .board
+            .neighbors_into(plot, &mut [PlotId(0); 6])
+            .iter()
+            .any(|&neighbor| game.board.get(neighbor).is_some_and(source_active))
     {
         return;
     }
@@ -315,10 +310,8 @@ pub(crate) fn known_exits<'a>(
     }
 }
 
-fn stock_graph<'a>(rules: &Ruleset, game: &'a Game) -> Option<&'a MountainPortals> {
-    (rules.id == crate::content::STOCK_RULESET_ID)
-        .then_some(game.board.mountain_portals.as_ref())
-        .flatten()
+fn stock_graph<'a>(_rules: &Ruleset, game: &'a Game) -> Option<&'a MountainPortals> {
+    Some(game.board.mountain_portals.as_ref()).flatten()
 }
 
 fn combine_with_qhapaq_nan<'a>(

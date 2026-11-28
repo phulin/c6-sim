@@ -124,12 +124,8 @@ fn stock_wmd_minimum_hp(unit: &Unit) -> i32 {
     }
 }
 
-pub(super) fn unit_can_deploy_wmd(rules: &Ruleset, unit: &Unit) -> bool {
-    let minimum = if rules.id == crate::content::STOCK_RULESET_ID {
-        stock_wmd_minimum_hp(unit)
-    } else {
-        1
-    };
+pub(super) fn unit_can_deploy_wmd(_rules: &Ruleset, unit: &Unit) -> bool {
+    let minimum = { stock_wmd_minimum_hp(unit) };
     unit.hp >= minimum
 }
 
@@ -491,11 +487,8 @@ fn resolve_launch(rules: &Ruleset, game: &mut Game, plan: LaunchPlan) {
         .copied()
         .filter(|&owner| !nuclear_war_protected(game, actor, owner))
         .collect::<BTreeSet<_>>();
-    let stock = rules.id == crate::content::STOCK_RULESET_ID;
+
     let grievance = if device == Device::Nuclear { 250 } else { 500 };
-    if !stock {
-        enact_nuclear_wars(rules, game, actor, &war_victims, grievance);
-    }
     let intercepted = match launcher {
         Launcher::Bomber(id) => {
             research_boosts::record(
@@ -507,7 +500,7 @@ fn resolve_launch(rules: &Ruleset, game: &mut Game, plan: LaunchPlan) {
             let intercepted = !game
                 .units
                 .get(id)
-                .is_some_and(|u| u.hp >= if stock { stock_wmd_minimum_hp(u) } else { 50 });
+                .is_some_and(|u| u.hp >= { stock_wmd_minimum_hp(u) });
             if let Some(u) = game.units.get_mut(id) {
                 super::retain_legacy_recovery_after_activity(u);
                 u.mark_attack();
@@ -517,34 +510,18 @@ fn resolve_launch(rules: &Ruleset, game: &mut Game, plan: LaunchPlan) {
             intercepted
         }
         Launcher::NuclearSubmarine(id) => {
-            let moves_after = stock && crate::tactics::moves_after_attacking(game, id);
+            let moves_after = crate::tactics::moves_after_attacking(game, id);
             let u = game.units.get_mut(id).unwrap();
             u.mark_attack();
             u.attacks_remaining -= 1;
-            if !stock || (!moves_after && u.attacks_remaining == 0) {
+            if !moves_after && u.attacks_remaining == 0 {
                 u.movement = crate::MovementPoints::ZERO;
             }
-            if stock {
-                stock_missile_intercepted(rules, game, actor, plot, launcher)
-            } else {
-                combat::missile_defense(rules, game, actor, plot, launcher).is_some_and(|defense| {
-                    defense
-                        > crate::query::unescorted_unit_stats(rules, game, id)
-                            .unwrap()
-                            .ranged
-                })
-            }
-        }
-        Launcher::MissileSilo(_) if stock => {
             stock_missile_intercepted(rules, game, actor, plot, launcher)
         }
-        Launcher::MissileSilo(_) => combat::missile_defense(rules, game, actor, plot, launcher)
-            .is_some_and(|defense| defense > silo_strength(rules, game, actor)),
+        Launcher::MissileSilo(_) => stock_missile_intercepted(rules, game, actor, plot, launcher),
     };
     let record_result = |game: &mut Game| {
-        if !stock {
-            return;
-        }
         if let Some(owner) = game.board.get(plot).and_then(|tile| tile.owner) {
             let attacker = match launcher {
                 Launcher::Bomber(unit) | Launcher::NuclearSubmarine(unit) => {
@@ -579,7 +556,7 @@ fn resolve_launch(rules: &Ruleset, game: &mut Game, plan: LaunchPlan) {
         record_result(game);
         return;
     }
-    if stock {
+    {
         enact_nuclear_wars(rules, game, actor, &war_victims, grievance);
     }
     let duration = if device == Device::Nuclear { 10 } else { 20 };
@@ -625,21 +602,10 @@ fn resolve_launch(rules: &Ruleset, game: &mut Game, plan: LaunchPlan) {
         let old_population = city.population;
         if count < old_population {
             city.population -= count;
-            if crate::city_economy::uses_stored_workforce(rules) {
+            {
                 crate::city_economy::population_changed(rules, game, id, old_population);
-            } else {
-                crate::religion::recompute_followers_after_population_loss(
-                    game,
-                    id,
-                    old_population,
-                );
             }
             reassign.insert(id);
-        }
-    }
-    if !crate::city_economy::uses_stored_workforce(rules) {
-        for id in reassign {
-            crate::city_economy::assign_citizens(rules, game, id);
         }
     }
     for (id, tile) in units_hit {
@@ -716,12 +682,10 @@ fn pillage_blast_plot(rules: &Ruleset, game: &mut Game, plot: PlotId) -> Option<
         && let Some(district) = game.districts.get_mut(id)
     {
         let installed: BTreeSet<_> = district.buildings.installed().cloned().collect();
-        if rules.id == crate::content::STOCK_RULESET_ID {
+        {
             for building in &installed {
                 district.buildings.set_repair_baseline(building, 0);
             }
-        } else {
-            district.buildings.pillage_all();
         }
         let complete = crate::production::district_completed(district);
         if complete {

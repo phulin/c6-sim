@@ -1,16 +1,14 @@
 //! Prepare movement through occupied tiles.
 use super::super::attack_ended_movement;
 use super::{
-    Entry, Facts, Landing, MemberStep, RouteEdge, StepCost, StepPlan, ZoneOfControlTarget,
-    control_member, cost_profile, fact_step_cost, fact_transition_cap, fact_zone_of_control,
-    formation_affordability, formation_ignores_zone_of_control, member_affordability,
-    member_can_attack, member_cost_for, movement_start, stock_control_domain,
-    stock_route_controlled, stock_truth_zone_of_control, truth_transition_cap,
+    Entry, Facts, Landing, MemberStep, RouteEdge, StepCost, StepPlan, control_member, cost_profile,
+    fact_step_cost, fact_transition_cap, formation_affordability,
+    formation_ignores_zone_of_control, member_affordability, member_can_attack, member_cost_for,
+    movement_start, stock_control_domain, stock_route_controlled, stock_truth_zone_of_control,
+    truth_transition_cap,
 };
 use crate::{
-    MovementPoints,
-    content::STOCK_RULESET_ID,
-    geography,
+    MovementPoints, geography,
     ids::{PlotId, UnitId},
     model::{Game, PlayerKind, Unit},
     rules::{Domain, Ruleset},
@@ -78,19 +76,14 @@ fn stock_group<'a>(
     game: &'a Game,
     id: UnitId,
 ) -> Option<tactics::EscortGroup<'a>> {
-    if rules.id == STOCK_RULESET_ID {
-        tactics::active_escort(rules, game, id)
-    } else {
-        None
-    }
+    tactics::active_escort(rules, game, id)
 }
 
 fn has_moved(rules: &Ruleset, game: &Game, id: UnitId) -> bool {
-    rules.id == STOCK_RULESET_ID
-        && stock_group(rules, game, id).map_or_else(
-            || tactics::escort_movement_marked(game, id),
-            |group| group.has_moved(rules, game),
-        )
+    stock_group(rules, game, id).map_or_else(
+        || tactics::escort_movement_marked(game, id),
+        |group| group.has_moved(rules, game),
+    )
 }
 
 impl TransitBudget {
@@ -107,10 +100,9 @@ impl TransitBudget {
                 .movement_allowance(rules, game, |id| self.members[index(id)].effective())
                 .is_empty()
         } else {
-            self.members[..len].iter().all(|budget| {
-                !budget.remaining.is_empty()
-                    && (rules.id != STOCK_RULESET_ID || !budget.attack_ended_movement)
-            })
+            self.members[..len]
+                .iter()
+                .all(|budget| !budget.remaining.is_empty() && (!budget.attack_ended_movement))
         }
     }
 
@@ -126,7 +118,7 @@ impl TransitBudget {
         cap: impl Fn(usize) -> Option<MovementPoints>,
     ) -> Option<()> {
         let budgets = &mut self.members[..len];
-        let stock = rules.id == STOCK_RULESET_ID;
+
         if let Some(group) = group {
             let remaining =
                 group.movement_allowance(rules, game, |id| budgets[index(id)].effective());
@@ -150,7 +142,7 @@ impl TransitBudget {
             }
         } else {
             for (index, budget) in budgets.iter_mut().enumerate() {
-                let (cost, has_moved) = if stock {
+                let (cost, has_moved) = {
                     (
                         cost.stock_settlement(budget.remaining.with_whole_bonus(delta), can_attack),
                         Some(
@@ -158,13 +150,11 @@ impl TransitBudget {
                                 || budget.allowance.is_some_and(|full| budget.remaining < full),
                         ),
                     )
-                } else {
-                    (cost, None)
                 };
                 *budget = budget.after(cost, delta, has_moved, cap(index))?;
             }
         }
-        self.formation_has_moved |= stock;
+        self.formation_has_moved |= true;
         Some(())
     }
 }
@@ -181,7 +171,7 @@ pub(crate) fn route_transit_budget(
         ..Default::default()
     };
     for (slot, (id, unit)) in budget.members.iter_mut().zip(members) {
-        let stats = if rules.id == STOCK_RULESET_ID && members.len() > 1 {
+        let stats = if members.len() > 1 {
             Some(crate::readiness::stored_allowance(rules, facts.game, *id))
         } else {
             facts.full_movement(rules, *id)
@@ -228,24 +218,11 @@ pub(crate) fn route_transit_edge(
     let mut adjacent_tiles = [PlotId(0); 6];
     let adjacent_tiles = geometry.neighbors_into(to, &mut adjacent_tiles);
     let wonders = || adjacent_tiles.iter().filter_map(|&tile| facts.wonder(tile));
-    let stock = rules.id == STOCK_RULESET_ID;
-    let quote_control = passing_through && !stock;
+
     let mut costs = members.iter().enumerate().map(|(index, (id, unit))| {
         let mut profile = facts.profile(rules, *id)?;
         profile.ignores_hills = budgets.members[index].ignores_hills;
-        let mut cost = fact_step_cost(rules, facts, (*id, unit, profile), to, adjacent, || tunnel)?;
-        if quote_control && profile.affected_by_zone_of_control {
-            let in_water = super::super::is_water(destination)
-                && (!profile.land_transition
-                    || facts
-                        .bridge_step(rules, unit.plot, to)
-                        .land_arrives_embarked(unit.embarked, true));
-            let definition = rules.units.get_kind(&unit.kind)?;
-            cost.stop =
-                ZoneOfControlTarget::target(definition, unit, in_water).is_some_and(|target| {
-                    fact_zone_of_control(rules, facts, geometry, to, target, published)
-                });
-        }
+        let cost = fact_step_cost(rules, facts, (*id, unit, profile), to, adjacent, || tunnel)?;
         Some(cost)
     });
     let mut cost = costs.next()??;
@@ -253,7 +230,7 @@ pub(crate) fn route_transit_edge(
         cost = cost.combine(peer?);
     }
     let mut cost = cost.with_tunnel()?;
-    if stock {
+    {
         if passing_through
             && stock_route_controlled(rules, facts, published, members, (to, None), Some(embarked))
         {
@@ -456,8 +433,7 @@ pub(crate) fn prepare_transit(
     debug_assert!(path.len() > 1);
     let first = path[0];
     if super::ordinary_move_stopped(rules, game, id)
-        || rules.id == STOCK_RULESET_ID
-            && crate::query::remaining_movement(rules, game, id).is_empty()
+        || crate::query::remaining_movement(rules, game, id).is_empty()
     {
         return Err(first);
     }
@@ -478,7 +454,7 @@ pub(crate) fn prepare_transit(
         })
         .collect::<Option<Vec<_>>>()
         .ok_or(first)?;
-    let stock_group = group.filter(|_| rules.id == STOCK_RULESET_ID);
+    let stock_group = group.filter(|_| true);
     let mut budgets = TransitBudget {
         formation_has_moved: has_moved(rules, game, id),
         ..Default::default()
@@ -491,8 +467,7 @@ pub(crate) fn prepare_transit(
             attack_ended_movement: attack_ended_movement(rules, game, *id, unit),
         };
     }
-    let check_control =
-        rules.id == STOCK_RULESET_ID && !formation_ignores_zone_of_control(rules, game, id);
+    let check_control = !formation_ignores_zone_of_control(rules, game, id);
     let control_index = participants
         .iter()
         .position(|&member| member == control_member(game, id))

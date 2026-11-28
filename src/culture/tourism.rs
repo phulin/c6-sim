@@ -1,7 +1,7 @@
 //! Tourism uses hundredths, with independent lifetime pressure and Q8 carry per opponent.
 use super::*;
 use crate::congress::{WorkTourismEffect, work_tourism_effect};
-use crate::content::STOCK_RULESET_ID;
+
 use crate::hex::Board;
 use crate::model::DistrictKind;
 use crate::modifier::{TourismPolicyScope, policy_tourism_percents};
@@ -450,14 +450,14 @@ fn tourism_sources_in(
             out.add_secular(city, i64::from(amount));
         }
     }
-    let stock = rules.id == STOCK_RULESET_ID;
+
     let mut stock_park_tourism = BTreeMap::<CityId, i64>::new();
     for park in &game.systems.culture.parks {
         if let Some(reference) = park_reference(&game.board, park)
             && let Some(city) = park_host(game, reference, actor)
             && included(city)
         {
-            if stock {
+            {
                 let appeal = park
                     .plots
                     .into_iter()
@@ -477,15 +477,6 @@ fn tourism_sources_in(
                     100
                 };
                 *stock_park_tourism.entry(city).or_default() += appeal * percent;
-            } else {
-                let appeal = park
-                    .plots
-                    .into_iter()
-                    .map(|plot| i64::from(crate::geography::appeal_value(game, plot).max(0)))
-                    .sum::<i64>();
-                let percent = i64::from(crate::environment::park_tourism_percent(game, actor));
-                let local = city_bonuses.get(&city).map_or(0, |b| b.national_parks);
-                out.add_secular(city, appeal * (percent + local));
             }
         }
     }
@@ -801,10 +792,7 @@ fn trade_tourism_percent(rules: &Ruleset, game: &Game, actor: PlayerId, target: 
     } else {
         25
     };
-    let stock = rules.id == STOCK_RULESET_ID;
-    if !outgoing && !stock {
-        return base;
-    }
+
     // Stock Online Communities and the Great Merchants use the same connection as the base bonus.
     base + i64::from(empire_bonus(game, actor, EmpireBonusKind::TradeTourism))
         + TourismPolicyScope::trade_route_percents(rules, game, actor, outgoing)
@@ -835,9 +823,8 @@ pub fn government_tourism_percent(a: &str, b: &str) -> i32 {
 }
 
 fn rival_government_tourism_percent(rules: &Ruleset, source: &Player, target: &Player) -> i32 {
-    if rules.id == STOCK_RULESET_ID
-        && (!rules.governments.contains_key(source.government.as_str())
-            || !rules.governments.contains_key(target.government.as_str()))
+    if !rules.governments.contains_key(source.government.as_str())
+        || !rules.governments.contains_key(target.government.as_str())
     {
         return 0;
     }
@@ -935,21 +922,11 @@ pub(super) struct AuthoredPressureSources {
 
 impl PressureSources {
     fn new(rules: &Ruleset, game: &Game, actor: PlayerId, include_adjacency: bool) -> Self {
-        if rules.id == STOCK_RULESET_ID {
+        {
             Self::Stock {
                 cities: stock_city_tourism(rules, game, actor, include_adjacency),
                 alliance: stock_alliance_tourism(rules, game, actor),
             }
-        } else {
-            Self::Authored(AuthoredPressureSources {
-                empire: empire_tourism_sources(rules, game, actor),
-                adjacency: if include_adjacency {
-                    adjacency_tourism(rules, game, actor)
-                } else {
-                    0
-                },
-                film: OnceCell::new(),
-            })
         }
     }
 
@@ -975,10 +952,7 @@ pub(super) fn tourism_pressure(
     let Some(q) = game.players.get(target) else {
         return TourismPressure::default();
     };
-    if actor == target
-        || q.kind != PlayerKind::Major
-        || (rules.id != STOCK_RULESET_ID && same_team(p, q))
-    {
+    if actor == target || q.kind != PlayerKind::Major {
         return TourismPressure::default();
     }
     let sources =
@@ -997,12 +971,8 @@ pub(super) fn tourism_pressure(
     let reduced_by_enlightenment =
         has_enlightenment && !no_religious_tourism_penalty(rules, game, actor);
     let mut percent = 100 + i64::from(rival_government_tourism_percent(rules, p, q));
-    let stock = rules.id == STOCK_RULESET_ID;
-    let open_borders = if stock {
-        crate::diplomacy::has_actual_open_borders(game, target, actor)
-    } else {
-        crate::diplomacy::has_open_borders(rules, game, target, actor)
-    };
+
+    let open_borders = { crate::diplomacy::has_actual_open_borders(game, target, actor) };
     if open_borders {
         percent += 25;
     }
@@ -1161,8 +1131,8 @@ pub(crate) fn record_culture_work(
     amount: crate::research::ResearchWork,
 ) {
     let credit = amount.lattice_units().max(0);
-    let stock = game.ruleset_id == STOCK_RULESET_ID;
-    let refresh_domestic = stock && credit > 0 && living_major(game, actor);
+
+    let refresh_domestic = credit > 0 && living_major(game, actor);
     if refresh_domestic {
         initialize_visiting_tourists(game);
     }
@@ -1172,21 +1142,11 @@ pub(crate) fn record_culture_work(
         .lifetime_culture
         .entry(actor)
         .or_default();
-    let previous = n.hundredths();
+    let _previous = n.hundredths();
     let sum = n.0 + i128::from(credit);
-    n.0 = if stock {
-        crate::research::wrap_stock_research(sum)
-    } else {
-        sum.clamp(LifetimeCulture::MIN, LifetimeCulture::MAX)
-    };
+    n.0 = crate::research::wrap_stock_research(sum);
     if refresh_domestic {
         refresh_stock_domestic_tourists(game, actor);
-    } else if !stock {
-        let current = n.hundredths();
-        let threshold = domestic_threshold(game);
-        if previous / threshold != current / threshold {
-            settle_authored_dominance(game);
-        }
     }
 }
 pub fn tourist_threshold(game: &Game) -> i64 {
@@ -1196,12 +1156,7 @@ pub fn tourist_threshold(game: &Game) -> i64 {
             .filter(|(_, p)| p.kind == PlayerKind::Major)
             .count() as u32
     });
-    let pressure_per_major = if game.ruleset_id == STOCK_RULESET_ID {
-        20_000
-    } else {
-        20_000 * i64::from(crate::environment::speed_percent(game)) / 100
-    };
-    pressure_per_major.saturating_mul(i64::from(major_count.max(1)))
+    20_000i64.saturating_mul(i64::from(major_count.max(1)))
 }
 pub fn accrue_tourism(game: &mut Game, actor: PlayerId, target: PlayerId, amount: i64) {
     accrue_tourism_batch(game, actor, [(target, amount)]);
@@ -1271,7 +1226,7 @@ pub(super) fn accrue_precise_tourism_batch(
 
     // The threshold uses whole hundredths, so only carried hundredths can change a visit count.
     let threshold = tourist_threshold(game);
-    let stock = game.ruleset_id == STOCK_RULESET_ID;
+
     let ledger = game
         .systems
         .culture
@@ -1290,7 +1245,7 @@ pub(super) fn accrue_precise_tourism_batch(
             if visits == previous {
                 return None;
             }
-            let domestic = stock.then(|| {
+            let domestic = Some({
                 stock_domestic_tourists_with_ledger(game, target, ledger)
                     .saturating_add(previous - visits)
             });
@@ -1315,9 +1270,6 @@ pub(super) fn accrue_precise_tourism_batch(
     }
     if by_origin.is_empty() {
         ledger.remove(&actor);
-    }
-    if !stock {
-        settle_authored_dominance(game);
     }
 }
 
@@ -1347,12 +1299,8 @@ pub(super) fn eligible_rival(game: &Game, actor: PlayerId, rival: PlayerId) -> b
             })
 }
 
-fn domestic_threshold(game: &Game) -> i64 {
-    if game.ruleset_id == STOCK_RULESET_ID {
-        10_000
-    } else {
-        100 * i64::from(crate::environment::speed_percent(game))
-    }
+fn domestic_threshold(_game: &Game) -> i64 {
+    10_000
 }
 
 fn whole_visits(pressure: i64, threshold: i64) -> i64 {
@@ -1375,11 +1323,8 @@ fn gross_domestic_tourists(game: &Game, origin: PlayerId) -> i64 {
 }
 
 fn eligible_visit(game: &Game, actor: PlayerId, origin: PlayerId) -> bool {
-    let eligible = if game.ruleset_id == STOCK_RULESET_ID {
-        living_major(game, actor) && eligible_stock_settled_visit(game, actor, origin)
-    } else {
-        eligible_rival(game, actor, origin)
-    };
+    let eligible =
+        { living_major(game, actor) && eligible_stock_settled_visit(game, actor, origin) };
     eligible
         && game
             .players
@@ -1475,7 +1420,6 @@ pub(crate) struct TouristSettlement<'a> {
 
 impl<'a> TouristSettlement<'a> {
     pub(crate) fn new(game: &'a Game) -> Self {
-        let stock = game.ruleset_id == STOCK_RULESET_ID;
         let by_pair = settled_visits(game);
         let mut counts: BTreeMap<_, _> = game
             .players
@@ -1485,11 +1429,7 @@ impl<'a> TouristSettlement<'a> {
                 (
                     id,
                     TouristCounts {
-                        domestic: if stock {
-                            stock_domestic_tourists_with_ledger(game, id, &by_pair)
-                        } else {
-                            gross_domestic_tourists(game, id)
-                        },
+                        domestic: { stock_domestic_tourists_with_ledger(game, id, &by_pair) },
                         visiting: 0,
                     },
                 )
@@ -1497,15 +1437,7 @@ impl<'a> TouristSettlement<'a> {
             .collect();
         for (&actor, by_origin) in by_pair.iter() {
             for (&origin, &visits) in by_origin {
-                let included = if stock {
-                    eligible_stock_settled_visit(game, actor, origin)
-                } else if eligible_visit(game, actor, origin) {
-                    let domestic = &mut counts.get_mut(&origin).unwrap().domestic;
-                    *domestic = domestic.saturating_sub(visits).max(0);
-                    true
-                } else {
-                    false
-                };
+                let included = { eligible_stock_settled_visit(game, actor, origin) };
                 if included {
                     let visiting = &mut counts
                         .entry(actor)
@@ -1570,11 +1502,7 @@ impl<'a> TouristSettlement<'a> {
     }
 
     pub(crate) fn has_culture_victory(&self, game: &Game, actor: PlayerId) -> bool {
-        let Some(counts) = self
-            .counts
-            .get(&actor)
-            .filter(|counts| game.ruleset_id == STOCK_RULESET_ID || counts.visiting > 0)
-        else {
+        let Some(counts) = self.counts.get(&actor).filter(|_counts| true) else {
             return false;
         };
         let player = game.players.get(actor).unwrap();
@@ -1693,9 +1621,6 @@ fn initialize_visiting_tourists(game: &mut Game) {
 
 pub(crate) fn initialize_tourists(game: &mut Game) {
     initialize_visiting_tourists(game);
-    if game.ruleset_id != STOCK_RULESET_ID {
-        return;
-    }
     let ledger = game
         .systems
         .culture
@@ -1885,10 +1810,8 @@ fn park_host(game: &Game, reference: PlotId, owner: PlayerId) -> Option<CityId> 
     })
 }
 
-pub(crate) fn park_amenity_state(rules: &Ruleset, game: &Game, city: CityId) -> ParkAmenityState {
-    if rules.id == STOCK_RULESET_ID
-        && let Some(settled) = &game.systems.culture.settled_park_amenities
-    {
+pub(crate) fn park_amenity_state(_rules: &Ruleset, game: &Game, city: CityId) -> ParkAmenityState {
+    if let Some(settled) = &game.systems.culture.settled_park_amenities {
         return settled.get(&city).copied().unwrap_or_default();
     }
     let points = live_park_amenity_points(game, city);

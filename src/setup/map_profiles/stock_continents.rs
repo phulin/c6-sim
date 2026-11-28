@@ -965,18 +965,15 @@ mod tests {
     }
 
     #[test]
-    fn stock_continents_declines_authored_rules_and_custom_boards() {
+    fn stock_continents_declines_custom_boards() {
         let config = GameConfig {
             width: 84,
             height: 54,
             ..GameConfig::default()
         };
-        for (stock_rules, width, wrap_x) in [(false, 84, true), (true, 83, true), (true, 84, false)]
-        {
+        for (width, wrap_x) in [(83, true), (84, false)] {
             let mut board = Board::new(width, 54, wrap_x, Plot::default());
-            assert!(
-                super::super::generate_stock_map(&mut board, &config, stock_rules, None).is_none()
-            );
+            assert!(super::super::generate_stock_map(&mut board, &config, None).is_none());
             assert!(
                 board
                     .plots

@@ -117,19 +117,18 @@ fn negotiations_allow_large_amounts_and_both_sides() {
         give: terms(2_000_000),
         receive: terms(3_000_000),
         duration: Quantity { min: 10, max: 30 },
-        stock_ongoing_terms: false,
         peace_required: false,
     };
     let c = D::Propose {
         target: PlayerId(2),
         give: Terms {
-            gold: 1_234_567,
+            gold: 1_234_500,
             diplomatic_favor: 211,
             resources: BTreeMap::from([("iron".into(), 311)]),
             ..Terms::default()
         },
         receive: Terms {
-            gold: 2_345_678,
+            gold: 2_345_600,
             ..Terms::default()
         },
         duration: 27,
@@ -407,7 +406,7 @@ fn promotion_families_require_xp_or_saved_credit_and_a_ready_owned_unit() {
 }
 
 #[test]
-fn negotiated_gold_and_installments_share_the_owned_budget() {
+fn negotiated_gold_and_installments_respect_treasury_and_net_income() {
     use c6_sim::diplomacy::{Command as D, Terms};
     let mut give = terms(100_000);
     give.gold_per_turn = Amount {
@@ -421,14 +420,13 @@ fn negotiated_gold_and_installments_share_the_owned_budget() {
             gold_per_turn: 300,
             until: 25,
         }],
-        gold_per_turn_limit: None,
+        gold_per_turn_limit: Some(300),
     });
     let options = DealOptions {
         target: PlayerId(2),
         give,
         receive: TermsOptions::default(),
         duration: Quantity { min: 10, max: 30 },
-        stock_ongoing_terms: false,
         peace_required: false,
     };
     let offer = |gold, gold_per_turn| D::Propose {
@@ -441,10 +439,11 @@ fn negotiated_gold_and_installments_share_the_owned_budget() {
         receive: Terms::default(),
         duration: 20,
     };
-    assert!(options.contains(&offer(100_000, 800)));
-    assert!(!options.contains(&offer(100_000, 801)));
-    assert!(options.contains(&offer(0, 4_133)));
-    assert!(!options.contains(&offer(0, 4_134)));
+    assert!(options.contains(&offer(100_000, 300)));
+    assert!(!options.contains(&offer(100_000, 301)));
+    assert!(options.contains(&offer(0, 300)));
+    assert!(!options.contains(&offer(0, 400)));
+    assert!(!options.contains(&offer(100_100, 0)));
     let mut rng = Rng::new(611);
     for _ in 0..500 {
         let c = options.sample(&mut rng).unwrap();
@@ -471,7 +470,6 @@ fn negotiated_mutual_terms_and_unknown_asset_domains_remain_explicit() {
         give,
         receive,
         duration: Quantity { min: 10, max: 30 },
-        stock_ongoing_terms: false,
         peace_required: false,
     };
     let asymmetric = D::Propose {
@@ -701,7 +699,11 @@ fn city_economy_choices_from_owned_facts_pass_authoritative_preflight() {
         .units
         .iter()
         .find(|(_, u)| {
-            u.owner == actor && rules.units.get(u.kind.as_str()).is_some_and(|d| d.can_found)
+            u.owner == actor
+                && rules
+                    .units
+                    .get(u.kind.as_str())
+                    .is_some_and(|d| d.can_found)
         })
         .unwrap()
         .0;

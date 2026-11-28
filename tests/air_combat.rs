@@ -592,7 +592,6 @@ fn dogfight_counts_each_visibility_advantage_once() {
 #[test]
 fn authored_fighter_interception_counts_alliance_strength_only_in_a_shared_war() {
     let (mut r, mut g) = fixture();
-    r.id = "authored-air-combat".into();
     city(&mut g, 0, 0);
     city(&mut g, 1, 4);
     let attacker = unit(&mut g, 0, "fighter", 0);
@@ -633,7 +632,6 @@ fn authored_fighter_interception_counts_alliance_strength_only_in_a_shared_war()
 #[test]
 fn authored_fighter_interception_selects_by_live_strength_before_support() {
     let (mut r, mut g) = fixture();
-    r.id = "authored-air-combat".into();
     city(&mut g, 0, 0);
     let target = city(&mut g, 1, 3);
     city(&mut g, 1, 4);
@@ -1291,7 +1289,7 @@ fn dogfight_reciprocal_death_uses_each_killer_once() {
     assert!(!sim.game.systems.air.aircraft.contains_key(&d));
 }
 #[test]
-fn authored_naval_fire_can_target_a_patrol_while_stock_naval_fire_rejects() {
+fn naval_fire_rejects_air_patrol_target_without_consuming_resources() {
     let (r, mut g) = fixture();
     city(&mut g, 1, 4);
     let a = unit(&mut g, 0, "battleship", 1);
@@ -1311,14 +1309,10 @@ fn authored_naval_fire_can_target_a_patrol_while_stock_naval_fire_rejects() {
     assert!(!advertised(&sim.rules, &sim.game, &cmd));
     assert!(sim.validate(PlayerId(0), &cmd).is_err());
     let before = sim.snapshot_json().unwrap();
-    assert!(sim.execute(PlayerId(0), cmd.clone()).is_err());
+    assert!(sim.execute(PlayerId(0), cmd).is_err());
     assert_eq!(sim.snapshot_json().unwrap(), before);
 
-    std::sync::Arc::make_mut(&mut sim.rules).id = "authored".into();
-    sim.game.ruleset_id = sim.rules.id.clone();
-    assert!(advertised(&sim.rules, &sim.game, &cmd));
-    sim.execute(PlayerId(0), cmd).unwrap();
-    assert!(sim.game.units.get(d).unwrap().hp < 100);
+    assert_eq!(sim.game.units.get(d).unwrap().hp, 100);
     assert_eq!(sim.game.units.get(a).unwrap().hp, 100);
 }
 #[test]
@@ -1543,7 +1537,6 @@ fn directly_targeted_aa_shares_support_and_gdr_upgrade_strength() {
 #[test]
 fn authored_interception_diverts_direct_dogfight_from_intended_patrol() {
     let (mut r, mut g) = fixture();
-    r.id = "authored-air-combat".into();
     r.units.get_mut("fighter").unwrap().melee = 110;
     r.units.get_mut("jet_fighter").unwrap().melee = 120;
     city(&mut g, 0, 0);

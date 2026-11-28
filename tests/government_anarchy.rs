@@ -146,24 +146,25 @@ fn stock_repeated_returns_always_end_three_turns_later() {
 }
 
 #[test]
-fn authored_repeated_returns_keep_the_owner_settlement_countdown() {
-    let mut rules = Ruleset::stock();
-    rules.id = "authored-anarchy".into();
-    let (mut s, _) = fixture_with_rules(rules);
+fn legacy_countdown_cannot_exceed_the_government_adoption_history() {
+    let (mut s, _) = fixture();
     adopt(&mut s, "test_a");
     adopt(&mut s, "test_b");
-    for (destination, duration) in [("test_a", 3), ("test_b", 3), ("test_a", 4)] {
-        adopt(&mut s, destination);
-        for remaining_owner_settlements in (1..=duration).rev() {
-            let expected = GovernmentPhase::Anarchy {
-                remaining_owner_settlements,
-            };
-            assert_eq!(phase(&s), &expected);
-            end(&mut s);
-            assert_eq!(phase(&s), &expected);
-            end(&mut s);
+    adopt(&mut s, "test_a");
+    for (remaining_owner_settlements, valid) in [(3, true), (4, false)] {
+        s.game
+            .players
+            .get_mut(PlayerId(0))
+            .unwrap()
+            .government_phase = GovernmentPhase::Anarchy {
+            remaining_owner_settlements,
+        };
+        let snapshot = s.snapshot_json().unwrap();
+        let loaded = Simulator::from_snapshot_json(s.rules.clone(), &snapshot);
+        assert_eq!(loaded.is_ok(), valid);
+        if let Ok(restored) = loaded {
+            assert_eq!(phase(&restored), phase(&s));
         }
-        assert_eq!(phase(&s), &GovernmentPhase::Stable);
     }
     assert_eq!(government::return_duration(u32::MAX), u32::MAX);
 }

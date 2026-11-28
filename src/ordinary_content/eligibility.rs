@@ -1178,7 +1178,6 @@ mod tests {
     #[test]
     fn indexed_policy_prerequisites_match_named_eligibility() {
         let mut rules = Ruleset::stock();
-        rules.id = "authored-policy-prerequisites".into();
         rules.policies = [
             (
                 "first".into(),

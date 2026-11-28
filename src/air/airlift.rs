@@ -454,7 +454,7 @@ pub(crate) fn apply_prepared(rules: &Ruleset, game: &mut Game, plan: Plan) -> Ve
         return vec!["Airlift aborted: landing tile unavailable".into()];
     }
     // Only members placed by this order receive the grant after activity clears their old turns.
-    if rules.id == crate::content::STOCK_RULESET_ID {
+    {
         let fortified_turns = tactics::stock_entry_fortification_turns(rules, game, plan.plot);
         for &(id, _) in &moved {
             game.units

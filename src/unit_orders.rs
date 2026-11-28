@@ -1,6 +1,5 @@
 //! Ordinary unit attention and route orders.
 use crate::{
-    content::STOCK_RULESET_ID,
     engine::Command,
     ids::{PlayerId, UnitId},
     model::{Game, PlayerKind, StandingOrder, Unit, WaitingActivity, WaitingOperation},
@@ -28,7 +27,7 @@ pub(crate) fn stock_free_city_wander_home(
     actor: PlayerId,
     id: UnitId,
 ) -> Option<crate::ids::CityId> {
-    if rules.id != STOCK_RULESET_ID || game.players.get(actor)?.kind != PlayerKind::FreeCities {
+    if game.players.get(actor)?.kind != PlayerKind::FreeCities {
         return None;
     }
     let unit = game.units.get(id)?;
@@ -87,11 +86,10 @@ impl Plan {
                 unit,
                 StandingOrder::MoveTo {
                     destination: *destination,
-                    allow_attack: rules.id == STOCK_RULESET_ID
-                        && game
-                            .players
-                            .get(unit.owner)
-                            .is_some_and(|player| player.visible.contains(destination)),
+                    allow_attack: game
+                        .players
+                        .get(unit.owner)
+                        .is_some_and(|player| player.visible.contains(destination)),
                 },
             )?,
             Command::AutomateExploration { .. } => {
@@ -120,7 +118,7 @@ impl Plan {
         let unit = game
             .units
             .unplaced(id)
-            .filter(|unit| rules.id == STOCK_RULESET_ID && unit.owner == actor)
+            .filter(|unit| unit.owner == actor)
             .ok_or("unit is not owned")?;
         if crate::trade::is_active_trader(game, id) {
             return Err("unit is not owned".into());
@@ -139,10 +137,7 @@ impl Plan {
             OrderEffect::Wait { order, fortify } => {
                 let unit = game.units.get_mut(self.unit).unwrap();
                 unit.standing_order = order;
-                if rules.id != STOCK_RULESET_ID {
-                    unit.fortified |= fortify;
-                    unit.movement = crate::MovementPoints::ZERO;
-                } else if let StandingOrder::Waiting {
+                if let StandingOrder::Waiting {
                     activity: WaitingActivity::Operation,
                     operation: Some(operation),
                 } = order
@@ -156,16 +151,8 @@ impl Plan {
             OrderEffect::Wake => game.units.get_mut(self.unit).unwrap().resume_attention(),
             OrderEffect::Disband { owner } => {
                 let defeated = crate::lifecycle::remove_unit_with_cargo(rules, game, self.unit);
-                if rules.id == STOCK_RULESET_ID {
-                    return defeated.then_some(owner);
-                }
-                let player = game.players.get(owner).unwrap();
-                if player.kind == PlayerKind::Major
-                    && player.cities.is_empty()
-                    && player.units.is_empty()
                 {
-                    crate::lifecycle::eliminate_player(rules, game, owner);
-                    return Some(owner);
+                    return defeated.then_some(owner);
                 }
             }
             OrderEffect::Route(order) => set_route(game, self.unit, order),
@@ -223,10 +210,7 @@ fn prepare_route(
         return Err("unit requires a domain-specific movement order".into());
     }
     let group = crate::tactics::escort_group_from(&game.systems.tactics.units, id)?;
-    if rules.id == STOCK_RULESET_ID
-        && group.is_some()
-        && order == StandingOrder::AutomateExploration
-    {
+    if group.is_some() && order == StandingOrder::AutomateExploration {
         return Err("a unit in an Escort Formation cannot automate exploration".into());
     }
     if group.is_some_and(|group| {
@@ -256,13 +240,6 @@ fn set_route(game: &mut Game, id: UnitId, order: StandingOrder) {
         }
     }
     game.units.get_mut(id).unwrap().standing_order = order;
-}
-
-fn require_movement(unit: &Unit) -> Result<(), String> {
-    if unit.movement.is_empty() {
-        return Err("unit has no movement".into());
-    }
-    Ok(())
 }
 
 pub(crate) fn deactivate(rules: &Ruleset, game: &mut Game, actor: PlayerId) {
@@ -462,8 +439,8 @@ pub(crate) fn clear_defender_operations(rules: &Ruleset, unit: &mut Unit) {
     }
 }
 
-pub(crate) fn wake_sentry_after_defense(rules: &Ruleset, unit: &mut Unit) {
-    if rules.id == STOCK_RULESET_ID && unit.is_on_sentry() {
+pub(crate) fn wake_sentry_after_defense(_rules: &Ruleset, unit: &mut Unit) {
+    if unit.is_on_sentry() {
         unit.resume_attention();
     }
 }
@@ -540,7 +517,7 @@ fn check_attention_status(game: &Game, id: UnitId) -> Result<(), String> {
 }
 
 fn prepare_disband(
-    rules: &Ruleset,
+    _rules: &Ruleset,
     game: &Game,
     id: UnitId,
     owner: PlayerId,
@@ -560,7 +537,7 @@ fn prepare_disband(
     if hp != 100 {
         return Err("disband requires full health".into());
     }
-    if rules.id == STOCK_RULESET_ID && kind == "great_prophet" {
+    if kind == "great_prophet" {
         return Err("Great Prophets cannot use Delete Unit".into());
     }
     if crate::diplomacy::is_levied_unit(game, id) {
@@ -584,7 +561,7 @@ fn prepare_attention(
     if matches!(command, Command::WakeUnit { .. }) {
         return if unit.needs_orders() {
             Err("unit has no standing order".into())
-        } else if !unit.can_wake(rules.id == STOCK_RULESET_ID) {
+        } else if !unit.can_wake() {
             Err("unit's current activity cannot be woken".into())
         } else {
             Ok(OrderEffect::Wake)
@@ -592,7 +569,7 @@ fn prepare_attention(
     }
     check_attention_status(game, id)?;
     let can_fortify = definition.can_fortify && !unit.embarked;
-    let stock = rules.id == STOCK_RULESET_ID;
+
     let combat = || crate::tactics::military_kind(rules, &unit.kind);
     let land_combat = || definition.domain == Domain::Land && !unit.embarked && combat();
     let stacking_blocks = || {
@@ -608,10 +585,10 @@ fn prepare_attention(
             return prepare_disband(rules, game, id, unit.owner, unit.kind.as_str(), unit.hp);
         }
         Command::SleepUnit { .. } => {
-            if stock && (unit.is_waiting() || land_combat()) {
+            if unit.is_waiting() || land_combat() {
                 return Err("unit cannot use Sleep in its current state".into());
             }
-            if stock && stacking_blocks() {
+            if stacking_blocks() {
                 return Err("an overstacked unit or escort member cannot use Sleep".into());
             }
             (StandingOrder::Sleep, false, None)
@@ -623,7 +600,7 @@ fn prepare_attention(
             {
                 return Err("unit cannot alert".into());
             }
-            if stock {
+            {
                 if unit.embarked || !combat() {
                     return Err("unit cannot alert here".into());
                 }
@@ -650,7 +627,7 @@ fn prepare_attention(
             {
                 return Err("Fortify Until Healed requires a fortifying land unit".into());
             }
-            if stock {
+            {
                 if unit.is_waiting() {
                     return Err("wake the unit before ordering fortification".into());
                 }
@@ -679,7 +656,7 @@ fn prepare_attention(
             }
         }
         Command::RestAndRepair { .. } => {
-            if stock {
+            {
                 if unit.kind == "great_prophet" || land_combat() {
                     return Err("unit cannot use Rest and Repair".into());
                 }
@@ -689,10 +666,6 @@ fn prepare_attention(
                 if unit.hp < 100 && !can_rest_and_repair(rules, game, id, unit, definition) {
                     return Err("unit cannot recover here with its current resource access".into());
                 }
-            } else if definition.domain != Domain::Sea
-                && !(definition.domain == Domain::Land && definition.class == UnitClass::Religious)
-            {
-                return Err("Rest and Repair requires a naval or religious unit".into());
             }
             (
                 StandingOrder::HealUntilFull,
@@ -705,15 +678,12 @@ fn prepare_attention(
     if legacy_order == StandingOrder::HealUntilFull && unit.hp >= 100 {
         return Err("unit is already at full health".into());
     }
-    let order = if stock {
+    let order = {
         operation.map_or(legacy_order, |operation| {
             let ready = !unit.movement.is_empty()
                 || unit.waiting() == Some((WaitingActivity::Operation, None));
             waiting_order(operation, ready)
         })
-    } else {
-        require_movement(unit)?;
-        legacy_order
     };
     Ok(OrderEffect::Wait { order, fortify })
 }
@@ -750,7 +720,7 @@ fn alert_spots_hostile(
     };
     sight.is_some_and(|sight| {
         spots_hostile(game, unit.owner, &sight, |target, enemy| {
-            if rules.id == STOCK_RULESET_ID {
+            {
                 enemy.hp > 0
                     && sight.sees_plot(enemy.plot)
                     && if starting_turn && !aircraft {
@@ -765,9 +735,6 @@ fn alert_spots_hostile(
                     } else {
                         visibility::unit_visible(rules, game, unit.owner, target)
                     }
-            } else {
-                sight.spots_unit(target, enemy)
-                    && (!aircraft || visibility::unit_visible(rules, game, unit.owner, target))
             }
         })
     })
@@ -806,7 +773,7 @@ pub(crate) fn exploration_stop_reason(
     id: UnitId,
     unit: &Unit,
 ) -> Option<&'static str> {
-    if rules.id == STOCK_RULESET_ID && crate::tactics::is_escorted(game, id) {
+    if crate::tactics::is_escorted(game, id) {
         return Some("the unit is in an Escort Formation");
     }
     let player = game.players.get(unit.owner)?;
@@ -824,15 +791,10 @@ pub(crate) fn exploration_stop_reason(
 }
 
 pub(crate) fn reconcile(rules: &Ruleset, game: &mut Game, events: &mut Vec<String>) {
-    let stock = rules.id == STOCK_RULESET_ID;
     let wake: Vec<_> = game
         .units
         .iter()
         .filter_map(|(id, unit)| match unit.standing_order {
-            StandingOrder::Alert if !stock && alert_spots_hostile(rules, game, id, unit, false) => {
-                Some((id, None))
-            }
-            StandingOrder::HealUntilFull if !stock && unit.hp >= 100 => Some((id, None)),
             StandingOrder::AutomateExploration => {
                 exploration_stop_reason(rules, game, id, unit).map(|reason| (id, Some(reason)))
             }

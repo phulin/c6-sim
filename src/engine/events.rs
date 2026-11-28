@@ -235,11 +235,10 @@ pub(super) fn dispatch_event(
         religion,
     } = event
     {
-        if rules.id == crate::content::STOCK_RULESET_ID
-            && game
-                .cities
-                .get(city)
-                .is_some_and(|state| state.owner == actor)
+        if game
+            .cities
+            .get(city)
+            .is_some_and(|state| state.owner == actor)
         {
             crate::religion::apply_founding_religion(game, city, religion);
         }
@@ -248,7 +247,7 @@ pub(super) fn dispatch_event(
     if let GameEvent::WarDeclared { actor, target } = &event {
         crate::npc::free_cities::note_war(game, *actor, *target);
     }
-    let research_actor = if let GameEvent::ResearchCompleted { actor, key, civic } = &event {
+    let _research_actor = if let GameEvent::ResearchCompleted { actor, key, civic } = &event {
         crate::research::catch_up_minor_research(
             rules,
             game,
@@ -278,11 +277,6 @@ pub(super) fn dispatch_event(
     trace.extend(crate::diplomacy::on_game_event(rules, game, &event));
     trace.extend(crate::diplomacy::on_citystate_event(rules, game, &event));
     trace.extend(crate::civilization::traits::on_event(rules, game, event));
-    if let Some(actor) = research_actor
-        && !crate::district_pricing::uses_stock_prices(rules)
-    {
-        crate::district_pricing::refresh(rules, game, actor);
-    }
 }
 
 fn reconcile_entities(
@@ -527,17 +521,15 @@ impl<'r> PublicationState<'r> {
             EditProductionQueue {
                 city,
                 edit: QueueEdit::Append { item },
-            } if rules.id == crate::content::STOCK_RULESET_ID
-                && matches!(
-                    item,
-                    Production::Unit(_)
-                        | Production::Building(_)
-                        | Production::Project(_)
-                        | Production::Repair(_)
-                )
-                && game.cities.get(*city).is_some_and(|city| {
-                    city.production.is_some() || !city.production_bank.queue.is_empty()
-                }) =>
+            } if matches!(
+                item,
+                Production::Unit(_)
+                    | Production::Building(_)
+                    | Production::Project(_)
+                    | Production::Repair(_)
+            ) && game.cities.get(*city).is_some_and(|city| {
+                city.production.is_some() || !city.production_bank.queue.is_empty()
+            }) =>
             {
                 // The queue is already running or waiting. This adds a tail
                 // entry without placing it or changing the active order.
@@ -833,7 +825,6 @@ fn publish(
             break;
         }
     }
-    crate::culture::prune_authored_dominance(game);
     // Resolve all queued recruitments before failing any remaining Great Person quests.
     crate::diplomacy::reconcile_great_person_quests(rules, game);
     crate::resources::reconcile_luxury_amenities(rules, game);

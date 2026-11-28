@@ -477,7 +477,6 @@ fn stock_followers_use_truncated_pressure_per_follower_and_allow_exact_half() {
     assert_eq!(religion::majority(city), Some(first));
 
     let mut authored = game.clone();
-    authored.ruleset_id = "authored-pressure".into();
     authored.cities.get_mut(target).unwrap().religion_status = None;
     religion::on_population_changed(&mut authored, target, 4);
     let city = authored.cities.get(target).unwrap();
@@ -2776,8 +2775,6 @@ fn founder_follower_groups_include_non_majority_cities_and_support_authored_effe
         }
     );
 
-    rules.id = "authored-founder-yields".into();
-    game.ruleset_id = rules.id.clone();
     let effect = &mut rules
         .beliefs
         .get_mut("cross_cultural_dialogue")

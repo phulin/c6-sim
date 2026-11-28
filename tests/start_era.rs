@@ -279,7 +279,6 @@ fn stock_starting_faith_floors_speed_scaled_grants_for_majors_and_city_states() 
 #[test]
 fn authored_ancient_opening_leaves_civic_selection_to_the_major() {
     let mut rules = Ruleset::stock();
-    rules.id = "authored-major-opening".into();
     let game = fixture(&rules, GameConfig::default(), ("rome", "trajan")).unwrap();
     let sim = Simulator::new(Arc::new(rules), game).unwrap();
     let view = sim.player_view().unwrap();
@@ -293,7 +292,6 @@ fn authored_ancient_opening_leaves_civic_selection_to_the_major() {
 #[test]
 fn authored_ancient_city_states_still_start_with_their_capitals() {
     let mut rules = Ruleset::stock();
-    rules.id = "authored-city-state-opening".into();
     let game = new_game_with_roster(
         &rules,
         GameConfig {

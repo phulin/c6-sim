@@ -261,9 +261,7 @@ fn nihang_faith_recruitment_uses_the_stock_basis_at_every_rank() {
     );
     assert_eq!(s.rules.units["nihang"].cost, 10_000);
     let mut authored = (*s.rules).clone();
-    authored.id = "authored_nihang_prices".into();
     let mut authored_game = s.game.clone();
-    authored_game.ruleset_id.clone_from(&authored.id);
     assert_eq!(
         query::purchase_cost(&authored, &authored_game, actor, city, &single, true),
         Some(20_000)
@@ -815,7 +813,6 @@ fn formation_purchase_quotes_round_per_order_and_match_faith_debit() {
     };
 
     let mut rules = Ruleset::stock();
-    rules.id = "authored_formation_currency".into();
     let warrior = rules.units.get_mut("warrior").unwrap();
     warrior.gold_cost = 101;
     warrior.cost = 43;

@@ -57,7 +57,6 @@ pub(crate) fn stock_upgrade_materials(
         policy_upgrade_discount(rules, &policies),
         facts,
         crate::environment::speed_percent(game),
-        true,
     )
 }
 
@@ -71,7 +70,7 @@ pub(crate) fn plan_upgrade_on_plot<'r>(
     friendly_territory: bool,
 ) -> Result<UpgradePlan<'r>, String> {
     let mut facts = upgrade_facts(game, id);
-    if rules.id == crate::content::STOCK_RULESET_ID {
+    {
         // Stock field upgrades collect strategic payment through the plot's
         // governing city. The unit's individual upkeep exemption is unrelated.
         facts.resource_exempt = !governing_upgrade_city(game, unit.plot, plot_owner);

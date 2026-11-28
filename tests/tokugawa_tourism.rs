@@ -204,7 +204,6 @@ fn stock_trade_tourism_and_its_bonuses_apply_once_in_either_direction() {
     assert_eq!(culture::tourism_to(&r, &g, PlayerId(1), PlayerId(0)), 250);
 
     let mut authored_rules = r.clone();
-    authored_rules.id = "authored-trade-tourism".into();
     assert_eq!(pressure(&authored_rules, &g, 1), 250);
 
     let outgoing = route(&r, &mut g, PlayerId(0), a, b);

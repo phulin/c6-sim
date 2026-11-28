@@ -1,7 +1,6 @@
 use crate::{
     MovementPoints,
     action_space::{ActionFamily, Availability},
-    content::STOCK_RULESET_ID,
     engine::{AttackTarget, Command},
     hex::{Board, Hex, visit_plot_rings},
     ids::{CityId, PlayerId, PlotId, UnitId},
@@ -116,9 +115,6 @@ pub(super) fn reconcile(game: &mut Game) {
 }
 
 pub(super) fn valid(game: &Game) -> bool {
-    if game.ruleset_id != STOCK_RULESET_ID {
-        return game.systems.npc.city_state_defenses.is_empty();
-    }
     let mut assigned = BTreeSet::new();
     game.systems
         .npc
@@ -138,10 +134,7 @@ pub(super) fn valid(game: &Game) -> bool {
         })
 }
 
-pub(crate) fn start_from_city_build(rules: &Ruleset, game: &mut Game, owner: PlayerId) {
-    if rules.id != STOCK_RULESET_ID {
-        return;
-    }
+pub(crate) fn start_from_city_build(_rules: &Ruleset, game: &mut Game, owner: PlayerId) {
     let Some(player) = game
         .players
         .get(owner)
@@ -186,9 +179,6 @@ pub(crate) fn run_behavior(
     owner: PlayerId,
     mut execute: impl FnMut(&mut Game, Command) -> bool,
 ) {
-    if rules.id != STOCK_RULESET_ID {
-        return;
-    }
     let cities: Vec<_> = game
         .systems
         .npc

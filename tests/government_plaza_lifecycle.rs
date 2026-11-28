@@ -372,7 +372,6 @@ fn transfer_locks_every_owned_legacy_of_destroyed_building_tiers() {
 #[test]
 fn authored_profile_retains_lifetime_tier_rewards_after_transfer() {
     let mut rules = Ruleset::stock();
-    rules.id = "authored-plaza-lifecycle".into();
     let (mut s, city, plot) = fixture(rules);
     adopt(&mut s, "oligarchy");
     plaza(&mut s, city, plot);

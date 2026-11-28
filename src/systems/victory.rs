@@ -28,11 +28,9 @@ impl MajorTeam {
 }
 
 fn stock_diplomatic_victory_enabled(game: &Game) -> bool {
-    game.ruleset_id == crate::content::STOCK_RULESET_ID
-        && game
-            .world
-            .victory_conditions
-            .is_enabled(VictoryKind::Diplomacy)
+    game.world
+        .victory_conditions
+        .is_enabled(VictoryKind::Diplomacy)
 }
 
 fn diplomatic_team_points(
@@ -54,11 +52,7 @@ pub(crate) fn diplomatic_victory_points(
     player: &Player,
     disclosed: impl Fn(PlayerId) -> bool,
 ) -> u32 {
-    if game.ruleset_id == crate::content::STOCK_RULESET_ID {
-        diplomatic_team_points(game, MajorTeam::of(actor, player), disclosed)
-    } else {
-        player.diplomatic_victory_points
-    }
+    diplomatic_team_points(game, MajorTeam::of(actor, player), disclosed)
 }
 
 fn diplomatic_team_satisfied(game: &Game, team: MajorTeam) -> bool {
@@ -72,10 +66,6 @@ pub struct DominationState {
     pending: Option<MajorTeam>,
 }
 
-fn uses_stock_domination(game: &Game) -> bool {
-    game.ruleset_id == crate::content::STOCK_RULESET_ID
-}
-
 fn domination_enabled(game: &Game) -> bool {
     game.world
         .victory_conditions
@@ -83,10 +73,7 @@ fn domination_enabled(game: &Game) -> bool {
 }
 
 pub(crate) fn initialize_domination(game: &mut Game) {
-    if uses_stock_domination(game)
-        && domination_enabled(game)
-        && game.world.domination.is_none()
-        && game.phase != Phase::Finished
+    if domination_enabled(game) && game.world.domination.is_none() && game.phase != Phase::Finished
     {
         game.world.domination = Some(DominationState {
             satisfied: domination_candidates(game)
@@ -129,8 +116,7 @@ fn retest_domination_after_player_removed(game: &mut Game, team: MajorTeam) {
 }
 
 fn retest_domination(game: &mut Game) {
-    if !uses_stock_domination(game)
-        || game.world.domination.is_none()
+    if game.world.domination.is_none()
         || !domination_enabled(game)
         || game.phase == Phase::Finished
         || game.world.winner.is_some()
@@ -155,9 +141,6 @@ fn retest_domination(game: &mut Game) {
 }
 
 fn take_pending_domination(game: &mut Game) -> Option<Victory> {
-    if !uses_stock_domination(game) {
-        return None;
-    }
     let team = game.world.domination.as_mut()?.pending.take()?;
     if !domination_enabled(game) {
         return None;
@@ -241,10 +224,6 @@ impl ReligiousVictoryState {
     }
 }
 
-fn uses_stock_religious_victory(game: &Game) -> bool {
-    game.ruleset_id == crate::content::STOCK_RULESET_ID
-}
-
 fn religious_victory_enabled(game: &Game) -> bool {
     game.world
         .victory_conditions
@@ -284,8 +263,7 @@ fn living_major_teams(game: &Game) -> Vec<(MajorTeam, PlayerId)> {
 }
 
 pub(crate) fn initialize_religious_victory(game: &mut Game) {
-    if uses_stock_religious_victory(game)
-        && religious_victory_enabled(game)
+    if religious_victory_enabled(game)
         && game.world.religious_victory.is_none()
         && game.phase != Phase::Finished
     {
@@ -304,8 +282,7 @@ fn update_religious_victory(
     game: &mut Game,
     update: impl FnOnce(&Game, &mut ReligiousVictoryState),
 ) {
-    if uses_stock_religious_victory(game)
-        && religious_victory_enabled(game)
+    if religious_victory_enabled(game)
         && game.phase != Phase::Finished
         && game.world.winner.is_none()
         && let Some(mut state) = game.world.religious_victory.take()
@@ -420,7 +397,7 @@ fn update_religious_opponent(
 
 fn take_pending_religious_victory(game: &mut Game) -> Option<Victory> {
     let team = game.world.religious_victory.as_mut()?.pending.take()?;
-    if !uses_stock_religious_victory(game) || !religious_victory_enabled(game) {
+    if !religious_victory_enabled(game) {
         return None;
     }
     major_players(game)
@@ -480,35 +457,24 @@ pub(crate) fn domination_capital_counts(
     game: &Game,
     known_majors: &[(PlayerId, &Player)],
 ) -> (u32, BTreeMap<PlayerId, u32>) {
-    let stock = uses_stock_domination(game);
     let known_teams: BTreeMap<_, _> = known_majors
         .iter()
         .filter(|(_, player)| player.alive)
         .map(|&(id, player)| {
-            let team = if stock {
-                MajorTeam::of(id, player)
-            } else {
-                MajorTeam::Solo(id)
-            };
+            let team = { MajorTeam::of(id, player) };
             (id, team)
         })
         .collect();
     let mut claimants = 0;
     let mut team_counts = BTreeMap::<_, u32>::new();
     for &(_, claimant) in known_majors {
-        let holder = if stock {
-            stock_domination_capital_holder(game, claimant)
-        } else {
-            domination_capital_holder(game, claimant)
-        };
+        let holder = { stock_domination_capital_holder(game, claimant) };
         if let Some(holder) = holder {
             claimants += 1;
             if let Some(team) = known_teams.get(&holder) {
                 *team_counts.entry(*team).or_default() += 1;
             }
-        } else if (stock && claimant.alive && !has_ever_owned_city(claimant))
-            || (!stock && (claimant.alive || claimant.capital_identity.is_some()))
-        {
+        } else if claimant.alive && !has_ever_owned_city(claimant) {
             claimants += 1;
         }
     }
@@ -575,7 +541,7 @@ impl ScienceVictoryMilestone {
 
 /// All satisfied conditions in deterministic player/condition order, independent of activation.
 pub fn victories(rules: &Ruleset, game: &Game) -> Vec<Victory> {
-    let domination = if uses_stock_domination(game) && domination_enabled(game) {
+    let domination = if domination_enabled(game) {
         domination_candidates(game)
             .into_iter()
             .next()
@@ -583,9 +549,7 @@ pub fn victories(rules: &Ruleset, game: &Game) -> Vec<Victory> {
     } else {
         authored_domination_winner(game)
     };
-    let stock_religious_victor = uses_stock_religious_victory(game)
-        .then(|| stock_religious_victor(game))
-        .flatten();
+    let stock_religious_victor = Some(stock_religious_victor(game)).flatten();
     evaluate_victories(rules, game, None, true, domination, stock_religious_victor)
 }
 
@@ -682,17 +646,10 @@ fn score_victor(rules: &Ruleset, game: &Game) -> Option<PlayerId> {
         .map(|(_, (representative, _))| representative)
 }
 
-fn authored_domination_winner(game: &Game) -> Option<PlayerId> {
-    if uses_stock_domination(game) || !domination_enabled(game) || !has_rivals(game) {
+fn authored_domination_winner(_game: &Game) -> Option<PlayerId> {
+    {
         return None;
     }
-    let mut holders = major_players(game)
-        .filter(|(_, major)| major.alive || major.capital_identity.is_some())
-        .map(|(_, major)| domination_capital_holder(game, major));
-    holders
-        .next()
-        .flatten()
-        .filter(|&owner| holders.all(|holder| holder == Some(owner)))
 }
 
 fn domination_candidates(game: &Game) -> Vec<(MajorTeam, PlayerId)> {
@@ -732,20 +689,10 @@ fn domination_candidates(game: &Game) -> Vec<(MajorTeam, PlayerId)> {
         .collect()
 }
 
-fn authored_prevailing_religion(game: &Game) -> Option<ReligionId> {
-    if uses_stock_religious_victory(game) || !religious_victory_enabled(game) || !has_rivals(game) {
+fn authored_prevailing_religion(_game: &Game) -> Option<ReligionId> {
+    {
         return None;
     }
-    let living = || major_players(game).filter(|(_, p)| p.alive);
-    if !living().any(|(_, p)| p.religion.is_some()) {
-        return None;
-    }
-    let mut civilizations = living();
-    let (first, _) = civilizations.next()?;
-    let faith = crate::religion::empire_majority(game, first)?;
-    civilizations
-        .all(|(id, _)| crate::religion::has_empire_majority(game, id, faith))
-        .then_some(faith)
 }
 
 fn evaluate_victories(
@@ -757,14 +704,14 @@ fn evaluate_victories(
     stock_religious_victor: Option<PlayerId>,
 ) -> Vec<Victory> {
     let enabled = |kind| game.world.victory_conditions.is_enabled(kind);
-    let expedition_destination = crate::space_race::expedition_destination(game);
-    let competing = has_rivals(game);
-    let stock = game.ruleset_id == crate::content::STOCK_RULESET_ID;
-    let tourists = (enabled(VictoryKind::Culture) && (!stock || diplomatic_candidate.is_none()))
+    let _expedition_destination = crate::space_race::expedition_destination(game);
+    let _competing = has_rivals(game);
+
+    let tourists = (enabled(VictoryKind::Culture) && (diplomatic_candidate.is_none()))
         .then(|| crate::culture::TouristSettlement::new(game));
     let stock_culture_winners = tourists
         .as_ref()
-        .filter(|_| stock)
+        .filter(|_| true)
         .map(|tourists| cultural::eligible_representatives(game, tourists))
         .unwrap_or_default();
     let prevailing_religion = authored_prevailing_religion(game);
@@ -779,7 +726,7 @@ fn evaluate_victories(
             BTreeSet::new()
         };
     let stock_science_winners: BTreeSet<_> =
-        if stock && diplomatic_candidate.is_none() && science_enabled(game) {
+        if diplomatic_candidate.is_none() && science_enabled(game) {
             living_major_teams(game)
                 .into_iter()
                 .filter(|&(team, _)| science_team_satisfied(game, team))
@@ -794,20 +741,10 @@ fn evaluate_victories(
         if domination_winner == Some(id) {
             won.push(VictoryKind::Domination);
         }
-        if stock_science_winners.contains(&id)
-            || (!stock
-                && science_enabled(game)
-                && p.space_race.has_arrived_at(expedition_destination))
-        {
+        if stock_science_winners.contains(&id) {
             won.push(VictoryKind::Science);
         }
-        if stock_culture_winners.contains(&id)
-            || (!stock
-                && competing
-                && tourists
-                    .as_ref()
-                    .is_some_and(|tourists| tourists.has_culture_victory(game, id)))
-        {
+        if stock_culture_winners.contains(&id) {
             won.push(VictoryKind::Culture);
         }
         if stock_religious_victor == Some(id)
@@ -815,12 +752,7 @@ fn evaluate_victories(
         {
             won.push(VictoryKind::Religion);
         }
-        if stock_diplomatic_winners.contains(&id)
-            || (game.ruleset_id != crate::content::STOCK_RULESET_ID
-                && enabled(VictoryKind::Diplomacy)
-                && p.diplomatic_victory_points >= DIPLOMATIC_VICTORY_POINT_GOAL
-                && diplomatic_candidate.is_none_or(|next| next == id))
-        {
+        if stock_diplomatic_winners.contains(&id) {
             won.push(VictoryKind::Diplomacy);
         }
         for kind in won {

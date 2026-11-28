@@ -119,15 +119,10 @@ fn ignite(rules: &Ruleset, game: &mut Game, plot: PlotId) {
         if city_state.population > 1 {
             let old_population = city_state.population;
             city_state.population -= 1;
-            if crate::city_economy::uses_stored_workforce(rules) {
+            {
                 crate::city_economy::population_changed(rules, game, city, old_population);
-            } else {
-                crate::religion::on_population_changed(game, city, old_population);
             }
             damaged = true;
-        }
-        if !crate::city_economy::uses_stored_workforce(rules) {
-            crate::city_economy::assign_citizens(rules, game, city);
         }
     }
     if damaged && let Some(owner) = owner {

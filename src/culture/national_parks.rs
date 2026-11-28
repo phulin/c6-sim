@@ -5,7 +5,6 @@ use crate::environment::{HistoricMoment, historic_moment};
 pub(crate) struct NaturalistPurchase {
     actor: PlayerId,
     cost: i32,
-    authored_count: Option<u32>,
     plot: PlotId,
     movement: MovementPoints,
 }
@@ -26,22 +25,12 @@ impl NaturalistPurchase {
         if !player.faith.can_afford(cost) {
             return Err(COMMAND_PREREQUISITES.into());
         }
-        let authored_count = if rules.id == crate::content::STOCK_RULESET_ID {
-            None
-        } else {
-            Some(
-                purchased(game, actor)
-                    .checked_add(1)
-                    .ok_or(COMMAND_PREREQUISITES)?,
-            )
-        };
         let definition = rules.units.get("naturalist").ok_or(COMMAND_PREREQUISITES)?;
         let plot = crate::query::deployment_plot(rules, game, city, "naturalist")
             .ok_or(COMMAND_PREREQUISITES)?;
         Ok(Self {
             actor,
             cost,
-            authored_count,
             plot,
             movement: MovementPoints::from_whole(definition.movement),
         })
@@ -72,28 +61,13 @@ impl NaturalistPurchase {
             .unwrap()
             .faith
             .spend(self.cost);
-        if let Some(count) = self.authored_count {
-            game.systems
-                .culture
-                .naturalists_purchased
-                .insert(self.actor, count);
-        }
         complete_action(rules, game)
     }
 }
 
-fn purchased(game: &Game, actor: PlayerId) -> u32 {
-    game.systems
-        .culture
-        .naturalists_purchased
-        .get(&actor)
-        .copied()
-        .unwrap_or(0)
-}
-
 /// Player-level price before discounts from a particular city.
 pub fn naturalist_cost(rules: &Ruleset, game: &Game, actor: PlayerId) -> i32 {
-    if rules.id == crate::content::STOCK_RULESET_ID {
+    {
         return crate::query::stock_special_faith_unit_cost(
             rules,
             game,
@@ -104,7 +78,6 @@ pub fn naturalist_cost(rules: &Ruleset, game: &Game, actor: PlayerId) -> i32 {
         )
         .unwrap_or_default();
     }
-    purchase_price(rules, game, actor, purchased(game, actor))
 }
 
 pub(crate) fn naturalist_cost_in_city(
@@ -113,23 +86,7 @@ pub(crate) fn naturalist_cost_in_city(
     actor: PlayerId,
     city: CityId,
 ) -> Option<i32> {
-    if rules.id == crate::content::STOCK_RULESET_ID {
-        crate::query::stock_special_faith_unit_cost(rules, game, actor, Some(city), "naturalist", 0)
-    } else {
-        Some(naturalist_cost(rules, game, actor))
-    }
-}
-
-fn purchase_price(rules: &Ruleset, game: &Game, actor: PlayerId, count: u32) -> i32 {
-    let base = 60000i32.saturating_add(count.min(100000) as i32 * 10000);
-    let base = (i64::from(base) * i64::from(crate::environment::speed_percent(game)) / 100)
-        .clamp(0, i64::from(i32::MAX)) as i32;
-    let percent = 100 + crate::ordinary_content::land_unit_cost_increase(rules, game, actor);
-    let base = (i64::from(base)
-        * i64::from((100 - crate::government::purchase_discount(rules, game, actor, true)).max(0))
-        / 100)
-        .clamp(0, i64::from(i32::MAX)) as i32;
-    (i64::from(base) * i64::from(percent) / 100).clamp(0, i64::from(i32::MAX)) as i32
+    crate::query::stock_special_faith_unit_cost(rules, game, actor, Some(city), "naturalist", 0)
 }
 
 pub(crate) struct ParkDesignation {

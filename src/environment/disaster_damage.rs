@@ -168,9 +168,6 @@ impl Settlement {
             if power_changed {
                 refresh_city_free_power(rules, game, city);
             }
-            if !crate::city_economy::uses_stored_workforce(rules) {
-                crate::city_economy::assign_citizens(rules, game, city);
-            }
         }
         self.affected.into_iter().collect()
     }

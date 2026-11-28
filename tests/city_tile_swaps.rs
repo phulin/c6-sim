@@ -665,11 +665,7 @@ fn stock_requires_an_adjacent_tile_uniquely_owned_by_the_receiving_city() {
         .unwrap()
         .territory
         .extend(ambiguous);
-    assert_swap_rejected(&mut sim, actor, command.clone());
-
-    Arc::make_mut(&mut sim.rules).id = "authored-tile-swaps".into();
-    assert!(sim.player_view().unwrap().allows(&command).unwrap());
-    assert!(sim.validate(actor, &command).is_ok());
+    assert_swap_rejected(&mut sim, actor, command);
 }
 
 #[test]
@@ -789,7 +785,7 @@ fn unavailable_swaps_reject_occupation_protection_and_spatial_reservations() {
 }
 
 #[test]
-fn stock_swaps_a_park_tile_and_authored_rules_keep_the_existing_protection() {
+fn swapping_park_tiles_preserves_their_shared_designation() {
     let Fixture {
         sim,
         actor,
@@ -870,14 +866,6 @@ fn stock_swaps_a_park_tile_and_authored_rules_keep_the_existing_protection() {
             .park_designators
             .insert(base, actor);
         visibility::refresh_visibility(&current.rules, &mut current.game);
-        if swap_base {
-            let mut authored = Simulator {
-                rules: current.rules.clone(),
-                game: current.game.clone(),
-            };
-            Arc::make_mut(&mut authored.rules).id = "authored-tile-swaps".into();
-            assert_swap_rejected(&mut authored, actor, transfer.clone());
-        }
 
         let tourism = |sim: &Simulator, city| {
             culture::tourism_sources_in_city(&sim.rules, &sim.game, actor, city).secular

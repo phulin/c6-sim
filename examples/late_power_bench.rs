@@ -35,7 +35,6 @@ fn fixture(rules: &Ruleset) -> Game {
         max_religions: None,
         flow: Default::default(),
         schema_version: c6_sim::engine::SNAPSHOT_VERSION,
-        ruleset_id: rules.id.clone(),
         seed: 42,
         map_seed: None,
         teams_share_visibility: true,

@@ -4,9 +4,6 @@ use crate::hex::HexGeometry;
 use crate::model::DistrictKind;
 use std::collections::VecDeque;
 
-const ROAD_REACH: u32 = 14;
-const SEA_REACH: u32 = 24;
-const LAKE_LIMIT: usize = 9;
 const CITY_CENTER_TRANSPORT: (u32, TravelMode) = (4, TravelMode::CityCenter);
 const NO_DISTRICT_TRANSPORT: (u32, TravelMode) = (100, TravelMode::Unspecified);
 
@@ -58,23 +55,10 @@ struct KnownCity {
     owner: Option<PlayerId>,
 }
 
-struct Endpoint {
-    plot: PlotId,
-    air: bool,
-    water: Vec<PlotId>,
-}
-
-struct Routes {
-    origin: Endpoint,
-    roads: BTreeMap<PlotId, u32>,
-    sea: BTreeMap<PlotId, u32>,
-}
-
 pub(super) struct Map<'a> {
     game: &'a Game,
     actor: PlayerId,
     player: &'a Player,
-    geometry: HexGeometry,
 }
 
 impl<'a> Map<'a> {
@@ -84,7 +68,6 @@ impl<'a> Map<'a> {
             game,
             actor,
             player,
-            geometry: game.board.geometry(),
         })
     }
 
@@ -213,25 +196,14 @@ impl<'a> Map<'a> {
     pub(super) fn quote_for(
         &self,
         rules: &Ruleset,
-        unit: &Unit,
+        _unit: &Unit,
         spy: Option<&Spy>,
         city: CityId,
     ) -> Option<TravelQuote> {
         let target = self.known_destination(rules, city)?;
-        if stock(rules) {
+        {
             return Some(self.stock_quote(spy, city, target));
         }
-        let (plot, origin) = self.origin(unit, spy);
-        let foreign_establishment = if target.owner == Some(self.actor) {
-            0
-        } else {
-            establishment(self.game, self.actor, spy, 2)
-        };
-        Some(self.quote(
-            &self.routes(plot, origin),
-            &self.endpoint(target.plot, Some(city)),
-            foreign_establishment,
-        ))
     }
 
     fn stock_quote(&self, spy: Option<&Spy>, city: CityId, target: KnownCity) -> TravelQuote {
@@ -268,160 +240,6 @@ impl<'a> Map<'a> {
             certainty,
         }
     }
-
-    fn origin(&self, unit: &Unit, spy: Option<&Spy>) -> (PlotId, Option<CityId>) {
-        if let Some(MissionState::Ready { city, .. }) = spy.map(|s| &s.status)
-            && let Some(known) = self.known_city(*city)
-        {
-            return (known.plot, Some(*city));
-        }
-        let training_city = self.game.board.get(unit.plot).and_then(|tile| tile.city);
-        for city in training_city.into_iter().chain(self.player.capital) {
-            if let Some(c) = self.game.cities.get(city).filter(|c| c.owner == self.actor) {
-                return (c.plot, Some(city));
-            }
-        }
-        (unit.plot, None)
-    }
-
-    fn endpoint(&self, plot: PlotId, city: Option<CityId>) -> Endpoint {
-        let air = city.is_some_and(|city| {
-            self.game.cities.get(city).is_some_and(|c| {
-                c.plot == plot
-                    && c.districts.iter().any(|&id| {
-                        self.game.districts.get(id).is_some_and(|d| {
-                            d.city == city
-                                && (c.owner == self.actor || self.player.visible.contains(&d.plot))
-                                && d.kind == DistrictKind::Aerodrome
-                                && crate::production::district_operational(d)
-                        })
-                    })
-            })
-        });
-        Endpoint {
-            plot,
-            air,
-            water: self
-                .geometry
-                .neighbors(plot)
-                .into_iter()
-                .filter(|&p| self.tile(p).is_some_and(crate::query::is_navigable_water))
-                .collect(),
-        }
-    }
-
-    // Require known ocean access or enough mapped water to distinguish it from a lake.
-    fn open_water(&self, start: PlotId) -> bool {
-        let mut seen = BTreeSet::new();
-        let mut pending = vec![start];
-        while let Some(plot) = pending.pop() {
-            match self
-                .tile(plot)
-                .filter(|t| crate::query::is_navigable_water(t))
-                .map(|t| t.terrain)
-            {
-                Some(Terrain::Ocean) => return true,
-                Some(Terrain::Coast) if seen.insert(plot) => {
-                    if seen.len() > LAKE_LIMIT {
-                        return true;
-                    }
-                    pending.extend(self.geometry.neighbors(plot));
-                }
-                _ => {}
-            }
-        }
-        false
-    }
-
-    fn reachable(
-        &self,
-        starts: impl IntoIterator<Item = PlotId>,
-        reach: u32,
-        traversable: impl Fn(&Plot) -> bool,
-    ) -> BTreeMap<PlotId, u32> {
-        let mut distances = BTreeMap::new();
-        let mut queue = VecDeque::new();
-        for plot in starts {
-            distances.insert(plot, 0);
-            queue.push_back((plot, 0));
-        }
-        while let Some((from, steps)) = queue.pop_front() {
-            if steps == reach {
-                continue;
-            }
-            for to in self.geometry.neighbors(from) {
-                if let std::collections::btree_map::Entry::Vacant(entry) = distances.entry(to)
-                    && self.tile(to).is_some_and(&traversable)
-                {
-                    entry.insert(steps + 1);
-                    queue.push_back((to, steps + 1));
-                }
-            }
-        }
-        distances
-    }
-
-    fn routes(&self, plot: PlotId, city: Option<CityId>) -> Routes {
-        let origin = self.endpoint(plot, city);
-        // City Centers serve as junctions. All other links need known intact roads.
-        let roads = self.reachable(city.map(|_| plot), ROAD_REACH, |tile| {
-            tile.city.is_some() || tile.operational_route().exists()
-        });
-        let sea = self.reachable(
-            origin.water.iter().copied().filter(|&p| self.open_water(p)),
-            SEA_REACH - 2,
-            crate::query::is_navigable_water,
-        );
-        Routes { origin, roads, sea }
-    }
-
-    fn quote(
-        &self,
-        routes: &Routes,
-        destination: &Endpoint,
-        foreign_establishment: u32,
-    ) -> TravelQuote {
-        let origin = &routes.origin;
-        let distance = self
-            .geometry
-            .distance(origin.plot, destination.plot)
-            .unwrap_or(1);
-        let foot = distance.div_ceil(6).clamp(1, 5);
-        let road = routes
-            .roads
-            .get(&destination.plot)
-            .map(|n| n.div_ceil(10).max(1));
-        let sea = destination
-            .water
-            .iter()
-            .filter_map(|tile| routes.sea.get(tile))
-            .min()
-            .map(|steps| (steps + 2).div_ceil(12));
-        let air = (origin.air && destination.air).then_some(1);
-        let (base, mode) = if distance == 0 {
-            (1, TravelMode::Foot)
-        } else {
-            [
-                air.map(|n| (n, TravelMode::Air)),
-                road.map(|n| (n, TravelMode::Road)),
-                sea.map(|n| (n, TravelMode::Sea)),
-                Some((foot, TravelMode::Foot)),
-            ]
-            .into_iter()
-            .flatten()
-            .min()
-            .unwrap()
-        };
-        let speed = crate::environment::speed_percent(self.game);
-        let transport_turns = duration(base, speed);
-        let ready_turns = duration(base + foreign_establishment, speed);
-        TravelQuote {
-            mode,
-            transport_turns,
-            establishment_turns: ready_turns - transport_turns,
-            certainty: TravelQuoteCertainty::Estimate,
-        }
-    }
 }
 
 pub(super) fn idle(spy: Option<&Spy>) -> bool {
@@ -429,21 +247,26 @@ pub(super) fn idle(spy: Option<&Spy>) -> bool {
 }
 
 pub(super) fn deployment_readiness(
-    rules: &Ruleset,
+    _rules: &Ruleset,
     unit: &Unit,
     spy: Option<&Spy>,
 ) -> Result<(), &'static str> {
     if !idle(spy) {
         return Err("spy is busy");
     }
-    if stock(rules) && unit.movement.is_empty() {
+    if unit.movement.is_empty() {
         return Err("spy needs remaining movement to deploy");
     }
     Ok(())
 }
 
-fn allowed_destination_host(rules: &Ruleset, game: &Game, actor: PlayerId, host: PlayerId) -> bool {
-    if stock(rules) && actor != host {
+fn allowed_destination_host(
+    _rules: &Ruleset,
+    game: &Game,
+    actor: PlayerId,
+    host: PlayerId,
+) -> bool {
+    if actor != host {
         let team = game.players.get(actor).and_then(|p| p.team);
         if team.is_some() && team == game.players.get(host).and_then(|p| p.team) {
             return false;
@@ -482,10 +305,6 @@ fn establishment(game: &Game, actor: PlayerId, spy: Option<&Spy>, base: u32) -> 
     } else {
         crate::environment::spy_establishment_turns(game, actor, base)
     }
-}
-
-pub(super) fn stock(rules: &Ruleset) -> bool {
-    rules.id == crate::content::STOCK_RULESET_ID
 }
 
 fn stock_transport(
@@ -542,7 +361,7 @@ pub(super) fn prepare(
     destination_allowed(rules, game, actor, city, target)?;
     let unit = game.units.get(spy).unwrap();
     deployment_readiness(rules, unit, agent)?;
-    if stock(rules) {
+    {
         let (transport, _) =
             stock_transport(game, target, |_| true).unwrap_or(NO_DISTRICT_TRANSPORT);
         let (travel, establishment) =
@@ -558,28 +377,4 @@ pub(super) fn prepare(
                 .saturating_add(establishment),
         });
     }
-    let map = Map::new(game, actor).unwrap();
-    let (plot, origin) = map.origin(unit, agent);
-    let routes = map.routes(plot, origin);
-    let foreign_establishment = if target.owner == actor {
-        0
-    } else {
-        establishment(game, actor, agent, 2)
-    };
-    let quote = map.quote(
-        &routes,
-        &map.endpoint(target.plot, Some(city)),
-        foreign_establishment,
-    );
-    let arrival_turn = game.turn.saturating_add(quote.transport_turns);
-    Ok(Plan::Travel {
-        spy,
-        city,
-        owner: target.owner,
-        journey: Journey::WithArrival {
-            mode: quote.mode,
-            arrival_turn,
-        },
-        due: arrival_turn.saturating_add(quote.establishment_turns),
-    })
 }

@@ -1306,7 +1306,7 @@ fn borrowed_tactical_pillage_preserves_base_worker_ties() {
 }
 
 #[test]
-fn npc_issues_authored_city_state_quests_in_recipient_order() {
+fn city_state_quests_do_not_appear_as_explicit_npc_orders() {
     use crate::diplomacy::Command::IssueQuest;
 
     let (mut sim, actor) = flat_npc_fixture(PlayerKind::CityState);
@@ -1336,34 +1336,27 @@ fn npc_issues_authored_city_state_quests_in_recipient_order() {
                 .all(|scope| !matches!(scope, crate::diplomacy::DecisionScope::QuestRecipient(_)))
         );
     }
-    Arc::make_mut(&mut sim.rules).id = "authored".into();
     let quests = sim.player_view().unwrap().npc_quest_orders();
     assert!(quests.iter().all(|command| matches!(
         command,
         Command::System(SystemCommand::Diplomacy(IssueQuest { .. }))
     )));
-    assert!(quests.len() > 2);
-    assert_ranked_choices(&sim, &quests);
+    assert!(quests.is_empty());
 
     let fresh = sim.decision_session();
     let view = fresh.player_view().unwrap();
     assert!(!view.has_published_sightings());
-    for seed in 0..24 {
-        assert_choice(&mut NpcPolicy::new(seed), &view, &quests);
-    }
+    assert!(view.npc_quest_orders().is_empty());
 }
 
 #[test]
-fn authored_city_state_free_city_and_barbarian_keep_zero_score_choices() {
+fn city_state_free_city_and_barbarian_rank_their_available_orders() {
     for kind in [
         PlayerKind::CityState,
         PlayerKind::FreeCities,
         PlayerKind::Barbarian,
     ] {
         let (mut sim, actor) = flat_npc_fixture(kind);
-        if kind == PlayerKind::CityState {
-            Arc::make_mut(&mut sim.rules).id = "authored".into();
-        }
         let center = PlotId(4 * sim.game.board.width + 5);
         let city = authored_city(&mut sim, actor, center);
         sim.game.players.get_mut(actor).unwrap().met.clear();
@@ -1396,7 +1389,7 @@ fn authored_city_state_free_city_and_barbarian_keep_zero_score_choices() {
             }
         }
         let has_zero = |command: &Command| NpcPolicy::score(&facts, command, &routes) == 0;
-        assert!(seen.iter().filter(|command| has_zero(command)).count() > 1);
+        assert!(has_zero(&Command::EndTurn));
         assert!(seen.contains(&Command::EndTurn));
     }
 }

@@ -592,13 +592,6 @@ impl<'g> PlayerView<'g> {
             && self.is_alive()
             && self.kind() == PlayerKind::Major
             && !self.player.in_anarchy()
-            && (self.rules.id == crate::content::STOCK_RULESET_ID
-                || !self
-                    .game
-                    .systems
-                    .pending_captures
-                    .values()
-                    .any(|capture| capture.captor == self.actor))
     }
 
     /// Selectable citizen focus, tile and specialist orders for one owned city.
@@ -752,11 +745,12 @@ impl<'g> PlayerView<'g> {
 
     /// Adjacent plots whose disclosed units and movement allow Swap Units.
     pub fn swap_unit_destinations(&self, unit: UnitId) -> Vec<PlotId> {
-        let Some(mover) = self.game.units.get(unit).filter(|mover| {
-            self.rules.id == crate::content::STOCK_RULESET_ID
-                && mover.owner == self.actor
-                && !mover.movement.is_empty()
-        }) else {
+        let Some(mover) = self
+            .game
+            .units
+            .get(unit)
+            .filter(|mover| mover.owner == self.actor && !mover.movement.is_empty())
+        else {
             return Vec::new();
         };
         let mut destinations = self.game.board.neighbors(mover.plot);
@@ -837,9 +831,7 @@ impl<'g> PlayerView<'g> {
                 if let Some(needs) = self.obligations.get() {
                     return !needs.iter().any(|need| match need {
                         Obligation::PolicyLoadout => true,
-                        Obligation::CapturedCity(_) => {
-                            self.rules.id != crate::content::STOCK_RULESET_ID
-                        }
+                        Obligation::CapturedCity(_) => false,
                         _ => false,
                     });
                 }
@@ -891,8 +883,7 @@ impl<'g> PlayerView<'g> {
     pub(crate) fn may_offer_upgrade_option(&self, unit: &Unit) -> bool {
         use crate::civilization::{ContentKind, replacement_for};
 
-        if (self.rules.id == crate::content::STOCK_RULESET_ID
-            && (unit.hp <= 0 || self.player.kind == PlayerKind::Barbarian))
+        if (unit.hp <= 0 || self.player.kind == PlayerKind::Barbarian)
             || unit.movement.is_empty()
             || !self.is_visible(unit.plot)
             || !self.known_plot(unit.plot).is_some_and(|plot| {
@@ -968,7 +959,6 @@ impl<'g> PlayerView<'g> {
     pub(crate) fn may_offer_civilian_captures(&self, id: UnitId, unit: &Unit) -> bool {
         use crate::rules::Domain;
 
-        let stock = self.rules.id == crate::content::STOCK_RULESET_ID;
         unit.hp > 0
             && crate::tactics::military_kind(self.rules, &unit.kind)
             && self
@@ -976,11 +966,7 @@ impl<'g> PlayerView<'g> {
                 .units
                 .get(unit.kind.as_str())
                 .is_some_and(|def| matches!(def.domain, Domain::Land | Domain::Sea))
-            && if stock {
-                !crate::query::remaining_movement(self.rules, self.game, id).is_empty()
-            } else {
-                !unit.movement.is_empty() && !crate::tactics::is_escorted(self.game, id)
-            }
+            && { !crate::query::remaining_movement(self.rules, self.game, id).is_empty() }
     }
 
     pub(crate) fn has_civilian_capture_contacts(&self) -> bool {
@@ -1687,9 +1673,8 @@ mod tests {
     }
 
     #[test]
-    fn authored_worker_options_keep_improvement_and_beneficiary_order() {
+    fn worker_options_keep_improvement_order_and_choose_one_beneficiary() {
         let mut sim = unit_order_fixture();
-        Arc::make_mut(&mut sim.rules).id = "authored-workers".into();
         let actor = sim.game.active_player;
         let center = PlotId(0);
         let neighbors = sim.game.board.neighbors(center);
@@ -1723,16 +1708,15 @@ mod tests {
             })
             .collect();
         assert_eq!(farms, [vec![center], neighbors].concat());
-        assert!(options.ends_with(&[
-            Command::HarvestResource {
-                builder: worker,
-                city: Some(first_city)
-            },
-            Command::HarvestResource {
-                builder: worker,
-                city: Some(second_city)
-            },
-        ]));
+        let harvests: Vec<_> = options
+            .iter()
+            .filter(|command| matches!(command, Command::HarvestResource { .. }))
+            .collect();
+        assert_eq!(harvests.len(), 1);
+        let harvest = harvests[0].clone();
+        assert!(
+            matches!(harvest, Command::HarvestResource { city: Some(city), .. } if [first_city, second_city].contains(&city))
+        );
         for city in [foreign, CityId(u32::MAX)] {
             assert!(
                 !sim.player_view()
@@ -1745,10 +1729,6 @@ mod tests {
             );
         }
 
-        let harvest = Command::HarvestResource {
-            builder: worker,
-            city: Some(first_city),
-        };
         assert!(sim.validate(actor, &harvest).is_ok());
         sim.game.units.get_mut(worker).unwrap().charges = 0;
         assert!(assert_worker_options(&sim, worker).is_empty());
@@ -1856,7 +1836,6 @@ mod tests {
             };
             let rules = Arc::make_mut(&mut sim.rules);
             if authored {
-                rules.id = "authored-worker-research".into();
                 rules.technologies.remove("mining").unwrap();
             }
             let rice = rules.resources.get_mut("rice").unwrap();
@@ -2034,10 +2013,7 @@ mod tests {
             },
         );
 
-        for stock in [true, false] {
-            if !stock {
-                Arc::make_mut(&mut sim.rules).id = "authored-captures".into();
-            }
+        {
             for needs_loadout in [false, true] {
                 let policies = &mut sim.game.players.get_mut(actor).unwrap().policies;
                 policies.clear();
@@ -2055,13 +2031,13 @@ mod tests {
                     if read_obligations_first {
                         check_obligations();
                     }
-                    assert_eq!(view.can_configure_government(), stock);
-                    assert_eq!(view.can_offer_unit_orders(), stock && !needs_loadout);
-                    if needs_loadout || !stock {
+                    assert_eq!(view.can_configure_government(), true);
+                    assert_eq!(view.can_offer_unit_orders(), true && !needs_loadout);
+                    if needs_loadout {
                         assert!(view.policy_unlock_option().is_none());
                     }
                     check_obligations();
-                    assert_eq!(view.can_offer_unit_orders(), stock && !needs_loadout);
+                    assert_eq!(view.can_offer_unit_orders(), true && !needs_loadout);
                 }
             }
         }
@@ -2957,12 +2933,8 @@ mod tests {
     fn defensive_strike_readiness_preserves_site_order_and_victors_second_shot() {
         use crate::fortifications::{self, FortifiedSiteId::*};
 
-        for authored in [false, true] {
+        {
             let mut sim = local_tactics_fixture();
-            if authored {
-                sim.game.ruleset_id = "authored-defensive-strikes".into();
-                Arc::make_mut(&mut sim.rules).id = sim.game.ruleset_id.clone();
-            }
             let actor = sim.game.active_player;
             let rival = PlayerId(1);
             let city = add_defensive_city(&mut sim.game, actor, PlotId(27));

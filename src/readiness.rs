@@ -77,9 +77,5 @@ pub fn movement_allowance(rules: &Ruleset, game: &Game, id: UnitId) -> MovementP
 
 /// The stock game assigns each formation member its own activation budget.
 pub(crate) fn stored_allowance(rules: &Ruleset, game: &Game, id: UnitId) -> MovementPoints {
-    if rules.id == crate::content::STOCK_RULESET_ID {
-        individual_allowance(rules, game, id)
-    } else {
-        movement_allowance(rules, game, id)
-    }
+    individual_allowance(rules, game, id)
 }

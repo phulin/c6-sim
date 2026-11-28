@@ -626,16 +626,15 @@ fn stock_research_obligations_begin_with_the_first_city() {
 }
 
 #[test]
-fn authored_rules_require_research_without_a_city() {
+fn cityless_players_can_end_the_turn_without_selecting_research() {
     let mut s = sim();
-    Arc::make_mut(&mut s.rules).id = "authored-research-obligation".into();
-    s.game.ruleset_id = s.rules.id.clone();
     let player = s.game.players.get_mut(s.game.active_player).unwrap();
     player.civic_research.selected = None;
-    let view = s.player_view().unwrap();
-    assert_eq!(
-        view.obligations(),
-        &[Obligation::Research, Obligation::Civic]
-    );
-    assert!(!view.can_end_turn());
+    let actor = s.game.active_player;
+    let mut session = s.decision_session();
+    let view = session.player_view().unwrap();
+    assert!(view.obligations().is_empty());
+    assert!(view.can_end_turn());
+    assert!(view.action_space().unwrap().contains(&Command::EndTurn));
+    assert!(session.execute(actor, Command::EndTurn).is_ok());
 }

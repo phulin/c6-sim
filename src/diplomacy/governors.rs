@@ -13,8 +13,8 @@ pub use identity::{GovernorIdentity, GovernorPromotionSet};
 const STOCK_GOVERNOR_TITLE_CAP: u32 = (GovernorKind::ALL.len() + Promotion::ALL.len()) as u32;
 
 impl Player {
-    pub(crate) fn grant_governor_titles(&mut self, rules: &Ruleset, amount: u32) {
-        if self.kind != PlayerKind::Major && rules.id == crate::content::STOCK_RULESET_ID {
+    pub(crate) fn grant_governor_titles(&mut self, _rules: &Ruleset, amount: u32) {
+        if self.kind != PlayerKind::Major {
             return;
         }
         let amount = match self.governor_titles_spent {
@@ -180,9 +180,9 @@ pub(crate) fn observed_governor(player: &Player, kind: GovernorKind) -> Option<G
 }
 
 /// Save progress earned in the current city, including credit carried into this stay.
-fn depart_governor(governor: &mut Governor, turn: u32, stock: bool) -> Option<CityId> {
+fn depart_governor(governor: &mut Governor, turn: u32) -> Option<CityId> {
     let city = governor.city?;
-    if stock && let Some(kind) = governor.kind.known() {
+    if let Some(kind) = governor.kind.known() {
         governor.begin_tracking_stock_establishment(kind, turn);
         governor.city = None;
         governor.established_turn = 0;
@@ -617,11 +617,10 @@ pub(super) fn valid_governor_city(
 }
 
 fn unassign_city_governor(game: &mut Game, actor: PlayerId, city: CityId, except: GovernorKind) {
-    let stock = game.ruleset_id == crate::content::STOCK_RULESET_ID;
     if let Some(p) = game.players.get_mut(actor) {
         for g in &mut p.governors {
             if g.city == Some(city) && g.kind != except {
-                depart_governor(g, game.turn, stock);
+                depart_governor(g, game.turn);
             }
         }
     }
@@ -773,7 +772,7 @@ impl GovernorPlan {
             kind,
             change,
         } = self;
-        let stock = game.ruleset_id == crate::content::STOCK_RULESET_ID;
+
         let city_owner = |city| game.cities.get(city).map(|city| city.owner);
         let current_city =
             |governor: usize| game.players.get(actor).unwrap().governors[governor].city;
@@ -794,7 +793,7 @@ impl GovernorPlan {
             } => [current_host(*governor), None],
             _ => [None, None],
         };
-        let power_cities = if stock {
+        let power_cities = {
             match &change {
                 GovernorChange::Appoint(placement) => [Some(placement.city), None],
                 GovernorChange::Assign {
@@ -810,8 +809,6 @@ impl GovernorPlan {
                 } => [current_city(*governor), None],
                 _ => [None, None],
             }
-        } else {
-            [None, None]
         }
         .map(|city| city.map(|city| (city, has_renewable_subsidizer(game, city))));
         let previous = peaceful_suzerains(game, hosts.into_iter().flatten(), game.turn);
@@ -827,7 +824,7 @@ impl GovernorPlan {
                     kind: kind.into(),
                     city: Some(city),
                     established_turn,
-                    stock_establishment: stock.then(StockGovernorEstablishment::default),
+                    stock_establishment: true.then(StockGovernorEstablishment::default),
                     ..Governor::default()
                 });
                 mark_owned_governor_city(game, actor, kind, city);
@@ -853,7 +850,7 @@ impl GovernorPlan {
         finish_action(rules, game, &mut events);
         let lost = lost_suzerainties(game, previous);
         expel_former_suzerains(rules, game, &lost, &mut events);
-        if stock {
+        {
             for host in hosts.into_iter().flatten() {
                 crate::environment::refresh_cardiff_power(rules, game, host);
             }
@@ -882,13 +879,13 @@ fn apply_assignment(
     if let Some(placement) = &destination {
         unassign_city_governor(game, actor, placement.city, kind);
     }
-    let stock = game.ruleset_id == crate::content::STOCK_RULESET_ID;
+
     let p = game.players.get_mut(actor).unwrap();
     let g = &mut p.governors[governor];
-    if stock {
+    {
         g.begin_tracking_stock_establishment(kind, game.turn);
     }
-    if let Some(old) = depart_governor(g, game.turn, stock).and_then(|id| game.cities.get_mut(id))
+    if let Some(old) = depart_governor(g, game.turn).and_then(|id| game.cities.get_mut(id))
         && old.owner == actor
     {
         old.governor = None;
@@ -936,7 +933,6 @@ pub(crate) fn neutralize_assigned_governor(
     kind: GovernorIdentity,
     turns: u32,
 ) -> bool {
-    let stock = game.ruleset_id == crate::content::STOCK_RULESET_ID;
     let Some(governor) = game
         .players
         .get_mut(actor)
@@ -944,13 +940,12 @@ pub(crate) fn neutralize_assigned_governor(
     else {
         return false;
     };
-    let lost_renewable_bonus = stock
-        && kind == GovernorKind::Reyna
+    let lost_renewable_bonus = kind == GovernorKind::Reyna
         && governor.is_established(game.turn)
         && governor
             .promotions
             .contains_id(Promotion::RenewableSubsidizer);
-    let Some(city) = depart_governor(governor, game.turn, stock) else {
+    let Some(city) = depart_governor(governor, game.turn) else {
         return false;
     };
     governor.established_turn = game.turn.saturating_add(turns);
@@ -978,9 +973,6 @@ pub(super) fn has_renewable_subsidizer(game: &Game, city: CityId) -> bool {
 }
 
 pub(crate) fn neutralizable_governor(game: &Game, city: CityId) -> Option<&Governor> {
-    if game.ruleset_id != crate::content::STOCK_RULESET_ID {
-        return established_governor(game, city);
-    }
     let owner = game.cities.get(city)?.owner;
     game.players
         .get(owner)?
@@ -991,9 +983,6 @@ pub(crate) fn neutralizable_governor(game: &Game, city: CityId) -> Option<&Gover
 
 /// Reconstruct the stock clock at the saved round when loading a deadline-based game.
 pub(crate) fn restore_legacy_stock_governor_establishment(game: &mut Game) {
-    if game.ruleset_id != crate::content::STOCK_RULESET_ID {
-        return;
-    }
     for (_, player) in game.players.iter_mut() {
         for governor in &mut player.governors {
             if let Some(kind) = governor.kind.known() {
@@ -1165,7 +1154,7 @@ pub fn city_yields(rules: &Ruleset, game: &Game, city: CityId) -> Yields {
 }
 /// Run once after ordinary city yields. Percentage effects include their own flat additions.
 pub fn modify_city_yields(rules: &Ruleset, game: &Game, city: CityId, base: Yields) -> Yields {
-    modify_city_yields_for_build(rules, game, city, base, false).0
+    modify_city_yields_for_build(rules, game, city, base).0
 }
 
 #[derive(Default)]
@@ -1179,7 +1168,6 @@ pub(crate) fn modify_city_yields_for_build(
     game: &Game,
     city: CityId,
     mut base: Yields,
-    stock: bool,
 ) -> (Yields, CityYieldAdjustments) {
     let Some(c) = game.cities.get(city) else {
         return (base, CityYieldAdjustments::default());
@@ -1205,15 +1193,11 @@ pub(crate) fn modify_city_yields_for_build(
                     | Production::District { .. }
                     | Production::Wonder { .. },
                 ),
-            ) => Some(if stock {
-                &mut adjustments.envoy_production
-            } else {
-                &mut base.production
-            }),
+            ) => Some(&mut adjustments.envoy_production),
             (
                 CityStateCategory::Industrial,
                 Some(Production::Repair(RepairTarget::Building { .. } | RepairTarget::Wonder(_))),
-            ) if stock => Some(&mut adjustments.envoy_production),
+            ) => Some(&mut adjustments.envoy_production),
             _ => None,
         };
         if let Some(field) = field {
@@ -1231,10 +1215,8 @@ pub(crate) fn modify_city_yields_for_build(
                 .filter(|p| p.owner == c.owner)
                 .count()
                 .min(15) as i32;
-            if stock {
+            {
                 adjustments.stock_research_percent.culture += n * 2;
-            } else {
-                base.culture = base.culture.saturating_add(percent(base.culture, n * 2));
             }
         }
     }
@@ -1248,12 +1230,9 @@ pub(crate) fn modify_city_yields_for_build(
                 if g.promotions.contains_id(Promotion::Researcher) {
                     base.science = base.science.saturating_add(pop);
                 }
-                if stock {
+                {
                     adjustments.stock_research_percent.culture += 15;
                     adjustments.stock_research_percent.science += 15;
-                } else {
-                    base.culture = base.culture.saturating_add(percent(base.culture, 15));
-                    base.science = base.science.saturating_add(percent(base.science, 15));
                 }
             }
             Some(GovernorKind::Moksha) => {
@@ -1337,10 +1316,6 @@ pub(crate) fn modify_city_yields_for_build(
     (base, adjustments)
 }
 
-fn percent(value: i32, percentage: i32) -> i32 {
-    (i64::from(value) * i64::from(percentage) / 100).clamp(i64::from(i32::MIN), i64::from(i32::MAX))
-        as i32
-}
 /// Extra cultural border growth, excluding the base 100 percent.
 pub fn border_growth_percent(game: &Game, city: CityId) -> i32 {
     if governor_has(game, city, GovernorKind::Reyna, None) {

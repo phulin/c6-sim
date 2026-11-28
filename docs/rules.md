@@ -1,6 +1,6 @@
 # Rules catalog
 
-The stock ruleset is assembled by [`content::stock_ruleset()`](../src/content.rs) from ordinary research and content definitions, civilization and leader data, and domain rules. `Ruleset::stock()` returns the same owned catalog. Construction needs no I/O or RNG. The CLI's `gs` and `standard` profile names select this catalog.
+The stock ruleset is assembled by [`content::stock_ruleset()`](../src/content.rs) from ordinary research and content definitions, civilization and leader data, and domain rules. `Ruleset::stock()` returns the same owned catalog. Construction needs no I/O or RNG.
 
 ## Definitions and effects
 

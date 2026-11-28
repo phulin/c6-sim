@@ -465,7 +465,7 @@ fn generate_continents(game: &mut Game) {
 }
 
 pub(crate) fn initialize_with_continent_stamps(
-    rules: &Ruleset,
+    _rules: &Ruleset,
     game: &mut Game,
     reserved: &BTreeSet<PlotId>,
     wonder_pool: Option<&BTreeSet<NaturalWonder>>,
@@ -522,7 +522,7 @@ pub(crate) fn initialize_with_continent_stamps(
                 .insert(stamp.id, stamp.name.into());
         }
     }
-    if rules.id == crate::content::STOCK_RULESET_ID {
+    {
         let city_states: Vec<_> = game
             .players
             .iter()
@@ -2319,7 +2319,7 @@ fn family<'a>(rules: &'a Ruleset, key: &'a str) -> &'a str {
 pub fn on_event(rules: &Ruleset, game: &mut Game, event: &crate::engine::GameEvent) {
     use crate::engine::GameEvent;
     let (actor, plot) = match event {
-        GameEvent::CityFounded { city, .. } if rules.id == crate::content::STOCK_RULESET_ID => {
+        GameEvent::CityFounded { city, .. } => {
             record_city_home_continent(game, *city);
             return;
         }

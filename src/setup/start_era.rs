@@ -89,12 +89,8 @@ impl StartEra {
         Self::starting_currency(rules, speed, self.profile().faith)
     }
 
-    fn starting_currency(rules: &Ruleset, speed: GameSpeed, amount: i32) -> i32 {
-        if rules.id == crate::content::STOCK_RULESET_ID {
-            amount * speed.percent() as i32 / 100
-        } else {
-            amount
-        }
+    fn starting_currency(_rules: &Ruleset, speed: GameSpeed, amount: i32) -> i32 {
+        amount * speed.percent() as i32 / 100
     }
 
     pub(crate) fn city(self, capital: bool) -> FoundingProfile {
@@ -396,11 +392,7 @@ pub(super) fn initialize_major(
     let profile = start.profile();
     let player = game.players.get_mut(actor).unwrap();
     player.era = player.era.max(start.era());
-    let stock = rules.id == crate::content::STOCK_RULESET_ID;
-    if !stock {
-        player.unassigned_envoys = profile.envoys;
-        player.governor_titles = profile.governor_titles;
-    }
+
     player.diplomatic_victory_points = profile.diplomatic_points;
     player.opening_traders = profile.traders;
     for kind in ResearchKind::ALL {
@@ -409,7 +401,7 @@ pub(super) fn initialize_major(
             .iter()
             .filter(|(key, def)| def.era < start.era() && key.as_str() != kind.repeatable_key())
         {
-            if kind.insert_completion(player, key) && stock && kind.is_civic() {
+            if kind.insert_completion(player, key) && kind.is_civic() {
                 crate::engine::apply_research_completion_reward(rules, player, kind, key);
             }
         }

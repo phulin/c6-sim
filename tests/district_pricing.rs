@@ -20,7 +20,6 @@ fn fixture() -> (Ruleset, Game, PlayerId, [CityId; 2]) {
 
 fn authored_rules() -> Ruleset {
     let mut rules = Ruleset::stock();
-    rules.id = "authored-district-pricing".into();
     rules
 }
 
@@ -1457,7 +1456,6 @@ fn preserve_contributes_and_thanh_does_not_during_executed_completion() {
 #[test]
 fn authored_city_transfer_preserves_the_lock_and_raze_refreshes_district_history() {
     let mut rules = Ruleset::stock();
-    rules.id = "authored-district-transfer".into();
     let (rules, mut game, actor, cities) = pricing_fixture_for(rules);
     // This secondary city was founded by a rival before its latest ownership changes.
     game.cities.get_mut(cities[1]).unwrap().founder = PlayerId(1);

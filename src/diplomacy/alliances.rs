@@ -8,7 +8,7 @@ use crate::{
 const RAW_POINT: u32 = 25;
 const LEVEL_TWO_EXPERIENCE: u32 = 8000;
 const LEVEL_THREE_EXPERIENCE: u32 = 24000;
-const STANDARD_EUREKA_INTERVAL: u64 = 30;
+
 const CRITICAL_ALLIANCE_TECHNOLOGIES: &[&str] = &[
     "rocketry",
     "nuclear_fission",
@@ -121,9 +121,6 @@ fn standard_thresholds() -> [u32; 2] {
 }
 
 fn level_thresholds(game: &Game) -> [u32; 2] {
-    if game.ruleset_id != crate::content::STOCK_RULESET_ID {
-        return standard_thresholds();
-    }
     let speed = u64::from(crate::environment::speed_percent(game));
     standard_thresholds().map(|points| {
         let raw = u64::from(points / RAW_POINT) * speed / 100;
@@ -266,11 +263,7 @@ impl AllianceRenewal {
 
 /// Eligible Research Alliance rounds per Eureka opportunity at the saved Game Speed.
 pub fn research_alliance_eureka_interval(game: &Game) -> u32 {
-    if game.ruleset_id == crate::content::STOCK_RULESET_ID {
-        return stock_alliance_duration(game);
-    }
-    let speed = u64::from(crate::environment::speed_percent(game));
-    (STANDARD_EUREKA_INTERVAL * speed / 100).max(1) as u32
+    stock_alliance_duration(game)
 }
 
 pub fn alliance(game: &Game, a: PlayerId, b: PlayerId) -> Option<&Alliance> {
@@ -377,7 +370,7 @@ pub fn alliance_science_percent(game: &Game, actor: PlayerId) -> i32 {
         return 0;
     };
     let selected = p.research.selected.as_deref();
-    let stock = game.ruleset_id == crate::content::STOCK_RULESET_ID;
+
     if game.systems.diplomacy.alliances.values().any(|a| {
         a.active(game)
             && a.kind == AllianceKind::Research
@@ -386,7 +379,7 @@ pub fn alliance_science_percent(game: &Game, actor: PlayerId) -> i32 {
                 .and_then(|id| game.players.get(id))
                 .is_some_and(|q| {
                     let partner_selected = q.research.selected.as_deref();
-                    (selected == partner_selected && (stock || selected.is_some()))
+                    (selected == partner_selected)
                         || selected.is_some_and(|t| q.technologies.contains(t))
                         || partner_selected.is_some_and(|t| p.technologies.contains(t))
                 })
@@ -490,28 +483,6 @@ pub fn alliance_religious_faith(game: &Game, actor: PlayerId) -> i32 {
         })
         .sum()
 }
-fn authored_alliance_points(rules: &Ruleset, game: &Game, a: &Alliance) -> u32 {
-    let mut xp = 100;
-    for (from, to) in [(a.a, a.b), (a.b, a.a)] {
-        if game.trade_routes.iter().any(|(_, r)| {
-            r.owner == from
-                && game
-                    .cities
-                    .get(r.destination)
-                    .is_some_and(|c| c.owner == to)
-        }) {
-            xp += 25 * crate::civilization::complete::alliance_experience_percent(game, a.a, a.b)
-                / 100;
-        }
-        xp += crate::ordinary_content::alliance_points_per_turn(rules, game, from);
-        xp += crate::government::abilities(rules, game, from).map_or(0, |a| a.alliance_points);
-    }
-    xp +=
-        crate::civilization::complete::alliance_common_war_experience(rules, game, a.a, a.b) as i32;
-    xp += (ibrahim_alliance_experience(game, a.a, a.b)
-        + ibrahim_alliance_experience(game, a.b, a.a)) as i32;
-    xp as u32
-}
 
 fn stock_alliance_points(rules: &Ruleset, game: &Game, a: &Alliance) -> u32 {
     let partners = [a.a, a.b];
@@ -587,21 +558,18 @@ fn grant_stock_alliance_eurekas(rules: &Ruleset, game: &mut Game, alliance: &All
 pub(super) fn advance_alliances(rules: &Ruleset, game: &mut Game) {
     let keys: Vec<_> = game.systems.diplomacy.alliances.keys().copied().collect();
     let eureka_interval = research_alliance_eureka_interval(game);
-    let stock = rules.id == crate::content::STOCK_RULESET_ID;
+
     for key in keys {
         let mut a = game.systems.diplomacy.alliances[&key].clone();
-        if stock
-            && [a.a, a.b].into_iter().any(|id| {
-                game.players
-                    .get(id)
-                    .is_none_or(|p| p.kind != PlayerKind::Major)
-            })
-        {
+        if [a.a, a.b].into_iter().any(|id| {
+            game.players
+                .get(id)
+                .is_none_or(|p| p.kind != PlayerKind::Major)
+        }) {
             continue;
         }
         let active = a.active(game);
-        let expires_this_round = stock
-            && a.until == game.turn
+        let expires_this_round = a.until == game.turn
             && a.partners_at_peace(game)
             && game
                 .systems
@@ -618,19 +586,13 @@ pub(super) fn advance_alliances(rules: &Ruleset, game: &mut Game) {
             }
             continue;
         }
-        let declared = stock
-            .then(|| stock_alliance_declaration(game, key, &a))
-            .flatten()
-            .map(StockAllianceDeclaration::declared_turn);
+        let declared =
+            stock_alliance_declaration(game, key, &a).map(StockAllianceDeclaration::declared_turn);
         if declared == Some(game.turn) {
             continue;
         }
         let old = a.level_at(game);
-        let points = if stock {
-            stock_alliance_points(rules, game, &a)
-        } else {
-            authored_alliance_points(rules, game, &a)
-        };
+        let points = { stock_alliance_points(rules, game, &a) };
         a.experience = a.experience.saturating_add(points);
         let level = a.level_at(game);
         if old < 2 && level >= 2 {
@@ -659,7 +621,7 @@ pub(super) fn advance_alliances(rules: &Ruleset, game: &mut Game) {
                     false
                 }
             };
-            if due && stock {
+            if due {
                 grant_stock_alliance_eurekas(rules, game, &a);
             } else if due {
                 for (from, to) in [(a.a, a.b), (a.b, a.a)] {

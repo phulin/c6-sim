@@ -1,5 +1,5 @@
 use super::{decision::Facts, *};
-use crate::{MovementPoints, content::STOCK_RULESET_ID, engine::workers};
+use crate::{MovementPoints, engine::workers};
 
 pub(crate) struct Plan {
     unit: UnitId,
@@ -15,19 +15,12 @@ enum ChargeUse {
 }
 
 pub(super) fn allows(rules: &Ruleset, facts: Facts<'_>, id: UnitId) -> bool {
-    if rules.id == STOCK_RULESET_ID {
+    {
         return facts
             .owned_unit(id)
             .is_some_and(|unit| facts.visible_plots().contains(&unit.plot))
             && stock_unit(rules, facts, id).is_ok();
     }
-    facts.owned_unit(id).is_some_and(|unit| {
-        unit.hp > 0
-            && authored_ready(rules, facts.game, id, unit)
-            && facts
-                .visible_tile(unit.plot)
-                .is_some_and(|tile| tile.owner == Some(facts.actor))
-    })
 }
 
 fn stock_unit<'a>(rules: &Ruleset, facts: Facts<'a>, id: UnitId) -> Result<&'a Unit, &'static str> {
@@ -61,15 +54,6 @@ fn stock_unit<'a>(rules: &Ruleset, facts: Facts<'a>, id: UnitId) -> Result<&'a U
     Ok(unit)
 }
 
-fn authored_ready(rules: &Ruleset, game: &Game, id: UnitId, unit: &Unit) -> bool {
-    !unit.movement.is_empty()
-        && unit.charges > 0
-        && !crate::trade::is_active_trader(game, id)
-        && workers::capabilities(rules, unit).clean_fallout
-        && (game.systems.air.fallout.contains_key(&unit.plot)
-            || crate::environment::has_fallout(game, unit.plot))
-}
-
 pub(crate) fn prepare(
     rules: &Ruleset,
     game: &Game,
@@ -79,7 +63,7 @@ pub(crate) fn prepare(
     let facts = Facts::borrowed(game, actor, false)
         .filter(|facts| facts.alive())
         .ok_or("unknown or eliminated player")?;
-    let (unit, charge_use) = if rules.id == STOCK_RULESET_ID {
+    let (unit, charge_use) = {
         let unit = stock_unit(rules, facts, id)?;
         let charge_use = if unit.charges > 1 {
             ChargeUse::SpendMovement
@@ -93,18 +77,6 @@ pub(crate) fn prepare(
             }
         };
         (unit, charge_use)
-    } else {
-        let unit = game.units.get(id).ok_or("missing cleanup unit")?;
-        if unit.owner != actor
-            || !authored_ready(rules, game, id, unit)
-            || !game
-                .board
-                .get(unit.plot)
-                .is_some_and(|tile| tile.owner == Some(actor))
-        {
-            return Err("cleanup requires charged capable worker on owned fallout".into());
-        }
-        (unit, ChargeUse::Authored)
     };
     Ok(Plan {
         unit: id,

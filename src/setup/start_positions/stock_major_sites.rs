@@ -237,7 +237,7 @@ mod tests {
         let mut board = Board::new(config.width, config.height, true, Plot::default());
         let mut rng = Rng::stock_gameplay(config.map_seed.unwrap());
         let (map, placed) =
-            generate_stock_map_with_resources(&mut board, &config, true, None, &mut rng).unwrap();
+            generate_stock_map_with_resources(&mut board, &config, None, &mut rng).unwrap();
         assert!(placed);
         assert_eq!(rng.state, 0x423c8e4e);
         let wonders = map.geography.unwrap().natural_wonders.unwrap();
@@ -295,8 +295,7 @@ mod tests {
         let seed = config.map_seed.unwrap();
         let mut map_rand = Rng::stock_gameplay(seed);
         let (map, stock_resources) =
-            generate_stock_map_with_resources(&mut board, &config, true, None, &mut map_rand)
-                .unwrap();
+            generate_stock_map_with_resources(&mut board, &config, None, &mut map_rand).unwrap();
         assert!(stock_resources);
 
         let mut expected_rng = Rng::stock_gameplay(seed);

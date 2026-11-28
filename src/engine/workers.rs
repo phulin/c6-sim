@@ -278,8 +278,12 @@ impl ImprovementSite<'_> {
         let improvement = kind.as_str();
         let tile = self.tile;
         let resource = self.resource;
-        if !civilization::content_available(rules, self.player, ContentKind::Improvement, improvement)
-            || !requirements(self.player, &definition.requirements, has_resource)
+        if !civilization::content_available(
+            rules,
+            self.player,
+            ContentKind::Improvement,
+            improvement,
+        ) || !requirements(self.player, &definition.requirements, has_resource)
         {
             return Err("improvement unavailable or prerequisites missing");
         }
@@ -308,7 +312,8 @@ impl ImprovementSite<'_> {
         {
             return Err("improvement requires hills");
         }
-        if !definition.valid_terrains.is_empty() && !definition.valid_terrains.contains(&tile.terrain)
+        if !definition.valid_terrains.is_empty()
+            && !definition.valid_terrains.contains(&tile.terrain)
         {
             return Err("invalid improvement terrain");
         }
@@ -319,8 +324,14 @@ impl ImprovementSite<'_> {
             return Err("improvement requires matching resource");
         }
         // Placement may depend on a hidden blocker. Keep the rejection local.
-        placement_truth_for(rules, self.game, self.actor, self.target, (kind, definition))
-            .map_err(|_| "improvement placement permission unavailable")
+        placement_truth_for(
+            rules,
+            self.game,
+            self.actor,
+            self.target,
+            (kind, definition),
+        )
+        .map_err(|_| "improvement placement permission unavailable")
     }
 }
 
@@ -462,7 +473,7 @@ fn assess_core<'a>(
         }
         Work::Repair => unreachable!("repair has its own prerequisites"),
         Work::Clear => {
-            if super::harvest::uses_stock_credits(rules) {
+            {
                 if tile.improvement.is_some() {
                     return Err("feature removal needs an unimproved plot");
                 }
@@ -897,7 +908,10 @@ impl Plan {
                 );
                 crate::tactics::grant_built_improvement_fortification(rules, game, plot);
                 crate::npc::city_state_improvements::constructed_improvement(
-                    game, actor, plot, improvement.as_str(),
+                    game,
+                    actor,
+                    plot,
+                    improvement.as_str(),
                 );
             }
             Self::Repair { unit, plot } => {
@@ -912,44 +926,17 @@ impl Plan {
                 removal,
             } => {
                 let owner = game.board.get(plot).unwrap().owner;
-                let stock = super::harvest::uses_stock_credits(rules);
-                let city = if stock {
-                    super::harvest::recipient(game, actor, plot, owner)
-                } else {
-                    game.cities.iter().find_map(|(id, city)| {
-                        (city.owner == actor && city.territory.contains(&plot)).then_some(id)
-                    })
-                };
+
+                let city = { super::harvest::recipient(game, actor, plot, owner) };
                 let food = super::harvest::scaled_credit(rules, game, actor, city, removal.food);
                 let production =
                     super::harvest::scaled_credit(rules, game, actor, city, removal.production);
-                let gold = if stock || city.is_some() {
-                    crate::congress::feature_clear_gold(game, feature, food, production)
-                } else {
-                    0
-                };
-                let authored_production = if stock {
-                    None
-                } else {
-                    city.filter(|_| production > 0).map(|city| {
-                        super::harvest::Credit::quote(
-                            rules,
-                            game,
-                            city,
-                            crate::rules::HarvestYield::Production,
-                            production,
-                        )
-                    })
-                };
+                let gold = { crate::congress::feature_clear_gold(game, feature, food, production) };
                 crate::vegetation::set_feature(game, plot, None);
                 // The Builder operation reports a second removal after the plot setter.
                 crate::environment::record_removed_feature(game, owner);
-                if !stock {
-                    super::actions::consume_charge(rules, game, unit);
-                    super::harvest::credit_gold(rules, game, actor, gold);
-                }
                 if let Some(city) = city {
-                    let production = if stock && production > 0 {
+                    let production = if production > 0 {
                         Some(super::harvest::Credit::quote(
                             rules,
                             game,
@@ -958,7 +945,7 @@ impl Plan {
                             production,
                         ))
                     } else {
-                        authored_production
+                        None
                     };
                     let food = (food > 0).then(|| {
                         super::harvest::Credit::quote(
@@ -969,21 +956,12 @@ impl Plan {
                             food,
                         )
                     });
-                    let credits = if stock {
-                        [production, food]
-                    } else {
-                        [food, production]
-                    };
+                    let credits = [production, food];
                     for credit in credits.into_iter().flatten() {
                         super::harvest::credit_yield(rules, game, actor, city, credit, events);
                     }
-                    if !crate::city_economy::uses_stored_workforce(rules)
-                        && (removal.food > 0 || removal.production > 0)
-                    {
-                        crate::city_economy::assign_citizens(rules, game, city);
-                    }
                 }
-                if stock {
+                {
                     super::harvest::credit_gold(rules, game, actor, gold);
                     super::actions::consume_charge(rules, game, unit);
                 }

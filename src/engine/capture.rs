@@ -54,10 +54,9 @@ pub(crate) fn prepare(
             if state.founder == actor || before_occupation == actor {
                 return Err("city disposition unavailable".into());
             }
-            if rules.id == crate::content::STOCK_RULESET_ID
-                && [state.founder, before_occupation]
-                    .into_iter()
-                    .any(|owner| crate::diplomacy::alliance(game, actor, owner).is_some())
+            if [state.founder, before_occupation]
+                .into_iter()
+                .any(|owner| crate::diplomacy::alliance(game, actor, owner).is_some())
             {
                 return Err(
                     "cannot raze a city whose founder or owner before occupation is an ally".into(),
@@ -106,9 +105,7 @@ impl Plan {
                 state.occupied = false;
                 state.liberator = Some(actor);
                 state.set_loyalty(100);
-                if rules.id != crate::content::STOCK_RULESET_ID
-                    || game.players.get(founder).unwrap().kind != PlayerKind::CityState
-                {
+                if game.players.get(founder).unwrap().kind != PlayerKind::CityState {
                     crate::diplomacy::peace_after_liberation(game, actor, founder);
                 }
                 super::emit_game_event(game, super::GameEvent::CityLiberated { actor, city });

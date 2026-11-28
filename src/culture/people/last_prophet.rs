@@ -1,18 +1,17 @@
 use super::*;
 use crate::civilization::traits::{self, Trait};
-use crate::content::STOCK_RULESET_ID;
+
 #[cfg(test)]
 use crate::culture::roster::stock_timeline_definitions;
 use crate::culture::roster::stock_timeline_ids;
 use crate::model::DistrictKind;
 
 pub(crate) fn check_last_prophet(rules: &Ruleset, game: &mut Game) {
-    if rules.id != STOCK_RULESET_ID
-        || !game
-            .systems
-            .culture
-            .people_effects
-            .stock_timeline_initialized
+    if !game
+        .systems
+        .culture
+        .people_effects
+        .stock_timeline_initialized
     {
         return;
     }

@@ -157,21 +157,15 @@ pub(super) fn symbol_is_claimed(game: &Game, symbol: ReligionSymbol) -> bool {
         .any(|&founded| founded == symbol)
 }
 
-pub(super) fn available_symbols(rules: &Ruleset, game: &Game) -> Vec<ReligionSymbol> {
-    if rules.id != crate::content::STOCK_RULESET_ID {
-        return Vec::new();
-    }
+pub(super) fn available_symbols(_rules: &Ruleset, game: &Game) -> Vec<ReligionSymbol> {
     ReligionSymbol::ALL
         .into_iter()
         .filter(|&symbol| !symbol_is_claimed(game, symbol))
         .collect()
 }
 
-pub(super) fn validate_symbols(rules: &Ruleset, game: &Game) -> Result<(), String> {
+pub(super) fn validate_symbols(_rules: &Ruleset, game: &Game) -> Result<(), String> {
     let symbols = &game.systems.religion.religion_symbols;
-    if !symbols.is_empty() && rules.id != crate::content::STOCK_RULESET_ID {
-        return Err("religion symbols require the stock ruleset".into());
-    }
     let mut claimed = BTreeSet::new();
     for (&religion, &symbol) in symbols {
         let founded = game

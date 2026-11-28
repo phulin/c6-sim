@@ -1,11 +1,10 @@
 use super::dominance::settle_stock_dominance;
 use super::people::stock_submerged_coast;
 use super::tourism::{
-    TOURISM_REMAINDER_SCALE, accrue_precise_tourism_batch, eligible_rival, living_major,
-    tourism_pressure,
+    TOURISM_REMAINDER_SCALE, accrue_precise_tourism_batch, living_major, tourism_pressure,
 };
 use super::*;
-use crate::content::STOCK_RULESET_ID;
+#[cfg(test)]
 use crate::model::DistrictKind;
 
 /// Run the Culture turn hooks for standalone callers.
@@ -20,7 +19,7 @@ pub fn on_player_turn(rules: &Ruleset, game: &mut Game, actor: PlayerId) -> Vec<
 pub(crate) fn settle_great_people_conversion(rules: &Ruleset, game: &mut Game, actor: PlayerId) {
     let faith = unused_great_people_faith(rules, game, actor);
     if let Some(player) = game.players.get_mut(actor) {
-        player.add_generated_faith(&rules.id, faith);
+        player.add_generated_faith(faith);
     }
 }
 
@@ -59,13 +58,10 @@ pub(crate) fn settle_great_people_points(rules: &Ruleset, game: &mut Game, actor
 
 pub(crate) fn settle_end_turn(rules: &Ruleset, game: &mut Game, actor: PlayerId) {
     crate::culture::turn_upkeep(rules, game, actor);
-    if rules.id != STOCK_RULESET_ID {
-        settle_recurring_tourism(rules, game, actor);
-    }
 }
 
 pub(crate) fn settle_stock_tourism(rules: &Ruleset, game: &mut Game, actor: PlayerId) {
-    if rules.id == STOCK_RULESET_ID && living_major(game, actor) {
+    if living_major(game, actor) {
         settle_recurring_tourism(rules, game, actor);
         settle_stock_dominance(game, actor);
     }
@@ -79,19 +75,13 @@ fn settle_recurring_tourism(rules: &Ruleset, game: &mut Game, actor: PlayerId) {
     else {
         return;
     };
-    let stock = rules.id == STOCK_RULESET_ID;
+
     let sources = std::cell::OnceCell::new();
     let targets: Vec<_> = p
         .met
         .iter()
         .copied()
-        .filter(|&target| {
-            if stock {
-                target != actor && living_major(game, target)
-            } else {
-                eligible_rival(game, actor, target)
-            }
-        })
+        .filter(|&target| target != actor && living_major(game, target))
         .map(|target| {
             let pressure = tourism_pressure(rules, game, actor, target, &sources, true);
             (target, pressure)

@@ -176,7 +176,6 @@ fn origins_share_one_evaluator_with_additive_stack_and_one_rounding() {
 #[test]
 fn authored_numeric_unit_rates_match_breakdowns_with_signed_and_wide_totals() {
     let (mut rules, mut game, city) = fixture(Ruleset::stock());
-    rules.id = "authored_production_rates".into();
     let player = game.players.get_mut(game.active_player).unwrap();
     player
         .civics

@@ -252,19 +252,6 @@ pub(crate) fn modifiers(game: &Game, actor: PlayerId) -> Modifiers {
     }
 }
 
-/// A national recurring yield factor with deterministic hundredths rounding.
-pub(crate) fn recurring_income(value: i64, percent: i32) -> i64 {
-    value.saturating_mul(100 + i64::from(percent)) / 100
-}
-
-pub(crate) fn add_recurring_income(balance: i32, city: i32, policy: i32, percent: i32) -> i32 {
-    if percent == 0 {
-        return balance.saturating_add(city).saturating_add(policy);
-    }
-    let income = recurring_income(i64::from(city) + i64::from(policy), percent);
-    (i64::from(balance) + income).clamp(i64::from(i32::MIN), i64::from(i32::MAX)) as i32
-}
-
 pub(crate) fn camp_gold(game: &Game, actor: PlayerId) -> i32 {
     let gold = match major_level(game, actor)
         .filter(|settings| settings.human_player == actor)

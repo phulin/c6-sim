@@ -65,12 +65,8 @@ pub(crate) fn unit_order_stock_factor(
         .map(|total| total.stock_factor())
 }
 
-fn rate(rules: &Ruleset, total: &RateTotal) -> WorkRate {
-    if rules.id == crate::content::STOCK_RULESET_ID {
-        WorkRate::Stock(total.stock_factor())
-    } else {
-        WorkRate::Authored(total.percent)
-    }
+fn rate(_rules: &Ruleset, total: &RateTotal) -> WorkRate {
+    WorkRate(total.stock_factor())
 }
 
 pub fn unit_order_production_breakdown(

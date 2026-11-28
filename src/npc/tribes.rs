@@ -684,7 +684,7 @@ mod tests {
         [One, Two, Three, Four, Five, Six, Seven, Eight];
 
     #[test]
-    fn cleared_names_survive_save_and_authored_placement_has_no_name_draw() {
+    fn cleared_names_survive_save_and_scripted_placement_has_no_name_draw() {
         let (_, mut game, _) = fixture(32, 1, false);
         let home = PlotId(3);
         let kind = CampKind::Land;

@@ -8,12 +8,11 @@ use crate::{
 };
 
 pub(crate) fn enabled(rules: &Ruleset, unit: &Unit) -> bool {
-    rules.id == crate::content::STOCK_RULESET_ID
-        && (unit.kind == "spec_ops"
-            || rules
-                .units
-                .get_kind(&unit.kind)
-                .is_some_and(ordinary_aircraft))
+    unit.kind == "spec_ops"
+        || rules
+            .units
+            .get_kind(&unit.kind)
+            .is_some_and(ordinary_aircraft)
 }
 
 fn ordinary_aircraft(definition: &crate::rules::UnitDef) -> bool {

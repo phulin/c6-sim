@@ -128,7 +128,6 @@ fn city_state_loyalty_uses_the_largest_living_effective_envoy_delegation() {
         .insert(city_state, 40);
     sim.game.diplomacy.relation_mut(free, city_state).at_war = true;
     assert_eq!(envoys(&sim), 80);
-    std::sync::Arc::make_mut(&mut sim.rules).id = "authored".into();
     assert_eq!(envoys(&sim), 0);
     assert_eq!(
         diplomacy::loyalty_breakdown(&sim.rules, &sim.game, city).city_state,
@@ -778,7 +777,6 @@ fn stock_revolt_breaks_combat_ties_in_definition_order_after_trainability() {
 fn authored_revolt_uses_owned_land_and_allows_fewer_defenders() {
     for terrain in [Terrain::Grassland, Terrain::Mountain] {
         let (mut sim, city) = pressured_city();
-        std::sync::Arc::make_mut(&mut sim.rules).id = "authored".into();
         let center = sim.game.cities.get(city).unwrap().plot;
         let coastal = PlotId(38);
         let last = PlotId(55);

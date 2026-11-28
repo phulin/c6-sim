@@ -3,11 +3,9 @@ use crate::{
     civilization::{ContentKind, infrastructure, owns},
     ids::*,
     model::*,
-    production::ProductionInvestment,
     rules::Ruleset,
 };
 use std::{
-    borrow::Cow,
     collections::{BTreeMap, BTreeSet},
     sync::OnceLock,
 };
@@ -88,7 +86,6 @@ struct ValidatedTransfer<'a> {
     city: CityId,
     removed: Vec<(DistrictId, &'a District)>,
     sites: Vec<ValidatedSite<'a>>,
-    items: Vec<(&'a ProductionInvestment, Cow<'a, Production>)>,
 }
 
 impl ValidatedTransfer<'_> {
@@ -109,17 +106,6 @@ impl ValidatedTransfer<'_> {
                         .collect(),
                 })
                 .collect(),
-            items: self
-                .items
-                .into_iter()
-                .map(|(entry, item)| {
-                    let mut retained = entry.clone();
-                    if let Cow::Owned(item) = item {
-                        retained.item = item;
-                    }
-                    retained
-                })
-                .collect(),
         }
     }
 }
@@ -133,7 +119,6 @@ pub(crate) struct Plan {
     city: CityId,
     removed: Vec<DistrictId>,
     sites: Vec<Site>,
-    items: Vec<ProductionInvestment>,
 }
 /// Snapshot/configuration and EndTurn admission boundary for automatic rebellion.
 /// Caller has validated the replacement graph once; no mutation or Game clone.
@@ -241,7 +226,7 @@ fn validate_city<'a>(
     recipient: &Recipient<'a>,
 ) -> Result<ValidatedTransfer<'a>, String> {
     let state = game.cities.get(city).ok_or("unknown transfer city")?;
-    let stock = rules.id == crate::content::STOCK_RULESET_ID;
+
     let mut removed = vec![];
     let mut sites = vec![];
     for &id in &state.districts {
@@ -249,7 +234,7 @@ fn validate_city<'a>(
         if district.city != city {
             return Err("transfer district belongs to another city".into());
         }
-        if stock && !crate::production::district_completed(district) {
+        if !crate::production::district_completed(district) {
             removed.push((id, district));
             continue;
         }
@@ -293,75 +278,6 @@ fn validate_city<'a>(
             buildings_by_target,
         });
     }
-    let investments = if stock {
-        &[]
-    } else {
-        state.production_bank.investments.as_slice()
-    };
-    // Authored linked reservations carry their own side kinds. Changing them
-    // requires migrating the whole Canal plan.
-    if investments.iter().any(|entry| {
-        matches!(&entry.item,
-        Production::Wonder { layout: WonderLayout::Canal(plan), .. }
-        if plan.districts.iter().any(|side| {
-            removed.iter().any(|(_, district)| district.plot == side.plot)
-                || sites.iter().any(|site|
-                    site.district.plot == side.plot && site.district.kind != site.kind)
-        }))
-    }) {
-        return Err("unsupported captured normalization of linked reserved districts".into());
-    }
-    // Reuse exactly the ordinary removal owner's direct-site predicate. All
-    // branches with indirect linked-side deletion were rejected above.
-    let survives = |item: &Production| {
-        !removed.iter().any(|(id, district)| {
-            crate::production::district_order_removed(rules, *id, district, item)
-        })
-    };
-    let mut items = vec![];
-    for entry in investments {
-        if !survives(&entry.item) {
-            continue;
-        }
-        let mut item = Cow::Borrowed(&entry.item);
-        match &entry.item {
-            Production::District { kind, plot, layout } => {
-                let (replacement, _) =
-                    recipient_kind(rules, recipient, ContentKind::District, kind.as_str())?;
-                if kind.as_str() != replacement {
-                    item = Cow::Owned(Production::District {
-                        kind: game.district_kind_for_key(replacement),
-                        plot: *plot,
-                        layout: layout.clone(),
-                    });
-                }
-            }
-            Production::Building(key) => {
-                let (replacement, _) =
-                    recipient_kind(rules, recipient, ContentKind::Building, key)?;
-                if key.as_str() != replacement {
-                    item = Cow::Owned(Production::Building(
-                        game.building_kind_for_key(replacement),
-                    ));
-                }
-            }
-            Production::Repair(crate::tactics::RepairTarget::Building { building, district }) => {
-                let (replacement, _) =
-                    recipient_kind(rules, recipient, ContentKind::Building, building)?;
-                if building != replacement {
-                    item = Cow::Owned(Production::Repair(crate::tactics::RepairTarget::Building {
-                        district: *district,
-                        building: replacement.into(),
-                    }));
-                }
-            }
-            _ => {}
-        }
-        if items.iter().any(|(_, previous)| previous == &item) {
-            return Err("captured production investment rekey collision".into());
-        }
-        items.push((entry, item));
-    }
     crate::culture::preflight_captured_works(
         game,
         city,
@@ -383,7 +299,6 @@ fn validate_city<'a>(
         city,
         removed,
         sites,
-        items,
     })
 }
 pub(crate) fn apply(rules: &Ruleset, game: &mut Game, plan: Plan) -> BTreeMap<String, String> {
@@ -404,6 +319,6 @@ pub(crate) fn apply(rules: &Ruleset, game: &mut Game, plan: Plan) -> BTreeMap<St
     let state = game.cities.get_mut(plan.city).unwrap();
     // This is the complete preflighted surviving bank, with original receipts,
     // start turns and work. No zip/truncation or collision-merging can occur.
-    state.production_bank.investments = plan.items;
+    state.production_bank.investments.clear();
     building_keys
 }

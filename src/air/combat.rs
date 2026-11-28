@@ -11,10 +11,6 @@ use crate::tactics::{
     stock_raw_combat_strengths,
 };
 
-pub(super) fn stock_conventional(rules: &Ruleset) -> bool {
-    rules.id == crate::content::STOCK_RULESET_ID
-}
-
 pub(super) fn stock_can_attack_owner(facts: Facts<'_>, owner: PlayerId) -> bool {
     let Facts { game, actor, .. } = facts;
     let Some(defender) = game.players.get(owner).filter(|player| player.alive) else {
@@ -90,43 +86,6 @@ pub fn ranged_target_allowed(rules: &Ruleset, game: &Game, target: UnitId) -> bo
                 && !protected_patrol(game, v.plot)))
 }
 
-pub(super) fn strike_target_allowed(
-    rules: &Ruleset,
-    game: &Game,
-    actor: PlayerId,
-    attacker: UnitId,
-    target: UnitId,
-) -> bool {
-    let Some(v) = game.units.get(target) else {
-        return false;
-    };
-    if crate::fortifications::protects(game, v.owner, v.plot) {
-        return false;
-    }
-    let fighter = required_unit_definition(rules, &game.units.get(attacker).unwrap().kind).class
-        == UnitClass::AirFighter;
-    let d = required_unit_definition(rules, &v.kind);
-    if matches!(d.class, UnitClass::Civilian | UnitClass::Religious) {
-        return false;
-    }
-    if d.domain == Domain::Air {
-        return can_strike_air(rules, game, attacker)
-            && game
-                .systems
-                .air
-                .aircraft
-                .get(&target)
-                .is_some_and(|a| a.patrol.is_some())
-            && !protected_patrol(game, v.plot);
-    }
-    // Visible patrols are the fighter's target; concealed units cannot affect admission.
-    !fighter
-        || !game.systems.air.aircraft.iter().any(|(id, a)| {
-            a.patrol == Some(v.plot)
-                && game.units.get(*id).is_some_and(|u| u.owner == v.owner)
-                && crate::visibility::unit_visible(rules, game, actor, *id)
-        })
-}
 /// Disclosed strike admission for one owned aircraft.
 pub(super) struct StrikeQuery<'a, 'r> {
     rules: &'r Ruleset,
@@ -146,17 +105,7 @@ enum StockSelection {
 
 impl<'a, 'r> StrikeQuery<'a, 'r> {
     pub fn new(rules: &'r Ruleset, facts: Facts<'a>, id: UnitId) -> Result<Self, String> {
-        let stock = stock_conventional(rules);
-        let attacker = if stock {
-            ready_for_air_attack(rules, facts.game, facts.actor, id)?
-        } else {
-            facts
-                .owned_unit(id)
-                .filter(|unit| {
-                    unit.hp > 0 && !unit.movement.is_empty() && facts.aircraft(id).is_some()
-                })
-                .ok_or("aircraft not ready")?
-        };
+        let attacker = { ready_for_air_attack(rules, facts.game, facts.actor, id)? };
         if attacker.attacks_remaining == 0 {
             return Err("aircraft has no attacks remaining".into());
         }
@@ -171,8 +120,9 @@ impl<'a, 'r> StrikeQuery<'a, 'r> {
             attacker,
             range: facts.range(rules, id, definition.range),
             fighter: definition.class == UnitClass::AirFighter,
-            stock_stats: stock
-                .then(|| stock_raw_combat_strengths(rules, facts.game, id, attacker, definition)),
+            stock_stats: Some(stock_raw_combat_strengths(
+                rules, facts.game, id, attacker, definition,
+            )),
         })
     }
 
@@ -612,20 +562,6 @@ pub(super) fn stock_missile_defense_strength(
         + crate::tactics::plot_defense(game, target)
         + crate::tactics::fortification_bonus(rules, game, id);
     with_injury(rules, game, id, strength.into(), 0)
-}
-
-pub(super) fn strike_defense(rules: &Ruleset, game: &Game, id: UnitId) -> i32 {
-    let unit = game.units.get(id).unwrap();
-    let definition = required_unit_definition(rules, &unit.kind);
-    if can_intercept_with_aa(rules, unit) {
-        return aa_base(rules, game, id) + aa_support(rules, game, id, unit.plot);
-    }
-    let defense = crate::query::unit_defensive_strength(rules, game, id).unwrap();
-    if unit.embarked && definition.domain == Domain::Land {
-        defense
-    } else {
-        defense.max(10)
-    }
 }
 
 fn can_intercept_with_aa(rules: &Ruleset, unit: &Unit) -> bool {
@@ -1300,63 +1236,7 @@ fn encounter(rules: &Ruleset, game: &mut Game, encounter: Encounter, trace: &mut
         }
     }
 }
-pub(super) fn dogfight(
-    rules: &Ruleset,
-    game: &mut Game,
-    attacker: UnitId,
-    defender: UnitId,
-    initiated: bool,
-    trace: &mut Vec<String>,
-) {
-    if !game.units.contains(defender) {
-        return;
-    }
-    let owner = game.units.get(defender).unwrap().owner;
-    research_boosts::record(
-        game,
-        owner,
-        ResearchEvent::Occurred(Historical::AircraftUsedInCombat),
-    );
-    let attack = strength(
-        rules,
-        game,
-        attacker,
-        defender,
-        AttackMethod::AirInterception,
-        true,
-        false,
-    );
-    let defense = strength(
-        rules,
-        game,
-        defender,
-        attacker,
-        AttackMethod::AirInterception,
-        false,
-        false,
-    );
-    let defense = defense
-        + adjacent_support(
-            game,
-            defender,
-            game.units.get(defender).unwrap().plot,
-            |id, unit| fighter_on_patrol(rules, game, id, unit),
-        );
-    encounter(
-        rules,
-        game,
-        Encounter {
-            attacker,
-            defender,
-            attack,
-            defense,
-            fighter: true,
-            initiated,
-            main_combatants: Some((attacker, defender)),
-        },
-        trace,
-    );
-}
+
 #[derive(Default)]
 pub(super) struct Interception {
     pub fighter: bool,

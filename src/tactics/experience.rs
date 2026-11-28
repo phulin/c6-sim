@@ -101,9 +101,6 @@ pub(crate) fn award_experience_to_next_promotion(rules: &Ruleset, game: &mut Gam
 
 /// A unit's starting promotion ability and the Level 3 Military Alliance share this XP interval.
 pub(crate) fn award_stock_unit_creation_experience(rules: &Ruleset, game: &mut Game, id: UnitId) {
-    if rules.id != crate::content::STOCK_RULESET_ID {
-        return;
-    }
     let unit = game
         .units
         .get(id)
@@ -342,7 +339,7 @@ fn general_experience_multiplier(
     } else {
         0
     };
-    let unit_modifiers = if rules.id == crate::content::STOCK_RULESET_ID {
+    let unit_modifiers = {
         use crate::model::PermanentAbilityEffect;
 
         let named_modifiers = unit
@@ -366,9 +363,6 @@ fn general_experience_multiplier(
             + experience_percent_q8(unit.training_experience_percent as f32)
             + q8(retirement)
             + named_modifiers
-    } else {
-        q8(unit.training_experience_bonus())
-            + q8(crate::culture::unit_retirement_bonuses(rules, game, id).2)
     };
 
     256 + q8(crate::setup::game_difficulty::modifiers(game, owner).experience)

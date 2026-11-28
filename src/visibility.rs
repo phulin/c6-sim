@@ -600,8 +600,7 @@ fn permanent_team_vision_partners(
     game: &Game,
     actor: PlayerId,
 ) -> impl Iterator<Item = PlayerId> + '_ {
-    let eligible = game.ruleset_id == crate::content::STOCK_RULESET_ID
-        && game.teams_share_visibility
+    let eligible = game.teams_share_visibility
         && game
             .players
             .get(actor)
@@ -958,10 +957,8 @@ fn refresh(
     let mut entity_knowledge = std::mem::take(&mut game.systems.entity_knowledge);
     let mut observed_marks = intelligence::ObservedPlotMarks::new(plot_count);
     let mut geography_observers = Vec::with_capacity(observers.len());
-    let mut scoped_plot_knowledge = changed_entities.is_some()
-        && !refresh_all_cliffs
-        && sites.tracks_plot_changes
-        && rules.id == crate::content::STOCK_RULESET_ID;
+    let mut scoped_plot_knowledge =
+        changed_entities.is_some() && !refresh_all_cliffs && sites.tracks_plot_changes;
     for sight in observers {
         let id = sight.actor;
         let detects_in_passage =
@@ -1211,11 +1208,8 @@ fn refresh(
         }
     }
     game.systems.entity_knowledge = entity_knowledge;
-    if encountered_major {
-        crate::culture::settle_authored_dominance(game);
-    }
+    if encountered_major {}
     let surveyed_continents = (sites.tracks_plot_changes
-        && rules.id == crate::content::STOCK_RULESET_ID
         && game.systems.geography.continent_names.len() > 1)
         .then(|| {
             sites

@@ -152,26 +152,16 @@ fn adjusted_gold_maintenance(
 
 /// The unit Gold upkeep charged to the owner's recurring treasury budget, in hundredths.
 pub fn total_gold_maintenance(rules: &Ruleset, game: &Game, actor: PlayerId) -> i32 {
-    if rules.id == crate::content::STOCK_RULESET_ID {
+    {
         return stock_total_gold_maintenance(rules, game, actor);
     }
-    owner_unit_maintenance(rules, game, actor)
-        .map(|(id, def, discount, surcharge)| {
-            adjusted_gold_maintenance(
-                def,
-                crate::tactics::maintenance_percent(game, id),
-                discount,
-                surcharge,
-            )
-        })
-        .fold(0, i32::saturating_add)
 }
 
 fn stock_total_gold_maintenance(rules: &Ruleset, game: &Game, actor: PlayerId) -> i32 {
     if game
         .players
         .get(actor)
-        .is_none_or(|player| !player.kind.uses_gold_budget_in(&rules.id))
+        .is_none_or(|player| !player.kind.uses_gold_budget())
     {
         return 0;
     }
@@ -203,15 +193,6 @@ fn stock_total_gold_maintenance(rules: &Ruleset, game: &Game, actor: PlayerId) -
         .fold(0, i32::saturating_add)
 }
 
-pub(crate) fn bankruptcy_candidates<'a>(
-    rules: &'a Ruleset,
-    game: &'a Game,
-    actor: PlayerId,
-) -> impl Iterator<Item = UnitId> + 'a {
-    owner_unit_maintenance(rules, game, actor)
-        .filter_map(|(id, def, discount, _)| (def.maintenance > discount).then_some(id))
-}
-
 pub(crate) fn stock_owner_maintenance_discount(
     rules: &Ruleset,
     game: &Game,
@@ -233,87 +214,26 @@ pub(crate) fn stock_owner_maintenance_discount(
         })
 }
 
-fn owner_unit_maintenance<'a>(
-    rules: &'a Ruleset,
-    game: &'a Game,
-    actor: PlayerId,
-) -> impl Iterator<Item = (UnitId, &'a UnitDef, i32, i32)> + 'a {
-    let player = game
-        .players
-        .get(actor)
-        .filter(|p| p.kind.uses_gold_budget_in(&rules.id));
-    let trait_discount = player.map_or(0, |player| {
-        crate::civilization::complete::maintenance_discount(rules, player)
-    });
-    let policy_effects: Vec<_> = ordinary_content::active_policy_effects(rules, game, actor)
-        .filter(|effect| {
-            matches!(
-                effect,
-                PolicyEffect::UnitGoldMaintenanceModifier(_)
-                    | PolicyEffect::UnitMaintenanceReduction(_)
-                    | PolicyEffect::CombatMaintenance(_)
-            )
-        })
-        .collect();
-    player
-        .into_iter()
-        .flat_map(|player| &player.units)
-        .filter_map(move |&id| {
-            let unit = game.units.get(id).filter(|unit| unit.owner == actor)?;
-            let def = rules.units.get_kind(&unit.kind)?;
-            let mut discount = trait_discount;
-            let mut surcharge: i32 = 0;
-            for operation in policy_effects
-                .iter()
-                .flat_map(|effect| effect.unit_gold_maintenance_operations(Some((&unit.kind, def))))
-            {
-                match operation {
-                    Operation::Add(Value::UnitGoldMaintenanceReduction(amount)) => {
-                        discount = discount.saturating_add(amount);
-                    }
-                    Operation::Add(Value::UnitGoldMaintenanceSurcharge(amount)) => {
-                        surcharge = surcharge.saturating_add(amount);
-                    }
-                    _ => {}
-                }
-            }
-            Some((id, def, discount, surcharge))
-        })
-}
-
 pub(crate) fn pay_upkeep(rules: &Ruleset, game: &mut Game, actor: PlayerId) {
     let Some(player) = game.players.get(actor) else {
         return;
     };
-    let stock = rules.id == crate::content::STOCK_RULESET_ID;
-    let snapshot_demand = stock && player.alive && player.kind == PlayerKind::CityState;
-    let pays_upkeep = !stock || player.kind == PlayerKind::Major;
+
+    let snapshot_demand = player.alive && player.kind == PlayerKind::CityState;
+    let pays_upkeep = player.kind == PlayerKind::Major;
     if !pays_upkeep && !snapshot_demand {
         game.systems.unit_economy.upkeep.remove(&actor);
         return;
     }
-    let authored_units = (!stock)
-        .then_some(player)
-        .into_iter()
-        .flat_map(|player| &player.units)
-        .filter_map(|&id| {
-            let unit = game.units.get(id).filter(|unit| unit.owner == actor)?;
-            let exempt = crate::civilization::complete::unit_resource_exempt(game, id);
-            Some((id, &unit.kind, exempt))
-        });
-    let stock_roster = stock
-        .then_some(actor)
-        .into_iter()
-        .flat_map(|actor| game.units.owner_roster(actor))
-        .map(|(id, unit)| {
-            let exempt = unit.held().map_or_else(
-                || crate::civilization::complete::unit_resource_exempt(game, id),
-                |facts| facts.resource_exempt,
-            );
-            (id, unit.kind(), exempt)
-        });
+    let stock_roster = game.units.owner_roster(actor).map(|(id, unit)| {
+        let exempt = unit.held().map_or_else(
+            || crate::civilization::complete::unit_resource_exempt(game, id),
+            |facts| facts.resource_exempt,
+        );
+        (id, unit.kind(), exempt)
+    });
     let mut demand = BTreeMap::<&str, UpkeepFact>::new();
-    for (id, kind, exempt) in authored_units.chain(stock_roster) {
+    for (id, kind, exempt) in stock_roster {
         if let Some(cost) = rules
             .units
             .get_kind(kind)

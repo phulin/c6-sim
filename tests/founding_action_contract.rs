@@ -34,7 +34,6 @@ fn hidden_city_fixture() -> (Simulator, UnitId) {
 
 fn authored_fixture() -> (Simulator, UnitId) {
     let mut rules = stock_ruleset();
-    rules.id = "authored-founding-test".into();
     fixture_with_rules(rules, None)
 }
 
@@ -136,7 +135,6 @@ fn reject_atomic(sim: &mut Simulator, unit: UnitId) {
 
 fn authored_trader_fixture() -> (Simulator, UnitId) {
     let mut rules = stock_ruleset();
-    rules.id = "trader-founding-test".into();
     rules.units.get_mut("trader").unwrap().can_found = true;
     let (mut sim, unit) = fixture_with_rules(rules, None);
     let trader = sim.game.units.get_mut(unit).unwrap();

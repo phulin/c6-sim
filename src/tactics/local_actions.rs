@@ -5,13 +5,12 @@ use super::{
 };
 use crate::{
     action_space::Availability,
-    content::STOCK_RULESET_ID,
     fortifications::{self, FortifiedSiteId},
     geography::{self, Sight},
     ids::{PlayerId, PlotId, UnitId},
     model::{Game, Plot, Terrain, Unit},
     query,
-    rules::{Domain, Ruleset, UnitClass},
+    rules::{Domain, Ruleset},
     visibility::intelligence::PublicUnit,
 };
 
@@ -228,7 +227,7 @@ impl<'a> Capture<'a> {
         if !knowledge.at_war(enemy.owner) || !capturable_civilian_kind(rules, enemy.kind) {
             return false;
         }
-        if rules.id == STOCK_RULESET_ID {
+        {
             let published = knowledge
                 .game
                 .systems
@@ -253,61 +252,6 @@ impl<'a> Capture<'a> {
                             .with_published_sightings(published)
                             .accepts_step(plot)
                     });
-        }
-        if !knowledge.distance(unit.plot, plot).is_some_and(|n| n <= 1)
-            || !self.reaches(plot, domain, bridge)
-        {
-            return false;
-        }
-        let enemy_deck = knowledge.deck(rules, plot);
-        let same_surface = |kind: &str, embarked| {
-            !enemy_deck
-                || crate::bridges::deck_unit(rules, kind, embarked)
-                    == crate::bridges::deck_unit(rules, enemy.kind, enemy.embarked)
-        };
-        same_surface(&unit.kind, unit.embarked && !bridge.stock_destination())
-            && !knowledge.cliff(rules, unit, plot)
-            && !knowledge.any_occupant(plot, |other, owner, kind, embarked| {
-                other != id
-                    && (military_kind(rules, kind)
-                        || owner == knowledge.actor()
-                            && rules
-                                .units
-                                .get(kind)
-                                .is_some_and(|d| d.class == UnitClass::Civilian))
-                    && same_surface(kind, embarked)
-            })
-    }
-
-    fn reaches(self, plot: PlotId, domain: Domain, bridge: crate::bridges::Step) -> bool {
-        let Self {
-            rules,
-            knowledge,
-            id,
-            unit,
-            ..
-        } = self;
-        let Some(tile) = knowledge
-            .tile(plot)
-            .filter(|t| t.city.is_none() && t.terrain != Terrain::Mountain)
-        else {
-            return false;
-        };
-        let water = matches!(tile.terrain, Terrain::Coast | Terrain::Ocean);
-        match domain {
-            Domain::Sea => {
-                (water || knowledge.naval_passage(rules, plot))
-                    && knowledge.naval_edge(unit.plot, plot)
-            }
-            Domain::Land => super::civilian_actions::land_capture_approach(
-                tile,
-                bridge,
-                unit.embarked,
-                unit.plot == plot,
-                || knowledge.deck(rules, unit.plot),
-                || query::movement_capabilities(rules, knowledge.game, id),
-            ),
-            _ => false,
         }
     }
 }
@@ -359,9 +303,7 @@ impl<'a> Borrowed<'a> {
 
     fn capture(&self, id: UnitId) -> Option<Capture<'a>> {
         let unit = self.game.units.get(id)?;
-        (self.rules.id == STOCK_RULESET_ID || !super::is_escorted(self.game, id))
-            .then(|| Capture::ready(self.rules, self.knowledge(), id, unit))
-            .flatten()
+        Some(Capture::ready(self.rules, self.knowledge(), id, unit)).flatten()
     }
 
     pub(crate) fn strike_availability(

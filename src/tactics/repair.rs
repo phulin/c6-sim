@@ -31,7 +31,7 @@ pub fn validate_repair(
             .wonders
             .get(kind.as_str())
             .ok_or("unknown repair Wonder")?;
-        if rules.id == crate::content::STOCK_RULESET_ID {
+        {
             let owner = game
                 .players
                 .get(c.owner)
@@ -132,9 +132,7 @@ pub fn repair_cost(
 ) -> Option<i32> {
     validate_repair(rules, game, city, target).ok()?;
     let original = match target {
-        RepairTarget::Building { district, building }
-            if rules.id == crate::content::STOCK_RULESET_ID =>
-        {
+        RepairTarget::Building { district, building } => {
             let full = stock_building_cost(rules, game, city, building)?;
             let baseline = game
                 .districts
@@ -144,7 +142,7 @@ pub fn repair_cost(
                 .map_or(initial_repair_progress(full), u64::from);
             return Some(hundredths(full.saturating_sub(baseline)));
         }
-        RepairTarget::Building { building, .. } => rules.buildings.get(building)?.cost,
+
         RepairTarget::District(id) => {
             let d = game.districts.get(*id)?;
             if d.construction_cost > 0 {
@@ -157,11 +155,7 @@ pub fn repair_cost(
             let kind = crate::production::pillaged_wonder_at(game, city, *plot)?;
             let cost = rules.wonders.get(kind.as_str())?.cost;
             // Installed Wonders are pillaged by weapons of mass destruction.
-            return if rules.id == crate::content::STOCK_RULESET_ID {
-                Some(hundredths(stock_cost(game, whole_cost(cost)?)))
-            } else {
-                Some(cost)
-            };
+            return Some(hundredths(stock_cost(game, whole_cost(cost)?)));
         }
     };
     Some(original.saturating_add(3).saturating_div(4).max(1))
@@ -173,7 +167,7 @@ pub(crate) fn repair_building_prerequisites_met(
     definition: &crate::rules::BuildingDef,
 ) -> bool {
     let present = |key: &String| {
-        if rules.id == crate::content::STOCK_RULESET_ID {
+        {
             buildings.unpillaged().any(|actual| {
                 crate::civilization::is_kind(
                     rules,
@@ -182,8 +176,6 @@ pub(crate) fn repair_building_prerequisites_met(
                     key,
                 )
             })
-        } else {
-            buildings.is_unpillaged(key)
         }
     };
     definition
@@ -237,7 +229,7 @@ pub(crate) fn pillage_building(rules: &Ruleset, game: &mut Game, id: DistrictId,
         return;
     }
     // All other ordinary Building prices are stable over a match.
-    let baseline = (building == "flood_barrier" && rules.id == crate::content::STOCK_RULESET_ID)
+    let baseline = (building == "flood_barrier")
         .then(|| stock_building_cost(rules, game, district.city, building))
         .flatten()
         .map(|full| initial_repair_progress(full).min(u64::from(u32::MAX)) as u32);

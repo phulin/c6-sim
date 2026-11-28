@@ -189,9 +189,8 @@ fn uses_opening_city_build(game: &Game) -> bool {
             .is_some_and(|settings| settings.level == GameDifficulty::Prince)
 }
 
-pub(crate) fn initialize(rules: &Ruleset, game: &mut Game) {
-    if rules.id == crate::content::STOCK_RULESET_ID
-        && uses_opening_city_build(game)
+pub(crate) fn initialize(_rules: &Ruleset, game: &mut Game) {
+    if uses_opening_city_build(game)
         && game
             .players
             .iter()
@@ -205,9 +204,6 @@ pub(crate) fn initialize(rules: &Ruleset, game: &mut Game) {
 }
 
 pub(crate) fn begin_activation(rules: &Ruleset, game: &mut Game, actor: PlayerId) {
-    if rules.id != crate::content::STOCK_RULESET_ID {
-        return;
-    }
     let tracks_actor = tracks_city_state(game, actor);
     if !tracks_actor {
         if let Some(knowledge) = &mut game.systems.npc.opening_combat {
@@ -363,8 +359,7 @@ fn refresh_targets(rules: &Ruleset, game: &mut Game, before_city_build: bool) {
 }
 
 pub(crate) fn end_activation(rules: &Ruleset, game: &mut Game, actor: PlayerId) {
-    if rules.id != crate::content::STOCK_RULESET_ID
-        || !tracks_city_state(game, actor)
+    if !tracks_city_state(game, actor)
         || !game
             .systems
             .npc
@@ -403,7 +398,7 @@ pub(crate) fn observe_created_unit(rules: &Ruleset, game: &mut Game, owner: Play
 }
 
 fn observe_own_unit(rules: &Ruleset, game: &mut Game, owner: PlayerId, id: UnitId, opening: bool) {
-    if rules.id != crate::content::STOCK_RULESET_ID || !tracks_city_state(game, owner) {
+    if !tracks_city_state(game, owner) {
         return;
     }
     let Some(unit) = game.units.get(id).filter(|unit| unit.owner == owner) else {
@@ -421,10 +416,7 @@ pub(crate) fn observe_attacker(
 ) {
     // The defending owner is captured before defeat, and the sighting uses the
     // surviving attacker's final placement.
-    if rules.id != crate::content::STOCK_RULESET_ID
-        || !uses_opening_city_build(game)
-        || !tracks_city_state(game, observer)
-    {
+    if !uses_opening_city_build(game) || !tracks_city_state(game, observer) {
         return;
     }
     let source = game

@@ -114,9 +114,9 @@ fn dependencies(condition: &Condition, add: &mut impl FnMut(Source)) {
     }
 }
 
-fn build_dependencies(stock: bool) -> BTreeMap<Source, Vec<catalog::Automatic>> {
+fn build_dependencies() -> BTreeMap<Source, Vec<catalog::Automatic>> {
     let mut result = BTreeMap::<_, Vec<_>>::new();
-    for entry in catalog::publication_conditions(stock) {
+    for entry in catalog::publication_conditions() {
         dependencies(entry.condition, &mut |source| {
             result.entry(source).or_default().push(entry)
         });
@@ -124,16 +124,10 @@ fn build_dependencies(stock: bool) -> BTreeMap<Source, Vec<catalog::Automatic>> 
     result
 }
 
-fn dependents(ruleset_id: &str) -> &'static BTreeMap<Source, Vec<catalog::Automatic>> {
-    static STOCK: LazyLock<BTreeMap<Source, Vec<catalog::Automatic>>> =
-        LazyLock::new(|| build_dependencies(true));
-    static AUTHORED: LazyLock<BTreeMap<Source, Vec<catalog::Automatic>>> =
-        LazyLock::new(|| build_dependencies(false));
-    if ruleset_id == crate::content::STOCK_RULESET_ID {
-        &STOCK
-    } else {
-        &AUTHORED
-    }
+fn dependents() -> &'static BTreeMap<Source, Vec<catalog::Automatic>> {
+    static DEPENDENTS: LazyLock<BTreeMap<Source, Vec<catalog::Automatic>>> =
+        LazyLock::new(build_dependencies);
+    &DEPENDENTS
 }
 
 /// Derived data maintained only while an exclusive runner owns all mutations.
@@ -226,7 +220,7 @@ pub(crate) fn mark(game: &mut Game, actor: PlayerId, source: Source) {
     if let Some(tracking) = &mut game.systems.research_boosts.tracking
         && !tracking.needs_full
         && (matches!(source, Source::Killer(_) | Source::Victim(_))
-            || dependents(&game.ruleset_id).contains_key(&source))
+            || dependents().contains_key(&source))
     {
         tracking.dirty.entry(actor).or_default().insert(source);
     }
@@ -293,7 +287,7 @@ pub(crate) fn apply_dirty(rules: &Ruleset, game: &mut Game, actor: PlayerId) -> 
             Source::Victim(key) => Source::Victim(evaluate::base(rules, &key).into()),
             source => source,
         };
-        for entry in dependents(&rules.id).get(&source).into_iter().flatten() {
+        for entry in dependents().get(&source).into_iter().flatten() {
             if entry.kind.definitions(rules).contains_key(entry.key) {
                 candidates.insert((entry.kind.is_civic(), entry.key), *entry);
             }
@@ -415,9 +409,7 @@ mod tests {
 
     #[test]
     fn tracked_history_uses_only_affected_actors_and_candidates_in_catalog_order() {
-        let (mut rules, mut game) = fixture();
-        rules.id = "authored".into();
-        game.ruleset_id = rules.id.clone();
+        let (rules, mut game) = fixture();
         let actor = PlayerId(1);
         track(&mut game);
         begin_full_pass(&mut game);
@@ -471,9 +463,7 @@ mod tests {
 
     #[test]
     fn triggered_improvement_bonuses_use_changed_tile_owner_and_operational_state() {
-        let (mut rules, mut game) = fixture();
-        rules.id = "authored".into();
-        game.ruleset_id = rules.id.clone();
+        let (rules, mut game) = fixture();
         let actor = PlayerId(1);
         let plots = [PlotId(1), PlotId(15), PlotId(42)];
         for plot in plots {

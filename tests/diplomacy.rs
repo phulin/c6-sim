@@ -114,7 +114,6 @@ fn moments(game: &Game, actor: PlayerId) -> Vec<(HistoricMoment, i32)> {
 #[test]
 fn authored_offers_require_acceptance_and_gold_outlasts_shorter_directional_access() {
     let mut rules = stock_ruleset();
-    rules.id = "authored-deal-duration".into();
     let (rules, mut game) = fixture_with_rules(rules, false);
     game.turn = 1;
     let a = PlayerId(0);
@@ -317,7 +316,6 @@ fn strategic_trade_uses_available_offer_stock_and_settles_the_accepted_quote() {
 #[test]
 fn authored_strategic_deal_settles_installed_and_named_balances() {
     let mut rules = stock_ruleset();
-    rules.id = "authored-strategic-deal".into();
     let (mut rules, mut game) = fixture_with_rules(rules, false);
     let a = PlayerId(0);
     let b = PlayerId(1);
@@ -2066,8 +2064,6 @@ fn border_expiry_fixture() -> (Ruleset, Game) {
 
 fn authored_border_expiry_fixture() -> (Ruleset, Game) {
     let (mut rules, mut game) = border_expiry_fixture();
-    rules.id = "authored-border-expiry".into();
-    game.ruleset_id = rules.id.clone();
     (rules, game)
 }
 
@@ -3288,10 +3284,9 @@ fn stock_team_war_with_either_selected_seat_unassigned_stays_bilateral() {
 }
 
 #[test]
-fn authored_team_war_only_starts_the_selected_pair() {
-    let (mut rules, mut game, [source_mate, actor], [target_mate, target]) = team_war_fixture();
-    rules.id = "authored-team-war".into();
-    game.ruleset_id = rules.id.clone();
+fn team_war_skips_defeated_team_members() {
+    let (rules, mut game, [source_mate, actor], [target_mate, target]) = team_war_fixture();
+    game.players.get_mut(source_mate).unwrap().alive = false;
 
     d::apply_checked(
         &rules,
@@ -3306,8 +3301,9 @@ fn authored_team_war_only_starts_the_selected_pair() {
 
     assert!(c6_sim::systems::is_at_war(&game, actor, target));
     assert!(!c6_sim::systems::is_at_war(&game, source_mate, target));
-    assert!(!c6_sim::systems::is_at_war(&game, actor, target_mate));
-    assert_eq!(game.systems.diplomacy.wars.len(), 1);
+    assert!(c6_sim::systems::is_at_war(&game, actor, target_mate));
+    assert!(!c6_sim::systems::is_at_war(&game, source_mate, target_mate));
+    assert_eq!(game.systems.diplomacy.wars.len(), 2);
 }
 
 #[test]

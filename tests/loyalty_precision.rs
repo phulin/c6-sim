@@ -218,8 +218,6 @@ fn dracones_loyalty_compares_missing_continents_and_requires_a_capital() {
 fn dracones_loyalty_in_authored_rules_uses_the_exploration_home_continent() {
     let (mut sim, home, overseas) = dracones_fixture(Age::Golden);
     let owner = PlayerId(1);
-    sim.game.ruleset_id = "authored".into();
-    std::sync::Arc::make_mut(&mut sim.rules).id = "authored".into();
     sim.game.players.get_mut(owner).unwrap().capital = None;
 
     let view = sim.player_view().unwrap();
@@ -441,7 +439,6 @@ fn stock_free_city_credits_emissary_and_great_works_at_ten_tiles() {
         [(free, 256)].into()
     );
     let mut authored = rules.as_ref().clone();
-    authored.id = "authored".into();
     let mut authored_game = game.clone();
     diplomacy::settle_city_loyalty(&authored, &mut authored_game, target);
     assert!(

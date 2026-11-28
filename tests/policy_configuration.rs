@@ -4,7 +4,7 @@ use c6_sim::{
     Command, Simulator,
     action_space::{ActionFamily, PolicyLoadoutOptions, PolicyOption},
     engine::{self, Obligation},
-    government::{self, ConfigurationKind as Kind, ConfigurationPricing},
+    government::{self, ConfigurationKind as Kind},
     ids::*,
     model::*,
     ordinary_content,
@@ -16,7 +16,6 @@ use std::{collections::BTreeSet, sync::Arc};
 const A: PlayerId = PlayerId(0);
 fn rules() -> Ruleset {
     let mut r = Ruleset::stock();
-    r.id = "authored-policy-configuration-fixture".into();
     r.policies.clear();
     for (key, slot) in [
         ("m1", PolicySlot::Military),
@@ -421,61 +420,12 @@ fn government_unlock_stays_free_after_confirming_policies_in_chiefdom() {
     );
 }
 #[test]
-fn provisional_curve_speed_rounding_zero_and_overflow() {
-    let p = ConfigurationPricing::default();
-    for (speed, expected) in [
-        (0, 11_500),
-        (50, 5750),
-        (67, 7705),
-        (100, 11_500),
-        (150, 17_250),
-        (300, 34_500),
-    ] {
-        assert_eq!(
-            government::paid_configuration_cost(&p, 3, speed).unwrap(),
-            expected
-        );
-    }
-    assert_eq!(
-        government::paid_configuration_cost(
-            &ConfigurationPricing {
-                base_gold: 1,
-                per_completed_civic_gold: 0
-            },
-            0,
-            67
-        )
-        .unwrap(),
-        1
-    );
-    assert_eq!(
-        government::paid_configuration_cost(
-            &ConfigurationPricing {
-                base_gold: 0,
-                per_completed_civic_gold: 0
-            },
-            usize::MAX,
-            u32::MAX
-        )
-        .unwrap(),
-        0
-    );
-    assert!(
-        government::paid_configuration_cost(
-            &ConfigurationPricing {
-                base_gold: -1,
-                per_completed_civic_gold: 0
-            },
-            0,
-            100
-        )
-        .is_err()
-    );
-    assert!(government::paid_configuration_cost(&p, usize::MAX, u32::MAX).is_err());
-    let mut r = rules();
-    r.political_configuration_pricing.base_gold = -1;
-    let game = new_game(&r, GameConfig::default()).unwrap();
-    assert!(Simulator::new(Arc::new(r), game).is_err());
+fn paid_policy_unlock_prices_clamp_progress_and_long_elapsed_turns() {
+    let cost = government::paid_policy_unlock_cost;
+    assert_eq!(cost(0, -1, 0), cost(100, 0, 0));
+    assert_eq!(cost(100, 101, 0), cost(100, 100, 0));
+    assert_eq!(cost(300, 100, u32::MAX), Ok(60_000));
+    assert!(cost(u32::MAX, 100, 0).is_err());
 }
 
 #[test]
@@ -1569,10 +1519,7 @@ fn zero_cost_government_is_usable_and_purchase_discounts_do_not_change_configura
             government: "gov_a".into(),
         },
     );
-    r.political_configuration_pricing = ConfigurationPricing {
-        base_gold: 0,
-        per_completed_civic_gold: 0,
-    };
+
     let mut s = fixture(r);
     s.game.players.get_mut(A).unwrap().gold.set_cents(0);
     grant(&mut s, "code_of_laws", true);
@@ -1583,6 +1530,8 @@ fn zero_cost_government_is_usable_and_purchase_discounts_do_not_change_configura
             policies: vec!["m2".into(), "e2".into()],
         },
     );
+    s.game.turn += 1;
+    assert!(grant(&mut s, "foreign_trade", true));
     s.execute(
         A,
         Command::SetGovernment {

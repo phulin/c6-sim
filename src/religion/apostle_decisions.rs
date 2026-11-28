@@ -102,9 +102,7 @@ impl ApostleDecisionPlan {
         };
         living_major(game, actor)?;
         let unit = unit(game, actor, apostle, Some("apostle"))?;
-        if matches!(command, Command::LaunchInquisition { .. })
-            && rules.id == crate::content::STOCK_RULESET_ID
-        {
+        if matches!(command, Command::LaunchInquisition { .. }) {
             let religion = stock_inquisition_launch(game, actor, unit).ok_or(
                 "movable Apostle and an unused Inquisition for the founded religion required",
             )?;
@@ -193,10 +191,8 @@ impl ApostleDecisionPlan {
                     unit.charges = charges;
                     unit.movement = crate::MovementPoints::ZERO;
                     unit.resume_attention();
-                } else if rules.id == crate::content::STOCK_RULESET_ID {
-                    crate::lifecycle::remove_unit_with_delayed_owner_slot(rules, game, apostle);
                 } else {
-                    remove_unit(rules, game, apostle);
+                    crate::lifecycle::remove_unit_with_delayed_owner_slot(rules, game, apostle);
                 }
                 false
             }

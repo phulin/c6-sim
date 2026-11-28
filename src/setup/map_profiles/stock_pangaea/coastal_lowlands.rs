@@ -261,8 +261,7 @@ mod tests {
     fn wet_duel_coastal_lowlands_match_stock_phase() {
         let config = wet_duel_config();
         let mut board = Board::new(config.width, config.height, true, Plot::default());
-        let generated =
-            super::super::super::generate_stock_map(&mut board, &config, true, None).unwrap();
+        let generated = super::super::super::generate_stock_map(&mut board, &config, None).unwrap();
         let geography = generated.geography.unwrap();
         let wonders = geography.natural_wonders.unwrap();
         assert_eq!(candidates(&board, &generated.volcanoes, &wonders).len(), 72);
@@ -276,7 +275,7 @@ mod tests {
         let mut board = Board::new(config.width, config.height, true, Plot::default());
         let wonder_pool = BTreeSet::from([NaturalWonder::FountainOfYouth]);
         let generated =
-            super::super::super::generate_stock_map(&mut board, &config, true, Some(&wonder_pool))
+            super::super::super::generate_stock_map(&mut board, &config, Some(&wonder_pool))
                 .unwrap();
         assert!(generated.geography.unwrap().coastal_lowlands.is_none());
     }

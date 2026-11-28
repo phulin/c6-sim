@@ -174,11 +174,10 @@ fn best_combat_unit<'r>(
 }
 
 pub(crate) fn activate(rules: &Ruleset, game: &mut Game, owner: PlayerId) {
-    if rules.id != crate::content::STOCK_RULESET_ID
-        || game
-            .players
-            .get(owner)
-            .is_none_or(|player| player.kind != PlayerKind::FreeCities)
+    if game
+        .players
+        .get(owner)
+        .is_none_or(|player| player.kind != PlayerKind::FreeCities)
     {
         return;
     }

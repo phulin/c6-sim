@@ -3,7 +3,6 @@ use super::{
     SHORT_SIGHT_PLOTS, SHORT_SIGHT_RADIUS, SHORT_SIGHT_RINGS, sight_radius_size, visit_sight_rings,
 };
 use crate::{
-    content::STOCK_RULESET_ID,
     geography::{self, GroundSight},
     hex::{Hex, HexGeometry},
     ids::{Id, PlotId},
@@ -245,8 +244,7 @@ fn pack_target(height: u8, woods: bool) -> u8 {
 pub(super) fn applies(game: &Game, range: u32) -> bool {
     // On a narrow custom wrapping board a plot can occur in multiple images
     // within one footprint. Ordinary stock maps have one image in this range.
-    game.ruleset_id == STOCK_RULESET_ID
-        && (!game.board.wrap_x || game.board.width > range.saturating_mul(2))
+    !game.board.wrap_x || game.board.width > range.saturating_mul(2)
 }
 
 pub(super) fn reveal(

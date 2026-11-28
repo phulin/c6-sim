@@ -2060,7 +2060,6 @@ fn rock_band_concert_advertising_uses_public_venue_facts() {
     let stock = std::mem::replace(&mut sim.rules, edited.into());
     check(&sim.player_view().unwrap(), true);
     let mut authored = (*stock).clone();
-    authored.id = "authored-rock-band-test".into();
     sim.rules = authored.into();
     check(&sim.player_view().unwrap(), true);
     sim.rules = stock;

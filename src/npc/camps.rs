@@ -13,7 +13,6 @@ const RECOVERY_TURNS: u32 = 10;
 const STOCK_RAID_RECRUITMENT_LIMIT: u32 = 10;
 const STOCK_CITY_ATTACK_RECRUITMENT_LIMIT: u32 = 15;
 const STOCK_MILITARY_LIMIT: i32 = 5;
-const AUTHORED_HORSE_RADIUS: i32 = 6;
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum RaidSlot {
@@ -122,16 +121,14 @@ impl RaidRoster {
 }
 
 pub(super) fn start_reported_raid(
-    rules: &Ruleset,
+    _rules: &Ruleset,
     game: &mut Game,
     home: PlotId,
     target: RaidTarget,
     city: scout_reports::CityComponent,
 ) {
-    if rules.id == crate::content::STOCK_RULESET_ID {
+    {
         start_stock_operation(game, home, target, city, StockOperationKind::Raid);
-    } else {
-        RaidRoster::for_target(game, target).start(rules, game, home, target);
     }
 }
 
@@ -436,7 +433,9 @@ pub(super) fn open_outpost_site(game: &Game, plot: PlotId) -> bool {
             .is_some_and(HazardMetadata::coastal_flooded)
 }
 
-fn classify_authored(game: &Game, plot: PlotId) -> CampKind {
+const SCRIPTED_HORSE_RADIUS: i32 = 6;
+
+fn classify_scripted(game: &Game, plot: PlotId) -> CampKind {
     if game.board.neighbors(plot).iter().any(|p| {
         game.board
             .get(*p)
@@ -446,7 +445,7 @@ fn classify_authored(game: &Game, plot: PlotId) -> CampKind {
     } else if nearby_horses(
         game,
         plot,
-        AUTHORED_HORSE_RADIUS,
+        SCRIPTED_HORSE_RADIUS,
         crate::query::is_passable_land,
     ) {
         CampKind::Horse
@@ -478,12 +477,12 @@ pub(super) fn nearby_horses(
     })
 }
 
-/// Insert an authored outpost. Its initial units use the round spawner.
+/// Insert a scripted outpost. Its initial units use the round spawner.
 pub fn place_camp(game: &mut Game, plot: PlotId) -> Result<(), String> {
     insert_camp(game, plot, false)
 }
 
-fn insert_camp(game: &mut Game, plot: PlotId, stock: bool) -> Result<(), String> {
+fn insert_camp(game: &mut Game, plot: PlotId, automatic: bool) -> Result<(), String> {
     if barbarian(game).is_none()
         || !open_outpost_site(game, plot)
         || game.units.iter().any(|(_, u)| u.plot == plot)
@@ -491,7 +490,7 @@ fn insert_camp(game: &mut Game, plot: PlotId, stock: bool) -> Result<(), String>
         return Err("invalid barbarian outpost location".into());
     }
     remember_existing_camps(game);
-    let kind = if stock {
+    let kind = if automatic {
         let index = u32::try_from(game.systems.npc.camp_history.len())
             .map_err(|_| "Barbarian outpost history is full")?;
         let kind = tribes::classify_stock(game, plot);
@@ -499,18 +498,18 @@ fn insert_camp(game: &mut Game, plot: PlotId, stock: bool) -> Result<(), String>
         game.systems.npc.camp_tribe_names.insert(index, name);
         kind
     } else {
-        classify_authored(game, plot)
+        classify_scripted(game, plot)
     };
     game.world.camps.insert(
         plot,
         Camp {
             kind,
-            next_spawn_turn: if stock {
+            next_spawn_turn: if automatic {
                 0
             } else {
                 game.turn.saturating_add(PEACEFUL_INTERVAL)
             },
-            stock_reinforcements: stock.then(OutpostReinforcements::default),
+            stock_reinforcements: automatic.then(OutpostReinforcements::default),
             stock_operations: StockOperations::default(),
             ..Camp::default()
         },
@@ -765,9 +764,9 @@ pub(crate) fn clear_camp(game: &mut Game, plot: PlotId, actor: PlayerId, unit: U
         return false;
     }
     let actor_era = game.players.get(actor).unwrap().era;
-    let stock = game.ruleset_id == crate::content::STOCK_RULESET_ID;
-    let unit_plot = stock.then(|| game.units.get(unit).unwrap().plot);
-    if stock {
+
+    let unit_plot = Some(game.units.get(unit).unwrap().plot);
+    {
         crate::culture::record_outpost(game, plot, actor, actor_era);
     }
     let gold = crate::setup::game_difficulty::camp_gold(game, actor);
@@ -788,7 +787,7 @@ pub(crate) fn clear_camp(game: &mut Game, plot: PlotId, actor: PlayerId, unit: U
         crate::engine::GameEvent::OutpostCleared {
             actor,
             actor_era: Some(actor_era),
-            archaeology_recorded: stock,
+            archaeology_recorded: true,
             plot,
             unit,
             unit_plot,
@@ -808,7 +807,7 @@ fn remove_camp_with_clearer(game: &mut Game, plot: PlotId, clearer: Option<Playe
     true
 }
 
-fn advance_authored_outpost(
+fn advance_scripted_outpost(
     rules: &Ruleset,
     game: &mut Game,
     owner: PlayerId,
@@ -1007,9 +1006,7 @@ fn city_attack_quota(
 }
 
 pub(super) fn advance_stock_operation(rules: &Ruleset, game: &mut Game, home: PlotId) {
-    if rules.id == crate::content::STOCK_RULESET_ID
-        && game.world.camps[&home].stock_operations.active.is_some()
-    {
+    if game.world.camps[&home].stock_operations.active.is_some() {
         advance_stock_recruitment(rules, game, home);
         operations::advance(rules, game, home);
     }
@@ -1128,9 +1125,7 @@ pub fn on_round(rules: &Ruleset, game: &mut Game) -> Vec<String> {
 
 pub(crate) fn finish_scout_activation(rules: &Ruleset, game: &mut Game) {
     scout_reports::finish_scout_activation(rules, game);
-    if rules.id == crate::content::STOCK_RULESET_ID
-        && let Some(owner) = barbarian(game)
-    {
+    if let Some(owner) = barbarian(game) {
         tribes::queue_missing_technology(rules, game, owner);
     }
 }
@@ -1146,8 +1141,8 @@ pub(crate) fn begin_scout_activation(
     let Some(owner) = barbarian(game) else {
         return vec![];
     };
-    let stock = rules.id == crate::content::STOCK_RULESET_ID;
-    if stock {
+
+    {
         tribes::synchronize_research(rules, game, owner, domains);
         if game.systems.npc.spawn_new_camps {
             place_outposts(rules, game, owner, false);
@@ -1155,7 +1150,7 @@ pub(crate) fn begin_scout_activation(
     }
     let mut events = vec![];
     let mut camps: Vec<_> = game.world.camps.keys().copied().collect();
-    if stock {
+    {
         let npc = &game.systems.npc;
         camps.sort_by_cached_key(|&plot| {
             npc.camp_history_index(plot)
@@ -1163,12 +1158,12 @@ pub(crate) fn begin_scout_activation(
         });
     }
     for plot in camps {
-        if let Some(tribe) = tribes::camp_tribe_name(game, plot).filter(|_| stock) {
+        if let Some(tribe) = tribes::camp_tribe_name(game, plot).filter(|_| true) {
             advance_stock_outpost(rules, game, owner, plot, tribe, &mut events);
             scout_reports::activate_upkeep(rules, game, plot);
             advance_stock_operation(rules, game, plot);
         } else {
-            advance_authored_outpost(rules, game, owner, plot, &mut events);
+            advance_scripted_outpost(rules, game, owner, plot, &mut events);
             scout_reports::activate_upkeep(rules, game, plot);
         }
     }
@@ -1176,9 +1171,6 @@ pub(crate) fn begin_scout_activation(
     let units: Vec<_> = game.systems.npc.units.keys().copied().collect();
     for id in units {
         on_unit_enter(rules, game, id);
-    }
-    if !stock && game.systems.npc.spawn_new_camps {
-        place_outposts(rules, game, owner, false);
     }
     if game
         .world
@@ -1211,7 +1203,7 @@ fn place_outposts(rules: &Ruleset, game: &mut Game, owner: PlayerId, map_setup: 
     if attempts == 0 {
         return;
     }
-    let stock = !map_setup && rules.id == crate::content::STOCK_RULESET_ID;
+    let stock = !map_setup;
     let mut candidates = camp_placement::Candidates::find(game);
     for attempt in 0..attempts {
         let rng = if map_setup {
@@ -1223,7 +1215,7 @@ fn place_outposts(rules: &Ruleset, game: &mut Game, owner: PlayerId, map_setup: 
             break;
         };
         if (attempt == 0 || !camp_placement::too_close_to_camp(game, plot))
-            && insert_camp(game, plot, stock).is_ok()
+            && insert_camp(game, plot, true).is_ok()
         {
             let kind = game.world.camps[&plot].kind;
             if stock {

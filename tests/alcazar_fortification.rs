@@ -468,8 +468,6 @@ fn legacy_stock_snapshots_restore_formerly_derived_fortification_once() {
 #[test]
 fn charge_uses_stored_stock_fortification_in_attacking_context() {
     let (rules, mut game) = fixture();
-    let mut authored = rules.clone();
-    authored.id = "authored-charge".into();
     let from = PlotId(0);
     let to = game.board.neighbors(from)[0];
     let attacker = unit(&mut game, PlayerId(0), "heavy_chariot", from);
@@ -486,17 +484,13 @@ fn charge_uses_stored_stock_fortification_in_attacking_context() {
         from,
         to,
     };
-    for (turns, flag, stock_bonus, authored_bonus) in [(0, true, 0, 10), (1, false, 10, 0)] {
+    for (turns, flag, bonus) in [(0, true, 0), (1, false, 10)] {
         let unit = game.units.get_mut(defender).unwrap();
         unit.fortified_turns = turns;
         unit.fortified = flag;
         assert_eq!(
             tactics::combat_modifier(&rules, &game, attacker, &ctx),
-            stock_bonus
-        );
-        assert_eq!(
-            tactics::combat_modifier(&authored, &game, attacker, &ctx),
-            authored_bonus
+            bonus
         );
     }
     for ctx in [
@@ -581,8 +575,6 @@ fn losing_suzerainty_and_changing_tile_owner_preserve_occupant_benefit() {
 #[test]
 fn authored_definitions_control_automatic_fortification_for_all_occupants() {
     let (mut rules, mut game) = fixture();
-    rules.id = "authored-automatic-fortification".into();
-    game.ruleset_id = rules.id.clone();
     let id = unit(&mut game, PlayerId(0), "builder", PlotId(0));
     assert!(!rules.units["builder"].can_fortify);
     for kind in ["fort", "roman_fort", "pa", "great_wall", "alcazar"] {

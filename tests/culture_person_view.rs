@@ -187,11 +187,10 @@ fn disband_rejects_wounded_and_unowned_people_and_linked_prophets() {
 }
 
 #[test]
-fn great_person_disband_is_unavailable_in_authored_rules() {
+fn unavailable_great_person_never_offers_a_disband_command() {
     let mut sim = fixture();
     let person = standalone_person(&mut sim, Class::Engineer, PLOT, MovementPoints::ONE);
-    std::sync::Arc::make_mut(&mut sim.rules).id = "authored".into();
-    sim.game.ruleset_id = "authored".into();
+    sim.game.systems.culture.people[person as usize].location = PersonLocation::Retired;
     let command = culture_command(culture::Command::DisbandPerson { person });
     assert!(!sim.player_view().unwrap().allows(&command).unwrap());
     assert!(sim.validate(OWNER, &command).is_err());

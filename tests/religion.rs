@@ -594,7 +594,6 @@ fn stock_spread_targets_the_first_eligible_city_and_respects_fog() {
         assert_eq!(serde_json::to_value(&sim.game).unwrap(), before);
     }
 
-    Arc::make_mut(&mut sim.rules).id = "authored-spread".into();
     assert!(sim.validate(actor, &order(east)).is_ok());
     assert!(matches!(
         availability(&sim, east),

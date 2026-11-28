@@ -374,19 +374,17 @@ fn city_state_production_selects_exact_buildings_districts_and_repairs() {
 }
 
 #[test]
-fn default_city_state_production_is_scoped_to_stock_city_states() {
+fn default_city_state_production_is_scoped_to_city_states() {
     let (mut sim, owner, city) = fixture(Ruleset::stock());
-    let mut authored = (*sim.rules).clone();
-    authored.id = "authored".into();
     assert_eq!(
-        unit_production_rate(&authored, &sim.game, city, "builder", 150),
-        150
+        unit_production_rate(&sim.rules, &sim.game, city, "builder", 150),
+        450
     );
     sim.game.cities.get_mut(city).unwrap().production =
         Some(Production::Building("ancient_walls".into()));
     assert_eq!(
-        query::production_yield(&authored, &sim.game, city, 150),
-        150
+        query::production_yield(&sim.rules, &sim.game, city, 150),
+        900
     );
     for kind in [
         PlayerKind::Major,

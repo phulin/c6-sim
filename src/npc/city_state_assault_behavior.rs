@@ -16,10 +16,9 @@ use super::{
 };
 use crate::{
     Command,
-    content::STOCK_RULESET_ID,
     engine::city_attack_forecast,
     fortifications::{self, FortifiedSiteId},
-    ids::{PlayerId, PlotId, UnitId},
+    ids::{PlayerId, UnitId},
     model::{Game, Phase, PlayerKind, Unit},
     query::{self, movement::observed::Facts},
     rules::{Domain, FormationClass, Ruleset, UnitDef},
@@ -34,12 +33,9 @@ fn ordinary_land_combat(unit: &Unit, definition: &UnitDef) -> bool {
 }
 
 fn supported(rules: &Ruleset, game: &Game, owner: PlayerId, assault: &CityAssault) -> bool {
-    rules.id == STOCK_RULESET_ID
-        && game.ruleset_id == STOCK_RULESET_ID
-        && game
-            .players
-            .get(owner)
-            .is_some_and(|player| player.alive && player.kind == PlayerKind::CityState)
+    game.players
+        .get(owner)
+        .is_some_and(|player| player.alive && player.kind == PlayerKind::CityState)
         && assault.naval_members.as_ref().is_none_or(Vec::is_empty)
         && fortifications::capacity(rules, game, assault.target.city) == 0
         && assault.land_members.iter().all(|&id| {

@@ -99,8 +99,7 @@ impl<'a> PolicyFacts<'a> {
     }
 
     pub(crate) fn needs_research(&self, kind: ResearchKind) -> bool {
-        (self.rules.id != crate::content::STOCK_RULESET_ID || self.kind() != PlayerKind::Barbarian)
-            && kind.track(self.player()).selected.is_none()
+        (self.kind() != PlayerKind::Barbarian) && kind.track(self.player()).selected.is_none()
     }
 
     pub(crate) fn needs_production(&self, id: CityId) -> bool {

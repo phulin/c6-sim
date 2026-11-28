@@ -128,8 +128,7 @@ impl<'a> Decisions<'a> {
                 .players
                 .get(owner)
                 .is_some_and(|player| player.alive && player.kind == PlayerKind::Major)
-            && (self.rules.id != crate::content::STOCK_RULESET_ID
-                || !self.player.visible.contains(&unit.plot)
+            && (!self.player.visible.contains(&unit.plot)
                 || self.possible_stock_venue(unit.plot, tile, owner, band))
     }
 

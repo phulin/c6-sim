@@ -206,18 +206,9 @@ pub enum PlayerKind {
     Barbarian,
 }
 impl PlayerKind {
-    /// Whether this player kind pays recurring Gold costs in authored games.
-    pub const fn uses_gold_budget(self) -> bool {
-        matches!(self, Self::Major | Self::CityState)
-    }
-
     /// Whether activation charges recurring Gold upkeep and checks for bankruptcy.
-    pub(crate) fn uses_gold_budget_in(self, ruleset_id: &str) -> bool {
-        if ruleset_id == crate::content::STOCK_RULESET_ID {
-            self != Self::Barbarian
-        } else {
-            self.uses_gold_budget()
-        }
+    pub const fn uses_gold_budget(self) -> bool {
+        !matches!(self, Self::Barbarian)
     }
 }
 impl Player {
@@ -2432,9 +2423,8 @@ impl Unit {
         self.standing_order == StandingOrder::None
     }
 
-    pub(crate) fn can_wake(&self, stock: bool) -> bool {
-        !self.needs_orders()
-            && (!stock || self.is_waiting() || self.standing_order.automates_movement())
+    pub(crate) fn can_wake(&self) -> bool {
+        !self.needs_orders() && (self.is_waiting() || self.standing_order.automates_movement())
     }
 
     pub(crate) fn is_waiting(&self) -> bool {
@@ -2521,10 +2511,6 @@ impl Unit {
     pub(crate) fn reset_movement(&mut self, allowance: crate::MovementPoints) {
         self.movement = allowance;
         self.movement_start = Some(allowance);
-    }
-
-    pub(crate) fn has_full_movement(&self, fallback: crate::MovementPoints) -> bool {
-        !self.movement.is_empty() && self.movement == self.movement_start.unwrap_or(fallback)
     }
 }
 pub use crate::trade::TradeRoute;
@@ -2706,7 +2692,6 @@ pub struct Game {
     #[serde(default)]
     pub flow: crate::engine::Flow,
     pub schema_version: u32,
-    pub ruleset_id: String,
     pub seed: u64,
     /// Explicit Map Random Seed recorded at setup. The live stream is `rng.map`.
     #[serde(default, skip_serializing_if = "Option::is_none")]

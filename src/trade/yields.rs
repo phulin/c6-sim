@@ -5,15 +5,13 @@ use crate::model::DistrictKind;
 use crate::modifier::{TradeRouteContext, TradeRouteEndpoint};
 use crate::ordinary_content::{BuildingEffect, PolicyEffect, TradeScope};
 use crate::yields::Yields;
-fn family(rules: &Ruleset, actual: &str, base: &str) -> bool {
-    is_kind(rules, ContentKind::District, actual, base)
-}
+
 fn district_yields(rules: &Ruleset, game: &Game, city: &City, foreign: bool) -> Yields {
     let districts = city
         .districts
         .iter()
         .filter_map(|&id| game.districts.get(id));
-    if rules.id == crate::content::STOCK_RULESET_ID {
+    {
         // Completed districts still contribute when pillaged.
         return districts
             .filter(|district| {
@@ -24,65 +22,6 @@ fn district_yields(rules: &Ruleset, game: &Game, city: &City, foreign: bool) -> 
                 total + crate::standard_rules::district_trade_route_yields(district.kind, foreign)
             });
     }
-
-    let mut out = if foreign {
-        Yields {
-            gold: 300,
-            ..Yields::ZERO
-        }
-    } else {
-        Yields {
-            food: 100,
-            production: 100,
-            ..Yields::ZERO
-        }
-    };
-    for d in districts.filter(|d| crate::production::district_operational(d)) {
-        let is = |key| family(rules, d.kind.as_str(), key);
-        if foreign {
-            if is(DistrictKind::Campus.as_str()) {
-                out.science += 100;
-            } else if is(DistrictKind::HolySite.as_str()) {
-                out.faith += 100;
-            } else if is(DistrictKind::TheaterSquare.as_str()) {
-                out.culture += 100;
-            } else if is(DistrictKind::CommercialHub.as_str()) || is(DistrictKind::Harbor.as_str())
-            {
-                out.gold += 300;
-            } else if is(DistrictKind::IndustrialZone.as_str())
-                || is(DistrictKind::Encampment.as_str())
-            {
-                out.production += 100;
-            } else if is(DistrictKind::EntertainmentComplex.as_str())
-                || is(DistrictKind::WaterPark.as_str())
-            {
-                out.food += 100;
-            } else if is(DistrictKind::GovernmentPlaza.as_str()) {
-                out.gold += 200;
-            } else if is(DistrictKind::DiplomaticQuarter.as_str()) {
-                out.culture += 100;
-            }
-        } else if is(DistrictKind::Campus.as_str())
-            || is(DistrictKind::HolySite.as_str())
-            || is(DistrictKind::TheaterSquare.as_str())
-            || is(DistrictKind::EntertainmentComplex.as_str())
-            || is(DistrictKind::WaterPark.as_str())
-        {
-            out.food += 100;
-        } else if is(DistrictKind::IndustrialZone.as_str())
-            || is(DistrictKind::Encampment.as_str())
-            || is(DistrictKind::CommercialHub.as_str())
-            || is(DistrictKind::Harbor.as_str())
-        {
-            out.production += 100;
-        } else if is(DistrictKind::GovernmentPlaza.as_str())
-            || is(DistrictKind::DiplomaticQuarter.as_str())
-        {
-            out.food += 100;
-            out.production += 100;
-        }
-    }
-    out
 }
 fn friendly_trade(game: &Game, owner: PlayerId, destination: PlayerId) -> bool {
     crate::diplomacy::alliance(game, owner, destination).is_some()
@@ -175,7 +114,6 @@ fn calculate_origin_yields(
             .clamp(0, i64::from(i32::MAX)) as i32;
     }
     if foreign && !route.path.is_empty() {
-        let stock = rules.id == crate::content::STOCK_RULESET_ID;
         let score: usize = route
             .path
             .iter()
@@ -185,7 +123,7 @@ fn calculate_origin_yields(
             .map(|(index, plot, t)| {
                 let water = crate::query::is_water(t);
                 let railroad = t.operational_route() == crate::RouteTier::Railroad;
-                if stock {
+                {
                     let jump = game
                         .board
                         .distance(route.path[index - 1], plot)
@@ -194,29 +132,13 @@ fn calculate_origin_yields(
                         t.city.is_none() && path::stock_dual_surface(rules, game, plot);
                     15 * (usize::from(jump) + usize::from(dual_surface))
                         + 2 * (usize::from(water) + usize::from(railroad))
-                } else if t.improvement.as_ref().is_some_and(|i| {
-                    !i.pillaged && matches!(i.kind.as_str(), "mountain_tunnel" | "qhapaq_nan")
-                }) {
-                    15
-                } else if crate::bridges::deck(rules, game, plot)
-                    || water
-                    || railroad
-                    || route.domain_at(game, index) == RouteDomain::Sea
-                        && crate::canals::naval_passage(rules, game, plot)
-                {
-                    2
-                } else {
-                    0
                 }
             })
             .sum();
-        if stock {
+        {
             let ratio_q8 = (score.saturating_mul(256) / route.path.len()).min(256) as i64;
             let bonus = (i64::from(district_gold) * ratio_q8 / 256) as i32;
             out.gold = out.gold.saturating_add(bonus);
-        } else {
-            let percent = (100 * score / (route.path.len() - 1).max(1)).min(100) as i32;
-            out.gold = out.gold * (100 + percent) / 100;
         }
     }
     // A post contributes once per distinct visited city, including the destination.

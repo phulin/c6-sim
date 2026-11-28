@@ -6,7 +6,6 @@ use super::{
 };
 use crate::{
     MovementPoints,
-    content::STOCK_RULESET_ID,
     engine::{AttackTarget, Command},
     ids::{PlayerId, PlotId, UnitId},
     model::{Game, Phase, PlayerKind, Unit},
@@ -115,9 +114,7 @@ pub(crate) fn execute(
     mut execute_order: impl FnMut(&mut Game, AttackOrder) -> bool,
 ) -> Vec<AttackOrderBlocker> {
     let mut blockers = Vec::new();
-    if rules.id != STOCK_RULESET_ID
-        || game.ruleset_id != STOCK_RULESET_ID
-        || game.active_player != owner
+    if game.active_player != owner
         || game.phase != Phase::Decisions
         || !game
             .players

@@ -96,7 +96,12 @@ fn engine_and_standalone_choices_defer_banked_research_until_allocation() {
         let mut sim = simulator();
         let actor = sim.game.active_player;
         if kind == Civic {
-            sim.game.players.get_mut(actor).unwrap().civic_research.selected = None;
+            sim.game
+                .players
+                .get_mut(actor)
+                .unwrap()
+                .civic_research
+                .selected = None;
         }
         let price = research::full_cost(&sim.rules, &sim.game, kind, key).unwrap();
         research::credit_income(&sim.rules, &mut sim.game, actor, kind, price + 17).unwrap();
@@ -209,8 +214,6 @@ fn destination_preview_shares_prerequisites_and_quotes_banked_work() {
 fn research_tree_prunes_unreachable_custom_research_and_preserves_prerequisite_order() {
     let mut sim = simulator();
     let rules = Arc::make_mut(&mut sim.rules);
-    rules.id = "authored-research-paths".into();
-    sim.game.ruleset_id = rules.id.clone();
     rules.technologies.clear();
     rules.future_layout.technologies = None;
     sim.game.research_layout.technologies.clear();
@@ -733,7 +736,12 @@ fn snapshots_restore_legacy_schedule_and_reject_invalid_persisted_tasks() {
 fn civic_destination_uses_the_existing_free_civic_credit() {
     let mut sim = simulator();
     let actor = sim.game.active_player;
-    sim.game.players.get_mut(actor).unwrap().civic_research.selected = None;
+    sim.game
+        .players
+        .get_mut(actor)
+        .unwrap()
+        .civic_research
+        .selected = None;
     let civic = destination(Civic, "early_empire");
     assert!(sim.player_view().unwrap().allows(&civic).unwrap());
     assert!(c6_sim::action_space::resolves(&Obligation::Civic, &civic));
@@ -1081,7 +1089,12 @@ fn babylon_discovers_unselected_technology_without_moving_other_work() {
 fn civic_overflow_remains_a_decision_and_counts_only_when_spent() {
     let mut sim = simulator();
     let actor = sim.game.active_player;
-    sim.game.players.get_mut(actor).unwrap().civic_research.selected = None;
+    sim.game
+        .players
+        .get_mut(actor)
+        .unwrap()
+        .civic_research
+        .selected = None;
     let civics = ["code_of_laws", "foreign_trade"];
     let remaining: i32 = civics
         .iter()
@@ -1249,8 +1262,6 @@ fn explicit_grant_for_custom_item_without_a_row_keeps_fractional_credit() {
     let actor = sim.game.active_player;
     let key = "custom_research";
     let rules = Arc::make_mut(&mut sim.rules);
-    rules.id = "authored-boost-credit".into();
-    sim.game.ruleset_id = rules.id.clone();
     let mut definition = rules.technologies["pottery"].clone();
     definition.cost = 5049;
     rules.technologies.insert(key.into(), definition);
@@ -1262,27 +1273,28 @@ fn explicit_grant_for_custom_item_without_a_row_keeps_fractional_credit() {
 }
 
 #[test]
-fn authored_and_no_row_boosts_still_require_prerequisites_to_complete() {
-    for (key, authored_rules) in [("irrigation", true), ("scenario_research", false)] {
+fn a_boost_without_a_stock_row_requires_prerequisites_to_complete() {
+    for (key, completes) in [("irrigation", true), ("scenario_research", false)] {
         let mut sim = simulator();
         let actor = sim.game.active_player;
-        let rules = Arc::make_mut(&mut sim.rules);
-        if authored_rules {
-            rules.id = "authored-boost-completion".into();
-            sim.game.ruleset_id = rules.id.clone();
-        } else {
+        if !completes {
+            let rules = Arc::make_mut(&mut sim.rules);
             let definition = rules.technologies["irrigation"].clone();
             rules.technologies.insert(key.into(), definition);
         }
         let price = research::full_cost(&sim.rules, &sim.game, Technology, key).unwrap();
         let player = sim.game.players.get_mut(actor).unwrap();
+        assert!(!player.technologies.contains("pottery"));
         player.research.investments.insert(key.into(), price - 100);
 
         assert!(research::grant_boost(&sim.rules, &mut sim.game, actor, key, Technology).unwrap());
         let player = sim.game.players.get(actor).unwrap();
         assert!(Technology.boosted(player, key));
-        assert!(!Technology.completed(player, key));
-        assert_eq!(player.research.invested(key), price);
+        assert_eq!(Technology.completed(player, key), completes);
+        assert_eq!(
+            player.research.invested(key),
+            if completes { 0 } else { price }
+        );
     }
 }
 
@@ -1290,7 +1302,12 @@ fn authored_and_no_row_boosts_still_require_prerequisites_to_complete() {
 fn a_deferred_free_civic_preserves_banked_culture() {
     let mut sim = simulator();
     let actor = sim.game.active_player;
-    sim.game.players.get_mut(actor).unwrap().civic_research.selected = None;
+    sim.game
+        .players
+        .get_mut(actor)
+        .unwrap()
+        .civic_research
+        .selected = None;
     let amount = sim.rules.civics["code_of_laws"].cost + 19;
     research::credit_income(&sim.rules, &mut sim.game, actor, Civic, amount).unwrap();
     sim.game

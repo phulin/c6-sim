@@ -387,7 +387,7 @@ pub(crate) fn apply_plan(
                 path_index: 0,
                 returning: false,
                 elapsed_turns: 0,
-                started_turn: (rules.id == crate::content::STOCK_RULESET_ID).then_some(game.turn),
+                started_turn: Some(game.turn),
             });
             if !portal_legs.is_empty() {
                 game.systems.trade.portal_legs.insert(id, portal_legs);
@@ -419,7 +419,7 @@ fn cancel_except(game: &mut Game, id: TradeRouteId, excluded: Option<CityId>) {
     let Some(r) = remove_route(game, id) else {
         return;
     };
-    let Some(unit) = game
+    let Some(_unit) = game
         .units
         .get(r.trader)
         .filter(|u| u.owner == r.owner && is_trader(&u.kind) && u.hp > 0)
@@ -431,17 +431,10 @@ fn cancel_except(game: &mut Game, id: TradeRouteId, excluded: Option<CityId>) {
         .get(r.origin)
         .filter(|c| c.owner == r.owner && excluded != Some(r.origin))
         .map(|c| c.plot);
-    if game.ruleset_id == crate::content::STOCK_RULESET_ID {
+    {
         recall_stock_trader(game, r.trader, origin, excluded);
         return;
     }
-    let home = origin.or_else(|| {
-        game.cities
-            .iter()
-            .find_map(|(id, c)| (c.owner == r.owner && excluded != Some(id)).then_some(c.plot))
-    });
-    let from = unit.plot;
-    finish_recall(game, r.trader, home, from);
 }
 
 pub(crate) fn recall_stock_trader(
@@ -489,8 +482,7 @@ pub fn city_owner_changed(game: &mut Game, city: CityId) {
     cancel_city_routes(game, city);
 }
 fn cancel_city_routes(game: &mut Game, city: CityId) {
-    let stock = game.ruleset_id == crate::content::STOCK_RULESET_ID;
-    if stock {
+    {
         // Capture replaces the stock city registration even when the simulator keeps its CityId.
         game.systems
             .npc
@@ -505,7 +497,7 @@ fn cancel_city_routes(game: &mut Game, city: CityId) {
     for id in ids {
         cancel_except(game, id, Some(city));
     }
-    if stock && let Some(state) = game.cities.get(city) {
+    if let Some(state) = game.cities.get(city) {
         let owner = state.owner;
         for trader in game.units.ids_at_plot_in_entry_order(state.plot) {
             let unit = game.units.get(trader).unwrap();
@@ -567,22 +559,6 @@ fn advance_route(rules: &Ruleset, game: &mut Game, id: TradeRouteId) -> Option<S
         r.path_index + 1
     };
     // Stock Traders follow their established itinerary even when a segment changes.
-    if rules.id != crate::content::STOCK_RULESET_ID {
-        let current = (
-            r.path[r.path_index],
-            r.domain_at(game, r.path_index) == RouteDomain::Sea,
-        );
-        let next = (
-            r.path[next_index],
-            r.domain_at(game, next_index) == RouteDomain::Sea,
-        );
-        if path::cliff_blocked(rules, game, actor, current, next, false)
-            || !path::step_allowed(rules, game, actor, r.origin, r.destination, current, next)
-        {
-            cancel(game, id);
-            return Some("Trade route interrupted by an impassable route segment".into());
-        }
-    }
     r.elapsed_turns += 1;
     r.path_index = next_index;
     let previous = game.units.get(r.trader).unwrap().plot;
@@ -725,10 +701,7 @@ pub fn validate_state(game: &Game) -> Result<(), String> {
         }
     }
     for (id, legs) in &game.systems.trade.portal_legs {
-        if game.ruleset_id != crate::content::STOCK_RULESET_ID
-            || legs.is_empty()
-            || !game.trade_routes.contains(*id)
-        {
+        if legs.is_empty() || !game.trade_routes.contains(*id) {
             return Err("invalid trade portal leg reference".into());
         }
     }

@@ -1,7 +1,7 @@
 //! Archaeology history and one-time site placement.
 mod placement;
 use super::*;
-use crate::{content::STOCK_RULESET_ID, engine::GameEvent};
+use crate::engine::GameEvent;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct SiteHistory {
@@ -123,26 +123,14 @@ fn record(
         actor_era,
         target_era,
     };
-    if game.ruleset_id == STOCK_RULESET_ID {
+    {
         state.stock_site_history.push((plot, candidate));
         return;
-    }
-    if state.sites.contains_key(&plot) || state.exhausted_sites.contains(&plot) {
-        return;
-    }
-    let recorded = state.site_history.entry(plot).or_insert(candidate);
-    // Preserve the first event unless a later single-participant action supplies a specific origin.
-    if matches!(
-        source,
-        SiteHistorySource::TribalVillage { .. } | SiteHistorySource::BarbarianOutpost { .. }
-    ) && matches!(recorded.source, SiteHistorySource::Battle { .. })
-    {
-        *recorded = candidate;
     }
 }
 
 pub(crate) fn record_tribal_village(game: &mut Game, plot: PlotId, collector: PlayerId) {
-    if game.ruleset_id == STOCK_RULESET_ID && game.world.era != Era::Ancient {
+    if game.world.era != Era::Ancient {
         return;
     }
     let Some(era) = game.players.get(collector).map(|player| player.era) else {
@@ -158,7 +146,7 @@ pub(crate) fn record_tribal_village(game: &mut Game, plot: PlotId, collector: Pl
 }
 
 pub(crate) fn record_outpost(game: &mut Game, plot: PlotId, clearer: PlayerId, era: Era) {
-    if game.ruleset_id == STOCK_RULESET_ID && game.world.era > Era::Medieval {
+    if game.world.era > Era::Medieval {
         return;
     }
     record(
@@ -193,7 +181,7 @@ pub(crate) fn record_stock_combat(
     participants: [PlayerId; 2],
     damage: [CombatResultDamage; 2],
 ) {
-    if game.ruleset_id != STOCK_RULESET_ID || participants[0] == participants[1] {
+    if participants[0] == participants[1] {
         return;
     }
     let [actor, target] = participants.map(|participant| game.players.get(participant));
@@ -217,65 +205,8 @@ pub(crate) fn record_stock_combat(
     );
 }
 
-fn record_authored_defeat(
-    rules: &Ruleset,
-    game: &mut Game,
-    plot: PlotId,
-    actor: PlayerId,
-    victim: PlayerId,
-    victim_kind: &str,
-    participant_eras: Option<[Era; 2]>,
-) {
-    let Some(kind) = game.board.get(plot).and_then(site_kind_for_plot) else {
-        return;
-    };
-    let Some(unit) = rules.units.get(victim_kind) else {
-        return;
-    };
-    if actor == victim
-        || matches!(
-            unit.class,
-            UnitClass::Civilian | UnitClass::Religious | UnitClass::Support
-        )
-        || (unit.melee <= 0 && unit.ranged <= 0 && unit.bombard <= 0)
-        || (kind == SiteKind::Shipwreck && unit.domain != Domain::Sea)
-    {
-        return;
-    }
-    let (actor_era, target_era) =
-        participant_eras.map_or((None, None), |[a, b]| (Some(a), Some(b)));
-    record(
-        game,
-        plot,
-        SiteHistorySource::Battle {
-            kind,
-            participants: [actor, victim],
-        },
-        actor_era,
-        target_era,
-    );
-}
-
 pub(crate) fn on_archaeology_event(rules: &Ruleset, game: &mut Game, event: &GameEvent) {
     match event {
-        GameEvent::UnitKilled {
-            actor,
-            victim_owner,
-            victim_kind,
-            participant_eras,
-            plot,
-            ..
-        } if game.ruleset_id != STOCK_RULESET_ID => {
-            record_authored_defeat(
-                rules,
-                game,
-                *plot,
-                *actor,
-                *victim_owner,
-                victim_kind,
-                *participant_eras,
-            );
-        }
         GameEvent::OutpostCleared {
             actor,
             actor_era: Some(era),
@@ -296,13 +227,7 @@ pub(crate) fn on_archaeology_event(rules: &Ruleset, game: &mut Game, event: &Gam
                 materialize(rules, game, kind);
             }
         }
-        GameEvent::TurnStarted { actor } if game.ruleset_id != STOCK_RULESET_ID => {
-            for kind in SiteKind::ALL {
-                if has_reveal(game, *actor, kind) {
-                    materialize(rules, game, kind);
-                }
-            }
-        }
+
         _ => {}
     }
 }
@@ -340,25 +265,15 @@ fn pending_completion(game: &Game, kind: SiteKind) -> bool {
     })
 }
 
-pub(super) fn materialize_at_round(rules: &Ruleset, game: &mut Game) {
-    if game.ruleset_id == STOCK_RULESET_ID {
+pub(super) fn materialize_at_round(_rules: &Ruleset, _game: &mut Game) {
+    {
         return;
-    }
-    for kind in SiteKind::ALL {
-        if !game.systems.culture.generated_site_kinds.contains(&kind)
-            && game.players.ids().any(|id| has_reveal(game, id, kind))
-        {
-            materialize(rules, game, kind);
-        }
     }
 }
 
 /// Late starts inherit completed civics. Older snapshots may already contain a
 /// completion event, which still settles in its saved order.
 pub(crate) fn initialize_stock_archaeology(rules: &Ruleset, game: &mut Game) {
-    if game.ruleset_id != STOCK_RULESET_ID {
-        return;
-    }
     if !game
         .systems
         .culture
@@ -411,10 +326,8 @@ fn materialize(rules: &Ruleset, game: &mut Game, kind: SiteKind) {
     if game.systems.culture.generated_site_kinds.contains(&kind) {
         return;
     }
-    if game.ruleset_id == STOCK_RULESET_ID {
+    {
         placement::materialize(rules, game, kind);
-    } else {
-        materialize_authored(game, kind);
     }
     let state = &mut game.systems.culture;
     state.generated_site_kinds.insert(kind);
@@ -424,87 +337,6 @@ fn materialize(rules: &Ruleset, game: &mut Game, kind: SiteKind) {
     state
         .stock_site_history
         .retain(|(_, history)| history.source.kind() != kind);
-}
-
-fn materialize_authored(game: &mut Game, kind: SiteKind) {
-    let seed = game.map_seed.unwrap_or(game.seed);
-    let state = &game.systems.culture;
-    let mut first_by_plot = BTreeMap::new();
-    // Older snapshots preserved one candidate per coordinate. Their surviving
-    // records precede any newly archived events after loading the match.
-    for (plot, history) in state
-        .site_history
-        .iter()
-        .map(|(&plot, &history)| (plot, history))
-        .chain(state.stock_site_history.iter().copied())
-        .filter(|&(plot, history)| history.source.kind() == kind && available(game, plot, kind))
-    {
-        first_by_plot.entry(plot).or_insert(history);
-    }
-    let mut historic: Vec<_> = first_by_plot.into_iter().collect();
-    // Rank historic plots by a stable, seed-dependent order to spread them across the map.
-    historic.sort_unstable_by_key(|&(plot, _)| crate::rng::mix_u64(seed ^ u64::from(plot.0)));
-    const FALLBACK_SPACING: u32 = 37;
-    let fallback: Vec<_> = game
-        .board
-        .ids()
-        .filter(|&plot| plot.0 % FALLBACK_SPACING == 11 && available(game, plot, kind))
-        .collect();
-    // The previous simulator density sets the budget. A small map with history
-    // still gets a site if its spacing supplies zero fallback locations.
-    let budget = fallback.len().max(usize::from(!historic.is_empty()));
-    let historic_count = historic.len().min(budget);
-    let origins: Vec<_> = game
-        .players
-        .iter()
-        .filter(|(_, player)| player.kind == PlayerKind::Major)
-        .map(|(id, _)| id)
-        .collect();
-    let era = game.world.start_era.era();
-    let state = &mut game.systems.culture;
-    state.sites.extend(
-        historic
-            .into_iter()
-            .take(historic_count)
-            .map(|(plot, history)| (plot, history.into())),
-    );
-    // Synthetic sites use the starting era and rotate through major-player origins.
-    let mut remaining = budget - historic_count;
-    for plot in fallback {
-        if remaining == 0 || origins.is_empty() {
-            break;
-        }
-        if let std::collections::btree_map::Entry::Vacant(slot) = state.sites.entry(plot) {
-            let origin = origins[(plot.0 / FALLBACK_SPACING) as usize % origins.len()];
-            slot.insert(Site {
-                kind,
-                era,
-                civilizations: vec![origin],
-                provenance: None,
-            });
-            remaining -= 1;
-        }
-    }
-}
-
-fn available(game: &Game, plot: PlotId, kind: SiteKind) -> bool {
-    game.board.get(plot).is_some_and(|tile| {
-        site_kind_for_plot(tile) == Some(kind)
-            && tile.city.is_none()
-            && tile.district.is_none()
-            && tile.improvement.is_none()
-            && tile.wonder.is_none()
-    }) && !game.systems.culture.sites.contains_key(&plot)
-        && !game.systems.culture.exhausted_sites.contains(&plot)
-        && !game.world.camps.contains_key(&plot)
-        && !game.systems.npc.villages.contains(&plot)
-        && game
-            .systems
-            .environment
-            .hazards
-            .get(&plot)
-            .is_none_or(|h| !h.submerged)
-        && crate::geography::passable(game, plot)
 }
 
 pub(super) fn valid_history(game: &Game) -> bool {

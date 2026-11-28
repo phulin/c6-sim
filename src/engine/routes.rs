@@ -6,7 +6,6 @@ use super::{
     events::PublicationState,
 };
 use crate::{
-    content::STOCK_RULESET_ID,
     engine::{AttackMode, AttackTarget, Command, ObligationPriority},
     ids::{PlayerId, PlotId, UnitId},
     model::{Game, Phase, StandingOrder},
@@ -45,9 +44,7 @@ pub(super) fn resolves_gate(
 ) -> bool {
     let priority = match action {
         PreparedAction::Configuration { .. } => ObligationPriority::PolicyLoadout,
-        PreparedAction::ResolveCapturedCity(_) if rules.id != STOCK_RULESET_ID => {
-            ObligationPriority::CapturedCity
-        }
+
         _ => return false,
     };
     actions::blocking_obligations(rules, game, actor).any(|need| need.priority() == priority)
@@ -147,8 +144,7 @@ pub(super) fn advance(
     publication: &mut PublicationState,
 ) {
     let actor = game.active_player;
-    if rules.id == STOCK_RULESET_ID
-        && let Some(unit) = game.units.get(id).filter(|unit| unit.owner == actor)
+    if let Some(unit) = game.units.get(id).filter(|unit| unit.owner == actor)
         && matches!(unit.standing_order, StandingOrder::MoveTo { .. })
     {
         advance_stock_move(rules, game, id, events, publication);

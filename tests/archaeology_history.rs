@@ -564,7 +564,6 @@ fn stock_theological_combat_records_the_primary_target_even_without_a_defeat() {
 #[test]
 fn authored_battles_keep_the_casualty_plot_and_killer_first() {
     let mut rules = Ruleset::stock();
-    rules.id = "authored-archaeology".into();
     let mut sim = flat_match_with_rules(rules);
     let from = PlotId(100);
     fight(&mut sim, from, PlotId(101), "warrior", true);

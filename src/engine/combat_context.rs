@@ -25,21 +25,17 @@ pub(crate) fn terrain_and_fortification_defense(
     let Some(definition) = rules.units.get_kind(&unit.kind) else {
         return 0;
     };
-    let stock = rules.id == crate::content::STOCK_RULESET_ID;
+
     let applies = match source {
-        TerrainDefense::FortifiedSite if stock => {
-            !unit.embarked || definition.can_fight_while_embarked
-        }
+        TerrainDefense::FortifiedSite => !unit.embarked || definition.can_fight_while_embarked,
         _ => definition.domain != Domain::Air,
     };
     if !applies {
         return 0;
     }
-    let improvement = if stock || source == TerrainDefense::UnitAttack {
+    let improvement = {
         crate::tactics::fort_defense_bonus(game, unit.plot)
             + crate::diplomacy::special_improvement_defense(game, unit.plot)
-    } else {
-        0
     };
     plot_defense(game, unit.plot)
         + crate::tactics::fortification_bonus(rules, game, id)
@@ -79,12 +75,9 @@ pub(super) fn has_physical_combat_strength(
     unit: &Unit,
     definition: &UnitDef,
 ) -> bool {
-    if rules.id == crate::content::STOCK_RULESET_ID {
+    {
         return stock_raw_combat_strengths(rules, game, id, unit, definition).is_combat();
     }
-    unit_base_melee_defense(game, unit, definition) > 0
-        || definition.ranged > 0
-        || definition.bombard > 0
 }
 
 fn contributes_to_adjacency(

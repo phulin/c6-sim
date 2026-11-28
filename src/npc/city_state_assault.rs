@@ -2,7 +2,6 @@
 
 use super::city_state_assault_evaluation::{AssaultCandidate, AssaultDefinition};
 use crate::{
-    content::STOCK_RULESET_ID,
     ids::{CityId, PlayerId, PlotId, UnitId},
     model::{Game, PlayerKind},
 };
@@ -92,11 +91,9 @@ impl CityStateAssaults {
 }
 
 fn valid_opponents(game: &Game, owner: PlayerId, enemy: PlayerId) -> bool {
-    game.ruleset_id == STOCK_RULESET_ID
-        && game
-            .players
-            .get(owner)
-            .is_some_and(|player| player.alive && player.kind == PlayerKind::CityState)
+    game.players
+        .get(owner)
+        .is_some_and(|player| player.alive && player.kind == PlayerKind::CityState)
         && game.players.get(enemy).is_some_and(|player| player.alive)
         && crate::systems::is_at_war(game, owner, enemy)
 }

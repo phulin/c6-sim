@@ -637,9 +637,7 @@ pub(crate) fn ready(game: &Game, actor: PlayerId, id: UnitId, u: &Unit) -> bool 
     u.owner == actor
         && u.hp > 0
         && !u.movement.is_empty()
-        && (game.ruleset_id != crate::content::STOCK_RULESET_ID
-            || (!u.standing_order.automates_movement()
-                && !matches!(u.waiting(), Some((_, Some(_))))))
+        && (!u.standing_order.automates_movement() && !matches!(u.waiting(), Some((_, Some(_)))))
         && (u.promotion_ready
             || free_promotion_count(game, id) > 0
             || u.experience >= experience_threshold(game, promotion_level(game, id)))
@@ -672,9 +670,6 @@ fn ready_unit(game: &Game, actor: PlayerId, id: UnitId) -> Option<ReadyUnit<'_>>
                 credits.saturating_sub(1)
             }),
         });
-    }
-    if game.ruleset_id != crate::content::STOCK_RULESET_ID {
-        return None;
     }
     let unit = game.units.unplaced(id)?;
     let progress = unit.promotion_progress()?;
@@ -796,10 +791,6 @@ impl Plan {
             }
             tactics.promotion_levels.insert(self.unit, self.next_level);
             let u = game.units.get_mut(self.unit).unwrap();
-            if rules.id != crate::content::STOCK_RULESET_ID {
-                u.preserve_legacy_recovery_eligibility();
-                u.mark_activity();
-            }
             u.promotion_ready = false;
             u.promotions.insert_id(self.promotion);
             u.hp = self.hp;

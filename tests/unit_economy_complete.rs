@@ -688,8 +688,6 @@ fn gold_maintenance_policies_apply_once_per_eligible_unit_after_formation_scalin
     };
 
     let (mut sim, actor, city) = fixture();
-    Arc::make_mut(&mut sim.rules).id = "authored-gold-maintenance".into();
-    sim.game.ruleset_id = sim.rules.id.clone();
     let center = sim.game.cities.get(city).unwrap().plot;
     let warrior = sim.game.players.get(actor).unwrap().units[0];
     sim.game

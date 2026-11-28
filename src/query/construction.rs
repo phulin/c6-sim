@@ -164,11 +164,7 @@ fn district_purchase_terms(
         currency,
         speed_percent: crate::environment::speed_percent(game),
         governor_percent: crate::diplomacy::district_purchase_cost_percent(game, city),
-        city_percent: if crate::district_pricing::uses_stock_prices(rules) {
-            retained
-        } else {
-            retained.max(0)
-        },
+        city_percent: { retained },
     })
 }
 
@@ -183,24 +179,10 @@ pub(super) fn truth_district_purchase_cost(
         return None;
     };
     let terms = district_purchase_terms(rules, game, city)?;
-    if crate::district_pricing::uses_stock_prices(rules) {
+    {
         let price = crate::district_pricing::cost(rules, game, city, *kind, true)?;
         return terms.stock_cost(price, currency);
     }
-    let locked = game
-        .cities
-        .get(city)?
-        .districts
-        .iter()
-        .filter_map(|id| game.districts.get(*id))
-        .find(|d| {
-            d.kind == *kind && d.plot == *plot && d.construction == ConstructionStatus::Placed
-        });
-    let price = match locked {
-        Some(d) => d.construction_cost,
-        None => crate::district_pricing::cost(rules, game, city, *kind, true)?,
-    };
-    terms.cost(price, currency, game.world.start_era)
 }
 
 /// A unit recruitment denial, serialized as the original reason string.
@@ -847,7 +829,7 @@ fn completed_wonders(game: &Game) -> BTreeSet<WonderKind> {
 }
 
 fn own_wonders_in_progress(
-    rules: &Ruleset,
+    _rules: &Ruleset,
     game: &Game,
     actor: PlayerId,
 ) -> BTreeMap<WonderKind, BTreeSet<CityId>> {
@@ -856,8 +838,7 @@ fn own_wonders_in_progress(
             && game.cities.get(site.city).is_some_and(|c| c.owner == actor))
         .then_some((&site.kind, site.city))
     });
-    let active = (rules.id == crate::content::STOCK_RULESET_ID)
-        .then(|| game.players.get(actor))
+    let active = Some(game.players.get(actor))
         .flatten()
         .into_iter()
         .flat_map(|player| player.cities.iter().copied())
@@ -1233,8 +1214,7 @@ impl<'a> PlacementMap<'a> {
                                     .is_some_and(|c| c.owner == owner)))
                 })
         };
-        if rules.id == crate::content::STOCK_RULESET_ID
-            && rules.river_names.is_none()
+        if rules.river_names.is_none()
             && board
                 .river_registrations()
                 .iter()
@@ -1463,9 +1443,9 @@ impl<'a> PlacementMap<'a> {
         })
         .map_or(Check::Unknown, Check::from)
     }
-    fn discloses_stock_water_placement(&self, rules: &Ruleset, site: PlotId) -> bool {
+    fn discloses_stock_water_placement(&self, _rules: &Ruleset, site: PlotId) -> bool {
         // The stock chooser reports the water condition for a charted build site.
-        rules.id == crate::content::STOCK_RULESET_ID && self.charted_water(site).is_some()
+        self.charted_water(site).is_some()
     }
     fn district(
         &self,
@@ -2036,7 +2016,7 @@ fn assess_district_purchase(
         .city_facts
         .district_purchase
         .ok_or("item cannot be purchased with this currency")?;
-    let stock = crate::district_pricing::uses_stock_prices(context.content.rules);
+
     let current_price = || {
         crate::district_pricing::quote(
             context.content.rules,
@@ -2053,13 +2033,7 @@ fn assess_district_purchase(
         .ok_or("district construction cost unavailable")
     };
     let (site, construction_cost) = if let Some(id) = placed {
-        let cost = if stock {
-            current_price()?
-        } else {
-            context.map.districts[&id]
-                .construction_cost
-                .ok_or("placed district cost unavailable")?
-        };
+        let cost = { current_price()? };
         (DistrictPurchaseSite::Placed(id), cost)
     } else {
         let construction_cost = current_price()?;
@@ -2071,12 +2045,8 @@ fn assess_district_purchase(
             construction_cost,
         )
     };
-    let currency_cost = if stock {
-        terms.stock_cost(construction_cost, currency)
-    } else {
-        terms.cost(construction_cost, currency, context.facts.start_era)
-    }
-    .ok_or("item cannot be purchased with this currency")?;
+    let currency_cost = { terms.stock_cost(construction_cost, currency) }
+        .ok_or("item cannot be purchased with this currency")?;
     Ok(DistrictPurchasePlan {
         site,
         currency_cost,
@@ -2237,10 +2207,7 @@ fn wonder_placement(
         && placed.is_some_and(|site| {
             site.city == city && &site.kind == kind && site.status == ConstructionStatus::Placed
         });
-    if rules.id == crate::content::STOCK_RULESET_ID
-        && !existing_front
-        && commitments.is_some_and(|&other| other != city)
-    {
+    if !existing_front && commitments.is_some_and(|&other| other != city) {
         return Err("another city already started this wonder".into());
     }
     if let Some(site) = placed {
@@ -2264,9 +2231,6 @@ fn wonder_placement(
         // consumed features, adjacent resources, religion or buildings do not
         // require a second placement operation when this commitment resumes.
         return Ok(());
-    }
-    if rules.id != crate::content::STOCK_RULESET_ID && commitments.is_some() {
-        return Err("another city already started this wonder".into());
     }
     if map.contaminated(plot) {
         return Err("wonder construction is contaminated by fallout".into());
@@ -2619,13 +2583,7 @@ fn eligibility(
             .filter(|_| matches!(method, AcquisitionMethod::Queue))
     };
     let working_or_scheduled = |district: &DistrictFacts<'_>| {
-        !district.pillaged
-            && (district.construction == ConstructionStatus::Complete
-                || rules.id != crate::content::STOCK_RULESET_ID
-                    && scheduled().any(|order| {
-                        matches!(order, Production::District { plot, kind, .. }
-                            if *plot == district.plot && *kind == district.kind)
-                    }))
+        !district.pillaged && (district.construction == ConstructionStatus::Complete)
     };
     if !facts.blocked_production.is_empty()
         && item_key(item).is_some_and(|key| facts.blocked_production.contains(&key))
@@ -2664,8 +2622,6 @@ fn eligibility(
             // no second check once the order has finished training.
             if d.can_trade
                 && !matches!(method, AcquisitionMethod::Production)
-                && (!matches!(method, AcquisitionMethod::UpdatingUnit)
-                    || rules.id == crate::content::STOCK_RULESET_ID)
                 && !facts.available_trade_recruitment.contains(&k.kind)
             {
                 return Err("trader capacity reached".into());
@@ -2980,8 +2936,7 @@ fn eligibility(
             {
                 return Err("wonder construction layout cannot change".into());
             }
-            let can_continue_at_original_site = rules.id == crate::content::STOCK_RULESET_ID
-                && matches!(method, AcquisitionMethod::QueuePromotion);
+            let can_continue_at_original_site = matches!(method, AcquisitionMethod::QueuePromotion);
             if !can_continue_at_original_site
                 && c.production_bank.investments.iter().any(|entry| {
                     matches!(&entry.item, Production::Wonder {kind:k, .. } if k == kind && entry.item != *item)
@@ -3130,7 +3085,7 @@ fn eligibility(
             if matches!(method, AcquisitionMethod::Purchase { .. }) {
                 return Err("repairs require city production".into());
             }
-            let stock = rules.id == crate::content::STOCK_RULESET_ID;
+
             if matches!(target, RepairTarget::Wonder(_)) {
                 crate::tactics::validate_repair(rules, map.game, city, target)?;
                 return Ok(assessment);
@@ -3154,7 +3109,7 @@ fn eligibility(
             }
             if (district.kind == DistrictKind::CityCenter
                 && matches!(target, RepairTarget::District(_))
-                || stock && matches!(target, RepairTarget::Building { .. }))
+                || matches!(target, RepairTarget::Building { .. }))
                 && map.game.units.iter().any(|(id, unit)| {
                     unit.hp > 0
                         && unit.plot == district.plot
@@ -3203,19 +3158,17 @@ fn eligibility(
                             .map(|def| (def, AcquisitionPrerequisites::Named(&def.requirements))),
                     }
                     .ok_or("unknown repair building")?;
-                    if stock
-                        && !crate::congress::production_allowed(
-                            rules,
-                            map.game,
-                            &Production::Building(kind),
-                        )
-                    {
+                    if !crate::congress::production_allowed(
+                        rules,
+                        map.game,
+                        &Production::Building(kind),
+                    ) {
                         return Err("production blocked by world congress".into());
                     }
-                    if stock && !requirements.research_met(player) {
+                    if !requirements.research_met(player) {
                         return Err("repair prerequisites unmet".into());
                     }
-                    if stock && flood_at(map.game, district.plot) {
+                    if flood_at(map.game, district.plot) {
                         return Err("Building repair plot is flooded".into());
                     }
                     if !crate::tactics::repair_building_prerequisites_met(rules, buildings, def) {
@@ -3862,15 +3815,14 @@ pub(super) fn truth_can_place_district(
     )
 }
 pub(crate) fn uses_stock_surface_recruitment(rules: &Ruleset, key: &str) -> bool {
-    rules.id == crate::content::STOCK_RULESET_ID
-        && rules.units.get(key).is_some_and(|definition| {
-            definition.domain != Domain::Air
-                && definition.class != UnitClass::Religious
-                && matches!(
-                    definition.acquisition,
-                    UnitAcquisition::Trainable | UnitAcquisition::PurchaseOnly
-                )
-        })
+    rules.units.get(key).is_some_and(|definition| {
+        definition.domain != Domain::Air
+            && definition.class != UnitClass::Religious
+            && matches!(
+                definition.acquisition,
+                UnitAcquisition::Trainable | UnitAcquisition::PurchaseOnly
+            )
+    })
 }
 
 fn stock_military_district(kind: DistrictKind, domain: Domain) -> bool {
@@ -4457,11 +4409,8 @@ mod tests {
 
     #[test]
     fn building_construction_checks_local_fallout_from_either_source_until_expiry() {
-        for stock in [true, false] {
-            let mut rules = Ruleset::stock();
-            if !stock {
-                rules.id = "authored-construction-fallout".into();
-            }
+        {
+            let rules = Ruleset::stock();
             let (mut sim, _, city) = founded_city(rules);
             let center = sim.game.cities.get(city).unwrap().plot;
             let neighbor = sim.game.board.neighbors(center)[0];
@@ -5303,7 +5252,6 @@ mod tests {
         use crate::engine::Error;
 
         let mut rules = Ruleset::stock();
-        rules.id = "authored-building-admission".into();
         for key in [
             "required",
             "descendant",
@@ -5468,7 +5416,6 @@ mod tests {
         let missing = "missing_project";
         let unrestricted = "unrestricted_project";
         let mut rules = Ruleset::stock();
-        rules.id = "authored-project-districts".into();
         for (key, replaces) in [
             (branch, DistrictKind::Campus),
             (child, branch),

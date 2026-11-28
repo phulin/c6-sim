@@ -173,9 +173,6 @@ pub(super) fn resolve_scheduled_accident(
         }
     }
     refresh_city_free_power(rules, game, city);
-    if !crate::city_economy::uses_stored_workforce(rules) {
-        crate::city_economy::assign_citizens(rules, game, city);
-    }
     for (victim, half_points) in aid_half_points {
         if half_points >= 8 {
             crate::congress::disaster(game, victim);
@@ -388,15 +385,10 @@ pub(super) fn resolve_authored_accident(
             city.population = old_population.saturating_sub(exposed).max(1);
             if city.population < old_population {
                 victims.insert(city.owner);
-                if crate::city_economy::uses_stored_workforce(rules) {
+                {
                     crate::city_economy::population_changed(rules, game, id, old_population);
-                } else {
-                    crate::religion::on_population_changed(game, id, old_population);
                 }
             }
-        }
-        if !crate::city_economy::uses_stored_workforce(rules) {
-            crate::city_economy::assign_citizens(rules, game, id);
         }
     }
     for victim in victims {

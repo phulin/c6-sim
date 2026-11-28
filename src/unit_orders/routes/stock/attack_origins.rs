@@ -3,7 +3,6 @@
 use super::reachable::{REACHABLE_TURNS, visit_attack_steps};
 use crate::{
     MovementPoints,
-    content::STOCK_RULESET_ID,
     ids::{PlotId, UnitId},
     query::{self, movement::observed::Facts},
     rules::{Domain, Ruleset, StockUnitLocationLayer, UnitClass},
@@ -45,9 +44,6 @@ pub(crate) fn stock_attack_origins(
     id: UnitId,
     targets: &[PlotId],
 ) -> Option<StockAttackOrigins> {
-    if rules.id != STOCK_RULESET_ID {
-        return None;
-    }
     let game = facts.game;
     let unit = facts.owned_unit(id)?;
     let definition = rules.units.get_kind(&unit.kind)?;

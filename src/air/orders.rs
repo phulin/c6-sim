@@ -146,8 +146,7 @@ impl<'a> Orders<'a> {
                 plot,
             } => airlift::allows(self.rules, self.facts, unit, airport, plot),
             Command::Rebase { base, .. } => {
-                (rebase::stock(self.rules) || self.known_base_plot(base).is_some())
-                    && prepare_flight(self.rules, self.game, self.actor, command).is_ok()
+                prepare_flight(self.rules, self.game, self.actor, command).is_ok()
             }
             Command::Patrol { unit, plot } => {
                 self.ready_patrol(unit).is_some_and(|(home, range)| {
@@ -240,12 +239,10 @@ impl<'a> Orders<'a> {
     }
 
     fn stock_aircraft(&self, unit: &Unit) -> bool {
-        rebase::stock(self.rules)
-            && self
-                .rules
-                .units
-                .get_kind(&unit.kind)
-                .is_some_and(|definition| definition.domain == Domain::Air)
+        self.rules
+            .units
+            .get_kind(&unit.kind)
+            .is_some_and(|definition| definition.domain == Domain::Air)
     }
 
     pub(crate) fn launch_options(&self, launcher: Launcher) -> Vec<Family> {
@@ -293,7 +290,7 @@ impl<'a> Orders<'a> {
     }
 
     fn rebase_options(&self, id: UnitId, commands: &mut Vec<Command>) {
-        if rebase::stock(self.rules) {
+        {
             if let Some(rebase) = rebase::StockRebase::new(self.rules, self.game, self.actor, id) {
                 commands.extend(
                     rebase
@@ -303,53 +300,6 @@ impl<'a> Orders<'a> {
             }
             return;
         }
-        let Ok((unit, current_base, _)) =
-            ready_with_access(self.rules, self.game, self.actor, id, |base| {
-                let (owner, plot, _) = base_info(self.rules, self.game, base)?;
-                self.base_access.allows(base, owner, plot).then_some(plot)
-            })
-        else {
-            return;
-        };
-        let range = required_unit_definition(self.rules, &unit.kind)
-            .movement
-            .max(0) as u32
-            * 2;
-        let mut bases = Vec::new();
-        for &id in &self.player.cities {
-            let Some(city) = self
-                .game
-                .cities
-                .get(id)
-                .filter(|city| city.owner == self.actor)
-            else {
-                continue;
-            };
-            bases.push(Base::City(id));
-            bases.extend(city.districts.iter().copied().map(Base::Aerodrome));
-        }
-        let (start, end) = self.facts.range_rows(unit.plot, range);
-        bases.extend(
-            self.player
-                .known_plots
-                .range(start..=end)
-                .filter_map(|(&plot, tile)| {
-                    known_airstrip_site(tile, self.actor).then_some(Base::Airstrip(plot))
-                }),
-        );
-        bases.extend(self.player.units.iter().copied().map(Base::Carrier));
-        bases.sort_unstable();
-        commands.extend(bases.into_iter().filter_map(|base| {
-            let known = self.known_base_plot(base)?;
-            if base == current_base || !self.in_range(unit.plot, known, range) {
-                return None;
-            }
-            let (owner, plot, capacity) = base_info(self.rules, self.game, base)?;
-            (self.occupied_base_count(base) < capacity
-                && self.base_access.allows(base, owner, plot)
-                && self.in_range(unit.plot, plot, range))
-            .then_some(Command::Rebase { unit: id, base })
-        }));
     }
 
     fn occupied_base_count(&self, base: Base) -> usize {
@@ -467,14 +417,7 @@ impl<'a> Orders<'a> {
                 .filter(|tile| self.silo_known(tile))
                 .map(|_| (plot, 12)),
             Launcher::Bomber(id) => {
-                let unit = if rebase::stock(self.rules) {
-                    ready_for_air_attack(self.rules, self.game, self.actor, id).ok()?
-                } else {
-                    self.facts.aircraft(id)?;
-                    self.facts
-                        .owned_unit(id)
-                        .filter(|unit| !unit.movement.is_empty())?
-                };
+                let unit = { ready_for_air_attack(self.rules, self.game, self.actor, id).ok()? };
                 wmd::bomber_origin(self.rules, unit)
             }
             Launcher::NuclearSubmarine(id) => {

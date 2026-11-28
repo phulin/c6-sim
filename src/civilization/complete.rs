@@ -220,7 +220,7 @@ pub fn install(r: &mut Ruleset) {
 fn reward(r: &Ruleset, g: &mut Game, actor: PlayerId, value: Yields) {
     if let Some(p) = g.players.get_mut(actor) {
         p.add_generated_gold_saturating(value.gold);
-        p.add_generated_faith(&r.id, value.faith);
+        p.add_generated_faith(value.faith);
         crate::research::credit_yields(r, g, actor, value.science, value.culture);
     }
 }
@@ -309,7 +309,7 @@ fn free_melee(r: &Ruleset, g: &mut Game, actor: PlayerId, plot: PlotId) {
     if let Some(key) = best_unit(r, g, actor, UnitClass::Melee)
         && let Some(id) = spawn(r, g, actor, &key, plot)
     {
-        if r.id == crate::content::STOCK_RULESET_ID {
+        {
             crate::tactics::on_unit_created(r, g, id);
         }
         g.systems

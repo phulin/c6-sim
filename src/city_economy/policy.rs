@@ -46,10 +46,10 @@ impl<'g> Choices<'g> {
 
     pub(crate) fn primitive_options(&self) -> impl Iterator<Item = EngineCommand> + '_ {
         let current = self.owned.focus;
-        let stock = uses_stored_workforce(self.rules);
+
         let cycles = CitizenFocus::YIELD_PRESETS
             .into_iter()
-            .filter(move |_| stock)
+            .filter(move |_| true)
             .map(move |(channel, _)| current.cycle(channel))
             .filter(|focus| matches!(focus, CitizenFocus::Preferences(_)));
         std::iter::once(CitizenFocus::Balanced)
@@ -189,7 +189,7 @@ impl<'g> Choices<'g> {
     }
 
     pub(crate) fn swap_has_unseen_neighbors(&self, plot: PlotId) -> bool {
-        uses_stock_tile_swaps(self.rules) && {
+        {
             let mut neighbors = [PlotId(0); 6];
             self.game
                 .board

@@ -220,22 +220,20 @@ fn establishment_waits_for_the_governors_owner_activation() {
 }
 
 #[test]
-fn authored_governors_keep_the_round_based_clock() {
+fn advancing_the_round_number_alone_does_not_establish_a_governor() {
     let (mut s, [home, other, _]) = fixture();
-    Arc::make_mut(&mut s.rules).id = "authored-governors".into();
-    s.game.ruleset_id.clone_from(&s.rules.id);
     let kind = GovernorKind::Victor;
     appoint(&mut s, kind, home);
     s.game.turn += 2;
     assign(&mut s, kind, Some(other));
     let gov = governor(&s, kind);
-    assert!(gov.stock_establishment.is_none());
-    assert_eq!(gov.return_establishment_delay(home, s.game.turn), Some(1));
+    assert!(gov.stock_establishment.is_some());
+    assert_eq!(gov.return_establishment_delay(home, s.game.turn), Some(3));
     s.game.turn += 1;
     assign(&mut s, kind, Some(home));
     assert_eq!(
         governor(&s, kind).return_establishment_delay(home, s.game.turn),
-        Some(2)
+        Some(3)
     );
 }
 

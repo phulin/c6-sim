@@ -325,7 +325,6 @@ fn field_upgrade_applies_the_stock_baseline_experience_modifier_after_reload() {
         rules: stock.rules.clone(),
         game: stock.game.clone(),
     };
-    Arc::make_mut(&mut authored.rules).id = "authored-upgrade-fixture".into();
     let replacement = upgrade_replacement::upgrade(&mut authored, actor, old);
     assert_eq!(
         authored

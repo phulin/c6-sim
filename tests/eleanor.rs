@@ -928,13 +928,6 @@ fn stock_free_city_joins_the_defeated_major_with_the_largest_total() {
     state.defection_rejections.insert(target, [FOREIGN].into());
     assert!(d::citizen_pressure(&sim.rules, game, target)[&E] > 0);
 
-    let mut authored = sim.rules.as_ref().clone();
-    authored.id = "authored".into();
-    let mut authored_game = game.clone();
-    d::settle_city_loyalty(&authored, &mut authored_game, target);
-    assert_eq!(authored_game.cities.get(target).unwrap().owner, E);
-    assert!(!authored_game.players.get(free).unwrap().alive);
-
     d::settle_city_loyalty(&sim.rules, game, target);
     assert_eq!(game.cities.get(target).unwrap().owner, RIVAL);
     assert_eq!(game.cities.get(target).unwrap().loyalty, 100);

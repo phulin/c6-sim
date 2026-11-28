@@ -8,7 +8,6 @@ use super::opening_combat::city_state_build_combat;
 use crate::{
     action_space::Availability,
     city_economy,
-    content::STOCK_RULESET_ID,
     engine::{Command, workers},
     ids::{CityId, PlayerId, PlotId, UnitId},
     model::{City, Feature, Game, ImprovementKind, PlayerKind, Production, Terrain, Unit},
@@ -52,11 +51,10 @@ impl CityImprovements {
 
     pub(crate) fn valid(&self, game: &Game) -> bool {
         if self.savings.iter().any(|(&owner, savings)| {
-            game.ruleset_id != STOCK_RULESET_ID
-                || !game
-                    .players
-                    .get(owner)
-                    .is_some_and(|player| player.kind == PlayerKind::CityState)
+            !game
+                .players
+                .get(owner)
+                .is_some_and(|player| player.kind == PlayerKind::CityState)
                 || !savings.valid()
         }) {
             return false;
@@ -65,11 +63,9 @@ impl CityImprovements {
             let Some(city) = game.cities.get(id) else {
                 return false;
             };
-            game.ruleset_id == STOCK_RULESET_ID
-                && game
-                    .players
-                    .get(city.owner)
-                    .is_some_and(|owner| owner.kind == PlayerKind::CityState)
+            game.players
+                .get(city.owner)
+                .is_some_and(|owner| owner.kind == PlayerKind::CityState)
                 && planner.rated_order.as_ref().is_none_or(|rating| {
                     rating.owner == city.owner && city.production.as_ref() == Some(&rating.item)
                 })
@@ -179,9 +175,8 @@ pub(crate) fn is_builder(item: &Production) -> bool {
     matches!(item, Production::Unit(unit) if unit.as_str() == BUILDER)
 }
 
-fn stock_city_states(rules: &Ruleset, game: &Game, owner: PlayerId) -> bool {
-    rules.id == STOCK_RULESET_ID
-        && game.world.start_era.is_ancient()
+fn stock_city_states(_rules: &Ruleset, game: &Game, owner: PlayerId) -> bool {
+    game.world.start_era.is_ancient()
         && game
             .world
             .difficulty
@@ -848,7 +843,7 @@ fn unit_delay(
         return None;
     };
     let factor = crate::production_rules::adapter::unit_order_stock_factor(rules, game, id, order)?;
-    let rate = WorkRate::Stock(factor).apply(base).raw_q8();
+    let rate = WorkRate(factor).apply(base).raw_q8();
     if rate <= 0 {
         return None;
     }

@@ -23,32 +23,17 @@ pub(super) fn end_turn(
     events: &mut Vec<String>,
     compiled: Option<ActivationRules<'_, '_>>,
 ) {
-    let stock = rules.id == crate::content::STOCK_RULESET_ID;
-    if stock {
+    {
         crate::npc::opening_combat::end_activation(rules, game, actor);
         crate::npc::city_state_assault_knowledge::sweep_deactivation(rules, game, actor);
         crate::npc::city_state_assault_strategics::finish_activation(game, actor);
         crate::npc::free_cities::remember_at_deactivation(rules, game, actor);
         crate::unit_orders::deactivate(rules, game, actor);
     }
-    let player = game.players.get_mut(actor).unwrap();
-    if !crate::government::uses_stock_access(rules) {
-        crate::government::clear_configuration_access(player);
-    }
-    if !stock {
-        for &id in &player.units {
-            let unit = game.units.get_mut(id).unwrap();
-            if unit.standing_order == crate::model::StandingOrder::Hold {
-                unit.resume_attention();
-            }
-        }
-    }
+    let _player = game.players.get_mut(actor).unwrap();
     settle_semantic_effects(rules, game, events);
     settle_captive_safety(rules, game, actor, events);
     crate::environment::settle_end_turn(rules, game, actor);
-    if !stock {
-        settle_fortification(rules, game, actor);
-    }
     events.extend(crate::systems::settle_end_turn(rules, game, actor));
     settle_semantic_effects(rules, game, events);
     crate::unit_economy::trim_stockpile(rules, game, actor);
@@ -181,7 +166,7 @@ fn advance_sequence(
         let round = round || voting_finished;
         let next = if round {
             if !voting_finished {
-                if crate::government::uses_stock_access(rules) {
+                {
                     for (_, player) in game.players.iter_mut().filter(|(_, player)| player.alive) {
                         crate::government::clear_configuration_access(player);
                     }
@@ -317,32 +302,10 @@ fn advance_round(rules: &Ruleset, game: &mut Game, events: &mut Vec<String>) {
     settle_round_end(rules, game);
     game.turn += 1;
     game.flow.revived_players.clear();
-    if rules.id == crate::content::STOCK_RULESET_ID {
+    {
         events.extend(crate::systems::settle_round_start(rules, game, false));
-    } else {
-        settle_authored_governor_round(rules, game, events);
-        events.extend(crate::systems::on_round(rules, game));
     }
     settle_semantic_effects(rules, game, events);
-}
-
-fn settle_authored_governor_round(rules: &Ruleset, game: &mut Game, events: &mut Vec<String>) {
-    crate::diplomacy::establish_city_state_governors(rules, game, events);
-    let reyna_cities: Vec<_> = game
-        .players
-        .iter()
-        .filter_map(|(_, player)| {
-            let governor = player.governors.iter().find(|g| {
-                g.kind == GovernorKind::Reyna
-                    && g.established_turn == game.turn
-                    && g.promotions.contains_id(Promotion::RenewableSubsidizer)
-            })?;
-            governor.city
-        })
-        .collect();
-    for city in reyna_cities {
-        crate::environment::refresh_city_free_power(rules, game, city);
-    }
 }
 
 /// Start a fresh game's first activation and publish its settled decision.
@@ -367,7 +330,7 @@ fn begin_activation(
     rules: &Ruleset,
     game: &mut Game,
     actor: PlayerId,
-    starts_round: bool,
+    _starts_round: bool,
     events: &mut Vec<String>,
     compiled: Option<ActivationRules<'_, '_>>,
 ) -> bool {
@@ -380,7 +343,7 @@ fn begin_activation(
     if finish_after_pending_stock_victory(game) {
         return true;
     }
-    let stock = rules.id == crate::content::STOCK_RULESET_ID;
+
     match crate::systems::stock_victory_at_activation(rules, game, actor) {
         Some(StockActivationResult::Victory(victory)) => {
             // Latch the first notification and finish the activation already underway.
@@ -390,7 +353,7 @@ fn begin_activation(
             finish_stock_time_defeat(rules, game, actor, events);
             return true;
         }
-        None if finish_at_activation(rules, game, actor, starts_round && !stock, events) => {
+        None if finish_at_activation(rules, game, actor, false, events) => {
             return true;
         }
         None => {}
@@ -401,16 +364,11 @@ fn begin_activation(
     events.extend(crate::diplomacy::on_player_turn(rules, game, actor));
     crate::diplomacy::first_impressions::on_activation(game, actor);
     crate::diplomacy::opinion::on_activation(game, actor);
-    if !stock {
-        for city in game.players.get(actor).unwrap().cities.clone() {
-            crate::production::release_wonder_salvage(game, city);
-        }
-    }
     emit_game_event(game, GameEvent::TurnStarted { actor });
     // Deferred grants that can deploy now join the same readiness reset.
     settle_semantic_effects(rules, game, events);
     crate::setup::game_difficulty::deploy_pending_builder(rules, game, actor, events);
-    let early_aircraft = if stock {
+    let early_aircraft = {
         let can_recover = game.players.get(actor).unwrap().kind != PlayerKind::Barbarian;
         crate::air::settle_stock_airfields(rules, game, actor, |game, id| {
             if game.units.contains(id) {
@@ -420,8 +378,6 @@ fn begin_activation(
                 ready_unplaced_unit(rules, game, id);
             }
         })
-    } else {
-        BTreeSet::new()
     };
     let stock_treasury_income = settle_owner_economy(rules, game, actor, events, compiled);
     crate::npc::city_state_assault_strategics::sample_research(rules, game, actor);
@@ -439,7 +395,7 @@ fn begin_activation(
     }
     crate::government::restore_finished_countdown(rules, game, actor);
     let actor_alive = game.players.get(actor).is_some_and(|player| player.alive);
-    if stock {
+    {
         latch_pending_stock_victory(game);
     }
     if game.world.winner.is_none()
@@ -459,7 +415,7 @@ fn begin_activation(
         );
         if game.world.winner.is_none() {
             war_score::decay_at_targets_activation(rules, game, actor);
-            if stock && game.players.get(actor).unwrap().kind == PlayerKind::CityState {
+            if game.players.get(actor).unwrap().kind == PlayerKind::CityState {
                 crate::visibility::refresh_visibility_for_owners(
                     rules,
                     game,
@@ -519,7 +475,7 @@ fn begin_activation(
             }
         }
     }
-    if stock {
+    {
         latch_pending_stock_victory(game);
     }
     if game.world.winner.is_some() {
@@ -598,7 +554,7 @@ fn settle_opening_readiness(
     crate::congress::refresh_stock_emergency_proposals(game, actor);
     ready_player(rules, game, actor, early_aircraft);
     crate::npc::free_cities::activate(rules, game, actor);
-    if rules.id == crate::content::STOCK_RULESET_ID && crate::npc::barbarian(game) == Some(actor) {
+    if crate::npc::barbarian(game) == Some(actor) {
         let domains = research.map(Compiled::domains);
         events.extend(crate::npc::begin_scout_activation(
             rules,
@@ -618,19 +574,12 @@ fn settle_opening_readiness(
         crate::npc::finish_scout_activation(rules, game);
         settle_semantic_effects(rules, game, events);
     }
-    if rules.id != crate::content::STOCK_RULESET_ID {
-        settle_personal_era(rules, game, actor);
-    }
 }
 
 fn settle_personal_era(rules: &Ruleset, game: &mut Game, actor: PlayerId) {
-    let stock = rules.id == crate::content::STOCK_RULESET_ID;
     let player = game.players.get_mut(actor).unwrap();
-    let mut previous = player.era;
-    if !stock && player.kind == PlayerKind::Major {
-        previous = previous.max(game.world.start_era.era());
-    }
-    let minimum = if stock { Era::Ancient } else { previous };
+    let previous = player.era;
+    let minimum = { Era::Ancient };
     player.era = player
         .technologies
         .iter()
@@ -641,14 +590,10 @@ fn settle_personal_era(rules: &Ruleset, game: &mut Game, actor: PlayerId) {
     if player.era != previous
         && matches!(player.era, Era::Classical | Era::Industrial | Era::Modern)
     {
-        let road = if stock {
-            crate::RouteTier::for_stock_placement(rules, player.era, Some(player), false)
-        } else {
-            crate::RouteTier::for_era(player.era)
-        };
+        let road =
+            { crate::RouteTier::for_stock_placement(rules, player.era, Some(player), false) };
         for tile in &mut game.board.plots {
-            if tile.owner == Some(actor) && tile.road.exists() && (!stock || !query::is_water(tile))
-            {
+            if tile.owner == Some(actor) && tile.road.exists() && (!query::is_water(tile)) {
                 tile.upgrade_route(road);
             }
         }
@@ -661,10 +606,6 @@ fn ready_player(
     actor: PlayerId,
     early_aircraft: &BTreeSet<UnitId>,
 ) {
-    let stock = rules.id == crate::content::STOCK_RULESET_ID;
-    if !stock {
-        crate::tactics::on_player_turn(rules, game, actor);
-    }
     crate::culture::refresh_people_movement(rules, game, actor);
     let player = game.players.get(actor).unwrap();
     let player_can_recover = player.kind != PlayerKind::Barbarian;
@@ -690,16 +631,13 @@ fn ready_player(
             .unwrap_or(0);
         let readiness =
             UnitReadiness::read(rules, game, id, i32::from(support), player_can_recover);
-        if game.turn > 1 && !stock {
-            crate::religion::on_unit_turn(rules, game, id);
-        }
         readiness.apply(game.units.get_mut(id).unwrap());
-        if stock && let Some(state) = game.systems.tactics.units.get_mut(&id) {
+        if let Some(state) = game.systems.tactics.units.get_mut(&id) {
             state.escort_has_moved = false;
             state.moved_into_zone_of_control = false;
         }
     }
-    if stock {
+    {
         let unplaced: Vec<_> = game
             .units
             .unplaced_units_in_slot_order(actor)
@@ -781,14 +719,13 @@ fn settle_owner_economy(
     events: &mut Vec<String>,
     compiled: Option<ActivationRules<'_, '_>>,
 ) -> Option<StockTreasuryIncomeQ8> {
-    let stock = rules.id == crate::content::STOCK_RULESET_ID;
     let speed = crate::space_race::expedition_speed(rules, game, actor);
     let (mut opening_cities, stock_treasury_income) =
         settle_owner_income(rules, game, actor, events, compiled);
     let owner = game.players.get(actor).unwrap();
     // The military snapshot uses embarkation strength from before this era check.
     let pre_check_era = owner.era;
-    if stock && owner.alive {
+    if owner.alive {
         // Spies still in transit were absent from this activation's Treasury budget.
         events.extend(crate::espionage::settle_opening_deployments(
             rules, game, actor,
@@ -806,7 +743,7 @@ fn settle_owner_economy(
         )
         .cities;
     }
-    if stock {
+    {
         // Passive religious spread can have already triggered a victory.
         latch_pending_stock_victory(game);
         crate::space_race::settle_expedition(rules, game, actor, speed);
@@ -814,35 +751,29 @@ fn settle_owner_economy(
     }
     crate::culture::settle_great_people_points(rules, game, actor);
     let weariness_changed = crate::diplomacy::settle_war_weariness(game, actor);
-    let amenities_changed = if stock {
+    let amenities_changed = {
         crate::unit_economy::collect_resources(rules, game, actor);
         crate::unit_economy::pay_upkeep(rules, game, actor);
         let allocated = crate::resources::settle_luxury_amenities(rules, game, actor);
         let parks = crate::culture::settle_park_amenities(game, actor);
         allocated || parks
-    } else {
-        crate::unit_economy::settle_resources(rules, game, actor);
-        false
     };
     if weariness_changed || amenities_changed || city_yields_depend_on_stock(rules, game, actor) {
         opening_cities.opening.clear();
         opening_cities.queries.invalidate_amenities();
     }
     crate::congress::sample_owner_favor(game, actor);
-    if stock && crate::diplomacy::advance_stock_governor_activation(rules, game, actor, events) {
+    if crate::diplomacy::advance_stock_governor_activation(rules, game, actor, events) {
         opening_cities.opening.clear();
         opening_cities.queries = query::CitySettlementQueries::new(
             actor,
             compiled.map(|(_, improvements)| improvements),
         );
     }
-    if stock {
+    {
         crate::tactics::sample_stock_land_military_strength(rules, game, actor, pre_check_era);
     }
     settle_cities(rules, game, actor, events, opening_cities);
-    if !stock {
-        crate::space_race::settle_expedition(rules, game, actor, speed);
-    }
 
     settle_semantic_effects(rules, game, events);
     // Income and city settlement use the preceding paid Power. Settle new
@@ -914,7 +845,7 @@ impl<'r> OwnerIncome<'r> {
         improvements: Option<&'r crate::rules::compiled_improvements::CompiledImprovements<'r>>,
     ) -> Self {
         let player = game.players.get(actor).unwrap();
-        let stock = rules.id == crate::content::STOCK_RULESET_ID;
+
         let mut income = Self {
             city_gold: 0,
             stock_city_gold_q8: 0,
@@ -941,16 +872,8 @@ impl<'r> OwnerIncome<'r> {
                 .saturating_add(facts.stock_gold_q8);
             income.city_faith = income.city_faith.saturating_add(yields.faith);
             income.stock_city_faith_q8 += i64::from(facts.stock_faith_q8);
-            income.city_science += i64::from(if stock {
-                facts.stock_science_q8
-            } else {
-                yields.science
-            });
-            income.city_culture += i64::from(if stock {
-                facts.stock_culture_q8
-            } else {
-                yields.culture
-            });
+            income.city_science += i64::from(facts.stock_science_q8);
+            income.city_culture += i64::from(facts.stock_culture_q8);
             income.cities.opening.push(CitySettlement {
                 id,
                 yields,
@@ -994,24 +917,19 @@ impl<'r> OwnerIncome<'r> {
         game: &mut Game,
         actor: PlayerId,
     ) -> Option<StockTreasuryIncomeQ8> {
-        let stock = rules.id == crate::content::STOCK_RULESET_ID;
         let kind = game.players.get(actor).unwrap().kind;
-        let uses_budget = kind.uses_gold_budget_in(&rules.id);
-        if stock && !uses_budget {
+        let uses_budget = kind.uses_gold_budget();
+        if !uses_budget {
             return None;
         }
         let siphon_losses = self.cities.opening.iter().fold(0i64, |losses, city| {
-            let whole_gold = if stock {
-                city.stock_gold_q8.div_euclid(GOLD_Q8_SCALE)
-            } else {
-                city.yields.gold.div_euclid(100)
-            };
+            let whole_gold = { city.stock_gold_q8.div_euclid(GOLD_Q8_SCALE) };
             losses.saturating_add(crate::espionage::settle_siphoned_city_gold(
                 game, actor, city.id, whole_gold,
             ))
         });
         let installments = crate::diplomacy::installment_gold(game, actor);
-        if stock {
+        {
             let rate = crate::diplomacy::StockTreasuryRate::new(
                 rules,
                 game,
@@ -1028,30 +946,11 @@ impl<'r> OwnerIncome<'r> {
                 .add_stock_q8(i64::from(delta));
             return (kind == PlayerKind::CityState).then_some(StockTreasuryIncomeQ8(delta));
         }
-        let percent = crate::setup::game_difficulty::modifiers(game, actor).production_gold;
-        let domestic_income = i64::from(self.city_gold).saturating_add(i64::from(self.policy.gold));
-        let income = crate::diplomacy::recurring_treasury_gold(
-            rules,
-            game,
-            actor,
-            domestic_income,
-            installments,
-        );
-        let p = game.players.get_mut(actor).unwrap();
-        if uses_budget && p.gold.cents() < 0 {
-            p.gold.set_cents(0);
-        }
-        p.gold
-            .add_cents(income.saturating_sub(siphon_losses.saturating_mul(100)));
-        if p.kind == PlayerKind::Major {
-            crate::religion::credit_founder_gold(p, self.founder.yields.gold, percent);
-        }
-        None
     }
 
     fn settle_faith(&self, rules: &Ruleset, game: &mut Game, actor: PlayerId) {
         let alliance_faith = crate::diplomacy::alliance_religious_faith(game, actor);
-        if rules.id == crate::content::STOCK_RULESET_ID {
+        {
             let satyagraha =
                 crate::civilization::complete::stock_satyagraha_faith(rules, game, actor);
             let converted = crate::culture::unused_great_people_faith(rules, game, actor);
@@ -1065,24 +964,6 @@ impl<'r> OwnerIncome<'r> {
             crate::religion::credit_stock_recurring_faith(p, self.stock_city_faith_q8, national);
             return;
         }
-        let percent = crate::setup::game_difficulty::modifiers(game, actor).science_culture_faith;
-        let p = game.players.get_mut(actor).unwrap();
-        let balance = crate::setup::game_difficulty::add_recurring_income(
-            p.faith.hundredths(),
-            self.city_faith,
-            self.policy.faith,
-            percent,
-        );
-        p.faith.set_projected_hundredths(balance);
-        if p.kind == PlayerKind::Major {
-            crate::religion::credit_authored_recurring_faith(
-                p,
-                alliance_faith,
-                self.founder.yields.faith,
-                percent,
-            );
-        }
-        crate::culture::settle_great_people_conversion(rules, game, actor);
     }
 }
 
@@ -1097,8 +978,7 @@ fn settle_owner_income<'r>(
     // Technology or Civic can change those sources before the next stage.
     let (research, improvements) = compiled.unzip();
     let mut income = OwnerIncome::read(rules, game, actor, improvements);
-    let settles_research = rules.id != crate::content::STOCK_RULESET_ID
-        || game.players.get(actor).unwrap().kind != PlayerKind::Barbarian;
+    let settles_research = game.players.get(actor).unwrap().kind != PlayerKind::Barbarian;
     if settles_research
         && income.settle_research(
             rules,
@@ -1157,7 +1037,7 @@ fn settle_cities(
     }: CitySettlements<'_>,
 ) {
     let cities = game.players.get(actor).unwrap().cities.clone();
-    let stock = crate::city_economy::uses_stored_workforce(rules);
+
     // Keep opening yields while cities only accrue progress. Live reads after
     // a change can still share the current owner-wide query inputs.
     // Trade Routes start and advance outside this loop. Removed routes are
@@ -1185,7 +1065,7 @@ fn settle_cities(
             cached = Default::default();
             queries.invalidate_amenities();
         }
-        let (yields, jobs, build_production, opening_border_culture) = match cached.next() {
+        let (yields, _jobs, build_production, opening_border_culture) = match cached.next() {
             Some(settlement) => {
                 debug_assert_eq!(settlement.id, id);
                 (
@@ -1200,20 +1080,13 @@ fn settle_cities(
         let recovering = opening_order
             .as_ref()
             .is_some_and(|item| crate::fortifications::recovery(rules, item));
-        let conversion_before = if stock {
+        let conversion_before = {
             crate::production::release_wonder_salvage(game, id);
             let bank = &game.cities.get(id).unwrap().production_bank;
             let before = crate::production::district_projects::stored_yields(bank);
             crate::production::district_projects::reset_conversion(game, id);
             before
-        } else {
-            Yields::ZERO
         };
-        if stock
-            || opening_order
-                .as_ref()
-                .is_some_and(|item| !crate::production::continuous(rules, item))
-            || unavailable_repair && opening_order.is_none()
         {
             crate::production::add_recurring(rules, game, id, build_production)
                 .expect("valid production bank");
@@ -1249,11 +1122,7 @@ fn settle_cities(
         let food = if production_changed {
             cached = Default::default();
             queries.invalidate_amenities();
-            if stock {
-                queries.city_food(rules, game, &cities, id)
-            } else {
-                queries.city_food_with_jobs(rules, game, &cities, id, &jobs)
-            }
+            queries.city_food(rules, game, &cities, id)
         } else {
             yields.food
         };
@@ -1261,16 +1130,12 @@ fn settle_cities(
         let food = crate::city_economy::FoodBalance::new(old_population, food);
         events.extend(crate::city_economy::settle_growth(rules, game, id, food));
         let population_changed = game.cities.get(id).unwrap().population != old_population;
-        let conversion_after = if stock {
+        let conversion_after = {
             let bank = &game.cities.get(id).unwrap().production_bank;
             crate::production::district_projects::stored_yields(bank)
-        } else {
-            Yields::ZERO
         };
         let culture = if population_changed {
-            if !stock {
-                crate::religion::on_population_changed(game, id, old_population);
-            } else if game
+            if game
                 .flow
                 .pending_events
                 .iter()
@@ -1283,11 +1148,7 @@ fn settle_cities(
             queries.invalidate_amenities();
             queries.city_border_culture(rules, game, &cities, id)
         } else if production_changed || conversion_before != conversion_after {
-            if stock {
-                queries.city_border_culture(rules, game, &cities, id)
-            } else {
-                queries.city_border_culture_with_jobs(rules, game, &cities, id, &jobs)
-            }
+            queries.city_border_culture(rules, game, &cities, id)
         } else {
             opening_border_culture
         };
@@ -1325,45 +1186,7 @@ fn settle_cities(
     crate::city_economy::settle_stock_city_state_growth_focus(rules, game, actor);
 }
 
-fn settle_fortification(rules: &Ruleset, game: &mut Game, actor: PlayerId) {
-    crate::fortifications::recover_districts(rules, game, actor);
-    let cities = game.players.get(actor).unwrap().cities.clone();
-    for city in cities {
-        crate::fortifications::recover_inner(
-            rules,
-            game,
-            crate::fortifications::FortifiedSiteId::City(city),
-        );
-    }
-    let units = &game.players.get(actor).unwrap().units;
-    for &id in units {
-        let unit = game.units.get_mut(id).unwrap();
-        if unit.fortified
-            && unit.activity == crate::model::UnitActivity::Idle
-            && rules.units[unit.kind.as_str()].can_fortify
-        {
-            unit.fortified_turns = unit.fortified_turns.saturating_add(1).min(2);
-        }
-    }
-}
-
 fn settle_round_end(rules: &Ruleset, game: &mut Game) {
-    if rules.id != crate::content::STOCK_RULESET_ID {
-        for owner in living_players(game).collect::<Vec<_>>() {
-            let player = game.players.get(owner).unwrap();
-            if player.kind == PlayerKind::Barbarian {
-                continue;
-            }
-            for id in player.units.clone() {
-                crate::air::apply_unit_fallout(rules, game, id);
-                if let Some(hp) = recovered_unit_health(rules, game, id) {
-                    game.units.get_mut(id).unwrap().hp = hp;
-                }
-            }
-        }
-        return;
-    }
-
     let mut changed_sight = BTreeSet::new();
     for owner in game.players.ids().collect::<Vec<_>>() {
         let player = game.players.get(owner).unwrap();
@@ -1509,13 +1332,12 @@ fn can_heal_in_territory(
 }
 
 fn recovered_unit_health(rules: &Ruleset, game: &Game, id: UnitId) -> Option<i32> {
-    use crate::rules::{Domain, UnitClass};
     use crate::territory;
 
     let unit = game.units.get(id)?;
     let actor = unit.owner;
     let definition = rules.units.get(unit.kind.as_str())?;
-    let stock = rules.id == crate::content::STOCK_RULESET_ID;
+
     if unit.hp >= 100 {
         return None;
     }
@@ -1528,8 +1350,7 @@ fn recovered_unit_health(rules: &Ruleset, game: &Game, id: UnitId) -> Option<i32
         unit.activity == crate::model::UnitActivity::Idle
             || crate::tactics::heals_after_attack(game, id)
     });
-    if (!stock && definition.class == UnitClass::Religious)
-        || (unit.kind == "trader" && crate::trade::is_active_trader(game, id))
+    if (unit.kind == "trader" && crate::trade::is_active_trader(game, id))
         || !eligible
         || !crate::unit_economy::can_heal(rules, game, id)
     {
@@ -1537,21 +1358,12 @@ fn recovered_unit_health(rules: &Ruleset, game: &Game, id: UnitId) -> Option<i32
     }
     let plot = game.board.get(unit.plot)?;
     let territory = territory::from_game(game, actor, plot.owner);
-    let friendly = territory.is_friendly();
+    let _friendly = territory.is_friendly();
     if !can_heal_in_territory(rules, game, actor, territory) {
         return None;
     }
-    let healing = if stock {
-        stock_round_healing_amount(rules, game, id, unit, definition.domain, plot, territory)
-    } else {
-        let heal_base = match definition.domain {
-            Domain::Sea if city_naval_full_heal(rules, game, actor, unit.plot) => return Some(100),
-            Domain::Sea => naval_healing_base(rules, game, id, territory),
-            _ if unit.embarked && !friendly => 0,
-            _ => territory::land_healing_base(territory, plot.city.is_some()),
-        };
-        ordinary_healing_amount(rules, game, id, unit, heal_base)
-    };
+    let healing =
+        { stock_round_healing_amount(rules, game, id, unit, definition.domain, plot, territory) };
     if healing <= 0 {
         return None;
     }
@@ -1666,15 +1478,6 @@ fn stock_ordinary_healing_bonus(
         + other_healing_bonuses(rules, game, id, unit)
 }
 
-fn naval_healing_base(
-    rules: &Ruleset,
-    game: &Game,
-    id: UnitId,
-    territory: crate::territory::Territory,
-) -> i32 {
-    naval_healing_rate(rules, game, id, territory, false)
-}
-
 fn naval_healing_rate(
     rules: &Ruleset,
     game: &Game,
@@ -1697,41 +1500,11 @@ fn naval_healing_rate(
     promotion_count * territory::land_healing_base(territory, false) + i32::from(knarr) * 10
 }
 
-fn ordinary_healing_amount(
-    rules: &Ruleset,
-    game: &Game,
-    id: UnitId,
-    unit: &Unit,
-    heal_base: i32,
-) -> i64 {
-    [
-        heal_base,
-        crate::tactics::heal_bonus(rules, game, id),
-        crate::religion::healing_bonus(rules, game, unit),
-        crate::geography::healing_bonus(game, id),
-    ]
-    .into_iter()
-    .map(i64::from)
-    .sum::<i64>()
-        + other_healing_bonuses(rules, game, id, unit)
-}
-
 fn other_healing_bonuses(rules: &Ruleset, game: &Game, id: UnitId, unit: &Unit) -> i64 {
     i64::from(crate::culture::healing_bonus(rules, game, id))
         + i64::from(crate::congress::emergency_healing(
             game, unit.owner, unit.plot,
         ))
-}
-
-fn city_naval_full_heal(rules: &Ruleset, game: &Game, owner: PlayerId, plot: PlotId) -> bool {
-    game.board
-        .get(plot)
-        .is_some_and(|tile| tile.owner == Some(owner))
-        && game.cities.iter().any(|(city_id, city)| {
-            city.owner == owner
-                && city.territory.contains(&plot)
-                && city_has_naval_recovery(rules, game, city_id)
-        })
 }
 
 fn city_has_naval_recovery(rules: &Ruleset, game: &Game, id: CityId) -> bool {

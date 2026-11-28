@@ -600,14 +600,6 @@ pub(super) fn balance_land_starts(
     wonders: &BTreeMap<WonderId, WonderInstance>,
 ) {
     for &start in starts {
-        if rules.id != crate::content::STOCK_RULESET_ID {
-            // Authored rules retain a clear, fertile City Center.
-            let center = board.get_mut(start).unwrap();
-            center.hills = false;
-            center.feature = None;
-            make_grassland(rules, center);
-        }
-
         // Preserve the generated ring unless it needs more workable land
         // producing at least two Food before accounting for resources.
         let ring = workable_ring(board, start, starts, wonders);
@@ -774,8 +766,7 @@ mod tests {
         let mut board = Board::new(config.width, config.height, true, Plot::default());
         let mut map_rand = Rng::stock_gameplay(config.map_seed.unwrap());
         let (map, stock_resources) =
-            generate_stock_map_with_resources(&mut board, &config, true, None, &mut map_rand)
-                .unwrap();
+            generate_stock_map_with_resources(&mut board, &config, None, &mut map_rand).unwrap();
         assert!(stock_resources);
         assert_eq!(map_rand.state, 0x0a8c179f);
         let wonders = map.geography.unwrap().natural_wonders.unwrap();
@@ -983,7 +974,7 @@ mod tests {
 
     #[test]
     fn tundra_bias_favors_cold_land_and_preserves_the_center() {
-        let mut rules = Ruleset::stock();
+        let rules = Ruleset::stock();
         let mut board = Board::new(12, 8, false, Plot::default());
         for index in 0..24 {
             board.get_mut(PlotId(index)).unwrap().terrain = Terrain::Tundra;
@@ -1009,9 +1000,8 @@ mod tests {
                 .any(|&id| { board.get(id).unwrap().terrain == Terrain::Tundra })
         );
 
-        rules.id = "authored".into();
         balance_land_starts(&mut board, &rules, &starts, &BTreeMap::new());
-        assert_eq!(board.get(starts[0]).unwrap().terrain, Terrain::Grassland);
+        assert_eq!(board.get(starts[0]).unwrap().terrain, Terrain::Tundra);
     }
 
     #[test]

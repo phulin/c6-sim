@@ -98,7 +98,6 @@ impl<'r> DecisionRules<'r> {
 
 #[derive(Clone, Debug, Default, Serialize, Deserialize)]
 pub struct Ruleset {
-    pub political_configuration_pricing: crate::government::ConfigurationPricing,
     #[serde(default)]
     pub future_layout: crate::research::layout::Config,
     #[serde(default)]
@@ -109,7 +108,6 @@ pub struct Ruleset {
     pub civilizations: CivilizationCatalog,
     pub leaders: LeaderCatalog,
     pub unique_content: BTreeMap<Key, crate::civilization::UniqueContent>,
-    pub id: String,
     pub name: String,
     pub units: UnitCatalog,
     pub technologies: BTreeMap<Key, ResearchDef>,
@@ -132,9 +130,6 @@ impl Ruleset {
         &self,
         kind: &compiled_units::UnitKind,
     ) -> Option<StockUnitLocationLayer> {
-        if self.id != crate::content::STOCK_RULESET_ID {
-            return None;
-        }
         let definition = self.units.get_kind(kind)?;
         Some(match kind.as_str() {
             "trader" => StockUnitLocationLayer::Trader,
@@ -146,19 +141,14 @@ impl Ruleset {
     }
 
     pub(crate) fn stock_unit_can_retreat_when_captured(&self, kind: &str) -> bool {
-        self.id == crate::content::STOCK_RULESET_ID
-            && matches!(
-                kind,
-                "great_prophet" | "archaeologist" | "naturalist" | "rock_band"
-            )
-            && self.units.contains_key(kind)
+        matches!(
+            kind,
+            "great_prophet" | "archaeologist" | "naturalist" | "rock_band"
+        ) && self.units.contains_key(kind)
     }
 
     /// Definition-level stock capture permission. Formation and movement checks are separate.
     pub fn stock_unit_can_capture(&self, kind: &str) -> Option<bool> {
-        if self.id != crate::content::STOCK_RULESET_ID {
-            return None;
-        }
         let definition = self.units.get(kind)?;
         Some(match kind {
             "anti_air_gun"

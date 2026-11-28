@@ -330,21 +330,19 @@ pub fn full_cost(rules: &Ruleset, game: &Game, kind: ResearchKind, key: &str) ->
     Some(price_from_base(rules, game, definition.era, node.cost))
 }
 
-fn price_from_base(rules: &Ruleset, game: &Game, era: Era, base_cost: i32) -> i32 {
+fn price_from_base(_rules: &Ruleset, game: &Game, era: Era, base_cost: i32) -> i32 {
     let era_percent = match era.cmp(&game.world.era) {
         Ordering::Less => 80,
         Ordering::Equal => 100,
         Ordering::Greater => 120,
     };
     let speed_percent = i64::from(crate::environment::speed_percent(game));
-    if rules.id == crate::content::STOCK_RULESET_ID {
+    {
         let base_q8 = i64::from(base_cost) * 256 / 100;
         let era_q8 = base_q8 * era_percent / 100;
         let speed_q8 = era_q8.saturating_mul(speed_percent) / 100;
         return (speed_q8 / 256 * 100).clamp(100, i64::from(i32::MAX)) as i32;
     }
-    let scaled = (i64::from(base_cost) * era_percent).saturating_mul(speed_percent) / 10_000;
-    scaled.clamp(1, i64::from(i32::MAX)) as i32
 }
 
 /// Update unfinished research after its discovery spreads among major civilizations.
@@ -606,7 +604,7 @@ impl SelectionPlan {
                 queue,
                 start,
             } => {
-                let available = track.overflow;
+                let _available = track.overflow;
                 track.destination = destination;
                 track.selected = Some(key.clone());
                 track.queue = queue;
@@ -620,10 +618,9 @@ impl SelectionPlan {
                 {
                     return Ok(());
                 }
-                if rules.id == crate::content::STOCK_RULESET_ID {
+                {
                     return Ok(());
                 }
-                spend_income(rules, game, actor, self.kind, &key, available, compiled)
             }
             SelectionChange::CancelDestination => {
                 track.destination = None;
@@ -754,12 +751,8 @@ fn credit_investment(
 ) -> Result<(), String> {
     let player = game.players.get(actor).ok_or("unknown player")?;
     let track = kind.track(player);
-    let stock = rules.id == crate::content::STOCK_RULESET_ID;
-    let available = if stock {
-        track.overflow.wrapping_stock_add(amount)
-    } else {
-        track.overflow.add(amount)
-    };
+
+    let available = { track.overflow.wrapping_stock_add(amount) };
     let Some(key) = track.selected.clone() else {
         kind.track_mut(game.players.get_mut(actor).unwrap())
             .overflow = available.capped();
@@ -792,7 +785,7 @@ fn spend_income(
         ResearchWork::from_hundredths(full_cost(rules, game, kind, key).expect("known research"));
     let track = kind.track_mut(game.players.get_mut(actor).unwrap());
     let old = track.investments.invested_item(key);
-    let (invested, credit) = if rules.id == crate::content::STOCK_RULESET_ID {
+    let (invested, credit) = {
         let proposed = old.wrapping_stock_add(available);
         let invested = proposed.min(price);
         track.overflow = proposed.sub(invested);
@@ -800,10 +793,6 @@ fn spend_income(
             invested,
             invested.wrapping_stock_add(ResearchWork::ZERO.sub(old)),
         )
-    } else {
-        let spent = available.min(unpaid(price, old));
-        track.overflow = available.sub(spent).capped();
-        (old.add(spent), spent)
     };
     if invested != old {
         if invested == ResearchWork::ZERO {
@@ -978,7 +967,7 @@ fn grant_boost_at_price(
         BoostSource::Team(..) => true,
         BoostSource::Explicit {
             percent: Some(_), ..
-        } if rules.id == crate::content::STOCK_RULESET_ID => true,
+        } => true,
         BoostSource::Explicit { .. } => kind.available(rules, game, player, key),
     };
     let babylon = !civic
@@ -1048,12 +1037,8 @@ fn stock_boost_credit(price: i32, percent: i32, bonus: i32) -> i32 {
 }
 
 pub(crate) fn validate_player(rules: &Ruleset, game: &Game, player: &Player) -> Result<(), String> {
-    let stock = rules.id == crate::content::STOCK_RULESET_ID;
     for kind in ResearchKind::ALL {
         let track = kind.track(player);
-        if !stock && track.overflow < ResearchWork::ZERO {
-            return Err("negative research overflow".into());
-        }
         if track.additional_completions > 0 && !kind.completed(player, kind.repeatable_key()) {
             return Err("repeat completions require a first discovery".into());
         }
@@ -1091,7 +1076,6 @@ pub(crate) fn validate_player(rules: &Ruleset, game: &Game, player: &Player) -> 
         }
         for (key, amount) in track.investments.iter() {
             if *amount == ResearchWork::ZERO
-                || (!stock && *amount < ResearchWork::ZERO)
                 || !kind.definitions(rules).contains_key(key)
                 || !kind.can_invest(player, key)
             {

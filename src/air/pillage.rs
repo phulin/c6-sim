@@ -349,16 +349,11 @@ pub(crate) fn apply_prepared(rules: &Ruleset, game: &mut Game, plan: Plan) -> Ve
         let remaining = bomber.hp - damage;
         remaining > 0 && (remaining >= 50 || bomber.promotions.contains("superfortress"))
     };
-    let pillages = if combat::stock_conventional(rules) {
+    let pillages = {
         let reactions = combat::Reactions::roll(rules, game, unit, plot, None);
         let result = can_pillage(game.units.get(unit).unwrap(), reactions.damage());
         reactions.apply(rules, game, unit, None, &mut events);
         result
-    } else {
-        intercept(rules, game, actor, unit, plot, None, &mut events);
-        game.units
-            .get(unit)
-            .is_some_and(|bomber| can_pillage(bomber, 0))
     };
     if pillages {
         crate::tactics::damage_infrastructure(rules, game, plot, &target.infrastructure());

@@ -123,11 +123,10 @@ impl<'a> BorrowedDiplomacy<'a> {
                 ..
             } => {
                 let facts = self.peer(*target)?;
-                if !facts.can_propose(self.pending_proposal(*target), self.stock())
+                if !facts.can_propose(self.pending_proposal(*target))
                     || !covers_immediate_gold(
                         self.player.gold.spendable_cents(),
                         give.immediate_gold_cost(),
-                        self.stock(),
                     )
                 {
                     return None;
@@ -266,7 +265,7 @@ impl<'a> BorrowedDiplomacy<'a> {
         };
         let pending = self.pending_proposal(target);
         let mut out = self.relationship_choices(&facts, pending);
-        if facts.can_propose(pending, self.stock()) {
+        if facts.can_propose(pending) {
             out.push(deal_family(self.deal_options(&facts, None)));
         }
         out
@@ -281,7 +280,7 @@ impl<'a> BorrowedDiplomacy<'a> {
     fn deal_option(&self, target: PlayerId) -> Option<Family> {
         let facts = self.major_peer(target)?;
         facts
-            .can_propose(self.pending_proposal(target), self.stock())
+            .can_propose(self.pending_proposal(target))
             .then(|| deal_family(self.deal_options(&facts, None)))
     }
 
@@ -386,10 +385,6 @@ impl<'a> BorrowedDiplomacy<'a> {
 
     fn state(&self) -> &'a State {
         &self.game.systems.diplomacy
-    }
-
-    fn stock(&self) -> bool {
-        self.rules.id == crate::content::STOCK_RULESET_ID
     }
 
     fn peer(&self, target: PlayerId) -> Option<PeerFacts<'a>> {
@@ -497,7 +492,7 @@ impl<'a> BorrowedDiplomacy<'a> {
             },
             || crate::environment::golden_war_available(self.game, self.actor),
         )?;
-        if cause == CasusBelli::Reconquest && self.rules.id == crate::content::STOCK_RULESET_ID {
+        if cause == CasusBelli::Reconquest {
             has_stock_occupation(self.game, target, self.actor).then_some(Admission::Known)
         } else {
             Some(availability)
@@ -527,20 +522,14 @@ impl<'a> BorrowedDiplomacy<'a> {
         };
         let actor = self.actor;
         let target = facts.target;
-        let mut options = basic_deal_options(
-            facts,
-            crate::environment::speed_percent(self.game),
-            budget,
-            self.rules.id == crate::content::STOCK_RULESET_ID,
-        );
+        let mut options =
+            basic_deal_options(facts, crate::environment::speed_percent(self.game), budget);
         if facts.kind == PlayerKind::CityState {
             return options;
         }
         self.resource_terms(&mut options, baskets);
         self.city_and_work_terms(&mut options, baskets);
-        if options.stock_ongoing_terms {
-            self.cede_city_terms(&mut options, baskets);
-        }
+        self.cede_city_terms(&mut options, baskets);
         self.prisoner_terms(&mut options, baskets);
         let borders =
             if baskets.is_none_or(|(give, receive)| give.open_borders || receive.open_borders) {

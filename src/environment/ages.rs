@@ -1195,9 +1195,8 @@ pub fn on_event(rules: &Ruleset, game: &mut Game, event: &crate::engine::GameEve
         }
         E::CityFounded { actor, city } => {
             if let Some(c) = game.cities.get(*city) {
-                let stock = rules.id == crate::content::STOCK_RULESET_ID;
                 let site = crate::geography::continent(game, c.plot);
-                let foreign = if stock {
+                let foreign = {
                     if let Some(site) = site
                         && let Some(player) = game.players.get(*actor)
                         && player.cities.len() >= 2
@@ -1212,21 +1211,6 @@ pub fn on_event(rules: &Ruleset, game: &mut Game, event: &crate::engine::GameEve
                         moments.push((*actor, HistoricMoment::CityOnNewContinent { city: *city }));
                     }
                     false
-                } else {
-                    let home = game
-                        .systems
-                        .geography
-                        .knowledge
-                        .get(actor)
-                        .and_then(|k| k.home_continent)
-                        .or_else(|| {
-                            game.players
-                                .get(*actor)
-                                .and_then(|p| p.capital)
-                                .and_then(|id| game.cities.get(id))
-                                .and_then(|c| crate::geography::continent(game, c.plot))
-                        });
-                    home.is_some() && site != home
                 };
                 let terrain = game.board.get(c.plot).map(|p| p.terrain);
                 let near_volcano = game.board.neighbors(c.plot).iter().any(|p| {
@@ -1250,7 +1234,7 @@ pub fn on_event(rules: &Ruleset, game: &mut Game, event: &crate::engine::GameEve
                     let c = game.cities.get_mut(*city).unwrap();
                     let previous = c.population;
                     c.population = previous.saturating_add(3);
-                    if crate::city_economy::uses_stored_workforce(rules) {
+                    {
                         crate::city_economy::population_changed(rules, game, *city, previous);
                     }
                 }
@@ -1419,7 +1403,7 @@ pub fn foreign_continent_loyalty(game: &Game, city: CityId) -> i32 {
         return 0;
     }
     let city_continent = crate::geography::continent(game, c.plot);
-    if game.ruleset_id == crate::content::STOCK_RULESET_ID {
+    {
         let has_capital = game
             .players
             .get(c.owner)
@@ -1428,17 +1412,6 @@ pub fn foreign_continent_loyalty(game: &Game, city: CityId) -> i32 {
         let home = crate::geography::city_home_continent(game, c.owner);
         // A missing continent compares as the game's invalid continent ID.
         return 2 * i32::from(has_capital && city_continent != home);
-    }
-    let home = game
-        .systems
-        .geography
-        .knowledge
-        .get(&c.owner)
-        .and_then(|k| k.home_continent);
-    if home.is_some() && city_continent != home {
-        2
-    } else {
-        0
     }
 }
 /// Stockpile increments apply to improved resource deposits on the owner's turn.

@@ -1,7 +1,6 @@
 //! Checked adjacent Swap Units for stock units on ordinary land.
 
 use crate::{
-    content::STOCK_RULESET_ID,
     engine::{
         actions::{self, MovementAttempt},
         events::PublicationState,
@@ -52,9 +51,6 @@ fn prepare_swap(
     to: PlotId,
     disclosed_only: bool,
 ) -> Result<Plan, String> {
-    if rules.id != STOCK_RULESET_ID {
-        return Err("Swap Units requires the stock ruleset".into());
-    }
     let unit = actions::own_unit(game, actor, initiator)?;
     let definition = crate::unit_orders::route_definition(rules, unit)
         .filter(|definition| definition.domain == Domain::Land && !unit.embarked && unit.hp > 0)
@@ -230,7 +226,7 @@ pub(super) fn execute_npc_request(
     events: &mut Vec<String>,
     publication: &mut PublicationState<'_>,
 ) -> bool {
-    if rules.id != STOCK_RULESET_ID || actions::own_unit(game, actor, unit).is_err() {
+    if actions::own_unit(game, actor, unit).is_err() {
         return false;
     }
     // A native tactical request replaces the initiator's prior operation

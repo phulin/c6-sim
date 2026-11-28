@@ -17,8 +17,8 @@ pub fn district_operational(district: &District) -> bool {
     district_completed(district) && !district.pillaged
 }
 
-pub(crate) fn is_stock_janissary(rules: &Ruleset, kind: &str) -> bool {
-    rules.id == crate::content::STOCK_RULESET_ID && kind == "janissary"
+pub(crate) fn is_stock_janissary(_rules: &Ruleset, kind: &str) -> bool {
+    kind == "janissary"
 }
 
 pub(crate) fn charge_janissary_population(rules: &Ruleset, game: &mut Game, city: CityId) {
@@ -147,17 +147,13 @@ fn plan_from_source(
     )?;
     // A queued Wonder validates its requested plot but continues the city's
     // previously placed Wonder at the original site.
-    let explicit_wonder_front = (rules.id == crate::content::STOCK_RULESET_ID
-        && matches!(item, Production::Wonder { .. })
+    let explicit_wonder_front = (matches!(item, Production::Wonder { .. })
         && queue_entry.map_or_else(
             || c.production_bank.investment(&item).is_none(),
             super::QueuedProduction::explicit_wonder,
         ))
     .then(|| item.clone());
-    if from_queue
-        && rules.id == crate::content::STOCK_RULESET_ID
-        && let Some(prior) = super::placed_wonder_order(c, &item)
-    {
+    if from_queue && let Some(prior) = super::placed_wonder_order(c, &item) {
         item = prior.clone();
     }
     let owner = c.owner;
@@ -255,8 +251,7 @@ pub(super) fn apply_investment(
                 layout: layout.clone(),
                 construction: ConstructionStatus::Placed,
                 construction_cost: cost_basis.expect("finite district quote"),
-                construction_cost_is_fixed: crate::district_pricing::uses_stock_prices(rules)
-                    || crate::district_pricing::uses_late_start_prices(game.world.start_era),
+                construction_cost_is_fixed: true,
                 city,
                 kind: kind.clone(),
                 plot: *plot,
@@ -343,7 +338,6 @@ fn live_payment(
             use crate::rules::Domain;
             let def = rules.units.get(order.as_str())?;
             let has_facility = order.formation != UnitFormation::Single
-                && (def.domain == Domain::Land || rules.id == crate::content::STOCK_RULESET_ID)
                 && has_formation_discount_building(rules, game, city, def.domain);
             let terms = CityResourceTerms {
                 retained_percent: crate::unit_economy::adapter::acquisition_retained_percent(
@@ -470,18 +464,12 @@ pub(crate) fn unavailable_building_repair(
 ) -> bool {
     use crate::tactics::RepairTarget;
 
-    if rules.id == crate::content::STOCK_RULESET_ID {
+    {
         return matches!(
             item,
             Production::Repair(RepairTarget::Building { .. } | RepairTarget::Wonder(_))
         ) && crate::query::can_continue_production(rules, game, city, item).is_err();
     }
-    let Production::Repair(crate::tactics::RepairTarget::Building { district, .. }) = item else {
-        return false;
-    };
-    game.districts
-        .get(*district)
-        .is_some_and(|district| crate::air::fallout_at(game, district.plot))
 }
 
 /// Credit fixed work already expressed in the selected item's progress units.
@@ -542,12 +530,11 @@ impl DirectCredit {
     /// Preserve rates read before the worker changes the plot or spends a charge.
     pub(crate) fn quote(rules: &Ruleset, game: &Game, city: CityId, amount: i32) -> Self {
         let mut credit = Self::live(rules, amount);
-        if rules.id != crate::content::STOCK_RULESET_ID
-            || game
-                .cities
-                .get(city)
-                .and_then(|c| c.production.as_ref())
-                .is_some_and(|item| crate::fortifications::recovery(rules, item))
+        if game
+            .cities
+            .get(city)
+            .and_then(|c| c.production.as_ref())
+            .is_some_and(|item| crate::fortifications::recovery(rules, item))
         {
             credit.work.quoted_percent = Some(crate::query::production_percent(rules, game, city));
         }
@@ -600,10 +587,10 @@ fn add_credit(
     if base < ProductionWork::ZERO {
         return Err("negative production credit".into());
     }
-    let stock = rules.id == crate::content::STOCK_RULESET_ID;
+
     let mut c = game.cities.get(city).ok_or("unknown production city")?;
     if c.production.as_ref().is_some_and(|item| {
-        if stock && matches!(item, Production::Building(_)) {
+        if matches!(item, Production::Building(_)) {
             crate::query::can_continue_production(rules, game, city, item).is_err()
         } else {
             unavailable_building_repair(rules, game, city, item)
@@ -635,10 +622,6 @@ fn add_credit(
         let cost = crate::query::production_cost_in_city(rules, game, city, selected?)?;
         Some((work, cost))
     });
-    // Authored rates use the pre-debit state. Stock factors see the debit.
-    let authored_rate = priced_work
-        .filter(|_| !stock)
-        .map(|(work, _)| WorkRate::Authored(work.percent(rules, game, city)));
     let has_selected = selected.is_some();
     if let Some(item) = selected {
         let account = c
@@ -651,8 +634,7 @@ fn add_credit(
         }
     }
     let rated_work = priced_work.map(|(work, cost)| {
-        let rate = authored_rate
-            .unwrap_or_else(|| crate::query::stock_production_work_rate(rules, game, city));
+        let rate = crate::query::stock_production_work_rate(rules, game, city);
         (work, cost, rate)
     });
     let c = game.cities.get_mut(city).unwrap();
@@ -663,9 +645,9 @@ fn add_credit(
             base,
             work.overflow_eligible,
             rate,
-            stock,
+            true,
         )?;
-        if stock && let Production::Project(key) = item {
+        if let Production::Project(key) = item {
             district_projects::accrue(
                 &mut c.production_bank,
                 &rules.projects[key.as_str()],
@@ -676,7 +658,7 @@ fn add_credit(
         credited
     } else {
         let selected = c.production.as_ref().filter(|_| has_selected);
-        let credited = if stock && selected.is_none() {
+        let credited = if selected.is_none() {
             work.map_or(base, |work| work.overflow_eligible)
         } else {
             base
@@ -692,12 +674,8 @@ fn add_credit(
     Ok(credited.hundredths())
 }
 
-fn direct_input(rules: &Ruleset, amount: i32) -> ProductionWork {
-    if rules.id == crate::content::STOCK_RULESET_ID {
-        ProductionWork::from_stock_source(amount)
-    } else {
-        amount.into()
-    }
+fn direct_input(_rules: &Ruleset, amount: i32) -> ProductionWork {
+    ProductionWork::from_stock_source(amount)
 }
 
 /// Explicit receipts from authored games have already spent their resources.
@@ -1090,7 +1068,7 @@ fn remove_adjacent_canals(
 /// Release the outgoing front before ownership changes.
 pub(crate) fn owner_changed(rules: &Ruleset, game: &mut Game, city: CityId) {
     clear_orders(rules, game, city);
-    if rules.id == crate::content::STOCK_RULESET_ID {
+    {
         let c = game.cities.get_mut(city).unwrap();
         c.production_bank = ProductionBank::default();
         let unfinished: Vec<_> = c
@@ -1330,32 +1308,13 @@ fn successor_work(
     order: &UnitOrder,
     base: ProductionWork,
 ) -> ProductionWork {
-    if rules.id == crate::content::STOCK_RULESET_ID {
-        return WorkRate::Stock(
+    {
+        return WorkRate(
             crate::production_rules::adapter::unit_order_stock_factor(rules, game, city, order)
                 .unwrap_or(0),
         )
         .apply(base);
     }
-    let total =
-        crate::production_rules::adapter::unit_order_production_percent(rules, game, city, order)
-            .unwrap_or(-100);
-    let gov = game
-        .cities
-        .get(city)
-        .and_then(|c| game.players.get(c.owner))
-        .and_then(Player::active_government)
-        .and_then(|key| rules.governments.get(key))
-        .map_or(0, |def| i64::from(def.abilities.unit_production_percent));
-    // Convert between the bank's hundredths and the native eight fractional bits.
-    let fixed = i128::from(base.nearest_q8());
-    let mul = |work: i128, percent: i64| {
-        let factor = (100 + i128::from(percent)).max(0) * 256 / 100;
-        work.saturating_mul(factor) / 256
-    };
-    let credited = mul(mul(fixed, total - gov), gov);
-    ((credited.saturating_mul(100).saturating_add(128) / 256).min(i128::from(i32::MAX)) as i32)
-        .into()
 }
 
 /// Try the deepest consecutively researched owner-resolved successor. Trainability
@@ -1545,7 +1504,12 @@ mod tests {
                 );
             } else {
                 assert_eq!(
-                    add_recurring(&rules, &mut game, city, BuildProduction::authored(2_000)),
+                    add_recurring(
+                        &rules,
+                        &mut game,
+                        city,
+                        BuildProduction::from_hundredths(2_000)
+                    ),
                     Ok(2_593)
                 );
             }

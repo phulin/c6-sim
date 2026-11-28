@@ -1,7 +1,6 @@
 //! Combat profiles and recovery for City Centers and defensible districts.
 use crate::model::DistrictKind;
 use crate::{
-    content::STOCK_RULESET_ID,
     ids::*,
     model::{Feature, Game, PlayerKind, Production, Terrain, Unit},
     query,
@@ -283,7 +282,7 @@ impl RolledDamagePlan {
 }
 
 pub(crate) fn plan_rolled_damage(
-    rules: &Ruleset,
+    _rules: &Ruleset,
     game: &Game,
     s: FortifiedSite,
     attacker: Option<(PlayerId, AttackMethod)>,
@@ -324,7 +323,7 @@ pub(crate) fn plan_rolled_damage(
         (
             FortifiedSiteId::District(_),
             Some((_, _, AttackMethod::Ranged | AttackMethod::Bombard)),
-        ) if rules.id == STOCK_RULESET_ID => 0,
+        ) => 0,
         _ => i32::from(!melee),
     };
     RolledDamagePlan {
@@ -432,55 +431,17 @@ pub fn under_siege(rules: &Ruleset, game: &Game, id: FortifiedSiteId) -> bool {
 fn site_under_siege(
     rules: &Ruleset,
     game: &Game,
-    id: FortifiedSiteId,
+    _id: FortifiedSiteId,
     city: CityId,
     owner: PlayerId,
     site_plot: PlotId,
 ) -> bool {
-    let stock = rules.id == STOCK_RULESET_ID;
-    if (stock || matches!(id, FortifiedSiteId::City(_)))
-        && crate::diplomacy::prevents_siege(game, city)
-    {
+    if crate::diplomacy::prevents_siege(game, city) {
         return false;
     }
-    if stock {
+    {
         return stock_site_under_siege(rules, game, owner, site_plot);
     }
-
-    let contributes = |id: UnitId, unit: &Unit| {
-        unit.hp > 0
-            && rules.units.get_kind(&unit.kind).is_some_and(|def| {
-                matches!(def.domain, Domain::Land | Domain::Sea)
-                    && def.melee > 0
-                    && query::stacking_layer(def.class) == 0
-            })
-            && (!crate::tactics::concealed(rules, game, id)
-                || crate::visibility::unit_visible(rules, game, owner, id))
-    };
-    let mut under_pressure = false;
-    let mut neighbors = [PlotId(0); 6];
-    let adjacent = game.board.neighbors_into(site_plot, &mut neighbors);
-    let closed = adjacent.iter().copied().all(|plot| {
-        let tile = game.board.get(plot).expect("board neighbor");
-        if tile.terrain == Terrain::Mountain || !crate::geography::passable(game, plot) {
-            return true;
-        }
-        let occupied = game.units.iter().any(|(id, unit)| {
-            unit.plot == plot && query::at_war(game, owner, unit.owner) && contributes(id, unit)
-        });
-        let domain = if query::is_water(tile) {
-            Domain::Sea
-        } else {
-            Domain::Land
-        };
-        let blocked = occupied
-            || query::zone_of_control_with(rules, game, owner, plot, domain, |id| {
-                game.units.get(id).is_some_and(|unit| contributes(id, unit))
-            });
-        under_pressure |= blocked;
-        blocked
-    });
-    closed && under_pressure
 }
 
 fn stock_site_under_siege(
@@ -531,7 +492,6 @@ fn stock_site_under_siege(
 }
 
 pub fn recover_inner(rules: &Ruleset, game: &mut Game, id: FortifiedSiteId) {
-    let stock = rules.id == STOCK_RULESET_ID;
     let (city, owner, plot, inner_hp, inner_max, pillaged) = match id {
         FortifiedSiteId::City(id) => {
             let Some(city) = game.cities.get(id) else {
@@ -568,16 +528,10 @@ pub fn recover_inner(rules: &Ruleset, game: &mut Game, id: FortifiedSiteId) {
     if inner_hp >= inner_max {
         return;
     }
-    if stock || matches!(id, FortifiedSiteId::City(_)) {
+    {
         if pillaged || crate::air::fallout_at(game, plot) {
             return;
         }
-    } else if game
-        .units
-        .iter()
-        .any(|(_, unit)| unit.plot == plot && query::at_war(game, owner, unit.owner))
-    {
-        return;
     }
     if !site_under_siege(rules, game, id, city, owner, plot) {
         set_inner(game, id, (inner_hp + 20).min(inner_max));
@@ -621,30 +575,6 @@ pub(crate) fn stock_garrison_recovery_sites(game: &Game, owner: PlayerId) -> Vec
     sites
 }
 
-pub(crate) fn recover_districts(rules: &Ruleset, game: &mut Game, owner: PlayerId) {
-    let Some(player) = game.players.get(owner) else {
-        return;
-    };
-    let mut districts = Vec::new();
-    for &city_id in &player.cities {
-        let Some(city) = game.cities.get(city_id).filter(|city| city.owner == owner) else {
-            continue;
-        };
-        districts.extend(city.districts.iter().copied().filter(|&id| {
-            game.districts
-                .get(id)
-                .filter(|district| district.city == city_id)
-                .and_then(|district| district.fortification.as_ref())
-                .is_some_and(|fortification| fortification.inner_hp < DISTRICT_INNER_MAX)
-        }));
-    }
-    // Preserve district store order when city rosters have changed hands.
-    districts.sort_unstable();
-    districts.dedup();
-    for id in districts {
-        recover_inner(rules, game, FortifiedSiteId::District(id));
-    }
-}
 pub fn recovery(rules: &Ruleset, item: &Production) -> bool {
     matches!(item, Production::Project(k) if rules.projects.get(k.as_str()).is_some_and(|p| p.recovery == Some(RecoveryProcess::OuterDefenses)))
 }
@@ -849,8 +779,7 @@ pub fn district_defense(rules: &Ruleset, game: &Game, district: DistrictId) -> i
     let city = game.cities.get(s.city).expect("fortified site's city");
     let baseline = crate::tactics::garrisoned_district_base_strength(rules, game, city, d.plot);
     let policy = crate::modifier::city_policy_defense_strength(rules, game, s.city);
-    let palace = if rules.id == STOCK_RULESET_ID
-        && crate::civilization::is_kind(
+    let palace = if crate::civilization::is_kind(
             rules,
             crate::civilization::ContentKind::District,
             d.kind.as_str(),
@@ -908,8 +837,7 @@ fn defeat_occupants(
         .filter(|(id, u)| {
             u.owner == owner
                 && plots.contains(&u.plot)
-                && (rules.id != crate::content::STOCK_RULESET_ID
-                    || !crate::air::deployed(game, *id))
+                && (!crate::air::deployed(game, *id))
                 && rules.units.get_kind(&u.kind).is_some_and(|d| {
                     !matches!(
                         d.class,
@@ -1004,35 +932,7 @@ fn defeat_garrison(
         crate::engine::defeat::resolve(rules, game, id, killer, events);
     }
 }
-pub(crate) fn defeat_city_occupants(
-    rules: &Ruleset,
-    game: &mut Game,
-    city: CityId,
-    old_owner: PlayerId,
-    old_site_plots: &[PlotId],
-    killer: &crate::engine::defeat::Killer,
-    events: &mut Vec<String>,
-) {
-    // Capture occupancy profile: union old defensive plots and final defensive
-    // plots (including newly acquired roles), deduplicated before defeat callbacks.
-    let plots: std::collections::BTreeSet<_> = old_site_plots
-        .iter()
-        .copied()
-        .chain(
-            sites(game, city)
-                .into_iter()
-                .filter_map(|id| site(rules, game, id).map(|s| s.plot)),
-        )
-        .collect();
-    defeat_occupants(
-        rules,
-        game,
-        &plots.into_iter().collect::<Vec<_>>(),
-        old_owner,
-        killer,
-        events,
-    );
-}
+
 pub fn shot_allowed(
     rules: &Ruleset,
     game: &Game,

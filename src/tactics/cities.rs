@@ -281,9 +281,6 @@ pub(crate) fn sample_district_defense(
     game: &Game,
     id: DistrictId,
 ) -> Option<SampledDistrictDefense> {
-    if rules.id != crate::content::STOCK_RULESET_ID {
-        return None;
-    }
     let district = game.districts.get(id)?;
     let city = game.cities.get(district.city)?;
     let owner = game.players.get(city.owner)?;
@@ -420,14 +417,7 @@ pub(super) fn uninjured_city_ranged_strength(
         .get(&owner)
         .copied()
         .unwrap_or(0);
-    let strongest = if rules.id == crate::content::STOCK_RULESET_ID {
-        recorded
-    } else {
-        owned_non_air_units(rules, game, owner)
-            .filter(|(_, _, d)| d.ranged > 0)
-            .map(|(id, _, d)| d.ranged + formation_base_strength(game, id))
-            .fold(recorded, i32::max)
-    };
+    let strongest = { recorded };
     strongest.max(3) + crate::modifier::city_policy_ranged_strike_strength(rules, game, city)
 }
 pub fn record_unit_strength(rules: &Ruleset, game: &mut Game, id: UnitId) {
@@ -448,16 +438,15 @@ pub fn record_unit_strength(rules: &Ruleset, game: &mut Game, id: UnitId) {
     if !crate::formation_production::eligible(d) {
         return;
     }
-    let stock = rules.id == crate::content::STOCK_RULESET_ID;
+
     let mut bonus = formation_strength(size);
-    if stock
-        && d.domain == Domain::Land
+    if d.domain == Domain::Land
         && let Some(player) = game.players.get(owner)
     {
         bonus += crate::civilization::complete::formation_strength_bonus(rules, player, size);
     }
     // A placed stock unit can have a different melee base while embarked.
-    let melee = if stock && let Some(unit) = placed {
+    let melee = if let Some(unit) = placed {
         crate::query::unit_base_melee_defense(game, unit, d)
     } else {
         crate::diplomacy::live_unit_melee(game, kind.as_str(), owner, d.melee)

@@ -1,5 +1,4 @@
 use crate::{
-    content::STOCK_RULESET_ID,
     ids::{CityId, PlayerId, PlotId},
     model::{Game, Key, PlayerKind},
     query,
@@ -54,7 +53,7 @@ impl CityStateAccess {
 }
 
 pub(crate) fn initialize_luxury_amenities(rules: &Ruleset, game: &mut Game) {
-    if rules.id == STOCK_RULESET_ID {
+    {
         let mut state = initial_state(rules, game);
         state
             .changed_owners
@@ -196,9 +195,6 @@ pub(crate) fn prepare_city_luxury_loss(
     game: &Game,
     city: CityId,
 ) -> Option<CityLuxuryLoss> {
-    if rules.id != STOCK_RULESET_ID {
-        return None;
-    }
     let state = game.systems.luxury_amenities.as_ref()?;
     let outgoing = game.cities.get(city)?;
     let owner = outgoing.owner;
@@ -226,9 +222,6 @@ pub(crate) fn reconcile_luxuries_after_city_loss(
     game: &mut Game,
     city_loss: Option<CityLuxuryLoss>,
 ) -> bool {
-    if rules.id != STOCK_RULESET_ID {
-        return false;
-    }
     let Some(state) = game.systems.luxury_amenities.as_mut() else {
         return false;
     };
@@ -322,14 +315,11 @@ pub(crate) fn reconcile_luxuries_after_city_loss(
 }
 
 pub(crate) fn settled_luxury_amenities(
-    rules: &Ruleset,
+    _rules: &Ruleset,
     game: &Game,
     owner: PlayerId,
     city: CityId,
 ) -> Option<i32> {
-    if rules.id != STOCK_RULESET_ID {
-        return None;
-    }
     let state = game.systems.luxury_amenities.as_ref()?;
     Some(
         state

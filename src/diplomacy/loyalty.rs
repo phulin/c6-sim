@@ -286,7 +286,7 @@ fn loyalty_breakdown_with_facts(
         } else {
             0
         },
-        envoys: if p.kind == PlayerKind::CityState && rules.id == crate::content::STOCK_RULESET_ID {
+        envoys: if p.kind == PlayerKind::CityState {
             (i64::from(max_effective_envoys_received(game, c.owner)) * 2).min(i64::from(i32::MAX))
                 as i32
         } else {
@@ -487,9 +487,6 @@ pub(crate) fn hypothetical_capture_loyalty_q8(
     attacker: PlayerId,
     target: CityId,
 ) -> Option<i32> {
-    if rules.id != crate::content::STOCK_RULESET_ID || game.ruleset_id != rules.id {
-        return None;
-    }
     let recipient = game.players.get(attacker)?;
     let city = game.cities.get(target)?;
     let plot = game.board.get(city.plot)?;
@@ -739,16 +736,9 @@ pub(super) fn commit_free_city_transfer(
     let occupation = state
         .occupied
         .then(|| owner_before_occupation(game, city, previous));
-    let authored_defender = if rules.id == crate::content::STOCK_RULESET_ID {
-        transfer.apply_with_pre_transfer(rules, game, |game, owner| {
-            crate::npc::free_cities::start_revolt(rules, game, city, owner);
-        });
-        None
-    } else {
-        let defender = authored_free_city_defender(rules, game.players.get(previous).unwrap());
-        transfer.apply(rules, game);
-        defender
-    };
+    transfer.apply_with_pre_transfer(rules, game, |game, owner| {
+        crate::npc::free_cities::start_revolt(rules, game, city, owner);
+    });
     let state = game.cities.get_mut(city).unwrap();
     state.set_loyalty(100);
     state.occupied = false;
@@ -756,13 +746,6 @@ pub(super) fn commit_free_city_transfer(
         refresh_stock_grievance_occupation(game, previous, occupied_from);
     }
     settle_loyalty_city_loss(rules, game, previous);
-    if let Some(kind) = authored_defender {
-        let state = game.cities.get(city).unwrap();
-        let owner = state.owner;
-        for plot in authored_revolt_plots(rules, game, city, state) {
-            crate::engine::create_unit_in_city(rules, game, owner, kind, plot, city);
-        }
-    }
 }
 
 pub(super) fn settle_loyalty_city_loss(rules: &Ruleset, game: &mut Game, owner: PlayerId) {
@@ -770,39 +753,10 @@ pub(super) fn settle_loyalty_city_loss(rules: &Ruleset, game: &mut Game, owner: 
         player.cities.is_empty()
             && (player.units.is_empty()
                 || player.kind == PlayerKind::Major && player.capital_identity.is_some())
-            && !(rules.id == crate::content::STOCK_RULESET_ID
-                && matches!(player.kind, PlayerKind::CityState | PlayerKind::FreeCities))
+            && !(matches!(player.kind, PlayerKind::CityState | PlayerKind::FreeCities))
     }) {
         crate::lifecycle::eliminate_player(rules, game, owner);
     }
-}
-
-fn authored_free_city_defender<'r>(rules: &'r Ruleset, previous: &Player) -> Option<&'r str> {
-    rules
-        .units
-        .iter()
-        .filter(|(key, unit)| {
-            unit.domain == Domain::Land
-                && unit.class == UnitClass::Melee
-                && unit.acquisition == UnitAcquisition::Trainable
-                && unit.attack_modes.contains(&AttackMode::Melee)
-                && !rules
-                    .unique_content
-                    .get(*key)
-                    .is_some_and(|unique| unique.kind == ContentKind::Unit)
-                && unit
-                    .requirements
-                    .technology
-                    .as_ref()
-                    .is_none_or(|tech| previous.technologies.contains(tech))
-                && unit
-                    .requirements
-                    .civic
-                    .as_ref()
-                    .is_none_or(|civic| previous.civics.contains(civic))
-        })
-        .max_by_key(|(key, unit)| (unit.era, unit.melee, Reverse(key.as_str())))
-        .map(|(key, _)| key.as_str())
 }
 
 fn authored_revolt_plots(rules: &Ruleset, game: &Game, city: CityId, state: &City) -> Vec<PlotId> {
@@ -941,7 +895,7 @@ fn apply_city_loyalty(
         }
     });
     let shared = LoyaltyFacts::new(game);
-    if kind == PlayerKind::FreeCities && rules.id == crate::content::STOCK_RULESET_ID {
+    if kind == PlayerKind::FreeCities {
         let rejections = game.systems.diplomacy.defection_rejections.get(&id);
         let eligible = |player| {
             game.players
@@ -1034,14 +988,14 @@ fn apply_city_loyalty(
 }
 
 fn free_city_defection_candidate(
-    rules: &Ruleset,
+    _rules: &Ruleset,
     game: &Game,
     city: CityId,
     owner: PlayerId,
 ) -> Option<PlayerId> {
     let state = &game.systems.diplomacy;
     let rejections = state.defection_rejections.get(&city);
-    let stock = rules.id == crate::content::STOCK_RULESET_ID;
+
     let candidates =
         state
             .free_city_pressure_units
@@ -1053,7 +1007,7 @@ fn free_city_defection_candidate(
                     && game
                         .players
                         .get(player)
-                        .is_some_and(|p| p.kind == PlayerKind::Major && (stock || p.alive))
+                        .is_some_and(|p| p.kind == PlayerKind::Major)
                     && !rejections.is_some_and(|players| players.contains(&player))
             });
     let (&player, &amount) = candidates.clone().max_by_key(|&(_, &amount)| amount)?;
@@ -1062,31 +1016,6 @@ fn free_city_defection_candidate(
         .nth(1)
         .is_none();
     unique.then_some(player)
-}
-
-pub(super) fn heal_moksha_units(game: &mut Game) {
-    // Laying on of Hands heals friendly units in the governor's city territory.
-    let healing: Vec<_> = game
-        .cities
-        .iter()
-        .filter(|(id, _)| {
-            governor_has(
-                game,
-                *id,
-                GovernorKind::Moksha,
-                Some(Promotion::LayingOnOfHands),
-            )
-        })
-        .map(|(_, c)| (c.owner, c.territory.clone()))
-        .collect();
-    for (_, u) in game.units.iter_mut() {
-        if healing
-            .iter()
-            .any(|(owner, plots)| *owner == u.owner && plots.contains(&u.plot))
-        {
-            u.hp = 100;
-        }
-    }
 }
 
 #[cfg(test)]

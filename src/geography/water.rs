@@ -1,6 +1,5 @@
 use super::water_territories;
 use crate::{
-    content::STOCK_RULESET_ID,
     hex::HexGeometry,
     ids::{PlayerId, PlotId},
     model::{Game, MapSize, PlayerKind},
@@ -224,12 +223,12 @@ pub(crate) fn discover_water_at(game: &mut Game, actor: PlayerId, plot: PlotId) 
     });
 }
 
-pub(super) fn validate_territories(rules: &Ruleset, game: &Game) -> Result<(), String> {
+pub(super) fn validate_territories(_rules: &Ruleset, game: &Game) -> Result<(), String> {
     let state = &game.systems.geography.water_territories;
     if state.is_empty() {
         return Ok(());
     }
-    if rules.id != STOCK_RULESET_ID || !matches!(game.map_size, MapSize::Duel | MapSize::Standard) {
+    if !matches!(game.map_size, MapSize::Duel | MapSize::Standard) {
         return Err("water territories require a supported stock map size".into());
     }
     let mut sizes = BTreeMap::<WaterTerritoryId, usize>::new();

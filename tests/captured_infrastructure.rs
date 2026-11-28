@@ -91,8 +91,6 @@ fn authored_fixture(
     kind: DistrictKind,
 ) -> (Ruleset, Game, CityId, DistrictId) {
     let (mut rules, mut game, city, district) = fixture(old, new, kind);
-    rules.id = "authored-captured-infrastructure".into();
-    game.ruleset_id = rules.id.clone();
     (rules, game, city, district)
 }
 fn add_city(g: &mut Game, owner: PlayerId, plot: PlotId) -> CityId {
@@ -1866,12 +1864,8 @@ fn inherited_improvement(game: &mut Game, city: CityId, plot: PlotId, kind: &str
 
 #[test]
 fn resolving_raze_removes_only_stock_improvements_assigned_to_the_destroyed_city() {
-    for stock in [true, false] {
-        let (mut rules, mut game, city, _) = if stock {
-            fixture("rome", "rome", DistrictKind::Encampment)
-        } else {
-            authored_fixture("rome", "rome", DistrictKind::Encampment)
-        };
+    {
+        let (mut rules, mut game, city, _) = { fixture("rome", "rome", DistrictKind::Encampment) };
         let [mine, mill, nearby_center, nearby_farm] = [53, 67, 62, 64].map(PlotId);
         let nearby = add_city(&mut game, NEW, nearby_center);
         let center = game.cities.get(city).unwrap().plot;
@@ -1957,19 +1951,19 @@ fn resolving_raze_removes_only_stock_improvements_assigned_to_the_destroyed_city
                 assert_eq!(tile.owner, None);
                 assert_eq!(
                     tile.improvement,
-                    (!stock).then(|| Improvement {
+                    (!true).then(|| Improvement {
                         kind: kind.into(),
                         pillaged,
                     })
                 );
                 assert_eq!(
                     game.improvement_owner(plot),
-                    (!stock && plot == mill).then_some(third_party)
+                    (!true && plot == mill).then_some(third_party)
                 );
             }
             assert_eq!(
                 game.systems.improvement_ownership.contains_key(&mill),
-                !stock
+                !true
             );
             let tile = game.board.get(mine).unwrap();
             assert_eq!(tile.resource.as_deref(), Some("iron"));

@@ -1,4 +1,4 @@
-use super::{assign_citizens, uses_stored_workforce};
+use super::assign_citizens;
 use crate::{
     ids::{CityId, PlayerId, PlotId},
     model::{CitizenFocus, City, Game, Production},
@@ -179,7 +179,7 @@ pub(crate) fn reconcile_changes(
     changes: &mut CitizenChanges,
 ) -> Vec<String> {
     let changes = std::mem::take(changes);
-    if uses_stored_workforce(rules) {
+    {
         // Publication resolves derived state. Stock reassigns workers at the
         // action or city settlement that changed them.
         if changes.all {
@@ -187,24 +187,10 @@ pub(crate) fn reconcile_changes(
         }
         return Vec::new();
     }
-    if changes.all {
-        return reconcile(rules, game);
-    }
-    for id in changes.affected_cities(rules, game) {
-        if game.cities.contains(id) {
-            assign_citizens(rules, game, id);
-        } else {
-            game.systems.city_economy.cities.remove(&id);
-        }
-    }
-    Vec::new()
 }
 
 /// Initialize missing workforces from pre-workforce saves.
 pub(crate) fn initialize_workforces(rules: &Ruleset, game: &mut Game) {
-    if !uses_stored_workforce(rules) {
-        return;
-    }
     game.systems
         .city_economy
         .cities
@@ -310,7 +296,6 @@ mod tests {
     #[test]
     fn physical_change_can_promote_unworked_foreign_neighbor_across_wrap() {
         let mut rules = Ruleset::stock();
-        rules.id = "authored reconciliation".into();
         rules
             .improvements
             .get_mut("farm")
@@ -344,6 +329,12 @@ mod tests {
         game.board.get_mut(source).unwrap().feature = Some(Feature::Woods);
         let mut changes = CitizenChanges::default();
         changes.plot(source);
+        reconcile_changes(&rules, &mut game, &mut changes);
+        assert_eq!(
+            game.cities.get(city).unwrap().worked_plots,
+            [old_best].into()
+        );
+        assign_citizens(&rules, &mut game, city);
         assert_matches_full(&rules, &mut game, &mut changes);
         assert_eq!(
             game.cities.get(city).unwrap().worked_plots,
@@ -359,6 +350,7 @@ mod tests {
             .insert(candidate);
         game.board.get_mut(candidate).unwrap().feature = Some(Feature::Ice);
         changes.plot(candidate);
+        assign_citizens(&rules, &mut game, city);
         assert_matches_full(&rules, &mut game, &mut changes);
         assert!(
             game.systems.city_economy.cities[&city]
@@ -424,7 +416,6 @@ mod tests {
     #[test]
     fn operating_district_can_change_foreign_trade_origins_food_assignment() {
         let mut rules = Ruleset::stock();
-        rules.id = "authored reconciliation".into();
         rules
             .improvements
             .get_mut("mine")
@@ -506,6 +497,14 @@ mod tests {
         let mut changes = CitizenChanges::default();
         changes.plot(plot);
         changes.player(PlayerId(0));
+        reconcile_changes(&rules, &mut game, &mut changes);
+        assert_eq!(
+            game.cities.get(origin).unwrap().worked_plots,
+            [food_tile, plains_mine].into()
+        );
+        for city in [origin, destination] {
+            assign_citizens(&rules, &mut game, city);
+        }
         assert_matches_full(&rules, &mut game, &mut changes);
         assert_eq!(
             game.cities.get(origin).unwrap().worked_plots,

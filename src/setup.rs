@@ -530,8 +530,8 @@ fn place_opening_floodplains(
     }
 }
 
-pub(crate) fn city_states_start_with_settler(rules: &Ruleset, era: StartEra) -> bool {
-    rules.id == crate::content::STOCK_RULESET_ID && era.is_ancient()
+pub(crate) fn city_states_start_with_settler(_rules: &Ruleset, era: StartEra) -> bool {
+    era.is_ancient()
 }
 
 /// Explicit roster order is player order. Identities may repeat for mirror matches.
@@ -594,19 +594,18 @@ pub fn new_game_with_roster(
     }
     let difficulty = game_difficulty::resolve(&config)?;
     game_difficulty::validate_catalog(rules, &config, difficulty)?;
-    let starting_civic =
-        if rules.id == crate::content::STOCK_RULESET_ID && config.start_era.is_ancient() {
-            Some(
-                rules
-                    .civics
-                    .get_key_value("code_of_laws")
-                    .ok_or("Ancient Era setup requires Code of Laws")?
-                    .0
-                    .as_str(),
-            )
-        } else {
-            None
-        };
+    let starting_civic = if config.start_era.is_ancient() {
+        Some(
+            rules
+                .civics
+                .get_key_value("code_of_laws")
+                .ok_or("Ancient Era setup requires Code of Laws")?
+                .0
+                .as_str(),
+        )
+    } else {
+        None
+    };
     let opening_turn = config.start_era.opening_turn(config.game_speed);
     let turn_limit = match config.turn_limit_mode()? {
         TurnLimitMode::ByGameSpeed => config.game_speed.default_turn_limit() + 1,
@@ -642,12 +641,11 @@ pub fn new_game_with_roster(
     let research_layout = crate::research::layout::generate(rules, &mut rng.gameplay)?;
     let wrap_x = !inland_sea && config.map_profile != MapProfile::TiltedAxis;
     let mut board = Board::new(config.width, config.height, wrap_x, Plot::default());
-    let stock_rules = rules.id == crate::content::STOCK_RULESET_ID;
+
     let mut map_rand = Rng::stock_gameplay(config.map_seed.unwrap_or(config.seed));
     let stock_map = map_profiles::generate_stock_map_with_resources(
         &mut board,
         &config,
-        stock_rules,
         natural_wonders.as_ref(),
         &mut map_rand,
     );
@@ -919,7 +917,6 @@ pub fn new_game_with_roster(
         max_religions: config.max_religions,
         flow: crate::engine::Flow::default(),
         schema_version: crate::engine::SNAPSHOT_VERSION,
-        ruleset_id: rules.id.clone(),
         seed: config.seed,
         map_seed: config.map_seed,
         teams_share_visibility: config.teams_share_visibility,
@@ -929,11 +926,7 @@ pub fn new_game_with_roster(
         players: Store::new(),
         cities: Store::new(),
         districts: Store::new(),
-        units: if stock_rules {
-            crate::model::UnitStore::new_stock()
-        } else {
-            crate::model::UnitStore::new()
-        },
+        units: { crate::model::UnitStore::new_stock() },
         board,
         diplomacy: Diplomacy::default(),
         trade_routes: Store::new(),
@@ -983,17 +976,9 @@ pub fn new_game_with_roster(
                 PlayerKind::CityState,
             )
         };
-        let stock = rules.id == crate::content::STOCK_RULESET_ID;
-        let starting_gold = if kind == PlayerKind::Major || stock {
-            config.start_era.starting_gold(rules, config.game_speed)
-        } else {
-            10
-        };
-        let starting_faith = if kind == PlayerKind::Major || stock {
-            config.start_era.starting_faith(rules, config.game_speed)
-        } else {
-            0
-        };
+
+        let starting_gold = { config.start_era.starting_gold(rules, config.game_speed) };
+        let starting_faith = { config.start_era.starting_faith(rules, config.game_speed) };
         let owner = game.players.insert(Player {
             name,
             civilization: civilization.into(),
@@ -1004,21 +989,17 @@ pub fn new_game_with_roster(
                 .as_ref()
                 .and_then(|teams| teams.get(i).copied().flatten()),
             alive: true,
-            gold: if stock {
-                crate::model::Treasury::from_stock_q8(starting_gold * 256)
-            } else {
-                crate::model::Treasury::from_cents(starting_gold * 100)
-            },
+            gold: { crate::model::Treasury::from_stock_q8(starting_gold * 256) },
             faith: (starting_faith * 100).into(),
             government: "chiefdom".into(),
-            governor_titles_spent: (stock && kind == PlayerKind::Major).then_some(0),
+            governor_titles_spent: (kind == PlayerKind::Major).then_some(0),
             government_history: crate::government::initial_history("chiefdom"),
             last_adopted_government_by_tier: crate::government::initial_tier_history(
                 rules, "chiefdom",
             ),
             ..Player::default()
         });
-        if rules.id == crate::content::STOCK_RULESET_ID {
+        {
             game.systems
                 .culture
                 .people_effects
@@ -1103,8 +1084,7 @@ pub fn new_game_with_roster(
                 let charges = def
                     .charges
                     .saturating_add(crate::civilization::unit_charge_bonus(rules, player, kind));
-                let deploy_on_alternate = stock
-                    && base == "warrior"
+                let deploy_on_alternate = base == "warrior"
                     && def.domain == crate::rules::Domain::Land
                     && !crate::civilization::traits::has(
                         rules,
@@ -1194,7 +1174,7 @@ pub fn new_game_with_roster(
             }
         }
     }
-    if rules.id == crate::content::STOCK_RULESET_ID {
+    {
         game.players.insert(crate::lifecycle::free_cities_player());
     }
     if config.barbarians {
@@ -1210,7 +1190,7 @@ pub fn new_game_with_roster(
             ..Player::default()
         });
     }
-    if rules.id == crate::content::STOCK_RULESET_ID {
+    {
         let configured_teams: BTreeSet<_> =
             game.players.iter().filter_map(|(_, p)| p.team).collect();
         let mut unused = (0..=u32::MAX).filter(|id| !configured_teams.contains(id));
@@ -1313,11 +1293,9 @@ pub fn new_game_with_roster(
     }
     crate::diplomacy::ensure_city_states(&mut game);
     game.bind_civilization_and_leader_types(rules);
-    if rules.id == crate::content::STOCK_RULESET_ID {
+    {
         // The first stock outposts are placed during the Barbarians' activation.
         game.systems.npc.spawn_new_camps = crate::npc::barbarian(&game).is_some();
-    } else {
-        crate::npc::seed_outposts(rules, &mut game);
     }
     crate::district_pricing::initialize(rules, &mut game);
     game.bind_resource_balances(&resource_names);

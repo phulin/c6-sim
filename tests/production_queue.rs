@@ -191,7 +191,6 @@ fn stock_building_with_pillaged_prerequisite_is_skipped_and_keeps_its_work() {
 #[test]
 fn authored_building_with_pillaged_prerequisite_keeps_waiting_at_the_front() {
     let mut rules = Ruleset::stock();
-    rules.id = "authored_building_queue".into();
     let (mut sim, actor, city, campus) = university_fixture(rules);
     let university = building("university");
     let scout = unit("scout");

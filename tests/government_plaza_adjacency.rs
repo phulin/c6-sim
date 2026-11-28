@@ -189,7 +189,6 @@ fn ordinary_stock_adjacency_counts_operating_districts_from_the_same_owner() {
     );
     check_science(&game, 0);
     let mut authored = rules.clone();
-    authored.id = "authored-adjacency".into();
     assert_eq!(
         query::district_adjacency(&authored, &game, campus, DistrictKind::Campus).science,
         100

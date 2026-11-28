@@ -800,24 +800,18 @@ fn stock_promotion_requires_movement_and_no_queued_order() {
         allow_attack: false,
     };
     let explore = StandingOrder::AutomateExploration;
-    for (authored, movement, order, activity, allowed) in [
-        (false, MovementPoints::ZERO, no_order, Idle, false),
-        (false, partial, queued_fortify, Idle, false),
-        (false, partial, route, Active, false),
-        (false, partial, explore, Active, false),
-        (false, partial, sentry, Idle, true),
-        (false, partial, StandingOrder::Hold, Idle, true),
-        (false, partial, StandingOrder::Sleep, Idle, true),
-        (false, partial, no_order, Active, true),
-        (false, partial, no_order, Attacked, true),
-        (true, partial, queued_fortify, Idle, true),
-        (true, partial, route, Active, true),
+    for (movement, order, activity, allowed) in [
+        (MovementPoints::ZERO, no_order, Idle, false),
+        (partial, queued_fortify, Idle, false),
+        (partial, route, Active, false),
+        (partial, explore, Active, false),
+        (partial, sentry, Idle, true),
+        (partial, StandingOrder::Hold, Idle, true),
+        (partial, StandingOrder::Sleep, Idle, true),
+        (partial, no_order, Active, true),
+        (partial, no_order, Attacked, true),
     ] {
         let (mut rules, mut game) = fixture();
-        if authored {
-            rules.id = "authored-tactics".into();
-            game.ruleset_id.clone_from(&rules.id);
-        }
         let veteran = unit(&mut game, actor.0, "warrior", 0);
         let state = game.units.get_mut(veteran).unwrap();
         let attacks_remaining = u32::from(activity != Attacked);
@@ -863,7 +857,7 @@ fn stock_promotion_requires_movement_and_no_queued_order() {
                 movement
             }
         );
-        if !authored {
+        {
             assert_eq!(state.activity, activity);
             assert_eq!(state.standing_order, order);
             assert_eq!(state.recovery_eligible, None);
@@ -876,20 +870,8 @@ fn stock_promotion_thresholds_are_fixed_and_authored_thresholds_scale() {
     use c6_sim::{Simulator, engine::Command as EngineCommand, systems::SystemCommand};
 
     let actor = PlayerId(0);
-    for (speed, authored, first, second) in [
-        (GameSpeed::Quick, false, 15, 45),
-        (GameSpeed::Marathon, false, 15, 45),
-        (GameSpeed::Online, true, 7, 22),
-        (GameSpeed::Quick, true, 10, 30),
-        (GameSpeed::Standard, true, 15, 45),
-        (GameSpeed::Epic, true, 22, 67),
-        (GameSpeed::Marathon, true, 45, 135),
-    ] {
+    for (speed, first, second) in [(GameSpeed::Quick, 15, 45), (GameSpeed::Marathon, 15, 45)] {
         let (mut rules, mut game) = fixture_with_speed(speed);
-        if authored {
-            rules.id = "authored-tactics".into();
-            game.ruleset_id.clone_from(&rules.id);
-        }
         let veteran = unit(&mut game, actor.0, "warrior", 0);
         let mut sim = Simulator {
             rules: rules.into(),
@@ -943,23 +925,17 @@ fn field_formation_admission_matches_checked_commands_and_action_masks() {
     use c6_sim::{Simulator, engine::Command as EngineCommand, systems::SystemCommand};
 
     let actor = PlayerId(0);
-    for (kind, same_plot, authored, allowed) in [
-        ("warrior", true, false, false),
-        ("warrior", true, true, true),
-        ("warrior", false, false, true),
-        ("warrior_monk", false, false, true),
-        ("galley", false, false, true),
-        ("aircraft_carrier", false, false, false),
-        ("aircraft_carrier", false, true, true),
-        ("giant_death_robot", false, false, false),
-        ("anti_air_gun", false, false, false),
-        ("fighter", false, false, false),
+    for (kind, same_plot, allowed) in [
+        ("warrior", true, false),
+        ("warrior", false, true),
+        ("warrior_monk", false, true),
+        ("galley", false, true),
+        ("aircraft_carrier", false, false),
+        ("giant_death_robot", false, false),
+        ("anti_air_gun", false, false),
+        ("fighter", false, false),
     ] {
         let (mut rules, mut game) = fixture();
-        if authored {
-            rules.id = "authored-tactics".into();
-            game.ruleset_id.clone_from(&rules.id);
-        }
         let first_plot = PlotId(0);
         let second_plot = if same_plot {
             first_plot
@@ -994,7 +970,7 @@ fn field_formation_admission_matches_checked_commands_and_action_masks() {
             other: second,
         };
         let command = EngineCommand::System(SystemCommand::Tactics(tactic.clone()));
-        let case = format!("{kind}, same plot {same_plot}, authored {authored}");
+        let case = format!("{kind}, same plot {same_plot}");
         assert_eq!(
             tactics::validate(&sim.rules, &sim.game, actor, &tactic).is_ok(),
             allowed,

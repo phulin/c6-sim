@@ -135,36 +135,6 @@ fn selected(game: &Game, city: CityId) -> Option<&str> {
     }
 }
 
-pub(crate) fn recurring_yield(
-    rules: &Ruleset,
-    game: &Game,
-    city: CityId,
-    project: &ProjectDef,
-    base_production: i32,
-) -> Yields {
-    let Some(conversion) = project
-        .district_economy
-        .as_ref()
-        .and_then(|economy| economy.conversion)
-    else {
-        return Yields::ZERO;
-    };
-    if !can_continue(rules, game, city, project) {
-        return Yields::ZERO;
-    }
-    let production = crate::query::production_yield(rules, game, city, base_production).max(0);
-    let amount = (i64::from(production) * i64::from(conversion.percent) / 100)
-        .min(i64::from(i32::MAX)) as i32;
-    let mut yields = Yields::ZERO;
-    match conversion.yield_kind {
-        DistrictProjectYield::Gold => yields.gold = amount,
-        DistrictProjectYield::Science => yields.science = amount,
-        DistrictProjectYield::Culture => yields.culture = amount,
-        DistrictProjectYield::Faith => yields.faith = amount,
-    }
-    yields
-}
-
 pub(crate) fn cost_basis(rules: &Ruleset, player: &Player, base: i32) -> i32 {
     let progress = i64::from(crate::city_economy::research_progress_percent(
         rules, player,

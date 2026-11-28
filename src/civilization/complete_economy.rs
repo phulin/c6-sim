@@ -455,23 +455,6 @@ pub(crate) fn city_yields_with_traits(traits: &CityYieldTraits<'_>) -> Yields {
         }
         out.faith += copies.values().map(|n| n * n * 100).sum::<i32>();
     }
-    if r.id != crate::content::STOCK_RULESET_ID
-        && traits.has(Trait::Satyagraha)
-        && p.capital == Some(id)
-    {
-        out.faith += 500
-            * g.players
-                .iter()
-                .filter(|(other, q)| {
-                    (*other == c.owner || p.met.contains(other))
-                        && q.religion.is_some()
-                        && !g
-                            .players
-                            .ids()
-                            .any(|enemy| crate::systems::is_at_war(g, *other, enemy))
-                })
-                .count() as i32;
-    }
     if traits.has(Trait::SwanKing) {
         let wonder_plots = c
             .territory

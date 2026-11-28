@@ -771,7 +771,6 @@ fn sea_routes_require_technology_and_port_change() {
     g.board.get_mut(PlotId(10)).unwrap().terrain = Terrain::Ocean;
     assert!(trade::find_path(&r, &g, PlayerId(0), a, b).is_some());
     let mut authored = r.clone();
-    authored.id = "authored_trade_ocean_fixture".into();
     assert!(trade::find_path(&authored, &g, PlayerId(0), a, b).is_none());
     g.players
         .get_mut(PlayerId(0))
@@ -921,8 +920,6 @@ fn stock_destination_district_yields_use_actual_installed_district_and_owner() {
 #[test]
 fn authored_destination_district_yields_keep_operating_family_contributions() {
     let (mut rules, mut game, _, destination, trader) = fixture(5);
-    rules.id = "authored_trade_districts".into();
-    game.ruleset_id = rules.id.clone();
     let route = start(&rules, &mut game, trader, destination);
     let district = game.districts.insert(District {
         city: destination,
@@ -3758,8 +3755,6 @@ fn quick_medieval_routes_scale_base_and_era_turns_separately() {
 #[test]
 fn pillaged_tunnel_interrupts_an_authored_route_and_returns_its_trader() {
     let (mut r, mut g, _, b, u) = fixture(5);
-    r.id = "authored_trade".into();
-    g.ruleset_id = r.id.clone();
     let tile = g.board.get_mut(PlotId(2)).unwrap();
     tile.terrain = Terrain::Mountain;
     tile.improvement = Some(Improvement {

@@ -1,5 +1,4 @@
 use crate::{
-    content::STOCK_RULESET_ID,
     ids::{CityId, PlayerId},
     model::{City, Game, PlayerKind},
     rules::Ruleset,
@@ -71,9 +70,6 @@ pub(crate) fn has_connection(game: &Game, origin: CityId, target: CityId) -> boo
 
 /// Publish after Military's off-turn evaluation, using City Knowledge insertion order.
 pub(crate) fn refresh(rules: &Ruleset, game: &mut Game, actor: PlayerId, known_cities: &[CityId]) {
-    if rules.id != STOCK_RULESET_ID {
-        return;
-    }
     let Some(player) = game
         .players
         .get(actor)

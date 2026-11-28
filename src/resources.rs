@@ -40,9 +40,6 @@ pub(crate) fn reveal_technology_resources(
     actor: PlayerId,
     technology: &str,
 ) {
-    if rules.id != crate::content::STOCK_RULESET_ID {
-        return;
-    }
     for (key, definition) in &rules.resources {
         if definition.reveal_technology.as_deref() == Some(technology) {
             resolve_resource_revelation(rules, game, actor, key);
@@ -58,9 +55,6 @@ pub(crate) fn resolve_resource_revelation(
     actor: PlayerId,
     key: &str,
 ) {
-    if rules.id != crate::content::STOCK_RULESET_ID {
-        return;
-    }
     let Some(definition) = rules.resources.get(key) else {
         return;
     };
@@ -345,64 +339,6 @@ fn domestic_luxury_balances(rules: &Ruleset, game: &Game, actor: PlayerId) -> Re
     result
 }
 
-/// Identifies ongoing agreements whose domestic sources cannot support their loans.
-/// Reciprocal baskets share the accepted offer index as their agreement identity.
-pub(crate) fn interrupted_luxury_agreements(rules: &Ruleset, game: &Game) -> BTreeSet<u32> {
-    let mut supplies = BTreeMap::new();
-    let mut groups: Vec<(u32, Vec<_>)> = Vec::new();
-    let mut positions = BTreeMap::new();
-    for t in &game.systems.diplomacy.treaties {
-        if t.until <= game.turn {
-            continue;
-        }
-        // Treaty baskets are appended on acceptance. Offer IDs instead reflect
-        // proposal creation order, which can differ from commitment priority.
-        let index = *positions.entry(t.agreement).or_insert_with(|| {
-            let index = groups.len();
-            groups.push((t.agreement, Vec::new()));
-            index
-        });
-        groups[index].1.push(t);
-    }
-    let mut cancelled = BTreeSet::new();
-    // Reserve complete agreements in acceptance order; a failed reciprocal basket
-    // cannot consume supply and spuriously interrupt an unrelated agreement.
-    for (agreement, treaties) in groups {
-        let mut required: BTreeMap<_, i32> = BTreeMap::new();
-        for t in &treaties {
-            if t.terms.luxuries.is_empty() {
-                continue;
-            }
-            let supply = supplies
-                .entry(t.from)
-                .or_insert_with(|| domestic_luxury_balances(rules, game, t.from));
-            for (key, n) in &t.terms.luxuries {
-                let total = required.entry((t.from, supply.resolve(key))).or_default();
-                *total = total.saturating_add(*n);
-            }
-        }
-        if required.is_empty() {
-            continue;
-        }
-        let valid = treaties.iter().all(|t| {
-            [t.from, t.to]
-                .iter()
-                .all(|&id| game.players.get(id).is_some_and(|p| p.alive))
-                && !crate::systems::is_at_war(game, t.from, t.to)
-        }) && required.iter().all(|((owner, key), n)| {
-            supplies[owner].get_resolved(*key).copied().unwrap_or(0) >= *n
-        });
-        if !valid {
-            cancelled.insert(agreement);
-            continue;
-        }
-        for ((owner, key), n) in required {
-            *supplies.get_mut(&owner).unwrap().entry_resolved(key) -= n;
-        }
-    }
-    cancelled
-}
-
 /// Effective available copies for gameplay and the owner's observation.
 /// No reads mutate stock, contracts, or RNG, including after direct fixture edits.
 pub fn luxury_availability(rules: &Ruleset, game: &Game, actor: PlayerId) -> BTreeMap<Key, i32> {
@@ -443,16 +379,8 @@ pub(crate) fn luxury_supply(
             }
         }
     };
-    if rules.id == crate::content::STOCK_RULESET_ID {
+    {
         crate::diplomacy::registered_luxury_deals(game).for_each(account);
-    } else {
-        let cancelled = interrupted_luxury_agreements(rules, game);
-        game.systems
-            .diplomacy
-            .treaties
-            .iter()
-            .filter(|treaty| treaty.until > game.turn && !cancelled.contains(&treaty.agreement))
-            .for_each(account);
     }
     (owned, imported)
 }

@@ -120,10 +120,7 @@ pub(super) fn register_authored_sites(game: &mut Game) {
         .extend(new_sites);
 }
 
-pub(crate) fn pending_volcanoes(rules: &Ruleset, game: &mut Game) -> BTreeSet<PlotId> {
-    if rules.id != crate::content::STOCK_RULESET_ID {
-        return BTreeSet::new();
-    }
+pub(crate) fn pending_volcanoes(_rules: &Ruleset, game: &mut Game) -> BTreeSet<PlotId> {
     if game.systems.environment.volcano_sites.is_none() {
         register_authored_sites(game);
     }

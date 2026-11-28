@@ -593,8 +593,7 @@ pub fn open_voting(rules: &Ruleset, game: &mut Game, events: &mut Vec<String>) -
                 });
                 state.last_session = game.turn;
                 state.last_any_session = game.turn;
-                state.stock_regular_session =
-                    (game.ruleset_id == crate::content::STOCK_RULESET_ID).then_some(game.turn);
+                state.stock_regular_session = Some(game.turn);
                 state.session = Some(Session {
                     opened: game.turn,
                     participants,
@@ -927,8 +926,7 @@ fn resolve(rules: &Ruleset, game: &mut Game) -> Vec<String> {
     capture_regular_targets(rules, game);
     let state = &mut game.systems.congress;
     let s = state.session.take().unwrap();
-    let stock_session = state.stock_regular_session.take() == Some(s.opened)
-        && game.ruleset_id == crate::content::STOCK_RULESET_ID;
+    let stock_session = state.stock_regular_session.take() == Some(s.opened);
     let opening_targets = state.regular_opening_targets.take().unwrap();
     // Authored and older scored agendas use the saved Regular Session clock.
     let scored_deadline = next_regular_session_turn(game)
@@ -1045,7 +1043,6 @@ fn resolve(rules: &Ruleset, game: &mut Game) -> Vec<String> {
             }
         } else if e.resolution != Resolution::DiplomaticVictory {
             if e.resolution == Resolution::TradePolicy && e.side == Side::B {
-                let stock = game.ruleset_id == crate::content::STOCK_RULESET_ID;
                 let interrupted: Vec<_> = game
                     .trade_routes
                     .iter()
@@ -1055,7 +1052,7 @@ fn resolve(rules: &Ruleset, game: &mut Game) -> Vec<String> {
                             .zip(game.cities.get(r.destination))
                             .is_some_and(|(a, b)| {
                                 effects::trade_policy_applies(game, a.owner, b.owner)
-                                    && (!stock || trade_allowed(game, a.owner, b.owner))
+                                    && (trade_allowed(game, a.owner, b.owner))
                                     && !trade_allowed_from_facts(
                                         std::slice::from_ref(&e),
                                         game.turn,
@@ -1205,11 +1202,10 @@ fn round_carbon_excess(game: &Game, actor: PlayerId) -> i64 {
 pub fn validate_state(rules: &Ruleset, game: &Game) -> Result<(), String> {
     let state = &game.systems.congress;
     if let Some(opened) = state.stock_regular_session
-        && (game.ruleset_id != crate::content::STOCK_RULESET_ID
-            || state
-                .session
-                .as_ref()
-                .is_none_or(|session| session.opened != opened))
+        && (state
+            .session
+            .as_ref()
+            .is_none_or(|session| session.opened != opened))
     {
         return Err("stock Congress agenda requires its original Regular Session".into());
     }

@@ -1499,8 +1499,7 @@ mod tests {
         let mut board = Board::new(config.width, config.height, true, Plot::default());
         let empty_wonders = BTreeSet::new();
         let StockMap { land, .. } =
-            super::super::generate_stock_map(&mut board, &config, true, Some(&empty_wonders))
-                .unwrap();
+            super::super::generate_stock_map(&mut board, &config, Some(&empty_wonders)).unwrap();
 
         let mut candidate_rng = Rng::stock_gameplay(917431);
         let candidate = land_candidate::<4>(&mut candidate_rng, DUEL_WIDTH, DUEL_HEIGHT, 58);
@@ -1543,11 +1542,8 @@ mod tests {
                 .all(|(plot, &land)| land != crate::query::is_water(plot))
         );
 
-        let custom_plots = board.plots.clone();
-        assert!(super::super::generate_stock_map(&mut board, &config, false, None).is_none());
-        assert_eq!(board.plots, custom_plots);
         let mut custom_size = Board::new(config.width - 1, config.height, true, Plot::default());
-        assert!(super::super::generate_stock_map(&mut custom_size, &config, true, None).is_none());
+        assert!(super::super::generate_stock_map(&mut custom_size, &config, None).is_none());
         assert!(
             custom_size
                 .plots
@@ -1622,7 +1618,7 @@ mod tests {
             natural_wonder_pool: Some(Vec::new()),
             ..GameConfig::default()
         };
-        let mut rules = crate::content::stock_ruleset();
+        let rules = crate::content::stock_ruleset();
         let game = new_game(&rules, config.clone()).unwrap();
         rivers::tests::assert_fixture_rivers(&game.board);
         let coast = |board: &Board| {
@@ -1676,17 +1672,23 @@ mod tests {
             );
         }
 
-        rules.id = "authored-pangaea".into();
-        let authored = new_game(&rules, config).unwrap();
-        assert_ne!(coast(&authored.board), coast(&game.board));
-        for id in authored.board.ids() {
-            if authored.board.get(id).unwrap().terrain == Terrain::Coast {
+        let custom = new_game(
+            &rules,
+            GameConfig {
+                width: 45,
+                ..config
+            },
+        )
+        .unwrap();
+        assert_eq!(custom.board.width, 45);
+        for id in custom.board.ids() {
+            if custom.board.get(id).unwrap().terrain == Terrain::Coast {
                 assert!(
-                    authored
+                    custom
                         .board
                         .neighbors(id)
                         .iter()
-                        .any(|&n| { !crate::query::is_water(authored.board.get(n).unwrap()) })
+                        .any(|&n| { !crate::query::is_water(custom.board.get(n).unwrap()) })
                 );
             }
         }
@@ -1712,13 +1714,9 @@ mod tests {
         };
         let game = crate::setup::new_game(&rules, config.clone()).unwrap();
         let mut before_setup = Board::new(config.width, config.height, true, Plot::default());
-        let generated = super::super::generate_stock_map(
-            &mut before_setup,
-            &config,
-            true,
-            Some(&BTreeSet::new()),
-        )
-        .unwrap();
+        let generated =
+            super::super::generate_stock_map(&mut before_setup, &config, Some(&BTreeSet::new()))
+                .unwrap();
         let phases = generated.geography.unwrap().ice_melt_phases;
 
         assert_eq!(game.systems.environment.ice_melt_phases, phases);
@@ -1795,7 +1793,7 @@ mod tests {
         let mut board = Board::new(config.width, config.height, true, Plot::default());
         let StockMap {
             land, geography, ..
-        } = super::super::generate_stock_map(&mut board, &config, true, None).unwrap();
+        } = super::super::generate_stock_map(&mut board, &config, None).unwrap();
 
         assert!(geography.is_none());
         // Independently computed by projecting the verified lattice onto the Standard grid.

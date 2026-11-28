@@ -7,7 +7,6 @@ use super::{
     },
 };
 use crate::{
-    content::STOCK_RULESET_ID,
     ids::{PlayerId, PlotId, UnitId},
     model::{Game, Unit, UnitKind},
     rules::{Ruleset, UnitClass, UnitDef},
@@ -94,8 +93,7 @@ impl<'a> AssaultRoster<'a> {
         owner: PlayerId,
         rally: PlotId,
     ) -> Option<Self> {
-        (rules.id == STOCK_RULESET_ID
-            && game.players.get(owner).is_some_and(|player| player.alive)
+        (game.players.get(owner).is_some_and(|player| player.alive)
             && game.board.get(rally).is_some())
         .then_some(Self {
             rules,

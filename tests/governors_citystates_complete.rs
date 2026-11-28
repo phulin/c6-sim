@@ -1543,8 +1543,6 @@ fn stock_nihang_strength_tracks_distinct_live_training_tiers_and_city_ownership(
 #[test]
 fn authored_nihang_strength_uses_saved_milestones() {
     let (mut rules, mut game, home) = fixture();
-    rules.id = "authored_nihang_training".into();
-    game.ruleset_id.clone_from(&rules.id);
     let owner = game.cities.get(home).unwrap().owner;
     let center = game.cities.get(home).unwrap().plot;
     let nihang = station_nihang(&mut game, owner, center);

@@ -1,6 +1,5 @@
 //! Terrain territories fixed at map setup and named when first discovered.
 use crate::{
-    content::STOCK_RULESET_ID,
     hex::Board,
     ids::{PlayerId, PlotId},
     model::{Game, MapSize, PlayerKind, Terrain},
@@ -73,8 +72,7 @@ fn minimum_measured_size(map_size: MapSize) -> Option<usize> {
 
 /// Register the Desert partition on the final board before opening sight.
 pub(crate) fn initialize(game: &mut Game) {
-    if game.ruleset_id == STOCK_RULESET_ID
-        && minimum_measured_size(game.map_size).is_some()
+    if minimum_measured_size(game.map_size).is_some()
         && game.systems.geography.terrain_territories.is_empty()
     {
         game.systems.geography.terrain_territories = partition_deserts(&game.board);
@@ -203,13 +201,13 @@ pub(crate) fn pending_at(game: &Game, plot: PlotId) -> bool {
         })
 }
 
-pub(super) fn validate(rules: &Ruleset, game: &Game) -> Result<(), String> {
+pub(super) fn validate(_rules: &Ruleset, game: &Game) -> Result<(), String> {
     let state = &game.systems.geography.terrain_territories;
     if state.is_empty() {
         return Ok(());
     }
     let minimum = minimum_measured_size(game.map_size)
-        .filter(|_| rules.id == STOCK_RULESET_ID)
+        .filter(|_| true)
         .ok_or("Desert territories require a supported stock map size")?;
     let mut sizes = BTreeMap::<DesertTerritoryId, usize>::new();
     for (&plot, &id) in &state.desert_plots {

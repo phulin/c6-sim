@@ -334,8 +334,6 @@ fn stock_anarchy_spends_research_overflow_without_fresh_city_income() {
 fn authored_cultural_alliance_shares_the_partner_city_subtotal() {
     let (mut sim, recipient) = fixture();
     let donor_cities = [partner_city(&mut sim.game), partner_city(&mut sim.game)];
-    Arc::make_mut(&mut sim.rules).id = "authored-culture-sharing".into();
-    sim.game.ruleset_id = sim.rules.id.clone();
     sim.game.world.difficulty = Some(DifficultySettings {
         level: GameDifficulty::Deity,
         human_player: C,

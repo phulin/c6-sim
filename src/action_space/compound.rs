@@ -239,49 +239,19 @@ pub struct TermsBudget {
     pub net_income: i64,
     pub turn: u32,
     pub installments: Vec<InstallmentCommitment>,
-    /// Stock offers are capped by current net income, in whole Gold.
+    /// Offers are capped by current net income, in whole Gold.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub gold_per_turn_limit: Option<i32>,
 }
 impl TermsBudget {
-    fn available_for_installments(&self, gold_cost: i64, duration: u32) -> i64 {
-        let contracted = self.installments.iter().fold(0i64, |sum, c| {
-            sum.saturating_add(
-                i64::from(c.gold_per_turn)
-                    .saturating_mul(i64::from(c.until.saturating_sub(self.turn).min(duration))),
-            )
-        });
-        i64::from(self.treasury)
-            .saturating_sub(gold_cost)
-            .saturating_add(self.net_income.saturating_mul(i64::from(duration)))
-            .saturating_sub(contracted)
-    }
-    fn installment_limit(&self, duration: u32, gold_cost: i64) -> i32 {
-        if let Some(limit) = self.gold_per_turn_limit {
-            return limit;
-        }
-        if duration == 0 {
-            return 0;
-        }
-        (self.available_for_installments(gold_cost, duration) / i64::from(duration))
-            .clamp(0, i64::from(i32::MAX)) as i32
+    pub(crate) fn covers_installments(&self, gold_per_turn: i32) -> bool {
+        gold_per_turn <= self.gold_per_turn_limit.unwrap_or(0) && gold_per_turn % WHOLE_GOLD == 0
     }
 
-    pub(crate) fn covers_installments(
-        &self,
-        gold_per_turn: i32,
-        duration: u32,
-        gold_cost: i64,
-    ) -> bool {
-        gold_per_turn <= self.installment_limit(duration, gold_cost)
-            && (self.gold_per_turn_limit.is_none() || gold_per_turn % WHOLE_GOLD == 0)
-    }
-    pub fn contains(&self, t: &Terms, duration: u32) -> bool {
-        let gold_cost = t.immediate_gold_cost();
-        let stock = self.gold_per_turn_limit.is_some();
-        covers_immediate_gold(self.treasury, gold_cost, stock)
-            && (!stock || t.gold % WHOLE_GOLD == 0)
-            && self.covers_installments(t.gold_per_turn, duration, gold_cost)
+    pub fn contains(&self, t: &Terms, _duration: u32) -> bool {
+        covers_immediate_gold(self.treasury, t.immediate_gold_cost())
+            && t.gold % WHOLE_GOLD == 0
+            && self.covers_installments(t.gold_per_turn)
     }
 }
 /// Factored work identities and receiving slots, each independently disclosed.
@@ -433,7 +403,7 @@ impl TermsOptions {
                 Knowledge::Unknown => true,
             }
     }
-    fn sample(&self, rng: &mut Rng, duration: u32, stock: bool) -> Terms {
+    fn sample(&self, rng: &mut Rng) -> Terms {
         let subset = |rng: &mut Rng, n: usize| {
             (0..n)
                 .filter(|_| rng.below(2) == Some(1))
@@ -455,17 +425,16 @@ impl TermsOptions {
                 Knowledge::Unknown => max,
             });
         }
-        let gold_step = if stock { WHOLE_GOLD } else { 1 };
-        t.gold = gold.sample_in_steps(rng, gold_step);
+        t.gold = gold.sample_in_steps(rng, WHOLE_GOLD);
         let mut gpt = self.gold_per_turn.clone();
         if let Knowledge::Known(b) = &self.budget {
-            let max = b.installment_limit(duration, t.immediate_gold_cost());
+            let max = b.gold_per_turn_limit.unwrap_or(0);
             gpt.maximum = Knowledge::Known(match gpt.maximum {
                 Knowledge::Known(n) => n.min(max),
                 Knowledge::Unknown => max,
             });
         }
-        t.gold_per_turn = gpt.sample_in_steps(rng, gold_step);
+        t.gold_per_turn = gpt.sample_in_steps(rng, WHOLE_GOLD);
         for (k, a) in &self.resources {
             let n = a.sample(rng);
             if n > 0 {
@@ -544,9 +513,6 @@ pub struct DealOptions {
     pub receive: TermsOptions,
     /// Duration range for negotiated terms with a variable duration.
     pub duration: Quantity,
-    /// Stock duration, city transfer, and whole Gold rules apply.
-    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
-    pub stock_ongoing_terms: bool,
     /// Public wartime relationship requires mutual peace in any submitted deal.
     pub peace_required: bool,
 }
@@ -563,14 +529,12 @@ impl DealOptions {
         };
         *target == self.target
             && (self.duration.contains(*duration)
-                || *duration == GOLD_PER_TURN_DURATION
-                    && give.has_fixed_trade_duration(receive, self.stock_ongoing_terms))
-            && (!self.stock_ongoing_terms
-                || give.gold % WHOLE_GOLD == 0
-                    && receive.gold % WHOLE_GOLD == 0
-                    && give.gold_per_turn % WHOLE_GOLD == 0
-                    && receive.gold_per_turn % WHOLE_GOLD == 0
-                    && give.unique_city_items(receive))
+                || *duration == GOLD_PER_TURN_DURATION && give.has_fixed_trade_duration(receive))
+            && give.gold % WHOLE_GOLD == 0
+            && receive.gold % WHOLE_GOLD == 0
+            && give.gold_per_turn % WHOLE_GOLD == 0
+            && receive.gold_per_turn % WHOLE_GOLD == 0
+            && give.unique_city_items(receive)
             && self.give.contains_at_duration(give, GOLD_PER_TURN_DURATION)
             && self
                 .receive
@@ -589,12 +553,8 @@ impl DealOptions {
     pub fn sample(&self, rng: &mut Rng) -> Option<crate::diplomacy::Command> {
         for _ in 0..16 {
             let mut duration = self.duration.sample(rng)?;
-            let mut give = self
-                .give
-                .sample(rng, GOLD_PER_TURN_DURATION, self.stock_ongoing_terms);
-            let mut receive =
-                self.receive
-                    .sample(rng, GOLD_PER_TURN_DURATION, self.stock_ongoing_terms);
+            let mut give = self.give.sample(rng);
+            let mut receive = self.receive.sample(rng);
             give.peace = self.peace_required;
             receive.peace = self.peace_required;
             if !self.peace_required {
@@ -636,7 +596,7 @@ impl DealOptions {
                     }
                 }
             }
-            if give.has_fixed_trade_duration(&receive, self.stock_ongoing_terms) {
+            if give.has_fixed_trade_duration(&receive) {
                 duration = GOLD_PER_TURN_DURATION;
             }
             let c = crate::diplomacy::Command::Propose {

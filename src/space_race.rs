@@ -1,7 +1,6 @@
 //! Gathering Storm-inspired space race and expedition settlement.
 use crate::model::DistrictKind;
 use crate::{
-    content::STOCK_RULESET_ID,
     ids::{CityId, PlayerId},
     model::{City, Game, Player, PlayerKind, Production},
     research_boosts::{self, Event as BoostEvent, Historical},
@@ -147,15 +146,11 @@ impl SpaceProject {
 
     pub(crate) fn allows_in_ruleset(
         self,
-        rules: &Ruleset,
+        _rules: &Ruleset,
         player: &Player,
-        destination: ExpeditionDestination,
+        _destination: ExpeditionDestination,
     ) -> bool {
-        if rules.id == STOCK_RULESET_ID {
-            self.allows(player)
-        } else {
-            self.allows_at(player, destination)
-        }
+        self.allows(player)
     }
 }
 
@@ -176,12 +171,8 @@ pub fn expedition_speed(rules: &Ruleset, game: &Game, actor: PlayerId) -> Option
     let SpaceRacePhase::Expedition(expedition) = player.space_race else {
         return None;
     };
-    let stock = rules.id == STOCK_RULESET_ID;
-    let sources = if stock {
-        player.expedition_project_sources
-    } else {
-        ExpeditionProjectSources::Legacy
-    };
+
+    let sources = { player.expedition_project_sources };
     let legacy_speed = match sources {
         ExpeditionProjectSources::Legacy => 1u32.saturating_add(expedition.lagrange_stations),
         ExpeditionProjectSources::CityProjects => 0,
@@ -206,7 +197,7 @@ pub fn expedition_speed(rules: &Ruleset, game: &Game, actor: PlayerId) -> Option
             && city
                 .power
                 .terrestrial_lasers_powered
-                .filter(|_| stock)
+                .filter(|_| true)
                 .unwrap_or_else(|| power(id).is_powered())
         {
             speed = speed.saturating_add(stations);
@@ -217,7 +208,7 @@ pub fn expedition_speed(rules: &Ruleset, game: &Game, actor: PlayerId) -> Option
 
 /// Advance from the speed sampled before the owner's city turns.
 pub(crate) fn settle_expedition(
-    rules: &Ruleset,
+    _rules: &Ruleset,
     game: &mut Game,
     actor: PlayerId,
     speed: Option<u32>,
@@ -234,9 +225,7 @@ pub(crate) fn settle_expedition(
     };
     let before = expedition.light_years;
     expedition.light_years = before.saturating_add(speed);
-    if rules.id != STOCK_RULESET_ID {
-        expedition.light_years = expedition.light_years.min(threshold);
-    } else if before < threshold && expedition.light_years >= threshold {
+    if before < threshold && expedition.light_years >= threshold {
         crate::systems::retest_science_after_arrival(game, actor);
     }
 }
@@ -275,10 +264,10 @@ fn track_city_projects(game: &mut Game, actor: PlayerId, city: CityId, project: 
     }
 }
 
-pub(crate) fn clear_captured_project_effects(rules: &Ruleset, city: &mut City) {
+pub(crate) fn clear_captured_project_effects(_rules: &Ruleset, city: &mut City) {
     let completed = &mut city.completed_projects;
     completed.remove(SpaceProject::TerrestrialLaser.key());
-    if rules.id == STOCK_RULESET_ID {
+    {
         completed.remove(SpaceProject::ExoplanetExpedition.key());
         completed.remove(SpaceProject::LagrangeLaser.key());
     }
@@ -311,12 +300,10 @@ pub(crate) fn complete_project(
         // The city's canonical completed-project count supplies this effect.
         SpaceProject::TerrestrialLaser => return,
     };
-    if rules.id == STOCK_RULESET_ID
-        && matches!(
-            project,
-            SpaceProject::ExoplanetExpedition | SpaceProject::LagrangeLaser
-        )
-    {
+    if matches!(
+        project,
+        SpaceProject::ExoplanetExpedition | SpaceProject::LagrangeLaser
+    ) {
         track_city_projects(game, actor, city, project);
     }
     game.players.get_mut(actor).unwrap().space_race = phase;
@@ -352,18 +339,12 @@ pub(crate) fn complete_project(
 }
 
 pub(crate) fn validate_player(
-    rules: &Ruleset,
+    _rules: &Ruleset,
     player: &Player,
-    destination: ExpeditionDestination,
+    _destination: ExpeditionDestination,
 ) -> Result<(), String> {
     if player.kind != PlayerKind::Major && player.space_race != SpaceRacePhase::BeforeLaunch {
         return Err("non-major player has a space race phase".into());
-    }
-    if rules.id != STOCK_RULESET_ID
-        && let SpaceRacePhase::Expedition(expedition) = player.space_race
-        && expedition.light_years > destination.whole_light_years()
-    {
-        return Err("expedition distance exceeds its destination".into());
     }
     Ok(())
 }

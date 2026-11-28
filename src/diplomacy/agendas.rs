@@ -299,9 +299,6 @@ fn fallback_candidate(agenda: HiddenAgenda) -> Option<HiddenAgenda> {
 const NATIONALISM: &str = "nationalism";
 
 pub(crate) fn initialize(game: &mut Game) {
-    if game.ruleset_id != crate::content::STOCK_RULESET_ID {
-        return;
-    }
     // Setup inserts majors in ascending native seat order.
     let majors: Vec<_> = game
         .players
@@ -318,8 +315,7 @@ pub(crate) fn initialize(game: &mut Game) {
 }
 
 pub(super) fn on_civic_completed(game: &mut Game, actor: PlayerId, key: &str) {
-    if game.ruleset_id == crate::content::STOCK_RULESET_ID
-        && key == NATIONALISM
+    if key == NATIONALISM
         && game.players.get(actor).is_some_and(|player| {
             player.kind == PlayerKind::Major && player.alive && player.civics.contains(key)
         })

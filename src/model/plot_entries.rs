@@ -88,7 +88,7 @@ mod tests {
     fn installed_location_layers_are_independent_of_domain_and_formation() {
         use StockUnitLocationLayer::{Main, Religious, Spy, Trader};
 
-        let mut rules = Ruleset::stock();
+        let rules = Ruleset::stock();
         for (kind, layer) in [
             ("trader", Trader),
             ("spy", Spy),
@@ -106,13 +106,11 @@ mod tests {
             assert_eq!(rules.stock_unit_location_layer(&kind.into()), Some(layer));
         }
         assert_eq!(rules.stock_unit_location_layer(&"unknown".into()), None);
-        rules.id = "authored".into();
-        assert_eq!(rules.stock_unit_location_layer(&"warrior".into()), None);
     }
 
     #[test]
     fn stock_capture_permission_includes_support_and_excludes_religious_strength() {
-        let mut rules = Ruleset::stock();
+        let rules = Ruleset::stock();
         let without_strength: Vec<_> = rules
             .units
             .iter()
@@ -161,8 +159,6 @@ mod tests {
             assert_eq!(rules.stock_unit_can_capture(kind), Some(false), "{kind}");
         }
         assert_eq!(rules.stock_unit_can_capture("unknown"), None);
-        rules.id = "authored".into();
-        assert_eq!(rules.stock_unit_can_capture("warrior"), None);
     }
 
     #[test]

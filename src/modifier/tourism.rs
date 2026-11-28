@@ -1,7 +1,6 @@
 //! Policy Tourism terms evaluated at the scope selected by the caller.
 use super::Operation;
 use crate::{
-    content::STOCK_RULESET_ID,
     ids::PlayerId,
     model::Game,
     ordinary_content::{PolicyEffect, TourismSource, active_policy_definitions},
@@ -37,9 +36,8 @@ impl TourismPolicyScope {
         owner: PlayerId,
         outgoing: bool,
     ) -> impl Iterator<Item = (TourismSource, i32)> + 'a {
-        let stock = rules.id == STOCK_RULESET_ID;
         Self::OutboundTradeRoute.percents_for_policies(rules, game, owner, move |key| {
-            outgoing || (stock && key == "online_communities")
+            outgoing || (key == "online_communities")
         })
     }
 

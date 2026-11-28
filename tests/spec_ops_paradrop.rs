@@ -696,8 +696,6 @@ fn successful_paradrop_collects_a_tribal_village_on_arrival() {
 #[test]
 fn authored_paradrop_accepts_partial_movement_and_shared_airstrips() {
     let (mut sim, unit) = fixture(false);
-    std::sync::Arc::make_mut(&mut sim.rules).id = "authored_paradrop".into();
-    sim.game.ruleset_id = sim.rules.id.clone();
     sim.game.units.get_mut(unit).unwrap().movement = MovementPoints::from_quarters(1);
     airstrip(&mut sim, ADJACENT, None, false);
     show_all(&mut sim);

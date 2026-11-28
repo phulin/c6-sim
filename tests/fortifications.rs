@@ -445,7 +445,6 @@ fn stock_round_close_recovers_garrisons_after_each_owners_units() {
 #[test]
 fn authored_garrison_recovery_still_runs_when_the_owner_ends_its_activation() {
     let (mut s, first, _, _, _) = fixture();
-    std::sync::Arc::make_mut(&mut s.rules).id = "authored-fortifications".into();
     let site = S::City(first);
     f::set_inner(&mut s.game, site, 170);
     let turn = s.game.turn;
@@ -1229,8 +1228,6 @@ fn city_defense_wounds_the_strongest_eligible_garrison_before_comparing_history(
 #[test]
 fn authored_placed_encampment_blocks_entry_and_recovers_ranged_damage() {
     let (mut s, _, c, d, _) = fixture();
-    s.game.ruleset_id = "authored-fortifications".into();
-    std::sync::Arc::make_mut(&mut s.rules).id = s.game.ruleset_id.clone();
     let plot = s.game.districts.get(d).unwrap().plot;
     s.game.districts.get_mut(d).unwrap().construction = production::ConstructionStatus::Placed;
     let from = s

@@ -1,13 +1,7 @@
 use super::{Condition, Event, Historical, Metric, catalog, grant_callback, record};
-use crate::{
-    content::STOCK_RULESET_ID, geography, ids::CityId, model::Game, query, research::ResearchKind,
-    rules::Ruleset,
-};
+use crate::{geography, ids::CityId, model::Game, query, research::ResearchKind, rules::Ruleset};
 
 pub(crate) fn city_population_changed(rules: &Ruleset, game: &mut Game, city: CityId) {
-    if rules.id != STOCK_RULESET_ID {
-        return;
-    }
     let Some(state) = game.cities.get(city).filter(|state| state.population > 0) else {
         return;
     };
@@ -53,24 +47,19 @@ pub(crate) fn city_created(rules: &Ruleset, game: &mut Game, city: CityId) {
         return;
     };
     let owner = state.owner;
-    let stock = rules.id == STOCK_RULESET_ID;
+
     let coastal = game.board.neighbors(state.plot).into_iter().any(|plot| {
         game.board.get(plot).is_some_and(|tile| {
-            if stock {
+            {
                 query::is_navigable_water(tile)
                     && geography::passable(game, plot)
                     && !geography::is_lake(game, plot)
-            } else {
-                query::is_water(tile)
             }
         })
     });
     if coastal {
         record(game, owner, Event::Occurred(Historical::CoastalCityFounded));
-        if stock
-            && let Some(entry) =
-                catalog::automatic_entry(rules, ResearchKind::Technology, "sailing")
-        {
+        if let Some(entry) = catalog::automatic_entry(rules, ResearchKind::Technology, "sailing") {
             grant_callback(rules, game, owner, entry);
         }
     }

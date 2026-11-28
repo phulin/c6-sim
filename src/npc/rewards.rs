@@ -182,7 +182,7 @@ fn eligible_rewards(
     use {Grant::Fixed, RewardCategory::*};
     let p = game.players.get(actor).expect("validated reward recipient");
     let cities = city_order(game, actor, plot);
-    let stock = rules.id == crate::content::STOCK_RULESET_ID;
+
     let speed = crate::environment::speed_percent(game);
     let mut out = BTreeMap::<_, Vec<_>>::new();
     let mut add = |category, weight, minimum_turn, grant| {
@@ -201,7 +201,7 @@ fn eligible_rewards(
         }
         for (amount, weight, turn) in [(100i32, 15, 60u32), (60, 30, 40), (20, 55, 20)] {
             let cents = amount.saturating_mul(speed as i32);
-            let cents = if stock { cents / 100 * 100 } else { cents };
+            let cents = { cents / 100 * 100 };
             add(Faith, weight, turn, Fixed(Reward::Faith(cents)));
         }
         if crate::culture::can_create_relic(game, actor, Some(city)) {
@@ -214,9 +214,9 @@ fn eligible_rewards(
                 },
             );
         }
-        if !stock || visitor.is_some() {
+        if visitor.is_some() {
             let population_city = visitor
-                .filter(|_| stock)
+                .filter(|_| true)
                 .map(|unit| game.units.get(unit).expect("validated reward unit").plot)
                 .filter(|&unit_plot| unit_plot != plot)
                 .map_or(city, |unit_plot| city_order(game, actor, unit_plot)[0]);
@@ -278,15 +278,9 @@ fn eligible_rewards(
         .resources
         .iter()
         .filter(|(key, d)| {
-            d.class == ResourceClass::Strategic
-                && p.available_resource(key) < cap
-                && if stock {
-                    crate::resources::resource_revealed(rules, game, actor, key)
-                } else {
-                    d.reveal_technology
-                        .as_ref()
-                        .is_none_or(|t| p.technologies.contains(t))
-                }
+            d.class == ResourceClass::Strategic && p.available_resource(key) < cap && {
+                crate::resources::resource_revealed(rules, game, actor, key)
+            }
         })
         // Lexical order gives the stock strategic tie winners, Oil and Iron.
         .max_by_key(|(key, d)| {
@@ -309,7 +303,7 @@ fn eligible_rewards(
                 amount,
             }),
         );
-    } else if stock && visitor.is_none() {
+    } else if visitor.is_none() {
         // Stock annexation skips the Strategic Resources eligibility check.
         add(Military, 20, 0, Fixed(Reward::StrategicResources));
     }
@@ -432,10 +426,10 @@ fn apply_fixed(rules: &Ruleset, game: &mut Game, actor: PlayerId, reward: &Rewar
         .expect("validated reward recipient");
     match reward {
         Reward::Gold(amount) => p.add_generated_gold_saturating(*amount),
-        Reward::Faith(amount) if rules.id == crate::content::STOCK_RULESET_ID => {
-            p.faith.credit(&rules.id, *amount);
+        Reward::Faith(amount) => {
+            p.faith.credit(*amount);
         }
-        Reward::Faith(amount) => p.add_generated_faith(&rules.id, *amount),
+
         Reward::Envoy => p.unassigned_envoys = p.unassigned_envoys.saturating_add(1),
         Reward::Favor(amount) => crate::congress::add_favor(game, actor, *amount),
         Reward::GovernorTitle => p.grant_governor_titles(rules, 1),
@@ -450,9 +444,6 @@ fn apply_fixed(rules: &Ruleset, game: &mut Game, actor: PlayerId, reward: &Rewar
             let old = c.population;
             c.population = old.saturating_add(1);
             crate::city_economy::population_changed(rules, game, *city, old);
-            if !crate::city_economy::uses_stored_workforce(rules) {
-                crate::religion::on_population_changed(game, *city, old);
-            }
         }
         Reward::Heal { unit } => game.units.get_mut(*unit).expect("preflighted unit").hp = 100,
         _ => unreachable!("reward has its own grant path"),
@@ -518,7 +509,7 @@ mod tests {
 
     #[test]
     fn stock_village_rewards_requiring_a_unit_are_only_available_to_a_visitor() {
-        let mut rules = Ruleset::stock();
+        let rules = Ruleset::stock();
         let mut game = crate::setup::new_game(&rules, crate::setup::GameConfig::default()).unwrap();
         game.turn = 20;
         let actor = game.active_player;
@@ -583,22 +574,11 @@ mod tests {
                 (25, Grant::Fixed(Reward::Heal { unit: heal_unit })),
             ] if scout == "scout" && *xp_unit == visitor && *heal_unit == visitor
         ));
-
-        rules.id = "authored".into();
-        let claimed = eligible_rewards(&rules, &game, actor, None, village);
-        assert!(matches!(
-            &claimed[&Survivors][0].1,
-            Grant::Fixed(Reward::Population { city }) if *city == village_city
-        ));
-        assert!(matches!(
-            claimed[&Military].as_slice(),
-            [(35, Grant::Unit { kind, .. })] if kind == "scout"
-        ));
     }
 
     #[test]
     fn stock_village_strategic_reward_uses_great_person_revelation() {
-        let mut rules = Ruleset::stock();
+        let rules = Ruleset::stock();
         let mut game = crate::setup::new_game(&rules, crate::setup::GameConfig::default()).unwrap();
         let actor = game.active_player;
         let plot = PlotId(0);
@@ -614,7 +594,11 @@ mod tests {
             [(20, Grant::Fixed(Reward::Resource { kind, amount: 20 }))] if kind == "oil"
         ));
 
-        rules.id = "authored".into();
+        game.systems
+            .culture
+            .people_effects
+            .revealed_resources
+            .remove(&actor);
         let options = eligible_rewards(&rules, &game, actor, None, plot);
         assert!(!options.contains_key(&RewardCategory::Military));
     }

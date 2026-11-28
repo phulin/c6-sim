@@ -94,8 +94,7 @@ fn grant_unit(rules: &Ruleset, game: &mut Game, grant: &PendingUnitGrant) -> boo
     );
     crate::formation_production::grant(rules, game, id, key);
     // Kōtoku-in's Warrior Monks use the ordinary grant source, including in older snapshots.
-    let kotoku_in = rules.id == crate::content::STOCK_RULESET_ID
-        && key.as_str() == "warrior_monk"
+    let kotoku_in = key.as_str() == "warrior_monk"
         && game
             .systems
             .ordinary_content
@@ -265,7 +264,7 @@ fn complete_wonder(
                     let c = game.cities.get_mut(id).unwrap();
                     let previous = c.population;
                     c.population = previous.saturating_add(n);
-                    if crate::city_economy::uses_stored_workforce(rules) {
+                    {
                         crate::city_economy::population_changed(rules, game, id, previous);
                     }
                 }
@@ -289,9 +288,7 @@ fn complete_wonder(
                     boost(rules, game, actor, &k, false)
                 }
             }
-            WonderGrant::AllUnitsPromotion
-                if rules.id == crate::content::STOCK_RULESET_ID && key == "terracotta_army" =>
-            {
+            WonderGrant::AllUnitsPromotion if key == "terracotta_army" => {
                 let ids: Vec<_> = game.units.ids_for_owner_in_slot_order(actor).collect();
                 for id in ids {
                     let Some(unit) = game.units.get(id).filter(|unit| unit.hp > 0) else {
@@ -417,10 +414,7 @@ pub fn on_event(rules: &Ruleset, game: &mut Game, event: &GameEvent) -> Vec<Stri
                     d.tier,
                     PlazaTitleSource::Building(d.key.into()),
                 );
-                if !crate::government::uses_stock_access(rules) {
-                    award_authored_legacy(rules, game, *actor, d.tier);
-                    crate::government::grant_policy_configuration(rules, game, *actor);
-                } else if !plaza_legacy_resolved
+                if !plaza_legacy_resolved
                     && game.cities.get(*city).is_some_and(|state| {
                         state.owner == *actor
                             && state.districts.iter().any(|id| {
@@ -592,7 +586,7 @@ pub fn record_builder_wonder_charge(rules: &Ruleset, game: &mut Game, unit: Unit
 }
 
 fn wonder_charge_recipient(rules: &Ruleset, wonder: &str, unit: &crate::model::Unit) -> bool {
-    if rules.id == crate::content::STOCK_RULESET_ID && wonder == "pyramids" {
+    if wonder == "pyramids" {
         return unit.kind == "builder";
     }
     rules
@@ -693,13 +687,11 @@ fn plaza_title(
         return;
     };
     let state = &mut game.systems.ordinary_content;
-    let new_title = if crate::government::uses_stock_access(rules) {
+    let new_title = {
         // Older snapshots recorded one title per tier without identifying the
         // source building. Retain that claim because the Plaza can be rebuilt.
         !state.government_plaza_titles.contains(&(actor, tier))
             && state.government_plaza_title_sources.insert((actor, source))
-    } else {
-        state.government_plaza_titles.insert((actor, tier))
     };
     if new_title {
         player.grant_governor_titles(rules, 1);
@@ -714,9 +706,6 @@ pub(crate) fn plaza_building_installed(
     actor: PlayerId,
     building: &str,
 ) -> bool {
-    if !crate::government::uses_stock_access(rules) {
-        return false;
-    }
     let Some(definition) =
         installed_infrastructure_rule(rules, building).filter(|definition| definition.tier > 0)
     else {
@@ -747,9 +736,7 @@ fn award_stock_legacy(rules: &Ruleset, game: &mut Game, actor: PlayerId, tier: u
 }
 
 pub(crate) fn plaza_buildings_destroyed(rules: &Ruleset, game: &mut Game, district: &District) {
-    if !crate::government::uses_stock_access(rules)
-        || !government_plaza_district(rules, district.kind)
-    {
+    if !government_plaza_district(rules, district.kind) {
         return;
     }
     let Some(city) = game.cities.get(district.city) else {
@@ -794,31 +781,4 @@ fn legacy_policy_tier(rules: &Ruleset, key: &str) -> Option<u8> {
         .legacy_government
         .as_ref()?;
     Some(government_tier(rules, government))
-}
-
-fn award_authored_legacy(rules: &Ruleset, game: &mut Game, actor: PlayerId, tier: u8) {
-    let Some(player) = game.players.get(actor) else {
-        return;
-    };
-    if !(1..=3).contains(&tier) || government_tier(rules, &player.government) < tier {
-        return;
-    }
-    let Some(identity) = player.last_adopted_government_by_tier.get(&tier) else {
-        return;
-    };
-    let state = &mut game.systems.ordinary_content;
-    let earned = state.legacy_cards.entry(actor).or_default();
-    if earned
-        .iter()
-        .any(|key| legacy_policy_tier(rules, key) == Some(tier))
-    {
-        return;
-    }
-    earned.extend(
-        rules
-            .policies
-            .iter()
-            .filter(|(_, p)| p.eligibility.legacy_government.as_deref() == Some(identity.as_str()))
-            .map(|(k, _)| k.clone()),
-    );
 }

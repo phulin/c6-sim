@@ -333,18 +333,16 @@ fn execute_policy_decision(
     command: Command,
     activation: &mut Activation,
 ) -> Result<bool, Error> {
-    let stock = session.game().ruleset_id == crate::content::STOCK_RULESET_ID;
-    let stock_unit_purchase = stock
-        && matches!(
-            command,
-            Command::Purchase {
-                item: Production::Unit(_),
-                ..
-            }
-        );
+    let stock_unit_purchase = matches!(
+        command,
+        Command::Purchase {
+            item: Production::Unit(_),
+            ..
+        }
+    );
     let dam = production_order(&command)
         .filter(|(_, item, _)| {
-            stock && matches!(item, Production::District { kind, .. } if *kind == DistrictKind::Dam)
+            matches!(item, Production::District { kind, .. } if *kind == DistrictKind::Dam)
         })
         .map(|(city, item, method)| (city, item.clone(), method));
     match session.execute(player, command) {

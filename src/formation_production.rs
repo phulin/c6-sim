@@ -62,20 +62,11 @@ pub(crate) fn city_gate(
     {
         return Err("formation civic not unlocked");
     }
-    let facility = if naval { "seaport" } else { "military_academy" };
-    let stock = rules.id == crate::content::STOCK_RULESET_ID;
-    let available = if stock {
-        city_formation_discount_percent(rules, game, city, domain) > 0
-    } else {
-        crate::ordinary_content::has_building(rules, game, city, facility)
-            || domain == Domain::Land && land_formation_facility(rules, game, city)
-    };
-    if !available {
-        return Err(match (stock, naval) {
-            (true, true) => "formation requires an intact Seaport",
-            (true, false) => "formation requires an intact Military Academy or an operating Ikanda",
-            (false, true) => "formation requires operating seaport",
-            (false, false) => "formation requires operating military_academy",
+    if city_formation_discount_percent(rules, game, city, domain) <= 0 {
+        return Err(if naval {
+            "formation requires an intact Seaport"
+        } else {
+            "formation requires an intact Military Academy or an operating Ikanda"
         });
     }
     Ok(())
@@ -126,9 +117,6 @@ pub(crate) fn has_formation_discount_building(
         Domain::Sea => "seaport",
         Domain::Air => return false,
     };
-    if rules.id != crate::content::STOCK_RULESET_ID {
-        return crate::ordinary_content::has_building(rules, game, city, facility);
-    }
     // This modifier follows the building's own status after its district is completed.
     game.cities
         .get(city)
@@ -147,7 +135,7 @@ pub(crate) fn has_formation_discount_building(
 }
 
 pub(crate) fn has_ikanda_formation_discount(rules: &Ruleset, game: &Game, city: CityId) -> bool {
-    rules.id == crate::content::STOCK_RULESET_ID && land_formation_facility(rules, game, city)
+    land_formation_facility(rules, game, city)
 }
 
 pub(crate) fn facility_discount_percent(has_building: bool, has_ikanda: bool) -> i32 {
@@ -173,13 +161,11 @@ pub(crate) fn needs_seaport_resource_fact(rules: &Ruleset, order: &UnitOrder) ->
 }
 
 pub(crate) fn needs_seaport_resource_fact_with_unit<'a>(
-    rules: &Ruleset,
+    _rules: &Ruleset,
     formation: UnitFormation,
     unit: impl FnOnce() -> Option<&'a UnitDef>,
 ) -> bool {
-    rules.id == crate::content::STOCK_RULESET_ID
-        && formation != UnitFormation::Single
-        && unit().is_some_and(|def| def.domain == Domain::Sea)
+    formation != UnitFormation::Single && unit().is_some_and(|def| def.domain == Domain::Sea)
 }
 
 pub fn resource_cost(d: &UnitDef, order: &UnitOrder, retained: i32) -> Option<ResourcePayment> {
@@ -227,21 +213,11 @@ pub(crate) struct CityResourceTerms {
 impl CityResourceTerms {
     pub(crate) fn cost(
         self,
-        rules: &Ruleset,
+        _rules: &Ruleset,
         def: &UnitDef,
         order: &UnitOrder,
         speed_percent: u32,
     ) -> Option<ResourcePayment> {
-        if rules.id != crate::content::STOCK_RULESET_ID {
-            return authored_resource_cost(
-                def,
-                order,
-                self.retained_percent,
-                speed_percent,
-                self.has_military_academy,
-            );
-        }
-
         let mut payment = crate::unit_economy::acquisition_cost_at_speed(def, 100, speed_percent)?;
         let size = i64::from(order.formation.size());
         let mut amount = i64::from(payment.amount) * size;

@@ -1,7 +1,6 @@
 use super::{Condition, Metric, catalog, evaluate, stock_boost_player};
 use crate::{
     civilization::{ContentKind, is_kind},
-    content::STOCK_RULESET_ID,
     ids::PlayerId,
     model::Game,
     research::{self, ResearchKind},
@@ -40,9 +39,6 @@ fn apply(
     triggers: &[(ResearchKind, &'static str)],
     matches_event: impl Fn(&Condition) -> bool,
 ) {
-    if rules.id != STOCK_RULESET_ID {
-        return;
-    }
     let Some(player) = stock_boost_player(game, owner) else {
         return;
     };

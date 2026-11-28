@@ -235,11 +235,10 @@ fn purchased_strategic_extraction<'a>(
 }
 
 pub(crate) fn collect_resources(rules: &Ruleset, game: &mut Game, actor: PlayerId) {
-    let mut physical_rates_q8 = (rules.id == crate::content::STOCK_RULESET_ID
-        && game
-            .players
-            .get(actor)
-            .is_some_and(|p| p.alive && p.kind == PlayerKind::CityState))
+    let mut physical_rates_q8 = (game
+        .players
+        .get(actor)
+        .is_some_and(|p| p.alive && p.kind == PlayerKind::CityState))
     .then(BTreeMap::new);
     let income = resource_income_balances(rules, game, actor, physical_rates_q8.as_mut());
     if let Some(rates) = physical_rates_q8 {

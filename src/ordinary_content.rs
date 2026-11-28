@@ -523,10 +523,7 @@ pub(crate) fn validate_plaza_state(rules: &Ruleset, game: &Game) -> Result<(), S
                     && infrastructure_rule(key).is_some_and(|def| def.tier > 0)
             }
         };
-        if !crate::government::uses_stock_access(rules)
-            || !game.players.contains(*actor)
-            || !valid_source
-        {
+        if !game.players.contains(*actor) || !valid_source {
             return Err("invalid Government Plaza title source".into());
         }
     }
@@ -534,7 +531,6 @@ pub(crate) fn validate_plaza_state(rules: &Ruleset, game: &Game) -> Result<(), S
         if !game.players.contains(*actor) {
             return Err("unknown legacy card owner".into());
         }
-        let mut identities = std::collections::BTreeMap::new();
         for key in cards {
             let identity = rules
                 .policies
@@ -548,13 +544,6 @@ pub(crate) fn validate_plaza_state(rules: &Ruleset, game: &Game) -> Result<(), S
                 .tier;
             if !(1..=3).contains(&tier) {
                 return Err("invalid legacy government tier".into());
-            }
-            if !crate::government::uses_stock_access(rules)
-                && identities
-                    .insert(tier, identity)
-                    .is_some_and(|old| old != identity)
-            {
-                return Err("invalid multiple legacy identities for government tier".into());
             }
         }
     }

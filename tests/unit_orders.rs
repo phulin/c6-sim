@@ -219,13 +219,7 @@ fn persistence_rest_and_wake_are_independent_of_activation_budgets() {
 
 #[test]
 fn authored_order_choices_track_budget_without_erasing_fortification() {
-    let mut sim = fixture_with_rules(
-        Ruleset {
-            id: "authored-waiting-orders".into(),
-            ..Ruleset::stock()
-        },
-        2,
-    );
+    let mut sim = fixture_with_rules(Ruleset::stock(), 2);
     let plot = center(&sim);
     let unit = add(&mut sim, OWNER, "warrior", plot);
     let skip = Command::SkipUnit { unit };
@@ -1214,8 +1208,6 @@ fn stock_religious_rest_and_repair_uses_raw_district_and_building_faith() {
     activate(&mut sim);
     assert_eq!(sim.game.units.get(missionary).unwrap().hp, 50);
 
-    Arc::make_mut(&mut sim.rules).id = "authored-religious-recovery".into();
-    sim.game.ruleset_id = sim.rules.id.clone();
     sim.game.world.era = Era::Renaissance;
     c6_sim::religion::on_unit_turn(&sim.rules, &mut sim.game, missionary);
     assert!(sim.game.units.get(missionary).unwrap().hp > 50);
@@ -3572,19 +3564,6 @@ fn move_to_uses_weighted_terrain_and_stops_when_a_remembered_route_is_disconnect
         .plan_move_to(unit, line[2])
         .unwrap();
     assert_eq!(stock, [line[1], line[2]]);
-    let mut authored = Simulator {
-        rules: sim.rules.clone(),
-        game: sim.game.clone(),
-    };
-    Arc::make_mut(&mut authored.rules).id = "authored-move-to-cost".into();
-    authored.game.ruleset_id = authored.rules.id.clone();
-    let route = authored
-        .player_view()
-        .unwrap()
-        .plan_move_to(unit, line[2])
-        .unwrap();
-    assert_eq!(route.len(), 3);
-    assert!(!route.contains(&line[1]));
 
     let destination = line[6];
     for neighbor in sim.game.board.neighbors(destination) {
@@ -4205,11 +4184,8 @@ fn automate_exploration_waits_for_authored_but_not_stock_city_dispositions() {
         systems::{CaptureDisposition, PendingCapture},
     };
 
-    for stock in [false, true] {
+    {
         let (mut sim, line) = exploration_corridor(Terrain::Grassland, Terrain::Mountain);
-        if !stock {
-            Arc::make_mut(&mut sim.rules).id = "authored_capture_gate".into();
-        }
         let unit = add(&mut sim, OWNER, "warrior", line[0]);
         visibility::refresh_visibility(&sim.rules, &mut sim.game);
         sim.game.units.get_mut(unit).unwrap().movement = MovementPoints::ZERO;
@@ -4233,13 +4209,13 @@ fn automate_exploration_waits_for_authored_but_not_stock_city_dispositions() {
                 .contains(&Obligation::CapturedCity(city))
         );
         let explorer = sim.game.units.get(unit).unwrap();
-        assert_eq!(explorer.plot, if stock { line[2] } else { line[0] });
+        assert_eq!(explorer.plot, if true { line[2] } else { line[0] });
         assert_eq!(explorer.standing_order, StandingOrder::AutomateExploration);
         let wait = Command::SkipUnit { unit };
         let view = sim.player_view().unwrap();
-        assert_eq!(view.allows(&wait).unwrap(), stock);
-        assert_eq!(view.action_space().unwrap().contains(&wait), stock);
-        assert_eq!(sim.validate(OWNER, &wait).is_ok(), stock);
+        assert_eq!(view.allows(&wait).unwrap(), true);
+        assert_eq!(view.action_space().unwrap().contains(&wait), true);
+        assert_eq!(sim.validate(OWNER, &wait).is_ok(), true);
 
         sim.execute(
             OWNER,

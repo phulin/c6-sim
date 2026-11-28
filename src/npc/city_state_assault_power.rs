@@ -16,9 +16,6 @@ pub(crate) fn local_unit_power(
     radius: u32,
     minimum_base_combat: i32,
 ) -> i64 {
-    if rules.id != crate::content::STOCK_RULESET_ID {
-        return 0;
-    }
     super::opening_combat::assault_sightings(game, observer)
         .filter(|seen| {
             seen.owner == owner

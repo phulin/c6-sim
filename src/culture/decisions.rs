@@ -1,7 +1,6 @@
 use super::*;
 use crate::{
     action_space::Availability,
-    content::STOCK_RULESET_ID,
     query::{construction::player::ConstructionView, movement::observed::Facts},
 };
 use std::cell::OnceCell;
@@ -753,18 +752,9 @@ impl<'a> Decisions<'a> {
                 site,
                 origin,
                 to,
-            } => {
-                self.rules.id != STOCK_RULESET_ID
-                    && self
-                        .ready_excavation(*unit, *site)
-                        .is_some_and(|site| site.civilizations.contains(origin))
-                    && self.excavation_home(*unit) == Some(to.city)
-                    && archaeology::archaeologist_destination(self.game, *unit, to)
-                    && free(self.game, to)
-            }
+            } => false,
             Command::Dig { unit, site } => {
-                self.rules.id == STOCK_RULESET_ID
-                    && self.ready_excavation(*unit, *site).is_some()
+                self.ready_excavation(*unit, *site).is_some()
                     && self.excavation_home(*unit).is_some_and(|home| {
                         archaeology::first_vacant_museum_slot(self.game, home).is_some()
                     })
@@ -886,25 +876,14 @@ impl<'a> Decisions<'a> {
                     .filter(|state| state.charges > 0 && !state.movement.is_empty())
                 {
                     let current = state.plot;
-                    if let Some(site) = self.ready_excavation(unit, current)
-                        && let Some(home) = self.excavation_home(unit)
+                    if let Some(_site) = self.ready_excavation(unit, current)
+                        && let Some(_home) = self.excavation_home(unit)
                     {
-                        if self.rules.id == STOCK_RULESET_ID {
+                        {
                             commands.push(Command::Dig {
                                 unit,
                                 site: current,
                             });
-                        } else {
-                            for &origin in &site.civilizations {
-                                commands.extend(archaeology::museum_slots(home).map(|to| {
-                                    Command::Excavate {
-                                        unit,
-                                        site: current,
-                                        origin,
-                                        to,
-                                    }
-                                }));
-                            }
                         }
                     }
                     if self.park_unit(state) {

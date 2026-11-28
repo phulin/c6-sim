@@ -37,18 +37,15 @@ pub(crate) fn palace_defense_strength(game: &Game, city: CityId) -> i32 {
     3 * i32::from(has_operational_palace(game, city))
 }
 
-fn receives_palace(kind: PlayerKind, stock: bool) -> bool {
-    kind == PlayerKind::Major || (stock && kind == PlayerKind::CityState)
+fn receives_palace(kind: PlayerKind) -> bool {
+    kind == PlayerKind::Major || (kind == PlayerKind::CityState)
 }
 
 fn palace_owner(game: &Game, city: CityId) -> Option<&Player> {
     game.cities
         .get(city)
         .and_then(|c| game.players.get(c.owner))
-        .filter(|p| {
-            p.capital == Some(city)
-                && receives_palace(p.kind, game.ruleset_id == crate::content::STOCK_RULESET_ID)
-        })
+        .filter(|p| p.capital == Some(city) && receives_palace(p.kind))
 }
 
 pub(crate) fn pillage_palace(game: &mut Game, city: CityId) {
@@ -100,9 +97,7 @@ pub(crate) fn city_founded(game: &mut Game, actor: PlayerId, city: CityId) {
 /// Call after adding the city to its owner's roster.
 pub(crate) fn city_gained(game: &mut Game, actor: PlayerId, city: CityId) {
     let player = game.players.get(actor).unwrap();
-    if player.capital.is_none()
-        && (game.ruleset_id != crate::content::STOCK_RULESET_ID || player.cities.len() == 1)
-    {
+    if player.capital.is_none() && (player.cities.len() == 1) {
         set_seat(game, actor, Some(city));
     }
 }
@@ -113,7 +108,7 @@ pub(crate) fn city_lost(game: &mut Game, actor: PlayerId, city: CityId) {
     if p.capital != Some(city) {
         return;
     }
-    let replacement = if game.ruleset_id == crate::content::STOCK_RULESET_ID {
+    let replacement = {
         // The roster is in owner-local slot order. `min_by_key` keeps the first tie.
         p.cities
             .iter()
@@ -124,30 +119,19 @@ pub(crate) fn city_lost(game: &mut Game, actor: PlayerId, city: CityId) {
             })
             .min_by_key(|&(_, population)| Reverse(population))
             .map(|(id, _)| id)
-    } else {
-        p.cities
-            .iter()
-            .copied()
-            .min_by_key(|id| (Reverse(game.cities.get(*id).unwrap().population), *id))
     };
     set_seat(game, actor, replacement);
 }
 
 pub(crate) fn move_capital(game: &mut Game, actor: PlayerId, city: CityId) {
-    let stock = game.ruleset_id == crate::content::STOCK_RULESET_ID;
     let player = game.players.get_mut(actor).unwrap();
-    if stock && player.capital.is_none() {
+    if player.capital.is_none() {
         return;
     }
     let identity = player
         .capital_identity
         .as_mut()
         .expect("validated capital identity");
-    if stock
-        || game
-            .cities
-            .get(identity.domination_city)
-            .is_some_and(|c| c.owner == actor)
     {
         identity.domination_city = city;
     }
@@ -155,10 +139,9 @@ pub(crate) fn move_capital(game: &mut Game, actor: PlayerId, city: CityId) {
 }
 
 fn set_seat(game: &mut Game, actor: PlayerId, next: Option<CityId>) {
-    let stock = game.ruleset_id == crate::content::STOCK_RULESET_ID;
     let p = game.players.get_mut(actor).unwrap();
     let previous = std::mem::replace(&mut p.capital, next);
-    if previous == next || !receives_palace(p.kind, stock) {
+    if previous == next || !receives_palace(p.kind) {
         return;
     }
     p.palace_pillaged = false;

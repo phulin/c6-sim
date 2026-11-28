@@ -348,12 +348,12 @@ mod tests {
     }
 
     #[test]
-    fn custom_rules_do_not_sample_the_stock_stat() {
+    fn modified_unit_definitions_still_sample_land_military_strength() {
         let mut rules = Ruleset::stock();
-        rules.id = "test-custom-military-strength".into();
+        rules.units.get_mut("warrior").unwrap().melee = 30;
         let rules = Arc::new(rules);
         let mut sim = Simulator::new(Arc::clone(&rules), fixture(&rules)).unwrap();
         end_turn(&mut sim);
-        assert!(sim.game.systems.tactics.land_military_strength.is_empty());
+        assert_eq!(stock_land_military_strength(&sim.game, SECOND), Some(30));
     }
 }

@@ -60,8 +60,6 @@ fn fixture() -> Simulator {
 fn authored_fixture() -> Simulator {
     let mut sim = fixture();
     let profile = "authored-city-state-quests".to_owned();
-    std::sync::Arc::make_mut(&mut sim.rules).id = profile.clone();
-    sim.game.ruleset_id = profile;
     sim
 }
 fn issue(s: &mut Simulator, actor: PlayerId, quest: Quest) {

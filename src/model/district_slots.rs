@@ -60,9 +60,6 @@ impl Game {
         let Some(rosters) = &self.systems.district_owner_slots else {
             return true;
         };
-        if self.ruleset_id != crate::content::STOCK_RULESET_ID {
-            return false;
-        }
         let mut tracked = BTreeSet::new();
         rosters.iter().all(|(&owner, roster)| {
             let free: BTreeSet<_> = roster.free.iter().copied().collect();
@@ -205,9 +202,7 @@ impl Game {
     }
 
     pub(super) fn ensure_stock_district_slots(&mut self) {
-        if self.ruleset_id == crate::content::STOCK_RULESET_ID
-            && self.systems.district_owner_slots.is_none()
-        {
+        if self.systems.district_owner_slots.is_none() {
             let mut slots = BTreeMap::<_, DistrictOwnerSlots>::new();
             // Earlier snapshots have stable IDs but no district allocation history.
             for (id, district) in self.districts.iter() {

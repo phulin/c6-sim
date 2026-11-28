@@ -311,10 +311,8 @@ impl Competition {
         }
     }
 
-    pub(super) fn stock_aid(&self, game: &Game) -> bool {
-        self.kind.aid()
-            && self.prepared_electorate
-            && game.ruleset_id == crate::content::STOCK_RULESET_ID
+    pub(super) fn stock_aid(&self, _game: &Game) -> bool {
+        self.kind.aid() && self.prepared_electorate
     }
 }
 
@@ -342,7 +340,7 @@ fn opportunity(game: &mut Game, kind: EmergencyKind, eligible: Vec<PlayerId>, ex
         return;
     }
     let state = &mut game.systems.congress;
-    let stock_aid = game.ruleset_id == crate::content::STOCK_RULESET_ID && kind.aid();
+    let stock_aid = kind.aid();
     let duplicate = |other: &EmergencyKind| {
         if stock_aid {
             kind.same_aid_request(other)
@@ -448,7 +446,7 @@ pub(crate) fn remove_emergency_sponsor(game: &mut Game, player: PlayerId) {
             opportunity.eligible_proposers.retain(|id| *id != player);
         }
     }
-    if game.ruleset_id == crate::content::STOCK_RULESET_ID {
+    {
         let state = &mut game.systems.congress;
         for (index, c) in state.competitions.iter().enumerate() {
             let expired = c.resolved && game.turn.saturating_sub(c.deadline) >= AID_LOCKOUT_TURNS;
@@ -1601,28 +1599,6 @@ fn start_emergency_diplomacy(game: &mut Game, index: usize) {
         }
     }
     game.systems.congress.competitions[index].previous_open_borders = borders;
-    if game.ruleset_id != crate::content::STOCK_RULESET_ID
-        && !religious
-        && let Some(target) = target
-    {
-        let routes: Vec<_> = game
-            .trade_routes
-            .iter()
-            .filter(|(_, route)| {
-                game.cities
-                    .get(route.origin)
-                    .zip(game.cities.get(route.destination))
-                    .is_some_and(|(a, b)| {
-                        (a.owner == target && members.contains(&b.owner))
-                            || (b.owner == target && members.contains(&a.owner))
-                    })
-            })
-            .map(|(id, _)| id)
-            .collect();
-        for route in routes {
-            crate::trade::cancel(game, route);
-        }
-    }
 }
 pub(super) fn score_aid_round(game: &mut Game) {
     for index in 0..game.systems.congress.competitions.len() {

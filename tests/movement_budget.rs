@@ -39,7 +39,9 @@ fn fixture() -> Simulator {
         player.visible.extend(game.board.ids());
     }
     game.board.cliff_edges.clear();
-    for (_, player) in game.players.iter_mut() { player.known_cliff_edges.clear(); }
+    for (_, player) in game.players.iter_mut() {
+        player.known_cliff_edges.clear();
+    }
     for plot in &mut game.board.plots {
         *plot = Default::default();
     }
@@ -156,12 +158,8 @@ fn a_mixed_road_without_two_bridge_ends_uses_the_full_river_and_terrain_cost() {
 
 #[test]
 fn individual_terrain_promotions_apply_only_on_their_matching_land() {
-    for stock in [false, true] {
+    {
         let mut sim = fixture();
-        if !stock {
-            std::sync::Arc::make_mut(&mut sim.rules).id = "authored".into();
-            sim.game.ruleset_id = sim.rules.id.clone();
-        }
         let hills = TO;
         let woods = sim
             .game
@@ -184,17 +182,13 @@ fn individual_terrain_promotions_apply_only_on_their_matching_land() {
             let destinations = view.move_unit_destinations(scout);
             for (plot, expected) in [(hills, hills_cost), (woods, woods_cost)] {
                 let expected = Mp::from_whole(expected);
-                assert_eq!(cost(&sim, scout, plot), expected, "{stock} {promotion}");
+                assert_eq!(cost(&sim, scout, plot), expected, "{promotion}");
                 let affordable = expected == Mp::ONE;
-                assert_eq!(
-                    destinations.contains(&plot),
-                    affordable,
-                    "{stock} {promotion}"
-                );
+                assert_eq!(destinations.contains(&plot), affordable, "{promotion}");
                 assert_eq!(
                     view.move_unit_remaining(scout, plot),
                     affordable.then_some(Mp::ZERO),
-                    "{stock} {promotion}"
+                    "{promotion}"
                 );
             }
         }
@@ -539,7 +533,6 @@ fn great_lighthouse_adds_one_to_its_owners_embarked_movement_and_shore_projectio
 
     sim.game.cities.get_mut(city).unwrap().owner = ACTOR;
     let rules = std::sync::Arc::make_mut(&mut sim.rules);
-    rules.id = "authored".into();
     rules.units.get_mut("horseman").unwrap().movement = 6;
     assert_eq!(movement(&sim, horseman), Mp::from_whole(6));
 }
@@ -722,14 +715,9 @@ fn activation_compares_both_research_tracks_before_triggering_a_road_sweep() {
 
 #[test]
 fn late_start_personal_era_drives_the_stock_road_sweep() {
-    for (authored, personal_era, road) in [
-        (false, Era::Classical, RouteTier::Classical),
-        (true, Era::Medieval, RouteTier::Ancient),
-    ] {
+    {
+        let (personal_era, road) = (Era::Classical, RouteTier::Classical);
         let mut rules = stock_ruleset();
-        if authored {
-            rules.id = "authored".into();
-        }
         let game = new_game(
             &rules,
             GameConfig {
@@ -760,16 +748,8 @@ fn late_start_personal_era_drives_the_stock_road_sweep() {
         assert_eq!(sim.game.players.get(RIVAL).unwrap().era, Era::Medieval);
 
         owner_activation::next_activation(&mut sim, ACTOR);
-        assert_eq!(
-            sim.game.players.get(RIVAL).unwrap().era,
-            personal_era,
-            "authored rules {authored}"
-        );
-        assert_eq!(
-            sim.game.board.get(plot).unwrap().road,
-            road,
-            "authored rules {authored}"
-        );
+        assert_eq!(sim.game.players.get(RIVAL).unwrap().era, personal_era);
+        assert_eq!(sim.game.board.get(plot).unwrap().road, road);
     }
 }
 

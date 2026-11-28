@@ -5,7 +5,6 @@ use serde::{Deserialize, Serialize};
 
 use crate::{
     civilization::{ContentAccess, ContentKind},
-    content::STOCK_RULESET_ID,
     ids::PlayerId,
     model::{Game, Key, Player, PlayerKind},
     research::{ResearchKind, layout},
@@ -54,10 +53,7 @@ impl StrategicSnapshots {
     }
 }
 
-fn city_state<'a>(rules: &Ruleset, game: &'a Game, owner: PlayerId) -> Option<&'a Player> {
-    if rules.id != STOCK_RULESET_ID {
-        return None;
-    }
+fn city_state<'a>(_rules: &Ruleset, game: &'a Game, owner: PlayerId) -> Option<&'a Player> {
     game.players
         .get(owner)
         .filter(|player| player.alive && player.kind == PlayerKind::CityState)

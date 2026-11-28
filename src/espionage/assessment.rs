@@ -12,11 +12,10 @@ pub(super) struct Assessment<'a> {
     spy: Option<&'a Spy>,
     facts: Facts<'a>,
     control_changed: bool,
-    stock: bool,
 }
 
 impl<'a> Assessment<'a> {
-    pub(super) fn truth(rules: &Ruleset, game: &'a Game, actor: PlayerId, id: UnitId) -> Self {
+    pub(super) fn truth(_rules: &Ruleset, game: &'a Game, actor: PlayerId, id: UnitId) -> Self {
         Self {
             actor,
             id,
@@ -31,12 +30,11 @@ impl<'a> Assessment<'a> {
                 .is_some_and(|(city, owner)| {
                     game.cities.get(city).is_none_or(|c| c.owner != owner)
                 }),
-            stock: rules.id == crate::content::STOCK_RULESET_ID,
         }
     }
 
     pub(super) fn borrowed(
-        rules: &Ruleset,
+        _rules: &Ruleset,
         game: &'a Game,
         actor: PlayerId,
         player: &'a Player,
@@ -55,7 +53,6 @@ impl<'a> Assessment<'a> {
                         .and_then(|map| map.observed_host(city))
                         .is_some_and(|known| known != owner)
                 }),
-            stock: rules.id == crate::content::STOCK_RULESET_ID,
         }
     }
 
@@ -70,22 +67,13 @@ impl<'a> Assessment<'a> {
         let MissionState::EscapeChoice { city, .. } = spy.status else {
             return Err("no pending escape");
         };
-        if self.stock {
-            // The escape popup discloses exact completed transport districts in its host city.
-            if route == EscapeRoute::Foot
-                || completed_districts(self.game(), city).any(|d| d.kind == route.stock_district())
-            {
-                return Ok(());
-            }
-            return Err("escape route requires its completed transport district");
-        }
-        if route
-            .district()
-            .is_none_or(|kind| spy.intel.iter().any(|d| d.kind == kind))
+        // The escape popup discloses exact completed transport districts in its host city.
+        if route == EscapeRoute::Foot
+            || completed_districts(self.game(), city).any(|d| d.kind == route.stock_district())
         {
             Ok(())
         } else {
-            Err("escape route requires a reconnoitered transport district")
+            Err("escape route requires its completed transport district")
         }
     }
 
@@ -93,7 +81,7 @@ impl<'a> Assessment<'a> {
         let Ok((city, _)) = self.start(mission, district) else {
             return false;
         };
-        if !self.stock || mission != Mission::Counterspy {
+        if mission != Mission::Counterspy {
             return true;
         }
         let game = self.game();
@@ -141,7 +129,7 @@ impl<'a> Assessment<'a> {
         if self.control_changed {
             return Err("city control changed".into());
         }
-        let (kind, prohibited, friendship, own_suzerain, turn) = match self.facts {
+        let (kind, prohibited, _friendship, own_suzerain, turn) = match self.facts {
             Facts::Truth(g) => (
                 g.players.get(owner).ok_or("missing host")?.kind,
                 !crate::congress::mission_allowed(g, mission),
@@ -173,13 +161,11 @@ impl<'a> Assessment<'a> {
         if !self.host_allowed(owner)
             || !host_allows_mission(self.actor, owner, kind, mission)
             || prohibited
-            || !self.stock && mission == Mission::FomentUnrest && friendship
             || mission == Mission::FabricateScandal && own_suzerain
         {
             return Err("mission unavailable for this host".into());
         }
-        if self.stock
-            && mission == Mission::NeutralizeGovernor
+        if mission == Mission::NeutralizeGovernor
             && let Facts::Truth(game) = self.facts
             && crate::diplomacy::neutralizable_governor(game, city).is_none()
         {
@@ -187,7 +173,7 @@ impl<'a> Assessment<'a> {
                 "Neutralize Governor requires a Governor assigned by the city's owner".into(),
             );
         }
-        if self.stock && mission == Mission::Counterspy {
+        if mission == Mission::Counterspy {
             let game = self.game();
             let host = game
                 .cities

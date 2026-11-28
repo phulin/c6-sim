@@ -607,8 +607,6 @@ fn stock_city_transfer_removes_portugals_feitorias_from_a_foreign_city() {
 #[test]
 fn authored_feitoria_capture_follows_improvement_owner_change_rules() {
     let (mut custom, mut base, _, b, _, nau) = fixture();
-    custom.id = "authored-feitoria-capture".into();
-    base.ruleset_id = custom.id.clone();
     build(&custom, &mut base, nau, 2);
     let third = base.players.insert(Player {
         civilization: "america".into(),

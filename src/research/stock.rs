@@ -67,10 +67,7 @@ pub(super) struct Graph {
 }
 
 impl Graph {
-    pub(super) fn new(rules: &Ruleset, game: &Game, kind: ResearchKind) -> Option<Self> {
-        if rules.id != crate::content::STOCK_RULESET_ID {
-            return None;
-        }
+    pub(super) fn new(_rules: &Ruleset, game: &Game, kind: ResearchKind) -> Option<Self> {
         let keys = match kind {
             ResearchKind::Technology => definition_order::TECHNOLOGIES,
             ResearchKind::Civic => definition_order::CIVICS,
@@ -162,9 +159,6 @@ impl Graph {
         kind: ResearchKind,
         items: &[&str],
     ) -> bool {
-        if rules.id != crate::content::STOCK_RULESET_ID {
-            return false;
-        }
         items.iter().all(|&key| {
             let id = self.ids[key];
             let parents = &self.prerequisites[id];

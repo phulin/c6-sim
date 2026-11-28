@@ -1,6 +1,6 @@
 //! District observations from accepted single-unit City-State sight placements.
 use super::*;
-use crate::{content::STOCK_RULESET_ID, rules::Ruleset};
+use crate::rules::Ruleset;
 
 #[derive(Clone, Copy)]
 pub(super) struct Source<'a> {
@@ -16,10 +16,7 @@ impl<'a> Source<'a> {
         passage: Option<&'a PassageSight>,
         moved_units: &[UnitId],
     ) -> Option<Self> {
-        if rules.id != STOCK_RULESET_ID
-            || game.ruleset_id != STOCK_RULESET_ID
-            || game.districts.is_empty()
-        {
+        if game.districts.is_empty() {
             return None;
         }
         // Transit records the same unit at each accepted waypoint. Distinct

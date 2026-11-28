@@ -1,7 +1,7 @@
 //! Explicit ordinary scored competitions, authoritative clocks, and real prizes.
 use super::scoring::{PrizeRequirement, StockPrize};
 use super::*;
-use crate::civilization::{self, ContentKind};
+use crate::civilization::ContentKind;
 use crate::model::DistrictKind;
 
 const SCORED_LOCKOUT_TURNS: u32 = 60;
@@ -24,7 +24,6 @@ pub(super) enum ScoredDiscussion {
 }
 
 pub(crate) fn remove_scored_discussion_member(game: &mut Game, actor: PlayerId) {
-    let stock = game.ruleset_id == crate::content::STOCK_RULESET_ID;
     let state = &mut game.systems.congress;
     for discussion in state.scored_discussions.values_mut() {
         match discussion {
@@ -32,14 +31,11 @@ pub(crate) fn remove_scored_discussion_member(game: &mut Game, actor: PlayerId) 
             ScoredDiscussion::Started { index } => {
                 let competition = &mut state.scored[*index];
                 if !competition.resolved
-                    || stock
-                        && game.turn.saturating_sub(competition.deadline) < SCORED_LOCKOUT_TURNS
+                    || game.turn.saturating_sub(competition.deadline) < SCORED_LOCKOUT_TURNS
                 {
                     competition.members.retain(|&member| member != actor);
-                    if stock {
+                    {
                         state.stock_scored.insert(*index);
-                    } else {
-                        competition.scores.remove(&actor);
                     }
                 }
             }
@@ -140,7 +136,7 @@ pub(super) fn resolve_scored_discussion(
         let index = state.scored.len();
         let deadline = game.turn.saturating_add(scaled_thirty_turn_duration(game));
         start_scored(game, kind, deadline, enrolled);
-        if game.ruleset_id == crate::content::STOCK_RULESET_ID {
+        {
             game.systems.congress.stock_scored.insert(index);
         }
         (ScoredDiscussion::Started { index }, deadline)
@@ -207,8 +203,7 @@ pub(crate) fn scored_competition_views(
 ) -> impl Iterator<Item = ScoredCompetitionProgress<'_>> + '_ {
     let state = &game.systems.congress;
     state.scored.iter().enumerate().map(move |(index, c)| {
-        let stock = game.ruleset_id == crate::content::STOCK_RULESET_ID
-            && state.is_stock_scored(index, c.kind);
+        let stock = state.is_stock_scored(index, c.kind);
         ScoredCompetitionProgress {
             kind: c.kind,
             opened: c.opened,
@@ -337,13 +332,13 @@ pub(crate) fn on_gp_points_delta(
         return;
     }
     let state = &mut game.systems.congress;
-    let stock_ruleset = game.ruleset_id == crate::content::STOCK_RULESET_ID;
+
     for index in 0..state.scored.len() {
         let c = &state.scored[index];
         if c.resolved || c.deadline <= game.turn || !c.members.contains(&actor) {
             continue;
         }
-        let stock = stock_ruleset && state.is_stock_scored(index, c.kind);
+        let stock = state.is_stock_scored(index, c.kind);
         let increment = match (stock, c.kind) {
             (true, ScoredKind::WorldsFair) => scoring::stock_worlds_fair_score(class, whole_points),
             (true, ScoredKind::NobelPhysics | ScoredKind::NobelLiterature) => c
@@ -386,13 +381,13 @@ pub fn competition_project_allowed(game: &Game, actor: PlayerId, key: &str) -> b
         _ => return true,
     };
     let state = &game.systems.congress;
-    let stock_ruleset = game.ruleset_id == crate::content::STOCK_RULESET_ID;
+
     state.scored.iter().enumerate().any(|(index, c)| {
         !c.resolved
             && c.deadline > game.turn
             && c.kind == kind
             && c.members.contains(&actor)
-            && (!stock_ruleset || !state.is_stock_scored(index, kind) || game.turn > c.opened)
+            && (!state.is_stock_scored(index, kind) || game.turn > c.opened)
     })
 }
 pub fn on_competition_project(game: &mut Game, actor: PlayerId, key: &str) {
@@ -410,10 +405,10 @@ pub fn on_competition_project(game: &mut Game, actor: PlayerId, key: &str) {
         return;
     }
     let state = &mut game.systems.congress;
-    let stock_ruleset = game.ruleset_id == crate::content::STOCK_RULESET_ID;
+
     for index in 0..state.scored.len() {
         let c = &state.scored[index];
-        let stock = stock_ruleset && state.is_stock_scored(index, c.kind);
+        let stock = state.is_stock_scored(index, c.kind);
         let points = c.kind.event_score(event);
         // A stock ballot sets the expiry immediately. Its project grants begin a round later.
         let open = if stock {
@@ -448,13 +443,7 @@ fn stock_infrastructure_count<'a>(
     if exact > 0 { exact } else { replacements }
 }
 
-fn infrastructure_score(
-    rules: &Ruleset,
-    game: &Game,
-    actor: PlayerId,
-    kind: ScoredKind,
-    stock: bool,
-) -> i64 {
+fn infrastructure_score(rules: &Ruleset, game: &Game, actor: PlayerId, kind: ScoredKind) -> i64 {
     let districts = || {
         game.districts
             .iter()
@@ -472,23 +461,14 @@ fn infrastructure_score(
             let buildings = || {
                 districts().flat_map(|district| district.buildings.installed().map(String::as_str))
             };
-            let count = |base| {
-                if stock {
-                    stock_infrastructure_count(rules, ContentKind::Building, base, buildings())
-                } else {
-                    buildings().filter(|&actual| actual == base).count() as i64
-                }
-            };
-            let aquatic_center = if stock {
-                AQUATICS_CENTER
-            } else {
-                LEGACY_AQUATICS_CENTER
-            };
+            let count =
+                |base| stock_infrastructure_count(rules, ContentKind::Building, base, buildings());
+            let aquatic_center = { AQUATICS_CENTER };
             ScoreEvent::AthleticBuildings(count("stadium") + count(aquatic_center))
         }
         ScoredKind::InternationalSpaceStation => {
             let types = || districts().map(|district| district.kind.as_str());
-            let (campuses, spaceports) = if stock {
+            let (campuses, spaceports) = {
                 (
                     stock_infrastructure_count(
                         rules,
@@ -502,22 +482,6 @@ fn infrastructure_score(
                         DistrictKind::Spaceport.as_str(),
                         types(),
                     ),
-                )
-            } else {
-                (
-                    types()
-                        .filter(|actual| {
-                            civilization::is_kind(
-                                rules,
-                                ContentKind::District,
-                                actual,
-                                DistrictKind::Campus.as_str(),
-                            )
-                        })
-                        .count() as i64,
-                    types()
-                        .filter(|&actual| actual == DistrictKind::Spaceport.as_str())
-                        .count() as i64,
                 )
             };
             ScoreEvent::SpaceInfrastructure {
@@ -535,7 +499,6 @@ fn recurring_scores(
     game: &Game,
     c: &ScoredCompetition,
     living: &[PlayerId],
-    stock: bool,
 ) -> Vec<(PlayerId, i64)> {
     let members = c
         .members
@@ -543,7 +506,7 @@ fn recurring_scores(
         .copied()
         .filter(|actor| living.contains(actor));
     match c.kind {
-        ScoredKind::ClimateAccords if stock => {
+        ScoredKind::ClimateAccords => {
             let Some(sample) = crate::environment::carbon_round_sample(game)
                 .filter(|sample| sample.turn == game.turn)
             else {
@@ -563,29 +526,9 @@ fn recurring_scores(
                 })
                 .collect()
         }
-        ScoredKind::ClimateAccords => {
-            let emissions = |actor: PlayerId| {
-                i64::from(
-                    game.systems
-                        .environment
-                        .emissions
-                        .get(&actor)
-                        .copied()
-                        .unwrap_or(0),
-                )
-            };
-            let highest = living.iter().copied().map(emissions).max().unwrap_or(0);
-            members
-                .map(|actor| (actor, highest.saturating_sub(emissions(actor)).max(0)))
-                .collect()
-        }
+
         ScoredKind::WorldGames | ScoredKind::InternationalSpaceStation => members
-            .map(|actor| {
-                (
-                    actor,
-                    infrastructure_score(rules, game, actor, c.kind, stock),
-                )
-            })
+            .map(|actor| (actor, infrastructure_score(rules, game, actor, c.kind)))
             .collect(),
         _ => Vec::new(),
     }
@@ -601,7 +544,7 @@ pub(super) fn scored_round(rules: &Ruleset, game: &mut Game) -> Vec<String> {
             continue;
         }
         let stock = state.is_scored_discussion(i, c.kind);
-        let stock_prizes = stock && game.ruleset_id == crate::content::STOCK_RULESET_ID;
+        let stock_prizes = stock;
         let empty = stock_prizes
             && game.turn > c.opened
             && !c.members.iter().any(|actor| living.contains(actor));
@@ -611,7 +554,7 @@ pub(super) fn scored_round(rules: &Ruleset, game: &mut Game) -> Vec<String> {
             c.deadline.saturating_sub(u32::from(stock))
         };
         let scores = if c.last_scored_turn < game.turn && game.turn <= last_scoring_turn {
-            recurring_scores(rules, game, c, &living, stock_prizes)
+            recurring_scores(rules, game, c, &living)
         } else {
             Vec::new()
         };
@@ -675,9 +618,7 @@ pub(super) fn scored_round(rules: &Ruleset, game: &mut Game) -> Vec<String> {
                     return true;
                 }
                 // A legacy snapshot may still rely on this discussion to identify the instance.
-                if game.turn.saturating_sub(competition.deadline) >= SCORED_LOCKOUT_TURNS
-                    && game.ruleset_id == crate::content::STOCK_RULESET_ID
-                {
+                if game.turn.saturating_sub(competition.deadline) >= SCORED_LOCKOUT_TURNS {
                     state.stock_scored.insert(*index);
                 }
                 competition.deadline
@@ -890,13 +831,13 @@ pub fn competition_tourism(rules: &Ruleset, game: &Game, city: CityId) -> i32 {
     let Some(b) = game.systems.congress.bonuses.get(&c.owner) else {
         return 0;
     };
-    let stock = game.ruleset_id == crate::content::STOCK_RULESET_ID;
+
     c.districts
         .iter()
         .filter_map(|id| game.districts.get(*id))
         .map(|d| {
             let aquatic_center = d.building_operational(LEGACY_AQUATICS_CENTER)
-                || stock && d.building_operational(AQUATICS_CENTER);
+                || d.building_operational(AQUATICS_CENTER);
             i32::from(
                 crate::production::district_operational(d)
                     && crate::civilization::is_kind(
@@ -1064,19 +1005,18 @@ pub(super) fn validate_competition_state(game: &Game) -> Result<(), String> {
     }) {
         return Err("invalid persisted Diplomatic Favor round state".into());
     }
-    let stock_rules = game.ruleset_id == crate::content::STOCK_RULESET_ID;
+
     if !state.stock_scored.is_empty()
-        && (!stock_rules
-            || state
-                .stock_scored
-                .iter()
-                .any(|&index| index >= state.scored.len()))
+        && (state
+            .stock_scored
+            .iter()
+            .any(|&index| index >= state.scored.len()))
     {
         return Err("invalid persisted stock scored competition index".into());
     }
     for (index, competition) in state.scored.iter().enumerate() {
         let discussion = state.is_scored_discussion(index, competition.kind);
-        let stock = stock_rules && (discussion || state.stock_scored.contains(&index));
+        let stock = discussion || state.stock_scored.contains(&index);
         if competition.opened > game.turn
             || competition.deadline < competition.opened
             || (competition.deadline == competition.opened && !competition.resolved)

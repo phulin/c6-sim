@@ -26,14 +26,6 @@ fn scenario() -> (Ruleset, Game, [CityId; 3]) {
     scenario_with_plots(DEFAULT_CITY_PLOTS)
 }
 
-fn authored_scenario(id: &str) -> (Ruleset, Game, [CityId; 3]) {
-    let rules = Ruleset {
-        id: id.into(),
-        ..Ruleset::stock()
-    };
-    scenario_with_rules(rules, DEFAULT_CITY_PLOTS)
-}
-
 fn scenario_with_plots(plots: [PlotId; 3]) -> (Ruleset, Game, [CityId; 3]) {
     scenario_with_rules(Ruleset::stock(), plots)
 }
@@ -318,7 +310,7 @@ fn authored_first_actor_history_survives_no_suzerainty_anarchy_and_multiple_acto
     for (anarchy, speed_percent, science_reward) in
         [(false, GameSpeed::Epic.percent(), 18000), (true, 0, 12000)]
     {
-        let (r, mut g, c) = authored_scenario("authored-conversion");
+        let (r, mut g, c) = scenario();
         g.systems.environment.speed_percent = speed_percent;
         let f = religions(&mut g);
         let cs = fez(&r, &mut g, A);
@@ -644,7 +636,7 @@ fn holy_city_conversions_trigger_emergencies_but_only_spread_breaks_promises() {
 }
 #[test]
 fn authored_defender_victory_credits_winners_owner_and_replays_gameplay_rng() {
-    let (r, mut g, c) = authored_scenario("authored-theological-pressure");
+    let (r, mut g, c) = scenario();
     let f = religions(&mut g);
     fez(&r, &mut g, B);
     // Fight on ordinary land adjacent to C's city, where B's faith is just below majority.
@@ -1399,8 +1391,7 @@ fn follower_ties_use_the_last_pressure_bucket_after_snapshot_and_depletion() {
 
 #[test]
 fn authored_passive_city_pressure_preserves_fractional_carry() {
-    let (rules, mut game, [source, target, second_source]) =
-        authored_scenario("authored-passive-pressure");
+    let (rules, mut game, [source, target, second_source]) = scenario();
     let [low_id, high_id, _] = religions(&mut game);
     faith(&mut game, source, high_id, 6000);
     faith(&mut game, second_source, low_id, 6000);

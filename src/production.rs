@@ -27,7 +27,7 @@ pub enum ConstructionStatus {
 }
 
 /// Exact city work. Each lattice unit is 1/6400 Production, so both native
-/// Q8 and authored hundredths can be stored without changing their value.
+/// Q8 and exact hundredths can be stored without changing their value.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, PartialOrd, Ord)]
 pub struct ProductionWork(i64);
 
@@ -129,7 +129,7 @@ pub(crate) struct BuildProduction {
 }
 
 impl BuildProduction {
-    pub(crate) fn authored(amount: i32) -> Self {
+    pub(crate) fn from_hundredths(amount: i32) -> Self {
         let amount = ProductionWork::from_hundredths(amount);
         Self {
             category: amount,
@@ -139,26 +139,19 @@ impl BuildProduction {
 }
 
 #[derive(Clone, Copy)]
-pub(crate) enum WorkRate {
-    Authored(i64),
-    Stock(i64),
-}
+pub(crate) struct WorkRate(pub(crate) i64);
 
 impl WorkRate {
     pub(crate) fn quote(self, hundredths: i32) -> i32 {
-        match self {
-            Self::Stock(256) => hundredths,
-            _ => self.apply(hundredths.into()).hundredths(),
+        if self.0 == 256 {
+            hundredths
+        } else {
+            self.apply(hundredths.into()).hundredths()
         }
     }
 
     pub(crate) fn apply(self, work: ProductionWork) -> ProductionWork {
-        match self {
-            Self::Authored(percent) => {
-                crate::production_rules::production_amount(work.hundredths(), percent).into()
-            }
-            Self::Stock(factor) => ProductionWork::from_raw_q8(mul_q8(work.nearest_q8(), factor)),
-        }
+        ProductionWork::from_raw_q8(mul_q8(work.nearest_q8(), self.0))
     }
 }
 
@@ -303,12 +296,7 @@ impl ProductionBank {
             .saturating_sub(entry.invested)
             .max(ProductionWork::ZERO);
         let carry = std::mem::take(&mut self.overflow);
-        let total = match rate {
-            WorkRate::Authored(_) => base.saturating_add(carry),
-            WorkRate::Stock(_) => {
-                ProductionWork::from_raw_q8(base.raw_q8().saturating_add(carry.nearest_q8()))
-            }
-        };
+        let total = ProductionWork::from_raw_q8(base.raw_q8().saturating_add(carry.nearest_q8()));
         let amount = rate.apply(total).max(ProductionWork::ZERO);
         let entry = self.investment_mut(item).unwrap();
         entry.invested = entry.invested.saturating_add(amount);
@@ -519,7 +507,7 @@ mod tests {
                     cost.into(),
                     base.into(),
                     eligible.into(),
-                    WorkRate::Authored(50),
+                    WorkRate(384),
                     false
                 ),
                 Ok((effective.into(), (base + prior).into()))
@@ -536,7 +524,7 @@ mod tests {
                     cost.into(),
                     base.into(),
                     eligible.into(),
-                    WorkRate::Authored(50),
+                    WorkRate(384),
                     false
                 ),
                 Ok((ProductionWork::ZERO, ProductionWork::ZERO))

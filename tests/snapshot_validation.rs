@@ -52,6 +52,13 @@ fn snapshot_preserves_the_current_gameplay_stream() {
     let mut sim = simulator();
     sim.game.rng.gameplay.below(216);
     let mut snapshot: Value = serde_json::from_str(&sim.snapshot_json().unwrap()).unwrap();
+    let fields: Vec<_> = snapshot
+        .as_object()
+        .unwrap()
+        .keys()
+        .map(String::as_str)
+        .collect();
+    assert_eq!(fields, ["format", "game", "rules_digest", "version"]);
     let game = &snapshot["game"];
     assert_eq!(game["seed"], 7);
     assert_eq!(
@@ -182,7 +189,7 @@ fn reject(change: impl FnOnce(&mut Value)) {
 }
 
 #[test]
-fn malformed_board_and_identity_rejected_without_panicking() {
+fn malformed_board_and_schema_rejected_without_panicking() {
     reject(|v| v["game"]["board"]["width"] = 0.into());
     reject(|v| v["game"]["board"]["height"] = 0.into());
     reject(|v| v["game"]["board"]["width"] = u32::MAX.into());
@@ -191,7 +198,8 @@ fn malformed_board_and_identity_rejected_without_panicking() {
     });
     reject(|v| v["game"]["schema_version"] = 0.into());
     reject(|v| v["game"]["schema_version"] = 1.into());
-    reject(|v| v["game"]["ruleset_id"] = "other".into());
+    reject(|v| v["version"] = 60.into());
+    reject(|v| v["rules_digest"] = "invalid".into());
     reject(|v| v["game"]["board"]["river_edges"] = serde_json::json!([[1, 0]]));
     reject(|v| v["game"]["board"]["river_edges"] = serde_json::json!([[0, 300]]));
     reject(|v| {

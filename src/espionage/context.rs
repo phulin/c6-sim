@@ -74,10 +74,7 @@ pub(super) fn target_plot(game: &Game, city: CityId, target: Option<DistrictId>)
 }
 
 /// Select the guard and its contribution to the mission's needed roll.
-pub(super) fn counterspy(rules: &Ruleset, game: &Game, op: &Operation) -> Option<(UnitId, i32)> {
-    if rules.id != crate::content::STOCK_RULESET_ID {
-        return authored_counterspy(game, op.city, op.district);
-    }
+pub(super) fn counterspy(_rules: &Ruleset, game: &Game, op: &Operation) -> Option<(UnitId, i32)> {
     let plot = target_plot(game, op.city, op.district)?;
     let owner = game.board.get(plot)?.owner?;
     game.units
@@ -125,57 +122,6 @@ pub(super) fn counterspy(rules: &Ruleset, game: &Game, op: &Operation) -> Option
             };
             Some((id, strength))
         })
-}
-
-fn authored_counterspy(
-    game: &Game,
-    city: CityId,
-    target: Option<DistrictId>,
-) -> Option<(UnitId, i32)> {
-    let plot = target_plot(game, city, target)?;
-    game.systems
-        .espionage
-        .spies
-        .iter()
-        .filter_map(|(&id, spy)| {
-            let MissionState::Active {
-                city: home,
-                owner,
-                mission: Mission::Counterspy,
-                district,
-                due,
-            } = spy.status
-            else {
-                return None;
-            };
-            if home != city
-                || owner != spy.owner
-                || due <= game.turn
-                || game.cities.get(city)?.owner != owner
-            {
-                return None;
-            }
-            if let Some(d) = district
-                && !game
-                    .districts
-                    .get(d)
-                    .is_some_and(crate::production::district_operational)
-            {
-                return None;
-            }
-            let guarded = target_plot(game, home, district)?;
-            let adjacent = game.board.distance(plot, guarded).is_some_and(|n| n <= 1);
-            let surveillance = spy.promotions.contains(&Promotion::Surveillance);
-            if !adjacent && !surveillance {
-                return None;
-            }
-            let strength = 1
-                + i32::from(spy.level)
-                + 2 * i32::from(spy.promotions.contains(&Promotion::Seduction))
-                + i32::from(adjacent && surveillance);
-            Some((id, strength))
-        })
-        .max_by_key(|&(id, level)| (level, std::cmp::Reverse(id)))
 }
 
 pub(super) fn actual_defense(rules: &Ruleset, game: &Game, actor: PlayerId, op: &Operation) -> i32 {

@@ -4,7 +4,6 @@ use super::{
     evaluate, grant_callback,
 };
 use crate::{
-    content::STOCK_RULESET_ID,
     ids::{PlayerId, PlotId},
     model::Game,
     rules::Ruleset,
@@ -20,9 +19,6 @@ pub(crate) fn improvement_repaired_or_purchased(rules: &Ruleset, game: &mut Game
 }
 
 fn check_improvement_boosts(rules: &Ruleset, game: &mut Game, plot: PlotId, created: bool) {
-    if rules.id != STOCK_RULESET_ID {
-        return;
-    }
     let Some(tile) = game.board.get(plot) else {
         return;
     };

@@ -39,11 +39,9 @@ impl FaithBalance {
         self.0 = (self.0 + Self::from_hundredths(amount).0).clamp(Self::MIN, Self::MAX);
     }
 
-    pub(crate) fn credit(&mut self, ruleset_id: &str, amount: i32) {
-        if ruleset_id == crate::content::STOCK_RULESET_ID {
+    pub(crate) fn credit(&mut self, amount: i32) {
+        {
             self.add_stock_q8(crate::model::stock_q8_from_cents(i64::from(amount)));
-        } else {
-            self.add_hundredths(amount);
         }
     }
 

@@ -33,7 +33,7 @@ pub(crate) fn create_unplaced_unit(
 ) -> UnitId {
     let id = insert_unplaced_unit(game, owner, order);
     crate::tactics::award_stock_unit_creation_experience(rules, game, id);
-    if rules.id == crate::content::STOCK_RULESET_ID && order.as_str() == "spy" {
+    if order.as_str() == "spy" {
         let movement = crate::query::unplaced_movement_allowance(
             rules,
             game,
@@ -126,20 +126,6 @@ fn unit_created(game: &mut Game, owner: PlayerId, kind: UnitKind) {
 
 /// Economic/voluntary deletion has no combat callbacks; carrier cargo is lost too.
 pub(crate) fn remove_unit_with_cargo(rules: &Ruleset, game: &mut Game, unit: UnitId) -> bool {
-    if rules.id != crate::content::STOCK_RULESET_ID {
-        let cargo: Vec<_> = game
-            .systems
-            .air
-            .aircraft
-            .iter()
-            .filter_map(|(id, state)| {
-                (state.base == crate::air::Base::Carrier(unit)).then_some(*id)
-            })
-            .collect();
-        for aircraft in cargo {
-            remove_unit(rules, game, aircraft);
-        }
-    }
     destroy_unit(rules, game, unit)
 }
 
@@ -199,10 +185,9 @@ fn destroy_unit_core(
     held: Option<HeldUnitFacts>,
 ) -> bool {
     let owner = remove_unit_core(rules, game, unit, held);
-    rules.id == crate::content::STOCK_RULESET_ID
-        && owner.is_some_and(|owner| {
-            crate::engine::defeat::settle_stock_after_unit_loss(rules, game, owner)
-        })
+    owner.is_some_and(|owner| {
+        crate::engine::defeat::settle_stock_after_unit_loss(rules, game, owner)
+    })
 }
 
 /// Stock environmental casualties hold their owner slot until round close.
@@ -211,11 +196,11 @@ pub(crate) fn mark_environmental_casualty(rules: &Ruleset, game: &mut Game, unit
 }
 
 pub(crate) fn stock_held_unit_facts(
-    rules: &Ruleset,
+    _rules: &Ruleset,
     game: &Game,
     unit: UnitId,
 ) -> Option<HeldUnitFacts> {
-    (rules.id == crate::content::STOCK_RULESET_ID).then(|| HeldUnitFacts {
+    Some(HeldUnitFacts {
         formation: Some(match crate::tactics::formation(game, unit) {
             2 => UnitFormation::CorpsOrFleet,
             3 => UnitFormation::ArmyOrArmada,
@@ -240,7 +225,7 @@ fn remove_unit_core(
     held: Option<HeldUnitFacts>,
 ) -> Option<PlayerId> {
     game.systems.npc.free_city_defenders.remove(&unit);
-    if rules.id == crate::content::STOCK_RULESET_ID && !game.systems.air.aircraft.is_empty() {
+    if !game.systems.air.aircraft.is_empty() {
         // The carrier's own removal may be immediate, but its children are delayed.
         for child in crate::air::stock_carrier_children(rules, game, unit) {
             remove_unit_with_delayed_owner_slot(rules, game, child);
@@ -383,17 +368,14 @@ fn clear_stock_wars(game: &mut Game, owner: PlayerId) {
 
 /// Complete military defeat after the caller establishes that the player has lost.
 pub(crate) fn eliminate_player(rules: &Ruleset, game: &mut Game, owner: PlayerId) {
-    let stock = rules.id == crate::content::STOCK_RULESET_ID;
     let player = game.players.get_mut(owner).unwrap();
     let was_alive = player.alive;
     let units = player.units.clone();
-    if stock {
+    {
         player.alive = false;
     }
     for unit in units {
-        if !stock {
-            remove_unit(rules, game, unit);
-        } else if !game
+        if !game
             .units
             .detached_owner_units()
             .is_some_and(|ids| ids.contains(&unit))
@@ -401,29 +383,28 @@ pub(crate) fn eliminate_player(rules: &Ruleset, game: &mut Game, owner: PlayerId
             remove_unit_with_delayed_owner_slot(rules, game, unit);
         }
     }
-    remove_unplaced_owner_units(game, owner, stock);
-    if stock {
+    remove_unplaced_owner_units(game, owner, true);
+    {
         crate::culture::retire_defeated_stock_people(game, owner);
         crate::espionage::stock_player_defeated(rules, game, owner);
     }
     let player = game.players.get_mut(owner).unwrap();
     player.alive = false;
     if player.kind == crate::model::PlayerKind::Major {
-        if was_alive && stock {
+        if was_alive {
             crate::diplomacy::discard_quests_for_defeated_major(game, owner);
             cede_defeated_major_occupations(game, owner);
         }
         crate::congress::remove_emergency_sponsor(game, owner);
         crate::congress::remove_scored_discussion_member(game, owner);
-        crate::culture::settle_authored_dominance(game);
     } else if player.kind == crate::model::PlayerKind::CityState {
-        if was_alive && stock {
+        if was_alive {
             crate::diplomacy::clear_defeated_stock_city_state(game, owner);
         }
         crate::resources::note_city_state_luxury_change(game, owner);
     }
     if was_alive {
-        if stock {
+        {
             crate::diplomacy::advance_levies(rules, game);
             clear_stock_wars(game, owner);
         }
@@ -511,12 +492,11 @@ pub(crate) fn transfer_unit(
         game.systems.npc.captives.remove(&unit);
     }
     game.systems.npc.free_city_defenders.remove(&unit);
-    let stock = rules.id == crate::content::STOCK_RULESET_ID;
-    let stock_registration = stock
-        && !game
-            .units
-            .detached_owner_units()
-            .is_some_and(|units| units.contains(&unit));
+
+    let stock_registration = !game
+        .units
+        .detached_owner_units()
+        .is_some_and(|units| units.contains(&unit));
     // The transferred unit registers at single rank, then restores its formation.
     let restore_rank = if stock_registration {
         game.systems.tactics.units.get_mut(&unit).and_then(|state| {
@@ -535,7 +515,7 @@ pub(crate) fn transfer_unit(
         state.fortified_turns = 0;
     }
     let registered_kind = stock_registration.then(|| state.kind.clone());
-    if stock {
+    {
         // Resolve the source loss before recipient registration callbacks run.
         crate::engine::defeat::settle_stock_after_unit_loss(rules, game, old_owner);
     }
@@ -555,27 +535,12 @@ pub(crate) fn transfer_unit(
 pub(crate) fn insert_city(game: &mut Game, city: City) -> CityId {
     let owner = city.owner;
     let id = game.cities.insert(city);
-    if game.ruleset_id == crate::content::STOCK_RULESET_ID {
+    {
         crate::canals::rebuild_city_access(game, id);
     }
     gain_city(game, owner, id);
     claim_territory(game, id, owner);
     id
-}
-
-/// Membership stays with its city when ordinary plots are reassigned nearby.
-pub(crate) fn plot_anchors_city(game: &Game, plot: PlotId, tile: &Plot) -> bool {
-    tile.city.is_some()
-        || tile.district.is_some()
-        || tile.wonder.is_some()
-        || crate::production::wonder_site_reserved(game, plot)
-        || crate::culture::protected_plot(game, plot)
-        || tile.improvement.as_ref().is_some_and(|improvement| {
-            matches!(
-                improvement.kind.as_str(),
-                "golf_course" | "ice_hockey_rink" | "open_air_museum" | "industry" | "corporation"
-            )
-        })
 }
 
 /// Move the validated founding plots out of all earlier city memberships
@@ -803,19 +768,18 @@ impl CityTransfer {
             revive_recipient,
             normalization,
         } = self;
-        let stock = rules.id == crate::content::STOCK_RULESET_ID;
-        if stock && old_owner != recipient {
+
+        if old_owner != recipient {
             crate::npc::city_state_assault_knowledge::forget_city(game, city);
         }
-        if stock
-            && old_owner != recipient
+        if old_owner != recipient
             && game.players.get(old_owner).unwrap().kind == PlayerKind::FreeCities
         {
             crate::npc::free_cities::remove_city(game, city);
             retire_free_city_defenders(rules, game, old_owner, city);
         }
         let luxury_loss = crate::resources::prepare_city_luxury_loss(rules, game, city);
-        let mut stock_religion = stock.then(|| {
+        let mut stock_religion = Some({
             crate::religion::prepare_stock_transfer_religion(rules, game, city, recipient)
         });
         // The old City Center still counts for its original holder during a transfer.
@@ -826,19 +790,15 @@ impl CityTransfer {
             player.alive = true;
             if revived {
                 let kind = player.kind;
-                if stock && matches!(kind, PlayerKind::Major | PlayerKind::CityState) {
+                if matches!(kind, PlayerKind::Major | PlayerKind::CityState) {
                     game.flow.revived_players.insert(recipient);
                 }
-                if kind == PlayerKind::Major {
-                    crate::culture::settle_authored_dominance(game);
-                }
+                if kind == PlayerKind::Major {}
             }
             revived
         } else {
             false
         };
-        let authored_air_bases =
-            (!stock).then(|| crate::air::city_transfer_bases(rules, game, city));
         let transfers_free_power_wonder =
             crate::environment::city_has_free_power_wonder(rules, game, city);
         let previous_slots = [old_owner, recipient].map(|actor| {
@@ -847,22 +807,18 @@ impl CityTransfer {
                 crate::ordinary_content::policy_slots(rules, game, actor).ok(),
             )
         });
-        let previous_districts = stock.then(|| {
+        let previous_districts = Some({
             crate::culture::stock_city_center_replaced(game, city);
             game.release_city_district_slots(city)
         });
         let stock_air_bases = previous_districts
             .as_deref()
             .and_then(|districts| crate::air::StockTransferAirBases::save(game, city, districts));
-        let spy_positions = stock.then(|| crate::espionage::stock_stationed_spy_positions(game));
+        let spy_positions = Some(crate::espionage::stock_stationed_spy_positions(game));
         crate::production::owner_changed(rules, game, city);
         crate::npc::city_state_improvements::remove_city(game, city);
         let building_keys = crate::captured_infrastructure::apply(rules, game, normalization);
-        let improvements = if stock {
-            remove_stock_city_improvements(rules, game, city, old_owner)
-        } else {
-            Vec::new()
-        };
+        let improvements = { remove_stock_city_improvements(rules, game, city, old_owner) };
 
         // Recall Traders while their former home and the previous owner still exist.
         crate::trade::city_owner_changed(game, city);
@@ -872,7 +828,7 @@ impl CityTransfer {
             air_bases.evacuate(rules, game, &improvements);
         }
         clear_governors(game, city);
-        if stock {
+        {
             let previous_owner = game.players.get(old_owner).unwrap();
             if previous_owner.alive
                 && previous_owner.kind == PlayerKind::CityState
@@ -898,7 +854,7 @@ impl CityTransfer {
 
         let state = game.cities.get_mut(city).unwrap();
         state.owner = recipient;
-        if stock {
+        {
             state.occupied = false;
             state.owner_before_occupation = Some(recipient);
             state.capture_grievance_penalties = Some(Default::default());
@@ -913,7 +869,7 @@ impl CityTransfer {
         crate::diplomacy::refresh_stock_grievance_occupation(game, old_owner, recipient);
         crate::capital::city_gained(game, recipient, city);
         let mut donors = BTreeSet::new();
-        if stock {
+        {
             let population = stock_transfer_placement_population(game, city, recipient);
             game.cities.get_mut(city).unwrap().population = population;
             crate::religion::on_population_changed(game, city, 0);
@@ -951,18 +907,11 @@ impl CityTransfer {
             crate::research_boosts::city_population_changed(rules, game, city);
         }
         crate::culture::normalize_captured_works(game, city, recipient, &building_keys);
-        if !stock {
-            claim_territory(game, city, recipient);
-            remove_ineligible_authored_improvements(rules, game, city, recipient);
-        }
         if transfers_free_power_wonder {
             crate::environment::refresh_owner_free_power(rules, game, old_owner);
             crate::environment::refresh_owner_free_power(rules, game, recipient);
         } else {
             crate::environment::refresh_city_free_power(rules, game, city);
-        }
-        if let Some(air_bases) = authored_air_bases {
-            crate::air::evacuate_transferred_bases(rules, game, air_bases);
         }
         clear_ownership_decisions(game, city);
         crate::diplomacy::change_loyalty(rules, game, city, 0);
@@ -972,16 +921,12 @@ impl CityTransfer {
         for (actor, slots) in previous_slots {
             crate::government::slots_changed(rules, game, actor, slots, false);
         }
-        if !stock {
-            crate::district_pricing::refresh(rules, game, old_owner);
-            crate::district_pricing::refresh(rules, game, recipient);
-        }
         crate::resources::reconcile_luxuries_after_city_loss(rules, game, luxury_loss);
         for donor in donors {
             crate::environment::refresh_city_free_power(rules, game, donor);
             crate::city_economy::assign_citizens(rules, game, donor);
         }
-        if crate::city_economy::uses_stored_workforce(rules) {
+        {
             crate::city_economy::assign_citizens(rules, game, city);
         }
         if revived {
@@ -1046,39 +991,6 @@ fn remove_stock_city_improvements(
 fn remove_city_plot_improvements(rules: &Ruleset, game: &mut Game, plots: &[PlotId]) {
     for &plot in plots {
         improvement_ownership::remove_with_callbacks(rules, game, plot);
-    }
-}
-
-fn remove_ineligible_authored_improvements(
-    rules: &Ruleset,
-    game: &mut Game,
-    city: CityId,
-    recipient: PlayerId,
-) {
-    let player = game.players.get(recipient).unwrap();
-    let remove: Vec<_> = game
-        .cities
-        .get(city)
-        .unwrap()
-        .territory
-        .iter()
-        .copied()
-        .filter(|&plot| {
-            game.board
-                .get(plot)
-                .and_then(|tile| tile.improvement.as_ref())
-                .and_then(|improvement| rules.improvements.get(improvement.kind.as_str()))
-                .and_then(|definition| definition.owner_change.as_ref())
-                .is_some_and(|rule| {
-                    rule.remove_for_free_cities && player.kind == PlayerKind::FreeCities
-                        || rule.remove_for_trait.is_some_and(|ability| {
-                            crate::civilization::traits::has(rules, player, ability)
-                        })
-                })
-        })
-        .collect();
-    for plot in remove {
-        game.remove_improvement(plot);
     }
 }
 
@@ -1205,19 +1117,19 @@ pub(crate) fn destroy_city_in_combat(rules: &Ruleset, game: &mut Game, plan: Cit
 /// historical until the observing player sees those plots.
 pub(crate) fn apply_city_raze(rules: &Ruleset, game: &mut Game, plan: CityRaze) {
     let CityRaze { city, owner } = plan;
-    let stock = rules.id == crate::content::STOCK_RULESET_ID;
-    if stock {
+
+    {
         crate::npc::city_state_assault_knowledge::forget_city(game, city);
     }
     let luxury_loss = crate::resources::prepare_city_luxury_loss(rules, game, city);
-    if stock {
+    {
         let bases = crate::air::city_transfer_bases(rules, game, city);
         crate::air::evacuate_destroyed_stock_bases(rules, game, &bases);
     }
     let previous_slots = crate::ordinary_content::policy_slots(rules, game, owner).ok();
     crate::production::retire_active(rules, game, city);
     crate::npc::city_state_improvements::remove_city(game, city);
-    if stock {
+    {
         game.release_city_district_slots(city);
     }
     lose_city(game, owner, city);
@@ -1251,7 +1163,7 @@ pub(crate) fn apply_city_raze(rules: &Ruleset, game: &mut Game, plan: CityRaze) 
         .retain(|_, home| *home != city);
     crate::systems::retest_domination_after_city_change(game);
     let mut territory: Vec<_> = state.territory.into_iter().collect();
-    if stock {
+    {
         // Stock removes improvements before releasing land, both in descending plot order.
         territory.reverse();
         remove_city_plot_improvements(rules, game, &territory);
@@ -1319,9 +1231,6 @@ pub(crate) fn apply_city_raze(rules: &Ruleset, game: &mut Game, plan: CityRaze) 
     crate::espionage::reconcile(rules, game);
     let _ = crate::air::reconcile(rules, game);
     crate::government::slots_changed(rules, game, owner, previous_slots, false);
-    if !stock {
-        crate::district_pricing::refresh(rules, game, owner);
-    }
     crate::resources::reconcile_luxuries_after_city_loss(rules, game, luxury_loss);
 }
 
@@ -1387,8 +1296,7 @@ pub(crate) fn set_plot_owner(game: &mut Game, plot: PlotId, owner: Option<Player
     game.preserve_improvement_owner(plot);
     let tile = game.board.get_mut(plot).unwrap();
     tile.owner = owner;
-    if game.ruleset_id == crate::content::STOCK_RULESET_ID
-        && let Some(city) = tile.city
+    if let Some(city) = tile.city
         && game.cities.get(city).is_some_and(|city| city.plot == plot)
     {
         crate::canals::rebuild_city_access(game, city);
@@ -1460,11 +1368,10 @@ pub(crate) fn remove_district(rules: &Ruleset, game: &mut Game, id: DistrictId) 
     crate::environment::refresh_city_free_power(rules, game, district.city);
     crate::fortifications::reconcile_recovery(rules, game, district.city);
     crate::espionage::reconcile(rules, game);
-    if crate::city_economy::uses_stored_workforce(rules)
-        && game
-            .cities
-            .get(district.city)
-            .is_some_and(|city| city.workforce.is_some())
+    if game
+        .cities
+        .get(district.city)
+        .is_some_and(|city| city.workforce.is_some())
     {
         crate::city_economy::assign_citizens(rules, game, district.city);
     }

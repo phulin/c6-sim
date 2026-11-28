@@ -178,8 +178,8 @@ pub(crate) fn territory_activation_movement_modifier(
 ) -> i32 {
     let owner = game.board.get(plot).and_then(|plot| plot.owner);
     let territory = territory::from_game(game, actor, owner);
-    let stock = rules.id == crate::content::STOCK_RULESET_ID;
-    if territory == Territory::Neutral || !stock && territory == Territory::Rival {
+
+    if territory == Territory::Neutral {
         return 0;
     }
     active_policy_effects(rules, game, actor)
@@ -189,7 +189,7 @@ pub(crate) fn territory_activation_movement_modifier(
                     Some(RecipientCondition::UnitInFriendlyTerritory) => territory.is_friendly(),
                     Some(RecipientCondition::UnitInEnemyTerritory) => {
                         // Stock movement counts all foreign, non-friendly ownership here.
-                        territory == Territory::Hostile || stock && territory == Territory::Rival
+                        territory == Territory::Hostile || territory == Territory::Rival
                     }
                     _ => false,
                 };

@@ -249,8 +249,6 @@ fn blocked_stock_retreat_rerolls_with_ten_additional_strength_and_does_not_advan
 #[test]
 fn authored_blocked_retreat_extra_damage_and_bonus_kill_use_one_defeat() {
     let (mut sim, a, d) = battle();
-    std::sync::Arc::make_mut(&mut sim.rules).id = "authored-winged-hussar".into();
-    sim.game.ruleset_id = sim.rules.id.clone();
     block(&mut sim, a, d);
     sim.game.rng.gameplay = c6_sim::rng::Rng::stock_gameplay(0);
     let mut normal = Simulator {
@@ -565,8 +563,6 @@ fn authored_city_center_and_encampment_protect_defenders() {
         Some(DistrictKind::Thanh),
     ] {
         let (mut sim, a, d) = battle();
-        std::sync::Arc::make_mut(&mut sim.rules).id = "authored-winged-hussar".into();
-        sim.game.ruleset_id = sim.rules.id.clone();
         let dp = sim.game.units.get(d).unwrap().plot;
         let city = sim.game.cities.insert(c6_sim::model::City {
             owner: RIVAL,
@@ -741,13 +737,9 @@ fn advancing_attacker_keeps_legal_companion_for_retreat_and_ordinary_melee_kill(
 
 #[test]
 fn forced_retreat_clears_fortification_and_stock_keeps_sleep() {
-    for stock in [true, false] {
+    {
         let (mut sim, a, d) = battle();
         let rules = std::sync::Arc::make_mut(&mut sim.rules);
-        if !stock {
-            rules.id = "authored-winged-hussar".into();
-            sim.game.ruleset_id = rules.id.clone();
-        }
         // Offset the defense bonus so the fortified defender still retreats.
         rules.units.get_mut("winged_hussar").unwrap().melee = 65;
         let unit = sim.game.units.get_mut(d).unwrap();
@@ -760,11 +752,7 @@ fn forced_retreat_clears_fortification_and_stock_keeps_sleep() {
         assert_ne!(unit.plot, before);
         assert!(!unit.fortified);
         assert_eq!(unit.fortified_turns, 0);
-        let expected = if stock {
-            (StandingOrder::Sleep, UnitActivity::Idle)
-        } else {
-            (StandingOrder::None, UnitActivity::Active)
-        };
+        let expected = { (StandingOrder::Sleep, UnitActivity::Idle) };
         assert_eq!((unit.standing_order, unit.activity), expected);
     }
 }

@@ -302,9 +302,6 @@ pub(crate) fn apply_completion_triggers(
 ) -> Vec<Boost> {
     use ResearchKind::Civic;
 
-    if rules.id != crate::content::STOCK_RULESET_ID {
-        return Vec::new();
-    }
     let (actor, triggers): (_, &[_]) = match event {
         GameEvent::ProductionCompleted {
             actor,
@@ -927,7 +924,6 @@ mod tests {
         };
 
         let mut rules = Ruleset::stock();
-        rules.id = "authored".into();
         let mut game = new_game(&rules, GameConfig::default()).unwrap();
         let actor = game.active_player;
         rules.civics.remove("feudalism");

@@ -51,7 +51,6 @@ fn fixture(rules: Ruleset, speed_percent: u32) -> (Simulator, PlayerId, CityId) 
 #[test]
 fn game_speed_preserves_ordinary_cost_precision_and_floors_district_projects() {
     let mut rules = Ruleset::stock();
-    rules.id = "authored_production_speed".into();
     rules.units.get_mut("warrior").unwrap().cost = 3_001;
     rules.units.get_mut("scout").unwrap().cost = 1;
     rules.buildings.get_mut("monument").unwrap().cost = i32::MAX;

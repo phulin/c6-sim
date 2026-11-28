@@ -174,9 +174,6 @@ fn stock_galley_reaches_a_coastal_city_center_off_the_canal_ports() {
     assert!(!ports.contains(&center));
     assert!(canals::naval_access(&rules, &game, center));
     assert!(query::can_enter(&rules, &game, ship, center));
-    let mut authored = rules.clone();
-    authored.id = "authored-canal-test".into();
-    assert!(!query::can_enter(&authored, &game, ship, center));
 
     for order in [
         Command::MoveUnit {

@@ -730,12 +730,8 @@ fn prophet_recruit_spawns_real_unit_and_no_alternate_founding() {
 }
 #[test]
 fn archaeology_creates_artifacts_with_external_origin_choice() {
-    for stock in [true, false] {
+    {
         let (mut r, mut g, city) = fixture();
-        if !stock {
-            r.id = "authored archaeology".into();
-            g.ruleset_id = r.id.clone();
-        }
         let actor = PlayerId(0);
         let plot = g.cities.get(city).unwrap().plot;
         let d = g.cities.get(city).unwrap().districts[0];
@@ -784,14 +780,10 @@ fn archaeology_creates_artifacts_with_external_origin_choice() {
         let choice = Command::ChooseArtifactOrigin {
             origin: PlayerId(1),
         };
-        if stock {
+        {
             assert!(culture::validate(&r, &g, actor, &legacy).is_err());
             execute(&r, &mut g, dig);
             execute(&r, &mut g, choice);
-        } else {
-            assert!(culture::validate(&r, &g, actor, &dig).is_err());
-            assert!(culture::validate(&r, &g, actor, &choice).is_err());
-            execute(&r, &mut g, legacy);
         }
         assert_eq!(g.systems.culture.works[0].kind, WorkKind::Artifact);
         assert_eq!(g.systems.culture.works[0].origin, PlayerId(1));

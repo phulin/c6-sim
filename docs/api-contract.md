@@ -48,7 +48,7 @@ Use `view.action_space()?` to derive structured choices at the current decision.
 
 Use `view.allows(&command)?` to check an individual order or `ActionSpace::contains` to check selectable membership in materialized choices. `ActionSpace::availability` also reports unconfirmed candidates. Use `ActionSpace::families` for compound choices such as policy loadouts, diplomatic terms and budgets, Congress ballots, name strings and aid amounts. Family `contains` checks view-level parameter membership, and the checked engine has final authority. `ActionSpace::sample` uses the supplied private RNG and prioritizes families that resolve obligations. The distribution samples families and then parameters. `ActionSpace::representative_commands` returns finite choices and deterministic examples of compound choices.
 
-In stock games, resolve captured city dispositions before `EndTurn`. Independent orders remain available subject to their own rules. Authored rulesets require resolving captured city dispositions before other orders. Other mandatory choices, such as selecting research or answering a Congress ballot, must be resolved before `EndTurn`. An invalid policy configuration gates ordinary orders. Use `view.obligations()` at the current decision and `action_space::resolves` to check whether a command resolves a specific obligation. When constructing an `ActionSpace` directly, only advertise families admitted at that decision. Membership reads the advertised families, and sampling prioritizes obligation resolutions.
+Resolve captured city dispositions before `EndTurn`. Independent orders remain available subject to their own rules. Other mandatory choices, such as selecting research or answering a Congress ballot, must be resolved before `EndTurn`. An invalid policy configuration gates ordinary orders. Use `view.obligations()` at the current decision and `action_space::resolves` to check whether a command resolves a specific obligation. When constructing an `ActionSpace` directly, only advertise families admitted at that decision. Membership reads the advertised families, and sampling prioritizes obligation resolutions.
 
 ### World Rankings
 
@@ -61,7 +61,7 @@ In stock games, resolve captured city dispositions before `EndTurn`. Independent
 | Entity identity | Typed `u32` IDs such as `PlayerId`, `CityId` and `UnitId`. `Store<I, T>` supports checked lookup and leaves tombstones after removal. Zero is valid. |
 | Definition identity | Stable string `Key`. Use a definition's `name` for display. |
 | Yield and currency quotes | Integer hundredths. For example, `4000` Production represents 40 Production. `Yields` has Food, Production, Gold, Science, Culture and Faith fields. |
-| Player Faith balance | `FaithBalance` preserves stock increments of 1/256 Faith and authored hundredths. Snapshot integers represent hundredths. An exact balance between hundredths uses an object whose `units` field counts increments of 1/6400 Faith. |
+| Player Faith balance | `FaithBalance` preserves increments of 1/256 Faith and exact hundredths. Snapshot integers represent hundredths. An exact balance between hundredths uses an object whose `units` field counts increments of 1/6400 Faith. |
 | Movement | Whole points in unit definitions. Live movement budgets and step costs are in quarters. |
 | Discrete quantities | Population, Amenities, charges, strength, strategic resource copies and Diplomatic Favor use whole integers. |
 | Map geometry | Axial `Hex { q, r }` coordinates, an odd-row plot vector, and optional horizontal wrapping. Use `Board` for distances, neighbors and canonical river edges. |
@@ -70,7 +70,7 @@ The canonical types and fields are in [engine](../src/engine.rs), [commands](../
 
 ## Snapshots and replay
 
-Write with `Simulator::snapshot_json` and restore with `Simulator::from_snapshot_json`. The JSON envelope contains the `c6-sim` format identifier, the schema version, ruleset identity, rules digest and complete `Game`. Load requires the current [`SNAPSHOT_VERSION`](../src/engine.rs), matching definitions and mechanics digest, and valid state. Incompatible snapshots are rejected. Keep the build and custom ruleset that produced any snapshot you intend to resume.
+Write with `Simulator::snapshot_json` and restore with `Simulator::from_snapshot_json`. The JSON envelope contains the `c6-sim` format identifier, the schema version, rules digest and complete `Game`. Load requires the current [`SNAPSHOT_VERSION`](../src/engine.rs), matching definitions and mechanics digest, and valid state. Incompatible snapshots are rejected. Keep the build and definitions that produced any snapshot you intend to resume.
 
 A snapshot preserves board and research layouts, current activation, pending choices, route and construction commitments, and gameplay, map and policy RNG streams. Replay the same explicit commands against the same build and rules to reproduce a trajectory. Read-only queries consume no game RNG. The bundled runner can reproduce continuation at an activation boundary before it draws the next policy seed. For mid-activation replay, the host must also save the policy's private RNG and any other policy memory. Keep full snapshots with the trusted host because they include hidden game state.
 

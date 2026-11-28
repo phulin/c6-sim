@@ -6,7 +6,6 @@ use super::{
     stock_diplomatic_victory_enabled, update_religious_member, update_religious_opponent,
 };
 use crate::{
-    content::STOCK_RULESET_ID,
     culture::TouristSettlement,
     ids::PlayerId,
     model::{Game, Phase, PlayerKind, Victory, VictoryKind},
@@ -307,8 +306,7 @@ fn victory(game: &Game, team: MajorTeam, kind: VictoryKind) -> Option<Victory> {
 }
 
 pub(crate) fn initialize_stock_activation_victory(game: &mut Game) {
-    if game.ruleset_id != STOCK_RULESET_ID
-        || game.phase == Phase::Finished
+    if game.phase == Phase::Finished
         || !(cultural::enabled(game)
             || stock_diplomatic_victory_enabled(game)
             || domination_enabled(game)
@@ -363,9 +361,6 @@ pub(crate) fn stock_victory_at_activation(
     game: &mut Game,
     actor: PlayerId,
 ) -> Option<StockActivationResult> {
-    if game.ruleset_id != STOCK_RULESET_ID {
-        return None;
-    }
     if game.world.turn_limit_reached_without_score(game.turn) {
         // The global Time Defeat callback is registered before any team callback.
         return Some(StockActivationResult::TimeDefeat);

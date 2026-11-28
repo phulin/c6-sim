@@ -5,9 +5,7 @@ use crate::{
     query::construction::player::ConstructionView,
     visibility::{self, intelligence::PlayerEntityKnowledge},
 };
-use apostle_decisions::{
-    EVANGELIZE_CHARGES, city_claims_plot, evangelize_category_open, inquisition_charges,
-};
+use apostle_decisions::{EVANGELIZE_CHARGES, city_claims_plot, evangelize_category_open};
 
 const ADDITIONAL_CATEGORIES: [Category; 3] =
     [Category::Founder, Category::Worship, Category::Enhancer];
@@ -107,14 +105,12 @@ impl<'a> Choices<'a> {
         }
         for &id in &self.player.cities {
             if self.owned_city(id).is_some_and(|city| {
-                if self.rules.id == crate::content::STOCK_RULESET_ID {
+                {
                     [PurchaseKind::Missionary, PurchaseKind::Apostle]
                         .into_iter()
                         .any(|kind| {
                             purchase::stock_required_building(self.rules, self.game, city, kind)
                         })
-                } else {
-                    majority(city).is_some() && holy_site(self.rules, self.game, id)
                 }
             }) {
                 scopes.push(Scope::City(id));
@@ -192,28 +188,15 @@ impl<'a> Choices<'a> {
         if charged_religious_unit(unit) {
             match unit.kind.as_str() {
                 "missionary" | "apostle" | "inquisitor" => {
-                    if self.rules.id == crate::content::STOCK_RULESET_ID {
-                        for kind in [SpreadKind::Spread, SpreadKind::RemoveHeresy] {
-                            if let Some((city, conditional)) = self.stock_spread_target(unit, kind)
-                            {
-                                let command = match kind {
-                                    SpreadKind::Spread => Command::Spread { unit: id, city },
-                                    SpreadKind::RemoveHeresy => {
-                                        Command::RemoveHeresy { unit: id, city }
-                                    }
-                                };
-                                add(command, conditional);
-                            }
-                        }
-                    } else {
-                        for (city, owner, plot) in self.visible_cities_near(unit.plot) {
-                            let distance = self.game.board.distance(unit.plot, plot);
-                            if SpreadKind::Spread.permits(unit, self.actor, owner, distance) {
-                                add(Command::Spread { unit: id, city }, false);
-                            }
-                            if SpreadKind::RemoveHeresy.permits(unit, self.actor, owner, distance) {
-                                add(Command::RemoveHeresy { unit: id, city }, false);
-                            }
+                    for kind in [SpreadKind::Spread, SpreadKind::RemoveHeresy] {
+                        if let Some((city, conditional)) = self.stock_spread_target(unit, kind) {
+                            let command = match kind {
+                                SpreadKind::Spread => Command::Spread { unit: id, city },
+                                SpreadKind::RemoveHeresy => {
+                                    Command::RemoveHeresy { unit: id, city }
+                                }
+                            };
+                            add(command, conditional);
                         }
                     }
                 }
@@ -535,41 +518,19 @@ impl<'a> Choices<'a> {
     }
 
     fn launch_inquisition(&self, unit: &Unit) -> Option<bool> {
-        if self.rules.id == crate::content::STOCK_RULESET_ID {
+        {
             return apostle_decisions::stock_inquisition_launch(self.game, self.actor, unit)
                 .map(|_| false);
         }
-        let (religion, _, conditional) = self.founder_apostle(unit)?;
-        (unit.charges
-            >= inquisition_charges(crate::ordinary_content::active_policy_effects(
-                self.rules, self.game, self.actor,
-            ))
-            && !(self.game.systems.religion.inquisitions.contains(&religion)
-                && (self.player.religion == Some(religion)
-                    || self.player.cities.iter().any(|&id| {
-                        self.owned_city(id)
-                            .is_some_and(|c| majority(c) == Some(religion))
-                    }))))
-        .then_some(conditional)
     }
 
     fn can_spread(&self, unit: UnitId, city: CityId, kind: SpreadKind) -> bool {
-        if self.rules.id == crate::content::STOCK_RULESET_ID {
+        {
             return self.owned_unit(unit).is_some_and(|unit| {
                 self.stock_spread_target(unit, kind)
                     .is_some_and(|(target, _)| target == city)
             });
         }
-        self.owned_unit(unit)
-            .zip(self.visible_city(city))
-            .is_some_and(|(unit, (owner, plot))| {
-                kind.permits(
-                    unit,
-                    self.actor,
-                    owner,
-                    self.game.board.distance(unit.plot, plot),
-                )
-            })
     }
 
     fn stock_spread_target(&self, unit: &Unit, kind: SpreadKind) -> Option<(CityId, bool)> {
@@ -692,20 +653,14 @@ impl<'a> Choices<'a> {
         &self,
         city: CityId,
         kind: PurchaseKind,
-        construction: &ConstructionView<'_, '_>,
+        _construction: &ConstructionView<'_, '_>,
     ) -> Option<bool> {
         let c = self.owned_city(city)?;
         purchase::live_quote(self.rules, self.game, city, c, self.player.faith, kind).ok()?;
-        if self.rules.id == crate::content::STOCK_RULESET_ID {
+        {
             // The stock purchase preview leaves placement to command validation.
             return Some(false);
         }
-        if kind == PurchaseKind::WarriorMonk {
-            return construction.special_deployment(city, kind.key());
-        }
-        let occupants = self.contacts(&[c.plot]);
-        purchase::center_slot_open(occupants.into_iter().map(|(_, target)| target.kind))
-            .then_some(!self.player.visible.contains(&c.plot))
     }
 
     fn adjacent_and_center(&self, plot: PlotId) -> Vec<PlotId> {

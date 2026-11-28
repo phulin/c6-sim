@@ -111,12 +111,9 @@ impl<'a> Orders<'a> {
         }
         if crate::civilization::complete::can_coastal_raid(self.rules, self.game, id)
             || unit.kind == "military_engineer"
-                && (self.rules.id == crate::content::STOCK_RULESET_ID || !unit.embarked)
             || def.class == UnitClass::GiantDeathRobot
                 && self.player.technologies.contains("cybernetics")
-            || def.can_paradrop
-                && def.domain == Domain::Land
-                && (self.rules.id == crate::content::STOCK_RULESET_ID || !unit.embarked)
+            || def.can_paradrop && def.domain == Domain::Land
         {
             return true;
         }
@@ -163,12 +160,8 @@ impl<'a> Orders<'a> {
                 .map(|work| Command::Engineer { unit: id, work }),
         );
         self.formation_options(id, unit, &mut options.known);
-        if self.rules.id == crate::content::STOCK_RULESET_ID {
+        {
             self.stock_coastal(id, unit.plot, &mut options);
-        } else if crate::civilization::complete::can_coastal_raid(self.rules, self.game, id) {
-            for plot in self.game.board.neighbors(unit.plot) {
-                self.coastal(id, plot, &mut options);
-            }
         }
         options.after_capture.extend(
             self.jump_targets(id, unit)
@@ -198,23 +191,13 @@ impl<'a> Orders<'a> {
                 unit,
                 plot,
                 ref target,
-            } if self.rules.id == crate::content::STOCK_RULESET_ID => {
+            } => {
                 self.stock_raid(unit)
                     .and_then(|raid| self.stock_coastal_target(&raid, plot))
                     .as_ref()
                     == Some(target)
             }
-            Command::CoastalRaid {
-                unit,
-                plot,
-                ref target,
-            } => self.ready(unit).is_some_and(|state| {
-                self.game.board.distance(state.plot, plot) == Some(1)
-                    && crate::civilization::complete::can_coastal_raid(self.rules, self.game, unit)
-                    && self
-                        .coastal_tile(plot)
-                        .is_some_and(|tile| self.coastal_target_allowed(plot, tile, target))
-            }),
+
             Command::PlunderTradeRoute { unit, route } => self
                 .ready(unit)
                 .is_some_and(|state| self.plunder_contacts(state).any(|id| id == route)),
@@ -233,14 +216,11 @@ impl<'a> Orders<'a> {
                 .ready(unit)
                 .is_some_and(|state| self.engineer_orders(unit, state).contains(work)),
             Command::Jump { unit, to } => self.ready(unit).is_some_and(|state| {
-                if self.rules.id == crate::content::STOCK_RULESET_ID {
-                    return gdr_upgrade(self.rules, self.game, unit, "cybernetics")
-                        && self.stock_jump(unit, state).is_some_and(|jump| {
-                            jump.landing(to, PlacementView::Disclosed(self.sightings))
-                                .is_some()
-                        });
-                }
-                self.jump_targets(unit, state).contains(&to)
+                return gdr_upgrade(self.rules, self.game, unit, "cybernetics")
+                    && self.stock_jump(unit, state).is_some_and(|jump| {
+                        jump.landing(to, PlacementView::Disclosed(self.sightings))
+                            .is_some()
+                    });
             }),
             Command::Paradrop { unit, to } => paradrop::borrowed_allows(
                 self.rules,
@@ -338,9 +318,7 @@ impl<'a> Orders<'a> {
 
     fn formation_peers(&self, id: UnitId, unit: &Unit) -> impl Iterator<Item = UnitId> + '_ {
         let plot = unit.plot;
-        (self.rules.id != crate::content::STOCK_RULESET_ID)
-            .then_some(plot)
-            .into_iter()
+        None.into_iter()
             .chain(self.game.board.neighbors(plot))
             .flat_map(|plot| self.owned_at(plot).iter().copied())
             .filter(move |&peer| self.can_form(id, peer))
@@ -357,9 +335,9 @@ impl<'a> Orders<'a> {
         if unit.kind != "military_engineer" {
             return Vec::new();
         }
-        let stock = self.rules.id == crate::content::STOCK_RULESET_ID;
+
         let mut work = Vec::new();
-        if stock {
+        {
             let owner = tile
                 .owner
                 .filter(|&id| {
@@ -379,7 +357,6 @@ impl<'a> Orders<'a> {
         }
         let worker = |plot| self.player.known_plots.get(&plot);
         work.extend(engineer_scopes::site_work(
-            stock,
             self.player,
             unit,
             tile,
@@ -440,20 +417,6 @@ impl<'a> Orders<'a> {
     fn jump_targets(&self, id: UnitId, unit: &'a Unit) -> BTreeSet<PlotId> {
         if !gdr_upgrade(self.rules, self.game, id, "cybernetics") {
             return BTreeSet::new();
-        }
-        if self.rules.id != crate::content::STOCK_RULESET_ID {
-            let Some(capabilities) = crate::query::movement_capabilities(self.rules, self.game, id)
-            else {
-                return BTreeSet::new();
-            };
-            return authored_jump_destinations(self.game.board.geometry(), unit.plot, |plot| {
-                self.tile(plot)
-            })
-            .filter(|&plot| {
-                self.tile(plot)
-                    .is_some_and(|tile| crate::query::terrain_entry_allowed(&capabilities, tile))
-            })
-            .collect();
         }
         let Some(jump) = self.stock_jump(id, unit) else {
             return BTreeSet::new();
@@ -633,9 +596,10 @@ impl<'a> Orders<'a> {
     }
 
     fn stock_raid(&self, id: UnitId) -> Option<coastal::StockRaid<'a>> {
-        (self.rules.id == crate::content::STOCK_RULESET_ID)
-            .then(|| coastal::StockRaid::ready(self.rules, self.game, self.actor, id))
-            .flatten()
+        Some(coastal::StockRaid::ready(
+            self.rules, self.game, self.actor, id,
+        ))
+        .flatten()
     }
 
     fn stock_coastal_target(

@@ -83,7 +83,7 @@ fn major_contact(game: &Game, owner: PlayerId, subject: PlayerId) -> bool {
 }
 
 pub(super) fn on_contact(game: &mut Game, owner: PlayerId, subject: PlayerId) {
-    if game.ruleset_id == crate::content::STOCK_RULESET_ID && major_contact(game, owner, subject) {
+    if major_contact(game, owner, subject) {
         game.systems
             .diplomacy
             .agenda_observations
@@ -227,9 +227,9 @@ fn contributions_with_visibility(
         .flatten()
         .map(|modifier| (OpinionSource::FirstImpression, modifier, LIMITED_VISIBILITY));
     let state = &game.systems.diplomacy.agenda_observations;
-    let contact = state.contact(owner, subject).filter(|contact| {
-        met && contact.eligible && game.ruleset_id == crate::content::STOCK_RULESET_ID
-    });
+    let contact = state
+        .contact(owner, subject)
+        .filter(|contact| met && contact.eligible);
     let agendas = agendas::hidden_agendas(game, owner)
         .iter()
         .filter_map(move |assignment| {

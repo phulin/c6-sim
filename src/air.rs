@@ -80,11 +80,11 @@ pub struct State {
 }
 
 impl State {
-    pub(crate) fn pair_aircraft(&mut self, rules: &Ruleset, id: UnitId, aircraft: Aircraft) {
+    pub(crate) fn pair_aircraft(&mut self, _rules: &Ruleset, id: UnitId, aircraft: Aircraft) {
         self.clear_failed_rebase_landing(id);
         let base = aircraft.base;
         let previous = self.aircraft.insert(id, aircraft);
-        if rebase::stock(rules) && previous.as_ref().is_none_or(|old| old.base != base) {
+        if previous.as_ref().is_none_or(|old| old.base != base) {
             if previous.is_some() {
                 self.attachment_order.retain(|&child| child != id);
             }
@@ -278,16 +278,12 @@ pub(crate) fn district_air_slots(game: &Game, id: DistrictId, district: &Distric
 }
 
 pub(crate) fn airstrip_owner(
-    rules: &Ruleset,
+    _rules: &Ruleset,
     game: &Game,
     plot: PlotId,
     tile: &Plot,
 ) -> Option<PlayerId> {
-    if rules.id == crate::content::STOCK_RULESET_ID {
-        game.improvement_owner_at(plot, tile)
-    } else {
-        tile.owner
-    }
+    game.improvement_owner_at(plot, tile)
 }
 
 pub(crate) fn stock_airstrip_occupation_plot<'a>(
@@ -353,9 +349,7 @@ pub(crate) fn stock_carrier_children(rules: &Ruleset, game: &Game, carrier: Unit
 /// The aircraft's serialized owner and Base together retain that identity if the
 /// installation is replaced, including in saves written before this check.
 fn matches_installed_base(game: &Game, id: UnitId, base: Base) -> bool {
-    if game.ruleset_id == crate::content::STOCK_RULESET_ID
-        && let Base::Airstrip(plot) = base
-    {
+    if let Base::Airstrip(plot) = base {
         return game
             .board
             .get(plot)
@@ -488,7 +482,7 @@ pub(crate) fn grounded_at_airfield(rules: &Ruleset, game: &Game, id: UnitId, uni
             aircraft.patrol.is_none()
                 && fixed_airfield(aircraft.base)
                 && matches_installed_base(game, id, aircraft.base)
-                && base_details(rules, game, aircraft.base, rebase::stock(rules))
+                && base_details(rules, game, aircraft.base, true)
                     .is_some_and(|(_, plot, _)| plot == unit.plot)
         })
 }
@@ -638,7 +632,7 @@ fn ready_for_air_attack<'a>(
     actor: PlayerId,
     id: UnitId,
 ) -> Result<&'a Unit, String> {
-    if rebase::stock(rules) {
+    {
         let unit = game
             .units
             .get(id)
@@ -657,7 +651,6 @@ fn ready_for_air_attack<'a>(
         }
         return Ok(unit);
     }
-    ready_at_base(rules, game, actor, id).map(|(unit, _, _)| unit)
 }
 
 fn ready_at_base<'a>(
@@ -716,7 +709,7 @@ fn ready_based_aircraft<'a>(
 }
 
 fn patrol_origin(
-    rules: &Ruleset,
+    _rules: &Ruleset,
     game: &Game,
     id: UnitId,
     base: Base,
@@ -726,31 +719,21 @@ fn patrol_origin(
         return live_origin();
     }
     // A former stock Airstrip remains the fighter's deployment origin.
-    if rebase::stock(rules)
-        && let Base::Airstrip(plot) = base
-    {
+    if let Base::Airstrip(plot) = base {
         return game.board.get(plot).map(|_| plot);
     }
     None
 }
 
 fn recall_base(
-    rules: &Ruleset,
-    game: &Game,
-    actor: PlayerId,
-    id: UnitId,
+    _rules: &Ruleset,
+    _game: &Game,
+    _actor: PlayerId,
+    _id: UnitId,
 ) -> Result<Base, &'static str> {
-    if rebase::stock(rules) {
+    {
         return Err("use Rebase to return aircraft to their base under stock rules");
     }
-    let unit = game.units.get(id).ok_or("missing aircraft")?;
-    game.systems
-        .air
-        .aircraft
-        .get(&id)
-        .filter(|aircraft| unit.owner == actor && unit.hp > 0 && aircraft.patrol.is_some())
-        .map(|aircraft| aircraft.base)
-        .ok_or("aircraft is not patrolling")
 }
 
 fn target_info(game: &Game, t: StrikeTarget) -> Option<(PlayerId, PlotId)> {
@@ -796,7 +779,7 @@ pub(crate) fn prepare_flight(
         .filter(|p| p.alive)
         .ok_or("unknown or eliminated player")?;
     match *cmd {
-        Command::Rebase { unit, base } if rebase::stock(rules) => {
+        Command::Rebase { unit, base } => {
             let rebase =
                 rebase::StockRebase::new(rules, game, actor, unit).ok_or("aircraft not ready")?;
             let (base, plot) = rebase.prepare(base)?;
@@ -807,34 +790,7 @@ pub(crate) fn prepare_flight(
                 settlement: FlightSettlement::StockRebase,
             })
         }
-        Command::Rebase { unit, base } => {
-            let (u, current_base, _) = ready_at_base(rules, game, actor, unit)?;
-            if let Base::Airstrip(plot) = base
-                && !player.visible.contains(&plot)
-                && !player
-                    .known_plots
-                    .get(&plot)
-                    .is_some_and(|tile| known_airstrip_site(tile, actor))
-            {
-                return Err("airstrip is not known as an available base".into());
-            }
-            let (owner, plot, capacity) = base_info(rules, game, base).ok_or("invalid air base")?;
-            if !has_base_access(rules, game, actor, base, owner, plot)
-                || occupancy(game, base) >= capacity
-                || current_base == base
-                || !game.board.distance(u.plot, plot).is_some_and(|distance| {
-                    distance <= required_unit_definition(rules, &u.kind).movement.max(0) as u32 * 2
-                })
-            {
-                return Err("rebase capacity, access or range failed".into());
-            }
-            Ok(FlightPlan {
-                unit,
-                plot,
-                aircraft: Aircraft { base, patrol: None },
-                settlement: FlightSettlement::Flight,
-            })
-        }
+
         Command::Patrol { unit, plot } => {
             let (u, base) = ready_based_aircraft(rules, game, actor, unit)?;
             let home = patrol_origin(rules, game, unit, base, || {
@@ -1007,12 +963,12 @@ pub(crate) fn prepare_strike(
     unit: UnitId,
     target: Target,
 ) -> Result<StrikePlan, String> {
-    let player = game
+    let _player = game
         .players
         .get(actor)
         .filter(|p| p.alive)
         .ok_or("unknown or eliminated player")?;
-    if combat::stock_conventional(rules) {
+    {
         let facts = decision::Facts::borrowed(game, actor, false).ok_or("unknown player")?;
         let query = combat::StrikeQuery::new(rules, facts, unit)?;
         let (plot, target) = query.stock_target(target)?;
@@ -1023,28 +979,6 @@ pub(crate) fn prepare_strike(
             plot,
         });
     }
-    let u = ready_for_air_attack(rules, game, actor, unit)?;
-    let target = StrikeTarget::from_alias(target).ok_or("plot targets require stock Air Attack")?;
-    let (owner, plot) = target_info(game, target).ok_or("missing strike target")?;
-    if u.attacks_remaining == 0
-        || !crate::systems::is_at_war(game, actor, owner)
-        || !player.visible.contains(&plot)
-        || !game.board.distance(u.plot, plot).is_some_and(|d| {
-            d <= required_unit_definition(rules, &u.kind).range
-                + crate::tactics::range_bonus(rules, game, unit)
-        })
-        || matches!(target, StrikeTarget::Unit(id) if !crate::visibility::unit_visible(rules, game, actor, id) || !crate::tactics::support_attack_allowed(rules, game, unit, id))
-        || matches!(target, StrikeTarget::Unit(id) if !combat::strike_target_allowed(rules, game, actor, unit, id))
-        || matches!(target, StrikeTarget::District(id) if !game.districts.get(id).and_then(|district| district.fortification.as_ref()).is_some_and(|fort| fort.inner_hp > 0))
-    {
-        return Err("invalid strike target or range".into());
-    }
-    Ok(StrikePlan {
-        actor,
-        unit,
-        target: StrikePrimary::Entity(target),
-        plot,
-    })
 }
 
 pub(crate) fn apply_strike(rules: &Ruleset, game: &mut Game, plan: StrikePlan) -> Vec<String> {
@@ -1063,8 +997,8 @@ pub(crate) fn apply_strike(rules: &Ruleset, game: &mut Game, plan: StrikePlan) -
     );
     let class = required_unit_definition(rules, &game.units.get(unit).unwrap().kind).class;
     let fighter = class == UnitClass::AirFighter;
-    let stock = combat::stock_conventional(rules);
-    let patrolling = stock && deployed(game, unit);
+
+    let patrolling = deployed(game, unit);
     // Admission is complete: spend the initiating order even when intercepted or diverted.
     crate::tactics::update_recovery_after_action(game, unit);
     let u = game.units.get_mut(unit).unwrap();
@@ -1078,21 +1012,22 @@ pub(crate) fn apply_strike(rules: &Ruleset, game: &mut Game, plan: StrikePlan) -
         StrikePrimary::Entity(Target::Unit(id)) => Some(id),
         _ => None,
     };
-    if !stock
-        || target_unit.is_some()
+    if target_unit.is_some()
         || matches!(target, StrikePrimary::GreatPerson(_))
         || crate::tactics::attack_finishes_movement(game, unit)
     {
-        let participants: Vec<_> = if stock {
-            crate::tactics::movement_participants(game, unit).collect()
-        } else {
-            vec![unit]
-        };
+        let participants: Vec<_> = { crate::tactics::movement_participants(game, unit).collect() };
         for id in participants {
             game.units.get_mut(id).unwrap().movement = crate::MovementPoints::ZERO;
         }
     }
-    let reactions = stock.then(|| combat::Reactions::roll(rules, game, unit, plot, target_unit));
+    let reactions = Some(combat::Reactions::roll(
+        rules,
+        game,
+        unit,
+        plot,
+        target_unit,
+    ));
     let target = match target {
         StrikePrimary::Entity(target) => target,
         StrikePrimary::GreatPerson(person) => {
@@ -1121,45 +1056,27 @@ pub(crate) fn apply_strike(rules: &Ruleset, game: &mut Game, plan: StrikePlan) -
         }
     };
     let dogfight = matches!(target, Target::Unit(id) if required_unit_definition(rules, &game.units.get(id).unwrap().kind).domain == Domain::Air);
-    let diverted = !stock
-        && intercept(
-            rules,
-            game,
-            actor,
-            unit,
-            plot,
-            target_unit,
-            &mut combat_events,
-        )
-        .fighter;
-    if !stock && dogfight && !diverted && game.units.contains(unit) {
-        if let Target::Unit(id) = target {
-            combat::dogfight(rules, game, unit, id, true, &mut combat_events);
-        }
-    } else if let Some(u) = game.units.get(unit).filter(|_| !(fighter && diverted)) {
+
+    if let Some(u) = game.units.get(unit).filter(|_| true) {
         let killer = crate::engine::defeat::Killer::unit(game, unit);
         let attacker_owner = u.owner;
         // Read the defender's current owner after interception and its defeat callbacks.
         let defender_owner = target_info(game, target).unwrap().0;
         let stats = crate::query::unit_stats(rules, game, unit).unwrap();
         let definition = required_unit_definition(rules, &u.kind);
-        let (attack, attack_base, method) = if stock && dogfight {
+        let (attack, attack_base, method) = if dogfight {
             (
                 stats.melee,
                 definition.melee,
                 crate::tactics::AttackMethod::AirInterception,
             )
-        } else if stock && stats.ranged == stats.bombard {
+        } else if stats.ranged == stats.bombard {
             (
                 stats.melee,
                 definition.melee,
                 crate::tactics::AttackMethod::Melee,
             )
-        } else if if stock {
-            stats.ranged > stats.bombard
-        } else {
-            fighter
-        } {
+        } else if stats.ranged > stats.bombard {
             (
                 stats.ranged,
                 definition.ranged,
@@ -1215,14 +1132,12 @@ pub(crate) fn apply_strike(rules: &Ruleset, game: &mut Game, plan: StrikePlan) -
             _ => None,
         };
         let opponent_kind = game.players.get(defender_owner).unwrap().kind;
-        let (shared_attack, shared_defense) = if stock {
+        let (shared_attack, shared_defense) = {
             (
                 crate::civilization::enkidu::recipient(rules, game, unit, defender_owner),
                 target_unit
                     .and_then(|id| crate::civilization::enkidu::recipient(rules, game, id, actor)),
             )
-        } else {
-            (None, None)
         };
         let diplomacy = match target {
             Target::Unit(_) => combat::diplomatic_strength(game, actor, defender_owner),
@@ -1254,7 +1169,7 @@ pub(crate) fn apply_strike(rules: &Ruleset, game: &mut Game, plan: StrikePlan) -
             },
         );
         let direct_aa = target_unit
-            .filter(|_| stock)
+            .filter(|_| true)
             .and_then(|id| combat::direct_aa_strength(rules, game, id));
         let defense = match target {
             Target::Unit(id) => {
@@ -1263,14 +1178,7 @@ pub(crate) fn apply_strike(rules: &Ruleset, game: &mut Game, plan: StrikePlan) -
                     attacking: false,
                     ..ctx
                 };
-                if stock {
-                    combat::stock_direct_defense(rules, game, id, &defense_ctx, direct_aa)
-                } else {
-                    (combat::strike_defense(rules, game, id)
-                        + combat::diplomatic_strength(game, defender_owner, actor)
-                        + crate::tactics::combat_modifier(rules, game, id, &defense_ctx))
-                    .into()
-                }
+                combat::stock_direct_defense(rules, game, id, &defense_ctx, direct_aa)
             }
             Target::City(id) => crate::tactics::city_defense_in_combat(rules, game, id, unit, &ctx),
             Target::District(id) => fortifications::district_defense(rules, game, id).into(),
@@ -1278,13 +1186,10 @@ pub(crate) fn apply_strike(rules: &Ruleset, game: &mut Game, plan: StrikePlan) -
         let rolled_damage = if let Some(id) = target_unit {
             let defender = game.units.get(id).unwrap();
             let definition = required_unit_definition(rules, &defender.kind);
-            let base = if stock {
+            let base = {
                 direct_aa.unwrap_or_else(|| {
                     crate::query::unit_base_melee_defense(game, defender, definition)
                 })
-            } else {
-                // Authored Support units take fixed damage under the legacy exchange.
-                i32::from(definition.class != UnitClass::Support)
             };
             combat::roll_unit_damage(&mut game.rng.gameplay, attack, defense, base)
         } else {
@@ -1293,10 +1198,9 @@ pub(crate) fn apply_strike(rules: &Ruleset, game: &mut Game, plan: StrikePlan) -
         };
         let counterattack = target_unit
             .filter(|&id| {
-                stock
-                    && (required_unit_definition(rules, &game.units.get(id).unwrap().kind).class
-                        == UnitClass::AirFighter
-                        || direct_aa.is_some())
+                required_unit_definition(rules, &game.units.get(id).unwrap().kind).class
+                    == UnitClass::AirFighter
+                    || direct_aa.is_some()
             })
             .map_or(0, |_| {
                 combat::roll_unit_damage(&mut game.rng.gameplay, defense, attack, attack_base)
@@ -1306,13 +1210,10 @@ pub(crate) fn apply_strike(rules: &Ruleset, game: &mut Game, plan: StrikePlan) -
             u.hp,
             counterattack + reactions.as_ref().map_or(0, combat::Reactions::damage),
         );
-        let wall_amount = target_site
-            .as_ref()
-            .filter(|site| stock || site.remaining > 0)
-            .map(|_| {
-                let roll = roll_damage_base(&mut game.rng.gameplay);
-                CombatDamageRoll::from_fixed_strengths(attack, defense, roll)
-            });
+        let wall_amount = target_site.as_ref().filter(|_site| true).map(|_| {
+            let roll = roll_damage_base(&mut game.rng.gameplay);
+            CombatDamageRoll::from_fixed_strengths(attack, defense, roll)
+        });
         let damage = rolled_damage.against_unit();
         let defender_lost = matches!(target, Target::Unit(id) if game.units.get(id).is_some_and(|u| u.hp <= damage));
         let location = match target {
@@ -1598,19 +1499,12 @@ pub(crate) fn reconcile_with_changes(
     game: &mut Game,
     events: &mut Vec<String>,
 ) -> bool {
-    let stock = rebase::stock(rules);
     let owners = &mut game.systems.air.airstrip_owners;
     let owners_before = owners.len();
     owners.retain(|&plot, _| game.board.get(plot).is_some_and(is_airstrip));
     let mut changed = owners.len() != owners_before;
-    let (occupied_aerodromes, evacuated) = if stock {
-        (BTreeSet::new(), false)
-    } else {
-        evacuate_authored_airfields(rules, game)
-    };
-    changed |= evacuated;
     let ids: Vec<_> = game.systems.air.aircraft.keys().copied().collect();
-    let mut occupied: BTreeMap<Base, usize> = BTreeMap::new();
+    let _occupied: BTreeMap<Base, usize> = BTreeMap::new();
     for id in ids {
         let a = game.systems.air.aircraft[&id].clone();
         let Some(owner) = game.units.registered_owner(id) else {
@@ -1618,46 +1512,25 @@ pub(crate) fn reconcile_with_changes(
             changed = true;
             continue;
         };
-        if stock && !matches_installed_base(game, id, a.base) {
+        if !matches_installed_base(game, id, a.base) {
             // Removing or replacing an Airstrip leaves its aircraft paired to
             // the original owner and plot, outside the live installation sweep.
             continue;
         }
-        let accessible_base =
-            base_details(rules, game, a.base, stock).filter(|&(base_owner, plot, _)| {
-                if stock {
-                    owner_access(owner, base_owner)
-                } else if matches!(a.base, Base::Aerodrome(_)) {
-                    // An Aerodrome gained during evacuation was already checked
-                    // as a destination. Neither transition moves surface units.
-                    owner_access(owner, base_owner) && !occupied_aerodromes.contains(&a.base)
-                } else {
-                    has_base_access(rules, game, owner, a.base, base_owner, plot)
-                }
-            });
+        let accessible_base = base_details(rules, game, a.base, true)
+            .filter(|&(base_owner, _plot, _)| owner_access(owner, base_owner));
         match accessible_base {
-            Some((_, p, capacity)) => {
+            Some((_, p, _capacity)) => {
                 let Some(u) = game.units.get(id) else {
                     // The parent of a plotless aircraft still owns its
                     // slot, but reconciliation cannot transport it on the map.
                     continue;
                 };
-                if !stock {
-                    let count = occupied.entry(a.base).or_default();
-                    if *count >= capacity {
-                        remove_unit(rules, game, id);
-                        events.push("aircraft lost after air base capacity reduction".into());
-                        changed = true;
-                        continue;
-                    }
-                    *count += 1;
-                }
                 if a.patrol.is_some_and(|plot| {
                     (!patrol_territory_allowed(game, owner, plot)
-                        && !(stock
-                            && crate::diplomacy::border_expulsion::stock_aircraft_placement_valid(
-                                rules, game, id, plot,
-                            )))
+                        && !(crate::diplomacy::border_expulsion::stock_aircraft_placement_valid(
+                            rules, game, id, plot,
+                        )))
                         || matches!(a.base, Base::Carrier(_))
                             && !game.board.distance(p, plot).is_some_and(|d| {
                                 d <= rules
@@ -1724,7 +1597,7 @@ pub(crate) fn reconcile_with_changes(
 }
 pub fn on_player_turn(rules: &Ruleset, game: &mut Game, actor: PlayerId) -> Vec<String> {
     let events = reconcile(rules, game);
-    if rebase::stock(rules) {
+    {
         settle_stock_airfields(rules, game, actor, |_, _| {});
     }
     settle_arsenal_maintenance(rules, game, actor);
@@ -1769,8 +1642,8 @@ pub(crate) fn apply_fallout_damage(rules: &Ruleset, game: &mut Game, actor: Play
 
 const FALLOUT_DAMAGE: i32 = 50;
 
-fn exposed_to_fallout(game: &Game, plot: PlotId, stock: bool) -> bool {
-    (!stock || game.board.get(plot).is_some()) && fallout_at(game, plot)
+fn exposed_to_fallout(game: &Game, plot: PlotId) -> bool {
+    (game.board.get(plot).is_some()) && fallout_at(game, plot)
 }
 
 /// Apply stock Fallout to standalone Great People and report whether anyone died.
@@ -1788,7 +1661,7 @@ pub(crate) fn apply_great_people_fallout(
         let Some((plot, _)) = person.on_map() else {
             continue;
         };
-        if exposed_to_fallout(game, plot, true) {
+        if exposed_to_fallout(game, plot) {
             let index = index as u32;
             crate::culture::block_person_recovery(game, index);
             let (_, killed) =
@@ -1800,7 +1673,6 @@ pub(crate) fn apply_great_people_fallout(
 }
 
 pub(crate) fn apply_unit_fallout(rules: &Ruleset, game: &mut Game, id: UnitId) -> bool {
-    let stock = rules.id == crate::content::STOCK_RULESET_ID;
     let Some(unit) = game.units.get(id) else {
         return false;
     };
@@ -1809,28 +1681,26 @@ pub(crate) fn apply_unit_fallout(rules: &Ruleset, game: &mut Game, id: UnitId) -
     } else {
         Some(unit.plot)
     };
-    if !plot.is_some_and(|plot| exposed_to_fallout(game, plot, stock)) {
+    if !plot.is_some_and(|plot| exposed_to_fallout(game, plot)) {
         return false;
     }
     let unit = game.units.get_mut(id).unwrap();
     unit.recovery_eligible = Some(false);
-    if stock && unit.kind == "giant_death_robot" {
+    if unit.kind == "giant_death_robot" {
         return false;
     }
     unit.hp -= FALLOUT_DAMAGE;
     if unit.hp > 0 {
         return false;
     }
-    if stock {
+    {
         crate::lifecycle::mark_environmental_casualty(rules, game, id);
-    } else {
-        remove_unit(rules, game, id);
     }
     true
 }
 
 pub fn on_round(rules: &Ruleset, game: &mut Game) -> Vec<String> {
-    if rules.id == crate::content::STOCK_RULESET_ID {
+    {
         let expired: Vec<_> = game
             .systems
             .air
@@ -1858,7 +1728,6 @@ pub fn on_round(rules: &Ruleset, game: &mut Game) -> Vec<String> {
     reconcile(rules, game)
 }
 pub fn validate_state(rules: &Ruleset, game: &Game) -> Result<(), String> {
-    let stock = rebase::stock(rules);
     for (&plot, &owner) in &game.systems.air.airstrip_owners {
         if !game.players.contains(owner) || !game.board.get(plot).is_some_and(is_airstrip) {
             return Err("airstrip ownership references a missing improvement or player".into());
@@ -1892,38 +1761,32 @@ pub fn validate_state(rules: &Ruleset, game: &Game) -> Result<(), String> {
     for (&id, a) in &game.systems.air.aircraft {
         let (unit_owner, kind, unit_plot) = if let Some(unit) = game.units.get(id) {
             (unit.owner, &unit.kind, Some(unit.plot))
-        } else if stock
-            && let Some(unit) = game
-                .units
-                .unplaced(id)
-                .filter(|unit| unit.upgrade.is_some() || unit.readiness.is_some())
+        } else if let Some(unit) = game
+            .units
+            .unplaced(id)
+            .filter(|unit| unit.upgrade.is_some() || unit.readiness.is_some())
         {
             (unit.owner, &unit.kind, None)
         } else {
             return Err("aircraft state references missing unit".into());
         };
-        let (owner, p, n) = if stock && let Base::Airstrip(plot) = a.base {
+        let (owner, p, _n) = if let Base::Airstrip(plot) = a.base {
             game.board
                 .get(plot)
                 .ok_or("aircraft references invalid base")?;
             (Some(unit_owner), plot, 3)
         } else {
-            base_details(rules, game, a.base, stock).ok_or("aircraft references invalid base")?
+            base_details(rules, game, a.base, true).ok_or("aircraft references invalid base")?
         };
         let definition = rules.units.get_kind(kind).ok_or("invalid aircraft kind")?;
         let failed_landing = game.systems.air.failed_rebase_landing(id);
         if let Some(destination) = failed_landing
-            && (!stock
-                || a.patrol.is_some()
-                || destination != p
-                || unit_plot.is_none_or(|plot| plot == p))
+            && (a.patrol.is_some() || destination != p || unit_plot.is_none_or(|plot| plot == p))
         {
             return Err("invalid failed Rebase landing".into());
         }
         if definition.domain != Domain::Air
             || !owner_access(unit_owner, owner)
-            || (!stock
-                && (!base_access(rules, game, unit_owner, a.base) || occupancy(game, a.base) > n))
             || failed_landing.is_none()
                 && unit_plot.is_some_and(|plot| a.patrol.unwrap_or(p) != plot)
         {
@@ -2007,9 +1870,8 @@ pub(crate) fn city_transfer_bases(
         return BTreeMap::new();
     }
     let city = game.cities.get(city_id).unwrap();
-    let stock = rebase::stock(rules);
-    stock
-        .then_some((Base::City(city_id), city.plot))
+
+    Some((Base::City(city_id), city.plot))
         .into_iter()
         .chain(city.districts.iter().filter_map(|&id| {
             game.districts
@@ -2023,11 +1885,9 @@ pub(crate) fn city_transfer_bases(
                 .copied()
                 .filter(|&plot| {
                     game.board.get(plot).is_some_and(|tile| {
-                        if stock {
+                        {
                             is_airstrip(tile)
                                 && airstrip_owner(rules, game, plot, tile) == Some(city.owner)
-                        } else {
-                            intact_airstrip(tile)
                         }
                     })
                 })
@@ -2266,44 +2126,7 @@ fn evacuate_stock_bases_in_order(
 
 /// Pillaged bases evacuate aircraft to the nearest accessible slot within rebase
 /// range. Stable aircraft/base order resolves ties; carrier loss is separate.
-pub(crate) fn scatter_pillaged_base(rules: &Ruleset, game: &mut Game, base: Base) {
-    if !rebase::stock(rules) && fixed_airfield(base) {
-        evacuate_base_overflow(rules, game, base);
-    }
-}
-
-fn evacuate_authored_airfields(rules: &Ruleset, game: &mut Game) -> (BTreeSet<Base>, bool) {
-    let airfields: BTreeSet<_> = game
-        .systems
-        .air
-        .aircraft
-        .values()
-        .filter_map(|a| fixed_airfield(a.base).then_some(a.base))
-        .collect();
-    let mut occupied_aerodromes = BTreeSet::new();
-    let mut changed = false;
-    for base in airfields {
-        if matches!(base, Base::Airstrip(_)) {
-            changed |= evacuate_base_overflow(rules, game, base);
-        } else if let Some((Some(owner), plot, _)) = base_info(rules, game, base)
-            && !has_base_access(rules, game, owner, base, Some(owner), plot)
-        {
-            occupied_aerodromes.insert(base);
-            changed |= evacuate_base(rules, game, base, Some(plot), None);
-        }
-    }
-    (occupied_aerodromes, changed)
-}
-
-fn evacuate_base_overflow(rules: &Ruleset, game: &mut Game, base: Base) -> bool {
-    let capacity = base_info(rules, game, base).map_or(0, |(_, _, capacity)| capacity);
-    let origin = match base {
-        Base::Aerodrome(id) => game.districts.get(id).map(|d| d.plot),
-        Base::Airstrip(plot) => Some(plot),
-        _ => None,
-    };
-    evacuate_base(rules, game, base, origin, Some(capacity))
-}
+pub(crate) fn scatter_pillaged_base(_rules: &Ruleset, _game: &mut Game, _base: Base) {}
 
 fn evacuate_base(
     rules: &Ruleset,

@@ -274,16 +274,12 @@ fn levy_units<'a>(
     game: &'a Game,
     city_state: PlayerId,
 ) -> impl Iterator<Item = (UnitId, &'a crate::rules::UnitDef)> + 'a {
-    let stock = rules.id == crate::content::STOCK_RULESET_ID;
-    stock
-        .then(|| game.units.ids_for_owner_in_slot_order(city_state))
-        .into_iter()
-        .flatten()
-        .chain((!stock).then(|| game.units.ids()).into_iter().flatten())
+    game.units
+        .ids_for_owner_in_slot_order(city_state)
         .filter_map(move |id| {
             let kind = if let Some(unit) = game.units.get(id) {
                 if unit.owner != city_state
-                    || stock && (unit.hp <= 0 || game.units.original_owner(id) != Some(city_state))
+                    || (unit.hp <= 0 || game.units.original_owner(id) != Some(city_state))
                 {
                     return None;
                 }
@@ -296,16 +292,11 @@ fn levy_units<'a>(
                     .kind
             };
             let definition = rules.units.get_kind(kind)?;
-            let eligible = if stock {
+            let eligible = {
                 definition.melee > 0
                     || definition.ranged > 0
                     || definition.bombard > 0
                     || definition.formation_class() == crate::rules::FormationClass::Support
-            } else {
-                !matches!(
-                    definition.class,
-                    crate::rules::UnitClass::Civilian | crate::rules::UnitClass::Religious
-                )
             };
             eligible.then_some((id, definition))
         })
@@ -322,7 +313,7 @@ pub fn levy_price(rules: &Ruleset, game: &Game, actor: PlayerId, city_state: Pla
 }
 
 fn levy_price_from_units<'a>(
-    rules: &Ruleset,
+    _rules: &Ruleset,
     game: &Game,
     actor: PlayerId,
     units: impl Iterator<Item = (UnitId, &'a crate::rules::UnitDef)>,
@@ -332,7 +323,7 @@ fn levy_price_from_units<'a>(
         .get(actor)
         .is_some_and(|p| p.civilization == "sumeria");
     let foreign_ministry = has_foreign_ministry(game, actor);
-    if rules.id == crate::content::STOCK_RULESET_ID {
+    {
         let speed = i128::from(crate::environment::speed_percent(game));
         // Each definition's whole Production cost enters the Gold conversion separately.
         // Gold from Production is ×4, and the levy surcharge retains 25%.
@@ -348,24 +339,6 @@ fn levy_price_from_units<'a>(
         }
         return (price_q8 / 256).clamp(0, i128::from(i32::MAX / 100)) as i32 * 100;
     }
-
-    let cost = units.map(|(_, def)| def.cost).fold(0, i32::saturating_add);
-    let speed = crate::environment::speed_percent(game);
-    let mut paid = i64::from(cost) * i64::from(speed) / 100;
-    if sumeria {
-        paid /= 2;
-    }
-    if game
-        .players
-        .get(actor)
-        .is_some_and(|p| p.leader == "varangian_harald")
-    {
-        paid /= 4;
-    }
-    if foreign_ministry {
-        paid /= 2;
-    }
-    paid.clamp(i64::from(i32::MIN), i64::from(i32::MAX)) as i32
 }
 
 fn has_foreign_ministry(game: &Game, actor: PlayerId) -> bool {
@@ -403,16 +376,13 @@ pub(super) fn prepare_levy(
     {
         return Err("army already levied");
     }
-    let stock = rules.id == crate::content::STOCK_RULESET_ID;
+
     let army: Vec<_> = levy_units(rules, game, city_state).collect();
     let paid = levy_price_from_units(rules, game, actor, army.iter().copied());
-    let can_pay = game.players.get(actor).is_some_and(|player| {
-        if stock {
-            player.gold.exceeds_cents(paid)
-        } else {
-            paid > 0 && player.gold.cents() >= paid
-        }
-    });
+    let can_pay = game
+        .players
+        .get(actor)
+        .is_some_and(|player| player.gold.exceeds_cents(paid));
     if army.is_empty() || !can_pay {
         return Err("no eligible army or insufficient levy gold");
     }
@@ -431,7 +401,7 @@ pub(super) fn prepare_levy(
     }
     let speed = u64::from(crate::environment::speed_percent(game));
     let duration = (30 * speed / 100).max(1) as u32;
-    let rounds = duration - u32::from(stock && game.active_player < city_state);
+    let rounds = duration - u32::from(game.active_player < city_state);
     Ok(LevyPlan {
         levy: ArmyLevy {
             city_state,
@@ -440,7 +410,7 @@ pub(super) fn prepare_levy(
             expires: game.turn.saturating_add(rounds),
             paid,
             returned: false,
-            stock_turns_remaining: stock.then_some(duration),
+            stock_turns_remaining: Some(duration),
         },
         duration,
     })
@@ -629,7 +599,7 @@ pub(super) fn advance_stock_levy_activation(
     game: &mut Game,
     actor: PlayerId,
 ) -> Vec<String> {
-    if rules.id != crate::content::STOCK_RULESET_ID || !is_living_city_state(game, actor) {
+    if !is_living_city_state(game, actor) {
         return Vec::new();
     }
     let mut events = Vec::new();
@@ -643,7 +613,6 @@ fn settle_levies(
     city_state_turn: Option<PlayerId>,
     events: &mut Vec<String>,
 ) -> bool {
-    let stock = rules.id == crate::content::STOCK_RULESET_ID;
     let returning: Vec<_> = game
         .systems
         .diplomacy
@@ -651,18 +620,15 @@ fn settle_levies(
         .iter()
         .enumerate()
         .filter(|(_, l)| {
-            let expired = if stock {
+            let expired = {
                 city_state_turn == Some(l.city_state)
                     && l.stock_turns_remaining
                         .map_or(game.turn >= l.expires, |n| n == 1)
-            } else {
-                game.turn >= l.expires
             };
             l.has_return_schedule()
                 && (expired
-                    || stock && !is_living_city_state(game, l.city_state)
-                    || suzerain(game, l.city_state) != Some(l.controller)
-                    || !stock && crate::systems::is_at_war(game, l.controller, l.city_state))
+                    || !is_living_city_state(game, l.city_state)
+                    || suzerain(game, l.city_state) != Some(l.controller))
         })
         .map(|(i, _)| i)
         .collect();
@@ -686,19 +652,15 @@ fn settle_levies(
         let cs = levy.city_state;
         let controller = levy.controller;
         let legacy = levy.stock_turns_remaining.is_none();
-        let units: Vec<_> = if stock {
-            stock_levy_members(game, levy).collect()
-        } else {
-            levy.units.clone()
-        };
-        let defeated = stock && !is_living_city_state(game, cs);
+        let units: Vec<_> = { stock_levy_members(game, levy).collect() };
+        let defeated = !is_living_city_state(game, cs);
         let levy = &mut game.systems.diplomacy.levies[i];
         levy.returned = true;
         if defeated && let Some(remaining) = &mut levy.stock_turns_remaining {
             *remaining = 0;
         }
         for id in units {
-            if stock {
+            {
                 if !stock_levy_unit_can_return(game, &game.systems.diplomacy.levies[i], id) {
                     continue;
                 }
@@ -718,19 +680,6 @@ fn settle_levies(
                     }
                     transfer_stock_levied_unit(rules, game, id, cs);
                 }
-            } else if game
-                .units
-                .get(id)
-                .is_some_and(|unit| unit.owner == controller)
-            {
-                crate::lifecycle::transfer_unit(
-                    rules,
-                    game,
-                    id,
-                    cs,
-                    crate::lifecycle::UnitTransfer::Levy,
-                )
-                .expect("recorded levy players and units exist");
             }
         }
         events.push(format!("City-state {} levy returned", cs.0));
@@ -758,7 +707,6 @@ pub(super) fn interrupted_envoy_levy(
     game: &Game,
     city_state: PlayerId,
     enemy_controller: Option<PlayerId>,
-    stock: bool,
 ) -> Option<(usize, PlayerId)> {
     enemy_controller.and_then(|former| {
         game.systems
@@ -769,14 +717,7 @@ pub(super) fn interrupted_envoy_levy(
                 levy.city_state == city_state
                     && levy.controller == former
                     && levy.has_return_schedule()
-                    && if stock {
-                        stock_levy_members(game, levy).next().is_some()
-                    } else {
-                        game.turn < levy.expires
-                            && levy.units.iter().any(|&id| {
-                                game.units.get(id).is_some_and(|unit| unit.owner == former)
-                            })
-                    }
+                    && { stock_levy_members(game, levy).next().is_some() }
             })
             .map(|index| (index, former))
     })
@@ -1200,15 +1141,10 @@ pub fn citystate_power(game: &Game, city: CityId) -> u32 {
         .iter()
         .filter_map(|&id| game.districts.get(id))
         .filter(|d| d.city == city);
-    let buildings = if game.ruleset_id == crate::content::STOCK_RULESET_ID {
+    let buildings = {
         districts
             .flat_map(District::intact_buildings)
             .filter(|key| matches!(key.as_str(), "lighthouse" | "shipyard" | "seaport"))
-            .count()
-    } else {
-        districts
-            .filter(|d| d.kind == DistrictKind::Harbor)
-            .flat_map(District::operating_buildings)
             .count()
     };
     buildings as u32 * 2
@@ -1697,7 +1633,7 @@ pub fn install_citystate_rules(rules: &mut Ruleset) {
                 ..crate::rules::ResourceDef::default()
             });
     }
-    let stock = rules.id == crate::content::STOCK_RULESET_ID;
+
     rules.units.entry("nihang".into()).or_insert(UnitDef {
         can_fortify: true,
         can_alert: true,
@@ -1705,7 +1641,7 @@ pub fn install_citystate_rules(rules: &mut Ruleset) {
         attack_modes: vec![crate::rules::AttackMode::Melee],
         name: "Nihang".into(),
         class: UnitClass::Melee,
-        cost: if stock { 10000 } else { 20000 },
+        cost: { 10000 },
         gold_cost: 0,
         // This reference price is also inherited by authored rules cloned from stock.
         faith_cost: 20000,
@@ -1721,36 +1657,13 @@ pub fn install_citystate_rules(rules: &mut Ruleset) {
 pub fn citystate_unit_available(game: &Game, actor: PlayerId, kind: &str) -> bool {
     kind == "nihang" && has_suzerain_ability(game, actor, SuzerainAbility::Lahore)
 }
-pub fn on_citystate_building_completed(game: &mut Game, actor: PlayerId, key: &str) {
-    if game.ruleset_id != crate::content::STOCK_RULESET_ID
-        && matches!(key, "barracks" | "armory" | "military_academy")
-    {
-        game.systems
-            .diplomacy
-            .nihang_training
-            .entry(actor)
-            .or_default()
-            .insert(key.into());
-    }
-}
+pub fn on_citystate_building_completed(_game: &mut Game, _actor: PlayerId, _key: &str) {}
 pub fn nihang_strength(game: &Game, actor: PlayerId) -> i32 {
     live_unit_melee(game, "nihang", actor, 25)
 }
 
-fn authored_nihang_strength(game: &Game, actor: PlayerId) -> i32 {
-    25 + 15
-        * game
-            .systems
-            .diplomacy
-            .nihang_training
-            .get(&actor)
-            .map_or(0, |s| s.len().min(3)) as i32
-}
 /// Combat Strength from currently owned, intact military training buildings.
 pub(crate) fn stock_nihang_training_bonus(game: &Game, owner: PlayerId) -> i32 {
-    if game.ruleset_id != crate::content::STOCK_RULESET_ID {
-        return 0;
-    }
     let buildings = game
         .players
         .get(owner)
@@ -1787,11 +1700,7 @@ pub(crate) fn live_unit_melee(game: &Game, kind: &str, owner: PlayerId, base: i3
     if kind != "nihang" {
         return base;
     }
-    if game.ruleset_id == crate::content::STOCK_RULESET_ID {
-        base.saturating_add(stock_nihang_training_bonus(game, owner))
-    } else {
-        authored_nihang_strength(game, owner)
-    }
+    base.saturating_add(stock_nihang_training_bonus(game, owner))
 }
 
 pub fn citystate_loyalty(game: &Game, city: CityId) -> i32 {
@@ -2242,7 +2151,7 @@ pub fn on_citystate_event(
             let bonus = citystate_building_completion_yields(game, *city, cost);
             let faith = building_completion_faith(game, *city, cost);
             if let Some(p) = game.players.get_mut(*actor) {
-                p.add_generated_faith(&rules.id, faith);
+                p.add_generated_faith(faith);
                 crate::research::credit_yields(rules, game, *actor, 0, bonus.culture);
             }
         }
@@ -2526,21 +2435,16 @@ fn award_city_state_liberation(
     city_state: PlayerId,
     trace: &mut Vec<String>,
 ) {
-    let stock = rules.id == crate::content::STOCK_RULESET_ID;
-    if stock && !is_stock_original_city_state_capital(game, city, city_state) {
+    if !is_stock_original_city_state_capital(game, city, city_state) {
         return;
     }
     let envoys = match game.world.era {
-        Era::Ancient if stock => 2,
-        Era::Ancient | Era::Classical | Era::Medieval => 3,
+        Era::Ancient => 2,
+
         Era::Renaissance | Era::Industrial => 6,
         _ => 9,
     };
     let award = EnvoyAward::Liberation(envoys);
-    if !stock {
-        trace.extend(place_envoys(rules, game, actor, city_state, award));
-        return;
-    }
     let placement = game
         .players
         .get(actor)
@@ -2595,12 +2499,8 @@ pub(crate) fn discard_quests_for_defeated_major(game: &mut Game, major: PlayerId
     }
 }
 
-fn stock_quest_kind(game: &Game, quest: &Quest) -> Option<StockQuestKind> {
-    if game.ruleset_id == crate::content::STOCK_RULESET_ID {
-        quest.stock_kind()
-    } else {
-        None
-    }
+fn stock_quest_kind(_game: &Game, quest: &Quest) -> Option<StockQuestKind> {
+    quest.stock_kind()
 }
 
 pub(super) fn complete_quest(
@@ -2732,7 +2632,7 @@ pub(crate) fn on_quest_world_era_changed(rules: &Ruleset, game: &mut Game) {
         .filter(|&(cs, actor)| crate::systems::is_at_war(game, cs, actor))
         .collect();
     game.systems.diplomacy.quest_war_suspended = retained;
-    if rules.id == crate::content::STOCK_RULESET_ID {
+    {
         stock_quests::retry_at_world_era(rules, game);
     }
 }
@@ -2763,22 +2663,17 @@ pub(crate) fn settle_great_person_recruitment_quests(
     for cs in quests {
         complete_quest(rules, game, cs, actor, &Quest::RecruitGreatPerson(class));
     }
-    if rules.id == crate::content::STOCK_RULESET_ID {
+    {
         fail_unavailable_great_person_quests(rules, game, stock_closed_classes);
     }
 }
-pub(crate) fn reconcile_great_person_quests(rules: &Ruleset, game: &mut Game) {
-    if rules.id != crate::content::STOCK_RULESET_ID {
-        fail_unavailable_great_person_quests(rules, game, None);
-    }
-}
+pub(crate) fn reconcile_great_person_quests(_rules: &Ruleset, _game: &mut Game) {}
 
 fn fail_unavailable_great_person_quests(
-    rules: &Ruleset,
+    _rules: &Ruleset,
     game: &mut Game,
     stock_closed_classes: Option<&[crate::culture::Class]>,
 ) {
-    let stock = rules.id == crate::content::STOCK_RULESET_ID;
     let mut open_races = BTreeMap::new();
     let mut failed = Vec::new();
     for (&cs, state) in &game.systems.diplomacy.city_states {
@@ -2792,9 +2687,7 @@ fn fail_unavailable_great_person_quests(
                     |closed| !closed.contains(&class),
                 )
             });
-            if (open
-                && (stock
-                    || crate::culture::eligible_to_earn_person(rules, game, recipient, class)))
+            if (open)
                 || (stock_closed_classes.is_none()
                     && game.flow.pending_events.iter().any(|event| {
                         matches!(event, crate::engine::GameEvent::GreatPersonRecruited {
@@ -2823,7 +2716,6 @@ fn reconcile_outpost_quests(
     clearer: Option<PlayerId>,
     after_unit_cleared: bool,
 ) {
-    let stock = game.ruleset_id == crate::content::STOCK_RULESET_ID;
     let failed: Vec<_> = game
         .systems
         .diplomacy
@@ -2837,7 +2729,7 @@ fn reconcile_outpost_quests(
                         *target == plot && Some(recipient) != clearer
                     }
                     Quest::ClearBarbarianOutpost => {
-                        (!stock || after_unit_cleared)
+                        (after_unit_cleared)
                             && Some(recipient) != clearer
                             && !stock_quests::has_nearby_outpost(game, cs)
                     }
@@ -2948,12 +2840,8 @@ fn complete_event_quests(
             .map(|(&cs, _)| cs)
             .collect();
         for cs in issuers {
-            if rules.id == crate::content::STOCK_RULESET_ID
-                || boost_quest_impossible(game, *actor, &quest)
             {
                 fail_quest(game, cs, *actor, &quest);
-            } else {
-                complete_quest(rules, game, cs, *actor, &quest);
             }
         }
         if !*civic {
@@ -2986,11 +2874,7 @@ fn complete_event_quests(
                 .filter(|unit| unit.owner == *actor)
                 .map(|unit| unit.plot)
         };
-        let position = if rules.id == crate::content::STOCK_RULESET_ID {
-            Some(unit_plot.or_else(live_unit_plot).unwrap_or(*plot))
-        } else {
-            live_unit_plot()
-        };
+        let position = { Some(unit_plot.or_else(live_unit_plot).unwrap_or(*plot)) };
         let issuers: Vec<_> = game
             .systems
             .diplomacy
@@ -3110,11 +2994,10 @@ pub fn on_players_met(rules: &Ruleset, game: &mut Game, a: PlayerId, b: PlayerId
     let Some((major, cs)) = pair else {
         return;
     };
-    if rules.id == crate::content::STOCK_RULESET_ID
-        && game
-            .players
-            .get(a)
-            .is_some_and(|p| p.alive && p.met.contains(&b))
+    if game
+        .players
+        .get(a)
+        .is_some_and(|p| p.alive && p.met.contains(&b))
         && game
             .players
             .get_mut(b)
@@ -3178,7 +3061,7 @@ pub fn on_great_person_activated(_rules: &Ruleset, game: &mut Game, actor: Playe
         crate::religion::add_pressure_by(game, actor, city, religion, 400);
     }
 }
-pub fn validate_citystate_state(rules: &Ruleset, game: &Game) -> Result<(), String> {
+pub fn validate_citystate_state(_rules: &Ruleset, game: &Game) -> Result<(), String> {
     let state = &game.systems.diplomacy;
     let mut active = std::collections::BTreeSet::new();
     for levy in &state.levies {
@@ -3192,9 +3075,6 @@ pub fn validate_citystate_state(rules: &Ruleset, game: &Game) -> Result<(), Stri
                 .is_none_or(|p| p.kind != PlayerKind::Major)
             || levy.paid < 0
             || levy.city_state == levy.controller
-            || !levy.returned
-                && levy.stock_turns_remaining == Some(0)
-                && rules.id != crate::content::STOCK_RULESET_ID
         {
             return Err("invalid levy player or payment".into());
         }

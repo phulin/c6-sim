@@ -183,12 +183,11 @@ pub(super) fn repeatable(rules: &Ruleset, item: &Production) -> bool {
     }
 }
 
-pub(crate) fn stock_spatial_order(rules: &Ruleset, item: &Production) -> bool {
-    rules.id == crate::content::STOCK_RULESET_ID
-        && matches!(
-            item,
-            Production::District { .. } | Production::Wonder { .. }
-        )
+pub(crate) fn stock_spatial_order(_rules: &Ruleset, item: &Production) -> bool {
+    matches!(
+        item,
+        Production::District { .. } | Production::Wonder { .. }
+    )
 }
 
 pub(super) fn keeps_waiting_copy(rules: &Ruleset, item: &Production) -> bool {
@@ -515,7 +514,7 @@ pub(crate) fn advance_queue(rules: &Ruleset, game: &mut Game, city: CityId) {
                             || crate::fortifications::recovery(rules, item)
                                 && crate::fortifications::recovery_gate(rules, game, city).is_err()
                     }
-                    Some(Production::Building(_)) => rules.id == crate::content::STOCK_RULESET_ID,
+                    Some(Production::Building(_)) => true,
                     Some(item) if stock_spatial_order(rules, item) => true,
                     Some(item) => unavailable_building_repair(rules, game, city, item),
                     None => false,
@@ -581,11 +580,10 @@ pub(super) fn validate_queue(
         return Err("production queue exceeds its limit".into());
     }
     let queue = &c.production_bank.queue;
-    let stock = rules.id == crate::content::STOCK_RULESET_ID;
+
     let geometry = game.board.geometry();
     if let Some(request) = &c.production_bank.explicit_wonder_front
-        && (!stock
-            || !valid_wonder_footprint(rules, game, request)
+        && (!valid_wonder_footprint(rules, game, request)
             || !matches!((c.production.as_ref(), request),
                 (Some(Production::Wonder { kind, .. }), Production::Wonder { kind: expected_kind, .. })
                 if kind == expected_kind))
@@ -607,8 +605,7 @@ pub(super) fn validate_queue(
                         .and_then(|id| game.districts.get(id))
                         .is_some_and(|district| district.layout == *layout)
                 } else {
-                    stock
-                        && *kind != DistrictKind::CityCenter
+                    *kind != DistrictKind::CityCenter
                         && *plot != c.plot
                         && geometry.distance(c.plot, *plot).is_some_and(|d| d <= 3)
                         && rules.districts.get(*kind).is_some_and(|def| match layout {
@@ -621,7 +618,7 @@ pub(super) fn validate_queue(
                 }
             }
             Production::Wonder { .. } if entry.explicit_wonder() => {
-                stock && valid_wonder_footprint(rules, game, item)
+                valid_wonder_footprint(rules, game, item)
             }
             Production::Wonder { .. } => c.production_bank.investment(item).is_some(),
             Production::Project(key) => {

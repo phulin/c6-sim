@@ -1,6 +1,5 @@
 //! Home collections for ordinary GS-style museums; exceptional loss is simulator policy.
 use super::*;
-use crate::content::STOCK_RULESET_ID;
 
 const MUSEUM: &str = "archaeological_museum";
 const MUSEUM_SLOT_COUNT: u8 = 3;
@@ -456,9 +455,6 @@ fn artifact_choice(
 
 pub(super) fn valid_pending_artifact_choices(game: &Game) -> bool {
     let state = &game.systems.culture;
-    if !state.pending_artifact_choices.is_empty() && game.ruleset_id != STOCK_RULESET_ID {
-        return false;
-    }
     state
         .pending_artifact_choices
         .iter()
@@ -514,19 +510,13 @@ impl Excavation {
         command: &Command,
     ) -> Result<Self, String> {
         let player = living_major(game, actor)?;
-        let stock = rules.id == STOCK_RULESET_ID;
+
         let (unit, plot, authored) = match command {
-            Command::Excavate {
-                unit,
-                site,
-                origin,
-                to,
-            } if !stock => (*unit, *site, Some((*origin, to))),
-            Command::Dig { unit, site } if stock => (*unit, *site, None),
+            Command::Dig { unit, site } => (*unit, *site, None),
             Command::Excavate { .. } => {
                 return Err("use Dig and Choose Artifact Origin with stock rules".into());
             }
-            Command::Dig { .. } => return Err("Dig requires stock rules".into()),
+
             _ => return Err(COMMAND_PREREQUISITES.into()),
         };
         let state = &game.systems.culture;
@@ -702,15 +692,12 @@ pub(crate) struct ArtifactOriginSelection {
 
 impl ArtifactOriginSelection {
     pub(crate) fn prepare(
-        rules: &Ruleset,
+        _rules: &Ruleset,
         game: &Game,
         actor: PlayerId,
         origin: PlayerId,
     ) -> Result<Self, String> {
         living_major(game, actor)?;
-        if rules.id != STOCK_RULESET_ID {
-            return Err("Choose Artifact Origin requires stock rules".into());
-        }
         let choice = pending_artifact_choice(game, actor).ok_or("no Artifact origin to choose")?;
         if !choice.origins().any(|candidate| candidate == origin) {
             return Err("Artifact origin must be one of the recorded civilizations".into());

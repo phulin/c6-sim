@@ -406,8 +406,6 @@ fn local_powered_yields_follow_full_demand_pillage_and_authored_loads() {
     };
 
     let (mut rules, mut game, actor, city, industrial_zone) = fixture();
-    rules.id = "authored-power-test".into();
-    game.ruleset_id.clone_from(&rules.id);
     let buildings = &mut game.districts.get_mut(industrial_zone).unwrap().buildings;
     buildings.remove("factory");
     buildings.remove("research_lab");

@@ -387,8 +387,6 @@ fn legacy_negative_treasury_is_included_in_the_next_stock_tax() {
 #[test]
 fn authored_tax_normalizes_existing_debt_and_removes_distinct_units() {
     let mut sim = fixture();
-    Arc::make_mut(&mut sim.rules).id = "authored-bankruptcy-test".into();
-    sim.game.ruleset_id = sim.rules.id.clone();
     let plot = center(&sim);
     let first = add(&mut sim, OWNER, "warrior", plot);
     let second = add(&mut sim, OWNER, "scout", plot);
@@ -1226,8 +1224,6 @@ fn authored_free_cities_and_barbarians_keep_income_without_a_gold_budget() {
 
     for kind in [PlayerKind::FreeCities, PlayerKind::Barbarian] {
         let mut sim = fixture();
-        Arc::make_mut(&mut sim.rules).id = "authored-npc-treasury-test".into();
-        sim.game.ruleset_id.clone_from(&sim.rules.id);
         let owner = if kind == PlayerKind::FreeCities {
             super::free_cities(&sim.game)
         } else {

@@ -1,8 +1,7 @@
 //! Bounded public-reference canal geometry and derived naval access.
 //! This simulator profile accepts two openings, straight or a 60-degree bend,
 //! with land on the remaining sides. Ordinary canals never join other canals.
-use crate::model::DistrictKind;
-use crate::{content::STOCK_RULESET_ID, hex::HexGeometry, ids::*, model::*, rules::Ruleset};
+use crate::{hex::HexGeometry, ids::*, model::*, rules::Ruleset};
 use serde::{Deserialize, Serialize};
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -124,7 +123,7 @@ pub fn naval_passage(rules: &Ruleset, game: &Game, plot: PlotId) -> bool {
             d.plot == plot
                 && is_canal(rules, d.kind)
                 && crate::production::district_completed(d)
-                && (!d.pillaged || rules.id == STOCK_RULESET_ID && d.naval_access_while_pillaged)
+                && (!d.pillaged || d.naval_access_while_pillaged)
         })
         || p.wonder
             .as_ref()
@@ -137,9 +136,6 @@ pub fn naval_access(rules: &Ruleset, game: &Game, plot: PlotId) -> bool {
         return false;
     };
     if let Some(city) = tile.city {
-        if rules.id != STOCK_RULESET_ID {
-            return true;
-        }
         return game.cities.get(city).is_some_and(|city| {
             city.plot == plot
                 && city
@@ -188,8 +184,7 @@ fn mark_neighbor_city_access(game: &mut Game, plot: PlotId) {
 }
 
 pub(crate) fn district_completed(rules: &Ruleset, game: &mut Game, district: DistrictId) {
-    if rules.id == STOCK_RULESET_ID
-        && let Some(district) = game.districts.get(district)
+    if let Some(district) = game.districts.get(district)
         && is_canal(rules, district.kind)
     {
         mark_neighbor_city_access(game, district.plot);
@@ -389,8 +384,7 @@ pub(crate) fn validate_state(rules: &Ruleset, game: &Game) -> Result<(), String>
     let geometry = game.board.geometry();
     for (_, d) in game.districts.iter() {
         if d.naval_access_while_pillaged
-            && (rules.id != STOCK_RULESET_ID
-                || !d.pillaged
+            && (!d.pillaged
                 || !is_canal(rules, d.kind)
                 || !crate::production::district_completed(d))
         {

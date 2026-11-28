@@ -1,7 +1,6 @@
 use super::{Command, UnitTactics, has, military};
 use crate::{
     MovementPoints,
-    content::STOCK_RULESET_ID,
     ids::{PlayerId, PlotId, UnitId},
     model::{Game, StandingOrder, Unit},
     rules::{Domain, Ruleset, UnitClass},
@@ -373,8 +372,7 @@ impl Plan {
                 return linked(game, unit).then(|| {
                     Self(Order::Unlink {
                         unit,
-                        clear_orders: (rules.id != STOCK_RULESET_ID)
-                            .then(|| participants(game, unit).collect()),
+                        clear_orders: None,
                     })
                 });
             }
@@ -460,8 +458,8 @@ impl EscortGroup<'_> {
             }
         }
         match provider {
-            Some(provider) if rules.id == STOCK_RULESET_ID => slowest.max(provider),
-            Some(provider) => provider,
+            Some(provider) => slowest.max(provider),
+
             None => slowest,
         }
     }
@@ -517,50 +515,9 @@ fn set_movement_mark(game: &mut Game, id: UnitId, moved: bool) {
     }
 }
 
-pub(crate) fn mark_movement(rules: &Ruleset, game: &mut Game, id: UnitId) {
-    if rules.id == STOCK_RULESET_ID {
+pub(crate) fn mark_movement(_rules: &Ruleset, game: &mut Game, id: UnitId) {
+    {
         set_movement_mark(game, group(game, id).map_or(id, |group| group.anchor), true);
-    }
-}
-
-fn movement_provider(rules: &Ruleset, game: &Game, group: EscortGroup<'_>) -> Option<UnitId> {
-    group
-        .members()
-        .filter(|&id| lends_movement(rules, game, id))
-        .max_by_key(|&id| {
-            (
-                crate::query::unescorted_unit_stats(rules, game, id)
-                    .unwrap()
-                    .movement,
-                id,
-            )
-        })
-}
-
-/// Lend the provider's remaining allowance. An existing formation spends its
-/// previous member budgets even when a new companion joins.
-fn lend_movement(rules: &Ruleset, game: &mut Game, id: UnitId, only: Option<UnitId>) {
-    let Some(group) = active_group(rules, game, id) else {
-        return;
-    };
-    let Some(provider) = movement_provider(rules, game, group) else {
-        return;
-    };
-    let targets: Vec<_> = group
-        .members()
-        .filter(|&member| member != provider && only.is_none_or(|target| target == member))
-        .collect();
-    let source = game.units.get(provider).unwrap();
-    let remaining = source.movement;
-    let allowance = source.movement_start.unwrap_or_else(|| {
-        crate::query::unit_stats(rules, game, provider)
-            .unwrap()
-            .movement
-    });
-    for target in targets {
-        let unit = game.units.get_mut(target).unwrap();
-        unit.movement = remaining;
-        unit.movement_start = Some(allowance);
     }
 }
 
@@ -593,7 +550,7 @@ impl Link {
             target,
             members,
         } = self;
-        if rules.id == STOCK_RULESET_ID {
+        {
             let retained = group(game, incumbent);
             let stopped =
                 moved_into_zone_of_control(game, retained.map_or(selected, |group| group.anchor));
@@ -615,34 +572,10 @@ impl Link {
             set_zone_of_control_stop(game, anchor, stopped);
             return;
         }
-        let original = active_group(rules, game, incumbent);
-        let already_linked = original.is_some();
-        let original_provider = original.and_then(|group| movement_provider(rules, game, group));
-        let mut previous = crate::query::escort_allowances(rules, game, incumbent);
-        previous.extend(crate::query::escort_allowances(rules, game, newcomer));
-        for &member in &members {
-            game.units.get_mut(member).unwrap().standing_order = StandingOrder::None;
-        }
-        set_group(game, anchor, members);
-
-        let provider = active_group(rules, game, anchor)
-            .and_then(|group| movement_provider(rules, game, group));
-        match (already_linked, provider) {
-            (false, Some(_)) => lend_movement(rules, game, anchor, None),
-            (_, None) => crate::query::reconcile_escort_allowances(rules, game, previous),
-            (true, Some(provider)) if Some(provider) == original_provider => {
-                lend_movement(rules, game, anchor, Some(newcomer));
-            }
-            (true, Some(_)) => crate::query::reconcile_escort_allowances(rules, game, previous),
-        }
     }
 }
 
-pub(super) fn loan_after_promotion(rules: &Ruleset, game: &mut Game, id: UnitId) {
-    if rules.id != STOCK_RULESET_ID && game.units.get(id).is_some_and(|u| !u.movement.is_empty()) {
-        lend_movement(rules, game, id, None);
-    }
-}
+pub(super) fn loan_after_promotion(_rules: &Ruleset, _game: &mut Game, _id: UnitId) {}
 
 fn clear_member(game: &mut Game, id: UnitId) {
     let state = game.systems.tactics.units.get_mut(&id).unwrap();
@@ -655,9 +588,9 @@ fn clear_member(game: &mut Game, id: UnitId) {
 pub(crate) fn unlink(rules: &Ruleset, game: &mut Game, id: UnitId) {
     let Some(group) = group(game, id) else { return };
     let mut anchor = group.anchor;
-    let stock = rules.id == STOCK_RULESET_ID;
-    let moved = stock && group.has_moved(rules, game);
-    let stopped = stock && moved_into_zone_of_control(game, id);
+
+    let moved = group.has_moved(rules, game);
+    let stopped = moved_into_zone_of_control(game, id);
     let remaining: Vec<_> = group
         .ordered_members()
         .filter(|&member| member != id)

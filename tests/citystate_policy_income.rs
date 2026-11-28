@@ -698,8 +698,6 @@ fn large_counts_and_rates_saturate_without_wrapping() {
         query::player_recurring_culture(&s.rules, &s.game, A),
         (i64::from(i32::MAX) * 100 / 256) as i32
     );
-    Arc::make_mut(&mut s.rules).id = "authored-large-national-rates".into();
-    s.game.ruleset_id = s.rules.id.clone();
     assert_eq!(
         query::player_recurring_culture(&s.rules, &s.game, A),
         i32::MAX
@@ -756,8 +754,6 @@ fn authored_installment_budget_rechecks_policy_income_on_consent() {
     cs(&mut s, 3);
     select(&mut s, &["raj", "merchant_confederation"]);
     let rules = Arc::make_mut(&mut s.rules);
-    rules.id = "authored-policy-installment-budget".into();
-    s.game.ruleset_id = rules.id.clone();
     let payer = s.game.players.get_mut(A).unwrap();
     payer.gold.set_cents(3000);
     payer.met.insert(partner);

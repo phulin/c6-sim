@@ -380,8 +380,8 @@ fn stock_plot_melee_does_not_rank_a_concealed_contact_from_last_seen_intelligenc
 }
 
 #[test]
-fn stock_plot_targets_require_valid_range_and_reject_authored_rules() {
-    let (mut sim, attacker, target) = arena("immortal", 1);
+fn plot_attacks_reject_invalid_locations_and_allow_valid_occupied_plots() {
+    let (sim, attacker, target) = arena("immortal", 1);
     let actor = PlayerId(0);
     let plot = sim.game.units.get(target).unwrap().plot;
     let ranged = plot_attack(attacker, AttackMode::Ranged, plot);
@@ -396,11 +396,10 @@ fn stock_plot_targets_require_valid_range_and_reject_authored_rules() {
         assert!(!sim.player_view().unwrap().allows(&invalid).unwrap());
         assert!(sim.validate(actor, &invalid).is_err());
     }
-    Arc::make_mut(&mut sim.rules).id = "authored".into();
     for mode in [AttackMode::Melee, AttackMode::Ranged] {
-        let invalid = plot_attack(attacker, mode, plot);
-        assert!(!sim.player_view().unwrap().allows(&invalid).unwrap());
-        assert!(sim.validate(actor, &invalid).is_err());
+        let valid = plot_attack(attacker, mode, plot);
+        assert!(sim.player_view().unwrap().allows(&valid).unwrap());
+        assert!(sim.validate(actor, &valid).is_ok());
         assert!(
             sim.validate(actor, &command(attacker, target, mode))
                 .is_ok()
@@ -631,8 +630,6 @@ fn stale_ranged_sight_stays_unconfirmed_and_hidden_obstructions_do_not_filter_it
 #[test]
 fn a_concealed_guard_or_its_last_sighting_cannot_filter_the_borrowed_choices() {
     let (mut concealed, attacker, support) = arena("archer", 2);
-    Arc::make_mut(&mut concealed.rules).id = "authored".into();
-    concealed.game.ruleset_id = concealed.rules.id.clone();
     let plot = concealed.game.units.get(support).unwrap().plot;
     concealed.game.units.get_mut(support).unwrap().kind = "battering_ram".into();
     let guard = unit(&concealed.rules, &mut concealed.game, 1, "scout", plot);
@@ -1218,7 +1215,7 @@ fn civilian_capture_respects_movement_permission_after_an_extra_attack() {
 }
 
 #[test]
-fn stock_attack_allowance_adds_bonuses_and_authored_allowance_caps_them() {
+fn attack_allowance_combines_expert_marksman_and_elite_guard() {
     let (mut sim, attacker, _) = arena("archer", 1);
     sim.game
         .units
@@ -1227,8 +1224,6 @@ fn stock_attack_allowance_adds_bonuses_and_authored_allowance_caps_them() {
         .promotions
         .extend(["expert_marksman".into(), "elite_guard".into()]);
     assert_eq!(tactics::attacks_per_turn(&sim.game, attacker), 3);
-    sim.game.ruleset_id = "authored".into();
-    assert_eq!(tactics::attacks_per_turn(&sim.game, attacker), 2);
 }
 
 #[test]

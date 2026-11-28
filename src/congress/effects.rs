@@ -121,23 +121,21 @@ pub fn trade_allowed(game: &Game, a: PlayerId, b: PlayerId) -> bool {
 }
 
 pub(super) fn trade_policy_applies(game: &Game, a: PlayerId, b: PlayerId) -> bool {
-    game.ruleset_id != crate::content::STOCK_RULESET_ID
-        || [a, b].into_iter().all(|id| {
-            game.players
-                .get(id)
-                .is_some_and(|player| player.kind == PlayerKind::Major)
-        })
+    [a, b].into_iter().all(|id| {
+        game.players
+            .get(id)
+            .is_some_and(|player| player.kind == PlayerKind::Major)
+    })
 }
 pub fn luxury_amenity_delta(game: &Game, resource: &str, count: i32) -> i32 {
-    let stock = game.ruleset_id == crate::content::STOCK_RULESET_ID;
     active(game, Resolution::LuxuryPolicy)
         .filter(|e| matches!(&e.target,Target::Resource(r) if r==resource))
         .map(|e| {
             if e.side == Side::A {
                 let delta = count.saturating_sub(1);
-                if stock { delta } else { delta.max(0) }
+                delta
             } else {
-                -i32::from(stock || count > 0)
+                -i32::from(true)
             }
         })
         .fold(0i32, i32::saturating_add)

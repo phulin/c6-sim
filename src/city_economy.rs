@@ -19,7 +19,6 @@ use std::collections::{BTreeMap, BTreeSet};
 
 pub(crate) use assignments::{
     CityJobs, add_citizen_yields, assigned_specialists, population_changed, stock_city_plots,
-    uses_stored_workforce,
 };
 pub use assignments::{assign_citizens, citizen_tiles, specialist_yields};
 pub use reconciliation::reconcile;
@@ -375,10 +374,6 @@ fn local_plots(geometry: crate::hex::HexGeometry, center: PlotId, radius: u32) -
 
 const TILE_SWAP_RADIUS: u32 = 3;
 
-fn uses_stock_tile_swaps(rules: &Ruleset) -> bool {
-    rules.id == crate::content::STOCK_RULESET_ID
-}
-
 /// Older territory can contain overlaps without identifying the owning city.
 fn unique_territory_city(game: &Game, actor: PlayerId, plot: PlotId) -> Option<CityId> {
     let mut owners = game
@@ -405,7 +400,6 @@ fn validate_tile_swap(
     requested_donor: Option<CityId>,
     observer: Option<&Player>,
 ) -> Result<CityId, &'static str> {
-    let stock = uses_stock_tile_swaps(rules);
     let actor = receiver.owner;
     if receiver.territory.contains(&plot) {
         return Err("tile must belong to the other city");
@@ -426,16 +420,13 @@ fn validate_tile_swap(
         .filter(|donor| requested_donor.is_none_or(|id| id == *donor))
         .ok_or("tile must belong exclusively to the source city")?;
     let donor = game.cities.get(from_city).unwrap();
-    if stock && game.systems.pending_captures.contains_key(&from_city) {
+    if game.systems.pending_captures.contains_key(&from_city) {
         return Err("cannot swap a tile from a city awaiting a capture decision");
     }
     if donor.occupied {
         return Err("cannot swap a tile from an occupied city");
     }
-    if !stock && game.board.distance(donor.plot, plot).is_none_or(|d| d <= 1) {
-        return Err("cannot swap a City Center or its first-ring tiles");
-    }
-    let protected = if stock {
+    let protected = {
         tile.city.is_some()
             || tile.district.is_some()
             || tile.wonder.is_some()
@@ -449,8 +440,6 @@ fn validate_tile_swap(
                     || (game.systems.culture.corporations.enabled
                         && matches!(kind, "industry" | "corporation"))
             })
-    } else {
-        crate::lifecycle::plot_anchors_city(game, plot, tile)
     };
     if protected {
         return Err("cannot swap a protected tile or construction site");
@@ -461,8 +450,7 @@ fn validate_tile_swap(
         let Some(adjacent) = game.board.get(neighbor) else {
             continue;
         };
-        if stock
-            && observer.is_none_or(|player| player.visible.contains(&neighbor))
+        if observer.is_none_or(|player| player.visible.contains(&neighbor))
             && adjacent.city.is_some_and(|center| center != city)
         {
             return Err("tile borders another City Center");
@@ -471,7 +459,7 @@ fn validate_tile_swap(
             && receiver.territory.contains(&neighbor)
             && adjacent.owner == Some(actor)
         {
-            borders_receiver = !stock || unique_territory_city(game, actor, neighbor) == Some(city);
+            borders_receiver = unique_territory_city(game, actor, neighbor) == Some(city);
         }
     }
     if !borders_receiver {
@@ -541,7 +529,7 @@ fn specialist_limit(
 }
 
 fn validate_focus_change(
-    rules: &Ruleset,
+    _rules: &Ruleset,
     city: &City,
     focus: CitizenFocus,
 ) -> Result<(), &'static str> {
@@ -549,9 +537,6 @@ fn validate_focus_change(
         return Err("focus unchanged");
     }
     if matches!(focus, CitizenFocus::Preferences(_)) {
-        if !uses_stored_workforce(rules) {
-            return Err("independent citizen yield preferences require stock rules");
-        }
         if !CitizenFocus::YIELD_PRESETS
             .into_iter()
             .any(|(channel, _)| city.focus.cycle(channel) == focus)
@@ -715,21 +700,16 @@ impl Plan {
                     .unwrap()
                     .territory
                     .remove(&plot);
-                let stock = uses_stock_tile_swaps(rules);
-                if stock {
+
+                {
                     annex_plot(rules, game, city, plot, &mut events);
                     assign_citizens(rules, game, city);
-                } else {
-                    game.cities.get_mut(city).unwrap().territory.insert(plot);
                 }
                 if has_renewable {
                     crate::environment::refresh_city_free_power(rules, game, from_city);
-                    if !stock {
-                        crate::environment::refresh_city_free_power(rules, game, city);
-                    }
                 }
                 assign_citizens(rules, game, from_city);
-                if stock {
+                {
                     return events;
                 }
             }
@@ -762,7 +742,7 @@ pub(crate) fn annex_plot(
     events: &mut Vec<String>,
 ) {
     let (owner, unowned) = annex_claim(rules, game, city, plot);
-    if rules.id == crate::content::STOCK_RULESET_ID {
+    {
         relocate(rules, game, AccessLoss::PlotAnnexation(plot), events);
     }
     events.extend(activate_claim(rules, game, city, plot, owner, unowned));
@@ -788,13 +768,13 @@ pub(crate) fn claim_founding_plot(
     events.extend(activate_claim(rules, game, city, plot, owner, unowned));
 }
 
-fn claim_plot(rules: &Ruleset, game: &mut Game, city: CityId, plot: PlotId) -> (PlayerId, bool) {
+fn claim_plot(_rules: &Ruleset, game: &mut Game, city: CityId, plot: PlotId) -> (PlayerId, bool) {
     let c = game.cities.get_mut(city).unwrap();
     c.territory.insert(plot);
     let owner = c.owner;
     let unowned = game.board.get(plot).unwrap().owner.is_none();
     crate::lifecycle::set_plot_owner(game, plot, Some(owner));
-    if rules.id == crate::content::STOCK_RULESET_ID {
+    {
         clear_border_nomination(game, city);
     }
     (owner, unowned)
@@ -803,8 +783,7 @@ fn claim_plot(rules: &Ruleset, game: &mut Game, city: CityId, plot: PlotId) -> (
 fn annex_claim(rules: &Ruleset, game: &mut Game, city: CityId, plot: PlotId) -> (PlayerId, bool) {
     let (owner, unowned) = claim_plot(rules, game, city, plot);
     // All installed base Gathering Storm improvements are capturable on annexation.
-    if rules.id == crate::content::STOCK_RULESET_ID
-        && game.board.get(plot).unwrap().improvement.is_some()
+    if game.board.get(plot).unwrap().improvement.is_some()
         && game.improvement_owner(plot) != Some(owner)
         && let Some(improvement) = improvement_ownership::remove_with_callbacks(rules, game, plot)
         && rules.improvements.contains_key(improvement.kind.as_str())
@@ -856,9 +835,6 @@ pub(crate) fn collect_claim_reward(
 }
 /// Builder actions can refresh the city that can work the changed plot.
 pub(crate) fn builder_plot_changed(rules: &Ruleset, game: &mut Game, plot: PlotId) {
-    if !uses_stored_workforce(rules) {
-        return;
-    }
     crate::resources::note_luxury_plot_change(game, plot);
     crate::resources::reconcile_luxury_amenities(rules, game);
     let owner = game.board.get(plot).and_then(|tile| tile.owner);
@@ -882,39 +858,6 @@ pub fn specialist_slots(rules: &Ruleset, game: &Game, district: DistrictId) -> u
 
 pub fn specialist_slots_for_district(rules: &Ruleset, district: &District) -> u32 {
     specialists::jobs(rules, district).0
-}
-
-pub(crate) fn population_yields(population: u32) -> Yields {
-    // The first citizen in each group of five contributes 20 Culture, the
-    // fifth contributes 40, and the others contribute 30, all in hundredths.
-    let culture_adjustment = if population.is_multiple_of(5) { 0 } else { 10 };
-    let population = i64::from(population);
-    Yields {
-        science: (population * 50).min(i64::from(i32::MAX)) as i32,
-        culture: (population * 30 - culture_adjustment).min(i64::from(i32::MAX)) as i32,
-        ..Yields::ZERO
-    }
-}
-
-fn authored_focus_score(focus: CitizenFocus, y: Yields) -> i64 {
-    let food = i64::from(y.food);
-    let production = i64::from(y.production);
-    match focus {
-        CitizenFocus::Balanced | CitizenFocus::Preferences(_) => {
-            food * 3
-                + production * 3
-                + i64::from(y.gold)
-                + i64::from(y.science) * 2
-                + i64::from(y.culture) * 2
-                + i64::from(y.faith)
-        }
-        CitizenFocus::Food => food * 10 + production,
-        CitizenFocus::Production => production * 10 + food,
-        CitizenFocus::Gold => i64::from(y.gold) * 10 + food,
-        CitizenFocus::Science => i64::from(y.science) * 10 + food,
-        CitizenFocus::Culture => i64::from(y.culture) * 10 + food,
-        CitizenFocus::Faith => i64::from(y.faith) * 10 + food,
-    }
 }
 
 /// Happiness is derived from the city's Amenity balance under Gathering Storm rules.
@@ -1117,7 +1060,7 @@ pub(crate) fn settle_stock_city_state_growth_focus(
     actor: PlayerId,
 ) {
     let player = game.players.get(actor).expect("settling player exists");
-    if !uses_stored_workforce(rules) || player.kind != PlayerKind::CityState {
+    if player.kind != PlayerKind::CityState {
         return;
     }
     for city in player.cities.clone() {
@@ -1161,9 +1104,6 @@ pub fn advance_growth(
         city,
         FoodBalance::new(c.population, food_yield),
     );
-    if !uses_stored_workforce(rules) {
-        assign_citizens(rules, game, city);
-    }
     events
 }
 
@@ -1196,9 +1136,6 @@ pub(crate) fn credit_harvest_food(
         city,
         FoodBank::from_hundredths(amount).raw_q8(),
     );
-    if !uses_stored_workforce(rules) {
-        assign_citizens(rules, game, city);
-    }
     events
 }
 
@@ -1235,7 +1172,7 @@ fn credit_food(rules: &Ruleset, game: &mut Game, city: CityId, amount_q8: i32) -
     } else {
         bank
     });
-    if uses_stored_workforce(rules) {
+    {
         population_changed(rules, game, city, previous);
     }
     events
@@ -1263,33 +1200,24 @@ pub fn border_culture_threshold_for_game(game: &Game, culture_tiles: u32) -> i32
 
 /// Read the saved stock Culture border nomination or preview an authored border pick.
 /// A stock nomination can remain saved after another city acquires the plot.
-pub fn next_border_tile(rules: &Ruleset, game: &Game, city: CityId) -> Option<PlotId> {
-    if rules.id == crate::content::STOCK_RULESET_ID {
+pub fn next_border_tile(_rules: &Ruleset, game: &Game, city: CityId) -> Option<PlotId> {
+    {
         game.cities.get(city)?;
         return city_state(game, city)?
             .next_border_tile
             .filter(|&plot| game.board.get(plot).is_some());
     }
-    select_border_tile(
-        rules,
-        &border_tile_choices(rules, game, city),
-        &mut game.rng.gameplay.clone(),
-    )
 }
 
 fn select_border_tile(
-    rules: &Ruleset,
+    _rules: &Ruleset,
     choices: &[PlotId],
     rng: &mut crate::rng::Rng,
 ) -> Option<PlotId> {
     if choices.is_empty() {
         return None;
     }
-    let index = if rules.id == crate::content::STOCK_RULESET_ID {
-        rng.native_below(choices.len() as u16)
-    } else {
-        rng.below(choices.len() as u32)?
-    } as usize;
+    let index = { rng.native_below(choices.len() as u16) } as usize;
     Some(choices[index])
 }
 
@@ -1302,45 +1230,9 @@ fn border_tile_choices(rules: &Ruleset, game: &Game, city: CityId) -> Vec<PlotId
     let Some(c) = game.cities.get(city) else {
         return Vec::new();
     };
-    if rules.id == crate::content::STOCK_RULESET_ID {
+    {
         return stock_border_tile_choices(rules, game, c);
     }
-    let mut neighbors = [PlotId(0); 6];
-    let mut frontier = BTreeSet::new();
-    for &source in &c.territory {
-        if !game
-            .board
-            .get(source)
-            .is_some_and(|tile| tile.owner == Some(c.owner))
-        {
-            continue;
-        }
-        frontier.extend(game.board.neighbors_into(source, &mut neighbors));
-    }
-    let mut best_score = i64::MAX;
-    let mut choices = Vec::new();
-    for plot in frontier {
-        let Some(tile) = unclaimed_border_plot(game, plot) else {
-            continue;
-        };
-        let Some(distance) = game
-            .board
-            .distance(c.plot, plot)
-            .filter(|d| (1..=5).contains(d))
-        else {
-            continue;
-        };
-        let adjacent = game.board.neighbors_into(plot, &mut neighbors);
-        let score = border_tile_score(rules, game, c, plot, tile, distance, adjacent, false);
-        if score < best_score {
-            best_score = score;
-            choices.clear();
-        }
-        if score == best_score {
-            choices.push(plot);
-        }
-    }
-    choices
 }
 
 const STOCK_BORDER_RADIUS: i32 = 5;
@@ -1439,7 +1331,7 @@ fn stock_border_tile_choices(rules: &Ruleset, game: &Game, city: &City) -> Vec<P
             if !(1..=RADIUS as u32).contains(&distance) {
                 continue;
             }
-            let score = border_tile_score(rules, game, city, plot, tile, distance, adjacent, true);
+            let score = border_tile_score(rules, game, city, plot, tile, distance, adjacent);
             if score < best_score {
                 best_score = score;
                 choices.clear();
@@ -1460,7 +1352,6 @@ fn border_tile_score(
     tile: &Plot,
     distance: u32,
     neighbors: &[PlotId],
-    stock: bool,
 ) -> i64 {
     let resource_visible =
         |tile| crate::query::revealed_tile_resource(rules, game, city.owner, tile).is_some();
@@ -1473,9 +1364,8 @@ fn border_tile_score(
         score += 100 * i64::from(distance > 3);
     }
     let camp = game.world.camps.contains_key(&plot);
-    let improvement =
-        tile.improvement.is_some() || (stock && game.systems.npc.villages.contains(&plot));
-    score -= 5 * i64::from(improvement && !(stock && camp));
+    let improvement = tile.improvement.is_some() || (game.systems.npc.villages.contains(&plot));
+    score -= 5 * i64::from(improvement && !(camp));
     score += 100 * i64::from(camp);
     score -= 105 * i64::from(natural_wonder(plot));
     let mut nearby_wonder = false;
@@ -1487,16 +1377,14 @@ fn border_tile_score(
             score -= i64::from(wonder);
         }
         nearby_wonder |= wonder
-            && (!stock || adjacent.owner.is_none())
+            && (adjacent.owner.is_none())
             && game
                 .board
                 .distance(city.plot, neighbor)
-                .is_some_and(|d| d <= if stock { 3 } else { 4 });
+                .is_some_and(|d| d <= { 3 });
     }
     score -= i64::from(nearby_wonder);
-    let yields = if stock
-        && (tile.terrain == Terrain::Mountain || !crate::geography::passable(game, plot))
-    {
+    let yields = if tile.terrain == Terrain::Mountain || !crate::geography::passable(game, plot) {
         Yields::ZERO
     } else {
         crate::query::tile_yields_for_actor(rules, game, city.owner, plot)
@@ -1510,9 +1398,9 @@ fn border_tile_score(
         yields.faith,
     ]
     .into_iter()
-    .map(|amount| i64::from(if stock { amount / 100 } else { amount }))
+    .map(|amount| i64::from(amount / 100))
     .sum();
-    (if stock { score } else { score * 100 }) - yield_total
+    ({ score }) - yield_total
 }
 /// Free expansion shares ordinary culture-border placement and ownership hooks.
 /// It consumes no culture or purchase investment and does not advance their costs.
@@ -1526,7 +1414,7 @@ pub fn grant_border_tiles(rules: &Ruleset, game: &mut Game, city: CityId, count:
         activate_claim(rules, game, city, plot, owner, unowned);
         claimed = true;
     }
-    if claimed || !uses_stored_workforce(rules) {
+    if claimed {
         assign_citizens(rules, game, city);
     }
 }
@@ -1543,7 +1431,7 @@ pub fn advance_borders(
         city,
         BorderCulture::from_hundredths(culture_yield),
     );
-    if settlement.claimed_plot.is_some() || !uses_stored_workforce(rules) {
+    if settlement.claimed_plot.is_some() {
         assign_citizens(rules, game, city);
     }
     settlement.events
@@ -1570,18 +1458,18 @@ pub(crate) fn settle_borders(
     if !crate::congress::border_growth_allowed(game, owner) {
         return BorderSettlement::default();
     }
-    let stock = rules.id == crate::content::STOCK_RULESET_ID;
+
     let can_annex = match kind {
         PlayerKind::Major => true,
         PlayerKind::CityState => false,
-        PlayerKind::FreeCities | PlayerKind::Barbarian => !stock,
+        PlayerKind::FreeCities | PlayerKind::Barbarian => false,
     };
     let settlement = if can_annex && spend_border_culture(game, city, owner, culture_yield) {
-        annex_with_culture(rules, game, city, stock)
+        annex_with_culture(rules, game, city)
     } else {
         BorderSettlement::default()
     };
-    if stock {
+    {
         clear_border_nomination(game, city);
         let next = draw_border_tile(rules, game, city);
         game.systems
@@ -1620,14 +1508,9 @@ fn spend_border_culture(
     true
 }
 
-fn annex_with_culture(
-    rules: &Ruleset,
-    game: &mut Game,
-    city: CityId,
-    stock: bool,
-) -> BorderSettlement {
+fn annex_with_culture(rules: &Ruleset, game: &mut Game, city: CityId) -> BorderSettlement {
     // Ownership is the only eligibility check when using a prior nomination.
-    let cached = if stock {
+    let cached = {
         city_state(game, city)
             .and_then(|state| state.next_border_tile)
             .filter(|&plot| {
@@ -1635,8 +1518,6 @@ fn annex_with_culture(
                     .get(plot)
                     .is_some_and(|tile| tile.owner.is_none())
             })
-    } else {
-        None
     };
     let Some(plot) = cached.or_else(|| draw_border_tile(rules, game, city)) else {
         return BorderSettlement::default();
@@ -1696,10 +1577,7 @@ pub fn validate_state(rules: &Ruleset, game: &Game) -> Result<(), String> {
 
     for (id, c) in game.cities.iter() {
         let state = states.get(&id);
-        let workforce = c
-            .workforce
-            .as_ref()
-            .filter(|_| uses_stored_workforce(rules));
+        let workforce = c.workforce.as_ref().filter(|_| true);
         if let Some(s) = state {
             if s.next_border_tile
                 .is_some_and(|plot| game.board.get(plot).is_none())

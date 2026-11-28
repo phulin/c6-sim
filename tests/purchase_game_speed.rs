@@ -19,7 +19,6 @@ fn fixture() -> (Simulator, PlayerId, CityId) {
 
 fn fixture_with_city_states(city_states: u32) -> (Simulator, PlayerId, CityId) {
     let mut rules = Ruleset::stock();
-    rules.id = "authored_purchase_speed".into();
     rules.units.get_mut("scout").unwrap().gold_cost = 6_001;
     rules.units.get_mut("scout").unwrap().faith_cost = 3_001;
     rules.buildings.get_mut("market").unwrap().gold_cost = 12_001;

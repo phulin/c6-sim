@@ -1,6 +1,5 @@
 //! Directed stock War Score used by City-State City Assault.
 use crate::{
-    content::STOCK_RULESET_ID,
     fortifications::{self, FortifiedSite},
     ids::{CityId, PlayerId, UnitId},
     model::{Game, PlayerKind, Unit},
@@ -53,7 +52,7 @@ impl CityStateAssaultWarScore {
 }
 
 pub(crate) fn on_war_declared(game: &mut Game, actor: PlayerId, target: PlayerId) {
-    if game.ruleset_id == STOCK_RULESET_ID {
+    {
         let scores = &mut game.systems.npc.city_state_assault_war_score;
         scores.clear(actor, target);
         scores.clear(target, actor);
@@ -61,8 +60,8 @@ pub(crate) fn on_war_declared(game: &mut Game, actor: PlayerId, target: PlayerId
 }
 
 /// Called once during a qualifying Targets activation for the acting player.
-pub(crate) fn decay_at_targets_activation(rules: &Ruleset, game: &mut Game, actor: PlayerId) {
-    if rules.id != STOCK_RULESET_ID || !game.players.get(actor).is_some_and(|player| player.alive) {
+pub(crate) fn decay_at_targets_activation(_rules: &Ruleset, game: &mut Game, actor: PlayerId) {
+    if !game.players.get(actor).is_some_and(|player| player.alive) {
         return;
     }
     let Some(mut scores) = game

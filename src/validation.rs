@@ -27,10 +27,6 @@ pub fn validate_game(rules: &Ruleset, game: &Game) -> Result<(), String> {
         game.max_religions != Some(0),
         "religion limit must be positive",
     )?;
-    require(
-        !rules.id.is_empty() && game.ruleset_id == rules.id,
-        "ruleset identity mismatch",
-    )?;
     validate_rules(rules)?;
     crate::research::layout::validate(rules, game)?;
     validate_board(rules, game)?;
@@ -41,34 +37,28 @@ pub fn validate_game(rules: &Ruleset, game: &Game) -> Result<(), String> {
     validate_players(rules, game)?;
     require(
         game.flow.revived_players.iter().all(|&id| {
-            rules.id == crate::content::STOCK_RULESET_ID
-                && game
-                    .players
-                    .get(id)
-                    .is_some_and(|p| matches!(p.kind, PlayerKind::Major | PlayerKind::CityState))
+            game.players
+                .get(id)
+                .is_some_and(|p| matches!(p.kind, PlayerKind::Major | PlayerKind::CityState))
         }),
         "invalid revived player activation state",
     )?;
     require(
-        (!game.units.tracks_stock_owner_unit_ids() || rules.id == crate::content::STOCK_RULESET_ID)
-            && game
-                .units
-                .owner_rosters_valid(|owner| game.players.contains(owner)),
+        game.units
+            .owner_rosters_valid(|owner| game.players.contains(owner)),
         "invalid owner-local unit roster",
     )?;
     for owner in game.players.ids() {
         for (id, unit) in game.units.owner_roster(owner) {
             match unit {
                 OwnerRosterUnit::Placed(unit, Some(_)) => require(
-                    rules.id == crate::content::STOCK_RULESET_ID
-                        && rules.units.contains_key(unit.kind.as_str())
+                    rules.units.contains_key(unit.kind.as_str())
                         && game.board.get(unit.plot).is_some(),
                     "invalid held owner-local unit",
                 )?,
                 OwnerRosterUnit::Unplaced(unit, held) => {
                     let kind = unit.kind.as_str();
-                    let aircraft = rules.id == crate::content::STOCK_RULESET_ID
-                        && unit.formation == UnitFormation::Single
+                    let aircraft = unit.formation == UnitFormation::Single
                         && rules
                             .units
                             .get(kind)
@@ -79,8 +69,7 @@ pub fn validate_game(rules: &Ruleset, game: &Game) -> Result<(), String> {
                         && unit.readiness.is_some()
                         && (held || game.systems.air.aircraft.contains_key(&id));
                     let valid = if unit.religion.is_some() {
-                        rules.id == crate::content::STOCK_RULESET_ID
-                            && (crate::religion::religious_kind(kind) || kind == "warrior_monk")
+                        (crate::religion::religious_kind(kind) || kind == "warrior_monk")
                             && unit.formation == UnitFormation::Single
                             && rules.units.contains_key(kind)
                     } else {
@@ -369,10 +358,8 @@ fn validate_plot_keys(rules: &Ruleset, plot: &Plot) -> Result<(), String> {
     }
     Ok(())
 }
-fn has_historical_stock_winner(rules: &Ruleset, game: &Game) -> bool {
-    game.phase == Phase::Finished
-        && rules.id == crate::content::STOCK_RULESET_ID
-        && game.world.winner.is_some()
+fn has_historical_stock_winner(_rules: &Ruleset, game: &Game) -> bool {
+    game.phase == Phase::Finished && game.world.winner.is_some()
 }
 
 fn validate_players(rules: &Ruleset, game: &Game) -> Result<(), String> {
@@ -512,8 +499,7 @@ fn validate_players(rules: &Ruleset, game: &Game) -> Result<(), String> {
             )?;
         }
         require(
-            (rules.id == crate::content::STOCK_RULESET_ID || p.faith.can_afford(0))
-                && p.resources.values().all(|n| *n >= 0)
+            p.resources.values().all(|n| *n >= 0)
                 && p.great_people_points.values().all(|n| *n >= 0),
             "negative player progress or stock",
         )?;
@@ -549,12 +535,11 @@ fn validate_entities(rules: &Ruleset, game: &Game) -> Result<(), String> {
             c.capture_grievance_penalties
                 .as_ref()
                 .is_none_or(|penalties| {
-                    rules.id == crate::content::STOCK_RULESET_ID
-                        && penalties.keys().all(|&observer| {
-                            game.players
-                                .get(observer)
-                                .is_some_and(|player| player.kind == PlayerKind::Major)
-                        })
+                    penalties.keys().all(|&observer| {
+                        game.players
+                            .get(observer)
+                            .is_some_and(|player| player.kind == PlayerKind::Major)
+                    })
                 }),
             "invalid city capture Grievances observer",
         )?;
@@ -600,8 +585,7 @@ fn validate_entities(rules: &Ruleset, game: &Game) -> Result<(), String> {
             )?;
         }
         require(
-            (crate::city_economy::uses_stored_workforce(rules) && c.workforce.is_some())
-                || c.worked_plots.len() <= c.population as usize,
+            (c.workforce.is_some()) || c.worked_plots.len() <= c.population as usize,
             "more worked plots than citizens",
         )?;
         for &plot in &c.worked_plots {
@@ -687,9 +671,7 @@ fn validate_entities(rules: &Ruleset, game: &Game) -> Result<(), String> {
             && if crate::district_pricing::uses_late_start_prices(game.world.start_era) {
                 d.construction_cost == crate::district_pricing::LATE_START_CONSTRUCTION_COST
             } else {
-                crate::district_pricing::uses_stock_prices(rules)
-                    && d.construction_cost > 0
-                    && d.construction_cost % 100 == 0
+                d.construction_cost > 0 && d.construction_cost % 100 == 0
             };
         require(
             !d.construction_cost_is_fixed || valid_fixed_cost,
@@ -1677,14 +1659,6 @@ fn validate_requirements(rules: &Ruleset, r: &Requirements) -> Result<(), String
 }
 fn validate_rules(rules: &Ruleset) -> Result<(), String> {
     crate::unit_economy::validate_registry(rules)?;
-    require(
-        rules.political_configuration_pricing.base_gold >= 0
-            && rules
-                .political_configuration_pricing
-                .per_completed_civic_gold
-                >= 0,
-        "negative political configuration pricing",
-    )?;
     require(
         rules.units.contains_key("settler")
             && rules.units.contains_key("warrior")

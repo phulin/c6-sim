@@ -23,7 +23,6 @@ fn fixture() -> (Simulator, CityId, UnitId, PlotId) {
 
 fn authored_lease_fixture() -> (Simulator, CityId, UnitId, PlotId) {
     let mut rules = Ruleset::stock();
-    rules.id = "authored-luxury-cancellation".into();
     fixture_with_rules(rules)
 }
 

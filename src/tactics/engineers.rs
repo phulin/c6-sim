@@ -1,6 +1,6 @@
 use super::*;
 use crate::model::DistrictKind;
-use crate::{RouteTier, content::STOCK_RULESET_ID, environment::FIRST_RAILROAD_KEY};
+use crate::{RouteTier, environment::FIRST_RAILROAD_KEY};
 use std::collections::VecDeque;
 
 pub(super) fn airstrip_site(tile: &Plot, actor: PlayerId) -> bool {
@@ -51,8 +51,8 @@ impl RailroadCost {
     }
 }
 
-fn is_stock_route(rules: &Ruleset, work: &EngineerWork) -> bool {
-    rules.id == STOCK_RULESET_ID && matches!(work, EngineerWork::Road | EngineerWork::Railroad)
+fn is_stock_route(_rules: &Ruleset, work: &EngineerWork) -> bool {
+    matches!(work, EngineerWork::Road | EngineerWork::Railroad)
 }
 
 fn route_work(tier: RouteTier) -> EngineerWork {
@@ -466,7 +466,7 @@ impl Plan {
             charge_cost,
             effect,
         } = self;
-        let stock_route = rules.id == STOCK_RULESET_ID && matches!(effect, Effect::Route { .. });
+        let stock_route = matches!(effect, Effect::Route { .. });
         match &effect {
             Effect::Contribute { city, credit } => {
                 crate::production::add(rules, game, *city, *credit)

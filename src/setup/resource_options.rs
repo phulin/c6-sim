@@ -45,9 +45,8 @@ const SPARSE_CHANCE: u32 = 10;
 const STANDARD_CHANCE: u32 = 19;
 const ABUNDANT_CHANCE: u32 = 28;
 
-pub(super) fn stock_feature_blocks_deposit(rules: &Ruleset, feature: Option<Feature>) -> bool {
-    rules.id == crate::content::STOCK_RULESET_ID
-        && matches!(feature, Some(Feature::Oasis | Feature::Geothermal))
+pub(super) fn stock_feature_blocks_deposit(_rules: &Ruleset, feature: Option<Feature>) -> bool {
+    matches!(feature, Some(Feature::Oasis | Feature::Geothermal))
 }
 
 pub(super) struct ResourceDistribution {
@@ -123,8 +122,6 @@ mod tests {
     #[test]
     fn approximate_stock_distribution_skips_oases_and_geothermal_fissures() {
         let stock = Ruleset::stock();
-        let mut authored = stock.clone();
-        authored.id = "authored".into();
         let names = ResourceTypeNames::new(&stock);
         let seed = Rng::new(2);
         assert!(seed.clone().below(100).unwrap() < STANDARD_CHANCE);
@@ -144,7 +141,8 @@ mod tests {
             assert!(plot.resource.is_none());
             assert_eq!(map, seed);
 
-            distribution.place(&mut plot, &authored, &names, &mut map);
+            plot.feature = None;
+            distribution.place(&mut plot, &stock, &names, &mut map);
             assert!(plot.resource.is_some());
         }
     }

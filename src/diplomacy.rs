@@ -1008,13 +1008,7 @@ fn finish_action(
     game: &mut Game,
     events: &mut Vec<String>,
 ) -> BTreeSet<(PlayerId, PlayerId)> {
-    let ended_wars = if rules.id == crate::content::STOCK_RULESET_ID {
-        settle_stock_suzerainty_change(rules, game, &BTreeSet::new(), events)
-    } else {
-        let ended_wars = align_city_state_wars(game);
-        advance_levies(rules, game);
-        ended_wars
-    };
+    let ended_wars = { settle_stock_suzerainty_change(rules, game, &BTreeSet::new(), events) };
     crate::resources::note_city_state_luxury_access(game);
     crate::resources::reconcile_luxury_amenities(rules, game);
     events.push("Diplomatic action completed".into());
@@ -1101,35 +1095,8 @@ fn settle_suzerainty_change(
     if lost.is_empty() {
         return;
     }
-    if rules.id == crate::content::STOCK_RULESET_ID {
+    {
         settle_stock_suzerainty_change(rules, game, &lost, events);
-    } else {
-        align_city_state_wars(game);
-        events.extend(advance_levies(rules, game));
-        expel_former_suzerains(rules, game, &lost, events);
-    }
-}
-
-/// Settle authored Amani assignments whose round deadline has arrived.
-pub(crate) fn establish_city_state_governors(
-    rules: &Ruleset,
-    game: &mut Game,
-    events: &mut Vec<String>,
-) {
-    let due = game.players.iter().filter_map(|(_, p)| {
-        let governor = p.governors.iter().find(|g| {
-            p.alive
-                && p.kind == PlayerKind::Major
-                && g.kind == GovernorKind::Amani
-                && g.established_turn == game.turn
-        })?;
-        Some(game.cities.get(governor.city?)?.owner)
-    });
-    let due: BTreeSet<_> = due.collect();
-    let previous = peaceful_suzerains(game, due.iter().copied(), game.turn.saturating_sub(1));
-    settle_suzerainty_change(rules, game, previous, events);
-    for host in due {
-        crate::environment::refresh_cardiff_power(rules, game, host);
     }
 }
 
@@ -1191,7 +1158,7 @@ pub(crate) fn neutralize_governors_of_kind(
         neutralize_assigned_governor(rules, game, actor, kind.into(), turns);
     }
     settle_suzerainty_change(rules, game, previous, events);
-    if rules.id == crate::content::STOCK_RULESET_ID {
+    {
         for host in hosts {
             crate::environment::refresh_cardiff_power(rules, game, host);
         }
@@ -1243,16 +1210,13 @@ pub(crate) fn settle_round_relations(rules: &Ruleset, game: &mut Game) -> Vec<St
     advance_envoy_influence(rules, game);
     align_city_state_wars(game);
     crate::resources::note_city_state_luxury_access(game);
-    if rules.id != crate::content::STOCK_RULESET_ID {
-        heal_moksha_units(game);
-    }
     events
 }
 
 pub(crate) fn settle_round_quests(rules: &Ruleset, game: &mut Game) -> Vec<String> {
     ensure_city_states(game);
     reconcile_great_person_quests(rules, game);
-    let stock = rules.id == crate::content::STOCK_RULESET_ID;
+
     let mut events = Vec::new();
     let quests: Vec<_> = game
         .systems
@@ -1263,7 +1227,7 @@ pub(crate) fn settle_round_quests(rules: &Ruleset, game: &mut Game) -> Vec<Strin
         .collect();
     for (cs, p, q) in quests {
         if crate::systems::is_at_war(game, p, cs)
-            || (stock && matches!(q, Quest::BoostTechnology(_) | Quest::BoostCivic(_)))
+            || (matches!(q, Quest::BoostTechnology(_) | Quest::BoostCivic(_)))
         {
             continue;
         }
@@ -1540,8 +1504,7 @@ pub fn validate_state(_rules: &Ruleset, game: &Game) -> Result<(), String> {
                 validate_governor_memory_city(game, actor, p, kind, city)?;
             }
             if let Some(establishment) = &g.stock_establishment {
-                if game.ruleset_id != crate::content::STOCK_RULESET_ID
-                    || !g.established_departures.is_empty()
+                if !g.established_departures.is_empty()
                     || g.city.is_some() && establishment.recovery_remaining > 0
                 {
                     return Err("invalid stock governor establishment".into());
@@ -1570,8 +1533,7 @@ pub fn validate_state(_rules: &Ruleset, game: &Game) -> Result<(), String> {
     }
     let state = &game.systems.diplomacy;
     for (&key, declaration) in &state.stock_alliance_declarations {
-        let valid = game.ruleset_id == crate::content::STOCK_RULESET_ID
-            && declaration.declared_turn() <= game.turn
+        let valid = declaration.declared_turn() <= game.turn
             && state.alliances.get(&key).is_some_and(|alliance| {
                 state
                     .offers
@@ -2050,8 +2012,7 @@ fn prepare_envoy_placement(
         EnvoyAward::Automatic(_) => 0,
         EnvoyAward::Liberation(count) => count,
     };
-    let direct =
-        rules.id == crate::content::STOCK_RULESET_ID && matches!(award, EnvoyAward::Liberation(_));
+    let direct = matches!(award, EnvoyAward::Liberation(_));
     if direct {
         return EnvoyPlacement {
             actor,
@@ -2131,18 +2092,16 @@ fn apply_envoy_placement(
         crate::systems::is_at_war(game, actor, former)
             && !crate::systems::is_at_war(game, former, city_state)
     });
-    let stock = rules.id == crate::content::STOCK_RULESET_ID;
-    let interrupted = interrupted_envoy_levy(game, city_state, enemy_controller, stock);
+
+    let interrupted = interrupted_envoy_levy(game, city_state, enemy_controller);
     let lost = displaced
         .filter(|_| previous_access)
         .map(|former| (city_state, former))
         .into_iter()
         .collect();
     let mut events = Vec::new();
-    if stock {
+    {
         settle_stock_suzerainty_change(rules, game, &lost, &mut events);
-    } else {
-        align_city_state_wars(game);
     }
     if let Some(former_suzerain) = aligned_war
         && !crate::systems::is_at_war(game, actor, city_state)
@@ -2155,9 +2114,6 @@ fn apply_envoy_placement(
                 former_suzerain,
             },
         );
-    }
-    if !stock {
-        advance_levies(rules, game);
     }
     if let Some((index, former_suzerain)) = interrupted
         && game.systems.diplomacy.levies[index].returned
@@ -2183,9 +2139,6 @@ fn apply_envoy_placement(
             .is_some_and(|c| c.owner == city_state)
     {
         crate::city_economy::grant_border_tiles(rules, game, capital, border_tiles);
-    }
-    if !stock {
-        expel_former_suzerains(rules, game, &lost, &mut events);
     }
     crate::environment::refresh_cardiff_power(rules, game, city_state);
     crate::resources::note_city_state_luxury_change(game, city_state);

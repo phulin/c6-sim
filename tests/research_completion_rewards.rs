@@ -311,9 +311,8 @@ fn older_snapshot_keeps_unspent_titles_without_inventing_spending_history() {
 }
 
 #[test]
-fn authored_rulesets_keep_uncapped_governor_title_rewards() {
+fn a_large_research_reward_respects_the_lifetime_governor_title_cap() {
     let mut rules = Ruleset::stock();
-    rules.id = "custom-rewards".into();
     rules
         .research_completion_rewards
         .civics
@@ -326,7 +325,7 @@ fn authored_rulesets_keep_uncapped_governor_title_rewards() {
     let player = game.players.get(ACTOR).unwrap();
     assert_eq!(
         (player.governor_titles, player.governor_titles_spent),
-        (50, None)
+        (48, Some(0))
     );
 }
 

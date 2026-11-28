@@ -212,7 +212,6 @@ fn stock_feature_removal_requires_unimproved_plot() {
         assert!(sim.execute(actor, cmd(builder)).is_err());
         assert_eq!(sim.snapshot_json().unwrap(), before);
 
-        Arc::make_mut(&mut sim.rules).id = "authored-feature-removal".into();
         sim.execute(actor, cmd(builder)).unwrap();
         let tile = sim.game.board.get(plot).unwrap();
         assert!(tile.feature.is_none());

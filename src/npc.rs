@@ -11,15 +11,15 @@ pub(crate) mod city_state_assault_attack_orders;
 pub(crate) mod city_state_assault_behavior;
 pub(crate) mod city_state_assault_evaluation;
 pub(crate) mod city_state_assault_geography;
+pub(crate) mod city_state_assault_knowledge;
 pub(crate) mod city_state_assault_luxury;
 pub(crate) mod city_state_assault_power;
 pub(crate) mod city_state_assault_recruitment;
 pub(crate) mod city_state_assault_roster;
 pub(crate) mod city_state_assault_strategics;
 pub(crate) mod city_state_assault_team;
-pub(crate) mod city_state_assault_valuation;
 pub(crate) mod city_state_assault_trade;
-pub(crate) mod city_state_assault_knowledge;
+pub(crate) mod city_state_assault_valuation;
 pub(crate) mod city_state_assault_war_score;
 pub(crate) mod city_state_defense;
 pub(crate) mod city_state_improvements;
@@ -42,15 +42,14 @@ use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, BTreeSet, VecDeque};
 
 pub(crate) use camps::{
-    begin_scout_activation, clear_camp, finish_scout_activation, on_unit_enter_at, seed_outposts,
-    seed_villages,
+    begin_scout_activation, clear_camp, finish_scout_activation, on_unit_enter_at, seed_villages,
 };
 pub use camps::{on_round, on_unit_enter, place_camp, remove_camp, seed_map};
 pub use city_state_assault::CityStateAssaults;
-pub use city_state_assault_luxury::CityStateAssaultEconomic;
-pub use city_state_assault_trade::CityStateTradeConnections;
 pub use city_state_assault_knowledge::CityStateAssaultKnowledge;
+pub use city_state_assault_luxury::CityStateAssaultEconomic;
 pub use city_state_assault_strategics::StrategicSnapshots;
+pub use city_state_assault_trade::CityStateTradeConnections;
 pub use city_state_assault_war_score::CityStateAssaultWarScore;
 pub use city_state_defense::CityStateDefenses;
 pub use city_state_threat::CityStateThreats;
@@ -177,7 +176,10 @@ pub struct State {
     #[serde(default, skip_serializing_if = "free_cities::Reinforcements::is_empty")]
     pub free_city_reinforcements: free_cities::Reinforcements,
     pub villages: BTreeSet<PlotId>,
-    #[serde(default, skip_serializing_if = "city_state_improvements::CityImprovements::is_empty")]
+    #[serde(
+        default,
+        skip_serializing_if = "city_state_improvements::CityImprovements::is_empty"
+    )]
     pub city_state_improvements: city_state_improvements::CityImprovements,
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub village_reward_receipts: BTreeMap<PlayerId, BTreeMap<RewardCategory, u32>>,
@@ -252,7 +254,7 @@ fn invalid_free_city_defenders(game: &Game) -> impl Iterator<Item = UnitId> + '_
         })
 }
 
-pub(crate) fn record_captive(rules: &Ruleset, game: &mut Game, captor: UnitId, captive: UnitId) {
+pub(crate) fn record_captive(_rules: &Ruleset, game: &mut Game, captor: UnitId, captive: UnitId) {
     let Some(unit) = game.units.get(captor) else {
         return;
     };
@@ -270,9 +272,6 @@ pub(crate) fn record_captive(rules: &Ruleset, game: &mut Game, captor: UnitId, c
         game.systems.npc.camp_history_index(outpost)
     });
     game.systems.npc.captives.insert(captive, tribe);
-    if rules.id != crate::content::STOCK_RULESET_ID {
-        game.units.get_mut(captor).unwrap().movement = crate::MovementPoints::ZERO;
-    }
 }
 
 pub(crate) enum CampMissionValidation {

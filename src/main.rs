@@ -28,7 +28,7 @@ Usage: c6-sim [--seed N] [--map-seed N] [--turns speed|N|none] [--width N] [--he
               [--city-state-picker none|KEYS] [--natural-wonder-picker none|KEYS]\n\
               [--victories all|none|TYPES]\n\
               [--monopolies-and-corporations]\n\
-              [--civilizations KEYS] [--leaders KEYS] [--profile gs|standard]\n\
+              [--civilizations KEYS] [--leaders KEYS]\n\
               [--list-civilizations] [--list-leaders]\n\
               [--games N] [--action-budget N] [--json] [--load FILE] [--save FILE] [--benchmark]\n\
 Major players use placeholder random policies; NPCs use simple deliberate strategies.\n\
@@ -222,19 +222,11 @@ fn parse() -> Result<Option<Args>, String> {
             "--monopolies-and-corporations" => out.config.monopolies_and_corporations = true,
             "--list-civilizations" => out.list_civilizations = true,
             "--list-leaders" => out.list_leaders = true,
-            "--civilizations"
-            | "--leaders"
-            | "--city-state-picker"
-            | "--natural-wonder-picker"
-            | "--profile" => {
+            "--civilizations" | "--leaders" | "--city-state-picker" | "--natural-wonder-picker" => {
                 let value = args
                     .next()
                     .ok_or_else(|| format!("missing value for {arg}"))?;
-                if arg == "--profile" {
-                    if !matches!(value.as_str(), "gs" | "standard") {
-                        return Err("--profile requires gs or standard (the same approximate stock profile)".into());
-                    }
-                } else {
+                {
                     let keys = if matches!(
                         arg.as_str(),
                         "--city-state-picker" | "--natural-wonder-picker"
@@ -502,7 +494,6 @@ fn selected_roster(
 #[derive(Serialize)]
 struct BatchSummary {
     model: &'static str,
-    ruleset: String,
     games: Vec<ArenaSummary>,
     total_actions: u64,
     total_turns: u64,
@@ -589,7 +580,6 @@ fn run() -> Result<(), String> {
     let total_turns = summaries.iter().map(|s| u64::from(s.turn)).sum();
     let batch = BatchSummary {
         model: "approximate; no native parity",
-        ruleset: rules.id.clone(),
         games: summaries,
         total_actions,
         total_turns,

@@ -1,7 +1,6 @@
 use super::{Game, Improvement, ImprovementKind};
 use crate::{
     civilization::{self, ContentKind},
-    content::STOCK_RULESET_ID,
     ids::{PlayerId, PlotId},
     rules::Ruleset,
 };
@@ -51,7 +50,7 @@ impl Game {
             kind: kind.clone(),
             pillaged: false,
         });
-        if self.ruleset_id == STOCK_RULESET_ID {
+        {
             if kind == "airstrip" {
                 self.systems.air.airstrip_owners.insert(plot, builder);
             }
@@ -68,9 +67,6 @@ impl Game {
 
     /// Record legacy ownership before the independently owned land changes hands.
     pub(crate) fn preserve_improvement_owner(&mut self, plot: PlotId) {
-        if self.ruleset_id != STOCK_RULESET_ID {
-            return;
-        }
         let Some(kind) = self
             .board
             .get(plot)

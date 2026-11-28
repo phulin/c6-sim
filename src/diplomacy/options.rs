@@ -163,9 +163,9 @@ impl PeerFacts<'_> {
             && proposed_offer_expiry(self.turn).is_ok()
     }
 
-    fn can_propose(&self, pending: bool, stock: bool) -> bool {
+    fn can_propose(&self, pending: bool) -> bool {
         proposed_offer_expiry(self.turn).is_ok()
-            && (self.kind == PlayerKind::Major || !stock && self.relation.at_war)
+            && (self.kind == PlayerKind::Major)
             && !pending
             && self.war_allows_peace_offer
     }
@@ -417,7 +417,6 @@ fn basic_deal_options(
     facts: &PeerFacts<'_>,
     speed_percent: u32,
     budget: Knowledge<TermsBudget>,
-    stock_ongoing_terms: bool,
 ) -> DealOptions {
     let duration = negotiated_deal_duration(speed_percent);
     let mut give = TermsOptions {
@@ -430,9 +429,7 @@ fn basic_deal_options(
     // The exact budget varies with duration; the broad scalar cap must not
     // silently remove feasible income-backed contracts from the factored domain.
     give.gold_per_turn.maximum = match &give.budget {
-        Knowledge::Known(budget) => budget
-            .gold_per_turn_limit
-            .map_or(Knowledge::Unknown, Knowledge::Known),
+        Knowledge::Known(budget) => Knowledge::Known(budget.gold_per_turn_limit.unwrap_or(0)),
         Knowledge::Unknown => Knowledge::Unknown,
     };
     let mut receive = TermsOptions {
@@ -465,7 +462,6 @@ fn basic_deal_options(
         give,
         receive,
         duration,
-        stock_ongoing_terms,
         peace_required,
     }
 }

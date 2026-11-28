@@ -194,10 +194,10 @@ pub(super) fn apply(
     strength: StormStrength,
 ) {
     let effects = StormEffects::for_storm(occurrence.kind, occurrence.severity);
-    let stock = rules.id == crate::content::STOCK_RULESET_ID;
+
     let mut aid_half_points = BTreeMap::<PlayerId, usize>::new();
-    let mut record = |owner, half_points, changed| {
-        if stock && half_points > 0 || !stock && changed {
+    let mut record = |owner, half_points, _changed| {
+        if half_points > 0 {
             *aid_half_points.entry(owner).or_default() += half_points;
         }
     };
@@ -232,9 +232,6 @@ pub(super) fn apply(
                     site.kill_civilians(rules, game, occurrence.kind, |owner| {
                         last_owner = Some(owner);
                         deaths += 1;
-                        if !stock {
-                            record(owner, 0, true);
-                        }
                     });
                     if let Some(owner) = last_owner {
                         record(owner, 2 * deaths, false);
@@ -249,12 +246,9 @@ pub(super) fn apply(
                         occurrence.kind,
                         domain,
                         min..min + 20,
-                        |owner, damaged, killed| {
+                        |owner, _damaged, killed| {
                             last_owner = Some(owner);
                             deaths += usize::from(killed);
-                            if !stock && damaged {
-                                record(owner, 0, true);
-                            }
                         },
                     );
                     if let Some(owner) = last_owner {
@@ -277,15 +271,10 @@ pub(super) fn apply(
             if property_damaged {
                 refresh_city_free_power(rules, game, city);
             }
-            if !crate::city_economy::uses_stored_workforce(rules)
-                && (property_damaged || population_changed)
-            {
-                crate::city_economy::assign_citizens(rules, game, city);
-            }
         }
     }
     for (victim, half_points) in aid_half_points {
-        if !stock || half_points >= 8 {
+        if half_points >= 8 {
             crate::congress::disaster(game, victim);
         }
     }
@@ -430,10 +419,8 @@ impl DisasterPlot {
         }
         let old_population = city.population;
         city.population -= 1;
-        if crate::city_economy::uses_stored_workforce(rules) {
+        {
             crate::city_economy::population_changed(rules, game, id, old_population);
-        } else {
-            crate::religion::on_population_changed(game, id, old_population);
         }
         true
     }
@@ -542,10 +529,8 @@ fn storm_immune(game: &Game, kind: DisasterKind, player: PlayerId) -> bool {
 }
 
 fn remove_casualty(rules: &Ruleset, game: &mut Game, unit: UnitId) {
-    if rules.id == crate::content::STOCK_RULESET_ID {
+    {
         crate::lifecycle::mark_environmental_casualty(rules, game, unit);
-    } else {
-        crate::lifecycle::remove_unit(rules, game, unit);
     }
 }
 

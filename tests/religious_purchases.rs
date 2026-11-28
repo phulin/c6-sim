@@ -327,8 +327,6 @@ fn authored_religious_purchase_deploys_at_city_center_with_movement() {
         center,
         ..
     } = fixture();
-    Arc::make_mut(&mut sim.rules).id = "authored-religious-purchase".into();
-    sim.game.ruleset_id.clone_from(&sim.rules.id);
     sim.execute(actor, order(city, "missionary")).unwrap();
     let (_, unit) = purchased(&sim, "missionary");
     assert_eq!(unit.plot, center);

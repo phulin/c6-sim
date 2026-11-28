@@ -1,7 +1,6 @@
 //! Route planning for player orders and stock NPC behavior.
 use crate::{
     MovementPoints,
-    content::STOCK_RULESET_ID,
     hex::HexGeometry,
     ids::{PlotId, UnitId},
     model::{Terrain, Unit},
@@ -135,7 +134,7 @@ pub(crate) fn plan_move_to_route(
     geometry.hex(destination)?;
     facts.tile(destination)?;
     let goal = Goal::Destination(destination);
-    if rules.id == STOCK_RULESET_ID {
+    {
         return stock::plan(
             RouteSearch::new(rules, facts, published, id, goal, allow_attack)?,
             geometry,
@@ -143,14 +142,6 @@ pub(crate) fn plan_move_to_route(
             destination,
         );
     }
-    plan_route(
-        rules,
-        facts,
-        published,
-        geometry,
-        id,
-        Goal::Destination(destination),
-    )
 }
 
 pub(crate) fn plan_exploration_route(
