@@ -1,4 +1,4 @@
-use c6_sim::model::{DistrictKind, WonderKind};
+use c6_sim::model::DistrictKind;
 #[path = "support/policy_configuration.rs"]
 mod configuration_fixture;
 use c6_sim::{

@@ -1,8 +1,7 @@
 //! Public-reference Nkisi scenarios for the independent approximate simulator.
-use crate::owner_activation::next_activation;
-use c6_sim::model::{DistrictKind, WonderKind};
+use c6_sim::model::DistrictKind;
 use c6_sim::{
-    Command, Simulator,
+    Simulator,
     civilization::{Ability, traits::Trait},
     culture::{self, ArtKind, Slot, Work, WorkKind},
     ids::*,

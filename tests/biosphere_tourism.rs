@@ -6,7 +6,7 @@ mod configuration_fixture;
 mod vegetation_fixture;
 use c6_sim::{
     culture, diplomacy,
-    engine::{self, Command, Simulator},
+    engine::{self, Simulator},
     environment,
     ids::*,
     model::*,
@@ -126,10 +126,10 @@ fn live_operation_reyna_radius_and_ownership_share_generation() {
     assert_eq!((tourism(&s, c), tourism(&s, c2)), (6, 12));
     let before = [c, c2]
         .map(|city| culture::tourism_sources_in_city(&s.rules, &s.game, PlayerId(0), city).secular);
-    let biosphere_effects = s.rules.wonders["biosphere"].effects.clone();
+    let biosphere_effects = s.rules.wonders[WonderKind::Biosphere].effects.clone();
     Arc::make_mut(&mut s.rules)
         .wonders
-        .get_mut("biosphere")
+        .get_mut(WonderKind::Biosphere)
         .unwrap()
         .effects
         .retain(|effect| !matches!(effect, WonderEffect::RenewablePowerTourism));
@@ -138,7 +138,7 @@ fn live_operation_reyna_radius_and_ownership_share_generation() {
     assert_eq!((before[0] - after[0], before[1] - after[1]), (600, 1200));
     Arc::make_mut(&mut s.rules)
         .wonders
-        .get_mut("biosphere")
+        .get_mut(WonderKind::Biosphere)
         .unwrap()
         .effects = biosphere_effects;
 

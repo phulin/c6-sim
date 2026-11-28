@@ -1,4 +1,4 @@
-use c6_sim::model::{DistrictKind, WonderKind};
+use c6_sim::model::DistrictKind;
 use c6_sim::{
     content::stock_ruleset,
     ids::*,

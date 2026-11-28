@@ -1,5 +1,5 @@
 use crate::owner_activation::next_activation;
-use c6_sim::model::{DistrictKind, WonderKind};
+use c6_sim::model::DistrictKind;
 use std::{num::NonZeroU8, sync::Arc};
 
 use c6_sim::{
