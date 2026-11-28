@@ -8,6 +8,7 @@ use crate::{
     query::movement::observed::Facts,
     rules::{Domain, FormationClass, Ruleset},
     setup::GameDifficulty,
+    store::Store,
 };
 use serde::{Deserialize, Serialize};
 
@@ -36,6 +37,12 @@ impl Scouting {
         self.returning
             .is_some_and(|returning| returning.unit == unit && returning.selected)
     }
+
+    pub(super) fn can_notice_empty_city_slot(&self, game: &Game, city: CityComponent) -> bool {
+        self.boldness < CITY_ATTACK_BOLDNESS
+            && city.living_owner(game).is_some()
+            && city.has_empty_slot(&game.players)
+    }
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -53,10 +60,7 @@ pub(super) struct CityComponent {
 
 impl CityComponent {
     pub(super) fn resolve(self, game: &Game) -> Option<RaidTarget> {
-        let player = game.players.get(self.owner)?;
-        if !player.alive || player.kind != PlayerKind::Major {
-            return None;
-        }
+        let player = self.living_owner(game)?;
         // City transfer releases the old owner's slot. A later city may reuse it.
         let (_, city) = occupied_slots(player).find(|&(slot, _)| slot == self.slot)?;
         let state = game.cities.get(city)?;
@@ -64,6 +68,18 @@ impl CityComponent {
             city,
             plot: state.plot,
         })
+    }
+
+    fn living_owner(self, game: &Game) -> Option<&Player> {
+        game.players
+            .get(self.owner)
+            .filter(|player| player.alive && player.kind == PlayerKind::Major)
+    }
+
+    pub(super) fn has_empty_slot(self, players: &Store<PlayerId, Player>) -> bool {
+        players
+            .get(self.owner)
+            .is_some_and(|player| player.free_city_slots.contains(&self.slot))
     }
 
     pub(super) fn for_target(game: &Game, target: RaidTarget) -> Option<Self> {
@@ -1187,6 +1203,183 @@ mod tests {
             game.turn += 1;
             camps::advance_stock_operation(&rules, &mut game, CAMP);
             assert_eq!(operation(&game).stage, Returning, "{speed}");
+        }
+    }
+
+    fn install_city_district(game: &mut Game, target: RaidTarget, plot: PlotId, kind: &str) {
+        let city = game.cities.get_mut(target.city).unwrap();
+        let district = game.districts.insert(District {
+            kind: kind.into(),
+            plot,
+            city: target.city,
+            ..District::default()
+        });
+        city.districts.push(district);
+        let tile = game.board.get_mut(plot).unwrap();
+        tile.district = Some(district);
+        tile.improvement = None;
+    }
+
+    fn stock_raid_after_city_loss(captured: bool) -> (Simulator, UnitId, CityComponent) {
+        use crate::npc::StockOperationStage::Harassing;
+
+        let (rules, mut game, barbarian) = fixture(CampKind::Land, CampTribeNameVariant::One);
+        let victim = PlayerId(0);
+        let third_party = PlayerId(1);
+        game.world.difficulty = Some(DifficultySettings {
+            level: GameDifficulty::Immortal,
+            human_player: victim,
+        });
+        game.systems.environment.speed_percent = 300;
+        game.systems.district_pricing = Default::default();
+
+        let center = PlotId(145);
+        let campus = PlotId(144);
+        let target = city(&mut game, victim, center, campus);
+        let remaining = city(&mut game, victim, PlotId(31), PlotId(32));
+        for city in [target, remaining] {
+            let state = game.cities.get_mut(city.city).unwrap();
+            state.founder = victim;
+            state.population = 1;
+            state.hp = 200;
+            state.loyalty = 100;
+            game.board.get_mut(city.plot).unwrap().city = Some(city.city);
+            install_city_district(&mut game, city, city.plot, "city_center");
+        }
+        install_city_district(&mut game, target, campus, "campus");
+
+        let component = CityComponent::for_target(&game, target).unwrap();
+        camps::start_reported_raid(&rules, &mut game, CAMP, target, component);
+        operation_mut(&mut game).stage = Harassing { since: game.turn };
+        game.world.camps.get_mut(&CAMP).unwrap().phase = CampPhase::Scouting;
+        let raider = assign_raid_member(&mut game, barbarian, "warrior", PlotId(142));
+        crate::visibility::refresh_visibility(&rules, &mut game);
+        let observer = game.players.get(barbarian).unwrap();
+        assert!(observer.visible.contains(&campus));
+        assert!(!observer.discovered.contains(&center));
+
+        let raid_position = PlotId(148);
+        assert_eq!(game.board.distance(raid_position, center), Some(3));
+        assert!(game.board.distance(raid_position, CAMP).unwrap() > 1);
+        game.units.get_mut(raider).unwrap().plot = raid_position;
+        crate::visibility::refresh_visibility(&rules, &mut game);
+
+        if captured {
+            crate::lifecycle::CityTransfer::prepare(&rules, &game, target.city, third_party)
+                .unwrap()
+                .apply_military_capture(&rules, &mut game, 1, &mut Vec::new());
+            let replacement = game.cities.get(target.city).unwrap();
+            assert_eq!(replacement.owner, third_party);
+            assert!(
+                replacement
+                    .districts
+                    .iter()
+                    .any(|&district| { game.districts.get(district).unwrap().plot == campus })
+            );
+        } else {
+            let raze = crate::lifecycle::prepare_city_raze(&game, target.city).unwrap();
+            crate::lifecycle::apply_city_raze(&rules, &mut game, raze);
+            assert!(game.board.get(center).unwrap().city.is_none());
+        }
+        crate::visibility::refresh_visibility(&rules, &mut game);
+        let observer = game.players.get(barbarian).unwrap();
+        assert!(observer.discovered.contains(&campus));
+        assert!(!observer.visible.contains(&campus));
+        assert!(!observer.discovered.contains(&center));
+        assert!(game.players.get(victim).unwrap().alive);
+        assert!(component.resolve(&game).is_none());
+        assert_eq!(operation(&game).target, target);
+
+        let simulator = Simulator::new(Arc::new(rules), game).unwrap();
+        (simulator, raider, component)
+    }
+
+    #[test]
+    fn stock_raid_returns_early_after_raze_but_not_after_a_fogged_capture() {
+        use crate::npc::StockOperationStage::{Harassing, Returning};
+
+        for (captured, timeout) in [(false, 11), (true, 30)] {
+            let (mut sim, _, _) = stock_raid_after_city_loss(captured);
+            let target = operation(&sim.game).target;
+            let since = sim.game.turn;
+            for elapsed in [0, timeout - 1, timeout] {
+                sim.game.turn = since + elapsed;
+                camps::on_round(&sim.rules, &mut sim.game);
+                let expected = if elapsed == timeout {
+                    Returning
+                } else {
+                    Harassing { since }
+                };
+                assert_eq!(operation(&sim.game).stage, expected, "elapsed {elapsed}");
+                assert_eq!(operation(&sim.game).target, target);
+                assert_eq!(
+                    sim.game.world.camps[&CAMP]
+                        .stock_operations
+                        .raid_pillage_score,
+                    0
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn stock_raid_requires_an_ordinary_nearby_member_to_return_early() {
+        use crate::npc::StockOperationStage::{Harassing, Returning};
+
+        let (mut sim, raider, _) = stock_raid_after_city_loss(false);
+        let since = sim.game.turn;
+        sim.game.turn += 11;
+        let position = sim.game.units.get(raider).unwrap().plot;
+        let target = operation(&sim.game).target.plot;
+        sim.game.units.get_mut(raider).unwrap().plot = plot_at_distance(&sim.game, target, 4);
+        camps::advance_stock_operation(&sim.rules, &mut sim.game, CAMP);
+        assert_eq!(operation(&sim.game).stage, Harassing { since });
+
+        sim.game.units.get_mut(raider).unwrap().plot = position;
+        operation_mut(&mut sim.game).new_members.push(raider);
+        camps::advance_stock_operation(&sim.rules, &mut sim.game, CAMP);
+        assert_eq!(operation(&sim.game).stage, Harassing { since });
+
+        camps::on_round(&sim.rules, &mut sim.game);
+        assert_eq!(operation(&sim.game).stage, Returning);
+    }
+
+    #[test]
+    fn stock_raid_load_clears_the_notice_for_an_empty_original_city_slot() {
+        use crate::npc::StockOperationStage::{Ended, Returning};
+
+        for (captured, timeout) in [(false, 11), (true, 30)] {
+            let (mut live, raider, original) = stock_raid_after_city_loss(captured);
+            live.game.turn += timeout;
+            camps::on_round(&live.rules, &mut live.game);
+            assert_eq!(operation(&live.game).stage, Returning);
+            assert!(
+                live.game.world.camps[&CAMP]
+                    .stock_operations
+                    .attack_targets
+                    .is_empty()
+            );
+
+            let saved = live.snapshot_json().unwrap();
+            let mut restored = Simulator::from_snapshot_json(live.rules.clone(), &saved).unwrap();
+            for sim in [&mut live, &mut restored] {
+                assert_eq!(operation(&sim.game).stage, Returning);
+                sim.game.units.get_mut(raider).unwrap().plot = CAMP;
+                sim.game.turn += 1;
+                camps::on_round(&sim.rules, &mut sim.game);
+                assert_eq!(operation(&sim.game).stage, Ended);
+                assert!(sim.game.world.camps[&CAMP].scouting.boldness < CITY_ATTACK_BOLDNESS);
+            }
+            assert_eq!(
+                live.game.world.camps[&CAMP].stock_operations.attack_targets,
+                [original]
+            );
+            assert!(
+                restored.game.world.camps[&CAMP]
+                    .stock_operations
+                    .attack_targets
+                    .is_empty()
+            );
         }
     }
 

@@ -30,8 +30,8 @@ pub use camps::{on_round, on_unit_enter, place_camp, remove_camp, seed_map};
 pub use city_state_defense::CityStateDefenses;
 pub use city_state_threat::CityStateThreats;
 pub use opening_combat::OpeningCombatKnowledge;
-pub(crate) use operations::on_pillage;
 pub use operations::{StockOperation, StockOperationKind, StockOperationStage, StockOperations};
+pub(crate) use operations::{on_pillage, restore_raid_completion_notices};
 pub(crate) use rewards::collect_claimed_village;
 pub use rewards::{
     Reward, RewardCategory, collect_village, grant_reward, place_village, village_available,

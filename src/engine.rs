@@ -708,7 +708,11 @@ impl Simulator {
                 "uninitialized district pricing history".into(),
             ));
         }
-        Self::new(rules, snapshot.game)
+        let mut simulator = Self::new(rules, snapshot.game)?;
+        if simulator.rules.id == crate::content::STOCK_RULESET_ID {
+            crate::npc::restore_raid_completion_notices(&mut simulator.game);
+        }
+        Ok(simulator)
     }
     fn validate_actor(game: &Game, actor: PlayerId) -> Result<(), Error> {
         if game.phase == Phase::Finished || game.world.winner.is_some() {

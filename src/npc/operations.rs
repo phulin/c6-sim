@@ -7,6 +7,7 @@ use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, BTreeSet};
 
 const APPROACH_RADIUS: u32 = 2;
+const HARASSMENT_MOVE_RADIUS: u32 = 3;
 const RALLY_RADIUS: u32 = 2;
 const RETURN_RADIUS: u32 = 1;
 const RETURN_CLUSTER_RADIUS: u32 = 4;
@@ -35,6 +36,8 @@ pub struct StockOperation {
     pub kind: StockOperationKind,
     pub target: RaidTarget,
     pub(super) city: CityComponent,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    completion_notice_cleared: bool,
     pub stage: StockOperationStage,
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub members: BTreeMap<UnitId, Role>,
@@ -72,6 +75,7 @@ impl StockOperation {
             kind,
             target,
             city,
+            completion_notice_cleared: false,
             stage: StockOperationStage::Recruiting { since: turn },
             members: BTreeMap::new(),
             new_members: Vec::new(),
@@ -136,6 +140,25 @@ pub(super) fn refresh(camp: &mut Camp) {
     }
 }
 
+pub(crate) fn restore_raid_completion_notices(game: &mut Game) {
+    let players = &game.players;
+    // Reloading resolves the original owner-local component once. A later city
+    // in that slot cannot restore a notice which was cleared here.
+    for operation in game
+        .world
+        .camps
+        .values_mut()
+        .filter_map(|camp| camp.stock_operations.active.as_mut())
+    {
+        if operation.kind == StockOperationKind::Raid
+            && operation.stage != StockOperationStage::Ended
+            && operation.city.has_empty_slot(players)
+        {
+            operation.completion_notice_cleared = true;
+        }
+    }
+}
+
 pub(super) fn advance(rules: &Ruleset, game: &mut Game, home: PlotId) {
     use StockOperationStage::*;
     loop {
@@ -160,6 +183,7 @@ pub(super) fn advance(rules: &Ruleset, game: &mut Game, home: PlotId) {
                 }
             }
             Harassing { since } => {
+                let elapsed = turn.saturating_sub(since);
                 if game.world.camps[&home].stock_operations.raid_pillage_score
                     >= RAID_SCORE_REQUIRED
                 {
@@ -170,9 +194,10 @@ pub(super) fn advance(rules: &Ruleset, game: &mut Game, home: PlotId) {
                 {
                     end(game, home);
                     return;
-                } else if turn.saturating_sub(since)
-                    >= (HARASSMENT_LIMIT + 1)
-                        .max(super::camps::scaled_interval(game, HARASSMENT_LIMIT))
+                } else if elapsed > HARASSMENT_LIMIT
+                    && (elapsed >= super::camps::scaled_interval(game, HARASSMENT_LIMIT)
+                        || !knows_city_at(game, operation.target.plot)
+                            && harassment_move_complete(rules, game, operation, controlled()))
                 {
                     Returning
                 } else {
@@ -194,7 +219,12 @@ pub(super) fn advance(rules: &Ruleset, game: &mut Game, home: PlotId) {
                         .return_pending = pending;
                     return;
                 }
-                if city.resolve(game).is_some() {
+                if !operation.completion_notice_cleared
+                    && (city.resolve(game).is_some()
+                        || game.world.camps[&home]
+                            .scouting
+                            .can_notice_empty_city_slot(game, city))
+                {
                     game.world
                         .camps
                         .get_mut(&home)
@@ -238,6 +268,8 @@ fn knows_city_at(game: &Game, center: PlotId) -> bool {
     else {
         return false;
     };
+    // Activation refreshes Barbarian Targets from the current city's districts,
+    // including districts revealed on a previous turn.
     player.discovered.contains(&center)
         || player.visible.contains(&center)
         || city.districts.iter().any(|&id| {
@@ -276,6 +308,22 @@ fn within<'a>(
             .distance(unit.plot, target)
             .is_some_and(|d| d <= radius)
     })
+}
+
+fn harassment_move_complete<'a>(
+    rules: &Ruleset,
+    game: &Game,
+    operation: &StockOperation,
+    controlled: impl Iterator<Item = (UnitId, &'a Unit)>,
+) -> bool {
+    let regular = controlled.filter(|(id, unit)| {
+        !operation.new_members.contains(id)
+            && rules
+                .units
+                .get_kind(&unit.kind)
+                .is_some_and(|def| !def.can_paradrop)
+    });
+    within(game, regular, operation.target.plot, HARASSMENT_MOVE_RADIUS)
 }
 
 fn approached<'a>(
@@ -468,6 +516,8 @@ pub(super) fn valid_state(game: &Game, home: PlotId, camp: &Camp) -> bool {
             && operations.active.as_ref().is_none_or(|operation| {
                 game.board.get(operation.target.plot).is_some()
                     && operation.city.valid(game)
+                    && (!operation.completion_notice_cleared
+                        || operation.kind == StockOperationKind::Raid)
                     && camp.stock_reinforcements.is_some()
                     && operation.members.keys().all(|unit| {
                         game.systems.npc.units.get(unit).is_some_and(|mission| {
