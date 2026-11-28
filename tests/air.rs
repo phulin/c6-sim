@@ -118,10 +118,10 @@ fn stock_silo(game: &mut Game) {
         pillaged: false,
     });
     for project in [
-        "manhattan_project",
-        "operation_ivy",
-        "build_nuclear_device",
-        "build_thermonuclear_device",
+        ProjectKind::ManhattanProject,
+        ProjectKind::OperationIvy,
+        ProjectKind::BuildNuclearDevice,
+        ProjectKind::BuildThermonuclearDevice,
     ] {
         air::on_project_completed(game, PlayerId(0), project);
     }
@@ -178,7 +178,10 @@ fn stock_aircraft_can_operate_from_a_removed_or_foreign_rebuilt_airstrip() {
     unit(&mut sim.game, foreign.0, "warrior", target_plot.0);
     unit(&mut sim.game, actor.0, "scout", target_plot.0 - 1);
     unit(&mut sim.game, actor.0, "scout", redeploy.0);
-    for project in ["manhattan_project", "build_nuclear_device"] {
+    for project in [
+        ProjectKind::ManhattanProject,
+        ProjectKind::BuildNuclearDevice,
+    ] {
         air::on_project_completed(&mut sim.game, actor, project);
     }
     air::reconcile(&sim.rules, &mut sim.game);
@@ -325,7 +328,10 @@ fn stock_air_attacks_require_a_ready_aircraft_but_no_operational_parent() {
         Base::Aerodrome(field)
     ));
     assert!(!sim.game.systems.air.aircraft.contains_key(&bomber));
-    for project in ["manhattan_project", "build_nuclear_device"] {
+    for project in [
+        ProjectKind::ManhattanProject,
+        ProjectKind::BuildNuclearDevice,
+    ] {
         air::on_project_completed(&mut sim.game, actor, project);
     }
     c6_sim::visibility::refresh_visibility(&sim.rules, &mut sim.game);
@@ -546,11 +552,11 @@ fn antiair_is_automatic_without_policy_command() {
 #[test]
 fn nuclear_projects_stock_blast_radius_fallout_cleanup_and_decay() {
     let (r, mut g) = fixture();
-    assert!(air::validate_project(&g, PlayerId(0), "build_nuclear_device").is_err());
-    air::on_project_completed(&mut g, PlayerId(0), "manhattan_project");
-    assert!(air::validate_project(&g, PlayerId(0), "build_nuclear_device").is_ok());
-    assert!(air::validate_project(&g, PlayerId(0), "manhattan_project").is_err());
-    air::on_project_completed(&mut g, PlayerId(0), "build_nuclear_device");
+    assert!(air::validate_project(&g, PlayerId(0), ProjectKind::BuildNuclearDevice).is_err());
+    air::on_project_completed(&mut g, PlayerId(0), ProjectKind::ManhattanProject);
+    assert!(air::validate_project(&g, PlayerId(0), ProjectKind::BuildNuclearDevice).is_ok());
+    assert!(air::validate_project(&g, PlayerId(0), ProjectKind::ManhattanProject).is_err());
+    air::on_project_completed(&mut g, PlayerId(0), ProjectKind::BuildNuclearDevice);
     let enemy_city = city(&mut g, 1, 3);
     let center = g.board.get_mut(PlotId(3)).unwrap();
     center.road = c6_sim::RouteTier::Ancient;
@@ -642,8 +648,8 @@ fn nuclear_projects_stock_blast_radius_fallout_cleanup_and_decay() {
     g.units.get_mut(bomber).unwrap().hp = 50;
     unit(&mut g, 1, "mobile_sam", 4);
     air::reconcile(&r, &mut g);
-    air::on_project_completed(&mut g, PlayerId(0), "manhattan_project");
-    air::on_project_completed(&mut g, PlayerId(0), "build_nuclear_device");
+    air::on_project_completed(&mut g, PlayerId(0), ProjectKind::ManhattanProject);
+    air::on_project_completed(&mut g, PlayerId(0), ProjectKind::BuildNuclearDevice);
     let mut expected = g.rng.clone();
     expected.gameplay.below(12);
     act(
@@ -771,7 +777,7 @@ fn nuclear_damage_preserves_deposits_and_orders_at_other_districts() {
     let c = game.cities.get_mut(city).unwrap();
     c.districts.push(campus);
     c.territory.insert(plot);
-    let project = Production::Project("campus_research_grants".into());
+    let project = Production::Project(ProjectKind::CampusResearchGrants);
     let unit = Production::Unit("warrior".into());
     let monument = Production::Building(BuildingKind::Monument);
     let lab = Production::Building(BuildingKind::ResearchLab);
@@ -1157,9 +1163,9 @@ fn nuclear_spy_evacuation_returns_on_owner_opening_after_reload() {
 fn thermonuclear_radius_and_fog_are_explicit() {
     let (r, mut g) = fixture();
     for k in [
-        "manhattan_project",
-        "operation_ivy",
-        "build_thermonuclear_device",
+        ProjectKind::ManhattanProject,
+        ProjectKind::OperationIvy,
+        ProjectKind::BuildThermonuclearDevice,
     ] {
         air::on_project_completed(&mut g, PlayerId(0), k)
     }
@@ -1850,7 +1856,7 @@ fn city_production_unlocks_and_builds_device_through_engine() {
         actor,
         Core::SetProduction {
             city,
-            production: Production::Project("manhattan_project".into()),
+            production: Production::Project(ProjectKind::ManhattanProject),
         },
     )
     .unwrap();
@@ -1858,7 +1864,7 @@ fn city_production_unlocks_and_builds_device_through_engine() {
         &rules,
         &mut sim.game,
         city,
-        rules.projects["manhattan_project"].cost,
+        rules.projects[ProjectKind::ManhattanProject].cost,
     )
     .unwrap();
     owner_activation::next_activation(&mut sim, actor);
@@ -1868,7 +1874,7 @@ fn city_production_unlocks_and_builds_device_through_engine() {
         actor,
         Core::SetProduction {
             city,
-            production: Production::Project("build_nuclear_device".into()),
+            production: Production::Project(ProjectKind::BuildNuclearDevice),
         },
     )
     .unwrap();
@@ -1876,7 +1882,7 @@ fn city_production_unlocks_and_builds_device_through_engine() {
         &rules,
         &mut sim.game,
         city,
-        rules.projects["build_nuclear_device"].cost,
+        rules.projects[ProjectKind::BuildNuclearDevice].cost,
     )
     .unwrap();
     owner_activation::next_activation(&mut sim, actor);
@@ -1905,8 +1911,8 @@ fn device_projects_reserve_shared_stock_and_spend_at_first_update() {
         let first = city(&mut game, 0, 0);
         let second = city(&mut game, 0, 5);
         let actor = game.active_player;
-        air::on_project_completed(&mut game, actor, "manhattan_project");
-        air::on_project_completed(&mut game, actor, "operation_ivy");
+        air::on_project_completed(&mut game, actor, ProjectKind::ManhattanProject);
+        air::on_project_completed(&mut game, actor, ProjectKind::OperationIvy);
         let total = nuclear_cost + thermonuclear_cost;
         let player = game.players.get_mut(actor).unwrap();
         player
@@ -1921,8 +1927,8 @@ fn device_projects_reserve_shared_stock_and_spend_at_first_update() {
                 p.reserved_resources[ResourceKind::Uranium],
             )
         };
-        let nuclear = Production::Project("build_nuclear_device".into());
-        let thermonuclear = Production::Project("build_thermonuclear_device".into());
+        let nuclear = Production::Project(ProjectKind::BuildNuclearDevice);
+        let thermonuclear = Production::Project(ProjectKind::BuildThermonuclearDevice);
         let lists_thermonuclear = |sim: &Simulator, city| {
             sim.player_view()
                 .unwrap()

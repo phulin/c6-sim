@@ -530,7 +530,7 @@ pub fn install_corporation_rules(rules: &mut Ruleset) {
         );
     }
     rules.projects.insert(
-        "create_product".into(),
+        ProjectKind::CreateProduct,
         ProjectDef {
             name: "Create New Product".into(),
             cost: 50000,

@@ -1,5 +1,5 @@
 //! Combat and lifecycle regressions for fortified sites.
-use c6_sim::model::ResourceKind;
+use c6_sim::model::{ProjectKind, ResourceKind};
 use c6_sim::model::BuildingKind;
 use c6_sim::model::DistrictKind;
 use c6_sim::model::GovernmentKind;
@@ -51,9 +51,9 @@ fn stock_nuclear_device(game: &mut Game) {
         .unwrap()
         .resources
         .insert(ResourceKind::Uranium, 10);
-    air::on_project_completed(game, actor, "manhattan_project");
-    air::validate_project(game, actor, "build_nuclear_device").unwrap();
-    air::on_project_completed(game, actor, "build_nuclear_device");
+    air::on_project_completed(game, actor, ProjectKind::ManhattanProject);
+    air::validate_project(game, actor, ProjectKind::BuildNuclearDevice).unwrap();
+    air::on_project_completed(game, actor, ProjectKind::BuildNuclearDevice);
 }
 
 #[test]
@@ -1483,7 +1483,7 @@ fn recovery_applies_each_credit_citywide_and_loads_legacy_damage_turn() {
     assert_eq!(s.game.rng, rng);
     assert!(s.game.cities.get(c).unwrap().production.is_none());
     assert_eq!(
-        s.game.cities.get(c).unwrap().completed_projects["repair_outer_defenses"],
+        s.game.cities.get(c).unwrap().completed_projects[&ProjectKind::RepairOuterDefenses],
         1
     );
     assert_eq!(view(&s, S::District(d1)).damage, 0);
@@ -2496,7 +2496,7 @@ fn active_repair_rechecks_cooldown_and_loses_that_turns_production() {
     assert!(
         !city
             .completed_projects
-            .contains_key("repair_outer_defenses")
+            .contains_key(&ProjectKind::RepairOuterDefenses)
     );
 }
 
@@ -2506,7 +2506,7 @@ fn queued_repair_is_dropped_if_damage_resets_the_cooldown_before_promotion() {
     let actor = PlayerId(1);
     let opening = Production::Unit("scout".into());
     let successor = Production::Unit("warrior".into());
-    let repair_item = Production::Project("repair_outer_defenses".into());
+    let repair_item = Production::Project(ProjectKind::RepairOuterDefenses);
     walls(&mut s.game, c, 1);
     activate(&mut s, actor);
     f::outer_mut(&mut s.game, S::City(c)).unwrap().damage = 20;
@@ -2583,7 +2583,10 @@ fn fractional_repair_credit_does_not_follow_the_city_when_switching_orders() {
             .invested(&Production::Unit("scout".into())),
         123
     );
-    assert_eq!(city.completed_projects["repair_outer_defenses"], 1);
+    assert_eq!(
+        city.completed_projects[&ProjectKind::RepairOuterDefenses],
+        1
+    );
     assert_eq!(view(&s, S::District(d)).damage, 0);
     assert_eq!(view(&s, S::District(joined)).damage, 0);
 }

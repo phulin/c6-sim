@@ -1,7 +1,7 @@
 use c6_sim::{
     Command, MovementPoints, Simulator,
     engine::complete_city_production,
-    environment::{Event, HistoricMoment},
+    environment::{Event, HistoricMoment, historic_moment},
     hex::Board,
     ids::{PlayerId, PlotId, UnitId},
     model::DistrictKind,
@@ -179,7 +179,7 @@ fn satellite_charting_does_not_award_circumnavigation_or_contact() {
     );
     for item in [
         spaceport,
-        Production::Project(SpaceProject::EarthSatellite.key().into()),
+        Production::Project(SpaceProject::EarthSatellite.kind()),
     ] {
         sim.execute(
             actor,
@@ -206,4 +206,16 @@ fn satellite_charting_does_not_award_circumnavigation_or_contact() {
     assert_eq!(player.discovered.len(), resumed.game.board.plots.len());
     assert_eq!(player.met, contacts);
     assert_eq!(moments(&resumed.game, actor), before);
+
+    let project = SpaceProject::EarthSatellite.kind();
+    let state = &resumed.game.systems.environment;
+    assert!(state.world_firsts.contains_project(project));
+    assert!(state.historic_moments[&actor].contains_project(project));
+    let score = player.era_score;
+    historic_moment(
+        &mut resumed.game,
+        actor,
+        HistoricMoment::Project { city, key: project },
+    );
+    assert_eq!(resumed.game.players.get(actor).unwrap().era_score, score);
 }

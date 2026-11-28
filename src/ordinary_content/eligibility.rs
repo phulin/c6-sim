@@ -1151,17 +1151,12 @@ mod tests {
     use crate::model::ResourceKind;
     use crate::{
         research::{membership::MembershipLookup, planning::Compiled},
-        rules::{compiled_projects::ProjectNames, compiled_units::UnitTypeNames},
+        rules::compiled_units::UnitTypeNames,
         setup::{GameConfig, new_game},
     };
 
     fn compile<'r>(rules: &'r Ruleset, research: &Compiled) -> DecisionRules<'r> {
-        DecisionRules::new(
-            rules,
-            UnitTypeNames::new(rules),
-            research.domains(),
-            ProjectNames::new(rules),
-        )
+        DecisionRules::new(rules, UnitTypeNames::new(rules), research.domains())
     }
 
     #[test]

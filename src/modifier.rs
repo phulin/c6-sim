@@ -197,13 +197,7 @@ impl ItemProductionSelector {
                 })
                 .is_some_and(|era| (*from..=*through).contains(&era)),
             (Self::Projects, Production::Project(_)) => true,
-            (Self::NuclearProjects, Production::Project(key)) => matches!(
-                key.as_str(),
-                "manhattan_project"
-                    | "operation_ivy"
-                    | "build_nuclear_device"
-                    | "build_thermonuclear_device"
-            ),
+            (Self::NuclearProjects, Production::Project(key)) => key.is_nuclear(),
             _ => false,
         }
     }

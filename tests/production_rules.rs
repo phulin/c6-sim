@@ -1,5 +1,6 @@
 //! Domain integration checks for the approximate simulator, not native parity.
 use super::owner_activation::next_activation;
+use c6_sim::model::ProjectKind;
 use c6_sim::model::BuildingKind;
 use c6_sim::model::{DistrictKind, WonderKind};
 use c6_sim::{
@@ -576,7 +577,7 @@ fn kilwa_unit_production_tracks_current_militaristic_suzerainty() {
                 infrastructure,
             ),
             (wonder_order(WonderKind::Pyramids, plot), infrastructure),
-            (Production::Project("campus_research_grants".into()), 100),
+            (Production::Project(ProjectKind::CampusResearchGrants), 100),
         ] {
             game.cities.get_mut(city).unwrap().production = Some(order.clone());
             unboosted.cities.get_mut(city).unwrap().production = Some(order.clone());
@@ -908,7 +909,7 @@ fn two_future_tech_completions_add_separately_quantized_project_production() {
     let (rules, mut game, city) = fixture(Ruleset::stock());
     let actor = game.active_player;
     game.cities.get_mut(city).unwrap().production =
-        Some(Production::Project("campus_research_grants".into()));
+        Some(Production::Project(ProjectKind::CampusResearchGrants));
     for expected in [2_093, 2_187] {
         c6_sim::engine::grant_research(&rules, &mut game, actor, "future_tech", false).unwrap();
         assert_eq!(
@@ -939,8 +940,8 @@ fn integrated_space_cell_requires_operating_building_families() {
             replaces: Some(BuildingKind::MilitaryAcademy),
         },
     );
-    let space = Production::Project("launch_earth_satellite".into());
-    let other = Production::Project("campus_research_grants".into());
+    let space = Production::Project(ProjectKind::LaunchEarthSatellite);
+    let other = Production::Project(ProjectKind::CampusResearchGrants);
     let percent = |game: &Game, item: &Production| {
         ordinary_content::production_percent(&rules, game, city, item)
     };

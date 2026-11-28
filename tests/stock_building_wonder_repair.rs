@@ -1,3 +1,4 @@
+use c6_sim::model::ProjectKind;
 use c6_sim::model::DistrictKind;
 use c6_sim::model::BuildingKind;
 use c6_sim::{
@@ -103,7 +104,7 @@ fn power_projects_discard_only_the_plant_repair_they_supersede() {
         &mut sim.game,
         actor,
         city,
-        "recommission_nuclear_reactor",
+        ProjectKind::RecommissionNuclearReactor,
     );
     let state = sim.game.cities.get(city).unwrap();
     assert!(state.production_bank.investment(&item).is_none());
@@ -131,7 +132,7 @@ fn power_projects_discard_only_the_plant_repair_they_supersede() {
         &mut sim.game,
         actor,
         city,
-        "decommission_nuclear_power_plant",
+        ProjectKind::DecommissionNuclearPowerPlant,
     );
     let state = sim.game.cities.get(city).unwrap();
     assert_eq!(state.production, None);

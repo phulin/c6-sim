@@ -39,7 +39,7 @@ pub(crate) fn charge_janissary_population(rules: &Ruleset, game: &mut Game, city
 }
 
 pub fn continuous(rules: &Ruleset, item: &Production) -> bool {
-    matches!(item, Production::Project(key) if rules.projects.get(key.as_str()).is_some_and(|d| d.process.is_some()))
+    matches!(item, Production::Project(key) if rules.projects.get(*key).is_some_and(|d| d.process.is_some()))
 }
 
 pub fn progress(game: &Game, city: CityId) -> i32 {
@@ -135,7 +135,6 @@ fn plan_from_source(
 ) -> Result<SelectionPlan, String> {
     let c = game.cities.get(city).ok_or("unknown production city")?;
     item.bind_unit_kind(&game.units);
-    item.bind_project_kind(game.systems.project_names.as_ref());
     let from_queue = queue_entry.is_some();
     if c.production.as_ref() == Some(&item) {
         return Err("production already selected".into());
@@ -348,11 +347,10 @@ fn live_payment(
                 .cost(def, order, speed)
                 .map(|payment| (payment, CarbonUsage::Unit))
         }
-        Production::Project(kind) => crate::query::construction::project_resource_quote(
-            rules.projects.get(kind.as_str())?,
-            speed,
-        )
-        .map(|payment| (payment, CarbonUsage::Project)),
+        Production::Project(kind) => {
+            crate::query::construction::project_resource_quote(rules.projects.get(*kind)?, speed)
+                .map(|payment| (payment, CarbonUsage::Project))
+        }
         _ => None,
     }
 }
@@ -439,13 +437,13 @@ pub(crate) fn blocked_project_order(rules: &Ruleset, game: &Game, city: CityId) 
     game.cities.get(city).is_some_and(|c| {
         c.production.as_ref().is_some_and(|item| {
             matches!(item, Production::Project(key)
-                if !crate::congress::competition_project_allowed(game, c.owner, key)
-                    || rules.projects.get(key.as_str()).is_some_and(|project| {
+                if !crate::congress::competition_project_allowed(game, c.owner, *key)
+                    || rules.projects.get(*key).is_some_and(|project| {
                         project.district_economy.is_some()
                             && !district_projects::can_continue(rules, game, city, project)
                     })
-                    || ((crate::space_race::SpaceProject::from_key(key).is_some()
-                        || crate::congress::decommissioned_plant(key).is_some())
+                    || ((crate::space_race::SpaceProject::from_kind(*key).is_some()
+                        || crate::congress::decommissioned_plant(*key).is_some())
                         && crate::query::can_continue_production(rules, game, city, item).is_err()))
         })
     })
@@ -645,7 +643,7 @@ fn add_credit(
         if let Production::Project(key) = item {
             district_projects::accrue(
                 &mut c.production_bank,
-                &rules.projects[key.as_str()],
+                &rules.projects[*key],
                 raw,
                 cost.into(),
             );
@@ -746,7 +744,7 @@ fn credit_outer_repair(
             .max(ProductionWork::ZERO);
         c.production_bank.overflow = c.production_bank.overflow.saturating_add(carry);
         if let Production::Project(key) = &item {
-            *c.completed_projects.entry(key.clone()).or_default() += 1;
+            *c.completed_projects.entry(*key).or_default() += 1;
         }
         let actor = c.owner;
         crate::engine::emit_game_event(
@@ -1379,7 +1377,7 @@ pub fn validate_state(rules: &Ruleset, game: &Game) -> Result<(), String> {
                             && site.status == ConstructionStatus::Placed
                     })
                 }
-                Production::Project(k) => rules.projects.contains_key(k.as_str()),
+                Production::Project(k) => rules.projects.contains_key(*k),
                 Production::Repair(crate::tactics::RepairTarget::Wonder(plot)) => {
                     crate::production::pillaged_wonder_at(game, city, *plot).is_some()
                 }
@@ -1406,7 +1404,7 @@ pub fn validate_state(rules: &Ruleset, game: &Game) -> Result<(), String> {
             if let Production::Project(key) = &entry.item {
                 let receipt = &entry.upfront_resources;
                 let valid_receipt = receipt.is_empty()
-                    || rules.projects[key.as_str()]
+                    || rules.projects[*key]
                         .start_resource
                         .as_ref()
                         .is_some_and(|payment| {
@@ -1452,6 +1450,7 @@ pub fn validate_state(rules: &Ruleset, game: &Game) -> Result<(), String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::model::ProjectKind;
     use crate::{
         ids::{PlayerId, PlotId},
         model::City,
@@ -1529,7 +1528,10 @@ mod tests {
     #[test]
     fn direct_project_credit_converts_carry_and_caps_the_converted_work_at_price() {
         let mut rules = Ruleset::stock();
-        let project = rules.projects.get_mut("campus_research_grants").unwrap();
+        let project = rules
+            .projects
+            .get_mut(ProjectKind::CampusResearchGrants)
+            .unwrap();
         project.district = None;
         project.requirements = Default::default();
         let mut game = new_game(
@@ -1545,7 +1547,7 @@ mod tests {
             owner: actor,
             ..Default::default()
         });
-        let item = Production::Project("campus_research_grants".into());
+        let item = Production::Project(ProjectKind::CampusResearchGrants);
         let c = game.cities.get_mut(city).unwrap();
         c.production = Some(item.clone());
         c.production_bank.overflow = 1_000.into();
@@ -1627,7 +1629,7 @@ mod tests {
         tile.city = Some(city);
         tile.district = Some(center);
 
-        let item = Production::Project("repair_outer_defenses".into());
+        let item = Production::Project(ProjectKind::RepairOuterDefenses);
         select(&rules, &mut game, city, item.clone()).unwrap();
         game.cities.get_mut(city).unwrap().production_bank.overflow = 100.into();
 
@@ -1673,7 +1675,7 @@ mod tests {
         let c = game.cities.get(city).unwrap();
         assert_eq!(c.outer_defense.damage, 0);
         assert_eq!(c.production, None);
-        assert_eq!(c.completed_projects["repair_outer_defenses"], 1);
+        assert_eq!(c.completed_projects[&ProjectKind::RepairOuterDefenses], 1);
         assert_eq!(c.production_bank.overflow.raw_q8(), 26);
     }
 }

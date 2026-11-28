@@ -1,7 +1,7 @@
 //! Gathering Storm-inspired space race and expedition settlement.
 use crate::{
     ids::{CityId, PlayerId},
-    model::{City, Game, Player, PlayerKind, Production},
+    model::{City, Game, Player, PlayerKind, Production, ProjectKind},
     research_boosts::{self, Event as BoostEvent, Historical},
     rules::Ruleset,
 };
@@ -104,19 +104,27 @@ impl SpaceProject {
         Self::LagrangeLaser,
     ];
 
-    pub const fn key(self) -> &'static str {
+    pub const fn kind(self) -> ProjectKind {
         match self {
-            Self::EarthSatellite => "launch_earth_satellite",
-            Self::MoonLanding => "launch_moon_landing",
-            Self::MarsColony => "launch_mars_colony",
-            Self::ExoplanetExpedition => "launch_exoplanet_expedition",
-            Self::TerrestrialLaser => "terrestrial_laser_station",
-            Self::LagrangeLaser => "lagrange_laser_station",
+            Self::EarthSatellite => ProjectKind::LaunchEarthSatellite,
+            Self::MoonLanding => ProjectKind::LaunchMoonLanding,
+            Self::MarsColony => ProjectKind::LaunchMarsColony,
+            Self::ExoplanetExpedition => ProjectKind::LaunchExoplanetExpedition,
+            Self::TerrestrialLaser => ProjectKind::TerrestrialLaserStation,
+            Self::LagrangeLaser => ProjectKind::LagrangeLaserStation,
         }
     }
 
-    pub fn from_key(key: &str) -> Option<Self> {
-        Self::ALL.into_iter().find(|project| project.key() == key)
+    pub fn from_kind(kind: ProjectKind) -> Option<Self> {
+        Some(match kind {
+            ProjectKind::LaunchEarthSatellite => Self::EarthSatellite,
+            ProjectKind::LaunchMoonLanding => Self::MoonLanding,
+            ProjectKind::LaunchMarsColony => Self::MarsColony,
+            ProjectKind::LaunchExoplanetExpedition => Self::ExoplanetExpedition,
+            ProjectKind::TerrestrialLaserStation => Self::TerrestrialLaser,
+            ProjectKind::LagrangeLaserStation => Self::LagrangeLaser,
+            _ => return None,
+        })
     }
 
     /// Whether the stock space race phase allows this project.
@@ -158,7 +166,7 @@ pub(crate) fn terrestrial_power_demand(city: &City) -> u32 {
 
 fn city_projects(city: &City, project: SpaceProject) -> u32 {
     city.completed_projects
-        .get(project.key())
+        .get(&project.kind())
         .copied()
         .unwrap_or_default()
 }
@@ -252,10 +260,10 @@ fn track_city_projects(game: &mut Game, actor: PlayerId, city: CityId, project: 
         ] {
             if id == city && source == project {
                 *completed
-                    .get_mut(source.key())
+                    .get_mut(&source.kind())
                     .expect("city completed project") = 1;
             } else {
-                completed.remove(source.key());
+                completed.remove(&source.kind());
             }
         }
     }
@@ -263,10 +271,10 @@ fn track_city_projects(game: &mut Game, actor: PlayerId, city: CityId, project: 
 
 pub(crate) fn clear_captured_project_effects(_rules: &Ruleset, city: &mut City) {
     let completed = &mut city.completed_projects;
-    completed.remove(SpaceProject::TerrestrialLaser.key());
+    completed.remove(&SpaceProject::TerrestrialLaser.kind());
     {
-        completed.remove(SpaceProject::ExoplanetExpedition.key());
-        completed.remove(SpaceProject::LagrangeLaser.key());
+        completed.remove(&SpaceProject::ExoplanetExpedition.kind());
+        completed.remove(&SpaceProject::LagrangeLaser.kind());
     }
 }
 
@@ -320,7 +328,7 @@ pub(crate) fn complete_project(
         _ => {}
     }
     if project != SpaceProject::LagrangeLaser {
-        let item = Production::Project(project.key().into());
+        let item = Production::Project(project.kind());
         let cities = game.players.get(actor).unwrap().cities.clone();
         for id in cities {
             if game.cities.get(id).unwrap().production.as_ref() == Some(&item) {

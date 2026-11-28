@@ -1,3 +1,4 @@
+use c6_sim::model::ProjectKind;
 use c6_sim::model::DistrictKind;
 use c6_sim::{
     congress::{Enactment, Resolution, Side, Target},
@@ -64,7 +65,7 @@ fn install_project_district(
     sim: &mut Simulator,
     actor: PlayerId,
     city: CityId,
-    project: &str,
+    project: ProjectKind,
 ) -> DistrictId {
     let def = &sim.rules.projects[project];
     let player = sim.game.players.get_mut(actor).unwrap();
@@ -140,10 +141,10 @@ fn found_nearby_city(sim: &mut Simulator, owner: PlayerId, source: CityId) -> Ci
 
 #[test]
 fn district_project_conversion_is_paid_at_the_following_owner_activation() {
-    type ProjectCase = (&'static str, fn(i32) -> Yields, i32);
+    type ProjectCase = (ProjectKind, fn(i32) -> Yields, i32);
     let cases: [ProjectCase; 7] = [
         (
-            "campus_research_grants",
+            ProjectKind::CampusResearchGrants,
             |science| Yields {
                 science,
                 ..Yields::ZERO
@@ -151,7 +152,7 @@ fn district_project_conversion_is_paid_at_the_following_owner_activation() {
             15,
         ),
         (
-            "holy_site_prayers",
+            ProjectKind::HolySitePrayers,
             |faith| Yields {
                 faith,
                 ..Yields::ZERO
@@ -159,7 +160,7 @@ fn district_project_conversion_is_paid_at_the_following_owner_activation() {
             15,
         ),
         (
-            "theater_square_festival",
+            ProjectKind::TheaterSquareFestival,
             |culture| Yields {
                 culture,
                 ..Yields::ZERO
@@ -167,7 +168,7 @@ fn district_project_conversion_is_paid_at_the_following_owner_activation() {
             15,
         ),
         (
-            "commercial_hub_investment",
+            ProjectKind::CommercialHubInvestment,
             |gold| Yields {
                 gold,
                 ..Yields::ZERO
@@ -175,7 +176,7 @@ fn district_project_conversion_is_paid_at_the_following_owner_activation() {
             30,
         ),
         (
-            "encampment_training",
+            ProjectKind::EncampmentTraining,
             |gold| Yields {
                 gold,
                 ..Yields::ZERO
@@ -183,14 +184,14 @@ fn district_project_conversion_is_paid_at_the_following_owner_activation() {
             15,
         ),
         (
-            "harbor_shipping",
+            ProjectKind::HarborShipping,
             |gold| Yields {
                 gold,
                 ..Yields::ZERO
             },
             15,
         ),
-        ("industrial_zone_logistics", |_| Yields::ZERO, 0),
+        (ProjectKind::IndustrialZoneLogistics, |_| Yields::ZERO, 0),
     ];
     for (key, currency, percent) in cases {
         let (mut sim, actor, city) = fixture(GameSpeed::Marathon);
@@ -200,7 +201,7 @@ fn district_project_conversion_is_paid_at_the_following_owner_activation() {
             game: sim.game.clone(),
         };
         select(&mut control, actor, city, Production::Unit("scout".into()));
-        let project = Production::Project(key.into());
+        let project = Production::Project(key);
         select(&mut sim, actor, city, project.clone());
         production::add(&sim.rules, &mut sim.game, city, 725).unwrap();
         let base = query::city_yields(&control.rules, &control.game, city);
@@ -288,8 +289,8 @@ fn district_project_conversion_is_paid_at_the_following_owner_activation() {
 #[test]
 fn district_project_floors_research_before_quick_speed_and_awards_whole_points() {
     let (mut sim, actor, city) = fixture(GameSpeed::Quick);
-    let key = "campus_research_grants";
-    let item = Production::Project(key.into());
+    let key = ProjectKind::CampusResearchGrants;
+    let item = Production::Project(key);
     install_project_district(&mut sim, actor, city, key);
     assert_eq!(
         query::production_cost_in_city(&sim.rules, &sim.game, city, &item),
@@ -327,9 +328,9 @@ fn district_project_floors_research_before_quick_speed_and_awards_whole_points()
 #[test]
 fn festival_rewards_follow_patronage_and_overflow_starts_the_next_copy() {
     let (mut sim, actor, city) = fixture(GameSpeed::Standard);
-    let key = "theater_square_festival";
+    let key = ProjectKind::TheaterSquareFestival;
     install_project_district(&mut sim, actor, city, key);
-    let item = Production::Project(key.into());
+    let item = Production::Project(key);
     select(&mut sim, actor, city, item.clone());
     sim.execute(
         actor,
@@ -363,7 +364,7 @@ fn festival_rewards_follow_patronage_and_overflow_starts_the_next_copy() {
     assert_eq!(p.faith.hundredths(), before_faith);
     assert_eq!(p.civic_research.invested("code_of_laws"), 0);
     let c = sim.game.cities.get(city).unwrap();
-    assert_eq!(c.completed_projects[key], 1);
+    assert_eq!(c.completed_projects[&key], 1);
     assert_eq!(c.production.as_ref(), Some(&item));
     assert_eq!(c.production_bank.overflow, 123);
     assert_eq!(production::progress(&sim.game, city), 0);
@@ -372,9 +373,9 @@ fn festival_rewards_follow_patronage_and_overflow_starts_the_next_copy() {
 #[test]
 fn committed_district_project_promotes_earns_yields_and_completes_after_pillage() {
     let (mut sim, actor, city) = fixture(GameSpeed::Standard);
-    let key = "encampment_training";
+    let key = ProjectKind::EncampmentTraining;
     let district = install_project_district(&mut sim, actor, city, key);
-    let item = Production::Project(key.into());
+    let item = Production::Project(key);
     select(&mut sim, actor, city, item.clone());
     production::add(&sim.rules, &mut sim.game, city, 123).unwrap();
     let waiting_item = Production::Unit("scout".into());
@@ -419,7 +420,7 @@ fn committed_district_project_promotes_earns_yields_and_completes_after_pillage(
         &mut trace
     ));
     let c = sim.game.cities.get(city).unwrap();
-    assert_eq!(c.completed_projects.get(key), Some(&1));
+    assert_eq!(c.completed_projects.get(&key), Some(&1));
     assert_eq!(c.production.as_ref(), Some(&waiting_item));
     assert!(sim.game.districts.get(district).unwrap().pillaged);
 }
@@ -427,8 +428,8 @@ fn committed_district_project_promotes_earns_yields_and_completes_after_pillage(
 #[test]
 fn founder_activation_spreads_pressure_before_completing_its_selected_project() {
     let (mut sim, actor, city) = fixture(GameSpeed::Marathon);
-    let key = "holy_site_prayers";
-    let prayers = Production::Project(key.into());
+    let key = ProjectKind::HolySitePrayers;
+    let prayers = Production::Project(key);
     let scout = Production::Unit("scout".into());
     install_project_district(&mut sim, actor, city, key);
     select(&mut sim, actor, city, scout.clone());
@@ -486,7 +487,7 @@ fn founder_activation_spreads_pressure_before_completing_its_selected_project() 
         end_free_cities_turn(sim);
     }
     let completed = completing.game.cities.get(city).unwrap();
-    assert_eq!(completed.completed_projects[key], 1);
+    assert_eq!(completed.completed_projects[&key], 1);
     assert_eq!(completed.production, None);
     assert_eq!(sim.game.cities.get(city).unwrap().production, Some(prayers));
 
@@ -509,18 +510,18 @@ fn founder_activation_spreads_pressure_before_completing_its_selected_project() 
 fn bread_and_circuses_project_discovery_cost_and_repeatable_completion() {
     for (key, replacement, wrong_district) in [
         (
-            "bread_and_circuses",
+            ProjectKind::BreadAndCircuses,
             DistrictKind::StreetCarnival,
             DistrictKind::WaterPark,
         ),
         (
-            "bread_and_circuses_coastal",
+            ProjectKind::BreadAndCircusesCoastal,
             DistrictKind::Copacabana,
             DistrictKind::EntertainmentComplex,
         ),
     ] {
         let (mut sim, actor, city) = fixture(GameSpeed::Marathon);
-        let item = Production::Project(key.into());
+        let item = Production::Project(key);
         let select = Command::SetProduction {
             city,
             production: item.clone(),
@@ -583,7 +584,7 @@ fn bread_and_circuses_project_discovery_cost_and_repeatable_completion() {
                 &mut vec![]
             ));
             let c = sim.game.cities.get(city).unwrap();
-            assert_eq!(c.completed_projects[key], times);
+            assert_eq!(c.completed_projects[&key], times);
             assert_eq!(c.loyalty_units(), loyalty);
             assert_eq!(c.production, None);
             assert!(!complete_city_production(
@@ -610,7 +611,10 @@ fn bread_and_circuses_project_discovery_cost_and_repeatable_completion() {
 
 #[test]
 fn bread_and_circuses_pressure_follows_the_queue_front() {
-    for key in ["bread_and_circuses", "bread_and_circuses_coastal"] {
+    for key in [
+        ProjectKind::BreadAndCircuses,
+        ProjectKind::BreadAndCircusesCoastal,
+    ] {
         let (mut sim, actor, city) = fixture(GameSpeed::Standard);
         let district = install_project_district(&mut sim, actor, city, key);
         let c = sim.game.cities.get_mut(city).unwrap();
@@ -639,7 +643,7 @@ fn bread_and_circuses_pressure_follows_the_queue_front() {
                 .copied()
                 .unwrap_or(0)
         };
-        let order = Production::Project(key.into());
+        let order = Production::Project(key);
         let scout = Production::Unit("scout".into());
         select(&mut sim, actor, city, scout.clone());
         let base = [city, targets[0], targets[1], targets[2]].map(|target| pressure(&sim, target));
@@ -699,8 +703,8 @@ fn bread_and_circuses_pressure_follows_the_queue_front() {
 #[test]
 fn bread_and_circuses_pressure_uses_the_order_at_the_other_owners_activation() {
     let (mut completing, actor, city) = fixture(GameSpeed::Marathon);
-    let key = "bread_and_circuses";
-    let project = Production::Project(key.into());
+    let key = ProjectKind::BreadAndCircuses;
+    let project = Production::Project(key);
     install_project_district(&mut completing, actor, city, key);
     select(
         &mut completing,
@@ -816,7 +820,7 @@ fn bread_and_circuses_pressure_uses_the_order_at_the_other_owners_activation() {
 #[test]
 fn bread_and_circuses_contributes_to_free_city_pressure() {
     let (mut sim, actor, city) = fixture(GameSpeed::Standard);
-    let key = "bread_and_circuses_coastal";
+    let key = ProjectKind::BreadAndCircusesCoastal;
     install_project_district(&mut sim, actor, city, key);
     let free_cities = free_cities(&sim.game);
     let plot = sim.game.cities.get(city).unwrap().plot;
@@ -841,7 +845,7 @@ fn bread_and_circuses_contributes_to_free_city_pressure() {
         .push(target);
     sim.game.board.get_mut(nearby).unwrap().city = Some(target);
 
-    select(&mut sim, actor, city, Production::Project(key.into()));
+    select(&mut sim, actor, city, Production::Project(key));
     let pressure = diplomacy::citizen_pressure(&sim.rules, &sim.game, target)[&actor];
     assert_eq!(pressure, 384);
     diplomacy::settle_city_loyalty(&sim.rules, &mut sim.game, target);

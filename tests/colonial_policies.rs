@@ -1,4 +1,5 @@
 //! Public-prose colonial policy profile, independently authored; no native parity claim.
+use c6_sim::model::ProjectKind;
 use c6_sim::city_economy::FoodBank;
 #[path = "support/policy_configuration.rs"]
 mod policy_configuration;
@@ -41,14 +42,14 @@ fn fixture() -> (Simulator, [CityId; 3]) {
     let mut rules = Ruleset::stock();
     rules.units.get_mut("warrior").unwrap().cost = 1_000_000;
     rules.projects.insert(
-        "fixture_project".into(),
+        ProjectKind::HarborShipping,
         ProjectDef {
             cost: 1_000_000,
             ..Default::default()
         },
     );
     rules.projects.insert(
-        "fixture_process".into(),
+        ProjectKind::EncampmentTraining,
         ProjectDef {
             process: Some(ProjectProcess::Gold),
             ..Default::default()
@@ -187,7 +188,7 @@ fn unit_nonunit_and_continuous_process_compose_city_then_item_rates_once() {
     production_order(
         &mut sim,
         home,
-        Production::Project("fixture_project".into()),
+        Production::Project(ProjectKind::HarborShipping),
     );
     slot(
         &mut sim,
@@ -200,7 +201,7 @@ fn unit_nonunit_and_continuous_process_compose_city_then_item_rates_once() {
     );
     for (order, item_percent) in [
         (Production::Unit("warrior".into()), 50),
-        (Production::Project("fixture_project".into()), 50),
+        (Production::Project(ProjectKind::HarborShipping), 50),
     ] {
         production_order(&mut sim, overseas, order.clone());
         let baseline = without_colonial(&sim);
@@ -241,7 +242,7 @@ fn unit_nonunit_and_continuous_process_compose_city_then_item_rates_once() {
     production_order(
         &mut sim,
         overseas,
-        Production::Project("fixture_process".into()),
+        Production::Project(ProjectKind::EncampmentTraining),
     );
     let converted = query::city_yields(&sim.rules, &sim.game, overseas);
     assert_eq!(converted.production, 0);
@@ -256,7 +257,7 @@ fn unit_nonunit_and_continuous_process_compose_city_then_item_rates_once() {
     let mut faith_rules = (*sim.rules).clone();
     faith_rules
         .projects
-        .get_mut("fixture_process")
+        .get_mut(ProjectKind::EncampmentTraining)
         .unwrap()
         .process = Some(ProjectProcess::Faith);
     // Halving the native work credits 742 hundredths. Quoting the city's rounded
@@ -292,7 +293,7 @@ fn end_owner_cycle(sim: &mut Simulator, other: CityId) {
         B,
         Command::SetProduction {
             city: other,
-            production: Production::Project("fixture_project".into()),
+            production: Production::Project(ProjectKind::HarborShipping),
         },
     )
     .unwrap();
@@ -308,7 +309,7 @@ fn incoming_production_and_loyalty_settle_once() {
         production_order(
             &mut sim,
             city,
-            Production::Project("fixture_project".into()),
+            Production::Project(ProjectKind::HarborShipping),
         );
     }
     let before = production::progress(&sim.game, overseas);
@@ -319,7 +320,7 @@ fn incoming_production_and_loyalty_settle_once() {
         B,
         Command::SetProduction {
             city: other,
-            production: Production::Project("fixture_project".into()),
+            production: Production::Project(ProjectKind::HarborShipping),
         },
     )
     .unwrap();

@@ -1,5 +1,5 @@
 use crate::ids::DistrictId;
-use crate::model::{BuildingKind, DistrictKind, ImprovementKind, WonderKind};
+use crate::model::{BuildingKind, DistrictKind, ImprovementKind, ProjectKind, WonderKind};
 use serde::{Deserialize, Deserializer, Serialize, Serializer};
 use std::{collections::BTreeSet, fmt};
 
@@ -77,6 +77,7 @@ impl BuildingMilestone {
 pub(super) enum StockMilestone {
     Building(BuildingMilestone, DistrictId, BuildingKind),
     Wonder(WonderKind),
+    Project(ProjectKind),
     Unique(InfrastructureKind),
 }
 
@@ -85,6 +86,7 @@ impl StockMilestone {
         let (prefix, value) = key.split_once(':')?;
         match prefix {
             "wonder" => value.parse().ok().map(Self::Wonder),
+            "project" => value.parse().ok().map(Self::Project),
             "unique-infrastructure" => InfrastructureKind::from_wire(value).map(Self::Unique),
             _ => {
                 let kind = BuildingMilestone::ALL
@@ -108,6 +110,7 @@ impl fmt::Display for StockMilestone {
                 write!(formatter, "{}:{}:{kind}", category.prefix(), district.0)
             }
             Self::Wonder(kind) => write!(formatter, "wonder:{kind}"),
+            Self::Project(kind) => write!(formatter, "project:{kind}"),
             Self::Unique(kind) => write!(formatter, "unique-infrastructure:{kind}"),
         }
     }
@@ -136,15 +139,12 @@ impl MilestoneKey {
         Self::Stock(StockMilestone::Unique(kind))
     }
 
-    pub(super) fn other(key: String) -> Self {
-        Self::Other(key)
+    pub(super) fn project(kind: ProjectKind) -> Self {
+        Self::Stock(StockMilestone::Project(kind))
     }
 
-    pub(super) fn other_key(&self) -> Option<&str> {
-        match self {
-            Self::Stock(_) => None,
-            Self::Other(key) => Some(key.as_str()),
-        }
+    pub(super) fn other(key: String) -> Self {
+        Self::Other(key)
     }
 }
 
@@ -193,6 +193,10 @@ impl Milestones {
 
     pub fn contains_unique(&self, kind: InfrastructureKind) -> bool {
         self.stock.contains(&StockMilestone::Unique(kind))
+    }
+
+    pub fn contains_project(&self, kind: ProjectKind) -> bool {
+        self.stock.contains(&StockMilestone::Project(kind))
     }
 
     pub fn contains_wonder(&self, kind: WonderKind) -> bool {
@@ -244,7 +248,7 @@ mod tests {
 
     #[test]
     fn stock_milestones_keep_legacy_lexical_save_representation() {
-        let wire = r#"["eureka:pottery","science-building:2:library","unique-infrastructure:madrasa","unique-infrastructure:mission","wonder:great_library"]"#;
+        let wire = r#"["eureka:pottery","project:launch_earth_satellite","science-building:2:library","unique-infrastructure:madrasa","unique-infrastructure:mission","wonder:great_library"]"#;
         let mut ledger: Milestones = serde_json::from_str(wire).unwrap();
         assert!(!ledger.insert(MilestoneKey::building(
             BuildingMilestone::Science,
@@ -262,6 +266,7 @@ mod tests {
             )))
         );
         assert!(!ledger.insert(MilestoneKey::wonder(WonderKind::GreatLibrary)));
+        assert!(!ledger.insert(MilestoneKey::project(ProjectKind::LaunchEarthSatellite)));
         assert!(ledger.contains("eureka:pottery"));
         assert_eq!(serde_json::to_string(&ledger).unwrap(), wire);
     }

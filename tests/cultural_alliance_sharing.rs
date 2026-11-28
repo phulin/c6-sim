@@ -31,7 +31,7 @@ fn fixture() -> (Simulator, CityId) {
         .unwrap()
         .tourism = 103;
     rules.projects.insert(
-        "fixture_project".into(),
+        ProjectKind::HarborShipping,
         ProjectDef {
             cost: 1_000_000,
             ..Default::default()
@@ -70,7 +70,7 @@ fn fixture() -> (Simulator, CityId) {
         A,
         Command::SetProduction {
             city: home,
-            production: Production::Project("fixture_project".into()),
+            production: Production::Project(ProjectKind::HarborShipping),
         },
     )
     .unwrap();

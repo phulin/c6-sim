@@ -363,20 +363,20 @@ pub(crate) fn on_gp_points_delta(
         }
     }
 }
-pub(crate) fn decommissioned_plant(key: &str) -> Option<BuildingKind> {
+pub(crate) fn decommissioned_plant(key: ProjectKind) -> Option<BuildingKind> {
     match key {
-        "decommission_coal_power_plant" => Some(BuildingKind::CoalPowerPlant),
-        "decommission_oil_power_plant" => Some(BuildingKind::OilPowerPlant),
-        "decommission_nuclear_power_plant" => Some(BuildingKind::NuclearPowerPlant),
+        ProjectKind::DecommissionCoalPowerPlant => Some(BuildingKind::CoalPowerPlant),
+        ProjectKind::DecommissionOilPowerPlant => Some(BuildingKind::OilPowerPlant),
+        ProjectKind::DecommissionNuclearPowerPlant => Some(BuildingKind::NuclearPowerPlant),
         _ => None,
     }
 }
-pub fn competition_project_allowed(game: &Game, actor: PlayerId, key: &str) -> bool {
+pub fn competition_project_allowed(game: &Game, actor: PlayerId, key: ProjectKind) -> bool {
     let kind = match key {
-        "train_athletes" => ScoredKind::WorldGames,
-        "train_astronauts" => ScoredKind::InternationalSpaceStation,
+        ProjectKind::TrainAthletes => ScoredKind::WorldGames,
+        ProjectKind::TrainAstronauts => ScoredKind::InternationalSpaceStation,
         key if decommissioned_plant(key).is_some() => ScoredKind::ClimateAccords,
-        "send_aid" => return send_aid_project_allowed(game, actor),
+        ProjectKind::SendAid => return send_aid_project_allowed(game, actor),
         _ => return true,
     };
     let state = &game.systems.congress;
@@ -389,12 +389,12 @@ pub fn competition_project_allowed(game: &Game, actor: PlayerId, key: &str) -> b
             && (!state.is_stock_scored(index, kind) || game.turn > c.opened)
     })
 }
-pub fn on_competition_project(game: &mut Game, actor: PlayerId, key: &str) {
+pub fn on_competition_project(game: &mut Game, actor: PlayerId, key: ProjectKind) {
     let event = match key {
-        "train_athletes" => ScoreEvent::TrainAthletes,
-        "train_astronauts" => ScoreEvent::TrainAstronauts,
+        ProjectKind::TrainAthletes => ScoreEvent::TrainAthletes,
+        ProjectKind::TrainAstronauts => ScoreEvent::TrainAstronauts,
         key if decommissioned_plant(key).is_some() => ScoreEvent::DecommissionPowerPlant,
-        "send_aid" => {
+        ProjectKind::SendAid => {
             send_aid_project_completed(game, actor);
             return;
         }
@@ -912,40 +912,45 @@ pub fn space_production_bonus(game: &Game, actor: PlayerId) -> i32 {
 
 pub fn install_rules(rules: &mut Ruleset) {
     for (key, name, district, cost) in [
-        ("send_aid", "Send Aid", DistrictKind::CityCenter, 200),
         (
-            "train_athletes",
+            ProjectKind::SendAid,
+            "Send Aid",
+            DistrictKind::CityCenter,
+            200,
+        ),
+        (
+            ProjectKind::TrainAthletes,
             "Train Athletes",
             DistrictKind::CityCenter,
             200,
         ),
         (
-            "train_astronauts",
+            ProjectKind::TrainAstronauts,
             "Train Astronauts",
             DistrictKind::Spaceport,
             200,
         ),
         (
-            "decommission_coal_power_plant",
+            ProjectKind::DecommissionCoalPowerPlant,
             "Decommission Coal Power Plant",
             DistrictKind::IndustrialZone,
             400,
         ),
         (
-            "decommission_oil_power_plant",
+            ProjectKind::DecommissionOilPowerPlant,
             "Decommission Oil Power Plant",
             DistrictKind::IndustrialZone,
             400,
         ),
         (
-            "decommission_nuclear_power_plant",
+            ProjectKind::DecommissionNuclearPowerPlant,
             "Decommission Nuclear Power Plant",
             DistrictKind::IndustrialZone,
             400,
         ),
     ] {
         rules.projects.insert(
-            key.into(),
+            key,
             crate::rules::ProjectDef {
                 name: name.into(),
                 cost: cost * 100,

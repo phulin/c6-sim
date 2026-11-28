@@ -286,7 +286,7 @@ pub struct State {
     pub power_dispatch: BTreeMap<PlayerId, PowerDispatch>,
     pub reactor_age: BTreeMap<DistrictId, u32>,
     pub historic_moments: BTreeMap<PlayerId, Milestones>,
-    pub world_firsts: BTreeSet<String>,
+    pub world_firsts: Milestones,
     /// 100 is Standard. This independent timing/threshold scale is public.
     pub speed_percent: u32,
     pub hazards: BTreeMap<PlotId, HazardMetadata>,
@@ -2263,25 +2263,25 @@ pub fn install_rules(rules: &mut Ruleset) {
     }
     for (key, name, cost, tech) in [
         (
-            "recommission_nuclear_reactor",
+            ProjectKind::RecommissionNuclearReactor,
             "Recommission Nuclear Reactor",
             400,
             "nuclear_fission",
         ),
         (
-            "convert_to_coal_power",
+            ProjectKind::ConvertToCoalPower,
             "Convert to Coal Power",
             300,
             "industrialization",
         ),
         (
-            "convert_to_oil_power",
+            ProjectKind::ConvertToOilPower,
             "Convert to Oil Power",
             300,
             "electricity",
         ),
         (
-            "convert_to_nuclear_power",
+            ProjectKind::ConvertToNuclearPower,
             "Convert to Nuclear Power",
             300,
             "nuclear_fission",
@@ -2289,8 +2289,7 @@ pub fn install_rules(rules: &mut Ruleset) {
     ] {
         rules
             .projects
-            .entry(key.into())
-            .or_insert(crate::rules::ProjectDef {
+            .get_or_insert_with(key, || crate::rules::ProjectDef {
                 name: name.into(),
                 cost: cost * 100,
                 district: Some(DistrictKind::IndustrialZone),
@@ -2300,8 +2299,7 @@ pub fn install_rules(rules: &mut Ruleset) {
     }
     rules
         .projects
-        .entry("carbon_recapture".into())
-        .or_insert(crate::rules::ProjectDef {
+        .get_or_insert_with(ProjectKind::CarbonRecapture, || crate::rules::ProjectDef {
             name: "Carbon Recapture".into(),
             cost: 40000,
             district: Some(DistrictKind::IndustrialZone),

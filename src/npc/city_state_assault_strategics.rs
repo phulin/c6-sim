@@ -7,7 +7,7 @@ use serde::{Deserialize, Serialize};
 use crate::{
     civilization::{ContentAccess, ContentKind},
     ids::PlayerId,
-    model::{Game, Key, Player, PlayerKind},
+    model::{Game, Key, Player, PlayerKind, ProjectKind},
     research::{ResearchKind, layout},
     rules::{ResourceClass, Ruleset, UnitAcquisition},
     unit_economy,
@@ -212,10 +212,13 @@ pub(crate) fn strategic_capture_value_q8(
         }
     }
     // The two nuclear-device projects have a stock project resource prerequisite.
-    if ["build_nuclear_device", "build_thermonuclear_device"]
-        .into_iter()
-        .filter_map(|key| rules.projects.get(key)?.start_resource.as_ref())
-        .any(|cost| cost.resource == resource)
+    if [
+        ProjectKind::BuildNuclearDevice,
+        ProjectKind::BuildThermonuclearDevice,
+    ]
+    .into_iter()
+    .filter_map(|key| rules.projects.get(key)?.start_resource.as_ref())
+    .any(|cost| cost.resource == resource)
     {
         rate_q8 += 50 * ONE;
     }

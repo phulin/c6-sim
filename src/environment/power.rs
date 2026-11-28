@@ -514,7 +514,10 @@ pub(crate) fn city_has_free_power_wonder(rules: &Ruleset, game: &Game, city: Cit
 }
 
 fn fully_powered_by_project(city: &City) -> bool {
-    matches!(&city.production, Some(Production::Project(key)) if key == "industrial_zone_logistics")
+    matches!(
+        city.production,
+        Some(Production::Project(ProjectKind::IndustrialZoneLogistics))
+    )
 }
 
 pub fn effective_power(_rules: &Ruleset, game: &Game, city: CityId) -> Power {
@@ -746,20 +749,20 @@ fn can_recommission_with_fallout(district: &District, fallout: impl Fn(PlotId) -
 }
 
 /// Completion hook for an externally selected, production-funded project.
-pub(crate) fn conversion_target(project: &str) -> Option<BuildingKind> {
+pub(crate) fn conversion_target(project: ProjectKind) -> Option<BuildingKind> {
     match project {
-        "convert_to_coal_power" => Some(BuildingKind::CoalPowerPlant),
-        "convert_to_oil_power" => Some(BuildingKind::OilPowerPlant),
-        "convert_to_nuclear_power" => Some(NUCLEAR_PLANT),
+        ProjectKind::ConvertToCoalPower => Some(BuildingKind::CoalPowerPlant),
+        ProjectKind::ConvertToOilPower => Some(BuildingKind::OilPowerPlant),
+        ProjectKind::ConvertToNuclearPower => Some(NUCLEAR_PLANT),
         _ => None,
     }
 }
 
-pub fn project_completed(game: &mut Game, actor: PlayerId, city: CityId, project: &str) {
+pub fn project_completed(game: &mut Game, actor: PlayerId, city: CityId, project: ProjectKind) {
     if !game.cities.get(city).is_some_and(|c| c.owner == actor) {
         return;
     }
-    if project == "recommission_nuclear_reactor" {
+    if project == ProjectKind::RecommissionNuclearReactor {
         let reactors: Vec<_> = game
             .districts
             .iter()
@@ -776,7 +779,7 @@ pub fn project_completed(game: &mut Game, actor: PlayerId, city: CityId, project
             game.systems.environment.reactor_age.insert(id, 0);
         }
     }
-    if project == "carbon_recapture" {
+    if project == ProjectKind::CarbonRecapture {
         carbon::sequester_carbon(game, actor, 50_000);
         crate::congress::add_favor(game, actor, 30);
     }
@@ -831,7 +834,7 @@ pub fn project_completed(game: &mut Game, actor: PlayerId, city: CityId, project
         }
     }
 }
-pub fn project_allowed(game: &Game, city: CityId, key: &str) -> bool {
+pub fn project_allowed(game: &Game, city: CityId, key: ProjectKind) -> bool {
     let districts = || {
         game.districts
             .iter()
@@ -844,7 +847,7 @@ pub fn project_allowed(game: &Game, city: CityId, key: &str) -> bool {
 pub(crate) fn project_allowed_with_fallout(
     game: &Game,
     id: CityId,
-    key: &str,
+    key: ProjectKind,
     fallout: impl Fn(PlotId) -> bool,
 ) -> bool {
     let districts = || {
@@ -857,7 +860,7 @@ pub(crate) fn project_allowed_with_fallout(
 }
 
 fn project_allowed_in_districts<'a, I: Iterator<Item = &'a District>>(
-    key: &str,
+    key: ProjectKind,
     districts: impl Fn() -> I,
     fallout: impl Fn(PlotId) -> bool,
 ) -> bool {
@@ -865,7 +868,7 @@ fn project_allowed_in_districts<'a, I: Iterator<Item = &'a District>>(
         key if let Some(plant) = crate::congress::decommissioned_plant(key) => {
             districts().any(|district| district.buildings.is_installed(plant))
         }
-        "recommission_nuclear_reactor" => {
+        ProjectKind::RecommissionNuclearReactor => {
             districts().any(|district| can_recommission_with_fallout(district, &fallout))
         }
         key if let Some(target) = conversion_target(key) => {

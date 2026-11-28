@@ -359,7 +359,13 @@ fn concert_and_magnificence_callback_bursts_keep_explicit_pressure() {
     district(&mut g, a, PlotId(64), DistrictKind::TheaterSquare, &[]);
     g.board.get_mut(PlotId(64)).unwrap().resource = Some(ResourceKind::Silk);
     let before = g.systems.culture.tourism_by_target[&PlayerId(0)][&PlayerId(1)];
-    c6_sim::civilization::complete::project_completed(&r, &mut g, PlayerId(0), a, "court_festival");
+    c6_sim::civilization::complete::project_completed(
+        &r,
+        &mut g,
+        PlayerId(0),
+        a,
+        ProjectKind::CourtFestival,
+    );
     assert_eq!(
         g.systems.culture.tourism_by_target[&PlayerId(0)][&PlayerId(1)],
         before + 5000

@@ -31,9 +31,10 @@ pub use compiled_civilizations::{
 pub use compiled_districts::DistrictKind;
 pub use compiled_governments::GovernmentKind;
 pub use compiled_improvements::ImprovementKind;
-pub use compiled_resources::ResourceKind;
 pub use compiled_policies::{InstalledPolicies, PolicyCatalog};
 pub(crate) use compiled_policies::{PolicyId, PolicyPrerequisites};
+pub use compiled_projects::ProjectKind;
+pub use compiled_resources::ResourceKind;
 pub use compiled_units::{UnitCatalog, UnitEntry};
 pub use compiled_wonders::WonderKind;
 
@@ -54,7 +55,6 @@ impl<'r> DecisionRules<'r> {
         rules: &'r Ruleset,
         unit_names: std::sync::Arc<compiled_units::UnitTypeNames>,
         research_domains: Domains,
-        project_names: std::sync::Arc<compiled_projects::ProjectNames>,
     ) -> Self {
         let construction =
             compiled_construction::CompiledConstruction::new(rules, research_domains);
@@ -63,11 +63,7 @@ impl<'r> DecisionRules<'r> {
             crate::civilization::infrastructure::CompiledInfrastructure::new(rules);
         Self {
             units: compiled_units::CompiledUnits::with_names(rules, unit_names, &construction),
-            projects: compiled_projects::CompiledProjects::with_names(
-                rules,
-                project_names,
-                &construction,
-            ),
+            projects: compiled_projects::CompiledProjects::new(rules, &construction),
             districts,
             improvements: &rules.improvements,
             wonders: compiled_wonders::CompiledWonders::new(rules, &construction),
@@ -105,7 +101,7 @@ pub struct Ruleset {
     pub governments: stock_kinds::KindMap<GovernmentKind, GovernmentDef>,
     pub policies: PolicyCatalog,
     pub wonders: stock_kinds::KindMap<WonderKind, WonderDef>,
-    pub projects: BTreeMap<Key, ProjectDef>,
+    pub projects: stock_kinds::KindMap<ProjectKind, ProjectDef>,
     pub beliefs: BTreeMap<Key, BeliefDef>,
 }
 

@@ -1,7 +1,7 @@
 //! Ordinary Gathering Storm resolutions and typed target identities.
 use crate::model::GovernmentKind;
 use crate::model::ResourceKind;
-use crate::model::{DistrictKind, Era};
+use crate::model::{DistrictKind, Era, ProjectKind};
 use serde::{Deserialize, Serialize};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
@@ -253,7 +253,7 @@ pub enum Target {
     Currency(String),
     GreatPersonClass(String),
     Resource(ResourceKind),
-    Project(String),
+    Project(ProjectKind),
     Policy(String),
     Religion(crate::ids::ReligionId),
     Governor(crate::diplomacy::GovernorKind),

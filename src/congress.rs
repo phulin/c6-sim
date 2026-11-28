@@ -1979,7 +1979,7 @@ mod tests {
         assert_eq!(game.players.get(defeated).unwrap().diplomatic_favor, 90);
         assert_eq!(game.players.get(outsider).unwrap().diplomatic_favor, 70);
 
-        on_competition_project(&mut game, member, "train_athletes");
+        on_competition_project(&mut game, member, ProjectKind::TrainAthletes);
         let leaderboard = scored_competition_views(&game).next().unwrap();
         assert_eq!(leaderboard.scores[&member], 50_000);
         assert_eq!(

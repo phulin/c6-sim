@@ -123,7 +123,7 @@ fn live_operation_reyna_radius_and_ownership_share_generation() {
         .get_mut(c)
         .unwrap()
         .completed_projects
-        .insert("industrial_zone_logistics".into(), 5);
+        .insert(ProjectKind::IndustrialZoneLogistics, 5);
     assert_eq!((tourism(&s, c), tourism(&s, c2)), (6, 12));
     let before = [c, c2]
         .map(|city| culture::tourism_sources_in_city(&s.rules, &s.game, PlayerId(0), city).secular);

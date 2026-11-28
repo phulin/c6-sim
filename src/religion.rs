@@ -1691,7 +1691,7 @@ pub(crate) fn settle_passive_spread(rules: &Ruleset, game: &mut Game, actor: Pla
             1
         };
         let prayers_bonus = match city.production.as_ref() {
-            Some(Production::Project(key)) if key == "holy_site_prayers" => 100,
+            Some(Production::Project(ProjectKind::HolySitePrayers)) => 100,
             _ => 0,
         };
         let percent = crate::diplomacy::religious_pressure_percent(game, source)

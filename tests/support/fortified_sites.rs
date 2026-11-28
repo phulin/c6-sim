@@ -214,7 +214,7 @@ pub fn attack(
 pub fn repair(city: CityId) -> c6_sim::engine::Command {
     c6_sim::engine::Command::SetProduction {
         city,
-        production: Production::Project("repair_outer_defenses".into()),
+        production: Production::Project(ProjectKind::RepairOuterDefenses),
     }
 }
 pub fn activate(sim: &mut Simulator, actor: PlayerId) {

@@ -1372,7 +1372,7 @@ fn food_process_converts_building_production_without_unlocking_worked_tiles() {
     state.population = 2;
     state.territory = [center, hammers, grain, locked].into();
     state.focus = CitizenFocus::Balanced;
-    state.production = Some(Production::Project("lijia_food".into()));
+    state.production = Some(Production::Project(ProjectKind::LijiaFood));
     game.systems
         .city_economy
         .cities

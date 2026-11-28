@@ -1,44 +1,80 @@
-//! Dense project identities scoped to one installed ruleset.
+//! Stock project identities and construction requirements.
 use super::{
     ProjectDef, Ruleset,
     compiled_construction::{CompiledConstruction, Prerequisites},
-    rule_keys::rule_kind,
+    stock_kinds::{KindMap, stock_kind},
 };
-use crate::{ids::Id, model::DistrictKind};
-use std::{borrow::Borrow, sync::Arc};
+use crate::model::DistrictKind;
 
-rule_kind!(
-    /// A project's ruleset key. Managed games share the installed project key table.
-    ProjectKind,
-    ProjectId,
-    ProjectNames
+stock_kind!(
+    /// A stock city project.
+    ProjectKind, "project" {
+        BreadAndCircuses = "bread_and_circuses",
+        BreadAndCircusesCoastal = "bread_and_circuses_coastal",
+        BuildNuclearDevice = "build_nuclear_device",
+        BuildThermonuclearDevice = "build_thermonuclear_device",
+        CampusResearchGrants = "campus_research_grants",
+        CarbonRecapture = "carbon_recapture",
+        Carnival = "carnival",
+        CommercialHubInvestment = "commercial_hub_investment",
+        ConvertToCoalPower = "convert_to_coal_power",
+        ConvertToNuclearPower = "convert_to_nuclear_power",
+        ConvertToOilPower = "convert_to_oil_power",
+        CourtFestival = "court_festival",
+        CreateProduct = "create_product",
+        DecommissionCoalPowerPlant = "decommission_coal_power_plant",
+        DecommissionNuclearPowerPlant = "decommission_nuclear_power_plant",
+        DecommissionOilPowerPlant = "decommission_oil_power_plant",
+        EncampmentTraining = "encampment_training",
+        HarborShipping = "harbor_shipping",
+        HolySitePrayers = "holy_site_prayers",
+        IndustrialZoneLogistics = "industrial_zone_logistics",
+        LagrangeLaserStation = "lagrange_laser_station",
+        LaunchEarthSatellite = "launch_earth_satellite",
+        LaunchExoplanetExpedition = "launch_exoplanet_expedition",
+        LaunchMarsColony = "launch_mars_colony",
+        LaunchMoonLanding = "launch_moon_landing",
+        LijiaFaith = "lijia_faith",
+        LijiaFood = "lijia_food",
+        LijiaGold = "lijia_gold",
+        ManhattanProject = "manhattan_project",
+        MoveCapital = "move_capital",
+        OperationIvy = "operation_ivy",
+        RecommissionNuclearReactor = "recommission_nuclear_reactor",
+        RepairOuterDefenses = "repair_outer_defenses",
+        SendAid = "send_aid",
+        TerrestrialLaserStation = "terrestrial_laser_station",
+        TheaterSquareFestival = "theater_square_festival",
+        TrainAstronauts = "train_astronauts",
+        TrainAthletes = "train_athletes",
+        WaterCarnival = "water_carnival",
+    }
 );
 
-impl Borrow<str> for ProjectKind {
-    fn borrow(&self) -> &str {
-        self.as_str()
-    }
-}
-
-impl PartialEq<str> for ProjectKind {
-    fn eq(&self, other: &str) -> bool {
-        self.as_str() == other
-    }
-}
-
-impl ProjectNames {
-    pub(crate) fn new(rules: &Ruleset) -> Arc<Self> {
-        Self::from_map(&rules.projects)
+impl ProjectKind {
+    pub(crate) fn is_nuclear(self) -> bool {
+        matches!(
+            self,
+            Self::ManhattanProject
+                | Self::OperationIvy
+                | Self::BuildNuclearDevice
+                | Self::BuildThermonuclearDevice
+        )
     }
 
-    pub(crate) fn matches(&self, rules: &Ruleset) -> bool {
-        self.matches_map(&rules.projects)
+    pub(crate) fn is_space_launch(self) -> bool {
+        matches!(
+            self,
+            Self::LaunchEarthSatellite
+                | Self::LaunchMoonLanding
+                | Self::LaunchMarsColony
+                | Self::LaunchExoplanetExpedition
+        )
     }
 }
 
 pub(crate) struct CompiledProjects<'r> {
-    names: Arc<ProjectNames>,
-    entries: Vec<ProjectType<'r>>,
+    entries: KindMap<ProjectKind, ProjectType<'r>>,
 }
 
 pub(super) struct ProjectType<'r> {
@@ -49,116 +85,58 @@ pub(super) struct ProjectType<'r> {
 }
 
 impl<'r> CompiledProjects<'r> {
-    pub(super) fn with_names(
-        rules: &'r Ruleset,
-        names: Arc<ProjectNames>,
-        construction: &CompiledConstruction<'r>,
-    ) -> Self {
-        let names = if names.matches(rules) {
-            names
-        } else {
-            ProjectNames::new(rules)
-        };
+    pub(super) fn new(rules: &'r Ruleset, construction: &CompiledConstruction<'r>) -> Self {
         Self {
-            names,
             entries: rules
                 .projects
-                .values()
-                .map(|definition| ProjectType {
-                    definition,
-                    prerequisites: construction.compile(&definition.requirements),
-                    required_district: definition
-                        .district
-                        .filter(|&kind| rules.districts.contains_key(kind)),
+                .iter()
+                .map(|(kind, definition)| {
+                    (
+                        kind,
+                        ProjectType {
+                            definition,
+                            prerequisites: construction.compile(&definition.requirements),
+                            required_district: definition
+                                .district
+                                .filter(|&district| rules.districts.contains_key(district)),
+                        },
+                    )
                 })
                 .collect(),
         }
     }
 
-    pub(super) fn definition_for(&self, kind: &ProjectKind) -> Option<&'r ProjectDef> {
-        Some(self.entry_for(kind)?.definition)
+    pub(super) fn get(&self, kind: ProjectKind) -> Option<&ProjectType<'r>> {
+        self.entries.get(kind)
     }
 
-    pub(super) fn entry_for(&self, kind: &ProjectKind) -> Option<&ProjectType<'r>> {
-        self.get(kind.0.id_for(&self.names)?)
-    }
-
-    pub(super) fn get(&self, id: ProjectId) -> Option<&ProjectType<'r>> {
-        self.entries.get(id.index())
-    }
-
-    pub(super) fn kind(&self, id: ProjectId) -> ProjectKind {
-        ProjectKind(self.names.bound_key(id))
-    }
-
-    pub(super) fn iter(&self) -> impl Iterator<Item = (ProjectId, &ProjectType<'r>)> {
-        self.entries
-            .iter()
-            .enumerate()
-            .map(|(index, project)| (ProjectId::from_index(index), project))
+    pub(super) fn iter(&self) -> impl Iterator<Item = (ProjectKind, &ProjectType<'r>)> {
+        self.entries.iter()
     }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::{research::membership::Domains, rules::rule_keys::RuleKey};
-    use std::collections::{BTreeMap, HashMap};
+    use crate::model::Production;
 
     #[test]
-    fn project_identity_checks_domains_and_preserves_lexical_order() {
-        let rules_with_keys = |keys: &[&str]| Ruleset {
-            projects: keys
+    fn project_kinds_keep_lexical_order_and_wire_keys() {
+        let kinds = ProjectKind::ALL;
+        assert!(
+            kinds
+                .windows(2)
+                .all(|pair| pair[0].as_str() < pair[1].as_str())
+        );
+        assert!(
+            kinds
                 .iter()
-                .map(|&key| (key.into(), ProjectDef::default()))
-                .collect(),
-            ..Ruleset::default()
-        };
-        let first = rules_with_keys(&["aaa", "shared"]);
-        let second = rules_with_keys(&["shared", "zzz"]);
-        let first_names = ProjectNames::new(&first);
-        let second_names = ProjectNames::new(&second);
-        let named = ProjectKind::from("shared");
-        let mut older = named.clone();
-        let mut removed = ProjectKind::from("aaa");
-        older.bind(&first_names);
-        removed.bind(&first_names);
-        let mut current = older.clone();
-        current.bind(&second_names);
-
-        assert_eq!(older.0.bound_id(&first_names), Some(ProjectId(1)));
-        assert_eq!(current.0.bound_id(&second_names), Some(ProjectId(0)));
-        assert_eq!(older.0.bound_id(&second_names), None);
-        assert_eq!(older, current);
-        assert_eq!(named, older);
-        let last = ProjectKind(second_names.bound_key(ProjectId(1)));
-        assert!(older < last);
-        assert!(current < last);
-        assert!(named < last);
-        let costs = HashMap::from([(older.clone(), 40)]);
-        assert_eq!(costs.get(&current), Some(&40));
-        assert_eq!(costs.get(&named), Some(&40));
-        assert_eq!(costs.get("shared"), Some(&40));
-        let restrictions = BTreeMap::from([(last, false), (current, true)]);
-        assert_eq!(restrictions.get(&older), Some(&true));
-        assert_eq!(restrictions.get("shared"), Some(&true));
-        assert_eq!(
-            serde_json::to_string(&restrictions).unwrap(),
-            r#"{"shared":true,"zzz":false}"#
+                .all(|&kind| ProjectKind::from_key(kind.as_str()) == Some(kind))
         );
-
-        removed.bind(&second_names);
-        assert!(matches!(removed.0, RuleKey::Named(_)));
-        assert_eq!(removed.as_str(), "aaa");
-        let compiled = CompiledProjects::with_names(
-            &second,
-            second_names,
-            &CompiledConstruction::new(&second, Domains::new(&second)),
-        );
-        assert!(std::ptr::eq(
-            compiled.definition_for(&older).unwrap(),
-            &second.projects["shared"]
-        ));
-        assert!(compiled.definition_for(&removed).is_none());
+        let wire = r#"{"Project":"campus_research_grants"}"#;
+        let item = Production::Project(ProjectKind::CampusResearchGrants);
+        assert_eq!(serde_json::from_str::<Production>(wire).unwrap(), item);
+        assert_eq!(serde_json::to_string(&item).unwrap(), wire);
+        assert!(serde_json::from_str::<ProjectKind>(r#""custom_project""#).is_err());
     }
 }

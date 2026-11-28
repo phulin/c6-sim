@@ -103,8 +103,7 @@ fn fixture(rules: &Ruleset) -> Game {
                 hp: 200,
                 loyalty: 100,
                 founded_turn: 1,
-                completed_projects: [(SpaceProject::TerrestrialLaser.key().into(), stations)]
-                    .into(),
+                completed_projects: [(SpaceProject::TerrestrialLaser.kind(), stations)].into(),
                 ..City::default()
             });
             let owner = game.players.get_mut(ACTOR).unwrap();

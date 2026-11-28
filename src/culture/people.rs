@@ -1563,7 +1563,7 @@ impl EffectActivation {
             PersonEffect::Promotion{..}=>matches!(target,Target::Unit(id) if game.units.get(*id).is_some_and(|u|u.owner==actor&&rules.units.get(u.kind.as_str()).is_some_and(|u|u.melee>0&&u.domain==if d.class==Class::Admiral {Domain::Sea}else{Domain::Land}))),
             PersonEffect::Formation(n)=>matches!(target,Target::Unit(id) if game.units.get(*id).is_some_and(|u|u.owner==actor&&crate::tactics::formation(game,*id)<n.size()&&rules.units.get(u.kind.as_str()).is_some_and(|u|u.melee>0&&u.class!=UnitClass::GiantDeathRobot&&u.domain==if d.class==Class::Admiral{Domain::Sea}else{Domain::Land}))),
             PersonEffect::WonderProduction{..}|PersonEffect::TreasuryWonder=>city.and_then(|c|game.cities.get(c)).is_some_and(|c|c.owner==actor&&matches!(c.production,Some(Production::Wonder{..}))),
-            PersonEffect::ProjectProduction(_)=>city.and_then(|c|game.cities.get(c)).is_some_and(|c|c.owner==actor&&matches!(&c.production,Some(Production::Project(k)) if space_project(k))),
+            PersonEffect::ProjectProduction(_)=>city.and_then(|c|game.cities.get(c)).is_some_and(|c|c.owner==actor&&matches!(&c.production,Some(Production::Project(k)) if space_project(*k))),
             PersonEffect::CityStateEnvoys(_)|PersonEffect::CityStateSuzerain=>citystate(game,target).is_some(),
             PersonEffect::AbsorbCityState => citystate(game, target).is_some_and(|owner|
                 game.players.get(owner).is_some_and(|p| p.cities.iter().all(|city|
@@ -2258,7 +2258,7 @@ pub fn production_percent(
         return 0;
     };
     match production {
-        Production::Project(k) if space_project(k) => {
+        Production::Project(k) if space_project(*k) => {
             empire_bonus(game, c.owner, EmpireBonusKind::SpaceProduction)
         }
         _ => 0,
@@ -3500,15 +3500,8 @@ fn grant_offered_person(
     plan.apply(rules, game);
     Ok(())
 }
-pub(super) fn space_project(key: &str) -> bool {
-    crate::space_race::SpaceProject::from_key(key).is_some()
-        || matches!(
-            key,
-            "launch_mars_habitation"
-                | "launch_mars_hydroponics"
-                | "launch_mars_reactor"
-                | "exoplanet_expedition"
-        )
+pub(super) fn space_project(kind: ProjectKind) -> bool {
+    crate::space_race::SpaceProject::from_kind(kind).is_some()
 }
 
 pub(super) fn recruitment_cities(player: &Player) -> Vec<CityId> {

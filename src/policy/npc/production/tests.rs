@@ -1,5 +1,5 @@
 use super::*;
-use crate::model::BuildingKind;
+use crate::model::{BuildingKind, ProjectKind};
 use crate::{
     Simulator,
     civilization::CivilizationSelection,
@@ -43,7 +43,7 @@ fn opening_delay_and_value_match_preslav_and_geneva() {
 #[test]
 fn opening_score_ties_follow_category_and_stock_unit_order() {
     let items = [
-        Production::Project("campus_research_grants".into()),
+        Production::Project(ProjectKind::CampusResearchGrants),
         Production::Unit("slinger".into()),
         Production::Unit("warrior".into()),
         Production::Building(BuildingKind::Monument),

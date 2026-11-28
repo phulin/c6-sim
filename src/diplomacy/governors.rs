@@ -1043,18 +1043,7 @@ pub fn settler_consumes_population(game: &Game, city: CityId) -> bool {
 }
 pub fn production_percent(game: &Game, city: CityId, production: &Production) -> i32 {
     if let Production::Project(key) = production
-        && ((matches!(
-            key.as_str(),
-            "manhattan_project"
-                | "operation_ivy"
-                | "build_nuclear_device"
-                | "build_thermonuclear_device"
-        ) && governor_has(
-            game,
-            city,
-            GovernorKind::Victor,
-            Some(Promotion::ArmsRaceProponent),
-        )) || (crate::space_race::SpaceProject::from_key(key).is_some()
+        && ((key.is_nuclear()
             && governor_has(
                 game,
                 city,

@@ -66,17 +66,17 @@ const GOVERNMENTS: [GovernmentKind; 12] = [
     GovernmentKind::DigitalDemocracy,
     GovernmentKind::SyntheticTechnocracy,
 ];
-const PROJECTS: [&str; 10] = [
-    SpaceProject::EarthSatellite.key(),
-    SpaceProject::MoonLanding.key(),
-    "manhattan_project",
-    "operation_ivy",
-    "build_nuclear_device",
-    "build_thermonuclear_device",
-    SpaceProject::MarsColony.key(),
-    SpaceProject::ExoplanetExpedition.key(),
-    SpaceProject::LagrangeLaser.key(),
-    SpaceProject::TerrestrialLaser.key(),
+const PROJECTS: [ProjectKind; 10] = [
+    SpaceProject::EarthSatellite.kind(),
+    SpaceProject::MoonLanding.kind(),
+    ProjectKind::ManhattanProject,
+    ProjectKind::OperationIvy,
+    ProjectKind::BuildNuclearDevice,
+    ProjectKind::BuildThermonuclearDevice,
+    SpaceProject::MarsColony.kind(),
+    SpaceProject::ExoplanetExpedition.kind(),
+    SpaceProject::LagrangeLaser.kind(),
+    SpaceProject::TerrestrialLaser.kind(),
 ];
 const MISSIONS: [Mission; 10] = [
     Mission::DisruptRocketry,
@@ -211,7 +211,7 @@ pub fn targets(rules: &Ruleset, game: &Game, resolution: Resolution) -> Vec<Targ
         Resolution::PublicWorks => PROJECTS
             .into_iter()
             .filter(|key| rules.projects.contains_key(*key))
-            .map(|key| Target::Project(key.into()))
+            .map(Target::Project)
             .collect(),
         Resolution::WorldReligion => game.world.religions.ids().map(Target::Religion).collect(),
         Resolution::GovernanceDoctrine => crate::diplomacy::GovernorKind::ALL
@@ -390,7 +390,7 @@ pub(super) fn stored_target_valid(
             .get(*key)
             .is_some_and(|resource| resource.class == ResourceClass::Luxury),
         (Resolution::PolicyTreaty, Target::Policy(key)) => rules.policies.contains_key(key),
-        (Resolution::PublicWorks, Target::Project(key)) => rules.projects.contains_key(key),
+        (Resolution::PublicWorks, Target::Project(key)) => rules.projects.contains_key(*key),
         (Resolution::WorldReligion, Target::Religion(id)) => game.world.religions.contains(*id),
         (Resolution::GovernanceDoctrine, Target::Governor(_))
         | (Resolution::HeritageOrganization, Target::Work(_))
@@ -747,7 +747,7 @@ mod tests {
             ),
             (
                 Resolution::PublicWorks,
-                Target::Project,
+                (|key: String| Target::Project(key.parse().unwrap())) as fn(String) -> Target,
                 "launch_earth_satellite launch_moon_landing manhattan_project operation_ivy \
                  build_nuclear_device build_thermonuclear_device launch_mars_colony \
                  launch_exoplanet_expedition lagrange_laser_station terrestrial_laser_station",
@@ -1040,7 +1040,7 @@ mod tests {
             ),
             (
                 Resolution::PublicWorks,
-                Target::Project("campus_research_grants".into()),
+                Target::Project(ProjectKind::CampusResearchGrants),
             ),
             (
                 Resolution::LuxuryPolicy,

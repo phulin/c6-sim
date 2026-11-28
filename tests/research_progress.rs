@@ -1,4 +1,4 @@
-use c6_sim::model::ResourceKind;
+use c6_sim::model::{ProjectKind, ResourceKind};
 use std::sync::Arc;
 
 use c6_sim::{
@@ -514,7 +514,7 @@ fn future_tech_requires_a_new_choice_and_stacks_project_production() {
 
     let city = sim.game.cities.insert(City {
         owner: actor,
-        production: Some(Production::Project("campus_research_grants".into())),
+        production: Some(Production::Project(ProjectKind::CampusResearchGrants)),
         ..City::default()
     });
     assert_eq!(
@@ -528,9 +528,8 @@ fn future_tech_requires_a_new_choice_and_stacks_project_production() {
         .entry(actor)
         .or_default()
         .space_production_percent = 15;
-    sim.game.cities.get_mut(city).unwrap().production = Some(Production::Project(
-        SpaceProject::EarthSatellite.key().into(),
-    ));
+    sim.game.cities.get_mut(city).unwrap().production =
+        Some(Production::Project(SpaceProject::EarthSatellite.kind()));
     assert_eq!(
         query::production_yield(&sim.rules, &sim.game, city, 100),
         124

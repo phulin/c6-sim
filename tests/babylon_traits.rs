@@ -26,7 +26,7 @@ fn fixture() -> (Simulator, CityId) {
     r.technologies.get_mut("pottery").unwrap().cost = 1_000_000;
     r.civics.get_mut("code_of_laws").unwrap().cost = 1_000_000;
     r.projects.insert(
-        "test_project".into(),
+        ProjectKind::HarborShipping,
         ProjectDef {
             cost: 1_000_000,
             ..Default::default()
@@ -69,7 +69,7 @@ fn fixture() -> (Simulator, CityId) {
         actor,
         Command::SetProduction {
             city,
-            production: Production::Project("test_project".into()),
+            production: Production::Project(ProjectKind::HarborShipping),
         },
     )
     .unwrap();
@@ -249,7 +249,7 @@ fn two_city_fractional_science_rounds_once_after_aggregation() {
         a,
         Command::SetProduction {
             city: other,
-            production: Production::Project("test_project".into()),
+            production: Production::Project(ProjectKind::HarborShipping),
         },
     )
     .unwrap();

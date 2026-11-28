@@ -1,5 +1,5 @@
 use super::*;
-use crate::model::BuildingKind;
+use crate::model::{BuildingKind, ProjectKind};
 use crate::model::DistrictKind;
 use crate::{
     Command, Simulator,
@@ -342,7 +342,7 @@ fn city_state_production_selects_exact_buildings_districts_and_repairs() {
     assert_eq!(
         quote(
             &mut sim,
-            Production::Project("repair_outer_defenses".into())
+            Production::Project(ProjectKind::RepairOuterDefenses)
         ),
         150
     );

@@ -601,7 +601,7 @@ fn non_unit_production_matches(
         SpaceProjectsWithInfrastructure => {
             matches!(
                 item,
-                Production::Project(key) if crate::space_race::SpaceProject::from_key(key).is_some()
+                Production::Project(key) if crate::space_race::SpaceProject::from_kind(*key).is_some()
             ) && city_condition(
                 rules,
                 game,

@@ -641,9 +641,9 @@ mod tests {
     #[test]
     fn borrowed_required_starts_a_continuous_process_by_direct_selection() {
         let (mut sim, city, _) = district_game(DistrictKind::CityCenter);
-        let project = "process";
+        let project = crate::model::ProjectKind::HarborShipping;
         Arc::make_mut(&mut sim.rules).projects.insert(
-            project.into(),
+            project,
             crate::rules::ProjectDef {
                 name: "Production process".into(),
                 process: Some(crate::rules::ProjectProcess::Food),
@@ -652,7 +652,7 @@ mod tests {
         );
         let view = sim.player_view().unwrap();
         let actions = view.action_space().unwrap();
-        let item = Production::Project(project.into());
+        let item = Production::Project(project);
         let select = Command::SetProduction {
             city,
             production: item.clone(),

@@ -1,4 +1,4 @@
-use c6_sim::model::ResourceKind;
+use c6_sim::model::{ProjectKind, ResourceKind};
 use c6_sim::model::BuildingKind;
 use c6_sim::model::DistrictKind;
 use c6_sim::model::ImprovementKind;
@@ -19,7 +19,7 @@ use c6_sim::{
 };
 
 const NUCLEAR: BuildingKind = BuildingKind::NuclearPowerPlant;
-const RECOMMISSION: &str = "recommission_nuclear_reactor";
+const RECOMMISSION: ProjectKind = ProjectKind::RecommissionNuclearReactor;
 
 fn fixture() -> (Simulator, PlayerId, CityId, DistrictId, PlotId) {
     let rules = Arc::new(Ruleset::stock());
@@ -356,7 +356,7 @@ fn age_trigger_and_recommission_follow_normal_cleanup_and_production_admission()
     );
     let worker = add_unit(&mut sim, actor, "builder", plot);
     visibility::refresh_visibility(&sim.rules, &mut sim.game);
-    let order = Production::Project(RECOMMISSION.into());
+    let order = Production::Project(RECOMMISSION);
     let command = Command::SetProduction {
         city,
         production: order.clone(),

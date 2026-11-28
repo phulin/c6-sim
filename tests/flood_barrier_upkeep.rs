@@ -1,3 +1,4 @@
+use c6_sim::model::ProjectKind;
 use c6_sim::{
     action_space::TermsBudget,
     diplomacy::{self, OfferOutcome, Terms},
@@ -19,7 +20,7 @@ fn fixture(owner: PlayerId) -> (Simulator, CityId, DistrictId, [PlotId; 3]) {
     rules.technologies.get_mut("pottery").unwrap().cost = 1_000_000;
     rules.civics.get_mut("code_of_laws").unwrap().cost = 1_000_000;
     rules.projects.insert(
-        "fixture_project".into(),
+        ProjectKind::HarborShipping,
         ProjectDef {
             cost: 1_000_000,
             ..Default::default()
@@ -87,7 +88,7 @@ fn prepare_turn(sim: &mut Simulator, actor: PlayerId, city: Option<CityId>) {
             actor,
             Command::SetProduction {
                 city,
-                production: Production::Project("fixture_project".into()),
+                production: Production::Project(ProjectKind::HarborShipping),
             },
         )
         .unwrap();

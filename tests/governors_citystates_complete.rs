@@ -911,7 +911,7 @@ fn governor_effect_families_read_city_context() {
     assert_eq!(d::extra_city_ranged_attacks(&g, c), 1);
     assert!(d::prevents_siege(&g, c));
     assert_eq!(
-        d::production_percent(&g, c, &Production::Project("build_nuclear_device".into())),
+        d::production_percent(&g, c, &Production::Project(ProjectKind::BuildNuclearDevice)),
         30
     );
     assign(&mut g, GovernorKind::Moksha);

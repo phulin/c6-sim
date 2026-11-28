@@ -194,8 +194,8 @@ fn finish(rules: &Ruleset, game: &mut Game) {
     c::on_round(rules, game);
 }
 
-fn complete_project(rules: &Ruleset, game: &mut Game, city: CityId, project: &str) {
-    production::select(rules, game, city, Production::Project(project.into())).unwrap();
+fn complete_project(rules: &Ruleset, game: &mut Game, city: CityId, project: ProjectKind) {
+    production::select(rules, game, city, Production::Project(project)).unwrap();
     let cost = rules.projects[project].cost;
     production::add(rules, game, city, cost).unwrap();
     assert!(engine::complete_city_production(
@@ -206,7 +206,7 @@ fn complete_project(rules: &Ruleset, game: &mut Game, city: CityId, project: &st
     ));
 }
 
-fn complete(rules: &Ruleset, game: &mut Game, city: CityId, project: &str) {
+fn complete(rules: &Ruleset, game: &mut Game, city: CityId, project: ProjectKind) {
     complete_project(rules, game, city, project);
     let actor = game.cities.get(city).unwrap().owner;
     let mut sim = c6_sim::Simulator {
@@ -239,14 +239,14 @@ fn world_games_projects_passive_scores_and_tourism_use_real_consumers() {
     assert!(!c::competition_project_allowed(
         &game,
         actor,
-        "train_athletes"
+        ProjectKind::TrainAthletes
     ));
     assert!(
         query::can_produce(
             &rules,
             &game,
             city,
-            &Production::Project("train_athletes".into())
+            &Production::Project(ProjectKind::TrainAthletes)
         )
         .is_err()
     );
@@ -256,7 +256,7 @@ fn world_games_projects_passive_scores_and_tourism_use_real_consumers() {
             &rules,
             &game,
             city,
-            &Production::Project("train_athletes".into())
+            &Production::Project(ProjectKind::TrainAthletes)
         )
         .is_err()
     );
@@ -273,7 +273,7 @@ fn world_games_projects_passive_scores_and_tourism_use_real_consumers() {
             &rules,
             &game,
             city,
-            &Production::Project("train_athletes".into())
+            &Production::Project(ProjectKind::TrainAthletes)
         )
         .is_ok()
     );
@@ -282,11 +282,11 @@ fn world_games_projects_passive_scores_and_tourism_use_real_consumers() {
             &rules,
             &game,
             game.players.get(PlayerId(3)).unwrap().cities[0],
-            &Production::Project("train_athletes".into())
+            &Production::Project(ProjectKind::TrainAthletes)
         )
         .is_err()
     );
-    complete(&rules, &mut game, city, "train_athletes");
+    complete(&rules, &mut game, city, ProjectKind::TrainAthletes);
     assert_eq!(game.systems.congress.scored[0].scores[&actor], 51_000);
     c::on_round(&rules, &mut game);
     assert_eq!(game.systems.congress.scored[0].scores[&actor], 51_000);
@@ -320,7 +320,7 @@ fn world_games_projects_passive_scores_and_tourism_use_real_consumers() {
     assert!(!c::competition_project_allowed(
         &game,
         actor,
-        "train_athletes"
+        ProjectKind::TrainAthletes
     ));
     let snapshot = serde_json::to_string(&game).unwrap();
     c::on_round(&rules, &mut game);
@@ -475,7 +475,7 @@ fn iss_passive_and_project_scores_propagate_space_prizes() {
     start(&rules, &mut game, ScoredKind::InternationalSpaceStation);
     game.turn += 1;
     c::on_round(&rules, &mut game);
-    complete(&rules, &mut game, city, "train_astronauts");
+    complete(&rules, &mut game, city, ProjectKind::TrainAstronauts);
     assert_eq!(game.systems.congress.scored[0].scores[&actor], 36_000);
     game.districts.get_mut(spaceport).unwrap().construction =
         production::ConstructionStatus::Placed;
@@ -674,14 +674,14 @@ fn prepared_harvest_completes_only_an_active_competition_project() {
         &rules,
         &mut game,
         city,
-        Production::Project("train_athletes".into()),
+        Production::Project(ProjectKind::TrainAthletes),
     )
     .unwrap();
     production::add(
         &rules,
         &mut game,
         city,
-        rules.projects["train_athletes"].cost - 1000,
+        rules.projects[ProjectKind::TrainAthletes].cost - 1000,
     )
     .unwrap();
     let center = game.cities.get(city).unwrap().plot;
@@ -741,7 +741,7 @@ fn prepared_harvest_completes_only_an_active_competition_project() {
         50_000
     );
     assert_eq!(
-        active.game.cities.get(city).unwrap().completed_projects["train_athletes"],
+        active.game.cities.get(city).unwrap().completed_projects[&ProjectKind::TrainAthletes],
         1
     );
     assert_eq!(expired.game.systems.congress.scored[0].scores[&actor], 0);
@@ -752,12 +752,12 @@ fn prepared_harvest_completes_only_an_active_competition_project() {
             .get(city)
             .unwrap()
             .completed_projects
-            .contains_key("train_athletes")
+            .contains_key(&ProjectKind::TrainAthletes)
     );
     assert!(!c::competition_project_allowed(
         &expired.game,
         actor,
-        "train_athletes"
+        ProjectKind::TrainAthletes
     ));
 }
 
@@ -931,10 +931,10 @@ fn stock_competition_enrollment_changes_on_conquest_and_stays_removed_after_libe
             assert!(!c::competition_project_allowed(
                 &sim.game,
                 defeated,
-                "train_athletes"
+                ProjectKind::TrainAthletes
             ));
             c::send_aid_project_completed(&mut sim.game, defeated);
-            c::on_competition_project(&mut sim.game, defeated, "train_athletes");
+            c::on_competition_project(&mut sim.game, defeated, ProjectKind::TrainAthletes);
             assert_eq!(
                 sim.game.systems.congress.competitions[0].scores[&defeated],
                 300_000

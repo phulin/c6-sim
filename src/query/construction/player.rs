@@ -357,7 +357,7 @@ impl<'a, 'r: 'a> ConstructionView<'a, 'r> {
                 .is_some_and(|def| luxury_requirement(rules, &def.requirements)),
             Production::Project(key) => rules
                 .projects
-                .get(key.as_str())
+                .get(*key)
                 .is_some_and(|def| luxury_requirement(rules, &def.requirements)),
             Production::District { kind, .. } => {
                 district_definition(rules, self.catalog.as_ref(), kind)
@@ -1034,7 +1034,7 @@ impl<'a, 'r: 'a> CityConstruction<'_, 'a, 'r> {
                         |tile| tile.river,
                     )
                 },
-                power_project_available: |key: &str| {
+                power_project_available: |key: ProjectKind| {
                     let known = crate::environment::project_allowed_with_fallout(
                         game,
                         self.id,
@@ -1946,7 +1946,7 @@ mod tests {
 
         let (mut sim, [city, _], _) = fixture();
         let actor = sim.game.active_player;
-        let key = "authored_research_gate";
+        let key = ProjectKind::HarborShipping;
         let building = BuildingKind::Workshop;
         let civic_key = "authored_civic";
         let requirements = Requirements {
@@ -1969,7 +1969,7 @@ mod tests {
             },
         );
         rules.projects.insert(
-            key.into(),
+            key,
             ProjectDef {
                 cost: 60,
                 requirements: requirements.clone(),
@@ -1994,7 +1994,7 @@ mod tests {
         );
         let items = [
             Production::Building(building),
-            Production::Project(key.into()),
+            Production::Project(key),
             Production::District {
                 kind: DistrictKind::Aerodrome,
                 plot: PlotId(12),

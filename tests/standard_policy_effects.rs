@@ -128,7 +128,7 @@ fn gunboat_opens_city_state_borders_and_rogue_state_stops_influence() {
             &sim.rules,
             &sim.game,
             city,
-            &Production::Project("manhattan_project".into())
+            &Production::Project(ProjectKind::ManhattanProject)
         ),
         50
     );
@@ -186,7 +186,7 @@ fn automated_workforce_applies_project_output_amenities_and_loyalty() {
         owner: actor,
         population: 1,
         loyalty: 40,
-        production: Some(Production::Project("industrial_zone_logistics".into())),
+        production: Some(Production::Project(ProjectKind::IndustrialZoneLogistics)),
         ..City::default()
     });
     sim.game.players.get_mut(actor).unwrap().cities.push(city);
@@ -212,7 +212,7 @@ fn automated_workforce_applies_project_output_amenities_and_loyalty() {
             &sim.rules,
             &sim.game,
             city,
-            &Production::Project("industrial_zone_logistics".into()),
+            &Production::Project(ProjectKind::IndustrialZoneLogistics),
         ),
         20
     );

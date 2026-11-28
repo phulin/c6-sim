@@ -175,7 +175,7 @@ fn owner_power_fixture(rules: Ruleset) -> (c6_sim::Simulator, PlayerId, CityId) 
 fn industrial_zone_logistics_powers_the_city_while_selected() {
     let (rules, mut game, actor, city, district) = fixture();
     game.cities.get_mut(city).unwrap().production =
-        Some(Production::Project("industrial_zone_logistics".into()));
+        Some(Production::Project(ProjectKind::IndustrialZoneLogistics));
     assert!(effective_power(&rules, &game, city).is_powered());
 
     game.districts.get_mut(district).unwrap().pillaged = true;
@@ -307,8 +307,12 @@ fn hydro_and_recommission_have_real_state_effects() {
         .buildings
         .install(BuildingKind::NuclearPowerPlant);
     g.systems.environment.reactor_age.insert(d, 42);
-    assert!(project_allowed(&g, c, "recommission_nuclear_reactor"));
-    project_completed(&mut g, p, c, "recommission_nuclear_reactor");
+    assert!(project_allowed(
+        &g,
+        c,
+        ProjectKind::RecommissionNuclearReactor
+    ));
+    project_completed(&mut g, p, c, ProjectKind::RecommissionNuclearReactor);
     assert_eq!(reactor_age(&g, c), Some(0));
     let rng = g.rng.clone();
     on_player_turn(&r, &mut g, p);
@@ -317,11 +321,11 @@ fn hydro_and_recommission_have_real_state_effects() {
     on_round(&r, &mut g);
     assert_eq!(reactor_age(&g, c), Some(1));
     g.world.co2 = 100_000;
-    project_completed(&mut g, p, c, "carbon_recapture");
+    project_completed(&mut g, p, c, ProjectKind::CarbonRecapture);
     assert_eq!(g.world.co2, 50_000);
     g.districts.get_mut(d).unwrap().kind = DistrictKind::Hansa;
-    assert!(project_allowed(&g, c, "convert_to_oil_power"));
-    project_completed(&mut g, p, c, "convert_to_oil_power");
+    assert!(project_allowed(&g, c, ProjectKind::ConvertToOilPower));
+    project_completed(&mut g, p, c, ProjectKind::ConvertToOilPower);
     assert!(
         g.districts
             .get(d)
@@ -336,7 +340,7 @@ fn hydro_and_recommission_have_real_state_effects() {
             .buildings
             .is_installed(BuildingKind::NuclearPowerPlant)
     );
-    assert!(!project_allowed(&g, c, "convert_to_oil_power"));
+    assert!(!project_allowed(&g, c, ProjectKind::ConvertToOilPower));
 }
 #[test]
 fn dam_egypt_and_unit_civilization_immunity_block_damage() {
@@ -398,7 +402,7 @@ fn carbon_recapture_credit_survives_zero_and_offsets_later_emissions() {
     game.world.co2 = 10_000;
     let favor = game.players.get(actor).unwrap().diplomatic_favor;
     for _ in 0..2 {
-        project_completed(&mut game, actor, city, "carbon_recapture");
+        project_completed(&mut game, actor, city, ProjectKind::CarbonRecapture);
     }
     assert_eq!(game.world.co2, -90_000);
     assert_eq!(game.systems.environment.emissions[&actor], -100_000);
@@ -475,7 +479,7 @@ fn carbon_sample_speed_scales_before_sequestration_and_averages_signed_living_ch
     record_resource_burn(&mut game, peers[2], ResourceKind::Coal, 100);
     game.players.get_mut(peers[2]).unwrap().alive = false;
     record_resource_burn(&mut game, actor, ResourceKind::Coal, 9);
-    project_completed(&mut game, actor, city, "carbon_recapture");
+    project_completed(&mut game, actor, city, ProjectKind::CarbonRecapture);
     record_resource_burn(&mut game, peers[0], ResourceKind::Oil, 1);
     on_round(&rules, &mut game);
     assert_eq!(cumulative_carbon_footprint(&game, actor), -6);

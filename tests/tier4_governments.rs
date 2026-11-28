@@ -233,7 +233,7 @@ fn projects_add_with_existing_bonuses_and_never_boost_other_orders() {
     order(
         &mut s,
         c,
-        Production::Project("campus_research_grants".into()),
+        Production::Project(ProjectKind::CampusResearchGrants),
     );
     production::add(&s.rules, &mut s.game, c, 77).unwrap();
     let mut control = paired(&s);
@@ -322,7 +322,7 @@ fn projects_add_with_existing_bonuses_and_never_boost_other_orders() {
     order(
         &mut s,
         c,
-        Production::Project("campus_research_grants".into()),
+        Production::Project(ProjectKind::CampusResearchGrants),
     );
     neutral(&mut s);
     assert_eq!(production::progress(&s.game, c), 77);
@@ -343,7 +343,7 @@ fn accelerated_repeatable_project_completes_and_rewards_at_settlement() {
     order(
         &mut s,
         c,
-        Production::Project("campus_research_grants".into()),
+        Production::Project(ProjectKind::CampusResearchGrants),
     );
     let base = query::city_yields(&s.rules, &s.game, c).production;
     let rate = query::production_yield(&s.rules, &s.game, c, base);
@@ -359,7 +359,7 @@ fn accelerated_repeatable_project_completes_and_rewards_at_settlement() {
             .get(c)
             .unwrap()
             .completed_projects
-            .get("campus_research_grants"),
+            .get(&ProjectKind::CampusResearchGrants),
         None
     );
     let science_difference = query::player_recurring_science(&s.rules, &s.game, PlayerId(0))
@@ -369,7 +369,7 @@ fn accelerated_repeatable_project_completes_and_rewards_at_settlement() {
         end(sim);
     }
     assert_eq!(
-        s.game.cities.get(c).unwrap().completed_projects["campus_research_grants"],
+        s.game.cities.get(c).unwrap().completed_projects[&ProjectKind::CampusResearchGrants],
         1
     );
     assert!(
@@ -379,7 +379,7 @@ fn accelerated_repeatable_project_completes_and_rewards_at_settlement() {
             .get(c)
             .unwrap()
             .completed_projects
-            .contains_key("campus_research_grants")
+            .contains_key(&ProjectKind::CampusResearchGrants)
     );
     let points = |s: &Simulator| {
         s.game
@@ -414,8 +414,8 @@ fn space_project_and_continuous_process_use_same_project_rate() {
         .technologies
         .insert("rocketry".into());
     adopt(&mut s, GovernmentKind::SyntheticTechnocracy);
-    let key = SpaceProject::EarthSatellite.key();
-    order(&mut s, c, Production::Project(key.into()));
+    let key = SpaceProject::EarthSatellite.kind();
+    order(&mut s, c, Production::Project(key));
     let base = query::city_yields(&s.rules, &s.game, c).production;
     let rate = query::production_yield(&s.rules, &s.game, c, base);
     let item = s.game.cities.get(c).unwrap().production.clone().unwrap();
@@ -438,14 +438,14 @@ fn space_project_and_continuous_process_use_same_project_rate() {
     let (mut s, c, _) = fixture(Ruleset::stock());
     let mut rules = (*s.rules).clone();
     rules.projects.insert(
-        "test_process".into(),
+        ProjectKind::HarborShipping,
         c6_sim::rules::ProjectDef {
             process: Some(ProjectProcess::Gold),
             ..Default::default()
         },
     );
     s.rules = Arc::new(rules);
-    order(&mut s, c, Production::Project("test_process".into()));
+    order(&mut s, c, Production::Project(ProjectKind::HarborShipping));
     neutral(&mut s);
     let normal = query::city_yields(&s.rules, &s.game, c);
     adopt(&mut s, GovernmentKind::SyntheticTechnocracy);
@@ -975,7 +975,7 @@ fn installed_capabilities_custom_removed_scaled_and_snapshot_rng_purity() {
     order(
         &mut s,
         c,
-        Production::Project("campus_research_grants".into()),
+        Production::Project(ProjectKind::CampusResearchGrants),
     );
     production::add(&s.rules, &mut s.game, c, 19).unwrap();
     let before = serde_json::to_string(&s.game).unwrap();
@@ -1123,7 +1123,7 @@ fn government_return_suppresses_tier4_power_production_and_reopens_slots() {
     order(
         &mut s,
         c,
-        Production::Project("campus_research_grants".into()),
+        Production::Project(ProjectKind::CampusResearchGrants),
     );
     let active = query::production_yield(&s.rules, &s.game, c, 1000);
     assert!(active > 1000);

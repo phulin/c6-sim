@@ -458,7 +458,7 @@ mod publication_tests {
             .unwrap()
             .requirements = requirements.clone();
         rules.projects.insert(
-            "catalog_project".into(),
+            crate::model::ProjectKind::HarborShipping,
             crate::rules::ProjectDef {
                 cost: 6_000,
                 requirements,
@@ -527,7 +527,9 @@ mod publication_tests {
         let production = |production| Command::SetProduction { city, production };
         let scout = production(crate::model::Production::Unit("scout".into()));
         let monument = production(crate::model::Production::Building(BuildingKind::Monument));
-        let project = production(crate::model::Production::Project("catalog_project".into()));
+        let project = production(crate::model::Production::Project(
+            crate::model::ProjectKind::HarborShipping,
+        ));
         let check = |actions: &ActionSpace, expected| {
             assert_eq!(
                 [&scout, &monument, &project].map(|command| actions.contains(command)),
@@ -649,7 +651,6 @@ impl Simulator {
         crate::research::restore_legacy_queues(&rules, &mut game);
         game.bind_unit_types(&rules);
         game.bind_policy_types(&rules);
-        game.bind_project_types(&rules);
         crate::environment::initialize_river_flood_history(&mut game);
         crate::culture::initialize_tourists(&mut game);
         crate::culture::initialize_stock_archaeology(&rules, &mut game);
@@ -737,7 +738,6 @@ impl Simulator {
         self.game.bind_civilization_and_leader_types(&self.rules);
         let unit_names = self.game.bind_unit_types(&self.rules);
         self.game.bind_policy_types(&self.rules);
-        let project_names = self.game.ensure_project_types(&self.rules);
         let boost_catalog =
             crate::research_boosts::IndexedTriggers::new(&self.rules, research.domains());
         let resource_reveals = crate::rules::compiled_resources::ResourceRevealRequirements::new(
@@ -746,12 +746,7 @@ impl Simulator {
         );
         DecisionSession {
             rules: &self.rules,
-            compiled_rules: DecisionRules::new(
-                &self.rules,
-                unit_names,
-                research.domains(),
-                project_names,
-            ),
+            compiled_rules: DecisionRules::new(&self.rules, unit_names, research.domains()),
             game: &mut self.game,
             publication: events::PublicationState::managed(!force_full)
                 .with_boost_catalog(boost_catalog)

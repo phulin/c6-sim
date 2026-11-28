@@ -249,7 +249,7 @@ pub(super) fn activation(
             _=>facts.unit_can_promote(rules,*id),
         }),
         PersonEffect::WonderProduction{..}|PersonEffect::TreasuryWonder=>target_city.and_then(|c|facts.city(c)).is_some_and(|c|matches!(c.production,Some(Production::Wonder{..}))),
-        PersonEffect::ProjectProduction(_)=>target_city.and_then(|c|facts.city(c)).is_some_and(|c|matches!(&c.production,Some(Production::Project(k)) if super::people::space_project(k))),
+        PersonEffect::ProjectProduction(_)=>target_city.and_then(|c|facts.city(c)).is_some_and(|c|matches!(&c.production,Some(Production::Project(k)) if super::people::space_project(*k))),
         PersonEffect::CityStateEnvoys(_)|PersonEffect::CityStateSuzerain|PersonEffect::AbsorbCityState=>target_city.is_some_and(|id|facts.city_state(id)),
         PersonEffect::AnnexTile=>matches!(t,Target::Plot(id) if facts.tile(*id).is_some_and(|t|t.owner.is_none()&&t.city.is_none()&&t.district.is_none())&&facts.any_city(|c|facts.distance(c.plot,*id)<=3)),
         PersonEffect::TileLuxury=>facts.tile(plot).and_then(|t|t.resource).and_then(|k|rules.resources.get(k)).is_some_and(|r|r.class==ResourceClass::Luxury),

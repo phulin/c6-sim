@@ -647,7 +647,7 @@ fn world_rankings_disclose_completed_milestones_and_points_after_contact() {
         before.civilizations[&B].science_milestone,
         Some(ScienceVictoryMilestone::ExoplanetExpeditionLaunched)
     );
-    let private_project = Production::Project(SpaceProject::TerrestrialLaser.key().into());
+    let private_project = Production::Project(SpaceProject::TerrestrialLaser.kind());
     let city = sim.game.cities.get_mut(hidden_city).unwrap();
     city.production = Some(private_project.clone());
     city.production_bank

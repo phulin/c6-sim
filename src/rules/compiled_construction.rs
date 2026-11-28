@@ -1,8 +1,8 @@
 use super::stock_kinds::KindMap;
 use super::{
     BuildingDef, DecisionRules, DistrictDef, ProjectDef, Requirements, Ruleset, UnitDef, WonderDef,
-    compiled_projects::ProjectId, compiled_resources::CompiledResources,
-    compiled_units::UnitTypeId, compiled_wonders::WonderType,
+    compiled_resources::CompiledResources, compiled_units::UnitTypeId,
+    compiled_wonders::WonderType,
 };
 use crate::{
     civilization::infrastructure::CompiledBuildingAdmission,
@@ -310,7 +310,7 @@ pub(crate) struct ConstructionCatalog<'a, 'r> {
     research_eligibility: OnceCell<Arc<ResearchEligibility>>,
     eligible_units: OnceCell<Vec<UnitTypeId>>,
     eligible_buildings: OnceCell<Vec<BuildingKind>>,
-    eligible_projects: OnceCell<Vec<ProjectId>>,
+    eligible_projects: OnceCell<Vec<ProjectKind>>,
 }
 
 pub(crate) struct WonderConstruction<'a, 'r> {
@@ -543,19 +543,19 @@ impl<'a, 'r> ConstructionCatalog<'a, 'r> {
             .map(|(kind, wonder)| (kind, self.installed_wonder(wonder)))
     }
 
-    pub(crate) fn project_definition(&self, kind: &ProjectKind) -> Option<&'r ProjectDef> {
-        self.rules.projects.definition_for(kind)
+    pub(crate) fn project_definition(&self, kind: ProjectKind) -> Option<&'r ProjectDef> {
+        Some(self.rules.projects.get(kind)?.definition)
     }
 
     pub(crate) fn project_entry(
         &self,
-        kind: &ProjectKind,
+        kind: ProjectKind,
     ) -> Option<(
         &'r ProjectDef,
         AcquisitionPrerequisites<'_, 'r>,
         Option<DistrictKind>,
     )> {
-        let project = self.rules.projects.entry_for(kind)?;
+        let project = self.rules.projects.get(kind)?;
         Some((
             project.definition,
             self.installed_requirements(&project.prerequisites),
@@ -584,13 +584,13 @@ impl<'a, 'r> ConstructionCatalog<'a, 'r> {
                     .collect()
             })
             .iter()
-            .map(|&id| {
+            .map(|&kind| {
                 let project = self
                     .rules
                     .projects
-                    .get(id)
+                    .get(kind)
                     .expect("eligible project in installed catalog");
-                (self.rules.projects.kind(id), project.definition)
+                (kind, project.definition)
             })
     }
 }
@@ -629,12 +629,7 @@ mod tests {
             );
         }
         let domains = Domains::new(&rules);
-        let decision_rules = DecisionRules::new(
-            &rules,
-            UnitTypeNames::new(&rules),
-            domains,
-            crate::rules::compiled_projects::ProjectNames::new(&rules),
-        );
+        let decision_rules = DecisionRules::new(&rules, UnitTypeNames::new(&rules), domains);
         let check = |player: &Player| {
             let content = ContentAccess::new(&rules, player);
             let expected: Vec<_> = rules

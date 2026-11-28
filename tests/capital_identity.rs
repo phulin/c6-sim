@@ -1,4 +1,5 @@
 use crate::owner_activation::next_activation;
+use c6_sim::model::ProjectKind;
 use c6_sim::model::BuildingKind;
 use c6_sim::model::DistrictKind;
 use c6_sim::{
@@ -122,12 +123,12 @@ fn cothon(sim: &mut Simulator, city: CityId) -> DistrictId {
 fn move_capital(city: CityId) -> Command {
     Command::SetProduction {
         city,
-        production: Production::Project("move_capital".into()),
+        production: Production::Project(ProjectKind::MoveCapital),
     }
 }
 
 fn fund_move(sim: &mut Simulator, city: CityId) {
-    let item = Production::Project("move_capital".into());
+    let item = Production::Project(ProjectKind::MoveCapital);
     let cost = query::production_cost_in_city(&sim.rules, &sim.game, city, &item).unwrap();
     sim.game
         .cities

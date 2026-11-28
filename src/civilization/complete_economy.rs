@@ -1131,8 +1131,12 @@ pub fn amenities(r: &Ruleset, g: &Game, id: CityId) -> i32 {
             })
             .count() as i32;
     }
-    if matches!(c.production.as_ref(),Some(Production::Project(kind)) if matches!(kind.as_str(),"carnival"|"water_carnival"))
-    {
+    if matches!(
+        c.production,
+        Some(Production::Project(
+            ProjectKind::Carnival | ProjectKind::WaterCarnival
+        ))
+    ) {
         n += 1;
     }
     if has(r, p, Trait::GrandBarays)

@@ -41,7 +41,7 @@ fn fixture(found: bool, kupe: bool) -> Simulator {
     rules.technologies.get_mut("pottery").unwrap().cost = 1_000_000;
     rules.civics.get_mut("code_of_laws").unwrap().cost = 1_000_000;
     rules.projects.insert(
-        "fixture_project".into(),
+        ProjectKind::HarborShipping,
         ProjectDef {
             cost: 1_000_000,
             ..Default::default()
@@ -78,7 +78,7 @@ fn fixture(found: bool, kupe: bool) -> Simulator {
             A,
             Command::SetProduction {
                 city,
-                production: Production::Project("fixture_project".into()),
+                production: Production::Project(ProjectKind::HarborShipping),
             },
         )
         .unwrap();

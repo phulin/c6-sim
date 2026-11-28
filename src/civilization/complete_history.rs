@@ -322,7 +322,7 @@ pub fn on_event(r: &Ruleset, g: &mut Game, event: Event) -> Vec<String> {
                 }
                 Production::Project(kind) => {
                     if source == crate::engine::ProductionSource::Production {
-                        project_completed(r, g, actor, city, kind);
+                        project_completed(r, g, actor, city, *kind);
                     }
                 }
                 Production::Repair(..) => {}

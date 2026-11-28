@@ -1,4 +1,4 @@
-use c6_sim::model::ResourceKind;
+use c6_sim::model::{ProjectKind, ResourceKind};
 use c6_sim::model::BuildingKind;
 use c6_sim::model::DistrictKind;
 use c6_sim::model::ImprovementKind;
@@ -145,7 +145,7 @@ fn fixture(enabled: bool) -> (Simulator, CityId, [(UnitId, PlotId); 2]) {
 fn project(city: CityId) -> Command {
     Command::SetProduction {
         city,
-        production: Production::Project("create_product".into()),
+        production: Production::Project(ProjectKind::CreateProduct),
     }
 }
 
@@ -200,7 +200,7 @@ fn only_opt_in_requires_all_mode_definitions() {
         if let Some(kind) = kind {
             rules.improvements.remove(kind).unwrap();
         } else {
-            rules.projects.remove("create_product").unwrap();
+            rules.projects.remove(ProjectKind::CreateProduct).unwrap();
         }
         assert!(new_game(&rules, config(false)).is_ok());
         assert_eq!(

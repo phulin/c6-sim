@@ -3,12 +3,16 @@ use super::*;
 use crate::model::DistrictKind;
 pub fn install_projects(r: &mut Ruleset) {
     for (key, name, process) in [
-        ("lijia_food", "Lijia (Food)", ProjectProcess::Food),
-        ("lijia_faith", "Lijia (Faith)", ProjectProcess::Faith),
-        ("lijia_gold", "Lijia (Gold)", ProjectProcess::Gold),
+        (ProjectKind::LijiaFood, "Lijia (Food)", ProjectProcess::Food),
+        (
+            ProjectKind::LijiaFaith,
+            "Lijia (Faith)",
+            ProjectProcess::Faith,
+        ),
+        (ProjectKind::LijiaGold, "Lijia (Gold)", ProjectProcess::Gold),
     ] {
         r.projects.insert(
-            key.into(),
+            key,
             ProjectDef {
                 name: name.into(),
                 cost: 0,
@@ -19,22 +23,32 @@ pub fn install_projects(r: &mut Ruleset) {
     }
     for (key, name, district, cost) in [
         (
-            "court_festival",
+            ProjectKind::CourtFestival,
             "Court Festival",
             DistrictKind::TheaterSquare,
             65,
         ),
-        ("carnival", "Carnival", DistrictKind::StreetCarnival, 65),
         (
-            "water_carnival",
+            ProjectKind::Carnival,
+            "Carnival",
+            DistrictKind::StreetCarnival,
+            65,
+        ),
+        (
+            ProjectKind::WaterCarnival,
             "Carnival (Coastal)",
             DistrictKind::Copacabana,
             65,
         ),
-        ("move_capital", "Move Capital", DistrictKind::Cothon, 260),
+        (
+            ProjectKind::MoveCapital,
+            "Move Capital",
+            DistrictKind::Cothon,
+            260,
+        ),
     ] {
         r.projects.insert(
-            key.into(),
+            key,
             ProjectDef {
                 name: name.into(),
                 cost: cost * 100,
@@ -44,22 +58,34 @@ pub fn install_projects(r: &mut Ruleset) {
         );
     }
 }
-pub fn validate_project(r: &Ruleset, g: &Game, city: CityId, kind: &str) -> Result<(), String> {
+pub fn validate_project(
+    r: &Ruleset,
+    g: &Game,
+    city: CityId,
+    kind: ProjectKind,
+) -> Result<(), String> {
     let c = g.cities.get(city).ok_or("unknown city")?;
     let p = g.players.get(c.owner).ok_or("unknown owner")?;
     let allowed = match kind {
-        "lijia_food" | "lijia_faith" | "lijia_gold" => has(r, p, Trait::Yongle),
-        "court_festival" => has(r, p, Trait::Magnificences),
-        "carnival" | "water_carnival" => has(r, p, Trait::Amazon),
-        "move_capital" => has(r, p, Trait::FounderCarthage)
-            && c.founder == c.owner
-            && p.capital != Some(city)
-            && p.capital_identity.is_some()
-            && !p.cities.iter().copied().filter(|id| *id != city).any(|id| {
-                g.cities.get(id).is_some_and(|other| {
-                    matches!(other.production.as_ref(), Some(Production::Project(key)) if key == "move_capital")
+        ProjectKind::LijiaFood | ProjectKind::LijiaFaith | ProjectKind::LijiaGold => {
+            has(r, p, Trait::Yongle)
+        }
+        ProjectKind::CourtFestival => has(r, p, Trait::Magnificences),
+        ProjectKind::Carnival | ProjectKind::WaterCarnival => has(r, p, Trait::Amazon),
+        ProjectKind::MoveCapital => {
+            has(r, p, Trait::FounderCarthage)
+                && c.founder == c.owner
+                && p.capital != Some(city)
+                && p.capital_identity.is_some()
+                && !p.cities.iter().copied().filter(|id| *id != city).any(|id| {
+                    g.cities.get(id).is_some_and(|other| {
+                        matches!(
+                            other.production,
+                            Some(Production::Project(ProjectKind::MoveCapital))
+                        )
+                    })
                 })
-            }),
+        }
         _ => true,
     };
     if allowed {
@@ -68,9 +94,15 @@ pub fn validate_project(r: &Ruleset, g: &Game, city: CityId, kind: &str) -> Resu
         Err("project unavailable to this identity or capital".into())
     }
 }
-pub fn project_completed(r: &Ruleset, g: &mut Game, actor: PlayerId, _city: CityId, kind: &str) {
+pub fn project_completed(
+    r: &Ruleset,
+    g: &mut Game,
+    actor: PlayerId,
+    _city: CityId,
+    kind: ProjectKind,
+) {
     match kind {
-        "court_festival" => {
+        ProjectKind::CourtFestival => {
             let copies = crate::resources::luxury_availability(r, g, actor)
                 .values()
                 .map(|count| count.saturating_sub(1))
@@ -95,7 +127,7 @@ pub fn project_completed(r: &Ruleset, g: &mut Game, actor: PlayerId, _city: City
                 crate::culture::accrue_tourism(g, actor, target, i64::from(amount));
             }
         }
-        "carnival" | "water_carnival" => {
+        ProjectKind::Carnival | ProjectKind::WaterCarnival => {
             let cost = r.projects[kind].cost;
             for class in [
                 Class::Engineer,

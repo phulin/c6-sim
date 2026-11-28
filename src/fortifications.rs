@@ -581,7 +581,7 @@ pub(crate) fn stock_garrison_recovery_sites(game: &Game, owner: PlayerId) -> Vec
 }
 
 pub fn recovery(rules: &Ruleset, item: &Production) -> bool {
-    matches!(item, Production::Project(k) if rules.projects.get(k.as_str()).is_some_and(|p| p.recovery == Some(RecoveryProcess::OuterDefenses)))
+    matches!(item, Production::Project(k) if rules.projects.get(*k).is_some_and(|p| p.recovery == Some(RecoveryProcess::OuterDefenses)))
 }
 fn completed_sites(
     rules: &Ruleset,

@@ -267,7 +267,7 @@ pub struct ConstructionFacts {
     pub completed_wonders: BTreeSet<WonderKind>,
     pub completed_wonders_known: bool,
     pub blocked_production: BTreeSet<PurchaseItem>,
-    pub blocked_projects: BTreeSet<Key>,
+    pub blocked_projects: BTreeSet<ProjectKind>,
     #[serde(default)]
     pub protected_features: BTreeSet<crate::congress::ClearableFeature>,
     pub original_capital_continent: Option<ContinentId>,
@@ -388,11 +388,11 @@ pub(crate) fn wonder_definition<'r>(
 fn project_definition<'r>(
     rules: &'r Ruleset,
     catalog: Option<&ConstructionCatalog<'_, 'r>>,
-    kind: &ProjectKind,
+    kind: ProjectKind,
 ) -> Option<&'r ProjectDef> {
     match catalog {
         Some(catalog) => catalog.project_definition(kind),
-        None => rules.projects.get(kind.as_str()),
+        None => rules.projects.get(kind),
     }
 }
 
@@ -400,9 +400,9 @@ fn project_gate(
     rules: &Ruleset,
     game: &Game,
     city: CityId,
-    kind: &str,
+    kind: ProjectKind,
     definition: Option<&ProjectDef>,
-    power_project_available: impl FnOnce(&str) -> bool,
+    power_project_available: impl FnOnce(ProjectKind) -> bool,
 ) -> Result<(), String> {
     if definition.is_some_and(|project| project.recovery.is_some()) {
         return crate::fortifications::recovery_gate(rules, game, city);
@@ -415,12 +415,13 @@ fn project_gate(
         return Err("project requires an active competition membership".into());
     }
     if !power_project_available(kind) {
-        if kind == "recommission_nuclear_reactor" {
+        if kind == ProjectKind::RecommissionNuclearReactor {
             return Err("Recommission Nuclear Reactor requires an installed Nuclear Power Plant in a completed, operational Industrial Zone with no fallout on its tile".into());
         }
         return Err("project requires an operating power plant".into());
     }
-    if kind == "create_product" && !crate::culture::product_project_available(game, city) {
+    if kind == ProjectKind::CreateProduct && !crate::culture::product_project_available(game, city)
+    {
         return Err("Create New Product requires Monopolies and Corporations, an operating Corporation, and an available product".into());
     }
     Ok(())
@@ -466,7 +467,7 @@ fn city_facts<'a>(
             air_training: || crate::air::check_training(quotes.rules, quotes.game, city),
             has_lowlands: || crate::environment::coastal_lowland_count(quotes.game, city) > 0,
             has_river: |plot| quotes.game.board.get(plot).is_some_and(|p| p.river),
-            power_project_available: |key: &str| {
+            power_project_available: |key: ProjectKind| {
                 crate::environment::project_allowed(quotes.game, city, key)
             },
         },
@@ -513,7 +514,7 @@ fn city_order_facts<'a>(
         impl Fn() -> Result<(), &'static str>,
         impl Fn() -> bool,
         impl Fn(PlotId) -> bool,
-        impl Fn(&str) -> bool,
+        impl Fn(ProjectKind) -> bool,
     >,
 ) -> CityConstructionFacts {
     let (rules, game) = (quotes.rules, quotes.game);
@@ -622,14 +623,14 @@ fn city_order_facts<'a>(
                 }
             }
             Production::Project(k) => {
-                let definition = project_definition(rules, catalog, k);
+                let definition = project_definition(rules, catalog, *k);
                 project_restrictions.push((
-                    k.clone(),
+                    *k,
                     project_gate(
                         rules,
                         game,
                         city,
-                        k.as_str(),
+                        *k,
                         definition,
                         &checks.power_project_available,
                     ),
@@ -899,9 +900,10 @@ where
             .filter_map(move |(key, def)| prerequisites_met(&def.requirements).then_some(key))
     });
     let authored_projects = (catalog.is_none() && projects).then(|| {
-        rules.projects.iter().filter_map(move |(key, def)| {
-            prerequisites_met(&def.requirements).then_some(key.as_str())
-        })
+        rules
+            .projects
+            .iter()
+            .filter_map(move |(key, def)| prerequisites_met(&def.requirements).then_some(key))
     });
     units
         .then(|| eligible_unit_definitions(content, catalog))
@@ -926,7 +928,7 @@ where
             authored_projects
                 .into_iter()
                 .flatten()
-                .map(|key| Production::Project(key.into())),
+                .map(Production::Project),
         )
         .chain(
             catalog
@@ -2922,9 +2924,9 @@ fn eligibility(
             Some(requirements)
         }
         Production::Project(k) => {
-            let kind = k.as_str();
+            let kind = *k;
             let (d, requirements, required_district) = match context.catalog {
-                Some(catalog) => catalog.project_entry(k),
+                Some(catalog) => catalog.project_entry(kind),
                 None => rules.projects.get(kind).map(|def| {
                     (
                         def,
@@ -2934,7 +2936,7 @@ fn eligibility(
                 }),
             }
             .ok_or("unknown project")?;
-            if facts.blocked_projects.contains(kind) {
+            if facts.blocked_projects.contains(&kind) {
                 return Err("production blocked by world congress".into());
             }
             gate(cf.project_restrictions.get(k), unknown)?;
@@ -2965,7 +2967,7 @@ fn eligibility(
             }) {
                 return Err("project district missing".into());
             }
-            if SpaceProject::from_key(kind).is_some_and(|project| {
+            if SpaceProject::from_kind(kind).is_some_and(|project| {
                 !project.allows_in_ruleset(rules, player, context.expedition_destination)
             }) {
                 return Err("space project sequence unmet".into());
@@ -4226,7 +4228,7 @@ mod tests {
         player_view::PlayerView,
         production::QueueEdit,
         research::membership::Domains,
-        rules::{DecisionRules, compiled_projects::ProjectNames, compiled_units::UnitTypeNames},
+        rules::{DecisionRules, compiled_units::UnitTypeNames},
         setup::{GameConfig, new_game},
         visibility::refresh_visibility,
     };
@@ -4938,12 +4940,8 @@ mod tests {
                 buildings.install(BuildingKind::Monument);
                 buildings.set_pillaged(BuildingKind::Monument, status == BuildingStatus::Pillaged);
             }
-            let decision_rules = DecisionRules::new(
-                rules,
-                UnitTypeNames::new(rules),
-                Domains::new(rules),
-                ProjectNames::new(rules),
-            );
+            let decision_rules =
+                DecisionRules::new(rules, UnitTypeNames::new(rules), Domains::new(rules));
             let named = PlayerView::new(rules, &game).unwrap();
             let managed = PlayerView::new(rules, &game)
                 .unwrap()
@@ -5287,9 +5285,9 @@ mod tests {
         let sibling = DistrictKind::Neighborhood;
         // A stock district removed after founding plays the uninstalled requirement.
         let undefined = DistrictKind::Observatory;
-        let matched = "branch_project";
-        let missing = "missing_project";
-        let unrestricted = "unrestricted_project";
+        let matched = ProjectKind::CommercialHubInvestment;
+        let missing = ProjectKind::EncampmentTraining;
+        let unrestricted = ProjectKind::HarborShipping;
         let mut rules = Ruleset::stock();
         for (key, replaces) in [
             (branch, DistrictKind::Campus),
@@ -5315,7 +5313,7 @@ mod tests {
             (unrestricted, None),
         ] {
             rules.projects.insert(
-                key.into(),
+                key,
                 ProjectDef {
                     cost: 100,
                     district,
@@ -5355,12 +5353,7 @@ mod tests {
             .districts
             .push(district);
         sim.game.board.get_mut(plot).unwrap().district = Some(district);
-        let compiled = DecisionRules::new(
-            rules,
-            UnitTypeNames::new(rules),
-            Domains::new(rules),
-            ProjectNames::new(rules),
-        );
+        let compiled = DecisionRules::new(rules, UnitTypeNames::new(rules), Domains::new(rules));
         for (project, actual, status, pillaged, available) in [
             (matched, branch, Complete, false, [true; 4]),
             (matched, child, Complete, false, [true; 4]),
@@ -5382,7 +5375,7 @@ mod tests {
                 layout: DistrictLayout::SinglePlot,
             });
             let catalog = ConstructionCatalog::new(&compiled);
-            let item = Production::Project(project.into());
+            let item = Production::Project(project);
             for (method, allowed) in [Selection, Queue, QueuePromotion, Continue]
                 .into_iter()
                 .zip(available)
@@ -5431,7 +5424,7 @@ mod tests {
         )));
         c.production_bank.queue = vec![
             Production::Building(BuildingKind::Shipyard),
-            Production::Project("launch_moon_landing".into()),
+            Production::Project(ProjectKind::LaunchMoonLanding),
         ]
         .into();
         sim.game.board.get_mut(c.plot).unwrap().resource = Some(ResourceKind::Silk);
@@ -5507,10 +5500,10 @@ mod tests {
             .resource = Some(ResourceKind::Iron);
         let permit = ResourceKind::Copper;
         rules.resources.remove(permit);
-        let project = "custom_resource_project";
+        let project = ProjectKind::CampusResearchGrants;
         assert!(!rules.resources.contains_key(permit));
         rules.projects.insert(
-            project.into(),
+            project,
             crate::rules::ProjectDef {
                 cost: 6_000,
                 requirements: Requirements {
@@ -5520,16 +5513,11 @@ mod tests {
                 ..crate::rules::ProjectDef::default()
             },
         );
-        let compiled = DecisionRules::new(
-            rules,
-            UnitTypeNames::new(rules),
-            Domains::new(rules),
-            ProjectNames::new(rules),
-        );
+        let compiled = DecisionRules::new(rules, UnitTypeNames::new(rules), Domains::new(rules));
         let commands = [
             select(city, Production::Unit("scout".into())),
             select(city, Production::Building(BuildingKind::Monument)),
-            select(city, Production::Project(project.into())),
+            select(city, Production::Project(project)),
         ];
         for (connected_silk, iron, custom_stock) in [
             (true, Some(1), Some(2)),

@@ -1478,7 +1478,7 @@ fn balanced_counts_food_from_a_production_conversion() {
         actor,
         Command::SetProduction {
             city,
-            production: Production::Project("lijia_food".into()),
+            production: Production::Project(ProjectKind::LijiaFood),
         },
     )
     .unwrap();
@@ -1674,7 +1674,7 @@ fn decommissioned_plant_leaves_a_valid_stale_workforce_until_reassignment() {
         &mut sim.game,
         owner,
         city,
-        "decommission_coal_power_plant",
+        ProjectKind::DecommissionCoalPowerPlant,
     );
     assert_eq!(
         economy::specialist_slots(&sim.rules, &sim.game, industry),

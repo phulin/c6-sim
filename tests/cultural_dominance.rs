@@ -258,17 +258,29 @@ fn source_pressure_stacks_after_age_capital_project_and_respects_alliance() {
     g.board.get_mut(PlotId(4)).unwrap().city = Some(away);
     g.cities.get_mut(away).unwrap().plot = PlotId(4);
     for (age, factor, project) in [
-        (c6_sim::environment::Age::Dark, 128, "bread_and_circuses"),
-        (c6_sim::environment::Age::Normal, 256, "bread_and_circuses"),
-        (c6_sim::environment::Age::Golden, 384, "bread_and_circuses"),
+        (
+            c6_sim::environment::Age::Dark,
+            128,
+            ProjectKind::BreadAndCircuses,
+        ),
+        (
+            c6_sim::environment::Age::Normal,
+            256,
+            ProjectKind::BreadAndCircuses,
+        ),
+        (
+            c6_sim::environment::Age::Golden,
+            384,
+            ProjectKind::BreadAndCircuses,
+        ),
         (
             c6_sim::environment::Age::Heroic,
             384,
-            "bread_and_circuses_coastal",
+            ProjectKind::BreadAndCircusesCoastal,
         ),
     ] {
         g.systems.environment.eras.entry(A).or_default().age = age;
-        g.cities.get_mut(home).unwrap().production = Some(Production::Project(project.into()));
+        g.cities.get_mut(home).unwrap().production = Some(Production::Project(project));
         g.systems.culture.tourism_by_target.clear();
         culture::accrue_tourism(&mut g, A, B, 0);
         culture::on_player_turn(&r, &mut g, A);

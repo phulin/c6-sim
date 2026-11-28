@@ -218,7 +218,7 @@ fn every_noncreator_can_activate_its_real_effect_family() {
             .any(|e| matches!(e, PersonEffect::ProjectProduction(_)))
         {
             g.cities.get_mut(c).unwrap().production =
-                Some(Production::Project("launch_earth_satellite".into()));
+                Some(Production::Project(ProjectKind::LaunchEarthSatellite));
         }
         let city = g.cities.get_mut(c).unwrap();
         if let Some(item) = city.production.clone() {
@@ -2107,8 +2107,8 @@ fn giant_death_robots_reject_commanders_and_unit_effect_merge_selects_whole_xp_s
     );
 }
 
-fn complete_great_people_project(rules: &Ruleset, game: &mut Game, city: CityId, key: &str) {
-    let order = Production::Project(key.into());
+fn complete_great_people_project(rules: &Ruleset, game: &mut Game, city: CityId, key: ProjectKind) {
+    let order = Production::Project(key);
     let cost = c6_sim::query::production_cost_in_city(rules, game, city, &order).unwrap();
     c6_sim::production::select(rules, game, city, order).unwrap();
     c6_sim::production::add(rules, game, city, cost).unwrap();
@@ -2136,7 +2136,7 @@ fn unneeded_prophet_earnings_convert_during_the_next_faith_settlement() {
     player.leader = "pedro_ii".into();
     player.technologies.insert("astrology".into());
     let start_faith = player.faith.hundredths();
-    let key = "holy_site_prayers";
+    let key = ProjectKind::HolySitePrayers;
     let prayer_points = 1_000;
     let holy_site_points =
         culture::great_people_points_per_turn(&rules, &game, actor)[&Class::Prophet];
@@ -2221,7 +2221,7 @@ fn great_person_awards_score_actual_points_even_after_the_race_is_exhausted() {
 
     let (rules, mut game, city) = fixture();
     let actor = PlayerId(0);
-    let key = "campus_research_grants";
+    let key = ProjectKind::CampusResearchGrants;
     add_stacking_city(&mut game, PlayerId(1), PlotId(90));
     for (_, district) in game.districts.iter_mut() {
         district.pillaged = !matches!(
@@ -2312,7 +2312,7 @@ fn congress_can_block_recurring_and_project_points_for_a_class() {
     let (mut rules, mut game, city) = fixture();
     let actor = PlayerId(0);
     let class = Class::Scientist;
-    let key = "campus_research_grants";
+    let key = ProjectKind::CampusResearchGrants;
     let player = game.players.get_mut(actor).unwrap();
     player.technologies.insert("writing".into());
     let government = rules

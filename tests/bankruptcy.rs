@@ -1,5 +1,5 @@
 //! Treasury bankruptcy exercised through real EndTurn settlement.
-use c6_sim::model::ResourceKind;
+use c6_sim::model::{ProjectKind, ResourceKind};
 use super::owner_activation::next_activation;
 use c6_sim::model::BuildingKind;
 use c6_sim::model::DistrictKind;
@@ -190,9 +190,9 @@ fn incoming_budget_counts_nuclear_maintenance_and_existing_debt() {
         .unwrap()
         .resources
         .insert(ResourceKind::Uranium, 20);
-    c6_sim::air::on_project_completed(&mut sim.game, OWNER, "manhattan_project");
-    c6_sim::air::on_project_completed(&mut sim.game, OWNER, "build_nuclear_device");
-    c6_sim::air::on_project_completed(&mut sim.game, OWNER, "build_nuclear_device");
+    c6_sim::air::on_project_completed(&mut sim.game, OWNER, ProjectKind::ManhattanProject);
+    c6_sim::air::on_project_completed(&mut sim.game, OWNER, ProjectKind::BuildNuclearDevice);
+    c6_sim::air::on_project_completed(&mut sim.game, OWNER, ProjectKind::BuildNuclearDevice);
     let old_debt = 5_000;
     let shortfall = 2_900 - income(&sim);
     assert!(shortfall >= 1_000);

@@ -8,8 +8,6 @@ use std::collections::BTreeMap;
 pub struct SystemsState {
     #[serde(skip)]
     pub(crate) research_graphs: Option<std::sync::Arc<crate::research::StockGraphs>>,
-    #[serde(skip)]
-    pub(crate) project_names: Option<std::sync::Arc<crate::rules::compiled_projects::ProjectNames>>,
     #[serde(
         default,
         skip_serializing_if = "crate::visibility::intelligence::EntityKnowledge::is_empty"

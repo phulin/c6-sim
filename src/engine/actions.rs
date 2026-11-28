@@ -7,7 +7,7 @@ use crate::research::{self, ResearchKind};
 use crate::{
     city_economy, civilization,
     culture::{CombatResultDamage, record_stock_combat},
-    model::{MainPlotOccupant, Player, UnitFormation, UnitUpgradeProgress},
+    model::{MainPlotOccupant, Player, ProjectKind, UnitFormation, UnitUpgradeProgress},
     modifier::UnitAcquisitionSource,
     npc::city_state_assault_war_score::{self, DefendingDistrict, UnitValue},
     query, religion,
@@ -3225,12 +3225,11 @@ pub(super) fn complete_production(
     rules: &Ruleset,
     game: &mut Game,
     city: CityId,
-    mut item: Production,
+    item: Production,
     source: ProductionSource,
     placement: CompletionPlacement,
     events: &mut Vec<String>,
 ) {
-    item.bind_project_kind(game.systems.project_names.as_ref());
     let c = game.cities.get(city).unwrap();
     let actor = c.owner;
     let completed_item = item.clone();
@@ -3485,13 +3484,12 @@ pub(super) fn complete_production(
                 .unwrap_or(crate::model::Era::Ancient);
             research_boosts::record(game, actor, BoostEvent::WonderCompleted { era });
         }
-        Production::Project(project) => {
-            let k = project.as_str();
+        Production::Project(k) => {
             crate::air::apply_project_completion(game, actor, k);
             if crate::congress::decommissioned_plant(k).is_none() {
                 crate::congress::on_competition_project(game, actor, k);
             }
-            if k == "create_product" {
+            if k == ProjectKind::CreateProduct {
                 crate::culture::product_project_completed(game, city);
             }
             *game
@@ -3499,7 +3497,7 @@ pub(super) fn complete_production(
                 .get_mut(city)
                 .unwrap()
                 .completed_projects
-                .entry(project.clone())
+                .entry(k)
                 .or_default() += 1;
             let d = &rules.projects[k];
             let p = game.players.get_mut(actor).unwrap();
@@ -3520,13 +3518,13 @@ pub(super) fn complete_production(
             }
             crate::production::add(rules, game, city, d.completion_yields.production)
                 .expect("valid production bank");
-            if let Some(project) = crate::space_race::SpaceProject::from_key(k) {
+            if let Some(project) = crate::space_race::SpaceProject::from_kind(k) {
                 if project == crate::space_race::SpaceProject::TerrestrialLaser {
                     crate::environment::refresh_city_required_power(rules, game, city);
                 }
                 crate::space_race::complete_project(rules, game, actor, city, project);
             }
-            if k == "move_capital" {
+            if k == ProjectKind::MoveCapital {
                 crate::capital::move_capital(game, actor, city);
             }
             events.push(format!("Completed project {k}"));

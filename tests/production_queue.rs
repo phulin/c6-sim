@@ -1,4 +1,5 @@
 use super::owner_activation::next_activation;
+use c6_sim::model::ProjectKind;
 use c6_sim::model::BuildingKind;
 use c6_sim::model::{DistrictKind, WonderKind};
 use c6_sim::{
@@ -353,7 +354,7 @@ fn queued_district_places_and_locks_current_cost_when_it_reaches_the_front() {
         .insert("writing".into());
     let monument = building(BuildingKind::Monument);
     let library = building(BuildingKind::Library);
-    let grants = Production::Project("campus_research_grants".into());
+    let grants = Production::Project(ProjectKind::CampusResearchGrants);
     sim.execute(actor, append(city, &monument)).unwrap();
     let place = sim
         .player_view()

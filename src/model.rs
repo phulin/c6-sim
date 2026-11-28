@@ -1,9 +1,8 @@
 use crate::research::membership::{CivicId, ResearchMembership, TechnologyId};
 pub use crate::rules::{
-    BuildingKind, CivilizationKind, GovernmentKind, InstalledPolicies, LeaderKind,
+    BuildingKind, CivilizationKind, GovernmentKind, InstalledPolicies, LeaderKind, ProjectKind,
     compiled_districts::DistrictKind, compiled_improvements::ImprovementKind,
-    compiled_projects::ProjectKind, compiled_resources::ResourceKind, compiled_units::UnitKind,
-    compiled_wonders::WonderKind,
+    compiled_resources::ResourceKind, compiled_units::UnitKind, compiled_wonders::WonderKind,
 };
 use crate::{
     hex::Board,
@@ -11,7 +10,7 @@ use crate::{
     modifier::{Modifier, YieldChannel},
     resources::ResourceBalances,
     rng::RngStreams,
-    rules::{PolicySlot, Ruleset, compiled_projects::ProjectNames, compiled_units::UnitTypeNames},
+    rules::{PolicySlot, Ruleset, compiled_units::UnitTypeNames},
     store::Store,
 };
 use serde::{Deserialize, Serialize};
@@ -695,14 +694,6 @@ pub enum Production {
 }
 
 impl Production {
-    pub(crate) fn bind_project_kind(&mut self, names: Option<&Arc<ProjectNames>>) {
-        if let Self::Project(kind) = self
-            && let Some(names) = names
-        {
-            kind.bind(names);
-        }
-    }
-
     pub(crate) fn bind_unit_kind(&mut self, units: &UnitStore) {
         if let Self::Unit(order) = self
             && let Some(names) = &units.names
@@ -2625,50 +2616,6 @@ impl Game {
             }
         }
         names
-    }
-
-    pub(crate) fn bind_project_types(&mut self, rules: &Ruleset) -> Arc<ProjectNames> {
-        let names = match &self.systems.project_names {
-            Some(names) if names.matches(rules) => Arc::clone(names),
-            _ => {
-                let names = ProjectNames::new(rules);
-                self.systems.project_names = Some(Arc::clone(&names));
-                names
-            }
-        };
-        for (_, city) in self.cities.iter_mut() {
-            city.completed_projects = std::mem::take(&mut city.completed_projects)
-                .into_iter()
-                .map(|(mut kind, count)| {
-                    kind.bind(&names);
-                    (kind, count)
-                })
-                .collect();
-        }
-        self.bind_project_orders(&names);
-        names
-    }
-
-    pub(crate) fn ensure_project_types(&mut self, rules: &Ruleset) -> Arc<ProjectNames> {
-        let Some(names) = self
-            .systems
-            .project_names
-            .as_ref()
-            .filter(|names| names.matches(rules))
-            .cloned()
-        else {
-            return self.bind_project_types(rules);
-        };
-        self.bind_project_orders(&names);
-        names
-    }
-
-    fn bind_project_orders(&mut self, names: &Arc<ProjectNames>) {
-        for (_, city) in self.cities.iter_mut() {
-            for item in city.production_orders_mut() {
-                item.bind_project_kind(Some(names));
-            }
-        }
     }
 }
 

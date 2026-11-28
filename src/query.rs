@@ -1306,7 +1306,7 @@ fn city_yield_inputs<'a>(
 
     let owner_traits = CityYieldTraits::new(rules, game, id, c);
     let project = match &c.production {
-        Some(Production::Project(key)) => rules.projects.get(key.as_str()),
+        Some(Production::Project(key)) => rules.projects.get(*key),
         _ => None,
     };
     let all_yields = matches!(scope, CityYieldScope::All);
@@ -2859,7 +2859,7 @@ pub fn production_cost(rules: &Ruleset, p: &Production) -> Option<i32> {
         Production::Wonder { kind, .. } => rules.wonders.get(*kind).map(|d| d.cost),
         Production::Project(k) => rules
             .projects
-            .get(k.as_str())
+            .get(*k)
             .filter(|d| d.process.is_none())
             .map(|d| d.cost),
         Production::Repair(_) => None,
@@ -3576,7 +3576,7 @@ fn item_production_terms(
         crate::congress::production_percent(rules, game, p) - building_district,
         match p {
             Production::Project(key)
-                if crate::space_race::SpaceProject::from_key(key).is_some() =>
+                if crate::space_race::SpaceProject::from_kind(*key).is_some() =>
             {
                 crate::congress::space_production_bonus(game, c.owner)
             }
@@ -3655,7 +3655,7 @@ fn item_production_terms(
         Production::Wonder { .. } => ProductionCategory::Wonder,
         Production::District { .. } => ProductionCategory::District,
         Production::Project(key) => {
-            if let Some(building) = crate::environment::conversion_target(key) {
+            if let Some(building) = crate::environment::conversion_target(*key) {
                 let district =
                     crate::congress::building_district_production_percent(rules, game, building);
                 let building = Production::Building(building);
@@ -3770,7 +3770,7 @@ pub fn production_cost_in_city(
     if let Production::Project(key) = item
         && rules
             .projects
-            .get(key.as_str())
+            .get(*key)
             .is_some_and(|p| p.district_economy.is_some())
     {
         let whole_cost = scale_production_cost(cost / 100, speed);
@@ -3871,7 +3871,7 @@ pub(crate) fn production_cost_basis(
             crate::ordinary_content::unit_production_cost_percent(rules, game, owner, key.as_str()),
         ))
     } else if let Production::Project(key) = item
-        && rules.projects.get(key.as_str())?.district_economy.is_some()
+        && rules.projects.get(*key)?.district_economy.is_some()
     {
         let owner = game.cities.get(city)?.owner;
         Some(crate::production::district_projects::cost_basis(
@@ -5655,7 +5655,7 @@ mod tests {
                 BuildingKind::Factory,
             );
             game.cities.get_mut(city).unwrap().production =
-                Some(Production::Project("industrial_zone_logistics".into()));
+                Some(Production::Project(ProjectKind::IndustrialZoneLogistics));
         }
         let stadium = add_building(
             &mut game,
@@ -5715,7 +5715,7 @@ mod tests {
             .buildings
             .set_pillaged(BuildingKind::Stadium, true);
         game.cities.get_mut(shared_source).unwrap().production =
-            Some(Production::Project("industrial_zone_logistics".into()));
+            Some(Production::Project(ProjectKind::IndustrialZoneLogistics));
         assert_eq!(environment::city_amenities(&rules, &game, second), 0);
     }
 }

@@ -3,7 +3,7 @@ use super::{ProductionBank, ProductionWork, mul_q8, percent_q8};
 use crate::{
     civilization::{self},
     ids::{CityId, PlayerId},
-    model::{Game, Player, Production},
+    model::{Game, Player, Production, ProjectKind},
     rules::{DistrictProjectEconomy, DistrictProjectYield, ProjectDef, Ruleset},
     yields::Yields,
 };
@@ -123,9 +123,9 @@ pub(crate) fn loyalty_pressure_units(rules: &Ruleset, game: &Game, city: CityId)
         })
 }
 
-fn selected(game: &Game, city: CityId) -> Option<&str> {
+fn selected(game: &Game, city: CityId) -> Option<ProjectKind> {
     match game.cities.get(city)?.production.as_ref()? {
-        Production::Project(key) => Some(key),
+        Production::Project(key) => Some(*key),
         _ => None,
     }
 }

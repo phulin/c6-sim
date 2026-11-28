@@ -24,7 +24,7 @@ fn fixture_with_rules(mut r: Ruleset) -> (Simulator, CityId) {
     r.governments
         .insert(GovernmentKind::Oligarchy, GovernmentDef::default());
     r.projects.insert(
-        "test_project".into(),
+        ProjectKind::HarborShipping,
         ProjectDef {
             cost: 1_000_000,
             ..Default::default()
@@ -56,7 +56,7 @@ fn fixture_with_rules(mut r: Ruleset) -> (Simulator, CityId) {
         actor,
         Command::SetProduction {
             city,
-            production: Production::Project("test_project".into()),
+            production: Production::Project(ProjectKind::HarborShipping),
         },
     )
     .unwrap();

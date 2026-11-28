@@ -407,7 +407,7 @@ pub enum HistoricMoment {
     },
     Project {
         city: CityId,
-        key: String,
+        key: ProjectKind,
     },
 }
 impl HistoricMoment {
@@ -644,12 +644,10 @@ impl HistoricMoment {
             FloodPrevented { city } => (format!("flood-prevented:{}", city.0), 1, None, 0),
             VolcanoSettlement { city } => (format!("volcano-settlement:{}", city.0), 1, None, 0),
             WorldCongressResolution { session } => (format!("congress:{session}"), 2, None, 0),
-            Project { key, .. } => (
-                format!("project:{key}"),
-                if key.starts_with("launch_") { 2 } else { 0 },
-                None,
-                0,
-            ),
+            Project { key, .. } => {
+                let points = if key.is_space_launch() { 2 } else { 0 };
+                return (MilestoneKey::project(*key), points, None, 0);
+            }
         };
         (
             MilestoneKey::other(key),
@@ -673,7 +671,7 @@ pub(crate) fn rock_band_concert_moment(game: &mut Game, actor: PlayerId) {
     if !environment.world_firsts.contains(key) {
         // Old saves recorded concerts before this Historic Moment was tracked.
         for concert in &game.systems.culture.rock_bands.concerts {
-            environment.world_firsts.insert(key.into());
+            environment.world_firsts.insert_other(key.into());
             environment
                 .historic_moments
                 .entry(concert.owner)
@@ -750,9 +748,7 @@ fn record_historic_moment(
     }
     let (key, mut points, dedication, dedication_points) = moment.definition();
     if matches!(moment, HistoricMoment::CityStateFirstSuzerain { .. })
-        && (!key
-            .other_key()
-            .is_some_and(|key| game.systems.environment.world_firsts.insert(key.to_owned()))
+        && (!game.systems.environment.world_firsts.insert(key.clone())
             || game.world.era > Era::Classical)
     {
         return;
@@ -790,7 +786,7 @@ fn record_historic_moment(
         HistoricMoment::FirstUnit { class } if class == "sea" => Some(3),
         HistoricMoment::FirstUnit { .. } => Some(2),
         HistoricMoment::FirstFormation { .. } => Some(2),
-        HistoricMoment::Project { key, .. } if key.starts_with("launch_") => Some(4),
+        HistoricMoment::Project { key, .. } if key.is_space_launch() => Some(4),
         _ => None,
     };
     if let HistoricMoment::Wonder { era, .. } = &moment
@@ -799,9 +795,7 @@ fn record_historic_moment(
         points = 4;
     }
     if let Some(first) = first_score
-        && key
-            .other_key()
-            .is_some_and(|key| game.systems.environment.world_firsts.insert(key.to_owned()))
+        && game.systems.environment.world_firsts.insert(key.clone())
     {
         points = first;
     }
@@ -1152,12 +1146,12 @@ pub fn on_event(rules: &Ruleset, game: &mut Game, event: &crate::engine::GameEve
                 }
             }
             Production::Project(key) => {
-                project_completed(game, *actor, *city, key);
+                project_completed(game, *actor, *city, *key);
                 moments.push((
                     *actor,
                     HistoricMoment::Project {
                         city: *city,
-                        key: key.as_str().to_owned(),
+                        key: *key,
                     },
                 ));
             }

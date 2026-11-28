@@ -1115,7 +1115,7 @@ mod tests {
         meet(&mut game, RIVAL);
         game.players.get_mut(DEFENDER).unwrap().capital = Some(target);
         game.cities.get_mut(target).unwrap().production =
-            Some(Production::Project("bread_and_circuses".into()));
+            Some(Production::Project(ProjectKind::BreadAndCircuses));
         game.systems.environment.eras.insert(
             DEFENDER,
             PlayerEra {

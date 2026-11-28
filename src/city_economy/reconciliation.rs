@@ -168,7 +168,7 @@ fn uses_food_process(rules: &Ruleset, city: &City) -> bool {
     city.focus == CitizenFocus::Balanced
         && rules
             .projects
-            .get(key.as_str())
+            .get(*key)
             .is_some_and(|project| project.process == Some(ProjectProcess::Food))
 }
 
@@ -219,10 +219,9 @@ pub fn reconcile(rules: &Ruleset, game: &mut Game) -> Vec<String> {
 
 #[cfg(test)]
 mod tests {
-    use crate::model::ResourceKind;
     use super::*;
     use crate::model::DistrictKind;
-    use crate::model::ImprovementKind;
+    use crate::model::{ImprovementKind, ProjectKind, ResourceKind};
     use crate::{
         hex::Board,
         ids::UnitId,
@@ -375,7 +374,7 @@ mod tests {
         for city in [regional, foreign_process] {
             let city = game.cities.get_mut(city).unwrap();
             city.focus = CitizenFocus::Balanced;
-            city.production = Some(Production::Project("lijia_food".into()));
+            city.production = Some(Production::Project(ProjectKind::LijiaFood));
         }
         game.cities.get_mut(foreign_route).unwrap().focus = CitizenFocus::Balanced;
         game.trade_routes.insert(TradeRoute {

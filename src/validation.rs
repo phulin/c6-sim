@@ -624,10 +624,7 @@ fn validate_entities(rules: &Ruleset, game: &Game) -> Result<(), String> {
             require(game.world.religions.contains(*r), "missing city religion")?;
         }
         for k in c.completed_projects.keys() {
-            require(
-                rules.projects.contains_key(k.as_str()),
-                "unknown completed project",
-            )?;
+            require(rules.projects.contains_key(*k), "unknown completed project")?;
         }
         if let Some(p) = &c.production {
             validate_production(rules, game, id, c, p)?;
@@ -776,7 +773,7 @@ fn validate_production(
             "invalid wonder production kind or plot",
         ),
         Production::Project(k) => require(
-            rules.projects.contains_key(k.as_str()),
+            rules.projects.contains_key(*k),
             "unknown production project",
         ),
     }
@@ -1934,7 +1931,7 @@ fn validate_rules(rules: &Ruleset) -> Result<(), String> {
             }
         }
     }
-    for (key, d) in &rules.projects {
+    for (key, d) in rules.projects.iter() {
         if d.recovery.is_some() {
             require(
                 d.process.is_none()
@@ -1958,7 +1955,7 @@ fn validate_rules(rules: &Ruleset) -> Result<(), String> {
                 .is_none_or(|k| rules.districts.contains_key(*k)),
             "invalid project cost or district",
         )?;
-        if crate::space_race::SpaceProject::from_key(key).is_some() {
+        if crate::space_race::SpaceProject::from_kind(key).is_some() {
             require(
                 d.process.is_none() && d.district == Some(DistrictKind::Spaceport),
                 "invalid Space Race project definition",

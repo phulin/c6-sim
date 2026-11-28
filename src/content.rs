@@ -2422,7 +2422,7 @@ fn add_projects_beliefs(r: &mut Ruleset) {
     use DistrictProjectYield::{Culture, Faith, Gold, Science};
     for (id, name, district, tech, civic, conversion, classes, points) in [
         (
-            "campus_research_grants",
+            ProjectKind::CampusResearchGrants,
             "Campus Research Grants",
             DistrictKind::Campus,
             "writing",
@@ -2432,7 +2432,7 @@ fn add_projects_beliefs(r: &mut Ruleset) {
             10,
         ),
         (
-            "holy_site_prayers",
+            ProjectKind::HolySitePrayers,
             "Holy Site Prayers",
             DistrictKind::HolySite,
             "astrology",
@@ -2442,7 +2442,7 @@ fn add_projects_beliefs(r: &mut Ruleset) {
             10,
         ),
         (
-            "theater_square_festival",
+            ProjectKind::TheaterSquareFestival,
             "Theater Square Festival",
             DistrictKind::TheaterSquare,
             "",
@@ -2452,7 +2452,7 @@ fn add_projects_beliefs(r: &mut Ruleset) {
             5,
         ),
         (
-            "commercial_hub_investment",
+            ProjectKind::CommercialHubInvestment,
             "Commercial Hub Investment",
             DistrictKind::CommercialHub,
             "currency",
@@ -2462,7 +2462,7 @@ fn add_projects_beliefs(r: &mut Ruleset) {
             10,
         ),
         (
-            "industrial_zone_logistics",
+            ProjectKind::IndustrialZoneLogistics,
             "Industrial Zone Logistics",
             DistrictKind::IndustrialZone,
             "apprenticeship",
@@ -2472,7 +2472,7 @@ fn add_projects_beliefs(r: &mut Ruleset) {
             10,
         ),
         (
-            "encampment_training",
+            ProjectKind::EncampmentTraining,
             "Encampment Training",
             DistrictKind::Encampment,
             "bronze_working",
@@ -2482,7 +2482,7 @@ fn add_projects_beliefs(r: &mut Ruleset) {
             10,
         ),
         (
-            "harbor_shipping",
+            ProjectKind::HarborShipping,
             "Harbor Shipping",
             DistrictKind::Harbor,
             "celestial_navigation",
@@ -2493,7 +2493,7 @@ fn add_projects_beliefs(r: &mut Ruleset) {
         ),
     ] {
         r.projects.insert(
-            id.into(),
+            id,
             ProjectDef {
                 name: name.into(),
                 cost: 2500,
@@ -2512,18 +2512,18 @@ fn add_projects_beliefs(r: &mut Ruleset) {
     }
     for (id, name, district) in [
         (
-            "bread_and_circuses",
+            ProjectKind::BreadAndCircuses,
             "Bread and Circuses",
             DistrictKind::EntertainmentComplex,
         ),
         (
-            "bread_and_circuses_coastal",
+            ProjectKind::BreadAndCircusesCoastal,
             "Bread and Circuses (Coastal)",
             DistrictKind::WaterPark,
         ),
     ] {
         r.projects.insert(
-            id.into(),
+            id,
             ProjectDef {
                 name: name.into(),
                 cost: 2_500,
@@ -2542,7 +2542,7 @@ fn add_projects_beliefs(r: &mut Ruleset) {
     }
     for (id, name, cost, district, tech, civic) in [
         (
-            "launch_earth_satellite",
+            ProjectKind::LaunchEarthSatellite,
             "Launch Earth Satellite",
             900,
             Some(DistrictKind::Spaceport),
@@ -2550,7 +2550,7 @@ fn add_projects_beliefs(r: &mut Ruleset) {
             "",
         ),
         (
-            "launch_moon_landing",
+            ProjectKind::LaunchMoonLanding,
             "Launch Moon Landing",
             1500,
             Some(DistrictKind::Spaceport),
@@ -2558,7 +2558,7 @@ fn add_projects_beliefs(r: &mut Ruleset) {
             "",
         ),
         (
-            "launch_mars_colony",
+            ProjectKind::LaunchMarsColony,
             "Launch Mars Colony",
             1800,
             Some(DistrictKind::Spaceport),
@@ -2566,7 +2566,7 @@ fn add_projects_beliefs(r: &mut Ruleset) {
             "",
         ),
         (
-            "launch_exoplanet_expedition",
+            ProjectKind::LaunchExoplanetExpedition,
             "Launch Exoplanet Expedition",
             2100,
             Some(DistrictKind::Spaceport),
@@ -2574,7 +2574,7 @@ fn add_projects_beliefs(r: &mut Ruleset) {
             "",
         ),
         (
-            "terrestrial_laser_station",
+            ProjectKind::TerrestrialLaserStation,
             "Terrestrial Laser Station",
             600,
             Some(DistrictKind::Spaceport),
@@ -2582,7 +2582,7 @@ fn add_projects_beliefs(r: &mut Ruleset) {
             "",
         ),
         (
-            "lagrange_laser_station",
+            ProjectKind::LagrangeLaserStation,
             "Lagrange Laser Station",
             600,
             Some(DistrictKind::Spaceport),
@@ -2590,7 +2590,7 @@ fn add_projects_beliefs(r: &mut Ruleset) {
             "",
         ),
         (
-            "manhattan_project",
+            ProjectKind::ManhattanProject,
             "Manhattan Project",
             1000,
             None,
@@ -2599,24 +2599,24 @@ fn add_projects_beliefs(r: &mut Ruleset) {
         ),
     ] {
         r.projects.insert(
-            id.into(),
+            id,
             ProjectDef {
                 name: name.into(),
                 cost: cost * 100,
                 district,
                 requirements: requirements(tech, civic),
-                start_resource: (id == crate::space_race::SpaceProject::LagrangeLaser.key()).then(
-                    || crate::unit_economy::ResourcePayment {
+                start_resource: (id == ProjectKind::LagrangeLaserStation).then(|| {
+                    crate::unit_economy::ResourcePayment {
                         resource: ResourceKind::Aluminum,
                         amount: 30,
-                    },
-                ),
+                    }
+                }),
                 ..ProjectDef::default()
             },
         );
     }
     r.projects.insert(
-        "repair_outer_defenses".into(),
+        ProjectKind::RepairOuterDefenses,
         ProjectDef {
             recovery: Some(crate::fortifications::RecoveryProcess::OuterDefenses),
             name: "Repair Outer Defenses".into(),

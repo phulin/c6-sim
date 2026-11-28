@@ -1,3 +1,4 @@
+use c6_sim::model::ProjectKind;
 use c6_sim::model::BuildingKind;
 use c6_sim::model::{DistrictKind, WonderKind};
 use c6_sim::{
@@ -61,7 +62,7 @@ fn game_speed_rounds_formation_cost_before_multiplying_and_floors_projects() {
         .cost = i32::MAX;
     rules
         .projects
-        .get_mut("campus_research_grants")
+        .get_mut(ProjectKind::CampusResearchGrants)
         .unwrap()
         .cost = 10_001;
     let (mut sim, _, city) = fixture(rules, 0);
@@ -83,10 +84,10 @@ fn game_speed_rounds_formation_cost_before_multiplying_and_floors_projects() {
         .or_default()
         .lowland = Some(1);
     let flood_barrier = Production::Building(BuildingKind::FloodBarrier);
-    let project = Production::Project("campus_research_grants".into());
-    let satellite = Production::Project("launch_earth_satellite".into());
-    let process = Production::Project("lijia_gold".into());
-    let outer_defenses = Production::Project("repair_outer_defenses".into());
+    let project = Production::Project(ProjectKind::CampusResearchGrants);
+    let satellite = Production::Project(ProjectKind::LaunchEarthSatellite);
+    let process = Production::Project(ProjectKind::LijiaGold);
+    let outer_defenses = Production::Project(ProjectKind::RepairOuterDefenses);
     let center_district = sim.game.board.get(city_center).unwrap().district.unwrap();
     sim.game
         .districts
@@ -105,7 +106,7 @@ fn game_speed_rounds_formation_cost_before_multiplying_and_floors_projects() {
     };
     let base_wonder = price(&sim, &wonder).unwrap();
     let barrier_cost = price(&sim, &flood_barrier).unwrap();
-    let satellite_basis = sim.rules.projects["launch_earth_satellite"].cost;
+    let satellite_basis = sim.rules.projects[ProjectKind::LaunchEarthSatellite].cost;
     assert_eq!(query::production_cost(&sim.rules, &project), Some(10_001));
     assert!(barrier_cost > 0);
     for (percent, warrior_cost, corps_cost) in [
@@ -225,8 +226,8 @@ fn progressive_project_uses_the_saved_speed_on_resume_and_completion() {
         &mut trace
     ));
 
-    let key = "campus_research_grants";
-    let project = Production::Project(key.into());
+    let key = ProjectKind::CampusResearchGrants;
+    let project = Production::Project(key);
     // One percent research progress raises the basis to 28 whole Production.
     // Quick Game Speed then floors that basis to 18.
     let cost = 1_800;
@@ -257,7 +258,7 @@ fn progressive_project_uses_the_saved_speed_on_resume_and_completion() {
             &mut trace
         ));
         let completed_city = sim.game.cities.get(city).unwrap();
-        assert_eq!(completed_city.completed_projects[key], 1);
+        assert_eq!(completed_city.completed_projects[&key], 1);
         assert!(
             completed_city
                 .production_bank

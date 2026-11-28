@@ -633,7 +633,7 @@ pub fn new_game_with_roster(
                 "Corporation",
             ),
             (
-                rules.projects.contains_key("create_product"),
+                rules.projects.contains_key(ProjectKind::CreateProduct),
                 "Create New Product",
             ),
         ] {

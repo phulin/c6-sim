@@ -1,4 +1,4 @@
-use c6_sim::model::ResourceKind;
+use c6_sim::model::{ProjectKind, ResourceKind};
 use c6_sim::model::BuildingKind;
 use c6_sim::model::DistrictKind;
 #[path = "support/policy_configuration.rs"]
@@ -120,7 +120,7 @@ fn fixture_with_players(
 fn project_order(city: CityId, project: SpaceProject) -> Command {
     Command::SetProduction {
         city,
-        production: Production::Project(project.key().into()),
+        production: Production::Project(project.kind()),
     }
 }
 
@@ -585,7 +585,7 @@ fn expedition_destination_tracks_game_speed_through_end_turn_and_snapshots() {
         assert_eq!(winner.kind, VictoryKind::Science);
         assert_eq!(
             sim.game.cities.get(city).unwrap().completed_projects
-                [SpaceProject::TerrestrialLaser.key()],
+                [&SpaceProject::TerrestrialLaser.kind()],
             1
         );
         let arrived = Expedition {
@@ -969,7 +969,7 @@ fn laser_projects_continue_after_arrival_when_science_victory_is_disabled() {
         assert!(sim.game.world.winner.is_none());
         assert_eq!(
             sim.game.cities.get(city).unwrap().completed_projects
-                [SpaceProject::TerrestrialLaser.key()],
+                [&SpaceProject::TerrestrialLaser.kind()],
             1
         );
         configuration_fixture::repair(&mut sim, actor);
@@ -1032,7 +1032,7 @@ fn standard_lagrange_expedition_replays_native_trajectory_after_snapshot() {
                 .unwrap_or(0),
         )
     };
-    let laser = Production::Project(SpaceProject::LagrangeLaser.key().into());
+    let laser = Production::Project(SpaceProject::LagrangeLaser.kind());
     let laser_work = |run: &Simulator| {
         run.game
             .cities
@@ -1095,7 +1095,7 @@ fn standard_lagrange_expedition_replays_native_trajectory_after_snapshot() {
     assert!(
         !city_state
             .completed_projects
-            .contains_key(SpaceProject::LagrangeLaser.key())
+            .contains_key(&SpaceProject::LagrangeLaser.kind())
     );
     let power_required = city_state.power.required;
     let investment = city_state
@@ -1129,7 +1129,7 @@ fn standard_lagrange_expedition_replays_native_trajectory_after_snapshot() {
             SpaceProject::ExoplanetExpedition,
             SpaceProject::LagrangeLaser,
         ] {
-            assert_eq!(completed_city.completed_projects[project.key()], 1);
+            assert_eq!(completed_city.completed_projects[&project.kind()], 1);
         }
         assert!(completed_city.production.is_none());
         assert!(completed_city.production_bank.queue.is_empty());
@@ -1324,7 +1324,7 @@ fn city_transfer_between_activations_stalls_only_the_former_owners_expedition() 
         let transferred = run.game.cities.get(city).unwrap();
         assert_eq!(transferred.owner, rival);
         for project in [launch, lagrange, terrestrial] {
-            assert!(!transferred.completed_projects.contains_key(project.key()));
+            assert!(!transferred.completed_projects.contains_key(&project.kind()));
         }
         assert_eq!(
             environment::effective_power(&run.rules, &run.game, city).demand,
@@ -1390,8 +1390,8 @@ fn unattributed_old_speed_is_preserved_when_new_city_sources_are_added() {
     player.space_race = SpaceRacePhase::Expedition(old_expedition);
     player.resources.insert(ResourceKind::Aluminum, 30);
     let completed = &mut sim.game.cities.get_mut(city).unwrap().completed_projects;
-    completed.insert(SpaceProject::ExoplanetExpedition.key().into(), 1);
-    completed.insert(SpaceProject::LagrangeLaser.key().into(), 3);
+    completed.insert(SpaceProject::ExoplanetExpedition.kind(), 1);
+    completed.insert(SpaceProject::LagrangeLaser.kind(), 3);
     let old_snapshot = sim.snapshot_json().unwrap();
     sim = Simulator::from_snapshot_json(sim.rules.clone(), &old_snapshot).unwrap();
     assert_eq!(sim.player_view().unwrap().expedition_speed(), Some(3));
@@ -1439,7 +1439,7 @@ fn check_lagrange_payment(game_speed: GameSpeed, aluminum: i32) {
     .unwrap();
     complete(&mut sim, city);
     let laser = project_order(city, SpaceProject::LagrangeLaser);
-    let item = Production::Project(SpaceProject::LagrangeLaser.key().into());
+    let item = Production::Project(SpaceProject::LagrangeLaser.kind());
     sim.game
         .players
         .get_mut(actor)
@@ -1680,7 +1680,7 @@ fn terrestrial_lasers_depend_on_paid_power_and_are_lost_on_city_transfer() {
         actor,
         Command::SetProduction {
             city,
-            production: Production::Project("industrial_zone_logistics".into()),
+            production: Production::Project(ProjectKind::IndustrialZoneLogistics),
         },
     )
     .unwrap();
@@ -1767,7 +1767,7 @@ fn terrestrial_lasers_depend_on_paid_power_and_are_lost_on_city_transfer() {
         space_race::expedition_speed(&sim.rules, &sim.game, actor),
         Some(6)
     );
-    let laser = Production::Project(SpaceProject::TerrestrialLaser.key().into());
+    let laser = Production::Project(SpaceProject::TerrestrialLaser.kind());
     let progress = production::progress(&sim.game, city);
     assert!(
         progress < query::production_cost_in_city(&sim.rules, &sim.game, city, &laser).unwrap()
@@ -1811,7 +1811,7 @@ fn terrestrial_lasers_depend_on_paid_power_and_are_lost_on_city_transfer() {
             .get(city)
             .unwrap()
             .completed_projects
-            .contains_key(SpaceProject::TerrestrialLaser.key())
+            .contains_key(&SpaceProject::TerrestrialLaser.kind())
     );
     assert_eq!(
         environment::effective_power(&sim.rules, &sim.game, city).demand,

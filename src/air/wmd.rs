@@ -19,10 +19,10 @@ pub enum Launcher {
     NuclearSubmarine(UnitId),
     MissileSilo(PlotId),
 }
-fn device_base_payment(key: &str) -> Option<ResourcePayment> {
+fn device_base_payment(key: ProjectKind) -> Option<ResourcePayment> {
     let amount = match key {
-        "build_nuclear_device" => 10,
-        "build_thermonuclear_device" => 20,
+        ProjectKind::BuildNuclearDevice => 10,
+        ProjectKind::BuildThermonuclearDevice => 20,
         _ => return None,
     };
     Some(ResourcePayment {
@@ -31,7 +31,7 @@ fn device_base_payment(key: &str) -> Option<ResourcePayment> {
     })
 }
 
-fn device_project_payment(game: &Game, key: &str) -> Option<ResourcePayment> {
+fn device_project_payment(game: &Game, key: ProjectKind) -> Option<ResourcePayment> {
     let mut payment = device_base_payment(key)?;
     payment.amount =
         unit_economy::scale_resource_cost(payment.amount, crate::environment::speed_percent(game));
@@ -41,14 +41,16 @@ fn device_project_payment(game: &Game, key: &str) -> Option<ResourcePayment> {
 pub(crate) fn validate_project_requirements(
     game: &Game,
     actor: PlayerId,
-    key: &str,
+    key: ProjectKind,
 ) -> Result<(), String> {
     let a = game.systems.air.arsenals.get(&actor);
     let valid = match key {
-        "manhattan_project" => a.is_none_or(|a| !a.manhattan),
-        "operation_ivy" => a.is_some_and(|a| a.manhattan && !a.ivy),
-        "build_nuclear_device" => a.is_some_and(|a| a.manhattan && a.nuclear < u32::MAX),
-        "build_thermonuclear_device" => a.is_some_and(|a| a.ivy && a.thermonuclear < u32::MAX),
+        ProjectKind::ManhattanProject => a.is_none_or(|a| !a.manhattan),
+        ProjectKind::OperationIvy => a.is_some_and(|a| a.manhattan && !a.ivy),
+        ProjectKind::BuildNuclearDevice => a.is_some_and(|a| a.manhattan && a.nuclear < u32::MAX),
+        ProjectKind::BuildThermonuclearDevice => {
+            a.is_some_and(|a| a.ivy && a.thermonuclear < u32::MAX)
+        }
         _ => true,
     };
     if !valid {
@@ -73,12 +75,12 @@ fn validate_project_payment(
     Ok(())
 }
 
-pub fn validate_project(game: &Game, actor: PlayerId, key: &str) -> Result<(), String> {
+pub fn validate_project(game: &Game, actor: PlayerId, key: ProjectKind) -> Result<(), String> {
     validate_project_requirements(game, actor, key)?;
     validate_project_payment(game, actor, device_project_payment(game, key).as_ref())
 }
 
-pub fn on_project_completed(game: &mut Game, actor: PlayerId, key: &str) {
+pub fn on_project_completed(game: &mut Game, actor: PlayerId, key: ProjectKind) {
     if let Some(payment) = device_project_payment(game, key) {
         let Some(player) = game.players.get_mut(actor) else {
             return;
@@ -97,22 +99,18 @@ pub fn on_project_completed(game: &mut Game, actor: PlayerId, key: &str) {
     apply_project_completion(game, actor, key);
 }
 
-pub(crate) fn apply_project_completion(game: &mut Game, actor: PlayerId, key: &str) {
-    if !matches!(
-        key,
-        "manhattan_project"
-            | "operation_ivy"
-            | "build_nuclear_device"
-            | "build_thermonuclear_device"
-    ) {
+pub(crate) fn apply_project_completion(game: &mut Game, actor: PlayerId, key: ProjectKind) {
+    if !key.is_nuclear() {
         return;
     }
     let a = game.systems.air.arsenals.entry(actor).or_default();
     match key {
-        "manhattan_project" => a.manhattan = true,
-        "operation_ivy" => a.ivy = true,
-        "build_nuclear_device" => a.nuclear = a.nuclear.saturating_add(1),
-        "build_thermonuclear_device" => a.thermonuclear = a.thermonuclear.saturating_add(1),
+        ProjectKind::ManhattanProject => a.manhattan = true,
+        ProjectKind::OperationIvy => a.ivy = true,
+        ProjectKind::BuildNuclearDevice => a.nuclear = a.nuclear.saturating_add(1),
+        ProjectKind::BuildThermonuclearDevice => {
+            a.thermonuclear = a.thermonuclear.saturating_add(1)
+        }
         _ => {}
     }
 }
@@ -656,7 +654,7 @@ fn pillage_blast_plot(rules: &Ruleset, game: &mut Game, plot: PlotId) -> Option<
             Production::Building(key) => installed.contains(key),
             Production::Project(key) => rules
                 .projects
-                .get(key.as_str())
+                .get(*key)
                 .and_then(|project| project.district)
                 .is_some_and(matches_district),
             Production::District { plot: site, .. } => *site == plot,
@@ -737,15 +735,35 @@ fn damage_blast_unit(rules: &Ruleset, game: &mut Game, actor: PlayerId, id: Unit
 }
 
 pub(super) fn install_rules(rules: &mut Ruleset) {
-    for (key, tech, cost) in [
-        ("manhattan_project", "nuclear_fission", 100000),
-        ("operation_ivy", "nuclear_fusion", 100000),
-        ("build_nuclear_device", "nuclear_fission", 80000),
-        ("build_thermonuclear_device", "nuclear_fusion", 100000),
+    for (key, name, tech, cost) in [
+        (
+            ProjectKind::ManhattanProject,
+            "manhattan project",
+            "nuclear_fission",
+            100000,
+        ),
+        (
+            ProjectKind::OperationIvy,
+            "operation ivy",
+            "nuclear_fusion",
+            100000,
+        ),
+        (
+            ProjectKind::BuildNuclearDevice,
+            "build nuclear device",
+            "nuclear_fission",
+            80000,
+        ),
+        (
+            ProjectKind::BuildThermonuclearDevice,
+            "build thermonuclear device",
+            "nuclear_fusion",
+            100000,
+        ),
     ] {
-        rules.projects.entry(key.into()).or_insert(ProjectDef {
+        rules.projects.get_or_insert_with(key, || ProjectDef {
             recovery: None,
-            name: key.replace('_', " "),
+            name: name.into(),
             cost,
             start_resource: device_base_payment(key),
             requirements: Requirements {

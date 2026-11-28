@@ -6,7 +6,7 @@ use super::{
 use crate::model::DistrictKind;
 use crate::{
     ids::CityId,
-    model::{City, DistrictLayout, Game, Production, WonderLayout},
+    model::{City, DistrictLayout, Game, Production, ProjectKind, WonderLayout},
     query::construction,
     rules::{Ruleset, compiled_construction::ConstructionCatalog},
 };
@@ -173,11 +173,11 @@ pub(super) fn repeatable(rules: &Ruleset, item: &Production) -> bool {
         Production::Project(key) => {
             use crate::space_race::SpaceProject;
             matches!(
-                SpaceProject::from_key(key),
+                SpaceProject::from_kind(*key),
                 None | Some(SpaceProject::TerrestrialLaser | SpaceProject::LagrangeLaser)
-            ) && crate::congress::decommissioned_plant(key).is_none()
+            ) && crate::congress::decommissioned_plant(*key).is_none()
                 && !crate::fortifications::recovery(rules, item)
-                && key != "move_capital"
+                && *key != ProjectKind::MoveCapital
         }
         _ => false,
     }
@@ -347,7 +347,6 @@ pub(crate) fn plan_queue_edit(
             }
             let mut item = item.clone();
             item.bind_unit_kind(&game.units);
-            item.bind_project_kind(game.systems.project_names.as_ref());
             construction::truth_can_enqueue(rules, game, city, &item, catalog)?;
             Ok(QueuePlan::Append {
                 city,
@@ -617,7 +616,7 @@ pub(super) fn validate_queue(
             }
             Production::Wonder { .. } => c.production_bank.investment(item).is_some(),
             Production::Project(key) => {
-                rules.projects.contains_key(key.as_str()) && !continuous(rules, item)
+                rules.projects.contains_key(*key) && !continuous(rules, item)
             }
             Production::Repair(target) => match target {
                 crate::tactics::RepairTarget::District(id) => {
