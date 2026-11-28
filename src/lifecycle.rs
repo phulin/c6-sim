@@ -32,9 +32,9 @@ pub(crate) fn create_trained_unplaced_unit(
     game: &mut Game,
     owner: PlayerId,
     order: &UnitOrder,
-    training: UnitTraining,
+    city: CityId,
 ) -> UnitId {
-    let id = insert_unplaced_unit(game, owner, order);
+    let id = insert_unplaced_unit(game, owner, &order.as_str().into());
     crate::research_boosts::unit_registered(rules, game, owner, order.as_str());
     // The factory initializes movement before the city's training bonuses apply.
     let readiness = UnplacedUnitReadiness {
@@ -46,9 +46,13 @@ pub(crate) fn create_trained_unplaced_unit(
         ),
         attacks_remaining: 1,
     };
-    let unit = game.units.unplaced_mut(id).unwrap();
-    unit.reset_readiness(readiness);
-    unit.training = training;
+    game.units
+        .unplaced_mut(id)
+        .unwrap()
+        .reset_readiness(readiness);
+    crate::formation_production::restore_trained_rank(rules, game, id, order.formation);
+    let training = crate::tactics::completed_unit_training(rules, game, city, order.as_str());
+    game.units.unplaced_mut(id).unwrap().training = training;
     id
 }
 

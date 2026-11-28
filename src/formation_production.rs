@@ -264,6 +264,18 @@ pub fn grant(rules: &Ruleset, game: &mut Game, id: crate::ids::UnitId, order: &U
         .expect("validated formation recruitment");
 }
 
+/// Stock city factories restore the ordered rank between registration and training.
+pub(crate) fn restore_trained_rank(
+    rules: &Ruleset,
+    game: &mut Game,
+    id: crate::ids::UnitId,
+    rank: UnitFormation,
+) {
+    if rank != UnitFormation::Single {
+        crate::tactics::set_formation(rules, game, id, rank.size());
+    }
+}
+
 /// Reject malformed formation rewards before a snapshot can reach unit creation.
 pub fn validate(rules: &Ruleset, game: &Game) -> Result<(), String> {
     for reward in &game.systems.ordinary_content.pending_units {

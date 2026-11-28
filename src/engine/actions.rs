@@ -2231,6 +2231,26 @@ pub(super) fn spawn_unit_with_origin(
     home: Option<CityId>,
     source: UnitAcquisitionSource,
 ) -> UnitId {
+    spawn_unit_with_order(
+        rules,
+        game,
+        actor,
+        (key, UnitFormation::Single),
+        plot,
+        home,
+        source,
+    )
+}
+
+fn spawn_unit_with_order(
+    rules: &Ruleset,
+    game: &mut Game,
+    actor: PlayerId,
+    (key, rank): (&str, UnitFormation),
+    plot: PlotId,
+    home: Option<CityId>,
+    source: UnitAcquisitionSource,
+) -> UnitId {
     let d = &rules.units[key];
     let (training_movement, movement_ability) = home
         .filter(|_| {
@@ -2291,6 +2311,7 @@ pub(super) fn spawn_unit_with_origin(
     if let Some((ability, amount)) = dockyard_after_readiness {
         unit.permanent_abilities.insert(ability, amount);
     }
+    crate::formation_production::restore_trained_rank(rules, game, id, rank);
     if key == "spy" {
         crate::espionage::initialize(rules, game, id, actor);
     }
@@ -3285,11 +3306,16 @@ pub(super) fn complete_production(
                 }
             }
             let unit = if let Some(deployment) = deployment {
-                let unit = spawn_unit_with_origin(
+                let rank = if stock_trained_military {
+                    k.formation
+                } else {
+                    UnitFormation::Single
+                };
+                let unit = spawn_unit_with_order(
                     rules,
                     game,
                     actor,
-                    k.as_str(),
+                    (k.as_str(), rank),
                     deployment.plot,
                     Some(city),
                     source.into(),
@@ -3301,7 +3327,9 @@ pub(super) fn complete_production(
                         crate::air::Aircraft { base, patrol: None },
                     );
                 }
-                crate::formation_production::grant(rules, game, unit, &k);
+                if !stock_trained_military {
+                    crate::formation_production::grant(rules, game, unit, &k);
+                }
                 if source == ProductionSource::Production {
                     crate::npc::opening_combat::observe_trained_unit(rules, game, actor, unit);
                 }
@@ -3321,10 +3349,8 @@ pub(super) fn complete_production(
                     city.0
                 ));
                 if stock_trained_military {
-                    let training =
-                        crate::tactics::completed_unit_training(rules, game, city, k.as_str());
                     let id = crate::lifecycle::create_trained_unplaced_unit(
-                        rules, game, actor, &k, training,
+                        rules, game, actor, &k, city,
                     );
                     crate::tactics::award_stock_city_training_experience(
                         rules, game, city, actor, id,

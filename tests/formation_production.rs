@@ -1669,6 +1669,121 @@ fn turn_completion_and_upgrade_keep_order_identity() {
     );
 }
 #[test]
+fn stock_city_factory_checks_unit_creation_before_restoring_formation() {
+    use c6_sim::{MovementPoints, civilization::complete::spawn};
+
+    for purchase in [false, true] {
+        for placed in [false, true] {
+            let (mut s, city, district) = fixture();
+            let actor = s.game.active_player;
+            let player = s.game.players.get_mut(actor).unwrap();
+            player.technologies.insert("combustion".into());
+            player.resources.insert("oil".into(), 100);
+            let center = s.game.cities.get(city).unwrap().plot;
+            let site = s.game.districts.get(district).unwrap().plot;
+            let mut neighbors = s.game.board.neighbors(center).into_iter().filter(|&plot| {
+                plot != site && !s.game.units.iter().any(|(_, unit)| unit.plot == plot)
+            });
+            let army_plot = neighbors.next().unwrap();
+            let tank_plot = neighbors.next().unwrap();
+            let armada_plot = neighbors.next().unwrap();
+            s.game.board.get_mut(armada_plot).unwrap().terrain = Terrain::Coast;
+            let army = spawn(&s.rules, &mut s.game, actor, "tank", army_plot).unwrap();
+            spawn(&s.rules, &mut s.game, actor, "tank", tank_plot).unwrap();
+            let armada = spawn(&s.rules, &mut s.game, actor, "galley", armada_plot).unwrap();
+            for id in [army, armada] {
+                tactics::grant_formation(
+                    &s.rules,
+                    &mut s.game,
+                    id,
+                    tactics::Formation::ArmyOrArmada,
+                )
+                .unwrap();
+            }
+            let existing: Vec<_> = s.game.units.ids().collect();
+            let item = order("tank", UnitFormation::ArmyOrArmada);
+            let training = tactics::training_experience_percent(&s.rules, &s.game, city, "tank");
+            assert!(training > 0);
+            if !purchase {
+                s.execute(
+                    actor,
+                    Command::SetProduction {
+                        city,
+                        production: item.clone(),
+                    },
+                )
+                .unwrap();
+                let cost = query::production_cost_in_city(&s.rules, &s.game, city, &item).unwrap();
+                production::add(&s.rules, &mut s.game, city, cost).unwrap();
+            }
+            if !placed {
+                s.game.board.get_mut(site).unwrap().terrain = Terrain::Mountain;
+            }
+            let report = if purchase {
+                s.execute(
+                    actor,
+                    Command::Purchase {
+                        city,
+                        item,
+                        currency: Currency::Gold,
+                    },
+                )
+                .unwrap()
+            } else {
+                assert!(c6_sim::engine::complete_city_production(
+                    &s.rules,
+                    &mut s.game,
+                    city,
+                    &mut Vec::new(),
+                ));
+                s.execute(actor, Command::SkipUnit { unit: army }).unwrap()
+            };
+            assert!(
+                report
+                    .events
+                    .iter()
+                    .filter_map(|event| event.strip_prefix("Research boost: "))
+                    .eq(["composites", "combined_arms"]),
+                "purchase={purchase}, placed={placed}: {:?}",
+                report.events,
+            );
+            s.game.board.get_mut(site).unwrap().terrain = Terrain::Grassland;
+            let snapshot = s.snapshot_json().unwrap();
+            let restored = Simulator::from_snapshot_json(s.rules.clone(), &snapshot).unwrap();
+            let movement = if purchase {
+                MovementPoints::ZERO
+            } else {
+                MovementPoints::from_whole(s.rules.units["tank"].movement)
+            };
+            if placed {
+                let id = restored
+                    .game
+                    .units
+                    .ids()
+                    .find(|id| !existing.contains(id))
+                    .unwrap();
+                let unit = restored.game.units.get(id).unwrap();
+                assert_eq!(tactics::formation(&restored.game, id), 3);
+                assert_eq!(unit.training_experience_bonus(), training);
+                assert_eq!(unit.movement, movement);
+                assert_eq!(unit.attacks_remaining, 1);
+            } else {
+                let view = restored.player_view().unwrap();
+                let (id, unit) = view.owned_unplaced_units().next().unwrap();
+                assert_eq!(unit.kind, "tank");
+                assert_eq!(unit.formation, UnitFormation::ArmyOrArmada);
+                assert_eq!(unit.movement, Some(movement));
+                assert_eq!(unit.attacks_remaining, Some(1));
+                let saved: serde_json::Value = serde_json::from_str(&snapshot).unwrap();
+                let abilities = &saved["game"]["units"]["unplaced"][id.0.to_string()]["training"]["permanent_abilities"];
+                assert_eq!(abilities["ArmoryExperience"], 25);
+                assert_eq!(abilities["MilitaryAcademyExperience"], 25);
+            }
+        }
+    }
+}
+
+#[test]
 fn purchased_corps_merges_with_single_into_army() {
     let (mut s, city, _) = fixture();
     let a = s.game.active_player;

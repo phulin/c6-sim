@@ -1824,8 +1824,19 @@ pub fn grant_formation(
 }
 
 pub(crate) fn set_formation(rules: &Ruleset, game: &mut Game, id: UnitId, size: u8) {
-    let owner = game.units.get(id).expect("formation unit exists").owner;
-    game.systems.tactics.units.entry(id).or_default().formation = size;
+    let owner = if let Some(unit) = game.units.get(id) {
+        game.systems.tactics.units.entry(id).or_default().formation = size;
+        unit.owner
+    } else {
+        let unit = game.units.unplaced_mut(id).expect("formation unit exists");
+        unit.formation = match size {
+            1 => UnitFormation::Single,
+            2 => UnitFormation::CorpsOrFleet,
+            3 => UnitFormation::ArmyOrArmada,
+            _ => unreachable!("invalid formation size"),
+        };
+        unit.owner
+    };
     crate::research_boosts::mark(game, owner, crate::research_boosts::Source::Units);
     crate::research_boosts::formation_changed(rules, game, owner, size);
 }
