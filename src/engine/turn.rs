@@ -749,7 +749,10 @@ fn settle_owner_economy(
     let stock = rules.id == crate::content::STOCK_RULESET_ID;
     let speed = crate::space_race::expedition_speed(rules, game, actor);
     let mut opening_cities = settle_owner_income(rules, game, actor, events, compiled);
-    if stock && game.players.get(actor).unwrap().alive {
+    let owner = game.players.get(actor).unwrap();
+    // The military snapshot uses embarkation strength from before this era check.
+    let pre_check_era = owner.era;
+    if stock && owner.alive {
         // Spies still in transit were absent from this activation's Treasury budget.
         events.extend(crate::espionage::settle_opening_deployments(
             rules, game, actor,
@@ -796,6 +799,9 @@ fn settle_owner_economy(
             actor,
             compiled.map(|(_, improvements)| improvements),
         );
+    }
+    if stock {
+        crate::tactics::sample_stock_land_military_strength(rules, game, actor, pre_check_era);
     }
     settle_cities(rules, game, actor, events, opening_cities);
     if !stock {

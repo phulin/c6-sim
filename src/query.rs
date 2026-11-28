@@ -1875,15 +1875,29 @@ pub(crate) fn unescorted_unit_stats(rules: &Ruleset, game: &Game, id: UnitId) ->
 
 /// Defensive melee strength before wounds and other combat modifiers.
 pub(crate) fn unit_base_melee_defense(game: &Game, unit: &Unit, definition: &UnitDef) -> i32 {
-    if unit.embarked
+    let embarked_era = if unit.embarked {
+        game.players.get(unit.owner).map(|owner| owner.era)
+    } else {
+        None
+    };
+    unit_base_melee_defense_for_state(game, &unit.kind, unit.owner, definition, embarked_era)
+}
+
+pub(crate) fn unit_base_melee_defense_for_state(
+    game: &Game,
+    kind: &UnitKind,
+    owner: PlayerId,
+    definition: &UnitDef,
+    embarked_era: Option<Era>,
+) -> i32 {
+    if let Some(era) = embarked_era
         && !definition.can_fight_while_embarked
         && !matches!(
             definition.formation_class(),
             FormationClass::Civilian | FormationClass::Support
         )
-        && let Some(owner) = game.players.get(unit.owner)
     {
-        let base = match owner.era {
+        let base = match era {
             Era::Ancient => 10,
             Era::Classical | Era::Medieval => 15,
             Era::Renaissance => 30,
@@ -1891,8 +1905,8 @@ pub(crate) fn unit_base_melee_defense(game: &Game, unit: &Unit, definition: &Uni
             Era::Modern => 50,
             Era::Atomic | Era::Information | Era::Future => 55,
         };
-        return if unit.kind == "nihang" {
-            base + crate::diplomacy::stock_nihang_training_bonus(game, unit.owner)
+        return if kind.as_str() == "nihang" {
+            base + crate::diplomacy::stock_nihang_training_bonus(game, owner)
         } else {
             base
         };
@@ -1901,7 +1915,7 @@ pub(crate) fn unit_base_melee_defense(game: &Game, unit: &Unit, definition: &Uni
     if definition.class == UnitClass::Religious {
         return 0;
     }
-    crate::diplomacy::live_unit_melee(game, &unit.kind, unit.owner, definition.melee)
+    crate::diplomacy::live_unit_melee(game, kind, owner, definition.melee)
 }
 
 pub(crate) fn unit_defensive_strength(rules: &Ruleset, game: &Game, id: UnitId) -> Option<i32> {

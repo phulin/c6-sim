@@ -940,20 +940,34 @@ pub(crate) fn stock_raw_combat_strengths(
     unit: &Unit,
     definition: &UnitDef,
 ) -> StockRawCombatStrengths {
+    stock_raw_combat_strengths_with_melee(
+        rules,
+        game,
+        unit.owner,
+        formation(game, id),
+        definition,
+        query::unit_base_melee_defense(game, unit, definition),
+    )
+}
+
+pub(super) fn stock_raw_combat_strengths_with_melee(
+    rules: &Ruleset,
+    game: &Game,
+    owner: PlayerId,
+    size: u8,
+    definition: &UnitDef,
+    melee: i32,
+) -> StockRawCombatStrengths {
     // Religious definitions share the melee field with theological strength.
     let melee = if definition.class == UnitClass::Religious {
         0
     } else {
-        query::unit_base_melee_defense(game, unit, definition)
+        melee
     };
-    let formation_bonus = formation_base_strength(game, id);
+    let formation_bonus = cities::formation_strength(size);
     let owner_bonus = if formation_bonus > 0 && definition.domain != Domain::Sea {
-        game.players.get(unit.owner).map_or(0, |owner| {
-            crate::civilization::complete::formation_strength_bonus(
-                rules,
-                owner,
-                formation(game, id),
-            )
+        game.players.get(owner).map_or(0, |owner| {
+            crate::civilization::complete::formation_strength_bonus(rules, owner, size)
         })
     } else {
         0

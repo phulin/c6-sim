@@ -31,6 +31,9 @@ pub struct TacticsState {
     /// Start Era seed and strongest eligible melee strength recorded on acquisition or upgrade.
     #[serde(default)]
     pub strongest_melee: BTreeMap<PlayerId, i32>,
+    /// Land Military Strength last sampled during each owner's activation.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub land_military_strength: BTreeMap<PlayerId, i32>,
 }
 #[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct UnitTactics {
@@ -1226,6 +1229,9 @@ pub use promotions::{PROMOTIONS, PromotionDef, PromotionId, PromotionSet, promot
 pub(crate) use promotions::{Plan as PromotionPlan, prepare as prepare_promotion};
 mod combat;
 pub use combat::*;
+mod military_strength;
+pub(crate) use military_strength::sample_stock_land_military_strength;
+pub use military_strength::stock_land_military_strength;
 /// Place a single participant after the caller has validated the full movement.
 pub fn move_escort(
     rules: &Ruleset,

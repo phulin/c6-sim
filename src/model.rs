@@ -1545,6 +1545,9 @@ struct OwnerUnitRoster {
 
 #[derive(Clone, Copy, Debug, Default, Serialize, Deserialize)]
 pub(crate) struct HeldUnitFacts {
+    /// Rank at detachment. Older records may lack the unit's historical rank.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(crate) formation: Option<UnitFormation>,
     #[serde(default)]
     pub(crate) resource_exempt: bool,
     #[serde(default, skip_serializing_if = "is_zero_u8")]

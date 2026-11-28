@@ -214,11 +214,19 @@ pub(crate) fn stock_held_unit_facts(
     game: &Game,
     unit: UnitId,
 ) -> Option<HeldUnitFacts> {
-    (rules.id == crate::content::STOCK_RULESET_ID).then(|| held_unit_facts(game, unit))
+    (rules.id == crate::content::STOCK_RULESET_ID).then(|| HeldUnitFacts {
+        formation: Some(match crate::tactics::formation(game, unit) {
+            2 => UnitFormation::CorpsOrFleet,
+            3 => UnitFormation::ArmyOrArmada,
+            _ => UnitFormation::Single,
+        }),
+        ..held_unit_facts(game, unit)
+    })
 }
 
 pub(crate) fn held_unit_facts(game: &Game, unit: UnitId) -> HeldUnitFacts {
     HeldUnitFacts {
+        formation: None,
         resource_exempt: crate::civilization::complete::unit_resource_exempt(game, unit),
         spy_acquired_promotions: crate::espionage::acquired_promotion_count(game, unit),
     }
