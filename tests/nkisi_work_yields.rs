@@ -1,6 +1,9 @@
 //! Public-reference Nkisi scenarios for the independent approximate simulator.
-use c6_sim::model::DistrictKind;
 use c6_sim::model::BuildingKind;
+use c6_sim::model::CivilizationKind;
+use c6_sim::model::DistrictKind;
+use c6_sim::model::LeaderKind;
+use c6_sim::model::PlayerCivilization;
 use c6_sim::{
     Simulator,
     civilization::{Ability, traits::Trait},
@@ -30,8 +33,8 @@ fn fixture() -> (Ruleset, Game, CityId) {
     crate::founding::found_first_city(&mut sim, actor);
     let city = sim.game.players.get(actor).unwrap().cities[0];
     let p = sim.game.players.get_mut(actor).unwrap();
-    p.civilization = "kongo".into();
-    p.leader = "mvemba_a_nzinga".into();
+    p.civilization = Some(PlayerCivilization::Major(CivilizationKind::Kongo));
+    p.leader = Some(LeaderKind::MvembaANzinga);
     (r, sim.game, city)
 }
 fn work(
@@ -71,7 +74,7 @@ fn without_nkisi(r: &Ruleset) -> Ruleset {
     let mut stripped = r.clone();
     stripped
         .civilizations
-        .get_mut("kongo")
+        .get_mut(CivilizationKind::Kongo)
         .unwrap()
         .abilities
         .retain(|a| !matches!(a, Ability::Rule(Trait::Nkisi)));

@@ -1,6 +1,9 @@
 //! Military-only aftermath and peaceful negative controls for this simulator profile.
 use c6_sim::model::BuildingKind;
+use c6_sim::model::CivilizationKind;
 use c6_sim::model::DistrictKind;
+use c6_sim::model::LeaderKind;
+use c6_sim::model::PlayerCivilization;
 #[path = "support/fortified_sites.rs"]
 mod support;
 use c6_sim::{
@@ -207,8 +210,9 @@ fn actual_capture_all_era_matrix_inventory_clock_and_disposition() {
                     // Tsikhe is normalized using the real owner/replacement graph during transfer.
                     if tier == 4 {
                         s.game.players.get_mut(PlayerId(1)).unwrap().civilization =
-                            "georgia".into();
-                        s.game.players.get_mut(PlayerId(1)).unwrap().leader = "tamar".into();
+                            Some(PlayerCivilization::Major(CivilizationKind::Georgia));
+                        s.game.players.get_mut(PlayerId(1)).unwrap().leader =
+                            Some(LeaderKind::Tamar);
                     }
                     if old_steel {
                         s.game
@@ -519,8 +523,8 @@ fn actual_peaceful_trade_and_external_loyalty_acceptance_preserve_damage() {
     let source = city(&mut s.game, 1, PlotId(40));
     s.game.cities.get_mut(source).unwrap().population = 100;
     let recipient = s.game.players.get_mut(PlayerId(1)).unwrap();
-    recipient.civilization = "france".into();
-    recipient.leader = "eleanor".into();
+    recipient.civilization = Some(PlayerCivilization::Major(CivilizationKind::France));
+    recipient.leader = Some(LeaderKind::Eleanor);
     s.game.cities.get_mut(c).unwrap().loyalty = 0;
     d::settle_city_loyalty(&s.rules, &mut s.game, c);
     assert_eq!(s.game.cities.get(c).unwrap().owner, PlayerId(1));
@@ -559,8 +563,9 @@ fn actual_peaceful_trade_and_external_loyalty_acceptance_preserve_damage() {
 fn capture_created_oppidum_uses_old_parent_capacity_and_preserves_the_industrial_zone_guard() {
     let (mut s, _, c, _, _) = fixture();
     walls(&mut s.game, c, 1);
-    s.game.players.get_mut(PlayerId(0)).unwrap().civilization = "gaul".into();
-    s.game.players.get_mut(PlayerId(0)).unwrap().leader = "ambiorix".into();
+    s.game.players.get_mut(PlayerId(0)).unwrap().civilization =
+        Some(PlayerCivilization::Major(CivilizationKind::Gaul));
+    s.game.players.get_mut(PlayerId(0)).unwrap().leader = Some(LeaderKind::Ambiorix);
     s.game
         .players
         .get_mut(PlayerId(0))

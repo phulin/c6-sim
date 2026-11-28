@@ -110,10 +110,8 @@ mod tests {
         let restored: Ruleset = serde_json::from_str(&json).unwrap();
         assert_eq!(serde_json::to_string(&restored).unwrap(), json);
         assert_eq!(
-            restored.unique_content.improvements[ImprovementKind::Mission]
-                .civilization
-                .as_deref(),
-            Some("spain"),
+            restored.unique_content.improvements[ImprovementKind::Mission].civilization,
+            Some(crate::model::CivilizationKind::Spain),
         );
         assert_eq!(
             restored.resources[ResourceKind::Wheat].improvement,

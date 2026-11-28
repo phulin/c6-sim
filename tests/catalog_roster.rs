@@ -1,6 +1,9 @@
 use c6_sim::model::BuildingKind;
+use c6_sim::model::CivilizationKind;
 use c6_sim::model::DistrictKind;
 use c6_sim::model::ImprovementKind;
+use c6_sim::model::LeaderKind;
+use c6_sim::model::PlayerCivilization;
 use c6_sim::{
     civilization::{self, Ability, CivilizationSelection, ContentKind},
     content::stock_ruleset,
@@ -20,12 +23,12 @@ fn official_roster_has_compatible_defaults_and_all_personas() {
             .sum::<usize>(),
         77
     );
-    for (key, c) in &r.civilizations {
+    for (key, c) in r.civilizations.iter() {
         civilization::validate_selection(
             &r,
             &CivilizationSelection {
-                civilization: key.clone(),
-                leader: c.default_leader.clone(),
+                civilization: key,
+                leader: c.default_leader.unwrap(),
             },
         )
         .unwrap();
@@ -33,35 +36,35 @@ fn official_roster_has_compatible_defaults_and_all_personas() {
             r.unique_content
                 .items
                 .values()
-                .any(|u| u.civilization.as_ref() == Some(key)),
+                .any(|u| u.civilization == Some(key)),
             "unique content for {key}"
         );
     }
     for l in r.leaders.values() {
         for civ in &l.civilizations {
-            assert!(r.civilizations.contains_key(civ));
+            assert!(r.civilizations.contains_key(*civ));
         }
     }
     assert_eq!(
-        r.leaders["eleanor"].civilizations,
-        vec!["england", "france"]
+        r.leaders[LeaderKind::Eleanor].civilizations,
+        vec![CivilizationKind::England, CivilizationKind::France]
     );
     assert_eq!(
-        r.leaders["kublai_khan"].civilizations,
-        vec!["china", "mongolia"]
+        r.leaders[LeaderKind::KublaiKhan].civilizations,
+        vec![CivilizationKind::China, CivilizationKind::Mongolia]
     );
 }
 #[test]
 fn unique_replacements_and_generated_content_are_semantic() {
     let r = stock_ruleset();
     let roman = Player {
-        civilization: "rome".into(),
-        leader: "trajan".into(),
+        civilization: Some(PlayerCivilization::Major(CivilizationKind::Rome)),
+        leader: Some(LeaderKind::Trajan),
         ..Player::default()
     };
     let china = Player {
-        civilization: "china".into(),
-        leader: "qin_shi_huang".into(),
+        civilization: Some(PlayerCivilization::Major(CivilizationKind::China)),
+        leader: Some(LeaderKind::QinShiHuang),
         ..Player::default()
     };
     assert!(!civilization::content_available(
@@ -92,14 +95,11 @@ fn unique_replacements_and_generated_content_are_semantic() {
         civilization::district_for(&r, &roman, DistrictKind::Aqueduct),
         DistrictKind::Bath
     );
-    let owner = |civilization: &Option<String>, leader: &Option<String>| {
-        let civilization = civilization.as_deref().unwrap_or("sweden");
+    let owner = |civilization: Option<CivilizationKind>, leader: Option<LeaderKind>| {
+        let civilization = civilization.unwrap_or(CivilizationKind::Sweden);
         Player {
-            civilization: civilization.into(),
-            leader: leader
-                .as_deref()
-                .unwrap_or_else(|| r.civilizations[civilization].default_leader.as_str())
-                .into(),
+            civilization: Some(PlayerCivilization::Major(civilization)),
+            leader: leader.or(r.civilizations[civilization].default_leader),
             ..Player::default()
         }
     };
@@ -113,7 +113,7 @@ fn unique_replacements_and_generated_content_are_semantic() {
         assert!(!unique.constructible);
         assert!(!civilization::improvement_available(
             &r,
-            &owner(&unique.civilization, &unique.leader),
+            &owner(unique.civilization, unique.leader),
             kind,
         ));
     }
@@ -121,15 +121,15 @@ fn unique_replacements_and_generated_content_are_semantic() {
     assert!(!general.constructible);
     assert!(!civilization::content_available(
         &r,
-        &owner(&general.civilization, &general.leader),
+        &owner(general.civilization, general.leader),
         ContentKind::Unit,
         "comandante_general",
     ));
     // Kristina's Bibliotheque is a constructible tier-two Government Plaza
     // option, rather than a generated building or Intelligence Agency clone.
     let kristina = Player {
-        civilization: "sweden".into(),
-        leader: "kristina".into(),
+        civilization: Some(PlayerCivilization::Major(CivilizationKind::Sweden)),
+        leader: Some(LeaderKind::Kristina),
         ..Player::default()
     };
     let library = &r.unique_content.buildings[BuildingKind::QueensBibliotheque];
@@ -204,8 +204,8 @@ fn unique_replacements_and_generated_content_are_semantic() {
 fn catalog_traits_have_real_consumers_and_fixed_point_values() {
     let r = stock_ruleset();
     let russian = Player {
-        civilization: "russia".into(),
-        leader: "peter".into(),
+        civilization: Some(PlayerCivilization::Major(CivilizationKind::Russia)),
+        leader: Some(LeaderKind::Peter),
         ..Player::default()
     };
     assert_eq!(civilization::founding_extra_tiles(&r, &russian), 5);
@@ -222,20 +222,20 @@ fn catalog_traits_have_real_consumers_and_fixed_point_values() {
         }
     );
     let gorgo = Player {
-        civilization: "greece".into(),
-        leader: "gorgo".into(),
+        civilization: Some(PlayerCivilization::Major(CivilizationKind::Greece)),
+        leader: Some(LeaderKind::Gorgo),
         ..Player::default()
     };
     assert_eq!(civilization::kill_yields(&r, &gorgo, 20).culture, 1000);
     assert!(
-        r.leaders["qin_shi_huang"]
+        r.leaders[LeaderKind::QinShiHuang]
             .abilities
             .iter()
             .any(|a| matches!(a,Ability::UnitCharges{unit,extra:1} if unit=="builder"))
     );
     let chinese = Player {
-        civilization: "china".into(),
-        leader: "qin_shi_huang".into(),
+        civilization: Some(PlayerCivilization::Major(CivilizationKind::China)),
+        leader: Some(LeaderKind::QinShiHuang),
         ..Player::default()
     };
     assert_eq!(

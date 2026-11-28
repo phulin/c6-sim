@@ -1,6 +1,9 @@
 //! Government Plaza construction, policy availability and ownership transitions.
 use c6_sim::model::BuildingKind;
+use c6_sim::model::CivilizationKind;
 use c6_sim::model::DistrictKind;
+use c6_sim::model::LeaderKind;
+use c6_sim::model::PlayerCivilization;
 #[path = "support/policy_configuration.rs"]
 mod configuration_fixture;
 use c6_sim::{
@@ -265,8 +268,9 @@ fn aliases_and_queens_bibliotheque_share_definition_owned_tiers() {
     assert_roundtrip(&s);
 
     let (mut s, city, plot) = fixture(Ruleset::stock());
-    s.game.players.get_mut(ACTOR).unwrap().civilization = "sweden".into();
-    s.game.players.get_mut(ACTOR).unwrap().leader = "kristina".into();
+    s.game.players.get_mut(ACTOR).unwrap().civilization =
+        Some(PlayerCivilization::Major(CivilizationKind::Sweden));
+    s.game.players.get_mut(ACTOR).unwrap().leader = Some(LeaderKind::Kristina);
     adopt(&mut s, GovernmentKind::MerchantRepublic);
     plaza(&mut s, city, plot);
     complete(

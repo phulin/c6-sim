@@ -1,5 +1,8 @@
 //! Damage settlement for scheduled stock river floods.
 use super::*;
+use crate::model::CivilizationKind;
+#[cfg(test)]
+use crate::model::PlayerCivilization;
 
 pub(super) fn apply_scheduled_river_flood(
     rules: &Ruleset,
@@ -47,7 +50,7 @@ pub(super) fn apply_scheduled_river_flood(
                 .is_some_and(|player| {
                     player.alive
                         && player.kind == PlayerKind::Major
-                        && player.civilization == "egypt"
+                        && player.major_civilization() == Some(CivilizationKind::Egypt)
                 });
             if !egypt {
                 settlement.apply_damage(rules, game, plot, effect, chance, minimum_hp);
@@ -110,7 +113,7 @@ mod tests {
         game.units = Default::default();
         for (_, player) in game.players.iter_mut() {
             player.units.clear();
-            player.civilization = "america".into();
+            player.civilization = Some(PlayerCivilization::Major(CivilizationKind::America));
         }
         game.systems.environment.hazards.clear();
         game.rng.gameplay = Rng::stock_gameplay(seed);
@@ -194,7 +197,8 @@ mod tests {
         let mut game = fixture(&rules, 1);
         let owner = game.active_player;
         let [egyptian_plot, dam_plot, unit_plot] = FLOODPLAINS;
-        game.players.get_mut(owner).unwrap().civilization = "egypt".into();
+        game.players.get_mut(owner).unwrap().civilization =
+            Some(PlayerCivilization::Major(CivilizationKind::Egypt));
         game.board.get_mut(egyptian_plot).unwrap().owner = Some(owner);
         let builder = add_unit(&mut game, owner, unit_plot, "builder", 100);
         let guard = add_unit(&mut game, owner, unit_plot, "warrior", 100);

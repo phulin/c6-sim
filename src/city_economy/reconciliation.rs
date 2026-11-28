@@ -221,6 +221,7 @@ pub fn reconcile(rules: &Ruleset, game: &mut Game) -> Vec<String> {
 mod tests {
     use super::*;
     use crate::model::DistrictKind;
+    use crate::model::{CivilizationKind, LeaderKind, PlayerCivilization};
     use crate::model::{ImprovementKind, ProjectKind, ResourceKind};
     use crate::{
         hex::Board,
@@ -273,12 +274,12 @@ mod tests {
         );
         game.systems.geography = Default::default();
         for (owner, civilization, leader) in [
-            (PlayerId(0), "rome", "trajan"),
-            (PlayerId(1), "greece", "pericles"),
+            (PlayerId(0), CivilizationKind::Rome, LeaderKind::Trajan),
+            (PlayerId(1), CivilizationKind::Greece, LeaderKind::Pericles),
         ] {
             let player = game.players.get_mut(owner).unwrap();
-            player.civilization = civilization.into();
-            player.leader = leader.into();
+            player.civilization = Some(PlayerCivilization::Major(civilization));
+            player.leader = Some(leader);
         }
         game
     }

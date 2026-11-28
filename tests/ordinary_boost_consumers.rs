@@ -1,4 +1,7 @@
 //! Public-rule regressions for the approximate simulator, not native parity.
+use c6_sim::model::CivilizationKind;
+use c6_sim::model::LeaderKind;
+use c6_sim::model::PlayerCivilization;
 #[path = "support/policy_configuration.rs"]
 mod configuration_fixture;
 use c6_sim::{
@@ -38,8 +41,8 @@ fn fixture_with_city_states(city_states: u32) -> Simulator {
     )
     .unwrap();
     for (_, p) in game.players.iter_mut() {
-        p.civilization = "rome".into();
-        p.leader = "trajan".into();
+        p.civilization = Some(PlayerCivilization::Major(CivilizationKind::Rome));
+        p.leader = Some(LeaderKind::Trajan);
         p.met.extend([A, B, C]);
         p.diplomatic_favor = 100;
     }
@@ -201,8 +204,9 @@ fn nationalism_uses_selected_casus_not_cyrus_penalty_or_defensive_participation(
         CasusBelli::Retribution,
     ] {
         let mut s = fixture();
-        s.game.players.get_mut(A).unwrap().civilization = "persia".into();
-        s.game.players.get_mut(A).unwrap().leader = "cyrus".into();
+        s.game.players.get_mut(A).unwrap().civilization =
+            Some(PlayerCivilization::Major(CivilizationKind::Persia));
+        s.game.players.get_mut(A).unwrap().leader = Some(LeaderKind::Cyrus);
         denounce(&mut s);
         if casus == CasusBelli::Retribution {
             s.game

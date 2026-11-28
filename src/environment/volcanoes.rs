@@ -1,5 +1,9 @@
 use super::*;
 use crate::geography::{NaturalWonder, VolcanoProfile, WonderInstance};
+#[cfg(test)]
+use crate::model::CivilizationKind;
+#[cfg(test)]
+use crate::model::PlayerCivilization;
 
 mod effects;
 pub(super) use effects::resolve_scheduled_eruption;
@@ -152,7 +156,7 @@ pub(crate) fn discover_volcano(game: &mut Game, actor: PlayerId, plot: PlotId) {
     };
     let used: BTreeSet<_> = sites.iter().filter_map(|site| site.name_ordinal).collect();
     let available = |name: &u8| !used.contains(name);
-    let mut names: Vec<_> = super::volcano_names::reservations(&player.civilization)
+    let mut names: Vec<_> = super::volcano_names::reservations(player.major_civilization())
         .iter()
         .copied()
         .filter(available)
@@ -163,7 +167,7 @@ pub(crate) fn discover_volcano(game: &mut Game, actor: PlayerId, plot: PlotId) {
             .iter()
             // The roster retains eliminated majors and their reservations.
             .filter(|(id, player)| *id != actor && player.kind == PlayerKind::Major)
-            .flat_map(|(_, player)| super::volcano_names::reservations(&player.civilization))
+            .flat_map(|(_, player)| super::volcano_names::reservations(player.major_civilization()))
             .copied()
             .collect();
         names.extend(
@@ -947,9 +951,10 @@ mod tests {
         let mut game = fixture(&[PlotId(90), PlotId(20)]);
         let actor = game.active_player;
         let rival = game.players.ids().find(|&id| id != actor).unwrap();
-        game.players.get_mut(actor).unwrap().civilization = "india".into();
+        game.players.get_mut(actor).unwrap().civilization =
+            Some(PlayerCivilization::Major(CivilizationKind::India));
         let rival = game.players.get_mut(rival).unwrap();
-        rival.civilization = "rome".into();
+        rival.civilization = Some(PlayerCivilization::Major(CivilizationKind::Rome));
         rival.alive = false;
         let mut expected = game.rng.gameplay.clone();
         expected.below(1).unwrap();

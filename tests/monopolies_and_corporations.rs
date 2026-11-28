@@ -1,7 +1,9 @@
 use c6_sim::model::{ProjectKind, ResourceKind};
 use c6_sim::model::BuildingKind;
+use c6_sim::model::CivilizationKind;
 use c6_sim::model::DistrictKind;
 use c6_sim::model::ImprovementKind;
+use c6_sim::model::LeaderKind;
 #[path = "support/vegetation.rs"]
 mod vegetation_fixture;
 use c6_sim::{
@@ -81,12 +83,12 @@ fn fixture(enabled: bool) -> (Simulator, CityId, [(UnitId, PlotId); 2]) {
     let rules = Arc::new(Ruleset::stock());
     let roster = [
         CivilizationSelection {
-            civilization: "rome".into(),
-            leader: "trajan".into(),
+            civilization: CivilizationKind::Rome,
+            leader: LeaderKind::Trajan,
         },
         CivilizationSelection {
-            civilization: "egypt".into(),
-            leader: "cleopatra".into(),
+            civilization: CivilizationKind::Egypt,
+            leader: LeaderKind::Cleopatra,
         },
     ];
     let game = new_game_with_roster(&rules, config(enabled), &roster).unwrap();

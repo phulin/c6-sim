@@ -1,4 +1,7 @@
 use c6_sim::model::BuildingKind;
+use c6_sim::model::CivilizationKind;
+use c6_sim::model::LeaderKind;
+use c6_sim::model::PlayerCivilization;
 #[path = "support/policy_configuration.rs"]
 mod configuration_fixture;
 
@@ -52,8 +55,8 @@ fn fixture() -> Simulator {
     for (_, player) in game.players.iter_mut() {
         player.units.clear();
         player.known_cliff_edges.clear();
-        player.civilization = "rome".into();
-        player.leader = "trajan".into();
+        player.civilization = Some(PlayerCivilization::Major(CivilizationKind::Rome));
+        player.leader = Some(LeaderKind::Trajan);
         player
             .civics
             .extend(["nationalism".into(), "mobilization".into()]);

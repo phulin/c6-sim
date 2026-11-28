@@ -1,6 +1,9 @@
 //! Stock and legacy Governor establishment through normal command and activation paths.
+use c6_sim::model::CivilizationKind;
 use c6_sim::model::DistrictKind;
 use c6_sim::model::ImprovementKind;
+use c6_sim::model::LeaderKind;
+use c6_sim::model::PlayerCivilization;
 #[path = "support/policy_configuration.rs"]
 mod configuration_fixture;
 use c6_sim::{
@@ -134,8 +137,8 @@ fn thresholds_returns_effects_and_promotions_use_real_rounds() {
         let (mut s, [home, other, _]) = fixture();
         if kind == GovernorKind::Ibrahim {
             let p = s.game.players.get_mut(A).unwrap();
-            p.civilization = "ottoman".into();
-            p.leader = "suleiman".into();
+            p.civilization = Some(PlayerCivilization::Major(CivilizationKind::Ottoman));
+            p.leader = Some(LeaderKind::Suleiman);
         }
         appoint(&mut s, kind, home);
         let threshold = kind.establishment();
@@ -583,8 +586,8 @@ fn conditional_foreign_ibrahim_assignment_is_rechecked_after_city_transfer() {
     let (mut s, [home, _, foreign]) = fixture();
     let kind = GovernorKind::Ibrahim;
     let player = s.game.players.get_mut(A).unwrap();
-    player.civilization = "ottoman".into();
-    player.leader = "suleiman".into();
+    player.civilization = Some(PlayerCivilization::Major(CivilizationKind::Ottoman));
+    player.leader = Some(LeaderKind::Suleiman);
     d::apply_checked(
         &s.rules,
         &mut s.game,

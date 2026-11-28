@@ -4,7 +4,10 @@ use c6_sim::model::PolicyKind;
 use c6_sim::model::ResourceKind;
 use c6_sim::action_space::resolves;
 use c6_sim::city_economy::FoodBank;
+use c6_sim::model::CivilizationKind;
 use c6_sim::model::ImprovementKind;
+use c6_sim::model::LeaderKind;
+use c6_sim::model::PlayerCivilization;
 use c6_sim::model::WonderKind;
 use c6_sim::{
     MovementPoints, Simulator, city_economy,
@@ -390,8 +393,8 @@ fn rejected_commands_are_atomic_for_prerequisites_ownership_charges_and_restrict
             }
             13 => {
                 let p = sim.game.players.get_mut(actor).unwrap();
-                p.civilization = "maori".into();
-                p.leader = "kupe".into();
+                p.civilization = Some(PlayerCivilization::Major(CivilizationKind::Maori));
+                p.leader = Some(LeaderKind::Kupe);
             }
             _ => unreachable!(),
         }

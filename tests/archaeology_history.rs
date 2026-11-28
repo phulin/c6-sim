@@ -1,4 +1,5 @@
 use c6_sim::model::ImprovementKind;
+use c6_sim::model::PlayerCivilization;
 use c6_sim::{
     MovementPoints, air,
     culture::{self, ArtifactType, Site, SiteHistory, SiteHistorySource, SiteKind},
@@ -109,7 +110,7 @@ fn add_barbarian(sim: &mut Simulator) -> PlayerId {
     let barbarian = sim.game.players.insert(Player {
         kind: PlayerKind::Barbarian,
         alive: true,
-        civilization: "barbarian".into(),
+        civilization: Some(PlayerCivilization::Barbarian),
         ..Default::default()
     });
     c6_sim::district_pricing::refresh(&sim.rules, &mut sim.game, barbarian);

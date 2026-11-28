@@ -1,5 +1,8 @@
 //! Public-rule Dockyard scenarios in the approximate simulator; no native parity claim.
 use c6_sim::model::BuildingKind;
+use c6_sim::model::CivilizationKind;
+use c6_sim::model::LeaderKind;
+use c6_sim::model::PlayerCivilization;
 use c6_sim::model::ResourceKind;
 use c6_sim::model::{DistrictKind, WonderKind};
 #[path = "support/policy_configuration.rs"]
@@ -23,9 +26,9 @@ use c6_sim::{
 use std::sync::Arc;
 
 fn fixture() -> (Simulator, CityId, DistrictId) {
-    fixture_for("eleanor")
+    fixture_for(LeaderKind::Eleanor)
 }
-fn fixture_for(leader: &str) -> (Simulator, CityId, DistrictId) {
+fn fixture_for(leader: LeaderKind) -> (Simulator, CityId, DistrictId) {
     let rules = Ruleset::stock();
     let mut g = setup::new_game_with_roster(
         &rules,
@@ -40,12 +43,12 @@ fn fixture_for(leader: &str) -> (Simulator, CityId, DistrictId) {
         },
         &[
             civilization::CivilizationSelection {
-                civilization: "england".into(),
-                leader: leader.into(),
+                civilization: CivilizationKind::England,
+                leader: leader,
             },
             civilization::CivilizationSelection {
-                civilization: "rome".into(),
-                leader: "trajan".into(),
+                civilization: CivilizationKind::Rome,
+                leader: LeaderKind::Trajan,
             },
         ],
     )
@@ -137,7 +140,7 @@ fn fixture_for(leader: &str) -> (Simulator, CityId, DistrictId) {
         plot: site,
         layout: Default::default(),
     };
-    if leader == "victoria" {
+    if leader == LeaderKind::Victoria {
         sim.execute(
             actor,
             Command::SetProduction {
@@ -607,8 +610,8 @@ fn military_alliance_and_embrasure_offer_one_spy_promotion() {
         let actor = sim.game.active_player;
         if catherine {
             let player = sim.game.players.get_mut(actor).unwrap();
-            player.civilization = "france".into();
-            player.leader = "catherine_de_medici".into();
+            player.civilization = Some(PlayerCivilization::Major(CivilizationKind::France));
+            player.leader = Some(LeaderKind::CatherineDeMedici);
             if blocked {
                 player.governors[0].promotions.clear();
             }
@@ -716,7 +719,7 @@ fn military_alliance_and_embrasure_offer_one_spy_promotion() {
 
 #[test]
 fn victoria_district_completion_grant_has_movement_but_no_city_experience() {
-    let (sim, city, district) = fixture_for("victoria");
+    let (sim, city, district) = fixture_for(LeaderKind::Victoria);
     assert_eq!(sim.game.active_player, PlayerId(0));
     assert!(sim.game.flow.pending_events.is_empty());
     assert_eq!(sim.game.flow.phase, engine::ResolutionPhase::Decisions);

@@ -1,5 +1,8 @@
 //! Synthetic public-documentation profile; no native parity claim.
+use c6_sim::model::CivilizationKind;
 use c6_sim::model::DistrictKind;
+use c6_sim::model::LeaderKind;
+use c6_sim::model::PlayerCivilization;
 #[path = "support/policy_configuration.rs"]
 mod configuration_fixture;
 use c6_sim::{
@@ -46,8 +49,8 @@ fn scenario(naval: bool, size: u8, civics: &[&str]) -> (Simulator, UnitId, CityI
         p.improvement = None;
     }
     let p = g.players.get_mut(PlayerId(0)).unwrap();
-    p.civilization = "zulu".into();
-    p.leader = "shaka".into();
+    p.civilization = Some(PlayerCivilization::Major(CivilizationKind::Zulu));
+    p.leader = Some(LeaderKind::Shaka);
     p.civics.extend(civics.iter().map(|s| (*s).to_string()));
     g.diplomacy.relation_mut(PlayerId(0), PlayerId(1)).at_war = true;
     let plot = g.board.neighbors(PlotId(0))[0];
@@ -137,29 +140,29 @@ fn installed_traits_control_award_and_land_unlocks() {
         let (mut s, id, city) = scenario(false, 1, &civics);
         let mut r = (*s.rules).clone();
         r.civilizations
-            .get_mut("zulu")
+            .get_mut(CivilizationKind::Zulu)
             .unwrap()
             .abilities
             .retain(|a| !matches!(a, Ability::Rule(Trait::Isibongo)));
         r.leaders
-            .get_mut("shaka")
+            .get_mut(LeaderKind::Shaka)
             .unwrap()
             .abilities
             .retain(|a| !matches!(a, Ability::Rule(Trait::Amabutho)));
         // Custom data grants the same mechanics to unrelated installed identities.
         let p = s.game.players.get_mut(PlayerId(0)).unwrap();
-        p.civilization = "rome".into();
-        p.leader = "trajan".into();
+        p.civilization = Some(PlayerCivilization::Major(CivilizationKind::Rome));
+        p.leader = Some(LeaderKind::Trajan);
         if isibongo {
             r.civilizations
-                .get_mut("rome")
+                .get_mut(CivilizationKind::Rome)
                 .unwrap()
                 .abilities
                 .push(Ability::Rule(Trait::Isibongo));
         }
         if amabutho {
             r.leaders
-                .get_mut("trajan")
+                .get_mut(LeaderKind::Trajan)
                 .unwrap()
                 .abilities
                 .push(Ability::Rule(Trait::Amabutho));

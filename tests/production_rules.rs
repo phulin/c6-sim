@@ -1,8 +1,10 @@
 //! Domain integration checks for the approximate simulator, not native parity.
 use c6_sim::model::PolicyKind;
 use super::owner_activation::next_activation;
-use c6_sim::model::ProjectKind;
 use c6_sim::model::BuildingKind;
+use c6_sim::model::CivilizationKind;
+use c6_sim::model::PlayerCivilization;
+use c6_sim::model::ProjectKind;
 use c6_sim::model::{DistrictKind, WonderKind};
 use c6_sim::religion::BeliefId;
 use c6_sim::{
@@ -115,13 +117,13 @@ fn origins_share_one_evaluator_with_additive_stack_and_one_rounding() {
         .into(),
         unit_production_rules: vec![declaration(
             "civilization",
-            Source::Civilization("arbitrary_civ".into()),
+            Source::Civilization(CivilizationKind::Rome),
             25,
         )],
         ..Default::default()
     };
     let player = Player {
-        civilization: "arbitrary_civ".into(),
+        civilization: Some(PlayerCivilization::Major(CivilizationKind::Rome)),
         policies: [PolicyKind::Survey].into(),
         ..Default::default()
     };

@@ -1,6 +1,9 @@
 use c6_sim::diplomacy::GovernorKind;
+use c6_sim::model::CivilizationKind;
 use c6_sim::model::DistrictKind;
 use c6_sim::model::PolicyKind;
+use c6_sim::model::LeaderKind;
+use c6_sim::model::PlayerCivilization;
 use c6_sim::model::ResourceKind;
 #[path = "support/city_state_opening.rs"]
 mod city_state_opening;
@@ -381,8 +384,8 @@ fn knarr_grants_neutral_recovery_to_naval_melee_and_stacks_with_auxiliary_ships(
     ] {
         let (mut sim, a, b, cs, u) = fixture();
         let player = sim.game.players.get_mut(a).unwrap();
-        player.civilization = "norway".into();
-        player.leader = "harald_hardrada".into();
+        player.civilization = Some(PlayerCivilization::Major(CivilizationKind::Norway));
+        player.leader = Some(LeaderKind::HaraldHardrada);
         if terrain == Ocean {
             player.technologies.insert("shipbuilding".into());
         }

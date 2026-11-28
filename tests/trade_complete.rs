@@ -1,5 +1,8 @@
 use c6_sim::diplomacy::GovernorKind;
 use c6_sim::model::BuildingKind;
+use c6_sim::model::CivilizationKind;
+use c6_sim::model::LeaderKind;
+use c6_sim::model::PlayerCivilization;
 use c6_sim::model::{DistrictKind, WonderKind};
 use c6_sim::religion::BeliefId;
 #[path = "support/policy_configuration.rs"]
@@ -57,8 +60,8 @@ fn fixture_with_city_states(
         p.capital = None;
         p.capital_identity = None;
         if p.kind == PlayerKind::Major {
-            p.civilization = "america".into();
-            p.leader = "teddy_roosevelt".into();
+            p.civilization = Some(PlayerCivilization::Major(CivilizationKind::America));
+            p.leader = Some(LeaderKind::TeddyRoosevelt);
             p.civics.insert("foreign_trade".into());
             p.met.insert(PlayerId(1 - id.0));
         }
@@ -1072,8 +1075,8 @@ fn rome_earns_extra_gold_from_posts_in_its_own_cities() {
     assert_eq!(preview_gold(&game) - base_gold, 100);
 
     let player = game.players.get_mut(owner).unwrap();
-    player.civilization = "rome".into();
-    player.leader = "trajan".into();
+    player.civilization = Some(PlayerCivilization::Major(CivilizationKind::Rome));
+    player.leader = Some(LeaderKind::Trajan);
     let roman_gold = base_gold + 300;
     assert_eq!(preview_gold(&game), roman_gold);
 
@@ -1247,8 +1250,8 @@ fn religious_community_pays_live_gold_on_international_routes_from_its_city() {
     let remembered = game.board.get(foreign_plot).unwrap().clone();
     let player = game.players.get_mut(actor).unwrap();
     player.known_plots.insert(foreign_plot, remembered);
-    player.civilization = "norway".into();
-    player.leader = "harald_hardrada".into();
+    player.civilization = Some(PlayerCivilization::Major(CivilizationKind::Norway));
+    player.leader = Some(LeaderKind::HaraldHardrada);
     let site_plot = PlotId(1);
     let site = game.districts.insert(District {
         city: origin,
@@ -1378,8 +1381,8 @@ fn reform_the_coinage_pays_live_gold_for_foreign_specialty_districts() {
         .known_plots
         .insert(foreign_plot, remembered);
     let player = game.players.get_mut(neighbor).unwrap();
-    player.civilization = "russia".into();
-    player.leader = "peter".into();
+    player.civilization = Some(PlayerCivilization::Major(CivilizationKind::Russia));
+    player.leader = Some(LeaderKind::Peter);
 
     game.board.get_mut(PlotId(2)).unwrap().road = c6_sim::RouteTier::Railroad;
     for (city, owner, plot, kind, construction, pillaged) in [

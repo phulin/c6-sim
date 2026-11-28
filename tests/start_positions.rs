@@ -1,3 +1,4 @@
+use c6_sim::model::{CivilizationKind, LeaderKind};
 use c6_sim::{
     Simulator,
     civilization::CivilizationSelection,
@@ -272,12 +273,15 @@ fn first_ring_deposit_tuning_respects_the_resolved_resources_setting() {
 #[test]
 fn later_start_era_keeps_land_deployment_and_kupe_ocean_start() {
     let rules = Arc::new(Ruleset::stock());
-    let roster = [("maori", "kupe"), ("phoenicia", "dido"), ("rome", "trajan")].map(
-        |(civilization, leader)| CivilizationSelection {
-            civilization: civilization.into(),
-            leader: leader.into(),
-        },
-    );
+    let roster = [
+        (CivilizationKind::Maori, LeaderKind::Kupe),
+        (CivilizationKind::Phoenicia, LeaderKind::Dido),
+        (CivilizationKind::Rome, LeaderKind::Trajan),
+    ]
+    .map(|(civilization, leader)| CivilizationSelection {
+        civilization: civilization,
+        leader: leader,
+    });
     let generate = |start_position| {
         new_game_with_roster(
             &rules,
@@ -298,11 +302,9 @@ fn later_start_era_keeps_land_deployment_and_kupe_ocean_start() {
         let unit = standard.units.get(id).unwrap();
         unit.embarked && standard.board.get(unit.plot).unwrap().terrain == Terrain::Ocean
     }));
-    for (_, player) in standard
-        .players
-        .iter()
-        .filter(|(_, player)| player.kind == PlayerKind::Major && player.leader != "kupe")
-    {
+    for (_, player) in standard.players.iter().filter(|(_, player)| {
+        player.kind == PlayerKind::Major && player.leader != Some(LeaderKind::Kupe)
+    }) {
         let start = standard.units.get(player.units[0]).unwrap().plot;
         for &unit in &player.units {
             let unit = standard.units.get(unit).unwrap();

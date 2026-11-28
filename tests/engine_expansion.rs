@@ -1,4 +1,6 @@
+use c6_sim::model::CivilizationKind;
 use c6_sim::model::DistrictKind;
+use c6_sim::model::LeaderKind;
 #[path = "support/policy_configuration.rs"]
 mod configuration_fixture;
 use c6_sim::action_space::resolves;
@@ -12,7 +14,7 @@ use c6_sim::{
 use std::sync::Arc;
 fn sim() -> Simulator {
     let mut rules = Ruleset::stock();
-    let c = rules.civilizations.get_mut("rome").unwrap();
+    let c = rules.civilizations.get_mut(CivilizationKind::Rome).unwrap();
     c.abilities.push(Ability::UnitCharges {
         unit: "builder".into(),
         extra: 2,
@@ -27,12 +29,12 @@ fn sim() -> Simulator {
     });
     let roster = vec![
         CivilizationSelection {
-            civilization: "rome".into(),
-            leader: "trajan".into(),
+            civilization: CivilizationKind::Rome,
+            leader: LeaderKind::Trajan,
         },
         CivilizationSelection {
-            civilization: "china".into(),
-            leader: "qin_shi_huang".into(),
+            civilization: CivilizationKind::China,
+            leader: LeaderKind::QinShiHuang,
         },
     ];
     let game = new_game_with_roster(
@@ -174,7 +176,7 @@ fn production_bonus_depends_on_selected_item_and_unique_units_are_scoped() {
         .iter()
         .find(|(_, u)| {
             u.kind == c6_sim::civilization::ContentKind::Unit
-                && u.civilization.as_deref() == Some("china")
+                && u.civilization == Some(CivilizationKind::China)
         })
         .unwrap()
         .0;

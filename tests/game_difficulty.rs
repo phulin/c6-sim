@@ -1,4 +1,5 @@
 use c6_sim::model::DistrictKind;
+use c6_sim::model::{CivilizationKind, LeaderKind};
 use c6_sim::{
     Command, GameConfig, GameDifficulty, Simulator,
     civilization::CivilizationSelection,
@@ -18,8 +19,8 @@ const SECOND: PlayerId = PlayerId(1);
 
 fn game(rules: &Ruleset, config: GameConfig) -> Game {
     let rome = CivilizationSelection {
-        civilization: "rome".into(),
-        leader: "trajan".into(),
+        civilization: CivilizationKind::Rome,
+        leader: LeaderKind::Trajan,
     };
     new_game_with_roster(rules, config, &[rome.clone(), rome]).unwrap()
 }

@@ -1,4 +1,5 @@
 use c6_sim::model::PolicyKind;
+use c6_sim::model::LeaderKind;
 use c6_sim::model::ResourceKind;
 use c6_sim::{
     Command, MovementPoints, Simulator,
@@ -375,7 +376,7 @@ fn team_detection_retracts_when_a_detector_moves_even_on_visible_terrain() {
 #[test]
 fn leader_promotion_and_naval_sight_extend_both_concealment_checks() {
     let mut sim = fixture();
-    sim.game.players.get_mut(PLAYER).unwrap().leader = "joao_iii".into();
+    sim.game.players.get_mut(PLAYER).unwrap().leader = Some(LeaderKind::JoaoIii);
     let destroyer = sim.game.players.get(PLAYER).unwrap().units[0];
     let unit = sim.game.units.get_mut(destroyer).unwrap();
     unit.kind = "destroyer".into();

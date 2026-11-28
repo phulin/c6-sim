@@ -1,6 +1,7 @@
 //! Public-rule approximation: typed revelation and ordinary water archaeology.
 use c6_sim::model::BuildingKind;
 use c6_sim::model::DistrictKind;
+use c6_sim::model::{CivilizationKind, PlayerCivilization};
 #[path = "support/policy_configuration.rs"]
 mod configuration_fixture;
 #[path = "support/vegetation.rs"]
@@ -124,17 +125,17 @@ fn nearby(sim: &Simulator, unit: UnitId) -> PlotId {
 #[test]
 fn real_water_navigation_uses_technology_and_civilization_capabilities() {
     for (civilization, shipbuilding, cartography, coast_ok, ocean_ok) in [
-        ("rome", false, false, false, false),
-        ("rome", true, false, true, false),
-        ("rome", true, true, true, true),
-        ("maori", false, false, true, true),
-        ("norway", true, false, true, true),
+        (CivilizationKind::Rome, false, false, false, false),
+        (CivilizationKind::Rome, true, false, true, false),
+        (CivilizationKind::Rome, true, true, true, true),
+        (CivilizationKind::Maori, false, false, true, true),
+        (CivilizationKind::Norway, true, false, true, true),
     ] {
         for (terrain, allowed) in [(Terrain::Coast, coast_ok), (Terrain::Ocean, ocean_ok)] {
             let (mut sim, _, unit, actor) = fixture();
             let plot = nearby(&sim, unit);
             let p = sim.game.players.get_mut(actor).unwrap();
-            p.civilization = civilization.into();
+            p.civilization = Some(PlayerCivilization::Major(civilization));
             p.technologies.remove("shipbuilding");
             p.technologies.remove("cartography");
             if shipbuilding {

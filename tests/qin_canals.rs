@@ -1,6 +1,9 @@
 //! Independent public-reference profile, without native parity claims.
 use crate::{configuration_fixture, flat_owned_city::flat_owned_city};
+use c6_sim::model::CivilizationKind;
 use c6_sim::model::DistrictKind;
+use c6_sim::model::LeaderKind;
+use c6_sim::model::PlayerCivilization;
 use c6_sim::{
     MovementPoints, Simulator, canals, district_pricing,
     engine::{self, Command},
@@ -17,8 +20,8 @@ fn fixture() -> (Ruleset, Game, PlayerId, CityId) {
     c6_sim::city_economy::assign_citizens(&sim.rules, &mut sim.game, city);
     visibility::refresh_visibility(&sim.rules, &mut sim.game);
     let p = sim.game.players.get_mut(actor).unwrap();
-    p.civilization = "china".into();
-    p.leader = "qin_shi_huang".into();
+    p.civilization = Some(PlayerCivilization::Major(CivilizationKind::China));
+    p.leader = Some(LeaderKind::QinShiHuang);
     p.technologies.remove("steam_power");
     configuration_fixture::repair(&mut sim, actor);
     let rules = (*sim.rules).clone();
@@ -214,33 +217,45 @@ fn early_canal_commands_pause_snapshot_complete_and_naval_traversal() {
 }
 #[test]
 fn missing_unlock_other_leaders_and_topology_reject_atomically() {
-    for control in ["masonry", "qin_unifier", "yongle", "victoria", "hills"] {
+    #[derive(Clone, Copy, Debug)]
+    enum Control {
+        Masonry,
+        Leader(LeaderKind),
+        Hills,
+    }
+    for control in [
+        Control::Masonry,
+        Control::Leader(LeaderKind::QinUnifier),
+        Control::Leader(LeaderKind::Yongle),
+        Control::Leader(LeaderKind::Victoria),
+        Control::Hills,
+    ] {
         let (rules, mut game, actor, city, plot, item) = arena();
         match control {
-            "masonry" => {
+            Control::Masonry => {
                 game.players
                     .get_mut(actor)
                     .unwrap()
                     .technologies
                     .remove("masonry");
             }
-            "hills" => game.board.get_mut(plot).unwrap().hills = true,
-            "victoria" => {
+            Control::Hills => game.board.get_mut(plot).unwrap().hills = true,
+            Control::Leader(LeaderKind::Victoria) => {
                 let player = game.players.get_mut(actor).unwrap();
-                player.leader = "victoria".into();
-                player.civilization = "england".into();
+                player.leader = Some(LeaderKind::Victoria);
+                player.civilization = Some(PlayerCivilization::Major(CivilizationKind::England));
             }
-            leader => game.players.get_mut(actor).unwrap().leader = leader.into(),
+            Control::Leader(leader) => game.players.get_mut(actor).unwrap().leader = Some(leader),
         }
         visibility::refresh_visibility(&rules, &mut game);
         let mut sim = Simulator::new(Arc::new(rules), game).unwrap();
         let before = sim.snapshot_json().unwrap();
-        assert!(!menu(&sim, city, &item), "{control}");
+        assert!(!menu(&sim, city, &item), "{control:?}");
         assert!(
             sim.execute(actor, command(city, &item)).is_err(),
-            "{control}"
+            "{control:?}"
         );
-        assert_eq!(before, sim.snapshot_json().unwrap(), "{control}");
+        assert_eq!(before, sim.snapshot_json().unwrap(), "{control:?}");
     }
 }
 #[test]
@@ -280,7 +295,7 @@ fn installed_custom_prerequisites_and_ability_removal_remain_authoritative() {
             }
             "ability" => rules
                 .leaders
-                .get_mut("qin_shi_huang")
+                .get_mut(LeaderKind::QinShiHuang)
                 .unwrap()
                 .abilities
                 .clear(),
@@ -301,10 +316,10 @@ fn installed_custom_prerequisites_and_ability_removal_remain_authoritative() {
             item
         };
         let mut sim = simulator_with_custom_catalog(rules, game);
-        assert!(!menu(&sim, city, &item), "{control}");
+        assert!(!menu(&sim, city, &item), "{control:?}");
         assert!(
             sim.execute(actor, command(city, &item)).is_err(),
-            "{control}"
+            "{control:?}"
         );
     }
 }
@@ -318,7 +333,7 @@ fn original_unlock_custom_technology_and_district_replacement_follow_definitions
                 let player = game.players.get_mut(actor).unwrap();
                 player.technologies.remove("masonry");
                 player.technologies.insert("steam_power".into());
-                player.leader = "yongle".into();
+                player.leader = Some(LeaderKind::Yongle);
             }
             "custom" => {
                 rules
@@ -347,7 +362,7 @@ fn original_unlock_custom_technology_and_district_replacement_follow_definitions
                     DistrictKind::Ikanda,
                     c6_sim::civilization::UniqueDistrict {
                         constructible: true,
-                        civilization: Some("china".into()),
+                        civilization: Some(CivilizationKind::China),
                         leader: None,
                         replaces: Some(DistrictKind::Canal),
                     },
@@ -372,7 +387,7 @@ fn original_unlock_custom_technology_and_district_replacement_follow_definitions
             }
         }
         let mut sim = simulator_with_custom_catalog(rules, game);
-        assert!(menu(&sim, city, &item), "{control}");
+        assert!(menu(&sim, city, &item), "{control:?}");
         sim.execute(actor, command(city, &item)).unwrap();
     }
     // The added route never removes the original route for Qin either.

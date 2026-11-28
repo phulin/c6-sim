@@ -1,5 +1,6 @@
 //! External decisions from owned state and explicitly disclosed diplomatic facts.
 use super::*;
+use crate::model::CivilizationKind;
 use crate::model::GovernmentKind;
 use crate::model::ResourceKind;
 use crate::{
@@ -127,7 +128,7 @@ struct PeerFacts<'a> {
     target: PlayerId,
     player: &'a Player,
     kind: PlayerKind,
-    civilization: &'a str,
+    civilization: Option<CivilizationKind>,
     turn: u32,
     relation: &'a Relationship,
     permanent_alliance: bool,
@@ -206,14 +207,14 @@ impl PeerFacts<'_> {
         {
             return None;
         }
-        let peaceful = self.player.civilization == "canada"
+        let peaceful = self.player.major_civilization() == Some(CivilizationKind::Canada)
             || crate::civilization::traits::has(
                 rules,
                 self.player,
                 crate::civilization::traits::Trait::FourFacesPeace,
             );
         if peaceful && (self.kind == PlayerKind::CityState || cause == CasusBelli::Surprise)
-            || cause == CasusBelli::Surprise && self.civilization == "canada"
+            || cause == CasusBelli::Surprise && self.civilization == Some(CivilizationKind::Canada)
         {
             return None;
         }

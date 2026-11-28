@@ -1,6 +1,8 @@
 use c6_sim::diplomacy::{GovernorKind, Promotion};
+use c6_sim::model::CivilizationKind;
 use c6_sim::model::GovernmentKind;
 use c6_sim::model::ImprovementKind;
+use c6_sim::model::LeaderKind;
 use c6_sim::model::ResourceKind;
 #[path = "support/vegetation.rs"]
 mod vegetation_fixture;
@@ -49,8 +51,8 @@ fn fixture() -> (Ruleset, Game) {
         ..Default::default()
     };
     let rome = CivilizationSelection {
-        civilization: "rome".into(),
-        leader: "trajan".into(),
+        civilization: CivilizationKind::Rome,
+        leader: LeaderKind::Trajan,
     };
     let board = Board::new(config.width, config.height, false, Plot::default());
     let mut game = new_game_with_roster(&rules, config, &[rome.clone(), rome]).unwrap();

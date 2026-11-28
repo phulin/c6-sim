@@ -49,774 +49,775 @@ fn req(tech: &str, civic: &str) -> Requirements {
 pub fn register(r: &mut Ruleset) {
     for (id, name, leader, unsupported) in [
         (
-            "america",
+            CivilizationKind::America,
             "America",
-            "teddy_roosevelt",
+            LeaderKind::TeddyRoosevelt,
             "Founding Fathers: diplomatic policy slots converted to wildcard; diplomatic favor from wildcard slots",
         ),
         (
-            "arabia",
+            CivilizationKind::Arabia,
             "Arabia",
-            "saladin",
+            LeaderKind::Saladin,
             "The Last Prophet: free last Prophet; science from foreign followers",
         ),
         (
-            "australia",
+            CivilizationKind::Australia,
             "Australia",
-            "john_curtin",
+            LeaderKind::JohnCurtin,
             "Land Down Under: coastal housing, pasture culture bombs, appeal-based district yields",
         ),
         (
-            "aztec",
+            CivilizationKind::Aztec,
             "Aztec",
-            "montezuma",
+            LeaderKind::Montezuma,
             "Legend of the Five Suns: Builder charges rush districts",
         ),
         (
-            "babylon",
+            CivilizationKind::Babylon,
             "Babylon",
-            "hammurabi",
+            LeaderKind::Hammurabi,
             "Enuma Anu Enlil: Eurekas complete technologies; reduced science",
         ),
         (
-            "brazil",
+            CivilizationKind::Brazil,
             "Brazil",
-            "pedro_ii",
+            LeaderKind::PedroIi,
             "Amazon: rainforest adjacency and appeal; great-person refunds",
         ),
         (
-            "byzantium",
+            CivilizationKind::Byzantium,
             "Byzantium",
-            "basil_ii",
+            LeaderKind::BasilIi,
             "Taxis: holy-city combat bonuses, religion spread on kills, Prophet points",
         ),
         (
-            "canada",
+            CivilizationKind::Canada,
             "Canada",
-            "wilfrid_laurier",
+            LeaderKind::WilfridLaurier,
             "Four Faces of Peace: surprise-war restrictions; diplomatic favor and competition bonuses",
         ),
         (
-            "china",
+            CivilizationKind::China,
             "China",
-            "qin_shi_huang",
+            LeaderKind::QinShiHuang,
             "Dynastic Cycle: stronger Eurekas and Inspirations; wonder-triggered boosts",
         ),
         (
-            "cree",
+            CivilizationKind::Cree,
             "Cree",
-            "poundmaker",
+            LeaderKind::Poundmaker,
             "Nihithaw: trade capacity and Trader at Pottery; trader tile acquisition",
         ),
         (
-            "egypt",
+            CivilizationKind::Egypt,
             "Egypt",
-            "cleopatra",
+            LeaderKind::Cleopatra,
             "Iteru: river district/wonder production; flood immunity",
         ),
         (
-            "england",
+            CivilizationKind::England,
             "England",
-            "victoria",
+            LeaderKind::Victoria,
             "Workshop of the World: resource accumulation, engineer charges/production, powered building yields",
         ),
         (
-            "ethiopia",
+            CivilizationKind::Ethiopia,
             "Ethiopia",
-            "menelik_ii",
+            LeaderKind::MenelikIi,
             "Aksumite Legacy: resource faith, international trade faith and faith archaeology",
         ),
         (
-            "france",
+            CivilizationKind::France,
             "France",
-            "catherine_de_medici",
+            LeaderKind::CatherineDeMedici,
             "Grand Tour: medieval/renaissance/industrial wonder production and doubled wonder tourism",
         ),
         (
-            "gaul",
+            CivilizationKind::Gaul,
             "Gaul",
-            "ambiorix",
+            LeaderKind::Ambiorix,
             "Hallstatt Culture: mine culture and culture bombs; district placement and adjacency changes",
         ),
         (
-            "georgia",
+            CivilizationKind::Georgia,
             "Georgia",
-            "tamar",
+            LeaderKind::Tamar,
             "Strength in Unity: era dedication effects and defensive building production",
         ),
         (
-            "germany",
+            CivilizationKind::Germany,
             "Germany",
-            "frederick_barbarossa",
+            LeaderKind::FrederickBarbarossa,
             "Free Imperial Cities: one extra specialty district per city",
         ),
         (
-            "gran_colombia",
+            CivilizationKind::GranColombia,
             "Gran Colombia",
-            "simon_bolivar",
+            LeaderKind::SimonBolivar,
             "Ejercito Patriota: extra movement; promotions do not end movement",
         ),
         (
-            "greece",
+            CivilizationKind::Greece,
             "Greece",
-            "pericles",
+            LeaderKind::Pericles,
             "Plato's Republic: extra wildcard policy slot",
         ),
         (
-            "hungary",
+            CivilizationKind::Hungary,
             "Hungary",
-            "matthias_corvinus",
+            LeaderKind::MatthiasCorvinus,
             "Pearl of the Danube: district/building production across rivers",
         ),
         (
-            "inca",
+            CivilizationKind::Inca,
             "Inca",
-            "pachacuti",
+            LeaderKind::Pachacuti,
             "Mit'a: mountain working and mountain yields; terrace-farm interactions",
         ),
         (
-            "india",
+            CivilizationKind::India,
             "India",
-            "gandhi",
+            LeaderKind::Gandhi,
             "Dharma: follower beliefs from all religions, missionary charges, trade religion spread, religious amenities",
         ),
         (
-            "indonesia",
+            CivilizationKind::Indonesia,
             "Indonesia",
-            "gitarja",
+            LeaderKind::Gitarja,
             "Great Nusantara: coastal adjacency and coastal Entertainment Complex amenities",
         ),
         (
-            "japan",
+            CivilizationKind::Japan,
             "Japan",
-            "hojo_tokimune",
+            LeaderKind::HojoTokimune,
             "Meiji Restoration: major district adjacency",
         ),
         (
-            "khmer",
+            CivilizationKind::Khmer,
             "Khmer",
-            "jayavarman_vii",
+            LeaderKind::JayavarmanVii,
             "Grand Barays: river Holy Site yields/housing and Aqueduct amenities/faith",
         ),
         (
-            "kongo",
+            CivilizationKind::Kongo,
             "Kongo",
-            "mvemba_a_nzinga",
+            LeaderKind::MvembaANzinga,
             "Nkisi: relic/artifact/sculpture yields, Great Person points and extra Palace slots",
         ),
         (
-            "korea",
+            CivilizationKind::Korea,
             "Korea",
-            "seondeok",
+            LeaderKind::Seondeok,
             "Three Kingdoms: mine science and farm food beside Seowon",
         ),
         (
-            "macedon",
+            CivilizationKind::Macedon,
             "Macedon",
-            "alexander",
+            LeaderKind::Alexander,
             "Hellenistic Fusion: conquest Eurekas/Inspirations and wonder-city healing",
         ),
         (
-            "mali",
+            CivilizationKind::Mali,
             "Mali",
-            "mansa_musa",
+            LeaderKind::MansaMusa,
             "Songs of the Jeli: desert city-center food/faith, mine gold/production exchange and reduced unit/building production",
         ),
         (
-            "maori",
+            CivilizationKind::Maori,
             "Maori",
-            "kupe",
+            LeaderKind::Kupe,
             "Mana: ocean embarkation, fishing boats, unimproved woods/rainforest yields, harvesting restrictions",
         ),
         (
-            "mapuche",
+            CivilizationKind::Mapuche,
             "Mapuche",
-            "lautaro",
+            LeaderKind::Lautaro,
             "Toqui: Governor yields/experience/loyalty and combat against Golden Ages",
         ),
         (
-            "maya",
+            CivilizationKind::Maya,
             "Maya",
-            "lady_six_sky",
+            LeaderKind::LadySixSky,
             "Mayab: farm housing/gold; luxury adjacency amenities; freshwater/coastal housing changes",
         ),
         (
-            "mongolia",
+            CivilizationKind::Mongolia,
             "Mongolia",
-            "genghis_khan",
+            LeaderKind::GenghisKhan,
             "Ortoo: trading posts, visibility and diplomatic visibility combat bonus",
         ),
         (
-            "netherlands",
+            CivilizationKind::Netherlands,
             "Netherlands",
-            "wilhelmina",
+            LeaderKind::Wilhelmina,
             "Grote Rivieren: river Campus/Theater/Industrial adjacency, Harbor culture bomb and flood-defense production",
         ),
         (
-            "norway",
+            CivilizationKind::Norway,
             "Norway",
-            "harald_hardrada",
+            LeaderKind::HaraldHardrada,
             "Knarr: early ocean access, embarkation costs, neutral-territory naval healing",
         ),
         (
-            "nubia",
+            CivilizationKind::Nubia,
             "Nubia",
-            "amanitore",
+            LeaderKind::Amanitore,
             "Ta-Seti: ranged production/experience and mine resource yields",
         ),
         (
-            "ottoman",
+            CivilizationKind::Ottoman,
             "Ottoman",
-            "suleiman",
+            LeaderKind::Suleiman,
             "Great Turkish Bombard: siege production/strength, conquest population/amenities/loyalty",
         ),
         (
-            "persia",
+            CivilizationKind::Persia,
             "Persia",
-            "cyrus",
+            LeaderKind::Cyrus,
             "Satrapies: extra route capacity at Political Philosophy, domestic trade yields, road upgrades",
         ),
         (
-            "phoenicia",
+            CivilizationKind::Phoenicia,
             "Phoenicia",
-            "dido",
+            LeaderKind::Dido,
             "Mediterranean Colonies: Writing Eureka; coastal same-continent loyalty; Settler embarkation",
         ),
         (
-            "poland",
+            CivilizationKind::Poland,
             "Poland",
-            "jadwiga",
+            LeaderKind::Jadwiga,
             "Golden Liberty: culture bombs from Encampments/forts; military-to-wildcard slot",
         ),
         (
-            "portugal",
+            CivilizationKind::Portugal,
             "Portugal",
-            "joao_iii",
+            LeaderKind::JoaoIii,
             "Casa da India: enhanced international routes, coastal destination restrictions and trader embarkation",
         ),
         (
-            "rome",
+            CivilizationKind::Rome,
             "Rome",
-            "trajan",
+            LeaderKind::Trajan,
             "All Roads Lead to Rome: free roads/trading posts and domestic route gold",
         ),
         (
-            "russia",
+            CivilizationKind::Russia,
             "Russia",
-            "peter",
+            LeaderKind::Peter,
             "Mother Russia: extra founded territory; tundra yields; blizzard immunity and enemy damage",
         ),
         (
-            "scotland",
+            CivilizationKind::Scotland,
             "Scotland",
-            "robert_the_bruce",
+            LeaderKind::RobertTheBruce,
             "Scottish Enlightenment: happy/ecstatic yields and Great Person points",
         ),
         (
-            "scythia",
+            CivilizationKind::Scythia,
             "Scythia",
-            "tomyris",
+            LeaderKind::Tomyris,
             "People of the Steppe: double light cavalry and Saka Horse Archer production",
         ),
         (
-            "spain",
+            CivilizationKind::Spain,
             "Spain",
-            "philip_ii",
+            LeaderKind::PhilipIi,
             "Treasure Fleet: early fleets/armadas; trade yields, continent bonuses and colonial Builder/district bonuses",
         ),
         (
-            "sumeria",
+            CivilizationKind::Sumeria,
             "Sumeria",
-            "gilgamesh",
+            LeaderKind::Gilgamesh,
             "Epic Quest: tribal-village rewards from outposts; discounted levies",
         ),
         (
-            "sweden",
+            CivilizationKind::Sweden,
             "Sweden",
-            "kristina",
+            LeaderKind::Kristina,
             "Nobel Prize: Great Person favor, university/factory points and Nobel competitions",
         ),
         (
-            "vietnam",
+            CivilizationKind::Vietnam,
             "Vietnam",
-            "ba_trieu",
+            LeaderKind::BaTrieu,
             "Nine Dragon River Delta: district feature restrictions and building terrain yields; early woods planting",
         ),
         (
-            "zulu",
+            CivilizationKind::Zulu,
             "Zulu",
-            "shaka",
+            LeaderKind::Shaka,
             "Isibongo: garrison loyalty and conquest corps/army upgrades",
         ),
     ] {
         r.civilizations.insert(
-            id.into(),
+            id,
             CivilizationDef {
                 name: name.into(),
-                default_leader: leader.into(),
+                default_leader: Some(leader),
                 start_biases: start_biases::civilization(id),
                 unsupported: vec![unsupported.into()],
                 ..CivilizationDef::default()
             },
         );
     }
-    for (id, name, civs, unsupported) in [
+    let leaders: &[(LeaderKind, &str, &[CivilizationKind], &str)] = &[
         (
-            "teddy_roosevelt",
+            LeaderKind::TeddyRoosevelt,
             "Teddy Roosevelt (Bull Moose)",
-            "america",
+            &[CivilizationKind::America],
             "Antiquities and Parks: appeal-dependent science/culture and National Park appeal",
         ),
         (
-            "rough_rider_teddy",
+            LeaderKind::RoughRiderTeddy,
             "Teddy Roosevelt (Rough Rider)",
-            "america",
+            &[CivilizationKind::America],
             "Roosevelt Corollary: home-continent strength, envoys and Rough Rider",
         ),
         (
-            "abraham_lincoln",
+            LeaderKind::AbrahamLincoln,
             "Abraham Lincoln",
-            "america",
+            &[CivilizationKind::America],
             "Emancipation Proclamation: Industrial Zone loyalty and free melee units; plantation loyalty penalty",
         ),
         (
-            "saladin",
+            LeaderKind::Saladin,
             "Saladin (Vizier)",
-            "arabia",
+            &[CivilizationKind::Arabia],
             "Righteousness of the Faith: discounted worship buildings and their city yield bonuses",
         ),
         (
-            "sultan_saladin",
+            LeaderKind::SultanSaladin,
             "Saladin (Sultan)",
-            "arabia",
+            &[CivilizationKind::Arabia],
             "The Victorious: doubled flanking/support bonuses",
         ),
         (
-            "john_curtin",
+            LeaderKind::JohnCurtin,
             "John Curtin",
-            "australia",
+            &[CivilizationKind::Australia],
             "Citadel of Civilization: temporary production after war declaration or liberation",
         ),
         (
-            "montezuma",
+            LeaderKind::Montezuma,
             "Montezuma",
-            "aztec",
+            &[CivilizationKind::Aztec],
             "Gifts for the Tlatoani: luxury amenities and combat strength",
         ),
         (
-            "hammurabi",
+            LeaderKind::Hammurabi,
             "Hammurabi",
-            "babylon",
+            &[CivilizationKind::Babylon],
             "Ninu Ilu Sirum: first district buildings and first district envoy",
         ),
         (
-            "pedro_ii",
+            LeaderKind::PedroIi,
             "Pedro II",
-            "brazil",
+            &[CivilizationKind::Brazil],
             "Magnanimous: Great Person point refund",
         ),
         (
-            "basil_ii",
+            LeaderKind::BasilIi,
             "Basil II",
-            "byzantium",
+            &[CivilizationKind::Byzantium],
             "Porphyrogennetos: cavalry wall damage and Tagma",
         ),
         (
-            "theodora",
+            LeaderKind::Theodora,
             "Theodora",
-            "byzantium",
+            &[CivilizationKind::Byzantium],
             "Metanoia: Holy Site culture, farms and Hippodrome/Holy Site faith adjacency",
         ),
         (
-            "wilfrid_laurier",
+            LeaderKind::WilfridLaurier,
             "Wilfrid Laurier",
-            "canada",
+            &[CivilizationKind::Canada],
             "The Last Best West: tundra/snow improvements, yields and tile purchase discounts",
         ),
         (
-            "qin_shi_huang",
+            LeaderKind::QinShiHuang,
             "Qin Shi Huang (Mandate of Heaven)",
-            "china",
+            &[CivilizationKind::China],
             "The First Emperor: extra Builder charge and ancient/classical wonder rush",
         ),
         (
-            "qin_unifier",
+            LeaderKind::QinUnifier,
             "Qin Shi Huang (Unifier)",
-            "china",
+            &[CivilizationKind::China],
             "Thirty-Six Stratagems: convert adjacent barbarians by sacrificing melee units",
         ),
         (
-            "kublai_khan",
+            LeaderKind::KublaiKhan,
             "Kublai Khan",
-            "china,mongolia",
+            &[CivilizationKind::China, CivilizationKind::Mongolia],
             "Gerege: economic policy slot; first foreign trading-post Eureka/Inspirations",
         ),
         (
-            "yongle",
+            LeaderKind::Yongle,
             "Yongle",
-            "china",
+            &[CivilizationKind::China],
             "Lijia: food/faith/gold conversion projects and population-based yields",
         ),
         (
-            "wu_zetian",
+            LeaderKind::WuZetian,
             "Wu Zetian",
-            "china",
+            &[CivilizationKind::China],
             "Manual of Entrapment: spy level, free spy and successful-mission science/culture",
         ),
         (
-            "poundmaker",
+            LeaderKind::Poundmaker,
             "Poundmaker",
-            "cree",
+            &[CivilizationKind::Cree],
             "Favorable Terms: alliance visibility and trade yields from camps/pastures",
         ),
         (
-            "cleopatra",
+            LeaderKind::Cleopatra,
             "Cleopatra (Egyptian)",
-            "egypt",
+            &[CivilizationKind::Egypt],
             "Mediterranean's Bride: international gold; partner trade food/gold and alliance points",
         ),
         (
-            "ptolemaic_cleopatra",
+            LeaderKind::PtolemaicCleopatra,
             "Cleopatra (Ptolemaic)",
-            "egypt",
+            &[CivilizationKind::Egypt],
             "Arrival of Hapi: floodplain resource food/culture and appeal",
         ),
         (
-            "ramses_ii",
+            LeaderKind::RamsesIi,
             "Ramses II",
-            "egypt",
+            &[CivilizationKind::Egypt],
             "Abu Simbel: culture from completed buildings and wonders",
         ),
         (
-            "victoria",
+            LeaderKind::Victoria,
             "Victoria (Age of Empire)",
-            "england",
+            &[CivilizationKind::England],
             "Pax Britannica: off-continent first-city units/capacity and Royal Navy Dockyard units",
         ),
         (
-            "victoria_steam",
+            LeaderKind::VictoriaSteam,
             "Victoria (Age of Steam)",
-            "england",
+            &[CivilizationKind::England],
             "Age of Steam: Industrial Zone building production and strategic-resource production",
         ),
         (
-            "elizabeth_i",
+            LeaderKind::ElizabethI,
             "Elizabeth I",
-            "england",
+            &[CivilizationKind::England],
             "Drake's Legacy: Admiral route capacity, city-state trade gold and privateer pillage yields",
         ),
         (
-            "eleanor",
+            LeaderKind::Eleanor,
             "Eleanor of Aquitaine",
-            "england,france",
+            &[CivilizationKind::England, CivilizationKind::France],
             "Court of Love: Great Work loyalty pressure and peaceful city transfers",
         ),
         (
-            "menelik_ii",
+            LeaderKind::MenelikIi,
             "Menelik II",
-            "ethiopia",
+            &[CivilizationKind::Ethiopia],
             "Council of Ministers: hills city faith conversion to science/culture and hills combat",
         ),
         (
-            "catherine_de_medici",
+            LeaderKind::CatherineDeMedici,
             "Catherine de Medici (Black Queen)",
-            "france",
+            &[CivilizationKind::France],
             "Catherine's Flying Squadron: diplomatic visibility and spy bonuses",
         ),
         (
-            "magnificent_catherine",
+            LeaderKind::MagnificentCatherine,
             "Catherine de Medici (Magnificence)",
-            "france",
+            &[CivilizationKind::France],
             "Catherine's Magnificences: luxury culture and Court Festival project",
         ),
         (
-            "ambiorix",
+            LeaderKind::Ambiorix,
             "Ambiorix",
-            "gaul",
+            &[CivilizationKind::Gaul],
             "King of the Eburones: culture from unit training and adjacent-unit combat strength",
         ),
         (
-            "tamar",
+            LeaderKind::Tamar,
             "Tamar",
-            "georgia",
+            &[CivilizationKind::Georgia],
             "Glory of the World, Kingdom and Faith: combat-kill faith and double religious city-state envoys",
         ),
         (
-            "frederick_barbarossa",
+            LeaderKind::FrederickBarbarossa,
             "Frederick Barbarossa",
-            "germany",
+            &[CivilizationKind::Germany],
             "Holy Roman Emperor: military policy slot and city-state combat",
         ),
         (
-            "ludwig_ii",
+            LeaderKind::LudwigIi,
             "Ludwig II",
-            "germany",
+            &[CivilizationKind::Germany],
             "Swan King: unfinished wonder culture and early culture-adjacency tourism",
         ),
         (
-            "simon_bolivar",
+            LeaderKind::SimonBolivar,
             "Simon Bolivar",
-            "gran_colombia",
+            &[CivilizationKind::GranColombia],
             "Campana Admirable: Comandante General each era",
         ),
         (
-            "pericles",
+            LeaderKind::Pericles,
             "Pericles",
-            "greece",
+            &[CivilizationKind::Greece],
             "Surrounded by Glory: culture per suzerained city-state",
         ),
         (
-            "gorgo",
+            LeaderKind::Gorgo,
             "Gorgo",
-            "greece",
+            &[CivilizationKind::Greece],
             "Thermopylae: culture from kills and military-policy combat strength",
         ),
         (
-            "matthias_corvinus",
+            LeaderKind::MatthiasCorvinus,
             "Matthias Corvinus",
-            "hungary",
+            &[CivilizationKind::Hungary],
             "Raven King: levy movement/strength/upgrades/envoys and Black Army",
         ),
         (
-            "pachacuti",
+            LeaderKind::Pachacuti,
             "Pachacuti",
-            "inca",
+            &[CivilizationKind::Inca],
             "Qhapaq Nan: mountain domestic-route food and mountain tunnels",
         ),
         (
-            "gandhi",
+            LeaderKind::Gandhi,
             "Gandhi",
-            "india",
+            &[CivilizationKind::India],
             "Satyagraha: faith from peaceful religious civilizations and enemy war weariness",
         ),
         (
-            "chandragupta",
+            LeaderKind::Chandragupta,
             "Chandragupta",
-            "india",
+            &[CivilizationKind::India],
             "Arthashastra: early territorial wars and temporary combat/movement",
         ),
         (
-            "gitarja",
+            LeaderKind::Gitarja,
             "Gitarja",
-            "indonesia",
+            &[CivilizationKind::Indonesia],
             "Exalted Goddess of the Three Worlds: naval faith purchase and religious embarkation; coastal capital faith",
         ),
         (
-            "hojo_tokimune",
+            LeaderKind::HojoTokimune,
             "Hojo Tokimune",
-            "japan",
+            &[CivilizationKind::Japan],
             "Divine Wind: coastal combat, Encampment/Holy Site/Theater production, hurricane effects",
         ),
         (
-            "tokugawa",
+            LeaderKind::Tokugawa,
             "Tokugawa",
-            "japan",
+            &[CivilizationKind::Japan],
             "Bakuhan: domestic trade yields, international penalties, isolation tourism and capital loyalty",
         ),
         (
-            "jayavarman_vii",
+            LeaderKind::JayavarmanVii,
             "Jayavarman VII",
-            "khmer",
+            &[CivilizationKind::Khmer],
             "Monasteries of the King: Holy Site food/housing; river food and culture bombs",
         ),
         (
-            "mvemba_a_nzinga",
+            LeaderKind::MvembaANzinga,
             "Mvemba a Nzinga",
-            "kongo",
+            &[CivilizationKind::Kongo],
             "Religious Convert: religion restrictions, majority religion beliefs and free Apostles",
         ),
         (
-            "nzinga_mbande",
+            LeaderKind::NzingaMbande,
             "Nzinga Mbande",
-            "kongo",
+            &[CivilizationKind::Kongo],
             "Queen of Ndongo and Matamba: home-continent yields and other-continent penalty",
         ),
         (
-            "seondeok",
+            LeaderKind::Seondeok,
             "Seondeok",
-            "korea",
+            &[CivilizationKind::Korea],
             "Hwarang: Governor promotion science/culture",
         ),
         (
-            "sejong",
+            LeaderKind::Sejong,
             "Sejong",
-            "korea",
+            &[CivilizationKind::Korea],
             "Hangul: culture upon first technology of each era",
         ),
         (
-            "alexander",
+            LeaderKind::Alexander,
             "Alexander",
-            "macedon",
+            &[CivilizationKind::Macedon],
             "To the World's End: no war weariness, military science and Hetairoi",
         ),
         (
-            "mansa_musa",
+            LeaderKind::MansaMusa,
             "Mansa Musa",
-            "mali",
+            &[CivilizationKind::Mali],
             "Sahel Merchants: international trade desert gold and Golden Age route capacity",
         ),
         (
-            "sundiata_keita",
+            LeaderKind::SundiataKeita,
             "Sundiata Keita",
-            "mali",
+            &[CivilizationKind::Mali],
             "Sogolon: gold Great Person discounts and writing gold/production",
         ),
         (
-            "kupe",
+            LeaderKind::Kupe,
             "Kupe",
-            "maori",
+            &[CivilizationKind::Maori],
             "Kupe's Voyage: ocean start yields, founding population/Builder/Palace housing and amenities",
         ),
         (
-            "lautaro",
+            LeaderKind::Lautaro,
             "Lautaro",
-            "mapuche",
+            &[CivilizationKind::Mapuche],
             "Swift Hawk: combat-kill loyalty damage and free-city combat bonus",
         ),
         (
-            "lady_six_sky",
+            LeaderKind::LadySixSky,
             "Lady Six Sky",
-            "maya",
+            &[CivilizationKind::Maya],
             "Ix Mutal Ajaw: nearby noncapital yield/combat/Builder bonuses and distant-city penalties",
         ),
         (
-            "genghis_khan",
+            LeaderKind::GenghisKhan,
             "Genghis Khan",
-            "mongolia",
+            &[CivilizationKind::Mongolia],
             "Mongol Horde: cavalry combat strength and capture",
         ),
         (
-            "wilhelmina",
+            LeaderKind::Wilhelmina,
             "Wilhelmina",
-            "netherlands",
+            &[CivilizationKind::Netherlands],
             "Radio Oranje: domestic route loyalty and international route culture",
         ),
         (
-            "harald_hardrada",
+            LeaderKind::HaraldHardrada,
             "Harald Hardrada (Konge)",
-            "norway",
+            &[CivilizationKind::Norway],
             "Thunderbolt of the North: naval melee production, coastal raids and Viking Longship",
         ),
         (
-            "varangian_harald",
+            LeaderKind::VarangianHarald,
             "Harald Hardrada (Varangian)",
-            "norway",
+            &[CivilizationKind::Norway],
             "Varangian Guard: discounted levies and levy-kill yields",
         ),
         (
-            "amanitore",
+            LeaderKind::Amanitore,
             "Amanitore",
-            "nubia",
+            &[CivilizationKind::Nubia],
             "Kandake of Meroe: district production, stronger beside Nubian Pyramid",
         ),
         (
-            "suleiman",
+            LeaderKind::Suleiman,
             "Suleiman (Kanuni)",
-            "ottoman",
+            &[CivilizationKind::Ottoman],
             "Grand Vizier: Ibrahim Governor and Janissary",
         ),
         (
-            "suleiman_muhtesem",
+            LeaderKind::SuleimanMuhtesem,
             "Suleiman (Muhtesem)",
-            "ottoman",
+            &[CivilizationKind::Ottoman],
             "The Magnificent: Golden Age science/culture and non-Golden combat bonus",
         ),
         (
-            "cyrus",
+            LeaderKind::Cyrus,
             "Cyrus",
-            "persia",
+            &[CivilizationKind::Persia],
             "Fall of Babylon: surprise-war movement and occupation rules",
         ),
         (
-            "nader_shah",
+            LeaderKind::NaderShah,
             "Nader Shah",
-            "persia",
+            &[CivilizationKind::Persia],
             "Sword of Persia: full-health combat and conquered-city domestic route yields",
         ),
         (
-            "dido",
+            LeaderKind::Dido,
             "Dido",
-            "phoenicia",
+            &[CivilizationKind::Phoenicia],
             "Founder of Carthage: capital relocation, Government Plaza capacity and Cothon Settlers",
         ),
         (
-            "jadwiga",
+            LeaderKind::Jadwiga,
             "Jadwiga",
-            "poland",
+            &[CivilizationKind::Poland],
             "Lithuanian Union: culture-bomb conversion, Holy Site adjacency and relic yields",
         ),
         (
-            "joao_iii",
+            LeaderKind::JoaoIii,
             "Joao III",
-            "portugal",
+            &[CivilizationKind::Portugal],
             "Porta do Cerco: sight, city-state open borders and meet-civilization trade capacity",
         ),
         (
-            "trajan",
+            LeaderKind::Trajan,
             "Trajan",
-            "rome",
+            &[CivilizationKind::Rome],
             "Trajan's Column: free city-center building when founding",
         ),
         (
-            "julius_caesar",
+            LeaderKind::JuliusCaesar,
             "Julius Caesar",
-            "rome",
+            &[CivilizationKind::Rome],
             "Veni, Vidi, Vici: city/outpost gold, barbarian experience and combat",
         ),
         (
-            "peter",
+            LeaderKind::Peter,
             "Peter",
-            "russia",
+            &[CivilizationKind::Russia],
             "The Grand Embassy: trade science/culture from more advanced civilizations",
         ),
         (
-            "robert_the_bruce",
+            LeaderKind::RobertTheBruce,
             "Robert the Bruce",
-            "scotland",
+            &[CivilizationKind::Scotland],
             "Bannockburn: liberation-war timing and temporary production/movement",
         ),
         (
-            "tomyris",
+            LeaderKind::Tomyris,
             "Tomyris",
-            "scythia",
+            &[CivilizationKind::Scythia],
             "Killer of Cyrus: combat against wounded units and kill healing",
         ),
         (
-            "philip_ii",
+            LeaderKind::PhilipIi,
             "Philip II",
-            "spain",
+            &[CivilizationKind::Spain],
             "El Escorial: Inquisitor charges, inquisition strength and combat against other religions",
         ),
         (
-            "gilgamesh",
+            LeaderKind::Gilgamesh,
             "Gilgamesh",
-            "sumeria",
+            &[CivilizationKind::Sumeria],
             "Adventures of Enkidu: joint war rules, alliance experience and shared pillage rewards",
         ),
         (
-            "kristina",
+            LeaderKind::Kristina,
             "Kristina",
-            "sweden",
+            &[CivilizationKind::Sweden],
             "Minerva of the North: automatic theming and Queen's Bibliotheque",
         ),
         (
-            "ba_trieu",
+            LeaderKind::BaTrieu,
             "Ba Trieu",
-            "vietnam",
+            &[CivilizationKind::Vietnam],
             "Drive Out the Aggressors: feature combat/movement doubled in own territory",
         ),
         (
-            "shaka",
+            LeaderKind::Shaka,
             "Shaka",
-            "zulu",
+            &[CivilizationKind::Zulu],
             "Amabutho: earlier corps/armies and stronger formations",
         ),
-    ] {
+    ];
+    for &(id, name, civs, unsupported) in leaders {
         r.leaders.insert(
-            id.into(),
+            id,
             LeaderDef {
                 name: name.into(),
-                civilizations: civs.split(',').map(str::to_owned).collect(),
+                civilizations: civs.to_vec(),
                 unsupported: vec![unsupported.into()],
                 ..LeaderDef::default()
             },
@@ -829,7 +830,7 @@ pub fn register(r: &mut Ruleset) {
     crate::civilization::traits::install(r);
     // Remove catalog-era blanket gaps now covered by ordinary Spain consumers.
     // Retain concrete public-source/profile uncertainties rather than claiming native parity.
-    if let Some(spain) = r.civilizations.get_mut("spain") {
+    if let Some(spain) = r.civilizations.get_mut(CivilizationKind::Spain) {
         spain.unsupported.retain(|gap| {
             !gap.starts_with("Treasure Fleet:")
                 && !gap.starts_with("Unique unit base statistics and availability")
@@ -847,28 +848,28 @@ fn install_traits(r: &mut Ruleset) {
     use Ability::*;
     for (civ, abilities) in [
         (
-            "china",
+            CivilizationKind::China,
             vec![ResearchBoostPercent {
                 technology: 50,
                 civic: 50,
             }],
         ),
         (
-            "india",
+            CivilizationKind::India,
             vec![UnitCharges {
                 unit: "missionary".into(),
                 extra: 2,
             }],
         ),
         (
-            "persia",
+            CivilizationKind::Persia,
             vec![TradeYields {
                 international: false,
                 yields: y(0, 0, 2, 0, 1, 0),
             }],
         ),
         (
-            "russia",
+            CivilizationKind::Russia,
             vec![
                 FoundingExtraTiles(5),
                 TerrainYields {
@@ -878,7 +879,7 @@ fn install_traits(r: &mut Ruleset) {
             ],
         ),
         (
-            "nubia",
+            CivilizationKind::Nubia,
             vec![UnitClassProduction {
                 class: UnitClass::Ranged,
                 percent: 30,
@@ -889,28 +890,28 @@ fn install_traits(r: &mut Ruleset) {
     }
     for (civ, abilities) in [
         (
-            "gaul",
+            CivilizationKind::Gaul,
             vec![ImprovementYields {
                 improvement: ImprovementKind::Mine,
                 yields: y(0, 0, 0, 0, 1, 0),
             }],
         ),
         (
-            "maya",
+            CivilizationKind::Maya,
             vec![ImprovementYields {
                 improvement: ImprovementKind::Farm,
                 yields: y(0, 0, 1, 0, 0, 0),
             }],
         ),
         (
-            "maori",
+            CivilizationKind::Maori,
             vec![ImprovementYields {
                 improvement: ImprovementKind::FishingBoats,
                 yields: y(1, 0, 0, 0, 0, 0),
             }],
         ),
         (
-            "spain",
+            CivilizationKind::Spain,
             vec![
                 TradeYields {
                     international: false,
@@ -923,7 +924,7 @@ fn install_traits(r: &mut Ruleset) {
             ],
         ),
         (
-            "ottoman",
+            CivilizationKind::Ottoman,
             vec![UnitClassProduction {
                 class: UnitClass::Siege,
                 percent: 50,
@@ -934,61 +935,61 @@ fn install_traits(r: &mut Ruleset) {
     }
     for (leader, abilities) in [
         (
-            "qin_shi_huang",
+            LeaderKind::QinShiHuang,
             vec![UnitCharges {
                 unit: "builder".into(),
                 extra: 1,
             }],
         ),
         (
-            "trajan",
+            LeaderKind::Trajan,
             vec![FoundingBuilding {
                 building: BuildingKind::Monument,
                 capital_only: false,
             }],
         ),
         (
-            "gorgo",
+            LeaderKind::Gorgo,
             vec![KillYields {
                 per_strength: y(0, 0, 0, 0, 50, 0),
             }],
         ),
         (
-            "tamar",
+            LeaderKind::Tamar,
             vec![KillYields {
                 per_strength: y(0, 0, 0, 0, 0, 50),
             }],
         ),
         (
-            "cleopatra",
+            LeaderKind::Cleopatra,
             vec![TradeYields {
                 international: true,
                 yields: y(0, 0, 4, 0, 0, 0),
             }],
         ),
         (
-            "wilhelmina",
+            LeaderKind::Wilhelmina,
             vec![TradeYields {
                 international: true,
                 yields: y(0, 0, 0, 0, 2, 0),
             }],
         ),
         (
-            "harald_hardrada",
+            LeaderKind::HaraldHardrada,
             vec![UnitClassProduction {
                 class: UnitClass::NavalMelee,
                 percent: 50,
             }],
         ),
         (
-            "amanitore",
+            LeaderKind::Amanitore,
             vec![DistrictProduction {
                 district: None,
                 percent: 20,
             }],
         ),
         (
-            "hojo_tokimune",
+            LeaderKind::HojoTokimune,
             vec![
                 DistrictProduction {
                     district: Some(DistrictKind::Encampment),
@@ -1010,7 +1011,7 @@ fn install_traits(r: &mut Ruleset) {
     // This is the official unconditional +1 movement portion; promotion behavior
     // is explicitly unsupported, rather than approximated as a second bonus.
     r.civilizations
-        .get_mut("gran_colombia")
+        .get_mut(CivilizationKind::GranColombia)
         .unwrap()
         .modifiers
         .push(Modifier {
@@ -1018,58 +1019,62 @@ fn install_traits(r: &mut Ruleset) {
             condition: Condition::Always,
             effect: Effect::Movement(1),
         });
-    r.leaders.get_mut("genghis_khan").unwrap().modifiers.extend(
-        ["light_cavalry", "heavy_cavalry"]
-            .into_iter()
-            .map(|class| Modifier {
-                target: Target::Unit,
-                condition: Condition::UnitClass(class.into()),
-                effect: Effect::CombatStrength(3),
-            }),
-    );
+    r.leaders
+        .get_mut(LeaderKind::GenghisKhan)
+        .unwrap()
+        .modifiers
+        .extend(
+            ["light_cavalry", "heavy_cavalry"]
+                .into_iter()
+                .map(|class| Modifier {
+                    target: Target::Unit,
+                    condition: Condition::UnitClass(class.into()),
+                    effect: Effect::CombatStrength(3),
+                }),
+        );
     for (id, gap) in [
         (
-            "china",
+            CivilizationKind::China,
             "Dynastic Cycle: wonder completion Eureka/Inspirations unsupported",
         ),
         (
-            "india",
+            CivilizationKind::India,
             "Dharma uses simulator follower allocation and trade pressure. Warrior Monk purchases require a city majority.",
         ),
         (
-            "persia",
+            CivilizationKind::Persia,
             "Satrapies: additional route capacity and road upgrades unsupported",
         ),
         (
-            "russia",
+            CivilizationKind::Russia,
             "Mother Russia: Blizzard immunity/enemy damage unsupported; founding tile selection uses simulator ordering",
         ),
         (
-            "nubia",
+            CivilizationKind::Nubia,
             "Ta-Seti: ranged experience and resource-specific mine yields unsupported",
         ),
         (
-            "gran_colombia",
+            CivilizationKind::GranColombia,
             "Ejercito Patriota: promotions without ending movement unsupported",
         ),
         (
-            "gaul",
+            CivilizationKind::Gaul,
             "Hallstatt Culture: mine culture bombs, adjacency changes and district placement restrictions unsupported",
         ),
         (
-            "maya",
+            CivilizationKind::Maya,
             "Mayab: farm housing/Observatory production, luxury amenities and freshwater/coast housing changes unsupported",
         ),
         (
-            "maori",
+            CivilizationKind::Maori,
             "Mana: starting technologies/ocean access and embarked movement use bounded simulator rules; unimproved feature production/scaling, resource harvest prohibition and Great Writer exclusion implemented",
         ),
         (
-            "spain",
+            CivilizationKind::Spain,
             "Treasure Fleet uses simulator trade/formation/founding kernels; native equivalence is not claimed",
         ),
         (
-            "ottoman",
+            CivilizationKind::Ottoman,
             "Great Turkish Bombard: siege strength and conquest population/amenity/loyalty effects unsupported",
         ),
     ] {
@@ -1077,39 +1082,39 @@ fn install_traits(r: &mut Ruleset) {
     }
     for (id, gap) in [
         (
-            "qin_shi_huang",
+            LeaderKind::QinShiHuang,
             "The First Emperor: Builder wonder-rush action unsupported",
         ),
         (
-            "gorgo",
+            LeaderKind::Gorgo,
             "Thermopylae: combat strength per military policy unsupported",
         ),
         (
-            "tamar",
+            LeaderKind::Tamar,
             "Glory of the World, Kingdom and Faith: double envoys for religious city-states unsupported",
         ),
         (
-            "cleopatra",
+            LeaderKind::Cleopatra,
             "Mediterranean's Bride: alliance points unsupported",
         ),
         (
-            "wilhelmina",
+            LeaderKind::Wilhelmina,
             "Radio Oranje: domestic route loyalty unsupported",
         ),
         (
-            "harald_hardrada",
+            LeaderKind::HaraldHardrada,
             "Thunderbolt of the North: coastal raids, pillage science/culture and Longship special abilities unsupported",
         ),
         (
-            "amanitore",
+            LeaderKind::Amanitore,
             "Kandake of Meroe: additional district production beside City Center-adjacent Nubian Pyramid unsupported",
         ),
         (
-            "hojo_tokimune",
+            LeaderKind::HojoTokimune,
             "Divine Wind: coastal combat and Hurricane immunity/damage unsupported",
         ),
         (
-            "genghis_khan",
+            LeaderKind::GenghisKhan,
             "Mongol Horde: cavalry capture and ranged cavalry Keshig strength bonus unsupported",
         ),
     ] {
@@ -1117,16 +1122,23 @@ fn install_traits(r: &mut Ruleset) {
     }
     // Only these traits are fully covered by the bounded operation itself. Other
     // entries retain the original full trait text as an explicit coverage gap.
-    r.leaders.get_mut("trajan").unwrap().unsupported=vec!["Free founding building is fixed to Monument (ancient-start profile only); later starting eras unsupported".into()];
+    r.leaders.get_mut(LeaderKind::Trajan).unwrap().unsupported=vec!["Free founding building is fixed to Monument (ancient-start profile only); later starting eras unsupported".into()];
 }
-fn unique(r: &mut Ruleset, id: &str, kind: ContentKind, civ: &str, leader: &str, base: &str) {
+fn unique(
+    r: &mut Ruleset,
+    id: &str,
+    kind: ContentKind,
+    civ: Option<CivilizationKind>,
+    leader: Option<LeaderKind>,
+    base: &str,
+) {
     r.unique_content.items.insert(
         id.into(),
         UniqueContent {
             kind,
             constructible: true,
-            civilization: opt(civ),
-            leader: opt(leader),
+            civilization: civ,
+            leader,
             replaces: opt(base),
         },
     );
@@ -1178,8 +1190,8 @@ fn install_units(r: &mut Ruleset) {
         (
             "p51_mustang",
             "P-51 Mustang",
-            "america",
-            "",
+            Some(CivilizationKind::America),
+            None,
             "fighter",
             520,
             5,
@@ -1192,8 +1204,8 @@ fn install_units(r: &mut Ruleset) {
         (
             "rough_rider",
             "Rough Rider",
-            "",
-            "rough_rider_teddy",
+            None,
+            Some(LeaderKind::RoughRiderTeddy),
             "cuirassier",
             385,
             5,
@@ -1204,13 +1216,24 @@ fn install_units(r: &mut Ruleset) {
             "",
         ),
         (
-            "mamluk", "Mamluk", "arabia", "", "knight", 180, 4, 50, 0, 0, "stirrups", "",
+            "mamluk",
+            "Mamluk",
+            Some(CivilizationKind::Arabia),
+            None,
+            "knight",
+            180,
+            4,
+            50,
+            0,
+            0,
+            "stirrups",
+            "",
         ),
         (
             "digger",
             "Digger",
-            "australia",
-            "",
+            Some(CivilizationKind::Australia),
+            None,
             "infantry",
             430,
             2,
@@ -1223,8 +1246,8 @@ fn install_units(r: &mut Ruleset) {
         (
             "eagle_warrior",
             "Eagle Warrior",
-            "aztec",
-            "",
+            Some(CivilizationKind::Aztec),
+            None,
             "warrior",
             65,
             2,
@@ -1237,8 +1260,8 @@ fn install_units(r: &mut Ruleset) {
         (
             "sabum_kibittum",
             "Sabum Kibittum",
-            "babylon",
-            "",
+            Some(CivilizationKind::Babylon),
+            None,
             "warrior",
             35,
             3,
@@ -1251,8 +1274,8 @@ fn install_units(r: &mut Ruleset) {
         (
             "minas_geraes",
             "Minas Geraes",
-            "brazil",
-            "",
+            Some(CivilizationKind::Brazil),
+            None,
             "battleship",
             430,
             5,
@@ -1265,8 +1288,8 @@ fn install_units(r: &mut Ruleset) {
         (
             "dromon",
             "Dromon",
-            "byzantium",
-            "",
+            Some(CivilizationKind::Byzantium),
+            None,
             "quadrireme",
             120,
             3,
@@ -1279,8 +1302,8 @@ fn install_units(r: &mut Ruleset) {
         (
             "tagma",
             "Tagma",
-            "",
-            "basil_ii",
+            None,
+            Some(LeaderKind::BasilIi),
             "knight",
             220,
             4,
@@ -1293,8 +1316,8 @@ fn install_units(r: &mut Ruleset) {
         (
             "mountie",
             "Mountie",
-            "canada",
-            "",
+            Some(CivilizationKind::Canada),
+            None,
             "cavalry",
             290,
             5,
@@ -1307,8 +1330,8 @@ fn install_units(r: &mut Ruleset) {
         (
             "crouching_tiger",
             "Crouching Tiger",
-            "china",
-            "",
+            Some(CivilizationKind::China),
+            None,
             "crossbowman",
             140,
             2,
@@ -1321,8 +1344,8 @@ fn install_units(r: &mut Ruleset) {
         (
             "okihtcitaw",
             "Okihtcitaw",
-            "cree",
-            "",
+            Some(CivilizationKind::Cree),
+            None,
             "scout",
             40,
             3,
@@ -1335,8 +1358,8 @@ fn install_units(r: &mut Ruleset) {
         (
             "maryannu_chariot_archer",
             "Maryannu Chariot Archer",
-            "egypt",
-            "",
+            Some(CivilizationKind::Egypt),
+            None,
             "heavy_chariot",
             90,
             2,
@@ -1349,8 +1372,8 @@ fn install_units(r: &mut Ruleset) {
         (
             "sea_dog",
             "Sea Dog",
-            "england",
-            "",
+            Some(CivilizationKind::England),
+            None,
             "privateer",
             280,
             4,
@@ -1363,8 +1386,8 @@ fn install_units(r: &mut Ruleset) {
         (
             "redcoat",
             "Redcoat",
-            "",
-            "victoria",
+            None,
+            Some(LeaderKind::Victoria),
             "line_infantry",
             360,
             2,
@@ -1377,8 +1400,8 @@ fn install_units(r: &mut Ruleset) {
         (
             "oromo_cavalry",
             "Oromo Cavalry",
-            "ethiopia",
-            "",
+            Some(CivilizationKind::Ethiopia),
+            None,
             "courser",
             200,
             5,
@@ -1391,8 +1414,8 @@ fn install_units(r: &mut Ruleset) {
         (
             "garde_imperiale",
             "Garde Imperiale",
-            "france",
-            "",
+            Some(CivilizationKind::France),
+            None,
             "line_infantry",
             360,
             2,
@@ -1403,13 +1426,24 @@ fn install_units(r: &mut Ruleset) {
             "",
         ),
         (
-            "gaesatae", "Gaesatae", "gaul", "", "warrior", 60, 2, 20, 0, 0, "", "",
+            "gaesatae",
+            "Gaesatae",
+            Some(CivilizationKind::Gaul),
+            None,
+            "warrior",
+            60,
+            2,
+            20,
+            0,
+            0,
+            "",
+            "",
         ),
         (
             "khevsur",
             "Khevsur",
-            "georgia",
-            "",
+            Some(CivilizationKind::Georgia),
+            None,
             "man_at_arms",
             160,
             2,
@@ -1422,8 +1456,8 @@ fn install_units(r: &mut Ruleset) {
         (
             "u_boat",
             "U-Boat",
-            "germany",
-            "",
+            Some(CivilizationKind::Germany),
+            None,
             "submarine",
             430,
             3,
@@ -1436,8 +1470,8 @@ fn install_units(r: &mut Ruleset) {
         (
             "llanero",
             "Llanero",
-            "gran_colombia",
-            "",
+            Some(CivilizationKind::GranColombia),
+            None,
             "cavalry",
             330,
             5,
@@ -1450,8 +1484,8 @@ fn install_units(r: &mut Ruleset) {
         (
             "hoplite",
             "Hoplite",
-            "greece",
-            "",
+            Some(CivilizationKind::Greece),
+            None,
             "spearman",
             65,
             2,
@@ -1464,8 +1498,8 @@ fn install_units(r: &mut Ruleset) {
         (
             "black_army",
             "Black Army",
-            "",
-            "matthias_corvinus",
+            None,
+            Some(LeaderKind::MatthiasCorvinus),
             "courser",
             205,
             5,
@@ -1478,8 +1512,8 @@ fn install_units(r: &mut Ruleset) {
         (
             "huszar",
             "Huszar",
-            "hungary",
-            "",
+            Some(CivilizationKind::Hungary),
+            None,
             "cavalry",
             335,
             5,
@@ -1492,8 +1526,8 @@ fn install_units(r: &mut Ruleset) {
         (
             "warakaq",
             "Warak'aq",
-            "inca",
-            "",
+            Some(CivilizationKind::Inca),
+            None,
             "skirmisher",
             165,
             3,
@@ -1506,8 +1540,8 @@ fn install_units(r: &mut Ruleset) {
         (
             "varu",
             "Varu",
-            "india",
-            "",
+            Some(CivilizationKind::India),
+            None,
             "horseman",
             120,
             2,
@@ -1520,8 +1554,8 @@ fn install_units(r: &mut Ruleset) {
         (
             "jong",
             "Jong",
-            "indonesia",
-            "",
+            Some(CivilizationKind::Indonesia),
+            None,
             "frigate",
             300,
             5,
@@ -1534,8 +1568,8 @@ fn install_units(r: &mut Ruleset) {
         (
             "samurai",
             "Samurai",
-            "japan",
-            "",
+            Some(CivilizationKind::Japan),
+            None,
             "man_at_arms",
             160,
             2,
@@ -1548,8 +1582,8 @@ fn install_units(r: &mut Ruleset) {
         (
             "domrey",
             "Domrey",
-            "khmer",
-            "",
+            Some(CivilizationKind::Khmer),
+            None,
             "trebuchet",
             200,
             2,
@@ -1562,8 +1596,8 @@ fn install_units(r: &mut Ruleset) {
         (
             "ngao_mbeba",
             "Ngao Mbeba",
-            "kongo",
-            "",
+            Some(CivilizationKind::Kongo),
+            None,
             "swordsman",
             110,
             2,
@@ -1576,8 +1610,8 @@ fn install_units(r: &mut Ruleset) {
         (
             "hwacha",
             "Hwacha",
-            "korea",
-            "",
+            Some(CivilizationKind::Korea),
+            None,
             "field_cannon",
             250,
             2,
@@ -1590,8 +1624,8 @@ fn install_units(r: &mut Ruleset) {
         (
             "hetairoi",
             "Hetairoi",
-            "",
-            "alexander",
+            None,
+            Some(LeaderKind::Alexander),
             "horseman",
             100,
             4,
@@ -1604,8 +1638,8 @@ fn install_units(r: &mut Ruleset) {
         (
             "hypaspist",
             "Hypaspist",
-            "macedon",
-            "",
+            Some(CivilizationKind::Macedon),
+            None,
             "swordsman",
             100,
             2,
@@ -1618,8 +1652,8 @@ fn install_units(r: &mut Ruleset) {
         (
             "mandekalu_cavalry",
             "Mandekalu Cavalry",
-            "mali",
-            "",
+            Some(CivilizationKind::Mali),
+            None,
             "knight",
             220,
             4,
@@ -1632,8 +1666,8 @@ fn install_units(r: &mut Ruleset) {
         (
             "toa",
             "Toa",
-            "maori",
-            "",
+            Some(CivilizationKind::Maori),
+            None,
             "swordsman",
             120,
             2,
@@ -1646,8 +1680,8 @@ fn install_units(r: &mut Ruleset) {
         (
             "malon_raider",
             "Malon Raider",
-            "mapuche",
-            "",
+            Some(CivilizationKind::Mapuche),
+            None,
             "cavalry",
             250,
             4,
@@ -1658,13 +1692,24 @@ fn install_units(r: &mut Ruleset) {
             "",
         ),
         (
-            "hulche", "Hul'che", "maya", "", "archer", 60, 2, 15, 28, 2, "archery", "",
+            "hulche",
+            "Hul'che",
+            Some(CivilizationKind::Maya),
+            None,
+            "archer",
+            60,
+            2,
+            15,
+            28,
+            2,
+            "archery",
+            "",
         ),
         (
             "keshig",
             "Keshig",
-            "mongolia",
-            "",
+            Some(CivilizationKind::Mongolia),
+            None,
             "crossbowman",
             180,
             4,
@@ -1677,8 +1722,8 @@ fn install_units(r: &mut Ruleset) {
         (
             "de_zeven_provincien",
             "De Zeven Provincien",
-            "netherlands",
-            "",
+            Some(CivilizationKind::Netherlands),
+            None,
             "frigate",
             280,
             4,
@@ -1691,8 +1736,8 @@ fn install_units(r: &mut Ruleset) {
         (
             "berserker",
             "Berserker",
-            "norway",
-            "",
+            Some(CivilizationKind::Norway),
+            None,
             "man_at_arms",
             160,
             2,
@@ -1705,8 +1750,8 @@ fn install_units(r: &mut Ruleset) {
         (
             "viking_longship",
             "Viking Longship",
-            "",
-            "harald_hardrada",
+            None,
+            Some(LeaderKind::HaraldHardrada),
             "galley",
             65,
             3,
@@ -1719,8 +1764,8 @@ fn install_units(r: &mut Ruleset) {
         (
             "pitati_archer",
             "Pitati Archer",
-            "nubia",
-            "",
+            Some(CivilizationKind::Nubia),
+            None,
             "archer",
             70,
             3,
@@ -1733,8 +1778,8 @@ fn install_units(r: &mut Ruleset) {
         (
             "janissary",
             "Janissary",
-            "",
-            "suleiman",
+            None,
+            Some(LeaderKind::Suleiman),
             "musketman",
             120,
             2,
@@ -1747,8 +1792,8 @@ fn install_units(r: &mut Ruleset) {
         (
             "barbary_corsair",
             "Barbary Corsair",
-            "ottoman",
-            "",
+            Some(CivilizationKind::Ottoman),
+            None,
             "privateer",
             240,
             4,
@@ -1761,8 +1806,8 @@ fn install_units(r: &mut Ruleset) {
         (
             "immortal",
             "Immortal",
-            "persia",
-            "",
+            Some(CivilizationKind::Persia),
+            None,
             "swordsman",
             100,
             2,
@@ -1775,8 +1820,8 @@ fn install_units(r: &mut Ruleset) {
         (
             "bireme",
             "Bireme",
-            "phoenicia",
-            "",
+            Some(CivilizationKind::Phoenicia),
+            None,
             "galley",
             65,
             4,
@@ -1789,8 +1834,8 @@ fn install_units(r: &mut Ruleset) {
         (
             "winged_hussar",
             "Winged Hussar",
-            "poland",
-            "",
+            Some(CivilizationKind::Poland),
+            None,
             "cuirassier",
             330,
             4,
@@ -1803,8 +1848,8 @@ fn install_units(r: &mut Ruleset) {
         (
             "nau",
             "Nau",
-            "portugal",
-            "",
+            Some(CivilizationKind::Portugal),
+            None,
             "caravel",
             240,
             4,
@@ -1817,8 +1862,8 @@ fn install_units(r: &mut Ruleset) {
         (
             "legion",
             "Legion",
-            "rome",
-            "",
+            Some(CivilizationKind::Rome),
+            None,
             "swordsman",
             110,
             2,
@@ -1831,8 +1876,8 @@ fn install_units(r: &mut Ruleset) {
         (
             "cossack",
             "Cossack",
-            "russia",
-            "",
+            Some(CivilizationKind::Russia),
+            None,
             "cavalry",
             340,
             5,
@@ -1845,8 +1890,8 @@ fn install_units(r: &mut Ruleset) {
         (
             "highlander",
             "Highlander",
-            "scotland",
-            "",
+            Some(CivilizationKind::Scotland),
+            None,
             "ranger",
             380,
             3,
@@ -1859,8 +1904,8 @@ fn install_units(r: &mut Ruleset) {
         (
             "saka_horse_archer",
             "Saka Horse Archer",
-            "scythia",
-            "",
+            Some(CivilizationKind::Scythia),
+            None,
             "archer",
             100,
             4,
@@ -1873,8 +1918,8 @@ fn install_units(r: &mut Ruleset) {
         (
             "conquistador",
             "Conquistador",
-            "spain",
-            "",
+            Some(CivilizationKind::Spain),
+            None,
             "musketman",
             250,
             2,
@@ -1887,8 +1932,8 @@ fn install_units(r: &mut Ruleset) {
         (
             "war_cart",
             "War-Cart",
-            "sumeria",
-            "",
+            Some(CivilizationKind::Sumeria),
+            None,
             "heavy_chariot",
             55,
             3,
@@ -1901,8 +1946,8 @@ fn install_units(r: &mut Ruleset) {
         (
             "carolean",
             "Carolean",
-            "sweden",
-            "",
+            Some(CivilizationKind::Sweden),
+            None,
             "pike_and_shot",
             250,
             3,
@@ -1915,8 +1960,8 @@ fn install_units(r: &mut Ruleset) {
         (
             "voi_chien",
             "Voi Chien",
-            "vietnam",
-            "",
+            Some(CivilizationKind::Vietnam),
+            None,
             "crossbowman",
             200,
             3,
@@ -1929,8 +1974,8 @@ fn install_units(r: &mut Ruleset) {
         (
             "impi",
             "Impi",
-            "zulu",
-            "",
+            Some(CivilizationKind::Zulu),
+            None,
             "pikeman",
             125,
             2,
@@ -2078,14 +2123,14 @@ fn install_units(r: &mut Ruleset) {
         r.units.insert(id.into(), d);
         unique(r, id, ContentKind::Unit, civ, leader, replacement);
         let owner_gap = "Unique unit base statistics and availability are modeled; special promotions, triggered abilities, exact resource costs and upgrade exceptions are unsupported";
-        if !civ.is_empty() {
+        if let Some(civ) = civ {
             let gaps = &mut r.civilizations.get_mut(civ).unwrap().unsupported;
             if !gaps.iter().any(|g| g == owner_gap) {
                 gaps.push(owner_gap.into());
             }
         } else {
             r.leaders
-                .get_mut(leader)
+                .get_mut(leader.expect("unique unit owner"))
                 .unwrap()
                 .unsupported
                 .push(owner_gap.into());
@@ -2114,7 +2159,7 @@ fn install_infrastructure(r: &mut Ruleset) {
         (
             BuildingKind::FilmStudio,
             "Film Studio",
-            "america",
+            CivilizationKind::America,
             BuildingKind::BroadcastCenter,
             440,
             "radio",
@@ -2131,7 +2176,7 @@ fn install_infrastructure(r: &mut Ruleset) {
         (
             BuildingKind::NavigationSchool,
             "Navigation School",
-            "portugal",
+            CivilizationKind::Portugal,
             BuildingKind::University,
             250,
             "education",
@@ -2148,7 +2193,7 @@ fn install_infrastructure(r: &mut Ruleset) {
         (
             BuildingKind::Madrasa,
             "Madrasa",
-            "arabia",
+            CivilizationKind::Arabia,
             BuildingKind::University,
             250,
             "",
@@ -2165,7 +2210,7 @@ fn install_infrastructure(r: &mut Ruleset) {
         (
             BuildingKind::Tlachtli,
             "Tlachtli",
-            "aztec",
+            CivilizationKind::Aztec,
             BuildingKind::Arena,
             135,
             "",
@@ -2182,7 +2227,7 @@ fn install_infrastructure(r: &mut Ruleset) {
         (
             BuildingKind::Palgum,
             "Palgum",
-            "babylon",
+            CivilizationKind::Babylon,
             BuildingKind::WaterMill,
             80,
             "irrigation",
@@ -2199,7 +2244,7 @@ fn install_infrastructure(r: &mut Ruleset) {
         (
             BuildingKind::Tsikhe,
             "Tsikhe",
-            "georgia",
+            CivilizationKind::Georgia,
             BuildingKind::RenaissanceWalls,
             260,
             "siege_tactics",
@@ -2216,7 +2261,7 @@ fn install_infrastructure(r: &mut Ruleset) {
         (
             BuildingKind::ThermalBath,
             "Thermal Bath",
-            "hungary",
+            CivilizationKind::Hungary,
             BuildingKind::Zoo,
             360,
             "",
@@ -2233,7 +2278,7 @@ fn install_infrastructure(r: &mut Ruleset) {
         (
             BuildingKind::ElectronicsFactory,
             "Electronics Factory",
-            "japan",
+            CivilizationKind::Japan,
             BuildingKind::Factory,
             330,
             "industrialization",
@@ -2250,7 +2295,7 @@ fn install_infrastructure(r: &mut Ruleset) {
         (
             BuildingKind::Prasat,
             "Prasat",
-            "khmer",
+            CivilizationKind::Khmer,
             BuildingKind::Temple,
             120,
             "",
@@ -2267,7 +2312,7 @@ fn install_infrastructure(r: &mut Ruleset) {
         (
             BuildingKind::Marae,
             "Marae",
-            "maori",
+            CivilizationKind::Maori,
             BuildingKind::Amphitheater,
             150,
             "",
@@ -2284,7 +2329,7 @@ fn install_infrastructure(r: &mut Ruleset) {
         (
             BuildingKind::Ordu,
             "Ordu",
-            "mongolia",
+            CivilizationKind::Mongolia,
             BuildingKind::Stable,
             120,
             "horseback_riding",
@@ -2301,7 +2346,7 @@ fn install_infrastructure(r: &mut Ruleset) {
         (
             BuildingKind::StaveChurch,
             "Stave Church",
-            "norway",
+            CivilizationKind::Norway,
             BuildingKind::Temple,
             120,
             "",
@@ -2318,7 +2363,7 @@ fn install_infrastructure(r: &mut Ruleset) {
         (
             BuildingKind::GrandBazaar,
             "Grand Bazaar",
-            "ottoman",
+            CivilizationKind::Ottoman,
             BuildingKind::Bank,
             220,
             "banking",
@@ -2335,7 +2380,7 @@ fn install_infrastructure(r: &mut Ruleset) {
         (
             BuildingKind::Sukiennice,
             "Sukiennice",
-            "poland",
+            CivilizationKind::Poland,
             BuildingKind::Market,
             120,
             "currency",
@@ -2352,7 +2397,7 @@ fn install_infrastructure(r: &mut Ruleset) {
         (
             BuildingKind::BasilikoiPaides,
             "Basilikoi Paides",
-            "macedon",
+            CivilizationKind::Macedon,
             BuildingKind::Barracks,
             90,
             "bronze_working",
@@ -2397,7 +2442,7 @@ fn install_infrastructure(r: &mut Ruleset) {
             id,
             crate::civilization::UniqueBuilding {
                 constructible: true,
-                civilization: opt(civ),
+                civilization: Some(civ),
                 leader: None,
                 replaces: Some(base),
             },
@@ -2409,7 +2454,7 @@ fn install_infrastructure(r: &mut Ruleset) {
         (
             DistrictKind::StreetCarnival,
             "Street Carnival",
-            "brazil",
+            CivilizationKind::Brazil,
             DistrictKind::EntertainmentComplex,
             27,
             "",
@@ -2420,7 +2465,7 @@ fn install_infrastructure(r: &mut Ruleset) {
         (
             DistrictKind::Copacabana,
             "Copacabana",
-            "brazil",
+            CivilizationKind::Brazil,
             DistrictKind::WaterPark,
             27,
             "",
@@ -2431,7 +2476,7 @@ fn install_infrastructure(r: &mut Ruleset) {
         (
             DistrictKind::Hippodrome,
             "Hippodrome",
-            "byzantium",
+            CivilizationKind::Byzantium,
             DistrictKind::EntertainmentComplex,
             27,
             "",
@@ -2442,7 +2487,7 @@ fn install_infrastructure(r: &mut Ruleset) {
         (
             DistrictKind::RoyalNavyDockyard,
             "Royal Navy Dockyard",
-            "england",
+            CivilizationKind::England,
             DistrictKind::Harbor,
             27,
             "celestial_navigation",
@@ -2453,7 +2498,7 @@ fn install_infrastructure(r: &mut Ruleset) {
         (
             DistrictKind::Oppidum,
             "Oppidum",
-            "gaul",
+            CivilizationKind::Gaul,
             DistrictKind::IndustrialZone,
             27,
             "iron_working",
@@ -2464,7 +2509,7 @@ fn install_infrastructure(r: &mut Ruleset) {
         (
             DistrictKind::Hansa,
             "Hansa",
-            "germany",
+            CivilizationKind::Germany,
             DistrictKind::IndustrialZone,
             27,
             "apprenticeship",
@@ -2475,7 +2520,7 @@ fn install_infrastructure(r: &mut Ruleset) {
         (
             DistrictKind::Acropolis,
             "Acropolis",
-            "greece",
+            CivilizationKind::Greece,
             DistrictKind::TheaterSquare,
             27,
             "",
@@ -2486,7 +2531,7 @@ fn install_infrastructure(r: &mut Ruleset) {
         (
             DistrictKind::Mbanza,
             "Mbanza",
-            "kongo",
+            CivilizationKind::Kongo,
             DistrictKind::Neighborhood,
             54,
             "",
@@ -2497,7 +2542,7 @@ fn install_infrastructure(r: &mut Ruleset) {
         (
             DistrictKind::Seowon,
             "Seowon",
-            "korea",
+            CivilizationKind::Korea,
             DistrictKind::Campus,
             27,
             "writing",
@@ -2508,7 +2553,7 @@ fn install_infrastructure(r: &mut Ruleset) {
         (
             DistrictKind::Suguba,
             "Suguba",
-            "mali",
+            CivilizationKind::Mali,
             DistrictKind::CommercialHub,
             27,
             "currency",
@@ -2519,7 +2564,7 @@ fn install_infrastructure(r: &mut Ruleset) {
         (
             DistrictKind::Observatory,
             "Observatory",
-            "maya",
+            CivilizationKind::Maya,
             DistrictKind::Campus,
             27,
             "writing",
@@ -2530,7 +2575,7 @@ fn install_infrastructure(r: &mut Ruleset) {
         (
             DistrictKind::Cothon,
             "Cothon",
-            "phoenicia",
+            CivilizationKind::Phoenicia,
             DistrictKind::Harbor,
             27,
             "celestial_navigation",
@@ -2541,7 +2586,7 @@ fn install_infrastructure(r: &mut Ruleset) {
         (
             DistrictKind::Bath,
             "Bath",
-            "rome",
+            CivilizationKind::Rome,
             DistrictKind::Aqueduct,
             18,
             "engineering",
@@ -2552,7 +2597,7 @@ fn install_infrastructure(r: &mut Ruleset) {
         (
             DistrictKind::Lavra,
             "Lavra",
-            "russia",
+            CivilizationKind::Russia,
             DistrictKind::HolySite,
             27,
             "astrology",
@@ -2563,7 +2608,7 @@ fn install_infrastructure(r: &mut Ruleset) {
         (
             DistrictKind::Thanh,
             "Thanh",
-            "vietnam",
+            CivilizationKind::Vietnam,
             DistrictKind::Encampment,
             27,
             "bronze_working",
@@ -2574,7 +2619,7 @@ fn install_infrastructure(r: &mut Ruleset) {
         (
             DistrictKind::Ikanda,
             "Ikanda",
-            "zulu",
+            CivilizationKind::Zulu,
             DistrictKind::Encampment,
             27,
             "bronze_working",
@@ -2629,7 +2674,7 @@ fn install_infrastructure(r: &mut Ruleset) {
             id,
             UniqueDistrict {
                 constructible: true,
-                civilization: opt(civ),
+                civilization: Some(civ),
                 leader: None,
                 replaces: Some(base),
             },
@@ -2654,7 +2699,7 @@ fn install_infrastructure(r: &mut Ruleset) {
         (
             ImprovementKind::Hacienda,
             "Hacienda",
-            "gran_colombia",
+            CivilizationKind::GranColombia,
             "",
             "mercantilism",
             0,
@@ -2670,7 +2715,7 @@ fn install_infrastructure(r: &mut Ruleset) {
         (
             ImprovementKind::OutbackStation,
             "Outback Station",
-            "australia",
+            CivilizationKind::Australia,
             "",
             "guilds",
             1,
@@ -2686,7 +2731,7 @@ fn install_infrastructure(r: &mut Ruleset) {
         (
             ImprovementKind::IceHockeyRink,
             "Ice Hockey Rink",
-            "canada",
+            CivilizationKind::Canada,
             "",
             "colonialism",
             0,
@@ -2702,7 +2747,7 @@ fn install_infrastructure(r: &mut Ruleset) {
         (
             ImprovementKind::GreatWall,
             "Great Wall",
-            "china",
+            CivilizationKind::China,
             "masonry",
             "",
             0,
@@ -2718,7 +2763,7 @@ fn install_infrastructure(r: &mut Ruleset) {
         (
             ImprovementKind::Mekewap,
             "Mekewap",
-            "cree",
+            CivilizationKind::Cree,
             "pottery",
             "",
             0,
@@ -2734,7 +2779,7 @@ fn install_infrastructure(r: &mut Ruleset) {
         (
             ImprovementKind::Sphinx,
             "Sphinx",
-            "egypt",
+            CivilizationKind::Egypt,
             "",
             "craftsmanship",
             0,
@@ -2750,7 +2795,7 @@ fn install_infrastructure(r: &mut Ruleset) {
         (
             ImprovementKind::RockHewnChurch,
             "Rock-Hewn Church",
-            "ethiopia",
+            CivilizationKind::Ethiopia,
             "",
             "drama_and_poetry",
             0,
@@ -2766,7 +2811,7 @@ fn install_infrastructure(r: &mut Ruleset) {
         (
             ImprovementKind::Chateau,
             "Chateau",
-            "france",
+            CivilizationKind::France,
             "",
             "humanism",
             0,
@@ -2782,7 +2827,7 @@ fn install_infrastructure(r: &mut Ruleset) {
         (
             ImprovementKind::TerraceFarm,
             "Terrace Farm",
-            "inca",
+            CivilizationKind::Inca,
             "",
             "",
             1,
@@ -2798,7 +2843,7 @@ fn install_infrastructure(r: &mut Ruleset) {
         (
             ImprovementKind::Stepwell,
             "Stepwell",
-            "india",
+            CivilizationKind::India,
             "irrigation",
             "",
             1,
@@ -2814,7 +2859,7 @@ fn install_infrastructure(r: &mut Ruleset) {
         (
             ImprovementKind::Kampung,
             "Kampung",
-            "indonesia",
+            CivilizationKind::Indonesia,
             "shipbuilding",
             "",
             0,
@@ -2830,7 +2875,7 @@ fn install_infrastructure(r: &mut Ruleset) {
         (
             ImprovementKind::Chemamull,
             "Chemamull",
-            "mapuche",
+            CivilizationKind::Mapuche,
             "",
             "craftsmanship",
             0,
@@ -2846,7 +2891,7 @@ fn install_infrastructure(r: &mut Ruleset) {
         (
             ImprovementKind::Polder,
             "Polder",
-            "netherlands",
+            CivilizationKind::Netherlands,
             "",
             "guilds",
             1,
@@ -2862,7 +2907,7 @@ fn install_infrastructure(r: &mut Ruleset) {
         (
             ImprovementKind::NubianPyramid,
             "Nubian Pyramid",
-            "nubia",
+            CivilizationKind::Nubia,
             "masonry",
             "",
             2,
@@ -2878,7 +2923,7 @@ fn install_infrastructure(r: &mut Ruleset) {
         (
             ImprovementKind::Pairidaeza,
             "Pairidaeza",
-            "persia",
+            CivilizationKind::Persia,
             "",
             "early_empire",
             0,
@@ -2894,7 +2939,7 @@ fn install_infrastructure(r: &mut Ruleset) {
         (
             ImprovementKind::GolfCourse,
             "Golf Course",
-            "scotland",
+            CivilizationKind::Scotland,
             "",
             "reformed_church",
             0,
@@ -2910,7 +2955,7 @@ fn install_infrastructure(r: &mut Ruleset) {
         (
             ImprovementKind::Kurgan,
             "Kurgan",
-            "scythia",
+            CivilizationKind::Scythia,
             "animal_husbandry",
             "",
             0,
@@ -2926,7 +2971,7 @@ fn install_infrastructure(r: &mut Ruleset) {
         (
             ImprovementKind::Mission,
             "Mission",
-            "spain",
+            CivilizationKind::Spain,
             "education",
             "",
             0,
@@ -2942,7 +2987,7 @@ fn install_infrastructure(r: &mut Ruleset) {
         (
             ImprovementKind::Ziggurat,
             "Ziggurat",
-            "sumeria",
+            CivilizationKind::Sumeria,
             "",
             "",
             0,
@@ -2958,7 +3003,7 @@ fn install_infrastructure(r: &mut Ruleset) {
         (
             ImprovementKind::OpenAirMuseum,
             "Open-Air Museum",
-            "sweden",
+            CivilizationKind::Sweden,
             "",
             "nationalism",
             0,
@@ -3031,7 +3076,7 @@ fn install_infrastructure(r: &mut Ruleset) {
             id,
             super::UniqueImprovement {
                 constructible: true,
-                civilization: opt(civ),
+                civilization: Some(civ),
                 ..Default::default()
             },
         );
@@ -3090,8 +3135,8 @@ fn install_generated_content(r: &mut Ruleset) {
         r,
         "comandante_general",
         ContentKind::Unit,
-        "gran_colombia",
-        "",
+        Some(CivilizationKind::GranColombia),
+        None,
         "",
     );
     r.units.get_mut("comandante_general").unwrap().acquisition = UnitAcquisition::GrantedOnly;
@@ -3104,22 +3149,28 @@ fn install_generated_content(r: &mut Ruleset) {
         (
             ImprovementKind::RomanFort,
             "Roman Fort",
-            "rome",
+            CivilizationKind::Rome,
             "iron_working",
             "",
         ),
-        (ImprovementKind::Pa, "Pa", "maori", "construction", ""),
+        (
+            ImprovementKind::Pa,
+            "Pa",
+            CivilizationKind::Maori,
+            "construction",
+            "",
+        ),
         (
             ImprovementKind::QhapaqNan,
             "Qhapaq Nan",
-            "inca",
+            CivilizationKind::Inca,
             "",
             "foreign_trade",
         ),
         (
             ImprovementKind::Feitoria,
             "Feitoria",
-            "portugal",
+            CivilizationKind::Portugal,
             "cartography",
             "",
         ),
@@ -3180,7 +3231,7 @@ fn install_generated_content(r: &mut Ruleset) {
             id,
             super::UniqueImprovement {
                 constructible: false,
-                civilization: opt(civ),
+                civilization: Some(civ),
                 ..Default::default()
             },
         );
@@ -3211,7 +3262,7 @@ fn install_generated_content(r: &mut Ruleset) {
         crate::civilization::UniqueBuilding {
             constructible: true,
             civilization: None,
-            leader: Some("kristina".into()),
+            leader: Some(LeaderKind::Kristina),
             replaces: None,
         },
     );

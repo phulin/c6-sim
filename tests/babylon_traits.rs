@@ -1,6 +1,9 @@
 //! Independent public-rules profile; these checks do not establish native parity.
 use c6_sim::diplomacy::{GovernorKind, Promotion};
 use c6_sim::model::BuildingKind;
+use c6_sim::model::CivilizationKind;
+use c6_sim::model::LeaderKind;
+use c6_sim::model::PlayerCivilization;
 use c6_sim::model::{DistrictKind, WonderKind};
 use c6_sim::religion::BeliefId;
 #[path = "support/policy_configuration.rs"]
@@ -51,8 +54,8 @@ fn fixture() -> (Simulator, CityId) {
             ..Default::default()
         },
         &[civilization::CivilizationSelection {
-            civilization: "babylon".into(),
-            leader: "hammurabi".into(),
+            civilization: CivilizationKind::Babylon,
+            leader: LeaderKind::Hammurabi,
         }],
     )
     .unwrap();
@@ -814,7 +817,7 @@ fn shared_ninu_eligibility_honors_exclusions_replacements_and_placement() {
                 Arc::make_mut(&mut s.rules).unique_content.buildings.insert(
                     key,
                     civilization::UniqueBuilding {
-                        civilization: Some("babylon".into()),
+                        civilization: Some(CivilizationKind::Babylon),
                         leader: None,
                         replaces: Some(BuildingKind::Granary),
                         constructible: true,
@@ -847,8 +850,8 @@ fn capture_normalizes_palgum_without_consuming_or_rewarding_ninu_history() {
     let (mut s, city) = fixture();
     let a = PlayerId(0);
     let other = s.game.players.insert(Player {
-        civilization: "rome".into(),
-        leader: "trajan".into(),
+        civilization: Some(PlayerCivilization::Major(CivilizationKind::Rome)),
+        leader: Some(LeaderKind::Trajan),
         alive: true,
         ..Default::default()
     });
@@ -1125,8 +1128,8 @@ fn kupe_pre_founding_science_uses_the_recurring_empire_stage() {
             ..Default::default()
         },
         &[civilization::CivilizationSelection {
-            civilization: "maori".into(),
-            leader: "kupe".into(),
+            civilization: CivilizationKind::Maori,
+            leader: LeaderKind::Kupe,
         }],
     )
     .unwrap();
@@ -1227,8 +1230,9 @@ fn new_lake_and_oasis_housing_sources_do_not_bypass_mayab() {
         } else {
             s.game.board.get_mut(source).unwrap().terrain = Terrain::Coast;
         }
-        s.game.players.get_mut(PlayerId(0)).unwrap().civilization = "maya".into();
-        s.game.players.get_mut(PlayerId(0)).unwrap().leader = "lady_six_sky".into();
+        s.game.players.get_mut(PlayerId(0)).unwrap().civilization =
+            Some(PlayerCivilization::Major(CivilizationKind::Maya));
+        s.game.players.get_mut(PlayerId(0)).unwrap().leader = Some(LeaderKind::LadySixSky);
         assert!(
             breakdown(&s.rules, &s.game, city)
                 .contributions

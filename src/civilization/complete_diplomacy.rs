@@ -10,7 +10,7 @@ pub fn effective_war_penalties(
     casus: crate::diplomacy::CasusBelli,
 ) -> crate::diplomacy::CasusBelli {
     if casus == crate::diplomacy::CasusBelli::Surprise
-        && identity(g, actor).is_some_and(|(_, leader)| leader == "cyrus")
+        && identity(g, actor).is_some_and(|(_, leader)| leader == Some(LeaderKind::Cyrus))
     {
         crate::diplomacy::CasusBelli::Formal
     } else {
@@ -25,15 +25,15 @@ pub fn war_allowed(
     casus: crate::diplomacy::CasusBelli,
 ) -> Result<(), String> {
     if casus == crate::diplomacy::CasusBelli::Surprise
-        && (identity(g, actor).is_some_and(|(c, _)| c == "canada")
-            || identity(g, target).is_some_and(|(c, _)| c == "canada"))
+        && (identity(g, actor).is_some_and(|(c, _)| c == Some(CivilizationKind::Canada))
+            || identity(g, target).is_some_and(|(c, _)| c == Some(CivilizationKind::Canada)))
     {
         return Err("Canada cannot declare or receive Surprise Wars".into());
     }
     if g.players
         .get(target)
         .is_some_and(|p| p.kind == PlayerKind::CityState)
-        && identity(g, actor).is_some_and(|(c, _)| c == "canada")
+        && identity(g, actor).is_some_and(|(c, _)| c == Some(CivilizationKind::Canada))
     {
         return Err("Canada cannot declare war on city-states".into());
     }
@@ -47,8 +47,10 @@ pub fn early_casus(
 ) -> Option<&'static str> {
     let (_, l) = identity(g, actor)?;
     match (l, casus) {
-        ("robert_the_bruce", crate::diplomacy::CasusBelli::Liberation) => Some("defensive_tactics"),
-        ("chandragupta", crate::diplomacy::CasusBelli::TerritorialExpansion) => {
+        (Some(LeaderKind::RobertTheBruce), crate::diplomacy::CasusBelli::Liberation) => {
+            Some("defensive_tactics")
+        }
+        (Some(LeaderKind::Chandragupta), crate::diplomacy::CasusBelli::TerritorialExpansion) => {
             Some("military_training")
         }
         _ => None,
@@ -56,18 +58,20 @@ pub fn early_casus(
 }
 
 pub fn casus_declared(g: &mut Game, actor: PlayerId, casus: crate::diplomacy::CasusBelli) {
-    let Some((_, l)) = identity(g, actor).map(|(c, l)| (c.to_owned(), l.to_owned())) else {
+    let Some((_, l)) = identity(g, actor) else {
         return;
     };
     let state = g.systems.civilization.players.entry(actor).or_default();
-    if l == "robert_the_bruce" && casus == crate::diplomacy::CasusBelli::Liberation {
+    if l == Some(LeaderKind::RobertTheBruce) && casus == crate::diplomacy::CasusBelli::Liberation {
         state.bonus_until = g.turn + 10;
         state.movement_until = g.turn + 10;
     }
-    if l == "cyrus" && casus == crate::diplomacy::CasusBelli::Surprise {
+    if l == Some(LeaderKind::Cyrus) && casus == crate::diplomacy::CasusBelli::Surprise {
         state.movement_until = g.turn + 10;
     }
-    if l == "chandragupta" && casus == crate::diplomacy::CasusBelli::TerritorialExpansion {
+    if l == Some(LeaderKind::Chandragupta)
+        && casus == crate::diplomacy::CasusBelli::TerritorialExpansion
+    {
         state.combat_until = g.turn + 10;
         state.movement_until = g.turn + 10;
     }
@@ -77,9 +81,9 @@ pub fn visibility_bonus(g: &Game, actor: PlayerId, target: PlayerId) -> i32 {
     let Some((c, l)) = identity(g, actor) else {
         return 0;
     };
-    i32::from(l == "catherine_de_medici")
+    i32::from(l == Some(LeaderKind::CatherineDeMedici))
         + i32::from(
-            c == "mongolia"
+            c == Some(CivilizationKind::Mongolia)
                 && g.cities
                     .iter()
                     .any(|(city, c)| c.owner == target && crate::trade::has_post(g, city, actor)),
@@ -87,7 +91,7 @@ pub fn visibility_bonus(g: &Game, actor: PlayerId, target: PlayerId) -> i32 {
 }
 
 pub fn visibility_strength_multiplier(g: &Game, actor: PlayerId) -> i32 {
-    if identity(g, actor).is_some_and(|(c, _)| c == "mongolia") {
+    if identity(g, actor).is_some_and(|(c, _)| c == Some(CivilizationKind::Mongolia)) {
         6
     } else {
         3
@@ -95,9 +99,9 @@ pub fn visibility_strength_multiplier(g: &Game, actor: PlayerId) -> i32 {
 }
 
 pub fn weariness_percent(g: &Game, actor: PlayerId, target: PlayerId) -> i32 {
-    if identity(g, actor).is_some_and(|(_, l)| l == "alexander") {
+    if identity(g, actor).is_some_and(|(_, l)| l == Some(LeaderKind::Alexander)) {
         0
-    } else if identity(g, target).is_some_and(|(_, l)| l == "gandhi") {
+    } else if identity(g, target).is_some_and(|(_, l)| l == Some(LeaderKind::Gandhi)) {
         200
     } else {
         100
@@ -105,8 +109,8 @@ pub fn weariness_percent(g: &Game, actor: PlayerId, target: PlayerId) -> i32 {
 }
 
 pub fn alliance_experience_percent(g: &Game, a: PlayerId, b: PlayerId) -> i32 {
-    if identity(g, a).is_some_and(|(_, l)| l == "cleopatra")
-        || identity(g, b).is_some_and(|(_, l)| l == "cleopatra")
+    if identity(g, a).is_some_and(|(_, l)| l == Some(LeaderKind::Cleopatra))
+        || identity(g, b).is_some_and(|(_, l)| l == Some(LeaderKind::Cleopatra))
     {
         200
     } else {
@@ -230,7 +234,7 @@ pub fn envoy_multiplier(r: &Ruleset, g: &Game, actor: PlayerId, target: PlayerId
     let Some(p) = g.players.get(actor) else {
         return 1;
     };
-    let religious = if p.leader == "tamar" {
+    let religious = if p.leader == Some(LeaderKind::Tamar) {
         let mut counts = BTreeMap::<ReligionId, usize>::new();
         for id in &p.cities {
             if let Some(religion) = g.cities.get(*id).and_then(crate::religion::majority) {
@@ -283,11 +287,11 @@ pub fn alliance_common_war_experience(r: &Ruleset, g: &Game, a: PlayerId, b: Pla
 }
 
 pub fn city_state_open_borders(g: &Game, actor: PlayerId) -> bool {
-    identity(g, actor).is_some_and(|(_, l)| l == "joao_iii")
+    identity(g, actor).is_some_and(|(_, l)| l == Some(LeaderKind::JoaoIii))
 }
 
 pub fn alliance_shares_visibility(g: &Game, a: PlayerId, b: PlayerId) -> bool {
-    [a, b]
-        .into_iter()
-        .any(|actor| identity(g, actor).is_some_and(|(_, leader)| leader == "poundmaker"))
+    [a, b].into_iter().any(|actor| {
+        identity(g, actor).is_some_and(|(_, leader)| leader == Some(LeaderKind::Poundmaker))
+    })
 }

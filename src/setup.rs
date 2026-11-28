@@ -1,7 +1,10 @@
 //! Deterministic approximate setup. City-State selection and Future Era research
 //! use gameplay RNG before map generation uses the separate map stream.
-use crate::model::DistrictKind;
+use crate::diplomacy::CityStateIdentity;
 use crate::model::ImprovementKind;
+#[cfg(test)]
+use crate::model::LeaderKind;
+use crate::model::{CivilizationKind, DistrictKind, PlayerCivilization};
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, BTreeSet, VecDeque};
 use std::num::NonZeroU32;
@@ -376,11 +379,15 @@ pub fn new_game(rules: &Ruleset, config: GameConfig) -> Result<Game, String> {
         .civilizations
         .iter()
         .take(config.major_players as usize)
-        .map(|(key, def)| crate::civilization::CivilizationSelection {
-            civilization: key.clone(),
-            leader: def.default_leader.clone(),
+        .map(|(key, def)| {
+            Ok(crate::civilization::CivilizationSelection {
+                civilization: key,
+                leader: def
+                    .default_leader
+                    .ok_or_else(|| format!("missing default leader for {key}"))?,
+            })
         })
-        .collect();
+        .collect::<Result<_, String>>()?;
     new_game_with_roster(rules, config, &roster)
 }
 
@@ -755,11 +762,11 @@ pub fn new_game_with_roster(
             };
             let player = Player {
                 kind: PlayerKind::Major,
-                civilization: selection.civilization.as_str().into(),
-                leader: selection.leader.as_str().into(),
+                civilization: Some(PlayerCivilization::Major(selection.civilization)),
+                leader: Some(selection.leader),
                 ..Player::default()
             };
-            let civilization = &rules.civilizations[&selection.civilization];
+            let civilization = &rules.civilizations[selection.civilization];
             Ok(start_positions::StartPreference {
                 biases: &civilization.start_biases,
                 legacy_bias: civilization.start_bias.as_ref(),
@@ -782,7 +789,9 @@ pub fn new_game_with_roster(
         let key = definition.key;
         let player = Player {
             kind: PlayerKind::CityState,
-            civilization: key.into(),
+            civilization: Some(PlayerCivilization::CityState(CityStateIdentity::from_key(
+                key.into(),
+            ))),
             ..Player::default()
         };
         preferences.push(start_positions::StartPreference {
@@ -796,8 +805,8 @@ pub fn new_game_with_roster(
         && roster.iter().all(|selection| {
             use crate::civilization::traits::{Trait, has};
             let player = Player {
-                civilization: selection.civilization.as_str().into(),
-                leader: selection.leader.as_str().into(),
+                civilization: Some(PlayerCivilization::Major(selection.civilization)),
+                leader: Some(selection.leader),
                 ..Player::default()
             };
             !has(rules, &player, Trait::Kupe)
@@ -828,9 +837,12 @@ pub fn new_game_with_roster(
     // The geographic name reservations used by this opening are available
     // for the supported Duel Pangaea roster.
     let replay_stock_opening = has_stock_duel_starts
-        && roster
-            .iter()
-            .all(|selection| matches!(selection.civilization.as_str(), "america" | "japan"));
+        && roster.iter().all(|selection| {
+            matches!(
+                selection.civilization,
+                CivilizationKind::America | CivilizationKind::Japan
+            )
+        });
     let stock_continents_starts = if ordinary_stock_land_starts
         && config.start_position.is_standard()
         && config.map_profile == MapProfile::Continents
@@ -961,17 +973,17 @@ pub fn new_game_with_roster(
     for (i, start) in starts.iter().enumerate() {
         let (name, civilization, leader, kind) = if let Some(selection) = roster.get(i) {
             (
-                rules.civilizations[&selection.civilization].name.clone(),
-                selection.civilization.clone(),
-                selection.leader.clone(),
+                rules.civilizations[selection.civilization].name.clone(),
+                PlayerCivilization::Major(selection.civilization),
+                Some(selection.leader),
                 PlayerKind::Major,
             )
         } else {
             let definition = city_states[i - roster.len()];
             (
                 definition.name.into(),
-                definition.key.into(),
-                String::new(),
+                PlayerCivilization::CityState(CityStateIdentity::from_key(definition.key.into())),
+                None,
                 PlayerKind::CityState,
             )
         };
@@ -980,8 +992,8 @@ pub fn new_game_with_roster(
         let starting_faith = { config.start_era.starting_faith(rules, config.game_speed) };
         let owner = game.players.insert(Player {
             name,
-            civilization: civilization.into(),
-            leader: leader.into(),
+            civilization: Some(civilization),
+            leader,
             kind,
             team: config
                 .major_teams
@@ -1188,7 +1200,7 @@ pub fn new_game_with_roster(
             last_adopted_government_by_tier: Default::default(),
             government_phase: crate::government::GovernmentPhase::Stable,
             free_configuration: false,
-            civilization: "barbarian".into(),
+            civilization: Some(PlayerCivilization::Barbarian),
             kind: PlayerKind::Barbarian,
             alive: true,
             ..Player::default()
@@ -1295,7 +1307,6 @@ pub fn new_game_with_roster(
         crate::environment::set_generated_ice_melt_phases(&mut game, phases);
     }
     crate::diplomacy::ensure_city_states(&mut game);
-    game.bind_civilization_and_leader_types(rules);
     {
         // The first stock outposts are placed during the Barbarians' activation.
         game.systems.npc.spawn_new_camps = crate::npc::barbarian(&game).is_some();
@@ -1470,8 +1481,8 @@ mod ocean_tests {
     fn unavailable_or_landlocked_ocean_keeps_the_land_start() {
         let rules = Ruleset::stock();
         let roster = [CivilizationSelection {
-            civilization: "maori".into(),
-            leader: "kupe".into(),
+            civilization: CivilizationKind::Maori,
+            leader: LeaderKind::Kupe,
         }];
         let game = new_game_with_roster(
             &rules,
@@ -1520,8 +1531,8 @@ mod ocean_tests {
     fn kupe_ocean_placement_requires_a_cliff_accessible_landing() {
         let rules = Ruleset::stock();
         let roster = [CivilizationSelection {
-            civilization: "maori".into(),
-            leader: "kupe".into(),
+            civilization: CivilizationKind::Maori,
+            leader: LeaderKind::Kupe,
         }];
         let mut game = new_game_with_roster(
             &rules,

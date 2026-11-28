@@ -1,7 +1,10 @@
 //! Public-rule simulator regressions; these do not establish native game parity.
 use c6_sim::diplomacy::{GovernorKind, Promotion};
 use c6_sim::model::BuildingKind;
+use c6_sim::model::CivilizationKind;
 use c6_sim::model::ImprovementKind;
+use c6_sim::model::LeaderKind;
+use c6_sim::model::PlayerCivilization;
 use c6_sim::model::{DistrictKind, WonderKind};
 use c6_sim::{
     Command, Simulator,
@@ -115,8 +118,8 @@ fn fixture() -> (Simulator, CityId, CityId, UnitId) {
         p.visible.extend((0..140).map(PlotId));
     }
     let p = g.players.get_mut(POLAND).unwrap();
-    p.civilization = "poland".into();
-    p.leader = "jadwiga".into();
+    p.civilization = Some(PlayerCivilization::Major(CivilizationKind::Poland));
+    p.leader = Some(LeaderKind::Jadwiga);
     p.technologies
         .extend(["siege_tactics".into(), "bronze_working".into()]);
     let own = city(&mut g, POLAND, ORIGIN);
@@ -508,8 +511,9 @@ fn neutral_only_bombs_stay_neutral_only_and_non_polish_forts_do_not_bomb() {
     complete::culture_bomb(&sim.rules, &mut sim.game, POLAND, TRIGGER, false);
     assert_eq!(sim.game.board.get(neutral).unwrap().owner, Some(POLAND));
     assert_eq!(sim.game.board.get(STOLEN).unwrap().owner, Some(FOREIGN));
-    sim.game.players.get_mut(POLAND).unwrap().civilization = "rome".into();
-    sim.game.players.get_mut(POLAND).unwrap().leader = "trajan".into();
+    sim.game.players.get_mut(POLAND).unwrap().civilization =
+        Some(PlayerCivilization::Major(CivilizationKind::Rome));
+    sim.game.players.get_mut(POLAND).unwrap().leader = Some(LeaderKind::Trajan);
     sim.execute(POLAND, fort(engineer)).unwrap();
     assert_eq!(sim.game.board.get(STOLEN).unwrap().owner, Some(FOREIGN));
     assert!(
@@ -544,7 +548,7 @@ fn culture_allies_are_protected_and_jadwiga_is_separate_from_polish_identity() {
         None
     );
     sim.game.systems.diplomacy.alliances.clear();
-    sim.game.players.get_mut(POLAND).unwrap().leader = "trajan".into();
+    sim.game.players.get_mut(POLAND).unwrap().leader = Some(LeaderKind::Trajan);
     complete::on_event(
         &sim.rules,
         &mut sim.game,
@@ -674,13 +678,13 @@ fn citystate_conversion_semantic_event_grants_quest_and_religious_unity_once() {
 fn jadwiga_holy_site_adjacency_is_already_executable() {
     let (mut sim, own, _, _) = fixture();
     assert!(
-        !sim.rules.civilizations["poland"]
+        !sim.rules.civilizations[CivilizationKind::Poland]
             .unsupported
             .iter()
             .any(|gap| gap.starts_with("Golden Liberty:"))
     );
     assert!(
-        !sim.rules.leaders["jadwiga"]
+        !sim.rules.leaders[LeaderKind::Jadwiga]
             .unsupported
             .iter()
             .any(|gap| gap.starts_with("Lithuanian Union:"))
@@ -698,7 +702,7 @@ fn jadwiga_holy_site_adjacency_is_already_executable() {
             .faith,
         100
     );
-    sim.game.players.get_mut(POLAND).unwrap().leader = "trajan".into();
+    sim.game.players.get_mut(POLAND).unwrap().leader = Some(LeaderKind::Trajan);
     assert_eq!(
         c6_sim::query::district_adjacency(&sim.rules, &sim.game, holy, DistrictKind::HolySite)
             .faith,
@@ -738,7 +742,7 @@ fn jadwiga_relic_bonus_persists_through_district_and_building_pillage() {
         .into(),
     });
     let polish = culture::city_yields(&sim.rules, &sim.game, own);
-    sim.game.players.get_mut(POLAND).unwrap().leader = "trajan".into();
+    sim.game.players.get_mut(POLAND).unwrap().leader = Some(LeaderKind::Trajan);
     let ordinary = culture::city_yields(&sim.rules, &sim.game, own);
     assert_eq!(
         (
@@ -748,7 +752,7 @@ fn jadwiga_relic_bonus_persists_through_district_and_building_pillage() {
         ),
         (400, 200, 200)
     );
-    sim.game.players.get_mut(POLAND).unwrap().leader = "jadwiga".into();
+    sim.game.players.get_mut(POLAND).unwrap().leader = Some(LeaderKind::Jadwiga);
     sim.game.districts.get_mut(temple).unwrap().pillaged = true;
     assert_eq!(culture::city_yields(&sim.rules, &sim.game, own), polish);
     let district = sim.game.districts.get_mut(temple).unwrap();

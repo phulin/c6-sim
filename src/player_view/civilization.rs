@@ -1,4 +1,8 @@
 use super::PlayerView;
+#[cfg(test)]
+use crate::model::CivilizationKind;
+#[cfg(test)]
+use crate::model::LeaderKind;
 use crate::{
     action_space::Family,
     civilization::{actions::Command, complete::Choices},
@@ -55,7 +59,7 @@ mod tests {
     };
     use std::sync::Arc;
 
-    fn fixture(civilization: &str, leader: &str) -> Simulator {
+    fn fixture(civilization: CivilizationKind, leader: LeaderKind) -> Simulator {
         let rules = Arc::new(Ruleset::stock());
         let game = new_game_with_roster(
             &rules,
@@ -67,12 +71,12 @@ mod tests {
             },
             &[
                 CivilizationSelection {
-                    civilization: civilization.into(),
-                    leader: leader.into(),
+                    civilization: civilization,
+                    leader: leader,
                 },
                 CivilizationSelection {
-                    civilization: "rome".into(),
-                    leader: "trajan".into(),
+                    civilization: CivilizationKind::Rome,
+                    leader: LeaderKind::Trajan,
                 },
             ],
         )
@@ -138,7 +142,7 @@ mod tests {
 
     #[test]
     fn civilization_conversion_uses_current_published_barbarian_contacts() {
-        let mut sim = fixture("china", "qin_unifier");
+        let mut sim = fixture(CivilizationKind::China, LeaderKind::QinUnifier);
         let actor = sim.game.active_player;
         let plot = sim
             .game
@@ -187,7 +191,7 @@ mod tests {
 
     #[test]
     fn civilization_retirement_orders_owned_targets_during_capture_obligations() {
-        let mut sim = fixture("gran_colombia", "simon_bolivar");
+        let mut sim = fixture(CivilizationKind::GranColombia, LeaderKind::SimonBolivar);
         let actor = sim.game.active_player;
         let plot = sim
             .game
@@ -264,7 +268,7 @@ mod tests {
     fn civilization_rushes_are_scoped_by_city_and_planting_by_builder() {
         for (identity, production, wonder) in [
             (
-                ("aztec", "montezuma"),
+                (CivilizationKind::Aztec, LeaderKind::Montezuma),
                 Production::District {
                     kind: DistrictKind::Campus,
                     plot: PlotId(0),
@@ -273,7 +277,7 @@ mod tests {
                 false,
             ),
             (
-                ("china", "qin_shi_huang"),
+                (CivilizationKind::China, LeaderKind::QinShiHuang),
                 Production::Wonder {
                     kind: crate::model::WonderKind::Pyramids,
                     plot: PlotId(0),
@@ -344,7 +348,7 @@ mod tests {
 
     #[test]
     fn civilization_remembered_infrastructure_keeps_hidden_blockers_conditional() {
-        let mut sim = fixture("inca", "pachacuti");
+        let mut sim = fixture(CivilizationKind::Inca, LeaderKind::Pachacuti);
         let actor = sim.game.active_player;
         let plot = sim
             .game

@@ -203,7 +203,34 @@ impl PlayerKind {
         !matches!(self, Self::Barbarian)
     }
 }
+/// Identity carried by a player seat. Stock civilization definitions apply to major identities.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum PlayerCivilization {
+    Major(CivilizationKind),
+    CityState(crate::diplomacy::CityStateIdentity),
+    RandomCityState,
+    Barbarian,
+}
+
+impl PlayerCivilization {
+    pub fn key(&self) -> &str {
+        match self {
+            Self::Major(kind) => kind.as_str(),
+            Self::CityState(identity) => identity.key(),
+            Self::RandomCityState => "city_state",
+            Self::Barbarian => "barbarian",
+        }
+    }
+}
+
 impl Player {
+    pub fn major_civilization(&self) -> Option<CivilizationKind> {
+        match self.civilization {
+            Some(PlayerCivilization::Major(kind)) => Some(kind),
+            _ => None,
+        }
+    }
+
     /// Signed stock available for new commitments and other spending.
     pub fn available_resource(&self, resource: ResourceKind) -> i32 {
         self.resources
@@ -219,8 +246,10 @@ pub type KnownCliffEdges = Shared<BTreeMap<(PlotId, PlotId), bool>>;
 #[derive(Clone, Debug, Default, Serialize, Deserialize)]
 pub struct Player {
     pub name: String,
-    pub civilization: CivilizationKind,
-    pub leader: LeaderKind,
+    #[serde(with = "crate::rules::compiled_civilizations::optional_player_civilization_key")]
+    pub civilization: Option<PlayerCivilization>,
+    #[serde(with = "crate::rules::compiled_civilizations::optional_leader_key")]
+    pub leader: Option<LeaderKind>,
     pub kind: PlayerKind,
     /// Explicit team identity. Unassigned players are independent.
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -2582,13 +2611,6 @@ impl Game {
             kind,
             bookkeeping::BuildingMembership::Operating,
         )
-    }
-
-    pub(crate) fn bind_civilization_and_leader_types(&mut self, rules: &Ruleset) {
-        for (_, player) in self.players.iter_mut() {
-            rules.civilizations.bind_kind(&mut player.civilization);
-            rules.leaders.bind_kind(&mut player.leader);
-        }
     }
 
     pub(crate) fn insert_district(&mut self, district: District) -> DistrictId {

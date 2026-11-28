@@ -1,6 +1,8 @@
 //! Public-description simulator behavior, not native Civ VI parity.
 use c6_sim::model::BuildingKind;
+use c6_sim::model::CivilizationKind;
 use c6_sim::model::DistrictKind;
+use c6_sim::model::LeaderKind;
 use c6_sim::{
     civilization::{self, UniqueDistrict},
     engine,
@@ -31,12 +33,12 @@ fn fixture() -> (Ruleset, Game, Vec<CityId>, DistrictId) {
         },
         &[
             civilization::CivilizationSelection {
-                civilization: "phoenicia".into(),
-                leader: "dido".into(),
+                civilization: CivilizationKind::Phoenicia,
+                leader: LeaderKind::Dido,
             },
             civilization::CivilizationSelection {
-                civilization: "rome".into(),
-                leader: "trajan".into(),
+                civilization: CivilizationKind::Rome,
+                leader: LeaderKind::Trajan,
             },
         ],
     )
@@ -189,7 +191,7 @@ fn lifecycle_profile_uses_current_owner_installed_definitions_and_no_rng() {
     engine::transfer_city(&rules, &mut game, cities[0], PlayerId(1)).unwrap();
     assert_eq!(query::trade_capacity(&rules, &game, ACTOR), 1);
     assert_eq!(query::trade_capacity(&rules, &game, PlayerId(1)), 1);
-    game.players.get_mut(PlayerId(1)).unwrap().leader = "dido".into();
+    game.players.get_mut(PlayerId(1)).unwrap().leader = Some(LeaderKind::Dido);
     assert_eq!(query::trade_capacity(&rules, &game, PlayerId(1)), 1);
     assert!(!game.districts.contains(plaza));
     engine::transfer_city(&rules, &mut game, cities[0], ACTOR).unwrap();

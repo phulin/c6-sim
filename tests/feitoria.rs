@@ -1,6 +1,8 @@
 //! Independent public-description profile, without native parity claims.
 use crate::trade_fixture::{make_destination_foreign as foreign, two_city_trade};
+use c6_sim::model::CivilizationKind;
 use c6_sim::model::ImprovementKind;
+use c6_sim::model::PlayerCivilization;
 use c6_sim::{
     ids::*,
     model::*,
@@ -13,7 +15,8 @@ fn base_fixture(width: u32) -> (Ruleset, Game, CityId, CityId, UnitId) {
 fn fixture() -> (Ruleset, Game, CityId, CityId, UnitId, UnitId) {
     let (r, mut g, a, b, trader) = base_fixture(9);
     foreign(&mut g, b);
-    g.players.get_mut(PlayerId(0)).unwrap().civilization = "portugal".into();
+    g.players.get_mut(PlayerId(0)).unwrap().civilization =
+        Some(PlayerCivilization::Major(CivilizationKind::Portugal));
     for (_, p) in g.players.iter_mut() {
         p.technologies.insert("cartography".into());
     }
@@ -370,18 +373,19 @@ fn custom_installed_grant_and_origin_trait_are_authoritative() {
     let id = start(&r, &mut g, u, b);
     let standard = trade::route_yields(&r, &g, g.trade_routes.get(id).unwrap());
     r.civilizations
-        .get_mut("portugal")
+        .get_mut(CivilizationKind::Portugal)
         .unwrap()
         .abilities
         .retain(|a| !matches!(a, Ability::Rule(Trait::CasaIndia)));
     let removed = trade::route_yields(&r, &g, g.trade_routes.get(id).unwrap());
-    g.players.get_mut(PlayerId(0)).unwrap().civilization = "america".into();
+    g.players.get_mut(PlayerId(0)).unwrap().civilization =
+        Some(PlayerCivilization::Major(CivilizationKind::America));
     assert_eq!(
         trade::route_yields(&r, &g, g.trade_routes.get(id).unwrap()),
         removed
     );
     r.civilizations
-        .get_mut("america")
+        .get_mut(CivilizationKind::America)
         .unwrap()
         .abilities
         .push(Ability::Rule(Trait::CasaIndia));
@@ -412,7 +416,7 @@ fn stock_city_transfer_removes_portugals_feitorias_from_a_foreign_city() {
         assert_eq!(g.improvement_owner(PlotId(id)), Some(PlayerId(0)));
     }
     let third = g.players.insert(Player {
-        civilization: "america".into(),
+        civilization: Some(PlayerCivilization::Major(CivilizationKind::America)),
         alive: true,
         ..Default::default()
     });
@@ -448,7 +452,7 @@ fn captured_feitoria_is_removed_on_transfer_to_either_major() {
     let (custom, mut base, _, b, _, nau) = fixture();
     build(&custom, &mut base, nau, 2);
     let third = base.players.insert(Player {
-        civilization: "america".into(),
+        civilization: Some(PlayerCivilization::Major(CivilizationKind::America)),
         alive: true,
         ..Default::default()
     });
@@ -558,19 +562,19 @@ fn stock_culture_bomb_checks_foreign_feitorias_against_the_receiving_civilizatio
         .territory
         .insert(trigger);
     let third_party = base.players.insert(Player {
-        civilization: "america".into(),
+        civilization: Some(PlayerCivilization::Major(CivilizationKind::America)),
         alive: true,
         ..Default::default()
     });
 
     for (recipient, land_owner, expected_pillage) in [
-        ("portugal", Some(host_owner), Some(true)),
-        ("america", Some(host_owner), None),
-        ("america", None, Some(false)),
+        (CivilizationKind::Portugal, Some(host_owner), Some(true)),
+        (CivilizationKind::America, Some(host_owner), None),
+        (CivilizationKind::America, None, Some(false)),
     ] {
         let mut game = base.clone();
         let player = game.players.get_mut(builder).unwrap();
-        player.civilization = recipient.into();
+        player.civilization = Some(PlayerCivilization::Major(recipient));
         player.technologies.remove("cartography");
         let tile = game.board.get_mut(plot).unwrap();
         tile.owner = land_owner;

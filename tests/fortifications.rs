@@ -1,9 +1,12 @@
 //! Combat and lifecycle regressions for fortified sites.
 use c6_sim::model::{PolicyKind, ProjectKind, ResourceKind};
 use c6_sim::model::BuildingKind;
+use c6_sim::model::CivilizationKind;
 use c6_sim::model::DistrictKind;
 use c6_sim::model::GovernmentKind;
 use c6_sim::model::ImprovementKind;
+use c6_sim::model::LeaderKind;
+use c6_sim::model::PlayerCivilization;
 #[path = "support/fortified_sites.rs"]
 mod support;
 use c6_sim::action_space::resolves;
@@ -1688,17 +1691,17 @@ fn stock_warrior_melee_matches_recorded_ancient_walls_combat() {
     let japan = PlayerId(1);
     let home = sim.game.cities.get(american_capital).unwrap().plot;
     let american_player = sim.game.players.get_mut(america).unwrap();
-    american_player.civilization = "america".into();
+    american_player.civilization = Some(PlayerCivilization::Major(CivilizationKind::America));
     // The recording's legacy Teddy had Roosevelt Corollary, carried by Rough Rider here.
-    american_player.leader = "rough_rider_teddy".into();
+    american_player.leader = Some(LeaderKind::RoughRiderTeddy);
     american_player.capital = Some(american_capital);
     american_player.capital_identity = Some(CapitalIdentity {
         first_founded_plot: home,
         domination_city: american_capital,
     });
     let japanese_player = sim.game.players.get_mut(japan).unwrap();
-    japanese_player.civilization = "japan".into();
-    japanese_player.leader = "hojo_tokimune".into();
+    japanese_player.civilization = Some(PlayerCivilization::Major(CivilizationKind::Japan));
+    japanese_player.leader = Some(LeaderKind::HojoTokimune);
     japanese_player.capital = Some(japanese_capital);
     sim.game.world.difficulty = Some(DifficultySettings {
         level: GameDifficulty::Prince,
@@ -2602,8 +2605,9 @@ fn ownership_role_conversion_adds_and_removes_real_components_without_injury_res
         .unwrap()
         .inner_hp = old_hp;
     f::outer_mut(&mut s.game, S::District(d)).unwrap().damage = 60;
-    s.game.players.get_mut(PlayerId(0)).unwrap().civilization = "zulu".into();
-    s.game.players.get_mut(PlayerId(0)).unwrap().leader = "shaka".into();
+    s.game.players.get_mut(PlayerId(0)).unwrap().civilization =
+        Some(PlayerCivilization::Major(CivilizationKind::Zulu));
+    s.game.players.get_mut(PlayerId(0)).unwrap().leader = Some(LeaderKind::Shaka);
     c6_sim::engine::transfer_city(&s.rules, &mut s.game, c, PlayerId(0)).unwrap();
     assert_eq!(s.game.districts.get(d).unwrap().kind, DistrictKind::Ikanda);
     assert_eq!(view(&s, S::District(d)).inner_hp, old_hp);
@@ -2624,8 +2628,9 @@ fn ownership_role_conversion_adds_and_removes_real_components_without_injury_res
             .fortification
             .is_none()
     );
-    s.game.players.get_mut(PlayerId(1)).unwrap().civilization = "gaul".into();
-    s.game.players.get_mut(PlayerId(1)).unwrap().leader = "ambiorix".into();
+    s.game.players.get_mut(PlayerId(1)).unwrap().civilization =
+        Some(PlayerCivilization::Major(CivilizationKind::Gaul));
+    s.game.players.get_mut(PlayerId(1)).unwrap().leader = Some(LeaderKind::Ambiorix);
     s.game.cities.get_mut(c).unwrap().outer_defense.damage = 45;
     c6_sim::engine::transfer_city(&s.rules, &mut s.game, c, PlayerId(1)).unwrap();
     assert_eq!(
@@ -2963,8 +2968,9 @@ fn actual_found_city_after_steel_has_urban_capacity_without_wall_inventory() {
 fn defeated_oppidum_loses_real_production_and_power_until_ordinary_repairs() {
     use c6_sim::{environment, model::Production, query};
     let (mut s, _, c, d, _) = fixture();
-    s.game.players.get_mut(PlayerId(1)).unwrap().civilization = "gaul".into();
-    s.game.players.get_mut(PlayerId(1)).unwrap().leader = "ambiorix".into();
+    s.game.players.get_mut(PlayerId(1)).unwrap().civilization =
+        Some(PlayerCivilization::Major(CivilizationKind::Gaul));
+    s.game.players.get_mut(PlayerId(1)).unwrap().leader = Some(LeaderKind::Ambiorix);
     s.game
         .players
         .get_mut(PlayerId(1))
@@ -3112,8 +3118,8 @@ fn nonmajor_attacks_use_the_original_capital_claim_and_break_outer_defenses() {
         if transferred {
             let occupier = sim.game.players.insert(Player {
                 alive: true,
-                civilization: "rome".into(),
-                leader: "trajan".into(),
+                civilization: Some(PlayerCivilization::Major(CivilizationKind::Rome)),
+                leader: Some(LeaderKind::Trajan),
                 government: Some(GovernmentKind::Chiefdom),
                 ..Default::default()
             });

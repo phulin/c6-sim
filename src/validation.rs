@@ -409,7 +409,9 @@ fn validate_players(rules: &Ruleset, game: &Game) -> Result<(), String> {
             "invalid starting Trader awards",
         )?;
         if p.kind == PlayerKind::Major {
-            crate::civilization::validate_selection_keys(rules, &p.civilization, &p.leader)?;
+            let civilization = p.major_civilization().ok_or("missing major civilization")?;
+            let leader = p.leader.ok_or("missing major leader")?;
+            crate::civilization::validate_selection_keys(rules, civilization, leader)?;
         }
         for &city in &p.cities {
             require(
@@ -2029,11 +2031,14 @@ fn validate_rules(rules: &Ruleset) -> Result<(), String> {
             }
         }
     }
-    for (key, c) in &rules.civilizations {
-        crate::civilization::validate_selection_keys(rules, key, &c.default_leader)?;
+    for (key, c) in rules.civilizations.iter() {
+        let leader = c
+            .default_leader
+            .ok_or_else(|| format!("missing default leader for {key}"))?;
+        crate::civilization::validate_selection_keys(rules, key, leader)?;
         validate_modifiers(rules, &c.modifiers, format_args!("civilization {key:?}"))?;
     }
-    for (key, l) in &rules.leaders {
+    for (key, l) in rules.leaders.iter() {
         validate_modifiers(rules, &l.modifiers, format_args!("leader {key:?}"))?;
     }
     crate::civilization::infrastructure::validate_rules(rules)?;
@@ -2047,11 +2052,8 @@ fn validate_rules(rules: &Ruleset) -> Result<(), String> {
         )?;
         require(
             u.civilization
-                .as_ref()
                 .is_none_or(|c| rules.civilizations.contains_key(c))
-                && u.leader
-                    .as_ref()
-                    .is_none_or(|l| rules.leaders.contains_key(l)),
+                && u.leader.is_none_or(|l| rules.leaders.contains_key(l)),
             "unique content owner missing",
         )?;
     }
@@ -2059,11 +2061,9 @@ fn validate_rules(rules: &Ruleset) -> Result<(), String> {
         require(
             unique
                 .civilization
-                .as_ref()
                 .is_none_or(|owner| rules.civilizations.contains_key(owner))
                 && unique
                     .leader
-                    .as_ref()
                     .is_none_or(|owner| rules.leaders.contains_key(owner)),
             "unique content owner missing",
         )?;
@@ -2080,11 +2080,9 @@ fn validate_rules(rules: &Ruleset) -> Result<(), String> {
         require(
             unique
                 .civilization
-                .as_ref()
                 .is_none_or(|key| rules.civilizations.contains_key(key))
                 && unique
                     .leader
-                    .as_ref()
                     .is_none_or(|key| rules.leaders.contains_key(key)),
             "unique improvement owner missing",
         )?;

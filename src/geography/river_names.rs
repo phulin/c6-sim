@@ -2,7 +2,7 @@
 use crate::{
     hex::Board,
     ids::*,
-    model::{Game, Key, PlayerKind, Terrain},
+    model::{CivilizationKind, Game, Key, PlayerKind, Terrain},
     rules::Ruleset,
 };
 use serde::{Deserialize, Serialize};
@@ -13,7 +13,7 @@ pub struct RiverNameDefinition {
     pub key: Key,
     pub name: String,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
-    pub civilizations: Vec<Key>,
+    pub civilizations: Vec<CivilizationKind>,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -41,41 +41,65 @@ impl StockRiverNameOrdinal {
 
 const STOCK_NAME_COUNT: u16 = 259;
 
-const STOCK_CIVILIZATION_NAMES: &[(&str, &[u16])] = &[
+const STOCK_CIVILIZATION_NAMES: &[(CivilizationKind, &[u16])] = &[
     (
-        "america",
+        CivilizationKind::America,
         &[11, 34, 35, 43, 118, 119, 140, 153, 163, 179, 197, 254],
     ),
-    ("arabia", &[21, 53, 79, 132, 208, 231, 232, 233]),
-    ("brazil", &[4, 105, 149, 164, 185, 210]),
-    ("canada", &[14, 35, 56, 91, 104, 154, 179, 254]),
-    ("china", &[8, 66, 151, 181, 194, 201, 243, 250, 251]),
-    ("egypt", &[18, 39, 132, 177]),
-    ("england", &[166, 169, 170, 171, 174, 175, 176, 206]),
-    ("france", &[102, 117, 161, 162, 190]),
-    ("germany", &[40, 51, 138, 161, 244]),
-    ("greece", &[1, 54, 67, 112, 130, 196]),
-    ("hungary", &[40, 95, 156, 209, 255]),
-    ("inca", &[9, 16, 32, 107, 114, 155, 222, 239, 246]),
-    ("india", &[28, 58, 61, 73, 86, 96, 129, 186, 249]),
-    ("japan", &[0, 76, 92, 121, 193, 204, 205, 213]),
-    ("kongo", &[36, 74, 84, 184, 219]),
-    ("mali", &[20, 57, 131, 183, 191]),
     (
-        "maori",
+        CivilizationKind::Arabia,
+        &[21, 53, 79, 132, 208, 231, 232, 233],
+    ),
+    (CivilizationKind::Brazil, &[4, 105, 149, 164, 185, 210]),
+    (
+        CivilizationKind::Canada,
+        &[14, 35, 56, 91, 104, 154, 179, 254],
+    ),
+    (
+        CivilizationKind::China,
+        &[8, 66, 151, 181, 194, 201, 243, 250, 251],
+    ),
+    (CivilizationKind::Egypt, &[18, 39, 132, 177]),
+    (
+        CivilizationKind::England,
+        &[166, 169, 170, 171, 174, 175, 176, 206],
+    ),
+    (CivilizationKind::France, &[102, 117, 161, 162, 190]),
+    (CivilizationKind::Germany, &[40, 51, 138, 161, 244]),
+    (CivilizationKind::Greece, &[1, 54, 67, 112, 130, 196]),
+    (CivilizationKind::Hungary, &[40, 95, 156, 209, 255]),
+    (
+        CivilizationKind::Inca,
+        &[9, 16, 32, 107, 114, 155, 222, 239, 246],
+    ),
+    (
+        CivilizationKind::India,
+        &[28, 58, 61, 73, 86, 96, 129, 186, 249],
+    ),
+    (
+        CivilizationKind::Japan,
+        &[0, 76, 92, 121, 193, 204, 205, 213],
+    ),
+    (CivilizationKind::Kongo, &[36, 74, 84, 184, 219]),
+    (CivilizationKind::Mali, &[20, 57, 131, 183, 191]),
+    (
+        CivilizationKind::Maori,
         &[
             87, 88, 113, 157, 158, 202, 214, 234, 235, 236, 237, 238, 245,
         ],
     ),
-    ("norway", &[60, 65, 135, 146, 159]),
-    ("ottoman", &[10, 93, 123, 180, 253]),
-    ("phoenicia", &[25, 79, 101, 115, 145]),
-    ("rome", &[12, 139, 152, 178, 207]),
-    ("russia", &[8, 42, 45, 47, 99, 133, 136, 226, 229, 252]),
-    ("scythia", &[47, 198, 226, 229]),
-    ("spain", &[48, 50, 63, 64, 80, 199]),
-    ("sumeria", &[44, 53, 62, 90, 208]),
-    ("sweden", &[38, 72, 94, 103, 217]),
+    (CivilizationKind::Norway, &[60, 65, 135, 146, 159]),
+    (CivilizationKind::Ottoman, &[10, 93, 123, 180, 253]),
+    (CivilizationKind::Phoenicia, &[25, 79, 101, 115, 145]),
+    (CivilizationKind::Rome, &[12, 139, 152, 178, 207]),
+    (
+        CivilizationKind::Russia,
+        &[8, 42, 45, 47, 99, 133, 136, 226, 229, 252],
+    ),
+    (CivilizationKind::Scythia, &[47, 198, 226, 229]),
+    (CivilizationKind::Spain, &[48, 50, 63, 64, 80, 199]),
+    (CivilizationKind::Sumeria, &[44, 53, 62, 90, 208]),
+    (CivilizationKind::Sweden, &[38, 72, 94, 103, 217]),
 ];
 
 /// Authored name definitions in selection order.
@@ -223,8 +247,8 @@ struct NamePools<'a> {
 impl<'a> NamePools<'a> {
     fn stock(
         names: &BTreeMap<RiverId, NamedRiver>,
-        civilization: &str,
-        other_civilizations: &BTreeSet<&str>,
+        civilization: Option<CivilizationKind>,
+        other_civilizations: &BTreeSet<CivilizationKind>,
     ) -> Self {
         let used: BTreeSet<_> = names
             .values()
@@ -233,9 +257,9 @@ impl<'a> NamePools<'a> {
         let mut reserved = BTreeSet::new();
         let mut preferred = &[][..];
         for &(civ, ordinals) in STOCK_CIVILIZATION_NAMES {
-            if civ == civilization {
+            if Some(civ) == civilization {
                 preferred = ordinals;
-            } else if other_civilizations.contains(civ) {
+            } else if other_civilizations.contains(&civ) {
                 reserved.extend(ordinals.iter().copied());
             }
         }
@@ -255,8 +279,8 @@ impl<'a> NamePools<'a> {
     fn authored(
         rules: &'a Ruleset,
         names: &BTreeMap<RiverId, NamedRiver>,
-        civilization: &str,
-        other_civilizations: &BTreeSet<&str>,
+        civilization: Option<CivilizationKind>,
+        other_civilizations: &BTreeSet<CivilizationKind>,
     ) -> Self {
         let used: BTreeSet<_> = names.values().map(|name| name.name_key.as_str()).collect();
         let mut pools = Self::default();
@@ -268,14 +292,14 @@ impl<'a> NamePools<'a> {
             if definition
                 .civilizations
                 .iter()
-                .any(|civ| civ == civilization)
+                .any(|civ| Some(*civ) == civilization)
             {
                 pools.preferred.push(name);
             }
             if !definition
                 .civilizations
                 .iter()
-                .any(|civ| other_civilizations.contains(civ.as_str()))
+                .any(|civ| other_civilizations.contains(civ))
             {
                 pools.fallback.push(name);
             }
@@ -316,15 +340,15 @@ pub(crate) fn discover(rules: &Ruleset, game: &mut Game, actor: PlayerId, ids: V
     if !player.alive || player.kind != PlayerKind::Major {
         return;
     }
-    let civilization = &player.civilization;
+    let civilization = player.major_civilization();
     // Eliminated majors remain in the roster and reserve their names.
     let other_civilizations: BTreeSet<_> = game
         .players
         .iter()
         .filter(|(_, player)| {
-            player.kind == PlayerKind::Major && player.civilization != *civilization
+            player.kind == PlayerKind::Major && player.major_civilization() != civilization
         })
-        .map(|(_, player)| player.civilization.as_str())
+        .filter_map(|(_, player)| player.major_civilization())
         .collect();
     let names = &mut game.systems.geography.river_names;
     let mut pools = if uses_stock_names(rules) {
@@ -373,7 +397,7 @@ pub(super) fn validate(rules: &Ruleset, game: &Game) -> Result<(), String> {
             || definition
                 .civilizations
                 .iter()
-                .any(|civ| !rules.civilizations.contains_key(civ))
+                .any(|civ| !rules.civilizations.contains_key(*civ))
         {
             return Err("invalid River name definition".into());
         }
@@ -421,10 +445,13 @@ mod tests {
     fn stock_names_draw_the_exact_american_and_japanese_pools_in_order() {
         for (civilization, mut expected) in [
             (
-                "america",
+                Some(CivilizationKind::America),
                 vec![11, 34, 35, 43, 118, 119, 140, 153, 163, 179, 197, 254],
             ),
-            ("japan", vec![0, 76, 92, 121, 193, 204, 205, 213]),
+            (
+                Some(CivilizationKind::Japan),
+                vec![0, 76, 92, 121, 193, 204, 205, 213],
+            ),
         ] {
             let mut pool = NamePools::stock(&BTreeMap::new(), civilization, &BTreeSet::new());
             let mut rng = Rng::stock_gameplay(913_775);

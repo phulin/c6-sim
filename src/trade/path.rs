@@ -1,4 +1,5 @@
 use super::*;
+use crate::model::CivilizationKind;
 use crate::model::DistrictKind;
 use std::collections::{BTreeMap, VecDeque};
 
@@ -107,7 +108,7 @@ fn step_access(
     }
     if sea
         && !next_stock
-        && player.civilization != "portugal"
+        && player.major_civilization() != Some(CivilizationKind::Portugal)
         && !player.technologies.contains("celestial_navigation")
         && !player.technologies.contains("shipbuilding")
     {
@@ -153,7 +154,7 @@ fn step_access(
     Some(())
 }
 fn range_capacity(rules: &Ruleset, game: &Game, actor: PlayerId, player: &Player) -> [u8; 2] {
-    let portuguese = player.civilization == "portugal";
+    let portuguese = player.major_civilization() == Some(CivilizationKind::Portugal);
     let extra: u8 = crate::ordinary_content::wonder_effects(rules, game, actor)
         .filter_map(|(_, _, e)| {
             if let crate::ordinary_content::WonderEffect::TradeRange(n) = e {

@@ -1,5 +1,8 @@
 //! Combat experience through the query and combat command paths.
+use c6_sim::model::CivilizationKind;
 use c6_sim::model::DistrictKind;
+use c6_sim::model::LeaderKind;
+use c6_sim::model::PlayerCivilization;
 use c6_sim::{
     air::{self, Command as AirCommand, Target},
     content::stock_ruleset,
@@ -44,15 +47,15 @@ fn fixture_with_speed(
         p.units.clear();
         p.cities.clear();
         p.visible.extend((0..len).map(|i| PlotId(i as u32)));
-        p.leader = "trajan".into();
-        p.civilization = "rome".into();
+        p.leader = Some(LeaderKind::Trajan);
+        p.civilization = Some(PlayerCivilization::Major(CivilizationKind::Rome));
         p.government = Some(GovernmentKind::Oligarchy);
         p.government_history = c6_sim::government::initial_history(p.government);
         p.last_adopted_government_by_tier =
             c6_sim::government::initial_tier_history(&r, p.government);
     }
     if caesar {
-        g.players.get_mut(PlayerId(0)).unwrap().leader = "julius_caesar".into();
+        g.players.get_mut(PlayerId(0)).unwrap().leader = Some(LeaderKind::JuliusCaesar);
     }
     g.players.get_mut(PlayerId(1)).unwrap().kind = opponent;
     g.board.cliff_edges.clear();

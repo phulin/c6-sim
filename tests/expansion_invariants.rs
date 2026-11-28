@@ -1,4 +1,5 @@
 //! Independent integration checks: immutable queries, legal commands, snapshots and rejections.
+use c6_sim::model::CivilizationKind;
 use c6_sim::model::ImprovementKind;
 use c6_sim::religion::BeliefId;
 use c6_sim::{
@@ -13,13 +14,13 @@ use c6_sim::{
 };
 use std::{collections::BTreeMap, sync::Arc};
 
-fn game(seed: u64, civilizations: &[&str], turns: u32) -> Simulator {
+fn game(seed: u64, civilizations: &[CivilizationKind], turns: u32) -> Simulator {
     let rules = Arc::new(stock_ruleset());
     let roster: Vec<_> = civilizations
         .iter()
         .map(|key| CivilizationSelection {
-            civilization: (*key).into(),
-            leader: rules.civilizations[*key].default_leader.clone(),
+            civilization: *key,
+            leader: rules.civilizations[*key].default_leader.unwrap(),
         })
         .collect();
     let game = new_game_with_roster(
@@ -40,7 +41,7 @@ fn game(seed: u64, civilizations: &[&str], turns: u32) -> Simulator {
     Simulator::new(rules, game).unwrap()
 }
 
-fn check_command_trajectory(seed: u64, civs: [&str; 2]) {
+fn check_command_trajectory(seed: u64, civs: [CivilizationKind; 2]) {
     let mut sim = game(seed, &civs, 7);
     let mut policies: BTreeMap<PlayerId, Box<dyn Policy>> = BTreeMap::new();
     let mut actions = 0;
@@ -111,12 +112,12 @@ fn check_command_trajectory(seed: u64, civs: [&str; 2]) {
 
 #[test]
 fn command_trajectory_rome_china_seed_7() {
-    check_command_trajectory(7, ["rome", "china"]);
+    check_command_trajectory(7, [CivilizationKind::Rome, CivilizationKind::China]);
 }
 
 #[test]
 fn command_trajectory_egypt_greece_seed_29() {
-    check_command_trajectory(29, ["egypt", "greece"]);
+    check_command_trajectory(29, [CivilizationKind::Egypt, CivilizationKind::Greece]);
 }
 
 #[test]
@@ -126,7 +127,7 @@ fn rejected_expanded_commands_leave_complete_state_unchanged() {
         religion::Command as Religion,
         systems::SystemCommand,
     };
-    let mut sim = game(10, &["rome", "china"], 5);
+    let mut sim = game(10, &[CivilizationKind::Rome, CivilizationKind::China], 5);
     let actor = sim.game.active_player;
     let bad = [
         Command::System(SystemCommand::Religion(Religion::SelectPantheon {
@@ -146,7 +147,7 @@ fn rejected_expanded_commands_leave_complete_state_unchanged() {
     }
 }
 
-fn check_selected_civilization_match(seed: u64, civs: [&str; 2]) {
+fn check_selected_civilization_match(seed: u64, civs: [CivilizationKind; 2]) {
     let mut first = game(seed, &civs, 12);
     let mut second = game(seed, &civs, 12);
     let a = run_self_play(&mut first).unwrap();
@@ -158,19 +159,24 @@ fn check_selected_civilization_match(seed: u64, civs: [&str; 2]) {
         second.snapshot_json().unwrap()
     );
     assert_eq!(
-        first.game.players.get(PlayerId(0)).unwrap().civilization,
-        civs[0]
+        first
+            .game
+            .players
+            .get(PlayerId(0))
+            .unwrap()
+            .major_civilization(),
+        Some(civs[0])
     );
 }
 
 #[test]
 fn selected_civilization_match_rome_china_seed_11() {
-    check_selected_civilization_match(11, ["rome", "china"]);
+    check_selected_civilization_match(11, [CivilizationKind::Rome, CivilizationKind::China]);
 }
 
 #[test]
 fn selected_civilization_match_egypt_greece_seed_31() {
-    check_selected_civilization_match(31, ["egypt", "greece"]);
+    check_selected_civilization_match(31, [CivilizationKind::Egypt, CivilizationKind::Greece]);
 }
 
 #[test]
@@ -182,7 +188,7 @@ fn religion_era_and_tactical_choices_survive_snapshot_and_match_continuation() {
         systems::SystemCommand,
         tactics::{Command as Tactics, PillageTarget},
     };
-    let mut sim = game(91, &["rome", "china"], 8);
+    let mut sim = game(91, &[CivilizationKind::Rome, CivilizationKind::China], 8);
     let actor = sim.game.active_player;
     sim.game
         .players

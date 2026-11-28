@@ -1,5 +1,8 @@
 use c6_sim::model::BuildingKind;
+use c6_sim::model::CivilizationKind;
 use c6_sim::model::ImprovementKind;
+use c6_sim::model::LeaderKind;
+use c6_sim::model::PlayerCivilization;
 use c6_sim::model::{DistrictKind, WonderKind};
 #[path = "support/policy_configuration.rs"]
 mod configuration_fixture;
@@ -39,8 +42,8 @@ fn fixture() -> (Ruleset, Game, CityId) {
         p.cities.clear();
         p.units.clear();
         p.capital = None;
-        p.civilization = "rome".into();
-        p.leader = "trajan".into();
+        p.civilization = Some(PlayerCivilization::Major(CivilizationKind::Rome));
+        p.leader = Some(LeaderKind::Trajan);
     }
     let tiles = game.board.ids().collect();
     let city = game.cities.insert(City {
@@ -277,8 +280,8 @@ fn hippodrome_district_and_building_grants_record_training_strength() {
     let (rules, mut opening, city) = fixture();
     let actor = PlayerId(0);
     let player = opening.players.get_mut(actor).unwrap();
-    player.civilization = "byzantium".into();
-    player.leader = "basil_ii".into();
+    player.civilization = Some(PlayerCivilization::Major(CivilizationKind::Byzantium));
+    player.leader = Some(LeaderKind::BasilIi);
     player.technologies.insert("wheel".into());
     let plot = PlotId(66);
     district(
@@ -323,8 +326,8 @@ fn emancipation_district_and_building_grants_record_base_strength() {
     let (rules, mut opening, city) = fixture();
     let actor = PlayerId(0);
     let player = opening.players.get_mut(actor).unwrap();
-    player.civilization = "america".into();
-    player.leader = "abraham_lincoln".into();
+    player.civilization = Some(PlayerCivilization::Major(CivilizationKind::America));
+    player.leader = Some(LeaderKind::AbrahamLincoln);
     player.technologies.insert("apprenticeship".into());
     let plot = PlotId(66);
     district(
@@ -370,8 +373,8 @@ fn pax_britannica_foreign_continent_grant_records_base_strength() {
     let (rules, mut game, capital) = fixture();
     let actor = PlayerId(0);
     let player = game.players.get_mut(actor).unwrap();
-    player.civilization = "england".into();
-    player.leader = "victoria".into();
+    player.civilization = Some(PlayerCivilization::Major(CivilizationKind::England));
+    player.leader = Some(LeaderKind::Victoria);
     player.technologies.insert("apprenticeship".into());
 
     let home = game.cities.get(capital).unwrap().plot;
@@ -511,8 +514,8 @@ fn policy_projection_and_loadout_validation_share_slots_and_missing_effect_reaso
         .is_err()
     );
     let p = g.players.get_mut(PlayerId(0)).unwrap();
-    p.civilization = "america".into();
-    p.leader = "teddy_roosevelt".into();
+    p.civilization = Some(PlayerCivilization::Major(CivilizationKind::America));
+    p.leader = Some(LeaderKind::TeddyRoosevelt);
     p.government = Some(GovernmentKind::Democracy);
     p.government_history = c6_sim::government::initial_history(p.government);
     p.last_adopted_government_by_tier = c6_sim::government::initial_tier_history(&r, p.government);

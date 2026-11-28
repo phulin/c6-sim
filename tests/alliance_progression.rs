@@ -1,3 +1,6 @@
+use c6_sim::model::CivilizationKind;
+use c6_sim::model::LeaderKind;
+use c6_sim::model::PlayerCivilization;
 use c6_sim::{
     Simulator,
     action_space::ActionFamily,
@@ -41,8 +44,8 @@ fn fixture_with_rules(rules: Ruleset, game_speed: GameSpeed) -> Simulator {
     )
     .unwrap();
     for (_, player) in game.players.iter_mut() {
-        player.civilization = "rome".into();
-        player.leader = "trajan".into();
+        player.civilization = Some(PlayerCivilization::Major(CivilizationKind::Rome));
+        player.leader = Some(LeaderKind::Trajan);
         player.met.extend([A, B, C]);
         player.civics.insert("civil_service".into());
     }

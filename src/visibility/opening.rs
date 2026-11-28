@@ -82,6 +82,7 @@ impl OpeningSight {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::model::{CivilizationKind, PlayerCivilization};
     use crate::{
         environment::VolcanoSite, hex::Board, model::Terrain, rng::Rng, setup::GameConfig,
     };
@@ -103,8 +104,10 @@ mod tests {
         game.systems.geography = Default::default();
         game.systems.environment.hazards.clear();
         let (rival, owner) = (PlayerId(0), PlayerId(1));
-        game.players.get_mut(rival).unwrap().civilization = "arabia".into();
-        game.players.get_mut(owner).unwrap().civilization = "america".into();
+        game.players.get_mut(rival).unwrap().civilization =
+            Some(PlayerCivilization::Major(CivilizationKind::Arabia));
+        game.players.get_mut(owner).unwrap().civilization =
+            Some(PlayerCivilization::Major(CivilizationKind::America));
         let (start, destination) = (PlotId(4), PlotId(14));
         let warrior = |owner| {
             game.units

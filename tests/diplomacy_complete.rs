@@ -1,6 +1,7 @@
 use super::city_state_opening::found_city_state_capital;
 use super::configuration_fixture;
 use c6_sim::model::DistrictKind;
+use c6_sim::model::LeaderKind;
 use c6_sim::{
     content::stock_ruleset,
     diplomacy::{
@@ -255,7 +256,7 @@ fn grievance_decay_uses_the_offender_policy_and_established_ibrahim_and_holder_a
     let capital = city(&mut game, victim.0, victim.0, 15);
     let holder = game.players.get_mut(victim).unwrap();
     holder.capital = Some(capital);
-    holder.leader = "gorgo".into();
+    holder.leader = Some(LeaderKind::Gorgo);
     let debtor = game.players.get_mut(offender).unwrap();
     debtor.government = Some(GovernmentKind::Democracy);
     debtor.civics.insert("democracy".into());

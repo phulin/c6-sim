@@ -1,5 +1,8 @@
 use super::*;
+use crate::model::CivilizationKind;
 use crate::model::DistrictKind;
+use crate::model::LeaderKind;
+use crate::model::PlayerCivilization;
 use crate::{
     MovementPoints, Simulator,
     capital::CapitalIdentity,
@@ -57,8 +60,8 @@ impl Fixture {
             player.cities.clear();
             player.capital = None;
             player.capital_identity = None;
-            player.civilization = "rome".into();
-            player.leader = "trajan".into();
+            player.civilization = Some(PlayerCivilization::Major(CivilizationKind::Rome));
+            player.leader = Some(LeaderKind::Trajan);
         }
         let home = add_city(&mut game, ATTACKER, HOME);
         let city = add_city(&mut game, DEFENDER, TARGET);

@@ -1,8 +1,11 @@
-use c6_sim::model::ResourceKind;
 use c6_sim::city_economy::FoodBank;
 use c6_sim::model::BuildingKind;
+use c6_sim::model::CivilizationKind;
 use c6_sim::model::GovernmentKind;
 use c6_sim::model::ImprovementKind;
+use c6_sim::model::LeaderKind;
+use c6_sim::model::PlayerCivilization;
+use c6_sim::model::ResourceKind;
 use c6_sim::model::{DistrictKind, WonderKind};
 #[path = "support/fortified_sites.rs"]
 mod support;
@@ -37,7 +40,9 @@ fn pressured_city_state() -> (Simulator, PlayerId, CityId, PlayerId) {
         .0;
     let city_state = game.players.insert(Player {
         name: "Geneva".into(),
-        civilization: "geneva".into(),
+        civilization: Some(PlayerCivilization::CityState(
+            c6_sim::diplomacy::CityStateIdentity::Geneva,
+        )),
         kind: PlayerKind::CityState,
         alive: true,
         government: Some(GovernmentKind::Chiefdom),
@@ -142,8 +147,8 @@ fn last_city_state_city_revolts_and_defeats_its_owner_during_activation() {
         let (mut sim, city_state, city, free) = pressured_city_state();
         if court_of_love {
             let challenger = sim.game.players.get_mut(CHALLENGER).unwrap();
-            challenger.civilization = "france".into();
-            challenger.leader = "eleanor".into();
+            challenger.civilization = Some(PlayerCivilization::Major(CivilizationKind::France));
+            challenger.leader = Some(LeaderKind::Eleanor);
         }
         let unit = support::unit(&mut sim, city_state.0, "warrior", PlotId(100));
         support::activate(&mut sim, city_state);
@@ -355,8 +360,8 @@ fn a_rebelling_city_still_pressures_later_cities_during_its_owners_activation() 
         let (mut sim, rebelling, later) = neighboring_loyalty_cities();
         if court_of_love {
             let challenger = sim.game.players.get_mut(CHALLENGER).unwrap();
-            challenger.civilization = "france".into();
-            challenger.leader = "eleanor".into();
+            challenger.civilization = Some(PlayerCivilization::Major(CivilizationKind::France));
+            challenger.leader = Some(LeaderKind::Eleanor);
         }
         assert!(diplomacy::loyalty_change(&sim.rules, &sim.game, rebelling) < 0);
         assert!(diplomacy::loyalty_change(&sim.rules, &sim.game, later) > 0);
@@ -390,8 +395,8 @@ fn a_later_city_can_restore_loyalty_before_the_revolt_transfers() {
     const WONDER: WonderKind = WonderKind::StatueOfLiberty;
     let (mut sim, rebelling, later) = neighboring_loyalty_cities();
     let challenger = sim.game.players.get_mut(CHALLENGER).unwrap();
-    challenger.civilization = "england".into();
-    challenger.leader = "eleanor".into();
+    challenger.civilization = Some(PlayerCivilization::Major(CivilizationKind::England));
+    challenger.leader = Some(LeaderKind::Eleanor);
     let rules = std::sync::Arc::make_mut(&mut sim.rules);
     let wonder = rules.wonders.get_mut(WONDER).unwrap();
     wonder.requirements = Default::default();
@@ -482,8 +487,8 @@ fn final_city_revolt_eliminates_a_founded_major_before_readiness() {
 fn court_of_love_removes_remaining_units_before_the_recipient_decides() {
     let (mut sim, city, settler) = last_city(true);
     let challenger = sim.game.players.get_mut(CHALLENGER).unwrap();
-    challenger.civilization = "france".into();
-    challenger.leader = "eleanor".into();
+    challenger.civilization = Some(PlayerCivilization::Major(CivilizationKind::France));
+    challenger.leader = Some(LeaderKind::Eleanor);
     diplomacy::settle_city_loyalty(&sim.rules, &mut sim.game, city);
     assert_eq!(
         sim.game.systems.diplomacy.defections[&city].kind,
@@ -514,8 +519,8 @@ fn court_of_love_removes_remaining_units_before_the_recipient_decides() {
 fn refusing_the_last_city_advances_the_eliminated_recipients_activation() {
     let (mut sim, city) = pressured_city();
     let challenger = sim.game.players.get_mut(CHALLENGER).unwrap();
-    challenger.civilization = "france".into();
-    challenger.leader = "eleanor".into();
+    challenger.civilization = Some(PlayerCivilization::Major(CivilizationKind::France));
+    challenger.leader = Some(LeaderKind::Eleanor);
     let prior_cities = challenger.cities.clone();
     diplomacy::settle_city_loyalty(&sim.rules, &mut sim.game, city);
     assert_eq!(sim.game.cities.get(city).unwrap().owner, CHALLENGER);
@@ -550,8 +555,8 @@ fn stock_revolt_deploys_two_generic_melee_units_without_paying_for_them() {
         .technologies
         .insert("satellites".into());
     let previous = sim.game.players.get_mut(OUTGOING).unwrap();
-    previous.civilization = "kongo".into();
-    previous.leader = "mvemba_a_nzinga".into();
+    previous.civilization = Some(PlayerCivilization::Major(CivilizationKind::Kongo));
+    previous.leader = Some(LeaderKind::MvembaANzinga);
     previous.era = Era::Future;
     previous.technologies.insert("iron_working".into());
     previous.resources.clear();
@@ -671,7 +676,7 @@ fn stock_revolt_can_use_a_legion_to_select_the_generic_swordsman() {
     let previous = sim.game.players.get_mut(OUTGOING).unwrap();
     previous.technologies.insert("iron_working".into());
     previous.resources.insert(ResourceKind::Iron, 20);
-    assert_eq!(previous.civilization, "rome");
+    assert_eq!(previous.major_civilization(), Some(CivilizationKind::Rome));
     assert!(
         c6_sim::query::can_produce(
             &sim.rules,
@@ -705,8 +710,8 @@ fn stock_revolt_breaks_combat_ties_in_definition_order_after_trainability() {
         let rules = std::sync::Arc::make_mut(&mut sim.rules);
         rules.units.get_mut("warrior").unwrap().melee = rules.units["swordsman"].melee;
         let previous = sim.game.players.get_mut(OUTGOING).unwrap();
-        previous.civilization = "france".into();
-        previous.leader = "catherine_de_medici".into();
+        previous.civilization = Some(PlayerCivilization::Major(CivilizationKind::France));
+        previous.leader = Some(LeaderKind::CatherineDeMedici);
         previous.technologies.insert("iron_working".into());
         if iron > 0 {
             previous.resources.insert(ResourceKind::Iron, iron);
@@ -768,8 +773,8 @@ fn court_of_love_spawns_defenders_only_after_refusal() {
     for accept in [true, false] {
         let (mut sim, city) = pressured_city();
         let challenger = sim.game.players.get_mut(CHALLENGER).unwrap();
-        challenger.civilization = "france".into();
-        challenger.leader = "eleanor".into();
+        challenger.civilization = Some(PlayerCivilization::Major(CivilizationKind::France));
+        challenger.leader = Some(LeaderKind::Eleanor);
         diplomacy::settle_city_loyalty(&sim.rules, &mut sim.game, city);
         assert_eq!(
             sim.game.systems.diplomacy.defections[&city].kind,

@@ -1,4 +1,10 @@
 //! Read-only knowledge borrowed at the active player's decision boundary.
+#[cfg(test)]
+use crate::model::CivilizationKind;
+#[cfg(test)]
+use crate::model::LeaderKind;
+#[cfg(test)]
+use crate::model::PlayerCivilization;
 mod action_space;
 mod air;
 mod city;
@@ -2234,8 +2240,8 @@ mod tests {
         assert_eq!(sim.snapshot_json().unwrap(), before);
 
         let player = sim.game.players.get_mut(actor).unwrap();
-        player.civilization = "hungary".into();
-        player.leader = "matthias_corvinus".into();
+        player.civilization = Some(PlayerCivilization::Major(CivilizationKind::Hungary));
+        player.leader = Some(LeaderKind::MatthiasCorvinus);
         player.gold.set_cents(2_500);
         player.resources.insert(ResourceKind::Iron, 5);
         sim.game

@@ -1,7 +1,10 @@
 use crate::air_fixture::{empty_board, insert_city, insert_unit};
 use c6_sim::model::BuildingKind;
+use c6_sim::model::CivilizationKind;
 use c6_sim::model::DistrictKind;
 use c6_sim::model::ImprovementKind;
+use c6_sim::model::LeaderKind;
+use c6_sim::model::PlayerCivilization;
 use c6_sim::{
     MovementPoints,
     action_space::{ActionFamily, Availability},
@@ -356,8 +359,8 @@ fn stock_strategic_bombing_checks_mission_damage_before_kill_healing() {
     let lethal_rules = rules.clone();
     let mut lethal_game = game.clone();
     let player = game.players.get_mut(PlayerId(0)).unwrap();
-    player.civilization = "scythia".into();
-    player.leader = "tomyris".into();
+    player.civilization = Some(PlayerCivilization::Major(CivilizationKind::Scythia));
+    player.leader = Some(LeaderKind::Tomyris);
     rules.units.get_mut("bomber").unwrap().melee = 100;
     rules.units.get_mut("fighter").unwrap().melee = 85;
     let fighter = unit(&mut game, 1, "fighter", 8);

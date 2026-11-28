@@ -1,8 +1,10 @@
 //! Ordinary Gathering Storm city-state roster. Scenario/replaced identities are marked.
 use super::*;
 use crate::model::BuildingKind;
+use crate::model::CivilizationKind;
 use crate::model::DistrictKind;
 use crate::model::ImprovementKind;
+use crate::model::LeaderKind;
 mod stock_quests;
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub enum SuzerainAbility {
@@ -323,7 +325,7 @@ fn levy_price_from_units<'a>(
     let sumeria = game
         .players
         .get(actor)
-        .is_some_and(|p| p.civilization == "sumeria");
+        .is_some_and(|p| p.major_civilization() == Some(CivilizationKind::Sumeria));
     let foreign_ministry = has_foreign_ministry(game, actor);
     {
         let speed = i128::from(crate::environment::speed_percent(game));
@@ -483,7 +485,7 @@ impl LevyPlan {
         if game
             .players
             .get(actor)
-            .is_some_and(|p| p.leader == "matthias_corvinus")
+            .is_some_and(|p| p.leader == Some(LeaderKind::MatthiasCorvinus))
         {
             grant_envoys(rules, game, actor, city_state, 2);
         }
@@ -3196,7 +3198,7 @@ pub fn levied_upgrade_discount(game: &Game, unit: UnitId) -> i32 {
             .units
             .get(unit)
             .and_then(|u| game.players.get(u.owner))
-            .is_some_and(|p| p.leader == "matthias_corvinus")
+            .is_some_and(|p| p.leader == Some(LeaderKind::MatthiasCorvinus))
     {
         75
     } else {
@@ -3209,7 +3211,7 @@ pub fn levied_movement_bonus(game: &Game, unit: UnitId) -> i32 {
             .units
             .registered_owner(unit)
             .and_then(|owner| game.players.get(owner))
-            .is_some_and(|p| p.leader == "matthias_corvinus")
+            .is_some_and(|p| p.leader == Some(LeaderKind::MatthiasCorvinus))
     {
         2
     } else {
@@ -3223,7 +3225,7 @@ pub fn levied_strength_bonus(game: &Game, unit: UnitId) -> i32 {
     let Some(p) = game.units.get(unit).and_then(|u| game.players.get(u.owner)) else {
         return 0;
     };
-    let mut bonus = if p.leader == "matthias_corvinus" {
+    let mut bonus = if p.leader == Some(LeaderKind::MatthiasCorvinus) {
         5
     } else {
         0

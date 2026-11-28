@@ -2,9 +2,12 @@
 //! cargo run --release --example query_bench -- 200
 use c6_sim::model::ResourceKind;
 use c6_sim::model::BuildingKind;
+use c6_sim::model::CivilizationKind;
 use c6_sim::model::DistrictKind;
 use c6_sim::model::GovernmentKind;
 use c6_sim::model::ImprovementKind;
+use c6_sim::model::LeaderKind;
+use c6_sim::model::PlayerCivilization;
 use c6_sim::{
     MovementPoints,
     action_space::ActionFamily,
@@ -338,8 +341,8 @@ fn trade_probe(rules: &Arc<Ruleset>, iterations: u32) -> Result<(), Box<dyn std:
             game,
         };
         for (_, player) in sim.game.players.iter_mut() {
-            player.civilization = "rome".into();
-            player.leader = "trajan".into();
+            player.civilization = Some(PlayerCivilization::Major(CivilizationKind::Rome));
+            player.leader = Some(LeaderKind::Trajan);
         }
         let player = sim.game.players.get_mut(actor).unwrap();
         player.civics.insert("foreign_trade".into());

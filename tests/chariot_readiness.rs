@@ -1,3 +1,4 @@
+use c6_sim::model::PlayerCivilization;
 #[path = "support/policy_configuration.rs"]
 mod configuration_fixture;
 use c6_sim::model::PolicyKind;
@@ -306,7 +307,7 @@ fn generated_horse_camp_chariots_receive_same_deployment_readiness() {
     let owner = s.game.players.insert(Player {
         kind: PlayerKind::Barbarian,
         alive: true,
-        civilization: "barbarian".into(),
+        civilization: Some(PlayerCivilization::Barbarian),
         // Start with research synchronized to isolate the RNG use of camp deployment.
         technologies: ["sailing", "bronze_working", "shipbuilding", "wheel"]
             .into_iter()

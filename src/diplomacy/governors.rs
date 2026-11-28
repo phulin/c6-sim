@@ -1,6 +1,7 @@
 use super::*;
 use crate::model::DistrictKind;
 use crate::model::ImprovementKind;
+use crate::model::LeaderKind;
 use crate::modifier::{
     Operation, Recipient, RecipientCondition, RecipientFacts, RecipientKind, Rule, Value,
 };
@@ -215,7 +216,7 @@ pub(super) fn validate_governor_memory_city(
         || game.players.get(remembered.owner).is_some_and(|host| {
             (kind == GovernorKind::Amani && host.kind == PlayerKind::CityState)
                 || (kind == GovernorKind::Ibrahim
-                    && player.leader == "suleiman"
+                    && player.leader == Some(LeaderKind::Suleiman)
                     && host.kind == PlayerKind::Major)
         })
     {
@@ -558,8 +559,11 @@ pub(super) fn emissary_pressure_sources(
     })
 }
 
-pub(super) fn check_governor_leader(leader: &str, kind: GovernorKind) -> Result<(), &'static str> {
-    if kind == GovernorKind::Ibrahim && leader != "suleiman" {
+pub(super) fn check_governor_leader(
+    leader: Option<LeaderKind>,
+    kind: GovernorKind,
+) -> Result<(), &'static str> {
+    if kind == GovernorKind::Ibrahim && leader != Some(LeaderKind::Suleiman) {
         return Err("Ibrahim requires Suleiman Kanuni");
     }
     Ok(())
@@ -585,7 +589,7 @@ pub(super) fn valid_governor_city(
 ) -> Result<(), String> {
     let c = game.cities.get(city).ok_or("unknown governor city")?;
     let player = game.players.get(actor);
-    check_governor_leader(player.map_or("", |p| &p.leader), kind)?;
+    check_governor_leader(player.and_then(|p| p.leader), kind)?;
     let own = c.owner == actor;
     let known_peaceful_host = if !own
         && matches!(kind, GovernorKind::Amani | GovernorKind::Ibrahim)

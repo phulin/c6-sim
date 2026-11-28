@@ -1,5 +1,8 @@
 //! Public-rule coverage for the independent approximate simulator.
 use c6_sim::model::BuildingKind;
+use c6_sim::model::CivilizationKind;
+use c6_sim::model::LeaderKind;
+use c6_sim::model::PlayerCivilization;
 use c6_sim::model::ResourceKind;
 use c6_sim::model::{DistrictKind, WonderKind};
 #[path = "support/policy_configuration.rs"]
@@ -954,8 +957,8 @@ fn ikanda_and_academy_stack_for_formation_training_and_both_currencies() {
     let (mut s, city, district) = fixture();
     let actor = s.game.active_player;
     let player = s.game.players.get_mut(actor).unwrap();
-    player.civilization = "zulu".into();
-    player.leader = "shaka".into();
+    player.civilization = Some(PlayerCivilization::Major(CivilizationKind::Zulu));
+    player.leader = Some(LeaderKind::Shaka);
     player.civics.insert("mercenaries".into());
     player.technologies.insert("iron_working".into());
     configuration_fixture::select(&mut s, actor, &[]);
@@ -1055,8 +1058,8 @@ fn spanish_naval_and_shaka_land_formations_use_their_early_civics() {
     let (mut s, city, district) = fixture();
     let a = s.game.active_player;
     let p = s.game.players.get_mut(a).unwrap();
-    p.civilization = "spain".into();
-    p.leader = "philip_ii".into();
+    p.civilization = Some(PlayerCivilization::Major(CivilizationKind::Spain));
+    p.leader = Some(LeaderKind::PhilipIi);
     p.civics.clear();
     configuration_fixture::repair(&mut s, a);
     let d = s.game.districts.get_mut(district).unwrap();
@@ -1104,8 +1107,8 @@ fn spanish_naval_and_shaka_land_formations_use_their_early_civics() {
     let (mut s, city, district) = fixture();
     let a = s.game.active_player;
     let p = s.game.players.get_mut(a).unwrap();
-    p.civilization = "zulu".into();
-    p.leader = "shaka".into();
+    p.civilization = Some(PlayerCivilization::Major(CivilizationKind::Zulu));
+    p.leader = Some(LeaderKind::Shaka);
     p.civics.clear();
     p.civics.insert("mercenaries".into());
     configuration_fixture::repair(&mut s, a);

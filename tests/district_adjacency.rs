@@ -1,7 +1,10 @@
 use c6_sim::model::PolicyKind;
 use crate::owner_activation::next_activation;
+use c6_sim::model::CivilizationKind;
 use c6_sim::model::DistrictKind;
 use c6_sim::model::ImprovementKind;
+use c6_sim::model::LeaderKind;
+use c6_sim::model::PlayerCivilization;
 use c6_sim::model::ResourceKind;
 use c6_sim::religion::BeliefId;
 use std::{num::NonZeroU8, sync::Arc};
@@ -46,8 +49,8 @@ fn fixture() -> (Ruleset, Game, CityId, PlotId, Vec<PlotId>) {
     let player = game.players.get_mut(OWNER).unwrap();
     player.units.clear();
     player.known_cliff_edges.clear();
-    player.civilization = "rome".into();
-    player.leader = "trajan".into();
+    player.civilization = Some(PlayerCivilization::Major(CivilizationKind::Rome));
+    player.leader = Some(LeaderKind::Trajan);
 
     let center = game.board.id_at(Hex { q: 1, r: 3 }).unwrap();
     let plot = game.board.id_at(Hex { q: 3, r: 3 }).unwrap();
@@ -136,8 +139,8 @@ fn campus_and_holy_site_count_their_own_features_and_separate_pairs() {
     assert_eq!((campus(&game), holy(&game)), (300, 200));
 
     let brazil = game.players.get_mut(OWNER).unwrap();
-    brazil.civilization = "brazil".into();
-    brazil.leader = "pedro_ii".into();
+    brazil.civilization = Some(PlayerCivilization::Major(CivilizationKind::Brazil));
+    brazil.leader = Some(LeaderKind::PedroIi);
     game.board.get_mut(adjacent[4]).unwrap().feature = Some(Feature::Rainforest);
     assert_eq!((campus(&game), holy(&game)), (200, 300));
 }

@@ -1,4 +1,7 @@
 //! Independent approximate public-rule profile; no original-engine parity claim.
+use c6_sim::model::CivilizationKind;
+use c6_sim::model::LeaderKind;
+use c6_sim::model::PlayerCivilization;
 use c6_sim::model::{DistrictKind, WonderKind};
 #[path = "support/policy_configuration.rs"]
 mod configuration_fixture;
@@ -210,10 +213,13 @@ fn district_order(
 #[test]
 fn holy_site_offer_respects_mvembas_construction_ban() {
     let mut s = fixture();
-    for (actor, leader) in [(A, "mvemba_a_nzinga"), (B, "nzinga_mbande")] {
+    for (actor, leader) in [
+        (A, LeaderKind::MvembaANzinga),
+        (B, LeaderKind::NzingaMbande),
+    ] {
         let player = s.game.players.get_mut(actor).unwrap();
-        player.civilization = "kongo".into();
-        player.leader = leader.into();
+        player.civilization = Some(PlayerCivilization::Major(CivilizationKind::Kongo));
+        player.leader = Some(leader);
         assert!(!player.technologies.contains("astrology"));
     }
     let request = |target| {
@@ -527,7 +533,8 @@ fn last_prophet_grant_rewards_both_queued_recruiters() {
     for actor in [A, B] {
         found_capital(&mut s, actor);
     }
-    s.game.players.get_mut(B).unwrap().civilization = "arabia".into();
+    s.game.players.get_mut(B).unwrap().civilization =
+        Some(PlayerCivilization::Major(CivilizationKind::Arabia));
     s.game.max_religions = Some(2);
     for actor in [A, B] {
         issue(&mut s, actor, Quest::RecruitGreatPerson(Class::Prophet));
@@ -554,12 +561,12 @@ fn permanent_personal_eligibility_filters_prophet_and_writer_requests() {
     assert!(!great_person_offer(&s, A, Class::Prophet));
     assert!(great_person_offer(&s, B, Class::Prophet));
     let player = s.game.players.get_mut(B).unwrap();
-    player.civilization = "kongo".into();
-    player.leader = "mvemba_a_nzinga".into();
+    player.civilization = Some(PlayerCivilization::Major(CivilizationKind::Kongo));
+    player.leader = Some(LeaderKind::MvembaANzinga);
     assert!(!great_person_offer(&s, B, Class::Prophet));
     let player = s.game.players.get_mut(B).unwrap();
-    player.civilization = "maori".into();
-    player.leader = "kupe".into();
+    player.civilization = Some(PlayerCivilization::Major(CivilizationKind::Maori));
+    player.leader = Some(LeaderKind::Kupe);
     assert!(!great_person_offer(&s, B, Class::Writer));
     assert!(great_person_offer(&s, B, Class::Prophet));
 }
@@ -605,7 +612,8 @@ fn boost_success_precedes_instant_research_and_duplicate_callbacks() {
         );
         if !civic {
             // Babylon's declared boost behavior forces instant discovery.
-            s.game.players.get_mut(A).unwrap().civilization = "babylon".into();
+            s.game.players.get_mut(A).unwrap().civilization =
+                Some(PlayerCivilization::Major(CivilizationKind::Babylon));
         } else {
             let price = research::full_cost(&s.rules, &s.game, ResearchKind::Civic, key).unwrap();
             s.game
@@ -686,8 +694,8 @@ fn boost_quests_settle_from_events_after_a_research_state_change() {
 
 fn american_capital(s: &mut Simulator, actor: PlayerId) -> CityId {
     let player = s.game.players.get_mut(actor).unwrap();
-    player.civilization = "america".into();
-    player.leader = "teddy_roosevelt".into();
+    player.civilization = Some(PlayerCivilization::Major(CivilizationKind::America));
+    player.leader = Some(LeaderKind::TeddyRoosevelt);
     found_capital(s, actor);
     s.game.players.get(actor).unwrap().cities[0]
 }
@@ -814,8 +822,8 @@ fn quest_offer_requires_a_prerequisite_era_but_an_existing_scout_quest_can_be_le
         .insert(B, scout_quest);
     d::grant_envoys(&s.rules, &mut s.game, B, CS, 3);
     let player = s.game.players.get_mut(B).unwrap();
-    player.civilization = "hungary".into();
-    player.leader = "matthias_corvinus".into();
+    player.civilization = Some(PlayerCivilization::Major(CivilizationKind::Hungary));
+    player.leader = Some(LeaderKind::MatthiasCorvinus);
     let levy_price = d::levy_price(&s.rules, &s.game, B, CS);
     s.game
         .players
@@ -894,8 +902,8 @@ fn statue_of_zeus_archers_respect_earlier_research_cancellation() {
 fn royal_navy_dockyard_free_galley_completes_victorias_quest() {
     let mut s = fixture();
     let player = s.game.players.get_mut(A).unwrap();
-    player.civilization = "england".into();
-    player.leader = "victoria".into();
+    player.civilization = Some(PlayerCivilization::Major(CivilizationKind::England));
+    player.leader = Some(LeaderKind::Victoria);
     found_capital(&mut s, A);
     let city = s.game.players.get(A).unwrap().cities[0];
     let center = s.game.cities.get(city).unwrap().plot;
@@ -1101,8 +1109,8 @@ fn civic_cancels_only_when_the_exact_direct_upgrade_is_available() {
     let mut s = fixture();
     american_capital(&mut s, A);
     let b = s.game.players.get_mut(B).unwrap();
-    b.civilization = "china".into();
-    b.leader = "qin_shi_huang".into();
+    b.civilization = Some(PlayerCivilization::Major(CivilizationKind::China));
+    b.leader = Some(LeaderKind::QinShiHuang);
     let rules = std::sync::Arc::make_mut(&mut s.rules);
     rules
         .unique_content

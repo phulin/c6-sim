@@ -1,5 +1,7 @@
 //! Independent public-documentation profile, not native Civ VI parity.
+use c6_sim::model::CivilizationKind;
 use c6_sim::model::ImprovementKind;
+use c6_sim::model::PlayerCivilization;
 use c6_sim::model::{DistrictKind, WonderKind};
 #[path = "support/policy_configuration.rs"]
 mod configuration_fixture;
@@ -51,8 +53,8 @@ fn scenario() -> (Ruleset, Game, [CityId; 3]) {
     for (_, p) in g.players.iter_mut() {
         p.units.clear();
         p.cities.clear();
-        p.civilization.clear();
-        p.leader.clear();
+        p.civilization = None;
+        p.leader = None;
         p.capital = None;
         p.capital_identity = None;
         p.visible = g.board.ids().collect();
@@ -64,7 +66,8 @@ fn scenario() -> (Ruleset, Game, [CityId; 3]) {
             .collect();
         p.gold.set_cents(1_000_000);
     }
-    g.players.get_mut(A).unwrap().civilization = "spain".into();
+    g.players.get_mut(A).unwrap().civilization =
+        Some(PlayerCivilization::Major(CivilizationKind::Spain));
     let cities = [(A, PlotId(13)), (A, PlotId(57)), (B, PlotId(61))]
         .map(|(owner, plot)| add_city(&mut g, owner, plot));
     (r, g, cities)
@@ -192,7 +195,7 @@ fn treasure_fleet_final_routes_baseline_tripled_domestic_and_international() {
             let mut neutral = r.clone();
             neutral
                 .civilizations
-                .get_mut("spain")
+                .get_mut(CivilizationKind::Spain)
                 .unwrap()
                 .abilities
                 .clear();
@@ -349,13 +352,15 @@ fn mission_current_capital_yields_original_capital_loyalty_and_captured_owner() 
         .unwrap()
         .pillaged = false;
     let mut roman_recipient = g.clone();
-    roman_recipient.players.get_mut(B).unwrap().civilization = "rome".into();
+    roman_recipient.players.get_mut(B).unwrap().civilization =
+        Some(PlayerCivilization::Major(CivilizationKind::Rome));
     c6_sim::engine::transfer_city(&r, &mut roman_recipient, c[1], B).unwrap();
     let tile = roman_recipient.board.get(plot).unwrap();
     assert!(tile.improvement.is_none());
 
     // A Spanish recipient keeps the Mission and applies its own capital and research.
-    g.players.get_mut(B).unwrap().civilization = "spain".into();
+    g.players.get_mut(B).unwrap().civilization =
+        Some(PlayerCivilization::Major(CivilizationKind::Spain));
     c6_sim::engine::transfer_city(&r, &mut g, c[1], B).unwrap();
     assert_eq!(g.improvement_owner(plot), Some(B));
     g.players
@@ -783,7 +788,7 @@ fn colonial_district_production_uses_original_capital_current_owner_and_known_co
         .continents
         .insert(PlotId(57), ContinentId(1));
     r.civilizations
-        .get_mut("spain")
+        .get_mut(CivilizationKind::Spain)
         .unwrap()
         .abilities
         .retain(|a| !matches!(a, Ability::Rule(Trait::TreasureFleet)));

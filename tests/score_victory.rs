@@ -1,4 +1,7 @@
 use c6_sim::model::BuildingKind;
+use c6_sim::model::CivilizationKind;
+use c6_sim::model::LeaderKind;
+use c6_sim::model::PlayerCivilization;
 use c6_sim::model::ResourceKind;
 use c6_sim::model::{DistrictKind, WonderKind};
 use c6_sim::religion::BeliefId;
@@ -116,8 +119,8 @@ fn score_counts_completed_assets_and_historical_recruitment() {
             .insert(religion, followers);
     }
     let player = game.players.get_mut(A).unwrap();
-    player.civilization = "russia".into();
-    player.leader = "peter".into();
+    player.civilization = Some(PlayerCivilization::Major(CivilizationKind::Russia));
+    player.leader = Some(LeaderKind::Peter);
     player.religion = Some(religion);
     player
         .technologies
@@ -129,8 +132,8 @@ fn score_counts_completed_assets_and_historical_recruitment() {
     player.civic_research.additional_completions = 1;
     player.era_score = 11;
     let player = game.players.get_mut(B).unwrap();
-    player.civilization = "rome".into();
-    player.leader = "trajan".into();
+    player.civilization = Some(PlayerCivilization::Major(CivilizationKind::Rome));
+    player.leader = Some(LeaderKind::Trajan);
     for (kind, plot, buildings, construction) in [
         (
             DistrictKind::CityCenter,

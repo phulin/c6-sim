@@ -79,7 +79,7 @@ fn picker_creates_named_cities_with_their_catalog_abilities_and_saves_the_roster
         let def = city_state_definition(state.identity.key()).unwrap();
         let player = sim.game.players.get(id).unwrap();
         assert_eq!(player.kind, PlayerKind::CityState);
-        assert_eq!(player.civilization, def.key);
+        assert_eq!(player.civilization.as_ref().unwrap().key(), def.key);
         assert_eq!(player.name, def.name);
         assert_eq!(state.category, def.category);
         assert_eq!(player.capital, None);
@@ -147,7 +147,10 @@ fn stock_picker_uses_the_dependent_count_permutation() {
     for (&id, state) in &game.systems.diplomacy.city_states {
         let def = city_state_definition(state.identity.key()).unwrap();
         let player = game.players.get(id).unwrap();
-        assert_eq!((&*player.name, &*player.civilization), (def.name, def.key));
+        assert_eq!(
+            (&*player.name, player.civilization.as_ref().unwrap().key()),
+            (def.name, def.key)
+        );
         assert_eq!(player.capital, None);
     }
     let mut expected = Rng::stock_gameplay(1_201_474_121);

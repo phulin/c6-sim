@@ -1,10 +1,14 @@
 use super::*;
+use crate::model::{CivilizationKind, PlayerCivilization};
 
-fn river_name(key: &str, civilization: Option<&str>) -> river_names::RiverNameDefinition {
+fn river_name(
+    key: &str,
+    civilization: Option<CivilizationKind>,
+) -> river_names::RiverNameDefinition {
     river_names::RiverNameDefinition {
         key: key.into(),
         name: key.into(),
-        civilizations: civilization.into_iter().map(str::to_owned).collect(),
+        civilizations: civilization.into_iter().collect(),
     }
 }
 
@@ -126,22 +130,22 @@ fn river_names_follow_ordered_passage_and_a_return_from_fog() {
 fn river_names_prefer_discoverers_and_reserve_other_major_names() {
     let mut rules = crate::rules::Ruleset::stock();
     rules.river_names = Some(vec![
-        river_name("Thames", Some("england")),
-        river_name("Po", Some("rome")),
+        river_name("Thames", Some(CivilizationKind::England)),
+        river_name("Po", Some(CivilizationKind::Rome)),
         river_name("Danube", None),
-        river_name("Yangtze", Some("china")),
-        river_name("Nile", Some("egypt")),
+        river_name("Yangtze", Some(CivilizationKind::China)),
+        river_name("Nile", Some(CivilizationKind::Egypt)),
     ]);
     let mut game = sight_scenario(&rules, 1);
     let (observer, explorer, defeated, city_state) =
         (PlayerId(0), PlayerId(1), PlayerId(2), PlayerId(3));
     for (id, civ) in [
-        (observer, "england"),
-        (explorer, "egypt"),
-        (defeated, "rome"),
-        (city_state, "china"),
+        (observer, CivilizationKind::England),
+        (explorer, CivilizationKind::Egypt),
+        (defeated, CivilizationKind::Rome),
+        (city_state, CivilizationKind::China),
     ] {
-        game.players.get_mut(id).unwrap().civilization = civ.into();
+        game.players.get_mut(id).unwrap().civilization = Some(PlayerCivilization::Major(civ));
     }
     game.players.get_mut(defeated).unwrap().alive = false;
     let observer_unit = add_sight_unit(&mut game, observer, PlotId(1), "warrior");

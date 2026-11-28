@@ -1,4 +1,7 @@
 //! Independent public-rule completion rewards, not native parity.
+use c6_sim::model::CivilizationKind;
+use c6_sim::model::LeaderKind;
+use c6_sim::model::PlayerCivilization;
 use c6_sim::{
     congress::{self as c, Competition, EmergencyKind, ScoredCompetition, ScoredKind},
     content::stock_ruleset,
@@ -26,8 +29,8 @@ fn fixture() -> (Ruleset, Game) {
     game.turn = 20;
     game.systems.congress.last_session = 20;
     for (_, p) in game.players.iter_mut() {
-        p.civilization = "canada".into();
-        p.leader = "wilfrid_laurier".into();
+        p.civilization = Some(PlayerCivilization::Major(CivilizationKind::Canada));
+        p.leader = Some(LeaderKind::WilfridLaurier);
         p.diplomatic_favor = 0;
         p.gold.set_cents(100_000);
     }

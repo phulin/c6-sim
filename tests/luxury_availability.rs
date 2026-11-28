@@ -1,6 +1,9 @@
 //! Approximate public-rule luxury connections and commitments; no native parity claim.
+use c6_sim::model::CivilizationKind;
 use c6_sim::model::DistrictKind;
 use c6_sim::model::ImprovementKind;
+use c6_sim::model::LeaderKind;
+use c6_sim::model::PlayerCivilization;
 #[path = "support/policy_configuration.rs"]
 mod configuration_fixture;
 use c6_sim::{
@@ -439,8 +442,8 @@ fn aztec_combat_uses_domestic_physical_types_independently_of_exports_and_grants
     let (mut sim, _, builder, plot) = fixture();
     improve(&mut sim, builder);
     let player = sim.game.players.get_mut(PlayerId(0)).unwrap();
-    player.civilization = "aztec".into();
-    player.leader = "montezuma".into();
+    player.civilization = Some(PlayerCivilization::Major(CivilizationKind::Aztec));
+    player.leader = Some(LeaderKind::Montezuma);
     let unit = sim.game.units.insert(Unit {
         owner: PlayerId(0),
         plot,

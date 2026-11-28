@@ -1,5 +1,8 @@
+use c6_sim::model::CivilizationKind;
 use c6_sim::model::ImprovementKind;
 use c6_sim::model::PolicyKind;
+use c6_sim::model::LeaderKind;
+use c6_sim::model::PlayerCivilization;
 use c6_sim::model::ResourceKind;
 #[path = "support/vegetation.rs"]
 mod vegetation_fixture;
@@ -78,7 +81,7 @@ fn barbarian(game: &mut Game) -> PlayerId {
     game.players.insert(Player {
         kind: PlayerKind::Barbarian,
         alive: true,
-        civilization: "barbarian".into(),
+        civilization: Some(PlayerCivilization::Barbarian),
         ..Default::default()
     })
 }
@@ -1142,8 +1145,8 @@ fn sumerian_dispersal_uses_the_identical_village_pool_and_clears_once() {
     let settler_plot = PlotId(130);
     found(&mut sim, settler_plot);
     let player = sim.game.players.get_mut(actor).unwrap();
-    player.civilization = "sumeria".into();
-    player.leader = "gilgamesh".into();
+    player.civilization = Some(PlayerCivilization::Major(CivilizationKind::Sumeria));
+    player.leader = Some(LeaderKind::Gilgamesh);
     barbarian(&mut sim.game);
     let from = PlotId(100);
     let target = sim.game.board.neighbors(from)[0];
@@ -1421,8 +1424,8 @@ fn anarchy_sumerian_camp_clear_runs_reward_rng_and_callbacks_with_zero_gold() {
     let actor = PlayerId(0);
     found(&mut sim, PlotId(130));
     let p = sim.game.players.get_mut(actor).unwrap();
-    p.civilization = "sumeria".into();
-    p.leader = "gilgamesh".into();
+    p.civilization = Some(PlayerCivilization::Major(CivilizationKind::Sumeria));
+    p.leader = Some(LeaderKind::Gilgamesh);
     barbarian(&mut sim.game);
     let from = PlotId(100);
     let target = sim.game.board.neighbors(from)[0];

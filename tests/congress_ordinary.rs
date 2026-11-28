@@ -1,7 +1,10 @@
 //! Independent public-reference rules. These tests make no native parity claim.
 use super::owner_activation::next_activation;
 use c6_sim::model::BuildingKind;
+use c6_sim::model::CivilizationKind;
 use c6_sim::model::DistrictKind;
+use c6_sim::model::LeaderKind;
+use c6_sim::model::PlayerCivilization;
 use c6_sim::{
     action_space::ActionFamily,
     congress::{self as congress, *},
@@ -946,8 +949,8 @@ fn negative_ideology_adjusts_civilization_and_converted_wildcard_totals() {
     let (rules, mut game) = fixture();
     {
         let p = game.players.get_mut(ACTOR).unwrap();
-        p.civilization = "greece".into();
-        p.leader = "pericles".into();
+        p.civilization = Some(PlayerCivilization::Major(CivilizationKind::Greece));
+        p.leader = Some(LeaderKind::Pericles);
         p.government = Some(GovernmentKind::Chiefdom);
         p.government_history = c6_sim::government::initial_history(p.government);
         p.last_adopted_government_by_tier =
@@ -969,8 +972,8 @@ fn negative_ideology_adjusts_civilization_and_converted_wildcard_totals() {
     );
     {
         let p = game.players.get_mut(ACTOR).unwrap();
-        p.civilization = "america".into();
-        p.leader = "teddy_roosevelt".into();
+        p.civilization = Some(PlayerCivilization::Major(CivilizationKind::America));
+        p.leader = Some(LeaderKind::TeddyRoosevelt);
         p.government = Some(GovernmentKind::ClassicalRepublic);
         p.government_history = c6_sim::government::initial_history(p.government);
         p.last_adopted_government_by_tier =

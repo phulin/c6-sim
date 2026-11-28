@@ -2,6 +2,7 @@ use super::*;
 use crate::model::BuildingKind;
 use crate::model::DistrictKind;
 use crate::model::ImprovementKind;
+use crate::model::LeaderKind;
 use crate::ordinary_content::{WonderEffect, WonderGrant};
 
 pub fn has_belief(game: &Game, religion: ReligionId, belief: BeliefId) -> bool {
@@ -714,7 +715,7 @@ pub fn effective_religion(game: &Game, actor: PlayerId) -> Option<ReligionId> {
     if p.religion.is_some() {
         return p.religion;
     }
-    if p.leader != "mvemba_a_nzinga" {
+    if p.leader != Some(LeaderKind::MvembaANzinga) {
         return None;
     }
     let mut counts = BTreeMap::new();

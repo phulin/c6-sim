@@ -1,5 +1,8 @@
 use c6_sim::model::BuildingKind;
+use c6_sim::model::CivilizationKind;
 use c6_sim::model::DistrictKind;
+use c6_sim::model::LeaderKind;
+use c6_sim::model::PlayerCivilization;
 use c6_sim::religion::BeliefId;
 
 use c6_sim::{
@@ -46,8 +49,8 @@ fn fixture() -> (Ruleset, Game) {
     for (_, player) in game.players.iter_mut() {
         player.units.clear();
         player.known_cliff_edges.clear();
-        player.civilization = "rome".into();
-        player.leader = "trajan".into();
+        player.civilization = Some(PlayerCivilization::Major(CivilizationKind::Rome));
+        player.leader = Some(LeaderKind::Trajan);
     }
     (rules, game)
 }
@@ -196,8 +199,8 @@ fn holy_site_pantheon_counts_and_unique_districts_receive_their_own_moment() {
     );
 
     let player = game.players.get_mut(B).unwrap();
-    player.civilization = "korea".into();
-    player.leader = (&rules.civilizations["korea"].default_leader).into();
+    player.civilization = Some(PlayerCivilization::Major(CivilizationKind::Korea));
+    player.leader = rules.civilizations[CivilizationKind::Korea].default_leader;
     game.board.get_mut(korea_plot).unwrap().hills = true;
     build(
         &rules,
@@ -278,8 +281,8 @@ fn atomic_start_keeps_the_civilization_first_and_mbanza_stays_unique() {
     game.world.era = Era::Atomic;
 
     let player = game.players.get_mut(B).unwrap();
-    player.civilization = "kongo".into();
-    player.leader = (&rules.civilizations["kongo"].default_leader).into();
+    player.civilization = Some(PlayerCivilization::Major(CivilizationKind::Kongo));
+    player.leader = rules.civilizations[CivilizationKind::Kongo].default_leader;
     player.technologies.insert("mining".into());
     game.board.get_mut(kongo_plot).unwrap().feature = Some(Feature::Woods);
     build(
@@ -320,14 +323,26 @@ fn atomic_start_keeps_the_civilization_first_and_mbanza_stays_unique() {
 #[test]
 fn alternative_and_replacement_tiers_count_even_when_pillaged() {
     for (civilization, district_kind, first_tier) in [
-        ("rome", DistrictKind::Encampment, BuildingKind::Stable),
-        ("mongolia", DistrictKind::Encampment, BuildingKind::Ordu),
-        ("zulu", DistrictKind::Ikanda, BuildingKind::Barracks),
+        (
+            CivilizationKind::Rome,
+            DistrictKind::Encampment,
+            BuildingKind::Stable,
+        ),
+        (
+            CivilizationKind::Mongolia,
+            DistrictKind::Encampment,
+            BuildingKind::Ordu,
+        ),
+        (
+            CivilizationKind::Zulu,
+            DistrictKind::Ikanda,
+            BuildingKind::Barracks,
+        ),
     ] {
         let (rules, mut game) = fixture();
         let player = game.players.get_mut(A).unwrap();
-        player.civilization = civilization.into();
-        player.leader = (&rules.civilizations[civilization].default_leader).into();
+        player.civilization = Some(PlayerCivilization::Major(civilization));
+        player.leader = rules.civilizations[civilization].default_leader;
         let (city, plot) = add_city(&mut game, A, 1);
         let district = install_district(&mut game, city, plot, district_kind);
         build_tier(&rules, &mut game, city, first_tier);

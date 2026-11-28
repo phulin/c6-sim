@@ -1,5 +1,7 @@
 use crate::air_fixture::{city_with_walls as city, empty_board, unit_with_charges as unit};
+use c6_sim::model::CivilizationKind;
 use c6_sim::model::DistrictKind;
+use c6_sim::model::PlayerCivilization;
 use c6_sim::{
     Simulator,
     air::{self, Command, Target},
@@ -99,7 +101,8 @@ fn stock_air_attack_checks_neutral_units_without_contact_or_a_declaration() {
     assert!(air::validate(&rules, &protected, actor, &strike).is_err());
     protected.turn += 1;
     assert!(air::validate(&rules, &protected, actor, &strike).is_ok());
-    protected.players.get_mut(neutral).unwrap().civilization = "canada".into();
+    protected.players.get_mut(neutral).unwrap().civilization =
+        Some(PlayerCivilization::Major(CivilizationKind::Canada));
     assert!(air::validate(&rules, &protected, actor, &strike).is_err());
 
     let rng = game.rng.clone();

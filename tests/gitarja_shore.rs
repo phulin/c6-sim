@@ -1,4 +1,7 @@
+use c6_sim::model::CivilizationKind;
 use c6_sim::model::DistrictKind;
+use c6_sim::model::LeaderKind;
+use c6_sim::model::PlayerCivilization;
 use c6_sim::{
     Command, MovementPoints as Mp, Simulator,
     content::stock_ruleset,
@@ -42,8 +45,8 @@ fn fixture() -> Simulator {
     game.board.clear_rivers();
     game.board.cliff_edges.clear();
     let player = game.players.get_mut(ACTOR).unwrap();
-    player.civilization = "indonesia".into();
-    player.leader = "gitarja".into();
+    player.civilization = Some(PlayerCivilization::Major(CivilizationKind::Indonesia));
+    player.leader = Some(LeaderKind::Gitarja);
     Simulator::new(rules.into(), game).unwrap()
 }
 
@@ -235,10 +238,10 @@ fn installed_trait_and_unit_class_are_authoritative() {
         let budget = if custom { Mp::ONE } else { Mp::from_whole(4) };
         let (mut sim, id) = landing("missionary", budget);
         let rules = std::sync::Arc::make_mut(&mut sim.rules);
-        let mut leader = rules.leaders["gitarja"].clone();
+        let mut leader = rules.leaders[LeaderKind::Gitarja].clone();
         if custom {
-            rules.leaders.insert("custom_shore_leader".into(), leader);
-            sim.game.players.get_mut(ACTOR).unwrap().leader = "custom_shore_leader".into();
+            rules.leaders.insert(LeaderKind::Trajan, leader);
+            sim.game.players.get_mut(ACTOR).unwrap().leader = Some(LeaderKind::Trajan);
             let mut unit = rules.units["missionary"].clone();
             unit.name = "Custom religious unit".into();
             rules.units.insert("custom_religious".into(), unit);
@@ -248,7 +251,7 @@ fn installed_trait_and_unit_class_are_authoritative() {
             leader
                 .abilities
                 .retain(|a| !matches!(a, Ability::Rule(Trait::ExaltedGoddess)));
-            rules.leaders.insert("gitarja".into(), leader);
+            rules.leaders.insert(LeaderKind::Gitarja, leader);
             cross(&mut sim, id, TO, Mp::from_whole(3), Mp::ONE);
         }
     }

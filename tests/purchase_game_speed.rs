@@ -1,6 +1,7 @@
 //! Focused approximate currency-price regressions; no native-parity claim.
 use c6_sim::model::PolicyKind;
 use c6_sim::model::BuildingKind;
+use c6_sim::model::CivilizationKind;
 use c6_sim::model::DistrictKind;
 use c6_sim::{
     civilization::CivilizationSelection,
@@ -40,9 +41,9 @@ fn fixture_with_city_states(city_states: u32) -> (Simulator, PlayerId, CityId) {
             tribal_villages: false,
             ..Default::default()
         },
-        &["mali", "america"].map(|key| CivilizationSelection {
-            civilization: key.into(),
-            leader: rules.civilizations[key].default_leader.clone(),
+        &[CivilizationKind::Mali, CivilizationKind::America].map(|key| CivilizationSelection {
+            civilization: key,
+            leader: rules.civilizations[key].default_leader.unwrap(),
         }),
     )
     .unwrap();

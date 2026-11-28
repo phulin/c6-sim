@@ -351,7 +351,7 @@ impl<'a> BorrowedDiplomacy<'a> {
             });
         let governors = GovernorKind::ALL.into_iter().filter_map(move |kind| {
             (major
-                && check_governor_leader(&self.player.leader, kind).is_ok()
+                && check_governor_leader(self.player.leader, kind).is_ok()
                 && (self.player.governor_titles > 0
                     || self.player.governors.iter().any(|g| g.kind == kind)))
             .then_some(DecisionScope::Governor(kind))
@@ -408,7 +408,7 @@ impl<'a> BorrowedDiplomacy<'a> {
             target,
             player: self.player,
             kind: peer.kind,
-            civilization: &peer.civilization,
+            civilization: peer.major_civilization(),
             turn: self.game.turn,
             relation,
             permanent_alliance: treaties::has_permanent_alliance(self.game, self.actor, target),

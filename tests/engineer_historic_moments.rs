@@ -1,6 +1,9 @@
-use c6_sim::model::ResourceKind;
+use c6_sim::model::CivilizationKind;
 use c6_sim::model::DistrictKind;
 use c6_sim::model::ImprovementKind;
+use c6_sim::model::LeaderKind;
+use c6_sim::model::PlayerCivilization;
+use c6_sim::model::ResourceKind;
 #[path = "support/policy_configuration.rs"]
 mod configuration_fixture;
 
@@ -53,8 +56,8 @@ fn fixture(wrap_x: bool) -> Simulator {
     for (_, player) in game.players.iter_mut() {
         player.units.clear();
         player.known_cliff_edges.clear();
-        player.civilization = "rome".into();
-        player.leader = "trajan".into();
+        player.civilization = Some(PlayerCivilization::Major(CivilizationKind::Rome));
+        player.leader = Some(LeaderKind::Trajan);
         player
             .technologies
             .extend(["steam_power".into(), "chemistry".into()]);

@@ -1,5 +1,7 @@
 use crate::owner_activation::next_activation;
 use c6_sim::model::BuildingKind;
+use c6_sim::model::CivilizationKind;
+use c6_sim::model::LeaderKind;
 use c6_sim::model::{DistrictKind, WonderKind};
 use c6_sim::{
     Command, MovementPoints, Simulator,
@@ -26,8 +28,8 @@ fn fixture() -> (Simulator, CityId, PlotId) {
     rules.technologies.get_mut("pottery").unwrap().cost = 1_000_000;
     rules.civics.get_mut("code_of_laws").unwrap().cost = 1_000_000;
     let rome = CivilizationSelection {
-        civilization: "rome".into(),
-        leader: "trajan".into(),
+        civilization: CivilizationKind::Rome,
+        leader: LeaderKind::Trajan,
     };
     let game = new_game_with_roster(
         &rules,
@@ -380,8 +382,8 @@ fn begin_round_awards_every_living_major_before_the_first_decision() {
         .abilities
         .favor_per_turn = 2;
     let rome = CivilizationSelection {
-        civilization: "rome".into(),
-        leader: "trajan".into(),
+        civilization: CivilizationKind::Rome,
+        leader: LeaderKind::Trajan,
     };
     let game = new_game_with_roster(
         &rules,

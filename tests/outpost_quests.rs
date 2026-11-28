@@ -1,4 +1,5 @@
 //! Independent public-rule profile; these are simulator regressions, not native parity.
+use c6_sim::model::PlayerCivilization;
 #[path = "support/policy_configuration.rs"]
 mod configuration_fixture;
 #[path = "support/vegetation.rs"]
@@ -87,7 +88,7 @@ fn fixture() -> Simulator {
     let barbarian = s.game.players.insert(Player {
         kind: PlayerKind::Barbarian,
         alive: true,
-        civilization: "barbarian".into(),
+        civilization: Some(PlayerCivilization::Barbarian),
         ..Default::default()
     });
     c6_sim::district_pricing::refresh(&s.rules, &mut s.game, barbarian);

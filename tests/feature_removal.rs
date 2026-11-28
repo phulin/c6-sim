@@ -3,7 +3,9 @@ use c6_sim::diplomacy::{GovernorKind, Promotion};
 use c6_sim::model::ResourceKind;
 use crate::adjacent_worker::adjacent_worker;
 use c6_sim::city_economy::FoodBank;
+use c6_sim::model::CivilizationKind;
 use c6_sim::model::ImprovementKind;
+use c6_sim::model::PlayerCivilization;
 use c6_sim::model::{DistrictKind, WonderKind};
 #[path = "support/policy_configuration.rs"]
 mod configuration_fixture;
@@ -507,7 +509,7 @@ fn district_purchase_records_only_new_destructive_sites() {
         let p = sim.game.players.get_mut(actor).unwrap();
         p.technologies.extend(["writing".into(), "mining".into()]);
         if vietnam {
-            p.civilization = "vietnam".into();
+            p.civilization = Some(PlayerCivilization::Major(CivilizationKind::Vietnam));
         }
         p.gold.set_cents(10000000);
         p.governors.push(Governor {

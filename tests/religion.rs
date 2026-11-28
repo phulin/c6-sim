@@ -1,7 +1,10 @@
 use c6_sim::diplomacy::GovernorKind;
 use c6_sim::model::BuildingKind;
+use c6_sim::model::CivilizationKind;
 use c6_sim::model::DistrictKind;
 use c6_sim::model::ImprovementKind;
+use c6_sim::model::LeaderKind;
+use c6_sim::model::PlayerCivilization;
 use c6_sim::model::ResourceKind;
 use c6_sim::{
     content::stock_ruleset,
@@ -503,8 +506,8 @@ fn work_ethic_uses_local_followers_after_capture_and_dharma_applies_once() {
     let captor = PlayerId(1);
     for actor in [owner, captor] {
         let player = game.players.get_mut(actor).unwrap();
-        player.civilization = "rome".into();
-        player.leader = "trajan".into();
+        player.civilization = Some(PlayerCivilization::Major(CivilizationKind::Rome));
+        player.leader = Some(LeaderKind::Trajan);
     }
     let district = game.cities.get(city).unwrap().districts[0];
     let plot = game.districts.get(district).unwrap().plot;
@@ -542,8 +545,8 @@ fn work_ethic_uses_local_followers_after_capture_and_dharma_applies_once() {
     assert_eq!(production(&game), 0);
 
     let player = game.players.get_mut(captor).unwrap();
-    player.civilization = "india".into();
-    player.leader = "gandhi".into();
+    player.civilization = Some(PlayerCivilization::Major(CivilizationKind::India));
+    player.leader = Some(LeaderKind::Gandhi);
     assert_eq!(production(&game), 100);
 }
 

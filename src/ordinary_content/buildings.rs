@@ -1,6 +1,8 @@
 //! Ordinary building abilities, separate from their base and powered yields.
 use super::*;
 use crate::model::BuildingKind;
+#[cfg(test)]
+use crate::model::CivilizationKind;
 use crate::model::DistrictKind;
 use crate::model::ImprovementKind;
 use crate::modifier::{
@@ -868,7 +870,7 @@ mod tests {
             BuildingKind::Granary,
             crate::civilization::UniqueBuilding {
                 constructible: true,
-                civilization: Some("rome".into()),
+                civilization: Some(CivilizationKind::Rome),
                 leader: None,
                 replaces: Some(BuildingKind::Monument),
             },

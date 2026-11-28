@@ -5,6 +5,7 @@ use super::{
     traits::{Trait, has},
 };
 use crate::model::DistrictKind;
+use crate::rules::{CivilizationKind, LeaderKind};
 use crate::{culture::Class, ids::*, model::*, rules::*, yields::Yields};
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, BTreeSet};
@@ -55,10 +56,10 @@ fn y(food: i32, production: i32, gold: i32, science: i32, culture: i32, faith: i
         faith: faith * 100,
     }
 }
-fn identity(g: &Game, actor: PlayerId) -> Option<(&str, &str)> {
+fn identity(g: &Game, actor: PlayerId) -> Option<(Option<CivilizationKind>, Option<LeaderKind>)> {
     g.players
         .get(actor)
-        .map(|p| (p.civilization.as_str(), p.leader.as_str()))
+        .map(|p| (p.major_civilization(), p.leader))
 }
 fn owns(r: &Ruleset, g: &Game, actor: PlayerId, t: Trait) -> bool {
     g.players.get(actor).is_some_and(|p| has(r, p, t))
@@ -67,104 +68,104 @@ pub fn install(r: &mut Ruleset) {
     install_projects(r);
     use Trait::*;
     for (id, ability) in [
-        ("arabia", LastProphet),
-        ("aztec", FiveSuns),
-        ("babylon", EnumaAnuEnlil),
-        ("byzantium", Taxis),
-        ("canada", FourFacesPeace),
-        ("cree", Nihithaw),
-        ("england", WorkshopWorld),
-        ("ethiopia", AksumiteLegacy),
-        ("gaul", Hallstatt),
-        ("gran_colombia", EjercitoPatriota),
-        ("hungary", PearlDanube),
-        ("india", Dharma),
-        ("khmer", GrandBarays),
-        ("kongo", Nkisi),
-        ("macedon", HellenisticFusion),
-        ("mapuche", Toqui),
-        ("mongolia", Ortoo),
-        ("norway", Knarr),
-        ("nubia", TaSeti),
-        ("ottoman", GreatTurkishBombard),
-        ("persia", Satrapies),
-        ("phoenicia", MediterraneanColonies),
-        ("portugal", CasaIndia),
-        ("rome", RoadsRome),
-        ("russia", MotherRussia),
-        ("scotland", ScottishEnlightenment),
-        ("scythia", PeopleSteppe),
-        ("spain", TreasureFleet),
-        ("sumeria", EpicQuest),
-        ("sweden", NobelPrize),
-        ("zulu", Isibongo),
+        (CivilizationKind::Arabia, LastProphet),
+        (CivilizationKind::Aztec, FiveSuns),
+        (CivilizationKind::Babylon, EnumaAnuEnlil),
+        (CivilizationKind::Byzantium, Taxis),
+        (CivilizationKind::Canada, FourFacesPeace),
+        (CivilizationKind::Cree, Nihithaw),
+        (CivilizationKind::England, WorkshopWorld),
+        (CivilizationKind::Ethiopia, AksumiteLegacy),
+        (CivilizationKind::Gaul, Hallstatt),
+        (CivilizationKind::GranColombia, EjercitoPatriota),
+        (CivilizationKind::Hungary, PearlDanube),
+        (CivilizationKind::India, Dharma),
+        (CivilizationKind::Khmer, GrandBarays),
+        (CivilizationKind::Kongo, Nkisi),
+        (CivilizationKind::Macedon, HellenisticFusion),
+        (CivilizationKind::Mapuche, Toqui),
+        (CivilizationKind::Mongolia, Ortoo),
+        (CivilizationKind::Norway, Knarr),
+        (CivilizationKind::Nubia, TaSeti),
+        (CivilizationKind::Ottoman, GreatTurkishBombard),
+        (CivilizationKind::Persia, Satrapies),
+        (CivilizationKind::Phoenicia, MediterraneanColonies),
+        (CivilizationKind::Portugal, CasaIndia),
+        (CivilizationKind::Rome, RoadsRome),
+        (CivilizationKind::Russia, MotherRussia),
+        (CivilizationKind::Scotland, ScottishEnlightenment),
+        (CivilizationKind::Scythia, PeopleSteppe),
+        (CivilizationKind::Spain, TreasureFleet),
+        (CivilizationKind::Sumeria, EpicQuest),
+        (CivilizationKind::Sweden, NobelPrize),
+        (CivilizationKind::Zulu, Isibongo),
     ] {
         if let Some(c) = r.civilizations.get_mut(id) {
             c.abilities.push(Ability::Rule(ability));
         }
     }
     for (id, ability) in [
-        ("rough_rider_teddy", RoughRider),
-        ("abraham_lincoln", Emancipation),
-        ("saladin", Righteousness),
-        ("sultan_saladin", Victorious),
-        ("john_curtin", CitadelCivilization),
-        ("montezuma", GiftsTlatoani),
-        ("hammurabi", NinuIluSirum),
-        ("pedro_ii", Magnanimous),
-        ("basil_ii", Porphyrogennetos),
-        ("theodora", Metanoia),
-        ("qin_shi_huang", MandateHeaven),
-        ("qin_unifier", ThirtySixStratagems),
-        ("wu_zetian", Entrapment),
-        ("poundmaker", FavorableTerms),
-        ("cleopatra", MediterraneanBride),
-        ("ptolemaic_cleopatra", ArrivalHapi),
-        ("ramses_ii", AbuSimbel),
-        ("victoria", PaxBritannica),
-        ("elizabeth_i", DrakeLegacy),
-        ("eleanor", CourtLove),
-        ("menelik_ii", CouncilMinisters),
-        ("catherine_de_medici", FlyingSquadron),
-        ("magnificent_catherine", Magnificences),
-        ("ambiorix", KingEburones),
-        ("ludwig_ii", SwanKing),
-        ("simon_bolivar", CampanaAdmirable),
-        ("pericles", SurroundedGlory),
-        ("gorgo", Thermopylae),
-        ("matthias_corvinus", RavenKing),
-        ("gandhi", Satyagraha),
-        ("chandragupta", Arthashastra),
-        ("hojo_tokimune", DivineWind),
-        ("tokugawa", Bakuhan),
-        ("jayavarman_vii", MonasteriesKing),
-        ("mvemba_a_nzinga", ReligiousConvert),
-        ("nzinga_mbande", NdongoMatamba),
-        ("seondeok", Hwarang),
-        ("sejong", Hangul),
-        ("alexander", WorldsEnd),
-        ("sundiata_keita", Sogolon),
-        ("lautaro", SwiftHawk),
-        ("genghis_khan", MongolHorde),
-        ("wilhelmina", RadioOranje),
-        ("harald_hardrada", ThunderboltNorth),
-        ("varangian_harald", VarangianGuard),
-        ("amanitore", KandakeMeroe),
-        ("suleiman", GrandVizier),
-        ("suleiman_muhtesem", Magnificent),
-        ("cyrus", FallBabylon),
-        ("nader_shah", SwordPersia),
-        ("dido", FounderCarthage),
-        ("jadwiga", LithuanianUnion),
-        ("joao_iii", PortaCerco),
-        ("julius_caesar", VeniVidiVici),
-        ("robert_the_bruce", Bannockburn),
-        ("tomyris", KillerCyrus),
-        ("philip_ii", ElEscorial),
-        ("gilgamesh", Enkidu),
-        ("kristina", MinervaNorth),
-        ("ba_trieu", DriveAggressors),
-        ("shaka", Amabutho),
+        (LeaderKind::RoughRiderTeddy, RoughRider),
+        (LeaderKind::AbrahamLincoln, Emancipation),
+        (LeaderKind::Saladin, Righteousness),
+        (LeaderKind::SultanSaladin, Victorious),
+        (LeaderKind::JohnCurtin, CitadelCivilization),
+        (LeaderKind::Montezuma, GiftsTlatoani),
+        (LeaderKind::Hammurabi, NinuIluSirum),
+        (LeaderKind::PedroIi, Magnanimous),
+        (LeaderKind::BasilIi, Porphyrogennetos),
+        (LeaderKind::Theodora, Metanoia),
+        (LeaderKind::QinShiHuang, MandateHeaven),
+        (LeaderKind::QinUnifier, ThirtySixStratagems),
+        (LeaderKind::WuZetian, Entrapment),
+        (LeaderKind::Poundmaker, FavorableTerms),
+        (LeaderKind::Cleopatra, MediterraneanBride),
+        (LeaderKind::PtolemaicCleopatra, ArrivalHapi),
+        (LeaderKind::RamsesIi, AbuSimbel),
+        (LeaderKind::Victoria, PaxBritannica),
+        (LeaderKind::ElizabethI, DrakeLegacy),
+        (LeaderKind::Eleanor, CourtLove),
+        (LeaderKind::MenelikIi, CouncilMinisters),
+        (LeaderKind::CatherineDeMedici, FlyingSquadron),
+        (LeaderKind::MagnificentCatherine, Magnificences),
+        (LeaderKind::Ambiorix, KingEburones),
+        (LeaderKind::LudwigIi, SwanKing),
+        (LeaderKind::SimonBolivar, CampanaAdmirable),
+        (LeaderKind::Pericles, SurroundedGlory),
+        (LeaderKind::Gorgo, Thermopylae),
+        (LeaderKind::MatthiasCorvinus, RavenKing),
+        (LeaderKind::Gandhi, Satyagraha),
+        (LeaderKind::Chandragupta, Arthashastra),
+        (LeaderKind::HojoTokimune, DivineWind),
+        (LeaderKind::Tokugawa, Bakuhan),
+        (LeaderKind::JayavarmanVii, MonasteriesKing),
+        (LeaderKind::MvembaANzinga, ReligiousConvert),
+        (LeaderKind::NzingaMbande, NdongoMatamba),
+        (LeaderKind::Seondeok, Hwarang),
+        (LeaderKind::Sejong, Hangul),
+        (LeaderKind::Alexander, WorldsEnd),
+        (LeaderKind::SundiataKeita, Sogolon),
+        (LeaderKind::Lautaro, SwiftHawk),
+        (LeaderKind::GenghisKhan, MongolHorde),
+        (LeaderKind::Wilhelmina, RadioOranje),
+        (LeaderKind::HaraldHardrada, ThunderboltNorth),
+        (LeaderKind::VarangianHarald, VarangianGuard),
+        (LeaderKind::Amanitore, KandakeMeroe),
+        (LeaderKind::Suleiman, GrandVizier),
+        (LeaderKind::SuleimanMuhtesem, Magnificent),
+        (LeaderKind::Cyrus, FallBabylon),
+        (LeaderKind::NaderShah, SwordPersia),
+        (LeaderKind::Dido, FounderCarthage),
+        (LeaderKind::Jadwiga, LithuanianUnion),
+        (LeaderKind::JoaoIii, PortaCerco),
+        (LeaderKind::JuliusCaesar, VeniVidiVici),
+        (LeaderKind::RobertTheBruce, Bannockburn),
+        (LeaderKind::Tomyris, KillerCyrus),
+        (LeaderKind::PhilipIi, ElEscorial),
+        (LeaderKind::Gilgamesh, Enkidu),
+        (LeaderKind::Kristina, MinervaNorth),
+        (LeaderKind::BaTrieu, DriveAggressors),
+        (LeaderKind::Shaka, Amabutho),
     ] {
         if let Some(l) = r.leaders.get_mut(id) {
             l.abilities.push(Ability::Rule(ability));
@@ -172,18 +173,18 @@ pub fn install(r: &mut Ruleset) {
     }
     // Apply with the Court of Love and Enkidu consumer implementations.
     for (id, prefix) in [
-        ("eleanor", "Court of Love:"),
-        ("gilgamesh", "Adventures of Enkidu:"),
+        (LeaderKind::Eleanor, "Court of Love:"),
+        (LeaderKind::Gilgamesh, "Adventures of Enkidu:"),
     ] {
         if let Some(l) = r.leaders.get_mut(id) {
             l.unsupported.retain(|gap| !gap.starts_with(prefix));
         }
     }
     // These descriptions predate the installed project and explicit rush consumers.
-    if let Some(l) = r.leaders.get_mut("yongle") {
+    if let Some(l) = r.leaders.get_mut(LeaderKind::Yongle) {
         l.unsupported.retain(|gap| !gap.starts_with("Lijia:"));
     }
-    if let Some(l) = r.leaders.get_mut("qin_shi_huang") {
+    if let Some(l) = r.leaders.get_mut(LeaderKind::QinShiHuang) {
         l.unsupported
             .retain(|gap| gap != "The First Emperor: Builder wonder-rush action unsupported");
     }
@@ -191,15 +192,15 @@ pub fn install(r: &mut Ruleset) {
     // Keep the separate unique-infrastructure limitations in each definition.
     for (id, description) in [
         (
-            "zulu",
+            CivilizationKind::Zulu,
             "Isibongo: garrison loyalty and conquest corps/army upgrades",
         ),
         (
-            "ottoman",
+            CivilizationKind::Ottoman,
             "Great Turkish Bombard: siege strength and conquest population/amenity/loyalty effects unsupported",
         ),
         (
-            "canada",
+            CivilizationKind::Canada,
             "Four Faces of Peace: surprise-war restrictions; diplomatic favor and competition bonuses",
         ),
     ] {
@@ -207,11 +208,11 @@ pub fn install(r: &mut Ruleset) {
             c.unsupported.retain(|gap| gap != description);
         }
     }
-    if let Some(c) = r.civilizations.get_mut("poland") {
+    if let Some(c) = r.civilizations.get_mut(CivilizationKind::Poland) {
         c.unsupported
             .retain(|gap| !gap.starts_with("Golden Liberty:"));
     }
-    if let Some(l) = r.leaders.get_mut("jadwiga") {
+    if let Some(l) = r.leaders.get_mut(LeaderKind::Jadwiga) {
         l.unsupported
             .retain(|gap| !gap.starts_with("Lithuanian Union:"));
     }

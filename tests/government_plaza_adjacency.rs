@@ -1,7 +1,10 @@
+use c6_sim::model::CivilizationKind;
 use c6_sim::model::DistrictKind;
 use c6_sim::model::ImprovementKind;
 use c6_sim::model::PolicyKind;
 use c6_sim::model::ResourceKind;
+use c6_sim::model::LeaderKind;
+use c6_sim::model::PlayerCivilization;
 use c6_sim::{
     engine,
     hex::{Board, Hex},
@@ -39,8 +42,8 @@ fn fixture_with_campus_center(center: Hex) -> (Ruleset, Game, CityId, CityId, Pl
     game.board = Board::new(12, 12, false, Plot::default());
     game.systems.geography = Default::default();
     let player = game.players.get_mut(CAMPUS_OWNER).unwrap();
-    player.civilization = "rome".into();
-    player.leader = "trajan".into();
+    player.civilization = Some(PlayerCivilization::Major(CivilizationKind::Rome));
+    player.leader = Some(LeaderKind::Trajan);
     player.technologies.insert("writing".into());
     game.players
         .get_mut(PLAZA_OWNER)
@@ -185,12 +188,24 @@ fn seowon_and_observatory_keep_their_own_adjacency_formulas() {
         pillaged: false,
     });
     for (civilization, leader, kind, with_plaza, without_bonus) in [
-        ("korea", "seondeok", DistrictKind::Seowon, 400, 300),
-        ("maya", "lady_six_sky", DistrictKind::Observatory, 350, 250),
+        (
+            CivilizationKind::Korea,
+            LeaderKind::Seondeok,
+            DistrictKind::Seowon,
+            400,
+            300,
+        ),
+        (
+            CivilizationKind::Maya,
+            LeaderKind::LadySixSky,
+            DistrictKind::Observatory,
+            350,
+            250,
+        ),
     ] {
         let player = game.players.get_mut(CAMPUS_OWNER).unwrap();
-        player.civilization = civilization.into();
-        player.leader = leader.into();
+        player.civilization = Some(PlayerCivilization::Major(civilization));
+        player.leader = Some(leader);
         game.districts.get_mut(campus_id).unwrap().kind = kind.into();
         game.districts.get_mut(plaza_id).unwrap().pillaged = false;
         assert_eq!(
@@ -218,12 +233,22 @@ fn hansa_and_oppidum_keep_their_own_adjacency_formulas() {
         pillaged: false,
     });
     for (civilization, leader, kind, without_bonus) in [
-        ("germany", "frederick_barbarossa", DistrictKind::Hansa, 100),
-        ("gaul", "ambiorix", DistrictKind::Oppidum, 200),
+        (
+            CivilizationKind::Germany,
+            LeaderKind::FrederickBarbarossa,
+            DistrictKind::Hansa,
+            100,
+        ),
+        (
+            CivilizationKind::Gaul,
+            LeaderKind::Ambiorix,
+            DistrictKind::Oppidum,
+            200,
+        ),
     ] {
         let player = game.players.get_mut(CAMPUS_OWNER).unwrap();
-        player.civilization = civilization.into();
-        player.leader = leader.into();
+        player.civilization = Some(PlayerCivilization::Major(civilization));
+        player.leader = Some(leader);
         game.districts.get_mut(industry_id).unwrap().kind = kind.into();
         game.districts.get_mut(plaza_id).unwrap().pillaged = false;
         assert_eq!(

@@ -1,4 +1,7 @@
+use c6_sim::model::CivilizationKind;
 use c6_sim::model::DistrictKind;
+use c6_sim::model::LeaderKind;
+use c6_sim::model::PlayerCivilization;
 #[path = "support/policy_configuration.rs"]
 mod configuration_fixture;
 use c6_sim::{
@@ -57,8 +60,8 @@ fn route_fixture(
         p.known_plots.clear();
         p.cities.clear();
         p.capital = None;
-        p.civilization = "america".into();
-        p.leader = "teddy_roosevelt".into();
+        p.civilization = Some(PlayerCivilization::Major(CivilizationKind::America));
+        p.leader = Some(LeaderKind::TeddyRoosevelt);
         p.visible = g.board.ids().collect();
         p.discovered = (*p.visible).clone();
         p.civics.insert("foreign_trade".into());

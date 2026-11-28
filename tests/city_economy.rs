@@ -216,8 +216,8 @@ fn opening_cartography_increases_current_gold() {
 fn opening_feudalism_increases_current_faith_after_gold() {
     let (rules, mut game, actor, city) = fixture();
     let p = game.players.get_mut(actor).unwrap();
-    p.civilization = "india".into();
-    p.leader = "gandhi".into();
+    p.civilization = Some(PlayerCivilization::Major(CivilizationKind::India));
+    p.leader = Some(LeaderKind::Gandhi);
     game.cities.get_mut(city).unwrap().modifiers.push(Modifier {
         target: Target::City,
         condition: Condition::HasCivic("feudalism".into()),
@@ -1589,8 +1589,8 @@ fn center_is_automatic_once_and_population_yields_use_fractional_rates() {
         p.improvement = None;
     }
     let p = game.players.get_mut(actor).unwrap();
-    p.civilization.clear();
-    p.leader.clear();
+    p.civilization = None;
+    p.leader = None;
     p.policies.clear();
     p.government = None;
     p.modifiers.clear();

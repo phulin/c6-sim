@@ -51,8 +51,8 @@ fn fixture() -> (Simulator, CityId) {
         },
         &vec![
             CivilizationSelection {
-                civilization: "rome".into(),
-                leader: "trajan".into(),
+                civilization: CivilizationKind::Rome,
+                leader: LeaderKind::Trajan,
             };
             4
         ],

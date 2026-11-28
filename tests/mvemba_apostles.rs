@@ -1,5 +1,8 @@
 //! Approximate public-rule Mvemba completion rewards; no native parity claim.
 use c6_sim::model::BuildingKind;
+use c6_sim::model::CivilizationKind;
+use c6_sim::model::LeaderKind;
+use c6_sim::model::PlayerCivilization;
 use c6_sim::model::{DistrictKind, WonderKind};
 #[path = "support/policy_configuration.rs"]
 mod configuration_fixture;
@@ -14,7 +17,7 @@ use c6_sim::{
 };
 use std::sync::Arc;
 
-fn fixture(leader: &str) -> (Simulator, CityId, ReligionId) {
+fn fixture(leader: LeaderKind) -> (Simulator, CityId, ReligionId) {
     let rules = Ruleset::stock();
     let mut game = setup::new_game(
         &rules,
@@ -82,8 +85,8 @@ fn fixture(leader: &str) -> (Simulator, CityId, ReligionId) {
     c.districts.push(center);
     religion::force_majority(&mut game, city, faith);
     let p = game.players.get_mut(actor).unwrap();
-    p.civilization = "kongo".into();
-    p.leader = leader.into();
+    p.civilization = Some(PlayerCivilization::Major(CivilizationKind::Kongo));
+    p.leader = Some(leader);
     p.cities.push(city);
     p.capital = Some(city);
     p.gold.set_cents(10_000_000);
@@ -147,7 +150,7 @@ fn apostles(sim: &Simulator) -> Vec<UnitId> {
 
 #[test]
 fn repairs_and_city_ownership_changes_do_not_repeat_rewards() {
-    let (mut sim, city, _) = fixture("mvemba_a_nzinga");
+    let (mut sim, city, _) = fixture(LeaderKind::MvembaANzinga);
     let target = item(&sim, city, DistrictKind::TheaterSquare);
     let district = complete(&mut sim, city, target);
     sim.game.districts.get_mut(district).unwrap().pillaged = true;
@@ -175,7 +178,7 @@ fn repairs_and_city_ownership_changes_do_not_repeat_rewards() {
 
 #[test]
 fn faith_is_local_and_sampled_at_completion_instead_of_placement() {
-    let (mut sim, city, first) = fixture("mvemba_a_nzinga");
+    let (mut sim, city, first) = fixture(LeaderKind::MvembaANzinga);
     let target = item(&sim, city, DistrictKind::TheaterSquare);
     sim.execute(
         PlayerId(0),
@@ -234,7 +237,7 @@ fn faith_is_local_and_sampled_at_completion_instead_of_placement() {
 
 #[test]
 fn district_gift_uses_shared_charges_and_automatic_martyr_without_spending_faith() {
-    let (mut sim, city, faith) = fixture("mvemba_a_nzinga");
+    let (mut sim, city, faith) = fixture(LeaderKind::MvembaANzinga);
     // Existing acquired worship infrastructure is permitted even though Mvemba cannot build it.
     let district = sim.game.districts.insert(District {
         city,

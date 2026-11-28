@@ -5120,6 +5120,7 @@ mod tests {
         let mut owners = rules.civilizations.keys();
         let owner = owners.next().unwrap();
         let sibling_owner = owners.next().unwrap();
+        drop(owners);
         for (key, base, civilization) in [
             (BuildingKind::Sewer, BuildingKind::Monument, owner),
             (BuildingKind::Granary, BuildingKind::Sewer, owner),
@@ -5132,7 +5133,7 @@ mod tests {
             rules.unique_content.buildings.insert(
                 key.into(),
                 UniqueBuilding {
-                    civilization: Some(civilization.clone()),
+                    civilization: Some(civilization),
                     leader: None,
                     constructible: true,
                     replaces: Some(base.into()),
@@ -5302,7 +5303,11 @@ mod tests {
                 civilization::UniqueDistrict {
                     replaces: Some(replaces),
                     constructible: true,
-                    civilization: Some(if key == sibling { "germany" } else { "rome" }.into()),
+                    civilization: Some(if key == sibling {
+                        crate::model::CivilizationKind::Germany
+                    } else {
+                        crate::model::CivilizationKind::Rome
+                    }),
                     leader: None,
                 },
             );

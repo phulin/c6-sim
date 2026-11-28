@@ -2,6 +2,9 @@
 use c6_sim::action_space::resolves;
 use c6_sim::city_economy::FoodBank;
 use c6_sim::model::BuildingKind;
+use c6_sim::model::CivilizationKind;
+use c6_sim::model::LeaderKind;
+use c6_sim::model::PlayerCivilization;
 use c6_sim::model::{DistrictKind, WonderKind};
 use c6_sim::religion::BeliefId;
 use c6_sim::{
@@ -63,8 +66,8 @@ fn scenario_with_rules(r: Ruleset, plots: [PlotId; 3]) -> (Ruleset, Game, [CityI
             .extend([A, B, C].into_iter().filter(|&other| other != id));
         p.units.clear();
         p.cities.clear();
-        p.civilization = "rome".into();
-        p.leader = "trajan".into();
+        p.civilization = Some(PlayerCivilization::Major(CivilizationKind::Rome));
+        p.leader = Some(LeaderKind::Trajan);
         p.known_cliff_edges.clear();
         p.capital = None;
         p.capital_identity = None;
@@ -153,7 +156,7 @@ fn fez(rules: &Ruleset, g: &mut Game, owner: PlayerId) -> PlayerId {
     let cs = g.players.insert(Player {
         kind: PlayerKind::CityState,
         alive: true,
-        civilization: "city_state".into(),
+        civilization: Some(PlayerCivilization::RandomCityState),
         government: Some(GovernmentKind::Chiefdom),
         government_history: c6_sim::government::initial_history(Some(GovernmentKind::Chiefdom)),
         last_adopted_government_by_tier: Default::default(),
@@ -660,8 +663,9 @@ fn existing_taxis_combat_pressure_uses_shared_transition_kernel() {
     let (r, mut g, c) = scenario();
     let f = religions(&mut g);
     fez(&r, &mut g, A);
-    g.players.get_mut(A).unwrap().civilization = "byzantium".into();
-    g.players.get_mut(A).unwrap().leader = "basil_ii".into();
+    g.players.get_mut(A).unwrap().civilization =
+        Some(PlayerCivilization::Major(CivilizationKind::Byzantium));
+    g.players.get_mut(A).unwrap().leader = Some(LeaderKind::BasilIi);
     faith(&mut g, c[2], f[0], 300);
     g.diplomacy.relation_mut(A, C).at_war = true;
     let defender_plot = g.board.neighbors(g.cities.get(c[2]).unwrap().plot)[0];

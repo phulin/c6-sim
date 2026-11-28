@@ -1,4 +1,5 @@
 use super::water_territories;
+use crate::model::CivilizationKind;
 use crate::{
     hex::HexGeometry,
     ids::{PlayerId, PlotId},
@@ -39,14 +40,18 @@ impl WaterRole {
     }
 
     // The Lake and Sea reservations are verified for the supported opening roster.
-    fn civilization_names(self, civilization: &str) -> &'static [u16] {
+    fn civilization_names(self, civilization: Option<CivilizationKind>) -> &'static [u16] {
         match (self, civilization) {
-            (Self::Lake, "america") => {
+            (Self::Lake, Some(CivilizationKind::America)) => {
                 &[24, 30, 42, 79, 89, 101, 126, 139, 140, 142, 160, 162, 193]
             }
-            (Self::Lake, "japan") => &[72, 103, 107, 108, 130, 157],
-            (Self::Sea, "america") => &[24, 30, 31, 46, 47, 68, 83, 89, 121, 140],
-            (Self::Sea, "japan") => &[3, 50, 61, 128, 134, 138, 147, 148, 150, 152, 185],
+            (Self::Lake, Some(CivilizationKind::Japan)) => &[72, 103, 107, 108, 130, 157],
+            (Self::Sea, Some(CivilizationKind::America)) => {
+                &[24, 30, 31, 46, 47, 68, 83, 89, 121, 140]
+            }
+            (Self::Sea, Some(CivilizationKind::Japan)) => {
+                &[3, 50, 61, 128, 134, 138, 147, 148, 150, 152, 185]
+            }
             _ => &[],
         }
     }
@@ -199,7 +204,7 @@ pub(crate) fn discover_water_at(game: &mut Game, actor: PlayerId, plot: PlotId) 
         .filter_map(|territory| territory.name.map(|name| name.name_ordinal.0))
         .collect();
     let mut candidates: Vec<_> = role
-        .civilization_names(&player.civilization)
+        .civilization_names(player.major_civilization())
         .iter()
         .copied()
         .filter(|ordinal| !unavailable.contains(ordinal))
@@ -210,7 +215,7 @@ pub(crate) fn discover_water_at(game: &mut Game, actor: PlayerId, plot: PlotId) 
             .iter()
             .filter(|(id, player)| *id != actor && player.kind == PlayerKind::Major)
         {
-            unavailable.extend(role.civilization_names(&rival.civilization));
+            unavailable.extend(role.civilization_names(rival.major_civilization()));
         }
         candidates.extend((0..role.name_count()).filter(|ordinal| !unavailable.contains(ordinal)));
     }
@@ -338,6 +343,7 @@ fn exceeds_lake_size(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::model::PlayerCivilization;
     use crate::{
         hex::Board,
         model::{Feature, Plot, Terrain},
@@ -360,8 +366,10 @@ mod tests {
         )
         .unwrap();
         let (america, japan) = (PlayerId(0), PlayerId(1));
-        game.players.get_mut(america).unwrap().civilization = "america".into();
-        game.players.get_mut(japan).unwrap().civilization = "japan".into();
+        game.players.get_mut(america).unwrap().civilization =
+            Some(PlayerCivilization::Major(CivilizationKind::America));
+        game.players.get_mut(japan).unwrap().civilization =
+            Some(PlayerCivilization::Major(CivilizationKind::Japan));
         game.systems.geography = Default::default();
         game.board = Board::new(14, 1, false, Plot::default());
         game.board.get_mut(PlotId(0)).unwrap().terrain = Terrain::Coast;

@@ -3,6 +3,8 @@ use c6_sim::model::ResourceKind;
 use crate::city_state_opening::found_city_state_capital;
 use c6_sim::city_economy::FoodBank;
 use c6_sim::model::BuildingKind;
+use c6_sim::model::CivilizationKind;
+use c6_sim::model::LeaderKind;
 use c6_sim::model::{DistrictKind, WonderKind};
 use c6_sim::{
     RouteTier, city_economy,
@@ -232,8 +234,8 @@ fn babylon_opening_eureka_finishes_research_before_publication() {
             ..Default::default()
         },
         &[CivilizationSelection {
-            civilization: "babylon".into(),
-            leader: "hammurabi".into(),
+            civilization: CivilizationKind::Babylon,
+            leader: LeaderKind::Hammurabi,
         }],
     )
     .unwrap();
@@ -569,12 +571,12 @@ fn granary_completion_and_growth_match_recorded_gathering_storm_activation() {
         },
         &[
             CivilizationSelection {
-                civilization: "america".into(),
-                leader: "teddy_roosevelt".into(),
+                civilization: CivilizationKind::America,
+                leader: LeaderKind::TeddyRoosevelt,
             },
             CivilizationSelection {
-                civilization: "japan".into(),
-                leader: "hojo_tokimune".into(),
+                civilization: CivilizationKind::Japan,
+                leader: LeaderKind::HojoTokimune,
             },
         ],
     )
@@ -761,12 +763,12 @@ fn new_wet_duel() -> Simulator {
         },
         &[
             CivilizationSelection {
-                civilization: "america".into(),
-                leader: "teddy_roosevelt".into(),
+                civilization: CivilizationKind::America,
+                leader: LeaderKind::TeddyRoosevelt,
             },
             CivilizationSelection {
-                civilization: "japan".into(),
-                leader: "hojo_tokimune".into(),
+                civilization: CivilizationKind::Japan,
+                leader: LeaderKind::HojoTokimune,
             },
         ],
     )
@@ -1092,12 +1094,12 @@ fn recorded_gathering_storm_opening_replays_capital_development() {
         },
         &[
             CivilizationSelection {
-                civilization: "america".into(),
-                leader: "teddy_roosevelt".into(),
+                civilization: CivilizationKind::America,
+                leader: LeaderKind::TeddyRoosevelt,
             },
             CivilizationSelection {
-                civilization: "japan".into(),
-                leader: "hojo_tokimune".into(),
+                civilization: CivilizationKind::Japan,
+                leader: LeaderKind::HojoTokimune,
             },
         ],
     )
@@ -1561,12 +1563,12 @@ fn campus_begins_earning_great_person_points_at_the_following_owner_activation()
         },
         &[
             CivilizationSelection {
-                civilization: "babylon".into(),
-                leader: "hammurabi".into(),
+                civilization: CivilizationKind::Babylon,
+                leader: LeaderKind::Hammurabi,
             },
             CivilizationSelection {
-                civilization: "rome".into(),
-                leader: "trajan".into(),
+                civilization: CivilizationKind::Rome,
+                leader: LeaderKind::Trajan,
             },
         ],
     )

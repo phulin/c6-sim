@@ -470,12 +470,12 @@ mod tests {
             },
             &[
                 CivilizationSelection {
-                    civilization: "america".into(),
-                    leader: "teddy_roosevelt".into(),
+                    civilization: CivilizationKind::America,
+                    leader: LeaderKind::TeddyRoosevelt,
                 },
                 CivilizationSelection {
-                    civilization: "japan".into(),
-                    leader: "hojo_tokimune".into(),
+                    civilization: CivilizationKind::Japan,
+                    leader: LeaderKind::HojoTokimune,
                 },
             ],
         )

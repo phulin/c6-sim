@@ -1,9 +1,12 @@
 use c6_sim::model::PolicyKind;
 use c6_sim::model::ResourceKind;
 use c6_sim::model::BuildingKind;
+use c6_sim::model::CivilizationKind;
 use c6_sim::model::DistrictKind;
 use c6_sim::model::GovernmentKind;
 use c6_sim::model::ImprovementKind;
+use c6_sim::model::LeaderKind;
+use c6_sim::model::PlayerCivilization;
 #[path = "support/policy_configuration.rs"]
 mod configuration_fixture;
 #[path = "support/upgrade_replacement.rs"]
@@ -47,8 +50,10 @@ fn fixture_with_city_states(city_states: u32) -> (Simulator, PlayerId, CityId) {
             ..Default::default()
         },
         &[CivilizationSelection {
-            civilization: "america".into(),
-            leader: rules.civilizations["america"].default_leader.clone(),
+            civilization: CivilizationKind::America,
+            leader: rules.civilizations[CivilizationKind::America]
+                .default_leader
+                .unwrap(),
         }],
     )
     .unwrap();
@@ -189,8 +194,8 @@ fn stock_field_upgrade_applies_raven_king_before_policy_cost_reduction() {
             .unwrap()
             .acquisition = acquisition;
         if levied {
-            player.civilization = "hungary".into();
-            player.leader = "matthias_corvinus".into();
+            player.civilization = Some(PlayerCivilization::Major(CivilizationKind::Hungary));
+            player.leader = Some(LeaderKind::MatthiasCorvinus);
             let city_state = *sim
                 .game
                 .systems

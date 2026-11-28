@@ -1,4 +1,7 @@
 //! Field upgrade selection, admission, and replacement.
+use c6_sim::model::CivilizationKind;
+use c6_sim::model::LeaderKind;
+use c6_sim::model::PlayerCivilization;
 #[path = "support/policy_configuration.rs"]
 mod configuration_fixture;
 #[path = "support/owner_activation.rs"]
@@ -27,13 +30,13 @@ use c6_sim::{
 };
 use std::sync::Arc;
 
-fn opening_fixture(civilizations: &[&str], city_states: u32) -> Simulator {
+fn opening_fixture(civilizations: &[CivilizationKind], city_states: u32) -> Simulator {
     let rules = Arc::new(Ruleset::stock());
     let roster: Vec<_> = civilizations
         .iter()
         .map(|&civilization| CivilizationSelection {
-            civilization: civilization.into(),
-            leader: rules.civilizations[civilization].default_leader.clone(),
+            civilization: civilization,
+            leader: rules.civilizations[civilization].default_leader.unwrap(),
         })
         .collect();
     let game = new_game_with_roster(
@@ -59,7 +62,7 @@ fn opening_fixture(civilizations: &[&str], city_states: u32) -> Simulator {
 }
 
 fn fixture() -> (Simulator, PlayerId, UnitId) {
-    let mut sim = opening_fixture(&["america"], 2);
+    let mut sim = opening_fixture(&[CivilizationKind::America], 2);
     let actor = sim.game.active_player;
     let settler = sim
         .game
@@ -99,7 +102,7 @@ fn fixture() -> (Simulator, PlayerId, UnitId) {
 }
 
 fn unfounded_maori_upgrade_fixture() -> (Simulator, PlayerId, UnitId, UnitId) {
-    let mut sim = opening_fixture(&["maori", "america"], 1);
+    let mut sim = opening_fixture(&[CivilizationKind::Maori, CivilizationKind::America], 1);
     let actor = sim.game.active_player;
     let city_state = sim
         .game
@@ -126,7 +129,7 @@ fn unfounded_maori_upgrade_fixture() -> (Simulator, PlayerId, UnitId, UnitId) {
         })
         .unwrap();
     let player = sim.game.players.get_mut(actor).unwrap();
-    assert_eq!(player.civilization, "maori");
+    assert_eq!(player.major_civilization(), Some(CivilizationKind::Maori));
     assert!(player.capital_identity.is_none());
     player.met.insert(city_state);
     player.envoys.insert(city_state, 3);
@@ -1350,7 +1353,7 @@ fn unique_rules(sim: &mut Simulator) {
         UniqueContent {
             constructible: true,
             kind: ContentKind::Unit,
-            civilization: Some("america".into()),
+            civilization: Some(CivilizationKind::America),
             leader: None,
             replaces: Some("swordsman".into()),
         },
@@ -1552,8 +1555,8 @@ fn minimum_gold_precedes_levy_discount_and_final_rounding() {
         rules.units.get_mut("swordsman").unwrap().cost = rules.units["warrior"].cost;
         if levied {
             let player = sim.game.players.get_mut(actor).unwrap();
-            player.civilization = "hungary".into();
-            player.leader = "matthias_corvinus".into();
+            player.civilization = Some(PlayerCivilization::Major(CivilizationKind::Hungary));
+            player.leader = Some(LeaderKind::MatthiasCorvinus);
             let city_state = sim.game.players.ids().find(|id| *id != actor).unwrap();
             sim.game
                 .systems
@@ -1600,7 +1603,7 @@ fn stock_unplaced_upgrade_uses_earned_xp_and_the_owners_promotion_movement_rule(
         let rules = Arc::make_mut(&mut sim.rules);
         rules
             .civilizations
-            .get_mut("maori")
+            .get_mut(CivilizationKind::Maori)
             .unwrap()
             .abilities
             .push(Ability::Rule(Trait::EjercitoPatriota));

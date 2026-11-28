@@ -1,3 +1,6 @@
+use c6_sim::model::CivilizationKind;
+use c6_sim::model::LeaderKind;
+use c6_sim::model::PlayerCivilization;
 #[path = "support/policy_configuration.rs"]
 mod configuration_fixture;
 
@@ -241,8 +244,8 @@ fn early_passage_and_portugal_keep_access_after_suzerainty_ends() {
         let (mut sim, _) = fixture();
         let p = sim.game.players.get_mut(FORMER).unwrap();
         if portugal {
-            p.civilization = "portugal".into();
-            p.leader = "joao_iii".into();
+            p.civilization = Some(PlayerCivilization::Major(CivilizationKind::Portugal));
+            p.leader = Some(LeaderKind::JoaoIii);
         } else {
             p.civics.remove("early_empire");
         }

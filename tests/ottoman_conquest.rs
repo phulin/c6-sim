@@ -1,7 +1,10 @@
 //! Independent public-rules profile; no native parity claim.
-use c6_sim::model::ResourceKind;
+use c6_sim::model::CivilizationKind;
 use c6_sim::model::DistrictKind;
 use c6_sim::model::ImprovementKind;
+use c6_sim::model::LeaderKind;
+use c6_sim::model::PlayerCivilization;
+use c6_sim::model::ResourceKind;
 #[path = "support/owner_activation.rs"]
 mod owner_activation;
 
@@ -27,11 +30,14 @@ fn fixture() -> (Simulator, CityId) {
 }
 fn fixture_with_population(population: u32) -> (Simulator, CityId) {
     let rules = Arc::new(Ruleset::stock());
-    let roster =
-        [("ottoman", "suleiman"), ("rome", "trajan")].map(|(c, l)| CivilizationSelection {
-            civilization: c.into(),
-            leader: l.into(),
-        });
+    let roster = [
+        (CivilizationKind::Ottoman, LeaderKind::Suleiman),
+        (CivilizationKind::Rome, LeaderKind::Trajan),
+    ]
+    .map(|(c, l)| CivilizationSelection {
+        civilization: c,
+        leader: l,
+    });
     let mut game = new_game_with_roster(
         &rules,
         GameConfig {
@@ -157,7 +163,7 @@ fn benefits(s: &Simulator, city: CityId) -> (i32, i32) {
 }
 fn remove_trait(r: &mut Ruleset) {
     r.civilizations
-        .get_mut("ottoman")
+        .get_mut(CivilizationKind::Ottoman)
         .unwrap()
         .abilities
         .retain(|a| !matches!(a, Ability::Rule(Trait::GreatTurkishBombard)));
@@ -322,9 +328,11 @@ fn founding_civilization_and_installed_traits_control_rewards() {
     assert_eq!(benefits(&s, city), (0, 0));
     // Another player of the same civilization is also an Ottoman founder.
     s.game.cities.get_mut(city).unwrap().founder = R;
-    s.game.players.get_mut(R).unwrap().civilization = "ottoman".into();
+    s.game.players.get_mut(R).unwrap().civilization =
+        Some(PlayerCivilization::Major(CivilizationKind::Ottoman));
     assert_eq!(benefits(&s, city), (0, 0));
-    s.game.players.get_mut(R).unwrap().civilization = "rome".into();
+    s.game.players.get_mut(R).unwrap().civilization =
+        Some(PlayerCivilization::Major(CivilizationKind::Rome));
     assert_eq!(benefits(&s, city), (1, 4));
     remove_trait(Arc::make_mut(&mut s.rules));
     assert_eq!(benefits(&s, city), (0, 0));
@@ -332,7 +340,7 @@ fn founding_civilization_and_installed_traits_control_rewards() {
     // A custom civilization can install the ability without the Ottoman key.
     Arc::make_mut(&mut s.rules)
         .civilizations
-        .get_mut("rome")
+        .get_mut(CivilizationKind::Rome)
         .unwrap()
         .abilities
         .push(Ability::Rule(Trait::GreatTurkishBombard));

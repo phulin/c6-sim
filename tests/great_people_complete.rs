@@ -1,6 +1,9 @@
 use c6_sim::diplomacy::{GovernorKind, Promotion};
 use c6_sim::model::BuildingKind;
+use c6_sim::model::CivilizationKind;
 use c6_sim::model::ImprovementKind;
+use c6_sim::model::LeaderKind;
+use c6_sim::model::PlayerCivilization;
 use c6_sim::model::{DistrictKind, WonderKind};
 #[path = "support/policy_configuration.rs"]
 mod configuration_fixture;
@@ -43,8 +46,8 @@ fn fixture() -> (Ruleset, Game, CityId) {
         p.visible = plots.clone().into();
         p.gold.set_cents(1_000_000);
         p.faith = 1_000_000.into();
-        p.civilization = "rome".into();
-        p.leader = "trajan".into();
+        p.civilization = Some(PlayerCivilization::Major(CivilizationKind::Rome));
+        p.leader = Some(LeaderKind::Trajan);
     }
     let c = g.cities.insert(City {
         owner: PlayerId(0),
@@ -560,8 +563,8 @@ fn loyalty_retirements_require_the_owned_district_under_the_person() {
 
         if naval {
             let player = sim.game.players.get_mut(actor).unwrap();
-            player.civilization = "england".into();
-            player.leader = "victoria".into();
+            player.civilization = Some(PlayerCivilization::Major(CivilizationKind::England));
+            player.leader = Some(LeaderKind::Victoria);
             check(&sim, &aliases, true);
             sim.game.districts.get_mut(site).unwrap().kind = DistrictKind::RoyalNavyDockyard;
             check(&sim, &aliases, true);
@@ -625,8 +628,8 @@ fn tupac_records_musketman_replacements_and_trader_grants_leave_strengths_unchan
     let (rules, mut game, city) = fixture();
     let actor = game.active_player;
     let player = game.players.get_mut(actor).unwrap();
-    player.civilization = "spain".into();
-    player.leader = "philip_ii".into();
+    player.civilization = Some(PlayerCivilization::Major(CivilizationKind::Spain));
+    player.leader = Some(LeaderKind::PhilipIi);
     let center = game.cities.get(city).unwrap().plot;
     let city_center = district(&game, city, DistrictKind::CityCenter);
     let campus = district(&game, city, DistrictKind::Campus);
@@ -1424,21 +1427,33 @@ fn building_policy_points_stack_for_operating_ancestors_and_follow_city_transfer
     let actor = PlayerId(0);
     let recipient = PlayerId(1);
     let player = game.players.get_mut(recipient).unwrap();
-    player.civilization = "greece".into();
-    player.leader = (&rules.civilizations["greece"].default_leader).into();
+    player.civilization = Some(PlayerCivilization::Major(CivilizationKind::Greece));
+    player.leader = rules.civilizations[CivilizationKind::Greece].default_leader;
 
     let mut university = rules.buildings[BuildingKind::University].clone();
     university.great_people_points.clear();
     for (key, parent, civilization) in [
-        (BuildingKind::Madrasa, BuildingKind::University, "rome"),
-        (BuildingKind::Granary, BuildingKind::Madrasa, "rome"),
-        (BuildingKind::Sewer, BuildingKind::University, "greece"),
+        (
+            BuildingKind::Madrasa,
+            BuildingKind::University,
+            CivilizationKind::Rome,
+        ),
+        (
+            BuildingKind::Granary,
+            BuildingKind::Madrasa,
+            CivilizationKind::Rome,
+        ),
+        (
+            BuildingKind::Sewer,
+            BuildingKind::University,
+            CivilizationKind::Greece,
+        ),
     ] {
         rules.buildings.insert(key.into(), university.clone());
         rules.unique_content.buildings.insert(
             key.into(),
             c6_sim::civilization::UniqueBuilding {
-                civilization: Some(civilization.into()),
+                civilization: Some(civilization),
                 leader: None,
                 replaces: Some(parent.into()),
                 constructible: true,
@@ -2128,8 +2143,8 @@ fn unneeded_prophet_earnings_convert_during_the_next_faith_settlement() {
     let (rules, mut game, city) = fixture();
     let actor = PlayerId(0);
     let player = game.players.get_mut(actor).unwrap();
-    player.civilization = "brazil".into();
-    player.leader = "pedro_ii".into();
+    player.civilization = Some(PlayerCivilization::Major(CivilizationKind::Brazil));
+    player.leader = Some(LeaderKind::PedroIi);
     player.technologies.insert("astrology".into());
     let start_faith = player.faith.hundredths();
     let key = ProjectKind::HolySitePrayers;

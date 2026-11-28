@@ -249,7 +249,7 @@ impl CityStateIdentity {
             Self::Other(key) => key,
         }
     }
-    fn from_key(key: String) -> Self {
+    pub(crate) fn from_key(key: String) -> Self {
         match key.as_str() {
             "geneva" => Self::Geneva,
             "kumasi" => Self::Kumasi,
@@ -1267,21 +1267,25 @@ struct CityStateRegistration {
 
 impl CityStateRegistration {
     fn new(player: &Player, index: usize) -> Self {
-        let roster_entry = (player.civilization == "city_state")
-            .then(|| &CITY_STATE_ROSTER[index % CITY_STATE_ROSTER.len()]);
-        let key = if let Some(entry) = roster_entry {
-            entry.key.to_owned()
-        } else if player.civilization.is_empty() {
-            player.name.to_lowercase().replace(' ', "_")
-        } else {
-            player.civilization.to_string()
+        use crate::model::PlayerCivilization;
+
+        let roster_entry = matches!(
+            player.civilization,
+            Some(PlayerCivilization::RandomCityState)
+        )
+        .then(|| &CITY_STATE_ROSTER[index % CITY_STATE_ROSTER.len()]);
+        let identity = match (&player.civilization, roster_entry) {
+            (_, Some(entry)) => CityStateIdentity::from_key(entry.key.to_owned()),
+            (Some(PlayerCivilization::CityState(identity)), _) => identity.clone(),
+            (Some(identity), _) => CityStateIdentity::from_key(identity.key().to_owned()),
+            (None, _) => CityStateIdentity::from_key(player.name.to_lowercase().replace(' ', "_")),
         };
         let category = roster_entry
-            .or_else(|| city_state_definition(&key))
+            .or_else(|| city_state_definition(identity.key()))
             .map_or(CityStateCategory::Trade, |d| d.category);
         Self {
             state: CityState {
-                identity: CityStateIdentity::from_key(key),
+                identity,
                 category,
                 quests: BTreeMap::new(),
             },
@@ -1292,7 +1296,9 @@ impl CityStateRegistration {
     fn insert(self, game: &mut Game, id: PlayerId) {
         if let Some(entry) = self.roster_entry {
             let p = game.players.get_mut(id).unwrap();
-            p.civilization = entry.key.into();
+            p.civilization = Some(crate::model::PlayerCivilization::CityState(
+                self.state.identity.clone(),
+            ));
             p.name = entry.name.into();
         }
         game.systems.diplomacy.city_states.insert(id, self.state);

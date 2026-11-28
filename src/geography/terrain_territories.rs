@@ -1,4 +1,5 @@
 //! Terrain territories fixed at map setup and named when first discovered.
+use crate::model::CivilizationKind;
 use crate::{
     hex::Board,
     ids::{PlayerId, PlotId},
@@ -53,12 +54,13 @@ impl State {
 }
 
 const STOCK_NAME_COUNT: u16 = 50;
-const STOCK_CIVILIZATION_NAMES: &[(&str, &[u16])] = &[("america", &[7, 8, 14, 28, 42])];
+const STOCK_CIVILIZATION_NAMES: &[(CivilizationKind, &[u16])] =
+    &[(CivilizationKind::America, &[7, 8, 14, 28, 42])];
 
-fn stock_civilization_names(civilization: &str) -> &'static [u16] {
+fn stock_civilization_names(civilization: Option<CivilizationKind>) -> &'static [u16] {
     STOCK_CIVILIZATION_NAMES
         .iter()
-        .find_map(|&(key, names)| (key == civilization).then_some(names))
+        .find_map(|&(key, names)| (Some(key) == civilization).then_some(names))
         .unwrap_or_default()
 }
 
@@ -115,7 +117,11 @@ fn partition_deserts(board: &Board) -> State {
     state
 }
 
-fn candidates(game: &Game, actor: PlayerId, civilization: &str) -> Vec<StockDesertNameOrdinal> {
+fn candidates(
+    game: &Game,
+    actor: PlayerId,
+    civilization: Option<CivilizationKind>,
+) -> Vec<StockDesertNameOrdinal> {
     let mut unavailable: BTreeSet<_> = game
         .systems
         .geography
@@ -140,7 +146,7 @@ fn candidates(game: &Game, actor: PlayerId, civilization: &str) -> Vec<StockDese
         .iter()
         .filter(|(id, player)| *id != actor && player.kind == PlayerKind::Major)
     {
-        unavailable.extend(stock_civilization_names(&player.civilization));
+        unavailable.extend(stock_civilization_names(player.major_civilization()));
     }
     (0..STOCK_NAME_COUNT)
         .filter(|ordinal| !unavailable.contains(ordinal))
@@ -161,7 +167,7 @@ pub(crate) fn discover_at(game: &mut Game, actor: PlayerId, plot: PlotId) {
         return;
     }
 
-    let names = candidates(game, actor, &player.civilization);
+    let names = candidates(game, actor, player.major_civilization());
     let Some(ticket) = game.rng.gameplay.below(names.len() as u32) else {
         return;
     };
@@ -240,6 +246,7 @@ pub(super) fn validate(_rules: &Ruleset, game: &Game) -> Result<(), String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::model::LeaderKind;
     use crate::{
         civilization::CivilizationSelection,
         model::Plot,
@@ -261,12 +268,12 @@ mod tests {
             },
             &[
                 CivilizationSelection {
-                    civilization: "america".into(),
-                    leader: "teddy_roosevelt".into(),
+                    civilization: CivilizationKind::America,
+                    leader: LeaderKind::TeddyRoosevelt,
                 },
                 CivilizationSelection {
-                    civilization: "japan".into(),
-                    leader: "hojo_tokimune".into(),
+                    civilization: CivilizationKind::Japan,
+                    leader: LeaderKind::HojoTokimune,
                 },
             ],
         )

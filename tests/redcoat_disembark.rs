@@ -1,4 +1,5 @@
 use c6_sim::model::DistrictKind;
+use c6_sim::model::{CivilizationKind, LeaderKind, PlayerCivilization};
 use c6_sim::{
     Command, MovementPoints as Mp, RouteTier, Simulator,
     content::stock_ruleset,
@@ -491,14 +492,29 @@ fn stock_redcoat_embarkation_and_escort_disembarkation_pay_their_directional_pri
 #[test]
 fn civilization_discounts_remain_symmetric() {
     for (civilization, leader, kind, price) in [
-        ("norway", "harald_hardrada", "warrior", Mp::ONE),
-        ("phoenicia", "dido", "settler", Mp::ONE),
-        ("indonesia", "gitarja", "missionary", Mp::ZERO),
+        (
+            CivilizationKind::Norway,
+            LeaderKind::HaraldHardrada,
+            "warrior",
+            Mp::ONE,
+        ),
+        (
+            CivilizationKind::Phoenicia,
+            LeaderKind::Dido,
+            "settler",
+            Mp::ONE,
+        ),
+        (
+            CivilizationKind::Indonesia,
+            LeaderKind::Gitarja,
+            "missionary",
+            Mp::ZERO,
+        ),
     ] {
         let (mut sim, id) = landing(kind, Mp::from_whole(2));
         let player = sim.game.players.get_mut(ACTOR).unwrap();
-        player.civilization = civilization.into();
-        player.leader = leader.into();
+        player.civilization = Some(PlayerCivilization::Major(civilization));
+        player.leader = Some(leader);
         assert_eq!(
             query::movement_cost(&sim.rules, &sim.game, id, TO).unwrap(),
             price

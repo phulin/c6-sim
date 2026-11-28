@@ -1,6 +1,9 @@
 use c6_sim::model::BuildingKind;
+use c6_sim::model::CivilizationKind;
 use c6_sim::model::DistrictKind;
 use c6_sim::model::ImprovementKind;
+use c6_sim::model::LeaderKind;
+use c6_sim::model::PlayerCivilization;
 use c6_sim::religion::BeliefId;
 #[path = "support/vegetation.rs"]
 mod vegetation_fixture;
@@ -180,13 +183,13 @@ fn capture_follows_current_owner_and_outside_city_activations_do_not_borrow_lavr
     let (mut sim, city, lavra, theater) = fixture();
     let actor = sim.game.active_player;
     let other = PlayerId(1);
-    let russian_leader = sim.rules.civilizations["russia"].default_leader.clone();
+    let russian_leader = sim.rules.civilizations[CivilizationKind::Russia].default_leader;
     let player = sim.game.players.get_mut(actor).unwrap();
-    player.civilization = "russia".into();
-    player.leader = russian_leader.into();
+    player.civilization = Some(PlayerCivilization::Major(CivilizationKind::Russia));
+    player.leader = russian_leader;
     let player = sim.game.players.get_mut(other).unwrap();
-    player.civilization = "rome".into();
-    player.leader = "trajan".into();
+    player.civilization = Some(PlayerCivilization::Major(CivilizationKind::Rome));
+    player.leader = Some(LeaderKind::Trajan);
     engine::transfer_city(&sim.rules, &mut sim.game, city, other).unwrap();
     assert_eq!(
         sim.game.districts.get(lavra).unwrap().kind,

@@ -1,5 +1,6 @@
 use super::*;
 use crate::model::{BuildingKind, ProjectKind};
+use crate::model::{CivilizationKind, LeaderKind};
 use crate::{
     Simulator,
     civilization::CivilizationSelection,
@@ -60,18 +61,18 @@ fn opening_score_ties_follow_category_and_stock_unit_order() {
 #[test]
 fn stock_continents_city_states_score_their_first_production_order() {
     let roster = [
-        ("america", "teddy_roosevelt"),
-        ("japan", "hojo_tokimune"),
-        ("arabia", "saladin"),
-        ("brazil", "pedro_ii"),
-        ("canada", "wilfrid_laurier"),
-        ("england", "victoria"),
-        ("france", "catherine_de_medici"),
-        ("germany", "frederick_barbarossa"),
+        (CivilizationKind::America, LeaderKind::TeddyRoosevelt),
+        (CivilizationKind::Japan, LeaderKind::HojoTokimune),
+        (CivilizationKind::Arabia, LeaderKind::Saladin),
+        (CivilizationKind::Brazil, LeaderKind::PedroIi),
+        (CivilizationKind::Canada, LeaderKind::WilfridLaurier),
+        (CivilizationKind::England, LeaderKind::Victoria),
+        (CivilizationKind::France, LeaderKind::CatherineDeMedici),
+        (CivilizationKind::Germany, LeaderKind::FrederickBarbarossa),
     ]
     .map(|(civilization, leader)| CivilizationSelection {
-        civilization: civilization.into(),
-        leader: leader.into(),
+        civilization: civilization,
+        leader: leader,
     });
     let rules = Arc::new(Ruleset::stock());
     let game = new_game_with_roster(

@@ -1,4 +1,7 @@
+use c6_sim::model::CivilizationKind;
 use c6_sim::model::ImprovementKind;
+use c6_sim::model::LeaderKind;
+use c6_sim::model::PlayerCivilization;
 use c6_sim::model::ResourceKind;
 #[path = "support/vegetation.rs"]
 mod vegetation_fixture;
@@ -275,8 +278,8 @@ fn reward_respects_unique_replacements_and_resource_exemption_is_per_unit() {
     let mut sim = fixture();
     found_home(&mut sim);
     let player = sim.game.players.get_mut(ACTOR).unwrap();
-    player.civilization = "sumeria".into();
-    player.leader = "gilgamesh".into();
+    player.civilization = Some(PlayerCivilization::Major(CivilizationKind::Sumeria));
+    player.leader = Some(LeaderKind::Gilgamesh);
     assert!(!player.technologies.contains("wheel"));
     let builder = add(&mut sim, "builder", APPROACH);
     refresh(&mut sim);

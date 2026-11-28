@@ -1,3 +1,6 @@
+use c6_sim::model::CivilizationKind;
+use c6_sim::model::LeaderKind;
+use c6_sim::model::PlayerCivilization;
 #[path = "support/founding.rs"]
 mod founding;
 use c6_sim::city_economy::FoodBank;
@@ -348,11 +351,13 @@ fn dam_egypt_and_unit_civilization_immunity_block_damage() {
     let (r, mut g, p, c, d) = fixture();
     let plot = g.cities.get(c).unwrap().plot;
     g.board.get_mut(plot).unwrap().feature = Some(Feature::Floodplains);
-    g.players.get_mut(p).unwrap().civilization = "egypt".into();
+    g.players.get_mut(p).unwrap().civilization =
+        Some(PlayerCivilization::Major(CivilizationKind::Egypt));
     resolve_disaster(&r, &mut g, DisasterKind::Flood, plot, 3);
     assert!(!g.districts.get(d).unwrap().pillaged);
     assert_eq!(g.cities.get(c).unwrap().population, 6);
-    g.players.get_mut(p).unwrap().civilization = "russia".into();
+    g.players.get_mut(p).unwrap().civilization =
+        Some(PlayerCivilization::Major(CivilizationKind::Russia));
     let u = g.units.insert(Unit {
         owner: p,
         plot,
@@ -361,8 +366,9 @@ fn dam_egypt_and_unit_civilization_immunity_block_damage() {
     });
     resolve_disaster(&r, &mut g, DisasterKind::Blizzard, plot, 3);
     assert_eq!(g.units.get(u).unwrap().hp, 100);
-    g.players.get_mut(p).unwrap().civilization = "japan".into();
-    g.players.get_mut(p).unwrap().leader = "hojo_tokimune".into();
+    g.players.get_mut(p).unwrap().civilization =
+        Some(PlayerCivilization::Major(CivilizationKind::Japan));
+    g.players.get_mut(p).unwrap().leader = Some(LeaderKind::HojoTokimune);
     resolve_disaster(&r, &mut g, DisasterKind::Hurricane, plot, 3);
     assert_eq!(g.units.get(u).unwrap().hp, 100);
 }
@@ -991,42 +997,42 @@ fn golden_dedications_copy_boosted_adjacency_for_base_and_unique_districts() {
     for (kind, civilization, dedication, civic, policy) in [
         (
             DistrictKind::CommercialHub,
-            "mali",
+            CivilizationKind::Mali,
             Dedication::FreeInquiry,
             "guilds",
             PolicyKind::TownCharters,
         ),
         (
             DistrictKind::Suguba,
-            "mali",
+            CivilizationKind::Mali,
             Dedication::FreeInquiry,
             "guilds",
             PolicyKind::TownCharters,
         ),
         (
             DistrictKind::Harbor,
-            "phoenicia",
+            CivilizationKind::Phoenicia,
             Dedication::FreeInquiry,
             "naval_tradition",
             PolicyKind::NavalInfrastructure,
         ),
         (
             DistrictKind::Cothon,
-            "phoenicia",
+            CivilizationKind::Phoenicia,
             Dedication::FreeInquiry,
             "naval_tradition",
             PolicyKind::NavalInfrastructure,
         ),
         (
             DistrictKind::Campus,
-            "korea",
+            CivilizationKind::Korea,
             Dedication::HeartbeatOfSteam,
             "recorded_history",
             PolicyKind::NaturalPhilosophy,
         ),
         (
             DistrictKind::Seowon,
-            "korea",
+            CivilizationKind::Korea,
             Dedication::HeartbeatOfSteam,
             "recorded_history",
             PolicyKind::NaturalPhilosophy,
@@ -1062,8 +1068,8 @@ fn golden_dedications_copy_boosted_adjacency_for_base_and_unique_districts() {
             _ => game.board.get_mut(nearby[0]).unwrap().terrain = Terrain::Mountain,
         }
         let player = game.players.get_mut(owner).unwrap();
-        player.civilization = civilization.into();
-        player.leader = (&rules.civilizations[civilization].default_leader).into();
+        player.civilization = Some(PlayerCivilization::Major(civilization));
+        player.leader = rules.civilizations[civilization].default_leader;
         player.civics.insert(civic.into());
         let city_state = game.cities.get_mut(city).unwrap();
         city_state.amenities_bonus = 3;
@@ -1564,7 +1570,7 @@ fn river_flood_pillages_one_building_by_base_production_cost() {
     }
     let civilization = std::mem::replace(
         &mut game.players.get_mut(actor).unwrap().civilization,
-        "egypt".into(),
+        Some(PlayerCivilization::Major(CivilizationKind::Egypt)),
     );
     resolve_disaster(&rules, &mut game, DisasterKind::Flood, campus, 3);
     let district = game.districts.get(campus_district).unwrap();

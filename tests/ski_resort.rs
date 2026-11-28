@@ -1,4 +1,6 @@
+use c6_sim::model::CivilizationKind;
 use c6_sim::model::ImprovementKind;
+use c6_sim::model::PlayerCivilization;
 #[path = "support/policy_configuration.rs"]
 mod configuration_fixture;
 #[path = "support/vegetation.rs"]
@@ -177,7 +179,8 @@ fn current_site_permission_checks_hidden_spacing_without_refreshing_map_memory()
 #[test]
 fn inca_cannot_work_resort_but_modified_definition_is_authoritative() {
     let (mut sim, actor, city, builder, target) = fixture();
-    sim.game.players.get_mut(actor).unwrap().civilization = "inca".into();
+    sim.game.players.get_mut(actor).unwrap().civilization =
+        Some(PlayerCivilization::Major(CivilizationKind::Inca));
     assert!(query::workable_plots_with_rules(&sim.rules, &sim.game, city).contains(&target));
     city_economy::apply(
         &sim.rules,

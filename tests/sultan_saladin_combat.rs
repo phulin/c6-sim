@@ -1,4 +1,7 @@
 //! Command-level coverage for ordinary and Sultan Saladin combat adjacency.
+use c6_sim::model::CivilizationKind;
+use c6_sim::model::LeaderKind;
+use c6_sim::model::PlayerCivilization;
 use c6_sim::model::{DistrictKind, WonderKind};
 #[path = "support/policy_configuration.rs"]
 mod configuration_fixture;
@@ -33,8 +36,8 @@ fn fixture(sea: bool) -> (Ruleset, Game) {
     game.board.clear_rivers();
     for (_, player) in game.players.iter_mut() {
         player.units.clear();
-        player.civilization = "arabia".into();
-        player.leader = "saladin".into();
+        player.civilization = Some(PlayerCivilization::Major(CivilizationKind::Arabia));
+        player.leader = Some(LeaderKind::Saladin);
         player.civics.insert("military_tradition".into());
         player.research.selected = Some("pottery".into());
         player.civic_research.selected = Some("code_of_laws".into());
@@ -99,7 +102,7 @@ fn change_owner(game: &mut Game, id: UnitId, owner: PlayerId) {
 }
 
 fn sultan(g: &mut Game, owner: u32) {
-    g.players.get_mut(PlayerId(owner)).unwrap().leader = "sultan_saladin".into();
+    g.players.get_mut(PlayerId(owner)).unwrap().leader = Some(LeaderKind::SultanSaladin);
 }
 fn arena(
     sea: bool,
@@ -423,10 +426,11 @@ fn leader_identity_is_separate_from_civilization_and_enemy_private_state() {
     let (r, mut g, a, b, _) = arena(false, "horseman", "warrior", false);
     // Test trait ownership rather than setup's normal leader/civilization pairing.
     sultan(&mut g, 0);
-    g.players.get_mut(PlayerId(0)).unwrap().civilization = "egypt".into();
+    g.players.get_mut(PlayerId(0)).unwrap().civilization =
+        Some(PlayerCivilization::Major(CivilizationKind::Egypt));
     check_strength(r.clone(), g.clone(), a, b, 0, 4);
     let mut private = g.clone();
-    private.players.get_mut(PlayerId(2)).unwrap().leader = "sultan_saladin".into();
+    private.players.get_mut(PlayerId(2)).unwrap().leader = Some(LeaderKind::SultanSaladin);
     private
         .players
         .get_mut(PlayerId(1))
@@ -454,7 +458,7 @@ fn ranged_attack_does_not_gain_flanking() {
     let (r, mut g, a, b, _) = arena(false, "archer", "warrior", false);
     sultan(&mut g, 0);
     let mut control = g.clone();
-    control.players.get_mut(PlayerId(0)).unwrap().leader = "saladin".into();
+    control.players.get_mut(PlayerId(0)).unwrap().leader = Some(LeaderKind::Saladin);
     same_combat(
         &attack(r.clone(), g, a, b, true),
         &attack(r, control, a, b, true),

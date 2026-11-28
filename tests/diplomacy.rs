@@ -1,5 +1,6 @@
 use c6_sim::model::BuildingKind;
 use c6_sim::model::ImprovementKind;
+use c6_sim::model::PlayerCivilization;
 use c6_sim::model::{DistrictKind, WonderKind};
 use c6_sim::{
     action_space::Availability,
@@ -566,7 +567,9 @@ fn envoy_tiers_are_local_and_geneva_modifies_recurring_empire_science() {
     let state = game.systems.diplomacy.city_states.get_mut(&cs).unwrap();
     state.identity = d::CityStateIdentity::Geneva;
     state.category = d::CityStateCategory::Scientific;
-    game.players.get_mut(cs).unwrap().civilization = "geneva".into();
+    game.players.get_mut(cs).unwrap().civilization = Some(PlayerCivilization::CityState(
+        c6_sim::diplomacy::CityStateIdentity::Geneva,
+    ));
     game.players.get_mut(cs).unwrap().name = "Geneva".into();
     let capital = city(&mut game, a, PlotId(1), 2);
     game.players.get_mut(a).unwrap().capital = Some(capital);

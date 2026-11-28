@@ -1,4 +1,6 @@
+use c6_sim::model::CivilizationKind;
 use c6_sim::model::GovernmentKind;
+use c6_sim::model::LeaderKind;
 use c6_sim::{
     civilization::CivilizationSelection,
     congress::{self, EmergencyCommand, ScoredCompetition, ScoredKind},
@@ -19,8 +21,8 @@ const CITY_STATE: PlayerId = PlayerId(4);
 fn fixture() -> (Ruleset, Game) {
     let rules = Ruleset::stock();
     let rome = CivilizationSelection {
-        civilization: "rome".into(),
-        leader: "trajan".into(),
+        civilization: CivilizationKind::Rome,
+        leader: LeaderKind::Trajan,
     };
     let mut game = new_game_with_roster(
         &rules,

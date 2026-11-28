@@ -834,7 +834,12 @@ fn stock_ordinary_spec_ops_fire_selects_the_escorting_combat_unit() {
 fn surviving_killer_heals_once_and_defeated_escort_detaches() {
     let (mut r, mut g) = fixture();
     let to = g.board.neighbors(PlotId(0))[0];
-    let civ = g.players.get(PlayerId(0)).unwrap().civilization.as_str();
+    let civ = g
+        .players
+        .get(PlayerId(0))
+        .unwrap()
+        .major_civilization()
+        .unwrap();
     r.civilizations
         .get_mut(civ)
         .unwrap()
@@ -893,7 +898,12 @@ fn successful_eagle_capture_keeps_builder_and_has_one_capture_roll() {
 fn successful_mongol_capture_uses_freed_slot_before_attacker_advances() {
     let (mut r, mut g) = fixture();
     let to = g.board.neighbors(PlotId(0))[0];
-    let civ = g.players.get(PlayerId(0)).unwrap().civilization.as_str();
+    let civ = g
+        .players
+        .get(PlayerId(0))
+        .unwrap()
+        .major_civilization()
+        .unwrap();
     r.civilizations
         .get_mut(civ)
         .unwrap()

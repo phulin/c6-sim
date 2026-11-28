@@ -2,6 +2,7 @@ use super::{
     DisasterOccurrence, STORM_LIFETIME, StormProfile, disaster_eligible,
     storm_effects::{self, StormStrength},
 };
+use crate::model::CivilizationKind;
 use crate::{
     ids::{PlayerId, PlotId},
     model::{Game, PlayerKind},
@@ -144,19 +145,40 @@ fn name_player(game: &Game, origin: PlotId) -> Option<PlayerId> {
         .map(|(_, owner)| owner)
 }
 
-fn citizen_name_count(civilization: &str) -> Option<usize> {
+fn citizen_name_count(civilization: Option<CivilizationKind>) -> Option<usize> {
     match civilization {
-        "france" => Some(42),
-        "america" | "arabia" | "brazil" | "canada" | "china" | "egypt" | "england" | "germany"
-        | "greece" | "hungary" | "inca" | "india" | "japan" | "kongo" | "mali" | "maori"
-        | "norway" | "ottoman" | "phoenicia" | "rome" | "russia" | "scythia" | "spain"
-        | "sumeria" | "sweden" => Some(40),
+        Some(CivilizationKind::France) => Some(42),
+        Some(CivilizationKind::America)
+        | Some(CivilizationKind::Arabia)
+        | Some(CivilizationKind::Brazil)
+        | Some(CivilizationKind::Canada)
+        | Some(CivilizationKind::China)
+        | Some(CivilizationKind::Egypt)
+        | Some(CivilizationKind::England)
+        | Some(CivilizationKind::Germany)
+        | Some(CivilizationKind::Greece)
+        | Some(CivilizationKind::Hungary)
+        | Some(CivilizationKind::Inca)
+        | Some(CivilizationKind::India)
+        | Some(CivilizationKind::Japan)
+        | Some(CivilizationKind::Kongo)
+        | Some(CivilizationKind::Mali)
+        | Some(CivilizationKind::Maori)
+        | Some(CivilizationKind::Norway)
+        | Some(CivilizationKind::Ottoman)
+        | Some(CivilizationKind::Phoenicia)
+        | Some(CivilizationKind::Rome)
+        | Some(CivilizationKind::Russia)
+        | Some(CivilizationKind::Scythia)
+        | Some(CivilizationKind::Spain)
+        | Some(CivilizationKind::Sumeria)
+        | Some(CivilizationKind::Sweden) => Some(40),
         _ => None,
     }
 }
 
 fn draw_citizen_name(game: &mut Game, player: PlayerId) -> Option<CitizenName> {
-    let count = citizen_name_count(&game.players.get(player)?.civilization)?;
+    let count = citizen_name_count(game.players.get(player)?.major_civilization())?;
     let usage = game
         .systems
         .environment
@@ -272,7 +294,7 @@ pub(super) fn validate(game: &Game) -> Result<(), String> {
         game.players
             .get(player)
             .filter(|p| p.kind == PlayerKind::Major)
-            .and_then(|p| citizen_name_count(&p.civilization))
+            .and_then(|p| citizen_name_count(p.major_civilization()))
     };
     if state
         .citizen_name_usage
@@ -318,6 +340,7 @@ pub(super) fn validate(game: &Game) -> Result<(), String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::model::PlayerCivilization;
     use crate::{
         environment::DisasterKind,
         hex::Board,
@@ -439,8 +462,10 @@ mod tests {
         let [a, b, c] = players[..] else {
             panic!("expected three majors")
         };
-        game.players.get_mut(a).unwrap().civilization = "france".into();
-        game.players.get_mut(b).unwrap().civilization = "unsupported".into();
+        game.players.get_mut(a).unwrap().civilization =
+            Some(PlayerCivilization::Major(CivilizationKind::France));
+        game.players.get_mut(b).unwrap().civilization =
+            Some(PlayerCivilization::Major(CivilizationKind::Gaul));
         let origin = PlotId(game.board.width * 10 + 10);
         let east = PlotId(origin.0 + 1);
         let west = PlotId(origin.0 - 1);

@@ -1,6 +1,9 @@
 use c6_sim::diplomacy::{GovernorKind, Promotion};
 use c6_sim::model::BuildingKind;
+use c6_sim::model::CivilizationKind;
 use c6_sim::model::ImprovementKind;
+use c6_sim::model::LeaderKind;
+use c6_sim::model::PlayerCivilization;
 use c6_sim::model::{DistrictKind, WonderKind};
 #[path = "support/policy_configuration.rs"]
 mod configuration_fixture;
@@ -953,7 +956,8 @@ fn papal_primacy_and_dharma_consume_real_pressure_and_minority_beliefs() {
         .unwrap()
         .religion_followers
         .insert(minority, 1);
-    g.players.get_mut(PlayerId(0)).unwrap().civilization = "india".into();
+    g.players.get_mut(PlayerId(0)).unwrap().civilization =
+        Some(PlayerCivilization::Major(CivilizationKind::India));
     assert_eq!(religion::housing(&r, &g, a), 4);
     assert_eq!(religion::city_yields(&r, &g, a).food, 600);
 }
@@ -1346,7 +1350,8 @@ fn choral_music_copies_only_operating_buildings_intrinsic_yields() {
         yields::Yields,
     };
     let (mut rules, mut game, city, other) = fixture();
-    game.players.get_mut(PlayerId(0)).unwrap().civilization = "rome".into();
+    game.players.get_mut(PlayerId(0)).unwrap().civilization =
+        Some(PlayerCivilization::Major(CivilizationKind::Rome));
     game.cities.get_mut(city).unwrap().loyalty = 100;
     found(&rules, &mut game, city);
     let site = game.cities.get(city).unwrap().districts[0];
@@ -1558,8 +1563,10 @@ fn feed_the_world_food_and_housing_follow_the_same_installed_rules() {
         beliefs: [BeliefId::FeedTheWorld].into(),
         ..Default::default()
     });
-    game.players.get_mut(PlayerId(0)).unwrap().civilization = "rome".into();
-    game.players.get_mut(PlayerId(1)).unwrap().civilization = "india".into();
+    game.players.get_mut(PlayerId(0)).unwrap().civilization =
+        Some(PlayerCivilization::Major(CivilizationKind::Rome));
+    game.players.get_mut(PlayerId(1)).unwrap().civilization =
+        Some(PlayerCivilization::Major(CivilizationKind::India));
     let captured = game.cities.get_mut(city).unwrap();
     captured.religious_pressure = [(faith, 60), (duplicate, 60)].into();
     religion::recompute_followers(captured);
@@ -1580,7 +1587,8 @@ fn river_goddess_shares_a_live_riverside_district_across_housing_and_amenities()
         query::{self, housing::HousingSource},
     };
     let (mut rules, mut game, city, other) = fixture();
-    game.players.get_mut(PlayerId(0)).unwrap().civilization = "russia".into();
+    game.players.get_mut(PlayerId(0)).unwrap().civilization =
+        Some(PlayerCivilization::Major(CivilizationKind::Russia));
     game.players.get_mut(PlayerId(0)).unwrap().pantheon = Some(BeliefId::RiverGoddess);
     let site = game.cities.get(city).unwrap().districts[0];
     let plot = game.board.neighbors(PlotId(10))[0];
@@ -1696,9 +1704,11 @@ fn zen_meditation_applies_once_to_following_cities_with_two_placed_specialties()
     let state = game.cities.get_mut(city).unwrap();
     state.religious_pressure = [(faith, 60), (duplicate, 60)].into();
     religion::recompute_followers(state);
-    game.players.get_mut(PlayerId(0)).unwrap().civilization = "rome".into();
+    game.players.get_mut(PlayerId(0)).unwrap().civilization =
+        Some(PlayerCivilization::Major(CivilizationKind::Rome));
     assert_eq!(religion::amenities(&rules, &game, city), 0);
-    game.players.get_mut(PlayerId(0)).unwrap().civilization = "india".into();
+    game.players.get_mut(PlayerId(0)).unwrap().civilization =
+        Some(PlayerCivilization::Major(CivilizationKind::India));
     assert_eq!(religion::amenities(&rules, &game, city), 3);
 
     let state = game.cities.get_mut(city).unwrap();
@@ -2043,7 +2053,7 @@ fn founder_city_effects_credit_the_founder_and_preserve_mvemba() {
     let adopter = PlayerId(1);
     let faith = found(&rules, &mut game, own);
     religion::add_pressure(&mut game, foreign, faith, 600);
-    game.players.get_mut(adopter).unwrap().leader = "trajan".into();
+    game.players.get_mut(adopter).unwrap().leader = Some(LeaderKind::Trajan);
 
     assert_eq!(
         religion::founder_recurring_yields(&rules, &game, founder),
@@ -2068,7 +2078,7 @@ fn founder_city_effects_credit_the_founder_and_preserve_mvemba() {
         game.players.get(adopter).unwrap().gold.cents(),
         adopter_gold
     );
-    game.players.get_mut(adopter).unwrap().leader = "mvemba_a_nzinga".into();
+    game.players.get_mut(adopter).unwrap().leader = Some(LeaderKind::MvembaANzinga);
     assert_eq!(
         religion::founder_recurring_yields(&rules, &game, adopter).gold,
         600

@@ -1,6 +1,7 @@
 #[path = "support/fortified_sites.rs"]
 mod support;
 
+use c6_sim::model::{CivilizationKind, LeaderKind, PlayerCivilization};
 use c6_sim::{
     diplomacy::{self as d, CasusBelli, War, WarKind},
     engine::{AttackMode, AttackTarget, Simulator},
@@ -130,8 +131,9 @@ fn capture_uses_new_territory_owner_and_original_district_owner() {
 fn cyrus_caps_his_own_percent_even_when_his_opponent_declared_war() {
     let (mut sim, ..) = fixture();
     sim.game.world.era = Era::Industrial;
-    sim.game.players.get_mut(A).unwrap().civilization = "persia".into();
-    sim.game.players.get_mut(A).unwrap().leader = "cyrus".into();
+    sim.game.players.get_mut(A).unwrap().civilization =
+        Some(PlayerCivilization::Major(CivilizationKind::Persia));
+    sim.game.players.get_mut(A).unwrap().leader = Some(LeaderKind::Cyrus);
     set_war(&mut sim, CasusBelli::Surprise, WarKind::CasusBelli);
     let attacker = unit(&mut sim, A.0, "archer", PlotId(9));
     let defender = unit(&mut sim, B.0, "warrior", PlotId(10));

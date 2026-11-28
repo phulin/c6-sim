@@ -1,5 +1,8 @@
 //! Independent public-rules regression coverage; not original-engine parity.
+use c6_sim::model::CivilizationKind;
 use c6_sim::model::DistrictKind;
+use c6_sim::model::LeaderKind;
+use c6_sim::model::PlayerCivilization;
 use c6_sim::{
     MovementPoints,
     congress::{Enactment, Resolution, Side, Target},
@@ -53,8 +56,16 @@ fn fixture(cyrus: bool) -> (Simulator, CityId, UnitId) {
         p.civic_research.selected = Some("code_of_laws".into());
     }
     let actor = game.players.get_mut(PlayerId(0)).unwrap();
-    actor.civilization = if cyrus { "persia" } else { "rome" }.into();
-    actor.leader = if cyrus { "cyrus" } else { "trajan" }.into();
+    actor.civilization = Some(PlayerCivilization::Major(if cyrus {
+        CivilizationKind::Persia
+    } else {
+        CivilizationKind::Rome
+    }));
+    actor.leader = Some(if cyrus {
+        LeaderKind::Cyrus
+    } else {
+        LeaderKind::Trajan
+    });
     game.turn = 10;
     game.active_player = PlayerId(0);
     let city = game.cities.insert(City {

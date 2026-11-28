@@ -368,6 +368,7 @@ pub(crate) fn validate_luxury_amenities(rules: &Ruleset, game: &Game) -> Result<
 mod tests {
     use super::*;
     use crate::diplomacy::{GovernorKind, Promotion};
+    use crate::model::{CivilizationKind, LeaderKind, PlayerCivilization};
     use crate::{
         congress::{Enactment, Resolution, Side, Target},
         hex::Board,
@@ -465,8 +466,8 @@ mod tests {
             .resources
             .insert(ResourceKind::Diamonds, 2);
         let player = game.players.get_mut(owner).unwrap();
-        player.civilization = "aztec".into();
-        player.leader = "montezuma".into();
+        player.civilization = Some(PlayerCivilization::Major(CivilizationKind::Aztec));
+        player.leader = Some(LeaderKind::Montezuma);
         player.envoys.insert(city_state, 3);
         player.resources.insert(ResourceKind::Diamonds, 1);
 

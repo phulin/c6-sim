@@ -3,7 +3,10 @@ use crate::{
     configuration_fixture,
     trade_fixture::{insert_city, make_destination_foreign as foreign, two_city_trade},
 };
+use c6_sim::model::CivilizationKind;
 use c6_sim::model::ImprovementKind;
+use c6_sim::model::LeaderKind;
+use c6_sim::model::PlayerCivilization;
 use c6_sim::{
     Command, Simulator, diplomacy,
     ids::*,
@@ -25,8 +28,8 @@ fn fixture_with_city_states(
 fn city(g: &mut Game, owner: PlayerId, plot: PlotId) -> CityId {
     insert_city(g, owner, plot, None)
 }
-fn leader(g: &mut Game, id: u32, name: &str) {
-    g.players.get_mut(PlayerId(id)).unwrap().leader = name.into();
+fn leader(g: &mut Game, id: u32, name: LeaderKind) {
+    g.players.get_mut(PlayerId(id)).unwrap().leader = Some(name);
 }
 fn improvements(g: &mut Game, b: CityId) {
     let owner = g.cities.get(b).unwrap().owner;
@@ -61,7 +64,7 @@ fn route(g: &mut Game, a: CityId, b: CityId, trader: UnitId) -> TradeRouteId {
 fn cleopatra_both_directions_no_catalog_double_count() {
     let (r, mut g, a, b, u) = fixture(5);
     foreign(&mut g, b);
-    leader(&mut g, 1, "cleopatra");
+    leader(&mut g, 1, LeaderKind::Cleopatra);
     let id = route(&mut g, a, b, u);
     assert_eq!(
         trade::route_yields(&r, &g, g.trade_routes.get(id).unwrap()).food,
@@ -69,8 +72,8 @@ fn cleopatra_both_directions_no_catalog_double_count() {
     );
     // Existing foreign passing-city income is a separate +1 gold.
     assert_eq!(trade::incoming_yields(&r, &g, b).gold, 300);
-    leader(&mut g, 1, "teddy_roosevelt");
-    leader(&mut g, 0, "cleopatra");
+    leader(&mut g, 1, LeaderKind::TeddyRoosevelt);
+    leader(&mut g, 0, LeaderKind::Cleopatra);
     assert_eq!(
         trade::route_yields(&r, &g, g.trade_routes.get(id).unwrap()).gold,
         700
@@ -80,7 +83,7 @@ fn cleopatra_both_directions_no_catalog_double_count() {
 #[test]
 fn cree_domestic_foreign_incoming_and_combined_egypt() {
     let (r, mut g, a, b, u) = fixture(5);
-    leader(&mut g, 0, "poundmaker");
+    leader(&mut g, 0, LeaderKind::Poundmaker);
     improvements(&mut g, b);
     let id = route(&mut g, a, b, u);
     assert_eq!(
@@ -92,14 +95,14 @@ fn cree_domestic_foreign_incoming_and_combined_egypt() {
     for plot in [PlotId(2), PlotId(3)] {
         g.board.get_mut(plot).unwrap().owner = Some(PlayerId(1));
     }
-    leader(&mut g, 1, "cleopatra");
+    leader(&mut g, 1, LeaderKind::Cleopatra);
     assert_eq!(
         trade::route_yields(&r, &g, g.trade_routes.get(id).unwrap()).food,
         400
     );
     assert_eq!(trade::incoming_yields(&r, &g, b).gold, 300);
-    leader(&mut g, 0, "teddy_roosevelt");
-    leader(&mut g, 1, "poundmaker");
+    leader(&mut g, 0, LeaderKind::TeddyRoosevelt);
+    leader(&mut g, 1, LeaderKind::Poundmaker);
     assert_eq!(trade::incoming_yields(&r, &g, b).gold, 300);
     g.board
         .get_mut(PlotId(2))
@@ -117,23 +120,23 @@ fn dutch_incoming_outgoing_domestic_and_installed_trait_authority() {
     use c6_sim::civilization::{Ability, traits::Trait};
     let (mut r, mut g, a, b, u) = fixture(5);
     foreign(&mut g, b);
-    leader(&mut g, 1, "wilhelmina");
+    leader(&mut g, 1, LeaderKind::Wilhelmina);
     let id = route(&mut g, a, b, u);
     assert_eq!(trade::incoming_yields(&r, &g, b).culture, 200);
     r.leaders
-        .get_mut("wilhelmina")
+        .get_mut(LeaderKind::Wilhelmina)
         .unwrap()
         .abilities
         .retain(|a| !matches!(a, Ability::Rule(Trait::RadioOranje)));
     assert_eq!(trade::incoming_yields(&r, &g, b).culture, 0);
     r.leaders
-        .get_mut("teddy_roosevelt")
+        .get_mut(LeaderKind::TeddyRoosevelt)
         .unwrap()
         .abilities
         .push(Ability::Rule(Trait::RadioOranje));
-    leader(&mut g, 1, "teddy_roosevelt");
+    leader(&mut g, 1, LeaderKind::TeddyRoosevelt);
     assert_eq!(trade::incoming_yields(&r, &g, b).culture, 200);
-    leader(&mut g, 0, "wilhelmina");
+    leader(&mut g, 0, LeaderKind::Wilhelmina);
     assert_eq!(
         trade::route_yields(&r, &g, g.trade_routes.get(id).unwrap()).culture,
         200
@@ -145,8 +148,9 @@ fn dutch_incoming_outgoing_domestic_and_installed_trait_authority() {
 fn portuguese_multiplier_applies_only_to_origin() {
     let (r, mut g, a, b, u) = fixture(5);
     foreign(&mut g, b);
-    g.players.get_mut(PlayerId(0)).unwrap().civilization = "portugal".into();
-    leader(&mut g, 1, "cleopatra");
+    g.players.get_mut(PlayerId(0)).unwrap().civilization =
+        Some(PlayerCivilization::Major(CivilizationKind::Portugal));
+    leader(&mut g, 1, LeaderKind::Cleopatra);
     let id = route(&mut g, a, b, u);
     assert_eq!(
         trade::route_yields(&r, &g, g.trade_routes.get(id).unwrap()).food,
@@ -158,7 +162,7 @@ fn portuguese_multiplier_applies_only_to_origin() {
 fn cancelled_captured_and_dead_traders_never_pay() {
     let (r, mut g, a, b, u) = fixture(5);
     foreign(&mut g, b);
-    leader(&mut g, 1, "cleopatra");
+    leader(&mut g, 1, LeaderKind::Cleopatra);
     let id = route(&mut g, a, b, u);
     g.units.get_mut(u).unwrap().hp = 0;
     assert_eq!(trade::incoming_yields(&r, &g, b), Yields::ZERO);
@@ -178,8 +182,8 @@ fn city_queries_and_owned_income_aggregate_remain_actual() {
     let (r, mut g, a, b, u) = fixture(5);
     foreign(&mut g, b);
     g.cities.get_mut(b).unwrap().amenities_bonus = 1;
-    leader(&mut g, 0, "poundmaker");
-    leader(&mut g, 1, "cleopatra");
+    leader(&mut g, 0, LeaderKind::Poundmaker);
+    leader(&mut g, 1, LeaderKind::Cleopatra);
     improvements(&mut g, b);
     let before_a = c6_sim::query::city_yields(&r, &g, a);
     let before_b = c6_sim::query::city_yields(&r, &g, b);
@@ -225,7 +229,7 @@ fn city_queries_and_owned_income_aggregate_remain_actual() {
 fn preview_does_not_disclose_hidden_improvements() {
     let (r, mut g, _a, b, u) = fixture(5);
     foreign(&mut g, b);
-    leader(&mut g, 0, "poundmaker");
+    leader(&mut g, 0, LeaderKind::Poundmaker);
     improvements(&mut g, b);
     c6_sim::visibility::refresh_visibility(&r, &mut g);
     let p = g.players.get_mut(PlayerId(0)).unwrap();
@@ -257,7 +261,7 @@ fn destination_turn_credits_gold_and_culture_research_and_callback() {
     g.cities.get_mut(b).unwrap().amenities_bonus = 1;
     // A custom definition proves behavior follows installed rules, not names.
     r.leaders
-        .get_mut("teddy_roosevelt")
+        .get_mut(LeaderKind::TeddyRoosevelt)
         .unwrap()
         .abilities
         .extend([
@@ -363,7 +367,7 @@ fn destination_turn_credits_gold_and_culture_research_and_callback() {
 fn explicit_cancel_and_pillage_remove_recipient_income() {
     let (r, mut g, a, b, u) = fixture(5);
     foreign(&mut g, b);
-    leader(&mut g, 1, "cleopatra");
+    leader(&mut g, 1, LeaderKind::Cleopatra);
     let id = route(&mut g, a, b, u);
     trade::cancel(&mut g, id);
     assert_eq!(trade::incoming_yields(&r, &g, b), Yields::ZERO);
@@ -385,8 +389,8 @@ fn origin_turn_settles_combined_cree_and_egypt_food() {
     use std::sync::Arc;
     let (r, mut g, a, b, u) = fixture(5);
     foreign(&mut g, b);
-    leader(&mut g, 0, "poundmaker");
-    leader(&mut g, 1, "cleopatra");
+    leader(&mut g, 0, LeaderKind::Poundmaker);
+    leader(&mut g, 1, LeaderKind::Cleopatra);
     improvements(&mut g, b);
     route(&mut g, a, b, u);
     for (_, p) in g.players.iter_mut() {
@@ -426,7 +430,7 @@ fn origin_turn_settles_combined_cree_and_egypt_food() {
 fn current_war_and_dead_recipient_stop_both_income_endpoints() {
     let (r, mut g, a, b, u) = fixture(5);
     foreign(&mut g, b);
-    leader(&mut g, 1, "cleopatra");
+    leader(&mut g, 1, LeaderKind::Cleopatra);
     let id = route(&mut g, a, b, u);
     g.diplomacy.relation_mut(PlayerId(0), PlayerId(1)).at_war = true;
     assert_eq!(trade::incoming_yields(&r, &g, b), Yields::ZERO);

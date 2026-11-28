@@ -1,8 +1,11 @@
 use super::city_state_opening::found_city_state_capital;
 use c6_sim::city_economy::FoodBank;
 use c6_sim::model::BuildingKind;
+use c6_sim::model::CivilizationKind;
 use c6_sim::model::DistrictKind;
 use c6_sim::model::ImprovementKind;
+use c6_sim::model::LeaderKind;
+use c6_sim::model::PlayerCivilization;
 use c6_sim::{
     content::stock_ruleset,
     diplomacy::{self as d, CityStateIdentity, Command, GovernorKind, Promotion},
@@ -131,7 +134,7 @@ fn every_governor_tree_is_reachable_and_rejects_unowned_titles() {
         let (r, mut g, c) = fixture();
         g.players.get_mut(PlayerId(0)).unwrap().governor_titles = 20;
         if kind == GovernorKind::Ibrahim {
-            g.players.get_mut(PlayerId(0)).unwrap().leader = "suleiman".into();
+            g.players.get_mut(PlayerId(0)).unwrap().leader = Some(LeaderKind::Suleiman);
         }
         d::apply(
             &r,
@@ -218,8 +221,8 @@ fn levy_options_only_offer_an_executable_quote() {
     let gold = 2_000;
     rules.units.get_mut("warrior").unwrap().cost = 4_100;
     let player = game.players.get_mut(actor).unwrap();
-    player.civilization = "sumeria".into();
-    player.leader = "gilgamesh".into();
+    player.civilization = Some(PlayerCivilization::Major(CivilizationKind::Sumeria));
+    player.leader = Some(LeaderKind::Gilgamesh);
     player.envoys.insert(cs, 3);
     player.gold.set_cents(gold + 1);
     let plot = game

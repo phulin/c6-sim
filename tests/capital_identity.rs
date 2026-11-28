@@ -2,6 +2,7 @@ use crate::owner_activation::next_activation;
 use c6_sim::model::ProjectKind;
 use c6_sim::model::BuildingKind;
 use c6_sim::model::DistrictKind;
+use c6_sim::model::{CivilizationKind, LeaderKind};
 use c6_sim::{
     capital,
     civilization::CivilizationSelection,
@@ -27,11 +28,13 @@ fn fixture() -> Simulator {
 
 fn fixture_with_city_states(city_states: u32) -> Simulator {
     let rules = Arc::new(Ruleset::stock());
-    let roster = [("phoenicia", "dido"), ("rome", "trajan")].map(|(civilization, leader)| {
-        CivilizationSelection {
-            civilization: civilization.into(),
-            leader: leader.into(),
-        }
+    let roster = [
+        (CivilizationKind::Phoenicia, LeaderKind::Dido),
+        (CivilizationKind::Rome, LeaderKind::Trajan),
+    ]
+    .map(|(civilization, leader)| CivilizationSelection {
+        civilization: civilization,
+        leader: leader,
     });
     let mut game = new_game_with_roster(
         &rules,

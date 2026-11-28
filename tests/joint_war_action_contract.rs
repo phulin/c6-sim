@@ -1,4 +1,6 @@
 use super::configuration_fixture;
+use c6_sim::model::CivilizationKind;
+use c6_sim::model::PlayerCivilization;
 use c6_sim::model::ResourceKind;
 use c6_sim::{
     Command, Simulator,
@@ -132,10 +134,12 @@ fn peaceful_contact_and_civic_boundaries_and_canada_are_shared() {
         .unwrap()
         .civics
         .insert("foreign_trade".into());
-    sim.game.players.get_mut(ENEMY).unwrap().civilization = "canada".into();
+    sim.game.players.get_mut(ENEMY).unwrap().civilization =
+        Some(PlayerCivilization::Major(CivilizationKind::Canada));
     assert!(!admits(&sim, &proposal(ENEMY, CasusBelli::Surprise)));
     assert!(admits(&sim, &formal));
-    sim.game.players.get_mut(ACTOR).unwrap().civilization = "canada".into();
+    sim.game.players.get_mut(ACTOR).unwrap().civilization =
+        Some(PlayerCivilization::Major(CivilizationKind::Canada));
     assert!(!admits(&sim, &proposal(CS, CasusBelli::Formal)));
     assert_menu_admitted(&sim);
 }

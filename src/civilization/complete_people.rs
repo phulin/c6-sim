@@ -5,7 +5,7 @@ use crate::model::DistrictKind;
 
 /// Percentage of the normal gold patronage price. Faith patronage is unaffected.
 pub fn gp_patronage_percent(g: &Game, actor: PlayerId, _class: Class) -> i32 {
-    if identity(g, actor).is_some_and(|(_, l)| l == "sundiata_keita") {
+    if identity(g, actor).is_some_and(|(_, l)| l == Some(LeaderKind::SundiataKeita)) {
         80
     } else {
         100
@@ -13,7 +13,7 @@ pub fn gp_patronage_percent(g: &Game, actor: PlayerId, _class: Class) -> i32 {
 }
 
 pub(crate) fn stock_gp_recruitment_refund_q8(g: &Game, actor: PlayerId, cost: i32) -> i64 {
-    if identity(g, actor).is_some_and(|(_, leader)| leader == "pedro_ii") {
+    if identity(g, actor).is_some_and(|(_, leader)| leader == Some(LeaderKind::PedroIi)) {
         let refund = (i64::from(cost) * 20) as f32 / 100.0;
         (refund * 256.0).floor() as i64
     } else {
@@ -29,7 +29,9 @@ pub fn gp_points_percent(g: &Game, actor: PlayerId, class: Class) -> i32 {
     let Some((c, _)) = identity(g, actor) else {
         return 100;
     };
-    100 + if c == "kongo" && matches!(class, Class::Artist | Class::Musician | Class::Merchant) {
+    100 + if c == Some(CivilizationKind::Kongo)
+        && matches!(class, Class::Artist | Class::Musician | Class::Merchant)
+    {
         50
     } else {
         0
@@ -37,13 +39,13 @@ pub fn gp_points_percent(g: &Game, actor: PlayerId, class: Class) -> i32 {
 }
 
 pub fn gp_recruit(g: &mut Game, actor: PlayerId, class: Class) {
-    let Some((c, l)) = identity(g, actor).map(|(c, l)| (c.to_owned(), l.to_owned())) else {
+    let Some((c, l)) = identity(g, actor) else {
         return;
     };
-    if c == "sweden" {
+    if c == Some(CivilizationKind::Sweden) {
         crate::congress::add_favor(g, actor, 50);
     }
-    if l == "elizabeth_i"
+    if l == Some(LeaderKind::ElizabethI)
         && class == Class::Admiral
         && !g
             .systems

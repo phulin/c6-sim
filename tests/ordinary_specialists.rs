@@ -2,8 +2,11 @@ use crate::owner_activation::next_activation;
 use c6_sim::action_space::resolves;
 use c6_sim::city_economy::FoodBank;
 use c6_sim::model::BuildingKind;
+use c6_sim::model::CivilizationKind;
 use c6_sim::model::DistrictKind;
 use c6_sim::model::ImprovementKind;
+use c6_sim::model::LeaderKind;
+use c6_sim::model::PlayerCivilization;
 use c6_sim::{
     city_economy::{self as economy, Command as Economy},
     engine::{Command, Simulator},
@@ -1472,8 +1475,8 @@ fn balanced_counts_food_from_a_production_conversion() {
         [locked, production]
     );
     let player = sim.game.players.get_mut(actor).unwrap();
-    player.civilization = "china".into();
-    player.leader = "yongle".into();
+    player.civilization = Some(PlayerCivilization::Major(CivilizationKind::China));
+    player.leader = Some(LeaderKind::Yongle);
     sim.execute(
         actor,
         Command::SetProduction {

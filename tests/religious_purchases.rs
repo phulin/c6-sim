@@ -1,6 +1,9 @@
 use c6_sim::model::BuildingKind;
-use c6_sim::religion::BeliefId;
+use c6_sim::model::CivilizationKind;
 use c6_sim::model::DistrictKind;
+use c6_sim::model::LeaderKind;
+use c6_sim::model::PlayerCivilization;
+use c6_sim::religion::BeliefId;
 use c6_sim::{
     Command, Simulator,
     action_space::{ActionFamily, Availability},
@@ -36,8 +39,8 @@ fn fixture() -> Fixture {
     .unwrap();
     let actor = game.active_player;
     let p = game.players.get_mut(actor).unwrap();
-    p.civilization = "rome".into();
-    p.leader = "trajan".into();
+    p.civilization = Some(PlayerCivilization::Major(CivilizationKind::Rome));
+    p.leader = Some(LeaderKind::Trajan);
     let mut sim = Simulator::new(rules, game).unwrap();
     crate::founding::found_first_city(&mut sim, actor);
     let city = sim.game.players.get(actor).unwrap().cities[0];

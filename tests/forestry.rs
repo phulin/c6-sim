@@ -1,5 +1,8 @@
 //! Public-documentation-based approximate forestry profile, not native parity.
+use c6_sim::model::CivilizationKind;
 use c6_sim::model::ImprovementKind;
+use c6_sim::model::LeaderKind;
+use c6_sim::model::PlayerCivilization;
 use c6_sim::model::ResourceKind;
 #[path = "support/policy_configuration.rs"]
 mod configuration_fixture;
@@ -62,8 +65,8 @@ fn fixture() -> (Simulator, PlayerId, CityId, UnitId, PlotId) {
     });
     let p = sim.game.players.get_mut(actor).unwrap();
     p.units.push(builder);
-    p.civilization = "rome".into();
-    p.leader = "trajan".into();
+    p.civilization = Some(PlayerCivilization::Major(CivilizationKind::Rome));
+    p.leader = Some(LeaderKind::Trajan);
     p.civics.insert("conservation".into());
     p.technologies.insert("mining".into());
     configuration_fixture::repair(&mut sim, actor);
@@ -215,8 +218,8 @@ fn old_growth_appeal_depends_on_owner_unlock_and_history_only() {
         planted_appeal
     );
     let p = sim.game.players.get_mut(actor).unwrap();
-    p.civilization = "vietnam".into();
-    p.leader = "ba_trieu".into();
+    p.civilization = Some(PlayerCivilization::Major(CivilizationKind::Vietnam));
+    p.leader = Some(LeaderKind::BaTrieu);
     p.civics.insert("medieval_faires".into());
     assert_eq!(
         c6_sim::geography::appeal_value(&sim.game, plot),
@@ -229,8 +232,8 @@ fn old_growth_appeal_depends_on_owner_unlock_and_history_only() {
     );
     let other = PlayerId(1);
     let p = sim.game.players.get_mut(other).unwrap();
-    p.civilization = "rome".into();
-    p.leader = "trajan".into();
+    p.civilization = Some(PlayerCivilization::Major(CivilizationKind::Rome));
+    p.leader = Some(LeaderKind::Trajan);
     p.civics.remove("conservation");
     sim.game.board.get_mut(plot).unwrap().owner = Some(other);
     assert_eq!(

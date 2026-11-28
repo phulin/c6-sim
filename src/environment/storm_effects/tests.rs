@@ -1,7 +1,10 @@
 use super::*;
 use crate::diplomacy::{GovernorKind, Promotion};
 use crate::model::BuildingKind;
+use crate::model::CivilizationKind;
 use crate::model::DistrictKind;
+use crate::model::LeaderKind;
+use crate::model::PlayerCivilization;
 use crate::{
     hex::Board,
     model::{City, Feature, Governor, Improvement, Plot, StandingOrder, Terrain},
@@ -28,8 +31,8 @@ fn fixture(rules: &Ruleset, seed: u64) -> Game {
     game.units = Default::default();
     for (_, p) in game.players.iter_mut() {
         p.units.clear();
-        p.civilization = "america".into();
-        p.leader = "teddy_roosevelt".into();
+        p.civilization = Some(PlayerCivilization::Major(CivilizationKind::America));
+        p.leader = Some(LeaderKind::TeddyRoosevelt);
     }
     game.rng.gameplay = Rng::stock_gameplay(seed);
     game
@@ -139,7 +142,8 @@ fn embarked_land_and_immune_units_roll_before_the_naval_row_and_wake() {
     let rules = Ruleset::stock();
     let mut game = fixture(&rules, 0);
     let russian = game.active_player;
-    game.players.get_mut(russian).unwrap().civilization = "russia".into();
+    game.players.get_mut(russian).unwrap().civilization =
+        Some(PlayerCivilization::Major(CivilizationKind::Russia));
     let visitor = game.players.ids().find(|&id| id != russian).unwrap();
     game.board.get_mut(OUTLYING).unwrap().terrain = Terrain::Coast;
     let immune = add_unit(&mut game, russian, "warrior", true);
@@ -210,7 +214,7 @@ fn hurricane_uses_hojo_wartime_territory_and_the_larger_naval_magnitude() {
     let rules = Ruleset::stock();
     let mut game = fixture(&rules, 3);
     let hojo = game.active_player;
-    game.players.get_mut(hojo).unwrap().leader = "hojo_tokimune".into();
+    game.players.get_mut(hojo).unwrap().leader = Some(LeaderKind::HojoTokimune);
     let visitor = game.players.ids().find(|&id| id != hojo).unwrap();
     game.diplomacy.relation_mut(hojo, visitor).at_war = true;
     game.board.get_mut(OUTLYING).unwrap().owner = Some(hojo);
@@ -266,7 +270,8 @@ fn outlying_population_and_civilian_losses_happen_without_a_city_center_hit() {
     let city = add_city(&mut game, owner);
     let victim = add_unit(&mut game, owner, "settler", false);
     let russian = game.players.ids().find(|&id| id != owner).unwrap();
-    game.players.get_mut(russian).unwrap().civilization = "russia".into();
+    game.players.get_mut(russian).unwrap().civilization =
+        Some(PlayerCivilization::Major(CivilizationKind::Russia));
     let immune = add_unit(&mut game, russian, "settler", false);
     let protected: Vec<_> = [
         "archaeologist",

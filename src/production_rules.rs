@@ -2,7 +2,7 @@
 //!
 //! The evaluator matches production rules against domain state and explicit facts.
 //! The adapter resolves world facts.
-use crate::model::GovernmentKind;
+use crate::model::{CivilizationKind, GovernmentKind, LeaderKind};
 use crate::{
     diplomacy::CityStateCategory,
     ids::PlotId,
@@ -24,8 +24,8 @@ pub mod catalog;
 pub enum ProductionRuleSource {
     Policy(crate::model::PolicyKind),
     Government(GovernmentKind),
-    Civilization(Key),
-    Leader(Key),
+    Civilization(CivilizationKind),
+    Leader(LeaderKind),
     CityStateLeader,
     Wonder(WonderKind),
     District(DistrictKind),
@@ -344,8 +344,10 @@ impl ProductionContext<'_> {
             ProductionRuleSource::Government(k) => {
                 i32::from(self.player.active_government() == Some(*k))
             }
-            ProductionRuleSource::Civilization(k) => i32::from(self.player.civilization == *k),
-            ProductionRuleSource::Leader(k) => i32::from(self.player.leader == *k),
+            ProductionRuleSource::Civilization(k) => {
+                i32::from(self.player.major_civilization() == Some(*k))
+            }
+            ProductionRuleSource::Leader(k) => i32::from(self.player.leader == Some(*k)),
             ProductionRuleSource::CityStateLeader => i32::from(
                 crate::modifier::city_state_production::profile(self.rules, self.player).is_some(),
             ),
@@ -521,7 +523,7 @@ fn total_percent(
         );
         if percent != 0 {
             let source = || (rule.id.clone(), rule.source.clone());
-            if matches!(&rule.source, ProductionRuleSource::Civilization(key) if key == "mali")
+            if matches!(&rule.source, ProductionRuleSource::Civilization(key) if *key == CivilizationKind::Mali)
                 && rule.percent == -30
                 && matches!(rule.selector, UnitSelector::All)
             {

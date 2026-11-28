@@ -1,4 +1,6 @@
+use c6_sim::model::CivilizationKind;
 use c6_sim::model::ImprovementKind;
+use c6_sim::model::PlayerCivilization;
 use c6_sim::model::ResourceKind;
 #[path = "support/policy_configuration.rs"]
 mod configuration_fixture;
@@ -332,7 +334,8 @@ fn stock_russian_claim_quota_stacks_with_start_era_bonus() {
     let (mut sim, settler) = fixture();
     let site = sim.game.board.id_at(Hex { q: 5, r: 5 }).unwrap();
     sim.game.units.get_mut(settler).unwrap().plot = site;
-    sim.game.players.get_mut(ACTOR).unwrap().civilization = "russia".into();
+    sim.game.players.get_mut(ACTOR).unwrap().civilization =
+        Some(PlayerCivilization::Major(CivilizationKind::Russia));
     sim.game.world.start_era = StartEra::Information;
     sim.game.world.era = StartEra::Information.era();
     let mut expected_rng = sim.game.rng.clone();

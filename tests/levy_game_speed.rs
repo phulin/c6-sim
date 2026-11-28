@@ -1,6 +1,9 @@
 use c6_sim::model::ResourceKind;
 use super::city_state_opening::found_city_state_capital;
 use crate::owner_activation;
+use c6_sim::model::CivilizationKind;
+use c6_sim::model::LeaderKind;
+use c6_sim::model::PlayerCivilization;
 use c6_sim::{
     Command, Simulator,
     action_space::Availability,
@@ -46,8 +49,8 @@ fn fixture_with_city_state(speed: GameSpeed, founded: bool) -> (Simulator, [Unit
         );
     }
     let actor = game.players.get_mut(ACTOR).unwrap();
-    actor.civilization = "rome".into();
-    actor.leader = "trajan".into();
+    actor.civilization = Some(PlayerCivilization::Major(CivilizationKind::Rome));
+    actor.leader = Some(LeaderKind::Trajan);
     let mut sim = Simulator::new(rules.into(), game).unwrap();
     if founded {
         found_city_state_capital(&mut sim, CITY_STATE);

@@ -1,5 +1,8 @@
 use c6_sim::model::BuildingKind;
+use c6_sim::model::CivilizationKind;
 use c6_sim::model::DistrictKind;
+use c6_sim::model::LeaderKind;
+use c6_sim::model::PlayerCivilization;
 use c6_sim::{
     civilization::{Ability, traits::Trait},
     content::stock_ruleset,
@@ -13,7 +16,7 @@ use c6_sim::{
 
 const INDIA: PlayerId = PlayerId(0);
 const OTHER: PlayerId = PlayerId(1);
-const TRAIT_OWNER: &str = "test_dharma";
+const TRAIT_OWNER: CivilizationKind = CivilizationKind::Canada;
 
 fn district(
     game: &mut Game,
@@ -40,9 +43,10 @@ fn district(
 fn fixture() -> (Ruleset, Game, CityId, CityId) {
     let mut rules = stock_ruleset();
     // A different civilization key exercises dispatch through installed traits.
-    rules
-        .civilizations
-        .insert(TRAIT_OWNER.into(), rules.civilizations["india"].clone());
+    rules.civilizations.insert(
+        TRAIT_OWNER,
+        rules.civilizations[CivilizationKind::India].clone(),
+    );
     let mut game = new_game(
         &rules,
         GameConfig {
@@ -57,12 +61,12 @@ fn fixture() -> (Ruleset, Game, CityId, CityId) {
     for (_, player) in game.players.iter_mut() {
         player.units.clear();
         player.faith = 100_000.into();
-        player.civilization = "rome".into();
-        player.leader = "trajan".into();
+        player.civilization = Some(PlayerCivilization::Major(CivilizationKind::Rome));
+        player.leader = Some(LeaderKind::Trajan);
     }
     let indian = game.players.get_mut(INDIA).unwrap();
-    indian.civilization = TRAIT_OWNER.into();
-    indian.leader = "gandhi".into();
+    indian.civilization = Some(PlayerCivilization::Major(TRAIT_OWNER));
+    indian.leader = Some(LeaderKind::Gandhi);
     indian.technologies.insert("writing".into());
     for plot in &mut game.board.plots {
         *plot = Plot {

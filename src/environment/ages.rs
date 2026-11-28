@@ -1,6 +1,7 @@
 use super::*;
 use crate::civilization::is_district;
 use crate::model::BuildingKind;
+use crate::model::CivilizationKind;
 use crate::model::DistrictKind;
 use crate::model::ImprovementKind;
 use crate::modifier::{
@@ -841,7 +842,7 @@ fn record_historic_moment(
         || game
             .players
             .get(actor)
-            .is_some_and(|p| p.civilization == "georgia");
+            .is_some_and(|p| p.major_civilization() == Some(CivilizationKind::Georgia));
     if include_declared_dedication
         && normal
         && dedication.is_some_and(|d| e.is_some_and(|e| e.dedications.contains(&d)))
@@ -1446,7 +1447,7 @@ fn dedication_score(
     let georgia = game
         .players
         .get(actor)
-        .is_some_and(|p| p.civilization == "georgia");
+        .is_some_and(|p| p.major_civilization() == Some(CivilizationKind::Georgia));
     let Some(e) = game.systems.environment.eras.get_mut(&actor) else {
         return;
     };

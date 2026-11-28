@@ -50,7 +50,7 @@ fn collection_themed(
             .cities
             .get(city)
             .and_then(|c| game.players.get(c.owner))
-            .is_some_and(|p| p.leader == "kristina")
+            .is_some_and(|p| p.leader == Some(LeaderKind::Kristina))
         && ((matches!(
             building,
             SlotOwner::Building(BuildingKind::ArtMuseum)
@@ -249,7 +249,7 @@ pub fn city_yields(rules: &Ruleset, game: &Game, city: CityId) -> Yields {
                 out.culture += 200;
                 out.faith += 200;
             }
-            if owner.leader == "sundiata_keita" && kind == WorkKind::Writing {
+            if owner.leader == Some(LeaderKind::SundiataKeita) && kind == WorkKind::Writing {
                 out.gold += 400;
                 out.production += 200;
             }
@@ -449,7 +449,7 @@ fn tourism_sources_in(
             let mut percent = 100;
             percent += crate::environment::governed_wonder_tourism_percent(game, city) - 100;
             // Grand Tour doubles wonder tourism, independently from production bonuses.
-            if matches!(p.civilization.as_str(), "france" | "civilization_france") {
+            if p.major_civilization() == Some(crate::model::CivilizationKind::France) {
                 percent += 100;
             }
             let unlock_era = rules.wonder_unlock_era(*key).unwrap_or(Era::Ancient);

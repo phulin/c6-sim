@@ -1,5 +1,6 @@
 //! Expanded-catalog synthetic query probe; not a legal late-game or native benchmark.
 //! cargo run --release --example expansion_bench -- 200
+use c6_sim::model::CivilizationKind;
 use c6_sim::{
     civilization::CivilizationSelection,
     content::stock_ruleset,
@@ -29,13 +30,18 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         .unwrap_or(200)
         .max(1);
     let rules = Arc::new(stock_ruleset());
-    let roster: Vec<_> = ["rome", "russia", "korea", "japan"]
-        .into_iter()
-        .map(|key| CivilizationSelection {
-            civilization: key.into(),
-            leader: rules.civilizations[key].default_leader.clone(),
-        })
-        .collect();
+    let roster: Vec<_> = [
+        CivilizationKind::Rome,
+        CivilizationKind::Russia,
+        CivilizationKind::Korea,
+        CivilizationKind::Japan,
+    ]
+    .into_iter()
+    .map(|key| CivilizationSelection {
+        civilization: key,
+        leader: rules.civilizations[key].default_leader.unwrap(),
+    })
+    .collect();
     println!(
         "width,height,added_units,total_units,representative_commands,representative_commands_us,known_plots_us,action_space_us,power_preview_us,refresh_us,snapshot_us,clean_reload_us"
     );

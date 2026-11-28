@@ -2,8 +2,14 @@
 use super::*;
 use crate::civilization::traits::{CityYieldTraits, trait_check};
 use crate::model::BuildingKind;
+#[cfg(test)]
+use crate::model::CivilizationKind;
 use crate::model::DistrictKind;
 use crate::model::ImprovementKind;
+#[cfg(test)]
+use crate::model::LeaderKind;
+#[cfg(test)]
+use crate::model::PlayerCivilization;
 use std::cell::LazyCell;
 
 pub fn plot_yields(r: &Ruleset, g: &Game, id: PlotId) -> Yields {
@@ -1320,17 +1326,17 @@ mod tests {
         let mut game = new_game(&rules, GameConfig::default()).unwrap();
         let owner = game.active_player;
         let player = game.players.get_mut(owner).unwrap();
-        player.civilization = "rome".into();
-        player.leader = "trajan".into();
+        player.civilization = Some(PlayerCivilization::Major(CivilizationKind::Rome));
+        player.leader = Some(LeaderKind::Trajan);
         rules
             .civilizations
-            .get_mut("rome")
+            .get_mut(CivilizationKind::Rome)
             .unwrap()
             .abilities
             .push(Ability::Rule(Trait::ArrivalHapi));
         rules
             .leaders
-            .get_mut("trajan")
+            .get_mut(LeaderKind::Trajan)
             .unwrap()
             .abilities
             .push(Ability::Rule(Trait::Magnificences));

@@ -1,3 +1,4 @@
+use crate::model::LeaderKind;
 use crate::{
     ids::PlayerId,
     model::{Era, Game, PlayerKind},
@@ -177,15 +178,20 @@ fn pool(visibility: AgendaVisibility) -> &'static [HiddenAgenda] {
 
 const DRAW_ATTEMPTS: usize = 5;
 
-fn preferences(leader: &str) -> &'static [(HiddenAgenda, u32)] {
+fn preferences(leader: Option<LeaderKind>) -> &'static [(HiddenAgenda, u32)] {
     match leader {
-        "gandhi" => &[(NukeLover, 70), (Populous, 20)],
-        "teddy_roosevelt" => &[(Environmentalist, 33)],
-        "kristina" => &[(GreatPersonAdvocate, 20)],
-        "catherine_de_medici" => &[(Gossip, 15)],
-        "gorgo" | "philip_ii" | "peter" => &[(Sycophant, 10)],
-        "lautaro" | "genghis_khan" | "jayavarman_vii" | "jadwiga" => &[(Sympathizer, 10)],
-        "ludwig_ii" => &[(WonderAdvocate, 33)],
+        Some(LeaderKind::Gandhi) => &[(NukeLover, 70), (Populous, 20)],
+        Some(LeaderKind::TeddyRoosevelt) => &[(Environmentalist, 33)],
+        Some(LeaderKind::Kristina) => &[(GreatPersonAdvocate, 20)],
+        Some(LeaderKind::CatherineDeMedici) => &[(Gossip, 15)],
+        Some(LeaderKind::Gorgo) | Some(LeaderKind::PhilipIi) | Some(LeaderKind::Peter) => {
+            &[(Sycophant, 10)]
+        }
+        Some(LeaderKind::Lautaro)
+        | Some(LeaderKind::GenghisKhan)
+        | Some(LeaderKind::JayavarmanVii)
+        | Some(LeaderKind::Jadwiga) => &[(Sympathizer, 10)],
+        Some(LeaderKind::LudwigIi) => &[(WonderAdvocate, 33)],
         _ => &[],
     }
 }
@@ -325,7 +331,7 @@ pub(super) fn on_civic_completed(game: &mut Game, actor: PlayerId, key: &str) {
 }
 
 fn assign(game: &mut Game, actor: PlayerId, visibility: AgendaVisibility) {
-    let leader = game.players.get(actor).unwrap().leader.as_str();
+    let leader = game.players.get(actor).unwrap().leader;
     let state = &game.systems.diplomacy;
     let assigned = state.hidden_agendas.get(&actor);
     if assigned.is_some_and(|assignments| {
@@ -343,7 +349,7 @@ fn assign(game: &mut Game, actor: PlayerId, visibility: AgendaVisibility) {
             visibility == AgendaVisibility::Open || available_in_nationalism_pool(game, agenda)
         })
         .collect();
-    let historical = historical_agenda(leader);
+    let historical = leader.map(historical_agenda);
     let exclusions = historical.map_or(&[][..], HistoricalAgenda::exclusions);
     let weights = weights(&pool, preferences(leader));
     let hidden = select(

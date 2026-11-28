@@ -65,7 +65,8 @@ fn fixture_with_speed(game_speed: GameSpeed) -> (Ruleset, Game) {
         tile.city = Some(city);
         district(&mut game, city, DistrictKind::CityCenter, &[]);
     }
-    game.players.get_mut(PlayerId(0)).unwrap().civilization = "sweden".into();
+    game.players.get_mut(PlayerId(0)).unwrap().civilization =
+        Some(PlayerCivilization::Major(CivilizationKind::Sweden));
     (rules, game)
 }
 
@@ -773,7 +774,7 @@ fn stock_competition_enrollment_changes_on_conquest_and_stays_removed_after_libe
     let (rules, mut game) = fixture();
     let [beneficiary, defeated, remaining, conqueror] =
         [PlayerId(0), PlayerId(1), PlayerId(2), PlayerId(3)];
-    game.players.get_mut(beneficiary).unwrap().leader = "kristina".into();
+    game.players.get_mut(beneficiary).unwrap().leader = Some(LeaderKind::Kristina);
     game.world.victory_conditions = VictoryConditions::from_enabled([VictoryKind::Diplomacy]);
     start(&rules, &mut game, ScoredKind::WorldGames);
     game.systems.congress.scored[0].scores.extend([

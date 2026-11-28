@@ -2,6 +2,7 @@ use c6_sim::model::ResourceKind;
 use c6_sim::model::DistrictKind;
 use c6_sim::model::GovernmentKind;
 use c6_sim::model::ImprovementKind;
+use c6_sim::model::{CivilizationKind, LeaderKind, PlayerCivilization};
 #[path = "support/fortified_sites.rs"]
 mod support;
 
@@ -46,8 +47,8 @@ fn add_major(sim: &mut Simulator) -> PlayerId {
     sim.game.players.insert(Player {
         kind: PlayerKind::Major,
         alive: true,
-        civilization: "rome".into(),
-        leader: "trajan".into(),
+        civilization: Some(PlayerCivilization::Major(CivilizationKind::Rome)),
+        leader: Some(LeaderKind::Trajan),
         government: Some(GovernmentKind::Chiefdom),
         government_history: c6_sim::government::initial_history(Some(GovernmentKind::Chiefdom)),
         ..Default::default()
@@ -221,8 +222,8 @@ fn assert_city_capture_garrison_cleanup(attacker_kind: PlayerKind) {
     let third_party = add_major(&mut sim);
     let captor = sim.game.players.get_mut(actor).unwrap();
     captor.kind = attacker_kind;
-    captor.civilization = "greece".into();
-    captor.leader = "gorgo".into();
+    captor.civilization = Some(PlayerCivilization::Major(CivilizationKind::Greece));
+    captor.leader = Some(LeaderKind::Gorgo);
     let culture_overflow = captor.civic_research.overflow;
     sim.game.diplomacy.relation_mut(actor, third_party).at_war = true;
     let city_plot = sim.game.cities.get(city).unwrap().plot;
@@ -762,21 +763,27 @@ fn stock_warrior_melee_matches_recorded_capture_and_keep_settlement() {
     for (id, civilization, leader, capital, rival) in [
         (
             america,
-            "america",
+            CivilizationKind::America,
             // Rough Rider Teddy carries the recording's Roosevelt Corollary bonus.
-            "rough_rider_teddy",
+            LeaderKind::RoughRiderTeddy,
             american_capital,
             japan,
         ),
-        (japan, "japan", "hojo_tokimune", japanese_capital, america),
+        (
+            japan,
+            CivilizationKind::Japan,
+            LeaderKind::HojoTokimune,
+            japanese_capital,
+            america,
+        ),
     ] {
         let city = sim.game.cities.get_mut(capital).unwrap();
         // Keep Grievances scale with the average city population.
         city.population = 1;
         let home = city.plot;
         let player = sim.game.players.get_mut(id).unwrap();
-        player.civilization = civilization.into();
-        player.leader = leader.into();
+        player.civilization = Some(PlayerCivilization::Major(civilization));
+        player.leader = Some(leader);
         player.capital = Some(capital);
         player.capital_identity = Some(CapitalIdentity {
             first_founded_plot: home,

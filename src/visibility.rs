@@ -1,4 +1,10 @@
 //! Publish player sight and remembered map knowledge.
+#[cfg(test)]
+use crate::model::CivilizationKind;
+#[cfg(test)]
+use crate::model::LeaderKind;
+#[cfg(test)]
+use crate::model::PlayerCivilization;
 use crate::model::ResourceKind;
 use crate::{
     environment::{CIRCUMNAVIGATION_KEY, HistoricMoment, historic_moment},
@@ -2774,8 +2780,8 @@ mod tests {
             game.board = crate::hex::Board::new(18, 1, wrap, Plot::default());
             let owner = PlayerId(0);
             let player = game.players.get_mut(owner).unwrap();
-            player.civilization = "phoenicia".into();
-            player.leader = "dido".into();
+            player.civilization = Some(PlayerCivilization::Major(CivilizationKind::Phoenicia));
+            player.leader = Some(LeaderKind::Dido);
 
             let unlisted = add_sight_unit(&mut game, owner, PlotId(0), "unlisted_unit");
             refresh_visibility(&rules, &mut game);

@@ -4,6 +4,7 @@ use super::{Ability, abilities};
 use crate::civilization::is_district;
 use crate::model::DistrictKind;
 use crate::model::ImprovementKind;
+use crate::rules::{CivilizationKind, LeaderKind};
 use crate::{ids::*, model::*, rules::*, yields::Yields};
 use serde::{Deserialize, Serialize};
 
@@ -182,42 +183,42 @@ pub fn install(r: &mut Ruleset) {
     super::complete::install(r);
     use Trait::*;
     for (id, traits) in [
-        ("japan", vec![MeijiRestoration]),
-        ("netherlands", vec![GroteRivieren]),
-        ("australia", vec![LandDownUnder]),
-        ("brazil", vec![Amazon]),
-        ("indonesia", vec![GreatNusantara]),
-        ("korea", vec![Seowon]),
-        ("maya", vec![Mayab, Observatory]),
-        ("germany", vec![FreeImperialCities, Hansa]),
-        ("greece", vec![PlatosRepublic, Acropolis]),
-        ("mali", vec![SongsOfJeli]),
-        ("inca", vec![Mita]),
-        ("maori", vec![Mana]),
-        ("france", vec![GrandTour]),
-        ("egypt", vec![Iteru]),
-        ("vietnam", vec![NineDragonRiverDelta]),
-        ("america", vec![FoundingFathers]),
-        ("poland", vec![GoldenLiberty]),
-        ("georgia", vec![StrengthInUnity]),
+        (CivilizationKind::Japan, vec![MeijiRestoration]),
+        (CivilizationKind::Netherlands, vec![GroteRivieren]),
+        (CivilizationKind::Australia, vec![LandDownUnder]),
+        (CivilizationKind::Brazil, vec![Amazon]),
+        (CivilizationKind::Indonesia, vec![GreatNusantara]),
+        (CivilizationKind::Korea, vec![Seowon]),
+        (CivilizationKind::Maya, vec![Mayab, Observatory]),
+        (CivilizationKind::Germany, vec![FreeImperialCities, Hansa]),
+        (CivilizationKind::Greece, vec![PlatosRepublic, Acropolis]),
+        (CivilizationKind::Mali, vec![SongsOfJeli]),
+        (CivilizationKind::Inca, vec![Mita]),
+        (CivilizationKind::Maori, vec![Mana]),
+        (CivilizationKind::France, vec![GrandTour]),
+        (CivilizationKind::Egypt, vec![Iteru]),
+        (CivilizationKind::Vietnam, vec![NineDragonRiverDelta]),
+        (CivilizationKind::America, vec![FoundingFathers]),
+        (CivilizationKind::Poland, vec![GoldenLiberty]),
+        (CivilizationKind::Georgia, vec![StrengthInUnity]),
     ] {
         if let Some(c) = r.civilizations.get_mut(id) {
             c.abilities.extend(traits.into_iter().map(Ability::Rule));
         }
     }
     for (id, traits) in [
-        ("lady_six_sky", vec![IxMutalAjaw]),
-        ("frederick_barbarossa", vec![Barbarossa]),
-        ("kublai_khan", vec![KublaiKhan]),
-        ("kupe", vec![Kupe]),
-        ("gitarja", vec![ExaltedGoddess]),
-        ("yongle", vec![Yongle]),
-        ("wilfrid_laurier", vec![LastBestWest]),
-        ("teddy_roosevelt", vec![BullMoose]),
-        ("victoria_steam", vec![AgeOfSteam]),
-        ("pachacuti", vec![QhapaqNan]),
-        ("mansa_musa", vec![SahelMerchants]),
-        ("peter", vec![GrandEmbassy]),
+        (LeaderKind::LadySixSky, vec![IxMutalAjaw]),
+        (LeaderKind::FrederickBarbarossa, vec![Barbarossa]),
+        (LeaderKind::KublaiKhan, vec![KublaiKhan]),
+        (LeaderKind::Kupe, vec![Kupe]),
+        (LeaderKind::Gitarja, vec![ExaltedGoddess]),
+        (LeaderKind::Yongle, vec![Yongle]),
+        (LeaderKind::WilfridLaurier, vec![LastBestWest]),
+        (LeaderKind::TeddyRoosevelt, vec![BullMoose]),
+        (LeaderKind::VictoriaSteam, vec![AgeOfSteam]),
+        (LeaderKind::Pachacuti, vec![QhapaqNan]),
+        (LeaderKind::MansaMusa, vec![SahelMerchants]),
+        (LeaderKind::Peter, vec![GrandEmbassy]),
     ] {
         if let Some(l) = r.leaders.get_mut(id) {
             l.abilities.extend(traits.into_iter().map(Ability::Rule));
@@ -226,61 +227,64 @@ pub fn install(r: &mut Ruleset) {
     // Only rewrite the trait's own outstanding portions; generic unique-content gaps remain.
     for (id, gap) in [
         (
-            "korea",
+            CivilizationKind::Korea,
             "Three Kingdoms mine/farm yields and Seowon adjacency implemented; unique placement restrictions remain unsupported",
         ),
         (
-            "japan",
+            CivilizationKind::Japan,
             "Meiji Restoration implemented within simulator district adjacency rules",
         ),
         (
-            "australia",
+            CivilizationKind::Australia,
             "Land Down Under: pasture culture bombs unsupported",
         ),
         (
-            "brazil",
+            CivilizationKind::Brazil,
             "Amazon: rainforest appeal and great-person refunds unsupported",
         ),
         (
-            "indonesia",
+            CivilizationKind::Indonesia,
             "Great Nusantara: coastal Entertainment Complex amenities unsupported",
         ),
         (
-            "germany",
+            CivilizationKind::Germany,
             "Free Imperial Cities implemented; Hansa detailed resource/aqueduct adjacency uses bounded simulator features",
         ),
         (
-            "greece",
+            CivilizationKind::Greece,
             "Plato's Republic implemented; Acropolis adjacency implemented",
         ),
         (
-            "mali",
+            CivilizationKind::Mali,
             "Songs of the Jeli: Commercial Hub building faith purchases unsupported",
         ),
         (
-            "inca",
+            CivilizationKind::Inca,
             "Mit'a mountain working/yields implemented; mountain tunnels are a separate infrastructure gap",
         ),
         (
-            "maori",
+            CivilizationKind::Maori,
             "Mana: ocean start/access, starting technologies and embarkation have bounded simulator support; resource harvesting and Great Writer restrictions implemented; unimproved feature production and civic scaling implemented",
         ),
         (
-            "maya",
+            CivilizationKind::Maya,
             "Mayab: farm production for Observatory unsupported; housing, farm gold and luxury amenities implemented",
         ),
-        ("france", "Grand Tour: doubled wonder tourism unsupported"),
-        ("egypt", "Iteru: flood immunity unsupported"),
         (
-            "vietnam",
+            CivilizationKind::France,
+            "Grand Tour: doubled wonder tourism unsupported",
+        ),
+        (CivilizationKind::Egypt, "Iteru: flood immunity unsupported"),
+        (
+            CivilizationKind::Vietnam,
             "Nine Dragon River Delta: district placement restrictions and early Woods planting unsupported",
         ),
         (
-            "america",
+            CivilizationKind::America,
             "Founding Fathers: diplomatic favor from wildcard slots unsupported",
         ),
         (
-            "georgia",
+            CivilizationKind::Georgia,
             "Strength in Unity: era dedication effects unsupported",
         ),
     ] {
@@ -291,49 +295,52 @@ pub fn install(r: &mut Ruleset) {
         }
     }
     // Grote Rivieren now has river-adjacency, completion and production consumers.
-    if let Some(c) = r.civilizations.get_mut("netherlands") {
+    if let Some(c) = r.civilizations.get_mut(CivilizationKind::Netherlands) {
         c.unsupported.retain(|gap| gap != "Grote Rivieren: river Campus/Theater/Industrial adjacency, Harbor culture bomb and flood-defense production");
     }
     for (id, gap) in [
         (
-            "lady_six_sky",
+            LeaderKind::LadySixSky,
             "Ix Mutal Ajaw: founding Builder and nearby combat strength unsupported",
         ),
         (
-            "frederick_barbarossa",
+            LeaderKind::FrederickBarbarossa,
             "Holy Roman Emperor: city-state combat strength unsupported",
         ),
         (
-            "kublai_khan",
+            LeaderKind::KublaiKhan,
             "Gerege: first foreign trading-post Eureka/Inspirations unsupported",
         ),
         (
-            "kupe",
+            LeaderKind::Kupe,
             "Kupe's Voyage: ocean placement and balanced-land fallback approximate the official start placement",
         ),
         (
-            "gitarja",
+            LeaderKind::Gitarja,
             "Exalted Goddess: naval faith purchases and free religious shore transitions implemented within simulator movement eligibility rules",
         ),
         (
-            "wilfrid_laurier",
+            LeaderKind::WilfridLaurier,
             "Last Best West: tundra/snow placement exceptions unsupported",
         ),
         (
-            "teddy_roosevelt",
+            LeaderKind::TeddyRoosevelt,
             "Antiquities and Parks: natural-wonder adjacency and National Park appeal unsupported",
         ),
         (
-            "victoria_steam",
+            LeaderKind::VictoriaSteam,
             "Age of Steam implemented within simulator city and resource model",
         ),
-        ("pachacuti", "Qhapaq Nan: mountain tunnels unsupported"),
         (
-            "mansa_musa",
+            LeaderKind::Pachacuti,
+            "Qhapaq Nan: mountain tunnels unsupported",
+        ),
+        (
+            LeaderKind::MansaMusa,
             "Sahel Merchants: Golden Age trade capacity unsupported",
         ),
         (
-            "peter",
+            LeaderKind::Peter,
             "Grand Embassy implemented within simulator technology/civic-count route model",
         ),
     ] {

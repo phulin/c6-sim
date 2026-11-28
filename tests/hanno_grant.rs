@@ -1,4 +1,7 @@
 //! Public-reference gift selection regressions, not original-engine comparisons.
+use c6_sim::model::CivilizationKind;
+use c6_sim::model::LeaderKind;
+use c6_sim::model::PlayerCivilization;
 use c6_sim::{
     Command, MovementPoints as Mp, Simulator,
     content::stock_ruleset,
@@ -37,13 +40,13 @@ fn fixture(rules: Ruleset, norwegian: bool) -> Simulator {
         p.visible.extend(game.board.ids());
         p.discovered = (*p.visible).clone();
         p.era = Era::Ancient;
-        p.civilization = "rome".into();
-        p.leader = "trajan".into();
+        p.civilization = Some(PlayerCivilization::Major(CivilizationKind::Rome));
+        p.leader = Some(LeaderKind::Trajan);
     }
     if norwegian {
         let p = game.players.get_mut(A).unwrap();
-        p.civilization = "norway".into();
-        p.leader = "harald_hardrada".into();
+        p.civilization = Some(PlayerCivilization::Major(CivilizationKind::Norway));
+        p.leader = Some(LeaderKind::HaraldHardrada);
     }
     for tile in &mut game.board.plots {
         *tile = Default::default();
@@ -107,7 +110,7 @@ fn installed_replacement_and_readiness_definitions_are_authoritative() {
         .get_mut("viking_longship")
         .unwrap();
     unique.leader = None;
-    unique.civilization = Some("rome".into());
+    unique.civilization = Some(CivilizationKind::Rome);
     let mut roman = fixture(rules.clone(), false);
     grant(&mut roman, "viking_longship", 6);
     let mut norwegian = fixture(rules, true);

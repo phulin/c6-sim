@@ -863,6 +863,7 @@ mod publication_tests {
     use crate::model::PolicyKind;
     use super::*;
     use crate::model::DistrictKind;
+    use crate::model::{CivilizationKind, LeaderKind};
     use crate::{
         air::{Aircraft, Base},
         civilization::CivilizationSelection,
@@ -1334,12 +1335,12 @@ mod publication_tests {
             },
             &[
                 CivilizationSelection {
-                    civilization: "babylon".into(),
-                    leader: "hammurabi".into(),
+                    civilization: CivilizationKind::Babylon,
+                    leader: LeaderKind::Hammurabi,
                 },
                 CivilizationSelection {
-                    civilization: "rome".into(),
-                    leader: "trajan".into(),
+                    civilization: CivilizationKind::Rome,
+                    leader: LeaderKind::Trajan,
                 },
             ],
         )

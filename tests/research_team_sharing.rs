@@ -1,3 +1,5 @@
+use c6_sim::model::CivilizationKind;
+use c6_sim::model::LeaderKind;
 use std::sync::Arc;
 
 use c6_sim::{
@@ -18,8 +20,8 @@ const ACTOR: PlayerId = PlayerId(0);
 fn simulator(major_players: u32) -> Simulator {
     let rules = Arc::new(Ruleset::stock());
     let identity = CivilizationSelection {
-        civilization: "rome".into(),
-        leader: "trajan".into(),
+        civilization: CivilizationKind::Rome,
+        leader: LeaderKind::Trajan,
     };
     let game = new_game_with_roster(
         &rules,

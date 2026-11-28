@@ -1,5 +1,6 @@
 use super::*;
 use crate::model::ImprovementKind;
+use crate::model::{CivilizationKind, LeaderKind};
 use crate::{
     Simulator,
     civilization::CivilizationSelection,
@@ -73,18 +74,18 @@ fn pending_request_expires_on_the_ninth_unmatched_wait() {
 #[test]
 fn stock_continents_city_states_request_and_start_builders_in_separate_activations() {
     let roster = [
-        ("america", "teddy_roosevelt"),
-        ("japan", "hojo_tokimune"),
-        ("arabia", "saladin"),
-        ("brazil", "pedro_ii"),
-        ("canada", "wilfrid_laurier"),
-        ("england", "victoria"),
-        ("france", "catherine_de_medici"),
-        ("germany", "frederick_barbarossa"),
+        (CivilizationKind::America, LeaderKind::TeddyRoosevelt),
+        (CivilizationKind::Japan, LeaderKind::HojoTokimune),
+        (CivilizationKind::Arabia, LeaderKind::Saladin),
+        (CivilizationKind::Brazil, LeaderKind::PedroIi),
+        (CivilizationKind::Canada, LeaderKind::WilfridLaurier),
+        (CivilizationKind::England, LeaderKind::Victoria),
+        (CivilizationKind::France, LeaderKind::CatherineDeMedici),
+        (CivilizationKind::Germany, LeaderKind::FrederickBarbarossa),
     ]
     .map(|(civilization, leader)| CivilizationSelection {
-        civilization: civilization.into(),
-        leader: leader.into(),
+        civilization: civilization,
+        leader: leader,
     });
     let rules = Arc::new(Ruleset::stock());
     let game = new_game_with_roster(

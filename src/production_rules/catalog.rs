@@ -63,12 +63,12 @@ pub fn compile(rules: &Ruleset) -> Vec<UnitProductionRule> {
     for (source, abilities) in rules
         .civilizations
         .iter()
-        .map(|(k, d)| (Source::Civilization(k.clone()), &d.abilities))
+        .map(|(k, d)| (Source::Civilization(k), &d.abilities))
         .chain(
             rules
                 .leaders
                 .iter()
-                .map(|(k, d)| (Source::Leader(k.clone()), &d.abilities)),
+                .map(|(k, d)| (Source::Leader(k), &d.abilities)),
         )
     {
         for ability in abilities {

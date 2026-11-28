@@ -1,7 +1,10 @@
 //! Public-description synthetic mechanics; this is not native Civ VI parity.
 use c6_sim::model::BuildingKind;
+use c6_sim::model::CivilizationKind;
 use c6_sim::model::DistrictKind;
 use c6_sim::model::ImprovementKind;
+use c6_sim::model::LeaderKind;
+use c6_sim::model::PlayerCivilization;
 #[path = "support/policy_configuration.rs"]
 mod configuration_fixture;
 use c6_sim::{
@@ -13,7 +16,10 @@ use c6_sim::{
     rules::*,
     setup::{self, GameConfig},
 };
-fn fixture(civilization: &str, leader: &str) -> (Ruleset, Game, PlayerId, CityId) {
+fn fixture(
+    civilization: CivilizationKind,
+    leader: LeaderKind,
+) -> (Ruleset, Game, PlayerId, CityId) {
     let rules = Ruleset::stock();
     let actor = PlayerId(0);
     let mut game = setup::new_game_with_roster(
@@ -27,8 +33,8 @@ fn fixture(civilization: &str, leader: &str) -> (Ruleset, Game, PlayerId, CityId
             ..GameConfig::default()
         },
         &[civilization::CivilizationSelection {
-            civilization: civilization.into(),
-            leader: leader.into(),
+            civilization: civilization,
+            leader: leader,
         }],
     )
     .unwrap();
@@ -90,7 +96,7 @@ fn add_district(game: &mut Game, city: CityId, kind: DistrictKind) -> DistrictId
 }
 #[test]
 fn aztec_district_rush_spends_one_builder_charge_and_twenty_percent_of_original_cost() {
-    let (r, mut g, a, c) = fixture("aztec", "montezuma");
+    let (r, mut g, a, c) = fixture(CivilizationKind::Aztec, LeaderKind::Montezuma);
     let plot = g.cities.get(c).unwrap().plot;
     let unit = civ::spawn(&r, &mut g, a, "builder", plot).unwrap();
     g.players
@@ -128,7 +134,7 @@ fn aztec_district_rush_spends_one_builder_charge_and_twenty_percent_of_original_
 fn unifier_conversion_transfers_adjacent_units_in_order_and_consumes_melee_unit() {
     use c6_sim::{Command, action_space::Availability, engine::Error, systems::SystemCommand};
 
-    let (mut r, mut g, a, c) = fixture("china", "qin_unifier");
+    let (mut r, mut g, a, c) = fixture(CivilizationKind::China, LeaderKind::QinUnifier);
     let plot = g.cities.get(c).unwrap().plot;
     let barbarian = g.players.insert(Player {
         kind: PlayerKind::Barbarian,
@@ -200,7 +206,7 @@ fn unifier_conversion_transfers_adjacent_units_in_order_and_consumes_melee_unit(
 }
 #[test]
 fn menelik_conversion_is_post_yield_and_does_not_recurse_or_consume_rng() {
-    let (r, mut g, a, c) = fixture("ethiopia", "menelik_ii");
+    let (r, mut g, a, c) = fixture(CivilizationKind::Ethiopia, LeaderKind::MenelikIi);
     g.board
         .get_mut(g.cities.get(c).unwrap().plot)
         .unwrap()
@@ -214,22 +220,22 @@ fn menelik_conversion_is_post_yield_and_does_not_recurse_or_consume_rng() {
     assert_eq!(result.science, 185);
     assert_eq!(result.culture, 185);
     assert_eq!(g.rng, rng);
-    g.players.get_mut(a).unwrap().leader = "kupe".into();
+    g.players.get_mut(a).unwrap().leader = Some(LeaderKind::Kupe);
     assert_eq!(civ::final_city_yields(&r, &g, c, base), base);
 }
 #[test]
 fn canada_war_rules_and_explicit_early_casus_do_not_leak_to_other_leaders() {
-    let (_, mut g, a, _) = fixture("canada", "wilfrid_laurier");
+    let (_, mut g, a, _) = fixture(CivilizationKind::Canada, LeaderKind::WilfridLaurier);
     let b = g.players.insert(Player {
-        civilization: "rome".into(),
-        leader: "trajan".into(),
+        civilization: Some(PlayerCivilization::Major(CivilizationKind::Rome)),
+        leader: Some(LeaderKind::Trajan),
         alive: true,
         ..Default::default()
     });
     assert!(civ::war_allowed(&g, a, b, c6_sim::diplomacy::CasusBelli::Surprise).is_err());
     assert!(civ::war_allowed(&g, b, a, c6_sim::diplomacy::CasusBelli::Surprise).is_err());
     assert!(civ::war_allowed(&g, a, b, c6_sim::diplomacy::CasusBelli::Formal).is_ok());
-    g.players.get_mut(a).unwrap().leader = "robert_the_bruce".into();
+    g.players.get_mut(a).unwrap().leader = Some(LeaderKind::RobertTheBruce);
     assert_eq!(
         civ::early_casus(&g, a, c6_sim::diplomacy::CasusBelli::Liberation),
         Some("defensive_tactics")
@@ -243,7 +249,7 @@ fn canada_war_rules_and_explicit_early_casus_do_not_leak_to_other_leaders() {
 #[test]
 fn civilization_choices_use_only_observed_owner_and_terrain_facts() {
     use c6_sim::action_space::{ActionFamily, Availability};
-    let (mut r, mut g, a, c) = fixture("aztec", "montezuma");
+    let (mut r, mut g, a, c) = fixture(CivilizationKind::Aztec, LeaderKind::Montezuma);
     let center = g.cities.get(c).unwrap().plot;
     let plot = g.board.neighbors(center)[0];
     let builder = civ::spawn(&r, &mut g, a, "builder", plot).unwrap();
@@ -326,7 +332,7 @@ fn civilization_choices_use_only_observed_owner_and_terrain_facts() {
 fn qhapaq_nan_remembered_mountain_keeps_placement_conditional() {
     use c6_sim::action_space::{ActionFamily, Availability};
 
-    let (mut rules, mut game, actor, _) = fixture("inca", "pachacuti");
+    let (mut rules, mut game, actor, _) = fixture(CivilizationKind::Inca, LeaderKind::Pachacuti);
     let from = PlotId(0);
     let mountain = game.board.neighbors(from)[0];
     let builder = civ::spawn(&rules, &mut game, actor, "builder", from).unwrap();
@@ -376,15 +382,19 @@ fn qhapaq_nan_remembered_mountain_keeps_placement_conditional() {
 #[test]
 fn civilization_starting_research_is_available_before_any_city_is_founded() {
     let rules = Ruleset::stock();
-    let roster: Vec<_> = [("maori", "kupe"), ("phoenicia", "dido"), ("rome", "trajan")]
-        .into_iter()
-        .map(
-            |(civilization, leader)| civilization::CivilizationSelection {
-                civilization: civilization.into(),
-                leader: leader.into(),
-            },
-        )
-        .collect();
+    let roster: Vec<_> = [
+        (CivilizationKind::Maori, LeaderKind::Kupe),
+        (CivilizationKind::Phoenicia, LeaderKind::Dido),
+        (CivilizationKind::Rome, LeaderKind::Trajan),
+    ]
+    .into_iter()
+    .map(
+        |(civilization, leader)| civilization::CivilizationSelection {
+            civilization: civilization,
+            leader: leader,
+        },
+    )
+    .collect();
     let game = setup::new_game_with_roster(
         &rules,
         GameConfig {
@@ -414,7 +424,7 @@ fn civilization_starting_research_is_available_before_any_city_is_founded() {
 
 #[test]
 fn palgum_city_placement_requires_a_river_in_addition_to_its_research() {
-    let (r, mut g, a, c) = fixture("babylon", "hammurabi");
+    let (r, mut g, a, c) = fixture(CivilizationKind::Babylon, LeaderKind::Hammurabi);
     g.players
         .get_mut(a)
         .unwrap()
@@ -433,7 +443,7 @@ fn palgum_city_placement_requires_a_river_in_addition_to_its_research() {
 
 #[test]
 fn queens_bibliotheque_obeys_real_government_tiers_prerequisites_and_exclusion() {
-    let (r, mut g, a, c) = fixture("sweden", "kristina");
+    let (r, mut g, a, c) = fixture(CivilizationKind::Sweden, LeaderKind::Kristina);
     let plaza = add_district(&mut g, c, DistrictKind::GovernmentPlaza);
     let item = Production::Building(BuildingKind::QueensBibliotheque);
     g.players.get_mut(a).unwrap().government = Some(GovernmentKind::Monarchy);
@@ -479,7 +489,8 @@ fn queens_bibliotheque_obeys_real_government_tiers_prerequisites_and_exclusion()
         .unwrap()
         .buildings
         .remove(BuildingKind::IntelligenceAgency);
-    g.players.get_mut(a).unwrap().civilization = "france".into();
-    g.players.get_mut(a).unwrap().leader = "catherine_de_medici".into();
+    g.players.get_mut(a).unwrap().civilization =
+        Some(PlayerCivilization::Major(CivilizationKind::France));
+    g.players.get_mut(a).unwrap().leader = Some(LeaderKind::CatherineDeMedici);
     assert!(c6_sim::query::can_produce(&r, &g, c, &item).is_err());
 }

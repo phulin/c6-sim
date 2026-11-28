@@ -28,8 +28,8 @@ fn fixture(category: Category) -> (Ruleset, Game, CityId, PlayerId) {
     let cs = PlayerId(2);
     for player in [actor, PlayerId(1)] {
         let p = game.players.get_mut(player).unwrap();
-        p.civilization.clear();
-        p.leader.clear();
+        p.civilization = None;
+        p.leader = None;
         p.capital = None;
         p.envoys.insert(cs, 6);
     }

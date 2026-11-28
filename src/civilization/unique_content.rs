@@ -1,6 +1,6 @@
 use crate::{
     model::{BuildingKind, ImprovementKind, Key},
-    rules::stock_kinds::KindMap,
+    rules::{CivilizationKind, LeaderKind, stock_kinds::KindMap},
 };
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
@@ -14,16 +14,16 @@ pub struct UniqueContent {
     /// False for generated-only units requiring a separate creation method.
     pub constructible: bool,
     pub kind: ContentKind,
-    pub civilization: Option<Key>,
-    pub leader: Option<Key>,
+    pub civilization: Option<CivilizationKind>,
+    pub leader: Option<LeaderKind>,
     pub replaces: Option<Key>,
 }
 /// A building only its civilization or leader may construct.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct UniqueBuilding {
     pub constructible: bool,
-    pub civilization: Option<Key>,
-    pub leader: Option<Key>,
+    pub civilization: Option<CivilizationKind>,
+    pub leader: Option<LeaderKind>,
     pub replaces: Option<BuildingKind>,
 }
 
@@ -31,8 +31,8 @@ pub struct UniqueBuilding {
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct UniqueImprovement {
     pub constructible: bool,
-    pub civilization: Option<Key>,
-    pub leader: Option<Key>,
+    pub civilization: Option<CivilizationKind>,
+    pub leader: Option<LeaderKind>,
     pub replaces: Option<ImprovementKind>,
 }
 
@@ -51,8 +51,8 @@ impl Serialize for UniqueContentCatalog {
         struct Declaration<'a> {
             constructible: bool,
             kind: UniqueKind,
-            civilization: &'a Option<Key>,
-            leader: &'a Option<Key>,
+            civilization: Option<CivilizationKind>,
+            leader: Option<LeaderKind>,
             replaces: Option<&'a str>,
         }
 
@@ -62,8 +62,8 @@ impl Serialize for UniqueContentCatalog {
                 Declaration {
                     constructible: unique.constructible,
                     kind: UniqueKind::Unit,
-                    civilization: &unique.civilization,
-                    leader: &unique.leader,
+                    civilization: unique.civilization,
+                    leader: unique.leader,
                     replaces: unique.replaces.as_deref(),
                 },
             )
@@ -74,8 +74,8 @@ impl Serialize for UniqueContentCatalog {
                 Declaration {
                     constructible: unique.constructible,
                     kind: UniqueKind::Building,
-                    civilization: &unique.civilization,
-                    leader: &unique.leader,
+                    civilization: unique.civilization,
+                    leader: unique.leader,
                     replaces: unique.replaces.map(BuildingKind::as_str),
                 },
             )
@@ -86,8 +86,8 @@ impl Serialize for UniqueContentCatalog {
                 Declaration {
                     constructible: unique.constructible,
                     kind: UniqueKind::Improvement,
-                    civilization: &unique.civilization,
-                    leader: &unique.leader,
+                    civilization: unique.civilization,
+                    leader: unique.leader,
                     replaces: unique.replaces.map(ImprovementKind::as_str),
                 },
             )
@@ -115,8 +115,8 @@ enum UniqueKind {
 struct Declaration {
     constructible: bool,
     kind: UniqueKind,
-    civilization: Option<Key>,
-    leader: Option<Key>,
+    civilization: Option<CivilizationKind>,
+    leader: Option<LeaderKind>,
     replaces: Option<Key>,
 }
 

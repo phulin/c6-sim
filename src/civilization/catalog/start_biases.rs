@@ -1,12 +1,13 @@
 //! Gathering Storm start bias tiers as documented by Zigzagzigal's civilization guide.
 //! https://steamcommunity.com/sharedfiles/filedetails/?id=2544889936
 use crate::model::ResourceKind;
+use crate::rules::CivilizationKind;
 use crate::{
     civilization::{StartBias, StartBiasTier, TieredStartBias},
     model::{Feature, Terrain},
 };
 
-pub(super) fn civilization(id: &str) -> Vec<TieredStartBias> {
+pub(super) fn civilization(id: CivilizationKind) -> Vec<TieredStartBias> {
     use StartBias::{Coast, River};
     use StartBiasTier::*;
     use Terrain::*;
@@ -32,7 +33,7 @@ pub(super) fn civilization(id: &str) -> Vec<TieredStartBias> {
     ];
 
     match id {
-        "australia" => {
+        CivilizationKind::Australia => {
             add(Two, Coast);
             for key in [
                 ResourceKind::Cattle,
@@ -42,9 +43,12 @@ pub(super) fn civilization(id: &str) -> Vec<TieredStartBias> {
                 add(Five, StartBias::Resource(key));
             }
         }
-        "babylon" | "france" | "khmer" | "sumeria" => add(Three, River),
-        "brazil" => add(Two, StartBias::Feature(Feature::Rainforest)),
-        "canada" => {
+        CivilizationKind::Babylon
+        | CivilizationKind::France
+        | CivilizationKind::Khmer
+        | CivilizationKind::Sumeria => add(Three, River),
+        CivilizationKind::Brazil => add(Two, StartBias::Feature(Feature::Rainforest)),
+        CivilizationKind::Canada => {
             // Stock setup shuffles one entry for each terrain row.
             for (tier, terrain) in [(One, Tundra), (Five, Snow)] {
                 for hills in [false, true] {
@@ -58,18 +62,22 @@ pub(super) fn civilization(id: &str) -> Vec<TieredStartBias> {
                 }
             }
         }
-        "egypt" => {
+        CivilizationKind::Egypt => {
             add(Two, StartBias::Feature(Feature::Floodplains));
             add(Five, River);
         }
-        "england" => {
+        CivilizationKind::England => {
             add(Three, Coast);
             for key in [ResourceKind::Coal, ResourceKind::Iron] {
                 add(Five, StartBias::Resource(key));
             }
         }
-        "ethiopia" | "greece" | "korea" => {
-            let tier = if id == "ethiopia" { Two } else { Three };
+        CivilizationKind::Ethiopia | CivilizationKind::Greece | CivilizationKind::Korea => {
+            let tier = if id == CivilizationKind::Ethiopia {
+                Two
+            } else {
+                Three
+            };
             for terrain in hill_terrains {
                 add(
                     tier,
@@ -80,27 +88,34 @@ pub(super) fn civilization(id: &str) -> Vec<TieredStartBias> {
                 );
             }
         }
-        "gaul" => {
+        CivilizationKind::Gaul => {
             for key in mine_resources.into_iter().chain([ResourceKind::Iron]) {
                 add(Two, StartBias::Resource(key));
             }
         }
-        "germany" => add(Five, River),
-        "hungary" => {
+        CivilizationKind::Germany => add(Five, River),
+        CivilizationKind::Hungary => {
             add(Three, River);
             add(Five, StartBias::Feature(Feature::Geothermal));
         }
         // Our board represents all mountain climates with one terrain.
-        "inca" => add(Two, terrain(Mountain)),
-        "mapuche" => add(Three, terrain(Mountain)),
-        "indonesia" | "phoenicia" => add(Two, Coast),
-        "japan" => add(Three, Coast),
-        "kongo" => {
+        CivilizationKind::Inca => add(Two, terrain(Mountain)),
+        CivilizationKind::Mapuche => add(Three, terrain(Mountain)),
+        CivilizationKind::Indonesia | CivilizationKind::Phoenicia => add(Two, Coast),
+        CivilizationKind::Japan => add(Three, Coast),
+        CivilizationKind::Kongo => {
             add(Two, StartBias::Feature(Feature::Woods));
             add(Two, StartBias::Feature(Feature::Rainforest));
         }
-        "mali" | "nubia" => {
-            add(if id == "mali" { One } else { Two }, terrain(Desert));
+        CivilizationKind::Mali | CivilizationKind::Nubia => {
+            add(
+                if id == CivilizationKind::Mali {
+                    One
+                } else {
+                    Two
+                },
+                terrain(Desert),
+            );
             for key in mine_resources
                 .into_iter()
                 .chain([
@@ -109,12 +124,12 @@ pub(super) fn civilization(id: &str) -> Vec<TieredStartBias> {
                     ResourceKind::Iron,
                     ResourceKind::Niter,
                 ])
-                .chain((id == "nubia").then_some(ResourceKind::Uranium))
+                .chain((id == CivilizationKind::Nubia).then_some(ResourceKind::Uranium))
             {
                 add(Five, StartBias::Resource(key));
             }
         }
-        "maya" => {
+        CivilizationKind::Maya => {
             for kind in [Grassland, Plains] {
                 add(One, terrain(kind));
             }
@@ -139,25 +154,25 @@ pub(super) fn civilization(id: &str) -> Vec<TieredStartBias> {
                 add(Three, terrain(kind));
             }
         }
-        "mongolia" => add(Two, StartBias::Resource(ResourceKind::Horses)),
-        "netherlands" => {
+        CivilizationKind::Mongolia => add(Two, StartBias::Resource(ResourceKind::Horses)),
+        CivilizationKind::Netherlands => {
             add(Two, River);
             add(Four, Coast);
         }
-        "norway" => {
+        CivilizationKind::Norway => {
             add(Three, Coast);
             add(Five, StartBias::Feature(Feature::Woods));
         }
-        "ottoman" => add(Five, StartBias::Resource(ResourceKind::Niter)),
-        "portugal" => add(One, Coast),
-        "russia" => add(Two, terrain(Tundra)),
-        "scythia" => {
+        CivilizationKind::Ottoman => add(Five, StartBias::Resource(ResourceKind::Niter)),
+        CivilizationKind::Portugal => add(One, Coast),
+        CivilizationKind::Russia => add(Two, terrain(Tundra)),
+        CivilizationKind::Scythia => {
             add(Two, StartBias::Resource(ResourceKind::Horses));
             add(Five, flat(Grassland));
             add(Five, flat(Plains));
         }
-        "spain" => add(Three, StartBias::Feature(Feature::Geothermal)),
-        "vietnam" => {
+        CivilizationKind::Spain => add(Three, StartBias::Feature(Feature::Geothermal)),
+        CivilizationKind::Vietnam => {
             for feature in [Feature::Marsh, Feature::Rainforest, Feature::Woods] {
                 add(One, StartBias::Feature(feature));
             }

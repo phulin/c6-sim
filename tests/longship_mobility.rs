@@ -1,3 +1,6 @@
+use c6_sim::model::CivilizationKind;
+use c6_sim::model::LeaderKind;
+use c6_sim::model::PlayerCivilization;
 #[path = "support/policy_configuration.rs"]
 mod configuration_fixture;
 #[path = "support/upgrade_replacement.rs"]
@@ -295,8 +298,8 @@ fn production_and_purchase_use_deployment_terrain_then_next_coast_activation() {
         .unwrap();
         let city = s.game.players.get(A).unwrap().cities[0];
         let p = s.game.players.get_mut(A).unwrap();
-        p.civilization = "norway".into();
-        p.leader = "harald_hardrada".into();
+        p.civilization = Some(PlayerCivilization::Major(CivilizationKind::Norway));
+        p.leader = Some(LeaderKind::HaraldHardrada);
         p.technologies.remove("cartography");
         p.technologies.insert("sailing".into());
         p.gold.set_cents(1_000_000);

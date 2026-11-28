@@ -1,4 +1,8 @@
 use super::{GameConfig, Temperature};
+#[cfg(test)]
+use crate::model::CivilizationKind;
+#[cfg(test)]
+use crate::model::LeaderKind;
 use crate::{
     geography::{ContinentStamp, NaturalWonder, WonderId, WonderInstance, map_regions::Partition},
     hex::Board,
@@ -991,12 +995,12 @@ mod stock_resources_tests {
         let rules = crate::content::stock_ruleset();
         let roster = [
             CivilizationSelection {
-                civilization: "america".into(),
-                leader: "teddy_roosevelt".into(),
+                civilization: CivilizationKind::America,
+                leader: LeaderKind::TeddyRoosevelt,
             },
             CivilizationSelection {
-                civilization: "japan".into(),
-                leader: "hojo_tokimune".into(),
+                civilization: CivilizationKind::Japan,
+                leader: LeaderKind::HojoTokimune,
             },
         ];
         let config = wet_duel_config();
@@ -1084,12 +1088,12 @@ mod stock_resources_tests {
         let rules = Arc::new(crate::content::stock_ruleset());
         let roster = [
             CivilizationSelection {
-                civilization: "america".into(),
-                leader: "teddy_roosevelt".into(),
+                civilization: CivilizationKind::America,
+                leader: LeaderKind::TeddyRoosevelt,
             },
             CivilizationSelection {
-                civilization: "japan".into(),
-                leader: "hojo_tokimune".into(),
+                civilization: CivilizationKind::Japan,
+                leader: LeaderKind::HojoTokimune,
             },
         ];
         let game = new_game_with_roster(

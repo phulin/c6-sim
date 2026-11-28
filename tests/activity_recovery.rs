@@ -1,7 +1,10 @@
 //! Public-description coverage for this independent approximate simulator.
 use c6_sim::diplomacy::{GovernorKind, Promotion};
+use c6_sim::model::CivilizationKind;
 use c6_sim::model::DistrictKind;
 use c6_sim::model::ImprovementKind;
+use c6_sim::model::LeaderKind;
+use c6_sim::model::PlayerCivilization;
 use c6_sim::model::ResourceKind;
 use c6_sim::religion::BeliefId;
 #[path = "support/vegetation.rs"]
@@ -510,8 +513,8 @@ fn naval_round_recovery_stacks_both_promotions_and_neutral_knarr() {
     for (plot_owner, expected) in [(None, 70), (Some(OTHER), 50)] {
         let (mut sim, _, _, plot) = fixture();
         let player = sim.game.players.get_mut(OWNER).unwrap();
-        player.civilization = "norway".into();
-        player.leader = "harald_hardrada".into();
+        player.civilization = Some(PlayerCivilization::Major(CivilizationKind::Norway));
+        player.leader = Some(LeaderKind::HaraldHardrada);
         let tile = sim.game.board.get_mut(plot).unwrap();
         tile.owner = plot_owner;
         tile.terrain = Terrain::Coast;

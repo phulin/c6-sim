@@ -1,5 +1,6 @@
 use super::*;
 use crate::model::BuildingKind;
+use crate::model::CivilizationKind;
 use crate::model::ImprovementKind;
 use reactors::NUCLEAR_PLANT;
 
@@ -634,7 +635,7 @@ pub(super) fn regional_yields_with_power(
     let england = std::cell::LazyCell::new(|| {
         game.players
             .get(c.owner)
-            .is_some_and(|p| p.civilization == "england")
+            .is_some_and(|p| p.major_civilization() == Some(CivilizationKind::England))
     });
     let mut factories = Vec::new();
     let mut plants = Vec::new();

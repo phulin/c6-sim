@@ -1,4 +1,5 @@
 use c6_sim::model::BuildingKind;
+use c6_sim::model::LeaderKind;
 use c6_sim::model::ResourceKind;
 use c6_sim::model::{DistrictKind, WonderKind};
 #[path = "support/policy_configuration.rs"]
@@ -266,7 +267,7 @@ fn heritage_organization_adds_unthemed_base_to_themed_relics() {
 
     let (rules, mut game, city, _) = fixture();
     let actor = PlayerId(0);
-    game.players.get_mut(actor).unwrap().leader = "kristina".into();
+    game.players.get_mut(actor).unwrap().leader = Some(LeaderKind::Kristina);
     let wonder = WonderKind::StBasilsCathedral;
     game.world.wonders.insert(wonder, city);
     for index in 0..3 {
@@ -356,7 +357,7 @@ fn art_museum_yields_use_physical_slot_order_and_live_theming() {
     assert_eq!(yields(&game), (700, 700, 700));
 
     let leader = &mut game.players.get_mut(actor).unwrap().leader;
-    let original_leader = std::mem::replace(leader, "kristina".into());
+    let original_leader = leader.replace(c6_sim::model::LeaderKind::Kristina);
     assert!(culture::themed(&game, city, museum.into()));
     assert_eq!(yields(&game), (1400, 1400, 1400));
     game.players.get_mut(actor).unwrap().leader = original_leader;

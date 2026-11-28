@@ -1,6 +1,9 @@
 //! Independent public-rule regressions, not native Civ VI parity.
 use c6_sim::model::BuildingKind;
+use c6_sim::model::CivilizationKind;
 use c6_sim::model::DistrictKind;
+use c6_sim::model::LeaderKind;
+use c6_sim::model::PlayerCivilization;
 #[path = "support/legacy_fortifications.rs"]
 mod legacy_fortifications;
 use c6_sim::{
@@ -48,8 +51,8 @@ fn fixture(kind: &str) -> (Simulator, UnitId, CityId, ReligionId) {
         p.discovered = all.clone();
     }
     let p = game.players.get_mut(PlayerId(0)).unwrap();
-    p.civilization = "byzantium".into();
-    p.leader = "basil_ii".into();
+    p.civilization = Some(PlayerCivilization::Major(CivilizationKind::Byzantium));
+    p.leader = Some(LeaderKind::BasilIi);
     game.systems.tactics.strongest_melee.insert(PlayerId(1), 40);
     game.diplomacy.relation_mut(PlayerId(0), PlayerId(1)).at_war = true;
     let religion = game.world.religions.insert(Religion {
@@ -159,7 +162,7 @@ fn matching_land_cavalry_rolls_full_damage_separately_against_city_and_walls() {
             tactics::city_defense_strength(&unwalled.rules, &unwalled.game, c),
         );
         let mut ordinary = copy(&full);
-        ordinary.game.players.get_mut(PlayerId(0)).unwrap().leader = "theodora".into();
+        ordinary.game.players.get_mut(PlayerId(0)).unwrap().leader = Some(LeaderKind::Theodora);
         let mut wall_roll = copy(&unwalled);
         wall_roll.game.rng.gameplay.below(12).unwrap();
         let before = full.snapshot_json().unwrap();
@@ -213,7 +216,7 @@ fn majority_and_founded_religion_are_current_and_not_owner_or_unit_religion() {
         s.game.cities.get_mut(c).unwrap().religion_followers = followers.into_iter().collect();
         assert!(!civ::full_city_damage(&s.rules, &s.game, a, c));
         let mut baseline = copy(&s);
-        baseline.game.players.get_mut(PlayerId(0)).unwrap().leader = "theodora".into();
+        baseline.game.players.get_mut(PlayerId(0)).unwrap().leader = Some(LeaderKind::Theodora);
         let mut changed = copy(&s);
         changed.execute(PlayerId(0), order(a, c)).unwrap();
         baseline.execute(PlayerId(0), order(a, c)).unwrap();
@@ -231,7 +234,7 @@ fn majority_and_founded_religion_are_current_and_not_owner_or_unit_religion() {
     s.game.players.get_mut(PlayerId(0)).unwrap().religion = None;
     assert!(!civ::full_city_damage(&s.rules, &s.game, a, c));
     let mut ordinary = copy(&s);
-    ordinary.game.players.get_mut(PlayerId(0)).unwrap().leader = "theodora".into();
+    ordinary.game.players.get_mut(PlayerId(0)).unwrap().leader = Some(LeaderKind::Theodora);
     s.execute(PlayerId(0), order(a, c)).unwrap();
     ordinary.execute(PlayerId(0), order(a, c)).unwrap();
     assert_eq!(
@@ -276,9 +279,10 @@ fn leader_class_and_domain_control_eligibility_and_methods_remain_separate() {
             50
         );
         // Ability follows leader identity even in a synthetic unrestricted pairing.
-        s.game.players.get_mut(PlayerId(0)).unwrap().civilization = "rome".into();
+        s.game.players.get_mut(PlayerId(0)).unwrap().civilization =
+            Some(PlayerCivilization::Major(CivilizationKind::Rome));
         assert_eq!(civ::full_city_damage(&s.rules, &s.game, a, c), qualifies);
-        s.game.players.get_mut(PlayerId(0)).unwrap().leader = "trajan".into();
+        s.game.players.get_mut(PlayerId(0)).unwrap().leader = Some(LeaderKind::Trajan);
         assert!(!civ::full_city_damage(&s.rules, &s.game, a, c));
     }
     let (mut s, a, c, _) = fixture("horseman");
@@ -345,7 +349,7 @@ fn other_classes_keep_existing_damage_and_religious_units_cannot_city_attack() {
     for kind in ["warrior", "spearman", "archer", "catapult", "missionary"] {
         let (mut basil, a, c, _) = fixture(kind);
         let mut ordinary = copy(&basil);
-        ordinary.game.players.get_mut(PlayerId(0)).unwrap().leader = "theodora".into();
+        ordinary.game.players.get_mut(PlayerId(0)).unwrap().leader = Some(LeaderKind::Theodora);
         let mode = basil.rules.units[kind]
             .attack_modes
             .first()

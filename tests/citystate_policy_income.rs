@@ -1,7 +1,9 @@
 //! Independent public-reference approximation, without native-parity claims.
 use c6_sim::city_economy::FoodBank;
 use c6_sim::diplomacy::GovernorKind;
+use c6_sim::model::CivilizationKind;
 use c6_sim::model::DistrictKind;
+use c6_sim::model::LeaderKind;
 use c6_sim::religion::BeliefId;
 #[path = "support/policy_configuration.rs"]
 mod configuration_fixture;
@@ -62,12 +64,20 @@ fn fixture(found: bool, kupe: bool) -> Simulator {
         },
         &[
             civilization::CivilizationSelection {
-                civilization: if kupe { "maori" } else { "rome" }.into(),
-                leader: if kupe { "kupe" } else { "trajan" }.into(),
+                civilization: if kupe {
+                    CivilizationKind::Maori
+                } else {
+                    CivilizationKind::Rome
+                },
+                leader: if kupe {
+                    LeaderKind::Kupe
+                } else {
+                    LeaderKind::Trajan
+                },
             },
             civilization::CivilizationSelection {
-                civilization: "rome".into(),
-                leader: "trajan".into(),
+                civilization: CivilizationKind::Rome,
+                leader: LeaderKind::Trajan,
             },
         ],
     )

@@ -1,6 +1,12 @@
 use super::*;
 use crate::diplomacy::{GovernorKind, Promotion};
+#[cfg(test)]
+use crate::model::CivilizationKind;
 use crate::model::DistrictKind;
+#[cfg(test)]
+use crate::model::LeaderKind;
+#[cfg(test)]
+use crate::model::PlayerCivilization;
 use crate::modifier::{TradeRouteContext, TradeRouteEndpoint};
 use crate::ordinary_content::{BuildingEffect, PolicyEffect, TradeScope};
 use crate::yields::Yields;
@@ -482,8 +488,8 @@ mod tests {
         .unwrap();
         game.board = Board::new(4, 1, false, Plot::default());
         for (_, player) in game.players.iter_mut() {
-            player.civilization = "america".into();
-            player.leader = "teddy_roosevelt".into();
+            player.civilization = Some(PlayerCivilization::Major(CivilizationKind::America));
+            player.leader = Some(LeaderKind::TeddyRoosevelt);
         }
         (rules, game)
     }
@@ -545,7 +551,7 @@ mod tests {
         let passage = city(&mut game, foreign_owner, PlotId(1));
         let domestic = city(&mut game, owner, PlotId(2));
         let foreign = city(&mut game, foreign_owner, PlotId(3));
-        game.players.get_mut(foreign_owner).unwrap().leader = "cleopatra".into();
+        game.players.get_mut(foreign_owner).unwrap().leader = Some(LeaderKind::Cleopatra);
         route(&mut game, origin, domestic, &[0, 1, 2]);
         let repeated = route(&mut game, origin, foreign, &[0, 1, 0, 1, 2, 3]);
         // Destination effects also apply to routes whose saved path is empty.

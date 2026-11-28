@@ -3,13 +3,13 @@ use super::*;
 pub fn spy_capacity_bonus(g: &Game, actor: PlayerId) -> usize {
     identity(g, actor).map_or(0, |(_, leader)| {
         usize::from(
-            leader == "wu_zetian"
+            leader == Some(LeaderKind::WuZetian)
                 && g.players
                     .get(actor)
                     .unwrap()
                     .civics
                     .contains("defensive_tactics")
-                || leader == "catherine_de_medici"
+                || leader == Some(LeaderKind::CatherineDeMedici)
                     && g.players
                         .get(actor)
                         .unwrap()
@@ -19,13 +19,15 @@ pub fn spy_capacity_bonus(g: &Game, actor: PlayerId) -> usize {
     })
 }
 pub fn spy_level_bonus(g: &Game, actor: PlayerId) -> u8 {
-    u8::from(identity(g, actor).is_some_and(|(_, leader)| leader == "wu_zetian"))
+    u8::from(identity(g, actor).is_some_and(|(_, leader)| leader == Some(LeaderKind::WuZetian)))
 }
 pub fn offensive_spy_level_bonus(g: &Game, actor: PlayerId) -> u8 {
     spy_level_bonus(g, actor)
 }
 pub fn spy_initial_level(g: &Game, actor: PlayerId) -> u8 {
-    u8::from(identity(g, actor).is_some_and(|(_, leader)| leader == "catherine_de_medici"))
+    u8::from(
+        identity(g, actor).is_some_and(|(_, leader)| leader == Some(LeaderKind::CatherineDeMedici)),
+    )
 }
 pub fn spy_mission_succeeded(r: &Ruleset, g: &mut Game, actor: PlayerId, target: CityId) {
     let output = crate::query::city_yields(r, g, target);

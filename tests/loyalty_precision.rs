@@ -1,3 +1,6 @@
+use c6_sim::model::CivilizationKind;
+use c6_sim::model::LeaderKind;
+use c6_sim::model::PlayerCivilization;
 #[path = "support/fortified_sites.rs"]
 mod support;
 
@@ -70,8 +73,8 @@ fn forecast_and_settlement_share_great_people_and_civilization_loyalty() {
     game.cities.get_mut(city).unwrap().set_loyalty(50);
     let baseline = diplomacy::loyalty_breakdown(rules, game, city);
     let p = game.players.get_mut(owner).unwrap();
-    p.civilization = "ottoman".into();
-    p.leader = "suleiman".into();
+    p.civilization = Some(PlayerCivilization::Major(CivilizationKind::Ottoman));
+    p.leader = Some(LeaderKind::Suleiman);
     game.cities.get_mut(city).unwrap().founder = PlayerId(0);
     game.systems
         .culture
@@ -407,8 +410,8 @@ fn stock_free_city_credits_emissary_and_great_works_at_ten_tiles() {
     let outside_range = pressure_city(game, eleanor, 23, 1);
     let governor_city = pressure_city(game, amani, 22, 1);
     let player = game.players.get_mut(eleanor).unwrap();
-    player.civilization = "france".into();
-    player.leader = "eleanor".into();
+    player.civilization = Some(PlayerCivilization::Major(CivilizationKind::France));
+    player.leader = Some(LeaderKind::Eleanor);
     game.players
         .get_mut(amani)
         .unwrap()

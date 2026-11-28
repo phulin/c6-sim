@@ -1,4 +1,6 @@
 use super::*;
+#[cfg(test)]
+use crate::model::LeaderKind;
 use crate::{
     city_economy::{FoodBalance, HappinessLevel},
     hex::{Hex, visit_plot_rings},
@@ -1213,7 +1215,7 @@ mod tests {
         let (rules, mut game) = capture_fixture();
         let target = city(&mut game, DEFENDER, CENTER, 1);
         let source = city(&mut game, DEFENDER, PlotId(CENTER.0 + 10), 99);
-        game.players.get_mut(DEFENDER).unwrap().leader = "eleanor".into();
+        game.players.get_mut(DEFENDER).unwrap().leader = Some(LeaderKind::Eleanor);
         for (city, index) in [(target, 0), (source, 0), (source, 1), (source, 2)] {
             game.systems.culture.works.push(Work {
                 name: "Great Work".into(),

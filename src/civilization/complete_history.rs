@@ -1,5 +1,6 @@
 //! Contextual civilization history rules.
 use super::*;
+use crate::model::CivilizationKind;
 use crate::model::DistrictKind;
 use crate::model::ImprovementKind;
 
@@ -301,7 +302,7 @@ pub fn on_event(r: &Ruleset, g: &mut Game, event: Event) -> Vec<String> {
                     }
                     if g.players
                         .get(actor)
-                        .is_some_and(|p| p.civilization == "china")
+                        .is_some_and(|p| p.major_civilization() == Some(CivilizationKind::China))
                     {
                         let era = r
                             .wonders

@@ -1,5 +1,7 @@
 //! Public-rule Ordu scenarios in the approximate simulator; no native parity claim.
 use c6_sim::model::BuildingKind;
+use c6_sim::model::CivilizationKind;
+use c6_sim::model::LeaderKind;
 use c6_sim::model::ResourceKind;
 use c6_sim::model::{DistrictKind, WonderKind};
 #[path = "support/policy_configuration.rs"]
@@ -34,12 +36,12 @@ fn fixture() -> (Simulator, CityId, DistrictId) {
         },
         &[
             civilization::CivilizationSelection {
-                civilization: "mongolia".into(),
-                leader: "genghis_khan".into(),
+                civilization: CivilizationKind::Mongolia,
+                leader: LeaderKind::GenghisKhan,
             },
             civilization::CivilizationSelection {
-                civilization: "rome".into(),
-                leader: "trajan".into(),
+                civilization: CivilizationKind::Rome,
+                leader: LeaderKind::Trajan,
             },
         ],
     )

@@ -582,7 +582,7 @@ pub fn slots(game: &Game, city: CityId) -> Vec<Slot> {
                 .cities
                 .get(city)
                 .and_then(|c| game.players.get(c.owner))
-                .is_some_and(|p| p.civilization == "kongo")
+                .is_some_and(|p| p.major_civilization() == Some(CivilizationKind::Kongo))
             {
                 5
             } else {
@@ -639,7 +639,7 @@ pub fn slots(game: &Game, city: CityId) -> Vec<Slot> {
                 .cities
                 .get(city)
                 .and_then(|c| game.players.get(c.owner))
-                .is_some_and(|p| p.leader == "sundiata_keita")
+                .is_some_and(|p| p.leader == Some(LeaderKind::SundiataKeita))
             {
                 2
             } else {

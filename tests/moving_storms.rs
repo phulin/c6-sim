@@ -87,7 +87,9 @@ fn a_hurricane_uses_one_location_draw_in_plot_order_including_ice() {
         game.players
             .get_mut(game.active_player)
             .unwrap()
-            .civilization = "unlisted".into();
+            .civilization = Some(c6_sim::model::PlayerCivilization::Major(
+            c6_sim::model::CivilizationKind::Gaul,
+        ));
         for &id in locations.iter().rev() {
             let tile = game.board.get_mut(id).unwrap();
             tile.terrain = Terrain::Ocean;

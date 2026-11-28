@@ -1,8 +1,14 @@
 //! Typed, deterministic research triggers for the approximate Gathering Storm rules.
 use crate::civilization::district_for;
 use crate::model::BuildingKind;
+#[cfg(test)]
+use crate::model::CivilizationKind;
 use crate::model::DistrictKind;
 use crate::model::ImprovementKind;
+#[cfg(test)]
+use crate::model::LeaderKind;
+#[cfg(test)]
+use crate::model::PlayerCivilization;
 use crate::{
     engine::{GameEvent, ProductionSource},
     ids::PlayerId,
@@ -979,8 +985,8 @@ mod tests {
         let mut game = new_game(&rules, GameConfig::default()).unwrap();
         let actor = game.active_player;
         let player = game.players.get_mut(actor).unwrap();
-        player.civilization = "phoenicia".into();
-        player.leader = "dido".into();
+        player.civilization = Some(PlayerCivilization::Major(CivilizationKind::Phoenicia));
+        player.leader = Some(LeaderKind::Dido);
         let unit = |kind: &str| Unit {
             owner: actor,
             kind: kind.into(),

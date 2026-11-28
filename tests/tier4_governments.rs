@@ -1,5 +1,8 @@
 //! Public-reference approximate Gathering Storm governments; no native parity claim.
+use c6_sim::model::CivilizationKind;
 use c6_sim::model::ImprovementKind;
+use c6_sim::model::LeaderKind;
+use c6_sim::model::PlayerCivilization;
 use c6_sim::model::ResourceKind;
 use c6_sim::model::{DistrictKind, WonderKind};
 #[path = "support/policy_configuration.rs"]
@@ -71,8 +74,8 @@ fn fixture(mut rules: Ruleset) -> (Simulator, CityId, Vec<PlotId>) {
         p.research.selected = Some("pottery".into());
         p.civic_research.selected = Some("code_of_laws".into());
         p.gold.set_cents(100_000);
-        p.civilization = "rome".into();
-        p.leader = "trajan".into();
+        p.civilization = Some(PlayerCivilization::Major(CivilizationKind::Rome));
+        p.leader = Some(LeaderKind::Trajan);
     }
     (s, c, plots)
 }

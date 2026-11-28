@@ -238,8 +238,8 @@ fn adoption_visits_base_slots_before_a_leader_slot_grant() {
     let mut s = fixture(rules());
     grant(&mut s, "code_of_laws", true);
     let player = s.game.players.get_mut(A).unwrap();
-    player.civilization = "germany".into();
-    player.leader = "frederick_barbarossa".into();
+    player.civilization = Some(PlayerCivilization::Major(CivilizationKind::Germany));
+    player.leader = Some(LeaderKind::FrederickBarbarossa);
     player.gold.set_cents(50_000);
     set(
         &mut s,
@@ -1047,8 +1047,8 @@ fn repeated_wildcard_detach_removes_the_first_record_and_survives_replay() {
     s.game.world.victory_conditions = VictoryConditions::from_enabled([VictoryKind::Score]);
     let b = PlayerId(1);
     let player = s.game.players.get_mut(A).unwrap();
-    player.civilization = "greece".into();
-    player.leader = "pericles".into();
+    player.civilization = Some(PlayerCivilization::Major(CivilizationKind::Greece));
+    player.leader = Some(LeaderKind::Pericles);
 
     let (home, home_plots) = found_city(&mut s);
     ready_end(&mut s, A);
@@ -1146,8 +1146,8 @@ fn multi_wonder_transfer_uses_buildings_registration_order_for_policy_carry() {
     let mut s = fixture(slot_wonder_rules());
     s.game.world.victory_conditions = VictoryConditions::from_enabled([VictoryKind::Score]);
     let player = s.game.players.get_mut(A).unwrap();
-    player.civilization = "rome".into();
-    player.leader = "trajan".into();
+    player.civilization = Some(PlayerCivilization::Major(CivilizationKind::Rome));
+    player.leader = Some(LeaderKind::Trajan);
     let (city, plots) = found_city(&mut s);
     for (kind, plot) in [
         WonderKind::BigBen,

@@ -1,6 +1,7 @@
 //! Independent public-rule regressions; these do not establish native Civ VI parity.
 use c6_sim::model::ResourceKind;
 use c6_sim::model::BuildingKind;
+use c6_sim::model::CivilizationKind;
 use c6_sim::model::DistrictKind;
 use c6_sim::model::ImprovementKind;
 use c6_sim::{
@@ -32,9 +33,9 @@ fn fixture() -> (Simulator, PlayerId, CityId, DistrictId) {
             tribal_villages: false,
             ..Default::default()
         },
-        &["ottoman", "america"].map(|key| CivilizationSelection {
-            civilization: key.into(),
-            leader: rules.civilizations[key].default_leader.clone(),
+        &[CivilizationKind::Ottoman, CivilizationKind::America].map(|key| CivilizationSelection {
+            civilization: key,
+            leader: rules.civilizations[key].default_leader.unwrap(),
         }),
     )
     .unwrap();

@@ -1,5 +1,8 @@
 use c6_sim::model::BuildingKind;
+use c6_sim::model::CivilizationKind;
 use c6_sim::model::DistrictKind;
+use c6_sim::model::LeaderKind;
+use c6_sim::model::PlayerCivilization;
 #[path = "support/policy_configuration.rs"]
 mod configuration_fixture;
 use c6_sim::{
@@ -45,8 +48,8 @@ fn fixture(width: u32) -> (Ruleset, Game, CityId, CityId, UnitId) {
         p.visible = g.board.ids().collect();
         p.discovered = (*p.visible).clone();
         if p.kind == PlayerKind::Major {
-            p.civilization = "america".into();
-            p.leader = "teddy_roosevelt".into();
+            p.civilization = Some(PlayerCivilization::Major(CivilizationKind::America));
+            p.leader = Some(LeaderKind::TeddyRoosevelt);
             p.civics.insert("foreign_trade".into());
             p.met.insert(PlayerId(1 - id.0));
         }

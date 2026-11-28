@@ -3,6 +3,7 @@ use super::{
     decision::{Facts, ObservedUnit},
     *,
 };
+use crate::model::CivilizationKind;
 use crate::rules::FormationClass;
 use crate::tactics::combat_assessment::visible_melee_person_owner;
 use crate::tactics::{
@@ -23,8 +24,8 @@ pub(super) fn stock_can_attack_owner(facts: Facts<'_>, owner: PlayerId) -> bool 
     }
     // The combat check asks whether declaration is permissible. First contact
     // and a separately issued war declaration are independent orders.
-    facts.player.civilization != "canada"
-        && defender.civilization != "canada"
+    facts.player.major_civilization() != Some(CivilizationKind::Canada)
+        && defender.major_civilization() != Some(CivilizationKind::Canada)
         && crate::diplomacy::alliance(game, actor, owner).is_none()
         && !crate::diplomacy::stock_team_war_has_relationship(game, actor, owner)
         && game

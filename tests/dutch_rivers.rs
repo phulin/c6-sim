@@ -1,6 +1,9 @@
 //! Public-rule simulator regressions; these do not establish native game parity.
 use c6_sim::diplomacy::{GovernorKind, Promotion};
 use c6_sim::model::BuildingKind;
+use c6_sim::model::CivilizationKind;
+use c6_sim::model::LeaderKind;
+use c6_sim::model::PlayerCivilization;
 use c6_sim::model::{DistrictKind, WonderKind};
 #[path = "support/policy_configuration.rs"]
 mod configuration_fixture;
@@ -110,8 +113,8 @@ fn fixture() -> (Simulator, CityId, CityId, UnitId) {
         p.visible.extend((0..140).map(PlotId));
     }
     let p = g.players.get_mut(DUTCH).unwrap();
-    p.civilization = "netherlands".into();
-    p.leader = "wilhelmina".into();
+    p.civilization = Some(PlayerCivilization::Major(CivilizationKind::Netherlands));
+    p.leader = Some(LeaderKind::Wilhelmina);
     p.technologies
         .extend(["celestial_navigation".into(), "computers".into()]);
     g.systems.environment.hazards.clear();
@@ -239,7 +242,7 @@ fn neutral(sim: &Simulator) -> PlotId {
 fn completion_claims_foreign_and_neutral_once_and_replays_without_rng() {
     let (mut sim, own, foreign, _) = fixture();
     assert!(
-        !sim.rules.civilizations["netherlands"]
+        !sim.rules.civilizations[CivilizationKind::Netherlands]
             .unsupported
             .iter()
             .any(|gap| gap.starts_with("Grote Rivieren:"))
@@ -431,15 +434,16 @@ fn installed_trait_and_harbor_replacement_authority_not_leader_name() {
         let (mut sim, own, _, _) = fixture();
         let r = Arc::make_mut(&mut sim.rules);
         r.civilizations
-            .get_mut("netherlands")
+            .get_mut(CivilizationKind::Netherlands)
             .unwrap()
             .abilities
             .retain(|a| !matches!(a, Ability::Rule(Trait::GroteRivieren)));
         if enabled {
-            sim.game.players.get_mut(DUTCH).unwrap().civilization = "rome".into();
-            sim.game.players.get_mut(DUTCH).unwrap().leader = "trajan".into();
+            sim.game.players.get_mut(DUTCH).unwrap().civilization =
+                Some(PlayerCivilization::Major(CivilizationKind::Rome));
+            sim.game.players.get_mut(DUTCH).unwrap().leader = Some(LeaderKind::Trajan);
             r.civilizations
-                .get_mut("rome")
+                .get_mut(CivilizationKind::Rome)
                 .unwrap()
                 .abilities
                 .push(Ability::Rule(Trait::GroteRivieren));
@@ -451,7 +455,11 @@ fn installed_trait_and_harbor_replacement_authority_not_leader_name() {
         r.unique_districts.insert(
             DistrictKind::Ikanda,
             UniqueDistrict {
-                civilization: Some(if enabled { "rome" } else { "netherlands" }.into()),
+                civilization: Some(if enabled {
+                    CivilizationKind::Rome
+                } else {
+                    CivilizationKind::Netherlands
+                }),
                 leader: None,
                 replaces: Some(DistrictKind::Harbor),
                 constructible: true,
@@ -539,7 +547,7 @@ fn flood_defense_bonus_is_scoped_installed_and_follows_current_city_owner() {
         );
         Arc::make_mut(&mut sim.rules)
             .civilizations
-            .get_mut("netherlands")
+            .get_mut(CivilizationKind::Netherlands)
             .unwrap()
             .abilities
             .retain(|a| !matches!(a, Ability::Rule(Trait::GroteRivieren)));
@@ -549,7 +557,7 @@ fn flood_defense_bonus_is_scoped_installed_and_follows_current_city_owner() {
         );
         Arc::make_mut(&mut sim.rules)
             .civilizations
-            .get_mut("netherlands")
+            .get_mut(CivilizationKind::Netherlands)
             .unwrap()
             .abilities
             .push(Ability::Rule(Trait::GroteRivieren));
@@ -574,7 +582,7 @@ fn flood_defense_bonus_is_scoped_installed_and_follows_current_city_owner() {
     r.unique_content.buildings.insert(
         BuildingKind::Granary,
         c6_sim::civilization::UniqueBuilding {
-            civilization: Some("netherlands".into()),
+            civilization: Some(CivilizationKind::Netherlands),
             leader: None,
             replaces: Some(BuildingKind::FloodBarrier),
             constructible: true,
@@ -595,7 +603,14 @@ fn flood_defense_bonus_is_scoped_installed_and_follows_current_city_owner() {
     );
     Arc::make_mut(&mut sim.rules)
         .civilizations
-        .get_mut(sim.game.players.get(FOREIGN).unwrap().civilization.as_str())
+        .get_mut(
+            sim.game
+                .players
+                .get(FOREIGN)
+                .unwrap()
+                .major_civilization()
+                .unwrap(),
+        )
         .unwrap()
         .abilities
         .push(Ability::Rule(Trait::GroteRivieren));

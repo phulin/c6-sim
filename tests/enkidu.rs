@@ -1,5 +1,8 @@
 //! Synthetic public-description profile, not native parity.
+use c6_sim::model::CivilizationKind;
 use c6_sim::model::ImprovementKind;
+use c6_sim::model::LeaderKind;
+use c6_sim::model::PlayerCivilization;
 #[path = "support/legacy_fortifications.rs"]
 mod legacy_fortifications;
 use c6_sim::{
@@ -35,7 +38,7 @@ fn fixture() -> (Ruleset, Game) {
         p.units.clear();
         p.visible.extend((0..240).map(PlotId));
     }
-    g.players.get_mut(PlayerId(0)).unwrap().leader = "gilgamesh".into();
+    g.players.get_mut(PlayerId(0)).unwrap().leader = Some(LeaderKind::Gilgamesh);
     for p in [0, 1, 3] {
         g.diplomacy.relation_mut(PlayerId(p), PlayerId(2)).at_war = true;
     }
@@ -178,8 +181,8 @@ fn shared_norway_mine_science_finishes_research() {
     unit(&mut g, 0, 41);
     {
         let p = g.players.get_mut(PlayerId(1)).unwrap();
-        p.civilization = "norway".into();
-        p.leader = "harald_hardrada".into();
+        p.civilization = Some(PlayerCivilization::Major(CivilizationKind::Norway));
+        p.leader = Some(LeaderKind::HaraldHardrada);
     }
     let cost = c6_sim::research::full_cost(
         &r,
@@ -248,7 +251,7 @@ fn actual_city_attack_and_air_encounter_share_without_extra_rng() {
     let target = unit(&mut g, 2, 44);
     g.units.get_mut(target).unwrap().kind = "fighter".into();
     let b = unit(&mut g, 1, 41);
-    g.players.get_mut(PlayerId(2)).unwrap().leader = "gilgamesh".into();
+    g.players.get_mut(PlayerId(2)).unwrap().leader = Some(LeaderKind::Gilgamesh);
     g.diplomacy.relation_mut(PlayerId(3), PlayerId(2)).at_war = false;
     g.diplomacy.relation_mut(PlayerId(3), PlayerId(0)).at_war = true;
     let defending_ally = unit(&mut g, 3, 45);
@@ -406,7 +409,7 @@ fn ruleset_trait_removal_and_custom_install_control_all_benefits() {
     unit(&mut g, 1, 41);
     ally(&mut g, 1);
     r.leaders
-        .get_mut("gilgamesh")
+        .get_mut(LeaderKind::Gilgamesh)
         .unwrap()
         .abilities
         .retain(|a| !matches!(a, Ability::Rule(Trait::Enkidu)));
@@ -422,9 +425,9 @@ fn ruleset_trait_removal_and_custom_install_control_all_benefits() {
     );
     assert_eq!(e::strength(&r, &g, PlayerId(0), PlayerId(2)), 0);
     assert!(!e::declaration_exempt(&r, &g, PlayerId(0), PlayerId(2)));
-    g.players.get_mut(PlayerId(0)).unwrap().leader = "custom_enkidu".into();
+    g.players.get_mut(PlayerId(0)).unwrap().leader = Some(LeaderKind::Trajan);
     r.leaders.insert(
-        "custom_enkidu".into(),
+        LeaderKind::Trajan,
         c6_sim::civilization::LeaderDef {
             abilities: vec![Ability::Rule(Trait::Enkidu)],
             ..Default::default()
@@ -442,7 +445,7 @@ fn ruleset_trait_removal_and_custom_install_control_all_benefits() {
     );
     assert_eq!(e::strength(&r, &g, PlayerId(0), PlayerId(2)), 5);
     assert!(e::declaration_exempt(&r, &g, PlayerId(0), PlayerId(2)));
-    g.players.get_mut(PlayerId(1)).unwrap().leader = "custom_enkidu".into();
+    g.players.get_mut(PlayerId(1)).unwrap().leader = Some(LeaderKind::Trajan);
     d::on_round(&r, &mut g);
     assert_eq!(
         g.systems.diplomacy.alliances[&Diplomacy::key(PlayerId(0), PlayerId(1))].experience,
@@ -454,7 +457,7 @@ fn ruleset_trait_removal_and_custom_install_control_all_benefits() {
 fn accepted_joint_war_uses_common_pretransaction_exemption_state() {
     let (r, mut g) = fixture();
     ally(&mut g, 1);
-    g.players.get_mut(PlayerId(1)).unwrap().leader = "gilgamesh".into();
+    g.players.get_mut(PlayerId(1)).unwrap().leader = Some(LeaderKind::Gilgamesh);
     for a in [0, 1] {
         g.players
             .get_mut(PlayerId(a))

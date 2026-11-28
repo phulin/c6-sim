@@ -1,8 +1,13 @@
 //! Typed ordinary proposal/target construction; only world-rule agenda selection uses RNG.
 use super::*;
 use crate::model::BuildingKind;
+#[cfg(test)]
+use crate::model::CivilizationKind;
 use crate::model::DistrictKind;
 use crate::model::GovernmentKind;
+use crate::model::LeaderKind;
+#[cfg(test)]
+use crate::model::PlayerCivilization;
 
 use crate::{
     espionage::Mission,
@@ -162,7 +167,7 @@ fn governor_eligible(game: &Game, kind: crate::diplomacy::GovernorKind) -> bool 
         || game
             .players
             .iter()
-            .any(|(_, p)| p.alive && p.leader == "suleiman")
+            .any(|(_, p)| p.alive && p.leader == Some(LeaderKind::Suleiman))
 }
 
 fn living_city_state_types(game: &Game) -> impl Iterator<Item = CityStateType> + '_ {
@@ -558,7 +563,7 @@ mod tests {
         let (rules, mut game) = fixture();
         game.world.era = Era::Modern;
         for (_, player) in game.players.iter_mut() {
-            player.civilization = "rome".into();
+            player.civilization = Some(PlayerCivilization::Major(CivilizationKind::Rome));
         }
         let count = ordinary_candidates(&game, !map_luxury_targets(&rules, &game).is_empty()).len();
         let mut after_ordinary = game.rng.clone();
@@ -595,20 +600,19 @@ mod tests {
 
         let (mut rules, mut game) = fixture();
         let holder = majors(&game)[0];
-        let mut prize_holder = rules.civilizations["rome"].clone();
+        let mut prize_holder = rules.civilizations[CivilizationKind::Rome].clone();
         prize_holder
             .abilities
             .push(Ability::Rule(Trait::NobelPrize));
         rules
             .civilizations
-            .insert("nobel_holder".into(), prize_holder);
+            .insert(CivilizationKind::Canada, prize_holder);
         for (actor, player) in game.players.iter_mut() {
-            player.civilization = if actor == holder {
-                "nobel_holder"
+            player.civilization = Some(PlayerCivilization::Major(if actor == holder {
+                CivilizationKind::Canada
             } else {
-                "rome"
-            }
-            .into();
+                CivilizationKind::Rome
+            }));
             player.met.clear();
         }
         game.turn = 130;

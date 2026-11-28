@@ -5,7 +5,7 @@ use c6_sim::{civilization::*, model::*, rules::*, yields::Yields};
 fn boost_and_kill_effects_are_typed_not_generic_buffs() {
     let mut rules = Ruleset::default();
     rules.civilizations.insert(
-        "china".into(),
+        CivilizationKind::China,
         CivilizationDef {
             abilities: vec![Ability::ResearchBoostPercent {
                 technology: 50,
@@ -15,7 +15,7 @@ fn boost_and_kill_effects_are_typed_not_generic_buffs() {
         },
     );
     rules.leaders.insert(
-        "gorgo".into(),
+        LeaderKind::Gorgo,
         LeaderDef {
             abilities: vec![Ability::KillYields {
                 per_strength: Yields {
@@ -27,11 +27,11 @@ fn boost_and_kill_effects_are_typed_not_generic_buffs() {
         },
     );
     let china = Player {
-        civilization: "china".into(),
+        civilization: Some(PlayerCivilization::Major(CivilizationKind::China)),
         ..Player::default()
     };
     let gorgo = Player {
-        leader: "gorgo".into(),
+        leader: Some(LeaderKind::Gorgo),
         ..Player::default()
     };
     assert_eq!(research_boost_percent(&rules, &china, true), 50);
@@ -44,14 +44,14 @@ fn known_leader_rejects_wrong_civilization_without_consuming_setup_rng() {
     let mut rules = Ruleset::default();
     rules
         .civilizations
-        .insert("greece".into(), CivilizationDef::default());
+        .insert(CivilizationKind::Greece, CivilizationDef::default());
     rules
         .civilizations
-        .insert("rome".into(), CivilizationDef::default());
+        .insert(CivilizationKind::Rome, CivilizationDef::default());
     rules.leaders.insert(
-        "trajan".into(),
+        LeaderKind::Trajan,
         LeaderDef {
-            civilizations: vec!["rome".into()],
+            civilizations: vec![CivilizationKind::Rome],
             ..LeaderDef::default()
         },
     );
@@ -59,8 +59,8 @@ fn known_leader_rejects_wrong_civilization_without_consuming_setup_rng() {
         validate_selection(
             &rules,
             &CivilizationSelection {
-                civilization: "greece".into(),
-                leader: "trajan".into()
+                civilization: CivilizationKind::Greece,
+                leader: LeaderKind::Trajan
             }
         )
         .is_err()
@@ -69,8 +69,8 @@ fn known_leader_rejects_wrong_civilization_without_consuming_setup_rng() {
         validate_selection(
             &rules,
             &CivilizationSelection {
-                civilization: "rome".into(),
-                leader: "trajan".into()
+                civilization: CivilizationKind::Rome,
+                leader: LeaderKind::Trajan
             }
         )
         .is_ok()

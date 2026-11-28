@@ -26,7 +26,7 @@ impl<'g> PlayerView<'g> {
             return None;
         }
         Some(LeaderAgendas {
-            historical: historical_agenda(&leader.leader),
+            historical: leader.leader.map(historical_agenda),
             hidden: disclosed_hidden_agendas(self.game, self.actor, subject),
         })
     }

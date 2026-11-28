@@ -1,3 +1,5 @@
+use c6_sim::model::CivilizationKind;
+use c6_sim::model::LeaderKind;
 use c6_sim::model::ResourceKind;
 use c6_sim::{
     civilization::CivilizationSelection,
@@ -130,12 +132,12 @@ fn balanced_duel_pangaea_places_the_stock_ancient_opening() {
     let rules = Ruleset::stock();
     let roster = [
         CivilizationSelection {
-            civilization: "america".into(),
-            leader: "teddy_roosevelt".into(),
+            civilization: CivilizationKind::America,
+            leader: LeaderKind::TeddyRoosevelt,
         },
         CivilizationSelection {
-            civilization: "japan".into(),
-            leader: "hojo_tokimune".into(),
+            civilization: CivilizationKind::Japan,
+            leader: LeaderKind::HojoTokimune,
         },
     ];
     let game = new_game_with_roster(
@@ -225,7 +227,7 @@ fn standard_continents_starting_settlers(game: &Game) -> impl Iterator<Item = (&
         .filter(|(_, player)| matches!(player.kind, PlayerKind::Major | PlayerKind::CityState))
         .map(move |(actor, player)| {
             (
-                player.civilization.as_str(),
+                player.civilization.as_ref().unwrap().key(),
                 starting_settler_plot(game, actor).0,
             )
         })
@@ -304,18 +306,18 @@ fn standard_continents_places_assigned_starts_and_tribal_villages() {
 fn standard_continents_matches_native_start_and_village_handoff() {
     let rules = Ruleset::stock();
     let roster = [
-        ("america", "teddy_roosevelt"),
-        ("japan", "hojo_tokimune"),
-        ("arabia", "saladin"),
-        ("brazil", "pedro_ii"),
-        ("canada", "wilfrid_laurier"),
-        ("england", "victoria"),
-        ("france", "catherine_de_medici"),
-        ("germany", "frederick_barbarossa"),
+        (CivilizationKind::America, LeaderKind::TeddyRoosevelt),
+        (CivilizationKind::Japan, LeaderKind::HojoTokimune),
+        (CivilizationKind::Arabia, LeaderKind::Saladin),
+        (CivilizationKind::Brazil, LeaderKind::PedroIi),
+        (CivilizationKind::Canada, LeaderKind::WilfridLaurier),
+        (CivilizationKind::England, LeaderKind::Victoria),
+        (CivilizationKind::France, LeaderKind::CatherineDeMedici),
+        (CivilizationKind::Germany, LeaderKind::FrederickBarbarossa),
     ]
     .map(|(civilization, leader)| CivilizationSelection {
-        civilization: civilization.into(),
-        leader: leader.into(),
+        civilization: civilization,
+        leader: leader,
     });
     let config = standard_continents_config();
     let without_villages = new_game_with_roster(&rules, config.clone(), &roster).unwrap();

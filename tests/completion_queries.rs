@@ -42,8 +42,8 @@ fn fixture() -> (Ruleset, Game, PlayerId, PlayerId) {
     game.systems.culture.people.clear();
     game.systems.culture.people_effects = Default::default();
     for (_, player) in game.players.iter_mut() {
-        player.civilization.clear();
-        player.leader.clear();
+        player.civilization = None;
+        player.leader = None;
         player.cities.clear();
         player.units.clear();
         player.capital = None;

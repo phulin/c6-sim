@@ -1,7 +1,13 @@
 //! Derived gameplay values. All queries are pure and consume no RNG.
 use crate::model::BuildingKind;
+#[cfg(test)]
+use crate::model::CivilizationKind;
 use crate::model::DistrictKind;
 use crate::model::ImprovementKind;
+#[cfg(test)]
+use crate::model::LeaderKind;
+#[cfg(test)]
+use crate::model::PlayerCivilization;
 pub mod construction;
 pub(crate) mod district_adjacency;
 pub mod housing;
@@ -5269,18 +5275,21 @@ mod tests {
         let iron = rules.resources.get_mut(ResourceKind::Iron).unwrap();
         iron.yields.science = 300;
         iron.reveal_technology = Some("bronze_working".into());
-        rules.civilizations.get_mut("rome").unwrap().abilities.push(
-            civilization::Ability::TerrainYields {
+        rules
+            .civilizations
+            .get_mut(CivilizationKind::Rome)
+            .unwrap()
+            .abilities
+            .push(civilization::Ability::TerrainYields {
                 terrain: Terrain::Tundra,
                 yields: Yields {
                     gold: 75,
                     ..Yields::ZERO
                 },
-            },
-        );
+            });
         rules
             .leaders
-            .get_mut("trajan")
+            .get_mut(LeaderKind::Trajan)
             .unwrap()
             .abilities
             .push(civilization::Ability::Rule(
@@ -5301,8 +5310,8 @@ mod tests {
         game.systems.environment.hazards.clear();
         let actor = game.active_player;
         let player = game.players.get_mut(actor).unwrap();
-        player.civilization = "rome".into();
-        player.leader = "trajan".into();
+        player.civilization = Some(PlayerCivilization::Major(CivilizationKind::Rome));
+        player.leader = Some(LeaderKind::Trajan);
         player.technologies.remove("bronze_working");
 
         let (center, plot, line) = (PlotId(0), PlotId(1), PlotId(2));
@@ -5611,7 +5620,8 @@ mod tests {
         game.board = Board::new(16, 8, false, Plot::default());
         let owner = game.active_player;
         let rival = game.players.ids().find(|&id| id != owner).unwrap();
-        game.players.get_mut(owner).unwrap().civilization = "rome".into();
+        game.players.get_mut(owner).unwrap().civilization =
+            Some(PlayerCivilization::Major(CivilizationKind::Rome));
         let add_city = |game: &mut Game, owner, plot| {
             let city = game.cities.insert(City {
                 owner,

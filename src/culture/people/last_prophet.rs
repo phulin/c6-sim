@@ -1,5 +1,9 @@
 use super::*;
 use crate::civilization::traits::{self, Trait};
+#[cfg(test)]
+use crate::model::CivilizationKind;
+#[cfg(test)]
+use crate::model::LeaderKind;
 
 #[cfg(test)]
 use crate::culture::roster::stock_timeline_definitions;
@@ -205,12 +209,12 @@ mod tests {
             },
             &[
                 crate::civilization::CivilizationSelection {
-                    civilization: "america".into(),
-                    leader: "teddy_roosevelt".into(),
+                    civilization: CivilizationKind::America,
+                    leader: LeaderKind::TeddyRoosevelt,
                 },
                 crate::civilization::CivilizationSelection {
-                    civilization: "arabia".into(),
-                    leader: "saladin".into(),
+                    civilization: CivilizationKind::Arabia,
+                    leader: LeaderKind::Saladin,
                 },
             ],
         )

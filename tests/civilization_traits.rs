@@ -1,7 +1,10 @@
 //! Synthetic public-rules scenarios: these establish simulator behavior, not native parity.
 use c6_sim::model::BuildingKind;
+use c6_sim::model::CivilizationKind;
 use c6_sim::model::DistrictKind;
 use c6_sim::model::ImprovementKind;
+use c6_sim::model::LeaderKind;
+use c6_sim::model::PlayerCivilization;
 
 use c6_sim::{
     civilization::{self, traits},
@@ -13,11 +16,11 @@ use c6_sim::{
     setup::{self, GameConfig},
 };
 
-fn fixture(civ: &str, leader: &str) -> (Ruleset, Game, PlayerId, CityId) {
+fn fixture(civ: CivilizationKind, leader: LeaderKind) -> (Ruleset, Game, PlayerId, CityId) {
     let rules = Ruleset::stock();
     let roster = vec![civilization::CivilizationSelection {
-        civilization: civ.into(),
-        leader: leader.into(),
+        civilization: civ,
+        leader: leader,
     }];
     let mut game = setup::new_game_with_roster(
         &rules,
@@ -90,7 +93,7 @@ fn district(g: &mut Game, city: CityId, plot: PlotId, kind: DistrictKind) -> Dis
 }
 #[test]
 fn seowon_observatory_hansa_and_acropolis_override_their_actual_context() {
-    let (rules, mut g, p, c) = fixture("korea", "seondeok");
+    let (rules, mut g, p, c) = fixture(CivilizationKind::Korea, LeaderKind::Seondeok);
     let plot = g.board.neighbors(g.cities.get(c).unwrap().plot)[0];
     district(&mut g, c, plot, DistrictKind::Seowon);
     assert_eq!(
@@ -108,7 +111,8 @@ fn seowon_observatory_hansa_and_acropolis_override_their_actual_context() {
         query::district_adjacency(&rules, &g, plot, DistrictKind::Seowon).science,
         300
     );
-    g.players.get_mut(p).unwrap().civilization = "maya".into();
+    g.players.get_mut(p).unwrap().civilization =
+        Some(PlayerCivilization::Major(CivilizationKind::Maya));
     g.board.get_mut(free).unwrap().terrain = Terrain::Grassland;
     g.board.get_mut(free).unwrap().improvement = Some(Improvement {
         kind: ImprovementKind::Plantation,
@@ -129,12 +133,14 @@ fn seowon_observatory_hansa_and_acropolis_override_their_actual_context() {
         query::district_adjacency(&rules, &g, plot, DistrictKind::Observatory).science,
         50
     );
-    g.players.get_mut(p).unwrap().civilization = "greece".into();
+    g.players.get_mut(p).unwrap().civilization =
+        Some(PlayerCivilization::Major(CivilizationKind::Greece));
     assert_eq!(
         query::district_adjacency(&rules, &g, plot, DistrictKind::Acropolis).culture,
         200
     );
-    g.players.get_mut(p).unwrap().civilization = "germany".into();
+    g.players.get_mut(p).unwrap().civilization =
+        Some(PlayerCivilization::Major(CivilizationKind::Germany));
     district(&mut g, c, free, DistrictKind::CommercialHub);
     assert_eq!(
         query::district_adjacency(&rules, &g, plot, DistrictKind::Hansa).production,
@@ -145,7 +151,8 @@ fn seowon_observatory_hansa_and_acropolis_override_their_actual_context() {
 fn city_and_district_yields_combine_civilization_and_leader_traits() {
     use civilization::{Ability, traits::Trait};
 
-    let (mut rules, mut g, owner, city) = fixture("japan", "hojo_tokimune");
+    let (mut rules, mut g, owner, city) =
+        fixture(CivilizationKind::Japan, LeaderKind::HojoTokimune);
     let center = g.cities.get(city).unwrap().plot;
     let neighbors = g.board.neighbors(center);
     g.board.get_mut(neighbors[0]).unwrap().terrain = Terrain::Desert;
@@ -160,13 +167,13 @@ fn city_and_district_yields_combine_civilization_and_leader_traits() {
 
     rules
         .civilizations
-        .get_mut("japan")
+        .get_mut(CivilizationKind::Japan)
         .unwrap()
         .abilities
         .push(Ability::Rule(Trait::SongsOfJeli));
     rules
         .leaders
-        .get_mut("hojo_tokimune")
+        .get_mut(LeaderKind::HojoTokimune)
         .unwrap()
         .abilities
         .push(Ability::Rule(Trait::IxMutalAjaw));
@@ -182,7 +189,7 @@ fn city_and_district_yields_combine_civilization_and_leader_traits() {
     assert_eq!(faith, 100);
     rules
         .leaders
-        .get_mut("hojo_tokimune")
+        .get_mut(LeaderKind::HojoTokimune)
         .unwrap()
         .abilities
         .push(Ability::Rule(Trait::MonasteriesKing));
@@ -194,7 +201,7 @@ fn city_and_district_yields_combine_civilization_and_leader_traits() {
 
 #[test]
 fn mali_production_desert_and_mine_effects_are_conditional() {
-    let (mut rules, mut g, p, c) = fixture("mali", "mansa_musa");
+    let (mut rules, mut g, p, c) = fixture(CivilizationKind::Mali, LeaderKind::MansaMusa);
     let plot = g.board.neighbors(g.cities.get(c).unwrap().plot)[0];
     g.board.get_mut(plot).unwrap().terrain = Terrain::Desert;
     g.board.get_mut(plot).unwrap().hills = true;
@@ -225,7 +232,7 @@ fn mali_production_desert_and_mine_effects_are_conditional() {
     let rate = unit_production_breakdown(&rules, &g, c, "warrior", unit_base).unwrap();
     assert_eq!((rate.percent, rate.amount), (-30, unit_base));
     assert!(rate.contributions.iter().any(|contribution| {
-        contribution.source == ProductionRuleSource::Civilization("mali".into())
+        contribution.source == ProductionRuleSource::Civilization(CivilizationKind::Mali)
             && contribution.percent == -30
     }));
     assert_eq!(
@@ -241,19 +248,21 @@ fn mali_production_desert_and_mine_effects_are_conditional() {
         ),
         0
     );
-    g.players.get_mut(p).unwrap().civilization = "rome".into();
+    g.players.get_mut(p).unwrap().civilization =
+        Some(PlayerCivilization::Major(CivilizationKind::Rome));
     let other = query::tile_yields(&rules, &g, plot);
     assert_eq!(mali.production - other.production, -100);
     assert_eq!(mali.gold - other.gold, 400);
 }
 #[test]
 fn mountain_working_and_maori_civic_scaling_are_actual_tile_queries() {
-    let (rules, mut g, p, c) = fixture("inca", "pachacuti");
+    let (rules, mut g, p, c) = fixture(CivilizationKind::Inca, LeaderKind::Pachacuti);
     let plot = g.board.neighbors(g.cities.get(c).unwrap().plot)[0];
     g.board.get_mut(plot).unwrap().terrain = Terrain::Mountain;
     assert!(query::workable_plots_with_rules(&rules, &g, c).contains(&plot));
     assert_eq!(query::tile_yields(&rules, &g, plot).production, 200);
-    g.players.get_mut(p).unwrap().civilization = "maori".into();
+    g.players.get_mut(p).unwrap().civilization =
+        Some(PlayerCivilization::Major(CivilizationKind::Maori));
     assert!(!query::workable_plots_with_rules(&rules, &g, c).contains(&plot));
     let tile = g.board.get_mut(plot).unwrap();
     tile.terrain = Terrain::Grassland;
@@ -276,7 +285,7 @@ fn mountain_working_and_maori_civic_scaling_are_actual_tile_queries() {
 }
 #[test]
 fn maya_freshwater_cancellation_and_capital_distance_boundaries() {
-    let (rules, mut g, _p, c) = fixture("maya", "lady_six_sky");
+    let (rules, mut g, _p, c) = fixture(CivilizationKind::Maya, LeaderKind::LadySixSky);
     let center = g.cities.get(c).unwrap().plot;
     let dry = query::housing(&rules, &g, c);
     g.board.get_mut(center).unwrap().river = true;
@@ -297,7 +306,7 @@ fn maya_freshwater_cancellation_and_capital_distance_boundaries() {
 }
 #[test]
 fn age_of_steam_counts_completed_industrial_buildings_and_only_their_city() {
-    let (rules, mut g, p, c) = fixture("england", "victoria_steam");
+    let (rules, mut g, p, c) = fixture(CivilizationKind::England, LeaderKind::VictoriaSteam);
     let plot = g.board.neighbors(g.cities.get(c).unwrap().plot)[0];
     let d = district(&mut g, c, plot, DistrictKind::IndustrialZone);
     g.districts
@@ -323,7 +332,7 @@ fn age_of_steam_counts_completed_industrial_buildings_and_only_their_city() {
         traits::city_yield_percent_by_type(&rules, &g, c).production,
         0
     );
-    g.players.get_mut(p).unwrap().leader = "victoria".into();
+    g.players.get_mut(p).unwrap().leader = Some(LeaderKind::Victoria);
     assert_eq!(
         traits::city_yield_percent_by_type(&rules, &g, c).production,
         0
@@ -331,7 +340,7 @@ fn age_of_steam_counts_completed_industrial_buildings_and_only_their_city() {
 }
 #[test]
 fn peter_trade_catchup_counts_progress_not_disjoint_tech_branches() {
-    let (rules, mut g, p, c) = fixture("russia", "peter");
+    let (rules, mut g, p, c) = fixture(CivilizationKind::Russia, LeaderKind::Peter);
     let other = g.players.insert(Player {
         technologies: ["a".into(), "b".into(), "c".into()].into_iter().collect(),
         ..Player::default()
@@ -355,7 +364,7 @@ fn peter_trade_catchup_counts_progress_not_disjoint_tech_branches() {
 
 #[test]
 fn chemamull_appeal_placement_rounding_and_flight_are_real_yields() {
-    let (rules, mut g, p, c) = fixture("mapuche", "lautaro");
+    let (rules, mut g, p, c) = fixture(CivilizationKind::Mapuche, LeaderKind::Lautaro);
     let plot = g.board.neighbors(g.cities.get(c).unwrap().plot)[0];
     g.board.get_mut(plot).unwrap().appeal = 3;
     assert!(traits::validate_improvement(&rules, &g, p, plot, ImprovementKind::Chemamull).is_err());
@@ -385,7 +394,7 @@ fn chemamull_appeal_placement_rounding_and_flight_are_real_yields() {
 }
 #[test]
 fn open_air_museum_terrain_diversity_loyalty_and_one_per_city() {
-    let (rules, mut g, p, c) = fixture("sweden", "kristina");
+    let (rules, mut g, p, c) = fixture(CivilizationKind::Sweden, LeaderKind::Kristina);
     let plot = g.board.neighbors(g.cities.get(c).unwrap().plot)[0];
     assert!(
         traits::validate_improvement(&rules, &g, p, plot, ImprovementKind::OpenAirMuseum).is_ok()

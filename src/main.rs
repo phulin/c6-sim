@@ -3,7 +3,7 @@ use c6_sim::{
     content::stock_ruleset,
     engine::Simulator,
     ids::PlayerId,
-    model::{VictoryConditions, VictoryKind},
+    model::{CivilizationKind, LeaderKind, VictoryConditions, VictoryKind},
     policy::{ArenaSummary, run_self_play, run_self_play_with_action_budget},
     setup::{GameConfig, TurnLimitMode, new_game, new_game_with_roster},
 };
@@ -461,10 +461,15 @@ fn selected_roster(
     }
     let mut roster = Vec::new();
     for i in 0..count {
+        let requested_leader = args
+            .leaders
+            .as_ref()
+            .map(|keys| keys[i].parse::<LeaderKind>())
+            .transpose()?;
         let civilization = if let Some(keys) = &args.civilizations {
-            keys[i].clone()
+            keys[i].parse::<CivilizationKind>()?
         } else {
-            let leader = &args.leaders.as_ref().unwrap()[i];
+            let leader = requested_leader.unwrap();
             rules
                 .leaders
                 .get(leader)
@@ -476,12 +481,11 @@ fn selected_roster(
         };
         let definition = rules
             .civilizations
-            .get(&civilization)
+            .get(civilization)
             .ok_or_else(|| format!("unknown civilization {civilization}"))?;
-        let leader = args
-            .leaders
-            .as_ref()
-            .map_or_else(|| definition.default_leader.clone(), |keys| keys[i].clone());
+        let leader = requested_leader
+            .or(definition.default_leader)
+            .ok_or_else(|| format!("missing default leader for {civilization}"))?;
         let selection = CivilizationSelection {
             civilization,
             leader,
@@ -514,11 +518,11 @@ fn run() -> Result<(), String> {
             "Approximate catalog: registered identities and partial abilities; registration and declared entry counts do not establish execution coverage; no complete official-rules claim."
         );
         if args.list_civilizations {
-            for (key, def) in &rules.civilizations {
+            for (key, def) in rules.civilizations.iter() {
                 println!(
                     "{key}: {} | default leader={} | status={} | declared ability/modifier entries={} | unsupported={}",
                     def.name,
-                    def.default_leader,
+                    def.default_leader.map_or("", LeaderKind::as_str),
                     if def.abilities.is_empty() && def.modifiers.is_empty() {
                         "registered identity"
                     } else {
@@ -530,11 +534,15 @@ fn run() -> Result<(), String> {
             }
         }
         if args.list_leaders {
-            for (key, def) in &rules.leaders {
+            for (key, def) in rules.leaders.iter() {
                 println!(
                     "{key}: {} | civilizations={} | status={} | declared ability/modifier entries={} | unsupported={}",
                     def.name,
-                    def.civilizations.join(","),
+                    def.civilizations
+                        .iter()
+                        .map(|kind| kind.as_str())
+                        .collect::<Vec<_>>()
+                        .join(","),
                     if def.abilities.is_empty() && def.modifiers.is_empty() {
                         "registered identity"
                     } else {

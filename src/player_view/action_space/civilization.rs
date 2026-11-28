@@ -39,6 +39,7 @@ pub(super) fn add(view: &PlayerView<'_>, out: &mut ActionSpace) {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::model::{CivilizationKind, LeaderKind};
     use crate::{
         MovementPoints,
         civilization::{
@@ -61,12 +62,12 @@ mod tests {
             },
             &[
                 CivilizationSelection {
-                    civilization: "gran_colombia".into(),
-                    leader: "simon_bolivar".into(),
+                    civilization: CivilizationKind::GranColombia,
+                    leader: LeaderKind::SimonBolivar,
                 },
                 CivilizationSelection {
-                    civilization: "rome".into(),
-                    leader: "trajan".into(),
+                    civilization: CivilizationKind::Rome,
+                    leader: LeaderKind::Trajan,
                 },
             ],
         )

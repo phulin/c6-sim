@@ -1,4 +1,6 @@
 use super::*;
+use crate::model::CivilizationKind;
+use crate::model::LeaderKind;
 use crate::{
     Simulator,
     civilization::CivilizationSelection,
@@ -59,12 +61,12 @@ fn secret(agenda: HiddenAgenda) -> HiddenAgendaAssignment {
 fn setup(rules: &Ruleset, config: GameConfig) -> Game {
     let roster = [
         CivilizationSelection {
-            civilization: "america".into(),
-            leader: "teddy_roosevelt".into(),
+            civilization: CivilizationKind::America,
+            leader: LeaderKind::TeddyRoosevelt,
         },
         CivilizationSelection {
-            civilization: "japan".into(),
-            leader: "hojo_tokimune".into(),
+            civilization: CivilizationKind::Japan,
+            leader: LeaderKind::HojoTokimune,
         },
     ];
     new_game_with_roster(rules, config, &roster).unwrap()
@@ -109,13 +111,13 @@ fn ancient_setup_samples_majors_after_first_impressions() {
 #[test]
 fn preferences_weight_in_place_without_an_extra_roll() {
     for (leader, preferred, bound) in [
-        ("peter", Sycophant, 21),
-        ("catherine_de_medici", Gossip, 22),
-        ("gandhi", Populous, 23),
-        ("ludwig_ii", WonderAdvocate, 28),
-        ("jayavarman_vii", Sympathizer, 21),
+        (LeaderKind::Peter, Sycophant, 21),
+        (LeaderKind::CatherineDeMedici, Gossip, 22),
+        (LeaderKind::Gandhi, Populous, 23),
+        (LeaderKind::LudwigIi, WonderAdvocate, 28),
+        (LeaderKind::JayavarmanVii, Sympathizer, 21),
     ] {
-        let weights = weights(ANCIENT_POOL, preferences(leader));
+        let weights = weights(ANCIENT_POOL, preferences(Some(leader)));
         assert_eq!(weights.iter().sum::<u32>(), bound);
         for (agenda, weight) in ANCIENT_POOL.iter().copied().zip(weights) {
             assert_eq!(weight, if agenda == preferred { bound - 19 } else { 1 });
@@ -123,10 +125,13 @@ fn preferences_weight_in_place_without_an_extra_roll() {
     }
 
     assert_eq!(
-        weights(NATIONALISM_POOL, preferences("rough_rider_teddy")),
+        weights(
+            NATIONALISM_POOL,
+            preferences(Some(LeaderKind::RoughRiderTeddy))
+        ),
         [1; 29]
     );
-    let later_gandhi = weights(NATIONALISM_POOL, preferences("gandhi"));
+    let later_gandhi = weights(NATIONALISM_POOL, preferences(Some(LeaderKind::Gandhi)));
     assert_eq!(later_gandhi.iter().sum::<u32>(), 270);
     assert_eq!(
         NATIONALISM_POOL
@@ -139,12 +144,12 @@ fn preferences_weight_in_place_without_an_extra_roll() {
     );
 
     let mut rng = Rng::stock_gameplay(593_443_712);
-    let weights = weights(ANCIENT_POOL, preferences("gandhi"));
+    let weights = weights(ANCIENT_POOL, preferences(Some(LeaderKind::Gandhi)));
     assert_eq!(select_ancient(&mut rng, &weights, &[]), Some(Populous));
     assert_eq!(rng.state, 2_561_508_793);
     assert_eq!(weights[11], 4);
     assert_eq!(
-        super::weights(ANCIENT_POOL, preferences("teddy_roosevelt")),
+        super::weights(ANCIENT_POOL, preferences(Some(LeaderKind::TeddyRoosevelt))),
         [1; 20]
     );
 }
@@ -152,7 +157,7 @@ fn preferences_weight_in_place_without_an_extra_roll() {
 #[test]
 fn exclusivity_rejects_after_drawing_and_falls_back_in_pool_order() {
     let mut rng = Rng::stock_gameplay(2);
-    let hojo = historical_agenda("hojo_tokimune").unwrap();
+    let hojo = historical_agenda(LeaderKind::HojoTokimune);
     assert_eq!(
         select_ancient(&mut rng, &[1; 20], hojo.exclusions()),
         Some(FunLoving)
@@ -160,11 +165,14 @@ fn exclusivity_rejects_after_drawing_and_falls_back_in_pool_order() {
     assert_eq!(rng.state, 1_495_354_192);
 
     let mut rng = Rng::stock_gameplay(3);
-    let catherine = historical_agenda("catherine_de_medici").unwrap();
+    let catherine = historical_agenda(LeaderKind::CatherineDeMedici);
     assert_eq!(
         select_ancient(
             &mut rng,
-            &weights(ANCIENT_POOL, preferences("catherine_de_medici")),
+            &weights(
+                ANCIENT_POOL,
+                preferences(Some(LeaderKind::CatherineDeMedici))
+            ),
             catherine.exclusions(),
         ),
         Some(Devout)
@@ -173,7 +181,7 @@ fn exclusivity_rejects_after_drawing_and_falls_back_in_pool_order() {
 
     // Five consecutive City-State Protector tickets leave Frederick with Civilized.
     let mut rng = Rng::stock_gameplay(2_711_817);
-    let frederick = historical_agenda("frederick_barbarossa").unwrap();
+    let frederick = historical_agenda(LeaderKind::FrederickBarbarossa);
     assert_eq!(
         select_ancient(&mut rng, &[1; 20], frederick.exclusions()),
         Some(Civilized)
@@ -207,10 +215,10 @@ fn assignment_skips_non_majors_and_does_not_cap_duplicates() {
     let third_major = game.players.insert(Player {
         alive: true,
         kind: PlayerKind::Major,
-        leader: "hojo_tokimune".into(),
+        leader: Some(LeaderKind::HojoTokimune),
         ..Player::default()
     });
-    game.players.get_mut(TEDDY).unwrap().leader = "hojo_tokimune".into();
+    game.players.get_mut(TEDDY).unwrap().leader = Some(LeaderKind::HojoTokimune);
     game.systems.diplomacy.hidden_agendas.clear();
     game.rng.gameplay = Rng::stock_gameplay(2_422);
     initialize(&mut game);
@@ -245,7 +253,10 @@ fn disclosure_requires_contact_and_directional_open_access() {
         .unwrap()
         .diplomatic_agendas(TEDDY)
         .unwrap();
-    assert_eq!(own.historical, historical_agenda("teddy_roosevelt"));
+    assert_eq!(
+        own.historical,
+        Some(historical_agenda(LeaderKind::TeddyRoosevelt))
+    );
     assert_eq!(own.hidden, vec![open(Populous)]);
     assert_eq!(
         PlayerView::new(&rules, &game)
@@ -265,7 +276,7 @@ fn disclosure_requires_contact_and_directional_open_access() {
     assert_eq!(
         view.diplomatic_agendas(HOJO),
         Some(LeaderAgendas {
-            historical: historical_agenda("hojo_tokimune"),
+            historical: Some(historical_agenda(LeaderKind::HojoTokimune)),
             hidden: Vec::new(),
         })
     );
@@ -405,7 +416,7 @@ fn nationalism_prefilters_caps_and_obsolete_religion_before_weighting() {
         .copied()
         .filter(|&agenda| available_in_nationalism_pool(&game, agenda))
         .collect();
-    let weight = weights(&pool, preferences("gandhi"));
+    let weight = weights(&pool, preferences(Some(LeaderKind::Gandhi)));
     let populous = pool.iter().position(|&agenda| agenda == Populous).unwrap();
     assert_eq!(weight[populous], 6);
 
@@ -552,7 +563,7 @@ fn snapshot_preserves_assignment_and_legacy_snapshots_do_not_reroll() {
     assert_eq!(
         legacy.player_view().unwrap().diplomatic_agendas(TEDDY),
         Some(LeaderAgendas {
-            historical: historical_agenda("teddy_roosevelt"),
+            historical: Some(historical_agenda(LeaderKind::TeddyRoosevelt)),
             hidden: Vec::new(),
         })
     );
@@ -562,7 +573,7 @@ fn snapshot_preserves_assignment_and_legacy_snapshots_do_not_reroll() {
 fn catalog_identifies_every_stock_leader() {
     for leader in Ruleset::stock().leaders.keys() {
         assert!(
-            historical_agenda(leader).is_some(),
+            !historical_agenda(leader).name().is_empty(),
             "missing agenda for {leader}"
         );
     }

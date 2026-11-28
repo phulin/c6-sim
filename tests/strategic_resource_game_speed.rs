@@ -1,6 +1,7 @@
 use c6_sim::model::ResourceKind;
 use c6_sim::diplomacy::{GovernorKind, Promotion};
 use c6_sim::model::BuildingKind;
+use c6_sim::model::CivilizationKind;
 use c6_sim::model::ImprovementKind;
 use c6_sim::model::{DistrictKind, WonderKind};
 #[path = "support/policy_configuration.rs"]
@@ -51,9 +52,9 @@ fn fixture(speed: GameSpeed) -> (Simulator, PlayerId, CityId) {
             game_speed: speed,
             ..Default::default()
         },
-        &["america", "egypt"].map(|key| CivilizationSelection {
-            civilization: key.into(),
-            leader: rules.civilizations[key].default_leader.clone(),
+        &[CivilizationKind::America, CivilizationKind::Egypt].map(|key| CivilizationSelection {
+            civilization: key,
+            leader: rules.civilizations[key].default_leader.unwrap(),
         }),
     )
     .unwrap();

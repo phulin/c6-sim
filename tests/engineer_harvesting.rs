@@ -2,8 +2,11 @@
 use c6_sim::model::ResourceKind;
 use crate::adjacent_worker::adjacent_worker;
 use c6_sim::model::BuildingKind;
+use c6_sim::model::CivilizationKind;
 use c6_sim::model::DistrictKind;
 use c6_sim::model::ImprovementKind;
+use c6_sim::model::LeaderKind;
+use c6_sim::model::PlayerCivilization;
 use c6_sim::{
     MovementPoints, Simulator, city_economy,
     engine::{Command, Currency, complete_city_production, grant_building},
@@ -189,8 +192,8 @@ fn builder_harvest_gates_match_observed_choices_and_rejections_are_atomic() {
             }
             10 => {
                 let p = sim.game.players.get_mut(actor).unwrap();
-                p.civilization = "maori".into();
-                p.leader = "kupe".into();
+                p.civilization = Some(PlayerCivilization::Major(CivilizationKind::Maori));
+                p.leader = Some(LeaderKind::Kupe);
             }
             11 => {
                 let mut rules = (*sim.rules).clone();

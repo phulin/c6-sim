@@ -1,8 +1,10 @@
 //! Ownership normalization is an approximate public-prose profile, not native parity.
 use c6_sim::diplomacy::GovernorKind;
 use c6_sim::model::BuildingKind;
+use c6_sim::model::CivilizationKind;
 use c6_sim::model::DistrictKind;
 use c6_sim::model::ImprovementKind;
+use c6_sim::model::PlayerCivilization;
 use c6_sim::model::ResourceKind;
 #[path = "support/policy_configuration.rs"]
 mod configuration_fixture;
@@ -23,7 +25,11 @@ use c6_sim::{
 use std::sync::Arc;
 const OLD: PlayerId = PlayerId(0);
 const NEW: PlayerId = PlayerId(1);
-fn fixture(old: &str, new: &str, kind: DistrictKind) -> (Ruleset, Game, CityId, DistrictId) {
+fn fixture(
+    old: CivilizationKind,
+    new: CivilizationKind,
+    kind: DistrictKind,
+) -> (Ruleset, Game, CityId, DistrictId) {
     let r = Ruleset::stock();
     let mut g = setup::new_game(
         &r,
@@ -52,8 +58,9 @@ fn fixture(old: &str, new: &str, kind: DistrictKind) -> (Ruleset, Game, CityId, 
     g.systems.geography = Default::default();
     for (id, p) in g.players.iter_mut() {
         if p.kind == PlayerKind::Major {
-            p.civilization = if id == OLD { old } else { new }.into();
-            p.leader = (&r.civilizations[p.civilization.as_str()].default_leader).into();
+            let civilization = if id == OLD { old } else { new };
+            p.civilization = Some(PlayerCivilization::Major(civilization));
+            p.leader = r.civilizations[civilization].default_leader;
             p.met.insert(if id == OLD { NEW } else { OLD });
         }
         p.units.clear();
@@ -90,8 +97,8 @@ fn free_cities(game: &Game) -> PlayerId {
         .0
 }
 fn configured_transfer_fixture(
-    old: &str,
-    new: &str,
+    old: CivilizationKind,
+    new: CivilizationKind,
     kind: DistrictKind,
 ) -> (Ruleset, Game, CityId, DistrictId) {
     let (mut rules, mut game, city, district) = fixture(old, new, kind);
@@ -160,7 +167,11 @@ fn bank(g: &mut Game, city: CityId, item: Production, invested: i32) {
 }
 #[test]
 fn foreign_unique_to_different_unique_removes_site_and_old_production() {
-    let (r, mut g, city, d) = configured_transfer_fixture("vietnam", "zulu", DistrictKind::Thanh);
+    let (r, mut g, city, d) = configured_transfer_fixture(
+        CivilizationKind::Vietnam,
+        CivilizationKind::Zulu,
+        DistrictKind::Thanh,
+    );
     g.districts
         .get_mut(d)
         .unwrap()
@@ -192,8 +203,11 @@ fn foreign_unique_to_different_unique_removes_site_and_old_production() {
 #[test]
 fn invalid_graph_and_installed_inventory_collisions_reject_without_mutation() {
     for scenario in 0..3 {
-        let (mut r, mut g, city, d) =
-            configured_transfer_fixture("mongolia", "rome", DistrictKind::Encampment);
+        let (mut r, mut g, city, d) = configured_transfer_fixture(
+            CivilizationKind::Mongolia,
+            CivilizationKind::Rome,
+            DistrictKind::Encampment,
+        );
         match scenario {
             0 => {
                 r.unique_content
@@ -223,7 +237,7 @@ fn invalid_graph_and_installed_inventory_collisions_reject_without_mutation() {
                     BuildingKind::Armory,
                     c6_sim::civilization::UniqueBuilding {
                         constructible: true,
-                        civilization: Some("rome".into()),
+                        civilization: Some(CivilizationKind::Rome),
                         leader: None,
                         replaces: Some(BuildingKind::Stable),
                     },
@@ -232,7 +246,7 @@ fn invalid_graph_and_installed_inventory_collisions_reject_without_mutation() {
                     BuildingKind::Stable,
                     c6_sim::civilization::UniqueBuilding {
                         constructible: true,
-                        civilization: Some("rome".into()),
+                        civilization: Some(CivilizationKind::Rome),
                         leader: None,
                         replaces: None,
                     },
@@ -263,8 +277,11 @@ fn invalid_graph_and_installed_inventory_collisions_reject_without_mutation() {
 #[test]
 fn actual_combat_keep_and_liberation_normalize_each_owner_without_completion_rewards() {
     for disposition in [CaptureDisposition::Keep, CaptureDisposition::Liberate] {
-        let (mut r, mut g, city, d) =
-            configured_transfer_fixture("greece", "rome", DistrictKind::Acropolis);
+        let (mut r, mut g, city, d) = configured_transfer_fixture(
+            CivilizationKind::Greece,
+            CivilizationKind::Rome,
+            DistrictKind::Acropolis,
+        );
         crate::disable_domination(&mut g);
         g.active_player = NEW;
         let state = g.cities.get_mut(city).unwrap();
@@ -349,7 +366,11 @@ fn actual_combat_keep_and_liberation_normalize_each_owner_without_completion_rew
 
 #[test]
 fn custom_unique_removal_uses_existing_work_tombstones_and_cleanup() {
-    let (mut r, mut g, city, district) = fixture("greece", "rome", DistrictKind::Acropolis);
+    let (mut r, mut g, city, district) = fixture(
+        CivilizationKind::Greece,
+        CivilizationKind::Rome,
+        DistrictKind::Acropolis,
+    );
     r.districts.insert(
         DistrictKind::Aerodrome,
         r.districts[DistrictKind::TheaterSquare].clone(),
@@ -358,7 +379,7 @@ fn custom_unique_removal_uses_existing_work_tombstones_and_cleanup() {
         DistrictKind::Aerodrome,
         UniqueDistrict {
             constructible: true,
-            civilization: Some("rome".into()),
+            civilization: Some(CivilizationKind::Rome),
             leader: None,
             replaces: Some(DistrictKind::TheaterSquare),
         },
@@ -411,8 +432,11 @@ fn custom_unique_removal_uses_existing_work_tombstones_and_cleanup() {
 }
 #[test]
 fn nested_owned_aliases_select_the_leaf_without_destroying_the_ancestor_site() {
-    let (mut rules, mut game, city, district) =
-        configured_transfer_fixture("england", "england", DistrictKind::RoyalNavyDockyard);
+    let (mut rules, mut game, city, district) = configured_transfer_fixture(
+        CivilizationKind::England,
+        CivilizationKind::England,
+        DistrictKind::RoyalNavyDockyard,
+    );
     for (key, parent) in [
         (DistrictKind::Aerodrome, DistrictKind::RoyalNavyDockyard),
         (DistrictKind::Aqueduct, DistrictKind::Aerodrome),
@@ -422,7 +446,7 @@ fn nested_owned_aliases_select_the_leaf_without_destroying_the_ancestor_site() {
             key,
             UniqueDistrict {
                 constructible: true,
-                civilization: Some("england".into()),
+                civilization: Some(CivilizationKind::England),
                 leader: None,
                 replaces: Some(parent),
             },
@@ -451,8 +475,11 @@ fn nested_owned_aliases_select_the_leaf_without_destroying_the_ancestor_site() {
             .investments
             .is_empty()
     );
-    let (mut rules, mut game, city, district) =
-        configured_transfer_fixture("rome", "rome", DistrictKind::Encampment);
+    let (mut rules, mut game, city, district) = configured_transfer_fixture(
+        CivilizationKind::Rome,
+        CivilizationKind::Rome,
+        DistrictKind::Encampment,
+    );
     for (key, parent) in [
         (BuildingKind::Armory, BuildingKind::Stable),
         (BuildingKind::MilitaryAcademy, BuildingKind::Armory),
@@ -464,7 +491,7 @@ fn nested_owned_aliases_select_the_leaf_without_destroying_the_ancestor_site() {
             key.into(),
             c6_sim::civilization::UniqueBuilding {
                 constructible: true,
-                civilization: Some("rome".into()),
+                civilization: Some(CivilizationKind::Rome),
                 leader: None,
                 replaces: Some(parent.into()),
             },
@@ -524,7 +551,13 @@ fn inherited_improvement(
 #[test]
 fn resolving_raze_removes_only_stock_improvements_assigned_to_the_destroyed_city() {
     {
-        let (mut rules, mut game, city, _) = { fixture("rome", "rome", DistrictKind::Encampment) };
+        let (mut rules, mut game, city, _) = {
+            fixture(
+                CivilizationKind::Rome,
+                CivilizationKind::Rome,
+                DistrictKind::Encampment,
+            )
+        };
         let [mine, mill, nearby_center, nearby_farm] = [53, 67, 62, 64].map(PlotId);
         let nearby = add_city(&mut game, NEW, nearby_center);
         let center = game.cities.get(city).unwrap().plot;
@@ -660,7 +693,11 @@ fn resolving_raze_removes_only_stock_improvements_assigned_to_the_destroyed_city
 
 #[test]
 fn stock_combat_recreates_owned_improvements_before_restoring_damage() {
-    let (mut rules, mut game, city, _) = fixture("inca", "rome", DistrictKind::Encampment);
+    let (mut rules, mut game, city, _) = fixture(
+        CivilizationKind::Inca,
+        CivilizationKind::Rome,
+        DistrictKind::Encampment,
+    );
     let [
         farm,
         mine,
@@ -807,7 +844,11 @@ fn stock_combat_recreates_owned_improvements_before_restoring_damage() {
 
 #[test]
 fn stock_transfer_uses_improvement_allowance_from_another_recipient_city() {
-    let (rules, mut game, city, _) = fixture("rome", "rome", DistrictKind::Encampment);
+    let (rules, mut game, city, _) = fixture(
+        CivilizationKind::Rome,
+        CivilizationKind::Rome,
+        DistrictKind::Encampment,
+    );
     let other = game.players.get(NEW).unwrap().capital.unwrap();
     let [fishery, park] = [67, 68].map(PlotId);
     inherited_improvement(&mut game, city, fishery, ImprovementKind::Fishery, false);

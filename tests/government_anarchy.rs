@@ -1,4 +1,6 @@
 //! Government return, Anarchy settlement, and snapshot compatibility.
+use c6_sim::model::CivilizationKind;
+use c6_sim::model::PlayerCivilization;
 use c6_sim::model::ResourceKind;
 use c6_sim::{
     Command, Simulator, engine,
@@ -222,7 +224,8 @@ fn maintenance_strategic_upkeep_and_stored_investments_survive() {
 fn founding_fathers_favor_uses_effective_slots_during_anarchy() {
     let (mut s, _) = fixture();
     let actor = PlayerId(0);
-    s.game.players.get_mut(actor).unwrap().civilization = "america".into();
+    s.game.players.get_mut(actor).unwrap().civilization =
+        Some(PlayerCivilization::Major(CivilizationKind::America));
     let mut rules = (*s.rules).clone();
     rules
         .governments

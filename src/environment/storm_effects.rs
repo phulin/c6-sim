@@ -1,8 +1,10 @@
 //! Stock scheduled storm plot effects, in authored row order.
 use super::{DisasterKind, DisasterOccurrence, HazardMetadata, refresh_city_free_power};
 use crate::model::BuildingKind;
+use crate::model::CivilizationKind;
 use crate::model::DistrictKind;
 use crate::model::ImprovementKind;
+use crate::model::LeaderKind;
 use crate::{
     ids::{CityId, DistrictId, PlayerId, PlotId, UnitId},
     model::{District, Game, Unit},
@@ -528,8 +530,8 @@ fn pillage_storm_building(district: &mut District, key: BuildingKind) -> bool {
 
 fn storm_immune(game: &Game, kind: DisasterKind, player: PlayerId) -> bool {
     game.players.get(player).is_some_and(|p| match kind {
-        DisasterKind::Blizzard => p.civilization == "russia",
-        DisasterKind::Hurricane => p.leader == "hojo_tokimune",
+        DisasterKind::Blizzard => p.major_civilization() == Some(CivilizationKind::Russia),
+        DisasterKind::Hurricane => p.leader == Some(LeaderKind::HojoTokimune),
         _ => false,
     })
 }

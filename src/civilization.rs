@@ -6,7 +6,7 @@ use crate::model::ImprovementKind;
 use crate::{
     model::{BuildingKind, Feature, Key, Player, Plot, Production, Terrain},
     modifier::Modifier,
-    rules::Ruleset,
+    rules::{CivilizationKind, LeaderKind, Ruleset},
     yields::Yields,
 };
 use serde::{Deserialize, Serialize};
@@ -28,7 +28,8 @@ pub use unique_content::{
 #[derive(Clone, Debug, Default, Serialize, Deserialize)]
 pub struct CivilizationDef {
     pub name: String,
-    pub default_leader: Key,
+    #[serde(with = "crate::rules::compiled_civilizations::optional_leader_key")]
+    pub default_leader: Option<LeaderKind>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub start_bias: Option<StartBias>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
@@ -72,7 +73,7 @@ pub struct TieredStartBias {
 #[derive(Clone, Debug, Default, Serialize, Deserialize)]
 pub struct LeaderDef {
     pub name: String,
-    pub civilizations: Vec<Key>,
+    pub civilizations: Vec<CivilizationKind>,
     pub abilities: Vec<Ability>,
     pub modifiers: Vec<Modifier>,
     pub unsupported: Vec<String>,
@@ -81,8 +82,8 @@ pub struct LeaderDef {
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct UniqueDistrict {
     pub constructible: bool,
-    pub civilization: Option<Key>,
-    pub leader: Option<Key>,
+    pub civilization: Option<CivilizationKind>,
+    pub leader: Option<LeaderKind>,
     pub replaces: Option<DistrictKind>,
 }
 /// Only variants with executable consumers belong here. Unsupported rules stay in
@@ -135,19 +136,19 @@ pub enum Ability {
 }
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct CivilizationSelection {
-    pub civilization: Key,
-    pub leader: Key,
+    pub civilization: CivilizationKind,
+    pub leader: LeaderKind,
 }
 
 pub(crate) fn ability_sources<'a>(rules: &'a Ruleset, player: &Player) -> [&'a [Ability]; 2] {
     [
-        rules
-            .civilizations
-            .get_kind(&player.civilization)
+        player
+            .major_civilization()
+            .and_then(|kind| rules.civilizations.get(kind))
             .map_or(&[], |civilization| civilization.abilities.as_slice()),
-        rules
-            .leaders
-            .get_kind(&player.leader)
+        player
+            .leader
+            .and_then(|kind| rules.leaders.get(kind))
             .map_or(&[], |leader| leader.abilities.as_slice()),
     ]
 }
@@ -155,37 +156,39 @@ pub fn abilities<'a>(rules: &'a Ruleset, player: &Player) -> impl Iterator<Item 
     ability_sources(rules, player).into_iter().flatten()
 }
 pub fn modifiers<'a>(rules: &'a Ruleset, player: &Player) -> impl Iterator<Item = &'a Modifier> {
-    rules
-        .civilizations
-        .get_kind(&player.civilization)
+    player
+        .major_civilization()
+        .and_then(|kind| rules.civilizations.get(kind))
         .into_iter()
         .flat_map(|c| c.modifiers.iter())
         .chain(
-            rules
-                .leaders
-                .get_kind(&player.leader)
+            player
+                .leader
+                .and_then(|kind| rules.leaders.get(kind))
                 .into_iter()
                 .flat_map(|l| l.modifiers.iter()),
         )
 }
 pub(crate) fn owns(player: &Player, unique: &UniqueContent) -> bool {
-    owned_by(player, &unique.civilization, &unique.leader)
+    owned_by(player, unique.civilization, unique.leader)
 }
 pub(crate) fn owns_building(player: &Player, unique: &UniqueBuilding) -> bool {
-    owned_by(player, &unique.civilization, &unique.leader)
+    owned_by(player, unique.civilization, unique.leader)
 }
 
 pub(crate) fn owns_improvement(player: &Player, unique: &UniqueImprovement) -> bool {
-    owned_by(player, &unique.civilization, &unique.leader)
+    owned_by(player, unique.civilization, unique.leader)
 }
 pub(crate) fn owns_district(player: &Player, unique: &UniqueDistrict) -> bool {
-    owned_by(player, &unique.civilization, &unique.leader)
+    owned_by(player, unique.civilization, unique.leader)
 }
-fn owned_by(player: &Player, civilization: &Option<Key>, leader: &Option<Key>) -> bool {
-    civilization
-        .as_deref()
-        .is_none_or(|c| player.civilization == c)
-        && leader.as_deref().is_none_or(|l| player.leader == l)
+fn owned_by(
+    player: &Player,
+    civilization: Option<CivilizationKind>,
+    leader: Option<LeaderKind>,
+) -> bool {
+    civilization.is_none_or(|kind| player.major_civilization() == Some(kind))
+        && leader.is_none_or(|kind| player.leader == Some(kind))
 }
 /// Replacement bases are unavailable to their owner; other players retain them.
 pub fn content_available(rules: &Ruleset, player: &Player, kind: ContentKind, key: &str) -> bool {
@@ -562,13 +565,13 @@ pub fn validate_selection(
     rules: &Ruleset,
     selection: &CivilizationSelection,
 ) -> Result<(), String> {
-    validate_selection_keys(rules, &selection.civilization, &selection.leader)
+    validate_selection_keys(rules, selection.civilization, selection.leader)
 }
 
 pub(crate) fn validate_selection_keys(
     rules: &Ruleset,
-    civilization: &str,
-    leader: &str,
+    civilization: CivilizationKind,
+    leader: LeaderKind,
 ) -> Result<(), String> {
     if !rules.civilizations.contains_key(civilization) {
         return Err(format!("unknown civilization: {civilization}"));
@@ -577,11 +580,7 @@ pub(crate) fn validate_selection_keys(
         .leaders
         .get(leader)
         .ok_or_else(|| format!("unknown leader: {leader}"))?;
-    if !definition
-        .civilizations
-        .iter()
-        .any(|key| key == civilization)
-    {
+    if !definition.civilizations.contains(&civilization) {
         return Err(format!("leader {leader} cannot lead {civilization}"));
     }
     Ok(())
@@ -595,15 +594,17 @@ mod tests {
     fn indexed_replacements_keep_kind_ownership_key_order_and_fallback() {
         let mut rules = Ruleset::default();
         let player = Player {
-            civilization: "custom_civilization".into(),
-            leader: "custom_leader".into(),
+            civilization: Some(crate::model::PlayerCivilization::Major(
+                CivilizationKind::Germany,
+            )),
+            leader: Some(LeaderKind::LudwigIi),
             ..Player::default()
         };
         let unit = UniqueContent {
             constructible: true,
             kind: ContentKind::Unit,
-            civilization: Some(player.civilization.to_string()),
-            leader: Some(player.leader.to_string()),
+            civilization: player.major_civilization(),
+            leader: player.leader,
             replaces: Some("base".into()),
         };
         rules.unique_content.items.extend([
@@ -611,7 +612,7 @@ mod tests {
             (
                 "a_other_leader".into(),
                 UniqueContent {
-                    leader: Some("other".into()),
+                    leader: Some(LeaderKind::FrederickBarbarossa),
                     ..unit.clone()
                 },
             ),
@@ -627,8 +628,8 @@ mod tests {
             DistrictKind::Hansa,
             UniqueDistrict {
                 constructible: true,
-                civilization: Some(player.civilization.to_string()),
-                leader: Some(player.leader.to_string()),
+                civilization: player.major_civilization(),
+                leader: player.leader,
                 replaces: Some(DistrictKind::IndustrialZone),
             },
         );

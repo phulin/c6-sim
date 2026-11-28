@@ -1,3 +1,5 @@
+#[cfg(test)]
+use crate::model::CivilizationKind;
 mod stock_balanced_sites;
 mod stock_candidates;
 mod stock_city_state_sites;
@@ -774,7 +776,7 @@ mod tests {
             opening_plots: 1,
             ..Default::default()
         }; 8];
-        majors[1].biases = &rules.civilizations["japan"].start_biases;
+        majors[1].biases = &rules.civilizations[CivilizationKind::Japan].start_biases;
         let city_state_keys = [
             "brussels",
             "geneva",

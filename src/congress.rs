@@ -1813,7 +1813,7 @@ mod tests {
         game.world.era = Era::Atomic;
         game.turn = 100;
         for (_, player) in game.players.iter_mut() {
-            player.civilization = "rome".into();
+            player.civilization = Some(PlayerCivilization::Major(CivilizationKind::Rome));
             player.diplomatic_favor = 100;
         }
         (rules, game)

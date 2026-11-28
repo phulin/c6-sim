@@ -1,5 +1,7 @@
 use crate::air_fixture::{city_with_walls as city, empty_board, unit_with_charges as unit};
+use c6_sim::model::CivilizationKind;
 use c6_sim::model::ImprovementKind;
+use c6_sim::model::PlayerCivilization;
 use c6_sim::model::{DistrictKind, WonderKind};
 use c6_sim::{
     Simulator,
@@ -440,7 +442,8 @@ fn bath_assistance_uses_canonical_family_progress_cost_and_last_charge() {
     let (r, mut g) = fixture();
     let actor = PlayerId(0);
     let c = city(&mut g, 0, 0);
-    g.players.get_mut(PlayerId(0)).unwrap().civilization = "rome".into();
+    g.players.get_mut(PlayerId(0)).unwrap().civilization =
+        Some(PlayerCivilization::Major(CivilizationKind::Rome));
     g.players
         .get_mut(PlayerId(0))
         .unwrap()

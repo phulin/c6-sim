@@ -38,7 +38,8 @@ fn volcano_and_river_names_interleave_in_unit_sight_order() {
     game.board = crate::hex::Board::new(10, 9, false, Plot::default());
     let actor = PlayerId(0);
     let (start, destination) = (PlotId(54), PlotId(55));
-    game.players.get_mut(actor).unwrap().civilization = "america".into();
+    game.players.get_mut(actor).unwrap().civilization =
+        Some(PlayerCivilization::Major(CivilizationKind::America));
     game.systems.environment.hazards.clear();
     game.systems.environment.volcano_sites = None;
     place_volcano(&mut game, PlotId(36));
@@ -96,7 +97,8 @@ fn shared_recipient_sight_credits_the_major_unit_owner() {
     game.systems.environment.hazards.clear();
     game.systems.environment.volcano_sites = None;
     let (ally, actor) = (PlayerId(0), PlayerId(1));
-    game.players.get_mut(actor).unwrap().civilization = "india".into();
+    game.players.get_mut(actor).unwrap().civilization =
+        Some(PlayerCivilization::Major(CivilizationKind::India));
     let (start, destination, volcano) = (PlotId(6), PlotId(7), PlotId(9));
     place_volcano(&mut game, volcano);
     let mover = add_sight_unit(&mut game, actor, start, "warrior");

@@ -1,3 +1,6 @@
+use c6_sim::model::CivilizationKind;
+use c6_sim::model::LeaderKind;
+use c6_sim::model::PlayerCivilization;
 #[path = "support/upgrade_replacement.rs"]
 mod upgrade_replacement;
 use c6_sim::model::ResourceKind;
@@ -678,8 +681,8 @@ fn promotion_provides_a_group_allowance_without_refilling_the_exhausted_companio
     let h = add(&mut s, "horseman", Mp::ZERO);
     let c = add(&mut s, "builder", Mp::ZERO);
     let player = s.game.players.get_mut(actor).unwrap();
-    player.civilization = "gran_colombia".into();
-    player.leader = "simon_bolivar".into();
+    player.civilization = Some(PlayerCivilization::Major(CivilizationKind::GranColombia));
+    player.leader = Some(LeaderKind::SimonBolivar);
     let horseman = s.game.units.get_mut(h).unwrap();
     horseman.hp = 63;
     horseman.promotions.insert("pursuit".into());

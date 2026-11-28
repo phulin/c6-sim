@@ -1,6 +1,7 @@
 //! Public-rules regressions for the approximate GS El Escorial profile.
 use c6_sim::model::BuildingKind;
 use c6_sim::model::DistrictKind;
+use c6_sim::model::LeaderKind;
 use c6_sim::{
     MovementPoints,
     civilization::{self, Ability, traits::Trait},
@@ -22,8 +23,8 @@ fn fixture() -> (Ruleset, Game, [CityId; 2], [ReligionId; 3]) {
     let mut r = stock_ruleset();
     religion::install_rules(&mut r);
     // Same installed typed ability under an unrelated identity proves dispatch.
-    let philip = r.leaders["philip_ii"].clone();
-    r.leaders.insert("test_inquisitor".into(), philip);
+    let philip = r.leaders[LeaderKind::PhilipIi].clone();
+    r.leaders.insert(LeaderKind::Trajan, philip);
     let mut g = new_game(
         &r,
         GameConfig {
@@ -37,13 +38,13 @@ fn fixture() -> (Ruleset, Game, [CityId; 2], [ReligionId; 3]) {
     g.units = Default::default();
     for (_, p) in g.players.iter_mut() {
         p.units.clear();
-        p.civilization.clear();
-        p.leader.clear();
+        p.civilization = None;
+        p.leader = None;
         p.visible
             .extend((0..g.board.plots.len()).map(|n| PlotId(n as u32)));
         p.faith = 1_000_000.into();
     }
-    g.players.get_mut(OWNER).unwrap().leader = "test_inquisitor".into();
+    g.players.get_mut(OWNER).unwrap().leader = Some(LeaderKind::Trajan);
     g.board.cliff_edges.clear();
     for p in &mut g.board.plots {
         p.terrain = Terrain::Grassland;
@@ -227,7 +228,7 @@ fn actual_military_and_theological_combat_consume_bonus_without_extra_rng() {
         let mut control_rules = r.clone();
         control_rules
             .leaders
-            .get_mut("test_inquisitor")
+            .get_mut(LeaderKind::Trajan)
             .unwrap()
             .abilities
             .retain(|a| !matches!(a, Ability::Rule(Trait::ElEscorial)));

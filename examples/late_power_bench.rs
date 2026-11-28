@@ -4,8 +4,10 @@
 //! Run with `cargo run --release --example late_power_bench -- 10000`.
 use c6_sim::model::ResourceKind;
 use c6_sim::model::BuildingKind;
+use c6_sim::model::CivilizationKind;
 use c6_sim::model::DistrictKind;
 use c6_sim::model::GovernmentKind;
+use c6_sim::model::PlayerCivilization;
 
 use c6_sim::{
     Simulator,
@@ -63,8 +65,8 @@ fn fixture(rules: &Ruleset) -> Game {
     assert_eq!(
         game.players.insert(Player {
             name: "Power fixture".into(),
-            civilization: "rome".into(),
-            leader: rules.civilizations["rome"].default_leader.as_str().into(),
+            civilization: Some(PlayerCivilization::Major(CivilizationKind::Rome)),
+            leader: rules.civilizations[CivilizationKind::Rome].default_leader,
             government: Some(GovernmentKind::Chiefdom),
             alive: true,
             era: Era::Future,

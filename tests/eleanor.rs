@@ -1,5 +1,8 @@
 use c6_sim::model::BuildingKind;
+use c6_sim::model::CivilizationKind;
 use c6_sim::model::DistrictKind;
+use c6_sim::model::LeaderKind;
+use c6_sim::model::PlayerCivilization;
 use c6_sim::{
     content::stock_ruleset,
     culture::{self, Class, Command as CultureCommand, Payment, Slot, Target},
@@ -12,7 +15,7 @@ use c6_sim::{
 const E: PlayerId = PlayerId(0);
 const FOREIGN: PlayerId = PlayerId(1);
 const RIVAL: PlayerId = PlayerId(2);
-fn fixture(civilization: &str) -> (Ruleset, Game) {
+fn fixture(civilization: CivilizationKind) -> (Ruleset, Game) {
     let rules = stock_ruleset();
     let mut game = new_game(
         &rules,
@@ -29,14 +32,14 @@ fn fixture(civilization: &str) -> (Ruleset, Game) {
         if p.kind != PlayerKind::Major {
             continue;
         }
-        p.civilization = "rome".into();
-        p.leader = "trajan".into();
+        p.civilization = Some(PlayerCivilization::Major(CivilizationKind::Rome));
+        p.leader = Some(LeaderKind::Trajan);
         p.met
             .extend([E, FOREIGN, RIVAL].into_iter().filter(|&other| other != id));
     }
     let p = game.players.get_mut(E).unwrap();
-    p.civilization = civilization.into();
-    p.leader = "eleanor".into();
+    p.civilization = Some(PlayerCivilization::Major(civilization));
+    p.leader = Some(LeaderKind::Eleanor);
     (rules, game)
 }
 fn free_cities(game: &Game) -> PlayerId {
@@ -120,7 +123,7 @@ fn respond(rules: &Ruleset, game: &mut Game, accept: bool, city: CityId) {
     d::apply(rules, game, E, command);
 }
 fn accession_fixture() -> (Ruleset, Game, CityId, CityId) {
-    let (rules, mut game) = fixture("france");
+    let (rules, mut game) = fixture(CivilizationKind::France);
     let source = city(&mut game, E, 0, 30);
     let target = city(&mut game, FOREIGN, 1, 1);
     game.cities.get_mut(target).unwrap().loyalty = 1;
@@ -128,7 +131,7 @@ fn accession_fixture() -> (Ruleset, Game, CityId, CityId) {
 }
 
 fn placement_fixture(extra_territory: &[u32]) -> (Ruleset, Game, CityId) {
-    let (rules, mut game) = fixture("france");
+    let (rules, mut game) = fixture(CivilizationKind::France);
     game.board = c6_sim::hex::Board::new(16, 5, false, Plot::default());
     game.world = Default::default();
     game.units = Default::default();
@@ -227,7 +230,7 @@ fn court_of_love_flip_clears_foreign_fortifications_and_keeps_legal_visitors() {
 
 #[test]
 fn actual_work_creation_move_distance_and_settlement_for_both_civilizations() {
-    for civilization in ["england", "france"] {
+    for civilization in [CivilizationKind::England, CivilizationKind::France] {
         let (rules, mut game) = fixture(civilization);
         let near = city(&mut game, E, 9, 2);
         let far = city(&mut game, E, 10, 2);
@@ -423,7 +426,7 @@ fn dead_recipient_and_captured_pending_city_invalidate_responses() {
 }
 #[test]
 fn later_loyalty_settlement_uses_current_pressure_sources() {
-    let (rules, mut game) = fixture("england");
+    let (rules, mut game) = fixture(CivilizationKind::England);
     let source = city(&mut game, E, 10, 30);
     let target = city(&mut game, FOREIGN, 19, 1);
     city(&mut game, RIVAL, 1, 1000);
@@ -447,7 +450,7 @@ fn later_loyalty_settlement_uses_current_pressure_sources() {
 }
 #[test]
 fn cultural_alliance_blocks_citizens_but_work_term_is_separate_profile() {
-    let (rules, mut game) = fixture("france");
+    let (rules, mut game) = fixture(CivilizationKind::France);
     let source = city(&mut game, E, 0, 30);
     let target = city(&mut game, FOREIGN, 1, 1);
     create_work(&rules, &mut game, source);
@@ -483,7 +486,7 @@ fn add_deployment_city_center(game: &mut Game, city: CityId) {
 #[test]
 fn trade_and_heist_resolve_current_home_owner_without_work_counters() {
     use c6_sim::espionage::{self, Command as SpyCommand, Mission};
-    let (rules, mut game) = fixture("england");
+    let (rules, mut game) = fixture(CivilizationKind::England);
     let source = city(&mut game, E, 0, 30);
     let target = city(&mut game, FOREIGN, 1, 1);
     create_work(&rules, &mut game, source);
@@ -581,7 +584,7 @@ fn loss_of_court_of_love_after_transfer_preserves_the_recipient_decision() {
     let (rules, mut game, _, target) = accession_fixture();
     d::settle_city_loyalty(&rules, &mut game, target);
     let intent = game.systems.diplomacy.defections[&target];
-    game.players.get_mut(E).unwrap().leader = "catherine_de_medici".into();
+    game.players.get_mut(E).unwrap().leader = Some(LeaderKind::CatherineDeMedici);
     assert!(d::settle_city_loyalty(&rules, &mut game, target).is_empty());
     assert_eq!(game.cities.get(target).unwrap().owner, E);
     assert_eq!(game.systems.diplomacy.defections[&target], intent);
@@ -606,7 +609,7 @@ fn resolved_or_replaced_pending_ownership_is_never_retampered_by_reconciliation(
         game.cities.get_mut(target).unwrap().population = 30;
         game.cities.get_mut(target).unwrap().loyalty = 0;
         // The former proposed recipient can lose its trait after actual transfer.
-        game.players.get_mut(E).unwrap().leader = "catherine_de_medici".into();
+        game.players.get_mut(E).unwrap().leader = Some(LeaderKind::CatherineDeMedici);
         assert!(d::loyalty_change(&rules, &game, target) > 0);
         d::settle_city_loyalty(&rules, &mut game, target);
         assert_eq!(game.cities.get(target).unwrap().owner, owner);

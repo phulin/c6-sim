@@ -1,5 +1,7 @@
 use c6_sim::diplomacy::{GovernorKind, Promotion};
+use c6_sim::model::CivilizationKind;
 use c6_sim::model::DistrictKind;
+use c6_sim::model::LeaderKind;
 use c6_sim::{
     civilization::CivilizationSelection,
     cliffs,
@@ -34,8 +36,8 @@ fn pricing_fixture_for(mut rules: Ruleset) -> (Ruleset, Game, PlayerId, [CityId;
         }
     }
     let identity = CivilizationSelection {
-        civilization: "rome".into(),
-        leader: "trajan".into(),
+        civilization: CivilizationKind::Rome,
+        leader: LeaderKind::Trajan,
     };
     fixture_for(rules, identity)
 }
@@ -167,8 +169,8 @@ fn district_research_scaling_and_discount_truncate_before_game_speed() {
     let (mut rules, mut game, actor, cities) = fixture_for(
         Ruleset::stock(),
         CivilizationSelection {
-            civilization: "mali".into(),
-            leader: "mansa_musa".into(),
+            civilization: CivilizationKind::Mali,
+            leader: LeaderKind::MansaMusa,
         },
     );
     game.players.get_mut(actor).unwrap().technologies.extend(

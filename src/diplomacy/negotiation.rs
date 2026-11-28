@@ -1,4 +1,5 @@
 use super::*;
+use crate::model::LeaderKind;
 
 /// Receipt of an offer authorizes its response even before reciprocal map contact.
 /// Asset eligibility remains deferred to acceptance; this grant reveals no inventory.
@@ -883,7 +884,7 @@ fn capped_war_type(game: &Game, owner: PlayerId, percent: i64) -> i64 {
     if game
         .players
         .get(owner)
-        .is_some_and(|player| player.leader == "cyrus")
+        .is_some_and(|player| player.leader == Some(LeaderKind::Cyrus))
     {
         percent.min(100)
     } else {
@@ -895,9 +896,10 @@ fn stock_leader_weariness_modifier(game: &Game, actor: PlayerId, opponent: Playe
     let has_leader = |owner, leader| {
         game.players
             .get(owner)
-            .is_some_and(|player| player.leader == leader)
+            .is_some_and(|player| player.leader == Some(leader))
     };
-    100 * (i64::from(has_leader(opponent, "gandhi")) - i64::from(has_leader(actor, "alexander")))
+    100 * (i64::from(has_leader(opponent, LeaderKind::Gandhi))
+        - i64::from(has_leader(actor, LeaderKind::Alexander)))
 }
 
 pub fn record_combat(
@@ -1207,7 +1209,11 @@ fn decay_stock_grievances(rules: &Ruleset, game: &mut Game) {
             if let Some(holder) = old.holder {
                 delta -= i64::from(ibrahim_grievance_decay(game, offender, holder));
                 if matches!(
-                    agendas::historical_agenda(&game.players.get(holder).unwrap().leader),
+                    game.players
+                        .get(holder)
+                        .unwrap()
+                        .leader
+                        .map(agendas::historical_agenda),
                     Some(
                         HistoricalAgenda::WithYourShieldOrOnIt | HistoricalAgenda::ShortLifeOfGlory
                     )

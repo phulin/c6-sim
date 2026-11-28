@@ -691,7 +691,7 @@ pub(crate) fn city_yield_adjustment_with_power(
     let england = std::cell::LazyCell::new(|| {
         game.players
             .get(c.owner)
-            .is_some_and(|p| p.civilization == "england")
+            .is_some_and(|p| p.major_civilization() == Some(CivilizationKind::England))
     });
     let mut result = Yields::ZERO;
     let mut adjacency_bonus = Yields::ZERO;
@@ -1050,7 +1050,7 @@ fn settle_dedication(rules: &Ruleset, game: &mut Game, actor: PlayerId) {
                 || game
                     .players
                     .get(actor)
-                    .is_some_and(|p| p.civilization == "georgia")
+                    .is_some_and(|p| p.major_civilization() == Some(CivilizationKind::Georgia))
         })
         .and_then(|e| e.dedication);
     if let Some(p) = game.players.get(actor) {
@@ -1296,7 +1296,7 @@ fn apply_disaster_footprint(
                 .get(id)
                 .and_then(|p| p.owner)
                 .and_then(|owner| game.players.get(owner))
-                .is_some_and(|p| p.civilization == "egypt");
+                .is_some_and(|p| p.major_civilization() == Some(CivilizationKind::Egypt));
         let protected = egypt || dam_protected || bath_protected;
         let infrastructure_immune = protected
             || owning_city
@@ -1325,9 +1325,7 @@ fn apply_disaster_footprint(
         });
         let plot_civilization = plot_owner
             .and_then(|p| game.players.get(p))
-            .map(|p| p.civilization.as_str())
-            .unwrap_or("")
-            .to_owned();
+            .and_then(Player::major_civilization);
         let unit_damage: BTreeMap<UnitId, i32> = game
             .units
             .iter()
@@ -1335,17 +1333,18 @@ fn apply_disaster_footprint(
             .map(|(uid, u)| {
                 let player = game.players.get(u.owner);
                 let immune = player.is_some_and(|p| {
-                    kind == DisasterKind::Blizzard && p.civilization == "russia"
+                    kind == DisasterKind::Blizzard
+                        && p.major_civilization() == Some(CivilizationKind::Russia)
                         || matches!(kind, DisasterKind::Hurricane | DisasterKind::Storm)
-                            && p.civilization == "japan"
-                            && p.leader == "hojo_tokimune"
+                            && p.major_civilization() == Some(CivilizationKind::Japan)
+                            && p.leader == Some(LeaderKind::HojoTokimune)
                 });
                 let doubled = plot_owner.is_some_and(|owner| {
                     owner != u.owner && crate::systems::is_at_war(game, u.owner, owner)
                 }) && (kind == DisasterKind::Blizzard
-                    && plot_civilization == "russia"
+                    && plot_civilization == Some(CivilizationKind::Russia)
                     || matches!(kind, DisasterKind::Hurricane | DisasterKind::Storm)
-                        && plot_civilization == "japan");
+                        && plot_civilization == Some(CivilizationKind::Japan));
                 (
                     uid,
                     if immune {
@@ -2430,7 +2429,7 @@ pub fn religion_converted(game: &mut Game, actor: PlayerId, city: CityId) {
     let georgia = game
         .players
         .get(actor)
-        .is_some_and(|p| p.civilization == "georgia");
+        .is_some_and(|p| p.major_civilization() == Some(CivilizationKind::Georgia));
     let e = game.systems.environment.eras.entry(actor).or_default();
     let first = e
         .milestones

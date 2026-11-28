@@ -27,7 +27,7 @@ pub(super) fn governor_admission(
         | Command::PromoteGovernor { kind, .. } => kind,
         _ => return None,
     };
-    check_governor_leader(&player.leader, kind).ok()?;
+    check_governor_leader(player.leader, kind).ok()?;
     let governor = player
         .governors
         .iter()
@@ -58,7 +58,7 @@ pub(super) fn governor_families<T>(
     cities: impl IntoIterator<Item = (CityId, T)>,
     mut destination: impl FnMut(CityId, T) -> Option<Admission>,
 ) {
-    if check_governor_leader(&player.leader, kind).is_err() {
+    if check_governor_leader(player.leader, kind).is_err() {
         return;
     }
     let appointed = player.governors.iter().any(|g| g.kind == kind);

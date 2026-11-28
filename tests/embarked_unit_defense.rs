@@ -5,6 +5,7 @@ mod owner_activation;
 mod support;
 
 use c6_sim::model::WonderKind;
+use c6_sim::model::{CivilizationKind, LeaderKind, PlayerCivilization};
 use c6_sim::{
     MovementPoints, Simulator, air,
     diplomacy::{Alliance, AllianceKind},
@@ -661,8 +662,8 @@ fn mana_adds_embarked_movement_and_ranged_defense_keeps_formation_wounds_and_tor
     let archer = unit(&mut sim, ACTOR.0, "archer", origin);
     let defender = embarked(&mut sim, DEFENDER, "warrior", target);
     let player = sim.game.players.get_mut(DEFENDER).unwrap();
-    player.civilization = "maori".into();
-    player.leader = "kupe".into();
+    player.civilization = Some(PlayerCivilization::Major(CivilizationKind::Maori));
+    player.leader = Some(LeaderKind::Kupe);
     player.era = Era::Classical;
     let warrior = sim.game.units.get_mut(defender).unwrap();
     warrior.hp = 80;

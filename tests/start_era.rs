@@ -1,5 +1,7 @@
 use c6_sim::model::BuildingKind;
 use c6_sim::model::PolicyKind;
+use c6_sim::model::CivilizationKind;
+use c6_sim::model::LeaderKind;
 use c6_sim::model::{DistrictKind, WonderKind};
 #[path = "support/city_state_opening.rs"]
 mod city_state_opening;
@@ -21,7 +23,7 @@ const ACTOR: PlayerId = PlayerId(0);
 fn settlement_fixture(
     rules: &Ruleset,
     start_era: StartEra,
-    leader: (&str, &str),
+    leader: (CivilizationKind, LeaderKind),
 ) -> Result<Game, String> {
     fixture(
         rules,
@@ -38,7 +40,11 @@ fn settlement_fixture(
     )
 }
 
-fn fixture(rules: &Ruleset, mut config: GameConfig, leader: (&str, &str)) -> Result<Game, String> {
+fn fixture(
+    rules: &Ruleset,
+    mut config: GameConfig,
+    leader: (CivilizationKind, LeaderKind),
+) -> Result<Game, String> {
     config.major_players = 1;
     config.city_states = 0;
     config.barbarians = false;
@@ -47,8 +53,8 @@ fn fixture(rules: &Ruleset, mut config: GameConfig, leader: (&str, &str)) -> Res
         rules,
         config,
         &[CivilizationSelection {
-            civilization: leader.0.into(),
-            leader: leader.1.into(),
+            civilization: leader.0,
+            leader: leader.1,
         }],
     )
 }
@@ -78,7 +84,12 @@ fn configure_policies(sim: &mut Simulator) {
 #[test]
 fn ancient_opening_selects_code_of_laws_before_the_first_city() {
     let rules = Ruleset::stock();
-    let game = fixture(&rules, GameConfig::default(), ("rome", "trajan")).unwrap();
+    let game = fixture(
+        &rules,
+        GameConfig::default(),
+        (CivilizationKind::Rome, LeaderKind::Trajan),
+    )
+    .unwrap();
     let sim = Simulator::new(Arc::new(rules), game).unwrap();
     let view = sim.player_view().unwrap();
     assert_eq!(
@@ -108,8 +119,8 @@ fn ancient_city_states_find_their_capital_on_the_first_activation() {
             ..GameConfig::default()
         },
         &[CivilizationSelection {
-            civilization: "rome".into(),
-            leader: "trajan".into(),
+            civilization: CivilizationKind::Rome,
+            leader: LeaderKind::Trajan,
         }],
     )
     .unwrap();
@@ -137,8 +148,8 @@ fn opening_combat_history_is_independent_of_the_units_on_the_map() {
             ..GameConfig::default()
         },
         &[CivilizationSelection {
-            civilization: "aztec".into(),
-            leader: "montezuma".into(),
+            civilization: CivilizationKind::Aztec,
+            leader: LeaderKind::Montezuma,
         }],
     )
     .unwrap();
@@ -157,7 +168,12 @@ fn opening_combat_history_is_independent_of_the_units_on_the_map() {
 #[test]
 fn starting_settlers_deliver_saved_grants_and_later_cities_keep_the_founding_profile() {
     let rules = Arc::new(Ruleset::stock());
-    let game = settlement_fixture(&rules, StartEra::Renaissance, ("rome", "trajan")).unwrap();
+    let game = settlement_fixture(
+        &rules,
+        StartEra::Renaissance,
+        (CivilizationKind::Rome, LeaderKind::Trajan),
+    )
+    .unwrap();
     let settlers: Vec<_> = game
         .units
         .iter()
@@ -336,7 +352,12 @@ fn future_is_not_a_start_era() {
 fn later_starts_count_completed_research_in_plot_prices_and_block_past_wonders() {
     use c6_sim::city_economy;
     let rules = Arc::new(Ruleset::stock());
-    let game = settlement_fixture(&rules, StartEra::Medieval, ("rome", "trajan")).unwrap();
+    let game = settlement_fixture(
+        &rules,
+        StartEra::Medieval,
+        (CivilizationKind::Rome, LeaderKind::Trajan),
+    )
+    .unwrap();
     let settler = game
         .units
         .iter()

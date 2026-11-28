@@ -4,6 +4,7 @@ mod configuration_fixture;
 mod support;
 
 use c6_sim::model::GovernmentKind;
+use c6_sim::model::{CivilizationKind, PlayerCivilization};
 use c6_sim::{
     Simulator,
     air::{Aircraft, Base},
@@ -24,15 +25,15 @@ const FOUNDER: PlayerId = PlayerId(3);
 fn fixture(kind: PlayerKind) -> (Simulator, CityId) {
     let (mut sim, _, city, _, _) = support::fixture();
     super::disable_domination(&mut sim.game);
-    let civilization = if kind == PlayerKind::CityState {
-        "geneva"
+    let civilization = Some(if kind == PlayerKind::CityState {
+        PlayerCivilization::CityState(c6_sim::diplomacy::CityStateIdentity::Geneva)
     } else {
-        "rome"
-    };
+        PlayerCivilization::Major(CivilizationKind::Rome)
+    });
     assert_eq!(
         sim.game.players.insert(Player {
             kind,
-            civilization: civilization.into(),
+            civilization,
             government: Some(GovernmentKind::Chiefdom),
             met: [LIBERATOR, OCCUPIER].into(),
             ..Default::default()
@@ -194,7 +195,9 @@ fn final_city_fixture(era: Era) -> (Simulator, CityId) {
         sim.game.players.insert(Player {
             kind: PlayerKind::CityState,
             name: "Geneva".into(),
-            civilization: "geneva".into(),
+            civilization: Some(PlayerCivilization::CityState(
+                c6_sim::diplomacy::CityStateIdentity::Geneva
+            )),
             government: Some(GovernmentKind::Chiefdom),
             government_history: c6_sim::government::initial_history(Some(GovernmentKind::Chiefdom)),
             alive: true,
@@ -310,7 +313,12 @@ fn final_military_capture_eliminates_city_state_before_disposition() {
     liberate(&mut restored, city);
     let revived = restored.game.players.get(FOUNDER).unwrap();
     assert!(revived.alive);
-    assert_eq!(revived.civilization, "geneva");
+    assert_eq!(
+        revived.civilization,
+        Some(PlayerCivilization::CityState(
+            c6_sim::diplomacy::CityStateIdentity::Geneva
+        ))
+    );
     assert_eq!(revived.cities, [city]);
     assert_eq!(revived.capital, Some(city));
     assert!(revived.units.is_empty());

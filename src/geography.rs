@@ -1,7 +1,9 @@
 //! Publicly documented geography with independent deterministic map geometry and LOS.
 use crate::civilization::is_district;
+use crate::model::CivilizationKind;
 use crate::model::DistrictKind;
 use crate::model::ImprovementKind;
+use crate::model::LeaderKind;
 mod catalog;
 pub(crate) mod chokepoint_circumcircle;
 pub(crate) mod chokepoint_edge_selection;
@@ -1434,7 +1436,7 @@ pub fn appeal_value(game: &Game, plot: PlotId) -> i16 {
         {
             score += marsh_appeal_sources * BIOSPHERE_APPEAL_PER_NEIGHBOR;
         }
-        if fixed.is_none() && owner.civilization == "brazil" {
+        if fixed.is_none() && owner.major_civilization() == Some(CivilizationKind::Brazil) {
             score += 2 * neighbors
                 .iter()
                 .filter(|n| {
@@ -1444,9 +1446,7 @@ pub fn appeal_value(game: &Game, plot: PlotId) -> i16 {
                 })
                 .count() as i32;
         }
-        if fixed.is_none()
-            && (owner.leader == "cleopatra_ptolemaic" || owner.leader == "ptolemaic_cleopatra")
-        {
+        if fixed.is_none() && owner.leader == Some(LeaderKind::PtolemaicCleopatra) {
             score += 2 * neighbors
                 .iter()
                 .filter(|n| {
@@ -1458,13 +1458,14 @@ pub fn appeal_value(game: &Game, plot: PlotId) -> i16 {
         }
         if crate::vegetation::old_growth(p)
             && (owner.civics.contains("conservation")
-                || owner.civilization == "vietnam" && owner.civics.contains("medieval_faires"))
+                || owner.major_civilization() == Some(CivilizationKind::Vietnam)
+                    && owner.civics.contains("medieval_faires"))
         {
             score += 1;
         }
         if matches!(
-            owner.leader.as_str(),
-            "teddy_roosevelt" | "rough_rider_teddy"
+            owner.leader,
+            Some(LeaderKind::TeddyRoosevelt | LeaderKind::RoughRiderTeddy)
         ) && game.systems.culture.parks.iter().any(|park| {
             game.cities
                 .get(park.city)

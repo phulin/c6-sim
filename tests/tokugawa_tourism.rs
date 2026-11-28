@@ -1,5 +1,8 @@
 //! Synthetic public-reference rules; no original-game parity claim.
 use c6_sim::model::BuildingKind;
+use c6_sim::model::CivilizationKind;
+use c6_sim::model::LeaderKind;
+use c6_sim::model::PlayerCivilization;
 use c6_sim::model::ResourceKind;
 use c6_sim::model::{DistrictKind, WonderKind};
 use c6_sim::{
@@ -45,13 +48,12 @@ fn fixture() -> (Ruleset, Game, [CityId; 3]) {
             ..Default::default()
         });
         let p = g.players.get_mut(actor).unwrap();
-        p.civilization = "rome".into();
-        p.leader = if actor == PlayerId(0) {
-            "tokugawa"
+        p.civilization = Some(PlayerCivilization::Major(CivilizationKind::Rome));
+        p.leader = Some(if actor == PlayerId(0) {
+            LeaderKind::Tokugawa
         } else {
-            "trajan"
-        }
-        .into();
+            LeaderKind::Trajan
+        });
         p.cities = vec![city];
         p.capital = Some(city);
         p.met = [PlayerId(0), PlayerId(1), PlayerId(2)].into();
@@ -172,9 +174,9 @@ fn bakuhan_cancels_the_ordinary_bonus_from_a_trade_partner() {
     assert_eq!((pressure(&r, &g, 1), pressure(&r, &g, 2)), (200, 200));
     let outgoing = route(&r, &mut g, PlayerId(0), a, b);
     assert_eq!((pressure(&r, &g, 1), pressure(&r, &g, 2)), (200, 200));
-    g.players.get_mut(PlayerId(0)).unwrap().leader = "trajan".into();
+    g.players.get_mut(PlayerId(0)).unwrap().leader = Some(LeaderKind::Trajan);
     assert_eq!((pressure(&r, &g, 1), pressure(&r, &g, 2)), (250, 200));
-    g.players.get_mut(PlayerId(0)).unwrap().leader = "tokugawa".into();
+    g.players.get_mut(PlayerId(0)).unwrap().leader = Some(LeaderKind::Tokugawa);
     trade::cancel(&mut g, outgoing);
     route(&r, &mut g, PlayerId(1), b, a);
     route(&r, &mut g, PlayerId(2), c, b);
@@ -189,19 +191,19 @@ fn installed_trait_controls_identity_without_name_fallback() {
     // Tokugawa is already leading Rome; leader effect is independent of Japan.
     assert_eq!(pressure(&r, &g, 1), 200);
     r.leaders
-        .get_mut("tokugawa")
+        .get_mut(LeaderKind::Tokugawa)
         .unwrap()
         .abilities
         .retain(|ability| !matches!(ability, Ability::Rule(Trait::Bakuhan)));
     assert_eq!(pressure(&r, &g, 1), 250);
-    r.leaders.remove("tokugawa");
+    r.leaders.remove(LeaderKind::Tokugawa);
     assert_eq!(pressure(&r, &g, 1), 250);
     r.leaders
-        .get_mut("trajan")
+        .get_mut(LeaderKind::Trajan)
         .unwrap()
         .abilities
         .push(Ability::Rule(Trait::Bakuhan));
-    g.players.get_mut(PlayerId(0)).unwrap().leader = "trajan".into();
+    g.players.get_mut(PlayerId(0)).unwrap().leader = Some(LeaderKind::Trajan);
     assert_eq!(pressure(&r, &g, 1), 200);
 }
 #[test]
@@ -228,11 +230,11 @@ fn stacks_with_government_merchant_policy_and_open_borders_once() {
     // Rival factor 100 +25 borders +50 merchants +50 policy =225%.
     assert_eq!(culture::tourism(&r, &g, PlayerId(0)), 280);
     assert_eq!(pressure(&r, &g, 1), 450);
-    g.players.get_mut(PlayerId(0)).unwrap().leader = "trajan".into();
+    g.players.get_mut(PlayerId(0)).unwrap().leader = Some(LeaderKind::Trajan);
     assert_eq!(pressure(&r, &g, 1), 500);
     // Rival government penalty remains independent of the route clause.
     g.players.get_mut(PlayerId(1)).unwrap().government = Some(GovernmentKind::Communism);
-    g.players.get_mut(PlayerId(0)).unwrap().leader = "tokugawa".into();
+    g.players.get_mut(PlayerId(0)).unwrap().leader = Some(LeaderKind::Tokugawa);
     assert_eq!(pressure(&r, &g, 1), 369); // 2 nominal Tourism × 185% in Q8.
 }
 #[test]
@@ -277,7 +279,7 @@ fn normal_sources_and_kenzo_share_the_same_route_modifier() {
         full,
         i64::from(culture::tourism_with_rules(&r, &g, PlayerId(0)))
     );
-    g.players.get_mut(PlayerId(0)).unwrap().leader = "trajan".into();
+    g.players.get_mut(PlayerId(0)).unwrap().leader = Some(LeaderKind::Trajan);
     assert_eq!(
         culture::tourism_to(&r, &g, PlayerId(0), PlayerId(1)),
         ordinary * 125 / 100
@@ -332,7 +334,7 @@ fn concert_and_magnificence_callback_bursts_keep_explicit_pressure() {
         culture::accrue_tourism(&mut g, performer, target, threshold - 1);
     }
     let mut control = g.clone();
-    control.players.get_mut(PlayerId(0)).unwrap().leader = "trajan".into();
+    control.players.get_mut(PlayerId(0)).unwrap().leader = Some(LeaderKind::Trajan);
     let concert = rock_bands::Command::Concert { unit };
     rock_bands::validate(&r, &g, PlayerId(0), &concert).unwrap();
     rock_bands::validate(&r, &control, PlayerId(0), &concert).unwrap();
@@ -462,14 +464,18 @@ fn district_source_tracks_completion_pillage_rules_trait_and_current_ownership()
     assert_eq!(secular(&r, &g), 100);
     g.cities.get_mut(near).unwrap().owner = PlayerId(0);
     assert_eq!(secular(&r, &g), 400);
-    r.leaders.get_mut("tokugawa").unwrap().abilities.clear();
+    r.leaders
+        .get_mut(LeaderKind::Tokugawa)
+        .unwrap()
+        .abilities
+        .clear();
     assert_eq!(secular(&r, &g), 0);
     r.leaders
-        .get_mut("trajan")
+        .get_mut(LeaderKind::Trajan)
         .unwrap()
         .abilities
         .push(Ability::Rule(Trait::Bakuhan));
-    g.players.get_mut(PlayerId(0)).unwrap().leader = "trajan".into();
+    g.players.get_mut(PlayerId(0)).unwrap().leader = Some(LeaderKind::Trajan);
     assert_eq!(secular(&r, &g), 400); // Actual trait on Rome/Trajan; no name fallback.
     g.players
         .get_mut(PlayerId(0))

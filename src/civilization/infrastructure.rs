@@ -1,7 +1,7 @@
 //! Checked district and building replacement ancestry, independent of ownership.
 use crate::{
     ids::Id,
-    model::{BuildingInventory, BuildingKind, BuildingStatus, DistrictKind, Key, Player},
+    model::{BuildingInventory, BuildingKind, BuildingStatus, DistrictKind, Player},
     rules::{BuildingDef, CivilizationKind, LeaderKind, Ruleset},
 };
 use std::fmt;
@@ -243,7 +243,7 @@ impl CompiledInfrastructure {
             if id.is_none() && base.is_none() {
                 continue;
             }
-            let owner = ContentOwner::new(rules, &unique.civilization, &unique.leader);
+            let owner = ContentOwner::new(unique.civilization, unique.leader);
             if let Some(id) = id {
                 buildings[id.index()].unique = Some((unique.constructible, owner.clone()));
             }
@@ -271,7 +271,7 @@ impl CompiledInfrastructure {
             if id.is_none() && base.is_none() {
                 continue;
             }
-            let owner = ContentOwner::new(rules, &unique.civilization, &unique.leader);
+            let owner = ContentOwner::new(unique.civilization, unique.leader);
             if let Some(id) = id {
                 districts[id.index()].unique = Some((unique.constructible, owner.clone()));
             }
@@ -432,17 +432,7 @@ struct ContentOwner {
 }
 
 impl ContentOwner {
-    fn new(rules: &Ruleset, civilization: &Option<Key>, leader: &Option<Key>) -> Self {
-        let civilization = civilization.as_deref().map(|name| {
-            let mut kind = CivilizationKind::from(name);
-            rules.civilizations.bind_kind(&mut kind);
-            kind
-        });
-        let leader = leader.as_deref().map(|name| {
-            let mut kind = LeaderKind::from(name);
-            rules.leaders.bind_kind(&mut kind);
-            kind
-        });
+    fn new(civilization: Option<CivilizationKind>, leader: Option<LeaderKind>) -> Self {
         Self {
             civilization,
             leader,
@@ -450,13 +440,7 @@ impl ContentOwner {
     }
 
     fn matches(&self, player: &Player) -> bool {
-        self.civilization
-            .as_ref()
-            .is_none_or(|kind| *kind == player.civilization)
-            && self
-                .leader
-                .as_ref()
-                .is_none_or(|kind| *kind == player.leader)
+        super::owned_by(player, self.civilization, self.leader)
     }
 }
 
@@ -671,7 +655,7 @@ mod tests {
         let mut rules = Ruleset::default();
         rules
             .civilizations
-            .insert("bespoke".into(), Default::default());
+            .insert(CivilizationKind::Germany, Default::default());
         for key in [
             DistrictKind::Acropolis,
             DistrictKind::Aqueduct,
@@ -691,8 +675,8 @@ mod tests {
         ] {
             rules.buildings.insert(key.into(), BuildingDef::default());
         }
-        let bespoke = || Some("bespoke".into());
-        let leader = || Some("unregistered_leader".into());
+        let bespoke = || Some(CivilizationKind::Germany);
+        let leader = || Some(LeaderKind::LudwigIi);
         for (kind, base, civilization, leader, constructible) in [
             (
                 DistrictKind::Aerodrome,
@@ -756,7 +740,12 @@ mod tests {
             );
         }
         for (name, civilization, leader, constructible) in [
-            (BuildingKind::Factory, Some("foreign".into()), None, true),
+            (
+                BuildingKind::Factory,
+                Some(CivilizationKind::France),
+                None,
+                true,
+            ),
             (BuildingKind::OilPowerPlant, bespoke(), leader(), false),
         ] {
             rules.unique_content.buildings.insert(
@@ -769,12 +758,13 @@ mod tests {
                 },
             );
         }
-        let mut player = Player {
-            civilization: "bespoke".into(),
-            leader: "unregistered_leader".into(),
+        let player = Player {
+            civilization: Some(crate::model::PlayerCivilization::Major(
+                CivilizationKind::Germany,
+            )),
+            leader: Some(LeaderKind::LudwigIi),
             ..Player::default()
         };
-        rules.civilizations.bind_kind(&mut player.civilization);
         let compiled = compile(&rules);
         let district_available = |kind: DistrictKind| {
             compiled
@@ -826,7 +816,7 @@ mod tests {
         );
 
         let other_leader = Player {
-            leader: "other_leader".into(),
+            leader: Some(LeaderKind::Trajan),
             ..player
         };
         assert!(building_admission(&compiled, BuildingKind::Workshop).available(&other_leader));
@@ -858,13 +848,13 @@ mod tests {
     }
 
     #[test]
-    fn stock_availability_matches_named_admission_for_registered_and_legacy_owners() {
+    fn stock_availability_matches_named_admission_for_stock_and_unset_owners() {
         let rules = Ruleset::stock();
         let compiled = compile(&rules);
         let mut players = vec![Player::default()];
-        let owner = |civilization: &Option<Key>, leader: &Option<Key>| Player {
-            civilization: civilization.as_deref().unwrap_or_default().into(),
-            leader: leader.as_deref().unwrap_or_default().into(),
+        let owner = |civilization: Option<CivilizationKind>, leader: Option<LeaderKind>| Player {
+            civilization: civilization.map(crate::model::PlayerCivilization::Major),
+            leader,
             ..Player::default()
         };
         players.extend(
@@ -872,37 +862,31 @@ mod tests {
                 .unique_content
                 .buildings
                 .values()
-                .map(|unique| owner(&unique.civilization, &unique.leader)),
+                .map(|unique| owner(unique.civilization, unique.leader)),
         );
         players.extend(
             rules
                 .unique_districts
                 .values()
-                .map(|unique| owner(&unique.civilization, &unique.leader)),
+                .map(|unique| owner(unique.civilization, unique.leader)),
         );
-        for mut player in players {
-            for bind in [false, true] {
-                if bind {
-                    rules.civilizations.bind_kind(&mut player.civilization);
-                    rules.leaders.bind_kind(&mut player.leader);
-                }
-                let named = ContentAccess::new(&rules, &player);
-                for key in rules.buildings.keys() {
-                    assert_eq!(
-                        building_admission(&compiled, key).available(&player),
-                        named.building_available(key),
-                        "{key}"
-                    );
-                }
-                for kind in rules.districts.keys() {
-                    let actual = compiled.district_availability(&player, &kind).unwrap();
-                    assert_eq!(actual.available, named.district_available(kind), "{kind}");
-                    assert_eq!(
-                        actual.canal_family,
-                        district_matches(&rules, kind, DistrictKind::Canal),
-                        "{kind}"
-                    );
-                }
+        for player in players {
+            let named = ContentAccess::new(&rules, &player);
+            for key in rules.buildings.keys() {
+                assert_eq!(
+                    building_admission(&compiled, key).available(&player),
+                    named.building_available(key),
+                    "{key}"
+                );
+            }
+            for kind in rules.districts.keys() {
+                let actual = compiled.district_availability(&player, &kind).unwrap();
+                assert_eq!(actual.available, named.district_available(kind), "{kind}");
+                assert_eq!(
+                    actual.canal_family,
+                    district_matches(&rules, kind, DistrictKind::Canal),
+                    "{kind}"
+                );
             }
         }
     }

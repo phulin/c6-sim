@@ -43,8 +43,8 @@ pub fn fixture() -> (Simulator, CityId, CityId, DistrictId, DistrictId) {
         p.visible = all.clone().into();
         p.discovered = all.clone();
         p.known_cliff_edges.clear();
-        p.civilization = "rome".into();
-        p.leader = "trajan".into();
+        p.civilization = Some(PlayerCivilization::Major(CivilizationKind::Rome));
+        p.leader = Some(LeaderKind::Trajan);
     }
     game.diplomacy.relation_mut(PlayerId(0), PlayerId(1)).at_war = true;
     let own = city(&mut game, 0, PlotId(0));

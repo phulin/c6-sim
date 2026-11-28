@@ -2,6 +2,7 @@
 use c6_sim::diplomacy::{GovernorKind, Promotion};
 use c6_sim::model::ResourceKind;
 use c6_sim::model::BuildingKind;
+use c6_sim::model::CivilizationKind;
 use c6_sim::model::DistrictKind;
 use c6_sim::model::GovernmentKind;
 #[path = "support/policy_configuration.rs"]
@@ -50,8 +51,10 @@ fn opening_fixture() -> (Simulator, PlayerId, CityId, PlayerId) {
             ..Default::default()
         },
         &[CivilizationSelection {
-            civilization: "america".into(),
-            leader: rules.civilizations["america"].default_leader.clone(),
+            civilization: CivilizationKind::America,
+            leader: rules.civilizations[CivilizationKind::America]
+                .default_leader
+                .unwrap(),
         }],
     )
     .unwrap();
@@ -201,7 +204,7 @@ fn formation_recruitment_respects_replacement_unlock_and_obsolescence() {
         UniqueContent {
             constructible: true,
             kind: ContentKind::Unit,
-            civilization: Some("america".into()),
+            civilization: Some(CivilizationKind::America),
             leader: None,
             replaces: Some("scout".into()),
         },
@@ -249,7 +252,7 @@ fn quest_offers_use_exact_identity_trainability_and_the_prerequisite_era() {
         UniqueContent {
             constructible: true,
             kind: ContentKind::Unit,
-            civilization: Some("america".into()),
+            civilization: Some(CivilizationKind::America),
             leader: None,
             replaces: Some("swordsman".into()),
         },
@@ -447,7 +450,7 @@ fn newer_affordable_kind_suppresses_past_unfunded_tiers_after_actual_unlocks() {
         UniqueContent {
             constructible: true,
             kind: ContentKind::Unit,
-            civilization: Some("america".into()),
+            civilization: Some(CivilizationKind::America),
             leader: None,
             replaces: Some("swordsman".into()),
         },
