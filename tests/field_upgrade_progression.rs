@@ -10,7 +10,7 @@ use c6_sim::{
     Command, GameConfig, MovementPoints, Simulator,
     civilization::{CivilizationSelection, ContentKind, UniqueContent},
     diplomacy::Quest,
-    engine::{AttackMode, AttackTarget},
+    engine::{AttackMode, AttackTarget, Error},
     ids::{PlayerId, PlotId, UnitId},
     model::{
         Era, OriginalVegetation, PermanentUnitAbility, PlayerKind, StandingOrder, Terrain, Unit,
@@ -585,16 +585,18 @@ fn stock_field_upgrade_dispatches_defeat_before_registering_the_replacement() {
             let slot = &mut saved["game"]["units"]["unplaced"][&id];
             let restored = serde_json::to_value(&restored.game).unwrap();
             assert_eq!(*slot, restored["units"]["unplaced"][&id]);
-            for (field, value) in [("hp", 0), ("promotion_level", 99)] {
+            for (field, value, reason) in [
+                ("hp", 0, "invalid unplaced upgrade progress"),
+                ("promotion_level", 99, "invalid unplaced promotion progress"),
+            ] {
                 let mut invalid = saved.clone();
                 invalid["game"]["units"]["unplaced"][&id]["upgrade"][field] =
                     serde_json::json!(value);
-                assert!(
+                assert_eq!(
                     Simulator::from_snapshot_json(sim.rules.clone(), &invalid.to_string())
                         .err()
-                        .unwrap()
-                        .to_string()
-                        .contains("invalid unplaced upgrade progress")
+                        .unwrap(),
+                    Error::Snapshot(reason.into()),
                 );
             }
 
