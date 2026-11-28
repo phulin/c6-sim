@@ -207,7 +207,7 @@ pub(crate) fn prepare(
     match *cmd {
         Command::Establish { destination, .. } => {
             let from = from.ok_or("Trader must be in an owned city")?;
-            if !known_destination_ids(player).contains(&destination) {
+            if !is_known_destination(game, actor, player, destination) {
                 return Err("trade destination unavailable".into());
             }
             let capacity_available =
@@ -279,6 +279,15 @@ fn is_charted_destination(player: &Player, city: CityId, plot: PlotId) -> bool {
         .get(&plot)
         .is_some_and(|tile| tile.city == Some(city))
 }
+
+fn is_known_destination(game: &Game, actor: PlayerId, player: &Player, city: CityId) -> bool {
+    // Use the live city only to locate its chart entry or verify owned membership.
+    game.cities.get(city).is_some_and(|destination| {
+        is_charted_destination(player, city, destination.plot)
+            || destination.owner == actor && player.cities.contains(&city)
+    })
+}
+
 fn assess_origin_change(
     game: &Game,
     actor: PlayerId,
@@ -986,7 +995,7 @@ impl PlunderPlan {
         events
     }
 }
-/// Actor-bounded endpoint identity, checked before consulting a live city record.
+/// Remembered and owned endpoint candidates for the trade menu.
 fn known_destination_ids(player: &Player) -> BTreeSet<CityId> {
     player
         .known_plots
@@ -1013,13 +1022,10 @@ pub(crate) fn allows_order(rules: &Ruleset, game: &Game, actor: PlayerId, order:
     let from = owned_origin(game, actor, unit.plot);
     match *order {
         Command::Establish { destination, .. } => {
-            let (Some(from), Some(to)) = (from, game.cities.get(destination)) else {
+            let Some(from) = from else {
                 return false;
             };
-            // The city lookup gives the exact chart key. A guessed ID never
-            // reaches admission or route search without this identity proof.
-            (is_charted_destination(player, destination, to.plot)
-                || to.owner == actor && player.cities.contains(&destination))
+            is_known_destination(game, actor, player, destination)
                 && capacity_available(rules, game, actor, player)
                 && assess_destination(rules, game, actor, from, destination, true).is_ok()
                 && find_itinerary(rules, game, actor, from, destination).is_some()

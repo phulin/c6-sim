@@ -4,6 +4,7 @@ use c6_sim::{
     Command as EngineCommand, Simulator,
     action_space::Availability,
     content::stock_ruleset,
+    engine::Error,
     hex::Board,
     ids::*,
     model::*,
@@ -463,6 +464,39 @@ fn guessed_unknown_endpoint_ids_reject_identically_without_state_or_rng_changes(
     }
     assert_eq!(errors[0], errors[1]);
     assert_eq!(errors[0], "Invalid(\"trade destination unavailable\")");
+}
+
+#[test]
+fn trade_destination_identity_requires_the_city_id_at_its_own_plot() {
+    let (rules, mut game, origin, destination, trader) = fixture(5);
+    let actor = PlayerId(0);
+    let rival = PlayerId(1);
+    remember_foreign(&mut game, destination);
+
+    let plot = game.cities.get(destination).unwrap().plot;
+    let mut mischarted = game.clone();
+    let known = &mut mischarted.players.get_mut(actor).unwrap().known_plots;
+    let snapshot = known.remove(&plot).unwrap();
+    known.insert(PlotId(2), snapshot);
+
+    for at_war in [false, true] {
+        mischarted.diplomacy.relation_mut(actor, rival).at_war = at_war;
+        assert_route_available(&rules, &mischarted, trader, destination, false);
+        let mut sim = simulator(&rules, &mischarted);
+        let before = sim.snapshot_json().unwrap();
+        assert_eq!(
+            sim.execute(actor, command(trader, destination))
+                .unwrap_err(),
+            Error::Invalid("trade destination unavailable".into())
+        );
+        assert_eq!(sim.snapshot_json().unwrap(), before);
+    }
+
+    assert_route_available(&rules, &game, trader, destination, true);
+    let mut sim = simulator(&rules, &game);
+    sim.execute(actor, command(trader, destination)).unwrap();
+    let (_, route) = sim.game.trade_routes.iter().next().unwrap();
+    assert_eq!((route.origin, route.destination), (origin, destination));
 }
 
 #[test]
