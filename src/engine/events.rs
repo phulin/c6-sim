@@ -502,7 +502,7 @@ impl<'r> PublicationState<'r> {
         if !self.settled {
             return PublicationChanges::full();
         }
-        use crate::{city_economy::Command as City, systems::SystemCommand};
+        use crate::{city_economy::Command as City, production::QueueEdit, systems::SystemCommand};
         use Command::*;
         let mut changes = PublicationChanges::default();
         match command {
@@ -522,6 +522,26 @@ impl<'r> PublicationState<'r> {
             | ChooseResearchDestination { .. }
             | AppendResearchDestination { .. }
             | CancelResearchDestination { .. } => {}
+            // Only Gold and permission to edit the loadout change here.
+            UnlockPolicies => {}
+            EditProductionQueue {
+                city,
+                edit: QueueEdit::Append { item },
+            } if rules.id == crate::content::STOCK_RULESET_ID
+                && matches!(
+                    item,
+                    Production::Unit(_)
+                        | Production::Building(_)
+                        | Production::Project(_)
+                        | Production::Repair(_)
+                )
+                && game.cities.get(*city).is_some_and(|city| {
+                    city.production.is_some() || !city.production_bank.queue.is_empty()
+                }) =>
+            {
+                // The queue is already running or waiting. This adds a tail
+                // entry without placing it or changing the active order.
+            }
             SetProduction { city, production }
                 if !matches!(
                     game.cities
@@ -894,15 +914,14 @@ mod publication_tests {
         state
     }
 
-    fn execute_scoped_order_with_full_oracle(
+    fn execute_with_full_oracle(
         rules: &Ruleset,
         game: &mut Game,
         state: &mut PublicationState,
-        unit: UnitId,
+        command: Command,
+        full_publication: bool,
     ) -> Vec<String> {
         let actor = game.active_player;
-        let command = Command::SkipUnit { unit };
-        assert!(!state.command(rules, game, actor, &command).full);
         let mut full = Simulator {
             rules: rules.clone().into(),
             game: game.clone(),
@@ -913,7 +932,12 @@ mod publication_tests {
         let report =
             Simulator::execute_with_publication(rules, game, actor, command, state, None).unwrap();
 
-        assert_eq!(state.counts(), (before.0, before.1 + 1));
+        let expected_counts = if full_publication {
+            (before.0, before.1 + 1)
+        } else {
+            (before.0 + 1, before.1)
+        };
+        assert_eq!(state.counts(), expected_counts);
         assert_eq!(
             serde_json::to_value(&report).unwrap(),
             serde_json::to_value(&expected).unwrap()
@@ -934,6 +958,142 @@ mod publication_tests {
         };
         assert_eq!(choices(game), choices(&full.game));
         report.events
+    }
+
+    fn execute_scoped_order_with_full_oracle(
+        rules: &Ruleset,
+        game: &mut Game,
+        state: &mut PublicationState,
+        unit: UnitId,
+    ) -> Vec<String> {
+        let command = Command::SkipUnit { unit };
+        assert!(
+            !state
+                .command(rules, game, game.active_player, &command)
+                .full
+        );
+        execute_with_full_oracle(rules, game, state, command, true)
+    }
+
+    #[test]
+    fn paid_policy_unlock_publishes_gold_and_policy_choices() {
+        let rules = stock_ruleset();
+        let mut sim = Simulator::new(rules.clone().into(), reconciliation_game(&rules, 0)).unwrap();
+        let actor = sim.game.active_player;
+        assert!(
+            super::super::grant_research(&rules, &mut sim.game, actor, "code_of_laws", true)
+                .unwrap()
+        );
+        sim.execute(
+            actor,
+            Command::SetPolicies {
+                policies: vec!["discipline".into(), "urban_planning".into()],
+            },
+        )
+        .unwrap();
+        sim.game.turn += 1;
+        crate::government::clear_configuration_access(sim.game.players.get_mut(actor).unwrap());
+        let fee = crate::government::policy_unlock_quote(&rules, &sim.game, actor)
+            .unwrap()
+            .gold_cost;
+        assert!(fee > 0);
+        sim.game.players.get_mut(actor).unwrap().gold.set_cents(fee);
+        let mut state = managed_baseline(&rules, &mut sim.game);
+        let view = sim.player_view().unwrap();
+        assert!(view.allows(&Command::UnlockPolicies).unwrap());
+        assert!(view.policy_loadout_options().unwrap().is_none());
+
+        let policies = sim.game.players.get(actor).unwrap().policies.clone();
+        execute_with_full_oracle(
+            &rules,
+            &mut sim.game,
+            &mut state,
+            Command::UnlockPolicies,
+            false,
+        );
+        assert_eq!(sim.game.players.get(actor).unwrap().policies, policies);
+        let view = sim.player_view().unwrap();
+        assert_eq!(view.gold(), 0);
+        assert!(!view.allows(&Command::UnlockPolicies).unwrap());
+        assert!(view.policy_loadout_options().unwrap().is_some());
+    }
+
+    #[test]
+    fn placement_free_append_scopes_only_already_scheduled_cities() {
+        use crate::production::QueueEdit;
+
+        let rules = stock_ruleset();
+        let mut sim = Simulator::new(rules.clone().into(), reconciliation_game(&rules, 0)).unwrap();
+        let actor = sim.game.active_player;
+        let founder = sim
+            .game
+            .players
+            .get(actor)
+            .unwrap()
+            .units
+            .iter()
+            .copied()
+            .find(|&id| sim.game.units.get(id).unwrap().kind == "settler")
+            .unwrap();
+        sim.execute(
+            actor,
+            Command::FoundCity {
+                settler: founder,
+                name: "Capital".into(),
+            },
+        )
+        .unwrap();
+        let city = sim.game.players.get(actor).unwrap().capital.unwrap();
+        let mut state = managed_baseline(&rules, &mut sim.game);
+        let append = |item| Command::EditProductionQueue {
+            city,
+            edit: QueueEdit::Append { item },
+        };
+        let monument = Production::Building("monument".into());
+        let warrior = Production::Unit("warrior".into());
+        execute_with_full_oracle(
+            &rules,
+            &mut sim.game,
+            &mut state,
+            append(monument.clone()),
+            true,
+        );
+        execute_with_full_oracle(
+            &rules,
+            &mut sim.game,
+            &mut state,
+            append(warrior.clone()),
+            false,
+        );
+        let active = sim.game.cities.get(city).unwrap();
+        assert_eq!(active.production.as_ref(), Some(&monument));
+        assert_eq!(active.production_bank.queue, std::slice::from_ref(&warrior));
+
+        state.stop(&mut sim.game);
+        sim.game.cities.get_mut(city).unwrap().production = None;
+        let mut state = managed_baseline(&rules, &mut sim.game);
+        execute_with_full_oracle(
+            &rules,
+            &mut sim.game,
+            &mut state,
+            append(monument.clone()),
+            false,
+        );
+        let waiting = sim.game.cities.get(city).unwrap();
+        assert!(waiting.production.is_none());
+        assert_eq!(waiting.production_bank.queue, [warrior, monument]);
+
+        let place_campus = append(Production::District {
+            kind: "campus".into(),
+            plot: waiting.plot,
+            layout: Default::default(),
+        });
+        assert!(state.command(&rules, &sim.game, actor, &place_campus).full);
+        let retry = Command::EditProductionQueue {
+            city,
+            edit: QueueEdit::Retry,
+        };
+        assert!(state.command(&rules, &sim.game, actor, &retry).full);
     }
 
     #[test]
