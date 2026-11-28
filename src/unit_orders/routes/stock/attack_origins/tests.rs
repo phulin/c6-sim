@@ -255,11 +255,17 @@ fn attack_origin_placement_uses_raw_strength_for_hostile_city_centers() {
     let center = PlotId(1);
     add_city(&mut game, ENEMY, center);
     assert!(
+        origins(&rules, &game, id, center.0)
+            .iter()
+            .all(|&(plot, _)| plot != center.0)
+    );
+    assert!(
         !origins(&rules, &game, id, 2)
             .iter()
             .any(|&(plot, _)| plot == center.0)
     );
     game.units.get_mut(id).unwrap().kind = "giant_death_robot".into();
+    assert!(origins(&rules, &game, id, center.0).contains(&(center.0, 2)));
     assert!(
         origins(&rules, &game, id, 2)
             .iter()
@@ -331,7 +337,7 @@ fn keeps_the_first_six_distinct_origins_in_callback_order() {
     let geometry = game.board.geometry();
     let hex = geometry.hex(start).unwrap();
     let expected =
-        [5, 1, 2, 3, 4].map(|direction| (geometry.id_at(hex.neighbor(direction)).unwrap().0, 1));
+        [5, 0, 1, 2, 3].map(|direction| (geometry.id_at(hex.neighbor(direction)).unwrap().0, 1));
     let entries = origins(&rules, &game, id, 25);
     assert_eq!(entries.len(), 6);
     assert_eq!(entries[0], (start.0, 1));

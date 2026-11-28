@@ -144,7 +144,7 @@ pub(crate) fn stock_attack_origins(
                         _ => continue,
                     }
                 } else {
-                    if distance == 0 || distance > stats.range {
+                    if distance > stats.range {
                         continue;
                     }
                     if distance >= 2
