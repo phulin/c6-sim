@@ -795,6 +795,9 @@ impl CityTransfer {
             normalization,
         } = self;
         let stock = rules.id == crate::content::STOCK_RULESET_ID;
+        if stock && old_owner != recipient {
+            crate::npc::city_state_assault_knowledge::forget_city(game, city);
+        }
         if stock
             && old_owner != recipient
             && game.players.get(old_owner).unwrap().kind == PlayerKind::FreeCities
@@ -1194,6 +1197,9 @@ pub(crate) fn destroy_city_in_combat(rules: &Ruleset, game: &mut Game, plan: Cit
 pub(crate) fn apply_city_raze(rules: &Ruleset, game: &mut Game, plan: CityRaze) {
     let CityRaze { city, owner } = plan;
     let stock = rules.id == crate::content::STOCK_RULESET_ID;
+    if stock {
+        crate::npc::city_state_assault_knowledge::forget_city(game, city);
+    }
     let luxury_loss = crate::resources::prepare_city_luxury_loss(rules, game, city);
     if stock {
         let bases = crate::air::city_transfer_bases(rules, game, city);

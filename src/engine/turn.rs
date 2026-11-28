@@ -440,7 +440,31 @@ fn begin_activation(
             compiled.map(|(research, _)| research),
         );
         if game.world.winner.is_none() {
-            use crate::npc::city_state_defense as defense;
+            use crate::npc::{
+                city_state_assault_knowledge as knowledge, city_state_assault_trade as trade,
+                city_state_defense as defense, city_state_improvements as improvements,
+            };
+
+            if stock && game.players.get(actor).unwrap().kind == PlayerKind::CityState {
+                crate::visibility::refresh_visibility_for_owners(
+                    rules,
+                    game,
+                    None,
+                    &BTreeSet::from([actor]),
+                    &[],
+                );
+                knowledge::sweep_activation(rules, game, actor);
+                improvements::refresh_city_build_targets(rules, game, actor);
+
+                // Military off-turn evaluation belongs here, before AI Trade publishes new paths.
+                let known_cities: Vec<_> = game
+                    .systems
+                    .npc
+                    .city_state_assault_knowledge
+                    .known_city_ids(actor)
+                    .collect();
+                trade::refresh(rules, game, actor, &known_cities);
+            }
 
             settle_city_state_improvements(rules, game, actor, events, compiled);
             defense::start_from_city_build(rules, game, actor);
@@ -478,7 +502,6 @@ fn settle_city_state_improvements(
 ) {
     use crate::npc::city_state_improvements as improvements;
 
-    improvements::refresh_city_build_targets(rules, game, actor);
     let activation = improvements::begin_activation(rules, game, actor);
     let mut build_requests = Vec::new();
     for &city in &activation.pending_requests {

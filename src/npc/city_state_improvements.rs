@@ -776,13 +776,6 @@ pub(crate) fn refresh_city_build_targets(rules: &Ruleset, game: &mut Game, owner
     {
         return;
     }
-    crate::visibility::refresh_visibility_for_owners(
-        rules,
-        game,
-        None,
-        &std::collections::BTreeSet::from([owner]),
-        &[],
-    );
     super::opening_combat::scan_for_city_build(rules, game);
 }
 

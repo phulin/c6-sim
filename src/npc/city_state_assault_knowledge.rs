@@ -206,10 +206,13 @@ pub(crate) fn forget_city(game: &mut Game, city: CityId) {
 mod tests {
     use super::*;
     use crate::{
+        engine::initialize_first_activation,
         hex::Board,
+        lifecycle::{self, CityTransfer},
         model::{City, District, Plot, WonderLayout, WonderSite},
+        npc::city_state_assault_trade::has_connection,
         production::ConstructionStatus,
-        setup::{GameConfig, new_game},
+        setup::{GameConfig, StartEra, new_game},
     };
 
     const MAJOR: PlayerId = PlayerId(0);
@@ -223,6 +226,10 @@ mod tests {
 
     impl Fixture {
         fn new() -> Self {
+            Self::new_at_era(StartEra::Ancient)
+        }
+
+        fn new_at_era(start_era: StartEra) -> Self {
             let rules = Ruleset::stock();
             let mut game = new_game(
                 &rules,
@@ -231,6 +238,7 @@ mod tests {
                     city_states: 0,
                     barbarians: false,
                     tribal_villages: false,
+                    start_era,
                     ..GameConfig::default()
                 },
             )
@@ -374,13 +382,78 @@ mod tests {
         player.visible.remove(&PlotId(0));
         assert_eq!(f.ids(), [old, other]);
 
-        forget_city(&mut f.game, old);
-        f.game.cities.get_mut(old).unwrap().owner = OTHER_MAJOR;
+        assert!(CityTransfer::prepare(&f.rules, &f.game, old, MAJOR).is_err());
+        assert_eq!(f.ids(), [old, other]);
+        CityTransfer::prepare(&f.rules, &f.game, old, OTHER_MAJOR)
+            .unwrap()
+            .apply(&f.rules, &mut f.game);
+        assert_eq!(f.ids(), [other]);
         f.sweep();
         assert_eq!(f.ids(), [other]);
         f.reveal(0, true);
         assert_eq!(f.ids(), [other, old]);
         assert_eq!(f.records()[1].owner, OTHER_MAJOR);
+    }
+
+    #[test]
+    fn razing_retires_the_city_for_every_observer() {
+        let mut f = Fixture::new();
+        let city = f.city(MAJOR, 1);
+        let remaining = f.city(OTHER_MAJOR, 2);
+        f.reveal(1, true);
+        f.reveal(2, true);
+        let second_observer = f.game.players.insert(Player {
+            kind: PlayerKind::CityState,
+            alive: true,
+            discovered: [PlotId(1)].into_iter().collect(),
+            ..Player::default()
+        });
+        sweep_activation(&f.rules, &mut f.game, second_observer);
+        assert_eq!(
+            f.game
+                .systems
+                .npc
+                .city_state_assault_knowledge
+                .known_cities(second_observer)[0]
+                .city,
+            city,
+        );
+
+        lifecycle::raze_city(&f.rules, &mut f.game, city).unwrap();
+
+        assert_eq!(f.ids(), [remaining]);
+        assert!(
+            f.game
+                .systems
+                .npc
+                .city_state_assault_knowledge
+                .known_cities(second_observer)
+                .is_empty()
+        );
+    }
+
+    #[test]
+    fn first_activation_publishes_sight_then_sweeps_and_connects_in_a_later_era() {
+        let mut f = Fixture::new_at_era(StartEra::Classical);
+        let origin = f.city(f.observer, 0);
+        let newly_seen = f.city(MAJOR, 1);
+        let already_revealed = f.city(OTHER_MAJOR, 4);
+        f.game.active_player = f.observer;
+        f.game
+            .players
+            .get_mut(f.observer)
+            .unwrap()
+            .discovered
+            .insert(PlotId(4));
+        assert!(f.ids().is_empty());
+        assert!(!has_connection(&f.game, origin, newly_seen));
+
+        initialize_first_activation(&f.rules, &mut f.game);
+
+        assert!(f.game.systems.npc.opening_combat.is_none());
+        assert_eq!(f.ids(), [origin, newly_seen, already_revealed]);
+        assert!(has_connection(&f.game, origin, newly_seen));
+        assert!(has_connection(&f.game, origin, already_revealed));
     }
 
     #[test]
