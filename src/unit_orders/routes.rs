@@ -24,7 +24,10 @@ const MAX_EXPANDED_STATES: usize = 4_096;
 const MAX_TUNNEL_TILE_READS: usize = 16_384;
 
 mod stock;
-pub(crate) use stock::{stock_free_city_wander_destinations, stock_operation_reachable_plots};
+pub(crate) use stock::{
+    stock_free_city_wander_destinations, stock_operation_reachable_arrivals,
+    stock_operation_reachable_plots,
+};
 
 #[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
 struct Position {

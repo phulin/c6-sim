@@ -20,9 +20,36 @@ pub(crate) struct CityAssault {
     pub(crate) target: AssaultSite,
     pub(crate) rally: AssaultSite,
     pub(crate) stage: AssaultStage,
+    /// Stock uses the absolute turn and treats zero as uninitialized.
+    #[serde(default)]
+    approach_started_turn: u32,
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub(crate) approach_holds: BTreeMap<AssaultTeam, ApproachHold>,
     pub(crate) land_members: Vec<UnitId>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub(crate) naval_members: Option<Vec<UnitId>>,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Deserialize, Serialize)]
+pub(crate) enum AssaultTeam {
+    Land,
+    Naval,
+}
+
+/// Held members retained by the Approach control node for one target.
+#[derive(Clone, Debug, PartialEq, Eq, Deserialize, Serialize)]
+pub(crate) struct ApproachHold {
+    pub(crate) target: PlotId,
+    pub(crate) units: Vec<UnitId>,
+}
+
+impl CityAssault {
+    pub(crate) fn members(&self, team: AssaultTeam) -> Option<&[UnitId]> {
+        match team {
+            AssaultTeam::Land => Some(&self.land_members),
+            AssaultTeam::Naval => self.naval_members.as_deref(),
+        }
+    }
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Deserialize, Serialize)]
@@ -115,6 +142,8 @@ pub(crate) fn register(game: &mut Game, owner: PlayerId, candidate: AssaultCandi
             target,
             rally,
             stage: AssaultStage::Preparing,
+            approach_started_turn: 0,
+            approach_holds: BTreeMap::new(),
             land_members: Vec::new(),
             naval_members,
         },
@@ -128,6 +157,37 @@ pub(crate) fn set_stage(game: &mut Game, owner: PlayerId, stage: AssaultStage) -
     };
     assault.stage = stage;
     true
+}
+
+pub(crate) fn begin_approach_evaluation(game: &mut Game, owner: PlayerId) -> Option<u32> {
+    let assault = game.systems.npc.city_state_assaults.0.get_mut(&owner)?;
+    if assault.stage != AssaultStage::Approach {
+        return None;
+    }
+    if assault.approach_started_turn == 0 {
+        assault.approach_started_turn = game.turn;
+    }
+    Some(assault.approach_started_turn)
+}
+
+pub(crate) fn finish_approach_evaluation(
+    game: &mut Game,
+    owner: PlayerId,
+    holds: BTreeMap<AssaultTeam, ApproachHold>,
+    arrived: bool,
+) {
+    let assault = game
+        .systems
+        .npc
+        .city_state_assaults
+        .0
+        .get_mut(&owner)
+        .unwrap();
+    debug_assert_eq!(assault.stage, AssaultStage::Approach);
+    assault.approach_holds = holds;
+    if arrived {
+        assault.stage = AssaultStage::Assault;
+    }
 }
 
 /// Accept the controller's backup target, or retire when the backup is missing or invalid.
@@ -247,6 +307,10 @@ pub(super) fn valid(game: &Game) -> bool {
         .iter()
         .all(|(&owner, assault)| {
             valid_opponents(game, owner, assault.enemy)
+                && assault.approach_started_turn <= game.turn
+                && assault.approach_holds.iter().all(|(&team, hold)| {
+                    assault.members(team).is_some() && game.board.get(hold.target).is_some()
+                })
                 && assault.target.is_saved_site(game)
                 && assault.rally.is_saved_site(game)
                 && valid_members(
@@ -363,6 +427,22 @@ mod tests {
             naval
         ));
         assert!(set_stage(&mut game, owner, AssaultStage::Approach));
+        let started = game.turn;
+        assert_eq!(begin_approach_evaluation(&mut game, owner), Some(started));
+        finish_approach_evaluation(
+            &mut game,
+            owner,
+            [(
+                AssaultTeam::Land,
+                ApproachHold {
+                    target: first.target_plot,
+                    units: vec![ordered[0]],
+                },
+            )]
+            .into(),
+            false,
+        );
+        game.turn += 1;
 
         let simulation = Simulator::new(rules.clone(), game).unwrap();
         let saved = simulation.snapshot_json().unwrap();
@@ -371,11 +451,27 @@ mod tests {
         assert_eq!(registry, &simulation.game.systems.npc.city_state_assaults);
         assert_eq!(registry.active(owner).unwrap().land_members, ordered);
         assert_eq!(
+            registry.active(owner).unwrap().approach_started_turn,
+            started
+        );
+        assert_eq!(
             registry.active(owner).unwrap().stage,
             AssaultStage::Approach
         );
 
         let mut legacy: serde_json::Value = serde_json::from_str(&saved).unwrap();
+        let mut legacy_operation = legacy.clone();
+        legacy_operation["game"]["systems"]["npc"]["city_state_assaults"][owner.0.to_string()]
+            .as_object_mut()
+            .unwrap()
+            .remove("approach_started_turn");
+        let mut restored =
+            Simulator::from_snapshot_json(rules.clone(), &legacy_operation.to_string()).unwrap();
+        let restored_turn = restored.game.turn;
+        assert_eq!(
+            begin_approach_evaluation(&mut restored.game, owner),
+            Some(restored_turn)
+        );
         let mut invalid = legacy.clone();
         invalid["game"]["systems"]["npc"]["city_state_assaults"][owner.0.to_string()]["target"]["city"] =
             serde_json::json!(u32::MAX);
@@ -418,6 +514,24 @@ mod tests {
                 .naval_members,
             Some(Vec::new())
         );
+        game.turn = 0;
+        assert!(set_stage(&mut game, owner, AssaultStage::Approach));
+        assert_eq!(begin_approach_evaluation(&mut game, owner), Some(0));
+        game.turn = 20;
+        assert_eq!(begin_approach_evaluation(&mut game, owner), Some(20));
+        finish_approach_evaluation(
+            &mut game,
+            owner,
+            [(
+                AssaultTeam::Land,
+                ApproachHold {
+                    target: old_target.plot,
+                    units: Vec::new(),
+                },
+            )]
+            .into(),
+            false,
+        );
         let members = game.players.get(owner).unwrap().units[..2].to_vec();
         assert!(replace_members(
             &mut game,
@@ -437,8 +551,15 @@ mod tests {
 
         game.cities.get_mut(backup.city).unwrap().owner = enemy;
         assert!(retarget_or_retire(&mut game, owner, Some(backup)));
+        game.turn = 29;
+        assert_eq!(begin_approach_evaluation(&mut game, owner), Some(20));
         let active = game.systems.npc.city_state_assaults.active(owner).unwrap();
+        assert_eq!(active.stage, AssaultStage::Approach);
         assert_eq!(active.target, backup);
+        assert_eq!(
+            active.approach_holds[&AssaultTeam::Land].target,
+            old_target.plot
+        );
         assert_eq!(active.rally.plot, PlotId(0));
         assert_eq!(active.naval_members, Some(Vec::new()));
         assert!(!retarget_or_retire(&mut game, owner, Some(old_target)));

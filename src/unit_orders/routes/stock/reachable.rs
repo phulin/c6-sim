@@ -81,15 +81,32 @@ pub(crate) fn stock_operation_reachable_plots(
     facts: Facts<'_>,
     id: UnitId,
 ) -> Vec<PlotId> {
-    let Some(mut search) =
-        RouteSearch::new(rules, facts, false, id, Goal::OperationReachability, true)
-    else {
-        return Vec::new();
-    };
-    reachable(&mut search, id)
-        .into_iter()
+    stock_operation_reachable_arrivals(rules, facts, id)
         .map(|arrival| arrival.plot)
         .collect()
+}
+
+/// The final travel label for each plot in the stock operation cache, in insertion order.
+pub(crate) fn stock_operation_reachable_arrivals(
+    rules: &Ruleset,
+    facts: Facts<'_>,
+    id: UnitId,
+) -> impl Iterator<Item = StockOperationArrival> {
+    let search = RouteSearch::new(rules, facts, false, id, Goal::OperationReachability, true);
+    search
+        .map_or_else(Vec::new, |mut search| reachable(&mut search, id))
+        .into_iter()
+        .map(|arrival| StockOperationArrival {
+            plot: arrival.plot,
+            turn: arrival.travel.turn,
+            remaining: arrival.travel.remaining,
+        })
+}
+
+pub(crate) struct StockOperationArrival {
+    pub(crate) plot: PlotId,
+    pub(crate) turn: u32,
+    pub(crate) remaining: MovementPoints,
 }
 
 #[derive(Clone, Copy)]
