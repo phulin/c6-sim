@@ -301,7 +301,7 @@ mod tests {
     use c6_sim::model::ResourceKind;
     use c6_sim::{
         engine::{AttackMode, AttackTarget, Production},
-        model::{BuildingKind, MapSize},
+        model::{BuildingKind, CivilizationKind, LeaderKind, MapSize},
         setup::{GameConfig, MapProfile, new_game},
     };
 
