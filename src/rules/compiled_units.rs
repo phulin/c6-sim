@@ -11,7 +11,7 @@ use crate::{
     civilization::{self, ContentKind, UniqueContent},
     model::Player,
 };
-use std::sync::Arc;
+use std::{collections::BTreeMap, sync::Arc};
 
 rule_kind!(
     /// A unit's ruleset key. Managed games share the installed unit key table.
@@ -52,8 +52,74 @@ pub(crate) struct CompiledUnits<'r> {
 pub(crate) struct UnitType<'r> {
     pub(crate) definition: &'r UnitDef,
     pub(super) resource: Option<ResourceRequirement<'r>>,
+    research_group: usize,
     unique: Option<&'r UniqueContent>,
-    replacements: Vec<(Option<UnitTypeId>, &'r UniqueContent)>,
+    replacements: Vec<UnitReplacement<'r>>,
+    upgrade: Option<UpgradeEdge<'r>>,
+}
+
+type UnitReplacement<'r> = (Option<UnitTypeId>, &'r UniqueContent);
+
+enum UpgradeEdge<'r> {
+    Installed(UnitTypeId),
+    Undefined(Arc<[UnitReplacement<'r>]>),
+}
+
+pub(crate) struct CompiledUnitAccess<'a, 'r, 'p> {
+    units: &'a CompiledUnits<'r>,
+    construction: &'a CompiledConstruction<'r>,
+    player: &'p Player,
+    research: ResearchCompletions<'p>,
+}
+
+impl<'r> CompiledUnitAccess<'_, 'r, '_> {
+    pub(crate) fn entry_for(&self, kind: &UnitKind) -> Option<(UnitTypeId, &UnitType<'r>)> {
+        let id = kind.0.id_for(&self.units.names)?;
+        self.units.get(id).map(|entry| (id, entry))
+    }
+
+    pub(crate) fn upgrade(&self, entry: &UnitType<'_>) -> Option<(UnitTypeId, &UnitType<'r>)> {
+        let target = match entry.upgrade.as_ref()? {
+            UpgradeEdge::Installed(base) => {
+                self.units.entries[base.0].replacement_for(*base, self.player)
+            }
+            UpgradeEdge::Undefined(replacements) => {
+                first_replacement(replacements, self.player).and_then(|(id, _)| *id)
+            }
+        }?;
+        Some((target, &self.units.entries[target.0]))
+    }
+
+    pub(crate) fn kind(&self, id: UnitTypeId) -> UnitKind {
+        self.units.kind(id)
+    }
+
+    pub(crate) fn research_status(&self, id: UnitTypeId, entry: &UnitType<'_>) -> (bool, bool) {
+        let group = &self.units.research[id.0 / u64::BITS as usize][entry.research_group];
+        (
+            group.unlock.met(&self.research),
+            group.obsolete.any_completed(&self.research),
+        )
+    }
+
+    pub(crate) fn available_to_owner(&self, id: UnitTypeId, entry: &UnitType<'_>) -> bool {
+        entry.available_to(id, self.player)
+    }
+
+    pub(crate) fn resource_requirement_met(&self, entry: &UnitType<'_>) -> bool {
+        self.construction
+            .meets_resource_requirement(self.player, entry.resource.as_ref())
+    }
+}
+
+fn first_replacement<'a, 'r>(
+    replacements: &'a [UnitReplacement<'r>],
+    player: &Player,
+) -> Option<&'a UnitReplacement<'r>> {
+    // The first owned replacement in lexical order wins, even if it has no definition.
+    replacements
+        .iter()
+        .find(|(_, unique)| civilization::owns(player, unique))
 }
 
 // Within each consecutive block of 64 dense IDs, definitions with the same
@@ -76,6 +142,7 @@ impl<'r> CompiledUnits<'r> {
             UnitTypeNames::new(rules)
         };
         let mut research: Vec<Vec<UnitResearch<'r>>> = Vec::new();
+        let mut entries = Vec::with_capacity(rules.units.len());
         for (id, definition) in rules.units.values().enumerate() {
             let bit = id % u64::BITS as usize;
             if bit == 0 {
@@ -91,57 +158,85 @@ impl<'r> CompiledUnits<'r> {
                 definition.obsolete_civic.as_deref(),
             );
             let mask = 1 << bit;
-            if let Some(group) = block
-                .iter_mut()
-                .find(|group| group.unlock == unlock && group.obsolete == obsolete)
+            let research_group = if let Some(index) = block
+                .iter()
+                .position(|group| group.unlock == unlock && group.obsolete == obsolete)
             {
-                group.mask |= mask;
+                block[index].mask |= mask;
+                index
             } else {
+                let index = block.len();
                 block.push(UnitResearch {
                     unlock,
                     obsolete,
                     mask,
                 });
-            }
+                index
+            };
+            entries.push(UnitType {
+                definition,
+                resource: construction
+                    .compile_resource(definition.requirements.resource.as_deref()),
+                research_group,
+                unique: None,
+                replacements: Vec::new(),
+                upgrade: None,
+            });
         }
-        let mut units = Self {
-            names,
-            research,
-            entries: rules
-                .units
-                .values()
-                .map(|definition| UnitType {
-                    definition,
-                    resource: construction
-                        .compile_resource(definition.requirements.resource.as_deref()),
-                    unique: None,
-                    replacements: Vec::new(),
-                })
-                .collect(),
-        };
+        let mut undefined_replacements = BTreeMap::<&str, Vec<_>>::new();
         for (key, unique) in &rules.unique_content {
             if unique.kind != ContentKind::Unit {
                 continue;
             }
-            let id = units.resolve(key);
+            let id = names.resolve(key);
             if let Some(id) = id {
-                units.entries[id.0].unique = Some(unique);
+                entries[id.0].unique = Some(unique);
             }
-            let Some(base) = unique
-                .replaces
-                .as_deref()
-                .and_then(|base| units.resolve(base))
-            else {
-                continue;
-            };
-            let base = &mut units.entries[base.0];
-            base.replacements.push((id, unique));
+            if let Some(base) = unique.replaces.as_deref() {
+                if let Some(base) = names.resolve(base) {
+                    entries[base.0].replacements.push((id, unique));
+                } else {
+                    undefined_replacements
+                        .entry(base)
+                        .or_default()
+                        .push((id, unique));
+                }
+            }
         }
-        units
+        let undefined_replacements: BTreeMap<_, Arc<[_]>> = undefined_replacements
+            .into_iter()
+            .map(|(base, replacements)| (base, replacements.into()))
+            .collect();
+        for entry in &mut entries {
+            entry.upgrade = entry.definition.upgrades_to.as_deref().and_then(|base| {
+                if let Some(id) = names.resolve(base) {
+                    Some(UpgradeEdge::Installed(id))
+                } else {
+                    undefined_replacements
+                        .get(base)
+                        .cloned()
+                        .map(UpgradeEdge::Undefined)
+                }
+            });
+        }
+        Self {
+            names,
+            entries,
+            research,
+        }
     }
 
-    pub(crate) fn resolve(&self, key: &str) -> Option<UnitTypeId> {
-        self.names.resolve(key)
+    pub(super) fn access<'a, 'p>(
+        &'a self,
+        player: &'p Player,
+        construction: &'a CompiledConstruction<'r>,
+    ) -> CompiledUnitAccess<'a, 'r, 'p> {
+        CompiledUnitAccess {
+            units: self,
+            construction,
+            player,
+            research: construction.research_completions(player),
+        }
     }
 
     pub(crate) fn get(&self, id: UnitTypeId) -> Option<&UnitType<'r>> {
@@ -182,11 +277,12 @@ impl UnitType<'_> {
     pub(super) fn available_to(&self, id: UnitTypeId, player: &Player) -> bool {
         self.unique
             .is_none_or(|unique| unique.constructible && civilization::owns(player, unique))
-            && self
-                .replacements
-                .iter()
-                .find(|(_, unique)| civilization::owns(player, unique))
-                .is_none_or(|(replacement, _)| *replacement == Some(id))
+            && self.replacement_for(id, player) == Some(id)
+    }
+
+    fn replacement_for(&self, id: UnitTypeId, player: &Player) -> Option<UnitTypeId> {
+        first_replacement(&self.replacements, player)
+            .map_or(Some(id), |(replacement, _)| *replacement)
     }
 }
 
@@ -401,6 +497,175 @@ mod tests {
     }
 
     #[test]
+    fn compiled_training_matches_named_successor_gates_and_order() {
+        use crate::{
+            formation_production::CityResourceTerms,
+            model::{UnitFormation, UnitOrder},
+            rules::{Requirements, UnitClass},
+            unit_economy::{self, UnitResourceCost},
+        };
+
+        let mut rules = Ruleset::default();
+        rules
+            .technologies
+            .insert("unlock".into(), Default::default());
+        let melee = || UnitDef {
+            class: UnitClass::Melee,
+            ..UnitDef::default()
+        };
+        rules.units = [
+            (
+                "source".into(),
+                UnitDef {
+                    upgrades_to: Some("base".into()),
+                    ..melee()
+                },
+            ),
+            ("base".into(), melee()),
+            (
+                "a_unique".into(),
+                UnitDef {
+                    requirements: Requirements {
+                        technology: Some("unlock".into()),
+                        ..Requirements::default()
+                    },
+                    upgrades_to: Some("undefined_base".into()),
+                    obsolete_civic: Some("named_cutoff".into()),
+                    ..melee()
+                },
+            ),
+            ("b_unique".into(), melee()),
+            (
+                "final".into(),
+                UnitDef {
+                    requirements: Requirements {
+                        resource: Some("named_resource".into()),
+                        ..Requirements::default()
+                    },
+                    upgrades_to: Some("tail".into()),
+                    resource_cost: Some(UnitResourceCost {
+                        resource: "iron".into(),
+                        acquisition: 20,
+                        upkeep: 0,
+                    }),
+                    ..melee()
+                },
+            ),
+            (
+                "tail".into(),
+                UnitDef {
+                    requirements: Requirements {
+                        civic: Some("named_tail_unlock".into()),
+                        ..Requirements::default()
+                    },
+                    ..melee()
+                },
+            ),
+        ]
+        .into();
+        for (key, base, leader) in [
+            ("a_unique", "base", None),
+            ("b_unique", "base", None),
+            ("0_dangling", "base", Some("blocked")),
+            ("final", "undefined_base", None),
+        ] {
+            rules.unique_content.insert(
+                key.into(),
+                UniqueContent {
+                    kind: ContentKind::Unit,
+                    civilization: Some("custom".into()),
+                    leader: leader.map(str::to_owned),
+                    replaces: Some(base.into()),
+                    constructible: true,
+                },
+            );
+        }
+
+        let check = |rules: &Ruleset, player: &Player, expected: &[&str]| {
+            let construction = CompiledConstruction::new(
+                rules,
+                Domains::new(rules),
+                ResourceTypeNames::new(rules),
+            );
+            let compiled =
+                CompiledUnits::with_names(rules, UnitTypeNames::new(rules), &construction);
+            let access = compiled.access(player, &construction);
+            let content = ContentAccess::new(rules, player);
+            let formation = UnitFormation::ArmyOrArmada;
+            let terms = CityResourceTerms {
+                retained_percent: 100,
+                has_military_academy: false,
+                has_seaport: false,
+                has_ikanda: false,
+            };
+            let named = UnitOrder::new("source", formation);
+            let bound = UnitOrder::new(compiled.names.kind("source"), formation);
+            let orders: Vec<_> = expected
+                .iter()
+                .map(|kind| UnitOrder::new(*kind, formation))
+                .collect();
+            let successors =
+                unit_economy::fundable_training_successors(&content, None, &named, terms, 100);
+            assert_eq!(successors, orders);
+            for order in [named, bound, UnitOrder::new("unknown", formation)] {
+                let result = unit_economy::fundable_training_successors(
+                    &content,
+                    Some(&access),
+                    &order,
+                    terms,
+                    100,
+                );
+                if order.as_str() == "unknown" {
+                    assert!(result.is_empty());
+                } else {
+                    assert_eq!(result, orders);
+                    assert_eq!(
+                        serde_json::to_value(result).unwrap(),
+                        serde_json::to_value(&successors).unwrap(),
+                    );
+                }
+            }
+            for key in rules.units.keys() {
+                let (id, entry) = access.entry_for(&compiled.names.kind(key)).unwrap();
+                assert_eq!(
+                    unit_economy::compiled_availability(&access, id, entry),
+                    unit_economy::availability_with_content(&content, key).unwrap()
+                );
+                assert_eq!(
+                    access.resource_requirement_met(entry),
+                    unit_economy::legacy_resource_requirement_met(player, entry.definition),
+                );
+            }
+        };
+
+        check(&rules, &Player::default(), &["base"]);
+        let mut player = Player {
+            civilization: "custom".into(),
+            ..Player::default()
+        };
+        check(&rules, &player, &[]);
+        player.technologies.insert("unlock".into());
+        check(&rules, &player, &["a_unique"]);
+        player.technologies.insert("irrelevant".into());
+        player.civics.insert("named_cutoff".into());
+        player.resources.insert("iron".into(), 59);
+        check(&rules, &player, &[]);
+        player.resources.insert("iron".into(), 60);
+        check(&rules, &player, &["final"]);
+        player.resources.insert("named_resource".into(), 1);
+        player.civics.insert("named_tail_unlock".into());
+        check(&rules, &player, &["final", "tail"]);
+        player.leader = "blocked".into();
+        check(&rules, &player, &[]);
+        player.leader = "custom_leader".into();
+
+        let mut tail = rules.units["tail"].clone();
+        tail.upgrades_to = Some("a_unique".into());
+        rules.units.insert("tail".into(), tail);
+        check(&rules, &player, &[]);
+    }
+
+    #[test]
     fn custom_unit_ids_keep_key_order_and_owner_replacement_semantics() {
         let mut rules = Ruleset::default();
         for key in ["renamed", "first", "base", "district", "other_leader"] {
@@ -452,9 +717,9 @@ mod tests {
             &Default::default(),
         );
         let units = &compiled.units;
-        assert_eq!(units.resolve("unknown"), None);
+        assert_eq!(units.names.resolve("unknown"), None);
         for (index, key) in rules.units.keys().enumerate() {
-            let id = units.resolve(key).unwrap();
+            let id = units.names.resolve(key).unwrap();
             assert_eq!(id, UnitTypeId(index));
             assert_eq!(units.kind(id).as_str(), key);
         }

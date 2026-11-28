@@ -2463,6 +2463,7 @@ pub(crate) const INSUFFICIENT_STRATEGIC_STOCK: &str = "insufficient strategic st
 /// Its predecessors already share the same coast and harbor requirement.
 fn can_recruit_successor(
     content: &ContentAccess<'_>,
+    units: Option<&crate::rules::compiled_units::CompiledUnitAccess<'_, '_, '_>>,
     city: &City,
     city_facts: &CityConstructionFacts,
     facts: &ConstructionFacts,
@@ -2470,13 +2471,24 @@ fn can_recruit_successor(
     method: AcquisitionMethod,
 ) -> bool {
     let (rules, player) = (content.rules, content.player);
-    let def = &rules.units[order.as_str()];
+    let compiled = units.and_then(|units| {
+        units
+            .entry_for(&order.kind)
+            .map(|(_, entry)| (units, entry))
+    });
+    let def = match compiled {
+        Some((_, entry)) => entry.definition,
+        None => &rules.units[order.as_str()],
+    };
     if matches!(
         order.as_str(),
         "great_prophet" | "naturalist" | "warrior_monk"
     ) || def.can_found && (player.kind != PlayerKind::Major || city.population < 2)
         || city.population < 2 && crate::production::is_stock_janissary(rules, order.as_str())
-        || !super::requirements_met(player, &def.requirements)
+        || !compiled.map_or_else(
+            || unit_economy::legacy_resource_requirement_met(player, def),
+            |(units, entry)| units.resource_requirement_met(entry),
+        )
     {
         return false;
     }
@@ -2574,7 +2586,12 @@ fn eligibility(
     }
     let requirements = match item {
         Production::Unit(k) => {
-            let d = rules.units.get(k.as_str()).ok_or("unknown unit")?;
+            let units = context.catalog.map(|catalog| catalog.unit_access(player));
+            let compiled = units.as_ref().and_then(|units| units.entry_for(&k.kind));
+            let d = match compiled {
+                Some((_, entry)) => entry.definition,
+                None => rules.units.get_kind(&k.kind).ok_or("unknown unit")?,
+            };
             match (d.acquisition, method) {
                 (UnitAcquisition::Specialized, _) => {
                     return Err("unit requires its specialized acquisition action".into());
@@ -2611,8 +2628,12 @@ fn eligibility(
                         .into(),
                 );
             }
-            let available = unit_economy::availability_with_content(content, k.as_str())
-                .ok_or("unknown unit")?;
+            let available = match (units.as_ref(), compiled) {
+                (Some(units), Some((id, entry))) => {
+                    unit_economy::compiled_availability(units, id, entry)
+                }
+                _ => unit_economy::availability_for_definition(content, k.as_str(), d),
+            };
             if !available.owned_identity {
                 return Err("unit unavailable to this civilization".into());
             }
@@ -2671,6 +2692,7 @@ fn eligibility(
                 let derive = || {
                     unit_economy::fundable_training_successors(
                         content,
+                        units.as_ref(),
                         k,
                         resource_terms,
                         context.speed_percent,
@@ -2684,7 +2706,7 @@ fn eligibility(
                     &derived
                 };
                 if successors.iter().any(|successor| {
-                    can_recruit_successor(content, c, cf, facts, successor, method)
+                    can_recruit_successor(content, units.as_ref(), c, cf, facts, successor, method)
                 }) {
                     return Err("unit superseded by a strategically affordable successor".into());
                 }
@@ -2698,6 +2720,13 @@ fn eligibility(
                         return Err(INSUFFICIENT_STRATEGIC_STOCK.into());
                     }
                 }
+            }
+            let resource_met = match (units.as_ref(), compiled) {
+                (Some(units), Some((_, entry))) => units.resource_requirement_met(entry),
+                _ => unit_economy::legacy_resource_requirement_met(player, d),
+            };
+            if !resource_met {
+                return Err("acquisition prerequisites unmet".into());
             }
             &d.requirements
         }
@@ -3058,7 +3087,7 @@ fn eligibility(
             return Ok(assessment);
         }
     };
-    if !super::requirements_met(player, requirements) {
+    if !matches!(item, Production::Unit(_)) && !super::requirements_met(player, requirements) {
         return Err("acquisition prerequisites unmet".into());
     }
     if let AcquisitionMethod::Purchase { faith } = method
@@ -3415,6 +3444,7 @@ fn truth_acquisition_assessment(
         let city_quotes = quotes.for_city(city).ok_or("unknown city")?;
         unit_economy::fundable_training_successors(
             &content,
+            catalog.map(|catalog| catalog.unit_access(player)).as_ref(),
             order,
             city_quotes.resource_terms(needs_seaport_resource_fact(rules, order)),
             speed_percent,

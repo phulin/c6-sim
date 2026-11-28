@@ -188,7 +188,7 @@ impl<'r> CompiledConstruction<'r> {
             && self.meets_resource_requirement(player, prerequisites.resource.as_ref())
     }
 
-    fn meets_resource_requirement(
+    pub(super) fn meets_resource_requirement(
         &self,
         player: &Player,
         requirement: Option<&ResourceRequirement<'_>>,
@@ -270,6 +270,13 @@ impl<'a, 'r> ConstructionCatalog<'a, 'r> {
             Some(actor) => self.rules.construction.research_eligibility(actor, player),
             None => Arc::new(ResearchEligibility::new(player)),
         })
+    }
+
+    pub(crate) fn unit_access<'p>(
+        &self,
+        player: &'p Player,
+    ) -> super::compiled_units::CompiledUnitAccess<'a, 'r, 'p> {
+        self.rules.units.access(player, &self.rules.construction)
     }
 
     pub(crate) fn decision_rules(&self) -> &'a DecisionRules<'r> {

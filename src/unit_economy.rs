@@ -9,7 +9,10 @@ use crate::{
     model::{Key, Player, PlayerKind, Plot, Unit, UnitOrder},
     modifier::UpgradeCostChannel,
     ordinary_content::PolicyEffect,
-    rules::{ResourceClass, Ruleset, UnitClass, UnitDef},
+    rules::{
+        ResourceClass, Ruleset, UnitClass, UnitDef,
+        compiled_units::{CompiledUnitAccess, UnitType, UnitTypeId},
+    },
     territory::Territory,
 };
 use serde::{Deserialize, Serialize};
@@ -61,14 +64,42 @@ pub(crate) fn availability_with_content(
     content: &ContentAccess<'_>,
     kind: &str,
 ) -> Option<UnitAvailability> {
-    let (rules, player) = (content.rules, content.player);
-    let def = rules.units.get(kind)?;
-    Some(UnitAvailability {
+    let def = content.rules.units.get(kind)?;
+    Some(availability_for_definition(content, kind, def))
+}
+
+pub(crate) fn availability_for_definition(
+    content: &ContentAccess<'_>,
+    kind: &str,
+    def: &UnitDef,
+) -> UnitAvailability {
+    UnitAvailability {
         owned_identity: content.available(ContentKind::Unit, kind),
-        unlocked: unlocked(player, def),
-        hard_obsolete: hard_obsolete(player, def),
+        unlocked: unlocked(content.player, def),
+        hard_obsolete: hard_obsolete(content.player, def),
         acquisition: def.acquisition,
-    })
+    }
+}
+
+pub(crate) fn compiled_availability(
+    units: &CompiledUnitAccess<'_, '_, '_>,
+    id: UnitTypeId,
+    unit: &UnitType<'_>,
+) -> UnitAvailability {
+    let (unlocked, hard_obsolete) = units.research_status(id, unit);
+    UnitAvailability {
+        owned_identity: units.available_to_owner(id, unit),
+        unlocked,
+        hard_obsolete,
+        acquisition: unit.definition.acquisition,
+    }
+}
+
+pub(crate) fn legacy_resource_requirement_met(player: &Player, def: &UnitDef) -> bool {
+    def.requirements
+        .resource
+        .as_deref()
+        .is_none_or(|key| crate::query::has_resource(player, key))
 }
 
 pub(crate) fn unlocked(player: &Player, def: &UnitDef) -> bool {
@@ -98,13 +129,15 @@ pub(crate) fn can_recruit_definition(
 /// City recruitment gates are checked separately by the acquisition caller.
 pub(crate) fn fundable_training_successors(
     content: &ContentAccess<'_>,
+    units: Option<&CompiledUnitAccess<'_, '_, '_>>,
     order: &UnitOrder,
     resource_terms: CityResourceTerms,
     speed_percent: u32,
 ) -> Vec<UnitOrder> {
+    if let Some(units) = units {
+        return compiled_training_successors(content, units, order, resource_terms, speed_percent);
+    }
     let (rules, player) = (content.rules, content.player);
-    let has_training_progression =
-        |class| !matches!(class, UnitClass::Civilian | UnitClass::Religious);
     let Some(source) = rules
         .units
         .get(order.as_str())
@@ -120,24 +153,69 @@ pub(crate) fn fundable_training_successors(
         if next == order.as_str() || !visited.insert(next) {
             return Vec::new();
         }
-        let Some(state) = availability_with_content(content, next) else {
+        let Some(definition) = rules.units.get(next) else {
             break;
         };
+        let state = availability_for_definition(content, next, definition);
         if !state.owned_identity || !state.unlocked {
             break;
         }
-        current = &rules.units[next];
-        if state.can_train()
-            && current.domain == source.domain
-            && has_training_progression(current.class)
-            && (current.class == UnitClass::Support) == (source.class == UnitClass::Support)
-        {
+        current = definition;
+        if state.can_train() && same_training_role(source, current) {
             let successor = UnitOrder::new(next, order.formation);
             let payment = resource_terms.cost(rules, current, &successor, speed_percent);
             if can_pay_available(player, payment.as_ref()) {
                 candidates.push(successor);
             }
         }
+    }
+    candidates
+}
+
+fn has_training_progression(class: UnitClass) -> bool {
+    !matches!(class, UnitClass::Civilian | UnitClass::Religious)
+}
+
+fn same_training_role(source: &UnitDef, successor: &UnitDef) -> bool {
+    successor.domain == source.domain
+        && has_training_progression(successor.class)
+        && (successor.class == UnitClass::Support) == (source.class == UnitClass::Support)
+}
+
+fn compiled_training_successors(
+    content: &ContentAccess<'_>,
+    units: &CompiledUnitAccess<'_, '_, '_>,
+    order: &UnitOrder,
+    resource_terms: CityResourceTerms,
+    speed_percent: u32,
+) -> Vec<UnitOrder> {
+    let Some((source_id, source)) = units.entry_for(&order.kind) else {
+        return Vec::new();
+    };
+    if !has_training_progression(source.definition.class) {
+        return Vec::new();
+    }
+    let mut current = source;
+    let mut visited = Vec::new();
+    let mut candidates = Vec::new();
+    while let Some((id, next)) = units.upgrade(current) {
+        if id == source_id || visited.contains(&id) {
+            return Vec::new();
+        }
+        let state = compiled_availability(units, id, next);
+        if !state.owned_identity || !state.unlocked {
+            break;
+        }
+        if state.can_train() && same_training_role(source.definition, next.definition) {
+            let successor = UnitOrder::new(units.kind(id), order.formation);
+            let payment =
+                resource_terms.cost(content.rules, next.definition, &successor, speed_percent);
+            if can_pay_available(content.player, payment.as_ref()) {
+                candidates.push(successor);
+            }
+        }
+        visited.push(id);
+        current = next;
     }
     candidates
 }

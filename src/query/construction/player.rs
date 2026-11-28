@@ -1015,6 +1015,11 @@ impl<'a, 'r: 'a> CityConstruction<'_, 'a, 'r> {
         {
             unit_economy::fundable_training_successors(
                 content,
+                self.view
+                    .catalog
+                    .as_ref()
+                    .map(|catalog| catalog.unit_access(content.player))
+                    .as_ref(),
                 order,
                 self.quotes
                     .resource_terms(needs_seaport_resource_fact(rules, order)),
