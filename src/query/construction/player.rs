@@ -2220,7 +2220,7 @@ mod tests {
         let actor = sim.game.active_player;
         let key = ProjectKind::HarborShipping;
         let building = BuildingKind::Workshop;
-        let civic_key = CivicId::MilitaryTradition;
+        let civic_key = CivicId::FutureCivic;
         let requirements = Requirements {
             technology: Some(TechnologyId::Pottery),
             civic: Some(civic_key),
