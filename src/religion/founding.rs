@@ -10,15 +10,15 @@ pub(crate) struct PantheonPlan {
 }
 
 struct PantheonReward {
-    kind: &'static str,
+    kind: UnitKind,
     city: CityId,
     plot: PlotId,
 }
 
-pub(super) fn pantheon_reward_kind(belief: BeliefId) -> Option<&'static str> {
+pub(super) fn pantheon_reward_kind(belief: BeliefId) -> Option<UnitKind> {
     match belief {
-        BeliefId::ReligiousSettlements => Some("settler"),
-        BeliefId::FertilityRites => Some("builder"),
+        BeliefId::ReligiousSettlements => Some(UnitKind::Settler),
+        BeliefId::FertilityRites => Some(UnitKind::Builder),
         _ => None,
     }
 }
@@ -136,7 +136,7 @@ fn assess_founding<'a>(
         unreachable!("religion founding requires its founding command");
     };
     let player = living_major(game, actor)?;
-    let prophet_plot = unit(game, actor, *prophet, Some("great_prophet"))?.plot;
+    let prophet_plot = unit(game, actor, *prophet, Some(UnitKind::GreatProphet))?.plot;
     let city_state = game
         .cities
         .get(*city)

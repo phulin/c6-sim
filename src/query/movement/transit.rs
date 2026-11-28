@@ -271,10 +271,7 @@ pub(crate) fn route_transit_edge(
                 return None;
             }
             budget.ignores_hills |= geography::entry_hill_discount(
-                rules
-                    .units
-                    .get_kind(&unit.kind)
-                    .expect("transit unit definition"),
+                rules.units.get(unit.kind).expect("transit unit definition"),
                 wonders(),
             );
         }
@@ -302,7 +299,7 @@ fn route_forced_stop(
         || !embarked
             && rules
                 .units
-                .get_kind(&unit.kind)
+                .get(unit.kind)
                 .expect("transit unit definition")
                 .domain
                 == Domain::Land
@@ -600,10 +597,7 @@ pub(crate) fn prepare_transit(
                 if !profile.ignores_hills {
                     profile.ignores_hills = geography::truth_entry_hill_discount(
                         game,
-                        rules
-                            .units
-                            .get_kind(&unit.kind)
-                            .expect("transit unit definition"),
+                        rules.units.get(unit.kind).expect("transit unit definition"),
                         to,
                     );
                 }
@@ -665,7 +659,7 @@ fn forced_stop(rules: &Ruleset, game: &Game, id: UnitId, unit: &Unit, to: PlotId
         || !unit.embarked
             && rules
                 .units
-                .get_kind(&unit.kind)
+                .get(unit.kind)
                 .expect("transit unit definition")
                 .domain
                 == Domain::Land

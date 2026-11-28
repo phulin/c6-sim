@@ -3,6 +3,7 @@ use c6_sim::model::CivilizationKind;
 use c6_sim::model::ImprovementKind;
 use c6_sim::religion::BeliefId;
 use c6_sim::research::membership::TechnologyId;
+use c6_sim::model::UnitKind;
 use c6_sim::{
     action_space::Availability,
     civilization::CivilizationSelection,
@@ -284,7 +285,7 @@ fn religion_era_and_tactical_choices_survive_snapshot_and_match_continuation() {
         .game
         .units
         .iter()
-        .find(|(_, u)| u.owner == actor && u.kind == "warrior")
+        .find(|(_, u)| u.owner == actor && u.kind == UnitKind::Warrior)
         .map(|(id, _)| id)
         .unwrap();
     let plot = sim.game.units.get(warrior).unwrap().plot;

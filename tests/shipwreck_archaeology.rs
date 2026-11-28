@@ -68,7 +68,7 @@ fn fixture_with_major_players(major_players: u32) -> (Simulator, CityId, UnitId,
     sim.game.board.get_mut(district_plot).unwrap().district = Some(district);
     let unit = sim.game.units.insert(Unit {
         owner: actor,
-        kind: "archaeologist".into(),
+        kind: UnitKind::Archaeologist,
         hp: 100,
         plot: center,
         charges: 3,
@@ -290,7 +290,7 @@ fn shipwreck_firsts_dedication_artifact_boost_charges_and_rng_resume() {
         .insert(plot);
     let other_unit = sim.game.units.insert(Unit {
         owner: other,
-        kind: "archaeologist".into(),
+        kind: UnitKind::Archaeologist,
         hp: 100,
         plot,
         charges: 3,

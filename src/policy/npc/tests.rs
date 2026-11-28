@@ -148,7 +148,7 @@ fn published_stationary_defense_preserves_selectable_strike_ties() {
         let id = sim.game.units.insert(Unit {
             owner,
             plot,
-            kind: "warrior".into(),
+            kind: UnitKind::Warrior,
             hp: 100,
             movement: MovementPoints::ONE,
             ..Default::default()
@@ -309,13 +309,13 @@ fn place_npc_unit(
     sim: &mut Simulator,
     owner: PlayerId,
     plot: PlotId,
-    kind: &str,
+    kind: UnitKind,
     hp: i32,
 ) -> UnitId {
     let id = sim.game.units.insert(Unit {
         owner,
         plot,
-        kind: kind.into(),
+        kind,
         hp,
         movement: MovementPoints::from_whole(2),
         attacks_remaining: 1,
@@ -369,7 +369,7 @@ fn borrowed_returning_scout_uses_the_longer_charted_outpost_route() {
     }
     let target = authored_city(&mut sim, PlayerId(0), at(0, 4));
     crate::npc::place_camp(&mut sim.game, home).unwrap();
-    let scout = place_npc_unit(&mut sim, barbarian, origin, "scout", 100);
+    let scout = place_npc_unit(&mut sim, barbarian, origin, UnitKind::Scout, 100);
     sim.game.systems.npc.units.insert(
         scout,
         CampUnit {
@@ -420,8 +420,8 @@ fn borrowed_raider_attacks_tie_in_attacker_and_target_order() {
     let (mut sim, actor) = flat_npc_fixture(PlayerKind::Barbarian);
     let origin = PlotId(4 * sim.game.board.width + 5);
     let neighbors = sim.game.board.neighbors(origin);
-    let first = place_npc_unit(&mut sim, actor, origin, "warrior", 100);
-    let second = place_npc_unit(&mut sim, actor, neighbors[0], "warrior", 100);
+    let first = place_npc_unit(&mut sim, actor, origin, UnitKind::Warrior, 100);
+    let second = place_npc_unit(&mut sim, actor, neighbors[0], UnitKind::Warrior, 100);
     let shared = sim
         .game
         .board
@@ -429,8 +429,8 @@ fn borrowed_raider_attacks_tie_in_attacker_and_target_order() {
         .into_iter()
         .find(|plot| neighbors.contains(plot) && *plot != neighbors[0])
         .unwrap();
-    place_npc_unit(&mut sim, PlayerId(0), shared, "warrior", 25);
-    place_npc_unit(&mut sim, PlayerId(0), neighbors[3], "warrior", 25);
+    place_npc_unit(&mut sim, PlayerId(0), shared, UnitKind::Warrior, 25);
+    place_npc_unit(&mut sim, PlayerId(0), neighbors[3], UnitKind::Warrior, 25);
     sim.game.players.get_mut(actor).unwrap().units.reverse();
     crate::visibility::refresh_visibility(&sim.rules, &mut sim.game);
     let attack = |attacker, target| Command::Attack {
@@ -462,13 +462,13 @@ fn city_state_production_joins_the_optional_npc_ranking() {
     let first = authored_city(&mut sim, actor, city_plot);
     let second = authored_city(&mut sim, actor, PlotId(city_plot.0 + 8));
     sim.game.players.get_mut(actor).unwrap().cities.reverse();
-    place_npc_unit(&mut sim, actor, city_plot, "warrior", 100);
+    place_npc_unit(&mut sim, actor, city_plot, UnitKind::Warrior, 100);
     crate::visibility::refresh_visibility(&sim.rules, &mut sim.game);
 
     assert!(sim.player_view().unwrap().obligations().is_empty());
     let builder = |city| Command::SetProduction {
         city,
-        production: Production::Unit("builder".into()),
+        production: Production::Unit(UnitKind::Builder.into()),
     };
     assert_ranked_choices(&sim, &[builder(first), builder(second)]);
 }
@@ -531,7 +531,7 @@ fn check_city_state_opening_production(config: GameConfig) {
     assert_eq!(capital.production, None);
     let builder = Command::SetProduction {
         city,
-        production: Production::Unit("builder".into()),
+        production: Production::Unit(UnitKind::Builder.into()),
     };
     assert!(view.allows(&builder).unwrap());
     assert!(
@@ -587,7 +587,7 @@ fn npc_policy_can_resolve_normal_required_production_on_an_authored_major() {
         &sim,
         &[Command::SetProduction {
             city,
-            production: Production::Unit("builder".into()),
+            production: Production::Unit(UnitKind::Builder.into()),
         }],
     );
     sim.game.players.get_mut(actor).unwrap().research.selected = None;
@@ -794,9 +794,9 @@ fn borrowed_tactical_pillage_preserves_base_worker_ties() {
     sim.game.diplomacy.relation_mut(actor, rival).at_war = true;
     let work = PlotId(27);
     let spoil = PlotId(28);
-    let builder = place_npc_unit(&mut sim, actor, work, "builder", 100);
+    let builder = place_npc_unit(&mut sim, actor, work, UnitKind::Builder, 100);
     sim.game.units.get_mut(builder).unwrap().charges = 2;
-    let warrior = place_npc_unit(&mut sim, actor, spoil, "warrior", 100);
+    let warrior = place_npc_unit(&mut sim, actor, spoil, UnitKind::Warrior, 100);
     let tile = sim.game.board.get_mut(work).unwrap();
     tile.owner = Some(actor);
     tile.improvement = Some(Improvement {
@@ -831,7 +831,8 @@ fn city_state_quests_do_not_appear_as_explicit_npc_orders() {
     let (mut sim, actor) = flat_npc_fixture(PlayerKind::CityState);
     let plot = PlotId(4 * sim.game.board.width + 5);
     let city = authored_city(&mut sim, actor, plot);
-    sim.game.cities.get_mut(city).unwrap().production = Some(Production::Unit("warrior".into()));
+    sim.game.cities.get_mut(city).unwrap().production =
+        Some(Production::Unit(UnitKind::Warrior.into()));
     let major_ids: Vec<_> = sim
         .game
         .players
@@ -874,14 +875,14 @@ fn first_npc_session_uses_redacted_sight_after_authored_unit_changes() {
     let rival = actor_of(&sim, PlayerKind::Major);
     let center = PlotId(4 * sim.game.board.width + 5);
     let neighbors = sim.game.board.geometry().neighbors(center);
-    let attacker = place_npc_unit(&mut sim, actor, center, "warrior", 100);
-    let old = place_npc_unit(&mut sim, rival, neighbors[0], "warrior", 10);
+    let attacker = place_npc_unit(&mut sim, actor, center, UnitKind::Warrior, 100);
+    let old = place_npc_unit(&mut sim, rival, neighbors[0], UnitKind::Warrior, 10);
     crate::visibility::refresh_visibility(&sim.rules, &mut sim.game);
     let moved = sim.game.units.get_mut(old).unwrap();
     moved.hp = 100;
     moved.plot = neighbors[1];
-    let new = place_npc_unit(&mut sim, rival, neighbors[2], "warrior", 30);
-    let concealed = place_npc_unit(&mut sim, rival, neighbors[3], "spy", 1);
+    let new = place_npc_unit(&mut sim, rival, neighbors[2], UnitKind::Warrior, 30);
+    let concealed = place_npc_unit(&mut sim, rival, neighbors[3], UnitKind::Spy, 1);
     let fresh = sim.decision_session();
     let view = fresh.player_view().unwrap();
     assert!(!view.has_published_sightings());
@@ -911,10 +912,10 @@ fn first_npc_session_navigation_uses_current_redacted_occupants() {
     let rival = actor_of(&sim, PlayerKind::Major);
     let center = PlotId(4 * sim.game.board.width + 5);
     let neighbors = sim.game.board.geometry().neighbors(center);
-    let mover = place_npc_unit(&mut sim, actor, center, "warrior", 100);
+    let mover = place_npc_unit(&mut sim, actor, center, UnitKind::Warrior, 100);
     crate::visibility::refresh_visibility(&sim.rules, &mut sim.game);
-    let new = place_npc_unit(&mut sim, rival, neighbors[0], "warrior", 100);
-    place_npc_unit(&mut sim, rival, neighbors[1], "spy", 100);
+    let new = place_npc_unit(&mut sim, rival, neighbors[0], UnitKind::Warrior, 100);
+    place_npc_unit(&mut sim, rival, neighbors[1], UnitKind::Spy, 100);
     let session = sim.decision_session();
     let view = session.player_view().unwrap();
     assert!(!view.has_published_sightings());

@@ -1,4 +1,5 @@
 //! Focused approximate currency-price regressions; no native-parity claim.
+use c6_sim::model::UnitKind;
 use c6_sim::model::BuildingKind;
 use c6_sim::model::CivilizationKind;
 use c6_sim::model::DistrictKind;
@@ -23,8 +24,8 @@ fn fixture() -> (Simulator, PlayerId, CityId) {
 
 fn fixture_with_city_states(city_states: u32) -> (Simulator, PlayerId, CityId) {
     let mut rules = Ruleset::stock();
-    rules.units.get_mut("scout").unwrap().gold_cost = 6_001;
-    rules.units.get_mut("scout").unwrap().faith_cost = 3_001;
+    rules.units.get_mut(UnitKind::Scout).unwrap().gold_cost = 6_001;
+    rules.units.get_mut(UnitKind::Scout).unwrap().faith_cost = 3_001;
     rules
         .buildings
         .get_mut(BuildingKind::Market)
@@ -100,7 +101,7 @@ fn discovery_and_checked_execution_use_the_scaled_quote_for_both_currencies() {
     for speed in [50, 67, 150, 300] {
         for faith in [false, true] {
             for item in [
-                Production::Unit("scout".into()),
+                Production::Unit(UnitKind::Scout.into()),
                 Production::Building(BuildingKind::Market),
             ] {
                 let (mut sim, actor, city) = fixture();
@@ -119,7 +120,10 @@ fn discovery_and_checked_execution_use_the_scaled_quote_for_both_currencies() {
                     })
                     .unwrap();
                 for (_, unit) in sim.game.units.iter_mut() {
-                    if unit.owner == actor && unit.kind == "warrior" && unit.plot == home.plot {
+                    if unit.owner == actor
+                        && unit.kind == UnitKind::Warrior
+                        && unit.plot == home.plot
+                    {
                         unit.plot = reserve;
                     }
                 }
@@ -183,7 +187,10 @@ fn special_faith_units_retain_their_dedicated_quotes() {
         ..Default::default()
     });
     c6_sim::religion::force_majority(&mut sim.game, city, religion);
-    assert!(c6_sim::religion::purchase_cost(&sim.rules, &sim.game, city, "missionary").is_some());
+    assert!(
+        c6_sim::religion::purchase_cost(&sim.rules, &sim.game, city, UnitKind::Missionary)
+            .is_some()
+    );
     for (speed, expected) in [
         (50, [24_000, 24_000, 5_500]),
         (67, [32_000, 32_000, 8_000]),
@@ -191,9 +198,13 @@ fn special_faith_units_retain_their_dedicated_quotes() {
         (300, [144_000, 144_000, 36_000]),
     ] {
         sim.game.systems.environment.speed_percent = speed;
-        for (kind, price) in ["naturalist", "rock_band", "missionary"]
-            .into_iter()
-            .zip(expected)
+        for (kind, price) in [
+            UnitKind::Naturalist,
+            UnitKind::RockBand,
+            UnitKind::Missionary,
+        ]
+        .into_iter()
+        .zip(expected)
         {
             assert_eq!(
                 quoted(&sim, actor, city, &Production::Unit(kind.into()), true),
@@ -212,8 +223,8 @@ fn policy_modifiers_keep_their_order_with_congress_formations_and_speed() {
     };
     let (mut sim, actor, city) = fixture();
     let rules = Arc::make_mut(&mut sim.rules);
-    rules.units.get_mut("warrior").unwrap().gold_cost = 6_001;
-    rules.units.get_mut("warrior").unwrap().faith_cost = 3_001;
+    rules.units.get_mut(UnitKind::Warrior).unwrap().gold_cost = 6_001;
+    rules.units.get_mut(UnitKind::Warrior).unwrap().faith_cost = 3_001;
     rules
         .policies
         .get_mut(PolicyKind::GodKing)
@@ -232,7 +243,10 @@ fn policy_modifiers_keep_their_order_with_congress_formations_and_speed() {
             expires: 100,
         });
     }
-    let corps = Production::Unit(UnitOrder::new("warrior", UnitFormation::CorpsOrFleet));
+    let corps = Production::Unit(UnitOrder::new(
+        UnitKind::Warrior,
+        UnitFormation::CorpsOrFleet,
+    ));
     assert_eq!(
         query::purchase_percent(&sim.rules, &sim.game, city, &corps, false),
         120

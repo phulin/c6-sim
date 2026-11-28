@@ -1,6 +1,6 @@
 use crate::culture::PersonDefId;
 use crate::ids::DistrictId;
-use crate::model::{BuildingKind, DistrictKind, ImprovementKind, ProjectKind, WonderKind};
+use crate::model::{BuildingKind, DistrictKind, ImprovementKind, ProjectKind, UnitKind, WonderKind};
 use crate::research::ResearchKey;
 use serde::{Deserialize, Deserializer, Serialize, Serializer};
 use std::{collections::BTreeSet, fmt};
@@ -83,6 +83,7 @@ pub(super) enum StockMilestone {
     Project(ProjectKind),
     GreatPerson(PersonDefId),
     Unique(InfrastructureKind),
+    UniqueUnit(UnitKind),
 }
 
 impl StockMilestone {
@@ -100,6 +101,7 @@ impl StockMilestone {
             "wonder" => value.parse().ok().map(Self::Wonder),
             "great-person" => PersonDefId::from_key(value).map(Self::GreatPerson),
             "project" => value.parse().ok().map(Self::Project),
+            "unique-unit" => value.parse().ok().map(Self::UniqueUnit),
             "unique-infrastructure" => InfrastructureKind::from_wire(value).map(Self::Unique),
             _ => {
                 let kind = BuildingMilestone::ALL
@@ -130,6 +132,7 @@ impl fmt::Display for StockMilestone {
             Self::Project(kind) => write!(formatter, "project:{kind}"),
             Self::GreatPerson(id) => write!(formatter, "great-person:{id}"),
             Self::Unique(kind) => write!(formatter, "unique-infrastructure:{kind}"),
+            Self::UniqueUnit(kind) => write!(formatter, "unique-unit:{kind}"),
         }
     }
 }
@@ -159,6 +162,10 @@ impl MilestoneKey {
 
     pub(super) fn unique(kind: InfrastructureKind) -> Self {
         Self::Stock(StockMilestone::Unique(kind))
+    }
+
+    pub(super) fn unique_unit(kind: UnitKind) -> Self {
+        Self::Stock(StockMilestone::UniqueUnit(kind))
     }
 
     pub(super) fn project(kind: ProjectKind) -> Self {

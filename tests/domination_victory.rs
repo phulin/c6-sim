@@ -2,6 +2,7 @@ use c6_sim::research::membership::TechnologyId;
 #[path = "support/fortified_sites.rs"]
 mod fortified_sites;
 
+use c6_sim::model::UnitKind;
 use std::sync::Arc;
 
 use c6_sim::action_space::resolves;
@@ -62,7 +63,7 @@ fn found_capital(sim: &mut Simulator, actor: PlayerId) -> Report {
         .units
         .iter()
         .copied()
-        .find(|&unit| sim.game.units.get(unit).unwrap().kind == "settler")
+        .find(|&unit| sim.game.units.get(unit).unwrap().kind == UnitKind::Settler)
         .unwrap();
     sim.execute(
         actor,
@@ -295,7 +296,7 @@ fn final_capital_capture_wins_on_the_current_turn_after_an_unfounded_rival_is_el
                 .copied()
                 .find(|&unit| {
                     let kind = &sim.game.units.get(unit).unwrap().kind;
-                    sim.rules.units[kind.as_str()].can_found == can_found
+                    sim.rules.units[*kind].can_found == can_found
                 })
                 .unwrap()
         });
@@ -336,7 +337,7 @@ fn final_capital_capture_wins_on_the_current_turn_after_an_unfounded_rival_is_el
         sim.game
             .units
             .iter()
-            .any(|(_, unit)| { unit.owner == conqueror && unit.kind == "settler" })
+            .any(|(_, unit)| { unit.owner == conqueror && unit.kind == UnitKind::Settler })
     );
     let eliminated = sim.game.players.get(unfounded).unwrap();
     assert!(!eliminated.alive);
@@ -431,7 +432,7 @@ fn capturing_a_converted_city_can_win_for_the_defender_when_follower_count_chang
         let target_city = sim.game.cities.get_mut(target).unwrap();
         target_city.hp = 1;
         let from = sim.game.board.neighbors(target_city.plot)[0];
-        let attacker = fortified_sites::unit(&mut sim, conqueror.0, "warrior", from);
+        let attacker = fortified_sites::unit(&mut sim, conqueror.0, UnitKind::Warrior, from);
         fortified_sites::activate(&mut sim, conqueror);
         let capture_turn = sim.game.turn;
         let report = sim
@@ -484,7 +485,7 @@ fn razing_an_unconverted_city_leaves_the_stock_religious_requirement_cached() {
     let target_city = sim.game.cities.get_mut(target).unwrap();
     target_city.hp = 1;
     let from = sim.game.board.neighbors(target_city.plot)[0];
-    let attacker = fortified_sites::unit(&mut sim, conqueror.0, "warrior", from);
+    let attacker = fortified_sites::unit(&mut sim, conqueror.0, UnitKind::Warrior, from);
     fortified_sites::activate(&mut sim, conqueror);
     let report = sim
         .execute(
@@ -540,7 +541,7 @@ fn first_stock_callback_wins_even_if_a_later_candidate_has_a_lower_player_id() {
     let target_city = sim.game.cities.get_mut(target).unwrap();
     target_city.hp = 1;
     let from = sim.game.board.neighbors(target_city.plot)[0];
-    let attacker = fortified_sites::unit(&mut sim, conqueror.0, "warrior", from);
+    let attacker = fortified_sites::unit(&mut sim, conqueror.0, UnitKind::Warrior, from);
     fortified_sites::activate(&mut sim, conqueror);
     assert!(systems::victories(&sim.rules, &sim.game).is_empty());
     let report = sim

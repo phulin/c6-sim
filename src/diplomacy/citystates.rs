@@ -126,7 +126,7 @@ fn levy_units<'a>(
                     .filter(|u| u.owner == city_state)?
                     .kind
             };
-            let definition = rules.units.get_kind(kind)?;
+            let definition = rules.units.get(*kind)?;
             let eligible = {
                 definition.melee > 0
                     || definition.ranged > 0
@@ -311,7 +311,7 @@ impl LevyPlan {
         };
         game.systems.diplomacy.levies.push(levy);
         for kind in acquired {
-            on_unit_acquired(rules, game, actor, &kind);
+            on_unit_acquired(rules, game, actor, kind);
         }
         if game
             .players
@@ -1441,30 +1441,32 @@ pub fn install_citystate_rules(rules: &mut Ruleset) {
             });
     }
 
-    rules.units.entry("nihang".into()).or_insert(UnitDef {
-        can_fortify: true,
-        can_alert: true,
-        worker: Default::default(),
-        attack_modes: vec![crate::rules::AttackMode::Melee],
-        name: "Nihang".into(),
-        class: UnitClass::Melee,
-        cost: { 10000 },
-        gold_cost: 0,
-        faith_cost: 20000,
-        acquisition: crate::rules::UnitAcquisition::PurchaseOnly,
-        maintenance: 200,
-        movement: 2,
-        sight: 2,
-        melee: 25,
-        requirements: Requirements::default(),
-        ..UnitDef::default()
-    });
+    rules
+        .units
+        .get_or_insert_with(UnitKind::Nihang, || UnitDef {
+            can_fortify: true,
+            can_alert: true,
+            worker: Default::default(),
+            attack_modes: vec![crate::rules::AttackMode::Melee],
+            name: "Nihang".into(),
+            class: UnitClass::Melee,
+            cost: { 10000 },
+            gold_cost: 0,
+            faith_cost: 20000,
+            acquisition: crate::rules::UnitAcquisition::PurchaseOnly,
+            maintenance: 200,
+            movement: 2,
+            sight: 2,
+            melee: 25,
+            requirements: Requirements::default(),
+            ..UnitDef::default()
+        });
 }
-pub fn citystate_unit_available(game: &Game, actor: PlayerId, kind: &str) -> bool {
-    kind == "nihang" && has_suzerain_ability(game, actor, SuzerainAbility::Lahore)
+pub fn citystate_unit_available(game: &Game, actor: PlayerId, kind: UnitKind) -> bool {
+    kind == UnitKind::Nihang && has_suzerain_ability(game, actor, SuzerainAbility::Lahore)
 }
 pub fn nihang_strength(game: &Game, actor: PlayerId) -> i32 {
-    live_unit_melee(game, "nihang", actor, 25)
+    live_unit_melee(game, UnitKind::Nihang, actor, 25)
 }
 
 /// Combat Strength from currently owned, intact military training buildings.
@@ -1501,8 +1503,8 @@ pub(crate) fn stock_nihang_training_bonus(game: &Game, owner: PlayerId) -> i32 {
     15 * tiers.into_iter().filter(|&granted| granted).count() as i32
 }
 
-pub(crate) fn live_unit_melee(game: &Game, kind: &str, owner: PlayerId, base: i32) -> i32 {
-    if kind != "nihang" {
+pub(crate) fn live_unit_melee(game: &Game, kind: UnitKind, owner: PlayerId, base: i32) -> i32 {
+    if kind != UnitKind::Nihang {
         return base;
     }
     base.saturating_add(stock_nihang_training_bonus(game, owner))
@@ -2001,14 +2003,10 @@ pub fn on_citystate_event(
                 .is_some_and(|p| matches!(p.kind, PlayerKind::Major | PlayerKind::CityState))
                 && let Some(attacker) = killer
                     .as_ref()
-                    .map(|k| k.kind.as_str())
-                    .or_else(|| {
-                        attacker
-                            .and_then(|id| game.units.get(id))
-                            .map(|u| u.kind.as_str())
-                    })
+                    .map(|k| k.kind)
+                    .or_else(|| attacker.and_then(|id| game.units.get(id)).map(|u| u.kind))
                     .and_then(|kind| rules.units.get(kind))
-                && let Some(d) = rules.units.get(victim_kind)
+                && let Some(d) = rules.units.get(*victim_kind)
                 && !matches!(
                     d.class,
                     crate::rules::UnitClass::Civilian
@@ -2573,7 +2571,7 @@ pub(super) fn eligible_train_unit_quest(
     rules: &Ruleset,
     game: &Game,
     recipient: PlayerId,
-    kind: &str,
+    kind: UnitKind,
 ) -> bool {
     let Some(player) = game.players.get(recipient) else {
         return false;
@@ -2586,7 +2584,7 @@ pub(super) fn eligible_train_unit_quest(
 
 fn train_unit_quest_eligible(
     content: &civilization::ContentAccess<'_>,
-    kind: &str,
+    kind: UnitKind,
     unit: &crate::rules::UnitDef,
 ) -> bool {
     let (rules, player) = (content.rules, content.player);
@@ -2613,7 +2611,7 @@ fn train_unit_upgrade_available(
     content: &civilization::ContentAccess<'_>,
     unit: &crate::rules::UnitDef,
 ) -> bool {
-    unit.upgrades_to.as_deref().is_some_and(|upgrade| {
+    unit.upgrades_to.is_some_and(|upgrade| {
         crate::unit_economy::availability_with_content(content, upgrade)
             .is_some_and(|available| available.owned_identity && available.unlocked)
     })
@@ -2634,7 +2632,7 @@ fn reconcile_train_unit_quests(rules: &Ruleset, game: &mut Game, actor: PlayerId
             let quest @ Quest::TrainUnit(kind) = state.quests.get(&actor)? else {
                 return None;
             };
-            let unit = rules.units.get(kind)?;
+            let unit = rules.units.get(*kind)?;
             train_unit_upgrade_available(&content, unit).then(|| (cs, quest.clone()))
         })
         .collect();
@@ -2725,7 +2723,7 @@ fn complete_event_quests(
         return;
     }
     if let GameEvent::UnitCreated { actor, kind } = event {
-        on_unit_acquired(rules, game, *actor, kind);
+        on_unit_acquired(rules, game, *actor, *kind);
         return;
     }
     if let GameEvent::ReligionConverted {
@@ -3095,7 +3093,7 @@ pub fn levied_strength_bonus(game: &Game, unit: UnitId) -> i32 {
 }
 /// Creating or levying an exact unit type can fulfill the recipient's requests.
 /// Removed quests cannot be awarded twice.
-pub fn on_unit_acquired(rules: &Ruleset, game: &mut Game, actor: PlayerId, kind: &str) {
+pub fn on_unit_acquired(rules: &Ruleset, game: &mut Game, actor: PlayerId, kind: UnitKind) {
     let quest = Quest::TrainUnit(kind.into());
     let issuers: Vec<_> = game
         .systems
@@ -3111,6 +3109,6 @@ pub fn on_unit_acquired(rules: &Ruleset, game: &mut Game, actor: PlayerId, kind:
 }
 
 /// Unit-specific base Combat Strength before tactical modifiers.
-pub fn unit_melee_override(game: &Game, kind: &str, owner: PlayerId) -> Option<i32> {
-    (kind == "nihang").then(|| nihang_strength(game, owner))
+pub fn unit_melee_override(game: &Game, kind: UnitKind, owner: PlayerId) -> Option<i32> {
+    (kind == UnitKind::Nihang).then(|| nihang_strength(game, owner))
 }

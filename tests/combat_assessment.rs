@@ -50,10 +50,10 @@ fn fixture() -> (Ruleset, Game) {
     game.diplomacy.relation_mut(PlayerId(0), PlayerId(1)).at_war = true;
     (rules, game)
 }
-fn unit(rules: &Ruleset, game: &mut Game, owner: u32, kind: &str, plot: PlotId) -> UnitId {
+fn unit(rules: &Ruleset, game: &mut Game, owner: u32, kind: UnitKind, plot: PlotId) -> UnitId {
     let id = game.units.insert(Unit {
         owner: PlayerId(owner),
-        kind: kind.into(),
+        kind,
         plot,
         hp: 100,
         movement: c6_sim::MovementPoints::from_whole(rules.units[kind].movement),
@@ -68,7 +68,7 @@ fn unit(rules: &Ruleset, game: &mut Game, owner: u32, kind: &str, plot: PlotId) 
     id
 }
 
-fn arena(kind: &str, distance: u32) -> (Simulator, UnitId, UnitId) {
+fn arena(kind: UnitKind, distance: u32) -> (Simulator, UnitId, UnitId) {
     let (rules, mut game) = fixture();
     for (_, p) in game.players.iter_mut() {
         p.research.selected = Some(ResearchKey::Technology(TechnologyId::Pottery));
@@ -81,7 +81,7 @@ fn arena(kind: &str, distance: u32) -> (Simulator, UnitId, UnitId) {
         .find(|&p| game.board.distance(from, p) == Some(distance))
         .unwrap();
     let a = unit(&rules, &mut game, 0, kind, from);
-    let b = unit(&rules, &mut game, 1, "warrior", to);
+    let b = unit(&rules, &mut game, 1, UnitKind::Warrior, to);
     // Siege starts at its full budget, including the serialized activation baseline.
     let movement = game.units.get(a).unwrap().movement;
     game.units.get_mut(a).unwrap().movement_start = Some(movement);
@@ -184,11 +184,11 @@ fn assert_scoped_attacks_match_action_space(s: &Simulator, attacker: UnitId) {
 #[test]
 fn confirmed_sight_candidates_validate_and_execute_on_equivalent_states() {
     for (kind, distance, mode) in [
-        ("warrior", 1, AttackMode::Melee),
-        ("archer", 2, AttackMode::Ranged),
-        ("catapult", 2, AttackMode::Bombard),
-        ("immortal", 1, AttackMode::Melee),
-        ("immortal", 1, AttackMode::Ranged),
+        (UnitKind::Warrior, 1, AttackMode::Melee),
+        (UnitKind::Archer, 2, AttackMode::Ranged),
+        (UnitKind::Catapult, 2, AttackMode::Bombard),
+        (UnitKind::Immortal, 1, AttackMode::Melee),
+        (UnitKind::Immortal, 1, AttackMode::Ranged),
     ] {
         let (mut s, a, b) = arena(kind, distance);
         visibility::refresh_visibility(&s.rules, &mut s.game);
@@ -220,16 +220,16 @@ fn confirmed_sight_candidates_validate_and_execute_on_equivalent_states() {
 #[test]
 fn category_and_initiator_gates_are_shared() {
     for (kind, allowed) in [
-        ("builder", true),
-        ("missionary", false),
-        ("battering_ram", false),
+        (UnitKind::Builder, true),
+        (UnitKind::Missionary, false),
+        (UnitKind::BatteringRam, false),
     ] {
-        let (mut s, a, b) = arena("warrior", 1);
+        let (mut s, a, b) = arena(UnitKind::Warrior, 1);
         s.game.units.get_mut(b).unwrap().kind = kind.into();
         // A same-plot defender protects the support target.
-        if kind == "battering_ram" {
+        if kind == UnitKind::BatteringRam {
             let at = s.game.units.get(b).unwrap().plot;
-            unit(&s.rules, &mut s.game, 1, "warrior", at);
+            unit(&s.rules, &mut s.game, 1, UnitKind::Warrior, at);
         }
         visibility::refresh_visibility(&s.rules, &mut s.game);
         let c = command(a, b, AttackMode::Melee);
@@ -247,10 +247,10 @@ fn category_and_initiator_gates_are_shared() {
         UnitClass::Civilian,
         UnitClass::Religious,
     ] {
-        let (mut s, a, b) = arena("warrior", 1);
+        let (mut s, a, b) = arena(UnitKind::Warrior, 1);
         Arc::make_mut(&mut s.rules)
             .units
-            .get_mut("warrior")
+            .get_mut(UnitKind::Warrior)
             .unwrap()
             .class = class;
         let c = command(a, b, AttackMode::Melee);
@@ -261,7 +261,7 @@ fn category_and_initiator_gates_are_shared() {
 
 #[test]
 fn plot_attacks_reject_invalid_locations_and_allow_valid_occupied_plots() {
-    let (sim, attacker, target) = arena("immortal", 1);
+    let (sim, attacker, target) = arena(UnitKind::Immortal, 1);
     let actor = PlayerId(0);
     let plot = sim.game.units.get(target).unwrap().plot;
     let ranged = plot_attack(attacker, AttackMode::Ranged, plot);
@@ -289,7 +289,7 @@ fn plot_attacks_reject_invalid_locations_and_allow_valid_occupied_plots() {
 
 #[test]
 fn hidden_changes_do_not_change_actor_attack_facts_or_consume_rng() {
-    let (mut s, _, b) = arena("archer", 2);
+    let (mut s, _, b) = arena(UnitKind::Archer, 2);
     let hidden = s
         .game
         .board
@@ -319,7 +319,7 @@ fn hidden_changes_do_not_change_actor_attack_facts_or_consume_rng() {
 
 #[test]
 fn stale_ranged_sight_stays_unconfirmed_and_hidden_obstructions_do_not_filter_it() {
-    let (mut s, a, b) = arena("archer", 2);
+    let (mut s, a, b) = arena(UnitKind::Archer, 2);
     visibility::refresh_visibility(&s.rules, &mut s.game);
     let from = s.game.units.get(a).unwrap().plot;
     let to = s.game.units.get(b).unwrap().plot;
@@ -342,10 +342,16 @@ fn stale_ranged_sight_stays_unconfirmed_and_hidden_obstructions_do_not_filter_it
 
 #[test]
 fn a_concealed_guard_or_its_last_sighting_cannot_filter_the_borrowed_choices() {
-    let (mut concealed, attacker, support) = arena("archer", 2);
+    let (mut concealed, attacker, support) = arena(UnitKind::Archer, 2);
     let plot = concealed.game.units.get(support).unwrap().plot;
-    concealed.game.units.get_mut(support).unwrap().kind = "battering_ram".into();
-    let guard = unit(&concealed.rules, &mut concealed.game, 1, "scout", plot);
+    concealed.game.units.get_mut(support).unwrap().kind = UnitKind::BatteringRam;
+    let guard = unit(
+        &concealed.rules,
+        &mut concealed.game,
+        1,
+        UnitKind::Scout,
+        plot,
+    );
     let support_shot = command(attacker, support, AttackMode::Ranged);
     let guard_shot = command(attacker, guard, AttackMode::Ranged);
     visibility::refresh_visibility(&concealed.rules, &mut concealed.game);
@@ -409,7 +415,7 @@ fn a_concealed_guard_or_its_last_sighting_cannot_filter_the_borrowed_choices() {
 
 #[test]
 fn borrowed_attacks_distinguish_a_city_and_its_fortified_district() {
-    let (mut s, attacker, guard) = arena("immortal", 1);
+    let (mut s, attacker, guard) = arena(UnitKind::Immortal, 1);
     let from = s.game.units.get(attacker).unwrap().plot;
     let site_plot = s.game.units.get(guard).unwrap().plot;
     let city_plot = s
@@ -466,7 +472,7 @@ fn borrowed_attacks_distinguish_a_city_and_its_fortified_district() {
                 .unwrap()
         );
     }
-    let garrison = unit(&s.rules, &mut s.game, 1, "warrior", city_plot);
+    let garrison = unit(&s.rules, &mut s.game, 1, UnitKind::Warrior, city_plot);
     visibility::refresh_visibility(&s.rules, &mut s.game);
     for (plot, defender) in [(city_plot, garrison), (site_plot, guard)] {
         let plot_order = melee_plot(attacker, plot);
@@ -510,8 +516,8 @@ fn borrowed_attacks_distinguish_a_city_and_its_fortified_district() {
         .into_iter()
         .filter(|&plot| plot != from && plot != city_plot)
         .collect::<Vec<_>>();
-    let second_archer = unit(&hit.rules, &mut hit.game, 0, "archer", open[0]);
-    let warrior = unit(&hit.rules, &mut hit.game, 0, "warrior", open[1]);
+    let second_archer = unit(&hit.rules, &mut hit.game, 0, UnitKind::Archer, open[0]);
+    let warrior = unit(&hit.rules, &mut hit.game, 0, UnitKind::Warrior, open[1]);
     visibility::refresh_visibility(&hit.rules, &mut hit.game);
     for archer in [attacker, second_archer] {
         let shot = plot_attack(archer, AttackMode::Ranged, site_plot);
@@ -564,7 +570,7 @@ fn borrowed_attacks_distinguish_a_city_and_its_fortified_district() {
 
 #[test]
 fn walls_and_urban_defenses_elevate_ranged_units_at_the_city_center() {
-    let (mut base, a, b) = arena("archer", 2);
+    let (mut base, a, b) = arena(UnitKind::Archer, 2);
     visibility::refresh_visibility(&base.rules, &mut base.game);
     let owner = PlayerId(0);
     let from = base.game.units.get(a).unwrap().plot;
@@ -671,9 +677,9 @@ fn walls_and_urban_defenses_elevate_ranged_units_at_the_city_center() {
 fn wolfpack_retains_its_second_attack_without_granting_silent_running_movement() {
     let owner = PlayerId(0);
     for silent_running in [false, true] {
-        let (mut sim, a, b) = arena("privateer", 1);
+        let (mut sim, a, b) = arena(UnitKind::Privateer, 1);
         let target = sim.game.units.get_mut(b).unwrap();
-        target.kind = "destroyer".into();
+        target.kind = UnitKind::Destroyer;
         for tile in &mut sim.game.board.plots {
             tile.terrain = Terrain::Coast;
         }
@@ -774,7 +780,7 @@ fn wolfpack_retains_its_second_attack_without_granting_silent_running_movement()
 
 #[test]
 fn stock_attack_mode_uses_its_own_movement_requirement() {
-    let (mut sim, attacker, target) = arena("immortal", 1);
+    let (mut sim, attacker, target) = arena(UnitKind::Immortal, 1);
     sim.game.units.get_mut(attacker).unwrap().movement = Mp::ZERO;
     let melee = command(attacker, target, AttackMode::Melee);
     let ranged = command(attacker, target, AttackMode::Ranged);
@@ -792,14 +798,14 @@ fn stock_attack_mode_uses_its_own_movement_requirement() {
 
 #[test]
 fn expert_marksman_retains_both_attacks_after_spending_movement() {
-    let (mut sim, attacker, target) = arena("archer", 1);
+    let (mut sim, attacker, target) = arena(UnitKind::Archer, 1);
     let owner = PlayerId(0);
     let unit_state = sim.game.units.get_mut(attacker).unwrap();
     unit_state.promotions.insert_id(PromotionId::ExpertMarksman);
     unit_state.attacks_remaining = 2;
     unit_state.movement = Mp::from_quarters(3);
     let plot = unit_state.plot;
-    let escort = unit(&sim.rules, &mut sim.game, 0, "builder", plot);
+    let escort = unit(&sim.rules, &mut sim.game, 0, UnitKind::Builder, plot);
     sim.execute(
         owner,
         Command::System(c6_sim::systems::SystemCommand::Tactics(
@@ -848,7 +854,7 @@ fn expert_marksman_retains_both_attacks_after_spending_movement() {
 #[test]
 fn civilian_capture_respects_movement_permission_after_an_extra_attack() {
     let owner = PlayerId(0);
-    let (mut sim, attacker, defender) = arena("archer", 1);
+    let (mut sim, attacker, defender) = arena(UnitKind::Archer, 1);
     let from = sim.game.units.get(attacker).unwrap().plot;
     let defender_plot = sim.game.units.get(defender).unwrap().plot;
     let civilian_plot = sim
@@ -858,7 +864,13 @@ fn civilian_capture_respects_movement_permission_after_an_extra_attack() {
         .into_iter()
         .find(|&plot| plot != defender_plot)
         .unwrap();
-    let civilian = unit(&sim.rules, &mut sim.game, 1, "builder", civilian_plot);
+    let civilian = unit(
+        &sim.rules,
+        &mut sim.game,
+        1,
+        UnitKind::Builder,
+        civilian_plot,
+    );
     let unit_state = sim.game.units.get_mut(attacker).unwrap();
     let full = unit_state.movement;
     unit_state.promotions.insert_id(PromotionId::ExpertMarksman);
@@ -891,7 +903,7 @@ fn civilian_capture_respects_movement_permission_after_an_extra_attack() {
 
 #[test]
 fn attack_allowance_combines_expert_marksman_and_elite_guard() {
-    let (mut sim, attacker, _) = arena("archer", 1);
+    let (mut sim, attacker, _) = arena(UnitKind::Archer, 1);
     sim.game
         .units
         .get_mut(attacker)
@@ -905,7 +917,7 @@ fn attack_allowance_combines_expert_marksman_and_elite_guard() {
 fn stock_melee_charges_terrain_cost_whether_or_not_the_attacker_advances() {
     let owner = PlayerId(0);
     for defeated in [false, true] {
-        let (mut sim, attacker, target) = arena("horseman", 1);
+        let (mut sim, attacker, target) = arena(UnitKind::Horseman, 1);
         let from = sim.game.units.get(attacker).unwrap().plot;
         let to = sim.game.units.get(target).unwrap().plot;
         sim.game.board.clear_rivers();
@@ -917,7 +929,7 @@ fn stock_melee_charges_terrain_cost_whether_or_not_the_attacker_advances() {
         if defeated {
             sim.game.units.get_mut(target).unwrap().hp = 1;
         }
-        let escort = unit(&sim.rules, &mut sim.game, 0, "builder", from);
+        let escort = unit(&sim.rules, &mut sim.game, 0, UnitKind::Builder, from);
         sim.game.units.get_mut(escort).unwrap().movement = full;
         sim.execute(
             owner,
@@ -953,7 +965,7 @@ fn stock_melee_charges_escorts_when_a_fortified_site_holds() {
     let owner = PlayerId(0);
     let enemy = PlayerId(1);
     for district in [false, true] {
-        let (mut sim, attacker, defender) = arena("horseman", 1);
+        let (mut sim, attacker, defender) = arena(UnitKind::Horseman, 1);
         let from = sim.game.units.get(attacker).unwrap().plot;
         let to = sim.game.units.get(defender).unwrap().plot;
         let city_plot = if district {
@@ -1001,7 +1013,7 @@ fn stock_melee_charges_escorts_when_a_fortified_site_holds() {
         let full = unit_state.movement;
         unit_state.promotions.insert_id(PromotionId::Breakthrough);
         unit_state.attacks_remaining = 2;
-        let escort = unit(&sim.rules, &mut sim.game, 0, "builder", from);
+        let escort = unit(&sim.rules, &mut sim.game, 0, UnitKind::Builder, from);
         sim.game.units.get_mut(escort).unwrap().movement = full;
         sim.execute(
             owner,
@@ -1029,7 +1041,7 @@ fn stock_melee_charges_escorts_when_a_fortified_site_holds() {
 }
 
 fn bridge_assault_arena(
-    kind: &str,
+    kind: UnitKind,
     approach: usize,
 ) -> (Simulator, UnitId, UnitId, PlotId, PlotId) {
     let (mut s, a, b) = arena(kind, 1);
@@ -1059,7 +1071,7 @@ fn bridge_assault_arena(
         center,
         WonderSite {
             city,
-            kind: kind,
+            kind,
             layout: WonderLayout::Bridge { axis: 0 },
             status: c6_sim::production::ConstructionStatus::Complete,
             admitted_feature: None,
@@ -1078,7 +1090,7 @@ fn bridge_assault_arena(
 
 #[test]
 fn robot_bridge_assault_uses_any_passable_land_bank() {
-    let (mut s, a, b, from, center) = bridge_assault_arena("giant_death_robot", 1);
+    let (mut s, a, b, from, center) = bridge_assault_arena(UnitKind::GiantDeathRobot, 1);
     assert!(c6_sim::bridges::deck(&s.rules, &s.game, center));
     assert!(c6_sim::bridges::land_edge(&s.rules, &s.game, from, center));
     let c = command(a, b, AttackMode::Melee);
@@ -1106,7 +1118,7 @@ fn robot_bridge_assault_uses_any_passable_land_bank() {
 #[test]
 fn exhausted_friendly_and_distant_targets_are_rejected_without_state_changes() {
     for case in ["exhausted", "friendly", "distant", "zero_strength"] {
-        let (mut s, a, b) = arena("archer", 2);
+        let (mut s, a, b) = arena(UnitKind::Archer, 2);
         match case {
             "exhausted" => s.game.units.get_mut(a).unwrap().attacks_remaining = 0,
             "friendly" => {
@@ -1128,7 +1140,7 @@ fn exhausted_friendly_and_distant_targets_are_rejected_without_state_changes() {
             "zero_strength" => {
                 Arc::make_mut(&mut s.rules)
                     .units
-                    .get_mut("archer")
+                    .get_mut(UnitKind::Archer)
                     .unwrap()
                     .ranged = 0
             }
@@ -1148,7 +1160,7 @@ fn exhausted_friendly_and_distant_targets_are_rejected_without_state_changes() {
 
 #[test]
 fn missing_melee_terrain_keeps_entry_conditional() {
-    let (mut s, a, b) = arena("warrior", 1);
+    let (mut s, a, b) = arena(UnitKind::Warrior, 1);
     let actor = PlayerId(0);
     let target = s.game.units.get(b).unwrap().plot;
     let c = command(a, b, AttackMode::Melee);
@@ -1190,18 +1202,18 @@ fn missing_melee_terrain_keeps_entry_conditional() {
 
 #[test]
 fn dense_wrapped_battlefield_preserves_local_targets_and_custom_range() {
-    let (mut s, a, wrapped) = arena("immortal", 1);
+    let (mut s, a, wrapped) = arena(UnitKind::Immortal, 1);
     s.game.board = c6_sim::hex::Board::new(16, 12, true, Plot::default());
     s.game.units.get_mut(wrapped).unwrap().plot = PlotId(15);
-    let adjacent = unit(&s.rules, &mut s.game, 1, "warrior", PlotId(1));
+    let adjacent = unit(&s.rules, &mut s.game, 1, UnitKind::Warrior, PlotId(1));
     Arc::make_mut(&mut s.rules)
         .units
-        .get_mut("scout")
+        .get_mut(UnitKind::Scout)
         .unwrap()
         .sight = 4;
     let observers = [PlotId(132), PlotId(140)];
     for plot in observers {
-        unit(&s.rules, &mut s.game, 0, "scout", plot);
+        unit(&s.rules, &mut s.game, 0, UnitKind::Scout, plot);
     }
     visibility::refresh_visibility(&s.rules, &mut s.game);
     let view = s.player_view().unwrap();
@@ -1234,9 +1246,9 @@ fn dense_wrapped_battlefield_preserves_local_targets_and_custom_range() {
         .unwrap();
     let distant = distant_plots
         .into_iter()
-        .map(|plot| unit(&s.rules, &mut s.game, 1, "warrior", plot))
+        .map(|plot| unit(&s.rules, &mut s.game, 1, UnitKind::Warrior, plot))
         .collect::<Vec<_>>();
-    let unseen = unit(&s.rules, &mut s.game, 1, "warrior", unseen_plot);
+    let unseen = unit(&s.rules, &mut s.game, 1, UnitKind::Warrior, unseen_plot);
     visibility::refresh_visibility(&s.rules, &mut s.game);
     assert_eq!(
         serde_json::to_value(s.player_view().unwrap().attack_options(a)).unwrap(),
@@ -1246,7 +1258,7 @@ fn dense_wrapped_battlefield_preserves_local_targets_and_custom_range() {
     // An extended range includes all currently known distant plots in plot order.
     Arc::make_mut(&mut s.rules)
         .units
-        .get_mut("immortal")
+        .get_mut(UnitKind::Immortal)
         .unwrap()
         .range = u32::MAX;
     let view = s.player_view().unwrap();

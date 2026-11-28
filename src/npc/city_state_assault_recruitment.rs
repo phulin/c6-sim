@@ -1,5 +1,7 @@
 //! Free recruitment and live team status for saved City-State City Assaults.
 
+#[cfg(test)]
+use crate::model::UnitKind;
 use super::{
     city_state_assault::{self, AssaultStage, AssaultTeam, CityAssault},
     city_state_assault_evaluation::AssaultDefinition,
@@ -326,7 +328,6 @@ mod tests {
         game.board = Board::new(40, 1, false, Plot::default());
         game.systems.geography.wonders.clear();
         game.units = UnitStore::new_stock();
-        game.units.bind_types(&rules);
         for (city, plot) in [(rally_city, RALLY), (target_city, TARGET)] {
             game.cities.get_mut(city).unwrap().plot = plot;
             game.board.get_mut(plot).unwrap().city = Some(city);
@@ -365,10 +366,10 @@ mod tests {
         (rules, game, owner)
     }
 
-    fn place(game: &mut Game, owner: PlayerId, kind: &str, distance: u32) -> UnitId {
+    fn place(game: &mut Game, owner: PlayerId, kind: UnitKind, distance: u32) -> UnitId {
         game.units.insert(Unit {
             owner,
-            kind: kind.into(),
+            kind,
             plot: PlotId(distance),
             hp: 100,
             ..Unit::default()
@@ -405,7 +406,7 @@ mod tests {
     fn a_wounded_roster_uses_raw_strength_for_recruitment_and_live_strength_for_readiness() {
         let (rules, mut game, owner) = fixture(AssaultDefinition::WartimeAttackEnemyCity, false);
         let saved = (0..5)
-            .map(|_| place(&mut game, owner, "warrior", 0))
+            .map(|_| place(&mut game, owner, UnitKind::Warrior, 0))
             .collect::<Vec<_>>();
         let raw = raw_score(&rules, &game, owner, &saved);
         let wounded = saved[0];
@@ -413,7 +414,7 @@ mod tests {
         assert!(city_state_assault::replace_members(
             &mut game, owner, saved, None
         ));
-        place(&mut game, owner, "warrior", 1);
+        place(&mut game, owner, UnitKind::Warrior, 1);
 
         let initial_boundary = strength(raw - 10, 28, 21);
         assert!(
@@ -458,11 +459,11 @@ mod tests {
     fn the_second_team_recruits_from_the_shared_pool_in_full_stock_id_order() {
         use AssaultTeam::{Land, Naval};
         let (rules, mut game, owner) = fixture(AssaultDefinition::AttackEnemyCity, true);
-        let recycled = place(&mut game, owner, "galley", 1);
-        let earlier = place(&mut game, owner, "galley", 1);
+        let recycled = place(&mut game, owner, UnitKind::Galley, 1);
+        let earlier = place(&mut game, owner, UnitKind::Galley, 1);
         game.units.remove(recycled).unwrap();
-        let later = place(&mut game, owner, "galley", 1);
-        let warrior = place(&mut game, owner, "warrior", 1);
+        let later = place(&mut game, owner, UnitKind::Galley, 1);
+        let warrior = place(&mut game, owner, UnitKind::Warrior, 1);
         let strength = strength(raw_score(&rules, &game, owner, &[earlier]), 0, 0);
 
         let mut naval_only = game.clone();
@@ -509,9 +510,8 @@ mod tests {
         use AssaultTeam::{Land, Naval};
         let (rules, mut game, owner) = fixture(AssaultDefinition::AttackEnemyCity, true);
         game.units = UnitStore::new();
-        game.units.bind_types(&rules);
-        let warrior = place(&mut game, owner, "warrior", 1);
-        let ship = place(&mut game, owner, "galley", 1);
+        let warrior = place(&mut game, owner, UnitKind::Warrior, 1);
+        let ship = place(&mut game, owner, UnitKind::Galley, 1);
         let strength = strength(20, 0, 0);
         let saved = game.systems.npc.city_state_assaults.clone();
 

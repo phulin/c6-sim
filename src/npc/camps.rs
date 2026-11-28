@@ -86,10 +86,10 @@ impl RaidRoster {
             else {
                 continue;
             };
-            let Some(def) = rules.units.get_kind(&unit.kind) else {
+            let Some(def) = rules.units.get(unit.kind) else {
                 continue;
             };
-            let remaining = match raid_slot(camp.kind, &unit.kind, def) {
+            let remaining = match raid_slot(camp.kind, unit.kind, def) {
                 Some(RaidSlot::Primary) => &mut self.primary,
                 Some(RaidSlot::Secondary) => &mut self.secondary,
                 None => continue,
@@ -244,7 +244,7 @@ pub(super) fn stock_reinforcements(game: &mut Game, home: PlotId) -> &mut Outpos
         .unwrap()
 }
 
-fn raid_slot(kind: CampKind, key: &str, def: &UnitDef) -> Option<RaidSlot> {
+fn raid_slot(kind: CampKind, key: UnitKind, def: &UnitDef) -> Option<RaidSlot> {
     use {CampKind::*, RaidSlot::*, UnitClass::*};
     match (kind, def.class) {
         (Land, Melee) | (Horse, LightCavalry) | (Naval, NavalMelee) => Some(Primary),
@@ -285,65 +285,74 @@ fn legacy_raid_spawn(game: &Game, kind: CampKind, remaining: u8) -> (RaidSlot, u
     (slot, interval)
 }
 
-fn stock_recruit_types(kind: CampKind, recruit: OutpostRecruit) -> &'static [&'static str] {
+fn stock_recruit_types(kind: CampKind, recruit: OutpostRecruit) -> &'static [UnitKind] {
     use {CampKind::*, OutpostRecruit::*};
     match (kind, recruit) {
         (Land, Melee) => &[
-            "warrior",
-            "swordsman",
-            "musketman",
-            "infantry",
-            "mechanized_infantry",
-            "man_at_arms",
-            "line_infantry",
+            UnitKind::Warrior,
+            UnitKind::Swordsman,
+            UnitKind::Musketman,
+            UnitKind::Infantry,
+            UnitKind::MechanizedInfantry,
+            UnitKind::ManAtArms,
+            UnitKind::LineInfantry,
         ],
         (Land, Ranged) => &[
-            "slinger",
-            "archer",
-            "crossbowman",
-            "field_cannon",
-            "ranger",
-            "machine_gun",
+            UnitKind::Slinger,
+            UnitKind::Archer,
+            UnitKind::Crossbowman,
+            UnitKind::FieldCannon,
+            UnitKind::Ranger,
+            UnitKind::MachineGun,
         ],
         (Horse, Melee) => &[
             BARBARIAN_HORSEMAN,
-            "horseman",
-            "cavalry",
-            "helicopter",
-            "courser",
+            UnitKind::Horseman,
+            UnitKind::Cavalry,
+            UnitKind::Helicopter,
+            UnitKind::Courser,
         ],
-        (Horse, Ranged) => &[BARBARIAN_HORSE_ARCHER, "ranger", "skirmisher"],
-        (Naval, Melee) => &["galley", "caravel", "ironclad", "destroyer"],
+        (Horse, Ranged) => &[
+            BARBARIAN_HORSE_ARCHER,
+            UnitKind::Ranger,
+            UnitKind::Skirmisher,
+        ],
+        (Naval, Melee) => &[
+            UnitKind::Galley,
+            UnitKind::Caravel,
+            UnitKind::Ironclad,
+            UnitKind::Destroyer,
+        ],
         (Naval, Ranged) => &[
-            "quadrireme",
-            "frigate",
-            "privateer",
-            "battleship",
-            "submarine",
-            "nuclear_submarine",
-            "missile_cruiser",
+            UnitKind::Quadrireme,
+            UnitKind::Frigate,
+            UnitKind::Privateer,
+            UnitKind::Battleship,
+            UnitKind::Submarine,
+            UnitKind::NuclearSubmarine,
+            UnitKind::MissileCruiser,
         ],
         (Land, Siege) => &[
-            "catapult",
-            "bombard",
-            "artillery",
-            "rocket_artillery",
-            "trebuchet",
+            UnitKind::Catapult,
+            UnitKind::Bombard,
+            UnitKind::Artillery,
+            UnitKind::RocketArtillery,
+            UnitKind::Trebuchet,
         ],
         (Horse, Siege) => &[
-            "heavy_chariot",
-            "knight",
-            "tank",
-            "modern_armor",
-            "cuirassier",
+            UnitKind::HeavyChariot,
+            UnitKind::Knight,
+            UnitKind::Tank,
+            UnitKind::ModernArmor,
+            UnitKind::Cuirassier,
         ],
         (Naval, Siege) => stock_recruit_types(kind, Ranged),
-        (Land, Support) => &["battering_ram"],
+        (Land, Support) => &[UnitKind::BatteringRam],
         (Horse | Naval, Support) => &[],
     }
 }
 
-fn stock_recruit_slot(kind: CampKind, key: &str) -> Option<usize> {
+fn stock_recruit_slot(kind: CampKind, key: UnitKind) -> Option<usize> {
     // The Naval Siege slot repeats the Naval Ranged tag. The first match wins.
     RECRUIT_TYPES
         .iter()
@@ -356,7 +365,7 @@ fn stock_recruit_unit<'a>(
     owner: PlayerId,
     kind: CampKind,
     recruit: OutpostRecruit,
-) -> Option<(&'static str, &'a UnitDef)> {
+) -> Option<(UnitKind, &'a UnitDef)> {
     let barbarian = game.players.get(owner)?;
     // The stock type list is in definition order. max_by_key keeps the last tie.
     stock_recruit_types(kind, recruit)
@@ -524,7 +533,7 @@ fn unit_for(
     kind: CampKind,
     role: Role,
     spawn_unit: SpawnUnit,
-) -> Option<String> {
+) -> Option<UnitKind> {
     use UnitClass::*;
     let ranged = matches!(
         spawn_unit,
@@ -548,26 +557,35 @@ fn unit_for(
     } else {
         None
     };
-    let (classes, baseline, fallback): (&[_], &str, Option<&str>) = match (kind, role, ranged) {
-        (_, Role::Guardian, _) => (&[AntiCavalry], "spearman", Some("warrior")),
-        (CampKind::Naval, Role::Scout { .. }, _) => (&[NavalMelee], "galley", None),
-        (_, Role::Scout { .. }, _) => (&[Recon], "scout", None),
-        (CampKind::Naval, Role::Raider { .. }, true) => (&[NavalRanged], "", Some("galley")),
-        (CampKind::Naval, Role::Raider { .. }, false) => {
-            (&[NavalMelee, NavalRaider], "galley", None)
-        }
-        (CampKind::Horse, Role::Raider { .. }, false) => (
-            &[LightCavalry, HeavyCavalry],
-            mounted_baseline.unwrap_or("heavy_chariot"),
-            Some("warrior"),
-        ),
-        (CampKind::Horse, Role::Raider { .. }, true) if mounted_baseline.is_some() => {
-            (&[Recon], BARBARIAN_HORSE_ARCHER, None)
-        }
-        (_, Role::Raider { .. }, true) => (&[Ranged], "slinger", None),
-        (_, Role::Raider { .. }, false) => (&[Melee], "warrior", None),
-    };
-    let ordinary_unit = |key: &str, def: &UnitDef| {
+    let (classes, baseline, fallback): (&[_], Option<UnitKind>, Option<UnitKind>) =
+        match (kind, role, ranged) {
+            (_, Role::Guardian, _) => (
+                &[AntiCavalry],
+                Some(UnitKind::Spearman),
+                Some(UnitKind::Warrior),
+            ),
+            (CampKind::Naval, Role::Scout { .. }, _) => {
+                (&[NavalMelee], Some(UnitKind::Galley), None)
+            }
+            (_, Role::Scout { .. }, _) => (&[Recon], Some(UnitKind::Scout), None),
+            (CampKind::Naval, Role::Raider { .. }, true) => {
+                (&[NavalRanged], None, Some(UnitKind::Galley))
+            }
+            (CampKind::Naval, Role::Raider { .. }, false) => {
+                (&[NavalMelee, NavalRaider], Some(UnitKind::Galley), None)
+            }
+            (CampKind::Horse, Role::Raider { .. }, false) => (
+                &[LightCavalry, HeavyCavalry],
+                Some(mounted_baseline.unwrap_or(UnitKind::HeavyChariot)),
+                Some(UnitKind::Warrior),
+            ),
+            (CampKind::Horse, Role::Raider { .. }, true) if mounted_baseline.is_some() => {
+                (&[Recon], Some(BARBARIAN_HORSE_ARCHER), None)
+            }
+            (_, Role::Raider { .. }, true) => (&[Ranged], Some(UnitKind::Slinger), None),
+            (_, Role::Raider { .. }, false) => (&[Melee], Some(UnitKind::Warrior), None),
+        };
+    let ordinary_unit = |key: UnitKind, def: &UnitDef| {
         def.acquisition == UnitAcquisition::Trainable
             && !rules.unique_content.items.contains_key(key)
     };
@@ -584,14 +602,14 @@ fn unit_for(
     } else {
         majors.len().div_ceil(2).max(1)
     };
-    let mobile_ranged = baseline == BARBARIAN_HORSE_ARCHER;
+    let mobile_ranged = baseline == Some(BARBARIAN_HORSE_ARCHER);
     rules
         .units
         .iter()
         .filter(|(key, d)| {
-            let specialist = mounted_baseline == Some(key.as_str());
+            let specialist = mounted_baseline == Some(*key);
             let matches_class = if let Some(slot) = stock_slot {
-                raid_slot(kind, key, d) == Some(slot)
+                raid_slot(kind, *key, d) == Some(slot)
             } else {
                 (classes.contains(&d.class) || (mobile_ranged && specialist))
                     && (!mobile_ranged
@@ -599,8 +617,8 @@ fn unit_for(
                             && d.attack_modes.contains(&AttackMode::Ranged)))
             };
             matches_class
-                && (specialist || ordinary_unit(key, d))
-                && (key.as_str() == baseline
+                && (specialist || ordinary_unit(*key, d))
+                && (Some(*key) == baseline
                     || (d.requirements.technology.as_ref().is_none_or(|tech| {
                         majors
                             .iter()
@@ -620,7 +638,7 @@ fn unit_for(
         .map(|(key, _)| key.clone())
         .or_else(|| {
             let key = fallback.filter(|_| stock_slot.is_none())?;
-            ordinary_unit(key, rules.units.get(key)?).then(|| key.to_owned())
+            ordinary_unit(key, rules.units.get(key)?).then_some(key)
         })
 }
 
@@ -639,7 +657,7 @@ fn spawn(
         (key.to_owned(), plot)
     } else {
         let key = unit_for(rules, game, kind, role, spawn_unit)?;
-        let domain = rules.units[&key].domain;
+        let domain = rules.units[key].domain;
         let plot = std::iter::once(home)
             .chain(game.board.neighbors(home))
             .find(|p| {
@@ -662,11 +680,11 @@ fn spawn(
             })?;
         (key, plot)
     };
-    let id = crate::engine::create_unit(rules, game, owner, &key, plot);
+    let id = crate::engine::create_unit(rules, game, owner, key, plot);
     if matches!(spawn_unit, SpawnUnit::Initial) {
         // The initial unit has already been processed for this activation.
         game.units.get_mut(id).unwrap().movement = crate::MovementPoints::ZERO;
-    } else if role == Role::Guardian && rules.units[&key].can_fortify {
+    } else if role == Role::Guardian && rules.units[key].can_fortify {
         game.units.get_mut(id).unwrap().fortified = true;
     }
     game.systems.npc.units.insert(id, CampUnit { home, role });
@@ -1063,7 +1081,7 @@ fn advance_stock_recruitment(rules: &Ruleset, game: &mut Game, home: PlotId) {
         {
             continue;
         }
-        let Some(category) = stock_recruit_slot(camp.kind, unit.kind.as_str()) else {
+        let Some(category) = stock_recruit_slot(camp.kind, unit.kind) else {
             continue;
         };
         let group = &mut selected[category];

@@ -26,7 +26,7 @@ impl UnitAuraRecipient {
         id: UnitId,
     ) -> Option<(Self, &'a UnitDef)> {
         let unit = game.units.get(id)?;
-        let definition = rules.units.get_kind(&unit.kind)?;
+        let definition = rules.units.get(unit.kind)?;
         Some((
             Self {
                 id: Some(id),
@@ -182,7 +182,7 @@ fn support_bonuses_for_recipient<'a, const N: usize>(
         .filter_map(move |source_id| {
             let recipient = recipient?;
             let source = game.units.get(*source_id)?;
-            let definition = rules.units.get_kind(&source.kind)?;
+            let definition = rules.units.get(source.kind)?;
             let location = RecipientLocation {
                 owner: source.owner,
                 plot: source.plot,
@@ -235,7 +235,7 @@ pub(crate) fn start_movement_bonuses(
         if unit.owner != owner || unit.hp <= 0 {
             continue;
         }
-        let Some(definition) = rules.units.get_kind(&unit.kind) else {
+        let Some(definition) = rules.units.get(unit.kind) else {
             continue;
         };
         let installed = definition

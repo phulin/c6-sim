@@ -1,10 +1,11 @@
+use c6_sim::model::UnitKind;
+use c6_sim::model::ResourceKind;
 use crate::city_state_opening::found_city_state_capital;
 use c6_sim::city_economy::FoodBank;
 use c6_sim::model::BuildingKind;
 use c6_sim::model::CivilizationKind;
 use c6_sim::model::LeaderKind;
 use c6_sim::model::PolicyKind;
-use c6_sim::model::ResourceKind;
 use c6_sim::model::{DistrictKind, WonderKind};
 use c6_sim::research::{ResearchKey, membership::CivicId, membership::TechnologyId};
 use c6_sim::{
@@ -104,10 +105,10 @@ fn end_turn_through_free_cities(sim: &mut Simulator, outgoing: PlayerId) -> Repo
     sim.execute(free_cities, Command::EndTurn).unwrap()
 }
 
-fn add_ship(sim: &mut Simulator, owner: PlayerId, kind: &str, plot: PlotId) -> UnitId {
+fn add_ship(sim: &mut Simulator, owner: PlayerId, kind: UnitKind, plot: PlotId) -> UnitId {
     let id = sim.game.units.insert(Unit {
         owner,
-        kind: kind.into(),
+        kind,
         plot,
         hp: 100,
         movement: c6_sim::MovementPoints::from_whole(sim.rules.units[kind].movement),
@@ -345,7 +346,7 @@ fn wonder_research_updates_personal_era_on_the_following_activation() {
         actor,
         Command::SetProduction {
             city,
-            production: Production::Unit("warrior".into()),
+            production: Production::Unit(UnitKind::Warrior.into()),
         },
     )
     .unwrap();
@@ -366,8 +367,8 @@ fn naval_raider_stays_visible_to_opponent_until_its_next_activation() {
         tile.feature = None;
         tile.hills = false;
     }
-    let raider = add_ship(&mut sim, actor, "privateer", raider_plot);
-    let frigate = add_ship(&mut sim, other, "frigate", target_plot);
+    let raider = add_ship(&mut sim, actor, UnitKind::Privateer, raider_plot);
+    let frigate = add_ship(&mut sim, other, UnitKind::Frigate, target_plot);
     sim.game.diplomacy.relation_mut(actor, other).at_war = true;
     visibility::refresh_visibility(&sim.rules, &mut sim.game);
     assert!(
@@ -422,7 +423,7 @@ fn naval_raider_stays_visible_to_opponent_until_its_next_activation() {
     assert_eq!(ready.attacks_remaining, 1);
     assert_eq!(
         ready.movement,
-        c6_sim::MovementPoints::from_whole(sim.rules.units["privateer"].movement)
+        c6_sim::MovementPoints::from_whole(sim.rules.units[UnitKind::Privateer].movement)
     );
     assert!(
         sim.game
@@ -444,7 +445,7 @@ fn first_city_state_activation_credits_yields_and_production_once() {
     let owner = player_of_kind(&sim.game, PlayerKind::CityState);
     let city = found_city_state_capital(&mut sim, owner);
     assert!(c6_sim::capital::has_operational_palace(&sim.game, city));
-    let item = Production::Unit("warrior".into());
+    let item = Production::Unit(UnitKind::Warrior.into());
     production::select(&sim.rules, &mut sim.game, city, item).unwrap();
     let initial_food = sim.game.cities.get(city).unwrap().food;
     let opening = query::city_yields(&sim.rules, &sim.game, city);
@@ -820,7 +821,10 @@ fn recorded_wet_duel_hands_off_to_japan_without_paying_america() {
         view.research_queue(ResearchKind::Civic),
         [ResearchKey::Civic(CivicId::CodeOfLaws)]
     );
-    for (kind, plot) in [("settler", PlotId(741)), ("warrior", PlotId(740))] {
+    for (kind, plot) in [
+        (UnitKind::Settler, PlotId(741)),
+        (UnitKind::Warrior, PlotId(740)),
+    ] {
         let (id, unit) = view
             .owned_units()
             .find(|(_, unit)| unit.kind == kind)
@@ -828,7 +832,7 @@ fn recorded_wet_duel_hands_off_to_japan_without_paying_america() {
         assert_eq!(unit.plot, plot, "Japan turn 1 {kind}");
         assert_eq!(unit.movement, c6_sim::MovementPoints::from_whole(2));
         assert!(view.allows(&Command::SkipUnit { unit: id }).unwrap());
-        if kind == "settler" {
+        if kind == UnitKind::Settler {
             assert!(
                 view.allows(&Command::FoundCity {
                     settler: id,
@@ -921,7 +925,7 @@ fn play_wet_duel_capital(
     monument: &Production,
 ) -> (CityId, UnitId, UnitId) {
     let view = replay.player_view().unwrap();
-    let [settler, warrior] = ["settler", "warrior"].map(|kind| {
+    let [settler, warrior] = [UnitKind::Settler, UnitKind::Warrior].map(|kind| {
         view.owned_units()
             .find_map(|(id, unit)| (unit.kind == kind).then_some(id))
             .unwrap_or_else(|| panic!("missing starting {kind} for {name}"))
@@ -1052,7 +1056,10 @@ fn recorded_wet_duel_regions_place_the_first_barbarian_outpost() {
     let barbarian = player_of_kind(game, PlayerKind::Barbarian);
     let barbarian = game.players.get(barbarian).unwrap();
     assert_eq!(barbarian.units.len(), 2);
-    for (kind, plot) in [("spearman", PlotId(878)), ("scout", PlotId(923))] {
+    for (kind, plot) in [
+        (UnitKind::Spearman, PlotId(878)),
+        (UnitKind::Scout, PlotId(923)),
+    ] {
         let unit = barbarian
             .units
             .iter()
@@ -1181,10 +1188,10 @@ fn recorded_gathering_storm_opening_replays_capital_development() {
     }
     let scout = game.units.insert(Unit {
         owner,
-        kind: "scout".into(),
+        kind: UnitKind::Scout,
         plot: copper_plot,
         hp: 100,
-        movement: c6_sim::MovementPoints::from_whole(rules.units["scout"].movement),
+        movement: c6_sim::MovementPoints::from_whole(rules.units[UnitKind::Scout].movement),
         attacks_remaining: 1,
         ..Default::default()
     });
@@ -1475,7 +1482,7 @@ fn first_and_subsequent_npc_activations_reset_only_incoming_readiness() {
         .units
         .iter()
         .copied()
-        .find(|&id| sim.game.units.get(id).unwrap().kind == "warrior")
+        .find(|&id| sim.game.units.get(id).unwrap().kind == UnitKind::Warrior)
         .unwrap();
     assert_eq!(npc.kind, PlayerKind::CityState);
     let first = sim.player_view().unwrap();
@@ -1500,7 +1507,7 @@ fn first_and_subsequent_npc_activations_reset_only_incoming_readiness() {
         .push(PendingUnitGrant {
             actor: city_state,
             city: npc_city,
-            order: "builder".into(),
+            order: UnitKind::Builder.into(),
             remaining: 1,
             source: UnitGrantSource::Other,
         });
@@ -1533,17 +1540,17 @@ fn first_and_subsequent_npc_activations_reset_only_incoming_readiness() {
     assert!(pending_unit_grants(&sim.game, city_state).is_empty());
     let (_, builder) = view
         .owned_units()
-        .find(|(_, unit)| unit.kind == "builder")
+        .find(|(_, unit)| unit.kind == UnitKind::Builder)
         .unwrap();
     assert_eq!(
         builder.movement,
-        c6_sim::MovementPoints::from_whole(sim.rules.units["builder"].movement)
+        c6_sim::MovementPoints::from_whole(sim.rules.units[UnitKind::Builder].movement)
     );
     let npc_unit_state = sim.game.units.get(npc_unit).unwrap();
     assert_eq!(npc_unit_state.hp, 70);
     assert_eq!(
         npc_unit_state.movement,
-        c6_sim::MovementPoints::from_whole(sim.rules.units["warrior"].movement)
+        c6_sim::MovementPoints::from_whole(sim.rules.units[UnitKind::Warrior].movement)
     );
     assert_eq!(npc_unit_state.attacks_remaining, 1);
     assert_eq!(sim.game.units.get(rested).unwrap().hp, 70);
@@ -1667,7 +1674,7 @@ fn campus_begins_earning_great_person_points_at_the_following_owner_activation()
     select_research(&mut sim, other);
     let train_warrior = |city| Command::SetProduction {
         city,
-        production: Production::Unit("warrior".into()),
+        production: Production::Unit(UnitKind::Warrior.into()),
     };
     sim.execute(other, train_warrior(other_city)).unwrap();
     let mut resumed =
@@ -1776,7 +1783,7 @@ fn regional_wonder_production_reaches_later_cities_before_the_next_civic_income(
         .unwrap();
     let founder = sim.game.units.insert(Unit {
         owner: actor,
-        kind: "settler".into(),
+        kind: UnitKind::Settler,
         plot: recipient_site,
         hp: 100,
         movement: c6_sim::MovementPoints::from_whole(2),
@@ -1804,7 +1811,7 @@ fn regional_wonder_production_reaches_later_cities_before_the_next_civic_income(
         })
         .find(|item| query::can_produce(&sim.rules, &sim.game, host, item).is_ok())
         .unwrap();
-    let warrior = Production::Unit("warrior".into());
+    let warrior = Production::Unit(UnitKind::Warrior.into());
     for (city, production) in [(host, wonder.clone()), (recipient, warrior.clone())] {
         sim.execute(actor, Command::SetProduction { city, production })
             .unwrap();
@@ -1900,7 +1907,7 @@ fn revolt_on_activation_selects_the_next_living_player() {
         first,
         Command::SetProduction {
             city: first_city,
-            production: Production::Unit("warrior".into()),
+            production: Production::Unit(UnitKind::Warrior.into()),
         },
     )
     .unwrap();
@@ -1935,7 +1942,7 @@ fn revolt_on_activation_selects_the_next_living_player() {
         second,
         Command::SetProduction {
             city: second_city,
-            production: Production::Unit("warrior".into()),
+            production: Production::Unit(UnitKind::Warrior.into()),
         },
     )
     .unwrap();
@@ -1954,7 +1961,7 @@ fn settler(sim: &Simulator, actor: PlayerId) -> UnitId {
         .units
         .iter()
         .copied()
-        .find(|id| sim.game.units.get(*id).unwrap().kind == "settler")
+        .find(|id| sim.game.units.get(*id).unwrap().kind == UnitKind::Settler)
         .unwrap()
 }
 

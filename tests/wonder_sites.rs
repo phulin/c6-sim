@@ -83,7 +83,7 @@ fn found_pyramids_city(sim: &mut Simulator, actor: PlayerId) -> (CityId, PlotId)
 }
 fn wonder(kind: WonderKind, plot: PlotId) -> Production {
     Production::Wonder {
-        kind: kind,
+        kind,
         plot,
         layout: WonderLayout::SinglePlot,
     }
@@ -154,7 +154,12 @@ fn revealed_hidden_deposit_does_not_invalidate_site_and_connects_before_completi
         !c6_sim::unit_economy::resource_income(&rules, &game, actor)
             .contains_key(&ResourceKind::Iron)
     );
-    select(&rules, &mut game, city, Production::Unit("scout".into()));
+    select(
+        &rules,
+        &mut game,
+        city,
+        Production::Unit(UnitKind::Scout.into()),
+    );
     game.players
         .get_mut(actor)
         .unwrap()
@@ -172,7 +177,7 @@ fn active_wonder_salvage_finishes_replacement_and_carries_only_raw_refund() {
     for (remaining, carry) in [(1700, 0), (950, 300), (0, 1250)] {
         let (rules, game, loser, city, plot) = fixture();
         let mut sim = Simulator::new(Arc::new(rules), game).unwrap();
-        let warrior = Production::Unit("warrior".into());
+        let warrior = Production::Unit(UnitKind::Warrior.into());
         select(&sim.rules, &mut sim.game, city, warrior.clone());
         let cost = query::production_cost_in_city(&sim.rules, &sim.game, city, &warrior).unwrap();
         production::add(&sim.rules, &mut sim.game, city, cost - remaining).unwrap();
@@ -371,7 +376,7 @@ fn inactive_wonder_salvage_waits_for_activation_across_snapshot_and_transfer() {
     production::add(&sim.rules, &mut sim.game, city, 2599).unwrap();
 
     // An unfinished alternate order keeps its own work when the Wonder is lost.
-    let scout = Production::Unit("scout".into());
+    let scout = Production::Unit(UnitKind::Scout.into());
     sim.execute(loser, order(city, scout.clone())).unwrap();
     sim.execute(loser, Command::EndTurn).unwrap();
     let winner = sim.game.active_player;
@@ -409,7 +414,7 @@ fn inactive_wonder_salvage_waits_for_activation_across_snapshot_and_transfer() {
     sim.game.board.get_mut(stone_plot).unwrap().resource = Some(ResourceKind::Stone);
     let builder = sim.game.units.insert(Unit {
         owner: winner,
-        kind: "builder".into(),
+        kind: UnitKind::Builder,
         plot: stone_plot,
         hp: 100,
         charges: 1,
@@ -547,7 +552,7 @@ fn flooded_coastal_lowlands_block_new_wonder_sites_without_leaking_under_fog() {
         city,
         production: order.clone(),
     };
-    let scout = Production::Unit("scout".into());
+    let scout = Production::Unit(UnitKind::Scout.into());
     select(&rules, &mut game, city, scout);
     let append = Command::EditProductionQueue {
         city,
@@ -639,7 +644,12 @@ fn existing_wonder_site_can_resume_when_coastal_lowlands_flood() {
     let (rules, mut game, actor, city, plot) = fixture();
     let order = wonder(WonderKind::Pyramids, plot);
     select(&rules, &mut game, city, order.clone());
-    select(&rules, &mut game, city, Production::Unit("scout".into()));
+    select(
+        &rules,
+        &mut game,
+        city,
+        Production::Unit(UnitKind::Scout.into()),
+    );
     let hazard = game.systems.environment.hazards.entry(plot).or_default();
     hazard.lowland = Some(1);
     hazard.flooded = true;

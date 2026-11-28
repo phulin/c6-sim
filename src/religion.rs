@@ -78,7 +78,7 @@ pub struct State {
     #[serde(default)]
     pub promotion_cycle: BTreeMap<PlayerId, BTreeSet<PromotionId>>,
     #[serde(default)]
-    pub purchase_counts: BTreeMap<PlayerId, BTreeMap<String, u32>>,
+    pub purchase_counts: BTreeMap<PlayerId, BTreeMap<UnitKind, u32>>,
     #[serde(default)]
     pub indulgence_cities: BTreeSet<(UnitId, CityId)>,
     #[serde(default)]
@@ -171,7 +171,7 @@ pub enum Command {
     },
     Purchase {
         city: CityId,
-        kind: String,
+        kind: UnitKind,
     },
 }
 /// Canonical worship building selected by the religion's original founder.
@@ -313,12 +313,15 @@ fn is_prophet_founding_wonder(rules: &Ruleset, key: WonderKind) -> bool {
     })
 }
 
-pub(crate) fn religious_kind(kind: &str) -> bool {
-    matches!(kind, "apostle" | "missionary" | "inquisitor" | "guru")
+pub(crate) fn religious_kind(kind: UnitKind) -> bool {
+    matches!(
+        kind,
+        UnitKind::Apostle | UnitKind::Missionary | UnitKind::Inquisitor | UnitKind::Guru
+    )
 }
 
 fn theological_attacker_ready(unit: &Unit) -> bool {
-    matches!(unit.kind.as_str(), "apostle" | "inquisitor")
+    matches!(unit.kind, UnitKind::Apostle | UnitKind::Inquisitor)
         && unit.hp > 0
         && unit.attacks_remaining > 0
         && !unit.movement.is_empty()
@@ -328,7 +331,7 @@ fn theological_attacker_ready(unit: &Unit) -> bool {
 fn theological_engagement(
     attacker: &Unit,
     defender_owner: PlayerId,
-    defender_kind: &str,
+    defender_kind: UnitKind,
     defender_hp: i32,
     defender_embarked: bool,
     edge_price: impl FnOnce() -> Option<crate::MovementPoints>,
@@ -357,7 +360,7 @@ fn unit<'a>(
     game: &'a Game,
     actor: PlayerId,
     id: UnitId,
-    kind: Option<&str>,
+    kind: Option<UnitKind>,
 ) -> Result<&'a Unit, String> {
     game.units
         .get(id)
@@ -385,8 +388,8 @@ fn charged_religious_unit(unit: &Unit) -> bool {
 impl SpreadKind {
     fn ready(self, unit: &Unit) -> bool {
         let allowed = match self {
-            Self::Spread => matches!(unit.kind.as_str(), "missionary" | "apostle"),
-            Self::RemoveHeresy => unit.kind == "inquisitor",
+            Self::Spread => matches!(unit.kind, UnitKind::Missionary | UnitKind::Apostle),
+            Self::RemoveHeresy => unit.kind == UnitKind::Inquisitor,
         };
         allowed && charged_religious_unit(unit)
     }
@@ -477,7 +480,7 @@ pub(crate) struct HealPlan {
 
 fn prepare_heal(game: &Game, actor: PlayerId, guru: UnitId) -> Result<HealPlan, String> {
     living_major(game, actor)?;
-    let unit = unit(game, actor, guru, Some("guru"))?;
+    let unit = unit(game, actor, guru, Some(UnitKind::Guru))?;
     let requirements = "guru requires charge and nearby damaged unit of same religion";
     let faith = unit
         .religion
@@ -487,7 +490,7 @@ fn prepare_heal(game: &Game, actor: PlayerId, guru: UnitId) -> Result<HealPlan, 
     let mut damaged = false;
     for (id, target) in game.units.iter() {
         if target.religion == Some(faith)
-            && friendly_religious(game, actor, target.owner, &target.kind)
+            && friendly_religious(game, actor, target.owner, target.kind)
             && near(game, unit.plot, target.plot, 1)
         {
             damaged |= target.hp < 100;
@@ -591,7 +594,7 @@ fn prepare_theological_combat(
             .board
             .get(b.plot)
             .is_some_and(|tile| theological_sanctuary(rules, game, actor, tile))
-        || !theological_engagement(a, b.owner, &b.kind, b.hp, b.embarked, || attack_price)
+        || !theological_engagement(a, b.owner, b.kind, b.hp, b.embarked, || attack_price)
     {
         return Err(
             "reachable visible opposing religious unit and ready apostle or inquisitor required"
@@ -665,7 +668,7 @@ pub(crate) fn prepare(
                 .map(Plan::TheologicalCombat)
         }
         Command::Purchase { city, kind } => {
-            prepare_purchase(rules, game, actor, *city, kind).map(Plan::Purchase)
+            prepare_purchase(rules, game, actor, *city, *kind).map(Plan::Purchase)
         }
     }
 }
@@ -1238,7 +1241,7 @@ impl SpreadPlan {
         let proselytizer = u.promotions.contains_id(PromotionId::Proselytizer);
         let (percent, source) = match kind {
             SpreadKind::Spread => {
-                let base = if u.kind == "apostle" { 25 } else { 10 };
+                let base = if u.kind == UnitKind::Apostle { 25 } else { 10 };
                 (
                     base + i32::from(proselytizer) * 50,
                     ConversionSource::Spread,
@@ -1465,7 +1468,7 @@ impl TheologicalCombatPlan {
                     && (unit.religious_strength > 0
                         || rules
                             .units
-                            .get(unit.kind.as_str())
+                            .get(unit.kind)
                             .is_some_and(|def| !def.attack_modes.is_empty()))
             })
             .nth(1)
@@ -1484,13 +1487,13 @@ impl TheologicalCombatPlan {
         }
 
         let unit = game.units.get(attacker.unit).unwrap();
-        let layer = crate::query::OccupancyLayer::for_unit(rules, &unit.kind, unit.embarked);
+        let layer = crate::query::OccupancyLayer::for_unit(rules, unit.kind, unit.embarked);
         let team = game.players.get(attacker.owner).unwrap().team;
         game.units.iter().any(|(id, other)| {
             other.plot == to
                 && other.hp > 0
                 && other.owner != attacker.owner
-                && crate::query::OccupancyLayer::for_unit(rules, &other.kind, other.embarked)
+                && crate::query::OccupancyLayer::for_unit(rules, other.kind, other.embarked)
                     == layer
                 && (at_war(other.owner)
                     || unit.religious_strength > 0
@@ -1840,7 +1843,10 @@ pub fn validate_state(rules: &Ruleset, game: &Game) -> Result<(), String> {
         return Err("pending religious reward has missing religion".into());
     }
     for (&id, choices) in &game.systems.religion.promotion_choices {
-        if game.units.get(id).is_none_or(|u| u.kind != "apostle")
+        if game
+            .units
+            .get(id)
+            .is_none_or(|u| u.kind != UnitKind::Apostle)
             || choices.is_empty()
             || choices.len() != choices.iter().collect::<BTreeSet<_>>().len()
             || choices

@@ -1,5 +1,7 @@
 use super::{ActionSpace, PlayerView};
 use crate::action_space::{ActionFamily, Availability};
+#[cfg(test)]
+use crate::model::UnitKind;
 
 pub(super) fn add(view: &PlayerView<'_>, out: &mut ActionSpace) {
     let Some(choices) = view.civilization_choices() else {
@@ -83,7 +85,7 @@ mod tests {
                 &mut game,
                 Unit {
                     owner: actor,
-                    kind: "comandante_general".into(),
+                    kind: UnitKind::ComandanteGeneral,
                     plot,
                     hp: 100,
                     movement: MovementPoints::ONE,

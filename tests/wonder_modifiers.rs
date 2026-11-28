@@ -1,6 +1,7 @@
 use c6_sim::tactics::PromotionId;
 use c6_sim::diplomacy::{GovernorKind, Promotion};
 use c6_sim::model::CivilizationKind;
+use c6_sim::model::UnitKind;
 use c6_sim::model::GovernmentKind;
 use c6_sim::model::ImprovementKind;
 use c6_sim::model::LeaderKind;
@@ -119,7 +120,7 @@ fn district(
     let district = game.districts.insert(District {
         city,
         plot,
-        kind: kind,
+        kind,
         buildings: buildings.iter().copied().collect(),
         ..Default::default()
     });
@@ -129,7 +130,7 @@ fn district(
 
 fn select_wonder(rules: &Ruleset, game: &mut Game, city: CityId, kind: WonderKind, plot: PlotId) {
     let wonder = Production::Wonder {
-        kind: kind,
+        kind,
         plot,
         layout: WonderLayout::SinglePlot,
     };
@@ -159,7 +160,7 @@ fn terracotta_army_fills_experience_to_the_next_promotion_once() {
     configuration_fixture::repair_state(&mut rules, &mut game, OWNER);
 
     let train_spy = |game: &mut Game| {
-        let order = Production::Unit("spy".into());
+        let order = Production::Unit(UnitKind::Spy.into());
         let cost = query::production_cost_in_city(&rules, game, host, &order).unwrap();
         production::select(&rules, game, host, order).unwrap();
         production::add(&rules, game, host, cost).unwrap();
@@ -183,7 +184,7 @@ fn terracotta_army_fills_experience_to_the_next_promotion_once() {
         },
     );
 
-    let mut add_unit = |owner, q, kind: &str, experience| {
+    let mut add_unit = |owner, q, kind: UnitKind, experience| {
         let id = game.units.insert(Unit {
             owner,
             plot: plot(&game, q, 5),
@@ -196,12 +197,12 @@ fn terracotta_army_fills_experience_to_the_next_promotion_once() {
         game.players.get_mut(owner).unwrap().units.push(id);
         id
     };
-    let novice = add_unit(OWNER, 4, "warrior", 4);
-    let veteran = add_unit(OWNER, 5, "warrior", 38);
-    let ready = add_unit(OWNER, 6, "warrior", 15);
-    let locked = add_unit(OWNER, 7, "warrior", 3);
-    let builder = add_unit(OWNER, 8, "builder", 0);
-    let rival = add_unit(RIVAL, 9, "warrior", 4);
+    let novice = add_unit(OWNER, 4, UnitKind::Warrior, 4);
+    let veteran = add_unit(OWNER, 5, UnitKind::Warrior, 38);
+    let ready = add_unit(OWNER, 6, UnitKind::Warrior, 15);
+    let locked = add_unit(OWNER, 7, UnitKind::Warrior, 3);
+    let builder = add_unit(OWNER, 8, UnitKind::Builder, 0);
+    let rival = add_unit(RIVAL, 9, UnitKind::Warrior, 4);
     game.units
         .get_mut(veteran)
         .unwrap()
@@ -350,14 +351,14 @@ fn statue_of_liberty_blocks_foment_unrest_but_indie_changes_loyalty_directly() {
     protected.players.get_mut(RIVAL).unwrap().met.insert(OWNER);
     let spy = protected.units.insert(Unit {
         owner: RIVAL,
-        kind: "spy".into(),
+        kind: UnitKind::Spy,
         plot: protected.cities.get(target).unwrap().plot,
         hp: 100,
         ..Default::default()
     });
     let band = protected.units.insert(Unit {
         owner: RIVAL,
-        kind: "rock_band".into(),
+        kind: UnitKind::RockBand,
         plot: venue,
         hp: 100,
         movement: c6_sim::MovementPoints::from_whole(4),
@@ -876,7 +877,7 @@ fn huey_placement_uses_connected_water_without_publishing_the_hidden_tile() {
     let command = Command::SetProduction {
         city: host,
         production: Production::Wonder {
-            kind: kind,
+            kind,
             plot: site,
             layout: WonderLayout::SinglePlot,
         },

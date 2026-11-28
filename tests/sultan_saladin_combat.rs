@@ -70,10 +70,10 @@ fn fixture(sea: bool) -> (Ruleset, Game) {
     }
     (rules, game)
 }
-fn unit(g: &mut Game, owner: u32, kind: &str, plot: PlotId) -> UnitId {
+fn unit(g: &mut Game, owner: u32, kind: UnitKind, plot: PlotId) -> UnitId {
     let id = g.units.insert(Unit {
         owner: PlayerId(owner),
-        kind: kind.into(),
+        kind,
         plot,
         hp: 100,
         movement: c6_sim::MovementPoints::from_whole(8),
@@ -108,8 +108,8 @@ fn sultan(g: &mut Game, owner: u32) {
 }
 fn arena(
     sea: bool,
-    attacking: &str,
-    defending: &str,
+    attacking: UnitKind,
+    defending: UnitKind,
     support: bool,
 ) -> (Ruleset, Game, UnitId, UnitId, UnitId) {
     let (rules, mut g) = fixture(sea);
@@ -124,7 +124,11 @@ fn arena(
     let helper = unit(
         &mut g,
         if support { 1 } else { 0 },
-        if sea { "galley" } else { "warrior" },
+        if sea {
+            UnitKind::Galley
+        } else {
+            UnitKind::Warrior
+        },
         neighbors[3],
     );
     (rules, g, a, b, helper)
@@ -181,7 +185,7 @@ fn check_strength(rules: Ruleset, game: Game, a: UnitId, b: UnitId, owner: u32, 
         .remove(&CivicId::MilitaryTradition);
     let id = if owner == 0 { a } else { b };
     let kind = control.units.get(id).unwrap().kind.clone();
-    control_rules.units.get_mut(kind.as_str()).unwrap().melee += expected;
+    control_rules.units.get_mut(kind).unwrap().melee += expected;
     let actual = attack(rules, game, a, b, false);
     let expected = attack(control_rules, control, a, b, false);
     same_combat(&actual, &expected, a, b);
@@ -189,8 +193,17 @@ fn check_strength(rules: Ruleset, game: Game, a: UnitId, b: UnitId, owner: u32, 
 
 #[test]
 fn military_flanking_doubles_land_and_naval_attack_and_retaliation() {
-    for (sea, kind) in [(false, "horseman"), (true, "galley")] {
-        let (r, mut g, a, b, _) = arena(sea, kind, if sea { "caravel" } else { "warrior" }, false);
+    for (sea, kind) in [(false, UnitKind::Horseman), (true, UnitKind::Galley)] {
+        let (r, mut g, a, b, _) = arena(
+            sea,
+            kind,
+            if sea {
+                UnitKind::Caravel
+            } else {
+                UnitKind::Warrior
+            },
+            false,
+        );
         sultan(&mut g, 0);
         check_strength(r, g, a, b, 0, 4);
     }
@@ -198,10 +211,10 @@ fn military_flanking_doubles_land_and_naval_attack_and_retaliation() {
 #[test]
 fn flanking_promotions_and_great_people_preserve_multiplicative_model() {
     for (kind, promotion) in [
-        ("horseman", PromotionId::DoubleEnvelopment),
-        ("warrior_monk", PromotionId::ShadowStrike),
+        (UnitKind::Horseman, PromotionId::DoubleEnvelopment),
+        (UnitKind::WarriorMonk, PromotionId::ShadowStrike),
     ] {
-        let (r, mut g, a, b, _) = arena(false, kind, "warrior", false);
+        let (r, mut g, a, b, _) = arena(false, kind, UnitKind::Warrior, false);
         sultan(&mut g, 0);
         g.units.get_mut(a).unwrap().promotions.insert_id(promotion);
         g.systems
@@ -213,7 +226,7 @@ fn flanking_promotions_and_great_people_preserve_multiplicative_model() {
             .insert(EmpireBonusKind::LandFlanking, 50);
         check_strength(r, g, a, b, 0, 12);
     }
-    let (r, mut g, a, b, _) = arena(true, "galley", "caravel", false);
+    let (r, mut g, a, b, _) = arena(true, UnitKind::Galley, UnitKind::Caravel, false);
     sultan(&mut g, 0);
     g.systems
         .culture
@@ -246,7 +259,8 @@ fn contributors_must_be_adjacent_combat_units_of_the_same_owner() {
             "anti_air_gun",
             "apostle",
         ] {
-            let (r, mut g, a, b, helper) = arena(false, "horseman", "archer", support);
+            let (r, mut g, a, b, helper) =
+                arena(false, UnitKind::Horseman, UnitKind::Archer, support);
             match case {
                 "distant" => {
                     g.units.get_mut(helper).unwrap().plot = g
@@ -277,7 +291,7 @@ fn contributors_must_be_adjacent_combat_units_of_the_same_owner() {
                         assert!(c6_sim::diplomacy::alliance(&g, owner, other).is_some());
                     }
                 }
-                kind => g.units.get_mut(helper).unwrap().kind = kind.into(),
+                kind => g.units.get_mut(helper).unwrap().kind = kind.parse().unwrap(),
             }
             check_strength(r, g, a, b, owner.0, 0);
         }
@@ -287,15 +301,16 @@ fn contributors_must_be_adjacent_combat_units_of_the_same_owner() {
 #[test]
 fn ranged_bombard_and_recon_units_contribute_to_melee() {
     for support in [false, true] {
-        for kind in ["archer", "catapult", "scout"] {
-            let (mut r, mut g, a, b, helper) = arena(false, "horseman", "slinger", support);
+        for kind in [UnitKind::Archer, UnitKind::Catapult, UnitKind::Scout] {
+            let (mut r, mut g, a, b, helper) =
+                arena(false, UnitKind::Horseman, UnitKind::Slinger, support);
             let helper = g.units.get_mut(helper).unwrap();
             helper.kind = kind.into();
             helper.hp = 1;
             let definition = r.units.get_mut(kind).unwrap();
-            definition.melee = i32::from(kind == "scout");
-            definition.ranged = i32::from(kind == "archer");
-            definition.bombard = i32::from(kind == "catapult");
+            definition.melee = i32::from(kind == UnitKind::Scout);
+            definition.ranged = i32::from(kind == UnitKind::Archer);
+            definition.bombard = i32::from(kind == UnitKind::Catapult);
             check_strength(r, g, a, b, u32::from(support), 2);
         }
     }
@@ -303,12 +318,12 @@ fn ranged_bombard_and_recon_units_contribute_to_melee() {
 
 #[test]
 fn amphibious_melee_receives_flanking_even_from_a_ship_sharing_its_tile() {
-    let (r, mut g, a, b, helper) = arena(false, "horseman", "warrior", false);
+    let (r, mut g, a, b, helper) = arena(false, UnitKind::Horseman, UnitKind::Warrior, false);
     let attacker = g.units.get_mut(a).unwrap();
     attacker.embarked = true;
     let coast = attacker.plot;
     g.board.get_mut(coast).unwrap().terrain = Terrain::Coast;
-    unit(&mut g, 0, "galley", coast);
+    unit(&mut g, 0, UnitKind::Galley, coast);
     // The ship and the other land unit each contribute.
     assert_ne!(g.units.get(helper).unwrap().plot, coast);
     check_strength(r, g, a, b, 0, 4);
@@ -317,7 +332,7 @@ fn amphibious_melee_receives_flanking_even_from_a_ship_sharing_its_tile() {
 #[test]
 fn defensible_sites_ignore_flanking_and_adjacent_garrisons_contribute() {
     for city_center in [false, true] {
-        let (r, mut g, a, b, _) = arena(false, "horseman", "warrior", false);
+        let (r, mut g, a, b, _) = arena(false, UnitKind::Horseman, UnitKind::Warrior, false);
         let plot = g.units.get(b).unwrap().plot;
         let target = if city_center {
             AttackTarget::City(fortified_sites::city(&mut g, 1, plot))
@@ -355,7 +370,7 @@ fn defensible_sites_ignore_flanking_and_adjacent_garrisons_contribute() {
         }
     }
     for support in [false, true] {
-        let (r, mut g, a, b, helper) = arena(false, "horseman", "archer", support);
+        let (r, mut g, a, b, helper) = arena(false, UnitKind::Horseman, UnitKind::Archer, support);
         let site = g.units.get(helper).unwrap();
         let (owner, plot) = (site.owner.0, site.plot);
         fortified_sites::city(&mut g, owner, plot);
@@ -365,7 +380,7 @@ fn defensible_sites_ignore_flanking_and_adjacent_garrisons_contribute() {
 
 #[test]
 fn barbarians_use_the_military_tradition_persisted_by_activation() {
-    let (r, mut g, a, b, helper) = arena(false, "horseman", "archer", true);
+    let (r, mut g, a, b, helper) = arena(false, UnitKind::Horseman, UnitKind::Archer, true);
     let barbarian = g.players.insert(Player {
         alive: true,
         kind: PlayerKind::Barbarian,
@@ -378,7 +393,7 @@ fn barbarians_use_the_military_tradition_persisted_by_activation() {
         let mut control = game.clone();
         remove_helper(&mut control, helper);
         let mut control_rules = r.clone();
-        control_rules.units.get_mut("archer").unwrap().melee += expected;
+        control_rules.units.get_mut(UnitKind::Archer).unwrap().melee += expected;
         same_combat(
             &attack(r.clone(), game.clone(), a, b, false),
             &attack(control_rules, control, a, b, false),
@@ -421,7 +436,7 @@ fn barbarians_use_the_military_tradition_persisted_by_activation() {
 
 #[test]
 fn leader_identity_is_separate_from_civilization_and_enemy_private_state() {
-    let (r, mut g, a, b, _) = arena(false, "horseman", "warrior", false);
+    let (r, mut g, a, b, _) = arena(false, UnitKind::Horseman, UnitKind::Warrior, false);
     // Test trait ownership rather than setup's normal leader/civilization pairing.
     sultan(&mut g, 0);
     g.players.get_mut(PlayerId(0)).unwrap().civilization =
@@ -447,13 +462,13 @@ fn leader_identity_is_separate_from_civilization_and_enemy_private_state() {
         a,
         b,
     );
-    let (r, g, a, b, _) = arena(false, "horseman", "warrior", false);
+    let (r, g, a, b, _) = arena(false, UnitKind::Horseman, UnitKind::Warrior, false);
     // Arabia with Vizier Saladin retains the ordinary +2, not the Sultan's +4.
     check_strength(r, g, a, b, 0, 2);
 }
 #[test]
 fn ranged_attack_does_not_gain_flanking() {
-    let (r, mut g, a, b, _) = arena(false, "archer", "warrior", false);
+    let (r, mut g, a, b, _) = arena(false, UnitKind::Archer, UnitKind::Warrior, false);
     sultan(&mut g, 0);
     let mut control = g.clone();
     control.players.get_mut(PlayerId(0)).unwrap().leader = Some(LeaderKind::Saladin);
@@ -467,7 +482,7 @@ fn ranged_attack_does_not_gain_flanking() {
 
 #[test]
 fn combat_context_stays_derived_and_snapshot_replay_is_deterministic() {
-    let (r, mut g, a, b, _) = arena(false, "horseman", "warrior", false);
+    let (r, mut g, a, b, _) = arena(false, UnitKind::Horseman, UnitKind::Warrior, false);
     let before = c6_sim::query::unit_stats(&r, &g, a).unwrap();
     sultan(&mut g, 0);
     let after = c6_sim::query::unit_stats(&r, &g, a).unwrap();

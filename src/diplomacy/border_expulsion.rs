@@ -1,3 +1,4 @@
+use crate::model::UnitKind;
 use crate::{
     air::{Aircraft, Base},
     hex::Hex,
@@ -100,7 +101,7 @@ impl AccessLoss<'_> {
             self,
             Self::DeclaredWars(_) | Self::StockDirectionalBorder { .. }
         ) {
-            let class = rules.units[unit.kind.as_str()].class;
+            let class = rules.units[unit.kind].class;
             return !unit_ignores_closed_borders(rules, game, unit, class);
         }
         if matches!(self, Self::CityFounding { .. } | Self::PlotAnnexation(_)) {
@@ -132,8 +133,8 @@ impl AccessLoss<'_> {
             } => {
                 owner == *territory_owner
                     && (!matches!(cause, StockBorderCause::PeaceTreaty)
-                        || !rules.units.get_kind(&unit.kind).is_some_and(|definition| {
-                            unit.kind == "spy"
+                        || !rules.units.get(unit.kind).is_some_and(|definition| {
+                            unit.kind == UnitKind::Spy
                                 || definition.can_trade
                                 || unit_ignores_closed_borders(rules, game, unit, definition.class)
                         }))
@@ -152,7 +153,7 @@ impl AccessLoss<'_> {
                                 .distance(city.plot, plot)
                                 .is_some_and(|d| d <= 1)
                     })
-                    && query::OccupancyLayer::for_unit(rules, &unit.kind, unit.embarked)
+                    && query::OccupancyLayer::for_unit(rules, unit.kind, unit.embarked)
                         .is_some_and(query::OccupancyLayer::is_surface_combat)
             }
             _ => false,
@@ -420,7 +421,7 @@ fn relocate_stock_directional(
         let domain = game
             .units
             .get(member)
-            .and_then(|unit| rules.units.get_kind(&unit.kind))
+            .and_then(|unit| rules.units.get(unit.kind))
             .map(|definition| definition.domain);
         let area_origin = stock_landing_area_origin(game, origin, domain);
         let Some((plot, _)) =
@@ -613,7 +614,7 @@ pub(super) fn recheck_levied_unit_placement(rules: &Ruleset, game: &mut Game, id
     let unit = game.units.get(id).unwrap();
     let owner = unit.owner;
     let origin = unit.plot;
-    let domain = rules.units.get_kind(&unit.kind).unwrap().domain;
+    let domain = rules.units.get(unit.kind).unwrap().domain;
     if let Some(embarked) = levy_landing(rules, game, id, origin) {
         game.units.get_mut(id).unwrap().embarked = embarked;
         return true;
@@ -643,7 +644,7 @@ pub(super) fn recheck_levied_unit_placement(rules: &Ruleset, game: &mut Game, id
 
 fn levy_landing(rules: &Ruleset, game: &Game, id: UnitId, to: PlotId) -> Option<bool> {
     let unit = game.units.get(id)?;
-    let definition = rules.units.get_kind(&unit.kind)?;
+    let definition = rules.units.get(unit.kind)?;
     let tile = game.board.get(to)?;
     let capabilities = query::movement_capabilities(rules, game, id)?;
     let passage = crate::canals::naval_passage(rules, game, to);
@@ -666,14 +667,14 @@ fn levy_landing(rules: &Ruleset, game: &Game, id: UnitId, to: PlotId) -> Option<
     {
         return None;
     }
-    let layer = founding_layer(&unit.kind);
+    let layer = founding_layer(unit.kind);
     let blocked_by_unit = game.units.iter().any(|(other, occupant)| {
         other != id
             && occupant.hp > 0
             && occupied_plot(game, other, occupant) == to
-            && founding_layer(&occupant.kind) == layer
+            && founding_layer(occupant.kind) == layer
             && (occupant.owner != unit.owner
-                || rules.units.get_kind(&occupant.kind).is_some_and(|other| {
+                || rules.units.get(occupant.kind).is_some_and(|other| {
                     other.domain == definition.domain
                         && other.formation_class() == definition.formation_class()
                 }))
@@ -724,10 +725,10 @@ enum FoundingLayer {
     Religious,
 }
 
-fn founding_layer(kind: &str) -> FoundingLayer {
+fn founding_layer(kind: UnitKind) -> FoundingLayer {
     if crate::trade::is_trader(kind) {
         FoundingLayer::Trader
-    } else if kind == "spy" {
+    } else if kind == UnitKind::Spy {
         FoundingLayer::Spy
     } else if crate::religion::religious_kind(kind) {
         FoundingLayer::Religious
@@ -749,7 +750,7 @@ fn founding_layers(
         if unit.hp <= 0 {
             continue;
         }
-        let layer = founding_layer(&unit.kind);
+        let layer = founding_layer(unit.kind);
         if let Some((_, residents)) = layers.iter_mut().find(|(kind, _)| *kind == layer) {
             residents.push(id);
         } else {
@@ -765,7 +766,7 @@ fn founding_layers(
 fn is_aircraft(rules: &Ruleset, unit: &Unit) -> bool {
     rules
         .units
-        .get_kind(&unit.kind)
+        .get(unit.kind)
         .is_some_and(|def| def.domain == Domain::Air)
 }
 
@@ -792,7 +793,7 @@ pub(crate) fn stock_aircraft_placement_valid(
         occupied_plot(game, other, occupant) == plot
             && occupant.hp > 0
             && foreign(occupant.owner)
-            && founding_layer(&occupant.kind) == FoundingLayer::Main
+            && founding_layer(occupant.kind) == FoundingLayer::Main
     }) || game.systems.culture.people.iter().any(|person| {
         foreign(person.owner)
             && person.charges > 0
@@ -903,7 +904,7 @@ fn landing_placement(
     to: PlotId,
 ) -> Option<bool> {
     let unit = game.units.get(id)?;
-    let definition = rules.units.get(unit.kind.as_str())?;
+    let definition = rules.units.get(unit.kind)?;
     let tile = game.board.get(to)?;
     let peace = loss.is_stock_peace();
     if peace && definition.domain == Domain::Air {
@@ -916,7 +917,7 @@ fn landing_placement(
     let water = query::is_water(tile);
     let passage = crate::canals::naval_passage(rules, game, to);
     let founding = matches!(loss, AccessLoss::CityFounding { .. });
-    let layer = founding_layer(&unit.kind);
+    let layer = founding_layer(unit.kind);
     let covert_or_trader = founding && matches!(layer, FoundingLayer::Spy | FoundingLayer::Trader)
         || peace && (layer == FoundingLayer::Spy || definition.can_trade);
     let religious = founding && layer == FoundingLayer::Religious;
@@ -982,13 +983,13 @@ fn landing_placement(
             // the air checkpoint updates the cached unit position.
             other != id
                 && occupied_plot(game, other, occupant) == to
-                && (!founding || layer == founding_layer(&occupant.kind))
+                && (!founding || layer == founding_layer(occupant.kind))
                 && (!deck
                     || landing_on_deck
-                        == crate::bridges::deck_unit(rules, &occupant.kind, occupant.embarked))
+                        == crate::bridges::deck_unit(rules, occupant.kind, occupant.embarked))
                 && query::occupancy_blocks(
                     query::OccupancyLayer::new(definition.domain, definition.class, embarked),
-                    query::OccupancyLayer::for_unit(rules, &occupant.kind, occupant.embarked),
+                    query::OccupancyLayer::for_unit(rules, occupant.kind, occupant.embarked),
                     occupant.owner == unit.owner,
                     crate::espionage::is_covert_unit(game, other),
                 )
@@ -1024,20 +1025,20 @@ fn stock_peace_placement_occupied(
     plot: PlotId,
 ) -> bool {
     let unit = game.units.get(id).unwrap();
-    let layer = founding_layer(&unit.kind);
+    let layer = founding_layer(unit.kind);
     let current = occupied_plot(game, id, unit) == plot;
     let armed = |def: &UnitDef| def.melee > 0 || def.range > 0;
     game.units.iter().any(|(other, occupant)| {
         other != id
             && occupant.hp > 0
             && occupied_plot(game, other, occupant) == plot
-            && founding_layer(&occupant.kind) == layer
+            && founding_layer(occupant.kind) == layer
             && if occupant.owner != unit.owner {
                 !current || !crate::espionage::is_covert_unit(game, other)
             } else {
                 !current
                     && !definition.can_trade
-                    && rules.units.get_kind(&occupant.kind).is_some_and(|other| {
+                    && rules.units.get(occupant.kind).is_some_and(|other| {
                         other.domain == definition.domain
                             && !other.can_trade
                             && other.formation_class() == definition.formation_class()
@@ -1079,7 +1080,7 @@ fn relocate_unit(
     let unit = game.units.relocate(id, plot).unwrap();
     unit.embarked = embarked;
     unit.mark_activity();
-    rules.units[unit.kind.as_str()].class == UnitClass::NavalCarrier
+    rules.units[unit.kind].class == UnitClass::NavalCarrier
 }
 
 fn relocate_stock_unit(
@@ -1095,7 +1096,7 @@ fn relocate_stock_unit(
     unit.embarked = embarked;
     unit.fortified = false;
     unit.fortified_turns = fortified_turns;
-    let carrier = rules.units[unit.kind.as_str()].class == UnitClass::NavalCarrier;
+    let carrier = rules.units[unit.kind].class == UnitClass::NavalCarrier;
     if cap_movement && let Some(stats) = query::unescorted_unit_stats(rules, game, id) {
         let unit = game.units.get_mut(id).unwrap();
         unit.movement = unit.movement.min(stats.movement);
@@ -1163,7 +1164,7 @@ mod tests {
         (rules, game)
     }
 
-    fn unit(game: &mut Game, kind: &str, plot: PlotId) -> UnitId {
+    fn unit(game: &mut Game, kind: UnitKind, plot: PlotId) -> UnitId {
         let id = game.units.insert(Unit {
             owner: VISITOR,
             kind: kind.into(),
@@ -1214,12 +1215,12 @@ mod tests {
         }
         let successor = Unit {
             owner: VISITOR,
-            kind: "caravel".into(),
+            kind: UnitKind::Caravel,
             plot: origin,
             ..Default::default()
         };
         let landing = |game: &Game| {
-            stock_direct_unit_placement(&rules, game, &successor, &rules.units["caravel"])
+            stock_direct_unit_placement(&rules, game, &successor, &rules.units[UnitKind::Caravel])
         };
         assert_eq!(landing(&game), None);
 
@@ -1252,7 +1253,7 @@ mod tests {
                 &game,
                 None,
                 &successor,
-                &rules.units["caravel"],
+                &rules.units[UnitKind::Caravel],
                 false,
             )
             .unwrap()
@@ -1267,12 +1268,17 @@ mod tests {
         let origin = PlotId(2);
         let successor = Unit {
             owner: VISITOR,
-            kind: "jet_fighter".into(),
+            kind: UnitKind::JetFighter,
             plot: origin,
             ..Default::default()
         };
         let landing = |game: &Game| {
-            stock_direct_unit_placement(&rules, game, &successor, &rules.units["jet_fighter"])
+            stock_direct_unit_placement(
+                &rules,
+                game,
+                &successor,
+                &rules.units[UnitKind::JetFighter],
+            )
         };
 
         assert_eq!(landing(&game), None);
@@ -1292,9 +1298,9 @@ mod tests {
         let origin = PlotId(2);
         let elsewhere = PlotId(3);
         let carrier_plot = PlotId(15);
-        let carrier = unit(&mut game, "aircraft_carrier", carrier_plot);
-        let returning = unit(&mut game, "fighter", origin);
-        let away = unit(&mut game, "fighter", elsewhere);
+        let carrier = unit(&mut game, UnitKind::AircraftCarrier, carrier_plot);
+        let returning = unit(&mut game, UnitKind::Fighter, origin);
+        let away = unit(&mut game, UnitKind::Fighter, elsewhere);
         for (id, base, plot) in [
             (returning, Base::Carrier(carrier), origin),
             (away, Base::Airstrip(origin), elsewhere),
@@ -1362,12 +1368,12 @@ mod tests {
         game.board.get_mut(blocked).unwrap().district = Some(recycled);
         game.units.insert(Unit {
             owner: FORMER_OPPONENT,
-            kind: "warrior".into(),
+            kind: UnitKind::Warrior,
             plot: blocked,
             hp: 100,
             ..Default::default()
         });
-        let fighter = unit(&mut game, "fighter", origin);
+        let fighter = unit(&mut game, UnitKind::Fighter, origin);
         let mut events = Vec::new();
         relocate(
             &rules,
@@ -1395,10 +1401,10 @@ mod tests {
             .unwrap()
             .civics
             .insert(CivicId::EarlyEmpire);
-        let fighter = unit(&mut game, "fighter", origin);
+        let fighter = unit(&mut game, UnitKind::Fighter, origin);
         let foreign = game.units.insert(Unit {
             owner: FORMER_OPPONENT,
-            kind: "warrior".into(),
+            kind: UnitKind::Warrior,
             plot: origin,
             hp: 100,
             ..Default::default()
@@ -1464,7 +1470,7 @@ mod tests {
             });
             game.players.get_mut(VISITOR).unwrap().visible.insert(plot);
         }
-        let fighter = unit(&mut game, "fighter", origin);
+        let fighter = unit(&mut game, UnitKind::Fighter, origin);
         relocate(
             &rules,
             &mut game,
@@ -1515,10 +1521,10 @@ mod tests {
             pillaged: false,
         });
 
-        let released = unit(&mut game, "warrior", origin);
-        let earlier_id = unit(&mut game, "warrior", origin);
+        let released = unit(&mut game, UnitKind::Warrior, origin);
+        let earlier_id = unit(&mut game, UnitKind::Warrior, origin);
         game.units.remove(released).unwrap();
-        let recycled_slot = unit(&mut game, "warrior", origin);
+        let recycled_slot = unit(&mut game, UnitKind::Warrior, origin);
         assert!(earlier_id < recycled_slot);
 
         relocate(&rules, &mut game, peace(), &mut Vec::new());
@@ -1553,13 +1559,13 @@ mod tests {
         }
         game.players.get_mut(VISITOR).unwrap().discovered = [PlotId(0), district].into();
 
-        let missionary = unit(&mut game, "missionary", origin);
-        let inquisitor = unit(&mut game, "inquisitor", ordinary_origin);
-        let archaeologist = unit(&mut game, "archaeologist", ordinary_origin);
-        let rock_band = unit(&mut game, "rock_band", origin);
-        let trader = unit(&mut game, "trader", origin);
-        let spy = unit(&mut game, "spy", origin);
-        let stationed_spy = unit(&mut game, "spy", second_district);
+        let missionary = unit(&mut game, UnitKind::Missionary, origin);
+        let inquisitor = unit(&mut game, UnitKind::Inquisitor, ordinary_origin);
+        let archaeologist = unit(&mut game, UnitKind::Archaeologist, ordinary_origin);
+        let rock_band = unit(&mut game, UnitKind::RockBand, origin);
+        let trader = unit(&mut game, UnitKind::Trader, origin);
+        let spy = unit(&mut game, UnitKind::Spy, origin);
+        let stationed_spy = unit(&mut game, UnitKind::Spy, second_district);
 
         relocate(&rules, &mut game, peace(), &mut Vec::new());
 
@@ -1586,7 +1592,7 @@ mod tests {
     fn stock_peace_honors_an_archaeologists_earned_border_ability() {
         let (rules, mut game) = fixture();
         let origin = PlotId(1);
-        let archaeologist = unit(&mut game, "archaeologist", origin);
+        let archaeologist = unit(&mut game, UnitKind::Archaeologist, origin);
         let city = game.cities.insert(City {
             owner: VISITOR,
             ..Default::default()
@@ -1610,7 +1616,7 @@ mod tests {
     fn stock_peace_preserves_unit_when_no_revealed_alternate_is_in_range() {
         let (rules, mut game) = fixture();
         let origin = PlotId(1);
-        let id = unit(&mut game, "warrior", origin);
+        let id = unit(&mut game, UnitKind::Warrior, origin);
         let before = serde_json::to_value(game.units.get(id).unwrap()).unwrap();
         game.players.get_mut(VISITOR).unwrap().discovered = [origin, PlotId(12)].into();
 

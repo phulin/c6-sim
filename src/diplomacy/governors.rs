@@ -1431,9 +1431,9 @@ pub fn ignores_foreign_religious_pressure(game: &Game, city: CityId, religion: R
         .and_then(|p| p.religion)
         .is_some_and(|own| own != religion)
 }
-pub fn religious_extra_promotions(game: &Game, city: CityId, kind: &str) -> u32 {
+pub fn religious_extra_promotions(game: &Game, city: CityId, kind: UnitKind) -> u32 {
     u32::from(
-        matches!(kind, "apostle" | "warrior_monk")
+        matches!(kind, UnitKind::Apostle | UnitKind::WarriorMonk)
             && governor_has(
                 game,
                 city,

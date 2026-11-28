@@ -1,3 +1,4 @@
+use crate::model::UnitKind;
 use super::*;
 use crate::model::DistrictKind;
 use crate::model::ImprovementKind;
@@ -36,12 +37,12 @@ fn value(rules: &Ruleset, game: &Game, resource: ResourceKind) -> i32 {
     strategic_capture_value_q8(rules, game, OWNER, resource)
 }
 
-fn add_unit(game: &mut Game, kind: &str, plot: PlotId) -> UnitId {
+fn add_unit(game: &mut Game, kind: UnitKind, plot: PlotId) -> UnitId {
     crate::lifecycle::insert_unit(
         game,
         Unit {
             owner: OWNER,
-            kind: kind.into(),
+            kind,
             plot,
             hp: 100,
             ..Unit::default()
@@ -133,7 +134,7 @@ fn production_boost_enters_forecast_at_deactivation() {
     }
     rules
         .units
-        .get_mut("swordsman")
+        .get_mut(UnitKind::Swordsman)
         .unwrap()
         .requirements
         .technology = Some(TechnologyId::HorsebackRiding);
@@ -238,7 +239,7 @@ fn current_unlock_and_cutoff_do_not_rebuild_the_prior_forecast() {
             },
         );
     }
-    let swordsman = rules.units.get_mut("swordsman").unwrap();
+    let swordsman = rules.units.get_mut(UnitKind::Swordsman).unwrap();
     swordsman.requirements.technology = Some(TechnologyId::HorsebackRiding);
     let mut game = game(&rules);
     sample_research(&rules, &mut game, OWNER);
@@ -260,7 +261,7 @@ fn current_unlock_and_cutoff_do_not_rebuild_the_prior_forecast() {
         .technologies
         .insert(TechnologyId::HorsebackRiding);
     assert_eq!(value(&rules, &game, ResourceKind::Iron), 960);
-    add_unit(&mut game, "swordsman", PlotId(0));
+    add_unit(&mut game, UnitKind::Swordsman, PlotId(0));
     game.players
         .get_mut(OWNER)
         .unwrap()
@@ -454,7 +455,7 @@ fn upkeep_snapshots_include_held_units_but_do_not_charge_city_states() {
     let mut rules = Ruleset::stock();
     rules
         .units
-        .get_mut("tank")
+        .get_mut(UnitKind::Tank)
         .unwrap()
         .resource_cost
         .as_mut()
@@ -462,9 +463,9 @@ fn upkeep_snapshots_include_held_units_but_do_not_charge_city_states() {
         .upkeep = 20;
     let mut game = game(&rules);
     let plot = PlotId(0);
-    let tank = add_unit(&mut game, "tank", plot);
-    let exempt = add_unit(&mut game, "tank", plot);
-    let held = add_unit(&mut game, "tank", plot);
+    let tank = add_unit(&mut game, UnitKind::Tank, plot);
+    let exempt = add_unit(&mut game, UnitKind::Tank, plot);
+    let held = add_unit(&mut game, UnitKind::Tank, plot);
     crate::tactics::set_formation(&rules, &mut game, tank, 3);
     game.systems
         .civilization
@@ -504,8 +505,8 @@ fn upkeep_snapshots_include_held_units_but_do_not_charge_city_states() {
     assert!(!game.systems.unit_economy.upkeep.contains_key(&OWNER));
 
     crate::lifecycle::remove_unit(&rules, &mut game, tank);
-    add_unit(&mut game, "tank", plot);
-    add_unit(&mut game, "tank", plot);
+    add_unit(&mut game, UnitKind::Tank, plot);
+    add_unit(&mut game, UnitKind::Tank, plot);
     game.players
         .get_mut(OWNER)
         .unwrap()

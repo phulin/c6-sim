@@ -1,6 +1,7 @@
 use c6_sim::diplomacy::{GovernorKind, Promotion};
 use c6_sim::model::ImprovementKind;
 use c6_sim::research::{ResearchKey, membership::CivicId, membership::TechnologyId};
+use c6_sim::model::UnitKind;
 #[path = "support/vegetation.rs"]
 mod vegetation_fixture;
 
@@ -188,11 +189,11 @@ fn overlapping_spread_hits_an_unworked_plot_and_district_once() {
     assert_eq!(game.systems.environment.hazards[&hit].fire_until, 14);
 }
 
-fn unit(game: &mut Game, owner: PlayerId, plot: PlotId, kind: &str) -> UnitId {
+fn unit(game: &mut Game, owner: PlayerId, plot: PlotId, kind: UnitKind) -> UnitId {
     let id = game.units.insert(Unit {
         owner,
         plot,
-        kind: kind.into(),
+        kind,
         hp: 100,
         movement: MovementPoints::from_whole(2),
         charges: 3,
@@ -210,10 +211,10 @@ fn unit_harm_waits_for_its_own_settlement() {
     let owner = game.active_player;
     let other = game.players.ids().find(|id| *id != owner).unwrap();
     woods(&mut game, origin);
-    let soldier = unit(&mut game, owner, origin, "warrior");
-    let fleeing = unit(&mut game, owner, origin, "scout");
-    let civilian = unit(&mut game, other, origin, "builder");
-    let hostile = unit(&mut game, other, origin, "warrior");
+    let soldier = unit(&mut game, owner, origin, UnitKind::Warrior);
+    let fleeing = unit(&mut game, owner, origin, UnitKind::Scout);
+    let civilian = unit(&mut game, other, origin, UnitKind::Builder);
+    let hostile = unit(&mut game, other, origin, UnitKind::Warrior);
     ignite(&rules, &mut game, origin);
     assert_eq!(game.units.get(soldier).unwrap().hp, 100);
     game.units.get_mut(fleeing).unwrap().plot = PlotId(84);
@@ -362,7 +363,7 @@ fn worker_site(sim: &mut Simulator) -> (PlayerId, CityId, UnitId, PlotId) {
             TechnologyId::Writing,
             TechnologyId::Construction,
         ]);
-    let builder = unit(&mut sim.game, actor, plot, "builder");
+    let builder = unit(&mut sim.game, actor, plot, UnitKind::Builder);
     (actor, city, builder, plot)
 }
 
@@ -416,7 +417,7 @@ fn a_builder_can_leave_the_fire_before_end_turn() {
         &sim.rules,
         &mut sim.game,
         city,
-        Production::Unit("scout".into()),
+        Production::Unit(UnitKind::Scout.into()),
     )
     .unwrap();
     ignite(&sim.rules, &mut sim.game, plot);

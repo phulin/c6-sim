@@ -46,7 +46,7 @@ fn volcano_and_river_names_interleave_in_unit_sight_order() {
     place_volcano(&mut game, PlotId(76));
     assert!(game.board.set_river_id(PlotId(36), PlotId(27), RiverId(0)));
     assert!(game.board.set_river_id(PlotId(76), PlotId(87), RiverId(1)));
-    let mover = add_sight_unit(&mut game, actor, start, "warrior");
+    let mover = add_sight_unit(&mut game, actor, start, UnitKind::Warrior);
 
     game.rng.gameplay = Rng::stock_gameplay(913_775);
     let mut expected = game.rng.gameplay.clone();
@@ -101,7 +101,7 @@ fn shared_recipient_sight_credits_the_major_unit_owner() {
         Some(PlayerCivilization::Major(CivilizationKind::India));
     let (start, destination, volcano) = (PlotId(6), PlotId(7), PlotId(9));
     place_volcano(&mut game, volcano);
-    let mover = add_sight_unit(&mut game, actor, start, "warrior");
+    let mover = add_sight_unit(&mut game, actor, start, UnitKind::Warrior);
     crate::lifecycle::insert_city(
         &mut game,
         City {

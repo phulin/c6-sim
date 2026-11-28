@@ -1,6 +1,7 @@
 //! Home collections for ordinary GS-style museums; exceptional loss is simulator policy.
 use super::*;
 use crate::research::membership::CivicId;
+use crate::model::UnitKind;
 
 const MUSEUM: BuildingKind = BuildingKind::ArchaeologicalMuseum;
 const MUSEUM_SLOT_COUNT: u8 = 3;
@@ -252,7 +253,7 @@ fn unassigned_museum_vacancies(
                 && game
                     .units
                     .get(*id)
-                    .is_some_and(|u| u.kind == "archaeologist")
+                    .is_some_and(|u| u.kind == UnitKind::Archaeologist)
         })
     {
         return Err("this city's Archaeological Museum already supports an Archaeologist");
@@ -290,7 +291,7 @@ pub fn reconcile_archaeologists(rules: &Ruleset, game: &mut Game) {
         let valid = game
             .units
             .get(id)
-            .is_some_and(|u| u.kind == "archaeologist" && owned(game, u.owner, city))
+            .is_some_and(|u| u.kind == UnitKind::Archaeologist && owned(game, u.owner, city))
             && capacity > 0
             && used.insert(city);
         if valid {
@@ -298,7 +299,7 @@ pub fn reconcile_archaeologists(rules: &Ruleset, game: &mut Game) {
         } else if game
             .units
             .get(id)
-            .is_some_and(|u| u.kind == "archaeologist")
+            .is_some_and(|u| u.kind == UnitKind::Archaeologist)
         {
             crate::lifecycle::remove_unit(rules, game, id);
         } else {
@@ -326,7 +327,11 @@ pub(super) fn validate_archaeologists(game: &Game) -> Vec<String> {
     let vacancies = count_museum_vacancies(game, true);
     let mut errors = Vec::new();
     let mut used = BTreeSet::new();
-    for (id, unit) in game.units.iter().filter(|(_, u)| u.kind == "archaeologist") {
+    for (id, unit) in game
+        .units
+        .iter()
+        .filter(|(_, u)| u.kind == UnitKind::Archaeologist)
+    {
         let valid = game
             .systems
             .culture
@@ -349,7 +354,7 @@ pub(super) fn validate_archaeologists(game: &Game) -> Vec<String> {
         if !game
             .units
             .get(*id)
-            .is_some_and(|u| u.kind == "archaeologist")
+            .is_some_and(|u| u.kind == UnitKind::Archaeologist)
         {
             errors.push("stale archaeologist home binding".into());
         }
@@ -463,7 +468,7 @@ pub(super) fn valid_pending_artifact_choices(game: &Game) -> bool {
             artifact_choice(game, unit, pending).is_some_and(|choice| {
                 game.units
                     .get(unit)
-                    .is_some_and(|unit| unit.kind == "archaeologist")
+                    .is_some_and(|unit| unit.kind == UnitKind::Archaeologist)
                     && state.exhausted_sites.contains(&choice.site)
                     && state.works[choice.work as usize].kind == WorkKind::Artifact
                     && state.artifact_catalog_variants.contains_key(&choice.work)
@@ -529,7 +534,7 @@ impl Excavation {
             || !player.visible.contains(&plot)
             || !game.units.get(unit).is_some_and(|u| {
                 u.owner == actor
-                    && u.kind == "archaeologist"
+                    && u.kind == UnitKind::Archaeologist
                     && u.charges > 0
                     && !u.movement.is_empty()
                     && u.plot == plot

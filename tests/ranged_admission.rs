@@ -44,7 +44,7 @@ fn fixture() -> (Simulator, UnitId, UnitId, PlotId) {
     let from = s.game.board.id_at(c6_sim::hex::Hex { q: 3, r: 3 }).unwrap();
     let mid = s.game.board.id_at(c6_sim::hex::Hex { q: 4, r: 3 }).unwrap();
     let to = s.game.board.id_at(c6_sim::hex::Hex { q: 5, r: 3 }).unwrap();
-    let mut add = |owner, kind: &str, plot| {
+    let mut add = |owner, kind: UnitKind, plot| {
         let id = s.game.units.insert(Unit {
             owner,
             kind: kind.into(),
@@ -57,8 +57,8 @@ fn fixture() -> (Simulator, UnitId, UnitId, PlotId) {
         s.game.players.get_mut(owner).unwrap().units.push(id);
         id
     };
-    let attacker = add(PlayerId(0), "archer", from);
-    let target = add(PlayerId(1), "warrior", to);
+    let attacker = add(PlayerId(0), UnitKind::Archer, from);
+    let target = add(PlayerId(1), UnitKind::Warrior, to);
     s.game
         .diplomacy
         .relation_mut(PlayerId(0), PlayerId(1))

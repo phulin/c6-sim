@@ -1,5 +1,6 @@
 //! On-demand decisions owned by the active player or exposed by World Congress.
 use super::PlayerView;
+use crate::model::UnitKind;
 use crate::{
     action_space::Family,
     congress, diplomacy,
@@ -155,7 +156,7 @@ impl PlayerView<'_> {
         self.unit_reward_choices().is_some()
     }
 
-    pub(super) fn allows_unit_reward(&self, kind: &str, plot: PlotId) -> bool {
+    pub(super) fn allows_unit_reward(&self, kind: UnitKind, plot: PlotId) -> bool {
         self.unit_reward_choices()
             .is_some_and(|choices| choices.allows(kind, plot))
     }

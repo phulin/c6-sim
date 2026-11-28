@@ -1,5 +1,7 @@
 //! Military power in a City-State's Targets unit memory.
 
+#[cfg(test)]
+use crate::model::UnitKind;
 use crate::{
     ids::{PlayerId, PlotId},
     model::Game,
@@ -26,7 +28,7 @@ pub(crate) fn local_unit_power(
                     .is_some_and(|distance| distance <= radius)
         })
         .filter_map(|seen| {
-            let definition = rules.units.get(seen.kind.as_str())?;
+            let definition = rules.units.get(*seen.kind)?;
             let melee = if definition.class == UnitClass::Religious {
                 0
             } else {
@@ -101,7 +103,7 @@ mod tests {
                 sim.game
                     .units
                     .get(id)
-                    .is_some_and(|unit| unit.kind == "warrior")
+                    .is_some_and(|unit| unit.kind == UnitKind::Warrior)
             })
             .unwrap();
         let plot = sim.game.units.get(warrior).unwrap().plot;
@@ -129,7 +131,7 @@ mod tests {
                 &mut sim.game,
                 Unit {
                     owner: observer,
-                    kind: "battering_ram".into(),
+                    kind: UnitKind::BatteringRam,
                     plot,
                     hp: 50,
                     ..Unit::default()

@@ -853,10 +853,10 @@ mod tests {
         let mut units = game.units.iter().map(|(_, unit)| unit);
         let defender = units.next().unwrap();
         let scout = units.next().unwrap();
-        assert_eq!(defender.kind, "spearman");
+        assert_eq!(defender.kind, UnitKind::Spearman);
         assert_eq!(defender.plot, chosen);
         assert!(!defender.fortified);
-        assert_eq!(scout.kind, "scout");
+        assert_eq!(scout.kind, UnitKind::Scout);
         for unit in [defender, scout] {
             assert_eq!(unit.movement, crate::MovementPoints::ZERO);
             assert_eq!(unit.attacks_remaining, 1);

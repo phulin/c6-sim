@@ -61,8 +61,8 @@ fn stock_air_attack_location_can_resolve_without_primary_damage() {
     let actor = PlayerId(0);
     city(&mut game, 0, 0);
     city(&mut game, 1, 4);
-    let bomber = unit(&mut game, 0, "bomber", 0);
-    let aircraft = unit(&mut game, 1, "jet_fighter", 4);
+    let bomber = unit(&mut game, 0, UnitKind::Bomber, 0);
+    let aircraft = unit(&mut game, 1, UnitKind::JetFighter, 4);
     air::reconcile(&rules, &mut game);
     patrol(&mut game, aircraft, 3);
     game.units.get_mut(bomber).unwrap().attacks_remaining = 2;
@@ -84,8 +84,8 @@ fn stock_air_attack_checks_neutral_units_without_contact_or_a_declaration() {
     let (rules, mut game) = fixture();
     let (actor, neutral) = (PlayerId(0), PlayerId(2));
     city(&mut game, 0, 0);
-    let bomber = unit(&mut game, 0, "bomber", 0);
-    let defender = unit(&mut game, 2, "tank", 3);
+    let bomber = unit(&mut game, 0, UnitKind::Bomber, 0);
+    let defender = unit(&mut game, 2, UnitKind::Tank, 3);
     game.players.get_mut(actor).unwrap().met.remove(&neutral);
     air::reconcile(&rules, &mut game);
     let strike = plot_strike(bomber, 3);
@@ -119,8 +119,8 @@ fn stock_air_attack_hits_a_defensible_site_before_armed_residents() {
     let actor = PlayerId(0);
     city(&mut game, 0, 0);
     let defender_city = city(&mut game, 1, 4);
-    let fighter = unit(&mut game, 0, "fighter", 0);
-    let resident = unit(&mut game, 1, "modern_armor", 3);
+    let fighter = unit(&mut game, 0, UnitKind::Fighter, 0);
+    let resident = unit(&mut game, 1, UnitKind::ModernArmor, 3);
     let plot = PlotId(3);
     let district = game.districts.insert(District {
         city: defender_city,
@@ -170,10 +170,10 @@ fn stock_air_attack_hits_a_defensible_site_before_armed_residents() {
 fn stock_air_attack_after_deploy_uses_patrol_origin_and_finishes_unit_strikes() {
     let (mut rules, mut game) = fixture();
     let actor = PlayerId(0);
-    rules.units.get_mut("fighter").unwrap().range = 2;
+    rules.units.get_mut(UnitKind::Fighter).unwrap().range = 2;
     let home = city(&mut game, 0, 0);
-    let fighter = unit(&mut game, 0, "fighter", 0);
-    let defender = unit(&mut game, 1, "tank", 4);
+    let fighter = unit(&mut game, 0, UnitKind::Fighter, 0);
+    let defender = unit(&mut game, 1, UnitKind::Tank, 4);
     air::reconcile(&rules, &mut game);
     let strike = plot_strike(fighter, 4);
     assert!(air::validate(&rules, &game, actor, &strike).is_err());
@@ -216,9 +216,9 @@ fn stock_hidden_fighter_reacts_without_diverting_or_changing_admission() {
     let (r, mut g) = fixture();
     city(&mut g, 0, 0);
     city(&mut g, 1, 4);
-    let a = unit(&mut g, 0, "fighter", 0);
-    let d = unit(&mut g, 1, "fighter", 4);
-    let target = unit(&mut g, 1, "tank", 3);
+    let a = unit(&mut g, 0, UnitKind::Fighter, 0);
+    let d = unit(&mut g, 1, UnitKind::Fighter, 4);
+    let target = unit(&mut g, 1, UnitKind::Tank, 3);
     air::reconcile(&r, &mut g);
     patrol(&mut g, d, 4);
     // Hidden adjacent patrols affect resolution, not offered/admitted decisions.
@@ -242,13 +242,13 @@ fn stock_hidden_fighter_reacts_without_diverting_or_changing_admission() {
 fn stock_neutral_and_allied_fighters_and_aa_can_fire() {
     for allied in [false, true] {
         let (mut r, mut g) = fixture();
-        r.units.get_mut("bomber").unwrap().melee = 110;
+        r.units.get_mut(UnitKind::Bomber).unwrap().melee = 110;
         city(&mut g, 0, 0);
         city(&mut g, 2, 4);
-        let a = unit(&mut g, 0, "bomber", 0);
-        let fighter = unit(&mut g, 2, "fighter", 4);
-        let target = unit(&mut g, 1, "tank", 3);
-        unit(&mut g, 2, "anti_air_gun", 2);
+        let a = unit(&mut g, 0, UnitKind::Bomber, 0);
+        let fighter = unit(&mut g, 2, UnitKind::Fighter, 4);
+        let target = unit(&mut g, 1, UnitKind::Tank, 3);
+        unit(&mut g, 2, UnitKind::AntiAirGun, 2);
         if allied {
             let (a, b) = (PlayerId(0), PlayerId(2));
             g.systems.diplomacy.alliances.insert(
@@ -307,14 +307,14 @@ fn stock_neutral_and_allied_fighters_and_aa_can_fire() {
 #[test]
 fn direct_dogfight_can_damage_the_selected_fighter_and_a_second_patrol() {
     let (mut r, mut g) = fixture();
-    r.units.get_mut("fighter").unwrap().melee = 110;
-    r.units.get_mut("jet_fighter").unwrap().melee = 120;
+    r.units.get_mut(UnitKind::Fighter).unwrap().melee = 110;
+    r.units.get_mut(UnitKind::JetFighter).unwrap().melee = 120;
     city(&mut g, 0, 0);
     city(&mut g, 1, 4);
     city(&mut g, 1, 5);
-    let attacker = unit(&mut g, 0, "fighter", 0);
-    let intended = unit(&mut g, 1, "fighter", 4);
-    let interceptor = unit(&mut g, 1, "jet_fighter", 5);
+    let attacker = unit(&mut g, 0, UnitKind::Fighter, 0);
+    let intended = unit(&mut g, 1, UnitKind::Fighter, 4);
+    let interceptor = unit(&mut g, 1, UnitKind::JetFighter, 5);
     air::reconcile(&r, &mut g);
     patrol(&mut g, intended, 3);
     patrol(&mut g, interceptor, 2);

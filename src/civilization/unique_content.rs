@@ -1,5 +1,5 @@
 use crate::{
-    model::{BuildingKind, ImprovementKind, Key},
+    model::{BuildingKind, ImprovementKind, Key, UnitKind},
     rules::{CivilizationKind, LeaderKind, stock_kinds::KindMap},
 };
 use serde::{Deserialize, Serialize};
@@ -16,7 +16,7 @@ pub struct UniqueContent {
     pub kind: ContentKind,
     pub civilization: Option<CivilizationKind>,
     pub leader: Option<LeaderKind>,
-    pub replaces: Option<Key>,
+    pub replaces: Option<UnitKind>,
 }
 /// A building only its civilization or leader may construct.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
@@ -40,7 +40,7 @@ pub struct UniqueImprovement {
 /// original mixed map on the wire.
 #[derive(Clone, Debug, Default)]
 pub struct UniqueContentCatalog {
-    pub items: BTreeMap<Key, UniqueContent>,
+    pub items: KindMap<UnitKind, UniqueContent>,
     pub buildings: KindMap<BuildingKind, UniqueBuilding>,
     pub improvements: KindMap<ImprovementKind, UniqueImprovement>,
 }
@@ -64,7 +64,7 @@ impl Serialize for UniqueContentCatalog {
                     kind: UniqueKind::Unit,
                     civilization: unique.civilization,
                     leader: unique.leader,
-                    replaces: unique.replaces.as_deref(),
+                    replaces: unique.replaces.map(UnitKind::as_str),
                 },
             )
         });
@@ -128,13 +128,18 @@ impl<'de> Deserialize<'de> for UniqueContentCatalog {
             match unique.kind {
                 UniqueKind::Unit => {
                     catalog.items.insert(
-                        key,
+                        key.parse().map_err(serde::de::Error::custom)?,
                         UniqueContent {
                             constructible: unique.constructible,
                             kind: ContentKind::Unit,
                             civilization: unique.civilization,
                             leader: unique.leader,
-                            replaces: unique.replaces,
+                            replaces: unique
+                                .replaces
+                                .as_deref()
+                                .map(str::parse)
+                                .transpose()
+                                .map_err(serde::de::Error::custom)?,
                         },
                     );
                 }
@@ -183,7 +188,7 @@ mod tests {
     #[test]
     fn stock_building_declarations_round_trip_original_mixed_map() {
         let wire = concat!(
-            r#"{"alp":{"constructible":false,"kind":"Unit","civilization":null,"leader":null,"replaces":null},"#,
+            r#"{"archer":{"constructible":false,"kind":"Unit","civilization":null,"leader":null,"replaces":null},"#,
             r#""madrasa":{"constructible":true,"kind":"Building","civilization":"arabia","leader":null,"replaces":"university"},"#,
             r#""ziggurat":{"constructible":true,"kind":"Improvement","civilization":"sumeria","leader":null,"replaces":null}}"#,
         );
@@ -192,7 +197,7 @@ mod tests {
             catalog.buildings[BuildingKind::Madrasa].replaces,
             Some(BuildingKind::University)
         );
-        assert_eq!(catalog.items["alp"].kind, ContentKind::Unit);
+        assert_eq!(catalog.items[UnitKind::Archer].kind, ContentKind::Unit);
         assert!(catalog.improvements[ImprovementKind::Ziggurat].constructible);
         assert_eq!(serde_json::to_string(&catalog).unwrap(), wire);
         assert!(

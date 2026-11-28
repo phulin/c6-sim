@@ -156,10 +156,10 @@ fn placement_fixture(extra_territory: &[u32]) -> (Ruleset, Game, CityId) {
     (rules, game, target)
 }
 
-fn placement_unit(game: &mut Game, owner: PlayerId, plot: u32, kind: &str) -> UnitId {
+fn placement_unit(game: &mut Game, owner: PlayerId, plot: u32, kind: UnitKind) -> UnitId {
     let id = game.units.insert(Unit {
         owner,
-        kind: kind.into(),
+        kind,
         plot: PlotId(plot),
         hp: 100,
         movement: c6_sim::MovementPoints::from_quarters(5),
@@ -197,10 +197,10 @@ fn court_of_love_flip_clears_foreign_fortifications_and_keeps_legal_visitors() {
         },
         until: game.turn + 10,
     });
-    let center = placement_unit(&mut game, FOREIGN, 5, "warrior");
-    let garrison = placement_unit(&mut game, FOREIGN, 6, "warrior");
-    let open_borders_visitor = placement_unit(&mut game, RIVAL, 7, "warrior");
-    let wartime_visitor = placement_unit(&mut game, FOREIGN, 8, "warrior");
+    let center = placement_unit(&mut game, FOREIGN, 5, UnitKind::Warrior);
+    let garrison = placement_unit(&mut game, FOREIGN, 6, UnitKind::Warrior);
+    let open_borders_visitor = placement_unit(&mut game, RIVAL, 7, UnitKind::Warrior);
+    let wartime_visitor = placement_unit(&mut game, FOREIGN, 8, UnitKind::Warrior);
     d::settle_city_loyalty(&rules, &mut game, target);
     assert_eq!(
         game.systems.diplomacy.defections[&target].kind,
@@ -535,7 +535,7 @@ fn trade_and_heist_resolve_current_home_owner_without_work_counters() {
         .insert(PlotId(1), game.board.get(PlotId(1)).unwrap().clone());
     let spy = game.units.insert(Unit {
         owner: E,
-        kind: "spy".into(),
+        kind: UnitKind::Spy,
         plot: PlotId(0),
         hp: 100,
         movement: c6_sim::MovementPoints::ONE,
@@ -738,11 +738,11 @@ fn self_play_resolves_a_pending_defection_as_the_only_mandatory_decision() {
         },
         EngineCommand::SetProduction {
             city,
-            production: Production::Unit("warrior".into()),
+            production: Production::Unit(UnitKind::Warrior.into()),
         },
         EngineCommand::SetProduction {
             city: target,
-            production: Production::Unit("warrior".into()),
+            production: Production::Unit(UnitKind::Warrior.into()),
         },
     ] {
         sim.execute(E, command).unwrap();

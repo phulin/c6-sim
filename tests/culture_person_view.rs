@@ -1,3 +1,4 @@
+use c6_sim::model::UnitKind;
 use c6_sim::{
     Command, MovementPoints, Simulator,
     action_space::Availability,
@@ -160,7 +161,7 @@ fn disband_rejects_wounded_and_unowned_people_and_linked_prophets() {
         .insert(wounded, 1);
     let linked = sim.game.units.insert(Unit {
         owner: OWNER,
-        kind: "great_prophet".into(),
+        kind: UnitKind::GreatProphet,
         plot: PLOT,
         hp: 100,
         charges: 1,
@@ -303,7 +304,7 @@ fn standalone_waiting_and_linked_prophet_sleep_share_native_stacking() {
     let admiral = standalone_person(&mut sim, Class::Admiral, PLOT, MovementPoints::ONE);
     let linked = sim.game.units.insert(Unit {
         owner: OWNER,
-        kind: "great_prophet".into(),
+        kind: UnitKind::GreatProphet,
         plot: PLOT,
         hp: 100,
         charges: 1,
@@ -498,7 +499,7 @@ fn owner_reads_great_prophet_hp_from_the_linked_unit() {
     let mut sim = fixture();
     let unit = sim.game.units.insert(Unit {
         owner: OWNER,
-        kind: "great_prophet".into(),
+        kind: UnitKind::GreatProphet,
         plot: PLOT,
         hp: 63,
         charges: 1,
@@ -511,7 +512,7 @@ fn owner_reads_great_prophet_hp_from_the_linked_unit() {
 
     let observer = sim.game.units.insert(Unit {
         owner: RIVAL,
-        kind: "warrior".into(),
+        kind: UnitKind::Warrior,
         plot: PLOT,
         hp: 100,
         ..Unit::default()

@@ -74,7 +74,7 @@ fn fixture_with_city_states(
     let b = city(&mut g, PlayerId(0), PlotId(width - 1));
     let u = g.units.insert(Unit {
         owner: PlayerId(0),
-        kind: "trader".into(),
+        kind: UnitKind::Trader,
         plot: PlotId(0),
         hp: 100,
         movement: c6_sim::MovementPoints::from_whole(2),
@@ -220,7 +220,7 @@ fn launch_moves_immediately_and_later_steps_run_on_owner_closing() {
             actor,
             EngineCommand::SetProduction {
                 city,
-                production: Production::Unit("warrior".into()),
+                production: Production::Unit(UnitKind::Warrior.into()),
             },
         )
         .unwrap();
@@ -326,7 +326,7 @@ fn trader_does_not_build_roads_on_coast_or_golden_gate_deck() {
 fn final_route_step_credits_income_before_releasing_the_original_trader() {
     let (mut rules, mut game, origin, destination, trader) = fixture(5);
     let (actor, other) = (PlayerId(0), PlayerId(1));
-    rules.units.get_mut("warrior").unwrap().cost = 100_000;
+    rules.units.get_mut(UnitKind::Warrior).unwrap().cost = 100_000;
     for (_, player) in game.players.iter_mut() {
         player.research.selected = Some(ResearchKey::Technology(TechnologyId::Pottery));
         player.civic_research.selected = Some(ResearchKey::Civic(CivicId::CodeOfLaws));
@@ -340,7 +340,7 @@ fn final_route_step_credits_income_before_releasing_the_original_trader() {
             actor,
             EngineCommand::SetProduction {
                 city,
-                production: Production::Unit("warrior".into()),
+                production: Production::Unit(UnitKind::Warrior.into()),
             },
         )
         .unwrap();
@@ -696,7 +696,7 @@ fn declaring_war_immediately_recalls_both_traders_to_their_origins() {
     let (rules, mut game, origin, _, outgoing) = fixture(7);
     let (actor, other) = (PlayerId(0), PlayerId(1));
     let foreign = city(&mut game, other, PlotId(4));
-    let incoming = add_unit(&mut game, other, "trader", PlotId(4));
+    let incoming = add_unit(&mut game, other, UnitKind::Trader, PlotId(4));
     for plot in [PlotId(1), PlotId(2), PlotId(3)] {
         game.board.get_mut(plot).unwrap().terrain = Terrain::Coast;
     }
@@ -792,7 +792,7 @@ fn city_transfer_recalls_trader_and_releases_owner_bound_state() {
     let city = game.cities.get_mut(origin).unwrap();
     city.governor = Some(GovernorKind::Magnus);
     city.worked_plots.insert(origin_plot);
-    city.production = Some(Production::Unit("warrior".into()));
+    city.production = Some(Production::Unit(UnitKind::Warrior.into()));
     game.systems.pending_captures.insert(
         origin,
         c6_sim::systems::PendingCapture {
@@ -846,8 +846,8 @@ fn friendly_mandekalu_and_bireme_protect_the_trader_within_four_tiles() {
     let actor = PlayerId(1);
     let plot = PlotId(1);
     for (sea, guard_kind, raider_kind) in [
-        (false, "mandekalu_cavalry", "warrior"),
-        (true, "bireme", "galley"),
+        (false, UnitKind::MandekaluCavalry, UnitKind::Warrior),
+        (true, UnitKind::Bireme, UnitKind::Galley),
     ] {
         let (rules, mut game, _, destination, trader) = fixture(8);
         if sea {
@@ -1044,7 +1044,7 @@ fn foreign_trading_posts_pay_gold_in_route_quotes_and_turn_settlement() {
                 owner,
                 EngineCommand::SetProduction {
                     city,
-                    production: Production::Unit("warrior".into()),
+                    production: Production::Unit(UnitKind::Warrior.into()),
                 },
             )
             .unwrap();
@@ -1292,7 +1292,7 @@ fn religious_community_pays_live_gold_on_international_routes_from_its_city() {
         ..Default::default()
     });
     game.players.get_mut(neighbor).unwrap().religion = Some(faith);
-    let missionary = add_unit(&mut game, neighbor, "missionary", site_plot);
+    let missionary = add_unit(&mut game, neighbor, UnitKind::Missionary, site_plot);
     let unit = game.units.get_mut(missionary).unwrap();
     unit.religion = Some(faith);
     unit.charges = 1;
@@ -1540,7 +1540,7 @@ fn reform_the_coinage_pays_live_gold_for_foreign_specialty_districts() {
                 actor,
                 EngineCommand::SetProduction {
                     city,
-                    production: Production::Unit("warrior".into()),
+                    production: Production::Unit(UnitKind::Warrior.into()),
                 },
             )
             .unwrap();
@@ -1630,10 +1630,10 @@ fn trade_order(order: Command) -> EngineCommand {
     EngineCommand::System(SystemCommand::Trade(order))
 }
 
-fn add_unit(game: &mut Game, owner: PlayerId, kind: &str, plot: PlotId) -> UnitId {
+fn add_unit(game: &mut Game, owner: PlayerId, kind: UnitKind, plot: PlotId) -> UnitId {
     let unit = game.units.insert(Unit {
         owner,
-        kind: kind.into(),
+        kind,
         plot,
         hp: 100,
         movement: c6_sim::MovementPoints::from_whole(2),

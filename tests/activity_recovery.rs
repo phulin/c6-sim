@@ -2,11 +2,12 @@
 use c6_sim::tactics::PromotionId;
 use c6_sim::diplomacy::{GovernorKind, Promotion};
 use c6_sim::model::CivilizationKind;
+use c6_sim::model::UnitKind;
+use c6_sim::model::ResourceKind;
 use c6_sim::model::DistrictKind;
 use c6_sim::model::ImprovementKind;
 use c6_sim::model::LeaderKind;
 use c6_sim::model::PlayerCivilization;
-use c6_sim::model::ResourceKind;
 use c6_sim::religion::BeliefId;
 use c6_sim::research::{ResearchKey, membership::CivicId, membership::TechnologyId};
 #[path = "support/vegetation.rs"]
@@ -56,7 +57,7 @@ fn fixture() -> (Simulator, CityId, DistrictId, PlotId) {
             .units
             .iter()
             .copied()
-            .find(|id| sim.game.units.get(*id).unwrap().kind == "settler")
+            .find(|id| sim.game.units.get(*id).unwrap().kind == UnitKind::Settler)
             .unwrap();
         sim.execute(
             owner,
@@ -71,7 +72,7 @@ fn fixture() -> (Simulator, CityId, DistrictId, PlotId) {
             owner,
             Command::SetProduction {
                 city,
-                production: Production::Unit("scout".into()),
+                production: Production::Unit(UnitKind::Scout.into()),
             },
         )
         .unwrap();
@@ -122,10 +123,10 @@ fn fixture() -> (Simulator, CityId, DistrictId, PlotId) {
     (sim, city, district, neighbors[1])
 }
 
-fn unit(sim: &mut Simulator, owner: PlayerId, kind: &str, plot: PlotId, hp: i32) -> UnitId {
+fn unit(sim: &mut Simulator, owner: PlayerId, kind: UnitKind, plot: PlotId, hp: i32) -> UnitId {
     let id = sim.game.units.insert(Unit {
         owner,
-        kind: kind.into(),
+        kind,
         plot,
         hp,
         attacks_remaining: 1,
@@ -154,7 +155,7 @@ fn activate(sim: &mut Simulator, owner: PlayerId) {
 fn idle_skip_and_fortify_recover_and_fortify_accumulates_on_issue_and_deactivation() {
     for fortify in [false, true] {
         let (mut sim, _, _, plot) = fixture();
-        let id = unit(&mut sim, OWNER, "warrior", plot, 40);
+        let id = unit(&mut sim, OWNER, UnitKind::Warrior, plot, 40);
         c6_sim::visibility::refresh_visibility(&sim.rules, &mut sim.game);
         let cmd = if fortify {
             Command::FortifyUnit { unit: id }
@@ -208,9 +209,9 @@ fn all_owners_heal_at_round_close_and_refresh_movement_on_their_activation() {
     for (owner, plot) in [(OWNER, first_plot), (OTHER, other_plot), (last, last_plot)] {
         sim.game.board.get_mut(plot).unwrap().owner = Some(owner);
     }
-    let first = unit(&mut sim, OWNER, "warrior", first_plot, 40);
-    let other = unit(&mut sim, OTHER, "warrior", other_plot, 40);
-    let last_unit = unit(&mut sim, last, "warrior", last_plot, 40);
+    let first = unit(&mut sim, OWNER, UnitKind::Warrior, first_plot, 40);
+    let other = unit(&mut sim, OTHER, UnitKind::Warrior, other_plot, 40);
+    let last_unit = unit(&mut sim, last, UnitKind::Warrior, last_plot, 40);
 
     for (owner, id) in [(OWNER, first), (OTHER, other), (last, last_unit)] {
         assert_eq!(sim.game.active_player, owner);
@@ -254,8 +255,8 @@ fn barbarians_skip_round_recovery_even_with_stored_eligibility() {
     });
     let barbarian_plot = sim.game.board.neighbors(plot)[0];
     sim.game.board.get_mut(barbarian_plot).unwrap().owner = None;
-    let warrior = unit(&mut sim, OWNER, "warrior", plot, 40);
-    let barbarian_warrior = unit(&mut sim, barbarian, "warrior", barbarian_plot, 40);
+    let warrior = unit(&mut sim, OWNER, UnitKind::Warrior, plot, 40);
+    let barbarian_warrior = unit(&mut sim, barbarian, UnitKind::Warrior, barbarian_plot, 40);
     for id in [warrior, barbarian_warrior] {
         sim.game.units.get_mut(id).unwrap().recovery_eligible = Some(true);
     }
@@ -285,8 +286,8 @@ fn civilian_capture_requires_entry_and_spends_recovery_eligibility() {
         } else {
             from
         };
-        let captor = unit(&mut sim, OWNER, "warrior", from, 40);
-        let target = unit(&mut sim, OTHER, "builder", target_plot, 100);
+        let captor = unit(&mut sim, OWNER, UnitKind::Warrior, from, 40);
+        let target = unit(&mut sim, OTHER, UnitKind::Builder, target_plot, 100);
         sim.game.units.get_mut(captor).unwrap().recovery_eligible = Some(true);
         sim.game.diplomacy.relation_mut(OWNER, OTHER).at_war = true;
         c6_sim::visibility::refresh_visibility(&sim.rules, &mut sim.game);
@@ -332,9 +333,9 @@ fn stationary_pillage_and_promotion_preserve_recovery_eligibility() {
     });
     let pillaged = sites.next().unwrap();
     let promoted = sites.next().unwrap();
-    let raider = unit(&mut sim, OWNER, "horseman", pillaged, 60);
-    let veteran = unit(&mut sim, OWNER, "warrior", promoted, 10);
-    let walker = unit(&mut sim, OWNER, "warrior", moved, 60);
+    let raider = unit(&mut sim, OWNER, UnitKind::Horseman, pillaged, 60);
+    let veteran = unit(&mut sim, OWNER, UnitKind::Warrior, promoted, 10);
+    let walker = unit(&mut sim, OWNER, UnitKind::Warrior, moved, 60);
     for id in [raider, veteran, walker] {
         sim.game.units.get_mut(id).unwrap().recovery_eligible = Some(true);
     }
@@ -418,9 +419,9 @@ fn healing_support_uses_same_owner_radius_and_strongest_source() {
         .map(PlotId)
         .find(|&candidate| sim.game.board.distance(plot, candidate) == Some(2))
         .unwrap();
-    let recipient = unit(&mut sim, OWNER, "warrior", plot, 40);
-    let medic = unit(&mut sim, OWNER, "medic", two_away, 40);
-    let allied = unit(&mut sim, OTHER, "medic", adjacent, 100);
+    let recipient = unit(&mut sim, OWNER, UnitKind::Warrior, plot, 40);
+    let medic = unit(&mut sim, OWNER, UnitKind::Medic, two_away, 40);
+    let allied = unit(&mut sim, OTHER, UnitKind::Medic, adjacent, 100);
     sim.game.systems.diplomacy.alliances.insert(
         Diplomacy::key(OWNER, OTHER),
         Alliance {
@@ -440,16 +441,16 @@ fn healing_support_uses_same_owner_radius_and_strongest_source() {
     let allied_city = sim.game.players.get(OTHER).unwrap().cities[0];
     sim.game.units.get_mut(allied).unwrap().plot = sim.game.cities.get(allied_city).unwrap().plot;
     sim.game.units.get_mut(medic).unwrap().plot = adjacent;
-    for kind in ["galley", "fighter", "warrior"] {
+    for kind in [UnitKind::Galley, UnitKind::Fighter, UnitKind::Warrior] {
         sim.game.units.get_mut(recipient).unwrap().kind = kind.into();
         assert_eq!(heal_bonus(&sim.rules, &sim.game, recipient), 20);
     }
-    unit(&mut sim, OWNER, "supply_convoy", plot, 100);
+    unit(&mut sim, OWNER, UnitKind::SupplyConvoy, plot, 100);
     assert_eq!(heal_bonus(&sim.rules, &sim.game, recipient), 20);
     sim.game.units.get_mut(medic).unwrap().plot = two_away;
     assert_eq!(heal_bonus(&sim.rules, &sim.game, recipient), 20);
 
-    let active = unit(&mut sim, OWNER, "warrior", adjacent, 40);
+    let active = unit(&mut sim, OWNER, UnitKind::Warrior, adjacent, 40);
     sim.game.units.get_mut(active).unwrap().activity = UnitActivity::Active;
     assert_eq!(heal_bonus(&sim.rules, &sim.game, active), 20);
     sim.execute(OWNER, Command::EndTurn).unwrap();
@@ -463,15 +464,22 @@ fn healing_support_uses_same_owner_radius_and_strongest_source() {
 fn healing_support_uses_deserialized_custom_definitions_and_caps_recovery() {
     let (mut sim, _, _, plot) = fixture();
     let adjacent = sim.game.board.neighbors(plot)[0];
-    let recipient = unit(&mut sim, OWNER, "warrior", plot, 40);
-    let medic = unit(&mut sim, OWNER, "medic", adjacent, 40);
+    let recipient = unit(&mut sim, OWNER, UnitKind::Warrior, plot, 40);
+    let medic = unit(&mut sim, OWNER, UnitKind::Medic, adjacent, 40);
     let rules = Arc::make_mut(&mut sim.rules);
-    let mut custom = rules.units["medic"].support_modifier.clone().unwrap();
-    rules.units.get_mut("medic").unwrap().support_modifier = None;
-    let old_definition = serde_json::to_value(&rules.units["medic"]).unwrap();
+    let mut custom = rules.units[UnitKind::Medic]
+        .support_modifier
+        .clone()
+        .unwrap();
+    rules
+        .units
+        .get_mut(UnitKind::Medic)
+        .unwrap()
+        .support_modifier = None;
+    let old_definition = serde_json::to_value(&rules.units[UnitKind::Medic]).unwrap();
     assert!(old_definition.get("support_modifier").is_none());
     rules.units.insert(
-        "medic".into(),
+        UnitKind::Medic,
         serde_json::from_value(old_definition).unwrap(),
     );
     assert_eq!(heal_bonus(rules, &sim.game, recipient), 0);
@@ -480,11 +488,11 @@ fn healing_support_uses_deserialized_custom_definitions_and_caps_recovery() {
     custom.operations = vec![Operation::Add(Value::Healing(i32::MAX))];
     rules
         .units
-        .get_mut("military_engineer")
+        .get_mut(UnitKind::MilitaryEngineer)
         .unwrap()
         .support_modifier =
         Some(serde_json::from_value(serde_json::to_value(custom).unwrap()).unwrap());
-    sim.game.units.get_mut(medic).unwrap().kind = "military_engineer".into();
+    sim.game.units.get_mut(medic).unwrap().kind = UnitKind::MilitaryEngineer;
     let mut sim = Simulator::new(sim.rules, sim.game).unwrap();
     assert_eq!(heal_bonus(&sim.rules, &sim.game, recipient), i32::MAX);
     assert_eq!(heal_bonus(&sim.rules, &sim.game, medic), 0);
@@ -496,14 +504,14 @@ fn healing_support_uses_deserialized_custom_definitions_and_caps_recovery() {
 fn round_recovery_stacks_medics_supply_convoys_and_chaplain() {
     let (mut sim, _, _, plot) = fixture();
     let adjacent = sim.game.board.neighbors(plot)[0];
-    let recipient = unit(&mut sim, OWNER, "warrior", plot, 10);
-    unit(&mut sim, OWNER, "medic", adjacent, 100);
-    unit(&mut sim, OWNER, "supply_convoy", plot, 100);
-    let chaplain = unit(&mut sim, OWNER, "apostle", adjacent, 100);
+    let recipient = unit(&mut sim, OWNER, UnitKind::Warrior, plot, 10);
+    unit(&mut sim, OWNER, UnitKind::Medic, adjacent, 100);
+    unit(&mut sim, OWNER, UnitKind::SupplyConvoy, plot, 100);
+    let chaplain = unit(&mut sim, OWNER, UnitKind::Apostle, adjacent, 100);
     let chaplain = sim.game.units.get_mut(chaplain).unwrap();
     chaplain.religious_strength = 110;
     chaplain.promotions.insert_id(PromotionId::Chaplain);
-    unit(&mut sim, OTHER, "medic", adjacent, 100);
+    unit(&mut sim, OTHER, UnitKind::Medic, adjacent, 100);
 
     activate(&mut sim, OWNER);
 
@@ -520,7 +528,7 @@ fn naval_round_recovery_stacks_both_promotions_and_neutral_knarr() {
         let tile = sim.game.board.get_mut(plot).unwrap();
         tile.owner = plot_owner;
         tile.terrain = Terrain::Coast;
-        let ship = unit(&mut sim, OWNER, "galley", plot, 40);
+        let ship = unit(&mut sim, OWNER, UnitKind::Galley, plot, 40);
         sim.game
             .units
             .get_mut(ship)
@@ -553,8 +561,8 @@ fn religious_round_recovery_uses_intact_faith_after_site_pillage_and_requires_re
         district.buildings = [c6_sim::model::BuildingKind::Shrine].into_iter().collect();
         district.pillaged = pillaged;
         let city = sim.game.cities.get(city).unwrap().plot;
-        let apostle = unit(&mut sim, OWNER, "apostle", city, 40);
-        let moved = unit(&mut sim, OWNER, "missionary", city, 40);
+        let apostle = unit(&mut sim, OWNER, UnitKind::Apostle, city, 40);
+        let moved = unit(&mut sim, OWNER, UnitKind::Missionary, city, 40);
         for (id, strength) in [(apostle, 110), (moved, 100)] {
             sim.game.units.get_mut(id).unwrap().religious_strength = strength;
         }
@@ -624,8 +632,8 @@ fn foreign_holy_sites_supply_god_of_healing_and_stack_holy_waters_by_site() {
         tile.district = Some(district);
         c6_sim::religion::force_majority(&mut sim.game, other_city, faith);
     }
-    let warrior = unit(&mut sim, OWNER, "warrior", plot, 40);
-    let apostle = unit(&mut sim, OWNER, "apostle", plot, 40);
+    let warrior = unit(&mut sim, OWNER, UnitKind::Warrior, plot, 40);
+    let apostle = unit(&mut sim, OWNER, UnitKind::Apostle, plot, 40);
     sim.game.units.get_mut(apostle).unwrap().religious_strength = 110;
 
     activate(&mut sim, OWNER);
@@ -642,9 +650,9 @@ fn embarked_units_skip_the_ordinary_bonus_on_nonfriendly_water() {
         let tile = sim.game.board.get_mut(plot).unwrap();
         tile.owner = owner;
         tile.terrain = Terrain::Coast;
-        let warrior = unit(&mut sim, OWNER, "warrior", plot, 40);
+        let warrior = unit(&mut sim, OWNER, UnitKind::Warrior, plot, 40);
         sim.game.units.get_mut(warrior).unwrap().embarked = true;
-        unit(&mut sim, OWNER, "medic", adjacent, 100);
+        unit(&mut sim, OWNER, UnitKind::Medic, adjacent, 100);
 
         activate(&mut sim, OWNER);
 
@@ -670,15 +678,15 @@ fn moksha_requires_round_recovery_and_applies_to_land_and_religious_units() {
         });
     let sea = sim.game.districts.get(dock).unwrap().plot;
     sim.game.board.get_mut(sea).unwrap().terrain = Terrain::Coast;
-    let galley = unit(&mut sim, OWNER, "galley", sea, 40);
-    let warrior = unit(&mut sim, OWNER, "warrior", plot, 40);
-    let missionary = unit(&mut sim, OWNER, "missionary", plot, 40);
+    let galley = unit(&mut sim, OWNER, UnitKind::Galley, sea, 40);
+    let warrior = unit(&mut sim, OWNER, UnitKind::Warrior, plot, 40);
+    let missionary = unit(&mut sim, OWNER, UnitKind::Missionary, plot, 40);
     sim.game
         .units
         .get_mut(missionary)
         .unwrap()
         .religious_strength = 100;
-    let active = unit(&mut sim, OWNER, "scout", plot, 40);
+    let active = unit(&mut sim, OWNER, UnitKind::Scout, plot, 40);
     sim.game.units.get_mut(active).unwrap().recovery_eligible = Some(false);
 
     activate(&mut sim, OWNER);
@@ -693,7 +701,7 @@ fn moksha_requires_round_recovery_and_applies_to_land_and_religious_units() {
 fn recovery_only_applies_positive_combined_healing() {
     for (hp, bonus, expected) in [(100, -30, 100), (40, -30, 40), (40, -15, 40), (40, -5, 50)] {
         let (mut sim, _, _, plot) = fixture();
-        let id = unit(&mut sim, OWNER, "warrior", plot, hp);
+        let id = unit(&mut sim, OWNER, UnitKind::Warrior, plot, hp);
         sim.game
             .systems
             .culture
@@ -711,7 +719,7 @@ fn recovery_only_applies_positive_combined_healing() {
 #[test]
 fn move_then_fortify_cannot_restore_rest_and_snapshot_continues_identically() {
     let (mut sim, _, _, plot) = fixture();
-    let id = unit(&mut sim, OWNER, "warrior", plot, 40);
+    let id = unit(&mut sim, OWNER, UnitKind::Warrior, plot, 40);
     c6_sim::visibility::refresh_visibility(&sim.rules, &mut sim.game);
     let to = sim
         .game
@@ -761,7 +769,13 @@ fn move_then_fortify_cannot_restore_rest_and_snapshot_continues_identically() {
 
 #[test]
 fn stock_fortify_command_uses_definition_permission_and_defense_uses_stored_turns() {
-    for kind in ["galley", "horseman", "builder", "missionary", "tank"] {
+    for kind in [
+        UnitKind::Galley,
+        UnitKind::Horseman,
+        UnitKind::Builder,
+        UnitKind::Missionary,
+        UnitKind::Tank,
+    ] {
         let (mut sim, _, _, plot) = fixture();
         let id = unit(&mut sim, OWNER, kind, plot, 40);
         c6_sim::visibility::refresh_visibility(&sim.rules, &mut sim.game);
@@ -805,7 +819,7 @@ fn stock_fortify_command_uses_definition_permission_and_defense_uses_stored_turn
 fn repair_first_rests_but_repair_after_moving_does_not() {
     for move_first in [false, true] {
         let (mut sim, _, _, plot) = fixture();
-        let id = unit(&mut sim, OWNER, "legion", plot, 40);
+        let id = unit(&mut sim, OWNER, UnitKind::Legion, plot, 40);
         sim.game.units.get_mut(id).unwrap().charges = 1;
         c6_sim::visibility::refresh_visibility(&sim.rules, &mut sim.game);
         if move_first {
@@ -851,7 +865,7 @@ fn repair_first_rests_but_repair_after_moving_does_not() {
 #[test]
 fn attacking_then_fortifying_remains_active_even_with_budget_remaining() {
     let (mut sim, _, _, plot) = fixture();
-    let id = unit(&mut sim, OWNER, "archer", plot, 40);
+    let id = unit(&mut sim, OWNER, UnitKind::Archer, plot, 40);
     sim.game
         .units
         .get_mut(id)
@@ -866,7 +880,7 @@ fn attacking_then_fortifying_remains_active_even_with_budget_remaining() {
         .find(|p| sim.game.board.get(*p).is_some_and(|t| t.city.is_none()))
         .unwrap();
     sim.game.board.get_mut(target_plot).unwrap().owner = Some(OTHER);
-    let target = unit(&mut sim, OTHER, "warrior", target_plot, 100);
+    let target = unit(&mut sim, OTHER, UnitKind::Warrior, target_plot, 100);
     sim.game.diplomacy.relation_mut(OWNER, OTHER).at_war = true;
     c6_sim::visibility::refresh_visibility(&sim.rules, &mut sim.game);
     sim.execute(
@@ -898,27 +912,27 @@ fn attacking_then_fortifying_remains_active_even_with_budget_remaining() {
 fn stock_fortification_permissions_are_explicit_and_include_infantry_and_siege() {
     let rules = Ruleset::stock();
     for kind in [
-        "warrior",
-        "archer",
-        "spearman",
-        "scout",
-        "catapult",
-        "mechanized_infantry",
-        "legion",
-        "nihang",
-        "warrior_monk",
+        UnitKind::Warrior,
+        UnitKind::Archer,
+        UnitKind::Spearman,
+        UnitKind::Scout,
+        UnitKind::Catapult,
+        UnitKind::MechanizedInfantry,
+        UnitKind::Legion,
+        UnitKind::Nihang,
+        UnitKind::WarriorMonk,
     ] {
         assert!(rules.units[kind].can_fortify, "{kind}");
     }
     for kind in [
-        "horseman",
-        "tank",
-        "galley",
-        "biplane",
-        "builder",
-        "military_engineer",
-        "missionary",
-        "giant_death_robot",
+        UnitKind::Horseman,
+        UnitKind::Tank,
+        UnitKind::Galley,
+        UnitKind::Biplane,
+        UnitKind::Builder,
+        UnitKind::MilitaryEngineer,
+        UnitKind::Missionary,
+        UnitKind::GiantDeathRobot,
     ] {
         assert!(!rules.units[kind].can_fortify, "{kind}");
     }
@@ -926,7 +940,7 @@ fn stock_fortification_permissions_are_explicit_and_include_infantry_and_siege()
 
 #[test]
 fn units_without_fortify_can_skip_to_rest_and_gain_defense_from_entering_a_fort() {
-    for kind in ["horseman", "builder"] {
+    for kind in [UnitKind::Horseman, UnitKind::Builder] {
         let (mut sim, _, _, plot) = fixture();
         let id = unit(&mut sim, OWNER, kind, plot, 40);
         sim.execute(OWNER, Command::SkipUnit { unit: id }).unwrap();
@@ -935,7 +949,7 @@ fn units_without_fortify_can_skip_to_rest_and_gain_defense_from_entering_a_fort(
         assert_eq!(sim.game.units.get(id).unwrap().fortified_turns, 0);
     }
     let (mut sim, city, _, plot) = fixture();
-    let id = unit(&mut sim, OWNER, "missionary", plot, 40);
+    let id = unit(&mut sim, OWNER, UnitKind::Missionary, plot, 40);
     sim.game.board.get_mut(plot).unwrap().improvement = Some(Improvement {
         kind: ImprovementKind::Fort,
         pillaged: false,

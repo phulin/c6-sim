@@ -1,3 +1,4 @@
+use c6_sim::model::UnitKind;
 use std::sync::Arc;
 
 use c6_sim::action_space::resolves;
@@ -20,7 +21,7 @@ const THIRD: PlayerId = PlayerId(2);
 const APPROACH: PlotId = PlotId(99);
 const CAPTURE: PlotId = PlotId(100);
 
-fn starting_unit(sim: &Simulator, owner: PlayerId, kind: &str) -> UnitId {
+fn starting_unit(sim: &Simulator, owner: PlayerId, kind: UnitKind) -> UnitId {
     sim.game
         .players
         .get(owner)
@@ -74,12 +75,12 @@ fn set_terrain(game: &mut Game, plot: PlotId, terrain: Terrain) {
 fn fixture(rules: Ruleset) -> Simulator {
     let mut sim = simulator(rules, 3, false);
     for (owner, kind, plot) in [
-        (ACTOR, "warrior", APPROACH),
-        (ACTOR, "settler", PlotId(110)),
-        (RIVAL, "settler", CAPTURE),
-        (RIVAL, "warrior", PlotId(132)),
-        (THIRD, "settler", PlotId(300)),
-        (THIRD, "warrior", PlotId(308)),
+        (ACTOR, UnitKind::Warrior, APPROACH),
+        (ACTOR, UnitKind::Settler, PlotId(110)),
+        (RIVAL, UnitKind::Settler, CAPTURE),
+        (RIVAL, UnitKind::Warrior, PlotId(132)),
+        (THIRD, UnitKind::Settler, PlotId(300)),
+        (THIRD, UnitKind::Warrior, PlotId(308)),
     ] {
         let id = starting_unit(&sim, owner, kind);
         sim.game.units.get_mut(id).unwrap().plot = plot;
@@ -95,7 +96,7 @@ fn tactical(command: TacticalCommand) -> Command {
 }
 
 fn capture(sim: &mut Simulator, target: UnitId) {
-    let unit = starting_unit(sim, ACTOR, "warrior");
+    let unit = starting_unit(sim, ACTOR, UnitKind::Warrior);
     sim.execute(
         ACTOR,
         tactical(TacticalCommand::CaptureCivilian { unit, target }),
@@ -103,11 +104,11 @@ fn capture(sim: &mut Simulator, target: UnitId) {
     .unwrap();
 }
 
-fn add_settler(sim: &mut Simulator, owner: PlayerId, plot: PlotId, kind: &str) -> UnitId {
+fn add_settler(sim: &mut Simulator, owner: PlayerId, plot: PlotId, kind: UnitKind) -> UnitId {
     let mut unit = sim
         .game
         .units
-        .get(starting_unit(sim, owner, "settler"))
+        .get(starting_unit(sim, owner, UnitKind::Settler))
         .unwrap()
         .clone();
     unit.kind = kind.into();
@@ -123,7 +124,9 @@ fn captured_settler(sim: &Simulator, owner: PlayerId, previous_id: UnitId) -> Un
         .game
         .units
         .iter()
-        .find(|(_, unit)| unit.owner == owner && unit.kind == "settler" && unit.plot == CAPTURE)
+        .find(|(_, unit)| {
+            unit.owner == owner && unit.kind == UnitKind::Settler && unit.plot == CAPTURE
+        })
         .unwrap();
     assert!(unit.opening_settler_for.is_none());
     assert!(sim.game.players.get(owner).unwrap().units.contains(&id));
@@ -168,10 +171,10 @@ fn end_turn(sim: &mut Simulator, actor: PlayerId) -> Report {
 fn hostile_entry_loses_the_settler_and_leaves_the_surviving_warrior() {
     for occupied in [false, true] {
         let mut sim = fixture(Ruleset::stock());
-        let target = starting_unit(&sim, RIVAL, "settler");
-        let attacker = starting_unit(&sim, ACTOR, "warrior");
-        let civilian = starting_unit(&sim, ACTOR, "settler");
-        let enemy_warrior = starting_unit(&sim, RIVAL, "warrior");
+        let target = starting_unit(&sim, RIVAL, UnitKind::Settler);
+        let attacker = starting_unit(&sim, ACTOR, UnitKind::Warrior);
+        let civilian = starting_unit(&sim, ACTOR, UnitKind::Settler);
+        let enemy_warrior = starting_unit(&sim, RIVAL, UnitKind::Warrior);
         sim.game.units.get_mut(target).unwrap().standing_order = StandingOrder::MoveTo {
             destination: PlotId(132),
             allow_attack: false,
@@ -223,7 +226,7 @@ fn hostile_entry_loses_the_settler_and_leaves_the_surviving_warrior() {
 }
 
 fn disband_opening_warrior(sim: &mut Simulator, owner: PlayerId) {
-    let unit = starting_unit(sim, owner, "warrior");
+    let unit = starting_unit(sim, owner, UnitKind::Warrior);
     let active = sim.game.active_player;
     sim.game.active_player = owner;
     sim.execute(owner, Command::DisbandUnit { unit }).unwrap();
@@ -262,7 +265,7 @@ fn a_great_person_is_a_living_reserve_until_their_last_unit_is_deleted() {
     let mut sim = fixture(Ruleset::stock());
     culture::grant_person(&sim.rules, &mut sim.game, ACTOR, Class::Writer).unwrap();
     disband_opening_warrior(&mut sim, ACTOR);
-    let settler = starting_unit(&sim, ACTOR, "settler");
+    let settler = starting_unit(&sim, ACTOR, UnitKind::Settler);
     let report = sim
         .execute(ACTOR, Command::DisbandUnit { unit: settler })
         .unwrap();
@@ -292,7 +295,7 @@ fn an_unplaced_great_prophet_keeps_its_unfounded_owner_alive() {
     let mut sim = fixture(Ruleset::stock());
     let prophet = record_prophet(&mut sim, ACTOR, PersonLocation::Unplaced);
     disband_opening_warrior(&mut sim, ACTOR);
-    let settler = starting_unit(&sim, ACTOR, "settler");
+    let settler = starting_unit(&sim, ACTOR, UnitKind::Settler);
     let report = sim
         .execute(ACTOR, Command::DisbandUnit { unit: settler })
         .unwrap();
@@ -326,7 +329,7 @@ fn spending_the_last_great_person_charge_defeats_the_unfounded_owner() {
         charge_grants: Default::default(),
     });
     disband_opening_warrior(&mut sim, ACTOR);
-    let settler = starting_unit(&sim, ACTOR, "settler");
+    let settler = starting_unit(&sim, ACTOR, UnitKind::Settler);
     sim.execute(ACTOR, Command::DisbandUnit { unit: settler })
         .unwrap();
 
@@ -350,7 +353,7 @@ fn spending_the_last_great_person_charge_defeats_the_unfounded_owner() {
 #[test]
 fn retired_dead_and_stale_great_person_records_do_not_prevent_defeat() {
     let mut sim = fixture(Ruleset::stock());
-    let stale = starting_unit(&sim, ACTOR, "warrior");
+    let stale = starting_unit(&sim, ACTOR, UnitKind::Warrior);
     disband_opening_warrior(&mut sim, ACTOR);
     let retired = record_prophet(&mut sim, ACTOR, PersonLocation::Retired);
     let linked = record_prophet(&mut sim, ACTOR, PersonLocation::Unit(stale));
@@ -363,7 +366,7 @@ fn retired_dead_and_stale_great_person_records_do_not_prevent_defeat() {
         .person_damage
         .insert(dead as u32, 100);
 
-    let settler = starting_unit(&sim, ACTOR, "settler");
+    let settler = starting_unit(&sim, ACTOR, UnitKind::Settler);
     sim.execute(ACTOR, Command::DisbandUnit { unit: settler })
         .unwrap();
     assert!(!sim.game.players.get(ACTOR).unwrap().alive);
@@ -384,7 +387,7 @@ fn retired_dead_and_stale_great_person_records_do_not_prevent_defeat() {
 fn losing_a_last_great_person_leaves_a_founded_owner_with_a_city_alive() {
     let mut sim = fixture(Ruleset::stock());
     disband_opening_warrior(&mut sim, ACTOR);
-    let settler = starting_unit(&sim, ACTOR, "settler");
+    let settler = starting_unit(&sim, ACTOR, UnitKind::Settler);
     found(&mut sim, ACTOR, settler);
     culture::grant_person(&sim.rules, &mut sim.game, ACTOR, Class::Writer).unwrap();
 
@@ -400,12 +403,12 @@ fn losing_a_last_great_person_leaves_a_founded_owner_with_a_city_alive() {
 #[test]
 fn a_defeated_former_city_owner_loses_its_unplaced_great_person_registration() {
     let mut sim = fixture(Ruleset::stock());
-    let settler = starting_unit(&sim, ACTOR, "settler");
+    let settler = starting_unit(&sim, ACTOR, UnitKind::Settler);
     found(&mut sim, ACTOR, settler);
     let city = sim.game.players.get(ACTOR).unwrap().cities[0];
     let prophet = record_prophet(&mut sim, ACTOR, PersonLocation::Unplaced);
     transfer_city(&sim.rules, &mut sim.game, city, RIVAL).unwrap();
-    let warrior = starting_unit(&sim, ACTOR, "warrior");
+    let warrior = starting_unit(&sim, ACTOR, UnitKind::Warrior);
 
     sim.execute(ACTOR, Command::DisbandUnit { unit: warrior })
         .unwrap();
@@ -425,13 +428,13 @@ fn a_defeated_former_city_owner_loses_its_unplaced_great_person_registration() {
 fn failed_great_prophet_retreat_checks_the_losing_owners_roster() {
     let mut sim = fixture(Ruleset::stock());
     disband_opening_warrior(&mut sim, RIVAL);
-    let prophet = starting_unit(&sim, RIVAL, "settler");
+    let prophet = starting_unit(&sim, RIVAL, UnitKind::Settler);
     let unit = sim.game.units.get_mut(prophet).unwrap();
-    unit.kind = "great_prophet".into();
+    unit.kind = UnitKind::GreatProphet;
     unit.opening_settler_for = None;
     unit.charges = 1;
     let record = record_prophet(&mut sim, RIVAL, PersonLocation::Unit(prophet));
-    let attacker = starting_unit(&sim, ACTOR, "warrior");
+    let attacker = starting_unit(&sim, ACTOR, UnitKind::Warrior);
     refresh_visibility(&sim.rules, &mut sim.game);
 
     sim.execute(
@@ -455,9 +458,9 @@ fn failed_great_prophet_retreat_checks_the_losing_owners_roster() {
 fn capturing_the_last_builder_defeats_its_unfounded_owner() {
     let mut sim = fixture(Ruleset::stock());
     disband_opening_warrior(&mut sim, RIVAL);
-    let target = starting_unit(&sim, RIVAL, "settler");
+    let target = starting_unit(&sim, RIVAL, UnitKind::Settler);
     let builder = sim.game.units.get_mut(target).unwrap();
-    builder.kind = "builder".into();
+    builder.kind = UnitKind::Builder;
     builder.charges = 3;
     builder.opening_settler_for = None;
 
@@ -466,19 +469,22 @@ fn capturing_the_last_builder_defeats_its_unfounded_owner() {
     assert!(!sim.game.players.get(RIVAL).unwrap().alive);
     assert!(!sim.game.units.contains(target));
     assert!(sim.game.units.iter().any(|(_, unit)| {
-        unit.owner == ACTOR && unit.kind == "builder" && unit.plot == CAPTURE && unit.charges == 3
+        unit.owner == ACTOR
+            && unit.kind == UnitKind::Builder
+            && unit.plot == CAPTURE
+            && unit.charges == 3
     }));
 }
 
 #[test]
 fn losing_the_last_warrior_while_attacking_advances_to_the_next_player() {
     let mut sim = fixture(Ruleset::stock());
-    let settler = starting_unit(&sim, ACTOR, "settler");
+    let settler = starting_unit(&sim, ACTOR, UnitKind::Settler);
     sim.execute(ACTOR, Command::DisbandUnit { unit: settler })
         .unwrap();
-    let last_unit = starting_unit(&sim, ACTOR, "warrior");
+    let last_unit = starting_unit(&sim, ACTOR, UnitKind::Warrior);
     sim.game.units.get_mut(last_unit).unwrap().hp = 1;
-    let defender = starting_unit(&sim, RIVAL, "warrior");
+    let defender = starting_unit(&sim, RIVAL, UnitKind::Warrior);
     let defending_unit = sim.game.units.get_mut(defender).unwrap();
     defending_unit.plot = CAPTURE;
     defending_unit.movement = MovementPoints::ZERO;
@@ -517,10 +523,10 @@ fn losing_the_last_warrior_while_attacking_advances_to_the_next_player() {
 fn coastal_capture_preserves_the_settlers_founding_rights() {
     let mut sim = fixture(Ruleset::stock());
     disband_opening_warrior(&mut sim, RIVAL);
-    let target = starting_unit(&sim, RIVAL, "settler");
-    let ship = starting_unit(&sim, ACTOR, "warrior");
+    let target = starting_unit(&sim, RIVAL, UnitKind::Settler);
+    let ship = starting_unit(&sim, ACTOR, UnitKind::Warrior);
     let raider = sim.game.units.get_mut(ship).unwrap();
-    raider.kind = "privateer".into();
+    raider.kind = UnitKind::Privateer;
     raider.movement = MovementPoints::from_whole(3);
     sim.game.board.get_mut(APPROACH).unwrap().terrain = Terrain::Coast;
     refresh_visibility(&sim.rules, &mut sim.game);
@@ -560,11 +566,11 @@ fn coastal_capture_preserves_the_settlers_founding_rights() {
 fn an_acquired_city_protects_its_owner_after_settler_capture() {
     for founder in [RIVAL, THIRD] {
         let mut sim = fixture(Ruleset::stock());
-        let target = starting_unit(&sim, RIVAL, "settler");
+        let target = starting_unit(&sim, RIVAL, UnitKind::Settler);
         let settler = if founder == RIVAL {
-            add_settler(&mut sim, RIVAL, PlotId(132), "settler")
+            add_settler(&mut sim, RIVAL, PlotId(132), UnitKind::Settler)
         } else {
-            starting_unit(&sim, THIRD, "settler")
+            starting_unit(&sim, THIRD, UnitKind::Settler)
         };
         sim.game.active_player = founder;
         found(&mut sim, founder, settler);

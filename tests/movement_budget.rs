@@ -5,6 +5,7 @@ mod configuration_fixture;
 #[path = "support/owner_activation.rs"]
 mod owner_activation;
 use c6_sim::model::PolicyKind;
+use c6_sim::model::UnitKind;
 use c6_sim::{
     Command, MovementPoints as Mp, RouteTier, Simulator,
     content::stock_ruleset,
@@ -52,10 +53,10 @@ fn fixture() -> Simulator {
     Simulator::new(rules.into(), game).unwrap()
 }
 
-fn unit(sim: &mut Simulator, kind: &str, at: PlotId, owner: PlayerId, budget: Mp) -> UnitId {
+fn unit(sim: &mut Simulator, kind: UnitKind, at: PlotId, owner: PlayerId, budget: Mp) -> UnitId {
     let id = sim.game.units.insert(Unit {
         owner,
-        kind: kind.into(),
+        kind,
         plot: at,
         hp: 100,
         movement: budget,
@@ -78,7 +79,7 @@ fn cost(sim: &Simulator, id: UnitId, to: PlotId) -> Mp {
 }
 
 fn found_city_center(sim: &mut Simulator, owner: PlayerId) {
-    let settler = unit(sim, "settler", TO, owner, Mp::from_whole(2));
+    let settler = unit(sim, UnitKind::Settler, TO, owner, Mp::from_whole(2));
     sim.game.active_player = owner;
     sim.game.board.get_mut(TO).unwrap().hills = true;
     sim.execute(
@@ -95,7 +96,7 @@ fn found_city_center(sim: &mut Simulator, owner: PlayerId) {
 #[test]
 fn route_edges_use_exact_quarters_and_ancient_roads_do_not_bridge() {
     let mut sim = fixture();
-    let id = unit(&mut sim, "warrior", FROM, ACTOR, Mp::from_whole(2));
+    let id = unit(&mut sim, UnitKind::Warrior, FROM, ACTOR, Mp::from_whole(2));
     let tile = sim.game.board.get_mut(TO).unwrap();
     tile.hills = true;
     tile.feature = Some(Feature::Woods);
@@ -134,7 +135,7 @@ fn stock_move_to_spends_one_point_to_cross_the_river_into_a_city_center() {
     found_city_center(&mut sim, ACTOR);
     sim.game.board.set_river(FROM, TO, true);
     let destination = PlotId(2);
-    let id = unit(&mut sim, "horseman", FROM, ACTOR, Mp::from_whole(4));
+    let id = unit(&mut sim, UnitKind::Horseman, FROM, ACTOR, Mp::from_whole(4));
     visibility::refresh_visibility(&sim.rules, &mut sim.game);
     let view = sim.player_view().unwrap();
     assert_eq!(view.move_unit_remaining(id, TO), Some(Mp::from_whole(3)));
@@ -160,8 +161,8 @@ fn stock_move_to_spends_one_point_to_cross_the_river_into_a_city_center() {
 fn full_allowance_and_escort_participants_share_one_admission_rule() {
     let mut sim = fixture();
     let full = Mp::from_whole(2);
-    let soldier = unit(&mut sim, "warrior", FROM, ACTOR, full);
-    let civilian = unit(&mut sim, "builder", FROM, ACTOR, full);
+    let soldier = unit(&mut sim, UnitKind::Warrior, FROM, ACTOR, full);
+    let civilian = unit(&mut sim, UnitKind::Builder, FROM, ACTOR, full);
     let plot = sim.game.board.get_mut(TO).unwrap();
     plot.hills = true;
     plot.feature = Some(Feature::Woods);
@@ -279,7 +280,7 @@ fn matching_personal_eras_upgrade_existing_owned_routes_on_activation() {
 #[test]
 fn spending_and_stat_changes_do_not_restore_an_activation_grant() {
     let mut sim = fixture();
-    let id = unit(&mut sim, "warrior", FROM, ACTOR, Mp::from_whole(3));
+    let id = unit(&mut sim, UnitKind::Warrior, FROM, ACTOR, Mp::from_whole(3));
     let to = sim.game.board.get_mut(TO).unwrap();
     to.hills = true;
     to.feature = Some(Feature::Woods);
@@ -300,7 +301,13 @@ fn spending_and_stat_changes_do_not_restore_an_activation_grant() {
 #[test]
 fn private_music_censorship_stops_an_admitted_rock_band() {
     let mut clear = fixture();
-    let band = unit(&mut clear, "rock_band", FROM, ACTOR, Mp::from_whole(2));
+    let band = unit(
+        &mut clear,
+        UnitKind::RockBand,
+        FROM,
+        ACTOR,
+        Mp::from_whole(2),
+    );
     clear.game.board.get_mut(TO).unwrap().owner = Some(RIVAL);
     visibility::refresh_visibility(&clear.rules, &mut clear.game);
     clear
@@ -363,7 +370,7 @@ fn stock_civilian_zone_of_control_prices_visible_projectors_and_ignores_invisibl
     for (seen_before_move, seen_after_move) in [(true, true), (false, true), (false, false)] {
         let mut sim = fixture();
         let full = Mp::from_whole(2);
-        let builder = unit(&mut sim, "builder", FROM, ACTOR, full);
+        let builder = unit(&mut sim, UnitKind::Builder, FROM, ACTOR, full);
         let enemy_plot = sim
             .game
             .board
@@ -371,11 +378,11 @@ fn stock_civilian_zone_of_control_prices_visible_projectors_and_ignores_invisibl
             .into_iter()
             .find(|&plot| sim.game.board.distance(FROM, plot) == Some(2))
             .unwrap();
-        let enemy = unit(&mut sim, "warrior", enemy_plot, RIVAL, full);
+        let enemy = unit(&mut sim, UnitKind::Warrior, enemy_plot, RIVAL, full);
         if !seen_after_move {
             std::sync::Arc::make_mut(&mut sim.rules)
                 .units
-                .get_mut("builder")
+                .get_mut(UnitKind::Builder)
                 .unwrap()
                 .sight = 0;
         }
@@ -434,7 +441,7 @@ fn stock_civilian_zone_of_control_prices_visible_projectors_and_ignores_invisibl
 fn stock_zone_of_control_requires_entry_and_is_rechecked_when_an_adjacent_projector_dies() {
     let mut sim = fixture();
     let full = Mp::from_whole(2);
-    let soldier = unit(&mut sim, "warrior", FROM, ACTOR, full);
+    let soldier = unit(&mut sim, UnitKind::Warrior, FROM, ACTOR, full);
     let threatened = sim
         .game
         .board
@@ -442,9 +449,9 @@ fn stock_zone_of_control_requires_entry_and_is_rechecked_when_an_adjacent_projec
         .into_iter()
         .find(|&plot| sim.game.board.distance(FROM, plot) == Some(1) && plot != FROM)
         .unwrap();
-    let enemy = unit(&mut sim, "warrior", threatened, RIVAL, full);
+    let enemy = unit(&mut sim, UnitKind::Warrior, threatened, RIVAL, full);
     let far = PlotId(sim.game.board.width * 3);
-    unit(&mut sim, "warrior", far, RIVAL, full);
+    unit(&mut sim, UnitKind::Warrior, far, RIVAL, full);
     sim.game.diplomacy.relation_mut(ACTOR, RIVAL).at_war = true;
     route(&mut sim, RouteTier::Railroad, RouteTier::Railroad);
     visibility::refresh_visibility(&sim.rules, &mut sim.game);

@@ -102,10 +102,10 @@ fn city(game: &mut Game, owner: u32, plot: u32) -> CityId {
     tile.district = Some(center);
     id
 }
-fn unit(game: &mut Game, owner: u32, kind: &str, plot: u32) -> UnitId {
+fn unit(game: &mut Game, owner: u32, kind: UnitKind, plot: u32) -> UnitId {
     let id = game.units.insert(Unit {
         owner: PlayerId(owner),
-        kind: kind.into(),
+        kind,
         plot: PlotId(plot),
         hp: 100,
         movement: MovementPoints::from_whole(2),
@@ -206,7 +206,7 @@ fn normal_nuclear_detonation_opens_capital_goal_and_failed_goal_changes_pressure
     let capital = city(&mut game, 0, 0);
     city(&mut game, 1, 5);
     city(&mut game, 2, 10);
-    unit(&mut game, 0, "scout", 3);
+    unit(&mut game, 0, UnitKind::Scout, 3);
     let cmd = silo_launch(&mut game, Device::Nuclear, 5);
     visibility::refresh_visibility(&rules, &mut game);
     let mut sim = restore(&rules, game);
@@ -250,8 +250,8 @@ fn nuclear_blast_prioritizes_city_owners_and_offers_one_emergency() {
     let capital = city(&mut game, 0, 0);
     let first_city = city(&mut game, 3, 4);
     let second_city = city(&mut game, 2, 8);
-    let blast_unit = unit(&mut game, 1, "warrior", 6);
-    unit(&mut game, 0, "scout", 5);
+    let blast_unit = unit(&mut game, 1, UnitKind::Warrior, 6);
+    unit(&mut game, 0, UnitKind::Scout, 5);
     let cmd = silo_launch(&mut game, Device::Thermonuclear, 6);
     visibility::refresh_visibility(&rules, &mut game);
     let mut sim = restore(&rules, game);
@@ -285,7 +285,7 @@ fn nuclear_interception_over_a_foreign_city_opens_no_emergency() {
     let (rules, mut game) = fixture();
     city(&mut game, 0, 0);
     let target = city(&mut game, 1, 3);
-    unit(&mut game, 1, "mobile_sam", 3);
+    unit(&mut game, 1, UnitKind::MobileSam, 3);
     let cmd = silo_launch(&mut game, Device::Nuclear, 3);
     visibility::refresh_visibility(&rules, &mut game);
     let mut sim = restore(&rules, game);
@@ -337,10 +337,10 @@ fn armed(rules: &Ruleset, game: &mut Game, nuclear: bool, members: &[u32]) -> us
 fn shared_sight_is_fresh_nontransitive_redacted_and_uses_partner_detectors() {
     let (rules, mut game) = fixture();
     city(&mut game, 0, 200);
-    unit(&mut game, 1, "warrior", 0);
-    unit(&mut game, 2, "destroyer", 12);
-    unit(&mut game, 3, "warrior", 24);
-    let hidden = unit(&mut game, 0, "submarine", 13);
+    unit(&mut game, 1, UnitKind::Warrior, 0);
+    unit(&mut game, 2, UnitKind::Destroyer, 12);
+    unit(&mut game, 3, UnitKind::Warrior, 24);
+    let hidden = unit(&mut game, 0, UnitKind::Submarine, 13);
     for plot in [12, 13] {
         game.board.get_mut(PlotId(plot)).unwrap().terrain = Terrain::Coast;
     }
@@ -431,7 +431,7 @@ fn contextual_movement_budget_is_preserved_across_boundaries_and_snapshot() {
     city(&mut game, 0, 200);
     let index = armed(&rules, &mut game, false, &[1, 2, 3]);
     assert!(game.systems.congress.competitions[index].started);
-    let u = unit(&mut game, 1, "warrior", 1);
+    let u = unit(&mut game, 1, UnitKind::Warrior, 1);
     game.units.get_mut(u).unwrap().movement = MovementPoints::from_whole(3);
     game.units.get_mut(u).unwrap().movement_start = Some(MovementPoints::from_whole(3));
     for plot in [2, 3] {
@@ -495,7 +495,7 @@ fn nuclear_capital_capture_requires_external_disposition_and_rewards_contributor
     let capital = city(&mut game, 0, 2);
     city(&mut game, 0, 200);
     let index = armed(&rules, &mut game, true, &[1, 2, 3]);
-    let attacker = unit(&mut game, 1, "tank", 1);
+    let attacker = unit(&mut game, 1, UnitKind::Tank, 1);
     game.cities.get_mut(capital).unwrap().hp = 1;
     game.active_player = PlayerId(1);
     visibility::refresh_visibility(&rules, &mut game);
@@ -642,8 +642,8 @@ fn actual_unit_kill_contributes_and_overlapping_coalition_borders_restore_origin
     city(&mut game, 0, 200);
     let first = armed(&rules, &mut game, true, &[1, 2, 3]);
     let second = armed(&rules, &mut game, false, &[1, 2, 3]);
-    let attacker = unit(&mut game, 1, "tank", 1);
-    let victim = unit(&mut game, 0, "warrior", 2);
+    let attacker = unit(&mut game, 1, UnitKind::Tank, 1);
+    let victim = unit(&mut game, 0, UnitKind::Warrior, 2);
     game.units.get_mut(victim).unwrap().hp = 1;
     game.active_player = PlayerId(1);
     visibility::refresh_visibility(&rules, &mut game);
@@ -699,9 +699,9 @@ fn emergency_movement_adjusts_before_cost_and_respects_zone_of_control() {
         let (rules, mut game) = fixture();
         city(&mut game, 0, 200);
         armed(&rules, &mut game, false, &[1, 2, 3]);
-        let own = unit(&mut game, 1, "warrior", 1);
+        let own = unit(&mut game, 1, UnitKind::Warrior, 1);
         game.units.get_mut(own).unwrap().movement_start = Some(MovementPoints::from_whole(2));
-        let peer = paired.then(|| unit(&mut game, 1, "builder", 1));
+        let peer = paired.then(|| unit(&mut game, 1, UnitKind::Builder, 1));
         if let Some(peer) = peer {
             game.units.get_mut(peer).unwrap().movement_start = Some(MovementPoints::from_whole(2));
             let command = c6_sim::tactics::Command::LinkEscort {
@@ -723,7 +723,7 @@ fn emergency_movement_adjusts_before_cost_and_respects_zone_of_control() {
             game.board.set_river(PlotId(1), PlotId(2), true);
         }
         if zoc {
-            unit(&mut game, 0, "warrior", 3);
+            unit(&mut game, 0, UnitKind::Warrior, 3);
         }
         game.active_player = PlayerId(1);
         visibility::refresh_visibility(&rules, &mut game);
@@ -817,7 +817,7 @@ fn announced_emergency_hides_pending_members_and_a_failed_step_preserves_movemen
         sim.game.systems.congress.competitions[index].deadline
     );
     let mut game = sim.game;
-    let own = unit(&mut game, 1, "warrior", 1);
+    let own = unit(&mut game, 1, UnitKind::Warrior, 1);
     // The failed attempt must preserve its budget and skip the destination grant.
     game.board.get_mut(PlotId(2)).unwrap().terrain = Terrain::Mountain;
     game.board.get_mut(PlotId(2)).unwrap().owner = Some(PlayerId(0));
@@ -862,7 +862,7 @@ fn stationary_units_follow_capture_claim_and_raze_owner_changes_without_reviving
             .territory
             .insert(PlotId(3));
         game.board.get_mut(PlotId(3)).unwrap().owner = Some(PlayerId(0));
-        let own = unit(&mut game, 1, "warrior", 3);
+        let own = unit(&mut game, 1, UnitKind::Warrior, 3);
         game.units.get_mut(own).unwrap().movement_start = Some(MovementPoints::from_whole(2));
         armed(&rules, &mut game, true, &[1, 2, 3]);
         assert_eq!(
@@ -1048,7 +1048,7 @@ fn elimination_removes_a_saved_sponsor_even_after_actual_liberation() {
         [eliminated, victim, other]
     );
 
-    let attacker = unit(&mut game, target.0, "tank", 1);
+    let attacker = unit(&mut game, target.0, UnitKind::Tank, 1);
     game.diplomacy.relation_mut(target, eliminated).at_war = true;
     visibility::refresh_visibility(&rules, &mut game);
     let mut sim = restore(&rules, game);

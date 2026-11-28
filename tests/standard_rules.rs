@@ -1,3 +1,4 @@
+use c6_sim::model::UnitKind;
 use c6_sim::model::BuildingKind;
 use c6_sim::model::ImprovementKind;
 use c6_sim::research::{ResearchKey, membership::CivicId, membership::TechnologyId};
@@ -93,67 +94,93 @@ fn ordinary_upgrade_chains_retain_intermediate_units_and_late_unlocks() {
     let rules = Ruleset::stock();
     for chain in [
         &[
-            "warrior",
-            "swordsman",
-            "man_at_arms",
-            "musketman",
-            "line_infantry",
-            "infantry",
-            "mechanized_infantry",
-        ][..],
-        &["scout", "skirmisher", "ranger", "spec_ops"][..],
-        &[
-            "heavy_chariot",
-            "knight",
-            "cuirassier",
-            "tank",
-            "modern_armor",
-        ][..],
-        &["horseman", "courser", "cavalry", "helicopter"][..],
-        &[
-            "spearman",
-            "pikeman",
-            "pike_and_shot",
-            "anti_tank_crew",
-            "modern_at",
+            UnitKind::Warrior,
+            UnitKind::Swordsman,
+            UnitKind::ManAtArms,
+            UnitKind::Musketman,
+            UnitKind::LineInfantry,
+            UnitKind::Infantry,
+            UnitKind::MechanizedInfantry,
         ][..],
         &[
-            "catapult",
-            "trebuchet",
-            "bombard",
-            "artillery",
-            "rocket_artillery",
+            UnitKind::Scout,
+            UnitKind::Skirmisher,
+            UnitKind::Ranger,
+            UnitKind::SpecOps,
         ][..],
-        &["galley", "caravel", "ironclad", "destroyer"][..],
-        &["quadrireme", "frigate", "battleship", "missile_cruiser"][..],
+        &[
+            UnitKind::HeavyChariot,
+            UnitKind::Knight,
+            UnitKind::Cuirassier,
+            UnitKind::Tank,
+            UnitKind::ModernArmor,
+        ][..],
+        &[
+            UnitKind::Horseman,
+            UnitKind::Courser,
+            UnitKind::Cavalry,
+            UnitKind::Helicopter,
+        ][..],
+        &[
+            UnitKind::Spearman,
+            UnitKind::Pikeman,
+            UnitKind::PikeAndShot,
+            UnitKind::AntiTankCrew,
+            UnitKind::ModernAt,
+        ][..],
+        &[
+            UnitKind::Catapult,
+            UnitKind::Trebuchet,
+            UnitKind::Bombard,
+            UnitKind::Artillery,
+            UnitKind::RocketArtillery,
+        ][..],
+        &[
+            UnitKind::Galley,
+            UnitKind::Caravel,
+            UnitKind::Ironclad,
+            UnitKind::Destroyer,
+        ][..],
+        &[
+            UnitKind::Quadrireme,
+            UnitKind::Frigate,
+            UnitKind::Battleship,
+            UnitKind::MissileCruiser,
+        ][..],
     ] {
         for pair in chain.windows(2) {
-            assert_eq!(rules.units[pair[0]].upgrades_to.as_deref(), Some(pair[1]));
+            assert_eq!(rules.units[pair[0]].upgrades_to, Some(pair[1]));
         }
     }
-    for (id, unit) in &rules.units {
+    for (id, unit) in rules.units.iter() {
         if let Some(target) = &unit.upgrades_to {
-            assert!(rules.units.contains_key(target), "{id}: {target}");
+            assert!(rules.units.contains_key(*target), "{id}: {target}");
         }
         let mut seen = BTreeSet::new();
-        let mut cursor = Some(id.as_str());
+        let mut cursor = Some(id);
         while let Some(current) = cursor {
             assert!(seen.insert(current), "upgrade cycle from {id}");
-            cursor = rules.units[current].upgrades_to.as_deref();
+            cursor = rules.units[current].upgrades_to;
         }
     }
-    assert_eq!(rules.units["knight"].cost, 22_000);
-    assert_eq!(rules.units["tank"].melee, 85);
+    assert_eq!(rules.units[UnitKind::Knight].cost, 22_000);
+    assert_eq!(rules.units[UnitKind::Tank].melee, 85);
     assert_eq!(
-        rules.units["rocket_artillery"].requirements.technology,
+        rules.units[UnitKind::RocketArtillery].requirements.technology,
         Some(TechnologyId::GuidanceSystems)
     );
     assert_eq!(
-        rules.units["helicopter"].requirements.technology,
+        rules.units[UnitKind::Helicopter]
+            .requirements
+            .technology
+            ,
         Some(TechnologyId::SyntheticMaterials)
     );
     assert_eq!(
-        rules.units["frigate"].requirements.technology,
+        rules.units[UnitKind::Frigate]
+            .requirements
+            .technology
+            ,
         Some(TechnologyId::SquareRigging)
     );
 }

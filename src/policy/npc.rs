@@ -2,6 +2,7 @@ mod borrowed;
 pub(crate) mod production;
 
 use super::{Activation, Policy};
+use crate::model::UnitKind;
 use crate::{
     engine::{AttackTarget, Command, Error},
     fortifications::FortifiedSiteId,
@@ -75,10 +76,8 @@ impl NpcPolicy {
             Command::PromoteUnit { .. } => 8500,
             Command::RepairTile { .. } | Command::ImproveTile { .. } => 8000,
             Command::SetProduction { production, .. } => match production {
-                Production::Unit(key) if key.kind.to_ascii_uppercase().contains("SETTLER") => {
-                    -10000
-                }
-                Production::Unit(key) if key.kind.to_ascii_uppercase().contains("BUILDER") => {
+                Production::Unit(order) if order.kind == UnitKind::Settler => -10000,
+                Production::Unit(order) if order.kind == UnitKind::Builder => {
                     if facts.has_builder() {
                         100
                     } else {
@@ -105,7 +104,7 @@ impl NpcPolicy {
                         .unwrap_or(i64::MAX / 1024)
                 };
                 let enemies: Vec<_> = facts.foreign_plots().collect();
-                let scout = kind.to_ascii_uppercase().contains("SCOUT");
+                let scout = kind == UnitKind::Scout;
                 if facts.kind() == PlayerKind::Barbarian && !scout && !enemies.is_empty() {
                     let before = enemies
                         .iter()
@@ -166,7 +165,7 @@ impl NpcPolicy {
             Command::Purchase {
                 item: Production::Unit(key),
                 ..
-            } if key.kind.to_ascii_uppercase().contains("SETTLER") => -10000,
+            } if key.kind == UnitKind::Settler => -10000,
             _ => 0,
         }
     }

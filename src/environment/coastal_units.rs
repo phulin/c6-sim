@@ -1,4 +1,5 @@
 //! Unit handling before a Coastal Lowland becomes Coast.
+use crate::model::UnitKind;
 use crate::{
     bridges, canals, espionage, geography,
     hex::{Board, Hex},
@@ -50,10 +51,10 @@ pub(super) fn active_spies(game: &Game, plot: PlotId) -> Vec<UnitId> {
 pub(super) fn relocate(rules: &Ruleset, game: &mut Game, plot: PlotId, areas: &mut Areas) {
     for id in game.units.ids_at_plot_in_entry_order(plot) {
         let unit = game.units.get(id).unwrap();
-        if unit.plot != plot || unit.kind == "spy" {
+        if unit.plot != plot || unit.kind == UnitKind::Spy {
             continue;
         }
-        if trade::is_trader(&unit.kind) {
+        if trade::is_trader(unit.kind) {
             if let Some(route) = trade::unit_route(game, id) {
                 trade::cancel(game, route);
             } else {
@@ -165,11 +166,11 @@ fn landing(rules: &Ruleset, game: &Game, id: UnitId, to: PlotId) -> Option<bool>
     let embarked = bridges::embarked_on(capabilities.domain, query::is_water(tile), || {
         bridges::stock_deck(rules, game, to)
     });
-    let layer = OccupancyLayer::for_unit(rules, &unit.kind, embarked)?;
+    let layer = OccupancyLayer::for_unit(rules, unit.kind, embarked)?;
     (!game.units.iter().any(|(other_id, other)| {
         other.plot == to
             && !espionage::is_covert_unit(game, other_id)
-            && OccupancyLayer::for_unit(rules, &other.kind, other.embarked) == Some(layer)
+            && OccupancyLayer::for_unit(rules, other.kind, other.embarked) == Some(layer)
             && (other.owner != unit.owner || other.kind == unit.kind)
     }))
     .then_some(embarked)

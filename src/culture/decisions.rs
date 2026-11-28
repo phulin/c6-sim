@@ -152,10 +152,10 @@ impl<'a> Decisions<'a> {
                     || self.unit(id).is_some_and(|unit| {
                         unit.charges > 0
                             && !unit.movement.is_empty()
-                            && (unit.kind == "archaeologist"
+                            && (unit.kind == UnitKind::Archaeologist
                                 || self.park_unit(unit)
                                 || corporations.enabled
-                                    && unit.kind == "builder"
+                                    && unit.kind == UnitKind::Builder
                                     && self.player.technologies.contains(
                                         &crate::research::membership::TechnologyId::Currency,
                                     ))
@@ -185,7 +185,7 @@ impl<'a> Decisions<'a> {
     fn ready_excavation(&self, id: UnitId, plot: PlotId) -> Option<&'a Site> {
         let unit = self.unit(id)?;
         let owner = self.known_tile(plot)?.owner;
-        if unit.kind != "archaeologist"
+        if unit.kind != UnitKind::Archaeologist
             || unit.plot != plot
             || unit.charges == 0
             || unit.movement.is_empty()
@@ -218,7 +218,7 @@ impl<'a> Decisions<'a> {
             && self
                 .rules
                 .units
-                .get(unit.kind.as_str())
+                .get(unit.kind)
                 .is_some_and(|def| def.can_create_national_park)
             && self
                 .known_tile(unit.plot)
@@ -306,7 +306,7 @@ impl<'a> Decisions<'a> {
             || self
                 .rules
                 .units
-                .get(unit.kind.as_str())
+                .get(unit.kind)
                 .is_some_and(|def| def.can_improve);
         let is_industry = |tile: &Plot| {
             tile.improvement.as_ref().is_some_and(|improvement| {
@@ -317,7 +317,7 @@ impl<'a> Decisions<'a> {
             })
         };
         self.game.systems.culture.corporations.enabled
-            && unit.kind == "builder"
+            && unit.kind == UnitKind::Builder
             && unit.plot == plot
             && unit.charges > 0
             && !unit.movement.is_empty()
@@ -408,7 +408,7 @@ impl<'a> Decisions<'a> {
         self.player
             .civics
             .contains(&crate::research::membership::CivicId::Conservation)
-            && self.rules.units.contains_key("naturalist")
+            && self.rules.units.contains_key(UnitKind::Naturalist)
     }
 
     fn can_afford_naturalist(&self, city: CityId) -> bool {
@@ -440,8 +440,8 @@ impl<'a> Decisions<'a> {
                         .units
                         .iter()
                         .filter_map(|id| self.unit(*id))
-                        .any(|unit| unit.kind == "great_prophet")
-                    || !self.rules.units.contains_key("great_prophet"))
+                        .any(|unit| unit.kind == UnitKind::GreatProphet)
+                    || !self.rules.units.contains_key(UnitKind::GreatProphet))
             || match payment {
                 Payment::Points => !people::stock_can_recruit_with_points(
                     self.game, self.actor, definition, &quote,
@@ -716,7 +716,10 @@ impl<'a> Decisions<'a> {
             Command::PurchaseNaturalist { city } => {
                 self.naturalist_enabled()
                     && self.can_afford_naturalist(*city)
-                    && self.construction().special_deployment(*city, "naturalist") == Some(false)
+                    && self
+                        .construction()
+                        .special_deployment(*city, UnitKind::Naturalist)
+                        == Some(false)
             }
             Command::CreateCorporation { person, plot } => {
                 return self
@@ -884,7 +887,9 @@ impl<'a> Decisions<'a> {
                             );
                         }
                     }
-                    if state.kind == "builder" && self.game.systems.culture.corporations.enabled {
+                    if state.kind == UnitKind::Builder
+                        && self.game.systems.culture.corporations.enabled
+                    {
                         commands.push(Command::BuildIndustry {
                             unit,
                             plot: current,

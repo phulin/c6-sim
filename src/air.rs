@@ -249,7 +249,7 @@ fn base_details(
             .filter(|u| {
                 rules
                     .units
-                    .get_kind(&u.kind)
+                    .get(u.kind)
                     .is_some_and(|d| d.class == UnitClass::NavalCarrier)
             })
             .map(|u| {
@@ -492,15 +492,15 @@ pub(crate) fn grounded_at_airfield(rules: &Ruleset, game: &Game, id: UnitId, uni
         })
 }
 fn required_unit_definition<'r>(rules: &'r Ruleset, kind: &UnitKind) -> &'r UnitDef {
-    rules.units.get_kind(kind).expect("unit definition")
+    rules.units.get(*kind).expect("unit definition")
 }
 
-pub(crate) fn blocking_surface_unit(rules: &Ruleset, kind: &str) -> bool {
+pub(crate) fn blocking_surface_unit(rules: &Ruleset, kind: UnitKind) -> bool {
     rules.units.get(kind).is_some_and(blocks_airbase)
 }
 
 fn blocking_surface_kind(rules: &Ruleset, kind: &UnitKind) -> bool {
-    rules.units.get_kind(kind).is_some_and(blocks_airbase)
+    rules.units.get(*kind).is_some_and(blocks_airbase)
 }
 
 fn blocks_airbase(definition: &UnitDef) -> bool {
@@ -601,7 +601,7 @@ pub(crate) fn stock_training_site(
     rules: &Ruleset,
     game: &Game,
     city: CityId,
-    kind: &str,
+    kind: UnitKind,
 ) -> StockTrainingSite {
     let city_state = game.cities.get(city).unwrap();
     let owner = city_state.owner;
@@ -617,7 +617,7 @@ pub(crate) fn stock_training_site(
     // The initial placement has no location layer, so a resident does not block it.
     let unit = Unit {
         owner,
-        kind: game.units.kind_for_key(kind),
+        kind,
         plot,
         ..Unit::default()
     };
@@ -646,7 +646,7 @@ fn ready_for_air_attack<'a>(
         if game.board.get(unit.plot).is_none()
             || !rules
                 .units
-                .get_kind(&unit.kind)
+                .get(unit.kind)
                 .is_some_and(|definition| definition.domain == Domain::Air)
         {
             return Err("unit is not an on-map aircraft".into());
@@ -680,7 +680,7 @@ fn ready_based_aircraft<'a>(
         .filter(|_| {
             rules
                 .units
-                .get_kind(&unit.kind)
+                .get(unit.kind)
                 .is_some_and(|d| d.domain == Domain::Air)
         })
         .ok_or("unit is not a based aircraft")?;
@@ -1428,16 +1428,16 @@ fn complete_operation(rules: &Ruleset, game: &mut Game, mut events: Vec<String>)
     events
 }
 pub(crate) fn aa_strength(rules: &Ruleset, u: &Unit) -> i32 {
-    match u.kind.as_str() {
-        "anti_air_gun" => 90,
-        "mobile_sam" => 100,
-        "battleship" => 70,
-        "missile_cruiser" => 110,
-        "destroyer" => 90,
+    match u.kind {
+        UnitKind::AntiAirGun => 90,
+        UnitKind::MobileSam => 100,
+        UnitKind::Battleship => 70,
+        UnitKind::MissileCruiser => 110,
+        UnitKind::Destroyer => 90,
         _ => {
             if rules
                 .units
-                .get_kind(&u.kind)
+                .get(u.kind)
                 .is_some_and(|d| d.class == UnitClass::GiantDeathRobot)
             {
                 90
@@ -1496,7 +1496,7 @@ pub(crate) fn reconcile_with_changes(
                             && !game.board.distance(p, plot).is_some_and(|d| {
                                 d <= rules
                                     .units
-                                    .get_kind(&u.kind)
+                                    .get(u.kind)
                                     .expect("no entry found for key")
                                     .movement
                                     .max(0) as u32
@@ -1535,7 +1535,7 @@ pub(crate) fn reconcile_with_changes(
         .filter(|(id, u)| {
             rules
                 .units
-                .get_kind(&u.kind)
+                .get(u.kind)
                 .is_some_and(|d| d.domain == Domain::Air)
                 && !game.systems.air.aircraft.contains_key(id)
         })
@@ -1637,7 +1637,7 @@ pub(crate) fn apply_unit_fallout(rules: &Ruleset, game: &mut Game, id: UnitId) -
     let Some(unit) = game.units.get(id) else {
         return false;
     };
-    let plot = if unit.kind == "spy" {
+    let plot = if unit.kind == UnitKind::Spy {
         crate::espionage::deployed_plot(game, id)
     } else {
         Some(unit.plot)
@@ -1647,7 +1647,7 @@ pub(crate) fn apply_unit_fallout(rules: &Ruleset, game: &mut Game, id: UnitId) -
     }
     let unit = game.units.get_mut(id).unwrap();
     unit.recovery_eligible = Some(false);
-    if unit.kind == "giant_death_robot" {
+    if unit.kind == UnitKind::GiantDeathRobot {
         return false;
     }
     unit.hp -= FALLOUT_DAMAGE;
@@ -1712,7 +1712,7 @@ pub fn validate_state(rules: &Ruleset, game: &Game) -> Result<(), String> {
     for (id, u) in game.units.iter() {
         if rules
             .units
-            .get_kind(&u.kind)
+            .get(u.kind)
             .is_some_and(|d| d.domain == Domain::Air)
             && !game.systems.air.aircraft.contains_key(&id)
         {
@@ -1739,7 +1739,7 @@ pub fn validate_state(rules: &Ruleset, game: &Game) -> Result<(), String> {
         } else {
             base_details(rules, game, a.base, true).ok_or("aircraft references invalid base")?
         };
-        let definition = rules.units.get_kind(kind).ok_or("invalid aircraft kind")?;
+        let definition = rules.units.get(*kind).ok_or("invalid aircraft kind")?;
         let failed_landing = game.systems.air.failed_rebase_landing(id);
         if let Some(destination) = failed_landing
             && (a.patrol.is_some() || destination != p || unit_plot.is_none_or(|plot| plot == p))

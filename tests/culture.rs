@@ -98,7 +98,8 @@ fn execute(r: &c6_sim::rules::Ruleset, g: &mut Game, c: Command) {
 fn remove_founding_settler(g: &mut Game, city: CityId) {
     let center = g.cities.get(city).unwrap().plot;
     let founding_settler = g.units.iter().find_map(|(id, unit)| {
-        (unit.owner == PlayerId(0) && unit.kind == "settler" && unit.plot == center).then_some(id)
+        (unit.owner == PlayerId(0) && unit.kind == UnitKind::Settler && unit.plot == center)
+            .then_some(id)
     });
     if let Some(settler) = founding_settler {
         g.units.remove(settler);
@@ -551,7 +552,7 @@ fn prophet_recruit_spawns_real_unit_and_no_alternate_founding() {
             .unwrap()
             .units
             .iter()
-            .any(|id| g.units.get(*id).unwrap().kind == "great_prophet")
+            .any(|id| g.units.get(*id).unwrap().kind == UnitKind::GreatProphet)
     );
     assert!(g.world.religions.is_empty());
     assert_eq!(g.systems.culture.people[0].charges, 0);
@@ -631,7 +632,7 @@ fn park_appeal_fixture() -> (Simulator, Command, PlotId) {
     game.board.get_mut(source).unwrap().feature = Some(Feature::Woods);
     let unit = game.units.insert(Unit {
         owner: actor,
-        kind: "naturalist".into(),
+        kind: UnitKind::Naturalist,
         plot: plots[2],
         hp: 100,
         movement: MovementPoints::from_whole(2),
@@ -721,7 +722,7 @@ fn national_park_choices_do_not_disclose_foreign_forestry_management() {
     sim.game.board.get_mut(lower).unwrap().appeal = -2;
     let lookout = sim.game.units.insert(Unit {
         owner: actor,
-        kind: "warrior".into(),
+        kind: UnitKind::Warrior,
         plot: lower,
         hp: 100,
         ..Default::default()

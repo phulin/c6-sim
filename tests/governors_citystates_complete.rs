@@ -220,7 +220,7 @@ fn levy_options_only_offer_an_executable_quote() {
     let levy = Command::LevyArmy { city_state: cs };
     let order = EngineCommand::System(SystemCommand::Diplomacy(levy.clone()));
     let gold = 2_000;
-    rules.units.get_mut("warrior").unwrap().cost = 4_100;
+    rules.units.get_mut(UnitKind::Warrior).unwrap().cost = 4_100;
     let player = game.players.get_mut(actor).unwrap();
     player.civilization = Some(PlayerCivilization::Major(CivilizationKind::Sumeria));
     player.leader = Some(LeaderKind::Gilgamesh);
@@ -256,7 +256,7 @@ fn levy_options_only_offer_an_executable_quote() {
     }
     let builder = game.units.insert(Unit {
         owner: cs,
-        kind: "builder".into(),
+        kind: UnitKind::Builder,
         plot: builder_plot,
         hp: 100,
         charges: 3,
@@ -305,7 +305,7 @@ fn levy_options_only_offer_an_executable_quote() {
     let rival_before = rival_options(&mut sim);
     let warrior = sim.game.units.insert(Unit {
         owner: cs,
-        kind: "warrior".into(),
+        kind: UnitKind::Warrior,
         plot,
         hp: 77,
         ..Unit::default()
@@ -413,8 +413,13 @@ fn ordinary_revolt_resets_loyalty_and_free_city_resistance_offsets_pressure() {
         player.civic_research.selected = Some(ResearchKey::Civic(CivicId::CodeOfLaws));
     }
     for id in [city, source] {
-        c6_sim::production::select(&rules, &mut game, id, Production::Unit("warrior".into()))
-            .unwrap();
+        c6_sim::production::select(
+            &rules,
+            &mut game,
+            id,
+            Production::Unit(UnitKind::Warrior.into()),
+        )
+        .unwrap();
     }
     let before = d::loyalty_breakdown(&rules, &game, city);
     assert_eq!(before.free_city, 0);
@@ -508,7 +513,7 @@ fn starvation_costs_loyalty_while_the_city_draws_down_its_food_reserves() {
         owner,
         engine::Command::SetProduction {
             city,
-            production: Production::Unit("warrior".into()),
+            production: Production::Unit(UnitKind::Warrior.into()),
         },
     )
     .unwrap();
@@ -920,8 +925,11 @@ fn governor_effect_families_read_city_context() {
     );
     assign(&mut g, GovernorKind::Moksha);
     assert_eq!(d::building_completion_faith(&g, c, 20000), 5000);
-    assert_eq!(d::religious_extra_promotions(&g, c, "apostle"), 1);
-    assert_eq!(d::religious_extra_promotions(&g, c, "missionary"), 0);
+    assert_eq!(d::religious_extra_promotions(&g, c, UnitKind::Apostle), 1);
+    assert_eq!(
+        d::religious_extra_promotions(&g, c, UnitKind::Missionary),
+        0
+    );
     assert_eq!(
         d::district_purchase_currency(&g, c),
         Some(d::GovernorPurchaseCurrency::Faith)
@@ -984,7 +992,7 @@ fn city_state_standings_and_private_diplomacy_follow_the_active_players_knowledg
         .get_mut(&cs)
         .unwrap()
         .quests
-        .insert(foreign, d::Quest::TrainUnit("warrior".into()));
+        .insert(foreign, d::Quest::TrainUnit(UnitKind::Warrior));
     let mut sim = Simulator {
         rules: r.into(),
         game: g,
@@ -1041,7 +1049,7 @@ fn city_state_standings_and_private_diplomacy_follow_the_active_players_knowledg
     assert!(governor.promotions.contains_id(Promotion::BlackMarketeer));
     assert_eq!(
         view.city_state_quest(cs),
-        Some(&d::Quest::TrainUnit("warrior".into()))
+        Some(&d::Quest::TrainUnit(UnitKind::Warrior))
     );
 }
 #[test]
@@ -1183,7 +1191,7 @@ fn station_nihang(game: &mut Game, owner: PlayerId, plot: PlotId) -> UnitId {
     let id = game.units.insert(Unit {
         owner,
         plot,
-        kind: "nihang".into(),
+        kind: UnitKind::Nihang,
         hp: 100,
         ..Unit::default()
     });
@@ -1201,7 +1209,7 @@ fn stock_nihang_strength_tracks_distinct_live_training_tiers_and_city_ownership(
     let center = game.cities.get(home).unwrap().plot;
     let nihang = station_nihang(&mut game, owner, center);
     let rival_nihang = station_nihang(&mut game, rival, PlotId(3));
-    assert!(!d::citystate_unit_available(&game, owner, "nihang"));
+    assert!(!d::citystate_unit_available(&game, owner, UnitKind::Nihang));
 
     game.systems.diplomacy.nihang_training.insert(
         owner,
@@ -1330,12 +1338,16 @@ fn stock_nihang_purchase_records_current_strength_once() {
         rules: rules.into(),
         game,
     };
-    assert!(d::citystate_unit_available(&sim.game, owner, "nihang"));
+    assert!(d::citystate_unit_available(
+        &sim.game,
+        owner,
+        UnitKind::Nihang
+    ));
     sim.execute(
         owner,
         engine::Command::Purchase {
             city,
-            item: Production::Unit("nihang".into()),
+            item: Production::Unit(UnitKind::Nihang.into()),
             currency: engine::Currency::Faith,
         },
     )
@@ -1344,7 +1356,7 @@ fn stock_nihang_purchase_records_current_strength_once() {
         .game
         .units
         .iter()
-        .find_map(|(id, unit)| (unit.owner == owner && unit.kind == "nihang").then_some(id))
+        .find_map(|(id, unit)| (unit.owner == owner && unit.kind == UnitKind::Nihang).then_some(id))
         .unwrap();
     let assert_strengths = |sim: &Simulator, live| {
         assert_eq!(
@@ -1362,7 +1374,11 @@ fn stock_nihang_purchase_records_current_strength_once() {
     player
         .technologies
         .insert(TechnologyId::MilitaryEngineering);
-    assert!(!d::citystate_unit_available(&sim.game, owner, "nihang"));
+    assert!(!d::citystate_unit_available(
+        &sim.game,
+        owner,
+        UnitKind::Nihang
+    ));
     let repair = Production::Repair(RepairTarget::Building {
         district,
         building: BuildingKind::Armory,

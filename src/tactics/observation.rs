@@ -1,5 +1,6 @@
 //! Concealment and detection capabilities.
 use super::*;
+use crate::model::UnitKind;
 
 #[path = "attack_discovery.rs"]
 pub(super) mod attack_discovery;
@@ -11,7 +12,7 @@ pub fn concealed(rules: &Ruleset, game: &Game, id: UnitId) -> bool {
     game.units.get(id).is_some_and(|u| {
         rules
             .units
-            .get_kind(&u.kind)
+            .get(u.kind)
             .is_some_and(|d| d.class == UnitClass::NavalRaider)
             || u.promotions.contains_id(PromotionId::Camouflage)
             || u.promotions.contains_id(PromotionId::TwilightVeil)
@@ -25,10 +26,10 @@ pub fn reveals_concealed(rules: &Ruleset, game: &Game, id: UnitId) -> bool {
                 rules
                     .unique_content
                     .items
-                    .get(u.kind.as_str())
-                    .and_then(|d| d.replaces.as_deref())
-                    .unwrap_or(&u.kind),
-                "scout" | "destroyer"
+                    .get(u.kind)
+                    .and_then(|d| d.replaces)
+                    .unwrap_or(u.kind),
+                UnitKind::Scout | UnitKind::Destroyer
             )
         })
 }
@@ -75,12 +76,18 @@ mod tests {
         (rules, game)
     }
 
-    fn place(game: &mut Game, owner: PlayerId, kind: &str, plot: PlotId, embarked: bool) -> UnitId {
+    fn place(
+        game: &mut Game,
+        owner: PlayerId,
+        kind: UnitKind,
+        plot: PlotId,
+        embarked: bool,
+    ) -> UnitId {
         crate::lifecycle::insert_unit(
             game,
             Unit {
                 owner,
-                kind: kind.into(),
+                kind,
                 plot,
                 hp: 100,
                 movement: crate::MovementPoints::ONE,
@@ -105,25 +112,24 @@ mod tests {
         let (_, mut game) = fixture();
         let mut rules = Ruleset::default();
         rules.units.insert(
-            "authored_raider".into(),
+            UnitKind::Skirmisher,
             UnitDef {
                 class: UnitClass::NavalRaider,
                 ..UnitDef::default()
             },
         );
-        let raider = place(&mut game, RIVAL, "authored_raider", PlotId(2), false);
+        let raider = place(&mut game, RIVAL, UnitKind::Skirmisher, PlotId(2), false);
         assert!(concealed(&rules, &game, raider));
 
-        game.units.bind_types(&rules);
         assert!(concealed(&rules, &game, raider));
 
         // Author a new, earlier key after the unit has bound its ordinal.
         let mut changed = rules.clone();
         changed.units.insert(
-            "aardvark".into(),
-            rules.units.get("authored_raider").unwrap().clone(),
+            UnitKind::Archer,
+            rules.units.get(UnitKind::Skirmisher).unwrap().clone(),
         );
-        changed.units.get_mut("authored_raider").unwrap().class = UnitClass::Melee;
+        changed.units.get_mut(UnitKind::Skirmisher).unwrap().class = UnitClass::Melee;
         assert!(!concealed(&changed, &game, raider));
 
         let mut detached: Game =
@@ -142,8 +148,8 @@ mod tests {
     #[test]
     fn twilight_veil_conceals_warrior_monks_beyond_adjacency_after_reload() {
         let (rules, mut game) = fixture();
-        place(&mut game, ACTOR, "warrior", PlotId(0), false);
-        let monk = place(&mut game, RIVAL, "warrior_monk", PlotId(2), false);
+        place(&mut game, ACTOR, UnitKind::Warrior, PlotId(0), false);
+        let monk = place(&mut game, RIVAL, UnitKind::WarriorMonk, PlotId(2), false);
         refresh_visibility(&rules, &mut game);
         assert!(crate::visibility::unit_visible(&rules, &game, ACTOR, monk));
 
@@ -158,7 +164,7 @@ mod tests {
             &rules, &saved, ACTOR, monk
         ));
 
-        place(&mut saved, ACTOR, "warrior", PlotId(1), false);
+        place(&mut saved, ACTOR, UnitKind::Warrior, PlotId(1), false);
         refresh_visibility(&rules, &mut saved);
         assert!(crate::visibility::unit_visible(&rules, &saved, ACTOR, monk));
     }
@@ -166,9 +172,9 @@ mod tests {
     #[test]
     fn civilian_capture_uses_wrapped_positions_and_stable_unit_order() {
         let (rules, mut game) = fixture();
-        let first = place(&mut game, RIVAL, "settler", PlotId(8), false);
-        let second = place(&mut game, RIVAL, "settler", PlotId(7), false);
-        let attacker = place(&mut game, ACTOR, "warrior", PlotId(0), false);
+        let first = place(&mut game, RIVAL, UnitKind::Settler, PlotId(8), false);
+        let second = place(&mut game, RIVAL, UnitKind::Settler, PlotId(7), false);
+        let attacker = place(&mut game, ACTOR, UnitKind::Warrior, PlotId(0), false);
         refresh_visibility(&rules, &mut game);
 
         assert_eq!(capture_targets(&rules, &game, attacker), [first, second]);
@@ -180,9 +186,10 @@ mod tests {
     fn civilian_capture_checks_occupants_on_the_matching_bridge_surface() {
         let (rules, game) = fixture();
         let plot = PlotId(9);
-        for (attacker, embarked, other_surface) in
-            [("warrior", false, "galley"), ("galley", true, "warrior")]
-        {
+        for (attacker, embarked, other_surface) in [
+            (UnitKind::Warrior, false, UnitKind::Galley),
+            (UnitKind::Galley, true, UnitKind::Warrior),
+        ] {
             let mut game = game.clone();
             let kind = crate::model::WonderKind::GoldenGateBridge;
             let tile = game.board.get_mut(plot).unwrap();
@@ -201,7 +208,7 @@ mod tests {
             );
 
             let from = game.board.neighbors(plot)[0];
-            if attacker == "warrior" {
+            if attacker == UnitKind::Warrior {
                 game.players
                     .get_mut(ACTOR)
                     .unwrap()
@@ -211,7 +218,7 @@ mod tests {
                 game.board.get_mut(from).unwrap().terrain = Terrain::Coast;
             }
             let unit = place(&mut game, ACTOR, attacker, from, false);
-            let target = place(&mut game, RIVAL, "builder", plot, embarked);
+            let target = place(&mut game, RIVAL, UnitKind::Builder, plot, embarked);
             let guard = place(&mut game, RIVAL, other_surface, plot, false);
             refresh_visibility(&rules, &mut game);
             assert_eq!(capture_targets(&rules, &game, unit), [target]);

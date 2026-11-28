@@ -65,14 +65,20 @@ fn fixture(water: bool) -> Simulator {
         game,
     }
 }
-fn add(s: &mut Simulator, kind: &str, remaining: Mp) -> UnitId {
+fn add(s: &mut Simulator, kind: UnitKind, remaining: Mp) -> UnitId {
     add_at(s, PlayerId(0), kind, PlotId(0), remaining)
 }
-fn add_at(s: &mut Simulator, owner: PlayerId, kind: &str, plot: PlotId, remaining: Mp) -> UnitId {
+fn add_at(
+    s: &mut Simulator,
+    owner: PlayerId,
+    kind: UnitKind,
+    plot: PlotId,
+    remaining: Mp,
+) -> UnitId {
     let d = &s.rules.units[kind];
     let id = s.game.units.insert(Unit {
         owner,
-        kind: kind.into(),
+        kind,
         plot,
         hp: 100,
         movement: remaining,
@@ -100,8 +106,8 @@ fn linked(s: &mut Simulator, a: UnitId, b: UnitId) {
 #[test]
 fn keshig_moves_exhausted_support_and_relinks_without_refilling_it() {
     let mut s = fixture(false);
-    let k = add(&mut s, "keshig", Mp::from_quarters(13));
-    let c = add(&mut s, "battering_ram", Mp::ZERO);
+    let k = add(&mut s, UnitKind::Keshig, Mp::from_quarters(13));
+    let c = add(&mut s, UnitKind::BatteringRam, Mp::ZERO);
     let rng = s.game.rng.clone();
     linked(&mut s, k, c);
     assert_eq!(
@@ -152,8 +158,8 @@ fn keshig_moves_exhausted_support_and_relinks_without_refilling_it() {
 fn formation_mobility_uses_the_providers_effective_movement_after_an_attack() {
     let mut s = fixture(false);
     let actor = PlayerId(0);
-    let provider = add(&mut s, "keshig", Mp::from_whole(4));
-    let civilian = add(&mut s, "builder", Mp::from_whole(2));
+    let provider = add(&mut s, UnitKind::Keshig, Mp::from_whole(4));
+    let civilian = add(&mut s, UnitKind::Builder, Mp::from_whole(2));
     linked(&mut s, provider, civilian);
     let to = s.game.board.neighbors(PlotId(0))[0];
     c6_sim::visibility::refresh_visibility(&s.rules, &mut s.game);
@@ -183,8 +189,8 @@ fn formation_mobility_uses_the_providers_effective_movement_after_an_attack() {
 #[test]
 fn linked_civilian_keeps_its_own_movement_budget() {
     let mut s = fixture(false);
-    let provider = add(&mut s, "keshig", Mp::from_whole(4));
-    let civilian = add(&mut s, "builder", Mp::ZERO);
+    let provider = add(&mut s, UnitKind::Keshig, Mp::from_whole(4));
+    let civilian = add(&mut s, UnitKind::Builder, Mp::ZERO);
     linked(&mut s, provider, civilian);
     assert_eq!(s.game.units.get(civilian).unwrap().movement, Mp::ZERO);
     s.game.units.get_mut(provider).unwrap().standing_order = StandingOrder::Hold;
@@ -207,8 +213,8 @@ fn escort_terrain_feature_and_river_discounts_are_shared_independently() {
         let mut s = fixture(false);
         let actor = PlayerId(0);
         let full = Mp::from_whole(2);
-        let military = add(&mut s, "warrior", full);
-        let civilian = add(&mut s, "builder", full);
+        let military = add(&mut s, UnitKind::Warrior, full);
+        let civilian = add(&mut s, UnitKind::Builder, full);
         s.game
             .units
             .get_mut(military)
@@ -229,7 +235,7 @@ fn escort_terrain_feature_and_river_discounts_are_shared_independently() {
             .insert_id(PromotionId::Ranger);
         Arc::make_mut(&mut s.rules)
             .units
-            .get_mut("warrior")
+            .get_mut(UnitKind::Warrior)
             .unwrap()
             .escort_mobility = mobility;
         let to = s.game.board.neighbors(PlotId(0))[0];
@@ -261,9 +267,9 @@ fn escort_terrain_feature_and_river_discounts_are_shared_independently() {
 #[test]
 fn solo_land_movement_prices_terrain_feature_and_river_independently() {
     let cases = [
-        ("scout", &[][..], Some(Feature::Woods), false, 3, 3),
+        (UnitKind::Scout, &[][..], Some(Feature::Woods), false, 3, 3),
         (
-            "scout",
+            UnitKind::Scout,
             &[PromotionId::Alpine][..],
             Some(Feature::Woods),
             false,
@@ -271,7 +277,7 @@ fn solo_land_movement_prices_terrain_feature_and_river_independently() {
             1,
         ),
         (
-            "scout",
+            UnitKind::Scout,
             &[PromotionId::Ranger][..],
             Some(Feature::Woods),
             false,
@@ -279,7 +285,7 @@ fn solo_land_movement_prices_terrain_feature_and_river_independently() {
             1,
         ),
         (
-            "scout",
+            UnitKind::Scout,
             &[PromotionId::Ranger][..],
             Some(Feature::Rainforest),
             false,
@@ -287,7 +293,7 @@ fn solo_land_movement_prices_terrain_feature_and_river_independently() {
             1,
         ),
         (
-            "scout",
+            UnitKind::Scout,
             &[PromotionId::Alpine, PromotionId::Ranger][..],
             Some(Feature::Woods),
             false,
@@ -295,24 +301,24 @@ fn solo_land_movement_prices_terrain_feature_and_river_independently() {
             1,
         ),
         (
-            "scout",
+            UnitKind::Scout,
             &[PromotionId::Ranger][..],
             Some(Feature::Woods),
             true,
             4,
             1,
         ),
-        ("warrior", &[][..], None, true, 3, 3),
-        ("warrior", &[PromotionId::Amphibious][..], None, true, 1, 3),
+        (UnitKind::Warrior, &[][..], None, true, 3, 3),
+        (UnitKind::Warrior, &[PromotionId::Amphibious][..], None, true, 1, 3),
         (
-            "warrior",
+            UnitKind::Warrior,
             &[PromotionId::Amphibious][..],
             Some(Feature::Woods),
             true,
             3,
             5,
         ),
-        ("helicopter", &[][..], Some(Feature::Woods), true, 1, 5),
+        (UnitKind::Helicopter, &[][..], Some(Feature::Woods), true, 1, 5),
     ];
     for (kind, promotions, feature, river, stock_cost, authored_cost) in cases {
         {
@@ -375,11 +381,11 @@ fn solo_stock_melee_attack_spends_the_same_phased_land_price() {
     s.game.diplomacy.relation_mut(actor, rival).at_war = true;
     Arc::make_mut(&mut s.rules)
         .units
-        .get_mut("swordsman")
+        .get_mut(UnitKind::Swordsman)
         .unwrap()
         .movement = 4;
-    let attacker = add(&mut s, "swordsman", Mp::from_whole(4));
-    let defender = add_at(&mut s, rival, "swordsman", to, Mp::from_whole(4));
+    let attacker = add(&mut s, UnitKind::Swordsman, Mp::from_whole(4));
+    let defender = add_at(&mut s, rival, UnitKind::Swordsman, to, Mp::from_whole(4));
     s.game
         .units
         .get_mut(attacker)
@@ -403,9 +409,9 @@ fn escort_retains_moved_status_when_an_exhausted_member_leaves() {
     let mut s = fixture(false);
     let actor = PlayerId(0);
     let full = Mp::from_whole(2);
-    let military = add(&mut s, "warrior", full);
-    let civilian = add(&mut s, "builder", full);
-    let support = add(&mut s, "battering_ram", full);
+    let military = add(&mut s, UnitKind::Warrior, full);
+    let civilian = add(&mut s, UnitKind::Builder, full);
+    let support = add(&mut s, UnitKind::BatteringRam, full);
     linked(&mut s, military, civilian);
     linked(&mut s, military, support);
     let to = s.game.board.neighbors(PlotId(0))[0];
@@ -436,9 +442,9 @@ fn escort_retains_moved_status_when_an_exhausted_member_leaves() {
 fn joining_wakes_only_the_ordered_pair_and_preserves_the_other_members_route() {
     let mut s = fixture(false);
     let actor = PlayerId(0);
-    let military = add(&mut s, "warrior", Mp::ZERO);
-    let civilian = add(&mut s, "builder", Mp::ZERO);
-    let support = add(&mut s, "battering_ram", Mp::ZERO);
+    let military = add(&mut s, UnitKind::Warrior, Mp::ZERO);
+    let civilian = add(&mut s, UnitKind::Builder, Mp::ZERO);
+    let support = add(&mut s, UnitKind::BatteringRam, Mp::ZERO);
     linked(&mut s, military, civilian);
     c6_sim::visibility::refresh_visibility(&s.rules, &mut s.game);
     let destination = s.game.board.neighbors(PlotId(0))[0];
@@ -480,8 +486,8 @@ fn leaving_an_escort_preserves_the_route_and_other_members_waiting_order() {
     for driver_leaves in [false, true] {
         let mut s = fixture(false);
         let actor = PlayerId(0);
-        let military = add(&mut s, "warrior", Mp::ZERO);
-        let civilian = add(&mut s, "builder", Mp::ZERO);
+        let military = add(&mut s, UnitKind::Warrior, Mp::ZERO);
+        let civilian = add(&mut s, UnitKind::Builder, Mp::ZERO);
         linked(&mut s, military, civilian);
         c6_sim::visibility::refresh_visibility(&s.rules, &mut s.game);
         let destination = s.game.board.neighbors(PlotId(0))[0];
@@ -526,8 +532,8 @@ fn formation_embarkation_clips_personal_movement_before_charging_the_edge() {
     ] {
         let mut s = fixture(false);
         let actor = PlayerId(0);
-        let military = add(&mut s, "keshig", Mp::from_whole(4));
-        let civilian = add(&mut s, "builder", Mp::from_whole(2));
+        let military = add(&mut s, UnitKind::Keshig, Mp::from_whole(4));
+        let civilian = add(&mut s, UnitKind::Builder, Mp::from_whole(2));
         s.game
             .players
             .get_mut(actor)
@@ -559,8 +565,8 @@ fn formation_embarkation_clips_personal_movement_before_charging_the_edge() {
 #[test]
 fn jong_escorts_embarked_military_and_snapshot_keeps_action_contract() {
     let mut s = fixture(true);
-    let j = add(&mut s, "jong", Mp::from_whole(5));
-    let c = add(&mut s, "warrior", Mp::ZERO);
+    let j = add(&mut s, UnitKind::Jong, Mp::from_whole(5));
+    let c = add(&mut s, UnitKind::Warrior, Mp::ZERO);
     let cmd = Command::System(SystemCommand::Tactics(Tactical::LinkEscort {
         military: j,
         civilian: c,
@@ -610,13 +616,13 @@ fn jong_escorts_embarked_military_and_snapshot_keeps_action_contract() {
 fn installed_capabilities_not_unit_names_control_formation() {
     let mut s = fixture(false);
     let r = Arc::make_mut(&mut s.rules);
-    let mut custom = r.units["warrior"].clone();
+    let mut custom = r.units[UnitKind::Warrior].clone();
     custom.movement = 6;
     custom.escort_mobility = true;
     custom.escort_strength = 9;
-    r.units.insert("custom_escort".into(), custom);
-    let k = add(&mut s, "custom_escort", Mp::from_whole(6));
-    let c = add(&mut s, "builder", Mp::from_whole(2));
+    r.units.insert(UnitKind::Slinger, custom);
+    let k = add(&mut s, UnitKind::Slinger, Mp::from_whole(6));
+    let c = add(&mut s, UnitKind::Builder, Mp::from_whole(2));
     linked(&mut s, k, c);
     assert_eq!(
         query::unit_stats(&s.rules, &s.game, c).unwrap().movement,
@@ -633,8 +639,8 @@ fn installed_capabilities_not_unit_names_control_formation() {
 #[test]
 fn invalid_domain_and_religious_links_are_rejected() {
     let mut s = fixture(false);
-    let k = add(&mut s, "keshig", Mp::from_whole(4));
-    let c = add(&mut s, "warrior", Mp::from_whole(2));
+    let k = add(&mut s, UnitKind::Keshig, Mp::from_whole(4));
+    let c = add(&mut s, UnitKind::Warrior, Mp::from_whole(2));
     assert!(
         tactics::validate(
             &s.rules,
@@ -647,7 +653,7 @@ fn invalid_domain_and_religious_links_are_rejected() {
         )
         .is_err()
     );
-    let c = add(&mut s, "missionary", Mp::from_whole(2));
+    let c = add(&mut s, UnitKind::Missionary, Mp::from_whole(2));
     assert!(
         tactics::validate(
             &s.rules,
@@ -664,8 +670,8 @@ fn invalid_domain_and_religious_links_are_rejected() {
 #[test]
 fn upgrade_removes_unique_budget_and_bonus_and_preserves_companion() {
     let mut s = fixture(true);
-    let j = add(&mut s, "jong", Mp::from_whole(5));
-    let c = add(&mut s, "builder", Mp::from_whole(2));
+    let j = add(&mut s, UnitKind::Jong, Mp::from_whole(5));
+    let c = add(&mut s, UnitKind::Builder, Mp::from_whole(2));
     linked(&mut s, j, c);
     s.game.board.get_mut(PlotId(0)).unwrap().owner = Some(PlayerId(0));
     let p = s.game.players.get_mut(PlayerId(0)).unwrap();
@@ -673,7 +679,7 @@ fn upgrade_removes_unique_budget_and_bonus_and_preserves_companion() {
     p.technologies.insert(TechnologyId::Refining);
     p.resources.insert(ResourceKind::Coal, 100);
     let j = upgrade_replacement::upgrade(&mut s, PlayerId(0), j);
-    assert_eq!(s.game.units.get(j).unwrap().kind, "battleship");
+    assert_eq!(s.game.units.get(j).unwrap().kind, UnitKind::Battleship);
     assert_eq!(tactics::escort(&s.game, j), None);
     assert_eq!(tactics::escort(&s.game, c), None);
     assert!(s.game.units.get(c).unwrap().movement <= Mp::from_whole(2));
@@ -685,8 +691,8 @@ fn upgrade_removes_unique_budget_and_bonus_and_preserves_companion() {
 #[test]
 fn civilian_founder_removal_detaches_without_replenishing_provider() {
     let mut s = fixture(false);
-    let k = add(&mut s, "keshig", Mp::from_quarters(11));
-    let c = add(&mut s, "settler", Mp::from_whole(2));
+    let k = add(&mut s, UnitKind::Keshig, Mp::from_quarters(11));
+    let c = add(&mut s, UnitKind::Settler, Mp::from_whole(2));
     linked(&mut s, k, c);
     s.execute(
         PlayerId(0),
@@ -704,8 +710,8 @@ fn civilian_founder_removal_detaches_without_replenishing_provider() {
 fn promotion_provides_a_group_allowance_without_refilling_the_exhausted_companion() {
     let mut s = fixture(false);
     let actor = PlayerId(0);
-    let h = add(&mut s, "horseman", Mp::ZERO);
-    let c = add(&mut s, "builder", Mp::ZERO);
+    let h = add(&mut s, UnitKind::Horseman, Mp::ZERO);
+    let c = add(&mut s, UnitKind::Builder, Mp::ZERO);
     let player = s.game.players.get_mut(actor).unwrap();
     player.civilization = Some(PlayerCivilization::Major(CivilizationKind::GranColombia));
     player.leader = Some(LeaderKind::SimonBolivar);
@@ -756,10 +762,10 @@ fn promotion_provides_a_group_allowance_without_refilling_the_exhausted_companio
 #[test]
 fn jong_bonus_changes_public_ranged_combat_damage() {
     let mut linked_sim = fixture(true);
-    let j = add(&mut linked_sim, "jong", Mp::from_whole(5));
-    let c = add(&mut linked_sim, "builder", Mp::from_whole(2));
+    let j = add(&mut linked_sim, UnitKind::Jong, Mp::from_whole(5));
+    let c = add(&mut linked_sim, UnitKind::Builder, Mp::from_whole(2));
     linked(&mut linked_sim, j, c);
-    let e = add(&mut linked_sim, "battleship", Mp::from_whole(3));
+    let e = add(&mut linked_sim, UnitKind::Battleship, Mp::from_whole(3));
     let target = linked_sim.game.board.neighbors(PlotId(0))[0];
     linked_sim.game.units.get_mut(e).unwrap().plot = target;
     linked_sim.game.units.get_mut(e).unwrap().owner = PlayerId(1);
@@ -804,9 +810,9 @@ fn third_escort_slot_moves_only_when_all_members_can_enter() {
     let actor = PlayerId(0);
     let origin = PlotId(0);
     let next = s.game.board.neighbors(origin)[0];
-    let military = add(&mut s, "warrior", Mp::from_whole(2));
-    let builder = add(&mut s, "builder", Mp::from_whole(2));
-    let ram = add(&mut s, "battering_ram", Mp::from_whole(2));
+    let military = add(&mut s, UnitKind::Warrior, Mp::from_whole(2));
+    let builder = add(&mut s, UnitKind::Builder, Mp::from_whole(2));
+    let ram = add(&mut s, UnitKind::BatteringRam, Mp::from_whole(2));
     linked(&mut s, military, builder);
 
     let add_ram = Command::System(SystemCommand::Tactics(Tactical::LinkEscort {
@@ -825,7 +831,7 @@ fn third_escort_slot_moves_only_when_all_members_can_enter() {
         assert_eq!(tactics::escort(&s.game, member), None);
     }
 
-    let blocker = add(&mut s, "battering_ram", Mp::from_whole(2));
+    let blocker = add(&mut s, UnitKind::BatteringRam, Mp::from_whole(2));
     s.game.units.get_mut(blocker).unwrap().plot = next;
     let step = Command::MoveUnit {
         unit: builder,
@@ -867,9 +873,9 @@ fn queued_escort_moves_all_three_across_an_embarkation_edge() {
     let actor = PlayerId(0);
     let coast = s.game.board.neighbors(PlotId(0))[0];
     s.game.board.get_mut(coast).unwrap().terrain = Terrain::Coast;
-    let military = add(&mut s, "warrior", Mp::from_whole(2));
-    let builder = add(&mut s, "builder", Mp::from_whole(2));
-    let ram = add(&mut s, "battering_ram", Mp::from_whole(2));
+    let military = add(&mut s, UnitKind::Warrior, Mp::from_whole(2));
+    let builder = add(&mut s, UnitKind::Builder, Mp::from_whole(2));
+    let ram = add(&mut s, UnitKind::BatteringRam, Mp::from_whole(2));
     s.game
         .players
         .get_mut(actor)
@@ -907,9 +913,15 @@ fn naval_escort_can_carry_embarked_combat_and_support_together() {
     };
     s.game.board.get_mut(shore).unwrap().terrain = Terrain::Grassland;
     s.game.systems.geography = Default::default();
-    let ship = add(&mut s, "jong", Mp::from_whole(4));
-    let warrior = add_at(&mut s, actor, "warrior", shore, Mp::from_whole(2));
-    let ram = add_at(&mut s, actor, "battering_ram", shore, Mp::from_whole(2));
+    let ship = add(&mut s, UnitKind::Jong, Mp::from_whole(4));
+    let warrior = add_at(&mut s, actor, UnitKind::Warrior, shore, Mp::from_whole(2));
+    let ram = add_at(
+        &mut s,
+        actor,
+        UnitKind::BatteringRam,
+        shore,
+        Mp::from_whole(2),
+    );
     c6_sim::visibility::refresh_visibility(&s.rules, &mut s.game);
     let embark = Command::MoveUnit {
         unit: warrior,
@@ -936,7 +948,7 @@ fn naval_escort_can_carry_embarked_combat_and_support_together() {
         unit: warrior,
         to: next,
     };
-    for kind in ["galley", "warrior"] {
+    for kind in [UnitKind::Galley, UnitKind::Warrior] {
         let outsider = add_at(&mut s, actor, kind, next, Mp::ONE);
         assert!(
             s.validate(actor, &move_group).is_err(),
@@ -968,7 +980,7 @@ fn city_center_admits_a_ship_and_completes_a_land_unit_beside_friendly_aircraft(
     let coast = s.game.board.neighbors(center)[0];
     s.game.board.get_mut(center).unwrap().terrain = Terrain::Grassland;
     s.game.systems.geography = Default::default();
-    let settler = add(&mut s, "settler", Mp::from_whole(2));
+    let settler = add(&mut s, UnitKind::Settler, Mp::from_whole(2));
     s.execute(
         actor,
         Command::FoundCity {
@@ -978,13 +990,13 @@ fn city_center_admits_a_ship_and_completes_a_land_unit_beside_friendly_aircraft(
     )
     .unwrap();
     let city = s.game.board.get(center).unwrap().city.unwrap();
-    let aircraft = add(&mut s, "fighter", Mp::ONE);
+    let aircraft = add(&mut s, UnitKind::Fighter, Mp::ONE);
     c6_sim::air::reconcile(&s.rules, &mut s.game);
     assert_eq!(
         s.game.systems.air.aircraft[&aircraft].base,
         c6_sim::air::Base::City(city)
     );
-    let ship = add_at(&mut s, actor, "galley", coast, Mp::from_whole(3));
+    let ship = add_at(&mut s, actor, UnitKind::Galley, coast, Mp::from_whole(3));
     c6_sim::visibility::refresh_visibility(&s.rules, &mut s.game);
     let dock = Command::MoveUnit {
         unit: ship,
@@ -993,7 +1005,7 @@ fn city_center_admits_a_ship_and_completes_a_land_unit_beside_friendly_aircraft(
     assert!(s.player_view().unwrap().allows(&dock).unwrap());
     s.execute(actor, dock).unwrap();
 
-    let production = Production::Unit("warrior".into());
+    let production = Production::Unit(UnitKind::Warrior.into());
     s.execute(
         actor,
         Command::SetProduction {
@@ -1014,7 +1026,7 @@ fn city_center_admits_a_ship_and_completes_a_land_unit_beside_friendly_aircraft(
         .game
         .units
         .iter()
-        .find(|(_, unit)| unit.kind == "warrior")
+        .find(|(_, unit)| unit.kind == UnitKind::Warrior)
         .unwrap();
     assert_eq!(warrior.plot, center);
     assert!(!warrior.embarked);
@@ -1031,9 +1043,9 @@ fn naval_melee_cannot_advance_past_a_surviving_hostile_embarked_unit() {
     let to = s.game.board.neighbors(origin)[0];
     s.game.systems.geography = Default::default();
     s.game.diplomacy.relation_mut(actor, rival).at_war = true;
-    let attacker = add(&mut s, "galley", Mp::from_whole(3));
-    let defender = add_at(&mut s, rival, "galley", to, Mp::from_whole(3));
-    let transport = add_at(&mut s, rival, "warrior", to, Mp::from_whole(2));
+    let attacker = add(&mut s, UnitKind::Galley, Mp::from_whole(3));
+    let defender = add_at(&mut s, rival, UnitKind::Galley, to, Mp::from_whole(3));
+    let transport = add_at(&mut s, rival, UnitKind::Warrior, to, Mp::from_whole(2));
     s.game.units.get_mut(defender).unwrap().hp = 1;
     c6_sim::visibility::refresh_visibility(&s.rules, &mut s.game);
     s.execute(
@@ -1054,9 +1066,9 @@ fn naval_melee_cannot_advance_past_a_surviving_hostile_embarked_unit() {
 #[test]
 fn snapshot_rejects_an_escort_roster_with_a_duplicate_companion() {
     let mut s = fixture(false);
-    let military = add(&mut s, "warrior", Mp::from_whole(2));
-    let builder = add(&mut s, "builder", Mp::from_whole(2));
-    let ram = add(&mut s, "battering_ram", Mp::from_whole(2));
+    let military = add(&mut s, UnitKind::Warrior, Mp::from_whole(2));
+    let builder = add(&mut s, UnitKind::Builder, Mp::from_whole(2));
+    let ram = add(&mut s, UnitKind::BatteringRam, Mp::from_whole(2));
     linked(&mut s, military, builder);
     linked(&mut s, military, ram);
 
@@ -1077,8 +1089,8 @@ fn snapshot_rejects_an_escort_roster_with_a_duplicate_companion() {
 fn escort_commands_preserve_link_direction_and_reject_repeated_orders() {
     let mut s = fixture(false);
     let actor = PlayerId(0);
-    let military = add(&mut s, "warrior", Mp::ZERO);
-    let civilian = add(&mut s, "builder", Mp::ZERO);
+    let military = add(&mut s, UnitKind::Warrior, Mp::ZERO);
+    let civilian = add(&mut s, UnitKind::Builder, Mp::ZERO);
     let legacy = Command::System(SystemCommand::Tactics(Tactical::LinkEscort {
         military: civilian,
         civilian: military,
@@ -1137,9 +1149,9 @@ fn escort_commands_preserve_link_direction_and_reject_repeated_orders() {
 #[test]
 fn unlink_retains_insertion_order_without_the_military_member() {
     let mut s = fixture(false);
-    let builder = add(&mut s, "builder", Mp::from_whole(2));
-    let support = add(&mut s, "battering_ram", Mp::from_whole(2));
-    let military = add(&mut s, "warrior", Mp::from_whole(2));
+    let builder = add(&mut s, UnitKind::Builder, Mp::from_whole(2));
+    let support = add(&mut s, UnitKind::BatteringRam, Mp::from_whole(2));
+    let military = add(&mut s, UnitKind::Warrior, Mp::from_whole(2));
     let actor = PlayerId(0);
     let invalid = Command::System(SystemCommand::Tactics(Tactical::LinkEscortFrom {
         unit: support,

@@ -360,7 +360,7 @@ pub(super) fn resolve_authored_accident(
         {
             let civilian = rules
                 .units
-                .get(unit.kind.as_str())
+                .get(unit.kind)
                 .is_some_and(|definition| definition.class == crate::rules::UnitClass::Civilian);
             let damage = if civilian {
                 unit.hp

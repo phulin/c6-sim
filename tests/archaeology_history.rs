@@ -1,6 +1,7 @@
 use c6_sim::model::ImprovementKind;
 use c6_sim::model::PlayerCivilization;
 use c6_sim::research::{ResearchKey, membership::CivicId};
+use c6_sim::model::UnitKind;
 use c6_sim::{
     MovementPoints, air,
     culture::{self, ArtifactType, Site, SiteHistory, SiteHistorySource, SiteKind},
@@ -62,10 +63,10 @@ fn flat_match_with_rules(rules: Ruleset) -> Simulator {
     Simulator::new(rules, game).unwrap()
 }
 
-fn unit(game: &mut Game, owner: PlayerId, plot: PlotId, kind: &str, hp: i32) -> UnitId {
+fn unit(game: &mut Game, owner: PlayerId, plot: PlotId, kind: UnitKind, hp: i32) -> UnitId {
     let id = game.units.insert(Unit {
         owner,
-        kind: kind.into(),
+        kind,
         hp,
         plot,
         movement: MovementPoints::from_whole(3),
@@ -76,7 +77,7 @@ fn unit(game: &mut Game, owner: PlayerId, plot: PlotId, kind: &str, hp: i32) -> 
     id
 }
 
-fn fight(sim: &mut Simulator, from: PlotId, to: PlotId, kind: &str, defending_wins: bool) {
+fn fight(sim: &mut Simulator, from: PlotId, to: PlotId, kind: UnitKind, defending_wins: bool) {
     let (attack_hp, defend_hp) = if defending_wins { (1, 100) } else { (100, 1) };
     let attacker = unit(&mut sim.game, ACTOR, from, kind, attack_hp);
     let target = unit(&mut sim.game, RIVAL, to, kind, defend_hp);
@@ -120,7 +121,7 @@ fn add_barbarian(sim: &mut Simulator) -> PlayerId {
 
 fn grant_civic(sim: &mut Simulator, civic: CivicId, plot: PlotId) {
     let actor = sim.game.active_player;
-    let scout = unit(&mut sim.game, actor, plot, "scout", 100);
+    let scout = unit(&mut sim.game, actor, plot, UnitKind::Scout, 100);
     assert!(engine::grant_research(&sim.rules, &mut sim.game, actor, &civic.into(), true).unwrap());
     let kind = if civic == CivicId::NaturalHistory {
         SiteKind::Antiquity
@@ -166,11 +167,11 @@ fn military_defeats_supply_independent_land_and_naval_artifact_provenance() {
     sim.game.players.get_mut(ACTOR).unwrap().era = Era::Medieval;
     sim.game.players.get_mut(RIVAL).unwrap().era = Era::Modern;
     // A distant reserve keeps the first loss from ending the actor's turn.
-    unit(&mut sim.game, ACTOR, PlotId(350), "warrior", 100);
-    fight(&mut sim, PlotId(99), land, "warrior", true);
+    unit(&mut sim.game, ACTOR, PlotId(350), UnitKind::Warrior, 100);
+    fight(&mut sim, PlotId(99), land, UnitKind::Warrior, true);
     sim.game.world.era = Era::Medieval;
-    fight(&mut sim, PlotId(126), water, "galley", false);
-    let dismissed = unit(&mut sim.game, ACTOR, disband, "warrior", 100);
+    fight(&mut sim, PlotId(126), water, UnitKind::Galley, false);
+    let dismissed = unit(&mut sim.game, ACTOR, disband, UnitKind::Warrior, 100);
     sim.execute(ACTOR, Command::DisbandUnit { unit: dismissed })
         .unwrap();
     let state = &sim.game.systems.culture;
@@ -268,7 +269,13 @@ fn military_defeats_supply_independent_land_and_naval_artifact_provenance() {
         replay.snapshot_json().unwrap()
     );
     let fresh_battle = PlotId(210);
-    fight(&mut sim, PlotId(209), fresh_battle, "warrior", false);
+    fight(
+        &mut sim,
+        PlotId(209),
+        fresh_battle,
+        UnitKind::Warrior,
+        false,
+    );
     culture::on_round(&sim.rules, &mut sim.game);
     assert!(sim.game.systems.culture.stock_site_history.is_empty());
     assert!(!sim.game.systems.culture.sites.contains_key(&fresh_battle));
@@ -283,10 +290,16 @@ fn lethal_anti_air_support_records_the_original_primary_target() {
     sim.game.players.get_mut(ACTOR).unwrap().era = Era::Modern;
     sim.game.players.get_mut(RIVAL).unwrap().era = Era::Industrial;
     sim.game.diplomacy.relation_mut(ACTOR, BYSTANDER).at_war = true;
-    unit(&mut sim.game, ACTOR, from, "scout", 100);
-    let striker = unit(&mut sim.game, ACTOR, from, "biplane", 1);
-    let defender = unit(&mut sim.game, RIVAL, to, "ironclad", 100);
-    unit(&mut sim.game, BYSTANDER, PlotId(128), "mobile_sam", 100);
+    unit(&mut sim.game, ACTOR, from, UnitKind::Scout, 100);
+    let striker = unit(&mut sim.game, ACTOR, from, UnitKind::Biplane, 1);
+    let defender = unit(&mut sim.game, RIVAL, to, UnitKind::Ironclad, 100);
+    unit(
+        &mut sim.game,
+        BYSTANDER,
+        PlotId(128),
+        UnitKind::MobileSam,
+        100,
+    );
     visibility::refresh_visibility(&sim.rules, &mut sim.game);
     assert!(visibility::unit_visible(
         &sim.rules, &sim.game, ACTOR, defender
@@ -324,8 +337,8 @@ fn an_embarked_land_unit_can_supply_stock_shipwreck_history() {
     for plot in [from, target] {
         sim.game.board.get_mut(plot).unwrap().terrain = Terrain::Coast;
     }
-    let galley = unit(&mut sim.game, ACTOR, from, "galley", 100);
-    let warrior = unit(&mut sim.game, RIVAL, target, "warrior", 1);
+    let galley = unit(&mut sim.game, ACTOR, from, UnitKind::Galley, 100);
+    let warrior = unit(&mut sim.game, RIVAL, target, UnitKind::Warrior, 1);
     sim.game.units.get_mut(warrior).unwrap().embarked = true;
     attack(&mut sim, ACTOR, galley, warrior, AttackMode::Melee);
     assert!(!sim.game.units.contains(warrior));
@@ -538,7 +551,7 @@ fn actual_outpost_clear_archives_the_actor_and_survives_deferred_dispatch() {
     add_barbarian(&mut sim);
     let plot = PlotId(101);
     npc::place_camp(&mut sim.game, plot).unwrap();
-    let scout = unit(&mut sim.game, ACTOR, plot, "scout", 100);
+    let scout = unit(&mut sim.game, ACTOR, plot, UnitKind::Scout, 100);
     sim.game.world.era = Era::Medieval;
     sim.game.players.get_mut(ACTOR).unwrap().era = Era::Modern;
     assert!(c6_sim::tactics::clear_outpost(

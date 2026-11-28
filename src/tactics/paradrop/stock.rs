@@ -45,7 +45,7 @@ impl<'a> Assessment<'a> {
             player,
         };
         let unit = facts.owned_unit(id).filter(|unit| unit.hp > 0)?;
-        let definition = rules.units.get_kind(&unit.kind)?;
+        let definition = rules.units.get(unit.kind)?;
         (definition.can_paradrop && definition.domain == Domain::Land).then_some(Self {
             rules,
             facts,

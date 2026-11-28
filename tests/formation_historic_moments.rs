@@ -3,6 +3,7 @@ use c6_sim::model::CivilizationKind;
 use c6_sim::model::LeaderKind;
 use c6_sim::model::PlayerCivilization;
 use c6_sim::research::{membership::CivicId, membership::TechnologyId};
+use c6_sim::model::UnitKind;
 #[path = "support/policy_configuration.rs"]
 mod configuration_fixture;
 
@@ -76,14 +77,14 @@ fn plot(game: &Game, q: i32, r: i32) -> PlotId {
     game.board.id_at(Hex { q, r }).unwrap()
 }
 
-fn unit(game: &mut Game, owner: PlayerId, kind: &str, q: i32, r: i32) -> UnitId {
+fn unit(game: &mut Game, owner: PlayerId, kind: UnitKind, q: i32, r: i32) -> UnitId {
     let plot = plot(game, q, r);
-    if kind == "galley" {
+    if kind == UnitKind::Galley {
         game.board.get_mut(plot).unwrap().terrain = Terrain::Coast;
     }
     let id = game.units.insert(Unit {
         owner,
-        kind: kind.into(),
+        kind,
         plot,
         hp: 100,
         movement: MovementPoints::from_whole(2),
@@ -100,7 +101,7 @@ fn merge_command(unit: UnitId, other: UnitId) -> Command {
     }))
 }
 
-fn merge_both_ranks(sim: &mut Simulator, actor: PlayerId, kind: &str, row: i32) {
+fn merge_both_ranks(sim: &mut Simulator, actor: PlayerId, kind: UnitKind, row: i32) {
     let first = unit(&mut sim.game, actor, kind, 1, row);
     let second = unit(&mut sim.game, actor, kind, 2, row);
     sim.game.active_player = actor;
@@ -108,7 +109,7 @@ fn merge_both_ranks(sim: &mut Simulator, actor: PlayerId, kind: &str, row: i32) 
     assert_eq!(tactics::formation(&sim.game, first), 2);
     let third = unit(&mut sim.game, actor, kind, 2, row);
     sim.game.units.get_mut(first).unwrap().movement = MovementPoints::from_whole(2);
-    let (selected, consumed) = if kind == "galley" {
+    let (selected, consumed) = if kind == UnitKind::Galley {
         (third, first)
     } else {
         (first, third)
@@ -157,8 +158,8 @@ fn formation_windows_use_the_start_era_and_leave_ineligible_keys_unclaimed() {
         let mut sim = fixture();
         sim.game.world.start_era = start;
         sim.game.world.era = Era::Future;
-        merge_both_ranks(&mut sim, A, "warrior", 2);
-        merge_both_ranks(&mut sim, A, "galley", 3);
+        merge_both_ranks(&mut sim, A, UnitKind::Warrior, 2);
+        merge_both_ranks(&mut sim, A, UnitKind::Galley, 3);
         assert_eq!(
             formation_moments(&sim.game, A),
             wanted.iter().map(|&kind| (kind, 2)).collect::<Vec<_>>()
@@ -177,7 +178,7 @@ fn formation_windows_use_the_start_era_and_leave_ineligible_keys_unclaimed() {
 #[test]
 fn raw_rank_grants_and_ineligible_players_leave_firsts_available() {
     let mut sim = fixture();
-    let id = unit(&mut sim.game, A, "warrior", 1, 1);
+    let id = unit(&mut sim.game, A, UnitKind::Warrior, 1, 1);
     tactics::grant_formation(
         &sim.rules,
         &mut sim.game,
@@ -198,7 +199,7 @@ fn raw_rank_grants_and_ineligible_players_leave_firsts_available() {
     assert!(formation_moments(&sim.game, A).is_empty());
     assert!(formation_moments(&sim.game, B).is_empty());
 
-    merge_both_ranks(&mut sim, A, "warrior", 2);
+    merge_both_ranks(&mut sim, A, UnitKind::Warrior, 2);
     assert_eq!(
         formation_moments(&sim.game, A),
         [(FormationKind::Corps, 2), (FormationKind::Army, 2)]

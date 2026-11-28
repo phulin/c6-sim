@@ -1,4 +1,5 @@
 use super::*;
+use crate::model::UnitKind;
 
 #[derive(Clone, Copy)]
 struct Candidate {
@@ -148,15 +149,12 @@ fn select(rules: &Ruleset, game: &Game, kind: SiteKind, target: usize) -> Vec<Ca
         .iter()
         .filter(|&(id, unit)| {
             unit.hp > 0
-                && rules
-                    .units
-                    .get(unit.kind.as_str())
-                    .is_some_and(|definition| {
-                        definition.class != UnitClass::Religious
-                            && !definition.can_trade
-                            && unit.kind != "spy"
-                            && !crate::air::deployed(game, id)
-                    })
+                && rules.units.get(unit.kind).is_some_and(|definition| {
+                    definition.class != UnitClass::Religious
+                        && !definition.can_trade
+                        && unit.kind != UnitKind::Spy
+                        && !crate::air::deployed(game, id)
+                })
         })
         .map(|(_, unit)| unit.plot)
         .collect();
@@ -423,7 +421,7 @@ mod tests {
             ..Default::default()
         };
         game.units.insert(Unit {
-            kind: "builder".into(),
+            kind: UnitKind::Builder,
             plot: poor_history,
             owner,
             hp: 100,

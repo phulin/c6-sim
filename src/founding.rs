@@ -72,9 +72,10 @@ pub(crate) fn assess(
     unit: UnitId,
 ) -> Option<Assessment> {
     let p = game.players.get(actor)?;
-    let u = game.units.get(unit).filter(|u| {
-        u.owner == actor && rules.units.get_kind(&u.kind).is_some_and(|d| d.can_found)
-    })?;
+    let u = game
+        .units
+        .get(unit)
+        .filter(|u| u.owner == actor && rules.units.get(u.kind).is_some_and(|d| d.can_found))?;
     let blocker = if crate::ordinary_content::no_settlers(rules, game, actor) {
         Some(Blocker::Policy)
     } else if !player_can_found(rules, game, p) {

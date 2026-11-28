@@ -1,5 +1,7 @@
 //! Combat and lifecycle regressions for fortified sites.
 use c6_sim::tactics::PromotionId;
+use c6_sim::model::UnitKind;
+use c6_sim::model::ResourceKind;
 use c6_sim::model::BuildingKind;
 use c6_sim::model::CivilizationKind;
 use c6_sim::model::DistrictKind;
@@ -7,7 +9,7 @@ use c6_sim::model::GovernmentKind;
 use c6_sim::model::ImprovementKind;
 use c6_sim::model::LeaderKind;
 use c6_sim::model::PlayerCivilization;
-use c6_sim::model::{PolicyKind, ProjectKind, ResourceKind};
+use c6_sim::model::{PolicyKind, ProjectKind};
 use c6_sim::research::{ResearchKey, membership::CivicId, membership::TechnologyId};
 #[path = "support/fortified_sites.rs"]
 mod support;
@@ -69,16 +71,16 @@ fn enemy_ranged_units_close_only_the_hexes_they_occupy_and_recovery_resumes() {
     let ring = s.game.board.neighbors(view(&s, site).plot);
     assert_eq!(ring.len(), 6);
     for &plot in &ring[..5] {
-        unit(&mut s, 0, "archer", plot);
+        unit(&mut s, 0, UnitKind::Archer, plot);
     }
-    let friendly = unit(&mut s, 1, "archer", ring[5]);
+    let friendly = unit(&mut s, 1, UnitKind::Archer, ring[5]);
     assert!(!f::under_siege(&s.rules, &s.game, site));
     s.game.units.get_mut(friendly).unwrap().plot = PlotId(132);
-    let civilian = unit(&mut s, 0, "builder", ring[5]);
+    let civilian = unit(&mut s, 0, UnitKind::Builder, ring[5]);
     assert!(!f::under_siege(&s.rules, &s.game, site));
     s.game.units.get_mut(civilian).unwrap().plot = PlotId(136);
 
-    let last = unit(&mut s, 0, "archer", ring[5]);
+    let last = unit(&mut s, 0, UnitKind::Archer, ring[5]);
     f::set_inner(&mut s.game, site, 179);
     assert!(f::under_siege(&s.rules, &s.game, site));
     activate(&mut s, PlayerId(1));
@@ -100,14 +102,14 @@ fn land_zone_of_control_cannot_close_a_gap_across_a_river() {
     let (mut s, _, _, _, _) = fixture();
     let site = S::City(siege_city(&s));
     let ring = s.game.board.neighbors(view(&s, site).plot);
-    unit(&mut s, 0, "warrior", ring[0]);
-    unit(&mut s, 0, "warrior", ring[3]);
+    unit(&mut s, 0, UnitKind::Warrior, ring[0]);
+    unit(&mut s, 0, UnitKind::Warrior, ring[3]);
     assert!(f::under_siege(&s.rules, &s.game, site));
 
     let edge = (ring[0].min(ring[1]), ring[0].max(ring[1]));
     s.game.board.river_edges.insert(edge);
     assert!(!f::under_siege(&s.rules, &s.game, site));
-    unit(&mut s, 0, "archer", ring[1]);
+    unit(&mut s, 0, UnitKind::Archer, ring[1]);
     assert!(f::under_siege(&s.rules, &s.game, site));
 
     s.game
@@ -122,11 +124,11 @@ fn suppression_can_close_a_siege_gap_but_religious_units_cannot() {
     let (mut s, _, _, _, _) = fixture();
     let site = S::City(siege_city(&s));
     let ring = s.game.board.neighbors(view(&s, site).plot);
-    let ranged = unit(&mut s, 0, "archer", ring[0]);
-    unit(&mut s, 0, "warrior", ring[3]);
+    let ranged = unit(&mut s, 0, UnitKind::Archer, ring[0]);
+    unit(&mut s, 0, UnitKind::Warrior, ring[3]);
     assert!(!f::under_siege(&s.rules, &s.game, site));
 
-    let religious = unit(&mut s, 0, "apostle", ring[0]);
+    let religious = unit(&mut s, 0, UnitKind::Apostle, ring[0]);
     s.game.units.get_mut(religious).unwrap().religion = Some(ReligionId(0));
     assert!(!f::under_siege(&s.rules, &s.game, site));
 
@@ -160,17 +162,17 @@ fn a_coastal_ring_uses_terrain_domain_and_blocks_impassable_wonders() {
     for &plot in &ring[1..3] {
         s.game.board.get_mut(plot).unwrap().terrain = Terrain::Coast;
     }
-    unit(&mut s, 0, "warrior", ring[0]);
-    let ship = unit(&mut s, 0, "warrior", ring[2]);
+    unit(&mut s, 0, UnitKind::Warrior, ring[0]);
+    let ship = unit(&mut s, 0, UnitKind::Warrior, ring[2]);
     s.game.units.get_mut(ship).unwrap().embarked = true;
     assert!(!f::under_siege(&s.rules, &s.game, site));
-    s.game.units.get_mut(ship).unwrap().kind = "privateer".into();
+    s.game.units.get_mut(ship).unwrap().kind = UnitKind::Privateer;
     s.game.units.get_mut(ship).unwrap().embarked = false;
     assert!(!f::under_siege(&s.rules, &s.game, site));
     let center = view(&s, site).plot;
-    unit(&mut s, 1, "warrior", center);
+    unit(&mut s, 1, UnitKind::Warrior, center);
     assert!(f::under_siege(&s.rules, &s.game, site));
-    s.game.units.get_mut(ship).unwrap().kind = "galley".into();
+    s.game.units.get_mut(ship).unwrap().kind = UnitKind::Galley;
     assert!(f::under_siege(&s.rules, &s.game, site));
 
     // A passable Natural Wonder still needs an occupier or Zone of Control.
@@ -209,9 +211,9 @@ fn district_siege_and_defense_logistics_apply_to_each_site_separately() {
         true,
     ));
     let district_plot = view(&s, district).plot;
-    let lookout = unit(&mut s, 1, "warrior", district_plot);
+    let lookout = unit(&mut s, 1, UnitKind::Warrior, district_plot);
     for plot in s.game.board.neighbors(district_plot) {
-        unit(&mut s, 0, "archer", plot);
+        unit(&mut s, 0, UnitKind::Archer, plot);
     }
     f::set_inner(&mut s.game, center, 150);
     f::set_inner(&mut s.game, district, 40);
@@ -223,7 +225,7 @@ fn district_siege_and_defense_logistics_apply_to_each_site_separately() {
     assert_eq!(view(&s, district).inner_hp, 40);
 
     for plot in s.game.board.neighbors(view(&s, center).plot) {
-        unit(&mut s, 0, "archer", plot);
+        unit(&mut s, 0, UnitKind::Archer, plot);
     }
     walls(&mut s.game, city, 1);
     f::outer_mut(&mut s.game, center).unwrap().damage = 20;
@@ -231,7 +233,7 @@ fn district_siege_and_defense_logistics_apply_to_each_site_separately() {
     assert!(f::recovery_gate(&s.rules, &s.game, city).is_ok());
 
     s.game.units.get_mut(lookout).unwrap().plot = view(&s, center).plot;
-    unit(&mut s, 0, "archer", district_plot);
+    unit(&mut s, 0, UnitKind::Archer, district_plot);
     let governor = GovernorKind::Victor;
     s.game.cities.get_mut(city).unwrap().governor = Some(governor);
     let established_turn = s.game.turn + 1;
@@ -284,17 +286,17 @@ fn stock_siege_checks_visible_surface_combat_on_the_site_and_on_neighbors() {
     }
     let gap = ring[0];
     s.game.board.get_mut(gap).unwrap().terrain = Terrain::Coast;
-    unit(&mut s, 0, "builder", home);
-    unit(&mut s, 0, "fighter", home);
+    unit(&mut s, 0, UnitKind::Builder, home);
+    unit(&mut s, 0, UnitKind::Fighter, home);
     assert!(!f::under_siege(&s.rules, &s.game, site));
 
     // Ranged strength alone qualifies on the surface, including while embarked.
     std::sync::Arc::make_mut(&mut s.rules)
         .units
-        .get_mut("archer")
+        .get_mut(UnitKind::Archer)
         .unwrap()
         .melee = 0;
-    let archer = unit(&mut s, 0, "archer", gap);
+    let archer = unit(&mut s, 0, UnitKind::Archer, gap);
     s.game.units.get_mut(archer).unwrap().embarked = true;
     assert!(f::under_siege(&s.rules, &s.game, site));
     s.game
@@ -336,7 +338,7 @@ fn stock_siege_projects_from_a_visible_unit_or_hostile_defensible_district() {
                 && s.game.board.get(plot).unwrap().district.is_none()
         })
         .unwrap();
-    let warrior = unit(&mut s, 0, "warrior", source);
+    let warrior = unit(&mut s, 0, UnitKind::Warrior, source);
     assert!(f::under_siege(&s.rules, &s.game, site));
 
     s.game
@@ -395,7 +397,7 @@ fn stock_round_close_recovers_garrisons_after_each_owners_units() {
         f::apply_layers(&s.rules, &mut s.game, site, 0, 30, false);
     }
 
-    let early_archer = unit(&mut s, 0, "archer", gaps[1]);
+    let early_archer = unit(&mut s, 0, UnitKind::Archer, gaps[1]);
     let late_start = s
         .game
         .board
@@ -406,7 +408,7 @@ fn stock_round_close_recovers_garrisons_after_each_owners_units() {
                 && s.game.board.get(plot).unwrap().district.is_none()
         })
         .unwrap();
-    let late_archer = unit(&mut s, 1, "archer", late_start);
+    let late_archer = unit(&mut s, 1, UnitKind::Archer, late_start);
     let turn = s.game.turn;
     for (archer, plot) in [(early_archer, gaps[1]), (late_archer, gaps[0])] {
         s.game.units.get_mut(archer).unwrap().hp = 50;
@@ -483,7 +485,7 @@ fn stock_round_close_uses_sight_after_a_fallout_casualty() {
         s.game.board.get_mut(plot).unwrap().terrain = Terrain::Mountain;
     }
     let gap = ring[0];
-    let enemy = unit(&mut s, 1, "archer", gap);
+    let enemy = unit(&mut s, 1, UnitKind::Archer, gap);
     let lookout_plot = s
         .game
         .board
@@ -494,7 +496,7 @@ fn stock_round_close_uses_sight_after_a_fallout_casualty() {
                 && s.game.board.get(plot).unwrap().district.is_none()
         })
         .unwrap();
-    let lookout = unit(&mut s, 0, "scout", lookout_plot);
+    let lookout = unit(&mut s, 0, UnitKind::Scout, lookout_plot);
     s.game.units.get_mut(lookout).unwrap().hp = 50;
     f::set_inner(&mut s.game, site, 75);
 
@@ -567,7 +569,7 @@ fn stock_district_recovery_checks_fallout_and_pillage_but_allows_a_hostile_civil
     let (mut s, _, _, d, _) = fixture();
     let site = S::District(d);
     let plot = view(&s, site).plot;
-    unit(&mut s, 0, "builder", plot);
+    unit(&mut s, 0, UnitKind::Builder, plot);
     f::apply_layers(&s.rules, &mut s.game, site, 0, 25, false);
     let turn = s.game.turn;
     s.game.systems.air.fallout.insert(plot, turn + 1);
@@ -592,9 +594,9 @@ fn city_and_district_strength_use_eligible_owned_units_and_keep_history() {
     let city_ranged = |s: &Simulator| tactics::city_ranged_strength(&s.rules, &s.game, city);
     let owner = PlayerId(1);
     let plot = s.game.cities.get(city).unwrap().plot;
-    let guard = unit(&mut s, owner.0, "archer", plot);
-    let fighter = unit(&mut s, owner.0, "fighter", plot);
-    let robot = unit(&mut s, owner.0, "giant_death_robot", PlotId(151));
+    let guard = unit(&mut s, owner.0, UnitKind::Archer, plot);
+    let fighter = unit(&mut s, owner.0, UnitKind::Fighter, plot);
+    let robot = unit(&mut s, owner.0, UnitKind::GiantDeathRobot, PlotId(151));
     s.game.systems.tactics.strongest_melee.remove(&owner);
     s.game.systems.tactics.strongest_ranged.remove(&owner);
     tactics::on_unit_created(&s.rules, &mut s.game, fighter);
@@ -609,16 +611,19 @@ fn city_and_district_strength_use_eligible_owned_units_and_keep_history() {
         .or_default()
         .formation = 2;
 
-    let archer = &s.rules.units["archer"];
+    let archer = &s.rules.units[UnitKind::Archer];
     let melee = archer.melee + 10;
     let ranged = archer.ranged + 10;
     assert_eq!(city_defense(&s), melee + 4);
     assert_eq!(city_ranged(&s), 3);
     assert_eq!(f::district_defense(&s.rules, &s.game, district), 1);
 
-    let galley = unit(&mut s, owner.0, "galley", plot);
+    let galley = unit(&mut s, owner.0, UnitKind::Galley, plot);
     s.game.units.get_mut(galley).unwrap().hp = 20;
-    assert_eq!(city_defense(&s), s.rules.units["galley"].melee - 8 + 4);
+    assert_eq!(
+        city_defense(&s),
+        s.rules.units[UnitKind::Galley].melee - 8 + 4
+    );
     s.game.units.get_mut(galley).unwrap().plot = PlotId(150);
 
     s.game.units.get_mut(guard).unwrap().hp = 50;
@@ -666,9 +671,9 @@ fn bastions_and_serialized_legacy_effects_strengthen_both_fortified_sites() {
     ));
     let actor = PlayerId(1);
     walls(&mut s.game, city, 1);
-    let archer = unit(&mut s, actor.0, "archer", PlotId(39));
+    let archer = unit(&mut s, actor.0, UnitKind::Archer, PlotId(39));
     tactics::on_unit_created(&s.rules, &mut s.game, archer);
-    let target = unit(&mut s, 0, "warrior", PlotId(54));
+    let target = unit(&mut s, 0, UnitKind::Warrior, PlotId(54));
     activate(&mut s, actor);
 
     let strengths = |s: &Simulator| {
@@ -725,13 +730,13 @@ fn unit_combat_uses_intact_defensive_improvements_and_stored_fortification() {
     let actor = PlayerId(0);
     let origin = PlotId(120);
     let plot = sim.game.board.neighbors(origin)[0];
-    let target = unit(&mut sim, 1, "warrior", plot);
+    let target = unit(&mut sim, 1, UnitKind::Warrior, plot);
     sim.game.board.get_mut(plot).unwrap().owner = Some(actor);
     sim.game.rng.gameplay.state = 0;
 
     for (mode, kind, strength) in [
-        (AttackMode::Melee, "warrior", 20),
-        (AttackMode::Ranged, "archer", 25),
+        (AttackMode::Melee, UnitKind::Warrior, 20),
+        (AttackMode::Ranged, UnitKind::Archer, 25),
     ] {
         let mut scenario = Simulator {
             rules: sim.rules.clone(),
@@ -788,11 +793,11 @@ fn city_and_encampment_strikes_use_target_terrain_and_fortification() {
     let actor = PlayerId(1);
     let plot = PlotId(54);
     walls(&mut sim.game, city, 1);
-    let archer = unit(&mut sim, actor.0, "archer", PlotId(39));
+    let archer = unit(&mut sim, actor.0, UnitKind::Archer, PlotId(39));
     tactics::on_unit_created(&sim.rules, &mut sim.game, archer);
     sim.game.board.get_mut(PlotId(151)).unwrap().terrain = Terrain::Coast;
-    unit(&mut sim, actor.0, "missile_cruiser", PlotId(151));
-    let target = unit(&mut sim, 0, "warrior", plot);
+    unit(&mut sim, actor.0, UnitKind::MissileCruiser, PlotId(151));
+    let target = unit(&mut sim, 0, UnitKind::Warrior, plot);
     activate(&mut sim, actor);
     sim.game.rng.gameplay.state = 0;
 
@@ -961,14 +966,14 @@ fn city_defense_wounds_the_strongest_eligible_garrison_before_comparing_history(
     let plot = sim.game.cities.get(city).unwrap().plot;
     let owner = PlayerId(1);
     let rules = std::sync::Arc::make_mut(&mut sim.rules);
-    rules.units.get_mut("warrior").unwrap().melee = 45;
-    rules.units.get_mut("galley").unwrap().melee = 42;
-    let garrison = unit(&mut sim, 0, "warrior", plot);
+    rules.units.get_mut(UnitKind::Warrior).unwrap().melee = 45;
+    rules.units.get_mut(UnitKind::Galley).unwrap().melee = 42;
+    let garrison = unit(&mut sim, 0, UnitKind::Warrior, plot);
     let unit_state = sim.game.units.get_mut(garrison).unwrap();
     unit_state.hp = 50;
     unit_state.embarked = true;
-    unit(&mut sim, owner.0, "galley", plot);
-    unit(&mut sim, owner.0, "fighter", plot);
+    unit(&mut sim, owner.0, UnitKind::Galley, plot);
+    unit(&mut sim, owner.0, UnitKind::Fighter, plot);
     let defense = |sim: &Simulator| tactics::city_defense_strength(&sim.rules, &sim.game, city);
 
     assert_eq!(defense(&sim), 40);
@@ -990,7 +995,7 @@ fn an_unfinished_encampment_is_passable_and_cannot_be_attacked() {
         .into_iter()
         .find(|p| *p != s.game.cities.get(c).unwrap().plot)
         .unwrap();
-    let a = unit(&mut s, 0, "archer", from);
+    let a = unit(&mut s, 0, UnitKind::Archer, from);
     assert_eq!(view(&s, S::District(d)).capacity, 0);
     assert!(c6_sim::query::can_enter(&s.rules, &s.game, a, plot));
     let before = s.game.cities.get(c).unwrap().hp;
@@ -1026,8 +1031,8 @@ fn district_melee_defeat_occupant_callbacks_entry_and_economic_damage() {
         .unwrap()
         .inner_hp = 1;
     let from = s.game.board.neighbors(plot)[0];
-    let a = unit(&mut s, 0, "tank", from);
-    let garrison = unit(&mut s, 1, "warrior", plot);
+    let a = unit(&mut s, 0, UnitKind::Tank, from);
+    let garrison = unit(&mut s, 1, UnitKind::Warrior, plot);
     assert!(
         s.validate(
             PlayerId(0),
@@ -1078,7 +1083,7 @@ fn stock_move_to_attacks_or_enters_a_depleted_encampment() {
     let site = S::District(district);
     let to = view(&s, site).plot;
     let from = unowned_encampment_approach(&s, to);
-    let mover = unit(&mut s, actor.0, "tank", from);
+    let mover = unit(&mut s, actor.0, UnitKind::Tank, from);
     f::set_inner(&mut s.game, site, 0);
     activate(&mut s, actor);
     assert_eq!(view(&s, site).capacity, 0);
@@ -1091,12 +1096,12 @@ fn stock_move_to_attacks_or_enters_a_depleted_encampment() {
     let melee = attack(mover, AttackTarget::Plot(to), AttackMode::Melee);
     let original = s.game.clone();
     for (kind, attacks, route, pillaged, civilian) in [
-        ("tank", 1, true, true, false),
-        ("tank", 0, true, false, false),
-        ("tank", 0, true, false, true),
-        ("archer", 1, false, false, false),
-        ("archer", 0, false, false, false),
-        ("builder", 0, false, false, false),
+        (UnitKind::Tank, 1, true, true, false),
+        (UnitKind::Tank, 0, true, false, false),
+        (UnitKind::Tank, 0, true, false, true),
+        (UnitKind::Archer, 1, false, false, false),
+        (UnitKind::Archer, 0, false, false, false),
+        (UnitKind::Builder, 0, false, false, false),
     ] {
         s.game = original.clone();
         let moving = s.game.units.get_mut(mover).unwrap();
@@ -1104,7 +1109,7 @@ fn stock_move_to_attacks_or_enters_a_depleted_encampment() {
         moving.attacks_remaining = attacks;
         moving.promotions.insert_id(PromotionId::Breakthrough);
         if civilian {
-            unit(&mut s, 1, "builder", to);
+            unit(&mut s, 1, UnitKind::Builder, to);
         }
         activate(&mut s, actor);
 
@@ -1133,7 +1138,7 @@ fn stock_move_to_attacks_or_enters_a_depleted_encampment() {
         assert_eq!(s.game.rng.gameplay == rng_before, !pillaged);
         if civilian {
             assert!(s.game.units.iter().any(|(_, unit)| {
-                unit.owner == actor && unit.kind == "builder" && unit.plot == to
+                unit.owner == actor && unit.kind == UnitKind::Builder && unit.plot == to
             }));
         }
     }
@@ -1146,7 +1151,7 @@ fn stock_move_to_cannot_bypass_a_depleted_encampments_enemy_or_movement_checks()
     let site = S::District(district);
     let to = view(&s, site).plot;
     let from = unowned_encampment_approach(&s, to);
-    let mover = unit(&mut s, actor.0, "tank", from);
+    let mover = unit(&mut s, actor.0, UnitKind::Tank, from);
     let moving = s.game.units.get_mut(mover).unwrap();
     moving.attacks_remaining = 0;
     moving.promotions.insert_id(PromotionId::Breakthrough);
@@ -1161,7 +1166,7 @@ fn stock_move_to_cannot_bypass_a_depleted_encampments_enemy_or_movement_checks()
     ] {
         s.game = game.clone();
         if resident {
-            unit(&mut s, 1, "warrior", to);
+            unit(&mut s, 1, UnitKind::Warrior, to);
             activate(&mut s, actor);
             assert_eq!(
                 s.player_view().unwrap().plan_move_to(mover, to),
@@ -1215,18 +1220,18 @@ fn stock_move_to_checks_resident_raw_combat_strength_at_a_depleted_encampment() 
         let site = S::District(district);
         let to = view(&s, site).plot;
         let from = unowned_encampment_approach(&s, to);
-        let mover = unit(&mut s, actor.0, "tank", from);
+        let mover = unit(&mut s, actor.0, UnitKind::Tank, from);
         let tank = s.game.units.get_mut(mover).unwrap();
         tank.attacks_remaining = 0;
         tank.promotions.insert_id(PromotionId::Breakthrough);
         let builder = std::sync::Arc::make_mut(&mut s.rules)
             .units
-            .get_mut("builder")
+            .get_mut(UnitKind::Builder)
             .unwrap();
         assert_eq!(builder.melee, 0);
         builder.ranged = ranged;
         builder.bombard = bombard;
-        unit(&mut s, enemy.0, "builder", to);
+        unit(&mut s, enemy.0, UnitKind::Builder, to);
         f::set_inner(&mut s.game, site, 0);
         activate(&mut s, actor);
 
@@ -1244,7 +1249,7 @@ fn stock_move_to_checks_resident_raw_combat_strength_at_a_depleted_encampment() 
             if blocked { from } else { to }
         );
         let builder_owner = s.game.units.iter().find_map(|(_, unit)| {
-            (unit.kind == "builder" && unit.plot == to).then_some(unit.owner)
+            (unit.kind == UnitKind::Builder && unit.plot == to).then_some(unit.owner)
         });
         assert_eq!(builder_owner, Some(if blocked { enemy } else { actor }));
     }
@@ -1258,7 +1263,7 @@ fn stock_ordinary_movement_can_enter_a_nonoperational_encampment() {
         let site = S::District(district);
         let to = view(&s, site).plot;
         let from = unowned_encampment_approach(&s, to);
-        let mover = unit(&mut s, actor.0, "archer", from);
+        let mover = unit(&mut s, actor.0, UnitKind::Archer, from);
         let fort = s.game.districts.get_mut(district).unwrap();
         if placed {
             fort.construction = production::ConstructionStatus::Placed;
@@ -1293,7 +1298,7 @@ fn stock_melee_targets_the_resident_of_a_placed_encampment() {
         .into_iter()
         .find(|&neighbor| s.game.board.get(neighbor).unwrap().owner.is_none())
         .unwrap();
-    let attacker = unit(&mut s, actor.0, "tank", from);
+    let attacker = unit(&mut s, actor.0, UnitKind::Tank, from);
     let plot_target = AttackTarget::Plot(plot);
     let district_target = AttackTarget::District(district);
     let melee = |target| attack(attacker, target, AttackMode::Melee);
@@ -1313,7 +1318,7 @@ fn stock_melee_targets_the_resident_of_a_placed_encampment() {
     }
     assert_eq!(s.snapshot_json().unwrap(), before);
 
-    let resident = unit(&mut s, 1, "warrior", plot);
+    let resident = unit(&mut s, 1, UnitKind::Warrior, plot);
     activate(&mut s, actor);
     let player = s.player_view().unwrap();
     for target in [plot_target, AttackTarget::Unit(resident)] {
@@ -1369,7 +1374,7 @@ fn damaged_placed_encampment_round_trips_and_can_finish_construction() {
         plot,
         layout: Default::default(),
     };
-    let next = Production::Unit("scout".into());
+    let next = Production::Unit(UnitKind::Scout.into());
     activate(&mut s, owner);
     s.execute(
         owner,
@@ -1394,7 +1399,7 @@ fn damaged_placed_encampment_round_trips_and_can_finish_construction() {
     let invested = cost / 2;
     production::add(&s.rules, &mut s.game, city, invested).unwrap();
 
-    let occupier = unit(&mut s, enemy.0, "tank", plot);
+    let occupier = unit(&mut s, enemy.0, UnitKind::Tank, plot);
     activate(&mut s, enemy);
     let round = s.game.turn;
     assert!(f::apply_layers(&s.rules, &mut s.game, site, 0, 100, true));
@@ -1516,7 +1521,7 @@ fn independent_explicit_city_and_district_shots_use_real_origin() {
                 && s.game.board.get(*p).unwrap().district.is_none()
         })
         .unwrap();
-    let target = unit(&mut s, 0, "giant_death_robot", target_plot);
+    let target = unit(&mut s, 0, UnitKind::GiantDeathRobot, target_plot);
     let cmds = [
         (
             S::City(c),
@@ -1656,17 +1661,17 @@ fn city_melee_draws_retaliation_garrison_and_outer_defenses_in_order() {
         let defense = tactics::city_defense_strength(&sim.rules, &sim.game, city);
         std::sync::Arc::make_mut(&mut sim.rules)
             .units
-            .get_mut("warrior")
+            .get_mut(UnitKind::Warrior)
             .unwrap()
             .melee = defense;
         let actor = PlayerId(0);
-        let attacker = unit(&mut sim, actor.0, "warrior", origin);
+        let attacker = unit(&mut sim, actor.0, UnitKind::Warrior, origin);
         if siege_tower {
-            unit(&mut sim, actor.0, "siege_tower", origin);
+            unit(&mut sim, actor.0, UnitKind::SiegeTower, origin);
         }
         if battering_ram {
             let second_origin = sim.game.board.neighbors(target)[1];
-            unit(&mut sim, actor.0, "battering_ram", second_origin);
+            unit(&mut sim, actor.0, UnitKind::BatteringRam, second_origin);
         }
         sim.game.rng.gameplay.state = 4640;
         let mut rng = sim.game.rng.clone();
@@ -1749,7 +1754,7 @@ fn stock_warrior_melee_matches_recorded_ancient_walls_combat() {
     sim.game.board.get_mut(coast).unwrap().terrain = Terrain::Coast;
     walls(&mut sim.game, city, 1);
     sim.game.systems.tactics.strongest_melee.insert(japan, 20);
-    let attacker = unit(&mut sim, america.0, "warrior", origin);
+    let attacker = unit(&mut sim, america.0, UnitKind::Warrior, origin);
     activate(&mut sim, america);
 
     let before = view(&sim, site);
@@ -1759,7 +1764,7 @@ fn stock_warrior_melee_matches_recorded_ancient_walls_combat() {
         13
     );
     assert_eq!(
-        sim.rules.units["warrior"].melee
+        sim.rules.units[UnitKind::Warrior].melee
             + c6_sim::civilization::complete::strength(
                 &sim.rules, &sim.game, attacker, None, true, target,
             ),
@@ -1809,8 +1814,8 @@ fn stock_warrior_melee_matches_recorded_ancient_walls_combat() {
 #[test]
 fn city_center_fractional_injury_affects_both_damage_layers_and_melee_retaliation() {
     for (mode, kind) in [
-        (AttackMode::Melee, "warrior"),
-        (AttackMode::Ranged, "archer"),
+        (AttackMode::Melee, UnitKind::Warrior),
+        (AttackMode::Ranged, UnitKind::Archer),
     ] {
         for (hp, seed, base_roll, garrison, rolled_incoming, retaliation) in [
             (190, 1977, 35, false, 36, 34),
@@ -1836,15 +1841,15 @@ fn city_center_fractional_injury_affects_both_damage_layers_and_melee_retaliatio
             owner.civics.insert(CivicId::Nationalism);
             owner.policies.insert(PolicyKind::NationalIdentity);
             if garrison {
-                unit(&mut sim, 1, "scout", plot);
+                unit(&mut sim, 1, UnitKind::Scout, plot);
             }
 
             let rules = std::sync::Arc::make_mut(&mut sim.rules);
-            rules.units.get_mut("warrior").unwrap().melee = 43;
-            rules.units.get_mut("archer").unwrap().ranged = 43 + 17;
+            rules.units.get_mut(UnitKind::Warrior).unwrap().melee = 43;
+            rules.units.get_mut(UnitKind::Archer).unwrap().ranged = 43 + 17;
             let attacker = unit(&mut sim, 0, kind, origin);
             let (draws, wall_divisor, retaliation) = if mode == AttackMode::Melee {
-                unit(&mut sim, 0, "battering_ram", origin);
+                unit(&mut sim, 0, UnitKind::BatteringRam, origin);
                 (3, 1, retaliation)
             } else {
                 (2, 2, 0)
@@ -1895,10 +1900,10 @@ fn city_center_damage_quantizes_the_signed_exponent_to_fixed_point() {
         .insert(PlayerId(1), 30);
     std::sync::Arc::make_mut(&mut sim.rules)
         .units
-        .get_mut("warrior")
+        .get_mut(UnitKind::Warrior)
         .unwrap()
         .melee = 10;
-    let attacker = unit(&mut sim, 0, "warrior", origin);
+    let attacker = unit(&mut sim, 0, UnitKind::Warrior, origin);
     sim.game.rng.gameplay.state = 479;
     let mut expected_rng = sim.game.rng.clone();
     assert_eq!(
@@ -1945,10 +1950,10 @@ fn city_center_actual_melee_defense_includes_terrain_and_river_crossings() {
         sim.game.board.set_river(origin, plot, river);
         std::sync::Arc::make_mut(&mut sim.rules)
             .units
-            .get_mut("warrior")
+            .get_mut(UnitKind::Warrior)
             .unwrap()
             .melee = 40;
-        let attacker = unit(&mut sim, 0, "warrior", origin);
+        let attacker = unit(&mut sim, 0, UnitKind::Warrior, origin);
         if amphibious {
             sim.game
                 .units
@@ -1984,8 +1989,8 @@ fn city_outer_defenses_scale_damage_after_the_garrison_cap() {
     f::outer_mut(&mut sim.game, site).unwrap().damage = 50;
     let rules = std::sync::Arc::make_mut(&mut sim.rules);
     let defense = tactics::city_defense_strength(rules, &sim.game, city);
-    rules.units.get_mut("warrior").unwrap().melee = defense + 50;
-    let attacker = unit(&mut sim, 0, "warrior", origin);
+    rules.units.get_mut(UnitKind::Warrior).unwrap().melee = defense + 50;
+    let attacker = unit(&mut sim, 0, UnitKind::Warrior, origin);
     sim.game.rng.gameplay.state = 682;
     let mut expected_rng = sim.game.rng.clone();
     assert_eq!(
@@ -2009,9 +2014,9 @@ fn city_outer_defenses_scale_damage_after_the_garrison_cap() {
 #[test]
 fn encampment_wall_percent_uses_capped_damage_and_can_round_to_zero() {
     for (kind, mode, difference, prior_wall_damage, inner_damage, wall_damage) in [
-        ("warrior", AttackMode::Melee, 40, 50, 72, 15),
-        ("archer", AttackMode::Ranged, 40, 25, 36, 50),
-        ("archer", AttackMode::Ranged, -80, 50, 1, 0),
+        (UnitKind::Warrior, AttackMode::Melee, 40, 50, 72, 15),
+        (UnitKind::Archer, AttackMode::Ranged, 40, 25, 36, 50),
+        (UnitKind::Archer, AttackMode::Ranged, -80, 50, 1, 0),
     ] {
         let (mut sim, _, city, encampment, _) = fixture();
         let site = S::District(encampment);
@@ -2072,10 +2077,10 @@ fn zero_effective_attack_strength_deals_minimum_garrison_damage_after_drawing() 
     // The ordinary ranged penalty against a district is 17.
     std::sync::Arc::make_mut(&mut sim.rules)
         .units
-        .get_mut("archer")
+        .get_mut(UnitKind::Archer)
         .unwrap()
         .ranged = 17;
-    let attacker = unit(&mut sim, 0, "archer", origin);
+    let attacker = unit(&mut sim, 0, UnitKind::Archer, origin);
     let mut expected_rng = sim.game.rng.clone();
     expected_rng.gameplay.below(12).unwrap();
 
@@ -2107,7 +2112,7 @@ fn siege_tower_bypass_spends_only_the_two_melee_combat_draws() {
         .find(|p| s.game.board.get(*p).unwrap().district.is_none())
         .unwrap();
     let actor = PlayerId(0);
-    let warrior = unit(&mut s, actor.0, "warrior", from);
+    let warrior = unit(&mut s, actor.0, UnitKind::Warrior, from);
     let command = attack(
         warrior,
         AttackTarget::District(encampment),
@@ -2117,7 +2122,7 @@ fn siege_tower_bypass_spends_only_the_two_melee_combat_draws() {
         rules: s.rules.clone(),
         game: s.game.clone(),
     };
-    unit(&mut s, actor.0, "siege_tower", from);
+    unit(&mut s, actor.0, UnitKind::SiegeTower, from);
 
     let mut expected = s.game.rng.clone();
     expected.gameplay.below(12).unwrap();
@@ -2137,10 +2142,10 @@ fn siege_tower_bypass_spends_only_the_two_melee_combat_draws() {
 #[test]
 fn site_attack_choices_match_execution_and_naval_terrain_gate() {
     for (kind, mode) in [
-        ("warrior", AttackMode::Melee),
-        ("archer", AttackMode::Ranged),
-        ("catapult", AttackMode::Bombard),
-        ("quadrireme", AttackMode::Ranged),
+        (UnitKind::Warrior, AttackMode::Melee),
+        (UnitKind::Archer, AttackMode::Ranged),
+        (UnitKind::Catapult, AttackMode::Bombard),
+        (UnitKind::Quadrireme, AttackMode::Ranged),
     ] {
         let (mut s, _, c, d, _) = fixture();
         walls(&mut s.game, c, 1);
@@ -2152,7 +2157,7 @@ fn site_attack_choices_match_execution_and_naval_terrain_gate() {
             .into_iter()
             .find(|p| s.game.board.get(*p).unwrap().district.is_none())
             .unwrap();
-        if kind == "quadrireme" {
+        if kind == UnitKind::Quadrireme {
             s.game.board.get_mut(from).unwrap().terrain = c6_sim::model::Terrain::Coast;
         }
         let a = unit(&mut s, 0, kind, from);
@@ -2184,7 +2189,7 @@ fn site_attack_choices_match_execution_and_naval_terrain_gate() {
     let plot = s.game.districts.get(d).unwrap().plot;
     let from = s.game.board.neighbors(plot)[0];
     s.game.board.get_mut(from).unwrap().terrain = c6_sim::model::Terrain::Coast;
-    let a = unit(&mut s, 0, "galley", from);
+    let a = unit(&mut s, 0, UnitKind::Galley, from);
     let cmd = attack(a, AttackTarget::District(d), AttackMode::Melee);
     let before = s.snapshot_json().unwrap();
     assert!(s.execute(PlayerId(0), cmd).is_err());
@@ -2197,7 +2202,7 @@ fn air_targets_district_without_bypassing_protected_military() {
     walls(&mut s.game, c, 1);
     let origin = s.game.cities.get(home).unwrap().plot;
     let target_plot = s.game.districts.get(d).unwrap().plot;
-    let a = unit(&mut s, 0, "bomber", origin);
+    let a = unit(&mut s, 0, UnitKind::Bomber, origin);
     s.game.systems.air.aircraft.insert(
         a,
         Aircraft {
@@ -2205,7 +2210,7 @@ fn air_targets_district_without_bypassing_protected_military() {
             patrol: None,
         },
     );
-    let defender = unit(&mut s, 1, "warrior", target_plot);
+    let defender = unit(&mut s, 1, UnitKind::Warrior, target_plot);
     let unitcmd = Command::System(SystemCommand::Air(A::Strike {
         unit: a,
         target: Target::Unit(defender),
@@ -2308,7 +2313,7 @@ fn a_pillaged_city_center_repairs_before_garrison_healing_resumes() {
     assert_eq!(view(&s, S::City(city)).inner_hp, 0);
 
     s.game.systems.air.fallout.clear();
-    let enemy = unit(&mut s, 0, "warrior", plot);
+    let enemy = unit(&mut s, 0, UnitKind::Warrior, plot);
     assert!(s.validate(PlayerId(1), &select).is_err());
     s.game.units.get_mut(enemy).unwrap().plot = origin;
     f::recover_inner(&s.rules, &mut s.game, S::City(city));
@@ -2485,7 +2490,7 @@ fn finish_activation(s: &mut Simulator) {
 fn active_repair_rechecks_cooldown_and_loses_that_turns_production() {
     let (mut s, _, c, d, _) = fixture();
     let actor = PlayerId(1);
-    let next = Production::Unit("scout".into());
+    let next = Production::Unit(UnitKind::Scout.into());
     walls(&mut s.game, c, 1);
     activate(&mut s, actor);
     f::outer_mut(&mut s.game, S::City(c)).unwrap().damage = 80;
@@ -2521,8 +2526,8 @@ fn active_repair_rechecks_cooldown_and_loses_that_turns_production() {
 fn queued_repair_is_dropped_if_damage_resets_the_cooldown_before_promotion() {
     let (mut s, _, c, d, _) = fixture();
     let actor = PlayerId(1);
-    let opening = Production::Unit("scout".into());
-    let successor = Production::Unit("warrior".into());
+    let opening = Production::Unit(UnitKind::Scout.into());
+    let successor = Production::Unit(UnitKind::Warrior.into());
     let repair_item = Production::Project(ProjectKind::RepairOuterDefenses);
     walls(&mut s.game, c, 1);
     activate(&mut s, actor);
@@ -2574,7 +2579,7 @@ fn fractional_repair_credit_does_not_follow_the_city_when_switching_orders() {
         PlayerId(1),
         Command::SetProduction {
             city: c,
-            production: c6_sim::model::Production::Unit("scout".into()),
+            production: c6_sim::model::Production::Unit(UnitKind::Scout.into()),
         },
     )
     .unwrap();
@@ -2597,7 +2602,7 @@ fn fractional_repair_credit_does_not_follow_the_city_when_switching_orders() {
     assert_eq!(city.production_bank.overflow, 1000);
     assert_eq!(
         city.production_bank
-            .invested(&Production::Unit("scout".into())),
+            .invested(&Production::Unit(UnitKind::Scout.into())),
         123
     );
     assert_eq!(
@@ -2686,9 +2691,9 @@ fn simultaneous_lethal_district_attack_cannot_finish_or_expose_occupants() {
         .tactics
         .strongest_melee
         .insert(PlayerId(1), 100);
-    let attacker = unit(&mut s, 0, "warrior", from);
+    let attacker = unit(&mut s, 0, UnitKind::Warrior, from);
     s.game.units.get_mut(attacker).unwrap().hp = 1;
-    let guard = unit(&mut s, 1, "warrior", plot);
+    let guard = unit(&mut s, 1, UnitKind::Warrior, plot);
     let rng = s.game.rng.clone();
     s.execute(
         PlayerId(0),
@@ -2723,7 +2728,7 @@ fn city_center_wins_double_lethal_melee_and_can_be_attacked_again() {
         .tactics
         .strongest_melee
         .insert(PlayerId(1), 100);
-    let attacker = unit(&mut s, 0, "warrior", from);
+    let attacker = unit(&mut s, 0, UnitKind::Warrior, from);
     s.game.units.get_mut(attacker).unwrap().hp = 1;
     s.execute(
         PlayerId(0),
@@ -2734,7 +2739,7 @@ fn city_center_wins_double_lethal_melee_and_can_be_attacked_again() {
     assert_eq!(s.game.cities.get(c).unwrap().hp, 1);
     assert_eq!(s.game.cities.get(c).unwrap().owner, PlayerId(1));
     assert!(!s.game.systems.pending_captures.contains_key(&c));
-    let next = unit(&mut s, 0, "tank", from);
+    let next = unit(&mut s, 0, UnitKind::Tank, from);
     c6_sim::visibility::refresh_visibility(&s.rules, &mut s.game);
     assert!(
         s.validate(
@@ -2769,7 +2774,7 @@ fn intercepted_air_strike_damages_defenses_while_an_intercepted_bomber_device_do
         walls(&mut s.game, c, 1);
         let origin = s.game.cities.get(home).unwrap().plot;
         let plot = s.game.districts.get(d).unwrap().plot;
-        let a = unit(&mut s, 0, "bomber", origin);
+        let a = unit(&mut s, 0, UnitKind::Bomber, origin);
         s.game.units.get_mut(a).unwrap().hp = if nuclear { 50 } else { 1 };
         s.game.systems.air.aircraft.insert(
             a,
@@ -2778,7 +2783,7 @@ fn intercepted_air_strike_damages_defenses_while_an_intercepted_bomber_device_do
                 patrol: None,
             },
         );
-        unit(&mut s, 1, "mobile_sam", plot);
+        unit(&mut s, 1, UnitKind::MobileSam, plot);
         let command = if nuclear {
             stock_nuclear_device(&mut s.game);
             A::Launch {
@@ -2815,7 +2820,7 @@ fn foreign_open_borders_still_blocked_and_generic_district_is_not_combat_target(
     let rival = PlayerId(1);
     let plot = s.game.districts.get(d).unwrap().plot;
     let from = unowned_encampment_approach(&s, plot);
-    let a = unit(&mut s, actor.0, "warrior", from);
+    let a = unit(&mut s, actor.0, UnitKind::Warrior, from);
     let relation = s.game.diplomacy.relation_mut(actor, rival);
     relation.at_war = false;
     relation.open_borders = true;
@@ -2959,7 +2964,7 @@ fn actual_found_city_after_steel_has_urban_capacity_without_wall_inventory() {
                     .all(|(_, c)| s.game.board.distance(*p, c.plot).is_some_and(|n| n >= 4))
         })
         .unwrap();
-    let settler = unit(&mut s, 0, "settler", plot);
+    let settler = unit(&mut s, 0, UnitKind::Settler, plot);
     s.execute(
         PlayerId(0),
         Command::FoundCity {
@@ -3048,7 +3053,7 @@ fn defeated_oppidum_loses_real_production_and_power_until_ordinary_repairs() {
         .into_iter()
         .find(|p| s.game.board.get(*p).unwrap().district.is_none())
         .unwrap();
-    let a = unit(&mut s, 0, "tank", from);
+    let a = unit(&mut s, 0, UnitKind::Tank, from);
     s.game
         .districts
         .get_mut(d)
@@ -3123,10 +3128,10 @@ fn nonmajor_attacks_use_the_original_capital_claim_and_break_outer_defenses() {
     };
 
     for (kind, mode, transferred) in [
-        ("warrior", AttackMode::Melee, false),
-        ("warrior", AttackMode::Melee, true),
-        ("archer", AttackMode::Ranged, false),
-        ("catapult", AttackMode::Bombard, false),
+        (UnitKind::Warrior, AttackMode::Melee, false),
+        (UnitKind::Warrior, AttackMode::Melee, true),
+        (UnitKind::Archer, AttackMode::Ranged, false),
+        (UnitKind::Catapult, AttackMode::Bombard, false),
     ] {
         let (mut sim, _, target, _, _) = fixture();
         let site = S::City(target);
@@ -3229,7 +3234,7 @@ fn nonmajor_city_defeat_uses_founder_and_saved_owner_protections() {
             let site = S::City(target);
             let state = view(&sim, site);
             let from = sim.game.board.neighbors(state.plot)[0];
-            let attacker = unit(&mut sim, actor.0, "warrior", from);
+            let attacker = unit(&mut sim, actor.0, UnitKind::Warrior, from);
             let city = sim.game.cities.get_mut(target).unwrap();
             city.founder = founder;
             city.hp = 1;
@@ -3322,10 +3327,22 @@ fn nonmajor_city_defeat_eliminates_only_sovereign_defenders_and_keeps_naval_unit
     };
 
     for (attacker_kind, defender_kind, unit_kind) in [
-        (PlayerKind::CityState, PlayerKind::Major, "warrior"),
-        (PlayerKind::FreeCities, PlayerKind::CityState, "warrior"),
-        (PlayerKind::CityState, PlayerKind::FreeCities, "galley"),
-        (PlayerKind::FreeCities, PlayerKind::Barbarian, "warrior"),
+        (PlayerKind::CityState, PlayerKind::Major, UnitKind::Warrior),
+        (
+            PlayerKind::FreeCities,
+            PlayerKind::CityState,
+            UnitKind::Warrior,
+        ),
+        (
+            PlayerKind::CityState,
+            PlayerKind::FreeCities,
+            UnitKind::Galley,
+        ),
+        (
+            PlayerKind::FreeCities,
+            PlayerKind::Barbarian,
+            UnitKind::Warrior,
+        ),
     ] {
         let (mut sim, _, target, _, _) = fixture();
         let major = PlayerId(1);
@@ -3362,14 +3379,14 @@ fn nonmajor_city_defeat_eliminates_only_sovereign_defenders_and_keeps_naval_unit
                     && !sim.game.systems.npc.villages.contains(p)
             })
             .unwrap();
-        if unit_kind == "galley" {
+        if unit_kind == UnitKind::Galley {
             sim.game.board.get_mut(from).unwrap().terrain = Terrain::Coast;
         }
         let attacker = unit(&mut sim, actor.0, unit_kind, from);
-        let city_builder =
-            (unit_kind == "galley").then(|| unit(&mut sim, defender.0, "builder", plot));
-        let settler = unit(&mut sim, defender.0, "settler", PlotId(100));
-        let guard = unit(&mut sim, defender.0, "warrior", PlotId(102));
+        let city_builder = (unit_kind == UnitKind::Galley)
+            .then(|| unit(&mut sim, defender.0, UnitKind::Builder, plot));
+        let settler = unit(&mut sim, defender.0, UnitKind::Settler, PlotId(100));
+        let guard = unit(&mut sim, defender.0, UnitKind::Warrior, PlotId(102));
         f::set_inner(&mut sim.game, site, 1);
         activate(&mut sim, actor);
 
@@ -3383,12 +3400,16 @@ fn nonmajor_city_defeat_eliminates_only_sovereign_defenders_and_keeps_naval_unit
         assert!(sim.game.systems.pending_captures.is_empty());
         assert_eq!(
             sim.game.units.get(attacker).unwrap().plot,
-            if unit_kind == "galley" { from } else { plot }
+            if unit_kind == UnitKind::Galley {
+                from
+            } else {
+                plot
+            }
         );
         if let Some(before_capture) = city_builder {
             assert!(!sim.game.units.contains(before_capture));
             assert!(sim.game.units.iter().any(|(_, unit)| {
-                unit.owner == actor && unit.kind == "builder" && unit.plot == plot
+                unit.owner == actor && unit.kind == UnitKind::Builder && unit.plot == plot
             }));
         }
         let survives = matches!(
@@ -3425,9 +3446,9 @@ fn nonmajor_city_defeat_removes_the_garrison_only_when_the_attacker_survives() {
         let site = S::City(target);
         let plot = view(&sim, site).plot;
         let from = sim.game.board.neighbors(plot)[0];
-        let attacker = unit(&mut sim, actor.0, "warrior", from);
+        let attacker = unit(&mut sim, actor.0, UnitKind::Warrior, from);
         sim.game.units.get_mut(attacker).unwrap().hp = attacker_hp;
-        let garrison = unit(&mut sim, defender.0, "warrior", plot);
+        let garrison = unit(&mut sim, defender.0, UnitKind::Warrior, plot);
         f::set_inner(&mut sim.game, site, 0);
         activate(&mut sim, actor);
 
@@ -3479,12 +3500,12 @@ fn stock_major_capture_clears_aircraft_at_defensive_sites_before_lost_base_evacu
                 && !sim.game.systems.npc.villages.contains(p)
         })
         .unwrap();
-    let attacker = unit(&mut sim, actor.0, "tank", from);
+    let attacker = unit(&mut sim, actor.0, UnitKind::Tank, from);
     let other_base = siege_city(&sim);
     let other_base_plot = view(&sim, S::City(other_base)).plot;
-    let parked = unit(&mut sim, defender.0, "bomber", city_plot);
-    let deployed_at_city = unit(&mut sim, defender.0, "fighter", city_plot);
-    let deployed_elsewhere = unit(&mut sim, defender.0, "fighter", PlotId(41));
+    let parked = unit(&mut sim, defender.0, UnitKind::Bomber, city_plot);
+    let deployed_at_city = unit(&mut sim, defender.0, UnitKind::Fighter, city_plot);
+    let deployed_elsewhere = unit(&mut sim, defender.0, UnitKind::Fighter, PlotId(41));
     for (id, base, patrol) in [
         (parked, Base::City(city), None),
         (deployed_at_city, Base::City(other_base), Some(city_plot)),
@@ -3507,8 +3528,13 @@ fn stock_major_capture_clears_aircraft_at_defensive_sites_before_lost_base_evacu
     });
     sim.game.diplomacy.relation_mut(actor, third_party).at_war = true;
     sim.game.board.get_mut(encampment_plot).unwrap().terrain = Terrain::Coast;
-    let carrier = unit(&mut sim, third_party.0, "aircraft_carrier", encampment_plot);
-    let visiting_aircraft = unit(&mut sim, third_party.0, "fighter", encampment_plot);
+    let carrier = unit(
+        &mut sim,
+        third_party.0,
+        UnitKind::AircraftCarrier,
+        encampment_plot,
+    );
+    let visiting_aircraft = unit(&mut sim, third_party.0, UnitKind::Fighter, encampment_plot);
     let carrier_pairing = Aircraft {
         base: Base::Carrier(carrier),
         patrol: None,

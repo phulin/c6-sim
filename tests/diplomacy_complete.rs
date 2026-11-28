@@ -450,7 +450,7 @@ fn missions_are_pending_and_participant_views_exclude_other_deals() {
     let destination = city(&mut g, target.0, target.0, 201);
     let trader = g.units.insert(Unit {
         owner: observer,
-        kind: "trader".into(),
+        kind: UnitKind::Trader,
         plot: PlotId(200),
         hp: 100,
         ..Unit::default()
@@ -480,7 +480,7 @@ fn missions_are_pending_and_participant_views_exclude_other_deals() {
 
     let spy = g.units.insert(Unit {
         owner: observer,
-        kind: "spy".into(),
+        kind: UnitKind::Spy,
         hp: 100,
         ..Unit::default()
     });
@@ -530,7 +530,7 @@ fn captive_spy_can_be_exchanged_for_gold_and_favor() {
     let (r, mut g) = fixture();
     let spy = g.units.insert(Unit {
         owner: PlayerId(1),
-        kind: "spy".into(),
+        kind: UnitKind::Spy,
         hp: 100,
         ..Unit::default()
     });
@@ -1198,7 +1198,7 @@ fn all_five_alliance_kinds_have_distinct_effects() {
     use c6_sim::production_rules::{
         ProductionFactKind, ProductionRuleSource, adapter::unit_production_breakdown,
     };
-    let rate = unit_production_breakdown(&r, &g, c, "warrior", 100).unwrap();
+    let rate = unit_production_breakdown(&r, &g, c, UnitKind::Warrior, 100).unwrap();
     assert!(rate.contributions.iter().any(|contribution| {
         contribution.source == ProductionRuleSource::Mechanic(ProductionFactKind::AlliedCommonWar)
             && contribution.percent == 15
@@ -1698,7 +1698,7 @@ fn troop_promises_allow_ten_turns_to_withdraw_then_detect_stationary_violations(
     city(&mut g, 0, 0, 5);
     let unit = g.units.insert(Unit {
         owner: PlayerId(1),
-        kind: "warrior".into(),
+        kind: UnitKind::Warrior,
         plot: PlotId(6),
         hp: 100,
         ..Unit::default()

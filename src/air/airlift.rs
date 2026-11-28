@@ -25,11 +25,11 @@ impl LandingRestriction {
         match self {
             Self::DefendedAtPeace => false,
             Self::DefendedAtWar => {
-                !tactics::military_kind(rules, &unit.kind)
+                !tactics::military_kind(rules, unit.kind)
                     || matches!(check, LandingCheck::Preview)
                         && rules
                             .units
-                            .get_kind(&unit.kind)
+                            .get(unit.kind)
                             .is_some_and(|def| def.ranged <= def.melee && def.bombard <= def.melee)
             }
         }
@@ -170,7 +170,7 @@ impl<'a> Network<'a> {
                 && unit_blocks(
                     rules,
                     layer,
-                    unit.kind.as_str(),
+                    *unit.kind,
                     unit.embarked,
                     unit.owner == self.actor,
                 )
@@ -220,7 +220,7 @@ impl<'a> Network<'a> {
             let member = self
                 .own_unit(id)
                 .ok_or("airlift requires a valid escort formation")?;
-            let layer = OccupancyLayer::for_unit(rules, &member.kind, false)
+            let layer = OccupancyLayer::for_unit(rules, member.kind, false)
                 .ok_or("airlift requires a valid escort formation")?;
             if self.occupied(rules, id, plot, layer) {
                 return Err("airlift landing tile is occupied");
@@ -266,8 +266,8 @@ impl<'a> Network<'a> {
 pub(super) fn land_unit_ready(rules: &Ruleset, unit: &Unit) -> bool {
     unit.hp > 0
         && !unit.movement.is_empty()
-        && unit.kind != "great_prophet"
-        && rules.units.get_kind(&unit.kind).is_some_and(|def| {
+        && unit.kind != UnitKind::GreatProphet
+        && rules.units.get(unit.kind).is_some_and(|def| {
             def.domain == Domain::Land
                 && !def.can_trade
                 && crate::unit_orders::has_route_domain(rules, unit)
@@ -321,14 +321,14 @@ fn landing_restriction(
 fn unit_blocks(
     rules: &Ruleset,
     mover: OccupancyLayer,
-    kind: &str,
+    kind: UnitKind,
     embarked: bool,
     same_owner: bool,
 ) -> bool {
     // Religious units occupy a different location layer from other landings.
     let other = OccupancyLayer::for_unit(rules, kind, embarked);
     (mover == OccupancyLayer::Religious) == (other == Some(OccupancyLayer::Religious))
-        && query::occupancy_blocks(mover, other, same_owner, kind == "spy")
+        && query::occupancy_blocks(mover, other, same_owner, kind == UnitKind::Spy)
 }
 
 fn game_occupied(
@@ -342,7 +342,7 @@ fn game_occupied(
     game.units.iter().any(|(id, unit)| {
         id != mover
             && unit.plot == plot
-            && unit_blocks(rules, layer, &unit.kind, unit.embarked, unit.owner == actor)
+            && unit_blocks(rules, layer, unit.kind, unit.embarked, unit.owner == actor)
     }) || layer != OccupancyLayer::Religious
         && query::great_person_occupants(game, |person_plot| person_plot == plot)
             .any(|person| person.blocks(layer, actor, None))
@@ -422,7 +422,7 @@ fn execution_landing_open(rules: &Ruleset, game: &Game, plan: &Plan, id: UnitId)
         return false;
     };
     let embarked = crate::bridges::embarked_after(rules, game, unit, plan.plot);
-    let Some(layer) = OccupancyLayer::for_unit(rules, &unit.kind, embarked) else {
+    let Some(layer) = OccupancyLayer::for_unit(rules, unit.kind, embarked) else {
         return false;
     };
     // Placement has stricter rules than the preview and includes concealed units.

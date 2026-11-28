@@ -252,7 +252,7 @@ fn twilight_valor_keeps_turn_recovery_inside_own_territory() {
         };
         let id = sim.game.units.insert(Unit {
             owner: actor,
-            kind: "warrior".into(),
+            kind: UnitKind::Warrior,
             plot,
             hp: 40,
             activity: c6_sim::model::UnitActivity::Idle,
@@ -286,7 +286,7 @@ fn native_conquest_awards_gold_for_earlier_era_units_after_combat() {
     }
     let attacker = sim.game.units.insert(Unit {
         owner: actor,
-        kind: "infantry".into(),
+        kind: UnitKind::Infantry,
         plot: from,
         hp: 100,
         movement: c6_sim::MovementPoints::from_whole(2),
@@ -295,7 +295,7 @@ fn native_conquest_awards_gold_for_earlier_era_units_after_combat() {
     });
     let victim = sim.game.units.insert(Unit {
         owner: opponent,
-        kind: "warrior".into(),
+        kind: UnitKind::Warrior,
         plot: to,
         hp: 1,
         ..Unit::default()

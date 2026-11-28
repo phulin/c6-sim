@@ -1,3 +1,4 @@
+use c6_sim::model::UnitKind;
 use c6_sim::model::ResourceKind;
 use c6_sim::model::DistrictKind;
 use c6_sim::model::GovernmentKind;
@@ -21,7 +22,7 @@ fn capture(sim: &mut Simulator, actor: PlayerId, city: CityId) -> UnitId {
     target.hp = 1;
     let plot = target.plot;
     let from = sim.game.board.neighbors(plot)[0];
-    let attacker = unit(sim, actor.0, "warrior", from);
+    let attacker = unit(sim, actor.0, UnitKind::Warrior, from);
     activate(sim, actor);
     sim.execute(
         actor,
@@ -145,7 +146,7 @@ fn nonmajor_city_combat_agrees_between_attack_and_move_to() {
                         && !direct.game.systems.npc.villages.contains(p)
                 })
                 .unwrap();
-            let attacker = unit(&mut direct, actor.0, "warrior", from);
+            let attacker = unit(&mut direct, actor.0, UnitKind::Warrior, from);
             activate(&mut direct, actor);
             let mut route = Simulator {
                 rules: direct.rules.clone(),
@@ -265,19 +266,19 @@ fn assert_city_capture_garrison_cleanup(attacker_kind: PlayerKind) {
                 && !sim.game.systems.npc.villages.contains(p)
         })
         .unwrap();
-    let attacker = unit(&mut sim, actor.0, "warrior", from);
-    let prophet = unit(&mut sim, defender.0, "great_prophet", first_plot);
+    let attacker = unit(&mut sim, actor.0, UnitKind::Warrior, from);
+    let prophet = unit(&mut sim, defender.0, UnitKind::GreatProphet, first_plot);
     sim.game.units.get_mut(prophet).unwrap().charges = 1;
     let retreat_city = sim.game.players.get(defender).unwrap().cities[1];
     let retreat_plot = sim.game.cities.get(retreat_city).unwrap().plot;
     sim.game.players.get_mut(defender).unwrap().capital = Some(city);
-    let religious = unit(&mut sim, defender.0, "apostle", first_plot);
-    let trader = unit(&mut sim, defender.0, "trader", first_plot);
-    let spy = unit(&mut sim, defender.0, "spy", first_plot);
-    let outsider = unit(&mut sim, third_party.0, "scout", first_plot);
-    let pillaged_guard = unit(&mut sim, defender.0, "warrior", pillaged_plot);
-    let campus_guard = unit(&mut sim, defender.0, "warrior", campus_plot);
-    let zero_hp_guard = unit(&mut sim, defender.0, "warrior", zero_hp_plot);
+    let religious = unit(&mut sim, defender.0, UnitKind::Apostle, first_plot);
+    let trader = unit(&mut sim, defender.0, UnitKind::Trader, first_plot);
+    let spy = unit(&mut sim, defender.0, UnitKind::Spy, first_plot);
+    let outsider = unit(&mut sim, third_party.0, UnitKind::Scout, first_plot);
+    let pillaged_guard = unit(&mut sim, defender.0, UnitKind::Warrior, pillaged_plot);
+    let campus_guard = unit(&mut sim, defender.0, UnitKind::Warrior, campus_plot);
+    let zero_hp_guard = unit(&mut sim, defender.0, UnitKind::Warrior, zero_hp_plot);
     sim.game.cities.get_mut(city).unwrap().hp = 1;
 
     let command = attack(attacker, AttackTarget::City(city), AttackMode::Melee);
@@ -288,7 +289,7 @@ fn assert_city_capture_garrison_cleanup(attacker_kind: PlayerKind) {
     let prophet_first = unit(
         &mut builder_entered_last,
         defender.0,
-        "great_prophet",
+        UnitKind::GreatProphet,
         city_plot,
     );
     builder_entered_last
@@ -311,12 +312,17 @@ fn assert_city_capture_garrison_cleanup(attacker_kind: PlayerKind) {
             activations: 0,
             charge_grants: Default::default(),
         });
-    let builder_last = unit(&mut builder_entered_last, defender.0, "builder", city_plot);
+    let builder_last = unit(
+        &mut builder_entered_last,
+        defender.0,
+        UnitKind::Builder,
+        city_plot,
+    );
     activate(&mut builder_entered_last, actor);
-    let builder = unit(&mut sim, defender.0, "builder", city_plot);
+    let builder = unit(&mut sim, defender.0, UnitKind::Builder, city_plot);
     sim.game.units.get_mut(builder).unwrap().charges = 2;
     sim.game.units.get_mut(builder).unwrap().hp = 74;
-    let guard = unit(&mut sim, defender.0, "warrior", city_plot);
+    let guard = unit(&mut sim, defender.0, UnitKind::Warrior, city_plot);
     activate(&mut sim, actor);
 
     let report = sim.execute(actor, command.clone()).unwrap();
@@ -347,7 +353,7 @@ fn assert_city_capture_garrison_cleanup(attacker_kind: PlayerKind) {
         .game
         .units
         .iter()
-        .find(|(_, unit)| unit.owner == actor && unit.kind == "builder")
+        .find(|(_, unit)| unit.owner == actor && unit.kind == UnitKind::Builder)
         .unwrap();
     assert_eq!(captured.plot, city_plot);
     assert_eq!((captured.hp, captured.charges), (74, 2));
@@ -874,7 +880,7 @@ fn stock_warrior_melee_matches_recorded_capture_and_keep_settlement() {
 
     // The recording created the Warrior on the approach plot and reduced the
     // city's health after declaring war.
-    let attacker = unit(&mut sim, america.0, "warrior", origin);
+    let attacker = unit(&mut sim, america.0, UnitKind::Warrior, origin);
     sim.game.cities.get_mut(city).unwrap().hp = 1;
     c6_sim::visibility::refresh_visibility(&sim.rules, &mut sim.game);
 

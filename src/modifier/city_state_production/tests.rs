@@ -137,7 +137,12 @@ fn city_state_production_credits_signed_q8_city_work_before_the_item_factor() {
     // before applying the item rate to its remaining 310 Q8.
     assert_eq!(city_rate(&sim), 310);
     assert_eq!(
-        credit_in_one_activation(&mut sim, owner, city, Production::Unit("slinger".into())),
+        credit_in_one_activation(
+            &mut sim,
+            owner,
+            city,
+            Production::Unit(UnitKind::Slinger.into())
+        ),
         930
     );
     assert_eq!(
@@ -152,10 +157,15 @@ fn city_state_production_credits_signed_q8_city_work_before_the_item_factor() {
     let plot = sim.game.cities.get(city).unwrap().plot;
     let combat_units = sim.game.players.get(owner).unwrap().units.len();
     for _ in combat_units..10 {
-        add_unit(&mut sim, owner, plot, "warrior");
+        add_unit(&mut sim, owner, plot, UnitKind::Warrior);
     }
     assert_eq!(
-        credit_in_one_activation(&mut sim, owner, city, Production::Unit("warrior".into())),
+        credit_in_one_activation(
+            &mut sim,
+            owner,
+            city,
+            Production::Unit(UnitKind::Warrior.into())
+        ),
         310
     );
 
@@ -187,13 +197,13 @@ fn city_state_production_credits_signed_q8_city_work_before_the_item_factor() {
     assert_eq!(city_rate(&sim), 0);
 }
 
-fn add_unit(sim: &mut Simulator, owner: PlayerId, plot: PlotId, kind: &str) -> UnitId {
+fn add_unit(sim: &mut Simulator, owner: PlayerId, plot: PlotId, kind: UnitKind) -> UnitId {
     lifecycle::insert_unit(
         &mut sim.game,
         Unit {
             owner,
             plot,
-            kind: kind.into(),
+            kind,
             hp: 100,
             ..Unit::default()
         },
@@ -203,7 +213,7 @@ fn add_unit(sim: &mut Simulator, owner: PlayerId, plot: PlotId, kind: &str) -> U
 #[test]
 fn city_state_military_production_counts_effective_combat_units_once_under_current_ownership() {
     let mut rules = Ruleset::stock();
-    for kind in ["slinger", "catapult", "scout"] {
+    for kind in [UnitKind::Slinger, UnitKind::Catapult, UnitKind::Scout] {
         rules.units.get_mut(kind).unwrap().melee = 0;
     }
     let (mut sim, owner, city) = fixture(rules);
@@ -211,7 +221,7 @@ fn city_state_military_production_counts_effective_combat_units_once_under_curre
     for unit in sim.game.players.get(owner).unwrap().units.clone() {
         lifecycle::remove_unit(&sim.rules, &mut sim.game, unit);
     }
-    let corps = add_unit(&mut sim, owner, plot, "warrior");
+    let corps = add_unit(&mut sim, owner, plot, UnitKind::Warrior);
     sim.game
         .systems
         .tactics
@@ -219,7 +229,7 @@ fn city_state_military_production_counts_effective_combat_units_once_under_curre
         .entry(corps)
         .or_default()
         .formation = 2;
-    let army = add_unit(&mut sim, owner, plot, "warrior");
+    let army = add_unit(&mut sim, owner, plot, UnitKind::Warrior);
     sim.game
         .systems
         .tactics
@@ -228,29 +238,35 @@ fn city_state_military_production_counts_effective_combat_units_once_under_curre
         .or_default()
         .formation = 3;
     for kind in [
-        "warrior", "warrior", "warrior", "warrior", "slinger", "catapult",
+        UnitKind::Warrior,
+        UnitKind::Warrior,
+        UnitKind::Warrior,
+        UnitKind::Warrior,
+        UnitKind::Slinger,
+        UnitKind::Catapult,
     ] {
         add_unit(&mut sim, owner, plot, kind);
     }
     lifecycle::insert_unplaced_unit(
         &mut sim.game,
         owner,
-        &UnitOrder::new("warrior", UnitFormation::ArmyOrArmada),
+        &UnitOrder::new(UnitKind::Warrior, UnitFormation::ArmyOrArmada),
     );
-    let scout = add_unit(&mut sim, owner, plot, "scout");
-    let ram = add_unit(&mut sim, owner, plot, "battering_ram");
+    let scout = add_unit(&mut sim, owner, plot, UnitKind::Scout);
+    let ram = add_unit(&mut sim, owner, plot, UnitKind::BatteringRam);
     sim.game.units.get_mut(ram).unwrap().embarked = true;
-    add_unit(&mut sim, owner, plot, "apostle");
-    add_unit(&mut sim, owner, plot, "settler");
+    add_unit(&mut sim, owner, plot, UnitKind::Apostle);
+    add_unit(&mut sim, owner, plot, UnitKind::Settler);
 
     let quote =
         |sim: &Simulator, unit| unit_production_rate(&sim.rules, &sim.game, city, unit, 150);
-    assert_eq!(quote(&sim, "warrior"), 450);
-    assert_eq!(quote(&sim, "battering_ram"), 450);
-    assert_eq!(quote(&sim, "builder"), 450);
-    assert_eq!(quote(&sim, "settler"), 150);
-    assert_eq!(quote(&sim, "apostle"), 150);
-    let rate = unit_production_breakdown(&sim.rules, &sim.game, city, "warrior", 150).unwrap();
+    assert_eq!(quote(&sim, UnitKind::Warrior), 450);
+    assert_eq!(quote(&sim, UnitKind::BatteringRam), 450);
+    assert_eq!(quote(&sim, UnitKind::Builder), 450);
+    assert_eq!(quote(&sim, UnitKind::Settler), 150);
+    assert_eq!(quote(&sim, UnitKind::Apostle), 150);
+    let rate =
+        unit_production_breakdown(&sim.rules, &sim.game, city, UnitKind::Warrior, 150).unwrap();
     assert_eq!(
         rate.contributions[0].source,
         ProductionRuleSource::CityStateLeader
@@ -258,9 +274,9 @@ fn city_state_military_production_counts_effective_combat_units_once_under_curre
 
     // A zero-strength land unit can count when it uses Ancient era embarked defense.
     sim.game.units.get_mut(scout).unwrap().embarked = true;
-    assert_eq!(quote(&sim, "warrior"), 150);
-    assert_eq!(quote(&sim, "battering_ram"), 150);
-    assert_eq!(quote(&sim, "builder"), 450);
+    assert_eq!(quote(&sim, UnitKind::Warrior), 150);
+    assert_eq!(quote(&sim, UnitKind::BatteringRam), 150);
+    assert_eq!(quote(&sim, UnitKind::Builder), 450);
 
     // Delayed-death records retain the old unit and its strengths.
     lifecycle::remove_unit_with_delayed_owner_slot(&sim.rules, &mut sim.game, scout);
@@ -270,13 +286,13 @@ fn city_state_military_production_counts_effective_combat_units_once_under_curre
             .owner_roster(owner)
             .any(|(unit, record)| unit == scout && record.held().is_some())
     );
-    assert_eq!(quote(&sim, "warrior"), 450);
+    assert_eq!(quote(&sim, UnitKind::Warrior), 450);
 
-    let levied = add_unit(&mut sim, owner, plot, "warrior");
-    assert_eq!(quote(&sim, "warrior"), 150);
+    let levied = add_unit(&mut sim, owner, plot, UnitKind::Warrior);
+    assert_eq!(quote(&sim, UnitKind::Warrior), 150);
     let major = sim.game.active_player;
     lifecycle::transfer_unit(&sim.rules, &mut sim.game, levied, major, UnitTransfer::Levy).unwrap();
-    assert_eq!(quote(&sim, "warrior"), 450);
+    assert_eq!(quote(&sim, UnitKind::Warrior), 450);
 }
 
 #[test]
@@ -382,7 +398,7 @@ fn city_state_production_selects_exact_buildings_districts_and_repairs() {
 fn default_city_state_production_is_scoped_to_city_states() {
     let (mut sim, owner, city) = fixture(Ruleset::stock());
     assert_eq!(
-        unit_production_rate(&sim.rules, &sim.game, city, "builder", 150),
+        unit_production_rate(&sim.rules, &sim.game, city, UnitKind::Builder, 150),
         450
     );
     sim.game.cities.get_mut(city).unwrap().production =
@@ -398,7 +414,7 @@ fn default_city_state_production_is_scoped_to_city_states() {
     ] {
         sim.game.players.get_mut(owner).unwrap().kind = kind;
         assert_eq!(
-            unit_production_rate(&sim.rules, &sim.game, city, "builder", 150),
+            unit_production_rate(&sim.rules, &sim.game, city, UnitKind::Builder, 150),
             150
         );
         assert_eq!(

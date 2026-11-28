@@ -419,6 +419,7 @@ fn drift_land(land: &mut [bool], width: usize, height: usize, banks: &[RiftBanks
 
 #[cfg(test)]
 mod tests {
+    use crate::model::UnitKind;
     use super::*;
     use crate::{
         geography::{WonderId, WonderInstance, natural_wonder_at},
@@ -842,7 +843,7 @@ mod tests {
         assert_eq!(
             game.units
                 .iter()
-                .filter(|(_, unit)| unit.kind == "settler")
+                .filter(|(_, unit)| unit.kind == UnitKind::Settler)
                 .count(),
             8
         );

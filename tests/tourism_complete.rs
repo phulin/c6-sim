@@ -571,7 +571,7 @@ fn end_park_fixture_activation(sim: &mut c6_sim::Simulator) {
                 &sim.rules,
                 &mut sim.game,
                 city,
-                Production::Unit("warrior".into()),
+                Production::Unit(UnitKind::Warrior.into()),
             )
             .unwrap();
         }

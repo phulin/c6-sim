@@ -6,7 +6,7 @@ use crate::research::{
     membership::{CivicId, TechnologyId},
 };
 use crate::{
-    model::{Game, Key, PlayerKind},
+    model::{Game, PlayerKind},
     research::ResearchKind,
     rules::{ResourceClass, Ruleset, UnitClass},
 };
@@ -49,7 +49,7 @@ pub enum Reward {
     Envoy,
     Favor(i32),
     GovernorTitle,
-    Unit { id: UnitId, kind: Key },
+    Unit { id: UnitId, kind: UnitKind },
     Heal { unit: UnitId },
     Experience { unit: UnitId, amount: u32 },
     Resource { kind: ResourceKind, amount: i32 },
@@ -62,7 +62,7 @@ enum Grant {
     Boost { kind: ResearchKind, count: usize },
     Technology,
     Relic { preferred_city: CityId },
-    Unit { kind: Key, plot: PlotId },
+    Unit { kind: UnitKind, plot: PlotId },
     Experience { unit: UnitId, amount: u32 },
 }
 
@@ -141,15 +141,21 @@ fn free_technologies(rules: &Ruleset, game: &Game, actor: PlayerId) -> Vec<Resea
         .collect()
 }
 
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum UnitRewardKind {
+    Exact(UnitKind),
+    Recon,
+}
+
 fn reward_unit(
     rules: &Ruleset,
     game: &Game,
     actor: PlayerId,
     cities: &[CityId],
-    family: &str,
+    family: UnitRewardKind,
 ) -> Option<Grant> {
     let p = game.players.get(actor)?;
-    if family == "trader"
+    if family == UnitRewardKind::Exact(UnitKind::Trader)
         && crate::query::owned_trader_count(rules, game, actor)
             >= crate::query::trade_capacity(rules, game, actor)
     {
@@ -159,10 +165,9 @@ fn reward_unit(
         .units
         .iter()
         .filter(|(key, d)| {
-            (if family == "recon" {
-                d.class == UnitClass::Recon
-            } else {
-                key.as_str() == family
+            (match family {
+                UnitRewardKind::Exact(kind) => *key == kind,
+                UnitRewardKind::Recon => d.class == UnitClass::Recon,
             }) && !rules.unique_content.items.contains_key(*key)
                 && d.requirements
                     .technology
@@ -237,13 +242,25 @@ fn eligible_rewards(
                     city: population_city,
                 }),
             );
-            if let Some(grant) = reward_unit(rules, game, actor, &cities, "builder") {
+            if let Some(grant) = reward_unit(
+                rules,
+                game,
+                actor,
+                &cities,
+                UnitRewardKind::Exact(UnitKind::Builder),
+            ) {
                 add(Survivors, 35, 0, grant);
             }
-            if let Some(grant) = reward_unit(rules, game, actor, &cities, "trader") {
+            if let Some(grant) = reward_unit(
+                rules,
+                game,
+                actor,
+                &cities,
+                UnitRewardKind::Exact(UnitKind::Trader),
+            ) {
                 add(Survivors, 25, 15, grant);
             }
-            if let Some(grant) = reward_unit(rules, game, actor, &cities, "recon") {
+            if let Some(grant) = reward_unit(rules, game, actor, &cities, UnitRewardKind::Recon) {
                 add(Military, 35, 0, grant);
             }
         }
@@ -269,7 +286,7 @@ fn eligible_rewards(
     add(Diplomacy, 45, 30, Fixed(Reward::Favor(20)));
     if let Some(unit) = visitor {
         let u = game.units.get(unit).expect("validated reward unit");
-        if rules.units.get(u.kind.as_str()).is_some_and(|d| {
+        if rules.units.get(u.kind).is_some_and(|d| {
             d.melee > 0
                 && !matches!(
                     d.class,
@@ -428,8 +445,8 @@ fn apply(rules: &Ruleset, game: &mut Game, actor: PlayerId, grant: Grant) -> Rew
             Reward::Relic
         }
         Grant::Unit { kind, plot } => {
-            crate::formation_production::pricing::record_city_unit(rules, game, actor, &kind);
-            let id = crate::engine::create_unit(rules, game, actor, &kind, plot);
+            crate::formation_production::pricing::record_city_unit(rules, game, actor, kind);
+            let id = crate::engine::create_unit(rules, game, actor, kind, plot);
             Reward::Unit { id, kind }
         }
     }
@@ -555,7 +572,7 @@ mod tests {
         });
         let visitor = game.units.insert(crate::model::Unit {
             owner: actor,
-            kind: "warrior".into(),
+            kind: UnitKind::Warrior,
             plot: visitor_plot,
             hp: 50,
             ..Default::default()
@@ -579,7 +596,7 @@ mod tests {
                 (40, Grant::Fixed(Reward::Population { city })),
                 (35, Grant::Unit { kind: builder, .. }),
                 (25, Grant::Unit { kind: trader, .. }),
-            ] if *city == visitor_city && builder == "builder" && trader == "trader"
+            ] if *city == visitor_city && *builder == UnitKind::Builder && *trader == UnitKind::Trader
         ));
         let military = &visited[&Military];
         assert!(matches!(
@@ -588,7 +605,7 @@ mod tests {
                 (35, Grant::Unit { kind: scout, .. }),
                 (20, Grant::Experience { unit: xp_unit, .. }),
                 (25, Grant::Fixed(Reward::Heal { unit: heal_unit })),
-            ] if scout == "scout" && *xp_unit == visitor && *heal_unit == visitor
+            ] if *scout == UnitKind::Scout && *xp_unit == visitor && *heal_unit == visitor
         ));
     }
 

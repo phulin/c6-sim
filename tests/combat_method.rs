@@ -50,10 +50,10 @@ fn fixture() -> (Ruleset, Game) {
     game.diplomacy.relation_mut(PlayerId(0), PlayerId(1)).at_war = true;
     (rules, game)
 }
-fn unit(rules: &Ruleset, game: &mut Game, owner: u32, kind: &str, plot: PlotId) -> UnitId {
+fn unit(rules: &Ruleset, game: &mut Game, owner: u32, kind: UnitKind, plot: PlotId) -> UnitId {
     let id = game.units.insert(Unit {
         owner: PlayerId(owner),
-        kind: kind.into(),
+        kind,
         plot,
         hp: 100,
         movement: c6_sim::MovementPoints::from_whole(rules.units[kind].movement),
@@ -93,11 +93,11 @@ fn ranged_defense_depends_on_method_not_attacker_class() {
     let to = game.board.neighbors(PlotId(0))[0];
     // Deliberately retain a siege-class opponent throughout: the encounter
     // method, rather than that class, controls ranged-defense promotions.
-    let enemy = unit(&rules, &mut game, 0, "catapult", PlotId(0));
+    let enemy = unit(&rules, &mut game, 0, UnitKind::Catapult, PlotId(0));
     for (kind, promotion, bonus) in [
-        ("warrior", PromotionId::Tortoise, 10),
-        ("heavy_chariot", PromotionId::Barding, 7),
-        ("galley", PromotionId::ReinforcedHull, 10),
+        (UnitKind::Warrior, PromotionId::Tortoise, 10),
+        (UnitKind::HeavyChariot, PromotionId::Barding, 7),
+        (UnitKind::Galley, PromotionId::ReinforcedHull, 10),
     ] {
         let defender = unit(&rules, &mut game, 1, kind, to);
         game.units
@@ -154,7 +154,7 @@ fn ranged_defense_depends_on_method_not_attacker_class() {
 #[test]
 fn city_attack_method_and_target_city_are_distinct() {
     let (rules, mut game) = fixture();
-    let id = unit(&rules, &mut game, 0, "archer", PlotId(0));
+    let id = unit(&rules, &mut game, 0, UnitKind::Archer, PlotId(0));
     game.units
         .get_mut(id)
         .unwrap()
@@ -181,7 +181,7 @@ fn city_attack_method_and_target_city_are_distinct() {
         ),
         10
     );
-    let enemy = unit(&rules, &mut game, 1, "archer", PlotId(1));
+    let enemy = unit(&rules, &mut game, 1, UnitKind::Archer, PlotId(1));
     game.units.get_mut(id).unwrap().promotions.clear();
     game.units
         .get_mut(id)
@@ -206,12 +206,12 @@ fn city_attack_method_and_target_city_are_distinct() {
 #[test]
 fn normal_unit_orders_distinguish_ranged_bombard_and_naval_ranged() {
     for (attacker_kind, defender_kind, promotion, protects, naval) in [
-        ("archer", "warrior", PromotionId::Tortoise, true, false),
-        ("catapult", "warrior", PromotionId::Tortoise, false, false),
-        ("warrior", "warrior", PromotionId::Tortoise, false, false),
+        (UnitKind::Archer, UnitKind::Warrior, PromotionId::Tortoise, true, false),
+        (UnitKind::Catapult, UnitKind::Warrior, PromotionId::Tortoise, false, false),
+        (UnitKind::Warrior, UnitKind::Warrior, PromotionId::Tortoise, false, false),
         (
-            "quadrireme",
-            "galley",
+            UnitKind::Quadrireme,
+            UnitKind::Galley,
             PromotionId::ReinforcedHull,
             true,
             true,
@@ -272,17 +272,41 @@ fn normal_unit_orders_distinguish_ranged_bombard_and_naval_ranged() {
 #[test]
 fn land_ranged_attacks_apply_the_naval_strength_penalty() {
     for (attacker_kind, defender_kind, target_terrain, embarked, damage) in [
-        ("archer", "galley", Terrain::Coast, false, 13),
-        ("archer", "warrior", Terrain::Grassland, false, 25),
-        ("archer", "warrior", Terrain::Coast, true, 81),
-        ("quadrireme", "galley", Terrain::Coast, false, 25),
+        (
+            UnitKind::Archer,
+            UnitKind::Galley,
+            Terrain::Coast,
+            false,
+            13,
+        ),
+        (
+            UnitKind::Archer,
+            UnitKind::Warrior,
+            Terrain::Grassland,
+            false,
+            25,
+        ),
+        (
+            UnitKind::Archer,
+            UnitKind::Warrior,
+            Terrain::Coast,
+            true,
+            81,
+        ),
+        (
+            UnitKind::Quadrireme,
+            UnitKind::Galley,
+            Terrain::Coast,
+            false,
+            25,
+        ),
     ] {
         let (mut rules, mut game) = fixture();
         let actor = PlayerId(0);
         let from = PlotId(0);
         let to = game.board.neighbors(from)[0];
         game.board.get_mut(to).unwrap().terrain = target_terrain;
-        if attacker_kind == "quadrireme" {
+        if attacker_kind == UnitKind::Quadrireme {
             game.board.get_mut(from).unwrap().terrain = Terrain::Coast;
         }
         game.rng.gameplay.state = 4640;
@@ -316,17 +340,17 @@ fn land_ranged_attacks_apply_the_naval_strength_penalty() {
 #[test]
 fn siege_bombard_strength_penalty_applies_to_land_units() {
     for (kind, terrain, damage) in [
-        ("warrior", Terrain::Grassland, 23),
-        ("galley", Terrain::Coast, 45),
+        (UnitKind::Warrior, Terrain::Grassland, 23),
+        (UnitKind::Galley, Terrain::Coast, 45),
     ] {
         let (mut rules, mut game) = fixture();
         let from = PlotId(0);
         let to = game.board.neighbors(from)[0];
         game.board.get_mut(to).unwrap().terrain = terrain;
         game.rng.gameplay.state = 4640;
-        rules.units.get_mut("catapult").unwrap().bombard = 55;
+        rules.units.get_mut(UnitKind::Catapult).unwrap().bombard = 55;
         rules.units.get_mut(kind).unwrap().melee = 40;
-        let attacker = unit(&rules, &mut game, 0, "catapult", from);
+        let attacker = unit(&rules, &mut game, 0, UnitKind::Catapult, from);
         let defender = unit(&rules, &mut game, 1, kind, to);
         let mut sim = Simulator {
             rules: Arc::new(rules),
@@ -385,9 +409,9 @@ fn siege_bombard_uses_full_strength_against_city_and_encampment() {
             (AttackTarget::City(city), FortifiedSiteId::City(city))
         };
         // The empire's melee baseline gives both sites 40 Combat Strength on defense.
-        rules.units.get_mut("catapult").unwrap().bombard = 40;
+        rules.units.get_mut(UnitKind::Catapult).unwrap().bombard = 40;
         game.rng.gameplay.state = 4640;
-        let attacker = unit(&rules, &mut game, 0, "catapult", from);
+        let attacker = unit(&rules, &mut game, 0, UnitKind::Catapult, from);
         let mut sim = Simulator {
             rules: Arc::new(rules),
             game,
@@ -414,10 +438,10 @@ fn siege_unit_defends_against_melee_at_full_strength() {
     let to = game.board.neighbors(from)[0];
     game.board.set_river(from, to, false);
     game.rng.gameplay.state = 4640;
-    rules.units.get_mut("catapult").unwrap().melee = 40;
-    rules.units.get_mut("warrior").unwrap().melee = 40;
-    let attacker = unit(&rules, &mut game, 0, "warrior", from);
-    let defender = unit(&rules, &mut game, 1, "catapult", to);
+    rules.units.get_mut(UnitKind::Catapult).unwrap().melee = 40;
+    rules.units.get_mut(UnitKind::Warrior).unwrap().melee = 40;
+    let attacker = unit(&rules, &mut game, 0, UnitKind::Warrior, from);
+    let defender = unit(&rules, &mut game, 1, UnitKind::Catapult, to);
     let mut sim = Simulator {
         rules: Arc::new(rules),
         game,
@@ -438,8 +462,8 @@ fn siege_unit_defends_against_melee_at_full_strength() {
 #[test]
 fn city_fire_applies_ranged_and_city_specific_defenses() {
     for (kind, promotion) in [
-        ("warrior", PromotionId::Tortoise),
-        ("archer", PromotionId::Emplacement),
+        (UnitKind::Warrior, PromotionId::Tortoise),
+        (UnitKind::Archer, PromotionId::Emplacement),
     ] {
         let (rules, mut game) = fixture();
         let to = game.board.neighbors(PlotId(0))[0];
@@ -473,8 +497,8 @@ fn emergency_unit_strength_does_not_apply_to_city_encounters() {
     use c6_sim::congress::{ArmedKind, ArmedResult, Competition, EmergencyKind};
     let (rules, mut game) = fixture();
     let to = game.board.neighbors(PlotId(0))[0];
-    let attacker = unit(&rules, &mut game, 0, "warrior", PlotId(0));
-    let defender = unit(&rules, &mut game, 1, "warrior", to);
+    let attacker = unit(&rules, &mut game, 0, UnitKind::Warrior, PlotId(0));
+    let defender = unit(&rules, &mut game, 1, UnitKind::Warrior, to);
     let target_city = city(&mut game, 1, to);
     game.systems.congress.competitions.push(Competition {
         kind: EmergencyKind::Military {

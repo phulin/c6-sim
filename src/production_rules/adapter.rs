@@ -17,7 +17,7 @@ pub fn unit_production_rate(
     rules: &Ruleset,
     game: &Game,
     city: CityId,
-    key: &str,
+    key: UnitKind,
     base: i32,
 ) -> i32 {
     unit_order_production_rate(rules, game, city, &UnitOrder::from(key), base)
@@ -29,7 +29,7 @@ pub fn unit_production_breakdown(
     rules: &Ruleset,
     game: &Game,
     city: CityId,
-    key: &str,
+    key: UnitKind,
     base: i32,
 ) -> Option<ProductionRate> {
     unit_order_production_breakdown(rules, game, city, &UnitOrder::from(key), base)
@@ -42,7 +42,7 @@ pub fn unit_order_production_rate(
     order: &UnitOrder,
     base: i32,
 ) -> i32 {
-    unit_production_total(rules, game, city, order.as_str(), order.formation, None)
+    unit_production_total(rules, game, city, order.kind, order.formation, None)
         .map_or(0, |total| rate(rules, &total).quote(base))
 }
 
@@ -52,7 +52,7 @@ pub(crate) fn unit_order_production_percent(
     city: CityId,
     order: &UnitOrder,
 ) -> Option<i64> {
-    unit_production_total(rules, game, city, order.as_str(), order.formation, None)
+    unit_production_total(rules, game, city, order.kind, order.formation, None)
         .map(|total| total.percent)
 }
 
@@ -62,7 +62,7 @@ pub(crate) fn unit_order_stock_factor(
     city: CityId,
     order: &UnitOrder,
 ) -> Option<i64> {
-    unit_production_total(rules, game, city, order.as_str(), order.formation, None)
+    unit_production_total(rules, game, city, order.kind, order.formation, None)
         .map(|total| total.stock_factor())
 }
 
@@ -82,7 +82,7 @@ pub fn unit_order_production_breakdown(
         rules,
         game,
         city,
-        order.as_str(),
+        order.kind,
         order.formation,
         Some(&mut contributions),
     )?;
@@ -95,7 +95,7 @@ fn unit_production_total(
     rules: &Ruleset,
     game: &Game,
     city: CityId,
-    key: &str,
+    key: UnitKind,
     formation: UnitFormation,
     contributions: Option<&mut Vec<ProductionContribution>>,
 ) -> Option<RateTotal> {
@@ -358,7 +358,7 @@ fn fewer_than_ten_combat_units(rules: &Ruleset, game: &Game, owner: PlayerId) ->
         .owner_roster(owner)
         .map(|(_, unit)| unit)
         .filter(|unit| {
-            let Some(definition) = rules.units.get_kind(unit.kind()) else {
+            let Some(definition) = rules.units.get(*unit.kind()) else {
                 return false;
             };
             let melee = match unit {
@@ -369,7 +369,7 @@ fn fewer_than_ten_combat_units(rules: &Ruleset, game: &Game, owner: PlayerId) ->
                     if definition.class == UnitClass::Religious {
                         0
                     } else {
-                        crate::diplomacy::live_unit_melee(game, &unit.kind, owner, definition.melee)
+                        crate::diplomacy::live_unit_melee(game, unit.kind, owner, definition.melee)
                     }
                 }
                 _ => return false,

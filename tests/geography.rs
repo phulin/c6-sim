@@ -86,11 +86,11 @@ fn put(g: &mut Game, k: NaturalWonder) -> WonderId {
     }
     place_wonder(g, k, ts).unwrap()
 }
-fn unit(g: &mut Game, p: PlayerId, kind: &str, coords: (i32, i32)) -> UnitId {
+fn unit(g: &mut Game, p: PlayerId, kind: UnitKind, coords: (i32, i32)) -> UnitId {
     let plot = at(g, coords.0, coords.1);
     let id = g.units.insert(Unit {
         owner: p,
-        kind: kind.into(),
+        kind,
         plot,
         hp: 50,
         movement: c6_sim::MovementPoints::from_whole(2),
@@ -105,7 +105,7 @@ fn unit(g: &mut Game, p: PlayerId, kind: &str, coords: (i32, i32)) -> UnitId {
 fn discover_instances_once_not_tiles_and_record_foreign_continents() {
     let (r, mut g, p) = fixture();
     let id = put(&mut g, NaturalWonder::ChocolateHills);
-    let scout = unit(&mut g, p, "scout", (2, 3));
+    let scout = unit(&mut g, p, UnitKind::Scout, (2, 3));
     let home = at(&g, 2, 3);
     let foreign = at(&g, 1, 3);
     g.systems
@@ -162,11 +162,11 @@ fn lysefjord_grants_one_next_promotion_per_ship_type() {
     let tile = game.board.get_mut(outside).unwrap();
     tile.terrain = Terrain::Coast;
     tile.owner = Some(actor);
-    let mut ship = unit(&mut game, actor, "galley", (1, 3));
+    let mut ship = unit(&mut game, actor, UnitKind::Galley, (1, 3));
     // Keep the unfounded player alive while the visiting Galley is replaced.
     let reserve = at(&game, 5, 10);
     game.board.get_mut(reserve).unwrap().terrain = Terrain::Coast;
-    unit(&mut game, actor, "galley", (5, 10));
+    unit(&mut game, actor, UnitKind::Galley, (5, 10));
     game.units.get_mut(ship).unwrap().experience = 15;
     let player = game.players.get_mut(actor).unwrap();
     player.technologies.insert(TechnologyId::Cartography);
@@ -218,7 +218,7 @@ fn lysefjord_grants_one_next_promotion_per_ship_type() {
         if level == 1 {
             sail_to(&mut sim, ship, outside);
             ship = upgrade_replacement::upgrade(&mut sim, actor, ship);
-            assert_eq!(sim.game.units.get(ship).unwrap().kind, "caravel");
+            assert_eq!(sim.game.units.get(ship).unwrap().kind, UnitKind::Caravel);
         }
     }
 }
@@ -255,8 +255,8 @@ fn adjacent_harbor_grants_lysefjord_promotion_at_alternate_deployment() {
     let coast = at(&game, 5, 4);
     game.board.get_mut(coast).unwrap().terrain = Terrain::Coast;
     assert!(!is_lake(&game, visit));
-    let settler = unit(&mut game, actor, "settler", (4, 5));
-    let blocker = unit(&mut game, actor, "galley", (3, 5));
+    let settler = unit(&mut game, actor, UnitKind::Settler, (4, 5));
+    let blocker = unit(&mut game, actor, UnitKind::Galley, (3, 5));
     let mut sim = Simulator {
         rules: Arc::new(rules),
         game,
@@ -292,7 +292,7 @@ fn adjacent_harbor_grants_lysefjord_promotion_at_alternate_deployment() {
         actor,
         Command::Purchase {
             city,
-            item: Production::Unit("galley".into()),
+            item: Production::Unit(UnitKind::Galley.into()),
             currency: Currency::Gold,
         },
     )
@@ -301,7 +301,7 @@ fn adjacent_harbor_grants_lysefjord_promotion_at_alternate_deployment() {
         .game
         .units
         .iter()
-        .find(|(id, u)| *id != blocker && u.kind == "galley")
+        .find(|(id, u)| *id != blocker && u.kind == UnitKind::Galley)
         .unwrap();
     assert_eq!(unit.plot, deployment);
     assert_eq!(tactics::free_promotion_count(&sim.game, ship), 1);
@@ -380,8 +380,8 @@ fn sight_refresh_can_reveal_a_plot_blocked_for_another_source() {
     let woods = at(&g, 2, 4);
     let behind_woods = at(&g, 3, 4);
     g.board.get_mut(woods).unwrap().feature = Some(Feature::Woods);
-    unit(&mut g, p, "warrior", (1, 4));
-    let sentry = unit(&mut g, p, "scout", (1, 4));
+    unit(&mut g, p, UnitKind::Warrior, (1, 4));
+    let sentry = unit(&mut g, p, UnitKind::Scout, (1, 4));
     g.units
         .get_mut(sentry)
         .unwrap()
@@ -408,7 +408,7 @@ fn sight_refresh_preserves_first_wonder_on_a_wrapped_ray() {
     let source = at(&game, -2, 4);
     let middle = at(&game, 9, 4);
     let target = at(&game, 8, 4);
-    unit(&mut game, player, "warrior", (-2, 4));
+    unit(&mut game, player, UnitKind::Warrior, (-2, 4));
     let wonders = &mut game.systems.geography.wonders;
     wonders.insert(
         WonderId(2),
@@ -436,7 +436,7 @@ fn sight_refresh_preserves_first_wonder_on_a_wrapped_ray() {
 #[test]
 fn scout_sight_respects_range_and_repeatability_on_narrow_and_wide_boards() {
     let (rules, mut game, player) = fixture();
-    let range = rules.units["scout"].sight;
+    let range = rules.units[UnitKind::Scout].sight;
     for (width, wrap_x) in [(1, true), (4, true), (5, true), (12, true), (12, false)] {
         game.board = Board::new(width, 6, wrap_x, Plot::default());
         game.systems.geography = Default::default();
@@ -446,7 +446,7 @@ fn scout_sight_respects_range_and_repeatability_on_narrow_and_wide_boards() {
             tile.hills = index % 5 == 3;
             tile.feature = (index % 3 == 2).then_some(Feature::Woods);
         }
-        let observer = unit(&mut game, player, "scout", (0, 1));
+        let observer = unit(&mut game, player, UnitKind::Scout, (0, 1));
         let source = game.units.get(observer).unwrap().plot;
         for sentry in [false, true] {
             if sentry {
@@ -522,7 +522,7 @@ fn live_barbarian_outposts_reduce_adjacent_appeal_until_cleared() {
     game.board.get_mut(mountain).unwrap().terrain = Terrain::Mountain;
     game.board.get_mut(camp).unwrap().feature = Some(Feature::Woods);
     game.board.get_mut(recipient).unwrap().owner = Some(actor);
-    let warrior = unit(&mut game, actor, "warrior", (5, 3));
+    let warrior = unit(&mut game, actor, UnitKind::Warrior, (5, 3));
 
     assert_eq!(appeal_value(&game, recipient), 1);
     place_camp(&mut game, camp).unwrap();
@@ -940,7 +940,7 @@ fn astrology_and_foreign_trade_require_real_discovery_and_ocean_start_learns_fir
             .insert(id, format!("{}", id.0));
     }
     let ocean = at(&g, 1, 3);
-    unit(&mut g, p, "scout", (1, 3));
+    unit(&mut g, p, UnitKind::Scout, (1, 3));
     assert!(
         g.board
             .get(ocean)

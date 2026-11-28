@@ -1,4 +1,5 @@
 //! Initial conditions for later-era starts. See `docs/getting-started.md#start-era`.
+use crate::model::UnitKind;
 use super::GameSpeed;
 use crate::model::BuildingKind;
 use crate::model::DistrictKind;
@@ -134,7 +135,7 @@ impl StartEra {
         self.era() as u8 <= wonder_era as u8 + 1
     }
 
-    pub(super) fn starting_roster(self) -> &'static [(&'static str, u32)] {
+    pub(super) fn starting_roster(self) -> &'static [(UnitKind, u32)] {
         self.profile().units
     }
 
@@ -147,10 +148,10 @@ impl StartEra {
                 faith: 10,
                 envoys: 1,
                 units: &[
-                    ("settler", 1),
-                    ("scout", 1),
-                    ("spearman", 1),
-                    ("builder", 1),
+                    (UnitKind::Settler, 1),
+                    (UnitKind::Scout, 1),
+                    (UnitKind::Spearman, 1),
+                    (UnitKind::Builder, 1),
                 ],
                 tech_boosts: &[
                     TechnologyId::CelestialNavigation,
@@ -168,7 +169,11 @@ impl StartEra {
                 faith: 20,
                 envoys: 3,
                 governor_titles: 4,
-                units: &[("settler", 2), ("scout", 1), ("archer", 1)],
+                units: &[
+                    (UnitKind::Settler, 2),
+                    (UnitKind::Scout, 1),
+                    (UnitKind::Archer, 1),
+                ],
                 traders: 1,
                 tech_boosts: &[
                     TechnologyId::MilitaryTactics,
@@ -186,8 +191,12 @@ impl StartEra {
                 faith: 20,
                 envoys: 5,
                 governor_titles: 4,
-                units: &[("settler", 2), ("skirmisher", 2), ("crossbowman", 1)],
-                founded_unit: Some("pikeman"),
+                units: &[
+                    (UnitKind::Settler, 2),
+                    (UnitKind::Skirmisher, 2),
+                    (UnitKind::Crossbowman, 1),
+                ],
+                founded_unit: Some(UnitKind::Pikeman),
                 traders: 1,
                 tech_boosts: &[
                     TechnologyId::Cartography,
@@ -211,8 +220,12 @@ impl StartEra {
                 envoys: 5,
                 governor_titles: 4,
                 diplomatic_points: 4,
-                units: &[("settler", 2), ("skirmisher", 2), ("crossbowman", 2)],
-                founded_unit: Some("pikeman"),
+                units: &[
+                    (UnitKind::Settler, 2),
+                    (UnitKind::Skirmisher, 2),
+                    (UnitKind::Crossbowman, 2),
+                ],
+                founded_unit: Some(UnitKind::Pikeman),
                 traders: 1,
                 tech_boosts: &[
                     TechnologyId::ScientificTheory,
@@ -231,8 +244,12 @@ impl StartEra {
                 envoys: 13,
                 governor_titles: 4,
                 diplomatic_points: 6,
-                units: &[("settler", 3), ("ranger", 3), ("field_cannon", 2)],
-                founded_unit: Some("pikeman"),
+                units: &[
+                    (UnitKind::Settler, 3),
+                    (UnitKind::Ranger, 3),
+                    (UnitKind::FieldCannon, 2),
+                ],
+                founded_unit: Some(UnitKind::Pikeman),
                 traders: 2,
                 tech_boosts: &[
                     TechnologyId::Flight,
@@ -251,8 +268,12 @@ impl StartEra {
                 envoys: 16,
                 governor_titles: 4,
                 diplomatic_points: 10,
-                units: &[("settler", 3), ("ranger", 3), ("field_cannon", 3)],
-                founded_unit: Some("anti_tank_crew"),
+                units: &[
+                    (UnitKind::Settler, 3),
+                    (UnitKind::Ranger, 3),
+                    (UnitKind::FieldCannon, 3),
+                ],
+                founded_unit: Some(UnitKind::AntiTankCrew),
                 traders: 2,
                 tech_boosts: &[
                     TechnologyId::CombinedArms,
@@ -270,8 +291,12 @@ impl StartEra {
                 envoys: 19,
                 governor_titles: 4,
                 diplomatic_points: 14,
-                units: &[("settler", 4), ("ranger", 3), ("machine_gun", 3)],
-                founded_unit: Some("anti_tank_crew"),
+                units: &[
+                    (UnitKind::Settler, 4),
+                    (UnitKind::Ranger, 3),
+                    (UnitKind::MachineGun, 3),
+                ],
+                founded_unit: Some(UnitKind::AntiTankCrew),
                 traders: 2,
                 tech_boosts: &[TechnologyId::GuidanceSystems],
                 civic_boosts: &[],
@@ -325,8 +350,8 @@ struct Profile {
     envoys: u32,
     governor_titles: u32,
     diplomatic_points: u32,
-    units: &'static [(&'static str, u32)],
-    founded_unit: Option<&'static str>,
+    units: &'static [(UnitKind, u32)],
+    founded_unit: Option<UnitKind>,
     traders: u32,
     tech_boosts: &'static [TechnologyId],
     civic_boosts: &'static [CivicId],
@@ -439,9 +464,9 @@ pub(super) fn initialize_major(
     }
     if profile.traders > 0 {
         for key in [
-            "builder",
-            "trader",
-            profile.founded_unit.unwrap_or("spearman"),
+            UnitKind::Builder,
+            UnitKind::Trader,
+            profile.founded_unit.unwrap_or(UnitKind::Spearman),
         ] {
             resolve_roster_unit(rules, game.players.get(actor).unwrap(), key)?;
         }
@@ -490,8 +515,8 @@ pub(super) fn prepare_boost(
 pub(super) fn resolve_roster_unit<'a>(
     rules: &'a Ruleset,
     player: &Player,
-    base: &'a str,
-) -> Result<(&'a str, &'a crate::rules::UnitDef), String> {
+    base: UnitKind,
+) -> Result<(UnitKind, &'a crate::rules::UnitDef), String> {
     let key = civilization::replacement_for(rules, player, ContentKind::Unit, base);
     let def = rules
         .units
@@ -506,7 +531,7 @@ pub(super) fn starting_warrior_plot(rules: &Ruleset, game: &Game, id: UnitId) ->
     let origin = warrior.plot;
     let owner = warrior.owner;
     let player = game.players.get(owner).unwrap();
-    let definition = rules.units.get_kind(&warrior.kind).unwrap();
+    let definition = rules.units.get(warrior.kind).unwrap();
     // Initial placement supplies sight before the first decision is published.
     let initial_sight: Vec<_> = player
         .units
@@ -576,7 +601,7 @@ fn starting_warrior_slot_blocked(
         occupant.plot == plot
             && occupant.hp > 0
             && (occupant.owner != owner
-                || rules.units.get_kind(&occupant.kind).is_some_and(|other| {
+                || rules.units.get(occupant.kind).is_some_and(|other| {
                     !other.can_trade
                         && crate::unit_orders::hold_placement::shares_formation_type(
                             definition,
@@ -616,7 +641,7 @@ fn starting_land_area(game: &Game, origin: PlotId) -> Vec<bool> {
 pub(super) fn opening_plot_count(
     rules: &Ruleset,
     player: &Player,
-    units: &[(&str, u32)],
+    units: &[(UnitKind, u32)],
 ) -> Result<usize, String> {
     let mut layers = [0; 4];
     for &(base, count) in units {
@@ -691,7 +716,7 @@ pub(super) fn place_roster(
     actor: PlayerId,
     anchor: PlotId,
     starts: &[PlotId],
-    units: &[(&str, u32)],
+    units: &[(UnitKind, u32)],
     founding_grants: bool,
 ) -> Result<(), String> {
     let other_units: BTreeSet<_> = game.units.iter().map(|(_, unit)| unit.plot).collect();
@@ -708,7 +733,7 @@ pub(super) fn place_roster(
     let mut roster = Vec::new();
     for &(base, count) in units {
         let (key, def) = resolve_roster_unit(rules, player, base)?;
-        if base == "settler" && !def.can_found {
+        if base == UnitKind::Settler && !def.can_found {
             return Err(format!("starting Settler {key} cannot found cities"));
         }
         let layer = crate::query::stacking_layer(def.class);
@@ -716,7 +741,7 @@ pub(super) fn place_roster(
             let plot = plots.iter().copied()
                 .find(|&plot| occupied.insert((plot, layer)))
                 .ok_or("unable to deploy the opening roster near its start; try a larger map or a different seed")?;
-            roster.push((plot, key, base == "settler" && founding_grants));
+            roster.push((plot, key, base == UnitKind::Settler && founding_grants));
         }
     }
     for (plot, key, opening_settler) in roster {
@@ -743,12 +768,16 @@ pub(crate) fn deploy_founding_units(
     }
     let military = profile
         .founded_unit
-        .or_else(|| (start == StartEra::Medieval && trader).then_some("spearman"));
-    let grants: Vec<_> = [Some("builder"), military, trader.then_some("trader")]
-        .into_iter()
-        .flatten()
-        .map(|key| civilization::replacement_for(rules, player, ContentKind::Unit, key))
-        .collect();
+        .or_else(|| (start == StartEra::Medieval && trader).then_some(UnitKind::Spearman));
+    let grants: Vec<_> = [
+        Some(UnitKind::Builder),
+        military,
+        trader.then_some(UnitKind::Trader),
+    ]
+    .into_iter()
+    .flatten()
+    .map(|key| civilization::replacement_for(rules, player, ContentKind::Unit, key))
+    .collect();
     for key in grants {
         crate::ordinary_content::grant_units(rules, game, actor, city, key, 1);
     }
@@ -798,9 +827,9 @@ mod starting_warrior_tests {
         let anchor = game.systems.culture.people_effects.starting_plots[&game.active_player];
         let settler = game.units.get(settler).unwrap();
         let warrior = game.units.get(warrior).unwrap();
-        assert_eq!(settler.kind, "settler");
+        assert_eq!(settler.kind, UnitKind::Settler);
         assert_eq!(settler.plot, anchor);
-        assert_eq!(warrior.kind, "warrior");
+        assert_eq!(warrior.kind, UnitKind::Warrior);
         assert_eq!(game.board.distance(anchor, warrior.plot), Some(1));
         assert_eq!(warrior.movement, crate::MovementPoints::from_whole(2));
         assert_eq!(warrior.attacks_remaining, 1);
@@ -819,10 +848,10 @@ mod starting_warrior_tests {
         let rng = game.rng.clone();
         assert_eq!(starting_warrior_plot(&rules, &game, warrior), west);
         let foreign = game.players.insert(Player::default());
-        crate::engine::create_unit(&rules, &mut game, foreign, "settler", west);
+        crate::engine::create_unit(&rules, &mut game, foreign, UnitKind::Settler, west);
         assert_eq!(starting_warrior_plot(&rules, &game, warrior), next);
-        crate::engine::create_unit(&rules, &mut game, owner, "spearman", next);
-        crate::engine::create_unit(&rules, &mut game, owner, "settler", third);
+        crate::engine::create_unit(&rules, &mut game, owner, UnitKind::Spearman, next);
+        crate::engine::create_unit(&rules, &mut game, owner, UnitKind::Settler, third);
         assert_eq!(starting_warrior_plot(&rules, &game, warrior), third);
         assert_eq!(game.rng, rng);
     }
@@ -858,7 +887,7 @@ mod starting_warrior_tests {
         for plot in [occupied, connected] {
             game.board.get_mut(plot).unwrap().terrain = Terrain::Grassland;
         }
-        crate::engine::create_unit(&rules, &mut game, owner, "warrior", occupied);
+        crate::engine::create_unit(&rules, &mut game, owner, UnitKind::Warrior, occupied);
         assert_eq!(starting_warrior_plot(&rules, &game, warrior), connected);
     }
 }

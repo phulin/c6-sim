@@ -3,6 +3,7 @@ use c6_sim::model::CivilizationKind;
 use c6_sim::model::LeaderKind;
 use c6_sim::model::PlayerCivilization;
 use c6_sim::research::membership::CivicId;
+use c6_sim::model::UnitKind;
 use c6_sim::{
     MovementPoints,
     content::stock_ruleset,
@@ -75,7 +76,7 @@ pub fn two_city_trade(
     );
     let trader = game.units.insert(Unit {
         owner: PlayerId(0),
-        kind: "trader".into(),
+        kind: UnitKind::Trader,
         plot: PlotId(0),
         hp: 100,
         movement: MovementPoints::from_whole(2),

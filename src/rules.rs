@@ -1,5 +1,5 @@
 use crate::{
-    model::{Era, Feature, Key, Plot, Terrain},
+    model::{Era, Feature, Plot, Terrain},
     modifier::{
         CityItemProductionModifier, DistrictAdjacencyYieldModifier, FounderYieldModifier, Modifier,
         Rule,
@@ -24,8 +24,6 @@ pub(crate) mod compiled_projects;
 pub(crate) mod compiled_resources;
 pub(crate) mod compiled_units;
 pub(crate) mod compiled_wonders;
-mod rule_catalog;
-mod rule_keys;
 pub(crate) mod stock_kinds;
 pub use compiled_buildings::BuildingKind;
 pub use compiled_civilizations::{
@@ -38,7 +36,7 @@ pub(crate) use compiled_policies::PolicyPrerequisites;
 pub use compiled_policies::{InstalledPolicies, PolicyCatalog, PolicyKind};
 pub use compiled_projects::ProjectKind;
 pub use compiled_resources::ResourceKind;
-pub use compiled_units::{UnitCatalog, UnitEntry};
+pub use compiled_units::{UnitCatalog, UnitKind};
 pub use compiled_wonders::WonderKind;
 
 /// Immutable installed definitions compiled for decision sessions.
@@ -54,16 +52,13 @@ pub(crate) struct DecisionRules<'r> {
 }
 
 impl<'r> DecisionRules<'r> {
-    pub(crate) fn new(
-        rules: &'r Ruleset,
-        unit_names: std::sync::Arc<compiled_units::UnitTypeNames>,
-    ) -> Self {
+    pub(crate) fn new(rules: &'r Ruleset) -> Self {
         let construction = compiled_construction::CompiledConstruction::new(rules);
         let districts = compiled_districts::CompiledDistricts::new(rules, &construction);
         let infrastructure =
             crate::civilization::infrastructure::CompiledInfrastructure::new(rules);
         Self {
-            units: compiled_units::CompiledUnits::with_names(rules, unit_names, &construction),
+            units: compiled_units::CompiledUnits::new(rules, &construction),
             projects: compiled_projects::CompiledProjects::new(rules, &construction),
             districts,
             improvements: &rules.improvements,
@@ -126,41 +121,48 @@ impl Ruleset {
 
     pub(crate) fn stock_unit_location_layer(
         &self,
-        kind: &compiled_units::UnitKind,
+        kind: UnitKind,
     ) -> Option<StockUnitLocationLayer> {
-        let definition = self.units.get_kind(kind)?;
-        Some(match kind.as_str() {
-            "trader" => StockUnitLocationLayer::Trader,
-            "spy" => StockUnitLocationLayer::Spy,
-            "great_prophet" => StockUnitLocationLayer::Main,
+        let definition = self.units.get(kind)?;
+        Some(match kind {
+            UnitKind::Trader => StockUnitLocationLayer::Trader,
+            UnitKind::Spy => StockUnitLocationLayer::Spy,
+            UnitKind::GreatProphet => StockUnitLocationLayer::Main,
             _ if definition.class == UnitClass::Religious => StockUnitLocationLayer::Religious,
             _ => StockUnitLocationLayer::Main,
         })
     }
 
-    pub(crate) fn stock_unit_can_retreat_when_captured(&self, kind: &str) -> bool {
+    pub(crate) fn stock_unit_can_retreat_when_captured(&self, kind: UnitKind) -> bool {
         matches!(
             kind,
-            "great_prophet" | "archaeologist" | "naturalist" | "rock_band"
+            UnitKind::GreatProphet
+                | UnitKind::Archaeologist
+                | UnitKind::Naturalist
+                | UnitKind::RockBand
         ) && self.units.contains_key(kind)
     }
 
     /// Definition-level stock capture permission. Formation and movement checks are separate.
-    pub fn stock_unit_can_capture(&self, kind: &str) -> Option<bool> {
+    pub fn stock_unit_can_capture(&self, kind: UnitKind) -> Option<bool> {
         let definition = self.units.get(kind)?;
         Some(match kind {
-            "anti_air_gun"
-            | "battering_ram"
-            | "drone"
-            | "medic"
-            | "military_engineer"
-            | "mobile_sam"
-            | "observation_balloon"
-            | "rock_band"
-            | "siege_tower"
-            | "supply_convoy" => true,
-            "biplane" | "fighter" | "jet_bomber" | "jet_fighter" | "p51_mustang"
-            | "great_prophet" => false,
+            UnitKind::AntiAirGun
+            | UnitKind::BatteringRam
+            | UnitKind::Drone
+            | UnitKind::Medic
+            | UnitKind::MilitaryEngineer
+            | UnitKind::MobileSam
+            | UnitKind::ObservationBalloon
+            | UnitKind::RockBand
+            | UnitKind::SiegeTower
+            | UnitKind::SupplyConvoy => true,
+            UnitKind::Biplane
+            | UnitKind::Fighter
+            | UnitKind::JetBomber
+            | UnitKind::JetFighter
+            | UnitKind::P51Mustang
+            | UnitKind::GreatProphet => false,
             // The Religious class uses the melee field for Religious Strength.
             _ => {
                 definition.class != UnitClass::Religious
@@ -378,7 +380,7 @@ pub struct UnitDef {
     pub can_remove_improvements: bool,
     pub can_trade: bool,
     pub can_spread_religion: bool,
-    pub upgrades_to: Option<Key>,
+    pub upgrades_to: Option<UnitKind>,
     /// Explicit permanent acquisition cutoff; independent of upgrade lineage.
     #[serde(default)]
     pub obsolete_technology: Option<TechnologyId>,
@@ -925,7 +927,7 @@ pub struct GovernmentAbilities {
 pub struct GovernmentUnitCombat {
     pub strength: i32,
     pub classes: Vec<UnitClass>,
-    pub excluded_units: Vec<Key>,
+    pub excluded_units: Vec<UnitKind>,
 }
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub enum PolicySlot {

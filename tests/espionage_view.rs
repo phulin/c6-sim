@@ -81,7 +81,7 @@ fn fixture() -> (Ruleset, Game, UnitId, CityId, CityId, DistrictId) {
         .insert(PlotId(5), g.board.get(PlotId(5)).unwrap().clone());
     let spy = g.units.insert(Unit {
         owner: a,
-        kind: "spy".into(),
+        kind: UnitKind::Spy,
         plot: PlotId(0),
         hp: 100,
         movement: c6_sim::MovementPoints::ONE,
@@ -414,7 +414,7 @@ fn recruit_partisans_blocks_both_neighborhoods_until_repair_with_no_deployment()
     let warrior = game.units.insert(Unit {
         owner: defender,
         plot: *occupied,
-        kind: "warrior".into(),
+        kind: UnitKind::Warrior,
         hp: 100,
         ..Default::default()
     });
@@ -433,7 +433,7 @@ fn recruit_partisans_blocks_both_neighborhoods_until_repair_with_no_deployment()
     let active_spy = game.units.insert(Unit {
         owner: actor,
         plot: game.cities.get(home).unwrap().plot,
-        kind: "spy".into(),
+        kind: UnitKind::Spy,
         hp: 100,
         movement: c6_sim::MovementPoints::ONE,
         ..Default::default()
@@ -660,7 +660,7 @@ fn stock_counterspy_menu_omits_occupied_plots_but_allows_explicit_assignments() 
     act(&rules, &mut game, actor, guard(spy, None));
     let second = game.units.insert(Unit {
         owner: actor,
-        kind: "spy".into(),
+        kind: UnitKind::Spy,
         plot: center_plot,
         hp: 100,
         ..Default::default()
@@ -1065,7 +1065,7 @@ fn borrowed_escape_and_release_respect_actor_scope_and_preemption() {
     prisoner.status = MissionState::Captured { captor: actor };
     let prisoner_id = game.units.insert(Unit {
         owner: PlayerId(1),
-        kind: "spy".into(),
+        kind: UnitKind::Spy,
         ..Unit::default()
     });
     game.players

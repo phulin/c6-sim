@@ -1,3 +1,4 @@
+use c6_sim::model::UnitKind;
 use super::city_state_opening::found_city_state_capital;
 use c6_sim::model::DistrictKind;
 use c6_sim::research::{membership::CivicId, membership::TechnologyId};
@@ -129,7 +130,7 @@ fn a_checked_move_publishes_the_quest_during_first_contact() {
 #[test]
 fn parameter_draws_use_stock_definition_order() {
     for (seed, requested, rng_state) in [
-        (1, Quest::TrainUnit("spearman".into()), 2_524_885_223),
+        (1, Quest::TrainUnit(UnitKind::Spearman), 2_524_885_223),
         (
             13,
             Quest::ConstructDistrict(DistrictKind::Encampment),
@@ -194,15 +195,15 @@ fn losing_the_last_unit_clears_an_unfounded_city_states_quests_and_envoys() {
     let player = sim.game.players.get(ISSUER).unwrap();
     assert_eq!(player.capital, None);
     let roster = player.units.clone();
-    let opening_unit = |kind: &str| {
+    let opening_unit = |kind: UnitKind| {
         roster
             .iter()
             .copied()
             .find(|&unit| sim.game.units.get(unit).unwrap().kind == kind)
             .unwrap()
     };
-    let settler = opening_unit("settler");
-    let warrior = opening_unit("warrior");
+    let settler = opening_unit(UnitKind::Settler);
+    let warrior = opening_unit(UnitKind::Warrior);
     for unit in roster
         .into_iter()
         .filter(|&unit| unit != settler && unit != warrior)
@@ -258,7 +259,7 @@ fn levy_fixture() -> Simulator {
         .units
         .iter()
         .copied()
-        .filter(|&id| sim.game.units.get(id).unwrap().kind == "warrior")
+        .filter(|&id| sim.game.units.get(id).unwrap().kind == UnitKind::Warrior)
         .collect();
     let open: Vec<_> = sim
         .game
@@ -335,7 +336,7 @@ fn a_levy_that_defeats_an_unfounded_city_state_retains_its_army() {
     let units = &sim.game.players.get(ISSUER).unwrap().units;
     let settler = *units
         .iter()
-        .find(|&&id| sim.game.units.get(id).unwrap().kind == "settler")
+        .find(|&&id| sim.game.units.get(id).unwrap().kind == UnitKind::Settler)
         .unwrap();
     sim.game.active_player = ISSUER;
     sim.execute(ISSUER, Command::DisbandUnit { unit: settler })
@@ -441,7 +442,7 @@ fn world_era_retries_peaceful_pairs_and_excludes_the_last_completed_kind() {
             rival_quest
         );
     }
-    assert_eq!(quest(&sim), Some(&Quest::TrainUnit("galley".into())));
+    assert_eq!(quest(&sim), Some(&Quest::TrainUnit(UnitKind::Galley)));
     assert_eq!(sim.game.rng.gameplay.state, 679_304_702);
     assert_eq!(quest(&at_war), None);
     assert_eq!(at_war.game.rng.gameplay.state, 3_310_558_080);

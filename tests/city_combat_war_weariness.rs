@@ -4,6 +4,7 @@ mod support;
 
 use c6_sim::model::GovernmentKind;
 use c6_sim::model::PolicyKind;
+use c6_sim::model::UnitKind;
 use c6_sim::{
     engine::{AttackMode, AttackTarget, Simulator},
     ids::{PlayerId, PlotId},
@@ -31,9 +32,9 @@ fn assert_weariness(sim: &Simulator, target: PlotId, invader: i32, city_owner: i
 #[test]
 fn city_centers_take_double_war_weariness_from_ground_attacks() {
     for (kind, mode, hp, points) in [
-        ("warrior", AttackMode::Melee, 100, 32),
-        ("warrior", AttackMode::Melee, 1, 80),
-        ("archer", AttackMode::Ranged, 100, 32),
+        (UnitKind::Warrior, AttackMode::Melee, 100, 32),
+        (UnitKind::Warrior, AttackMode::Melee, 1, 80),
+        (UnitKind::Archer, AttackMode::Ranged, 100, 32),
     ] {
         let (mut sim, _, city, _, _) = fixture();
         let plot = sim.game.cities.get(city).unwrap().plot;
@@ -60,7 +61,7 @@ fn defense_of_the_motherland_does_not_reduce_district_weariness() {
 
     let plot = sim.game.cities.get(city).unwrap().plot;
     let from = sim.game.board.neighbors(plot)[0];
-    let attacker = unit(&mut sim, INVADER.0, "archer", from);
+    let attacker = unit(&mut sim, INVADER.0, UnitKind::Archer, from);
     sim.execute(
         INVADER,
         attack(attacker, AttackTarget::City(city), AttackMode::Ranged),

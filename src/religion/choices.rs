@@ -1,5 +1,6 @@
 //! Religious decisions over the actor's own state and current contacts.
 use super::*;
+use crate::model::UnitKind;
 use crate::{
     action_space::Family,
     query::construction::player::ConstructionView,
@@ -13,7 +14,7 @@ const ADDITIONAL_CATEGORIES: [Category; 3] =
 #[derive(Clone, Copy)]
 struct Contact<'a> {
     owner: PlayerId,
-    kind: &'a str,
+    kind: UnitKind,
     plot: PlotId,
     hp: i32,
     embarked: bool,
@@ -24,7 +25,7 @@ impl<'a> Contact<'a> {
     fn from_unit(unit: &'a Unit, actor: PlayerId) -> Self {
         Self {
             owner: unit.owner,
-            kind: &unit.kind,
+            kind: unit.kind,
             plot: unit.plot,
             hp: unit.hp,
             embarked: unit.embarked,
@@ -35,7 +36,7 @@ impl<'a> Contact<'a> {
     fn from_sighting(unit: &'a visibility::intelligence::PublicUnit) -> Self {
         Self {
             owner: unit.owner,
-            kind: &unit.kind,
+            kind: unit.kind,
             plot: unit.plot,
             hp: unit.hp,
             embarked: unit.embarked,
@@ -91,7 +92,7 @@ impl<'a> Choices<'a> {
             let Some(unit) = self.owned_unit(id) else {
                 continue;
             };
-            if may_found && unit.kind == "great_prophet" {
+            if may_found && unit.kind == UnitKind::GreatProphet {
                 scopes.push(Scope::Founding(id));
             }
             if Self::may_offer_religious_unit(unit)
@@ -126,7 +127,7 @@ impl<'a> Choices<'a> {
                 .units
                 .current_entries()
                 .filter_map(|(_, unit)| {
-                    (religious_kind(&unit.kind) && self.player.visible.contains(&unit.plot))
+                    (religious_kind(unit.kind) && self.player.visible.contains(&unit.plot))
                         .then_some(unit.plot)
                 })
                 .collect();
@@ -136,7 +137,7 @@ impl<'a> Choices<'a> {
             .iter()
             .filter_map(|(id, unit)| {
                 (unit.owner != self.actor
-                    && religious_kind(&unit.kind)
+                    && religious_kind(unit.kind)
                     && visibility::unit_visible(self.rules, self.game, self.actor, id))
                 .then_some(unit.plot)
             })
@@ -149,7 +150,7 @@ impl<'a> Choices<'a> {
         };
         let mut out = Vec::new();
         let mut add = |command, conditional| out.push(command_family(command, conditional));
-        if unit.kind == "apostle" {
+        if unit.kind == UnitKind::Apostle {
             for promotion in promotion_choices(self.game, id) {
                 if promotions::promotion_ready(unit, promotion) {
                     add(
@@ -186,8 +187,8 @@ impl<'a> Choices<'a> {
             }
         }
         if charged_religious_unit(unit) {
-            match unit.kind.as_str() {
-                "missionary" | "apostle" | "inquisitor" => {
+            match unit.kind {
+                UnitKind::Missionary | UnitKind::Apostle | UnitKind::Inquisitor => {
                     for kind in [SpreadKind::Spread, SpreadKind::RemoveHeresy] {
                         if let Some((city, conditional)) = self.stock_spread_target(unit, kind) {
                             let command = match kind {
@@ -200,7 +201,7 @@ impl<'a> Choices<'a> {
                         }
                     }
                 }
-                "guru" => {
+                UnitKind::Guru => {
                     if let Some(conditional) = self.heal(unit) {
                         add(Command::Heal { guru: id }, conditional);
                     }
@@ -278,7 +279,7 @@ impl<'a> Choices<'a> {
     pub(crate) fn founding_options(&self, prophet: UnitId) -> Option<Family> {
         let unit = self
             .owned_unit(prophet)
-            .filter(|unit| unit.kind == "great_prophet")?;
+            .filter(|unit| unit.kind == UnitKind::GreatProphet)?;
         if !founding::can_found(self.rules, self.game, self.actor, self.player) {
             return None;
         }
@@ -325,7 +326,7 @@ impl<'a> Choices<'a> {
         match command {
             Command::Promote { apostle, promotion } => self
                 .owned_unit(*apostle)
-                .filter(|unit| unit.kind == "apostle")
+                .filter(|unit| unit.kind == UnitKind::Apostle)
                 .is_some_and(|unit| {
                     promotions::promotion_available(self.game, *apostle, unit, *promotion)
                 }),
@@ -375,7 +376,7 @@ impl<'a> Choices<'a> {
                     theological_attacker_ready(unit)
                         && self.theological_combat(*attacker, unit, contact)
                 }),
-            Command::Purchase { city, kind } => PurchaseKind::parse(kind)
+            Command::Purchase { city, kind } => PurchaseKind::parse(*kind)
                 .is_some_and(|kind| self.purchase(*city, kind, &construction()).is_some()),
         }
     }
@@ -392,8 +393,8 @@ impl<'a> Choices<'a> {
     }
 
     fn may_offer_religious_unit(unit: &Unit) -> bool {
-        unit.kind == "apostle"
-            || religious_kind(&unit.kind) && charged_religious_unit(unit)
+        unit.kind == UnitKind::Apostle
+            || religious_kind(unit.kind) && charged_religious_unit(unit)
             || theological_attacker_ready(unit)
     }
 
@@ -485,7 +486,7 @@ impl<'a> Choices<'a> {
     }
 
     fn founder_apostle(&self, unit: &Unit) -> Option<(ReligionId, &'a Religion, bool)> {
-        if unit.kind != "apostle" {
+        if unit.kind != UnitKind::Apostle {
             return None;
         }
         let id = unit.religion?;
@@ -548,7 +549,7 @@ impl<'a> Choices<'a> {
     }
 
     fn heal(&self, unit: &Unit) -> Option<bool> {
-        if unit.kind != "guru" || !charged_religious_unit(unit) {
+        if unit.kind != UnitKind::Guru || !charged_religious_unit(unit) {
             return None;
         }
         let mut conditional = false;
@@ -568,7 +569,7 @@ impl<'a> Choices<'a> {
     }
 
     fn convert_barbarians(&self, unit: &Unit) -> Option<bool> {
-        if unit.kind != "apostle" || !promotions::heathen_conversion_ready(unit) {
+        if unit.kind != UnitKind::Apostle || !promotions::heathen_conversion_ready(unit) {
             return None;
         }
         let mut conditional = false;

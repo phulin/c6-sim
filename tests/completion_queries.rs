@@ -79,7 +79,7 @@ fn unit_retirement_movement_and_wound_immunity_are_local_and_live() {
     let make = |owner, plot| Unit {
         owner,
         plot,
-        kind: "warrior".into(),
+        kind: UnitKind::Warrior,
         hp: 50,
         movement: c6_sim::MovementPoints::from_whole(2),
         ..Default::default()
@@ -256,7 +256,7 @@ fn route_pillage_and_repair_leave_a_worked_iron_mine_connected() {
     let warrior = game.units.insert(Unit {
         owner: attacker,
         plot,
-        kind: "warrior".into(),
+        kind: UnitKind::Warrior,
         hp: 100,
         movement: MovementPoints::from_whole(4),
         attacks_remaining: 1,
@@ -332,7 +332,7 @@ fn route_pillage_and_repair_leave_a_worked_iron_mine_connected() {
     let builder = sim.game.units.insert(Unit {
         owner: defender,
         plot,
-        kind: "builder".into(),
+        kind: UnitKind::Builder,
         hp: 100,
         movement: MovementPoints::from_whole(2),
         charges: 3,
@@ -473,7 +473,7 @@ fn escorts_use_both_derived_speeds_and_both_terrain_costs() {
     let (rules, mut game, a, _) = fixture();
     let scout = game.units.insert(Unit {
         owner: a,
-        kind: "scout".into(),
+        kind: UnitKind::Scout,
         plot: PlotId(20),
         hp: 100,
         movement: c6_sim::MovementPoints::from_whole(3),
@@ -482,7 +482,7 @@ fn escorts_use_both_derived_speeds_and_both_terrain_costs() {
     });
     let builder = game.units.insert(Unit {
         owner: a,
-        kind: "builder".into(),
+        kind: UnitKind::Builder,
         plot: PlotId(20),
         hp: 100,
         movement: c6_sim::MovementPoints::from_whole(2),
@@ -765,7 +765,7 @@ fn construction_is_hidden_state_equivalent_and_stale_placement_is_unconfirmed() 
     tile.terrain = Terrain::Mountain;
     sim.game.units.insert(Unit {
         owner: foreign,
-        kind: "warrior".into(),
+        kind: UnitKind::Warrior,
         plot: target,
         hp: 100,
         ..Default::default()
@@ -826,7 +826,7 @@ fn trained_land_combat_units_prefer_the_operating_encampment_family() {
             rules: Arc::new(rules),
             game,
         };
-        let item = Production::Unit("spec_ops".into());
+        let item = Production::Unit(UnitKind::SpecOps.into());
         let selection = Command::SetProduction {
             city,
             production: item.clone(),
@@ -844,7 +844,7 @@ fn trained_land_combat_units_prefer_the_operating_encampment_family() {
             .game
             .units
             .iter()
-            .find(|(_, unit)| unit.kind == "spec_ops")
+            .find(|(_, unit)| unit.kind == UnitKind::SpecOps)
             .unwrap()
             .1;
         assert_eq!(
@@ -873,8 +873,8 @@ fn city_center_fallout_checks_active_progress_and_build_charges() {
         game,
     };
     let center = sim.game.cities.get(city).unwrap().plot;
-    let target = Production::Unit("spec_ops".into());
-    let builder = Production::Unit("builder".into());
+    let target = Production::Unit(UnitKind::SpecOps.into());
+    let builder = Production::Unit(UnitKind::Builder.into());
     production::select(&sim.rules, &mut sim.game, city, target.clone()).unwrap();
     sim.execute(
         actor,
@@ -935,7 +935,7 @@ fn stock_naval_training_legacy_access_quotes_do_not_reveal_hidden_water() {
         player.discovered.remove(&shore);
         player.known_plots.remove(&shore);
     }
-    let item = Production::Unit("aircraft_carrier".into());
+    let item = Production::Unit(UnitKind::AircraftCarrier.into());
     let command = Command::SetProduction {
         city,
         production: item.clone(),
@@ -985,13 +985,13 @@ fn stock_naval_training_factory_chooses_center_geometrically_before_validation()
         game.cities.get_mut(city).unwrap().naval_access = Some(false);
         let resident = game.units.insert(Unit {
             owner: actor,
-            kind: "galley".into(),
+            kind: UnitKind::Galley,
             plot: harbor,
             hp: 100,
             ..Default::default()
         });
         game.players.get_mut(actor).unwrap().units.push(resident);
-        let item = Production::Unit("aircraft_carrier".into());
+        let item = Production::Unit(UnitKind::AircraftCarrier.into());
         let cost = query::production_cost_in_city(&rules, &game, city, &item).unwrap();
         production::select(&rules, &mut game, city, item.clone()).unwrap();
         production::add(&rules, &mut game, city, cost + 17).unwrap();
@@ -1039,7 +1039,7 @@ fn navigation_prunes_known_rough_terrain_at_low_movement() {
     assert!(game.board.set_river(from, rough, true));
     let unit = game.units.insert(Unit {
         owner: actor,
-        kind: "warrior".into(),
+        kind: UnitKind::Warrior,
         plot: from,
         hp: 100,
         movement: c6_sim::MovementPoints::from_whole(1),

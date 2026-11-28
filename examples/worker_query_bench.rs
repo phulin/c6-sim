@@ -7,6 +7,7 @@
 //! this is query workload construction, not a reachable economic playthrough or
 //! a full-turn benchmark. It covers ordinary land improvement choices, not every
 //! worker action, water placement, Ski Resorts or Seasteads.
+use c6_sim::model::UnitKind;
 use c6_sim::{
     content::stock_ruleset,
     engine::{Command, Simulator},
@@ -52,7 +53,9 @@ fn base_fixture(rules: Arc<Ruleset>) -> Result<(Game, Vec<PlotId>), Box<dyn std:
             .game
             .units
             .iter()
-            .find_map(|(id, unit)| (unit.owner == actor && unit.kind == "settler").then_some(id))
+            .find_map(|(id, unit)| {
+                (unit.owner == actor && unit.kind == UnitKind::Settler).then_some(id)
+            })
             .ok_or("stock actor has no settler")?;
         let center = sim.game.units.get(settler).unwrap().plot;
         let sites: Vec<_> = sim
@@ -177,7 +180,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         for &plot in sites.iter().take(builders) {
             let unit = game.units.insert(Unit {
                 owner: actor,
-                kind: "builder".into(),
+                kind: UnitKind::Builder,
                 plot,
                 hp: 100,
                 movement: c6_sim::MovementPoints::from_whole(2),

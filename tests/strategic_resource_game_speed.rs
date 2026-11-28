@@ -1,8 +1,9 @@
 use c6_sim::diplomacy::{GovernorKind, Promotion};
+use c6_sim::model::UnitKind;
+use c6_sim::model::ResourceKind;
 use c6_sim::model::BuildingKind;
 use c6_sim::model::CivilizationKind;
 use c6_sim::model::ImprovementKind;
-use c6_sim::model::ResourceKind;
 use c6_sim::model::{DistrictKind, WonderKind};
 use c6_sim::research::{ResearchKey, membership::CivicId, membership::TechnologyId};
 #[path = "support/policy_configuration.rs"]
@@ -38,7 +39,7 @@ const PROFILES: [(GameSpeed, i32, i32, i32); 5] = [
 
 fn fixture(speed: GameSpeed) -> (Simulator, PlayerId, CityId) {
     let mut rules = Ruleset::stock();
-    for kind in ["swordsman", "frigate"] {
+    for kind in [UnitKind::Swordsman, UnitKind::Frigate] {
         rules.units.get_mut(kind).unwrap().faith_cost = 20_000;
     }
     let game = new_game_with_roster(
@@ -69,7 +70,7 @@ fn fixture(speed: GameSpeed) -> (Simulator, PlayerId, CityId) {
         .units
         .iter()
         .copied()
-        .find(|id| sim.game.units.get(*id).unwrap().kind == "settler")
+        .find(|id| sim.game.units.get(*id).unwrap().kind == UnitKind::Settler)
         .unwrap();
     sim.execute(
         actor,
@@ -129,7 +130,7 @@ fn unlock_swordsman(sim: &mut Simulator, actor: PlayerId) {
         .insert(TechnologyId::IronWorking);
 }
 
-fn unit(kind: &str) -> Production {
+fn unit(kind: UnitKind) -> Production {
     Production::Unit(kind.into())
 }
 
@@ -232,7 +233,8 @@ fn bronze_working_activation_credits_unworked_iron_once_before_recurring_income(
             ResearchKey::Technology(TechnologyId::BronzeWorking),
             cost - 100,
         );
-    sim.execute(actor, train(city, unit("scout"))).unwrap();
+    sim.execute(actor, train(city, unit(UnitKind::Scout)))
+        .unwrap();
     configuration_fixture::repair(&mut sim, actor);
     let cap = resource_stockpile_capacity(&sim.rules, &sim.game, actor);
     set_iron(&mut sim, actor, cap);
@@ -562,8 +564,11 @@ fn train_purchase_and_successor_checks_use_the_same_formation_threshold() {
             .insert(CivicId::Nationalism);
         configuration_fixture::repair(&mut sim, actor);
         let rank = UnitFormation::CorpsOrFleet;
-        let swordsman = Production::Unit(UnitOrder::new("swordsman", rank));
-        let warrior = train(city, Production::Unit(UnitOrder::new("warrior", rank)));
+        let swordsman = Production::Unit(UnitOrder::new(UnitKind::Swordsman, rank));
+        let warrior = train(
+            city,
+            Production::Unit(UnitOrder::new(UnitKind::Warrior, rank)),
+        );
         let recruit = train(city, swordsman.clone());
         let purchases = [Currency::Gold, Currency::Faith].map(|currency| Command::Purchase {
             city,
@@ -604,7 +609,7 @@ fn train_purchase_and_successor_checks_use_the_same_formation_threshold() {
                     .game
                     .units
                     .iter()
-                    .any(|(id, u)| u.kind == "swordsman"
+                    .any(|(id, u)| u.kind == UnitKind::Swordsman
                         && c6_sim::tactics::formation(&purchase_sim.game, id) == 2)
             );
         }
@@ -631,7 +636,10 @@ fn gold_army_purchase_uses_the_operating_academy_quote_and_whole_stock() {
         .civics
         .insert(CivicId::Mobilization);
     configuration_fixture::repair(&mut sim, actor);
-    let army = Production::Unit(UnitOrder::new("swordsman", UnitFormation::ArmyOrArmada));
+    let army = Production::Unit(UnitOrder::new(
+        UnitKind::Swordsman,
+        UnitFormation::ArmyOrArmada,
+    ));
     let cost = query::purchase_cost(&sim.rules, &sim.game, actor, city, &army, false).unwrap();
     let encampment = sim.game.districts.get_mut(district).unwrap();
     encampment
@@ -691,8 +699,11 @@ fn black_marketeer_rounds_after_the_academy_formation_discount() {
     sim.game.cities.get_mut(city).unwrap().governor = Some(GovernorKind::Magnus);
     configuration_fixture::repair(&mut sim, actor);
     let rank = UnitFormation::CorpsOrFleet;
-    let swordsman = Production::Unit(UnitOrder::new("swordsman", rank));
-    let warrior = train(city, Production::Unit(UnitOrder::new("warrior", rank)));
+    let swordsman = Production::Unit(UnitOrder::new(UnitKind::Swordsman, rank));
+    let warrior = train(
+        city,
+        Production::Unit(UnitOrder::new(UnitKind::Warrior, rank)),
+    );
     let recruit = train(city, swordsman.clone());
     set_iron(&mut sim, actor, 3);
     assert!(offered(&sim, actor, &warrior));
@@ -737,7 +748,7 @@ fn formation_discounts_leave_small_costs_whole() {
     let (mut sim, actor, city) = fixture(GameSpeed::Quick);
     let resource = Arc::make_mut(&mut sim.rules)
         .units
-        .get_mut("swordsman")
+        .get_mut(UnitKind::Swordsman)
         .unwrap();
     resource.resource_cost.as_mut().unwrap().acquisition = 1;
     unlock_swordsman(&mut sim, actor);
@@ -764,7 +775,7 @@ fn formation_discounts_leave_small_costs_whole() {
     ] {
         let order = train(
             city,
-            Production::Unit(UnitOrder::new("swordsman", formation)),
+            Production::Unit(UnitOrder::new(UnitKind::Swordsman, formation)),
         );
         let mut attempt = Simulator::new(sim.rules.clone(), sim.game.clone()).unwrap();
         set_iron(&mut attempt, actor, cost - 1);
@@ -788,8 +799,8 @@ fn queued_resume_preserves_current_and_legacy_receipts_after_reload() {
         } else {
             60
         };
-        let swordsman = unit("swordsman");
-        let scout = unit("scout");
+        let swordsman = unit(UnitKind::Swordsman);
+        let scout = unit(UnitKind::Scout);
         set_iron(&mut sim, actor, cost);
         sim.execute(actor, train(city, swordsman.clone())).unwrap();
         production::add(&sim.rules, &mut sim.game, city, 123).unwrap();
@@ -830,8 +841,8 @@ fn queued_resume_preserves_current_and_legacy_receipts_after_reload() {
 fn production_rollover_pays_the_speed_adjusted_successor_and_records_it_once() {
     for (speed, cost, _, _) in [PROFILES[1], PROFILES[4]] {
         let (mut sim, actor, city) = fixture(speed);
-        let warrior = unit("warrior");
-        let swordsman = unit("swordsman");
+        let warrior = unit(UnitKind::Warrior);
+        let swordsman = unit(UnitKind::Swordsman);
         sim.execute(actor, train(city, warrior.clone())).unwrap();
         production::add(&sim.rules, &mut sim.game, city, 123).unwrap();
         unlock_swordsman(&mut sim, actor);
@@ -873,7 +884,7 @@ fn field_upgrade_discovery_and_execution_agree_on_the_strategic_threshold() {
             .units
             .iter()
             .copied()
-            .find(|id| sim.game.units.get(*id).unwrap().kind == "warrior")
+            .find(|id| sim.game.units.get(*id).unwrap().kind == UnitKind::Warrior)
             .unwrap();
         sim.game.units.get_mut(unit).unwrap().plot = sim.game.cities.get(city).unwrap().plot;
         let formation = match speed {
@@ -889,8 +900,8 @@ fn field_upgrade_discovery_and_execution_agree_on_the_strategic_threshold() {
         visibility::refresh_visibility(&sim.rules, &mut sim.game);
         let command = Command::UpgradeUnit { unit };
         let quote = unit_economy::upgrade_quote_at_speed(
-            &sim.rules.units["warrior"],
-            &sim.rules.units["swordsman"],
+            &sim.rules.units[UnitKind::Warrior],
+            &sim.rules.units[UnitKind::Swordsman],
             UpgradeDiscount::default(),
             UpgradeFacts {
                 formation_size,
@@ -916,7 +927,7 @@ fn field_upgrade_discovery_and_execution_agree_on_the_strategic_threshold() {
         set_iron(&mut sim, actor, cost + 3);
         let view = sim.player_view().unwrap();
         let plan = view.upgrade_option(unit).unwrap();
-        assert_eq!(plan.target, "swordsman");
+        assert_eq!(plan.target, UnitKind::Swordsman);
         assert_eq!(plan.quote, quote);
         let snapshot = sim.snapshot_json().unwrap();
         let restored = Simulator::from_snapshot_json(sim.rules.clone(), &snapshot).unwrap();
@@ -925,7 +936,7 @@ fn field_upgrade_discovery_and_execution_agree_on_the_strategic_threshold() {
             Some(plan)
         );
         let unit = upgrade_replacement::upgrade(&mut sim, actor, unit);
-        assert_eq!(sim.game.units.get(unit).unwrap().kind, "swordsman");
+        assert_eq!(sim.game.units.get(unit).unwrap().kind, UnitKind::Swordsman);
         assert_eq!(c6_sim::tactics::formation(&sim.game, unit), formation_size);
         assert_eq!(iron(&sim, actor), 3);
         assert_eq!(
@@ -939,7 +950,7 @@ fn field_upgrade_discovery_and_execution_agree_on_the_strategic_threshold() {
 #[test]
 fn field_upgrade_gold_minimum_scales_before_the_levy_discount_and_display_rounding() {
     let rules = Ruleset::stock();
-    let warrior = &rules.units["warrior"];
+    let warrior = &rules.units[UnitKind::Warrior];
     let discount = UpgradeDiscount {
         gold: 50,
         resource: 0,

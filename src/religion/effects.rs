@@ -102,7 +102,7 @@ pub fn production_bonus(
 pub fn military_strength_bonus(rules: &Ruleset, game: &Game, unit: &Unit) -> i32 {
     use crate::rules::UnitClass;
 
-    if !rules.units.get(unit.kind.as_str()).is_some_and(|def| {
+    if !rules.units.get(unit.kind).is_some_and(|def| {
         !matches!(
             def.class,
             UnitClass::Civilian | UnitClass::Religious | UnitClass::Support
@@ -158,8 +158,8 @@ pub fn movement_ignores_terrain(game: &Game, unit: &Unit) -> bool {
     unit.religion.is_some_and(|r| {
         has(game, r, BeliefId::MissionaryZeal) && effective_religion(game, unit.owner) == Some(r)
     }) && matches!(
-        unit.kind.as_str(),
-        "apostle" | "missionary" | "inquisitor" | "guru"
+        unit.kind,
+        UnitKind::Apostle | UnitKind::Missionary | UnitKind::Inquisitor | UnitKind::Guru
     )
 }
 fn nearby_districts(game: &Game, plot: PlotId) -> impl Iterator<Item = &District> {
@@ -213,7 +213,7 @@ pub fn healing_bonus(rules: &Ruleset, game: &Game, unit: &Unit) -> i32 {
                     .is_some_and(|c| majority(c) == Some(r))
             })
     });
-    let chaplain = (unit.religion.is_none() || unit.kind == "warrior_monk")
+    let chaplain = (unit.religion.is_none() || unit.kind == UnitKind::WarriorMonk)
         && nearby_chaplains(game, unit.owner, unit.plot)
             .next()
             .is_some();
@@ -256,7 +256,7 @@ pub fn on_military_kill(rules: &Ruleset, game: &mut Game, winner: &Unit, loser: 
     {
         let strength = rules
             .units
-            .get(loser.kind.as_str())
+            .get(loser.kind)
             .filter(|d| {
                 !matches!(
                     d.class,
@@ -276,7 +276,7 @@ pub fn on_military_kill(rules: &Ruleset, game: &mut Game, winner: &Unit, loser: 
             .unwrap()
             .add_generated_faith(reward.faith);
     }
-    if winner.kind == "warrior_monk"
+    if winner.kind == UnitKind::WarriorMonk
         && winner.promotions.contains_id(PromotionId::Disciples)
         && game
             .players
@@ -477,7 +477,7 @@ pub(crate) fn district_completed_with_reports(
             .push(PendingReligiousUnit {
                 owner,
                 city,
-                kind: "apostle".into(),
+                kind: UnitKind::Apostle,
                 count: 1,
                 religion: Some(religion),
             });
@@ -641,7 +641,7 @@ pub(super) fn tactical_strength(
     };
     n += adjacent * 2 * adjacency_multiplier;
     n += movement_bonus(rules, game, u) * 5;
-    if u.kind == "inquisitor"
+    if u.kind == UnitKind::Inquisitor
         && game
             .board
             .get(if defending { u.plot } else { enemy.plot })
@@ -738,8 +738,12 @@ pub fn unit_created(rules: &Ruleset, game: &mut Game, unit: UnitId, city: CityId
     let actor = u.owner;
     let kind = u.kind.clone();
     if !matches!(
-        kind.as_str(),
-        "apostle" | "missionary" | "inquisitor" | "guru" | "warrior_monk"
+        kind,
+        UnitKind::Apostle
+            | UnitKind::Missionary
+            | UnitKind::Inquisitor
+            | UnitKind::Guru
+            | UnitKind::WarriorMonk
     ) || !game.systems.religion.initialized_units.insert(unit)
     {
         return;
@@ -759,15 +763,15 @@ pub fn unit_created(rules: &Ruleset, game: &mut Game, unit: UnitId, city: CityId
         })
         .sum();
     let policy_charges = if matches!(
-        kind.as_str(),
-        "apostle" | "missionary" | "inquisitor" | "guru"
+        kind,
+        UnitKind::Apostle | UnitKind::Missionary | UnitKind::Inquisitor | UnitKind::Guru
     ) {
-        policy_charges.saturating_sub(crate::environment::unit_charge_bonus(game, actor, &kind))
+        policy_charges.saturating_sub(crate::environment::unit_charge_bonus(game, actor, kind))
     } else {
         0
     };
     let bonus = policy_charges
-        + if matches!(kind.as_str(), "apostle" | "missionary") {
+        + if matches!(kind, UnitKind::Apostle | UnitKind::Missionary) {
             u32::from(building(rules, game, city, BuildingKind::Mosque))
                 + crate::ordinary_content::wonder_effects(rules, game, actor)
                     .filter_map(|(_, _, effect)| match effect {
@@ -783,18 +787,21 @@ pub fn unit_created(rules: &Ruleset, game: &mut Game, unit: UnitId, city: CityId
         u.religion = religion;
     }
     if u.religious_strength == 0 {
-        u.religious_strength = match kind.as_str() {
-            "apostle" => 110,
-            "missionary" => 100,
-            "inquisitor" => rules.units.get("inquisitor").map_or(75, |def| def.melee),
+        u.religious_strength = match kind {
+            UnitKind::Apostle => 110,
+            UnitKind::Missionary => 100,
+            UnitKind::Inquisitor => rules
+                .units
+                .get(UnitKind::Inquisitor)
+                .map_or(75, |def| def.melee),
 
-            "guru" => 90,
+            UnitKind::Guru => 90,
             _ => 0,
         };
     }
     u.charges = u.charges.saturating_add(bonus);
-    if kind == "apostle" {
-        let extra = crate::diplomacy::religious_extra_promotions(game, city, "apostle");
+    if kind == UnitKind::Apostle {
+        let extra = crate::diplomacy::religious_extra_promotions(game, city, UnitKind::Apostle);
         game.systems.religion.extra_promotions.insert(unit, extra);
         super::promotions::offer(rules, game, actor, unit);
     }
@@ -845,7 +852,7 @@ pub(super) fn friendly_religious(
     game: &Game,
     actor: PlayerId,
     owner: PlayerId,
-    kind: &str,
+    kind: UnitKind,
 ) -> bool {
     religious_kind(kind)
         && (owner == actor
@@ -871,11 +878,11 @@ pub fn on_military_district_pillaged(game: &mut Game, district: DistrictId) {
 }
 pub fn movement_bonus(rules: &Ruleset, game: &Game, unit: &Unit) -> i32 {
     if !matches!(
-        unit.kind.as_str(),
-        "apostle" | "missionary" | "guru" | "inquisitor"
+        unit.kind,
+        UnitKind::Apostle | UnitKind::Missionary | UnitKind::Guru | UnitKind::Inquisitor
     ) || !game.units.iter().any(|(_, other)| {
         other.owner == unit.owner
-            && other.kind == "guru"
+            && other.kind == UnitKind::Guru
             && other.plot != unit.plot
             && near(game, other.plot, unit.plot, 1)
     }) {
@@ -892,7 +899,7 @@ pub fn movement_bonus(rules: &Ruleset, game: &Game, unit: &Unit) -> i32 {
 pub struct PendingReligiousUnit {
     pub owner: PlayerId,
     pub city: CityId,
-    pub kind: String,
+    pub kind: UnitKind,
     pub count: u32,
     /// Completion-time faith for district gifts; None keeps wonder deployment semantics.
     #[serde(default)]
@@ -938,7 +945,7 @@ pub fn wonder_completed(rules: &Ruleset, game: &mut Game, city: CityId, key: Won
     }
     if spread_charges > 0 {
         for (_, u) in game.units.iter_mut().filter(|(_, u)| {
-            u.owner == actor && matches!(u.kind.as_str(), "apostle" | "missionary")
+            u.owner == actor && matches!(u.kind, UnitKind::Apostle | UnitKind::Missionary)
         }) {
             u.charges = u.charges.saturating_add(spread_charges);
         }
@@ -980,7 +987,7 @@ pub(super) fn grant_pending_units(rules: &Ruleset, game: &mut Game) {
             }
         }
         while reward.count > 0 {
-            let Some(plot) = crate::query::deployment_plot(rules, game, reward.city, &reward.kind)
+            let Some(plot) = crate::query::deployment_plot(rules, game, reward.city, reward.kind)
             else {
                 break;
             };
@@ -988,7 +995,7 @@ pub(super) fn grant_pending_units(rules: &Ruleset, game: &mut Game) {
                 rules,
                 game,
                 reward.owner,
-                &reward.kind,
+                reward.kind,
                 plot,
                 reward.city,
             );
@@ -1079,8 +1086,8 @@ pub(crate) fn religious_round_healing_amount(rules: &Ruleset, game: &Game, unit:
 pub fn on_unit_turn(rules: &Ruleset, game: &mut Game, id: UnitId) {
     let Some(u) = game.units.get(id) else { return };
     if !matches!(
-        u.kind.as_str(),
-        "apostle" | "missionary" | "inquisitor" | "guru"
+        u.kind,
+        UnitKind::Apostle | UnitKind::Missionary | UnitKind::Inquisitor | UnitKind::Guru
     ) || u.hp >= 100
     {
         return;
@@ -1147,7 +1154,7 @@ pub(crate) fn prepare_stock_transfer_religion(
                 && adjacent.contains(&unit.plot)
                 && rules
                     .units
-                    .get(unit.kind.as_str())
+                    .get(unit.kind)
                     .is_some_and(|unit| unit.converts_captured_city)
         })
     {

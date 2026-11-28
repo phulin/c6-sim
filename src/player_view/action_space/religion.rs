@@ -1,4 +1,6 @@
 use super::{ActionSpace, PlayerView};
+#[cfg(test)]
+use crate::model::UnitKind;
 use crate::religion::DecisionScope;
 
 pub(super) fn add(view: &PlayerView<'_>, out: &mut ActionSpace) {
@@ -59,14 +61,14 @@ mod tests {
         });
         let prophet = sim.game.units.insert(Unit {
             owner: actor,
-            kind: "great_prophet".into(),
+            kind: UnitKind::GreatProphet,
             plot,
             hp: 100,
             ..Default::default()
         });
         let missionary = sim.game.units.insert(Unit {
             owner: actor,
-            kind: "missionary".into(),
+            kind: UnitKind::Missionary,
             plot,
             hp: 100,
             movement: MovementPoints::from_whole(1),

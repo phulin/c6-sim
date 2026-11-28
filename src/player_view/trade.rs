@@ -101,6 +101,6 @@ impl<'g> PlayerView<'g> {
     }
 
     pub(crate) fn may_offer_trade_options(&self, unit: &Unit) -> bool {
-        trade::is_trader(&unit.kind) && !unit.movement.is_empty() && !self.player.cities.is_empty()
+        trade::is_trader(unit.kind) && !unit.movement.is_empty() && !self.player.cities.is_empty()
     }
 }

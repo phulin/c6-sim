@@ -179,9 +179,7 @@ pub fn loyalty(r: &Ruleset, g: &Game, id: CityId) -> i32 {
             .count() as i32;
     }
     let garrison = g.units.iter().any(|(_, u)| {
-        u.owner == c.owner
-            && u.plot == c.plot
-            && r.units.get(u.kind.as_str()).is_some_and(|d| d.melee > 0)
+        u.owner == c.owner && u.plot == c.plot && r.units.get(u.kind).is_some_and(|d| d.melee > 0)
     });
     if has(r, p, Trait::Isibongo) && garrison {
         n += if g.units.iter().any(|(id, u)| {

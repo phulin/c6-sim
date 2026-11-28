@@ -26,7 +26,7 @@ impl PublicUnit {
         let patrolling = aircraft.is_some_and(|aircraft| aircraft.patrol.is_some());
         Self {
             owner: unit.owner,
-            kind: unit.kind.clone(),
+            kind: unit.kind,
             plot: unit.plot,
             hp: unit.hp,
             embarked: unit.embarked,
@@ -383,7 +383,7 @@ impl From<&Unit> for UnitPlacement {
         Self {
             plot: unit.plot,
             owner: unit.owner,
-            spy: unit.kind == "spy",
+            spy: unit.kind == UnitKind::Spy,
         }
     }
 }
@@ -541,7 +541,7 @@ impl Sites {
                 return false;
             };
             if placement.owner != unit.owner
-                || placement.spy != (unit.kind == "spy")
+                || placement.spy != (unit.kind == UnitKind::Spy)
                 || !changed_plots.contains(&placement.plot)
                 || !changed_plots.contains(&unit.plot)
             {
@@ -691,11 +691,9 @@ impl Observer<'_> {
         self.observed
             .visit(game.units.units_by_plot(), |plot, ids| {
                 for &id in ids.iter() {
-                    let Some(unit) = game
-                        .units
-                        .get(id)
-                        .filter(|u| u.plot == plot && u.owner != self.actor && u.kind != "spy")
-                    else {
+                    let Some(unit) = game.units.get(id).filter(|u| {
+                        u.plot == plot && u.owner != self.actor && u.kind != UnitKind::Spy
+                    }) else {
                         continue;
                     };
                     let detected =
@@ -773,13 +771,9 @@ impl Observer<'_> {
             |unit| {
                 // A formerly spotted unit can conceal itself again. Whether the old
                 // position was searched is determined by public kind and available detectors.
-                let can_conceal = rules
-                    .units
-                    .get(unit.kind.as_str())
-                    .is_some_and(|definition| {
-                        matches!(definition.class, UnitClass::NavalRaider | UnitClass::Recon)
-                    })
-                    || unit.kind == "warrior_monk";
+                let can_conceal = rules.units.get(unit.kind).is_some_and(|definition| {
+                    matches!(definition.class, UnitClass::NavalRaider | UnitClass::Recon)
+                }) || unit.kind == UnitKind::WarriorMonk;
                 can_conceal
                     && !detected_at(unit.plot)
                     && !self.passage_detects_at(rules, game, unit.plot)
@@ -858,7 +852,7 @@ mod tests {
         let different_plot = UnitId(2);
         let public = |plot| PublicUnit {
             owner: PlayerId(1),
-            kind: "builder".into(),
+            kind: UnitKind::Builder,
             plot,
             embarked: true,
             hp: 100,

@@ -604,11 +604,11 @@ mod tests {
         affected.clone()
     }
 
-    fn add_eruption_unit(game: &mut Game, plot: PlotId, kind: &str) -> UnitId {
+    fn add_eruption_unit(game: &mut Game, plot: PlotId, kind: UnitKind) -> UnitId {
         let owner = game.active_player;
         let unit = game.units.insert(Unit {
             owner,
-            kind: kind.into(),
+            kind,
             plot,
             hp: 100,
             standing_order: StandingOrder::MoveTo {
@@ -754,8 +754,8 @@ mod tests {
         let city_state = game.cities.get_mut(city).unwrap();
         city_state.outer_defense.damage = capacity - 12;
         city_state.outer_defense.last_damage_turn = Some(game.turn - 1);
-        let military = add_eruption_unit(&mut game, plot, "warrior");
-        let civilian = add_eruption_unit(&mut game, plot, "builder");
+        let military = add_eruption_unit(&mut game, plot, UnitKind::Warrior);
+        let civilian = add_eruption_unit(&mut game, plot, UnitKind::Builder);
         let mut fully_damaged = game.clone();
         let damaged_city = fully_damaged.cities.get_mut(city).unwrap();
         damaged_city.hp = 0;
@@ -826,8 +826,8 @@ mod tests {
             tile.feature = Some(Feature::Oasis);
             tile.resource = Some(ResourceKind::Wheat);
         }
-        let western = add_eruption_unit(&mut game, west, "warrior");
-        let eastern = add_eruption_unit(&mut game, east, "warrior");
+        let western = add_eruption_unit(&mut game, west, UnitKind::Warrior);
+        let eastern = add_eruption_unit(&mut game, east, UnitKind::Warrior);
 
         assert_eq!(run_eruption(&rules, &mut game, 3, 19), [west]);
         assert_eq!(game.units.get(western).unwrap().hp, 24);
@@ -868,8 +868,8 @@ mod tests {
             tile.owner = Some(owner);
         }
         game.board.get_mut(city_plot).unwrap().city = Some(city);
-        let first = add_eruption_unit(&mut game, east, "builder");
-        let second = add_eruption_unit(&mut game, northeast, "builder");
+        let first = add_eruption_unit(&mut game, east, UnitKind::Builder);
+        let second = add_eruption_unit(&mut game, northeast, UnitKind::Builder);
 
         let mut fewer_casualties = game.clone();
         crate::lifecycle::remove_unit(&rules, &mut fewer_casualties, second);

@@ -1,4 +1,5 @@
 //! Public-documentation-based approximate charged worker operations.
+use c6_sim::model::UnitKind;
 use c6_sim::model::ImprovementKind;
 use c6_sim::model::ResourceKind;
 use c6_sim::research::membership::TechnologyId;
@@ -17,7 +18,7 @@ use c6_sim::{
     visibility,
 };
 use std::sync::Arc;
-fn fixture(kind: &str) -> (Simulator, PlayerId, CityId, UnitId, PlotId) {
+fn fixture(kind: UnitKind) -> (Simulator, PlayerId, CityId, UnitId, PlotId) {
     let rules = Arc::new(Ruleset::stock());
     let game = new_game(
         &rules,
@@ -65,7 +66,7 @@ fn fixture(kind: &str) -> (Simulator, PlayerId, CityId, UnitId, PlotId) {
     };
     let builder = sim.game.units.insert(Unit {
         owner: actor,
-        kind: kind.into(),
+        kind,
         plot,
         hp: 100,
         movement: MovementPoints::from_whole(2),
@@ -90,7 +91,7 @@ fn reject(sim: &mut Simulator, actor: PlayerId, command: Command) {
 }
 #[test]
 fn builder_disappears_after_final_clearing_charge() {
-    let (mut sim, actor, _, unit, plot) = fixture("builder");
+    let (mut sim, actor, _, unit, plot) = fixture(UnitKind::Builder);
     sim.game.units.get_mut(unit).unwrap().charges = 1;
     sim.game
         .players
@@ -106,7 +107,7 @@ fn builder_disappears_after_final_clearing_charge() {
 }
 #[test]
 fn field_upgrade_initializes_the_replacement_worker_charges() {
-    let (mut sim, actor, _, unit, plot) = fixture("legion");
+    let (mut sim, actor, _, unit, plot) = fixture(UnitKind::Legion);
     let p = sim.game.players.get_mut(actor).unwrap();
     p.gold.set_cents(1000000);
     p.resources.insert(ResourceKind::Iron, 1000);
@@ -114,7 +115,7 @@ fn field_upgrade_initializes_the_replacement_worker_charges() {
     assert_eq!(sim.game.units.get(unit).unwrap().charges, 1);
 
     let unit = upgrade_replacement::upgrade(&mut sim, actor, unit);
-    assert_eq!(sim.game.units.get(unit).unwrap().kind, "man_at_arms");
+    assert_eq!(sim.game.units.get(unit).unwrap().kind, UnitKind::ManAtArms);
     assert_eq!(sim.game.units.get(unit).unwrap().charges, 0);
     reset(&mut sim, unit);
     let tile = sim.game.board.get_mut(plot).unwrap();
@@ -125,7 +126,7 @@ fn field_upgrade_initializes_the_replacement_worker_charges() {
 
 #[test]
 fn charged_military_removal_is_free_and_zero_charge_rejects_without_rng() {
-    let (mut sim, actor, _, unit, plot) = fixture("legion");
+    let (mut sim, actor, _, unit, plot) = fixture(UnitKind::Legion);
     sim.game.board.get_mut(plot).unwrap().improvement = Some(Improvement {
         kind: ImprovementKind::Farm,
         pillaged: false,
@@ -160,7 +161,7 @@ fn charged_military_removal_is_free_and_zero_charge_rejects_without_rng() {
 
 #[test]
 fn drought_construction_reopens_at_expiry_and_allows_mines() {
-    let (mut sim, actor, _, unit, plot) = fixture("builder");
+    let (mut sim, actor, _, unit, plot) = fixture(UnitKind::Builder);
     let farm = Command::ImproveTile {
         builder: unit,
         plot,
@@ -219,7 +220,7 @@ fn drought_construction_reopens_at_expiry_and_allows_mines() {
 
 #[test]
 fn drought_repair_keeps_routes_and_nonfood_improvements_available() {
-    let (mut sim, actor, _, unit, plot) = fixture("builder");
+    let (mut sim, actor, _, unit, plot) = fixture(UnitKind::Builder);
     let farm = Improvement {
         kind: ImprovementKind::Farm,
         pillaged: false,

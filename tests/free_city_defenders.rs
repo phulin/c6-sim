@@ -1,3 +1,5 @@
+use c6_sim::model::UnitKind;
+use c6_sim::model::ResourceKind;
 use c6_sim::city_economy::FoodBank;
 use c6_sim::model::BuildingKind;
 use c6_sim::model::CivilizationKind;
@@ -5,7 +7,6 @@ use c6_sim::model::GovernmentKind;
 use c6_sim::model::ImprovementKind;
 use c6_sim::model::LeaderKind;
 use c6_sim::model::PlayerCivilization;
-use c6_sim::model::ResourceKind;
 use c6_sim::model::{DistrictKind, WonderKind};
 use c6_sim::research::{ResearchKey, membership::CivicId, membership::TechnologyId};
 #[path = "support/fortified_sites.rs"]
@@ -89,7 +90,13 @@ fn pressured_city_state() -> (Simulator, PlayerId, CityId, PlayerId) {
     let source_city = game.cities.get_mut(source).unwrap();
     source_city.population = 45;
     source_city.governor = Some(GovernorKind::Amani);
-    production::select(&sim.rules, game, source, Production::Unit("warrior".into())).unwrap();
+    production::select(
+        &sim.rules,
+        game,
+        source,
+        Production::Unit(UnitKind::Warrior.into()),
+    )
+    .unwrap();
     diplomacy::ensure_city_states(game);
     diplomacy::grant_envoys(&sim.rules, game, CHALLENGER, city_state, 1);
     crate::disable_domination(game);
@@ -151,7 +158,7 @@ fn last_city_state_city_revolts_and_defeats_its_owner_during_activation() {
             challenger.civilization = Some(PlayerCivilization::Major(CivilizationKind::France));
             challenger.leader = Some(LeaderKind::Eleanor);
         }
-        let unit = support::unit(&mut sim, city_state.0, "warrior", PlotId(100));
+        let unit = support::unit(&mut sim, city_state.0, UnitKind::Warrior, PlotId(100));
         support::activate(&mut sim, city_state);
         sim.execute(
             city_state,
@@ -223,7 +230,7 @@ fn city_state_survives_a_revolt_if_it_has_another_city() {
     let (mut sim, city_state, city, free) = pressured_city_state();
     let reserve = support::city(&mut sim.game, city_state.0, PlotId(185));
     sim.game.cities.get_mut(reserve).unwrap().population = 1;
-    let unit = support::unit(&mut sim, city_state.0, "warrior", PlotId(185));
+    let unit = support::unit(&mut sim, city_state.0, UnitKind::Warrior, PlotId(185));
     support::activate(&mut sim, free);
     sim.game.cities.get_mut(city).unwrap().set_loyalty(8);
     let mut just_short = Simulator {
@@ -263,7 +270,7 @@ fn pressured_city() -> (Simulator, CityId) {
     (sim, target)
 }
 
-fn defenders(game: &Game, city: CityId) -> Vec<(UnitId, &str, PlotId)> {
+fn defenders(game: &Game, city: CityId) -> Vec<(UnitId, UnitKind, PlotId)> {
     let owner = game.cities.get(city).unwrap().owner;
     let player = game.players.get(owner).unwrap();
     assert_eq!(player.kind, PlayerKind::FreeCities);
@@ -273,7 +280,7 @@ fn defenders(game: &Game, city: CityId) -> Vec<(UnitId, &str, PlotId)> {
         .map(|&id| {
             let unit = game.units.get(id).unwrap();
             assert_eq!(unit.owner, owner);
-            (id, unit.kind.as_str(), unit.plot)
+            (id, unit.kind, unit.plot)
         })
         .collect()
 }
@@ -296,7 +303,7 @@ fn last_city(founded: bool) -> (Simulator, CityId, UnitId) {
             sim.game.cities.get_mut(acquired).unwrap().founder = CHALLENGER;
         }
     }
-    let settler = support::unit(&mut sim, OUTGOING.0, "settler", PlotId(100));
+    let settler = support::unit(&mut sim, OUTGOING.0, UnitKind::Settler, PlotId(100));
     sim.game.units.get_mut(settler).unwrap().movement = c6_sim::MovementPoints::ZERO;
     support::activate(&mut sim, CHALLENGER);
     (sim, city, settler)
@@ -306,7 +313,7 @@ fn last_city(founded: bool) -> (Simulator, CityId, UnitId) {
 fn stock_defenders_choose_plots_before_the_former_owner_is_eliminated() {
     let (mut sim, city, _) = last_city(true);
     let first_landing = PlotId(23);
-    let former_owner_unit = support::unit(&mut sim, OUTGOING.0, "builder", first_landing);
+    let former_owner_unit = support::unit(&mut sim, OUTGOING.0, UnitKind::Builder, first_landing);
 
     diplomacy::settle_city_loyalty(&sim.rules, &mut sim.game, city);
 
@@ -331,7 +338,7 @@ fn neighboring_loyalty_cities() -> (Simulator, CityId, CityId) {
     let challenger_city = challenger.cities[0];
     let state = game.cities.get_mut(challenger_city).unwrap();
     state.population = 50;
-    state.production = Some(Production::Unit("warrior".into()));
+    state.production = Some(Production::Unit(UnitKind::Warrior.into()));
     let outgoing = game.players.get_mut(OUTGOING).unwrap();
     outgoing.met.insert(CHALLENGER);
     for &id in &outgoing.cities {
@@ -457,7 +464,7 @@ fn final_city_revolt_eliminates_a_founded_major_before_readiness() {
         challenger.civic_research.selected = Some(ResearchKey::Civic(CivicId::CodeOfLaws));
         for &city in &challenger.cities {
             sim.game.cities.get_mut(city).unwrap().production =
-                Some(Production::Unit("warrior".into()));
+                Some(Production::Unit(UnitKind::Warrior.into()));
         }
         let outcome = sim.execute(CHALLENGER, engine::Command::EndTurn).unwrap();
         let recipient = sim.game.cities.get(city).unwrap().owner;
@@ -575,7 +582,7 @@ fn stock_revolt_deploys_two_generic_melee_units_without_paying_for_them() {
             .iter()
             .map(|&(_, kind, plot)| (kind, plot))
             .collect::<Vec<_>>(),
-        [("swordsman", PlotId(23)), ("swordsman", PlotId(22))]
+        [(UnitKind::Swordsman, PlotId(23)), (UnitKind::Swordsman, PlotId(22))]
     );
     assert_eq!(defenders(&replay, city), spawned);
     assert_eq!(sim.game.rng, rng);
@@ -652,7 +659,7 @@ fn stock_capture_removes_remaining_defenders_after_an_ordinary_unit_loss() {
         .into_iter()
         .find(|&plot| sim.game.units.ids_at_plot_in_entry_order(plot).is_empty())
         .unwrap();
-    let attacker = support::unit(&mut sim, CHALLENGER.0, "tank", origin);
+    let attacker = support::unit(&mut sim, CHALLENGER.0, UnitKind::Tank, origin);
     support::activate(&mut sim, CHALLENGER);
     sim.execute(
         CHALLENGER,
@@ -683,7 +690,7 @@ fn stock_revolt_can_use_a_legion_to_select_the_generic_swordsman() {
             &sim.rules,
             &sim.game,
             city,
-            &Production::Unit("legion".into())
+            &Production::Unit(UnitKind::Legion.into())
         )
         .is_ok()
     );
@@ -692,7 +699,7 @@ fn stock_revolt_can_use_a_legion_to_select_the_generic_swordsman() {
             &sim.rules,
             &sim.game,
             city,
-            &Production::Unit("warrior".into())
+            &Production::Unit(UnitKind::Warrior.into())
         )
         .is_err()
     );
@@ -701,15 +708,16 @@ fn stock_revolt_can_use_a_legion_to_select_the_generic_swordsman() {
 
     let spawned = defenders(&sim.game, city);
     assert_eq!(spawned.len(), 2);
-    assert!(spawned.iter().all(|&(_, kind, _)| kind == "swordsman"));
+    assert!(spawned.iter().all(|&(_, kind, _)| kind == UnitKind::Swordsman));
 }
 
 #[test]
 fn stock_revolt_breaks_combat_ties_in_definition_order_after_trainability() {
-    for (iron, expected_kind) in [(0, "warrior"), (20, "swordsman")] {
+    for (iron, expected_kind) in [(0, UnitKind::Warrior), (20, UnitKind::Swordsman)] {
         let (mut sim, city) = pressured_city();
         let rules = std::sync::Arc::make_mut(&mut sim.rules);
-        rules.units.get_mut("warrior").unwrap().melee = rules.units["swordsman"].melee;
+        rules.units.get_mut(UnitKind::Warrior).unwrap().melee =
+            rules.units[UnitKind::Swordsman].melee;
         let previous = sim.game.players.get_mut(OUTGOING).unwrap();
         previous.civilization = Some(PlayerCivilization::Major(CivilizationKind::France));
         previous.leader = Some(LeaderKind::CatherineDeMedici);
@@ -751,7 +759,7 @@ fn stock_revolt_skips_districts_and_occupied_plots_and_searches_beyond_city_terr
         if foreign_plot_open {
             foreign_tile.terrain = Terrain::Grassland;
         }
-        let civilian = support::unit(&mut sim, OUTGOING.0, "builder", occupied);
+        let civilian = support::unit(&mut sim, OUTGOING.0, UnitKind::Builder, occupied);
 
         diplomacy::settle_city_loyalty(&sim.rules, &mut sim.game, city);
 
@@ -800,7 +808,7 @@ fn court_of_love_spawns_defenders_only_after_refusal() {
 fn successful_foment_unrest_deploys_defenders_at_loyalty_settlement() {
     let (mut sim, city) = pressured_city();
     let center = sim.game.cities.get(city).unwrap().plot;
-    let spy_id = support::unit(&mut sim, CHALLENGER.0, "spy", center);
+    let spy_id = support::unit(&mut sim, CHALLENGER.0, UnitKind::Spy, center);
     let mission = Mission::FomentUnrest;
     sim.game.systems.espionage.spies.insert(
         spy_id,
@@ -878,7 +886,7 @@ fn reinforcement_fixture_with(
             .into_iter()
             .map(|(_, name, plot)| (name, plot))
             .collect::<Vec<_>>(),
-        [("warrior", PlotId(84)), ("warrior", PlotId(67))]
+        [(UnitKind::Warrior, PlotId(84)), (UnitKind::Warrior, PlotId(67))]
     );
     for (_, state) in sim.game.cities.iter_mut() {
         state.population = 1;
@@ -912,7 +920,7 @@ fn reinforcement_fixture_with(
             &sim.rules,
             &mut sim.game,
             city,
-            Production::Unit("warrior".into()),
+            Production::Unit(UnitKind::Warrior.into()),
         )
         .unwrap();
     }
@@ -938,7 +946,7 @@ fn reinforcement_counter(game: &Game, city: CityId) -> u32 {
 
 #[test]
 fn stock_free_city_revolt_clears_orders_and_banks_unassigned_production() {
-    let warrior = Production::Unit("warrior".into());
+    let warrior = Production::Unit(UnitKind::Warrior.into());
     let (mut sim, city, owner) = reinforcement_fixture_with(|sim, city| {
         support::activate(sim, OUTGOING);
         sim.execute(
@@ -1206,7 +1214,7 @@ fn stock_reinforcements_attempt_on_fifth_activation_and_use_the_revolt_roster_af
     }
     let snapshot = sim.snapshot_json().unwrap();
     for (seed, next_rng, expected) in [
-        (2, RANGED_DRAW, Some("slinger")),
+        (2, RANGED_DRAW, Some(UnitKind::Slinger)),
         (3, LIGHT_CAVALRY_DRAW, None),
     ] {
         let mut restored = Simulator::from_snapshot_json(sim.rules.clone(), &snapshot).unwrap();
@@ -1263,10 +1271,10 @@ fn old_free_city_save_keeps_defenders_without_inventing_a_revolt_roster() {
 fn stock_reinforcement_cap_defers_the_attempt_until_an_associated_unit_is_lost() {
     let (mut sim, city, owner) = reinforcement_fixture();
     for plot in [140, 141, 142, 143] {
-        let unit = support::unit(&mut sim, owner.0, "warrior", PlotId(plot));
+        let unit = support::unit(&mut sim, owner.0, UnitKind::Warrior, PlotId(plot));
         sim.game.systems.npc.free_city_defenders.insert(unit, city);
     }
-    support::unit(&mut sim, owner.0, "warrior", PlotId(144));
+    support::unit(&mut sim, owner.0, UnitKind::Warrior, PlotId(144));
     sim.game.rng.gameplay = Rng::stock_gameplay(2);
     for expected in 1..=6 {
         activate_free_cities(&mut sim, owner);
@@ -1304,7 +1312,7 @@ fn stock_free_cities_attempt_a_builder_for_foreign_repairs_without_drawing_a_cla
     assert_eq!(reinforcement_counter(&sim.game, city), 0);
     assert_eq!(sim.game.rng.gameplay.state, 2);
     let (builder, kind, plot) = defenders(&sim.game, city)[2];
-    assert_eq!((kind, plot), ("builder", REINFORCEMENT_PLOT));
+    assert_eq!((kind, plot), (UnitKind::Builder, REINFORCEMENT_PLOT));
     assert_eq!(sim.game.units.get(builder).unwrap().charges, 3);
 
     for _ in 0..5 {
@@ -1312,7 +1320,7 @@ fn stock_free_cities_attempt_a_builder_for_foreign_repairs_without_drawing_a_cla
     }
     assert_eq!(reinforcement_counter(&sim.game, city), 0);
     assert_eq!(sim.game.rng.gameplay.state, RANGED_DRAW);
-    assert_eq!(defenders(&sim.game, city)[3].1, "slinger");
+    assert_eq!(defenders(&sim.game, city)[3].1, UnitKind::Slinger);
 }
 
 #[test]
@@ -1327,7 +1335,7 @@ fn stock_free_city_builder_skips_with_a_pillaged_farm_in_its_city() {
                 &sim.rules,
                 &mut sim.game,
                 city,
-                Production::Unit("warrior".into()),
+                Production::Unit(UnitKind::Warrior.into()),
             )
             .unwrap();
         }
@@ -1351,7 +1359,7 @@ fn stock_free_city_builder_skips_with_a_pillaged_farm_in_its_city() {
             activate_free_cities(&mut sim, owner);
         }
         let (builder, kind, spawn) = defenders(&sim.game, city)[2];
-        assert_eq!((kind, spawn), ("builder", REINFORCEMENT_PLOT));
+        assert_eq!((kind, spawn), (UnitKind::Builder, REINFORCEMENT_PLOT));
         let player = sim.game.players.get_mut(owner).unwrap();
         player.research.selected = Some(ResearchKey::Technology(TechnologyId::Pottery));
         player.civic_research.selected = Some(ResearchKey::Civic(CivicId::CodeOfLaws));
@@ -1359,7 +1367,7 @@ fn stock_free_city_builder_skips_with_a_pillaged_farm_in_its_city() {
             &sim.rules,
             &mut sim.game,
             city,
-            Production::Unit("warrior".into()),
+            Production::Unit(UnitKind::Warrior.into()),
         )
         .unwrap();
         for unit in associated_defenders(&sim.game, city) {
@@ -1405,7 +1413,7 @@ fn stock_free_city_builder_skips_with_a_pillaged_farm_in_its_city() {
                 warrior = Some(support::unit(
                     &mut sim,
                     CHALLENGER.0,
-                    "warrior",
+                    UnitKind::Warrior,
                     hostile_plot,
                 ));
             }
@@ -1433,9 +1441,9 @@ fn stock_free_city_builder_skips_with_a_pillaged_farm_in_its_city() {
 #[test]
 fn stock_free_city_repairs_use_the_previous_priority_cache_and_current_target_plot() {
     for (seen_before_attempt, current, expected) in [
-        (false, PlotId(70), "builder"),
-        (true, PlotId(70), "slinger"),
-        (true, PlotId(74), "builder"),
+        (false, PlotId(70), UnitKind::Builder),
+        (true, PlotId(70), UnitKind::Slinger),
+        (true, PlotId(74), UnitKind::Builder),
     ] {
         let (mut sim, city, owner) = reinforcement_fixture();
         sim.game.board.get_mut(PlotId(71)).unwrap().improvement =
@@ -1447,7 +1455,7 @@ fn stock_free_city_repairs_use_the_previous_priority_cache_and_current_target_pl
             activate_free_cities(&mut sim, owner);
         }
         let target = seen_before_attempt
-            .then(|| support::unit(&mut sim, CHALLENGER.0, "warrior", PlotId(70)));
+            .then(|| support::unit(&mut sim, CHALLENGER.0, UnitKind::Warrior, PlotId(70)));
         activate_free_cities(&mut sim, owner);
         if let Some(target) = target {
             assert!(c6_sim::visibility::unit_visible(
@@ -1455,7 +1463,7 @@ fn stock_free_city_repairs_use_the_previous_priority_cache_and_current_target_pl
             ));
             sim.game.units.get_mut(target).unwrap().plot = current;
         } else {
-            support::unit(&mut sim, CHALLENGER.0, "warrior", current);
+            support::unit(&mut sim, CHALLENGER.0, UnitKind::Warrior, current);
         }
         sim.game.rng.gameplay = Rng::stock_gameplay(2);
         activate_free_cities(&mut sim, owner);
@@ -1463,7 +1471,7 @@ fn stock_free_city_repairs_use_the_previous_priority_cache_and_current_target_pl
         assert_eq!(defenders(&sim.game, city)[2].1, expected);
         assert_eq!(
             sim.game.rng.gameplay.state,
-            if expected == "slinger" {
+            if expected == UnitKind::Slinger {
                 RANGED_DRAW
             } else {
                 2
@@ -1474,7 +1482,7 @@ fn stock_free_city_repairs_use_the_previous_priority_cache_and_current_target_pl
 
 #[test]
 fn stock_free_city_target_memory_is_limited_to_one_targets_activation() {
-    for (visible_at, expected) in [(2, "builder"), (3, "slinger")] {
+    for (visible_at, expected) in [(2, UnitKind::Builder), (3, UnitKind::Slinger)] {
         let (mut sim, city, owner) = reinforcement_fixture();
         sim.game.board.get_mut(PlotId(71)).unwrap().improvement =
             Some(c6_sim::model::Improvement {
@@ -1484,10 +1492,10 @@ fn stock_free_city_target_memory_is_limited_to_one_targets_activation() {
         for _ in 1..visible_at {
             activate_free_cities(&mut sim, owner);
         }
-        let target = support::unit(&mut sim, CHALLENGER.0, "warrior", PlotId(70));
+        let target = support::unit(&mut sim, CHALLENGER.0, UnitKind::Warrior, PlotId(70));
         // The stronger defender gets the visible plot target, but the weaker unit is
         // still remembered if it moves into fog and the stronger defender leaves.
-        let stronger = support::unit(&mut sim, OUTGOING.0, "tank", PlotId(70));
+        let stronger = support::unit(&mut sim, OUTGOING.0, UnitKind::Tank, PlotId(70));
         activate_free_cities(&mut sim, owner);
         assert!(c6_sim::visibility::unit_visible(
             &sim.rules, &sim.game, owner, target

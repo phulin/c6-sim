@@ -45,10 +45,10 @@ fn opening_delay_and_value_match_preslav_and_geneva() {
 fn opening_score_ties_follow_category_and_stock_unit_order() {
     let items = [
         Production::Project(ProjectKind::CampusResearchGrants),
-        Production::Unit("slinger".into()),
-        Production::Unit("warrior".into()),
+        Production::Unit(UnitKind::Slinger.into()),
+        Production::Unit(UnitKind::Warrior.into()),
         Production::Building(BuildingKind::Monument),
-        Production::Unit("scout".into()),
+        Production::Unit(UnitKind::Scout.into()),
     ];
     let mut ranked: Vec<_> = items.iter().collect();
     ranked.sort_by_key(|item| opening_priority(item).unwrap());
@@ -103,7 +103,7 @@ fn stock_continents_city_states_score_their_first_production_order() {
         (
             PlayerId(8),
             PlotId(1664),
-            Production::Unit("slinger".into()),
+            Production::Unit(UnitKind::Slinger.into()),
             [67, 39, 45],
         ),
         (
@@ -129,8 +129,8 @@ fn stock_continents_city_states_score_their_first_production_order() {
         let rate = opening_rate(forecast.tile_production_q8, forecast.happiness_percent);
         let items = [
             Production::Building(BuildingKind::Monument),
-            Production::Unit("slinger".into()),
-            Production::Unit("warrior".into()),
+            Production::Unit(UnitKind::Slinger.into()),
+            Production::Unit(UnitKind::Warrior.into()),
         ];
         for (production, delay) in items.into_iter().zip(delays) {
             let expected = Command::SetProduction { city, production };
@@ -189,11 +189,11 @@ fn stock_continents_city_states_score_their_first_production_order() {
     let forecast = view.npc_opening_production_choices().unwrap();
     assert_eq!(forecast.known_warriors, 2);
     assert_eq!(
-        opening_unit_rating(&Production::Unit("warrior".into()), 2),
+        opening_unit_rating(&Production::Unit(UnitKind::Warrior.into()), 2),
         256
     );
     assert_eq!(
-        opening_unit_rating(&Production::Unit("slinger".into()), 2),
+        opening_unit_rating(&Production::Unit(UnitKind::Slinger.into()), 2),
         199
     );
     let monument = Command::SetProduction {

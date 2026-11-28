@@ -81,7 +81,7 @@ pub(crate) fn combat_modifier_at(
         return 0;
     };
     let enemy = ctx.unit().and_then(|id| game.units.get(id));
-    let ed = enemy.and_then(|e| rules.units.get_kind(&e.kind));
+    let ed = enemy.and_then(|e| rules.units.get(e.kind));
     let class = ed.map(|d| d.class);
     let land = ed.is_some_and(|d| d.domain == Domain::Land);
     let sea = ed.is_some_and(|d| d.domain == Domain::Sea);
@@ -99,7 +99,7 @@ pub(crate) fn combat_modifier_at(
     let own_tile = game.board.get(u.plot);
     let mut bonus = if rules
         .units
-        .get_kind(&u.kind)
+        .get(u.kind)
         .is_some_and(|d| d.class == UnitClass::GiantDeathRobot)
     {
         let p = game.players.get(u.owner).unwrap();
@@ -119,7 +119,7 @@ pub(crate) fn combat_modifier_at(
     } else {
         0
     };
-    if u.kind == "warrior_monk"
+    if u.kind == UnitKind::WarriorMonk
         && let Some(religion) = u.religion
     {
         bonus += crate::congress::religious_combat_modifier(game, religion);
@@ -245,8 +245,8 @@ pub(crate) fn combat_modifier_at(
                 && v.promotions.contains_id(HoldTheLine)
                 && rules
                     .units
-                    .get_kind(&v.kind)
-                    .zip(rules.units.get_kind(&u.kind))
+                    .get(v.kind)
+                    .zip(rules.units.get(u.kind))
                     .is_some_and(|(a, b)| a.class != b.class)
                 && game.board.distance(u.plot, v.plot) == Some(1)
         })
@@ -255,7 +255,7 @@ pub(crate) fn combat_modifier_at(
     }
     let emergency = rules
         .units
-        .get_kind(&u.kind)
+        .get(u.kind)
         .filter(|d| {
             !matches!(
                 d.class,
@@ -309,7 +309,7 @@ pub fn movement_bonus(rules: &Ruleset, game: &Game, id: UnitId) -> i32 {
     let Some(unit) = game.units.get(id) else {
         return 0;
     };
-    let definition = rules.units.get_kind(&unit.kind);
+    let definition = rules.units.get(unit.kind);
     intrinsic_movement_bonus(game, unit.owner, definition, Some(&unit.promotions))
 }
 
@@ -415,7 +415,7 @@ pub fn can_attack_after_moving(rules: &Ruleset, game: &Game, id: UnitId) -> bool
     let Some(u) = game.units.get(id) else {
         return false;
     };
-    let Some(d) = rules.units.get_kind(&u.kind) else {
+    let Some(d) = rules.units.get(u.kind) else {
         return false;
     };
     attack_after_movement(
@@ -426,7 +426,7 @@ pub fn can_attack_after_moving(rules: &Ruleset, game: &Game, id: UnitId) -> bool
             let stats = { crate::query::unescorted_unit_stats(rules, game, id) };
             stats.map(|s| s.movement)
         },
-        || near_support(game, id, &["supply_convoy"], 1),
+        || near_support(game, id, &[UnitKind::SupplyConvoy], 1),
     )
 }
 pub(super) fn attack_after_movement(
@@ -483,11 +483,11 @@ pub fn heals_outside_friendly_sea(game: &Game, id: UnitId) -> bool {
 pub(crate) fn sea_healing_promotion_count(game: &Game, id: UnitId) -> i32 {
     i32::from(has(game, id, AuxiliaryShips)) + i32::from(has(game, id, SupplyFleet))
 }
-pub fn near_support(game: &Game, id: UnitId, kinds: &[&str], radius: u32) -> bool {
+pub fn near_support(game: &Game, id: UnitId, kinds: &[UnitKind], radius: u32) -> bool {
     game.units.get(id).is_some_and(|u| {
         game.units.iter().any(|(_, v)| {
             v.owner == u.owner
-                && kinds.contains(&v.kind.as_str())
+                && kinds.contains(&v.kind)
                 && game
                     .board
                     .distance(u.plot, v.plot)
@@ -504,7 +504,7 @@ pub fn siege_range_bonus(game: &Game, id: UnitId) -> u32 {
     if near_support(
         game,
         id,
-        &["observation_balloon", "drone"],
+        &[UnitKind::ObservationBalloon, UnitKind::Drone],
         crate::unit_auras::STOCK_SIEGE_SUPPORT_RADIUS,
     ) {
         crate::unit_auras::STOCK_SIEGE_SUPPORT_RANGE as u32
@@ -517,7 +517,7 @@ pub fn siege_strength_bonus(game: &Game, id: UnitId) -> i32 {
     if near_support(
         game,
         id,
-        &["drone"],
+        &[UnitKind::Drone],
         crate::unit_auras::STOCK_SIEGE_SUPPORT_RADIUS,
     ) {
         crate::unit_auras::STOCK_DRONE_SIEGE_STRENGTH
@@ -555,7 +555,7 @@ pub fn site_wall_multiplier(
     let Some(u) = game.units.get(id) else {
         return 15;
     };
-    let Some(d) = rules.units.get_kind(&u.kind) else {
+    let Some(d) = rules.units.get(u.kind) else {
         return 15;
     };
     if matches!(site, crate::fortifications::FortifiedSiteId::City(_))
@@ -569,7 +569,7 @@ pub fn site_wall_multiplier(
     {
         return 100;
     }
-    if !matches!(u.kind.as_str(), "nihang" | "warrior_monk")
+    if !matches!(u.kind, UnitKind::Nihang | UnitKind::WarriorMonk)
         && crate::diplomacy::citystate_ignores_walls(game, u.owner, d.class)
     {
         return 100;
@@ -581,9 +581,9 @@ pub fn site_wall_multiplier(
         return 50;
     }
     let wall = wall_level(game, city);
-    if can_use_siege_support(&u.kind, d.class)
+    if can_use_siege_support(u.kind, d.class)
         && wall <= 1
-        && site_support(game, u.owner, facts.plot, "battering_ram")
+        && site_support(game, u.owner, facts.plot, UnitKind::BatteringRam)
     {
         100
     } else {
@@ -606,11 +606,11 @@ pub fn bypasses_walls(
         method,
     )
 }
-fn can_use_siege_support(kind: &str, class: UnitClass) -> bool {
+fn can_use_siege_support(kind: UnitKind, class: UnitClass) -> bool {
     matches!(class, UnitClass::Melee | UnitClass::AntiCavalry)
-        && !matches!(kind, "nihang" | "warrior_monk")
+        && !matches!(kind, UnitKind::Nihang | UnitKind::WarriorMonk)
 }
-fn site_support(game: &Game, owner: PlayerId, plot: PlotId, kind: &str) -> bool {
+fn site_support(game: &Game, owner: PlayerId, plot: PlotId, kind: UnitKind) -> bool {
     game.units.iter().any(|(_, u)| {
         u.owner == owner
             && u.kind == kind
@@ -634,10 +634,10 @@ pub fn bypasses_site_walls(
     method == AttackMethod::Melee
         && rules
             .units
-            .get_kind(&u.kind)
-            .is_some_and(|d| can_use_siege_support(&u.kind, d.class))
+            .get(u.kind)
+            .is_some_and(|d| can_use_siege_support(u.kind, d.class))
         && wall_level(game, facts.city) <= 2
-        && site_support(game, u.owner, facts.plot, "siege_tower")
+        && site_support(game, u.owner, facts.plot, UnitKind::SiegeTower)
 }
 pub fn terrain_movement_cost(game: &Game, id: UnitId, to: PlotId, base: i32) -> i32 {
     if game
@@ -820,7 +820,7 @@ pub fn escort_movement(rules: &Ruleset, game: &Game, id: UnitId, base: i32) -> i
     movement_participants(game, id)
         .filter(|&other| other != id && has(game, other, EscortMobility))
         .filter_map(|other| {
-            let definition = rules.units.get_kind(&game.units.get(other)?.kind)?;
+            let definition = rules.units.get(game.units.get(other)?.kind)?;
             Some(definition.movement + movement_bonus(rules, game, other))
         })
         .fold(base, i32::max)
@@ -832,10 +832,10 @@ pub fn on_kill(rules: &Ruleset, game: &mut Game, id: UnitId, victim: &Unit) {
 }
 /// Owner-level promotion rewards also apply to simultaneous combat defeats.
 pub(crate) fn on_kill_snapshot(rules: &Ruleset, game: &mut Game, killer: &Unit, victim: &Unit) {
-    let strength = rules.units.get_kind(&victim.kind).map_or(0, |d| d.melee);
+    let strength = rules.units.get(victim.kind).map_or(0, |d| d.melee);
     if rules
         .units
-        .get_kind(&victim.kind)
+        .get(victim.kind)
         .is_some_and(|d| d.domain == Domain::Sea)
         && killer.promotions.contains_id(Boarding)
     {
@@ -857,9 +857,9 @@ pub fn ignores_wounded_penalty(game: &Game, id: UnitId) -> bool {
 }
 
 pub fn gdr_upgrade(rules: &Ruleset, game: &Game, id: UnitId, technology: TechnologyId) -> bool {
-    game.units.get(id).is_some_and(|u| {
-        gdr_has_technology(game, u.owner, rules.units.get_kind(&u.kind), technology)
-    })
+    game.units
+        .get(id)
+        .is_some_and(|u| gdr_has_technology(game, u.owner, rules.units.get(u.kind), technology))
 }
 
 fn gdr_has_technology(

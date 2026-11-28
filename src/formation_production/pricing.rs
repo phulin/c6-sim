@@ -1,3 +1,4 @@
+use crate::model::UnitKind;
 use crate::{
     congress::{Resolution, Side, Target},
     engine::Currency,
@@ -58,8 +59,8 @@ pub(crate) fn uses_stock_formations(_rules: &Ruleset, unit: &UnitDef) -> bool {
     unit.acquisition == UnitAcquisition::Trainable && super::eligible(unit)
 }
 
-pub(crate) fn uses_stock_nihang_basis(_rules: &Ruleset, kind: &str, unit: &UnitDef) -> bool {
-    kind == "nihang" && unit.acquisition == UnitAcquisition::PurchaseOnly
+pub(crate) fn uses_stock_nihang_basis(_rules: &Ruleset, kind: UnitKind, unit: &UnitDef) -> bool {
+    kind == UnitKind::Nihang && unit.acquisition == UnitAcquisition::PurchaseOnly
 }
 
 pub(crate) fn research_scaled_unit_production(base: i32, research_progress_percent: i32) -> i32 {
@@ -71,45 +72,41 @@ pub(crate) fn research_scaled_unit_production(base: i32, research_progress_perce
 
 /// Base and per-construction increase in hundredths. Specialty units have
 /// purchase-only catalog definitions, so their Production bases are supplied here.
-fn construction_cost(kind: &str, base: i32) -> (i64, i64) {
+fn construction_cost(kind: UnitKind, base: i32) -> (i64, i64) {
     let base = i64::from(base);
     match kind {
-        "builder" => (base, 400),
-        "settler" => (base, 3_000),
-        "spy" => (base, 7_500),
-        "missionary" | "inquisitor" => (7_500, 600),
-        "apostle" => (20_000, 1_500),
-        "guru" => (12_000, 1_200),
-        "naturalist" | "rock_band" => (30_000, 5_000),
-        "warrior_monk" => (10_000, 0),
+        UnitKind::Builder => (base, 400),
+        UnitKind::Settler => (base, 3_000),
+        UnitKind::Spy => (base, 7_500),
+        UnitKind::Missionary | UnitKind::Inquisitor => (7_500, 600),
+        UnitKind::Apostle => (20_000, 1_500),
+        UnitKind::Guru => (12_000, 1_200),
+        UnitKind::Naturalist | UnitKind::RockBand => (30_000, 5_000),
+        UnitKind::WarriorMonk => (10_000, 0),
         _ => (base, 0),
     }
 }
 
-fn legacy_construction_count(game: &Game, actor: PlayerId, kind: &str) -> u32 {
+fn legacy_construction_count(game: &Game, actor: PlayerId, kind: UnitKind) -> u32 {
     match kind {
-        "naturalist" => game.systems.culture.naturalists_purchased.get(&actor),
-        "rock_band" => game.systems.culture.rock_bands.purchased.get(&actor),
-        "missionary" | "inquisitor" | "apostle" | "guru" => game
+        UnitKind::Naturalist => game.systems.culture.naturalists_purchased.get(&actor),
+        UnitKind::RockBand => game.systems.culture.rock_bands.purchased.get(&actor),
+        UnitKind::Missionary | UnitKind::Inquisitor | UnitKind::Apostle | UnitKind::Guru => game
             .systems
             .religion
             .purchase_counts
             .get(&actor)
-            .and_then(|counts| counts.get(kind)),
+            .and_then(|counts| counts.get(&kind)),
         _ => None,
     }
     .copied()
     .unwrap_or(0)
 }
 
-fn construction_count(game: &Game, actor: PlayerId, kind: &str) -> u32 {
+fn construction_count(game: &Game, actor: PlayerId, kind: UnitKind) -> u32 {
     game.players
         .get(actor)
-        .and_then(|player| {
-            player
-                .unit_construction_counts
-                .get(&game.units.kind_for_key(kind))
-        })
+        .and_then(|player| player.unit_construction_counts.get(&kind))
         .copied()
         .unwrap_or_else(|| legacy_construction_count(game, actor, kind))
 }
@@ -118,10 +115,10 @@ pub(crate) fn stock_unit_production(
     rules: &Ruleset,
     game: &Game,
     actor: PlayerId,
-    kind: &str,
+    kind: UnitKind,
     base: i32,
 ) -> i64 {
-    if kind == "trader" {
+    if kind == UnitKind::Trader {
         let progress = game.players.get(actor).map_or(0, |player| {
             crate::city_economy::research_progress_percent(rules, player)
         });
@@ -135,16 +132,16 @@ pub(crate) fn stock_unit_production(
     }
 }
 
-pub(crate) fn has_stock_unit_progression(kind: &str) -> bool {
-    kind == "trader" || construction_cost(kind, 0).1 > 0
+pub(crate) fn has_stock_unit_progression(kind: UnitKind) -> bool {
+    kind == UnitKind::Trader || construction_cost(kind, 0).1 > 0
 }
 
-pub(crate) fn record_city_unit(_rules: &Ruleset, game: &mut Game, actor: PlayerId, kind: &str) {
+pub(crate) fn record_city_unit(_rules: &Ruleset, game: &mut Game, actor: PlayerId, kind: UnitKind) {
     if construction_cost(kind, 0).1 == 0 {
         return;
     }
     let next = construction_count(game, actor, kind).saturating_add(1);
-    let key = game.units.kind_for_key(kind);
+    let key = kind;
     game.players
         .get_mut(actor)
         .expect("city unit requires an owner")
@@ -153,16 +150,16 @@ pub(crate) fn record_city_unit(_rules: &Ruleset, game: &mut Game, actor: PlayerI
     // A stock snapshot can initially carry its older purchase-only history.
     // Once a type has a construction total, that total owns the history.
     match kind {
-        "naturalist" => {
+        UnitKind::Naturalist => {
             game.systems.culture.naturalists_purchased.remove(&actor);
         }
-        "rock_band" => {
+        UnitKind::RockBand => {
             game.systems.culture.rock_bands.purchased.remove(&actor);
         }
-        "missionary" | "inquisitor" | "apostle" | "guru" => {
+        UnitKind::Missionary | UnitKind::Inquisitor | UnitKind::Apostle | UnitKind::Guru => {
             let history = &mut game.systems.religion.purchase_counts;
             if let Some(counts) = history.get_mut(&actor) {
-                counts.remove(kind);
+                counts.remove(&kind);
                 if counts.is_empty() {
                     history.remove(&actor);
                 }

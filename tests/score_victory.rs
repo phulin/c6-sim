@@ -1,3 +1,4 @@
+use c6_sim::model::UnitKind;
 use c6_sim::model::BuildingKind;
 use c6_sim::model::CivilizationKind;
 use c6_sim::model::LeaderKind;
@@ -222,7 +223,7 @@ fn score_counts_completed_assets_and_historical_recruitment() {
     game.diplomacy.relation_mut(A, B).at_war = true;
     let raider = game.units.insert(Unit {
         owner: B,
-        kind: "warrior".into(),
+        kind: UnitKind::Warrior,
         plot,
         movement: MovementPoints::from_whole(6),
         hp: 100,
@@ -867,7 +868,7 @@ fn time_defeat_precedes_a_diplomatic_callback_when_score_is_disabled() {
             .game
             .units
             .iter()
-            .find(|(_, unit)| unit.owner == actor && unit.kind == "settler")
+            .find(|(_, unit)| unit.owner == actor && unit.kind == UnitKind::Settler)
             .unwrap()
             .0;
         sim.execute(
@@ -883,7 +884,7 @@ fn time_defeat_precedes_a_diplomatic_callback_when_score_is_disabled() {
             actor,
             Command::SetProduction {
                 city,
-                production: Production::Unit("warrior".into()),
+                production: Production::Unit(UnitKind::Warrior.into()),
             },
         )
         .unwrap();
@@ -932,7 +933,7 @@ fn time_defeat_precedes_a_diplomatic_callback_when_score_is_disabled() {
     let npc_capital = sim.game.players.get(city_state).unwrap().capital.unwrap();
     // Give a surviving owner a captive Spy to observe its return on the finished board.
     let captive = sim.game.units.insert(Unit {
-        kind: "spy".into(),
+        kind: UnitKind::Spy,
         owner: city_state,
         plot: sim.game.cities.get(a_capital).unwrap().plot,
         experience: 15,

@@ -3,6 +3,8 @@ use super::{GameConfig, Temperature};
 use crate::model::CivilizationKind;
 #[cfg(test)]
 use crate::model::LeaderKind;
+#[cfg(test)]
+use crate::model::UnitKind;
 use crate::{
     geography::{ContinentStamp, NaturalWonder, WonderId, WonderInstance, map_regions::Partition},
     hex::Board,
@@ -1025,16 +1027,16 @@ mod stock_resources_tests {
                 .iter()
                 .map(|(_, unit)| {
                     assert_eq!(unit.movement, crate::MovementPoints::from_whole(2));
-                    ((unit.owner, unit.kind.as_str()), unit.plot)
+                    ((unit.owner, unit.kind), unit.plot)
                 })
                 .collect();
             assert_eq!(
                 unit_positions,
                 BTreeMap::from([
-                    ((PlayerId(0), "settler"), starts[0]),
-                    ((PlayerId(0), "warrior"), PlotId(676)),
-                    ((PlayerId(1), "settler"), starts[1]),
-                    ((PlayerId(1), "warrior"), PlotId(740)),
+                    ((PlayerId(0), UnitKind::Settler), starts[0]),
+                    ((PlayerId(0), UnitKind::Warrior), PlotId(676)),
+                    ((PlayerId(1), UnitKind::Settler), starts[1]),
+                    ((PlayerId(1), UnitKind::Warrior), PlotId(740)),
                 ])
             );
             assert_eq!(deposits(&game.board).count(), 155);
@@ -1207,7 +1209,9 @@ mod stock_resources_tests {
         let settler = game
             .units
             .iter()
-            .find_map(|(id, unit)| (unit.owner == america && unit.kind == "settler").then_some(id))
+            .find_map(|(id, unit)| {
+                (unit.owner == america && unit.kind == UnitKind::Settler).then_some(id)
+            })
             .unwrap();
         let mut sim = Simulator::new(rules.clone(), game).unwrap();
         let opening_rng = sim.game.rng.clone();

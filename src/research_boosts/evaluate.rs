@@ -12,19 +12,13 @@ use crate::{
 };
 use std::{
     cell::OnceCell,
-    collections::{BTreeMap, BTreeSet, HashMap},
+    collections::{BTreeMap, BTreeSet},
     sync::OnceLock,
 };
 
 /// Replacement identity follows actual content regardless of the current owner's civilization.
-pub(super) fn base<'a>(rules: &'a Ruleset, key: &'a str) -> &'a str {
-    let replacement = |key: &str| {
-        rules
-            .unique_content
-            .items
-            .get(key)
-            .and_then(|d| d.replaces.as_deref())
-    };
+pub(super) fn base(rules: &Ruleset, key: UnitKind) -> UnitKind {
+    let replacement = |key: UnitKind| rules.unique_content.items.get(key).and_then(|d| d.replaces);
     let Some(first) = replacement(key) else {
         return key;
     };
@@ -48,7 +42,7 @@ pub(super) fn owns_world_wonder(game: &Game, actor: PlayerId) -> bool {
 }
 /// Precompute replacement chains once for the installed trigger catalog.
 pub(super) struct ReplacementBases {
-    by_key: HashMap<String, String>,
+    by_key: crate::rules::stock_kinds::KindMap<UnitKind, UnitKind>,
     building_bases: [BuildingKind; BuildingKind::ALL.len()],
 }
 
@@ -61,7 +55,7 @@ impl ReplacementBases {
                 .iter()
                 .filter_map(|(key, content)| {
                     content.replaces.as_ref()?;
-                    Some((key.clone(), base(rules, key).to_owned()))
+                    Some((key, base(rules, key)))
                 })
                 .collect(),
             building_bases: std::array::from_fn(|index| {
@@ -105,7 +99,7 @@ struct OperatingBuildings {
 
 struct OwnedUnit<'a> {
     kind: &'a UnitKind,
-    base_kind: &'a str,
+    base_kind: UnitKind,
     formation: u8,
 }
 
@@ -289,9 +283,9 @@ impl<'a> Evaluation<'a> {
         crate::civilization::infrastructure::district_root(self.rules, kind).unwrap_or(kind)
     }
 
-    fn base(&self, key: &'a str) -> &'a str {
+    fn base(&self, key: UnitKind) -> UnitKind {
         match self.replacement_bases {
-            Some(bases) => bases.by_key.get(key).map_or(key, String::as_str),
+            Some(bases) => bases.by_key.get(key).copied().unwrap_or(key),
             None => base(self.rules, key),
         }
     }
@@ -412,7 +406,7 @@ impl<'a> Evaluation<'a> {
                 let unit = self.game.units.get(id).filter(|u| u.owner == self.actor)?;
                 Some(OwnedUnit {
                     kind: &unit.kind,
-                    base_kind: self.base(&unit.kind),
+                    base_kind: self.base(unit.kind),
                     formation: crate::tactics::formation(self.game, id),
                 })
             });
@@ -422,7 +416,7 @@ impl<'a> Evaluation<'a> {
                 .live_unplaced_units(self.actor)
                 .map(|unit| OwnedUnit {
                     kind: &unit.kind,
-                    base_kind: self.base(&unit.kind),
+                    base_kind: self.base(unit.kind),
                     formation: unit.formation.size(),
                 });
             placed.chain(unplaced).collect()
@@ -532,7 +526,7 @@ fn count(evaluation: &Evaluation<'_>, metric: &Metric) -> u32 {
             .map(|h| {
                 h.victims_by_unit
                     .iter()
-                    .filter(|(kind, _)| evaluation.base(kind) == *key)
+                    .filter(|(kind, _)| evaluation.base(**kind) == *key)
                     .map(|(_, n)| *n)
                     .sum()
             })
@@ -541,17 +535,17 @@ fn count(evaluation: &Evaluation<'_>, metric: &Metric) -> u32 {
             .map(|h| {
                 h.kills_by_unit
                     .iter()
-                    .filter(|(kind, _)| evaluation.base(kind) == *key)
+                    .filter(|(kind, _)| evaluation.base(**kind) == *key)
                     .map(|(_, n)| *n)
                     .sum()
             })
             .unwrap_or(0),
         // Stock count rows include delayed owner slots. Digital Democracy uses creation.
-        Units(key) if *key != "rock_band" => {
-            let kind = replacement_for(rules, p, ContentKind::Unit, key);
+        Units(key) if *key != UnitKind::RockBand => {
+            let kind = replacement_for(rules, p, ContentKind::Unit, *key);
             game.units
                 .owner_roster(actor)
-                .filter(|(_, unit)| unit.kind().as_str() == kind)
+                .filter(|(_, unit)| *unit.kind() == kind)
                 .count() as u32
         }
         Units(key) => evaluation
@@ -619,7 +613,7 @@ fn count(evaluation: &Evaluation<'_>, metric: &Metric) -> u32 {
             .units()
             .iter()
             .filter(|unit| {
-                rules.units.get_kind(unit.kind).is_some_and(|d| {
+                rules.units.get(*unit.kind).is_some_and(|d| {
                     (d.melee > 0 || d.ranged > 0 || d.bombard > 0)
                         && match metric {
                             LandCombatUnits => d.domain == Domain::Land,
@@ -766,7 +760,7 @@ fn count(evaluation: &Evaluation<'_>, metric: &Metric) -> u32 {
             .filter(|unit| {
                 rules
                     .units
-                    .get_kind(unit.kind)
+                    .get(*unit.kind)
                     .is_some_and(|d| d.class == *class)
             })
             .count() as u32,

@@ -1,4 +1,6 @@
 //! Budget shortfalls and unit disbanding. See `docs/city-economy.md#amenities-and-bankruptcy`.
+#[cfg(test)]
+use crate::model::UnitKind;
 use crate::{
     ids::{PlayerId, UnitId},
     model::Game,
@@ -84,7 +86,7 @@ fn disband_stock_units(
         let mut fewest_children = usize::MAX;
         let mut fewest_promotions = usize::MAX;
         for (id, unit) in game.units.owner_roster(actor) {
-            let Some(def) = rules.units.get_kind(unit.kind()) else {
+            let Some(def) = rules.units.get(*unit.kind()) else {
                 continue;
             };
             if def.maintenance <= discount {
@@ -190,7 +192,7 @@ mod tests {
         game.players.get_mut(actor).unwrap().units.clear();
         let mut source = Unit {
             owner: actor,
-            kind: "man_at_arms".into(),
+            kind: UnitKind::ManAtArms,
             plot: game.board.ids().next().unwrap(),
             hp: 86,
             ..Default::default()
@@ -198,9 +200,13 @@ mod tests {
         source.promotions.insert_id(PromotionId::Battlecry);
         let placed = crate::lifecycle::insert_unit(&mut game, source.clone());
         source.promotions.insert_id(PromotionId::Tortoise);
-        let progress =
-            UnitUpgradeProgress::from_unit(&source, 2, "man_at_arms", &rules.units["man_at_arms"]);
-        let order = UnitOrder::from("man_at_arms");
+        let progress = UnitUpgradeProgress::from_unit(
+            &source,
+            2,
+            UnitKind::ManAtArms,
+            &rules.units[UnitKind::ManAtArms],
+        );
+        let order = UnitOrder::from(UnitKind::ManAtArms);
         let unplaced = crate::lifecycle::insert_unplaced_unit(&mut game, actor, &order);
         game.units.unplaced_mut(unplaced).unwrap().upgrade = Some(progress);
 
@@ -220,7 +226,7 @@ mod tests {
         let actor = game.active_player;
         game.units = Default::default();
         game.players.get_mut(actor).unwrap().units.clear();
-        let order = UnitOrder::from("aircraft_carrier");
+        let order = UnitOrder::from(UnitKind::AircraftCarrier);
         let first = crate::lifecycle::insert_unplaced_unit(&mut game, actor, &order);
         let second = crate::lifecycle::insert_unplaced_unit(&mut game, actor, &order);
         game.players.get_mut(actor).unwrap().gold.set_cents(-2_000);

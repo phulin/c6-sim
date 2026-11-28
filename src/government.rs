@@ -368,7 +368,7 @@ pub(crate) fn unit_combat_strength(rules: &Ruleset, game: &Game, unit: crate::id
     let Some(u) = game.units.get(unit) else {
         return 0;
     };
-    let Some(def) = rules.units.get(u.kind.as_str()) else {
+    let Some(def) = rules.units.get(u.kind) else {
         return 0;
     };
     abilities(rules, game, u.owner)

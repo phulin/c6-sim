@@ -1,5 +1,6 @@
 use c6_sim::model::DistrictKind;
 use c6_sim::research::{ResearchKey, membership::CivicId, membership::TechnologyId};
+use c6_sim::model::UnitKind;
 use c6_sim::{
     MovementPoints, Simulator,
     engine::{AttackMode, AttackTarget, Command, Obligation},
@@ -53,10 +54,10 @@ fn fixture(kind: PlayerKind) -> Simulator {
     Simulator { game, rules }
 }
 
-fn add_unit(sim: &mut Simulator, owner: PlayerId, kind: &str, plot: PlotId, hp: i32) -> UnitId {
+fn add_unit(sim: &mut Simulator, owner: PlayerId, kind: UnitKind, plot: PlotId, hp: i32) -> UnitId {
     let id = sim.game.units.insert(Unit {
         owner,
-        kind: kind.into(),
+        kind,
         plot,
         hp,
         movement: MovementPoints::from_whole(2),
@@ -98,7 +99,7 @@ fn add_city(sim: &mut Simulator, owner: PlayerId, plot: PlotId) -> CityId {
 #[test]
 fn random_is_seeded_legal_and_explicitly_ends() {
     let mut sim = fixture(PlayerKind::Major);
-    add_unit(&mut sim, ACTOR, "warrior", PlotId(100), 100);
+    add_unit(&mut sim, ACTOR, UnitKind::Warrior, PlotId(100), 100);
     let view = sim.player_view().unwrap();
     let mut a = RandomPolicy::with_budget(19, 2);
     let mut b = RandomPolicy::with_budget(19, 2);
@@ -118,7 +119,7 @@ fn mandatory_choices_precede_budget_and_end_turn() {
         ACTOR,
         Command::SetProduction {
             city,
-            production: Production::Unit("warrior".into()),
+            production: Production::Unit(UnitKind::Warrior.into()),
         },
     )
     .unwrap();
@@ -151,7 +152,7 @@ fn mandatory_choices_precede_budget_and_end_turn() {
 #[test]
 fn settling_is_not_diluted_by_movement_count() {
     let mut sim = fixture(PlayerKind::Major);
-    let settler = add_unit(&mut sim, ACTOR, "settler", PlotId(100), 100);
+    let settler = add_unit(&mut sim, ACTOR, UnitKind::Settler, PlotId(100), 100);
     let view = sim.player_view().unwrap();
     assert!(view.move_unit_destinations(settler).len() > 1);
     assert!(matches!(
@@ -163,16 +164,16 @@ fn settling_is_not_diluted_by_movement_count() {
 #[test]
 fn npc_attacks_visible_vulnerable_enemy() {
     for (kind, mode) in [
-        ("warrior", AttackMode::Melee),
-        ("archer", AttackMode::Ranged),
+        (UnitKind::Warrior, AttackMode::Melee),
+        (UnitKind::Archer, AttackMode::Ranged),
     ] {
         let mut sim = fixture(PlayerKind::Barbarian);
         let origin = PlotId(100);
         let attacker = add_unit(&mut sim, ACTOR, kind, origin, 100);
         let neighbors = sim.game.board.neighbors(origin);
-        add_unit(&mut sim, RIVAL, "warrior", neighbors[0], 90);
-        add_unit(&mut sim, RIVAL, "scout", neighbors[0], 1);
-        add_unit(&mut sim, RIVAL, "warrior", neighbors[1], 15);
+        add_unit(&mut sim, RIVAL, UnitKind::Warrior, neighbors[0], 90);
+        add_unit(&mut sim, RIVAL, UnitKind::Scout, neighbors[0], 1);
+        add_unit(&mut sim, RIVAL, UnitKind::Warrior, neighbors[1], 15);
         let attack = |plot| Command::Attack {
             mode,
             attacker,
@@ -192,7 +193,7 @@ fn npc_attacks_visible_vulnerable_enemy() {
 fn city_state_develops_instead_of_expanding() {
     let mut sim = fixture(PlayerKind::CityState);
     let city = add_city(&mut sim, ACTOR, PlotId(100));
-    add_unit(&mut sim, ACTOR, "builder", PlotId(100), 100);
+    add_unit(&mut sim, ACTOR, UnitKind::Builder, PlotId(100), 100);
     let view = sim.player_view().unwrap();
     let suggested = NpcPolicy::new(12).choose_view(&view).unwrap().unwrap();
     assert!(view.allows(&suggested).unwrap());
@@ -216,7 +217,7 @@ fn city_states_and_free_cities_do_not_conquer_other_cities() {
     for kind in [PlayerKind::CityState, PlayerKind::FreeCities] {
         let mut sim = fixture(kind);
         let origin = PlotId(100);
-        let attacker = add_unit(&mut sim, ACTOR, "warrior", origin, 100);
+        let attacker = add_unit(&mut sim, ACTOR, UnitKind::Warrior, origin, 100);
         let rival_plot = sim.game.board.neighbors(origin)[0];
         add_city(&mut sim, RIVAL, rival_plot);
         let attack = Command::Attack {
@@ -239,9 +240,9 @@ fn city_states_and_free_cities_do_not_conquer_other_cities() {
 fn barbarian_raider_approaches_observed_enemy() {
     let mut sim = fixture(PlayerKind::Barbarian);
     let origin = PlotId(100);
-    let unit = add_unit(&mut sim, ACTOR, "warrior", origin, 100);
+    let unit = add_unit(&mut sim, ACTOR, UnitKind::Warrior, origin, 100);
     let enemy = PlotId(102);
-    add_unit(&mut sim, RIVAL, "warrior", enemy, 100);
+    add_unit(&mut sim, RIVAL, UnitKind::Warrior, enemy, 100);
     let view = sim.player_view().unwrap();
     let command = NpcPolicy::new(1).choose_view(&view).unwrap().unwrap();
     let Command::MoveUnit { unit: mover, to } = command else {

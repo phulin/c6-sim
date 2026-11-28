@@ -98,7 +98,7 @@ fn stock_purchase_cost(
         game,
         actor,
         city,
-        "rock_band",
+        UnitKind::RockBand,
         crate::congress::rock_purchase_discount(game, actor),
     )
 }
@@ -127,7 +127,7 @@ pub fn movement_bonus(game: &Game, unit: UnitId) -> i32 {
 }
 pub fn may_enter(rules: &Ruleset, game: &Game, unit: UnitId, plot: PlotId) -> Option<bool> {
     let u = game.units.get(unit)?;
-    if u.kind != "rock_band" {
+    if u.kind != UnitKind::RockBand {
         return None;
     }
     Some(game.board.get(plot).is_some_and(|t| {
@@ -349,8 +349,8 @@ pub(crate) fn prepare(
             if !p.faith.can_afford(cost) {
                 return Err(unmet.into());
             }
-            let plot =
-                crate::query::deployment_plot(rules, game, *city, "rock_band").ok_or(unmet)?;
+            let plot = crate::query::deployment_plot(rules, game, *city, UnitKind::RockBand)
+                .ok_or(unmet)?;
             Operation::Purchase {
                 name: name.clone(),
                 cost,
@@ -417,7 +417,7 @@ pub(crate) fn promotion_choices<'a>(
 }
 
 fn concert_readiness(_rules: &Ruleset, unit: &Unit, band: &Band) -> Result<(), &'static str> {
-    if unit.kind != "rock_band" || band.owner != unit.owner {
+    if unit.kind != UnitKind::RockBand || band.owner != unit.owner {
         return Err("owned Rock Band required");
     }
     if unit.movement.is_empty() {
@@ -578,13 +578,18 @@ pub(crate) fn apply_plan(rules: &Ruleset, game: &mut Game, plan: Plan) -> Vec<St
     let Plan { actor, operation } = plan;
     match operation {
         Operation::Purchase { name, cost, plot } => {
-            crate::formation_production::pricing::record_city_unit(rules, game, actor, "rock_band");
+            crate::formation_production::pricing::record_city_unit(
+                rules,
+                game,
+                actor,
+                UnitKind::RockBand,
+            );
             let unit = crate::lifecycle::create_unit(
                 rules,
                 game,
                 Unit {
                     owner: actor,
-                    kind: "rock_band".into(),
+                    kind: UnitKind::RockBand,
                     plot,
                     hp: 100,
                     movement: crate::MovementPoints::ZERO,
@@ -606,7 +611,7 @@ pub(crate) fn apply_plan(rules: &Ruleset, game: &mut Game, plan: Plan) -> Vec<St
                 },
             );
             offer(rules, game, actor, unit);
-            crate::diplomacy::on_unit_acquired(rules, game, actor, "rock_band");
+            crate::diplomacy::on_unit_acquired(rules, game, actor, UnitKind::RockBand);
         }
         Operation::Name { unit, name } => state_mut(game).bands.get_mut(&unit).unwrap().name = name,
         Operation::Promote { unit, promotion } => {
@@ -710,7 +715,7 @@ pub(crate) fn apply_plan(rules: &Ruleset, game: &mut Game, plan: Plan) -> Vec<St
 }
 pub fn install_rules(rules: &mut Ruleset) {
     rules.units.insert(
-        "rock_band".into(),
+        UnitKind::RockBand,
         UnitDef {
             worker: Default::default(),
             name: "Rock Band".into(),

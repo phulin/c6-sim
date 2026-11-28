@@ -1,3 +1,4 @@
+use crate::model::UnitKind;
 use super::*;
 use crate::model::{DistrictKind, PolicyKind};
 use crate::research::{membership::CivicId, membership::TechnologyId};
@@ -118,7 +119,7 @@ fn core_families_preserve_opening_and_construction_order() {
         Command::EditProductionQueue {
             city,
             edit: QueueEdit::Append {
-                item: Production::Unit("warrior".into()),
+                item: Production::Unit(UnitKind::Warrior.into()),
             },
         },
     )
@@ -232,17 +233,17 @@ fn core_families_preserve_disclosed_attack_modes_and_targets() {
         player.known_plots.clear();
         player.discovered.clear();
     }
-    let unit = |owner, plot, kind: &str| Unit {
+    let unit = |owner, plot, kind: UnitKind| Unit {
         owner,
         plot: PlotId(plot),
-        kind: kind.into(),
+        kind,
         hp: 100,
         movement: crate::MovementPoints::ONE,
         attacks_remaining: 1,
         ..Unit::default()
     };
-    let attacker = crate::lifecycle::insert_unit(&mut sim.game, unit(actor, 6, "archer"));
-    let target = crate::lifecycle::insert_unit(&mut sim.game, unit(rival, 7, "warrior"));
+    let attacker = crate::lifecycle::insert_unit(&mut sim.game, unit(actor, 6, UnitKind::Archer));
+    let target = crate::lifecycle::insert_unit(&mut sim.game, unit(rival, 7, UnitKind::Warrior));
     sim.game.diplomacy.relation_mut(actor, rival).at_war = true;
     crate::visibility::refresh_visibility(&sim.rules, &mut sim.game);
     let actual = sim.player_view().unwrap().action_space().unwrap();

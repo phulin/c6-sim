@@ -78,7 +78,7 @@ pub fn city_condition(
                 && u.plot == c.plot
                 && rules
                     .units
-                    .get(u.kind.as_str())
+                    .get(u.kind)
                     .is_some_and(|d| d.melee > 0 && d.domain == Domain::Land)
         }),
         CityCondition::Governor => c.governor.is_some(),
@@ -881,7 +881,7 @@ pub fn faith_purchase_allowed(
     item: &Production,
 ) -> bool {
     match item {
-        Production::Unit(key) => rules.units.get(key.as_str()).is_some_and(|unit| {
+        Production::Unit(key) => rules.units.get(key.kind).is_some_and(|unit| {
             faith_unit_purchase_allowed(
                 unit,
                 || {
@@ -982,8 +982,8 @@ impl PurchasePolicyEffects {
         self.land_unit_percent as i32
     }
 
-    pub(crate) fn flower_power_percent(&self, unit: &str) -> i32 {
-        if unit == "rock_band" {
+    pub(crate) fn flower_power_percent(&self, unit: UnitKind) -> i32 {
+        if unit == UnitKind::RockBand {
             0
         } else {
             self.flower_power_percent as i32
@@ -992,7 +992,7 @@ impl PurchasePolicyEffects {
 }
 
 pub fn purchase_percent(rules: &Ruleset, game: &Game, actor: PlayerId, item: &Production) -> i32 {
-    if !matches!(item, Production::Unit(key) if key.kind == "builder") {
+    if !matches!(item, Production::Unit(key) if key.kind == UnitKind::Builder) {
         return 0;
     }
     active_policy_effects(rules, game, actor)
@@ -1377,8 +1377,8 @@ pub(crate) fn award_earlier_era_kill(
     };
     let Some((winning_unit, losing_unit)) = rules
         .units
-        .get(winner.kind.as_str())
-        .zip(rules.units.get(loser.kind.as_str()))
+        .get(winner.kind)
+        .zip(rules.units.get(loser.kind))
     else {
         return;
     };
@@ -1409,7 +1409,7 @@ pub fn unit_production_cost_percent(
     rules: &Ruleset,
     game: &Game,
     actor: PlayerId,
-    key: &str,
+    key: UnitKind,
 ) -> i32 {
     if land_unit_cost_applies(key, rules.units.get(key)) {
         super::active_policy_definitions(rules, game, actor)
@@ -1446,8 +1446,8 @@ fn unit_cost_effect(effect: &PolicyEffect) -> Option<i32> {
     }
 }
 
-pub(crate) fn land_unit_cost_applies(key: &str, unit: Option<&UnitDef>) -> bool {
-    key != "rock_band" && unit.is_some_and(|u| u.domain == Domain::Land)
+pub(crate) fn land_unit_cost_applies(key: UnitKind, unit: Option<&UnitDef>) -> bool {
+    key != UnitKind::RockBand && unit.is_some_and(|u| u.domain == Domain::Land)
 }
 
 /// One activation's territory-dependent movement allowance, without mutating units.

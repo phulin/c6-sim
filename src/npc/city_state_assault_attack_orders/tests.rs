@@ -95,12 +95,12 @@ impl Fixture {
         }
     }
 
-    fn add(&mut self, kind: &str, plot: u32, hp: i32) -> UnitId {
+    fn add(&mut self, kind: UnitKind, plot: u32, hp: i32) -> UnitId {
         crate::lifecycle::insert_unit(
             &mut self.game,
             Unit {
                 owner: self.owner,
-                kind: kind.into(),
+                kind,
                 plot: PlotId(plot),
                 hp,
                 movement: MOVES,
@@ -185,9 +185,9 @@ fn stages_then_bombards_and_shoots_from_the_live_positions_before_final_moves() 
         .tactics
         .strongest_melee
         .insert(fixture.enemy, 35);
-    let warrior = fixture.add("warrior", 20, 100);
-    let archer = fixture.add("archer", 6, 100);
-    let catapult = fixture.add("catapult", 24, 100);
+    let warrior = fixture.add(UnitKind::Warrior, 20, 100);
+    let archer = fixture.add(UnitKind::Archer, 6, 100);
+    let catapult = fixture.add(UnitKind::Catapult, 24, 100);
     let assignments = [
         fixture.assignment(warrior, 21),
         fixture.assignment(archer, 7),
@@ -251,8 +251,8 @@ fn stages_then_bombards_and_shoots_from_the_live_positions_before_final_moves() 
 #[test]
 fn checked_city_destruction_invalidates_the_rest_of_the_plan() {
     let mut fixture = Fixture::new(1);
-    let first = fixture.add("swordsman", 21, 100);
-    let second = fixture.add("swordsman", 23, 100);
+    let first = fixture.add(UnitKind::Swordsman, 21, 100);
+    let second = fixture.add(UnitKind::Swordsman, 23, 100);
     let assignments = [
         fixture.assignment(second, 23),
         fixture.assignment(first, 21),
@@ -279,7 +279,7 @@ fn checked_city_destruction_invalidates_the_rest_of_the_plan() {
 #[test]
 fn exhausted_units_only_receive_the_final_order_for_a_valid_enemy() {
     let mut fixture = Fixture::new(200);
-    let archer = fixture.add("archer", 6, 100);
+    let archer = fixture.add(UnitKind::Archer, 6, 100);
     fixture.game.units.get_mut(archer).unwrap().movement = MovementPoints::ZERO;
     let assignments = [fixture.assignment(archer, 7)];
     let mut attempts = Vec::new();
@@ -307,7 +307,7 @@ fn exhausted_units_only_receive_the_final_order_for_a_valid_enemy() {
 #[test]
 fn mixed_unit_skips_ranged_when_exact_city_arrival_has_no_movement_left() {
     let mut fixture = Fixture::new(200);
-    let immortal = fixture.add("immortal", 21, 100);
+    let immortal = fixture.add(UnitKind::Immortal, 21, 100);
     let facts = Facts {
         game: &fixture.game,
         actor: fixture.owner,
@@ -355,7 +355,7 @@ fn mixed_unit_skips_ranged_when_exact_city_arrival_has_no_movement_left() {
 #[test]
 fn mixed_unit_with_known_false_reachability_attempts_checked_ranged_and_finishes_moves() {
     let mut fixture = Fixture::new(200);
-    let immortal = fixture.add("immortal", 20, 100);
+    let immortal = fixture.add(UnitKind::Immortal, 20, 100);
     let assignment = fixture.assignment(immortal, 20);
     let ranged = AttackOrder::Strike {
         unit: immortal,
@@ -386,7 +386,7 @@ fn mixed_unit_with_known_false_reachability_attempts_checked_ranged_and_finishes
 #[test]
 fn mixed_unit_with_missing_reachability_reports_the_blocker_and_attempts_final_move() {
     let mut fixture = Fixture::new(200);
-    let immortal = fixture.add("immortal", 20, 100);
+    let immortal = fixture.add(UnitKind::Immortal, 20, 100);
     let assignment = fixture.assignment(immortal, 20);
     let mut attempts = Vec::new();
     let blockers = fixture.run(&[assignment], |game, order| {
@@ -413,8 +413,8 @@ fn mixed_unit_with_missing_reachability_reports_the_blocker_and_attempts_final_m
 #[test]
 fn rejected_bombard_finishes_escort_movement_before_final_move() {
     let mut fixture = Fixture::new(200);
-    let catapult = fixture.add("catapult", 24, 100);
-    let builder = fixture.add("builder", 24, 100);
+    let catapult = fixture.add(UnitKind::Catapult, 24, 100);
+    let builder = fixture.add(UnitKind::Builder, 24, 100);
     let assignment = fixture.assignment(catapult, 24);
     let rules = fixture.rules.clone();
     let owner = fixture.owner;

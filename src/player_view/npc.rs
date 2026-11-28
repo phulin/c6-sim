@@ -45,7 +45,7 @@ impl PlayerView<'_> {
 
     pub(crate) fn npc_free_city_worker(&self, unit: &Unit) -> bool {
         self.kind() == PlayerKind::FreeCities
-            && self.rules.units.get_kind(&unit.kind).is_some_and(|def| {
+            && self.rules.units.get(unit.kind).is_some_and(|def| {
                 def.class == crate::rules::UnitClass::Civilian
                     && def.domain == crate::rules::Domain::Land
                     && def.can_improve
@@ -174,7 +174,7 @@ impl PlayerView<'_> {
                         && self
                             .rules
                             .units
-                            .get(unit.kind.as_str())
+                            .get(unit.kind)
                             .is_some_and(|def| def.can_found || def.charges > 0)
                     {
                         continue;
@@ -381,12 +381,12 @@ impl PlayerView<'_> {
         self.npc_has_hostile_contact(|kind| crate::tactics::military_kind(self.rules, kind))
     }
 
-    fn npc_has_hostile_contact(&self, kind_matches: impl Fn(&str) -> bool) -> bool {
+    fn npc_has_hostile_contact(&self, kind_matches: impl Fn(UnitKind) -> bool) -> bool {
         self.npc_sightings()
             .units
             .current_entries()
             .any(|(_, unit)| {
-                kind_matches(&unit.kind) && crate::query::at_war(self.game, self.actor, unit.owner)
+                kind_matches(unit.kind) && crate::query::at_war(self.game, self.actor, unit.owner)
             })
     }
 

@@ -1931,7 +1931,7 @@ fn add_governments(r: &mut Ruleset) {
                                 UnitClass::AirFighter,
                                 UnitClass::AirBomber,
                             ],
-                            excluded_units: vec!["warrior_monk".into()],
+                            excluded_units: vec![UnitKind::WarriorMonk.into()],
                         }),
                         ..Default::default()
                     },
@@ -2339,7 +2339,7 @@ mod tests {
         for d in r.units.values() {
             check(&d.requirements, &r);
             if let Some(k) = &d.upgrades_to {
-                assert!(r.units.contains_key(k));
+                assert!(r.units.contains_key(*k));
             }
         }
         for d in r.districts.values() {

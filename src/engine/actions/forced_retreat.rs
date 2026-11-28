@@ -64,13 +64,13 @@ pub(super) fn try_relocate(
     let can_sweep = if game.units.contains(attacker) {
         tactics::movement_participants(game, attacker).any(|member| {
             game.units.get(member).is_some_and(|unit| {
-                unit.hp > 0 && rules.stock_unit_can_capture(&unit.kind) == Some(true)
+                unit.hp > 0 && rules.stock_unit_can_capture(unit.kind) == Some(true)
             })
         })
     } else {
         // Retaliation detaches the attacker before the retreat. Its placement
         // fails, but it still sweeps the original defender plot as a singleton.
-        rules.stock_unit_can_capture(&original.kind) == Some(true)
+        rules.stock_unit_can_capture(original.kind) == Some(true)
     };
     if can_sweep {
         tactics::resolve_stock_forced_retreat_entry(

@@ -234,7 +234,7 @@ fn building_a_renewable_improvement_refreshes_stored_demand_immediately() {
     let unit = sim.game.units.insert(Unit {
         owner: actor,
         plot: sites[1],
-        kind: "builder".into(),
+        kind: UnitKind::Builder,
         hp: 100,
         charges: 2,
         movement: MovementPoints::from_whole(2),
@@ -629,14 +629,14 @@ fn semantic_moments_award_once_and_normal_late_dedications_score() {
         &mut g,
         p,
         HistoricMoment::UniqueUnit {
-            key: "samurai".into(),
+            key: UnitKind::Samurai,
         },
     );
     historic_moment(
         &mut g,
         p,
         HistoricMoment::UniqueUnit {
-            key: "samurai".into(),
+            key: UnitKind::Samurai,
         },
     );
     assert_eq!(g.players.get(p).unwrap().era_score, old + 4);
@@ -709,7 +709,7 @@ fn automaton_reward_remains_pending_until_an_external_legal_placement() {
     sim.execute(p, choose).unwrap();
     assert_eq!(
         sim.game.systems.environment.pending_unit_rewards[&p],
-        vec!["giant_death_robot"]
+        vec![UnitKind::GiantDeathRobot]
     );
     let view = sim.player_view().unwrap();
     let family = view.unit_reward_options().unwrap();
@@ -717,7 +717,9 @@ fn automaton_reward_remains_pending_until_an_external_legal_placement() {
         panic!("expected reward placements");
     };
     let claim = choices.into_iter().next().unwrap();
-    assert!(matches!(&claim, Command::ClaimUnitReward { kind, .. } if kind == "giant_death_robot"));
+    assert!(
+        matches!(&claim, Command::ClaimUnitReward { kind, .. } if *kind == UnitKind::GiantDeathRobot)
+    );
     let command = EngineCommand::System(SystemCommand::Environment(claim));
     sim.validate(p, &command).unwrap();
     let units = sim.game.units.len();
@@ -774,9 +776,9 @@ fn borrowed_automaton_reward_uses_disclosed_placement_facts() {
     sim.game.board.get_mut(mountain).unwrap().terrain = Terrain::Mountain;
     sim.game.board.get_mut(border).unwrap().owner = Some(rival);
     for (owner, kind, plot) in [
-        (rival, "spy", concealed),
-        (rival, "scout", visible),
-        (actor, "warrior", own_military),
+        (rival, UnitKind::Spy, concealed),
+        (rival, UnitKind::Scout, visible),
+        (actor, UnitKind::Warrior, own_military),
     ] {
         let id = sim.game.units.insert(Unit {
             owner,
@@ -791,10 +793,10 @@ fn borrowed_automaton_reward_uses_disclosed_placement_facts() {
         .systems
         .environment
         .pending_unit_rewards
-        .insert(actor, vec!["giant_death_robot".into()]);
+        .insert(actor, vec![UnitKind::GiantDeathRobot]);
     c6_sim::visibility::refresh_visibility(&rules, &mut sim.game);
 
-    let claim = |kind: &str, plot| {
+    let claim = |kind: UnitKind, plot| {
         EngineCommand::System(SystemCommand::Environment(Command::ClaimUnitReward {
             kind: kind.into(),
             plot,
@@ -811,20 +813,24 @@ fn borrowed_automaton_reward_uses_disclosed_placement_facts() {
         .chain(neighbors.iter().copied())
         .chain(std::iter::once(PlotId(u32::MAX)))
     {
-        let command = claim("giant_death_robot", plot);
+        let command = claim(UnitKind::GiantDeathRobot, plot);
         assert_eq!(view.allows(&command).unwrap(), exported.contains(&command));
         assert_eq!(
             view.allows(&command).unwrap(),
             candidates.choices.contains(&command)
         );
     }
-    let hidden_blocker = claim("giant_death_robot", concealed);
+    let hidden_blocker = claim(UnitKind::GiantDeathRobot, concealed);
     assert!(view.allows(&hidden_blocker).unwrap());
     assert!(sim.validate(actor, &hidden_blocker).is_err());
     for plot in [visible, own_military, mountain, border] {
-        assert!(!view.allows(&claim("giant_death_robot", plot)).unwrap());
+        assert!(
+            !view
+                .allows(&claim(UnitKind::GiantDeathRobot, plot))
+                .unwrap()
+        );
     }
-    assert!(!view.allows(&claim("warrior", capital)).unwrap());
+    assert!(!view.allows(&claim(UnitKind::Warrior, capital)).unwrap());
 
     let before = sim.game.rng.clone();
     let session = sim.decision_session();
@@ -832,7 +838,7 @@ fn borrowed_automaton_reward_uses_disclosed_placement_facts() {
     assert!(published.allows(&hidden_blocker).unwrap());
     assert!(
         !published
-            .allows(&claim("giant_death_robot", visible))
+            .allows(&claim(UnitKind::GiantDeathRobot, visible))
             .unwrap()
     );
     assert_eq!(session.game().rng, before);
@@ -907,7 +913,7 @@ fn denied_environment_commands_preserve_pending_choices_and_rewards() {
     assert!(era.dedications.contains(&Dedication::AutomatonWarfare));
 
     let claim = Command::ClaimUnitReward {
-        kind: "giant_death_robot".into(),
+        kind: UnitKind::GiantDeathRobot,
         plot: PlotId(u32::MAX),
     };
     let command = EngineCommand::System(SystemCommand::Environment(claim.clone()));
@@ -949,7 +955,7 @@ fn denied_environment_commands_preserve_pending_choices_and_rewards() {
     );
     assert!(sim.game.systems.environment.pending_unit_rewards[&actor].is_empty());
     assert!(sim.game.units.iter().any(|(_, unit)| {
-        unit.owner == actor && unit.plot == plot && unit.kind == "giant_death_robot"
+        unit.owner == actor && unit.plot == plot && unit.kind == UnitKind::GiantDeathRobot
     }));
 }
 
@@ -1254,8 +1260,8 @@ fn later_dedication_production_and_trade_benefits_use_actual_targets() {
             .map(|c| c.percent)
             .sum::<i32>()
     };
-    assert_eq!(dedication_percent("warrior"), 15);
-    assert_eq!(dedication_percent("builder"), 0);
+    assert_eq!(dedication_percent(UnitKind::Warrior), 15);
+    assert_eq!(dedication_percent(UnitKind::Builder), 0);
     assert_eq!(dedication_trade_yields(&r, &g, p, foreign).gold, 300);
     assert_eq!(dedication_trade_yields(&r, &g, p, c).gold, 0);
     assert!(trader_plunder_immune(&g, p));
@@ -2116,7 +2122,7 @@ fn the_first_completed_dam_clears_competing_production_and_queued_sites() {
         let second = dam_order(there);
         let actor = sim.game.active_player;
         let rules = sim.rules.clone();
-        let waiting_production = Production::Unit("scout".into());
+        let waiting_production = Production::Unit(UnitKind::Scout.into());
         if finish == "purchase" {
             production::select(&rules, &mut sim.game, rival, second.clone()).unwrap();
             production::select(&rules, &mut sim.game, rival, waiting_production.clone()).unwrap();
@@ -2183,7 +2189,7 @@ fn the_first_completed_dam_clears_competing_production_and_queued_sites() {
                 let cost = query::production_cost_in_city(&rules, &sim.game, city, &first).unwrap();
                 production::add(&rules, &mut sim.game, city, cost - 1).unwrap();
                 let worker = sim.game.units.insert(Unit {
-                    kind: "military_engineer".into(),
+                    kind: UnitKind::MilitaryEngineer,
                     owner: actor,
                     plot: here,
                     hp: 100,

@@ -60,7 +60,7 @@ fn fixture(kind: ImprovementKind) -> (Simulator, PlayerId, CityId, UnitId, PlotI
     };
     let builder = sim.game.units.insert(Unit {
         owner: actor,
-        kind: "builder".into(),
+        kind: UnitKind::Builder,
         plot,
         hp: 100,
         charges: 3,
@@ -338,7 +338,7 @@ fn owner_activation_settles_tourism_into_cultural_victory_ledger() {
         a,
         Command::SetProduction {
             city,
-            production: Production::Unit("builder".into()),
+            production: Production::Unit(UnitKind::Builder.into()),
         },
     )
     .unwrap();

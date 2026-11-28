@@ -1,3 +1,4 @@
+use crate::model::UnitKind;
 use super::*;
 use crate::model::DistrictKind;
 use crate::{
@@ -101,12 +102,12 @@ impl Fixture {
         Self { sim, target }
     }
 
-    fn add(&mut self, kind: &str, plot: PlotId) -> UnitId {
+    fn add(&mut self, kind: UnitKind, plot: PlotId) -> UnitId {
         crate::lifecycle::insert_unit(
             &mut self.sim.game,
             Unit {
                 owner: OWNER,
-                kind: kind.into(),
+                kind,
                 plot,
                 hp: 100,
                 ..Unit::default()
@@ -183,9 +184,9 @@ fn add_city(game: &mut Game, owner: PlayerId, plot: PlotId) -> CityId {
 #[test]
 fn activation_advances_free_routes_while_the_assault_team_owns_its_route() {
     let mut fixture = Fixture::new();
-    let member = fixture.add("warrior", RALLY);
+    let member = fixture.add(UnitKind::Warrior, RALLY);
     let scout_plot = PlotId(147);
-    let scout = fixture.add("scout", scout_plot);
+    let scout = fixture.add(UnitKind::Scout, scout_plot);
     fixture.assign(&[member]);
     assert!(city_state_assault::set_stage(
         &mut fixture.sim.game,
@@ -229,7 +230,7 @@ fn a_ready_land_team_approaches_and_resumes_checked_combat_after_reload() {
         panic!("rally is on the map edge");
     };
     let positions = [RALLY, a, b, c, d];
-    let units = positions.map(|plot| fixture.add("swordsman", plot));
+    let units = positions.map(|plot| fixture.add(UnitKind::Swordsman, plot));
     fixture.activate_owner();
 
     let approach = fixture.active().unwrap().clone();
@@ -281,7 +282,7 @@ fn a_ready_team_still_moves_to_its_rally_and_saves_the_waiting_roster() {
         PlotId(107),
         PlotId(127),
     ];
-    let members = plots.map(|plot| fixture.add("swordsman", plot));
+    let members = plots.map(|plot| fixture.add(UnitKind::Swordsman, plot));
 
     fixture.activate_owner();
 
@@ -305,7 +306,7 @@ fn a_ready_team_still_moves_to_its_rally_and_saves_the_waiting_roster() {
 fn the_final_move_node_clears_the_exhausted_archers_queued_order() {
     let mut fixture = Fixture::new();
     let origin = PlotId(118);
-    let archer = fixture.add("archer", origin);
+    let archer = fixture.add(UnitKind::Archer, origin);
     fixture.assign(&[archer]);
     assert!(city_state_assault::set_stage(
         &mut fixture.sim.game,
@@ -331,12 +332,12 @@ fn the_final_move_node_clears_the_exhausted_archers_queued_order() {
 #[test]
 fn a_positive_target_strength_allows_an_empty_team_to_start_recruiting() {
     let mut fixture = Fixture::new();
-    let recruit = fixture.add("swordsman", PlotId(118));
+    let recruit = fixture.add(UnitKind::Swordsman, PlotId(118));
     crate::lifecycle::insert_unit(
         &mut fixture.sim.game,
         Unit {
             owner: ENEMY,
-            kind: "warrior".into(),
+            kind: UnitKind::Warrior,
             plot: PlotId(119),
             hp: 100,
             ..Unit::default()
@@ -357,7 +358,7 @@ fn a_positive_target_strength_allows_an_empty_team_to_start_recruiting() {
 fn a_mixed_assault_uses_exact_reachability_from_before_its_staging_move() {
     let mut fixture = Fixture::new();
     let origin = PlotId(117);
-    let immortal = fixture.add("immortal", origin);
+    let immortal = fixture.add(UnitKind::Immortal, origin);
     fixture.assign(&[immortal]);
     assert!(city_state_assault::set_stage(
         &mut fixture.sim.game,

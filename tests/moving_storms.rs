@@ -1,4 +1,5 @@
 use c6_sim::model::ImprovementKind;
+use c6_sim::model::UnitKind;
 use c6_sim::{
     environment::{self, ActiveWeather, DisasterKind, Event, StormEndpoint},
     hex::Board,
@@ -194,7 +195,7 @@ fn hurricane_sweeps_intermediate_water_and_land_once_across_wrap() {
         remaining: 2,
         direction: 0,
     });
-    let mut add_unit = |kind: &str, plot| {
+    let mut add_unit = |kind: UnitKind, plot| {
         game.units.insert(Unit {
             owner: game.active_player,
             kind: kind.into(),
@@ -204,8 +205,8 @@ fn hurricane_sweeps_intermediate_water_and_land_once_across_wrap() {
         })
     };
     assert_eq!(game.board.distance(origin, destination), Some(3));
-    let ship = add_unit("galley", origin);
-    let land = add_unit("warrior", between);
+    let ship = add_unit(UnitKind::Galley, origin);
+    let land = add_unit(UnitKind::Warrior, between);
     no_new_storm(&mut game);
     let expected_rng = game.rng.clone();
     environment::on_round(&rules, &mut game);

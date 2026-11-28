@@ -1,4 +1,5 @@
 use super::{DisasterKind, Event, damage_improvement};
+use crate::model::UnitKind;
 use crate::{
     civilization::{ContentAccess, ReplacementIndex},
     ids::{PlayerId, PlotId, UnitId},
@@ -61,7 +62,7 @@ pub(super) fn resolve(game: &mut Game, plot: PlotId, severity: u32) {
     });
 }
 
-fn strongest_cavalry<'a>(rules: &'a Ruleset, player: &Player) -> Option<&'a str> {
+fn strongest_cavalry(rules: &Ruleset, player: &Player) -> Option<UnitKind> {
     let replacements = ReplacementIndex::new(rules, player);
     let content = ContentAccess::with_replacements(rules, player, &replacements);
     rules
@@ -69,9 +70,9 @@ fn strongest_cavalry<'a>(rules: &'a Ruleset, player: &Player) -> Option<&'a str>
         .iter()
         .filter(|(_, def)| def.class == UnitClass::HeavyCavalry && def.domain == Domain::Land)
         .filter(|(kind, def)| {
-            let available = availability_with_content(&content, kind).expect("unit definition");
+            let available = availability_with_content(&content, *kind).expect("unit definition");
             available.can_train()
-                || kind.as_str() == "heavy_chariot"
+                || *kind == UnitKind::HeavyChariot
                     && def.requirements.technology
                         == Some(crate::research::membership::TechnologyId::Wheel)
                     && def
@@ -84,7 +85,7 @@ fn strongest_cavalry<'a>(rules: &'a Ruleset, player: &Player) -> Option<&'a str>
                     && !available.hard_obsolete
         })
         .max_by_key(|(kind, def)| (def.melee, *kind))
-        .map(|(kind, _)| kind.as_str())
+        .map(|(kind, _)| kind)
 }
 
 /// Entry and territorial claims redeem only after the unit and its placement
@@ -146,7 +147,7 @@ pub(crate) fn collect_meteor_site_on_entry(
         return None;
     }
     let unit = game.units.get(id)?;
-    if rules.units.get(unit.kind.as_str())?.domain != Domain::Land {
+    if rules.units.get(unit.kind)?.domain != Domain::Land {
         return None;
     }
     collect_meteor_site(rules, game, unit.owner, plot)

@@ -81,10 +81,10 @@ fn set_district(
     id
 }
 
-fn add_unit(game: &mut Game, owner: PlayerId, kind: &str, embarked: bool) -> UnitId {
+fn add_unit(game: &mut Game, owner: PlayerId, kind: UnitKind, embarked: bool) -> UnitId {
     let id = game.units.insert(Unit {
         owner,
-        kind: kind.into(),
+        kind,
         plot: OUTLYING,
         hp: 100,
         embarked,
@@ -146,10 +146,10 @@ fn embarked_land_and_immune_units_roll_before_the_naval_row_and_wake() {
         Some(PlayerCivilization::Major(CivilizationKind::Russia));
     let visitor = game.players.ids().find(|&id| id != russian).unwrap();
     game.board.get_mut(OUTLYING).unwrap().terrain = Terrain::Coast;
-    let immune = add_unit(&mut game, russian, "warrior", true);
-    let land = add_unit(&mut game, visitor, "warrior", true);
-    let sea = add_unit(&mut game, visitor, "galley", false);
-    let air = add_unit(&mut game, visitor, "fighter", false);
+    let immune = add_unit(&mut game, russian, UnitKind::Warrior, true);
+    let land = add_unit(&mut game, visitor, UnitKind::Warrior, true);
+    let sea = add_unit(&mut game, visitor, UnitKind::Galley, false);
+    let air = add_unit(&mut game, visitor, UnitKind::Fighter, false);
 
     apply_at(
         &rules,
@@ -180,8 +180,8 @@ fn land_damage_rolls_follow_plot_reentry_order_after_reload() {
     let rules = Ruleset::stock();
     let mut game = fixture(&rules, 0);
     let owner = game.active_player;
-    let returning = add_unit(&mut game, owner, "warrior", false);
-    let resident = add_unit(&mut game, owner, "battering_ram", false);
+    let returning = add_unit(&mut game, owner, UnitKind::Warrior, false);
+    let resident = add_unit(&mut game, owner, UnitKind::BatteringRam, false);
     assert!(returning < resident);
     for plot in [CENTER, OUTLYING] {
         crate::tactics::place_moving_unit(
@@ -218,9 +218,9 @@ fn hurricane_uses_hojo_wartime_territory_and_the_larger_naval_magnitude() {
     let visitor = game.players.ids().find(|&id| id != hojo).unwrap();
     game.diplomacy.relation_mut(hojo, visitor).at_war = true;
     game.board.get_mut(OUTLYING).unwrap().owner = Some(hojo);
-    let land = add_unit(&mut game, visitor, "warrior", false);
-    let sea = add_unit(&mut game, visitor, "aircraft_carrier", false);
-    let fighter = add_unit(&mut game, visitor, "fighter", false);
+    let land = add_unit(&mut game, visitor, UnitKind::Warrior, false);
+    let sea = add_unit(&mut game, visitor, UnitKind::AircraftCarrier, false);
+    let fighter = add_unit(&mut game, visitor, UnitKind::Fighter, false);
     crate::tactics::place_moving_unit(
         &mut game,
         fighter,
@@ -235,7 +235,7 @@ fn hurricane_uses_hojo_wartime_territory_and_the_larger_naval_magnitude() {
             patrol: Some(CENTER),
         },
     );
-    let civilian = add_unit(&mut game, hojo, "builder", false);
+    let civilian = add_unit(&mut game, hojo, UnitKind::Builder, false);
 
     // Seed 3 misses the civilian row, deals 44 Land and 78 Naval,
     // and then misses both fertility rows.
@@ -268,19 +268,19 @@ fn outlying_population_and_civilian_losses_happen_without_a_city_center_hit() {
     let mut game = fixture(&rules, 50);
     let owner = game.active_player;
     let city = add_city(&mut game, owner);
-    let victim = add_unit(&mut game, owner, "settler", false);
+    let victim = add_unit(&mut game, owner, UnitKind::Settler, false);
     let russian = game.players.ids().find(|&id| id != owner).unwrap();
     game.players.get_mut(russian).unwrap().civilization =
         Some(PlayerCivilization::Major(CivilizationKind::Russia));
-    let immune = add_unit(&mut game, russian, "settler", false);
+    let immune = add_unit(&mut game, russian, UnitKind::Settler, false);
     let protected: Vec<_> = [
-        "archaeologist",
-        "naturalist",
-        "rock_band",
-        "great_prophet",
-        "trader",
-        "spy",
-        "missionary",
+        UnitKind::Archaeologist,
+        UnitKind::Naturalist,
+        UnitKind::RockBand,
+        UnitKind::GreatProphet,
+        UnitKind::Trader,
+        UnitKind::Spy,
+        UnitKind::Missionary,
     ]
     .into_iter()
     .map(|key| add_unit(&mut game, owner, key, false))
@@ -320,11 +320,11 @@ fn civilian_deaths_preserve_the_collected_count_after_owner_defeat() {
     let visitor = game.players.ids().find(|&id| id != owner).unwrap();
     // Losing its last city already put this owner on the city-based defeat check.
     game.players.get_mut(owner).unwrap().free_city_slots.push(0);
-    let settler = add_unit(&mut game, owner, "settler", false);
-    let visitor_builder = add_unit(&mut game, visitor, "builder", false);
-    let builder = add_unit(&mut game, owner, "builder", false);
-    let warrior = add_unit(&mut game, owner, "warrior", false);
-    let survivor = add_unit(&mut game, visitor, "scout", false);
+    let settler = add_unit(&mut game, owner, UnitKind::Settler, false);
+    let visitor_builder = add_unit(&mut game, visitor, UnitKind::Builder, false);
+    let builder = add_unit(&mut game, owner, UnitKind::Builder, false);
+    let warrior = add_unit(&mut game, owner, UnitKind::Warrior, false);
+    let survivor = add_unit(&mut game, visitor, UnitKind::Scout, false);
     let site = DisasterPlot::new(&game, OUTLYING);
     let mut civilian_deaths = Vec::new();
 
@@ -349,13 +349,13 @@ fn storm_aid_requires_four_direct_civilian_deaths_without_property_damage() {
     let rules = Ruleset::stock();
     let mut game = fixture(&rules, 50);
     let owner = game.active_player;
-    let reserve = add_unit(&mut game, owner, "warrior", false);
+    let reserve = add_unit(&mut game, owner, UnitKind::Warrior, false);
     game.units.get_mut(reserve).unwrap().plot = CENTER;
     for _ in 0..3 {
-        add_unit(&mut game, owner, "builder", false);
+        add_unit(&mut game, owner, UnitKind::Builder, false);
     }
     let mut four_casualties = game.clone();
-    add_unit(&mut four_casualties, owner, "builder", false);
+    add_unit(&mut four_casualties, owner, UnitKind::Builder, false);
 
     for state in [&mut game, &mut four_casualties] {
         apply_at(

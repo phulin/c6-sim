@@ -1,5 +1,6 @@
 use c6_sim::action_space::resolves;
 use c6_sim::model::PolicyKind;
+use c6_sim::model::UnitKind;
 use c6_sim::model::{DistrictKind, WonderKind};
 use c6_sim::research::membership::TechnologyId;
 use c6_sim::{
@@ -389,7 +390,7 @@ fn stores_ownership_and_stale_memories_are_distinct() {
 fn invalid_rules_fail_at_constructor_boundary() {
     let sim = simulator();
     let mut rules = (*sim.rules).clone();
-    rules.units.remove("settler");
+    rules.units.remove(UnitKind::Settler);
     assert!(Simulator::new(Arc::new(rules), sim.game.clone()).is_err());
     let mut rules = (*sim.rules).clone();
     rules.policies.remove(PolicyKind::TwilightValor);
@@ -410,7 +411,7 @@ fn invalid_rules_fail_at_constructor_boundary() {
         .get_mut(PolicyKind::Colonization)
         .unwrap()
         .effects = vec![c6_sim::ordinary_content::PolicyEffect::Production(
-        c6_sim::ordinary_content::ProductionSelector::Unit("missing_unit".into()),
+        c6_sim::ordinary_content::ProductionSelector::Unit(UnitKind::GreatScientist),
         50,
     )];
     assert!(

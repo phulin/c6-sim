@@ -1,3 +1,4 @@
+use crate::model::UnitKind;
 use super::{
     Condition, Effect, ItemProductionModifier, ItemProductionSelector, Modifier, Operation, Target,
     Value,
@@ -50,7 +51,7 @@ static DEFAULT_LEADER: LazyLock<CityStateProduction> = LazyLock::new(|| {
         units: [
             unit(
                 "city_state:builder",
-                UnitSelector::Key("builder".into()),
+                UnitSelector::Key(UnitKind::Builder),
                 None,
             ),
             unit(

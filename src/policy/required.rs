@@ -2,6 +2,8 @@
 use super::RandomPolicy;
 #[cfg(test)]
 use crate::research::{ResearchKey, membership::CivicId, membership::TechnologyId};
+#[cfg(test)]
+use crate::model::UnitKind;
 use crate::{
     action_space::{ActionFamily, ActionSpace, Availability, Family},
     engine::{Command, Error, Obligation, ObligationPriority},
@@ -482,7 +484,7 @@ mod tests {
         player.research.selected = Some(ResearchKey::Technology(TechnologyId::Pottery));
         player.civic_research.selected = Some(ResearchKey::Civic(CivicId::CodeOfLaws));
         sim.game.cities.get_mut(city).unwrap().production =
-            Some(Production::Unit("warrior".into()));
+            Some(Production::Unit(UnitKind::Warrior.into()));
 
         let view = sim.player_view().unwrap();
         assert_eq!(view.obligations(), &[Obligation::Congress]);
@@ -582,7 +584,7 @@ mod tests {
         let target = add_city(&mut sim, rival, center);
         let spy = sim.game.units.insert(Unit {
             owner: actor,
-            kind: "spy".into(),
+            kind: UnitKind::Spy,
             plot: sim.game.cities.get(target).unwrap().plot,
             hp: 100,
             ..Unit::default()
@@ -608,7 +610,7 @@ mod tests {
         player.research.selected = Some(ResearchKey::Technology(TechnologyId::Pottery));
         player.civic_research.selected = Some(ResearchKey::Civic(CivicId::CodeOfLaws));
         sim.game.cities.get_mut(home).unwrap().production =
-            Some(Production::Unit("warrior".into()));
+            Some(Production::Unit(UnitKind::Warrior.into()));
 
         let escape = Obligation::SpyEscape(spy);
         for with_congress in [false, true] {

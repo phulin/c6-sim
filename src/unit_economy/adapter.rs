@@ -42,7 +42,7 @@ pub(crate) fn stock_upgrade_materials(
     mut facts: UpgradeFacts,
 ) -> Option<ResourcePayment> {
     let successor = game.units.get(replacement)?;
-    let target = rules.units.get_kind(&successor.kind)?;
+    let target = rules.units.get(successor.kind)?;
     target.resource_cost.as_ref()?;
     if !governing_upgrade_city(game, successor.plot, game.board.get(successor.plot)?.owner) {
         return None;
@@ -67,7 +67,7 @@ pub(crate) fn plan_upgrade_on_plot<'r>(
     unit: &Unit,
     plot_owner: Option<PlayerId>,
     friendly_territory: bool,
-) -> Result<UpgradePlan<'r>, String> {
+) -> Result<UpgradePlan, String> {
     let mut facts = upgrade_facts(game, id);
     {
         // Stock field upgrades collect strategic payment through the plot's
@@ -94,7 +94,7 @@ pub(crate) fn upgrade_option<'r>(
     player: &Player,
     id: UnitId,
     unit: &Unit,
-) -> Option<UpgradePlan<'r>> {
+) -> Option<UpgradePlan> {
     let known_tile = player.known_plots.get(&unit.plot);
     if unit.movement.is_empty()
         || (!player.policies.is_empty() && player.kind != crate::model::PlayerKind::Major)

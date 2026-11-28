@@ -1,3 +1,4 @@
+use crate::model::UnitKind;
 use super::{
     Activation, RandomPolicy, StockPolicy, execute_policy_decision,
     run_self_play_with_action_budget,
@@ -135,7 +136,7 @@ fn self_play_recovers_only_the_stock_unit_deployment_rejection() {
         .game
         .units
         .iter()
-        .find(|(_, unit)| unit.owner == actor && unit.kind == "warrior")
+        .find(|(_, unit)| unit.owner == actor && unit.kind == UnitKind::Warrior)
         .unwrap();
     sim.game.units.get_mut(warrior).unwrap().plot = center;
     sim.game
@@ -147,7 +148,7 @@ fn self_play_recovers_only_the_stock_unit_deployment_rejection() {
 
     let purchase = Command::Purchase {
         city,
-        item: Production::Unit("scout".into()),
+        item: Production::Unit(UnitKind::Scout.into()),
         currency: Currency::Gold,
     };
     assert_eq!(

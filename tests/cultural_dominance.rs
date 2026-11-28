@@ -74,7 +74,7 @@ fn fixture() -> (Ruleset, Game, UnitId, CityId, CityId, DistrictId) {
         .insert(PlotId(5), g.board.get(PlotId(5)).unwrap().clone());
     let spy = g.units.insert(Unit {
         owner: a,
-        kind: "spy".into(),
+        kind: UnitKind::Spy,
         plot: PlotId(0),
         hp: 100,
         movement: c6_sim::MovementPoints::ONE,
@@ -326,7 +326,7 @@ fn route_outgoing_bonus_reaches_city_income_without_destination_reward() {
     g.cities.get_mut(home).unwrap().population = 1;
     let trader = g.units.insert(Unit {
         owner: A,
-        kind: "trader".into(),
+        kind: UnitKind::Trader,
         movement: c6_sim::MovementPoints::from_whole(2),
         plot: PlotId(0),
         hp: 100,
@@ -403,7 +403,8 @@ fn end_turn_pays_route_preview_and_applies_dominance_loyalty() {
         c.loyalty = 50;
     }
     for city in [home, away] {
-        c6_sim::production::select(&r, &mut g, city, Production::Unit("warrior".into())).unwrap();
+        c6_sim::production::select(&r, &mut g, city, Production::Unit(UnitKind::Warrior.into()))
+            .unwrap();
     }
     g.players
         .get_mut(A)
@@ -414,7 +415,7 @@ fn end_turn_pays_route_preview_and_applies_dominance_loyalty() {
     g.players.get_mut(A).unwrap().discovered = g.board.ids().collect();
     let trader = g.units.insert(Unit {
         owner: A,
-        kind: "trader".into(),
+        kind: UnitKind::Trader,
         movement: c6_sim::MovementPoints::from_whole(2),
         plot: PlotId(0),
         hp: 100,

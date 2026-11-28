@@ -150,7 +150,7 @@ pub(super) enum PreparedAction<'r, C> {
     },
     Upgrade {
         unit: UnitId,
-        plan: crate::unit_economy::UpgradePlan<'r>,
+        plan: crate::unit_economy::UpgradePlan,
     },
     Work(workers::Plan),
     Harvest(harvest::Plan),
@@ -358,13 +358,13 @@ fn prepare_admitted<'r, C: Borrow<Command>>(
     match cmd {
         Command::MoveUnit { unit, to } => {
             let u = own_unit(game, actor, *unit)?;
-            require(u.kind != "spy", "use Espionage commands for spies")?;
+            require(u.kind != UnitKind::Spy, "use Espionage commands for spies")?;
             require(
-                !crate::trade::is_trader(&u.kind),
+                !crate::trade::is_trader(u.kind),
                 "use Trade commands for Traders",
             )?;
             require(
-                rules.units[u.kind.as_str()].domain != Domain::Air,
+                rules.units[u.kind].domain != Domain::Air,
                 "use Air commands for aircraft",
             )?;
             let plan = query::movement::prepare_step(rules, game, *unit, *to)?;
@@ -554,28 +554,21 @@ fn prepare_admitted<'r, C: Borrow<Command>>(
                 )
             } else {
                 let placement = if let Production::Unit(key) = &item {
-                    if rules.units[key.as_str()].class == crate::rules::UnitClass::Religious {
+                    if rules.units[key.kind].class == crate::rules::UnitClass::Religious {
                         return Err("use Religion::Purchase for religious units".into());
                     }
                     let stock_surface =
-                        query::construction::uses_stock_surface_recruitment(rules, key.as_str());
+                        query::construction::uses_stock_surface_recruitment(rules, key.kind);
                     if stock_surface {
                         require(
                             query::construction::stock_purchase_deployment_available(
-                                rules,
-                                game,
-                                *city,
-                                key.as_str(),
+                                rules, game, *city, key.kind,
                             ),
                             "no room for purchased unit",
                         )?;
                     }
-                    let deployment = query::construction::truth_unit_recruitment(
-                        rules,
-                        game,
-                        *city,
-                        key.as_str(),
-                    );
+                    let deployment =
+                        query::construction::truth_unit_recruitment(rules, game, *city, key.kind);
                     require(
                         stock_surface || deployment.is_some(),
                         "no room for purchased unit",
@@ -1508,7 +1501,7 @@ pub(super) fn apply(
                     resource_payment.as_ref(),
                     crate::environment::CarbonUsage::Unit,
                 );
-                if crate::production::is_stock_janissary(rules, order.as_str()) {
+                if crate::production::is_stock_janissary(rules, order.kind) {
                     crate::production::charge_janissary_population(rules, game, city);
                 }
             }
@@ -1959,7 +1952,7 @@ fn apply_field_upgrade(
     rules: &Ruleset,
     game: &mut Game,
     old_id: UnitId,
-    plan: crate::unit_economy::UpgradePlan<'_>,
+    plan: crate::unit_economy::UpgradePlan,
 ) -> UnitId {
     use crate::unit_economy::adapter::{stock_upgrade_materials, upgrade_facts};
 
@@ -2007,7 +2000,7 @@ fn apply_field_upgrade(
         if definition.domain == Domain::Air || crate::tactics::military_kind(rules, target) {
             let successor = Unit {
                 owner: old.owner,
-                kind: game.units.kind_for_key(target),
+                kind: target,
                 plot: old.plot,
                 embarked: old.embarked,
                 ..Default::default()
@@ -2112,7 +2105,7 @@ fn apply_field_upgrade(
     }
     if let Some(facts) = stock_facts
         && let Some(payment) =
-            stock_upgrade_materials(rules, game, id, &rules.units[old.kind.as_str()], facts)
+            stock_upgrade_materials(rules, game, id, &rules.units[old.kind], facts)
     {
         game.players
             .get_mut(old.owner)
@@ -2162,14 +2155,14 @@ pub(crate) fn replace_captured_civilian(
                 game,
                 recipient,
                 Some(previous.owner),
-                &previous.kind,
+                previous.kind,
             );
             query::terrain_entry_allowed(&capabilities, plot)
         });
     if !replacement_can_embark
         || !crate::tactics::stock_replacement_slot_open(rules, game, &previous, recipient)
     {
-        let order = previous.kind.as_str().into();
+        let order = previous.kind.into();
         let id = crate::lifecycle::create_unplaced_unit(rules, game, recipient, &order);
         crate::lifecycle::remove_unit_with_delayed_owner_slot(rules, game, id);
         return (None, defeated);
@@ -2178,7 +2171,7 @@ pub(crate) fn replace_captured_civilian(
         rules,
         game,
         recipient,
-        previous.kind.as_str(),
+        previous.kind,
         previous.plot,
         None,
         UnitAcquisitionSource::Grant,
@@ -2205,7 +2198,7 @@ pub(super) fn spawn_unit(
     rules: &Ruleset,
     game: &mut Game,
     actor: PlayerId,
-    key: &str,
+    key: UnitKind,
     plot: PlotId,
 ) -> UnitId {
     let home = game.board.get(plot).and_then(|p| p.city);
@@ -2235,7 +2228,7 @@ pub(super) fn spawn_unit_with_origin(
     rules: &Ruleset,
     game: &mut Game,
     actor: PlayerId,
-    key: &str,
+    key: UnitKind,
     plot: PlotId,
     home: Option<CityId>,
     source: UnitAcquisitionSource,
@@ -2255,7 +2248,7 @@ fn spawn_unit_with_order(
     rules: &Ruleset,
     game: &mut Game,
     actor: PlayerId,
-    (key, rank): (&str, UnitFormation),
+    (key, rank): (UnitKind, UnitFormation),
     plot: PlotId,
     home: Option<CityId>,
     source: UnitAcquisitionSource,
@@ -2276,7 +2269,7 @@ fn spawn_unit_with_order(
     });
     let unit = Unit {
         owner: actor,
-        kind: game.units.kind_for_key(key),
+        kind: key,
         plot,
         hp: 100,
         movement: crate::MovementPoints::from_whole(d.movement),
@@ -2298,7 +2291,7 @@ fn spawn_unit_with_order(
         ..Unit::default()
     };
     // Trusted factory: checked acquisition/grant callers must establish a home.
-    let archaeological_home = if key == "archaeologist" {
+    let archaeological_home = if key == UnitKind::Archaeologist {
         let city = home
             .filter(|city| game.cities.get(*city).is_some_and(|c| c.owner == actor))
             .expect("archaeologist creation requires an owned explicit source museum");
@@ -2323,7 +2316,7 @@ fn spawn_unit_with_order(
     if rank != UnitFormation::Single {
         crate::npc::opening_combat::observe_created_unit(rules, game, actor, id);
     }
-    if key == "spy" {
+    if key == UnitKind::Spy {
         crate::espionage::initialize(rules, game, id, actor);
     }
     if source == UnitAcquisitionSource::DistrictGrant {
@@ -2380,7 +2373,7 @@ fn melee_resolve_noncombat_defender(
     }
 
     let embarked_without_combat =
-        defender.embarked && !rules.units[defender.kind.as_str()].can_fight_while_embarked;
+        defender.embarked && !rules.units[defender.kind].can_fight_while_embarked;
     // The outgoing roll applies to exposed Support on land or able to fight while embarked.
     if civilian.is_none() && (!embarked_without_combat) {
         crate::tactics::roll_damage_base(&mut game.rng.gameplay);
@@ -2404,15 +2397,12 @@ fn melee_resolve_noncombat_defender(
             if crate::tactics::civilian_retreat::try_retreat_unit(rules, game, target, None) =>
         {
             let survivor = game.units.get(target).unwrap();
-            events.push(format!(
-                "{} retreated",
-                rules.units[survivor.kind.as_str()].name
-            ));
+            events.push(format!("{} retreated", rules.units[survivor.kind].name));
         }
         _ => {
             let killer = super::defeat::Killer::attack(game, id);
             let defender = game.units.get_mut(target).unwrap();
-            let kind = defender.kind.as_str();
+            let kind = defender.kind;
             let subject = if civilian.is_some() {
                 rules.units[kind].name.as_str()
             } else {
@@ -2493,7 +2483,7 @@ fn physical_attack_strength(
     owner: PlayerId,
 ) -> i32 {
     let attacker = game.units.get(id).expect("checked physical attacker");
-    let attacker_def = &rules.units[attacker.kind.as_str()];
+    let attacker_def = &rules.units[attacker.kind];
     let method = context.method;
     let ranged = method != crate::tactics::AttackMethod::Melee;
     let target = context.opponent;
@@ -2523,7 +2513,7 @@ fn physical_attack_strength(
     }
     let defender_domain = opponent
         .and_then(|other| game.units.get(other))
-        .map(|unit| rules.units[unit.kind.as_str()].domain);
+        .map(|unit| rules.units[unit.kind].domain);
     if method == crate::tactics::AttackMethod::Ranged
         && attacker_def.class == crate::rules::UnitClass::Ranged
         && (matches!(
@@ -2564,17 +2554,17 @@ fn combat(
         AttackResolution::PriorityTarget(method) => (method, true),
     };
     let attacker = game.units.get(id).unwrap();
-    let attacker_def = &rules.units[attacker.kind.as_str()];
+    let attacker_def = &rules.units[attacker.kind];
 
     if method == crate::tactics::AttackMethod::Melee
         && let AttackTarget::Unit(target) = target
     {
         let defender = game.units.get(target).unwrap();
-        let definition = &rules.units[defender.kind.as_str()];
+        let definition = &rules.units[defender.kind];
         let civilian = crate::tactics::combat_assessment::stock_direct_melee_civilian(
             rules,
             attacker_def.domain,
-            &defender.kind,
+            defender.kind,
             defender.embarked,
         );
         let exposed_support = definition.formation_class() == crate::rules::FormationClass::Support
@@ -2666,7 +2656,7 @@ fn combat(
                     *t,
                     super::combat_context::TerrainDefense::UnitAttack,
                 )
-                + if rules.units[u.kind.as_str()].domain == Domain::Air {
+                + if rules.units[u.kind].domain == Domain::Air {
                     0
                 } else {
                     crate::geography::combat_bonus_at(game, *t, u.plot)
@@ -2686,12 +2676,12 @@ fn combat(
     };
     let support_target = defender
         .as_ref()
-        .is_some_and(|u| rules.units[u.kind.as_str()].class == crate::rules::UnitClass::Support);
-    let cannot_retaliate_embarked = defender.as_ref().is_some_and(|unit| {
-        unit.embarked && !rules.units[unit.kind.as_str()].can_fight_while_embarked
-    });
+        .is_some_and(|u| rules.units[u.kind].class == crate::rules::UnitClass::Support);
+    let cannot_retaliate_embarked = defender
+        .as_ref()
+        .is_some_and(|unit| unit.embarked && !rules.units[unit.kind].can_fight_while_embarked);
     let nonpositive_defender_base = defender.as_ref().is_some_and(|unit| {
-        query::unit_base_melee_defense(game, unit, &rules.units[unit.kind.as_str()]) <= 0
+        query::unit_base_melee_defense(game, unit, &rules.units[unit.kind]) <= 0
     });
     let fortified_target = match target {
         AttackTarget::City(city) => Some(FortifiedSiteId::City(city)),
@@ -2788,7 +2778,7 @@ fn combat(
             game,
             other,
             defender,
-            &rules.units[defender.kind.as_str()],
+            &rules.units[defender.kind],
             crate::tactics::AttackMethod::Melee,
         );
         let attacker_context = crate::tactics::Experience::Unit {
@@ -3098,18 +3088,18 @@ fn advance_slot_open(
     to: PlotId,
 ) -> bool {
     let embarked = crate::bridges::embarked_after(rules, game, attacker, to);
-    let layer = query::OccupancyLayer::for_unit(rules, &attacker.kind, embarked);
+    let layer = query::OccupancyLayer::for_unit(rules, attacker.kind, embarked);
     let deck = crate::bridges::deck(rules, game, to);
-    let arriving_on_deck = crate::bridges::deck_unit(rules, &attacker.kind, embarked);
+    let arriving_on_deck = crate::bridges::deck_unit(rules, attacker.kind, embarked);
     !game.units.iter().any(|(other, unit)| {
         if other == id
             || unit.plot != to
             || deck
-                && arriving_on_deck != crate::bridges::deck_unit(rules, &unit.kind, unit.embarked)
+                && arriving_on_deck != crate::bridges::deck_unit(rules, unit.kind, unit.embarked)
         {
             return false;
         }
-        let occupied = query::OccupancyLayer::for_unit(rules, &unit.kind, unit.embarked);
+        let occupied = query::OccupancyLayer::for_unit(rules, unit.kind, unit.embarked);
         if unit.owner == attacker.owner {
             occupied == layer
         } else {
@@ -3264,14 +3254,14 @@ pub(super) fn complete_production(
                     site.plot.is_none().then_some(site.base),
                 ),
             };
-            let definition = &rules.units[k.as_str()];
+            let definition = &rules.units[k.kind];
             let stock_training = matches!(
                 source,
                 ProductionSource::Production | ProductionSource::Purchase
             );
             let stock_trained_military =
                 stock_training && crate::formation_production::eligible(definition);
-            crate::formation_production::pricing::record_city_unit(rules, game, actor, k.as_str());
+            crate::formation_production::pricing::record_city_unit(rules, game, actor, k.kind);
             if definition.can_found && crate::diplomacy::settler_consumes_population(game, city) {
                 let c = game.cities.get_mut(city).unwrap();
                 let previous = c.population;
@@ -3290,7 +3280,7 @@ pub(super) fn complete_production(
                     rules,
                     game,
                     actor,
-                    (k.as_str(), rank),
+                    (k.kind, rank),
                     deployment.plot,
                     Some(city),
                     source.into(),

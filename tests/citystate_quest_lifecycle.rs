@@ -2,6 +2,7 @@
 use c6_sim::model::CivilizationKind;
 use c6_sim::model::LeaderKind;
 use c6_sim::model::PlayerCivilization;
+use c6_sim::model::UnitKind;
 use c6_sim::model::{DistrictKind, WonderKind};
 use c6_sim::research::{ResearchKey, membership::CivicId, membership::TechnologyId};
 #[path = "support/policy_configuration.rs"]
@@ -310,7 +311,7 @@ fn trade_route_rewards_its_recipient_and_issuer_at_establishment() {
             .game
             .units
             .iter()
-            .find(|(_, u)| u.owner == actor && u.kind == "settler")
+            .find(|(_, u)| u.owner == actor && u.kind == UnitKind::Settler)
             .unwrap();
         s.game.units.get_mut(settler).unwrap().plot = plot;
         found_capital(&mut s, actor);
@@ -329,7 +330,7 @@ fn trade_route_rewards_its_recipient_and_issuer_at_establishment() {
     configuration_fixture::repair(&mut s, A);
     let trader = s.game.units.insert(Unit {
         owner: A,
-        kind: "trader".into(),
+        kind: UnitKind::Trader,
         plot: origin_plot,
         hp: 100,
         movement: c6_sim::MovementPoints::from_whole(2),
@@ -437,7 +438,7 @@ fn found_capital(s: &mut Simulator, actor: PlayerId) {
         .game
         .units
         .iter()
-        .find(|(_, unit)| unit.owner == actor && unit.kind == "settler")
+        .find(|(_, unit)| unit.owner == actor && unit.kind == UnitKind::Settler)
         .unwrap();
     s.execute(
         actor,
@@ -731,9 +732,9 @@ fn open_land_unit_deployment(s: &mut Simulator, city: CityId) {
 fn quest_offer_requires_a_prerequisite_era_but_an_existing_scout_quest_can_be_levied() {
     let mut s = fixture();
     let [city, city_b] = [A, B].map(|actor| american_capital(&mut s, actor));
-    let scout_quest = Quest::TrainUnit("scout".into());
-    let archer_quest = Quest::TrainUnit("archer".into());
-    let archer = Production::Unit("archer".into());
+    let scout_quest = Quest::TrainUnit(UnitKind::Scout);
+    let archer_quest = Quest::TrainUnit(UnitKind::Archer);
+    let archer = Production::Unit(UnitKind::Archer.into());
     assert!(!offers_quest(&s, B, &scout_quest));
     engine::grant_research(
         &s.rules,
@@ -747,7 +748,7 @@ fn quest_offer_requires_a_prerequisite_era_but_an_existing_scout_quest_can_be_le
         B,
         Command::SetProduction {
             city: city_b,
-            production: Production::Unit("scout".into()),
+            production: Production::Unit(UnitKind::Scout.into()),
         },
     );
     assert!(
@@ -758,7 +759,7 @@ fn quest_offer_requires_a_prerequisite_era_but_an_existing_scout_quest_can_be_le
         B,
         Command::SetProduction {
             city: city_b,
-            production: Production::Unit("skirmisher".into()),
+            production: Production::Unit(UnitKind::Skirmisher.into()),
         },
     )
     .unwrap();
@@ -809,7 +810,7 @@ fn quest_offer_requires_a_prerequisite_era_but_an_existing_scout_quest_can_be_le
         s.game
             .units
             .iter()
-            .any(|(_, unit)| unit.owner == A && unit.kind == "archer")
+            .any(|(_, unit)| unit.owner == A && unit.kind == UnitKind::Archer)
     );
     assert!(pending(&s, A).is_none());
     assert!(resolution(&s, A, true));
@@ -833,7 +834,7 @@ fn quest_offer_requires_a_prerequisite_era_but_an_existing_scout_quest_can_be_le
         .iter_mut()
         .find(|(_, unit)| unit.owner == CS)
         .unwrap();
-    city_state_unit.kind = "scout".into();
+    city_state_unit.kind = UnitKind::Scout;
     city_state_unit.plot = open_plot;
     assert!(!offers_quest(&s, B, &scout_quest));
     // An imported Scout quest exercises the levy callback independently of issuance.
@@ -875,7 +876,7 @@ fn statue_of_zeus_archers_respect_earlier_research_cancellation() {
     for cancel in [false, true] {
         let mut s = fixture();
         let city = american_capital(&mut s, A);
-        let quest = Quest::TrainUnit("archer".into());
+        let quest = Quest::TrainUnit(UnitKind::Archer);
         issue(&mut s, A, quest.clone());
         issue(&mut s, B, quest.clone());
 
@@ -917,7 +918,7 @@ fn statue_of_zeus_archers_respect_earlier_research_cancellation() {
             s.game
                 .units
                 .iter()
-                .filter(|(_, unit)| unit.owner == A && unit.kind == "archer")
+                .filter(|(_, unit)| unit.owner == A && unit.kind == UnitKind::Archer)
                 .count(),
             3
         );
@@ -945,7 +946,7 @@ fn royal_navy_dockyard_free_galley_completes_victorias_quest() {
         tile.terrain = Terrain::Coast;
         tile.feature = None;
     }
-    let galley = Quest::TrainUnit("galley".into());
+    let galley = Quest::TrainUnit(UnitKind::Galley);
     issue(&mut s, A, galley);
     for key in [
         &ResearchKey::Technology(TechnologyId::Sailing),
@@ -967,12 +968,9 @@ fn royal_navy_dockyard_free_galley_completes_victorias_quest() {
     production::add(&s.rules, &mut s.game, city, cost).unwrap();
     next_activation(&mut s, A);
 
-    assert!(
-        s.game
-            .units
-            .iter()
-            .any(|(_, unit)| { unit.owner == A && unit.kind == "galley" && unit.plot == plot })
-    );
+    assert!(s.game.units.iter().any(|(_, unit)| {
+        unit.owner == A && unit.kind == UnitKind::Galley && unit.plot == plot
+    }));
     assert!(pending(&s, A).is_none());
     assert!(resolution(&s, A, true));
     assert_eq!(envoys(&s, A), 1);
@@ -982,7 +980,7 @@ fn royal_navy_dockyard_free_galley_completes_victorias_quest() {
 fn purchased_archer_completes_the_exact_recipient_quest() {
     let mut s = fixture();
     let city = american_capital(&mut s, A);
-    let quest = Quest::TrainUnit("archer".into());
+    let quest = Quest::TrainUnit(UnitKind::Archer);
     issue(&mut s, A, quest.clone());
     issue(&mut s, B, quest.clone());
     engine::grant_research(
@@ -994,7 +992,7 @@ fn purchased_archer_completes_the_exact_recipient_quest() {
     )
     .unwrap();
     s.game.active_player = A;
-    let item = Production::Unit("archer".into());
+    let item = Production::Unit(UnitKind::Archer.into());
     let cost = query::purchase_cost(&s.rules, &s.game, A, city, &item, false).unwrap();
     s.game.players.get_mut(A).unwrap().gold.set_cents(cost);
     s.execute(
@@ -1016,7 +1014,7 @@ fn purchased_archer_completes_the_exact_recipient_quest() {
 fn training_before_queued_successor_research_completes_the_quest() {
     let mut s = fixture();
     let city = american_capital(&mut s, A);
-    let quest = Quest::TrainUnit("archer".into());
+    let quest = Quest::TrainUnit(UnitKind::Archer);
     engine::grant_research(
         &s.rules,
         &mut s.game,
@@ -1027,7 +1025,7 @@ fn training_before_queued_successor_research_completes_the_quest() {
     .unwrap();
     issue(&mut s, A, quest.clone());
     open_land_unit_deployment(&mut s, city);
-    let order = Production::Unit("archer".into());
+    let order = Production::Unit(UnitKind::Archer.into());
     let cost = query::production_cost_in_city(&s.rules, &s.game, city, &order).unwrap();
     production::select(&s.rules, &mut s.game, city, order).unwrap();
     production::add(&s.rules, &mut s.game, city, cost).unwrap();
@@ -1064,7 +1062,7 @@ fn claimed_automaton_warfare_unit_completes_the_robot_quest() {
     let mut s = fixture();
     let city = american_capital(&mut s, A);
     s.game.players.get_mut(A).unwrap().era = Era::Information;
-    let kind = "giant_death_robot";
+    let kind = UnitKind::GiantDeathRobot;
     issue(&mut s, A, Quest::TrainUnit(kind.into()));
     open_land_unit_deployment(&mut s, city);
     s.game
@@ -1093,9 +1091,9 @@ fn claimed_automaton_warfare_unit_completes_the_robot_quest() {
 fn scout_quest_fails_before_retained_production_rolls_over_to_skirmisher() {
     let mut s = fixture();
     let city = american_capital(&mut s, A);
-    let quest = Quest::TrainUnit("scout".into());
-    let scout = Production::Unit("scout".into());
-    let skirmisher = Production::Unit("skirmisher".into());
+    let quest = Quest::TrainUnit(UnitKind::Scout);
+    let scout = Production::Unit(UnitKind::Scout.into());
+    let skirmisher = Production::Unit(UnitKind::Skirmisher.into());
     let select = |production: &Production| Command::SetProduction {
         city,
         production: production.clone(),
@@ -1153,13 +1151,13 @@ fn scout_quest_fails_before_retained_production_rolls_over_to_skirmisher() {
         s.game
             .units
             .iter()
-            .any(|(_, unit)| unit.owner == A && unit.kind == "skirmisher")
+            .any(|(_, unit)| unit.owner == A && unit.kind == UnitKind::Skirmisher)
     );
     assert!(
         !s.game
             .units
             .iter()
-            .any(|(_, unit)| unit.owner == A && unit.kind == "scout")
+            .any(|(_, unit)| unit.owner == A && unit.kind == UnitKind::Scout)
     );
     assert!(pending(&s, A).is_none());
     assert!(!resolution(&s, A, true));
@@ -1178,13 +1176,13 @@ fn civic_cancels_only_when_the_exact_direct_upgrade_is_available() {
     rules
         .unique_content
         .items
-        .get_mut("crouching_tiger")
+        .get_mut(UnitKind::CrouchingTiger)
         .unwrap()
-        .replaces = Some("crossbowman".into());
-    let crossbowman = rules.units.get_mut("crossbowman").unwrap();
+        .replaces = Some(UnitKind::Crossbowman);
+    let crossbowman = rules.units.get_mut(UnitKind::Crossbowman).unwrap();
     crossbowman.requirements.technology = None;
     crossbowman.requirements.civic = Some(CivicId::Craftsmanship);
-    let quest = Quest::TrainUnit("archer".into());
+    let quest = Quest::TrainUnit(UnitKind::Archer);
     for actor in [A, B] {
         issue(&mut s, actor, quest.clone());
     }
@@ -1225,10 +1223,10 @@ fn civic_cancels_only_when_the_exact_direct_upgrade_is_available() {
 #[test]
 fn pending_requests_carry_over_world_eras_and_personal_eras_do_not_renew() {
     let mut s = fixture();
-    let quest = Quest::TrainUnit("archer".into());
+    let quest = Quest::TrainUnit(UnitKind::Archer);
     issue(&mut s, A, quest.clone());
     issue(&mut s, B, quest.clone());
-    d::on_unit_acquired(&s.rules, &mut s.game, B, "archer");
+    d::on_unit_acquired(&s.rules, &mut s.game, B, UnitKind::Archer);
     s.game.players.get_mut(B).unwrap().era = Era::Future;
     event(
         &mut s,
@@ -1261,7 +1259,7 @@ fn suspension_validates_references_and_retains_historical_dead_issuers() {
 #[test]
 fn late_outpost_event_cannot_reward_a_different_new_objective() {
     let mut s = fixture();
-    issue(&mut s, A, Quest::TrainUnit("archer".into()));
+    issue(&mut s, A, Quest::TrainUnit(UnitKind::Archer));
     // A stale semantic event must match both recipient and pending objective.
     event(
         &mut s,
@@ -1274,7 +1272,7 @@ fn late_outpost_event_cannot_reward_a_different_new_objective() {
             unit_plot: None,
         },
     );
-    assert_eq!(pending(&s, A), Some(&Quest::TrainUnit("archer".into())));
+    assert_eq!(pending(&s, A), Some(&Quest::TrainUnit(UnitKind::Archer)));
     assert_eq!(envoys(&s, A), 0);
 }
 #[test]
@@ -1289,7 +1287,7 @@ fn opening_yields_fail_unboosted_requests_before_next_decision() {
             .game
             .units
             .iter()
-            .find(|(_, u)| u.owner == A && u.kind == "settler")
+            .find(|(_, u)| u.owner == A && u.kind == UnitKind::Settler)
             .unwrap()
             .0;
         s.execute(
@@ -1356,7 +1354,7 @@ fn opening_yields_fail_unboosted_requests_before_next_decision() {
             A,
             Command::SetProduction {
                 city,
-                production: c6_sim::model::Production::Unit("scout".into()),
+                production: c6_sim::model::Production::Unit(UnitKind::Scout.into()),
             },
         )
         .unwrap();
@@ -1373,7 +1371,7 @@ fn opening_yields_fail_unboosted_requests_before_next_decision() {
 #[test]
 fn defeating_a_major_discards_its_pending_quest() {
     let mut s = fixture();
-    let quest = Quest::TrainUnit("archer".into());
+    let quest = Quest::TrainUnit(UnitKind::Archer);
     issue(&mut s, A, quest.clone());
     issue(&mut s, B, quest.clone());
     s.game.active_player = A;
@@ -1392,7 +1390,7 @@ fn defeating_a_major_discards_its_pending_quest() {
 fn quest_completion_does_not_award_envoys_to_invalid_participants() {
     for (participant, dead) in [(CS, true), (CS, false), (A, true), (A, false)] {
         let mut s = fixture();
-        issue(&mut s, A, Quest::TrainUnit("archer".into()));
+        issue(&mut s, A, Quest::TrainUnit(UnitKind::Archer));
         let p = s.game.players.get_mut(participant).unwrap();
         if dead {
             p.alive = false;
@@ -1404,7 +1402,7 @@ fn quest_completion_does_not_award_envoys_to_invalid_participants() {
             };
         }
         let rng = serde_json::to_string(&s.game.rng).unwrap();
-        d::on_unit_acquired(&s.rules, &mut s.game, A, "archer");
+        d::on_unit_acquired(&s.rules, &mut s.game, A, UnitKind::Archer);
         assert_eq!(envoys(&s, A), 0);
         assert!(resolution(&s, A, true));
         assert!(!resolution(&s, A, false));
@@ -1464,15 +1462,15 @@ fn structural_final_city_loss_discards_before_earlier_queued_research_callbacks(
 #[test]
 fn cityless_living_issuer_can_settle_an_existing_quest_but_cannot_offer_a_new_one() {
     let mut s = fixture();
-    issue(&mut s, A, Quest::TrainUnit("archer".into()));
+    issue(&mut s, A, Quest::TrainUnit(UnitKind::Archer));
     s.game.players.get_mut(CS).unwrap().cities.clear();
     assert!(!offers(&s, B));
     let stale = d::Command::IssueQuest {
         target: B,
-        quest: Quest::TrainUnit("archer".into()),
+        quest: Quest::TrainUnit(UnitKind::Archer),
     };
     assert!(d::validate(&s.rules, &s.game, CS, &stale).is_err());
-    d::on_unit_acquired(&s.rules, &mut s.game, A, "archer");
+    d::on_unit_acquired(&s.rules, &mut s.game, A, UnitKind::Archer);
     assert!(pending(&s, A).is_none());
     assert_eq!(envoys(&s, A), 1);
     assert!(resolution(&s, A, true));
@@ -1514,7 +1512,7 @@ fn failed_boost_quest_is_recorded_without_an_envoy_for_an_ineligible_recipient()
 #[test]
 fn razing_final_nonoriginal_city_uses_same_immediate_discard_boundary() {
     let mut s = fixture();
-    issue(&mut s, A, Quest::TrainUnit("archer".into()));
+    issue(&mut s, A, Quest::TrainUnit(UnitKind::Archer));
     let original = s.game.players.get(CS).unwrap().cities[0];
     let plot = s
         .game

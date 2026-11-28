@@ -1,6 +1,7 @@
 //! Movement automation settles each step at the ordinary decision checkpoint.
 pub(in crate::engine) mod stock_swap;
 
+use crate::model::UnitKind;
 use super::{
     actions::{self, MovementAttempt, PreparedAction},
     events::PublicationState,
@@ -184,7 +185,7 @@ pub(super) fn advance(
             return;
         }
         let exploring = order == StandingOrder::AutomateExploration;
-        let land_explorer = exploring && rules.units[unit.kind.as_str()].domain == Domain::Land;
+        let land_explorer = exploring && rules.units[unit.kind].domain == Domain::Land;
         let villages_before = land_explorer.then(|| villages_in_sight(rules, game, actor, id));
         let Ok(view) = PlayerView::new(rules, game) else {
             stop(game, id, "movement facts are unavailable", events);
@@ -360,7 +361,7 @@ fn prepare_melee<'r>(
 ) -> Option<(Command, PreparedAction<'r, Command>)> {
     let game = facts.game;
     let mover = facts.owned_unit(attacker)?;
-    if mover.hp <= 0 || !crate::tactics::military_kind(rules, &mover.kind) {
+    if mover.hp <= 0 || !crate::tactics::military_kind(rules, mover.kind) {
         return None;
     }
     if facts.escort(attacker).ok()?.is_some()
@@ -611,7 +612,9 @@ fn villages_in_sight(
 
 fn has_hostile_occupant(game: &Game, actor: PlayerId, plot: PlotId) -> bool {
     game.units.iter().any(|(_, unit)| {
-        unit.plot == plot && unit.kind != "spy" && crate::query::at_war(game, actor, unit.owner)
+        unit.plot == plot
+            && unit.kind != UnitKind::Spy
+            && crate::query::at_war(game, actor, unit.owner)
     }) || game.systems.culture.people.iter().any(|person| {
         crate::query::at_war(game, actor, person.owner)
             && person.on_map().is_some_and(|(current, _)| current == plot)
@@ -677,7 +680,7 @@ mod tests {
             &mut game,
             Unit {
                 owner: actor,
-                kind: "warrior".into(),
+                kind: UnitKind::Warrior,
                 hp: 100,
                 plot: start,
                 movement: crate::MovementPoints::ZERO,

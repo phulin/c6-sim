@@ -1,6 +1,7 @@
 use c6_sim::tactics::PromotionId;
 use c6_sim::diplomacy::GovernorKind;
 use c6_sim::model::CivilizationKind;
+use c6_sim::model::UnitKind;
 use c6_sim::model::GovernmentKind;
 use c6_sim::model::LeaderKind;
 use c6_sim::model::PlayerCivilization;
@@ -88,10 +89,10 @@ fn city(game: &mut Game, owner: PlayerId, plot: PlotId) -> CityId {
     id
 }
 
-fn unit(game: &mut Game, owner: PlayerId, kind: &str, plot: PlotId) -> UnitId {
+fn unit(game: &mut Game, owner: PlayerId, kind: UnitKind, plot: PlotId) -> UnitId {
     let id = game.units.insert(Unit {
         owner,
-        kind: kind.into(),
+        kind,
         plot,
         hp: 100,
         movement: MovementPoints::from_whole(2),
@@ -129,17 +130,17 @@ fn suzerain_sight_uses_city_geometry_and_stays_with_its_recipient() {
         .unwrap()
         .technologies
         .insert(TechnologyId::CombinedArms);
-    let exposed = unit(game, SECOND_STATE, "warrior", shared);
+    let exposed = unit(game, SECOND_STATE, UnitKind::Warrior, shared);
     let concealed_plot = plot(29, 6);
-    let concealed = unit(game, SECOND_STATE, "scout", concealed_plot);
+    let concealed = unit(game, SECOND_STATE, UnitKind::Scout, concealed_plot);
     game.units
         .get_mut(concealed)
         .unwrap()
         .promotions
         .insert_id(PromotionId::Camouflage);
-    unit(game, CITY_STATE, "warrior", remote_unit);
+    unit(game, CITY_STATE, UnitKind::Warrior, remote_unit);
     let ally_plot = plot(10, 2);
-    unit(game, RIVAL, "warrior", ally_plot);
+    unit(game, RIVAL, UnitKind::Warrior, ally_plot);
     let p = game.players.get_mut(PLAYER).unwrap();
     p.envoys.insert(CITY_STATE, 3);
     p.met.insert(CITY_STATE);
@@ -269,7 +270,7 @@ fn first_contact_cascade_settles_before_the_moving_player_observes() {
     let home = city(&mut sim.game, PLAYER, plot(0, 6));
     let first = city(&mut sim.game, CITY_STATE, plot(7, 6));
     let second = city(&mut sim.game, SECOND_STATE, plot(10, 6));
-    let scout = unit(&mut sim.game, PLAYER, "warrior", plot(3, 6));
+    let scout = unit(&mut sim.game, PLAYER, UnitKind::Warrior, plot(3, 6));
     let religion = sim.game.world.religions.insert(Religion {
         founder: PLAYER,
         holy_city: Some(home),

@@ -314,7 +314,7 @@ fn raj_trade_route_gold_does_not_require_suzerainty() {
     assert_eq!(diplomacy::suzerain(&s.game, target), None);
     let trader = s.game.units.insert(Unit {
         owner: A,
-        kind: "trader".into(),
+        kind: UnitKind::Trader,
         hp: 100,
         ..Unit::default()
     });

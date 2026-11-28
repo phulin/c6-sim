@@ -3,6 +3,8 @@ use super::PlayerView;
 use crate::model::CivilizationKind;
 #[cfg(test)]
 use crate::model::LeaderKind;
+#[cfg(test)]
+use crate::model::UnitKind;
 use crate::{
     action_space::Family,
     civilization::{actions::Command, complete::Choices},
@@ -85,12 +87,12 @@ mod tests {
         Simulator { rules, game }
     }
 
-    fn spawn(game: &mut Game, owner: PlayerId, kind: &str, plot: PlotId) -> UnitId {
+    fn spawn(game: &mut Game, owner: PlayerId, kind: UnitKind, plot: PlotId) -> UnitId {
         crate::lifecycle::insert_unit(
             game,
             Unit {
                 owner,
-                kind: kind.into(),
+                kind,
                 plot,
                 hp: 100,
                 movement: MovementPoints::from_whole(2),
@@ -159,8 +161,8 @@ mod tests {
             .find(|(_, p)| p.kind == PlayerKind::Barbarian)
             .unwrap()
             .0;
-        let source = spawn(&mut sim.game, actor, "warrior", plot);
-        let target = spawn(&mut sim.game, barbarian, "warrior", adjacent);
+        let source = spawn(&mut sim.game, actor, UnitKind::Warrior, plot);
+        let target = spawn(&mut sim.game, barbarian, UnitKind::Warrior, adjacent);
         refresh_visibility(&sim.rules, &mut sim.game);
         let view = sim.player_view().unwrap().with_published_sightings(true);
         let command = system(Command::ConvertBarbarians { unit: source });
@@ -204,11 +206,11 @@ mod tests {
             .game
             .units
             .iter()
-            .find(|(_, unit)| unit.owner == actor && unit.kind == "warrior")
+            .find(|(_, unit)| unit.owner == actor && unit.kind == UnitKind::Warrior)
             .unwrap()
             .0;
-        let commander = spawn(&mut sim.game, actor, "comandante_general", plot);
-        let untargeted = spawn(&mut sim.game, actor, "comandante_general", plot);
+        let commander = spawn(&mut sim.game, actor, UnitKind::ComandanteGeneral, plot);
+        let untargeted = spawn(&mut sim.game, actor, UnitKind::ComandanteGeneral, plot);
         for (unit, identity) in [
             (commander, complete::Comandante::ManuelPiar),
             (untargeted, complete::Comandante::RafaelUrdaneta),
@@ -221,10 +223,10 @@ mod tests {
                 },
             );
         }
-        let first = spawn(&mut sim.game, actor, "warrior", plot);
-        let second = spawn(&mut sim.game, actor, "slinger", plot);
-        let civilian = spawn(&mut sim.game, actor, "builder", plot);
-        let foreign = spawn(&mut sim.game, PlayerId(1), "warrior", plot);
+        let first = spawn(&mut sim.game, actor, UnitKind::Warrior, plot);
+        let second = spawn(&mut sim.game, actor, UnitKind::Slinger, plot);
+        let civilian = spawn(&mut sim.game, actor, UnitKind::Builder, plot);
+        let foreign = spawn(&mut sim.game, PlayerId(1), UnitKind::Warrior, plot);
         sim.game.players.get_mut(actor).unwrap().units.reverse();
         let retire = |unit, target| Command::RetireGeneral { unit, target };
         let view = sim.player_view().unwrap();
@@ -305,7 +307,7 @@ mod tests {
             let player = sim.game.players.get_mut(actor).unwrap();
             player.civics.insert(CivicId::Conservation);
             player.policies.insert(PolicyKind::ResourceManagement);
-            let builder = spawn(&mut sim.game, actor, "builder", plot);
+            let builder = spawn(&mut sim.game, actor, UnitKind::Builder, plot);
             let city = crate::lifecycle::insert_city(
                 &mut sim.game,
                 crate::model::City {
@@ -359,7 +361,7 @@ mod tests {
             .plot;
         let site = sim.game.board.neighbors(plot)[0];
         sim.game.board.get_mut(site).unwrap().terrain = Terrain::Mountain;
-        let unit = spawn(&mut sim.game, actor, "builder", plot);
+        let unit = spawn(&mut sim.game, actor, UnitKind::Builder, plot);
         let p = sim.game.players.get_mut(actor).unwrap();
         p.civics.insert(CivicId::ForeignTrade);
         p.policies.insert(PolicyKind::Caravansaries);

@@ -603,7 +603,7 @@ fn ready_player(
     for id in units {
         let unit = game.units.get(id).unwrap();
         if early_aircraft.contains(&id)
-            || unit.kind == "trader" && crate::trade::is_active_trader(game, id)
+            || unit.kind == UnitKind::Trader && crate::trade::is_active_trader(game, id)
         {
             continue;
         }
@@ -613,7 +613,7 @@ fn ready_player(
             .filter(|_| {
                 rules
                     .units
-                    .get(unit.kind.as_str())
+                    .get(unit.kind)
                     .is_some_and(|definition| definition.domain != crate::rules::Domain::Air)
             })
             .copied()
@@ -1325,7 +1325,7 @@ fn recovered_unit_health(rules: &Ruleset, game: &Game, id: UnitId) -> Option<i32
 
     let unit = game.units.get(id)?;
     let actor = unit.owner;
-    let definition = rules.units.get(unit.kind.as_str())?;
+    let definition = rules.units.get(unit.kind)?;
 
     if unit.hp >= 100 {
         return None;
@@ -1339,7 +1339,7 @@ fn recovered_unit_health(rules: &Ruleset, game: &Game, id: UnitId) -> Option<i32
         unit.activity == crate::model::UnitActivity::Idle
             || crate::tactics::heals_after_attack(game, id)
     });
-    if (unit.kind == "trader" && crate::trade::is_active_trader(game, id))
+    if (unit.kind == UnitKind::Trader && crate::trade::is_active_trader(game, id))
         || !eligible
         || !crate::unit_economy::can_heal(rules, game, id)
     {

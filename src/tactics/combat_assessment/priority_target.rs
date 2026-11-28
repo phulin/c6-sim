@@ -1,4 +1,5 @@
 use super::*;
+use crate::model::UnitKind;
 use crate::{
     action_space::{ActionFamily, Family},
     engine::Command,
@@ -8,11 +9,7 @@ use crate::{
 };
 
 pub(crate) fn enabled(rules: &Ruleset, unit: &Unit) -> bool {
-    unit.kind == "spec_ops"
-        || rules
-            .units
-            .get_kind(&unit.kind)
-            .is_some_and(ordinary_aircraft)
+    unit.kind == UnitKind::SpecOps || rules.units.get(unit.kind).is_some_and(ordinary_aircraft)
 }
 
 fn ordinary_aircraft(definition: &crate::rules::UnitDef) -> bool {
@@ -131,10 +128,7 @@ impl<'a> Assessment<'a> {
             unit.hp > 0 && !unit.movement.is_empty(),
             "Priority Target requires remaining movement",
         )?;
-        let definition = rules
-            .units
-            .get_kind(&unit.kind)
-            .ok_or("unknown attacker kind")?;
+        let definition = rules.units.get(unit.kind).ok_or("unknown attacker kind")?;
         if !ordinary_aircraft(definition) {
             return Self::for_owned(rules, game, actor, id, knowledge);
         }
@@ -259,7 +253,7 @@ impl ModeAssessment<'_, '_> {
             return Err("plot has no eligible Priority Target defender");
         };
         let unit = game.units.get(id).unwrap();
-        let definition = a.rules.units.get_kind(&unit.kind).unwrap();
+        let definition = a.rules.units.get(unit.kind).unwrap();
         require(
             definition.formation_class() != FormationClass::Civilian
                 && !stock_raw_combat_strengths(a.rules, game, id, unit, definition).is_combat(),
@@ -293,7 +287,7 @@ impl ModeAssessment<'_, '_> {
         let Some(unit) = game.units.get(id) else {
             return false;
         };
-        let Some(definition) = rules.units.get_kind(&unit.kind) else {
+        let Some(definition) = rules.units.get(unit.kind) else {
             return false;
         };
         if unit.hp <= 0
@@ -346,7 +340,7 @@ mod tests {
         let enemy = PlayerId(1);
         let defender = game.units.insert(Unit {
             owner: enemy,
-            kind: "anti_air_gun".into(),
+            kind: UnitKind::AntiAirGun,
             plot: origin,
             hp: 100,
             ..Unit::default()
@@ -354,15 +348,15 @@ mod tests {
         game.players.get_mut(enemy).unwrap().units.push(defender);
         game.diplomacy.relation_mut(actor, enemy).at_war = true;
         for (kind, expected) in [
-            ("fighter", AttackMethod::Ranged),
-            ("bomber", AttackMethod::Bombard),
-            ("bomber", AttackMethod::Ranged),
+            (UnitKind::Fighter, AttackMethod::Ranged),
+            (UnitKind::Bomber, AttackMethod::Bombard),
+            (UnitKind::Bomber, AttackMethod::Ranged),
         ] {
             let unit = game.units.get_mut(aircraft).unwrap();
             unit.kind = kind.into();
             unit.movement = crate::MovementPoints::ONE;
             unit.attacks_remaining = 1;
-            if kind == "bomber" && expected == AttackMethod::Ranged {
+            if kind == UnitKind::Bomber && expected == AttackMethod::Ranged {
                 let bomber = rules.units.get_mut(kind).unwrap();
                 bomber.ranged = bomber.bombard;
             }
@@ -372,7 +366,7 @@ mod tests {
                 Ok((defender, expected))
             );
         }
-        let bomber = rules.units.get_mut("bomber").unwrap();
+        let bomber = rules.units.get_mut(UnitKind::Bomber).unwrap();
         bomber.ranged = 0;
         bomber.bombard = 0;
         assert_eq!(

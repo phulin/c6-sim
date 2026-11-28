@@ -296,7 +296,7 @@ pub(crate) fn improvement_target_allowed(rules: &Ruleset, tile: &Plot) -> bool {
 }
 
 pub(super) fn direct_pillager(rules: &Ruleset, unit: &Unit) -> bool {
-    military(rules, unit) && !unit.embarked && rules.units[unit.kind.as_str()].domain != Domain::Air
+    military(rules, unit) && !unit.embarked && rules.units[unit.kind].domain != Domain::Air
 }
 
 pub(super) fn hostile_tile(tile: &Plot, at_war: impl FnOnce(PlayerId) -> bool) -> bool {
@@ -452,7 +452,7 @@ pub(crate) fn repair_allowed(
             }
         }
         // The Great Prophet is the only Great Person represented as a Unit.
-        PillageTarget::Route => unit.kind != "great_prophet" && tile.route_is_pillaged(),
+        PillageTarget::Route => unit.kind != UnitKind::GreatProphet && tile.route_is_pillaged(),
         _ => false,
     }
 }
@@ -499,7 +499,7 @@ pub(super) fn direct_pillage_cost(
     tile: &Plot,
     at_war: impl FnOnce(PlayerId) -> bool,
 ) -> Option<crate::MovementPoints> {
-    let def = rules.units.get(unit.kind.as_str())?;
+    let def = rules.units.get(unit.kind)?;
     if def.domain == Domain::Air
         || (def.melee <= 0 && def.ranged <= 0 && def.bombard <= 0)
         || (unit.embarked && !def.can_fight_while_embarked)
@@ -603,7 +603,7 @@ fn bomber_reconnaissance_range(
     id: UnitId,
     unit: &Unit,
 ) -> Option<u32> {
-    let definition = rules.units.get(unit.kind.as_str())?;
+    let definition = rules.units.get(unit.kind)?;
     (definition.class == UnitClass::AirBomber
         && game.systems.air.aircraft.contains_key(&id)
         && unit.attacks_remaining > 0)

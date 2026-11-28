@@ -1,6 +1,7 @@
 //! Expanded-catalog synthetic query probe; not a legal late-game or native benchmark.
 //! cargo run --release --example expansion_bench -- 200
 use c6_sim::model::CivilizationKind;
+use c6_sim::model::UnitKind;
 use c6_sim::{
     civilization::CivilizationSelection,
     content::stock_ruleset,
@@ -88,7 +89,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                 let owner = players[n % players.len()];
                 let id = sim.game.units.insert(Unit {
                     owner,
-                    kind: "warrior".into(),
+                    kind: UnitKind::Warrior,
                     plot: c6_sim::ids::PlotId((n * 7 % sim.game.board.plots.len()) as u32),
                     hp: 100,
                     movement: c6_sim::MovementPoints::from_whole(2),

@@ -50,7 +50,7 @@ fn district(
 ) -> DistrictId {
     let id = g.districts.insert(District {
         city,
-        kind: kind,
+        kind,
         plot,
         buildings: buildings.iter().copied().collect(),
         ..District::default()
@@ -287,7 +287,7 @@ fn eligibility_uses_cross_player_facts_and_preserves_catalog_order() {
     }
     let trader = g.units.insert(Unit {
         owner: rival,
-        kind: "trader".into(),
+        kind: UnitKind::Trader,
         ..Unit::default()
     });
     g.players.get_mut(rival).unwrap().units.push(trader);
@@ -305,7 +305,7 @@ fn eligibility_uses_cross_player_facts_and_preserves_catalog_order() {
     });
     let ironclad = g.units.insert(Unit {
         owner: actor,
-        kind: "ironclad".into(),
+        kind: UnitKind::Ironclad,
         // Trigger evaluation counts a unit until it leaves the arena.
         hp: 0,
         ..Unit::default()
@@ -396,7 +396,7 @@ fn public_engine_with_two_cities() -> (c6_sim::Simulator, PlayerId, [CityId; 2])
         .unwrap();
     let settler = sim.game.units.insert(Unit {
         owner: actor,
-        kind: "settler".into(),
+        kind: UnitKind::Settler,
         plot,
         hp: 100,
         movement: c6_sim::MovementPoints::from_whole(2),
@@ -416,10 +416,15 @@ fn public_engine_with_two_cities() -> (c6_sim::Simulator, PlayerId, [CityId; 2])
     (sim, actor, [first, second])
 }
 
-fn place_improvement_worker(game: &mut Game, owner: PlayerId, plot: PlotId, kind: &str) -> UnitId {
+fn place_improvement_worker(
+    game: &mut Game,
+    owner: PlayerId,
+    plot: PlotId,
+    kind: UnitKind,
+) -> UnitId {
     let unit = game.units.insert(Unit {
         owner,
-        kind: kind.into(),
+        kind,
         plot,
         hp: 100,
         movement: c6_sim::MovementPoints::from_whole(2),
@@ -455,7 +460,7 @@ fn stock_steel_uses_owned_improvement_creation_and_the_current_coal_mine() {
         .unwrap();
     let ironclad = sim.game.units.insert(Unit {
         owner: actor,
-        kind: "ironclad".into(),
+        kind: UnitKind::Ironclad,
         plot: water,
         hp: 100,
         ..Unit::default()
@@ -478,7 +483,8 @@ fn stock_steel_uses_owned_improvement_creation_and_the_current_coal_mine() {
         tile.resource = None;
         tile.improvement = None;
     }
-    let engineer = place_improvement_worker(&mut sim.game, actor, neutral, "military_engineer");
+    let engineer =
+        place_improvement_worker(&mut sim.game, actor, neutral, UnitKind::MilitaryEngineer);
     let steel_boosted = |game: &Game| {
         game.players
             .get(actor)
@@ -511,12 +517,17 @@ fn stock_steel_uses_owned_improvement_creation_and_the_current_coal_mine() {
         rules: sim.rules.clone(),
         game: sim.game.clone(),
     };
-    let engineer = place_improvement_worker(&mut owned_fort.game, actor, farm, "military_engineer");
+    let engineer = place_improvement_worker(
+        &mut owned_fort.game,
+        actor,
+        farm,
+        UnitKind::MilitaryEngineer,
+    );
     let report = owned_fort.execute(actor, fort(engineer)).unwrap();
     assert!(steel_boosted(&owned_fort.game));
     assert!(report.events.iter().any(|s| s == "Research boost: steel"));
 
-    let builder = place_improvement_worker(&mut sim.game, actor, farm, "builder");
+    let builder = place_improvement_worker(&mut sim.game, actor, farm, UnitKind::Builder);
     let report = sim
         .execute(
             actor,
@@ -685,7 +696,7 @@ fn stock_ungated_improvement_boosts_count_current_owned_exact_types() {
             });
         }
         assert!(!has(&sim.rules, &sim.game, actor, key, civic));
-        let builder = place_improvement_worker(&mut sim.game, actor, target, "builder");
+        let builder = place_improvement_worker(&mut sim.game, actor, target, UnitKind::Builder);
         for meets_threshold in [false, true] {
             let mut sim = c6_sim::Simulator {
                 rules: sim.rules.clone(),

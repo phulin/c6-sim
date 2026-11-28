@@ -66,7 +66,7 @@ fn snapshot_resume_preserves_approach_orders_and_checked_movement() {
         .units
         .iter()
         .copied()
-        .find(|&id| crate::tactics::military_kind(&rules, &game.units.get(id).unwrap().kind))
+        .find(|&id| crate::tactics::military_kind(&rules, game.units.get(id).unwrap().kind))
         .unwrap();
     let unit = game.units.get_mut(mover).unwrap();
     let origin = unit.plot;

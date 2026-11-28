@@ -1,4 +1,5 @@
 use super::PlayerView;
+use crate::model::UnitKind;
 use crate::{
     action_space::Family,
     ids::{CityId, ReligionId, UnitId},
@@ -31,7 +32,7 @@ impl PlayerView<'_> {
         apostle: UnitId,
     ) -> impl Iterator<Item = crate::tactics::PromotionId> + '_ {
         self.owned_unit(apostle)
-            .filter(|unit| unit.kind == "apostle")
+            .filter(|unit| unit.kind == UnitKind::Apostle)
             .into_iter()
             .flat_map(move |unit| unacquired_promotion_choices(self.game, apostle, unit))
     }

@@ -389,23 +389,29 @@ pub fn install_rules(rules: &mut Ruleset) {
     }
     let inquisitor_strength = { 75 };
     for (kind, name, cost, strength, charges) in [
-        ("missionary", "Missionary", 15000, 100, 3),
-        ("apostle", "Apostle", 40000, 110, 3),
-        ("guru", "Guru", 10000, 90, 3),
-        ("inquisitor", "Inquisitor", 10000, inquisitor_strength, 3),
-        ("great_prophet", "Great Prophet", 0, 0, 0),
+        (UnitKind::Missionary, "Missionary", 15000, 100, 3),
+        (UnitKind::Apostle, "Apostle", 40000, 110, 3),
+        (UnitKind::Guru, "Guru", 10000, 90, 3),
+        (
+            UnitKind::Inquisitor,
+            "Inquisitor",
+            10000,
+            inquisitor_strength,
+            3,
+        ),
+        (UnitKind::GreatProphet, "Great Prophet", 0, 0, 0),
     ] {
         rules.units.insert(
-            kind.into(),
+            kind,
             UnitDef {
                 worker: Default::default(),
                 name: name.into(),
-                acquisition: if kind == "great_prophet" {
+                acquisition: if kind == UnitKind::GreatProphet {
                     crate::rules::UnitAcquisition::GrantedOnly
                 } else {
                     crate::rules::UnitAcquisition::PurchaseOnly
                 },
-                class: if kind == "great_prophet" {
+                class: if kind == UnitKind::GreatProphet {
                     UnitClass::Civilian
                 } else {
                     UnitClass::Religious
@@ -415,13 +421,13 @@ pub fn install_rules(rules: &mut Ruleset) {
                 sight: 2,
                 melee: strength,
                 charges,
-                can_spread_religion: matches!(kind, "missionary" | "apostle"),
+                can_spread_religion: matches!(kind, UnitKind::Missionary | UnitKind::Apostle),
                 ..Default::default()
             },
         );
     }
     rules.units.insert(
-        "warrior_monk".into(),
+        UnitKind::WarriorMonk,
         UnitDef {
             can_fortify: true,
             worker: Default::default(),

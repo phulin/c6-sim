@@ -2,6 +2,8 @@
 use super::{
     ResearchKey, ResearchKind, SelectionPlan, planning, planning::Compiled, scheduled_items, stock,
 };
+#[cfg(test)]
+use crate::model::UnitKind;
 use crate::{
     engine::{Command, Obligation, blocking_obligations},
     ids::PlayerId,
@@ -446,7 +448,7 @@ mod tests {
         let actor = sim.game.active_player;
         let city = sim.game.cities.insert(crate::model::City {
             owner: actor,
-            production: Some(crate::model::Production::Unit("warrior".into())),
+            production: Some(crate::model::Production::Unit(UnitKind::Warrior.into())),
             ..Default::default()
         });
         let player = sim.game.players.get_mut(actor).unwrap();

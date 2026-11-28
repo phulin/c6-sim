@@ -104,15 +104,12 @@ pub(crate) fn award_stock_unit_creation_experience(rules: &Ruleset, game: &mut G
     let unit = game
         .units
         .get(id)
-        .map(|unit| (unit.owner, unit.kind.as_str()))
-        .or_else(|| {
-            game.units
-                .unplaced(id)
-                .map(|unit| (unit.owner, unit.kind.as_str()))
-        });
+        .map(|unit| (unit.owner, unit.kind))
+        .or_else(|| game.units.unplaced(id).map(|unit| (unit.owner, unit.kind)));
     if unit.is_some_and(|(owner, kind)| {
         crate::civilization::complete::unit_starts_with_promotion(kind)
-            || (kind == "spy" && crate::civilization::complete::spy_initial_level(game, owner) > 0)
+            || (kind == UnitKind::Spy
+                && crate::civilization::complete::spy_initial_level(game, owner) > 0)
             || crate::diplomacy::alliance_free_promotion(game, owner)
     }) {
         award_registered_unit_experience(rules, game, id);
@@ -136,11 +133,11 @@ fn award_registered_unit_experience(rules: &Ruleset, game: &mut Game, id: UnitId
     let spy_owner = game
         .units
         .get(id)
-        .filter(|unit| unit.kind == "spy" && unit.hp > 0)
+        .filter(|unit| unit.kind == UnitKind::Spy && unit.hp > 0)
         .map(|unit| unit.owner)
         .or_else(|| {
             unplaced
-                .filter(|unit| unit.kind == "spy")
+                .filter(|unit| unit.kind == UnitKind::Spy)
                 .map(|unit| unit.owner)
         });
     if let Some(owner) = spy_owner {
@@ -188,7 +185,7 @@ fn experience_unit_definition_for<'a>(
     {
         return None;
     }
-    rules.units.get_kind(kind).filter(|definition| {
+    rules.units.get(*kind).filter(|definition| {
         !matches!(
             definition.class,
             UnitClass::Civilian
@@ -347,7 +344,7 @@ fn general_experience_multiplier(
             .iter()
             .filter(|(ability, _)| {
                 ability.effect() != PermanentAbilityEffect::TrainingMovement
-                    && ability.eligible_for(unit.kind.as_str(), definition)
+                    && ability.eligible_for(unit.kind, definition)
             })
             .map(|(_, &percent)| q8(percent))
             .sum::<i128>();
@@ -382,7 +379,7 @@ pub(crate) fn stock_upgrade_experience_modifier(
     id: UnitId,
     unit: &Unit,
 ) -> u64 {
-    let definition = &rules.units[unit.kind.as_str()];
+    let definition = &rules.units[unit.kind];
     let multiplier = general_experience_multiplier(rules, game, id, unit, definition);
     experience_percent_q8((multiplier.max(0) >> 8) as f32) as u64
 }
@@ -407,7 +404,7 @@ pub(crate) fn award_recon_discovery_experience(
     };
     if !rules
         .units
-        .get(unit.kind.as_str())
+        .get(unit.kind)
         .is_some_and(|def| def.class == UnitClass::Recon)
     {
         return;
@@ -437,7 +434,12 @@ pub(crate) fn award_recon_discovery_experience(
 }
 
 /// Experience instruction from operating buildings is recorded on the trained unit.
-pub fn training_experience_percent(rules: &Ruleset, game: &Game, city: CityId, kind: &str) -> i32 {
+pub fn training_experience_percent(
+    rules: &Ruleset,
+    game: &Game,
+    city: CityId,
+    kind: UnitKind,
+) -> i32 {
     let total = crate::modifier::building_training_experience_sources(rules, game, city, kind)
         .into_iter()
         .map(|source| source.total)
@@ -451,7 +453,7 @@ pub(crate) fn record_training_experience(
     city: CityId,
     id: UnitId,
 ) {
-    let kind = game.units.get(id).unwrap().kind.as_str();
+    let kind = game.units.get(id).unwrap().kind;
     let training = training_experience_instruction(rules, game, city, kind);
     let unit = game.units.get_mut(id).unwrap();
     unit.permanent_abilities
@@ -465,7 +467,7 @@ fn training_experience_instruction(
     rules: &Ruleset,
     game: &Game,
     city: CityId,
-    kind: &str,
+    kind: UnitKind,
 ) -> UnitTraining {
     let sources = crate::modifier::building_training_experience_sources(rules, game, city, kind);
     let mut training = UnitTraining::default();
@@ -487,7 +489,7 @@ pub(crate) fn completed_unit_training(
     rules: &Ruleset,
     game: &Game,
     city: CityId,
-    kind: &str,
+    kind: UnitKind,
 ) -> UnitTraining {
     let mut training = training_experience_instruction(rules, game, city, kind);
     let (movement, ability) = training_movement_instruction(rules, game, city, kind);
@@ -514,7 +516,7 @@ pub fn inherited_experience_percent(rules: &Ruleset, game: &Game, id: UnitId) ->
 
 /// Instruction is acquired at creation, never inferred from the current owner.
 /// Keshig's definition opts in despite its ranged promotion class.
-pub fn training_movement_bonus(rules: &Ruleset, game: &Game, city: CityId, kind: &str) -> i32 {
+pub fn training_movement_bonus(rules: &Ruleset, game: &Game, city: CityId, kind: UnitKind) -> i32 {
     training_movement_instruction(rules, game, city, kind).0
 }
 
@@ -522,7 +524,7 @@ pub(crate) fn training_movement_instruction(
     rules: &Ruleset,
     game: &Game,
     city: CityId,
-    kind: &str,
+    kind: UnitKind,
 ) -> (i32, Option<(PermanentUnitAbility, i32)>) {
     let Some(unit) = rules.units.get(kind) else {
         return (0, None);

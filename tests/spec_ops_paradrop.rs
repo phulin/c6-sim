@@ -1,4 +1,5 @@
 use c6_sim::tactics::PromotionId;
+use c6_sim::model::UnitKind;
 use c6_sim::model::DistrictKind;
 use c6_sim::model::ImprovementKind;
 use c6_sim::research::membership::CivicId;
@@ -54,14 +55,14 @@ fn fixture(wrap: bool) -> (Simulator, UnitId) {
         rules: rules.into(),
         game,
     };
-    let unit = add_unit(&mut sim, ACTOR, "spec_ops", FROM);
+    let unit = add_unit(&mut sim, ACTOR, UnitKind::SpecOps, FROM);
     (sim, unit)
 }
 
-fn add_unit(sim: &mut Simulator, owner: PlayerId, key: &str, plot: PlotId) -> UnitId {
+fn add_unit(sim: &mut Simulator, owner: PlayerId, key: UnitKind, plot: PlotId) -> UnitId {
     let unit = sim.game.units.insert(Unit {
         owner,
-        kind: key.into(),
+        kind: key,
         plot,
         hp: 100,
         movement: MovementPoints::from_whole(3),
@@ -130,8 +131,8 @@ fn friendly_launch_uses_wrapped_hex_range_and_the_engine_movement_result() {
     sim.game.board.get_mut(PlotId(31)).unwrap().terrain = Terrain::Mountain;
     sim.game.board.get_mut(PlotId(61)).unwrap().terrain = Terrain::Ocean;
     sim.game.diplomacy.relation_mut(ACTOR, OTHER).at_war = true;
-    add_unit(&mut sim, OTHER, "anti_air_gun", PlotId(57));
-    let builder = add_unit(&mut sim, ACTOR, "builder", SEVEN_WRAPPED);
+    add_unit(&mut sim, OTHER, UnitKind::AntiAirGun, PlotId(57));
+    let builder = add_unit(&mut sim, ACTOR, UnitKind::Builder, SEVEN_WRAPPED);
     let mover = sim.game.units.get_mut(unit).unwrap();
     mover.standing_order = StandingOrder::Fortify;
     mover.fortified = true;
@@ -297,7 +298,7 @@ fn visible_terrain_borders_and_launch_zone_of_control_have_distinct_rules() {
     allowed(&sim, unit, SEVEN_WRAPPED, false);
 
     sim.game.diplomacy.relation_mut(ACTOR, OTHER).at_war = true;
-    let enemy = add_unit(&mut sim, OTHER, "warrior", PlotId(57));
+    let enemy = add_unit(&mut sim, OTHER, UnitKind::Warrior, PlotId(57));
     allowed(&sim, unit, SEVEN_WRAPPED, true); // Enemy ZOC at landing is allowed.
     sim.game.units.get_mut(enemy).unwrap().plot = ADJACENT;
     allowed(&sim, unit, SEVEN_WRAPPED, false);
@@ -341,15 +342,15 @@ fn alliance_and_installed_capability_are_required_in_their_respective_cases() {
     allowed(&sim, unit, SEVEN_WRAPPED, true);
 
     let rules = std::sync::Arc::make_mut(&mut sim.rules);
-    let definition = rules.units["spec_ops"].clone();
+    let definition = rules.units[UnitKind::SpecOps].clone();
     let mut legacy = serde_json::to_value(&definition).unwrap();
     legacy.as_object_mut().unwrap().remove("can_paradrop");
     let old_definition: UnitDef = serde_json::from_value(legacy).unwrap();
     assert!(!old_definition.can_paradrop);
-    rules.units.insert("spec_ops".into(), old_definition);
-    rules.units.insert("test_recon".into(), definition);
+    rules.units.insert(UnitKind::SpecOps, old_definition);
+    rules.units.insert(UnitKind::Ranger, definition);
     allowed(&sim, unit, SEVEN_WRAPPED, false);
-    sim.game.units.get_mut(unit).unwrap().kind = "test_recon".into();
+    sim.game.units.get_mut(unit).unwrap().kind = UnitKind::Ranger;
     allowed(&sim, unit, SEVEN_WRAPPED, true);
 }
 
@@ -387,7 +388,7 @@ fn occupation_of_the_launch_airfield_does_not_use_aircraft_rules() {
         allowed(&sim, unit, TWELVE, true);
 
         // The Archer does not independently block launch via Zone of Control.
-        add_unit(&mut sim, OTHER, "archer", ADJACENT);
+        add_unit(&mut sim, OTHER, UnitKind::Archer, ADJACENT);
         allowed(&sim, unit, TWELVE, true);
         allowed(&sim, unit, PlotId(39), true);
     }
@@ -400,7 +401,7 @@ fn stock_airstrip_checks_enemy_occupation_at_the_airstrip_definition_index() {
     sim.game.diplomacy.relation_mut(ACTOR, OTHER).at_war = true;
     airstrip(&mut sim, ADJACENT, Some(ACTOR), false);
     let index_plot = PlotId(13);
-    add_unit(&mut sim, OTHER, "archer", index_plot);
+    add_unit(&mut sim, OTHER, UnitKind::Archer, index_plot);
     show_all(&mut sim);
     allowed(&sim, unit, TWELVE, true);
 
@@ -425,7 +426,7 @@ fn paradrop_shares_friendly_great_person_slots_and_rejects_foreign_great_people(
     show_all(&mut sim);
     allowed(&sim, unit, foreign_landing, true);
 
-    let prophet = add_unit(&mut sim, ACTOR, "great_prophet", prophet_landing);
+    let prophet = add_unit(&mut sim, ACTOR, UnitKind::GreatProphet, prophet_landing);
     sim.game.systems.culture.people.push(Person {
         definition: c6_sim::culture::PersonDefId::Confucius,
         owner: ACTOR,
@@ -485,7 +486,7 @@ fn concealed_blockers_do_not_change_choices_or_validation_before_a_commit() {
     sim.game.diplomacy.relation_mut(ACTOR, OTHER).at_war = true;
     show_all(&mut sim);
     let clear_choices = offers(&sim, unit);
-    let defender = add_unit(&mut sim, OTHER, "spec_ops", SEVEN_WRAPPED);
+    let defender = add_unit(&mut sim, OTHER, UnitKind::SpecOps, SEVEN_WRAPPED);
     allowed(&sim, unit, SEVEN_WRAPPED, false);
     sim.game
         .units
@@ -522,7 +523,7 @@ fn concealed_blockers_do_not_change_choices_or_validation_before_a_commit() {
 fn escorted_units_detach_and_leave_their_companion_behind() {
     let (mut sim, unit) = fixture(true);
     sim.game.board.get_mut(FROM).unwrap().owner = Some(ACTOR);
-    let builder = add_unit(&mut sim, ACTOR, "builder", FROM);
+    let builder = add_unit(&mut sim, ACTOR, UnitKind::Builder, FROM);
     tactics::apply(
         &sim.rules,
         &mut sim.game,
@@ -551,7 +552,7 @@ fn first_friendly_resident_opens_the_order_but_another_foreign_unit_blocks_place
     let (mut sim, unit) = fixture(true);
     sim.game.board.get_mut(FROM).unwrap().owner = Some(ACTOR);
     sim.game.diplomacy.relation_mut(ACTOR, OTHER).at_war = true;
-    let companion = add_unit(&mut sim, ACTOR, "builder", FROM);
+    let companion = add_unit(&mut sim, ACTOR, UnitKind::Builder, FROM);
     tactics::apply(
         &sim.rules,
         &mut sim.game,
@@ -563,8 +564,8 @@ fn first_friendly_resident_opens_the_order_but_another_foreign_unit_blocks_place
     );
     assert_eq!(tactics::escort(&sim.game, unit), Some(companion));
     sim.game.units.get_mut(unit).unwrap().standing_order = StandingOrder::Fortify;
-    add_unit(&mut sim, ACTOR, "builder", SEVEN_WRAPPED);
-    let enemy = add_unit(&mut sim, OTHER, "supply_convoy", SEVEN_WRAPPED);
+    add_unit(&mut sim, ACTOR, UnitKind::Builder, SEVEN_WRAPPED);
+    let enemy = add_unit(&mut sim, OTHER, UnitKind::SupplyConvoy, SEVEN_WRAPPED);
     show_all(&mut sim);
     allowed(&sim, unit, SEVEN_WRAPPED, true);
 
@@ -584,10 +585,10 @@ fn first_ground_resident_controls_stacking_permission() {
     let (mut sim, unit) = fixture(true);
     sim.game.board.get_mut(FROM).unwrap().owner = Some(ACTOR);
     let other_landing = PlotId(57);
-    add_unit(&mut sim, ACTOR, "builder", SEVEN_WRAPPED);
-    let other_combat = add_unit(&mut sim, ACTOR, "warrior", SEVEN_WRAPPED);
-    add_unit(&mut sim, ACTOR, "warrior", other_landing);
-    add_unit(&mut sim, ACTOR, "builder", other_landing);
+    add_unit(&mut sim, ACTOR, UnitKind::Builder, SEVEN_WRAPPED);
+    let other_combat = add_unit(&mut sim, ACTOR, UnitKind::Warrior, SEVEN_WRAPPED);
+    add_unit(&mut sim, ACTOR, UnitKind::Warrior, other_landing);
+    add_unit(&mut sim, ACTOR, UnitKind::Builder, other_landing);
     show_all(&mut sim);
     allowed(&sim, unit, other_landing, false);
     allowed(&sim, unit, SEVEN_WRAPPED, true);
@@ -641,7 +642,7 @@ fn embarked_spec_ops_can_drop_from_friendly_water_to_dry_land() {
     sim.game.units.get_mut(unit).unwrap().embarked = true;
     sim.game.board.get_mut(ADJACENT).unwrap().terrain = Terrain::Coast;
     sim.game.diplomacy.relation_mut(ACTOR, OTHER).at_war = true;
-    let ship = add_unit(&mut sim, OTHER, "galley", ADJACENT);
+    let ship = add_unit(&mut sim, OTHER, UnitKind::Galley, ADJACENT);
     show_all(&mut sim);
     allowed(&sim, unit, SEVEN_WRAPPED, false);
     sim.game.units.get_mut(ship).unwrap().plot = PlotId(42);

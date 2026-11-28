@@ -1,4 +1,5 @@
 use crate::legacy_fortifications;
+use c6_sim::model::UnitKind;
 use c6_sim::{
     MovementPoints,
     ids::{CityId, PlayerId, PlotId, UnitId},
@@ -56,11 +57,11 @@ pub fn city_with_walls(game: &mut Game, owner: u32, plot: u32) -> CityId {
     city
 }
 
-pub fn insert_unit(game: &mut Game, owner: u32, kind: &str, plot: u32, charges: u32) -> UnitId {
+pub fn insert_unit(game: &mut Game, owner: u32, kind: UnitKind, plot: u32, charges: u32) -> UnitId {
     let owner = PlayerId(owner);
     let unit = game.units.insert(Unit {
         owner,
-        kind: kind.into(),
+        kind,
         plot: PlotId(plot),
         hp: 100,
         movement: MovementPoints::from_whole(10),
@@ -72,6 +73,6 @@ pub fn insert_unit(game: &mut Game, owner: u32, kind: &str, plot: u32, charges: 
     unit
 }
 
-pub fn unit_with_charges(game: &mut Game, owner: u32, kind: &str, plot: u32) -> UnitId {
+pub fn unit_with_charges(game: &mut Game, owner: u32, kind: UnitKind, plot: u32) -> UnitId {
     insert_unit(game, owner, kind, plot, 3)
 }

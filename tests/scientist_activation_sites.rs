@@ -43,7 +43,7 @@ fn fixture(key: &str, foreign: bool) -> (Simulator, CityId, DistrictId) {
             .units
             .iter()
             .copied()
-            .find(|id| sim.game.units.get(*id).unwrap().kind == "settler")
+            .find(|id| sim.game.units.get(*id).unwrap().kind == UnitKind::Settler)
             .unwrap();
         sim.execute(
             actor,
@@ -198,7 +198,7 @@ fn mead_foreign_site_credits_actor_and_never_completes_host_production() {
         sim.game.districts.get_mut(district).unwrap().kind = kind.into();
         borders(&mut sim, HOST, ACTOR);
         sim.game.cities.get_mut(city).unwrap().production =
-            Some(Production::Unit("warrior".into()));
+            Some(Production::Unit(UnitKind::Warrior.into()));
         // An already-ready host item must remain pending, even though Mead targets its city.
         sim.game
             .cities
@@ -207,7 +207,7 @@ fn mead_foreign_site_credits_actor_and_never_completes_host_production() {
             .production_bank
             .investments
             .push(c6_sim::production::ProductionInvestment {
-                item: Production::Unit("warrior".into()),
+                item: Production::Unit(UnitKind::Warrior.into()),
                 invested: 1_000_000.into(),
                 completion_overflow: None,
                 upfront_resources: Default::default(),

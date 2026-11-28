@@ -8,19 +8,19 @@ use crate::{
 
 pub(crate) mod pricing;
 
-pub fn orders(kind: impl Into<UnitKind> + Clone) -> impl Iterator<Item = UnitOrder> {
+pub fn orders(kind: UnitKind) -> impl Iterator<Item = UnitOrder> {
     [
         UnitFormation::Single,
         UnitFormation::CorpsOrFleet,
         UnitFormation::ArmyOrArmada,
     ]
     .into_iter()
-    .map(move |formation| UnitOrder::new(kind.clone(), formation))
+    .map(move |formation| UnitOrder::new(kind, formation))
 }
 pub fn gate(rules: &Ruleset, game: &Game, city: CityId, order: &UnitOrder) -> Result<(), String> {
     gate_with_city(
         order.formation,
-        || rules.units.get_kind(&order.kind),
+        || rules.units.get(order.kind),
         |domain| city_gate(rules, game, city, domain, order.formation),
     )
     .map_err(str::to_owned)
@@ -148,9 +148,7 @@ pub(crate) fn city_formation_discount_percent(
 }
 
 pub(crate) fn needs_seaport_resource_fact(rules: &Ruleset, order: &UnitOrder) -> bool {
-    needs_seaport_resource_fact_with_unit(rules, order.formation, || {
-        rules.units.get_kind(&order.kind)
-    })
+    needs_seaport_resource_fact_with_unit(rules, order.formation, || rules.units.get(order.kind))
 }
 
 pub(crate) fn needs_seaport_resource_fact_with_unit<'a>(
@@ -245,7 +243,7 @@ pub fn validate(rules: &Ruleset, game: &Game) -> Result<(), String> {
             || game.players.get(reward.actor).is_none()
             || rules
                 .units
-                .get(reward.order.as_str())
+                .get(reward.order.kind)
                 .is_none_or(|d| reward.order.formation != UnitFormation::Single && !eligible(d))
         {
             return Err("invalid pending unit order".into());

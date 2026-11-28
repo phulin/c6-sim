@@ -1,4 +1,5 @@
 use super::*;
+use crate::model::UnitKind;
 use crate::{
     engine::{MovementAttempt, apply_move},
     query::movement::{self, StepPlan},
@@ -43,7 +44,7 @@ impl CapturePlan {
                 rules,
                 attacker,
                 crate::bridges::embarked_after(rules, game, attacker, victim.plot),
-                (&victim.kind, victim.embarked),
+                (victim.kind, victim.embarked),
                 crate::bridges::deck(rules, game, victim.plot),
             )
         {
@@ -66,12 +67,12 @@ pub(super) fn stock_capture_surface(
     rules: &Ruleset,
     attacker: &Unit,
     arrives_embarked: bool,
-    (kind, embarked): (&str, bool),
+    (kind, embarked): (UnitKind, bool),
     deck: bool,
 ) -> bool {
     stock_capture_transition_allowed(attacker.embarked, arrives_embarked, embarked)
         && (!deck
-            || crate::bridges::deck_unit(rules, &attacker.kind, arrives_embarked)
+            || crate::bridges::deck_unit(rules, attacker.kind, arrives_embarked)
                 == crate::bridges::deck_unit(rules, kind, embarked))
 }
 
@@ -90,7 +91,7 @@ pub(crate) fn stock_escort_can_enter_civilian_tile(
     game: &Game,
     id: UnitId,
     (was_embarked, arrives_embarked): (bool, bool),
-    target: (&str, bool),
+    target: (UnitKind, bool),
 ) -> bool {
     capturable_civilian_kind(rules, target.0)
         && active_escort(rules, game, id).is_some_and(|group| {
@@ -100,8 +101,7 @@ pub(crate) fn stock_escort_can_enter_civilian_tile(
                         && military(rules, anchor)
                         && stock_capture_transition_allowed(
                             was_embarked,
-                            arrives_embarked
-                                && rules.units[anchor.kind.as_str()].domain == Domain::Land,
+                            arrives_embarked && rules.units[anchor.kind].domain == Domain::Land,
                             target.1,
                         )
                 })
@@ -117,20 +117,25 @@ pub(crate) fn stock_replacement_slot_open(
     use crate::query::{OccupancyLayer, great_person_occupants, occupancy_blocks};
 
     let surface = crate::bridges::deck(rules, game, victim.plot)
-        .then(|| crate::bridges::deck_unit(rules, &victim.kind, victim.embarked));
+        .then(|| crate::bridges::deck_unit(rules, victim.kind, victim.embarked));
     let civilian = OccupancyLayer::Civilian;
     !game.units.iter().any(|(_, unit)| {
         if unit.plot != victim.plot
             || unit.hp <= 0
             || surface.is_some_and(|land| {
-                land != crate::bridges::deck_unit(rules, &unit.kind, unit.embarked)
+                land != crate::bridges::deck_unit(rules, unit.kind, unit.embarked)
             })
         {
             return false;
         }
-        let other = OccupancyLayer::for_unit(rules, &unit.kind, unit.embarked);
+        let other = OccupancyLayer::for_unit(rules, unit.kind, unit.embarked);
         !matches!(other, Some(OccupancyLayer::Religious | OccupancyLayer::Air))
-            && occupancy_blocks(civilian, other, unit.owner == recipient, unit.kind == "spy")
+            && occupancy_blocks(
+                civilian,
+                other,
+                unit.owner == recipient,
+                unit.kind == UnitKind::Spy,
+            )
     }) && !great_person_occupants(game, |plot| plot == victim.plot)
         .any(|person| person.blocks(civilian, recipient, surface))
 }

@@ -135,7 +135,7 @@ fn route_owner_dharma_doubles_both_contributions_in_the_shared_pressure_pipeline
     let mut no_route = game.clone();
     let trader = game.units.insert(Unit {
         owner: INDIA,
-        kind: "trader".into(),
+        kind: UnitKind::Trader,
         plot: game.cities.get(origin).unwrap().plot,
         hp: 100,
         ..Default::default()

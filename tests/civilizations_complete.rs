@@ -88,7 +88,7 @@ fn add_district(game: &mut Game, city: CityId, kind: DistrictKind) -> DistrictId
     let id = game.districts.insert(District {
         city,
         plot,
-        kind: kind,
+        kind,
         ..Default::default()
     });
     game.cities.get_mut(city).unwrap().districts.push(id);
@@ -99,7 +99,7 @@ fn add_district(game: &mut Game, city: CityId, kind: DistrictKind) -> DistrictId
 fn aztec_district_rush_spends_one_builder_charge_and_twenty_percent_of_original_cost() {
     let (r, mut g, a, c) = fixture(CivilizationKind::Aztec, LeaderKind::Montezuma);
     let plot = g.cities.get(c).unwrap().plot;
-    let unit = civ::spawn(&r, &mut g, a, "builder", plot).unwrap();
+    let unit = civ::spawn(&r, &mut g, a, UnitKind::Builder, plot).unwrap();
     g.players
         .get_mut(a)
         .unwrap()
@@ -124,7 +124,7 @@ fn aztec_district_rush_spends_one_builder_charge_and_twenty_percent_of_original_
     assert_eq!(c6_sim::production::progress(&g, c), cost / 5);
     assert_eq!(
         g.units.get(unit).unwrap().charges,
-        r.units["builder"].charges - 1
+        r.units[UnitKind::Builder].charges - 1
     );
     assert_eq!(
         g.units.get(unit).unwrap().movement,
@@ -142,8 +142,8 @@ fn unifier_conversion_transfers_adjacent_units_in_order_and_consumes_melee_unit(
         alive: true,
         ..Default::default()
     });
-    let unit = civ::spawn(&r, &mut g, a, "warrior", plot).unwrap();
-    let distant = civ::spawn(&r, &mut g, barbarian, "warrior", PlotId(0)).unwrap();
+    let unit = civ::spawn(&r, &mut g, a, UnitKind::Warrior, plot).unwrap();
+    let distant = civ::spawn(&r, &mut g, barbarian, UnitKind::Warrior, PlotId(0)).unwrap();
     configuration_fixture::repair_state(&mut r, &mut g, a);
     c6_sim::visibility::refresh_visibility(&r, &mut g);
     let mut sim = Simulator {
@@ -172,8 +172,16 @@ fn unifier_conversion_transfers_adjacent_units_in_order_and_consumes_melee_unit(
     assert_eq!(sim.snapshot_json().unwrap(), before);
 
     let neighbors = sim.game.board.neighbors(plot);
-    let targets = [neighbors[1], neighbors[0]]
-        .map(|site| civ::spawn(&sim.rules, &mut sim.game, barbarian, "warrior", site).unwrap());
+    let targets = [neighbors[1], neighbors[0]].map(|site| {
+        civ::spawn(
+            &sim.rules,
+            &mut sim.game,
+            barbarian,
+            UnitKind::Warrior,
+            site,
+        )
+        .unwrap()
+    });
     c6_sim::visibility::refresh_visibility(&sim.rules, &mut sim.game);
     let before = sim.snapshot_json().unwrap();
     let view = sim.player_view().unwrap();
@@ -253,7 +261,7 @@ fn civilization_choices_use_only_observed_owner_and_terrain_facts() {
     let (mut r, mut g, a, c) = fixture(CivilizationKind::Aztec, LeaderKind::Montezuma);
     let center = g.cities.get(c).unwrap().plot;
     let plot = g.board.neighbors(center)[0];
-    let builder = civ::spawn(&r, &mut g, a, "builder", plot).unwrap();
+    let builder = civ::spawn(&r, &mut g, a, UnitKind::Builder, plot).unwrap();
     g.players
         .get_mut(a)
         .unwrap()
@@ -319,7 +327,13 @@ fn civilization_choices_use_only_observed_owner_and_terrain_facts() {
         kind: PlayerKind::Barbarian,
         ..Default::default()
     });
-    civ::spawn(&sim.rules, &mut sim.game, barbarian, "warrior", hidden);
+    civ::spawn(
+        &sim.rules,
+        &mut sim.game,
+        barbarian,
+        UnitKind::Warrior,
+        hidden,
+    );
     c6_sim::visibility::refresh_visibility(&sim.rules, &mut sim.game);
     let changed = sim.player_view().unwrap();
     assert!(!changed.is_visible(hidden));
@@ -336,7 +350,7 @@ fn qhapaq_nan_remembered_mountain_keeps_placement_conditional() {
     let (mut rules, mut game, actor, _) = fixture(CivilizationKind::Inca, LeaderKind::Pachacuti);
     let from = PlotId(0);
     let mountain = game.board.neighbors(from)[0];
-    let builder = civ::spawn(&rules, &mut game, actor, "builder", from).unwrap();
+    let builder = civ::spawn(&rules, &mut game, actor, UnitKind::Builder, from).unwrap();
     game.players
         .get_mut(actor)
         .unwrap()
@@ -351,7 +365,7 @@ fn qhapaq_nan_remembered_mountain_keeps_placement_conditional() {
     });
     c6_sim::visibility::refresh_visibility(&rules, &mut game);
     assert!(game.players.get(actor).unwrap().visible.contains(&mountain));
-    rules.units.get_mut("builder").unwrap().sight = 0;
+    rules.units.get_mut(UnitKind::Builder).unwrap().sight = 0;
     game.board.get_mut(mountain).unwrap().improvement = None;
     c6_sim::visibility::refresh_visibility(&rules, &mut game);
 

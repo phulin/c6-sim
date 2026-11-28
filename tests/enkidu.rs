@@ -49,7 +49,7 @@ fn fixture() -> (Ruleset, Game) {
 fn unit(g: &mut Game, owner: u32, plot: u32) -> UnitId {
     let id = g.units.insert(Unit {
         owner: PlayerId(owner),
-        kind: "warrior".into(),
+        kind: UnitKind::Warrior,
         plot: PlotId(plot),
         hp: 100,
         movement: c6_sim::MovementPoints::from_whole(10),
@@ -251,9 +251,9 @@ fn actual_city_attack_and_air_encounter_share_without_extra_rng() {
     city(&mut g, 0, 40);
     city(&mut g, 2, 44);
     let a = unit(&mut g, 0, 40);
-    g.units.get_mut(a).unwrap().kind = "fighter".into();
+    g.units.get_mut(a).unwrap().kind = UnitKind::Fighter;
     let target = unit(&mut g, 2, 44);
-    g.units.get_mut(target).unwrap().kind = "fighter".into();
+    g.units.get_mut(target).unwrap().kind = UnitKind::Fighter;
     let b = unit(&mut g, 1, 41);
     g.players.get_mut(PlayerId(2)).unwrap().leader = Some(LeaderKind::Gilgamesh);
     g.diplomacy.relation_mut(PlayerId(3), PlayerId(2)).at_war = false;
@@ -304,7 +304,7 @@ fn coastal_infrastructure_raid_shares_pillage_and_credits_scaled_loot_to_the_rai
         let ally = PlayerId(1);
         let a = unit(&mut g, 0, 40);
         unit(&mut g, 1, 42);
-        g.units.get_mut(a).unwrap().kind = "privateer".into();
+        g.units.get_mut(a).unwrap().kind = UnitKind::Privateer;
         g.units
             .get_mut(a)
             .unwrap()
@@ -379,7 +379,7 @@ fn coastal_tribal_village_awards_loot_in_addition_to_the_village_reward() {
     let actor = PlayerId(0);
     let a = unit(&mut g, 0, 40);
     let village = PlotId(41);
-    g.units.get_mut(a).unwrap().kind = "privateer".into();
+    g.units.get_mut(a).unwrap().kind = UnitKind::Privateer;
     g.board.get_mut(PlotId(40)).unwrap().terrain = Terrain::Coast;
     c6_sim::npc::place_village(&mut g, village).unwrap();
 

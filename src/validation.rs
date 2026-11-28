@@ -52,12 +52,11 @@ pub fn validate_game(rules: &Ruleset, game: &Game) -> Result<(), String> {
         for (id, unit) in game.units.owner_roster(owner) {
             match unit {
                 OwnerRosterUnit::Placed(unit, Some(_)) => require(
-                    rules.units.contains_key(unit.kind.as_str())
-                        && game.board.get(unit.plot).is_some(),
+                    rules.units.contains_key(unit.kind) && game.board.get(unit.plot).is_some(),
                     "invalid held owner-local unit",
                 )?,
                 OwnerRosterUnit::Unplaced(unit, held) => {
-                    let kind = unit.kind.as_str();
+                    let kind = unit.kind;
                     let aircraft = unit.formation == UnitFormation::Single
                         && rules
                             .units
@@ -69,7 +68,7 @@ pub fn validate_game(rules: &Ruleset, game: &Game) -> Result<(), String> {
                         && unit.readiness.is_some()
                         && (held || game.systems.air.aircraft.contains_key(&id));
                     let valid = if unit.religion.is_some() {
-                        (crate::religion::religious_kind(kind) || kind == "warrior_monk")
+                        (crate::religion::religious_kind(kind) || kind == UnitKind::WarriorMonk)
                             && unit.formation == UnitFormation::Single
                             && rules.units.contains_key(kind)
                     } else {
@@ -87,7 +86,7 @@ pub fn validate_game(rules: &Ruleset, game: &Game) -> Result<(), String> {
                                 && (air_training
                                     || crate::formation_production::eligible(&rules.units[kind]))
                                 && (unit.religion.is_none()
-                                    || (kind == "warrior_monk"
+                                    || (kind == UnitKind::WarriorMonk
                                         && unit.training.experience_percent == 0
                                         && unit.training.movement_bonus == 0
                                         && unit.training.permanent_abilities.is_empty()))),
@@ -707,13 +706,13 @@ fn validate_entities(rules: &Ruleset, game: &Game) -> Result<(), String> {
                     .board
                     .get(u.plot)
                     .is_some_and(|p| p.feature != Some(Feature::Ice))
-                && rules.units.contains_key(u.kind.as_str()),
+                && rules.units.contains_key(u.kind),
             "invalid unit owner, plot or kind",
         )?;
         if let Some(player) = u.opening_settler_for {
             require(
                 game.world.start_era.opening_traders() > 0
-                    && rules.units[u.kind.as_str()].can_found
+                    && rules.units[u.kind].can_found
                     && game
                         .players
                         .get(player)
@@ -753,7 +752,7 @@ fn validate_production(
     match p {
         Production::Repair(target) => crate::tactics::validate_repair(rules, game, city_id, target),
         Production::Unit(k) => require(
-            rules.units.get(k.as_str()).is_some_and(|d| {
+            rules.units.get(k.kind).is_some_and(|d| {
                 k.formation == UnitFormation::Single || crate::formation_production::eligible(d)
             }),
             "unknown or invalid production unit formation",
@@ -1149,7 +1148,7 @@ fn validate_building_modifier(rules: &Ruleset, rule: &Rule) -> Result<(), String
                     | RecipientCondition::UnitDomain(_)
                     | RecipientCondition::UnitClass(_)
                     | RecipientCondition::LandTraining(_) => true,
-                    RecipientCondition::UnitKind(key) => rules.units.contains_key(key),
+                    RecipientCondition::UnitKind(key) => rules.units.contains_key(*key),
                     _ => false,
                 }),
             "trained unit modifier requires percentage Experience operations and local or unit definition conditions",
@@ -1657,8 +1656,8 @@ fn validate_requirements(rules: &Ruleset, r: &Requirements) -> Result<(), String
 fn validate_rules(rules: &Ruleset) -> Result<(), String> {
     crate::unit_economy::validate_registry(rules)?;
     require(
-        rules.units.contains_key("settler")
-            && rules.units.contains_key("warrior")
+        rules.units.contains_key(UnitKind::Settler)
+            && rules.units.contains_key(UnitKind::Warrior)
             && rules.districts.contains_key(DistrictKind::CityCenter)
             && rules
                 .governments
@@ -1682,9 +1681,9 @@ fn validate_rules(rules: &Ruleset) -> Result<(), String> {
             )?;
         }
     }
-    for (key, d) in &rules.units {
+    for (key, d) in rules.units.iter() {
         if let Some(rule) = &d.support_modifier {
-            validate_unit_support_modifier(key, rule)?;
+            validate_unit_support_modifier(key.as_str(), rule)?;
         }
         require(
             d.obsolete_technology
@@ -1727,11 +1726,11 @@ fn validate_rules(rules: &Ruleset) -> Result<(), String> {
         )?;
         require(
             d.cost >= 0
-                && (d.movement > 0 || key == "spy" && d.movement == 0)
+                && (d.movement > 0 || key == UnitKind::Spy && d.movement == 0)
                 && d.maintenance >= 0
                 && d.upgrades_to
                     .as_ref()
-                    .is_none_or(|k| rules.units.contains_key(k)),
+                    .is_none_or(|k| rules.units.contains_key(*k)),
             format!("invalid unit definition: {key}"),
         )?;
         validate_requirements(rules, &d.requirements)?;
@@ -1862,7 +1861,7 @@ fn validate_rules(rules: &Ruleset) -> Result<(), String> {
                     combat
                         .excluded_units
                         .iter()
-                        .all(|k| rules.units.contains_key(k))
+                        .all(|k| rules.units.contains_key(*k))
                 }),
             "invalid government abilities",
         )?;
@@ -1915,7 +1914,7 @@ fn validate_rules(rules: &Ruleset) -> Result<(), String> {
             let valid = match effect {
                 WonderEffect::UnitProductionModifier(modifier) => modifier.is_valid(rules),
                 WonderEffect::ReligiousUnitPurchaseDiscount(key, _) => {
-                    rules.units.contains_key(key)
+                    rules.units.contains_key(*key)
                 }
                 WonderEffect::Resource(key, _) => rules.resources.contains_key(*key),
                 WonderEffect::PlotYields { improvement, .. } => improvement
@@ -1937,7 +1936,7 @@ fn validate_rules(rules: &Ruleset) -> Result<(), String> {
             | WonderGrant::ReligiousUnit(key, _)
             | WonderGrant::QueuedReligiousUnit(key, _) = grant
             {
-                require(rules.units.contains_key(key), "invalid wonder unit grant")?;
+                require(rules.units.contains_key(*key), "invalid wonder unit grant")?;
             }
         }
     }
@@ -2050,12 +2049,12 @@ fn validate_rules(rules: &Ruleset) -> Result<(), String> {
         validate_modifiers(rules, &l.modifiers, format_args!("leader {key:?}"))?;
     }
     crate::civilization::infrastructure::validate_rules(rules)?;
-    for (key, u) in &rules.unique_content.items {
+    for (key, u) in rules.unique_content.items.iter() {
         require(
             rules.units.contains_key(key)
                 && u.replaces
                     .as_ref()
-                    .is_none_or(|base| rules.units.contains_key(base)),
+                    .is_none_or(|base| rules.units.contains_key(*base)),
             "unique content definition missing",
         )?;
         require(

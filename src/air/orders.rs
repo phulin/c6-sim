@@ -126,7 +126,9 @@ impl<'a> Orders<'a> {
                 }
                 aircraft.is_some()
                     || self.stock_aircraft(unit)
-                    || has_arsenal && unit.kind == "nuclear_submarine" && unit.attacks_remaining > 0
+                    || has_arsenal
+                        && unit.kind == UnitKind::NuclearSubmarine
+                        && unit.attacks_remaining > 0
                     || self.can_clean_fallout(id)
                     || has_airlift && airlift::land_unit_ready(self.rules, unit)
             })
@@ -231,7 +233,7 @@ impl<'a> Orders<'a> {
         if let Ok(strikes) = combat::StrikeQuery::new(self.rules, self.facts, id) {
             options.strikes.extend(strikes.commands(id));
         }
-        if unit.kind == "nuclear_submarine" {
+        if unit.kind == UnitKind::NuclearSubmarine {
             self.launch_commands(Launcher::NuclearSubmarine(id), &mut options.launches);
         }
         if self.can_clean_fallout(id) {
@@ -245,7 +247,7 @@ impl<'a> Orders<'a> {
     fn stock_aircraft(&self, unit: &Unit) -> bool {
         self.rules
             .units
-            .get_kind(&unit.kind)
+            .get(unit.kind)
             .is_some_and(|definition| definition.domain == Domain::Air)
     }
 
@@ -286,7 +288,7 @@ impl<'a> Orders<'a> {
                 .filter(|unit| {
                     self.rules
                         .units
-                        .get_kind(&unit.kind)
+                        .get(unit.kind)
                         .is_some_and(|def| def.class == UnitClass::NavalCarrier)
                 })
                 .map(|unit| unit.plot),
@@ -355,7 +357,7 @@ impl<'a> Orders<'a> {
 
     fn ready_patrol(&self, id: UnitId) -> Option<(PlotId, u32)> {
         let unit = self.facts.owned_unit(id)?;
-        let definition = self.rules.units.get_kind(&unit.kind)?;
+        let definition = self.rules.units.get(unit.kind)?;
         if unit.hp <= 0
             || unit.movement.is_empty()
             || definition.domain != Domain::Air
@@ -426,7 +428,7 @@ impl<'a> Orders<'a> {
             }
             Launcher::NuclearSubmarine(id) => {
                 let unit = self.facts.owned_unit(id).filter(|unit| {
-                    unit.kind == "nuclear_submarine"
+                    unit.kind == UnitKind::NuclearSubmarine
                         && wmd::unit_can_deploy_wmd(self.rules, unit)
                         && !unit.movement.is_empty()
                         && unit.attacks_remaining > 0

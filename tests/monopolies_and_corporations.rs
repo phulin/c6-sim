@@ -1,9 +1,11 @@
+use c6_sim::model::UnitKind;
+use c6_sim::model::ResourceKind;
 use c6_sim::model::BuildingKind;
 use c6_sim::model::CivilizationKind;
 use c6_sim::model::DistrictKind;
 use c6_sim::model::ImprovementKind;
 use c6_sim::model::LeaderKind;
-use c6_sim::model::{ProjectKind, ResourceKind};
+use c6_sim::model::{ProjectKind};
 use c6_sim::research::membership::TechnologyId;
 #[path = "support/vegetation.rs"]
 mod vegetation_fixture;
@@ -70,7 +72,7 @@ fn add_builder(sim: &mut Simulator, plot: PlotId) -> UnitId {
     let id = sim.game.units.insert(Unit {
         owner: ACTOR,
         plot,
-        kind: "builder".into(),
+        kind: UnitKind::Builder,
         hp: 100,
         movement: MovementPoints::from_whole(2),
         charges: 2,

@@ -79,7 +79,7 @@ fn district(
     let id = g.districts.insert(District {
         city,
         plot,
-        kind: kind,
+        kind,
         construction,
         construction_cost: 100,
         ..Default::default()
@@ -137,7 +137,7 @@ fn fixture() -> (Simulator, CityId, CityId, UnitId) {
         .insert(STOLEN);
     let engineer = g.units.insert(Unit {
         owner: DUTCH,
-        kind: "warrior".into(),
+        kind: UnitKind::Warrior,
         plot: ORIGIN,
         hp: 100,
         movement: c6_sim::MovementPoints::from_whole(4),
@@ -160,7 +160,7 @@ fn fixture() -> (Simulator, CityId, CityId, UnitId) {
 }
 fn harbor(kind: DistrictKind) -> Production {
     Production::District {
-        kind: kind,
+        kind,
         plot: TRIGGER,
         layout: Default::default(),
     }
@@ -243,7 +243,7 @@ fn completion_claims_foreign_and_neutral_once_and_replays_without_rng() {
     assert_eq!(sim.game.board.get(STOLEN).unwrap().owner, Some(FOREIGN));
     assert_eq!(sim.game.board.get(empty).unwrap().owner, None);
     // Both pausing and resuming leave the bomb pending until construction finishes.
-    select(&mut sim, own, Production::Unit("scout".into()));
+    select(&mut sim, own, Production::Unit(UnitKind::Scout.into()));
     select(&mut sim, own, item);
     production::add(&sim.rules, &mut sim.game, own, 1).unwrap();
     assert!(!engine::complete_city_production(
@@ -329,7 +329,7 @@ fn harbor_completion_destroys_only_affected_unfinished_commitments() {
         plot,
         layout: Default::default(),
     };
-    let unrelated = Production::Unit("warrior".into());
+    let unrelated = Production::Unit(UnitKind::Warrior.into());
     let c = sim.game.cities.get_mut(foreign).unwrap();
     c.production = Some(incomplete.clone());
     for item in [&incomplete, &wonder, &unrelated] {
@@ -475,7 +475,7 @@ fn legal_gold_purchase_of_new_or_paused_harbor_triggers_completion() {
         let item = harbor(DistrictKind::Harbor);
         if paused {
             select(&mut sim, own, item.clone());
-            select(&mut sim, own, Production::Unit("scout".into()));
+            select(&mut sim, own, Production::Unit(UnitKind::Scout.into()));
         }
         let p = sim.game.players.get_mut(DUTCH).unwrap();
         p.gold.set_cents(1_000_000);
@@ -556,7 +556,7 @@ fn flood_defense_bonus_is_scoped_installed_and_follows_current_city_owner() {
     for item in [
         Production::Building(BuildingKind::Monument),
         harbor(DistrictKind::Harbor),
-        Production::Unit("warrior".into()),
+        Production::Unit(UnitKind::Warrior.into()),
     ] {
         sim.game.cities.get_mut(own).unwrap().production = Some(item);
         assert_eq!(

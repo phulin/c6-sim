@@ -1,5 +1,6 @@
 //! Execute the ordinary land attack plan for a City-State City Assault.
 
+use crate::model::UnitKind;
 use super::{
     city_state_assault::{AssaultSite, AssaultTeam},
     city_state_assault_attack_assignment::AttackAssignment,
@@ -40,7 +41,7 @@ pub(crate) fn cache_melee_reachability(
     // Nihang melee strength can change with the owner's military buildings.
     if definition.ranged <= 0
         || !(raw_melee_exceeds_ranged(rules, facts.game, id, unit, definition)
-            || unit.kind == "nihang")
+            || unit.kind == UnitKind::Nihang)
     {
         return None;
     }
@@ -284,7 +285,7 @@ fn live_unit<'a, 'r>(
     id: UnitId,
 ) -> Option<(&'a Unit, &'r UnitDef)> {
     let unit = controlled_unit(game, owner, id)?;
-    let definition = rules.units.get_kind(&unit.kind)?;
+    let definition = rules.units.get(unit.kind)?;
     (!unit.embarked
         && definition.domain == Domain::Land
         && definition.formation_class() == FormationClass::LandCombat)
@@ -311,7 +312,7 @@ fn swap_occupant(
             let Some(other) = controlled_unit(game, owner, id) else {
                 return false;
             };
-            rules.units.get_kind(&other.kind).is_some_and(|def| {
+            rules.units.get(other.kind).is_some_and(|def| {
                 shares_formation_type(definition, def.domain, def.formation_class())
             })
         })

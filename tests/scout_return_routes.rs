@@ -1,5 +1,6 @@
 use c6_sim::model::ImprovementKind;
 use c6_sim::research::{ResearchKey, membership::CivicId, membership::TechnologyId};
+use c6_sim::model::UnitKind;
 use c6_sim::{
     MovementPoints,
     engine::{Command, Simulator},
@@ -24,10 +25,10 @@ struct RouteFixture {
     target: RaidTarget,
 }
 
-fn unit(game: &mut Game, owner: PlayerId, kind: &str, plot: PlotId) -> UnitId {
+fn unit(game: &mut Game, owner: PlayerId, kind: UnitKind, plot: PlotId) -> UnitId {
     let id = game.units.insert(Unit {
         owner,
-        kind: kind.into(),
+        kind,
         plot,
         hp: 100,
         movement: MovementPoints::from_whole(3),
@@ -90,7 +91,7 @@ fn detour() -> RouteFixture {
     }
     let major = PlayerId(0);
     game.active_player = major;
-    let settler = unit(&mut game, major, "settler", city_plot);
+    let settler = unit(&mut game, major, UnitKind::Settler, city_plot);
     let mut sim = Simulator { rules, game };
     refresh_visibility(&sim.rules, &mut sim.game);
     sim.execute(
@@ -111,7 +112,7 @@ fn detour() -> RouteFixture {
         ..Player::default()
     });
     npc::place_camp(&mut sim.game, home).unwrap();
-    let scout = unit(&mut sim.game, barbarian, "scout", origin);
+    let scout = unit(&mut sim.game, barbarian, UnitKind::Scout, origin);
     sim.game.systems.npc.units.insert(
         scout,
         CampUnit {
@@ -418,7 +419,7 @@ fn searching_naval_scout_routes_through_known_coast() {
     } = exploration();
     let game = &mut sim.game;
     let unit = game.units.get_mut(scout).unwrap();
-    unit.kind = "galley".into();
+    unit.kind = UnitKind::Galley;
     let origin = unit.plot;
     game.world.camps.get_mut(&home).unwrap().kind = CampKind::Naval;
     let player = game.players.get_mut(barbarian).unwrap();

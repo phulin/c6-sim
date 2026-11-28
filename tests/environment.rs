@@ -489,8 +489,8 @@ fn era_transitions_require_external_dedication_and_awards_once() {
     assert!(family.choices.contains(&choose));
     sim.execute(p, choose).unwrap();
     assert!(sim.player_view().unwrap().dedication_options().is_none());
-    assert_eq!(unit_movement_bonus(&sim.game, p, "builder"), 2);
-    let builder = &sim.rules.units["builder"];
+    assert_eq!(unit_movement_bonus(&sim.game, p, UnitKind::Builder), 2);
+    let builder = &sim.rules.units[UnitKind::Builder];
     let cost = purchase_cost(&sim.game, p, builder, false).unwrap();
     assert_eq!(cost, builder.gold_cost * 70 / 100);
     assert_eq!(city_yield_adjustment(&sim.rules, &sim.game, c).faith, 0);
@@ -836,7 +836,8 @@ fn snapshot_preserves_a_land_unit_left_on_a_submerged_coast() {
         .units
         .iter()
         .find_map(|(id, unit)| {
-            (unit.owner == game.active_player && unit.kind == "warrior").then_some((id, unit.plot))
+            (unit.owner == game.active_player && unit.kind == UnitKind::Warrior)
+                .then_some((id, unit.plot))
         })
         .unwrap();
     for hazard in game.systems.environment.hazards.values_mut() {
@@ -876,7 +877,9 @@ fn great_person_after_submergence(
     let plot = game
         .units
         .iter()
-        .find_map(|(_, unit)| (unit.owner == owner && unit.kind == "warrior").then_some(unit.plot))
+        .find_map(|(_, unit)| {
+            (unit.owner == owner && unit.kind == UnitKind::Warrior).then_some(unit.plot)
+        })
         .unwrap();
     for hazard in game.systems.environment.hazards.values_mut() {
         hazard.lowland = None;
@@ -1212,8 +1215,8 @@ fn heroic_age_requires_three_distinct_external_choices() {
         assert!(validate(&rules, &g, p, &cmd).is_err());
     }
     assert!(!g.systems.environment.eras[&p].pending_dedication);
-    assert_eq!(unit_movement_bonus(&g, p, "builder"), 2);
-    assert_eq!(unit_movement_bonus(&g, p, "missionary"), 2);
+    assert_eq!(unit_movement_bonus(&g, p, UnitKind::Builder), 2);
+    assert_eq!(unit_movement_bonus(&g, p, UnitKind::Missionary), 2);
 }
 
 #[test]

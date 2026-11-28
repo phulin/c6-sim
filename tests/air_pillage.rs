@@ -27,7 +27,7 @@ fn fixture() -> (Ruleset, Game, UnitId) {
     g.diplomacy.relation_mut(PlayerId(0), PlayerId(1)).at_war = true;
     city(&mut g, 0, 0);
     city(&mut g, 1, 8);
-    let bomber = unit(&mut g, 0, "bomber", 0);
+    let bomber = unit(&mut g, 0, UnitKind::Bomber, 0);
     air::reconcile(&r, &mut g);
     improvement(&mut g, 4, ImprovementKind::Mine);
     sync(&mut g);
@@ -46,7 +46,7 @@ fn sync(g: &mut Game) {
 fn city(g: &mut Game, owner: u32, plot: u32) -> CityId {
     insert_city(g, owner, plot, 4)
 }
-fn unit(g: &mut Game, owner: u32, kind: &str, plot: u32) -> UnitId {
+fn unit(g: &mut Game, owner: u32, kind: UnitKind, plot: u32) -> UnitId {
     insert_unit(g, owner, kind, plot, 0)
 }
 fn improvement(g: &mut Game, plot: u32, kind: ImprovementKind) {
@@ -168,7 +168,7 @@ fn concealed_land_guard_does_not_change_discovery_or_admission_but_aborts_commit
     let (r, mut g, bomber) = fixture();
     let cmd = command(bomber, BombingTarget::Improvement(PlotId(4)));
     let before = choices(&r, &g, bomber);
-    let guard = unit(&mut g, 1, "ranger", 4);
+    let guard = unit(&mut g, 1, UnitKind::Ranger, 4);
     g.units
         .get_mut(guard)
         .unwrap()
@@ -202,12 +202,12 @@ fn concealed_land_guard_does_not_change_discovery_or_admission_but_aborts_commit
 fn visible_civilian_guards_and_fighters_cannot_bomb_and_unknown_targets_are_rejected() {
     let (r, mut g, bomber) = fixture();
     let cmd = command(bomber, BombingTarget::Improvement(PlotId(4)));
-    unit(&mut g, 1, "builder", 4);
+    unit(&mut g, 1, UnitKind::Builder, 4);
     assert!(!advertised(&r, &g, &cmd));
     assert!(air::validate(&r, &g, PlayerId(0), &cmd).is_err());
-    g.units.get_mut(bomber).unwrap().kind = "fighter".into();
+    g.units.get_mut(bomber).unwrap().kind = UnitKind::Fighter;
     assert!(choices(&r, &g, bomber).is_empty());
-    g.units.get_mut(bomber).unwrap().kind = "bomber".into();
+    g.units.get_mut(bomber).unwrap().kind = UnitKind::Bomber;
     assert!(
         air::validate(
             &r,
@@ -224,7 +224,7 @@ fn hidden_aa_reuses_interception_rng_and_blocks_below_half_health() {
     let (r, g, bomber) = fixture();
     let cmd = command(bomber, BombingTarget::Improvement(PlotId(4)));
     let mut protected = g.clone();
-    let guard = unit(&mut protected, 1, "mobile_sam", 5);
+    let guard = unit(&mut protected, 1, UnitKind::MobileSam, 5);
     protected
         .units
         .get_mut(guard)
@@ -279,8 +279,8 @@ fn culture_bomb_retains_aircraft_paired_to_the_former_airstrip_owner() {
     improvement(&mut game, strip.0, ImprovementKind::Airstrip);
     game.cities.get_mut(donor).unwrap().territory.insert(strip);
 
-    let resident = unit(&mut game, former_owner.0, "fighter", strip.0);
-    let deployed = unit(&mut game, former_owner.0, "fighter", strip.0);
+    let resident = unit(&mut game, former_owner.0, UnitKind::Fighter, strip.0);
+    let deployed = unit(&mut game, former_owner.0, UnitKind::Fighter, strip.0);
     air::reconcile(&rules, &mut game);
     game.units.get_mut(deployed).unwrap().plot = patrol;
     game.systems.air.aircraft.get_mut(&deployed).unwrap().patrol = Some(patrol);
@@ -322,7 +322,7 @@ fn culture_bomb_retains_aircraft_paired_to_the_former_airstrip_owner() {
     );
 
     let replacements: [_; 3] =
-        std::array::from_fn(|_| unit(&mut game, actor.0, "fighter", strip.0));
+        std::array::from_fn(|_| unit(&mut game, actor.0, UnitKind::Fighter, strip.0));
     assert!(air::reconcile(&rules, &mut game).is_empty());
     for replacement in replacements {
         assert_eq!(
@@ -332,7 +332,7 @@ fn culture_bomb_retains_aircraft_paired_to_the_former_airstrip_owner() {
     }
     air::validate_state(&rules, &game).unwrap();
 
-    let worker = unit(&mut game, actor.0, "military_engineer", strip.0);
+    let worker = unit(&mut game, actor.0, UnitKind::MilitaryEngineer, strip.0);
     game.units.get_mut(worker).unwrap().charges = 1;
     let mut sim = Simulator {
         rules: rules.into(),
@@ -362,9 +362,9 @@ fn stock_strategic_bombing_checks_mission_damage_before_kill_healing() {
     let player = game.players.get_mut(PlayerId(0)).unwrap();
     player.civilization = Some(PlayerCivilization::Major(CivilizationKind::Scythia));
     player.leader = Some(LeaderKind::Tomyris);
-    rules.units.get_mut("bomber").unwrap().melee = 100;
-    rules.units.get_mut("fighter").unwrap().melee = 85;
-    let fighter = unit(&mut game, 1, "fighter", 8);
+    rules.units.get_mut(UnitKind::Bomber).unwrap().melee = 100;
+    rules.units.get_mut(UnitKind::Fighter).unwrap().melee = 85;
+    let fighter = unit(&mut game, 1, UnitKind::Fighter, 8);
     air::reconcile(&rules, &mut game);
     let interceptor = game.units.get_mut(fighter).unwrap();
     interceptor.hp = 1;
@@ -386,7 +386,7 @@ fn stock_strategic_bombing_checks_mission_damage_before_kill_healing() {
             .any(|event| event.contains("Strategic bombing failed"))
     );
 
-    let interceptor = unit(&mut lethal_game, 1, "fighter", 8);
+    let interceptor = unit(&mut lethal_game, 1, UnitKind::Fighter, 8);
     air::reconcile(&lethal_rules, &mut lethal_game);
     lethal_game.units.get_mut(interceptor).unwrap().plot = PlotId(5);
     lethal_game
@@ -396,7 +396,7 @@ fn stock_strategic_bombing_checks_mission_damage_before_kill_healing() {
         .get_mut(&interceptor)
         .unwrap()
         .patrol = Some(PlotId(5));
-    unit(&mut lethal_game, 1, "anti_air_gun", 5);
+    unit(&mut lethal_game, 1, UnitKind::AntiAirGun, 5);
     lethal_game.units.get_mut(bomber).unwrap().hp = 1;
     lethal_game
         .units
@@ -445,7 +445,7 @@ fn aerodrome_building_capacity_loss_keeps_existing_aircraft_paired() {
         &[BuildingKind::Hangar, BuildingKind::Airport],
     );
     let base = Base::Aerodrome(aerodrome);
-    let aircraft: [_; 4] = std::array::from_fn(|_| unit(&mut g, 1, "fighter", 4));
+    let aircraft: [_; 4] = std::array::from_fn(|_| unit(&mut g, 1, UnitKind::Fighter, 4));
     air::reconcile(&r, &mut g);
     sync(&mut g);
     assert!(

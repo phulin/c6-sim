@@ -1,6 +1,7 @@
 #[path = "support/fortified_sites.rs"]
 mod support;
 
+use c6_sim::model::UnitKind;
 use c6_sim::{
     Command, Simulator,
     capital::CapitalIdentity,
@@ -45,7 +46,7 @@ fn capture(sim: &mut Simulator, owner: PlayerId, city: CityId) {
     let target = sim.game.cities.get_mut(city).unwrap();
     target.hp = 1;
     let from = sim.game.board.neighbors(target.plot)[0];
-    let attacker = unit(sim, owner.0, "warrior", from);
+    let attacker = unit(sim, owner.0, UnitKind::Warrior, from);
     activate(sim, owner);
     sim.execute(
         owner,
@@ -92,7 +93,7 @@ fn moments(sim: &Simulator, actor: PlayerId) -> Vec<(HistoricMoment, i32)> {
 fn original_capital_and_final_noncapital_score_at_their_respective_captures() {
     let (mut sim, capital, final_city) = capital_fixture();
     let regular_city = city(&mut sim.game, RIVAL.0, PlotId(100));
-    let rival_settler = unit(&mut sim, RIVAL.0, "settler", PlotId(125));
+    let rival_settler = unit(&mut sim, RIVAL.0, UnitKind::Settler, PlotId(125));
     for (observer, opponent) in [(ACTOR, RIVAL), (RIVAL, ACTOR)] {
         sim.game
             .players

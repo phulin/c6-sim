@@ -1,6 +1,8 @@
 use super::{StockOpen, StockPriority, StockScore, Travel, stock_adjacent};
 #[cfg(test)]
 use crate::research::{membership::CivicId, membership::TechnologyId};
+#[cfg(test)]
+use crate::model::UnitKind;
 use crate::{
     MovementPoints,
     ids::{CityId, PlayerId, PlotId, UnitId},
@@ -140,8 +142,8 @@ fn hostile_combat_at(
     for (id, unit) in facts.game.units.units_at(plot) {
         if unit.hp > 0
             && facts.at_war(unit.owner)
-            && rules.stock_unit_location_layer(&unit.kind) == Some(layer)
-            && rules.units.get_kind(&unit.kind).is_some_and(|definition| {
+            && rules.stock_unit_location_layer(unit.kind) == Some(layer)
+            && rules.units.get(unit.kind).is_some_and(|definition| {
                 definition.melee > 0 || definition.ranged > 0 || definition.bombard > 0
             })
         {
@@ -238,7 +240,7 @@ fn traverse(
     // combat for stopping expansion. Free City Wander uses disclosed landings.
     let location_layer = facts
         .owned_unit(id)
-        .and_then(|unit| rules.stock_unit_location_layer(&unit.kind));
+        .and_then(|unit| rules.stock_unit_location_layer(unit.kind));
     let mut hostile_combat_by_plot = BTreeMap::new();
     let mut hostile_combat = |plot| {
         *hostile_combat_by_plot.entry(plot).or_insert_with(|| {
@@ -444,7 +446,7 @@ mod tests {
             game,
             Unit {
                 owner,
-                kind: "warrior".into(),
+                kind: UnitKind::Warrior,
                 plot,
                 hp: 100,
                 movement: MovementPoints::from_whole(2),
@@ -536,11 +538,11 @@ mod tests {
 
         let defender = add_warrior(&mut game, RIVAL, target);
         let neutral = game.units.get_mut(defender).unwrap();
-        neutral.kind = "builder".into();
+        neutral.kind = UnitKind::Builder.into();
         neutral.embarked = true;
         assert!(!operation_plots(&rules, &game, mover).contains(&target));
         let neutral = game.units.get_mut(defender).unwrap();
-        neutral.kind = "galley".into();
+        neutral.kind = UnitKind::Galley.into();
         neutral.embarked = false;
         let arrivals = operation_arrivals(&rules, &game, mover);
         assert!(arrivals[&target].travel.remaining > MovementPoints::ZERO);
@@ -559,7 +561,7 @@ mod tests {
                 let unit = game.units.get_mut(id).unwrap();
                 unit.embarked = embarked;
                 if !embarked {
-                    unit.kind = "galley".into();
+                    unit.kind = UnitKind::Galley.into();
                 }
             }
             assert!(operation_plots(&rules, &game, mover).contains(&target));

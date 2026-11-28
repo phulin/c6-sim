@@ -567,7 +567,7 @@ fn ready_end(s: &mut Simulator, actor: PlayerId) {
             &s.rules,
             &mut s.game,
             city,
-            Production::Unit("scout".into()),
+            Production::Unit(UnitKind::Scout.into()),
         )
         .unwrap();
     }
@@ -1054,7 +1054,7 @@ fn complete_slot_wonder(s: &mut Simulator, city: CityId, plot: PlotId, kind: Won
         s,
         city,
         Production::Wonder {
-            kind: kind,
+            kind,
             plot,
             layout: Default::default(),
         },

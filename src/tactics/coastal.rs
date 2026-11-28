@@ -70,7 +70,7 @@ impl<'a> StockRaid<'a> {
         id: UnitId,
     ) -> Option<Self> {
         let unit = game.units.get(id)?;
-        let definition = rules.units.get_kind(&unit.kind)?;
+        let definition = rules.units.get(unit.kind)?;
         let free_raid = stock_free_raid(unit);
         if unit.owner != actor
             || unit.hp <= 0
@@ -222,7 +222,7 @@ impl<'a> StockRaid<'a> {
 }
 
 fn stock_free_raid(unit: &Unit) -> bool {
-    unit.kind == "barbary_corsair"
+    unit.kind == UnitKind::BarbaryCorsair
 }
 
 impl Plan {
@@ -288,7 +288,7 @@ impl Plan {
                     resolve_hostile_civilian_loss(rules, game, target, Some((actor, unit)), events);
                 } else {
                     let victim = game.units.get(target).unwrap();
-                    let definition = &rules.units[victim.kind.as_str()];
+                    let definition = &rules.units[victim.kind];
                     if civilian_retreat::try_retreat_unit(rules, game, target, None) {
                         events.push(format!("{} retreated", definition.name));
                     } else if definition.class == UnitClass::Support {

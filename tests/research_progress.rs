@@ -2,6 +2,7 @@ use c6_sim::model::CivilizationKind;
 use c6_sim::model::LeaderKind;
 use c6_sim::model::{PolicyKind, ProjectKind, ResourceKind};
 use c6_sim::research::{ResearchKey, membership::CivicId, membership::TechnologyId};
+use c6_sim::model::UnitKind;
 use std::sync::Arc;
 
 use c6_sim::{
@@ -683,7 +684,7 @@ fn harvest_for_growth(sim: &mut Simulator, actor: PlayerId, city: CityId) -> Com
     tile.resource = Some(ResourceKind::Wheat);
     let builder = sim.game.units.insert(Unit {
         owner: actor,
-        kind: "builder".into(),
+        kind: UnitKind::Builder,
         plot,
         hp: 100,
         movement: MovementPoints::from_whole(2),
@@ -787,7 +788,7 @@ fn population_inspiration_can_complete_research_before_city_border_growth() {
         actor,
         Command::SetProduction {
             city,
-            production: Production::Unit("warrior".into()),
+            production: Production::Unit(UnitKind::Warrior.into()),
         },
     )
     .unwrap();

@@ -42,7 +42,7 @@ fn fixture() -> (Ruleset, Game, CityId, CityId, UnitId, UnitId) {
     g.board.get_mut(PlotId(1)).unwrap().terrain = Terrain::Coast;
     let nau = g.units.insert(Unit {
         owner: PlayerId(0),
-        kind: "nau".into(),
+        kind: UnitKind::Nau,
         plot: PlotId(2),
         hp: 100,
         charges: 2,
@@ -119,7 +119,7 @@ fn charges_host_yields_routes_stack_and_live_turn_income() {
             PlayerId(0),
             Command::SetProduction {
                 city: a,
-                production: Production::Unit("warrior".into()),
+                production: Production::Unit(UnitKind::Warrior.into()),
             },
         )
         .unwrap();
@@ -238,7 +238,7 @@ fn normal_pillage_repair_permanence_and_city_transfer() {
     assert_eq!(full.gold - suspended.gold, 600);
     let builder = g.units.insert(Unit {
         owner: PlayerId(1),
-        kind: "builder".into(),
+        kind: UnitKind::Builder,
         plot: PlotId(6),
         hp: 100,
         charges: 3,
@@ -330,7 +330,7 @@ fn options_share_placement_and_keep_hidden_neighbors_conditional() {
 
     std::sync::Arc::make_mut(&mut sim.rules)
         .units
-        .get_mut("nau")
+        .get_mut(UnitKind::Nau)
         .unwrap()
         .sight = 0;
     c6_sim::visibility::refresh_visibility(&sim.rules, &mut sim.game);
@@ -668,7 +668,7 @@ fn stock_foreign_culture_bomb_checks_resident_aircraft_before_rebuilding_airstri
     base.systems.air.airstrip_owners.insert(plot, actor);
     let fighter = base.units.insert(Unit {
         owner: actor,
-        kind: "fighter".into(),
+        kind: UnitKind::Fighter,
         plot,
         hp: 100,
         ..Default::default()

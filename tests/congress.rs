@@ -370,7 +370,7 @@ fn military_emergency_capture_qualifies_regardless_of_victory_standings() {
         let target = sim.game.cities.get_mut(city).unwrap();
         target.hp = 1;
         let from = sim.game.board.neighbors(target.plot)[0];
-        let warrior = fortified_sites::unit(&mut sim, aggressor.0, "warrior", from);
+        let warrior = fortified_sites::unit(&mut sim, aggressor.0, UnitKind::Warrior, from);
         fortified_sites::activate(&mut sim, aggressor);
         sim.execute(
             aggressor,
@@ -422,7 +422,7 @@ fn city_capture_preserves_the_prior_owner_and_generic_transfer_starts_fresh() {
             grievances: 0,
         },
     );
-    let warrior = fortified_sites::unit(&mut sim, attacker.0, "warrior", from);
+    let warrior = fortified_sites::unit(&mut sim, attacker.0, UnitKind::Warrior, from);
     fortified_sites::activate(&mut sim, attacker);
     sim.execute(
         attacker,
@@ -667,8 +667,13 @@ fn military_proposal_fixture() -> (Ruleset, Game, CityId, CityId) {
         .collect();
     for (owner, &plot) in [victim, observer, target, target].iter().zip(&plots) {
         let city = fortified_sites::city(&mut game, owner.0, plot);
-        c6_sim::production::select(&rules, &mut game, city, Production::Unit("warrior".into()))
-            .unwrap();
+        c6_sim::production::select(
+            &rules,
+            &mut game,
+            city,
+            Production::Unit(UnitKind::Warrior.into()),
+        )
+        .unwrap();
         game.systems
             .geography
             .continents

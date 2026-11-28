@@ -1,5 +1,6 @@
 //! Gold costs and paid strategic upkeep for the current owner roster.
 use crate::model::ResourceKind;
+use crate::model::UnitKind;
 use crate::{
     ids::{PlayerId, UnitId},
     model::{Game, OwnerRosterUnit, PlayerKind},
@@ -32,7 +33,7 @@ impl Rule {
             && self.conditions.contains(&SameOwner)
             && self.conditions.iter().all(|condition| match condition {
                 SameOwner | MilitaryCombatUnit | UnitDomain(_) | UnitClass(_) => true,
-                UnitKind(kind) => rules.units.contains_key(kind),
+                UnitKind(kind) => rules.units.contains_key(*kind),
                 _ => false,
             })
             && !self.operations.is_empty()
@@ -47,7 +48,7 @@ impl Rule {
             })
     }
 
-    fn applies_to_owned_unit(&self, unit: Option<(&str, &UnitDef)>) -> bool {
+    fn applies_to_owned_unit(&self, unit: Option<(UnitKind, &UnitDef)>) -> bool {
         use RecipientCondition::{MilitaryCombatUnit, SameOwner, UnitClass, UnitDomain, UnitKind};
         self.recipient == RecipientKind::Unit
             && self.conditions.iter().all(|condition| {
@@ -57,7 +58,7 @@ impl Rule {
                         MilitaryCombatUnit => is_military_combat_unit(def),
                         UnitDomain(domain) => def.domain == *domain,
                         UnitClass(class) => def.class == *class,
-                        UnitKind(unit_kind) => kind == unit_kind,
+                        UnitKind(unit_kind) => kind == *unit_kind,
                         _ => false,
                     })
             })
@@ -68,7 +69,7 @@ impl PolicyEffect {
     /// Without a recipient, returns only adjustments shared by every owned unit.
     pub(crate) fn unit_gold_maintenance_operations(
         &self,
-        unit: Option<(&str, &UnitDef)>,
+        unit: Option<(UnitKind, &UnitDef)>,
     ) -> impl Iterator<Item = Operation> + '_ {
         let (legacy, operations) = match self {
             Self::UnitGoldMaintenanceModifier(rule) if rule.applies_to_owned_unit(unit) => {
@@ -178,7 +179,7 @@ fn stock_total_gold_maintenance(rules: &Ruleset, game: &Game, actor: PlayerId) -
                 OwnerRosterUnit::Placed(..) => return None,
                 OwnerRosterUnit::Unplaced(unit, _) => unit.formation.size(),
             };
-            let maintenance = rules.units.get_kind(unit.kind())?.maintenance;
+            let maintenance = rules.units.get(*unit.kind())?.maintenance;
             if maintenance <= 0 {
                 return None;
             }
@@ -237,7 +238,7 @@ pub(crate) fn pay_upkeep(rules: &Ruleset, game: &mut Game, actor: PlayerId) {
     for (id, kind, exempt) in stock_roster {
         if let Some(cost) = rules
             .units
-            .get_kind(kind)
+            .get(*kind)
             .and_then(|def| def.resource_cost.as_ref())
             && cost.upkeep > 0
         {
@@ -298,7 +299,7 @@ pub fn shortage_strength(rules: &Ruleset, game: &Game, id: UnitId) -> i32 {
     };
     let Some(cost) = rules
         .units
-        .get_kind(&unit.kind)
+        .get(unit.kind)
         .and_then(|def| def.resource_cost.as_ref())
     else {
         return 0;
@@ -328,7 +329,7 @@ pub fn can_heal(rules: &Ruleset, game: &Game, id: UnitId) -> bool {
     };
     let Some(cost) = rules
         .units
-        .get_kind(&unit.kind)
+        .get(unit.kind)
         .and_then(|def| def.resource_cost.as_ref())
         .filter(|cost| cost.acquisition > 0)
     else {

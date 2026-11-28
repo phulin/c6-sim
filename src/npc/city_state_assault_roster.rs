@@ -14,12 +14,12 @@ use crate::{
 
 fn roles(kind: &UnitKind, class: UnitClass) -> LandRoleMask {
     use LandRole::*;
-    match (kind.as_str(), class) {
+    match (*kind, class) {
         (BARBARIAN_HORSEMAN, _) => Combat.mask(),
-        ("great_general", _) => CivilianLeader.mask(),
-        ("great_admiral", _) => CivilianLeader.mask().union(Naval.mask()),
-        ("military_engineer", _) => Civilian.mask(),
-        ("archaeologist" | "rock_band", _) => LandRoleMask::default(),
+        (UnitKind::GreatGeneral, _) => CivilianLeader.mask(),
+        (UnitKind::GreatAdmiral, _) => CivilianLeader.mask().union(Naval.mask()),
+        (UnitKind::MilitaryEngineer, _) => Civilian.mask(),
+        (UnitKind::Archaeologist | UnitKind::RockBand, _) => LandRoleMask::default(),
         (
             _,
             UnitClass::Melee
@@ -30,7 +30,10 @@ fn roles(kind: &UnitKind, class: UnitClass) -> LandRoleMask {
         (_, UnitClass::Ranged) => Combat.mask().union(Ranged.mask()),
         (_, UnitClass::Siege) => Combat.mask().union(Ranged.mask()).union(Siege.mask()),
         (_, UnitClass::GiantDeathRobot) => Combat.mask().union(Melee.mask()).union(Ranged.mask()),
-        ("skirmisher" | "ranger" | "spec_ops" | "warakaq", UnitClass::Recon) => Ranged.mask(),
+        (
+            UnitKind::Skirmisher | UnitKind::Ranger | UnitKind::SpecOps | UnitKind::Warakaq,
+            UnitClass::Recon,
+        ) => Ranged.mask(),
         (_, UnitClass::NavalMelee) => Combat.mask().union(Melee.mask()).union(Naval.mask()),
         (_, UnitClass::NavalRanged | UnitClass::NavalRaider) => {
             Combat.mask().union(Ranged.mask()).union(Naval.mask())
@@ -170,7 +173,7 @@ impl<'a> AssaultRoster<'a> {
         {
             return None;
         }
-        Some((unit, self.rules.units.get_kind(&unit.kind)?))
+        Some((unit, self.rules.units.get(unit.kind)?))
     }
 
     fn facts(&self, id: UnitId, unit: &Unit, definition: &UnitDef) -> Option<AssaultUnit> {
@@ -213,13 +216,12 @@ mod tests {
         )
         .unwrap();
         game.units = units;
-        game.units.bind_types(rules);
         game
     }
 
-    fn place(game: &mut Game, kind: &str, owner: PlayerId, plot: PlotId) -> UnitId {
+    fn place(game: &mut Game, kind: UnitKind, owner: PlayerId, plot: PlotId) -> UnitId {
         game.units.insert(Unit {
-            kind: kind.into(),
+            kind,
             owner,
             plot,
             hp: 100,
@@ -230,25 +232,25 @@ mod tests {
     #[test]
     fn checked_recruits_exclude_nonresident_units_and_obey_supplied_eligibility() {
         let mut rules = Ruleset::stock();
-        rules.units.get_mut("warrior").unwrap().obsolete_civic = Some(CivicId::PoliticalPhilosophy);
+        rules.units.get_mut(UnitKind::Warrior).unwrap().obsolete_civic = Some(CivicId::PoliticalPhilosophy);
         let mut game = game(&rules, UnitStore::new_stock());
         game.players
             .get_mut(OWNER)
             .unwrap()
             .civics
             .insert(CivicId::PoliticalPhilosophy);
-        let obsolete = place(&mut game, "warrior", OWNER, RALLY);
-        let available = place(&mut game, "archer", OWNER, RALLY);
-        let detached = place(&mut game, "spy", OWNER, RALLY);
+        let obsolete = place(&mut game, UnitKind::Warrior, OWNER, RALLY);
+        let available = place(&mut game, UnitKind::Archer, OWNER, RALLY);
+        let detached = place(&mut game, UnitKind::Spy, OWNER, RALLY);
         game.units.detach_owner_slot(detached, None);
-        let dead = place(&mut game, "warrior", OWNER, RALLY);
+        let dead = place(&mut game, UnitKind::Warrior, OWNER, RALLY);
         game.units.get_mut(dead).unwrap().hp = 0;
-        let invalid_plot = place(&mut game, "warrior", OWNER, PlotId(u32::MAX));
-        let missing_kind = place(&mut game, "uninstalled", OWNER, RALLY);
-        let foreign = place(&mut game, "warrior", OTHER, RALLY);
+        let invalid_plot = place(&mut game, UnitKind::Warrior, OWNER, PlotId(u32::MAX));
+        let missing_kind = place(&mut game, UnitKind::GreatScientist, OWNER, RALLY);
+        let foreign = place(&mut game, UnitKind::Warrior, OTHER, RALLY);
         let unplaced = game.units.insert_unplaced(UnplacedUnit {
             owner: OWNER,
-            kind: "warrior".into(),
+            kind: UnitKind::Warrior,
             ..UnplacedUnit::default()
         });
 

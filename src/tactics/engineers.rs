@@ -82,7 +82,7 @@ fn stock_route_tier(
     tile: &Plot,
     plot_owner: Option<&Player>,
 ) -> Result<RouteTier, &'static str> {
-    if unit.kind != "military_engineer" || unit.hp <= 0 {
+    if unit.kind != UnitKind::MilitaryEngineer || unit.hp <= 0 {
         return Err("a live Military Engineer is required to build a route");
     }
     if matches!(tile.terrain, Terrain::Coast | Terrain::Ocean) {
@@ -227,7 +227,7 @@ fn prepare_site_work(
 ) -> Option<Plan> {
     let u = game.units.get(unit)?;
     let charge_cost = u32::from(!matches!(work, EngineerWork::Railroad));
-    if u.kind != "military_engineer"
+    if u.kind != UnitKind::MilitaryEngineer
         || u.owner != actor
         || u.movement.is_empty()
         || u.embarked

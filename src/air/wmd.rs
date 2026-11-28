@@ -133,7 +133,7 @@ pub(super) fn unit_can_deploy_wmd(_rules: &Ruleset, unit: &Unit) -> bool {
 }
 
 pub(super) fn bomber_origin(rules: &Ruleset, unit: &Unit) -> Option<(PlotId, u32)> {
-    let definition = rules.units.get_kind(&unit.kind)?;
+    let definition = rules.units.get(unit.kind)?;
     (definition.class == UnitClass::AirBomber
         && unit.attacks_remaining > 0
         && unit_can_deploy_wmd(rules, unit))
@@ -161,7 +161,7 @@ fn origin(
                         && unit_can_deploy_wmd(rules, u)
                         && !u.movement.is_empty()
                         && u.attacks_remaining > 0
-                        && u.kind == "nuclear_submarine"
+                        && u.kind == UnitKind::NuclearSubmarine
                 })
                 .ok_or("nuclear submarine is not ready")?;
             Ok((u.plot, 12))
@@ -246,7 +246,7 @@ pub(crate) fn prepare_launch(
             }
             if rules
                 .units
-                .get_kind(&unit.kind)
+                .get(unit.kind)
                 .is_some_and(|def| def.melee > 0 || def.ranged > 0 || def.bombard > 0)
             {
                 victims.insert(unit.owner);
@@ -314,13 +314,13 @@ fn affected(board: &Board, plot: PlotId, device: Device) -> Vec<PlotId> {
 }
 
 fn blast_layer(rules: &Ruleset, unit: &Unit) -> usize {
-    if crate::trade::is_trader(&unit.kind) {
+    if crate::trade::is_trader(unit.kind) {
         1
-    } else if unit.kind == "spy" {
+    } else if unit.kind == UnitKind::Spy {
         2
     } else if rules
         .units
-        .get_kind(&unit.kind)
+        .get(unit.kind)
         .is_some_and(|def| def.class == UnitClass::Religious)
     {
         3
@@ -721,7 +721,7 @@ fn damage_blast_unit(rules: &Ruleset, game: &mut Game, actor: PlayerId, id: Unit
     }
     let damage = if rules
         .units
-        .get_kind(&unit.kind)
+        .get(unit.kind)
         .is_some_and(|def| def.class == UnitClass::GiantDeathRobot)
     {
         50

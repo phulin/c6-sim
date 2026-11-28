@@ -1,4 +1,5 @@
 use super::*;
+use crate::model::UnitKind;
 use crate::{
     hex::Board,
     ids::PlayerId,
@@ -10,7 +11,7 @@ use crate::{
 const OWNER: PlayerId = PlayerId(0);
 const ENEMY: PlayerId = PlayerId(1);
 
-fn fixture(board: Board, origin: PlotId, kind: &str) -> (Ruleset, Game, UnitId) {
+fn fixture(board: Board, origin: PlotId, kind: UnitKind) -> (Ruleset, Game, UnitId) {
     let rules = Ruleset::stock();
     let mut game = new_game(
         &rules,
@@ -47,12 +48,12 @@ fn fixture(board: Board, origin: PlotId, kind: &str) -> (Ruleset, Game, UnitId) 
     (rules, game, id)
 }
 
-fn add_unit(game: &mut Game, owner: PlayerId, plot: PlotId, kind: &str) -> UnitId {
+fn add_unit(game: &mut Game, owner: PlayerId, plot: PlotId, kind: UnitKind) -> UnitId {
     crate::lifecycle::insert_unit(
         game,
         Unit {
             owner,
-            kind: kind.into(),
+            kind,
             plot,
             hp: 100,
             movement: MovementPoints::ZERO,
@@ -103,7 +104,7 @@ fn sample_start_then_stock_edge_order_and_visit_a_worse_existing_label() {
     let hex = geometry.hex(start).unwrap();
     let expected_edges =
         [5, 0, 1, 2, 3, 4].map(|direction| geometry.id_at(hex.neighbor(direction)).unwrap());
-    let (rules, game, id) = fixture(board, start, "warrior");
+    let (rules, game, id) = fixture(board, start, UnitKind::Warrior);
     let mut search = RouteSearch::new(
         &rules,
         facts(&game),
@@ -142,16 +143,16 @@ fn melee_adjacent_sample_checks_the_attackers_native_location_layer() {
     let (rules, mut game, id) = fixture(
         Board::new(4, 1, false, Plot::default()),
         PlotId(0),
-        "warrior",
+        UnitKind::Warrior,
     );
     // Entering a neutral City Center is invalid, so only the special
     // adjacent-sample branch can contribute an origin in this fixture.
     add_city(&mut game, ENEMY, PlotId(1));
-    let foreign = add_unit(&mut game, ENEMY, PlotId(1), "builder");
+    let foreign = add_unit(&mut game, ENEMY, PlotId(1), UnitKind::Builder);
     assert!(origins(&rules, &game, id, 1).is_empty());
-    game.units.get_mut(foreign).unwrap().kind = "missionary".into();
+    game.units.get_mut(foreign).unwrap().kind = UnitKind::Missionary.into();
     assert_eq!(origins(&rules, &game, id, 1), [(0, 1)]);
-    game.units.get_mut(foreign).unwrap().kind = "builder".into();
+    game.units.get_mut(foreign).unwrap().kind = UnitKind::Builder.into();
     game.units.get_mut(foreign).unwrap().hp = 0;
     assert_eq!(origins(&rules, &game, id, 1), [(0, 1)]);
 }
@@ -161,7 +162,7 @@ fn melee_exhausted_adjacent_landing_can_attack_an_unoccupied_target_next_turn() 
     let (rules, game, id) = fixture(
         Board::new(6, 1, false, Plot::default()),
         PlotId(0),
-        "warrior",
+        UnitKind::Warrior,
     );
     assert_eq!(origins(&rules, &game, id, 3), [(2, 2), (4, 3)]);
 }
@@ -171,8 +172,8 @@ fn a_friendly_combat_unit_does_not_exclude_a_valid_attack_origin() {
     let (rules, mut game, id) = fixture(
         Board::new(6, 1, false, Plot::default()),
         PlotId(0),
-        "archer",
+        UnitKind::Archer,
     );
-    add_unit(&mut game, OWNER, PlotId(1), "warrior");
+    add_unit(&mut game, OWNER, PlotId(1), UnitKind::Warrior);
     assert!(origins(&rules, &game, id, 3).contains(&(1, 1)));
 }

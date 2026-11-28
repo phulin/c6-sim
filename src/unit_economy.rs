@@ -3,6 +3,7 @@
 //! Calculation uses definitions, owned funds, and explicit facts. The adapter
 //! reads world state and performs neither price calculation nor affordability checks.
 use crate::model::ResourceKind;
+use crate::model::UnitKind;
 use crate::{
     civilization::{ContentAccess, ContentKind},
     formation_production::CityResourceTerms,
@@ -12,7 +13,7 @@ use crate::{
     ordinary_content::PolicyEffect,
     rules::{
         ResourceClass, Ruleset, UnitClass, UnitDef,
-        compiled_units::{CompiledUnitAccess, UnitType, UnitTypeId},
+        compiled_units::{CompiledUnitAccess, UnitType},
     },
     territory::Territory,
 };
@@ -57,13 +58,13 @@ impl UnitAvailability {
 /// Shared immutable lifecycle kernel for every civilization and editable unit.
 /// Identity authority remains `civilization::content_available`; replacements
 /// are evaluated using their own definitions, never the replaced base's unlock.
-pub fn availability(rules: &Ruleset, player: &Player, kind: &str) -> Option<UnitAvailability> {
+pub fn availability(rules: &Ruleset, player: &Player, kind: UnitKind) -> Option<UnitAvailability> {
     availability_with_content(&ContentAccess::new(rules, player), kind)
 }
 
 pub(crate) fn availability_with_content(
     content: &ContentAccess<'_>,
-    kind: &str,
+    kind: UnitKind,
 ) -> Option<UnitAvailability> {
     let def = content.rules.units.get(kind)?;
     Some(availability_for_definition(content, kind, def))
@@ -71,7 +72,7 @@ pub(crate) fn availability_with_content(
 
 pub(crate) fn availability_for_definition(
     content: &ContentAccess<'_>,
-    kind: &str,
+    kind: UnitKind,
     def: &UnitDef,
 ) -> UnitAvailability {
     UnitAvailability {
@@ -84,7 +85,7 @@ pub(crate) fn availability_for_definition(
 
 pub(crate) fn compiled_availability(
     units: &CompiledUnitAccess<'_, '_, '_>,
-    id: UnitTypeId,
+    id: UnitKind,
     unit: &UnitType<'_>,
 ) -> UnitAvailability {
     let (unlocked, hard_obsolete) = units.research_status(id, unit);
@@ -140,7 +141,7 @@ pub(crate) fn fundable_training_successors(
     let (rules, player) = (content.rules, content.player);
     let Some(source) = rules
         .units
-        .get(order.as_str())
+        .get(order.kind)
         .filter(|def| has_training_progression(def.class))
     else {
         return Vec::new();
@@ -148,9 +149,9 @@ pub(crate) fn fundable_training_successors(
     let mut current = source;
     let mut visited = BTreeSet::new();
     let mut candidates = Vec::new();
-    while let Some(base) = current.upgrades_to.as_deref() {
+    while let Some(base) = current.upgrades_to {
         let next = content.replacement_for(ContentKind::Unit, base);
-        if next == order.as_str() || !visited.insert(next) {
+        if next == order.kind || !visited.insert(next) {
             return Vec::new();
         }
         let Some(definition) = rules.units.get(next) else {
@@ -189,7 +190,7 @@ fn compiled_training_successors(
     resource_terms: CityResourceTerms,
     speed_percent: u32,
 ) -> Vec<UnitOrder> {
-    let Some((source_id, source)) = units.entry_for(&order.kind) else {
+    let Some((source_id, source)) = units.entry_for(order.kind) else {
         return Vec::new();
     };
     if !has_training_progression(source.definition.class) {
@@ -207,7 +208,7 @@ fn compiled_training_successors(
             break;
         }
         if state.can_train() && same_training_role(source.definition, next.definition) {
-            let successor = UnitOrder::new(units.kind(id), order.formation);
+            let successor = UnitOrder::new(id, order.formation);
             let payment = resource_terms.cost(next.definition, &successor, speed_percent);
             if can_pay_available(content.player, payment.as_ref()) {
                 candidates.push(successor);
@@ -264,8 +265,8 @@ pub struct UpgradeQuote {
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
-pub struct UpgradePlan<'a> {
-    pub target: &'a str,
+pub struct UpgradePlan {
+    pub target: UnitKind,
     pub quote: UpgradeQuote,
 }
 
@@ -280,17 +281,17 @@ fn known_friendly_upgrade_plot(
 /// Compile Standard speed metadata after the stock catalog has installed its unit
 /// replacements. Unit definitions then hold the sole strategic-resource requirement for each unit kind.
 pub fn install(rules: &mut Ruleset) -> Result<(), String> {
-    for (kind, unit) in &mut rules.units {
+    for (kind, unit) in rules.units.iter_mut() {
         let legacy = unit.requirements.resource.take();
         // Rough Rider explicitly needs no resource, unlike its template.
-        if kind == "rough_rider" {
+        if kind == UnitKind::RoughRider {
             unit.resource_cost = None;
             continue;
         }
         if let Some(resource) = legacy {
             let upkeep = match resource {
                 ResourceKind::Oil | ResourceKind::Coal | ResourceKind::Aluminum => 1,
-                ResourceKind::Uranium if kind == "giant_death_robot" => 3,
+                ResourceKind::Uranium if kind == UnitKind::GiantDeathRobot => 3,
                 _ => 0,
             };
             let unique = rules.unique_content.items.contains_key(kind);
@@ -312,7 +313,7 @@ pub fn install(rules: &mut Ruleset) -> Result<(), String> {
 }
 
 pub fn validate_registry(rules: &Ruleset) -> Result<(), String> {
-    for (key, def) in &rules.units {
+    for (key, def) in rules.units.iter() {
         if def.requirements.resource.is_some() {
             return Err(format!("unit {key} uses a legacy resource requirement"));
         }
@@ -468,19 +469,13 @@ fn upgrade_resource_payment(
 
 /// Follow the owner's consecutively researched upgrade edges. Training cutoffs
 /// do not break the chain, and affordability is checked at its endpoint.
-fn upgrade_target<'r>(
-    rules: &'r Ruleset,
-    player: &Player,
-    source: &str,
-) -> Result<&'r str, String> {
-    let (mut current, _) = rules
-        .units
-        .get_key_value(source)
-        .ok_or("unknown unit definition")?;
-    let mut visited = BTreeSet::from([current.as_str()]);
+fn upgrade_target(rules: &Ruleset, player: &Player, source: UnitKind) -> Result<UnitKind, String> {
+    rules.units.get(source).ok_or("unknown unit definition")?;
+    let mut current = source;
+    let mut visited = BTreeSet::from([source]);
     let mut selected = None;
     loop {
-        let Some(base) = rules.units[current].upgrades_to.as_deref() else {
+        let Some(base) = rules.units[current].upgrades_to else {
             return selected.ok_or_else(|| "unit has no upgrade".into());
         };
         if !rules.units.contains_key(base) {
@@ -503,7 +498,7 @@ fn upgrade_target<'r>(
             return selected.ok_or_else(|| "upgrade research requirements missing".into());
         }
         selected = Some(target);
-        current = rules.units.get_key_value(target).unwrap().0;
+        current = target;
     }
 }
 
@@ -517,7 +512,7 @@ pub fn plan_upgrade<'r>(
     friendly_territory: bool,
     eligible_policies: &BTreeSet<crate::model::PolicyKind>,
     facts: UpgradeFacts,
-) -> Result<UpgradePlan<'r>, String> {
+) -> Result<UpgradePlan, String> {
     plan_upgrade_at_speed(
         rules,
         unit,
@@ -537,7 +532,7 @@ pub fn plan_upgrade_at_speed<'r>(
     eligible_policies: &BTreeSet<crate::model::PolicyKind>,
     mut facts: UpgradeFacts,
     speed_percent: u32,
-) -> Result<UpgradePlan<'r>, String> {
+) -> Result<UpgradePlan, String> {
     {
         if !player.alive || unit.hp <= 0 {
             return Err("upgrade requires a living unit and owner".into());
@@ -552,11 +547,11 @@ pub fn plan_upgrade_at_speed<'r>(
     }
     let old = rules
         .units
-        .get(unit.kind.as_str())
+        .get(unit.kind)
         .ok_or("unknown unit definition")?;
-    let target = upgrade_target(rules, player, &unit.kind)?;
+    let target = upgrade_target(rules, player, unit.kind)?;
     let next = &rules.units[target];
-    if target == "archaeologist" {
+    if target == UnitKind::Archaeologist {
         return Err("field upgrade cannot provide an Archaeologist's source museum".into());
     }
     if facts.formation_size > 1
@@ -576,7 +571,7 @@ pub fn plan_upgrade_at_speed<'r>(
             _ => None,
         })
         .sum();
-    let current_cost = |key: &str, def| {
+    let current_cost = |key: UnitKind, def| {
         let order = UnitOrder::from(key.to_owned());
         let percent = if crate::ordinary_content::land_unit_cost_applies(key, Some(def)) {
             policy_cost_percent
@@ -589,7 +584,7 @@ pub fn plan_upgrade_at_speed<'r>(
     let quote = upgrade_quote_with_costs(
         old,
         next,
-        (current_cost(&unit.kind, old), current_cost(target, next)),
+        (current_cost(unit.kind, old), current_cost(target, next)),
         policy_upgrade_discount(rules, eligible_policies),
         facts,
         speed_percent,

@@ -17,7 +17,7 @@ use c6_sim::{
 };
 use std::sync::Arc;
 
-fn fixture(kind: &str) -> (Simulator, UnitId, CityId, ReligionId) {
+fn fixture(kind: UnitKind) -> (Simulator, UnitId, CityId, ReligionId) {
     let rules = Ruleset::stock();
     let mut game = new_game(
         &rules,
@@ -137,7 +137,7 @@ fn copy(s: &Simulator) -> Simulator {
 
 #[test]
 fn matching_land_cavalry_rolls_full_damage_separately_against_city_and_walls() {
-    for kind in ["horseman", "heavy_chariot", "tagma"] {
+    for kind in [UnitKind::Horseman, UnitKind::HeavyChariot, UnitKind::Tagma] {
         let (mut full, a, c, _) = fixture(kind);
         c6_sim::visibility::refresh_visibility(&full.rules, &mut full.game);
         full.game.rng.gameplay = c6_sim::rng::Rng::new(20);
@@ -203,7 +203,7 @@ fn matching_land_cavalry_rolls_full_damage_separately_against_city_and_walls() {
 
 #[test]
 fn majority_and_founded_religion_are_current_and_not_owner_or_unit_religion() {
-    let (mut s, a, c, religion) = fixture("horseman");
+    let (mut s, a, c, religion) = fixture(UnitKind::Horseman);
     let foreign = s.game.world.religions.insert(Religion {
         founder: PlayerId(1),
         name: "Other".into(),
@@ -250,15 +250,15 @@ fn majority_and_founded_religion_are_current_and_not_owner_or_unit_religion() {
 #[test]
 fn leader_class_and_domain_control_eligibility_and_methods_remain_separate() {
     for kind in [
-        "horseman",
-        "heavy_chariot",
-        "tagma",
-        "warrior",
-        "spearman",
-        "archer",
-        "missionary",
-        "warrior_monk",
-        "galley",
+        UnitKind::Horseman,
+        UnitKind::HeavyChariot,
+        UnitKind::Tagma,
+        UnitKind::Warrior,
+        UnitKind::Spearman,
+        UnitKind::Archer,
+        UnitKind::Missionary,
+        UnitKind::WarriorMonk,
+        UnitKind::Galley,
     ] {
         let (mut s, a, c, _) = fixture(kind);
         let qualifies = matches!(
@@ -285,10 +285,10 @@ fn leader_class_and_domain_control_eligibility_and_methods_remain_separate() {
         s.game.players.get_mut(PlayerId(0)).unwrap().leader = Some(LeaderKind::Trajan);
         assert!(!civ::full_city_damage(&s.rules, &s.game, a, c));
     }
-    let (mut s, a, c, _) = fixture("horseman");
+    let (mut s, a, c, _) = fixture(UnitKind::Horseman);
     Arc::make_mut(&mut s.rules)
         .units
-        .get_mut("horseman")
+        .get_mut(UnitKind::Horseman)
         .unwrap()
         .domain = Domain::Sea;
     assert!(!civ::full_city_damage(&s.rules, &s.game, a, c));
@@ -296,7 +296,7 @@ fn leader_class_and_domain_control_eligibility_and_methods_remain_separate() {
 
 #[test]
 fn player_view_redacts_hidden_majority_and_queries_are_pure() {
-    let (mut s, a, c, religion) = fixture("horseman");
+    let (mut s, a, c, religion) = fixture(UnitKind::Horseman);
     let before = s.snapshot_json().unwrap();
     let view = s.player_view().unwrap();
     assert_eq!(view.known_city_majority(c), Some(Some(religion)));
@@ -318,7 +318,7 @@ fn player_view_redacts_hidden_majority_and_queries_are_pure() {
 
 #[test]
 fn admitted_snapshot_replays_damage_and_capture_uses_existing_pending_decision() {
-    let (s, a, c, _) = fixture("heavy_chariot");
+    let (s, a, c, _) = fixture(UnitKind::HeavyChariot);
     let mut admitted = Simulator::new(s.rules.clone(), s.game).unwrap();
     let mut replay =
         Simulator::from_snapshot_json(admitted.rules.clone(), &admitted.snapshot_json().unwrap())
@@ -329,7 +329,7 @@ fn admitted_snapshot_replays_damage_and_capture_uses_existing_pending_decision()
         admitted.snapshot_json().unwrap(),
         replay.snapshot_json().unwrap()
     );
-    let (mut capture, a, c, religion) = fixture("heavy_chariot");
+    let (mut capture, a, c, religion) = fixture(UnitKind::HeavyChariot);
     capture.game.cities.get_mut(c).unwrap().hp = 1;
     capture.execute(PlayerId(0), order(a, c)).unwrap();
     assert_eq!(capture.game.cities.get(c).unwrap().owner, PlayerId(0));
@@ -346,7 +346,13 @@ fn admitted_snapshot_replays_damage_and_capture_uses_existing_pending_decision()
 
 #[test]
 fn other_classes_keep_existing_damage_and_religious_units_cannot_city_attack() {
-    for kind in ["warrior", "spearman", "archer", "catapult", "missionary"] {
+    for kind in [
+        UnitKind::Warrior,
+        UnitKind::Spearman,
+        UnitKind::Archer,
+        UnitKind::Catapult,
+        UnitKind::Missionary,
+    ] {
         let (mut basil, a, c, _) = fixture(kind);
         let mut ordinary = copy(&basil);
         ordinary.game.players.get_mut(PlayerId(0)).unwrap().leader = Some(LeaderKind::Theodora);
@@ -360,7 +366,7 @@ fn other_classes_keep_existing_damage_and_religious_units_cannot_city_attack() {
             target: AttackTarget::City(c),
             mode,
         };
-        if kind == "missionary" {
+        if kind == UnitKind::Missionary {
             let before = basil.snapshot_json().unwrap();
             assert!(basil.execute(PlayerId(0), command).is_err());
             assert_eq!(before, basil.snapshot_json().unwrap());

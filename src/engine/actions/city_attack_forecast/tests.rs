@@ -1,3 +1,4 @@
+use crate::model::UnitKind;
 use super::*;
 use crate::model::CivilizationKind;
 use crate::model::DistrictKind;
@@ -86,18 +87,18 @@ impl Fixture {
         }
     }
 
-    fn add_attacker(&mut self, kind: &str, hp: i32) -> UnitId {
+    fn add_attacker(&mut self, kind: UnitKind, hp: i32) -> UnitId {
         let origin = self.sim.game.board.neighbors(TARGET)[0];
         self.add_unit(ATTACKER, kind, origin, hp)
     }
 
-    fn add_unit(&mut self, owner: PlayerId, kind: &str, plot: PlotId, hp: i32) -> UnitId {
+    fn add_unit(&mut self, owner: PlayerId, kind: UnitKind, plot: PlotId, hp: i32) -> UnitId {
         let movement = MovementPoints::from_whole(self.sim.rules.units[kind].movement);
         crate::lifecycle::insert_unit(
             &mut self.sim.game,
             Unit {
                 owner,
-                kind: kind.into(),
+                kind,
                 plot,
                 hp,
                 movement,
@@ -166,9 +167,9 @@ fn add_city(game: &mut Game, owner: PlayerId, plot: PlotId) -> CityId {
 #[test]
 fn forecast_matches_fixed_roll_attacks_and_preserves_game() {
     for (kind, mode, expected_damage) in [
-        ("warrior", AttackMode::Melee, 14),
-        ("archer", AttackMode::Ranged, 9),
-        ("catapult", AttackMode::Bombard, 25),
+        (UnitKind::Warrior, AttackMode::Melee, 14),
+        (UnitKind::Archer, AttackMode::Ranged, 9),
+        (UnitKind::Catapult, AttackMode::Bombard, 25),
     ] {
         let mut fixture = Fixture::new();
         let unit = fixture.add_attacker(kind, 100);
@@ -188,11 +189,11 @@ fn forecast_matches_fixed_roll_attacks_and_preserves_game() {
 #[test]
 fn forecast_uses_current_position_terrain_and_river_without_attack_admission() {
     let mut fixture = Fixture::new();
-    let attacker = fixture.add_attacker("warrior", 100);
+    let attacker = fixture.add_attacker(UnitKind::Warrior, 100);
     let origin = fixture.sim.game.units.get(attacker).unwrap().plot;
     Arc::make_mut(&mut fixture.sim.rules)
         .units
-        .get_mut("warrior")
+        .get_mut(UnitKind::Warrior)
         .unwrap()
         .melee = 40;
     fixture.sim.game.board.get_mut(TARGET).unwrap().hills = true;
@@ -250,13 +251,13 @@ fn forecast_uses_current_position_terrain_and_river_without_attack_admission() {
 #[test]
 fn mutual_lethal_tie_counts_raw_damage_before_the_protected_city_floor() {
     let mut fixture = Fixture::new();
-    let attacker = fixture.add_attacker("warrior", 20);
+    let attacker = fixture.add_attacker(UnitKind::Warrior, 20);
     Arc::make_mut(&mut fixture.sim.rules)
         .units
-        .get_mut("warrior")
+        .get_mut(UnitKind::Warrior)
         .unwrap()
         .melee = 26;
-    fixture.add_unit(DEFENDER, "swordsman", TARGET, 20);
+    fixture.add_unit(DEFENDER, UnitKind::Swordsman, TARGET, 20);
     let game = &mut fixture.sim.game;
     game.systems.tactics.strongest_melee.insert(DEFENDER, 31);
     game.players.get_mut(ATTACKER).unwrap().kind = PlayerKind::CityState;
@@ -276,8 +277,8 @@ fn mutual_lethal_tie_counts_raw_damage_before_the_protected_city_floor() {
 #[test]
 fn exhausted_garrison_negative_delta_is_compared_with_zero_outer_damage() {
     let mut fixture = Fixture::new();
-    let attacker = fixture.add_attacker("warrior", 1);
-    fixture.add_unit(DEFENDER, "swordsman", TARGET, 100);
+    let attacker = fixture.add_attacker(UnitKind::Warrior, 1);
+    fixture.add_unit(DEFENDER, UnitKind::Swordsman, TARGET, 100);
     fixture.sim.game.cities.get_mut(fixture.city).unwrap().hp = 0;
     let forecast = fixture.forecast(attacker);
     assert_eq!(forecast.target_damage, 0);
@@ -290,10 +291,10 @@ fn exhausted_garrison_negative_delta_is_compared_with_zero_outer_damage() {
 #[test]
 fn forecast_caps_each_hit_at_garrison_maximum_before_current_hp() {
     let mut fixture = Fixture::new();
-    let unit = fixture.add_attacker("catapult", 100);
+    let unit = fixture.add_attacker(UnitKind::Catapult, 100);
     Arc::make_mut(&mut fixture.sim.rules)
         .units
-        .get_mut("catapult")
+        .get_mut(UnitKind::Catapult)
         .unwrap()
         .bombard = 200;
     fixture.sim.game.cities.get_mut(fixture.city).unwrap().hp = 17;
@@ -328,10 +329,10 @@ fn mode_ranking_is_strict_in_both_distance_channels() {
 #[test]
 fn mode_ranking_includes_live_persistent_strength() {
     let mut fixture = Fixture::new();
-    let unit = fixture.add_attacker("nihang", 100);
+    let unit = fixture.add_attacker(UnitKind::Nihang, 100);
     let definition = Arc::make_mut(&mut fixture.sim.rules)
         .units
-        .get_mut("nihang")
+        .get_mut(UnitKind::Nihang)
         .unwrap();
     definition.ranged = definition.melee + 15;
     definition.attack_modes.push(AttackMode::Ranged);
@@ -362,8 +363,8 @@ fn mode_ranking_includes_live_persistent_strength() {
 #[test]
 fn rejects_noncombat_attackers_and_walled_or_non_enemy_cities() {
     let mut fixture = Fixture::new();
-    let noncombat = fixture.add_attacker("builder", 100);
-    let attacker = fixture.add_attacker("warrior", 100);
+    let noncombat = fixture.add_attacker(UnitKind::Builder, 100);
+    let attacker = fixture.add_attacker(UnitKind::Warrior, 100);
     let sim = &mut fixture.sim;
     assert!(city_attack_forecast(&sim.rules, &sim.game, noncombat, fixture.city).is_err());
     assert!(city_attack_forecast(&sim.rules, &sim.game, attacker, fixture.home).is_err());

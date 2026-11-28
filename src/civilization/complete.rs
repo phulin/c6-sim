@@ -235,7 +235,7 @@ fn random_boost(r: &Ruleset, g: &mut Game, actor: PlayerId, civic: bool, era: Op
         .definitions(r)
         .iter()
         .filter(|(key, d)| era.is_none_or(|e| d.era == e) && kind.can_receive_boost(p, key))
-        .map(|(key, _)| key.clone())
+        .map(|(key, _)| key)
         .collect();
     if let Some(index) = g.rng.gameplay.below(options.len() as u32) {
         grant_boost(r, g, actor, &options[index as usize], civic);
@@ -292,13 +292,13 @@ fn caesar_gold(g: &Game, p: PlayerId) -> i32 {
         }
     })
 }
-fn best_unit(r: &Ruleset, g: &Game, actor: PlayerId, class: UnitClass) -> Option<String> {
+fn best_unit(r: &Ruleset, g: &Game, actor: PlayerId, class: UnitClass) -> Option<UnitKind> {
     let p = g.players.get(actor)?;
     r.units
         .iter()
         .filter(|(key, d)| {
             d.class == class
-                && super::content_available(r, p, ContentKind::Unit, key)
+                && super::content_available(r, p, ContentKind::Unit, *key)
                 && d.requirements
                     .technology
                     .as_ref()
@@ -309,11 +309,11 @@ fn best_unit(r: &Ruleset, g: &Game, actor: PlayerId, class: UnitClass) -> Option
                     .is_none_or(|k| p.civics.contains(k))
         })
         .max_by_key(|(key, d)| (d.melee, *key))
-        .map(|(key, _)| key.clone())
+        .map(|(key, _)| key)
 }
 fn free_melee(r: &Ruleset, g: &mut Game, actor: PlayerId, plot: PlotId) {
     if let Some(key) = best_unit(r, g, actor, UnitClass::Melee)
-        && let Some(id) = spawn(r, g, actor, &key, plot)
+        && let Some(id) = spawn(r, g, actor, key, plot)
     {
         {
             crate::tactics::on_unit_created(r, g, id);
@@ -334,7 +334,7 @@ fn free_melee(r: &Ruleset, g: &mut Game, actor: PlayerId, plot: PlotId) {
 }
 fn free_cavalry(r: &Ruleset, g: &mut Game, actor: PlayerId, plot: PlotId) {
     if let Some(key) = best_unit(r, g, actor, UnitClass::HeavyCavalry)
-        && let Some(id) = spawn(r, g, actor, &key, plot)
+        && let Some(id) = spawn(r, g, actor, key, plot)
     {
         g.systems
             .civilization

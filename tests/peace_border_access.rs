@@ -1,5 +1,6 @@
 use c6_sim::model::PolicyKind;
 use c6_sim::research::membership::CivicId;
+use c6_sim::model::UnitKind;
 use c6_sim::{
     MovementPoints,
     content::stock_ruleset,
@@ -102,11 +103,11 @@ fn ground(game: &mut Game, at: u32, owner: Option<PlayerId>) {
     plot.terrain = Terrain::Grassland;
 }
 
-fn unit(game: &mut Game, owner: PlayerId, at: u32, kind: &str) -> UnitId {
+fn unit(game: &mut Game, owner: PlayerId, at: u32, kind: UnitKind) -> UnitId {
     let id = game.units.insert(Unit {
         owner,
         plot: PlotId(at),
-        kind: kind.into(),
+        kind,
         hp: 100,
         movement: MovementPoints::from_quarters(5),
         attacks_remaining: 1,
@@ -246,9 +247,9 @@ fn online_peace_and_redeclaration_open_on_the_eighth_turn() {
 fn checked_peace_displaces_both_sides_and_preserves_escorts_and_rng() {
     let (rules, mut game) = fixture();
     declare(&rules, &mut game, A, B);
-    let military = unit(&mut game, B, 8, "warrior");
-    let civilian = unit(&mut game, B, 8, "builder");
-    let opposite = unit(&mut game, A, 28, "scout");
+    let military = unit(&mut game, B, 8, UnitKind::Warrior);
+    let civilian = unit(&mut game, B, 8, UnitKind::Builder);
+    let opposite = unit(&mut game, A, 28, UnitKind::Scout);
     tactics::apply(
         &rules,
         &mut game,
@@ -313,8 +314,8 @@ fn checked_peace_displaces_both_sides_and_preserves_escorts_and_rng() {
 fn stock_peace_displaces_before_registering_each_direction_of_open_borders() {
     let (rules, mut game) = fixture();
     declare(&rules, &mut game, A, B);
-    let b_unit = unit(&mut game, B, 8, "warrior");
-    let a_unit = unit(&mut game, A, 28, "warrior");
+    let b_unit = unit(&mut game, B, 8, UnitKind::Warrior);
+    let a_unit = unit(&mut game, A, 28, UnitKind::Warrior);
     reveal_ground(&mut game, B, 15);
     game.turn = 10;
     for (give, receive) in [(true, false), (false, true), (true, true)] {
@@ -352,13 +353,13 @@ fn stock_peace_expels_ordinary_units_with_early_passage_and_preserves_legal_reli
         .civics
         .remove(&CivicId::EarlyEmpire);
     declare(&rules, &mut game, A, B);
-    let early_visitor = unit(&mut game, B, 8, "warrior");
-    let missionary = unit(&mut game, A, 28, "missionary");
-    let warrior = unit(&mut game, A, 28, "scout");
+    let early_visitor = unit(&mut game, B, 8, UnitKind::Warrior);
+    let missionary = unit(&mut game, A, 28, UnitKind::Missionary);
+    let warrior = unit(&mut game, A, 28, UnitKind::Scout);
     let water = game.board.get_mut(PlotId(30)).unwrap();
     water.terrain = Terrain::Coast;
     water.owner = Some(B);
-    let galley = unit(&mut game, A, 30, "galley");
+    let galley = unit(&mut game, A, 30, UnitKind::Galley);
     game.turn = 10;
     propose(&rules, &mut game, B, Default::default());
     let events = diplomacy::apply_checked(&rules, &mut game, B, response(true)).unwrap();
@@ -386,8 +387,8 @@ fn direct_city_state_peace_expels_units_from_both_closed_borders() {
         game.players.get_mut(id).unwrap().team = Some(5);
     }
     ground(&mut game, 28, Some(CITY_STATE));
-    let city_state_unit = unit(&mut game, CITY_STATE, 8, "scout");
-    let major_unit = unit(&mut game, A, 28, "warrior");
+    let city_state_unit = unit(&mut game, CITY_STATE, 8, UnitKind::Scout);
+    let major_unit = unit(&mut game, A, 28, UnitKind::Warrior);
     game.turn = 10;
     diplomacy::apply_checked(
         &rules,
@@ -408,10 +409,10 @@ fn direct_city_state_peace_expels_units_from_both_closed_borders() {
 fn aligned_city_state_peace_checks_returned_levy_ownership_and_leaves_direct_wars_active() {
     let (rules, mut game) = fixture();
     ground(&mut game, 6, Some(CITY_STATE));
-    let ally = unit(&mut game, CITY_STATE, 6, "slinger");
+    let ally = unit(&mut game, CITY_STATE, 6, UnitKind::Slinger);
     ground(&mut game, 37, None);
-    unit(&mut game, CITY_STATE, 37, "settler");
-    unit(&mut game, B, 28, "settler");
+    unit(&mut game, CITY_STATE, 37, UnitKind::Settler);
+    unit(&mut game, B, 28, UnitKind::Settler);
     game.players
         .get_mut(B)
         .unwrap()
@@ -441,8 +442,8 @@ fn aligned_city_state_peace_checks_returned_levy_ownership_and_leaves_direct_war
             .aligned_wars
             .contains_key(&Diplomacy::key(RIVAL, CITY_STATE))
     );
-    let a_unit = unit(&mut game, A, 6, "warrior");
-    let rival = unit(&mut game, RIVAL, 6, "scout");
+    let a_unit = unit(&mut game, A, 6, UnitKind::Warrior);
+    let rival = unit(&mut game, RIVAL, 6, UnitKind::Scout);
     game.units.get_mut(ally).unwrap().plot = PlotId(8);
     assert_eq!(game.units.get(ally).unwrap().owner, B);
     game.turn = 29;
@@ -478,8 +479,8 @@ fn stock_peace_checks_territory_before_a_city_transfer() {
     let (rules, mut game) = fixture();
     let offered_city = city(&mut game, B, 27, 28);
     declare(&rules, &mut game, A, B);
-    let arriving_owner = unit(&mut game, A, 28, "warrior");
-    let remaining_invader = unit(&mut game, B, 8, "warrior");
+    let arriving_owner = unit(&mut game, A, 28, UnitKind::Warrior);
+    let remaining_invader = unit(&mut game, B, 8, UnitKind::Warrior);
     game.turn = 10;
     propose(
         &rules,
@@ -504,7 +505,7 @@ fn stock_peace_checks_territory_before_a_city_transfer() {
 fn failed_and_declined_peace_responses_do_not_disturb_wartime_positions() {
     let (rules, mut game) = fixture();
     declare(&rules, &mut game, A, B);
-    let visitor = unit(&mut game, A, 28, "warrior");
+    let visitor = unit(&mut game, A, 28, UnitKind::Warrior);
     game.turn = 10;
     propose(
         &rules,

@@ -1,4 +1,5 @@
 use super::city_state_opening::found_city_state_capital;
+use c6_sim::model::UnitKind;
 use c6_sim::{
     Simulator,
     diplomacy::{
@@ -93,7 +94,7 @@ fn picker_creates_named_cities_with_their_catalog_abilities_and_saves_the_roster
             .units
             .iter()
             .filter_map(|&id| sim.game.units.get(id))
-            .find(|unit| unit.kind == "settler")
+            .find(|unit| unit.kind == UnitKind::Settler)
             .unwrap()
             .plot;
         assert!(
@@ -110,11 +111,9 @@ fn picker_creates_named_cities_with_their_catalog_abilities_and_saves_the_roster
         assert_eq!(city.name, def.name);
         assert_eq!(city.plot, start);
         assert_eq!(sim.game.board.get(start).unwrap().city, Some(city_id));
-        assert!(
-            sim.game.units.iter().any(|(_, unit)| {
-                unit.owner == id && unit.kind == "warrior" && unit.plot == start
-            })
-        );
+        assert!(sim.game.units.iter().any(|(_, unit)| {
+            unit.owner == id && unit.kind == UnitKind::Warrior && unit.plot == start
+        }));
     }
     for id in roster {
         let state = &sim.game.systems.diplomacy.city_states[&id];

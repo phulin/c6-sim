@@ -91,7 +91,7 @@ fn fixture_with_barbarians(
         .insert(PlotId(5), g.board.get(PlotId(5)).unwrap().clone());
     let spy = g.units.insert(Unit {
         owner: a,
-        kind: "spy".into(),
+        kind: UnitKind::Spy,
         plot: PlotId(0),
         hp: 100,
         movement: c6_sim::MovementPoints::ONE,
@@ -303,7 +303,7 @@ fn siphon_fixture_with_unfounded_player(
         .get_mut(&ResearchKey::Civic(CivicId::CodeOfLaws))
         .unwrap()
         .cost = 100_000;
-    rules.units.get_mut("scout").unwrap().cost = 100_000;
+    rules.units.get_mut(UnitKind::Scout).unwrap().cost = 100_000;
     rules
         .buildings
         .get_mut(BuildingKind::Market)
@@ -344,7 +344,7 @@ fn siphon_fixture_with_unfounded_player(
             .units
             .iter()
             .copied()
-            .find(|&id| sim.game.units.get(id).unwrap().kind == "settler")
+            .find(|&id| sim.game.units.get(id).unwrap().kind == UnitKind::Settler)
             .unwrap();
         sim.execute(
             owner,
@@ -359,7 +359,7 @@ fn siphon_fixture_with_unfounded_player(
             owner,
             EngineCommand::SetProduction {
                 city,
-                production: Production::Unit("scout".into()),
+                production: Production::Unit(UnitKind::Scout.into()),
             },
         )
         .unwrap();
@@ -400,7 +400,7 @@ fn start_siphon(sim: &mut Simulator, city: CityId, district: DistrictId) -> (Uni
         .plot;
     let spy = sim.game.units.insert(Unit {
         owner: actor,
-        kind: "spy".into(),
+        kind: UnitKind::Spy,
         plot,
         hp: 100,
         ..Default::default()
@@ -468,7 +468,7 @@ fn add_spy_for_travel(sim: &mut Simulator, destination: CityId) -> UnitId {
     }
     let spy = sim.game.units.insert(Unit {
         owner: actor,
-        kind: "spy".into(),
+        kind: UnitKind::Spy,
         plot,
         hp: 100,
         movement: c6_sim::MovementPoints::ONE,
@@ -548,7 +548,7 @@ fn a_defeated_players_traveling_spy_arrives_on_the_first_opening_after_liberatio
                 liberator,
                 EngineCommand::SetProduction {
                     city: home,
-                    production: Production::Unit("scout".into()),
+                    production: Production::Unit(UnitKind::Scout.into()),
                 },
             )
             .unwrap();
@@ -657,7 +657,7 @@ fn intercepting_the_last_stationed_spy_defeats_an_unfounded_player() {
 fn add_warrior(sim: &mut Simulator, owner: PlayerId, city: CityId) -> UnitId {
     let unit = sim.game.units.insert(Unit {
         owner,
-        kind: "warrior".into(),
+        kind: UnitKind::Warrior,
         plot: sim.game.cities.get(city).unwrap().plot,
         hp: 100,
         ..Default::default()
@@ -692,7 +692,7 @@ fn zero_turn_stock_deployment_to_own_city_waits_for_next_opening() {
     };
     Arc::make_mut(&mut control.rules)
         .units
-        .get_mut("spy")
+        .get_mut(UnitKind::Spy)
         .unwrap()
         .maintenance = 0;
     for _ in 0..4 {
@@ -767,7 +767,7 @@ fn outgoing_route(sim: &mut Simulator, origin: CityId, destination: CityId) -> T
     let owner = city.owner;
     let trader = sim.game.units.insert(Unit {
         owner,
-        kind: "trader".into(),
+        kind: UnitKind::Trader,
         plot: city.plot,
         hp: 100,
         ..Default::default()
@@ -1098,7 +1098,7 @@ fn mission_effects_rng_and_promotion() {
             &r,
             &mut g,
             away,
-            c6_sim::model::Production::Unit("warrior".into()),
+            c6_sim::model::Production::Unit(UnitKind::Warrior.into()),
         )
         .unwrap();
         c6_sim::production::add(&r, &mut g, away, 9000).unwrap();
@@ -1180,7 +1180,7 @@ fn mission_effects_rng_and_promotion() {
                         PlayerKind::Barbarian
                     );
                     assert_eq!(
-                        r.units[unit.kind.as_str()].class,
+                        r.units[unit.kind].class,
                         c6_sim::rules::UnitClass::AntiCavalry
                     );
                 }
@@ -1223,7 +1223,7 @@ fn fog_reconnaissance_counterspy_and_control_cleanup() {
     assert!(!advertises(Mission::SiphonFunds));
     let defender = g.units.insert(Unit {
         owner: PlayerId(1),
-        kind: "spy".into(),
+        kind: UnitKind::Spy,
         plot: PlotId(5),
         hp: 100,
         movement: c6_sim::MovementPoints::ONE,
@@ -1635,10 +1635,10 @@ fn heist_moves_work_to_compatible_empty_slot_and_listening_post_expires() {
 #[test]
 fn spy_production_unlock_cost_queue_and_completion_recheck() {
     let (r, mut g, spy, home, away, _) = fixture();
-    assert_eq!(r.units["spy"].cost, 22500);
-    assert_eq!(r.units["spy"].gold_cost, 0);
-    assert_eq!(r.units["spy"].faith_cost, 0);
-    let item = Production::Unit("spy".into());
+    assert_eq!(r.units[UnitKind::Spy].cost, 22500);
+    assert_eq!(r.units[UnitKind::Spy].gold_cost, 0);
+    assert_eq!(r.units[UnitKind::Spy].faith_cost, 0);
+    let item = Production::Unit(UnitKind::Spy.into());
     assert!(c6_sim::query::can_produce(&r, &g, home, &item).is_err());
     g.units.remove(spy);
     g.players.get_mut(PlayerId(0)).unwrap().units.clear();
@@ -1899,7 +1899,8 @@ fn standard_spy_cards_apply_through_policy_loadouts_and_hide_defender_cryptograp
         promotion: Promotion::Linguist,
     }));
     assert!(!probe.player_view().unwrap().allows(&outside_offer).unwrap());
-    sim.game.cities.get_mut(home).unwrap().production = Some(Production::Unit("spy".into()));
+    sim.game.cities.get_mut(home).unwrap().production =
+        Some(Production::Unit(UnitKind::Spy.into()));
     assert_eq!(
         c6_sim::query::production_yield(&sim.rules, &sim.game, home, 100),
         150

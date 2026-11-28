@@ -320,7 +320,7 @@ fn harassment_move_complete<'a>(
         !operation.new_members.contains(id)
             && rules
                 .units
-                .get_kind(&unit.kind)
+                .get(unit.kind)
                 .is_some_and(|def| !def.can_paradrop)
     });
     within(game, regular, operation.target.plot, HARASSMENT_MOVE_RADIUS)
@@ -344,7 +344,7 @@ fn approached<'a>(
         }
         if rules
             .units
-            .get_kind(&unit.kind)
+            .get(unit.kind)
             .is_none_or(|def| def.can_paradrop)
         {
             continue;
@@ -392,7 +392,7 @@ fn return_to_camp(
             !pending_ids.contains(id)
                 && !rules
                     .units
-                    .get_kind(&unit.kind)
+                    .get(unit.kind)
                     .is_some_and(|def| def.can_paradrop)
         })
         .map(|(_, unit)| unit.plot)

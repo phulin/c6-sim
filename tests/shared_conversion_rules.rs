@@ -117,10 +117,10 @@ fn scenario_with_rules(r: Ruleset, plots: [PlotId; 3]) -> (Ruleset, Game, [CityI
     });
     (r, g, cities)
 }
-fn unit(g: &mut Game, owner: PlayerId, kind: &str, plot: PlotId) -> UnitId {
+fn unit(g: &mut Game, owner: PlayerId, kind: UnitKind, plot: PlotId) -> UnitId {
     let id = g.units.insert(Unit {
         owner,
-        kind: kind.into(),
+        kind,
         plot,
         hp: 100,
         movement: MovementPoints::from_whole(4),
@@ -181,7 +181,7 @@ fn missionary(g: &mut Game, owner: PlayerId, city: CityId, religion: ReligionId)
         .unwrap()
         .visible
         .insert(g.cities.get(city).unwrap().plot);
-    let id = unit(g, owner, "missionary", plot);
+    let id = unit(g, owner, UnitKind::Missionary, plot);
     let u = g.units.get_mut(id).unwrap();
     u.religion = Some(religion);
     // A strong synthetic unit isolates the consequence boundary from pressure tuning.
@@ -349,7 +349,7 @@ fn removal_foreign_faith_and_forced_conversion_do_not_invent_spread_offenses() {
         city.religious_pressure = [(f[1], 900), (f[2], 1000)].into();
         religion::recompute_followers(city);
     }
-    let u = unit(&mut g, A, "inquisitor", PlotId(13));
+    let u = unit(&mut g, A, UnitKind::Inquisitor, PlotId(13));
     g.units.get_mut(u).unwrap().religion = Some(f[1]);
     let mut s = Simulator {
         rules: Arc::new(r),
@@ -556,8 +556,8 @@ fn condemnation_preserves_surviving_faith_rewards_without_fez_or_spread() {
             Some(distance)
         );
     }
-    let military = unit(&mut g, A, "warrior", plot);
-    let religious = unit(&mut g, C, "missionary", plot);
+    let military = unit(&mut g, A, UnitKind::Warrior, plot);
+    let religious = unit(&mut g, C, UnitKind::Missionary, plot);
     g.units.get_mut(religious).unwrap().religion = Some(f[2]);
     g.diplomacy.relation_mut(A, C).at_war = true;
     let mut s = Simulator {
@@ -630,8 +630,8 @@ fn god_of_war_scales_faith_on_unit_defeat() {
         let tile = g.board.get_mut(holy_site).unwrap();
         tile.district = Some(district);
         tile.owner = Some(A);
-        let attacker = unit(&mut g, A, "archer", attacker_plot);
-        let defender = unit(&mut g, C, "archer", defender_plot);
+        let attacker = unit(&mut g, A, UnitKind::Archer, attacker_plot);
+        let defender = unit(&mut g, C, UnitKind::Archer, defender_plot);
         g.units.get_mut(defender).unwrap().hp = 1;
         let [a_faith, c_faith] = [A, C].map(|p| g.players.get(p).unwrap().faith.raw_q8());
         let mut s = Simulator {
@@ -675,8 +675,8 @@ fn existing_taxis_combat_pressure_uses_shared_transition_kernel() {
         .into_iter()
         .find(|p| g.board.get(*p).unwrap().city.is_none())
         .unwrap();
-    let attacker = unit(&mut g, A, "warrior", attacker_plot);
-    let defender = unit(&mut g, C, "scout", defender_plot);
+    let attacker = unit(&mut g, A, UnitKind::Warrior, attacker_plot);
+    let defender = unit(&mut g, C, UnitKind::Scout, defender_plot);
     g.units.get_mut(defender).unwrap().hp = 1;
     let mut s = Simulator {
         rules: Arc::new(r),

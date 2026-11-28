@@ -207,7 +207,7 @@ fn maintenance_strategic_upkeep_and_stored_investments_survive() {
     let (mut s, city) = fixture();
     let actor = PlayerId(0);
     let mut rules = (*s.rules).clone();
-    let unit = rules.units.get_mut("warrior").unwrap();
+    let unit = rules.units.get_mut(UnitKind::Warrior).unwrap();
     unit.maintenance = 300;
     unit.resource_cost = Some(c6_sim::unit_economy::UnitResourceCost {
         resource: ResourceKind::Iron,

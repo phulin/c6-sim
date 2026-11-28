@@ -75,10 +75,16 @@ fn bridge_arena() -> (Ruleset, Game, PlayerId, CityId, PlotId, [PlotId; 2]) {
     }
     (rules, game, actor, city, plot, ends)
 }
-fn add_unit(game: &mut Game, actor: PlayerId, kind: &str, plot: PlotId, embarked: bool) -> UnitId {
+fn add_unit(
+    game: &mut Game,
+    actor: PlayerId,
+    kind: UnitKind,
+    plot: PlotId,
+    embarked: bool,
+) -> UnitId {
     let id = game.units.insert(Unit {
         owner: actor,
-        kind: kind.into(),
+        kind,
         plot,
         hp: 100,
         movement: MovementPoints::from_whole(8),
@@ -124,7 +130,13 @@ fn completed_bridge_grants_roads_and_shore_technology_controls_dry_approach() {
     );
     production::select(&rules, &mut game, city, bridge_order(plot, 0)).unwrap();
     assert!(!bridges::deck(&rules, &game, plot));
-    production::select(&rules, &mut game, city, Production::Unit("builder".into())).unwrap();
+    production::select(
+        &rules,
+        &mut game,
+        city,
+        Production::Unit(UnitKind::Builder.into()),
+    )
+    .unwrap();
     production::select(&rules, &mut game, city, bridge_order(plot, 0)).unwrap();
     finish(&rules, &mut game, city);
     assert_eq!(
@@ -137,7 +149,7 @@ fn completed_bridge_grants_roads_and_shore_technology_controls_dry_approach() {
     );
     assert_eq!(game.board.get(plot).unwrap().terrain, Terrain::Coast);
     game.players.get_mut(actor).unwrap().technologies.clear();
-    let unit = add_unit(&mut game, actor, "warrior", ends[0], false);
+    let unit = add_unit(&mut game, actor, UnitKind::Warrior, ends[0], false);
     assert!(
         !query::movement_capabilities(&rules, &game, unit)
             .unwrap()
@@ -194,8 +206,8 @@ fn naval_arrival_uses_water_and_land_arrival_from_water_clears_embarkation() {
     finish(&rules, &mut game, city);
     let from = at(&game, plot, 1);
     let to = at(&game, plot, 4);
-    let ship = add_unit(&mut game, actor, "galley", from, false);
-    let passenger = add_unit(&mut game, actor, "builder", from, true);
+    let ship = add_unit(&mut game, actor, UnitKind::Galley, from, false);
+    let passenger = add_unit(&mut game, actor, UnitKind::Builder, from, true);
     visibility::refresh_visibility(&rules, &mut game);
     let mut sim = Simulator::new(Arc::new(rules.clone()), game).unwrap();
     for (unit, deck_remaining, water_remaining) in [
@@ -259,7 +271,7 @@ fn directional_bridge_loses_its_deck_when_its_layout_is_removed() {
         .unwrap()
         .technologies
         .remove(&TechnologyId::Shipbuilding);
-    let walker = add_unit(&mut game, actor, "warrior", ends[0], false);
+    let walker = add_unit(&mut game, actor, UnitKind::Warrior, ends[0], false);
     visibility::refresh_visibility(&rules, &mut game);
     assert!(query::can_enter(&rules, &game, walker, plot));
     let mut sim = Simulator {
@@ -374,7 +386,7 @@ fn trade_arena(length: u32) -> (Ruleset, Game, PlayerId, CityId, CityId, UnitId,
     }
     let trader = game.units.insert(Unit {
         owner: actor,
-        kind: "trader".into(),
+        kind: UnitKind::Trader,
         plot: line[0],
         hp: 100,
         movement: MovementPoints::from_whole(2),
@@ -558,7 +570,7 @@ fn raze_and_submergence_remove_physical_span_and_keep_endpoint_roads() {
         let (rules, mut game, actor, city, plot, ends) = bridge_arena();
         production::select(&rules, &mut game, city, bridge_order(plot, 0)).unwrap();
         finish(&rules, &mut game, city);
-        let passenger = add_unit(&mut game, actor, "warrior", plot, false);
+        let passenger = add_unit(&mut game, actor, UnitKind::Warrior, plot, false);
         if flood {
             game.systems
                 .environment
@@ -622,10 +634,10 @@ fn escort_stays_on_deck_while_ship_passes_below_occupied_span() {
     let (rules, mut game, actor, city, plot, ends) = bridge_arena();
     production::select(&rules, &mut game, city, bridge_order(plot, 0)).unwrap();
     finish(&rules, &mut game, city);
-    let soldier = add_unit(&mut game, actor, "warrior", ends[0], false);
-    let civilian = add_unit(&mut game, actor, "builder", ends[0], false);
+    let soldier = add_unit(&mut game, actor, UnitKind::Warrior, ends[0], false);
+    let civilian = add_unit(&mut game, actor, UnitKind::Builder, ends[0], false);
     let shore = at(&game, plot, 1);
-    let ship = add_unit(&mut game, actor, "galley", shore, false);
+    let ship = add_unit(&mut game, actor, UnitKind::Galley, shore, false);
     visibility::refresh_visibility(&rules, &mut game);
     let mut sim = Simulator::new(Arc::new(rules.clone()), game).unwrap();
     sim.execute(
@@ -726,13 +738,13 @@ fn armed_melee_counts_units_below_the_bridge_before_advancing() {
             .entry(Diplomacy::key(actor, other))
             .or_default()
             .at_war = true;
-        let attacker = add_unit(&mut game, actor, "swordsman", ends[0], false);
-        let civilian = add_unit(&mut game, actor, "builder", ends[0], false);
+        let attacker = add_unit(&mut game, actor, UnitKind::Swordsman, ends[0], false);
+        let civilian = add_unit(&mut game, actor, UnitKind::Builder, ends[0], false);
         game.units.get_mut(attacker).unwrap().attacks_remaining = 1;
         // The Swordsman wins plot selection when the Galley is also present.
-        let enemy = add_unit(&mut game, other, "swordsman", plot, false);
+        let enemy = add_unit(&mut game, other, UnitKind::Swordsman, plot, false);
         game.units.get_mut(enemy).unwrap().hp = 1;
-        let ship = with_ship.then(|| add_unit(&mut game, other, "galley", plot, false));
+        let ship = with_ship.then(|| add_unit(&mut game, other, UnitKind::Galley, plot, false));
         let admiral = add_person(&mut game, other, "artemisia", plot, false);
         visibility::refresh_visibility(&rules, &mut game);
         let mut sim = Simulator::new(Arc::new(rules.clone()), game).unwrap();
@@ -798,9 +810,9 @@ fn civilian_capture_checks_the_stock_shore_and_uses_the_landing_surface() {
             .technologies
             .remove(&TechnologyId::Shipbuilding);
         let origin = if from_water { coast } else { ends[0] };
-        let soldier = add_unit(&mut game, actor, "warrior", origin, from_water);
-        let target = add_unit(&mut game, other, "builder", plot, false);
-        let ship = add_unit(&mut game, other, "galley", plot, false);
+        let soldier = add_unit(&mut game, actor, UnitKind::Warrior, origin, from_water);
+        let target = add_unit(&mut game, other, UnitKind::Builder, plot, false);
+        let ship = add_unit(&mut game, other, UnitKind::Galley, plot, false);
         visibility::refresh_visibility(&rules, &mut game);
         let mut sim = Simulator::new(Arc::new(rules), game).unwrap();
         let capture = Command::System(c6_sim::systems::SystemCommand::Tactics(
@@ -823,7 +835,10 @@ fn civilian_capture_checks_the_stock_shore_and_uses_the_landing_surface() {
         sim.execute(actor, capture).unwrap();
         assert!(!sim.game.units.contains(target));
         assert!(sim.game.units.iter().any(|(_, unit)| {
-            unit.owner == actor && unit.kind == "builder" && unit.plot == plot && !unit.embarked
+            unit.owner == actor
+                && unit.kind == UnitKind::Builder
+                && unit.plot == plot
+                && !unit.embarked
         }));
         assert!(sim.game.units.contains(ship));
         assert_eq!(sim.game.units.get(soldier).unwrap().plot, plot);
@@ -844,9 +859,9 @@ fn hidden_foreign_layout_does_not_admit_a_guessed_nonembarking_move() {
         .or_default()
         .at_war = true;
     game.players.get_mut(actor).unwrap().technologies.clear();
-    let unit = add_unit(&mut game, actor, "warrior", ends[0], false);
+    let unit = add_unit(&mut game, actor, UnitKind::Warrior, ends[0], false);
     let coast = at(&game, plot, 1);
-    let embarked = add_unit(&mut game, actor, "warrior", coast, true);
+    let embarked = add_unit(&mut game, actor, UnitKind::Warrior, coast, true);
     visibility::refresh_visibility(&rules, &mut game);
     let visible = Simulator {
         rules: Arc::new(rules.clone()),
@@ -885,9 +900,9 @@ fn shore_cliffs_block_both_directions_and_city_centers_bypass_them() {
     production::select(&rules, &mut game, city, bridge_order(plot, 0)).unwrap();
     finish(&rules, &mut game, city);
     assert!(game.board.set_cliff(off_axis, plot, true));
-    let walker = add_unit(&mut game, actor, "warrior", off_axis, false);
-    let rider = add_unit(&mut game, actor, "builder", plot, false);
-    let ship = add_unit(&mut game, actor, "galley", plot, false);
+    let walker = add_unit(&mut game, actor, UnitKind::Warrior, off_axis, false);
+    let rider = add_unit(&mut game, actor, UnitKind::Builder, plot, false);
+    let ship = add_unit(&mut game, actor, UnitKind::Galley, plot, false);
     visibility::refresh_visibility(&rules, &mut game);
     let mut sim = Simulator::new(Arc::new(rules), game).unwrap();
     for (unit, to) in [(walker, plot), (rider, off_axis)] {
@@ -934,7 +949,7 @@ fn stock_bridge_uses_all_land_banks_and_quotes_actual_routes_without_shore_surch
     for at in [plot, bank, other_bank] {
         assert_eq!(game.board.get(at).unwrap().road, c6_sim::RouteTier::Modern);
     }
-    let unit = add_unit(&mut game, actor, "warrior", bank, false);
+    let unit = add_unit(&mut game, actor, UnitKind::Warrior, bank, false);
     visibility::refresh_visibility(&rules, &mut game);
     let mut sim = Simulator::new(Arc::new(rules), game).unwrap();
     assert_eq!(
@@ -993,7 +1008,7 @@ fn stock_bridge_lands_a_forced_embarked_builder_and_checks_embarkation_on_exit()
     production::select(&rules, &mut game, city, bridge_order(plot, 0)).unwrap();
     finish(&rules, &mut game, city);
     let coast = at(&game, plot, 1);
-    let unit = add_unit(&mut game, actor, "builder", coast, true);
+    let unit = add_unit(&mut game, actor, UnitKind::Builder, coast, true);
     let technologies = &mut game.players.get_mut(actor).unwrap().technologies;
     assert!(technologies.remove(&TechnologyId::Shipbuilding));
     assert!(technologies.remove(&TechnologyId::Sailing));
@@ -1123,8 +1138,8 @@ fn snapshot_load_clears_legacy_land_embarkation_and_preserves_other_state() {
     let (rules, mut game, actor, city, plot, _) = bridge_arena();
     production::select(&rules, &mut game, city, bridge_order(plot, 0)).unwrap();
     finish(&rules, &mut game, city);
-    let unit = add_unit(&mut game, actor, "builder", plot, true);
-    let ship = add_unit(&mut game, actor, "galley", plot, false);
+    let unit = add_unit(&mut game, actor, UnitKind::Builder, plot, true);
+    let ship = add_unit(&mut game, actor, UnitKind::Galley, plot, false);
     let person = add_person(&mut game, actor, "euclid", plot, true);
     // The fixture grants both archaeology reveal civics directly. Mark their
     // placement settled before testing normalization of legacy embarkation.

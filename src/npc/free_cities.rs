@@ -2,7 +2,7 @@ use crate::{
     civilization::ContentKind,
     hex::visit_plot_rings,
     ids::{CityId, PlayerId, PlotId, UnitId},
-    model::{Game, Key, PlayerKind, Production, Unit, UnitKind},
+    model::{Game, PlayerKind, Production, Unit, UnitKind},
     production, query,
     rules::{Domain, FormationClass, Ruleset, StockUnitLocationLayer, UnitAcquisition, UnitClass},
     standard_rules::definition_order::{building_entries, district_entries, unit_entries},
@@ -26,7 +26,7 @@ pub struct Revolt {
     pub city: CityId,
     pub turns_since_attempt: u32,
     /// Generic unit types made available by the former owner's last training checks.
-    pub trainable: BTreeSet<Key>,
+    pub trainable: BTreeSet<UnitKind>,
     /// Outer Defense buildings the former owner could start at the revolt.
     #[serde(default, skip_serializing_if = "BTreeSet::is_empty")]
     pub defensive_buildings: BTreeSet<crate::model::BuildingKind>,
@@ -129,7 +129,7 @@ fn has_revolts(game: &Game, owner: PlayerId) -> bool {
         .any(|revolt| free_city_owner(game, revolt.city) == Some(owner))
 }
 
-fn trainable_types(rules: &Ruleset, game: &Game, city: CityId) -> BTreeSet<Key> {
+fn trainable_types(rules: &Ruleset, game: &Game, city: CityId) -> BTreeSet<UnitKind> {
     rules
         .units
         .iter()
@@ -143,12 +143,12 @@ fn trainable_types(rules: &Ruleset, game: &Game, city: CityId) -> BTreeSet<Key> 
                 return None;
             }
             let generic = match rules.unique_content.items.get(key) {
-                Some(unique) if unique.kind == ContentKind::Unit => unique.replaces.as_deref()?,
-                _ => key.as_str(),
+                Some(unique) if unique.kind == ContentKind::Unit => unique.replaces?,
+                _ => key,
             };
             // The candidate needn't pay its own strategic cost. A successor can
             // still obsolete it if the former owner has the stock to recruit it.
-            let order = Production::Unit(key.as_str().into());
+            let order = Production::Unit(key.into());
             query::construction::check_active_unit_training(rules, game, city, &order)
                 .is_ok()
                 .then(|| generic.into())
@@ -158,19 +158,19 @@ fn trainable_types(rules: &Ruleset, game: &Game, city: CityId) -> BTreeSet<Key> 
 
 fn best_combat_unit<'r>(
     rules: &'r Ruleset,
-    mask: &BTreeSet<Key>,
+    mask: &BTreeSet<UnitKind>,
     class: UnitClass,
-) -> Option<&'r str> {
+) -> Option<UnitKind> {
     unit_entries(&rules.units)
         .enumerate()
         .filter(|(_, (key, unit))| {
             unit.domain == Domain::Land
                 && unit.class == class
                 && unit.melee > 0
-                && mask.contains(key.as_str())
+                && mask.contains(key)
         })
         .max_by_key(|(index, (_, unit))| (unit.melee, Reverse(*index)))
-        .map(|(_, (key, _))| key.as_str())
+        .map(|(_, (key, _))| key)
 }
 
 pub(crate) fn activate(rules: &Ruleset, game: &mut Game, owner: PlayerId) {
@@ -229,7 +229,7 @@ fn reinforce(rules: &Ruleset, game: &mut Game, owner: PlayerId, index: usize, ci
             game.units
                 .unplaced(id)
                 .filter(|unit| unit.owner == owner)
-                .and_then(|unit| rules.units.get_kind(&unit.kind))
+                .and_then(|unit| rules.units.get(unit.kind))
                 .map(|definition| definition.charges)
         };
         match charges {
@@ -253,7 +253,10 @@ fn reinforce(rules: &Ruleset, game: &mut Game, owner: PlayerId, index: usize, ci
     revolt.turns_since_attempt = 0;
     let kind = match class {
         Some(class) => best_combat_unit(rules, &revolt.trainable, class),
-        None => revolt.trainable.contains("builder").then_some("builder"),
+        None => revolt
+            .trainable
+            .contains(&UnitKind::Builder)
+            .then_some(UnitKind::Builder),
     };
     if let Some(kind) = kind {
         deploy(rules, game, owner, city, kind, 1);
@@ -445,7 +448,7 @@ fn remembered_live(
     last: &Contact,
 ) -> bool {
     last.age == 1
-        && rules.units.get_kind(&last.kind).is_some_and(|definition| {
+        && rules.units.get(last.kind).is_some_and(|definition| {
             definition.class != UnitClass::Religious && definition.melee > 0
         })
         && game.units.get(id).is_some_and(|unit| {
@@ -474,7 +477,7 @@ fn visible_units<'g>(
         (unit.hp > 0
             && player.visible.contains(&unit.plot)
             && crate::visibility::unit_visible(rules, game, owner, id))
-        .then(|| rules.stock_unit_location_layer(&unit.kind))
+        .then(|| rules.stock_unit_location_layer(unit.kind))
         .flatten()
         .map(|layer| (id, unit, layer))
     })
@@ -495,7 +498,7 @@ fn collect_visible_targets(
         if !hostile(game, owner, unit) {
             continue;
         }
-        let Some(definition) = rules.units.get_kind(&unit.kind) else {
+        let Some(definition) = rules.units.get(unit.kind) else {
             continue;
         };
         if layer != StockUnitLocationLayer::Main {
@@ -547,7 +550,7 @@ fn hostile(game: &Game, observer: PlayerId, unit: &Unit) -> bool {
 fn contact(unit: &Unit) -> Contact {
     Contact {
         owner: unit.owner,
-        kind: unit.kind.clone(),
+        kind: unit.kind,
         plot: unit.plot,
         age: 0,
     }
@@ -581,7 +584,7 @@ fn deploy(
     game: &mut Game,
     owner: PlayerId,
     city: CityId,
-    kind: &str,
+    kind: UnitKind,
     count: usize,
 ) {
     let center = game.cities.get(city).unwrap().plot;

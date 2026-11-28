@@ -4,7 +4,7 @@ use crate::model::ResourceKind;
 use crate::model::DistrictKind;
 use crate::model::ImprovementKind;
 use crate::{
-    model::{BuildingKind, Feature, Key, Player, Plot, Production, Terrain},
+    model::{BuildingKind, Feature, Player, Plot, Production, Terrain, UnitKind},
     modifier::Modifier,
     rules::{CivilizationKind, LeaderKind, Ruleset},
     yields::Yields,
@@ -106,7 +106,7 @@ pub enum Ability {
     },
     FoundingExtraTiles(u32),
     UnitCharges {
-        unit: Key,
+        unit: UnitKind,
         extra: u32,
     },
     ResearchBoostPercent {
@@ -191,21 +191,20 @@ fn owned_by(
         && leader.is_none_or(|kind| player.leader == Some(kind))
 }
 /// Replacement bases are unavailable to their owner; other players retain them.
-pub fn content_available(rules: &Ruleset, player: &Player, kind: ContentKind, key: &str) -> bool {
-    ContentAccess::new(rules, player).available(kind, key)
-}
-
-struct Replacement<'a> {
+pub fn content_available(
+    rules: &Ruleset,
+    player: &Player,
     kind: ContentKind,
-    base: &'a str,
-    key: &'a str,
+    key: UnitKind,
+) -> bool {
+    ContentAccess::new(rules, player).available(kind, key)
 }
 
 /// Replacement entries shared by queries for one civilization and leader.
 pub(crate) struct ReplacementIndex<'a> {
     rules: &'a Ruleset,
     player: &'a Player,
-    entries: OnceCell<Vec<Replacement<'a>>>,
+    entries: OnceCell<Vec<(UnitKind, UnitKind)>>,
     districts: OnceCell<Vec<(DistrictKind, DistrictKind)>>,
     buildings: OnceCell<Vec<(BuildingKind, BuildingKind)>>,
 }
@@ -221,19 +220,13 @@ impl<'a> ReplacementIndex<'a> {
         }
     }
 
-    fn build(&self) -> Vec<Replacement<'a>> {
+    fn build(&self) -> Vec<(UnitKind, UnitKind)> {
         self.rules
             .unique_content
             .items
             .iter()
             .filter(|(_, unique)| owns(self.player, unique))
-            .filter_map(|(key, unique)| {
-                Some(Replacement {
-                    kind: unique.kind,
-                    base: unique.replaces.as_deref()?,
-                    key,
-                })
-            })
+            .filter_map(|(kind, unique)| Some((unique.replaces?, kind)))
             .collect()
     }
 
@@ -244,19 +237,19 @@ impl<'a> ReplacementIndex<'a> {
 }
 
 trait ReplacementLookup {
-    fn replacement_for<'a>(&'a self, kind: ContentKind, base: &'a str) -> &'a str;
+    fn replacement_for(&self, kind: ContentKind, base: UnitKind) -> UnitKind;
     fn district_for(&self, base: DistrictKind) -> DistrictKind;
     fn building_for(&self, base: BuildingKind) -> BuildingKind;
 }
 
 impl ReplacementLookup for ReplacementIndex<'_> {
-    fn replacement_for<'a>(&'a self, kind: ContentKind, base: &'a str) -> &'a str {
+    fn replacement_for(&self, _kind: ContentKind, base: UnitKind) -> UnitKind {
         // Entries keep catalog key order, so the first matching replacement wins.
         self.entries
             .get_or_init(|| self.build())
             .iter()
-            .find(|entry| entry.kind == kind && entry.base == base)
-            .map_or(base, |entry| entry.key)
+            .find(|(replaced, _)| *replaced == base)
+            .map_or(base, |&(_, kind)| kind)
     }
 
     fn building_for(&self, base: BuildingKind) -> BuildingKind {
@@ -320,7 +313,7 @@ impl<'a> ContentAccess<'a> {
         }
     }
 
-    pub(crate) fn available(&self, kind: ContentKind, key: &str) -> bool {
+    pub(crate) fn available(&self, kind: ContentKind, key: UnitKind) -> bool {
         if self
             .rules
             .unique_content
@@ -333,7 +326,7 @@ impl<'a> ContentAccess<'a> {
         self.replacement_for(kind, key) == key
     }
 
-    pub(crate) fn replacement_for<'b>(&'b self, kind: ContentKind, base: &'b str) -> &'b str {
+    pub(crate) fn replacement_for(&self, kind: ContentKind, base: UnitKind) -> UnitKind {
         match self.replacements {
             Some(replacements) => replacements.replacement_for(kind, base),
             None => replacement_for(self.rules, self.player, kind, base),
@@ -383,18 +376,18 @@ impl<'a> ContentAccess<'a> {
     }
 }
 
-pub fn replacement_for<'a>(
-    rules: &'a Ruleset,
+pub fn replacement_for(
+    rules: &Ruleset,
     player: &Player,
     kind: ContentKind,
-    base: &'a str,
-) -> &'a str {
+    base: UnitKind,
+) -> UnitKind {
     rules
         .unique_content
         .items
         .iter()
-        .find(|(_, u)| u.kind == kind && u.replaces.as_deref() == Some(base) && owns(player, u))
-        .map_or(base, |(k, _)| k.as_str())
+        .find(|(_, u)| u.kind == kind && u.replaces == Some(base) && owns(player, u))
+        .map_or(base, |(kind, _)| kind)
 }
 /// The building this player constructs in place of the base kind.
 pub fn building_for(rules: &Ruleset, player: &Player, base: BuildingKind) -> BuildingKind {
@@ -447,13 +440,13 @@ pub fn is_district(rules: &Ruleset, actual: DistrictKind, base: DistrictKind) ->
     infrastructure::district_matches(rules, actual, base)
 }
 /// Check whether the actual content satisfies a requirement naming this definition.
-pub fn is_kind(rules: &Ruleset, kind: ContentKind, actual: &str, base: &str) -> bool {
+pub fn is_kind(rules: &Ruleset, kind: ContentKind, actual: UnitKind, base: UnitKind) -> bool {
     actual == base
         || rules
             .unique_content
             .items
             .get(actual)
-            .is_some_and(|u| u.kind == kind && u.replaces.as_deref() == Some(base))
+            .is_some_and(|u| u.kind == kind && u.replaces == Some(base))
 }
 pub fn plot_yields(rules: &Ruleset, player: &Player, plot: &Plot) -> Yields {
     plot_yields_from_abilities(abilities(rules, player), plot)
@@ -481,15 +474,15 @@ pub(crate) fn plot_yields_from_abilities<'a>(
         }
     })
 }
-pub fn unit_charge_bonus(rules: &Ruleset, player: &Player, kind: &str) -> u32 {
+pub fn unit_charge_bonus(rules: &Ruleset, player: &Player, kind: UnitKind) -> u32 {
     let special = match kind {
-        "inquisitor" if traits::has(rules, player, traits::Trait::ElEscorial) => 1,
-        "military_engineer" if traits::has(rules, player, traits::Trait::WorkshopWorld) => 2,
+        UnitKind::Inquisitor if traits::has(rules, player, traits::Trait::ElEscorial) => 1,
+        UnitKind::MilitaryEngineer if traits::has(rules, player, traits::Trait::WorkshopWorld) => 2,
         _ => 0,
     };
     abilities(rules, player)
         .filter_map(|a| match a {
-            Ability::UnitCharges { unit, extra } if unit == kind => Some(*extra),
+            Ability::UnitCharges { unit, extra } if *unit == kind => Some(*extra),
             _ => None,
         })
         .fold(special, u32::saturating_add)
@@ -605,25 +598,27 @@ mod tests {
             kind: ContentKind::Unit,
             civilization: player.major_civilization(),
             leader: player.leader,
-            replaces: Some("base".into()),
+            replaces: Some(UnitKind::Warrior),
         };
-        rules.unique_content.items.extend([
-            ("z_replacement".into(), unit.clone()),
+        rules.unique_content.items = [
+            (UnitKind::Slinger, unit.clone()),
             (
-                "a_other_leader".into(),
+                UnitKind::Archer,
                 UniqueContent {
                     leader: Some(LeaderKind::FrederickBarbarossa),
                     ..unit.clone()
                 },
             ),
             (
-                "c_generated".into(),
+                UnitKind::BarbarianHorseman,
                 UniqueContent {
                     constructible: false,
                     ..unit
                 },
             ),
-        ]);
+        ]
+        .into_iter()
+        .collect();
         rules.unique_districts.insert(
             DistrictKind::Hansa,
             UniqueDistrict {
@@ -636,27 +631,30 @@ mod tests {
         let replacements = ReplacementIndex::new(&rules, &player);
         let content = ContentAccess::with_replacements(&rules, &player, &replacements);
         assert_eq!(
-            content.replacement_for(ContentKind::Unit, "base"),
-            "c_generated"
+            content.replacement_for(ContentKind::Unit, UnitKind::Warrior),
+            UnitKind::BarbarianHorseman
         );
         assert_eq!(
             content.district_for(DistrictKind::IndustrialZone),
             DistrictKind::Hansa
         );
         assert_eq!(
-            content.replacement_for(ContentKind::Unit, "unrelated"),
-            "unrelated"
+            content.replacement_for(ContentKind::Unit, UnitKind::Scout),
+            UnitKind::Scout
         );
-        assert!(!content.available(ContentKind::Unit, "base"));
-        assert!(!content.available(ContentKind::Unit, "c_generated"));
-        assert!(content.available(ContentKind::Unit, "z_replacement"));
+        assert!(!content.available(ContentKind::Unit, UnitKind::Warrior));
+        assert!(!content.available(ContentKind::Unit, UnitKind::BarbarianHorseman));
+        assert!(content.available(ContentKind::Unit, UnitKind::Slinger));
 
-        rules.unique_content.items.remove("c_generated");
+        rules
+            .unique_content
+            .items
+            .remove(UnitKind::BarbarianHorseman);
         let replacements = ReplacementIndex::new(&rules, &player);
         let content = ContentAccess::with_replacements(&rules, &player, &replacements);
         assert_eq!(
-            content.replacement_for(ContentKind::Unit, "base"),
-            "z_replacement"
+            content.replacement_for(ContentKind::Unit, UnitKind::Warrior),
+            UnitKind::Slinger
         );
     }
 }

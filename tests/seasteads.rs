@@ -71,7 +71,7 @@ fn fixture() -> (Simulator, PlayerId, CityId, UnitId, PlotId) {
     sim.game.cities.get_mut(city).unwrap().naval_access = Some(access);
     let builder = sim.game.units.insert(Unit {
         owner: actor,
-        kind: "builder".into(),
+        kind: UnitKind::Builder,
         plot,
         hp: 100,
         movement: MovementPoints::from_whole(2),

@@ -163,7 +163,7 @@ fn every_stock_replacement_inherits_its_envoy_building_tier_in_city_economy() {
             building(&rules, &mut game, city, key);
             game.cities.get_mut(city).unwrap().production = match category {
                 Category::Industrial => Some(Production::Building(BuildingKind::Monument)),
-                Category::Militaristic => Some(Production::Unit("warrior".into())),
+                Category::Militaristic => Some(Production::Unit(UnitKind::Warrior.into())),
                 _ => None,
             };
             assert_eq!(
@@ -252,7 +252,7 @@ fn worship_scope_and_production_categories_remain_restricted() {
         (
             Category::Militaristic,
             BuildingKind::Ordu,
-            Production::Unit("warrior".into()),
+            Production::Unit(UnitKind::Warrior.into()),
             Production::Building(BuildingKind::Monument),
         ),
         (
@@ -263,7 +263,7 @@ fn worship_scope_and_production_categories_remain_restricted() {
                 plot: PlotId(3),
                 layout: Default::default(),
             },
-            Production::Unit("warrior".into()),
+            Production::Unit(UnitKind::Warrior.into()),
         ),
     ] {
         let (rules, mut game, city, cs) = fixture(category);

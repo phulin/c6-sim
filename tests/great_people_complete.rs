@@ -116,10 +116,10 @@ fn district(g: &Game, c: CityId, kind: DistrictKind) -> DistrictId {
         .unwrap()
 }
 
-fn stacking_unit(game: &mut Game, owner: PlayerId, kind: &str, plot: PlotId) -> UnitId {
+fn stacking_unit(game: &mut Game, owner: PlayerId, kind: UnitKind, plot: PlotId) -> UnitId {
     let id = game.units.insert(Unit {
         owner,
-        kind: kind.into(),
+        kind,
         plot,
         hp: 100,
         charges: 1,
@@ -183,7 +183,7 @@ fn every_noncreator_can_activate_its_real_effect_family() {
         let Ability::Effects(effects) = &d.ability else {
             unreachable!()
         };
-        if effects.iter().any(|e|matches!(e,PersonEffect::Spawn{unit,..} if r.units.get(unit).is_some_and(|u|u.domain==Domain::Sea))||matches!(e,PersonEffect::NavalMelee)) {g.board.get_mut(plot).unwrap().terrain=Terrain::Coast;target=Target::Plot(plot);}
+        if effects.iter().any(|e|matches!(e,PersonEffect::Spawn{unit,..} if r.units.get(*unit).is_some_and(|u|u.domain==Domain::Sea))||matches!(e,PersonEffect::NavalMelee)) {g.board.get_mut(plot).unwrap().terrain=Terrain::Coast;target=Target::Plot(plot);}
         if effects.iter().any(|e| {
             matches!(
                 e,
@@ -191,9 +191,9 @@ fn every_noncreator_can_activate_its_real_effect_family() {
             )
         }) {
             let key = if d.class == Class::Admiral {
-                "galley"
+                UnitKind::Galley
             } else {
-                "warrior"
+                UnitKind::Warrior
             };
             let u = g.units.insert(Unit {
                 owner: PlayerId(0),
@@ -455,7 +455,11 @@ fn loyalty_retirements_require_the_owned_district_under_the_person() {
         let target_unit = stacking_unit(
             &mut game,
             actor,
-            if naval { "galley" } else { "warrior" },
+            if naval {
+                UnitKind::Galley
+            } else {
+                UnitKind::Warrior
+            },
             correct,
         );
         let id = person(&mut game, key, wrong);
@@ -587,7 +591,7 @@ fn aethelflaed_retires_without_granting_a_knight_and_city_transfer_clears_her_lo
     game.cities.get_mut(city).unwrap().districts.clear();
     loyalty_retirement_site(&mut game, city, center, DistrictKind::CityCenter);
     add_retreat_city(&mut game, actor, PlotId(88));
-    let warrior = stacking_unit(&mut game, actor, "warrior", center);
+    let warrior = stacking_unit(&mut game, actor, UnitKind::Warrior, center);
     let rest_of_loyalty = 6;
     let other_retirement = person(&mut game, "sudirman", center);
     activate(&rules, &mut game, other_retirement, Target::City(city));
@@ -665,13 +669,13 @@ fn tupac_records_musketman_replacements_and_trader_grants_leave_strengths_unchan
         .game
         .units
         .iter()
-        .map(|(_, unit)| (unit.kind.as_str(), unit.plot))
+        .map(|(_, unit)| (unit.kind, unit.plot))
         .collect();
     assert_eq!(
         granted,
-        [("conquistador", PlotId(66)), ("conquistador", PlotId(67))]
+        [(UnitKind::Conquistador, PlotId(66)), (UnitKind::Conquistador, PlotId(67))]
     );
-    let expected = sim.rules.units["conquistador"].melee;
+    let expected = sim.rules.units[UnitKind::Conquistador].melee;
     assert_eq!(sim.game.systems.tactics.strongest_melee[&actor], expected);
     assert!(
         !sim.game
@@ -704,7 +708,7 @@ fn tupac_records_musketman_replacements_and_trader_grants_leave_strengths_unchan
         sim.game
             .units
             .iter()
-            .filter(|(_, unit)| unit.kind == "trader")
+            .filter(|(_, unit)| unit.kind == UnitKind::Trader)
             .count(),
         2
     );
@@ -766,7 +770,7 @@ fn tupac_amaru_requires_a_city_and_an_installed_musketman() {
     let tile = game.board.get_mut(district_plot).unwrap();
     tile.district = Some(campus);
     tile.owner = Some(host);
-    let warrior = stacking_unit(&mut game, actor, "warrior", neighbors[1]);
+    let warrior = stacking_unit(&mut game, actor, UnitKind::Warrior, neighbors[1]);
     let person = person(&mut game, "tupac_amaru", center);
     remember_stacking_map(&mut game, actor);
 
@@ -793,7 +797,9 @@ fn tupac_amaru_requires_a_city_and_an_installed_musketman() {
             .contains(&activation(Target::Unit(warrior)))
     );
     reject(&mut sim, Target::Unit(warrior));
-    Arc::make_mut(&mut sim.rules).units.remove("musketman");
+    Arc::make_mut(&mut sim.rules)
+        .units
+        .remove(UnitKind::Musketman);
     reject(&mut sim, Target::City(city));
     sim.rules = rules;
 
@@ -808,7 +814,7 @@ fn tupac_amaru_requires_a_city_and_an_installed_musketman() {
     sim.execute(actor, activate_city).unwrap();
     assert!(sim.game.units.iter().any(|(_, unit)| unit.owner == actor
         && unit.plot == district_plot
-        && unit.kind == "musketman"));
+        && unit.kind == UnitKind::Musketman));
     assert_eq!(sim.game.systems.culture.people[person as usize].charges, 0);
     assert_eq!(
         sim.game.systems.culture.people[person as usize].activations,
@@ -822,7 +828,7 @@ fn commander_aura_era_range_retirement_and_external_promotion() {
     let p = person(&mut g, "hannibal_barca", PlotId(65));
     let id = g.units.insert(Unit {
         owner: PlayerId(0),
-        kind: "swordsman".into(),
+        kind: UnitKind::Swordsman,
         hp: 100,
         plot: PlotId(65),
         ..Unit::default()
@@ -840,21 +846,18 @@ fn commander_aura_era_range_retirement_and_external_promotion() {
     assert_eq!(culture::unit_retirement_bonuses(&r, &g, id).0, 0);
     assert_eq!(
         c6_sim::query::unit_stats(&r, &g, id).unwrap().melee,
-        r.units["swordsman"].melee + 10
+        r.units[UnitKind::Swordsman].melee + 10
     );
     let p = person(&mut g, "hanno_the_navigator", PlotId(66));
     g.board.get_mut(PlotId(66)).unwrap().terrain = Terrain::Coast;
     activate(&r, &mut g, p, Target::Plot(PlotId(66)));
     let (new, u) = g.units.iter().find(|(new, _)| *new != id).unwrap();
-    assert_eq!(u.kind, "galley");
-    assert_eq!(
-        r.units[u.kind.as_str()].class,
-        c6_sim::rules::UnitClass::NavalMelee
-    );
+    assert_eq!(u.kind, UnitKind::Galley);
+    assert_eq!(r.units[u.kind].class, c6_sim::rules::UnitClass::NavalMelee);
     assert_eq!(culture::unit_retirement_bonuses(&r, &g, new).1, 2);
     assert_eq!(
         u.movement,
-        c6_sim::MovementPoints::from_whole(r.units[u.kind.as_str()].movement + 2)
+        c6_sim::MovementPoints::from_whole(r.units[u.kind].movement + 2)
     );
 }
 
@@ -864,9 +867,9 @@ fn commander_auras_follow_owner_domain_era_and_live_position() {
     let owner = PlayerId(0);
     let coast = PlotId(66);
     game.board.get_mut(coast).unwrap().terrain = Terrain::Coast;
-    let land = stacking_unit(&mut game, owner, "swordsman", PlotId(65));
-    let sea = stacking_unit(&mut game, owner, "quadrireme", coast);
-    let foreign = stacking_unit(&mut game, PlayerId(1), "swordsman", PlotId(68));
+    let land = stacking_unit(&mut game, owner, UnitKind::Swordsman, PlotId(65));
+    let sea = stacking_unit(&mut game, owner, UnitKind::Quadrireme, coast);
+    let foreign = stacking_unit(&mut game, PlayerId(1), UnitKind::Swordsman, PlotId(68));
     let general = person(&mut game, "hannibal_barca", PlotId(67));
     assert_eq!(game.board.distance(PlotId(65), PlotId(67)), Some(2));
     assert_eq!(culture::military_aura(&rules, &game, land), (5, 1));
@@ -874,15 +877,15 @@ fn commander_auras_follow_owner_domain_era_and_live_position() {
     assert_eq!(culture::military_aura(&rules, &game, foreign), (0, 0));
 
     for (kind, bonus) in [
-        ("knight", (5, 1)),
-        ("warrior", (0, 0)),
-        ("musketman", (0, 0)),
-        ("builder", (0, 0)),
+        (UnitKind::Knight, (5, 1)),
+        (UnitKind::Warrior, (0, 0)),
+        (UnitKind::Musketman, (0, 0)),
+        (UnitKind::Builder, (0, 0)),
     ] {
         game.units.get_mut(land).unwrap().kind = kind.into();
         assert_eq!(culture::military_aura(&rules, &game, land), bonus, "{kind}");
     }
-    game.units.get_mut(land).unwrap().kind = "swordsman".into();
+    game.units.get_mut(land).unwrap().kind = UnitKind::Swordsman;
     let second_general = person(&mut game, "boudica", PlotId(64));
     assert_eq!(culture::military_aura(&rules, &game, land), (5, 1));
     game.systems.culture.people[second_general as usize].charges = 0;
@@ -909,13 +912,13 @@ fn commander_strength_stacks_with_drone_and_tagma_in_bombardment() {
     let owner = PlayerId(0);
     let opponent = PlayerId(1);
     game.diplomacy.relation_mut(owner, opponent).at_war = true;
-    let attacker = stacking_unit(&mut game, owner, "catapult", PlotId(70));
-    let defender = stacking_unit(&mut game, opponent, "warrior", PlotId(71));
+    let attacker = stacking_unit(&mut game, owner, UnitKind::Catapult, PlotId(70));
+    let defender = stacking_unit(&mut game, opponent, UnitKind::Warrior, PlotId(71));
     let baseline = unit_stats(&rules, &game, attacker).unwrap();
     let defense = unit_stats(&rules, &game, defender).unwrap().melee;
     person(&mut game, "hannibal_barca", PlotId(69));
-    stacking_unit(&mut game, owner, "tagma", PlotId(69));
-    stacking_unit(&mut game, owner, "drone", PlotId(70));
+    stacking_unit(&mut game, owner, UnitKind::Tagma, PlotId(69));
+    stacking_unit(&mut game, owner, UnitKind::Drone, PlotId(70));
 
     let supported = unit_stats(&rules, &game, attacker).unwrap();
     assert_eq!(supported.range, baseline.range + 1);
@@ -953,7 +956,7 @@ fn merchant_city_and_empire_bonuses_resources_and_governor_are_real() {
     let p = person(&mut g, "marco_polo", PlotId(65));
     activate(&r, &mut g, p, Target::City(c));
     assert_eq!(g.systems.culture.trade_capacity[&PlayerId(0)], 1);
-    assert!(g.units.iter().any(|(_, u)| u.kind == "trader"));
+    assert!(g.units.iter().any(|(_, u)| u.kind == UnitKind::Trader));
     assert_eq!(
         culture::city_bonus(&g, c, culture::CityBonusKind::ForeignTradeGold),
         200
@@ -1261,7 +1264,7 @@ fn engine_claim_resolves_one_semantic_fact_and_queries_never_replay_it() {
         .units
         .iter()
         .copied()
-        .find(|id| sim.game.units.get(*id).unwrap().kind == "settler")
+        .find(|id| sim.game.units.get(*id).unwrap().kind == UnitKind::Settler)
         .unwrap();
     sim.execute(
         actor,
@@ -1326,7 +1329,9 @@ fn standalone_great_person_recruitment_saves_a_shared_plot_entry() {
         .game
         .units
         .iter()
-        .find_map(|(id, unit)| (unit.owner == actor && unit.kind == "settler").then_some(id))
+        .find_map(|(id, unit)| {
+            (unit.owner == actor && unit.kind == UnitKind::Settler).then_some(id)
+        })
         .unwrap();
     sim.execute(
         actor,
@@ -1782,7 +1787,7 @@ fn borrowed_transfer_uses_a_linked_prophets_unit_charge() {
     let actor = game.active_player;
     let origin = game.cities.get(city).unwrap().plot;
     let city = add_stacking_city(&mut game, actor, PlotId(90));
-    let unit = stacking_unit(&mut game, actor, "great_prophet", origin);
+    let unit = stacking_unit(&mut game, actor, UnitKind::GreatProphet, origin);
     let id = person(&mut game, "confucius", origin);
     let prophet = &mut game.systems.culture.people[id as usize];
     prophet.location = culture::PersonLocation::Unit(unit);
@@ -1822,7 +1827,7 @@ fn hostile_entry_retreats_linked_prophet_and_mobile_person_without_capture() {
     let prophet_person = person(&mut game, "confucius", PlotId(66));
     let prophet = game.units.insert(Unit {
         owner: PlayerId(0),
-        kind: "great_prophet".into(),
+        kind: UnitKind::GreatProphet,
         plot: PlotId(66),
         hp: 100,
         movement: c6_sim::MovementPoints::from_whole(400),
@@ -1843,7 +1848,7 @@ fn hostile_entry_retreats_linked_prophet_and_mobile_person_without_capture() {
         .insert_id(c6_sim::culture::PersonDefId::Confucius);
     let attacker = game.units.insert(Unit {
         owner: PlayerId(1),
-        kind: "warrior".into(),
+        kind: UnitKind::Warrior,
         plot: PlotId(67),
         hp: 100,
         movement: c6_sim::MovementPoints::from_whole(200),
@@ -1953,7 +1958,7 @@ fn prophet_without_a_city_is_removed_and_recruited_history_survives() {
         game.diplomacy.relation_mut(PlayerId(0), PlayerId(1)).at_war = true;
         let prophet = game.units.insert(Unit {
             owner: PlayerId(0),
-            kind: "great_prophet".into(),
+            kind: UnitKind::GreatProphet,
             plot: PlotId(66),
             hp: 100,
             charges: 1,
@@ -1962,7 +1967,7 @@ fn prophet_without_a_city_is_removed_and_recruited_history_survives() {
         });
         let settler = game.units.insert(Unit {
             owner: PlayerId(0),
-            kind: "settler".into(),
+            kind: UnitKind::Settler,
             plot: PlotId(67),
             hp: 100,
             ..Unit::default()
@@ -2025,14 +2030,14 @@ fn giant_death_robots_reject_commanders_and_unit_effect_merge_selects_whole_xp_s
     person(&mut game, "douglas_macarthur", PlotId(65));
     let robot = game.units.insert(Unit {
         owner: PlayerId(0),
-        kind: "giant_death_robot".into(),
+        kind: UnitKind::GiantDeathRobot,
         plot: PlotId(65),
         hp: 100,
         ..Unit::default()
     });
     let armor = game.units.insert(Unit {
         owner: PlayerId(0),
-        kind: "modern_armor".into(),
+        kind: UnitKind::ModernArmor,
         plot: PlotId(65),
         hp: 100,
         ..Unit::default()
@@ -2059,7 +2064,7 @@ fn giant_death_robots_reject_commanders_and_unit_effect_merge_selects_whole_xp_s
     );
     let source = game.units.insert(Unit {
         owner: PlayerId(0),
-        kind: "modern_armor".into(),
+        kind: UnitKind::ModernArmor,
         plot: PlotId(66),
         hp: 100,
         ..Unit::default()
@@ -2388,7 +2393,7 @@ fn civilian_occupancy_keeps_prophet_earnings_and_city_center_recruitment_availab
     let unit = game.units.insert(Unit {
         owner: actor,
         plot: center,
-        kind: "builder".into(),
+        kind: UnitKind::Builder,
         ..Unit::default()
     });
     let candidate = culture::candidate(&game, Class::Prophet).unwrap();

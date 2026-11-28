@@ -80,7 +80,7 @@ pub(super) fn counterspy(_rules: &Ruleset, game: &Game, op: &Operation) -> Optio
     game.units
         .units_for_owner_in_slot_order_including_held(owner)
         .find_map(|(id, unit, held)| {
-            if held.is_some() || unit.owner != owner || unit.kind != "spy" || unit.hp <= 0 {
+            if held.is_some() || unit.owner != owner || unit.kind != UnitKind::Spy || unit.hp <= 0 {
                 return None;
             }
             let spy = game.systems.espionage.spies.get(&id)?;
@@ -187,7 +187,7 @@ mod tests {
         });
         let guard = game.units.insert(Unit {
             owner: defender,
-            kind: "spy".into(),
+            kind: UnitKind::Spy,
             hp: 100,
             ..Default::default()
         });

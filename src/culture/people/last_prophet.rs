@@ -101,7 +101,7 @@ fn grant_last_prophet(
     let Some(destination) = stock_prophet_destination(game, actor) else {
         return false;
     };
-    if !rules.units.contains_key("great_prophet") {
+    if !rules.units.contains_key(UnitKind::GreatProphet) {
         return false;
     }
     let placement = stock_prophet_placement(rules, game, actor, destination);
@@ -581,7 +581,7 @@ mod tests {
             &mut game,
             Unit {
                 owner: ARABIA,
-                kind: "builder".into(),
+                kind: UnitKind::Builder,
                 plot: origin,
                 hp: 100,
                 ..Unit::default()
@@ -592,7 +592,7 @@ mod tests {
             &mut occupied,
             Unit {
                 owner: RIVAL,
-                kind: "builder".into(),
+                kind: UnitKind::Builder,
                 plot: origin,
                 hp: 100,
                 ..Unit::default()

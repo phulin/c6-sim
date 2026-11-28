@@ -33,7 +33,7 @@ impl Game {
             .units
             .units_at_plot_with_order(plot)
             .filter(|(_, unit, _)| {
-                rules.stock_unit_location_layer(&unit.kind) == Some(StockUnitLocationLayer::Main)
+                rules.stock_unit_location_layer(unit.kind) == Some(StockUnitLocationLayer::Main)
             })
             .map(|(id, _, order)| (order, MainPlotOccupant::Unit(id)));
         let people =
@@ -76,7 +76,7 @@ impl Game {
 
 #[cfg(test)]
 mod tests {
-    use crate::rules::Ruleset;
+    use crate::{model::UnitKind, rules::Ruleset};
 
     #[test]
     fn stock_capture_permission_includes_support_and_excludes_religious_strength() {
@@ -88,7 +88,7 @@ mod tests {
                 definition.melee == 0
                     && definition.ranged == 0
                     && definition.bombard == 0
-                    && rules.stock_unit_can_capture(kind) == Some(true)
+                    && rules.stock_unit_can_capture(*kind) == Some(true)
             })
             .map(|(kind, _)| kind.as_str())
             .collect();
@@ -107,27 +107,32 @@ mod tests {
                 "supply_convoy",
             ]
         );
-        for kind in ["warrior", "warrior_monk", "galley", "bomber"] {
+        for kind in [
+            UnitKind::Warrior,
+            UnitKind::WarriorMonk,
+            UnitKind::Galley,
+            UnitKind::Bomber,
+        ] {
             assert_eq!(rules.stock_unit_can_capture(kind), Some(true), "{kind}");
         }
         for kind in [
-            "apostle",
-            "guru",
-            "inquisitor",
-            "missionary",
-            "great_prophet",
-            "settler",
-            "builder",
-            "archaeologist",
-            "naturalist",
-            "biplane",
-            "fighter",
-            "jet_bomber",
-            "jet_fighter",
-            "p51_mustang",
+            UnitKind::Apostle,
+            UnitKind::Guru,
+            UnitKind::Inquisitor,
+            UnitKind::Missionary,
+            UnitKind::GreatProphet,
+            UnitKind::Settler,
+            UnitKind::Builder,
+            UnitKind::Archaeologist,
+            UnitKind::Naturalist,
+            UnitKind::Biplane,
+            UnitKind::Fighter,
+            UnitKind::JetBomber,
+            UnitKind::JetFighter,
+            UnitKind::P51Mustang,
         ] {
             assert_eq!(rules.stock_unit_can_capture(kind), Some(false), "{kind}");
         }
-        assert_eq!(rules.stock_unit_can_capture("unknown"), None);
+        assert_eq!(rules.stock_unit_can_capture(UnitKind::GreatScientist), None);
     }
 }

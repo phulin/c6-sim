@@ -1,5 +1,6 @@
 use c6_sim::tactics::PromotionId;
 use c6_sim::model::CivilizationKind;
+use c6_sim::model::UnitKind;
 use c6_sim::model::ImprovementKind;
 use c6_sim::model::PolicyKind;
 use c6_sim::model::LeaderKind;
@@ -61,14 +62,14 @@ fn blank() -> Simulator {
         tile.original_vegetation = c6_sim::model::OriginalVegetation::Absent;
         tile.resource = None;
     }
-    unit(&mut game, PlayerId(1), "warrior", PlotId(359));
+    unit(&mut game, PlayerId(1), UnitKind::Warrior, PlotId(359));
     Simulator { rules, game }
 }
 
-fn unit(game: &mut Game, owner: PlayerId, kind: &str, plot: PlotId) -> UnitId {
+fn unit(game: &mut Game, owner: PlayerId, kind: UnitKind, plot: PlotId) -> UnitId {
     let id = game.units.insert(Unit {
         owner,
-        kind: kind.into(),
+        kind,
         plot,
         hp: 100,
         movement: c6_sim::MovementPoints::from_whole(3),
@@ -90,7 +91,7 @@ fn barbarian(game: &mut Game) -> PlayerId {
 
 fn found(sim: &mut Simulator, plot: PlotId) -> CityId {
     let actor = PlayerId(0);
-    let settler = unit(&mut sim.game, actor, "settler", plot);
+    let settler = unit(&mut sim.game, actor, UnitKind::Settler, plot);
     sim.game.active_player = actor;
     refresh_visibility(&sim.rules, &mut sim.game);
     sim.execute(
@@ -265,12 +266,12 @@ fn stock_outpost_placement_uses_gameplay_rng_in_the_barbarian_activation() {
 #[test]
 fn survey_increases_the_guaranteed_recon_village_award() {
     for (policy, kind, initial_xp, expected_xp, seed) in [
-        (PolicyKind::Discipline, "scout", 0, 5, 2),
-        (PolicyKind::Survey, "scout", 0, 10, 2),
-        (PolicyKind::Survey, "warrior", 0, 0, 2),
-        (PolicyKind::Survey, "scout", 12, 15, 2),
+        (PolicyKind::Discipline, UnitKind::Scout, 0, 5, 2),
+        (PolicyKind::Survey, UnitKind::Scout, 0, 10, 2),
+        (PolicyKind::Survey, UnitKind::Warrior, 0, 0, 2),
+        (PolicyKind::Survey, UnitKind::Scout, 12, 15, 2),
         // The drawn 20 XP leaves only 5 XP of room for the guaranteed award.
-        (PolicyKind::Survey, "scout", 20, 45, 0),
+        (PolicyKind::Survey, UnitKind::Scout, 20, 45, 0),
     ] {
         let mut sim = blank();
         let actor = PlayerId(0);
@@ -344,7 +345,7 @@ fn territorial_village_rewards_have_no_visitor_and_continue_after_ancient() {
     // Extra Production makes this plot win even after reseeding the gameplay RNG.
     sim.game.board.get_mut(village).unwrap().hills = true;
     npc::place_village(&mut sim.game, village).unwrap();
-    let scout = unit(&mut sim.game, actor, "scout", village);
+    let scout = unit(&mut sim.game, actor, UnitKind::Scout, village);
     sim.game.units.get_mut(scout).unwrap().hp = 50;
     sim.game.rng.gameplay = Rng::new(37);
     let mut by_unit = sim.game.clone();
@@ -442,7 +443,7 @@ fn scout_returns_before_wave_and_naval_raider_keeps_a_reported_target() {
         .find_map(|(&id, m)| matches!(m.role, Role::Scout { .. }).then_some(id))
         .unwrap();
     assert_eq!(
-        sim.rules.units[sim.game.units.get(scout).unwrap().kind.as_str()].domain,
+        sim.rules.units[sim.game.units.get(scout).unwrap().kind].domain,
         Domain::Sea
     );
     sim.game.active_player = owner;
@@ -615,9 +616,9 @@ fn stock_outpost_failed_attempt_resets_elapsed_and_the_military_cap_skips_the_dr
         GameDifficulty::Prince,
         npc::CampTribeNameVariant::One,
     );
-    let blocker = unit(&mut sim.game, owner, "warrior", RAID_HOME);
+    let blocker = unit(&mut sim.game, owner, UnitKind::Warrior, RAID_HOME);
     for plot in sim.game.board.neighbors(RAID_HOME) {
-        unit(&mut sim.game, owner, "warrior", plot);
+        unit(&mut sim.game, owner, UnitKind::Warrior, plot);
     }
     let state = sim
         .game
@@ -691,7 +692,7 @@ fn reported_raid(
     (sim, target)
 }
 
-fn raid_kinds(sim: &Simulator, target: RaidTarget) -> Vec<&str> {
+fn raid_kinds(sim: &Simulator, target: RaidTarget) -> Vec<UnitKind> {
     sim.game
         .systems
         .npc
@@ -704,7 +705,7 @@ fn raid_kinds(sim: &Simulator, target: RaidTarget) -> Vec<&str> {
                         target: Some(target),
                     }
         })
-        .map(|(&id, _)| sim.game.units.get(id).unwrap().kind.as_str())
+        .map(|(&id, _)| sim.game.units.get(id).unwrap().kind)
         .collect()
 }
 
@@ -724,11 +725,11 @@ fn stock_infantry_raid_spawns_warriors_and_advances_to_swordsmen() {
     let mut rng = sim.game.rng.clone();
     sim.game.turn = report_turn + 1;
     npc::on_round(&sim.rules, &mut sim.game);
-    assert_eq!(raid_kinds(&sim, target), ["warrior"]);
+    assert_eq!(raid_kinds(&sim, target), [UnitKind::Warrior]);
 
     sim.game.turn = report_turn + 2;
     npc::on_round(&sim.rules, &mut sim.game);
-    assert_eq!(raid_kinds(&sim, target), ["warrior", "warrior"]);
+    assert_eq!(raid_kinds(&sim, target), [UnitKind::Warrior, UnitKind::Warrior]);
     assert_eq!(sim.game.rng, rng);
 
     sim.game
@@ -749,7 +750,7 @@ fn stock_infantry_raid_spawns_warriors_and_advances_to_swordsmen() {
     }
     assert_eq!(
         raid_kinds(&sim, target),
-        ["warrior", "warrior", "swordsman", "slinger", "slinger"]
+        [UnitKind::Warrior, UnitKind::Warrior, UnitKind::Swordsman, UnitKind::Slinger, UnitKind::Slinger]
     );
     assert_eq!(sim.game.rng, rng);
     let barbarian = sim
@@ -820,7 +821,7 @@ fn ordinary_raid_rosters_and_spacing_follow_difficulty_and_outpost_kind() {
             let raiders = raid_kinds(&sim, target);
             let classes: Vec<_> = raiders
                 .iter()
-                .map(|&key| sim.rules.units[key].class)
+                .map(|&kind| sim.rules.units[kind].class)
                 .collect();
             assert_eq!(
                 classes,
@@ -861,7 +862,7 @@ fn saved_raid_keeps_due_round_and_consumes_a_blocked_slot() {
         PlayerId(0),
         Command::SetProduction {
             city: target.city,
-            production: Production::Unit("builder".into()),
+            production: Production::Unit(UnitKind::Builder.into()),
         },
     )
     .unwrap();
@@ -871,7 +872,7 @@ fn saved_raid_keeps_due_round_and_consumes_a_blocked_slot() {
     assert!(raid_kinds(&sim, target).is_empty());
     next_round_barbarian_activation(&mut sim);
     assert_eq!(sim.game.turn, report_turn + 2);
-    assert_eq!(raid_kinds(&sim, target), ["galley"]);
+    assert_eq!(raid_kinds(&sim, target), [UnitKind::Galley]);
     assert_eq!(
         sim.game.world.camps[&RAID_HOME].next_spawn_turn,
         report_turn + 4
@@ -884,7 +885,7 @@ fn saved_raid_keeps_due_round_and_consumes_a_blocked_slot() {
         next_round_barbarian_activation(run);
         next_round_barbarian_activation(run); // No free Coast on the next primary attempt.
         assert_eq!(run.game.turn, report_turn + 4);
-        assert_eq!(raid_kinds(run, target), ["galley"]);
+        assert_eq!(raid_kinds(run, target), [UnitKind::Galley]);
         let camp = &run.game.world.camps[&RAID_HOME];
         assert_eq!(camp.next_spawn_turn, report_turn + 6);
         assert_eq!(
@@ -898,7 +899,7 @@ fn saved_raid_keeps_due_round_and_consumes_a_blocked_slot() {
         run.game.board.get_mut(coast).unwrap().terrain = Terrain::Coast;
         next_round_barbarian_activation(run);
         next_round_barbarian_activation(run);
-        assert_eq!(raid_kinds(run, target), ["galley", "quadrireme"]);
+        assert_eq!(raid_kinds(run, target), [UnitKind::Galley, UnitKind::Quadrireme]);
         let camp = &run.game.world.camps[&RAID_HOME];
         assert_eq!(
             camp.phase,
@@ -947,14 +948,14 @@ fn scout_report_recruits_existing_raider_and_keeps_elapsed_spawn_time() {
             target: Some(target)
         }
     );
-    assert_eq!(raid_kinds(&sim, target), ["warrior"]);
+    assert_eq!(raid_kinds(&sim, target), [UnitKind::Warrior]);
 
     sim.game.turn += 1;
     npc::on_round(&sim.rules, &mut sim.game);
-    assert_eq!(raid_kinds(&sim, target), ["warrior", "warrior"]);
+    assert_eq!(raid_kinds(&sim, target), [UnitKind::Warrior, UnitKind::Warrior]);
     sim.game.turn += 3;
     npc::on_round(&sim.rules, &mut sim.game);
-    assert_eq!(raid_kinds(&sim, target), ["warrior", "warrior", "slinger"]);
+    assert_eq!(raid_kinds(&sim, target), [UnitKind::Warrior, UnitKind::Warrior, UnitKind::Slinger]);
 }
 
 #[test]
@@ -1004,10 +1005,10 @@ fn reported_mounted_raid_uses_skirmishers_after_machinery_unlocks() {
     assert_eq!(
         raid_kinds(&sim, target),
         [
-            "barbarian_horseman",
-            "barbarian_horseman",
-            "barbarian_horseman",
-            "barbarian_horse_archer",
+            UnitKind::BarbarianHorseman,
+            UnitKind::BarbarianHorseman,
+            UnitKind::BarbarianHorseman,
+            UnitKind::BarbarianHorseArcher,
         ]
     );
     assert_eq!(sim.game.rng, rng);
@@ -1024,11 +1025,11 @@ fn reported_mounted_raid_uses_skirmishers_after_machinery_unlocks() {
     assert_eq!(
         raid_kinds(&sim, target),
         [
-            "barbarian_horseman",
-            "barbarian_horseman",
-            "barbarian_horseman",
-            "barbarian_horse_archer",
-            "skirmisher",
+            UnitKind::BarbarianHorseman,
+            UnitKind::BarbarianHorseman,
+            UnitKind::BarbarianHorseman,
+            UnitKind::BarbarianHorseArcher,
+            UnitKind::Skirmisher,
         ]
     );
     assert_eq!(sim.game.rng, rng);
@@ -1039,7 +1040,7 @@ fn mounted_raid_keeps_mobile_ranged_class_without_a_horse_archer() {
     let (mut sim, target) = reported_raid(CampKind::Horse, GameDifficulty::Prince, 0);
     Arc::make_mut(&mut sim.rules)
         .units
-        .remove("barbarian_horse_archer");
+        .remove(UnitKind::BarbarianHorseArcher);
     sim.game
         .players
         .get_mut(PlayerId(0))
@@ -1052,7 +1053,7 @@ fn mounted_raid_keeps_mobile_ranged_class_without_a_horse_archer() {
     }
     assert_eq!(
         raid_kinds(&sim, target),
-        ["barbarian_horseman", "barbarian_horseman", "skirmisher"]
+        [UnitKind::BarbarianHorseman, UnitKind::BarbarianHorseman, UnitKind::Skirmisher]
     );
 }
 
@@ -1069,7 +1070,7 @@ fn mounted_wave_uses_generated_raiders_and_progresses_as_majors_research() {
     sim.game.board.get_mut(PlotId(102)).unwrap().resource = Some(ResourceKind::Horses);
     npc::place_camp(&mut sim.game, home).unwrap();
 
-    for kind in ["barbarian_horseman", "barbarian_horse_archer"] {
+    for kind in [UnitKind::BarbarianHorseman, UnitKind::BarbarianHorseArcher] {
         let item = Production::Unit(kind.into());
         assert!(c6_sim::query::can_produce(&sim.rules, &sim.game, city, &item).is_err());
         assert!(c6_sim::query::can_purchase(&sim.rules, &sim.game, city, &item, false).is_err());
@@ -1090,10 +1091,10 @@ fn mounted_wave_uses_generated_raiders_and_progresses_as_majors_research() {
     let mut replay = Simulator::from_snapshot_json(sim.rules.clone(), &snapshot).unwrap();
     let mut rng = sim.game.rng.clone();
     for (index, expected) in [
-        "barbarian_horse_archer",
-        "barbarian_horseman",
-        "barbarian_horse_archer",
-        "horseman",
+        UnitKind::BarbarianHorseArcher,
+        UnitKind::BarbarianHorseman,
+        UnitKind::BarbarianHorseArcher,
+        UnitKind::Horseman,
     ]
     .into_iter()
     .enumerate()
@@ -1159,7 +1160,7 @@ fn sumerian_dispersal_uses_the_identical_village_pool_and_clears_once() {
     barbarian(&mut sim.game);
     let from = PlotId(100);
     let target = sim.game.board.neighbors(from)[0];
-    let unit = unit(&mut sim.game, actor, "scout", from);
+    let unit = unit(&mut sim.game, actor, UnitKind::Scout, from);
     let distant = PlotId(310);
     npc::place_camp(&mut sim.game, target).unwrap();
     npc::place_camp(&mut sim.game, distant).unwrap();
@@ -1214,7 +1215,7 @@ fn barbarian_auto_razes_nonoriginal_even_if_it_is_the_current_seat() {
     assert!(!c6_sim::capital::is_protected(&sim.game, target));
     let barb = barbarian(&mut sim.game);
     let from = sim.game.board.neighbors(PlotId(110))[0];
-    let attacker = unit(&mut sim.game, barb, "warrior", from);
+    let attacker = unit(&mut sim.game, barb, UnitKind::Warrior, from);
     sim.game.cities.get_mut(target).unwrap().hp = 1;
     sim.game.active_player = barb;
     refresh_visibility(&sim.rules, &mut sim.game);
@@ -1242,7 +1243,7 @@ fn naval_barbarian_auto_raze_leaves_the_ship_on_water() {
     let barb = barbarian(&mut sim.game);
     let water = sim.game.board.neighbors(target_plot)[0];
     sim.game.board.get_mut(water).unwrap().terrain = Terrain::Coast;
-    let attacker = unit(&mut sim.game, barb, "galley", water);
+    let attacker = unit(&mut sim.game, barb, UnitKind::Galley, water);
     sim.game.cities.get_mut(target).unwrap().hp = 1;
     sim.game.active_player = barb;
     refresh_visibility(&sim.rules, &mut sim.game);
@@ -1393,7 +1394,7 @@ fn early_village_pool_filters_unavailable_effects_and_credits_named_boosts() {
     sim.game.systems.environment.speed_percent = 200;
     let actor = PlayerId(0);
     let plot = PlotId(100);
-    let warrior = unit(&mut sim.game, actor, "warrior", plot);
+    let warrior = unit(&mut sim.game, actor, UnitKind::Warrior, plot);
     let mut saw_gold = false;
     let mut saw_eureka = false;
     for seed in 0..64 {
@@ -1418,7 +1419,7 @@ fn early_village_pool_filters_unavailable_effects_and_credits_named_boosts() {
             | Reward::StrategicResources => {
                 panic!("reward is unavailable to this visitor");
             }
-            Reward::Unit { kind, .. } => assert_ne!(kind, "trader"),
+            Reward::Unit { kind, .. } => assert_ne!(kind, UnitKind::Trader),
             _ => {}
         }
     }
@@ -1438,7 +1439,7 @@ fn anarchy_sumerian_camp_clear_runs_reward_rng_and_callbacks_with_zero_gold() {
     barbarian(&mut sim.game);
     let from = PlotId(100);
     let target = sim.game.board.neighbors(from)[0];
-    let u = unit(&mut sim.game, actor, "scout", from);
+    let u = unit(&mut sim.game, actor, UnitKind::Scout, from);
     npc::place_camp(&mut sim.game, target).unwrap();
     refresh_visibility(&sim.rules, &mut sim.game);
     let mut control = Simulator {
@@ -1483,9 +1484,9 @@ fn barbarian_captive_keeps_its_tribe_after_outpost_removal_and_can_be_rescued() 
     let home = PlotId(60);
     let capture_plot = PlotId(100);
     let from = sim.game.board.neighbors(capture_plot)[0];
-    let raider = unit(&mut sim.game, barbarian, "warrior", from);
-    unit(&mut sim.game, major, "builder", capture_plot);
-    let rescuer = unit(&mut sim.game, major, "warrior", PlotId(350));
+    let raider = unit(&mut sim.game, barbarian, UnitKind::Warrior, from);
+    unit(&mut sim.game, major, UnitKind::Builder, capture_plot);
+    let rescuer = unit(&mut sim.game, major, UnitKind::Warrior, PlotId(350));
     npc::place_camp(&mut sim.game, home).unwrap();
     sim.game.systems.npc.units.insert(
         raider,
@@ -1508,7 +1509,7 @@ fn barbarian_captive_keeps_its_tribe_after_outpost_removal_and_can_be_rescued() 
     let captor = sim.game.units.get(raider).unwrap();
     assert_eq!(captor.movement, c6_sim::MovementPoints::from_whole(2));
     assert_eq!(captor.attacks_remaining, 1);
-    let captive = captured_unit_at(&sim, barbarian, "builder", capture_plot);
+    let captive = captured_unit_at(&sim, barbarian, UnitKind::Builder, capture_plot);
     let builder = sim.game.units.get(captive).unwrap();
     assert_eq!(builder.owner, barbarian);
     assert_eq!(builder.plot, capture_plot);
@@ -1569,12 +1570,12 @@ fn barbarian_captive_keeps_its_tribe_after_outpost_removal_and_can_be_rescued() 
         })),
     )
     .unwrap();
-    let rescued = captured_unit_at(&sim, major, "builder", capture_plot);
+    let rescued = captured_unit_at(&sim, major, UnitKind::Builder, capture_plot);
     assert!(!sim.game.systems.npc.captives.contains_key(&captive));
     assert!(!sim.game.systems.npc.captives.contains_key(&rescued));
 }
 
-fn captured_unit_at(sim: &Simulator, owner: PlayerId, kind: &str, plot: PlotId) -> UnitId {
+fn captured_unit_at(sim: &Simulator, owner: PlayerId, kind: UnitKind, plot: PlotId) -> UnitId {
     sim.game
         .units
         .iter()
@@ -1604,7 +1605,7 @@ fn barbarian_settler_capture_creates_no_escort_or_outpost_route() {
         major,
         Command::SetProduction {
             city,
-            production: Production::Unit("warrior".into()),
+            production: Production::Unit(UnitKind::Warrior.into()),
         },
     )
     .unwrap();
@@ -1613,11 +1614,11 @@ fn barbarian_settler_capture_creates_no_escort_or_outpost_route() {
     let capture = PlotId(100);
     let home = PlotId(108);
     let nearer = PlotId(96);
-    let raider = unit(&mut sim.game, barbarians, "warrior", PlotId(101));
-    let captive = unit(&mut sim.game, major, "settler", capture);
+    let raider = unit(&mut sim.game, barbarians, UnitKind::Warrior, PlotId(101));
+    let captive = unit(&mut sim.game, major, UnitKind::Settler, capture);
     for camp in [home, nearer] {
         npc::place_camp(&mut sim.game, camp).unwrap();
-        let guardian = unit(&mut sim.game, barbarians, "spearman", camp);
+        let guardian = unit(&mut sim.game, barbarians, UnitKind::Spearman, camp);
         sim.game.systems.npc.units.insert(
             guardian,
             npc::CampUnit {
@@ -1643,9 +1644,9 @@ fn barbarian_settler_capture_creates_no_escort_or_outpost_route() {
         })),
     )
     .unwrap();
-    let captive = captured_unit_at(&sim, barbarians, "settler", capture);
+    let captive = captured_unit_at(&sim, barbarians, UnitKind::Settler, capture);
     let settler = sim.game.units.get(captive).unwrap();
-    assert_eq!(settler.kind, "settler");
+    assert_eq!(settler.kind, UnitKind::Settler);
     assert_eq!(settler.owner, barbarians);
     assert_eq!(settler.plot, capture);
     assert!(settler.movement.is_empty());
@@ -1679,9 +1680,9 @@ fn barbarian_captive_safety_uses_the_saved_activation_influence_and_checked_step
     let barbarians = barbarian(&mut sim.game);
     c6_sim::district_pricing::refresh(&sim.rules, &mut sim.game, barbarians);
     let capture = PlotId(100);
-    let archer = unit(&mut sim.game, major, "archer", PlotId(99));
-    let raider = unit(&mut sim.game, barbarians, "warrior", PlotId(101));
-    let captive = unit(&mut sim.game, major, "builder", capture);
+    let archer = unit(&mut sim.game, major, UnitKind::Archer, PlotId(99));
+    let raider = unit(&mut sim.game, barbarians, UnitKind::Warrior, PlotId(101));
+    let captive = unit(&mut sim.game, major, UnitKind::Builder, capture);
     sim.game.units.get_mut(archer).unwrap().movement = c6_sim::MovementPoints::ZERO;
     sim.game.active_player = barbarians;
     refresh_visibility(&sim.rules, &mut sim.game);
@@ -1693,7 +1694,7 @@ fn barbarian_captive_safety_uses_the_saved_activation_influence_and_checked_step
         })),
     )
     .unwrap();
-    let captive = captured_unit_at(&sim, barbarians, "builder", capture);
+    let captive = captured_unit_at(&sim, barbarians, UnitKind::Builder, capture);
     next_barbarian_activation(&mut sim, barbarians);
     assert_eq!(sim.game.units.get(captive).unwrap().plot, capture);
     assert!(sim.game.systems.npc.captive_influence[&capture] > 0);
@@ -1738,7 +1739,7 @@ fn barbarian_captive_safety_prefers_spending_movement_and_avoids_fallout() {
     let origin = PlotId(100);
     let flat = PlotId(124);
     let hill = PlotId(101);
-    let captive = unit(&mut sim.game, barbarians, "settler", origin);
+    let captive = unit(&mut sim.game, barbarians, UnitKind::Settler, origin);
     let movement = c6_sim::MovementPoints::from_whole(2);
     let state = sim.game.units.get_mut(captive).unwrap();
     state.movement = movement;

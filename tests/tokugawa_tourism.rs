@@ -45,7 +45,7 @@ fn fixture() -> (Ruleset, Game, [CityId; 3]) {
             population: 3,
             territory: [plot].into(),
             loyalty: 100,
-            production: Some(Production::Unit("scout".into())),
+            production: Some(Production::Unit(UnitKind::Scout.into())),
             ..Default::default()
         });
         let p = g.players.get_mut(actor).unwrap();
@@ -105,7 +105,7 @@ fn route(
 ) -> TradeRouteId {
     let trader = g.units.insert(Unit {
         owner,
-        kind: "trader".into(),
+        kind: UnitKind::Trader,
         plot: g.cities.get(origin).unwrap().plot,
         hp: 100,
         movement: MovementPoints::from_whole(2),
@@ -310,7 +310,7 @@ fn concert_and_magnificence_callback_bursts_keep_explicit_pressure() {
     g.world.wonders.insert(WonderKind::Oracle, b);
     let unit = g.units.insert(Unit {
         owner: PlayerId(0),
-        kind: "rock_band".into(),
+        kind: UnitKind::RockBand,
         plot: venue,
         hp: 100,
         movement: c6_sim::MovementPoints::from_whole(4),

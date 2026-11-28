@@ -1,5 +1,6 @@
 //! Borrowed eligibility facts. Observed facts never consult hidden defenses or inventory.
 use super::*;
+use crate::model::UnitKind;
 
 enum Facts<'a> {
     Truth(&'a Game),
@@ -101,7 +102,7 @@ impl<'a> Assessment<'a> {
             return false;
         }
         !game.units.ids_for_owner_in_slot_order(self.actor).any(|id| {
-            game.units.get(id).is_some_and(|unit| unit.kind == "spy" && unit.hp > 0)
+            game.units.get(id).is_some_and(|unit| unit.kind == UnitKind::Spy && unit.hp > 0)
                 && game.systems.espionage.spies.get(&id).is_some_and(|spy| {
                     matches!(spy.status, MissionState::Active { city, district, mission: Mission::Counterspy, .. }
                         if target_plot(game, city, district) == Some(plot))

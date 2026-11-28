@@ -1,4 +1,5 @@
 use c6_sim::research::{membership::CivicId, membership::TechnologyId};
+use c6_sim::model::UnitKind;
 use c6_sim::{
     Command, MovementPoints, Simulator,
     content::stock_ruleset,
@@ -61,7 +62,7 @@ fn fixture() -> (Simulator, UnitId) {
         .insert(CivicId::EarlyEmpire);
     let unit = game.units.insert(Unit {
         owner: ACTOR,
-        kind: "warrior".into(),
+        kind: UnitKind::Warrior,
         plot: FROM,
         hp: 100,
         movement: MovementPoints::from_whole(2),
@@ -84,10 +85,10 @@ fn command(unit: UnitId) -> Command {
     Command::MoveUnit { unit, to: TO }
 }
 
-fn add_friendly_unit(sim: &mut Simulator, kind: &str, plot: PlotId) -> UnitId {
+fn add_friendly_unit(sim: &mut Simulator, kind: UnitKind, plot: PlotId) -> UnitId {
     let unit = sim.game.units.insert(Unit {
         owner: ACTOR,
-        kind: kind.into(),
+        kind,
         plot,
         hp: 100,
         movement: MovementPoints::from_whole(2),
@@ -100,7 +101,7 @@ fn add_friendly_unit(sim: &mut Simulator, kind: &str, plot: PlotId) -> UnitId {
 
 fn city_with_only_center_deployment() -> (Simulator, CityId) {
     let (mut sim, settler) = fixture();
-    sim.game.units.get_mut(settler).unwrap().kind = "settler".into();
+    sim.game.units.get_mut(settler).unwrap().kind = UnitKind::Settler;
     sim.execute(
         ACTOR,
         Command::FoundCity {
@@ -116,19 +117,21 @@ fn city_with_only_center_deployment() -> (Simulator, CityId) {
     for neighbor in sim.game.board.neighbors(FROM) {
         sim.game.board.get_mut(neighbor).unwrap().terrain = Terrain::Mountain;
     }
-    add_friendly_unit(&mut sim, "warrior", FROM);
+    add_friendly_unit(&mut sim, UnitKind::Warrior, FROM);
     (sim, city)
 }
 
 #[test]
 fn friendly_combat_support_and_civilian_share_a_tile() {
-    for (moving_kind, resident_kind) in [("battering_ram", "builder"), ("builder", "battering_ram")]
-    {
+    for (moving_kind, resident_kind) in [
+        (UnitKind::BatteringRam, UnitKind::Builder),
+        (UnitKind::Builder, UnitKind::BatteringRam),
+    ] {
         let (mut sim, moving) = fixture();
         sim.game.board.get_mut(TO).unwrap().owner = Some(ACTOR);
         sim.game.units.get_mut(moving).unwrap().kind = moving_kind.into();
         let resident = add_friendly_unit(&mut sim, resident_kind, TO);
-        let military = add_friendly_unit(&mut sim, "warrior", TO);
+        let military = add_friendly_unit(&mut sim, UnitKind::Warrior, TO);
         visibility::refresh_visibility(&sim.rules, &mut sim.game);
 
         let step = command(moving);
@@ -141,7 +144,7 @@ fn friendly_combat_support_and_civilian_share_a_tile() {
             assert_eq!(sim.game.units.get(member).unwrap().plot, TO);
         }
 
-        let duplicate = add_friendly_unit(&mut sim, "siege_tower", FROM);
+        let duplicate = add_friendly_unit(&mut sim, UnitKind::SiegeTower, FROM);
         let blocked = command(duplicate);
         assert!(!sim.player_view().unwrap().allows(&blocked).unwrap());
         let before = sim.snapshot_json().unwrap();
@@ -153,7 +156,7 @@ fn friendly_combat_support_and_civilian_share_a_tile() {
 #[test]
 fn naturalist_purchase_choices_use_the_city_center_beside_support() {
     let (mut sim, city) = city_with_only_center_deployment();
-    add_friendly_unit(&mut sim, "battering_ram", FROM);
+    add_friendly_unit(&mut sim, UnitKind::BatteringRam, FROM);
     let player = sim.game.players.get_mut(ACTOR).unwrap();
     player.civics.insert(CivicId::Conservation);
     player.faith = 100_000.into();
@@ -165,7 +168,7 @@ fn naturalist_purchase_choices_use_the_city_center_beside_support() {
     assert!(sim.player_view().unwrap().allows(&buy).unwrap());
     sim.execute(ACTOR, buy).unwrap();
     assert!(sim.game.units.iter().any(|(_, unit)| {
-        unit.owner == ACTOR && unit.kind == "naturalist" && unit.plot == FROM
+        unit.owner == ACTOR && unit.kind == UnitKind::Naturalist && unit.plot == FROM
     }));
 }
 

@@ -53,7 +53,7 @@ pub fn compile(rules: &Ruleset) -> Vec<UnitProductionRule> {
             if let ordinary_content::InfrastructureEffect::SettlerProduction(percent) = effect {
                 out.push(rule(
                     Source::Building(building.key.into()),
-                    UnitSelector::Key("settler".into()),
+                    UnitSelector::Key(UnitKind::Settler),
                     *percent,
                     City,
                 ));
@@ -84,7 +84,7 @@ pub fn compile(rules: &Ruleset) -> Vec<UnitProductionRule> {
                 }
                 Ability::Rule(Trait::WorkshopWorld) => Some(rule(
                     source.clone(),
-                    UnitSelector::Key("military_engineer".into()),
+                    UnitSelector::Key(UnitKind::MilitaryEngineer),
                     100,
                     Empire,
                 )),
@@ -109,7 +109,7 @@ pub fn compile(rules: &Ruleset) -> Vec<UnitProductionRule> {
     out.push(rule(
         Source::District(DistrictKind::Cothon),
         UnitSelector::Any(vec![
-            UnitSelector::Key("settler".into()),
+            UnitSelector::Key(UnitKind::Settler),
             UnitSelector::Domain(Domain::Sea),
         ]),
         50,
@@ -137,15 +137,14 @@ pub fn compile(rules: &Ruleset) -> Vec<UnitProductionRule> {
         Fact::IbrahimEstablished,
         UnitSelector::ExceptKeys(
             [
-                "builder",
-                "settler",
-                "trader",
-                "missionary",
-                "apostle",
-                "inquisitor",
-                "guru",
+                UnitKind::Builder,
+                UnitKind::Settler,
+                UnitKind::Trader,
+                UnitKind::Missionary,
+                UnitKind::Apostle,
+                UnitKind::Inquisitor,
+                UnitKind::Guru,
             ]
-            .map(Into::into)
             .to_vec(),
         ),
         20,

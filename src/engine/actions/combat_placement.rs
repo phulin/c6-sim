@@ -56,7 +56,7 @@ pub(super) fn may_place(
     // Ordinary attack formations and standalone Great People use the main
     // layer. Team-only stock units such as Spies reside on separate layers.
     debug_assert_eq!(
-        rules.stock_unit_location_layer(&unit.kind),
+        rules.stock_unit_location_layer(unit.kind),
         Some(StockUnitLocationLayer::Main)
     );
     let foreign = game

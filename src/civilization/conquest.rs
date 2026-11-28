@@ -22,7 +22,7 @@ pub(crate) fn on_military_city_capture(
     let Some(player) = game.players.get(unit.owner) else {
         return;
     };
-    let Some(def) = rules.units.get(unit.kind.as_str()) else {
+    let Some(def) = rules.units.get(unit.kind) else {
         return;
     };
     if unit.hp <= 0

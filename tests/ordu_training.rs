@@ -164,7 +164,7 @@ fn build(sim: &mut Simulator, city: CityId, item: Production) {
         &mut vec![]
     ));
 }
-fn train(sim: &mut Simulator, city: CityId, kind: &str, purchase: bool) -> UnitId {
+fn train(sim: &mut Simulator, city: CityId, kind: UnitKind, purchase: bool) -> UnitId {
     let old: std::collections::BTreeSet<_> = sim.game.units.ids().collect();
     if purchase {
         sim.execute(
@@ -256,11 +256,11 @@ fn constructed_ordu_inherits_stable_and_gates_replacement() {
 fn production_and_purchase_record_permanent_instruction_on_cavalry_only() {
     for purchased in [false, true] {
         for (kind, bonus, xp) in [
-            ("horseman", 1, 25),
-            ("heavy_chariot", 1, 25),
-            ("keshig", 1, 25),
-            ("catapult", 0, 25),
-            ("archer", 0, 0),
+            (UnitKind::Horseman, 1, 25),
+            (UnitKind::HeavyChariot, 1, 25),
+            (UnitKind::Keshig, 1, 25),
+            (UnitKind::Catapult, 0, 25),
+            (UnitKind::Archer, 0, 0),
         ] {
             let (mut sim, city, _) = fixture();
             sim.game
@@ -287,7 +287,7 @@ fn production_and_purchase_record_permanent_instruction_on_cavalry_only() {
             );
             // This fixture deploys onto flat Grassland. Conditional chariot
             // readiness adds to the initial budget, not permanent Ordu stats.
-            let start_bonus = i32::from(kind == "heavy_chariot");
+            let start_bonus = i32::from(kind == UnitKind::HeavyChariot);
             let initial = movement(&sim, id).with_whole_bonus(start_bonus);
             let remaining = if purchased {
                 c6_sim::MovementPoints::ZERO
@@ -302,7 +302,7 @@ fn production_and_purchase_record_permanent_instruction_on_cavalry_only() {
 #[test]
 fn ordu_pillage_distinguishes_new_movement_and_experience_instruction() {
     let (mut sim, city, district) = fixture();
-    let id = train(&mut sim, city, "horseman", false);
+    let id = train(&mut sim, city, UnitKind::Horseman, false);
     let allowance = movement(&sim, id);
     for (district_pillaged, building_pillaged, construction, xp) in [
         (true, false, ConstructionStatus::Complete, 25),
@@ -315,11 +315,11 @@ fn ordu_pillage_distinguishes_new_movement_and_experience_instruction() {
         d.buildings
             .set_pillaged(BuildingKind::Ordu, building_pillaged);
         assert_eq!(
-            tactics::training_movement_bonus(&sim.rules, &sim.game, city, "horseman"),
+            tactics::training_movement_bonus(&sim.rules, &sim.game, city, UnitKind::Horseman),
             0
         );
         assert_eq!(
-            tactics::training_experience_percent(&sim.rules, &sim.game, city, "horseman"),
+            tactics::training_experience_percent(&sim.rules, &sim.game, city, UnitKind::Horseman),
             xp
         );
         assert_eq!(movement(&sim, id), allowance);
@@ -337,7 +337,7 @@ fn ordu_pillage_distinguishes_new_movement_and_experience_instruction() {
             .is_unpillaged(BuildingKind::Stable)
     );
     assert_eq!(
-        tactics::training_movement_bonus(&sim.rules, &sim.game, city, "horseman"),
+        tactics::training_movement_bonus(&sim.rules, &sim.game, city, UnitKind::Horseman),
         0
     );
     assert_eq!(movement(&sim, id), allowance);
@@ -353,7 +353,7 @@ fn free_grants_do_not_receive_city_instruction() {
         WonderKind::Oracle,
         c6_sim::rules::WonderDef {
             grants: vec![c6_sim::ordinary_content::WonderGrant::Unit(
-                "horseman".into(),
+                UnitKind::Horseman,
                 1,
             )],
             ..Default::default()
@@ -380,7 +380,7 @@ fn free_grants_do_not_receive_city_instruction() {
         .game
         .units
         .iter()
-        .find(|(_, u)| u.kind == "horseman")
+        .find(|(_, u)| u.kind == UnitKind::Horseman)
         .unwrap();
     assert_eq!(
         (u.training_movement_bonus(), u.training_experience_bonus()),
@@ -398,7 +398,7 @@ fn instruction_is_not_retroactive_and_formation_inherits_consumed_gift() {
         .unwrap()
         .buildings
         .set_pillaged(BuildingKind::Ordu, true);
-    let first = train(&mut sim, city, "horseman", false);
+    let first = train(&mut sim, city, UnitKind::Horseman, false);
     assert_eq!(
         sim.game.units.get(first).unwrap().training_movement_bonus(),
         0
@@ -413,7 +413,7 @@ fn instruction_is_not_retroactive_and_formation_inherits_consumed_gift() {
         sim.game.units.get(first).unwrap().training_movement_bonus(),
         0
     );
-    let second = train(&mut sim, city, "horseman", true);
+    let second = train(&mut sim, city, UnitKind::Horseman, true);
     let plot = sim.game.cities.get(city).unwrap().plot;
     sim.game.units.get_mut(first).unwrap().plot = plot;
     sim.game.units.get_mut(second).unwrap().plot = sim.game.board.neighbors(plot)[0];

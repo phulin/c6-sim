@@ -881,7 +881,7 @@ fn combat_war_weariness_changes_city_amenities_and_happiness_until_decay() {
     for plot in [from, battle] {
         game.players.get_mut(a).unwrap().visible.insert(plot);
     }
-    let mut insert_unit = |owner, kind: &str, plot| {
+    let mut insert_unit = |owner, kind: UnitKind, plot| {
         let id = game.units.insert(Unit {
             owner,
             kind: kind.into(),
@@ -894,8 +894,8 @@ fn combat_war_weariness_changes_city_amenities_and_happiness_until_decay() {
         game.players.get_mut(owner).unwrap().units.push(id);
         id
     };
-    let attacker = insert_unit(a, "archer", from);
-    let defender = insert_unit(b, "warrior", battle);
+    let attacker = insert_unit(a, UnitKind::Archer, from);
+    let defender = insert_unit(b, UnitKind::Warrior, battle);
     act(
         &rules,
         &mut game,
@@ -1108,11 +1108,11 @@ fn border_plot(game: &mut Game, at: u32, owner: Option<PlayerId>, terrain: Terra
     tile.terrain = terrain;
 }
 
-fn border_unit(game: &mut Game, owner: PlayerId, at: u32, kind: &str) -> UnitId {
+fn border_unit(game: &mut Game, owner: PlayerId, at: u32, kind: UnitKind) -> UnitId {
     let id = game.units.insert(Unit {
         owner,
         plot: PlotId(at),
-        kind: kind.into(),
+        kind,
         hp: 100,
         movement: c6_sim::MovementPoints::from_quarters(5),
         attacks_remaining: 1,
@@ -1176,12 +1176,12 @@ fn war_declaration_relocates_surface_units_and_recalls_active_trade() {
     border_plot(&mut game, 18, Some(attacker), Terrain::Grassland);
     let origin = city(&mut game, attacker, PlotId(18), 2);
     let destination = city(&mut game, defender, PlotId(10), 2);
-    let warrior = border_unit(&mut game, attacker, 8, "warrior");
-    let missionary = border_unit(&mut game, attacker, 11, "missionary");
-    let spy = border_unit(&mut game, attacker, 10, "spy");
-    let defender_unit = border_unit(&mut game, defender, 17, "warrior");
-    let idle_trader = border_unit(&mut game, attacker, 11, "trader");
-    let trader = border_unit(&mut game, attacker, 9, "trader");
+    let warrior = border_unit(&mut game, attacker, 8, UnitKind::Warrior);
+    let missionary = border_unit(&mut game, attacker, 11, UnitKind::Missionary);
+    let spy = border_unit(&mut game, attacker, 10, UnitKind::Spy);
+    let defender_unit = border_unit(&mut game, defender, 17, UnitKind::Warrior);
+    let idle_trader = border_unit(&mut game, attacker, 11, UnitKind::Trader);
+    let trader = border_unit(&mut game, attacker, 9, UnitKind::Trader);
     let route = game.trade_routes.insert(trade::TradeRoute {
         owner: attacker,
         origin,
@@ -1267,7 +1267,7 @@ fn war_declaration_reports_a_blocked_landing_before_and_after_early_empire() {
         border_plot(&mut game, plot, Some(defender), Terrain::Coast);
     }
     border_plot(&mut game, 15, None, Terrain::Grassland);
-    let galley = border_unit(&mut game, attacker, 8, "galley");
+    let galley = border_unit(&mut game, attacker, 8, UnitKind::Galley);
     let declaration = Command::DeclareWar {
         target: defender,
         casus_belli: CasusBelli::Surprise,
@@ -1336,7 +1336,7 @@ fn stock_war_expulsion_prefers_a_revealed_same_area_landing() {
     border_plot(&mut game, 22, Some(defender), Terrain::Grassland);
     border_plot(&mut game, 23, None, Terrain::Coast);
     border_plot(&mut game, 31, Some(defender), Terrain::Grassland);
-    let horseman = border_unit(&mut game, attacker, 22, "horseman");
+    let horseman = border_unit(&mut game, attacker, 22, UnitKind::Horseman);
     let prepared = game.units.get_mut(horseman).unwrap();
     prepared.movement = c6_sim::MovementPoints::from_whole(3);
     prepared.movement_start = Some(c6_sim::MovementPoints::from_whole(4));
@@ -1390,7 +1390,7 @@ fn stock_war_naval_expulsion_prefers_open_sea_over_a_nearer_lake() {
     }
     border_plot(&mut game, 37, Some(defender), Terrain::Coast);
     border_plot(&mut game, 52, None, Terrain::Coast);
-    let galley = border_unit(&mut game, attacker, 35, "galley");
+    let galley = border_unit(&mut game, attacker, 35, UnitKind::Galley);
     let declaration = Command::DeclareWar {
         target: defender,
         casus_belli: CasusBelli::Surprise,
@@ -1423,7 +1423,7 @@ fn stock_war_naval_expulsion_uses_native_ring_order_for_lake_fallback() {
     city(&mut game, defender, PlotId(22), 1);
     border_plot(&mut game, 12, None, Terrain::Coast);
     border_plot(&mut game, 31, None, Terrain::Coast);
-    let galley = border_unit(&mut game, attacker, 22, "galley");
+    let galley = border_unit(&mut game, attacker, 22, UnitKind::Galley);
     game.players
         .get_mut(attacker)
         .unwrap()
@@ -1454,8 +1454,8 @@ fn stock_war_expulsion_reveals_a_landing_for_the_next_owner_slot() {
     for plot in [first_landing, second_landing] {
         border_plot(&mut game, plot, None, Terrain::Grassland);
     }
-    let first = border_unit(&mut game, attacker, first_origin, "warrior");
-    let second = border_unit(&mut game, attacker, second_origin, "warrior");
+    let first = border_unit(&mut game, attacker, first_origin, UnitKind::Warrior);
+    let second = border_unit(&mut game, attacker, second_origin, UnitKind::Warrior);
     let (first_landing, second_landing) = (PlotId(first_landing), PlotId(second_landing));
     game.board.get_mut(second_landing).unwrap().resource = Some(ResourceKind::Iron);
     c6_sim::visibility::refresh_visibility(&rules, &mut game);
@@ -1491,9 +1491,9 @@ fn stock_war_expulsion_keeps_partial_escort_placement_and_the_link() {
     let (attacker, defender) = (PlayerId(0), PlayerId(1));
     border_plot(&mut game, 11, None, Terrain::Grassland);
     border_plot(&mut game, 12, Some(defender), Terrain::Grassland);
-    let warrior = border_unit(&mut game, attacker, 12, "warrior");
-    let builder = border_unit(&mut game, attacker, 12, "builder");
-    border_unit(&mut game, attacker, 11, "warrior");
+    let warrior = border_unit(&mut game, attacker, 12, UnitKind::Warrior);
+    let builder = border_unit(&mut game, attacker, 12, UnitKind::Builder);
+    border_unit(&mut game, attacker, 11, UnitKind::Warrior);
     tactics::apply(
         &rules,
         &mut game,
@@ -1546,8 +1546,8 @@ fn stock_war_expulsion_resets_fortification_for_an_escort_member_already_at_the_
     let (attacker, defender) = (PlayerId(0), PlayerId(1));
     border_plot(&mut game, 11, None, Terrain::Grassland);
     border_plot(&mut game, 12, Some(defender), Terrain::Grassland);
-    let warrior = border_unit(&mut game, attacker, 12, "warrior");
-    let builder = border_unit(&mut game, attacker, 12, "builder");
+    let warrior = border_unit(&mut game, attacker, 12, UnitKind::Warrior);
+    let builder = border_unit(&mut game, attacker, 12, UnitKind::Builder);
     tactics::apply(
         &rules,
         &mut game,
@@ -1603,7 +1603,7 @@ fn stock_war_expulsion_applies_landing_improvement_fortification() {
     let origin = PlotId(12);
     border_plot(&mut game, landing.0, None, Terrain::Grassland);
     border_plot(&mut game, origin.0, Some(defender), Terrain::Grassland);
-    let warrior = border_unit(&mut game, attacker, origin.0, "warrior");
+    let warrior = border_unit(&mut game, attacker, origin.0, UnitKind::Warrior);
     game.units.get_mut(warrior).unwrap().fortified_turns = 1;
     game.players
         .get_mut(attacker)
@@ -1765,10 +1765,10 @@ fn stock_team_war_relocates_between_pair_updates() {
     ] {
         border_plot(&mut game, plot, owner, Terrain::Grassland);
     }
-    let outgoing = border_unit(&mut game, source_mate, 10, "warrior");
+    let outgoing = border_unit(&mut game, source_mate, 10, UnitKind::Warrior);
     // This unit takes the first unit's vacated plot before the next war pair.
-    let returning = border_unit(&mut game, target_mate, 19, "warrior");
-    let incoming = border_unit(&mut game, target_mate, 34, "warrior");
+    let returning = border_unit(&mut game, target_mate, 19, UnitKind::Warrior);
+    let incoming = border_unit(&mut game, target_mate, 34, UnitKind::Warrior);
     for (player, plots) in [
         (source_mate, [10, 11, 12].as_slice()),
         (target_mate, &[10, 19, 34, 35]),
@@ -2131,8 +2131,8 @@ fn accepted_joint_war_expels_only_newly_declaring_partners() {
     for plot in [15, 17] {
         border_plot(&mut game, plot, None, Terrain::Grassland);
     }
-    let first_unit = border_unit(&mut game, first, 8, "warrior");
-    let second_unit = border_unit(&mut game, second, 9, "warrior");
+    let first_unit = border_unit(&mut game, first, 8, UnitKind::Warrior);
+    let second_unit = border_unit(&mut game, second, 9, UnitKind::Warrior);
     for partner in [first, second] {
         let player = game.players.get_mut(partner).unwrap();
         player.civics.insert(CivicId::ForeignTrade);
@@ -2276,9 +2276,14 @@ fn early_empire_completion_enforces_the_researchers_borders_before_the_next_deci
         tile.original_vegetation = OriginalVegetation::Absent;
         tile.hills = false;
     }
-    let warrior = border_unit(&mut sim.game, visitor, inside.0, "warrior");
-    let missionary = border_unit(&mut sim.game, visitor, religious_plot.0, "missionary");
-    let invader = border_unit(&mut sim.game, enemy, enemy_plot.0, "warrior");
+    let warrior = border_unit(&mut sim.game, visitor, inside.0, UnitKind::Warrior);
+    let missionary = border_unit(
+        &mut sim.game,
+        visitor,
+        religious_plot.0,
+        UnitKind::Missionary,
+    );
+    let invader = border_unit(&mut sim.game, enemy, enemy_plot.0, UnitKind::Warrior);
     sim.game.diplomacy.relation_mut(owner, enemy).at_war = true;
     let player = sim.game.players.get_mut(owner).unwrap();
     for civic in [CivicId::CodeOfLaws, CivicId::ForeignTrade] {
@@ -2312,7 +2317,7 @@ fn early_empire_completion_enforces_the_researchers_borders_before_the_next_deci
         },
         EngineCommand::SetProduction {
             city,
-            production: Production::Unit("warrior".into()),
+            production: Production::Unit(UnitKind::Warrior.into()),
         },
     ] {
         sim.execute(owner, command).unwrap();
@@ -2420,9 +2425,9 @@ fn stock_open_borders_expiry_uses_revealed_axial_landings_after_settlement() {
     for at in [0, 15] {
         border_plot(&mut game, at, None, Terrain::Grassland);
     }
-    let unit = border_unit(&mut game, visitor, 8, "warrior");
-    let reverse = border_unit(&mut game, owner, 9, "warrior");
-    let missionary = border_unit(&mut game, visitor, 8, "missionary");
+    let unit = border_unit(&mut game, visitor, 8, UnitKind::Warrior);
+    let reverse = border_unit(&mut game, owner, 9, UnitKind::Warrior);
+    let missionary = border_unit(&mut game, visitor, 8, UnitKind::Missionary);
     game.players.get_mut(visitor).unwrap().discovered = [PlotId(0), PlotId(15)].into();
     accept_border_agreement(
         &rules,
@@ -2469,7 +2474,7 @@ fn stock_open_borders_expiry_defers_until_the_last_directional_grant() {
     let (owner, visitor) = (PlayerId(0), PlayerId(1));
     border_plot(&mut game, 8, Some(owner), Terrain::Grassland);
     border_plot(&mut game, 15, None, Terrain::Grassland);
-    let unit = border_unit(&mut game, visitor, 8, "warrior");
+    let unit = border_unit(&mut game, visitor, 8, UnitKind::Warrior);
     game.players.get_mut(visitor).unwrap().discovered = [PlotId(15)].into();
     accept_border_agreement(
         &rules,
@@ -2542,7 +2547,7 @@ fn stock_open_borders_expiry_defers_until_the_last_directional_grant() {
 
     for (side, at) in [(owner, 17), (visitor, 28)] {
         border_plot(&mut at_war, at, Some(side), Terrain::Grassland);
-        border_unit(&mut at_war, side, at, "settler");
+        border_unit(&mut at_war, side, at, UnitKind::Settler);
     }
     for (_, player) in at_war.players.iter_mut() {
         player.visible.clear();
@@ -2568,7 +2573,7 @@ fn stock_open_borders_expiry_defers_until_the_last_directional_grant() {
     ] {
         border_plot(&mut base, plot, owner, Terrain::Grassland);
     }
-    let unit = border_unit(&mut base, visitor, 8, "warrior");
+    let unit = border_unit(&mut base, visitor, 8, UnitKind::Warrior);
     base.players.get_mut(visitor).unwrap().discovered = [PlotId(0), PlotId(14), PlotId(15)].into();
     for (grantors, expected_plot, expected_expulsions) in [
         ([first_owner, second_owner], PlotId(14), 2),
@@ -2644,10 +2649,10 @@ fn open_borders_expiry_is_directional_with_wrapped_stable_landing_slots() {
     for at in [13, 15, 31] {
         border_plot(&mut game, at, None, Terrain::Grassland);
     }
-    let first = border_unit(&mut game, visitor, 8, "warrior");
-    let second = border_unit(&mut game, visitor, 16, "warrior");
-    let reverse = border_unit(&mut game, owner, 17, "warrior");
-    let missionary = border_unit(&mut game, visitor, 8, "missionary");
+    let first = border_unit(&mut game, visitor, 8, UnitKind::Warrior);
+    let second = border_unit(&mut game, visitor, 16, UnitKind::Warrior);
+    let reverse = border_unit(&mut game, owner, 17, UnitKind::Warrior);
+    let missionary = border_unit(&mut game, visitor, 8, UnitKind::Missionary);
     let prepared = game.units.get_mut(first).unwrap();
     prepared.fortified = true;
     prepared.fortified_turns = 2;
@@ -2706,8 +2711,8 @@ fn open_borders_expiry_respects_overlapping_directional_and_alliance_access() {
     border_plot(&mut game, 9, Some(b), Terrain::Grassland);
     border_plot(&mut game, 10, None, Terrain::Grassland);
     border_plot(&mut game, 15, None, Terrain::Grassland);
-    let a_unit = border_unit(&mut game, a, 9, "warrior");
-    let b_unit = border_unit(&mut game, b, 8, "warrior");
+    let a_unit = border_unit(&mut game, a, 9, UnitKind::Warrior);
+    let b_unit = border_unit(&mut game, b, 8, UnitKind::Warrior);
     accept_border_agreement(
         &rules,
         &mut game,
@@ -2765,9 +2770,9 @@ fn open_borders_expiry_reconciles_aircraft_on_an_expelled_carrier() {
     border_plot(&mut game, 8, Some(owner), Terrain::Coast);
     border_plot(&mut game, 9, Some(visitor), Terrain::Coast);
     border_plot(&mut game, 15, None, Terrain::Coast);
-    let carrier = border_unit(&mut game, visitor, 8, "aircraft_carrier");
-    let fighter = border_unit(&mut game, visitor, 8, "fighter");
-    let reverse = border_unit(&mut game, owner, 9, "galley");
+    let carrier = border_unit(&mut game, visitor, 8, UnitKind::AircraftCarrier);
+    let fighter = border_unit(&mut game, visitor, 8, UnitKind::Fighter);
+    let reverse = border_unit(&mut game, owner, 9, UnitKind::Galley);
     let base = Base::Carrier(carrier);
     game.systems
         .air
@@ -2807,10 +2812,10 @@ fn border_expulsion_checks_the_support_slot_for_a_three_unit_escort() {
     border_plot(&mut game, 8, Some(owner), Terrain::Grassland);
     border_plot(&mut game, 9, None, Terrain::Grassland);
     border_plot(&mut game, 15, None, Terrain::Grassland);
-    let military = border_unit(&mut game, visitor, 8, "warrior");
-    let civilian = border_unit(&mut game, visitor, 8, "builder");
-    let support = border_unit(&mut game, visitor, 8, "battering_ram");
-    border_unit(&mut game, visitor, 9, "battering_ram");
+    let military = border_unit(&mut game, visitor, 8, UnitKind::Warrior);
+    let civilian = border_unit(&mut game, visitor, 8, UnitKind::Builder);
+    let support = border_unit(&mut game, visitor, 8, UnitKind::BatteringRam);
+    border_unit(&mut game, visitor, 9, UnitKind::BatteringRam);
     for companion in [civilian, support] {
         tactics::apply(
             &rules,
@@ -2836,7 +2841,7 @@ fn border_expulsion_checks_the_support_slot_for_a_three_unit_escort() {
     let members = vec![military, civilian, support];
 
     let mut split = game.clone();
-    border_unit(&mut split, visitor, 15, "battering_ram");
+    border_unit(&mut split, visitor, 15, UnitKind::BatteringRam);
     enact_gift_for_open_borders_settlement(&rules, &mut split, owner, visitor);
     for member in [military, civilian] {
         assert_ne!(split.units.get(member).unwrap().plot, PlotId(8));

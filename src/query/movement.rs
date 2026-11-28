@@ -39,7 +39,7 @@ pub struct MovementCostProfile {
 
 pub fn cost_profile(rules: &Ruleset, game: &Game, id: UnitId) -> Option<MovementCostProfile> {
     let unit = game.units.get(id)?;
-    let definition = rules.units.get_kind(&unit.kind)?;
+    let definition = rules.units.get(unit.kind)?;
     let transition_cost = crate::civilization::complete::embark_movement_cost(rules, game, id)
         .map(MovementPoints::from_whole)
         .or_else(|| {
@@ -51,7 +51,7 @@ pub fn cost_profile(rules: &Ruleset, game: &Game, id: UnitId) -> Option<Movement
         naval: definition.domain == Domain::Sea,
         embark_cost: transition_cost,
         disembark_cost: if definition.free_disembark {
-            let ignores_shore_surcharge = unit.kind == "redcoat";
+            let ignores_shore_surcharge = unit.kind == UnitKind::Redcoat;
             Some(if ignores_shore_surcharge {
                 MovementPoints::ONE
             } else {
@@ -81,13 +81,13 @@ fn ignores_zone_of_control(
         )
         || {
             matches!(
-                unit.kind.as_str(),
-                "viking_longship"
-                    | "war_cart"
-                    | "keshig"
-                    | "maryannu_chariot_archer"
-                    | "saka_horse_archer"
-                    | "barbarian_horse_archer"
+                unit.kind,
+                UnitKind::VikingLongship
+                    | UnitKind::WarCart
+                    | UnitKind::Keshig
+                    | UnitKind::MaryannuChariotArcher
+                    | UnitKind::SakaHorseArcher
+                    | UnitKind::BarbarianHorseArcher
             )
         }
 }
@@ -95,7 +95,7 @@ fn ignores_zone_of_control(
 fn formation_ignores_zone_of_control(rules: &Ruleset, game: &Game, id: UnitId) -> bool {
     tactics::movement_participants(game, id).any(|member| {
         game.units.get(member).is_some_and(|unit| {
-            rules.units.get_kind(&unit.kind).is_some_and(|definition| {
+            rules.units.get(unit.kind).is_some_and(|definition| {
                 ignores_zone_of_control(rules, game, member, unit, definition)
             })
         })
@@ -222,7 +222,7 @@ impl ZoneOfControlTarget {
 
     fn stock_source_projects(
         self,
-        kind: &str,
+        kind: UnitKind,
         definition: &UnitDef,
         suppression: bool,
         embarked: bool,
@@ -261,7 +261,7 @@ impl ZoneOfControlTarget {
     }
 }
 
-fn stock_unit_projects(kind: &str, class: UnitClass) -> bool {
+fn stock_unit_projects(kind: UnitKind, class: UnitClass) -> bool {
     match class {
         UnitClass::Melee
         | UnitClass::AntiCavalry
@@ -271,8 +271,14 @@ fn stock_unit_projects(kind: &str, class: UnitClass) -> bool {
         | UnitClass::NavalRanged
         | UnitClass::NavalCarrier
         | UnitClass::GiantDeathRobot => true,
-        UnitClass::Recon => matches!(kind, "scout" | "okihtcitaw" | "highlander"),
-        UnitClass::NavalRaider => matches!(kind, "privateer" | "sea_dog" | "barbary_corsair"),
+        UnitClass::Recon => matches!(
+            kind,
+            UnitKind::Scout | UnitKind::Okihtcitaw | UnitKind::Highlander
+        ),
+        UnitClass::NavalRaider => matches!(
+            kind,
+            UnitKind::Privateer | UnitKind::SeaDog | UnitKind::BarbaryCorsair
+        ),
         _ => false,
     }
 }
@@ -294,7 +300,7 @@ pub(super) fn truth_zone_of_control(
             unit.owner != owner
                 && unit.hp > 0
                 && game.board.get(unit.plot).is_some()
-                && rules.units.get_kind(&unit.kind).is_some_and(|definition| {
+                && rules.units.get(unit.kind).is_some_and(|definition| {
                     target.source_projects(
                         definition,
                         unit.promotions.contains_id(PromotionId::Suppression),
@@ -317,8 +323,8 @@ pub(super) fn truth_zone_of_control(
 }
 
 pub(crate) fn member_can_attack(rules: &Ruleset, unit: &Unit) -> bool {
-    !matches!(unit.kind.as_str(), "missionary" | "guru")
-        && rules.units.get_kind(&unit.kind).is_some_and(|definition| {
+    !matches!(unit.kind, UnitKind::Missionary | UnitKind::Guru)
+        && rules.units.get(unit.kind).is_some_and(|definition| {
             definition.melee > 0
                 || definition.ranged > 0
                 || definition.bombard > 0
@@ -335,20 +341,20 @@ fn move_to_defender(
 ) -> bool {
     hp > 0
         && facts.at_war(owner)
-        && rules.units.get_kind(&mover.kind).is_some_and(|attacker| {
-            rules.units.get_kind(kind).is_some_and(|defender| {
+        && rules.units.get(mover.kind).is_some_and(|attacker| {
+            rules.units.get(*kind).is_some_and(|defender| {
                 defender.domain != Domain::Air
                     && (attacker.domain == Domain::Sea
                         || !embarked && defender.domain != Domain::Sea)
                     && (!facts.deck(rules, plot)
                         || (attacker.domain == Domain::Land)
-                            == crate::bridges::deck_unit(rules, kind.as_str(), embarked))
+                            == crate::bridges::deck_unit(rules, *kind, embarked))
                     && match defender.class {
                         UnitClass::Religious => false,
                         UnitClass::Civilian => {
                             attacker.domain == Domain::Sea
                                 && embarked
-                                && tactics::capturable_civilian_kind(rules, kind.as_str())
+                                && tactics::capturable_civilian_kind(rules, *kind)
                         }
                         _ => true,
                     }
@@ -378,7 +384,7 @@ fn stock_control_domain<'a>(
         if embarked {
             return Some(Domain::Sea);
         }
-        match rules.units.get_kind(&member.kind)?.domain {
+        match rules.units.get(member.kind)?.domain {
             Domain::Land => land = true,
             Domain::Sea => sea = true,
             Domain::Air => {}
@@ -398,7 +404,7 @@ fn stock_control_target(
     mover: &Unit,
     domain: Domain,
 ) -> Option<ZoneOfControlTarget> {
-    let definition = rules.units.get_kind(&mover.kind)?;
+    let definition = rules.units.get(mover.kind)?;
     if definition.class == UnitClass::Religious {
         mover
             .religion
@@ -454,9 +460,9 @@ fn stock_zone_of_control(
                 && game.units.units_at(plot).any(|(id, unit)| {
                     unit.owner != owner
                         && unit.hp > 0
-                        && rules.units.get_kind(&unit.kind).is_some_and(|source| {
+                        && rules.units.get(unit.kind).is_some_and(|source| {
                             target.stock_source_projects(
-                                &unit.kind,
+                                unit.kind,
                                 source,
                                 unit.promotions.contains_id(PromotionId::Suppression),
                                 unit.embarked,
@@ -524,18 +530,18 @@ fn stock_control_destination_open(
         let Some(mover) = game.units.get(member).filter(|unit| unit.hp > 0) else {
             return false;
         };
-        let Some(definition) = rules.units.get_kind(&mover.kind) else {
+        let Some(definition) = rules.units.get(mover.kind) else {
             return false;
         };
         game.units.units_at(to).any(|(other, unit)| {
             if other == member
                 || unit.hp <= 0
-                || unit.kind == "spy"
-                || crate::trade::is_trader(&unit.kind)
+                || unit.kind == UnitKind::Spy
+                || crate::trade::is_trader(unit.kind)
             {
                 return false;
             }
-            let Some(other_definition) = rules.units.get_kind(&unit.kind) else {
+            let Some(other_definition) = rules.units.get(unit.kind) else {
                 return false;
             };
             let same_layer = (definition.class == UnitClass::Religious)
@@ -609,11 +615,11 @@ pub(crate) fn recheck_zone_of_control_after_unit_loss(
     game: &mut Game,
     lost: &Unit,
 ) {
-    if lost.kind == "spy" || crate::trade::is_trader(&lost.kind) {
+    if lost.kind == UnitKind::Spy || crate::trade::is_trader(lost.kind) {
         return;
     }
     let layer = |unit: &Unit| {
-        rules.units.get_kind(&unit.kind).map(|definition| {
+        rules.units.get(unit.kind).map(|definition| {
             (
                 definition.domain == Domain::Air,
                 definition.class == UnitClass::Religious,
@@ -788,10 +794,10 @@ impl TerrainDiscounts {
     const HELICOPTER: u8 = 1 << 3;
 
     fn unique(unit: &Unit) -> Self {
-        Self(match unit.kind.as_str() {
-            "oromo_cavalry" | "khevsur" => Self::HILLS,
-            "ngao_mbeba" => Self::WOODS,
-            "helicopter" => Self::HELICOPTER,
+        Self(match unit.kind {
+            UnitKind::OromoCavalry | UnitKind::Khevsur => Self::HILLS,
+            UnitKind::NgaoMbeba => Self::WOODS,
+            UnitKind::Helicopter => Self::HELICOPTER,
             _ => 0,
         })
     }
@@ -1100,7 +1106,7 @@ pub(crate) fn melee_entry_cost(
 ) -> Option<MovementPoints> {
     let cost = |id| {
         let unit = game.units.get(id)?;
-        let definition = rules.units.get_kind(&unit.kind)?;
+        let definition = rules.units.get(unit.kind)?;
         let profile = StepCostProfile::read(rules, game, id)?;
         let step = truth_step_terrain(rules, game, unit, to, definition.domain).ok()?;
         Some(step_cost(
@@ -1156,7 +1162,7 @@ pub(crate) fn theological_zone_of_control(
     let Some(unit) = game.units.get(attacker) else {
         return false;
     };
-    let Some(definition) = rules.units.get_kind(&unit.kind) else {
+    let Some(definition) = rules.units.get(unit.kind) else {
         return false;
     };
     let Some(faith) = unit.religion else {
@@ -1167,7 +1173,7 @@ pub(crate) fn theological_zone_of_control(
     } else {
         definition.domain
     };
-    let layer = super::OccupancyLayer::for_definition(&unit.kind, definition, unit.embarked);
+    let layer = super::OccupancyLayer::for_definition(unit.kind, definition, unit.embarked);
     let mut buffer = [PlotId(0); 6];
     let adjacent = game.board.neighbors_into(to, &mut buffer);
     adjacent
@@ -1180,10 +1186,10 @@ pub(crate) fn theological_zone_of_control(
                 other.owner != unit.owner
                     && other.hp > 0
                     && religious_hostility(other.religion, faith)
-                    && rules.units.get_kind(&other.kind).is_some_and(|source| {
+                    && rules.units.get(other.kind).is_some_and(|source| {
                         source.domain == domain
                             && super::OccupancyLayer::for_definition(
-                                &other.kind,
+                                other.kind,
                                 source,
                                 other.embarked,
                             ) == layer
@@ -1276,15 +1282,16 @@ impl AttackPlacementEnemy {
         (id, resident): (UnitId, &Unit),
         patrolling: impl FnOnce() -> bool,
     ) {
-        let Some(layer) = rules.stock_unit_location_layer(mover) else {
+        let Some(layer) = rules.stock_unit_location_layer(*mover) else {
             return;
         };
         // A Spy's team-only visibility still excludes it during a checked step.
-        if resident.kind == "spy" || rules.stock_unit_location_layer(&resident.kind) != Some(layer)
+        if resident.kind == UnitKind::Spy
+            || rules.stock_unit_location_layer(resident.kind) != Some(layer)
         {
             return;
         }
-        let Some(definition) = rules.units.get_kind(&resident.kind) else {
+        let Some(definition) = rules.units.get(resident.kind) else {
             return;
         };
         let strengths = tactics::stock_raw_combat_strengths(rules, game, id, resident, definition);
@@ -1449,7 +1456,7 @@ pub(crate) fn prepare_placement(
             let participant = game.units.get(member).ok_or("missing escort")?;
             if !rules
                 .units
-                .get_kind(&participant.kind)
+                .get(participant.kind)
                 .is_some_and(|def| def.domain == Domain::Land)
                 || !known_tunnel(rules, game, unit.owner, participant.plot, to)
             {
@@ -1791,7 +1798,7 @@ pub(crate) fn territorial_entry_allowed(
     let Some(unit) = game.units.get(id) else {
         return false;
     };
-    let Some(def) = rules.units.get_kind(&unit.kind) else {
+    let Some(def) = rules.units.get(unit.kind) else {
         return false;
     };
     border_permission(
@@ -1804,8 +1811,8 @@ pub(crate) fn territorial_entry_allowed(
     )
 }
 
-pub(crate) fn ignores_closed_borders(kind: &str, class: UnitClass) -> bool {
-    kind == "rock_band" || class == UnitClass::Religious && kind != "inquisitor"
+pub(crate) fn ignores_closed_borders(kind: UnitKind, class: UnitClass) -> bool {
+    kind == UnitKind::RockBand || class == UnitClass::Religious && kind != UnitKind::Inquisitor
 }
 
 pub(crate) fn unit_ignores_closed_borders(
@@ -1814,8 +1821,8 @@ pub(crate) fn unit_ignores_closed_borders(
     unit: &Unit,
     class: UnitClass,
 ) -> bool {
-    ignores_closed_borders(&unit.kind, class)
-        || unit.kind == "archaeologist"
+    ignores_closed_borders(unit.kind, class)
+        || unit.kind == UnitKind::Archaeologist
             && crate::ordinary_content::archaeologist_open_borders(rules, game, unit.owner)
 }
 
@@ -1855,10 +1862,7 @@ fn member_cost_with_profile(
     to: PlotId,
     options: EntryOptions<'_>,
 ) -> Result<(StepCost, Entry), String> {
-    let definition = rules
-        .units
-        .get_kind(&unit.kind)
-        .ok_or("unknown unit kind")?;
+    let definition = rules.units.get(unit.kind).ok_or("unknown unit kind")?;
     let adjacent = game.board.distance(unit.plot, to) == Some(1);
     if !adjacent
         && (definition.domain != Domain::Land
@@ -2037,7 +2041,7 @@ fn stock_fact_zone_of_control(
                             && facts.units_at_with_publication(rules, plot, published, |unit| {
                                 unit.owner != facts.actor()
                                     && unit.hp > 0
-                                    && rules.units.get_kind(unit.kind).is_some_and(|definition| {
+                                    && rules.units.get(*unit.kind).is_some_and(|definition| {
                                         facts.projects_zoc(unit, definition, target)
                                     })
                             })
@@ -2110,7 +2114,7 @@ pub(crate) fn stock_operation_landing_mode(
                 if unit.owner == attacker.owner || unit.hp <= 0 {
                     continue;
                 }
-                let Some(definition) = rules.units.get_kind(&unit.kind) else {
+                let Some(definition) = rules.units.get(unit.kind) else {
                     continue;
                 };
                 (
@@ -2180,7 +2184,7 @@ fn fact_member_landing<'a>(
         || water
         || bridge.stock_source()
         || tile.terrain == Terrain::Mountain
-        || unit.kind == "archaeologist")
+        || unit.kind == UnitKind::Archaeologist)
         .then(capabilities)
         .flatten();
     let protected = || {
@@ -2271,7 +2275,7 @@ fn fact_member_landing<'a>(
         }
         if other.id == id
             || surface.is_some_and(|land| {
-                land != crate::bridges::deck_unit(rules, other.kind.as_str(), other.embarked)
+                land != crate::bridges::deck_unit(rules, *other.kind, other.embarked)
             })
         {
             return false;
@@ -2281,17 +2285,17 @@ fn fact_member_landing<'a>(
                 rules,
                 unit,
                 embarked,
-                (other.kind.as_str(), other.embarked),
+                (*other.kind, other.embarked),
             ) || (!unit.embarked || !embarked)
                 && other.grounded_at_airfield
                 && !water
-                && crate::air::blocking_surface_unit(rules, &unit.kind)
+                && crate::air::blocking_surface_unit(rules, unit.kind)
                 || tactics::stock_escort_can_enter_civilian_tile(
                     rules,
                     facts.game,
                     id,
                     (unit.embarked, embarked),
-                    (other.kind.as_str(), other.embarked),
+                    (*other.kind, other.embarked),
                 ));
         landing = landing.combine(super::occupancy_landing(
             mover,
@@ -2299,7 +2303,7 @@ fn fact_member_landing<'a>(
             other.owner == facts.actor(),
             hostile,
             hostile_entry,
-            other.kind.as_str() == "spy",
+            *other.kind == UnitKind::Spy,
         ));
         landing == Landing::Blocked
     });
@@ -2690,7 +2694,7 @@ fn stock_route_controller<'a>(
 }
 
 fn fact_embarked_after(rules: &Ruleset, facts: Facts<'_>, unit: &Unit, to: PlotId) -> Option<bool> {
-    let definition = rules.units.get_kind(&unit.kind)?;
+    let definition = rules.units.get(unit.kind)?;
     fact_embarked_after_for_domain(rules, facts, unit, definition.domain, to)
 }
 
@@ -2824,7 +2828,7 @@ impl<'a> StepQuery<'a, '_> {
                         && !self
                             .rules
                             .units
-                            .get_kind(&unit.kind)
+                            .get(unit.kind)
                             .is_some_and(|definition| definition.domain == Domain::Land)
                     || crate::unit_orders::route_definition(self.rules, unit).is_none_or(|def| {
                         self.facts.cliff(self.rules, unit, to)

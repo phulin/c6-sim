@@ -112,7 +112,7 @@ impl<'a, 'r> StrikeQuery<'a, 'r> {
         }
         let definition = rules
             .units
-            .get_kind(&attacker.kind)
+            .get(attacker.kind)
             .ok_or("unknown aircraft type")?;
         Ok(Self {
             rules,
@@ -289,7 +289,7 @@ impl<'a, 'r> StrikeQuery<'a, 'r> {
                         {
                             return None;
                         }
-                        let definition = self.rules.units.get_kind(&unit.kind)?;
+                        let definition = self.rules.units.get(unit.kind)?;
                         (
                             unit.owner,
                             stock_raw_combat_strengths(self.rules, game, id, unit, definition)
@@ -334,7 +334,7 @@ impl<'a, 'r> StrikeQuery<'a, 'r> {
         let Some(definition) = game
             .units
             .get(id)
-            .and_then(|unit| self.rules.units.get_kind(&unit.kind))
+            .and_then(|unit| self.rules.units.get(unit.kind))
         else {
             return false;
         };
@@ -354,7 +354,7 @@ impl<'a, 'r> StrikeQuery<'a, 'r> {
     }
 
     fn unit_allowed(&self, target: ObservedUnit<'_>) -> bool {
-        let Some(definition) = self.rules.units.get_kind(target.kind) else {
+        let Some(definition) = self.rules.units.get(*target.kind) else {
             return false;
         };
         if matches!(definition.class, UnitClass::Civilian | UnitClass::Religious)
@@ -392,14 +392,14 @@ impl<'a, 'r> StrikeQuery<'a, 'r> {
         let mut guards = Vec::new();
         self.facts.any_unit_at(self.rules, target.plot, |_, guard| {
             if guard.owner == target.owner {
-                guards.push((guard.kind.as_str(), guard.embarked));
+                guards.push((*guard.kind, guard.embarked));
             }
             false
         });
         crate::tactics::support_attack_allowed_disclosed(
             self.rules,
             self.attacker,
-            (target.kind.as_str(), target.embarked),
+            (*target.kind, target.embarked),
             || {
                 crate::bridges::disclosed_deck(
                     self.rules,
@@ -552,9 +552,9 @@ fn can_intercept_with_aa(rules: &Ruleset, unit: &Unit) -> bool {
 }
 
 fn stock_aa_definition(rules: &Ruleset, unit: &Unit) -> i32 {
-    match unit.kind.as_str() {
-        "battleship" => 90,
-        "minas_geraes" => 95,
+    match unit.kind {
+        UnitKind::Battleship => 90,
+        UnitKind::MinasGeraes => 95,
         _ => aa_strength(rules, unit),
     }
 }

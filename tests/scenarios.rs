@@ -1,3 +1,4 @@
+use c6_sim::model::UnitKind;
 use c6_sim::action_space::resolves;
 use c6_sim::model::ImprovementKind;
 use c6_sim::research::membership::TechnologyId;
@@ -59,7 +60,7 @@ fn founding_production_research_and_builder_lifecycle() {
         .game
         .units
         .iter()
-        .find(|(_, u)| u.owner == actor && u.kind == "settler")
+        .find(|(_, u)| u.owner == actor && u.kind == UnitKind::Settler)
         .unwrap()
         .0;
     submit(
@@ -75,7 +76,7 @@ fn founding_production_research_and_builder_lifecycle() {
         &mut sim,
         Command::SetProduction {
             city,
-            production: Production::Unit("builder".into()),
+            production: Production::Unit(UnitKind::Builder.into()),
         },
     );
     submit(
@@ -97,7 +98,7 @@ fn founding_production_research_and_builder_lifecycle() {
                 .game
                 .units
                 .iter()
-                .any(|(_, u)| u.owner == actor && u.kind == "builder")
+                .any(|(_, u)| u.owner == actor && u.kind == UnitKind::Builder)
         {
             break;
         }
@@ -116,7 +117,7 @@ fn founding_production_research_and_builder_lifecycle() {
         .game
         .units
         .iter()
-        .find(|(_, u)| u.owner == actor && u.kind == "builder")
+        .find(|(_, u)| u.owner == actor && u.kind == UnitKind::Builder)
         .expect("production completes builder")
         .0;
     // An explicit fixture isolates last-charge removal and membership cleanup.
@@ -252,7 +253,7 @@ fn melee_capture_updates_city_ownership_and_capital_references() {
             .game
             .units
             .iter()
-            .find(|(_, u)| u.owner == owner && u.kind == "settler")
+            .find(|(_, u)| u.owner == owner && u.kind == UnitKind::Settler)
             .unwrap()
             .0;
         submit(
@@ -275,7 +276,7 @@ fn melee_capture_updates_city_ownership_and_capital_references() {
         .game
         .units
         .iter()
-        .find(|(_, u)| u.owner == attacker_owner && u.kind == "warrior")
+        .find(|(_, u)| u.owner == attacker_owner && u.kind == UnitKind::Warrior)
         .unwrap()
         .0;
     let neighbor = sim.game.board.neighbors(center)[0];
@@ -429,7 +430,9 @@ fn stock_teams_meet_go_to_war_and_make_peace_before_score_victory() {
             && turn > 1
             && view.known_player(arabia).is_none()
             && let Some(&to) = scouting.peek()
-            && let Some((unit, _)) = view.owned_units().find(|(_, unit)| unit.kind == "warrior")
+            && let Some((unit, _)) = view
+                .owned_units()
+                .find(|(_, unit)| unit.kind == UnitKind::Warrior)
             && view.move_unit_destinations(unit).contains(&to)
         {
             scouting.next();

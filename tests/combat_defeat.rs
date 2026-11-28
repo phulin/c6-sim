@@ -66,10 +66,10 @@ fn fixture() -> (Ruleset, Game) {
     g.diplomacy.relation_mut(PlayerId(0), PlayerId(1)).at_war = true;
     (r, g)
 }
-fn unit(g: &mut Game, owner: u32, kind: &str, plot: PlotId, hp: i32) -> UnitId {
+fn unit(g: &mut Game, owner: u32, kind: UnitKind, plot: PlotId, hp: i32) -> UnitId {
     let id = g.units.insert(Unit {
         owner: PlayerId(owner),
-        kind: kind.into(),
+        kind,
         plot,
         hp,
         movement: c6_sim::MovementPoints::from_whole(10),
@@ -110,7 +110,7 @@ fn treasury(g: &Game, owner: u32) -> Treasury {
 }
 fn attack(s: &Simulator, a: UnitId, b: UnitId) -> Command {
     Command::Attack {
-        mode: s.rules.units[s.game.units.get(a).unwrap().kind.as_str()]
+        mode: s.rules.units[s.game.units.get(a).unwrap().kind]
             .attack_modes
             .first()
             .copied()
@@ -119,12 +119,12 @@ fn attack(s: &Simulator, a: UnitId, b: UnitId) -> Command {
         target: AttackTarget::Unit(b),
     }
 }
-fn kill_count(g: &Game, owner: u32, kind: &str) -> u32 {
+fn kill_count(g: &Game, owner: u32, kind: UnitKind) -> u32 {
     g.systems
         .research_boosts
         .players
         .get(&PlayerId(owner))
-        .and_then(|p| p.kills_by_unit.get(kind))
+        .and_then(|p| p.kills_by_unit.get(&kind))
         .copied()
         .unwrap_or(0)
 }
@@ -148,8 +148,8 @@ fn retaliation_and_double_lethal_combat_credit_the_surviving_killer() {
     for defender_hp in [1, 100] {
         let (r, mut g) = fixture();
         let to = g.board.neighbors(PlotId(0))[0];
-        let a = unit(&mut g, 0, "eagle_warrior", PlotId(0), 1);
-        let b = unit(&mut g, 1, "eagle_warrior", to, defender_hp);
+        let a = unit(&mut g, 0, UnitKind::EagleWarrior, PlotId(0), 1);
+        let b = unit(&mut g, 1, UnitKind::EagleWarrior, to, defender_hp);
         let before = [gold(&g, 0), gold(&g, 1)];
         let moment = g.systems.environment.next_moment_event;
         let rng = g.rng.clone();
@@ -168,8 +168,8 @@ fn retaliation_and_double_lethal_combat_credit_the_surviving_killer() {
             (b, a, 1, 0)
         };
         assert_clean(&s.game, loser);
-        assert_eq!(kill_count(&s.game, winner_actor, "eagle_warrior"), 1);
-        assert_eq!(kill_count(&s.game, loser_actor, "eagle_warrior"), 0);
+        assert_eq!(kill_count(&s.game, winner_actor, UnitKind::EagleWarrior), 1);
+        assert_eq!(kill_count(&s.game, loser_actor, UnitKind::EagleWarrior), 0);
         assert_eq!(
             gold(&s.game, winner_actor),
             before[winner_actor as usize] + 2800
@@ -203,7 +203,7 @@ fn city_melee_fixture(
         center.outer_defense.damage = 100;
     }
     game.systems.tactics.strongest_melee.insert(PlayerId(1), 31);
-    let attacker = unit(&mut game, 0, "warrior", from, attacker_hp);
+    let attacker = unit(&mut game, 0, UnitKind::Warrior, from, attacker_hp);
     game.rng.gameplay = c6_sim::rng::Rng::stock_gameplay(seed);
     (sim(rules, game), attacker, target, to)
 }
@@ -219,7 +219,7 @@ fn stock_city_melee_uses_overkill_and_awards_ties_to_the_attacker() {
         assert_eq!(24 + expected_rng.gameplay.below(12).unwrap(), retaliation);
         assert_eq!(24 + expected_rng.gameplay.below(12).unwrap(), garrison_hit);
         expected_rng.gameplay.below(12);
-        let guard = unit(&mut sim.game, 1, "medic", plot, 100);
+        let guard = unit(&mut sim.game, 1, UnitKind::Medic, plot, 100);
         let command = Command::Attack {
             attacker,
             mode: c6_sim::engine::AttackMode::Melee,
@@ -307,7 +307,7 @@ fn city_bombardment_death_and_survivor_xp() {
         let (r, mut g) = fixture();
         let to = g.board.neighbors(PlotId(0))[0];
         let c = city(&mut g, 0, PlotId(0));
-        let b = unit(&mut g, 1, "warrior", to, hp);
+        let b = unit(&mut g, 1, UnitKind::Warrior, to, hp);
         let before = gold(&g, 0);
         let moment = g.systems.environment.next_moment_event;
         let mut expected = g.rng.clone();
@@ -354,7 +354,7 @@ fn stock_plot_melee_resolves_an_exposed_standalone_great_person() {
             game.cities.get_mut(city).unwrap().districts.push(center);
             game.board.get_mut(home).unwrap().district = Some(center);
         }
-        let attacker = unit(&mut game, 0, "warrior", from, 53);
+        let attacker = unit(&mut game, 0, UnitKind::Warrior, from, 53);
         game.systems.culture.people.push(Person {
             definition: c6_sim::culture::PersonDefId::Timur,
             owner: PlayerId(1),
@@ -415,8 +415,8 @@ fn a_direct_land_melee_attack_resolves_civilian_retreat_before_advancing() {
             game.cities.get_mut(city).unwrap().districts.push(center);
             game.board.get_mut(home).unwrap().district = Some(center);
         }
-        let attacker = unit(&mut game, 0, "warrior", from, 53);
-        let naturalist = unit(&mut game, 1, "naturalist", to, 84);
+        let attacker = unit(&mut game, 0, UnitKind::Warrior, from, 53);
+        let naturalist = unit(&mut game, 1, UnitKind::Naturalist, to, 84);
         game.units.get_mut(naturalist).unwrap().charges = 1;
         c6_sim::visibility::refresh_visibility(&rules, &mut game);
         let rng = game.rng.clone();
@@ -456,11 +456,11 @@ fn embarkation_checks_placement_before_resolving_hostile_civilians() {
             .unwrap()
             .technologies
             .insert(TechnologyId::Shipbuilding);
-        let attacker = unit(&mut game, actor.0, "warrior", from, 100);
-        let builder = unit(&mut game, enemy.0, "builder", to, 100);
+        let attacker = unit(&mut game, actor.0, UnitKind::Warrior, from, 100);
+        let builder = unit(&mut game, enemy.0, UnitKind::Builder, to, 100);
         game.units.get_mut(builder).unwrap().embarked = true;
         if with_support {
-            let support = unit(&mut game, enemy.0, "battering_ram", to, 100);
+            let support = unit(&mut game, enemy.0, UnitKind::BatteringRam, to, 100);
             game.units.get_mut(support).unwrap().embarked = true;
         }
         c6_sim::visibility::refresh_visibility(&rules, &mut game);
@@ -489,17 +489,17 @@ fn embarkation_checks_placement_before_resolving_hostile_civilians() {
 
 #[test]
 fn stock_armed_melee_counts_all_combat_residents_before_damage() {
-    for co_resident in [None, Some("warrior"), Some("fighter")] {
+    for co_resident in [None, Some(UnitKind::Warrior), Some(UnitKind::Fighter)] {
         let (rules, mut game) = fixture();
         let (actor, enemy) = (PlayerId(0), PlayerId(1));
         let from = PlotId(0);
         let to = game.board.neighbors(from)[0];
-        let attacker = unit(&mut game, actor.0, "swordsman", from, 100);
-        let defender = unit(&mut game, enemy.0, "warrior", to, 1);
-        let builder = unit(&mut game, enemy.0, "builder", to, 100);
+        let attacker = unit(&mut game, actor.0, UnitKind::Swordsman, from, 100);
+        let defender = unit(&mut game, enemy.0, UnitKind::Warrior, to, 1);
+        let builder = unit(&mut game, enemy.0, UnitKind::Builder, to, 100);
         game.units.get_mut(builder).unwrap().charges = 2;
         let other = co_resident.map(|kind| {
-            let owner = if kind == "fighter" {
+            let owner = if kind == UnitKind::Fighter {
                 actor
             } else {
                 game.players.insert(Player {
@@ -511,7 +511,7 @@ fn stock_armed_melee_counts_all_combat_residents_before_damage() {
             };
             assert!(!c6_sim::query::at_war(&game, actor, owner));
             let resident = unit(&mut game, owner.0, kind, to, 1);
-            if kind == "fighter" {
+            if kind == UnitKind::Fighter {
                 let home = city(&mut game, actor.0, from);
                 game.systems.air.aircraft.insert(
                     resident,
@@ -546,8 +546,8 @@ fn stock_armed_melee_counts_all_combat_residents_before_damage() {
             assert_eq!(*arrived, attacker);
             let captured = sim.game.units.get(*captured).unwrap();
             assert_eq!(
-                (captured.owner, captured.kind.as_str(), captured.charges),
-                (actor, "builder", 2)
+                (captured.owner, captured.kind, captured.charges),
+                (actor, UnitKind::Builder, 2)
             );
         }
     }
@@ -563,15 +563,15 @@ fn stock_armed_melee_counts_all_combat_residents_before_damage() {
     });
     let from = PlotId(0);
     let to = game.board.neighbors(from)[0];
-    let attacker = unit(&mut game, actor.0, "swordsman", from, 100);
+    let attacker = unit(&mut game, actor.0, UnitKind::Swordsman, from, 100);
     let attacking_unit = game.units.get_mut(attacker).unwrap();
     attacking_unit.promotions.insert_id(PromotionId::EliteGuard);
     attacking_unit.attacks_remaining = 2;
-    let companion = unit(&mut game, actor.0, "battering_ram", from, 100);
-    let defender = unit(&mut game, enemy.0, "warrior", to, 1);
-    let support = unit(&mut game, enemy.0, "battering_ram", to, 100);
-    unit(&mut game, enemy.0, "warrior", PlotId(100), 100);
-    let builder = unit(&mut game, neutral.0, "builder", to, 100);
+    let companion = unit(&mut game, actor.0, UnitKind::BatteringRam, from, 100);
+    let defender = unit(&mut game, enemy.0, UnitKind::Warrior, to, 1);
+    let support = unit(&mut game, enemy.0, UnitKind::BatteringRam, to, 100);
+    unit(&mut game, enemy.0, UnitKind::Warrior, PlotId(100), 100);
+    let builder = unit(&mut game, neutral.0, UnitKind::Builder, to, 100);
     c6_sim::visibility::refresh_visibility(&rules, &mut game);
     let mut sim = sim(rules, game);
     sim.execute(
@@ -615,7 +615,7 @@ fn stock_armed_melee_counts_all_combat_residents_before_damage() {
         .into_iter()
         .find(|&candidate| sim.game.board.distance(to, candidate) == Some(1))
         .unwrap();
-    let next_defender = unit(&mut sim.game, enemy.0, "warrior", next, 1);
+    let next_defender = unit(&mut sim.game, enemy.0, UnitKind::Warrior, next, 1);
     c6_sim::visibility::refresh_visibility(&sim.rules, &mut sim.game);
     let command = attack(&sim, attacker, next_defender);
     sim.validate(actor, &command).unwrap();
@@ -634,10 +634,10 @@ fn double_lethal_cavalry_combat_pays_only_the_surviving_owner() {
         ));
     }
     let to = g.board.neighbors(PlotId(0))[0];
-    let a = unit(&mut g, 0, "mandekalu_cavalry", PlotId(0), 1);
-    let b = unit(&mut g, 1, "mandekalu_cavalry", to, 1);
+    let a = unit(&mut g, 0, UnitKind::MandekaluCavalry, PlotId(0), 1);
+    let b = unit(&mut g, 1, UnitKind::MandekaluCavalry, to, 1);
     let before = [gold(&g, 0), gold(&g, 1)];
-    let strength = r.units["mandekalu_cavalry"].melee;
+    let strength = r.units[UnitKind::MandekaluCavalry].melee;
     let mut s = sim(r, g);
     {
         let command = attack(&s, a, b);
@@ -659,17 +659,17 @@ fn double_lethal_cavalry_combat_pays_only_the_surviving_owner() {
 #[test]
 fn boarding_rewards_use_saved_speed_and_require_a_naval_victim() {
     for (saved_speed, victim, terrain, boarding_percent) in [
-        (0, "galley", Terrain::Coast, 100),
-        (67, "galley", Terrain::Coast, 67),
-        (300, "galley", Terrain::Coast, 300),
-        (300, "warrior", Terrain::Grassland, 0),
+        (0, UnitKind::Galley, Terrain::Coast, 100),
+        (67, UnitKind::Galley, Terrain::Coast, 67),
+        (300, UnitKind::Galley, Terrain::Coast, 300),
+        (300, UnitKind::Warrior, Terrain::Grassland, 0),
     ] {
         let (r, mut g) = fixture();
         g.systems.environment.speed_percent = saved_speed;
         let to = g.board.neighbors(PlotId(0))[0];
         g.board.get_mut(PlotId(0)).unwrap().terrain = Terrain::Coast;
         g.board.get_mut(to).unwrap().terrain = terrain;
-        let a = unit(&mut g, 0, "privateer", PlotId(0), 100);
+        let a = unit(&mut g, 0, UnitKind::Privateer, PlotId(0), 100);
         let b = unit(&mut g, 1, victim, to, 1);
         g.units
             .get_mut(a)
@@ -702,15 +702,15 @@ fn double_lethal_naval_combat_pays_boarding_gold_only_if_the_raider_survives() {
     for p in [PlotId(0), to] {
         g.board.get_mut(p).unwrap().terrain = Terrain::Coast;
     }
-    let a = unit(&mut g, 0, "galley", PlotId(0), 1);
-    let b = unit(&mut g, 1, "privateer", to, 1);
+    let a = unit(&mut g, 0, UnitKind::Galley, PlotId(0), 1);
+    let b = unit(&mut g, 1, UnitKind::Privateer, to, 1);
     g.units
         .get_mut(b)
         .unwrap()
         .promotions
         .insert_id(PromotionId::Boarding);
     let before = [gold(&g, 0), gold(&g, 1)];
-    let galley_strength = r.units["galley"].melee;
+    let galley_strength = r.units[UnitKind::Galley].melee;
     let mut control = sim(r.clone(), g.clone());
     control
         .game
@@ -744,7 +744,7 @@ fn double_lethal_naval_combat_pays_boarding_gold_only_if_the_raider_survives() {
 fn boarding_compatibility_callback_scales_and_bounds_treasury_credit() {
     let (_, mut g) = fixture();
     g.systems.environment.speed_percent = 67;
-    let a = unit(&mut g, 0, "privateer", PlotId(0), 100);
+    let a = unit(&mut g, 0, UnitKind::Privateer, PlotId(0), 100);
     g.units
         .get_mut(a)
         .unwrap()
@@ -767,8 +767,8 @@ fn boarding_compatibility_callback_scales_and_bounds_treasury_credit() {
 fn religious_promotion_yields_use_shared_defeat_callbacks() {
     let (r, mut g) = fixture();
     let to = g.board.neighbors(PlotId(0))[0];
-    let a = unit(&mut g, 0, "nihang", PlotId(0), 100);
-    let b = unit(&mut g, 1, "warrior", to, 1);
+    let a = unit(&mut g, 0, UnitKind::Nihang, PlotId(0), 100);
+    let b = unit(&mut g, 1, UnitKind::Warrior, to, 1);
     g.units
         .get_mut(a)
         .unwrap()
@@ -791,10 +791,10 @@ fn religious_promotion_yields_use_shared_defeat_callbacks() {
 fn forcing_a_protected_support_target_is_rejected_without_spending_rng() {
     let (mut r, mut g) = fixture();
     let to = g.board.neighbors(PlotId(0))[0];
-    let a = unit(&mut g, 0, "spec_ops", PlotId(0), 100);
-    let b = unit(&mut g, 1, "battering_ram", to, 100);
-    unit(&mut g, 1, "warrior", to, 100);
-    r.units.get_mut("spec_ops").unwrap().ranged = 500;
+    let a = unit(&mut g, 0, UnitKind::SpecOps, PlotId(0), 100);
+    let b = unit(&mut g, 1, UnitKind::BatteringRam, to, 100);
+    unit(&mut g, 1, UnitKind::Warrior, to, 100);
+    r.units.get_mut(UnitKind::SpecOps).unwrap().ranged = 500;
     let rng = g.rng.clone();
     let mut s = sim(r, g);
     {
@@ -809,10 +809,10 @@ fn forcing_a_protected_support_target_is_rejected_without_spending_rng() {
 fn stock_ordinary_spec_ops_fire_selects_the_escorting_combat_unit() {
     let (mut r, mut g) = fixture();
     let plot = g.board.neighbors(PlotId(0))[0];
-    let attacker = unit(&mut g, 0, "spec_ops", PlotId(0), 100);
-    let support = unit(&mut g, 1, "battering_ram", plot, 100);
-    let guard = unit(&mut g, 1, "warrior", plot, 100);
-    r.units.get_mut("spec_ops").unwrap().ranged = 500;
+    let attacker = unit(&mut g, 0, UnitKind::SpecOps, PlotId(0), 100);
+    let support = unit(&mut g, 1, UnitKind::BatteringRam, plot, 100);
+    let guard = unit(&mut g, 1, UnitKind::Warrior, plot, 100);
+    r.units.get_mut(UnitKind::SpecOps).unwrap().ranged = 500;
     c6_sim::visibility::refresh_visibility(&r, &mut g);
     let mut sim = sim(r, g);
     let forced_support = attack(&sim, attacker, support);
@@ -849,9 +849,9 @@ fn surviving_killer_heals_once_and_defeated_escort_detaches() {
         .push(Ability::Rule(
             c6_sim::civilization::traits::Trait::KillerCyrus,
         ));
-    let a = unit(&mut g, 0, "archer", PlotId(0), 50);
-    let b = unit(&mut g, 1, "warrior", to, 1);
-    let escort = unit(&mut g, 1, "builder", to, 100);
+    let a = unit(&mut g, 0, UnitKind::Archer, PlotId(0), 50);
+    let b = unit(&mut g, 1, UnitKind::Warrior, to, 1);
+    let escort = unit(&mut g, 1, UnitKind::Builder, to, 100);
     let link = tactics::Command::LinkEscort {
         military: b,
         civilian: escort,
@@ -872,8 +872,8 @@ fn surviving_killer_heals_once_and_defeated_escort_detaches() {
 fn successful_eagle_capture_keeps_builder_and_has_one_capture_roll() {
     let (r, mut g) = fixture();
     let to = g.board.neighbors(PlotId(0))[0];
-    let a = unit(&mut g, 0, "eagle_warrior", PlotId(0), 100);
-    let b = unit(&mut g, 1, "warrior", to, 1);
+    let a = unit(&mut g, 0, UnitKind::EagleWarrior, PlotId(0), 100);
+    let b = unit(&mut g, 1, UnitKind::Warrior, to, 1);
     g.rng.gameplay = c6_sim::rng::Rng::new(0);
     let mut expected = g.rng.clone();
     expected.gameplay.below(12);
@@ -889,7 +889,7 @@ fn successful_eagle_capture_keeps_builder_and_has_one_capture_roll() {
         .game
         .units
         .iter()
-        .filter(|(_, u)| u.owner == PlayerId(0) && u.kind == "builder")
+        .filter(|(_, u)| u.owner == PlayerId(0) && u.kind == UnitKind::Builder)
         .collect();
     assert_eq!(builders.len(), 1);
     assert_eq!(builders[0].1.plot, to);
@@ -913,8 +913,8 @@ fn successful_mongol_capture_uses_freed_slot_before_attacker_advances() {
         .push(Ability::Rule(
             c6_sim::civilization::traits::Trait::MongolHorde,
         ));
-    let a = unit(&mut g, 0, "horseman", PlotId(0), 100);
-    let b = unit(&mut g, 1, "horseman", to, 1);
+    let a = unit(&mut g, 0, UnitKind::Horseman, PlotId(0), 100);
+    let b = unit(&mut g, 1, UnitKind::Horseman, to, 1);
     g.rng.gameplay = c6_sim::rng::Rng::new(4);
     let mut expected = g.rng.clone();
     expected.gameplay.below(12);
@@ -930,7 +930,7 @@ fn successful_mongol_capture_uses_freed_slot_before_attacker_advances() {
         .game
         .units
         .iter()
-        .filter(|(id, u)| *id != a && u.owner == PlayerId(0) && u.kind == "horseman")
+        .filter(|(id, u)| *id != a && u.owner == PlayerId(0) && u.kind == UnitKind::Horseman)
         .collect();
     assert_eq!(captured.len(), 1);
     let captured = captured[0].1;

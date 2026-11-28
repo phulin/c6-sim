@@ -2,6 +2,7 @@ use c6_sim::model::CivilizationKind;
 use c6_sim::model::LeaderKind;
 use c6_sim::model::ResourceKind;
 use c6_sim::research::membership::TechnologyId;
+use c6_sim::model::UnitKind;
 use c6_sim::{
     civilization::CivilizationSelection,
     engine::{Command as GameCommand, Error, Simulator},
@@ -82,7 +83,7 @@ fn starting_settler_plot(game: &Game, actor: PlayerId) -> PlotId {
         .units
         .iter()
         .map(|&id| game.units.get(id).unwrap())
-        .find(|unit| unit.kind == "settler")
+        .find(|unit| unit.kind == UnitKind::Settler)
         .unwrap()
         .plot;
     assert_eq!(
@@ -168,7 +169,7 @@ fn balanced_duel_pangaea_places_the_stock_ancient_opening() {
         let (_, unit) = game
             .units
             .iter()
-            .find(|(_, unit)| unit.owner == actor && unit.kind == "warrior")
+            .find(|(_, unit)| unit.owner == actor && unit.kind == UnitKind::Warrior)
             .unwrap();
         assert_eq!(unit.plot, warrior);
     }
@@ -594,7 +595,7 @@ fn inland_sea_keeps_normal_sight_and_navigation_at_hard_edges_after_loading() {
     let (unit, warrior) = game
         .units
         .iter()
-        .find(|(_, u)| u.owner == actor && u.kind == "warrior")
+        .find(|(_, u)| u.owner == actor && u.kind == UnitKind::Warrior)
         .unwrap();
     let (width, height) = (game.board.width, game.board.height);
     let start = warrior.plot;

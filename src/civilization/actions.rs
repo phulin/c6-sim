@@ -50,13 +50,13 @@ pub(super) fn ready(actor: PlayerId, unit: &Unit) -> bool {
 }
 
 pub(super) fn charged_builder(unit: &Unit) -> bool {
-    unit.kind == "builder" && unit.charges > 0
+    unit.kind == UnitKind::Builder && unit.charges > 0
 }
 
 pub(super) fn can_convert(r: &Ruleset, p: &Player, unit: &Unit) -> bool {
     has(r, p, Trait::ThirtySixStratagems)
         && r.units
-            .get(unit.kind.as_str())
+            .get(unit.kind)
             .is_some_and(|d| d.class == UnitClass::Melee)
 }
 
@@ -110,11 +110,13 @@ pub(super) enum Infrastructure {
 
 impl Infrastructure {
     pub(super) fn for_unit(r: &Ruleset, p: &Player, unit: &Unit) -> Option<Self> {
-        match unit.kind.as_str() {
-            "legion" => Some(Self::RomanFort),
-            "toa" => Some(Self::Pa),
-            "nau" if r.improvements.contains_key(ImprovementKind::Feitoria) => Some(Self::Feitoria),
-            "builder"
+        match unit.kind {
+            UnitKind::Legion => Some(Self::RomanFort),
+            UnitKind::Toa => Some(Self::Pa),
+            UnitKind::Nau if r.improvements.contains_key(ImprovementKind::Feitoria) => {
+                Some(Self::Feitoria)
+            }
+            UnitKind::Builder
                 if has(r, p, Trait::QhapaqNan)
                     && p.civics
                         .contains(&crate::research::membership::CivicId::ForeignTrade) =>

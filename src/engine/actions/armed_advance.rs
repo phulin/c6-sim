@@ -9,7 +9,7 @@ use crate::{
 };
 
 pub(super) fn armed(rules: &Ruleset, game: &Game, id: UnitId, unit: &Unit) -> bool {
-    rules.units.get_kind(&unit.kind).is_some_and(|definition| {
+    rules.units.get(unit.kind).is_some_and(|definition| {
         super::super::combat_context::has_physical_combat_strength(
             rules, game, id, unit, definition,
         )
@@ -27,14 +27,14 @@ pub(super) fn has_room_before_damage(rules: &Ruleset, game: &Game, to: PlotId) -
 
 fn may_advance(rules: &Ruleset, game: &Game, attacker: &Unit, to: PlotId) -> bool {
     let actor = attacker.owner;
-    let layer = rules.stock_unit_location_layer(&attacker.kind);
+    let layer = rules.stock_unit_location_layer(attacker.kind);
     // Ordinary physical attack formations use the main layer. The native
     // theological rivalry fallback has no eligible pairing in this layer.
     !query::movement::enemy_defensible_district(rules, game, actor, to)
         && !game.units.iter().any(|(id, unit)| {
             unit.plot == to
                 && unit.hp > 0
-                && rules.stock_unit_location_layer(&unit.kind) == layer
+                && rules.stock_unit_location_layer(unit.kind) == layer
                 && query::at_war(game, actor, unit.owner)
                 && armed(rules, game, id, unit)
                 && visibility::unit_visible(rules, game, actor, id)

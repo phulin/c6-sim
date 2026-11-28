@@ -24,7 +24,7 @@ pub(crate) fn owned_band(game: &Game, actor: PlayerId, id: UnitId) -> Option<(&B
     let unit = game
         .units
         .get(id)
-        .filter(|unit| unit.owner == actor && unit.kind == "rock_band")?;
+        .filter(|unit| unit.owner == actor && unit.kind == UnitKind::RockBand)?;
     let band = state(game)
         .bands
         .get(&id)
@@ -98,7 +98,7 @@ impl<'a> Decisions<'a> {
         self.player
             .civics
             .contains(&crate::research::membership::CivicId::ColdWar)
-            && self.rules.units.contains_key("rock_band")
+            && self.rules.units.contains_key(UnitKind::RockBand)
     }
 
     fn can_afford_purchase(&self, city: CityId) -> bool {
@@ -112,7 +112,7 @@ impl<'a> Decisions<'a> {
             && ConstructionView::new(self.rules, self.game, self.actor, None)
                 .expect("known player")
                 .with_published_sightings(self.published_sightings)
-                .special_deployment(city, "rock_band")
+                .special_deployment(city, UnitKind::RockBand)
                 == Some(false)
     }
 

@@ -49,10 +49,10 @@ fn fixture() -> (Ruleset, Game) {
     game.diplomacy.relation_mut(PlayerId(0), PlayerId(1)).at_war = true;
     (rules, game)
 }
-fn unit(rules: &Ruleset, game: &mut Game, owner: u32, kind: &str, plot: PlotId) -> UnitId {
+fn unit(rules: &Ruleset, game: &mut Game, owner: u32, kind: UnitKind, plot: PlotId) -> UnitId {
     let id = game.units.insert(Unit {
         owner: PlayerId(owner),
-        kind: kind.into(),
+        kind,
         plot,
         hp: 100,
         movement: c6_sim::MovementPoints::from_whole(rules.units[kind].movement),
@@ -87,7 +87,7 @@ fn city(game: &mut Game, owner: u32, plot: PlotId) -> CityId {
     id
 }
 
-fn sim(kind: &str, distance: u32) -> (Simulator, UnitId, UnitId) {
+fn sim(kind: UnitKind, distance: u32) -> (Simulator, UnitId, UnitId) {
     let (rules, mut game) = fixture();
     let from = PlotId(0);
     let to = (0..game.board.plots.len())
@@ -95,7 +95,7 @@ fn sim(kind: &str, distance: u32) -> (Simulator, UnitId, UnitId) {
         .find(|to| game.board.distance(from, *to) == Some(distance))
         .unwrap();
     let a = unit(&rules, &mut game, 0, kind, from);
-    let b = unit(&rules, &mut game, 1, "warrior", to);
+    let b = unit(&rules, &mut game, 1, UnitKind::Warrior, to);
     for (_, player) in game.players.iter_mut() {
         player.discovered = (*player.visible).clone();
         player.known_plots = game
@@ -125,7 +125,7 @@ fn order(a: UnitId, b: UnitId, mode: AttackMode) -> Command {
 }
 #[test]
 fn both_hybrids_offer_explicit_adjacent_modes_and_execute_with_chosen_consequences() {
-    for kind in ["immortal", "giant_death_robot"] {
+    for kind in [UnitKind::Immortal, UnitKind::GiantDeathRobot] {
         for mode in [AttackMode::Melee, AttackMode::Ranged] {
             let (mut s, a, b) = sim(kind, 1);
             let before = s.snapshot_json().unwrap();
@@ -152,11 +152,11 @@ fn both_hybrids_offer_explicit_adjacent_modes_and_execute_with_chosen_consequenc
 #[test]
 fn hybrid_range_two_and_unsupported_modes_reject_atomically() {
     for kind in [
-        "immortal",
-        "giant_death_robot",
-        "archer",
-        "quadrireme",
-        "catapult",
+        UnitKind::Immortal,
+        UnitKind::GiantDeathRobot,
+        UnitKind::Archer,
+        UnitKind::Quadrireme,
+        UnitKind::Catapult,
     ] {
         let (mut s, a, b) = sim(kind, 2);
         let before = serde_json::to_vec(&s.game).unwrap();
@@ -181,11 +181,11 @@ fn hybrid_range_two_and_unsupported_modes_reject_atomically() {
 #[test]
 fn explicit_modes_survive_snapshot_continuation_and_definition_identity_changes() {
     for mode in [AttackMode::Melee, AttackMode::Ranged] {
-        let (mut s, a, b) = sim("immortal", 1);
+        let (mut s, a, b) = sim(UnitKind::Immortal, 1);
         let mut rules = (*s.rules).clone();
-        let renamed = rules.units["immortal"].clone();
-        rules.units.insert("custom_hybrid".into(), renamed);
-        s.game.units.get_mut(a).unwrap().kind = "custom_hybrid".into();
+        let renamed = rules.units[UnitKind::Immortal].clone();
+        rules.units.insert(UnitKind::Trebuchet, renamed);
+        s.game.units.get_mut(a).unwrap().kind = UnitKind::Trebuchet;
         s.rules = Arc::new(rules);
         let mut copy =
             Simulator::from_snapshot_json(s.rules.clone(), &s.snapshot_json().unwrap()).unwrap();
@@ -196,7 +196,7 @@ fn explicit_modes_survive_snapshot_continuation_and_definition_identity_changes(
 }
 #[test]
 fn terrain_and_line_of_sight_and_exhausted_budgets_respect_mode() {
-    for kind in ["immortal", "giant_death_robot"] {
+    for kind in [UnitKind::Immortal, UnitKind::GiantDeathRobot] {
         let (mut s, a, b) = sim(kind, 1);
         let to = s.game.units.get(b).unwrap().plot;
         s.game.board.get_mut(to).unwrap().terrain = Terrain::Mountain;
@@ -246,14 +246,14 @@ fn terrain_and_line_of_sight_and_exhausted_budgets_respect_mode() {
 }
 #[test]
 fn attack_schema_requires_a_mode_and_duplicate_capabilities_reject() {
-    let (s, a, b) = sim("immortal", 1);
+    let (s, a, b) = sim(UnitKind::Immortal, 1);
     let mut command = serde_json::to_value(order(a, b, AttackMode::Melee)).unwrap();
     command["Attack"].as_object_mut().unwrap().remove("mode");
     assert!(serde_json::from_value::<Command>(command).is_err());
     let mut rules = (*s.rules).clone();
     rules
         .units
-        .get_mut("immortal")
+        .get_mut(UnitKind::Immortal)
         .unwrap()
         .attack_modes
         .push(AttackMode::Melee);
@@ -261,7 +261,7 @@ fn attack_schema_requires_a_mode_and_duplicate_capabilities_reject() {
 }
 #[test]
 fn gdr_particle_beam_bonus_applies_only_to_the_chosen_ranged_method() {
-    let (mut s, a, b) = sim("giant_death_robot", 1);
+    let (mut s, a, b) = sim(UnitKind::GiantDeathRobot, 1);
     let to = s.game.units.get(b).unwrap().plot;
     let from = s.game.units.get(a).unwrap().plot;
     let c = city(&mut s.game, 1, to);
@@ -299,7 +299,7 @@ fn gdr_particle_beam_bonus_applies_only_to_the_chosen_ranged_method() {
 }
 #[test]
 fn defensive_melee_strength_does_not_offer_or_admit_adjacent_melee_attacks() {
-    for kind in ["archer", "quadrireme", "catapult"] {
+    for kind in [UnitKind::Archer, UnitKind::Quadrireme, UnitKind::Catapult] {
         let (mut s, a, b) = sim(kind, 1);
         let command = order(a, b, AttackMode::Melee);
         let before = s.snapshot_json().unwrap();

@@ -83,7 +83,11 @@ fn scenario(naval: bool, size: u8, civics: &[CivicId]) -> (Simulator, UnitId, Ci
     tile.district = Some(center);
     let id = g.units.insert(Unit {
         owner: PlayerId(0),
-        kind: if naval { "galley" } else { "warrior" }.into(),
+        kind: if naval {
+            UnitKind::Galley
+        } else {
+            UnitKind::Warrior
+        },
         plot: PlotId(0),
         hp: 100,
         movement: c6_sim::MovementPoints::from_whole(4),

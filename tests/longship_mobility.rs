@@ -8,6 +8,7 @@ mod configuration_fixture;
 mod upgrade_replacement;
 use c6_sim::model::GovernmentKind;
 use c6_sim::model::PolicyKind;
+use c6_sim::model::UnitKind;
 use c6_sim::{
     Command, MovementPoints as Mp, Simulator,
     content::stock_ruleset,
@@ -58,10 +59,10 @@ fn fixture() -> Simulator {
         game,
     }
 }
-fn add(s: &mut Simulator, kind: &str) -> UnitId {
+fn add(s: &mut Simulator, kind: UnitKind) -> UnitId {
     let id = s.game.units.insert(Unit {
         owner: A,
-        kind: kind.into(),
+        kind,
         plot: PlotId(0),
         hp: 100,
         movement: Mp::ZERO,
@@ -114,8 +115,8 @@ fn no_step(s: &mut Simulator, id: UnitId, to: PlotId) {
 #[test]
 fn coast_start_assigns_four_real_steps_and_snapshot_continuation() {
     let mut s = fixture();
-    let id = add(&mut s, "viking_longship");
-    assert_eq!(s.rules.units["viking_longship"].movement, 3);
+    let id = add(&mut s, UnitKind::VikingLongship);
+    assert_eq!(s.rules.units[UnitKind::VikingLongship].movement, 3);
     activate(&mut s);
     assert_eq!(budget(&s, id), Mp::from_whole(4));
     assert_eq!(
@@ -151,7 +152,7 @@ fn coast_start_assigns_four_real_steps_and_snapshot_continuation() {
 #[test]
 fn ocean_start_gets_three_and_entering_coast_never_refunds_or_regrants() {
     let mut s = fixture();
-    let id = add(&mut s, "viking_longship");
+    let id = add(&mut s, UnitKind::VikingLongship);
     s.game.board.get_mut(PlotId(0)).unwrap().terrain = Terrain::Ocean;
     activate(&mut s);
     assert_eq!(budget(&s, id), Mp::from_whole(3));
@@ -167,23 +168,23 @@ fn ocean_start_gets_three_and_entering_coast_never_refunds_or_regrants() {
 #[test]
 fn capability_is_definition_driven_and_applies_only_to_sea_on_coast() {
     let mut s = fixture();
-    let id = add(&mut s, "viking_longship");
+    let id = add(&mut s, UnitKind::VikingLongship);
     Arc::make_mut(&mut s.rules)
         .units
-        .get_mut("viking_longship")
+        .get_mut(UnitKind::VikingLongship)
         .unwrap()
         .start_movement_bonus = None;
     activate(&mut s);
     assert_eq!(budget(&s, id), Mp::from_whole(3));
-    let mut custom = s.rules.units["galley"].clone();
+    let mut custom = s.rules.units[UnitKind::Galley].clone();
     custom.start_movement_bonus = Some(StartMovementBonus {
         condition: StartMovementCondition::CoastalWaters,
         amount: 2,
     });
     Arc::make_mut(&mut s.rules)
         .units
-        .insert("custom".into(), custom);
-    s.game.units.get_mut(id).unwrap().kind = "custom".into();
+        .insert(UnitKind::Caravel, custom);
+    s.game.units.get_mut(id).unwrap().kind = UnitKind::Caravel;
     assert_eq!(
         readiness::movement_allowance(&s.rules, &s.game, id),
         Mp::from_whole(5)
@@ -232,7 +233,10 @@ fn rules_admission_preserves_condition_specific_domains_and_checked_amounts() {
         ),
     ] {
         let mut s = fixture();
-        let d = Arc::make_mut(&mut s.rules).units.get_mut("galley").unwrap();
+        let d = Arc::make_mut(&mut s.rules)
+            .units
+            .get_mut(UnitKind::Galley)
+            .unwrap();
         d.domain = domain;
         d.start_movement_bonus = Some(StartMovementBonus { condition, amount });
         let result = Simulator::new(s.rules, s.game);
@@ -253,8 +257,8 @@ fn rules_admission_preserves_condition_specific_domains_and_checked_amounts() {
 #[test]
 fn policy_stacks_and_transfer_or_upgrade_never_grants_midturn_movement() {
     let mut s = fixture();
-    let id = add(&mut s, "viking_longship");
-    let reserve = add(&mut s, "galley");
+    let id = add(&mut s, UnitKind::VikingLongship);
+    let reserve = add(&mut s, UnitKind::Galley);
     s.game.units.get_mut(reserve).unwrap().plot = PlotId(100);
     s.game.board.get_mut(PlotId(0)).unwrap().owner = Some(A);
     let p = s.game.players.get_mut(A).unwrap();
@@ -274,9 +278,13 @@ fn policy_stacks_and_transfer_or_upgrade_never_grants_midturn_movement() {
     s.game.board.get_mut(PlotId(0)).unwrap().owner = Some(B);
     s.game.players.get_mut(B).unwrap().gold.set_cents(1_000_000);
     let id = upgrade_replacement::upgrade(&mut s, B, id);
-    assert_eq!(s.game.units.get(id).unwrap().kind, "caravel");
+    assert_eq!(s.game.units.get(id).unwrap().kind, UnitKind::Caravel);
     assert_eq!(budget(&s, id), Mp::ZERO);
-    assert!(s.rules.units["caravel"].start_movement_bonus.is_none());
+    assert!(
+        s.rules.units[UnitKind::Caravel]
+            .start_movement_bonus
+            .is_none()
+    );
 }
 
 #[test]
@@ -285,7 +293,7 @@ fn production_and_purchase_use_deployment_terrain_then_next_coast_activation() {
     for purchase in [false, true] {
         let mut s = fixture();
         s.game.board.get_mut(PlotId(0)).unwrap().terrain = Terrain::Grassland;
-        let settler = add(&mut s, "settler");
+        let settler = add(&mut s, UnitKind::Settler);
         let u = s.game.units.get_mut(settler).unwrap();
         u.movement = Mp::from_whole(2);
         u.movement_start = Some(Mp::from_whole(2));
@@ -304,7 +312,7 @@ fn production_and_purchase_use_deployment_terrain_then_next_coast_activation() {
         p.technologies.remove(&TechnologyId::Cartography);
         p.technologies.insert(TechnologyId::Sailing);
         p.gold.set_cents(1_000_000);
-        let item = Production::Unit("viking_longship".into());
+        let item = Production::Unit(UnitKind::VikingLongship.into());
         if purchase {
             s.execute(
                 A,
@@ -334,14 +342,14 @@ fn production_and_purchase_use_deployment_terrain_then_next_coast_activation() {
             .units
             .iter()
             .copied()
-            .find(|id| s.game.units.get(*id).unwrap().kind == "viking_longship")
+            .find(|id| s.game.units.get(*id).unwrap().kind == UnitKind::VikingLongship)
             .unwrap();
         assert_eq!(s.game.units.get(id).unwrap().plot, PlotId(0));
         production::select(
             &s.rules,
             &mut s.game,
             city,
-            Production::Unit("warrior".into()),
+            Production::Unit(UnitKind::Warrior.into()),
         )
         .unwrap();
         if purchase {

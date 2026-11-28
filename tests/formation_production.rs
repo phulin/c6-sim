@@ -86,7 +86,7 @@ fn fixture_with_rules(rules: Ruleset) -> (Simulator, CityId, DistrictId) {
     configuration_fixture::repair(&mut s, a);
     (s, city, district)
 }
-fn order(kind: &str, formation: UnitFormation) -> Production {
+fn order(kind: UnitKind, formation: UnitFormation) -> Production {
     Production::Unit(UnitOrder::new(kind, formation))
 }
 
@@ -121,7 +121,7 @@ fn install_training_district(
     district
 }
 
-fn check_training_experience(s: &Simulator, city: CityId, cases: &[(&str, i32)]) {
+fn check_training_experience(s: &Simulator, city: CityId, cases: &[(UnitKind, i32)]) {
     for &(kind, expected) in cases {
         assert!(
             s.rules.units.contains_key(kind),
@@ -152,7 +152,7 @@ fn nihang_faith_recruitment_uses_the_stock_basis_at_every_rank() {
         .find(|&(id, player)| id != actor && player.kind == PlayerKind::Major)
         .unwrap()
         .0;
-    let single = order("nihang", UnitFormation::Single);
+    let single = order(UnitKind::Nihang, UnitFormation::Single);
     let mut opening = s.game.clone();
     let opening_player = opening.players.get_mut(actor).unwrap();
     opening_player.technologies.clear();
@@ -173,7 +173,7 @@ fn nihang_faith_recruitment_uses_the_stock_basis_at_every_rank() {
         c6_sim::city_economy::research_progress_percent(&s.rules, player),
         50
     );
-    assert_eq!(s.rules.units["nihang"].cost, 10_000);
+    assert_eq!(s.rules.units[UnitKind::Nihang].cost, 10_000);
     let mut quick = s.game.clone();
     quick.systems.environment.speed_percent = 67;
     assert_eq!(
@@ -223,7 +223,7 @@ fn nihang_faith_recruitment_uses_the_stock_basis_at_every_rank() {
         (UnitFormation::ArmyOrArmada, 112_500),
     ] {
         s.game = initial.clone();
-        let item = order("nihang", formation);
+        let item = order(UnitKind::Nihang, formation);
         let command = purchase(&item);
         assert_eq!(
             query::purchase_cost(&s.rules, &s.game, actor, city, &item, true),
@@ -274,7 +274,7 @@ fn nihang_faith_recruitment_uses_the_stock_basis_at_every_rank() {
             .ids()
             .find(|id| !initial.units.contains(*id))
             .unwrap();
-        assert_eq!(s.game.units.get(id).unwrap().kind, "nihang");
+        assert_eq!(s.game.units.get(id).unwrap().kind, UnitKind::Nihang);
         assert_eq!(tactics::formation(&s.game, id), formation.size());
     }
 }
@@ -303,7 +303,7 @@ fn nihang_faith_recruitment_applies_speed_facility_and_currency_modifiers() {
         .abilities
         .faith_purchase_discount = 25;
     s.game.systems.environment.speed_percent = 67;
-    let item = order("nihang", UnitFormation::CorpsOrFleet);
+    let item = order(UnitKind::Nihang, UnitFormation::CorpsOrFleet);
     // Quick scales the single basis to 268. The Academy saves 134 of 536.
     // The resulting 804 Faith is reduced to 120 after the city and government discounts.
     assert_eq!(
@@ -367,12 +367,12 @@ fn intact_academy_admits_formations_through_the_city_center() {
             unit.plot = muster;
         }
     }
-    let corps = order("warrior", UnitFormation::CorpsOrFleet);
+    let corps = order(UnitKind::Warrior, UnitFormation::CorpsOrFleet);
     s.execute(
         actor,
         Command::SetProduction {
             city,
-            production: Production::Unit("warrior".into()),
+            production: Production::Unit(UnitKind::Warrior.into()),
         },
     )
     .unwrap();
@@ -445,32 +445,32 @@ fn training_experience_follows_intact_building_families_and_unit_eligibility() {
         &s,
         city,
         &[
-            ("warrior", 75),
-            ("archer", 75),
-            ("spearman", 75),
-            ("scout", 0),
-            ("skirmisher", 0),
-            ("ranger", 75),
-            ("spec_ops", 0),
-            ("warakaq", 75),
-            ("horseman", 50),
-            ("catapult", 50),
-            ("keshig", 50),
-            ("builder", 0),
-            ("battering_ram", 0),
-            ("apostle", 0),
-            ("giant_death_robot", 0),
-            ("galley", 0),
-            ("aircraft_carrier", 0),
-            ("fighter", 0),
+            (UnitKind::Warrior, 75),
+            (UnitKind::Archer, 75),
+            (UnitKind::Spearman, 75),
+            (UnitKind::Scout, 0),
+            (UnitKind::Skirmisher, 0),
+            (UnitKind::Ranger, 75),
+            (UnitKind::SpecOps, 0),
+            (UnitKind::Warakaq, 75),
+            (UnitKind::Horseman, 50),
+            (UnitKind::Catapult, 50),
+            (UnitKind::Keshig, 50),
+            (UnitKind::Builder, 0),
+            (UnitKind::BatteringRam, 0),
+            (UnitKind::Apostle, 0),
+            (UnitKind::GiantDeathRobot, 0),
+            (UnitKind::Galley, 0),
+            (UnitKind::AircraftCarrier, 0),
+            (UnitKind::Fighter, 0),
         ],
     );
     let buildings = &mut s.game.districts.get_mut(encampment).unwrap().buildings;
     buildings.install(BuildingKind::BasilikoiPaides);
-    check_training_experience(&s, city, &[("warrior", 75), ("ranger", 75)]);
+    check_training_experience(&s, city, &[(UnitKind::Warrior, 75), (UnitKind::Ranger, 75)]);
     let buildings = &mut s.game.districts.get_mut(encampment).unwrap().buildings;
     buildings.set_pillaged(BuildingKind::Barracks, true);
-    check_training_experience(&s, city, &[("warrior", 75), ("ranger", 75)]);
+    check_training_experience(&s, city, &[(UnitKind::Warrior, 75), (UnitKind::Ranger, 75)]);
     let buildings = &mut s.game.districts.get_mut(encampment).unwrap().buildings;
     buildings.set_pillaged(BuildingKind::BasilikoiPaides, true);
     buildings.install(BuildingKind::Ordu);
@@ -479,24 +479,40 @@ fn training_experience_follows_intact_building_families_and_unit_eligibility() {
         &s,
         city,
         &[
-            ("warrior", 50),
-            ("scout", 0),
-            ("ranger", 50),
-            ("warakaq", 50),
-            ("horseman", 75),
-            ("catapult", 75),
-            ("keshig", 75),
+            (UnitKind::Warrior, 50),
+            (UnitKind::Scout, 0),
+            (UnitKind::Ranger, 50),
+            (UnitKind::Warakaq, 50),
+            (UnitKind::Horseman, 75),
+            (UnitKind::Catapult, 75),
+            (UnitKind::Keshig, 75),
         ],
     );
     s.game.districts.get_mut(encampment).unwrap().pillaged = true;
-    check_training_experience(&s, city, &[("warrior", 50), ("keshig", 75), ("ranger", 50)]);
+    check_training_experience(
+        &s,
+        city,
+        &[
+            (UnitKind::Warrior, 50),
+            (UnitKind::Keshig, 75),
+            (UnitKind::Ranger, 50),
+        ],
+    );
     s.game
         .districts
         .get_mut(encampment)
         .unwrap()
         .buildings
         .pillage_all();
-    check_training_experience(&s, city, &[("warrior", 0), ("keshig", 0), ("ranger", 0)]);
+    check_training_experience(
+        &s,
+        city,
+        &[
+            (UnitKind::Warrior, 0),
+            (UnitKind::Keshig, 0),
+            (UnitKind::Ranger, 0),
+        ],
+    );
 
     install_training_district(
         &mut s,
@@ -513,10 +529,10 @@ fn training_experience_follows_intact_building_families_and_unit_eligibility() {
         &s,
         city,
         &[
-            ("galley", 75),
-            ("aircraft_carrier", 75),
-            ("fighter", 0),
-            ("warrior", 0),
+            (UnitKind::Galley, 75),
+            (UnitKind::AircraftCarrier, 75),
+            (UnitKind::Fighter, 0),
+            (UnitKind::Warrior, 0),
         ],
     );
 }
@@ -535,7 +551,7 @@ fn aircraft_record_the_operating_hangar_and_airport_bonus_at_training() {
     player.technologies.insert(TechnologyId::Flight);
     player.resources.insert(ResourceKind::Oil, 40);
 
-    let item = Production::Unit("biplane".into());
+    let item = Production::Unit(UnitKind::Biplane.into());
     let mut planes = Vec::new();
     for (airport_pillaged, expected) in [(false, 75), (true, 25)] {
         s.game
@@ -548,10 +564,10 @@ fn aircraft_record_the_operating_hangar_and_airport_bonus_at_training() {
             &s,
             city,
             &[
-                ("biplane", expected),
-                ("bomber", expected),
-                ("warrior", 75),
-                ("aircraft_carrier", 0),
+                (UnitKind::Biplane, expected),
+                (UnitKind::Bomber, expected),
+                (UnitKind::Warrior, 75),
+                (UnitKind::AircraftCarrier, 0),
             ],
         );
         s.execute(
@@ -618,7 +634,7 @@ fn edited_training_rules_are_recorded_once_and_absent_rules_grant_nothing() {
         recipient: RecipientKind::TrainedUnit,
         conditions: vec![
             RecipientCondition::SameCity,
-            RecipientCondition::UnitKind("warrior".into()),
+            RecipientCondition::UnitKind(UnitKind::Warrior),
         ],
         operations: vec![Operation::AddPercent(Value::Experience(63))],
     }];
@@ -628,7 +644,7 @@ fn edited_training_rules_are_recorded_once_and_absent_rules_grant_nothing() {
         a,
         Command::Purchase {
             city,
-            item: Production::Unit("warrior".into()),
+            item: Production::Unit(UnitKind::Warrior.into()),
             currency: Currency::Gold,
         },
     )
@@ -645,7 +661,7 @@ fn edited_training_rules_are_recorded_once_and_absent_rules_grant_nothing() {
         .buildings
         .set_pillaged(BuildingKind::Barracks, true);
     assert_eq!(
-        tactics::training_experience_percent(&s.rules, &s.game, city, "warrior"),
+        tactics::training_experience_percent(&s.rules, &s.game, city, UnitKind::Warrior),
         0
     );
     let snapshot = s.snapshot_json().unwrap();
@@ -676,7 +692,7 @@ fn training_percentage_admission_and_extreme_combat_gain() {
             ..valid.clone()
         },
         Rule {
-            conditions: vec![RecipientCondition::UnitKind("missing_unit".into())],
+            conditions: vec![RecipientCondition::UnitKind(UnitKind::GreatScientist)],
             ..valid.clone()
         },
         Rule {
@@ -702,7 +718,7 @@ fn training_percentage_admission_and_extreme_combat_gain() {
         a,
         Command::Purchase {
             city,
-            item: Production::Unit("warrior".into()),
+            item: Production::Unit(UnitKind::Warrior.into()),
             currency: Currency::Gold,
         },
     )
@@ -740,7 +756,7 @@ fn formation_purchase_quotes_round_per_order_and_match_faith_debit() {
     };
 
     let mut rules = Ruleset::stock();
-    let warrior = rules.units.get_mut("warrior").unwrap();
+    let warrior = rules.units.get_mut(UnitKind::Warrior).unwrap();
     warrior.gold_cost = 101;
     warrior.cost = 43;
     let (mut s, city, _) = fixture_with_rules(rules);
@@ -794,7 +810,7 @@ fn formation_purchase_quotes_round_per_order_and_match_faith_debit() {
             UnitFormation::CorpsOrFleet,
             UnitFormation::ArmyOrArmada,
         ] {
-            let item = Production::Unit(UnitOrder::new("warrior", formation));
+            let item = Production::Unit(UnitOrder::new(UnitKind::Warrior, formation));
             for currency in [Currency::Gold, Currency::Faith] {
                 let faith = currency == Currency::Faith;
                 let price = query::purchase_cost(&s.rules, &s.game, actor, city, &item, faith);
@@ -835,7 +851,7 @@ fn formation_purchase_quotes_round_per_order_and_match_faith_debit() {
     let before = s.game.players.get(actor).unwrap().faith.hundredths();
     let faith_purchase = Command::Purchase {
         city,
-        item: order("warrior", UnitFormation::ArmyOrArmada),
+        item: order(UnitKind::Warrior, UnitFormation::ArmyOrArmada),
         currency: Currency::Faith,
     };
     let charge = query::purchase_cost(
@@ -843,7 +859,7 @@ fn formation_purchase_quotes_round_per_order_and_match_faith_debit() {
         &s.game,
         actor,
         city,
-        &order("warrior", UnitFormation::ArmyOrArmada),
+        &order(UnitKind::Warrior, UnitFormation::ArmyOrArmada),
         true,
     )
     .unwrap();
@@ -874,11 +890,11 @@ fn unit_work_is_shared_and_completion_uses_the_selected_formation() {
         &s.rules,
         s.game.players.get(a).unwrap(),
         c6_sim::civilization::ContentKind::Unit,
-        "swordsman",
+        UnitKind::Swordsman,
     )
     .to_owned();
     let single = Production::Unit(kind.clone().into());
-    let corps = order(&kind, UnitFormation::CorpsOrFleet);
+    let corps = order(kind, UnitFormation::CorpsOrFleet);
     s.execute(
         a,
         Command::SetProduction {
@@ -890,7 +906,7 @@ fn unit_work_is_shared_and_completion_uses_the_selected_formation() {
     let reserved = s.game.players.get(a).unwrap().reserved_resources[ResourceKind::Iron];
     assert_eq!(
         reserved,
-        s.rules.units[&kind]
+        s.rules.units[kind]
             .resource_cost
             .as_ref()
             .unwrap()
@@ -972,7 +988,7 @@ fn ikanda_and_academy_stack_for_formation_training_and_both_currencies() {
         DistrictKind::GovernmentPlaza,
         [BuildingKind::GrandMastersChapel].into(),
     );
-    let corps = order("swordsman", UnitFormation::CorpsOrFleet);
+    let corps = order(UnitKind::Swordsman, UnitFormation::CorpsOrFleet);
     s.game.districts.get_mut(district).unwrap().kind = DistrictKind::Ikanda;
     for academy_pillaged in [false, true] {
         let (production_cost, expected_gold, expected_faith, iron) = if academy_pillaged {
@@ -1080,8 +1096,8 @@ fn spanish_naval_and_shaka_land_formations_use_their_early_civics() {
     }
     s.game.cities.get_mut(city).unwrap().naval_access = Some(true);
     s.game.districts.get_mut(district).unwrap().pillaged = true;
-    let fleet = order("galley", UnitFormation::CorpsOrFleet);
-    let army = order("galley", UnitFormation::ArmyOrArmada);
+    let fleet = order(UnitKind::Galley, UnitFormation::CorpsOrFleet);
+    let army = order(UnitKind::Galley, UnitFormation::ArmyOrArmada);
     for item in [&fleet, &army] {
         assert_eq!(
             query::can_produce(&s.rules, &s.game, city, item),
@@ -1124,7 +1140,7 @@ fn spanish_naval_and_shaka_land_formations_use_their_early_civics() {
             &s.rules,
             &s.game,
             city,
-            &order("warrior", UnitFormation::CorpsOrFleet)
+            &order(UnitKind::Warrior, UnitFormation::CorpsOrFleet)
         )
         .is_ok()
     );
@@ -1133,7 +1149,7 @@ fn spanish_naval_and_shaka_land_formations_use_their_early_civics() {
             &s.rules,
             &s.game,
             city,
-            &order("warrior", UnitFormation::ArmyOrArmada)
+            &order(UnitKind::Warrior, UnitFormation::ArmyOrArmada)
         )
         .is_err()
     );
@@ -1148,7 +1164,7 @@ fn spanish_naval_and_shaka_land_formations_use_their_early_civics() {
             &s.rules,
             &s.game,
             city,
-            &order("warrior", UnitFormation::ArmyOrArmada)
+            &order(UnitKind::Warrior, UnitFormation::ArmyOrArmada)
         )
         .is_ok()
     );
@@ -1157,7 +1173,7 @@ fn spanish_naval_and_shaka_land_formations_use_their_early_civics() {
 fn turn_completion_and_upgrade_keep_order_identity() {
     let (mut s, city, _) = fixture();
     let a = s.game.active_player;
-    let corps = order("warrior", UnitFormation::CorpsOrFleet);
+    let corps = order(UnitKind::Warrior, UnitFormation::CorpsOrFleet);
     s.execute(
         a,
         Command::SetProduction {
@@ -1174,7 +1190,7 @@ fn turn_completion_and_upgrade_keep_order_identity() {
     assert_eq!(c6_sim::tactics::formation(&s.game, id), 2);
     assert_eq!(
         s.game.systems.tactics.strongest_melee[&a],
-        s.rules.units["warrior"].melee + 10
+        s.rules.units[UnitKind::Warrior].melee + 10
     );
     assert_eq!(
         s.game.units.get(id).unwrap().training_experience_bonus(),
@@ -1211,8 +1227,8 @@ fn turn_completion_and_upgrade_keep_order_identity() {
         .insert(ResourceKind::Iron, 100);
     let id = upgrade_replacement::upgrade(&mut s, a, id);
     assert_eq!(c6_sim::tactics::formation(&s.game, id), 2);
-    let upgraded_kind = s.game.units.get(id).unwrap().kind.as_str();
-    assert_ne!(upgraded_kind, "warrior");
+    let upgraded_kind = s.game.units.get(id).unwrap().kind;
+    assert_ne!(upgraded_kind, UnitKind::Warrior);
     assert_eq!(
         s.game.systems.tactics.strongest_melee[&a],
         s.rules.units[upgraded_kind].melee + 10
@@ -1242,9 +1258,10 @@ fn stock_city_factory_checks_unit_creation_before_restoring_formation() {
             let tank_plot = neighbors.next().unwrap();
             let armada_plot = neighbors.next().unwrap();
             s.game.board.get_mut(armada_plot).unwrap().terrain = Terrain::Coast;
-            let army = spawn(&s.rules, &mut s.game, actor, "tank", army_plot).unwrap();
-            spawn(&s.rules, &mut s.game, actor, "tank", tank_plot).unwrap();
-            let armada = spawn(&s.rules, &mut s.game, actor, "galley", armada_plot).unwrap();
+            let army = spawn(&s.rules, &mut s.game, actor, UnitKind::Tank, army_plot).unwrap();
+            spawn(&s.rules, &mut s.game, actor, UnitKind::Tank, tank_plot).unwrap();
+            let armada =
+                spawn(&s.rules, &mut s.game, actor, UnitKind::Galley, armada_plot).unwrap();
             for id in [army, armada] {
                 tactics::grant_formation(
                     &s.rules,
@@ -1255,8 +1272,9 @@ fn stock_city_factory_checks_unit_creation_before_restoring_formation() {
                 .unwrap();
             }
             let existing: Vec<_> = s.game.units.ids().collect();
-            let item = order("tank", UnitFormation::ArmyOrArmada);
-            let training = tactics::training_experience_percent(&s.rules, &s.game, city, "tank");
+            let item = order(UnitKind::Tank, UnitFormation::ArmyOrArmada);
+            let training =
+                tactics::training_experience_percent(&s.rules, &s.game, city, UnitKind::Tank);
             assert!(training > 0);
             if !purchase {
                 s.execute(
@@ -1307,7 +1325,7 @@ fn stock_city_factory_checks_unit_creation_before_restoring_formation() {
             let movement = if purchase {
                 MovementPoints::ZERO
             } else {
-                MovementPoints::from_whole(s.rules.units["tank"].movement)
+                MovementPoints::from_whole(s.rules.units[UnitKind::Tank].movement)
             };
             if placed {
                 let id = restored
@@ -1324,7 +1342,7 @@ fn stock_city_factory_checks_unit_creation_before_restoring_formation() {
             } else {
                 let view = restored.player_view().unwrap();
                 let (id, unit) = view.owned_unplaced_units().next().unwrap();
-                assert_eq!(unit.kind, "tank");
+                assert_eq!(unit.kind, UnitKind::Tank);
                 assert_eq!(unit.formation, UnitFormation::ArmyOrArmada);
                 assert_eq!(unit.movement, Some(movement));
                 assert_eq!(unit.attacks_remaining, Some(1));
@@ -1346,7 +1364,7 @@ fn purchased_corps_merges_with_single_into_army() {
         a,
         Command::Purchase {
             city,
-            item: order("warrior", UnitFormation::CorpsOrFleet),
+            item: order(UnitKind::Warrior, UnitFormation::CorpsOrFleet),
             currency: Currency::Gold,
         },
     )
@@ -1358,7 +1376,7 @@ fn purchased_corps_merges_with_single_into_army() {
             s.game
                 .units
                 .get(*id)
-                .is_some_and(|u| u.owner == a && u.kind == "warrior")
+                .is_some_and(|u| u.owner == a && u.kind == UnitKind::Warrior)
         })
         .unwrap();
     next_activation(&mut s, a);
@@ -1378,7 +1396,7 @@ fn purchased_corps_merges_with_single_into_army() {
     assert!(s.game.units.get(single).is_none());
     assert_eq!(
         s.game.systems.tactics.strongest_melee[&a],
-        s.rules.units["warrior"].melee + 10
+        s.rules.units[UnitKind::Warrior].melee + 10
     );
 }
 #[test]
@@ -1416,7 +1434,7 @@ fn inland_seaport_deployment_and_pending_duplicate_keep_full_order() {
         .unwrap()
         .territory
         .insert(harbor);
-    let item = order("galley", UnitFormation::CorpsOrFleet);
+    let item = order(UnitKind::Galley, UnitFormation::CorpsOrFleet);
     assert_eq!(query::can_produce(&s.rules, &s.game, city, &item), Ok(()));
     for pillaged in [true, false] {
         s.game
@@ -1468,7 +1486,7 @@ fn inland_seaport_deployment_and_pending_duplicate_keep_full_order() {
         .game
         .units
         .iter()
-        .find(|(_, u)| u.owner == a && u.kind == "galley")
+        .find(|(_, u)| u.owner == a && u.kind == UnitKind::Galley)
         .unwrap()
         .0;
     assert_eq!(s.game.units.get(unit).unwrap().plot, harbor);
@@ -1477,7 +1495,7 @@ fn inland_seaport_deployment_and_pending_duplicate_keep_full_order() {
     assert_eq!(pending.len(), 1);
     assert_eq!(
         pending[0].order,
-        UnitOrder::new("galley", UnitFormation::CorpsOrFleet)
+        UnitOrder::new(UnitKind::Galley, UnitFormation::CorpsOrFleet)
     );
     let json = serde_json::to_string(&s.game).unwrap();
     s.game = serde_json::from_str(&json).unwrap();
@@ -1503,7 +1521,7 @@ fn inland_seaport_deployment_and_pending_duplicate_keep_full_order() {
         .game
         .units
         .iter()
-        .filter(|(_, u)| u.owner == a && u.kind == "galley")
+        .filter(|(_, u)| u.owner == a && u.kind == UnitKind::Galley)
         .map(|(id, _)| id)
         .collect();
     assert_eq!(units.len(), 2);

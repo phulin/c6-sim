@@ -94,7 +94,7 @@ fn district(
     let district = game.districts.insert(District {
         city,
         plot,
-        kind: kind,
+        kind,
         buildings: buildings.iter().copied().collect(),
         ..Default::default()
     });
@@ -705,7 +705,7 @@ fn prepared_harvest_completes_only_an_active_competition_project() {
     };
     let builder = game.units.insert(Unit {
         owner: actor,
-        kind: "builder".into(),
+        kind: UnitKind::Builder,
         plot,
         hp: 100,
         charges: 3,
@@ -822,7 +822,7 @@ fn stock_competition_enrollment_changes_on_conquest_and_stays_removed_after_libe
     attack_tile.feature = None;
     let attacker = game.units.insert(Unit {
         owner: conqueror,
-        kind: "tank".into(),
+        kind: UnitKind::Tank,
         plot: attack_plot,
         hp: 100,
         movement: MovementPoints::from_whole(2),

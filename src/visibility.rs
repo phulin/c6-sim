@@ -273,7 +273,7 @@ fn foreign_unit_detectable(
     unit: &Unit,
     detected: impl FnOnce() -> bool,
 ) -> bool {
-    if unit.kind == "spy" {
+    if unit.kind == UnitKind::Spy {
         return false;
     }
     if !crate::tactics::concealed(rules, game, id) {
@@ -282,7 +282,7 @@ fn foreign_unit_detectable(
     // Naval raiders reveal themselves after firing until their next activation.
     if rules
         .units
-        .get(unit.kind.as_str())
+        .get(unit.kind)
         .is_some_and(|d| d.class == crate::rules::UnitClass::NavalRaider)
         && unit.attacks_remaining < crate::tactics::attacks_per_turn(game, id)
     {
@@ -352,10 +352,10 @@ impl SightSource {
     ) -> Option<(Self, Option<&'r crate::rules::UnitDef>)> {
         use crate::rules::{Domain, UnitClass};
 
-        if unit.kind == "spy" {
+        if unit.kind == UnitKind::Spy {
             return None;
         }
-        let definition = rules.units.get_kind(&unit.kind);
+        let definition = rules.units.get(unit.kind);
         let source = if let Some(definition) = definition.filter(|def| def.domain == Domain::Air) {
             if definition.class != UnitClass::AirFighter || unit.hp <= 0 {
                 return None;
@@ -1836,7 +1836,7 @@ pub(crate) fn based_aircraft_alert_sight<'a>(
     use crate::rules::Domain;
 
     let unit = game.units.get(observer)?;
-    let definition = rules.units.get_kind(&unit.kind)?;
+    let definition = rules.units.get(unit.kind)?;
     let aircraft = game.systems.air.aircraft.get(&observer)?;
     if definition.domain != Domain::Air
         || !definition.can_alert
@@ -1996,7 +1996,7 @@ impl<'a> UnitSight<'a> {
     }
 
     pub(crate) fn spots_unit(&self, target: UnitId, unit: &Unit) -> bool {
-        if unit.kind == "spy" {
+        if unit.kind == UnitKind::Spy {
             return false;
         }
         let Some(distance) = self.visible_distance(unit.plot) else {
@@ -2008,7 +2008,7 @@ impl<'a> UnitSight<'a> {
             || (self
                 .rules
                 .units
-                .get(unit.kind.as_str())
+                .get(unit.kind)
                 .is_some_and(|d| d.class == crate::rules::UnitClass::NavalRaider)
                 && unit.attacks_remaining < crate::tactics::attacks_per_turn(self.game, target))
     }
@@ -2057,14 +2057,14 @@ mod tests {
         game: &mut Game,
         owner: PlayerId,
         plot: PlotId,
-        kind: &str,
+        kind: UnitKind,
     ) -> UnitId {
         crate::lifecycle::insert_unit(
             game,
             Unit {
                 owner,
                 plot,
-                kind: kind.into(),
+                kind,
                 hp: 100,
                 attacks_remaining: 1,
                 ..Unit::default()
@@ -2091,16 +2091,12 @@ mod tests {
             kind: ImprovementKind::Airstrip,
             pillaged: false,
         });
-        stale.bind_unit_types(&rules);
-        let fighter = add_sight_unit(&mut stale, actor, airstrip, "biplane");
-        let target = add_sight_unit(&mut stale, rival, PlotId(9), "warrior");
-        let hidden = add_sight_unit(&mut stale, rival, PlotId(13), "warrior");
+        let fighter = add_sight_unit(&mut stale, actor, airstrip, UnitKind::Biplane);
+        let target = add_sight_unit(&mut stale, rival, PlotId(9), UnitKind::Warrior);
+        let hidden = add_sight_unit(&mut stale, rival, PlotId(13), UnitKind::Warrior);
         let mut named: Game = serde_json::from_slice(&serde_json::to_vec(&stale).unwrap()).unwrap();
         let mut rebound = stale.clone();
-        rules
-            .units
-            .insert("aaa_authored_unit".into(), UnitDef::default());
-        rebound.bind_unit_types(&rules);
+        rules.units.insert(UnitKind::Archer, UnitDef::default());
 
         let mut snapshots = Vec::new();
         for game in [&mut named, &mut stale, &mut rebound] {
@@ -2130,13 +2126,13 @@ mod tests {
         game.board.get_mut(frontier).unwrap().hills = true;
         game.board.get_mut(frontier).unwrap().resource = Some(ResourceKind::Iron);
         assert!(game.board.set_cliff(coast, frontier, true));
-        let own_unit = add_sight_unit(&mut game, actor, start, "warrior");
+        let own_unit = add_sight_unit(&mut game, actor, start, UnitKind::Warrior);
         game.units
             .get_mut(own_unit)
             .unwrap()
             .reset_movement(crate::MovementPoints::from_whole(2));
-        let public_unit = add_sight_unit(&mut game, rival, PlotId(0), "warrior");
-        let hidden_unit = add_sight_unit(&mut game, rival, hidden, "warrior");
+        let public_unit = add_sight_unit(&mut game, rival, PlotId(0), UnitKind::Warrior);
+        let hidden_unit = add_sight_unit(&mut game, rival, hidden, UnitKind::Warrior);
         refresh_visibility(&rules, &mut game);
         let view = PlayerView::new(&rules, &game).unwrap();
         let seen = view.entity_knowledge().unwrap();
@@ -2238,7 +2234,7 @@ mod tests {
         let mut game = sight_scenario(&rules, 0);
         let actor = PlayerId(0);
         let (first, second, third) = (PlotId(0), PlotId(1), PlotId(2));
-        let unit = add_sight_unit(&mut game, actor, first, "warrior");
+        let unit = add_sight_unit(&mut game, actor, first, UnitKind::Warrior);
         let remembered = BTreeMap::from([
             (first, Plot::default()),
             (second, Plot::default()),
@@ -2292,8 +2288,8 @@ mod tests {
         let rules = crate::rules::Ruleset::stock();
         let mut game = sight_scenario(&rules, 0);
         let (observer, mover) = (PlayerId(0), PlayerId(1));
-        add_sight_unit(&mut game, observer, PlotId(3), "warrior");
-        let unit = add_sight_unit(&mut game, mover, PlotId(6), "warrior");
+        add_sight_unit(&mut game, observer, PlotId(3), UnitKind::Warrior);
+        let unit = add_sight_unit(&mut game, mover, PlotId(6), UnitKind::Warrior);
         refresh_visibility(&rules, &mut game);
         let mut sites = intelligence::Sites::new(&game);
         let initial_sight = game.players.get(observer).unwrap().visible.clone();
@@ -2343,8 +2339,8 @@ mod tests {
         let mut game = sight_scenario(&rules, 0);
         let (actor, rival) = (PlayerId(0), PlayerId(1));
         let (changed, fogged) = (PlotId(3), PlotId(5));
-        add_sight_unit(&mut game, actor, changed, "warrior");
-        let observer = add_sight_unit(&mut game, rival, fogged, "warrior");
+        add_sight_unit(&mut game, actor, changed, UnitKind::Warrior);
+        let observer = add_sight_unit(&mut game, rival, fogged, UnitKind::Warrior);
         let (resource, technology) = rules
             .resources
             .iter()
@@ -2400,7 +2396,7 @@ mod tests {
         let mut game = sight_scenario(&rules, 0);
         let actor = PlayerId(0);
         let (start, destination, middle, beyond) = (PlotId(0), PlotId(1), PlotId(2), PlotId(3));
-        let unit = add_sight_unit(&mut game, actor, start, "warrior");
+        let unit = add_sight_unit(&mut game, actor, start, UnitKind::Warrior);
         game.systems.geography.wonders.insert(
             WonderId(2),
             WonderInstance {
@@ -2487,7 +2483,7 @@ mod tests {
             .geography
             .continent_names
             .insert(continent, "Home".into());
-        let unit = add_sight_unit(&mut game, actor, from, "spy");
+        let unit = add_sight_unit(&mut game, actor, from, UnitKind::Spy);
         let mut sites = intelligence::Sites::default();
         refresh_visibility_with_sites(&rules, &mut game, None, &[], &mut sites, None);
         assert!(game.players.get(actor).unwrap().visible.is_empty());
@@ -2530,9 +2526,9 @@ mod tests {
         let (from, to, waypoint) = (PlotId(1), PlotId(2), PlotId(9));
         let (retired, discovered) = (WonderId(0), WonderId(1));
         let (retired_plot, discovered_plot) = (PlotId(10), PlotId(8));
-        let scout = add_sight_unit(&mut game, actor, retired_plot, "scout");
-        add_sight_unit(&mut game, ally, PlotId(0), "warrior");
-        add_sight_unit(&mut game, rival, PlotId(17), "warrior");
+        let scout = add_sight_unit(&mut game, actor, retired_plot, UnitKind::Scout);
+        add_sight_unit(&mut game, ally, PlotId(0), UnitKind::Warrior);
+        add_sight_unit(&mut game, rival, PlotId(17), UnitKind::Warrior);
         game.systems.diplomacy.alliances.insert(
             1,
             crate::diplomacy::Alliance {
@@ -2662,8 +2658,8 @@ mod tests {
         };
         let (observer, rival) = (PlayerId(0), PlayerId(1));
         let plot = PlotId(4);
-        let watcher = add_sight_unit(&mut game, observer, PlotId(2), "warrior");
-        let unit = add_sight_unit(&mut game, rival, plot, "warrior");
+        let watcher = add_sight_unit(&mut game, observer, PlotId(2), UnitKind::Warrior);
+        let unit = add_sight_unit(&mut game, rival, plot, UnitKind::Warrior);
         let city = crate::lifecycle::insert_city(
             &mut game,
             City {
@@ -2783,7 +2779,7 @@ mod tests {
             player.civilization = Some(PlayerCivilization::Major(CivilizationKind::Phoenicia));
             player.leader = Some(LeaderKind::Dido);
 
-            let unlisted = add_sight_unit(&mut game, owner, PlotId(0), "unlisted_unit");
+            let unlisted = add_sight_unit(&mut game, owner, PlotId(0), UnitKind::GreatScientist);
             refresh_visibility(&rules, &mut game);
             let visible = &game.players.get(owner).unwrap().visible;
             assert!(visible.contains(&PlotId(2)));
@@ -2792,8 +2788,8 @@ mod tests {
             assert!(unit_sight(&rules, &game, unlisted).is_none());
 
             let origin = PlotId(8);
-            let settler = add_sight_unit(&mut game, owner, origin, "settler");
-            let base = rules.units.get("settler").unwrap().sight;
+            let settler = add_sight_unit(&mut game, owner, origin, UnitKind::Settler);
+            let base = rules.units.get(UnitKind::Settler).unwrap().sight;
             assert_eq!(unit_sight(&rules, &game, settler).unwrap().range, base);
             let sight = unit_sight_at(&rules, &game, settler, PlotId(9), true).unwrap();
             assert_eq!(sight.range, base + 2);
@@ -2851,11 +2847,11 @@ mod tests {
         let mut game = sight_scenario(&rules, 0);
         let owner = PlayerId(0);
         let rival = PlayerId(1);
-        let warrior = add_sight_unit(&mut game, owner, PlotId(2), "warrior");
-        let scout = add_sight_unit(&mut game, owner, PlotId(6), "scout");
-        let near = add_sight_unit(&mut game, rival, PlotId(3), "warrior");
-        let ordinary = add_sight_unit(&mut game, rival, PlotId(0), "warrior");
-        let hidden = add_sight_unit(&mut game, rival, PlotId(4), "warrior");
+        let warrior = add_sight_unit(&mut game, owner, PlotId(2), UnitKind::Warrior);
+        let scout = add_sight_unit(&mut game, owner, PlotId(6), UnitKind::Scout);
+        let near = add_sight_unit(&mut game, rival, PlotId(3), UnitKind::Warrior);
+        let ordinary = add_sight_unit(&mut game, rival, PlotId(0), UnitKind::Warrior);
+        let hidden = add_sight_unit(&mut game, rival, PlotId(4), UnitKind::Warrior);
         for id in [near, hidden] {
             game.units
                 .get_mut(id)
@@ -2891,10 +2887,10 @@ mod tests {
         let rules = crate::rules::Ruleset::stock();
         let mut game = sight_scenario(&rules, 0);
         let (observer, rival) = (PlayerId(0), PlayerId(1));
-        add_sight_unit(&mut game, observer, PlotId(2), "warrior");
+        add_sight_unit(&mut game, observer, PlotId(2), UnitKind::Warrior);
         let plot = PlotId(4);
-        let raider = add_sight_unit(&mut game, rival, plot, "privateer");
-        let spy = add_sight_unit(&mut game, rival, PlotId(3), "spy");
+        let raider = add_sight_unit(&mut game, rival, plot, UnitKind::Privateer);
+        let spy = add_sight_unit(&mut game, rival, PlotId(3), UnitKind::Spy);
         let full_attacks = crate::tactics::attacks_per_turn(&game, raider);
         game.units.get_mut(raider).unwrap().attacks_remaining = full_attacks;
         refresh_visibility(&rules, &mut game);
@@ -2929,7 +2925,7 @@ mod tests {
         assert_eq!(known.units.last_seen(raider).unwrap().plot, plot);
 
         for world in [&mut game, &mut departed] {
-            add_sight_unit(world, observer, PlotId(3), "warrior");
+            add_sight_unit(world, observer, PlotId(3), UnitKind::Warrior);
             refresh_visibility(&rules, world);
         }
         let known = game.systems.entity_knowledge.for_player(observer).unwrap();
@@ -2952,8 +2948,8 @@ mod tests {
         let rules = crate::rules::Ruleset::stock();
         let mut game = sight_scenario(&rules, 1);
         let (observer, city_state) = (PlayerId(0), PlayerId(3));
-        let visible = add_sight_unit(&mut game, city_state, PlotId(3), "warrior");
-        let hidden = add_sight_unit(&mut game, city_state, PlotId(10), "warrior");
+        let visible = add_sight_unit(&mut game, city_state, PlotId(3), UnitKind::Warrior);
+        let hidden = add_sight_unit(&mut game, city_state, PlotId(10), UnitKind::Warrior);
         game.players
             .get_mut(observer)
             .unwrap()
@@ -2977,10 +2973,10 @@ mod tests {
         let rules = crate::rules::Ruleset::stock();
         let mut game = sight_scenario(&rules, 1);
         let (actor, ally, rival, city_state) = (PlayerId(0), PlayerId(1), PlayerId(2), PlayerId(3));
-        let unit = add_sight_unit(&mut game, actor, PlotId(1), "warrior");
-        let ally_unit = add_sight_unit(&mut game, ally, PlotId(0), "warrior");
-        let rival_unit = add_sight_unit(&mut game, rival, PlotId(15), "warrior");
-        let concealed = add_sight_unit(&mut game, city_state, PlotId(7), "warrior");
+        let unit = add_sight_unit(&mut game, actor, PlotId(1), UnitKind::Warrior);
+        let ally_unit = add_sight_unit(&mut game, ally, PlotId(0), UnitKind::Warrior);
+        let rival_unit = add_sight_unit(&mut game, rival, PlotId(15), UnitKind::Warrior);
+        let concealed = add_sight_unit(&mut game, city_state, PlotId(7), UnitKind::Warrior);
         game.units
             .get_mut(concealed)
             .unwrap()
@@ -3077,7 +3073,7 @@ mod tests {
         let rules = crate::rules::Ruleset::stock();
         let mut game = sight_scenario(&rules, 0);
         let actor = PlayerId(0);
-        let unit = add_sight_unit(&mut game, actor, PlotId(1), "warrior");
+        let unit = add_sight_unit(&mut game, actor, PlotId(1), UnitKind::Warrior);
         refresh_visibility(&rules, &mut game);
         game.units.get_mut(unit).unwrap().plot = PlotId(6);
         check_incremental_sight(&rules, &mut game, None, BTreeSet::from([actor]));
@@ -3109,8 +3105,8 @@ mod tests {
         let mut game = sight_scenario(&rules, 0);
         let (actor, rival) = (PlayerId(0), PlayerId(1));
         let (mine, distant, unknown) = (PlotId(1), PlotId(6), PlotId(2));
-        let unit = add_sight_unit(&mut game, actor, mine, "warrior");
-        add_sight_unit(&mut game, rival, mine, "warrior");
+        let unit = add_sight_unit(&mut game, actor, mine, UnitKind::Warrior);
+        add_sight_unit(&mut game, rival, mine, UnitKind::Warrior);
         for plot in [mine, distant] {
             game.board.get_mut(plot).unwrap().resource = Some(ore);
         }
@@ -3220,7 +3216,7 @@ mod tests {
             },
         );
         game.board.get_mut(city_plot).unwrap().city = Some(city);
-        let unit = add_sight_unit(&mut game, actor, unit_plot, "scout");
+        let unit = add_sight_unit(&mut game, actor, unit_plot, UnitKind::Scout);
         check_incremental_sight(&rules, &mut game, None, BTreeSet::from([actor, city_state]));
         let player = game.players.get(actor).unwrap();
         assert!(player.visible.contains(&city_plot));
@@ -3262,7 +3258,7 @@ mod tests {
         let rules = crate::rules::Ruleset::stock();
         let mut game = sight_scenario(&rules, 0);
         let actor = PlayerId(0);
-        add_sight_unit(&mut game, actor, PlotId(3), "warrior");
+        add_sight_unit(&mut game, actor, PlotId(3), UnitKind::Warrior);
         refresh_visibility(&rules, &mut game);
         assert!(game.bookkeeping.short_sight.is_some());
         let out_of_range = PlotId(17);
@@ -3325,7 +3321,7 @@ mod tests {
         for (_, unit) in game.units.iter_mut() {
             unit.plot = remembered;
         }
-        let add_unit = |game: &mut Game, kind: &str| {
+        let add_unit = |game: &mut Game, kind: UnitKind| {
             crate::lifecycle::insert_unit(
                 game,
                 Unit {
@@ -3337,8 +3333,8 @@ mod tests {
                 },
             )
         };
-        let shown = add_unit(&mut game, "warrior");
-        add_unit(&mut game, "spy");
+        let shown = add_unit(&mut game, UnitKind::Warrior);
+        add_unit(&mut game, UnitKind::Spy);
         game.board.clear_rivers();
         game.systems.geography.river_names.clear();
         assert!(game.board.set_river(center, remembered, true));
@@ -3405,7 +3401,7 @@ mod tests {
             );
             assert!(
                 !facts.units_at_with_publication(&rules, frontier, false, |unit| {
-                    unit.kind.as_str() == "spy"
+                    *unit.kind == UnitKind::Spy
                 })
             );
             assert!(view.is_visible(center));
@@ -3587,8 +3583,8 @@ mod tests {
         game.players.remove(removed).unwrap();
         let origin = PlotId(2);
         let distant = PlotId(14);
-        let moving = add_sight_unit(&mut game, first, origin, "warrior");
-        add_sight_unit(&mut game, later, distant, "warrior");
+        let moving = add_sight_unit(&mut game, first, origin, UnitKind::Warrior);
+        add_sight_unit(&mut game, later, distant, UnitKind::Warrior);
         let sites = intelligence::Sites::new(&game);
         let owners = BTreeSet::from([first, later]);
         let carriers = BTreeMap::new();
@@ -3708,8 +3704,8 @@ mod tests {
         }
         game.board.get_mut(ridge).unwrap().hills = true;
         assert!(game.board.set_cliff(west, ridge, true));
-        add_sight_unit(&mut game, observer, ridge, "warrior");
-        add_sight_unit(&mut game, fogged, PlotId(12), "warrior");
+        add_sight_unit(&mut game, observer, ridge, UnitKind::Warrior);
+        add_sight_unit(&mut game, fogged, PlotId(12), UnitKind::Warrior);
         game.players
             .get_mut(fogged)
             .unwrap()
@@ -3769,7 +3765,7 @@ mod tests {
         let mut game = sight_scenario(&rules, 0);
         let actor = PlayerId(0);
         let plot = PlotId(1);
-        add_sight_unit(&mut game, actor, plot, "warrior");
+        add_sight_unit(&mut game, actor, plot, UnitKind::Warrior);
         refresh_visibility(&rules, &mut game);
 
         // Older snapshots may have visible plots absent from the discovery set.
@@ -3790,8 +3786,8 @@ mod tests {
         let mut game = sight_scenario(&rules, 0);
         let actor = PlayerId(0);
         let (west, east) = (PlotId(0), PlotId(17));
-        add_sight_unit(&mut game, actor, west, "warrior");
-        add_sight_unit(&mut game, actor, east, "warrior");
+        add_sight_unit(&mut game, actor, west, UnitKind::Warrior);
+        add_sight_unit(&mut game, actor, east, UnitKind::Warrior);
         let mut sites = intelligence::Sites::default();
         refresh_visibility_with_sites(&rules, &mut game, None, &[], &mut sites, None);
         let player = game.players.get(actor).unwrap();

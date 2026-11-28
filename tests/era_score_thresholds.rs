@@ -1,4 +1,5 @@
 use c6_sim::research::membership::TechnologyId;
+use c6_sim::model::UnitKind;
 use c6_sim::{
     Command, Simulator,
     environment::{self, Age},
@@ -46,7 +47,7 @@ fn city_count_and_exact_scores_take_effect_when_the_round_wraps() {
         .game
         .units
         .iter()
-        .find(|(_, unit)| unit.owner == first && unit.kind == "settler")
+        .find(|(_, unit)| unit.owner == first && unit.kind == UnitKind::Settler)
         .unwrap()
         .0;
     sim.execute(
@@ -62,7 +63,7 @@ fn city_count_and_exact_scores_take_effect_when_the_round_wraps() {
         first,
         Command::SetProduction {
             city,
-            production: Production::Unit("warrior".into()),
+            production: Production::Unit(UnitKind::Warrior.into()),
         },
     )
     .unwrap();

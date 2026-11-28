@@ -1,4 +1,5 @@
 //! Game Difficulty configuration. See `docs/getting-started.md#game-difficulty`.
+use crate::model::UnitKind;
 use super::{GameConfig, StartEra};
 use crate::model::DistrictKind;
 use crate::{
@@ -92,12 +93,24 @@ impl GameDifficulty {
         }
     }
 
-    pub(super) fn additional_ancient_roster(self) -> Option<&'static [(&'static str, u32)]> {
+    pub(super) fn additional_ancient_roster(self) -> Option<&'static [(UnitKind, u32)]> {
         match self {
-            Self::King => Some(&[("settler", 1), ("warrior", 2)]),
-            Self::Emperor => Some(&[("settler", 2), ("warrior", 3), ("builder", 1)]),
-            Self::Immortal => Some(&[("settler", 2), ("warrior", 4), ("builder", 2)]),
-            Self::Deity => Some(&[("settler", 3), ("warrior", 5), ("builder", 2)]),
+            Self::King => Some(&[(UnitKind::Settler, 1), (UnitKind::Warrior, 2)]),
+            Self::Emperor => Some(&[
+                (UnitKind::Settler, 2),
+                (UnitKind::Warrior, 3),
+                (UnitKind::Builder, 1),
+            ]),
+            Self::Immortal => Some(&[
+                (UnitKind::Settler, 2),
+                (UnitKind::Warrior, 4),
+                (UnitKind::Builder, 2),
+            ]),
+            Self::Deity => Some(&[
+                (UnitKind::Settler, 3),
+                (UnitKind::Warrior, 5),
+                (UnitKind::Builder, 2),
+            ]),
             _ => None,
         }
     }
@@ -108,7 +121,7 @@ impl GameDifficulty {
 }
 
 pub(super) struct CityStateRoster {
-    pub units: Vec<(&'static str, u32)>,
+    pub units: Vec<(UnitKind, u32)>,
     pub founding_trader: bool,
 }
 
@@ -117,37 +130,65 @@ pub(super) fn city_state_roster(
     difficulty: Option<DifficultySettings>,
 ) -> CityStateRoster {
     use StartEra::*;
-    let (units, extra_unit, founding_trader): (&[(&str, u32)], &str, bool) = match start {
-        Ancient => (&[("warrior", 2)], "warrior", false),
-        Classical => (&[("warrior", 1), ("spearman", 1)], "warrior", false),
+    let (units, extra_unit, founding_trader): (&[(UnitKind, u32)], UnitKind, bool) = match start {
+        Ancient => (&[(UnitKind::Warrior, 2)], UnitKind::Warrior, false),
+        Classical => (
+            &[(UnitKind::Warrior, 1), (UnitKind::Spearman, 1)],
+            UnitKind::Warrior,
+            false,
+        ),
         Medieval => (
-            &[("builder", 1), ("spearman", 1), ("archer", 1)],
-            "swordsman",
+            &[
+                (UnitKind::Builder, 1),
+                (UnitKind::Spearman, 1),
+                (UnitKind::Archer, 1),
+            ],
+            UnitKind::Swordsman,
             false,
         ),
         Renaissance => (
-            &[("builder", 1), ("pikeman", 1), ("crossbowman", 1)],
-            "swordsman",
+            &[
+                (UnitKind::Builder, 1),
+                (UnitKind::Pikeman, 1),
+                (UnitKind::Crossbowman, 1),
+            ],
+            UnitKind::Swordsman,
             false,
         ),
         Industrial => (
-            &[("builder", 1), ("pike_and_shot", 1), ("crossbowman", 1)],
-            "musketman",
+            &[
+                (UnitKind::Builder, 1),
+                (UnitKind::PikeAndShot, 1),
+                (UnitKind::Crossbowman, 1),
+            ],
+            UnitKind::Musketman,
             true,
         ),
         Modern => (
-            &[("builder", 1), ("pike_and_shot", 1), ("field_cannon", 1)],
-            "musketman",
+            &[
+                (UnitKind::Builder, 1),
+                (UnitKind::PikeAndShot, 1),
+                (UnitKind::FieldCannon, 1),
+            ],
+            UnitKind::Musketman,
             true,
         ),
         Atomic => (
-            &[("builder", 1), ("infantry", 1), ("field_cannon", 1)],
-            "infantry",
+            &[
+                (UnitKind::Builder, 1),
+                (UnitKind::Infantry, 1),
+                (UnitKind::FieldCannon, 1),
+            ],
+            UnitKind::Infantry,
             true,
         ),
         Information => (
-            &[("builder", 1), ("infantry", 1), ("machine_gun", 1)],
-            "infantry",
+            &[
+                (UnitKind::Builder, 1),
+                (UnitKind::Infantry, 1),
+                (UnitKind::MachineGun, 1),
+            ],
+            UnitKind::Infantry,
             true,
         ),
     };
@@ -338,7 +379,7 @@ pub(crate) fn deploy_pending_builder(
         return;
     };
     let player = game.players.get(actor).unwrap();
-    let key = civilization::replacement_for(rules, player, ContentKind::Unit, "builder");
+    let key = civilization::replacement_for(rules, player, ContentKind::Unit, UnitKind::Builder);
     let deployment = std::iter::once(source)
         .chain(player.cities.iter().copied().filter(|&city| city != source))
         .filter(|&city| game.cities.get(city).is_some_and(|c| c.owner == actor))

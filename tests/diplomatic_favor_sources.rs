@@ -102,7 +102,7 @@ fn prepare_completion(sim: &mut Simulator, city: CityId, production: Production)
         Command::EditProductionQueue {
             city,
             edit: production::QueueEdit::Append {
-                item: Production::Unit("scout".into()),
+                item: Production::Unit(UnitKind::Scout.into()),
             },
         },
     )
@@ -146,7 +146,7 @@ fn mission(sim: &mut Simulator, from: PlayerId, to: PlayerId, embassy: bool, acc
 fn pillage(sim: &mut Simulator, plot: PlotId, target: PillageTarget) {
     let unit = sim.game.units.insert(Unit {
         owner: RIVAL,
-        kind: "warrior".into(),
+        kind: UnitKind::Warrior,
         plot,
         hp: 100,
         movement: MovementPoints::from_whole(2),

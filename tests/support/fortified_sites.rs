@@ -181,11 +181,11 @@ pub fn district(
     c6_sim::fortifications::initialize_district(rules, game, id);
     id
 }
-pub fn unit(sim: &mut Simulator, owner: u32, kind: &str, plot: PlotId) -> UnitId {
+pub fn unit(sim: &mut Simulator, owner: u32, kind: UnitKind, plot: PlotId) -> UnitId {
     let d = &sim.rules.units[kind];
     let id = sim.game.units.insert(Unit {
         owner: PlayerId(owner),
-        kind: kind.into(),
+        kind,
         plot,
         hp: 100,
         movement: c6_sim::MovementPoints::from_whole(d.movement),

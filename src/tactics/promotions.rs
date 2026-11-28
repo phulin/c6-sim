@@ -581,11 +581,11 @@ pub const NIHANG_PROMOTIONS: &[(PromotionId, &[PromotionId])] = &[
 ];
 fn definitions(
     rules: &Ruleset,
-    kind: &str,
+    kind: UnitKind,
 ) -> impl Iterator<Item = (PromotionId, &'static [PromotionId])> + use<> {
     let special = match kind {
-        "warrior_monk" => Some(MONK_PROMOTIONS),
-        "nihang" => Some(NIHANG_PROMOTIONS),
+        UnitKind::WarriorMonk => Some(MONK_PROMOTIONS),
+        UnitKind::Nihang => Some(NIHANG_PROMOTIONS),
         _ => None,
     };
     let class = rules.units.get(kind).map(|d| d.class);
@@ -612,7 +612,7 @@ pub(super) fn formation_level_limit(
 ) -> usize {
     // Include already-owned promotions outside the current tree, such as from earlier unit types.
     selected.len()
-        + definitions(rules, kind)
+        + definitions(rules, *kind)
             .filter(|(id, _)| !selected.contains_id(*id))
             .count()
 }
@@ -626,7 +626,7 @@ fn tree_choices<'a>(
     kind: &UnitKind,
     selected: &'a PromotionSet,
 ) -> impl Iterator<Item = PromotionId> + use<'a> {
-    definitions(rules, kind)
+    definitions(rules, *kind)
         .filter(move |&(id, prerequisites)| can_gain(selected, id, prerequisites))
         .map(|(id, _)| id)
 }
@@ -697,7 +697,7 @@ pub(crate) fn available_choices<'a>(
     id: UnitId,
 ) -> impl Iterator<Item = PromotionId> + use<'a> {
     ready_unit(game, actor, id)
-        .filter(|unit| rules.units.contains_key(unit.kind.as_str()))
+        .filter(|unit| rules.units.contains_key(*unit.kind))
         .map(|unit| tree_choices(rules, unit.kind, unit.selected))
         .into_iter()
         .flatten()
@@ -709,7 +709,7 @@ pub(super) fn inherit_formation_promotions(
     source: &PromotionSet,
 ) {
     // Visit each definition once. Earlier grants can satisfy a later prerequisite.
-    for (id, prerequisites) in definitions(rules, &unit.kind) {
+    for (id, prerequisites) in definitions(rules, unit.kind) {
         if source.contains_id(id) && can_gain(&unit.promotions, id, prerequisites) {
             unit.promotions.insert_id(id);
         }

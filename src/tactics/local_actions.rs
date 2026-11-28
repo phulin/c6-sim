@@ -1,4 +1,5 @@
 //! Disclosure-based admission for defensive strikes and civilian capture.
+use crate::model::UnitKind;
 use super::{
     capturable_civilian_kind, combat_assessment::Disclosed, military, military_kind,
     observation::attack_discovery::visit_plot_ranges,
@@ -41,20 +42,20 @@ pub struct TacticalTarget {
 }
 
 #[derive(Clone, Copy)]
-pub(super) struct Contact<'a> {
+pub(super) struct Contact {
     owner: PlayerId,
     plot: PlotId,
-    kind: &'a str,
+    kind: UnitKind,
     embarked: bool,
     patrolling: bool,
 }
 
-impl<'a> From<&'a PublicUnit> for Contact<'a> {
-    fn from(unit: &'a PublicUnit) -> Self {
+impl From<&PublicUnit> for Contact {
+    fn from(unit: &PublicUnit) -> Self {
         Self {
             owner: unit.owner,
             plot: unit.plot,
-            kind: &unit.kind,
+            kind: unit.kind,
             embarked: unit.embarked,
             patrolling: unit.patrolling,
         }
@@ -119,7 +120,7 @@ impl<'a> Knowledge<'a> {
     fn any_occupant(
         self,
         plot: PlotId,
-        mut check: impl FnMut(UnitId, PlayerId, &str, bool) -> bool,
+        mut check: impl FnMut(UnitId, PlayerId, UnitKind, bool) -> bool,
     ) -> bool {
         let Self {
             game,
@@ -130,13 +131,13 @@ impl<'a> Knowledge<'a> {
         disclosed
             .entities
             .current_units_at(plot)
-            .any(|(id, unit)| check(id, unit.owner, &unit.kind, unit.embarked))
+            .any(|(id, unit)| check(id, unit.owner, unit.kind, unit.embarked))
             || game.players.get(actor).is_some_and(|player| {
                 player.units.iter().any(|&id| {
                     game.units.get(id).is_some_and(|unit| {
                         unit.owner == actor
                             && unit.plot == plot
-                            && check(id, unit.owner, &unit.kind, unit.embarked)
+                            && check(id, unit.owner, unit.kind, unit.embarked)
                     })
                 })
             })
@@ -164,7 +165,7 @@ impl<'a> Strike<'a> {
         })
     }
 
-    pub(super) fn target(self, unit: Contact<'_>) -> Option<TacticalAvailability> {
+    pub(super) fn target(self, unit: Contact) -> Option<TacticalAvailability> {
         let knowledge = self.knowledge;
         if !knowledge.at_war(unit.owner)
             || !knowledge
@@ -210,11 +211,11 @@ impl<'a> Capture<'a> {
             knowledge,
             id,
             unit,
-            domain: rules.units.get(unit.kind.as_str())?.domain,
+            domain: rules.units.get(unit.kind)?.domain,
         })
     }
 
-    pub(super) fn target(self, enemy: Contact<'_>) -> bool {
+    pub(super) fn target(self, enemy: Contact) -> bool {
         let Self {
             rules,
             knowledge,

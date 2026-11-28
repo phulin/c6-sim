@@ -1,4 +1,6 @@
 //! Directed stock War Score used by City-State City Assault.
+#[cfg(test)]
+use crate::model::UnitKind;
 use crate::{
     fortifications::{self, FortifiedSite},
     ids::{CityId, PlayerId, UnitId},
@@ -128,7 +130,7 @@ pub(crate) struct UnitValue(i64);
 impl UnitValue {
     pub(crate) fn snapshot(rules: &Ruleset, game: &Game, id: UnitId, unit: &Unit) -> Self {
         // Unit definitions store production in hundredths. The score uses whole base cost.
-        let cost = i64::from(rules.units[unit.kind.as_str()].cost / 100);
+        let cost = i64::from(rules.units[unit.kind].cost / 100);
         // Simulator promotion levels start at zero, corresponding to a stock unit's level one.
         let promotions = i64::from(crate::tactics::promotion_level(game, id));
         Self(((cost >> 2) + promotions * (cost >> 4)) * ONE_POINT_Q8)
@@ -247,10 +249,10 @@ mod tests {
         [history.score_q8(a, b), history.score_q8(b, a)]
     }
 
-    fn unit(game: &mut Game, actor: PlayerId, plot: PlotId, kind: &str, hp: i32) -> UnitId {
+    fn unit(game: &mut Game, actor: PlayerId, plot: PlotId, kind: UnitKind, hp: i32) -> UnitId {
         let id = game.units.insert(Unit {
             owner: actor,
-            kind: kind.into(),
+            kind,
             plot,
             hp,
             movement: MovementPoints::from_whole(2),
@@ -460,8 +462,8 @@ mod tests {
     #[test]
     fn armed_unit_attack_records_loss_at_base_definition_value_and_stored_level() {
         let (rules, mut game) = fixture();
-        let attacker = unit(&mut game, MAJOR, PlotId(14), "warrior", 100);
-        let defender = unit(&mut game, OTHER_MAJOR, PlotId(15), "warrior", 1);
+        let attacker = unit(&mut game, MAJOR, PlotId(14), UnitKind::Warrior, 100);
+        let defender = unit(&mut game, OTHER_MAJOR, PlotId(15), UnitKind::Warrior, 1);
         let promotions = &mut game.units.get_mut(defender).unwrap().promotions;
         promotions.insert_id(crate::tactics::PromotionId::Battlecry);
         promotions.insert_id(crate::tactics::PromotionId::Commando);
@@ -504,7 +506,7 @@ mod tests {
                 .visible
                 .insert(PlotId(15));
             game.diplomacy.relation_mut(MAJOR, OTHER_MAJOR).at_war = true;
-            let target = unit(&mut game, OTHER_MAJOR, PlotId(15), "warrior", 1);
+            let target = unit(&mut game, OTHER_MAJOR, PlotId(15), UnitKind::Warrior, 1);
             let shot = if encampment {
                 let district = district(&mut game, city, PlotId(16), DistrictKind::Encampment);
                 tactics::Command::DistrictRangedAttack { district, target }

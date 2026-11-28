@@ -1,5 +1,6 @@
 //! Public-description coverage for the approximate simulator, not native parity.
 use c6_sim::model::PolicyKind;
+use c6_sim::model::UnitKind;
 use c6_sim::model::BuildingKind;
 use c6_sim::model::DistrictKind;
 #[path = "support/vegetation.rs"]
@@ -154,7 +155,8 @@ fn naval_declaration_stacks_once_and_does_not_discount_purchase() {
         .unwrap()
         .policies
         .insert(PolicyKind::PressGangs);
-    let rate = unit_production_breakdown(&sim.rules, &sim.game, city, "galley", 103).unwrap();
+    let rate =
+        unit_production_breakdown(&sim.rules, &sim.game, city, UnitKind::Galley, 103).unwrap();
     // The stock quote rounds 1.03 Production to 264 Q8 units and applies
     // the +100% policy and +25% Navigation School modifiers together.
     assert_eq!(rate.percent, 125);
@@ -168,18 +170,18 @@ fn naval_declaration_stacks_once_and_does_not_discount_purchase() {
         1
     );
     assert_eq!(
-        unit_production_breakdown(&sim.rules, &sim.game, city, "aircraft_carrier", 103)
+        unit_production_breakdown(&sim.rules, &sim.game, city, UnitKind::AircraftCarrier, 103)
             .unwrap()
             .percent,
         25
     );
     assert_eq!(
-        unit_production_breakdown(&sim.rules, &sim.game, city, "warrior", 103)
+        unit_production_breakdown(&sim.rules, &sim.game, city, UnitKind::Warrior, 103)
             .unwrap()
             .percent,
         0
     );
-    let item = Production::Unit("galley".into());
+    let item = Production::Unit(UnitKind::Galley.into());
     let price = query::purchase_cost(&sim.rules, &sim.game, actor, city, &item, false).unwrap();
     sim.game
         .districts
@@ -192,7 +194,7 @@ fn naval_declaration_stacks_once_and_does_not_discount_purchase() {
         Some(price)
     );
     assert_eq!(
-        unit_production_breakdown(&sim.rules, &sim.game, city, "galley", 103)
+        unit_production_breakdown(&sim.rules, &sim.game, city, UnitKind::Galley, 103)
             .unwrap()
             .amount,
         206
@@ -217,7 +219,7 @@ fn pillage_placed_district_and_capture_use_current_physical_source() {
         };
         assert_eq!(terrain_science(&sim, city), 0);
         assert_eq!(
-            unit_production_breakdown(&sim.rules, &sim.game, city, "galley", 100)
+            unit_production_breakdown(&sim.rules, &sim.game, city, UnitKind::Galley, 100)
                 .unwrap()
                 .percent,
             0
@@ -237,7 +239,7 @@ fn pillage_placed_district_and_capture_use_current_physical_source() {
     c6_sim::engine::transfer_city(&sim.rules, &mut sim.game, city, new_owner).unwrap();
     assert_eq!(terrain_science(&sim, city), 0);
     assert_eq!(
-        unit_production_breakdown(&sim.rules, &sim.game, city, "galley", 100)
+        unit_production_breakdown(&sim.rules, &sim.game, city, UnitKind::Galley, 100)
             .unwrap()
             .percent,
         0
@@ -256,7 +258,7 @@ fn pillage_placed_district_and_capture_use_current_physical_source() {
         .install(BuildingKind::University);
     assert_eq!(terrain_science(&sim, city), 0);
     assert_eq!(
-        unit_production_breakdown(&sim.rules, &sim.game, city, "galley", 100)
+        unit_production_breakdown(&sim.rules, &sim.game, city, UnitKind::Galley, 100)
             .unwrap()
             .percent,
         0

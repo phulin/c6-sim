@@ -1,4 +1,5 @@
 //! Recipient-owned offers are actionable independently of directional map discovery.
+use c6_sim::model::UnitKind;
 use c6_sim::model::DistrictKind;
 use c6_sim::model::PolicyKind;
 use c6_sim::model::ResourceKind;
@@ -299,11 +300,11 @@ fn deal_city(game: &mut Game, owner: PlayerId, center: u32, other_plots: &[u32])
     city
 }
 
-fn deal_unit(game: &mut Game, owner: PlayerId, plot: u32, kind: &str) -> UnitId {
+fn deal_unit(game: &mut Game, owner: PlayerId, plot: u32, kind: UnitKind) -> UnitId {
     let id = game.units.insert(Unit {
         owner,
         plot: PlotId(plot),
-        kind: kind.into(),
+        kind,
         hp: 100,
         movement: MovementPoints::from_quarters(5),
         attacks_remaining: 1,
@@ -367,7 +368,7 @@ fn stock_city_deal_keeps_its_luxury_and_access_when_the_source_transfers() {
     let returned = deal_city(&mut game, recipient, 17, &[]);
     let fallback = prefer_first_city_fallback(&mut game);
     game.board.get_mut(PlotId(17)).unwrap().resource = Some(ResourceKind::Diamonds);
-    let garrison = deal_unit(&mut game, proposer, 9, "warrior");
+    let garrison = deal_unit(&mut game, proposer, 9, UnitKind::Warrior);
 
     // Plot 17 forces the first city to claim the Wheat. Its borders block three adjacent
     // claims of the returning city at Plot 17.

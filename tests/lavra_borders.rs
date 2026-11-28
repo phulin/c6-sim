@@ -149,7 +149,7 @@ fn prophet_foundation_rewards_once_and_linked_removal_does_not_duplicate_it() {
     let plot = sim.game.districts.get(lavra).unwrap().plot;
     let unit = sim.game.units.insert(Unit {
         owner: actor,
-        kind: "great_prophet".into(),
+        kind: UnitKind::GreatProphet,
         plot,
         hp: 100,
         charges: 1,

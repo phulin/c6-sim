@@ -132,7 +132,7 @@ fn end_active_turn(s: &mut Simulator) {
                 actor,
                 Command::SetProduction {
                     city,
-                    production: Production::Unit("scout".into()),
+                    production: Production::Unit(UnitKind::Scout.into()),
                 },
             )
             .unwrap();

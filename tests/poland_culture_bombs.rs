@@ -134,7 +134,7 @@ fn fixture() -> (Simulator, CityId, CityId, UnitId) {
         .insert(STOLEN);
     let engineer = g.units.insert(Unit {
         owner: POLAND,
-        kind: "military_engineer".into(),
+        kind: UnitKind::MilitaryEngineer,
         plot: TRIGGER,
         hp: 100,
         movement: c6_sim::MovementPoints::from_whole(4),
@@ -185,7 +185,7 @@ fn foreign_warrior(game: &mut Game) -> UnitId {
     game.board.get_mut(shared_neighbor).unwrap().terrain = Terrain::Mountain;
     let unit = game.units.insert(Unit {
         owner: FOREIGN,
-        kind: "warrior".into(),
+        kind: UnitKind::Warrior,
         plot: STOLEN,
         hp: 100,
         ..Default::default()
@@ -409,7 +409,7 @@ fn bomb_destroys_unfinished_sites_and_only_their_investment() {
         plot: wonder_plot,
         layout: Default::default(),
     };
-    let unrelated = Production::Unit("warrior".into());
+    let unrelated = Production::Unit(UnitKind::Warrior.into());
     let c = sim.game.cities.get_mut(foreign).unwrap();
     c.production = Some(incomplete.clone());
     for item in [&incomplete, &wonder, &unrelated] {

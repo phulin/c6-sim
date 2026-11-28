@@ -39,7 +39,7 @@ fn act(r: &Ruleset, g: &mut Game, c: Command) {
 }
 
 fn engineer(r: &Ruleset, g: &mut Game, owner: u32, plot: u32, work: EngineerWork) -> UnitId {
-    let id = unit(g, owner, "military_engineer", plot);
+    let id = unit(g, owner, UnitKind::MilitaryEngineer, plot);
     g.players
         .get_mut(PlayerId(owner))
         .unwrap()
@@ -62,8 +62,8 @@ fn stock_airstrip_rebase_uses_builder_ownership_and_hides_unknown_sites() {
     let base = Base::Airstrip(plot);
     city(&mut g, actor.0, 0);
     city(&mut g, rival.0, 4);
-    let fighter = unit(&mut g, actor.0, "fighter", 0);
-    let foreign = unit(&mut g, rival.0, "fighter", 4);
+    let fighter = unit(&mut g, actor.0, UnitKind::Fighter, 0);
+    let foreign = unit(&mut g, rival.0, UnitKind::Fighter, 4);
     engineer(&r, &mut g, actor.0, plot.0, EngineerWork::Airstrip);
     air::reconcile(&r, &mut g);
     assert!(g.board.get(plot).unwrap().owner.is_none());
@@ -138,7 +138,7 @@ fn stock_airstrip_rebase_occupation_uses_the_improvement_ordinal_plot() {
     let (r, mut g) = fixture();
     let actor = PlayerId(0);
     city(&mut g, actor.0, 0);
-    let unit_id = unit(&mut g, actor.0, "fighter", 0);
+    let unit_id = unit(&mut g, actor.0, UnitKind::Fighter, 0);
     let plot = PlotId(3);
     engineer(&r, &mut g, actor.0, plot.0, EngineerWork::Airstrip);
     air::reconcile(&r, &mut g);
@@ -149,7 +149,7 @@ fn stock_airstrip_rebase_occupation_uses_the_improvement_ordinal_plot() {
     let order =
         c6_sim::engine::Command::System(c6_sim::systems::SystemCommand::Air(command.clone()));
     let ordinal_plot = PlotId(13);
-    unit(&mut g, 1, "warrior", ordinal_plot.0);
+    unit(&mut g, 1, UnitKind::Warrior, ordinal_plot.0);
     let check = |game: &Game, allowed| {
         assert_eq!(air::validate(&r, game, actor, &command).is_ok(), allowed);
         let sim = simulator(&r, game);
@@ -181,7 +181,7 @@ fn neutral_and_owned_construction_foreign_rejection_and_fort_defense() {
     let worker = engineer(&r, &mut g, 0, 1, EngineerWork::Fort);
     assert_eq!(g.board.get(PlotId(1)).unwrap().owner, None);
     assert_eq!(g.units.get(worker).unwrap().charges, 2);
-    let defender = unit(&mut g, 1, "warrior", 1);
+    let defender = unit(&mut g, 1, UnitKind::Warrior, 1);
     assert_eq!(tactics::fort_defense_bonus(&g, PlotId(1)), 4);
     assert_eq!(tactics::fortification_bonus(&r, &g, defender), 0);
     g.board.get_mut(PlotId(2)).unwrap().owner = Some(PlayerId(0));
@@ -190,7 +190,7 @@ fn neutral_and_owned_construction_foreign_rejection_and_fort_defense() {
         air::base_info(&r, &g, Base::Airstrip(PlotId(2))).unwrap(),
         (Some(PlayerId(0)), PlotId(2), 3)
     );
-    let id = unit(&mut g, 0, "military_engineer", 3);
+    let id = unit(&mut g, 0, UnitKind::MilitaryEngineer, 3);
     g.board.get_mut(PlotId(3)).unwrap().owner = Some(PlayerId(1));
     for work in [
         EngineerWork::Fort,
@@ -214,8 +214,8 @@ fn neutral_rebase_strike_capacity_and_snapshot() {
     let (r, mut g) = fixture();
     engineer(&r, &mut g, 0, 3, EngineerWork::Airstrip);
     city(&mut g, 0, 0);
-    let plane = unit(&mut g, 0, "bomber", 0);
-    let enemy = unit(&mut g, 1, "warrior", 5);
+    let plane = unit(&mut g, 0, UnitKind::Bomber, 0);
+    let enemy = unit(&mut g, 1, UnitKind::Warrior, 5);
     air::reconcile(&r, &mut g);
     act(
         &r,
@@ -236,8 +236,8 @@ fn neutral_rebase_strike_capacity_and_snapshot() {
         },
     );
     assert!(g.units.get(enemy).is_none_or(|u| u.hp < 100));
-    unit(&mut g, 0, "fighter", 3);
-    unit(&mut g, 0, "fighter", 3);
+    unit(&mut g, 0, UnitKind::Fighter, 3);
+    unit(&mut g, 0, UnitKind::Fighter, 3);
     air::reconcile(&r, &mut g);
     assert!(!air::can_deploy(&r, &g, PlayerId(0), PlotId(3)));
     air::validate_state(&r, &g).unwrap();
@@ -257,10 +257,10 @@ fn construction_deployment_does_not_treat_neutral_airstrip_as_recruitment_infras
     let strip = g.board.neighbors(center)[0];
     let home = city(&mut g, actor.0, center.0);
     engineer(&r, &mut g, actor.0, strip.0, EngineerWork::Airstrip);
-    let fighter = unit(&mut g, actor.0, "fighter", center.0);
+    let fighter = unit(&mut g, actor.0, UnitKind::Fighter, center.0);
     air::reconcile(&r, &mut g);
     assert_eq!(g.systems.air.aircraft[&fighter].base, Base::City(home));
-    let blocker = unit(&mut g, 1, "warrior", strip.0);
+    let blocker = unit(&mut g, 1, UnitKind::Warrior, strip.0);
     let player = g.players.get_mut(actor).unwrap();
     player.technologies.insert(TechnologyId::AdvancedFlight);
     player.resources.insert(ResourceKind::Aluminum, 100);
@@ -269,7 +269,7 @@ fn construction_deployment_does_not_treat_neutral_airstrip_as_recruitment_infras
     let assert_no_recruitment = |game: &Game| {
         let sim = simulator(&r, game);
         let view = sim.player_view().unwrap();
-        let production = Production::Unit("fighter".into());
+        let production = Production::Unit(UnitKind::Fighter.into());
         assert_eq!(
             view.assess_construction(
                 home,
@@ -280,7 +280,7 @@ fn construction_deployment_does_not_treat_neutral_airstrip_as_recruitment_infras
             "aircraft training requires an operational Aerodrome in this city"
         );
         assert_eq!(
-            c6_sim::query::deployment_plot(&r, game, home, "fighter"),
+            c6_sim::query::deployment_plot(&r, game, home, UnitKind::Fighter),
             None
         );
     };
@@ -308,11 +308,11 @@ fn hostile_surface_occupation_closes_airstrip_access_without_rebasing_existing_a
     let (r, mut g) = fixture();
     city(&mut g, 0, 0);
     engineer(&r, &mut g, 0, 3, EngineerWork::Airstrip);
-    let a = unit(&mut g, 0, "fighter", 3);
-    unit(&mut g, 1, "military_engineer", 3);
+    let a = unit(&mut g, 0, UnitKind::Fighter, 3);
+    unit(&mut g, 1, UnitKind::MilitaryEngineer, 3);
     air::reconcile(&r, &mut g);
     assert!(g.units.contains(a));
-    unit(&mut g, 1, "warrior", 3);
+    unit(&mut g, 1, UnitKind::Warrior, 3);
     assert!(!air::base_access(
         &r,
         &g,
@@ -326,7 +326,7 @@ fn hostile_surface_occupation_closes_airstrip_access_without_rebasing_existing_a
 #[test]
 fn offered_neutral_construction_and_rebase_are_admitted_and_pure() {
     let (r, mut g) = fixture();
-    let worker = unit(&mut g, 0, "military_engineer", 3);
+    let worker = unit(&mut g, 0, UnitKind::MilitaryEngineer, 3);
     g.players
         .get_mut(PlayerId(0))
         .unwrap()
@@ -349,7 +349,7 @@ fn offered_neutral_construction_and_rebase_are_admitted_and_pure() {
 
     engineer(&sim.rules, &mut sim.game, 0, 3, EngineerWork::Airstrip);
     city(&mut sim.game, 0, 0);
-    let plane = unit(&mut sim.game, 0, "fighter", 0);
+    let plane = unit(&mut sim.game, 0, UnitKind::Fighter, 0);
     air::reconcile(&sim.rules, &mut sim.game);
     c6_sim::visibility::refresh_visibility(&sim.rules, &mut sim.game);
     let before = serde_json::to_vec(&sim.game).unwrap();
@@ -375,14 +375,14 @@ fn airstrip_construction_respects_shared_worker_site_protection() {
 
     let (mut r, mut g) = fixture();
     // Typed engineering needs local site facts independently of ordinary repair.
-    let worker_def = r.units.get_mut("military_engineer").unwrap();
+    let worker_def = r.units.get_mut(UnitKind::MilitaryEngineer).unwrap();
     worker_def.worker.repair = false;
     worker_def.worker.clear_features.clear();
 
     let actor = PlayerId(0);
     let city = city(&mut g, actor.0, 0);
     let plot = PlotId(3);
-    let worker = unit(&mut g, actor.0, "military_engineer", plot.0);
+    let worker = unit(&mut g, actor.0, UnitKind::MilitaryEngineer, plot.0);
     let tile = g.board.get(plot).unwrap().clone();
     let player = g.players.get_mut(actor).unwrap();
     player.technologies.insert(TechnologyId::Flight);
@@ -466,7 +466,7 @@ fn bath_assistance_uses_canonical_family_progress_cost_and_last_charge() {
     };
     c6_sim::production::select(&r, &mut g, c, item.clone()).unwrap();
     let cost = c6_sim::query::production_cost_in_city(&r, &g, c, &item).unwrap();
-    let worker = unit(&mut g, 0, "military_engineer", 1);
+    let worker = unit(&mut g, 0, UnitKind::MilitaryEngineer, 1);
     g.units.get_mut(worker).unwrap().charges = 2;
     let cmd = tactics::Command::Engineer {
         unit: worker,
@@ -559,14 +559,14 @@ fn bath_assistance_uses_canonical_family_progress_cost_and_last_charge() {
 fn hostile_scout_blocks_neutral_strip_friendly_scout_does_not() {
     let (r, mut g) = fixture();
     engineer(&r, &mut g, 0, 3, EngineerWork::Airstrip);
-    unit(&mut g, 0, "scout", 3);
+    unit(&mut g, 0, UnitKind::Scout, 3);
     assert!(air::base_access(
         &r,
         &g,
         PlayerId(0),
         Base::Airstrip(PlotId(3))
     ));
-    unit(&mut g, 1, "scout", 3);
+    unit(&mut g, 1, UnitKind::Scout, 3);
     assert!(!air::base_access(
         &r,
         &g,
@@ -607,7 +607,7 @@ fn engine_commands_neutral_strip_observation_and_snapshot_roundtrip() {
         .find(|&p| g.board.get(p).unwrap().owner.is_none())
         .unwrap();
     *g.board.get_mut(plot).unwrap() = Plot::default();
-    let worker = unit(&mut g, actor.0, "military_engineer", plot.0);
+    let worker = unit(&mut g, actor.0, UnitKind::MilitaryEngineer, plot.0);
     g.players
         .get_mut(actor)
         .unwrap()
@@ -638,7 +638,7 @@ fn engine_commands_neutral_strip_observation_and_snapshot_roundtrip() {
     );
     sim.execute(actor, Core::System(SystemCommand::Tactics(cmd)))
         .unwrap();
-    let plane = unit(&mut sim.game, actor.0, "fighter", plot.0);
+    let plane = unit(&mut sim.game, actor.0, UnitKind::Fighter, plot.0);
     air::reconcile(&r, &mut sim.game);
     let json = sim.snapshot_json().unwrap();
     let round = Simulator::from_snapshot_json(r, &json).unwrap();
@@ -693,7 +693,7 @@ fn remembered_airstrip_permissions_hide_occupants_and_require_current_sight_for_
         .units
         .retain(|id| *id != worker);
     city(&mut g, 0, 0);
-    let plane = unit(&mut g, 0, "fighter", 0);
+    let plane = unit(&mut g, 0, UnitKind::Fighter, 0);
     air::reconcile(&r, &mut g);
     let tile = g.board.get(strip).unwrap().clone();
     let player = g.players.get_mut(PlayerId(0)).unwrap();
@@ -725,7 +725,7 @@ fn remembered_airstrip_permissions_hide_occupants_and_require_current_sight_for_
         |family| matches!(&family.choices, ActionFamily::Air(choices) if choices.contains(&cmd))
     ));
     air::validate(&r, &visible.game, PlayerId(0), &cmd).unwrap();
-    let blocker = unit(&mut g, 1, "warrior", strip.0);
+    let blocker = unit(&mut g, 1, UnitKind::Warrior, strip.0);
     c6_sim::visibility::refresh_visibility(&r, &mut g);
     let blocked = simulator(&r, &g);
     let hidden = blocked.player_view().unwrap();
@@ -785,7 +785,7 @@ fn current_permission_excludes_hidden_capacity_and_stale_destroyed_bases() {
             .units
             .retain(|id| *id != worker);
         city(&mut g, 0, 0);
-        let plane = unit(&mut g, 0, "fighter", 0);
+        let plane = unit(&mut g, 0, UnitKind::Fighter, 0);
         let tile = g.board.get(PlotId(3)).unwrap().clone();
         g.players
             .get_mut(PlayerId(0))
@@ -802,7 +802,7 @@ fn current_permission_excludes_hidden_capacity_and_stale_destroyed_bases() {
             g.board.get_mut(PlotId(3)).unwrap().improvement = None;
         } else {
             for _ in 0..3 {
-                unit(&mut g, 1, "fighter", 3);
+                unit(&mut g, 1, UnitKind::Fighter, 3);
             }
         }
         air::reconcile(&r, &mut g);
@@ -838,7 +838,7 @@ fn exhausted_aircraft_orders_ignore_large_neutral_memory() {
     let (r, mut g) = fixture();
     g.board = c6_sim::hex::Board::new(200, 100, true, Plot::default());
     city(&mut g, 0, 0);
-    let fighter = unit(&mut g, 0, "fighter", 0);
+    let fighter = unit(&mut g, 0, UnitKind::Fighter, 0);
     air::reconcile(&r, &mut g);
     g.systems.air.aircraft.get_mut(&fighter).unwrap().patrol = Some(PlotId(1));
     let aircraft = g.units.get_mut(fighter).unwrap();
@@ -846,7 +846,7 @@ fn exhausted_aircraft_orders_ignore_large_neutral_memory() {
     aircraft.movement = c6_sim::MovementPoints::ZERO;
     g.diplomacy.relation_mut(PlayerId(0), PlayerId(1)).at_war = false;
     for _ in 0..100 {
-        unit(&mut g, 1, "warrior", 2);
+        unit(&mut g, 1, UnitKind::Warrior, 2);
     }
     let mut sim = simulator(&r, &g);
     let expected = serde_json::to_value(sim.player_view().unwrap().air_options(fighter)).unwrap();

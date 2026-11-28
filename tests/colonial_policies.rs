@@ -3,6 +3,7 @@ use c6_sim::city_economy::FoodBank;
 use c6_sim::model::PolicyKind;
 use c6_sim::model::ProjectKind;
 use c6_sim::research::{ResearchKey, membership::CivicId, membership::TechnologyId};
+use c6_sim::model::UnitKind;
 #[path = "support/policy_configuration.rs"]
 mod policy_configuration;
 
@@ -42,7 +43,7 @@ fn item_production_q8(base: i64, bonus: i32) -> i64 {
 
 fn fixture() -> (Simulator, [CityId; 3]) {
     let mut rules = Ruleset::stock();
-    rules.units.get_mut("warrior").unwrap().cost = 1_000_000;
+    rules.units.get_mut(UnitKind::Warrior).unwrap().cost = 1_000_000;
     rules.projects.insert(
         ProjectKind::HarborShipping,
         ProjectDef {
@@ -114,7 +115,7 @@ fn fixture() -> (Simulator, [CityId; 3]) {
         policy_configuration::repair(&mut sim, actor);
         let settler = sim.game.units.insert(Unit {
             owner: actor,
-            kind: "settler".into(),
+            kind: UnitKind::Settler,
             plot,
             hp: 100,
             movement: c6_sim::MovementPoints::from_whole(2),
@@ -205,7 +206,7 @@ fn unit_nonunit_and_continuous_process_compose_city_then_item_rates_once() {
         ],
     );
     for (order, item_percent) in [
-        (Production::Unit("warrior".into()), 50),
+        (Production::Unit(UnitKind::Warrior.into()), 50),
         (Production::Project(ProjectKind::HarborShipping), 50),
     ] {
         production_order(&mut sim, overseas, order.clone());

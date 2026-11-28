@@ -1,6 +1,7 @@
 use c6_sim::model::DistrictKind;
 use c6_sim::model::{CivilizationKind, LeaderKind};
 use c6_sim::research::{ResearchKey, membership::CivicId, membership::TechnologyId};
+use c6_sim::model::UnitKind;
 use c6_sim::{
     Command, GameConfig, GameDifficulty, Simulator,
     civilization::CivilizationSelection,
@@ -45,7 +46,7 @@ fn player_of_kind(game: &Game, kind: PlayerKind) -> PlayerId {
         .unwrap()
 }
 
-fn unit_count(game: &Game, actor: PlayerId, kind: &str) -> usize {
+fn unit_count(game: &Game, actor: PlayerId, kind: UnitKind) -> usize {
     game.units
         .iter()
         .filter(|(_, u)| u.owner == actor && u.kind == kind)
@@ -66,12 +67,12 @@ fn deity_roles_drive_starting_rosters_combat_and_xp() {
     );
     let city_state = player_of_kind(&hard, PlayerKind::CityState);
     assert!(hard.players.get(city_state).unwrap().cities.is_empty());
-    assert_eq!(unit_count(&hard, FIRST, "settler"), 3);
-    assert_eq!(unit_count(&hard, FIRST, "warrior"), 5);
-    assert_eq!(unit_count(&hard, FIRST, "builder"), 2);
-    assert_eq!(unit_count(&hard, SECOND, "settler"), 1);
-    assert_eq!(unit_count(&hard, SECOND, "warrior"), 1);
-    assert_eq!(unit_count(&hard, SECOND, "builder"), 0);
+    assert_eq!(unit_count(&hard, FIRST, UnitKind::Settler), 3);
+    assert_eq!(unit_count(&hard, FIRST, UnitKind::Warrior), 5);
+    assert_eq!(unit_count(&hard, FIRST, UnitKind::Builder), 2);
+    assert_eq!(unit_count(&hard, SECOND, UnitKind::Settler), 1);
+    assert_eq!(unit_count(&hard, SECOND, UnitKind::Warrior), 1);
+    assert_eq!(unit_count(&hard, SECOND, UnitKind::Builder), 0);
     let player = hard.players.get(FIRST).unwrap();
     assert_eq!(
         player.boosted_techs.iter().copied().collect::<Vec<_>>(),
@@ -109,7 +110,7 @@ fn deity_roles_drive_starting_rosters_combat_and_xp() {
             let unit = hard.units.get(id).unwrap();
             (
                 unit.plot,
-                query::stacking_layer(rules.units[unit.kind.as_str()].class),
+                query::stacking_layer(rules.units[unit.kind].class),
             )
         })
         .collect();
@@ -132,7 +133,7 @@ fn deity_roles_drive_starting_rosters_combat_and_xp() {
         let unit = hard
             .units
             .iter()
-            .find(|(_, u)| u.owner == actor && u.kind == "warrior")
+            .find(|(_, u)| u.owner == actor && u.kind == UnitKind::Warrior)
             .unwrap()
             .0;
         let strength =
@@ -155,7 +156,7 @@ fn found_capital(sim: &mut Simulator, actor: PlayerId) -> CityId {
         .game
         .units
         .iter()
-        .find(|(_, u)| u.owner == actor && u.kind == "settler")
+        .find(|(_, u)| u.owner == actor && u.kind == UnitKind::Settler)
         .unwrap()
         .0;
     sim.execute(
@@ -189,12 +190,15 @@ fn high_difficulty_city_states_deploy_ancient_warriors_on_separate_plots() {
             .iter()
             .map(|&id| game.units.get(id).unwrap())
             .collect();
-        let settlers: Vec<_> = units.iter().filter(|unit| unit.kind == "settler").collect();
+        let settlers: Vec<_> = units
+            .iter()
+            .filter(|unit| unit.kind == UnitKind::Settler)
+            .collect();
         assert_eq!(settlers.len(), 1, "{difficulty:?}");
         let start = settlers[0].plot;
         let occupied: BTreeSet<_> = units
             .iter()
-            .filter_map(|unit| (unit.kind == "warrior").then_some(unit.plot))
+            .filter_map(|unit| (unit.kind == UnitKind::Warrior).then_some(unit.plot))
             .collect();
         assert_eq!(units.len(), count + 1, "{difficulty:?}");
         assert_eq!(occupied.len(), count, "{difficulty:?}");
@@ -213,63 +217,71 @@ fn later_city_state_openings_get_era_units_and_the_city_center_trader() {
     use GameDifficulty::{Deity, Emperor, Immortal, Prince};
     use StartEra::*;
     let rules = Arc::new(Ruleset::stock());
-    type OpeningCase = (StartEra, GameDifficulty, &'static [(&'static str, usize)]);
+    type OpeningCase = (StartEra, GameDifficulty, &'static [(UnitKind, usize)]);
     let cases: [OpeningCase; 7] = [
-        (Classical, Deity, &[("warrior", 4), ("spearman", 1)]),
+        (
+            Classical,
+            Deity,
+            &[(UnitKind::Warrior, 4), (UnitKind::Spearman, 1)],
+        ),
         (
             Medieval,
             Emperor,
             &[
-                ("builder", 1),
-                ("spearman", 1),
-                ("archer", 1),
-                ("swordsman", 1),
+                (UnitKind::Builder, 1),
+                (UnitKind::Spearman, 1),
+                (UnitKind::Archer, 1),
+                (UnitKind::Swordsman, 1),
             ],
         ),
         (
             Renaissance,
             Prince,
-            &[("builder", 1), ("pikeman", 1), ("crossbowman", 1)],
+            &[
+                (UnitKind::Builder, 1),
+                (UnitKind::Pikeman, 1),
+                (UnitKind::Crossbowman, 1),
+            ],
         ),
         (
             Industrial,
             Immortal,
             &[
-                ("builder", 1),
-                ("pike_and_shot", 1),
-                ("crossbowman", 1),
-                ("musketman", 2),
-                ("trader", 1),
+                (UnitKind::Builder, 1),
+                (UnitKind::PikeAndShot, 1),
+                (UnitKind::Crossbowman, 1),
+                (UnitKind::Musketman, 2),
+                (UnitKind::Trader, 1),
             ],
         ),
         (
             Modern,
             Prince,
             &[
-                ("builder", 1),
-                ("pike_and_shot", 1),
-                ("field_cannon", 1),
-                ("trader", 1),
+                (UnitKind::Builder, 1),
+                (UnitKind::PikeAndShot, 1),
+                (UnitKind::FieldCannon, 1),
+                (UnitKind::Trader, 1),
             ],
         ),
         (
             Atomic,
             Prince,
             &[
-                ("builder", 1),
-                ("infantry", 1),
-                ("field_cannon", 1),
-                ("trader", 1),
+                (UnitKind::Builder, 1),
+                (UnitKind::Infantry, 1),
+                (UnitKind::FieldCannon, 1),
+                (UnitKind::Trader, 1),
             ],
         ),
         (
             Information,
             Deity,
             &[
-                ("builder", 1),
-                ("infantry", 4),
-                ("machine_gun", 1),
-                ("trader", 1),
+                (UnitKind::Builder, 1),
+                (UnitKind::Infantry, 4),
+                (UnitKind::MachineGun, 1),
+                (UnitKind::Trader, 1),
             ],
         ),
     ];
@@ -289,7 +301,7 @@ fn later_city_state_openings_get_era_units_and_the_city_center_trader() {
         );
         for (kind, count) in roster {
             assert_eq!(
-                unit_count(&game, city_state, kind),
+                unit_count(&game, city_state, *kind),
                 *count,
                 "{start_era:?} {kind}"
             );
@@ -314,7 +326,7 @@ fn prince_recurring_yields_apply_to_production_and_settlement() {
     };
     let mut sim = Simulator::new(rules.clone(), game(&rules, chosen)).unwrap();
     let city = found_capital(&mut sim, FIRST);
-    let item = Production::Unit("builder".into());
+    let item = Production::Unit(UnitKind::Builder.into());
     sim.execute(
         FIRST,
         Command::SetProduction {
@@ -411,7 +423,7 @@ fn king_builder_is_granted_once_on_the_first_completed_district() {
     };
     let mut sim = Simulator::new(rules.clone(), game(&rules, chosen)).unwrap();
     let city = found_capital(&mut sim, FIRST);
-    assert_eq!(unit_count(&sim.game, FIRST, "builder"), 0);
+    assert_eq!(unit_count(&sim.game, FIRST, UnitKind::Builder), 0);
     for (tech, kind) in [
         (
             &ResearchKey::Technology(TechnologyId::Writing),
@@ -460,7 +472,7 @@ fn king_builder_is_granted_once_on_the_first_completed_district() {
             city,
             &mut Vec::new()
         ));
-        assert_eq!(unit_count(&sim.game, FIRST, "builder"), 1);
+        assert_eq!(unit_count(&sim.game, FIRST, UnitKind::Builder), 1);
         assert_eq!(
             sim.game.world.king_builder_grants.get(&FIRST),
             Some(&BuilderGrant::Granted)
@@ -525,7 +537,7 @@ fn camp_reward_follows_the_human_seat_and_game_speed() {
             .iter()
             .find(|(_, u)| {
                 u.owner == actor
-                    && rules.units[u.kind.as_str()]
+                    && rules.units[u.kind]
                         .attack_modes
                         .contains(&AttackMode::Melee)
             })

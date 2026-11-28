@@ -2,6 +2,7 @@ use c6_sim::model::CivilizationKind;
 use c6_sim::model::DistrictKind;
 use c6_sim::model::LeaderKind;
 use c6_sim::research::{ResearchKey, membership::CivicId, membership::TechnologyId};
+use c6_sim::model::UnitKind;
 #[path = "support/policy_configuration.rs"]
 mod configuration_fixture;
 use c6_sim::action_space::resolves;
@@ -17,7 +18,7 @@ fn sim() -> Simulator {
     let mut rules = Ruleset::stock();
     let c = rules.civilizations.get_mut(CivilizationKind::Rome).unwrap();
     c.abilities.push(Ability::UnitCharges {
-        unit: "builder".into(),
+        unit: UnitKind::Builder,
         extra: 2,
     });
     c.abilities.push(Ability::DistrictProduction {
@@ -88,7 +89,7 @@ fn founding_purchase_boost_and_snapshot_use_identity_effects() {
         actor,
         Command::Purchase {
             city,
-            item: Production::Unit("builder".into()),
+            item: Production::Unit(UnitKind::Builder.into()),
             currency: Currency::Gold,
         },
     )
@@ -97,10 +98,13 @@ fn founding_purchase_boost_and_snapshot_use_identity_effects() {
         .game
         .units
         .iter()
-        .find(|(_, u)| u.owner == actor && u.kind == "builder")
+        .find(|(_, u)| u.owner == actor && u.kind == UnitKind::Builder)
         .unwrap()
         .1;
-    assert_eq!(builder.charges, s.rules.units["builder"].charges + 2);
+    assert_eq!(
+        builder.charges,
+        s.rules.units[UnitKind::Builder].charges + 2
+    );
     c6_sim::research::grant_boost(
         &s.rules,
         &mut s.game,
@@ -152,7 +156,8 @@ fn production_bonus_depends_on_selected_item_and_unique_units_are_scoped() {
         c6_sim::query::production_yield(&s.rules, &s.game, city, 200),
         300
     );
-    s.game.cities.get_mut(city).unwrap().production = Some(Production::Unit("builder".into()));
+    s.game.cities.get_mut(city).unwrap().production =
+        Some(Production::Unit(UnitKind::Builder.into()));
     assert_eq!(
         c6_sim::query::production_yield(&s.rules, &s.game, city, 200),
         200
@@ -174,15 +179,20 @@ fn production_bonus_depends_on_selected_item_and_unique_units_are_scoped() {
         .collect();
     player.resources = s.rules.resources.keys().map(|k| (k.clone(), 100)).collect();
     assert!(
-        c6_sim::query::can_produce(&s.rules, &s.game, city, &Production::Unit("legion".into()))
-            .is_ok()
+        c6_sim::query::can_produce(
+            &s.rules,
+            &s.game,
+            city,
+            &Production::Unit(UnitKind::Legion.into())
+        )
+        .is_ok()
     );
     assert!(
         c6_sim::query::can_produce(
             &s.rules,
             &s.game,
             city,
-            &Production::Unit("swordsman".into())
+            &Production::Unit(UnitKind::Swordsman.into())
         )
         .is_err()
     );
@@ -228,7 +238,7 @@ fn spy_escape_is_a_mandatory_external_decision() {
     let plot = s.game.cities.get(city).unwrap().plot;
     let spy = s.game.units.insert(Unit {
         owner: actor,
-        kind: "spy".into(),
+        kind: UnitKind::Spy,
         plot,
         hp: 100,
         movement: c6_sim::MovementPoints::from_whole(1),
@@ -274,7 +284,7 @@ fn spy_escape_is_a_mandatory_external_decision() {
         actor,
         Command::SetProduction {
             city: home,
-            production: Production::Unit("builder".into()),
+            production: Production::Unit(UnitKind::Builder.into()),
         },
     )
     .unwrap();
@@ -342,7 +352,7 @@ fn npcs_cannot_found_colonies_or_obtain_settlers_from_city_production() {
             .units
             .iter()
             .copied()
-            .find(|id| s.game.units.get(*id).unwrap().kind == "warrior")
+            .find(|id| s.game.units.get(*id).unwrap().kind == UnitKind::Warrior)
             .unwrap();
         let target = s
             .game
@@ -352,7 +362,7 @@ fn npcs_cannot_found_colonies_or_obtain_settlers_from_city_production() {
             .units
             .iter()
             .copied()
-            .find(|id| s.game.units.get(*id).unwrap().kind == "settler")
+            .find(|id| s.game.units.get(*id).unwrap().kind == UnitKind::Settler)
             .unwrap();
         let origin = s.game.units.get(warrior).unwrap().plot;
         let destination = s
@@ -386,7 +396,7 @@ fn npcs_cannot_found_colonies_or_obtain_settlers_from_city_production() {
             .units
             .iter()
             .find(|(_, unit)| {
-                unit.owner == actor && unit.kind == "settler" && unit.plot == destination
+                unit.owner == actor && unit.kind == UnitKind::Settler && unit.plot == destination
             })
             .unwrap()
             .0;
@@ -425,7 +435,7 @@ fn npcs_cannot_found_colonies_or_obtain_settlers_from_city_production() {
         .unwrap()
         .gold
         .set_cents(100_000);
-    let settler = Production::Unit("settler".into());
+    let settler = Production::Unit(UnitKind::Settler.into());
     let production = Command::SetProduction {
         city,
         production: settler.clone(),
@@ -447,7 +457,7 @@ fn npcs_cannot_found_colonies_or_obtain_settlers_from_city_production() {
     assert!(!actions.representative_commands().iter().any(|command| {
         matches!(command,
             Command::SetProduction { production: Production::Unit(kind), .. }
-            | Command::Purchase { item: Production::Unit(kind), .. } if kind.kind == "settler"
+            | Command::Purchase { item: Production::Unit(kind), .. } if kind.kind == UnitKind::Settler
         )
     }));
 }
@@ -472,7 +482,7 @@ fn legacy_spy_choices_and_sources_load_without_rng() {
     let plot = s.game.cities.get(city).unwrap().plot;
     let spy = s.game.units.insert(Unit {
         owner: actor,
-        kind: "spy".into(),
+        kind: UnitKind::Spy,
         plot,
         hp: 100,
         movement: c6_sim::MovementPoints::ONE,

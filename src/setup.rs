@@ -352,7 +352,7 @@ fn place_ocean_starts(
                 plots.sort_unstable();
                 let mut occupied = BTreeSet::new();
                 for id in units {
-                    let class = rules.units[game.units.get(id).unwrap().kind.as_str()].class;
+                    let class = rules.units[game.units.get(id).unwrap().kind].class;
                     let layer = crate::query::stacking_layer(class);
                     if let Some(&(_, plot)) =
                         plots.iter().find(|&&(_, p)| occupied.insert((p, layer)))
@@ -627,8 +627,14 @@ pub fn new_game_with_roster(
             0
         }
     };
-    rules.units.get("settler").ok_or("rules missing settler")?;
-    rules.units.get("warrior").ok_or("rules missing warrior")?;
+    rules
+        .units
+        .get(UnitKind::Settler)
+        .ok_or("rules missing settler")?;
+    rules
+        .units
+        .get(UnitKind::Warrior)
+        .ok_or("rules missing warrior")?;
     if config.monopolies_and_corporations {
         for (defined, name) in [
             (
@@ -779,11 +785,11 @@ pub fn new_game_with_roster(
     let city_states_start_with_settler = city_states_start_with_settler(rules, config.start_era);
     let mut city_state_roster = game_difficulty::city_state_roster(config.start_era, difficulty);
     if city_states_start_with_settler {
-        city_state_roster.units.insert(0, ("settler", 1));
+        city_state_roster.units.insert(0, (UnitKind::Settler, 1));
     }
     if config.city_states > 0
         && city_state_roster.founding_trader
-        && !rules.units.contains_key("trader")
+        && !rules.units.contains_key(UnitKind::Trader)
     {
         return Err("this Start Era requires a Trader for City-States".into());
     }
@@ -1032,7 +1038,7 @@ pub fn new_game_with_roster(
                 let (builder, def) = start_era::resolve_roster_unit(
                     rules,
                     game.players.get(owner).unwrap(),
-                    "builder",
+                    UnitKind::Builder,
                 )?;
                 if !def.can_improve {
                     return Err(format!(
@@ -1082,7 +1088,7 @@ pub fn new_game_with_roster(
                     continue;
                 }
             }
-            for base in ["settler", "warrior"] {
+            for base in [UnitKind::Settler, UnitKind::Warrior] {
                 let player = game.players.get(owner).unwrap();
                 let kind = crate::civilization::replacement_for(
                     rules,
@@ -1097,7 +1103,7 @@ pub fn new_game_with_roster(
                 let charges = def
                     .charges
                     .saturating_add(crate::civilization::unit_charge_bonus(rules, player, kind));
-                let deploy_on_alternate = base == "warrior"
+                let deploy_on_alternate = base == UnitKind::Warrior
                     && def.domain == crate::rules::Domain::Land
                     && !crate::civilization::traits::has(
                         rules,
@@ -1185,7 +1191,14 @@ pub fn new_game_with_roster(
                 false,
             )?;
             if city_state_roster.founding_trader {
-                crate::ordinary_content::grant_units(rules, &mut game, owner, city, "trader", 1);
+                crate::ordinary_content::grant_units(
+                    rules,
+                    &mut game,
+                    owner,
+                    city,
+                    UnitKind::Trader,
+                    1,
+                );
             }
         }
     }
@@ -1389,7 +1402,7 @@ mod river_tests {
             .units
             .iter()
             .copied()
-            .find(|&unit| game.units.get(unit).unwrap().kind == "settler")
+            .find(|&unit| game.units.get(unit).unwrap().kind == UnitKind::Settler)
             .unwrap();
         let start = game.units.get(settler).unwrap().plot;
         assert!(!game.systems.geography.river_names.is_empty());

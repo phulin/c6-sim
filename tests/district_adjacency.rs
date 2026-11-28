@@ -1,3 +1,5 @@
+use c6_sim::model::UnitKind;
+use c6_sim::model::ResourceKind;
 use crate::owner_activation::next_activation;
 use c6_sim::model::CivilizationKind;
 use c6_sim::model::DistrictKind;
@@ -5,7 +7,6 @@ use c6_sim::model::ImprovementKind;
 use c6_sim::model::LeaderKind;
 use c6_sim::model::PlayerCivilization;
 use c6_sim::model::PolicyKind;
-use c6_sim::model::ResourceKind;
 use c6_sim::religion::BeliefId;
 use c6_sim::research::{membership::CivicId, membership::TechnologyId};
 use std::{num::NonZeroU8, sync::Arc};
@@ -312,7 +313,7 @@ fn typed_pantheon_adjacency_is_shared_by_placement_and_work_ethic() {
         },
         Command::SetProduction {
             city,
-            production: Production::Unit("warrior".into()),
+            production: Production::Unit(UnitKind::Warrior.into()),
         },
     ] {
         sim.execute(OWNER, command).unwrap();

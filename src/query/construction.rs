@@ -283,7 +283,7 @@ fn unit_gate(
     rules: &Ruleset,
     game: &Game,
     city: CityId,
-    kind: &str,
+    kind: UnitKind,
     unit: Option<&UnitDef>,
     air_training: impl FnOnce() -> Result<(), &'static str>,
 ) -> Result<(), RecruitmentDenial> {
@@ -291,7 +291,7 @@ fn unit_gate(
     let c = game.cities.get(city).ok_or_else(|| deny("unknown city"))?;
     let owner = c.owner;
     let required = unit.and_then(|d| d.required_local_building);
-    if kind == "military_engineer" && required == Some(BuildingKind::Armory) {
+    if kind == UnitKind::MilitaryEngineer && required == Some(BuildingKind::Armory) {
         // The stock prerequisite reads the Armory's own pillage state.
         let intact = c
             .districts
@@ -310,13 +310,13 @@ fn unit_gate(
             .map_or(required.as_str(), |d| d.name.as_str());
         return Err(format!("unit requires an operating {name} in this city").into());
     }
-    if kind == "spy" && !crate::espionage::can_produce_spy_in_city(game, owner, city) {
+    if kind == UnitKind::Spy && !crate::espionage::can_produce_spy_in_city(game, owner, city) {
         return Err(deny("spy capacity reached"));
     }
-    if kind == "nihang" && !crate::diplomacy::citystate_unit_available(game, owner, kind) {
+    if kind == UnitKind::Nihang && !crate::diplomacy::citystate_unit_available(game, owner, kind) {
         return Err(deny("unit requires its city-state recruitment ability"));
     }
-    if kind == "archaeologist" {
+    if kind == UnitKind::Archaeologist {
         crate::culture::archaeologist_recruitment_capacity(game, city).map_err(deny)?;
     } else if !crate::culture::unit_available(game, city, kind) {
         return Err(deny("unit requires its domain recruitment or building"));
@@ -557,8 +557,8 @@ fn city_order_facts<'a>(
                     Some(ref previous) if previous.0 == &k.kind => previous,
                     _ => {
                         unit_terms = None;
-                        let unit = rules.units.get_kind(&k.kind);
-                        let gate = unit_gate(rules, game, city, k.as_str(), unit, || {
+                        let unit = rules.units.get(k.kind);
+                        let gate = unit_gate(rules, game, city, k.kind, unit, || {
                             *air_training.get_or_init(&checks.air_training)
                         });
                         last_unit.insert((&k.kind, unit, gate))
@@ -583,13 +583,13 @@ fn city_order_facts<'a>(
                     let price = prequoted.unwrap_or_else(|| {
                         let [gold, faith] = unit_terms.get_or_insert_with(|| {
                             city_quotes.as_ref().map_or([None, None], |quotes| {
-                                let kind = kind.as_str();
+                                let kind = *kind;
                                 [
                                     gold_requested
-                                        .then(|| quotes.unit_terms(kind, unit, false))
+                                        .then(|| quotes.unit_terms(*kind, unit, false))
                                         .flatten(),
                                     faith_requested
-                                        .then(|| quotes.unit_terms(kind, unit, true))
+                                        .then(|| quotes.unit_terms(*kind, unit, true))
                                         .flatten(),
                                 ]
                             })
@@ -874,7 +874,7 @@ where
                 },
                 || content.available(ContentKind::Unit, key),
             )
-            .then(|| (UnitKind::from(key.as_str()), def))
+            .then(|| (key, def))
         })
     });
     authored.into_iter().flatten().chain(
@@ -2379,20 +2379,17 @@ fn can_recruit_successor(
     method: AcquisitionMethod,
 ) -> bool {
     let (rules, player) = (content.rules, content.player);
-    let compiled = units.and_then(|units| {
-        units
-            .entry_for(&order.kind)
-            .map(|(_, entry)| (units, entry))
-    });
+    let compiled =
+        units.and_then(|units| units.entry_for(order.kind).map(|(_, entry)| (units, entry)));
     let def = match compiled {
         Some((_, entry)) => entry.definition,
-        None => &rules.units[order.as_str()],
+        None => &rules.units[order.kind],
     };
     if matches!(
-        order.as_str(),
-        "great_prophet" | "naturalist" | "warrior_monk"
+        order.kind,
+        UnitKind::GreatProphet | UnitKind::Naturalist | UnitKind::WarriorMonk
     ) || def.can_found && (player.kind != PlayerKind::Major || city.population < 2)
-        || city.population < 2 && crate::production::is_stock_janissary(rules, order.as_str())
+        || city.population < 2 && crate::production::is_stock_janissary(rules, order.kind)
         || !compiled.map_or_else(
             || unit_economy::legacy_resource_requirement_met(player, def),
             |(units, entry)| units.resource_requirement_met(entry),
@@ -2450,9 +2447,12 @@ fn checks_unit_supersession(city: &City, item: &Production, method: AcquisitionM
         )
 }
 
-fn requires_separate_unit_recruitment(kind: &str, definition: &UnitDef) -> bool {
+fn requires_separate_unit_recruitment(kind: UnitKind, definition: &UnitDef) -> bool {
     definition.class == UnitClass::Religious
-        || matches!(kind, "great_prophet" | "naturalist" | "warrior_monk")
+        || matches!(
+            kind,
+            UnitKind::GreatProphet | UnitKind::Naturalist | UnitKind::WarriorMonk
+        )
 }
 
 fn eligibility(
@@ -2489,10 +2489,10 @@ fn eligibility(
     let requirements = match item {
         Production::Unit(k) => {
             let units = context.catalog.map(|catalog| catalog.unit_access(player));
-            let compiled = units.as_ref().and_then(|units| units.entry_for(&k.kind));
+            let compiled = units.as_ref().and_then(|units| units.entry_for(k.kind));
             let d = match compiled {
                 Some((_, entry)) => entry.definition,
-                None => rules.units.get_kind(&k.kind).ok_or("unknown unit")?,
+                None => rules.units.get(k.kind).ok_or("unknown unit")?,
             };
             match (d.acquisition, method) {
                 (UnitAcquisition::Specialized, _) => {
@@ -2522,7 +2522,7 @@ fn eligibility(
             {
                 return Err("trader capacity reached".into());
             }
-            if requires_separate_unit_recruitment(k.as_str(), d) {
+            if requires_separate_unit_recruitment(k.kind, d) {
                 return Err(
                     "religious units require explicit faith purchase or great person recruitment"
                         .into(),
@@ -2532,7 +2532,7 @@ fn eligibility(
                 (Some(units), Some((id, entry))) => {
                     unit_economy::compiled_availability(units, id, entry)
                 }
-                _ => unit_economy::availability_for_definition(content, k.as_str(), d),
+                _ => unit_economy::availability_for_definition(content, k.kind, d),
             };
             if !available.owned_identity {
                 return Err("unit unavailable to this civilization".into());
@@ -2546,10 +2546,10 @@ fn eligibility(
             if d.can_found && (player.kind != PlayerKind::Major || c.population < 2) {
                 return Err("settler requires major civilization and population two".into());
             }
-            if c.population < 2 && crate::production::is_stock_janissary(rules, k.as_str()) {
+            if c.population < 2 && crate::production::is_stock_janissary(rules, k.kind) {
                 return Err("Janissary requires population two".into());
             }
-            let stock = uses_stock_surface_recruitment(rules, k.as_str());
+            let stock = uses_stock_surface_recruitment(rules, k.kind);
             let center_access = if d.domain != Domain::Sea {
                 Check::No
             } else if stock {
@@ -2984,10 +2984,10 @@ fn eligibility(
                         && unit.plot == district.plot
                         && crate::systems::is_at_war(map.game, c.owner, unit.owner)
                         && !crate::espionage::is_covert_unit(map.game, id)
-                        && !crate::trade::is_trader(&unit.kind)
+                        && !crate::trade::is_trader(unit.kind)
                         && (matches!(map.tiles, Tiles::Truth(_))
                             || crate::visibility::unit_visible(rules, map.game, c.owner, id))
-                        && rules.units.get(unit.kind.as_str()).is_some_and(|def| {
+                        && rules.units.get(unit.kind).is_some_and(|def| {
                             def.domain != crate::rules::Domain::Air
                                 && def.class != crate::rules::UnitClass::Religious
                         })
@@ -3106,7 +3106,7 @@ fn deployment_district_plots<'a>(
 fn deployment_candidates(
     rules: &Ruleset,
     c: &City,
-    key: &str,
+    key: UnitKind,
     map: &PlacementMap<'_>,
     recruitment: bool,
 ) -> Vec<PlotId> {
@@ -3153,9 +3153,9 @@ struct DeploymentOccupant {
     bridge_surface: Option<bool>,
 }
 
-fn deployment_occupants<'a>(
+fn deployment_occupants(
     rules: &Ruleset,
-    units: impl Iterator<Item = (PlayerId, PlotId, &'a str, bool, i32)>,
+    units: impl Iterator<Item = (PlayerId, PlotId, UnitKind, bool, i32)>,
     people: impl Iterator<Item = GreatPersonOccupant>,
     bridge_deck: impl Fn(PlotId) -> bool,
 ) -> Vec<DeploymentOccupant> {
@@ -3164,7 +3164,7 @@ fn deployment_occupants<'a>(
             owner,
             plot,
             layer: OccupancyLayer::for_unit(rules, kind, embarked),
-            covert: kind == "spy",
+            covert: kind == UnitKind::Spy,
             blocks_airbase: hp > 0 && !embarked && crate::air::blocking_surface_unit(rules, kind),
             bridge_surface: bridge_deck(plot)
                 .then(|| crate::bridges::deck_unit(rules, kind, embarked)),
@@ -3185,7 +3185,7 @@ fn truth_deployment_occupants(rules: &Ruleset, game: &Game) -> Vec<DeploymentOcc
         rules,
         game.units
             .iter()
-            .map(|(_, u)| (u.owner, u.plot, u.kind.as_str(), u.embarked, u.hp)),
+            .map(|(_, u)| (u.owner, u.plot, u.kind, u.embarked, u.hp)),
         great_person_occupants(game, |_| true),
         |plot| crate::bridges::deck(rules, game, plot),
     )
@@ -3218,12 +3218,12 @@ fn deployment_occupancy_blocks(
 fn deployment_slot(
     rules: &Ruleset,
     c: &City,
-    key: &str,
+    key: UnitKind,
     map: &PlacementMap<'_>,
     occupants: &[DeploymentOccupant],
     plot: PlotId,
 ) -> Check {
-    if key == "spy" {
+    if key == UnitKind::Spy {
         return Check::from(plot == c.plot);
     }
     let Some(d) = rules.units.get(key) else {
@@ -3678,7 +3678,7 @@ pub(super) fn truth_can_place_district(
         AcquisitionMethod::Selection,
     )
 }
-pub(crate) fn uses_stock_surface_recruitment(rules: &Ruleset, key: &str) -> bool {
+pub(crate) fn uses_stock_surface_recruitment(rules: &Ruleset, key: UnitKind) -> bool {
     rules.units.get(key).is_some_and(|definition| {
         definition.domain != Domain::Air
             && definition.class != UnitClass::Religious
@@ -3741,14 +3741,13 @@ fn stock_plot_occupants<'a>(
 ) -> impl Iterator<Item = (UnitId, &'a Unit, &'a UnitDef)> {
     game.units.iter().filter_map(move |(id, unit)| {
         if unit.plot != plot
-            || unit.kind == "spy"
-            || crate::trade::is_trader(&unit.kind)
-            || crate::religion::religious_kind(unit.kind.as_str())
-                != (layer == StockUnitLayer::Religious)
+            || unit.kind == UnitKind::Spy
+            || crate::trade::is_trader(unit.kind)
+            || crate::religion::religious_kind(unit.kind) != (layer == StockUnitLayer::Religious)
         {
             return None;
         }
-        Some((id, unit, rules.units.get_kind(&unit.kind)?))
+        Some((id, unit, rules.units.get(unit.kind)?))
     })
 }
 
@@ -3974,7 +3973,7 @@ pub(crate) fn stock_purchase_deployment_available(
     rules: &Ruleset,
     game: &Game,
     id: CityId,
-    key: &str,
+    key: UnitKind,
 ) -> bool {
     let Some(city) = game.cities.get(id) else {
         return false;
@@ -4001,12 +4000,12 @@ struct StockPurchaseUnit {
 }
 
 impl StockPurchaseUnit {
-    fn new(key: &str, definition: &UnitDef) -> Self {
+    fn new(key: UnitKind, definition: &UnitDef) -> Self {
         Self {
             domain: definition.domain,
             class: definition.formation_class(),
             uses_military_district: definition.melee > 0,
-            ignores_slot_occupancy: key == "spy" || crate::trade::is_trader(key),
+            ignores_slot_occupancy: key == UnitKind::Spy || crate::trade::is_trader(key),
         }
     }
 }
@@ -4043,9 +4042,14 @@ fn stock_purchase_site_available(
     center_eligible && free(city.plot)
 }
 
-fn stock_recruitment_plot(rules: &Ruleset, game: &Game, city: &City, key: &str) -> Option<PlotId> {
+fn stock_recruitment_plot(
+    rules: &Ruleset,
+    game: &Game,
+    city: &City,
+    key: UnitKind,
+) -> Option<PlotId> {
     let definition = rules.units.get(key)?;
-    let warrior_monk = key == "warrior_monk";
+    let warrior_monk = key == UnitKind::WarriorMonk;
     let site = stock_factory_site(rules, game, city, definition, warrior_monk);
     if warrior_monk {
         return stock_recruitment_terrain(game, site, definition.domain).then_some(site);
@@ -4117,7 +4121,7 @@ pub(crate) fn truth_unit_deployment(
     rules: &Ruleset,
     game: &Game,
     city: CityId,
-    key: &str,
+    key: UnitKind,
 ) -> Option<UnitDeployment> {
     truth_deployment(rules, game, city, key, false)
 }
@@ -4126,7 +4130,7 @@ pub(crate) fn truth_unit_recruitment(
     rules: &Ruleset,
     game: &Game,
     city: CityId,
-    key: &str,
+    key: UnitKind,
 ) -> Option<UnitDeployment> {
     if uses_stock_surface_recruitment(rules, key) {
         let plot = stock_recruitment_plot(rules, game, game.cities.get(city)?, key)?;
@@ -4142,7 +4146,7 @@ fn truth_deployment(
     rules: &Ruleset,
     game: &Game,
     city: CityId,
-    key: &str,
+    key: UnitKind,
     recruitment: bool,
 ) -> Option<UnitDeployment> {
     let c = game.cities.get(city)?;
@@ -4189,7 +4193,7 @@ mod tests {
         model::District,
         player_view::PlayerView,
         production::QueueEdit,
-        rules::{DecisionRules, compiled_units::UnitTypeNames},
+        rules::{DecisionRules},
         setup::{GameConfig, new_game},
         visibility::refresh_visibility,
     };
@@ -4204,7 +4208,7 @@ mod tests {
             .player_view()
             .unwrap()
             .owned_units()
-            .find(|(_, unit)| unit.kind.as_str() == "settler")
+            .find(|(_, unit)| unit.kind == UnitKind::Settler)
             .unwrap()
             .0;
         sim.execute(
@@ -4233,20 +4237,11 @@ mod tests {
     }
 
     #[test]
-    fn recruitment_facts_use_installed_definitions_for_foreign_unit_kinds() {
+    fn recruitment_facts_distinguish_installed_and_missing_unit_kinds() {
         let (sim, actor, city) = founded_city(Ruleset::stock());
-        assert_ne!(sim.rules.units.keys().next().unwrap(), "galley");
-        let foreign = Ruleset {
-            units: ["galley", "missing_unit"]
-                .into_iter()
-                .map(|key| (key.into(), UnitDef::default()))
-                .collect(),
-            ..Ruleset::default()
-        };
-        let names = UnitTypeNames::new(&foreign);
-        let galley = UnitOrder::new(names.kind("galley"), UnitFormation::Single);
-        let fleet = UnitOrder::new("galley", UnitFormation::CorpsOrFleet);
-        let unknown = UnitOrder::new(names.kind("missing_unit"), UnitFormation::CorpsOrFleet);
+        let galley = UnitOrder::new(UnitKind::Galley, UnitFormation::Single);
+        let fleet = UnitOrder::new(UnitKind::Galley, UnitFormation::CorpsOrFleet);
+        let unknown = UnitOrder::new(UnitKind::GreatScientist, UnitFormation::CorpsOrFleet);
         let orders = [galley.clone(), fleet.clone(), unknown.clone()].map(Production::Unit);
 
         let quotes = crate::query::PurchaseQuotes::new(&sim.rules, &sim.game, actor);
@@ -4905,7 +4900,7 @@ mod tests {
                 buildings.install(BuildingKind::Monument);
                 buildings.set_pillaged(BuildingKind::Monument, status == BuildingStatus::Pillaged);
             }
-            let decision_rules = DecisionRules::new(rules, UnitTypeNames::new(rules));
+            let decision_rules = DecisionRules::new(rules);
             let named = PlayerView::new(rules, &game).unwrap();
             let managed = PlayerView::new(rules, &game)
                 .unwrap()
@@ -5322,7 +5317,7 @@ mod tests {
             .districts
             .push(district);
         sim.game.board.get_mut(plot).unwrap().district = Some(district);
-        let compiled = DecisionRules::new(rules, UnitTypeNames::new(rules));
+        let compiled = DecisionRules::new(rules);
         for (project, actual, status, pillaged, available) in [
             (matched, branch, Complete, false, [true; 4]),
             (matched, child, Complete, false, [true; 4]),
@@ -5388,7 +5383,7 @@ mod tests {
         );
         let c = sim.game.cities.get_mut(city).unwrap();
         c.production = Some(Production::Unit(UnitOrder::new(
-            "swordsman",
+            UnitKind::Swordsman,
             UnitFormation::CorpsOrFleet,
         )));
         c.production_bank.queue = vec![
@@ -5400,13 +5395,18 @@ mod tests {
         let rules = Arc::make_mut(&mut sim.rules);
         rules
             .units
-            .get_mut("builder")
+            .get_mut(UnitKind::Builder)
             .unwrap()
             .requirements
             .resource = Some(ResourceKind::Silk);
-        rules.units.get_mut("scout").unwrap().requirements.resource = Some(ResourceKind::Silk);
-        rules.units.get_mut("warrior").unwrap().upgrades_to = Some("scout".into());
-        let builder = Production::Unit("builder".into());
+        rules
+            .units
+            .get_mut(UnitKind::Scout)
+            .unwrap()
+            .requirements
+            .resource = Some(ResourceKind::Silk);
+        rules.units.get_mut(UnitKind::Warrior).unwrap().upgrades_to = Some(UnitKind::Scout.into());
+        let builder = Production::Unit(UnitKind::Builder.into());
         let queue = |edit| Command::EditProductionQueue { city, edit };
         {
             let view = sim.player_view().unwrap();
@@ -5441,7 +5441,7 @@ mod tests {
         assert_known(
             &view,
             &actions,
-            &select(city, Production::Unit("warrior".into())),
+            &select(city, Production::Unit(UnitKind::Warrior.into())),
             false,
         );
 
@@ -5460,7 +5460,12 @@ mod tests {
         let (mut sim, actor, city) = founded_city(Ruleset::stock());
         let plot = sim.game.cities.get(city).unwrap().plot;
         let rules = Arc::make_mut(&mut sim.rules);
-        rules.units.get_mut("scout").unwrap().requirements.resource = Some(ResourceKind::Silk);
+        rules
+            .units
+            .get_mut(UnitKind::Scout)
+            .unwrap()
+            .requirements
+            .resource = Some(ResourceKind::Silk);
         rules
             .buildings
             .get_mut(BuildingKind::Monument)
@@ -5482,9 +5487,9 @@ mod tests {
                 ..crate::rules::ProjectDef::default()
             },
         );
-        let compiled = DecisionRules::new(rules, UnitTypeNames::new(rules));
+        let compiled = DecisionRules::new(rules);
         let commands = [
-            select(city, Production::Unit("scout".into())),
+            select(city, Production::Unit(UnitKind::Scout.into())),
             select(city, Production::Building(BuildingKind::Monument)),
             select(city, Production::Project(project)),
         ];

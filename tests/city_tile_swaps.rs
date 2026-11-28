@@ -1,3 +1,4 @@
+use c6_sim::model::UnitKind;
 use c6_sim::model::DistrictKind;
 use c6_sim::model::ResourceKind;
 use c6_sim::research::membership::TechnologyId;
@@ -41,7 +42,7 @@ fn swap(from_city: CityId, city: CityId, plot: PlotId) -> Command {
 fn found_city(sim: &mut Simulator, actor: PlayerId, plot: PlotId, name: &str) -> CityId {
     let settler = sim.game.units.insert(Unit {
         owner: actor,
-        kind: "settler".into(),
+        kind: UnitKind::Settler,
         plot,
         hp: 100,
         movement: MovementPoints::from_whole(2),
@@ -316,7 +317,7 @@ fn swapped_unworked_tile_credits_harvest_to_its_new_owning_city() {
     } = fixture();
     let builder = sim.game.units.insert(Unit {
         owner: actor,
-        kind: "builder".into(),
+        kind: UnitKind::Builder,
         plot,
         hp: 100,
         movement: MovementPoints::from_whole(2),

@@ -78,10 +78,10 @@ fn fixture_with_city_states(major_players: u32, city_states: u32) -> (Ruleset, G
     g.diplomacy.relation_mut(PlayerId(0), PlayerId(1)).at_war = true;
     (r, g)
 }
-fn unit(g: &mut Game, owner: u32, kind: &str, plot: u32) -> UnitId {
+fn unit(g: &mut Game, owner: u32, kind: UnitKind, plot: u32) -> UnitId {
     let id = g.units.insert(Unit {
         owner: PlayerId(owner),
-        kind: kind.into(),
+        kind,
         plot: PlotId(plot),
         hp: 100,
         movement: c6_sim::MovementPoints::from_whole(10),
@@ -156,7 +156,7 @@ fn stock_aircraft_can_operate_from_a_removed_or_foreign_rebuilt_airstrip() {
     let foreign = PlayerId(1);
     let strip = PlotId(10);
     let base = Base::Airstrip(strip);
-    let definition = sim.rules.units.get("fighter").unwrap();
+    let definition = sim.rules.units.get(UnitKind::Fighter).unwrap();
     let deploy_range = definition.movement as u32;
     let station = PlotId(strip.0 + deploy_range);
     let redeploy = PlotId(strip.0 - deploy_range);
@@ -175,12 +175,12 @@ fn stock_aircraft_can_operate_from_a_removed_or_foreign_rebuilt_airstrip() {
         .unwrap()
         .territory
         .insert(strip);
-    let fighter = unit(&mut sim.game, actor.0, "fighter", strip.0);
-    let bomber = unit(&mut sim.game, actor.0, "bomber", strip.0);
-    let engineer = unit(&mut sim.game, actor.0, "military_engineer", strip.0);
-    unit(&mut sim.game, foreign.0, "warrior", target_plot.0);
-    unit(&mut sim.game, actor.0, "scout", target_plot.0 - 1);
-    unit(&mut sim.game, actor.0, "scout", redeploy.0);
+    let fighter = unit(&mut sim.game, actor.0, UnitKind::Fighter, strip.0);
+    let bomber = unit(&mut sim.game, actor.0, UnitKind::Bomber, strip.0);
+    let engineer = unit(&mut sim.game, actor.0, UnitKind::MilitaryEngineer, strip.0);
+    unit(&mut sim.game, foreign.0, UnitKind::Warrior, target_plot.0);
+    unit(&mut sim.game, actor.0, UnitKind::Scout, target_plot.0 - 1);
+    unit(&mut sim.game, actor.0, UnitKind::Scout, redeploy.0);
     for project in [
         ProjectKind::ManhattanProject,
         ProjectKind::BuildNuclearDevice,
@@ -231,7 +231,7 @@ fn stock_aircraft_can_operate_from_a_removed_or_foreign_rebuilt_airstrip() {
         );
         assert!(
             sim.game.board.distance(strip, target_plot).unwrap()
-                > sim.rules.units.get("fighter").unwrap().range
+                > sim.rules.units.get(UnitKind::Fighter).unwrap().range
         );
 
         let patrol = Command::Patrol {
@@ -314,9 +314,9 @@ fn stock_air_attacks_require_a_ready_aircraft_but_no_operational_parent() {
     let (mut sim, home, enemy) = recovery_fixture();
     let field = aerodrome(&mut sim.game, home, PlotId(1));
     sim.game.districts.get_mut(field).unwrap().pillaged = true;
-    let fighter = unit(&mut sim.game, actor.0, "fighter", 1);
-    let bomber = unit(&mut sim.game, actor.0, "bomber", 0);
-    unit(&mut sim.game, actor.0, "scout", 3);
+    let fighter = unit(&mut sim.game, actor.0, UnitKind::Fighter, 1);
+    let bomber = unit(&mut sim.game, actor.0, UnitKind::Bomber, 0);
+    unit(&mut sim.game, actor.0, UnitKind::Scout, 3);
     sim.game.systems.air.aircraft.insert(
         fighter,
         air::Aircraft {
@@ -377,7 +377,7 @@ fn stock_occupied_airstrip_evacuates_aircraft_after_a_failed_rebase_landing() {
     let alternate = PlotId(3);
     Arc::make_mut(&mut sim.rules)
         .units
-        .get_mut("fighter")
+        .get_mut(UnitKind::Fighter)
         .unwrap()
         .movement = 1;
     assert_eq!(sim.game.board.distance(origin, alternate), Some(3));
@@ -396,9 +396,9 @@ fn stock_occupied_airstrip_evacuates_aircraft_after_a_failed_rebase_landing() {
             .territory
             .insert(plot);
     }
-    let fighter = unit(&mut sim.game, actor.0, "fighter", origin.0);
-    unit(&mut sim.game, actor.0, "warrior", alternate.0);
-    let blocker = unit(&mut sim.game, 1, "ranger", occupied.0);
+    let fighter = unit(&mut sim.game, actor.0, UnitKind::Fighter, origin.0);
+    unit(&mut sim.game, actor.0, UnitKind::Warrior, alternate.0);
+    let blocker = unit(&mut sim.game, 1, UnitKind::Ranger, occupied.0);
     sim.game
         .units
         .get_mut(blocker)
@@ -443,9 +443,9 @@ fn stock_carrier_movement_transports_aircraft_after_a_failed_rebase_landing() {
     for plot in [harbor, destination] {
         sim.game.board.get_mut(plot).unwrap().terrain = Terrain::Coast;
     }
-    let carrier = unit(&mut sim.game, actor.0, "aircraft_carrier", harbor.0);
-    let fighter = unit(&mut sim.game, actor.0, "fighter", origin.0);
-    let blocker = unit(&mut sim.game, foreign.0, "galley", harbor.0);
+    let carrier = unit(&mut sim.game, actor.0, UnitKind::AircraftCarrier, harbor.0);
+    let fighter = unit(&mut sim.game, actor.0, UnitKind::Fighter, origin.0);
+    let blocker = unit(&mut sim.game, foreign.0, UnitKind::Galley, harbor.0);
     air::reconcile(&sim.rules, &mut sim.game);
     let base = Base::Carrier(carrier);
     let order = Command::Rebase {
@@ -461,7 +461,7 @@ fn stock_carrier_movement_transports_aircraft_after_a_failed_rebase_landing() {
     sim = replay_landlocked_aircraft_fixture(&mut sim);
     disband_rebase_blocker(&mut sim, blocker);
     assert_eq!(sim.game.units.get(fighter).unwrap().plot, origin);
-    unlock_aircraft_upgrade(&mut sim, actor, "jet_fighter");
+    unlock_aircraft_upgrade(&mut sim, actor, UnitKind::JetFighter);
     let fighter = upgrade_replacement::upgrade(&mut sim, actor, fighter);
     assert_eq!(sim.game.units.get(fighter).unwrap().plot, origin);
     assert_eq!(sim.game.systems.air.aircraft[&fighter].base, base);
@@ -499,9 +499,9 @@ fn disband_rebase_blocker(sim: &mut Simulator, blocker: UnitId) {
 fn antiair_is_automatic_without_policy_command() {
     let (r, mut g) = fixture();
     city(&mut g, 0, 0);
-    let bomber = unit(&mut g, 0, "bomber", 0);
-    let target = unit(&mut g, 1, "warrior", 3);
-    unit(&mut g, 1, "mobile_sam", 4);
+    let bomber = unit(&mut g, 0, UnitKind::Bomber, 0);
+    let target = unit(&mut g, 1, UnitKind::Warrior, 3);
+    unit(&mut g, 1, UnitKind::MobileSam, 4);
     air::reconcile(&r, &mut g);
     act(
         &r,
@@ -518,8 +518,8 @@ fn antiair_is_automatic_without_policy_command() {
 
     let (r, mut g) = fixture();
     city(&mut g, 0, 0);
-    let fighter = unit(&mut g, 0, "fighter", 0);
-    let target = unit(&mut g, 1, "tank", 3);
+    let fighter = unit(&mut g, 0, UnitKind::Fighter, 0);
+    let target = unit(&mut g, 1, UnitKind::Tank, 3);
     air::reconcile(&r, &mut g);
     let mut expected = g.rng.clone();
     expected.gameplay.below(11);
@@ -583,8 +583,8 @@ fn nuclear_projects_stock_blast_radius_fallout_cleanup_and_decay() {
         .unwrap()
         .religion_followers
         .insert(religion, 8);
-    let dead = unit(&mut g, 1, "warrior", 4);
-    let safe = unit(&mut g, 1, "warrior", 5);
+    let dead = unit(&mut g, 1, UnitKind::Warrior, 4);
+    let safe = unit(&mut g, 1, UnitKind::Warrior, 5);
     let p = g.board.get_mut(PlotId(0)).unwrap();
     p.owner = Some(PlayerId(0));
     p.improvement = Some(Improvement {
@@ -628,7 +628,7 @@ fn nuclear_projects_stock_blast_radius_fallout_cleanup_and_decay() {
     assert!(!air::fallout_at(&g, PlotId(5)));
     assert_eq!(diplomacy::grievances(&g, PlayerId(1), PlayerId(0)), 250);
     g.board.get_mut(PlotId(3)).unwrap().owner = Some(PlayerId(0));
-    let cleanup = unit(&mut g, 0, "builder", 3);
+    let cleanup = unit(&mut g, 0, UnitKind::Builder, 3);
     let before = g.rng.clone();
     act(&r, &mut g, Command::CleanFallout { unit: cleanup });
     assert!(!air::fallout_at(&g, PlotId(3)));
@@ -647,9 +647,9 @@ fn nuclear_projects_stock_blast_radius_fallout_cleanup_and_decay() {
     let (r, mut g) = fixture();
     city(&mut g, 0, 0);
     city(&mut g, 1, 3);
-    let bomber = unit(&mut g, 0, "bomber", 0);
+    let bomber = unit(&mut g, 0, UnitKind::Bomber, 0);
     g.units.get_mut(bomber).unwrap().hp = 50;
-    unit(&mut g, 1, "mobile_sam", 4);
+    unit(&mut g, 1, UnitKind::MobileSam, 4);
     air::reconcile(&r, &mut g);
     air::on_project_completed(&mut g, PlayerId(0), ProjectKind::ManhattanProject);
     air::on_project_completed(&mut g, PlayerId(0), ProjectKind::BuildNuclearDevice);
@@ -781,7 +781,7 @@ fn nuclear_damage_preserves_deposits_and_orders_at_other_districts() {
     c.districts.push(campus);
     c.territory.insert(plot);
     let project = Production::Project(ProjectKind::CampusResearchGrants);
-    let unit = Production::Unit("warrior".into());
+    let unit = Production::Unit(UnitKind::Warrior.into());
     let monument = Production::Building(BuildingKind::Monument);
     let lab = Production::Building(BuildingKind::ResearchLab);
     let library = Production::Building(BuildingKind::Library);
@@ -896,10 +896,10 @@ fn nuclear_damage_hits_all_unit_layers_without_splash_weariness() {
     game.diplomacy.relation_mut(actor, ally).alliance = true;
     stock_silo(&mut game);
     game.systems.tactics.strongest_ranged.insert(actor, 200);
-    let robot = unit(&mut game, 1, "giant_death_robot", 3);
-    let support = unit(&mut game, 0, "battering_ram", 3);
-    let religious = unit(&mut game, 1, "missionary", 4);
-    let trader = unit(&mut game, 1, "trader", 2);
+    let robot = unit(&mut game, 1, UnitKind::GiantDeathRobot, 3);
+    let support = unit(&mut game, 0, UnitKind::BatteringRam, 3);
+    let religious = unit(&mut game, 1, UnitKind::Missionary, 4);
+    let trader = unit(&mut game, 1, UnitKind::Trader, 2);
     let mut agents = Vec::new();
     for (owner, raw_plot, status) in [
         (
@@ -928,7 +928,7 @@ fn nuclear_damage_hits_all_unit_layers_without_splash_weariness() {
         ),
         (actor, 3, MissionState::Home),
     ] {
-        let id = unit(&mut game, owner.0, "spy", raw_plot);
+        let id = unit(&mut game, owner.0, UnitKind::Spy, raw_plot);
         game.systems.espionage.spies.insert(
             id,
             Spy {
@@ -1024,7 +1024,7 @@ fn nuclear_spy_evacuation_returns_on_owner_opening_after_reload() {
         player.civic_research.selected = Some(ResearchKey::Civic(CivicId::CodeOfLaws));
     }
     stock_silo(&mut game);
-    let spy = unit(&mut game, owner.0, "spy", hit.0);
+    let spy = unit(&mut game, owner.0, UnitKind::Spy, hit.0);
     game.systems.espionage.spies.insert(
         spy,
         Spy {
@@ -1061,7 +1061,7 @@ fn nuclear_spy_evacuation_returns_on_owner_opening_after_reload() {
     };
     assert_eq!(sim.player_view().unwrap().spy_status(spy), Some(&traveling));
     assert!(!sim.player_view().unwrap().allows(&counterspy).unwrap());
-    let scout = Production::Unit("scout".into());
+    let scout = Production::Unit(UnitKind::Scout.into());
     sim.execute(
         owner,
         Core::SetProduction {
@@ -1180,9 +1180,9 @@ fn thermonuclear_radius_and_fog_are_explicit() {
     ] {
         air::on_project_completed(&mut g, PlayerId(0), k)
     }
-    let sub = unit(&mut g, 0, "nuclear_submarine", 0);
-    let edge = unit(&mut g, 1, "warrior", 5);
-    let out = unit(&mut g, 1, "warrior", 6);
+    let sub = unit(&mut g, 0, UnitKind::NuclearSubmarine, 0);
+    let edge = unit(&mut g, 1, UnitKind::Warrior, 5);
+    let out = unit(&mut g, 1, UnitKind::Warrior, 6);
     let cmd = Command::Launch {
         launcher: Launcher::NuclearSubmarine(sub),
         device: Device::Thermonuclear,
@@ -1218,7 +1218,7 @@ fn thermonuclear_inner_ring_can_damage_allied_units_without_declaring_war() {
     relation.at_war = false;
     relation.alliance = true;
     stock_silo(&mut game);
-    let casualty = unit(&mut game, ally.0, "warrior", 4);
+    let casualty = unit(&mut game, ally.0, UnitKind::Warrior, 4);
     assert!(air::validate(&rules, &game, actor, &silo_launch(Device::Nuclear)).is_err());
     act(&rules, &mut game, silo_launch(Device::Thermonuclear));
     assert!(!game.units.contains(casualty));
@@ -1252,7 +1252,7 @@ fn nuclear_launch_settles_direct_wars_and_uses_the_original_blast_footprint() {
         .unwrap()
         .envoys
         .insert(aligned_city_state, 3);
-    let trader = unit(&mut game, trader_owner.0, "trader", 5);
+    let trader = unit(&mut game, trader_owner.0, UnitKind::Trader, 5);
     let route = game.trade_routes.insert(TradeRoute {
         owner: trader_owner,
         origin,
@@ -1376,7 +1376,7 @@ fn nuclear_launch_against_an_existing_war_preserves_its_aggressor_start_and_casu
     game.world.era = Era::Atomic;
     stock_silo(&mut game);
     city(&mut game, defender.0, 3);
-    unit(&mut game, actor.0, "scout", 1);
+    unit(&mut game, actor.0, UnitKind::Scout, 1);
     let mut sim = nuclear_sim(rules, game);
     sim.game
         .players
@@ -1468,7 +1468,7 @@ fn nuclear_launch_preserves_direct_and_defensive_peace_locks() {
         previous_open_borders: Default::default(),
     });
     stock_silo(&mut game);
-    unit(&mut game, actor.0, "scout", 1);
+    unit(&mut game, actor.0, UnitKind::Scout, 1);
     c6_sim::visibility::refresh_visibility(&rules, &mut game);
     let mut sim = nuclear_sim(rules, game);
     let command = engine_silo_launch(Device::Nuclear);
@@ -1497,7 +1497,12 @@ fn nuclear_launch_preserves_direct_and_defensive_peace_locks() {
             .iter()
             .any(|(choices, _)| choices.contains(&silo_launch(Device::Nuclear)))
     );
-    let protected_unit = unit(&mut sim.game, protected_ally.0, "warrior", hidden_plot.0);
+    let protected_unit = unit(
+        &mut sim.game,
+        protected_ally.0,
+        UnitKind::Warrior,
+        hidden_plot.0,
+    );
     let view = sim.player_view().unwrap();
     assert!(!view.is_visible(hidden_plot));
     assert!(
@@ -1517,7 +1522,7 @@ fn nuclear_launch_preserves_direct_and_defensive_peace_locks() {
     sim.game.units.get_mut(protected_unit).unwrap().plot = PlotId(5);
 
     let mut direct = Simulator::new(sim.rules.clone(), sim.game.clone()).unwrap();
-    let exposed_ally = unit(&mut direct.game, unprotected_ally.0, "warrior", 2);
+    let exposed_ally = unit(&mut direct.game, unprotected_ally.0, UnitKind::Warrior, 2);
     direct.execute(actor, command.clone()).unwrap();
     let direct_war = &direct.game.systems.diplomacy.wars[&Diplomacy::key(actor, unprotected_ally)];
     assert_eq!(direct_war.aggressor, actor);
@@ -1552,7 +1557,7 @@ fn nuclear_war_weariness_uses_the_target_owner_and_ignores_blast_casualties() {
     for plot in [PlotId(3), PlotId(4)] {
         game.board.get_mut(plot).unwrap().owner = Some(defender);
     }
-    let casualty = unit(&mut game, defender.0, "warrior", 4);
+    let casualty = unit(&mut game, defender.0, UnitKind::Warrior, 4);
     let launch_war = diplomacy::directed_key(launcher, defender);
     let neighbor_war = diplomacy::directed_key(launcher, neighbor);
 
@@ -1566,8 +1571,8 @@ fn nuclear_war_weariness_uses_the_target_owner_and_ignores_blast_casualties() {
     assert!(!state.weariness_battle_plots.contains_key(&defender));
     assert_eq!(state.weariness_by_war[&launch_war], 624);
 
-    let second_casualty = unit(&mut game, defender.0, "warrior", 5);
-    let neighbor_casualty = unit(&mut game, neighbor.0, "warrior", 3);
+    let second_casualty = unit(&mut game, defender.0, UnitKind::Warrior, 5);
+    let neighbor_casualty = unit(&mut game, neighbor.0, UnitKind::Warrior, 3);
     let mut unowned_target = game.clone();
     act(&rules, &mut game, silo_launch(Device::Thermonuclear));
     assert!(!game.units.contains(second_casualty));
@@ -1600,7 +1605,7 @@ fn blocked_and_detonated_launches_use_the_war_type_at_the_result() {
     game.systems.tactics.strongest_ranged.insert(launcher, 80);
     stock_silo(&mut game);
     city(&mut game, defender.0, 3);
-    let sam = unit(&mut game, neutral.0, "mobile_sam", 4);
+    let sam = unit(&mut game, neutral.0, UnitKind::MobileSam, 4);
     let mut detonation = game.clone();
     detonation.units.get_mut(sam).unwrap().plot = PlotId(8);
     let mut expected = game.rng.clone();
@@ -1655,22 +1660,26 @@ fn assert_missile_delivery(rules: &Ruleset, game: &mut Game, launch: Command, in
 fn silo_uses_the_saved_strongest_ranged_strength() {
     let (mut rules, mut game) = fixture();
     stock_silo(&mut game);
-    unit(&mut game, 1, "anti_air_gun", 4);
-    rules.units.get_mut("field_cannon").unwrap().ranged = 200;
-    rules.units.get_mut("rocket_artillery").unwrap().bombard = 200;
-    unit(&mut game, 0, "rocket_artillery", 8);
-    unit(&mut game, 1, "field_cannon", 9);
-    let dead = unit(&mut game, 0, "field_cannon", 10);
+    unit(&mut game, 1, UnitKind::AntiAirGun, 4);
+    rules.units.get_mut(UnitKind::FieldCannon).unwrap().ranged = 200;
+    rules
+        .units
+        .get_mut(UnitKind::RocketArtillery)
+        .unwrap()
+        .bombard = 200;
+    unit(&mut game, 0, UnitKind::RocketArtillery, 8);
+    unit(&mut game, 1, UnitKind::FieldCannon, 9);
+    let dead = unit(&mut game, 0, UnitKind::FieldCannon, 10);
     game.units.get_mut(dead).unwrap().hp = 0;
     game.systems
         .tactics
         .strongest_ranged
         .insert(PlayerId(0), 200);
-    let gun = unit(&mut game, 0, "machine_gun", 11);
-    unit(&mut game, 0, "slinger", 12);
+    let gun = unit(&mut game, 0, UnitKind::MachineGun, 11);
+    unit(&mut game, 0, UnitKind::Slinger, 12);
 
     for (ranged, formation, intercepted) in [(89, 1, false), (90, 1, false), (85, 3, false)] {
-        rules.units.get_mut("machine_gun").unwrap().ranged = ranged;
+        rules.units.get_mut(UnitKind::MachineGun).unwrap().ranged = ranged;
         let mut candidate = game.clone();
         candidate
             .systems
@@ -1695,9 +1704,9 @@ fn stock_silo_rolls_one_damage_check_and_prefers_the_impact_plot() {
     game.rng.gameplay = c6_sim::rng::Rng::stock_gameplay(0);
     let launcher = PlayerId(0);
     game.systems.tactics.strongest_ranged.insert(launcher, 80);
-    let adjacent = unit(&mut game, 1, "mobile_sam", 4);
+    let adjacent = unit(&mut game, 1, UnitKind::MobileSam, 4);
     let mut center = game.clone();
-    unit(&mut center, 1, "anti_air_gun", 3);
+    unit(&mut center, 1, UnitKind::AntiAirGun, 3);
     let mut expected = game.rng.clone();
     expected.gameplay.below(12);
     act(&rules, &mut game, silo_launch(Device::Nuclear));
@@ -1715,7 +1724,7 @@ fn stock_submarine_checks_starting_hull_without_applying_missile_damage() {
     stock_silo(&mut game);
     game.rng.gameplay = c6_sim::rng::Rng::stock_gameplay(0);
     game.board.get_mut(PlotId(6)).unwrap().terrain = Terrain::Coast;
-    let sub = unit(&mut game, 0, "nuclear_submarine", 6);
+    let sub = unit(&mut game, 0, UnitKind::NuclearSubmarine, 6);
     let launch = Command::Launch {
         launcher: Launcher::NuclearSubmarine(sub),
         device: Device::Nuclear,
@@ -1728,7 +1737,7 @@ fn stock_submarine_checks_starting_hull_without_applying_missile_damage() {
     assert_missile_delivery(&rules, &mut unopposed, launch.clone(), false);
     assert_eq!(unopposed.units.get(sub).unwrap().hp, 50);
 
-    unit(&mut game, 1, "anti_air_gun", 4);
+    unit(&mut game, 1, UnitKind::AntiAirGun, 4);
     let mut expected = game.rng.clone();
     expected.gameplay.below(12);
     for (hp, detonations) in [(100, 1), (80, 0)] {
@@ -1840,7 +1849,7 @@ fn city_production_unlocks_and_builds_device_through_engine() {
         .units
         .iter()
         .copied()
-        .find(|&id| sim.game.units.get(id).unwrap().kind == "settler")
+        .find(|&id| sim.game.units.get(id).unwrap().kind == UnitKind::Settler)
         .unwrap();
     sim.execute(
         actor,
@@ -2100,8 +2109,13 @@ fn recovery_fixture() -> (Simulator, CityId, CityId) {
     }
     for city in [home, enemy] {
         game.cities.get_mut(city).unwrap().loyalty = 100;
-        c6_sim::production::select(&rules, &mut game, city, Production::Unit("settler".into()))
-            .unwrap();
+        c6_sim::production::select(
+            &rules,
+            &mut game,
+            city,
+            Production::Unit(UnitKind::Settler.into()),
+        )
+        .unwrap();
     }
     (
         Simulator {
@@ -2113,7 +2127,7 @@ fn recovery_fixture() -> (Simulator, CityId, CityId) {
     )
 }
 
-fn unlock_aircraft_upgrade(sim: &mut Simulator, actor: PlayerId, target: &str) {
+fn unlock_aircraft_upgrade(sim: &mut Simulator, actor: PlayerId, target: UnitKind) {
     let requirements = &sim.rules.units[target].requirements;
     let player = sim.game.players.get_mut(actor).unwrap();
     player.technologies.extend(requirements.technology.clone());
@@ -2132,7 +2146,7 @@ fn upgrade_plotless_fighter(sim: &mut Simulator, home: CityId, base: Base, plot:
         .into_iter()
         .find(|&plot| plot.0 > 4)
         .unwrap();
-    let old = unit(&mut sim.game, owner.0, "fighter", plot.0);
+    let old = unit(&mut sim.game, owner.0, UnitKind::Fighter, plot.0);
     air::reconcile(&sim.rules, &mut sim.game);
     assert_eq!(sim.game.systems.air.aircraft[&old].base, base);
     act(
@@ -2157,7 +2171,7 @@ fn upgrade_plotless_fighter(sim: &mut Simulator, home: CityId, base: Base, plot:
     fighter.hp = 67;
     fighter.experience = 20;
     fighter.promotions.insert_id(PromotionId::Dogfighting);
-    unlock_aircraft_upgrade(sim, owner, "jet_fighter");
+    unlock_aircraft_upgrade(sim, owner, UnitKind::JetFighter);
     sim.execute(owner, Core::UpgradeUnit { unit: old }).unwrap();
     let id = *sim.game.systems.air.attachment_order.last().unwrap();
     assert_ne!(id, old);
@@ -2177,7 +2191,7 @@ fn pillaged_aerodrome_with_plotless_fighter() -> (Simulator, CityId, UnitId) {
     let actor = PlayerId(0);
     let field_plot = PlotId(1);
     let field = aerodrome(&mut sim.game, home, field_plot);
-    unit(&mut sim.game, actor.0, "biplane", 0);
+    unit(&mut sim.game, actor.0, UnitKind::Biplane, 0);
     let id = upgrade_plotless_fighter(&mut sim, home, Base::Aerodrome(field), field_plot);
     sim.game.districts.get_mut(field).unwrap().pillaged = true;
     (sim, home, id)
@@ -2227,7 +2241,7 @@ fn stock_plotless_aircraft_keeps_the_first_pairing_when_rebase_placement_is_refu
     sim.game.board.get_mut(destination).unwrap().terrain = Terrain::Mountain;
     let coast = PlotId(3);
     sim.game.board.get_mut(coast).unwrap().terrain = Terrain::Coast;
-    unit(&mut sim.game, 0, "aircraft_carrier", coast.0);
+    unit(&mut sim.game, 0, UnitKind::AircraftCarrier, coast.0);
     recover_next_activation(&mut sim);
 
     assert_eq!(
@@ -2253,7 +2267,7 @@ fn stock_plotless_aircraft_is_lost_with_its_carrier_even_with_an_open_base() {
     let actor = PlayerId(0);
     let coast = PlotId(2);
     sim.game.board.get_mut(coast).unwrap().terrain = Terrain::Coast;
-    let carrier = unit(&mut sim.game, actor.0, "aircraft_carrier", coast.0);
+    let carrier = unit(&mut sim.game, actor.0, UnitKind::AircraftCarrier, coast.0);
     let fighter = upgrade_plotless_fighter(&mut sim, home, Base::Carrier(carrier), coast);
     let command = Core::DisbandUnit { unit: carrier };
     let mut replay = replay_landlocked_aircraft_fixture(&mut sim);
@@ -2311,15 +2325,20 @@ fn airfield_occupation_fixture() -> (Simulator, CityId, UnitId) {
     let (rules, mut game) = fixture();
     let attacker_city = city(&mut game, 0, 4);
     let home = city(&mut game, 1, 2);
-    let raider = unit(&mut game, 0, "warrior", 0);
+    let raider = unit(&mut game, 0, UnitKind::Warrior, 0);
     for (_, p) in game.players.iter_mut() {
         p.research.selected = Some(ResearchKey::Technology(TechnologyId::Pottery));
         p.civic_research.selected = Some(ResearchKey::Civic(CivicId::CodeOfLaws));
     }
     for city in [attacker_city, home] {
         game.cities.get_mut(city).unwrap().loyalty = 100;
-        c6_sim::production::select(&rules, &mut game, city, Production::Unit("settler".into()))
-            .unwrap();
+        c6_sim::production::select(
+            &rules,
+            &mut game,
+            city,
+            Production::Unit(UnitKind::Settler.into()),
+        )
+        .unwrap();
     }
     (
         Simulator {
@@ -2346,11 +2365,16 @@ fn occupied_airstrip_evacuates_aircraft_in_attachment_order_after_rebase_and_rel
     });
     let carrier_plot = PlotId(3);
     sim.game.board.get_mut(carrier_plot).unwrap().terrain = Terrain::Coast;
-    let carrier = unit(&mut sim.game, owner.0, "aircraft_carrier", carrier_plot.0);
-    let occupied_slot = unit(&mut sim.game, owner.0, "biplane", carrier_plot.0);
-    let returning = unit(&mut sim.game, owner.0, "biplane", strip.0);
-    let oldest = unit(&mut sim.game, owner.0, "biplane", strip.0);
-    let other = unit(&mut sim.game, owner.0, "biplane", strip.0);
+    let carrier = unit(
+        &mut sim.game,
+        owner.0,
+        UnitKind::AircraftCarrier,
+        carrier_plot.0,
+    );
+    let occupied_slot = unit(&mut sim.game, owner.0, UnitKind::Biplane, carrier_plot.0);
+    let returning = unit(&mut sim.game, owner.0, UnitKind::Biplane, strip.0);
+    let oldest = unit(&mut sim.game, owner.0, UnitKind::Biplane, strip.0);
+    let other = unit(&mut sim.game, owner.0, UnitKind::Biplane, strip.0);
     air::reconcile(&sim.rules, &mut sim.game);
 
     for (id, command) in [
@@ -2501,7 +2525,7 @@ fn recruitment_fixture() -> (Simulator, CityId, PlotId) {
 }
 
 fn biplane_recruitment(home: CityId) -> (Production, Core, Core) {
-    let item = Production::Unit("biplane".into());
+    let item = Production::Unit(UnitKind::Biplane.into());
     (
         item.clone(),
         Core::SetProduction {
@@ -2538,7 +2562,7 @@ fn aircraft_training_uses_its_aerodrome_slots_even_when_the_city_center_is_free(
         kind: ImprovementKind::Airstrip,
         pillaged: false,
     });
-    let blocker = unit(&mut sim.game, 1, "warrior", plot.0);
+    let blocker = unit(&mut sim.game, 1, UnitKind::Warrior, plot.0);
     sim.game.diplomacy.relation_mut(actor, PlayerId(1)).at_war = false;
     assert!(sim.validate(actor, &select).is_ok());
     sim.game.diplomacy.relation_mut(actor, PlayerId(1)).at_war = true;
@@ -2547,7 +2571,7 @@ fn aircraft_training_uses_its_aerodrome_slots_even_when_the_city_center_is_free(
     assert!(sim.validate(actor, &select).is_err());
     sim.game.units.get_mut(blocker).unwrap().plot = sim.game.board.ids().last().unwrap();
     assert_eq!(
-        query::deployment_plot(&sim.rules, &sim.game, home, "biplane"),
+        query::deployment_plot(&sim.rules, &sim.game, home, UnitKind::Biplane),
         Some(plot)
     );
     sim.execute(actor, select.clone()).unwrap();
@@ -2744,7 +2768,7 @@ fn ready_aircraft_completion_selects_a_site_without_rechecking_capacity() {
             }
         };
         for _ in 0..occupied_slots {
-            let parked = unit(&mut sim.game, actor.0, "biplane", deployment_plot.0);
+            let parked = unit(&mut sim.game, actor.0, UnitKind::Biplane, deployment_plot.0);
             sim.game
                 .systems
                 .air
@@ -2817,9 +2841,9 @@ fn builder_harvest_deploys_trained_aircraft_at_a_peacefully_occupied_aerodrome()
     assert!(diplomacy::has_open_borders(
         &sim.rules, &sim.game, actor, rival
     ));
-    unit(&mut sim.game, rival.0, "builder", plot.0);
+    unit(&mut sim.game, rival.0, UnitKind::Builder, plot.0);
     let center = PlotId(0);
-    let parked = unit(&mut sim.game, actor.0, "biplane", center.0);
+    let parked = unit(&mut sim.game, actor.0, UnitKind::Biplane, center.0);
     sim.game.systems.air.aircraft.insert(
         parked,
         air::Aircraft {
@@ -2829,7 +2853,7 @@ fn builder_harvest_deploys_trained_aircraft_at_a_peacefully_occupied_aerodrome()
     );
     assert!(query::can_produce(&sim.rules, &sim.game, home, &item).is_ok());
     assert_eq!(
-        query::deployment_plot(&sim.rules, &sim.game, home, "biplane"),
+        query::deployment_plot(&sim.rules, &sim.game, home, UnitKind::Biplane),
         None
     );
 
@@ -2843,7 +2867,7 @@ fn builder_harvest_deploys_trained_aircraft_at_a_peacefully_occupied_aerodrome()
         .unwrap()
         .territory
         .insert(quarry);
-    let builder = unit(&mut sim.game, actor.0, "builder", quarry.0);
+    let builder = unit(&mut sim.game, actor.0, UnitKind::Builder, quarry.0);
     sim.game
         .players
         .get_mut(actor)
@@ -2904,7 +2928,7 @@ fn builder_harvest_deploys_trained_aircraft_at_a_peacefully_occupied_aerodrome()
     let mut replay = replay_landlocked_aircraft_fixture(&mut blocked);
     let view = replay.player_view().unwrap();
     let registration = view.owned_unplaced_unit(trained).unwrap();
-    assert_eq!(registration.kind, "biplane");
+    assert_eq!(registration.kind, UnitKind::Biplane);
     assert!(
         registration
             .movement
@@ -2926,7 +2950,12 @@ fn builder_harvest_deploys_trained_aircraft_at_a_peacefully_occupied_aerodrome()
         .find(|&id| id != quarry && replay.game.board.get(id).unwrap().city.is_none())
         .unwrap();
     replay.game.board.get_mut(destination).unwrap().terrain = Terrain::Coast;
-    let carrier = unit(&mut replay.game, actor.0, "aircraft_carrier", destination.0);
+    let carrier = unit(
+        &mut replay.game,
+        actor.0,
+        UnitKind::AircraftCarrier,
+        destination.0,
+    );
     replay.game.board.get_mut(plot).unwrap().terrain = original_terrain;
     owner_activation::next_activation(&mut replay, actor);
     assert!(replay.game.units.get(trained).is_none());
@@ -3014,10 +3043,10 @@ fn airlift_is_discovered_and_transports_a_linked_land_formation_with_fractional_
     let (mut r, mut g) = fixture();
     airport(&mut g, 0, 0, 2);
     let destination = airport(&mut g, 0, 8, 9);
-    let soldier = unit(&mut g, 0, "warrior", 0);
-    let civilian = unit(&mut g, 0, "builder", 0);
-    let support = unit(&mut g, 0, "battering_ram", 0);
-    let fighter = unit(&mut g, 0, "fighter", 9);
+    let soldier = unit(&mut g, 0, UnitKind::Warrior, 0);
+    let civilian = unit(&mut g, 0, UnitKind::Builder, 0);
+    let support = unit(&mut g, 0, UnitKind::BatteringRam, 0);
+    let fighter = unit(&mut g, 0, UnitKind::Fighter, 9);
     air::reconcile(&r, &mut g);
     tactics::apply(
         &r,
@@ -3101,11 +3130,11 @@ fn airlift_requires_own_operational_airports_and_admissible_land_tiles() {
     });
     g.board.get_mut(PlotId(18)).unwrap().owner = Some(actor);
     g.board.get_mut(PlotId(10)).unwrap().terrain = Terrain::Mountain;
-    let soldier = unit(&mut g, 0, "warrior", 0);
-    let occupant = unit(&mut g, 0, "swordsman", 9);
-    let ship = unit(&mut g, 0, "galley", 0);
-    let trader = unit(&mut g, 0, "trader", 0);
-    let prophet = unit(&mut g, 0, "great_prophet", 0);
+    let soldier = unit(&mut g, 0, UnitKind::Warrior, 0);
+    let occupant = unit(&mut g, 0, UnitKind::Swordsman, 9);
+    let ship = unit(&mut g, 0, UnitKind::Galley, 0);
+    let trader = unit(&mut g, 0, UnitKind::Trader, 0);
+    let prophet = unit(&mut g, 0, UnitKind::GreatProphet, 0);
     c6_sim::visibility::refresh_visibility(&r, &mut g);
     let order = airlift_order(soldier, destination, 8);
     let rejected = |rules: &Ruleset, game: &Game, command: &Command| {
@@ -3197,11 +3226,11 @@ fn airlift_applies_great_person_stacking_to_every_landing_participant() {
     let actor = PlayerId(0);
     airport(&mut game, 0, 0, 2);
     let destination = airport(&mut game, 0, 8, 9);
-    let soldier = unit(&mut game, 0, "warrior", 0);
-    let builder = unit(&mut game, 0, "builder", 0);
-    let missionary = unit(&mut game, 0, "missionary", 2);
-    unit(&mut game, 1, "missionary", 9);
-    let prophet = unit(&mut game, 0, "great_prophet", 8);
+    let soldier = unit(&mut game, 0, UnitKind::Warrior, 0);
+    let builder = unit(&mut game, 0, UnitKind::Builder, 0);
+    let missionary = unit(&mut game, 0, UnitKind::Missionary, 2);
+    unit(&mut game, 1, UnitKind::Missionary, 9);
+    let prophet = unit(&mut game, 0, UnitKind::GreatProphet, 8);
     game.systems.culture.people.push(Person {
         definition: c6_sim::culture::PersonDefId::Confucius,
         owner: actor,
@@ -3297,7 +3326,7 @@ fn concealed_landing_blocker_does_not_change_airlift_admission() {
     let actor = PlayerId(0);
     airport(&mut g, 0, 0, 2);
     let destination = airport(&mut g, 0, 8, 9);
-    let soldier = unit(&mut g, 0, "warrior", 0);
+    let soldier = unit(&mut g, 0, UnitKind::Warrior, 0);
     g.players
         .get_mut(actor)
         .unwrap()
@@ -3311,7 +3340,7 @@ fn concealed_landing_blocker_does_not_change_airlift_admission() {
         game: g,
     };
     let choices = air_orders(&sim, soldier);
-    let hidden = unit(&mut sim.game, 1, "ranger", 9);
+    let hidden = unit(&mut sim.game, 1, UnitKind::Ranger, 9);
     sim.game
         .units
         .get_mut(hidden)
@@ -3358,8 +3387,8 @@ fn airlift_escort_attempt_uses_only_the_selected_units_movement_for_admission() 
     let actor = PlayerId(0);
     airport(&mut g, 0, 0, 2);
     let destination = airport(&mut g, 0, 8, 9);
-    let soldier = unit(&mut g, 0, "warrior", 0);
-    let civilian = unit(&mut g, 0, "builder", 0);
+    let soldier = unit(&mut g, 0, UnitKind::Warrior, 0);
+    let civilian = unit(&mut g, 0, UnitKind::Builder, 0);
     tactics::apply(
         &r,
         &mut g,
@@ -3388,7 +3417,7 @@ fn airlift_escort_attempt_uses_only_the_selected_units_movement_for_admission() 
     assert_eq!(clear.units.get(soldier).unwrap().plot, PlotId(9));
     assert_eq!(clear.units.get(civilian).unwrap().plot, PlotId(9));
 
-    let hidden = unit(&mut g, 1, "ranger", 9);
+    let hidden = unit(&mut g, 1, UnitKind::Ranger, 9);
     g.units
         .get_mut(hidden)
         .unwrap()
@@ -3410,7 +3439,7 @@ fn embarked_land_unit_can_airlift_from_an_airport_neighborhood() {
     let actor = PlayerId(0);
     airport(&mut game, 0, 0, 2);
     let destination = airport(&mut game, 0, 8, 9);
-    let builder = unit(&mut game, 0, "builder", 1);
+    let builder = unit(&mut game, 0, UnitKind::Builder, 1);
     game.board.get_mut(PlotId(1)).unwrap().terrain = Terrain::Coast;
     game.units.get_mut(builder).unwrap().embarked = true;
     game.players
@@ -3483,8 +3512,8 @@ fn clear_contamination_on_foreign_and_neutral_plots_settles_build_charges() {
         kind: ImprovementKind::Mine,
         pillaged: true,
     });
-    let legion = unit(&mut game, actor.0, "legion", foreign_plot.0);
-    let builder = unit(&mut game, actor.0, "builder", neutral_plot.0);
+    let legion = unit(&mut game, actor.0, UnitKind::Legion, foreign_plot.0);
+    let builder = unit(&mut game, actor.0, UnitKind::Builder, neutral_plot.0);
     let movement = MovementPoints::from_quarters(3);
     let soldier = game.units.get_mut(legion).unwrap();
     soldier.charges = 1;
@@ -3496,7 +3525,12 @@ fn clear_contamination_on_foreign_and_neutral_plots_settles_build_charges() {
     soldier.fortified = true;
     soldier.fortified_turns = 2;
     game.units.get_mut(builder).unwrap().charges = 2;
-    rules.units.get_mut("legion").unwrap().worker.clean_fallout = false;
+    rules
+        .units
+        .get_mut(UnitKind::Legion)
+        .unwrap()
+        .worker
+        .clean_fallout = false;
     for plot in [foreign_plot, neutral_plot] {
         game.systems.air.fallout.insert(plot, game.turn + 2);
     }
@@ -3558,7 +3592,11 @@ fn clear_contamination_retires_embarked_noncombat_units_on_their_final_charge() 
     let actor = PlayerId(0);
     city(&mut game, actor.0, 0);
     configuration_fixture::repair_state(&mut rules, &mut game, actor);
-    let workers = [(PlotId(1), "builder"), (PlotId(2), "military_engineer")].map(|(plot, kind)| {
+    let workers = [
+        (PlotId(1), UnitKind::Builder),
+        (PlotId(2), UnitKind::MilitaryEngineer),
+    ]
+    .map(|(plot, kind)| {
         game.board.get_mut(plot).unwrap().terrain = Terrain::Coast;
         game.systems.air.fallout.insert(plot, game.turn + 3);
         let id = unit(&mut game, actor.0, kind, plot.0);
@@ -3589,10 +3627,10 @@ fn clear_contamination_requires_current_known_fallout_and_a_build_charge() {
     city(&mut game, actor.0, 0);
     configuration_fixture::repair_state(&mut rules, &mut game, actor);
     let plot = PlotId(1);
-    let builder = unit(&mut game, actor.0, "builder", plot.0);
-    let archaeologist = unit(&mut game, actor.0, "archaeologist", plot.0);
-    let prophet = unit(&mut game, actor.0, "great_prophet", plot.0);
-    let foreign = unit(&mut game, 1, "builder", plot.0);
+    let builder = unit(&mut game, actor.0, UnitKind::Builder, plot.0);
+    let archaeologist = unit(&mut game, actor.0, UnitKind::Archaeologist, plot.0);
+    let prophet = unit(&mut game, actor.0, UnitKind::GreatProphet, plot.0);
+    let foreign = unit(&mut game, 1, UnitKind::Builder, plot.0);
     c6_sim::visibility::refresh_visibility(&rules, &mut game);
     game.systems.air.fallout.insert(plot, game.turn);
     let mut sim = Simulator {
@@ -3641,7 +3679,7 @@ fn clear_contamination_uses_the_last_build_charge_on_a_neutral_plot() {
     let (rules, mut game) = fixture();
     let actor = PlayerId(0);
     let plot = PlotId(0);
-    let builder = unit(&mut game, actor.0, "builder", plot.0);
+    let builder = unit(&mut game, actor.0, UnitKind::Builder, plot.0);
     game.units.get_mut(builder).unwrap().charges = 1;
     game.systems.air.fallout.insert(plot, game.turn + 2);
     let order = Command::CleanFallout { unit: builder };
@@ -3677,7 +3715,7 @@ fn air_strikes_exhaust_city_walls_and_apply_original_capital_protection() {
         let state = game.cities.get_mut(target).unwrap();
         state.hp = 1;
         state.outer_defense.damage = 399;
-        let bomber = unit(&mut game, 0, "bomber", 0);
+        let bomber = unit(&mut game, 0, UnitKind::Bomber, 0);
         air::reconcile(&rules, &mut game);
         act(
             &rules,

@@ -372,7 +372,7 @@ pub(crate) fn known_step(
     )
 }
 pub fn embarked_after(rules: &Ruleset, game: &Game, unit: &Unit, to: PlotId) -> bool {
-    let Some(definition) = rules.units.get(unit.kind.as_str()) else {
+    let Some(definition) = rules.units.get(unit.kind) else {
         return false;
     };
     definition.domain == Domain::Land
@@ -399,12 +399,12 @@ pub(crate) fn normalize_legacy_embarkation(rules: &Ruleset, game: &mut Game) {
         .units
         .iter()
         .filter_map(|(id, unit)| {
-            if rules.units.get(unit.kind.as_str())?.domain != Domain::Land {
+            if rules.units.get(unit.kind)?.domain != Domain::Land {
                 return None;
             }
             let embarked = if Some(unit.plot) == golden_gate {
                 false
-            } else if unit.kind == "giant_death_robot" && !unit.embarked {
+            } else if unit.kind == UnitKind::GiantDeathRobot && !unit.embarked {
                 game.board
                     .get(unit.plot)
                     .is_some_and(crate::query::is_water)
@@ -510,7 +510,7 @@ pub(crate) fn disclosed_deck(
             && tile.terrain == Terrain::Coast
     })
 }
-pub fn deck_unit(rules: &Ruleset, kind: &str, embarked: bool) -> bool {
+pub fn deck_unit(rules: &Ruleset, kind: UnitKind, embarked: bool) -> bool {
     !embarked
         && rules
             .units
@@ -532,7 +532,7 @@ pub(crate) fn before_removal(rules: &Ruleset, game: &mut Game, plot: PlotId) {
         if unit.plot == plot
             && rules
                 .units
-                .get(unit.kind.as_str())
+                .get(unit.kind)
                 .is_some_and(|d| d.domain == Domain::Land)
         {
             unit.embarked = true;
@@ -596,7 +596,7 @@ mod traversal_tests {
         game.board.get_mut(sea).unwrap().terrain = Terrain::Coast;
         let scout = game.units.insert(Unit {
             owner: actor,
-            kind: "scout".into(),
+            kind: UnitKind::Scout,
             plot: sea,
             embarked: true,
             hp: 100,

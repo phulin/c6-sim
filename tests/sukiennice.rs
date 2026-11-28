@@ -59,7 +59,7 @@ fn fixture(width: u32) -> (Ruleset, Game, CityId, CityId, UnitId) {
     let b = city(&mut g, PlayerId(0), PlotId(width - 1));
     let u = g.units.insert(Unit {
         owner: PlayerId(0),
-        kind: "trader".into(),
+        kind: UnitKind::Trader,
         plot: PlotId(0),
         hp: 100,
         movement: c6_sim::MovementPoints::from_whole(2),
@@ -300,7 +300,7 @@ fn ordinary_activation_settles_bonus_once_and_preserves_rng() {
             for city in cities {
                 let command = EngineCommand::SetProduction {
                     city,
-                    production: Production::Unit("warrior".into()),
+                    production: Production::Unit(UnitKind::Warrior.into()),
                 };
                 sim.execute(actor, command.clone()).unwrap();
                 baseline.execute(actor, command).unwrap();

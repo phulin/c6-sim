@@ -60,7 +60,7 @@ fn fixture() -> (Simulator, CityId, UnitId, PlayerId) {
     sim.game.board.get_mut(district_plot).unwrap().district = Some(district);
     let unit = sim.game.units.insert(Unit {
         owner: actor,
-        kind: "archaeologist".into(),
+        kind: UnitKind::Archaeologist,
         hp: 100,
         plot: center,
         charges: 3,
@@ -471,7 +471,7 @@ fn terracotta_is_owned_unit_permission_and_does_not_grant_other_civilians_access
         actor
     ));
     let old_kind = sim.game.units.get(unit).unwrap().kind.clone();
-    sim.game.units.get_mut(unit).unwrap().kind = "builder".into();
+    sim.game.units.get_mut(unit).unwrap().kind = UnitKind::Builder;
     assert!(!c6_sim::query::can_enter(&sim.rules, &sim.game, unit, plot));
     assert!(
         !c6_sim::query::movement_capabilities(&sim.rules, &sim.game, unit)
@@ -652,7 +652,7 @@ fn terracotta_escort_checks_each_member_and_stale_border_observations_remain_con
     assert!(sim.player_view().unwrap().allows(&order).unwrap());
     let military = sim.game.units.insert(Unit {
         owner: actor,
-        kind: "warrior".into(),
+        kind: UnitKind::Warrior,
         hp: 100,
         plot: from,
         movement: c6_sim::MovementPoints::from_whole(10),
@@ -867,7 +867,7 @@ fn expired_newer_resolution_never_reactivates_old_history_or_move_troops_callbac
     respond(&mut sim, actor, 2, true);
     let military = sim.game.units.insert(Unit {
         owner: actor,
-        kind: "warrior".into(),
+        kind: UnitKind::Warrior,
         hp: 100,
         plot,
         ..Default::default()

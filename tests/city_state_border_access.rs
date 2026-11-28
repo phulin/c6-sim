@@ -5,6 +5,7 @@ use c6_sim::research::{ResearchKey, membership::CivicId, membership::TechnologyI
 #[path = "support/policy_configuration.rs"]
 mod configuration_fixture;
 
+use c6_sim::model::UnitKind;
 use c6_sim::{
     Command, MovementPoints, Simulator,
     action_space::Availability,
@@ -116,10 +117,10 @@ fn fixture() -> (Simulator, CityId) {
     (sim, host)
 }
 
-fn unit(game: &mut Game, owner: PlayerId, kind: &str, plot: PlotId) -> UnitId {
+fn unit(game: &mut Game, owner: PlayerId, kind: UnitKind, plot: PlotId) -> UnitId {
     let id = game.units.insert(Unit {
         owner,
-        kind: kind.into(),
+        kind,
         plot,
         hp: 100,
         movement: MovementPoints::from_whole(2),
@@ -145,9 +146,9 @@ fn send_envoy(sim: &mut Simulator) -> Vec<String> {
 #[test]
 fn tying_the_lead_expels_the_former_suzerains_army_before_returning_the_levy() {
     let (mut sim, _) = fixture();
-    let warrior = unit(&mut sim.game, FORMER, "warrior", BORDER);
-    let missionary = unit(&mut sim.game, FORMER, "missionary", BORDER);
-    let levied = unit(&mut sim.game, CITY_STATE, "warrior", LEVY_PLOT);
+    let warrior = unit(&mut sim.game, FORMER, UnitKind::Warrior, BORDER);
+    let missionary = unit(&mut sim.game, FORMER, UnitKind::Missionary, BORDER);
+    let levied = unit(&mut sim.game, CITY_STATE, UnitKind::Warrior, LEVY_PLOT);
     let price = diplomacy::levy_price(&sim.rules, &sim.game, FORMER, CITY_STATE);
     sim.game
         .players
@@ -200,7 +201,7 @@ fn tying_the_lead_expels_the_former_suzerains_army_before_returning_the_levy() {
 #[test]
 fn lost_suzerainty_expels_levied_units_before_aligning_the_new_suzerains_war() {
     let (mut sim, _) = fixture();
-    let levied = unit(&mut sim.game, CITY_STATE, "warrior", LEVY_PLOT);
+    let levied = unit(&mut sim.game, CITY_STATE, UnitKind::Warrior, LEVY_PLOT);
     sim.game.diplomacy.relation_mut(FORMER, RIVAL).at_war = true;
     let price = diplomacy::levy_price(&sim.rules, &sim.game, FORMER, CITY_STATE);
     sim.game
@@ -250,7 +251,7 @@ fn early_passage_and_portugal_keep_access_after_suzerainty_ends() {
         } else {
             p.civics.remove(&CivicId::EarlyEmpire);
         }
-        let warrior = unit(&mut sim.game, FORMER, "warrior", BORDER);
+        let warrior = unit(&mut sim.game, FORMER, UnitKind::Warrior, BORDER);
 
         send_envoy(&mut sim);
 
@@ -265,7 +266,7 @@ fn early_passage_and_portugal_keep_access_after_suzerainty_ends() {
 #[test]
 fn war_with_the_new_suzerain_does_not_prevent_earlier_border_expulsion() {
     let (mut sim, _) = fixture();
-    let warrior = unit(&mut sim.game, FORMER, "warrior", BORDER);
+    let warrior = unit(&mut sim.game, FORMER, UnitKind::Warrior, BORDER);
     sim.game.diplomacy.relation_mut(FORMER, RIVAL).at_war = true;
     let expected = sim
         .game
@@ -290,7 +291,7 @@ fn aligned_wartime_dispatch_ends_the_war_and_expels_the_former_suzerains_unit() 
     let rival = sim.game.players.get_mut(RIVAL).unwrap();
     rival.civics.remove(&CivicId::EarlyEmpire);
     rival.unassigned_envoys = 1;
-    let warrior = unit(&mut sim.game, FORMER, "warrior", BORDER);
+    let warrior = unit(&mut sim.game, FORMER, UnitKind::Warrior, BORDER);
     let border_tiles = sim.game.cities.get(host).unwrap().territory.len();
     diplomacy::apply_checked(
         &sim.rules,
@@ -400,7 +401,7 @@ fn reassigning_amani_closes_borders_immediately() {
         established_turn: sim.game.turn,
         ..Governor::new(GovernorKind::Amani)
     });
-    let warrior = unit(&mut sim.game, FORMER, "warrior", BORDER);
+    let warrior = unit(&mut sim.game, FORMER, UnitKind::Warrior, BORDER);
     assert_eq!(diplomacy::suzerain(&sim.game, CITY_STATE), Some(FORMER));
 
     diplomacy::apply_checked(
@@ -435,7 +436,7 @@ fn puppeteer_recalculates_access_when_promoted() {
         promotions: [Promotion::LocalInformants].into(),
         ..Governor::new(GovernorKind::Amani)
     });
-    let warrior = unit(&mut sim.game, FORMER, "warrior", BORDER);
+    let warrior = unit(&mut sim.game, FORMER, UnitKind::Warrior, BORDER);
     assert_eq!(diplomacy::suzerain(&sim.game, CITY_STATE), Some(FORMER));
 
     diplomacy::apply_checked(
@@ -470,7 +471,7 @@ fn amani_establishment_resolves_on_her_owners_activation() {
     former.research.selected = Some(ResearchKey::Technology(TechnologyId::Pottery));
     former.civic_research.selected = Some(ResearchKey::Civic(CivicId::CodeOfLaws));
     let former_city = former.cities[0];
-    let warrior = unit(&mut sim.game, FORMER, "warrior", BORDER);
+    let warrior = unit(&mut sim.game, FORMER, UnitKind::Warrior, BORDER);
     sim.game.active_player = CITY_STATE;
     let opening_turn = sim.game.turn;
     assert_eq!(diplomacy::suzerain(&sim.game, CITY_STATE), Some(FORMER));
@@ -496,7 +497,7 @@ fn amani_establishment_resolves_on_her_owners_activation() {
         FORMER,
         Command::SetProduction {
             city: former_city,
-            production: Production::Unit("scout".into()),
+            production: Production::Unit(UnitKind::Scout.into()),
         },
     )
     .unwrap();
@@ -527,7 +528,7 @@ fn governance_doctrine_checks_access_after_all_amani_assignments_are_removed() {
                 ..Governor::new(GovernorKind::Amani)
             });
         }
-        let warrior = unit(&mut sim.game, FORMER, "warrior", BORDER);
+        let warrior = unit(&mut sim.game, FORMER, UnitKind::Warrior, BORDER);
         assert_eq!(diplomacy::suzerain(&sim.game, CITY_STATE), Some(FORMER));
         sim.game.phase =
             c6_sim::model::Phase::WorldCongress(c6_sim::congress::VotingSession::Regular);

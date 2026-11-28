@@ -4,6 +4,7 @@ use c6_sim::research::{ResearchKey, membership::TechnologyId};
 #[path = "support/policy_configuration.rs"]
 mod configuration_fixture;
 use c6_sim::model::PolicyKind;
+use c6_sim::model::UnitKind;
 use c6_sim::{
     Command, MovementPoints as Mp, Simulator,
     content::stock_ruleset,
@@ -54,10 +55,10 @@ fn fixture() -> Simulator {
         game,
     }
 }
-fn add(s: &mut Simulator, kind: &str) -> UnitId {
+fn add(s: &mut Simulator, kind: UnitKind) -> UnitId {
     let id = s.game.units.insert(Unit {
         owner: A,
-        kind: kind.into(),
+        kind,
         plot: PlotId(0),
         hp: 100,
         movement: Mp::ZERO,
@@ -104,7 +105,7 @@ fn no_step(s: &mut Simulator, id: UnitId, to: PlotId) {
 
 #[test]
 fn installed_chariots_receive_and_spend_conditional_budget_with_snapshot_and_rng() {
-    for (kind, base) in [("heavy_chariot", 2), ("war_cart", 3)] {
+    for (kind, base) in [(UnitKind::HeavyChariot, 2), (UnitKind::WarCart, 3)] {
         let mut s = fixture();
         let id = add(&mut s, kind);
         let definition = &s.rules.units[kind];
@@ -147,7 +148,7 @@ fn installed_chariots_receive_and_spend_conditional_budget_with_snapshot_and_rng
 
 #[test]
 fn closed_starts_never_refund_on_entry_and_next_turn_reevaluates() {
-    for (kind, base) in [("heavy_chariot", 2), ("war_cart", 3)] {
+    for (kind, base) in [(UnitKind::HeavyChariot, 2), (UnitKind::WarCart, 3)] {
         for (feature, hills) in [
             (Some(Feature::Woods), false),
             (Some(Feature::Rainforest), false),
@@ -173,7 +174,7 @@ fn closed_starts_never_refund_on_entry_and_next_turn_reevaluates() {
 
 #[test]
 fn capabilities_are_authoritative_and_do_not_leak_to_other_template_uniques() {
-    for (kind, base) in [("heavy_chariot", 2), ("war_cart", 3)] {
+    for (kind, base) in [(UnitKind::HeavyChariot, 2), (UnitKind::WarCart, 3)] {
         let mut s = fixture();
         let id = add(&mut s, kind);
         Arc::make_mut(&mut s.rules)
@@ -196,19 +197,19 @@ fn capabilities_are_authoritative_and_do_not_leak_to_other_template_uniques() {
     }
     let rules = stock_ruleset();
     assert_eq!(
-        rules.units["maryannu_chariot_archer"]
+        rules.units[UnitKind::MaryannuChariotArcher]
             .start_movement_bonus
             .unwrap()
             .amount,
         2
     );
-    assert!(rules.units["knight"].start_movement_bonus.is_none());
-    assert!(rules.units["mamluk"].start_movement_bonus.is_none());
+    assert!(rules.units[UnitKind::Knight].start_movement_bonus.is_none());
+    assert!(rules.units[UnitKind::Mamluk].start_movement_bonus.is_none());
 }
 
 #[test]
 fn logistics_and_escorts_use_chariot_activation_budget() {
-    for (kind, base) in [("heavy_chariot", 2), ("war_cart", 3)] {
+    for (kind, base) in [(UnitKind::HeavyChariot, 2), (UnitKind::WarCart, 3)] {
         for mobility in [None, Some(false), Some(true)] {
             let mut s = fixture();
             let id = add(&mut s, kind);
@@ -232,7 +233,7 @@ fn logistics_and_escorts_use_chariot_activation_budget() {
                     .get_mut(kind)
                     .unwrap()
                     .escort_mobility = lend;
-                let peer = add(&mut s, "builder");
+                let peer = add(&mut s, UnitKind::Builder);
                 s.execute(
                     A,
                     Command::System(SystemCommand::Tactics(Tactical::LinkEscort {
@@ -263,7 +264,7 @@ fn logistics_and_escorts_use_chariot_activation_budget() {
 
 #[test]
 fn land_only_profile_and_feature_approximations_remain_shared() {
-    for (kind, base) in [("heavy_chariot", 2), ("war_cart", 3)] {
+    for (kind, base) in [(UnitKind::HeavyChariot, 2), (UnitKind::WarCart, 3)] {
         let mut s = fixture();
         let id = add(&mut s, kind);
         let rng = s.game.rng.clone();
@@ -337,7 +338,7 @@ fn generated_horse_camp_chariots_receive_same_deployment_readiness() {
         .game
         .units
         .iter()
-        .find(|(_, u)| u.owner == owner && u.kind == "heavy_chariot")
+        .find(|(_, u)| u.owner == owner && u.kind == UnitKind::HeavyChariot)
         .unwrap();
     assert_eq!(unit.movement, Mp::from_whole(3));
     assert_eq!(unit.movement_start, Some(Mp::from_whole(3)));

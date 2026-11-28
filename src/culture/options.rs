@@ -1,5 +1,6 @@
 //! Owner-safe culture facts and finite, local choices. Never reconstruct a Game.
 use super::*;
+use crate::model::UnitKind;
 use crate::{
     civilization::{self},
     query::{self, OccupancyLayer},
@@ -244,7 +245,7 @@ pub(super) fn activation(
     let target_city = facts.target_city(t);
     let mut pending_grants = Vec::new();
     effects.iter().all(|e|match e{
-        PersonEffect::Promotion{..}|PersonEffect::Formation(_)=>matches!(t,Target::Unit(id) if facts.unit(*id).and_then(|u|rules.units.get(u.kind.as_str())).is_some_and(|u|u.melee>0&&u.domain==if d.class==Class::Admiral{Domain::Sea}else{Domain::Land}&&u.class!=UnitClass::GiantDeathRobot)&&match e{
+        PersonEffect::Promotion{..}|PersonEffect::Formation(_)=>matches!(t,Target::Unit(id) if facts.unit(*id).and_then(|u|rules.units.get(u.kind)).is_some_and(|u|u.melee>0&&u.domain==if d.class==Class::Admiral{Domain::Sea}else{Domain::Land}&&u.class!=UnitClass::GiantDeathRobot)&&match e{
             PersonEffect::Formation(n)=>facts.unit_formation(*id)<n.size(),
             _=>facts.unit_can_promote(rules,*id),
         }),
@@ -277,7 +278,7 @@ pub(super) fn activation(
         PersonEffect::NavalMelee=>facts.tile(plot).is_some_and(query::is_navigable_water)&&rules.units.values().any(|u|u.class==UnitClass::NavalMelee),
         PersonEffect::Musketmen => target_city
             .is_some_and(|id| facts.city(id).is_some() || facts.visible(plot))
-            && rules.units.contains_key("musketman"),
+            && rules.units.contains_key(UnitKind::Musketman),
         PersonEffect::Relic=>matches!(t,Target::Slot(s) if facts.slot_accepts(s,WorkKind::Relic)),
         PersonEffect::Housing(_)|PersonEffect::Amenities(_)|PersonEffect::ExtraDistrict|PersonEffect::CityBonus{..}=>target_city.and_then(|c|facts.city(c)).is_some(),
         PersonEffect::DistrictBonus{..}=>facts.district(rules,t,None).is_some(),
@@ -367,7 +368,7 @@ pub(super) fn person_step_allowed(
     }) || facts.units_at_with_publication(rules, to, published_sightings, |unit| {
         query::great_person_slot_blocks_unit(
             rules,
-            unit.kind,
+            *unit.kind,
             unit.embarked,
             unit.owner == actor,
             surface,

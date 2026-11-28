@@ -1,4 +1,5 @@
 use super::owner_activation;
+use c6_sim::model::UnitKind;
 use c6_sim::{
     Command, Simulator,
     city_economy::{self, HappinessLevel},
@@ -39,7 +40,7 @@ fn fixture(barbarians: bool, speed: GameSpeed) -> (Simulator, CityId) {
     let settler = game
         .units
         .iter()
-        .find(|(_, u)| u.owner == OWNER && u.kind == "settler")
+        .find(|(_, u)| u.owner == OWNER && u.kind == UnitKind::Settler)
         .unwrap()
         .0;
     let mut sim = Simulator::new(rules, game).unwrap();

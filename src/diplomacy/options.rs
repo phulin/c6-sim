@@ -380,7 +380,7 @@ fn quest_candidates<'a>(
                 .map(Quest::BoostCivic),
         )
         .chain(rules.districts.keys().map(Quest::ConstructDistrict))
-        .chain(rules.units.keys().cloned().map(Quest::TrainUnit))
+        .chain(rules.units.keys().map(Quest::TrainUnit))
         .chain(
             crate::culture::Class::ALL
                 .into_iter()

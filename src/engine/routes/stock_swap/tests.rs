@@ -1,4 +1,5 @@
 use super::*;
+use crate::model::UnitKind;
 use crate::{
     MovementPoints, RouteTier,
     action_space::Availability,
@@ -44,12 +45,12 @@ fn fixture() -> Simulator {
     }
 }
 
-fn add(sim: &mut Simulator, owner: PlayerId, kind: &str, plot: PlotId) -> UnitId {
+fn add(sim: &mut Simulator, owner: PlayerId, kind: UnitKind, plot: PlotId) -> UnitId {
     crate::lifecycle::insert_unit(
         &mut sim.game,
         Unit {
             owner,
-            kind: kind.into(),
+            kind,
             plot,
             hp: 100,
             movement: MovementPoints::from_whole(2),
@@ -61,8 +62,8 @@ fn add(sim: &mut Simulator, owner: PlayerId, kind: &str, plot: PlotId) -> UnitId
 }
 
 fn pair(sim: &mut Simulator) -> (UnitId, UnitId) {
-    let archer = add(sim, ACTOR, "archer", FROM);
-    let warrior = add(sim, ACTOR, "warrior", TO);
+    let archer = add(sim, ACTOR, UnitKind::Archer, FROM);
+    let warrior = add(sim, ACTOR, UnitKind::Warrior, TO);
     visibility::refresh_visibility(&sim.rules, &mut sim.game);
     (archer, warrior)
 }
@@ -172,7 +173,7 @@ fn swap_charges_different_leg_costs_and_respects_the_targets_raw_return_price() 
 fn spent_target_can_enter_a_hill_city_center_for_one() {
     let mut sim = fixture();
     sim.game.board.get_mut(FROM).unwrap().hills = true;
-    let settler = add(&mut sim, ACTOR, "settler", FROM);
+    let settler = add(&mut sim, ACTOR, UnitKind::Settler, FROM);
     sim.execute(
         ACTOR,
         Command::FoundCity {
@@ -213,11 +214,11 @@ fn ordinary_river_cost_applies_after_swap_readiness() {
 #[test]
 fn swap_targets_the_first_matching_raw_resident_in_entry_order() {
     let mut sim = fixture();
-    let initiator = add(&mut sim, ACTOR, "builder", FROM);
-    let religious = add(&mut sim, ACTOR, "missionary", TO);
-    let foreign = add(&mut sim, RIVAL, "builder", TO);
-    let first = add(&mut sim, ACTOR, "settler", TO);
-    let second = add(&mut sim, ACTOR, "builder", TO);
+    let initiator = add(&mut sim, ACTOR, UnitKind::Builder, FROM);
+    let religious = add(&mut sim, ACTOR, UnitKind::Missionary, TO);
+    let foreign = add(&mut sim, RIVAL, UnitKind::Builder, TO);
+    let first = add(&mut sim, ACTOR, UnitKind::Settler, TO);
+    let second = add(&mut sim, ACTOR, UnitKind::Builder, TO);
     sim.game
         .players
         .get_mut(ACTOR)
@@ -268,9 +269,9 @@ fn checked_rejection_leaves_orders_and_movements_intact() {
     tactics::set_zone_of_control_stop(&mut sim.game, warrior, true);
     assert_rejected(&mut sim, order(archer), "Zone of Control");
     tactics::set_zone_of_control_stop(&mut sim.game, warrior, false);
-    sim.game.units.get_mut(warrior).unwrap().kind = "builder".into();
+    sim.game.units.get_mut(warrior).unwrap().kind = UnitKind::Builder.into();
     assert_rejected(&mut sim, order(archer), "formation class");
-    sim.game.units.get_mut(warrior).unwrap().kind = "warrior".into();
+    sim.game.units.get_mut(warrior).unwrap().kind = UnitKind::Warrior.into();
     sim.game.units.get_mut(warrior).unwrap().owner = RIVAL;
     assert_rejected(&mut sim, order(archer), "same-owner");
 }
@@ -279,7 +280,7 @@ fn checked_rejection_leaves_orders_and_movements_intact() {
 fn concealed_enemy_preserves_discovery_and_blocks_checked_execution() {
     let mut sim = fixture();
     let (archer, _) = pair(&mut sim);
-    let rival = add(&mut sim, RIVAL, "warrior", TO);
+    let rival = add(&mut sim, RIVAL, UnitKind::Warrior, TO);
     sim.game.diplomacy.relation_mut(ACTOR, RIVAL).at_war = true;
     let command = order(archer);
     assert!(visibility::unit_visible(
@@ -301,7 +302,7 @@ fn concealed_enemy_preserves_discovery_and_blocks_checked_execution() {
     );
     assert_rejected(&mut sim, command.clone(), "occupied");
 
-    add(&mut sim, ACTOR, "scout", TO);
+    add(&mut sim, ACTOR, UnitKind::Scout, TO);
     assert!(!sim.player_view().unwrap().allows(&command).unwrap());
     assert!(
         sim.player_view()
@@ -317,8 +318,8 @@ fn concealed_enemy_preserves_discovery_and_blocks_checked_execution() {
 fn swap_moves_both_linked_formations_and_clears_the_companions_orders() {
     let mut sim = fixture();
     let (archer, warrior) = pair(&mut sim);
-    let settler = add(&mut sim, ACTOR, "settler", FROM);
-    let builder = add(&mut sim, ACTOR, "builder", TO);
+    let settler = add(&mut sim, ACTOR, UnitKind::Settler, FROM);
+    let builder = add(&mut sim, ACTOR, UnitKind::Builder, TO);
     for (military, civilian) in [(archer, settler), (warrior, builder)] {
         sim.execute(
             ACTOR,

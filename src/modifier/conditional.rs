@@ -13,7 +13,7 @@ use crate::{
     hex::Board,
     ids::{CityId, DistrictId, PlayerId, PlotId},
     model::{
-        City, District, DistrictKind, Era, Feature, Game, Key, PermanentUnitAbility, PlayerKind,
+        City, District, DistrictKind, Era, Feature, Game, PermanentUnitAbility, PlayerKind,
         Plot, Production, Terrain,
     },
     ordinary_content::{
@@ -152,7 +152,7 @@ pub enum RecipientCondition {
     UnitDomain(Domain),
     UnitClass(UnitClass),
     /// Matches the unit's current definition key.
-    UnitKind(Key),
+    UnitKind(crate::model::UnitKind),
     /// A military-class unit with positive melee, ranged, or bombard strength.
     MilitaryCombatUnit,
     /// The plot belongs to the unit's owner, an active ally, or a City-State
@@ -2598,7 +2598,7 @@ fn legacy_policy_adjustments(effect: &PolicyEffect) -> Option<(&CityCondition, A
 
 struct TrainingRecipient<'a> {
     city: CityId,
-    kind: &'a str,
+    kind: crate::model::UnitKind,
     definition: &'a UnitDef,
 }
 
@@ -2611,7 +2611,7 @@ impl TrainingRecipient<'_> {
             }
             RecipientCondition::UnitDomain(domain) => self.definition.domain == *domain,
             RecipientCondition::UnitClass(class) => self.definition.class == *class,
-            RecipientCondition::UnitKind(kind) => self.kind == kind,
+            RecipientCondition::UnitKind(kind) => self.kind == *kind,
             RecipientCondition::LandTraining(training) => training.matches(self.definition),
             _ => false,
         }
@@ -2628,7 +2628,7 @@ pub(crate) fn building_training_experience_sources(
     rules: &Ruleset,
     game: &Game,
     city: CityId,
-    kind: &str,
+    kind: crate::model::UnitKind,
 ) -> Vec<BuildingTrainingExperience> {
     let Some(definition) = rules.units.get(kind) else {
         return Vec::new();

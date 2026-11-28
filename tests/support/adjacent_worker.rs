@@ -1,4 +1,5 @@
 use crate::founding::found_first_city;
+use c6_sim::model::UnitKind;
 use c6_sim::{
     MovementPoints, Simulator,
     ids::{CityId, PlayerId, PlotId, UnitId},
@@ -9,7 +10,7 @@ use c6_sim::{
 use std::sync::Arc;
 
 pub fn adjacent_worker(
-    kind: &str,
+    kind: UnitKind,
     charges: u32,
     mut worksite: Plot,
 ) -> (Simulator, PlayerId, CityId, UnitId, PlotId) {
@@ -57,7 +58,7 @@ pub fn adjacent_worker(
 
     let worker = sim.game.units.insert(Unit {
         owner: actor,
-        kind: kind.into(),
+        kind,
         plot,
         hp: 100,
         movement: MovementPoints::from_whole(2),

@@ -340,7 +340,7 @@ fn wonder_capacity_rules_require_player_ownership_and_additive_slots() {
 fn idle_traders_fill_acquisition_capacity_but_can_establish_and_change_origin() {
     let (r, mut g, a, b, trader) = fixture(8);
     unlock(&r, &mut g);
-    let item = Production::Unit("trader".into());
+    let item = Production::Unit(UnitKind::Trader.into());
     assert_eq!(query::owned_trader_count(&r, &g, PlayerId(0)), 1);
     assert_eq!(g.trade_routes.len(), 0);
     let select = EngineCommand::SetProduction {
@@ -414,7 +414,7 @@ fn current_owned_trader_orders_reserve_capacity_in_other_cities() {
     era.age = Age::Golden;
     era.dedications.insert(Dedication::Monumentality);
     g.players.get_mut(actor).unwrap().faith = 100_000.into();
-    let trader = Production::Unit("trader".into());
+    let trader = Production::Unit(UnitKind::Trader.into());
     let monument = Production::Building(BuildingKind::Monument);
     production::select(&r, &mut g, rival, trader.clone()).unwrap();
     production::select(&r, &mut g, b, monument.clone()).unwrap();
@@ -481,7 +481,7 @@ fn current_owned_trader_orders_reserve_capacity_in_other_cities() {
             .iter()
             .find(|(id, unit)| unit.owner == actor && !sim.game.units.contains(*id))
             .unwrap();
-        assert_eq!(unit.kind, "trader");
+        assert_eq!(unit.kind, UnitKind::Trader);
         assert_eq!(unit.movement, c6_sim::MovementPoints::ZERO);
         assert_eq!(unit.attacks_remaining, 1);
         assert_eq!(unit.activity, UnitActivity::Idle);
@@ -533,7 +533,7 @@ fn capacity_loss_drops_trader_orders_and_preserves_work_for_later_reselection() 
     unlock(&r, &mut g);
     g.units.remove(trader);
     g.players.get_mut(PlayerId(0)).unwrap().units.clear();
-    let item = Production::Unit("trader".into());
+    let item = Production::Unit(UnitKind::Trader.into());
     let d = install(
         &mut g,
         a,
@@ -604,19 +604,22 @@ fn capacity_loss_drops_trader_orders_and_preserves_work_for_later_reselection() 
 #[test]
 fn trade_capacity_admission_distinguishes_the_native_trader_from_custom_unit_data() {
     let (mut r, mut g, a, _, trader) = fixture(8);
-    let mut custom = r.units["trader"].clone();
+    let mut custom = r.units[UnitKind::Trader].clone();
     custom.requirements = Default::default();
-    r.units.insert("custom_trader".into(), custom);
-    g.units.get_mut(trader).unwrap().kind = "custom_trader".into();
-    let item = Production::Unit("custom_trader".into());
+    r.units.insert(UnitKind::MilitaryEngineer, custom);
+    g.units.get_mut(trader).unwrap().kind = UnitKind::MilitaryEngineer;
+    let item = Production::Unit(UnitKind::MilitaryEngineer.into());
     assert_eq!(query::owned_trader_count(&r, &g, PlayerId(0)), 1);
     assert!(query::can_produce(&r, &g, a, &item).is_err());
-    r.units.get_mut("custom_trader").unwrap().can_trade = false;
+    r.units
+        .get_mut(UnitKind::MilitaryEngineer)
+        .unwrap()
+        .can_trade = false;
     assert_eq!(query::owned_trader_count(&r, &g, PlayerId(0)), 0);
     assert!(query::can_produce(&r, &g, a, &item).is_ok());
     let select = EngineCommand::SetProduction {
         city: a,
-        production: Production::Unit("trader".into()),
+        production: Production::Unit(UnitKind::Trader.into()),
     };
     let mut sim = Simulator {
         rules: r.into(),
@@ -625,7 +628,7 @@ fn trade_capacity_admission_distinguishes_the_native_trader_from_custom_unit_dat
     assert!(sim.player_view().unwrap().allows(&select).unwrap());
     std::sync::Arc::make_mut(&mut sim.rules)
         .units
-        .get_mut("custom_trader")
+        .get_mut(UnitKind::MilitaryEngineer)
         .unwrap()
         .can_trade = true;
     assert_eq!(

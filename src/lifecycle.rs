@@ -5,10 +5,10 @@ use std::collections::BTreeSet;
 /// Initialize owner membership, including the stock research callback.
 pub(crate) fn create_unit(rules: &Ruleset, game: &mut Game, unit: Unit) -> UnitId {
     let owner = unit.owner;
-    let kind = unit.kind.clone();
+    let kind = unit.kind;
     let id = insert_unit(game, unit);
     crate::tactics::award_stock_unit_creation_experience(rules, game, id);
-    crate::research_boosts::unit_registered(rules, game, owner, &kind);
+    crate::research_boosts::unit_registered(rules, game, owner, kind);
     crate::npc::opening_combat::observe_created_unit(rules, game, owner, id);
     id
 }
@@ -16,7 +16,7 @@ pub(crate) fn create_unit(rules: &Ruleset, game: &mut Game, unit: Unit) -> UnitI
 /// Insert a unit in an opening roster or fixture.
 pub(crate) fn insert_unit(game: &mut Game, mut unit: Unit) -> UnitId {
     let owner = unit.owner;
-    let kind = unit.kind.clone();
+    let kind = unit.kind;
     unit.recovery_eligible = Some(false);
     let id = game.units.insert(unit);
     game.players.get_mut(owner).unwrap().units.push(id);
@@ -33,7 +33,7 @@ pub(crate) fn create_unplaced_unit(
 ) -> UnitId {
     let id = insert_unplaced_unit(game, owner, order);
     crate::tactics::award_stock_unit_creation_experience(rules, game, id);
-    if order.as_str() == "spy" {
+    if order.kind == UnitKind::Spy {
         let movement = crate::query::unplaced_movement_allowance(
             rules,
             game,
@@ -62,8 +62,8 @@ pub(crate) fn create_trained_unplaced_unit(
     order: &UnitOrder,
     city: CityId,
 ) -> UnitId {
-    let id = create_unplaced_unit(rules, game, owner, &order.as_str().into());
-    crate::research_boosts::unit_registered(rules, game, owner, order.as_str());
+    let id = create_unplaced_unit(rules, game, owner, &order.kind.into());
+    crate::research_boosts::unit_registered(rules, game, owner, order.kind);
     // The factory initializes movement before the city's training bonuses apply.
     let readiness = UnplacedUnitReadiness {
         movement: crate::query::unplaced_movement_allowance(
@@ -79,7 +79,7 @@ pub(crate) fn create_trained_unplaced_unit(
         .unwrap()
         .reset_readiness(readiness);
     crate::formation_production::restore_trained_rank(rules, game, id, order.formation);
-    let mut training = crate::tactics::completed_unit_training(rules, game, city, order.as_str());
+    let mut training = crate::tactics::completed_unit_training(rules, game, city, order.kind);
     let unit = game.units.unplaced_mut(id).unwrap();
     training.promotion_progress = unit.training.promotion_progress.take();
     unit.training = training;
@@ -90,7 +90,7 @@ pub(crate) fn create_unplaced_religious_unit(
     rules: &Ruleset,
     game: &mut Game,
     owner: PlayerId,
-    key: &str,
+    key: UnitKind,
     religion: ReligionId,
 ) -> UnitId {
     let id = insert_unplaced(game, owner, &key.into(), Some(religion));
@@ -104,10 +104,10 @@ fn insert_unplaced(
     order: &UnitOrder,
     religion: Option<ReligionId>,
 ) -> UnitId {
-    let kind = game.units.kind_for_key(order.as_str());
+    let kind = order.kind;
     let id = game.units.insert_unplaced(UnplacedUnit {
         owner,
-        kind: kind.clone(),
+        kind,
         formation: order.formation,
         religion,
         ..Default::default()
@@ -234,7 +234,7 @@ fn remove_unit_core(
     let Some(owner) = game.units.get(unit).map(|u| u.owner) else {
         let removed = game.units.remove_unplaced(unit, held.is_some())?;
         let owner = removed.owner;
-        if removed.kind == "spy" {
+        if removed.kind == UnitKind::Spy {
             crate::espionage::unit_removed(game, unit);
         }
         game.systems.air.unpair_aircraft(unit);
@@ -422,7 +422,7 @@ fn remove_unplaced_owner_units(game: &mut Game, owner: PlayerId, delayed: bool) 
         if game
             .units
             .remove_unplaced(id, delayed)
-            .is_some_and(|unit| unit.kind == "spy")
+            .is_some_and(|unit| unit.kind == UnitKind::Spy)
         {
             crate::espionage::unit_removed(game, id);
         }
@@ -448,7 +448,7 @@ pub(crate) fn check_unit_transfer(
     transfer: &UnitTransfer,
 ) -> Result<PlayerId, String> {
     let unit = game.units.get(id).ok_or("unknown unit")?;
-    if unit.kind == "archaeologist" {
+    if unit.kind == UnitKind::Archaeologist {
         return Err("exceptional archaeologist ownership transfer unsupported".into());
     }
     // An expiring levy can return units to a defeated city-state.
@@ -520,7 +520,7 @@ pub(crate) fn transfer_unit(
         crate::engine::defeat::settle_stock_after_unit_loss(rules, game, old_owner);
     }
     if let Some(kind) = registered_kind {
-        crate::research_boosts::unit_registered(rules, game, recipient, &kind);
+        crate::research_boosts::unit_registered(rules, game, recipient, kind);
         if let Some(rank) = restore_rank {
             crate::tactics::set_formation(rules, game, unit, rank);
         }
@@ -1396,9 +1396,13 @@ mod tests {
             experience: 7,
             ..Default::default()
         };
-        let progress =
-            UnitUpgradeProgress::from_unit(&source, 0, "man_at_arms", &rules.units["man_at_arms"]);
-        let unplaced = insert_unplaced_unit(&mut game, owner, &"man_at_arms".into());
+        let progress = UnitUpgradeProgress::from_unit(
+            &source,
+            0,
+            UnitKind::ManAtArms,
+            &rules.units[UnitKind::ManAtArms],
+        );
+        let unplaced = insert_unplaced_unit(&mut game, owner, &UnitKind::ManAtArms.into());
         game.units.unplaced_mut(unplaced).unwrap().upgrade = Some(progress);
         game.units.restore_original_owner(unplaced, original_owner);
         assert_eq!(game.units.original_owner(unplaced), Some(original_owner));
@@ -1472,7 +1476,7 @@ mod tests {
             },
         );
         game.board.get_mut(plot).unwrap().city = Some(city);
-        let unplaced = insert_unplaced_unit(&mut game, owner, &"settler".into());
+        let unplaced = insert_unplaced_unit(&mut game, owner, &UnitKind::Settler.into());
         crate::diplomacy::grant_envoys(&rules, &mut game, recipient, owner, 3);
         assert_eq!(crate::diplomacy::suzerain(&game, owner), Some(recipient));
 
@@ -1515,8 +1519,8 @@ mod tests {
             },
         );
         game.board.get_mut(plot).unwrap().city = Some(city);
-        let defender = insert_unplaced_unit(&mut game, owner, &"warrior".into());
-        let unrelated = insert_unplaced_unit(&mut game, owner, &"warrior".into());
+        let defender = insert_unplaced_unit(&mut game, owner, &UnitKind::Warrior.into());
+        let unrelated = insert_unplaced_unit(&mut game, owner, &UnitKind::Warrior.into());
         game.systems.npc.free_city_defenders.insert(defender, city);
         crate::npc::validate_state(&game).unwrap();
 

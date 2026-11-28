@@ -1,3 +1,4 @@
+use c6_sim::model::UnitKind;
 use c6_sim::model::BuildingKind;
 use c6_sim::model::CivilizationKind;
 use c6_sim::model::DistrictKind;
@@ -71,25 +72,25 @@ fn unique_replacements_and_generated_content_are_semantic() {
         &r,
         &roman,
         ContentKind::Unit,
-        "swordsman"
+        UnitKind::Swordsman
     ));
     assert!(civilization::content_available(
         &r,
         &roman,
         ContentKind::Unit,
-        "legion"
+        UnitKind::Legion
     ));
     assert!(!civilization::content_available(
         &r,
         &china,
         ContentKind::Unit,
-        "legion"
+        UnitKind::Legion
     ));
     assert!(civilization::content_available(
         &r,
         &china,
         ContentKind::Unit,
-        "swordsman"
+        UnitKind::Swordsman
     ));
     assert_eq!(
         civilization::district_for(&r, &roman, DistrictKind::Aqueduct),
@@ -117,13 +118,13 @@ fn unique_replacements_and_generated_content_are_semantic() {
             kind,
         ));
     }
-    let general = &r.unique_content.items["comandante_general"];
+    let general = &r.unique_content.items[UnitKind::ComandanteGeneral];
     assert!(!general.constructible);
     assert!(!civilization::content_available(
         &r,
         &owner(general.civilization, general.leader),
         ContentKind::Unit,
-        "comandante_general",
+        UnitKind::ComandanteGeneral,
     ));
     // Kristina's Bibliotheque is a constructible tier-two Government Plaza
     // option, rather than a generated building or Intelligence Agency clone.
@@ -158,14 +159,14 @@ fn unique_replacements_and_generated_content_are_semantic() {
     for kind in [ImprovementKind::Chemamull, ImprovementKind::OpenAirMuseum] {
         assert!(r.unique_content.improvements[kind].constructible);
     }
-    for (id, u) in &r.unique_content.items {
+    for (id, u) in r.unique_content.items.iter() {
         let exists = match u.kind {
             ContentKind::Unit => r.units.contains_key(id),
         };
         assert!(exists, "catalog entry {id} has concrete typed definition");
         if let Some(base) = &u.replaces {
             let base_exists = match u.kind {
-                ContentKind::Unit => r.units.contains_key(base),
+                ContentKind::Unit => r.units.contains_key(*base),
             };
             assert!(base_exists, "replacement base {base} for {id}");
         }
@@ -231,7 +232,7 @@ fn catalog_traits_have_real_consumers_and_fixed_point_values() {
         r.leaders[LeaderKind::QinShiHuang]
             .abilities
             .iter()
-            .any(|a| matches!(a,Ability::UnitCharges{unit,extra:1} if unit=="builder"))
+            .any(|a| matches!(a,Ability::UnitCharges{unit,extra:1} if *unit == UnitKind::Builder))
     );
     let chinese = Player {
         civilization: Some(PlayerCivilization::Major(CivilizationKind::China)),

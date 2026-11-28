@@ -165,7 +165,7 @@ impl<'a> StockRebase<'a> {
         let is_aircraft = |kind: &UnitKind| {
             rules
                 .units
-                .get_kind(kind)
+                .get(*kind)
                 .is_some_and(|definition| definition.domain == Domain::Air)
         };
         let (position, range) = if let Some(unit) = game.units.get(id) {
@@ -368,7 +368,7 @@ pub(super) fn unplaced_landing(
         plot,
         ..Unit::default()
     };
-    let definition = rules.units.get_kind(&unit.kind).unwrap();
+    let definition = rules.units.get(unit.kind).unwrap();
     crate::diplomacy::border_expulsion::stock_direct_unit_placement(rules, game, &unit, definition)
         .is_some()
 }
@@ -380,7 +380,7 @@ pub(super) fn stock_occupied(rules: &Ruleset, game: &Game, actor: PlayerId, plot
             && !deployed(game, id)
             && rules
                 .units
-                .get_kind(&unit.kind)
+                .get(unit.kind)
                 .is_some_and(|def| def.melee > 0 || def.ranged > 0 || def.bombard > 0)
     })
 }

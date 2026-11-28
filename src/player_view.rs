@@ -24,6 +24,7 @@ mod space_race;
 mod tactics;
 mod trade;
 use crate::model::GovernmentKind;
+use crate::model::UnitKind;
 use crate::{
     MovementPoints,
     action_space::{
@@ -69,8 +70,8 @@ pub use trade::{OwnedTradeRouteView, TradeRouteView};
 
 /// An owned unit registered without a map location.
 #[derive(Clone, Copy, Debug)]
-pub struct OwnedUnplacedUnit<'g> {
-    pub kind: &'g str,
+pub struct OwnedUnplacedUnit {
+    pub kind: UnitKind,
     pub formation: UnitFormation,
     pub hp: i32,
     /// Remaining movement, once assigned at the start of an owner activation.
@@ -79,10 +80,10 @@ pub struct OwnedUnplacedUnit<'g> {
     pub attacks_remaining: Option<u32>,
 }
 
-impl<'g> OwnedUnplacedUnit<'g> {
-    fn new(unit: &'g UnplacedUnit) -> Self {
+impl OwnedUnplacedUnit {
+    fn new(unit: &UnplacedUnit) -> Self {
         Self {
-            kind: unit.kind.as_str(),
+            kind: unit.kind,
             formation: unit.formation,
             hp: unit.hp(),
             movement: unit.readiness.map(|readiness| readiness.movement),
@@ -224,7 +225,7 @@ impl<'g> PlayerView<'g> {
             .filter_map(|&id| self.owned_unit(id).map(|unit| (id, unit)))
     }
 
-    pub fn owned_unplaced_unit(&self, id: UnitId) -> Option<OwnedUnplacedUnit<'g>> {
+    pub fn owned_unplaced_unit(&self, id: UnitId) -> Option<OwnedUnplacedUnit> {
         self.game
             .units
             .unplaced(id)
@@ -233,9 +234,7 @@ impl<'g> PlayerView<'g> {
     }
 
     /// Live unplaced units in owner-local slot order.
-    pub fn owned_unplaced_units(
-        &self,
-    ) -> impl Iterator<Item = (UnitId, OwnedUnplacedUnit<'g>)> + '_ {
+    pub fn owned_unplaced_units(&self) -> impl Iterator<Item = (UnitId, OwnedUnplacedUnit)> + '_ {
         self.game
             .units
             .unplaced_units_in_slot_order(self.actor)
@@ -243,7 +242,7 @@ impl<'g> PlayerView<'g> {
     }
 
     pub(crate) fn has_ordinary_attack_modes(&self, unit: &Unit) -> bool {
-        self.rules.units.get(unit.kind.as_str()).is_some_and(|def| {
+        self.rules.units.get(unit.kind).is_some_and(|def| {
             def.domain != crate::rules::Domain::Air && !def.attack_modes.is_empty()
         })
     }
@@ -262,7 +261,7 @@ impl<'g> PlayerView<'g> {
                 || self
                     .rules
                     .units
-                    .get(unit.kind.as_str())
+                    .get(unit.kind)
                     .is_some_and(|def| def.can_improve || def.can_harvest_resources));
         (removal || charged_work) && !crate::trade::is_active_trader(self.game, id)
     }
@@ -492,7 +491,7 @@ impl<'g> PlayerView<'g> {
             )) => Ok(self.allows_dedication(*dedication)),
             Command::System(SystemCommand::Environment(
                 crate::environment::Command::ClaimUnitReward { kind, plot },
-            )) => Ok(self.allows_unit_reward(kind, *plot)),
+            )) => Ok(self.allows_unit_reward(*kind, *plot)),
             Command::System(SystemCommand::Diplomacy(
                 crate::diplomacy::Command::RespondDefection { city, accept },
             )) => Ok(self.allows_defection(*city, *accept)),
@@ -704,7 +703,7 @@ impl<'g> PlayerView<'g> {
         let facts = self.movement_facts();
         let allow_attack = facts.visible(destination)
             && (facts.owned_unit(unit).is_some_and(|unit| {
-                unit.attacks_remaining > 0 && crate::tactics::military_kind(self.rules, &unit.kind)
+                unit.attacks_remaining > 0 && crate::tactics::military_kind(self.rules, unit.kind)
             }) || facts
                 .stock_enemy_defensive_district(self.rules, destination)
                 .is_some());
@@ -874,11 +873,11 @@ impl<'g> PlayerView<'g> {
 
     pub(crate) fn may_offer_promotion_options(&self, id: UnitId, unit: &Unit) -> bool {
         crate::tactics::promotion_ready(self.game, self.actor, id, unit)
-            && self.rules.units.contains_key(unit.kind.as_str())
+            && self.rules.units.contains_key(unit.kind)
     }
 
     /// The selectable field upgrade for an owned unit and its Gold and resource quote.
-    pub fn upgrade_option(&self, unit: UnitId) -> Option<crate::unit_economy::UpgradePlan<'g>> {
+    pub fn upgrade_option(&self, unit: UnitId) -> Option<crate::unit_economy::UpgradePlan> {
         let u = self.owned_unit(unit)?;
         if !self.is_alive() || !self.can_offer_unit_orders() {
             return None;
@@ -913,8 +912,8 @@ impl<'g> PlayerView<'g> {
         }
         self.rules
             .units
-            .get(unit.kind.as_str())
-            .and_then(|def| def.upgrades_to.as_deref())
+            .get(unit.kind)
+            .and_then(|def| def.upgrades_to)
             .map(|base| replacement_for(self.rules, self.player, ContentKind::Unit, base))
             .and_then(|target| crate::unit_economy::availability(self.rules, self.player, target))
             .is_some_and(|state| state.owned_identity && state.unlocked)
@@ -973,11 +972,11 @@ impl<'g> PlayerView<'g> {
         use crate::rules::Domain;
 
         unit.hp > 0
-            && crate::tactics::military_kind(self.rules, &unit.kind)
+            && crate::tactics::military_kind(self.rules, unit.kind)
             && self
                 .rules
                 .units
-                .get(unit.kind.as_str())
+                .get(unit.kind)
                 .is_some_and(|def| matches!(def.domain, Domain::Land | Domain::Sea))
             && { !crate::query::remaining_movement(self.rules, self.game, id).is_empty() }
     }
@@ -992,10 +991,10 @@ impl<'g> PlayerView<'g> {
         self.has_hostile_unit_contact(|kind| crate::tactics::military_kind(self.rules, kind))
     }
 
-    fn has_hostile_unit_contact(&self, kind_matches: impl Fn(&str) -> bool) -> bool {
+    fn has_hostile_unit_contact(&self, kind_matches: impl Fn(UnitKind) -> bool) -> bool {
         self.entity_knowledge().is_some_and(|knowledge| {
             knowledge.units.current_entries().any(|(_, unit)| {
-                kind_matches(&unit.kind) && crate::query::at_war(self.game, self.actor, unit.owner)
+                kind_matches(unit.kind) && crate::query::at_war(self.game, self.actor, unit.owner)
             })
         })
     }
@@ -1169,9 +1168,9 @@ mod tests {
             sim.game.players.get_mut(rival).unwrap().name = "Known Rival".into();
             let plot = PlotId(4);
             let district_plot = PlotId(3);
-            let watcher = add_unit(&mut sim.game, actor, PlotId(2), "warrior", 100);
-            let unit = add_unit(&mut sim.game, rival, plot, "warrior", 72);
-            let concealed = add_unit(&mut sim.game, rival, plot, "privateer", 100);
+            let watcher = add_unit(&mut sim.game, actor, PlotId(2), UnitKind::Warrior, 100);
+            let unit = add_unit(&mut sim.game, rival, plot, UnitKind::Warrior, 72);
+            let concealed = add_unit(&mut sim.game, rival, plot, UnitKind::Privateer, 100);
             let full_attacks = crate::tactics::attacks_per_turn(&sim.game, concealed);
             sim.game.units.get_mut(concealed).unwrap().attacks_remaining = full_attacks;
             let city = add_city(&mut sim.game, rival, plot);
@@ -1202,7 +1201,7 @@ mod tests {
             assert!(known.units.last_seen(concealed).is_none());
             assert!(known.units.last_seen(watcher).is_none());
             assert_eq!(public.owner, rival);
-            assert_eq!(public.kind.as_str(), "warrior");
+            assert_eq!(public.kind, UnitKind::Warrior);
             assert_eq!(public.plot, plot);
             assert_eq!(public.hp, 72);
             assert!(!public.embarked);
@@ -1289,8 +1288,8 @@ mod tests {
             let actor = sim.game.active_player;
             let rival = PlayerId(1);
             let plot = PlotId(4);
-            let unit = add_unit(&mut sim.game, rival, plot, "warrior", 100);
-            let hidden = add_unit(&mut sim.game, rival, PlotId(5), "warrior", 100);
+            let unit = add_unit(&mut sim.game, rival, plot, UnitKind::Warrior, 100);
+            let hidden = add_unit(&mut sim.game, rival, PlotId(5), UnitKind::Warrior, 100);
             let player = sim.game.players.get_mut(actor).unwrap();
             player.met.clear();
             player.visible.insert(plot);
@@ -1331,11 +1330,11 @@ mod tests {
         Simulator { rules, game }
     }
 
-    fn add_unit(game: &mut Game, owner: PlayerId, plot: PlotId, kind: &str, hp: i32) -> UnitId {
+    fn add_unit(game: &mut Game, owner: PlayerId, plot: PlotId, kind: UnitKind, hp: i32) -> UnitId {
         let id = game.units.insert(Unit {
             owner,
             plot,
-            kind: kind.into(),
+            kind,
             hp,
             movement: MovementPoints::ONE,
             ..Default::default()
@@ -1401,7 +1400,7 @@ mod tests {
                 let origin = add_city(actor, PlotId(0));
                 let destination = add_city(rival, PlotId(5));
                 let alternate = add_city(actor, PlotId(11));
-                let trader = add_unit(&mut sim.game, actor, PlotId(0), "trader", 100);
+                let trader = add_unit(&mut sim.game, actor, PlotId(0), UnitKind::Trader, 100);
                 Self {
                     sim,
                     actor,
@@ -1458,7 +1457,7 @@ mod tests {
             let plot = f.sim.game.cities.get(f.destination).unwrap().plot;
             f.check(f.trader, order.clone(), false);
 
-            let watcher = add_unit(&mut f.sim.game, f.actor, PlotId(4), "warrior", 100);
+            let watcher = add_unit(&mut f.sim.game, f.actor, PlotId(4), UnitKind::Warrior, 100);
             refresh_visibility(&f.sim.rules, &mut f.sim.game);
             assert!(f.sim.player_view().unwrap().is_visible(plot));
             f.check(f.trader, order.clone(), true);
@@ -1553,10 +1552,10 @@ mod tests {
                     false,
                 );
             }
-            let foreign = add_unit(&mut f.sim.game, f.rival, PlotId(0), "trader", 100);
-            let warrior = add_unit(&mut f.sim.game, f.actor, PlotId(0), "warrior", 100);
-            let stranded = add_unit(&mut f.sim.game, f.actor, PlotId(1), "trader", 100);
-            let other = add_unit(&mut f.sim.game, f.actor, PlotId(0), "trader", 100);
+            let foreign = add_unit(&mut f.sim.game, f.rival, PlotId(0), UnitKind::Trader, 100);
+            let warrior = add_unit(&mut f.sim.game, f.actor, PlotId(0), UnitKind::Warrior, 100);
+            let stranded = add_unit(&mut f.sim.game, f.actor, PlotId(1), UnitKind::Trader, 100);
+            let other = add_unit(&mut f.sim.game, f.actor, PlotId(0), UnitKind::Trader, 100);
             f.sim
                 .game
                 .players
@@ -1650,7 +1649,7 @@ mod tests {
         }
     }
 
-    fn add_worker(sim: &mut Simulator, owner: PlayerId, plot: PlotId, kind: &str) -> UnitId {
+    fn add_worker(sim: &mut Simulator, owner: PlayerId, plot: PlotId, kind: UnitKind) -> UnitId {
         let id = add_unit(&mut sim.game, owner, plot, kind, 100);
         sim.game.units.get_mut(id).unwrap().charges = 2;
         id
@@ -1695,8 +1694,8 @@ mod tests {
             let woods = work_tile(&mut sim, feature_plot);
             woods.feature = Some(crate::model::Feature::Woods);
             woods.original_vegetation = crate::vegetation::initial(woods.feature);
-            let harvester = add_worker(&mut sim, actor, resource_plot, "builder");
-            let forester = add_worker(&mut sim, actor, feature_plot, "builder");
+            let harvester = add_worker(&mut sim, actor, resource_plot, UnitKind::Builder);
+            let forester = add_worker(&mut sim, actor, feature_plot, UnitKind::Builder);
             let city = add_beneficiary(&mut sim, actor, resource_plot);
 
             let harvest_tech = if authored {
@@ -1886,8 +1885,8 @@ mod tests {
         let rival = PlayerId(1);
         let work = PlotId(27);
         let enemy = PlotId(28);
-        let builder = add_worker(&mut sim, actor, work, "builder");
-        let warrior = add_unit(&mut sim.game, actor, enemy, "warrior", 100);
+        let builder = add_worker(&mut sim, actor, work, UnitKind::Builder);
+        let warrior = add_unit(&mut sim.game, actor, enemy, UnitKind::Warrior, 100);
         sim.game.units.get_mut(warrior).unwrap().movement = crate::MovementPoints::from_whole(2);
         let tile = work_tile(&mut sim, work);
         tile.improvement = Some(crate::model::Improvement {
@@ -1977,10 +1976,10 @@ mod tests {
             kind: ImprovementKind::Farm,
             pillaged: false,
         });
-        let raider = add_unit(&mut sim.game, actor, water, "privateer", 100);
+        let raider = add_unit(&mut sim.game, actor, water, UnitKind::Privateer, 100);
         sim.game.units.get_mut(raider).unwrap().movement = MovementPoints::from_whole(3);
-        let trader = add_unit(&mut sim.game, rival, water, "trader", 100);
-        let civilian = add_unit(&mut sim.game, rival, land, "builder", 100);
+        let trader = add_unit(&mut sim.game, rival, water, UnitKind::Trader, 100);
+        let civilian = add_unit(&mut sim.game, rival, land, UnitKind::Builder, 100);
         sim.game.systems.npc.villages.insert(land);
         let route = sim.game.trade_routes.insert(TradeRoute {
             owner: rival,
@@ -2039,11 +2038,11 @@ mod tests {
         let exit = PlotId(29);
         let army = PlotId(39);
         let formation_peer = PlotId(40);
-        let unit = add_unit(&mut sim.game, actor, origin, "giant_death_robot", 100);
-        let worker = add_worker(&mut sim, actor, origin, "military_engineer");
-        let pair = add_unit(&mut sim.game, actor, army, "warrior", 100);
-        let second = add_unit(&mut sim.game, actor, formation_peer, "warrior", 100);
-        let civilian = add_worker(&mut sim, actor, army, "builder");
+        let unit = add_unit(&mut sim.game, actor, origin, UnitKind::GiantDeathRobot, 100);
+        let worker = add_worker(&mut sim, actor, origin, UnitKind::MilitaryEngineer);
+        let pair = add_unit(&mut sim.game, actor, army, UnitKind::Warrior, 100);
+        let second = add_unit(&mut sim.game, actor, formation_peer, UnitKind::Warrior, 100);
+        let civilian = add_worker(&mut sim, actor, army, UnitKind::Builder);
         work_tile(&mut sim, origin);
         work_tile(&mut sim, mountain).terrain = Terrain::Mountain;
         work_tile(&mut sim, exit);
@@ -2155,9 +2154,9 @@ mod tests {
         let mut sim = unit_order_fixture();
         let actor = sim.game.active_player;
         let plot = PlotId(0);
-        let unit = add_unit(&mut sim.game, actor, plot, "warrior", 40);
-        let foreign = add_unit(&mut sim.game, PlayerId(1), plot, "warrior", 100);
-        let dead = add_unit(&mut sim.game, actor, plot, "warrior", 0);
+        let unit = add_unit(&mut sim.game, actor, plot, UnitKind::Warrior, 40);
+        let foreign = add_unit(&mut sim.game, PlayerId(1), plot, UnitKind::Warrior, 100);
+        let dead = add_unit(&mut sim.game, actor, plot, UnitKind::Warrior, 0);
         sim.game.systems.environment.speed_percent = crate::setup::GameSpeed::Quick.percent();
         for id in [foreign, dead] {
             sim.game.units.get_mut(id).unwrap().promotion_ready = true;
@@ -2206,7 +2205,7 @@ mod tests {
         let plot = PlotId(0);
         add_defensive_city(&mut sim.game, actor, plot);
         remember_work_plot(&mut sim, plot);
-        let unit = add_unit(&mut sim.game, actor, plot, "warrior", 100);
+        let unit = add_unit(&mut sim.game, actor, plot, UnitKind::Warrior, 100);
         let player = sim.game.players.get_mut(actor).unwrap();
         player.technologies.insert(TechnologyId::IronWorking);
         player.gold.set_cents(11_000);
@@ -2232,7 +2231,7 @@ mod tests {
         let command = Command::UpgradeUnit { unit };
         assert_upgrade_option(&sim, unit, true);
         let quote = sim.player_view().unwrap().upgrade_option(unit).unwrap();
-        assert_eq!(quote.target, "swordsman");
+        assert_eq!(quote.target, UnitKind::Swordsman);
         assert_eq!(quote.quote.gold, 11_000);
         assert_eq!(quote.quote.resource.unwrap().amount, 20);
 
@@ -2292,7 +2291,7 @@ mod tests {
         let (mut sim, actor, unit, plot) = upgrade_fixture();
         let rival = PlayerId(1);
         assert_ne!(actor, rival);
-        let foreign = add_unit(&mut sim.game, rival, plot, "warrior", 100);
+        let foreign = add_unit(&mut sim.game, rival, plot, UnitKind::Warrior, 100);
         assert_upgrade_option(&sim, foreign, false);
         assert_upgrade_option(&sim, UnitId(u32::MAX), false);
         sim.game.units.get_mut(unit).unwrap().promotion_ready = true;
@@ -2484,11 +2483,11 @@ mod tests {
         let city = add_defensive_city(&mut sim.game, actor, PlotId(27));
         let district = add_defensive_district(&mut sim.game, city, PlotId(39));
         let foreign_city = add_defensive_city(&mut sim.game, rival, PlotId(38));
-        let protected = add_unit(&mut sim.game, rival, PlotId(38), "warrior", 100);
-        let first = add_unit(&mut sim.game, rival, PlotId(40), "warrior", 100);
-        let second = add_unit(&mut sim.game, rival, PlotId(26), "slinger", 100);
-        let fogged = add_unit(&mut sim.game, rival, PlotId(29), "warrior", 100);
-        let concealed = add_unit(&mut sim.game, rival, PlotId(29), "warrior", 100);
+        let protected = add_unit(&mut sim.game, rival, PlotId(38), UnitKind::Warrior, 100);
+        let first = add_unit(&mut sim.game, rival, PlotId(40), UnitKind::Warrior, 100);
+        let second = add_unit(&mut sim.game, rival, PlotId(26), UnitKind::Slinger, 100);
+        let fogged = add_unit(&mut sim.game, rival, PlotId(29), UnitKind::Warrior, 100);
+        let concealed = add_unit(&mut sim.game, rival, PlotId(29), UnitKind::Warrior, 100);
         sim.game
             .units
             .get_mut(concealed)
@@ -2620,7 +2619,13 @@ mod tests {
                 promotions: [Promotion::GarrisonCommander, Promotion::Embrasure].into(),
                 ..crate::model::Governor::new(GovernorKind::Victor)
             });
-            let target = add_unit(&mut sim.game, rival, PlotId(40), "giant_death_robot", 100);
+            let target = add_unit(
+                &mut sim.game,
+                rival,
+                PlotId(40),
+                UnitKind::GiantDeathRobot,
+                100,
+            );
             refresh_visibility(&sim.rules, &mut sim.game);
 
             let city_shot = tactical(TacticalCommand::CityRangedAttack { city, target });
@@ -2693,11 +2698,11 @@ mod tests {
         let mut sim = local_tactics_fixture();
         let actor = sim.game.active_player;
         let rival = PlayerId(1);
-        let warrior = add_unit(&mut sim.game, actor, PlotId(27), "warrior", 100);
+        let warrior = add_unit(&mut sim.game, actor, PlotId(27), UnitKind::Warrior, 100);
         sim.game.units.get_mut(warrior).unwrap().attacks_remaining = 1;
-        let first = add_unit(&mut sim.game, rival, PlotId(28), "settler", 100);
-        let second = add_unit(&mut sim.game, rival, PlotId(26), "builder", 100);
-        let guard = add_unit(&mut sim.game, rival, PlotId(25), "warrior", 100);
+        let first = add_unit(&mut sim.game, rival, PlotId(28), UnitKind::Settler, 100);
+        let second = add_unit(&mut sim.game, rival, PlotId(26), UnitKind::Builder, 100);
+        let guard = add_unit(&mut sim.game, rival, PlotId(25), UnitKind::Warrior, 100);
         sim.game.units.get_mut(guard).unwrap().attacks_remaining = 1;
         crate::visibility::refresh_visibility(&sim.rules, &mut sim.game);
         let capture = |target| {
@@ -2779,15 +2784,15 @@ mod tests {
     fn borrowed_unit_orders_keep_primitive_order_and_availability() {
         let mut sim = unit_order_fixture();
         let actor = sim.game.active_player;
-        let warrior = add_unit(&mut sim.game, actor, PlotId(0), "warrior", 65);
+        let warrior = add_unit(&mut sim.game, actor, PlotId(0), UnitKind::Warrior, 65);
         let galley_plot = PlotId(1);
         *sim.game.board.get_mut(galley_plot).unwrap() = Plot {
             terrain: crate::model::Terrain::Coast,
             owner: Some(actor),
             ..Plot::default()
         };
-        let galley = add_unit(&mut sim.game, actor, galley_plot, "galley", 75);
-        let scout = add_unit(&mut sim.game, actor, PlotId(2), "scout", 100);
+        let galley = add_unit(&mut sim.game, actor, galley_plot, UnitKind::Galley, 75);
+        let scout = add_unit(&mut sim.game, actor, PlotId(2), UnitKind::Scout, 100);
         sim.game.units.get_mut(scout).unwrap().standing_order = StandingOrder::Sleep;
         sim.game.units.get_mut(scout).unwrap().movement = MovementPoints::ZERO;
         let view = sim.player_view().unwrap();
@@ -2844,9 +2849,9 @@ mod tests {
         let actor = sim.game.active_player;
         let rival = PlayerId(1);
         let plot = PlotId(0);
-        let trader = add_unit(&mut sim.game, actor, plot, "trader", 100);
-        let warrior = add_unit(&mut sim.game, actor, plot, "warrior", 100);
-        let foreign = add_unit(&mut sim.game, rival, plot, "warrior", 100);
+        let trader = add_unit(&mut sim.game, actor, plot, UnitKind::Trader, 100);
+        let warrior = add_unit(&mut sim.game, actor, plot, UnitKind::Warrior, 100);
+        let foreign = add_unit(&mut sim.game, rival, plot, UnitKind::Warrior, 100);
         sim.game.trade_routes.insert(crate::trade::TradeRoute {
             owner: actor,
             origin: CityId(0),
@@ -2896,8 +2901,8 @@ mod tests {
         let rival = PlayerId(1);
         let fogged = PlotId(0);
         let visible = PlotId(1);
-        let warrior = add_unit(&mut clear.game, actor, fogged, "warrior", 100);
-        let scout = add_unit(&mut clear.game, actor, visible, "scout", 100);
+        let warrior = add_unit(&mut clear.game, actor, fogged, UnitKind::Warrior, 100);
+        let scout = add_unit(&mut clear.game, actor, visible, UnitKind::Scout, 100);
         clear
             .game
             .players
@@ -2909,8 +2914,8 @@ mod tests {
             rules: Arc::clone(&clear.rules),
             game: clear.game.clone(),
         };
-        add_unit(&mut hidden.game, rival, visible, "spy", 100);
-        let fighter = add_unit(&mut hidden.game, rival, fogged, "fighter", 100);
+        add_unit(&mut hidden.game, rival, visible, UnitKind::Spy, 100);
+        let fighter = add_unit(&mut hidden.game, rival, fogged, UnitKind::Fighter, 100);
         hidden.game.systems.air.aircraft.insert(
             fighter,
             crate::air::Aircraft {

@@ -1,7 +1,7 @@
 use super::stock_kinds::KindMap;
 use super::{
     BuildingDef, DecisionRules, DistrictDef, ProjectDef, Requirements, Ruleset, UnitDef, WonderDef,
-    compiled_resources::CompiledResources, compiled_units::UnitTypeId,
+    compiled_resources::CompiledResources,
     compiled_wonders::WonderType,
 };
 use crate::{
@@ -231,7 +231,7 @@ impl<'r> CompiledConstruction<'r> {
 struct ResearchEligibility {
     technologies: ResearchMembership<TechnologyId>,
     civics: ResearchMembership<CivicId>,
-    units: OnceLock<Vec<UnitTypeId>>,
+    units: OnceLock<Vec<UnitKind>>,
     buildings: OnceLock<Vec<BuildingKind>>,
 }
 
@@ -256,7 +256,7 @@ pub(crate) struct ConstructionCatalog<'a, 'r> {
     rules: &'a DecisionRules<'r>,
     actor: Option<PlayerId>,
     research_eligibility: OnceCell<Arc<ResearchEligibility>>,
-    eligible_units: OnceCell<Vec<UnitTypeId>>,
+    eligible_units: OnceCell<Vec<UnitKind>>,
     eligible_buildings: OnceCell<Vec<BuildingKind>>,
     eligible_projects: OnceCell<Vec<ProjectKind>>,
 }
@@ -329,7 +329,7 @@ impl<'a, 'r> ConstructionCatalog<'a, 'r> {
         self.rules.construction.category_luxuries[category as usize]
     }
 
-    fn eligible_unit_ids(&self, player: &Player) -> &[UnitTypeId] {
+    fn eligible_unit_ids(&self, player: &Player) -> &[UnitKind] {
         self.eligible_units.get_or_init(|| {
             let unlocks = self.research_eligibility(player).units.get_or_init(|| {
                 let research = self.rules.construction.research_completions(player);
@@ -354,7 +354,7 @@ impl<'a, 'r> ConstructionCatalog<'a, 'r> {
     ) -> impl Iterator<Item = (UnitKind, &'r UnitDef)> {
         self.eligible_unit_ids(player).iter().map(|&id| {
             let unit = self.rules.units.get(id).expect("eligible installed unit");
-            (self.rules.units.kind(id), unit.definition)
+            (id, unit.definition)
         })
     }
 
@@ -533,7 +533,7 @@ impl<'a, 'r> ConstructionCatalog<'a, 'r> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::rules::{ResearchDef, compiled_units::UnitTypeNames};
+    use crate::rules::ResearchDef;
 
     #[test]
     fn grouped_unit_research_preserves_dense_order_and_live_resources() {
@@ -549,9 +549,9 @@ mod tests {
         rules
             .resources
             .insert(ResourceKind::Iron, Default::default());
-        for index in 0..130 {
+        for (index, &kind) in UnitKind::ALL.iter().take(130).enumerate() {
             rules.units.insert(
-                format!("unit_{index:03}"),
+                kind,
                 UnitDef {
                     requirements: Requirements {
                         technology: (index % 2 == 0).then_some(TechnologyId::Pottery),
@@ -563,7 +563,7 @@ mod tests {
                 },
             );
         }
-        let decision_rules = DecisionRules::new(&rules, UnitTypeNames::new(&rules));
+        let decision_rules = DecisionRules::new(&rules);
         let check = |player: &Player| {
             let content = ContentAccess::new(&rules, player);
             let expected: Vec<_> = rules
@@ -579,15 +579,15 @@ mod tests {
                                 .resource
                                 .is_none_or(|key| query::has_resource(player, key))
                         },
-                        || content.available(crate::civilization::ContentKind::Unit, key),
+                        || content.available(crate::civilization::ContentKind::Unit, *key),
                     )
                 })
-                .map(|(key, _)| key.as_str())
+                .map(|(kind, _)| kind)
                 .collect();
             let actual: Vec<_> = ConstructionCatalog::new(&decision_rules)
                 .for_actor(PlayerId(0))
                 .eligible_units(player)
-                .map(|(kind, _)| kind.as_str().to_owned())
+                .map(|(kind, _)| kind)
                 .collect();
             assert_eq!(actual, expected);
         };

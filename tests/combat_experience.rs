@@ -72,10 +72,10 @@ fn fixture_with_speed(
     g.diplomacy.relation_mut(PlayerId(0), PlayerId(1)).at_war = true;
     (r, g)
 }
-fn unit(g: &mut Game, owner: u32, kind: &str, plot: PlotId, hp: i32) -> UnitId {
+fn unit(g: &mut Game, owner: u32, kind: UnitKind, plot: PlotId, hp: i32) -> UnitId {
     let id = g.units.insert(Unit {
         owner: PlayerId(owner),
-        kind: kind.into(),
+        kind,
         plot,
         hp,
         movement: c6_sim::MovementPoints::from_whole(10),
@@ -122,7 +122,7 @@ fn encounter(opponent: PlayerKind, ranged: bool, initiated: bool, kill: bool) ->
 #[test]
 fn unit_experience_ceilings_use_fixed_point_strength_and_separate_effects() {
     let (r, mut g) = fixture(false, PlayerKind::Major);
-    let id = unit(&mut g, 0, "warrior", PlotId(0), 100);
+    let id = unit(&mut g, 0, UnitKind::Warrior, PlotId(0), 100);
     let u = g.units.get_mut(id).unwrap();
     u.training_experience_percent = 1;
     g.systems
@@ -175,10 +175,38 @@ fn unit_experience_ceilings_use_fixed_point_strength_and_separate_effects() {
 #[test]
 fn ordinary_unit_combat_experience_uses_the_selected_uninjured_strengths() {
     for (kind, mode, defender_kind, attacker_hp, defender_formation, expected) in [
-        ("warrior", AttackMode::Melee, "warrior", 75, 1, (4, 3)),
-        ("archer", AttackMode::Ranged, "swordsman", 100, 1, (4, 2)),
-        ("archer", AttackMode::Ranged, "warrior", 100, 2, (4, 2)),
-        ("catapult", AttackMode::Bombard, "swordsman", 100, 1, (3, 2)),
+        (
+            UnitKind::Warrior,
+            AttackMode::Melee,
+            UnitKind::Warrior,
+            75,
+            1,
+            (4, 3),
+        ),
+        (
+            UnitKind::Archer,
+            AttackMode::Ranged,
+            UnitKind::Swordsman,
+            100,
+            1,
+            (4, 2),
+        ),
+        (
+            UnitKind::Archer,
+            AttackMode::Ranged,
+            UnitKind::Warrior,
+            100,
+            2,
+            (4, 2),
+        ),
+        (
+            UnitKind::Catapult,
+            AttackMode::Bombard,
+            UnitKind::Swordsman,
+            100,
+            1,
+            (3, 2),
+        ),
     ] {
         let (r, mut g) = fixture(false, PlayerKind::Major);
         let from = PlotId(0);
@@ -228,8 +256,8 @@ fn ordinary_unit_combat_experience_uses_the_selected_uninjured_strengths() {
 #[test]
 fn city_center_experience_distinguishes_ranged_depletion_from_melee_capture() {
     for (kind, mode) in [
-        ("archer", AttackMode::Ranged),
-        ("catapult", AttackMode::Bombard),
+        (UnitKind::Archer, AttackMode::Ranged),
+        (UnitKind::Catapult, AttackMode::Bombard),
     ] {
         let (r, mut g) = fixture(false, PlayerKind::Major);
         let plot = PlotId(0);
@@ -238,7 +266,7 @@ fn city_center_experience_distinguishes_ranged_depletion_from_melee_capture() {
         g.cities.get_mut(city).unwrap().territory.insert(plot);
         let neighbors = g.board.neighbors(plot);
         let ranged = unit(&mut g, 0, kind, neighbors[0], 100);
-        let melee = unit(&mut g, 0, "warrior", neighbors[1], 100);
+        let melee = unit(&mut g, 0, UnitKind::Warrior, neighbors[1], 100);
         let mut sim = Simulator {
             rules: Arc::new(r),
             game: g,
@@ -290,7 +318,7 @@ fn free_city_attacks_scale_reduced_base_experience_and_city_strikes_award_two() 
         .buildings
         .install(c6_sim::model::BuildingKind::AncientWalls);
     let from = g.board.neighbors(plot)[0];
-    let attacker = unit(&mut g, 0, "archer", from, 100);
+    let attacker = unit(&mut g, 0, UnitKind::Archer, from, 100);
     let mut sim = Simulator {
         rules: Arc::new(r),
         game: g,
@@ -318,7 +346,7 @@ fn free_city_attacks_scale_reduced_base_experience_and_city_strikes_award_two() 
 fn first_promotion_boundary_distinguishes_barbarians_free_cities_and_major_players() {
     for caesar in [false, true] {
         let (r, mut g) = fixture(caesar, PlayerKind::Major);
-        let id = unit(&mut g, 0, "warrior", PlotId(0), 100);
+        let id = unit(&mut g, 0, UnitKind::Warrior, PlotId(0), 100);
         for (xp, level, room) in [(0, 0, 15), (14, 0, 1), (15, 0, 0), (0, 1, 45)] {
             g.units.get_mut(id).unwrap().experience = xp;
             g.systems.tactics.promotion_levels.insert(id, level);
@@ -394,8 +422,8 @@ fn combat_xp_pauses_at_a_pending_promotion_and_resumes_after_selection() {
         let (mut r, mut g) = fixture_with_speed(false, opponent, speed);
         let actor = PlayerId(0);
         let to = g.board.neighbors(PlotId(0))[0];
-        let attacker = unit(&mut g, 0, "archer", PlotId(0), 100);
-        let defender = unit(&mut g, 1, "musketman", to, 100);
+        let attacker = unit(&mut g, 0, UnitKind::Archer, PlotId(0), 100);
+        let defender = unit(&mut g, 1, UnitKind::Musketman, to, 100);
         g.units.get_mut(attacker).unwrap().experience = starting_xp;
         g.systems.tactics.promotion_levels.remove(&attacker);
         if free_credit {
@@ -473,14 +501,14 @@ fn ordinary_kills_and_retaliation_keep_the_actual_opposing_kind() {
             let a = unit(
                 &mut g,
                 owner,
-                "warrior",
+                UnitKind::Warrior,
                 PlotId(0),
                 if retaliation { 1 } else { 100 },
             );
             let b = unit(
                 &mut g,
                 other_owner,
-                "warrior",
+                UnitKind::Warrior,
                 to,
                 if retaliation { 100 } else { 1 },
             );
@@ -526,9 +554,9 @@ fn air_kills_and_fighter_interception_preserve_opponent_kind() {
     ] {
         let (r, mut g) = fixture(true, kind);
         city(&mut g, 0, 0);
-        let plane = unit(&mut g, 0, "bomber", PlotId(0), 100);
+        let plane = unit(&mut g, 0, UnitKind::Bomber, PlotId(0), 100);
         let target_plot = PlotId(3);
-        let victim = unit(&mut g, 1, "warrior", target_plot, 1);
+        let victim = unit(&mut g, 1, UnitKind::Warrior, target_plot, 1);
         air::reconcile(&r, &mut g);
         let c = AirCommand::Strike {
             unit: plane,
@@ -560,9 +588,9 @@ fn air_kills_and_fighter_interception_preserve_opponent_kind() {
         let (r, mut g) = fixture(true, kind);
         city(&mut g, 0, 0);
         city(&mut g, 1, 4);
-        let fighter = unit(&mut g, 0, "fighter", PlotId(0), 100);
-        let bomber = unit(&mut g, 1, "bomber", PlotId(4), 1);
-        let target = unit(&mut g, 0, "warrior", PlotId(3), 100);
+        let fighter = unit(&mut g, 0, UnitKind::Fighter, PlotId(0), 100);
+        let bomber = unit(&mut g, 1, UnitKind::Bomber, PlotId(4), 1);
+        let target = unit(&mut g, 0, UnitKind::Warrior, PlotId(3), 100);
         air::reconcile(&r, &mut g);
         let patrol = AirCommand::Patrol {
             unit: fighter,
@@ -601,13 +629,17 @@ fn defensive_air_xp_and_anti_air_xp_keep_the_opposing_kind() {
             let bomber = unit(
                 &mut g,
                 1,
-                if anti_air { "fighter" } else { "bomber" },
+                if anti_air {
+                    UnitKind::Fighter
+                } else {
+                    UnitKind::Bomber
+                },
                 PlotId(0),
                 if anti_air { 1 } else { 100 },
             );
-            let target = unit(&mut g, 0, "tank", PlotId(3), 100);
+            let target = unit(&mut g, 0, UnitKind::Tank, PlotId(3), 100);
             let recipient = if anti_air {
-                unit(&mut g, 0, "missile_cruiser", PlotId(4), 100)
+                unit(&mut g, 0, UnitKind::MissileCruiser, PlotId(4), 100)
             } else {
                 target
             };

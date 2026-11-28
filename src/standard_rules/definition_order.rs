@@ -1,6 +1,6 @@
 //! Definition order in ordinary Gathering Storm. Supplemental definitions follow in key order.
 use crate::model::BuildingKind;
-use crate::model::{DistrictKind, WonderKind};
+use crate::model::{DistrictKind, UnitKind, WonderKind};
 
 use crate::research::{
     ResearchKey,
@@ -8,10 +8,7 @@ use crate::research::{
     membership::{CivicId, TechnologyId},
 };
 
-use crate::{
-    model::Key,
-    rules::{DistrictDef, UnitCatalog, UnitDef, stock_kinds::KindMap},
-};
+use crate::rules::{DistrictDef, UnitCatalog, UnitDef, stock_kinds::KindMap};
 
 /// District entries in stock order, then any remaining districts in key order.
 pub(crate) fn district_entries(
@@ -32,39 +29,39 @@ pub(crate) fn building_entries(
         .chain(catalog.iter().filter(|(kind, _)| !BUILDINGS.contains(kind)))
 }
 
-pub(crate) fn unit_entries(catalog: &UnitCatalog) -> impl Iterator<Item = (&Key, &UnitDef)> {
-    ordered_entries(UNITS, |key| catalog.get_key_value(key), catalog.iter())
-}
-
-fn ordered_entries<'a, T: 'a>(
-    order: &'static [&'static str],
-    get: impl Fn(&str) -> Option<(&'a Key, &'a T)> + 'a,
-    entries: impl Iterator<Item = (&'a Key, &'a T)> + 'a,
-) -> impl Iterator<Item = (&'a Key, &'a T)> + 'a {
-    order
+pub(crate) fn unit_entries(catalog: &UnitCatalog) -> impl Iterator<Item = (UnitKind, &UnitDef)> {
+    UNITS
         .iter()
-        .filter_map(move |&key| get(key))
-        .chain(entries.filter(move |(key, _)| !order.contains(&key.as_str())))
+        .filter_map(move |&kind| catalog.get(kind).map(|definition| (kind, definition)))
+        .chain(catalog.iter().filter(|(kind, _)| !UNITS.contains(kind)))
 }
 
 #[rustfmt::skip]
-pub(crate) const UNITS: &[&str] = &[
-    "settler", "builder", "trader", "missionary", "apostle", "inquisitor", "guru", "warrior_monk",
-    "archaeologist", "great_general", "great_admiral", "great_engineer", "great_merchant", "great_prophet",
-    "great_scientist", "great_writer", "great_artist", "great_musician", "spy", "naturalist", "scout", "warrior",
-    "slinger", "barbarian_horseman", "barbarian_horse_archer", "war_cart", "galley", "viking_longship", "archer",
-    "spearman", "heavy_chariot", "battering_ram", "hoplite", "swordsman", "horseman", "saka_horse_archer",
-    "legion", "ngao_mbeba", "catapult", "siege_tower", "quadrireme", "maryannu_chariot_archer", "samurai",
-    "berserker", "knight", "varu", "mamluk", "crossbowman", "crouching_tiger", "military_engineer", "pikeman",
-    "musketman", "conquistador", "caravel", "bombard", "frigate", "privateer", "sea_dog", "field_cannon",
-    "cavalry", "cossack", "redcoat", "garde_imperiale", "medic", "ironclad", "rough_rider", "ranger",
-    "observation_balloon", "biplane", "infantry", "artillery", "battleship", "minas_geraes", "submarine",
-    "u_boat", "anti_tank_crew", "tank", "fighter", "p51_mustang", "bomber", "anti_air_gun", "machine_gun",
-    "aircraft_carrier", "destroyer", "helicopter", "nuclear_submarine", "mechanized_infantry", "rocket_artillery",
-    "mobile_sam", "jet_fighter", "jet_bomber", "missile_cruiser", "modern_at", "modern_armor", "man_at_arms",
-    "line_infantry", "trebuchet", "spec_ops", "drone", "pike_and_shot", "supply_convoy", "skirmisher", "courser",
-    "cuirassier", "giant_death_robot", "rock_band", "mountie", "black_army", "huszar", "warakaq",
-    "mandekalu_cavalry", "toa", "barbary_corsair", "bireme", "janissary", "carolean",
+pub(crate) const UNITS: &[UnitKind] = &[
+    UnitKind::Settler, UnitKind::Builder, UnitKind::Trader, UnitKind::Missionary, UnitKind::Apostle,
+    UnitKind::Inquisitor, UnitKind::Guru, UnitKind::WarriorMonk, UnitKind::Archaeologist, UnitKind::GreatGeneral,
+    UnitKind::GreatAdmiral, UnitKind::GreatEngineer, UnitKind::GreatMerchant, UnitKind::GreatProphet, UnitKind::GreatScientist,
+    UnitKind::GreatWriter, UnitKind::GreatArtist, UnitKind::GreatMusician, UnitKind::Spy, UnitKind::Naturalist,
+    UnitKind::Scout, UnitKind::Warrior, UnitKind::Slinger, UnitKind::BarbarianHorseman, UnitKind::BarbarianHorseArcher,
+    UnitKind::WarCart, UnitKind::Galley, UnitKind::VikingLongship, UnitKind::Archer, UnitKind::Spearman,
+    UnitKind::HeavyChariot, UnitKind::BatteringRam, UnitKind::Hoplite, UnitKind::Swordsman, UnitKind::Horseman,
+    UnitKind::SakaHorseArcher, UnitKind::Legion, UnitKind::NgaoMbeba, UnitKind::Catapult, UnitKind::SiegeTower,
+    UnitKind::Quadrireme, UnitKind::MaryannuChariotArcher, UnitKind::Samurai, UnitKind::Berserker, UnitKind::Knight,
+    UnitKind::Varu, UnitKind::Mamluk, UnitKind::Crossbowman, UnitKind::CrouchingTiger, UnitKind::MilitaryEngineer,
+    UnitKind::Pikeman, UnitKind::Musketman, UnitKind::Conquistador, UnitKind::Caravel, UnitKind::Bombard,
+    UnitKind::Frigate, UnitKind::Privateer, UnitKind::SeaDog, UnitKind::FieldCannon, UnitKind::Cavalry,
+    UnitKind::Cossack, UnitKind::Redcoat, UnitKind::GardeImperiale, UnitKind::Medic, UnitKind::Ironclad,
+    UnitKind::RoughRider, UnitKind::Ranger, UnitKind::ObservationBalloon, UnitKind::Biplane, UnitKind::Infantry,
+    UnitKind::Artillery, UnitKind::Battleship, UnitKind::MinasGeraes, UnitKind::Submarine, UnitKind::UBoat,
+    UnitKind::AntiTankCrew, UnitKind::Tank, UnitKind::Fighter, UnitKind::P51Mustang, UnitKind::Bomber,
+    UnitKind::AntiAirGun, UnitKind::MachineGun, UnitKind::AircraftCarrier, UnitKind::Destroyer, UnitKind::Helicopter,
+    UnitKind::NuclearSubmarine, UnitKind::MechanizedInfantry, UnitKind::RocketArtillery, UnitKind::MobileSam, UnitKind::JetFighter,
+    UnitKind::JetBomber, UnitKind::MissileCruiser, UnitKind::ModernAt, UnitKind::ModernArmor, UnitKind::ManAtArms,
+    UnitKind::LineInfantry, UnitKind::Trebuchet, UnitKind::SpecOps, UnitKind::Drone, UnitKind::PikeAndShot,
+    UnitKind::SupplyConvoy, UnitKind::Skirmisher, UnitKind::Courser, UnitKind::Cuirassier, UnitKind::GiantDeathRobot,
+    UnitKind::RockBand, UnitKind::Mountie, UnitKind::BlackArmy, UnitKind::Huszar, UnitKind::Warakaq,
+    UnitKind::MandekaluCavalry, UnitKind::Toa, UnitKind::BarbaryCorsair, UnitKind::Bireme, UnitKind::Janissary,
+    UnitKind::Carolean,
 ];
 
 #[rustfmt::skip]
@@ -168,16 +165,28 @@ mod tests {
 
     #[test]
     fn unit_quest_entries_keep_stock_rows_before_lexical_supplements() {
-        let units = ["warrior", "zzz_custom", "archer", "aaa_custom", "scout"]
-            .into_iter()
-            .map(|key| (key.to_owned(), UnitDef::default()))
-            .collect();
+        let units = [
+            UnitKind::Warrior,
+            UnitKind::WingedHussar,
+            UnitKind::Archer,
+            UnitKind::DeZevenProvincien,
+            UnitKind::Scout,
+        ]
+        .into_iter()
+        .map(|key| (key, UnitDef::default()))
+        .collect();
         let ordered = unit_entries(&units)
-            .map(|(key, _)| key.as_str())
+            .map(|(kind, _)| kind)
             .collect::<Vec<_>>();
         assert_eq!(
             ordered,
-            ["scout", "warrior", "archer", "aaa_custom", "zzz_custom"]
+            [
+                UnitKind::Scout,
+                UnitKind::Warrior,
+                UnitKind::Archer,
+                UnitKind::DeZevenProvincien,
+                UnitKind::WingedHussar
+            ]
         );
     }
 }

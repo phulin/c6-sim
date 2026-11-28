@@ -120,10 +120,10 @@ mod tests {
         game
     }
 
-    fn add_unit(game: &mut Game, owner: PlayerId, plot: PlotId, kind: &str, hp: i32) -> UnitId {
+    fn add_unit(game: &mut Game, owner: PlayerId, plot: PlotId, kind: UnitKind, hp: i32) -> UnitId {
         let id = game.units.insert(Unit {
             owner,
-            kind: kind.into(),
+            kind,
             plot,
             hp,
             ..Unit::default()
@@ -158,11 +158,11 @@ mod tests {
                 game.players.get_mut(owner).unwrap().free_city_slots.push(0);
             }
             let [first, middle, last] = FLOODPLAINS;
-            let settler = add_unit(&mut game, owner, middle, "settler", 100);
-            let escort = add_unit(&mut game, owner, middle, "warrior", 100);
-            let first_scout = add_unit(&mut game, visitor, first, "scout", 1);
-            let last_scout = add_unit(&mut game, visitor, last, "scout", 100);
-            let unrelated = add_unit(&mut game, visitor, PlotId(3), "warrior", 0);
+            let settler = add_unit(&mut game, owner, middle, UnitKind::Settler, 100);
+            let escort = add_unit(&mut game, owner, middle, UnitKind::Warrior, 100);
+            let first_scout = add_unit(&mut game, visitor, first, UnitKind::Scout, 1);
+            let last_scout = add_unit(&mut game, visitor, last, UnitKind::Scout, 100);
+            let unrelated = add_unit(&mut game, visitor, PlotId(3), UnitKind::Warrior, 0);
 
             schedule(&rules, &mut game, 2);
 
@@ -200,8 +200,8 @@ mod tests {
         game.players.get_mut(owner).unwrap().civilization =
             Some(PlayerCivilization::Major(CivilizationKind::Egypt));
         game.board.get_mut(egyptian_plot).unwrap().owner = Some(owner);
-        let builder = add_unit(&mut game, owner, unit_plot, "builder", 100);
-        let guard = add_unit(&mut game, owner, unit_plot, "warrior", 100);
+        let builder = add_unit(&mut game, owner, unit_plot, UnitKind::Builder, 100);
+        let guard = add_unit(&mut game, owner, unit_plot, UnitKind::Warrior, 100);
         let mut expected_rng = game.rng.clone();
         for _ in 0..4 {
             expected_rng.gameplay.native_below(100);

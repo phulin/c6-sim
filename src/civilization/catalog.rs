@@ -1,5 +1,6 @@
 //! Broad official identity catalog with bounded, public-documentation-based mechanics.
 //! Unmodeled traits are data, never substituted with an unrelated generic bonus.
+use crate::model::UnitKind;
 use crate::model::BuildingKind;
 use crate::model::DistrictKind;
 use crate::model::ImprovementKind;
@@ -28,9 +29,6 @@ fn y(food: i32, production: i32, gold: i32, science: i32, culture: i32, faith: i
         culture: culture * 100,
         faith: faith * 100,
     }
-}
-fn opt(s: &str) -> Option<String> {
-    (!s.is_empty()).then(|| s.to_owned())
 }
 fn req(technology: Option<TechnologyId>, civic: Option<CivicId>) -> Requirements {
     Requirements {
@@ -858,7 +856,7 @@ fn install_traits(r: &mut Ruleset) {
         (
             CivilizationKind::India,
             vec![UnitCharges {
-                unit: "missionary".into(),
+                unit: UnitKind::Missionary,
                 extra: 2,
             }],
         ),
@@ -938,7 +936,7 @@ fn install_traits(r: &mut Ruleset) {
         (
             LeaderKind::QinShiHuang,
             vec![UnitCharges {
-                unit: "builder".into(),
+                unit: UnitKind::Builder,
                 extra: 1,
             }],
         ),
@@ -1127,20 +1125,20 @@ fn install_traits(r: &mut Ruleset) {
 }
 fn unique(
     r: &mut Ruleset,
-    id: &str,
+    id: UnitKind,
     kind: ContentKind,
     civ: Option<CivilizationKind>,
     leader: Option<LeaderKind>,
-    base: &str,
+    base: Option<UnitKind>,
 ) {
     r.unique_content.items.insert(
-        id.into(),
+        id,
         UniqueContent {
             kind,
             constructible: true,
             civilization: civ,
             leader,
-            replaces: opt(base),
+            replaces: base,
         },
     );
 }
@@ -1161,21 +1159,21 @@ impl UniqueReadiness {
         }
     }
 }
-fn unique_readiness(id: &str) -> UniqueReadiness {
+fn unique_readiness(id: UnitKind) -> UniqueReadiness {
     match id {
-        "maryannu_chariot_archer" => UniqueReadiness::Set(StartMovementBonus {
+        UnitKind::MaryannuChariotArcher => UniqueReadiness::Set(StartMovementBonus {
             condition: crate::rules::StartMovementCondition::OpenTerrain,
             amount: 2,
         }),
-        "viking_longship" => UniqueReadiness::Set(StartMovementBonus {
+        UnitKind::VikingLongship => UniqueReadiness::Set(StartMovementBonus {
             condition: crate::rules::StartMovementCondition::CoastalWaters,
             amount: 1,
         }),
-        "war_cart" => UniqueReadiness::Set(StartMovementBonus {
+        UnitKind::WarCart => UniqueReadiness::Set(StartMovementBonus {
             condition: crate::rules::StartMovementCondition::OpenTerrain,
             amount: 1,
         }),
-        "berserker" => UniqueReadiness::Set(StartMovementBonus {
+        UnitKind::Berserker => UniqueReadiness::Set(StartMovementBonus {
             condition: crate::rules::StartMovementCondition::EnemyTerritory,
             amount: 2,
         }),
@@ -1189,11 +1187,11 @@ fn install_units(r: &mut Ruleset) {
     // id,name,civilization,leader,replacement/template,cost,moves,melee,ranged,range,tech,civic
     for (id, name, civ, leader, base, cost, moves, melee, ranged, range, tech, civic) in [
         (
-            "p51_mustang",
+            UnitKind::P51Mustang,
             "P-51 Mustang",
             Some(CivilizationKind::America),
             None,
-            "fighter",
+            UnitKind::Fighter,
             520,
             5,
             105,
@@ -1203,11 +1201,11 @@ fn install_units(r: &mut Ruleset) {
             None,
         ),
         (
-            "rough_rider",
+            UnitKind::RoughRider,
             "Rough Rider",
             None,
             Some(LeaderKind::RoughRiderTeddy),
-            "cuirassier",
+            UnitKind::Cuirassier,
             385,
             5,
             67,
@@ -1217,11 +1215,11 @@ fn install_units(r: &mut Ruleset) {
             None,
         ),
         (
-            "mamluk",
+            UnitKind::Mamluk,
             "Mamluk",
             Some(CivilizationKind::Arabia),
             None,
-            "knight",
+            UnitKind::Knight,
             180,
             4,
             50,
@@ -1231,11 +1229,11 @@ fn install_units(r: &mut Ruleset) {
             None,
         ),
         (
-            "digger",
+            UnitKind::Digger,
             "Digger",
             Some(CivilizationKind::Australia),
             None,
-            "infantry",
+            UnitKind::Infantry,
             430,
             2,
             78,
@@ -1245,11 +1243,11 @@ fn install_units(r: &mut Ruleset) {
             None,
         ),
         (
-            "eagle_warrior",
+            UnitKind::EagleWarrior,
             "Eagle Warrior",
             Some(CivilizationKind::Aztec),
             None,
-            "warrior",
+            UnitKind::Warrior,
             65,
             2,
             28,
@@ -1259,11 +1257,11 @@ fn install_units(r: &mut Ruleset) {
             None,
         ),
         (
-            "sabum_kibittum",
+            UnitKind::SabumKibittum,
             "Sabum Kibittum",
             Some(CivilizationKind::Babylon),
             None,
-            "warrior",
+            UnitKind::Warrior,
             35,
             3,
             17,
@@ -1273,11 +1271,11 @@ fn install_units(r: &mut Ruleset) {
             None,
         ),
         (
-            "minas_geraes",
+            UnitKind::MinasGeraes,
             "Minas Geraes",
             Some(CivilizationKind::Brazil),
             None,
-            "battleship",
+            UnitKind::Battleship,
             430,
             5,
             70,
@@ -1287,11 +1285,11 @@ fn install_units(r: &mut Ruleset) {
             Some(CivicId::Nationalism),
         ),
         (
-            "dromon",
+            UnitKind::Dromon,
             "Dromon",
             Some(CivilizationKind::Byzantium),
             None,
-            "quadrireme",
+            UnitKind::Quadrireme,
             120,
             3,
             20,
@@ -1301,11 +1299,11 @@ fn install_units(r: &mut Ruleset) {
             None,
         ),
         (
-            "tagma",
+            UnitKind::Tagma,
             "Tagma",
             None,
             Some(LeaderKind::BasilIi),
-            "knight",
+            UnitKind::Knight,
             220,
             4,
             50,
@@ -1315,11 +1313,11 @@ fn install_units(r: &mut Ruleset) {
             Some(CivicId::DivineRight),
         ),
         (
-            "mountie",
+            UnitKind::Mountie,
             "Mountie",
             Some(CivilizationKind::Canada),
             None,
-            "cavalry",
+            UnitKind::Cavalry,
             290,
             5,
             62,
@@ -1329,11 +1327,11 @@ fn install_units(r: &mut Ruleset) {
             Some(CivicId::Conservation),
         ),
         (
-            "crouching_tiger",
+            UnitKind::CrouchingTiger,
             "Crouching Tiger",
             Some(CivilizationKind::China),
             None,
-            "crossbowman",
+            UnitKind::Crossbowman,
             140,
             2,
             30,
@@ -1343,11 +1341,11 @@ fn install_units(r: &mut Ruleset) {
             None,
         ),
         (
-            "okihtcitaw",
+            UnitKind::Okihtcitaw,
             "Okihtcitaw",
             Some(CivilizationKind::Cree),
             None,
-            "scout",
+            UnitKind::Scout,
             40,
             3,
             20,
@@ -1357,11 +1355,11 @@ fn install_units(r: &mut Ruleset) {
             None,
         ),
         (
-            "maryannu_chariot_archer",
+            UnitKind::MaryannuChariotArcher,
             "Maryannu Chariot Archer",
             Some(CivilizationKind::Egypt),
             None,
-            "heavy_chariot",
+            UnitKind::HeavyChariot,
             90,
             2,
             25,
@@ -1371,11 +1369,11 @@ fn install_units(r: &mut Ruleset) {
             None,
         ),
         (
-            "sea_dog",
+            UnitKind::SeaDog,
             "Sea Dog",
             Some(CivilizationKind::England),
             None,
-            "privateer",
+            UnitKind::Privateer,
             280,
             4,
             40,
@@ -1385,11 +1383,11 @@ fn install_units(r: &mut Ruleset) {
             Some(CivicId::Mercantilism),
         ),
         (
-            "redcoat",
+            UnitKind::Redcoat,
             "Redcoat",
             None,
             Some(LeaderKind::Victoria),
-            "line_infantry",
+            UnitKind::LineInfantry,
             360,
             2,
             70,
@@ -1399,11 +1397,11 @@ fn install_units(r: &mut Ruleset) {
             None,
         ),
         (
-            "oromo_cavalry",
+            UnitKind::OromoCavalry,
             "Oromo Cavalry",
             Some(CivilizationKind::Ethiopia),
             None,
-            "courser",
+            UnitKind::Courser,
             200,
             5,
             46,
@@ -1413,11 +1411,11 @@ fn install_units(r: &mut Ruleset) {
             None,
         ),
         (
-            "garde_imperiale",
+            UnitKind::GardeImperiale,
             "Garde Imperiale",
             Some(CivilizationKind::France),
             None,
-            "line_infantry",
+            UnitKind::LineInfantry,
             360,
             2,
             70,
@@ -1427,11 +1425,11 @@ fn install_units(r: &mut Ruleset) {
             None,
         ),
         (
-            "gaesatae",
+            UnitKind::Gaesatae,
             "Gaesatae",
             Some(CivilizationKind::Gaul),
             None,
-            "warrior",
+            UnitKind::Warrior,
             60,
             2,
             20,
@@ -1441,11 +1439,11 @@ fn install_units(r: &mut Ruleset) {
             None,
         ),
         (
-            "khevsur",
+            UnitKind::Khevsur,
             "Khevsur",
             Some(CivilizationKind::Georgia),
             None,
-            "man_at_arms",
+            UnitKind::ManAtArms,
             160,
             2,
             48,
@@ -1455,11 +1453,11 @@ fn install_units(r: &mut Ruleset) {
             None,
         ),
         (
-            "u_boat",
+            UnitKind::UBoat,
             "U-Boat",
             Some(CivilizationKind::Germany),
             None,
-            "submarine",
+            UnitKind::Submarine,
             430,
             3,
             65,
@@ -1469,11 +1467,11 @@ fn install_units(r: &mut Ruleset) {
             None,
         ),
         (
-            "llanero",
+            UnitKind::Llanero,
             "Llanero",
             Some(CivilizationKind::GranColombia),
             None,
-            "cavalry",
+            UnitKind::Cavalry,
             330,
             5,
             62,
@@ -1483,11 +1481,11 @@ fn install_units(r: &mut Ruleset) {
             None,
         ),
         (
-            "hoplite",
+            UnitKind::Hoplite,
             "Hoplite",
             Some(CivilizationKind::Greece),
             None,
-            "spearman",
+            UnitKind::Spearman,
             65,
             2,
             28,
@@ -1497,11 +1495,11 @@ fn install_units(r: &mut Ruleset) {
             None,
         ),
         (
-            "black_army",
+            UnitKind::BlackArmy,
             "Black Army",
             None,
             Some(LeaderKind::MatthiasCorvinus),
-            "courser",
+            UnitKind::Courser,
             205,
             5,
             49,
@@ -1511,11 +1509,11 @@ fn install_units(r: &mut Ruleset) {
             None,
         ),
         (
-            "huszar",
+            UnitKind::Huszar,
             "Huszar",
             Some(CivilizationKind::Hungary),
             None,
-            "cavalry",
+            UnitKind::Cavalry,
             335,
             5,
             65,
@@ -1525,11 +1523,11 @@ fn install_units(r: &mut Ruleset) {
             None,
         ),
         (
-            "warakaq",
+            UnitKind::Warakaq,
             "Warak'aq",
             Some(CivilizationKind::Inca),
             None,
-            "skirmisher",
+            UnitKind::Skirmisher,
             165,
             3,
             20,
@@ -1539,11 +1537,11 @@ fn install_units(r: &mut Ruleset) {
             None,
         ),
         (
-            "varu",
+            UnitKind::Varu,
             "Varu",
             Some(CivilizationKind::India),
             None,
-            "horseman",
+            UnitKind::Horseman,
             120,
             2,
             40,
@@ -1553,11 +1551,11 @@ fn install_units(r: &mut Ruleset) {
             None,
         ),
         (
-            "jong",
+            UnitKind::Jong,
             "Jong",
             Some(CivilizationKind::Indonesia),
             None,
-            "frigate",
+            UnitKind::Frigate,
             300,
             5,
             45,
@@ -1567,11 +1565,11 @@ fn install_units(r: &mut Ruleset) {
             Some(CivicId::Mercenaries),
         ),
         (
-            "samurai",
+            UnitKind::Samurai,
             "Samurai",
             Some(CivilizationKind::Japan),
             None,
-            "man_at_arms",
+            UnitKind::ManAtArms,
             160,
             2,
             48,
@@ -1581,11 +1579,11 @@ fn install_units(r: &mut Ruleset) {
             Some(CivicId::Feudalism),
         ),
         (
-            "domrey",
+            UnitKind::Domrey,
             "Domrey",
             Some(CivilizationKind::Khmer),
             None,
-            "trebuchet",
+            UnitKind::Trebuchet,
             200,
             2,
             40,
@@ -1595,11 +1593,11 @@ fn install_units(r: &mut Ruleset) {
             None,
         ),
         (
-            "ngao_mbeba",
+            UnitKind::NgaoMbeba,
             "Ngao Mbeba",
             Some(CivilizationKind::Kongo),
             None,
-            "swordsman",
+            UnitKind::Swordsman,
             110,
             2,
             38,
@@ -1609,11 +1607,11 @@ fn install_units(r: &mut Ruleset) {
             None,
         ),
         (
-            "hwacha",
+            UnitKind::Hwacha,
             "Hwacha",
             Some(CivilizationKind::Korea),
             None,
-            "field_cannon",
+            UnitKind::FieldCannon,
             250,
             2,
             45,
@@ -1623,11 +1621,11 @@ fn install_units(r: &mut Ruleset) {
             None,
         ),
         (
-            "hetairoi",
+            UnitKind::Hetairoi,
             "Hetairoi",
             None,
             Some(LeaderKind::Alexander),
-            "horseman",
+            UnitKind::Horseman,
             100,
             4,
             36,
@@ -1637,11 +1635,11 @@ fn install_units(r: &mut Ruleset) {
             None,
         ),
         (
-            "hypaspist",
+            UnitKind::Hypaspist,
             "Hypaspist",
             Some(CivilizationKind::Macedon),
             None,
-            "swordsman",
+            UnitKind::Swordsman,
             100,
             2,
             38,
@@ -1651,11 +1649,11 @@ fn install_units(r: &mut Ruleset) {
             None,
         ),
         (
-            "mandekalu_cavalry",
+            UnitKind::MandekaluCavalry,
             "Mandekalu Cavalry",
             Some(CivilizationKind::Mali),
             None,
-            "knight",
+            UnitKind::Knight,
             220,
             4,
             55,
@@ -1665,11 +1663,11 @@ fn install_units(r: &mut Ruleset) {
             None,
         ),
         (
-            "toa",
+            UnitKind::Toa,
             "Toa",
             Some(CivilizationKind::Maori),
             None,
-            "swordsman",
+            UnitKind::Swordsman,
             120,
             2,
             38,
@@ -1679,11 +1677,11 @@ fn install_units(r: &mut Ruleset) {
             None,
         ),
         (
-            "malon_raider",
+            UnitKind::MalonRaider,
             "Malon Raider",
             Some(CivilizationKind::Mapuche),
             None,
-            "cavalry",
+            UnitKind::Cavalry,
             250,
             4,
             55,
@@ -1693,11 +1691,11 @@ fn install_units(r: &mut Ruleset) {
             None,
         ),
         (
-            "hulche",
+            UnitKind::Hulche,
             "Hul'che",
             Some(CivilizationKind::Maya),
             None,
-            "archer",
+            UnitKind::Archer,
             60,
             2,
             15,
@@ -1707,11 +1705,11 @@ fn install_units(r: &mut Ruleset) {
             None,
         ),
         (
-            "keshig",
+            UnitKind::Keshig,
             "Keshig",
             Some(CivilizationKind::Mongolia),
             None,
-            "crossbowman",
+            UnitKind::Crossbowman,
             180,
             4,
             30,
@@ -1721,11 +1719,11 @@ fn install_units(r: &mut Ruleset) {
             None,
         ),
         (
-            "de_zeven_provincien",
+            UnitKind::DeZevenProvincien,
             "De Zeven Provincien",
             Some(CivilizationKind::Netherlands),
             None,
-            "frigate",
+            UnitKind::Frigate,
             280,
             4,
             50,
@@ -1735,11 +1733,11 @@ fn install_units(r: &mut Ruleset) {
             None,
         ),
         (
-            "berserker",
+            UnitKind::Berserker,
             "Berserker",
             Some(CivilizationKind::Norway),
             None,
-            "man_at_arms",
+            UnitKind::ManAtArms,
             160,
             2,
             48,
@@ -1749,11 +1747,11 @@ fn install_units(r: &mut Ruleset) {
             None,
         ),
         (
-            "viking_longship",
+            UnitKind::VikingLongship,
             "Viking Longship",
             None,
             Some(LeaderKind::HaraldHardrada),
-            "galley",
+            UnitKind::Galley,
             65,
             3,
             35,
@@ -1763,11 +1761,11 @@ fn install_units(r: &mut Ruleset) {
             None,
         ),
         (
-            "pitati_archer",
+            UnitKind::PitatiArcher,
             "Pitati Archer",
             Some(CivilizationKind::Nubia),
             None,
-            "archer",
+            UnitKind::Archer,
             70,
             3,
             17,
@@ -1777,11 +1775,11 @@ fn install_units(r: &mut Ruleset) {
             None,
         ),
         (
-            "janissary",
+            UnitKind::Janissary,
             "Janissary",
             None,
             Some(LeaderKind::Suleiman),
-            "musketman",
+            UnitKind::Musketman,
             120,
             2,
             60,
@@ -1791,11 +1789,11 @@ fn install_units(r: &mut Ruleset) {
             None,
         ),
         (
-            "barbary_corsair",
+            UnitKind::BarbaryCorsair,
             "Barbary Corsair",
             Some(CivilizationKind::Ottoman),
             None,
-            "privateer",
+            UnitKind::Privateer,
             240,
             4,
             40,
@@ -1805,11 +1803,11 @@ fn install_units(r: &mut Ruleset) {
             Some(CivicId::MedievalFaires),
         ),
         (
-            "immortal",
+            UnitKind::Immortal,
             "Immortal",
             Some(CivilizationKind::Persia),
             None,
-            "swordsman",
+            UnitKind::Swordsman,
             100,
             2,
             35,
@@ -1819,11 +1817,11 @@ fn install_units(r: &mut Ruleset) {
             None,
         ),
         (
-            "bireme",
+            UnitKind::Bireme,
             "Bireme",
             Some(CivilizationKind::Phoenicia),
             None,
-            "galley",
+            UnitKind::Galley,
             65,
             4,
             35,
@@ -1833,11 +1831,11 @@ fn install_units(r: &mut Ruleset) {
             None,
         ),
         (
-            "winged_hussar",
+            UnitKind::WingedHussar,
             "Winged Hussar",
             Some(CivilizationKind::Poland),
             None,
-            "cuirassier",
+            UnitKind::Cuirassier,
             330,
             4,
             64,
@@ -1847,11 +1845,11 @@ fn install_units(r: &mut Ruleset) {
             Some(CivicId::Mercantilism),
         ),
         (
-            "nau",
+            UnitKind::Nau,
             "Nau",
             Some(CivilizationKind::Portugal),
             None,
-            "caravel",
+            UnitKind::Caravel,
             240,
             4,
             55,
@@ -1861,11 +1859,11 @@ fn install_units(r: &mut Ruleset) {
             None,
         ),
         (
-            "legion",
+            UnitKind::Legion,
             "Legion",
             Some(CivilizationKind::Rome),
             None,
-            "swordsman",
+            UnitKind::Swordsman,
             110,
             2,
             40,
@@ -1875,11 +1873,11 @@ fn install_units(r: &mut Ruleset) {
             None,
         ),
         (
-            "cossack",
+            UnitKind::Cossack,
             "Cossack",
             Some(CivilizationKind::Russia),
             None,
-            "cavalry",
+            UnitKind::Cavalry,
             340,
             5,
             67,
@@ -1889,11 +1887,11 @@ fn install_units(r: &mut Ruleset) {
             None,
         ),
         (
-            "highlander",
+            UnitKind::Highlander,
             "Highlander",
             Some(CivilizationKind::Scotland),
             None,
-            "ranger",
+            UnitKind::Ranger,
             380,
             3,
             50,
@@ -1903,11 +1901,11 @@ fn install_units(r: &mut Ruleset) {
             None,
         ),
         (
-            "saka_horse_archer",
+            UnitKind::SakaHorseArcher,
             "Saka Horse Archer",
             Some(CivilizationKind::Scythia),
             None,
-            "archer",
+            UnitKind::Archer,
             100,
             4,
             20,
@@ -1917,11 +1915,11 @@ fn install_units(r: &mut Ruleset) {
             None,
         ),
         (
-            "conquistador",
+            UnitKind::Conquistador,
             "Conquistador",
             Some(CivilizationKind::Spain),
             None,
-            "musketman",
+            UnitKind::Musketman,
             250,
             2,
             58,
@@ -1931,11 +1929,11 @@ fn install_units(r: &mut Ruleset) {
             None,
         ),
         (
-            "war_cart",
+            UnitKind::WarCart,
             "War-Cart",
             Some(CivilizationKind::Sumeria),
             None,
-            "heavy_chariot",
+            UnitKind::HeavyChariot,
             55,
             3,
             30,
@@ -1945,11 +1943,11 @@ fn install_units(r: &mut Ruleset) {
             None,
         ),
         (
-            "carolean",
+            UnitKind::Carolean,
             "Carolean",
             Some(CivilizationKind::Sweden),
             None,
-            "pike_and_shot",
+            UnitKind::PikeAndShot,
             250,
             3,
             55,
@@ -1959,11 +1957,11 @@ fn install_units(r: &mut Ruleset) {
             None,
         ),
         (
-            "voi_chien",
+            UnitKind::VoiChien,
             "Voi Chien",
             Some(CivilizationKind::Vietnam),
             None,
-            "crossbowman",
+            UnitKind::Crossbowman,
             200,
             3,
             35,
@@ -1973,11 +1971,11 @@ fn install_units(r: &mut Ruleset) {
             None,
         ),
         (
-            "impi",
+            UnitKind::Impi,
             "Impi",
             Some(CivilizationKind::Zulu),
             None,
-            "pikeman",
+            UnitKind::Pikeman,
             125,
             2,
             45,
@@ -1998,26 +1996,26 @@ fn install_units(r: &mut Ruleset) {
         d.obsolete_technology = None;
         d.obsolete_civic = None;
         d.name = name.into();
-        d.knockback = id == "winged_hussar";
+        d.knockback = id == UnitKind::WingedHussar;
         d.cost = cost * 100;
         d.gold_cost = cost * 400;
         d.movement = moves;
         d.start_movement_bonus = unique_readiness(id).resolve();
         d.melee = melee;
-        d.naval_prize_capture = id == "sea_dog";
+        d.naval_prize_capture = id == UnitKind::SeaDog;
         d.ranged = ranged;
         d.range = range;
         d.charges = match id {
-            "legion" | "toa" => 1,
-            "nau" | "mountie" => 2,
+            UnitKind::Legion | UnitKind::Toa => 1,
+            UnitKind::Nau | UnitKind::Mountie => 2,
             _ => d.charges,
         };
-        if matches!(id, "legion" | "toa" | "nau") {
+        if matches!(id, UnitKind::Legion | UnitKind::Toa | UnitKind::Nau) {
             d.can_remove_improvements = true;
             d.worker = crate::rules::WorkerCapabilities {
                 remove_improvements: true,
                 repair: true,
-                clear_features: if id == "nau" {
+                clear_features: if id == UnitKind::Nau {
                     Vec::new()
                 } else {
                     vec![
@@ -2030,26 +2028,26 @@ fn install_units(r: &mut Ruleset) {
                 survives_last_charge: true,
             };
         }
-        if id == "sabum_kibittum" {
+        if id == UnitKind::SabumKibittum {
             d.sight = 3;
         }
-        if id == "mountie" {
+        if id == UnitKind::Mountie {
             d.can_create_national_park = true;
         }
         let inherited_resource = d.requirements.resource.clone();
         d.requirements = req(tech, civic);
         d.requirements.resource = inherited_resource;
         match id {
-            "rough_rider" | "keshig" => d.requirements.resource = Some(ResourceKind::Horses),
-            "digger"
-            | "varu"
-            | "toa"
-            | "saka_horse_archer"
-            | "mountie"
-            | "war_cart"
-            | "maryannu_chariot_archer"
-            | "malon_raider"
-            | "u_boat" => d.requirements.resource = None,
+            UnitKind::RoughRider | UnitKind::Keshig => d.requirements.resource = Some(ResourceKind::Horses),
+            UnitKind::Digger
+            | UnitKind::Varu
+            | UnitKind::Toa
+            | UnitKind::SakaHorseArcher
+            | UnitKind::Mountie
+            | UnitKind::WarCart
+            | UnitKind::MaryannuChariotArcher
+            | UnitKind::MalonRaider
+            | UnitKind::UBoat => d.requirements.resource = None,
             _ => {}
         }
         d.era = tech
@@ -2062,40 +2060,40 @@ fn install_units(r: &mut Ruleset) {
             d.ranged = 0;
         }
         d.attack_modes = crate::rules::ordinary_attack_modes(d.class, d.melee, d.ranged, d.bombard);
-        if id == "immortal" {
+        if id == UnitKind::Immortal {
             d.attack_modes.push(crate::rules::AttackMode::Melee);
         }
         let replacement = if matches!(
             id,
-            "sabum_kibittum"
-                | "keshig"
-                | "mountie"
-                | "crouching_tiger"
-                | "maryannu_chariot_archer"
-                | "varu"
-                | "malon_raider"
-                | "war_cart"
-                | "saka_horse_archer"
+            UnitKind::SabumKibittum
+                | UnitKind::Keshig
+                | UnitKind::Mountie
+                | UnitKind::CrouchingTiger
+                | UnitKind::MaryannuChariotArcher
+                | UnitKind::Varu
+                | UnitKind::MalonRaider
+                | UnitKind::WarCart
+                | UnitKind::SakaHorseArcher
         ) {
-            ""
+            None
         } else {
-            base
+            Some(base)
         };
         // Some official unique units use a different promotion class than their
         // nearest generic template. Keep those combat classes explicit.
         match id {
-            "hetairoi" => {
+            UnitKind::Hetairoi => {
                 d.class = UnitClass::HeavyCavalry;
                 d.requirements.resource = Some(ResourceKind::Horses);
             }
-            "maryannu_chariot_archer" | "saka_horse_archer" | "keshig" => {
+            UnitKind::MaryannuChariotArcher | UnitKind::SakaHorseArcher | UnitKind::Keshig => {
                 d.class = UnitClass::Ranged
             }
-            "war_cart" => d.class = UnitClass::HeavyCavalry,
+            UnitKind::WarCart => d.class = UnitClass::HeavyCavalry,
             _ => {}
         }
         d.support_aura = None;
-        d.support_modifier = (id == "tagma").then(|| Rule {
+        d.support_modifier = (id == UnitKind::Tagma).then(|| Rule {
             recipient: RecipientKind::Unit,
             conditions: vec![
                 RecipientCondition::SameOwner,
@@ -2109,18 +2107,18 @@ fn install_units(r: &mut Ruleset) {
             ],
         });
         d.religious_support_strength =
-            (id == "conquistador").then_some(crate::rules::ReligiousSupportStrength {
+            (id == UnitKind::Conquistador).then_some(crate::rules::ReligiousSupportStrength {
                 range: 1,
                 strength: 10,
             });
-        d.converts_captured_city = id == "conquistador";
-        d.free_disembark = id == "redcoat";
-        d.move_and_fire = id == "domrey";
-        d.exerts_zone_of_control = id == "domrey";
-        d.cavalry_training = id == "keshig";
-        d.escort_mobility = matches!(id, "keshig" | "jong");
-        d.escort_strength = if id == "jong" { 5 } else { 0 };
-        r.units.insert(id.into(), d);
+        d.converts_captured_city = id == UnitKind::Conquistador;
+        d.free_disembark = id == UnitKind::Redcoat;
+        d.move_and_fire = id == UnitKind::Domrey;
+        d.exerts_zone_of_control = id == UnitKind::Domrey;
+        d.cavalry_training = id == UnitKind::Keshig;
+        d.escort_mobility = matches!(id, UnitKind::Keshig | UnitKind::Jong);
+        d.escort_strength = if id == UnitKind::Jong { 5 } else { 0 };
+        r.units.insert(id, d);
         unique(r, id, ContentKind::Unit, civ, leader, replacement);
         let owner_gap = "Unique unit base statistics and availability are modeled; special promotions, triggered abilities, exact resource costs and upgrade exceptions are unsupported";
         if let Some(civ) = civ {
@@ -3120,7 +3118,7 @@ fn install_infrastructure(r: &mut Ruleset) {
 /// train/build actions as a side effect of completing the identity roster.
 fn install_generated_content(r: &mut Ruleset) {
     r.units.insert(
-        "comandante_general".into(),
+        UnitKind::ComandanteGeneral,
         UnitDef {
             worker: Default::default(),
             name: "Comandante General".into(),
@@ -3133,16 +3131,16 @@ fn install_generated_content(r: &mut Ruleset) {
     );
     unique(
         r,
-        "comandante_general",
+        UnitKind::ComandanteGeneral,
         ContentKind::Unit,
         Some(CivilizationKind::GranColombia),
         None,
-        "",
+        None,
     );
-    r.units.get_mut("comandante_general").unwrap().acquisition = UnitAcquisition::GrantedOnly;
+    r.units.get_mut(UnitKind::ComandanteGeneral).unwrap().acquisition = UnitAcquisition::GrantedOnly;
     r.unique_content
         .items
-        .get_mut("comandante_general")
+        .get_mut(UnitKind::ComandanteGeneral)
         .unwrap()
         .constructible = false;
     for (id, name, civ, tech, civic) in [

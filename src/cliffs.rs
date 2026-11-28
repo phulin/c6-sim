@@ -33,7 +33,7 @@ pub(crate) fn physical_shoreline(board: &Board, a: PlotId, b: PlotId) -> bool {
 
 /// Personal capability: escort formations do not transfer cliff scaling.
 pub fn can_scale(rules: &Ruleset, unit: &Unit) -> bool {
-    rules.units.get(unit.kind.as_str()).is_some_and(|d| {
+    rules.units.get(unit.kind).is_some_and(|d| {
         d.class == UnitClass::GiantDeathRobot
             || crate::tactics::PROMOTIONS
                 .iter()
@@ -124,7 +124,7 @@ pub(crate) fn blocked_for(rules: &Ruleset, game: &Game, u: &Unit, to: PlotId) ->
 pub(crate) fn land_shore_checks(rules: &Ruleset, unit: &Unit) -> bool {
     rules
         .units
-        .get(unit.kind.as_str())
+        .get(unit.kind)
         .is_some_and(|d| d.domain == Domain::Land)
         && !can_scale(rules, unit)
 }
@@ -285,7 +285,7 @@ mod tests {
             }
             let warrior = Unit {
                 owner: actor,
-                kind: "warrior".into(),
+                kind: UnitKind::Warrior,
                 plot: from,
                 embarked: from_sea,
                 ..Default::default()

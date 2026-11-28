@@ -1,6 +1,7 @@
 use super::*;
 #[cfg(test)]
 use crate::research::{membership::CivicId, membership::TechnologyId};
+use crate::model::UnitKind;
 use crate::{
     civilization::{ContentKind, replacement_for},
     environment::{CarbonUsage, record_carbon_payment, record_carbon_use},
@@ -19,8 +20,8 @@ pub fn district_operational(district: &District) -> bool {
     district_completed(district) && !district.pillaged
 }
 
-pub(crate) fn is_stock_janissary(_rules: &Ruleset, kind: &str) -> bool {
-    kind == "janissary"
+pub(crate) fn is_stock_janissary(_rules: &Ruleset, kind: UnitKind) -> bool {
+    kind == UnitKind::Janissary
 }
 
 pub(crate) fn charge_janissary_population(rules: &Ruleset, game: &mut Game, city: CityId) {
@@ -136,7 +137,6 @@ fn plan_from_source(
     catalog: Option<&ConstructionCatalog<'_, '_>>,
 ) -> Result<SelectionPlan, String> {
     let c = game.cities.get(city).ok_or("unknown production city")?;
-    item.bind_unit_kind(&game.units);
     let from_queue = queue_entry.is_some();
     if c.production.as_ref() == Some(&item) {
         return Err("production already selected".into());
@@ -332,7 +332,7 @@ fn live_payment(
                 CityResourceTerms, has_formation_discount_building, has_ikanda_formation_discount,
             };
             use crate::rules::Domain;
-            let def = rules.units.get(order.as_str())?;
+            let def = rules.units.get(order.kind)?;
             let has_facility = order.formation != UnitFormation::Single
                 && has_formation_discount_building(rules, game, city, def.domain);
             let terms = CityResourceTerms {
@@ -1236,13 +1236,13 @@ fn update_unit_progress(
         .investment(previous)
         .ok_or("selected production has no investment")?;
     let old_work = account.invested;
-    let Some(next) = migration_target(rules, player, order.as_str()) else {
+    let Some(next) = migration_target(rules, player, order.kind) else {
         retire_active(rules, game, city);
         game.cities.get_mut(city).unwrap().production_bank.overflow = ProductionWork::ZERO;
         super::advance_queue(rules, game, city);
         return Ok(Some(0));
     };
-    let kind = game.units.kind_for_key(next);
+    let kind = next;
     let next_order = UnitOrder::new(kind.clone(), order.formation);
     let single = Production::Unit(UnitOrder::new(kind, UnitFormation::Single));
     if crate::query::construction::selection_payment(rules, game, city, &single, true, None)
@@ -1314,11 +1314,11 @@ fn successor_work(
 
 /// Try the deepest consecutively researched owner-resolved successor. Trainability
 /// and full rank admission are checked only after selecting the destination.
-fn migration_target<'r>(rules: &'r Ruleset, player: &Player, source: &str) -> Option<&'r str> {
+fn migration_target(rules: &Ruleset, player: &Player, source: UnitKind) -> Option<UnitKind> {
     let mut current = rules.units.get(source)?;
     let mut visited = BTreeSet::new();
     let mut candidate = None;
-    while let Some(base) = current.upgrades_to.as_deref() {
+    while let Some(base) = current.upgrades_to {
         let next = replacement_for(rules, player, ContentKind::Unit, base);
         if next == source || !visited.insert(next) {
             return None;
@@ -1366,7 +1366,7 @@ pub fn validate_state(rules: &Ruleset, game: &Game) -> Result<(), String> {
                 return Err("invalid production fuel receipt payer".into());
             }
             let known = match &entry.item {
-                Production::Unit(k) => rules.units.get(k.as_str()).is_some_and(|d| {
+                Production::Unit(k) => rules.units.get(k.kind).is_some_and(|d| {
                     k.formation == crate::model::UnitFormation::Single
                         || crate::formation_production::eligible(d)
                 }),
@@ -1478,7 +1478,7 @@ mod tests {
             owner: actor,
             ..Default::default()
         });
-        let item = Production::Unit("builder".into());
+        let item = Production::Unit(UnitKind::Builder.into());
         let cost = crate::query::production_cost_in_city(&rules, &game, city, &item).unwrap();
         let c = game.cities.get_mut(city).unwrap();
         c.production = Some(item.clone());

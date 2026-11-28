@@ -1,4 +1,6 @@
 use super::assign_citizens;
+#[cfg(test)]
+use crate::model::UnitKind;
 use crate::{
     ids::{CityId, PlayerId, PlotId},
     model::{CitizenFocus, City, Game, Production},
@@ -452,7 +454,7 @@ mod tests {
         let trader = game.units.insert(Unit {
             owner: PlayerId(1),
             plot: origin_plot,
-            kind: "trader".into(),
+            kind: UnitKind::Trader,
             hp: 100,
             ..Unit::default()
         });

@@ -1,6 +1,7 @@
 use c6_sim::model::ImprovementKind;
 use c6_sim::model::PolicyKind;
 use c6_sim::research::{ResearchKey, membership::CivicId, membership::TechnologyId};
+use c6_sim::model::UnitKind;
 #[path = "support/policy_configuration.rs"]
 mod configuration_fixture;
 #[path = "support/upgrade_replacement.rs"]
@@ -54,13 +55,13 @@ fn fixture() -> Simulator {
         game,
     }
 }
-fn add(s: &mut Simulator, kind: &str) -> UnitId {
+fn add(s: &mut Simulator, kind: UnitKind) -> UnitId {
     add_at(s, A, kind, PlotId(0))
 }
-fn add_at(s: &mut Simulator, owner: PlayerId, kind: &str, plot: PlotId) -> UnitId {
+fn add_at(s: &mut Simulator, owner: PlayerId, kind: UnitKind, plot: PlotId) -> UnitId {
     let id = s.game.units.insert(Unit {
         owner,
-        kind: kind.into(),
+        kind,
         plot,
         hp: 100,
         movement: Mp::ZERO,
@@ -116,9 +117,9 @@ fn no_step(s: &mut Simulator, id: UnitId, to: PlotId) {
 #[test]
 fn supply_convoy_movement_is_sampled_at_activation_and_survives_source_loss() {
     let mut s = fixture();
-    let convoy = add(&mut s, "supply_convoy");
-    let early = add_at(&mut s, A, "warrior", PlotId(1));
-    let late = add_at(&mut s, A, "warrior", PlotId(4));
+    let convoy = add(&mut s, UnitKind::SupplyConvoy);
+    let early = add_at(&mut s, A, UnitKind::Warrior, PlotId(1));
+    let late = add_at(&mut s, A, UnitKind::Warrior, PlotId(4));
     activate(&mut s);
     assert_eq!(budget(&s, early), Mp::from_whole(3));
     assert_eq!(budget(&s, late), Mp::from_whole(2));
@@ -152,9 +153,9 @@ fn supply_convoy_movement_is_sampled_at_activation_and_survives_source_loss() {
 fn embarked_supply_convoy_grants_naval_escort_movement_through_detachment() {
     let mut s = fixture();
     s.game.board.get_mut(PlotId(0)).unwrap().terrain = Terrain::Coast;
-    let convoy = add(&mut s, "supply_convoy");
+    let convoy = add(&mut s, UnitKind::SupplyConvoy);
     s.game.units.get_mut(convoy).unwrap().embarked = true;
-    let ship = add(&mut s, "ironclad");
+    let ship = add(&mut s, UnitKind::Ironclad);
     let base_ship = readiness::movement_allowance(&s.rules, &s.game, ship);
     let base_convoy = readiness::movement_allowance(&s.rules, &s.game, convoy);
     let link = Tactical::LinkEscort {
@@ -180,8 +181,8 @@ fn embarked_supply_convoy_grants_naval_escort_movement_through_detachment() {
 #[test]
 fn maryannu_four_actual_steps_then_exhaustion_and_snapshot_continuation() {
     let mut s = fixture();
-    let id = add(&mut s, "maryannu_chariot_archer");
-    assert_eq!(s.rules.units["maryannu_chariot_archer"].movement, 2);
+    let id = add(&mut s, UnitKind::MaryannuChariotArcher);
+    assert_eq!(s.rules.units[UnitKind::MaryannuChariotArcher].movement, 2);
     activate(&mut s);
     assert_eq!(budget(&s, id), Mp::from_whole(4));
     // Leaving open land never retracts the assigned allowance.
@@ -213,7 +214,7 @@ fn maryannu_closed_starts_do_not_gain_budget_on_entering_open_land() {
         (None, true),
     ] {
         let mut s = fixture();
-        let id = add(&mut s, "maryannu_chariot_archer");
+        let id = add(&mut s, UnitKind::MaryannuChariotArcher);
         let tile = s.game.board.get_mut(PlotId(0)).unwrap();
         tile.feature = feature;
         tile.hills = hills;
@@ -234,7 +235,7 @@ fn berserker_enemy_start_four_steps_and_no_bonus_for_own_neutral_or_peace() {
         (Some(B), false, 2),
     ] {
         let mut s = fixture();
-        let id = add(&mut s, "berserker");
+        let id = add(&mut s, UnitKind::Berserker);
         s.game.board.get_mut(PlotId(0)).unwrap().owner = owner;
         s.game.diplomacy.relation_mut(A, B).at_war = war;
         s.game.diplomacy.relation_mut(A, B).open_borders = true;
@@ -246,7 +247,7 @@ fn berserker_enemy_start_four_steps_and_no_bonus_for_own_neutral_or_peace() {
         no_step(&mut s, id, PlotId(expected as u32 + 1));
     }
     let mut s = fixture();
-    let id = add(&mut s, "berserker");
+    let id = add(&mut s, UnitKind::Berserker);
     s.game.diplomacy.relation_mut(A, B).at_war = true;
     s.game.board.get_mut(PlotId(1)).unwrap().owner = Some(B);
     activate(&mut s);
@@ -271,8 +272,8 @@ fn slot_territory_policy(s: &mut Simulator, policy: PolicyKind) {
 #[test]
 fn conditional_readiness_stacks_with_friendly_and_enemy_policy_bonuses() {
     for (kind, policy, owner, expected) in [
-        ("maryannu_chariot_archer", PolicyKind::Logistics, A, 5),
-        ("berserker", PolicyKind::FutureVictoryDomination, B, 5),
+        (UnitKind::MaryannuChariotArcher, PolicyKind::Logistics, A, 5),
+        (UnitKind::Berserker, PolicyKind::FutureVictoryDomination, B, 5),
     ] {
         let mut s = fixture();
         let id = add(&mut s, kind);
@@ -290,11 +291,11 @@ fn escorts_limit_readiness_and_mobility_provider_lends_conditional_budget() {
         let mut s = fixture();
         Arc::make_mut(&mut s.rules)
             .units
-            .get_mut("maryannu_chariot_archer")
+            .get_mut(UnitKind::MaryannuChariotArcher)
             .unwrap()
             .escort_mobility = mobility;
-        let id = add(&mut s, "maryannu_chariot_archer");
-        let peer = add(&mut s, "builder");
+        let id = add(&mut s, UnitKind::MaryannuChariotArcher);
+        let peer = add(&mut s, UnitKind::Builder);
         s.execute(
             A,
             Command::System(SystemCommand::Tactics(Tactical::LinkEscort {

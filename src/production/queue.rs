@@ -346,7 +346,6 @@ pub(crate) fn plan_queue_edit(
                 });
             }
             let mut item = item.clone();
-            item.bind_unit_kind(&game.units);
             construction::truth_can_enqueue(rules, game, city, &item, catalog)?;
             Ok(QueuePlan::Append {
                 city,
@@ -587,7 +586,7 @@ pub(super) fn validate_queue(
     for (index, entry) in queue.0.iter().enumerate() {
         let item = entry.item();
         let valid = match item {
-            Production::Unit(order) => rules.units.get(order.as_str()).is_some_and(|def| {
+            Production::Unit(order) => rules.units.get(order.kind).is_some_and(|def| {
                 def.acquisition == crate::rules::UnitAcquisition::Trainable
                     && (order.formation == crate::model::UnitFormation::Single
                         || crate::formation_production::eligible(def))

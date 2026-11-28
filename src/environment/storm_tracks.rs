@@ -339,6 +339,7 @@ pub(super) fn validate(game: &Game) -> Result<(), String> {
 
 #[cfg(test)]
 mod tests {
+    use crate::model::UnitKind;
     use super::*;
     use crate::model::PlayerCivilization;
     use crate::{
@@ -418,7 +419,7 @@ mod tests {
             );
             let ship = game.units.insert(Unit {
                 owner: game.active_player,
-                kind: "galley".into(),
+                kind: UnitKind::Galley,
                 plot,
                 hp: 100,
                 ..Unit::default()

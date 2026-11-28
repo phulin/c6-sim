@@ -161,8 +161,8 @@ fn housing_and_production_apply_only_to_their_bounded_selectors() {
             .map(|c| c.percent)
             .sum::<i32>()
     };
-    assert_eq!(colonization_percent("settler"), 50);
-    assert_eq!(colonization_percent("warrior"), 0);
+    assert_eq!(colonization_percent(UnitKind::Settler), 50);
+    assert_eq!(colonization_percent(UnitKind::Warrior), 0);
     assert_eq!(
         ordinary::production_percent(&r, &g, c, &Production::Building(BuildingKind::Barracks)),
         30
@@ -314,10 +314,10 @@ fn hippodrome_district_and_building_grants_record_training_strength() {
             },
         );
         let (_, unit) = game.units.iter().next().unwrap();
-        assert_eq!(unit.kind, "heavy_chariot");
+        assert_eq!(unit.kind, UnitKind::HeavyChariot);
         assert_eq!(
             game.systems.tactics.strongest_melee[&actor],
-            rules.units["heavy_chariot"].melee,
+            rules.units[UnitKind::HeavyChariot].melee,
         );
     }
 }
@@ -360,11 +360,11 @@ fn emancipation_district_and_building_grants_record_base_strength() {
             },
         );
         let (id, unit) = game.units.iter().next().unwrap();
-        assert_eq!(unit.kind, "man_at_arms");
+        assert_eq!(unit.kind, UnitKind::ManAtArms);
         assert!(game.systems.civilization.units[&id].emancipation);
         assert_eq!(
             game.systems.tactics.strongest_melee[&actor],
-            rules.units["man_at_arms"].melee,
+            rules.units[UnitKind::ManAtArms].melee,
         );
     }
 }
@@ -403,11 +403,11 @@ fn pax_britannica_foreign_continent_grant_records_base_strength() {
     );
 
     let (_, unit) = game.units.iter().next().unwrap();
-    assert_eq!(unit.kind, "man_at_arms");
+    assert_eq!(unit.kind, UnitKind::ManAtArms);
     assert_eq!(unit.plot, plot);
     assert_eq!(
         game.systems.tactics.strongest_melee[&actor],
-        rules.units["man_at_arms"].melee,
+        rules.units[UnitKind::ManAtArms].melee,
     );
 }
 

@@ -1,4 +1,6 @@
 //! Geography discovered as starting units are placed.
+#[cfg(test)]
+use crate::model::UnitKind;
 use super::{
     GroundSight, SightInterests, SightPlots, SightTerrain, reveal_exploration, unit_sight_at,
 };
@@ -113,7 +115,7 @@ mod tests {
             game.units
                 .iter()
                 .find_map(|(id, unit)| {
-                    (unit.owner == owner && unit.kind == "warrior").then_some(id)
+                    (unit.owner == owner && unit.kind == UnitKind::Warrior).then_some(id)
                 })
                 .unwrap()
         };

@@ -315,7 +315,7 @@ fn projected_naval_rally(
         controlled(game, site.owner, id).filter(|unit| {
             rules
                 .units
-                .get_kind(&unit.kind)
+                .get(unit.kind)
                 .is_some_and(|def| def.domain == Domain::Sea)
         })
     }) {
@@ -403,7 +403,7 @@ fn known_wartime_strength(rules: &Ruleset, game: &Game, owner: PlayerId, center:
                     .distance(center, sighting.plot)
                     .is_some_and(|distance| distance <= THREAT_RADIUS)
         })
-        .filter_map(|sighting| rules.units.get_kind(sighting.kind))
+        .filter_map(|sighting| rules.units.get(*sighting.kind))
         .filter(|def| def.formation_class() != FormationClass::Civilian)
         .map(|def| i64::from(def.melee.max(def.ranged)))
         .sum()
@@ -414,7 +414,7 @@ fn eligible_definition<'a>(
     unit: &Unit,
     team: DefenseTeam,
 ) -> Option<&'a UnitDef> {
-    rules.units.get_kind(&unit.kind).filter(|def| match team {
+    rules.units.get(unit.kind).filter(|def| match team {
         DefenseTeam::Land => {
             def.domain == Domain::Land && def.formation_class() == FormationClass::LandCombat
         }
@@ -446,7 +446,7 @@ fn team_strength(rules: &Ruleset, game: &Game, members: &[UnitId]) -> i64 {
 
 fn power(rules: &Ruleset, game: &Game, id: UnitId) -> Option<i64> {
     let unit = game.units.get(id)?;
-    let def = rules.units.get_kind(&unit.kind)?;
+    let def = rules.units.get(unit.kind)?;
     Some(i64::from(def.melee.max(def.ranged)))
 }
 
@@ -556,7 +556,7 @@ fn garrison(
         if let Some(unit) = movable(rules, game, owner, id)
             && rules
                 .units
-                .get_kind(&unit.kind)
+                .get(unit.kind)
                 .is_some_and(|def| def.can_fortify && def.ranged == 0)
         {
             execute(game, Command::FortifyUnit { unit: id });
@@ -571,7 +571,7 @@ fn garrison(
             if path.first_turn_end() != Some(center) {
                 return None;
             }
-            let def = rules.units.get_kind(&unit.kind)?;
+            let def = rules.units.get(unit.kind)?;
             Some((
                 def.ranged == 0,
                 game.board.distance(unit.plot, center)?,
@@ -729,7 +729,7 @@ fn operation_move_destination(
         return Some(center);
     }
     let facts = PlayerView::new(rules, game).ok()?.movement_facts();
-    let formation = rules.units.get_kind(&unit.kind)?.formation_class();
+    let formation = rules.units.get(unit.kind)?.formation_class();
     let capabilities = query::movement_capabilities(rules, game, id)?;
     let placement_valid = |plot| {
         game.board.get(plot).is_some_and(|tile| {
@@ -753,7 +753,7 @@ fn operation_move_destination(
                     && other.owner == unit.owner
                     && rules
                         .units
-                        .get_kind(other.kind)
+                        .get(*other.kind)
                         .is_some_and(|def| def.formation_class() == formation)
             })
     };

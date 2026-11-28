@@ -51,7 +51,7 @@ pub enum CityCondition {
 }
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub enum ProductionSelector {
-    Unit(Key),
+    Unit(crate::model::UnitKind),
     Classes(Vec<UnitClass>, Era),
     ClassesBetween(Vec<UnitClass>, Era, Era),
     Military,
@@ -187,7 +187,7 @@ pub enum PolicyEffect {
     /// Legacy serialized activation Movement in territory of a wartime opponent.
     MovementEnemy(i32),
     MovementClass(UnitClass, i32),
-    MovementUnit(Key, i32),
+    MovementUnit(UnitKind, i32),
     /// Movement allowance for standalone Great People of this class.
     MovementGreatPerson(crate::culture::Class, i32),
     Healing(i32),
@@ -315,7 +315,7 @@ pub enum WonderEffect {
     ForeignScientistBoost,
     SpreadCharges(u32),
     GuruProximityMovement(i32),
-    ReligiousUnitPurchaseDiscount(Key, i32),
+    ReligiousUnitPurchaseDiscount(UnitKind, i32),
     ApostleMartyrPromotion,
     ProphetFoundingSite,
     EngineerChargeGrant,
@@ -424,9 +424,9 @@ pub enum WonderEffect {
 }
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub enum WonderGrant {
-    ReligiousUnit(Key, u32),
-    QueuedReligiousUnit(Key, u32),
-    Unit(Key, u32),
+    ReligiousUnit(UnitKind, u32),
+    QueuedReligiousUnit(UnitKind, u32),
+    Unit(UnitKind, u32),
     Envoys(u32),
     GovernorTitles(u32),
     DiplomaticVictory(u32),
@@ -506,7 +506,7 @@ pub(crate) fn validate_plaza_state(rules: &Ruleset, game: &Game) -> Result<(), S
     let state = &game.systems.ordinary_content;
     if state.pending_units.iter().any(|grant| {
         grant.source == UnitGrantSource::AncestralHall
-            && (grant.order.as_str() != "builder"
+            && (grant.order.kind != UnitKind::Builder
                 || grant.order.formation != UnitFormation::Single
                 || grant.remaining != 1)
     }) {

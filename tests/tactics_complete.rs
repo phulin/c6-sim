@@ -52,10 +52,10 @@ fn fixture() -> (Ruleset, Game) {
     g.diplomacy.relation_mut(PlayerId(0), PlayerId(1)).at_war = true;
     (r, g)
 }
-fn unit(g: &mut Game, owner: u32, kind: &str, plot: PlotId) -> UnitId {
+fn unit(g: &mut Game, owner: u32, kind: UnitKind, plot: PlotId) -> UnitId {
     let id = g.units.insert(Unit {
         owner: PlayerId(owner),
-        kind: kind.into(),
+        kind,
         plot,
         hp: 100,
         movement: c6_sim::MovementPoints::from_whole(4),
@@ -77,7 +77,7 @@ fn execute(s: &mut Simulator, c: Command) {
 #[test]
 fn engine_promotion_prerequisites_and_explicit_selection() {
     let (r, mut g) = fixture();
-    let id = unit(&mut g, 0, "warrior", PlotId(0));
+    let id = unit(&mut g, 0, UnitKind::Warrior, PlotId(0));
     let mut s = Simulator {
         rules: Arc::new(r),
         game: g,
@@ -119,9 +119,9 @@ fn engine_promotion_prerequisites_and_explicit_selection() {
 #[test]
 fn conditional_promotions_do_not_leak_to_other_targets() {
     let (r, mut g) = fixture();
-    let id = unit(&mut g, 0, "archer", PlotId(0));
+    let id = unit(&mut g, 0, UnitKind::Archer, PlotId(0));
     let to = g.board.neighbors(PlotId(0))[0];
-    let enemy = unit(&mut g, 1, "warrior", to);
+    let enemy = unit(&mut g, 1, UnitKind::Warrior, to);
     g.units.get_mut(id).unwrap().promotions.extend([
         PromotionId::Volley,
         PromotionId::ArrowStorm,
@@ -135,7 +135,7 @@ fn conditional_promotions_do_not_leak_to_other_targets() {
         to,
     };
     assert_eq!(tactics::combat_modifier(&r, &g, id, &ctx), 12);
-    g.units.get_mut(enemy).unwrap().kind = "galley".into();
+    g.units.get_mut(enemy).unwrap().kind = UnitKind::Galley;
     assert_eq!(tactics::combat_modifier(&r, &g, id, &ctx), 7);
     let city = CombatContext {
         opponent: Some(c6_sim::engine::AttackTarget::City(CityId(999))),
@@ -161,7 +161,7 @@ fn coastal_raids_preserve_ship_position_and_reject_guarded_targets() {
         kind: ImprovementKind::Mine,
         pillaged: false,
     });
-    let id = unit(&mut g, 0, "privateer", plot);
+    let id = unit(&mut g, 0, UnitKind::Privateer, plot);
     let mut s = Simulator {
         rules: Arc::new(r),
         game: g,
@@ -202,7 +202,7 @@ fn coastal_raids_preserve_ship_position_and_reject_guarded_targets() {
         .as_mut()
         .unwrap()
         .pillaged = false;
-    unit(&mut s.game, 1, "warrior", to);
+    unit(&mut s.game, 1, UnitKind::Warrior, to);
     let state = s.snapshot_json().unwrap();
     let error = "tactical prerequisites unmet";
     assert_eq!(
@@ -228,7 +228,7 @@ fn coastal_village_reward_is_drawn_during_application() {
     game.board.get_mut(sea).unwrap().terrain = Terrain::Coast;
     let village = game.board.neighbors(sea)[0];
     game.systems.npc.villages.insert(village);
-    let ship = unit(&mut game, actor.0, "privateer", sea);
+    let ship = unit(&mut game, actor.0, UnitKind::Privateer, sea);
     let mut sim = Simulator {
         rules: Arc::new(rules),
         game,
@@ -262,12 +262,12 @@ fn district_pillage_and_coastal_raid_require_disclosed_hostile_ownership() {
     let rival = PlayerId(1);
     let sea = PlotId(0);
     game.board.get_mut(sea).unwrap().terrain = Terrain::Coast;
-    let raider = unit(&mut game, actor.0, "privateer", sea);
+    let raider = unit(&mut game, actor.0, UnitKind::Privateer, sea);
     let neighbors = game.board.neighbors(sea);
     let (own, empty, developed) = (neighbors[0], neighbors[1], neighbors[2]);
-    let own_pillager = unit(&mut game, actor.0, "warrior", own);
-    let district_pillager = unit(&mut game, actor.0, "warrior", empty);
-    let building_pillager = unit(&mut game, actor.0, "warrior", developed);
+    let own_pillager = unit(&mut game, actor.0, UnitKind::Warrior, own);
+    let district_pillager = unit(&mut game, actor.0, UnitKind::Warrior, empty);
+    let building_pillager = unit(&mut game, actor.0, UnitKind::Warrior, developed);
     let mut add_city = |owner: PlayerId| {
         let city = game.cities.insert(City {
             owner,
@@ -436,7 +436,7 @@ fn routed_civilian_capture_uses_the_last_transit_waypoint_as_the_shore() {
         population: 1,
         loyalty: 100,
         territory: [shore].into(),
-        production: Some(Production::Unit("scout".into())),
+        production: Some(Production::Unit(UnitKind::Scout.into())),
         ..Default::default()
     });
     let center = game.districts.insert(District {
@@ -456,14 +456,14 @@ fn routed_civilian_capture_uses_the_last_transit_waypoint_as_the_shore() {
         .unwrap()
         .technologies
         .insert(TechnologyId::Shipbuilding);
-    let mover = unit(&mut game, actor.0, "warrior", from);
+    let mover = unit(&mut game, actor.0, UnitKind::Warrior, from);
     game.units.get_mut(mover).unwrap().embarked = true;
     let allowance = unit_stats(&rules, &game, mover).unwrap().movement;
     let warrior = game.units.get_mut(mover).unwrap();
     warrior.movement = allowance;
     warrior.movement_start = Some(allowance);
-    unit(&mut game, actor.0, "warrior", shore);
-    let target = unit(&mut game, 1, "builder", to);
+    unit(&mut game, actor.0, UnitKind::Warrior, shore);
+    let target = unit(&mut game, 1, UnitKind::Builder, to);
     game.units.get_mut(target).unwrap().embarked = true;
     refresh_visibility(&rules, &mut game);
     let mut sim = Simulator {
@@ -489,12 +489,10 @@ fn routed_civilian_capture_uses_the_last_transit_waypoint_as_the_shore() {
         MovementPoints::ZERO
     );
     assert!(!sim.game.units.contains(target));
-    assert!(
-        sim.game
-            .units
-            .iter()
-            .any(|(_, u)| u.owner == actor && u.kind == "builder" && u.plot == to && u.embarked)
-    );
+    assert!(sim.game.units.iter().any(|(_, u)| u.owner == actor
+        && u.kind == UnitKind::Builder
+        && u.plot == to
+        && u.embarked));
 }
 
 #[test]
@@ -506,8 +504,8 @@ fn galley_melee_captures_an_embarked_civilian_before_attempting_advance() {
 
     for (blocker, advance, captured) in [
         (None, true, true),
-        (Some((0, "galley")), false, true),
-        (Some((1, "medic")), false, false),
+        (Some((0, UnitKind::Galley)), false, true),
+        (Some((1, UnitKind::Medic)), false, false),
     ] {
         let (rules, mut game) = fixture();
         let actor = PlayerId(0);
@@ -521,14 +519,14 @@ fn galley_melee_captures_an_embarked_civilian_before_attempting_advance() {
             .unwrap()
             .technologies
             .insert(TechnologyId::Sailing);
-        let attacker = unit(&mut game, actor.0, "galley", from);
+        let attacker = unit(&mut game, actor.0, UnitKind::Galley, from);
         game.units.get_mut(attacker).unwrap().fortified = true;
         game.units.get_mut(attacker).unwrap().fortified_turns = 2;
-        let target = unit(&mut game, 1, "builder", to);
+        let target = unit(&mut game, 1, UnitKind::Builder, to);
         game.units.get_mut(target).unwrap().embarked = true;
         let occupant = blocker.map(|(owner, kind)| {
             let id = unit(&mut game, owner, kind, to);
-            game.units.get_mut(id).unwrap().embarked = kind == "medic";
+            game.units.get_mut(id).unwrap().embarked = kind == UnitKind::Medic;
             id
         });
         refresh_visibility(&rules, &mut game);
@@ -565,7 +563,7 @@ fn galley_melee_captures_an_embarked_civilian_before_attempting_advance() {
         assert!(!sim.game.units.contains(target));
         assert_eq!(
             sim.game.units.iter().any(|(_, u)| u.owner == actor
-                && u.kind == "builder"
+                && u.kind == UnitKind::Builder
                 && u.plot == to
                 && u.embarked),
             captured
@@ -594,9 +592,9 @@ fn a_visible_naval_escort_takes_precedence_over_an_embarked_civilian() {
         .unwrap()
         .technologies
         .insert(TechnologyId::Shipbuilding);
-    let attacker = unit(&mut game, actor.0, "galley", from);
-    let escort = unit(&mut game, 1, "galley", to);
-    let civilian = unit(&mut game, 1, "builder", to);
+    let attacker = unit(&mut game, actor.0, UnitKind::Galley, from);
+    let escort = unit(&mut game, 1, UnitKind::Galley, to);
+    let civilian = unit(&mut game, 1, UnitKind::Builder, to);
     game.units.get_mut(escort).unwrap().hp = 1;
     game.units.get_mut(civilian).unwrap().embarked = true;
     refresh_visibility(&rules, &mut game);
@@ -622,12 +620,10 @@ fn a_visible_naval_escort_takes_precedence_over_an_embarked_civilian() {
     assert_eq!(sim.game.units.get(attacker).unwrap().plot, to);
     assert!(!sim.game.units.contains(escort));
     assert!(!sim.game.units.contains(civilian));
-    assert!(
-        sim.game
-            .units
-            .iter()
-            .any(|(_, u)| u.owner == actor && u.kind == "builder" && u.plot == to && u.embarked)
-    );
+    assert!(sim.game.units.iter().any(|(_, u)| u.owner == actor
+        && u.kind == UnitKind::Builder
+        && u.plot == to
+        && u.embarked));
 }
 
 #[test]
@@ -638,9 +634,9 @@ fn blocked_stock_capture_replacement_keeps_the_captors_move() {
     let to = game.board.neighbors(from)[0];
     game.board.clear_rivers();
     game.systems.geography.river_names.clear();
-    let mover = unit(&mut game, actor.0, "warrior", from);
-    let occupant = unit(&mut game, actor.0, "builder", to);
-    let target = unit(&mut game, 1, "settler", to);
+    let mover = unit(&mut game, actor.0, UnitKind::Warrior, from);
+    let occupant = unit(&mut game, actor.0, UnitKind::Builder, to);
+    let target = unit(&mut game, 1, UnitKind::Settler, to);
     refresh_visibility(&rules, &mut game);
     let mut sim = Simulator {
         rules: Arc::new(rules),
@@ -662,7 +658,12 @@ fn blocked_stock_capture_replacement_keeps_the_captors_move() {
     );
     assert!(!sim.game.units.contains(target));
     assert!(sim.game.units.contains(occupant));
-    assert!(!sim.game.units.iter().any(|(_, u)| u.kind == "settler"));
+    assert!(
+        !sim.game
+            .units
+            .iter()
+            .any(|(_, u)| u.kind == UnitKind::Settler)
+    );
     assert!(
         !report
             .events
@@ -676,9 +677,9 @@ fn blocked_stock_capture_replacement_keeps_the_captors_move() {
 #[test]
 fn embarked_capture_uses_the_previous_owners_live_unit_type_unlock() {
     for (kind, technology, allowed) in [
-        ("builder", TechnologyId::Sailing, true),
-        ("settler", TechnologyId::Sailing, false),
-        ("settler", TechnologyId::Shipbuilding, true),
+        (UnitKind::Builder, TechnologyId::Sailing, true),
+        (UnitKind::Settler, TechnologyId::Sailing, false),
+        (UnitKind::Settler, TechnologyId::Shipbuilding, true),
     ] {
         let (rules, mut game) = fixture();
         let actor = PlayerId(0);
@@ -691,11 +692,11 @@ fn embarked_capture_uses_the_previous_owners_live_unit_type_unlock() {
         let rival = game.players.get_mut(previous).unwrap();
         rival.technologies.insert(technology);
         rival.technologies.insert(TechnologyId::Cartography);
-        let mover = unit(&mut game, actor.0, "galley", from);
+        let mover = unit(&mut game, actor.0, UnitKind::Galley, from);
         let victim = unit(&mut game, previous.0, kind, to);
         game.units.get_mut(victim).unwrap().embarked = true;
-        if kind == "settler" {
-            unit(&mut game, previous.0, "settler", PlotId(150));
+        if kind == UnitKind::Settler {
+            unit(&mut game, previous.0, UnitKind::Settler, PlotId(150));
         }
         refresh_visibility(&rules, &mut game);
         let mut sim = Simulator {
@@ -792,8 +793,8 @@ fn naval_capture_fails_to_place_a_replacement_without_its_own_ocean_access() {
                 .technologies
                 .insert(TechnologyId::Cartography);
         }
-        let mover = unit(&mut game, actor.0, "galley", from);
-        let victim = unit(&mut game, rival.0, "builder", to);
+        let mover = unit(&mut game, actor.0, UnitKind::Galley, from);
+        let victim = unit(&mut game, rival.0, UnitKind::Builder, to);
         game.units.get_mut(victim).unwrap().embarked = true;
         refresh_visibility(&rules, &mut game);
         let mut sim = Simulator {
@@ -805,7 +806,10 @@ fn naval_capture_fails_to_place_a_replacement_without_its_own_ocean_access() {
         assert_eq!(sim.game.units.get(mover).unwrap().plot, to);
         assert!(!sim.game.units.contains(victim));
         assert_eq!(
-            sim.game.units.iter().any(|(_, u)| u.kind == "builder"),
+            sim.game
+                .units
+                .iter()
+                .any(|(_, u)| u.kind == UnitKind::Builder),
             cartography
         );
     }
@@ -814,9 +818,9 @@ fn naval_capture_fails_to_place_a_replacement_without_its_own_ocean_access() {
 #[test]
 fn gdr_automatic_tech_effects_require_the_owner_technology() {
     let (r, mut g) = fixture();
-    let id = unit(&mut g, 0, "giant_death_robot", PlotId(0));
+    let id = unit(&mut g, 0, UnitKind::GiantDeathRobot, PlotId(0));
     let to = g.board.neighbors(PlotId(0))[0];
-    let enemy = unit(&mut g, 1, "warrior", to);
+    let enemy = unit(&mut g, 1, UnitKind::Warrior, to);
     let ctx = CombatContext {
         opponent: Some(c6_sim::engine::AttackTarget::City(CityId(999))),
         attacking: true,
@@ -861,8 +865,8 @@ fn gdr_automatic_tech_effects_require_the_owner_technology() {
 #[test]
 fn siege_without_expert_crew_can_fire_before_moving() {
     let (r, mut g) = fixture();
-    let id = unit(&mut g, 0, "catapult", PlotId(0));
-    let movement = c6_sim::MovementPoints::from_whole(r.units["catapult"].movement);
+    let id = unit(&mut g, 0, UnitKind::Catapult, PlotId(0));
+    let movement = c6_sim::MovementPoints::from_whole(r.units[UnitKind::Catapult].movement);
     g.units.get_mut(id).unwrap().movement = movement;
     assert!(tactics::can_attack_after_moving(&r, &g, id));
     g.units.get_mut(id).unwrap().movement = movement.spend(c6_sim::MovementPoints::ONE);
@@ -881,9 +885,9 @@ fn tactical_queries_preserve_conditional_targets_and_gate_owned_choices() {
     let (r, mut g) = fixture();
     let actor = PlayerId(0);
     g.players.get_mut(actor).unwrap().met.insert(PlayerId(1));
-    let military = unit(&mut g, 0, "warrior", PlotId(0));
-    let repairer = unit(&mut g, 0, "builder", PlotId(0));
-    let enemy = unit(&mut g, 1, "settler", PlotId(1));
+    let military = unit(&mut g, 0, UnitKind::Warrior, PlotId(0));
+    let repairer = unit(&mut g, 0, UnitKind::Builder, PlotId(0));
+    let enemy = unit(&mut g, 1, UnitKind::Settler, PlotId(1));
     g.units.get_mut(military).unwrap().experience = 0;
     g.board.get_mut(PlotId(0)).unwrap().owner = Some(actor);
     g.board.get_mut(PlotId(0)).unwrap().improvement = Some(Improvement {
@@ -929,8 +933,8 @@ fn tactical_queries_preserve_conditional_targets_and_gate_owned_choices() {
 #[test]
 fn formation_combines_raw_experience_and_level_and_retains_actor_state() {
     let (mut r, mut g) = fixture();
-    let survivor = unit(&mut g, 0, "warrior", PlotId(0));
-    let consumed = unit(&mut g, 0, "warrior", PlotId(1));
+    let survivor = unit(&mut g, 0, UnitKind::Warrior, PlotId(0));
+    let consumed = unit(&mut g, 0, UnitKind::Warrior, PlotId(1));
     g.players
         .get_mut(PlayerId(0))
         .unwrap()
@@ -1102,9 +1106,9 @@ fn formation_inherits_timurs_experience_ability_without_his_promotion_credit() {
 
     let (r, mut g) = fixture();
     let actor = PlayerId(0);
-    let survivor = unit(&mut g, actor.0, "warrior", PlotId(0));
+    let survivor = unit(&mut g, actor.0, UnitKind::Warrior, PlotId(0));
     let plot = g.board.neighbors(PlotId(0))[0];
-    let consumed = unit(&mut g, actor.0, "warrior", plot);
+    let consumed = unit(&mut g, actor.0, UnitKind::Warrior, plot);
     g.players
         .get_mut(actor)
         .unwrap()
@@ -1144,7 +1148,7 @@ fn formation_inherits_timurs_experience_ability_without_his_promotion_credit() {
 #[test]
 fn experience_uses_strength_ratio_training_and_city_and_barbarian_boundaries() {
     let (r, mut g) = fixture();
-    let id = unit(&mut g, 0, "warrior", PlotId(0));
+    let id = unit(&mut g, 0, UnitKind::Warrior, PlotId(0));
     g.units.get_mut(id).unwrap().experience = 0;
     let encounter = |enemy_strength, defeated_enemy, opponent| tactics::Experience::Unit {
         own_strength: 20,
@@ -1217,10 +1221,14 @@ fn experience_uses_strength_ratio_training_and_city_and_barbarian_boundaries() {
 #[test]
 fn archaeologist_with_authored_builder_capability_cannot_be_captured() {
     let (mut rules, mut game) = fixture();
-    rules.units.get_mut("archaeologist").unwrap().can_improve = true;
+    rules
+        .units
+        .get_mut(UnitKind::Archaeologist)
+        .unwrap()
+        .can_improve = true;
     let actor = PlayerId(0);
-    let attacker = unit(&mut game, actor.0, "warrior", PlotId(0));
-    let victim = unit(&mut game, 1, "archaeologist", PlotId(1));
+    let attacker = unit(&mut game, actor.0, UnitKind::Warrior, PlotId(0));
+    let victim = unit(&mut game, 1, UnitKind::Archaeologist, PlotId(1));
     refresh_visibility(&rules, &mut game);
     let mut sim = Simulator {
         rules: Arc::new(rules),
@@ -1241,9 +1249,9 @@ fn archaeologist_with_authored_builder_capability_cannot_be_captured() {
 #[test]
 fn protected_support_cannot_bypass_the_defending_military_unit() {
     let (r, mut g) = fixture();
-    let attacker = unit(&mut g, 0, "warrior", PlotId(0));
-    let support = unit(&mut g, 1, "battering_ram", PlotId(1));
-    unit(&mut g, 1, "warrior", PlotId(1));
+    let attacker = unit(&mut g, 0, UnitKind::Warrior, PlotId(0));
+    let support = unit(&mut g, 1, UnitKind::BatteringRam, PlotId(1));
+    unit(&mut g, 1, UnitKind::Warrior, PlotId(1));
     c6_sim::visibility::refresh_visibility(&r, &mut g);
     let mut s = Simulator {
         rules: Arc::new(r),

@@ -292,9 +292,10 @@ impl<'a> Facts<'a> {
         };
         let exempt = rules
             .units
-            .get_kind(&unit.kind)
-            .is_some_and(|d| ignores_closed_borders(&unit.kind, d.class))
-            || unit.kind == "archaeologist" && caps.is_some_and(|c| c.archaeologist_borders);
+            .get(unit.kind)
+            .is_some_and(|d| ignores_closed_borders(unit.kind, d.class))
+            || unit.kind == UnitKind::Archaeologist
+                && caps.is_some_and(|c| c.archaeologist_borders);
         border_permission(false, war, open, exempt)
     }
 
@@ -509,7 +510,7 @@ impl<'a> Facts<'a> {
             let hostile_faith = |religion| religious_hostility(unit.religion, religion);
             {
                 target.stock_source_projects(
-                    occupant.kind.as_str(),
+                    *occupant.kind,
                     definition,
                     suppression,
                     occupant.embarked,
@@ -698,10 +699,10 @@ mod tests {
         (rules, game, from, to)
     }
 
-    fn unit(game: &mut Game, owner: PlayerId, kind: &str, plot: PlotId) -> UnitId {
+    fn unit(game: &mut Game, owner: PlayerId, kind: UnitKind, plot: PlotId) -> UnitId {
         let id = game.units.insert(Unit {
             owner,
-            kind: kind.into(),
+            kind,
             plot,
             hp: 100,
             movement: MovementPoints::from_whole(2),
@@ -776,7 +777,7 @@ mod tests {
     #[test]
     fn move_to_admits_charted_endpoints_without_movement_or_local_suggestions() {
         let (rules, mut game, from, to) = fixture();
-        let id = unit(&mut game, ACTOR, "warrior", from);
+        let id = unit(&mut game, ACTOR, UnitKind::Warrior, from);
         let distant = PlotId(from.0 + game.board.width * 4);
         let uncharted = PlotId(distant.0 + 1);
         game.units.get_mut(id).unwrap().movement = MovementPoints::ZERO;

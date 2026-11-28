@@ -83,7 +83,7 @@ fn district(g: &mut Game, city: CityId, plot: PlotId, kind: DistrictKind) -> Dis
     let d = g.districts.insert(District {
         city,
         plot,
-        kind: kind,
+        kind,
         ..District::default()
     });
     g.cities.get_mut(city).unwrap().districts.push(d);
@@ -223,14 +223,14 @@ fn mali_production_desert_and_mine_effects_are_conditional() {
         .base_yields
         .production = 700;
     let base = query::city_yields(&rules, &g, c).production;
-    g.cities.get_mut(c).unwrap().production = Some(Production::Unit("warrior".into()));
+    g.cities.get_mut(c).unwrap().production = Some(Production::Unit(UnitKind::Warrior.into()));
     let unit_base = query::city_yields(&rules, &g, c).production;
     assert_eq!((base, unit_base), (1000, 700));
     // Songs of the Jeli reduces the city's unit Production before the item rate.
     // A quote for an already reduced base must preserve it.
     assert_eq!(query::production_yield(&rules, &g, c, unit_base), unit_base);
     use c6_sim::production_rules::{ProductionRuleSource, adapter::unit_production_breakdown};
-    let rate = unit_production_breakdown(&rules, &g, c, "warrior", unit_base).unwrap();
+    let rate = unit_production_breakdown(&rules, &g, c, UnitKind::Warrior, unit_base).unwrap();
     assert_eq!((rate.percent, rate.amount), (-30, unit_base));
     assert!(rate.contributions.iter().any(|contribution| {
         contribution.source == ProductionRuleSource::Civilization(CivilizationKind::Mali)

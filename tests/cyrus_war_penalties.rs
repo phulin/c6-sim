@@ -120,7 +120,7 @@ fn fixture(cyrus: bool) -> (Simulator, CityId, UnitId) {
     tile.district = Some(center);
     let unit = game.units.insert(Unit {
         owner: PlayerId(0),
-        kind: "tank".into(),
+        kind: UnitKind::Tank,
         plot: PlotId(1),
         hp: 100,
         movement: MovementPoints::from_whole(4),
@@ -259,7 +259,7 @@ fn city_state_keep_and_raze_check_contact_at_disposition() {
     ] {
         let id = sim.game.units.insert(Unit {
             owner,
-            kind: "warrior".into(),
+            kind: UnitKind::Warrior,
             plot,
             hp: 100,
             ..Default::default()

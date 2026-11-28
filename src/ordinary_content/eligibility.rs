@@ -43,7 +43,7 @@ pub(crate) fn validate_policy_definition(
     let district = |key: &DistrictKind| rules.districts.contains_key(*key);
     let building = |key: &crate::model::BuildingKind| rules.buildings.contains_key(*key);
     let selector_valid = |selector: &ProductionSelector| match selector {
-        ProductionSelector::Unit(key) => rules.units.contains_key(key),
+        ProductionSelector::Unit(key) => rules.units.contains_key(*key),
         ProductionSelector::Classes(classes, _) => !classes.is_empty(),
         ProductionSelector::ClassesBetween(classes, from, through) => {
             !classes.is_empty() && from <= through
@@ -1141,12 +1141,11 @@ mod tests {
     use super::*;
     use crate::model::ResourceKind;
     use crate::{
-        rules::compiled_units::UnitTypeNames,
         setup::{GameConfig, new_game},
     };
 
     fn compile<'r>(rules: &'r Ruleset) -> DecisionRules<'r> {
-        DecisionRules::new(rules, UnitTypeNames::new(rules))
+        DecisionRules::new(rules)
     }
 
     #[test]

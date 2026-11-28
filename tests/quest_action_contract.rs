@@ -1,5 +1,6 @@
 use c6_sim::research::membership::CivicId;
 use c6_sim::research::membership::TechnologyId;
+use c6_sim::model::UnitKind;
 use c6_sim::{
     Command, Simulator, action_space,
     action_space::Availability,
@@ -42,7 +43,7 @@ fn fixture_with_issuer(city_states: u32, issuer: PlayerId) -> Simulator {
     let (settler, _) = game
         .units
         .iter()
-        .find(|(_, unit)| unit.owner == issuer && unit.kind == "settler")
+        .find(|(_, unit)| unit.owner == issuer && unit.kind == UnitKind::Settler)
         .expect("city-state starting Settler");
     let name = game.players.get(issuer).unwrap().name.clone();
     let mut sim = Simulator {
@@ -99,7 +100,7 @@ fn city_state_advertises_only_executable_owned_quest_offers() {
             d::validate(&sim.rules, &sim.game, ISSUER, q).unwrap();
         }
     }
-    let command = issue(MAJOR, Quest::TrainUnit("archer".into()));
+    let command = issue(MAJOR, Quest::TrainUnit(UnitKind::Archer));
     assert!(space(&sim).contains(&command));
     {
         let session = sim.decision_session();

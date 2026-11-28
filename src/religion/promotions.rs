@@ -1,4 +1,5 @@
 use super::*;
+use crate::model::UnitKind;
 
 pub(super) const APOSTLE_PROMOTIONS: [PromotionId; 9] = [
     PromotionId::Orator,
@@ -119,7 +120,7 @@ impl ApostlePromotionPlan {
         promotion: PromotionId,
     ) -> Result<Self, String> {
         living_major(game, actor)?;
-        let u = unit(game, actor, apostle, Some("apostle"))?;
+        let u = unit(game, actor, apostle, Some(UnitKind::Apostle))?;
         if !promotion_available(game, apostle, u, promotion) {
             return Err("available apostle promotion required".into());
         }
@@ -174,7 +175,7 @@ impl HeathenConversionPlan {
         apostle: UnitId,
     ) -> Result<Self, String> {
         living_major(game, actor)?;
-        let u = unit(game, actor, apostle, Some("apostle"))?;
+        let u = unit(game, actor, apostle, Some(UnitKind::Apostle))?;
         let requirements = "adjacent visible barbarian and Heathen Conversion charge required";
         if !heathen_conversion_ready(u) {
             return Err(requirements.into());
@@ -220,7 +221,7 @@ impl HeathenConversionPlan {
 pub(super) fn can_condemn_with(rules: &Ruleset, unit: &Unit) -> bool {
     !unit.movement.is_empty()
         && unit.attacks_remaining > 0
-        && rules.units.get(unit.kind.as_str()).is_some_and(|d| {
+        && rules.units.get(unit.kind).is_some_and(|d| {
             !matches!(
                 d.class,
                 crate::rules::UnitClass::Civilian
@@ -230,7 +231,7 @@ pub(super) fn can_condemn_with(rules: &Ruleset, unit: &Unit) -> bool {
         })
 }
 
-pub(super) fn condemn_target(unit: &Unit, owner: PlayerId, kind: &str, plot: PlotId) -> bool {
+pub(super) fn condemn_target(unit: &Unit, owner: PlayerId, kind: UnitKind, plot: PlotId) -> bool {
     owner != unit.owner && plot == unit.plot && religious_kind(kind)
 }
 
@@ -253,7 +254,7 @@ pub(crate) fn prepare_condemn(
     let a = unit(game, actor, military, None)?;
     let b = game.units.get(religious).ok_or("unknown religious unit")?;
     if !can_condemn_with(rules, a)
-        || !condemn_target(a, b.owner, &b.kind, b.plot)
+        || !condemn_target(a, b.owner, b.kind, b.plot)
         || (!crate::systems::is_at_war(game, actor, b.owner)
             && !b.religion.is_some_and(|religion| {
                 crate::congress::can_condemn_at_peace(game, actor, religion)
@@ -315,7 +316,7 @@ pub fn refresh_pilgrims(rules: &Ruleset, game: &mut Game) {
     for (_, u) in game
         .units
         .iter_mut()
-        .filter(|(_, u)| u.kind == "apostle" && owners.contains(&u.owner))
+        .filter(|(_, u)| u.kind == UnitKind::Apostle && owners.contains(&u.owner))
     {
         u.promotions.insert_id(PromotionId::Martyr);
     }

@@ -1,3 +1,4 @@
+use c6_sim::model::UnitKind;
 use super::owner_activation::next_activation;
 use c6_sim::model::BuildingKind;
 use c6_sim::model::PolicyKind;
@@ -53,7 +54,7 @@ fn append(city: CityId, item: &Production) -> Command {
     edit(city, QueueEdit::Append { item: item.clone() })
 }
 
-fn unit(key: &str) -> Production {
+fn unit(key: UnitKind) -> Production {
     Production::Unit(key.into())
 }
 
@@ -138,7 +139,7 @@ fn building_with_pillaged_prerequisite_can_be_requeued_after_repair() {
     let rules = Ruleset::stock();
     let (mut sim, actor, city, campus) = university_fixture(rules);
     let university = building(BuildingKind::University);
-    let scout = unit("scout");
+    let scout = unit(UnitKind::Scout);
     for item in [&building(BuildingKind::Monument), &university, &scout] {
         sim.execute(actor, append(city, item)).unwrap();
     }
@@ -194,7 +195,7 @@ fn recurring_work_keeps_the_original_building_yield_and_uses_the_next_orders_rat
     player.civic_research.selected = Some(ResearchKey::Civic(CivicId::ForeignTrade));
     player.policies = [PolicyKind::Agoge, PolicyKind::GodKing].into();
     let university = building(BuildingKind::University);
-    let warrior = unit("warrior");
+    let warrior = unit(UnitKind::Warrior);
     sim.execute(actor, append(city, &university)).unwrap();
     let prior_work = 123;
     production::add(&sim.rules, &mut sim.game, city, prior_work).unwrap();
@@ -240,7 +241,7 @@ fn direct_work_skips_an_invalid_active_building_and_preserves_its_investment() {
 #[test]
 fn overflow_reaches_next_copy_and_activation_resolves_only_one_unit() {
     let (mut sim, actor, city) = fixture(Ruleset::stock());
-    let scout = unit("scout");
+    let scout = unit(UnitKind::Scout);
     for _ in 0..3 {
         sim.execute(actor, append(city, &scout)).unwrap();
     }
@@ -258,7 +259,7 @@ fn overflow_reaches_next_copy_and_activation_resolves_only_one_unit() {
         sim.game
             .units
             .iter()
-            .filter(|(_, u)| u.owner == actor && u.kind == "scout")
+            .filter(|(_, u)| u.owner == actor && u.kind == UnitKind::Scout)
             .count()
     };
     assert_eq!(scouts(&sim), 1);
@@ -286,7 +287,7 @@ fn owner_activation_carries_only_raw_work_to_the_next_order() {
             .extend([CivicId::CodeOfLaws, CivicId::Craftsmanship]);
         player.civic_research.selected = Some(ResearchKey::Civic(CivicId::ForeignTrade));
         player.policies = [policy, PolicyKind::GodKing].into();
-        let warrior = unit("warrior");
+        let warrior = unit(UnitKind::Warrior);
         let next = building(BuildingKind::Monument);
         sim.execute(actor, append(city, &warrior)).unwrap();
         sim.execute(actor, append(city, &next)).unwrap();
@@ -316,7 +317,7 @@ fn militaristic_envoy_work_completes_a_unit_without_increasing_its_carry() {
         model::{Player, PlayerKind},
     };
     let (mut sim, actor, city) = fixture(Ruleset::stock());
-    let warrior = unit("warrior");
+    let warrior = unit(UnitKind::Warrior);
     let next = building(BuildingKind::Monument);
     sim.execute(actor, append(city, &warrior)).unwrap();
     sim.execute(actor, append(city, &next)).unwrap();
@@ -440,7 +441,7 @@ fn queued_district_places_and_locks_current_cost_when_it_reaches_the_front() {
         ConstructionStatus::Placed
     );
     assert_eq!(current(&sim, city).production_bank.invested(&place), 0);
-    let scout = unit("scout");
+    let scout = unit(UnitKind::Scout);
     sim.execute(actor, append(city, &scout)).unwrap();
     let active_copy = append(city, &place);
     assert!(
@@ -538,7 +539,7 @@ fn district_order_round_trips_from_pause_through_queued_completion() {
     production::add(&sim.rules, &mut sim.game, city, 123).unwrap();
     let site = sim.game.board.get(plot).unwrap().district.unwrap();
     let locked_cost = sim.game.districts.get(site).unwrap().construction_cost;
-    let scout = unit("scout");
+    let scout = unit(UnitKind::Scout);
     sim.execute(
         actor,
         Command::SetProduction {
@@ -641,7 +642,7 @@ fn queued_wonder_race_loss_releases_only_its_site_and_refunds_banked_work() {
     let Production::Wonder { plot, .. } = wonder else {
         unreachable!()
     };
-    let scout = unit("scout");
+    let scout = unit(UnitKind::Scout);
     let old_road = sim.game.board.get(plot).unwrap().road;
     sim.execute(actor, append(city, &scout)).unwrap();
     assert!(
@@ -709,7 +710,7 @@ fn explicit_wonder_queue_entries_keep_their_plots_when_the_front_is_swapped() {
     else {
         unreachable!()
     };
-    let scout = unit("scout");
+    let scout = unit(UnitKind::Scout);
     for order in [&scout, &first, &first] {
         sim.execute(actor, append(city, order)).unwrap();
     }

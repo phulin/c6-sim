@@ -110,11 +110,11 @@ impl<'a> PolicyFacts<'a> {
     }
 
     pub(crate) fn has_builder(&self) -> bool {
-        let builder = |kind: &str| kind.to_ascii_uppercase().contains("BUILDER");
+        let builder = |kind| kind == UnitKind::Builder;
         self.game
             .units
             .iter()
-            .any(|(_, unit)| unit.owner == self.actor && builder(&unit.kind))
+            .any(|(_, unit)| unit.owner == self.actor && builder(unit.kind))
     }
 
     pub(crate) fn known_plot(&self, plot: PlotId) -> Option<&'a Plot> {
@@ -136,9 +136,8 @@ impl<'a> PolicyFacts<'a> {
             .filter(|unit| unit.owner == self.actor)
     }
 
-    pub(crate) fn unit_identity(&self, id: UnitId) -> Option<(PlotId, &'a str)> {
-        self.owned_unit(id)
-            .map(|unit| (unit.plot, unit.kind.as_str()))
+    pub(crate) fn unit_identity(&self, id: UnitId) -> Option<(PlotId, UnitKind)> {
+        self.owned_unit(id).map(|unit| (unit.plot, unit.kind))
     }
 
     pub(crate) fn escort_group(&self, id: UnitId) -> Option<EscortGroup<'a>> {

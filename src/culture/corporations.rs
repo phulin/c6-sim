@@ -95,7 +95,7 @@ pub fn can_build_industry(
         && game.units.get(unit).is_some_and(|u| {
             u.owner == actor
                 && u.plot == plot
-                && u.kind == "builder"
+                && u.kind == UnitKind::Builder
                 && !u.movement.is_empty()
                 && u.charges > 0
         })

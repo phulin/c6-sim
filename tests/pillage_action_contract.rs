@@ -59,10 +59,10 @@ fn fixture_with_players(major_players: u32) -> Simulator {
     Simulator { rules, game }
 }
 
-fn add_unit(game: &mut Game, owner: PlayerId, kind: &str, plot: PlotId) -> UnitId {
+fn add_unit(game: &mut Game, owner: PlayerId, kind: UnitKind, plot: PlotId) -> UnitId {
     let id = game.units.insert(Unit {
         owner,
-        kind: kind.into(),
+        kind,
         plot,
         hp: 100,
         movement: MovementPoints::from_whole(4),
@@ -123,7 +123,7 @@ fn assert_direct_admission(sim: &Simulator, unit: UnitId, target: PillageTarget,
 #[test]
 fn direct_pillage_uses_the_current_individual_movement_allowance() {
     let mut sim = fixture();
-    let unit = add_unit(&mut sim.game, ACTOR, "heavy_chariot", ORIGIN);
+    let unit = add_unit(&mut sim.game, ACTOR, UnitKind::HeavyChariot, ORIGIN);
     let tile = sim.game.board.get_mut(ORIGIN).unwrap();
     tile.road = RouteTier::Ancient;
     tile.improvement = Some(Improvement {
@@ -164,7 +164,7 @@ fn direct_pillage_uses_the_current_individual_movement_allowance() {
 #[test]
 fn direct_pillage_marks_a_defensible_district_without_damaging_its_buildings() {
     let mut sim = fixture();
-    let unit = add_unit(&mut sim.game, ACTOR, "warrior", ORIGIN);
+    let unit = add_unit(&mut sim.game, ACTOR, UnitKind::Warrior, ORIGIN);
     let district = add_district(
         &mut sim.game,
         ORIGIN,
@@ -252,7 +252,7 @@ fn pillage_credits_balances_and_research_progress_during_anarchy() {
         PillageTarget::Building(BuildingKind::Library),
     ];
     for (plot, target) in plots.into_iter().zip(targets) {
-        let unit = add_unit(&mut sim.game, ACTOR, "warrior", plot);
+        let unit = add_unit(&mut sim.game, ACTOR, UnitKind::Warrior, plot);
         refresh_visibility(&sim.rules, &mut sim.game);
         sim.execute(ACTOR, tactical(Command::Pillage { unit, target }))
             .unwrap();
@@ -356,8 +356,8 @@ fn tile_pillage_progress_uses_the_pillagers_more_advanced_research_tree() {
 #[test]
 fn based_aircraft_cannot_directly_pillage_its_neutral_airstrip() {
     let mut sim = fixture();
-    let unit = add_unit(&mut sim.game, ACTOR, "fighter", ORIGIN);
-    add_unit(&mut sim.game, ACTOR, "builder", ORIGIN);
+    let unit = add_unit(&mut sim.game, ACTOR, UnitKind::Fighter, ORIGIN);
+    add_unit(&mut sim.game, ACTOR, UnitKind::Builder, ORIGIN);
     sim.game.board.get_mut(ORIGIN).unwrap().improvement = Some(Improvement {
         kind: ImprovementKind::Airstrip,
         pillaged: false,
@@ -414,7 +414,7 @@ fn stock_coastal_raid_keeps_hidden_targets_out_of_player_options() {
     let mut sim = fixture();
     let plot = sim.game.board.neighbors(ORIGIN)[0];
     sim.game.board.get_mut(ORIGIN).unwrap().terrain = Terrain::Coast;
-    let ship = add_unit(&mut sim.game, ACTOR, "privateer", ORIGIN);
+    let ship = add_unit(&mut sim.game, ACTOR, UnitKind::Privateer, ORIGIN);
     sim.game.board.get_mut(plot).unwrap().improvement = Some(Improvement {
         kind: ImprovementKind::Mine,
         pillaged: false,
@@ -470,7 +470,7 @@ fn stock_coastal_raid_preserves_mixed_entry_order_on_return_and_reload() {
         .find(|&to| to != ORIGIN)
         .unwrap();
     sim.game.board.get_mut(ORIGIN).unwrap().terrain = Terrain::Coast;
-    let ship = add_unit(&mut sim.game, ACTOR, "barbary_corsair", ORIGIN);
+    let ship = add_unit(&mut sim.game, ACTOR, UnitKind::BarbaryCorsair, ORIGIN);
     let initial_location = PersonLocation::OnMap {
         plot: away,
         movement: MovementPoints::ONE,
@@ -478,7 +478,7 @@ fn stock_coastal_raid_preserves_mixed_entry_order_on_return_and_reload() {
     };
     let person = add_raid_person(&mut sim.game, ENEMY, "boudica", initial_location);
     move_person_step(&sim.rules, &mut sim.game, person, plot, MovementPoints::ONE);
-    let builder = add_unit(&mut sim.game, ENEMY, "builder", plot);
+    let builder = add_unit(&mut sim.game, ENEMY, UnitKind::Builder, plot);
     sim.game.board.get_mut(plot).unwrap().improvement = Some(Improvement {
         kind: ImprovementKind::Mine,
         pillaged: false,

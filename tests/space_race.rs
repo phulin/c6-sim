@@ -1,6 +1,8 @@
+use c6_sim::model::UnitKind;
+use c6_sim::model::ResourceKind;
 use c6_sim::model::BuildingKind;
 use c6_sim::model::DistrictKind;
-use c6_sim::model::{ProjectKind, ResourceKind};
+use c6_sim::model::{ProjectKind};
 use c6_sim::research::membership::TechnologyId;
 #[path = "support/policy_configuration.rs"]
 mod configuration_fixture;
@@ -189,7 +191,7 @@ fn end_turn(sim: &mut Simulator, actor: PlayerId) -> Report {
                         city,
                         production: Production::Unit(key),
                     },
-                ) => owed == city && key.kind == "scout",
+                ) => owed == city && key.kind == UnitKind::Scout,
                 _ => false,
             })
             .unwrap_or_else(|| panic!("missing test choice for {obligation:?}"));
@@ -231,7 +233,7 @@ fn found_city_near(sim: &mut Simulator, actor: PlayerId, near: Option<(PlotId, u
         .unwrap();
     let settler = game.units.insert(Unit {
         owner: actor,
-        kind: "settler".into(),
+        kind: UnitKind::Settler,
         plot,
         hp: 100,
         movement: c6_sim::MovementPoints::from_whole(2),
@@ -265,7 +267,7 @@ fn install_district(
     let district = sim.game.districts.insert(District {
         city,
         plot,
-        kind: kind,
+        kind,
         buildings: buildings.iter().copied().collect(),
         ..Default::default()
     });
@@ -363,7 +365,7 @@ fn satellite_discovers_hidden_natural_wonders_once_without_sight() {
 
     let scout = sim.game.units.insert(Unit {
         owner: actor,
-        kind: "scout".into(),
+        kind: UnitKind::Scout,
         hp: 100,
         plot: site,
         ..Default::default()
@@ -641,7 +643,7 @@ fn the_first_arriving_teammate_wins_for_the_team_after_opening_readiness() {
     let unit = *player
         .units
         .iter()
-        .find(|&&id| sim.game.units.get(id).unwrap().kind == "warrior")
+        .find(|&&id| sim.game.units.get(id).unwrap().kind == UnitKind::Warrior)
         .unwrap();
     let state = sim.game.units.get_mut(unit).unwrap();
     state.movement = MovementPoints::ZERO;
@@ -778,7 +780,7 @@ fn liberation_of_an_arrived_expedition_only_retests_an_existing_team_requirement
             .unwrap();
         let attacker = sim.game.units.insert(Unit {
             owner: liberator,
-            kind: "warrior".into(),
+            kind: UnitKind::Warrior,
             plot: from,
             hp: 100,
             movement: MovementPoints::from_whole(2),
@@ -1523,7 +1525,7 @@ fn check_lagrange_payment(game_speed: GameSpeed, aluminum: i32) {
         actor,
         Command::SetProduction {
             city,
-            production: Production::Unit("scout".into()),
+            production: Production::Unit(UnitKind::Scout.into()),
         },
     )
     .unwrap();

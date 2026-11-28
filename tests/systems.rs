@@ -145,16 +145,16 @@ fn legal_targets_do_not_reveal_hidden_foreign_cities() {
     ensure_trade_center(&mut game, b);
     let trader = game.units.insert(Unit {
         owner: actor,
-        kind: "trader".into(),
+        kind: UnitKind::Trader,
         plot: PlotId(0),
         hp: 100,
-        movement: c6_sim::MovementPoints::from_whole(rules.units["trader"].movement),
+        movement: c6_sim::MovementPoints::from_whole(rules.units[UnitKind::Trader].movement),
         ..Unit::default()
     });
     game.players.get_mut(actor).unwrap().units.push(trader);
     let missionary = game.units.insert(Unit {
         owner: actor,
-        kind: "missionary".into(),
+        kind: UnitKind::Missionary,
         plot: PlotId(2),
         hp: 100,
         movement: c6_sim::MovementPoints::from_whole(200),
@@ -279,7 +279,7 @@ fn passive_pressure_converts_a_one_population_city_and_spreads_in_source_order()
     systems::apply(&rules, &mut game, actor, pantheon);
     let prophet = game.units.insert(Unit {
         owner: actor,
-        kind: "great_prophet".into(),
+        kind: UnitKind::GreatProphet,
         plot: PlotId(0),
         hp: 100,
         ..Default::default()
@@ -789,7 +789,7 @@ fn returning_trade_fixture(
     p.known_plots.extend(known);
     let trader = game.units.insert(Unit {
         owner: actor,
-        kind: "trader".into(),
+        kind: UnitKind::Trader,
         plot: PlotId(1),
         hp: 100,
         ..Unit::default()
@@ -849,7 +849,7 @@ fn completed_route_retains_trader_identity_and_rules_movement() {
             actor,
             Command::SetProduction {
                 city,
-                production: Production::Unit("warrior".into()),
+                production: Production::Unit(UnitKind::Warrior.into()),
             },
         )
         .unwrap();
@@ -898,13 +898,13 @@ fn completed_route_retains_trader_identity_and_rules_movement() {
     );
     assert_eq!(
         sim.game.units.get(trader).unwrap().movement,
-        MovementPoints::from_whole(sim.rules.units["trader"].movement + 1)
+        MovementPoints::from_whole(sim.rules.units[UnitKind::Trader].movement + 1)
     );
     assert_eq!(
         sim.game
             .units
             .iter()
-            .filter(|(_, u)| u.kind == "trader")
+            .filter(|(_, u)| u.kind == UnitKind::Trader)
             .count(),
         1
     );
@@ -919,7 +919,7 @@ fn returning_route_preserves_live_trader_without_respawning_through_deployment()
     for plot in std::iter::once(PlotId(0)).chain(game.board.neighbors(PlotId(0))) {
         let id = game.units.insert(Unit {
             owner: actor,
-            kind: "builder".into(),
+            kind: UnitKind::Builder,
             plot,
             hp: 100,
             charges: 3,
@@ -938,7 +938,7 @@ fn returning_route_preserves_live_trader_without_respawning_through_deployment()
     assert_eq!(
         game.units
             .iter()
-            .filter(|(_, u)| u.kind == "trader")
+            .filter(|(_, u)| u.kind == UnitKind::Trader)
             .count(),
         1
     );
@@ -1016,10 +1016,10 @@ fn trade_capacity_modifiers_change_command_eligibility() {
     ensure_trade_center(&mut game, second_destination);
     let unit = game.units.insert(Unit {
         owner: actor,
-        kind: "trader".into(),
+        kind: UnitKind::Trader,
         plot: PlotId(0),
         hp: 100,
-        movement: c6_sim::MovementPoints::from_whole(rules.units["trader"].movement),
+        movement: c6_sim::MovementPoints::from_whole(rules.units[UnitKind::Trader].movement),
         ..Unit::default()
     });
     game.players.get_mut(actor).unwrap().units.push(unit);

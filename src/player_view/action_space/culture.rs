@@ -1,4 +1,6 @@
 use super::{ActionSpace, PlayerView};
+#[cfg(test)]
+use crate::model::UnitKind;
 use crate::{
     action_space::{ActionFamily, Availability},
     culture::{Command, DecisionScope},
@@ -128,7 +130,7 @@ mod tests {
                 &mut game,
                 Unit {
                     owner: actor,
-                    kind: "rock_band".into(),
+                    kind: UnitKind::RockBand,
                     plot,
                     hp: 100,
                     movement: MovementPoints::ONE,

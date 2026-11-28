@@ -37,7 +37,7 @@ pub(crate) fn city_attack_forecast(
     }
     let definition = rules
         .units
-        .get_kind(&attacker.kind)
+        .get(attacker.kind)
         .ok_or("unknown attacker kind")?;
     if definition.domain != Domain::Land
         || definition.formation_class() != FormationClass::LandCombat

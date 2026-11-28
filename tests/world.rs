@@ -104,7 +104,7 @@ fn ancient_starts_have_opening_units_and_city_states_found_on_their_turn() {
             assert_eq!(units.len(), 2);
             let start = units
                 .iter()
-                .find(|(_, unit)| unit.kind == "settler")
+                .find(|(_, unit)| unit.kind == UnitKind::Settler)
                 .unwrap()
                 .1
                 .plot;
@@ -112,7 +112,7 @@ fn ancient_starts_have_opening_units_and_city_states_found_on_their_turn() {
                 &rules,
                 p,
                 c6_sim::civilization::ContentKind::Unit,
-                "warrior",
+                UnitKind::Warrior,
             );
             let military_plot = units
                 .iter()
@@ -168,7 +168,7 @@ fn ancient_starts_have_opening_units_and_city_states_found_on_their_turn() {
                     .units
                     .iter()
                     .copied()
-                    .find(|&unit| game.units.get(unit).unwrap().kind == "settler")
+                    .find(|&unit| game.units.get(unit).unwrap().kind == UnitKind::Settler)
                     .unwrap();
                 let start = game.units.get(settler).unwrap().plot;
                 assert_eq!(
@@ -176,7 +176,7 @@ fn ancient_starts_have_opening_units_and_city_states_found_on_their_turn() {
                     start
                 );
                 for &unit in player.units.iter().filter(|&&unit| unit != settler) {
-                    assert_eq!(game.units.get(unit).unwrap().kind, "warrior");
+                    assert_eq!(game.units.get(unit).unwrap().kind, UnitKind::Warrior);
                 }
                 (actor, settler, start)
             })
@@ -219,7 +219,7 @@ fn ancient_starts_have_opening_units_and_city_states_found_on_their_turn() {
 fn visibility_contacts_use_unit_detection_and_stable_first_viewer_order() {
     let mut rules = stock_ruleset();
     // Keep the scout from initiating contact while it is two tiles away.
-    rules.units.get_mut("scout").unwrap().sight = 1;
+    rules.units.get_mut(UnitKind::Scout).unwrap().sight = 1;
     let game = new_game(
         &rules,
         GameConfig {
@@ -276,7 +276,7 @@ fn visibility_contacts_use_unit_detection_and_stable_first_viewer_order() {
     }
     for (_, unit) in game.units.iter_mut() {
         if unit.owner == city_state {
-            unit.kind = "scout".into();
+            unit.kind = UnitKind::Scout;
             unit.plot = concealed_plot;
             unit.promotions.insert_id(PromotionId::Camouflage);
         } else {
@@ -487,7 +487,7 @@ fn completed_trade_routes_stop_income_and_keep_the_live_trader() {
     let baseline = query::city_yields(&rules, &game, cities[0]);
     let trader = game.units.insert(Unit {
         owner,
-        kind: "trader".into(),
+        kind: UnitKind::Trader,
         plot: PlotId(1),
         hp: 100,
         ..Unit::default()

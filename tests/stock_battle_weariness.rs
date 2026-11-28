@@ -2,6 +2,7 @@
 mod support;
 
 use c6_sim::model::{CivilizationKind, LeaderKind, PlayerCivilization};
+use c6_sim::model::UnitKind;
 use c6_sim::{
     diplomacy::{self as d, CasusBelli, War, WarKind},
     engine::{AttackMode, AttackTarget, Simulator},
@@ -83,8 +84,8 @@ fn industrial_battles_use_active_war_type_and_combat_role() {
         }
         let plot = PlotId(10);
         sim.game.board.get_mut(plot).unwrap().owner = territory;
-        let attacker = unit(&mut sim, A.0, "archer", PlotId(9));
-        let defender = unit(&mut sim, B.0, "warrior", plot);
+        let attacker = unit(&mut sim, A.0, UnitKind::Archer, PlotId(9));
+        let defender = unit(&mut sim, B.0, UnitKind::Warrior, plot);
         if defeated {
             sim.game.units.get_mut(defender).unwrap().hp = 1;
         }
@@ -113,8 +114,8 @@ fn capture_uses_new_territory_owner_and_original_district_owner() {
     target.hp = 1;
     let plot = target.plot;
     let from = sim.game.board.neighbors(plot)[0];
-    let attacker = unit(&mut sim, A.0, "warrior", from);
-    let garrison = unit(&mut sim, B.0, "warrior", plot);
+    let attacker = unit(&mut sim, A.0, UnitKind::Warrior, from);
+    let garrison = unit(&mut sim, B.0, UnitKind::Warrior, plot);
     activate(&mut sim, A);
     sim.execute(
         A,
@@ -135,8 +136,8 @@ fn cyrus_caps_his_own_percent_even_when_his_opponent_declared_war() {
         Some(PlayerCivilization::Major(CivilizationKind::Persia));
     sim.game.players.get_mut(A).unwrap().leader = Some(LeaderKind::Cyrus);
     set_war(&mut sim, CasusBelli::Surprise, WarKind::CasusBelli);
-    let attacker = unit(&mut sim, A.0, "archer", PlotId(9));
-    let defender = unit(&mut sim, B.0, "warrior", PlotId(10));
+    let attacker = unit(&mut sim, A.0, UnitKind::Archer, PlotId(9));
+    let defender = unit(&mut sim, B.0, UnitKind::Warrior, PlotId(10));
     activate(&mut sim, A);
     sim.execute(
         A,
@@ -155,8 +156,8 @@ fn combat_against_free_cities_has_no_major_weariness_entry() {
     let (mut sim, ..) = fixture();
     sim.game.world.era = Era::Industrial;
     sim.game.players.get_mut(B).unwrap().kind = PlayerKind::FreeCities;
-    let attacker = unit(&mut sim, A.0, "archer", PlotId(9));
-    let defender = unit(&mut sim, B.0, "warrior", PlotId(10));
+    let attacker = unit(&mut sim, A.0, UnitKind::Archer, PlotId(9));
+    let defender = unit(&mut sim, B.0, UnitKind::Warrior, PlotId(10));
     activate(&mut sim, A);
     sim.execute(
         A,

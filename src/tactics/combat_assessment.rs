@@ -1,5 +1,6 @@
 //! Borrowed combat admission, staged before expensive protection/path queries.
 use super::*;
+use crate::model::UnitKind;
 use crate::{
     engine::{AttackMode, AttackTarget},
     geography::Sight,
@@ -42,10 +43,10 @@ impl CurrentTarget<'_> {
 }
 
 #[derive(Clone, Copy)]
-struct DisclosedUnit<'a> {
+struct DisclosedUnit {
     owner: PlayerId,
     plot: PlotId,
-    kind: &'a str,
+    kind: UnitKind,
     embarked: bool,
     hp: i32,
     patrolling: bool,
@@ -65,7 +66,7 @@ pub(crate) enum DirectMeleeCivilian {
 pub(crate) fn stock_direct_melee_civilian(
     rules: &Ruleset,
     attacker: Domain,
-    kind: &str,
+    kind: UnitKind,
     embarked: bool,
 ) -> Option<DirectMeleeCivilian> {
     let same_surface = match attacker {
@@ -355,7 +356,10 @@ fn ready(
     unit: &Unit,
     definition: &crate::rules::UnitDef,
 ) -> Result<(), &'static str> {
-    require(unit.kind != "spy", "use Espionage commands for spies")?;
+    require(
+        unit.kind != UnitKind::Spy,
+        "use Espionage commands for spies",
+    )?;
     require(
         definition.domain != Domain::Air,
         "use Air commands for aircraft",
@@ -438,10 +442,7 @@ impl<'a> Assessment<'a> {
             .get(id)
             .filter(|unit| unit.owner == actor)
             .ok_or("unit is not owned")?;
-        let definition = rules
-            .units
-            .get(unit.kind.as_str())
-            .ok_or("unknown attacker kind")?;
+        let definition = rules.units.get(unit.kind).ok_or("unknown attacker kind")?;
         ready(rules, unit, definition)?;
         if matches!(knowledge, Knowledge::Borrowed(_)) {
             require(
@@ -460,14 +461,14 @@ impl<'a> Assessment<'a> {
                 Knowledge::Borrowed(disclosed) => disclosed.player.units.iter().any(|&id| {
                     game.units.get(id).is_some_and(|convoy| {
                         convoy.owner == actor
-                            && convoy.kind == "supply_convoy"
+                            && convoy.kind == UnitKind::SupplyConvoy
                             && game
                                 .board
                                 .distance(unit.plot, convoy.plot)
                                 .is_some_and(|d| d <= 1)
                     })
                 }),
-                _ => near_support(game, id, &["supply_convoy"], 1),
+                _ => near_support(game, id, &[UnitKind::SupplyConvoy], 1),
             },
         );
         Ok(Self {
@@ -565,14 +566,9 @@ impl<'a> ModeAssessment<'_, 'a> {
                     u.owner,
                     u.plot,
                     None,
-                    Some(
-                        a.rules
-                            .units
-                            .get(u.kind.as_str())
-                            .ok_or("unknown target kind")?,
-                    ),
+                    Some(a.rules.units.get(u.kind).ok_or("unknown target kind")?),
                     u.embarked,
-                    u.hp > 0 && self.can_melee_target_civilian(&u.kind, u.embarked),
+                    u.hp > 0 && self.can_melee_target_civilian(u.kind, u.embarked),
                 )
             }
             AttackTarget::District(id) => {
@@ -630,7 +626,7 @@ impl<'a> ModeAssessment<'_, 'a> {
         self.approach(facts)
     }
 
-    fn can_melee_target_civilian(&self, kind: &str, embarked: bool) -> bool {
+    fn can_melee_target_civilian(&self, kind: UnitKind, embarked: bool) -> bool {
         self.mode == AttackMode::Melee
             && stock_direct_melee_civilian(
                 self.attacker.rules,
@@ -824,7 +820,7 @@ impl<'a> ModeAssessment<'_, 'a> {
             let definition = a
                 .rules
                 .units
-                .get_kind(&unit.kind)
+                .get(unit.kind)
                 .ok_or("unknown participant kind")?;
             require(
                 tile.is_none_or(|tile| {
@@ -918,7 +914,7 @@ impl<'a> ModeAssessment<'_, 'a> {
                     if !crate::visibility::unit_visible(a.rules, game, actor, id) {
                         return None;
                     }
-                    let definition = a.rules.units.get_kind(&unit.kind)?;
+                    let definition = a.rules.units.get(unit.kind)?;
                     (unit.hp > 0 && hostile(unit.owner) && definition.domain != Domain::Air).then(
                         || {
                             (
@@ -961,16 +957,16 @@ impl<'a> ModeAssessment<'_, 'a> {
         {
             return Some(target);
         }
-        let layer = a.rules.stock_unit_location_layer(&a.unit.kind)?;
+        let layer = a.rules.stock_unit_location_layer(a.unit.kind)?;
         let mut best = None;
         let mut consider = |id, unit: &Unit| {
-            let Some(definition) = a.rules.units.get_kind(&unit.kind) else {
+            let Some(definition) = a.rules.units.get(unit.kind) else {
                 return;
             };
             if !hostile(unit.owner)
                 || unit.hp <= 0
                 || definition.domain == Domain::Air
-                || a.rules.stock_unit_location_layer(&unit.kind) != Some(layer)
+                || a.rules.stock_unit_location_layer(unit.kind) != Some(layer)
             {
                 return;
             }
@@ -1089,7 +1085,7 @@ impl<'a> ModeAssessment<'_, 'a> {
             CurrentTarget::Unit(unit) => self.disclosed_unit(DisclosedUnit {
                 owner: unit.owner,
                 plot: unit.plot,
-                kind: unit.kind.as_str(),
+                kind: unit.kind,
                 embarked: unit.embarked,
                 hp: unit.hp,
                 patrolling: unit.patrolling,
@@ -1123,7 +1119,7 @@ impl<'a> ModeAssessment<'_, 'a> {
         owner: PlayerId,
         plot: PlotId,
         district_hp: Option<i32>,
-        unit: Option<(&'a crate::rules::UnitDef, DisclosedUnit<'_>)>,
+        unit: Option<(&'a crate::rules::UnitDef, DisclosedUnit)>,
     ) -> Result<Target<'a>, &'static str> {
         let a = self.attacker;
         let (at_war, visible, distance) = match a.knowledge {
@@ -1150,7 +1146,7 @@ impl<'a> ModeAssessment<'_, 'a> {
         Ok(target)
     }
 
-    fn disclosed_unit(&self, unit: DisclosedUnit<'_>) -> Result<Sight, &'static str> {
+    fn disclosed_unit(&self, unit: DisclosedUnit) -> Result<Sight, &'static str> {
         let a = self.attacker;
         let definition = a.rules.units.get(unit.kind).ok_or("unknown target kind")?;
         let target =
@@ -1171,7 +1167,7 @@ impl<'a> ModeAssessment<'_, 'a> {
                                 .entities
                                 .current_units_at(unit.plot)
                                 .filter(|(_, guard)| guard.owner == unit.owner)
-                                .map(|(_, guard)| (guard.kind.as_str(), guard.embarked)),
+                                .map(|(_, guard)| (guard.kind, guard.embarked)),
                         ),
                     !airborne || (unit.patrolling && !disclosed.protected_patrol(unit.plot)),
                 )
@@ -1223,7 +1219,7 @@ impl<'a> ModeAssessment<'_, 'a> {
             let definition = a
                 .rules
                 .units
-                .get_kind(&unit.kind)
+                .get(unit.kind)
                 .ok_or("unknown participant kind")?;
             participant_capabilities = crate::query::movement_capabilities(a.rules, game, id);
             (unit, definition, participant_capabilities.as_ref())

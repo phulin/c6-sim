@@ -1,9 +1,10 @@
 use c6_sim::model::CivilizationKind;
+use c6_sim::model::UnitKind;
+use c6_sim::model::ResourceKind;
 use c6_sim::model::DistrictKind;
 use c6_sim::model::ImprovementKind;
 use c6_sim::model::LeaderKind;
 use c6_sim::model::PlayerCivilization;
-use c6_sim::model::ResourceKind;
 use c6_sim::research::membership::TechnologyId;
 #[path = "support/policy_configuration.rs"]
 mod configuration_fixture;
@@ -106,10 +107,10 @@ fn city(game: &mut Game, owner: PlayerId, q: i32, r: i32) -> CityId {
     city
 }
 
-fn unit(game: &mut Game, owner: PlayerId, kind: &str, plot: PlotId) -> UnitId {
+fn unit(game: &mut Game, owner: PlayerId, kind: UnitKind, plot: PlotId) -> UnitId {
     let id = game.units.insert(Unit {
         owner,
-        kind: kind.into(),
+        kind,
         plot,
         hp: 100,
         charges: 1,
@@ -130,7 +131,7 @@ fn work(unit: UnitId, work: EngineerWork) -> Command {
 
 fn build_rail(sim: &mut Simulator, actor: PlayerId, q: i32, r: i32) -> UnitId {
     let plot = plot(&sim.game, q, r);
-    let engineer = unit(&mut sim.game, actor, "military_engineer", plot);
+    let engineer = unit(&mut sim.game, actor, UnitKind::MilitaryEngineer, plot);
     sim.game.active_player = actor;
     sim.execute(actor, work(engineer, EngineerWork::Railroad))
         .unwrap();
@@ -248,7 +249,7 @@ fn route_orders(sim: &Simulator, engineer: UnitId) -> Vec<EngineerWork> {
 fn steam_power_replaces_the_military_engineers_road_order() {
     let mut sim = fixture(false);
     let tile = plot(&sim.game, 5, 4);
-    let engineer = unit(&mut sim.game, A, "military_engineer", tile);
+    let engineer = unit(&mut sim.game, A, UnitKind::MilitaryEngineer, tile);
     refresh_visibility(&sim.rules, &mut sim.game);
     assert_eq!(route_orders(&sim, engineer), [EngineerWork::Railroad]);
     let before = sim.snapshot_json().unwrap();

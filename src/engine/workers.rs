@@ -35,7 +35,7 @@ pub(crate) fn revealed_resource<'a>(
 }
 
 pub(crate) fn capabilities(rules: &Ruleset, unit: &Unit) -> WorkerCapabilities {
-    let definition = rules.units.get_kind(&unit.kind);
+    let definition = rules.units.get(unit.kind);
     let mut out = definition.map(|d| d.worker.clone()).unwrap_or_default();
     out.remove_improvements |= definition.is_some_and(|d| d.can_remove_improvements)
         || unit.inherited_worker.remove_improvements;
@@ -54,17 +54,24 @@ pub(crate) fn has_build_charge(rules: &Ruleset, unit: &Unit) -> bool {
     if unit.charges == 0 {
         return false;
     }
-    let kind = unit.kind.as_str();
+    let kind = unit.kind;
     // Unit::charges also represents spreads, artifacts, parks and founding a religion.
     match kind {
-        "builder" | "military_engineer" | "legion" | "toa" | "nau" => true,
-        "archaeologist" | "great_prophet" | "naturalist" | "mountie" => false,
+        UnitKind::Builder
+        | UnitKind::MilitaryEngineer
+        | UnitKind::Legion
+        | UnitKind::Toa
+        | UnitKind::Nau => true,
+        UnitKind::Archaeologist
+        | UnitKind::GreatProphet
+        | UnitKind::Naturalist
+        | UnitKind::Mountie => false,
         _ if crate::religion::religious_kind(kind) => false,
         _ => {
             unit.inherited_worker.repair
                 || rules
                     .units
-                    .get_kind(&unit.kind)
+                    .get(unit.kind)
                     .is_some_and(|definition| definition.can_improve || definition.worker.repair)
         }
     }
@@ -444,10 +451,7 @@ fn assess_core<'a>(
             }
             let kind = improvement;
             let d = resolve_improvement(kind).ok_or("unknown improvement")?;
-            let actor_def = rules
-                .units
-                .get_kind(&u.kind)
-                .ok_or("unknown worker definition")?;
+            let actor_def = rules.units.get(u.kind).ok_or("unknown worker definition")?;
             if !actor_def.can_improve {
                 return Err("unit cannot construct ordinary improvements");
             }
@@ -480,7 +484,7 @@ fn assess_core<'a>(
                 if tile.improvement.is_some() {
                     return Err("feature removal needs an unimproved plot");
                 }
-                if u.kind == "great_prophet" {
+                if u.kind == UnitKind::GreatProphet {
                     return Err("Great People cannot remove features");
                 }
             }
@@ -687,7 +691,7 @@ impl<'a> Orders<'a> {
             if self
                 .rules
                 .units
-                .get_kind(&unit.kind)
+                .get(unit.kind)
                 .is_some_and(|d| d.can_improve)
             {
                 self.extend_improvements(builder, unit, under, &mut out);

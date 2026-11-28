@@ -317,7 +317,7 @@ pub fn validate_state(game: &Game) -> Vec<String> {
                         && game
                             .units
                             .get(unit)
-                            .is_some_and(|u| u.owner == person.owner && u.kind == "great_prophet")
+                            .is_some_and(|u| u.owner == person.owner && u.kind == UnitKind::GreatProphet)
                 }
                 PersonLocation::Unplaced => d.class == Class::Prophet && person.charges == 0,
                 PersonLocation::Retired => person.charges == 0,
@@ -381,14 +381,14 @@ pub fn install_rules(rules: &mut Ruleset) {
         });
     }
     for (key, civic, cost, faith, charges) in [
-        ("archaeologist", CivicId::NaturalHistory, 40000, 0, 3),
-        ("naturalist", CivicId::Conservation, 0, 60000, 1),
+        (UnitKind::Archaeologist, CivicId::NaturalHistory, 40000, 0, 3),
+        (UnitKind::Naturalist, CivicId::Conservation, 0, 60000, 1),
     ] {
-        rules.units.entry(key.into()).or_insert_with(|| UnitDef {
+        rules.units.get_or_insert_with(key, || UnitDef {
             worker: Default::default(),
-            name: key.into(),
-            can_create_national_park: key == "naturalist",
-            acquisition: if key == "naturalist" {
+            name: key.as_str().into(),
+            can_create_national_park: key == UnitKind::Naturalist,
+            acquisition: if key == UnitKind::Naturalist {
                 UnitAcquisition::PurchaseOnly
             } else {
                 UnitAcquisition::Trainable

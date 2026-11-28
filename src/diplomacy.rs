@@ -237,7 +237,7 @@ pub enum Quest {
     BoostTechnology(TechnologyId),
     BoostCivic(CivicId),
     RecruitGreatPerson(crate::culture::Class),
-    TrainUnit(String),
+    TrainUnit(crate::model::UnitKind),
     ConvertReligion,
     Research(TechnologyId),
     ConstructDistrict(DistrictKind),
@@ -393,7 +393,7 @@ fn eligible_quest_kind(
             crate::culture::race_is_open(game, *class)
                 && crate::culture::eligible_to_earn_person(rules, game, *target, *class)
         }
-        Quest::TrainUnit(k) => eligible_train_unit_quest(rules, game, *target, k),
+        Quest::TrainUnit(k) => eligible_train_unit_quest(rules, game, *target, *k),
         Quest::ConvertReligion => game
             .players
             .get(*target)

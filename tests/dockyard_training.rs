@@ -187,7 +187,7 @@ fn build(sim: &mut Simulator, city: CityId, item: Production) {
         &mut vec![]
     ));
 }
-fn train(sim: &mut Simulator, city: CityId, kind: &str, purchase: bool) -> UnitId {
+fn train(sim: &mut Simulator, city: CityId, kind: UnitKind, purchase: bool) -> UnitId {
     let old: std::collections::BTreeSet<_> = sim.game.units.ids().collect();
     if purchase {
         sim.execute(
@@ -212,13 +212,17 @@ fn movement(sim: &Simulator, id: UnitId) -> c6_sim::MovementPoints {
 #[test]
 fn ships_train_from_production_and_purchase_including_carriers_not_land() {
     for purchased in [false, true] {
-        for kind in ["galley", "aircraft_carrier", "warrior"] {
+        for kind in [
+            UnitKind::Galley,
+            UnitKind::AircraftCarrier,
+            UnitKind::Warrior,
+        ] {
             let (mut sim, city, _) = fixture();
             let mut rules = (*sim.rules).clone();
             rules.units.get_mut(kind).unwrap().requirements = Default::default();
             sim.rules = Arc::new(rules);
             let id = train(&mut sim, city, kind, purchased);
-            let bonus = i32::from(kind != "warrior");
+            let bonus = i32::from(kind != UnitKind::Warrior);
             assert_eq!(
                 sim.game.units.get(id).unwrap().training_movement_bonus(),
                 bonus
@@ -271,8 +275,8 @@ fn stock_ship_keeps_dockyard_training_when_production_cannot_place_it() {
     let (mut sim, city, dockyard) = dockyard_with_promotion_sources();
     let actor = sim.game.active_player;
     let site = sim.game.districts.get(dockyard).unwrap().plot;
-    let first = train(&mut sim, city, "galley", false);
-    let base_movement = sim.rules.units["galley"].movement;
+    let first = train(&mut sim, city, UnitKind::Galley, false);
+    let base_movement = sim.rules.units[UnitKind::Galley].movement;
     let first_ship = sim.game.units.get(first).unwrap();
     assert_eq!(first_ship.experience, 15);
     assert_eq!(first_ship.training_movement_bonus(), 1);
@@ -294,7 +298,7 @@ fn stock_ship_keeps_dockyard_training_when_production_cannot_place_it() {
     ] {
         harbor.buildings.install(building);
     }
-    let item = Production::Unit("galley".into());
+    let item = Production::Unit(UnitKind::Galley.into());
     sim.execute(
         actor,
         Command::SetProduction {
@@ -339,7 +343,7 @@ fn stock_ship_keeps_dockyard_training_when_production_cannot_place_it() {
 
     let view = sim.player_view().unwrap();
     let (id, registration) = view.owned_unplaced_units().next().unwrap();
-    assert_eq!(registration.kind, "galley");
+    assert_eq!(registration.kind, UnitKind::Galley);
     assert_eq!(
         registration.movement,
         Some(c6_sim::MovementPoints::from_whole(base_movement))
@@ -400,7 +404,7 @@ fn stock_ship_keeps_dockyard_training_when_production_cannot_place_it() {
 fn stock_ship_keeps_dockyard_training_when_purchase_cannot_place_it() {
     let (mut sim, city, dockyard) = dockyard_with_promotion_sources();
     let actor = sim.game.active_player;
-    let placed = train(&mut sim, city, "galley", true);
+    let placed = train(&mut sim, city, UnitKind::Galley, true);
     let unit = sim.game.units.get(placed).unwrap();
     assert_eq!(unit.experience, 15);
     assert_eq!(unit.movement, c6_sim::MovementPoints::ZERO);
@@ -412,7 +416,7 @@ fn stock_ship_keeps_dockyard_training_when_purchase_cannot_place_it() {
     sim.game.board.get_mut(site).unwrap().feature = Some(Feature::Ice);
     let district = sim.game.districts.get_mut(dockyard).unwrap();
     district.buildings.install(BuildingKind::Lighthouse);
-    let item = Production::Unit("galley".into());
+    let item = Production::Unit(UnitKind::Galley.into());
     let gold = sim.game.players.get(actor).unwrap().gold.cents();
     let cost = query::purchase_cost(&sim.rules, &sim.game, actor, city, &item, false).unwrap();
     sim.execute(
@@ -432,7 +436,7 @@ fn stock_ship_keeps_dockyard_training_when_purchase_cannot_place_it() {
 
     let view = sim.player_view().unwrap();
     let (id, unit) = view.owned_unplaced_units().next().unwrap();
-    assert_eq!(unit.kind, "galley");
+    assert_eq!(unit.kind, UnitKind::Galley);
     assert_eq!(unit.movement, Some(c6_sim::MovementPoints::ZERO));
     assert_eq!(unit.attacks_remaining, Some(1));
     let saved = serde_json::to_value(&sim.game).unwrap();
@@ -451,7 +455,7 @@ fn stock_ship_keeps_dockyard_training_when_purchase_cannot_place_it() {
     assert_eq!(
         view.owned_unplaced_unit(id).unwrap().movement,
         Some(c6_sim::MovementPoints::from_whole(
-            sim.rules.units["galley"].movement + 1
+            sim.rules.units[UnitKind::Galley].movement + 1
         ))
     );
     assert!(view.allows(&promote).unwrap());
@@ -462,9 +466,9 @@ fn stock_ship_keeps_dockyard_training_when_purchase_cannot_place_it() {
 fn instruction_survives_upgrade_merge_and_activation_without_stacking() {
     let (mut sim, city, district) = fixture();
     sim.game.districts.get_mut(district).unwrap().pillaged = true;
-    let survivor = train(&mut sim, city, "galley", false);
+    let survivor = train(&mut sim, city, UnitKind::Galley, false);
     sim.game.districts.get_mut(district).unwrap().pillaged = false;
-    let consumed = train(&mut sim, city, "galley", true);
+    let consumed = train(&mut sim, city, UnitKind::Galley, true);
     let site = sim.game.districts.get(district).unwrap().plot;
     sim.game.units.get_mut(survivor).unwrap().plot = site;
     sim.game.units.get_mut(consumed).unwrap().plot = sim.game.board.neighbors(site)[0];
@@ -499,7 +503,10 @@ fn instruction_survives_upgrade_merge_and_activation_without_stacking() {
         .insert(TechnologyId::Cartography);
     sim.game.units.get_mut(survivor).unwrap().movement = c6_sim::MovementPoints::from_whole(5);
     let survivor = upgrade_replacement::upgrade(&mut sim, PlayerId(0), survivor);
-    assert_eq!(sim.game.units.get(survivor).unwrap().kind, "caravel");
+    assert_eq!(
+        sim.game.units.get(survivor).unwrap().kind,
+        UnitKind::Caravel
+    );
     assert_eq!(
         sim.game
             .units
@@ -516,7 +523,7 @@ fn instruction_survives_upgrade_merge_and_activation_without_stacking() {
         PlayerId(0),
         Command::SetProduction {
             city,
-            production: Production::Unit("caravel".into()),
+            production: Production::Unit(UnitKind::Caravel.into()),
         },
     )
     .unwrap();
@@ -543,7 +550,7 @@ fn instruction_survives_upgrade_merge_and_activation_without_stacking() {
         movement(&sim, survivor)
     );
 }
-fn grant_unit(sim: &mut Simulator, city: CityId, kind: &str) -> UnitId {
+fn grant_unit(sim: &mut Simulator, city: CityId, kind: UnitKind) -> UnitId {
     let mut rules = (*sim.rules).clone();
     rules.wonders.insert(
         WonderKind::GreatLibrary,
@@ -579,12 +586,12 @@ fn grant_unit(sim: &mut Simulator, city: CityId, kind: &str) -> UnitId {
 #[test]
 fn military_alliance_awards_experience_to_eligible_free_unit_grants() {
     for (kind, expected) in [
-        ("galley", 15),
-        ("fighter", 15),
-        ("warrior_monk", 15),
-        ("builder", 0),
-        ("battering_ram", 0),
-        ("giant_death_robot", 0),
+        (UnitKind::Galley, 15),
+        (UnitKind::Fighter, 15),
+        (UnitKind::WarriorMonk, 15),
+        (UnitKind::Builder, 0),
+        (UnitKind::BatteringRam, 0),
+        (UnitKind::GiantDeathRobot, 0),
     ] {
         let (mut sim, city, _) = dockyard_with_promotion_sources();
         let id = grant_unit(&mut sim, city, kind);
@@ -597,7 +604,12 @@ fn military_alliance_awards_experience_to_eligible_free_unit_grants() {
 
 #[test]
 fn starting_promotion_abilities_use_earned_experience_without_an_alliance() {
-    for kind in ["okihtcitaw", "hetairoi", "janissary", "nau"] {
+    for kind in [
+        UnitKind::Okihtcitaw,
+        UnitKind::Hetairoi,
+        UnitKind::Janissary,
+        UnitKind::Nau,
+    ] {
         let (mut sim, city, _) = fixture();
         let id = grant_unit(&mut sim, city, kind);
         assert_eq!(sim.game.units.get(id).unwrap().experience, 15, "{kind}");
@@ -628,7 +640,7 @@ fn military_alliance_and_embrasure_offer_one_spy_promotion() {
             .civics
             .insert(CivicId::DiplomaticService);
         configuration_fixture::repair(&mut sim, actor);
-        let item = Production::Unit("spy".into());
+        let item = Production::Unit(UnitKind::Spy.into());
         sim.execute(
             actor,
             Command::SetProduction {
@@ -659,14 +671,14 @@ fn military_alliance_and_embrasure_offer_one_spy_promotion() {
         let view = sim.player_view().unwrap();
         let id = if blocked {
             view.owned_unplaced_units()
-                .find(|(_, unit)| unit.kind == "spy")
+                .find(|(_, unit)| unit.kind == UnitKind::Spy)
                 .unwrap()
                 .0
         } else {
             sim.game
                 .units
                 .iter()
-                .find(|(_, unit)| unit.kind == "spy")
+                .find(|(_, unit)| unit.kind == UnitKind::Spy)
                 .unwrap()
                 .0
         };
@@ -732,13 +744,13 @@ fn victoria_district_completion_grant_has_movement_but_no_city_experience() {
         .game
         .units
         .iter()
-        .find(|(_, u)| u.kind == "galley")
+        .find(|(_, u)| u.kind == UnitKind::Galley)
         .expect("Dockyard completion grants Victoria a naval unit");
     assert_eq!(unit.training_movement_bonus(), 1);
     assert_eq!(unit.training_experience_bonus(), 0);
     assert_eq!(
         sim.game.systems.tactics.strongest_melee[&PlayerId(0)],
-        sim.rules.units["galley"].melee,
+        sim.rules.units[UnitKind::Galley].melee,
     );
     assert_eq!(unit.plot, sim.game.districts.get(district).unwrap().plot);
     assert_eq!(unit.movement, movement(&sim, id));

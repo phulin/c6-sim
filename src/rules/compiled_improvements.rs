@@ -1,5 +1,7 @@
 //! Stock plot improvement identities.
 use super::stock_kinds::stock_kind;
+#[cfg(test)]
+use crate::model::UnitKind;
 
 stock_kind!(
     /// A stock plot improvement.
@@ -197,7 +199,7 @@ mod tests {
 
     fn add_builder(game: &mut Game, actor: PlayerId, plot: PlotId) -> UnitId {
         let builder = game.units.insert(Unit {
-            kind: "builder".into(),
+            kind: UnitKind::Builder,
             owner: actor,
             plot,
             hp: 100,

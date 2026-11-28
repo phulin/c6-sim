@@ -77,7 +77,7 @@ impl Fixture {
     fn add_warrior(&mut self, owner: PlayerId, plot: PlotId) -> crate::ids::UnitId {
         let warrior = self.game.units.insert(Unit {
             owner,
-            kind: "warrior".into(),
+            kind: UnitKind::Warrior,
             plot,
             hp: 100,
             ..Unit::default()
@@ -124,7 +124,7 @@ fn full_city_center_skips_only_its_assault_opponent_at_distance_five() {
         AssaultSite { city, plot }
     });
 
-    let warrior = "warrior".into();
+    let warrior = UnitKind::Warrior.into();
     let close = seen(MAJOR, &warrior, 1, 0);
     let other = seen(OTHER_MAJOR, &warrior, 1, 0);
     f.war(MAJOR);
@@ -186,7 +186,7 @@ fn full_city_center_skips_only_its_assault_opponent_at_distance_five() {
 #[test]
 fn peace_war_friendship_and_denouncements_set_the_opponent_threshold() {
     let mut f = Fixture::new();
-    let warrior = "warrior".into();
+    let warrior = UnitKind::Warrior.into();
     let nearby = || seen(MAJOR, &warrior, 3, 0);
     assert!(!f.threatened([nearby()]));
     assert!(f.threatened([nearby(), nearby()]));
@@ -218,7 +218,7 @@ fn peace_war_friendship_and_denouncements_set_the_opponent_threshold() {
 fn target_age_and_player_kind_limit_remembered_plots() {
     let mut f = Fixture::new();
     f.war(MAJOR);
-    let warrior = "warrior".into();
+    let warrior = UnitKind::Warrior.into();
     assert!(f.threatened([seen(MAJOR, &warrior, 5, 2)]));
     assert!(!f.threatened([seen(MAJOR, &warrior, 6, 2)]));
     assert!(!f.threatened([seen(MAJOR, &warrior, 5, 3)]));
@@ -244,9 +244,9 @@ fn barbarians_except_anti_cavalry_are_threats_without_recorded_war() {
         alive: true,
         ..Player::default()
     });
-    let warrior = "warrior".into();
-    let spearman = "spearman".into();
-    let missionary = "missionary".into();
+    let warrior = UnitKind::Warrior.into();
+    let spearman = UnitKind::Spearman.into();
+    let missionary = UnitKind::Missionary.into();
     assert!(f.threatened([seen(barbarians, &warrior, 3, 0)]));
     assert!(!f.threatened([seen(barbarians, &spearman, 3, 0)]));
     let close_defender = seen(barbarians, &spearman, 2, 0);
@@ -278,7 +278,7 @@ fn barbarians_except_anti_cavalry_are_threats_without_recorded_war() {
 fn three_close_scouts_threaten_a_city_at_war() {
     let mut f = Fixture::new();
     f.game.systems.tactics.strongest_melee.insert(f.owner, 60);
-    let scout = "scout".into();
+    let scout = UnitKind::Scout.into();
     let nearby = || seen(MAJOR, &scout, 2, 2);
     assert_eq!(
         f.facts([nearby(), nearby(), nearby()]),
@@ -296,8 +296,8 @@ fn three_close_scouts_threaten_a_city_at_war() {
 #[test]
 fn close_count_is_shared_only_by_eligible_opponents_examined_before_return() {
     let mut f = Fixture::new();
-    let scout = "scout".into();
-    let warrior = "warrior".into();
+    let scout = UnitKind::Scout.into();
+    let warrior = UnitKind::Warrior.into();
     let peaceful = seen(MAJOR, &scout, 2, 2);
     let wartime = seen(OTHER_MAJOR, &scout, 4, 0);
     f.war(OTHER_MAJOR);
@@ -359,10 +359,10 @@ fn broad_army_gate_sums_signed_wound_adjustments_and_formation_bonuses() {
     let mut f = Fixture::new();
     f.war(MAJOR);
     f.game.systems.tactics.strongest_melee.insert(f.owner, 60);
-    let mut weak_scout = f.rules.units["scout"].clone();
+    let mut weak_scout = f.rules.units[UnitKind::Scout].clone();
     weak_scout.melee = 5;
-    f.rules.units.insert("scout".into(), weak_scout);
-    let scout = "scout".into();
+    f.rules.units.insert(UnitKind::Scout, weak_scout);
+    let scout = UnitKind::Scout.into();
     let wounded = TargetsUnitSighting {
         hp: 10,
         ..seen(MAJOR, &scout, 2, 0)
@@ -384,9 +384,9 @@ fn ranged_and_bombard_strength_use_distinct_eligibility_rules() {
     let mut f = Fixture::new();
     f.war(MAJOR);
     f.game.systems.tactics.strongest_melee.insert(f.owner, 50);
-    let archer = "archer".into();
-    let warrior = "warrior".into();
-    let catapult = "catapult".into();
+    let archer = UnitKind::Archer.into();
+    let warrior = UnitKind::Warrior.into();
+    let catapult = UnitKind::Catapult.into();
     // At 40 city defense a ranged strength of 25 exactly meets the exclusion boundary.
     let ranged = || seen(MAJOR, &archer, 3, 0);
     assert!(!f.threatened([ranged(), ranged(), ranged()]));
@@ -416,7 +416,7 @@ fn garrison_and_largest_envoy_count_raise_defense_independently() {
     assert_eq!(defense(&f).without_garrison, 19);
     let defender = f.game.units.insert(Unit {
         owner: f.owner,
-        kind: "warrior".into(),
+        kind: UnitKind::Warrior,
         plot: CENTER,
         hp: 93,
         ..Unit::default()
@@ -432,7 +432,7 @@ fn garrison_and_largest_envoy_count_raise_defense_independently() {
     assert_eq!(result.without_garrison, 19);
     assert!(result.modifiers_with_garrison > CombatStrength::from(25));
     assert!(result.modifiers_with_garrison < CombatStrength::from(26));
-    let warrior = "warrior".into();
+    let warrior = UnitKind::Warrior.into();
     let nearby = || seen(MAJOR, &warrior, 3, 0);
     assert!(!f.threatened([nearby(), nearby()]));
     f.game.units.get_mut(defender).unwrap().hp = 20;

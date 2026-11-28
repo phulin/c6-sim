@@ -1,5 +1,6 @@
 use c6_sim::model::ImprovementKind;
 use c6_sim::research::{ResearchKey, membership::CivicId, membership::TechnologyId};
+use c6_sim::model::UnitKind;
 use c6_sim::{
     Simulator,
     content::stock_ruleset,
@@ -148,7 +149,7 @@ fn barbarian_pillages_before_moving_away_from_the_target() {
         .units
         .iter()
         .copied()
-        .find(|&id| sim.game.units.get(id).unwrap().kind == "warrior")
+        .find(|&id| sim.game.units.get(id).unwrap().kind == UnitKind::Warrior)
         .unwrap();
     actor.units.retain(|&id| id == unit);
     let others: Vec<_> = sim

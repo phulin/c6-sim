@@ -146,7 +146,7 @@ fn apostles(sim: &Simulator) -> Vec<UnitId> {
     sim.game
         .units
         .iter()
-        .filter(|(_, u)| u.kind == "apostle")
+        .filter(|(_, u)| u.kind == UnitKind::Apostle)
         .map(|(id, _)| id)
         .collect()
 }

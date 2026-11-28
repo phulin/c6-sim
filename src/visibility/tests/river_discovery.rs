@@ -52,9 +52,9 @@ fn river_names_follow_seats_unit_placement_and_sight_rings() {
         assert!(game.board.set_river_id(a, b, river));
     }
     // The rival has an earlier unit ID, and the actor's second unit has a lower plot ID.
-    add_sight_unit(&mut game, rival, second_unit, "warrior");
-    add_sight_unit(&mut game, actor, first_unit, "warrior");
-    add_sight_unit(&mut game, actor, second_unit, "warrior");
+    add_sight_unit(&mut game, rival, second_unit, UnitKind::Warrior);
+    add_sight_unit(&mut game, actor, first_unit, UnitKind::Warrior);
+    add_sight_unit(&mut game, actor, second_unit, UnitKind::Warrior);
 
     game.rng.gameplay = crate::rng::Rng::stock_gameplay(913_775);
     let mut expected_rng = game.rng.gameplay.clone();
@@ -80,7 +80,7 @@ fn river_names_follow_ordered_passage_and_a_return_from_fog() {
     rules.river_names = Some(keys.map(|name| river_name(name, None)).to_vec());
     let mut game = sight_scenario(&rules, 0);
     let actor = PlayerId(0);
-    let mover = add_sight_unit(&mut game, actor, PlotId(1), "warrior");
+    let mover = add_sight_unit(&mut game, actor, PlotId(1), UnitKind::Warrior);
     refresh_visibility(&rules, &mut game);
     for (bank, river) in [(1, 3), (7, 2), (13, 1)] {
         assert!(
@@ -94,7 +94,7 @@ fn river_names_follow_ordered_passage_and_a_return_from_fog() {
     assert!(game.systems.geography.river_names.is_empty());
     assert_eq!(game.rng.gameplay, expected_rng);
     let mut stationary = game.clone();
-    add_sight_unit(&mut stationary, actor, PlotId(1), "warrior");
+    add_sight_unit(&mut stationary, actor, PlotId(1), UnitKind::Warrior);
     stationary.units.get_mut(mover).unwrap().plot = PlotId(14);
     game.units.get_mut(mover).unwrap().plot = PlotId(14);
     let passage = PassageSight {
@@ -148,8 +148,8 @@ fn river_names_prefer_discoverers_and_reserve_other_major_names() {
         game.players.get_mut(id).unwrap().civilization = Some(PlayerCivilization::Major(civ));
     }
     game.players.get_mut(defeated).unwrap().alive = false;
-    let observer_unit = add_sight_unit(&mut game, observer, PlotId(1), "warrior");
-    let explorer_unit = add_sight_unit(&mut game, explorer, PlotId(13), "warrior");
+    let observer_unit = add_sight_unit(&mut game, observer, PlotId(1), UnitKind::Warrior);
+    let explorer_unit = add_sight_unit(&mut game, explorer, PlotId(13), UnitKind::Warrior);
     refresh_visibility(&rules, &mut game);
     game.units.get_mut(observer_unit).unwrap().plot = PlotId(10);
     for bank in 1..=4 {
@@ -159,7 +159,7 @@ fn river_names_prefer_discoverers_and_reserve_other_major_names() {
         );
     }
     assert!(game.board.set_river_id(PlotId(15), PlotId(16), RiverId(1)));
-    add_sight_unit(&mut game, city_state, PlotId(3), "warrior");
+    add_sight_unit(&mut game, city_state, PlotId(3), UnitKind::Warrior);
     // Resolve first-contact quest draws before measuring river-name draws.
     for major in [explorer, observer] {
         assert!(game.players.get_mut(major).unwrap().met.insert(city_state));
@@ -217,7 +217,7 @@ fn river_names_publish_after_an_ordinary_move() {
     let actor = PlayerId(0);
     assert!(game.board.set_river_id(PlotId(4), PlotId(5), RiverId(1)));
     assert!(game.board.set_river(PlotId(2), PlotId(3), true));
-    let unit = add_sight_unit(&mut game, actor, PlotId(1), "warrior");
+    let unit = add_sight_unit(&mut game, actor, PlotId(1), UnitKind::Warrior);
     game.units
         .get_mut(unit)
         .unwrap()
@@ -255,7 +255,7 @@ fn river_names_credit_a_mover_before_its_earlier_seat_military_ally() {
     rules.river_names = Some(vec![river_name("Nile", None)]);
     let mut game = sight_scenario(&rules, 0);
     let (ally, actor) = (PlayerId(0), PlayerId(1));
-    let unit = add_sight_unit(&mut game, actor, PlotId(4), "warrior");
+    let unit = add_sight_unit(&mut game, actor, PlotId(4), UnitKind::Warrior);
     game.systems.diplomacy.alliances.insert(
         1,
         crate::diplomacy::Alliance {
@@ -300,7 +300,7 @@ fn river_names_use_shared_recipient_transitions_only_during_unit_additions() {
     let mut game = sight_scenario(&rules, 0);
     let (ally, actor) = (PlayerId(0), PlayerId(1));
     let (start, destination, bank, river) = (PlotId(6), PlotId(7), PlotId(9), RiverId(2));
-    let mover = add_sight_unit(&mut game, actor, start, "warrior");
+    let mover = add_sight_unit(&mut game, actor, start, UnitKind::Warrior);
     assert!(game.board.set_river_id(bank, PlotId(10), river));
     crate::lifecycle::insert_city(
         &mut game,
@@ -378,7 +378,7 @@ fn river_names_require_a_unit_sight_transition_with_city_sight_present() {
             ..City::default()
         },
     );
-    let unit = add_sight_unit(&mut game, actor, PlotId(1), "warrior");
+    let unit = add_sight_unit(&mut game, actor, PlotId(1), UnitKind::Warrior);
     let mut expected = game.rng.gameplay.clone();
     refresh_visibility(&rules, &mut game);
     assert!(game.players.get(actor).unwrap().visible.contains(&bank));

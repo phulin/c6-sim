@@ -2,6 +2,7 @@ use c6_sim::model::BuildingKind;
 use c6_sim::model::PolicyKind;
 use c6_sim::model::CivilizationKind;
 use c6_sim::model::LeaderKind;
+use c6_sim::model::UnitKind;
 use c6_sim::model::{DistrictKind, WonderKind};
 #[path = "support/city_state_opening.rs"]
 mod city_state_opening;
@@ -158,9 +159,9 @@ fn opening_combat_history_is_independent_of_the_units_on_the_map() {
         player
             .units
             .iter()
-            .any(|&id| game.units.get(id).unwrap().kind == "eagle_warrior")
+            .any(|&id| game.units.get(id).unwrap().kind == UnitKind::EagleWarrior)
     );
-    assert!(rules.units["eagle_warrior"].melee > 20);
+    assert!(rules.units[UnitKind::EagleWarrior].melee > 20);
     assert_eq!(game.systems.tactics.strongest_melee[&ACTOR], 20);
     assert_eq!(game.systems.tactics.strongest_melee[&PlayerId(1)], 25);
 }
@@ -199,7 +200,7 @@ fn starting_settlers_deliver_saved_grants_and_later_cities_keep_the_founding_pro
     ] {
         assert!(center.building_operational(building), "{building}");
     }
-    for key in ["builder", "pikeman", "trader"] {
+    for key in [UnitKind::Builder, UnitKind::Pikeman, UnitKind::Trader] {
         assert_eq!(
             sim.game
                 .units
@@ -210,7 +211,7 @@ fn starting_settlers_deliver_saved_grants_and_later_cities_keep_the_founding_pro
         );
     }
     assert!(sim.game.units.iter().any(|(_, unit)| {
-        unit.kind == "trader" && unit.owner == ACTOR && unit.plot == city.plot
+        unit.kind == UnitKind::Trader && unit.owner == ACTOR && unit.plot == city.plot
     }));
 
     let saved = sim.snapshot_json().unwrap();
@@ -233,7 +234,11 @@ fn starting_settlers_deliver_saved_grants_and_later_cities_keep_the_founding_pro
         (city.population, city.housing_bonus, city.amenities_bonus),
         (2, 1, 0)
     );
-    for (key, count) in [("builder", 2), ("pikeman", 2), ("trader", 1)] {
+    for (key, count) in [
+        (UnitKind::Builder, 2),
+        (UnitKind::Pikeman, 2),
+        (UnitKind::Trader, 1),
+    ] {
         assert_eq!(
             sim.game
                 .units
@@ -298,7 +303,7 @@ fn starting_settlers_deliver_saved_grants_and_later_cities_keep_the_founding_pro
             .building_operational(BuildingKind::Library)
     );
 
-    let train = Production::Unit("settler".into());
+    let train = Production::Unit(UnitKind::Settler.into());
     sim.execute(
         ACTOR,
         Command::SetProduction {
@@ -319,7 +324,7 @@ fn starting_settlers_deliver_saved_grants_and_later_cities_keep_the_founding_pro
         .game
         .units
         .iter()
-        .find(|(_, u)| u.kind == "settler")
+        .find(|(_, u)| u.kind == UnitKind::Settler)
         .unwrap()
         .0;
     let third_plot = sim
@@ -361,7 +366,7 @@ fn later_starts_count_completed_research_in_plot_prices_and_block_past_wonders()
     let settler = game
         .units
         .iter()
-        .find(|(_, u)| u.kind == "settler")
+        .find(|(_, u)| u.kind == UnitKind::Settler)
         .unwrap()
         .0;
     let mut sim = Simulator::new(rules, game).unwrap();

@@ -79,7 +79,7 @@ fn fixture_with_rules(rules: Ruleset) -> (Simulator, CityId, UnitId, PlotId) {
     };
     let builder = sim.game.units.insert(Unit {
         owner: actor,
-        kind: "builder".into(),
+        kind: UnitKind::Builder,
         plot,
         hp: 100,
         charges: 3,
@@ -452,7 +452,7 @@ fn aztec_combat_uses_domestic_physical_types_independently_of_exports_and_grants
     let unit = sim.game.units.insert(Unit {
         owner: PlayerId(0),
         plot,
-        kind: "warrior".into(),
+        kind: UnitKind::Warrior,
         hp: 100,
         ..Default::default()
     });

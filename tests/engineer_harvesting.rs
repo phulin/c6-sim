@@ -1,4 +1,6 @@
 //! Military Engineer work and recruitment through the external-policy contract.
+use c6_sim::model::UnitKind;
+use c6_sim::model::ResourceKind;
 use crate::adjacent_worker::adjacent_worker;
 use c6_sim::model::BuildingKind;
 use c6_sim::model::CivilizationKind;
@@ -6,7 +8,6 @@ use c6_sim::model::DistrictKind;
 use c6_sim::model::ImprovementKind;
 use c6_sim::model::LeaderKind;
 use c6_sim::model::PlayerCivilization;
-use c6_sim::model::ResourceKind;
 use c6_sim::research::{ResearchKey, membership::CivicId, membership::TechnologyId};
 use c6_sim::{
     MovementPoints, Simulator, city_economy,
@@ -24,12 +25,12 @@ use std::sync::Arc;
 mod owner_activation;
 
 fn fixture(resource: ResourceKind) -> (Simulator, PlayerId, CityId, UnitId, PlotId) {
-    fixture_with_worker(resource, "military_engineer")
+    fixture_with_worker(resource, UnitKind::MilitaryEngineer)
 }
 
 fn fixture_with_worker(
     resource: ResourceKind,
-    kind: &str,
+    kind: UnitKind,
 ) -> (Simulator, PlayerId, CityId, UnitId, PlotId) {
     let (mut sim, actor, city, builder, plot) = adjacent_worker(
         kind,
@@ -111,18 +112,19 @@ fn stock_military_engineer_can_clear_features_but_cannot_harvest_resources() {
 
 #[test]
 fn builder_last_charge_completes_production_and_removes_unit_from_lifecycle() {
-    let (mut sim, actor, city, builder, _) = fixture_with_worker(ResourceKind::Stone, "builder");
+    let (mut sim, actor, city, builder, _) =
+        fixture_with_worker(ResourceKind::Stone, UnitKind::Builder);
     sim.game.units.get_mut(builder).unwrap().charges = 1;
     sim.game.systems.tactics.units.entry(builder).or_default();
     sim.execute(
         actor,
         Command::SetProduction {
             city,
-            production: Production::Unit("scout".into()),
+            production: Production::Unit(UnitKind::Scout.into()),
         },
     )
     .unwrap();
-    let item = Production::Unit("scout".into());
+    let item = Production::Unit(UnitKind::Scout.into());
     let cost = c6_sim::query::production_cost_in_city(&sim.rules, &sim.game, city, &item).unwrap();
     production::add(&sim.rules, &mut sim.game, city, cost - 100).unwrap();
     let grant = amount(&sim, actor, ResourceKind::Stone);
@@ -146,13 +148,14 @@ fn builder_last_charge_completes_production_and_removes_unit_from_lifecycle() {
         sim.game
             .units
             .iter()
-            .any(|(_, u)| u.kind == "scout" && u.owner == actor)
+            .any(|(_, u)| u.kind == UnitKind::Scout && u.owner == actor)
     );
 }
 
 #[test]
 fn builder_harvest_gates_match_observed_choices_and_rejections_are_atomic() {
-    let (base, actor, city, builder, plot) = fixture_with_worker(ResourceKind::Rice, "builder");
+    let (base, actor, city, builder, plot) =
+        fixture_with_worker(ResourceKind::Rice, UnitKind::Builder);
     for case in (0..12).filter(|&case| case != 4) {
         let mut sim = Simulator {
             rules: base.rules.clone(),
@@ -279,7 +282,7 @@ fn credit_remaining(sim: &mut Simulator, city: CityId, item: &Production) {
 #[test]
 fn recruitment_choices_and_commands_require_an_intact_local_armory() {
     let (mut sim, actor, city, district) = recruitment_fixture();
-    let engineer = Production::Unit("military_engineer".into());
+    let engineer = Production::Unit(UnitKind::MilitaryEngineer.into());
     let purchase = Command::Purchase {
         city,
         item: engineer.clone(),
@@ -290,8 +293,11 @@ fn recruitment_choices_and_commands_require_an_intact_local_armory() {
         append(city, &engineer),
         purchase.clone(),
     ];
-    sim.execute(actor, select(city, &Production::Unit("scout".into())))
-        .unwrap();
+    sim.execute(
+        actor,
+        select(city, &Production::Unit(UnitKind::Scout.into())),
+    )
+    .unwrap();
 
     let check = |sim: &mut Simulator, error: Option<&str>| {
         let view = sim.player_view().unwrap();
@@ -385,16 +391,16 @@ fn recruitment_choices_and_commands_require_an_intact_local_armory() {
         .units
         .iter()
         .filter(|(id, unit)| !existing.contains(id) && unit.owner == actor)
-        .map(|(_, unit)| (unit.kind.as_str(), unit.charges))
+        .map(|(_, unit)| (unit.kind, unit.charges))
         .collect();
-    assert_eq!(recruits, [("military_engineer", 2)]);
+    assert_eq!(recruits, [(UnitKind::MilitaryEngineer, 2)]);
 }
 
 #[test]
 fn queued_engineer_is_dropped_when_the_armory_is_pillaged() {
     let (mut sim, actor, city, district) = recruitment_fixture();
-    let scout = Production::Unit("scout".into());
-    let engineer = Production::Unit("military_engineer".into());
+    let scout = Production::Unit(UnitKind::Scout.into());
+    let engineer = Production::Unit(UnitKind::MilitaryEngineer.into());
     let repair = Production::Repair(RepairTarget::Building {
         district,
         building: BuildingKind::Armory,
@@ -443,7 +449,7 @@ fn selected_engineer_work_is_banked_when_the_armory_becomes_unavailable() {
     };
     for armory_removed in [false, true] {
         let (mut sim, actor, city, district) = recruitment_fixture();
-        let engineer = Production::Unit("military_engineer".into());
+        let engineer = Production::Unit(UnitKind::MilitaryEngineer.into());
         assert!(grant_building(&sim.rules, &mut sim.game, city, BuildingKind::Armory).unwrap());
         sim.execute(actor, select(city, &engineer)).unwrap();
 
@@ -501,7 +507,7 @@ fn selected_engineer_work_is_banked_when_the_armory_becomes_unavailable() {
             sim.game
                 .units
                 .iter()
-                .filter(|(_, unit)| unit.owner == actor && unit.kind == "military_engineer")
+                .filter(|(_, unit)| unit.owner == actor && unit.kind == UnitKind::MilitaryEngineer)
                 .map(|(_, unit)| unit.charges)
                 .collect::<Vec<_>>(),
             [2, 2]

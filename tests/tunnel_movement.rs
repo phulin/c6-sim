@@ -1,4 +1,5 @@
 use c6_sim::model::ImprovementKind;
+use c6_sim::model::UnitKind;
 use c6_sim::model::{DistrictKind, WonderKind};
 use c6_sim::research::{membership::CivicId, membership::TechnologyId};
 use c6_sim::{
@@ -63,7 +64,7 @@ fn fixture() -> (Simulator, UnitId, PlotId, PlotId, Vec<PlotId>) {
     }
     let id = game.units.insert(Unit {
         owner: ACTOR,
-        kind: "warrior".into(),
+        kind: UnitKind::Warrior,
         plot: from,
         hp: 100,
         movement: Mp::from_whole(4),
@@ -114,7 +115,7 @@ fn build_stock_tunnels(sim: &mut Simulator, from: PlotId, to: PlotId, mountains:
     for (source, position) in [(mountains[3], to), (mountains[0], from)] {
         let engineer = sim.game.units.insert(Unit {
             owner: ACTOR,
-            kind: "military_engineer".into(),
+            kind: UnitKind::MilitaryEngineer,
             plot: position,
             hp: 100,
             charges: 2,
@@ -306,7 +307,7 @@ fn exit_borders_and_occupancy_apply_but_portal_ownership_does_not() {
     assert!(offered(&sim, id, to));
     let blocker = sim.game.units.insert(Unit {
         owner: ACTOR,
-        kind: "warrior".into(),
+        kind: UnitKind::Warrior,
         plot: to,
         hp: 100,
         ..Default::default()
@@ -321,7 +322,7 @@ fn two_points_are_required_even_at_full_allowance_and_for_every_escort() {
     let (mut sim, soldier, from, to, _) = fixture();
     let civilian = sim.game.units.insert(Unit {
         owner: ACTOR,
-        kind: "builder".into(),
+        kind: UnitKind::Builder,
         plot: from,
         hp: 100,
         movement: Mp::from_whole(4),
@@ -436,7 +437,7 @@ fn unknown_portals_are_not_exposed_and_sea_units_cannot_jump() {
         .remove(&mountains[3]);
     assert!(!offered(&sim, id, to));
     reject_unchanged(&mut sim, id, to);
-    sim.game.units.get_mut(id).unwrap().kind = "galley".into();
+    sim.game.units.get_mut(id).unwrap().kind = UnitKind::Galley;
     know(&mut sim);
     assert!(!offered(&sim, id, to));
     reject_unchanged(&mut sim, id, to);
@@ -486,7 +487,7 @@ fn hidden_exit_occupants_stop_both_escort_members_without_rng() {
     let (mut clear, soldier, from, to, _) = fixture();
     let civilian = clear.game.units.insert(Unit {
         owner: ACTOR,
-        kind: "builder".into(),
+        kind: UnitKind::Builder,
         plot: from,
         hp: 100,
         movement: Mp::from_whole(4),
@@ -521,7 +522,7 @@ fn hidden_exit_occupants_stop_both_escort_members_without_rng() {
     let mut blocked = Simulator::new(clear.rules.clone(), clear.game.clone()).unwrap();
     let enemy = blocked.game.units.insert(Unit {
         owner: RIVAL,
-        kind: "warrior".into(),
+        kind: UnitKind::Warrior,
         plot: to,
         hp: 100,
         ..Default::default()
@@ -562,7 +563,7 @@ fn hidden_exit_occupants_stop_both_escort_members_without_rng() {
 
 #[test]
 fn exit_zone_of_control_preserves_unit_class_exemptions() {
-    for (kind, can_continue) in [("warrior", false), ("horseman", true)] {
+    for (kind, can_continue) in [(UnitKind::Warrior, false), (UnitKind::Horseman, true)] {
         let (mut sim, id, from, to, mountains) = fixture();
         sim.game.units.get_mut(id).unwrap().kind = kind.into();
         sim.game.diplomacy.relation_mut(ACTOR, RIVAL).at_war = true;
@@ -575,7 +576,7 @@ fn exit_zone_of_control_preserves_unit_class_exemptions() {
             .unwrap();
         let enemy = sim.game.units.insert(Unit {
             owner: RIVAL,
-            kind: "warrior".into(),
+            kind: UnitKind::Warrior,
             plot: enemy_plot,
             hp: 100,
             ..Default::default()
@@ -679,7 +680,7 @@ fn ordinary_neighbor_order_is_unchanged_and_tunnel_exits_append_in_order() {
 fn neither_portal_can_be_pillaged_by_a_normal_coastal_raid() {
     for kind in [ImprovementKind::MountainTunnel, ImprovementKind::QhapaqNan] {
         let (mut sim, id, from, _, mountains) = fixture();
-        sim.game.units.get_mut(id).unwrap().kind = "privateer".into();
+        sim.game.units.get_mut(id).unwrap().kind = UnitKind::Privateer;
         sim.game.board.get_mut(from).unwrap().terrain = Terrain::Coast;
         sim.game
             .board

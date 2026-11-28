@@ -57,7 +57,7 @@ fn fixture() -> (Simulator, PlayerId, CityId, UnitId, PlotId) {
         .insert(plot);
     let builder = sim.game.units.insert(Unit {
         owner: actor,
-        kind: "builder".into(),
+        kind: UnitKind::Builder,
         plot,
         hp: 100,
         movement: MovementPoints::from_whole(2),
@@ -139,7 +139,7 @@ fn planting_admission_matches_known_choices_and_rejection_is_atomic() {
             12 => {
                 sim.game.players.get_mut(actor).unwrap().visible.clear();
             }
-            13 => sim.game.units.get_mut(builder).unwrap().kind = "warrior".into(),
+            13 => sim.game.units.get_mut(builder).unwrap().kind = UnitKind::Warrior,
             _ => sim.game.units.get_mut(builder).unwrap().owner = PlayerId(1),
         }
         if gate != 12 {
@@ -311,7 +311,7 @@ fn planting_enables_actual_park_and_updates_park_and_seaside_tourism() {
     let raw = plots.map(|p| sim.game.board.get(p).unwrap().appeal);
     let naturalist = sim.game.units.insert(Unit {
         owner: actor,
-        kind: "naturalist".into(),
+        kind: UnitKind::Naturalist,
         plot: plots[0],
         hp: 100,
         charges: 1,
@@ -417,7 +417,7 @@ fn original_destruction_by_founding_volcano_and_sea_rise_is_durable() {
         .units
         .iter()
         .copied()
-        .find(|id| game.units.get(*id).unwrap().kind == "settler")
+        .find(|id| game.units.get(*id).unwrap().kind == UnitKind::Settler)
         .unwrap();
     let plot = game.units.get(settler).unwrap().plot;
     assert_eq!(game.board.get(plot).unwrap().owner, None);

@@ -336,7 +336,7 @@ fn recruit_partisans(
     true
 }
 
-fn partisan_kind(rules: &Ruleset, era: Era) -> Option<&str> {
+fn partisan_kind(rules: &Ruleset, era: Era) -> Option<UnitKind> {
     rules
         .units
         .iter()
@@ -347,7 +347,7 @@ fn partisan_kind(rules: &Ruleset, era: Era) -> Option<&str> {
                 && !rules.unique_content.items.contains_key(*key)
         })
         .max_by_key(|(_, def)| (def.era, def.melee))
-        .map(|(key, _)| key.as_str())
+        .map(|(key, _)| key)
 }
 
 fn spawn_partisans(rules: &Ruleset, game: &mut Game, plot: PlotId) {
@@ -369,7 +369,7 @@ fn spawn_partisans(rules: &Ruleset, game: &mut Game, plot: PlotId) {
                 && !game
                     .units
                     .iter()
-                    .any(|(_, unit)| unit.kind != "spy" && unit.plot == plot)
+                    .any(|(_, unit)| unit.kind != UnitKind::Spy && unit.plot == plot)
         })
         .collect();
     if slots.is_empty() {

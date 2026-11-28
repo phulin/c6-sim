@@ -3,6 +3,7 @@ use c6_sim::model::DistrictKind;
 use c6_sim::model::LeaderKind;
 use c6_sim::model::PlayerCivilization;
 use c6_sim::research::membership::TechnologyId;
+use c6_sim::model::UnitKind;
 use c6_sim::{
     Command, MovementPoints as Mp, Simulator,
     content::stock_ruleset,
@@ -51,10 +52,10 @@ fn fixture() -> Simulator {
     Simulator::new(rules.into(), game).unwrap()
 }
 
-fn unit(sim: &mut Simulator, kind: &str, at: PlotId, owner: PlayerId, budget: Mp) -> UnitId {
+fn unit(sim: &mut Simulator, kind: UnitKind, at: PlotId, owner: PlayerId, budget: Mp) -> UnitId {
     let id = sim.game.units.insert(Unit {
         owner,
-        kind: kind.into(),
+        kind,
         plot: at,
         hp: 100,
         movement: budget,
@@ -68,7 +69,7 @@ fn unit(sim: &mut Simulator, kind: &str, at: PlotId, owner: PlayerId, budget: Mp
     id
 }
 
-fn landing(kind: &str, budget: Mp) -> (Simulator, UnitId) {
+fn landing(kind: UnitKind, budget: Mp) -> (Simulator, UnitId) {
     let mut sim = fixture();
     sim.game.board.get_mut(FROM).unwrap().terrain = Terrain::Coast;
     let id = unit(&mut sim, kind, FROM, ACTOR, budget);
@@ -126,7 +127,12 @@ fn cross(sim: &mut Simulator, id: UnitId, destination: PlotId, price: Mp, remain
 fn religious_shores_are_free_in_both_directions_and_partial_budgets_survive() {
     let mut origin = fixture();
     origin.game.board.get_mut(FROM).unwrap().terrain = Terrain::Coast;
-    for kind in ["missionary", "apostle", "inquisitor", "guru"] {
+    for kind in [
+        UnitKind::Missionary,
+        UnitKind::Apostle,
+        UnitKind::Inquisitor,
+        UnitKind::Guru,
+    ] {
         for budget in [Mp::ONE, Mp::from_quarters(1)] {
             let mut sim = Simulator {
                 rules: origin.rules.clone(),
@@ -162,7 +168,7 @@ fn religious_shores_are_free_in_both_directions_and_partial_budgets_survive() {
 
 #[test]
 fn landing_preserves_one_point_for_an_actual_spread_and_replays() {
-    let (mut sim, id) = landing("missionary", Mp::ONE);
+    let (mut sim, id) = landing(UnitKind::Missionary, Mp::ONE);
     let city_plot = sim
         .game
         .board
@@ -237,7 +243,7 @@ fn installed_trait_and_unit_class_are_authoritative() {
     use c6_sim::civilization::{Ability, traits::Trait};
     for custom in [false, true] {
         let budget = if custom { Mp::ONE } else { Mp::from_whole(4) };
-        let (mut sim, id) = landing("missionary", budget);
+        let (mut sim, id) = landing(UnitKind::Missionary, budget);
         let rules = std::sync::Arc::make_mut(&mut sim.rules);
         let mut leader = rules.leaders[LeaderKind::Gitarja].clone();
         if custom {
@@ -246,10 +252,10 @@ fn installed_trait_and_unit_class_are_authoritative() {
             replacement.abilities = leader.abilities;
             rules.leaders.insert(LeaderKind::Jadwiga, replacement);
             sim.game.players.get_mut(ACTOR).unwrap().leader = Some(LeaderKind::Jadwiga);
-            let mut unit = rules.units["missionary"].clone();
+            let mut unit = rules.units[UnitKind::Missionary].clone();
             unit.name = "Custom religious unit".into();
-            rules.units.insert("custom_religious".into(), unit);
-            sim.game.units.get_mut(id).unwrap().kind = "custom_religious".into();
+            rules.units.insert(UnitKind::GreatAdmiral, unit);
+            sim.game.units.get_mut(id).unwrap().kind = UnitKind::GreatAdmiral;
             cross(&mut sim, id, TO, Mp::ZERO, Mp::ONE);
         } else {
             leader
@@ -259,12 +265,12 @@ fn installed_trait_and_unit_class_are_authoritative() {
             cross(&mut sim, id, TO, Mp::from_whole(3), Mp::ONE);
         }
     }
-    let (mut sim, id) = landing("warrior", Mp::from_whole(2));
+    let (mut sim, id) = landing(UnitKind::Warrior, Mp::from_whole(2));
     cross(&mut sim, id, TO, Mp::from_whole(3), Mp::ZERO);
-    let (mut sim, id) = landing("missionary", Mp::from_whole(4));
+    let (mut sim, id) = landing(UnitKind::Missionary, Mp::from_whole(4));
     std::sync::Arc::make_mut(&mut sim.rules)
         .units
-        .get_mut("missionary")
+        .get_mut(UnitKind::Missionary)
         .unwrap()
         .class = c6_sim::rules::UnitClass::Civilian;
     cross(&mut sim, id, TO, Mp::from_whole(3), Mp::ONE);
@@ -288,7 +294,7 @@ fn reject(sim: &mut Simulator, id: UnitId, to: PlotId) {
 #[test]
 fn zero_price_keeps_positive_budget_tech_ocean_and_territory_gates() {
     for embark in [false, true] {
-        let (mut sim, id) = landing("missionary", Mp::ZERO);
+        let (mut sim, id) = landing(UnitKind::Missionary, Mp::ZERO);
         if embark {
             sim.game.board.get_mut(FROM).unwrap().terrain = Terrain::Grassland;
             sim.game.board.get_mut(TO).unwrap().terrain = Terrain::Coast;
@@ -313,10 +319,10 @@ fn zero_price_keeps_positive_budget_tech_ocean_and_territory_gates() {
             .unwrap()
             .technologies
             .clear();
-        let id = unit(&mut sim, "missionary", FROM, ACTOR, Mp::ONE);
+        let id = unit(&mut sim, UnitKind::Missionary, FROM, ACTOR, Mp::ONE);
         reject(&mut sim, id, TO);
     }
-    let (mut sim, id) = landing("missionary", Mp::ONE);
+    let (mut sim, id) = landing(UnitKind::Missionary, Mp::ONE);
     sim.game.board.get_mut(TO).unwrap().owner = Some(RIVAL);
     // Religious units may enter foreign territory under this simulator's existing rules.
     cross(&mut sim, id, TO, Mp::ZERO, Mp::ONE);
@@ -324,8 +330,8 @@ fn zero_price_keeps_positive_budget_tech_ocean_and_territory_gates() {
 
 #[test]
 fn religious_units_cannot_join_the_existing_escort_representation() {
-    let (mut sim, id) = landing("missionary", Mp::ONE);
-    let military = unit(&mut sim, "redcoat", FROM, ACTOR, Mp::ONE);
+    let (mut sim, id) = landing(UnitKind::Missionary, Mp::ONE);
+    let military = unit(&mut sim, UnitKind::Redcoat, FROM, ACTOR, Mp::ONE);
     assert!(
         tactics::validate(
             &sim.rules,
@@ -346,6 +352,12 @@ fn religious_units_cannot_join_the_existing_escort_representation() {
 fn ordinary_land_movement_keeps_terrain_price() {
     let mut sim = fixture();
     sim.game.board.get_mut(TO).unwrap().hills = true;
-    let id = unit(&mut sim, "missionary", FROM, ACTOR, Mp::from_whole(3));
+    let id = unit(
+        &mut sim,
+        UnitKind::Missionary,
+        FROM,
+        ACTOR,
+        Mp::from_whole(3),
+    );
     cross(&mut sim, id, TO, Mp::from_whole(2), Mp::ONE);
 }

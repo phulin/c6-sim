@@ -33,6 +33,7 @@ mod scout_routes;
 mod tribes;
 mod view;
 
+use crate::model::UnitKind;
 use crate::{
     ids::{CityId, PlayerId, PlotId, UnitId},
     model::{Game, PlayerKind},
@@ -68,8 +69,8 @@ pub use tribes::{CampTribeName, CampTribeNameVariant, camp_tribe_name};
 pub(crate) use view::PolicyFacts;
 pub use view::UnitMission;
 
-pub(crate) const BARBARIAN_HORSEMAN: &str = "barbarian_horseman";
-pub(crate) const BARBARIAN_HORSE_ARCHER: &str = "barbarian_horse_archer";
+pub(crate) const BARBARIAN_HORSEMAN: UnitKind = UnitKind::BarbarianHorseman;
+pub(crate) const BARBARIAN_HORSE_ARCHER: UnitKind = UnitKind::BarbarianHorseArcher;
 
 pub(crate) fn barbarian(game: &Game) -> Option<PlayerId> {
     game.players
@@ -513,7 +514,7 @@ mod tests {
 
         let scout = || Unit {
             owner: barbarians,
-            kind: "scout".into(),
+            kind: UnitKind::Scout,
             plot: home,
             hp: 100,
             ..Unit::default()

@@ -50,7 +50,7 @@ fn fixture() -> (Simulator, PlayerId, CityId, UnitId, PlotId) {
         .territory
         .insert(target);
     let builder = sim.game.units.insert(Unit {
-        kind: "builder".into(),
+        kind: UnitKind::Builder,
         owner: actor,
         plot: center,
         hp: 100,
@@ -260,7 +260,7 @@ fn permanence_uses_definition_and_mountains_prevent_pillage() {
     sim.game.diplomacy.relation_mut(actor, enemy).at_war = true;
     let warrior = sim.game.units.insert(Unit {
         owner: actor,
-        kind: "warrior".into(),
+        kind: UnitKind::Warrior,
         plot: target,
         hp: 100,
         movement: MovementPoints::from_whole(2),

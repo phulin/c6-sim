@@ -154,7 +154,7 @@ fn evaluate<'a>(
         else {
             continue;
         };
-        let Some(unit) = rules.units.get(sighting.kind.as_str()) else {
+        let Some(unit) = rules.units.get(*sighting.kind) else {
             continue;
         };
         // The definition stores theological strength in the melee field.

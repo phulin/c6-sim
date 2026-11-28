@@ -1,4 +1,5 @@
 //! Cross-domain execution checks; these establish simulator consistency, not game parity.
+use c6_sim::model::UnitKind;
 use c6_sim::{
     Simulator,
     model::Phase,
@@ -118,13 +119,13 @@ fn hidden_obstruction_is_an_accepted_stopped_order_not_a_legal_list_probe() {
     let unit = game
         .units
         .iter()
-        .find(|(_, u)| u.owner == actor && u.kind == "warrior")
+        .find(|(_, u)| u.owner == actor && u.kind == UnitKind::Warrior)
         .map(|(id, _)| id)
         .unwrap();
     let (enemy, rival) = game
         .units
         .iter()
-        .find(|(_, u)| u.owner != actor && u.kind == "warrior")
+        .find(|(_, u)| u.owner != actor && u.kind == UnitKind::Warrior)
         .map(|(id, u)| (id, u.owner))
         .unwrap();
     let [settler_start, from, to, rival_start] = [24, 26, 27, 34].map(PlotId);

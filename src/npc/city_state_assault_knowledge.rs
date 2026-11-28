@@ -1,4 +1,6 @@
 //! Trusted city observations used by stock City-State City Assault.
+#[cfg(test)]
+use crate::model::UnitKind;
 use crate::model::BuildingKind;
 use crate::{
     capital,
@@ -673,14 +675,14 @@ mod tests {
         let city = f.city(MAJOR, 4);
         f.game.systems.tactics.strongest_melee.insert(MAJOR, 20);
         for (owner, kind, hp) in [
-            (OTHER_MAJOR, "warrior", 37),
-            (MAJOR, "archer", 100),
-            (MAJOR, "warrior", 100),
-            (MAJOR, "fighter", 100),
+            (OTHER_MAJOR, UnitKind::Warrior, 37),
+            (MAJOR, UnitKind::Archer, 100),
+            (MAJOR, UnitKind::Warrior, 100),
+            (MAJOR, UnitKind::Fighter, 100),
         ] {
             f.game.units.insert(Unit {
                 owner,
-                kind: kind.into(),
+                kind,
                 plot: PlotId(4),
                 hp,
                 ..Unit::default()

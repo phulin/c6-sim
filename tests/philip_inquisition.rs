@@ -101,10 +101,10 @@ fn set_pressure(g: &mut Game, city: CityId, pressures: &[(ReligionId, i32)]) {
 fn purchase(r: &Ruleset, g: &mut Game, city: CityId) -> UnitId {
     let cmd = Command::Purchase {
         city,
-        kind: "inquisitor".into(),
+        kind: UnitKind::Inquisitor,
     };
     let faith = g.players.get(OWNER).unwrap().faith.hundredths();
-    let cost = religion::purchase_cost(r, g, city, "inquisitor").unwrap();
+    let cost = religion::purchase_cost(r, g, city, UnitKind::Inquisitor).unwrap();
     assert!(religion::validate(r, g, OWNER, &cmd).is_ok());
     religion::apply(r, g, OWNER, cmd);
     assert_eq!(
@@ -114,25 +114,25 @@ fn purchase(r: &Ruleset, g: &mut Game, city: CityId) -> UnitId {
     let (id, unit) = g
         .units
         .iter()
-        .find(|(_, u)| u.kind == "inquisitor")
+        .find(|(_, u)| u.kind == UnitKind::Inquisitor)
         .unwrap();
     assert!(unit.movement.is_empty());
     // These removal fixtures start from the Inquisitor's next activation.
     g.units.get_mut(id).unwrap().movement =
-        MovementPoints::from_whole(r.units["inquisitor"].movement);
+        MovementPoints::from_whole(r.units[UnitKind::Inquisitor].movement);
     id
 }
 fn unit(
     r: &Ruleset,
     g: &mut Game,
     owner: PlayerId,
-    kind: &str,
+    kind: UnitKind,
     plot: PlotId,
     faith: ReligionId,
 ) -> UnitId {
     let id = g.units.insert(Unit {
         owner,
-        kind: kind.into(),
+        kind,
         plot,
         hp: 100,
         religion: Some(faith),
@@ -212,7 +212,11 @@ fn actual_military_and_theological_combat_consume_bonus_without_extra_rng() {
             &r,
             &mut g,
             OWNER,
-            if theological { "apostle" } else { "warrior" },
+            if theological {
+                UnitKind::Apostle
+            } else {
+                UnitKind::Warrior
+            },
             from,
             f[2],
         );
@@ -220,7 +224,11 @@ fn actual_military_and_theological_combat_consume_bonus_without_extra_rng() {
             &r,
             &mut g,
             OTHER,
-            if theological { "apostle" } else { "warrior" },
+            if theological {
+                UnitKind::Apostle
+            } else {
+                UnitKind::Warrior
+            },
             to,
             f[0],
         );
@@ -241,7 +249,7 @@ fn actual_military_and_theological_combat_consume_bonus_without_extra_rng() {
             religion::apply(&control_rules, &mut control, OWNER, cmd);
         } else {
             let cmd = EngineCommand::Attack {
-                mode: r.units["warrior"].attack_modes[0],
+                mode: r.units[UnitKind::Warrior].attack_modes[0],
                 attacker,
                 target: AttackTarget::Unit(defender),
             };
@@ -279,7 +287,7 @@ fn grants_share_charge_factory_and_anarchy_does_not_disable_leader_trait() {
         .push(religion::PendingReligiousUnit {
             owner: OWNER,
             city,
-            kind: "inquisitor".into(),
+            kind: UnitKind::Inquisitor,
             count: 1,
             religion: Some(f[2]),
         });
@@ -287,7 +295,7 @@ fn grants_share_charge_factory_and_anarchy_does_not_disable_leader_trait() {
     let u = g
         .units
         .iter()
-        .find(|(_, u)| u.kind == "inquisitor")
+        .find(|(_, u)| u.kind == UnitKind::Inquisitor)
         .unwrap()
         .0;
     assert_eq!(g.units.get(u).unwrap().charges, 4);

@@ -328,7 +328,8 @@ fn purchased_band_awards_unselected_credit_and_replays_purchase_rng_once() {
         Some(360_000)
     );
     let price = rock_bands::purchase_cost(&s.rules, &s.game, A);
-    let deployment = c6_sim::query::deployment_plot(&s.rules, &s.game, city, "rock_band").unwrap();
+    let deployment =
+        c6_sim::query::deployment_plot(&s.rules, &s.game, city, UnitKind::RockBand).unwrap();
     let mut expected_rng = s.game.rng.clone();
     for upper in (1..=12).rev() {
         expected_rng.gameplay.below(upper).unwrap();
@@ -347,7 +348,7 @@ fn purchased_band_awards_unselected_credit_and_replays_purchase_rng_once() {
         assert_eq!(p.faith.hundredths(), 500000 - price);
         let bands = &run.game.systems.culture.rock_bands;
         let (&unit, band) = bands.bands.iter().next().unwrap();
-        assert_eq!(p.unit_construction_counts[&"rock_band".into()], 1);
+        assert_eq!(p.unit_construction_counts[&UnitKind::RockBand], 1);
         assert_eq!(band.offered.len(), 3);
         assert_eq!(run.game.units.get(unit).unwrap().plot, deployment);
         assert_eq!(
@@ -467,7 +468,7 @@ fn band_presence_is_current_ownership_and_does_not_infer_from_purchase_history()
     assert!(ResearchKind::Civic.boosted(s.game.players.get(B).unwrap(), key));
     assert_eq!(visible_ownership(&s), [false, false]);
     assert_eq!(
-        s.game.players.get(A).unwrap().unit_construction_counts[&"rock_band".into()],
+        s.game.players.get(A).unwrap().unit_construction_counts[&UnitKind::RockBand],
         1
     );
     assert_eq!(

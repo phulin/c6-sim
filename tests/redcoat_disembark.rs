@@ -2,6 +2,7 @@ use c6_sim::tactics::PromotionId;
 use c6_sim::model::DistrictKind;
 use c6_sim::model::{CivilizationKind, LeaderKind, PlayerCivilization};
 use c6_sim::research::membership::TechnologyId;
+use c6_sim::model::UnitKind;
 use c6_sim::{
     Command, MovementPoints as Mp, RouteTier, Simulator,
     content::stock_ruleset,
@@ -50,10 +51,10 @@ fn fixture() -> Simulator {
     Simulator::new(rules.into(), game).unwrap()
 }
 
-fn unit(sim: &mut Simulator, kind: &str, at: PlotId, owner: PlayerId, budget: Mp) -> UnitId {
+fn unit(sim: &mut Simulator, kind: UnitKind, at: PlotId, owner: PlayerId, budget: Mp) -> UnitId {
     let id = sim.game.units.insert(Unit {
         owner,
-        kind: kind.into(),
+        kind,
         plot: at,
         hp: 100,
         movement: budget,
@@ -67,7 +68,7 @@ fn unit(sim: &mut Simulator, kind: &str, at: PlotId, owner: PlayerId, budget: Mp
     id
 }
 
-fn landing(kind: &str, budget: Mp) -> (Simulator, UnitId) {
+fn landing(kind: UnitKind, budget: Mp) -> (Simulator, UnitId) {
     let mut sim = fixture();
     sim.game.board.get_mut(FROM).unwrap().terrain = Terrain::Coast;
     let id = unit(&mut sim, kind, FROM, ACTOR, budget);
@@ -117,7 +118,7 @@ fn redcoat_landing_waives_the_shore_surcharge_but_pays_for_the_step() {
     for terrain in [None, Some(Feature::Woods), Some(Feature::Marsh)] {
         for road in [RouteTier::None, RouteTier::Railroad] {
             let budget = Mp::from_quarters(13);
-            let (mut sim, id) = landing("redcoat", budget);
+            let (mut sim, id) = landing(UnitKind::Redcoat, budget);
             let unit = sim.game.units.get_mut(id).unwrap();
             unit.training_movement_bonus = 2;
             unit.movement_start = Some(Mp::from_whole(4));
@@ -143,7 +144,7 @@ fn independent_embarkation_caps_movement_before_charging_the_shore_price() {
         .unwrap()
         .technologies
         .insert(TechnologyId::SquareRigging);
-    let id = unit(&mut sim, "horseman", FROM, ACTOR, Mp::from_whole(4));
+    let id = unit(&mut sim, UnitKind::Horseman, FROM, ACTOR, Mp::from_whole(4));
     check_step(&mut sim, id, Mp::from_whole(3), Mp::ZERO);
 }
 
@@ -151,7 +152,7 @@ fn independent_embarkation_caps_movement_before_charging_the_shore_price() {
 fn independent_disembarkation_caps_movement_at_the_land_allowance() {
     for (amphibious, price, remaining) in [(false, 3, 0), (true, 1, 1)] {
         let budget = Mp::from_whole(5);
-        let (mut sim, id) = landing("warrior", budget);
+        let (mut sim, id) = landing(UnitKind::Warrior, budget);
         sim.game
             .players
             .get_mut(ACTOR)
@@ -175,7 +176,7 @@ fn independent_disembarkation_caps_movement_at_the_land_allowance() {
 #[test]
 fn independent_move_to_settles_disembarkation_after_passing_an_occupied_tile() {
     let budget = Mp::from_whole(5);
-    let (mut sim, id) = landing("warrior", budget);
+    let (mut sim, id) = landing(UnitKind::Warrior, budget);
     let destination = PlotId(2);
     let line = [FROM, TO, destination];
     for plot in line {
@@ -195,7 +196,7 @@ fn independent_move_to_settles_disembarkation_after_passing_an_occupied_tile() {
     let mover = sim.game.units.get_mut(id).unwrap();
     mover.movement_start = Some(budget);
     mover.promotions.insert_id(PromotionId::Amphibious);
-    let blocker = unit(&mut sim, "archer", TO, ACTOR, budget);
+    let blocker = unit(&mut sim, UnitKind::Archer, TO, ACTOR, budget);
     visibility::refresh_visibility(&sim.rules, &mut sim.game);
     assert_eq!(
         sim.player_view().unwrap().plan_move_to(id, destination),
@@ -219,10 +220,10 @@ fn independent_move_to_settles_disembarkation_after_passing_an_occupied_tile() {
 
 #[test]
 fn definition_owns_directional_capability_and_embarkation_still_spends() {
-    let (mut sim, id) = landing("warrior", Mp::ONE);
+    let (mut sim, id) = landing(UnitKind::Warrior, Mp::ONE);
     std::sync::Arc::make_mut(&mut sim.rules)
         .units
-        .get_mut("warrior")
+        .get_mut(UnitKind::Warrior)
         .unwrap()
         .free_disembark = true;
     check_step(&mut sim, id, Mp::ZERO, Mp::ONE);
@@ -233,10 +234,10 @@ fn definition_owns_directional_capability_and_embarkation_still_spends() {
     );
     assert!(!sim.player_view().unwrap().allows(&command).unwrap());
     assert!(sim.execute(ACTOR, command).is_err());
-    let (mut sim, id) = landing("redcoat", Mp::from_whole(2));
+    let (mut sim, id) = landing(UnitKind::Redcoat, Mp::from_whole(2));
     std::sync::Arc::make_mut(&mut sim.rules)
         .units
-        .get_mut("redcoat")
+        .get_mut(UnitKind::Redcoat)
         .unwrap()
         .free_disembark = false;
     check_step(&mut sim, id, Mp::from_whole(3), Mp::ZERO);
@@ -245,9 +246,9 @@ fn definition_owns_directional_capability_and_embarkation_still_spends() {
 #[test]
 fn ordinary_and_amphibious_transitions_keep_their_prices() {
     for (kind, amphibious, price) in [
-        ("warrior", false, 3),
-        ("warrior", true, 1),
-        ("redcoat", true, 1),
+        (UnitKind::Warrior, false, 3),
+        (UnitKind::Warrior, true, 1),
+        (UnitKind::Redcoat, true, 1),
     ] {
         let (mut sim, id) = landing(kind, Mp::from_whole(2));
         if amphibious {
@@ -269,8 +270,8 @@ fn ordinary_and_amphibious_transitions_keep_their_prices() {
 
 #[test]
 fn escort_shore_overspend_is_available_only_before_the_formation_moves() {
-    let (mut sim, id) = landing("redcoat", Mp::from_whole(2));
-    let peer = unit(&mut sim, "builder", FROM, ACTOR, Mp::from_whole(2));
+    let (mut sim, id) = landing(UnitKind::Redcoat, Mp::from_whole(2));
+    let peer = unit(&mut sim, UnitKind::Builder, FROM, ACTOR, Mp::from_whole(2));
     tactics::apply(
         &sim.rules,
         &mut sim.game,
@@ -297,12 +298,12 @@ fn escort_shore_overspend_is_available_only_before_the_formation_moves() {
     check_step(&mut sim, id, Mp::from_whole(3), Mp::ZERO);
     assert_eq!(sim.game.units.get(peer).unwrap().movement, Mp::ZERO);
     for escort in [false, true] {
-        let (mut sim, id) = landing("redcoat", Mp::ZERO);
+        let (mut sim, id) = landing(UnitKind::Redcoat, Mp::ZERO);
         if escort {
-            let peer = unit(&mut sim, "builder", FROM, ACTOR, Mp::ONE);
+            let peer = unit(&mut sim, UnitKind::Builder, FROM, ACTOR, Mp::ONE);
             std::sync::Arc::make_mut(&mut sim.rules)
                 .units
-                .get_mut("builder")
+                .get_mut(UnitKind::Builder)
                 .unwrap()
                 .free_disembark = true;
             tactics::apply(
@@ -330,11 +331,11 @@ fn escort_shore_overspend_is_available_only_before_the_formation_moves() {
 fn escort_mobility_shares_the_redcoats_shore_discount_with_the_formation() {
     for mobility in [false, true] {
         let full = Mp::from_whole(2);
-        let (mut sim, redcoat) = landing("redcoat", full);
-        let builder = unit(&mut sim, "builder", FROM, ACTOR, full);
+        let (mut sim, redcoat) = landing(UnitKind::Redcoat, full);
+        let builder = unit(&mut sim, UnitKind::Builder, FROM, ACTOR, full);
         std::sync::Arc::make_mut(&mut sim.rules)
             .units
-            .get_mut("redcoat")
+            .get_mut(UnitKind::Redcoat)
             .unwrap()
             .escort_mobility = mobility;
         tactics::apply(
@@ -353,7 +354,7 @@ fn escort_mobility_shares_the_redcoats_shore_discount_with_the_formation() {
 
 #[test]
 fn redcoat_landing_respects_zoc_and_visible_occupancy() {
-    let (mut sim, id) = landing("redcoat", Mp::from_whole(2));
+    let (mut sim, id) = landing(UnitKind::Redcoat, Mp::from_whole(2));
     let enemy = sim
         .game
         .board
@@ -361,11 +362,11 @@ fn redcoat_landing_respects_zoc_and_visible_occupancy() {
         .into_iter()
         .find(|&p| p != FROM)
         .unwrap();
-    unit(&mut sim, "warrior", enemy, RIVAL, Mp::from_whole(2));
+    unit(&mut sim, UnitKind::Warrior, enemy, RIVAL, Mp::from_whole(2));
     sim.game.diplomacy.relation_mut(ACTOR, RIVAL).at_war = true;
     check_step(&mut sim, id, Mp::ONE, Mp::ONE);
-    let (mut sim, id) = landing("redcoat", Mp::ONE);
-    unit(&mut sim, "warrior", TO, RIVAL, Mp::from_whole(2));
+    let (mut sim, id) = landing(UnitKind::Redcoat, Mp::ONE);
+    unit(&mut sim, UnitKind::Warrior, TO, RIVAL, Mp::from_whole(2));
     sim.game.diplomacy.relation_mut(ACTOR, RIVAL).at_war = true;
     visibility::refresh_visibility(&sim.rules, &mut sim.game);
     let command = Command::MoveUnit { unit: id, to: TO };
@@ -375,7 +376,7 @@ fn redcoat_landing_respects_zoc_and_visible_occupancy() {
 
 #[test]
 fn concealed_impassable_landing_stops_the_redcoat() {
-    let (mut sim, id) = landing("redcoat", Mp::ONE);
+    let (mut sim, id) = landing(UnitKind::Redcoat, Mp::ONE);
     visibility::refresh_visibility(&sim.rules, &mut sim.game);
     sim.game.players.get_mut(ACTOR).unwrap().visible.remove(&TO);
     let mut blocked = Simulator::new(sim.rules.clone(), sim.game.clone()).unwrap();
@@ -405,11 +406,17 @@ fn concealed_impassable_landing_stops_the_redcoat() {
 #[test]
 fn facility_landing_waives_the_shore_surcharge_for_ordinary_units() {
     for (kind, price, remainder) in [
-        ("redcoat", Mp::ONE, Mp::ZERO),
-        ("warrior", Mp::ONE, Mp::ZERO),
+        (UnitKind::Redcoat, Mp::ONE, Mp::ZERO),
+        (UnitKind::Warrior, Mp::ONE, Mp::ZERO),
     ] {
         let (mut sim, id) = landing(kind, Mp::ONE);
-        let settler = unit(&mut sim, "settler", PlotId(2), ACTOR, Mp::from_whole(2));
+        let settler = unit(
+            &mut sim,
+            UnitKind::Settler,
+            PlotId(2),
+            ACTOR,
+            Mp::from_whole(2),
+        );
         sim.execute(
             ACTOR,
             Command::FoundCity {
@@ -439,7 +446,7 @@ fn facility_landing_waives_the_shore_surcharge_for_ordinary_units() {
 
 #[test]
 fn stock_redcoat_embarkation_and_escort_disembarkation_pay_their_directional_prices() {
-    let (mut sim, id) = landing("redcoat", Mp::from_quarters(3));
+    let (mut sim, id) = landing(UnitKind::Redcoat, Mp::from_quarters(3));
     sim.game.board.get_mut(FROM).unwrap().terrain = Terrain::Grassland;
     sim.game.board.get_mut(TO).unwrap().terrain = Terrain::Coast;
     sim.game.units.get_mut(id).unwrap().embarked = false;
@@ -462,13 +469,19 @@ fn stock_redcoat_embarkation_and_escort_disembarkation_pay_their_directional_pri
     assert_eq!(sim.game.units.get(id).unwrap().movement, Mp::ZERO);
 
     for initiator_is_peer in [false, true] {
-        let (mut sim, id) = landing("redcoat", Mp::from_quarters(7));
+        let (mut sim, id) = landing(UnitKind::Redcoat, Mp::from_quarters(7));
         std::sync::Arc::make_mut(&mut sim.rules)
             .units
-            .get_mut("builder")
+            .get_mut(UnitKind::Builder)
             .unwrap()
             .free_disembark = true;
-        let peer = unit(&mut sim, "builder", FROM, ACTOR, Mp::from_quarters(7));
+        let peer = unit(
+            &mut sim,
+            UnitKind::Builder,
+            FROM,
+            ACTOR,
+            Mp::from_quarters(7),
+        );
         tactics::apply(
             &sim.rules,
             &mut sim.game,
@@ -497,19 +510,19 @@ fn civilization_discounts_remain_symmetric() {
         (
             CivilizationKind::Norway,
             LeaderKind::HaraldHardrada,
-            "warrior",
+            UnitKind::Warrior,
             Mp::ONE,
         ),
         (
             CivilizationKind::Phoenicia,
             LeaderKind::Dido,
-            "settler",
+            UnitKind::Settler,
             Mp::ONE,
         ),
         (
             CivilizationKind::Indonesia,
             LeaderKind::Gitarja,
-            "missionary",
+            UnitKind::Missionary,
             Mp::ZERO,
         ),
     ] {

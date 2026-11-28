@@ -151,9 +151,9 @@ pub enum EngineerWork {
     MountainTunnel { plot: PlotId },
 }
 fn military(rules: &Ruleset, u: &Unit) -> bool {
-    military_kind(rules, &u.kind)
+    military_kind(rules, u.kind)
 }
-pub(crate) fn military_kind(rules: &Ruleset, kind: &str) -> bool {
+pub(crate) fn military_kind(rules: &Ruleset, kind: UnitKind) -> bool {
     rules.units.get(kind).is_some_and(|d| {
         d.melee > 0
             && !matches!(
@@ -165,7 +165,7 @@ pub(crate) fn military_kind(rules: &Ruleset, kind: &str) -> bool {
 fn civilian(rules: &Ruleset, u: &Unit) -> bool {
     rules
         .units
-        .get(u.kind.as_str())
+        .get(u.kind)
         .is_some_and(|d| d.class == UnitClass::Civilian)
 }
 mod escorts;
@@ -742,7 +742,7 @@ fn on_unit_enter_with_capture(
         u.plot,
         rules
             .units
-            .get(u.kind.as_str())
+            .get(u.kind)
             .is_some_and(|d| d.domain == Domain::Land),
         u.embarked,
     );
@@ -783,7 +783,7 @@ pub(crate) fn resolve_stock_movement_entry(
         .unwrap_or(id);
     let unit = game.units.get(captor).unwrap();
     let surface = crate::bridges::deck(rules, game, plot)
-        .then(|| crate::bridges::deck_unit(rules, &unit.kind, unit.embarked));
+        .then(|| crate::bridges::deck_unit(rules, unit.kind, unit.embarked));
     resolve_stock_hostile_entry(
         rules,
         game,
@@ -796,9 +796,9 @@ pub(crate) fn resolve_stock_movement_entry(
 }
 
 fn stock_movement_noncombat_unit(rules: &Ruleset, unit: &Unit) -> bool {
-    unit.kind == "great_prophet"
+    unit.kind == UnitKind::GreatProphet
         || matches!(
-            query::OccupancyLayer::for_unit(rules, &unit.kind, unit.embarked),
+            query::OccupancyLayer::for_unit(rules, unit.kind, unit.embarked),
             Some(query::OccupancyLayer::Civilian | query::OccupancyLayer::Support)
         )
 }
@@ -909,7 +909,7 @@ fn sweep_stock_hostile_entry(
                     victim.hp > 0
                         && victim.plot == plot
                         && surface.is_none_or(|land| {
-                            land == crate::bridges::deck_unit(rules, &victim.kind, victim.embarked)
+                            land == crate::bridges::deck_unit(rules, victim.kind, victim.embarked)
                         })
                         && crate::systems::is_at_war(game, actor, victim.owner)
                         && is_noncombat(rules, game, target, victim)
@@ -918,10 +918,10 @@ fn sweep_stock_hostile_entry(
                 };
                 if capturable_civilian(rules, game, target) {
                     resolve_stock_entry_capture(rules, game, (actor, captor.id), target, events);
-                } else if civilian_retreat::eligible_kind(rules, &victim.kind) {
+                } else if civilian_retreat::eligible_kind(rules, victim.kind) {
                     crate::culture::displace_stock_civilian(rules, game, target, events);
                 } else if !captor.forced_retreat
-                    && rules.units[victim.kind.as_str()].class == UnitClass::Support
+                    && rules.units[victim.kind].class == UnitClass::Support
                 {
                     destroy_hostile_support(rules, game, captor.id, target, events);
                 } else {
@@ -947,7 +947,7 @@ fn on_hostile_unit_entry(rules: &Ruleset, game: &mut Game, id: UnitId, events: &
     };
     let (actor, plot) = (unit.owner, unit.plot);
     let deck = crate::bridges::deck(rules, game, plot);
-    let land = crate::bridges::deck_unit(rules, &unit.kind, unit.embarked);
+    let land = crate::bridges::deck_unit(rules, unit.kind, unit.embarked);
     events.extend(crate::culture::on_hostile_person_entry_on_surface(
         rules,
         game,
@@ -960,17 +960,17 @@ fn on_hostile_unit_entry(rules: &Ruleset, game: &mut Game, id: UnitId, events: &
         .iter()
         .filter(|(_, v)| {
             v.plot == plot
-                && (!deck || land == crate::bridges::deck_unit(rules, &v.kind, v.embarked))
+                && (!deck || land == crate::bridges::deck_unit(rules, v.kind, v.embarked))
                 && crate::systems::is_at_war(game, actor, v.owner)
                 && (rules
                     .units
-                    .get(v.kind.as_str())
+                    .get(v.kind)
                     .is_some_and(|d| d.class == UnitClass::Support))
         })
         .map(|(id, _)| id)
         .collect();
     for target in destroyed {
-        if rules.units[game.units.get(target).unwrap().kind.as_str()].class == UnitClass::Support {
+        if rules.units[game.units.get(target).unwrap().kind].class == UnitClass::Support {
             destroy_hostile_support(rules, game, id, target, events);
         } else {
             remove_unit(rules, game, target);
@@ -983,7 +983,7 @@ fn on_hostile_unit_entry(rules: &Ruleset, game: &mut Game, id: UnitId, events: &
         .filter(|(target, v)| {
             v.plot == plot
                 && (v.hp > 0)
-                && (!deck || land == crate::bridges::deck_unit(rules, &v.kind, v.embarked))
+                && (!deck || land == crate::bridges::deck_unit(rules, v.kind, v.embarked))
                 && capturable_civilian(rules, game, *target)
                 && crate::systems::is_at_war(game, actor, v.owner)
         })
@@ -1024,7 +1024,7 @@ fn stock_capture_formation_allows(
     let members = |id| {
         movement_participants(game, id).filter_map(|member| {
             let unit = game.units.get(member).filter(|unit| unit.hp > 0)?;
-            Some((member, rules.units[unit.kind.as_str()].formation_class()))
+            Some((member, rules.units[unit.kind].formation_class()))
         })
     };
     let captor_members: Vec<_> = members(captor).collect();
@@ -1263,8 +1263,8 @@ pub fn validate_state(rules: &Ruleset, game: &Game) -> Result<(), String> {
         if !(1..=3).contains(&state.formation)
             || state.formation > 1
                 && (!military(rules, unit)
-                    || rules.units[unit.kind.as_str()].domain == Domain::Air
-                    || rules.units[unit.kind.as_str()].class == UnitClass::GiantDeathRobot)
+                    || rules.units[unit.kind].domain == Domain::Air
+                    || rules.units[unit.kind].class == UnitClass::GiantDeathRobot)
         {
             return Err("invalid military formation".into());
         }
@@ -1350,20 +1350,20 @@ fn direct_placement_units<'a>(
                             .units
                             .current(id)
                             .filter(|known| known.plot == plot)?;
-                        (known.owner, known.kind.as_str(), known.hp)
+                        (known.owner, known.kind, known.hp)
                     } else {
                         if !visibility::unit_visible(rules, facts.game, facts.actor, id) {
                             return None;
                         }
-                        (unit.owner, unit.kind.as_str(), unit.hp)
+                        (unit.owner, unit.kind, unit.hp)
                     }
                 }
-                _ => (unit.owner, unit.kind.as_str(), unit.hp),
+                _ => (unit.owner, unit.kind, unit.hp),
             };
             let definition = rules.units.get(kind)?;
             (hp > 0
                 && definition.class != UnitClass::Religious
-                && kind != "spy"
+                && kind != UnitKind::Spy
                 && !crate::trade::is_trader(kind))
             .then_some((owner, definition))
         })
@@ -1430,7 +1430,7 @@ impl<'a> StockJump<'a> {
             facts,
             id,
             unit,
-            definition: rules.units.get_kind(&unit.kind)?,
+            definition: rules.units.get(unit.kind)?,
             capabilities: facts.capabilities(rules, id)?,
         })
     }
@@ -1618,7 +1618,7 @@ impl FormationPlan {
         let own = |id| game.units.get(id).filter(|u| u.owner == actor && u.hp > 0);
         let first = own(survivor)?;
         let second = own(consumed)?;
-        let definition = rules.units.get(first.kind.as_str())?;
+        let definition = rules.units.get(first.kind)?;
         let domain = definition.domain;
 
         if survivor == consumed
@@ -1737,8 +1737,8 @@ pub fn grant_formation(
 ) -> Result<(), String> {
     let u = game.units.get(id).ok_or("missing formation unit")?;
     if !military(rules, u)
-        || rules.units[u.kind.as_str()].domain == Domain::Air
-        || rules.units[u.kind.as_str()].class == UnitClass::GiantDeathRobot
+        || rules.units[u.kind].domain == Domain::Air
+        || rules.units[u.kind].class == UnitClass::GiantDeathRobot
         || formation(game, id) >= value.size()
     {
         return Err("formation grant is unavailable for this unit".into());
@@ -1812,14 +1812,13 @@ pub fn free_promotion_count(game: &Game, id: UnitId) -> u32 {
 /// Other civilians have separate plunder, destruction, espionage or Great Person lifecycles.
 pub fn capturable_civilian(rules: &Ruleset, game: &Game, id: UnitId) -> bool {
     game.units.get(id).is_some_and(|u| {
-        capturable_civilian_kind(rules, u.kind.as_str())
-            && !crate::trade::is_active_trader(game, id)
+        capturable_civilian_kind(rules, u.kind) && !crate::trade::is_active_trader(game, id)
     })
 }
 
-pub(crate) fn capturable_civilian_kind(_rules: &Ruleset, kind: &str) -> bool {
+pub(crate) fn capturable_civilian_kind(_rules: &Ruleset, kind: UnitKind) -> bool {
     {
-        return matches!(kind, "builder" | "settler");
+        return matches!(kind, UnitKind::Builder | UnitKind::Settler);
     }
 }
 pub fn maintenance_percent(game: &Game, id: UnitId) -> i32 {
@@ -1844,10 +1843,10 @@ pub fn promotion_level(game: &Game, id: UnitId) -> u32 {
         .unwrap_or_else(|| game.units.get(id).map_or(0, |u| u.promotions.len() as u32))
 }
 
-fn hostile_entry_kind(rules: &Ruleset, mover: &Unit, target_kind: &str) -> bool {
+fn hostile_entry_kind(rules: &Ruleset, mover: &Unit, target_kind: UnitKind) -> bool {
     military(rules, mover)
-        && target_kind != "spy"
-        && target_kind != "trader"
+        && target_kind != UnitKind::Spy
+        && target_kind != UnitKind::Trader
         && rules.units.get(target_kind).is_some_and(|d| {
             d.class == UnitClass::Support
                 || d.class == UnitClass::Civilian
@@ -1855,7 +1854,10 @@ fn hostile_entry_kind(rules: &Ruleset, mover: &Unit, target_kind: &str) -> bool 
                         || d.can_improve
                         || matches!(
                             target_kind,
-                            "great_prophet" | "naturalist" | "archaeologist" | "rock_band"
+                            UnitKind::GreatProphet
+                                | UnitKind::Naturalist
+                                | UnitKind::Archaeologist
+                                | UnitKind::RockBand
                         ))
         })
 }
@@ -1864,7 +1866,7 @@ pub(crate) fn hostile_entry_allowed_on_surface(
     rules: &Ruleset,
     mover: &Unit,
     arrives_embarked: bool,
-    target: (&str, bool),
+    target: (UnitKind, bool),
 ) -> bool {
     if arrives_embarked {
         return military(rules, mover)
@@ -1897,9 +1899,9 @@ pub(crate) fn hostile_entry_allowed_for(
     let arrives_embarked = crate::bridges::embarked_after(rules, game, u, v.plot);
     crate::systems::is_at_war(game, u.owner, v.owner)
         && !crate::cliffs::blocked_for(rules, game, u, v.plot)
-        && (hostile_entry_allowed_on_surface(rules, u, arrives_embarked, (&v.kind, v.embarked))
+        && (hostile_entry_allowed_on_surface(rules, u, arrives_embarked, (v.kind, v.embarked))
             || (!u.embarked || !arrives_embarked)
-                && crate::air::blocking_surface_unit(rules, &u.kind)
+                && crate::air::blocking_surface_unit(rules, u.kind)
                 && game
                     .board
                     .get(v.plot)
@@ -1911,13 +1913,13 @@ fn targets_guarded_support(rules: &Ruleset, u: &Unit) -> bool {
     rules
         .unique_content
         .items
-        .get(u.kind.as_str())
-        .and_then(|d| d.replaces.as_deref())
-        .unwrap_or(&u.kind)
-        == "spec_ops"
+        .get(u.kind)
+        .and_then(|d| d.replaces)
+        .unwrap_or(u.kind)
+        == UnitKind::SpecOps
         || rules
             .units
-            .get(u.kind.as_str())
+            .get(u.kind)
             .is_some_and(|d| matches!(d.class, UnitClass::AirFighter | UnitClass::AirBomber))
 }
 /// Ordinary attacks must engage the military defender protecting a support unit.
@@ -1937,21 +1939,21 @@ pub fn support_attack_allowed(
     support_attack_allowed_disclosed(
         rules,
         u,
-        (&v.kind, v.embarked),
+        (v.kind, v.embarked),
         || crate::bridges::deck(rules, game, v.plot),
         game.units
             .iter()
             .filter(|(_, guard)| guard.owner == v.owner && guard.plot == v.plot)
-            .map(|(_, guard)| (guard.kind.as_str(), guard.embarked)),
+            .map(|(_, guard)| (guard.kind, guard.embarked)),
     )
 }
 
 pub(crate) fn support_attack_allowed_disclosed<'a>(
     rules: &Ruleset,
     attacker: &Unit,
-    target: (&str, bool),
+    target: (UnitKind, bool),
     deck: impl FnOnce() -> bool,
-    mut guards: impl Iterator<Item = (&'a str, bool)>,
+    mut guards: impl Iterator<Item = (UnitKind, bool)>,
 ) -> bool {
     let (kind, embarked) = target;
     !rules
@@ -1987,7 +1989,7 @@ mod stock_capture_formation_tests {
     const ACTOR: PlayerId = PlayerId(0);
     const ENEMY: PlayerId = PlayerId(1);
 
-    fn add_unit(game: &mut Game, owner: PlayerId, kind: &str, plot: PlotId) -> UnitId {
+    fn add_unit(game: &mut Game, owner: PlayerId, kind: UnitKind, plot: PlotId) -> UnitId {
         crate::lifecycle::insert_unit(
             game,
             Unit {
@@ -1995,14 +1997,14 @@ mod stock_capture_formation_tests {
                 kind: kind.into(),
                 plot,
                 hp: 100,
-                charges: u32::from(kind == "builder") * 3,
+                charges: u32::from(kind == UnitKind::Builder) * 3,
                 movement: MovementPoints::from_whole(2),
                 ..Unit::default()
             },
         )
     }
 
-    fn movement_fixture(kind: &str) -> (Simulator, UnitId, UnitId, UnitId, PlotId) {
+    fn movement_fixture(kind: UnitKind) -> (Simulator, UnitId, UnitId, UnitId, PlotId) {
         let rules = Arc::new(Ruleset::stock());
         let mut game = new_game(
             &rules,
@@ -2017,7 +2019,7 @@ mod stock_capture_formation_tests {
         let warrior = game
             .units
             .ids_for_owner_in_slot_order(ACTOR)
-            .find(|&id| game.units.get(id).unwrap().kind == "warrior")
+            .find(|&id| game.units.get(id).unwrap().kind == UnitKind::Warrior)
             .unwrap();
         let vacant_grassland = |id| {
             let plot = game.board.get(id).unwrap();
@@ -2040,7 +2042,7 @@ mod stock_capture_formation_tests {
             .unwrap();
         game.units.relocate(warrior, from).unwrap();
         let companion = add_unit(&mut game, ACTOR, kind, from);
-        let victim = add_unit(&mut game, ENEMY, "builder", to);
+        let victim = add_unit(&mut game, ENEMY, UnitKind::Builder, to);
         assert_eq!(
             game.units.stock_owner_unit_id(companion),
             game.units.stock_owner_unit_id(victim)
@@ -2101,7 +2103,7 @@ mod stock_capture_formation_tests {
 
     #[test]
     fn stock_move_to_checks_known_owner_unit_ids_after_loading() {
-        let (sim, warrior, medic, victim, to) = movement_fixture("medic");
+        let (sim, warrior, medic, victim, to) = movement_fixture(UnitKind::Medic);
         let saved = sim.snapshot_json().unwrap();
         let tracked = Simulator::from_snapshot_json(sim.rules.clone(), &saved).unwrap();
         assert_formation_entry(tracked, warrior, medic, victim, to, false);

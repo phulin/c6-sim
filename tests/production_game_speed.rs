@@ -1,6 +1,7 @@
 use c6_sim::diplomacy::{GovernorKind, Promotion};
 use c6_sim::model::BuildingKind;
 use c6_sim::model::ProjectKind;
+use c6_sim::model::UnitKind;
 use c6_sim::model::{DistrictKind, WonderKind};
 use c6_sim::research::{ResearchKey, membership::TechnologyId};
 use c6_sim::{
@@ -37,7 +38,7 @@ fn fixture(rules: Ruleset, speed_percent: u32) -> (Simulator, PlayerId, CityId) 
         .game
         .units
         .iter()
-        .find(|(_, unit)| unit.owner == actor && unit.kind == "settler")
+        .find(|(_, unit)| unit.owner == actor && unit.kind == UnitKind::Settler)
         .unwrap()
         .0;
     sim.execute(
@@ -55,8 +56,8 @@ fn fixture(rules: Ruleset, speed_percent: u32) -> (Simulator, PlayerId, CityId) 
 #[test]
 fn game_speed_rounds_formation_cost_before_multiplying_and_floors_projects() {
     let mut rules = Ruleset::stock();
-    rules.units.get_mut("warrior").unwrap().cost = 3_001;
-    rules.units.get_mut("scout").unwrap().cost = 1;
+    rules.units.get_mut(UnitKind::Warrior).unwrap().cost = 3_001;
+    rules.units.get_mut(UnitKind::Scout).unwrap().cost = 1;
     rules
         .buildings
         .get_mut(BuildingKind::Monument)
@@ -68,9 +69,12 @@ fn game_speed_rounds_formation_cost_before_multiplying_and_floors_projects() {
         .unwrap()
         .cost = 10_001;
     let (mut sim, _, city) = fixture(rules, 0);
-    let warrior = Production::Unit("warrior".into());
-    let corps = Production::Unit(UnitOrder::new("warrior", UnitFormation::CorpsOrFleet));
-    let scout = Production::Unit("scout".into());
+    let warrior = Production::Unit(UnitKind::Warrior.into());
+    let corps = Production::Unit(UnitOrder::new(
+        UnitKind::Warrior,
+        UnitFormation::CorpsOrFleet,
+    ));
+    let scout = Production::Unit(UnitKind::Scout.into());
     let monument = Production::Building(BuildingKind::Monument);
     let city_center = sim.game.cities.get(city).unwrap().plot;
     let wonder = Production::Wonder {
@@ -144,10 +148,10 @@ fn game_speed_rounds_formation_cost_before_multiplying_and_floors_projects() {
 #[test]
 fn completion_uses_the_quote_and_keeps_investments_and_overflow_in_production_units() {
     let (mut sim, actor, city) = fixture(Ruleset::stock(), 150);
-    let scout = Production::Unit("scout".into());
+    let scout = Production::Unit(UnitKind::Scout.into());
     let monument = Production::Building(BuildingKind::Monument);
     let cost = query::production_cost_in_city(&sim.rules, &sim.game, city, &scout).unwrap();
-    assert_eq!(cost, sim.rules.units["scout"].cost * 150 / 100);
+    assert_eq!(cost, sim.rules.units[UnitKind::Scout].cost * 150 / 100);
     let select = |sim: &mut Simulator, production| {
         sim.execute(actor, Command::SetProduction { city, production })
             .unwrap();
@@ -358,7 +362,7 @@ fn district_reservation_survives_research_and_restore_with_current_purchase_pric
         &sim.rules,
         &mut sim.game,
         city,
-        Production::Unit("scout".into()),
+        Production::Unit(UnitKind::Scout.into()),
     )
     .unwrap();
 

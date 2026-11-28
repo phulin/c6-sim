@@ -53,10 +53,10 @@ fn fixture_with_speed(game_speed: GameSpeed) -> (Ruleset, Game) {
     g.diplomacy.relation_mut(PlayerId(0), PlayerId(1)).at_war = true;
     (r, g)
 }
-fn unit(g: &mut Game, owner: u32, kind: &str, plot: u32) -> UnitId {
+fn unit(g: &mut Game, owner: u32, kind: UnitKind, plot: u32) -> UnitId {
     let id = g.units.insert(Unit {
         owner: PlayerId(owner),
-        kind: kind.into(),
+        kind,
         plot: PlotId(plot),
         hp: 100,
         movement: c6_sim::MovementPoints::from_whole(4),
@@ -84,7 +84,12 @@ fn improvement_repair_checks_charges_territory_drought_and_coastal_flooding() {
     use c6_sim::{MovementPoints, engine::Simulator};
 
     let (mut rules, mut game) = fixture();
-    rules.units.get_mut("builder").unwrap().worker.repair = false;
+    rules
+        .units
+        .get_mut(UnitKind::Builder)
+        .unwrap()
+        .worker
+        .repair = false;
     let actor = PlayerId(0);
     let rival = PlayerId(1);
     let city_state = game.players.insert(Player {
@@ -93,7 +98,7 @@ fn improvement_repair_checks_charges_territory_drought_and_coastal_flooding() {
         ..Default::default()
     });
     let plot = PlotId(0);
-    let worker = unit(&mut game, 0, "builder", plot.0);
+    let worker = unit(&mut game, 0, UnitKind::Builder, plot.0);
     let mut sim = Simulator {
         rules: rules.into(),
         game,
@@ -106,7 +111,7 @@ fn improvement_repair_checks_charges_territory_drought_and_coastal_flooding() {
     let city_state_suzerain = (Some(city_state), 3);
     let cases = [
         (
-            "builder",
+            UnitKind::Builder,
             1,
             1,
             home,
@@ -116,7 +121,7 @@ fn improvement_repair_checks_charges_territory_drought_and_coastal_flooding() {
             true,
         ),
         (
-            "military_engineer",
+            UnitKind::MilitaryEngineer,
             0,
             1,
             neutral,
@@ -126,7 +131,7 @@ fn improvement_repair_checks_charges_territory_drought_and_coastal_flooding() {
             false,
         ),
         (
-            "legion",
+            UnitKind::Legion,
             1,
             0,
             neutral,
@@ -136,7 +141,7 @@ fn improvement_repair_checks_charges_territory_drought_and_coastal_flooding() {
             false,
         ),
         (
-            "legion",
+            UnitKind::Legion,
             1,
             1,
             neutral,
@@ -146,7 +151,7 @@ fn improvement_repair_checks_charges_territory_drought_and_coastal_flooding() {
             true,
         ),
         (
-            "toa",
+            UnitKind::Toa,
             1,
             1,
             (Some(rival), 0),
@@ -156,7 +161,7 @@ fn improvement_repair_checks_charges_territory_drought_and_coastal_flooding() {
             false,
         ),
         (
-            "toa",
+            UnitKind::Toa,
             1,
             1,
             city_state_minor_envoys,
@@ -166,7 +171,7 @@ fn improvement_repair_checks_charges_territory_drought_and_coastal_flooding() {
             false,
         ),
         (
-            "toa",
+            UnitKind::Toa,
             1,
             1,
             city_state_suzerain,
@@ -176,7 +181,7 @@ fn improvement_repair_checks_charges_territory_drought_and_coastal_flooding() {
             true,
         ),
         (
-            "builder",
+            UnitKind::Builder,
             1,
             1,
             home,
@@ -186,7 +191,7 @@ fn improvement_repair_checks_charges_territory_drought_and_coastal_flooding() {
             false,
         ),
         (
-            "builder",
+            UnitKind::Builder,
             1,
             1,
             neutral,
@@ -196,7 +201,7 @@ fn improvement_repair_checks_charges_territory_drought_and_coastal_flooding() {
             false,
         ),
         (
-            "builder",
+            UnitKind::Builder,
             1,
             1,
             neutral,
@@ -206,7 +211,7 @@ fn improvement_repair_checks_charges_territory_drought_and_coastal_flooding() {
             true,
         ),
         (
-            "builder",
+            UnitKind::Builder,
             1,
             1,
             city_state_suzerain,
@@ -216,7 +221,7 @@ fn improvement_repair_checks_charges_territory_drought_and_coastal_flooding() {
             false,
         ),
         (
-            "builder",
+            UnitKind::Builder,
             1,
             1,
             home,
@@ -226,7 +231,7 @@ fn improvement_repair_checks_charges_territory_drought_and_coastal_flooding() {
             false,
         ),
         (
-            "nau",
+            UnitKind::Nau,
             1,
             1,
             neutral,
@@ -236,7 +241,7 @@ fn improvement_repair_checks_charges_territory_drought_and_coastal_flooding() {
             true,
         ),
         (
-            "builder",
+            UnitKind::Builder,
             1,
             1,
             neutral,
@@ -246,7 +251,7 @@ fn improvement_repair_checks_charges_territory_drought_and_coastal_flooding() {
             true,
         ),
         (
-            "great_prophet",
+            UnitKind::GreatProphet,
             1,
             1,
             neutral,
@@ -256,7 +261,7 @@ fn improvement_repair_checks_charges_territory_drought_and_coastal_flooding() {
             false,
         ),
         (
-            "missionary",
+            UnitKind::Missionary,
             1,
             1,
             neutral,
@@ -266,7 +271,7 @@ fn improvement_repair_checks_charges_territory_drought_and_coastal_flooding() {
             false,
         ),
         (
-            "archaeologist",
+            UnitKind::Archaeologist,
             1,
             1,
             neutral,
@@ -276,7 +281,7 @@ fn improvement_repair_checks_charges_territory_drought_and_coastal_flooding() {
             false,
         ),
         (
-            "naturalist",
+            UnitKind::Naturalist,
             1,
             1,
             neutral,
@@ -286,7 +291,7 @@ fn improvement_repair_checks_charges_territory_drought_and_coastal_flooding() {
             false,
         ),
         (
-            "mountie",
+            UnitKind::Mountie,
             1,
             1,
             neutral,
@@ -309,7 +314,7 @@ fn improvement_repair_checks_charges_territory_drought_and_coastal_flooding() {
         worker.kind = kind.into();
         worker.charges = charges;
         worker.movement = MovementPoints::from_quarters(quarters);
-        worker.embarked = kind == "builder" && improvement == ImprovementKind::FishingBoats;
+        worker.embarked = kind == UnitKind::Builder && improvement == ImprovementKind::FishingBoats;
         let tile = game.board.get_mut(plot).unwrap();
         tile.terrain = if improvement == ImprovementKind::FishingBoats {
             Terrain::Coast
@@ -342,7 +347,7 @@ fn repair_road_and_improvement_are_independent_and_cost_no_charge() {
     let (rules, mut game) = fixture();
     let actor = PlayerId(0);
     let plot = PlotId(0);
-    let worker = unit(&mut game, 0, "military_engineer", plot.0);
+    let worker = unit(&mut game, 0, UnitKind::MilitaryEngineer, plot.0);
     game.units.get_mut(worker).unwrap().charges = 1;
     let tile = game.board.get_mut(plot).unwrap();
     tile.road = RouteTier::Railroad;
@@ -392,10 +397,10 @@ fn repair_road_and_improvement_are_independent_and_cost_no_charge() {
     assert!(sim.validate(actor, &road).is_err());
     let unit = sim.game.units.get_mut(worker).unwrap();
     unit.charges = 1;
-    unit.kind = "great_prophet".into();
+    unit.kind = UnitKind::GreatProphet;
     assert!(!sim.player_view().unwrap().allows(&road).unwrap());
     assert!(sim.validate(actor, &road).is_err());
-    sim.game.units.get_mut(worker).unwrap().kind = "military_engineer".into();
+    sim.game.units.get_mut(worker).unwrap().kind = UnitKind::MilitaryEngineer;
 
     assert!(sim.player_view().unwrap().allows(&road).unwrap());
     sim.execute(actor, road).unwrap();
@@ -413,8 +418,8 @@ fn repair_finishes_linked_movement_even_when_the_improvement_setter_refuses() {
 
     let (rules, mut game) = fixture();
     let plot = PlotId(0);
-    let worker = unit(&mut game, 0, "military_engineer", plot.0);
-    let escort = unit(&mut game, 0, "warrior", plot.0);
+    let worker = unit(&mut game, 0, UnitKind::MilitaryEngineer, plot.0);
+    let escort = unit(&mut game, 0, UnitKind::Warrior, plot.0);
     act(
         &rules,
         &mut game,
@@ -458,7 +463,7 @@ fn repair_finishes_linked_movement_even_when_the_improvement_setter_refuses() {
 #[test]
 fn pillage_rewards_cost_and_repair_preserve_rng() {
     let (r, mut g) = fixture();
-    let u = unit(&mut g, 0, "warrior", 0);
+    let u = unit(&mut g, 0, UnitKind::Warrior, 0);
     let tile = g.board.get_mut(PlotId(0)).unwrap();
     tile.owner = Some(PlayerId(1));
     tile.improvement = Some(Improvement {
@@ -506,7 +511,7 @@ fn pillage_rewards_cost_and_repair_preserve_rng() {
         .is_err()
     );
     g.board.get_mut(PlotId(0)).unwrap().owner = Some(PlayerId(0));
-    let b = unit(&mut g, 0, "builder", 0);
+    let b = unit(&mut g, 0, UnitKind::Builder, 0);
     act(
         &r,
         &mut g,
@@ -530,8 +535,8 @@ fn pillage_rewards_cost_and_repair_preserve_rng() {
 #[test]
 fn class_promotions_are_explicit_and_conditional() {
     let (r, mut g) = fixture();
-    let a = unit(&mut g, 0, "warrior", 0);
-    let b = unit(&mut g, 1, "warrior", 1);
+    let a = unit(&mut g, 0, UnitKind::Warrior, 0);
+    let b = unit(&mut g, 1, UnitKind::Warrior, 1);
     g.units.get_mut(a).unwrap().experience = 15;
     act(
         &r,
@@ -572,7 +577,7 @@ fn stock_promotion_thresholds_are_fixed_and_authored_thresholds_scale() {
     let actor = PlayerId(0);
     for (speed, first, second) in [(GameSpeed::Quick, 15, 45), (GameSpeed::Marathon, 15, 45)] {
         let (mut rules, mut game) = fixture_with_speed(speed);
-        let veteran = unit(&mut game, actor.0, "warrior", 0);
+        let veteran = unit(&mut game, actor.0, UnitKind::Warrior, 0);
         let mut sim = Simulator {
             rules: rules.into(),
             game,
@@ -629,14 +634,14 @@ fn field_formation_admission_matches_checked_commands_and_action_masks() {
 
     let actor = PlayerId(0);
     for (kind, same_plot, allowed) in [
-        ("warrior", true, false),
-        ("warrior", false, true),
-        ("warrior_monk", false, true),
-        ("galley", false, true),
-        ("aircraft_carrier", false, false),
-        ("giant_death_robot", false, false),
-        ("anti_air_gun", false, false),
-        ("fighter", false, false),
+        (UnitKind::Warrior, true, false),
+        (UnitKind::Warrior, false, true),
+        (UnitKind::WarriorMonk, false, true),
+        (UnitKind::Galley, false, true),
+        (UnitKind::AircraftCarrier, false, false),
+        (UnitKind::GiantDeathRobot, false, false),
+        (UnitKind::AntiAirGun, false, false),
+        (UnitKind::Fighter, false, false),
     ] {
         let (mut rules, mut game) = fixture();
         let first_plot = PlotId(0);
@@ -651,12 +656,12 @@ fn field_formation_admission_matches_checked_commands_and_action_masks() {
         if naval {
             game.board.get_mut(first_plot).unwrap().terrain = Terrain::Coast;
         }
-        if naval || kind == "warrior" && !same_plot {
+        if naval || kind == UnitKind::Warrior && !same_plot {
             game.board.get_mut(second_plot).unwrap().terrain = Terrain::Coast;
         }
         game.board.get_mut(second_plot).unwrap().owner = Some(PlayerId(1));
         game.diplomacy.relation_mut(actor, PlayerId(1)).at_war = false;
-        game.units.get_mut(second).unwrap().embarked = kind == "warrior" && !same_plot;
+        game.units.get_mut(second).unwrap().embarked = kind == UnitKind::Warrior && !same_plot;
         game.units.get_mut(second).unwrap().movement = c6_sim::MovementPoints::ZERO;
         game.players
             .get_mut(actor)
@@ -712,7 +717,7 @@ fn city_attack_visibility_rng_and_turn_reset() {
     legacy_fortifications::perimeter(&mut g, c);
     g.players.get_mut(PlayerId(0)).unwrap().cities.push(c);
     let to = g.board.neighbors(PlotId(0))[0];
-    let enemy = unit(&mut g, 1, "warrior", to.0);
+    let enemy = unit(&mut g, 1, UnitKind::Warrior, to.0);
     let cmd = Command::CityRangedAttack {
         city: c,
         target: enemy,
@@ -762,9 +767,9 @@ fn city_center_injury_reduces_ranged_damage_and_rounds_displayed_strengths() {
     let tile = game.board.get_mut(origin).unwrap();
     tile.city = Some(city);
     tile.owner = Some(actor);
-    let archer = unit(&mut game, actor.0, "archer", origin.0);
+    let archer = unit(&mut game, actor.0, UnitKind::Archer, origin.0);
     tactics::on_unit_created(&rules, &mut game, archer);
-    let target = unit(&mut game, 1, "warrior", target_plot.0);
+    let target = unit(&mut game, 1, UnitKind::Warrior, target_plot.0);
     // The first draw at seed 0 yields base damage of 31.
     game.rng.gameplay = Rng::new(0);
     let rules = Arc::new(rules);
@@ -831,7 +836,7 @@ fn invalid_action_never_mutates() {
 #[test]
 fn roads_stop_discount_and_repair_restores_it() {
     let (r, mut g) = fixture();
-    let id = unit(&mut g, 0, "warrior", 0);
+    let id = unit(&mut g, 0, UnitKind::Warrior, 0);
     let to = g.board.neighbors(PlotId(0))[0];
     for p in [PlotId(0), to] {
         let tile = g.board.get_mut(p).unwrap();
@@ -855,7 +860,7 @@ fn roads_stop_discount_and_repair_restores_it() {
         c6_sim::query::movement_cost(&r, &g, id, to).unwrap(),
         c6_sim::MovementPoints::from_whole(2)
     );
-    let builder = unit(&mut g, 0, "builder", 0);
+    let builder = unit(&mut g, 0, UnitKind::Builder, 0);
     g.board.get_mut(PlotId(0)).unwrap().owner = Some(PlayerId(0));
     act(
         &r,
@@ -874,11 +879,11 @@ fn roads_stop_discount_and_repair_restores_it() {
 fn army_merges_three_and_uses_seventeen_strength() {
     for single_acts in [false, true] {
         let (r, mut g) = fixture();
-        let a = unit(&mut g, 0, "warrior", 0);
+        let a = unit(&mut g, 0, UnitKind::Warrior, 0);
         let to = g.board.neighbors(PlotId(0))[0];
-        let b = unit(&mut g, 0, "warrior", to.0);
+        let b = unit(&mut g, 0, UnitKind::Warrior, to.0);
         let next = g.board.neighbors(PlotId(0))[1];
-        let c = unit(&mut g, 0, "warrior", next.0);
+        let c = unit(&mut g, 0, UnitKind::Warrior, next.0);
         g.players
             .get_mut(PlayerId(0))
             .unwrap()
@@ -906,7 +911,7 @@ fn army_merges_three_and_uses_seventeen_strength() {
 fn barbarian_camp_occupant_does_not_clear_own_camp() {
     let (r, mut g) = fixture();
     g.players.get_mut(PlayerId(1)).unwrap().kind = PlayerKind::Barbarian;
-    let u = unit(&mut g, 1, "warrior", 0);
+    let u = unit(&mut g, 1, UnitKind::Warrior, 0);
     g.world
         .camps
         .insert(PlotId(0), c6_sim::npc::Camp::default());
@@ -922,7 +927,7 @@ mod government_fixture;
 fn anarchy_pillage_credits_gold_and_preserves_damage_and_action_cost() {
     let (r, mut g) = fixture();
     let actor = PlayerId(0);
-    let u = unit(&mut g, 0, "warrior", 0);
+    let u = unit(&mut g, 0, UnitKind::Warrior, 0);
     let tile = g.board.get_mut(PlotId(0)).unwrap();
     tile.owner = Some(PlayerId(1));
     tile.improvement = Some(Improvement {

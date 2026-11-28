@@ -90,7 +90,7 @@ fn slot(city: CityId, index: u8) -> Slot {
     }
 }
 fn item() -> Production {
-    Production::Unit("archaeologist".into())
+    Production::Unit(UnitKind::Archaeologist.into())
 }
 fn purchase(
     sim: &mut Simulator,
@@ -138,7 +138,7 @@ fn purchases_bind_real_source_capacity_and_block_full_or_active() {
             let center = sim.game.cities.get(city).unwrap().plot;
             let blocker = sim.game.units.insert(Unit {
                 owner: actor,
-                kind: "builder".into(),
+                kind: UnitKind::Builder,
                 plot: center,
                 hp: 100,
                 charges: 3,
@@ -550,7 +550,7 @@ fn choices_use_only_home_even_with_many_compatible_museums_and_no_truth_leak() {
     let foreign_plot = sim.game.cities.get(foreign).unwrap().plot;
     let foreign_unit = sim.game.units.insert(Unit {
         owner: PlayerId(1),
-        kind: "archaeologist".into(),
+        kind: UnitKind::Archaeologist,
         plot: foreign_plot,
         charges: 3,
         hp: 100,
@@ -697,7 +697,7 @@ fn heist_final_fill_retires_collection_at_mission_batch_boundary() {
     let plot = sim.game.cities.get(city).unwrap().plot;
     let spy = sim.game.units.insert(Unit {
         owner: actor,
-        kind: "spy".into(),
+        kind: UnitKind::Spy,
         plot,
         hp: 100,
         ..Default::default()

@@ -4,6 +4,7 @@ use c6_sim::research::{ResearchKey, membership::CivicId, membership::TechnologyI
 #[path = "support/vegetation.rs"]
 mod vegetation_fixture;
 use c6_sim::religion::BeliefId;
+use c6_sim::model::UnitKind;
 use c6_sim::{
     Command, MovementPoints, Simulator,
     action_space::Availability,
@@ -21,10 +22,10 @@ const A: PlayerId = PlayerId(0);
 const B: PlayerId = PlayerId(1);
 const CS: PlayerId = PlayerId(2);
 const CENTER: PlotId = PlotId(100);
-fn unit(s: &mut Simulator, owner: PlayerId, kind: &str, plot: PlotId) -> UnitId {
+fn unit(s: &mut Simulator, owner: PlayerId, kind: UnitKind, plot: PlotId) -> UnitId {
     let id = s.game.units.insert(Unit {
         owner,
-        kind: kind.into(),
+        kind,
         plot,
         hp: 100,
         movement: MovementPoints::from_whole(4),
@@ -69,11 +70,11 @@ fn fixture() -> Simulator {
         t.resource = None;
     }
     let mut s = Simulator { rules, game };
-    unit(&mut s, A, "warrior", PlotId(359));
-    unit(&mut s, B, "warrior", PlotId(350));
+    unit(&mut s, A, UnitKind::Warrior, PlotId(359));
+    unit(&mut s, B, UnitKind::Warrior, PlotId(350));
     // Test-only founding fixture: the public FoundCity command is major-only.
     s.game.players.get_mut(CS).unwrap().kind = PlayerKind::Major;
-    let settler = unit(&mut s, CS, "settler", CENTER);
+    let settler = unit(&mut s, CS, UnitKind::Settler, CENTER);
     s.game.active_player = CS;
     s.execute(
         CS,
@@ -142,7 +143,11 @@ fn prepare_clear(s: &mut Simulator, actor: PlayerId, plot: PlotId, coastal: bool
     let id = unit(
         s,
         actor,
-        if coastal { "privateer" } else { "warrior" },
+        if coastal {
+            UnitKind::Privateer
+        } else {
+            UnitKind::Warrior
+        },
         from,
     );
     s.game.units.get_mut(id).unwrap().movement = MovementPoints::from_whole(4);

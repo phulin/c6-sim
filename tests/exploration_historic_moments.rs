@@ -1,4 +1,5 @@
 use c6_sim::research::membership::TechnologyId;
+use c6_sim::model::UnitKind;
 use c6_sim::{
     Command, MovementPoints, Simulator,
     engine::complete_city_production,
@@ -69,7 +70,7 @@ fn unit(game: &mut Game, owner: PlayerId, x: u32, y: u32) -> UnitId {
     let id = game.units.insert(Unit {
         owner,
         plot: plot(x, y),
-        kind: "warrior".into(),
+        kind: UnitKind::Warrior,
         hp: 100,
         movement,
         movement_start: Some(movement),

@@ -103,7 +103,7 @@ impl TradeRoute {
         origin.owner == self.owner
             && owner.alive
             && trader.owner == self.owner
-            && is_trader(&trader.kind)
+            && is_trader(trader.kind)
             && trader.hp > 0
             && game.players.get(destination.owner).is_some_and(|p| p.alive)
             && !crate::systems::is_at_war(game, self.owner, destination.owner)
@@ -133,8 +133,8 @@ pub fn unit_route(game: &Game, unit: UnitId) -> Option<TradeRouteId> {
 pub fn is_active_trader(game: &Game, unit: UnitId) -> bool {
     unit_route(game, unit).is_some()
 }
-pub(crate) fn is_trader(kind: &str) -> bool {
-    kind == "trader"
+pub(crate) fn is_trader(kind: UnitKind) -> bool {
+    kind == UnitKind::Trader
 }
 fn origin(game: &Game, actor: PlayerId, trader: UnitId) -> Result<CityId, String> {
     let unit = ready_trader(game, actor, trader)?;
@@ -149,7 +149,7 @@ fn ready_trader(game: &Game, actor: PlayerId, trader: UnitId) -> Result<&Unit, S
 }
 fn idle_owned_trader(game: &Game, actor: PlayerId, trader: UnitId, unit: &Unit) -> bool {
     unit.owner == actor
-        && is_trader(&unit.kind)
+        && is_trader(unit.kind)
         && !unit.movement.is_empty()
         && !is_active_trader(game, trader)
 }
@@ -422,7 +422,7 @@ fn cancel_except(game: &mut Game, id: TradeRouteId, excluded: Option<CityId>) {
     let Some(_unit) = game
         .units
         .get(r.trader)
-        .filter(|u| u.owner == r.owner && is_trader(&u.kind) && u.hp > 0)
+        .filter(|u| u.owner == r.owner && is_trader(u.kind) && u.hp > 0)
     else {
         return;
     };
@@ -446,7 +446,7 @@ pub(crate) fn recall_stock_trader(
     let Some(unit) = game
         .units
         .get(trader)
-        .filter(|u| is_trader(&u.kind) && u.hp > 0)
+        .filter(|u| is_trader(u.kind) && u.hp > 0)
     else {
         return;
     };
@@ -501,7 +501,7 @@ fn cancel_city_routes(game: &mut Game, city: CityId) {
         let owner = state.owner;
         for trader in game.units.ids_at_plot_in_entry_order(state.plot) {
             let unit = game.units.get(trader).unwrap();
-            if unit.owner == owner && is_trader(&unit.kind) && !is_active_trader(game, trader) {
+            if unit.owner == owner && is_trader(unit.kind) && !is_active_trader(game, trader) {
                 recall_stock_trader(game, trader, None, Some(city));
             }
         }
@@ -751,7 +751,7 @@ pub fn validate_state(game: &Game) -> Result<(), String> {
             || r.returning && r.path_index == 0
             || !r.returning && r.path_index + 1 == r.path.len()
             || u.owner != r.owner
-            || !is_trader(&u.kind)
+            || !is_trader(u.kind)
             || !traders.insert(r.trader)
             || r.path.len() < 2
             || r.path_index >= r.path.len()
@@ -781,7 +781,7 @@ pub(crate) fn can_plunder_with(rules: &Ruleset, actor: PlayerId, unit: &Unit) ->
     unit.owner == actor
         && unit.hp > 0
         && !unit.movement.is_empty()
-        && rules.units.get(unit.kind.as_str()).is_some_and(|d| {
+        && rules.units.get(unit.kind).is_some_and(|d| {
             d.domain != Domain::Air
                 && (!unit.embarked || d.can_fight_while_embarked)
                 && (d.melee > 0 || d.ranged > 0 || d.bombard > 0)
@@ -789,7 +789,12 @@ pub(crate) fn can_plunder_with(rules: &Ruleset, actor: PlayerId, unit: &Unit) ->
 }
 
 /// A same-plot Trader is a plunder contact if its owner is at war with the attacker.
-pub(crate) fn plunder_contact(game: &Game, actor: PlayerId, owner: PlayerId, kind: &str) -> bool {
+pub(crate) fn plunder_contact(
+    game: &Game,
+    actor: PlayerId,
+    owner: PlayerId,
+    kind: UnitKind,
+) -> bool {
     is_trader(kind) && game.players.contains(owner) && crate::systems::is_at_war(game, actor, owner)
 }
 
@@ -819,7 +824,7 @@ fn assess_plunder(
         trader.plot == attacker.plot
             && trader.owner == witness.owner
             && trader.hp > 0
-            && plunder_contact(game, actor, trader.owner, &trader.kind)
+            && plunder_contact(game, actor, trader.owner, trader.kind)
     }) {
         return Err("plundering unit must share a plot with an enemy Trader".into());
     }
@@ -834,7 +839,7 @@ fn assess_plunder(
         .into_iter()
         .filter_map(|id| {
             let trader = game.units.get(id)?;
-            if trader.hp <= 0 || !plunder_contact(game, actor, trader.owner, &trader.kind) {
+            if trader.hp <= 0 || !plunder_contact(game, actor, trader.owner, trader.kind) {
                 return None;
             }
             let route = unit_route(game, id)?;
@@ -901,11 +906,7 @@ fn plunder_reward_percent(rules: &Ruleset, game: &Game, actor: PlayerId, unit: U
         actor,
         crate::modifier::PillageRewardChannel::TradeRoutePlunder,
     );
-    if let Some(definition) = game
-        .units
-        .get(unit)
-        .and_then(|u| rules.units.get(u.kind.as_str()))
-    {
+    if let Some(definition) = game.units.get(unit).and_then(|u| rules.units.get(u.kind)) {
         if definition.domain == Domain::Sea
             && game.players.get(actor).is_some_and(|p| {
                 crate::civilization::traits::has(

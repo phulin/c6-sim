@@ -3,6 +3,7 @@ use c6_sim::model::PolicyKind;
 use c6_sim::model::ResourceKind;
 use c6_sim::research::{ResearchKey, membership::CivicId, membership::TechnologyId};
 use c6_sim::tactics::PromotionId;
+use c6_sim::model::UnitKind;
 use c6_sim::{
     Command, MovementPoints, Simulator,
     content::stock_ruleset,
@@ -51,9 +52,9 @@ fn sight_fixture(config: GameConfig) -> Simulator {
         player.research.selected = Some(ResearchKey::Technology(TechnologyId::Pottery));
         player.civic_research.selected = Some(ResearchKey::Civic(CivicId::CodeOfLaws));
     }
-    add_unit(&mut game, PLAYER, "warrior", PLAYER_PLOT);
-    add_unit(&mut game, ALLY, "warrior", ALLY_PLOT);
-    add_unit(&mut game, THIRD, "warrior", THIRD_PLOT);
+    add_unit(&mut game, PLAYER, UnitKind::Warrior, PLAYER_PLOT);
+    add_unit(&mut game, ALLY, UnitKind::Warrior, ALLY_PLOT);
+    add_unit(&mut game, THIRD, UnitKind::Warrior, THIRD_PLOT);
     for (actor, partner) in [(PLAYER, ALLY), (ALLY, PLAYER)] {
         let p = game.players.get_mut(actor).unwrap();
         p.met.insert(partner);
@@ -227,9 +228,9 @@ fn stock_forced_landings_share_map_knowledge_when_team_visibility_is_enabled() {
     }
 }
 
-fn add_unit(game: &mut Game, owner: PlayerId, kind: &str, plot: PlotId) -> UnitId {
+fn add_unit(game: &mut Game, owner: PlayerId, kind: UnitKind, plot: PlotId) -> UnitId {
     let id = game.units.insert(Unit {
-        kind: kind.into(),
+        kind,
         plot,
         owner,
         hp: 100,
@@ -282,7 +283,7 @@ fn stock_team_sight_is_reciprocal_and_meets_players_through_sight() {
         team: Some(0),
         ..Default::default()
     });
-    let rival = add_unit(&mut sim.game, THIRD, "warrior", PlotId(12));
+    let rival = add_unit(&mut sim.game, THIRD, UnitKind::Warrior, PlotId(12));
     visibility::refresh_visibility(&sim.rules, &mut sim.game);
 
     assert!(sees(&sim.game, PLAYER, ALLY_PLOT));
@@ -316,16 +317,16 @@ fn team_detection_retracts_when_a_detector_moves_even_on_visible_terrain() {
     let spotter = sim.game.players.get(ALLY).unwrap().units[0];
     let distant = PlotId(8);
     let adjacent = PlotId(9);
-    let distant_unit = add_unit(&mut sim.game, THIRD, "submarine", distant);
-    let adjacent_unit = add_unit(&mut sim.game, THIRD, "submarine", adjacent);
-    add_unit(&mut sim.game, ALLY, "warrior", PlotId(6));
+    let distant_unit = add_unit(&mut sim.game, THIRD, UnitKind::Submarine, distant);
+    let adjacent_unit = add_unit(&mut sim.game, THIRD, UnitKind::Submarine, adjacent);
+    add_unit(&mut sim.game, ALLY, UnitKind::Warrior, PlotId(6));
     visibility::refresh_visibility(&sim.rules, &mut sim.game);
     let seen =
         |sim: &Simulator, unit| visibility::unit_visible(&sim.rules, &sim.game, PLAYER, unit);
     assert!(sees(&sim.game, PLAYER, distant));
     assert!(!seen(&sim, distant_unit));
     assert!(seen(&sim, adjacent_unit));
-    sim.game.units.get_mut(spotter).unwrap().kind = "scout".into();
+    sim.game.units.get_mut(spotter).unwrap().kind = UnitKind::Scout;
     visibility::refresh_visibility(&sim.rules, &mut sim.game);
     assert!(seen(&sim, distant_unit));
     assert!(
@@ -381,7 +382,7 @@ fn leader_promotion_and_naval_sight_extend_both_concealment_checks() {
     sim.game.players.get_mut(PLAYER).unwrap().leader = Some(LeaderKind::JoaoIii);
     let destroyer = sim.game.players.get(PLAYER).unwrap().units[0];
     let unit = sim.game.units.get_mut(destroyer).unwrap();
-    unit.kind = "destroyer".into();
+    unit.kind = UnitKind::Destroyer;
     unit.promotions.insert_id(PromotionId::Spyglass);
     let set_naval_sight = |game: &mut Game, bonus| {
         game.systems
@@ -392,9 +393,9 @@ fn leader_promotion_and_naval_sight_extend_both_concealment_checks() {
             .or_default()
             .insert(EmpireBonusKind::NavalSight, bonus);
     };
-    let sight = sim.rules.units["destroyer"].sight + 3;
+    let sight = sim.rules.units[UnitKind::Destroyer].sight + 3;
     let target_plot = PlotId(PLAYER_PLOT.0 + sight);
-    let target = add_unit(&mut sim.game, THIRD, "submarine", target_plot);
+    let target = add_unit(&mut sim.game, THIRD, UnitKind::Submarine, target_plot);
     set_naval_sight(&mut sim.game, 1);
     visibility::refresh_visibility(&sim.rules, &mut sim.game);
     assert_eq!(
@@ -427,7 +428,12 @@ fn leader_promotion_and_naval_sight_extend_both_concealment_checks() {
         &sim.rules, &sim.game, destroyer, target
     ));
 
-    add_unit(&mut sim.game, PLAYER, "warrior", PlotId(target_plot.0 + 2));
+    add_unit(
+        &mut sim.game,
+        PLAYER,
+        UnitKind::Warrior,
+        PlotId(target_plot.0 + 2),
+    );
     visibility::refresh_visibility(&sim.rules, &mut sim.game);
     assert!(sees(&sim.game, PLAYER, target_plot));
     assert!(!visibility::unit_visible(
@@ -485,15 +491,15 @@ fn renewing_and_moving_share_current_tiles_with_viewer_redaction() {
     military_alliance(&mut sim.game, 8000, turn);
     sim.game.diplomacy.relation_mut(PLAYER, ALLY).friendship = true;
     let ally_unit = sim.game.players.get(ALLY).unwrap().units[0];
-    let public_unit = add_unit(&mut sim.game, THIRD, "warrior", PlotId(9));
-    let concealed = add_unit(&mut sim.game, THIRD, "scout", PlotId(34));
+    let public_unit = add_unit(&mut sim.game, THIRD, UnitKind::Warrior, PlotId(9));
+    let concealed = add_unit(&mut sim.game, THIRD, UnitKind::Scout, PlotId(34));
     sim.game
         .units
         .get_mut(concealed)
         .unwrap()
         .promotions
         .insert_id(PromotionId::Camouflage);
-    let spy = add_unit(&mut sim.game, THIRD, "spy", ALLY_PLOT);
+    let spy = add_unit(&mut sim.game, THIRD, UnitKind::Spy, ALLY_PLOT);
     let old_plot = PlotId(8);
     let new_plot = PlotId(13);
     sim.game.board.get_mut(ALLY_PLOT).unwrap().resource = Some(ResourceKind::Uranium);

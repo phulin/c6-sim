@@ -1,3 +1,4 @@
+use crate::model::UnitKind;
 use super::{
     Boost, Condition, Historical, Metric, catalog, eligible_with_sources, evaluate, grant_eligible,
 };
@@ -20,8 +21,8 @@ use std::{
 #[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord)]
 pub(crate) enum Source {
     Historical(Historical),
-    Killer(String),
-    Victim(String),
+    Killer(UnitKind),
+    Victim(UnitKind),
     WonderEra(Era),
     Research(ResearchKey),
     Units,
@@ -284,8 +285,8 @@ pub(crate) fn apply_dirty(rules: &Ruleset, game: &mut Game, actor: PlayerId) -> 
     let mut candidates = BTreeMap::new();
     for source in dirty {
         let source = match source {
-            Source::Killer(key) => Source::Killer(evaluate::base(rules, &key).into()),
-            Source::Victim(key) => Source::Victim(evaluate::base(rules, &key).into()),
+            Source::Killer(key) => Source::Killer(evaluate::base(rules, key).into()),
+            Source::Victim(key) => Source::Victim(evaluate::base(rules, key).into()),
             source => source,
         };
         for entry in dependents().get(&source).into_iter().flatten() {

@@ -260,12 +260,12 @@ fn remembered_warriors(rules: &Ruleset, game: &Game, actor: PlayerId) -> Option<
                 .is_some_and(|owner| owner.alive)
         })
         .try_fold((0u32, 0u32), |(total, own), unit| {
-            let definition = rules.units.get(unit.kind.as_str())?;
+            let definition = rules.units.get(unit.kind)?;
             if crate::unit_economy::hard_obsolete(player, definition) {
                 return Some((total, own));
             }
             // Warrior is the only target with verified factors for both candidates.
-            if unit.kind == "warrior" {
+            if unit.kind == UnitKind::Warrior {
                 Some((
                     total.checked_add(1)?,
                     own.checked_add(u32::from(unit.owner == actor))?,
@@ -506,7 +506,7 @@ fn placed_unit_observation(
 ) -> UnitSighting {
     UnitSighting {
         owner: unit.owner,
-        kind: unit.kind.clone(),
+        kind: unit.kind,
         missed_scans: 0,
         last_seen: Some(LastSeen {
             plot: unit.plot,
@@ -521,12 +521,12 @@ fn placed_unit_observation(
 fn has_attack(rules: &Ruleset, unit: &Unit) -> bool {
     rules
         .units
-        .get(unit.kind.as_str())
+        .get(unit.kind)
         .is_some_and(|definition| !definition.attack_modes.is_empty())
 }
 
 fn sighting_source(rules: &Ruleset, unit: &Unit, opening: bool) -> Option<SightingSource> {
-    let main = rules.stock_unit_location_layer(&unit.kind) == Some(StockUnitLocationLayer::Main);
+    let main = rules.stock_unit_location_layer(unit.kind) == Some(StockUnitLocationLayer::Main);
     match (main, opening && has_attack(rules, unit)) {
         (true, true) => Some(SightingSource::Both),
         (true, false) => Some(SightingSource::TargetsOnly),
@@ -663,7 +663,9 @@ mod tests {
 
     #[test]
     fn production_completion_reaches_a_cold_city_build_cache_before_the_bulk_scan() {
-        for (kind, own_warriors, slinger_q8) in [("warrior", 1, 199), ("builder", 0, 256)] {
+        for (kind, own_warriors, slinger_q8) in
+            [(UnitKind::Warrior, 1, 199), (UnitKind::Builder, 0, 256)]
+        {
             let (mut sim, actor, city) = founded_preslav();
             let previous = sim.game.players.get(actor).unwrap().units.clone();
             let item = Production::Unit(kind.into());
@@ -733,7 +735,10 @@ mod tests {
                 .get(&UnitSightingId::read(&sim.game, trained))
                 .and_then(|sightings| sightings.iter().find(|sighting| sighting.owner == actor));
             let observation = observation.expect("Targets remembers the trained Main-layer unit");
-            assert_eq!(observation.opening_details().is_some(), kind == "warrior");
+            assert_eq!(
+                observation.opening_details().is_some(),
+                kind == UnitKind::Warrior
+            );
             let (seen, _) = observation.targets_details().unwrap();
             assert_eq!(
                 (seen.plot, seen.hp, seen.formation),
@@ -772,7 +777,7 @@ mod tests {
             .iter()
             .find_map(|&id| {
                 let unit = game.units.get(id)?;
-                (unit.kind == "warrior").then_some((id, unit.plot))
+                (unit.kind == UnitKind::Warrior).then_some((id, unit.plot))
             })
             .unwrap();
         let warrior = UnitSightingId::read(&game, warrior);

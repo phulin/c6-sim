@@ -3,6 +3,7 @@ use crate::research::{
     ResearchKey,
     membership::{CivicId, TechnologyId},
 };
+use crate::model::UnitKind;
 use crate::{
     civilization::{ContentKind, is_kind},
     ids::PlayerId,
@@ -11,7 +12,7 @@ use crate::{
     rules::Ruleset,
 };
 
-pub(crate) fn unit_registered(rules: &Ruleset, game: &mut Game, owner: PlayerId, kind: &str) {
+pub(crate) fn unit_registered(rules: &Ruleset, game: &mut Game, owner: PlayerId, kind: UnitKind) {
     apply(
         rules,
         game,
@@ -19,7 +20,7 @@ pub(crate) fn unit_registered(rules: &Ruleset, game: &mut Game, owner: PlayerId,
         catalog::UNIT_CREATION,
         |condition| match condition {
             Condition::AtLeast(Metric::Units(required), _) => {
-                is_kind(rules, ContentKind::Unit, kind, required)
+                is_kind(rules, ContentKind::Unit, kind, *required)
             }
             Condition::AtLeast(Metric::GreatPeopleClass(_), _) => false,
             _ => true,

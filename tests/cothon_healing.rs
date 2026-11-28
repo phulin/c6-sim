@@ -1,5 +1,6 @@
 //! Public-description coverage for this independent approximate simulator.
 use c6_sim::tactics::PromotionId;
+use c6_sim::model::UnitKind;
 use c6_sim::model::DistrictKind;
 use c6_sim::model::ResourceKind;
 use c6_sim::research::{ResearchKey, membership::CivicId, membership::TechnologyId};
@@ -47,7 +48,7 @@ fn fixture() -> (Simulator, CityId, DistrictId, PlotId) {
             .units
             .iter()
             .copied()
-            .find(|id| sim.game.units.get(*id).unwrap().kind == "settler")
+            .find(|id| sim.game.units.get(*id).unwrap().kind == UnitKind::Settler)
             .unwrap();
         sim.execute(
             owner,
@@ -62,7 +63,7 @@ fn fixture() -> (Simulator, CityId, DistrictId, PlotId) {
             owner,
             Command::SetProduction {
                 city,
-                production: Production::Unit("scout".into()),
+                production: Production::Unit(UnitKind::Scout.into()),
             },
         )
         .unwrap();
@@ -107,10 +108,10 @@ fn fixture() -> (Simulator, CityId, DistrictId, PlotId) {
     (sim, city, district, neighbors[1])
 }
 
-fn unit(sim: &mut Simulator, owner: PlayerId, kind: &str, plot: PlotId, hp: i32) -> UnitId {
+fn unit(sim: &mut Simulator, owner: PlayerId, kind: UnitKind, plot: PlotId, hp: i32) -> UnitId {
     let id = sim.game.units.insert(Unit {
         owner,
-        kind: kind.into(),
+        kind,
         plot,
         hp,
         attacks_remaining: 1,
@@ -139,7 +140,7 @@ fn activate(sim: &mut Simulator, owner: PlayerId) {
 fn rests_recover_fully_at_activation_and_cap_at_100() {
     for hp in [1, 45, 99, 100] {
         let (mut sim, _, _, plot) = fixture();
-        let ship = unit(&mut sim, OWNER, "galley", plot, hp);
+        let ship = unit(&mut sim, OWNER, UnitKind::Galley, plot, hp);
         sim.execute(OWNER, Command::EndTurn).unwrap();
         assert_eq!(sim.game.units.get(ship).unwrap().hp, hp);
         activate(&mut sim, OWNER);
@@ -158,7 +159,7 @@ fn spent_movement_and_attacks_need_rest_but_explicit_active_healing_survives() {
         (true, true, false, true, 100),
     ] {
         let (mut sim, _, _, plot) = fixture();
-        let ship = unit(&mut sim, OWNER, "galley", plot, 40);
+        let ship = unit(&mut sim, OWNER, UnitKind::Galley, plot, 40);
         let u = sim.game.units.get_mut(ship).unwrap();
         if movement {
             u.movement = MovementPoints::ZERO;
@@ -186,7 +187,7 @@ fn spent_movement_and_attacks_need_rest_but_explicit_active_healing_survives() {
 fn physical_city_borders_and_current_owner_control_recovery() {
     for scenario in 0..5 {
         let (mut sim, city, _, plot) = fixture();
-        let ship = unit(&mut sim, OWNER, "galley", plot, 40);
+        let ship = unit(&mut sim, OWNER, UnitKind::Galley, plot, 40);
         match scenario {
             0 => {
                 sim.game
@@ -224,7 +225,7 @@ fn physical_city_borders_and_current_owner_control_recovery() {
                     &sim.rules,
                     &mut sim.game,
                     city,
-                    Production::Unit("scout".into()),
+                    Production::Unit(UnitKind::Scout.into()),
                 )
                 .unwrap();
                 sim.game
@@ -254,7 +255,7 @@ fn physical_city_borders_and_current_owner_control_recovery() {
 fn pillage_incomplete_district_missing_definition_and_removed_capability_disable_bonus() {
     for scenario in 0..5 {
         let (mut sim, city, district, plot) = fixture();
-        let ship = unit(&mut sim, OWNER, "galley", plot, 40);
+        let ship = unit(&mut sim, OWNER, UnitKind::Galley, plot, 40);
         match scenario {
             0 => sim.game.districts.get_mut(district).unwrap().pillaged = true,
             1 => {
@@ -313,8 +314,8 @@ fn custom_installed_capability_works_without_identity_and_land_does_not_receive_
         .districts
         .insert(DistrictKind::Harbor, def);
     sim.game.districts.get_mut(district).unwrap().kind = DistrictKind::Harbor;
-    let ship = unit(&mut sim, OWNER, "galley", plot, 40);
-    let land = unit(&mut sim, OWNER, "warrior", plot, 40);
+    let ship = unit(&mut sim, OWNER, UnitKind::Galley, plot, 40);
+    let land = unit(&mut sim, OWNER, UnitKind::Warrior, plot, 40);
     activate(&mut sim, OWNER);
     assert_eq!(sim.game.units.get(ship).unwrap().hp, 100);
     assert_eq!(sim.game.units.get(land).unwrap().hp, 55);
@@ -332,7 +333,7 @@ fn strategic_resource_recovery_uses_stock_before_next_upkeep() {
         let (mut sim, _, _, plot) = fixture();
         Arc::make_mut(&mut sim.rules)
             .units
-            .get_mut("galley")
+            .get_mut(UnitKind::Galley)
             .unwrap()
             .resource_cost = Some(UnitResourceCost {
             resource: ResourceKind::Oil,
@@ -345,7 +346,7 @@ fn strategic_resource_recovery_uses_stock_before_next_upkeep() {
             .unwrap()
             .resources
             .insert(ResourceKind::Oil, stock);
-        let ship = unit(&mut sim, OWNER, "galley", plot, 40);
+        let ship = unit(&mut sim, OWNER, UnitKind::Galley, plot, 40);
         activate(&mut sim, OWNER);
         assert_eq!(
             sim.game.units.get(ship).unwrap().hp,
@@ -358,7 +359,7 @@ fn strategic_resource_recovery_uses_stock_before_next_upkeep() {
 #[test]
 fn snapshot_roundtrip_preserves_recovery_and_rng_deterministically() {
     let (mut sim, _, _, plot) = fixture();
-    let ship = unit(&mut sim, OWNER, "galley", plot, 17);
+    let ship = unit(&mut sim, OWNER, UnitKind::Galley, plot, 17);
     let before = sim.snapshot_json().unwrap();
     let rules: Ruleset =
         serde_json::from_str(&serde_json::to_string(&*sim.rules).unwrap()).unwrap();
@@ -376,7 +377,7 @@ fn snapshot_roundtrip_preserves_recovery_and_rng_deterministically() {
 #[test]
 fn movement_and_attack_commands_do_not_receive_recovery_on_immediate_activation() {
     let (mut sim, city, _, plot) = fixture();
-    let ship = unit(&mut sim, OWNER, "quadrireme", plot, 40);
+    let ship = unit(&mut sim, OWNER, UnitKind::Quadrireme, plot, 40);
     let destination = sim
         .game
         .board
@@ -407,7 +408,7 @@ fn movement_and_attack_commands_do_not_receive_recovery_on_immediate_activation(
         .into_iter()
         .find(|p| *p != destination && sim.game.board.get(*p).unwrap().terrain == Terrain::Coast)
         .unwrap();
-    let target = unit(&mut sim, OTHER, "galley", target_plot, 100);
+    let target = unit(&mut sim, OTHER, UnitKind::Galley, target_plot, 100);
     sim.game.diplomacy.relation_mut(OWNER, OTHER).at_war = true;
     c6_sim::visibility::refresh_visibility(&sim.rules, &mut sim.game);
     sim.execute(

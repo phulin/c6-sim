@@ -6,6 +6,7 @@ mod support;
 
 use c6_sim::model::GovernmentKind;
 use c6_sim::model::{CivilizationKind, PlayerCivilization};
+use c6_sim::model::UnitKind;
 use c6_sim::{
     Simulator,
     air::{Aircraft, Base},
@@ -93,7 +94,7 @@ fn capture(sim: &mut Simulator, city: CityId) -> UnitId {
     site.hp = 1;
     let center = site.plot;
     let from = ring(sim, city, 1)[1];
-    let attacker = unit(sim, LIBERATOR.0, "warrior", from);
+    let attacker = unit(sim, LIBERATOR.0, UnitKind::Warrior, from);
     activate(sim, LIBERATOR);
     sim.execute(
         LIBERATOR,
@@ -129,8 +130,8 @@ fn placements(report: &Report) -> usize {
 fn lawful_civilian_escort_stays_and_parked_aircraft_follows_its_carrier() {
     let (mut sim, city) = fixture(PlayerKind::CityState);
     let inner = ring(&sim, city, 1);
-    let civilian = unit(&mut sim, LIBERATOR.0, "builder", inner[0]);
-    let anchor = unit(&mut sim, LIBERATOR.0, "archer", inner[0]);
+    let civilian = unit(&mut sim, LIBERATOR.0, UnitKind::Builder, inner[0]);
+    let anchor = unit(&mut sim, LIBERATOR.0, UnitKind::Archer, inner[0]);
     activate(&mut sim, LIBERATOR);
     sim.execute(
         LIBERATOR,
@@ -150,8 +151,13 @@ fn lawful_civilian_escort_stays_and_parked_aircraft_follows_its_carrier() {
     for plot in [carrier_from, carrier_to] {
         sim.game.board.get_mut(plot).unwrap().terrain = Terrain::Coast;
     }
-    let carrier = unit(&mut sim, LIBERATOR.0, "aircraft_carrier", carrier_from);
-    let plane = unit(&mut sim, LIBERATOR.0, "fighter", carrier_from);
+    let carrier = unit(
+        &mut sim,
+        LIBERATOR.0,
+        UnitKind::AircraftCarrier,
+        carrier_from,
+    );
+    let plane = unit(&mut sim, LIBERATOR.0, UnitKind::Fighter, carrier_from);
     sim.game.systems.air.aircraft.insert(
         plane,
         Aircraft {
@@ -178,7 +184,7 @@ fn lawful_civilian_escort_stays_and_parked_aircraft_follows_its_carrier() {
 fn major_city_liberation_does_not_require_first_ring_placement() {
     let (mut sim, city) = fixture(PlayerKind::Major);
     let first_ring = ring(&sim, city, 1)[0];
-    let military = unit(&mut sim, LIBERATOR.0, "archer", first_ring);
+    let military = unit(&mut sim, LIBERATOR.0, UnitKind::Archer, first_ring);
     let attacker = capture(&mut sim, city);
     let center = at(&sim, attacker);
 
@@ -229,7 +235,7 @@ fn final_city_fixture(era: Era) -> (Simulator, CityId) {
 #[test]
 fn final_military_capture_eliminates_city_state_before_disposition() {
     let (mut sim, city) = final_city_fixture(Era::Ancient);
-    let army = unit(&mut sim, FOUNDER.0, "warrior", PlotId(82));
+    let army = unit(&mut sim, FOUNDER.0, UnitKind::Warrior, PlotId(82));
     sim.game
         .players
         .get_mut(OCCUPIER)
@@ -253,7 +259,7 @@ fn final_military_capture_eliminates_city_state_before_disposition() {
         true,
     )
     .unwrap();
-    let trader = unit(&mut sim, OCCUPIER.0, "trader", PlotId(39));
+    let trader = unit(&mut sim, OCCUPIER.0, UnitKind::Trader, PlotId(39));
     activate(&mut sim, OCCUPIER);
     configuration_fixture::repair(&mut sim, OCCUPIER);
     sim.execute(
@@ -265,9 +271,9 @@ fn final_military_capture_eliminates_city_state_before_disposition() {
     )
     .unwrap();
     assert!(trade::unit_route(&sim.game, trader).is_some());
-    let settler = unit(&mut sim, FOUNDER.0, "settler", PlotId(81));
-    let scout = unit(&mut sim, FOUNDER.0, "scout", PlotId(83));
-    let builder = unit(&mut sim, FOUNDER.0, "builder", PlotId(98));
+    let settler = unit(&mut sim, FOUNDER.0, UnitKind::Settler, PlotId(81));
+    let scout = unit(&mut sim, FOUNDER.0, UnitKind::Scout, PlotId(83));
+    let builder = unit(&mut sim, FOUNDER.0, UnitKind::Builder, PlotId(98));
     diplomacy::enact_war_obligation(&mut sim.game, LIBERATOR, FOUNDER).unwrap();
     // The peaceful suzerain's quest remains active during the captor's war.
     sim.game
@@ -277,7 +283,7 @@ fn final_military_capture_eliminates_city_state_before_disposition() {
         .get_mut(&FOUNDER)
         .unwrap()
         .quests
-        .insert(OCCUPIER, Quest::TrainUnit("archer".into()));
+        .insert(OCCUPIER, Quest::TrainUnit(UnitKind::Archer));
     let war = Diplomacy::key(LIBERATOR, FOUNDER);
     assert!(sim.game.systems.diplomacy.wars.contains_key(&war));
     assert_eq!(diplomacy::suzerain(&sim.game, FOUNDER), Some(OCCUPIER));
@@ -369,7 +375,7 @@ fn original_capital_liberation_replaces_existing_assignments_when_city_state_liv
     // and its existing suzerain assignment intact.
     let (mut sim, original) = final_city_fixture(Era::Ancient);
     let other = support::city(&mut sim.game, FOUNDER.0, PlotId(160));
-    let settler = unit(&mut sim, FOUNDER.0, "settler", PlotId(81));
+    let settler = unit(&mut sim, FOUNDER.0, UnitKind::Settler, PlotId(81));
     diplomacy::enact_war_obligation(&mut sim.game, LIBERATOR, FOUNDER).unwrap();
     capture(&mut sim, other);
     let city_state = sim.game.players.get(FOUNDER).unwrap();

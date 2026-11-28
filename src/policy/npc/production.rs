@@ -1,4 +1,5 @@
 use super::NpcPolicy;
+use crate::model::UnitKind;
 use crate::{
     engine::Command, model::Production, player_view::PlayerView, standard_rules::definition_order,
 };
@@ -40,7 +41,9 @@ pub(crate) fn opening_unit_rating(item: &Production, known_warriors: u32) -> u32
     use crate::npc::opening_combat::{WARRIOR_PROFIT_Q8, slinger_profit_q8};
 
     match item {
-        Production::Unit(order) if order.as_str() == "slinger" => slinger_profit_q8(known_warriors),
+        Production::Unit(order) if order.kind == UnitKind::Slinger => {
+            slinger_profit_q8(known_warriors)
+        }
         _ => WARRIOR_PROFIT_Q8,
     }
 }
@@ -55,9 +58,11 @@ pub(crate) fn opening_score(
         Production::Building(kind) if *kind == crate::model::BuildingKind::Monument => {
             opening_monument_value(delay, speed_percent)
         }
-        Production::Unit(order) => match order.as_str() {
-            "scout" => Some(0),
-            "warrior" | "slinger" => Some(opening_value(delay, unit_value_q8, speed_percent)),
+        Production::Unit(order) => match order.kind {
+            UnitKind::Scout => Some(0),
+            UnitKind::Warrior | UnitKind::Slinger => {
+                Some(opening_value(delay, unit_value_q8, speed_percent))
+            }
             _ => None,
         },
         _ => None,
@@ -119,7 +124,7 @@ fn opening_priority(item: &Production) -> Option<(u8, usize)> {
         Production::Unit(order) => {
             let index = definition_order::UNITS
                 .iter()
-                .position(|&key| key == order.as_str())
+                .position(|&key| key == order.kind)
                 .unwrap_or(definition_order::UNITS.len());
             Some((1, index))
         }

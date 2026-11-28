@@ -2,6 +2,7 @@
 use c6_sim::model::CivilizationKind;
 use c6_sim::model::LeaderKind;
 use c6_sim::model::PlayerCivilization;
+use c6_sim::model::UnitKind;
 use c6_sim::{
     Command, MovementPoints as Mp, Simulator,
     content::stock_ruleset,
@@ -75,7 +76,7 @@ fn command() -> Command {
         target: Target::Plot(PlotId(0)),
     }))
 }
-fn grant(s: &mut Simulator, kind: &str, movement: i32) -> UnitId {
+fn grant(s: &mut Simulator, kind: UnitKind, movement: i32) -> UnitId {
     let rng = serde_json::to_string(&s.game.rng).unwrap();
     s.execute(A, command()).unwrap();
     assert_eq!(serde_json::to_string(&s.game.rng).unwrap(), rng);
@@ -96,25 +97,25 @@ fn installed_replacement_and_readiness_definitions_are_authoritative() {
     // Remove only the movement capability: no special-case Hanno immunity or key bonus.
     rules
         .units
-        .get_mut("viking_longship")
+        .get_mut(UnitKind::VikingLongship)
         .unwrap()
         .start_movement_bonus = None;
     let mut s = fixture(rules, true);
-    grant(&mut s, "viking_longship", 5);
+    grant(&mut s, UnitKind::VikingLongship, 5);
 
     let mut rules = stock_ruleset();
     // A custom roster can assign the unique to Rome instead; selector follows it.
     let unique = rules
         .unique_content
         .items
-        .get_mut("viking_longship")
+        .get_mut(UnitKind::VikingLongship)
         .unwrap();
     unique.leader = None;
     unique.civilization = Some(CivilizationKind::Rome);
     let mut roman = fixture(rules.clone(), false);
-    grant(&mut roman, "viking_longship", 6);
+    grant(&mut roman, UnitKind::VikingLongship, 6);
     let mut norwegian = fixture(rules, true);
-    grant(&mut norwegian, "galley", 5);
+    grant(&mut norwegian, UnitKind::Galley, 5);
 }
 #[test]
 fn era_progression_is_explicit_and_free_gifts_do_not_charge_resources_or_require_research() {
@@ -124,7 +125,7 @@ fn era_progression_is_explicit_and_free_gifts_do_not_charge_resources_or_require
     assert!(p.technologies.is_empty());
     assert!(p.resources.is_empty());
     let gold = p.gold.cents();
-    grant(&mut s, "ironclad", 7);
+    grant(&mut s, UnitKind::Ironclad, 7);
     let p = s.game.players.get(A).unwrap();
     assert!(p.technologies.is_empty());
     assert!(p.resources.is_empty());
@@ -133,11 +134,11 @@ fn era_progression_is_explicit_and_free_gifts_do_not_charge_resources_or_require
 #[test]
 fn custom_equal_era_selection_is_stable_and_unknown_fallback_is_rejected() {
     let mut rules = stock_ruleset();
-    let mut unit = rules.units["galley"].clone();
+    let mut unit = rules.units[UnitKind::Galley].clone();
     unit.movement = 7;
-    rules.units.insert("zz_custom_galley".into(), unit);
+    rules.units.insert(UnitKind::Trebuchet, unit);
     let mut s = fixture(rules.clone(), false);
-    grant(&mut s, "zz_custom_galley", 9);
+    grant(&mut s, UnitKind::Trebuchet, 9);
 
     // An era with no eligible candidate also rejects before retirement.
     for unit in rules.units.values_mut() {
@@ -152,9 +153,9 @@ fn custom_equal_era_selection_is_stable_and_unknown_fallback_is_rejected() {
 
     // All installed naval melee definitions are foreign uniques: no fabricated Galley.
     rules.units.retain(|key, unit| {
-        unit.class != c6_sim::rules::UnitClass::NavalMelee || key == "viking_longship"
+        unit.class != c6_sim::rules::UnitClass::NavalMelee || key == UnitKind::VikingLongship
     });
-    rules.units.get_mut("viking_longship").unwrap().era = Era::Ancient;
+    rules.units.get_mut(UnitKind::VikingLongship).unwrap().era = Era::Ancient;
     let mut s = fixture(rules, false);
     let before = s.snapshot_json().unwrap();
     assert!(s.execute(A, command()).is_err());

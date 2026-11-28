@@ -1,9 +1,11 @@
 //! Treasury bankruptcy exercised through real EndTurn settlement.
 use c6_sim::tactics::PromotionId;
+use c6_sim::model::UnitKind;
+use c6_sim::model::ResourceKind;
 use super::owner_activation::next_activation;
 use c6_sim::model::BuildingKind;
 use c6_sim::model::DistrictKind;
-use c6_sim::model::{ProjectKind, ResourceKind};
+use c6_sim::model::{ProjectKind};
 use c6_sim::religion::BeliefId;
 use c6_sim::research::{ResearchKey, membership::CivicId, membership::TechnologyId};
 use c6_sim::{
@@ -42,7 +44,7 @@ fn fixture() -> Simulator {
             .units
             .iter()
             .copied()
-            .find(|id| sim.game.units.get(*id).unwrap().kind == "settler")
+            .find(|id| sim.game.units.get(*id).unwrap().kind == UnitKind::Settler)
             .unwrap();
         sim.execute(
             owner,
@@ -57,7 +59,7 @@ fn fixture() -> Simulator {
             owner,
             Command::SetProduction {
                 city,
-                production: Production::Unit("scout".into()),
+                production: Production::Unit(UnitKind::Scout.into()),
             },
         )
         .unwrap();
@@ -73,10 +75,10 @@ fn fixture() -> Simulator {
     sim.game.active_player = OWNER;
     sim
 }
-fn add(sim: &mut Simulator, owner: PlayerId, kind: &str, plot: PlotId) -> UnitId {
+fn add(sim: &mut Simulator, owner: PlayerId, kind: UnitKind, plot: PlotId) -> UnitId {
     let id = sim.game.units.insert(Unit {
         owner,
-        kind: kind.into(),
+        kind,
         plot,
         hp: 100,
         attacks_remaining: 1,
@@ -106,7 +108,7 @@ fn income(sim: &Simulator) -> i32 {
 fn end(sim: &mut Simulator) {
     next_activation(sim, OWNER);
 }
-fn set_cost(sim: &mut Simulator, kind: &str, value: i32) {
+fn set_cost(sim: &mut Simulator, kind: UnitKind, value: i32) {
     Arc::make_mut(&mut sim.rules)
         .units
         .get_mut(kind)
@@ -118,8 +120,8 @@ fn set_cost(sim: &mut Simulator, kind: &str, value: i32) {
 fn ties_follow_recycled_owner_slots_and_ignore_stored_promotion_levels() {
     let mut sim = fixture();
     let plot = center(&sim);
-    let departed = add(&mut sim, OWNER, "scout", plot);
-    let surviving = add(&mut sim, OWNER, "scout", plot);
+    let departed = add(&mut sim, OWNER, UnitKind::Scout, plot);
+    let surviving = add(&mut sim, OWNER, UnitKind::Scout, plot);
     sim.game.units.remove(departed);
     sim.game
         .players
@@ -127,7 +129,7 @@ fn ties_follow_recycled_owner_slots_and_ignore_stored_promotion_levels() {
         .unwrap()
         .units
         .retain(|&id| id != departed);
-    let replacement = add(&mut sim, OWNER, "scout", plot);
+    let replacement = add(&mut sim, OWNER, UnitKind::Scout, plot);
     assert!(replacement > surviving);
     sim.game
         .systems
@@ -135,7 +137,7 @@ fn ties_follow_recycled_owner_slots_and_ignore_stored_promotion_levels() {
         .promotion_levels
         .insert(replacement, 5);
     let cost = income(&sim) + 1_000;
-    set_cost(&mut sim, "scout", cost);
+    set_cost(&mut sim, UnitKind::Scout, cost);
     sim.game.players.get_mut(OWNER).unwrap().gold.set_cents(0);
 
     end(&mut sim);
@@ -151,8 +153,8 @@ fn spy_disband_ranking_uses_acquired_promotions() {
     for acquired in [false, true] {
         let mut sim = fixture();
         let plot = center(&sim);
-        let spy = add(&mut sim, OWNER, "spy", plot);
-        let scout = add(&mut sim, OWNER, "scout", plot);
+        let spy = add(&mut sim, OWNER, UnitKind::Spy, plot);
+        let scout = add(&mut sim, OWNER, UnitKind::Scout, plot);
         sim.game.systems.espionage.spies.insert(
             spy,
             Spy {
@@ -170,8 +172,8 @@ fn spy_disband_ranking_uses_acquired_promotions() {
             },
         );
         let cost = income(&sim) + 900;
-        set_cost(&mut sim, "spy", cost);
-        set_cost(&mut sim, "scout", 100);
+        set_cost(&mut sim, UnitKind::Spy, cost);
+        set_cost(&mut sim, UnitKind::Scout, 100);
         sim.game.players.get_mut(OWNER).unwrap().gold.set_cents(0);
 
         end(&mut sim);
@@ -185,8 +187,8 @@ fn spy_disband_ranking_uses_acquired_promotions() {
 fn incoming_budget_counts_nuclear_maintenance_and_existing_debt() {
     let mut sim = fixture();
     let plot = center(&sim);
-    let unit = add(&mut sim, OWNER, "warrior", plot);
-    set_cost(&mut sim, "warrior", 100);
+    let unit = add(&mut sim, OWNER, UnitKind::Warrior, plot);
+    set_cost(&mut sim, UnitKind::Warrior, 100);
     sim.game
         .players
         .get_mut(OWNER)
@@ -226,11 +228,11 @@ fn incoming_budget_counts_nuclear_maintenance_and_existing_debt() {
 fn maintenance_uses_survivors_recovery_and_queries_are_pure() {
     let mut sim = fixture();
     let plot = center(&sim);
-    let first = add(&mut sim, OWNER, "warrior", plot);
-    let second = add(&mut sim, OWNER, "scout", plot);
+    let first = add(&mut sim, OWNER, UnitKind::Warrior, plot);
+    let second = add(&mut sim, OWNER, UnitKind::Scout, plot);
     let cost = income(&sim) + 1000;
-    set_cost(&mut sim, "warrior", cost);
-    set_cost(&mut sim, "scout", 0);
+    set_cost(&mut sim, UnitKind::Warrior, cost);
+    set_cost(&mut sim, UnitKind::Scout, 0);
     sim.game.units.get_mut(first).unwrap().hp = 20;
     sim.game.players.get_mut(OWNER).unwrap().gold.set_cents(0);
     end(&mut sim);
@@ -264,11 +266,11 @@ fn maintenance_uses_survivors_recovery_and_queries_are_pure() {
 fn stock_tax_normalizes_existing_debt_and_disbands_one_unit() {
     let mut sim = fixture();
     let plot = center(&sim);
-    let first = add(&mut sim, OWNER, "warrior", plot);
-    let second = add(&mut sim, OWNER, "scout", plot);
+    let first = add(&mut sim, OWNER, UnitKind::Warrior, plot);
+    let second = add(&mut sim, OWNER, UnitKind::Scout, plot);
     let cost = income(&sim) + 1_900;
-    set_cost(&mut sim, "warrior", cost);
-    set_cost(&mut sim, "scout", 100);
+    set_cost(&mut sim, UnitKind::Warrior, cost);
+    set_cost(&mut sim, UnitKind::Scout, 100);
     sim.game
         .players
         .get_mut(OWNER)
@@ -287,8 +289,8 @@ fn stock_tax_normalizes_existing_debt_and_disbands_one_unit() {
 fn funded_tax_clears_the_penalty_even_when_gold_stays_at_zero() {
     let mut sim = fixture();
     let plot = center(&sim);
-    let unit = add(&mut sim, OWNER, "warrior", plot);
-    set_cost(&mut sim, "warrior", 0);
+    let unit = add(&mut sim, OWNER, UnitKind::Warrior, plot);
+    set_cost(&mut sim, UnitKind::Warrior, 0);
     let debt = -income(&sim);
     sim.game
         .players
@@ -303,9 +305,9 @@ fn funded_tax_clears_the_penalty_even_when_gold_stays_at_zero() {
 
     let mut sim = fixture();
     let plot = center(&sim);
-    add(&mut sim, OWNER, "warrior", plot);
+    add(&mut sim, OWNER, UnitKind::Warrior, plot);
     let cost = income(&sim) + 1000;
-    set_cost(&mut sim, "warrior", cost);
+    set_cost(&mut sim, UnitKind::Warrior, cost);
     sim.game.players.get_mut(OWNER).unwrap().gold.set_cents(0);
     end(&mut sim);
     assert_eq!(c6_sim::bankruptcy::amenity_penalty(&sim.game, OWNER), 2);
@@ -421,7 +423,7 @@ fn underfunded_installment_credits_the_recipient_on_its_own_tax() {
 fn downstream_tithe_income_precedes_bankruptcy() {
     let mut sim = fixture();
     let plot = center(&sim);
-    let unit = add(&mut sim, OWNER, "warrior", plot);
+    let unit = add(&mut sim, OWNER, UnitKind::Warrior, plot);
     let city = city(&sim);
     let religion = sim.game.world.religions.insert(c6_sim::model::Religion {
         founder: OWNER,
@@ -434,7 +436,7 @@ fn downstream_tithe_income_precedes_bankruptcy() {
     city_state.religious_pressure.insert(religion, 2_000);
     c6_sim::religion::recompute_followers(city_state);
     let cost = income(&sim) + 1000;
-    set_cost(&mut sim, "warrior", cost);
+    set_cost(&mut sim, UnitKind::Warrior, cost);
     sim.game.players.get_mut(OWNER).unwrap().gold.set_cents(0);
     end(&mut sim);
     assert_eq!(sim.game.players.get(OWNER).unwrap().gold.cents(), 0);
@@ -449,9 +451,9 @@ fn completed_building_maintenance_begins_at_the_next_tax() {
         let city = city(&sim);
         let plot = center(&sim);
         let district = sim.game.board.get(plot).unwrap().district.unwrap();
-        let unit = add(&mut sim, OWNER, "warrior", plot);
+        let unit = add(&mut sim, OWNER, UnitKind::Warrior, plot);
         let upkeep = income(&sim) + 900;
-        set_cost(&mut sim, "warrior", upkeep);
+        set_cost(&mut sim, UnitKind::Warrior, upkeep);
         Arc::make_mut(&mut sim.rules)
             .buildings
             .get_mut(BuildingKind::Monument)
@@ -498,10 +500,10 @@ fn completed_building_maintenance_begins_at_the_next_tax() {
 fn forced_loss_handles_damaged_levied_carrier_cargo_and_escorts() {
     let mut sim = fixture();
     let plot = center(&sim);
-    let military = add(&mut sim, OWNER, "warrior", plot);
-    let builder = add(&mut sim, OWNER, "builder", plot);
-    let carrier = add(&mut sim, OWNER, "aircraft_carrier", plot);
-    let fighter = add(&mut sim, OWNER, "fighter", plot);
+    let military = add(&mut sim, OWNER, UnitKind::Warrior, plot);
+    let builder = add(&mut sim, OWNER, UnitKind::Builder, plot);
+    let carrier = add(&mut sim, OWNER, UnitKind::AircraftCarrier, plot);
+    let fighter = add(&mut sim, OWNER, UnitKind::Fighter, plot);
     let city_state = sim.game.players.insert(c6_sim::model::Player {
         kind: c6_sim::model::PlayerKind::CityState,
         alive: true,
@@ -549,10 +551,10 @@ fn forced_loss_handles_damaged_levied_carrier_cargo_and_escorts() {
         )),
     )
     .unwrap();
-    set_cost(&mut sim, "fighter", 0);
-    set_cost(&mut sim, "builder", 0);
-    set_cost(&mut sim, "warrior", 100);
-    for (kind, upkeep) in [("warrior", 1), ("fighter", 3)] {
+    set_cost(&mut sim, UnitKind::Fighter, 0);
+    set_cost(&mut sim, UnitKind::Builder, 0);
+    set_cost(&mut sim, UnitKind::Warrior, 100);
+    for (kind, upkeep) in [(UnitKind::Warrior, 1), (UnitKind::Fighter, 3)] {
         Arc::make_mut(&mut sim.rules)
             .units
             .get_mut(kind)
@@ -644,10 +646,10 @@ fn strategic_upkeep_counts_held_units_before_new_city_units() {
     let mut sim = fixture();
     let plot = center(&sim);
     let city = city(&sim);
-    let disbanded = add(&mut sim, OWNER, "warrior", plot);
+    let disbanded = add(&mut sim, OWNER, UnitKind::Warrior, plot);
     let cost = income(&sim) + 1_000;
-    set_cost(&mut sim, "warrior", cost);
-    for (kind, upkeep) in [("warrior", 2), ("scout", 3)] {
+    set_cost(&mut sim, UnitKind::Warrior, cost);
+    for (kind, upkeep) in [(UnitKind::Warrior, 2), (UnitKind::Scout, 3)] {
         Arc::make_mut(&mut sim.rules)
             .units
             .get_mut(kind)
@@ -658,7 +660,7 @@ fn strategic_upkeep_counts_held_units_before_new_city_units() {
             upkeep,
         });
     }
-    let order = Production::Unit("scout".into());
+    let order = Production::Unit(UnitKind::Scout.into());
     let production = query::production_cost_in_city(&sim.rules, &sim.game, city, &order).unwrap();
     c6_sim::production::add(&sim.rules, &mut sim.game, city, production).unwrap();
     let player = sim.game.players.get_mut(OWNER).unwrap();
@@ -672,7 +674,7 @@ fn strategic_upkeep_counts_held_units_before_new_city_units() {
     let &[trained] = player.units.as_slice() else {
         panic!("the City Center should deploy the Scout into the vacated space");
     };
-    assert_eq!(sim.game.units.get(trained).unwrap().kind, "scout");
+    assert_eq!(sim.game.units.get(trained).unwrap().kind, UnitKind::Scout);
     assert_eq!(player.resources[ResourceKind::Iron], 4);
     let fact = &sim.game.systems.unit_economy.upkeep[&OWNER][&ResourceKind::Iron];
     assert_eq!(fact.units, [disbanded].into());
@@ -707,11 +709,11 @@ fn strategic_upkeep_counts_held_units_before_new_city_units() {
 #[test]
 fn bankruptcy_defeats_a_major_on_its_last_unit_loss_before_founding() {
     for (destroyed_kind, survivor_kind) in [
-        ("archer", None),
-        ("archer", Some("warrior")),
-        ("settler", None),
-        ("settler", Some("warrior")),
-        ("settler", Some("settler")),
+        (UnitKind::Archer, None),
+        (UnitKind::Archer, Some(UnitKind::Warrior)),
+        (UnitKind::Settler, None),
+        (UnitKind::Settler, Some(UnitKind::Warrior)),
+        (UnitKind::Settler, Some(UnitKind::Settler)),
     ] {
         let remains_alive = survivor_kind.is_some();
         let rules = Arc::new(Ruleset::stock());
@@ -871,7 +873,7 @@ fn stock_barbarians_skip_gold_settlement_and_strategic_upkeep() {
     let home = open_plot(&sim);
     c6_sim::npc::place_camp(&mut sim.game, home).unwrap();
     sim.game.world.camps.get_mut(&home).unwrap().next_spawn_turn = u32::MAX;
-    let unit = add(&mut sim, owner, "spearman", home);
+    let unit = add(&mut sim, owner, UnitKind::Spearman, home);
     sim.game.systems.npc.units.insert(
         unit,
         c6_sim::npc::CampUnit {
@@ -879,10 +881,10 @@ fn stock_barbarians_skip_gold_settlement_and_strategic_upkeep() {
             role: c6_sim::npc::Role::Guardian,
         },
     );
-    set_cost(&mut sim, "spearman", 2000);
+    set_cost(&mut sim, UnitKind::Spearman, 2000);
     Arc::make_mut(&mut sim.rules)
         .units
-        .get_mut("spearman")
+        .get_mut(UnitKind::Spearman)
         .unwrap()
         .resource_cost = Some(c6_sim::unit_economy::UnitResourceCost {
         resource: ResourceKind::Iron,
@@ -899,7 +901,7 @@ fn stock_barbarians_skip_gold_settlement_and_strategic_upkeep() {
         rules: sim.rules.clone(),
         game: sim.game.clone(),
     };
-    set_cost(&mut control, "spearman", 0);
+    set_cost(&mut control, UnitKind::Spearman, 0);
     for _ in 1..=3 {
         sim.game.active_player = owner;
         let budget = sim.player_view().unwrap().diplomatic_terms_budget();
@@ -940,11 +942,11 @@ fn stock_free_cities_collect_income_pay_upkeep_and_clear_bankruptcy() {
     let owner = super::free_cities(&sim.game);
     let city = npc_city(&mut sim, owner);
     let plot = sim.game.cities.get(city).unwrap().plot;
-    let unit = add(&mut sim, owner, "archer", plot);
+    let unit = add(&mut sim, owner, UnitKind::Archer, plot);
     let unit_cost = 400;
     let district_cost = 200;
     let building_cost = 700;
-    set_cost(&mut sim, "archer", unit_cost);
+    set_cost(&mut sim, UnitKind::Archer, unit_cost);
     let rules = Arc::make_mut(&mut sim.rules);
     rules
         .districts
@@ -1025,8 +1027,8 @@ fn free_cities_settle_gold_debt_while_barbarians_are_exempt() {
         };
         let city = npc_city(&mut sim, owner);
         let plot = sim.game.cities.get(city).unwrap().plot;
-        add(&mut sim, owner, "archer", plot);
-        set_cost(&mut sim, "archer", 2000);
+        add(&mut sim, owner, UnitKind::Archer, plot);
+        set_cost(&mut sim, UnitKind::Archer, 2000);
         Arc::make_mut(&mut sim.rules)
             .buildings
             .get_mut(BuildingKind::Monument)
@@ -1061,8 +1063,8 @@ fn city_state_budget_still_charges_buildings_and_disbands_at_unfunded_threshold(
         let owner = npc_owner(&mut sim, c6_sim::model::PlayerKind::CityState);
         let city = npc_city(&mut sim, owner);
         let plot = sim.game.cities.get(city).unwrap().plot;
-        let unit = add(&mut sim, owner, "archer", plot);
-        set_cost(&mut sim, "archer", 400);
+        let unit = add(&mut sim, owner, UnitKind::Archer, plot);
+        set_cost(&mut sim, UnitKind::Archer, 400);
         assert_eq!(
             c6_sim::unit_economy::total_gold_maintenance(&sim.rules, &sim.game, owner),
             400
@@ -1099,16 +1101,16 @@ fn disbanding_a_nonsettler_rechecks_stock_city_state_defeat_after_city_loss() {
     let mut sim = fixture();
     let owner = npc_owner(&mut sim, c6_sim::model::PlayerKind::CityState);
     let plot = open_plot(&sim);
-    let unit = add(&mut sim, owner, "archer", plot);
-    let survivor = add(&mut sim, owner, "scout", plot);
+    let unit = add(&mut sim, owner, UnitKind::Archer, plot);
+    let survivor = add(&mut sim, owner, UnitKind::Scout, plot);
     sim.game
         .players
         .get_mut(owner)
         .unwrap()
         .free_city_slots
         .push(0);
-    set_cost(&mut sim, "archer", 1_000);
-    set_cost(&mut sim, "scout", 0);
+    set_cost(&mut sim, UnitKind::Archer, 1_000);
+    set_cost(&mut sim, UnitKind::Scout, 0);
 
     let rival = PlayerId(1);
     sim.game.active_player = rival;

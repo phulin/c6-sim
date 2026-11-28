@@ -1,4 +1,5 @@
 //! Military-only aftermath and peaceful negative controls for this simulator profile.
+use c6_sim::model::UnitKind;
 use c6_sim::model::BuildingKind;
 use c6_sim::model::CivilizationKind;
 use c6_sim::model::DistrictKind;
@@ -29,7 +30,7 @@ fn capture_for_disposition(sim: &mut Simulator, target: CityId) {
         .into_iter()
         .find(|p| sim.game.board.get(*p).unwrap().district.is_none())
         .unwrap();
-    let attacker = unit(sim, 0, "tank", from);
+    let attacker = unit(sim, 0, UnitKind::Tank, from);
     sim.execute(
         PlayerId(0),
         attack(attacker, AttackTarget::City(target), AttackMode::Melee),
@@ -265,7 +266,7 @@ fn actual_capture_all_era_matrix_inventory_clock_and_disposition() {
                         .into_iter()
                         .find(|p| s.game.board.get(*p).unwrap().district.is_none())
                         .unwrap();
-                    let a = unit(&mut s, 0, "tank", from);
+                    let a = unit(&mut s, 0, UnitKind::Tank, from);
                     let before_rng = s.game.rng.clone();
                     let mut expected = before_rng.clone();
                     expected.gameplay.below(12).unwrap();
@@ -401,7 +402,7 @@ fn liberation_adds_no_second_damage_and_raze_removes_real_site_state() {
             .into_iter()
             .find(|p| s.game.board.get(*p).unwrap().district.is_none())
             .unwrap();
-        let a = unit(&mut s, 0, "tank", from);
+        let a = unit(&mut s, 0, UnitKind::Tank, from);
         s.execute(
             PlayerId(0),
             attack(a, AttackTarget::City(c), AttackMode::Melee),
@@ -581,7 +582,7 @@ fn capture_created_oppidum_uses_old_parent_capacity_and_preserves_the_industrial
         PlotId(72),
         true,
     );
-    let guard = unit(&mut s, 1, "warrior", PlotId(72));
+    let guard = unit(&mut s, 1, UnitKind::Warrior, PlotId(72));
     assert!(
         s.game
             .districts
@@ -598,7 +599,7 @@ fn capture_created_oppidum_uses_old_parent_capacity_and_preserves_the_industrial
         .into_iter()
         .find(|p| s.game.board.get(*p).unwrap().district.is_none())
         .unwrap();
-    let a = unit(&mut s, 0, "tank", from);
+    let a = unit(&mut s, 0, UnitKind::Tank, from);
     s.game.cities.get_mut(c).unwrap().hp = 1;
     s.execute(
         PlayerId(0),

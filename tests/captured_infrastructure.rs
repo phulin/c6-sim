@@ -190,7 +190,7 @@ fn foreign_unique_to_different_unique_removes_site_and_old_production() {
         Production::Repair(RepairTarget::District(d)),
         41,
     );
-    bank(&mut g, city, Production::Unit("warrior".into()), 31);
+    bank(&mut g, city, Production::Unit(UnitKind::Warrior.into()), 31);
     g.systems.environment.reactor_age.insert(d, 4);
     engine::transfer_city(&r, &mut g, city, NEW).unwrap();
     assert!(!g.districts.contains(d));
@@ -303,7 +303,7 @@ fn actual_combat_keep_and_liberation_normalize_each_owner_without_completion_rew
             .unwrap();
         let attacker = g.units.insert(Unit {
             owner: NEW,
-            kind: "warrior".into(),
+            kind: UnitKind::Warrior,
             plot: from,
             hp: 100,
             movement: c6_sim::MovementPoints::from_whole(4),
@@ -573,7 +573,7 @@ fn resolving_raze_removes_only_stock_improvements_assigned_to_the_destroyed_city
         game.cities.get_mut(city).unwrap().hp = 1;
         let attacker = game.units.insert(Unit {
             owner: NEW,
-            kind: "warrior".into(),
+            kind: UnitKind::Warrior,
             plot: from,
             hp: 100,
             movement: c6_sim::MovementPoints::from_whole(4),
@@ -751,7 +751,7 @@ fn stock_combat_recreates_owned_improvements_before_restoring_damage() {
     game.cities.get_mut(city).unwrap().hp = 1;
     let attacker = game.units.insert(Unit {
         owner: NEW,
-        kind: "warrior".into(),
+        kind: UnitKind::Warrior,
         plot: PlotId(64),
         hp: 100,
         movement: c6_sim::MovementPoints::from_whole(4),

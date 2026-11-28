@@ -1,5 +1,6 @@
 //! External choices derived exclusively from the observer's immutable knowledge.
 use super::*;
+use crate::model::UnitKind;
 use crate::{
     action_space::{ActionFamily, Availability, Family},
     engine::Obligation,
@@ -160,7 +161,7 @@ impl<'a> Borrowed<'a> {
         self.game
             .units
             .get(id)
-            .filter(|unit| unit.owner == self.actor && unit.kind == "spy")
+            .filter(|unit| unit.owner == self.actor && unit.kind == UnitKind::Spy)
     }
 
     fn own_agent(&self, id: UnitId) -> Option<&'a Spy> {

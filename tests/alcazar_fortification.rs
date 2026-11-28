@@ -46,10 +46,10 @@ fn fixture() -> (Ruleset, Game) {
     game.diplomacy.relation_mut(PlayerId(0), PlayerId(1)).at_war = true;
     (rules, game)
 }
-fn unit(game: &mut Game, owner: PlayerId, kind: &str, plot: PlotId) -> UnitId {
+fn unit(game: &mut Game, owner: PlayerId, kind: UnitKind, plot: PlotId) -> UnitId {
     let id = game.units.insert(Unit {
         owner,
-        kind: kind.into(),
+        kind,
         plot,
         hp: 100,
         movement: c6_sim::MovementPoints::from_whole(4),
@@ -108,7 +108,7 @@ fn checked_stock_move_stores_destination_fortification_even_for_civilians() {
             rules: rules.clone(),
             game: game.clone(),
         };
-        let id = unit(&mut sim.game, PlayerId(0), "builder", from);
+        let id = unit(&mut sim.game, PlayerId(0), UnitKind::Builder, from);
         let state = sim.game.units.get_mut(id).unwrap();
         state.fortified_turns = 1;
         sim.game.board.get_mut(to).unwrap().improvement = Some(Improvement { kind, pillaged });
@@ -136,9 +136,9 @@ fn checked_stock_melee_grants_fortification_only_on_entry_to_an_intact_fort() {
             rules: rules.clone(),
             game: game.clone(),
         };
-        let attacker = unit(&mut sim.game, actor, "warrior", from);
-        let escort = unit(&mut sim.game, actor, "builder", from);
-        let defender = unit(&mut sim.game, PlayerId(1), "warrior", to);
+        let attacker = unit(&mut sim.game, actor, UnitKind::Warrior, from);
+        let escort = unit(&mut sim.game, actor, UnitKind::Builder, from);
+        let defender = unit(&mut sim.game, PlayerId(1), UnitKind::Warrior, to);
         improvement(&mut sim.game, from, ImprovementKind::Fort);
         sim.game.board.get_mut(to).unwrap().improvement = Some(Improvement {
             kind: ImprovementKind::Fort,
@@ -178,7 +178,7 @@ fn checked_stock_melee_grants_fortification_only_on_entry_to_an_intact_fort() {
     }
 
     let mut sim = Simulator { rules, game };
-    let rider = unit(&mut sim.game, actor, "horseman", from);
+    let rider = unit(&mut sim.game, actor, UnitKind::Horseman, from);
     improvement(&mut sim.game, to, ImprovementKind::Alcazar);
     sim.game.board.get_mut(to).unwrap().owner = Some(PlayerId(1));
     sim.execute(actor, Command::MoveUnit { unit: rider, to })
@@ -252,7 +252,7 @@ fn checked_stock_move_grants_fortification_on_the_wonder_tile() {
         if pillaged_wonder {
             sim.game.world.pillaged_wonders.insert(kind);
         }
-        let id = unit(&mut sim.game, actor, "warrior", from);
+        let id = unit(&mut sim.game, actor, UnitKind::Warrior, from);
 
         sim.execute(actor, Command::MoveUnit { unit: id, to })
             .unwrap();
@@ -271,8 +271,8 @@ fn checked_stock_move_grants_fortification_on_the_wonder_tile() {
 #[test]
 fn checked_stock_build_grants_fortification_to_all_units_on_the_plot() {
     for (kind, worker_kind) in [
-        (ImprovementKind::Alcazar, "builder"),
-        (ImprovementKind::Fort, "military_engineer"),
+        (ImprovementKind::Alcazar, UnitKind::Builder),
+        (ImprovementKind::Fort, UnitKind::MilitaryEngineer),
     ] {
         let (rules, mut game) = fixture();
         let actor = PlayerId(0);
@@ -288,9 +288,9 @@ fn checked_stock_build_grants_fortification_to_all_units_on_the_plot() {
             .technologies
             .insert(TechnologyId::SiegeTactics);
         let worker = unit(&mut game, actor, worker_kind, plot);
-        let warrior = unit(&mut game, actor, "warrior", plot);
-        let visitor = unit(&mut game, PlayerId(1), "apostle", plot);
-        let neighbor = unit(&mut game, actor, "scout", away);
+        let warrior = unit(&mut game, actor, UnitKind::Warrior, plot);
+        let visitor = unit(&mut game, PlayerId(1), UnitKind::Apostle, plot);
+        let neighbor = unit(&mut game, actor, UnitKind::Scout, away);
         game.units.get_mut(warrior).unwrap().fortified_turns = 1;
         game.units.get_mut(neighbor).unwrap().fortified_turns = 1;
         let mut sim = Simulator {
@@ -338,9 +338,9 @@ fn legacy_stock_snapshots_restore_formerly_derived_fortification_once() {
         .as_mut()
         .unwrap()
         .pillaged = true;
-    let intact_unit = unit(&mut game, actor, "warrior", intact);
-    let pillaged_unit = unit(&mut game, actor, "warrior", pillaged);
-    let partial_unit = unit(&mut game, actor, "warrior", partial);
+    let intact_unit = unit(&mut game, actor, UnitKind::Warrior, intact);
+    let pillaged_unit = unit(&mut game, actor, UnitKind::Warrior, pillaged);
+    let partial_unit = unit(&mut game, actor, UnitKind::Warrior, partial);
     game.units.get_mut(partial_unit).unwrap().fortified_turns = 1;
     let mut legacy = rules.clone();
     for wonder in [WonderKind::Alhambra, WonderKind::MontStMichel] {
@@ -398,8 +398,8 @@ fn charge_uses_stored_stock_fortification_in_attacking_context() {
     let (rules, mut game) = fixture();
     let from = PlotId(0);
     let to = game.board.neighbors(from)[0];
-    let attacker = unit(&mut game, PlayerId(0), "heavy_chariot", from);
-    let defender = unit(&mut game, PlayerId(1), "warrior", to);
+    let attacker = unit(&mut game, PlayerId(0), UnitKind::HeavyChariot, from);
+    let defender = unit(&mut game, PlayerId(1), UnitKind::Warrior, to);
     game.units
         .get_mut(attacker)
         .unwrap()
@@ -440,8 +440,8 @@ fn stored_fortification_and_improvement_terrain_defense_are_independent() {
     let (rules, mut game) = fixture();
     let plot = PlotId(0);
     game.board.get_mut(plot).unwrap().owner = Some(PlayerId(0));
-    let id = unit(&mut game, PlayerId(0), "warrior", plot);
-    let builder = unit(&mut game, PlayerId(0), "builder", plot);
+    let id = unit(&mut game, PlayerId(0), UnitKind::Warrior, plot);
+    let builder = unit(&mut game, PlayerId(0), UnitKind::Builder, plot);
     improvement(&mut game, plot, ImprovementKind::Alcazar);
     for turns in [0, 1, 2] {
         let u = game.units.get_mut(id).unwrap();
@@ -477,8 +477,8 @@ fn stored_fortification_and_improvement_terrain_defense_are_independent() {
 #[test]
 fn stock_fortifications_read_the_units_stored_fortification() {
     let (rules, mut game) = fixture();
-    let id = unit(&mut game, PlayerId(0), "builder", PlotId(0));
-    assert!(!rules.units["builder"].can_fortify);
+    let id = unit(&mut game, PlayerId(0), UnitKind::Builder, PlotId(0));
+    assert!(!rules.units[UnitKind::Builder].can_fortify);
     for kind in [
         ImprovementKind::Fort,
         ImprovementKind::RomanFort,
@@ -508,14 +508,14 @@ fn religious_combat_uses_stored_fortification() {
         name: "Second".into(),
         ..Default::default()
     });
-    let attacker = unit(&mut game, PlayerId(0), "apostle", PlotId(10));
-    let defender = unit(&mut game, PlayerId(1), "apostle", PlotId(11));
+    let attacker = unit(&mut game, PlayerId(0), UnitKind::Apostle, PlotId(10));
+    let defender = unit(&mut game, PlayerId(1), UnitKind::Apostle, PlotId(11));
     for (id, faith) in [(attacker, first), (defender, second)] {
         let u = game.units.get_mut(id).unwrap();
         u.religion = Some(faith);
         u.religious_strength = 110;
     }
-    assert!(!rules.units["apostle"].can_fortify);
+    assert!(!rules.units[UnitKind::Apostle].can_fortify);
     let mut alcazar = game.clone();
     improvement(&mut alcazar, PlotId(11), ImprovementKind::Alcazar);
     alcazar.units.get_mut(defender).unwrap().fortified_turns = 2;

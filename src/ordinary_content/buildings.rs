@@ -332,7 +332,7 @@ pub(crate) fn install_building_effects(rules: &mut Ruleset) {
         install_training(key, conditions, percent);
     }
     // Ranger and Warak’aq have the Recon promotion class and qualify for ranged instruction.
-    for kind in ["ranger", "warakaq"] {
+    for kind in [UnitKind::Ranger, UnitKind::Warakaq] {
         if !rules.units.contains_key(kind) {
             continue;
         }
@@ -346,7 +346,7 @@ pub(crate) fn install_building_effects(rules: &mut Ruleset) {
                 vec![
                     RecipientCondition::UnitDomain(Domain::Land),
                     RecipientCondition::UnitClass(UnitClass::Recon),
-                    RecipientCondition::UnitKind(kind.into()),
+                    RecipientCondition::UnitKind(kind),
                 ],
                 25,
             );
@@ -829,7 +829,7 @@ mod tests {
     fn training_installation_references_only_installed_unit_definitions() {
         let mut rules = Ruleset {
             buildings: [(BuildingKind::Barracks, BuildingDef::default())].into(),
-            units: [("ranger".into(), UnitDef::default())].into(),
+            units: [(UnitKind::Ranger.into(), UnitDef::default())].into(),
             ..Ruleset::default()
         };
         install_building_effects(&mut rules);

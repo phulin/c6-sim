@@ -1,6 +1,7 @@
 use c6_sim::tactics::PromotionId;
 use c6_sim::diplomacy::GovernorKind;
 use c6_sim::model::CivilizationKind;
+use c6_sim::model::UnitKind;
 use c6_sim::model::DistrictKind;
 use c6_sim::model::PolicyKind;
 use c6_sim::model::LeaderKind;
@@ -64,7 +65,7 @@ fn fixture() -> (Simulator, PlayerId, PlayerId, PlayerId, UnitId) {
         .units
         .iter()
         .copied()
-        .find(|id| sim.game.units.get(*id).unwrap().kind == "warrior")
+        .find(|id| sim.game.units.get(*id).unwrap().kind == UnitKind::Warrior)
         .unwrap();
     let p = sim.game.players.get_mut(actor).unwrap();
     p.met.extend([peer, cs]);
@@ -141,7 +142,10 @@ fn alliance_upgrade_and_snapshot_use_active_timer_not_relationship_marker() {
     let mut restored = Simulator::from_snapshot_json(sim.rules.clone(), &snapshot).unwrap();
     assert!(offered(&restored, a, u));
     let upgraded = upgrade_replacement::upgrade(&mut restored, a, u);
-    assert_eq!(restored.game.units.get(upgraded).unwrap().kind, "swordsman");
+    assert_eq!(
+        restored.game.units.get(upgraded).unwrap().kind,
+        UnitKind::Swordsman
+    );
     sim.game
         .systems
         .diplomacy
@@ -285,7 +289,7 @@ fn recover_next_activation(sim: &mut Simulator, actor: PlayerId, cs: PlayerId) {
             cs,
             Command::SetProduction {
                 city,
-                production: c6_sim::model::Production::Unit("scout".into()),
+                production: c6_sim::model::Production::Unit(UnitKind::Scout.into()),
             },
         )
         .unwrap();
@@ -304,7 +308,7 @@ fn recover_next_activation(sim: &mut Simulator, actor: PlayerId, cs: PlayerId) {
 fn prepare_naval_recovery(
     sim: &mut Simulator,
     unit: UnitId,
-    kind: &str,
+    kind: UnitKind,
     terrain: Terrain,
     peer: PlayerId,
     territory: Territory,
@@ -339,8 +343,8 @@ fn prepare_naval_recovery(
 #[test]
 fn naval_territorial_promotions_grant_ordinary_recovery_in_neutral_and_foreign_waters() {
     for (unit, promotion) in [
-        ("galley", PromotionId::AuxiliaryShips),
-        ("quadrireme", PromotionId::SupplyFleet),
+        (UnitKind::Galley, PromotionId::AuxiliaryShips),
+        (UnitKind::Quadrireme, PromotionId::SupplyFleet),
     ] {
         for (territory, expected) in [
             (Territory::Home, 60),
@@ -373,16 +377,16 @@ fn knarr_grants_neutral_recovery_to_naval_melee_and_stacks_with_auxiliary_ships(
     use Territory::{Home, Hostile, Neutral, Rival};
 
     for (kind, terrain, territory, auxiliary_ships, expected) in [
-        ("viking_longship", Coast, Neutral, false, 50),
-        ("viking_longship", Ocean, Neutral, false, 50),
-        ("viking_longship", Coast, Neutral, true, 60),
-        ("viking_longship", Ocean, Neutral, true, 60),
-        ("viking_longship", Coast, Home, true, 60),
-        ("viking_longship", Coast, Rival, false, 40),
-        ("viking_longship", Coast, Hostile, false, 40),
-        ("viking_longship", Coast, Hostile, true, 45),
-        ("quadrireme", Coast, Neutral, false, 40),
-        ("warrior", Coast, Neutral, false, 40),
+        (UnitKind::VikingLongship, Coast, Neutral, false, 50),
+        (UnitKind::VikingLongship, Ocean, Neutral, false, 50),
+        (UnitKind::VikingLongship, Coast, Neutral, true, 60),
+        (UnitKind::VikingLongship, Ocean, Neutral, true, 60),
+        (UnitKind::VikingLongship, Coast, Home, true, 60),
+        (UnitKind::VikingLongship, Coast, Rival, false, 40),
+        (UnitKind::VikingLongship, Coast, Hostile, false, 40),
+        (UnitKind::VikingLongship, Coast, Hostile, true, 45),
+        (UnitKind::Quadrireme, Coast, Neutral, false, 40),
+        (UnitKind::Warrior, Coast, Neutral, false, 40),
     ] {
         let (mut sim, a, b, cs, u) = fixture();
         let player = sim.game.players.get_mut(a).unwrap();
@@ -393,7 +397,7 @@ fn knarr_grants_neutral_recovery_to_naval_melee_and_stacks_with_auxiliary_ships(
         }
         prepare_naval_recovery(&mut sim, u, kind, terrain, b, territory);
         let unit = sim.game.units.get_mut(u).unwrap();
-        unit.embarked = kind == "warrior";
+        unit.embarked = kind == UnitKind::Warrior;
         if auxiliary_ships {
             unit.promotions.insert_id(PromotionId::AuxiliaryShips);
         }
@@ -432,7 +436,7 @@ fn territorial_recovery_and_healing_after_attacking_require_separate_permissions
         prepare_naval_recovery(
             &mut sim,
             u,
-            "aircraft_carrier",
+            UnitKind::AircraftCarrier,
             Terrain::Coast,
             b,
             Territory::Hostile,
@@ -460,9 +464,10 @@ fn ordinary_naval_recovery_accepts_allied_and_suzerain_water_not_open_borders() 
             let plot = sim.game.units.get(u).unwrap().plot;
             sim.game.board.get_mut(plot).unwrap().terrain = c6_sim::model::Terrain::Coast;
             let unit = sim.game.units.get_mut(u).unwrap();
-            unit.kind = "galley".into();
+            unit.kind = UnitKind::Galley;
             unit.hp = 40;
-            unit.movement = c6_sim::MovementPoints::from_whole(sim.rules.units["galley"].movement);
+            unit.movement =
+                c6_sim::MovementPoints::from_whole(sim.rules.units[UnitKind::Galley].movement);
             sim.game.diplomacy.relation_mut(a, owner).open_borders = true;
             if friendly {
                 if owner_cs {
@@ -565,7 +570,7 @@ fn alliance_expiry_removes_naval_healing_after_the_closing_round() {
     sim.game.board.get_mut(plot).unwrap().terrain = c6_sim::model::Terrain::Coast;
     {
         let unit = sim.game.units.get_mut(u).unwrap();
-        unit.kind = "galley".into();
+        unit.kind = UnitKind::Galley;
         unit.hp = 40;
     }
     let movement = c6_sim::query::unit_stats(&sim.rules, &sim.game, u)

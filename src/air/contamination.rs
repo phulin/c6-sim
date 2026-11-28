@@ -38,7 +38,7 @@ fn stock_unit<'a>(rules: &Ruleset, facts: Facts<'a>, id: UnitId) -> Result<&'a U
     {
         return Err("Clear Contamination requires a unit with a Build Charge");
     }
-    if rules.units.get_kind(&unit.kind).is_none() {
+    if rules.units.get(unit.kind).is_none() {
         return Err("Clear Contamination requires a known unit type");
     }
     if unit.movement.is_empty() {

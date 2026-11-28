@@ -14,7 +14,7 @@ use crate::research::membership::TechnologyId;
 use crate::rules::Domain;
 use std::sync::LazyLock;
 
-pub(crate) const AUTOMATON_WARFARE_REWARD: &str = "giant_death_robot";
+pub(crate) const AUTOMATON_WARFARE_REWARD: UnitKind = UnitKind::GiantDeathRobot;
 
 const GOLDEN_DISTRICT_YIELDS: [(Dedication, DistrictYieldModifier); 3] = [
     (
@@ -286,7 +286,7 @@ pub enum HistoricMoment {
         era: Era,
     },
     UniqueUnit {
-        key: String,
+        key: UnitKind,
     },
     UniqueInfrastructure {
         key: InfrastructureKind,
@@ -473,7 +473,7 @@ impl HistoricMoment {
             TechnologyEra { era } => (format!("technology-era:{era:?}"), 1, None, 0),
             CivicEra { era } => (format!("civic-era:{era:?}"), 1, None, 0),
             Wonder { key, .. } => return (MilestoneKey::wonder(*key), 3, None, 0),
-            UniqueUnit { key } => (format!("unique-unit:{key}"), 4, None, 0),
+            UniqueUnit { key } => return (MilestoneKey::unique_unit(*key), 4, None, 0),
             UniqueInfrastructure { key } => return (MilestoneKey::unique(key.clone()), 4, None, 0),
             ReligionFounded => ("religion-founded".into(), 2, None, 0),
             ReligionCompleted => ("religion-completed".into(), 3, None, 0),
@@ -911,7 +911,7 @@ pub fn dedication_chosen(
             .pending_unit_rewards
             .entry(actor)
             .or_default()
-            .push(AUTOMATON_WARFARE_REWARD.into());
+            .push(AUTOMATON_WARFARE_REWARD);
     }
 }
 
@@ -1060,15 +1060,10 @@ pub fn on_event(rules: &Ruleset, game: &mut Game, event: &crate::engine::GameEve
         } => match item {
             Production::Repair(_) => (),
             Production::Unit(key) => {
-                if rules.unique_content.items.contains_key(key.as_str()) {
-                    moments.push((
-                        *actor,
-                        HistoricMoment::UniqueUnit {
-                            key: key.as_str().to_owned(),
-                        },
-                    ));
+                if rules.unique_content.items.contains_key(key.kind) {
+                    moments.push((*actor, HistoricMoment::UniqueUnit { key: key.kind }));
                 }
-                if let Some(d) = rules.units.get(key.as_str()) {
+                if let Some(d) = rules.units.get(key.kind) {
                     if d.domain == crate::rules::Domain::Sea {
                         moments.push((
                             *actor,
@@ -1193,17 +1188,17 @@ pub fn on_event(rules: &Ruleset, game: &mut Game, event: &crate::engine::GameEve
             game.systems.environment.next_moment_event = action.saturating_add(1);
             let naval = rules
                 .units
-                .get(victim_kind)
+                .get(*victim_kind)
                 .is_some_and(|d| d.domain == crate::rules::Domain::Sea);
             let barbarian = game
                 .players
                 .get(*victim_owner)
                 .is_some_and(|p| p.kind == PlayerKind::Barbarian);
-            let giant_robot = killer.as_ref().map(|k| k.kind.as_str()).or_else(|| {
-                attacker
-                    .and_then(|id| game.units.get(id))
-                    .map(|u| u.kind.as_str())
-            }) == Some("giant_death_robot");
+            let giant_robot = killer
+                .as_ref()
+                .map(|k| k.kind)
+                .or_else(|| attacker.and_then(|id| game.units.get(id)).map(|u| u.kind))
+                == Some(UnitKind::GiantDeathRobot);
             moments.push((
                 *actor,
                 HistoricMoment::UnitKilled {
@@ -1408,7 +1403,7 @@ pub(crate) fn naval_movement_bonus_for(
         u.embarked
             || rules
                 .units
-                .get(u.kind.as_str())
+                .get(u.kind)
                 .is_some_and(|d| d.domain == crate::rules::Domain::Sea),
     )
 }
@@ -1502,7 +1497,10 @@ pub(super) fn building_era(rules: &Ruleset, key: BuildingKind) -> Era {
         .map_or(Era::Ancient, |d| d.era)
 }
 
-fn unit_reward_definition<'r>(rules: &'r Ruleset, kind: &str) -> Option<&'r crate::rules::UnitDef> {
+fn unit_reward_definition<'r>(
+    rules: &'r Ruleset,
+    kind: UnitKind,
+) -> Option<&'r crate::rules::UnitDef> {
     if kind != AUTOMATON_WARFARE_REWARD {
         return None;
     }
@@ -1521,9 +1519,10 @@ fn reward_plot_available(rules: &Ruleset, game: &Game, actor: PlayerId, plot: Pl
     game.board
         .get(plot)
         .is_some_and(|tile| reward_terrain_allows(actor, tile))
-        && !game.units.iter().any(|(_, u)| {
-            u.plot == plot && reward_occupant_blocks(rules, actor, u.owner, u.kind.as_str())
-        })
+        && !game
+            .units
+            .iter()
+            .any(|(_, u)| u.plot == plot && reward_occupant_blocks(rules, actor, u.owner, u.kind))
 }
 
 pub(crate) fn reward_terrain_allows(actor: PlayerId, tile: &Plot) -> bool {
@@ -1534,7 +1533,7 @@ pub(crate) fn reward_occupant_blocks(
     rules: &Ruleset,
     actor: PlayerId,
     owner: PlayerId,
-    kind: &str,
+    kind: UnitKind,
 ) -> bool {
     use crate::rules::UnitClass::{Civilian, Religious, Support};
 
@@ -1576,7 +1575,7 @@ impl<'a> UnitRewardOptions<'a> {
         published_sightings: bool,
     ) -> Option<Self> {
         let rewards = game.systems.environment.pending_unit_rewards.get(&actor)?;
-        if !rewards.iter().any(|kind| kind == AUTOMATON_WARFARE_REWARD) {
+        if !rewards.iter().any(|kind| *kind == AUTOMATON_WARFARE_REWARD) {
             return None;
         }
         unit_reward_definition(rules, AUTOMATON_WARFARE_REWARD)?;
@@ -1592,7 +1591,7 @@ impl<'a> UnitRewardOptions<'a> {
         })
     }
 
-    pub(crate) fn allows(&self, kind: &str, plot: PlotId) -> bool {
+    pub(crate) fn allows(&self, kind: UnitKind, plot: PlotId) -> bool {
         let mut neighbors = [PlotId(0); 6];
         kind == AUTOMATON_WARFARE_REWARD
             && (plot == self.capital
@@ -1617,7 +1616,7 @@ impl<'a> UnitRewardOptions<'a> {
                 )
                 .filter(|&plot| self.disclosed_plot_available(plot))
                 .map(|plot| Command::ClaimUnitReward {
-                    kind: AUTOMATON_WARFARE_REWARD.into(),
+                    kind: AUTOMATON_WARFARE_REWARD,
                     plot,
                 })
                 .collect(),
@@ -1633,12 +1632,7 @@ impl<'a> UnitRewardOptions<'a> {
                 self.game.units.get(id).is_some_and(|unit| {
                     unit.owner == self.actor
                         && unit.plot == plot
-                        && reward_occupant_blocks(
-                            self.rules,
-                            self.actor,
-                            unit.owner,
-                            unit.kind.as_str(),
-                        )
+                        && reward_occupant_blocks(self.rules, self.actor, unit.owner, unit.kind)
                 })
             })
             && !self.known_foreign_occupant(plot)
@@ -1657,7 +1651,12 @@ impl<'a> UnitRewardOptions<'a> {
     }
 }
 
-pub fn unit_reward_plots(rules: &Ruleset, game: &Game, actor: PlayerId, kind: &str) -> Vec<PlotId> {
+pub fn unit_reward_plots(
+    rules: &Ruleset,
+    game: &Game,
+    actor: PlayerId,
+    kind: UnitKind,
+) -> Vec<PlotId> {
     if unit_reward_definition(rules, kind).is_none() {
         return vec![];
     }
@@ -1687,7 +1686,7 @@ impl<'r> UnitRewardClaim<'r> {
         rules: &'r Ruleset,
         game: &Game,
         actor: PlayerId,
-        kind: &str,
+        kind: UnitKind,
         plot: PlotId,
     ) -> Result<Self, String> {
         let index = game
@@ -1695,7 +1694,7 @@ impl<'r> UnitRewardClaim<'r> {
             .environment
             .pending_unit_rewards
             .get(&actor)
-            .and_then(|rewards| rewards.iter().position(|reward| reward == kind))
+            .and_then(|rewards| rewards.iter().position(|reward| *reward == kind))
             .ok_or("unit reward is not pending")?;
         let definition =
             unit_reward_definition(rules, kind).ok_or("reward placement is not available")?;
@@ -1730,7 +1729,7 @@ impl<'r> UnitRewardClaim<'r> {
             game,
             Unit {
                 owner: actor,
-                kind: kind.into(),
+                kind,
                 plot: self.plot,
                 hp: 100,
                 movement: crate::MovementPoints::from_whole(self.definition.movement),

@@ -1,4 +1,5 @@
 use c6_sim::model::CivilizationKind;
+use c6_sim::model::UnitKind;
 use c6_sim::model::ImprovementKind;
 use c6_sim::model::PlayerCivilization;
 use c6_sim::model::ResourceKind;
@@ -75,7 +76,7 @@ fn fixture_with_rules(rules: c6_sim::rules::Ruleset, hill: Option<PlotId>) -> (S
     }
     let unit = game.units.insert(Unit {
         owner: ACTOR,
-        kind: "settler".into(),
+        kind: UnitKind::Settler,
         plot: SITE,
         hp: 100,
         movement: MovementPoints::from_whole(2),
@@ -133,10 +134,10 @@ fn reject_atomic(sim: &mut Simulator, unit: UnitId) {
 
 fn authored_trader_fixture() -> (Simulator, UnitId) {
     let mut rules = stock_ruleset();
-    rules.units.get_mut("trader").unwrap().can_found = true;
+    rules.units.get_mut(UnitKind::Trader).unwrap().can_found = true;
     let (mut sim, unit) = fixture_with_rules(rules, None);
     let trader = sim.game.units.get_mut(unit).unwrap();
-    trader.kind = "trader".into();
+    trader.kind = UnitKind::Trader;
     trader.movement = MovementPoints::from_quarters(1);
     (sim, unit)
 }
@@ -266,10 +267,10 @@ fn claim_for_donor(sim: &mut Simulator, donor: CityId, plot: PlotId) {
         .insert(plot);
 }
 
-fn place_unit(sim: &mut Simulator, owner: PlayerId, kind: &str, plot: PlotId) -> UnitId {
+fn place_unit(sim: &mut Simulator, owner: PlayerId, kind: UnitKind, plot: PlotId) -> UnitId {
     let unit = sim.game.units.insert(Unit {
         owner,
-        kind: kind.into(),
+        kind,
         plot,
         hp: 100,
         movement: MovementPoints::from_whole(2),
@@ -299,7 +300,7 @@ fn stock_founding_displaces_center_units_to_first_revealed_legal_landing() {
     let second = at(7, 3);
     sim.game.units.get_mut(settler).unwrap().plot = center;
     close_borders(&mut sim);
-    let visitor = place_unit(&mut sim, OWNER, "warrior", center);
+    let visitor = place_unit(&mut sim, OWNER, UnitKind::Warrior, center);
     sim.game
         .players
         .get_mut(OWNER)

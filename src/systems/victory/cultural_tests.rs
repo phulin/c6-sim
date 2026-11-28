@@ -1,5 +1,6 @@
 use super::*;
 use crate::research::membership::TechnologyId;
+use crate::model::UnitKind;
 use crate::{
     Command, Simulator, culture,
     setup::{GameConfig, new_game},
@@ -263,7 +264,7 @@ fn same_turn_foreign_activation_keeps_settling_after_its_culture_victory_notific
         .units
         .iter()
         .copied()
-        .find(|&unit| sim.game.units.get(unit).unwrap().kind == "settler")
+        .find(|&unit| sim.game.units.get(unit).unwrap().kind == UnitKind::Settler)
         .unwrap();
     for unit in sim.game.players.get(B).unwrap().units.clone() {
         if unit != settler {
@@ -273,7 +274,7 @@ fn same_turn_foreign_activation_keeps_settling_after_its_culture_victory_notific
     // Bankruptcy defeats a cityless major when it destroys the final unit.
     Arc::make_mut(&mut sim.rules)
         .units
-        .get_mut("settler")
+        .get_mut(UnitKind::Settler)
         .unwrap()
         .maintenance = 1_000;
     sim.game.players.get_mut(A).unwrap().gold.set_cents(10_000);

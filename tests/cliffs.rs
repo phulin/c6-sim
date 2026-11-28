@@ -55,12 +55,12 @@ fn fixture() -> Simulator {
     }
     Simulator::new(rules.into(), g).unwrap()
 }
-fn unit(s: &mut Simulator, owner: PlayerId, kind: &str, at: PlotId) -> UnitId {
+fn unit(s: &mut Simulator, owner: PlayerId, kind: UnitKind, at: PlotId) -> UnitId {
     let embarked = s.rules.units[kind].domain == Domain::Land
         && s.game.board.get(at).is_some_and(query::is_water);
     let id = s.game.units.insert(Unit {
         owner,
-        kind: kind.into(),
+        kind,
         plot: at,
         hp: 100,
         movement: Mp::from_whole(8),
@@ -136,7 +136,7 @@ fn physical_shoreline_roundtrips_with_ocean_and_live_flat_land() {
 
 #[test]
 fn ordinary_units_cannot_embark_or_disembark_cliffs_even_with_free_landing() {
-    for kind in ["warrior", "builder", "redcoat"] {
+    for kind in [UnitKind::Warrior, UnitKind::Builder, UnitKind::Redcoat] {
         for (from, to) in [(LAND, SEA), (SEA, LAND)] {
             let mut s = fixture();
             let u = unit(&mut s, A, kind, from);
@@ -159,7 +159,7 @@ fn ordinary_units_cannot_embark_or_disembark_cliffs_even_with_free_landing() {
 fn personal_commando_scales_both_directions_and_preserves_ordinary_cost_rng_and_terrain() {
     for (from, to) in [(LAND, SEA), (SEA, LAND)] {
         let mut s = fixture();
-        let u = unit(&mut s, A, "warrior", from);
+        let u = unit(&mut s, A, UnitKind::Warrior, from);
         s.game
             .units
             .get_mut(u)
@@ -183,7 +183,7 @@ fn personal_commando_scales_both_directions_and_preserves_ordinary_cost_rng_and_
         assert_eq!(s.game.units.get(u).unwrap().embarked, to == SEA);
     }
     let mut s = fixture();
-    let builder = unit(&mut s, A, "builder", SEA);
+    let builder = unit(&mut s, A, UnitKind::Builder, SEA);
     s.game
         .units
         .get_mut(builder)
@@ -199,8 +199,8 @@ fn escort_cannot_inherit_commandos_cliff_capability() {
     for from in [LAND, SEA] {
         let to = if from == LAND { SEA } else { LAND };
         let mut s = fixture();
-        let guard = unit(&mut s, A, "warrior", from);
-        let civilian = unit(&mut s, A, "builder", from);
+        let guard = unit(&mut s, A, UnitKind::Warrior, from);
+        let civilian = unit(&mut s, A, UnitKind::Builder, from);
         s.game
             .units
             .get_mut(guard)
@@ -231,7 +231,7 @@ fn escort_cannot_inherit_commandos_cliff_capability() {
 #[test]
 fn hidden_edge_does_not_change_movement_choices_and_stops_without_rng() {
     let mut s = fixture();
-    let u = unit(&mut s, A, "warrior", SEA);
+    let u = unit(&mut s, A, UnitKind::Warrior, SEA);
     reveal(&mut s);
     s.game.players.get_mut(A).unwrap().visible.remove(&LAND);
     assert_eq!(
@@ -269,7 +269,7 @@ fn hidden_edge_does_not_change_movement_choices_and_stops_without_rng() {
 #[test]
 fn knowledge_tracks_unknown_positive_and_negative_edges_and_roundtrips() {
     let mut s = fixture();
-    let u = unit(&mut s, A, "warrior", SEA);
+    let u = unit(&mut s, A, UnitKind::Warrior, SEA);
     assert!(
         !s.game
             .players
@@ -325,8 +325,17 @@ fn land_assault_and_civilian_capture_require_actual_cliff_access() {
     for capture in [false, true] {
         let mut s = fixture();
         war(&mut s);
-        let u = unit(&mut s, A, "warrior", SEA);
-        let enemy = unit(&mut s, B, if capture { "builder" } else { "warrior" }, LAND);
+        let u = unit(&mut s, A, UnitKind::Warrior, SEA);
+        let enemy = unit(
+            &mut s,
+            B,
+            if capture {
+                UnitKind::Builder
+            } else {
+                UnitKind::Warrior
+            },
+            LAND,
+        );
         s.game.board.set_cliff(LAND, SEA, true);
         reveal(&mut s);
         let c = if capture {
@@ -354,7 +363,7 @@ fn land_assault_and_civilian_capture_require_actual_cliff_access() {
         if capture {
             assert!(!s.game.units.contains(enemy));
             assert!(s.game.units.iter().any(|(_, unit)| {
-                unit.owner == A && unit.kind == "builder" && unit.plot == LAND
+                unit.owner == A && unit.kind == UnitKind::Builder && unit.plot == LAND
             }));
             assert!(!s.game.units.get(u).unwrap().embarked);
         }
@@ -365,7 +374,7 @@ fn land_assault_and_civilian_capture_require_actual_cliff_access() {
 fn naval_melee_city_attacks_and_coastal_raids_ignore_cliffs() {
     let mut s = fixture();
     war(&mut s);
-    let ship = unit(&mut s, A, "galley", SEA);
+    let ship = unit(&mut s, A, UnitKind::Galley, SEA);
     let city = s.game.cities.insert(City {
         owner: B,
         founder: B,
@@ -389,8 +398,8 @@ fn naval_melee_city_attacks_and_coastal_raids_ignore_cliffs() {
     s.execute(A, c).unwrap();
     let mut s = fixture();
     war(&mut s);
-    let ship = unit(&mut s, A, "privateer", SEA);
-    let civilian = unit(&mut s, B, "builder", LAND);
+    let ship = unit(&mut s, A, UnitKind::Privateer, SEA);
+    let civilian = unit(&mut s, B, UnitKind::Builder, LAND);
     s.game.board.set_cliff(LAND, SEA, true);
     reveal(&mut s);
     let c = tactical(tactics::Command::CoastalRaid {
@@ -401,19 +410,16 @@ fn naval_melee_city_attacks_and_coastal_raids_ignore_cliffs() {
     assert!(has(&s, &c));
     s.execute(A, c).unwrap();
     assert!(!s.game.units.contains(civilian));
-    assert!(
-        s.game
-            .units
-            .iter()
-            .any(|(_, unit)| { unit.owner == A && unit.kind == "builder" && unit.plot == LAND })
-    );
+    assert!(s.game.units.iter().any(|(_, unit)| {
+        unit.owner == A && unit.kind == UnitKind::Builder && unit.plot == LAND
+    }));
     assert_eq!(s.game.units.get(ship).unwrap().plot, SEA);
 }
 
 #[test]
 fn own_operational_harbor_bypasses_but_enemy_pillaged_and_removed_harbors_do_not() {
     let mut s = fixture();
-    let u = unit(&mut s, A, "warrior", LAND);
+    let u = unit(&mut s, A, UnitKind::Warrior, LAND);
     let city = s.game.cities.insert(City {
         owner: A,
         founder: A,
@@ -448,7 +454,7 @@ fn own_operational_harbor_bypasses_but_enemy_pillaged_and_removed_harbors_do_not
 #[test]
 fn flooding_removes_impossible_edges_and_preserves_fog_memory_until_seen() {
     let mut s = fixture();
-    let _u = unit(&mut s, A, "warrior", SEA);
+    let _u = unit(&mut s, A, UnitKind::Warrior, SEA);
     s.game.board.set_cliff(LAND, SEA, true);
     reveal(&mut s);
     s.game

@@ -186,7 +186,7 @@ fn early_canal_commands_pause_snapshot_complete_and_naval_traversal() {
     };
     let ship = sim.game.units.insert(Unit {
         owner: actor,
-        kind: "galley".into(),
+        kind: UnitKind::Galley,
         plot: ports[0],
         hp: 100,
         movement: MovementPoints::from_whole(8),

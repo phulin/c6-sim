@@ -6,6 +6,7 @@ mod owner_activation;
 mod support;
 
 use c6_sim::tactics::PromotionId;
+use c6_sim::model::UnitKind;
 use c6_sim::model::WonderKind;
 use c6_sim::model::{CivilizationKind, LeaderKind, PlayerCivilization};
 use c6_sim::{
@@ -31,7 +32,7 @@ fn coast(sim: &mut Simulator, plot: PlotId) {
     sim.game.board.get_mut(plot).unwrap().terrain = Terrain::Coast;
 }
 
-fn embarked(sim: &mut Simulator, owner: PlayerId, kind: &str, plot: PlotId) -> UnitId {
+fn embarked(sim: &mut Simulator, owner: PlayerId, kind: UnitKind, plot: PlotId) -> UnitId {
     coast(sim, plot);
     let id = unit(sim, owner.0, kind, plot);
     sim.game.units.get_mut(id).unwrap().embarked = true;
@@ -57,7 +58,7 @@ fn giant_death_robot_uses_standard_embarkation_and_retains_its_movement_allowanc
     let [land, coast_tile, ocean, shore] = [43, 44, 45, 46].map(PlotId);
     coast(&mut sim, coast_tile);
     sim.game.board.get_mut(ocean).unwrap().terrain = Terrain::Ocean;
-    let robot = unit(&mut sim, ACTOR.0, "giant_death_robot", land);
+    let robot = unit(&mut sim, ACTOR.0, UnitKind::GiantDeathRobot, land);
     let order = |to| Command::MoveUnit { unit: robot, to };
     activate(&mut sim, ACTOR);
     assert!(!advertised(&sim, &order(coast_tile)));
@@ -148,7 +149,7 @@ fn compatible_snapshots_repair_legacy_robot_embarkation_and_current_sightings() 
         })
         .unwrap();
     coast(&mut sim, water);
-    let robot = unit(&mut sim, other.0, "giant_death_robot", water);
+    let robot = unit(&mut sim, other.0, UnitKind::GiantDeathRobot, water);
     activate(&mut sim, actor);
     let current = |sim: &Simulator| {
         sim.player_view()
@@ -179,8 +180,8 @@ fn giant_death_robot_jump_updates_embarkation_on_landing() {
     let (mut sim, _, _, _, _) = fixture();
     let [land, water] = [43, 45].map(PlotId);
     coast(&mut sim, water);
-    let builder = unit(&mut sim, ACTOR.0, "builder", land);
-    let robot = unit(&mut sim, ACTOR.0, "giant_death_robot", land);
+    let builder = unit(&mut sim, ACTOR.0, UnitKind::Builder, land);
+    let robot = unit(&mut sim, ACTOR.0, UnitKind::GiantDeathRobot, land);
     let jump = |to| {
         Command::System(SystemCommand::Tactics(tactics::Command::Jump {
             unit: robot,
@@ -231,8 +232,8 @@ fn giant_death_robot_jump_updates_embarkation_on_landing() {
 fn giant_death_robot_jump_offers_use_disclosed_landing_occupancy() {
     let (mut sim, _, _, _, _) = fixture();
     let [origin, landing] = [43, 45].map(PlotId);
-    let robot = unit(&mut sim, ACTOR.0, "giant_death_robot", origin);
-    let blocker = unit(&mut sim, DEFENDER.0, "spec_ops", landing);
+    let robot = unit(&mut sim, ACTOR.0, UnitKind::GiantDeathRobot, origin);
+    let blocker = unit(&mut sim, DEFENDER.0, UnitKind::SpecOps, landing);
     ready_jump(&mut sim, robot);
     activate(&mut sim, ACTOR);
     let command = Command::System(SystemCommand::Tactics(tactics::Command::Jump {
@@ -268,7 +269,7 @@ fn giant_death_robot_jump_offers_use_disclosed_landing_occupancy() {
     }
 
     let civilian = sim.game.units.get_mut(blocker).unwrap();
-    civilian.kind = "builder".into();
+    civilian.kind = UnitKind::Builder;
     civilian.promotions = Default::default();
     assert!(!advertised(&sim, &command));
     assert!(sim.execute(ACTOR, command).is_err());
@@ -279,9 +280,9 @@ fn giant_death_robot_jump_offers_use_disclosed_landing_occupancy() {
 fn giant_death_robot_jump_requires_sight_range_and_full_live_movement() {
     let (mut sim, _, _, _, _) = fixture();
     let [origin, in_range, out_of_range] = [64, 69, 70].map(PlotId);
-    let robot = unit(&mut sim, ACTOR.0, "giant_death_robot", origin);
+    let robot = unit(&mut sim, ACTOR.0, UnitKind::GiantDeathRobot, origin);
     // A hostile unit controls the destination but is too far away to control the launch.
-    unit(&mut sim, DEFENDER.0, "warrior", PlotId(68));
+    unit(&mut sim, DEFENDER.0, UnitKind::Warrior, PlotId(68));
     ready_jump(&mut sim, robot);
     activate(&mut sim, ACTOR);
     let order = |to| {
@@ -324,9 +325,9 @@ fn giant_death_robot_jump_requires_sight_range_and_full_live_movement() {
 fn giant_death_robot_jump_accepts_a_friendly_first_resident_but_checks_origin_control() {
     let (mut sim, _, _, _, _) = fixture();
     let [origin, enemy_plot] = [43, 44].map(PlotId);
-    let builder = unit(&mut sim, ACTOR.0, "builder", origin);
-    let robot = unit(&mut sim, ACTOR.0, "giant_death_robot", origin);
-    unit(&mut sim, DEFENDER.0, "warrior", enemy_plot);
+    let builder = unit(&mut sim, ACTOR.0, UnitKind::Builder, origin);
+    let robot = unit(&mut sim, ACTOR.0, UnitKind::GiantDeathRobot, origin);
+    unit(&mut sim, DEFENDER.0, UnitKind::Warrior, enemy_plot);
     ready_jump(&mut sim, robot);
     activate(&mut sim, ACTOR);
     let order = Command::System(SystemCommand::Tactics(tactics::Command::Jump {
@@ -353,7 +354,7 @@ fn giant_death_robot_jump_checks_foreign_defensive_districts() {
     let origin = PlotId(34);
     let city = sim.game.cities.get(enemy_city).unwrap().plot;
     let district = sim.game.districts.get(encampment).unwrap().plot;
-    let robot = unit(&mut sim, ACTOR.0, "giant_death_robot", origin);
+    let robot = unit(&mut sim, ACTOR.0, UnitKind::GiantDeathRobot, origin);
     ready_jump(&mut sim, robot);
     activate(&mut sim, ACTOR);
     sim.game
@@ -410,7 +411,7 @@ fn giant_death_robot_jump_can_land_on_the_golden_gate_bridge_without_shipbuildin
             admitted_feature: None,
         },
     );
-    let robot = unit(&mut sim, ACTOR.0, "giant_death_robot", origin);
+    let robot = unit(&mut sim, ACTOR.0, UnitKind::GiantDeathRobot, origin);
     ready_jump(&mut sim, robot);
     activate(&mut sim, ACTOR);
     let order = Command::System(SystemCommand::Tactics(tactics::Command::Jump {
@@ -434,12 +435,12 @@ fn giant_death_robot_jump_can_land_on_the_golden_gate_bridge_without_shipbuildin
 
 #[test]
 fn embarked_giant_death_robot_can_fire_at_water_targets_but_cannot_melee_them() {
-    for kind in ["galley", "warrior"] {
+    for kind in [UnitKind::Galley, UnitKind::Warrior] {
         let (mut sim, _, _, _, _) = fixture();
         let [land, water, target] = [43, 44, 45].map(PlotId);
         coast(&mut sim, water);
         coast(&mut sim, target);
-        let robot = unit(&mut sim, ACTOR.0, "giant_death_robot", land);
+        let robot = unit(&mut sim, ACTOR.0, UnitKind::GiantDeathRobot, land);
         grant_technology(&mut sim, ACTOR, TechnologyId::Shipbuilding);
         activate(&mut sim, ACTOR);
         sim.execute(
@@ -453,7 +454,7 @@ fn embarked_giant_death_robot_can_fire_at_water_targets_but_cannot_melee_them() 
         assert!(sim.game.units.get(robot).unwrap().embarked);
 
         let defender = unit(&mut sim, DEFENDER.0, kind, target);
-        sim.game.units.get_mut(defender).unwrap().embarked = kind == "warrior";
+        sim.game.units.get_mut(defender).unwrap().embarked = kind == UnitKind::Warrior;
         activate(&mut sim, ACTOR);
         let target = AttackTarget::Unit(defender);
         let melee = attack(robot, target, AttackMode::Melee);
@@ -474,8 +475,8 @@ fn embarked_giant_death_robot_can_fire_at_water_targets_but_cannot_melee_them() 
 fn embarked_giant_death_robot_melees_ashore_without_amphibious_penalty() {
     let (mut sim, _, _, _, _) = fixture();
     let [water, target] = [44, 45].map(PlotId);
-    let robot = embarked(&mut sim, ACTOR, "giant_death_robot", water);
-    let defender = unit(&mut sim, DEFENDER.0, "modern_armor", target);
+    let robot = embarked(&mut sim, ACTOR, UnitKind::GiantDeathRobot, water);
+    let defender = unit(&mut sim, DEFENDER.0, UnitKind::ModernArmor, target);
     activate(&mut sim, ACTOR);
     let mut rng = sim.game.rng.clone();
     let attack_roll = 24 + rng.gameplay.below(12).unwrap();
@@ -483,7 +484,7 @@ fn embarked_giant_death_robot_melees_ashore_without_amphibious_penalty() {
     let order = attack(robot, AttackTarget::Unit(defender), AttackMode::Melee);
     assert!(advertised(&sim, &order));
     sim.execute(ACTOR, order).unwrap();
-    let difference = 130 - sim.rules.units["modern_armor"].melee;
+    let difference = 130 - sim.rules.units[UnitKind::ModernArmor].melee;
     let remaining = 100 - combat_damage(difference, attack_roll);
     assert_eq!(
         sim.game.units.get(defender).map(|unit| unit.hp),
@@ -518,7 +519,7 @@ fn embarked_giant_death_robot_can_melee_coastal_fortifications() {
             .into_iter()
             .find(|&neighbor| sim.game.board.get(neighbor).unwrap().district.is_none())
             .unwrap();
-        let robot = embarked(&mut sim, ACTOR, "giant_death_robot", water);
+        let robot = embarked(&mut sim, ACTOR, UnitKind::GiantDeathRobot, water);
         activate(&mut sim, ACTOR);
         let order = attack(robot, target, AttackMode::Melee);
         assert!(advertised(&sim, &order));
@@ -530,15 +531,15 @@ fn embarked_giant_death_robot_can_melee_coastal_fortifications() {
 fn naval_melee_uses_the_owners_research_era_and_embarked_defenders_do_not_retaliate() {
     let (mut sim, _, _, _, _) = fixture();
     let rules = Arc::make_mut(&mut sim.rules);
-    let mut transport = rules.units["warrior"].clone();
+    let mut transport = rules.units[UnitKind::Warrior].clone();
     transport.melee = 0;
     transport.attack_modes.clear();
-    rules.units.insert("zero_melee_transport".into(), transport);
+    rules.units.insert(UnitKind::MilitaryEngineer, transport);
     let origin = PlotId(4);
     let target = sim.game.board.neighbors(origin)[0];
     coast(&mut sim, origin);
-    let galley = unit(&mut sim, ACTOR.0, "galley", origin);
-    let defender = embarked(&mut sim, DEFENDER, "warrior", target);
+    let galley = unit(&mut sim, ACTOR.0, UnitKind::Galley, origin);
+    let defender = embarked(&mut sim, DEFENDER, UnitKind::Warrior, target);
     let order = attack(galley, AttackTarget::Unit(defender), AttackMode::Melee);
     sim.game.world.era = Era::Future;
     activate(&mut sim, ACTOR);
@@ -557,7 +558,11 @@ fn naval_melee_uses_the_owners_research_era_and_embarked_defenders_do_not_retali
         (Era::Information, 55),
         (Era::Future, 55),
     ] {
-        for kind in ["warrior", "infantry", "zero_melee_transport"] {
+        for kind in [
+            UnitKind::Warrior,
+            UnitKind::Infantry,
+            UnitKind::MilitaryEngineer,
+        ] {
             let mut trial = Simulator {
                 rules: sim.rules.clone(),
                 game: sim.game.clone(),
@@ -580,16 +585,16 @@ fn naval_melee_uses_the_owners_research_era_and_embarked_defenders_do_not_retali
 fn naval_melee_uses_fixed_damage_when_the_embarked_defender_has_no_physical_base() {
     let (mut sim, _, _, _, _) = fixture();
     let rules = Arc::make_mut(&mut sim.rules);
-    let mut transport = rules.units["warrior"].clone();
+    let mut transport = rules.units[UnitKind::Warrior].clone();
     transport.melee = 0;
     transport.attack_modes.clear();
     transport.formation_class = Some(FormationClass::Civilian);
-    rules.units.insert("zero_melee_transport".into(), transport);
+    rules.units.insert(UnitKind::MilitaryEngineer, transport);
     let origin = PlotId(4);
     let target = sim.game.board.neighbors(origin)[0];
     coast(&mut sim, origin);
-    let galley = unit(&mut sim, ACTOR.0, "galley", origin);
-    let defender = embarked(&mut sim, DEFENDER, "zero_melee_transport", target);
+    let galley = unit(&mut sim, ACTOR.0, UnitKind::Galley, origin);
+    let defender = embarked(&mut sim, DEFENDER, UnitKind::MilitaryEngineer, target);
     activate(&mut sim, ACTOR);
     let rng = sim.game.rng.clone();
     let order = attack(galley, AttackTarget::Unit(defender), AttackMode::Melee);
@@ -607,13 +612,13 @@ fn embarked_giant_death_robot_keeps_its_base_and_retaliates_with_the_second_roll
     let (mut sim, _, _, _, _) = fixture();
     Arc::make_mut(&mut sim.rules)
         .units
-        .get_mut("galley")
+        .get_mut(UnitKind::Galley)
         .unwrap()
         .melee = 120;
     let origin = PlotId(4);
     let target = sim.game.board.neighbors(origin)[0];
     coast(&mut sim, origin);
-    let galley = unit(&mut sim, ACTOR.0, "galley", origin);
+    let galley = unit(&mut sim, ACTOR.0, UnitKind::Galley, origin);
     coast(&mut sim, target);
     let shore = sim
         .game
@@ -622,7 +627,7 @@ fn embarked_giant_death_robot_keeps_its_base_and_retaliates_with_the_second_roll
         .into_iter()
         .find(|&plot| plot != origin && plot != CITY)
         .unwrap();
-    let defender = unit(&mut sim, DEFENDER.0, "giant_death_robot", shore);
+    let defender = unit(&mut sim, DEFENDER.0, UnitKind::GiantDeathRobot, shore);
     grant_technology(&mut sim, DEFENDER, TechnologyId::Shipbuilding);
     activate(&mut sim, DEFENDER);
     let move_to_water = Command::MoveUnit {
@@ -661,8 +666,8 @@ fn mana_adds_embarked_movement_and_ranged_defense_keeps_formation_wounds_and_tor
     let (mut sim, _, _, _, _) = fixture();
     let origin = PlotId(4);
     let target = sim.game.board.neighbors(origin)[0];
-    let archer = unit(&mut sim, ACTOR.0, "archer", origin);
-    let defender = embarked(&mut sim, DEFENDER, "warrior", target);
+    let archer = unit(&mut sim, ACTOR.0, UnitKind::Archer, origin);
+    let defender = embarked(&mut sim, DEFENDER, UnitKind::Warrior, target);
     let player = sim.game.players.get_mut(DEFENDER).unwrap();
     player.civilization = Some(PlayerCivilization::Major(CivilizationKind::Maori));
     player.leader = Some(LeaderKind::Kupe);
@@ -713,7 +718,7 @@ fn city_and_encampment_fire_share_embarked_defense() {
         .into_iter()
         .find(|&plot| plot != encampment && sim.game.board.distance(encampment, plot) == Some(1))
         .unwrap();
-    let defender = embarked(&mut sim, ACTOR, "infantry", target);
+    let defender = embarked(&mut sim, ACTOR, UnitKind::Infantry, target);
     sim.game.players.get_mut(ACTOR).unwrap().era = Era::Renaissance;
     sim.game
         .systems
@@ -753,12 +758,12 @@ fn a_fighter_strike_uses_embarked_defense_before_the_ranged_promotion() {
     let (mut sim, _, _, _, _) = fixture();
     Arc::make_mut(&mut sim.rules)
         .units
-        .get_mut("fighter")
+        .get_mut(UnitKind::Fighter)
         .unwrap()
         .ranged = 35;
-    let fighter = unit(&mut sim, ACTOR.0, "fighter", CITY);
+    let fighter = unit(&mut sim, ACTOR.0, UnitKind::Fighter, CITY);
     let target = sim.game.board.neighbors(CITY)[0];
-    let defender = embarked(&mut sim, DEFENDER, "warrior", target);
+    let defender = embarked(&mut sim, DEFENDER, UnitKind::Warrior, target);
     let warrior = sim.game.units.get_mut(defender).unwrap();
     warrior.hp = 90;
     warrior.promotions.insert_id(PromotionId::Tortoise);
@@ -792,13 +797,13 @@ fn observers_and_validation_reject_embarked_ranged_fire_and_land_melee_into_wate
         .unwrap()
         .technologies
         .insert(TechnologyId::Shipbuilding);
-    let warrior = unit(&mut sim, ACTOR.0, "warrior", shore);
-    let archer = embarked(&mut sim, ACTOR, "archer", water);
+    let warrior = unit(&mut sim, ACTOR.0, UnitKind::Warrior, shore);
+    let archer = embarked(&mut sim, ACTOR, UnitKind::Archer, water);
     let other_water = sim.game.board.neighbors(shore)[1];
-    let transport = embarked(&mut sim, DEFENDER, "warrior", other_water);
-    let ship = unit(&mut sim, DEFENDER.0, "galley", other_water);
+    let transport = embarked(&mut sim, DEFENDER, UnitKind::Warrior, other_water);
+    let ship = unit(&mut sim, DEFENDER.0, UnitKind::Galley, other_water);
     let enemy_shore = sim.game.board.neighbors(water)[2];
-    let enemy = unit(&mut sim, DEFENDER.0, "warrior", enemy_shore);
+    let enemy = unit(&mut sim, DEFENDER.0, UnitKind::Warrior, enemy_shore);
     activate(&mut sim, ACTOR);
     let before = sim.snapshot_json().unwrap();
     for order in [
@@ -818,8 +823,8 @@ fn shore_assault_uses_land_strength_and_amphibious_removes_its_penalty() {
     let (mut sim, _, _, _, _) = fixture();
     let water = PlotId(4);
     let shore = sim.game.board.neighbors(water)[0];
-    let warrior = embarked(&mut sim, ACTOR, "warrior", water);
-    let target = unit(&mut sim, DEFENDER.0, "archer", shore);
+    let warrior = embarked(&mut sim, ACTOR, UnitKind::Warrior, water);
+    let target = unit(&mut sim, DEFENDER.0, UnitKind::Archer, shore);
     sim.game.players.get_mut(ACTOR).unwrap().era = Era::Future;
     activate(&mut sim, ACTOR);
     let order = attack(warrior, AttackTarget::Unit(target), AttackMode::Melee);
@@ -866,7 +871,7 @@ fn resting_embarked_units_recover_only_in_friendly_waters() {
         ACTOR,
         Command::SetProduction {
             city,
-            production: Production::Unit("scout".into()),
+            production: Production::Unit(UnitKind::Scout.into()),
         },
     )
     .unwrap();
@@ -875,12 +880,12 @@ fn resting_embarked_units_recover_only_in_friendly_waters() {
             &sim.rules,
             &mut sim.game,
             defender_city,
-            Production::Unit("scout".into()),
+            Production::Unit(UnitKind::Scout.into()),
         )
         .unwrap();
     }
     let water = PlotId(4);
-    let defender = embarked(&mut sim, DEFENDER, "warrior", water);
+    let defender = embarked(&mut sim, DEFENDER, UnitKind::Warrior, water);
     sim.game.units.get_mut(defender).unwrap().hp = 60;
     activate(&mut sim, ACTOR);
     let free_cities = sim

@@ -1,5 +1,7 @@
 //! Synthetic scaling probe, not a full-game benchmark.
 //! cargo run --release --example query_bench -- 200
+use c6_sim::model::UnitKind;
+use c6_sim::model::ResourceKind;
 use c6_sim::model::BuildingKind;
 use c6_sim::model::CivilizationKind;
 use c6_sim::model::DistrictKind;
@@ -7,7 +9,6 @@ use c6_sim::model::GovernmentKind;
 use c6_sim::model::ImprovementKind;
 use c6_sim::model::LeaderKind;
 use c6_sim::model::PlayerCivilization;
-use c6_sim::model::ResourceKind;
 use c6_sim::research::{ResearchKey, membership::CivicId, membership::TechnologyId};
 use c6_sim::{
     MovementPoints,
@@ -116,11 +117,11 @@ fn local_tactics_probe(
                 capture
             };
             for (owner, kind, plot) in [
-                (actor, "warrior", center),
-                (actor, "builder", center),
-                (actor, "warrior", neighbors[0]),
-                (rival, "settler", capture),
-                (rival, "slinger", guard),
+                (actor, UnitKind::Warrior, center),
+                (actor, UnitKind::Builder, center),
+                (actor, UnitKind::Warrior, neighbors[0]),
+                (rival, UnitKind::Settler, capture),
+                (rival, UnitKind::Slinger, guard),
             ] {
                 let unit = game.units.insert(Unit {
                     owner,
@@ -253,7 +254,11 @@ fn navigation_probe(
             let plot = PlotId(((48 + index * 137) % game.board.plots.len()) as u32);
             let id = game.units.insert(Unit {
                 owner,
-                kind: if index % 3 == 0 { "slinger" } else { "warrior" }.into(),
+                kind: if index % 3 == 0 {
+                    UnitKind::Slinger
+                } else {
+                    UnitKind::Warrior
+                },
                 plot,
                 hp: 100,
                 movement: MovementPoints::ONE,
@@ -407,7 +412,7 @@ fn trade_probe(rules: &Arc<Ruleset>, iterations: u32) -> Result<(), Box<dyn std:
             assert_eq!(city.owner, actor);
             let id = game.units.insert(Unit {
                 owner: actor,
-                kind: "trader".into(),
+                kind: UnitKind::Trader,
                 plot: city.plot,
                 movement: c6_sim::MovementPoints::from_whole(2),
                 ..Unit::default()
@@ -465,7 +470,7 @@ fn construction_probe(
             .game
             .units
             .iter()
-            .filter(|(_, unit)| rules.units[unit.kind.as_str()].can_found)
+            .filter(|(_, unit)| rules.units[unit.kind].can_found)
             .map(|(id, unit)| (id, unit.owner))
             .take(count)
             .collect();
@@ -781,7 +786,11 @@ fn research_triggers_probe(
                     let unit = game.units.insert(Unit {
                         owner,
                         plot: site,
-                        kind: ["musketman", "crossbowman", "trebuchet"][n % 3].into(),
+                        kind: [
+                            UnitKind::Musketman,
+                            UnitKind::Crossbowman,
+                            UnitKind::Trebuchet,
+                        ][n % 3],
                         hp: 100,
                         ..Unit::default()
                     });
@@ -953,7 +962,7 @@ fn city_yield_settlement_probe(
                 actor,
                 Command::SetProduction {
                     city,
-                    production: Production::Unit("warrior".into()),
+                    production: Production::Unit(UnitKind::Warrior.into()),
                 },
             )?;
         }
@@ -1072,7 +1081,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                 let plot = c6_sim::ids::PlotId((n * 7 % game.board.plots.len()) as u32);
                 let id = game.units.insert(Unit {
                     owner,
-                    kind: "warrior".into(),
+                    kind: UnitKind::Warrior,
                     plot,
                     hp: 100,
                     movement: c6_sim::MovementPoints::from_whole(2),

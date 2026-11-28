@@ -181,7 +181,7 @@ fn plot_belongs_to_city_of(game: &Game, plot: PlotId, owner: PlayerId) -> bool {
 }
 
 fn stock_spy_plot(game: &Game, id: UnitId, unit: &Unit) -> Option<PlotId> {
-    if unit.kind != "spy" || unit.hp <= 0 {
+    if unit.kind != UnitKind::Spy || unit.hp <= 0 {
         return None;
     }
     match game.systems.espionage.spies.get(&id).map(|s| &s.status) {
@@ -692,7 +692,7 @@ fn advance_spies(
     } else {
         game.units
             .iter()
-            .filter(|(_, u)| u.owner == actor && u.kind == "spy")
+            .filter(|(_, u)| u.owner == actor && u.kind == UnitKind::Spy)
             .map(|(id, _)| id)
             .collect()
     };
@@ -811,7 +811,7 @@ pub fn validate_state(rules: &Ruleset, game: &Game) -> Result<(), String> {
         !matches!(record.spy.status, MissionState::Captured { captor }
                 if captor != record.spy.owner && game.players.contains(captor))
             || record.spy.owner != record.unit.owner
-            || record.unit.kind != "spy"
+            || record.unit.kind != UnitKind::Spy
             || !game.players.contains(record.spy.owner)
     }) {
         return Err("invalid Spy without a scheduled return".into());

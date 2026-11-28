@@ -1631,7 +1631,7 @@ pub fn unit_stats(rules: &Ruleset, game: &Game, id: UnitId) -> Option<UnitStats>
 /// Effective sight without computing movement, combat strength, or escort effects.
 pub(crate) fn unit_sight_range(rules: &Ruleset, game: &Game, id: UnitId) -> Option<u32> {
     let unit = game.units.get(id)?;
-    let definition = rules.units.get_kind(&unit.kind);
+    let definition = rules.units.get(unit.kind);
     unit_sight_range_with_carriers(rules, game, id, unit, definition, None)
 }
 
@@ -1773,7 +1773,7 @@ fn onboard_sight<'a>(
             }
             let unit = game.units.get(id)?;
             let ship = game.units.get(carrier)?;
-            let definition = rules.units.get_kind(&unit.kind)?;
+            let definition = rules.units.get(unit.kind)?;
             (unit.hp > 0
                 && ship.hp > 0
                 && unit.owner == ship.owner
@@ -1823,7 +1823,7 @@ fn effective_personal_movement(
 }
 
 fn attack_ended_movement(rules: &Ruleset, game: &Game, id: UnitId, unit: &Unit) -> bool {
-    let stock_military = rules.units.get_kind(&unit.kind).is_some_and(|definition| {
+    let stock_military = rules.units.get(unit.kind).is_some_and(|definition| {
         definition.domain != Domain::Air
             && !definition.attack_modes.is_empty()
             && !matches!(
@@ -1916,7 +1916,7 @@ pub(crate) fn unit_base_melee_defense_for_state(
             Era::Modern => 50,
             Era::Atomic | Era::Information | Era::Future => 55,
         };
-        return if kind.as_str() == "nihang" {
+        return if *kind == UnitKind::Nihang {
             base + crate::diplomacy::stock_nihang_training_bonus(game, owner)
         } else {
             base
@@ -1926,7 +1926,7 @@ pub(crate) fn unit_base_melee_defense_for_state(
     if definition.class == UnitClass::Religious {
         return 0;
     }
-    crate::diplomacy::live_unit_melee(game, kind, owner, definition.melee)
+    crate::diplomacy::live_unit_melee(game, *kind, owner, definition.melee)
 }
 
 pub(crate) fn unit_defensive_strength(rules: &Ruleset, game: &Game, id: UnitId) -> Option<i32> {
@@ -1963,7 +1963,7 @@ fn personal_movement_on_surface(
         embarked,
         ..unit.clone()
     };
-    let definition = rules.units.get_kind(&unit.kind)?;
+    let definition = rules.units.get(unit.kind)?;
     let owner = game.players.get(unit.owner)?;
     let mut movement = base_unit_movement(rules, game, owner, unit, definition);
     for effect in unit_modifier_effects(rules, game, unit, definition.class) {
@@ -2013,7 +2013,7 @@ pub(crate) fn stock_route_base_movement(
     id: UnitId,
 ) -> Option<[crate::MovementPoints; 2]> {
     let unit = game.units.get(id)?;
-    let definition = rules.units.get_kind(&unit.kind)?;
+    let definition = rules.units.get(unit.kind)?;
     let base = crate::MovementPoints::from_whole(definition.movement);
     let zero = crate::MovementPoints::ZERO;
     match definition.domain {
@@ -2053,11 +2053,11 @@ pub(crate) fn unplaced_movement_allowance(
     id: UnitId,
     unit: &UnplacedUnit,
 ) -> crate::MovementPoints {
-    let Some(definition) = rules.units.get_kind(&unit.kind) else {
+    let Some(definition) = rules.units.get(unit.kind) else {
         return crate::MovementPoints::ZERO;
     };
     let owner = unit.owner;
-    let kind = unit.kind.as_str();
+    let kind = unit.kind;
     let modifier_movement = unit_modifier_effects_for(rules, game, owner, definition.class, None)
         .filter_map(|effect| match *effect {
             Effect::Movement(amount) => Some(amount),
@@ -2112,7 +2112,7 @@ impl FixedMovementBonuses {
             retired,
             geography: crate::geography::movement_bonus(game, id),
             tactics: crate::tactics::movement_bonus(rules, game, id),
-            environment: crate::environment::unit_movement_bonus(game, unit.owner, &unit.kind),
+            environment: crate::environment::unit_movement_bonus(game, unit.owner, unit.kind),
             rock_band: crate::rock_bands::movement_bonus(game, id),
             ordinary: crate::ordinary_content::unit_movement_bonus(rules, game, id),
         }
@@ -2156,12 +2156,12 @@ fn unescorted_stats(
     defending: bool,
 ) -> Option<UnitStats> {
     let unit = game.units.get(id)?;
-    let d = rules.units.get_kind(&unit.kind)?;
+    let d = rules.units.get(unit.kind)?;
     let owner = game.players.get(unit.owner)?;
     let melee = if defending {
         unit_base_melee_defense(game, unit, d)
     } else {
-        crate::diplomacy::live_unit_melee(game, &unit.kind, unit.owner, d.melee)
+        crate::diplomacy::live_unit_melee(game, unit.kind, unit.owner, d.melee)
     };
     let wounded = unit_injury_penalty(rules, game, id, unit);
     let (aura_strength, aura_movement) = crate::culture::military_aura(rules, game, id);
@@ -2251,9 +2251,9 @@ pub fn movement_capabilities(
     id: UnitId,
 ) -> Option<MovementCapabilities> {
     let unit = game.units.get(id)?;
-    let access = unit.kind == "archaeologist"
+    let access = unit.kind == UnitKind::Archaeologist
         && crate::ordinary_content::archaeologist_open_borders(rules, game, unit.owner);
-    let definition = rules.units.get_kind(&unit.kind)?;
+    let definition = rules.units.get(unit.kind)?;
     movement_capabilities_for_unit(rules, game, Some(id), unit, definition, access)
 }
 
@@ -2267,7 +2267,7 @@ pub(crate) fn movement_capabilities_for_unit(
 ) -> Option<MovementCapabilities> {
     let player = game.players.get(unit.owner)?;
     if definition.domain == Domain::Land
-        && crate::tactics::capturable_civilian_kind(rules, &unit.kind)
+        && crate::tactics::capturable_civilian_kind(rules, unit.kind)
     {
         let previous_owner =
             id.and_then(|id| game.systems.tactics.civilian_origins.get(&id).copied());
@@ -2276,12 +2276,12 @@ pub(crate) fn movement_capabilities_for_unit(
             game,
             unit.owner,
             previous_owner,
-            &unit.kind,
+            unit.kind,
         ));
     }
     Some(MovementCapabilities {
         domain: definition.domain,
-        archaeologist_borders: unit.kind == "archaeologist" && access,
+        archaeologist_borders: unit.kind == UnitKind::Archaeologist && access,
         can_embark: definition.domain == Domain::Land
             && (player.technologies.contains(&TechnologyId::Shipbuilding)
                 || crate::civilization::complete::can_embark_for_player(
@@ -2305,7 +2305,7 @@ pub(crate) fn stock_civilian_movement_capabilities(
     game: &Game,
     owner: PlayerId,
     previous_owner: Option<PlayerId>,
-    kind: &str,
+    kind: UnitKind,
 ) -> MovementCapabilities {
     use crate::civilization::traits::{Trait, trait_check};
 
@@ -2314,7 +2314,7 @@ pub(crate) fn stock_civilian_movement_capabilities(
     let mana = has(Trait::Mana);
     let embark_technology = |player: &Player| {
         player.technologies.contains(&TechnologyId::Shipbuilding)
-            || kind == "builder" && player.technologies.contains(&TechnologyId::Sailing)
+            || kind == UnitKind::Builder && player.technologies.contains(&TechnologyId::Sailing)
     };
     let previous = previous_owner
         .filter(|&previous| previous != owner)
@@ -2429,17 +2429,17 @@ impl OccupancyLayer {
         }
     }
 
-    pub(crate) fn for_unit(rules: &Ruleset, kind: &str, embarked: bool) -> Option<Self> {
+    pub(crate) fn for_unit(rules: &Ruleset, kind: UnitKind, embarked: bool) -> Option<Self> {
         let definition = rules.units.get(kind)?;
         Some(Self::for_definition(kind, definition, embarked))
     }
 
     fn for_unit_kind(rules: &Ruleset, kind: &UnitKind, embarked: bool) -> Option<Self> {
-        let definition = rules.units.get_kind(kind)?;
-        Some(Self::for_definition(kind.as_str(), definition, embarked))
+        let definition = rules.units.get(*kind)?;
+        Some(Self::for_definition(*kind, definition, embarked))
     }
 
-    fn for_definition(kind: &str, definition: &UnitDef, embarked: bool) -> Self {
+    fn for_definition(kind: UnitKind, definition: &UnitDef, embarked: bool) -> Self {
         if crate::trade::is_trader(kind) {
             Self::Trader
         } else {
@@ -2616,7 +2616,7 @@ pub(crate) fn great_person_occupants(
 
 pub(crate) fn great_person_slot_blocks_unit(
     rules: &Ruleset,
-    kind: &str,
+    kind: UnitKind,
     embarked: bool,
     same_owner: bool,
     surface: Option<bool>,
@@ -2626,7 +2626,7 @@ pub(crate) fn great_person_slot_blocks_unit(
             OccupancyLayer::Civilian,
             OccupancyLayer::for_unit(rules, kind, embarked),
             same_owner,
-            kind == "spy",
+            kind == UnitKind::Spy,
         )
 }
 
@@ -2681,10 +2681,10 @@ fn assess_entry_for(
     } = options;
     let classify_hidden = knowledge == EntryKnowledge::ClassifyHidden;
     let disclosed_only = knowledge == EntryKnowledge::Disclosed;
-    if crate::trade::is_trader(&u.kind) {
+    if crate::trade::is_trader(u.kind) {
         return Entry::Known(Landing::Blocked);
     }
-    let Some(d) = rules.units.get_kind(&u.kind) else {
+    let Some(d) = rules.units.get(u.kind) else {
         return Entry::Known(Landing::Blocked);
     };
     let Some(p) = game.board.get(to) else {
@@ -2731,7 +2731,7 @@ fn assess_entry_for(
             p.owner.is_some_and(|owner| {
                 crate::diplomacy::has_open_borders(rules, game, owner, u.owner)
             }),
-            movement::ignores_closed_borders(&u.kind, d.class)
+            movement::ignores_closed_borders(u.kind, d.class)
                 || capabilities.is_some_and(|c| c.archaeologist_borders),
         )
     {
@@ -2739,7 +2739,7 @@ fn assess_entry_for(
     }
     // Music Censorship is a foreign policy absent from the actor's view.
     let mut hidden = !disclosed_only
-        && u.kind == "rock_band"
+        && u.kind == UnitKind::RockBand
         && crate::rock_bands::may_enter(rules, game, id, to) == Some(false);
     if hidden && !classify_hidden {
         return Entry::Known(Landing::Blocked);
@@ -2802,7 +2802,7 @@ fn assess_entry_for(
                 );
             }
             if bridge_deck
-                && arriving_on_deck != crate::bridges::deck_unit(rules, &v.kind, v.embarked)
+                && arriving_on_deck != crate::bridges::deck_unit(rules, v.kind, v.embarked)
             {
                 continue;
             }
@@ -2819,9 +2819,9 @@ fn assess_entry_for(
                                 game,
                                 id,
                                 (u.embarked, embarked),
-                                (&v.kind, v.embarked),
+                                (v.kind, v.embarked),
                             )),
-                v.kind == "spy",
+                v.kind == UnitKind::Spy,
             );
             if classify_hidden
                 && matches!(entry, Landing::Blocked | Landing::PassThrough)
@@ -2875,7 +2875,7 @@ pub(crate) fn research_requirements_met(player: &Player, r: &Requirements) -> bo
 pub fn production_cost(rules: &Ruleset, p: &Production) -> Option<i32> {
     match p {
         Production::Unit(order) => {
-            let unit = rules.units.get_kind(&order.kind)?;
+            let unit = rules.units.get(order.kind)?;
             Some(
                 if order.formation != UnitFormation::Single && uses_stock_formations(rules, unit) {
                     ProductionBasis::new(unit.cost, 100, order.formation, 0).production(0, None)
@@ -3267,7 +3267,12 @@ pub(crate) fn class_key(class: UnitClass) -> &'static str {
 
 /// Return the first eligible plot for a grant or a specialized acquisition.
 /// Ordinary city training and purchases use the recruitment deployment order.
-pub fn deployment_plot(rules: &Ruleset, game: &Game, city: CityId, key: &str) -> Option<PlotId> {
+pub fn deployment_plot(
+    rules: &Ruleset,
+    game: &Game,
+    city: CityId,
+    key: UnitKind,
+) -> Option<PlotId> {
     construction::truth_unit_deployment(rules, game, city, key).map(|deployment| deployment.plot)
 }
 
@@ -3277,7 +3282,7 @@ fn trade_capable_order<'a>(rules: &Ruleset, item: &'a Production) -> Option<&'a 
     };
     rules
         .units
-        .get_kind(&order.kind)
+        .get(order.kind)
         .is_some_and(|def| def.can_trade)
         .then_some(&order.kind)
 }
@@ -3291,11 +3296,7 @@ pub fn owned_trader_count(rules: &Ruleset, game: &Game, actor: PlayerId) -> usiz
         .flat_map(|player| &player.units)
         .filter_map(|id| game.units.get(*id))
         .filter(|unit| {
-            unit.owner == actor
-                && rules
-                    .units
-                    .get_kind(&unit.kind)
-                    .is_some_and(|def| def.can_trade)
+            unit.owner == actor && rules.units.get(unit.kind).is_some_and(|def| def.can_trade)
         })
         .count()
 }
@@ -3306,11 +3307,11 @@ struct StockTraderUsage {
     current_orders: BTreeSet<CityId>,
 }
 
-fn stock_trader_usage<'a>(
+fn stock_trader_usage(
     rules: &Ruleset,
-    game: &'a Game,
+    game: &Game,
     actor: PlayerId,
-) -> BTreeMap<&'a str, StockTraderUsage> {
+) -> BTreeMap<UnitKind, StockTraderUsage> {
     let mut usage = BTreeMap::<_, StockTraderUsage>::new();
     // Live roster slots include units that were created without a legal plot.
     for id in game.units.ids_for_owner_in_slot_order(actor) {
@@ -3320,10 +3321,10 @@ fn stock_trader_usage<'a>(
             None => game.units.unplaced(id).map(|unit| &unit.kind),
         };
         if let Some(kind) = kind
-            && rules.units.get_kind(kind).is_some_and(|def| def.can_trade)
+            && rules.units.get(*kind).is_some_and(|def| def.can_trade)
             && !crate::diplomacy::is_levied_unit(game, id)
         {
-            usage.entry(kind.as_str()).or_default().live_traders += 1;
+            usage.entry(*kind).or_default().live_traders += 1;
         }
     }
     let Some(player) = game.players.get(actor) else {
@@ -3338,23 +3339,19 @@ fn stock_trader_usage<'a>(
             .and_then(|city| city.production.as_ref())
             .and_then(|item| trade_capable_order(rules, item))
         {
-            usage
-                .entry(kind.as_str())
-                .or_default()
-                .current_orders
-                .insert(id);
+            usage.entry(*kind).or_default().current_orders.insert(id);
         }
     }
     usage
 }
 
-struct TraderRecruitmentCapacity<'a> {
+struct TraderRecruitmentCapacity {
     slots: usize,
-    usage: BTreeMap<&'a str, StockTraderUsage>,
+    usage: BTreeMap<UnitKind, StockTraderUsage>,
 }
 
-impl<'a> TraderRecruitmentCapacity<'a> {
-    fn new(rules: &'a Ruleset, game: &'a Game, actor: PlayerId) -> Self {
+impl TraderRecruitmentCapacity {
+    fn new(rules: &Ruleset, game: &Game, actor: PlayerId) -> Self {
         Self {
             slots: trade_capacity(rules, game, actor),
             usage: stock_trader_usage(rules, game, actor),
@@ -3362,7 +3359,7 @@ impl<'a> TraderRecruitmentCapacity<'a> {
     }
 
     fn is_available(&self, city: CityId, kind: &UnitKind) -> bool {
-        let used = self.usage.get(kind.as_str()).map_or(0, |usage| {
+        let used = self.usage.get(kind).map_or(0, |usage| {
             let other_orders =
                 usage.current_orders.len() - usize::from(usage.current_orders.contains(&city));
             usage.live_traders.saturating_add(other_orders)
@@ -3765,17 +3762,14 @@ pub fn production_cost_in_city(
     }
     let speed = crate::environment::speed_percent(game);
     if let Production::Unit(order) = item {
-        let unit = rules.units.get_kind(&order.kind)?;
-        let stock_progression = has_stock_unit_progression(order.as_str());
+        let unit = rules.units.get(order.kind)?;
+        let stock_progression = has_stock_unit_progression(order.kind);
         let stock_formation =
             order.formation != UnitFormation::Single && uses_stock_formations(rules, unit);
         if stock_progression || stock_formation {
             let owner = game.cities.get(city)?.owner;
             let percent = crate::ordinary_content::unit_production_cost_percent(
-                rules,
-                game,
-                owner,
-                order.as_str(),
+                rules, game, owner, order.kind,
             );
             let facility_discount = crate::formation_production::city_formation_discount_percent(
                 rules,
@@ -3790,7 +3784,7 @@ pub fn production_cost_in_city(
             };
             return Some(
                 ProductionBasis::new(
-                    stock_unit_production(rules, game, owner, order.as_str(), unit.cost),
+                    stock_unit_production(rules, game, owner, order.kind, unit.cost),
                     speed,
                     order.formation,
                     facility_discount,
@@ -3878,21 +3872,18 @@ pub(crate) fn production_cost_basis(
         }
     } else if let Production::Unit(key) = item {
         let owner = game.cities.get(city)?.owner;
-        let unit = rules.units.get(key.as_str())?;
-        if has_stock_unit_progression(key.as_str()) {
+        let unit = rules.units.get(key.kind)?;
+        if has_stock_unit_progression(key.kind) {
             return Some(
                 ProductionBasis::new(
-                    stock_unit_production(rules, game, owner, key.as_str(), unit.cost),
+                    stock_unit_production(rules, game, owner, key.kind, unit.cost),
                     100,
                     key.formation,
                     0,
                 )
                 .production(
                     crate::ordinary_content::unit_production_cost_percent(
-                        rules,
-                        game,
-                        owner,
-                        key.as_str(),
+                        rules, game, owner, key.kind,
                     ),
                     None,
                 ),
@@ -3901,7 +3892,7 @@ pub(crate) fn production_cost_basis(
         Some(unit_production_cost_basis(
             unit,
             key,
-            crate::ordinary_content::unit_production_cost_percent(rules, game, owner, key.as_str()),
+            crate::ordinary_content::unit_production_cost_percent(rules, game, owner, key.kind),
         ))
     } else if let Production::Project(key) = item
         && rules.projects.get(*key)?.district_economy.is_some()
@@ -4064,8 +4055,8 @@ pub fn purchase_percent(
     let city_quotes = CityPurchaseQuotes::new(&quotes, city, c);
     match item {
         Production::Unit(order) => {
-            let kind = order.as_str();
-            let unit = rules.units.get_kind(&order.kind);
+            let kind = order.kind;
+            let unit = rules.units.get(order.kind);
             let percent = city_quotes.unit_percent(kind, unit, faith);
             let retained = match unit {
                 Some(unit)
@@ -4096,7 +4087,7 @@ pub fn faith_purchase_allowed(
     let quotes = PurchaseQuotes::new(rules, game, actor);
     match item {
         Production::Unit(order) => {
-            quotes.allows_faith_unit(order.as_str(), rules.units.get_kind(&order.kind))
+            quotes.allows_faith_unit(order.kind, rules.units.get(order.kind))
         }
         Production::Building(key) => quotes.allows_faith_building(*key, rules.buildings.get(*key)),
         _ => false,
@@ -4189,7 +4180,7 @@ impl<'a> PurchaseQuotes<'a> {
         })
     }
 
-    fn allows_faith_unit(&self, key: &str, unit: Option<&UnitDef>) -> bool {
+    fn allows_faith_unit(&self, key: UnitKind, unit: Option<&UnitDef>) -> bool {
         self.abilities().allows_faith_unit(key, unit)
             || unit.is_some_and(|unit| {
                 crate::ordinary_content::faith_unit_purchase_allowed(
@@ -4247,15 +4238,23 @@ impl<'a> PurchaseQuotes<'a> {
         )
     }
 
-    fn monumentality_unit(&self, kind: &str) -> Option<&'static str> {
-        ["builder", "settler", "trader", "archaeologist"]
-            .into_iter()
-            .find(|base| civilization::is_kind(self.rules, ContentKind::Unit, kind, base))
+    fn monumentality_unit(&self, kind: UnitKind) -> Option<UnitKind> {
+        [
+            UnitKind::Builder,
+            UnitKind::Settler,
+            UnitKind::Trader,
+            UnitKind::Archaeologist,
+        ]
+        .into_iter()
+        .find(|base| civilization::is_kind(self.rules, ContentKind::Unit, kind, *base))
     }
 
-    fn monumentality_discount(&self, kind: &str) -> i32 {
+    fn monumentality_discount(&self, kind: UnitKind) -> i32 {
         if self.monumentality()
-            && matches!(self.monumentality_unit(kind), Some("builder" | "settler"))
+            && matches!(
+                self.monumentality_unit(kind),
+                Some(UnitKind::Builder | UnitKind::Settler)
+            )
         {
             30
         } else {
@@ -4266,7 +4265,7 @@ impl<'a> PurchaseQuotes<'a> {
     fn stock_faith_unit_terms(
         &self,
         city: Option<&CityPurchaseQuotes<'_, 'a>>,
-        kind: &str,
+        kind: UnitKind,
         unit: &UnitDef,
         production: i64,
         additional_discount: i32,
@@ -4274,7 +4273,7 @@ impl<'a> PurchaseQuotes<'a> {
         let city_discount = city.map_or(0, |city| {
             100 - city.city_percent() + city.land_military_discount(unit)
         });
-        let builder_discount = if kind == "builder" {
+        let builder_discount = if kind == UnitKind::Builder {
             self.policies().builder_percent().saturating_neg()
         } else {
             0
@@ -4313,7 +4312,7 @@ pub(crate) fn stock_special_faith_unit_cost(
     game: &Game,
     actor: PlayerId,
     city: Option<CityId>,
-    kind: &str,
+    kind: UnitKind,
     additional_discount: i32,
 ) -> Option<i32> {
     let quotes = PurchaseQuotes::new(rules, game, actor);
@@ -4526,11 +4525,11 @@ impl<'q, 'a> CityPurchaseQuotes<'q, 'a> {
         (base - owner.government_discount(faith)).max(0)
     }
 
-    fn unit_percent(&self, kind: &str, unit: Option<&UnitDef>, faith: bool) -> i32 {
+    fn unit_percent(&self, kind: UnitKind, unit: Option<&UnitDef>, faith: bool) -> i32 {
         let owner = self.owner;
         let base = self.city_percent();
         let discount = unit.map_or(0, |unit| self.land_military_discount(unit));
-        let builder_percent = if kind == "builder" {
+        let builder_percent = if kind == UnitKind::Builder {
             owner.policies().builder_percent()
         } else {
             0
@@ -4575,7 +4574,7 @@ impl<'q, 'a> CityPurchaseQuotes<'q, 'a> {
 
     fn unit_terms(
         &self,
-        kind: &str,
+        kind: UnitKind,
         unit: Option<&UnitDef>,
         faith: bool,
     ) -> Option<UnitPurchaseTerms> {
@@ -4583,11 +4582,11 @@ impl<'q, 'a> CityPurchaseQuotes<'q, 'a> {
         let (rules, game, actor) = (owner.rules, owner.game, owner.actor);
         if faith {
             match kind {
-                "naturalist" => {
+                UnitKind::Naturalist => {
                     return crate::culture::naturalist_cost_in_city(rules, game, actor, self.id)
                         .map(UnitPurchaseTerms::Fixed);
                 }
-                "rock_band" => {
+                UnitKind::RockBand => {
                     return crate::rock_bands::purchase_cost_in_city(rules, game, actor, self.id)
                         .map(UnitPurchaseTerms::Fixed);
                 }
@@ -4609,7 +4608,7 @@ impl<'q, 'a> CityPurchaseQuotes<'q, 'a> {
                 )
             });
         }
-        if faith && (unit.class == UnitClass::Religious || kind == "warrior_monk") {
+        if faith && (unit.class == UnitClass::Religious || kind == UnitKind::WarriorMonk) {
             return crate::religion::purchase_cost(rules, game, self.id, kind)
                 .map(UnitPurchaseTerms::Fixed);
         }
@@ -4703,7 +4702,7 @@ impl<'q, 'a> CityPurchaseQuotes<'q, 'a> {
         let (rules, game) = (owner.rules, owner.game);
         match item {
             Production::Unit(order) => Some(
-                self.unit_terms(order.as_str(), rules.units.get_kind(&order.kind), faith)?
+                self.unit_terms(order.kind, rules.units.get(order.kind), faith)?
                     .cost(order, owner.speed),
             ),
             Production::Building(kind) => {
@@ -5240,7 +5239,7 @@ mod tests {
         });
         let unit = Unit {
             owner,
-            kind: "warrior".into(),
+            kind: UnitKind::Warrior,
             plot: land,
             training_movement_bonus: 2,
             ..Unit::default()

@@ -1,5 +1,6 @@
 use c6_sim::model::DistrictKind;
 use c6_sim::research::{ResearchKey, membership::CivicId, membership::TechnologyId};
+use c6_sim::model::UnitKind;
 #[path = "support/policy_configuration.rs"]
 mod configuration_fixture;
 
@@ -331,7 +332,7 @@ fn lifetime_governor_title_cap_survives_spending_and_reload() {
         .game
         .units
         .iter()
-        .find(|(_, unit)| unit.owner == ACTOR && unit.kind == "settler")
+        .find(|(_, unit)| unit.owner == ACTOR && unit.kind == UnitKind::Settler)
         .unwrap()
         .0;
     sim.execute(

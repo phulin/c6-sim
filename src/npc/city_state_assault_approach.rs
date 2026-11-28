@@ -1,5 +1,6 @@
 //! Arrival and deadline for the City-State City Assault Approach phase.
 
+use crate::model::UnitKind;
 use super::city_state_assault::{
     ApproachHold, AssaultStage, AssaultTeam, CityAssault, begin_approach_evaluation,
     finish_approach_evaluation, store_rally_hold,
@@ -343,16 +344,16 @@ pub(super) fn friendly_occupant(
     let game = facts.game;
     let Some(layer) = facts
         .owned_unit(mover)
-        .and_then(|unit| rules.stock_unit_location_layer(&unit.kind))
+        .and_then(|unit| rules.stock_unit_location_layer(unit.kind))
     else {
         return false;
     };
     game.units.iter().any(|(id, other)| {
         other.plot == plot
             && other.hp > 0
-            && rules.stock_unit_location_layer(&other.kind) == Some(layer)
-            && other.kind != "spy"
-            && !crate::trade::is_trader(&other.kind)
+            && rules.stock_unit_location_layer(other.kind) == Some(layer)
+            && other.kind != UnitKind::Spy
+            && !crate::trade::is_trader(other.kind)
             && !game
                 .systems
                 .air
@@ -360,11 +361,11 @@ pub(super) fn friendly_occupant(
                 .get(&id)
                 .is_some_and(|aircraft| matches!(aircraft.base, crate::air::Base::Carrier(_)))
             && if other.owner == facts.actor() {
-                rules.units.get_kind(&other.kind).is_some_and(|other| {
+                rules.units.get(other.kind).is_some_and(|other| {
                     crate::tactics::movement_participants(game, mover)
                         .filter_map(|member| facts.owned_unit(member))
                         .filter(|unit| unit.hp > 0)
-                        .filter_map(|unit| rules.units.get_kind(&unit.kind))
+                        .filter_map(|unit| rules.units.get(unit.kind))
                         .any(|definition| {
                             shares_formation_type(definition, other.domain, other.formation_class())
                         })
@@ -471,12 +472,12 @@ mod tests {
         city
     }
 
-    fn add_unit(game: &mut Game, owner: PlayerId, plot: PlotId, kind: &str) -> UnitId {
+    fn add_unit(game: &mut Game, owner: PlayerId, plot: PlotId, kind: UnitKind) -> UnitId {
         crate::lifecycle::insert_unit(
             game,
             Unit {
                 owner,
-                kind: kind.into(),
+                kind,
                 plot,
                 hp: 100,
                 movement: MovementPoints::ZERO,
@@ -520,7 +521,7 @@ mod tests {
     #[test]
     fn actual_and_predicted_arrival_succeed_at_the_deadline_with_no_live_movement() {
         let (rules, mut game, owner) = fixture();
-        let unit = add_unit(&mut game, owner, RALLY, "warrior");
+        let unit = add_unit(&mut game, owner, RALLY, UnitKind::Warrior);
         assert!(replace_members(&mut game, owner, vec![unit], None));
         check(
             &rules,
@@ -558,7 +559,7 @@ mod tests {
     #[test]
     fn prediction_requires_a_first_turn_label_with_movement_left_and_a_free_formation_slot() {
         let (rules, mut game, owner) = fixture();
-        let unit = add_unit(&mut game, owner, PlotId(5), "warrior");
+        let unit = add_unit(&mut game, owner, PlotId(5), UnitKind::Warrior);
         assert!(replace_members(&mut game, owner, vec![unit], None));
 
         for origin in [PlotId(5), PlotId(6)] {
@@ -574,7 +575,7 @@ mod tests {
         }
 
         game.units.get_mut(unit).unwrap().plot = PlotId(7);
-        let blocker = add_unit(&mut game, owner, APPROACH_PLOT, "archer");
+        let blocker = add_unit(&mut game, owner, APPROACH_PLOT, UnitKind::Archer);
         check(
             &rules,
             &mut game,
@@ -583,7 +584,7 @@ mod tests {
             Some(unit),
             ApproachReason::StillApproaching,
         );
-        game.units.get_mut(blocker).unwrap().kind = "builder".into();
+        game.units.get_mut(blocker).unwrap().kind = UnitKind::Builder.into();
         check(
             &rules,
             &mut game,
@@ -599,12 +600,12 @@ mod tests {
     #[test]
     fn gate_checks_only_the_nearest_eligible_member_and_keeps_supplied_ties() {
         let (rules, mut game, owner) = fixture();
-        let nearest = add_unit(&mut game, owner, PlotId(7), "warrior");
-        let tied = add_unit(&mut game, owner, PlotId(13), "warrior");
-        let farther = add_unit(&mut game, owner, PlotId(14), "horseman");
-        let unassigned = add_unit(&mut game, owner, TARGET, "warrior");
+        let nearest = add_unit(&mut game, owner, PlotId(7), UnitKind::Warrior);
+        let tied = add_unit(&mut game, owner, PlotId(13), UnitKind::Warrior);
+        let farther = add_unit(&mut game, owner, PlotId(14), UnitKind::Horseman);
+        let unassigned = add_unit(&mut game, owner, TARGET, UnitKind::Warrior);
         let enemy = game.active_player;
-        let foreign = add_unit(&mut game, enemy, TARGET, "warrior");
+        let foreign = add_unit(&mut game, enemy, TARGET, UnitKind::Warrior);
         assert!(replace_members(
             &mut game,
             owner,
@@ -612,7 +613,7 @@ mod tests {
             None
         ));
 
-        let blocker = add_unit(&mut game, owner, APPROACH_PLOT, "archer");
+        let blocker = add_unit(&mut game, owner, APPROACH_PLOT, UnitKind::Archer);
         check(
             &rules,
             &mut game,
@@ -635,7 +636,7 @@ mod tests {
     #[test]
     fn deadline_leaves_selected_orders_and_retirement_to_the_controller() {
         let (rules, mut game, owner) = fixture();
-        let unit = add_unit(&mut game, owner, RALLY, "warrior");
+        let unit = add_unit(&mut game, owner, RALLY, UnitKind::Warrior);
         assert!(replace_members(&mut game, owner, vec![unit], None));
         check(
             &rules,
@@ -688,14 +689,14 @@ mod tests {
     #[test]
     fn prediction_checks_live_nonwar_occupants_in_the_stock_location_layer() {
         let (rules, mut game, owner) = fixture();
-        let unit = add_unit(&mut game, owner, PlotId(7), "warrior");
+        let unit = add_unit(&mut game, owner, PlotId(7), UnitKind::Warrior);
         assert!(replace_members(&mut game, owner, vec![unit], None));
         let third = game
             .players
             .ids()
             .find(|&id| id != owner && id != game.active_player)
             .unwrap();
-        let blocker = add_unit(&mut game, third, APPROACH_PLOT, "builder");
+        let blocker = add_unit(&mut game, third, APPROACH_PLOT, UnitKind::Builder);
         game.players
             .get_mut(owner)
             .unwrap()
@@ -710,7 +711,7 @@ mod tests {
             ApproachReason::StillApproaching,
         );
 
-        game.units.get_mut(blocker).unwrap().kind = "missionary".into();
+        game.units.get_mut(blocker).unwrap().kind = UnitKind::Missionary.into();
         check(
             &rules,
             &mut game,

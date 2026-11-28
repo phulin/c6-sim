@@ -66,14 +66,14 @@ fn add_unit(
     g: &mut Game,
     owner: PlayerId,
     plot: PlotId,
-    kind: &str,
+    kind: UnitKind,
     religion: Option<ReligionId>,
     charges: u32,
 ) -> UnitId {
     let id = g.units.insert(Unit {
         owner,
         plot,
-        kind: kind.into(),
+        kind,
         religion,
         charges,
         hp: 100,
@@ -99,7 +99,7 @@ fn found(r: &c6_sim::rules::Ruleset, g: &mut Game, city: CityId) -> ReligionId {
         g,
         PlayerId(0),
         g.cities.get(city).unwrap().plot,
-        "great_prophet",
+        UnitKind::GreatProphet,
         None,
         0,
     );
@@ -124,12 +124,19 @@ fn theology_at_peace_uses_only_gameplay_rng_and_replays() {
         name: "Other".into(),
         ..Default::default()
     });
-    let attacker = add_unit(&mut g, PlayerId(0), PlotId(10), "apostle", Some(faith), 3);
+    let attacker = add_unit(
+        &mut g,
+        PlayerId(0),
+        PlotId(10),
+        UnitKind::Apostle,
+        Some(faith),
+        3,
+    );
     let defender = add_unit(
         &mut g,
         PlayerId(1),
         PlotId(11),
-        "missionary",
+        UnitKind::Missionary,
         Some(other),
         3,
     );
@@ -180,8 +187,22 @@ fn theological_combat_fixture() -> (c6_sim::rules::Ruleset, Game, UnitId, UnitId
     }
     assert!(game.board.set_river(from, to, false));
     assert!(game.board.set_cliff(from, to, false));
-    let attacker = add_unit(&mut game, PlayerId(0), from, "apostle", Some(faith), 3);
-    let defender = add_unit(&mut game, PlayerId(1), to, "missionary", Some(rival), 3);
+    let attacker = add_unit(
+        &mut game,
+        PlayerId(0),
+        from,
+        UnitKind::Apostle,
+        Some(faith),
+        3,
+    );
+    let defender = add_unit(
+        &mut game,
+        PlayerId(1),
+        to,
+        UnitKind::Missionary,
+        Some(rival),
+        3,
+    );
     (rules, game, attacker, defender)
 }
 
@@ -374,10 +395,10 @@ fn warrior_monks_purchase_gates_are_explicit() {
         .unwrap()
         .beliefs
         .insert(BeliefId::WarriorMonks);
-    assert!(religion::purchase_allowed(&r, &g, PlayerId(0), a, "warrior_monk").is_ok());
+    assert!(religion::purchase_allowed(&r, &g, PlayerId(0), a, UnitKind::WarriorMonk).is_ok());
     let saved_faith = g.players.get(PlayerId(0)).unwrap().faith.hundredths();
     g.players.get_mut(PlayerId(0)).unwrap().faith = 0.into();
-    assert!(religion::purchase_allowed(&r, &g, PlayerId(0), a, "warrior_monk").is_err());
+    assert!(religion::purchase_allowed(&r, &g, PlayerId(0), a, UnitKind::WarriorMonk).is_err());
     g.players.get_mut(PlayerId(0)).unwrap().faith = saved_faith.into();
     let site = g.cities.get(a).unwrap().districts[0];
     g.districts
@@ -385,7 +406,7 @@ fn warrior_monks_purchase_gates_are_explicit() {
         .unwrap()
         .buildings
         .remove(BuildingKind::Temple);
-    assert!(religion::purchase_allowed(&r, &g, PlayerId(0), a, "warrior_monk").is_err());
+    assert!(religion::purchase_allowed(&r, &g, PlayerId(0), a, UnitKind::WarriorMonk).is_err());
     assert!(
         religion::validate(
             &r,
@@ -402,7 +423,14 @@ fn warrior_monks_purchase_gates_are_explicit() {
 fn founder_benefits_and_worship_category_are_exclusive() {
     let (r, mut g, a, _) = fixture();
     let faith = found(&r, &mut g, a);
-    let apostle = add_unit(&mut g, PlayerId(0), PlotId(10), "apostle", Some(faith), 3);
+    let apostle = add_unit(
+        &mut g,
+        PlayerId(0),
+        PlotId(10),
+        UnitKind::Apostle,
+        Some(faith),
+        3,
+    );
     religion::apply(
         &r,
         &mut g,
@@ -412,7 +440,14 @@ fn founder_benefits_and_worship_category_are_exclusive() {
             belief: BeliefId::Mosque,
         },
     );
-    let second = add_unit(&mut g, PlayerId(0), PlotId(10), "apostle", Some(faith), 3);
+    let second = add_unit(
+        &mut g,
+        PlayerId(0),
+        PlotId(10),
+        UnitKind::Apostle,
+        Some(faith),
+        3,
+    );
     assert!(
         religion::validate(
             &r,
@@ -582,13 +617,13 @@ fn pantheon_rewards_are_atomic_and_growth_hooks_are_bonuses() {
     let n = g
         .units
         .iter()
-        .filter(|(_, u)| u.kind == "settler" && u.owner == PlayerId(0))
+        .filter(|(_, u)| u.kind == UnitKind::Settler && u.owner == PlayerId(0))
         .count();
     religion::apply(&r, &mut g, PlayerId(0), cmd);
     assert_eq!(
         g.units
             .iter()
-            .filter(|(_, u)| u.kind == "settler" && u.owner == PlayerId(0))
+            .filter(|(_, u)| u.kind == UnitKind::Settler && u.owner == PlayerId(0))
             .count(),
         n + 1
     );
@@ -604,8 +639,22 @@ fn religious_strength_and_moksha_pressure_have_executable_consumers() {
         name: "Other".into(),
         ..Default::default()
     });
-    let attacker = add_unit(&mut g, PlayerId(0), PlotId(10), "apostle", Some(faith), 3);
-    let defender = add_unit(&mut g, PlayerId(1), PlotId(11), "apostle", Some(other), 3);
+    let attacker = add_unit(
+        &mut g,
+        PlayerId(0),
+        PlotId(10),
+        UnitKind::Apostle,
+        Some(faith),
+        3,
+    );
+    let defender = add_unit(
+        &mut g,
+        PlayerId(1),
+        PlotId(11),
+        UnitKind::Apostle,
+        Some(other),
+        3,
+    );
     let cmd = Command::TheologicalCombat { attacker, defender };
     let mut control = g.clone();
     g.players

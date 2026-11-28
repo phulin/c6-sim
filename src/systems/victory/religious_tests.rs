@@ -1,4 +1,5 @@
 use super::*;
+use crate::model::UnitKind;
 use crate::{
     Simulator,
     setup::{GameConfig, new_game},
@@ -241,7 +242,7 @@ fn a_conquistador_religion_copy_pulses_the_former_owners_unmodified_city() {
     let neighbor = game.board.neighbors(center)[0];
     game.units.insert(Unit {
         owner: former,
-        kind: "conquistador".into(),
+        kind: UnitKind::Conquistador,
         plot: neighbor,
         hp: 100,
         ..Unit::default()

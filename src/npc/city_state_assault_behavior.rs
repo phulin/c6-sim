@@ -44,7 +44,7 @@ fn supported(rules: &Ruleset, game: &Game, owner: PlayerId, assault: &CityAssaul
                     && unit.hp > 0
                     && rules
                         .units
-                        .get_kind(&unit.kind)
+                        .get(unit.kind)
                         .is_some_and(|definition| ordinary_land_combat(unit, definition))
             })
         })
@@ -419,7 +419,7 @@ fn recruit_land(
             let Some(unit) = game.units.get(id) else {
                 return false;
             };
-            rules.units.get_kind(&unit.kind).is_some_and(|definition| {
+            rules.units.get(unit.kind).is_some_and(|definition| {
                 ordinary_land_combat(unit, definition)
                     && !crate::unit_economy::hard_obsolete(player, definition)
             })

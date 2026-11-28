@@ -1,3 +1,4 @@
+use c6_sim::model::UnitKind;
 use crate::owner_activation::next_activation;
 use c6_sim::model::ProjectKind;
 use c6_sim::model::BuildingKind;
@@ -73,10 +74,10 @@ fn fixture_with_city_states(city_states: u32) -> Simulator {
     Simulator { rules, game }
 }
 
-fn unit(sim: &mut Simulator, owner: PlayerId, kind: &str, plot: PlotId) -> UnitId {
+fn unit(sim: &mut Simulator, owner: PlayerId, kind: UnitKind, plot: PlotId) -> UnitId {
     let id = sim.game.units.insert(Unit {
         owner,
-        kind: kind.into(),
+        kind,
         plot,
         hp: 100,
         movement: c6_sim::MovementPoints::from_whole(2),
@@ -88,7 +89,7 @@ fn unit(sim: &mut Simulator, owner: PlayerId, kind: &str, plot: PlotId) -> UnitI
 }
 
 fn found(sim: &mut Simulator, actor: PlayerId, plot: PlotId) -> CityId {
-    let settler = unit(sim, actor, "settler", plot);
+    let settler = unit(sim, actor, UnitKind::Settler, plot);
     sim.game.active_player = actor;
     refresh_visibility(&sim.rules, &mut sim.game);
     sim.execute(
@@ -160,7 +161,7 @@ fn capture(sim: &mut Simulator, actor: PlayerId, city: CityId) {
     let defender = c.owner;
     let plot = c.plot;
     let from = sim.game.board.neighbors(plot)[2];
-    let attacker = unit(sim, actor, "warrior", from);
+    let attacker = unit(sim, actor, UnitKind::Warrior, from);
     sim.game.diplomacy.relation_mut(actor, defender).at_war = true;
     sim.game.active_player = actor;
     refresh_visibility(&sim.rules, &mut sim.game);

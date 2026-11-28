@@ -10,13 +10,12 @@ use crate::{
     modifier::{Modifier, YieldChannel},
     resources::ResourceBalances,
     rng::RngStreams,
-    rules::{PolicySlot, Ruleset, compiled_units::UnitTypeNames},
+    rules::{PolicySlot, Ruleset},
     store::Store,
 };
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, BTreeSet};
 use std::num::NonZeroU32;
-use std::sync::Arc;
 
 pub(crate) mod bookkeeping;
 mod district_slots;
@@ -651,31 +650,18 @@ impl UnitOrder {
     pub fn as_str(&self) -> &str {
         self.kind.as_str()
     }
-    pub fn new(kind: impl Into<UnitKind>, formation: UnitFormation) -> Self {
-        Self {
-            kind: kind.into(),
-            formation,
-        }
+    pub fn new(kind: UnitKind, formation: UnitFormation) -> Self {
+        Self { kind, formation }
     }
 }
-impl From<Key> for UnitOrder {
-    fn from(kind: Key) -> Self {
-        Self::new(kind, UnitFormation::Single)
-    }
-}
-impl From<&str> for UnitOrder {
-    fn from(kind: &str) -> Self {
+impl From<UnitKind> for UnitOrder {
+    fn from(kind: UnitKind) -> Self {
         Self::new(kind, UnitFormation::Single)
     }
 }
 impl From<&UnitOrder> for UnitOrder {
     fn from(order: &UnitOrder) -> Self {
         order.clone()
-    }
-}
-impl From<&String> for UnitOrder {
-    fn from(kind: &String) -> Self {
-        kind.as_str().into()
     }
 }
 impl std::fmt::Display for UnitOrder {
@@ -725,13 +711,6 @@ pub enum Production {
 }
 
 impl Production {
-    pub(crate) fn bind_unit_kind(&mut self, units: &UnitStore) {
-        if let Self::Unit(order) = self
-            && let Some(names) = &units.names
-        {
-            order.kind.bind(names);
-        }
-    }
 }
 /// Physical wonder reservation; production work lives only in ProductionBank.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -1031,13 +1010,13 @@ pub(crate) enum PermanentAbilityEffect {
 
 impl PermanentUnitAbility {
     /// The replacement must accept the ability's stock unit-class tags.
-    pub(crate) fn eligible_for(self, key: &str, definition: &crate::rules::UnitDef) -> bool {
+    pub(crate) fn eligible_for(self, key: UnitKind, definition: &crate::rules::UnitDef) -> bool {
         use crate::rules::UnitClass::*;
         use PermanentUnitAbility::*;
 
         let class = definition.class;
         // The Keshig shares the Ranged promotion class, but has its own stock ability tags.
-        let keshig = key == "keshig";
+        let keshig = key == UnitKind::Keshig;
         let infantry = !keshig && matches!(class, AntiCavalry | Melee | Ranged);
         let cavalry = matches!(class, HeavyCavalry | LightCavalry);
         let siege = class == Siege;
@@ -1046,7 +1025,7 @@ impl PermanentUnitAbility {
         let naval_combat = matches!(class, NavalMelee | NavalRanged | NavalRaider);
         match self {
             BarracksExperience => infantry,
-            BasilikoiPaidesExperience => infantry || siege || key == "hetairoi",
+            BasilikoiPaidesExperience => infantry || siege || key == UnitKind::Hetairoi,
             StableExperience => cavalry || siege,
             ArmoryExperience | MilitaryAcademyExperience => infantry || cavalry || siege,
             OrduExperience => cavalry || siege || keshig,
@@ -1148,7 +1127,7 @@ pub struct Unit {
     pub religious_strength: i32,
     pub embarked: bool,
 }
-/// Stable unit instances with a shared, ruleset-bound key catalog in managed play.
+/// Stable unit instances with stock unit kinds.
 #[derive(Clone, Debug, Default)]
 pub struct UnitStore {
     store: Store<UnitId, Shared<StoredUnit>>,
@@ -1160,7 +1139,6 @@ pub struct UnitStore {
     /// Saves without this marker have unknown stock allocator histories.
     stock_owner_unit_ids: bool,
     detached_owner_units: Option<Shared<BTreeSet<UnitId>>>,
-    names: Option<Arc<UnitTypeNames>>,
 }
 
 /// A registered stock unit whose placement failed.
@@ -1275,7 +1253,7 @@ impl UnitUpgradeProgress {
     pub(crate) fn from_unit(
         unit: &Unit,
         promotion_level: u32,
-        target: &str,
+        target: UnitKind,
         definition: &crate::rules::UnitDef,
     ) -> Self {
         Self {
@@ -1636,7 +1614,6 @@ impl<'de> Deserialize<'de> for UnitStore {
             stock_owner_unit_ids,
             detached_owner_units,
             unplaced,
-            names: None,
         };
         if !units.owner_rosters_valid(|_| true) {
             return Err(serde::de::Error::custom("invalid owner-local unit roster"));
@@ -1675,11 +1652,8 @@ impl UnitStore {
         self.owner_rosters.get(&owner)?.stock_id(id)
     }
 
-    pub fn insert(&mut self, mut unit: Unit) -> UnitId {
+    pub fn insert(&mut self, unit: Unit) -> UnitId {
         self.sync_plot_presence();
-        if let Some(names) = &self.names {
-            unit.kind.bind(names);
-        }
         let plot_entry = Some(self.next_plot_entry(unit.plot));
         let plot = unit.plot;
         let owner = unit.owner;
@@ -1896,7 +1870,8 @@ impl UnitStore {
                     Some(OwnerUnitSlot::Held { id, unit, facts })
                         if !available
                             && unit.owner == owner
-                            && (facts.spy_acquired_promotions == 0 || unit.kind == "spy")
+                            && (facts.spy_acquired_promotions == 0
+                                || unit.kind == UnitKind::Spy)
                             && usize::from(facts.spy_acquired_promotions)
                                 <= crate::espionage::PROMOTIONS.len()
                             && (self.contains(*id) || self.store.is_tombstone(*id)) => {}
@@ -1913,7 +1888,8 @@ impl UnitStore {
         }
         if let Some(detached) = &self.detached_owner_units {
             for &id in detached.iter() {
-                if !seen.insert(id) || !self.get(id).is_some_and(|unit| unit.kind == "spy") {
+                if !seen.insert(id) || !self.get(id).is_some_and(|unit| unit.kind == UnitKind::Spy)
+                {
                     return false;
                 }
             }
@@ -2205,24 +2181,6 @@ impl UnitStore {
             );
         }
         Some(unit)
-    }
-
-    pub(crate) fn bind_types(&mut self, rules: &Ruleset) -> Arc<UnitTypeNames> {
-        let names = rules.units.names();
-        self.names = Some(Arc::clone(&names));
-        for (_, unit) in self.iter_mut() {
-            unit.kind.bind(&names);
-        }
-        for unit in self.unplaced.values_mut() {
-            unit.kind.bind(&names);
-        }
-        names
-    }
-
-    pub(crate) fn kind_for_key(&self, key: &str) -> UnitKind {
-        self.names
-            .as_ref()
-            .map_or_else(|| key.into(), |names| names.kind(key))
     }
 }
 
@@ -2630,15 +2588,6 @@ impl Game {
         id
     }
 
-    pub(crate) fn bind_unit_types(&mut self, rules: &Ruleset) -> Arc<UnitTypeNames> {
-        let names = self.units.bind_types(rules);
-        for (_, city) in self.cities.iter_mut() {
-            for item in city.production_orders_mut() {
-                item.bind_unit_kind(&self.units);
-            }
-        }
-        names
-    }
 }
 
 #[cfg(test)]

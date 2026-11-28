@@ -1,6 +1,7 @@
 use c6_sim::model::GovernmentKind;
 use c6_sim::model::PolicyKind;
 use c6_sim::research::membership::CivicId;
+use c6_sim::model::UnitKind;
 use c6_sim::{
     GameConfig,
     engine::AttackTarget,
@@ -34,10 +35,10 @@ fn fixture(rules: &Ruleset) -> Game {
     .unwrap()
 }
 
-fn unit(game: &mut Game, owner: PlayerId, kind: &str, plot: PlotId) -> UnitId {
+fn unit(game: &mut Game, owner: PlayerId, kind: UnitKind, plot: PlotId) -> UnitId {
     game.units.insert(Unit {
         owner,
-        kind: kind.into(),
+        kind,
         plot,
         ..Default::default()
     })
@@ -129,12 +130,12 @@ fn stock_combat_policy_conditions_match_legacy_encounters() {
         tile.owner = None;
     }
     game.board.get_mut(battle).unwrap().owner = Some(OWNER);
-    let warrior = unit(&mut game, OWNER, "warrior", far);
-    let archer = unit(&mut game, OWNER, "archer", far);
-    let recon = unit(&mut game, OWNER, "skirmisher", far);
-    let monk = unit(&mut game, OWNER, "warrior_monk", far);
-    let rival = unit(&mut game, RIVAL, "warrior", battle);
-    let robot = unit(&mut game, RIVAL, "giant_death_robot", battle);
+    let warrior = unit(&mut game, OWNER, UnitKind::Warrior, far);
+    let archer = unit(&mut game, OWNER, UnitKind::Archer, far);
+    let recon = unit(&mut game, OWNER, UnitKind::Skirmisher, far);
+    let monk = unit(&mut game, OWNER, UnitKind::WarriorMonk, far);
+    let rival = unit(&mut game, RIVAL, UnitKind::Warrior, battle);
+    let robot = unit(&mut game, RIVAL, UnitKind::GiantDeathRobot, battle);
     let city = game.cities.insert(City {
         owner: RIVAL,
         plot: battle,
@@ -340,20 +341,20 @@ fn combat_policy_definitions_validate_and_round_trip() {
         .get_mut(PolicyKind::Discipline)
         .unwrap()
         .effects = vec![PolicyEffect::CombatModifier(CombatModifier {
-        conditions: vec![CombatRecipientCondition::ExcludesUnit("absent_unit".into())],
+        conditions: vec![CombatRecipientCondition::ExcludesUnit(
+                UnitKind::GreatScientist,
+            )],
         operation: Operation::Add(Value::CombatStrength(5)),
     })];
     validate_game(&custom, &game).unwrap();
+
+    assert!(serde_json::from_str::<CombatRecipientCondition>(r#"{"ExcludesUnit":""}"#).is_err());
 
     for (conditions, operation) in [
         (vec![], Operation::AddPercent(Value::CombatStrength(5))),
         (vec![], Operation::Add(Value::ReligiousStrength(5))),
         (
             vec![CombatRecipientCondition::UnitClasses(vec![])],
-            Operation::Add(Value::CombatStrength(5)),
-        ),
-        (
-            vec![CombatRecipientCondition::ExcludesUnit(String::new())],
             Operation::Add(Value::CombatStrength(5)),
         ),
     ] {

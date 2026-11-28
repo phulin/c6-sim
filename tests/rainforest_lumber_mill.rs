@@ -1,4 +1,5 @@
 //! Public-documentation-based approximate charged worker operations.
+use c6_sim::model::UnitKind;
 use c6_sim::model::ImprovementKind;
 use c6_sim::model::ResourceKind;
 use c6_sim::research::{membership::CivicId, membership::TechnologyId};
@@ -14,7 +15,7 @@ use c6_sim::{
     visibility,
 };
 use std::sync::Arc;
-fn fixture(kind: &str) -> (Simulator, PlayerId, CityId, UnitId, PlotId) {
+fn fixture(kind: UnitKind) -> (Simulator, PlayerId, CityId, UnitId, PlotId) {
     let rules = Arc::new(Ruleset::stock());
     let game = new_game(
         &rules,
@@ -62,7 +63,7 @@ fn fixture(kind: &str) -> (Simulator, PlayerId, CityId, UnitId, PlotId) {
     };
     let builder = sim.game.units.insert(Unit {
         owner: actor,
-        kind: kind.into(),
+        kind,
         plot,
         hp: 100,
         movement: MovementPoints::from_whole(2),
@@ -114,7 +115,7 @@ fn choice(sim: &mut Simulator, actor: PlayerId, cmd: Command, allowed: bool) {
 
 #[test]
 fn final_charge_removes_builder_but_keeps_rainforest_and_mill() {
-    let (mut sim, actor, _, unit, plot) = fixture("builder");
+    let (mut sim, actor, _, unit, plot) = fixture(UnitKind::Builder);
     prerequisites(&mut sim, actor, true, true);
     sim.game.board.get_mut(plot).unwrap().feature = Some(Feature::Rainforest);
     sim.game.units.get_mut(unit).unwrap().charges = 1;
@@ -133,7 +134,7 @@ fn final_charge_removes_builder_but_keeps_rainforest_and_mill() {
 #[test]
 fn rainforest_permission_does_not_override_ruleset_resource_or_feature_restrictions() {
     for forbid_feature in [false, true] {
-        let (mut sim, actor, _, unit, plot) = fixture("builder");
+        let (mut sim, actor, _, unit, plot) = fixture(UnitKind::Builder);
         prerequisites(&mut sim, actor, true, true);
         sim.game.board.get_mut(plot).unwrap().feature = Some(Feature::Rainforest);
         let def = Arc::make_mut(&mut sim.rules)

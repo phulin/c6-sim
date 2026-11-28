@@ -82,7 +82,7 @@ pub(super) fn execute_move(
         .copied()
         .filter_map(|id| {
             let unit = game.units.get(id)?;
-            let def = rules.units.get_kind(&unit.kind)?;
+            let def = rules.units.get(unit.kind)?;
             if unit.owner != owner
                 || unit.hp <= 0
                 || unit.embarked
@@ -128,7 +128,7 @@ fn move_destination(
     };
     let mover = facts.owned_unit(id).filter(|unit| unit.hp > 0)?;
     let capabilities = query::movement_capabilities(rules, game, id)?;
-    let layer = rules.stock_unit_location_layer(&mover.kind)?;
+    let layer = rules.stock_unit_location_layer(mover.kind)?;
     let placement = |plot| {
         game.board.get(plot).is_some_and(|tile| {
             crate::geography::passable(game, plot)
@@ -143,7 +143,7 @@ fn move_destination(
         facts.units_at_with_publication(rules, plot, false, |other| {
             other.hp > 0
                 && facts.at_war(other.owner)
-                && rules.stock_unit_location_layer(other.kind) == Some(layer)
+                && rules.stock_unit_location_layer(*other.kind) == Some(layer)
         })
     };
     let mut radius = if crate::tactics::active_escort(rules, game, id).is_some() {
@@ -180,7 +180,7 @@ fn move_destination(
     }
 
     let geometry = board.geometry();
-    let combat_unit = crate::tactics::military_kind(rules, &mover.kind);
+    let combat_unit = crate::tactics::military_kind(rules, mover.kind);
     let mut best = None;
     visit_plot_rings(geometry.hex(target)?, radius as i32, |hex| {
         let Some(plot) = geometry.id_at(hex) else {
@@ -193,7 +193,7 @@ fn move_destination(
         if game.units.iter().any(|(_, other)| {
             other.plot == plot
                 && other.hp > 0
-                && rules.stock_unit_location_layer(&other.kind) == Some(layer)
+                && rules.stock_unit_location_layer(other.kind) == Some(layer)
                 && (other.owner == owner && plot != mover.plot || facts.at_war(other.owner))
         }) {
             return;

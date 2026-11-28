@@ -1,4 +1,6 @@
 //! Route planning for player orders and stock NPC behavior.
+#[cfg(test)]
+use crate::model::UnitKind;
 use crate::{
     MovementPoints,
     hex::HexGeometry,
@@ -201,12 +203,12 @@ impl<'a, 'r> RouteSearch<'a, 'r> {
         if members.iter().any(|(_, member)| member.plot != unit.plot) {
             return None;
         }
-        let attacker = if allow_attack && crate::tactics::military_kind(rules, &unit.kind) {
+        let attacker = if allow_attack && crate::tactics::military_kind(rules, unit.kind) {
             Some(id)
         } else if allow_attack {
             members
                 .iter()
-                .find(|(_, member)| crate::tactics::military_kind(rules, &member.kind))
+                .find(|(_, member)| crate::tactics::military_kind(rules, member.kind))
                 .map(|&(member, _)| member)
         } else {
             None
@@ -661,7 +663,7 @@ mod tests {
                 &mut game,
                 Unit {
                     owner,
-                    kind: "warrior".into(),
+                    kind: UnitKind::Warrior,
                     plot,
                     hp: 100,
                     movement: MovementPoints::from_whole(2),

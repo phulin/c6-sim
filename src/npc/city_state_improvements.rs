@@ -4,6 +4,7 @@ use crate::research::{membership::CivicId, membership::TechnologyId};
 mod economy;
 mod food_curve;
 
+use crate::model::UnitKind;
 use self::food_curve::{FoodCurve, FoodGrowth};
 use super::opening_combat::city_state_build_combat;
 use crate::{
@@ -26,7 +27,7 @@ use crate::{
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
 
-const BUILDER: &str = "builder";
+const BUILDER: UnitKind = UnitKind::Builder;
 const Q8: i64 = 256;
 
 #[derive(Clone, Debug, Default, Serialize, Deserialize)]
@@ -173,7 +174,7 @@ impl BuilderRequest {
 }
 
 pub(crate) fn is_builder(item: &Production) -> bool {
-    matches!(item, Production::Unit(unit) if unit.as_str() == BUILDER)
+    matches!(item, Production::Unit(unit) if unit.kind == BUILDER)
 }
 
 fn stock_city_states(_rules: &Ruleset, game: &Game, owner: PlayerId) -> bool {
@@ -282,8 +283,7 @@ fn plot_is_available(
 
 fn free_builder(game: &Game, owner: PlayerId, id: UnitId) -> Option<&Unit> {
     let unit = game.units.get(id)?;
-    (unit.owner == owner && unit.kind.as_str() == BUILDER && unit.hp > 0 && unit.charges > 0)
-        .then_some(unit)
+    (unit.owner == owner && unit.kind == BUILDER && unit.hp > 0 && unit.charges > 0).then_some(unit)
 }
 
 fn matching_builder(rules: &Ruleset, game: &Game, owner: PlayerId, plot: PlotId) -> Option<UnitId> {
@@ -894,7 +894,7 @@ fn city_build_ratings(rules: &Ruleset, game: &Game, city: CityId) -> Option<City
     let mut ordinary_unit_q8 = 0;
     for item in selectable(ConstructionCategory::Units)? {
         if is_builder(&item)
-            || matches!(&item, Production::Unit(order) if rules.units.get(order.as_str())
+            || matches!(&item, Production::Unit(order) if rules.units.get(order.kind)
                 .is_some_and(|unit| unit.can_found || unit.charges > 0))
         {
             continue;
@@ -903,10 +903,10 @@ fn city_build_ratings(rules: &Ruleset, game: &Game, city: CityId) -> Option<City
         let Production::Unit(order) = &item else {
             return None;
         };
-        let income_q8 = match order.as_str() {
-            "warrior" => combat.warrior_q8,
-            "slinger" => combat.slinger_q8,
-            "scout" => combat.scout_q8,
+        let income_q8 = match order.kind {
+            UnitKind::Warrior => combat.warrior_q8,
+            UnitKind::Slinger => combat.slinger_q8,
+            UnitKind::Scout => combat.scout_q8,
             _ => return None,
         };
         let score = opening_score(&item, delay, speed, income_q8)?;

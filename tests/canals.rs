@@ -57,7 +57,7 @@ fn ordinary(game: &Game, plot: PlotId) -> Production {
 fn galley(game: &mut Game, actor: PlayerId, plot: PlotId) -> UnitId {
     let ship = game.units.insert(Unit {
         owner: actor,
-        kind: "galley".into(),
+        kind: UnitKind::Galley,
         plot,
         hp: 100,
         movement: MovementPoints::from_whole(8),
@@ -371,7 +371,13 @@ fn panama_reserves_completes_real_side_canals_and_rejects_forged_axis() {
         },
     };
     assert!(production::select(&rules, &mut game, city, side_order).is_err());
-    production::select(&rules, &mut game, city, Production::Unit("builder".into())).unwrap();
+    production::select(
+        &rules,
+        &mut game,
+        city,
+        Production::Unit(UnitKind::Builder.into()),
+    )
+    .unwrap();
     production::select(&rules, &mut game, city, item).unwrap();
     finish(&rules, &mut game, city);
     assert!(canals::naval_passage(&rules, &game, side));
@@ -556,7 +562,7 @@ fn two_side_panama_feature_resource_gates_and_explicit_choice() {
         .units
         .iter()
         .copied()
-        .find(|&id| game.units.get(id).unwrap().kind == "warrior")
+        .find(|&id| game.units.get(id).unwrap().kind == UnitKind::Warrior)
         .unwrap();
     game.units.get_mut(warrior).unwrap().plot = b;
     visibility::refresh_visibility(&rules, &mut game);
@@ -580,7 +586,7 @@ fn two_side_panama_feature_resource_gates_and_explicit_choice() {
 
     let robot = game.units.insert(Unit {
         owner: actor,
-        kind: "giant_death_robot".into(),
+        kind: UnitKind::GiantDeathRobot,
         plot: outer_a,
         embarked: true,
         hp: 100,
@@ -790,7 +796,7 @@ fn trade_arena(length: u32) -> (Ruleset, Game, PlayerId, CityId, CityId, UnitId,
     }
     let trader = game.units.insert(Unit {
         owner: actor,
-        kind: "trader".into(),
+        kind: UnitKind::Trader,
         plot: line[0],
         hp: 100,
         movement: MovementPoints::from_whole(2),
@@ -1002,7 +1008,7 @@ fn ships_on_canals_keep_naval_movement_costs_and_zones_of_control() {
     let bank = at(&game, plot, 0);
     let enemy = game.units.insert(Unit {
         owner: other,
-        kind: "warrior".into(),
+        kind: UnitKind::Warrior,
         plot: bank,
         hp: 100,
         movement: MovementPoints::from_whole(2),
@@ -1025,7 +1031,7 @@ fn ships_on_canals_keep_naval_movement_costs_and_zones_of_control() {
     ));
     let ship = game.units.insert(Unit {
         owner: actor,
-        kind: "galley".into(),
+        kind: UnitKind::Galley,
         plot: a,
         hp: 100,
         movement: MovementPoints::from_whole(3),
@@ -1049,7 +1055,7 @@ fn ships_on_canals_keep_naval_movement_costs_and_zones_of_control() {
     );
     let enemy = sim.game.units.insert(Unit {
         owner: other,
-        kind: "galley".into(),
+        kind: UnitKind::Galley,
         plot: b,
         hp: 100,
         ..Default::default()

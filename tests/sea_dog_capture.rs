@@ -62,10 +62,10 @@ fn fixture() -> (Ruleset, Game) {
     g.diplomacy.relation_mut(PlayerId(0), PlayerId(1)).at_war = true;
     (r, g)
 }
-fn unit(g: &mut Game, owner: u32, kind: &str, plot: PlotId, hp: i32) -> UnitId {
+fn unit(g: &mut Game, owner: u32, kind: UnitKind, plot: PlotId, hp: i32) -> UnitId {
     let id = g.units.insert(Unit {
         owner: PlayerId(owner),
-        kind: kind.into(),
+        kind,
         plot,
         hp,
         movement: c6_sim::MovementPoints::from_whole(10),
@@ -79,7 +79,7 @@ fn attack(s: &mut Simulator, a: UnitId, b: UnitId) {
     s.execute(
         PlayerId(0),
         Command::Attack {
-            mode: s.rules.units[s.game.units.get(a).unwrap().kind.as_str()].attack_modes[0],
+            mode: s.rules.units[s.game.units.get(a).unwrap().kind].attack_modes[0],
             attacker: a,
             target: AttackTarget::Unit(b),
         },
@@ -88,11 +88,11 @@ fn attack(s: &mut Simulator, a: UnitId, b: UnitId) {
 }
 fn scenario(defense: i32, seed: u64) -> (Simulator, UnitId, UnitId) {
     let (mut r, mut g) = fixture();
-    r.units.get_mut("galley").unwrap().melee = defense;
+    r.units.get_mut(UnitKind::Galley).unwrap().melee = defense;
     g.rng.gameplay = c6_sim::rng::Rng::new(seed);
     let to = g.board.neighbors(PlotId(0))[0];
-    let a = unit(&mut g, 0, "sea_dog", PlotId(0), 100);
-    let b = unit(&mut g, 1, "galley", to, 1);
+    let a = unit(&mut g, 0, UnitKind::SeaDog, PlotId(0), 100);
+    let b = unit(&mut g, 1, UnitKind::Galley, to, 1);
     (
         Simulator {
             rules: Arc::new(r),
@@ -144,9 +144,14 @@ fn ineligible_kills_do_not_draw_prize_rng() {
         match mode {
             0 => g.players.get_mut(PlayerId(1)).unwrap().kind = PlayerKind::Barbarian,
             1 => g.players.get_mut(PlayerId(1)).unwrap().kind = PlayerKind::CityState,
-            2 => r.units.get_mut("sea_dog").unwrap().naval_prize_capture = false,
+            2 => {
+                r.units
+                    .get_mut(UnitKind::SeaDog)
+                    .unwrap()
+                    .naval_prize_capture = false
+            }
             3 => {
-                g.units.get_mut(b).unwrap().kind = "warrior".into();
+                g.units.get_mut(b).unwrap().kind = UnitKind::Warrior;
                 g.units.get_mut(b).unwrap().embarked = true;
             }
             4 => {
@@ -161,8 +166,8 @@ fn ineligible_kills_do_not_draw_prize_rng() {
                 g.units.get_mut(b).unwrap().plot = PlotId(far as u32);
             }
             _ => {
-                r.units.get_mut("sea_dog").unwrap().ranged = 0;
-                r.units.get_mut("sea_dog").unwrap().attack_modes =
+                r.units.get_mut(UnitKind::SeaDog).unwrap().ranged = 0;
+                r.units.get_mut(UnitKind::SeaDog).unwrap().attack_modes =
                     vec![c6_sim::engine::AttackMode::Melee];
                 g.units.get_mut(a).unwrap().hp = 1;
             }
@@ -213,10 +218,10 @@ fn captured_carrier_loses_original_aircraft_and_detaches_escort() {
     let (s, a, b) = scenario(20, 1);
     let mut r = (*s.rules).clone();
     let mut g = s.game;
-    r.units.get_mut("aircraft_carrier").unwrap().melee = 20;
-    g.units.get_mut(b).unwrap().kind = "aircraft_carrier".into();
+    r.units.get_mut(UnitKind::AircraftCarrier).unwrap().melee = 20;
+    g.units.get_mut(b).unwrap().kind = UnitKind::AircraftCarrier;
     let plot = g.units.get(b).unwrap().plot;
-    let cargo = unit(&mut g, 1, "fighter", plot, 100);
+    let cargo = unit(&mut g, 1, UnitKind::Fighter, plot, 100);
     g.systems.air.aircraft.insert(
         cargo,
         air::Aircraft {
@@ -224,7 +229,7 @@ fn captured_carrier_loses_original_aircraft_and_detaches_escort() {
             patrol: None,
         },
     );
-    let companion = unit(&mut g, 1, "builder", plot, 100);
+    let companion = unit(&mut g, 1, UnitKind::Builder, plot, 100);
     g.units.get_mut(companion).unwrap().embarked = true;
     g.systems.tactics.units.entry(b).or_default().escort =
         Some(c6_sim::tactics::EscortMembership::Anchor {
@@ -258,7 +263,7 @@ fn free_city_prize_and_capability_serde_default() {
     s.game.players.get_mut(PlayerId(1)).unwrap().kind = PlayerKind::FreeCities;
     attack(&mut s, a, b);
     assert_eq!(prizes(&s, a).len(), 1);
-    let mut json = serde_json::to_value(&s.rules.units["sea_dog"]).unwrap();
+    let mut json = serde_json::to_value(&s.rules.units[UnitKind::SeaDog]).unwrap();
     json.as_object_mut().unwrap().remove("naval_prize_capture");
     let old: c6_sim::rules::UnitDef = serde_json::from_value(json).unwrap();
     assert!(!old.naval_prize_capture);
@@ -273,7 +278,7 @@ fn surviving_victim_and_nonnative_naval_capability_do_not_capture() {
         if mode == 0 {
             g.units.get_mut(b).unwrap().hp = 100;
         } else {
-            r.units.get_mut("sea_dog").unwrap().domain = c6_sim::rules::Domain::Land;
+            r.units.get_mut(UnitKind::SeaDog).unwrap().domain = c6_sim::rules::Domain::Land;
             let shore = g.units.get(a).unwrap().plot;
             g.board.get_mut(shore).unwrap().terrain = Terrain::Grassland;
         }
@@ -291,7 +296,7 @@ fn surviving_victim_and_nonnative_naval_capability_do_not_capture() {
 
 fn military_escort(g: &mut Game, ship: UnitId) -> UnitId {
     let plot = g.units.get(ship).unwrap().plot;
-    let companion = unit(g, 1, "warrior", plot, 100);
+    let companion = unit(g, 1, UnitKind::Warrior, plot, 100);
     g.units.get_mut(companion).unwrap().embarked = true;
     g.systems.tactics.units.entry(ship).or_default().escort =
         Some(c6_sim::tactics::EscortMembership::Anchor {
@@ -312,7 +317,7 @@ fn military_escort_blocks_victim_hex_and_prize_uses_first_legal_water_berth() {
     candidates.sort();
     // A same-layer friendly ship blocks the first alternative; two later
     // alternatives remain legal. This also exercises deterministic tie breaking.
-    let blocker = unit(&mut s.game, 0, "galley", candidates[0], 100);
+    let blocker = unit(&mut s.game, 0, UnitKind::Galley, candidates[0], 100);
     let expected = candidates[1];
     c6_sim::visibility::refresh_visibility(&s.rules, &mut s.game);
     let before = serde_json::to_string(&s.game).unwrap();
@@ -365,7 +370,7 @@ fn prize_berth_rejects_land_inaccessible_ocean_and_hostile_civilian() {
             0 => s.game.board.get_mut(candidates[0]).unwrap().terrain = Terrain::Grassland,
             1 => s.game.board.get_mut(candidates[0]).unwrap().terrain = Terrain::Ocean,
             _ => {
-                let id = unit(&mut s.game, 1, "builder", candidates[0], 100);
+                let id = unit(&mut s.game, 1, UnitKind::Builder, candidates[0], 100);
                 s.game.units.get_mut(id).unwrap().embarked = true;
                 civilian = Some(id);
             }
@@ -387,7 +392,7 @@ fn hidden_blocker_does_not_change_discovered_commands_but_blocks_prize() {
     candidates.retain(|p| *p != PlotId(0));
     candidates.sort();
     c6_sim::visibility::refresh_visibility(&s.rules, &mut s.game);
-    let hidden = unit(&mut s.game, 1, "galley", candidates[0], 100);
+    let hidden = unit(&mut s.game, 1, UnitKind::Galley, candidates[0], 100);
     s.game
         .players
         .get_mut(PlayerId(0))

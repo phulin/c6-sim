@@ -392,7 +392,7 @@ fn build_wonder_rules() -> Vec<WonderRule> {
                     operations: vec![Add(Value::TradeCapacity(1))],
                 },
             ],
-            grants: vec![WonderGrant::Unit("trader".into(), 1)],
+            grants: vec![WonderGrant::Unit(UnitKind::Trader.into(), 1)],
         },
         WonderRule {
             key: WonderKind::CristoRedentor,
@@ -749,7 +749,7 @@ fn build_wonder_rules() -> Vec<WonderRule> {
             amenities: 0,
             effects: vec![],
             modifier_rules: vec![local_city_modifier(vec![AddPercent(Value::Faith(20))])],
-            grants: vec![WonderGrant::ReligiousUnit("warrior_monk".into(), 4)],
+            grants: vec![WonderGrant::ReligiousUnit(UnitKind::WarriorMonk.into(), 4)],
         },
         WonderRule {
             key: WonderKind::MachuPicchu,
@@ -778,7 +778,7 @@ fn build_wonder_rules() -> Vec<WonderRule> {
             amenities: 0,
             effects: vec![PreserveFeature(crate::model::Feature::Woods)],
             modifier_rules: vec![local_city_modifier(vec![Add(Value::Faith(400))])],
-            grants: vec![QueuedReligiousUnit("apostle".into(), 2)],
+            grants: vec![QueuedReligiousUnit(UnitKind::Apostle.into(), 2)],
         },
         WonderRule {
             key: WonderKind::MeenakshiTemple,
@@ -794,10 +794,10 @@ fn build_wonder_rules() -> Vec<WonderRule> {
             amenities: 0,
             effects: vec![
                 GuruProximityMovement(1),
-                ReligiousUnitPurchaseDiscount("guru".into(), 30),
+                ReligiousUnitPurchaseDiscount(UnitKind::Guru.into(), 30),
             ],
             modifier_rules: vec![local_city_modifier(vec![Add(Value::Faith(300))])],
-            grants: vec![QueuedReligiousUnit("guru".into(), 2)],
+            grants: vec![QueuedReligiousUnit(UnitKind::Guru.into(), 2)],
         },
         WonderRule {
             key: WonderKind::MontStMichel,
@@ -944,7 +944,7 @@ fn build_wonder_rules() -> Vec<WonderRule> {
                     operations: vec![Add(Value::BuildCharges(1))],
                 },
             ],
-            grants: vec![WonderGrant::Unit("builder".into(), 1)],
+            grants: vec![WonderGrant::Unit(UnitKind::Builder.into(), 1)],
         },
         WonderRule {
             key: WonderKind::RuhrValley,
@@ -1031,9 +1031,9 @@ fn build_wonder_rules() -> Vec<WonderRule> {
             )],
             modifier_rules: vec![local_city_modifier(vec![Add(Value::Gold(300))])],
             grants: vec![
-                WonderGrant::Unit("archer".into(), 3),
-                WonderGrant::Unit("spearman".into(), 3),
-                WonderGrant::Unit("battering_ram".into(), 1),
+                WonderGrant::Unit(UnitKind::Archer.into(), 3),
+                WonderGrant::Unit(UnitKind::Spearman.into(), 3),
+                WonderGrant::Unit(UnitKind::BatteringRam.into(), 1),
             ],
         },
         WonderRule {

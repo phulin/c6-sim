@@ -22,7 +22,7 @@ pub(crate) fn terrain_and_fortification_defense(
     let Some(unit) = game.units.get(id) else {
         return 0;
     };
-    let Some(definition) = rules.units.get_kind(&unit.kind) else {
+    let Some(definition) = rules.units.get(unit.kind) else {
         return 0;
     };
 
@@ -43,23 +43,18 @@ pub(crate) fn terrain_and_fortification_defense(
 }
 
 pub fn class_modifier(rules: &Ruleset, game: &Game, unit: UnitId, enemy: UnitId) -> i32 {
-    let Some(a) = game
-        .units
-        .get(unit)
-        .and_then(|u| rules.units.get_kind(&u.kind))
-    else {
+    let Some(a) = game.units.get(unit).and_then(|u| rules.units.get(u.kind)) else {
         return 0;
     };
-    let Some(b) = game
-        .units
-        .get(enemy)
-        .and_then(|u| rules.units.get_kind(&u.kind))
-    else {
+    let Some(b) = game.units.get(enemy).and_then(|u| rules.units.get(u.kind)) else {
         return 0;
     };
     match (a.class, b.class) {
         (UnitClass::AntiCavalry, UnitClass::LightCavalry | UnitClass::HeavyCavalry)
-            if game.units.get(enemy).is_none_or(|u| u.kind != "war_cart") =>
+            if game
+                .units
+                .get(enemy)
+                .is_none_or(|u| u.kind != UnitKind::WarCart) =>
         {
             10
         }
@@ -87,7 +82,7 @@ fn contributes_to_adjacency(
     unit: &Unit,
     flanking: bool,
 ) -> bool {
-    let Some(definition) = rules.units.get_kind(&unit.kind) else {
+    let Some(definition) = rules.units.get(unit.kind) else {
         return false;
     };
     if flanking && (unit.embarked || definition.domain == Domain::Air) {
@@ -112,10 +107,9 @@ pub(super) fn adjacency_modifier(
     let Some(enemy) = ctx.unit().and_then(|id| game.units.get(id)) else {
         return 0;
     };
-    let (Some(own_definition), Some(enemy_definition)) = (
-        rules.units.get_kind(&unit.kind),
-        rules.units.get_kind(&enemy.kind),
-    ) else {
+    let (Some(own_definition), Some(enemy_definition)) =
+        (rules.units.get(unit.kind), rules.units.get(enemy.kind))
+    else {
         return 0;
     };
     let flanking = ctx.attacking;

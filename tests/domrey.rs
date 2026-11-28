@@ -1,4 +1,6 @@
 use c6_sim::tactics::PromotionId;
+
+use c6_sim::model::UnitKind;
 use c6_sim::{
     Command, MovementPoints as Mp, RouteTier, Simulator,
     content::stock_ruleset,
@@ -43,11 +45,11 @@ fn fixture() -> Simulator {
     Simulator::new(rules.into(), game).unwrap()
 }
 
-fn unit(sim: &mut Simulator, kind: &str, plot: u32, owner: PlayerId) -> UnitId {
+fn unit(sim: &mut Simulator, kind: UnitKind, plot: u32, owner: PlayerId) -> UnitId {
     let budget = Mp::from_whole(sim.rules.units[kind].movement);
     let id = sim.game.units.insert(Unit {
         owner,
-        kind: kind.into(),
+        kind,
         plot: PlotId(plot),
         hp: 100,
         movement: budget,
@@ -71,11 +73,11 @@ fn offers_order(sim: &Simulator, command: &Command) -> bool {
     }
 }
 
-fn battle(kind: &str) -> (Simulator, UnitId, Command) {
+fn battle(kind: UnitKind) -> (Simulator, UnitId, Command) {
     let mut sim = fixture();
     let attacker = unit(&mut sim, kind, 0, ACTOR);
     let target = PlotId(3);
-    unit(&mut sim, "warrior", target.0, RIVAL);
+    unit(&mut sim, UnitKind::Warrior, target.0, RIVAL);
     visibility::refresh_visibility(&sim.rules, &mut sim.game);
     let attack = Command::Attack {
         mode: c6_sim::engine::AttackMode::Bombard,
@@ -124,9 +126,9 @@ fn catapult_move_and_fire_follows_the_live_great_general_aura() {
             charge_grants: Default::default(),
         });
         let start = if enters_aura { staging } else { before };
-        let id = unit(&mut sim, "catapult", start.0, ACTOR);
-        unit(&mut sim, "warrior", target.0, RIVAL);
-        let base = Mp::from_whole(sim.rules.units["catapult"].movement);
+        let id = unit(&mut sim, UnitKind::Catapult, start.0, ACTOR);
+        unit(&mut sim, UnitKind::Warrior, target.0, RIVAL);
+        let base = Mp::from_whole(sim.rules.units[UnitKind::Catapult].movement);
         let boosted = base.with_whole_bonus(1);
         let allowance = query::unit_stats(&sim.rules, &sim.game, id)
             .unwrap()
@@ -184,7 +186,7 @@ fn catapult_move_and_fire_follows_the_live_great_general_aura() {
 
 #[test]
 fn domrey_can_bombard_without_movement_if_an_attack_remains() {
-    let (mut sim, id, attack) = battle("domrey");
+    let (mut sim, id, attack) = battle(UnitKind::Domrey);
     sim.game.units.get_mut(id).unwrap().plot = PlotId(1);
     visibility::refresh_visibility(&sim.rules, &mut sim.game);
     for (movement, attacks) in [(Mp::ZERO, 1), (Mp::ONE, 0)] {
@@ -198,9 +200,9 @@ fn domrey_can_bombard_without_movement_if_an_attack_remains() {
 
 #[test]
 fn stock_siege_readiness_uses_the_live_convoy_maximum() {
-    let (mut sim, id, attack) = battle("trebuchet");
+    let (mut sim, id, attack) = battle(UnitKind::Trebuchet);
     let start = PlotId(1);
-    let convoy = unit(&mut sim, "supply_convoy", 0, ACTOR);
+    let convoy = unit(&mut sim, UnitKind::SupplyConvoy, 0, ACTOR);
     let far = PlotId(5);
     let siege = sim.game.units.get_mut(id).unwrap();
     siege.plot = start;
@@ -228,13 +230,13 @@ fn stock_siege_readiness_uses_the_live_convoy_maximum() {
 
 #[test]
 fn embarked_siege_cannot_bombard_even_with_move_and_fire_or_exceptions() {
-    for kind in ["domrey", "trebuchet"] {
+    for kind in [UnitKind::Domrey, UnitKind::Trebuchet] {
         let (mut sim, id, attack) = battle(kind);
         let u = sim.game.units.get_mut(id).unwrap();
         u.plot = PlotId(1);
         u.embarked = true;
         u.promotions.insert_id(PromotionId::ExpertCrew);
-        unit(&mut sim, "supply_convoy", 1, ACTOR);
+        unit(&mut sim, UnitKind::SupplyConvoy, 1, ACTOR);
         assert!(!offers_order(&sim, &attack));
         assert!(sim.validate(ACTOR, &attack).is_err());
     }
@@ -247,8 +249,8 @@ fn domrey_does_not_stop_a_ship_on_water() {
     let mut sim = fixture();
     sim.game.board.get_mut(PlotId(0)).unwrap().terrain = c6_sim::model::Terrain::Coast;
     sim.game.board.get_mut(PlotId(1)).unwrap().terrain = c6_sim::model::Terrain::Coast;
-    let mover = unit(&mut sim, "galley", 0, ACTOR);
-    unit(&mut sim, "domrey", 2, RIVAL);
+    let mover = unit(&mut sim, UnitKind::Galley, 0, ACTOR);
+    unit(&mut sim, UnitKind::Domrey, 2, RIVAL);
     visibility::refresh_visibility(&sim.rules, &mut sim.game);
     assert!(!query::zone_of_control(
         &sim.rules,

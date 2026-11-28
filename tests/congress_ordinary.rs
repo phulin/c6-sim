@@ -111,7 +111,7 @@ fn district(
     let id = game.districts.insert(District {
         city,
         plot,
-        kind: kind,
+        kind,
         buildings: buildings.iter().copied().collect(),
         ..Default::default()
     });
@@ -119,11 +119,11 @@ fn district(
     game.board.get_mut(plot).unwrap().district = Some(id);
     id
 }
-fn unit(game: &mut Game, owner: PlayerId, plot: PlotId, kind: &str) -> UnitId {
+fn unit(game: &mut Game, owner: PlayerId, plot: PlotId, kind: UnitKind) -> UnitId {
     let id = game.units.insert(Unit {
         owner,
         plot,
-        kind: kind.into(),
+        kind,
         movement: c6_sim::MovementPoints::from_whole(3),
         attacks_remaining: 1,
         hp: 100,
@@ -697,7 +697,7 @@ fn deforestation_pays_real_gold_and_blocks_builder_and_observed_placement_until_
         ..Default::default()
     };
     game.cities.get_mut(id).unwrap().territory.insert(plot);
-    let builder = unit(&mut game, ACTOR, plot, "builder");
+    let builder = unit(&mut game, ACTOR, plot, UnitKind::Builder);
     game.players
         .get_mut(ACTOR)
         .unwrap()
@@ -776,7 +776,7 @@ fn espionage_ban_cancels_running_operation_without_rng_and_keeps_observation_pri
     let home = city(&mut game, ACTOR, PlotId(0));
     let away = city(&mut game, PlayerId(1), PlotId(5));
     let plot = game.cities.get(home).unwrap().plot;
-    let spy = unit(&mut game, ACTOR, plot, "spy");
+    let spy = unit(&mut game, ACTOR, plot, UnitKind::Spy);
     let commercial = district(&mut game, away, PlotId(6), DistrictKind::CommercialHub, &[]);
     let p = game.players.get_mut(ACTOR).unwrap();
     p.civics.insert(CivicId::DiplomaticService);

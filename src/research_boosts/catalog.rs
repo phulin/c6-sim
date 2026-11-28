@@ -1,4 +1,5 @@
 //! Conditions are data, never parsed from localized description strings.
+use crate::model::UnitKind;
 use super::Historical as H;
 use crate::model::BuildingKind;
 use crate::model::DistrictKind;
@@ -17,9 +18,9 @@ use std::{cmp::Ordering, sync::LazyLock};
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Metric {
     Historical(H),
-    Kills(&'static str),
-    Victims(&'static str),
-    Units(&'static str),
+    Kills(UnitKind),
+    Victims(UnitKind),
+    Units(UnitKind),
     Buildings(BuildingKind),
     Districts(DistrictKind),
     CompletedDistricts(DistrictKind),
@@ -391,7 +392,7 @@ static TECHNOLOGIES: LazyLock<Vec<Entry>> = LazyLock::new(|| {
     ordered(vec![
         at_least(
             ResearchKey::Technology(TechnologyId::Archery),
-            Kills("slinger"),
+            Kills(UnitKind::Slinger),
             1,
         ),
         at_least(
@@ -462,7 +463,7 @@ static TECHNOLOGIES: LazyLock<Vec<Entry>> = LazyLock::new(|| {
         ),
         at_least(
             ResearchKey::Technology(TechnologyId::Shipbuilding),
-            Units("galley"),
+            Units(UnitKind::Galley),
             2,
         ),
         at_least(
@@ -486,7 +487,7 @@ static TECHNOLOGIES: LazyLock<Vec<Entry>> = LazyLock::new(|| {
         ),
         at_least(
             ResearchKey::Technology(TechnologyId::Machinery),
-            Units("archer"),
+            Units(UnitKind::Archer),
             3,
         ),
         at_least(
@@ -496,7 +497,7 @@ static TECHNOLOGIES: LazyLock<Vec<Entry>> = LazyLock::new(|| {
         ),
         at_least(
             ResearchKey::Technology(TechnologyId::MilitaryTactics),
-            Kills("spearman"),
+            Kills(UnitKind::Spearman),
             1,
         ),
         (
@@ -513,7 +514,7 @@ static TECHNOLOGIES: LazyLock<Vec<Entry>> = LazyLock::new(|| {
         ),
         at_least(
             ResearchKey::Technology(TechnologyId::Cartography),
-            Units("caravel"),
+            Units(UnitKind::Caravel),
             2,
         ),
         at_least(
@@ -528,7 +529,7 @@ static TECHNOLOGIES: LazyLock<Vec<Entry>> = LazyLock::new(|| {
         ),
         at_least(
             ResearchKey::Technology(TechnologyId::MetalCasting),
-            Units("crossbowman"),
+            Units(UnitKind::Crossbowman),
             2,
         ),
         at_least(
@@ -538,12 +539,12 @@ static TECHNOLOGIES: LazyLock<Vec<Entry>> = LazyLock::new(|| {
         ),
         at_least(
             ResearchKey::Technology(TechnologyId::SiegeTactics),
-            Units("trebuchet"),
+            Units(UnitKind::Trebuchet),
             2,
         ),
         at_least(
             ResearchKey::Technology(TechnologyId::SquareRigging),
-            Kills("musketman"),
+            Kills(UnitKind::Musketman),
             1,
         ),
         at_least(
@@ -563,7 +564,7 @@ static TECHNOLOGIES: LazyLock<Vec<Entry>> = LazyLock::new(|| {
         ),
         at_least(
             ResearchKey::Technology(TechnologyId::MilitaryScience),
-            Kills("knight"),
+            Kills(UnitKind::Knight),
             1,
         ),
         at_least(
@@ -597,7 +598,7 @@ static TECHNOLOGIES: LazyLock<Vec<Entry>> = LazyLock::new(|| {
         ),
         at_least(
             ResearchKey::Technology(TechnologyId::Electricity),
-            Units("privateer"),
+            Units(UnitKind::Privateer),
             2,
         ),
         (
@@ -612,14 +613,14 @@ static TECHNOLOGIES: LazyLock<Vec<Entry>> = LazyLock::new(|| {
         ),
         at_least(
             ResearchKey::Technology(TechnologyId::ReplaceableParts),
-            Units("line_infantry"),
+            Units(UnitKind::LineInfantry),
             3,
         ),
         (
             ResearchKey::Technology(TechnologyId::Steel),
             All(vec![
                 AtLeast(Historical(H::CoalMineBuilt), 1),
-                AtLeast(Units("ironclad"), 1),
+                AtLeast(Units(UnitKind::Ironclad), 1),
             ]),
         ),
         at_least(
@@ -629,7 +630,7 @@ static TECHNOLOGIES: LazyLock<Vec<Entry>> = LazyLock::new(|| {
         ),
         at_least(
             ResearchKey::Technology(TechnologyId::AdvancedFlight),
-            Units("biplane"),
+            Units(UnitKind::Biplane),
             2,
         ),
         at_least(
@@ -662,17 +663,17 @@ static TECHNOLOGIES: LazyLock<Vec<Entry>> = LazyLock::new(|| {
         ),
         at_least(
             ResearchKey::Technology(TechnologyId::Composites),
-            Units("tank"),
+            Units(UnitKind::Tank),
             3,
         ),
         at_least(
             ResearchKey::Technology(TechnologyId::GuidanceSystems),
-            Victims("fighter"),
+            Victims(UnitKind::Fighter),
             1,
         ),
         at_least(
             ResearchKey::Technology(TechnologyId::Lasers),
-            Units("drone"),
+            Units(UnitKind::Drone),
             2,
         ),
         at_least(
@@ -828,13 +829,13 @@ static CIVICS: LazyLock<Vec<Entry>> = LazyLock::new(|| {
         at_least(ResearchKey::Civic(CivicId::Mercenaries), LandCombatUnits, 8),
         at_least(
             ResearchKey::Civic(CivicId::NavalTradition),
-            Kills("quadrireme"),
+            Kills(UnitKind::Quadrireme),
             1,
         ),
         (ResearchKey::Civic(CivicId::DiplomaticService), Alliance),
         at_least(
             ResearchKey::Civic(CivicId::Exploration),
-            Units("caravel"),
+            Units(UnitKind::Caravel),
             2,
         ),
         at_least(
@@ -879,7 +880,7 @@ static CIVICS: LazyLock<Vec<Entry>> = LazyLock::new(|| {
         ),
         at_least(
             ResearchKey::Civic(CivicId::ScorchedEarth),
-            Kills("field_cannon"),
+            Kills(UnitKind::FieldCannon),
             1,
         ),
         at_least(
@@ -959,7 +960,7 @@ static CIVICS: LazyLock<Vec<Entry>> = LazyLock::new(|| {
         ),
         at_least(
             ResearchKey::Civic(CivicId::DigitalDemocracy),
-            Units("rock_band"),
+            Units(UnitKind::RockBand),
             1,
         ),
         (
@@ -1032,7 +1033,7 @@ fn installed_condition(
     }
     static STEEL: LazyLock<Condition> = LazyLock::new(|| {
         Condition::All(vec![
-            Condition::AtLeast(Metric::Units("ironclad"), 1),
+            Condition::AtLeast(Metric::Units(UnitKind::Ironclad), 1),
             Condition::AtLeast(
                 Metric::ImprovementOnResource(ImprovementKind::Mine, ResourceKind::Coal),
                 1,
@@ -1045,7 +1046,7 @@ fn installed_condition(
         }
         (Civic, ResearchKey::Civic(CivicId::DramaAndPoetry)) => &Condition::WorldWonder,
         (Civic, ResearchKey::Civic(CivicId::ScorchedEarth)) => {
-            &Condition::AtLeast(Metric::Units("field_cannon"), 2)
+            &Condition::AtLeast(Metric::Units(UnitKind::FieldCannon), 2)
         }
         (Civic, ResearchKey::Civic(CivicId::MilitaryTraining)) => {
             &Condition::AtLeast(Metric::CompletedDistricts(DistrictKind::Encampment), 1)

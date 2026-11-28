@@ -1,4 +1,5 @@
 //! Combat profiles and recovery for City Centers and defensible districts.
+use crate::model::UnitKind;
 use crate::model::BuildingKind;
 use crate::model::DistrictKind;
 use crate::{
@@ -461,7 +462,7 @@ fn stock_site_under_siege(
             unit.plot == plot
                 && unit.hp > 0
                 && query::at_war(game, owner, unit.owner)
-                && rules.units.get_kind(&unit.kind).is_some_and(|def| {
+                && rules.units.get(unit.kind).is_some_and(|def| {
                     def.domain != Domain::Air
                         && (def.melee > 0 || def.ranged > 0 || def.bombard > 0)
                 })
@@ -833,7 +834,7 @@ fn defeat_occupants(
             u.owner == owner
                 && plots.contains(&u.plot)
                 && (!crate::air::deployed(game, *id))
-                && rules.units.get_kind(&u.kind).is_some_and(|d| {
+                && rules.units.get(u.kind).is_some_and(|d| {
                     !matches!(
                         d.class,
                         crate::rules::UnitClass::Civilian | crate::rules::UnitClass::Religious
@@ -878,14 +879,14 @@ pub(crate) fn clear_city_capture_garrisons(
             .rev()
         {
             let unit = game.units.get(id).unwrap();
-            if unit.owner != defender || unit.hp <= 0 || unit.kind == "spy" {
+            if unit.owner != defender || unit.hp <= 0 || unit.kind == UnitKind::Spy {
                 continue;
             }
-            let layer = if crate::trade::is_trader(&unit.kind) {
+            let layer = if crate::trade::is_trader(unit.kind) {
                 2
             } else if rules
                 .units
-                .get_kind(&unit.kind)
+                .get(unit.kind)
                 .expect("garrison unit definition")
                 .class
                 == UnitClass::Religious
@@ -969,7 +970,7 @@ pub(crate) fn ready_shot<'g>(
             .any(|(_, u)| u.plot == site.plot && crate::query::at_war(game, actor, u.owner))
     })?;
     let defender = game.units.get(target).filter(|u| {
-        rules.units.get_kind(&u.kind).is_some_and(|d| {
+        rules.units.get(u.kind).is_some_and(|d| {
             d.melee > 0
                 && !matches!(
                     d.class,

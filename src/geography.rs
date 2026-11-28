@@ -1677,7 +1677,7 @@ fn grant_unit_abilities(
     let Some(u) = game.units.get(unit) else {
         return;
     };
-    let Some(def) = rules.units.get_kind(&u.kind) else {
+    let Some(def) = rules.units.get(u.kind) else {
         return;
     };
     let land_combat = def.domain == Domain::Land && def.melee > 0;
@@ -1875,7 +1875,7 @@ pub(crate) fn refresh_discoveries_with_passage(
     if !has_passive_gifts && gifts.len() != game.units.len() {
         for (id, unit) in game.units.iter() {
             if let std::collections::btree_map::Entry::Vacant(entry) = gifts.entry(id)
-                && rules.units.get_kind(&unit.kind).is_some()
+                && rules.units.get(unit.kind).is_some()
             {
                 entry.insert(BTreeSet::new());
             }
@@ -2025,7 +2025,7 @@ pub(crate) fn refresh_discoveries_with_passage(
                     u.owner == actor
                         && rules
                             .units
-                            .get(u.kind.as_str())
+                            .get(u.kind)
                             .is_some_and(|d| d.class == crate::rules::UnitClass::Recon)
                 })
                 .find(|(unit, u)| {
@@ -2033,7 +2033,7 @@ pub(crate) fn refresh_discoveries_with_passage(
                         tiles.iter().any(|p| {
                             game.board
                                 .distance(from, *p)
-                                .is_some_and(|d| d <= rules.units[u.kind.as_str()].sight)
+                                .is_some_and(|d| d <= rules.units[u.kind].sight)
                                 && line_of_sight(game, from, *p)
                         })
                     };

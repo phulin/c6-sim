@@ -94,7 +94,7 @@ pub enum PersonEffect {
     },
     Formation(crate::tactics::Formation),
     Spawn {
-        unit: String,
+        unit: crate::model::UnitKind,
         promoted: bool,
         movement: i32,
     },
@@ -137,7 +137,7 @@ pub enum PersonEffect {
     /// Standard-speed recruitment credit in hundredths of a point.
     FreePeoplePoints(i32),
     /// Grant the owner's replacement, if one exists, with XP for its next promotion.
-    SpawnWithPromotionExperience(String),
+    SpawnWithPromotionExperience(UnitKind),
 }
 
 impl PersonEffect {
@@ -148,9 +148,9 @@ impl PersonEffect {
         tile: Option<&Plot>,
     ) -> bool {
         let unit = match self {
-            Self::Spawn { unit, .. } => unit.as_str(),
+            Self::Spawn { unit, .. } => *unit,
             Self::SpawnWithPromotionExperience(unit) => {
-                civilization::replacement_for(rules, player, ContentKind::Unit, unit)
+                civilization::replacement_for(rules, player, ContentKind::Unit, *unit)
             }
             _ => return false,
         };
@@ -923,7 +923,7 @@ fn unit_blocks_person_destination(
         unit.plot == to
             && query::great_person_slot_blocks_unit(
                 rules,
-                &unit.kind,
+                unit.kind,
                 unit.embarked,
                 unit.owner == actor,
                 surface,
@@ -1521,8 +1521,8 @@ impl EffectActivation {
         }
         let mut pending_grants = Vec::new();
         effects.iter().all(|e|match e{
-            PersonEffect::Promotion{..}=>matches!(target,Target::Unit(id) if game.units.get(*id).is_some_and(|u|u.owner==actor&&rules.units.get(u.kind.as_str()).is_some_and(|u|u.melee>0&&u.domain==if d.class==Class::Admiral {Domain::Sea}else{Domain::Land}))),
-            PersonEffect::Formation(n)=>matches!(target,Target::Unit(id) if game.units.get(*id).is_some_and(|u|u.owner==actor&&crate::tactics::formation(game,*id)<n.size()&&rules.units.get(u.kind.as_str()).is_some_and(|u|u.melee>0&&u.class!=UnitClass::GiantDeathRobot&&u.domain==if d.class==Class::Admiral{Domain::Sea}else{Domain::Land}))),
+            PersonEffect::Promotion{..}=>matches!(target,Target::Unit(id) if game.units.get(*id).is_some_and(|u|u.owner==actor&&rules.units.get(u.kind).is_some_and(|u|u.melee>0&&u.domain==if d.class==Class::Admiral {Domain::Sea}else{Domain::Land}))),
+            PersonEffect::Formation(n)=>matches!(target,Target::Unit(id) if game.units.get(*id).is_some_and(|u|u.owner==actor&&crate::tactics::formation(game,*id)<n.size()&&rules.units.get(u.kind).is_some_and(|u|u.melee>0&&u.class!=UnitClass::GiantDeathRobot&&u.domain==if d.class==Class::Admiral{Domain::Sea}else{Domain::Land}))),
             PersonEffect::WonderProduction{..}|PersonEffect::TreasuryWonder=>city.and_then(|c|game.cities.get(c)).is_some_and(|c|c.owner==actor&&matches!(c.production,Some(Production::Wonder{..}))),
             PersonEffect::ProjectProduction(_)=>city.and_then(|c|game.cities.get(c)).is_some_and(|c|c.owner==actor&&matches!(&c.production,Some(Production::Project(k)) if space_project(*k))),
             PersonEffect::CityStateEnvoys(_)|PersonEffect::CityStateSuzerain=>citystate(game,target).is_some(),
@@ -1557,7 +1557,7 @@ impl EffectActivation {
             PersonEffect::NavalMelee=>game.board.get(plot).is_some_and(query::is_navigable_water)&&naval_melee_gift(rules, game.players.get(actor).unwrap()).is_some(),
             PersonEffect::Musketmen => {
                 city.and_then(|id| game.cities.get(id)).is_some()
-                    && rules.units.contains_key("musketman")
+                    && rules.units.contains_key(UnitKind::Musketman)
             }
             PersonEffect::Relic=>game.systems.culture.works.iter().filter(|w|w.kind==WorkKind::Relic).count()<24&&matches!(target,Target::Slot(s) if slot_valid(game,actor,s,WorkKind::Relic)&&free(game,s)),
             PersonEffect::Housing(_)|PersonEffect::Amenities(_)|PersonEffect::ExtraDistrict|PersonEffect::CityBonus{..}=>city.is_some_and(|c|owned(game,actor,c)),
@@ -1576,7 +1576,7 @@ fn grant_yields(rules: &Ruleset, game: &mut Game, actor: PlayerId, y: Yields) {
 /// establish the class and movement grant, but not progression or tie breaking.
 /// This is a free grant, so ordinary research and resource payment checks do not
 /// apply. Installed civilization replacements still constrain the unit identity.
-fn naval_melee_gift<'a>(rules: &'a Ruleset, player: &Player) -> Option<&'a str> {
+fn naval_melee_gift(rules: &Ruleset, player: &Player) -> Option<UnitKind> {
     rules
         .units
         .iter()
@@ -1588,12 +1588,12 @@ fn naval_melee_gift<'a>(rules: &'a Ruleset, player: &Player) -> Option<&'a str> 
                     rules,
                     player,
                     crate::civilization::ContentKind::Unit,
-                    key,
+                    *key,
                 )
         })
         // BTreeMap key order explicitly resolves equal-era candidates; no RNG.
-        .max_by_key(|(key, unit)| (unit.era, key.as_str()))
-        .map(|(key, _)| key.as_str())
+        .max_by_key(|(key, unit)| (unit.era, *key))
+        .map(|(key, _)| key)
 }
 enum GrantPromotion {
     None,
@@ -1606,7 +1606,7 @@ fn spawn(
     game: &mut Game,
     actor: PlayerId,
     plot: PlotId,
-    key: &str,
+    key: UnitKind,
     promotion: GrantPromotion,
     movement: i32,
 ) {
@@ -1859,14 +1859,14 @@ impl EffectActivation {
                     } else {
                         GrantPromotion::None
                     };
-                    spawn(rules, game, actor, plot, &unit, promotion, movement);
+                    spawn(rules, game, actor, plot, unit, promotion, movement);
                 }
                 PersonEffect::SpawnWithPromotionExperience(unit) => {
                     let key = civilization::replacement_for(
                         rules,
                         game.players.get(actor).unwrap(),
                         ContentKind::Unit,
-                        &unit,
+                        unit,
                     );
                     spawn(rules, game, actor, plot, key, GrantPromotion::Experience, 0);
                 }
@@ -1874,7 +1874,7 @@ impl EffectActivation {
                     let key = naval_melee_gift(rules, game.players.get(actor).unwrap())
                         .expect("validated civilization-available naval melee gift")
                         .to_owned();
-                    spawn(rules, game, actor, plot, &key, GrantPromotion::None, 2);
+                    spawn(rules, game, actor, plot, key, GrantPromotion::None, 2);
                 }
                 PersonEffect::ConvertBarbarians => {
                     let units: Vec<_> = game
@@ -1920,7 +1920,7 @@ impl EffectActivation {
                             rules,
                             game.players.get(actor).unwrap(),
                             ContentKind::Unit,
-                            "musketman",
+                            UnitKind::Musketman,
                         )
                     };
                     for p in plots {
@@ -2329,7 +2329,7 @@ pub fn unit_retirement_bonuses(rules: &Ruleset, game: &Game, id: UnitId) -> (i32
     };
     let sea = rules
         .units
-        .get(u.kind.as_str())
+        .get(u.kind)
         .is_some_and(|d| d.domain == Domain::Sea);
     let state = &game.systems.culture.people_effects;
     let strength = if sea {
@@ -2407,7 +2407,7 @@ pub(super) fn complete_definition(d: &mut PersonDef) {
         building: key,
         yields,
     };
-    let spawn = |unit: &str, promoted| Spawn {
+    let spawn = |unit: UnitKind, promoted| Spawn {
         unit: unit.into(),
         promoted,
         movement: 0,
@@ -2489,7 +2489,7 @@ pub(super) fn complete_definition(d: &mut PersonDef) {
         ],
         PersonDefId::MarcusLiciniusCrassus => vec![AnnexTile, gold(6000)],
         PersonDefId::Themistocles => vec![
-            spawn("quadrireme", false),
+            spawn(UnitKind::Quadrireme, false),
             empire(EmpireBonusKind::NavalRangedProduction, 20),
         ],
         PersonDefId::TrungTrac => vec![empire(EmpireBonusKind::WarWearinessReduction, 25)],
@@ -2538,7 +2538,7 @@ pub(super) fn complete_definition(d: &mut PersonDef) {
             empire(EmpireBonusKind::NavalOcean, 1),
         ],
         PersonDefId::MarcoPolo => vec![
-            spawn("trader", false),
+            spawn(UnitKind::Trader, false),
             TradeCapacity(1),
             city(CityBonusKind::ForeignTradeGold, 200),
         ],
@@ -2556,7 +2556,7 @@ pub(super) fn complete_definition(d: &mut PersonDef) {
         PersonDefId::RajendraChola => vec![empire(EmpireBonusKind::NavalStrength, 3)],
         PersonDefId::Timur => vec![promote(25)],
         PersonDefId::ZhengHe => vec![
-            spawn("trader", false),
+            spawn(UnitKind::Trader, false),
             TradeCapacity(1),
             city(CityBonusKind::ForeignTradeGold, 200),
         ],
@@ -2565,7 +2565,7 @@ pub(super) fn complete_definition(d: &mut PersonDef) {
         PersonDefId::FerdinandMagellan => vec![city(CityBonusKind::Loyalty, 4)],
         PersonDefId::FilippoBrunelleschi => vec![wonder(31500, false)],
         PersonDefId::FrancisDrake => vec![
-            spawn("privateer", true),
+            spawn(UnitKind::Privateer, true),
             empire(EmpireBonusKind::SeaPlunder, 50),
         ],
         PersonDefId::GalileoGalilei => vec![AdjacentScience {
@@ -2577,7 +2577,7 @@ pub(super) fn complete_definition(d: &mut PersonDef) {
             building(BuildingKind::Bank),
             city(CityBonusKind::MediciBankSlots, 2),
         ],
-        PersonDefId::GustavusAdolphus => vec![spawn("bombard", true)],
+        PersonDefId::GustavusAdolphus => vec![spawn(UnitKind::Bombard, true)],
         PersonDefId::IbnKhaldun => vec![
             Housing(2),
             Amenities(1),
@@ -2612,7 +2612,7 @@ pub(super) fn complete_definition(d: &mut PersonDef) {
         }
         PersonDefId::SantaCruz => vec![Formation(crate::tactics::Formation::ArmyOrArmada)],
         PersonDefId::YiSunSin => vec![
-            spawn("ironclad", true),
+            spawn(UnitKind::Ironclad, true),
             ResourcePerTurn {
                 key: ResourceKind::Coal,
                 copies: 1,
@@ -2626,7 +2626,7 @@ pub(super) fn complete_definition(d: &mut PersonDef) {
             amount: 50000,
         }],
         PersonDefId::ChingShih => vec![gold(50000), empire(EmpireBonusKind::SeaPlunder, 60)],
-        PersonDefId::Dandara => vec![spawn("warrior_monk", true)],
+        PersonDefId::Dandara => vec![spawn(UnitKind::WarriorMonk, true)],
         PersonDefId::DmitriMendeleev => {
             vec![
                 b(TechnologyId::Chemistry),
@@ -2658,7 +2658,7 @@ pub(super) fn complete_definition(d: &mut PersonDef) {
         PersonDefId::JohnSpilsbury => vec![resources(ResourceKind::Toys, 1)],
         PersonDefId::LaskarinaBouboulina => vec![promote(50)],
         PersonDefId::NapoleonBonaparte => vec![Formation(crate::tactics::Formation::ArmyOrArmada)],
-        PersonDefId::RaniLakshmibai => vec![spawn("cavalry", true)],
+        PersonDefId::RaniLakshmibai => vec![spawn(UnitKind::Cavalry, true)],
         PersonDefId::SimonBolivar => vec![Envoys(4)],
         PersonDefId::AlanTuring => vec![
             b(TechnologyId::Computers),
@@ -2679,7 +2679,7 @@ pub(super) fn complete_definition(d: &mut PersonDef) {
         }
         PersonDefId::AlvarAalto => vec![city(CityBonusKind::Appeal, 1)],
         PersonDefId::FranzVonHipper => vec![
-            spawn("battleship", true),
+            spawn(UnitKind::Battleship, true),
             ResourcePerTurn {
                 key: ResourceKind::Coal,
                 copies: 1,
@@ -2709,14 +2709,14 @@ pub(super) fn complete_definition(d: &mut PersonDef) {
                 b(TechnologyId::Rocketry),
             ]
         }
-        PersonDefId::SamoriTure => vec![SpawnWithPromotionExperience("spec_ops".into())],
+        PersonDefId::SamoriTure => vec![SpawnWithPromotionExperience(UnitKind::SpecOps.into())],
         PersonDefId::SarahBreedlove => vec![empire(EmpireBonusKind::TradeTourism, 25)],
         PersonDefId::ShahJahan => vec![TreasuryWonder],
         PersonDefId::StamfordRaffles => vec![AbsorbCityState],
         PersonDefId::TogoHeihachiro => vec![city(CityBonusKind::Loyalty, 6)],
         PersonDefId::TupacAmaru => vec![Musketmen],
         PersonDefId::ChesterNimitz => vec![
-            spawn("submarine", true),
+            spawn(UnitKind::Submarine, true),
             ResourcePerTurn {
                 key: ResourceKind::Oil,
                 copies: 1,
@@ -2724,7 +2724,7 @@ pub(super) fn complete_definition(d: &mut PersonDef) {
             empire(EmpireBonusKind::NavalRaiderProduction, 20),
         ],
         PersonDefId::DouglasMacarthur => vec![
-            spawn("tank", true),
+            spawn(UnitKind::Tank, true),
             ResourcePerTurn {
                 key: ResourceKind::Oil,
                 copies: 1,
@@ -2767,7 +2767,7 @@ pub(super) fn complete_definition(d: &mut PersonDef) {
         PersonDefId::SergeyGorshkov => vec![promote(100)],
         PersonDefId::Sudirman => vec![city(CityBonusKind::Loyalty, 6)],
         PersonDefId::AbdusSalam => vec![random(u32::MAX, Era::Information, Era::Information)],
-        PersonDefId::AhmadShahMassoud => vec![spawn("modern_at", true)],
+        PersonDefId::AhmadShahMassoud => vec![spawn(UnitKind::ModernAt, true)],
         PersonDefId::CarlSagan => vec![ProjectProduction(300000)],
         PersonDefId::CharlesCorrea => vec![city(CityBonusKind::Appeal, 2)],
         PersonDefId::ClancyFernando => vec![promote(200)],
@@ -2937,7 +2937,7 @@ pub fn healing_bonus(rules: &Ruleset, game: &Game, id: UnitId) -> i32 {
     };
     let land = rules
         .units
-        .get_kind(&u.kind)
+        .get(u.kind)
         .is_some_and(|definition| definition.domain == Domain::Land);
     healing_bonus_at(game, u.owner, u.plot, land)
 }
@@ -2973,7 +2973,7 @@ fn recruitment_eligible(
             || !player.units.iter().any(|id| {
                 game.units
                     .get(*id)
-                    .is_some_and(|u| u.kind == "great_prophet")
+                    .is_some_and(|u| u.kind == UnitKind::GreatProphet)
             }))
         && !has_passed(game, actor, id)
 }
@@ -3369,7 +3369,7 @@ fn record_person_grant(
     let location = if class == Class::Prophet
         && let Some(plot) = plot
     {
-        let def = &rules.units["great_prophet"];
+        let def = &rules.units[UnitKind::GreatProphet];
         let embarked = game
             .board
             .get(plot)
@@ -3379,7 +3379,7 @@ fn record_person_grant(
             game,
             Unit {
                 owner: actor,
-                kind: "great_prophet".into(),
+                kind: UnitKind::GreatProphet,
                 plot,
                 embarked,
                 hp: 100,
@@ -3483,7 +3483,10 @@ pub(super) fn recruitment_destination(
 ) -> Option<PlotId> {
     let people = &game.systems.culture.people_effects;
     if class == Class::Prophet {
-        rules.units.contains_key("great_prophet").then_some(())?;
+        rules
+            .units
+            .contains_key(UnitKind::GreatProphet)
+            .then_some(())?;
         return last_prophet::stock_prophet_destination(game, actor);
     }
     let player = game.players.get(actor)?;
@@ -3862,7 +3865,7 @@ fn displace_people(
                 && (p.on_map().is_some())
                 && surface.is_none_or(|deck| match p.location {
                     PersonLocation::Unit(id) => game.units.get(id).is_some_and(|u| {
-                        crate::bridges::deck_unit(rules, &u.kind, u.embarked) == deck
+                        crate::bridges::deck_unit(rules, u.kind, u.embarked) == deck
                     }),
                     PersonLocation::OnMap { embarked, .. } => {
                         (!person_is_admiral(p) && !embarked) == deck
@@ -3914,9 +3917,9 @@ fn displace_stock_civilians(
     {
         let eligible = game.units.get(id).is_some_and(|unit| {
             unit.hp > 0
-                && crate::tactics::civilian_retreat::eligible_kind(rules, &unit.kind)
+                && crate::tactics::civilian_retreat::eligible_kind(rules, unit.kind)
                 && surface.is_none_or(|deck| {
-                    crate::bridges::deck_unit(rules, &unit.kind, unit.embarked) == deck
+                    crate::bridges::deck_unit(rules, unit.kind, unit.embarked) == deck
                 })
                 && crate::systems::is_at_war(game, unit.owner, actor)
         });
@@ -3936,9 +3939,9 @@ pub(crate) fn displace_stock_civilian(
         let unit = game.units.get(id).unwrap();
         events.push(format!(
             "{} removed: no district available for retreat",
-            rules.units[unit.kind.as_str()].name
+            rules.units[unit.kind].name
         ));
-        if unit.kind == "great_prophet" {
+        if unit.kind == UnitKind::GreatProphet {
             crate::lifecycle::destroy_unit_with_delayed_owner_slot(rules, game, id);
         } else {
             crate::lifecycle::remove_unit_with_delayed_owner_slot(rules, game, id);
@@ -3964,7 +3967,7 @@ fn try_retreat_stock_unit(
         .iter()
         .find(|person| person.location == PersonLocation::Unit(id))
         .map_or_else(
-            || rules.units[unit.kind.as_str()].name.clone(),
+            || rules.units[unit.kind].name.clone(),
             |person| format!("great person {}", person.definition),
         );
     events.push(format!("{subject} retreated"));

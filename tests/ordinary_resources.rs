@@ -1,4 +1,5 @@
 //! Public-description catalog checks through ordinary simulator entry points.
+use c6_sim::model::UnitKind;
 use c6_sim::model::ResourceKind;
 use crate::adjacent_worker::adjacent_worker;
 use c6_sim::model::ImprovementKind;
@@ -15,7 +16,7 @@ use c6_sim::{
 use std::{collections::BTreeSet, sync::Arc};
 fn fixture(resource: ResourceKind) -> (Simulator, PlayerId, CityId, UnitId, PlotId) {
     let (mut sim, actor, city, builder, plot) = adjacent_worker(
-        "builder",
+        UnitKind::Builder,
         3,
         Plot {
             terrain: Terrain::Grassland,

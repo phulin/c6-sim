@@ -1,4 +1,6 @@
 use super::RandomPolicy;
+#[cfg(test)]
+use crate::model::UnitKind;
 use crate::{
     action_space::{ActionFamily, ActionSpace, Availability, Family},
     diplomacy::DecisionScope as DiplomacyScope,
@@ -579,7 +581,7 @@ mod tests {
         let mut template = None;
         for id in &player.units {
             let unit = sim.game.units.get_mut(*id).unwrap();
-            if sim.rules.units.get(unit.kind.as_str()).unwrap().can_found {
+            if sim.rules.units.get(unit.kind).unwrap().can_found {
                 unit.movement = Default::default();
             } else if template.is_none() {
                 template = Some(unit.clone());
@@ -676,7 +678,7 @@ mod tests {
         let actor = sim.game.active_player;
         let rival = PlayerId(1);
         let prisoner = sim.game.units.insert(Unit {
-            kind: "spy".into(),
+            kind: UnitKind::Spy,
             owner: rival,
             hp: 100,
             ..Unit::default()
@@ -767,7 +769,7 @@ mod tests {
     fn stock_optional_uses_borrowed_authored_pantheon_air_deployment() {
         let sim = optional_sim(0, true);
         let mut rules = (*sim.rules).clone();
-        rules.units.get_mut("builder").unwrap().domain = crate::rules::Domain::Air;
+        rules.units.get_mut(UnitKind::Builder).unwrap().domain = crate::rules::Domain::Air;
         let mut sim = Simulator::new(Arc::new(rules), sim.game).unwrap();
         let actor = sim.game.active_player;
         let player = sim.game.players.get_mut(actor).unwrap();
@@ -796,7 +798,7 @@ mod tests {
         let fighter = sim.game.units.insert(Unit {
             owner: actor,
             plot,
-            kind: "fighter".into(),
+            kind: UnitKind::Fighter,
             hp: 100,
             movement: crate::MovementPoints::ONE,
             ..Default::default()

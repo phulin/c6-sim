@@ -46,7 +46,7 @@ pub(crate) fn stock_attack_origins(
 ) -> Option<StockAttackOrigins> {
     let game = facts.game;
     let unit = facts.owned_unit(id)?;
-    let definition = rules.units.get_kind(&unit.kind)?;
+    let definition = rules.units.get(unit.kind)?;
     if unit.hp <= 0
         || unit.embarked
         || definition.domain != Domain::Land
@@ -98,7 +98,7 @@ pub(crate) fn stock_attack_origins(
         })
         .collect();
     if !targets.is_empty() {
-        let layer = rules.stock_unit_location_layer(&unit.kind)?;
+        let layer = rules.stock_unit_location_layer(unit.kind)?;
         let sight = (stats.range >= 2)
             .then(|| crate::visibility::unit_sight(rules, game, id))
             .flatten();
@@ -186,7 +186,7 @@ fn foreign_unit_in_layer(
     let foreign = game.units.units_at(plot).any(|(_, unit)| {
         unit.hp > 0
             && unit.owner != facts.actor()
-            && rules.stock_unit_location_layer(&unit.kind) == Some(layer)
+            && rules.stock_unit_location_layer(unit.kind) == Some(layer)
     });
     foreign
         || layer == StockUnitLocationLayer::Main

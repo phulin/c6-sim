@@ -1,4 +1,5 @@
 //! Domain integration checks for the approximate simulator, not native parity.
+use c6_sim::model::UnitKind;
 use super::owner_activation::next_activation;
 use c6_sim::model::BuildingKind;
 use c6_sim::model::CivilizationKind;
@@ -56,7 +57,7 @@ fn q8_amount(base: i32, percents: &[i32]) -> i32 {
 }
 
 fn fixture(mut rules: Ruleset) -> (Ruleset, c6_sim::model::Game, CityId) {
-    rules.units.get_mut("warrior").unwrap().cost = 1_000_000;
+    rules.units.get_mut(UnitKind::Warrior).unwrap().cost = 1_000_000;
     let game = new_game(
         &rules,
         GameConfig {
@@ -88,7 +89,7 @@ fn fixture(mut rules: Ruleset) -> (Ruleset, c6_sim::model::Game, CityId) {
         actor,
         Command::SetProduction {
             city,
-            production: Production::Unit("warrior".into()),
+            production: Production::Unit(UnitKind::Warrior.into()),
         },
     )
     .unwrap();
@@ -140,7 +141,7 @@ fn origins_share_one_evaluator_with_additive_stack_and_one_rounding() {
         player: &player,
         eligible_policies: &eligible_policies,
         city: &city,
-        unit_key: "anything",
+        unit_key: UnitKind::Warrior,
         unit: &unit,
         activated: &[],
         facts: &[],
@@ -213,10 +214,10 @@ fn signed_unit_production_rates_match_stock_breakdowns() {
         .unit_production_rules
         .push(declaration("custom_zero", source.clone(), 0));
 
-    let order = UnitOrder::new("spearman", UnitFormation::CorpsOrFleet);
+    let order = UnitOrder::new(UnitKind::Spearman, UnitFormation::CorpsOrFleet);
     city_state.production = Some(Production::Unit(order.clone()));
     assert_eq!(
-        unit_production_rate(&rules, &game, city, "spearman", 103),
+        unit_production_rate(&rules, &game, city, UnitKind::Spearman, 103),
         -47
     );
     let check = |rules: &Ruleset, base| {
@@ -298,7 +299,7 @@ fn selectors_respect_class_era_and_city_source_scope() {
         player: &player,
         eligible_policies: &eligible_policies,
         city: &city,
-        unit_key: "warrior",
+        unit_key: UnitKind::Warrior,
         unit: &unit,
         activated: &activated,
         facts: &[],
@@ -338,7 +339,7 @@ fn installed_replacement_controls_admission_production_and_snapshot_identity() {
         PolicyDef {
             name: "Custom Colonization".into(),
             effects: vec![PolicyEffect::Production(
-                ProductionSelector::Unit("warrior".into()),
+                ProductionSelector::Unit(UnitKind::Warrior),
                 33,
             )],
             ..Default::default()
@@ -381,7 +382,7 @@ fn installed_replacement_controls_admission_production_and_snapshot_identity() {
         q8_amount(base, &[33])
     );
     restored.policies.get_mut(key).unwrap().effects = vec![PolicyEffect::Production(
-        ProductionSelector::Unit("warrior".into()),
+        ProductionSelector::Unit(UnitKind::Warrior),
         75,
     )];
     assert_eq!(
@@ -400,7 +401,7 @@ fn owner_activation_accrues_using_installed_policy_effects() {
         key,
         PolicyDef {
             effects: vec![PolicyEffect::Production(
-                ProductionSelector::Unit("warrior".into()),
+                ProductionSelector::Unit(UnitKind::Warrior),
                 75,
             )],
             ..Default::default()
@@ -442,13 +443,18 @@ fn agoge_applies_once_to_eligible_training_without_increasing_displayed_city_pro
     player.civics.insert(CivicId::CodeOfLaws);
     player.civic_research.selected = None;
     player.policies = [PolicyKind::Agoge, PolicyKind::GodKing].into();
-    assert_eq!(breakdown(&rules, &game, "warrior").amount, 103);
+    assert_eq!(breakdown(&rules, &game, UnitKind::Warrior).amount, 103);
     game.players
         .get_mut(actor)
         .unwrap()
         .civics
         .insert(CivicId::Craftsmanship);
-    for key in ["warrior", "swordsman", "archer", "spearman"] {
+    for key in [
+        UnitKind::Warrior,
+        UnitKind::Swordsman,
+        UnitKind::Archer,
+        UnitKind::Spearman,
+    ] {
         let rate = breakdown(&rules, &game, key);
         assert_eq!((rate.percent, rate.amount), (50, 154), "{key}");
         assert_eq!(
@@ -460,7 +466,11 @@ fn agoge_applies_once_to_eligible_training_without_increasing_displayed_city_pro
             }]
         );
     }
-    for key in ["builder", "heavy_chariot", "man_at_arms"] {
+    for key in [
+        UnitKind::Builder,
+        UnitKind::HeavyChariot,
+        UnitKind::ManAtArms,
+    ] {
         let rate = breakdown(&rules, &game, key);
         assert_eq!(rate.amount, 103, "{key}");
         assert!(rate.contributions.is_empty());
@@ -473,7 +483,8 @@ fn agoge_applies_once_to_eligible_training_without_increasing_displayed_city_pro
     game.cities.get_mut(city).unwrap().production =
         Some(Production::Building(BuildingKind::Monument));
     assert_eq!(query::production_yield(&rules, &game, city, 103), 103);
-    game.cities.get_mut(city).unwrap().production = Some(Production::Unit("warrior".into()));
+    game.cities.get_mut(city).unwrap().production =
+        Some(Production::Unit(UnitKind::Warrior.into()));
 
     let mut restored: Ruleset =
         serde_json::from_str(&serde_json::to_string(&rules).unwrap()).unwrap();
@@ -567,9 +578,12 @@ fn kilwa_unit_production_tracks_current_militaristic_suzerainty() {
         let mut unboosted = game.clone();
         unboosted.world.wonders.remove(&WonderKind::KilwaKisiwani);
         for (order, expected) in [
-            (Production::Unit("builder".into()), unit),
+            (Production::Unit(UnitKind::Builder.into()), unit),
             (
-                Production::Unit(UnitOrder::new("warrior", UnitFormation::CorpsOrFleet)),
+                Production::Unit(UnitOrder::new(
+                    UnitKind::Warrior,
+                    UnitFormation::CorpsOrFleet,
+                )),
                 unit,
             ),
             (Production::Building(BuildingKind::Monument), infrastructure),
@@ -617,10 +631,17 @@ fn kilwa_unit_production_tracks_current_militaristic_suzerainty() {
     custom_rule.requires = Some(fact);
     custom_rules.unit_production_rules.push(custom_rule);
     assert_eq!(
-        production_rules::adapter::unit_production_rate(&custom_rules, &game, host, "builder", 103),
+        production_rules::adapter::unit_production_rate(
+            &custom_rules,
+            &game,
+            host,
+            UnitKind::Builder,
+            103
+        ),
         123
     );
-    game.cities.get_mut(host).unwrap().production = Some(Production::Unit("builder".into()));
+    game.cities.get_mut(host).unwrap().production =
+        Some(Production::Unit(UnitKind::Builder.into()));
     game.world.wonders.insert(WonderKind::KilwaKisiwani, host);
     check_rates(&rules, &mut game, host, 115, 115);
     check_rates(&rules, &mut game, other_city, 100, 100);
@@ -641,9 +662,14 @@ fn kilwa_unit_production_tracks_current_militaristic_suzerainty() {
         check_rates(definition, &mut game, host, 130, 115);
         check_rates(definition, &mut game, other_city, 115, 100);
     }
-    let rate =
-        production_rules::adapter::unit_production_breakdown(&rules, &game, host, "builder", 103)
-            .unwrap();
+    let rate = production_rules::adapter::unit_production_breakdown(
+        &rules,
+        &game,
+        host,
+        UnitKind::Builder,
+        103,
+    )
+    .unwrap();
     assert_eq!(
         rate.contributions,
         [10, 11].map(|index| production_rules::ProductionContribution {
@@ -682,7 +708,7 @@ fn kilwa_unit_production_tracks_current_militaristic_suzerainty() {
 
 fn wonder_order(kind: WonderKind, plot: PlotId) -> Production {
     Production::Wonder {
-        kind: kind,
+        kind,
         plot,
         layout: WonderLayout::SinglePlot,
     }

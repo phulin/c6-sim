@@ -72,7 +72,7 @@ fn route_fixture(
     let b = city(&mut g, PlayerId(0), destination);
     let u = g.units.insert(Unit {
         owner: PlayerId(0),
-        kind: "trader".into(),
+        kind: UnitKind::Trader,
         plot: origin,
         hp: 100,
         movement: c6_sim::MovementPoints::from_whole(2),
@@ -299,7 +299,7 @@ fn roster_entries_do_not_grant_permission_over_foreign_or_missing_units() {
     let (r, mut g, _, destination, trader) = fixture(5);
     let foreign = g.units.insert(Unit {
         owner: PlayerId(1),
-        kind: "trader".into(),
+        kind: UnitKind::Trader,
         plot: PlotId(0),
         movement: c6_sim::MovementPoints::from_whole(2),
         ..Default::default()

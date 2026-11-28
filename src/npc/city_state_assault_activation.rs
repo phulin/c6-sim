@@ -2,6 +2,8 @@
 
 use crate::model::BuildingKind;
 use crate::model::ResourceKind;
+#[cfg(test)]
+use crate::model::UnitKind;
 use std::cell::OnceCell;
 
 use super::{
@@ -516,7 +518,7 @@ mod tests {
                     &mut game,
                     Unit {
                         owner: OWNER,
-                        kind: "warrior".into(),
+                        kind: UnitKind::Warrior,
                         plot: PlotId(plot),
                         hp: 100,
                         ..Unit::default()
@@ -815,7 +817,7 @@ mod tests {
         assert!(has_connection(&f.sim.game, f.origin, f.target));
         f.declare_war();
         assert!(f.candidate().is_none());
-        let warrior = Production::Unit("warrior".into());
+        let warrior = Production::Unit(UnitKind::Warrior.into());
         f.sim
             .execute(
                 OWNER,

@@ -1,50 +1,177 @@
-//! Dense unit identities scoped to one installed ruleset.
+//! Stock unit identities and compiled recruitment rules.
 use super::{
     Ruleset, UnitDef,
     compiled_construction::{CompiledConstruction, ResearchCompletions, ResearchPrerequisites},
-    rule_catalog::{RuleCatalog, RuleEntry},
-    rule_keys::rule_kind,
+    stock_kinds::{KindMap, stock_kind},
 };
 use crate::{
-    civilization::{self, ContentKind, UniqueContent},
+    civilization::{self, UniqueContent},
     model::Player,
 };
-use std::{collections::BTreeMap, sync::Arc};
 
-rule_kind!(
-    /// A unit's ruleset key. Managed games share the installed unit key table.
-    UnitKind,
-    pub UnitTypeId,
-    UnitTypeNames
+stock_kind!(
+    /// A stock unit definition. Unit instances have a separate UnitId.
+    UnitKind, "unit" {
+        AircraftCarrier = "aircraft_carrier",
+        AntiAirGun = "anti_air_gun",
+        AntiTankCrew = "anti_tank_crew",
+        Apostle = "apostle",
+        Archaeologist = "archaeologist",
+        Archer = "archer",
+        Artillery = "artillery",
+        BarbarianHorseArcher = "barbarian_horse_archer",
+        BarbarianHorseman = "barbarian_horseman",
+        BarbaryCorsair = "barbary_corsair",
+        BatteringRam = "battering_ram",
+        Battleship = "battleship",
+        Berserker = "berserker",
+        Biplane = "biplane",
+        Bireme = "bireme",
+        BlackArmy = "black_army",
+        Bombard = "bombard",
+        Bomber = "bomber",
+        Builder = "builder",
+        Caravel = "caravel",
+        Carolean = "carolean",
+        Catapult = "catapult",
+        Cavalry = "cavalry",
+        ComandanteGeneral = "comandante_general",
+        Conquistador = "conquistador",
+        Cossack = "cossack",
+        Courser = "courser",
+        Crossbowman = "crossbowman",
+        CrouchingTiger = "crouching_tiger",
+        Cuirassier = "cuirassier",
+        DeZevenProvincien = "de_zeven_provincien",
+        Destroyer = "destroyer",
+        Digger = "digger",
+        Domrey = "domrey",
+        Dromon = "dromon",
+        Drone = "drone",
+        EagleWarrior = "eagle_warrior",
+        FieldCannon = "field_cannon",
+        Fighter = "fighter",
+        Frigate = "frigate",
+        Gaesatae = "gaesatae",
+        Galley = "galley",
+        GardeImperiale = "garde_imperiale",
+        GiantDeathRobot = "giant_death_robot",
+        GreatAdmiral = "great_admiral",
+        GreatArtist = "great_artist",
+        GreatEngineer = "great_engineer",
+        GreatGeneral = "great_general",
+        GreatMerchant = "great_merchant",
+        GreatMusician = "great_musician",
+        GreatProphet = "great_prophet",
+        GreatScientist = "great_scientist",
+        GreatWriter = "great_writer",
+        Guru = "guru",
+        HeavyChariot = "heavy_chariot",
+        Helicopter = "helicopter",
+        Hetairoi = "hetairoi",
+        Highlander = "highlander",
+        Hoplite = "hoplite",
+        Horseman = "horseman",
+        Hulche = "hulche",
+        Huszar = "huszar",
+        Hwacha = "hwacha",
+        Hypaspist = "hypaspist",
+        Immortal = "immortal",
+        Impi = "impi",
+        Infantry = "infantry",
+        Inquisitor = "inquisitor",
+        Ironclad = "ironclad",
+        Janissary = "janissary",
+        JetBomber = "jet_bomber",
+        JetFighter = "jet_fighter",
+        Jong = "jong",
+        Keshig = "keshig",
+        Khevsur = "khevsur",
+        Knight = "knight",
+        Legion = "legion",
+        LineInfantry = "line_infantry",
+        Llanero = "llanero",
+        MachineGun = "machine_gun",
+        MalonRaider = "malon_raider",
+        Mamluk = "mamluk",
+        ManAtArms = "man_at_arms",
+        MandekaluCavalry = "mandekalu_cavalry",
+        MaryannuChariotArcher = "maryannu_chariot_archer",
+        MechanizedInfantry = "mechanized_infantry",
+        Medic = "medic",
+        MilitaryEngineer = "military_engineer",
+        MinasGeraes = "minas_geraes",
+        MissileCruiser = "missile_cruiser",
+        Missionary = "missionary",
+        MobileSam = "mobile_sam",
+        ModernArmor = "modern_armor",
+        ModernAt = "modern_at",
+        Mountie = "mountie",
+        Musketman = "musketman",
+        Naturalist = "naturalist",
+        Nau = "nau",
+        NgaoMbeba = "ngao_mbeba",
+        Nihang = "nihang",
+        NuclearSubmarine = "nuclear_submarine",
+        ObservationBalloon = "observation_balloon",
+        Okihtcitaw = "okihtcitaw",
+        OromoCavalry = "oromo_cavalry",
+        P51Mustang = "p51_mustang",
+        PikeAndShot = "pike_and_shot",
+        Pikeman = "pikeman",
+        PitatiArcher = "pitati_archer",
+        Privateer = "privateer",
+        Quadrireme = "quadrireme",
+        Ranger = "ranger",
+        Redcoat = "redcoat",
+        RockBand = "rock_band",
+        RocketArtillery = "rocket_artillery",
+        RoughRider = "rough_rider",
+        SabumKibittum = "sabum_kibittum",
+        SakaHorseArcher = "saka_horse_archer",
+        Samurai = "samurai",
+        Scout = "scout",
+        SeaDog = "sea_dog",
+        Settler = "settler",
+        SiegeTower = "siege_tower",
+        Skirmisher = "skirmisher",
+        Slinger = "slinger",
+        Spearman = "spearman",
+        SpecOps = "spec_ops",
+        Spy = "spy",
+        Submarine = "submarine",
+        SupplyConvoy = "supply_convoy",
+        Swordsman = "swordsman",
+        Tagma = "tagma",
+        Tank = "tank",
+        Toa = "toa",
+        Trader = "trader",
+        Trebuchet = "trebuchet",
+        UBoat = "u_boat",
+        Varu = "varu",
+        VikingLongship = "viking_longship",
+        VoiChien = "voi_chien",
+        WarCart = "war_cart",
+        Warakaq = "warakaq",
+        Warrior = "warrior",
+        WarriorMonk = "warrior_monk",
+        WingedHussar = "winged_hussar",
+    }
 );
 
-/// Unit definitions stored in lexical key order and serialized as a named map.
-pub type UnitCatalog = RuleCatalog<UnitDef, UnitTypeId>;
-
-/// A map entry with a single lookup for an authored unit key.
-pub type UnitEntry<'a> = RuleEntry<'a, UnitDef, UnitTypeId>;
-
-impl UnitTypeNames {
-    pub(crate) fn new(rules: &Ruleset) -> Arc<Self> {
-        rules.units.names()
-    }
-
-    pub(crate) fn kind(self: &Arc<Self>, key: &str) -> UnitKind {
-        self.resolve(key)
-            .map_or_else(|| key.into(), |id| UnitKind(self.bound_key(id)))
+impl Default for UnitKind {
+    fn default() -> Self {
+        Self::Warrior
     }
 }
 
-impl UnitCatalog {
-    pub(crate) fn get_kind(&self, kind: &UnitKind) -> Option<&UnitDef> {
-        self.get_by_key(&kind.0)
-    }
-}
+/// Unit definitions stored in lexical stock-key order.
+pub type UnitCatalog = KindMap<UnitKind, UnitDef>;
 
 pub(crate) struct CompiledUnits<'r> {
-    names: Arc<UnitTypeNames>,
-    entries: Vec<UnitType<'r>>,
+    entries: KindMap<UnitKind, UnitType<'r>>,
     research: Vec<Vec<UnitResearch>>,
+    missing_bases: KindMap<UnitKind, Vec<UnitReplacement<'r>>>,
 }
 
 pub(crate) struct UnitType<'r> {
@@ -53,15 +180,9 @@ pub(crate) struct UnitType<'r> {
     research_group: usize,
     unique: Option<&'r UniqueContent>,
     replacements: Vec<UnitReplacement<'r>>,
-    upgrade: Option<UpgradeEdge<'r>>,
 }
 
-type UnitReplacement<'r> = (Option<UnitTypeId>, &'r UniqueContent);
-
-enum UpgradeEdge<'r> {
-    Installed(UnitTypeId),
-    Undefined(Arc<[UnitReplacement<'r>]>),
-}
+type UnitReplacement<'r> = (UnitKind, &'r UniqueContent);
 
 pub(crate) struct CompiledUnitAccess<'a, 'r, 'p> {
     units: &'a CompiledUnits<'r>,
@@ -70,36 +191,28 @@ pub(crate) struct CompiledUnitAccess<'a, 'r, 'p> {
 }
 
 impl<'r> CompiledUnitAccess<'_, 'r, '_> {
-    pub(crate) fn entry_for(&self, kind: &UnitKind) -> Option<(UnitTypeId, &UnitType<'r>)> {
-        let id = kind.0.id_for(&self.units.names)?;
-        self.units.get(id).map(|entry| (id, entry))
+    pub(crate) fn entry_for(&self, kind: UnitKind) -> Option<(UnitKind, &UnitType<'r>)> {
+        self.units.get(kind).map(|entry| (kind, entry))
     }
 
-    pub(crate) fn upgrade(&self, entry: &UnitType<'_>) -> Option<(UnitTypeId, &UnitType<'r>)> {
-        let target = match entry.upgrade.as_ref()? {
-            UpgradeEdge::Installed(base) => {
-                self.units.entries[base.0].replacement_for(*base, self.player)
-            }
-            UpgradeEdge::Undefined(replacements) => {
-                first_replacement(replacements, self.player).and_then(|(id, _)| *id)
-            }
-        }?;
-        Some((target, &self.units.entries[target.0]))
+    pub(crate) fn upgrade(&self, entry: &UnitType<'_>) -> Option<(UnitKind, &UnitType<'r>)> {
+        let base = entry.definition.upgrades_to?;
+        let target = match self.units.get(base) {
+            Some(entry) => entry.replacement_for(base, self.player),
+            None => first_replacement(self.units.missing_bases.get(base)?, self.player)?.0,
+        };
+        self.entry_for(target)
     }
 
-    pub(crate) fn kind(&self, id: UnitTypeId) -> UnitKind {
-        self.units.kind(id)
-    }
-
-    pub(crate) fn research_status(&self, id: UnitTypeId, entry: &UnitType<'_>) -> (bool, bool) {
-        let group = &self.units.research[id.0 / u64::BITS as usize][entry.research_group];
+    pub(crate) fn research_status(&self, id: UnitKind, entry: &UnitType<'_>) -> (bool, bool) {
+        let group = &self.units.research[id.index() / u64::BITS as usize][entry.research_group];
         (
             group.unlock.met(&self.research),
             group.obsolete.any_completed(&self.research),
         )
     }
 
-    pub(crate) fn available_to_owner(&self, id: UnitTypeId, entry: &UnitType<'_>) -> bool {
+    pub(crate) fn available_to_owner(&self, id: UnitKind, entry: &UnitType<'_>) -> bool {
         entry.available_to(id, self.player)
     }
 
@@ -129,30 +242,23 @@ struct UnitResearch {
 }
 
 impl<'r> CompiledUnits<'r> {
-    pub(super) fn with_names(
-        rules: &'r Ruleset,
-        names: Arc<UnitTypeNames>,
-        construction: &CompiledConstruction<'r>,
-    ) -> Self {
-        let names = if rules.units.has_names(&names) {
-            names
-        } else {
-            UnitTypeNames::new(rules)
-        };
-        let mut research: Vec<Vec<UnitResearch>> = Vec::new();
-        let mut entries = Vec::with_capacity(rules.units.len());
-        for (id, definition) in rules.units.values().enumerate() {
-            let bit = id % u64::BITS as usize;
-            if bit == 0 {
-                research.push(Vec::new());
-            }
-            let block = research.last_mut().expect("installed research block");
+    pub(super) fn new(rules: &'r Ruleset, construction: &CompiledConstruction<'r>) -> Self {
+        let mut research: Vec<Vec<UnitResearch>> =
+            (0..UnitKind::ALL.len().div_ceil(u64::BITS as usize))
+                .map(|_| Vec::new())
+                .collect();
+        let mut entries = KindMap::new();
+        for (kind, definition) in rules.units.iter() {
+            let block = &mut research[kind.index() / u64::BITS as usize];
+            let bit = kind.index() % u64::BITS as usize;
             let unlock = construction.compile_research(
                 definition.requirements.technology,
                 definition.requirements.civic,
             );
-            let obsolete = construction
-                .compile_research(definition.obsolete_technology, definition.obsolete_civic);
+            let obsolete = construction.compile_research(
+                definition.obsolete_technology,
+                definition.obsolete_civic,
+            );
             let mask = 1 << bit;
             let research_group = if let Some(index) = block
                 .iter()
@@ -169,55 +275,36 @@ impl<'r> CompiledUnits<'r> {
                 });
                 index
             };
-            entries.push(UnitType {
-                definition,
-                resource: definition.requirements.resource,
-                research_group,
-                unique: None,
-                replacements: Vec::new(),
-                upgrade: None,
-            });
+            entries.insert(
+                kind,
+                UnitType {
+                    definition,
+                    resource: definition.requirements.resource,
+                    research_group,
+                    unique: None,
+                    replacements: Vec::new(),
+                },
+            );
         }
-        let mut undefined_replacements = BTreeMap::<&str, Vec<_>>::new();
-        for (key, unique) in &rules.unique_content.items {
-            if unique.kind != ContentKind::Unit {
-                continue;
+        let mut missing_bases = KindMap::new();
+        for (kind, unique) in rules.unique_content.items.iter() {
+            if let Some(entry) = entries.get_mut(kind) {
+                entry.unique = Some(unique);
             }
-            let id = names.resolve(key);
-            if let Some(id) = id {
-                entries[id.0].unique = Some(unique);
-            }
-            if let Some(base) = unique.replaces.as_deref() {
-                if let Some(base) = names.resolve(base) {
-                    entries[base.0].replacements.push((id, unique));
+            if let Some(base) = unique.replaces {
+                if let Some(entry) = entries.get_mut(base) {
+                    entry.replacements.push((kind, unique));
                 } else {
-                    undefined_replacements
-                        .entry(base)
-                        .or_default()
-                        .push((id, unique));
+                    missing_bases
+                        .get_or_insert_with(base, Vec::new)
+                        .push((kind, unique));
                 }
             }
-        }
-        let undefined_replacements: BTreeMap<_, Arc<[_]>> = undefined_replacements
-            .into_iter()
-            .map(|(base, replacements)| (base, replacements.into()))
-            .collect();
-        for entry in &mut entries {
-            entry.upgrade = entry.definition.upgrades_to.as_deref().and_then(|base| {
-                if let Some(id) = names.resolve(base) {
-                    Some(UpgradeEdge::Installed(id))
-                } else {
-                    undefined_replacements
-                        .get(base)
-                        .cloned()
-                        .map(UpgradeEdge::Undefined)
-                }
-            });
         }
         Self {
-            names,
             entries,
             research,
+            missing_bases,
         }
     }
 
@@ -233,18 +320,14 @@ impl<'r> CompiledUnits<'r> {
         }
     }
 
-    pub(crate) fn get(&self, id: UnitTypeId) -> Option<&UnitType<'r>> {
-        self.entries.get(id.0)
-    }
-
-    pub(super) fn kind(&self, id: UnitTypeId) -> UnitKind {
-        UnitKind(self.names.bound_key(id))
+    pub(crate) fn get(&self, id: UnitKind) -> Option<&UnitType<'r>> {
+        self.entries.get(id)
     }
 
     pub(super) fn eligible_with_research<'a>(
         &'a self,
         research: &'a ResearchCompletions<'_>,
-    ) -> impl Iterator<Item = UnitTypeId> + 'a {
+    ) -> impl Iterator<Item = UnitKind> + 'a {
         self.research
             .iter()
             .enumerate()
@@ -261,98 +344,76 @@ impl<'r> CompiledUnits<'r> {
                     }
                     let index = block * u64::BITS as usize + available.trailing_zeros() as usize;
                     available &= available - 1;
-                    Some(UnitTypeId(index))
+                    Some(UnitKind::ALL[index])
                 })
             })
     }
 }
 
 impl UnitType<'_> {
-    pub(super) fn available_to(&self, id: UnitTypeId, player: &Player) -> bool {
+    pub(super) fn available_to(&self, id: UnitKind, player: &Player) -> bool {
         self.unique
             .is_none_or(|unique| unique.constructible && civilization::owns(player, unique))
-            && self.replacement_for(id, player) == Some(id)
+            && self.replacement_for(id, player) == id
     }
 
-    fn replacement_for(&self, id: UnitTypeId, player: &Player) -> Option<UnitTypeId> {
-        first_replacement(&self.replacements, player)
-            .map_or(Some(id), |(replacement, _)| *replacement)
+    fn replacement_for(&self, id: UnitKind, player: &Player) -> UnitKind {
+        first_replacement(&self.replacements, player).map_or(id, |(replacement, _)| *replacement)
     }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::model::{Unit, UnitStore};
-    use crate::rules::rule_keys::RuleKey;
-    use std::{cmp::Ordering, collections::HashSet};
+    use std::collections::BTreeMap;
 
     #[test]
-    fn bound_kinds_use_checked_domains_and_keep_lexical_identity() {
-        let rules_with_keys = |keys: &[&str]| Ruleset {
-            units: keys
-                .iter()
-                .map(|&key| (key.into(), UnitDef::default()))
-                .collect(),
-            ..Ruleset::default()
-        };
-        let first = rules_with_keys(&["before", "shared"]);
-        let matching = rules_with_keys(&["before", "shared"]);
-        let second = rules_with_keys(&["shared", "wrong"]);
-        let mut units = UnitStore::new();
-        let first_names = units.bind_types(&first);
-        let unit = units.insert(Unit {
-            kind: "shared".into(),
-            ..Unit::default()
-        });
-        let bound = units.get(unit).unwrap().kind.clone();
-        let named = UnitKind::from("shared");
-        assert_eq!(bound.0.bound_id(&first_names), Some(UnitTypeId(1)));
-        assert_eq!(bound, named);
-        assert_eq!(HashSet::from([bound.clone(), named]).len(), 1);
-        assert_eq!(serde_json::to_string(&bound).unwrap(), "\"shared\"");
-        assert_eq!(
-            serde_json::from_str::<UnitKind>("\"shared\"").unwrap(),
-            bound
-        );
+    fn stock_keys_preserve_lexical_order_and_round_trip() {
+        let rules = Ruleset::stock();
+        for pair in UnitKind::ALL.windows(2) {
+            assert!(pair[0].as_str() < pair[1].as_str());
+        }
+        for kind in rules.units.keys() {
+            let wire = serde_json::to_string(&kind).unwrap();
+            assert_eq!(serde_json::from_str::<UnitKind>(&wire).unwrap(), kind);
+        }
 
-        let matching_names = units.bind_types(&matching);
-        assert!(!Arc::ptr_eq(&first_names, &matching_names));
-        assert!(matching.units.has_names(&matching_names));
-        assert_eq!(
-            units.get(unit).unwrap().kind.0.bound_id(&matching_names),
-            Some(UnitTypeId(1))
-        );
-        assert_eq!(units.get(unit).unwrap().kind.0.bound_id(&first_names), None);
+        let named: BTreeMap<_, _> = rules
+            .units
+            .iter()
+            .map(|(kind, def)| (kind.as_str(), def))
+            .collect();
+        let wire = serde_json::to_string(&named).unwrap();
+        assert_eq!(serde_json::to_string(&rules.units).unwrap(), wire);
+        let loaded: UnitCatalog = serde_json::from_str(&wire).unwrap();
+        assert_eq!(serde_json::to_string(&loaded).unwrap(), wire);
+        assert!(serde_json::from_str::<UnitKind>(r#""invented_unit""#).is_err());
+    }
 
-        let removed = units.insert(Unit {
-            kind: "before".into(),
-            ..Unit::default()
-        });
-        let second_names = units.bind_types(&second);
-        assert_eq!(
-            units.get(unit).unwrap().kind.0.bound_id(&second_names),
-            Some(UnitTypeId(0))
-        );
-        let rebound = &units.get(unit).unwrap().kind;
-        let wrong = second_names.kind("wrong");
-        assert_eq!(&bound, rebound);
-        assert_eq!(bound.cmp(rebound), Ordering::Equal);
-        assert_eq!(bound.cmp(&wrong), Ordering::Less);
-        assert_eq!(rebound.cmp(&wrong), Ordering::Less);
-        assert_eq!(HashSet::from([bound.clone(), rebound.clone()]).len(), 1);
-        let removed = &units.get(removed).unwrap().kind;
-        assert_eq!(removed.as_str(), "before");
-        assert!(matches!(removed.0, RuleKey::Named(_)));
-        let compiled =
-            CompiledUnits::with_names(&second, second_names, &CompiledConstruction::new(&second));
-        assert!(std::ptr::eq(
-            compiled
-                .get(bound.0.id_for(&compiled.names).unwrap())
-                .unwrap()
-                .definition,
-            &second.units["shared"]
-        ));
-        assert!(removed.0.id_for(&compiled.names).is_none());
+    #[test]
+    fn kind_keeps_its_definition_across_partial_rulesets() {
+        let first = UnitCatalog::from([
+            (UnitKind::Scout, UnitDef::default()),
+            (
+                UnitKind::Warrior,
+                UnitDef {
+                    cost: 70,
+                    ..UnitDef::default()
+                },
+            ),
+        ]);
+        let second = UnitCatalog::from([
+            (
+                UnitKind::Warrior,
+                UnitDef {
+                    cost: 90,
+                    ..UnitDef::default()
+                },
+            ),
+            (UnitKind::WarriorMonk, UnitDef::default()),
+        ]);
+        assert_eq!(first[UnitKind::Warrior].cost, 70);
+        assert_eq!(second[UnitKind::Warrior].cost, 90);
+        assert!(second.get(UnitKind::Scout).is_none());
     }
 }

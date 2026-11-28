@@ -518,7 +518,7 @@ fn build_policy_rules() -> Vec<PolicyRule> {
             dramatic_age_only: false,
             golden_age: false,
             obsolete_by: &[PolicyKind::Expropriation],
-            effects: vec![unit_production(UnitSelector::Key("settler".into()), 50)],
+            effects: vec![unit_production(UnitSelector::Key(UnitKind::Settler), 50)],
         },
         PolicyRule {
             key: PolicyKind::CommunicationsOffice,
@@ -945,7 +945,7 @@ fn build_policy_rules() -> Vec<PolicyRule> {
             golden_age: false,
             obsolete_by: &[],
             effects: vec![
-                unit_production(UnitSelector::Key("settler".into()), 50),
+                unit_production(UnitSelector::Key(UnitKind::Settler), 50),
                 tile_purchase_discount(20),
             ],
         },
@@ -1592,7 +1592,7 @@ fn build_policy_rules() -> Vec<PolicyRule> {
             dramatic_age_only: false,
             golden_age: false,
             obsolete_by: &[PolicyKind::Serfdom],
-            effects: vec![unit_production(UnitSelector::Key("builder".into()), 30)],
+            effects: vec![unit_production(UnitSelector::Key(UnitKind::Builder), 30)],
         },
         PolicyRule {
             key: PolicyKind::Inquisition,
@@ -1929,7 +1929,7 @@ fn build_policy_rules() -> Vec<PolicyRule> {
             golden_age: false,
             obsolete_by: &[],
             effects: vec![
-                unit_production(UnitSelector::Key("spy".into()), 50),
+                unit_production(UnitSelector::Key(UnitKind::Spy), 50),
                 SpyOperationModifier(crate::modifier::SpyOperationModifier {
                     recipient: SpyOperationRecipient::MissionDuration,
                     operation: AddPercent(Value::SpyMissionDuration(-25)),
@@ -2247,11 +2247,11 @@ fn build_policy_rules() -> Vec<PolicyRule> {
             obsolete_by: &[],
             effects: vec![
                 movement_modifier(
-                    RecipientCondition::UnitKind("builder".into()),
+                    RecipientCondition::UnitKind(UnitKind::Builder),
                     Value::Movement(2),
                 ),
                 movement_modifier(
-                    RecipientCondition::UnitKind("settler".into()),
+                    RecipientCondition::UnitKind(UnitKind::Settler),
                     Value::Movement(2),
                 ),
                 FaithCivilianPurchase,
@@ -2592,7 +2592,7 @@ fn build_policy_rules() -> Vec<PolicyRule> {
             golden_age: false,
             obsolete_by: &[],
             effects: vec![
-                unit_production(UnitSelector::Key("builder".into()), 30),
+                unit_production(UnitSelector::Key(UnitKind::Builder), 30),
                 new_builder_charges(2),
             ],
         },
@@ -3468,7 +3468,7 @@ fn build_policy_rules() -> Vec<PolicyRule> {
                 vec![
                     Attacking,
                     MeleeOrReconRanged,
-                    ExcludesUnit("warrior_monk".into()),
+                    ExcludesUnit(UnitKind::WarriorMonk.into()),
                 ],
                 5,
             ),

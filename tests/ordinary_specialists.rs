@@ -804,7 +804,7 @@ fn actual_building_repair_keeps_the_lock_from_the_earlier_assignment_pass() {
     let plot = sim.game.districts.get(d).unwrap().plot;
     let unit = sim.game.units.insert(Unit {
         owner: attacker,
-        kind: "warrior".into(),
+        kind: UnitKind::Warrior,
         plot,
         hp: 100,
         movement: c6_sim::MovementPoints::from_whole(4),
@@ -1080,7 +1080,7 @@ fn actual_district_pillage_and_repairs_keep_worker_locks_separate() {
     let plot = sim.game.districts.get(d).unwrap().plot;
     let unit = sim.game.units.insert(Unit {
         owner: attacker,
-        kind: "warrior".into(),
+        kind: UnitKind::Warrior,
         plot,
         hp: 100,
         movement: c6_sim::MovementPoints::from_whole(4),
@@ -1719,7 +1719,7 @@ fn both_builder_improvement_repair_commands_refresh_the_city_workforce() {
         });
         let builder = sim.game.units.insert(Unit {
             owner,
-            kind: "builder".into(),
+            kind: UnitKind::Builder,
             plot,
             hp: 100,
             charges: 3,

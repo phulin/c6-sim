@@ -1,3 +1,5 @@
+use c6_sim::model::UnitKind;
+use c6_sim::model::ResourceKind;
 use c6_sim::model::BuildingKind;
 use c6_sim::model::CivilizationKind;
 use c6_sim::model::DistrictKind;
@@ -6,7 +8,6 @@ use c6_sim::model::ImprovementKind;
 use c6_sim::model::LeaderKind;
 use c6_sim::model::PlayerCivilization;
 use c6_sim::model::PolicyKind;
-use c6_sim::model::ResourceKind;
 use c6_sim::research::{ResearchKey, membership::CivicId, membership::TechnologyId};
 #[path = "support/policy_configuration.rs"]
 mod configuration_fixture;
@@ -68,7 +69,7 @@ fn fixture_with_city_states(city_states: u32) -> (Simulator, PlayerId, CityId) {
         .units
         .iter()
         .copied()
-        .find(|id| sim.game.units.get(*id).unwrap().kind == "settler")
+        .find(|id| sim.game.units.get(*id).unwrap().kind == UnitKind::Settler)
         .unwrap();
     sim.execute(
         actor,
@@ -103,12 +104,12 @@ fn observed_construction(sim: &Simulator, actor: PlayerId, command: &Command) ->
 #[test]
 fn standard_speed_upgrade_examples_and_formations_use_base_production_difference() {
     let rules = Ruleset::stock();
-    let warrior = &rules.units["warrior"];
-    let swordsman = &rules.units["swordsman"];
+    let warrior = &rules.units[UnitKind::Warrior];
+    let swordsman = &rules.units[UnitKind::Swordsman];
     for (key, gold) in [
-        ("swordsman", 11_000),
-        ("hypaspist", 13_000),
-        ("legion", 15_000),
+        (UnitKind::Swordsman, 11_000),
+        (UnitKind::Hypaspist, 13_000),
+        (UnitKind::Legion, 15_000),
     ] {
         let quote = unit_economy::upgrade_quote(
             warrior,
@@ -143,7 +144,7 @@ fn standard_speed_upgrade_examples_and_formations_use_base_production_difference
     assert!(
         unit_economy::upgrade_quote(
             swordsman,
-            &rules.units["man_at_arms"],
+            &rules.units[UnitKind::ManAtArms],
             UpgradeDiscount::default(),
             UpgradeFacts::default()
         )
@@ -151,7 +152,7 @@ fn standard_speed_upgrade_examples_and_formations_use_base_production_difference
         .is_none()
     );
     assert!(swordsman.requirements.resource.is_none());
-    assert!(rules.units["rough_rider"].resource_cost.is_none());
+    assert!(rules.units[UnitKind::RoughRider].resource_cost.is_none());
 }
 
 #[test]
@@ -194,13 +195,13 @@ fn stock_field_upgrade_applies_raven_king_before_policy_cost_reduction() {
             .units
             .iter()
             .copied()
-            .find(|id| sim.game.units.get(*id).unwrap().kind == "warrior")
+            .find(|id| sim.game.units.get(*id).unwrap().kind == UnitKind::Warrior)
             .unwrap();
         sim.game.units.get_mut(unit).unwrap().plot = sim.game.cities.get(city).unwrap().plot;
         sim.game.systems.environment.speed_percent = GameSpeed::Quick.percent();
         Arc::make_mut(&mut sim.rules)
             .units
-            .get_mut("swordsman")
+            .get_mut(UnitKind::Swordsman)
             .unwrap()
             .resource_cost
             .as_mut()
@@ -261,7 +262,10 @@ fn stock_field_upgrade_applies_raven_king_before_policy_cost_reduction() {
             expected
         );
         let replacement = upgrade_replacement::upgrade(&mut sim, actor, unit);
-        assert_eq!(sim.game.units.get(replacement).unwrap().kind, "swordsman");
+        assert_eq!(
+            sim.game.units.get(replacement).unwrap().kind,
+            UnitKind::Swordsman
+        );
         assert_eq!(
             c6_sim::diplomacy::is_levied_unit(&sim.game, replacement),
             levied
@@ -330,7 +334,7 @@ fn vacate_starting_warrior(sim: &mut Simulator, actor: PlayerId, city: CityId) {
         })
         .unwrap();
     for (_, unit) in sim.game.units.iter_mut() {
-        if unit.owner == actor && unit.kind == "warrior" && unit.plot == home.plot {
+        if unit.owner == actor && unit.kind == UnitKind::Warrior && unit.plot == home.plot {
             unit.plot = reserve;
         }
     }
@@ -340,7 +344,7 @@ fn vacate_starting_warrior(sim: &mut Simulator, actor: PlayerId, city: CityId) {
 fn purchasing_a_separate_copy_requires_its_own_stock_and_gold() {
     let (mut sim, actor, city) = fixture();
     vacate_starting_warrior(&mut sim, actor, city);
-    let item = Production::Unit("swordsman".into());
+    let item = Production::Unit(UnitKind::Swordsman.into());
     set_funds(&mut sim, actor, 100_000, 20);
     sim.execute(
         actor,
@@ -388,7 +392,7 @@ fn ready_to_settle(sim: &mut Simulator, actor: PlayerId, city: CityId) {
             actor,
             Command::SetProduction {
                 city,
-                production: Production::Unit("scout".into()),
+                production: Production::Unit(UnitKind::Scout.into()),
             },
         )
         .unwrap();
@@ -398,12 +402,12 @@ fn ready_to_settle(sim: &mut Simulator, actor: PlayerId, city: CityId) {
 fn add_unit(
     sim: &mut Simulator,
     actor: PlayerId,
-    kind: &str,
+    kind: UnitKind,
     plot: c6_sim::ids::PlotId,
 ) -> c6_sim::ids::UnitId {
     let id = sim.game.units.insert(c6_sim::model::Unit {
         owner: actor,
-        kind: kind.into(),
+        kind,
         plot,
         hp: 50,
         movement: c6_sim::MovementPoints::from_whole(sim.rules.units[kind].movement),
@@ -441,7 +445,7 @@ fn stock_gold_rounds_corps_upkeep_before_the_owner_adjustment() {
 
     let (mut sim, actor, city) = fixture();
     let center = sim.game.cities.get(city).unwrap().plot;
-    add_unit(&mut sim, actor, "builder", center);
+    add_unit(&mut sim, actor, UnitKind::Builder, center);
     let warrior = sim.game.players.get(actor).unwrap().units[0];
     sim.game
         .systems
@@ -451,7 +455,7 @@ fn stock_gold_rounds_corps_upkeep_before_the_owner_adjustment() {
         .or_default()
         .formation = 2;
     let rules = Arc::make_mut(&mut sim.rules);
-    rules.units.get_mut("warrior").unwrap().maintenance = 300;
+    rules.units.get_mut(UnitKind::Warrior).unwrap().maintenance = 300;
     rules
         .governments
         .get_mut(GovernmentKind::Chiefdom)
@@ -607,9 +611,9 @@ fn fuel_is_paid_before_power_and_recovery_checks_closing_stock() {
         DistrictKind::Campus,
         BuildingKind::ResearchLab,
     );
-    let first = add_unit(&mut sim, actor, "tank", sites[2]);
-    let second = add_unit(&mut sim, actor, "tank", sites[3]);
-    let third = add_unit(&mut sim, actor, "tank", sites[4]);
+    let first = add_unit(&mut sim, actor, UnitKind::Tank, sites[2]);
+    let second = add_unit(&mut sim, actor, UnitKind::Tank, sites[3]);
+    let third = add_unit(&mut sim, actor, UnitKind::Tank, sites[4]);
     let p = sim.game.players.get_mut(actor).unwrap();
     p.gold.set_cents(100_000);
     p.resources.insert(ResourceKind::Oil, 3);
@@ -673,7 +677,7 @@ fn fuel_is_paid_before_power_and_recovery_checks_closing_stock() {
         );
     }
 
-    let fresh = add_unit(&mut sim, actor, "tank", sites[5]);
+    let fresh = add_unit(&mut sim, actor, UnitKind::Tank, sites[5]);
     assert_eq!(
         unit_economy::shortage_strength(&sim.rules, &sim.game, fresh),
         0
@@ -716,8 +720,8 @@ fn strategic_upkeep_reads_reservations_across_ruleset_edits() {
     let (mut sim, actor, city) = fixture();
     let center = sim.game.cities.get(city).unwrap().plot;
     let tanks = [
-        add_unit(&mut sim, actor, "tank", center),
-        add_unit(&mut sim, actor, "tank", center),
+        add_unit(&mut sim, actor, UnitKind::Tank, center),
+        add_unit(&mut sim, actor, UnitKind::Tank, center),
     ];
     let mut foreign_rules = (*sim.rules).clone();
     foreign_rules.resources.remove(ResourceKind::Aluminum);
@@ -767,14 +771,14 @@ fn shortage_quantizes_the_unpaid_fraction_before_scaling_combat_strength() {
     let (mut sim, actor, city) = fixture();
     Arc::make_mut(&mut sim.rules)
         .units
-        .get_mut("tank")
+        .get_mut(UnitKind::Tank)
         .unwrap()
         .resource_cost
         .as_mut()
         .unwrap()
         .upkeep = 20;
     let plot = sim.game.cities.get(city).unwrap().plot;
-    let tank = add_unit(&mut sim, actor, "tank", plot);
+    let tank = add_unit(&mut sim, actor, UnitKind::Tank, plot);
     for (stock, penalty) in [(0, -20), (18, -1), (19, 0), (20, 0)] {
         sim.game
             .players
@@ -833,7 +837,7 @@ fn connected_oil_fuels_upkeep_without_allowing_recovery_at_zero_stock() {
     });
     let tanks: Vec<_> = sites
         .into_iter()
-        .map(|site| add_unit(&mut sim, actor, "tank", site))
+        .map(|site| add_unit(&mut sim, actor, UnitKind::Tank, site))
         .collect();
     sim.game
         .players

@@ -1,5 +1,6 @@
 //! Continuous and activation Movement adjustments from policies and wonders.
 use super::{Operation, RecipientCondition, RecipientKind, Rule, Value};
+use crate::model::UnitKind;
 use crate::{
     ids::{PlayerId, PlotId, UnitId},
     model::Game,
@@ -34,7 +35,7 @@ impl Rule {
                 RecipientCondition::SameOwner
                 | RecipientCondition::UnitDomain(_)
                 | RecipientCondition::UnitClass(_) => true,
-                RecipientCondition::UnitKind(kind) => rules.units.contains_key(kind),
+                RecipientCondition::UnitKind(kind) => rules.units.contains_key(*kind),
                 _ => false,
             })
             && self.has_only_movement_operations(MovementChannel::Continuous)
@@ -67,7 +68,7 @@ impl Rule {
 }
 
 struct UnitMovementRecipient<'a> {
-    kind: &'a str,
+    kind: UnitKind,
     definition: &'a UnitDef,
 }
 
@@ -78,7 +79,7 @@ impl UnitMovementRecipient<'_> {
             RecipientCondition::SameOwner => true,
             RecipientCondition::UnitDomain(domain) => self.definition.domain == *domain,
             RecipientCondition::UnitClass(class) => self.definition.class == *class,
-            RecipientCondition::UnitKind(kind) => self.kind == kind,
+            RecipientCondition::UnitKind(kind) => self.kind == *kind,
             _ => false,
         }
     }
@@ -105,7 +106,7 @@ impl UnitMovementRecipient<'_> {
             PolicyEffect::MovementClass(class, amount) if self.definition.class == *class => {
                 (Some(Value::Movement(*amount)), &[][..])
             }
-            PolicyEffect::MovementUnit(kind, amount) if self.kind == kind => {
+            PolicyEffect::MovementUnit(kind, amount) if self.kind == *kind => {
                 (Some(Value::Movement(*amount)), &[][..])
             }
             _ => (None, &[][..]),
@@ -121,17 +122,17 @@ pub(crate) fn unit_movement_modifier(rules: &Ruleset, game: &Game, unit: UnitId)
     let Some(unit) = game.units.get(unit) else {
         return 0;
     };
-    let Some(definition) = rules.units.get(unit.kind.as_str()) else {
+    let Some(definition) = rules.units.get(unit.kind) else {
         return 0;
     };
-    unit_movement_modifier_for(rules, game, unit.owner, unit.kind.as_str(), definition)
+    unit_movement_modifier_for(rules, game, unit.owner, unit.kind, definition)
 }
 
 pub(crate) fn unit_movement_modifier_for(
     rules: &Ruleset,
     game: &Game,
     owner: PlayerId,
-    kind: &str,
+    kind: UnitKind,
     definition: &UnitDef,
 ) -> i32 {
     let recipient = UnitMovementRecipient { kind, definition };

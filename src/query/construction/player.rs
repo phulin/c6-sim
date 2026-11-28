@@ -93,7 +93,7 @@ pub(crate) struct ConstructionView<'a, 'r> {
     catalog: Option<ConstructionCatalog<'a, 'r>>,
     replacements: ReplacementIndex<'r>,
     luxury_player: OnceCell<Player>,
-    trader_capacity: OnceCell<TraderRecruitmentCapacity<'r>>,
+    trader_capacity: OnceCell<TraderRecruitmentCapacity>,
     district_pricing: OnceCell<Option<crate::district_pricing::Context>>,
     empire_districts: OnceCell<Vec<(DistrictId, DistrictFacts<'r>)>>,
     completed_wonders: OnceCell<BTreeSet<WonderKind>>,
@@ -177,7 +177,7 @@ impl<'a, 'r: 'a> ConstructionView<'a, 'r> {
 
     /// Deployment for grants and specialized purchases outside ordinary recruitment.
     /// Some(false) indicates a known slot and Some(true) a possible slot under fog.
-    pub(crate) fn special_deployment(&self, city: CityId, key: &str) -> Option<bool> {
+    pub(crate) fn special_deployment(&self, city: CityId, key: UnitKind) -> Option<bool> {
         let local = self.city(city).ok()?;
         let (rules, game) = (self.quotes.rules, self.quotes.game);
         let definition = rules.units.get(key)?;
@@ -338,7 +338,7 @@ impl<'a, 'r: 'a> ConstructionView<'a, 'r> {
         let needs_luxuries = match item {
             Production::Unit(order) => {
                 let mut visited = BTreeSet::new();
-                let mut kind = order.as_str();
+                let mut kind = order.kind;
                 loop {
                     let Some(def) = rules.units.get(kind).filter(|_| visited.insert(kind)) else {
                         break false;
@@ -346,7 +346,7 @@ impl<'a, 'r: 'a> ConstructionView<'a, 'r> {
                     if luxury_requirement(rules, &def.requirements) {
                         break true;
                     }
-                    let Some(base) = def.upgrades_to.as_deref() else {
+                    let Some(base) = def.upgrades_to else {
                         break false;
                     };
                     kind =
@@ -444,10 +444,10 @@ impl<'a, 'r: 'a> ConstructionView<'a, 'r> {
             .filter(|_| visible)
             .into_iter()
             .flat_map(|known| known.current_units_at(plot))
-            .map(|(_, u)| (u.owner, u.plot, u.kind.as_str(), u.embarked, u.hp));
+            .map(|(_, u)| (u.owner, u.plot, u.kind, u.embarked, u.hp));
         let from_unit = |id| {
             let u = game.units.get(id).filter(|u| u.plot == plot)?;
-            Some((u.owner, u.plot, u.kind.as_str(), u.embarked, u.hp))
+            Some((u.owner, u.plot, u.kind, u.embarked, u.hp))
         };
         // Authored games can arrive here before their first publication.
         let fallback = (knowledge.is_none() && visible)
@@ -636,7 +636,7 @@ impl<'a, 'r: 'a> CityConstruction<'_, 'a, 'r> {
             self.view.quotes.game,
             self.city.owner,
         );
-        let key = order.as_str();
+        let key = order.kind;
         if !uses_stock_surface_recruitment(rules, key) {
             return false;
         }
@@ -776,7 +776,7 @@ impl<'a, 'r: 'a> CityConstruction<'_, 'a, 'r> {
                     if matches!(
                         definition.acquisition,
                         UnitAcquisition::Specialized | UnitAcquisition::GrantedOnly
-                    ) || requires_separate_unit_recruitment(kind.as_str(), definition)
+                    ) || requires_separate_unit_recruitment(kind, definition)
                     {
                         return;
                     }
@@ -784,7 +784,7 @@ impl<'a, 'r: 'a> CityConstruction<'_, 'a, 'r> {
                         requested[index]
                             .then(|| {
                                 self.quotes
-                                    .unit_terms(kind.as_str(), Some(definition), index == 1)
+                                    .unit_terms(kind, Some(definition), index == 1)
                             })
                             .flatten()
                     });
@@ -1074,7 +1074,7 @@ impl<'a, 'r: 'a> CityConstruction<'_, 'a, 'r> {
                 Production::Unit(order)
                     if rules
                         .units
-                        .get(order.as_str())
+                        .get(order.kind)
                         .is_some_and(|def| def.domain == Domain::Air) =>
                 {
                     Some(order)
@@ -1160,10 +1160,10 @@ impl<'a, 'r: 'a> CityConstruction<'_, 'a, 'r> {
             }
             // Stock surface-unit purchase previews skip the command's deployment check.
             if let Production::Unit(order) = item
-                && !uses_stock_surface_recruitment(context.content.rules, order.as_str())
+                && !uses_stock_surface_recruitment(context.content.rules, order.kind)
             {
                 require(
-                    self.deployment(order.as_str(), context.map),
+                    self.deployment(order.kind, context.map),
                     "unit deployment depends on stale or unknown plots",
                     &mut uncertain,
                 )?;
@@ -1258,7 +1258,7 @@ impl<'a, 'r: 'a> CityConstruction<'_, 'a, 'r> {
         })
     }
 
-    fn deployment(&self, key: &str, map: &PlacementMap<'_>) -> Check {
+    fn deployment(&self, key: UnitKind, map: &PlacementMap<'_>) -> Check {
         let rules = self.view.quotes.rules;
         if rules
             .units
@@ -1755,7 +1755,8 @@ mod tests {
         let city_a = add_city(&mut game, actor, PlotId(11), PlotId(12));
         let city_b = add_city(&mut game, actor, PlotId(24), PlotId(25));
         let city_c = add_city(&mut game, other, PlotId(33), PlotId(34));
-        game.cities.get_mut(city_a).unwrap().production = Some(Production::Unit("scout".into()));
+        game.cities.get_mut(city_a).unwrap().production =
+            Some(Production::Unit(UnitKind::Scout.into()));
         (Simulator { rules, game }, [city_a, city_b], city_c)
     }
 
@@ -2067,19 +2068,19 @@ mod tests {
             .unwrap()
             .districts
             .push(district);
-        for kind in ["builder", "warrior"] {
+        for kind in [UnitKind::Builder, UnitKind::Warrior] {
             let unit = sim.game.units.insert(Unit {
                 owner: actor,
                 plot: center,
-                kind: kind.into(),
+                kind,
                 hp: 100,
                 ..Unit::default()
             });
             sim.game.players.get_mut(actor).unwrap().units.push(unit);
         }
 
-        let builder = Production::Unit("builder".into());
-        let scout = Production::Unit("scout".into());
+        let builder = Production::Unit(UnitKind::Builder.into());
+        let scout = Production::Unit(UnitKind::Scout.into());
         let purchase = |item: &Production| crate::engine::Command::Purchase {
             city,
             item: item.clone(),
@@ -2109,7 +2110,7 @@ mod tests {
         let actor = sim.game.active_player;
         let other = sim.game.cities.get(foreign).unwrap().owner;
         let center = sim.game.cities.get(city).unwrap().plot;
-        let scout = Production::Unit("scout".into());
+        let scout = Production::Unit(UnitKind::Scout.into());
         let command = crate::engine::Command::Purchase {
             city,
             item: scout.clone(),
@@ -2118,7 +2119,7 @@ mod tests {
         let occupant = sim.game.units.insert(Unit {
             owner: other,
             plot: center,
-            kind: "warrior".into(),
+            kind: UnitKind::Warrior,
             hp: 100,
             ..Unit::default()
         });
@@ -2158,17 +2159,17 @@ mod tests {
         let mut luxury = rules.resources[ResourceKind::Silk].clone();
         luxury.reveal_technology = None;
         rules.resources.insert(ResourceKind::Silk, luxury);
-        let mut scout = rules.units["scout"].clone();
+        let mut scout = rules.units[UnitKind::Scout].clone();
         scout.requirements.resource = Some(ResourceKind::Silk);
-        rules.units.insert("authored_scout".into(), scout);
+        rules.units.insert(UnitKind::Ranger, scout);
         rules.unique_content.items.insert(
-            "authored_scout".into(),
+            UnitKind::Ranger,
             civilization::UniqueContent {
                 constructible: true,
                 kind: ContentKind::Unit,
                 civilization: player.major_civilization(),
                 leader: player.leader,
-                replaces: Some("scout".into()),
+                replaces: Some(UnitKind::Scout),
             },
         );
         let plot = sim.game.cities.get(city).unwrap().plot;
@@ -2185,26 +2186,26 @@ mod tests {
                 .unwrap()
                 .candidates(ConstructionCategory::Units, ConstructionMethod::Select);
             assert!(candidates.iter().any(|(item, _)| {
-                matches!(item, Production::Unit(order) if order.as_str() == "authored_scout")
+                matches!(item, Production::Unit(order) if order.kind == UnitKind::Ranger)
             }));
             assert_eq!(view.replacements.is_initialized(), view.catalog.is_none());
             assert_eq!(
-                plain.replacement_for(ContentKind::Unit, "scout"),
-                "authored_scout"
+                plain.replacement_for(ContentKind::Unit, UnitKind::Scout),
+                UnitKind::Ranger
             );
             assert!(view.replacements.is_initialized());
 
             let units = view.content_for_category(ConstructionCategory::Units);
             assert_eq!(units.player.resources.get(ResourceKind::Silk), Some(&1));
             assert_eq!(
-                units.replacement_for(ContentKind::Unit, "scout"),
-                "authored_scout"
+                units.replacement_for(ContentKind::Unit, UnitKind::Scout),
+                UnitKind::Ranger
             );
             let plain = view.content_for_category(ConstructionCategory::Repairs);
             assert!(!plain.player.resources.contains_key(ResourceKind::Silk));
             assert_eq!(
-                plain.replacement_for(ContentKind::Unit, "scout"),
-                "authored_scout"
+                plain.replacement_for(ContentKind::Unit, UnitKind::Scout),
+                UnitKind::Ranger
             );
         };
         check_projection(ConstructionView::new(&sim.rules, &sim.game, actor, None).unwrap());
@@ -2440,7 +2441,7 @@ mod tests {
             assert!(!view.replacements.is_initialized());
             assert_eq!(
                 quotes.iter().any(|(item, _)| {
-                    matches!(item, Production::Unit(order) if order.as_str() == "scout")
+                    matches!(item, Production::Unit(order) if order.kind == UnitKind::Scout)
                 }),
                 funded
             );

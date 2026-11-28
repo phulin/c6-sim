@@ -1,3 +1,4 @@
+use crate::model::UnitKind;
 use super::*;
 use crate::model::ImprovementKind;
 use crate::research::{membership::CivicId, membership::TechnologyId};
@@ -271,7 +272,7 @@ fn only_a_successful_park_designation_changes_exploitative_opinion() {
         Unit {
             owner: SUBJECT,
             plot: plots[0],
-            kind: "naturalist".into(),
+            kind: UnitKind::Naturalist,
             hp: 100,
             charges: 1,
             movement: MovementPoints::from_whole(1),

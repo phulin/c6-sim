@@ -1,3 +1,4 @@
+use crate::model::UnitKind;
 use super::{
     CampKind, CampPhase, CampTribeNameVariant, CampUnit, RaidTarget, Role, StockOperationKind,
     barbarian, camp_tribe_name, camps, captive_safety, operations,
@@ -290,11 +291,11 @@ pub(crate) fn on_unit_combat(rules: &Ruleset, game: &mut Game, attacker: UnitId,
                     .is_some_and(|state| state.recruited_scouts.contains(&casualty))
         })
         // These recruits retain Explore AI even when they have no Scout mission.
-        || (matches!(defeated.kind.as_str(), "ranger" | "skirmisher"));
+        || (matches!(defeated.kind, UnitKind::Ranger | UnitKind::Skirmisher));
     if own_loss && !explore {
         let support = rules
             .units
-            .get_kind(&defeated.kind)
+            .get(defeated.kind)
             .is_some_and(|def| def.formation_class() == FormationClass::Support);
         if !support {
             let reinforcements = camps::stock_reinforcements(game, home);
@@ -538,7 +539,7 @@ fn has_return_route(
     if unit.plot == home
         || rules
             .units
-            .get_kind(&unit.kind)
+            .get(unit.kind)
             .is_none_or(|def| def.domain != Domain::Land)
     {
         return false;
@@ -556,7 +557,7 @@ fn has_return_route(
     if has_route(home) {
         return true;
     }
-    let layer = crate::query::OccupancyLayer::for_unit(rules, &unit.kind, false);
+    let layer = crate::query::OccupancyLayer::for_unit(rules, unit.kind, false);
     let guards: Vec<_> = player
         .units
         .iter()
@@ -565,7 +566,7 @@ fn has_return_route(
             game.units.get(id).is_some_and(|guard| {
                 guard.hp > 0
                     && guard.plot == home
-                    && crate::query::OccupancyLayer::for_unit(rules, &guard.kind, guard.embarked)
+                    && crate::query::OccupancyLayer::for_unit(rules, guard.kind, guard.embarked)
                         == layer
             })
         })
@@ -661,10 +662,10 @@ mod tests {
         (rules, game, owner)
     }
 
-    fn add_unit(game: &mut Game, owner: PlayerId, kind: &str, plot: PlotId) -> UnitId {
+    fn add_unit(game: &mut Game, owner: PlayerId, kind: UnitKind, plot: PlotId) -> UnitId {
         let id = game.units.insert(Unit {
             owner,
-            kind: kind.into(),
+            kind,
             plot,
             hp: 100,
             movement: MovementPoints::from_whole(3),
@@ -675,7 +676,7 @@ mod tests {
         id
     }
 
-    fn scout(game: &mut Game, owner: PlayerId, kind: &str, plot: PlotId) -> UnitId {
+    fn scout(game: &mut Game, owner: PlayerId, kind: UnitKind, plot: PlotId) -> UnitId {
         let id = add_unit(game, owner, kind, plot);
         game.systems.npc.units.insert(
             id,
@@ -732,8 +733,8 @@ mod tests {
             (true, 1, 1, scout_role, 15),
         ] {
             let (rules, mut game, owner) = fixture(CampKind::Land, CampTribeNameVariant::One);
-            let major = add_unit(&mut game, PlayerId(0), "warrior", PlotId(72));
-            let barbarian = add_unit(&mut game, owner, "warrior", PlotId(73));
+            let major = add_unit(&mut game, PlayerId(0), UnitKind::Warrior, PlotId(72));
+            let barbarian = add_unit(&mut game, owner, UnitKind::Warrior, PlotId(73));
             let (actor, attacker, defender) = if barbarian_attacks {
                 (owner, barbarian, major)
             } else {
@@ -785,8 +786,8 @@ mod tests {
     #[test]
     fn the_attacking_tribe_processes_combat_between_two_barbarians() {
         let (rules, mut game, owner) = fixture(CampKind::Land, CampTribeNameVariant::One);
-        let attacker = add_unit(&mut game, owner, "warrior", PlotId(72));
-        let defender = scout(&mut game, owner, "scout", PlotId(73));
+        let attacker = add_unit(&mut game, owner, UnitKind::Warrior, PlotId(72));
+        let defender = scout(&mut game, owner, UnitKind::Scout, PlotId(73));
         game.units.get_mut(defender).unwrap().hp = 0;
 
         on_unit_combat(&rules, &mut game, attacker, defender);
@@ -843,7 +844,7 @@ mod tests {
             .unwrap()
     }
 
-    fn recruit(game: &mut Game, owner: PlayerId, kind: &str, plot: PlotId) -> UnitId {
+    fn recruit(game: &mut Game, owner: PlayerId, kind: UnitKind, plot: PlotId) -> UnitId {
         let unit = add_unit(game, owner, kind, plot);
         game.systems.npc.units.insert(
             unit,
@@ -876,7 +877,12 @@ mod tests {
         report
     }
 
-    fn assign_raid_member(game: &mut Game, owner: PlayerId, kind: &str, plot: PlotId) -> UnitId {
+    fn assign_raid_member(
+        game: &mut Game,
+        owner: PlayerId,
+        kind: UnitKind,
+        plot: PlotId,
+    ) -> UnitId {
         let id = recruit(game, owner, kind, plot);
         let target = operation(game).target;
         let mission = game.systems.npc.units.get_mut(&id).unwrap();
@@ -897,8 +903,8 @@ mod tests {
         let center = PlotId(145);
         let target = city(&mut game, PlayerId(0), center, PlotId(144));
         let report = CityComponent::for_target(&game, target).unwrap();
-        let pillager = recruit(&mut game, owner, "spearman", PlotId(142));
-        let outsider = add_unit(&mut game, owner, "spearman", PlotId(144));
+        let pillager = recruit(&mut game, owner, UnitKind::Spearman, PlotId(142));
+        let outsider = add_unit(&mut game, owner, UnitKind::Spearman, PlotId(144));
         let improvement = |game: &mut Game, plot: PlotId| {
             let tile = game.board.get_mut(plot).unwrap();
             tile.owner = Some(PlayerId(0));
@@ -928,9 +934,9 @@ mod tests {
         pillage(&mut game, pillager, PillageTarget::Improvement);
         assert_eq!(raid_score(&game), 5);
 
-        let raider = recruit(&mut game, owner, "warrior", CAMP);
-        recruit(&mut game, owner, "warrior", CAMP);
-        recruit(&mut game, owner, "slinger", CAMP);
+        let raider = recruit(&mut game, owner, UnitKind::Warrior, CAMP);
+        recruit(&mut game, owner, UnitKind::Warrior, CAMP);
+        recruit(&mut game, owner, UnitKind::Slinger, CAMP);
         camps::start_reported_raid(&rules, &mut game, CAMP, target, report);
         camps::advance_stock_operation(&rules, &mut game, CAMP);
         assert_eq!(operation(&game).stage, Approaching);
@@ -1020,22 +1026,22 @@ mod tests {
         game.board = Board::new(30, 15, true, Plot::default());
         let report = start_active_raid(&rules, &mut game, owner, Returning);
 
-        let arrival = assign_raid_member(&mut game, owner, "warrior", PlotId(64));
+        let arrival = assign_raid_member(&mut game, owner, UnitKind::Warrior, PlotId(64));
         for plot in [PlotId(64), PlotId(61)] {
             game.board.get_mut(plot).unwrap().terrain = Terrain::Coast;
         }
         let unit = game.units.get_mut(arrival).unwrap();
         unit.embarked = true;
         unit.movement = MovementPoints::ZERO;
-        assign_raid_member(&mut game, owner, "galley", PlotId(61));
-        let third = assign_raid_member(&mut game, owner, "warrior", PlotId(77));
-        assign_raid_member(&mut game, owner, "warrior", PlotId(78));
+        assign_raid_member(&mut game, owner, UnitKind::Galley, PlotId(61));
+        let third = assign_raid_member(&mut game, owner, UnitKind::Warrior, PlotId(77));
+        assign_raid_member(&mut game, owner, UnitKind::Warrior, PlotId(78));
 
-        let mut paradrop = rules.units["warrior"].clone();
+        let mut paradrop = rules.units[UnitKind::Warrior].clone();
         paradrop.can_paradrop = true;
-        rules.units.insert("authored_paradrop".into(), paradrop);
+        rules.units.insert(UnitKind::SpecOps, paradrop);
         for plot in [PlotId(76), PlotId(79)] {
-            assign_raid_member(&mut game, owner, "authored_paradrop", plot);
+            assign_raid_member(&mut game, owner, UnitKind::SpecOps, plot);
         }
 
         camps::advance_stock_operation(&rules, &mut game, CAMP);
@@ -1058,9 +1064,9 @@ mod tests {
         use crate::npc::StockOperationStage::{Ended, Returning};
         let (rules, mut game, owner) = fixture(CampKind::Land, CampTribeNameVariant::One);
         start_active_raid(&rules, &mut game, owner, Returning);
-        assign_raid_member(&mut game, owner, "warrior", PlotId(64));
-        assign_raid_member(&mut game, owner, "warrior", PlotId(73));
-        let pending = assign_raid_member(&mut game, owner, "warrior", PlotId(74));
+        assign_raid_member(&mut game, owner, UnitKind::Warrior, PlotId(64));
+        assign_raid_member(&mut game, owner, UnitKind::Warrior, PlotId(73));
+        let pending = assign_raid_member(&mut game, owner, UnitKind::Warrior, PlotId(74));
         operation_mut(&mut game).new_members.push(pending);
         camps::advance_stock_operation(&rules, &mut game, CAMP);
         assert_eq!(operation(&game).return_pending, [pending]);
@@ -1089,8 +1095,8 @@ mod tests {
         use crate::npc::StockOperationStage::Returning;
         let (rules, mut game, owner) = fixture(CampKind::Land, CampTribeNameVariant::One);
         start_active_raid(&rules, &mut game, owner, Returning);
-        let other = assign_raid_member(&mut game, owner, "warrior", PlotId(60));
-        let first = assign_raid_member(&mut game, owner, "warrior", PlotId(70));
+        let other = assign_raid_member(&mut game, owner, UnitKind::Warrior, PlotId(60));
+        let first = assign_raid_member(&mut game, owner, UnitKind::Warrior, PlotId(70));
         assert_eq!(game.board.distance(CAMP, PlotId(60)), Some(5));
         assert_eq!(game.board.distance(CAMP, PlotId(70)), Some(5));
         operation_mut(&mut game).new_members = vec![first, other];
@@ -1105,10 +1111,10 @@ mod tests {
         use crate::npc::StockOperationStage::{Ended, Returning};
         let (rules, mut game, owner) = fixture(CampKind::Land, CampTribeNameVariant::One);
         start_active_raid(&rules, &mut game, owner, Returning);
-        assign_raid_member(&mut game, owner, "warrior", PlotId(72));
-        assign_raid_member(&mut game, owner, "warrior", PlotId(73));
+        assign_raid_member(&mut game, owner, UnitKind::Warrior, PlotId(72));
+        assign_raid_member(&mut game, owner, UnitKind::Warrior, PlotId(73));
         for plot in [PlotId(64), PlotId(66), PlotId(50)] {
-            let id = assign_raid_member(&mut game, owner, "warrior", plot);
+            let id = assign_raid_member(&mut game, owner, UnitKind::Warrior, plot);
             assert_eq!(game.board.distance(CAMP, plot), Some(1));
             operation_mut(&mut game).new_members.push(id);
         }
@@ -1124,7 +1130,7 @@ mod tests {
             let (rules, mut game, owner) = fixture(CampKind::Land, CampTribeNameVariant::One);
             let since = game.turn;
             start_active_raid(&rules, &mut game, owner, Harassing { since });
-            let raider = assign_raid_member(&mut game, owner, "warrior", CAMP);
+            let raider = assign_raid_member(&mut game, owner, UnitKind::Warrior, CAMP);
             game.units.get_mut(raider).unwrap().hp = 0;
             game.world
                 .camps
@@ -1164,7 +1170,7 @@ mod tests {
             game.systems.environment.speed_percent = speed;
             let since = game.turn;
             start_active_raid(&rules, &mut game, owner, Harassing { since });
-            assign_raid_member(&mut game, owner, "warrior", PlotId(73));
+            assign_raid_member(&mut game, owner, UnitKind::Warrior, PlotId(73));
 
             game.turn = since + timeout - 1;
             camps::advance_stock_operation(&rules, &mut game, CAMP);
@@ -1226,7 +1232,7 @@ mod tests {
         camps::start_reported_raid(&rules, &mut game, CAMP, target, component);
         operation_mut(&mut game).stage = Harassing { since: game.turn };
         game.world.camps.get_mut(&CAMP).unwrap().phase = CampPhase::Scouting;
-        let raider = assign_raid_member(&mut game, barbarian, "warrior", PlotId(142));
+        let raider = assign_raid_member(&mut game, barbarian, UnitKind::Warrior, PlotId(142));
         crate::visibility::refresh_visibility(&rules, &mut game);
         let observer = game.players.get(barbarian).unwrap();
         assert!(observer.visible.contains(&campus));
@@ -1366,9 +1372,9 @@ mod tests {
         let report = CityComponent::for_target(&game, target).unwrap();
         let closer = plot_at_distance(&game, center, 3);
         let farther = plot_at_distance(&game, center, 4);
-        let ranged = recruit(&mut game, owner, "slinger", CAMP);
-        let nearest = recruit(&mut game, owner, "warrior", closer);
-        let other = recruit(&mut game, owner, "warrior", farther);
+        let ranged = recruit(&mut game, owner, UnitKind::Slinger, CAMP);
+        let nearest = recruit(&mut game, owner, UnitKind::Warrior, closer);
+        let other = recruit(&mut game, owner, UnitKind::Warrior, farther);
         game.units.get_mut(nearest).unwrap().movement = MovementPoints::ZERO;
         game.units.get_mut(other).unwrap().movement = MovementPoints::from_whole(4);
         camps::start_reported_raid(&rules, &mut game, CAMP, target, report);
@@ -1439,13 +1445,13 @@ mod tests {
             .technologies
             .extend([TechnologyId::Engineering, TechnologyId::Masonry]);
         let outside = plot_at_distance(&game, CAMP, 3);
-        let rallying = recruit(&mut game, owner, "warrior", outside);
+        let rallying = recruit(&mut game, owner, UnitKind::Warrior, outside);
         let near_city = plot_at_distance(&game, center, 2);
-        let front = recruit(&mut game, owner, "warrior", near_city);
+        let front = recruit(&mut game, owner, UnitKind::Warrior, near_city);
         let before_rally = plot_at_distance(&game, CAMP, 3);
-        recruit(&mut game, owner, "warrior", before_rally);
-        recruit(&mut game, owner, "slinger", before_rally);
-        recruit(&mut game, owner, "slinger", before_rally);
+        recruit(&mut game, owner, UnitKind::Warrior, before_rally);
+        recruit(&mut game, owner, UnitKind::Slinger, before_rally);
+        recruit(&mut game, owner, UnitKind::Slinger, before_rally);
         camps::start_stock_operation(
             &mut game,
             CAMP,
@@ -1463,8 +1469,8 @@ mod tests {
             [Siege, Support],
         );
 
-        recruit(&mut game, owner, "catapult", before_rally);
-        recruit(&mut game, owner, "battering_ram", before_rally);
+        recruit(&mut game, owner, UnitKind::Catapult, before_rally);
+        recruit(&mut game, owner, UnitKind::BatteringRam, before_rally);
         camps::advance_stock_operation(&rules, &mut game, CAMP);
         assert_eq!(operation(&game).stage, Rallying);
 
@@ -1502,7 +1508,7 @@ mod tests {
         let target = city(&mut game, enemy, PlotId(90), PlotId(91));
         let berth = PlotId(73);
         game.board.get_mut(berth).unwrap().terrain = Terrain::Coast;
-        let scout = scout(&mut game, owner, "galley", berth);
+        let scout = scout(&mut game, owner, UnitKind::Galley, berth);
         let report = CityComponent::for_target(&game, target).unwrap();
         camps::start_reported_raid(&rules, &mut game, CAMP, target, report);
         camps::advance_stock_operation(&rules, &mut game, CAMP);
@@ -1513,7 +1519,7 @@ mod tests {
             }
         );
 
-        let attacker = add_unit(&mut game, enemy, "archer", PlotId(72));
+        let attacker = add_unit(&mut game, enemy, UnitKind::Archer, PlotId(72));
         game.units.get_mut(scout).unwrap().hp = 0;
         on_unit_combat(&rules, &mut game, attacker, scout);
         let camp = &game.world.camps[&CAMP];
@@ -1572,7 +1578,7 @@ mod tests {
                 game.board.get_mut(plot).unwrap().district = Some(id);
                 game.board.get_mut(plot).unwrap().improvement = None;
             }
-            let defender = scout(&mut game, owner, "scout", PlotId(91));
+            let defender = scout(&mut game, owner, UnitKind::Scout, PlotId(91));
             game.units.get_mut(defender).unwrap().hp = 1;
             crate::visibility::refresh_visibility(&rules, &mut game);
             let command = if city_center {
@@ -1611,7 +1617,7 @@ mod tests {
                 kind: ImprovementKind::Airstrip,
                 pillaged: false,
             });
-            let attacker = add_unit(&mut game, actor, "bomber", base);
+            let attacker = add_unit(&mut game, actor, UnitKind::Bomber, base);
             game.systems.air.aircraft.insert(
                 attacker,
                 air::Aircraft {
@@ -1619,21 +1625,21 @@ mod tests {
                     patrol: None,
                 },
             );
-            add_unit(&mut game, actor, "warrior", PlotId(59));
+            add_unit(&mut game, actor, UnitKind::Warrior, PlotId(59));
             let target_plot = PlotId(74);
             let target = if barbarian_target {
-                scout(&mut game, owner, "tank", target_plot)
+                scout(&mut game, owner, UnitKind::Tank, target_plot)
             } else {
                 let rival = PlayerId(1);
                 game.diplomacy.relation_mut(actor, rival).at_war = true;
-                add_unit(&mut game, rival, "tank", target_plot)
+                add_unit(&mut game, rival, UnitKind::Tank, target_plot)
             };
             // The strike still damages its target when interception destroys the bomber.
             let target_hp = if intercepted { 100 } else { 1 };
             game.units.get_mut(target).unwrap().hp = target_hp;
             if intercepted {
                 game.units.get_mut(attacker).unwrap().hp = 1;
-                scout(&mut game, owner, "anti_air_gun", PlotId(73));
+                scout(&mut game, owner, UnitKind::AntiAirGun, PlotId(73));
             }
             crate::visibility::refresh_visibility(&rules, &mut game);
             let mut sim = Simulator {
@@ -1662,7 +1668,7 @@ mod tests {
         use crate::visibility::{refresh_visibility_for_owners, refresh_visibility_with_passage};
 
         let (rules, mut game, owner) = fixture(CampKind::Land, CampTribeNameVariant::One);
-        let scout = scout(&mut game, owner, "scout", PlotId(79));
+        let scout = scout(&mut game, owner, UnitKind::Scout, PlotId(79));
         let first = city(&mut game, PlayerId(0), PlotId(126), PlotId(111));
         city(&mut game, PlayerId(1), PlotId(36), PlotId(51));
         crate::visibility::refresh_visibility(&rules, &mut game);
@@ -1695,7 +1701,7 @@ mod tests {
     #[test]
     fn a_city_state_sighting_consumes_cooldown_without_assigning_a_report() {
         let (_, mut game, owner) = fixture(CampKind::Land, CampTribeNameVariant::One);
-        let scout = scout(&mut game, owner, "scout", PlotId(66));
+        let scout = scout(&mut game, owner, UnitKind::Scout, PlotId(66));
         let minor = game.players.insert(Player {
             alive: true,
             kind: PlayerKind::CityState,
@@ -1713,7 +1719,7 @@ mod tests {
     #[test]
     fn a_pending_report_resolves_the_victims_recycled_slot() {
         let (rules, mut game, owner) = fixture(CampKind::Land, CampTribeNameVariant::One);
-        let scout = scout(&mut game, owner, "scout", PlotId(66));
+        let scout = scout(&mut game, owner, UnitKind::Scout, PlotId(66));
         let victim = PlayerId(0);
         let original = city(&mut game, victim, PlotId(100), PlotId(99));
         on_unit_sight(&mut game, scout, owner, PlotId(99));
@@ -1748,7 +1754,7 @@ mod tests {
         let (rules, mut game, owner) = fixture(CampKind::Naval, CampTribeNameVariant::One);
         let berth = PlotId(66);
         game.board.get_mut(berth).unwrap().terrain = Terrain::Coast;
-        let scout = scout(&mut game, owner, "galley", berth);
+        let scout = scout(&mut game, owner, UnitKind::Galley, berth);
         game.systems
             .npc
             .scout_birth_sight
@@ -1771,7 +1777,7 @@ mod tests {
         let (rules, mut game, owner) = fixture(CampKind::Naval, CampTribeNameVariant::Three);
         let shore = PlotId(66);
         game.board.get_mut(shore).unwrap().terrain = Terrain::Coast;
-        let scout = scout(&mut game, owner, "galley", shore);
+        let scout = scout(&mut game, owner, UnitKind::Galley, shore);
         let target = city(&mut game, PlayerId(0), PlotId(100), PlotId(99));
         on_unit_sight(&mut game, scout, owner, PlotId(99));
         game.world
@@ -1799,7 +1805,7 @@ mod tests {
     #[test]
     fn an_established_scout_can_report_with_a_one_turn_landing_on_the_ring() {
         let (rules, mut game, owner) = fixture(CampKind::Land, CampTribeNameVariant::One);
-        let scout = scout(&mut game, owner, "scout", PlotId(67));
+        let scout = scout(&mut game, owner, UnitKind::Scout, PlotId(67));
         game.units.get_mut(scout).unwrap().movement = MovementPoints::ONE;
         let target = city(&mut game, PlayerId(0), PlotId(100), PlotId(99));
         crate::visibility::refresh_visibility(&rules, &mut game);
@@ -1819,8 +1825,8 @@ mod tests {
     #[test]
     fn an_exhausted_scout_can_select_a_later_route_to_a_guarded_outpost() {
         let (rules, mut game, owner) = fixture(CampKind::Land, CampTribeNameVariant::One);
-        add_unit(&mut game, owner, "spearman", CAMP);
-        let scout = scout(&mut game, owner, "scout", PlotId(66));
+        add_unit(&mut game, owner, UnitKind::Spearman, CAMP);
+        let scout = scout(&mut game, owner, UnitKind::Scout, PlotId(66));
         let target = city(&mut game, PlayerId(0), PlotId(100), PlotId(99));
         on_unit_sight(&mut game, scout, owner, PlotId(99));
         game.units.get_mut(scout).unwrap().movement = MovementPoints::ZERO;

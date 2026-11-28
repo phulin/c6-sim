@@ -1,6 +1,7 @@
 //! Tactical orders derived from an owned unit and its disclosed surroundings.
 use super::{local_actions::TacticalAvailability, *};
 use crate::research::membership::TechnologyId;
+use crate::model::UnitKind;
 use crate::{
     action_space::{ActionFamily, Availability, Family},
     trade,
@@ -101,7 +102,7 @@ impl<'a> Orders<'a> {
         let Some(unit) = self.owned(id) else {
             return false;
         };
-        let Some(def) = self.rules.units.get(unit.kind.as_str()) else {
+        let Some(def) = self.rules.units.get(unit.kind) else {
             return false;
         };
         if is_escorted(self.game, id) || self.owned_at(unit.plot).iter().any(|&peer| peer != id) {
@@ -111,7 +112,7 @@ impl<'a> Orders<'a> {
             return self.stock_raid(id).is_some();
         }
         if crate::civilization::complete::can_coastal_raid(self.rules, self.game, id)
-            || unit.kind == "military_engineer"
+            || unit.kind == UnitKind::MilitaryEngineer
             || def.class == UnitClass::GiantDeathRobot
                 && self
                     .player
@@ -139,7 +140,7 @@ impl<'a> Orders<'a> {
         let Some(unit) = self.owned(id) else {
             return options;
         };
-        if !self.rules.units.contains_key(unit.kind.as_str()) {
+        if !self.rules.units.contains_key(unit.kind) {
             return options;
         }
         self.escort_options(id, unit, &mut options.known);
@@ -206,8 +207,7 @@ impl<'a> Orders<'a> {
                 .ready(unit)
                 .is_some_and(|state| self.plunder_contacts(state).any(|id| id == route)),
             Command::UnlinkEscort { unit } => self.owned(unit).is_some_and(|unit_state| {
-                self.rules.units.contains_key(unit_state.kind.as_str())
-                    && is_escorted(self.game, unit)
+                self.rules.units.contains_key(unit_state.kind) && is_escorted(self.game, unit)
             }),
             Command::LinkEscort { military, civilian } => {
                 self.escort_link(military, civilian).as_ref() == Some(order)
@@ -250,9 +250,8 @@ impl<'a> Orders<'a> {
     }
 
     fn ready(&self, id: UnitId) -> Option<&'a Unit> {
-        self.owned(id).filter(|unit| {
-            !unit.movement.is_empty() && self.rules.units.contains_key(unit.kind.as_str())
-        })
+        self.owned(id)
+            .filter(|unit| !unit.movement.is_empty() && self.rules.units.contains_key(unit.kind))
     }
 
     fn escort_options(&self, id: UnitId, unit: &Unit, out: &mut Vec<Command>) {
@@ -336,7 +335,7 @@ impl<'a> Orders<'a> {
         let Some(tile) = self.player.known_plots.get(&unit.plot) else {
             return Vec::new();
         };
-        if unit.kind != "military_engineer" {
+        if unit.kind != UnitKind::MilitaryEngineer {
             return Vec::new();
         }
 
@@ -511,7 +510,7 @@ impl<'a> Orders<'a> {
         })
     }
 
-    fn contacts(&self, plot: PlotId) -> impl Iterator<Item = (UnitId, Contact<'a>)> + '_ {
+    fn contacts(&self, plot: PlotId) -> impl Iterator<Item = (UnitId, Contact)> + '_ {
         self.sightings
             .into_iter()
             .flat_map(move |sightings| sightings.current_units_at(plot))
@@ -520,7 +519,7 @@ impl<'a> Orders<'a> {
                     id,
                     Contact {
                         owner: unit.owner,
-                        kind: &unit.kind,
+                        kind: unit.kind,
                     },
                 )
             })
@@ -539,7 +538,7 @@ impl<'a> Orders<'a> {
                             id,
                             Contact {
                                 owner: unit.owner,
-                                kind: &unit.kind,
+                                kind: unit.kind,
                             },
                         )
                     }),
@@ -675,7 +674,7 @@ impl<'a> Orders<'a> {
         }
     }
 
-    fn coastal_civilian(&self, unit: Contact<'_>) -> bool {
+    fn coastal_civilian(&self, unit: Contact) -> bool {
         self.contact_at_war(unit.owner) && capturable_civilian_kind(self.rules, unit.kind)
     }
 
@@ -776,7 +775,7 @@ impl<'a> Orders<'a> {
 }
 
 #[derive(Clone, Copy)]
-struct Contact<'a> {
+struct Contact {
     owner: PlayerId,
-    kind: &'a str,
+    kind: UnitKind,
 }

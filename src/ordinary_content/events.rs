@@ -32,19 +32,20 @@ fn grant_unit(rules: &Ruleset, game: &mut Game, grant: &PendingUnitGrant) -> boo
     let actor = grant.actor;
     let city = grant.city;
     let key = &grant.order;
-    let Some(d) = rules.units.get(key.as_str()) else {
+    let Some(d) = rules.units.get(key.kind) else {
         return false;
     };
     let Some(c) = game.cities.get(city) else {
         return false;
     };
     if c.owner != actor
-        || (key.as_str() == "archaeologist" && !crate::culture::archaeologist_available(game, city))
+        || (key.kind == UnitKind::Archaeologist
+            && !crate::culture::archaeologist_available(game, city))
     {
         return false;
     }
-    let plot = if crate::trade::is_trader(key.as_str()) {
-        crate::query::construction::truth_unit_deployment(rules, game, city, key.as_str())
+    let plot = if crate::trade::is_trader(key.kind) {
+        crate::query::construction::truth_unit_deployment(rules, game, city, key.kind)
             .map(|placement| placement.plot)
     } else {
         let mut plots: Vec<_> = c
@@ -69,8 +70,8 @@ fn grant_unit(rules: &Ruleset, game: &mut Game, grant: &PendingUnitGrant) -> boo
                     }
             }) && !game.units.iter().any(|(_, u)| {
                 u.plot == *p
-                    && !crate::trade::is_trader(&u.kind)
-                    && rules.units.get(u.kind.as_str()).is_some_and(|u| {
+                    && !crate::trade::is_trader(u.kind)
+                    && rules.units.get(u.kind).is_some_and(|u| {
                         matches!(
                             u.class,
                             UnitClass::Civilian | UnitClass::Support | UnitClass::Religious
@@ -85,17 +86,11 @@ fn grant_unit(rules: &Ruleset, game: &mut Game, grant: &PendingUnitGrant) -> boo
         UnitGrantSource::AncestralHall => UnitAcquisitionSource::AncestralHall,
     };
     let id = crate::engine::create_unit_in_city_with_origin(
-        rules,
-        game,
-        actor,
-        key.as_str(),
-        plot,
-        city,
-        source,
+        rules, game, actor, key.kind, plot, city, source,
     );
     crate::formation_production::grant(rules, game, id, key);
     // Kōtoku-in's Warrior Monks use the ordinary grant source, including in older snapshots.
-    let kotoku_in = key.as_str() == "warrior_monk"
+    let kotoku_in = key.kind == UnitKind::WarriorMonk
         && game
             .systems
             .ordinary_content
@@ -233,7 +228,7 @@ fn complete_wonder(
                     .and_then(crate::religion::majority)
                     .or_else(|| crate::religion::effective_religion(game, actor));
                 if religion.is_some() {
-                    grant_units(rules, game, actor, city, key, count)
+                    grant_units(rules, game, actor, city, *key, count)
                 }
             }
             WonderGrant::Unit(ref kind, count) if key == WonderKind::StatueOfZeus => deploy_grant(
@@ -242,12 +237,12 @@ fn complete_wonder(
                 PendingUnitGrant {
                     actor,
                     city,
-                    order: kind.as_str().into(),
+                    order: (*kind).into(),
                     remaining: count,
                     source: UnitGrantSource::StatueOfZeus,
                 },
             ),
-            WonderGrant::Unit(ref k, count) => grant_units(rules, game, actor, city, k, count),
+            WonderGrant::Unit(ref k, count) => grant_units(rules, game, actor, city, *k, count),
             WonderGrant::Envoys(n) => game.players.get_mut(actor).unwrap().unassigned_envoys += n,
             WonderGrant::GovernorTitles(n) => game
                 .players
@@ -301,7 +296,7 @@ fn complete_wonder(
                     let Some(unit) = game.units.get(id).filter(|unit| unit.hp > 0) else {
                         continue;
                     };
-                    if unit.kind == "spy" && rules.units.get_kind(&unit.kind).is_some() {
+                    if unit.kind == UnitKind::Spy && rules.units.get(unit.kind).is_some() {
                         crate::espionage::award_promotion_experience(rules, game, actor, id);
                     } else {
                         crate::tactics::award_experience_to_next_promotion(rules, game, id);
@@ -314,7 +309,7 @@ fn complete_wonder(
                     .iter()
                     .filter(|(_, u)| {
                         u.owner == actor
-                            && rules.units.get(u.kind.as_str()).is_some_and(|d| {
+                            && rules.units.get(u.kind).is_some_and(|d| {
                                 d.class != UnitClass::Civilian
                                     && d.class != UnitClass::Religious
                                     && d.class != UnitClass::Support
@@ -427,7 +422,7 @@ pub fn on_event(rules: &Ruleset, game: &mut Game, event: &GameEvent) -> Vec<Stri
                 }
                 // Separate physical-completion callback, even after lifetime rewards.
                 if d.key == BuildingKind::IntelligenceAgency {
-                    grant_units(rules, game, *actor, *city, "spy", 1)
+                    grant_units(rules, game, *actor, *city, UnitKind::Spy, 1)
                 }
             }
         }
@@ -457,7 +452,7 @@ pub fn on_event(rules: &Ruleset, game: &mut Game, event: &GameEvent) -> Vec<Stri
         } => {
             if rules
                 .units
-                .get(kind.as_str())
+                .get(kind.kind)
                 .is_some_and(|d| d.domain == Domain::Sea)
                 && wonder_effects(rules, game, *actor)
                     .any(|(_, _, e)| *e == WonderEffect::DuplicateTrainedNaval)
@@ -475,7 +470,7 @@ pub fn on_event(rules: &Ruleset, game: &mut Game, event: &GameEvent) -> Vec<Stri
                     PendingUnitGrant {
                         actor: *actor,
                         city: *city,
-                        order: "builder".into(),
+                        order: UnitKind::Builder.into(),
                         remaining: 1,
                         source: UnitGrantSource::AncestralHall,
                     },
@@ -579,11 +574,11 @@ pub fn record_builder_wonder_charge(rules: &Ruleset, game: &mut Game, unit: Unit
 
 fn wonder_charge_recipient(rules: &Ruleset, wonder: WonderKind, unit: &crate::model::Unit) -> bool {
     if wonder == WonderKind::Pyramids {
-        return unit.kind == "builder";
+        return unit.kind == UnitKind::Builder;
     }
     rules
         .units
-        .get(unit.kind.as_str())
+        .get(unit.kind)
         .is_some_and(|definition| definition.can_improve)
 }
 

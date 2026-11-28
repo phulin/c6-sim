@@ -29,8 +29,11 @@ impl NaturalistPurchase {
         if !player.faith.can_afford(cost) {
             return Err(COMMAND_PREREQUISITES.into());
         }
-        let definition = rules.units.get("naturalist").ok_or(COMMAND_PREREQUISITES)?;
-        let plot = crate::query::deployment_plot(rules, game, city, "naturalist")
+        let definition = rules
+            .units
+            .get(UnitKind::Naturalist)
+            .ok_or(COMMAND_PREREQUISITES)?;
+        let plot = crate::query::deployment_plot(rules, game, city, UnitKind::Naturalist)
             .ok_or(COMMAND_PREREQUISITES)?;
         Ok(Self {
             actor,
@@ -45,14 +48,14 @@ impl NaturalistPurchase {
             rules,
             game,
             self.actor,
-            "naturalist",
+            UnitKind::Naturalist,
         );
         crate::lifecycle::create_unit(
             rules,
             game,
             Unit {
                 owner: self.actor,
-                kind: "naturalist".into(),
+                kind: UnitKind::Naturalist,
                 plot: self.plot,
                 hp: 100,
                 movement: self.movement,
@@ -77,7 +80,7 @@ pub fn naturalist_cost(rules: &Ruleset, game: &Game, actor: PlayerId) -> i32 {
             game,
             actor,
             None,
-            "naturalist",
+            UnitKind::Naturalist,
             0,
         )
         .unwrap_or_default();
@@ -90,7 +93,14 @@ pub(crate) fn naturalist_cost_in_city(
     actor: PlayerId,
     city: CityId,
 ) -> Option<i32> {
-    crate::query::stock_special_faith_unit_cost(rules, game, actor, Some(city), "naturalist", 0)
+    crate::query::stock_special_faith_unit_cost(
+        rules,
+        game,
+        actor,
+        Some(city),
+        UnitKind::Naturalist,
+        0,
+    )
 }
 
 pub(crate) struct ParkDesignation {
@@ -136,7 +146,7 @@ impl ParkDesignation {
         let unit_state = game.units.get(unit).ok_or(COMMAND_PREREQUISITES)?;
         let definition = rules
             .units
-            .get(unit_state.kind.as_str())
+            .get(unit_state.kind)
             .filter(|definition| definition.can_create_national_park)
             .ok_or(COMMAND_PREREQUISITES)?;
         if unit_state.owner != actor

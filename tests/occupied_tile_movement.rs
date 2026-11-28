@@ -1,3 +1,4 @@
+use c6_sim::model::UnitKind;
 use c6_sim::model::WonderKind;
 use c6_sim::research::{ResearchKey, membership::CivicId, membership::TechnologyId};
 use c6_sim::tactics::PromotionId;
@@ -43,7 +44,7 @@ fn fixture() -> (Simulator, [PlotId; 6]) {
             .units
             .iter()
             .copied()
-            .find(|&unit| sim.game.units.get(unit).unwrap().kind == "settler")
+            .find(|&unit| sim.game.units.get(unit).unwrap().kind == UnitKind::Settler)
             .unwrap();
         sim.execute(
             actor,
@@ -62,7 +63,7 @@ fn fixture() -> (Simulator, [PlotId; 6]) {
             actor,
             Command::SetProduction {
                 city,
-                production: Production::Unit("scout".into()),
+                production: Production::Unit(UnitKind::Scout.into()),
             },
         )
         .unwrap();
@@ -109,10 +110,10 @@ fn fixture() -> (Simulator, [PlotId; 6]) {
     (sim, line)
 }
 
-fn add(sim: &mut Simulator, player: PlayerId, kind: &str, at: PlotId) -> UnitId {
+fn add(sim: &mut Simulator, player: PlayerId, kind: UnitKind, at: PlotId) -> UnitId {
     let id = sim.game.units.insert(Unit {
         owner: player,
-        kind: kind.into(),
+        kind,
         plot: at,
         hp: 100,
         attacks_remaining: 1,
@@ -149,8 +150,8 @@ fn move_to(sim: &mut Simulator, unit: UnitId, destination: PlotId) {
 fn route_passes_an_occupied_slot_and_keeps_ordinary_moves_endpoint_only() {
     for owner in [ACTOR, RIVAL] {
         let (mut sim, line) = fixture();
-        let unit = add(&mut sim, ACTOR, "warrior", line[0]);
-        let other = add(&mut sim, owner, "warrior", line[1]);
+        let unit = add(&mut sim, ACTOR, UnitKind::Warrior, line[0]);
+        let other = add(&mut sim, owner, UnitKind::Warrior, line[1]);
         reveal(&mut sim, &line);
         let actor = sim.player_view().unwrap();
         let blocked_step = Command::MoveUnit { unit, to: line[1] };
@@ -174,8 +175,8 @@ fn route_passes_an_occupied_slot_and_keeps_ordinary_moves_endpoint_only() {
 #[test]
 fn queued_passage_waits_at_a_legal_stop_until_its_budget_refreshes() {
     let (mut sim, line) = fixture();
-    let unit = add(&mut sim, ACTOR, "warrior", line[0]);
-    add(&mut sim, ACTOR, "archer", line[1]);
+    let unit = add(&mut sim, ACTOR, UnitKind::Warrior, line[0]);
+    add(&mut sim, ACTOR, UnitKind::Archer, line[1]);
     sim.game.units.get_mut(unit).unwrap().movement = Mp::ONE;
     reveal(&mut sim, &line);
     assert_eq!(
@@ -236,7 +237,7 @@ fn occupied_bridge_retains_live_placement_when_the_exit_cost_no_longer_fits() {
         },
     );
     sim.game.board.get_mut(bank).unwrap().hills = true;
-    let unit = add(&mut sim, ACTOR, "warrior", water);
+    let unit = add(&mut sim, ACTOR, UnitKind::Warrior, water);
     sim.game.units.get_mut(unit).unwrap().embarked = true;
     let embarked_movement = query::unit_stats(&sim.rules, &sim.game, unit)
         .unwrap()
@@ -244,7 +245,7 @@ fn occupied_bridge_retains_live_placement_when_the_exit_cost_no_longer_fits() {
     let mover = sim.game.units.get_mut(unit).unwrap();
     mover.movement = embarked_movement;
     mover.movement_start = Some(embarked_movement);
-    let blocker = add(&mut sim, ACTOR, "archer", bridge);
+    let blocker = add(&mut sim, ACTOR, UnitKind::Archer, bridge);
     reveal(&mut sim, &line);
 
     for (land_base, remaining) in [(1, Mp::ZERO), (2, Mp::ONE)] {
@@ -254,7 +255,7 @@ fn occupied_bridge_retains_live_placement_when_the_exit_cost_no_longer_fits() {
         };
         Arc::make_mut(&mut sim.rules)
             .units
-            .get_mut("warrior")
+            .get_mut(UnitKind::Warrior)
             .unwrap()
             .movement = land_base;
         assert_eq!(
@@ -300,11 +301,11 @@ fn occupied_bridge_retains_live_placement_when_the_exit_cost_no_longer_fits() {
 #[test]
 fn railroad_passage_spends_per_edge_for_every_escort_member() {
     let (mut sim, line) = fixture();
-    let unit = add(&mut sim, ACTOR, "warrior", line[0]);
-    let builder = add(&mut sim, ACTOR, "builder", line[0]);
-    let support = add(&mut sim, ACTOR, "battering_ram", line[0]);
-    add(&mut sim, ACTOR, "warrior", line[1]);
-    add(&mut sim, ACTOR, "builder", line[2]);
+    let unit = add(&mut sim, ACTOR, UnitKind::Warrior, line[0]);
+    let builder = add(&mut sim, ACTOR, UnitKind::Builder, line[0]);
+    let support = add(&mut sim, ACTOR, UnitKind::BatteringRam, line[0]);
+    add(&mut sim, ACTOR, UnitKind::Warrior, line[1]);
+    add(&mut sim, ACTOR, UnitKind::Builder, line[2]);
     for plot in &line[..=3] {
         sim.game.board.get_mut(*plot).unwrap().road = RouteTier::Railroad;
     }
@@ -334,11 +335,11 @@ fn railroad_passage_spends_per_edge_for_every_escort_member() {
 #[test]
 fn railroad_passage_uses_group_allowance_when_the_selected_member_is_exhausted() {
     let (mut sim, line) = fixture();
-    let provider = add(&mut sim, ACTOR, "keshig", line[0]);
-    let builder = add(&mut sim, ACTOR, "builder", line[0]);
-    let support = add(&mut sim, ACTOR, "battering_ram", line[0]);
-    add(&mut sim, ACTOR, "warrior", line[1]);
-    add(&mut sim, ACTOR, "builder", line[2]);
+    let provider = add(&mut sim, ACTOR, UnitKind::Keshig, line[0]);
+    let builder = add(&mut sim, ACTOR, UnitKind::Builder, line[0]);
+    let support = add(&mut sim, ACTOR, UnitKind::BatteringRam, line[0]);
+    add(&mut sim, ACTOR, UnitKind::Warrior, line[1]);
+    add(&mut sim, ACTOR, UnitKind::Builder, line[2]);
     for plot in &line[..=3] {
         sim.game.board.get_mut(*plot).unwrap().road = RouteTier::Railroad;
     }
@@ -376,8 +377,8 @@ fn railroad_passage_uses_group_allowance_when_the_selected_member_is_exhausted()
 fn zone_of_control_and_exhausting_embarkation_make_a_stack_impassable() {
     for embarked in [false, true] {
         let (mut sim, line) = fixture();
-        let unit = add(&mut sim, ACTOR, "warrior", line[0]);
-        let blocker = add(&mut sim, ACTOR, "warrior", line[1]);
+        let unit = add(&mut sim, ACTOR, UnitKind::Warrior, line[0]);
+        let blocker = add(&mut sim, ACTOR, UnitKind::Warrior, line[1]);
         if embarked {
             for &plot in &line[1..] {
                 sim.game.board.get_mut(plot).unwrap().terrain = Terrain::Coast;
@@ -397,7 +398,7 @@ fn zone_of_control_and_exhausting_embarkation_make_a_stack_impassable() {
                 .into_iter()
                 .find(|p| !line.contains(p))
                 .unwrap();
-            add(&mut sim, RIVAL, "warrior", projection);
+            add(&mut sim, RIVAL, UnitKind::Warrior, projection);
             sim.game.diplomacy.relation_mut(ACTOR, RIVAL).at_war = true;
         }
         reveal(&mut sim, &line);
@@ -413,7 +414,7 @@ fn zone_of_control_and_exhausting_embarkation_make_a_stack_impassable() {
 #[test]
 fn religious_zone_of_control_at_peace_uses_unit_religion_and_visible_projection() {
     let (mut sim, line) = fixture();
-    let unit = add(&mut sim, ACTOR, "missionary", line[0]);
+    let unit = add(&mut sim, ACTOR, UnitKind::Missionary, line[0]);
     let projection = sim
         .game
         .board
@@ -421,7 +422,7 @@ fn religious_zone_of_control_at_peace_uses_unit_religion_and_visible_projection(
         .into_iter()
         .find(|p| !line.contains(p))
         .unwrap();
-    let enemy = add(&mut sim, RIVAL, "guru", projection);
+    let enemy = add(&mut sim, RIVAL, UnitKind::Guru, projection);
     let faith = sim.game.world.religions.insert(Religion {
         founder: ACTOR,
         ..Default::default()
@@ -452,7 +453,7 @@ fn religious_zone_of_control_at_peace_uses_unit_religion_and_visible_projection(
     }
 
     sim.game.board.set_river(projection, line[1], false);
-    let blocker = add(&mut sim, ACTOR, "apostle", line[1]);
+    let blocker = add(&mut sim, ACTOR, UnitKind::Apostle, line[1]);
     sim.game.units.get_mut(blocker).unwrap().religion = Some(faith);
     for visible in [false, true] {
         reveal(&mut sim, &line);
@@ -503,8 +504,8 @@ fn religious_zone_of_control_at_peace_uses_unit_religion_and_visible_projection(
 #[test]
 fn suppression_blocks_a_route_through_an_occupied_hex_at_war() {
     let (mut sim, line) = fixture();
-    let unit = add(&mut sim, ACTOR, "warrior", line[0]);
-    add(&mut sim, ACTOR, "warrior", line[1]);
+    let unit = add(&mut sim, ACTOR, UnitKind::Warrior, line[0]);
+    add(&mut sim, ACTOR, UnitKind::Warrior, line[1]);
     let projection = sim
         .game
         .board
@@ -512,7 +513,7 @@ fn suppression_blocks_a_route_through_an_occupied_hex_at_war() {
         .into_iter()
         .find(|p| !line.contains(p))
         .unwrap();
-    let enemy = add(&mut sim, RIVAL, "archer", projection);
+    let enemy = add(&mut sim, RIVAL, UnitKind::Archer, projection);
     for (at_war, suppression, river, blocked) in [
         (true, false, false, false),
         (false, true, false, false),
@@ -547,13 +548,13 @@ fn suppression_blocks_a_route_through_an_occupied_hex_at_war() {
 fn hidden_exit_blocker_returns_to_the_last_legal_plot_without_refunding_entry() {
     let (mut sim, line) = fixture();
     let rules = Arc::make_mut(&mut sim.rules);
-    rules.units.get_mut("warrior").unwrap().sight = 1;
-    rules.units.get_mut("archer").unwrap().sight = 0;
-    let unit = add(&mut sim, ACTOR, "warrior", line[0]);
-    add(&mut sim, ACTOR, "warrior", line[1]);
-    add(&mut sim, ACTOR, "archer", line[2]);
+    rules.units.get_mut(UnitKind::Warrior).unwrap().sight = 1;
+    rules.units.get_mut(UnitKind::Archer).unwrap().sight = 0;
+    let unit = add(&mut sim, ACTOR, UnitKind::Warrior, line[0]);
+    add(&mut sim, ACTOR, UnitKind::Warrior, line[1]);
+    add(&mut sim, ACTOR, UnitKind::Archer, line[2]);
     sim.game.diplomacy.relation_mut(ACTOR, RIVAL).at_war = true;
-    let hostile = add(&mut sim, RIVAL, "warrior", line[3]);
+    let hostile = add(&mut sim, RIVAL, UnitKind::Warrior, line[3]);
     // The hidden land defender's ZOC does not cross this river, leaving
     // exactly the observer-selected exit obstructed.
     sim.game.board.set_river(line[2], line[3], true);
@@ -611,8 +612,8 @@ fn hidden_exit_blocker_returns_to_the_last_legal_plot_without_refunding_entry() 
 #[test]
 fn passing_matterhorn_applies_its_gift_before_quoting_the_hill_exit() {
     let (mut sim, line) = fixture();
-    let unit = add(&mut sim, ACTOR, "warrior", line[0]);
-    let blocker = add(&mut sim, RIVAL, "warrior", line[1]);
+    let unit = add(&mut sim, ACTOR, UnitKind::Warrior, line[0]);
+    let blocker = add(&mut sim, RIVAL, UnitKind::Warrior, line[1]);
     let wonder = sim
         .game
         .board
@@ -639,8 +640,8 @@ fn passing_matterhorn_applies_its_gift_before_quoting_the_hill_exit() {
 #[test]
 fn exploration_uses_occupied_tiles_and_does_not_claim_a_village_at_its_exit() {
     let (mut sim, line) = fixture();
-    let scout = add(&mut sim, ACTOR, "scout", line[0]);
-    add(&mut sim, RIVAL, "warrior", line[1]);
+    let scout = add(&mut sim, ACTOR, UnitKind::Scout, line[0]);
+    add(&mut sim, RIVAL, UnitKind::Warrior, line[1]);
     // The third hex borders the still undiscovered end of the corridor.
     reveal(&mut sim, &line[..=2]);
     let player = sim.game.players.get_mut(ACTOR).unwrap();
@@ -673,8 +674,8 @@ fn passing_a_city_garrison_keeps_it_on_the_city_center() {
         tile.terrain = Terrain::Grassland;
         tile.road = RouteTier::Railroad;
     }
-    let mover = add(&mut sim, ACTOR, "warrior", origin);
-    let garrison = add(&mut sim, ACTOR, "archer", center);
+    let mover = add(&mut sim, ACTOR, UnitKind::Warrior, origin);
+    let garrison = add(&mut sim, ACTOR, UnitKind::Archer, center);
     reveal(&mut sim, &[origin, center, exit]);
     assert_eq!(
         sim.player_view().unwrap().plan_move_to(mover, exit),
@@ -708,11 +709,11 @@ fn waypoint_sight_charts_a_plot_without_leaving_it_visible() {
     }
     Arc::make_mut(&mut sim.rules)
         .units
-        .get_mut("warrior")
+        .get_mut(UnitKind::Warrior)
         .unwrap()
         .sight = 1;
-    let mover = add(&mut sim, ACTOR, "warrior", origin);
-    add(&mut sim, RIVAL, "warrior", waypoint);
+    let mover = add(&mut sim, ACTOR, UnitKind::Warrior, origin);
+    add(&mut sim, RIVAL, UnitKind::Warrior, waypoint);
     reveal(&mut sim, &[origin, waypoint, exit]);
     let actor = sim.game.players.get(ACTOR).unwrap();
     let discovered = sim
@@ -745,9 +746,9 @@ fn waypoint_sight_charts_a_plot_without_leaving_it_visible() {
 #[test]
 fn a_hostile_trader_shares_the_waypoint_without_intercepting_passage() {
     let (mut sim, line) = fixture();
-    let mover = add(&mut sim, ACTOR, "warrior", line[0]);
-    let blocker = add(&mut sim, ACTOR, "archer", line[1]);
-    let trader = add(&mut sim, RIVAL, "trader", line[1]);
+    let mover = add(&mut sim, ACTOR, UnitKind::Warrior, line[0]);
+    let blocker = add(&mut sim, ACTOR, UnitKind::Archer, line[1]);
+    let trader = add(&mut sim, RIVAL, UnitKind::Trader, line[1]);
     sim.game.diplomacy.relation_mut(ACTOR, RIVAL).at_war = true;
     reveal(&mut sim, &line);
 

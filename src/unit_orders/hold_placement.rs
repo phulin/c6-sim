@@ -1,3 +1,4 @@
+use crate::model::UnitKind;
 use crate::{
     culture,
     ids::{PlayerId, PlotId, UnitId},
@@ -22,10 +23,10 @@ enum PlotLayer {
 }
 
 impl PlotLayer {
-    fn for_kind(kind: &str) -> Self {
+    fn for_kind(kind: UnitKind) -> Self {
         if crate::trade::is_trader(kind) {
             Self::Trader
-        } else if kind == "spy" {
+        } else if kind == UnitKind::Spy {
             Self::Spy
         } else if crate::religion::religious_kind(kind) {
             Self::Religious
@@ -130,7 +131,7 @@ pub(super) fn route_plot_full(
                 {
                     return None;
                 }
-                let other = rules.units.get_kind(occupant.kind)?;
+                let other = rules.units.get(*occupant.kind)?;
                 if other.can_trade {
                     return None;
                 }
@@ -157,10 +158,10 @@ struct PlotMember<'g> {
 
 impl<'g> PlotMember<'g> {
     fn unit(rules: &Ruleset, unit: &'g Unit) -> Option<Self> {
-        let definition = rules.units.get_kind(&unit.kind)?;
+        let definition = rules.units.get(unit.kind)?;
         Some(Self {
             owner: unit.owner,
-            layer: PlotLayer::for_kind(&unit.kind),
+            layer: PlotLayer::for_kind(unit.kind),
             formation: formation_type(definition),
             unit: Some(unit),
         })

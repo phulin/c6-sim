@@ -1,9 +1,10 @@
 //! Unit attention and route orders.
 use c6_sim::tactics::PromotionId;
+use c6_sim::model::UnitKind;
+use c6_sim::model::ResourceKind;
 use c6_sim::model::BuildingKind;
 use c6_sim::model::DistrictKind;
 use c6_sim::model::ImprovementKind;
-use c6_sim::model::ResourceKind;
 use c6_sim::research::{ResearchKey, membership::CivicId, membership::TechnologyId};
 #[path = "support/fortified_sites.rs"]
 mod fortified_sites;
@@ -64,7 +65,7 @@ fn fixture_with_rules(rules: Ruleset, major_players: u32) -> Simulator {
             .units
             .iter()
             .copied()
-            .find(|id| sim.game.units.get(*id).unwrap().kind == "settler")
+            .find(|id| sim.game.units.get(*id).unwrap().kind == UnitKind::Settler)
             .unwrap();
         sim.execute(
             owner,
@@ -79,7 +80,7 @@ fn fixture_with_rules(rules: Ruleset, major_players: u32) -> Simulator {
             owner,
             Command::SetProduction {
                 city,
-                production: Production::Unit("scout".into()),
+                production: Production::Unit(UnitKind::Scout.into()),
             },
         )
         .unwrap();
@@ -95,10 +96,10 @@ fn fixture_with_rules(rules: Ruleset, major_players: u32) -> Simulator {
     sim.game.active_player = OWNER;
     sim
 }
-fn add(sim: &mut Simulator, owner: PlayerId, kind: &str, plot: PlotId) -> UnitId {
+fn add(sim: &mut Simulator, owner: PlayerId, kind: UnitKind, plot: PlotId) -> UnitId {
     let id = sim.game.units.insert(Unit {
         owner,
-        kind: kind.into(),
+        kind,
         plot,
         hp: 100,
         attacks_remaining: 1,
@@ -147,9 +148,9 @@ fn persistence_rest_and_wake_are_independent_of_activation_budgets() {
         let mut sim = fixture();
         let plot = center(&sim);
         let kind = if order == StandingOrder::Sleep {
-            "builder"
+            UnitKind::Builder
         } else {
-            "warrior"
+            UnitKind::Warrior
         };
         let id = add(&mut sim, OWNER, kind, plot);
         sim.game.units.get_mut(id).unwrap().hp = 50;
@@ -226,7 +227,7 @@ fn persistence_rest_and_wake_are_independent_of_activation_budgets() {
 fn stock_skip_choices_hold_a_units_budget_across_snapshot_and_end_turn() {
     let mut sim = fixture_with_rules(Ruleset::stock(), 2);
     let plot = center(&sim);
-    let unit = add(&mut sim, OWNER, "warrior", plot);
+    let unit = add(&mut sim, OWNER, UnitKind::Warrior, plot);
     let skip = Command::SkipUnit { unit };
     let fortify = Command::FortifyUnit { unit };
     let heal = Command::FortifyUntilHealed { unit };
@@ -294,7 +295,7 @@ fn stock_fortify_and_alert_use_distinct_movement_and_completion_checks() {
     for operation in [WaitingOperation::Fortify, WaitingOperation::Alert] {
         let mut sim = fixture();
         let plot = center(&sim);
-        let unit = add(&mut sim, OWNER, "warrior", plot);
+        let unit = add(&mut sim, OWNER, UnitKind::Warrior, plot);
         let state = sim.game.units.get_mut(unit).unwrap();
         state.movement_start = Some(state.movement);
         state.movement = MovementPoints::ONE;
@@ -337,7 +338,7 @@ fn stock_fortify_and_alert_use_distinct_movement_and_completion_checks() {
 fn zero_move_fortify_keeps_its_queue_through_the_next_activation() {
     let mut sim = fixture();
     let plot = center(&sim);
-    let unit = add(&mut sim, OWNER, "warrior", plot);
+    let unit = add(&mut sim, OWNER, UnitKind::Warrior, plot);
     let state = sim.game.units.get_mut(unit).unwrap();
     state.movement_start = Some(state.movement);
     state.movement = MovementPoints::ZERO;
@@ -375,8 +376,8 @@ fn zero_move_fortify_keeps_its_queue_through_the_next_activation() {
 fn fortification_checks_stacking_only_before_the_first_level_and_requires_waking_sentry() {
     let mut sim = fixture();
     let plot = center(&sim);
-    let unit = add(&mut sim, OWNER, "warrior", plot);
-    add(&mut sim, OWNER, "warrior", plot);
+    let unit = add(&mut sim, OWNER, UnitKind::Warrior, plot);
+    add(&mut sim, OWNER, UnitKind::Warrior, plot);
     sim.game.units.get_mut(unit).unwrap().hp = 90;
     let fortify = Command::FortifyUnit { unit };
     let heal = Command::FortifyUntilHealed { unit };
@@ -398,7 +399,7 @@ fn fortification_checks_stacking_only_before_the_first_level_and_requires_waking
 #[test]
 fn skip_turn_is_a_legal_observed_order_after_spending_all_movement() {
     let (mut sim, line) = move_to_fixture();
-    let unit = add(&mut sim, OWNER, "warrior", line[0]);
+    let unit = add(&mut sim, OWNER, UnitKind::Warrior, line[0]);
     visibility::refresh_visibility(&sim.rules, &mut sim.game);
     sim.game.units.get_mut(unit).unwrap().movement = MovementPoints::ONE;
     sim.execute(OWNER, Command::MoveUnit { unit, to: line[1] })
@@ -433,7 +434,7 @@ fn skip_turn_releases_at_round_close_even_before_the_owner_activates() {
     let owner = PlayerId(1);
     let city = sim.game.players.get(owner).unwrap().cities[0];
     let plot = sim.game.cities.get(city).unwrap().plot;
-    let unit = add(&mut sim, owner, "warrior", plot);
+    let unit = add(&mut sim, owner, UnitKind::Warrior, plot);
     sim.execute(OWNER, Command::EndTurn).unwrap();
     sim.execute(owner, Command::SkipUnit { unit }).unwrap();
     sim.game.units.get_mut(unit).unwrap().movement = MovementPoints::ZERO;
@@ -464,8 +465,8 @@ fn stock_round_close_preserves_barbarian_hold_and_fortified_city_state_hold() {
         });
         let home = center(&sim);
         let plots = sim.game.board.neighbors(home);
-        let fortified = add(&mut sim, owner, "warrior", plots[0]);
-        let unfortified = add(&mut sim, owner, "warrior", plots[1]);
+        let fortified = add(&mut sim, owner, UnitKind::Warrior, plots[0]);
+        let unfortified = add(&mut sim, owner, UnitKind::Warrior, plots[1]);
         sim.game.active_player = owner;
         let state = sim.game.units.get_mut(fortified).unwrap();
         state.fortified = true;
@@ -507,14 +508,14 @@ fn skip_turn_counts_other_owners_regardless_of_domain_or_class_at_peace() {
     let rival = PlayerId(1);
     let mut sim = fixture_with_majors(3);
     let plot = center(&sim);
-    let warrior = add(&mut sim, OWNER, "warrior", plot);
-    let fighter = add(&mut sim, OWNER, "fighter", plot);
-    add(&mut sim, rival, "builder", plot);
+    let warrior = add(&mut sim, OWNER, UnitKind::Warrior, plot);
+    let fighter = add(&mut sim, OWNER, UnitKind::Fighter, plot);
+    add(&mut sim, rival, UnitKind::Builder, plot);
     visibility::refresh_visibility(&sim.rules, &mut sim.game);
     assert_skip_available(&sim, warrior, false);
     // Aircraft do not count themselves, so one foreign candidate is insufficient.
     assert_skip_available(&sim, fighter, true);
-    add(&mut sim, PlayerId(2), "galley", plot);
+    add(&mut sim, PlayerId(2), UnitKind::Galley, plot);
     visibility::refresh_visibility(&sim.rules, &mut sim.game);
     assert_skip_available(&sim, fighter, false);
     sim.game.diplomacy.relation_mut(OWNER, PlayerId(2)).at_war = true;
@@ -528,20 +529,20 @@ fn skip_turn_separates_native_layers_even_after_embarking() {
     let (mut sim, line) = move_to_fixture();
     let plot = line[0];
     sim.game.board.get_mut(plot).unwrap().terrain = Terrain::Coast;
-    let warrior = add(&mut sim, OWNER, "warrior", plot);
+    let warrior = add(&mut sim, OWNER, UnitKind::Warrior, plot);
     let rival = PlayerId(1);
-    let apostle = add(&mut sim, rival, "apostle", plot);
-    add(&mut sim, rival, "trader", plot);
-    add(&mut sim, rival, "spy", plot);
+    let apostle = add(&mut sim, rival, UnitKind::Apostle, plot);
+    add(&mut sim, rival, UnitKind::Trader, plot);
+    add(&mut sim, rival, UnitKind::Spy, plot);
     for id in [warrior, apostle] {
         sim.game.units.get_mut(id).unwrap().embarked = true;
     }
     assert_skip_available(&sim, warrior, true);
 
     // A land unit keeps its definition Domain even while embarked.
-    add(&mut sim, OWNER, "galley", plot);
+    add(&mut sim, OWNER, UnitKind::Galley, plot);
     assert_skip_available(&sim, warrior, true);
-    let archer = add(&mut sim, OWNER, "archer", plot);
+    let archer = add(&mut sim, OWNER, UnitKind::Archer, plot);
     sim.game.units.get_mut(archer).unwrap().embarked = true;
     assert_skip_available(&sim, warrior, false);
 }
@@ -551,8 +552,8 @@ fn skip_turn_ignores_rival_theological_units_and_counts_teammates() {
     let mut sim = fixture();
     let plot = center(&sim);
     let rival = PlayerId(1);
-    let apostle = add(&mut sim, OWNER, "apostle", plot);
-    let missionary = add(&mut sim, rival, "missionary", plot);
+    let apostle = add(&mut sim, OWNER, UnitKind::Apostle, plot);
+    let missionary = add(&mut sim, rival, UnitKind::Missionary, plot);
     let first_religion = sim.game.world.religions.insert(Default::default());
     let second_religion = sim.game.world.religions.insert(Default::default());
     for (id, religion) in [(apostle, first_religion), (missionary, second_religion)] {
@@ -584,7 +585,7 @@ fn skip_turn_uses_the_great_persons_definition_domain_and_counts_linked_prophets
     let (mut sim, line) = move_to_fixture();
     let plot = line[0];
     sim.game.board.get_mut(plot).unwrap().terrain = Terrain::Coast;
-    let builder = add(&mut sim, OWNER, "builder", plot);
+    let builder = add(&mut sim, OWNER, UnitKind::Builder, plot);
     sim.game.units.get_mut(builder).unwrap().embarked = true;
     let general = culture::roster()
         .iter()
@@ -617,7 +618,7 @@ fn skip_turn_uses_the_great_persons_definition_domain_and_counts_linked_prophets
     };
     assert_skip_available(&sim, builder, true);
 
-    let prophet = add(&mut sim, OWNER, "great_prophet", line[1]);
+    let prophet = add(&mut sim, OWNER, UnitKind::GreatProphet, line[1]);
     let person = &mut sim.game.systems.culture.people[0];
     person.definition = culture::roster()
         .iter()
@@ -637,8 +638,8 @@ fn skip_turn_holds_one_escort_member_and_pauses_automatic_attention() {
 
     for hold_companion in [false, true] {
         let (mut sim, line) = move_to_fixture();
-        let military = add(&mut sim, OWNER, "warrior", line[0]);
-        let civilian = add(&mut sim, OWNER, "builder", line[0]);
+        let military = add(&mut sim, OWNER, UnitKind::Warrior, line[0]);
+        let civilian = add(&mut sim, OWNER, UnitKind::Builder, line[0]);
         visibility::refresh_visibility(&sim.rules, &mut sim.game);
         sim.execute(
             OWNER,
@@ -720,7 +721,7 @@ fn skip_turn_holds_one_escort_member_and_pauses_automatic_attention() {
 fn fortify_until_healed_uses_ordinary_recovery_and_wakes_at_full_health() {
     let mut sim = fixture();
     let plot = center(&sim);
-    let unit = add(&mut sim, OWNER, "warrior", plot);
+    let unit = add(&mut sim, OWNER, UnitKind::Warrior, plot);
     sim.game.units.get_mut(unit).unwrap().hp = 55;
     let order = Command::FortifyUntilHealed { unit };
     let movement = sim.game.units.get(unit).unwrap().movement;
@@ -786,11 +787,11 @@ fn fortify_until_healed_uses_ordinary_recovery_and_wakes_at_full_health() {
 fn recovery_orders_require_damage_and_the_corresponding_unit_ability() {
     let mut sim = fixture();
     let plot = center(&sim);
-    let warrior = add(&mut sim, OWNER, "warrior", plot);
-    let ship = add(&mut sim, OWNER, "galley", plot);
-    let builder = add(&mut sim, OWNER, "builder", plot);
-    let fighter = add(&mut sim, OWNER, "fighter", plot);
-    let enemy = add(&mut sim, PlayerId(1), "warrior", plot);
+    let warrior = add(&mut sim, OWNER, UnitKind::Warrior, plot);
+    let ship = add(&mut sim, OWNER, UnitKind::Galley, plot);
+    let builder = add(&mut sim, OWNER, UnitKind::Builder, plot);
+    let fighter = add(&mut sim, OWNER, UnitKind::Fighter, plot);
+    let enemy = add(&mut sim, PlayerId(1), UnitKind::Warrior, plot);
     for unit in [builder, fighter, enemy] {
         sim.game.units.get_mut(unit).unwrap().hp = 75;
     }
@@ -861,7 +862,7 @@ fn naval_rest_and_repair_waits_when_recovery_is_blocked() {
                 && sim.game.board.distance(home, plot).unwrap() > 3
         })
         .unwrap();
-    let unit = add(&mut sim, OWNER, "galley", plot);
+    let unit = add(&mut sim, OWNER, UnitKind::Galley, plot);
     sim.game.units.get_mut(unit).unwrap().hp = 85;
     let order = Command::RestAndRepair { unit };
     assert!(
@@ -922,7 +923,7 @@ fn embarked_nonmajor_rest_and_repair_requires_recoverable_territory() {
     let tile = sim.game.board.get_mut(plot).unwrap();
     tile.terrain = Terrain::Coast;
     tile.owner = Some(OWNER);
-    let unit = add(&mut sim, owner, "warrior", plot);
+    let unit = add(&mut sim, owner, UnitKind::Warrior, plot);
     let state = sim.game.units.get_mut(unit).unwrap();
     state.embarked = true;
     state.hp = 60;
@@ -954,8 +955,8 @@ fn healing_completes_fortify_at_round_close_and_rest_and_repair_at_owner_start()
     let owner = PlayerId(1);
     let city = sim.game.players.get(owner).unwrap().cities[0];
     let plot = sim.game.cities.get(city).unwrap().plot;
-    let warrior = add(&mut sim, owner, "warrior", plot);
-    let galley = add(&mut sim, owner, "galley", plot);
+    let warrior = add(&mut sim, owner, UnitKind::Warrior, plot);
+    let galley = add(&mut sim, owner, UnitKind::Galley, plot);
     sim.execute(OWNER, Command::EndTurn).unwrap();
     for unit in [warrior, galley] {
         sim.game.units.get_mut(unit).unwrap().hp = 90;
@@ -998,7 +999,7 @@ fn rest_and_repair_checks_strategic_access_before_starting_only() {
     let mut sim = fixture();
     Arc::make_mut(&mut sim.rules)
         .units
-        .get_mut("galley")
+        .get_mut(UnitKind::Galley)
         .unwrap()
         .resource_cost = Some(c6_sim::unit_economy::UnitResourceCost {
         resource: ResourceKind::Iron,
@@ -1006,7 +1007,7 @@ fn rest_and_repair_checks_strategic_access_before_starting_only() {
         upkeep: 0,
     });
     let plot = center(&sim);
-    let unit = add(&mut sim, OWNER, "galley", plot);
+    let unit = add(&mut sim, OWNER, UnitKind::Galley, plot);
     sim.game.units.get_mut(unit).unwrap().hp = 55;
     let rest = Command::RestAndRepair { unit };
     assert!(!sim.player_view().unwrap().allows(&rest).unwrap());
@@ -1071,7 +1072,7 @@ fn stock_religious_rest_and_repair_uses_raw_district_and_building_faith() {
         .religion
         .dar_e_mehr_since
         .insert(city, Era::Ancient);
-    let missionary = add(&mut sim, OWNER, "missionary", home);
+    let missionary = add(&mut sim, OWNER, UnitKind::Missionary, home);
     let state = sim.game.units.get_mut(missionary).unwrap();
     state.religious_strength = 100;
     state.hp = 50;
@@ -1112,9 +1113,9 @@ fn religious_rest_and_repair_checks_full_health_during_automation() {
         name: "Test Faith".into(),
         ..Default::default()
     });
-    let guru = add(&mut sim, OWNER, "guru", plot);
-    let apostle = add(&mut sim, OWNER, "apostle", plot);
-    let missionary = add(&mut sim, OWNER, "missionary", plot);
+    let guru = add(&mut sim, OWNER, UnitKind::Guru, plot);
+    let apostle = add(&mut sim, OWNER, UnitKind::Apostle, plot);
+    let missionary = add(&mut sim, OWNER, UnitKind::Missionary, plot);
     for (id, hp) in [(guru, 100), (apostle, 60), (missionary, 50)] {
         let unit = sim.game.units.get_mut(id).unwrap();
         unit.religion = Some(religion);
@@ -1168,7 +1169,7 @@ fn religious_rest_and_repair_checks_full_health_during_automation() {
 fn direct_move_overrides_waiting_and_invalid_disband_is_atomic() {
     let mut sim = fixture();
     let plot = center(&sim);
-    let id = add(&mut sim, OWNER, "builder", plot);
+    let id = add(&mut sim, OWNER, UnitKind::Builder, plot);
     sim.execute(OWNER, Command::SleepUnit { unit: id }).unwrap();
     activate(&mut sim);
     let to = sim
@@ -1207,12 +1208,12 @@ fn defending_wakes_sentry_and_preserves_fortification() {
     use c6_sim::engine::{AttackMode, AttackTarget};
 
     for (kind, mode) in [
-        ("warrior", AttackMode::Melee),
-        ("archer", AttackMode::Ranged),
+        (UnitKind::Warrior, AttackMode::Melee),
+        (UnitKind::Archer, AttackMode::Ranged),
     ] {
         let (mut sim, line) = move_to_fixture();
         let attacker = add(&mut sim, OWNER, kind, line[0]);
-        let defender = add(&mut sim, PlayerId(1), "warrior", line[1]);
+        let defender = add(&mut sim, PlayerId(1), UnitKind::Warrior, line[1]);
         let sentry = sim.game.units.get_mut(defender).unwrap();
         sentry.standing_order = StandingOrder::Waiting {
             activity: WaitingActivity::Sentry,
@@ -1255,8 +1256,8 @@ fn city_and_encampment_shots_wake_sentry_without_removing_its_bonus() {
     for city_attack in [true, false] {
         let (mut sim, _, city, district, _) = fortified_sites::fixture();
         fortified_sites::walls(&mut sim.game, city, 1);
-        fortified_sites::unit(&mut sim, city_owner.0, "archer", PlotId(39));
-        let target = fortified_sites::unit(&mut sim, OWNER.0, "warrior", PlotId(54));
+        fortified_sites::unit(&mut sim, city_owner.0, UnitKind::Archer, PlotId(39));
+        let target = fortified_sites::unit(&mut sim, OWNER.0, UnitKind::Warrior, PlotId(54));
         fortified_sites::activate(&mut sim, city_owner);
         let unit = sim.game.units.get_mut(target).unwrap();
         unit.standing_order = StandingOrder::Waiting {
@@ -1285,14 +1286,14 @@ fn city_and_encampment_shots_wake_sentry_without_removing_its_bonus() {
 fn alert_uses_local_sight_not_shared_city_sight_and_rechecks_hostility() {
     let mut sim = fixture();
     let home = center(&sim);
-    let id = add(&mut sim, OWNER, "warrior", home);
+    let id = add(&mut sim, OWNER, UnitKind::Warrior, home);
     let far = sim
         .game
         .board
         .ids()
         .find(|p| sim.game.board.distance(home, *p).is_some_and(|d| d == 3))
         .unwrap();
-    let enemy = add(&mut sim, PlayerId(1), "warrior", far);
+    let enemy = add(&mut sim, PlayerId(1), UnitKind::Warrior, far);
     // The city sees a hostile at radius three, beyond this warrior's own sight.
     let plots: Vec<_> = sim.game.board.ids().collect();
     for plot in plots {
@@ -1334,20 +1335,20 @@ fn alert_uses_local_sight_not_shared_city_sight_and_rechecks_hostility() {
 #[test]
 fn disband_cleans_escort_and_idle_civilian_religious_references_without_rewards() {
     for kind in [
-        "trader",
-        "missionary",
-        "warrior",
-        "galley",
-        "aircraft_carrier",
-        "bomber",
-        "fighter",
+        UnitKind::Trader,
+        UnitKind::Missionary,
+        UnitKind::Warrior,
+        UnitKind::Galley,
+        UnitKind::AircraftCarrier,
+        UnitKind::Bomber,
+        UnitKind::Fighter,
     ] {
         let mut sim = fixture();
         let plot = center(&sim);
         let id = add(&mut sim, OWNER, kind, plot);
         sim.game.units.get_mut(id).unwrap().movement = c6_sim::MovementPoints::ZERO;
         let effects = &mut sim.game.systems.culture.people_effects;
-        if kind == "warrior" {
+        if kind == UnitKind::Warrior {
             effects.unit_movement.insert(id, 2);
             effects.unit_experience_percent.insert(id, 25);
         }
@@ -1382,8 +1383,8 @@ fn disband_cleans_escort_and_idle_civilian_religious_references_without_rewards(
     }
     let mut sim = fixture();
     let plot = center(&sim);
-    let military = add(&mut sim, OWNER, "warrior", plot);
-    let civilian = add(&mut sim, OWNER, "builder", plot);
+    let military = add(&mut sim, OWNER, UnitKind::Warrior, plot);
+    let civilian = add(&mut sim, OWNER, UnitKind::Builder, plot);
     sim.execute(
         OWNER,
         Command::System(c6_sim::systems::SystemCommand::Tactics(
@@ -1405,11 +1406,11 @@ fn condemning_an_apostle_immediately_clears_its_religious_records_and_replays() 
     let mut sim = fixture();
     let rival = PlayerId(1);
     let plot = center(&sim);
-    let military = add(&mut sim, OWNER, "warrior", plot);
-    let apostle = add(&mut sim, rival, "apostle", plot);
+    let military = add(&mut sim, OWNER, UnitKind::Warrior, plot);
+    let apostle = add(&mut sim, rival, UnitKind::Apostle, plot);
     let city = sim.game.players.get(rival).unwrap().cities[0];
     let city_plot = sim.game.cities.get(city).unwrap().plot;
-    let survivor = add(&mut sim, rival, "apostle", city_plot);
+    let survivor = add(&mut sim, rival, UnitKind::Apostle, city_plot);
     sim.game.diplomacy.relation_mut(OWNER, rival).at_war = true;
     for id in [apostle, survivor] {
         religion::unit_created(&sim.rules, &mut sim.game, id, city);
@@ -1455,8 +1456,8 @@ fn condemn_heretic_requires_an_explicit_action_on_the_same_tile() {
 
     let (mut sim, line) = move_to_fixture();
     let rival = PlayerId(1);
-    let military = add(&mut sim, OWNER, "warrior", line[0]);
-    let religious = add(&mut sim, rival, "missionary", line[1]);
+    let military = add(&mut sim, OWNER, UnitKind::Warrior, line[0]);
+    let religious = add(&mut sim, rival, UnitKind::Missionary, line[1]);
     sim.game.players.get_mut(OWNER).unwrap().met.insert(rival);
     sim.game.diplomacy.relation_mut(OWNER, rival).at_war = true;
     visibility::refresh_visibility(&sim.rules, &mut sim.game);
@@ -1521,8 +1522,8 @@ fn religious_units_can_move_onto_foreign_surface_combat_units() {
     for at_war in [false, true] {
         let (mut sim, line) = move_to_fixture();
         let rival = PlayerId(1);
-        let religious = add(&mut sim, OWNER, "missionary", line[0]);
-        let military = add(&mut sim, rival, "warrior", line[1]);
+        let religious = add(&mut sim, OWNER, UnitKind::Missionary, line[0]);
+        let military = add(&mut sim, rival, UnitKind::Warrior, line[1]);
         sim.game.players.get_mut(OWNER).unwrap().met.insert(rival);
         sim.game.diplomacy.relation_mut(OWNER, rival).at_war = at_war;
         visibility::refresh_visibility(&sim.rules, &mut sim.game);
@@ -1541,8 +1542,8 @@ fn religious_units_can_move_onto_foreign_surface_combat_units() {
 fn loaded_levied_carrier_rejects_atomically() {
     let mut sim = fixture();
     let plot = center(&sim);
-    let carrier = add(&mut sim, OWNER, "aircraft_carrier", plot);
-    let fighter = add(&mut sim, OWNER, "fighter", plot);
+    let carrier = add(&mut sim, OWNER, UnitKind::AircraftCarrier, plot);
+    let fighter = add(&mut sim, OWNER, UnitKind::Fighter, plot);
     sim.game.systems.air.aircraft.insert(
         fighter,
         c6_sim::air::Aircraft {
@@ -1601,7 +1602,7 @@ fn airstrip_fighter(sim: &mut Simulator, home: PlotId) -> UnitId {
         kind: ImprovementKind::Airstrip,
         pillaged: false,
     });
-    let fighter = add(sim, OWNER, "fighter", home);
+    let fighter = add(sim, OWNER, UnitKind::Fighter, home);
     sim.game.systems.air.aircraft.insert(
         fighter,
         air::Aircraft {
@@ -1639,7 +1640,7 @@ fn grounded_fighter_alert_requires_both_local_and_disclosed_sight() {
     let fighter = airstrip_fighter(&mut sim, home);
     let base = Base::Airstrip(home);
     let rival = PlayerId(1);
-    let enemy = add(&mut sim, rival, "warrior", target);
+    let enemy = add(&mut sim, rival, UnitKind::Warrior, target);
     sim.game.diplomacy.relation_mut(OWNER, rival).at_war = true;
     let alert = Command::AlertUnit { unit: fighter };
     assert!(
@@ -1667,7 +1668,7 @@ fn grounded_fighter_alert_requires_both_local_and_disclosed_sight() {
         .promotions
         .insert_id(PromotionId::Camouflage);
     sim.game.units.get_mut(enemy).unwrap().plot = blocker;
-    let watcher = add(&mut sim, OWNER, "warrior", mid);
+    let watcher = add(&mut sim, OWNER, UnitKind::Warrior, mid);
     publish_after_air_alert_fixture_change(&mut sim);
     assert!(
         sim.game
@@ -1733,9 +1734,9 @@ fn grounded_fighter_alert_requires_both_local_and_disclosed_sight() {
 fn carried_fighter_alert_follows_the_carrier_and_bombers_cannot_alert() {
     let mut sim = fixture();
     let [home, next, _, _, _, target, _] = isolated_air_alert_line(&mut sim, Terrain::Coast);
-    let carrier = add(&mut sim, OWNER, "aircraft_carrier", home);
-    let fighter = add(&mut sim, OWNER, "fighter", home);
-    let bomber = add(&mut sim, OWNER, "bomber", home);
+    let carrier = add(&mut sim, OWNER, UnitKind::AircraftCarrier, home);
+    let fighter = add(&mut sim, OWNER, UnitKind::Fighter, home);
+    let bomber = add(&mut sim, OWNER, UnitKind::Bomber, home);
     let base = Base::Carrier(carrier);
     for unit in [fighter, bomber] {
         sim.game
@@ -1744,7 +1745,7 @@ fn carried_fighter_alert_follows_the_carrier_and_bombers_cannot_alert() {
             .aircraft
             .insert(unit, air::Aircraft { base, patrol: None });
     }
-    let enemy = add(&mut sim, PlayerId(1), "galley", target);
+    let enemy = add(&mut sim, PlayerId(1), UnitKind::Galley, target);
     sim.game.diplomacy.relation_mut(OWNER, PlayerId(1)).at_war = true;
 
     let bomber_alert = Command::AlertUnit { unit: bomber };
@@ -1819,7 +1820,7 @@ fn last_unfounded_settler_disband_eliminates_without_dead_actor_upkeep() {
             .units
             .iter()
             .copied()
-            .find(|id| game.units.get(*id).unwrap().kind == "settler")
+            .find(|id| game.units.get(*id).unwrap().kind == UnitKind::Settler)
             .unwrap();
         let others = game.players.get(owner).unwrap().units.clone();
         for id in others {
@@ -1859,7 +1860,7 @@ fn last_unfounded_settler_disband_eliminates_without_dead_actor_upkeep() {
 fn alert_concealment_detection_belongs_to_observer_not_another_unit() {
     let mut sim = fixture();
     let home = center(&sim);
-    let observer = add(&mut sim, OWNER, "warrior", home);
+    let observer = add(&mut sim, OWNER, UnitKind::Warrior, home);
     let far = sim
         .game
         .board
@@ -1871,7 +1872,7 @@ fn alert_concealment_detection_belongs_to_observer_not_another_unit() {
         tile.feature = None;
         tile.terrain = Terrain::Grassland;
     }
-    let target = add(&mut sim, PlayerId(1), "warrior", far);
+    let target = add(&mut sim, PlayerId(1), UnitKind::Warrior, far);
     sim.game
         .units
         .get_mut(target)
@@ -1881,7 +1882,7 @@ fn alert_concealment_detection_belongs_to_observer_not_another_unit() {
     assert!(!c6_sim::visibility::unit_spots(
         &sim.rules, &sim.game, observer, target
     ));
-    let scout = add(&mut sim, OWNER, "scout", far);
+    let scout = add(&mut sim, OWNER, UnitKind::Scout, far);
     assert!(c6_sim::visibility::unit_spots(
         &sim.rules, &sim.game, scout, target
     ));
@@ -1911,13 +1912,13 @@ fn alert_uses_shared_detection_within_its_own_sight_when_automation_runs() {
         tile.terrain = Terrain::Grassland;
         tile.hills = false;
     }
-    let observer = add(&mut sim, OWNER, "warrior", home);
+    let observer = add(&mut sim, OWNER, UnitKind::Warrior, home);
     let rival = PlayerId(1);
     sim.game.diplomacy.relation_mut(OWNER, rival).at_war = true;
     sim.execute(OWNER, Command::AlertUnit { unit: observer })
         .unwrap();
 
-    let enemy = add(&mut sim, rival, "warrior", far);
+    let enemy = add(&mut sim, rival, UnitKind::Warrior, far);
     sim.game
         .units
         .get_mut(enemy)
@@ -1929,7 +1930,7 @@ fn alert_uses_shared_detection_within_its_own_sight_when_automation_runs() {
     assert!(!enemy_disclosed(&sim, enemy));
     assert!(sim.player_view().unwrap().allows(&alert).unwrap());
     let adjacent = sim.game.board.neighbors(far)[0];
-    add(&mut sim, OWNER, "scout", adjacent);
+    add(&mut sim, OWNER, UnitKind::Scout, adjacent);
     visibility::refresh_visibility(&sim.rules, &mut sim.game);
     assert!(enemy_disclosed(&sim, enemy));
     assert!(!visibility::unit_spots(
@@ -1959,8 +1960,8 @@ fn alert_start_uses_current_surface_sight_before_decisions_are_published() {
         isolated_air_alert_line(&mut sim, Terrain::Grassland);
     let rival = PlayerId(1);
     sim.game.board.get_mut(blocker).unwrap().terrain = Terrain::Mountain;
-    let observer = add(&mut sim, OWNER, "warrior", home);
-    let enemy = add(&mut sim, rival, "warrior", target);
+    let observer = add(&mut sim, OWNER, UnitKind::Warrior, home);
+    let enemy = add(&mut sim, rival, UnitKind::Warrior, target);
     sim.game
         .units
         .get_mut(enemy)
@@ -1979,7 +1980,7 @@ fn alert_start_uses_current_surface_sight_before_decisions_are_published() {
     );
 
     sim.game.board.get_mut(blocker).unwrap().terrain = Terrain::Grassland;
-    add(&mut sim, OWNER, "scout", adjacent);
+    add(&mut sim, OWNER, UnitKind::Scout, adjacent);
     assert!(!enemy_disclosed(&sim, enemy));
     sim.execute(rival, Command::EndTurn).unwrap();
     end_free_cities_turn(&mut sim);
@@ -1994,7 +1995,7 @@ fn npc_respects_waiting_even_with_fresh_budgets_and_never_disbands_by_fallback()
     use c6_sim::policy::{NpcPolicy, Policy};
     let mut sim = fixture();
     let plot = center(&sim);
-    let id = add(&mut sim, OWNER, "warrior", plot);
+    let id = add(&mut sim, OWNER, UnitKind::Warrior, plot);
     sim.execute(OWNER, Command::FortifyUnit { unit: id })
         .unwrap();
     activate(&mut sim);
@@ -2018,7 +2019,7 @@ fn npc_respects_waiting_even_with_fresh_budgets_and_never_disbands_by_fallback()
 fn active_trader_and_unit_with_pending_apostle_choice_cannot_be_disbanded() {
     let mut sim = fixture();
     let plot = center(&sim);
-    let id = add(&mut sim, OWNER, "trader", plot);
+    let id = add(&mut sim, OWNER, UnitKind::Trader, plot);
     let origin = sim.game.players.get(OWNER).unwrap().cities[0];
     let destination = sim.game.players.get(PlayerId(1)).unwrap().cities[0];
     sim.game.trade_routes.insert(c6_sim::trade::TradeRoute {
@@ -2076,7 +2077,7 @@ fn last_major_disband_finishes_before_activating_npc() {
         .units
         .iter()
         .copied()
-        .find(|id| game.units.get(*id).unwrap().kind == "settler")
+        .find(|id| game.units.get(*id).unwrap().kind == UnitKind::Settler)
         .unwrap();
     let others = game.players.get(OWNER).unwrap().units.clone();
     for id in others {
@@ -2132,7 +2133,7 @@ fn alert_checks_hostile_movement_at_the_owners_next_activation() {
         tile.terrain = Terrain::Grassland;
         tile.feature = None;
     }
-    let observer = add(&mut sim, OWNER, "warrior", home);
+    let observer = add(&mut sim, OWNER, UnitKind::Warrior, home);
     let far = sim
         .game
         .board
@@ -2146,7 +2147,7 @@ fn alert_checks_hostile_movement_at_the_owners_next_activation() {
         .into_iter()
         .find(|p| sim.game.board.distance(home, *p) == Some(2))
         .unwrap();
-    let enemy = add(&mut sim, PlayerId(1), "warrior", far);
+    let enemy = add(&mut sim, PlayerId(1), UnitKind::Warrior, far);
     sim.game.diplomacy.relation_mut(OWNER, PlayerId(1)).at_war = true;
     sim.execute(OWNER, Command::AlertUnit { unit: observer })
         .unwrap();
@@ -2176,8 +2177,8 @@ fn alert_checks_hostile_movement_at_the_owners_next_activation() {
 fn moving_a_carrier_transports_sleeping_aircraft_without_flying_or_waking_it() {
     let mut sim = fixture();
     let home = center(&sim);
-    let carrier = add(&mut sim, OWNER, "aircraft_carrier", home);
-    let fighter = add(&mut sim, OWNER, "fighter", home);
+    let carrier = add(&mut sim, OWNER, UnitKind::AircraftCarrier, home);
+    let fighter = add(&mut sim, OWNER, UnitKind::Fighter, home);
     sim.game.systems.air.aircraft.insert(
         fighter,
         c6_sim::air::Aircraft {
@@ -2230,7 +2231,7 @@ fn explicit_worker_and_tactical_repairs_resume_attention_without_breaking_rest()
             .unwrap()
             .resources
             .insert(ResourceKind::Iron, 1000);
-        let id = add(&mut sim, OWNER, "legion", plot);
+        let id = add(&mut sim, OWNER, UnitKind::Legion, plot);
         let unit = sim.game.units.get_mut(id).unwrap();
         unit.hp = 30;
         unit.charges = 1;
@@ -2304,7 +2305,7 @@ fn explicit_worker_and_tactical_repairs_resume_attention_without_breaking_rest()
 fn explicit_spy_travel_resumes_attention_without_changing_activity_or_allowances() {
     let mut sim = fixture();
     let home = center(&sim);
-    let spy = add(&mut sim, OWNER, "spy", home);
+    let spy = add(&mut sim, OWNER, UnitKind::Spy, home);
     let target = sim.game.players.get(PlayerId(1)).unwrap().cities[0];
     let target_plot = sim.game.cities.get(target).unwrap().plot;
     let known = sim.game.board.get(target_plot).unwrap().clone();
@@ -2392,10 +2393,14 @@ fn explicit_spy_travel_resumes_attention_without_changing_activity_or_allowances
 
 fn load_carrier(sim: &mut Simulator, count: usize, patrol: bool) -> (UnitId, Vec<UnitId>) {
     let plot = center(sim);
-    let carrier = add(sim, OWNER, "aircraft_carrier", plot);
+    let carrier = add(sim, OWNER, UnitKind::AircraftCarrier, plot);
     let cargo: Vec<_> = (0..count)
         .map(|i| {
-            let kind = if i == 0 { "fighter" } else { "bomber" };
+            let kind = if i == 0 {
+                UnitKind::Fighter
+            } else {
+                UnitKind::Bomber
+            };
             let id = add(sim, OWNER, kind, plot);
             let deployed = patrol && i == 0;
             let destination = sim.game.board.neighbors(plot)[0];
@@ -2423,7 +2428,7 @@ fn disband_empty_partial_and_full_carriers_removes_only_their_cargo_and_replays(
             let (carrier, cargo) = load_carrier(&mut sim, count, patrol);
             let plot = center(&sim);
             // A city slot on the same plot stays available: cargo must not evacuate.
-            let survivor = add(&mut sim, OWNER, "fighter", plot);
+            let survivor = add(&mut sim, OWNER, UnitKind::Fighter, plot);
             let city = sim.game.players.get(OWNER).unwrap().cities[0];
             sim.game.systems.air.aircraft.insert(
                 survivor,
@@ -2637,7 +2642,7 @@ fn assert_foreign_unit_disclosure(sim: &Simulator, id: UnitId) {
     let rival = PlayerId(1);
     foreign.game.active_player = rival;
     let unit = sim.game.units.get(id).unwrap();
-    add(&mut foreign, rival, "warrior", unit.plot);
+    add(&mut foreign, rival, UnitKind::Warrior, unit.plot);
     visibility::refresh_visibility(&foreign.rules, &mut foreign.game);
 
     let view = foreign.player_view().unwrap();
@@ -2655,7 +2660,7 @@ fn move_to_uses_checked_melee_on_its_first_reachable_final_step() {
         (2, false, false),
     ] {
         let (mut sim, line) = move_to_fixture();
-        let unit = add(&mut sim, OWNER, "warrior", line[0]);
+        let unit = add(&mut sim, OWNER, UnitKind::Warrior, line[0]);
         if fractional_start {
             let mover = sim.game.units.get_mut(unit).unwrap();
             mover.movement = MovementPoints::from_quarters(1);
@@ -2672,7 +2677,11 @@ fn move_to_uses_checked_melee_on_its_first_reachable_final_step() {
         }
         let rival = PlayerId(1);
         let destination = line[distance];
-        let defender_kind = if distance == 1 { "warrior" } else { "archer" };
+        let defender_kind = if distance == 1 {
+            UnitKind::Warrior
+        } else {
+            UnitKind::Archer
+        };
         let target = add(&mut sim, rival, defender_kind, destination);
         sim.game.diplomacy.relation_mut(OWNER, rival).at_war = true;
         visibility::refresh_visibility(&sim.rules, &mut sim.game);
@@ -2718,10 +2727,10 @@ fn move_to_uses_checked_melee_on_its_first_reachable_final_step() {
 fn move_to_keeps_its_start_visibility_permission_through_save_and_activation() {
     for visible_at_start in [true, false] {
         let (mut sim, line) = move_to_fixture();
-        let unit = add(&mut sim, OWNER, "warrior", line[0]);
+        let unit = add(&mut sim, OWNER, UnitKind::Warrior, line[0]);
         let rival = PlayerId(1);
         let destination = line[1];
-        let target = add(&mut sim, rival, "warrior", destination);
+        let target = add(&mut sim, rival, UnitKind::Warrior, destination);
         sim.game.diplomacy.relation_mut(OWNER, rival).at_war = true;
         sim.game.units.get_mut(unit).unwrap().movement = MovementPoints::ZERO;
         visibility::refresh_visibility(&sim.rules, &mut sim.game);
@@ -2768,10 +2777,10 @@ fn move_to_keeps_its_start_visibility_permission_through_save_and_activation() {
 #[test]
 fn move_to_stops_when_travel_reveals_a_hostile_destination() {
     let (mut sim, line) = move_to_fixture();
-    let unit = add(&mut sim, OWNER, "horseman", line[0]);
+    let unit = add(&mut sim, OWNER, UnitKind::Horseman, line[0]);
     let rival = PlayerId(1);
     let destination = line[3];
-    let target = add(&mut sim, rival, "archer", destination);
+    let target = add(&mut sim, rival, UnitKind::Archer, destination);
     sim.game.diplomacy.relation_mut(OWNER, rival).at_war = true;
     visibility::refresh_visibility(&sim.rules, &mut sim.game);
     assert!(!sim.player_view().unwrap().is_visible(destination));
@@ -2794,9 +2803,9 @@ fn move_to_does_not_fight_a_blocker_or_start_war() {
         (true, true, false),
     ] {
         let (mut sim, line) = move_to_fixture();
-        let unit = add(&mut sim, OWNER, "warrior", line[0]);
+        let unit = add(&mut sim, OWNER, UnitKind::Warrior, line[0]);
         let rival = PlayerId(1);
-        let target = add(&mut sim, rival, "warrior", line[1]);
+        let target = add(&mut sim, rival, UnitKind::Warrior, line[1]);
         let destination = line[if final_plot { 1 } else { 2 }];
         sim.game.diplomacy.relation_mut(OWNER, rival).at_war = at_war;
         if !attack_available {
@@ -2837,11 +2846,11 @@ fn move_to_does_not_fight_a_blocker_or_start_war() {
 fn move_to_escort_plans_with_its_members_and_attacks_with_its_issuer() {
     for military_issued in [false, true] {
         let (mut sim, line) = move_to_fixture();
-        let military = add(&mut sim, OWNER, "warrior", line[0]);
-        let civilian = add(&mut sim, OWNER, "builder", line[0]);
+        let military = add(&mut sim, OWNER, UnitKind::Warrior, line[0]);
+        let civilian = add(&mut sim, OWNER, UnitKind::Builder, line[0]);
         let rival = PlayerId(1);
         let destination = line[2];
-        let target = add(&mut sim, rival, "archer", destination);
+        let target = add(&mut sim, rival, UnitKind::Archer, destination);
         sim.game.diplomacy.relation_mut(OWNER, rival).at_war = true;
         visibility::refresh_visibility(&sim.rules, &mut sim.game);
         sim.execute(
@@ -2877,11 +2886,11 @@ fn move_to_escort_plans_with_its_members_and_attacks_with_its_issuer() {
 fn attack_enabled_move_to_uses_the_plot_order_for_an_exposed_great_person() {
     use c6_sim::culture::{Person, PersonLocation};
 
-    for other_kind in ["medic", "builder"] {
+    for other_kind in [UnitKind::Medic, UnitKind::Builder] {
         let (mut sim, line) = move_to_fixture();
         let rival = PlayerId(1);
         let [origin, destination, ..] = line;
-        let unit = add(&mut sim, OWNER, "warrior", origin);
+        let unit = add(&mut sim, OWNER, UnitKind::Warrior, origin);
         sim.game.systems.culture.people.push(Person {
             definition: c6_sim::culture::PersonDefId::Timur,
             owner: rival,
@@ -2933,8 +2942,8 @@ fn move_to_prioritizes_the_defensive_site_over_its_unit() {
             .into_iter()
             .find(|&plot| sim.game.board.get(plot).unwrap().owner.is_none())
             .unwrap();
-        let unit = add(&mut sim, OWNER, "warrior", origin);
-        let guard = add(&mut sim, PlayerId(1), "warrior", plot);
+        let unit = add(&mut sim, OWNER, UnitKind::Warrior, origin);
+        let guard = add(&mut sim, PlayerId(1), UnitKind::Warrior, plot);
         fortified_sites::activate(&mut sim, OWNER);
         let mut manual = Simulator {
             rules: sim.rules.clone(),
@@ -2965,12 +2974,12 @@ fn move_to_prioritizes_the_defensive_site_over_its_unit() {
 #[test]
 fn move_to_uses_raw_defender_strength_and_breaks_ties_by_plot_entry() {
     let (mut sim, line) = move_to_fixture();
-    let attacker = add(&mut sim, OWNER, "warrior", line[0]);
+    let attacker = add(&mut sim, OWNER, UnitKind::Warrior, line[0]);
     let rival = PlayerId(1);
     let destination = line[1];
-    let weaker = add(&mut sim, rival, "warrior", destination);
-    let second_strong = add(&mut sim, rival, "swordsman", line[2]);
-    let first_strong = add(&mut sim, rival, "swordsman", destination);
+    let weaker = add(&mut sim, rival, UnitKind::Warrior, destination);
+    let second_strong = add(&mut sim, rival, UnitKind::Swordsman, line[2]);
+    let first_strong = add(&mut sim, rival, UnitKind::Swordsman, destination);
     c6_sim::tactics::move_escort(
         &sim.rules,
         &mut sim.game,
@@ -3003,7 +3012,7 @@ fn move_to_uses_raw_defender_strength_and_breaks_ties_by_plot_entry() {
 #[test]
 fn move_to_follows_the_policy_destination_across_activations_and_snapshot_replay() {
     let (mut sim, line) = move_to_fixture();
-    let unit = add(&mut sim, OWNER, "warrior", line[0]);
+    let unit = add(&mut sim, OWNER, UnitKind::Warrior, line[0]);
     let destination = line[6];
     c6_sim::visibility::refresh_visibility(&sim.rules, &mut sim.game);
     let view = sim.player_view().unwrap();
@@ -3084,7 +3093,7 @@ fn move_to_keeps_sorted_suggestions_and_route_ties_on_a_narrow_wrapped_map() {
         player.known_cliff_edges.clear();
     }
     let mut sim = Simulator { rules, game };
-    let unit = add(&mut sim, OWNER, "warrior", PlotId(0));
+    let unit = add(&mut sim, OWNER, UnitKind::Warrior, PlotId(0));
     let view = sim.player_view().unwrap();
     assert_eq!(view.move_to_suggestions(unit), [1, 2, 3, 4, 5].map(PlotId));
     assert_eq!(
@@ -3134,9 +3143,9 @@ fn equal_move_to_routes(watch_destination: bool) -> (Simulator, UnitId, [PlotId;
             .known_plots
             .insert(plot, board.get(plot).unwrap().clone());
     }
-    let unit = add(&mut sim, OWNER, "warrior", origin);
+    let unit = add(&mut sim, OWNER, UnitKind::Warrior, origin);
     if watch_destination {
-        add(&mut sim, OWNER, "builder", destination);
+        add(&mut sim, OWNER, UnitKind::Builder, destination);
     }
     visibility::refresh_visibility(&sim.rules, &mut sim.game);
     (sim, unit, [stem, northwest, west, destination])
@@ -3230,7 +3239,7 @@ fn move_to_renews_movement_without_reading_a_hidden_terrain_modifier() {
 #[test]
 fn move_to_can_queue_at_zero_movement_and_wake_or_move_can_override_it() {
     let (mut sim, line) = move_to_fixture();
-    let unit = add(&mut sim, OWNER, "warrior", line[0]);
+    let unit = add(&mut sim, OWNER, UnitKind::Warrior, line[0]);
     c6_sim::visibility::refresh_visibility(&sim.rules, &mut sim.game);
     let command = Command::MoveTo {
         unit,
@@ -3272,7 +3281,7 @@ fn move_to_can_queue_at_zero_movement_and_wake_or_move_can_override_it() {
 #[test]
 fn move_to_uses_weighted_terrain_and_stops_when_a_remembered_route_is_disconnected() {
     let (mut sim, line) = move_to_fixture();
-    let unit = add(&mut sim, OWNER, "warrior", line[0]);
+    let unit = add(&mut sim, OWNER, UnitKind::Warrior, line[0]);
     let tile = sim.game.board.get_mut(line[1]).unwrap();
     tile.hills = true;
     tile.feature = Some(c6_sim::model::Feature::Woods);
@@ -3327,7 +3336,7 @@ fn move_to_follows_naval_routes_and_preserves_embarkation_transitions() {
             .known_plots
             .insert(plot, tile.clone());
     }
-    let galley = add(&mut naval, OWNER, "galley", line[0]);
+    let galley = add(&mut naval, OWNER, UnitKind::Galley, line[0]);
     c6_sim::visibility::refresh_visibility(&naval.rules, &mut naval.game);
     let destination = line[4];
     naval
@@ -3347,7 +3356,7 @@ fn move_to_follows_naval_routes_and_preserves_embarkation_transitions() {
     assert!(ship.needs_orders());
 
     let (mut land, line) = move_to_fixture();
-    let warrior = add(&mut land, OWNER, "warrior", line[0]);
+    let warrior = add(&mut land, OWNER, UnitKind::Warrior, line[0]);
     for coast in [line[1], line[2]] {
         land.game.board.get_mut(coast).unwrap().terrain = Terrain::Coast;
     }
@@ -3401,7 +3410,7 @@ fn move_to_follows_naval_routes_and_preserves_embarkation_transitions() {
 #[test]
 fn move_to_takes_a_known_tunnel_and_settles_the_ordinary_step_cost() {
     let (mut sim, line) = move_to_fixture();
-    let unit = add(&mut sim, OWNER, "warrior", line[0]);
+    let unit = add(&mut sim, OWNER, UnitKind::Warrior, line[0]);
     for (i, plot) in line.iter().copied().enumerate().take(5).skip(1) {
         let tile = sim.game.board.get_mut(plot).unwrap();
         tile.terrain = Terrain::Mountain;
@@ -3460,8 +3469,8 @@ fn exploration_corridor(corridor: Terrain, wall: Terrain) -> (Simulator, [PlotId
 #[test]
 fn automate_exploration_persists_for_land_and_naval_units_until_the_map_is_charted() {
     for (kind, terrain, wall, steps) in [
-        ("warrior", Terrain::Grassland, Terrain::Mountain, 2),
-        ("galley", Terrain::Coast, Terrain::Grassland, 3),
+        (UnitKind::Warrior, Terrain::Grassland, Terrain::Mountain, 2),
+        (UnitKind::Galley, Terrain::Coast, Terrain::Grassland, 3),
     ] {
         let (mut sim, line) = exploration_corridor(terrain, wall);
         let unit = add(&mut sim, OWNER, kind, line[0]);
@@ -3518,7 +3527,7 @@ fn automate_exploration_persists_for_land_and_naval_units_until_the_map_is_chart
 #[test]
 fn automate_exploration_queues_and_can_be_replaced_or_woken() {
     let (mut sim, line) = exploration_corridor(Terrain::Grassland, Terrain::Mountain);
-    let unit = add(&mut sim, OWNER, "warrior", line[0]);
+    let unit = add(&mut sim, OWNER, UnitKind::Warrior, line[0]);
     c6_sim::visibility::refresh_visibility(&sim.rules, &mut sim.game);
     sim.game.units.get_mut(unit).unwrap().movement = MovementPoints::ZERO;
     sim.execute(OWNER, Command::AutomateExploration { unit })
@@ -3552,8 +3561,8 @@ fn automate_exploration_queues_and_can_be_replaced_or_woken() {
 #[test]
 fn automate_exploration_stops_after_dedicated_sight_reveals_a_concealed_naval_unit() {
     let (mut sim, line) = exploration_corridor(Terrain::Coast, Terrain::Grassland);
-    let unit = add(&mut sim, OWNER, "galley", line[0]);
-    let enemy = add(&mut sim, PlayerId(1), "privateer", line[3]);
+    let unit = add(&mut sim, OWNER, UnitKind::Galley, line[0]);
+    let enemy = add(&mut sim, PlayerId(1), UnitKind::Privateer, line[3]);
     sim.game.diplomacy.relation_mut(OWNER, PlayerId(1)).at_war = true;
     c6_sim::visibility::refresh_visibility(&sim.rules, &mut sim.game);
     assert!(!c6_sim::visibility::unit_visible(
@@ -3583,7 +3592,7 @@ fn automate_exploration_stops_after_dedicated_sight_reveals_a_concealed_naval_un
 #[test]
 fn automate_exploration_ignores_shared_sight_for_the_local_danger_stop() {
     let (mut sim, line) = exploration_corridor(Terrain::Grassland, Terrain::Mountain);
-    let unit = add(&mut sim, OWNER, "warrior", line[0]);
+    let unit = add(&mut sim, OWNER, UnitKind::Warrior, line[0]);
     let city = center(&sim);
     let enemy_plot = sim
         .game
@@ -3599,7 +3608,7 @@ fn automate_exploration_ignores_shared_sight_for_the_local_danger_stop() {
         })
         .unwrap();
     sim.game.board.get_mut(enemy_plot).unwrap().terrain = Terrain::Grassland;
-    let enemy = add(&mut sim, PlayerId(1), "warrior", enemy_plot);
+    let enemy = add(&mut sim, PlayerId(1), UnitKind::Warrior, enemy_plot);
     sim.game.diplomacy.relation_mut(OWNER, PlayerId(1)).at_war = true;
     c6_sim::visibility::refresh_visibility(&sim.rules, &mut sim.game);
     assert!(c6_sim::visibility::unit_visible(
@@ -3619,7 +3628,7 @@ fn automate_exploration_ignores_shared_sight_for_the_local_danger_stop() {
 #[test]
 fn automate_exploration_commits_a_hidden_stop_before_civilian_capture() {
     let (mut clear, line) = exploration_corridor(Terrain::Grassland, Terrain::Mountain);
-    let unit = add(&mut clear, OWNER, "warrior", line[0]);
+    let unit = add(&mut clear, OWNER, UnitKind::Warrior, line[0]);
     for (index, plot) in line[1..5].iter().copied().enumerate() {
         let tile = clear.game.board.get_mut(plot).unwrap();
         tile.terrain = Terrain::Mountain;
@@ -3643,7 +3652,7 @@ fn automate_exploration_commits_a_hidden_stop_before_civilian_capture() {
         rules: clear.rules.clone(),
         game: clear.game.clone(),
     };
-    let civilian = add(&mut blocked, PlayerId(1), "builder", line[5]);
+    let civilian = add(&mut blocked, PlayerId(1), UnitKind::Builder, line[5]);
     let clear_view = clear.player_view().unwrap();
     let blocked_view = blocked.player_view().unwrap();
     assert_eq!(
@@ -3686,7 +3695,7 @@ fn move_to_is_advertised_and_executes_with_a_stock_city_disposition_pending() {
     };
 
     let (mut sim, line) = move_to_fixture();
-    let unit = add(&mut sim, OWNER, "warrior", line[0]);
+    let unit = add(&mut sim, OWNER, UnitKind::Warrior, line[0]);
     let city = sim.game.players.get(OWNER).unwrap().cities[0];
     sim.game.systems.pending_captures.insert(
         city,
@@ -3741,7 +3750,7 @@ fn automate_exploration_waits_for_authored_but_not_stock_city_dispositions() {
 
     {
         let (mut sim, line) = exploration_corridor(Terrain::Grassland, Terrain::Mountain);
-        let unit = add(&mut sim, OWNER, "warrior", line[0]);
+        let unit = add(&mut sim, OWNER, UnitKind::Warrior, line[0]);
         visibility::refresh_visibility(&sim.rules, &mut sim.game);
         sim.game.units.get_mut(unit).unwrap().movement = MovementPoints::ZERO;
         sim.execute(OWNER, Command::AutomateExploration { unit })
@@ -3791,7 +3800,7 @@ fn automate_exploration_leaves_visible_and_newly_spotted_tribal_villages_for_man
         let village = line[village_index];
         sim.game.board.get_mut(village).unwrap().resource = None;
         c6_sim::npc::place_village(&mut sim.game, village).unwrap();
-        let unit = add(&mut sim, OWNER, "warrior", line[0]);
+        let unit = add(&mut sim, OWNER, UnitKind::Warrior, line[0]);
         c6_sim::visibility::refresh_visibility(&sim.rules, &mut sim.game);
         assert_eq!(
             sim.player_view().unwrap().visible_tribal_village(village),
@@ -3837,10 +3846,10 @@ fn automate_exploration_discloses_a_blind_tribal_village_attempt_without_claimin
     let (mut sim, line) = exploration_corridor(Terrain::Grassland, Terrain::Mountain);
     Arc::make_mut(&mut sim.rules)
         .units
-        .get_mut("warrior")
+        .get_mut(UnitKind::Warrior)
         .unwrap()
         .sight = 0;
-    let unit = add(&mut sim, OWNER, "warrior", line[0]);
+    let unit = add(&mut sim, OWNER, UnitKind::Warrior, line[0]);
     let village = line[1];
     let player = sim.game.players.get_mut(OWNER).unwrap();
     player.known_plots.remove(&village);
@@ -3889,7 +3898,7 @@ fn automate_exploration_discloses_a_blind_tribal_village_attempt_without_claimin
 #[test]
 fn move_to_stops_on_zone_of_control_before_the_next_queued_edge() {
     let (mut full, line) = move_to_fixture();
-    let unit = add(&mut full, OWNER, "warrior", line[0]);
+    let unit = add(&mut full, OWNER, UnitKind::Warrior, line[0]);
     let danger = full
         .game
         .board
@@ -3897,7 +3906,7 @@ fn move_to_stops_on_zone_of_control_before_the_next_queued_edge() {
         .into_iter()
         .find(|&plot| !line.contains(&plot) && full.game.board.get(plot).unwrap().city.is_none())
         .unwrap();
-    add(&mut full, PlayerId(1), "warrior", danger);
+    add(&mut full, PlayerId(1), UnitKind::Warrior, danger);
     full.game.diplomacy.relation_mut(OWNER, PlayerId(1)).at_war = true;
     for &plot in &line[..=2] {
         full.game.board.get_mut(plot).unwrap().road = c6_sim::RouteTier::Railroad;

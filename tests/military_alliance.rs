@@ -1,5 +1,6 @@
 use crate::owner_activation::next_activation;
 use c6_sim::research::{membership::CivicId, membership::TechnologyId};
+use c6_sim::model::UnitKind;
 use c6_sim::{
     diplomacy::{self, AllianceKind, CasusBelli, Command, Terms},
     engine::{Command as Action, Simulator},
@@ -110,7 +111,7 @@ fn fixture() -> Simulator {
     Simulator::new(rules, game).unwrap()
 }
 
-fn assert_settled_production(sim: &Simulator, city: CityId, unit: &str, percent: i32) {
+fn assert_settled_production(sim: &Simulator, city: CityId, unit: UnitKind, percent: i32) {
     let mut sim = Simulator::new(Arc::clone(&sim.rules), sim.game.clone()).unwrap();
     sim.execute(
         ACTOR,
@@ -180,7 +181,7 @@ fn military_alliance_production_follows_either_partners_diplomatic_war() {
 
     declare(&sim.rules, &mut sim.game, ALLY, ENEMY);
     assert!(!query::at_war(&sim.game, ACTOR, ENEMY));
-    assert_settled_production(&sim, city, "warrior", 0);
+    assert_settled_production(&sim, city, UnitKind::Warrior, 0);
     sim.game
         .systems
         .diplomacy
@@ -188,8 +189,8 @@ fn military_alliance_production_follows_either_partners_diplomatic_war() {
         .get_mut(&Diplomacy::key(ACTOR, ALLY))
         .unwrap()
         .experience = 8000;
-    assert_settled_production(&sim, city, "warrior", 15);
-    assert_settled_production(&sim, city, "builder", 0);
+    assert_settled_production(&sim, city, UnitKind::Warrior, 15);
+    assert_settled_production(&sim, city, UnitKind::Builder, 0);
 
     sim.game.turn += 10;
     accept_deal(
@@ -202,11 +203,11 @@ fn military_alliance_production_follows_either_partners_diplomatic_war() {
             ..Terms::default()
         },
     );
-    assert_settled_production(&sim, city, "warrior", 0);
+    assert_settled_production(&sim, city, UnitKind::Warrior, 0);
 
     declare(&sim.rules, &mut sim.game, ACTOR, CITY_STATE);
     assert!(!query::at_war(&sim.game, ALLY, CITY_STATE));
-    assert_settled_production(&sim, city, "warrior", 15);
+    assert_settled_production(&sim, city, UnitKind::Warrior, 15);
     let city_state = sim.game.players.get_mut(CITY_STATE).unwrap();
     city_state.alive = false;
     assert!(!diplomacy::allied_common_war(&sim.game, ACTOR));

@@ -9,6 +9,7 @@ pub(crate) mod defeat;
 mod harvest;
 pub(crate) mod workers;
 pub(crate) use crate::lifecycle::remove_unit;
+use crate::model::UnitKind;
 #[allow(
     unused_imports,
     reason = "the City Assault planner will consume the forecast"
@@ -171,7 +172,7 @@ mod publication_tests {
     };
 
     #[test]
-    fn managed_unit_identities_survive_snapshot_and_publish_founding() {
+    fn stock_unit_kinds_survive_snapshot_and_publish_founding() {
         let rules = Arc::new(stock_ruleset());
         let game = new_game(&rules, GameConfig::default()).unwrap();
         let mut managed = Simulator::new(Arc::clone(&rules), game).unwrap();
@@ -193,7 +194,7 @@ mod publication_tests {
         );
         let settler = view
             .owned_units()
-            .find(|(_, unit)| unit.kind.as_str() == "settler")
+            .find(|(_, unit)| unit.kind == UnitKind::Settler)
             .unwrap()
             .0;
         let command = Command::FoundCity {
@@ -228,6 +229,10 @@ mod publication_tests {
 
         let mut invalid: serde_json::Value = serde_json::from_str(&snapshot).unwrap();
         invalid["game"]["units"]["slots"][0]["kind"] = "missing_unit_type".into();
+        assert!(
+            matches!(Simulator::from_snapshot_json(Arc::clone(&rules), &invalid.to_string()), Err(Error::Snapshot(reason)) if reason.contains("unknown unit missing_unit_type"))
+        );
+        invalid["game"]["units"]["slots"][0]["kind"] = "great_scientist".into();
         assert!(
             matches!(Simulator::from_snapshot_json(rules, &invalid.to_string()), Err(Error::Snapshot(reason)) if reason == "invalid unit owner, plot or kind")
         );
@@ -466,7 +471,7 @@ mod publication_tests {
             civic: Some(CivicId::CodeOfLaws),
             ..Default::default()
         };
-        let scout = rules.units.get_mut("scout").unwrap();
+        let scout = rules.units.get_mut(UnitKind::Scout).unwrap();
         scout.requirements = requirements.clone();
         scout.obsolete_technology = Some(TechnologyId::Writing);
         rules
@@ -551,7 +556,7 @@ mod publication_tests {
         execute(&mut session, &mut standalone, founding).unwrap();
         let city = session.game().players.get(actor).unwrap().capital.unwrap();
         let production = |production| Command::SetProduction { city, production };
-        let scout = production(crate::model::Production::Unit("scout".into()));
+        let scout = production(crate::model::Production::Unit(UnitKind::Scout.into()));
         let monument = production(crate::model::Production::Building(BuildingKind::Monument));
         let project = production(crate::model::Production::Project(
             crate::model::ProjectKind::HarborShipping,
@@ -566,7 +571,7 @@ mod publication_tests {
         execute(
             &mut session,
             &mut standalone,
-            production(crate::model::Production::Unit("warrior".into())),
+            production(crate::model::Production::Unit(UnitKind::Warrior.into())),
         )
         .unwrap();
         // Complete the civic requirement a turn before Pottery to check both gates.
@@ -674,7 +679,6 @@ impl Simulator {
         crate::city_economy::initialize_workforces(&rules, &mut game);
         crate::research::initialize_graphs(&rules, &mut game);
         crate::research::restore_legacy_queues(&rules, &mut game);
-        game.bind_unit_types(&rules);
         crate::environment::initialize_river_flood_history(&mut game);
         crate::culture::initialize_tourists(&mut game);
         crate::culture::initialize_stock_archaeology(&rules, &mut game);
@@ -758,13 +762,12 @@ impl Simulator {
     pub fn decision_session(&mut self) -> DecisionSession<'_> {
         let force_full = std::env::var_os("C6_FULL_PUBLICATION").is_some_and(|value| value == "1");
         let research = Compiled::new(&self.rules, &self.game);
-        let unit_names = self.game.bind_unit_types(&self.rules);
         let boost_catalog = crate::research_boosts::IndexedTriggers::new(&self.rules);
         let resource_reveals =
             crate::rules::compiled_resources::ResourceRevealRequirements::new(&self.rules);
         DecisionSession {
             rules: &self.rules,
-            compiled_rules: DecisionRules::new(&self.rules, unit_names),
+            compiled_rules: DecisionRules::new(&self.rules),
             game: &mut self.game,
             publication: events::PublicationState::managed(!force_full)
                 .with_boost_catalog(boost_catalog)
@@ -999,7 +1002,7 @@ fn resolve_city_production(
     let placement = if let Production::Unit(key) = &item {
         // Direct completion can encounter a ready order after a museum changes.
         // Check that the simulator can record a home before spending its investment.
-        if key.as_str() == "archaeologist"
+        if key.kind == UnitKind::Archaeologist
             && let Err(reason) = crate::culture::archaeologist_home_capacity(game, city)
         {
             trace.push(format!("City {} production blocked: {reason}", city.0));
@@ -1008,20 +1011,20 @@ fn resolve_city_production(
         // Training checks run when work arrives. A ready front still tries to deploy.
         let aircraft = rules
             .units
-            .get(key.as_str())
+            .get(key.kind)
             .is_some_and(|unit| unit.domain == crate::rules::Domain::Air);
         if aircraft {
             Some(actions::CompletionPlacement::Unit {
                 deployment: actions::UnitCompletionDeployment::StockAircraft(
-                    crate::air::stock_training_site(rules, game, city, key.as_str()),
+                    crate::air::stock_training_site(rules, game, city, key.kind),
                 ),
                 defer_citizens,
             })
         } else {
             let deployment =
-                crate::query::construction::truth_unit_recruitment(rules, game, city, key.as_str());
+                crate::query::construction::truth_unit_recruitment(rules, game, city, key.kind);
             let stock_surface =
-                crate::query::construction::uses_stock_surface_recruitment(rules, key.as_str());
+                crate::query::construction::uses_stock_surface_recruitment(rules, key.kind);
             if deployment.is_none() && !stock_surface && !aircraft {
                 return ProductionResolution::DeploymentBlocked;
             }
@@ -1045,7 +1048,7 @@ fn resolve_city_production(
     if let Some(placement) = placement {
         let janissary = matches!(
             &item,
-            Production::Unit(order) if crate::production::is_stock_janissary(rules, order.as_str())
+            Production::Unit(order) if crate::production::is_stock_janissary(rules, order.kind)
         );
         actions::complete_production(
             rules,
@@ -1160,7 +1163,7 @@ pub(crate) fn create_unit(
     rules: &Ruleset,
     game: &mut Game,
     actor: PlayerId,
-    key: &str,
+    key: UnitKind,
     plot: PlotId,
 ) -> UnitId {
     actions::spawn_unit(rules, game, actor, key, plot)
@@ -1281,7 +1284,7 @@ pub(crate) fn create_unit_in_city(
     rules: &Ruleset,
     game: &mut Game,
     actor: PlayerId,
-    key: &str,
+    key: UnitKind,
     plot: PlotId,
     city: CityId,
 ) -> UnitId {
@@ -1300,7 +1303,7 @@ pub(crate) fn create_unit_in_city_with_origin(
     rules: &Ruleset,
     game: &mut Game,
     actor: PlayerId,
-    key: &str,
+    key: UnitKind,
     plot: PlotId,
     city: CityId,
     source: UnitAcquisitionSource,
@@ -1315,7 +1318,7 @@ pub(crate) fn create_district_granted_unit_in_city(
     rules: &Ruleset,
     game: &mut Game,
     actor: PlayerId,
-    key: &str,
+    key: UnitKind,
     plot: PlotId,
     city: CityId,
 ) -> UnitId {

@@ -82,7 +82,7 @@ pub fn recipient(
         .filter_map(|(id, v)| {
             if v.hp <= 0
                 || !partners.contains(&v.owner)
-                || rules.units.get(v.kind.as_str()).is_none_or(|d| {
+                || rules.units.get(v.kind).is_none_or(|d| {
                     matches!(
                         d.class,
                         UnitClass::Civilian | UnitClass::Religious | UnitClass::Support

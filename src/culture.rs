@@ -1097,10 +1097,10 @@ fn consume_unit(rules: &Ruleset, game: &mut Game, id: UnitId) {
     }
 }
 
-pub fn unit_available(game: &Game, city: CityId, kind: &str) -> bool {
+pub fn unit_available(game: &Game, city: CityId, kind: UnitKind) -> bool {
     match kind {
-        "naturalist" => false,
-        "archaeologist" => archaeologist_available(game, city),
+        UnitKind::Naturalist => false,
+        UnitKind::Archaeologist => archaeologist_available(game, city),
         _ => true,
     }
 }

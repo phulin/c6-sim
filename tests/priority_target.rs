@@ -1,3 +1,4 @@
+use c6_sim::model::UnitKind;
 use c6_sim::model::DistrictKind;
 use c6_sim::model::ImprovementKind;
 use c6_sim::{
@@ -23,10 +24,10 @@ use std::sync::Arc;
 const ACTOR: PlayerId = PlayerId(0);
 const ENEMY: PlayerId = PlayerId(1);
 
-fn add_unit(game: &mut Game, owner: PlayerId, kind: &str, plot: PlotId) -> UnitId {
+fn add_unit(game: &mut Game, owner: PlayerId, kind: UnitKind, plot: PlotId) -> UnitId {
     let id = game.units.insert(Unit {
         owner,
-        kind: kind.into(),
+        kind,
         plot,
         hp: 100,
         movement: MovementPoints::from_whole(2),
@@ -67,7 +68,7 @@ fn fixture() -> (Simulator, UnitId, PlotId) {
     }
     let origin = game.board.id_at(Hex { q: 3, r: 3 }).unwrap();
     let target = game.board.id_at(Hex { q: 4, r: 3 }).unwrap();
-    let attacker = add_unit(game, ACTOR, "spec_ops", origin);
+    let attacker = add_unit(game, ACTOR, UnitKind::SpecOps, origin);
     game.diplomacy.relation_mut(ACTOR, ENEMY).at_war = true;
     (sim, attacker, target)
 }
@@ -97,8 +98,8 @@ fn make_airstrip(game: &mut Game, plot: PlotId, owner: PlayerId) -> Base {
 #[test]
 fn priority_target_does_not_retry_after_selecting_an_embarked_combat_unit() {
     let (mut sim, unit, plot) = fixture();
-    let guard = add_unit(&mut sim.game, ENEMY, "infantry", plot);
-    let support = add_unit(&mut sim.game, ENEMY, "battering_ram", plot);
+    let guard = add_unit(&mut sim.game, ENEMY, UnitKind::Infantry, plot);
+    let support = add_unit(&mut sim.game, ENEMY, UnitKind::BatteringRam, plot);
     sim.game.board.get_mut(plot).unwrap().terrain = Terrain::Coast;
     for id in [guard, support] {
         sim.game.units.get_mut(id).unwrap().embarked = true;
@@ -120,7 +121,7 @@ fn priority_target_does_not_retry_after_selecting_an_embarked_combat_unit() {
 #[test]
 fn priority_target_checks_current_district_defensibility() {
     let (mut sim, unit, plot) = fixture();
-    let support = add_unit(&mut sim.game, ENEMY, "medic", plot);
+    let support = add_unit(&mut sim.game, ENEMY, UnitKind::Medic, plot);
     sim.game.units.get_mut(support).unwrap().hp = 65;
     let city_plot = sim.game.board.id_at(Hex { q: 5, r: 3 }).unwrap();
     let city = sim.game.cities.insert(City {
@@ -172,9 +173,9 @@ fn priority_target_checks_current_district_defensibility() {
 fn priority_target_requires_line_of_sight_and_an_unstacked_attacker() {
     let (mut sim, unit, near) = fixture();
     let far = sim.game.board.id_at(Hex { q: 5, r: 3 }).unwrap();
-    add_unit(&mut sim.game, ENEMY, "medic", far);
+    add_unit(&mut sim.game, ENEMY, UnitKind::Medic, far);
     let observer = sim.game.board.id_at(Hex { q: 4, r: 4 }).unwrap();
-    add_unit(&mut sim.game, ACTOR, "scout", observer);
+    add_unit(&mut sim.game, ACTOR, UnitKind::Scout, observer);
     let command = Command::PriorityTarget { unit, plot: far };
 
     refresh_visibility(&sim.rules, &mut sim.game);
@@ -191,7 +192,7 @@ fn priority_target_requires_line_of_sight_and_an_unstacked_attacker() {
     blocker.feature = None;
     blocker.hills = false;
     let origin = sim.game.units.get(unit).unwrap().plot;
-    add_unit(&mut sim.game, ACTOR, "ranger", origin);
+    add_unit(&mut sim.game, ACTOR, UnitKind::Ranger, origin);
     refresh_visibility(&sim.rules, &mut sim.game);
     assert_advertised(&sim, &command, false);
     assert!(sim.validate(ACTOR, &command).is_err());
@@ -202,8 +203,8 @@ fn priority_target_finishes_the_attacker_independently_of_the_escort() {
     for attacks in [1, 2] {
         let (mut sim, unit, plot) = fixture();
         let origin = sim.game.units.get(unit).unwrap().plot;
-        let escort = add_unit(&mut sim.game, ACTOR, "builder", origin);
-        add_unit(&mut sim.game, ENEMY, "medic", plot);
+        let escort = add_unit(&mut sim.game, ACTOR, UnitKind::Builder, origin);
+        add_unit(&mut sim.game, ENEMY, UnitKind::Medic, plot);
         refresh_visibility(&sim.rules, &mut sim.game);
         sim.execute(
             ACTOR,
@@ -236,20 +237,20 @@ fn priority_target_finishes_the_attacker_independently_of_the_escort() {
 
 #[test]
 fn aircraft_priority_target_bypasses_surface_guard_and_air_reactions() {
-    for kind in ["fighter", "bomber"] {
+    for kind in [UnitKind::Fighter, UnitKind::Bomber] {
         let (mut sim, spec_ops, plot) = fixture();
         let origin = sim.game.units.get(spec_ops).unwrap().plot;
         let base = make_airstrip(&mut sim.game, origin, ACTOR);
         let aircraft = add_unit(&mut sim.game, ACTOR, kind, origin);
-        add_unit(&mut sim.game, ACTOR, "biplane", origin);
-        let guard = add_unit(&mut sim.game, ENEMY, "infantry", plot);
-        let target = add_unit(&mut sim.game, ENEMY, "anti_air_gun", plot);
-        let later = add_unit(&mut sim.game, ENEMY, "medic", plot);
+        add_unit(&mut sim.game, ACTOR, UnitKind::Biplane, origin);
+        let guard = add_unit(&mut sim.game, ENEMY, UnitKind::Infantry, plot);
+        let target = add_unit(&mut sim.game, ENEMY, UnitKind::AntiAirGun, plot);
+        let later = add_unit(&mut sim.game, ENEMY, UnitKind::Medic, plot);
         let aa_plot = sim.game.board.id_at(Hex { q: 4, r: 4 }).unwrap();
-        let aa = add_unit(&mut sim.game, ENEMY, "mobile_sam", aa_plot);
+        let aa = add_unit(&mut sim.game, ENEMY, UnitKind::MobileSam, aa_plot);
         let enemy_home = sim.game.board.id_at(Hex { q: 7, r: 3 }).unwrap();
         make_airstrip(&mut sim.game, enemy_home, ENEMY);
-        let interceptor = add_unit(&mut sim.game, ENEMY, "fighter", enemy_home);
+        let interceptor = add_unit(&mut sim.game, ENEMY, UnitKind::Fighter, enemy_home);
         air::reconcile(&sim.rules, &mut sim.game);
         reenter(&mut sim, interceptor, aa_plot, plot);
         sim.game
@@ -318,14 +319,14 @@ fn aircraft_priority_target_uses_current_deployment_and_readiness() {
     let (mut sim, spec_ops, _) = fixture();
     let origin = sim.game.units.get(spec_ops).unwrap().plot;
     let base = make_airstrip(&mut sim.game, origin, ACTOR);
-    let fighter = add_unit(&mut sim.game, ACTOR, "fighter", origin);
+    let fighter = add_unit(&mut sim.game, ACTOR, UnitKind::Fighter, origin);
     let station = sim.game.board.id_at(Hex { q: 7, r: 3 }).unwrap();
     let within_base_range = sim.game.board.id_at(Hex { q: 1, r: 3 }).unwrap();
     let within_patrol_range = sim.game.board.id_at(Hex { q: 11, r: 3 }).unwrap();
-    add_unit(&mut sim.game, ACTOR, "scout", station);
-    add_unit(&mut sim.game, ACTOR, "scout", within_patrol_range);
-    let near = add_unit(&mut sim.game, ENEMY, "medic", within_base_range);
-    let far = add_unit(&mut sim.game, ENEMY, "medic", within_patrol_range);
+    add_unit(&mut sim.game, ACTOR, UnitKind::Scout, station);
+    add_unit(&mut sim.game, ACTOR, UnitKind::Scout, within_patrol_range);
+    let near = add_unit(&mut sim.game, ENEMY, UnitKind::Medic, within_base_range);
+    let far = add_unit(&mut sim.game, ENEMY, UnitKind::Medic, within_patrol_range);
     air::reconcile(&sim.rules, &mut sim.game);
     refresh_visibility(&sim.rules, &mut sim.game);
     let command = |plot| Command::PriorityTarget {
@@ -376,11 +377,11 @@ fn aircraft_priority_target_checks_line_of_sight_at_short_range() {
     let (mut sim, spec_ops, between) = fixture();
     let origin = sim.game.units.get(spec_ops).unwrap().plot;
     make_airstrip(&mut sim.game, origin, ACTOR);
-    let fighter = add_unit(&mut sim.game, ACTOR, "fighter", origin);
+    let fighter = add_unit(&mut sim.game, ACTOR, UnitKind::Fighter, origin);
     let plot = sim.game.board.id_at(Hex { q: 5, r: 3 }).unwrap();
     let observer = sim.game.board.id_at(Hex { q: 4, r: 4 }).unwrap();
-    add_unit(&mut sim.game, ACTOR, "scout", observer);
-    add_unit(&mut sim.game, ENEMY, "medic", plot);
+    add_unit(&mut sim.game, ACTOR, UnitKind::Scout, observer);
+    add_unit(&mut sim.game, ENEMY, UnitKind::Medic, plot);
     let blocker = sim.game.board.get_mut(between).unwrap();
     blocker.feature = Some(Feature::Woods);
     blocker.hills = true;
@@ -394,7 +395,7 @@ fn aircraft_priority_target_checks_line_of_sight_at_short_range() {
 
     Arc::make_mut(&mut sim.rules)
         .units
-        .get_mut("fighter")
+        .get_mut(UnitKind::Fighter)
         .unwrap()
         .range = 2;
     assert_advertised(&sim, &command, false);
@@ -402,7 +403,7 @@ fn aircraft_priority_target_checks_line_of_sight_at_short_range() {
 
     Arc::make_mut(&mut sim.rules)
         .units
-        .get_mut("fighter")
+        .get_mut(UnitKind::Fighter)
         .unwrap()
         .range = 3;
     assert_advertised(&sim, &command, true);
@@ -421,7 +422,7 @@ fn priority_target_clears_queued_orders_and_preserves_passive_waiting() {
         (StandingOrder::Hold, StandingOrder::Hold),
     ] {
         let (mut sim, unit, plot) = fixture();
-        let support = add_unit(&mut sim.game, ENEMY, "medic", plot);
+        let support = add_unit(&mut sim.game, ENEMY, UnitKind::Medic, plot);
         let defender = sim.game.units.get_mut(support).unwrap();
         defender.hp = 90;
         defender.standing_order = order;

@@ -1,4 +1,5 @@
 use super::{Command, UnitTactics, has, military};
+use crate::model::UnitKind;
 use crate::{
     MovementPoints,
     ids::{PlayerId, PlotId, UnitId},
@@ -93,13 +94,13 @@ pub(crate) fn group(game: &Game, id: UnitId) -> Option<EscortGroup<'_>> {
 }
 
 fn membership_slot(rules: &Ruleset, anchor: &Unit, companion: &Unit) -> Option<u8> {
-    let m = rules.units.get_kind(&anchor.kind)?;
-    let c = rules.units.get_kind(&companion.kind)?;
+    let m = rules.units.get(anchor.kind)?;
+    let c = rules.units.get(companion.kind)?;
     if c.domain != Domain::Land
         || matches!(m.domain, Domain::Air)
         || [anchor, companion]
             .iter()
-            .any(|unit| unit.kind == "spy" || crate::trade::is_trader(&unit.kind))
+            .any(|unit| unit.kind == UnitKind::Spy || crate::trade::is_trader(unit.kind))
     {
         return None;
     }
@@ -121,7 +122,7 @@ fn membership_slot(rules: &Ruleset, anchor: &Unit, companion: &Unit) -> Option<u
 fn shares_surface(rules: &Ruleset, anchor: &Unit, embarked: bool, peer_embarked: bool) -> bool {
     match rules
         .units
-        .get_kind(&anchor.kind)
+        .get(anchor.kind)
         .expect("escort anchor unit definition")
         .domain
     {
@@ -260,8 +261,8 @@ impl Link {
         }
         let actor_group = group_from(states, actor_id).ok()?;
         let target_group = group_from(states, target_id).ok()?;
-        let actor_class = rules.units.get_kind(&actor.kind)?.class;
-        let target_class = rules.units.get_kind(&target.kind)?.class;
+        let actor_class = rules.units.get(actor.kind)?.class;
+        let target_class = rules.units.get(target.kind)?.class;
         // A singleton Support or Civilian cannot receive the opposite class.
         if target_group.is_none()
             && matches!(
@@ -411,7 +412,7 @@ pub(crate) fn lends_movement(rules: &Ruleset, game: &Game, id: UnitId) -> bool {
         || game
             .units
             .get(id)
-            .and_then(|u| rules.units.get_kind(&u.kind))
+            .and_then(|u| rules.units.get(u.kind))
             .is_some_and(|d| d.escort_mobility)
 }
 

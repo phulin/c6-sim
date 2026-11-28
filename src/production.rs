@@ -413,37 +413,21 @@ fn wonder_salvage(invested: i32) -> i32 {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::{
-        model::{UnitFormation, UnitOrder},
-        rules::{Ruleset, UnitDef, compiled_units::UnitTypeNames},
-    };
+    use crate::model::{UnitFormation, UnitKind, UnitOrder};
 
     #[test]
-    fn unit_work_account_matches_managed_and_imported_kinds_across_formations() {
-        let names = |keys: &[&str]| {
-            UnitTypeNames::new(&Ruleset {
-                units: keys
-                    .iter()
-                    .map(|&key| (key.into(), UnitDef::default()))
-                    .collect(),
-                ..Ruleset::default()
-            })
-        };
-        let local = names(&["scout", "warrior"]);
-        let foreign = names(&["warrior", "warrior_replacement"]);
-        let single = Production::Unit(UnitOrder::new(local.kind("warrior"), UnitFormation::Single));
+    fn unit_work_account_matches_stock_kind_across_formations() {
+        let single = Production::Unit(UnitOrder::new(UnitKind::Warrior, UnitFormation::Single));
         let corps = Production::Unit(UnitOrder::new(
-            local.kind("warrior"),
+            UnitKind::Warrior,
             UnitFormation::CorpsOrFleet,
         ));
-        let foreign_army = Production::Unit(UnitOrder::new(
-            foreign.kind("warrior"),
+        let army = Production::Unit(UnitOrder::new(
+            UnitKind::Warrior,
             UnitFormation::ArmyOrArmada,
         ));
-        let same_ordinal = Production::Unit(UnitOrder::new(
-            foreign.kind("warrior_replacement"),
-            UnitFormation::Single,
-        ));
+        let different =
+            Production::Unit(UnitOrder::new(UnitKind::Swordsman, UnitFormation::Single));
         assert_ne!(single, corps);
 
         let bank = ProductionBank {
@@ -458,25 +442,18 @@ mod tests {
             ..Default::default()
         };
         assert_eq!(bank.invested(&corps), 123);
-        assert_eq!(bank.invested(&foreign_army), 123);
-        assert!(bank.investment(&same_ordinal).is_none());
+        assert_eq!(bank.invested(&army), 123);
+        assert!(bank.investment(&different).is_none());
 
         let saved = serde_json::to_string(&bank).unwrap();
         let mut imported: ProductionBank = serde_json::from_str(&saved).unwrap();
         imported.credit(Some(&corps), 7).unwrap();
-        assert_eq!(
-            imported
-                .remove(&foreign_army)
-                .unwrap()
-                .invested
-                .hundredths(),
-            130
-        );
+        assert_eq!(imported.remove(&army).unwrap().invested.hundredths(), 130);
     }
 
     #[test]
     fn carry_uses_precredit_work_and_both_unmodified_inputs() {
-        let warrior = Production::Unit("warrior".into());
+        let warrior = Production::Unit(UnitKind::Warrior.into());
         let cost = 4_000;
         for (invested, base, eligible, prior, effective, carry) in [
             (3_200, 1_000, 1_000, 0, 1_500, 200),

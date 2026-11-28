@@ -1,5 +1,6 @@
 use c6_sim::model::ImprovementKind;
 use c6_sim::model::PolicyKind;
+use c6_sim::model::UnitKind;
 use c6_sim::model::{DistrictKind, WonderKind};
 use c6_sim::research::{ResearchKey, membership::CivicId, membership::TechnologyId};
 #[path = "support/policy_configuration.rs"]
@@ -91,7 +92,7 @@ fn builder_charge_deletes_exhausted_unit() {
     tile.resource = None;
     let unit = s.game.units.insert(c6_sim::model::Unit {
         owner: actor,
-        kind: "builder".into(),
+        kind: UnitKind::Builder,
         plot,
         hp: 100,
         movement: c6_sim::MovementPoints::from_whole(2),
@@ -132,12 +133,12 @@ fn production_research_growth_and_snapshot_resume() {
     let mut s = sim();
     let city = found(&mut s);
     let actor = s.game.active_player;
-    let cost = s.rules.units["warrior"].cost;
+    let cost = s.rules.units[UnitKind::Warrior].cost;
     s.execute(
         actor,
         Command::SetProduction {
             city,
-            production: Production::Unit("warrior".into()),
+            production: Production::Unit(UnitKind::Warrior.into()),
         },
     )
     .unwrap();
@@ -221,13 +222,13 @@ fn combat_draws_only_gameplay_rng_and_replays() {
         .units
         .iter()
         .copied()
-        .find(|id| s.game.units.get(*id).unwrap().kind == "warrior")
+        .find(|id| s.game.units.get(*id).unwrap().kind == UnitKind::Warrior)
         .unwrap();
     let plot = s.game.units.get(attacker).unwrap().plot;
     let target_plot = s.game.board.neighbors(plot)[0];
     let target = s.game.units.insert(c6_sim::model::Unit {
         owner: b,
-        kind: "warrior".into(),
+        kind: UnitKind::Warrior,
         plot: target_plot,
         hp: 100,
         movement: c6_sim::MovementPoints::from_whole(2),
@@ -351,7 +352,7 @@ fn wonder_completion_occupies_a_typed_plot_and_blocks_redevelopment() {
     );
     let builder = s.game.units.insert(c6_sim::model::Unit {
         owner: actor,
-        kind: "builder".into(),
+        kind: UnitKind::Builder,
         plot,
         hp: 100,
         movement: c6_sim::MovementPoints::from_whole(2),
@@ -399,7 +400,7 @@ fn barbarian_attack_preserves_last_original_capital() {
     s.game.board.get_mut(adjacent).unwrap().terrain = c6_sim::model::Terrain::Grassland;
     let attacker = s.game.units.insert(c6_sim::model::Unit {
         owner: barbarian,
-        kind: "warrior".into(),
+        kind: UnitKind::Warrior,
         plot: adjacent,
         hp: 100,
         movement: c6_sim::MovementPoints::from_whole(2),
@@ -447,9 +448,9 @@ fn movement_modifiers_apply_on_spawn_and_next_activation_without_refunding_spent
         .units
         .iter()
         .copied()
-        .find(|id| s.game.units.get(*id).unwrap().kind == "warrior")
+        .find(|id| s.game.units.get(*id).unwrap().kind == UnitKind::Warrior)
         .unwrap();
-    let base = s.rules.units["warrior"].movement;
+    let base = s.rules.units[UnitKind::Warrior].movement;
     s.game.units.get_mut(warrior).unwrap().movement = c6_sim::MovementPoints::from_whole(0);
     s.game
         .players
@@ -487,7 +488,7 @@ fn movement_modifiers_apply_on_spawn_and_next_activation_without_refunding_spent
         actor,
         Command::Purchase {
             city,
-            item: Production::Unit("warrior".into()),
+            item: Production::Unit(UnitKind::Warrior.into()),
             currency: Currency::Gold,
         },
     )
@@ -504,7 +505,7 @@ fn movement_modifiers_apply_on_spawn_and_next_activation_without_refunding_spent
         actor,
         Command::SetProduction {
             city,
-            production: Production::Unit("warrior".into()),
+            production: Production::Unit(UnitKind::Warrior.into()),
         },
     )
     .unwrap();
@@ -581,7 +582,7 @@ fn stock_research_obligations_begin_with_the_first_city() {
         actor,
         Command::SetProduction {
             city,
-            production: Production::Unit("warrior".into()),
+            production: Production::Unit(UnitKind::Warrior.into()),
         },
     )
     .unwrap();

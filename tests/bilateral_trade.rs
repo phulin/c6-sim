@@ -316,7 +316,7 @@ fn destination_turn_credits_gold_and_culture_research_and_callback() {
                 PlayerId(1),
                 EngineCommand::SetProduction {
                     city: b,
-                    production: Production::Unit("warrior".into()),
+                    production: Production::Unit(UnitKind::Warrior.into()),
                 },
             )
             .unwrap();
@@ -328,7 +328,7 @@ fn destination_turn_credits_gold_and_culture_research_and_callback() {
             PlayerId(0),
             EngineCommand::SetProduction {
                 city: a,
-                production: Production::Unit("warrior".into()),
+                production: Production::Unit(UnitKind::Warrior.into()),
             },
         )
         .unwrap();
@@ -378,7 +378,7 @@ fn explicit_cancel_and_pillage_remove_recipient_income() {
     let id = route(&mut g, a, b, u);
     let raider = g.units.insert(Unit {
         owner: PlayerId(1),
-        kind: "warrior".into(),
+        kind: UnitKind::Warrior,
         plot: PlotId(0),
         hp: 100,
         ..Default::default()
@@ -418,7 +418,7 @@ fn origin_turn_settles_combined_cree_and_egypt_food() {
                 PlayerId(0),
                 EngineCommand::SetProduction {
                     city: a,
-                    production: Production::Unit("warrior".into()),
+                    production: Production::Unit(UnitKind::Warrior.into()),
                 },
             )
             .unwrap();
@@ -543,7 +543,7 @@ fn wisselbanken_recomputes_both_route_endpoints_when_suzerainty_changes() {
         actor,
         Command::SetProduction {
             city: origin,
-            production: Production::Unit("warrior".into()),
+            production: Production::Unit(UnitKind::Warrior.into()),
         },
     )
     .unwrap();

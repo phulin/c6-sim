@@ -42,7 +42,7 @@ fn early_override_requires_the_matching_order_and_a_strictly_higher_value() {
     rating.value_q8 = request.value_q8;
     assert!(!request.can_override(&city, 2, Some(&rating)));
     rating.value_q8 = 0;
-    rating.item = Production::Unit("slinger".into());
+    rating.item = Production::Unit(UnitKind::Slinger.into());
     assert!(!request.can_override(&city, 2, Some(&rating)));
     assert!(!request.can_override(&city, 2, None));
 }
@@ -446,7 +446,14 @@ fn purchases_with_previous_city_build_threat(
     city: CityId,
     plan_plot: PlotId,
 ) {
-    let invader = add_invaders(&mut game, city_state, city, plan_plot, "spearman", 1)[0];
+    let invader = add_invaders(
+        &mut game,
+        city_state,
+        city,
+        plan_plot,
+        UnitKind::Spearman,
+        1,
+    )[0];
     let major = PlayerId(0);
     crate::visibility::refresh_visibility(rules, &mut game);
     let mut threatened = Simulator::new(rules.clone(), game).unwrap();
@@ -458,7 +465,7 @@ fn purchases_with_previous_city_build_threat(
     let defense = crate::tactics::city_defense_for_threat(rules, &threatened.game, city)
         .unwrap()
         .without_garrison;
-    assert!((defense + 5..defense + 20).contains(&rules.units["spearman"].melee));
+    assert!((defense + 5..defense + 20).contains(&rules.units[UnitKind::Spearman].melee));
     assert!(
         threatened
             .game
@@ -529,7 +536,7 @@ fn add_invaders(
     city_state: PlayerId,
     city: CityId,
     plan_plot: PlotId,
-    kind: &str,
+    kind: UnitKind,
     count: usize,
 ) -> Vec<UnitId> {
     let major = PlayerId(0);
@@ -554,7 +561,7 @@ fn add_invaders(
         .map(|plot| {
             let id = game.units.insert(Unit {
                 owner: major,
-                kind: kind.into(),
+                kind,
                 plot,
                 hp: 100,
                 ..Unit::default()
@@ -573,14 +580,14 @@ fn defensive_builds_gate_builder_training(
     plot: PlotId,
 ) {
     for (kind, count, inner_damage, outer_damage, blocked) in [
-        ("swordsman", 1, 0, 0, false),
-        ("swordsman", 1, 50, 0, true),
-        ("swordsman", 1, 0, 40, false),
-        ("scout", 3, 0, 0, true),
+        (UnitKind::Swordsman, 1, 0, 0, false),
+        (UnitKind::Swordsman, 1, 50, 0, true),
+        (UnitKind::Swordsman, 1, 0, 40, false),
+        (UnitKind::Scout, 3, 0, 0, true),
     ] {
         let mut game = game.clone();
         add_invaders(&mut game, owner, city, plot, kind, count);
-        if kind == "scout" {
+        if kind == UnitKind::Scout {
             game.systems.tactics.strongest_melee.insert(owner, 30);
         }
         let state = game.cities.get_mut(city).unwrap();
@@ -599,7 +606,7 @@ fn defensive_builds_gate_builder_training(
         let mut sim = Simulator::new(rules.clone(), game).unwrap();
         reach_activation(&mut sim, owner, 3);
         let state = sim.game.cities.get(city).unwrap();
-        if kind == "scout" {
+        if kind == UnitKind::Scout {
             let defense = crate::tactics::city_defense_for_threat(rules, &sim.game, city).unwrap();
             assert!(rules.units[kind].melee <= defense.without_garrison - 5);
         }
@@ -647,7 +654,7 @@ fn defensive_builds_retire_only_working_builders(
     plot: PlotId,
 ) {
     let mut game = game.clone();
-    add_invaders(&mut game, owner, city, plot, "spearman", 1);
+    add_invaders(&mut game, owner, city, plot, UnitKind::Spearman, 1);
     crate::visibility::refresh_visibility(rules, &mut game);
     let retired = check_defensive_builder_retirement(rules, &game, owner, city, false, true);
     let kept = check_defensive_builder_retirement(rules, &game, owner, city, false, false);
@@ -667,8 +674,8 @@ fn check_defensive_builder_retirement(
         Some(prior_threat)
     );
     let mut game = game.clone();
-    let warrior = Production::Unit("warrior".into());
-    let slinger = Production::Unit("slinger".into());
+    let warrior = Production::Unit(UnitKind::Warrior.into());
+    let slinger = Production::Unit(UnitKind::Slinger.into());
     let builder = Production::Unit(BUILDER.into());
     let state = game.cities.get_mut(city).unwrap();
     state.hp -= 50;

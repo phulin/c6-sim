@@ -217,7 +217,12 @@ fn opening_cartography_increases_current_gold() {
         ImprovementKind::FishingBoats,
         Terrain::Coast,
     );
-    set_production(&mut sim, actor, city, Production::Unit("warrior".into()));
+    set_production(
+        &mut sim,
+        actor,
+        city,
+        Production::Unit(UnitKind::Warrior.into()),
+    );
     prepare_opening_research(
         &mut sim,
         actor,
@@ -257,7 +262,12 @@ fn opening_feudalism_increases_current_faith_after_gold() {
         ImprovementKind::Stepwell,
         Terrain::Grassland,
     );
-    set_production(&mut sim, actor, city, Production::Unit("warrior".into()));
+    set_production(
+        &mut sim,
+        actor,
+        city,
+        Production::Unit(UnitKind::Warrior.into()),
+    );
     prepare_opening_research(
         &mut sim,
         actor,
@@ -412,7 +422,7 @@ fn cultural_expansion_uses_saved_speed_and_unscaled_turn_income() {
             actor,
             EngineCommand::SetProduction {
                 city,
-                production: Production::Unit("warrior".into()),
+                production: Production::Unit(UnitKind::Warrior.into()),
             },
         )
         .unwrap();
@@ -1049,7 +1059,7 @@ fn owner_turn_adds_amenity_and_other_growth_bonuses_before_housing() {
         },
         EngineCommand::SetProduction {
             city,
-            production: Production::Unit("warrior".into()),
+            production: Production::Unit(UnitKind::Warrior.into()),
         },
     ] {
         sim.execute(actor, command).unwrap();

@@ -25,7 +25,7 @@ pub(crate) fn candidates(rules: &Ruleset, game: &Game, actor: PlayerId) -> Vec<U
                     && unit.owner == actor
                     && !unit.movement.is_empty()
                     && !crate::tactics::is_escorted(game, id)
-                    && rules.units.get_kind(&unit.kind).is_some_and(|definition| {
+                    && rules.units.get(unit.kind).is_some_and(|definition| {
                         definition.class == UnitClass::Civilian && definition.domain == Domain::Land
                     })
             })
@@ -180,7 +180,7 @@ pub(crate) fn influence(rules: &Ruleset, game: &Game, actor: PlayerId) -> BTreeM
             for (enemy, state) in game.units.iter() {
                 if state.hp <= 0
                     || !query::at_war(game, unit.owner, state.owner)
-                    || !crate::tactics::military_kind(rules, &state.kind)
+                    || !crate::tactics::military_kind(rules, state.kind)
                 {
                     continue;
                 }
@@ -260,7 +260,7 @@ fn visible_hostile_combat<'a>(
     game.units.iter().filter(move |&(id, unit)| {
         unit.hp > 0
             && query::at_war(game, actor, unit.owner)
-            && crate::tactics::military_kind(rules, &unit.kind)
+            && crate::tactics::military_kind(rules, unit.kind)
             && game.board.get(unit.plot).is_some()
             && crate::visibility::unit_visible(rules, game, actor, id)
     })

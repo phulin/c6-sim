@@ -2,6 +2,7 @@ use c6_sim::model::CivilizationKind;
 use c6_sim::model::LeaderKind;
 use c6_sim::model::PlayerCivilization;
 use c6_sim::research::{ResearchKey, membership::CivicId, membership::TechnologyId};
+use c6_sim::model::UnitKind;
 use c6_sim::{
     Simulator,
     action_space::ActionFamily,
@@ -112,7 +113,7 @@ fn add_city(game: &mut Game, owner: PlayerId) -> CityId {
 fn add_trade_route(game: &mut Game, owner: PlayerId, origin: CityId, destination: CityId) {
     let trader = game.units.insert(Unit {
         owner,
-        kind: "trader".into(),
+        kind: UnitKind::Trader,
         hp: 100,
         ..Default::default()
     });
@@ -242,7 +243,7 @@ fn shared_point_thresholds_drive_visibility_history_and_participant_progress() {
             .game
             .units
             .iter()
-            .find(|(_, unit)| unit.owner == A && unit.kind == "warrior")
+            .find(|(_, unit)| unit.owner == A && unit.kind == UnitKind::Warrior)
             .unwrap()
             .0;
         sim.game.units.get_mut(warrior).unwrap().experience = 7;

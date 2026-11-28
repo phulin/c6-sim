@@ -10,6 +10,7 @@ mod configuration_fixture;
 mod owner_activation;
 #[path = "support/upgrade_replacement.rs"]
 mod upgrade_replacement;
+use c6_sim::model::UnitKind;
 use super::city_state_opening::found_city_state_capital;
 use c6_sim::model::GovernmentKind;
 use c6_sim::model::ResourceKind;
@@ -74,7 +75,7 @@ fn fixture() -> (Simulator, PlayerId, UnitId) {
         .units
         .iter()
         .copied()
-        .find(|id| sim.game.units.get(*id).unwrap().kind == "settler")
+        .find(|id| sim.game.units.get(*id).unwrap().kind == UnitKind::Settler)
         .unwrap();
     sim.execute(
         actor,
@@ -96,7 +97,7 @@ fn fixture() -> (Simulator, PlayerId, UnitId) {
         .units
         .iter()
         .copied()
-        .find(|id| sim.game.units.get(*id).unwrap().kind == "warrior")
+        .find(|id| sim.game.units.get(*id).unwrap().kind == UnitKind::Warrior)
         .unwrap();
     sim.game.units.get_mut(unit).unwrap().plot = sim.game.cities.get(city).unwrap().plot;
     refresh_visibility(&sim.rules, &mut sim.game);
@@ -145,14 +146,14 @@ fn unfounded_maori_upgrade_fixture() -> (Simulator, PlayerId, UnitId, UnitId) {
             .find(|&id| sim.game.units.get(id).unwrap().kind == kind)
             .unwrap()
     };
-    let warrior = starting_unit("warrior");
-    let settler = starting_unit("settler");
+    let warrior = starting_unit(UnitKind::Warrior);
+    let settler = starting_unit(UnitKind::Settler);
     let unit = sim.game.units.get_mut(warrior).unwrap();
     unit.plot = plot;
     unit.embarked = false;
     unit.hp = 67;
     unit.experience = 7;
-    unlock(&mut sim, actor, &["toa", "man_at_arms"]);
+    unlock(&mut sim, actor, &[UnitKind::Toa, UnitKind::ManAtArms]);
     refresh_visibility(&sim.rules, &mut sim.game);
     assert_eq!(
         c6_sim::diplomacy::suzerain(&sim.game, city_state),
@@ -162,8 +163,8 @@ fn unfounded_maori_upgrade_fixture() -> (Simulator, PlayerId, UnitId, UnitId) {
 }
 
 fn unfounded_maori_naval_upgrade_fixture(
-    source: &str,
-    target: &str,
+    source: UnitKind,
+    target: UnitKind,
 ) -> (Simulator, PlayerId, UnitId, UnitId, PlotId) {
     let (mut sim, actor, ship, settler) = unfounded_maori_upgrade_fixture();
     let origin = sim.game.units.get(ship).unwrap().plot;
@@ -208,7 +209,7 @@ fn prevent_upgrade_landing(sim: &mut Simulator, actor: PlayerId, warrior: UnitId
     origin
 }
 
-fn unlock(sim: &mut Simulator, actor: PlayerId, kinds: &[&str]) {
+fn unlock(sim: &mut Simulator, actor: PlayerId, kinds: &[UnitKind]) {
     for kind in kinds {
         let def = &sim.rules.units[*kind];
         let player = sim.game.players.get_mut(actor).unwrap();
@@ -219,7 +220,11 @@ fn unlock(sim: &mut Simulator, actor: PlayerId, kinds: &[&str]) {
     }
     configuration_fixture::repair(sim, actor);
 }
-fn plan(sim: &Simulator, actor: PlayerId, unit: UnitId) -> Result<(String, UpgradeQuote), String> {
+fn plan(
+    sim: &Simulator,
+    actor: PlayerId,
+    unit: UnitId,
+) -> Result<(UnitKind, UpgradeQuote), String> {
     let policies =
         c6_sim::ordinary_content::active_policy_keys(&sim.rules, &sim.game, actor).collect();
     // This reference quote assumes a governing city for the unit's plot.
@@ -234,14 +239,13 @@ fn plan(sim: &Simulator, actor: PlayerId, unit: UnitId) -> Result<(String, Upgra
         facts,
         c6_sim::environment::speed_percent(&sim.game),
     )
-    .map(|p| (p.target.into(), p.quote))
+    .map(|p| (p.target, p.quote))
 }
 fn admitted(sim: &Simulator, actor: PlayerId, unit: UnitId, expected: bool) {
     let command = Command::UpgradeUnit { unit };
     let view = sim.player_view().unwrap();
     assert_eq!(
-        view.upgrade_option(unit)
-            .map(|p| (p.target.into(), p.quote)),
+        view.upgrade_option(unit).map(|p| (p.target, p.quote)),
         plan(sim, actor, unit).ok()
     );
     assert_eq!(view.allows(&command).unwrap(), expected);
@@ -258,10 +262,10 @@ fn rejects_atomically(sim: &mut Simulator, actor: PlayerId, unit: UnitId, messag
     assert_eq!(sim.snapshot_json().unwrap(), before);
 }
 
-fn place_unit(sim: &mut Simulator, owner: PlayerId, kind: &str, plot: PlotId) -> UnitId {
+fn place_unit(sim: &mut Simulator, owner: PlayerId, kind: UnitKind, plot: PlotId) -> UnitId {
     let unit = sim.game.units.insert(Unit {
         owner,
-        kind: kind.into(),
+        kind,
         plot,
         hp: 100,
         movement: MovementPoints::from_whole(2),
@@ -295,7 +299,7 @@ fn field_upgrade_applies_the_stock_baseline_experience_modifier_after_reload() {
         opponent: PlayerKind::Major,
     };
     let (mut stock, actor, old) = fixture();
-    unlock(&mut stock, actor, &["swordsman"]);
+    unlock(&mut stock, actor, &[UnitKind::Swordsman]);
     assert_eq!(
         tactics::experience_gain(&stock.rules, &stock.game, old, encounter),
         4
@@ -384,7 +388,7 @@ fn stock_field_upgrade_dispatches_defeat_before_registering_the_replacement() {
             assert!(sim.game.players.get(actor).unwrap().alive);
         } else {
             // A fresh successor does not test the requested plot's unit layer.
-            place_unit(&mut sim, city_state, "warrior", origin);
+            place_unit(&mut sim, city_state, UnitKind::Warrior, origin);
         }
         if destination.is_none() {
             let adjacent = sim
@@ -412,7 +416,7 @@ fn stock_field_upgrade_dispatches_defeat_before_registering_the_replacement() {
             )
         });
         let option = sim.player_view().unwrap().upgrade_option(warrior).unwrap();
-        assert_eq!(option.target, "man_at_arms");
+        assert_eq!(option.target, UnitKind::ManAtArms);
         let quote = option.quote;
         let materials = quote.resource.unwrap();
         assert_eq!(materials.resource, ResourceKind::Iron);
@@ -442,7 +446,7 @@ fn stock_field_upgrade_dispatches_defeat_before_registering_the_replacement() {
         if let Some(plot) = destination {
             let successor = sim.game.units.get(replacement).unwrap();
             assert_eq!(successor.owner, actor);
-            assert_eq!(successor.kind, "man_at_arms");
+            assert_eq!(successor.kind, UnitKind::ManAtArms);
             assert_eq!(
                 (successor.plot, successor.hp, successor.experience),
                 (plot, 67, 7)
@@ -528,7 +532,7 @@ fn stock_field_upgrade_dispatches_defeat_before_registering_the_replacement() {
 #[test]
 fn stock_naval_upgrade_remains_unplaced_with_adjacent_revealed_coast_after_owner_defeat() {
     let (mut sim, actor, galley, settler, adjacent) =
-        unfounded_maori_naval_upgrade_fixture("galley", "caravel");
+        unfounded_maori_naval_upgrade_fixture(UnitKind::Galley, UnitKind::Caravel);
     let origin = sim.game.units.get(galley).unwrap().plot;
     sim.execute(actor, Command::DisbandUnit { unit: settler })
         .unwrap();
@@ -541,7 +545,7 @@ fn stock_naval_upgrade_remains_unplaced_with_adjacent_revealed_coast_after_owner
     let command = Command::UpgradeUnit { unit: galley };
     sim.validate(actor, &command).unwrap();
     let option = sim.player_view().unwrap().upgrade_option(galley).unwrap();
-    assert_eq!(option.target, "caravel");
+    assert_eq!(option.target, UnitKind::Caravel);
     assert_eq!(option.quote.gold, 36_000);
     assert!(option.quote.resource.is_none());
     let report = sim.execute(actor, command).unwrap();
@@ -587,14 +591,14 @@ fn stock_naval_upgrade_keeps_the_requested_owned_coast() {
     tile.hills = false;
     tile.feature = None;
     tile.original_vegetation = OriginalVegetation::Absent;
-    let galley = place_unit(&mut sim, actor, "galley", origin);
-    unlock(&mut sim, actor, &["caravel"]);
+    let galley = place_unit(&mut sim, actor, UnitKind::Galley, origin);
+    unlock(&mut sim, actor, &[UnitKind::Caravel]);
     refresh_visibility(&sim.rules, &mut sim.game);
 
     let funds = sim.game.players.get(actor).unwrap().gold.cents();
     let caravel = upgrade_replacement::upgrade(&mut sim, actor, galley);
     let successor = sim.game.units.get(caravel).unwrap();
-    assert_eq!(successor.kind, "caravel");
+    assert_eq!(successor.kind, UnitKind::Caravel);
     assert_eq!(successor.plot, origin);
     assert_eq!(successor.movement, MovementPoints::ZERO);
     assert_eq!(
@@ -607,7 +611,7 @@ fn stock_naval_upgrade_keeps_the_requested_owned_coast() {
 fn stock_naval_upgrade_collects_materials_only_on_city_governed_landing() {
     for defeat_owner in [false, true] {
         let (mut sim, actor, quadrireme, settler, landing) =
-            unfounded_maori_naval_upgrade_fixture("quadrireme", "frigate");
+            unfounded_maori_naval_upgrade_fixture(UnitKind::Quadrireme, UnitKind::Frigate);
         let origin = sim.game.units.get(quadrireme).unwrap().plot;
         if defeat_owner {
             sim.execute(actor, Command::DisbandUnit { unit: settler })
@@ -636,7 +640,7 @@ fn stock_naval_upgrade_collects_materials_only_on_city_governed_landing() {
             .unwrap()
             .upgrade_option(quadrireme)
             .unwrap();
-        assert_eq!(option.target, "frigate");
+        assert_eq!(option.target, UnitKind::Frigate);
         assert_eq!(option.quote.gold, 33_000);
         let material = option.quote.resource.unwrap();
         assert_eq!(
@@ -726,7 +730,7 @@ fn stock_unplaced_upgrade_refreshes_on_its_owners_next_activation() {
     assert_eq!(unit["upgrade"]["hp"], 67);
     assert_eq!(
         unit["readiness"]["movement"],
-        sim.rules.units["man_at_arms"].movement + 3
+        sim.rules.units[UnitKind::ManAtArms].movement + 3
     );
     assert_eq!(unit["readiness"]["attacks_remaining"], 2);
     assert!(!sim.game.units.contains(id));
@@ -735,7 +739,7 @@ fn stock_unplaced_upgrade_refreshes_on_its_owners_next_activation() {
     assert_eq!(
         visible.movement,
         Some(MovementPoints::from_whole(
-            sim.rules.units["man_at_arms"].movement + 3
+            sim.rules.units[UnitKind::ManAtArms].movement + 3
         ))
     );
     assert_eq!(visible.attacks_remaining, Some(2));
@@ -803,13 +807,16 @@ fn city_state_actor_waives_strategic_cost_but_its_suzerain_pays() {
     major_player.met.insert(state);
     major_player.envoys.insert(state, 3);
     major_player.resources.remove(ResourceKind::Iron);
-    unlock(&mut sim, major, &["swordsman"]);
+    unlock(&mut sim, major, &[UnitKind::Swordsman]);
     refresh_visibility(&sim.rules, &mut sim.game);
     assert_eq!(c6_sim::diplomacy::suzerain(&sim.game, state), Some(major));
     rejects_atomically(&mut sim, major, visitor, "strategic stock");
 
     let resident = sim.game.players.get(state).unwrap().units[0];
-    assert_eq!(sim.game.units.get(resident).unwrap().kind, "warrior");
+    assert_eq!(
+        sim.game.units.get(resident).unwrap().kind,
+        UnitKind::Warrior
+    );
     sim.game.active_player = state;
     let funds = 100_000;
     sim.game
@@ -818,12 +825,15 @@ fn city_state_actor_waives_strategic_cost_but_its_suzerain_pays() {
         .unwrap()
         .gold
         .set_cents(funds);
-    unlock(&mut sim, state, &["swordsman"]);
+    unlock(&mut sim, state, &[UnitKind::Swordsman]);
     admitted(&sim, state, resident, true);
     let (_, quote) = plan(&sim, state, resident).unwrap();
     assert!(quote.resource.is_none());
     let replacement = upgrade_replacement::upgrade(&mut sim, state, resident);
-    assert_eq!(sim.game.units.get(replacement).unwrap().kind, "swordsman");
+    assert_eq!(
+        sim.game.units.get(replacement).unwrap().kind,
+        UnitKind::Swordsman
+    );
     assert_eq!(
         sim.game.players.get(state).unwrap().gold.cents(),
         funds - quote.gold
@@ -833,10 +843,10 @@ fn city_state_actor_waives_strategic_cost_but_its_suzerain_pays() {
 #[test]
 fn stock_strategic_payment_uses_governing_city_territory() {
     let (mut sim, actor, unit) = fixture();
-    unlock(&mut sim, actor, &["swordsman"]);
+    unlock(&mut sim, actor, &[UnitKind::Swordsman]);
     Arc::make_mut(&mut sim.rules)
         .units
-        .get_mut("swordsman")
+        .get_mut(UnitKind::Swordsman)
         .unwrap()
         .resource_cost
         .as_mut()
@@ -876,7 +886,7 @@ fn stock_strategic_payment_uses_governing_city_territory() {
         .remove(&plot);
     let view = sim.player_view().unwrap();
     let option = view.upgrade_option(unit).unwrap();
-    assert_eq!(option.target, "swordsman");
+    assert_eq!(option.target, UnitKind::Swordsman);
     assert_eq!(option.quote.gold, quote.gold);
     assert!(option.quote.resource.is_none());
     let command = Command::UpgradeUnit { unit };
@@ -919,9 +929,9 @@ fn embarked_field_upgrade_records_melee_and_ranged_history_independently() {
     let player = sim.game.players.get_mut(actor).unwrap();
     player.era = Era::Medieval;
     player.technologies.insert(TechnologyId::Shipbuilding);
-    unlock(&mut sim, actor, &["crossbowman"]);
+    unlock(&mut sim, actor, &[UnitKind::Crossbowman]);
 
-    sim.game.units.get_mut(unit).unwrap().kind = "archer".into();
+    sim.game.units.get_mut(unit).unwrap().kind = UnitKind::Archer;
     tactics::on_unit_created(&sim.rules, &mut sim.game, unit);
     tactics::grant_formation(
         &sim.rules,
@@ -942,14 +952,14 @@ fn embarked_field_upgrade_records_melee_and_ranged_history_independently() {
     admitted(&sim, actor, unit, true);
     let unit = upgrade_replacement::upgrade(&mut sim, actor, unit);
     let crossbowman = sim.game.units.get(unit).unwrap();
-    assert_eq!(crossbowman.kind, "crossbowman");
+    assert_eq!(crossbowman.kind, UnitKind::Crossbowman);
     assert_eq!(crossbowman.plot, coast);
     assert!(crossbowman.embarked);
     assert_eq!(crossbowman.hp, 40);
     assert_eq!(tactics::formation(&sim.game, unit), 2);
 
     let expected_melee = 15 + 10;
-    let expected_ranged = sim.rules.units["crossbowman"].ranged + 10;
+    let expected_ranged = sim.rules.units[UnitKind::Crossbowman].ranged + 10;
     let assert_history = |sim: &Simulator| {
         assert_eq!(
             sim.game.systems.tactics.strongest_melee[&actor],
@@ -1024,7 +1034,7 @@ fn stock_replacement_inherits_waiting_activity_with_an_empty_queue() {
         ),
     ] {
         let (mut sim, actor, old) = fixture();
-        unlock(&mut sim, actor, &["swordsman"]);
+        unlock(&mut sim, actor, &[UnitKind::Swordsman]);
         let source = sim.game.units.get_mut(old).unwrap();
         source.standing_order = order;
         source.fortified = fortified_turns > 0;
@@ -1053,13 +1063,13 @@ fn stock_replacement_inherits_waiting_activity_with_an_empty_queue() {
 #[test]
 fn stock_upgrade_can_replace_a_unit_mid_fortify_and_move_the_replacement_later() {
     let (mut sim, actor, old) = fixture();
-    unlock(&mut sim, actor, &["swordsman"]);
+    unlock(&mut sim, actor, &[UnitKind::Swordsman]);
     let city = sim.game.players.get(actor).unwrap().cities[0];
     sim.execute(
         actor,
         Command::SetProduction {
             city,
-            production: c6_sim::model::Production::Unit("scout".into()),
+            production: c6_sim::model::Production::Unit(UnitKind::Scout.into()),
         },
     )
     .unwrap();
@@ -1115,19 +1125,19 @@ fn unavailable_upgrade_replacement_leaves_the_source_and_treasury_intact() {
     let (mut sim, actor, unit) = fixture();
     let old = Arc::make_mut(&mut sim.rules)
         .units
-        .get_mut("warrior")
+        .get_mut(UnitKind::Warrior)
         .unwrap();
-    old.upgrades_to = Some("archaeologist".into());
-    unlock(&mut sim, actor, &["archaeologist"]);
+    old.upgrades_to = Some(UnitKind::Archaeologist);
+    unlock(&mut sim, actor, &[UnitKind::Archaeologist]);
     rejects_atomically(&mut sim, actor, unit, "source museum");
 }
 
 #[test]
 fn chain_quotes_original_to_final_once_and_preserves_progression_and_rng() {
-    for target in ["man_at_arms", "musketman"] {
+    for target in [UnitKind::ManAtArms, UnitKind::Musketman] {
         let (mut sim, actor, unit) = fixture();
-        unlock(&mut sim, actor, &["swordsman", "man_at_arms"]);
-        if target == "musketman" {
+        unlock(&mut sim, actor, &[UnitKind::Swordsman, UnitKind::ManAtArms]);
+        if target == UnitKind::Musketman {
             unlock(&mut sim, actor, &[target]);
         }
         let u = sim.game.units.get_mut(unit).unwrap();
@@ -1187,7 +1197,7 @@ fn chain_quotes_original_to_final_once_and_preserves_progression_and_rng() {
         assert_eq!(
             quote,
             unit_economy::upgrade_quote(
-                &sim.rules.units["warrior"],
+                &sim.rules.units[UnitKind::Warrior],
                 &sim.rules.units[target],
                 Default::default(),
                 Default::default()
@@ -1241,7 +1251,7 @@ fn chain_quotes_original_to_final_once_and_preserves_progression_and_rng() {
                 upgraded.training_experience_percent,
                 upgraded.training_movement_bonus
             ),
-            (sim.rules.units[&selected].charges, original.embarked, 0, 0)
+            (sim.rules.units[selected].charges, original.embarked, 0, 0)
         );
         assert_eq!(upgraded.upgrade_experience_modifier_q8, 2);
         assert_eq!(
@@ -1280,11 +1290,19 @@ fn chain_quotes_original_to_final_once_and_preserves_progression_and_rng() {
 #[test]
 fn final_funding_failure_does_not_fall_back_or_mutate_pending_quests() {
     let (mut sim, actor, unit) = fixture();
-    unlock(&mut sim, actor, &["swordsman", "man_at_arms", "musketman"]);
+    unlock(
+        &mut sim,
+        actor,
+        &[
+            UnitKind::Swordsman,
+            UnitKind::ManAtArms,
+            UnitKind::Musketman,
+        ],
+    );
     for state in sim.game.systems.diplomacy.city_states.values_mut() {
         state
             .quests
-            .insert(actor, Quest::TrainUnit("swordsman".into()));
+            .insert(actor, Quest::TrainUnit(UnitKind::Swordsman));
     }
     let quote = plan(&sim, actor, unit).unwrap().1;
     let payment = quote.resource.as_ref().unwrap();
@@ -1316,7 +1334,7 @@ fn final_funding_failure_does_not_fall_back_or_mutate_pending_quests() {
         .set_cents(quote.gold);
     admitted(&sim, actor, unit, true);
     let unit = upgrade_replacement::upgrade(&mut sim, actor, unit);
-    assert_eq!(sim.game.units.get(unit).unwrap().kind, "musketman");
+    assert_eq!(sim.game.units.get(unit).unwrap().kind, UnitKind::Musketman);
     assert_eq!(sim.game.players.get(actor).unwrap().gold.cents(), 0);
     assert_eq!(
         sim.game.players.get(actor).unwrap().resources[payment.resource],
@@ -1327,10 +1345,10 @@ fn final_funding_failure_does_not_fall_back_or_mutate_pending_quests() {
 #[test]
 fn first_research_gap_rejects_and_later_gap_stops_at_last_unlocked_edge() {
     let (mut sim, actor, unit) = fixture();
-    unlock(&mut sim, actor, &["man_at_arms", "musketman"]);
+    unlock(&mut sim, actor, &[UnitKind::ManAtArms, UnitKind::Musketman]);
     rejects_atomically(&mut sim, actor, unit, "research");
-    unlock(&mut sim, actor, &["swordsman"]);
-    let gap = sim.rules.units["man_at_arms"]
+    unlock(&mut sim, actor, &[UnitKind::Swordsman]);
+    let gap = sim.rules.units[UnitKind::ManAtArms]
         .requirements
         .technology
         .clone()
@@ -1341,28 +1359,28 @@ fn first_research_gap_rejects_and_later_gap_stops_at_last_unlocked_edge() {
         .unwrap()
         .technologies
         .remove(&gap);
-    assert_eq!(plan(&sim, actor, unit).unwrap().0, "swordsman");
+    assert_eq!(plan(&sim, actor, unit).unwrap().0, UnitKind::Swordsman);
     admitted(&sim, actor, unit, true);
     let unit = upgrade_replacement::upgrade(&mut sim, actor, unit);
-    assert_eq!(sim.game.units.get(unit).unwrap().kind, "swordsman");
+    assert_eq!(sim.game.units.get(unit).unwrap().kind, UnitKind::Swordsman);
 }
 
 fn unique_rules(sim: &mut Simulator) {
     let rules = Arc::make_mut(&mut sim.rules);
-    let mut actual = rules.units["swordsman"].clone();
+    let mut actual = rules.units[UnitKind::Swordsman].clone();
     actual.requirements.technology = Some(TechnologyId::Pottery);
     actual.requirements.civic = Some(CivicId::Craftsmanship);
-    actual.upgrades_to = Some("musketman".into());
+    actual.upgrades_to = Some(UnitKind::Musketman);
     actual.cost += 1234;
-    rules.units.insert("test_unique".into(), actual);
+    rules.units.insert(UnitKind::Legion, actual);
     rules.unique_content.items.insert(
-        "test_unique".into(),
+        UnitKind::Legion,
         UniqueContent {
             constructible: true,
             kind: ContentKind::Unit,
             civilization: Some(CivilizationKind::America),
             leader: None,
-            replaces: Some("swordsman".into()),
+            replaces: Some(UnitKind::Swordsman),
         },
     );
 }
@@ -1370,7 +1388,15 @@ fn unique_rules(sim: &mut Simulator) {
 fn actual_owner_replacement_uses_own_research_cost_and_successor() {
     let (mut sim, actor, unit) = fixture();
     unique_rules(&mut sim);
-    unlock(&mut sim, actor, &["swordsman", "man_at_arms", "musketman"]);
+    unlock(
+        &mut sim,
+        actor,
+        &[
+            UnitKind::Swordsman,
+            UnitKind::ManAtArms,
+            UnitKind::Musketman,
+        ],
+    );
     sim.game
         .players
         .get_mut(actor)
@@ -1398,7 +1424,7 @@ fn actual_owner_replacement_uses_own_research_cost_and_successor() {
         .civics
         .insert(CivicId::Craftsmanship);
     configuration_fixture::repair(&mut sim, actor);
-    let gunpowder = sim.rules.units["musketman"]
+    let gunpowder = sim.rules.units[UnitKind::Musketman]
         .requirements
         .technology
         .clone()
@@ -1410,12 +1436,12 @@ fn actual_owner_replacement_uses_own_research_cost_and_successor() {
         .technologies
         .remove(&gunpowder);
     let (target, quote) = plan(&sim, actor, unit).unwrap();
-    assert_eq!(target, "test_unique");
+    assert_eq!(target, UnitKind::Legion);
     assert_eq!(
         quote,
         unit_economy::upgrade_quote(
-            &sim.rules.units["warrior"],
-            &sim.rules.units["test_unique"],
+            &sim.rules.units[UnitKind::Warrior],
+            &sim.rules.units[UnitKind::Legion],
             Default::default(),
             Default::default()
         )
@@ -1426,7 +1452,7 @@ fn actual_owner_replacement_uses_own_research_cost_and_successor() {
         .unwrap()
         .technologies
         .insert(gunpowder);
-    let apprenticeship = sim.rules.units["man_at_arms"]
+    let apprenticeship = sim.rules.units[UnitKind::ManAtArms]
         .requirements
         .technology
         .clone()
@@ -1439,24 +1465,28 @@ fn actual_owner_replacement_uses_own_research_cost_and_successor() {
         .remove(&apprenticeship);
     admitted(&sim, actor, unit, true);
     let unit = upgrade_replacement::upgrade(&mut sim, actor, unit);
-    assert_eq!(sim.game.units.get(unit).unwrap().kind, "musketman");
+    assert_eq!(sim.game.units.get(unit).unwrap().kind, UnitKind::Musketman);
 }
 
 #[test]
 fn invalid_reachable_graph_rejects_instead_of_partially_upgrading() {
-    for edge in ["warrior", "swordsman", "missing_unit"] {
+    for edge in [
+        UnitKind::Warrior,
+        UnitKind::Swordsman,
+        UnitKind::GreatScientist,
+    ] {
         let (mut sim, actor, unit) = fixture();
-        unlock(&mut sim, actor, &["swordsman", "man_at_arms"]);
+        unlock(&mut sim, actor, &[UnitKind::Swordsman, UnitKind::ManAtArms]);
         Arc::make_mut(&mut sim.rules)
             .units
-            .get_mut("man_at_arms")
+            .get_mut(UnitKind::ManAtArms)
             .unwrap()
             .upgrades_to = Some(edge.into());
         rejects_atomically(
             &mut sim,
             actor,
             unit,
-            if edge == "missing_unit" {
+            if edge == UnitKind::GreatScientist {
                 "unknown upgrade"
             } else {
                 "cycle"
@@ -1465,21 +1495,34 @@ fn invalid_reachable_graph_rejects_instead_of_partially_upgrading() {
     }
     let (mut sim, actor, unit) = fixture();
     unique_rules(&mut sim);
-    unlock(&mut sim, actor, &["test_unique"]);
+    unlock(&mut sim, actor, &[UnitKind::Legion]);
     Arc::make_mut(&mut sim.rules)
         .units
-        .get_mut("test_unique")
+        .get_mut(UnitKind::Legion)
         .unwrap()
-        .upgrades_to = Some("swordsman".into());
+        .upgrades_to = Some(UnitKind::Swordsman);
     rejects_atomically(&mut sim, actor, unit, "cycle");
 }
 
 #[test]
 fn training_hard_stops_do_not_block_field_chain_and_only_final_quest_completes() {
     let (mut sim, actor, unit) = fixture();
-    unlock(&mut sim, actor, &["swordsman", "man_at_arms", "musketman"]);
+    unlock(
+        &mut sim,
+        actor,
+        &[
+            UnitKind::Swordsman,
+            UnitKind::ManAtArms,
+            UnitKind::Musketman,
+        ],
+    );
     let rules = Arc::make_mut(&mut sim.rules);
-    for kind in ["warrior", "swordsman", "man_at_arms", "musketman"] {
+    for kind in [
+        UnitKind::Warrior,
+        UnitKind::Swordsman,
+        UnitKind::ManAtArms,
+        UnitKind::Musketman,
+    ] {
         rules.units.get_mut(kind).unwrap().obsolete_technology = Some(TechnologyId::IronWorking);
     }
     let states: Vec<_> = sim
@@ -1511,7 +1554,7 @@ fn training_hard_stops_do_not_block_field_chain_and_only_final_quest_completes()
         .get_mut(&states[0])
         .unwrap()
         .quests
-        .insert(actor, Quest::TrainUnit("man_at_arms".into()));
+        .insert(actor, Quest::TrainUnit(UnitKind::ManAtArms));
     sim.game
         .systems
         .diplomacy
@@ -1519,7 +1562,7 @@ fn training_hard_stops_do_not_block_field_chain_and_only_final_quest_completes()
         .get_mut(&states[1])
         .unwrap()
         .quests
-        .insert(actor, Quest::TrainUnit("musketman".into()));
+        .insert(actor, Quest::TrainUnit(UnitKind::Musketman));
     let envoys = sim
         .game
         .players
@@ -1535,7 +1578,7 @@ fn training_hard_stops_do_not_block_field_chain_and_only_final_quest_completes()
         sim.game.systems.diplomacy.city_states[&states[0]]
             .quests
             .get(&actor),
-        Some(&Quest::TrainUnit("man_at_arms".into()))
+        Some(&Quest::TrainUnit(UnitKind::ManAtArms))
     );
     assert!(
         !sim.game.systems.diplomacy.city_states[&states[1]]
@@ -1557,9 +1600,10 @@ fn minimum_gold_precedes_levy_discount_and_final_rounding() {
     for (levied, expected) in [(false, 500), (true, 0)] {
         let (mut sim, actor, unit) = fixture();
         sim.game.systems.environment.speed_percent = GameSpeed::Online.percent();
-        unlock(&mut sim, actor, &["swordsman"]);
+        unlock(&mut sim, actor, &[UnitKind::Swordsman]);
         let rules = Arc::make_mut(&mut sim.rules);
-        rules.units.get_mut("swordsman").unwrap().cost = rules.units["warrior"].cost;
+        rules.units.get_mut(UnitKind::Swordsman).unwrap().cost =
+            rules.units[UnitKind::Warrior].cost;
         if levied {
             let player = sim.game.players.get_mut(actor).unwrap();
             player.civilization = Some(PlayerCivilization::Major(CivilizationKind::Hungary));

@@ -3,6 +3,8 @@
 use super::{combat::stock_raw_combat_strengths_with_melee, formation};
 #[cfg(test)]
 use crate::research::{ResearchKey, membership::CivicId, membership::TechnologyId};
+#[cfg(test)]
+use crate::model::UnitKind;
 use crate::{
     ids::PlayerId,
     model::{Era, Game, OwnerRosterUnit, PlayerKind, UnitFormation},
@@ -41,7 +43,7 @@ pub(crate) fn sample_stock_land_military_strength(
         .units
         .owner_roster(owner)
         .filter_map(|(id, unit)| {
-            let definition = rules.units.get_kind(unit.kind())?;
+            let definition = rules.units.get(*unit.kind())?;
             if definition.domain != Domain::Land {
                 return None;
             }
@@ -167,7 +169,7 @@ mod tests {
         )
         .unwrap();
         let city = sim.game.players.get(SECOND).unwrap().capital.unwrap();
-        let production = Production::Unit("warrior".into());
+        let production = Production::Unit(UnitKind::Warrior.into());
         sim.execute(
             SECOND,
             Command::SetProduction {
@@ -222,7 +224,7 @@ mod tests {
     #[test]
     fn roster_uses_raw_channels_formation_and_hp_with_per_unit_q8_truncation() {
         let mut rules = Ruleset::stock();
-        let siege = rules.units.get_mut("catapult").unwrap();
+        let siege = rules.units.get_mut(UnitKind::Catapult).unwrap();
         siege.melee = 0;
         assert!(siege.bombard > 0);
 
@@ -232,7 +234,7 @@ mod tests {
             owner.units.clear();
         }
         let actor = FIRST;
-        let mut insert = |key: &str, hp| {
+        let mut insert = |key: UnitKind, hp| {
             lifecycle::insert_unit(
                 &mut game,
                 Unit {
@@ -244,23 +246,23 @@ mod tests {
                 },
             )
         };
-        insert("archer", 10);
-        insert("archer", 10);
+        insert(UnitKind::Archer, 10);
+        insert(UnitKind::Archer, 10);
         for _ in 0..10 {
-            insert("scout", 1);
+            insert(UnitKind::Scout, 1);
         }
-        insert("catapult", 100);
-        insert("galley", 100);
-        insert("fighter", 100);
-        let held = insert("warrior", 100);
+        insert(UnitKind::Catapult, 100);
+        insert(UnitKind::Galley, 100);
+        insert(UnitKind::Fighter, 100);
+        let held = insert(UnitKind::Warrior, 100);
         set_formation(&rules, &mut game, held, 3);
         lifecycle::remove_unit_with_delayed_owner_slot(&rules, &mut game, held);
         assert!(!game.systems.tactics.units.contains_key(&held));
 
-        let archer = &rules.units["archer"];
+        let archer = &rules.units[UnitKind::Archer];
         let unplaced = game.units.insert_unplaced(UnplacedUnit {
             owner: actor,
-            kind: "archer".into(),
+            kind: UnitKind::Archer,
             formation: UnitFormation::CorpsOrFleet,
             upgrade: Some(UnitUpgradeProgress::from_unit(
                 &Unit {
@@ -268,7 +270,7 @@ mod tests {
                     ..Unit::default()
                 },
                 0,
-                "archer",
+                UnitKind::Archer,
                 archer,
             )),
             ..UnplacedUnit::default()
@@ -276,12 +278,12 @@ mod tests {
         game.units.remove_unplaced(unplaced, true).unwrap();
         game.units.insert_unplaced(UnplacedUnit {
             owner: actor,
-            kind: "warrior".into(),
+            kind: UnitKind::Warrior,
             ..UnplacedUnit::default()
         });
         game.units.insert(Unit {
             owner: actor,
-            kind: "warrior".into(),
+            kind: UnitKind::Warrior,
             plot: PlotId(u32::MAX),
             hp: 100,
             ..Unit::default()

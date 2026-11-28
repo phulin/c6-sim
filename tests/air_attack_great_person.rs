@@ -1,5 +1,6 @@
 use c6_sim::model::DistrictKind;
 use c6_sim::research::membership::TechnologyId;
+use c6_sim::model::UnitKind;
 #[path = "support/owner_activation.rs"]
 mod owner_activation;
 
@@ -58,10 +59,16 @@ fn found_city(game: &mut Game, owner: PlayerId, plot: PlotId) {
     tile.district = Some(center);
 }
 
-fn insert_unit(game: &mut Game, owner: PlayerId, kind: &str, plot: PlotId, charges: u32) -> UnitId {
+fn insert_unit(
+    game: &mut Game,
+    owner: PlayerId,
+    kind: UnitKind,
+    plot: PlotId,
+    charges: u32,
+) -> UnitId {
     let id = game.units.insert(Unit {
         owner,
-        kind: kind.into(),
+        kind,
         plot,
         hp: 100,
         movement: MovementPoints::from_whole(2),
@@ -232,7 +239,7 @@ impl Fixture {
         found_city(&mut game, ATTACKER, SECOND_CITY);
         found_city(&mut game, DEFENDER, DEFENDER_CITY);
 
-        let engineer = insert_unit(&mut game, DEFENDER, "military_engineer", AIRSTRIP, 1);
+        let engineer = insert_unit(&mut game, DEFENDER, UnitKind::MilitaryEngineer, AIRSTRIP, 1);
         game.players
             .get_mut(DEFENDER)
             .unwrap()
@@ -246,9 +253,9 @@ impl Fixture {
         tactics::apply(&rules, &mut game, DEFENDER, build_airstrip);
         assert!(!game.units.contains(engineer));
 
-        let bomber = insert_unit(&mut game, ATTACKER, "bomber", ATTACKER_CITY, 0);
-        let second_bomber = insert_unit(&mut game, ATTACKER, "bomber", SECOND_CITY, 0);
-        let parked = insert_unit(&mut game, DEFENDER, "fighter", AIRSTRIP, 0);
+        let bomber = insert_unit(&mut game, ATTACKER, UnitKind::Bomber, ATTACKER_CITY, 0);
+        let second_bomber = insert_unit(&mut game, ATTACKER, UnitKind::Bomber, SECOND_CITY, 0);
+        let parked = insert_unit(&mut game, DEFENDER, UnitKind::Fighter, AIRSTRIP, 0);
         air::reconcile(&rules, &mut game);
         let base = &game.systems.air.aircraft[&parked];
         assert_eq!(base.base, Base::Airstrip(AIRSTRIP));

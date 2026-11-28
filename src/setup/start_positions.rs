@@ -8,6 +8,8 @@ mod stock_major_sites;
 mod stock_regions;
 
 use super::resource_options::stock_feature_blocks_deposit;
+#[cfg(test)]
+use crate::model::UnitKind;
 use crate::{
     civilization::{StartBias, StartBiasTier, TieredStartBias},
     diplomacy::CityStateIdentity,
@@ -1166,7 +1168,7 @@ mod tests {
                     .copied()
                     .find(|&id| {
                         let unit = game.units.get(id).unwrap();
-                        unit.kind == "settler" && unit.plot == start
+                        unit.kind == UnitKind::Settler && unit.plot == start
                     })
                     .unwrap_or_else(|| panic!("no Settler on featured start for {owner:?}"));
                 match player.kind {

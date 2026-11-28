@@ -85,7 +85,7 @@ pub enum Dedication {
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub enum Command {
     ChooseDedication { dedication: Dedication },
-    ClaimUnitReward { kind: String, plot: PlotId },
+    ClaimUnitReward { kind: UnitKind, plot: PlotId },
 }
 #[derive(Clone, Debug, Default, Serialize, Deserialize)]
 pub struct PlayerEra {
@@ -283,7 +283,7 @@ pub struct State {
     #[serde(skip_serializing_if = "DisasterIntensity::is_moderate")]
     pub disaster_intensity: DisasterIntensity,
     pub next_moment_event: u64,
-    pub pending_unit_rewards: BTreeMap<PlayerId, Vec<String>>,
+    pub pending_unit_rewards: BTreeMap<PlayerId, Vec<UnitKind>>,
     pub power_dispatch: BTreeMap<PlayerId, PowerDispatch>,
     pub reactor_age: BTreeMap<DistrictId, u32>,
     pub historic_moments: BTreeMap<PlayerId, Milestones>,
@@ -901,7 +901,7 @@ pub fn validate(
     match cmd {
         Command::ChooseDedication { dedication } => validate_dedication(game, actor, *dedication),
         Command::ClaimUnitReward { kind, plot } => {
-            ages::UnitRewardClaim::prepare(rules, game, actor, kind, *plot).map(|_| ())
+            ages::UnitRewardClaim::prepare(rules, game, actor, *kind, *plot).map(|_| ())
         }
     }
 }
@@ -922,7 +922,7 @@ pub(crate) fn prepare<'r>(
             }
         }
         Command::ClaimUnitReward { ref kind, plot } => Decision::Reward(
-            ages::UnitRewardClaim::prepare(rules, game, actor, kind, plot)?,
+            ages::UnitRewardClaim::prepare(rules, game, actor, *kind, plot)?,
         ),
     };
     Ok(Plan { actor, decision })
@@ -2146,7 +2146,8 @@ pub fn validate_state(_rules: &Ruleset, game: &Game) -> Result<(), String> {
         return Err("invalid environment simulation parameters".into());
     }
     if state.pending_unit_rewards.iter().any(|(actor, rewards)| {
-        game.players.get(*actor).is_none() || rewards.iter().any(|k| k != "giant_death_robot")
+        game.players.get(*actor).is_none()
+            || rewards.iter().any(|k| *k != UnitKind::GiantDeathRobot)
     }) {
         return Err("invalid pending environment reward".into());
     }
@@ -2378,19 +2379,23 @@ pub fn golden_dedication(game: &Game, actor: PlayerId, dedication: Dedication) -
         matches!(e.age, Age::Golden | Age::Heroic) && e.dedications.contains(&dedication)
     })
 }
-pub fn unit_movement_bonus(game: &Game, actor: PlayerId, kind: &str) -> i32 {
-    if (kind == "builder" && golden_dedication(game, actor, Dedication::Monumentality))
-        || (matches!(kind, "missionary" | "apostle" | "inquisitor" | "guru")
-            && golden_dedication(game, actor, Dedication::Exodus))
+pub fn unit_movement_bonus(game: &Game, actor: PlayerId, kind: UnitKind) -> i32 {
+    if (kind == UnitKind::Builder && golden_dedication(game, actor, Dedication::Monumentality))
+        || (matches!(
+            kind,
+            UnitKind::Missionary | UnitKind::Apostle | UnitKind::Inquisitor | UnitKind::Guru
+        ) && golden_dedication(game, actor, Dedication::Exodus))
     {
         2
     } else {
         0
     }
 }
-pub fn unit_charge_bonus(game: &Game, actor: PlayerId, kind: &str) -> u32 {
-    if matches!(kind, "missionary" | "apostle" | "inquisitor" | "guru")
-        && golden_dedication(game, actor, Dedication::Exodus)
+pub fn unit_charge_bonus(game: &Game, actor: PlayerId, kind: UnitKind) -> u32 {
+    if matches!(
+        kind,
+        UnitKind::Missionary | UnitKind::Apostle | UnitKind::Inquisitor | UnitKind::Guru
+    ) && golden_dedication(game, actor, Dedication::Exodus)
     {
         2
     } else {

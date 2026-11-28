@@ -1,11 +1,12 @@
 //! Feature clearing and charged worker operations.
+use c6_sim::model::UnitKind;
+use c6_sim::model::ResourceKind;
 use crate::adjacent_worker::adjacent_worker;
 use c6_sim::city_economy::FoodBank;
 use c6_sim::diplomacy::{GovernorKind, Promotion};
 use c6_sim::model::CivilizationKind;
 use c6_sim::model::ImprovementKind;
 use c6_sim::model::PlayerCivilization;
-use c6_sim::model::ResourceKind;
 use c6_sim::model::{DistrictKind, WonderKind};
 use c6_sim::research::{membership::CivicId, membership::TechnologyId};
 #[path = "support/policy_configuration.rs"]
@@ -24,7 +25,7 @@ use c6_sim::{
 use std::sync::Arc;
 fn fixture(feature: Feature) -> (Simulator, PlayerId, CityId, UnitId, PlotId) {
     let (mut sim, actor, city, builder, plot) = adjacent_worker(
-        "builder",
+        UnitKind::Builder,
         3,
         Plot {
             terrain: Terrain::Grassland,
@@ -148,7 +149,7 @@ fn stock_rainforest_credits_nearest_city_production_before_food_growth() {
             established_turn: sim.game.turn,
             ..c6_sim::model::Governor::new(GovernorKind::Magnus)
         });
-    let item = c6_sim::model::Production::Unit("scout".into());
+    let item = c6_sim::model::Production::Unit(UnitKind::Scout.into());
     sim.execute(
         actor,
         Command::SetProduction {
@@ -208,7 +209,7 @@ fn stock_deforestation_treaty_pays_without_a_recipient_city() {
         .unwrap()
         .settler;
     let unit = sim.game.units.get_mut(builder).unwrap();
-    unit.kind = "builder".into();
+    unit.kind = UnitKind::Builder;
     unit.charges = 1;
     let plot = unit.plot;
     let tile = sim.game.board.get_mut(plot).unwrap();
@@ -243,7 +244,7 @@ fn woods_finishes_order_with_only_raw_overflow_and_final_charge_cleanup() {
         actor,
         Command::SetProduction {
             city,
-            production: c6_sim::model::Production::Unit("scout".into()),
+            production: c6_sim::model::Production::Unit(UnitKind::Scout.into()),
         },
     )
     .unwrap();
@@ -275,7 +276,7 @@ fn woods_finishes_order_with_only_raw_overflow_and_final_charge_cleanup() {
         sim.game
             .units
             .iter()
-            .any(|(_, u)| u.owner == actor && u.kind == "scout")
+            .any(|(_, u)| u.owner == actor && u.kind == UnitKind::Scout)
     );
 }
 #[test]
@@ -473,7 +474,7 @@ fn completing_pyramids_with_a_chop_adds_a_builder_charge_before_spending_one() {
     sim.game.units.get_mut(builder).unwrap().charges = 1;
     let engineer = sim.game.units.insert(Unit {
         owner: actor,
-        kind: "military_engineer".into(),
+        kind: UnitKind::MilitaryEngineer,
         plot: target,
         hp: 100,
         movement: MovementPoints::from_whole(2),
@@ -499,7 +500,7 @@ fn completing_pyramids_with_a_chop_adds_a_builder_charge_before_spending_one() {
         sim.game
             .units
             .iter()
-            .any(|(id, u)| id != builder && u.owner == actor && u.kind == "builder")
+            .any(|(id, u)| id != builder && u.owner == actor && u.kind == UnitKind::Builder)
     );
 }
 

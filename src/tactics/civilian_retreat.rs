@@ -1,4 +1,5 @@
 use crate::model::DistrictKind;
+use crate::model::UnitKind;
 use crate::{
     MovementPoints,
     ids::{CityId, PlayerId, PlotId, UnitId},
@@ -8,7 +9,7 @@ use crate::{
 };
 use std::collections::BTreeSet;
 
-pub(crate) fn eligible_kind(rules: &Ruleset, kind: &str) -> bool {
+pub(crate) fn eligible_kind(rules: &Ruleset, kind: UnitKind) -> bool {
     rules.stock_unit_can_retreat_when_captured(kind)
 }
 
@@ -23,11 +24,11 @@ pub(crate) fn try_retreat_unit(
     let Some(unit) = game
         .units
         .get(id)
-        .filter(|unit| unit.hp > 0 && eligible_kind(rules, &unit.kind))
+        .filter(|unit| unit.hp > 0 && eligible_kind(rules, unit.kind))
     else {
         return false;
     };
-    let domain = rules.units[unit.kind.as_str()].domain;
+    let domain = rules.units[unit.kind].domain;
     let Some(to) = destination(rules, game, unit.owner, unit.plot, domain, excluded_city) else {
         return false;
     };
@@ -72,8 +73,7 @@ pub(crate) fn destination(
         .filter_map(|(_, unit)| {
             (unit.hp > 0
                 && unit.owner != owner
-                && rules.stock_unit_location_layer(&unit.kind)
-                    == Some(StockUnitLocationLayer::Main))
+                && rules.stock_unit_location_layer(unit.kind) == Some(StockUnitLocationLayer::Main))
             .then_some(unit.plot)
         })
         .chain(
@@ -139,15 +139,19 @@ mod tests {
         let eligible: Vec<_> = rules
             .units
             .keys()
-            .filter(|kind| eligible_kind(&rules, kind))
-            .map(String::as_str)
+            .filter(|kind| eligible_kind(&rules, *kind))
             .collect();
         assert_eq!(
             eligible,
-            ["archaeologist", "great_prophet", "naturalist", "rock_band"]
+            [
+                UnitKind::Archaeologist,
+                UnitKind::GreatProphet,
+                UnitKind::Naturalist,
+                UnitKind::RockBand
+            ]
         );
-        rules.units.remove("naturalist");
-        assert!(!eligible_kind(&rules, "naturalist"));
-        assert!(eligible_kind(&rules, "archaeologist"));
+        rules.units.remove(UnitKind::Naturalist);
+        assert!(!eligible_kind(&rules, UnitKind::Naturalist));
+        assert!(eligible_kind(&rules, UnitKind::Archaeologist));
     }
 }

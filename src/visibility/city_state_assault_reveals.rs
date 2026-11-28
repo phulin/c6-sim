@@ -35,7 +35,7 @@ impl<'a> Source<'a> {
             || crate::tactics::movement_participants(game, unit)
                 .nth(1)
                 .is_some()
-            || rules.units.get_kind(&moving.kind)?.domain == crate::rules::Domain::Air
+            || rules.units.get(moving.kind)?.domain == crate::rules::Domain::Air
         {
             return None;
         }
@@ -131,7 +131,7 @@ mod tests {
                 .unwrap()
                 .0;
             game.active_player = observer;
-            let unit = add_sight_unit(&mut game, observer, start, "warrior");
+            let unit = add_sight_unit(&mut game, observer, start, UnitKind::Warrior);
             Self {
                 rules,
                 game,

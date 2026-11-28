@@ -112,7 +112,7 @@ fn install_district(s: &mut Simulator, city: CityId, kind: DistrictKind) -> Dist
     let d = s.game.districts.insert(District {
         city,
         plot,
-        kind: kind,
+        kind,
         ..Default::default()
     });
     s.game.cities.get_mut(city).unwrap().districts.push(d);
@@ -1075,7 +1075,7 @@ fn sabum_existing_stats_and_cavalry_consumer_are_preserved() {
     let plot = s.game.cities.get(city).unwrap().plot;
     let unit = s.game.units.insert(Unit {
         owner: a,
-        kind: "sabum_kibittum".into(),
+        kind: UnitKind::SabumKibittum,
         plot,
         hp: 100,
         ..Default::default()
@@ -1083,7 +1083,7 @@ fn sabum_existing_stats_and_cavalry_consumer_are_preserved() {
     s.game.players.get_mut(a).unwrap().units.push(unit);
     let enemy = s.game.units.insert(Unit {
         owner: a,
-        kind: "horseman".into(),
+        kind: UnitKind::Horseman,
         plot,
         hp: 100,
         ..Default::default()
@@ -1092,7 +1092,7 @@ fn sabum_existing_stats_and_cavalry_consumer_are_preserved() {
     let stats = query::unit_stats(&s.rules, &s.game, unit).unwrap();
     assert_eq!(
         (
-            s.rules.units["sabum_kibittum"].cost,
+            s.rules.units[UnitKind::SabumKibittum].cost,
             stats.melee,
             stats.sight
         ),
@@ -1100,7 +1100,7 @@ fn sabum_existing_stats_and_cavalry_consumer_are_preserved() {
     );
     assert_eq!(stats.movement, c6_sim::MovementPoints::from_whole(3));
     let against_cavalry = civ::strength(&s.rules, &s.game, unit, Some(enemy), true, plot);
-    s.game.units.get_mut(enemy).unwrap().kind = "warrior".into();
+    s.game.units.get_mut(enemy).unwrap().kind = UnitKind::Warrior;
     assert_eq!(
         against_cavalry - civ::strength(&s.rules, &s.game, unit, Some(enemy), true, plot),
         17

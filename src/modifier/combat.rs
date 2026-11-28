@@ -1,8 +1,9 @@
 //! Policy-owned combat strength evaluated from an immutable encounter.
 use super::{Operation, Value};
+use crate::model::UnitKind;
 use crate::{
     ids::{PlayerId, PlotId, UnitId},
-    model::{Era, Game, Key, Player, PlayerKind, Unit},
+    model::{Era, Game, Player, PlayerKind, Unit},
     ordinary_content::{CombatCondition, PolicyEffect, active_policy_definitions},
     rules::{Ruleset, UnitClass},
     tactics::{AttackMethod, CombatContext},
@@ -12,7 +13,7 @@ use serde::{Deserialize, Serialize};
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub enum CombatRecipientCondition {
     UnitClasses(Vec<UnitClass>),
-    ExcludesUnit(Key),
+    ExcludesUnit(crate::model::UnitKind),
     Attacking,
     /// Ordinary melee or a Recon unit's ordinary ranged attack method.
     MeleeOrReconRanged,
@@ -41,8 +42,6 @@ impl CombatModifier {
         self.strength().is_some()
             && self.conditions.iter().all(|condition| match condition {
                 CombatRecipientCondition::UnitClasses(classes) => !classes.is_empty(),
-                // An excluded unit may be absent from a custom catalog.
-                CombatRecipientCondition::ExcludesUnit(key) => !key.is_empty(),
                 _ => true,
             })
     }
@@ -76,7 +75,7 @@ impl<'a> CombatFacts<'a> {
             rules,
             game,
             unit,
-            class: rules.units.get_kind(&unit.kind)?.class,
+            class: rules.units.get(unit.kind)?.class,
             context,
         })
     }
@@ -137,7 +136,7 @@ impl<'a> CombatFacts<'a> {
                 .is_some_and(|(own, opponent)| own != opponent),
             OpponentUnitEraAtLeast(era) => self
                 .opponent_unit()
-                .and_then(|unit| self.rules.units.get_kind(&unit.kind))
+                .and_then(|unit| self.rules.units.get(unit.kind))
                 .is_some_and(|def| def.era >= *era),
             OpponentCity => self.context.city().is_some(),
             OpponentUnit => self.context.unit().is_some(),
@@ -151,7 +150,7 @@ impl<'a> CombatFacts<'a> {
             CombatCondition::MeleeAttack => {
                 return self.matches(&Attacking)
                     && self.matches(&MeleeOrReconRanged)
-                    && self.unit.kind != "warrior_monk";
+                    && self.unit.kind != UnitKind::WarriorMonk;
             }
             CombatCondition::Barbarians => OpponentPlayerKind(PlayerKind::Barbarian),
             CombatCondition::FriendlyTerritory => FriendlyBattlePlot {

@@ -1,9 +1,10 @@
+use c6_sim::model::UnitKind;
+use c6_sim::model::ResourceKind;
 use super::city_state_opening::found_city_state_capital;
 use crate::owner_activation;
 use c6_sim::model::CivilizationKind;
 use c6_sim::model::LeaderKind;
 use c6_sim::model::PlayerCivilization;
-use c6_sim::model::ResourceKind;
 use c6_sim::research::{ResearchKey, membership::TechnologyId};
 use c6_sim::{
     Command, Simulator,
@@ -28,8 +29,8 @@ fn fixture(speed: GameSpeed) -> (Simulator, [UnitId; 3]) {
 
 fn fixture_with_city_state(speed: GameSpeed, founded: bool) -> (Simulator, [UnitId; 3]) {
     let mut rules = stock_ruleset();
-    rules.units.get_mut("warrior").unwrap().cost = 4001;
-    rules.units.get_mut("slinger").unwrap().cost = 3504;
+    rules.units.get_mut(UnitKind::Warrior).unwrap().cost = 4001;
+    rules.units.get_mut(UnitKind::Slinger).unwrap().cost = 3504;
     let mut game = new_game(
         &rules,
         GameConfig {
@@ -62,7 +63,9 @@ fn fixture_with_city_state(speed: GameSpeed, founded: bool) -> (Simulator, [Unit
     let warriors: Vec<_> = game
         .units
         .iter()
-        .filter_map(|(id, unit)| (unit.owner == CITY_STATE && unit.kind == "warrior").then_some(id))
+        .filter_map(|(id, unit)| {
+            (unit.owner == CITY_STATE && unit.kind == UnitKind::Warrior).then_some(id)
+        })
         .collect();
     let [warrior, second_warrior] = warriors[..] else {
         panic!("expected two starting Warriors");
@@ -85,7 +88,7 @@ fn fixture_with_city_state(speed: GameSpeed, founded: bool) -> (Simulator, [Unit
     game.units.get_mut(second_warrior).unwrap().plot = second_plot;
     let slinger = game.units.insert(Unit {
         owner: CITY_STATE,
-        kind: "slinger".into(),
+        kind: UnitKind::Slinger,
         plot: third_plot,
         hp: 77,
         experience: 12,

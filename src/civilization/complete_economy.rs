@@ -648,7 +648,7 @@ pub fn faith_purchase_allowed(r: &Ruleset, g: &Game, actor: PlayerId, item: &Pro
     let abilities = PurchaseAbilities::new(r, g.players.get(actor));
     match item {
         Production::Building(k) => abilities.allows_faith_building(*k, r.buildings.get(*k)),
-        Production::Unit(k) => abilities.allows_faith_unit(k.as_str(), r.units.get(k.as_str())),
+        Production::Unit(k) => abilities.allows_faith_unit(k.kind, r.units.get(k.kind)),
         _ => false,
     }
 }
@@ -690,10 +690,10 @@ impl PurchaseAbilities {
             || (self.aksumite_legacy && key == BuildingKind::ArchaeologicalMuseum)
     }
 
-    pub(crate) fn allows_faith_unit(&self, key: &str, unit: Option<&UnitDef>) -> bool {
+    pub(crate) fn allows_faith_unit(&self, key: UnitKind, unit: Option<&UnitDef>) -> bool {
         (self.exalted_goddess && unit.is_some_and(|d| d.domain == Domain::Sea))
-            || (self.aksumite_legacy && key == "archaeologist")
-            || (self.entrapment && key == "spy")
+            || (self.aksumite_legacy && key == UnitKind::Archaeologist)
+            || (self.entrapment && key == UnitKind::Spy)
     }
 
     pub(crate) fn worship_purchase_percent(&self, building: BuildingKind) -> Option<i32> {

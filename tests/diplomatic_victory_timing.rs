@@ -1,3 +1,4 @@
+use c6_sim::model::UnitKind;
 use c6_sim::model::{DistrictKind, WonderKind};
 use c6_sim::research::{ResearchKey, membership::CivicId, membership::TechnologyId};
 use std::sync::Arc;
@@ -262,7 +263,7 @@ fn a_completed_wonder_qualifies_its_owner_at_the_owners_next_activation() {
             .contains(&wonder)
     );
     assert!(sim.game.world.winner.is_none());
-    let order = Production::Unit("warrior".into());
+    let order = Production::Unit(UnitKind::Warrior.into());
     sim.execute(
         A,
         Command::SetProduction {
@@ -391,7 +392,7 @@ fn winning_diplomacy_keeps_the_result_after_later_science_arrival_and_upkeep() {
         A,
         Command::SetProduction {
             city,
-            production: Production::Unit("warrior".into()),
+            production: Production::Unit(UnitKind::Warrior.into()),
         },
     )
     .unwrap();
@@ -399,7 +400,7 @@ fn winning_diplomacy_keeps_the_result_after_later_science_arrival_and_upkeep() {
         &sim.rules,
         &mut sim.game,
         city,
-        sim.rules.units["warrior"].cost,
+        sim.rules.units[UnitKind::Warrior].cost,
     )
     .unwrap();
 
@@ -423,7 +424,7 @@ fn winning_diplomacy_keeps_the_result_after_later_science_arrival_and_upkeep() {
         sim.game
             .units
             .iter()
-            .any(|(_, unit)| unit.owner == A && unit.kind == "warrior")
+            .any(|(_, unit)| unit.owner == A && unit.kind == UnitKind::Warrior)
     );
     assert_eq!(
         sim.game.players.get(A).unwrap().space_race,
@@ -444,7 +445,7 @@ fn post_victory_elimination_cannot_replace_the_historical_winner_with_domination
     // Leave the Settler as A's last unit so bankruptcy eliminates A.
     let roster = &mut sim.game.players.get_mut(A).unwrap().units;
     roster.retain(|&id| {
-        if sim.game.units.get(id).unwrap().kind == "settler" {
+        if sim.game.units.get(id).unwrap().kind == UnitKind::Settler {
             true
         } else {
             sim.game.units.remove(id);
@@ -456,7 +457,7 @@ fn post_victory_elimination_cannot_replace_the_historical_winner_with_domination
     };
     Arc::make_mut(&mut sim.rules)
         .units
-        .get_mut("settler")
+        .get_mut(UnitKind::Settler)
         .unwrap()
         .maintenance = 1_000;
     sim.game.players.get_mut(A).unwrap().gold.set_cents(0);

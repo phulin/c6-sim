@@ -3,6 +3,7 @@
 //! The evaluator matches production rules against domain state and explicit facts.
 //! The adapter resolves world facts.
 use crate::model::{CivilizationKind, GovernmentKind, LeaderKind};
+use crate::model::UnitKind;
 use crate::{
     diplomacy::CityStateCategory,
     ids::PlotId,
@@ -47,7 +48,7 @@ pub enum ProductionScope {
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub enum UnitSelector {
     All,
-    Key(Key),
+    Key(UnitKind),
     Classes {
         classes: Vec<UnitClass>,
         through: Era,
@@ -68,20 +69,20 @@ pub enum UnitSelector {
     },
     AircraftAndCarriers,
     Domain(Domain),
-    ExceptKeys(Vec<Key>),
+    ExceptKeys(Vec<UnitKind>),
     Any(Vec<UnitSelector>),
 }
 impl UnitSelector {
     fn is_valid(&self, rules: &Ruleset) -> bool {
         match self {
-            Self::Key(key) => rules.units.contains_key(key),
+            Self::Key(key) => rules.units.contains_key(*key),
             Self::Classes { classes, .. } => !classes.is_empty(),
             Self::ClassesBetween {
                 classes,
                 from,
                 through,
             } => !classes.is_empty() && from <= through,
-            Self::ExceptKeys(keys) => keys.iter().all(|key| rules.units.contains_key(key)),
+            Self::ExceptKeys(keys) => keys.iter().all(|key| rules.units.contains_key(*key)),
             Self::Any(selectors) => {
                 !selectors.is_empty() && selectors.iter().all(|selector| selector.is_valid(rules))
             }
@@ -89,10 +90,10 @@ impl UnitSelector {
         }
     }
 
-    pub fn matches(&self, key: &str, unit: &UnitDef) -> bool {
+    pub fn matches(&self, key: UnitKind, unit: &UnitDef) -> bool {
         match self {
             Self::All => true,
-            Self::Key(k) => key == k,
+            Self::Key(k) => key == *k,
             Self::Classes { classes, through } => Self::classes_match(unit, classes, ..=*through),
             Self::ClassesBetween {
                 classes,
@@ -118,7 +119,7 @@ impl UnitSelector {
                 unit.domain == Domain::Air || unit.class == UnitClass::NavalCarrier
             }
             Self::Domain(d) => unit.domain == *d,
-            Self::ExceptKeys(keys) => !keys.iter().any(|k| k == key),
+            Self::ExceptKeys(keys) => !keys.iter().any(|k| *k == key),
             Self::Any(selectors) => selectors.iter().any(|s| s.matches(key, unit)),
         }
     }
@@ -202,7 +203,7 @@ pub struct ProductionContext<'a> {
     /// Prevalidated active identities; the Game-aware adapter filters retained pending cards.
     pub eligible_policies: &'a std::collections::BTreeSet<crate::model::PolicyKind>,
     pub city: &'a City,
-    pub unit_key: &'a str,
+    pub unit_key: UnitKind,
     pub unit: &'a UnitDef,
     pub activated: &'a [ActivatedSource],
     pub facts: &'a [ProductionFact],
@@ -365,10 +366,10 @@ impl ProductionContext<'_> {
         }
     }
 }
-fn policy_selector_matches(selector: &ProductionSelector, key: &str, unit: &UnitDef) -> bool {
+fn policy_selector_matches(selector: &ProductionSelector, key: UnitKind, unit: &UnitDef) -> bool {
     use ProductionSelector::*;
     match selector {
-        Unit(kind) => key == kind,
+        Unit(kind) => key == *kind,
         Classes(classes, through) => UnitSelector::classes_match(unit, classes, ..=*through),
         ClassesBetween(classes, from, through) => {
             UnitSelector::classes_match(unit, classes, *from..=*through)
@@ -376,7 +377,7 @@ fn policy_selector_matches(selector: &ProductionSelector, key: &str, unit: &Unit
         Military => UnitSelector::CombatStrength.matches(key, unit),
         Naval(through) => UnitSelector::Naval { through: *through }.matches(key, unit),
         AircraftAndCarriers => UnitSelector::AircraftAndCarriers.matches(key, unit),
-        AllUnitsExceptRockBands => key != "rock_band",
+        AllUnitsExceptRockBands => key != UnitKind::RockBand,
         _ => false,
     }
 }

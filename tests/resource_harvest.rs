@@ -1,4 +1,6 @@
 //! Resource harvest yields and the external-policy contract.
+use c6_sim::model::UnitKind;
+use c6_sim::model::ResourceKind;
 use c6_sim::action_space::resolves;
 use c6_sim::city_economy::FoodBank;
 use c6_sim::diplomacy::GovernorKind;
@@ -7,7 +9,6 @@ use c6_sim::model::ImprovementKind;
 use c6_sim::model::LeaderKind;
 use c6_sim::model::PlayerCivilization;
 use c6_sim::model::PolicyKind;
-use c6_sim::model::ResourceKind;
 use c6_sim::model::WonderKind;
 use c6_sim::research::membership::TechnologyId;
 use c6_sim::{
@@ -77,7 +78,7 @@ fn fixture_with_rules(
     };
     let builder = sim.game.units.insert(Unit {
         owner: actor,
-        kind: "builder".into(),
+        kind: UnitKind::Builder,
         plot,
         hp: 100,
         movement: MovementPoints::from_whole(2),
@@ -255,12 +256,12 @@ fn production_finishes_immediately_with_item_bonus_and_only_raw_overflow() {
         sim.game.units.get_mut(builder).unwrap().charges = 1;
         // A large neutral item and an installed custom +100% production policy.
         let mut rules = (*sim.rules).clone();
-        rules.units.get_mut("scout").unwrap().cost = 10000;
+        rules.units.get_mut(UnitKind::Scout).unwrap().cost = 10000;
         rules.policies.insert(
             PolicyKind::UrbanPlanning,
             c6_sim::rules::PolicyDef {
                 effects: vec![c6_sim::ordinary_content::PolicyEffect::Production(
-                    c6_sim::ordinary_content::ProductionSelector::Unit("scout".into()),
+                    c6_sim::ordinary_content::ProductionSelector::Unit(UnitKind::Scout),
                     100,
                 )],
                 ..Default::default()
@@ -277,7 +278,7 @@ fn production_finishes_immediately_with_item_bonus_and_only_raw_overflow() {
             actor,
             Command::SetProduction {
                 city,
-                production: Production::Unit("scout".into()),
+                production: Production::Unit(UnitKind::Scout.into()),
             },
         )
         .unwrap();
@@ -310,7 +311,7 @@ fn production_finishes_immediately_with_item_bonus_and_only_raw_overflow() {
                 sim.game
                     .units
                     .iter()
-                    .any(|(_, u)| u.owner == actor && u.kind == "scout")
+                    .any(|(_, u)| u.owner == actor && u.kind == UnitKind::Scout)
             );
         } else {
             assert_eq!(
@@ -360,7 +361,7 @@ fn rejected_commands_are_atomic_for_prerequisites_ownership_charges_and_restrict
                 sim.game.units.get_mut(builder).unwrap().movement = MovementPoints::ZERO;
             }
             3 => {
-                sim.game.units.get_mut(builder).unwrap().kind = "warrior".into();
+                sim.game.units.get_mut(builder).unwrap().kind = UnitKind::Warrior;
             }
             4 => {
                 sim.game.units.get_mut(builder).unwrap().owner = PlayerId(1);
@@ -431,7 +432,7 @@ fn stock_resource_harvest_without_a_city_removes_the_resource_without_gold() {
         .unwrap()
         .settler;
     let unit = sim.game.units.get_mut(builder).unwrap();
-    unit.kind = "builder".into();
+    unit.kind = UnitKind::Builder;
     unit.charges = 1;
     let plot = unit.plot;
     let tile = sim.game.board.get_mut(plot).unwrap();

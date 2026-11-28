@@ -68,7 +68,7 @@ fn fixture_for(
         .game
         .units
         .iter()
-        .filter(|(_, u)| u.kind == "settler")
+        .filter(|(_, u)| u.kind == UnitKind::Settler)
         .map(|(id, u)| (id, u.plot))
         .collect();
     for (id, plot) in settlers {
@@ -266,7 +266,7 @@ fn reservations_consume_integer_and_fractional_average_eligibility_and_keep_lock
             &rules,
             &mut game,
             cities[0],
-            Production::Unit("scout".into()),
+            Production::Unit(UnitKind::Scout.into()),
         )
         .unwrap();
         assert_eq!(
@@ -279,7 +279,7 @@ fn reservations_consume_integer_and_fractional_average_eligibility_and_keep_lock
             &rules,
             &mut game,
             cities[1],
-            Production::Unit("scout".into()),
+            Production::Unit(UnitKind::Scout.into()),
         )
         .unwrap();
         assert_eq!(
@@ -365,7 +365,7 @@ fn saved_district_prices_refresh_when_free_research_completes() {
             actor,
             Command::SetProduction {
                 city: cities[0],
-                production: Production::Unit("scout".into()),
+                production: Production::Unit(UnitKind::Scout.into()),
             },
         )
         .unwrap();
@@ -518,7 +518,7 @@ fn start_era_sets_the_district_price_and_queued_sites_lock_the_fixed_basis() {
         );
     }
     let mut sim = Simulator::new(Arc::new(rules), game).unwrap();
-    let scout = Production::Unit("scout".into());
+    let scout = Production::Unit(UnitKind::Scout.into());
     sim.execute(
         actor,
         Command::SetProduction {
@@ -709,7 +709,7 @@ fn district_purchases_use_the_scaled_live_quote_in_both_currencies() {
                         .unwrap()
                         .cost = 11_000;
                 }
-                let other = Production::Unit("scout".into());
+                let other = Production::Unit(UnitKind::Scout.into());
                 production::select(&rules, &mut game, cities[0], other.clone()).unwrap();
                 production::add(&rules, &mut game, cities[0], 123).unwrap();
                 governor(&mut game, actor, cities[0], faith);
@@ -890,7 +890,7 @@ fn diplomatic_quarter_reservation_blocks_other_cities_and_production_awards_one_
     };
     let select_scout = |city| Command::SetProduction {
         city,
-        production: Production::Unit("scout".into()),
+        production: Production::Unit(UnitKind::Scout.into()),
     };
     let alternatives = [
         Command::SetProduction {

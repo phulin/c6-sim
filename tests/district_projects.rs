@@ -2,6 +2,7 @@ use c6_sim::model::DistrictKind;
 use c6_sim::model::ProjectKind;
 use c6_sim::religion::BeliefId;
 use c6_sim::research::{ResearchKey, membership::CivicId, membership::TechnologyId};
+use c6_sim::model::UnitKind;
 use c6_sim::{
     congress::{Enactment, Resolution, Side, Target},
     diplomacy,
@@ -210,7 +211,12 @@ fn district_project_conversion_is_paid_at_the_following_owner_activation() {
             rules: sim.rules.clone(),
             game: sim.game.clone(),
         };
-        select(&mut control, actor, city, Production::Unit("scout".into()));
+        select(
+            &mut control,
+            actor,
+            city,
+            Production::Unit(UnitKind::Scout.into()),
+        );
         let project = Production::Project(key);
         select(&mut sim, actor, city, project.clone());
         production::add(&sim.rules, &mut sim.game, city, 725).unwrap();
@@ -279,7 +285,12 @@ fn district_project_conversion_is_paid_at_the_following_owner_activation() {
         };
         assert_eq!(income_difference(&sim, &control), (0, 0, 0, 0), "{key}");
 
-        select(&mut sim, actor, city, Production::Unit("scout".into()));
+        select(
+            &mut sim,
+            actor,
+            city,
+            Production::Unit(UnitKind::Scout.into()),
+        );
         let bank = &mut sim.game.cities.get_mut(city).unwrap().production_bank;
         *bank = serde_json::from_str(&serde_json::to_string(bank).unwrap()).unwrap();
         assert_projection(&sim, &control);
@@ -412,7 +423,7 @@ fn committed_district_project_promotes_earns_yields_and_completes_after_pillage(
     let item = Production::Project(key);
     select(&mut sim, actor, city, item.clone());
     production::add(&sim.rules, &mut sim.game, city, 123).unwrap();
-    let waiting_item = Production::Unit("scout".into());
+    let waiting_item = Production::Unit(UnitKind::Scout.into());
     select(&mut sim, actor, city, waiting_item.clone());
     let baseline = query::city_yields(&sim.rules, &sim.game, city);
     let enqueue = Command::EditProductionQueue {
@@ -464,7 +475,7 @@ fn founder_activation_spreads_pressure_before_completing_its_selected_project() 
     let (mut sim, actor, city) = fixture(GameSpeed::Marathon);
     let key = ProjectKind::HolySitePrayers;
     let prayers = Production::Project(key);
-    let scout = Production::Unit("scout".into());
+    let scout = Production::Unit(UnitKind::Scout.into());
     install_project_district(&mut sim, actor, city, key);
     select(&mut sim, actor, city, scout.clone());
     sim.execute(actor, Command::EndTurn).unwrap();
@@ -681,7 +692,7 @@ fn bread_and_circuses_pressure_follows_the_queue_front() {
                 .unwrap_or(0)
         };
         let order = Production::Project(key);
-        let scout = Production::Unit("scout".into());
+        let scout = Production::Unit(UnitKind::Scout.into());
         select(&mut sim, actor, city, scout.clone());
         let base = [city, targets[0], targets[1], targets[2]].map(|target| pressure(&sim, target));
         assert_eq!(base[3], 0);
@@ -747,7 +758,7 @@ fn bread_and_circuses_pressure_uses_the_order_at_the_other_owners_activation() {
         &mut completing,
         actor,
         city,
-        Production::Unit("scout".into()),
+        Production::Unit(UnitKind::Scout.into()),
     );
     completing.execute(actor, Command::EndTurn).unwrap();
     let neighbor = completing.game.active_player;
@@ -770,7 +781,7 @@ fn bread_and_circuses_pressure_uses_the_order_at_the_other_owners_activation() {
         &mut completing,
         neighbor,
         target,
-        Production::Unit("scout".into()),
+        Production::Unit(UnitKind::Scout.into()),
     );
     completing.execute(neighbor, Command::EndTurn).unwrap();
     end_free_cities_turn(&mut completing);
@@ -841,7 +852,7 @@ fn bread_and_circuses_pressure_uses_the_order_at_the_other_owners_activation() {
         &mut completing,
         actor,
         city,
-        Production::Unit("scout".into()),
+        Production::Unit(UnitKind::Scout.into()),
     );
     let [without, with] = [completing, repeating].map(|mut sim| {
         let before = sim.game.cities.get(target).unwrap().loyalty_units();

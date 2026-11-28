@@ -1,7 +1,9 @@
+use c6_sim::model::UnitKind;
+use c6_sim::model::ResourceKind;
 use c6_sim::model::BuildingKind;
 use c6_sim::model::DistrictKind;
 use c6_sim::model::ImprovementKind;
-use c6_sim::model::{ProjectKind, ResourceKind};
+use c6_sim::model::{ProjectKind};
 use c6_sim::research::{ResearchKey, membership::CivicId, membership::TechnologyId};
 use std::sync::Arc;
 
@@ -91,10 +93,10 @@ fn fixture() -> (Simulator, PlayerId, CityId, DistrictId, PlotId) {
     (sim, actor, city, district, plot)
 }
 
-fn add_unit(sim: &mut Simulator, owner: PlayerId, kind: &str, plot: PlotId) -> UnitId {
+fn add_unit(sim: &mut Simulator, owner: PlayerId, kind: UnitKind, plot: PlotId) -> UnitId {
     let id = sim.game.units.insert(Unit {
         owner,
-        kind: kind.into(),
+        kind,
         plot,
         hp: 100,
         movement: MovementPoints::from_whole(2),
@@ -166,8 +168,8 @@ fn reactor_accident_severities_apply_distinct_damage_and_fallout_without_rng() {
     let city_state = sim.game.cities.get_mut(city).unwrap();
     city_state.population = 5;
     city_state.worked_plots.insert(improvement_plot);
-    let military = add_unit(&mut sim, actor, "warrior", plot);
-    let civilian = add_unit(&mut sim, actor, "builder", plot);
+    let military = add_unit(&mut sim, actor, UnitKind::Warrior, plot);
+    let civilian = add_unit(&mut sim, actor, UnitKind::Builder, plot);
     let affected = environment::disaster_footprint(&sim.game, DisasterKind::NuclearAccident, plot);
 
     for (severity, duration) in [(1, 2), (2, 10), (3, 20)] {
@@ -355,7 +357,7 @@ fn age_trigger_and_recommission_follow_normal_cleanup_and_production_admission()
         sim.game.players.get(actor).unwrap().resources[ResourceKind::Uranium],
         4
     );
-    let worker = add_unit(&mut sim, actor, "builder", plot);
+    let worker = add_unit(&mut sim, actor, UnitKind::Builder, plot);
     visibility::refresh_visibility(&sim.rules, &mut sim.game);
     let order = Production::Project(RECOMMISSION);
     let command = Command::SetProduction {

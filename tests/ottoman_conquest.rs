@@ -1,10 +1,11 @@
 //! Independent public-rules profile; no native parity claim.
 use c6_sim::model::CivilizationKind;
+use c6_sim::model::UnitKind;
+use c6_sim::model::ResourceKind;
 use c6_sim::model::DistrictKind;
 use c6_sim::model::ImprovementKind;
 use c6_sim::model::LeaderKind;
 use c6_sim::model::PlayerCivilization;
-use c6_sim::model::ResourceKind;
 use c6_sim::research::membership::TechnologyId;
 #[path = "support/owner_activation.rs"]
 mod owner_activation;
@@ -95,10 +96,10 @@ fn fixture_with_population(population: u32) -> (Simulator, CityId) {
     s.game.active_player = O;
     (s, city)
 }
-fn unit(s: &mut Simulator, owner: PlayerId, kind: &str, plot: PlotId) -> UnitId {
+fn unit(s: &mut Simulator, owner: PlayerId, kind: UnitKind, plot: PlotId) -> UnitId {
     let id = s.game.units.insert(Unit {
         owner,
-        kind: kind.into(),
+        kind,
         plot,
         hp: 100,
         movement: c6_sim::MovementPoints::from_whole(2),
@@ -109,7 +110,7 @@ fn unit(s: &mut Simulator, owner: PlayerId, kind: &str, plot: PlotId) -> UnitId 
     id
 }
 fn found(s: &mut Simulator, owner: PlayerId, plot: PlotId) -> CityId {
-    let settler = unit(s, owner, "settler", plot);
+    let settler = unit(s, owner, UnitKind::Settler, plot);
     s.game.active_player = owner;
     refresh_visibility(&s.rules, &mut s.game);
     s.execute(
@@ -131,7 +132,7 @@ fn capture(s: &mut Simulator, owner: PlayerId, city: CityId) {
     for (_, u) in s.game.units.iter_mut() {
         u.plot = PlotId(70);
     }
-    let attacker = unit(s, owner, "warrior", s.game.board.neighbors(plot)[2]);
+    let attacker = unit(s, owner, UnitKind::Warrior, s.game.board.neighbors(plot)[2]);
     s.game.diplomacy.relation_mut(owner, defender).at_war = true;
     s.game.active_player = owner;
     refresh_visibility(&s.rules, &mut s.game);
@@ -196,7 +197,7 @@ fn janissary_training_and_purchases_apply_the_founding_city_population_rule() {
     player.resources.insert(ResourceKind::Niter, 100);
     player.gold.set_cents(100_000);
     player.faith = 100_000.into();
-    let item = Production::Unit("janissary".into());
+    let item = Production::Unit(UnitKind::Janissary.into());
 
     for method in [
         ConstructionMethod::Select,
@@ -265,7 +266,9 @@ fn janissary_training_and_purchases_apply_the_founding_city_population_rule() {
                 .game
                 .units
                 .iter()
-                .find_map(|(_, unit)| (unit.owner == O && unit.kind == "janissary").then_some(unit))
+                .find_map(|(_, unit)| {
+                    (unit.owner == O && unit.kind == UnitKind::Janissary).then_some(unit)
+                })
                 .unwrap();
             if let ConstructionMethod::Purchase(currency) = method {
                 let player = sim.game.players.get(O).unwrap();

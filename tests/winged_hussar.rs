@@ -1,5 +1,6 @@
 use c6_sim::model::DistrictKind;
 use c6_sim::research::{membership::CivicId, membership::TechnologyId};
+use c6_sim::model::UnitKind;
 use c6_sim::{
     Command, MovementPoints as Mp, Simulator,
     content::stock_ruleset,
@@ -16,8 +17,8 @@ const RIVAL: PlayerId = PlayerId(1);
 fn fixture() -> Simulator {
     let mut rules = stock_ruleset();
     // Keep fights below lethal damage, independent of unique strength modifiers.
-    rules.units.get_mut("winged_hussar").unwrap().melee = 55;
-    rules.units.get_mut("warrior").unwrap().melee = 40;
+    rules.units.get_mut(UnitKind::WingedHussar).unwrap().melee = 55;
+    rules.units.get_mut(UnitKind::Warrior).unwrap().melee = 40;
     for civ in rules.civilizations.values_mut() {
         civ.abilities.clear();
     }
@@ -53,11 +54,11 @@ fn fixture() -> Simulator {
     Simulator::new(rules.into(), game).unwrap()
 }
 
-fn unit(sim: &mut Simulator, kind: &str, plot: u32, owner: PlayerId) -> UnitId {
+fn unit(sim: &mut Simulator, kind: UnitKind, plot: u32, owner: PlayerId) -> UnitId {
     let budget = Mp::from_whole(sim.rules.units[kind].movement);
     let id = sim.game.units.insert(Unit {
         owner,
-        kind: kind.into(),
+        kind,
         plot: PlotId(plot),
         hp: 100,
         movement: budget,
@@ -84,9 +85,9 @@ fn offers_attack(sim: &Simulator, attacker: UnitId, defender: UnitId) -> bool {
 
 fn battle() -> (Simulator, UnitId, UnitId) {
     let mut sim = fixture();
-    let a = unit(&mut sim, "winged_hussar", 50, ACTOR);
+    let a = unit(&mut sim, UnitKind::WingedHussar, 50, ACTOR);
     let target_plot = sim.game.board.neighbors(PlotId(50))[0];
-    let d = unit(&mut sim, "warrior", target_plot.0, RIVAL);
+    let d = unit(&mut sim, UnitKind::Warrior, target_plot.0, RIVAL);
     visibility::refresh_visibility(&sim.rules, &mut sim.game);
     (sim, a, d)
 }
@@ -142,7 +143,7 @@ fn no_retreat_on_lesser_damage_or_defender_death() {
         if strong_defender {
             std::sync::Arc::make_mut(&mut sim.rules)
                 .units
-                .get_mut("warrior")
+                .get_mut(UnitKind::Warrior)
                 .unwrap()
                 .melee = 70;
         }
@@ -160,7 +161,7 @@ fn stock_retreat_starts_northeast_if_retaliation_kills_the_attacker() {
     sim.game.units.get_mut(a).unwrap().hp = 1;
     std::sync::Arc::make_mut(&mut sim.rules)
         .units
-        .get_mut("winged_hussar")
+        .get_mut(UnitKind::WingedHussar)
         .unwrap()
         .melee = 65;
     sim.execute(ACTOR, attack(a, d)).unwrap();
@@ -183,7 +184,7 @@ fn terrain_water_occupancy_and_borders_exclude_destinations() {
                 0 => sim.game.board.get_mut(to).unwrap().terrain = c6_sim::model::Terrain::Mountain,
                 1 => sim.game.board.get_mut(to).unwrap().terrain = c6_sim::model::Terrain::Ocean,
                 2 => {
-                    unit(&mut sim, "warrior", to.0, RIVAL);
+                    unit(&mut sim, UnitKind::Warrior, to.0, RIVAL);
                 }
                 _ => {
                     sim.game.board.get_mut(to).unwrap().owner = Some(PlayerId(2));
@@ -200,7 +201,7 @@ fn foreign_civilian_blocks_stock_retreat_even_at_peace() {
     for owner in [ACTOR, PlayerId(2)] {
         let (mut sim, a, d) = battle();
         let [straight, clockwise, _] = eastward_retreats(&sim, d);
-        let civilian = unit(&mut sim, "builder", straight.0, owner);
+        let civilian = unit(&mut sim, UnitKind::Builder, straight.0, owner);
         visibility::refresh_visibility(&sim.rules, &mut sim.game);
         sim.execute(ACTOR, attack(a, d)).unwrap();
         assert_eq!(sim.game.units.get(d).unwrap().plot, clockwise);
@@ -210,20 +211,20 @@ fn foreign_civilian_blocks_stock_retreat_even_at_peace() {
 #[test]
 fn custom_definition_uses_capability_and_hidden_blockers_do_not_leak_attack_choices() {
     let (mut sim, a, d) = battle();
-    let mut custom = sim.rules.units["winged_hussar"].clone();
+    let mut custom = sim.rules.units[UnitKind::WingedHussar].clone();
     custom.name = "Custom charger".into();
     custom.sight = 1;
     std::sync::Arc::make_mut(&mut sim.rules)
         .units
-        .insert("custom_charger".into(), custom);
-    sim.game.units.get_mut(a).unwrap().kind = "custom_charger".into();
+        .insert(UnitKind::Cuirassier, custom);
+    sim.game.units.get_mut(a).unwrap().kind = UnitKind::Cuirassier;
     let original = sim.game.units.get(d).unwrap().plot;
     visibility::refresh_visibility(&sim.rules, &mut sim.game);
     assert!(offers_attack(&sim, a, d));
     let retreat_plots = destinations(&sim, a, d);
     assert!(!retreat_plots.is_empty());
     for &to in &retreat_plots {
-        unit(&mut sim, "warrior", to.0, RIVAL);
+        unit(&mut sim, UnitKind::Warrior, to.0, RIVAL);
     }
     visibility::refresh_visibility(&sim.rules, &mut sim.game);
     let snapshot = sim.snapshot_json().unwrap();
@@ -241,8 +242,8 @@ fn stock_retreat_attempts_attacker_placement_before_displacing_a_remaining_civil
     let ap = sim.game.units.get(a).unwrap().plot;
     let dp = sim.game.units.get(d).unwrap().plot;
     let [destination, ..] = eastward_retreats(&sim, d);
-    let enemy = unit(&mut sim, "builder", dp.0, RIVAL);
-    let support = unit(&mut sim, "battering_ram", dp.0, RIVAL);
+    let enemy = unit(&mut sim, UnitKind::Builder, dp.0, RIVAL);
+    let support = unit(&mut sim, UnitKind::BatteringRam, dp.0, RIVAL);
     sim.execute(ACTOR, attack(a, d)).unwrap();
     assert_eq!(sim.game.units.get(a).unwrap().plot, ap);
     assert_eq!(sim.game.units.get(d).unwrap().plot, destination);
@@ -254,13 +255,17 @@ fn stock_retreat_attempts_attacker_placement_before_displacing_a_remaining_civil
             .research_boosts
             .players
             .get(&ACTOR)
-            .is_none_or(|history| { !history.victims_by_unit.contains_key("battering_ram") })
+            .is_none_or(|history| {
+                !history
+                    .victims_by_unit
+                    .contains_key(&UnitKind::BatteringRam)
+            })
     );
     let (replacement, _) = sim
         .game
         .units
         .iter()
-        .find(|(_, unit)| unit.owner == ACTOR && unit.kind == "builder" && unit.plot == dp)
+        .find(|(_, unit)| unit.owner == ACTOR && unit.kind == UnitKind::Builder && unit.plot == dp)
         .unwrap();
     assert_eq!(tactics::escort(&sim.game, replacement), None);
 }
@@ -272,29 +277,29 @@ fn stock_retreat_sweeps_the_defender_plot_after_retaliation_kills_the_hussar() {
         let mut sim = fixture();
         std::sync::Arc::make_mut(&mut sim.rules)
             .units
-            .get_mut("winged_hussar")
+            .get_mut(UnitKind::WingedHussar)
             .unwrap()
-            .melee = stock.units["winged_hussar"].melee;
+            .melee = stock.units[UnitKind::WingedHussar].melee;
         let origin = PlotId(50);
         let contested = sim.game.board.neighbors(origin)[0];
-        let attacker = unit(&mut sim, "winged_hussar", origin.0, ACTOR);
+        let attacker = unit(&mut sim, UnitKind::WingedHussar, origin.0, ACTOR);
         sim.game.units.get_mut(attacker).unwrap().hp = 1;
         // Keep the attacker owner in the war after the Hussar dies.
-        let reserve = unit(&mut sim, "warrior", 0, ACTOR);
-        let defender = unit(&mut sim, "man_at_arms", contested.0, RIVAL);
+        let reserve = unit(&mut sim, UnitKind::Warrior, 0, ACTOR);
+        let defender = unit(&mut sim, UnitKind::ManAtArms, contested.0, RIVAL);
         let [_, _, northeast] = eastward_retreats(&sim, defender);
-        let builder = unit(&mut sim, "builder", contested.0, RIVAL);
+        let builder = unit(&mut sim, UnitKind::Builder, contested.0, RIVAL);
         sim.game.units.get_mut(builder).unwrap().charges = 2;
-        let support = unit(&mut sim, "battering_ram", contested.0, RIVAL);
-        let spy = unit(&mut sim, "spy", contested.0, RIVAL);
-        let peaceful =
-            blocked_replacement.then(|| unit(&mut sim, "builder", contested.0, PlayerId(2)));
+        let support = unit(&mut sim, UnitKind::BatteringRam, contested.0, RIVAL);
+        let spy = unit(&mut sim, UnitKind::Spy, contested.0, RIVAL);
+        let peaceful = blocked_replacement
+            .then(|| unit(&mut sim, UnitKind::Builder, contested.0, PlayerId(2)));
         visibility::refresh_visibility(&sim.rules, &mut sim.game);
 
         sim.game.rng.gameplay = c6_sim::rng::Rng::stock_gameplay(0);
         let mut rng = sim.game.rng.clone();
         let strength_difference =
-            stock.units["winged_hussar"].melee - 9 - stock.units["man_at_arms"].melee;
+            stock.units[UnitKind::WingedHussar].melee - 9 - stock.units[UnitKind::ManAtArms].melee;
         let damage =
             tactics::combat_damage(strength_difference, 24 + rng.gameplay.below(12).unwrap());
         let retaliation =
@@ -319,10 +324,15 @@ fn stock_retreat_sweeps_the_defender_plot_after_retaliation_kills_the_hussar() {
         assert!(!sim.game.units.contains(support));
         let history = &sim.game.systems.research_boosts.players;
         assert!(history.get(&ACTOR).is_none_or(|history| {
-            !history.kills_by_unit.contains_key("winged_hussar")
-                && !history.victims_by_unit.contains_key("battering_ram")
+            !history.kills_by_unit.contains_key(&UnitKind::WingedHussar)
+                && !history
+                    .victims_by_unit
+                    .contains_key(&UnitKind::BatteringRam)
         }));
-        assert_eq!(history[&RIVAL].kills_by_unit.get("man_at_arms"), Some(&1));
+        assert_eq!(
+            history[&RIVAL].kills_by_unit.get(&UnitKind::ManAtArms),
+            Some(&1)
+        );
         assert!(sim.game.players.get(ACTOR).unwrap().alive);
         assert_eq!(sim.game.units.get(reserve).unwrap().plot, PlotId(0));
         if let Some(peaceful) = peaceful {
@@ -361,7 +371,7 @@ fn equal_damage_does_not_trigger_knockback() {
     let (mut sim, a, d) = battle();
     std::sync::Arc::make_mut(&mut sim.rules)
         .units
-        .get_mut("winged_hussar")
+        .get_mut(UnitKind::WingedHussar)
         .unwrap()
         .melee = 40;
     let seed = (0..1000)
@@ -428,11 +438,11 @@ fn wrapped_edge_retreat_and_embarkation_are_legal() {
     let mut sim = fixture();
     std::sync::Arc::make_mut(&mut sim.rules)
         .units
-        .get_mut("warrior")
+        .get_mut(UnitKind::Warrior)
         .unwrap()
         .movement = 4;
     assert!(sim.game.board.wrap_x);
-    let a = unit(&mut sim, "winged_hussar", 0, ACTOR);
+    let a = unit(&mut sim, UnitKind::WingedHussar, 0, ACTOR);
     let dp = sim
         .game
         .board
@@ -440,7 +450,7 @@ fn wrapped_edge_retreat_and_embarkation_are_legal() {
         .into_iter()
         .find(|p| p.0 > 1)
         .unwrap();
-    let d = unit(&mut sim, "warrior", dp.0, RIVAL);
+    let d = unit(&mut sim, UnitKind::Warrior, dp.0, RIVAL);
     sim.game
         .players
         .get_mut(RIVAL)
@@ -496,7 +506,7 @@ fn ranged_method_never_triggers_installed_knockback() {
     let (mut sim, a, d) = battle();
     let def = std::sync::Arc::make_mut(&mut sim.rules)
         .units
-        .get_mut("winged_hussar")
+        .get_mut(UnitKind::WingedHussar)
         .unwrap();
     def.ranged = 55;
     def.attack_modes = vec![c6_sim::engine::AttackMode::Ranged];
@@ -522,7 +532,7 @@ fn forced_retreat_clears_fortification_and_stock_keeps_sleep() {
         let (mut sim, a, d) = battle();
         let rules = std::sync::Arc::make_mut(&mut sim.rules);
         // Offset the defense bonus so the fortified defender still retreats.
-        rules.units.get_mut("winged_hussar").unwrap().melee = 65;
+        rules.units.get_mut(UnitKind::WingedHussar).unwrap().melee = 65;
         let unit = sim.game.units.get_mut(d).unwrap();
         unit.fortified = true;
         unit.fortified_turns = 2;

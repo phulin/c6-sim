@@ -81,9 +81,10 @@ fn assess<'a, 'r>(
         restricted,
     } = site;
     assess_work(actor, unit, tile, restricted, false)?;
-    if !rules.units.get_kind(&unit.kind).is_some_and(|d| {
+    if !rules.units.get(unit.kind).is_some_and(|d| {
         d.can_harvest_resources
-            && (d.formation_class() == FormationClass::Civilian && unit.kind != "great_prophet")
+            && (d.formation_class() == FormationClass::Civilian
+                && unit.kind != UnitKind::GreatProphet)
     }) || unit.charges == 0
     {
         return Err("harvesting needs an owned capable worker with a charge and movement");

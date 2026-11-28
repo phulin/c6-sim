@@ -1,4 +1,5 @@
 use super::*;
+use crate::model::UnitKind;
 use crate::{
     engine::{GameEvent, emit_game_event},
     environment::{HistoricMoment, historic_moment},
@@ -38,7 +39,7 @@ pub(super) fn stock_inquisition_launch(
     actor: PlayerId,
     unit: &Unit,
 ) -> Option<ReligionId> {
-    if unit.kind != "apostle" || unit.movement.is_empty() {
+    if unit.kind != UnitKind::Apostle || unit.movement.is_empty() {
         return None;
     }
     founded_religion(game, actor).filter(|id| !game.systems.religion.inquisitions.contains(id))
@@ -101,7 +102,7 @@ impl ApostleDecisionPlan {
             _ => unreachable!("apostle decision requires its own command"),
         };
         living_major(game, actor)?;
-        let unit = unit(game, actor, apostle, Some("apostle"))?;
+        let unit = unit(game, actor, apostle, Some(UnitKind::Apostle))?;
         if matches!(command, Command::LaunchInquisition { .. }) {
             let religion = stock_inquisition_launch(game, actor, unit).ok_or(
                 "movable Apostle and an unused Inquisition for the founded religion required",

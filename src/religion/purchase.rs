@@ -22,17 +22,17 @@ impl PurchaseKind {
         Self::WarriorMonk,
     ];
 
-    pub(super) fn parse(key: &str) -> Option<Self> {
+    pub(super) fn parse(key: UnitKind) -> Option<Self> {
         Self::ALL.into_iter().find(|kind| kind.key() == key)
     }
 
-    pub(super) fn key(self) -> &'static str {
+    pub(super) fn key(self) -> UnitKind {
         match self {
-            Self::Missionary => "missionary",
-            Self::Apostle => "apostle",
-            Self::Guru => "guru",
-            Self::Inquisitor => "inquisitor",
-            Self::WarriorMonk => "warrior_monk",
+            Self::Missionary => UnitKind::Missionary,
+            Self::Apostle => UnitKind::Apostle,
+            Self::Guru => UnitKind::Guru,
+            Self::Inquisitor => UnitKind::Inquisitor,
+            Self::WarriorMonk => UnitKind::WarriorMonk,
         }
     }
 
@@ -44,7 +44,7 @@ impl PurchaseKind {
     }
 }
 
-pub fn purchase_cost(rules: &Ruleset, game: &Game, city: CityId, kind: &str) -> Option<i32> {
+pub fn purchase_cost(rules: &Ruleset, game: &Game, city: CityId, kind: UnitKind) -> Option<i32> {
     let c = game.cities.get(city)?;
     let kind = PurchaseKind::parse(kind)?;
     let religion = majority(c);
@@ -72,7 +72,7 @@ fn quote(
             crate::ordinary_content::WonderEffect::ReligiousUnitPurchaseDiscount(
                 discounted,
                 percent,
-            ) if discounted == key => Some(*percent),
+            ) if *discounted == key => Some(*percent),
             _ => None,
         })
         .sum();
@@ -218,7 +218,7 @@ fn assess_purchase(
     game: &Game,
     actor: PlayerId,
     city: CityId,
-    kind: &str,
+    kind: UnitKind,
 ) -> Result<PurchasePlan, String> {
     let c = game
         .cities
@@ -246,7 +246,7 @@ pub fn purchase_allowed(
     game: &Game,
     actor: PlayerId,
     city: CityId,
-    kind: &str,
+    kind: UnitKind,
 ) -> Result<(), String> {
     assess_purchase(rules, game, actor, city, kind).map(|_| ())
 }
@@ -256,7 +256,7 @@ pub(crate) fn prepare_purchase(
     game: &Game,
     actor: PlayerId,
     city: CityId,
-    kind: &str,
+    kind: UnitKind,
 ) -> Result<PurchasePlan, String> {
     game.players
         .get(actor)

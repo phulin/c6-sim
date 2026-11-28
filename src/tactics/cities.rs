@@ -14,7 +14,7 @@ pub(crate) fn formation_strength(size: u8) -> i32 {
     }
 }
 fn base_melee(game: &Game, id: UnitId, u: &Unit, def: &UnitDef) -> i32 {
-    crate::diplomacy::live_unit_melee(game, &u.kind, u.owner, def.melee)
+    crate::diplomacy::live_unit_melee(game, u.kind, u.owner, def.melee)
         + formation_base_strength(game, id)
 }
 
@@ -31,7 +31,7 @@ fn owned_non_air_units<'a>(
             let unit = game.units.get(id).filter(|unit| unit.owner == owner)?;
             let def = rules
                 .units
-                .get(unit.kind.as_str())
+                .get(unit.kind)
                 .filter(|def| def.domain != Domain::Air)?;
             Some((id, unit, def))
         })
@@ -95,7 +95,7 @@ fn strongest_city_garrison<'a>(
         .iter()
         .filter_map(|&id| {
             let unit = game.units.get(id)?;
-            let def = rules.units.get(unit.kind.as_str())?;
+            let def = rules.units.get(unit.kind)?;
             if unit.hp <= 0
                 || crate::query::stacking_layer(def.class) != 0
                 || (!include_air && def.domain == Domain::Air)
@@ -302,10 +302,10 @@ pub(crate) fn sample_district_defense(
         .into_iter()
         .filter_map(|id| {
             let unit = game.units.get(id)?;
-            let def = rules.units.get(unit.kind.as_str())?;
+            let def = rules.units.get(unit.kind)?;
             if unit.hp <= 0
                 || def.domain == Domain::Air
-                || rules.stock_unit_location_layer(&unit.kind)
+                || rules.stock_unit_location_layer(unit.kind)
                     != Some(crate::rules::StockUnitLocationLayer::Main)
             {
                 return None;
@@ -427,7 +427,7 @@ pub fn record_unit_strength(rules: &Ruleset, game: &mut Game, id: UnitId) {
     else {
         return;
     };
-    let Some(d) = rules.units.get_kind(kind) else {
+    let Some(d) = rules.units.get(*kind) else {
         return;
     };
     if !crate::formation_production::eligible(d) {
@@ -444,7 +444,7 @@ pub fn record_unit_strength(rules: &Ruleset, game: &mut Game, id: UnitId) {
     let melee = if let Some(unit) = placed {
         crate::query::unit_base_melee_defense(game, unit, d)
     } else {
-        crate::diplomacy::live_unit_melee(game, kind.as_str(), owner, d.melee)
+        crate::diplomacy::live_unit_melee(game, *kind, owner, d.melee)
     };
     let entry = game
         .systems

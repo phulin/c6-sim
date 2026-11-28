@@ -1,4 +1,5 @@
 //! Stock scheduled storm plot effects, in authored row order.
+use crate::model::UnitKind;
 use super::{DisasterKind, DisasterOccurrence, HazardMetadata, refresh_city_free_power};
 use crate::model::BuildingKind;
 use crate::model::CivilizationKind;
@@ -444,8 +445,11 @@ impl DisasterPlot {
                 let (unit, definition) = exposed_unit(rules, game, id)?;
                 (definition.formation_class() == FormationClass::Civilian
                     && !matches!(
-                        unit.kind.as_str(),
-                        "archaeologist" | "naturalist" | "rock_band" | "great_prophet"
+                        unit.kind,
+                        UnitKind::Archaeologist
+                            | UnitKind::Naturalist
+                            | UnitKind::RockBand
+                            | UnitKind::GreatProphet
                     )
                     && !storm_immune(game, kind, unit.owner))
                 .then_some((id, unit.owner))
@@ -550,11 +554,11 @@ fn exposed_unit<'a>(
     let unit = game.units.get(id)?;
     if unit.hp <= 0
         || crate::espionage::is_covert_unit(game, id)
-        || crate::trade::is_trader(&unit.kind)
+        || crate::trade::is_trader(unit.kind)
     {
         return None;
     }
-    let definition = rules.units.get(unit.kind.as_str())?;
+    let definition = rules.units.get(unit.kind)?;
     (definition.class != UnitClass::Religious).then_some((unit, definition))
 }
 

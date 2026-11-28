@@ -1,4 +1,5 @@
 //! Original and planted vegetation. See `docs/environment.md#power-and-climate`.
+use crate::model::UnitKind;
 use crate::ids::{PlayerId, PlotId};
 use crate::model::ResourceKind;
 use crate::model::{Feature, Game, OriginalVegetation, Player, Plot, VegetationKind};
@@ -82,7 +83,7 @@ pub(crate) fn planting(
     use crate::civilization::traits::{Trait, has};
     use crate::model::Terrain;
     if unit.owner != actor
-        || unit.kind != "builder"
+        || unit.kind != UnitKind::Builder
         || unit.hp <= 0
         || unit.charges == 0
         || unit.movement.is_empty()

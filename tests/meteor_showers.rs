@@ -1,4 +1,5 @@
 use c6_sim::model::CivilizationKind;
+use c6_sim::model::UnitKind;
 use c6_sim::model::ImprovementKind;
 use c6_sim::model::LeaderKind;
 use c6_sim::model::PlayerCivilization;
@@ -60,7 +61,7 @@ fn fixture() -> Simulator {
     }
     for (_, unit) in game.units.iter_mut() {
         let column = if unit.owner == ACTOR { 8 } else { 18 };
-        unit.plot = at(column - u32::from(unit.kind != "settler"), 8);
+        unit.plot = at(column - u32::from(unit.kind != UnitKind::Settler), 8);
     }
     let mut sim = Simulator { rules, game };
     refresh(&mut sim);
@@ -71,11 +72,11 @@ fn refresh(sim: &mut Simulator) {
     visibility::refresh_visibility(&sim.rules, &mut sim.game);
 }
 
-fn add(sim: &mut Simulator, kind: &str, plot: PlotId) -> UnitId {
+fn add(sim: &mut Simulator, kind: UnitKind, plot: PlotId) -> UnitId {
     let movement = MovementPoints::from_whole(sim.rules.units[kind].movement);
     let id = sim.game.units.insert(Unit {
         owner: ACTOR,
-        kind: kind.into(),
+        kind,
         plot,
         hp: 100,
         movement,
@@ -104,7 +105,7 @@ fn found_home(sim: &mut Simulator) -> CityId {
         .game
         .units
         .iter()
-        .find(|(_, u)| u.owner == ACTOR && u.kind == "settler")
+        .find(|(_, u)| u.owner == ACTOR && u.kind == UnitKind::Settler)
         .unwrap()
         .0;
     found(sim, "Home", settler)
@@ -118,7 +119,7 @@ fn move_unit(sim: &mut Simulator, unit: UnitId, to: PlotId) {
     sim.execute(ACTOR, Command::MoveUnit { unit, to }).unwrap();
 }
 
-fn cavalry(game: &Game, kind: &str) -> Vec<(UnitId, PlotId)> {
+fn cavalry(game: &Game, kind: UnitKind) -> Vec<(UnitId, PlotId)> {
     game.units
         .iter()
         .filter(|(_, u)| u.owner == ACTOR && u.kind == kind)
@@ -171,7 +172,7 @@ fn meteor_showers_require_authored_dispatch_and_an_eligible_site() {
 #[test]
 fn impact_preserves_units_and_terrain_and_keeps_neutral_sites_separate() {
     let mut sim = fixture();
-    let unit = add(&mut sim, "scout", SITE);
+    let unit = add(&mut sim, UnitKind::Scout, SITE);
     sim.game.units.get_mut(unit).unwrap().hp = 54;
     let tile = sim.game.board.get_mut(SITE).unwrap();
     tile.resource = Some(ResourceKind::Iron);
@@ -208,7 +209,7 @@ fn impact_preserves_units_and_terrain_and_keeps_neutral_sites_separate() {
 #[test]
 fn fog_and_snapshot_preserve_live_sites_until_submergence() {
     let mut sim = fixture();
-    add(&mut sim, "scout", APPROACH);
+    add(&mut sim, UnitKind::Scout, APPROACH);
     refresh(&mut sim);
     assert!(sim.game.players.get(ACTOR).unwrap().visible.contains(&SITE));
     assert!(!sim.game.players.get(RIVAL).unwrap().visible.contains(&SITE));
@@ -282,12 +283,12 @@ fn reward_respects_unique_replacements_and_resource_exemption_is_per_unit() {
     player.civilization = Some(PlayerCivilization::Major(CivilizationKind::Sumeria));
     player.leader = Some(LeaderKind::Gilgamesh);
     assert!(!player.technologies.contains(&TechnologyId::Wheel));
-    let builder = add(&mut sim, "builder", APPROACH);
+    let builder = add(&mut sim, UnitKind::Builder, APPROACH);
     refresh(&mut sim);
     strike(&mut sim, SITE);
     move_unit(&mut sim, builder, SITE);
-    assert_eq!(cavalry(&sim.game, "war_cart").len(), 1);
-    assert!(cavalry(&sim.game, "heavy_chariot").is_empty());
+    assert_eq!(cavalry(&sim.game, UnitKind::WarCart).len(), 1);
+    assert!(cavalry(&sim.game, UnitKind::HeavyChariot).is_empty());
 
     let player = sim.game.players.get_mut(ACTOR).unwrap();
     player.technologies.insert(TechnologyId::Stirrups);
@@ -302,13 +303,13 @@ fn reward_respects_unique_replacements_and_resource_exemption_is_per_unit() {
     );
     strike(&mut sim, BEYOND);
     move_unit(&mut sim, builder, BEYOND);
-    let tanks = cavalry(&sim.game, "tank");
+    let tanks = cavalry(&sim.game, UnitKind::Tank);
     assert_eq!(tanks.len(), 1);
     let granted = tanks[0].0;
     assert_ne!(tanks[0].1, HOME);
     assert_eq!(sim.game.board.distance(HOME, tanks[0].1), Some(1));
     assert!(sim.game.systems.civilization.units[&granted].resource_exempt);
-    let ordinary = add(&mut sim, "tank", at(7, 7));
+    let ordinary = add(&mut sim, UnitKind::Tank, at(7, 7));
     unit_economy::settle_resources(&sim.rules, &mut sim.game, ACTOR);
     let oil = &sim.game.systems.unit_economy.upkeep[&ACTOR][&ResourceKind::Oil];
     assert_eq!(oil.demand, 1);
@@ -327,17 +328,17 @@ fn reward_respects_unique_replacements_and_resource_exemption_is_per_unit() {
 fn claim_by_purchase_survives_blocked_nearest_city_and_can_be_redeemed_by_entry() {
     let mut sim = fixture();
     let city = found_home(&mut sim);
-    let second = add(&mut sim, "settler", at(12, 8));
+    let second = add(&mut sim, UnitKind::Settler, at(12, 8));
     let second_city = found(&mut sim, "East", second);
     assert!(city < second_city);
     let mut blocked = vec![HOME];
     blocked.extend(sim.game.board.neighbors(HOME));
     for plot in blocked {
         if !sim.game.units.iter().any(|(_, u)| u.plot == plot) {
-            add(&mut sim, "warrior", plot);
+            add(&mut sim, UnitKind::Warrior, plot);
         }
     }
-    let builder = add(&mut sim, "builder", APPROACH);
+    let builder = add(&mut sim, UnitKind::Builder, APPROACH);
     refresh(&mut sim);
     strike(&mut sim, SITE);
     let price = city_economy::tile_purchase_cost(&sim.rules, &sim.game, city, SITE).unwrap();
@@ -358,20 +359,20 @@ fn claim_by_purchase_survives_blocked_nearest_city_and_can_be_redeemed_by_entry(
     assert_eq!(sim.game.board.get(SITE).unwrap().owner, Some(ACTOR));
     assert_eq!(sim.game.players.get(ACTOR).unwrap().gold.cents(), 0);
     assert!(environment::has_meteor_site(&sim.game, SITE));
-    assert!(cavalry(&sim.game, "heavy_chariot").is_empty());
+    assert!(cavalry(&sim.game, UnitKind::HeavyChariot).is_empty());
 
     let garrison = sim
         .game
         .units
         .iter()
-        .find(|(_, u)| u.plot == APPROACH && u.kind == "warrior")
+        .find(|(_, u)| u.plot == APPROACH && u.kind == UnitKind::Warrior)
         .unwrap()
         .0;
     // Keep the occupying military unit out of the destination that the builder will enter.
     move_unit(&mut sim, garrison, at(9, 9));
     move_unit(&mut sim, builder, SITE);
     assert!(!environment::has_meteor_site(&sim.game, SITE));
-    assert_eq!(cavalry(&sim.game, "heavy_chariot")[0].1, APPROACH);
+    assert_eq!(cavalry(&sim.game, UnitKind::HeavyChariot)[0].1, APPROACH);
 }
 
 #[test]
@@ -380,7 +381,7 @@ fn culture_growth_free_expansion_and_founding_claim_sites() {
     strike(&mut sim, APPROACH);
     let home = found_home(&mut sim);
     assert!(!environment::has_meteor_site(&sim.game, APPROACH));
-    assert_eq!(cavalry(&sim.game, "heavy_chariot").len(), 1);
+    assert_eq!(cavalry(&sim.game, UnitKind::HeavyChariot).len(), 1);
 
     for free in [false, true] {
         let mut preview = sim.game.clone();
@@ -397,7 +398,7 @@ fn culture_growth_free_expansion_and_founding_claim_sites() {
         assert_eq!(sim.game.board.get(plot).unwrap().owner, Some(ACTOR));
         assert!(!environment::has_meteor_site(&sim.game, plot));
     }
-    assert_eq!(cavalry(&sim.game, "heavy_chariot").len(), 3);
+    assert_eq!(cavalry(&sim.game, UnitKind::HeavyChariot).len(), 3);
 }
 
 #[test]
@@ -412,15 +413,15 @@ fn routed_passage_collects_at_the_waypoint_using_live_occupancy() {
     ] {
         let mut sim = fixture();
         found_home(&mut sim);
-        let mover = add(&mut sim, "warrior", origin);
-        add(&mut sim, "warrior", SITE);
+        let mover = add(&mut sim, UnitKind::Warrior, origin);
+        add(&mut sim, UnitKind::Warrior, SITE);
         let mut blocked = vec![HOME];
         blocked.extend(sim.game.board.neighbors(HOME));
         for plot in blocked {
             if (plot != APPROACH || approach_occupied)
                 && !sim.game.units.iter().any(|(_, u)| u.plot == plot)
             {
-                add(&mut sim, "warrior", plot);
+                add(&mut sim, UnitKind::Warrior, plot);
             }
         }
         refresh(&mut sim);
@@ -444,7 +445,7 @@ fn routed_passage_collects_at_the_waypoint_using_live_occupancy() {
                 .contains(&format!("Unit {} moved to {}", mover.0, SITE.0))
         );
         assert_eq!(sim.game.units.get(mover).unwrap().plot, final_plot);
-        let grants: Vec<_> = cavalry(&sim.game, "heavy_chariot")
+        let grants: Vec<_> = cavalry(&sim.game, UnitKind::HeavyChariot)
             .into_iter()
             .map(|(_, plot)| plot)
             .collect();

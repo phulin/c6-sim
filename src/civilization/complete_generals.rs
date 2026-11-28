@@ -1,5 +1,6 @@
 //! The ten public Civilopedia Comandante identities and externally selected retirement targets.
 use super::*;
+use crate::model::UnitKind;
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
 pub enum Comandante {
     AntonioPaez,
@@ -53,7 +54,7 @@ pub fn grant_general(r: &Ruleset, g: &mut Game, actor: PlayerId, era: Era) {
         return;
     };
     let identity = available[index as usize];
-    if let Some(id) = spawn(r, g, actor, "comandante_general", plot) {
+    if let Some(id) = spawn(r, g, actor, UnitKind::ComandanteGeneral, plot) {
         g.systems
             .civilization
             .generals
@@ -64,7 +65,7 @@ pub fn grant_general(r: &Ruleset, g: &mut Game, actor: PlayerId, era: Era) {
 pub fn general_aura(r: &Ruleset, g: &Game, id: UnitId) -> i32 {
     let Some(u) = g.units.get(id) else { return 0 };
     if r.units
-        .get(u.kind.as_str())
+        .get(u.kind)
         .is_none_or(|d| d.domain != Domain::Land || !military(d))
     {
         return 0;
@@ -90,7 +91,7 @@ fn military(d: &UnitDef) -> bool {
 }
 pub(crate) fn retirement_combat_unit(r: &Ruleset, unit: &Unit) -> bool {
     r.units
-        .get(unit.kind.as_str())
+        .get(unit.kind)
         .is_some_and(|def| def.domain == Domain::Land && military(def))
 }
 
@@ -143,7 +144,7 @@ pub fn retire_general(
             u.owner == actor
                 && g.board.distance(plot, u.plot).is_some_and(|d| d <= 2)
                 && r.units
-                    .get(u.kind.as_str())
+                    .get(u.kind)
                     .is_some_and(|d| d.domain == Domain::Land && military(d))
         })
         .map(|(id, _)| id)
@@ -152,7 +153,7 @@ pub fn retire_general(
     match identity {
         AntonioPaez | SantiagoMarino | MarianoMontilla => {
             for unit in &nearby {
-                let d = &r.units[g.units.get(*unit).unwrap().kind.as_str()];
+                let d = &r.units[g.units.get(*unit).unwrap().kind];
                 let affected = match identity {
                     AntonioPaez => {
                         matches!(d.class, UnitClass::LightCavalry | UnitClass::HeavyCavalry)
@@ -178,7 +179,7 @@ pub fn retire_general(
                 .filter(|(key, d)| {
                     d.domain == Domain::Land
                         && military(d)
-                        && super::super::content_available(r, p, ContentKind::Unit, key)
+                        && super::super::content_available(r, p, ContentKind::Unit, *key)
                         && d.requirements
                             .technology
                             .as_ref()
@@ -191,7 +192,7 @@ pub fn retire_general(
                 .max_by_key(|(key, d)| (d.melee, *key))
                 .map(|(key, _)| key.clone());
             if let Some(key) = key
-                && let Some(unit) = spawn(r, g, actor, &key, plot)
+                && let Some(unit) = spawn(r, g, actor, key, plot)
             {
                 let _ = crate::tactics::grant_free_promotion(r, g, unit, 1);
                 g.systems
@@ -207,7 +208,7 @@ pub fn retire_general(
             let _ = crate::tactics::grant_free_promotion(r, g, unit, 1);
             let value = r
                 .units
-                .get(g.units.get(unit).unwrap().kind.as_str())
+                .get(g.units.get(unit).unwrap().kind)
                 .map_or(0, |d| d.gold_cost / 2);
             reward(
                 r,
@@ -227,7 +228,7 @@ pub fn retire_general(
                 .min_by_key(|(id, c)| (g.board.distance(plot, c.plot), *id))
                 .map(|(_, c)| c.plot)
             {
-                spawn(r, g, actor, "trader", city);
+                spawn(r, g, actor, UnitKind::Trader, city);
             }
         }
         FranciscoPaulaSantander => g
@@ -267,13 +268,13 @@ pub fn retire_general(
                     .map_or(crate::MovementPoints::ZERO, |s| s.movement);
                 let u = g.units.get_mut(*unit).unwrap();
                 u.reset_movement(movement);
-                u.attacks_remaining = 1 + u32::from(u.kind == "warakaq");
+                u.attacks_remaining = 1 + u32::from(u.kind == UnitKind::Warakaq);
             }
         }
     }
     for unit in nearby {
         if let Some(u) = g.units.get_mut(unit)
-            && u.kind == "llanero"
+            && u.kind == UnitKind::Llanero
         {
             u.hp = 100;
         }

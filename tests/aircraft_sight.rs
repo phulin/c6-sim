@@ -1,5 +1,6 @@
 use c6_sim::model::ImprovementKind;
 use c6_sim::tactics::PromotionId;
+use c6_sim::model::UnitKind;
 use c6_sim::{
     Command, MovementPoints, Simulator,
     air::{self, Base},
@@ -51,10 +52,10 @@ fn fixture() -> Simulator {
     }
 }
 
-fn unit(sim: &mut Simulator, owner: PlayerId, kind: &str, plot: PlotId) -> UnitId {
+fn unit(sim: &mut Simulator, owner: PlayerId, kind: UnitKind, plot: PlotId) -> UnitId {
     let id = sim.game.units.insert(Unit {
         owner,
-        kind: kind.into(),
+        kind,
         plot,
         hp: 100,
         movement: MovementPoints::from_whole(2),
@@ -121,19 +122,19 @@ fn carrier_sight_tracks_its_highest_boarded_plane_and_current_position() {
     let mut sim = fixture();
     let fighter_home = city(&mut sim, plot(2, 5));
     city(&mut sim, plot(28, 5));
-    let fighter = unit(&mut sim, PLAYER, "jet_fighter", plot(2, 5));
-    let bomber = unit(&mut sim, PLAYER, "bomber", plot(28, 5));
+    let fighter = unit(&mut sim, PLAYER, UnitKind::JetFighter, plot(2, 5));
+    let bomber = unit(&mut sim, PLAYER, UnitKind::Bomber, plot(28, 5));
     for position in [plot(15, 5), plot(16, 5)] {
         sim.game.board.get_mut(position).unwrap().terrain = Terrain::Coast;
     }
-    let carrier = unit(&mut sim, PLAYER, "aircraft_carrier", plot(15, 5));
+    let carrier = unit(&mut sim, PLAYER, UnitKind::AircraftCarrier, plot(15, 5));
     sim.game
         .units
         .get_mut(carrier)
         .unwrap()
         .promotions
         .insert_id(PromotionId::ScoutPlanes);
-    let outer_target = unit(&mut sim, RIVAL, "warrior", plot(10, 5));
+    let outer_target = unit(&mut sim, RIVAL, UnitKind::Warrior, plot(10, 5));
     sim.game.board.get_mut(plot(16, 6)).unwrap().terrain = Terrain::Mountain;
     init_visibility(&mut sim);
 
@@ -212,8 +213,8 @@ fn airfield_evacuation_ends_patrol_sight() {
     let alternate = city(&mut sim, plot(2, 5));
     let home = plot(5, 5);
     airstrip(&mut sim, home);
-    let fighter = unit(&mut sim, PLAYER, "fighter", home);
-    unit(&mut sim, PLAYER, "warrior", plot(6, 5));
+    let fighter = unit(&mut sim, PLAYER, UnitKind::Fighter, home);
+    unit(&mut sim, PLAYER, UnitKind::Warrior, plot(6, 5));
     init_visibility(&mut sim);
 
     let patrol = plot(7, 5);

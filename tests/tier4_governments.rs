@@ -128,7 +128,7 @@ fn end(s: &mut Simulator) {
     let cities = s.game.players.get(actor).unwrap().cities.clone();
     for city in cities {
         if s.game.cities.get(city).unwrap().production.is_none() {
-            order(s, city, Production::Unit("scout".into()));
+            order(s, city, Production::Unit(UnitKind::Scout.into()));
         }
     }
     s.execute(s.game.active_player, Command::EndTurn).unwrap();
@@ -326,7 +326,7 @@ fn projects_add_with_existing_bonuses_and_never_boost_other_orders() {
         .policies
         .clear();
     for item in [
-        Production::Unit("scout".into()),
+        Production::Unit(UnitKind::Scout.into()),
         Production::Building(c6_sim::model::BuildingKind::Monument),
     ] {
         let mut control = paired(&s);
@@ -553,11 +553,11 @@ fn digital_amenities_and_culture_share_operational_specialty_count() {
     );
 }
 
-fn add_unit(s: &mut Simulator, owner: PlayerId, plot: PlotId, key: &str) -> UnitId {
+fn add_unit(s: &mut Simulator, owner: PlayerId, plot: PlotId, key: UnitKind) -> UnitId {
     let id = s.game.units.insert(Unit {
         owner,
         plot,
-        kind: key.into(),
+        kind: key,
         hp: 100,
         movement: MovementPoints::from_whole(2),
         attacks_remaining: 1,
@@ -589,8 +589,8 @@ fn digital_unit_penalty_changes_real_attack() {
         .diplomacy
         .relation_mut(PlayerId(0), PlayerId(1))
         .at_war = true;
-    let attacker = add_unit(&mut s, PlayerId(0), from, "warrior");
-    let defender = add_unit(&mut s, PlayerId(1), to, "warrior");
+    let attacker = add_unit(&mut s, PlayerId(0), from, UnitKind::Warrior);
+    let defender = add_unit(&mut s, PlayerId(1), to, UnitKind::Warrior);
     neutral(&mut s);
     let strength = query::unit_stats(&s.rules, &s.game, attacker)
         .unwrap()
@@ -633,20 +633,20 @@ fn digital_combat_eligibility_excludes_documented_special_classes() {
     let (mut s, _, p) = fixture(Ruleset::stock());
     neutral(&mut s);
     let keys = [
-        "warrior",
-        "archer",
-        "fighter",
-        "bomber",
-        "giant_death_robot",
-        "aircraft_carrier",
-        "warrior_monk",
-        "builder",
-        "battering_ram",
-        "apostle",
+        UnitKind::Warrior,
+        UnitKind::Archer,
+        UnitKind::Fighter,
+        UnitKind::Bomber,
+        UnitKind::GiantDeathRobot,
+        UnitKind::AircraftCarrier,
+        UnitKind::WarriorMonk,
+        UnitKind::Builder,
+        UnitKind::BatteringRam,
+        UnitKind::Apostle,
     ];
     let units: Vec<_> = keys
         .iter()
-        .map(|key| add_unit(&mut s, PlayerId(0), p[0], key))
+        .map(|&kind| add_unit(&mut s, PlayerId(0), p[0], kind))
         .collect();
     let before: Vec<_> = units
         .iter()
@@ -719,7 +719,7 @@ fn corporate_citywide_production_science_and_unique_operational_districts() {
     // The city yield feeds unit and building production, not only selected projects.
     s.game.districts.get_mut(hub).unwrap().pillaged = false;
     for item in [
-        Production::Unit("scout".into()),
+        Production::Unit(UnitKind::Scout.into()),
         Production::Building(c6_sim::model::BuildingKind::Monument),
     ] {
         order(&mut s, c, item);
@@ -782,7 +782,11 @@ fn corporate_income_is_per_deposit_with_live_reveal_improvement_and_upkeep() {
     );
     // Government income arrives before resource upkeep, enough to fund four consumers.
     let mut rules = (*s.rules).clone();
-    rules.units.get_mut("warrior").unwrap().resource_cost = Some(unit_economy::UnitResourceCost {
+    rules
+        .units
+        .get_mut(UnitKind::Warrior)
+        .unwrap()
+        .resource_cost = Some(unit_economy::UnitResourceCost {
         resource: ResourceKind::Coal,
         acquisition: 0,
         upkeep: 1,
@@ -795,10 +799,15 @@ fn corporate_income_is_per_deposit_with_live_reveal_improvement_and_upkeep() {
         .unwrap()
         .units
         .iter()
-        .filter(|id| s.game.units.get(**id).is_some_and(|u| u.kind == "warrior"))
+        .filter(|id| {
+            s.game
+                .units
+                .get(**id)
+                .is_some_and(|u| u.kind == UnitKind::Warrior)
+        })
         .count();
     for _ in existing..4 {
-        add_unit(&mut s, PlayerId(0), p[0], "warrior");
+        add_unit(&mut s, PlayerId(0), p[0], UnitKind::Warrior);
     }
     s.game
         .players
@@ -1096,7 +1105,7 @@ fn tourism_trade_and_open_border_modifiers_settle_on_both_government_sources() {
     let tile = s.game.board.get_mut(foreign_plot).unwrap();
     tile.city = Some(foreign);
     tile.owner = Some(PlayerId(1));
-    let trader = add_unit(&mut s, PlayerId(1), foreign_plot, "trader");
+    let trader = add_unit(&mut s, PlayerId(1), foreign_plot, UnitKind::Trader);
     c6_sim::trade::apply(
         &s.rules,
         &mut s.game,

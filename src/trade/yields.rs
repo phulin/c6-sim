@@ -523,7 +523,7 @@ mod tests {
         let city = game.cities.get(origin).unwrap();
         let trader = game.units.insert(Unit {
             owner: city.owner,
-            kind: "trader".into(),
+            kind: UnitKind::Trader,
             plot: city.plot,
             hp: 100,
             ..Default::default()

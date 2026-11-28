@@ -106,12 +106,13 @@ fn unlock(s: &mut Simulator, civic: CivicId) {
     p.civic_research.investments.remove(&civic.into());
 }
 fn flush(s: &mut Simulator, city: CityId) {
-    let key =
-        if s.game.cities.get(city).unwrap().production == Some(Production::Unit("scout".into())) {
-            "builder"
-        } else {
-            "scout"
-        };
+    let key = if s.game.cities.get(city).unwrap().production
+        == Some(Production::Unit(UnitKind::Scout.into()))
+    {
+        UnitKind::Builder
+    } else {
+        UnitKind::Scout
+    };
     order(s, city, Production::Unit(key.into()));
 }
 fn complete(s: &mut Simulator, city: CityId, item: Production) {
@@ -435,7 +436,7 @@ fn agency_rebuild_grants_another_spy_and_repair_preserves_rewards() {
         s.game
             .units
             .iter()
-            .filter(|(_, u)| u.owner == ACTOR && u.kind == "spy")
+            .filter(|(_, u)| u.owner == ACTOR && u.kind == UnitKind::Spy)
             .count()
     };
     assert_eq!(spies(&s), 1);
@@ -526,7 +527,7 @@ fn actual_capture_removes_plaza_before_external_keep_and_liberation() {
     let from = s.game.board.neighbors(center)[2];
     let attacker = s.game.units.insert(Unit {
         owner: PlayerId(1),
-        kind: "warrior".into(),
+        kind: UnitKind::Warrior,
         plot: from,
         hp: 100,
         movement: c6_sim::MovementPoints::from_whole(2),
@@ -649,7 +650,7 @@ fn found_extra(s: &mut Simulator, owner: PlayerId) -> CityId {
     }
     let settler = s.game.units.insert(Unit {
         owner,
-        kind: "settler".into(),
+        kind: UnitKind::Settler,
         plot,
         hp: 100,
         movement: c6_sim::MovementPoints::from_whole(2),
@@ -685,7 +686,7 @@ fn deferred_ancestral_hall_builder_uses_current_policy_on_snapshot_replay() {
     for plot in territory {
         let blocker = s.game.units.insert(Unit {
             owner: ACTOR,
-            kind: "builder".into(),
+            kind: UnitKind::Builder,
             plot,
             hp: 100,
             charges: 3,
@@ -709,7 +710,7 @@ fn deferred_ancestral_hall_builder_uses_current_policy_on_snapshot_replay() {
     let snapshot = s.snapshot_json().unwrap();
     let mut restored = Simulator::from_snapshot_json(s.rules.clone(), &snapshot).unwrap();
     let mut invalid = restored.game.clone();
-    invalid.systems.ordinary_content.pending_units[0].order = "spy".into();
+    invalid.systems.ordinary_content.pending_units[0].order = UnitKind::Spy.into();
     assert!(matches!(
         Simulator::new(s.rules.clone(), invalid),
         Err(engine::Error::Snapshot(message)) if message.contains("pending Ancestral Hall Builder")
@@ -729,7 +730,9 @@ fn deferred_ancestral_hall_builder_uses_current_policy_on_snapshot_replay() {
             .game
             .units
             .iter()
-            .filter(|(id, u)| u.owner == ACTOR && u.kind == "builder" && !blockers.contains(id))
+            .filter(|(id, u)| {
+                u.owner == ACTOR && u.kind == UnitKind::Builder && !blockers.contains(id)
+            })
             .map(|(_, u)| u.charges)
             .collect();
         assert_eq!(charges, [5]);
@@ -754,7 +757,7 @@ fn agency_blocked_deployment_retries_and_imported_inventory_never_synthesizes_re
     for p in s.game.cities.get(city).unwrap().territory.clone() {
         let id = s.game.units.insert(Unit {
             owner: ACTOR,
-            kind: "builder".into(),
+            kind: UnitKind::Builder,
             plot: p,
             hp: 100,
             movement: c6_sim::MovementPoints::from_whole(2),
@@ -791,7 +794,7 @@ fn agency_blocked_deployment_retries_and_imported_inventory_never_synthesizes_re
         s.game
             .units
             .iter()
-            .filter(|(_, u)| u.owner == ACTOR && u.kind == "spy")
+            .filter(|(_, u)| u.owner == ACTOR && u.kind == UnitKind::Spy)
             .count(),
         1
     );
@@ -833,7 +836,7 @@ fn agency_blocked_deployment_retries_and_imported_inventory_never_synthesizes_re
     flush(&mut s, city);
     assert_eq!(s.game.players.get(ACTOR).unwrap().governor_titles, 0);
     assert!(cards(&s).is_empty());
-    assert!(!s.game.units.iter().any(|(_, u)| u.kind == "spy"));
+    assert!(!s.game.units.iter().any(|(_, u)| u.kind == UnitKind::Spy));
 }
 
 #[test]
@@ -914,7 +917,7 @@ fn queued_completion_keeps_recorded_actor_when_recipient_already_has_a_plaza() {
         PlayerId(1),
         Command::SetProduction {
             city,
-            production: Production::Unit("scout".into()),
+            production: Production::Unit(UnitKind::Scout.into()),
         },
     )
     .unwrap();

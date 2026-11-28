@@ -1,5 +1,6 @@
 use c6_sim::model::PolicyKind;
 use c6_sim::research::membership::TechnologyId;
+use c6_sim::model::UnitKind;
 use c6_sim::{action_space::*, engine::Command, ids::*, rng::Rng, rules::PolicySlot};
 use std::collections::BTreeSet;
 
@@ -200,14 +201,14 @@ fn escort_orders_check_the_visible_stacking_layer_of_both_units() {
         .game
         .units
         .iter()
-        .find(|(_, u)| u.owner == actor && u.kind == "settler")
+        .find(|(_, u)| u.owner == actor && u.kind == UnitKind::Settler)
         .unwrap();
     let from = settler.plot;
     let military = sim
         .game
         .units
         .iter()
-        .find(|(_, u)| u.owner == actor && u.kind == "warrior")
+        .find(|(_, u)| u.owner == actor && u.kind == UnitKind::Warrior)
         .unwrap()
         .0;
     sim.game.units.get_mut(military).unwrap().plot = from;
@@ -237,7 +238,7 @@ fn escort_orders_check_the_visible_stacking_layer_of_both_units() {
     let order = Command::MoveUnit { unit: civilian, to };
     let blocker = sim.game.units.insert(Unit {
         owner: actor,
-        kind: "slinger".into(),
+        kind: UnitKind::Slinger,
         hp: 100,
         movement: c6_sim::MovementPoints::from_whole(1),
         plot: to,

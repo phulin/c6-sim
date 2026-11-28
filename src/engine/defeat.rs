@@ -89,7 +89,7 @@ pub(crate) fn resolve(
     let prize_chance = naval_prize_chance(rules, game, &victim, victim_formation, killer);
     let victim_definition = rules
         .units
-        .get_kind(&victim.kind)
+        .get(victim.kind)
         .expect("victim unit definition");
     let strength = victim_definition.melee;
     let reward =
@@ -107,13 +107,13 @@ pub(crate) fn resolve(
             game,
             killer.actor,
             crate::research_boosts::Event::CombatKill {
-                attacker_kind: unit.kind.to_string(),
+                attacker_kind: unit.kind,
                 attacker_class: rules
                     .units
-                    .get_kind(&unit.kind)
+                    .get(unit.kind)
                     .expect("attacker unit definition")
                     .class,
-                victim_kind: victim.kind.to_string(),
+                victim_kind: victim.kind,
                 victim_class: victim_definition.class,
                 victim_barbarian: game
                     .players
@@ -138,12 +138,12 @@ pub(crate) fn resolve(
                 .unit
                 .as_ref()
                 .map(|(_, unit)| super::events::CombatKiller {
-                    kind: unit.kind.to_string(),
+                    kind: unit.kind,
                     levied: killer.levied,
                 }),
             victim_owner: victim.owner,
             participant_eras: Some(participant_eras),
-            victim_kind: victim.kind.to_string(),
+            victim_kind: victim.kind,
             victim_strength: strength,
             plot: victim.plot,
         },
@@ -164,8 +164,7 @@ pub(crate) fn resolve(
                     .below(100)
                     .is_some_and(|roll| roll < chance))
         {
-            let captured =
-                crate::engine::create_unit(rules, game, killer.actor, &victim.kind, plot);
+            let captured = crate::engine::create_unit(rules, game, killer.actor, victim.kind, plot);
             let unit = game.units.get_mut(captured).unwrap();
             unit.hp = 50;
             unit.mark_activity();
@@ -206,8 +205,8 @@ fn naval_prize_chance(
     killer: &Killer,
 ) -> Option<u32> {
     let (id, attacker) = killer.unit.as_ref()?;
-    let own = rules.units.get_kind(&attacker.kind)?;
-    let target = rules.units.get_kind(&victim.kind)?;
+    let own = rules.units.get(attacker.kind)?;
+    let target = rules.units.get(victim.kind)?;
     if !killer.initiated_attack
         || !own.naval_prize_capture
         || own.domain != Domain::Sea
@@ -250,7 +249,7 @@ fn naval_prize_plot(
 ) -> Option<PlotId> {
     let (attacker, _) = killer.unit.as_ref()?;
     let capabilities = crate::query::movement_capabilities(rules, game, *attacker)?;
-    let class = rules.units.get_kind(&victim.kind)?.class;
+    let class = rules.units.get(victim.kind)?.class;
     let mut neighbors = game.board.neighbors(victim.plot);
     neighbors.sort();
     std::iter::once(victim.plot).chain(neighbors).find(|plot| {
@@ -287,9 +286,9 @@ fn naval_prize_plot(
                     && !doomed_cargo
                     && crate::query::occupancy_blocks(
                         crate::query::OccupancyLayer::NavalCombat,
-                        crate::query::OccupancyLayer::for_unit(rules, &unit.kind, unit.embarked),
+                        crate::query::OccupancyLayer::for_unit(rules, unit.kind, unit.embarked),
                         unit.owner == killer.actor,
-                        unit.kind == "spy",
+                        unit.kind == UnitKind::Spy,
                     )
             })
     })

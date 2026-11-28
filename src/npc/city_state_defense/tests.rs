@@ -1,4 +1,5 @@
 use super::*;
+use crate::model::UnitKind;
 use crate::{
     Simulator,
     hex::Hex,
@@ -117,8 +118,8 @@ impl Fixture {
                 .find(|&id| sim.game.units.get(id).unwrap().kind == kind)
                 .unwrap()
         };
-        let settler = starting_unit("settler");
-        let warrior = starting_unit("warrior");
+        let settler = starting_unit(UnitKind::Settler);
+        let warrior = starting_unit(UnitKind::Warrior);
         let surplus: Vec<_> = units
             .iter()
             .copied()
@@ -145,9 +146,9 @@ impl Fixture {
             .tactics
             .strongest_melee
             .insert(CITY_STATE, 20);
-        let slinger = add_unit(&mut sim.game, CITY_STATE, "slinger", positions[1]);
-        add_unit(&mut sim.game, CITY_STATE, "builder", positions[3]);
-        let enemy = add_unit(&mut sim.game, MAJOR, "swordsman", positions[4]);
+        let slinger = add_unit(&mut sim.game, CITY_STATE, UnitKind::Slinger, positions[1]);
+        add_unit(&mut sim.game, CITY_STATE, UnitKind::Builder, positions[3]);
+        let enemy = add_unit(&mut sim.game, MAJOR, UnitKind::Swordsman, positions[4]);
         sim.game.diplomacy.relation_mut(CITY_STATE, MAJOR).at_war = true;
         sim.execute(CITY_STATE, Command::EndTurn).unwrap();
         Self {
@@ -187,7 +188,7 @@ impl Fixture {
         }
     }
 
-    fn add_ship(&mut self, kind: &str, q: i32, r: i32) -> UnitId {
+    fn add_ship(&mut self, kind: UnitKind, q: i32, r: i32) -> UnitId {
         let plot = self.plot(q, r);
         add_unit(&mut self.sim.game, CITY_STATE, kind, plot)
     }
@@ -208,13 +209,13 @@ fn reach_actor(sim: &mut Simulator, actor: PlayerId) {
     }
 }
 
-fn add_unit(game: &mut Game, owner: PlayerId, kind: &str, plot: PlotId) -> UnitId {
+fn add_unit(game: &mut Game, owner: PlayerId, kind: UnitKind, plot: PlotId) -> UnitId {
     let unit = game.units.insert(Unit {
         owner,
-        kind: kind.into(),
+        kind,
         plot,
         hp: 100,
-        charges: if kind == "builder" { 3 } else { 0 },
+        charges: if kind == UnitKind::Builder { 3 } else { 0 },
         ..Unit::default()
     });
     game.players.get_mut(owner).unwrap().units.push(unit);
@@ -363,9 +364,9 @@ fn new_ranged_garrison_can_take_a_legal_wartime_shot() {
 fn naval_defender_attacks_a_nearby_wartime_ship() {
     let mut fixture = Fixture::new();
     fixture.add_water(10);
-    let quadrireme = fixture.add_ship("quadrireme", 0, 2);
+    let quadrireme = fixture.add_ship(UnitKind::Quadrireme, 0, 2);
     let enemy_plot = fixture.plot(1, 2);
-    let hostile_ship = add_unit(&mut fixture.sim.game, MAJOR, "galley", enemy_plot);
+    let hostile_ship = add_unit(&mut fixture.sim.game, MAJOR, UnitKind::Galley, enemy_plot);
 
     fixture.activate();
     assert_eq!(fixture.naval().members, BTreeSet::from([quadrireme]));

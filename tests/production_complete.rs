@@ -47,11 +47,11 @@ fn selection_reserves_stock_and_positive_work_resumes_without_charge() {
         &rules,
         game.players.get(actor).unwrap(),
         c6_sim::civilization::ContentKind::Unit,
-        "swordsman",
+        UnitKind::Swordsman,
     )
     .to_owned();
     // Unlock this owner's actual unit without researching its later hard stop.
-    let definition = &rules.units[&key];
+    let definition = &rules.units[key];
     let player = game.players.get_mut(actor).unwrap();
     player
         .technologies
@@ -66,7 +66,7 @@ fn selection_reserves_stock_and_positive_work_resumes_without_charge() {
     let before = serde_json::to_string(&game).unwrap();
     assert!(production::select(&rules, &mut game, city, target.clone()).is_err());
     assert_eq!(serde_json::to_string(&game).unwrap(), before);
-    let payment = c6_sim::unit_economy::acquisition_cost(&rules.units[&key], 100).unwrap();
+    let payment = c6_sim::unit_economy::acquisition_cost(&rules.units[key], 100).unwrap();
     game.players
         .get_mut(actor)
         .unwrap()
@@ -81,12 +81,24 @@ fn selection_reserves_stock_and_positive_work_resumes_without_charge() {
     };
     production::select(&rules, &mut game, city, target.clone()).unwrap();
     assert_eq!(reserve(&game), (payment.amount, payment.amount));
-    production::select(&rules, &mut game, city, Production::Unit("scout".into())).unwrap();
+    production::select(
+        &rules,
+        &mut game,
+        city,
+        Production::Unit(UnitKind::Scout.into()),
+    )
+    .unwrap();
     assert_eq!(reserve(&game), (payment.amount, 0));
     production::select(&rules, &mut game, city, target.clone()).unwrap();
     production::add(&rules, &mut game, city, 100).unwrap();
     assert_eq!(reserve(&game), (0, 0));
-    production::select(&rules, &mut game, city, Production::Unit("scout".into())).unwrap();
+    production::select(
+        &rules,
+        &mut game,
+        city,
+        Production::Unit(UnitKind::Scout.into()),
+    )
+    .unwrap();
     production::select(&rules, &mut game, city, target).unwrap();
     production::add(&rules, &mut game, city, 100).unwrap();
     assert_eq!(production::progress(&game, city), 200);
@@ -128,7 +140,13 @@ fn placed_district_has_identity_locked_quote_and_cannot_move() {
     assert!(!production::district_operational(
         game.districts.get(id).unwrap()
     ));
-    production::select(&rules, &mut game, city, Production::Unit("scout".into())).unwrap();
+    production::select(
+        &rules,
+        &mut game,
+        city,
+        Production::Unit(UnitKind::Scout.into()),
+    )
+    .unwrap();
     game.players
         .get_mut(actor)
         .unwrap()
@@ -263,7 +281,12 @@ fn queued_district_repair_clears_fallout_on_completion() {
     let neighbor = sim.game.board.neighbors(plot)[0];
     sim.game.districts.get_mut(district).unwrap().pillaged = true;
     let repair = Production::Repair(RepairTarget::District(district));
-    fund_order(&mut sim, actor, city, Production::Unit("scout".into()));
+    fund_order(
+        &mut sim,
+        actor,
+        city,
+        Production::Unit(UnitKind::Scout.into()),
+    );
     sim.execute(
         actor,
         Command::EditProductionQueue {
@@ -338,7 +361,12 @@ fn fallout_pops_underfunded_and_waiting_building_repairs() {
             .buildings
             .set_pillaged(BuildingKind::Library, true);
         if waiting {
-            fund_order(&mut sim, actor, city, Production::Unit("scout".into()));
+            fund_order(
+                &mut sim,
+                actor,
+                city,
+                Production::Unit(UnitKind::Scout.into()),
+            );
             sim.execute(actor, append(repair.clone())).unwrap();
         } else {
             sim.execute(
@@ -417,7 +445,7 @@ fn district_purchase_uses_the_advertised_placed_site_and_current_quote() {
     production::select(&rules, &mut game, city, item.clone()).unwrap();
     let site = game.board.get(plot).unwrap().district.unwrap();
     let locked_cost = game.districts.get(site).unwrap().construction_cost;
-    let other = Production::Unit("scout".into());
+    let other = Production::Unit(UnitKind::Scout.into());
     production::select(&rules, &mut game, city, other.clone()).unwrap();
 
     let player = game.players.get_mut(actor).unwrap();
@@ -523,15 +551,15 @@ fn owner_activation_migrates_an_unlocked_unit_and_pays_for_the_successor() {
         &rules,
         game.players.get(actor).unwrap(),
         c6_sim::civilization::ContentKind::Unit,
-        "swordsman",
+        UnitKind::Swordsman,
     )
     .to_owned();
-    let payment = c6_sim::unit_economy::acquisition_cost(&rules.units[&target], 100).unwrap();
+    let payment = c6_sim::unit_economy::acquisition_cost(&rules.units[target], 100).unwrap();
     let player = game.players.get_mut(actor).unwrap();
     player.research.selected = Some(ResearchKey::Technology(TechnologyId::Pottery));
     player.civic_research.selected = Some(ResearchKey::Civic(CivicId::CodeOfLaws));
     let mut sim = Simulator::new(Arc::new(rules), game).unwrap();
-    let warrior = Production::Unit("warrior".into());
+    let warrior = Production::Unit(UnitKind::Warrior.into());
     sim.execute(
         actor,
         Command::SetProduction {
@@ -541,7 +569,7 @@ fn owner_activation_migrates_an_unlocked_unit_and_pays_for_the_successor() {
     )
     .unwrap();
     production::add(&sim.rules, &mut sim.game, city, 101).unwrap();
-    let requirements = &sim.rules.units[&target].requirements;
+    let requirements = &sim.rules.units[target].requirements;
     let player = sim.game.players.get_mut(actor).unwrap();
     player.technologies.extend(requirements.technology.clone());
     player.civics.extend(requirements.civic.clone());
@@ -567,7 +595,7 @@ fn first_updater_uses_the_live_discount_and_zero_work_can_repeat_the_charge() {
             &rules,
             game.players.get(actor).unwrap(),
             c6_sim::civilization::ContentKind::Unit,
-            "swordsman",
+            UnitKind::Swordsman,
         );
         let definition = &rules.units[kind];
         let payment = c6_sim::unit_economy::acquisition_cost(definition, 100).unwrap();

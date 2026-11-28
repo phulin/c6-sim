@@ -83,7 +83,7 @@ pub fn on_event(r: &Ruleset, g: &mut Game, event: Event) -> Vec<String> {
                         identity.first_founded_plot == c.plot && identity.domination_city == city
                     })
             {
-                spawn(r, g, actor, "builder", c.plot);
+                spawn(r, g, actor, UnitKind::Builder, c.plot);
             }
             if owns(r, g, actor, Trait::IxMutalAjaw)
                 && g.players
@@ -91,7 +91,7 @@ pub fn on_event(r: &Ruleset, g: &mut Game, event: Event) -> Vec<String> {
                     .is_some_and(|p| p.capital != Some(city))
                 && capital_distance(g, actor, c.plot).is_some_and(|d| d <= 6)
             {
-                spawn(r, g, actor, "builder", c.plot);
+                spawn(r, g, actor, UnitKind::Builder, c.plot);
             }
             if let Some(continent) = crate::geography::continent(g, c.plot) {
                 let foreign =
@@ -107,7 +107,7 @@ pub fn on_event(r: &Ruleset, g: &mut Game, event: Event) -> Vec<String> {
                         .insert(continent.0)
                     && let Some(key) = best_unit(r, g, actor, UnitClass::Melee)
                 {
-                    let unit = spawn(r, g, actor, &key, c.plot);
+                    let unit = spawn(r, g, actor, key, c.plot);
                     if let Some(id) = unit {
                         crate::tactics::on_unit_created(r, g, id);
                     }
@@ -116,7 +116,7 @@ pub fn on_event(r: &Ruleset, g: &mut Game, event: Event) -> Vec<String> {
                     && crate::geography::original_capital_continent(g, actor)
                         .is_some_and(|home| home != continent)
                 {
-                    crate::ordinary_content::grant_units(r, g, actor, city, "builder", 1);
+                    crate::ordinary_content::grant_units(r, g, actor, city, UnitKind::Builder, 1);
                 }
             }
             if owns(r, g, actor, Trait::RoadsRome) {
@@ -147,13 +147,14 @@ pub fn on_event(r: &Ruleset, g: &mut Game, event: Event) -> Vec<String> {
             };
             match &item {
                 Production::Unit(kind) => {
-                    let Some(d) = r.units.get(kind.as_str()) else {
+                    let Some(d) = r.units.get(kind.kind) else {
                         return log;
                     };
                     if source == crate::engine::ProductionSource::Production
                         && owns(r, g, actor, Trait::PeopleSteppe)
-                        && (d.class == UnitClass::LightCavalry || kind.kind == "saka_horse_archer")
-                        && let Some(id) = spawn(r, g, actor, kind.as_str(), c.plot)
+                        && (d.class == UnitClass::LightCavalry
+                            || kind.kind == UnitKind::SakaHorseArcher)
+                        && let Some(id) = spawn(r, g, actor, kind.kind, c.plot)
                     {
                         crate::formation_production::grant(r, g, id, kind);
                     }
@@ -253,7 +254,7 @@ pub fn on_event(r: &Ruleset, g: &mut Game, event: Event) -> Vec<String> {
                         && let Some(key) = best_unit(r, g, actor, UnitClass::NavalMelee)
                     {
                         crate::engine::create_district_granted_unit_in_city(
-                            r, g, actor, &key, *plot, city,
+                            r, g, actor, key, *plot, city,
                         );
                     }
                     if *kind == DistrictKind::Hippodrome {
@@ -376,7 +377,7 @@ pub fn on_event(r: &Ruleset, g: &mut Game, event: Event) -> Vec<String> {
                     .and_then(|id| g.cities.get(id))
                     .map(|c| c.plot)
                 {
-                    spawn(r, g, actor, "spy", plot);
+                    spawn(r, g, actor, UnitKind::Spy, plot);
                 }
             }
             if !civic
@@ -419,7 +420,7 @@ pub fn on_event(r: &Ruleset, g: &mut Game, event: Event) -> Vec<String> {
                     .and_then(|id| g.cities.get(id))
                     .map(|c| c.plot)
                 {
-                    spawn(r, g, actor, "trader", plot);
+                    spawn(r, g, actor, UnitKind::Trader, plot);
                 }
             }
             if !civic
@@ -459,7 +460,7 @@ pub fn on_event(r: &Ruleset, g: &mut Game, event: Event) -> Vec<String> {
             let facts = killer.or_else(|| {
                 attacker.and_then(|id| {
                     g.units.get(id).map(|u| crate::engine::CombatKiller {
-                        kind: u.kind.to_string(),
+                        kind: u.kind,
                         levied: crate::diplomacy::is_levied_unit(g, id),
                     })
                 })
@@ -472,31 +473,31 @@ pub fn on_event(r: &Ruleset, g: &mut Game, event: Event) -> Vec<String> {
             }
             if let Some(unit) = facts {
                 if live.is_some()
-                    && unit.kind == "eagle_warrior"
+                    && unit.kind == UnitKind::EagleWarrior
                     && g.players
                         .get(victim_owner)
                         .is_some_and(|p| p.kind != PlayerKind::Barbarian)
                 {
                     let target = r
                         .units
-                        .get(&victim_kind)
+                        .get(victim_kind)
                         .map_or(victim_strength, |d| d.melee);
-                    let own = r.units.get(&unit.kind).map_or(28, |d| d.melee);
+                    let own = r.units.get(unit.kind).map_or(28, |d| d.melee);
                     let chance = (100 + 5 * (own - target)).clamp(0, 200) as u32;
                     if g.rng.gameplay.below(200).is_some_and(|roll| roll < chance) {
-                        spawn(r, g, actor, "builder", plot);
+                        spawn(r, g, actor, UnitKind::Builder, plot);
                     }
                 }
                 if live.is_some()
                     && owns(r, g, actor, Trait::MongolHorde)
-                    && r.units.get(&unit.kind).is_some_and(|d| {
+                    && r.units.get(unit.kind).is_some_and(|d| {
                         matches!(d.class, UnitClass::LightCavalry | UnitClass::HeavyCavalry)
                     })
-                    && r.units.get(&victim_kind).is_some_and(|d| {
+                    && r.units.get(victim_kind).is_some_and(|d| {
                         matches!(d.class, UnitClass::LightCavalry | UnitClass::HeavyCavalry)
                     })
                     && g.rng.gameplay.below(100).is_some_and(|roll| roll < 50)
-                    && let Some(captured) = spawn(r, g, actor, &victim_kind, plot)
+                    && let Some(captured) = spawn(r, g, actor, victim_kind, plot)
                 {
                     let u = g.units.get_mut(captured).unwrap();
                     u.hp = 50;
@@ -506,7 +507,7 @@ pub fn on_event(r: &Ruleset, g: &mut Game, event: Event) -> Vec<String> {
                 if owns(r, g, actor, Trait::VarangianGuard) && unit.levied {
                     let amount = r
                         .units
-                        .get(&victim_kind)
+                        .get(victim_kind)
                         .map_or(victim_strength, |d| d.melee)
                         .max(0)
                         * 50;
@@ -522,7 +523,7 @@ pub fn on_event(r: &Ruleset, g: &mut Game, event: Event) -> Vec<String> {
                         },
                     );
                 }
-                if unit.kind == "mandekalu_cavalry" {
+                if unit.kind == UnitKind::MandekaluCavalry {
                     reward(
                         r,
                         g,
@@ -531,7 +532,7 @@ pub fn on_event(r: &Ruleset, g: &mut Game, event: Event) -> Vec<String> {
                             0,
                             0,
                             r.units
-                                .get(&victim_kind)
+                                .get(victim_kind)
                                 .map_or(victim_strength, |d| d.melee),
                             0,
                             0,
@@ -585,7 +586,7 @@ pub fn on_event(r: &Ruleset, g: &mut Game, event: Event) -> Vec<String> {
                     .zip(crate::geography::original_capital_continent(g, actor))
                     .is_some_and(|(continent, home)| continent != home)
             {
-                crate::ordinary_content::grant_units(r, g, actor, city, "builder", 1);
+                crate::ordinary_content::grant_units(r, g, actor, city, UnitKind::Builder, 1);
             }
             if owns(r, g, actor, Trait::HellenisticFusion) {
                 let districts: Vec<_> = c
@@ -903,12 +904,12 @@ pub fn spawn(
     r: &Ruleset,
     g: &mut Game,
     actor: PlayerId,
-    kind: &str,
+    kind: UnitKind,
     plot: PlotId,
 ) -> Option<UnitId> {
     r.units.get(kind)?;
     g.players.get(actor)?;
-    if kind == "archaeologist" {
+    if kind == UnitKind::Archaeologist {
         let city = g.board.get(plot)?.city?;
         if !g.cities.get(city).is_some_and(|c| c.owner == actor)
             || !crate::culture::archaeologist_available(g, city)
@@ -929,8 +930,11 @@ pub fn grant_boost(r: &Ruleset, g: &mut Game, actor: PlayerId, key: &ResearchKey
     );
 }
 
-pub(crate) fn unit_starts_with_promotion(kind: &str) -> bool {
-    matches!(kind, "okihtcitaw" | "hetairoi" | "janissary" | "nau")
+pub(crate) fn unit_starts_with_promotion(kind: UnitKind) -> bool {
+    matches!(
+        kind,
+        UnitKind::Okihtcitaw | UnitKind::Hetairoi | UnitKind::Janissary | UnitKind::Nau
+    )
 }
 
 pub fn unit_created(

@@ -113,10 +113,10 @@ fn add_rival_capital(g: &mut Game) -> CityId {
     g.players.get_mut(B).unwrap().capital = None;
     add_city(g, B, PlotId(89))
 }
-fn unit(g: &mut Game, owner: PlayerId, kind: &str, plot: PlotId) -> UnitId {
+fn unit(g: &mut Game, owner: PlayerId, kind: UnitKind, plot: PlotId) -> UnitId {
     let id = g.units.insert(Unit {
         owner,
-        kind: kind.into(),
+        kind,
         plot,
         hp: 100,
         movement: MovementPoints::from_whole(4),
@@ -178,7 +178,7 @@ fn treasure_fleet_final_routes_baseline_tripled_domestic_and_international() {
                     .continents
                     .insert(g.cities.get(destination).unwrap().plot, ContinentId(1));
             }
-            let trader = unit(&mut g, A, "trader", PlotId(13));
+            let trader = unit(&mut g, A, UnitKind::Trader, PlotId(13));
             let route = TradeRoute {
                 owner: A,
                 origin: c[0],
@@ -397,7 +397,7 @@ fn mission_commands_education_unlock_and_features_rejected_transactionally() {
         mission(&mut g, c[1], plot, ImprovementKind::Mission);
         g.board.get_mut(plot).unwrap().improvement = None;
         g.board.get_mut(plot).unwrap().feature = feature;
-        let builder = unit(&mut g, A, "builder", plot);
+        let builder = unit(&mut g, A, UnitKind::Builder, plot);
         g.players
             .get_mut(A)
             .unwrap()
@@ -451,13 +451,13 @@ fn conquistador_support_uses_live_definition_distance_owner_and_not_faith() {
             for has_faith in [false, true] {
                 let (mut r, mut g, _) = scenario();
                 let plot = PlotId(40);
-                let id = unit(&mut g, A, "conquistador", plot);
+                let id = unit(&mut g, A, UnitKind::Conquistador, plot);
                 let source_plot = g
                     .board
                     .ids()
                     .find(|p| g.board.distance(plot, *p) == Some(distance))
                     .unwrap();
-                let source = unit(&mut g, owner, "guru", source_plot);
+                let source = unit(&mut g, owner, UnitKind::Guru, source_plot);
                 if has_faith {
                     let faith = religion(&mut g, "Foreign unit faith");
                     g.units.get_mut(source).unwrap().religion = Some(faith);
@@ -472,20 +472,20 @@ fn conquistador_support_uses_live_definition_distance_owner_and_not_faith() {
                     expected
                 );
                 let rng = serde_json::to_value(&g.rng).unwrap();
-                let mut renamed = r.units.remove("conquistador").unwrap();
+                let mut renamed = r.units.remove(UnitKind::Conquistador).unwrap();
                 renamed
                     .religious_support_strength
                     .as_mut()
                     .unwrap()
                     .strength = 17;
-                r.units.insert("holy_guard".into(), renamed);
-                g.units.get_mut(id).unwrap().kind = "holy_guard".into();
+                r.units.insert(UnitKind::Redcoat, renamed);
+                g.units.get_mut(id).unwrap().kind = UnitKind::Redcoat;
                 assert_eq!(
                     civilization::complete::strength(&r, &g, id, None, true, PlotId(41)),
                     if expected > 0 { 17 } else { 0 }
                 );
                 r.units
-                    .get_mut("holy_guard")
+                    .get_mut(UnitKind::Redcoat)
                     .unwrap()
                     .religious_support_strength = None;
                 assert_eq!(
@@ -527,15 +527,15 @@ fn conquest_converts_current_empire_majority_not_founded_or_unit_faith() {
                 &mut g,
                 A,
                 if adjacent {
-                    "line_infantry"
+                    UnitKind::LineInfantry
                 } else {
-                    "conquistador"
+                    UnitKind::Conquistador
                 },
                 from,
             );
             let witness_plot = g.board.neighbors(target)[1];
             let witness = if adjacent {
-                unit(&mut g, A, "conquistador", witness_plot)
+                unit(&mut g, A, UnitKind::Conquistador, witness_plot)
             } else {
                 attacker
             };
@@ -573,17 +573,17 @@ fn transfer_conversion_uses_the_nearby_capability_regardless_of_ownership() {
         faith(&mut g, c[1], faith_id);
         let target = g.cities.get(c[2]).unwrap().plot;
         let from = g.board.neighbors(target)[0];
-        let attacker = unit(&mut g, A, "line_infantry", from);
-        let mut custom = r.units["conquistador"].clone();
+        let attacker = unit(&mut g, A, UnitKind::LineInfantry, from);
+        let mut custom = r.units[UnitKind::Conquistador].clone();
         custom.converts_captured_city = capable;
         custom.religious_support_strength = None;
-        r.units.insert("renamed_conqueror".into(), custom);
+        r.units.insert(UnitKind::Infantry, custom);
         let witness_plot = g
             .board
             .ids()
             .find(|p| *p != from && g.board.distance(*p, target) == Some(distance))
             .unwrap();
-        unit(&mut g, owner, "renamed_conqueror", witness_plot);
+        unit(&mut g, owner, UnitKind::Infantry, witness_plot);
         g.cities.get_mut(c[2]).unwrap().hp = 1;
         g.diplomacy.relation_mut(A, B).at_war = true;
         let mut s = Simulator {
@@ -613,7 +613,7 @@ fn transfer_conversion_uses_the_nearby_capability_regardless_of_ownership() {
     });
     let target = g.cities.get(c[2]).unwrap().plot;
     let neighbor = g.board.neighbors(target)[0];
-    unit(&mut g, third, "conquistador", neighbor);
+    unit(&mut g, third, UnitKind::Conquistador, neighbor);
     c6_sim::engine::transfer_city(&r, &mut g, c[2], A).unwrap();
     let received = g.cities.get(c[2]).unwrap();
     assert_eq!(religion::majority(received), Some(faith_id));
@@ -629,7 +629,7 @@ fn treasure_fleet_formation_commands_enable_fleet_and_armada_at_mercantilism() {
         let neighbors = g.board.neighbors(plot);
         let [a, b, c] = [plot, neighbors[0], neighbors[1]].map(|plot| {
             g.board.get_mut(plot).unwrap().terrain = Terrain::Coast;
-            unit(&mut g, A, "galley", plot)
+            unit(&mut g, A, UnitKind::Galley, plot)
         });
         if let Some(civic) = civic {
             g.players.get_mut(A).unwrap().civics.insert(civic);
@@ -682,12 +682,12 @@ fn colonial_capture_builders_repeat_and_defer_through_shared_grant_path() {
         .insert(A, Some(ContinentId(0)));
     let neighbors = g.board.neighbors(target);
     let from = neighbors[0];
-    let attacker = unit(&mut g, A, "conquistador", from);
-    let blocker = unit(&mut g, A, "builder", target);
+    let attacker = unit(&mut g, A, UnitKind::Conquistador, from);
+    let blocker = unit(&mut g, A, UnitKind::Builder, target);
     // Stock city placement can claim adjacent tiles on transfer. Block the
     // civilian slot across that ring as well as at the City Center.
     for plot in neighbors {
-        unit(&mut g, A, "settler", plot);
+        unit(&mut g, A, UnitKind::Settler, plot);
     }
     g.cities.get_mut(c[2]).unwrap().hp = 1;
     g.diplomacy.relation_mut(A, B).at_war = true;
@@ -726,7 +726,7 @@ fn colonial_capture_builders_repeat_and_defer_through_shared_grant_path() {
         s.game
             .units
             .iter()
-            .filter(|(_, u)| u.owner == A && u.kind == "builder")
+            .filter(|(_, u)| u.owner == A && u.kind == UnitKind::Builder)
             .count(),
         1
     );
@@ -824,7 +824,7 @@ fn founding_colony_commands_grant_builder_and_stack_ancestral_hall() {
             g.board.get_mut(plaza_plot).unwrap().owner = Some(A);
             g.cities.get_mut(c[0]).unwrap().territory.insert(plaza_plot);
         }
-        let settler = unit(&mut g, A, "settler", plot);
+        let settler = unit(&mut g, A, UnitKind::Settler, plot);
         let mut s = Simulator {
             rules: Arc::new(r),
             game: g,
@@ -845,7 +845,7 @@ fn founding_colony_commands_grant_builder_and_stack_ancestral_hall() {
             .game
             .units
             .iter()
-            .filter(|(_, u)| u.owner == A && u.kind == "builder")
+            .filter(|(_, u)| u.owner == A && u.kind == UnitKind::Builder)
             .count()
             + c6_sim::ordinary_content::pending_unit_grants(&s.game, A)
                 .iter()
@@ -873,7 +873,7 @@ fn mission_definition_pillage_scales_and_credits_faith_during_anarchy() {
                 r.improvements.insert(kind, d);
             }
             mission(&mut g, c[2], plot, kind);
-            let id = unit(&mut g, A, "conquistador", plot);
+            let id = unit(&mut g, A, UnitKind::Conquistador, plot);
             g.diplomacy.relation_mut(A, B).at_war = true;
             let p = g.players.get_mut(A).unwrap();
             if raid {
@@ -965,7 +965,7 @@ fn capture_conversion_historic_moment_and_source_specific_diplomacy() {
         faith(&mut g, c[2], enemy);
         let target = g.cities.get(c[2]).unwrap().plot;
         let from = g.board.neighbors(target)[0];
-        let attacker = unit(&mut g, A, "conquistador", from);
+        let attacker = unit(&mut g, A, UnitKind::Conquistador, from);
         g.cities.get_mut(c[2]).unwrap().hp = 1;
         g.diplomacy.relation_mut(A, B).at_war = true;
         g.systems
@@ -991,7 +991,7 @@ fn capture_conversion_historic_moment_and_source_specific_diplomacy() {
         let mut neutral = (*s.rules).clone();
         neutral
             .units
-            .get_mut("conquistador")
+            .get_mut(UnitKind::Conquistador)
             .unwrap()
             .converts_captured_city = false;
         let mut control = Simulator {
@@ -1060,7 +1060,7 @@ fn foreign_founded_majority_capture_credits_actual_converter_fez_once() {
     g.players.get_mut(A).unwrap().envoys.insert(cs, 3);
     let target = g.cities.get(c[2]).unwrap().plot;
     let from = g.board.neighbors(target)[0];
-    let attacker = unit(&mut g, A, "conquistador", from);
+    let attacker = unit(&mut g, A, UnitKind::Conquistador, from);
     g.cities.get_mut(c[2]).unwrap().hp = 1;
     g.diplomacy.relation_mut(A, B).at_war = true;
     let mut s = Simulator {
@@ -1121,7 +1121,7 @@ fn capture_uses_pre_acquisition_majority_when_new_city_would_create_tie() {
     assert_eq!(religion::empire_majority(&g, A), Some(own));
     let target = g.cities.get(c[2]).unwrap().plot;
     let from = g.board.neighbors(target)[0];
-    let attacker = unit(&mut g, A, "conquistador", from);
+    let attacker = unit(&mut g, A, UnitKind::Conquistador, from);
     g.cities.get_mut(c[2]).unwrap().hp = 1;
     g.diplomacy.relation_mut(A, B).at_war = true;
     let mut s = Simulator {
@@ -1145,7 +1145,7 @@ fn mission_pillage_damages_with_an_omitted_or_zero_reward() {
             .get_mut(ImprovementKind::Mission)
             .unwrap()
             .pillage_reward = reward;
-        let id = unit(&mut g, A, "conquistador", plot);
+        let id = unit(&mut g, A, UnitKind::Conquistador, plot);
         g.diplomacy.relation_mut(A, B).at_war = true;
         let mut s = Simulator {
             rules: Arc::new(r),
@@ -1177,14 +1177,14 @@ fn actual_supported_conquistador_attack_uses_bonus_without_extra_rng() {
     let (r, mut g, _) = scenario();
     let from = PlotId(40);
     let target = PlotId(41);
-    let attacker = unit(&mut g, A, "conquistador", from);
-    let defender = unit(&mut g, B, "musketman", target);
-    unit(&mut g, A, "guru", from);
+    let attacker = unit(&mut g, A, UnitKind::Conquistador, from);
+    let defender = unit(&mut g, B, UnitKind::Musketman, target);
+    unit(&mut g, A, UnitKind::Guru, from);
     g.diplomacy.relation_mut(A, B).at_war = true;
     let mut removed = r.clone();
     removed
         .units
-        .get_mut("conquistador")
+        .get_mut(UnitKind::Conquistador)
         .unwrap()
         .religious_support_strength = None;
     let mut supported = Simulator {
@@ -1317,13 +1317,13 @@ fn foreign_founded_capture_keeps_exodus_recipient_separate_from_converter() {
             }
             let target = g.cities.get(c[2]).unwrap().plot;
             let from = g.board.neighbors(target)[0];
-            let attacker = unit(&mut g, A, "conquistador", from);
+            let attacker = unit(&mut g, A, UnitKind::Conquistador, from);
             g.cities.get_mut(c[2]).unwrap().hp = 1;
             g.diplomacy.relation_mut(A, B).at_war = true;
             let mut neutral = r.clone();
             neutral
                 .units
-                .get_mut("conquistador")
+                .get_mut(UnitKind::Conquistador)
                 .unwrap()
                 .converts_captured_city = false;
             let mut control = Simulator {
@@ -1395,13 +1395,13 @@ fn founded_faith_capture_awards_one_exodus_bonus_alongside_war_moment() {
         era.dedications.insert(Dedication::Exodus);
         let target = g.cities.get(c[2]).unwrap().plot;
         let from = g.board.neighbors(target)[0];
-        let attacker = unit(&mut g, A, "conquistador", from);
+        let attacker = unit(&mut g, A, UnitKind::Conquistador, from);
         g.cities.get_mut(c[2]).unwrap().hp = 1;
         g.diplomacy.relation_mut(A, B).at_war = true;
         let mut neutral = r.clone();
         neutral
             .units
-            .get_mut("conquistador")
+            .get_mut(UnitKind::Conquistador)
             .unwrap()
             .converts_captured_city = false;
         let mut control = Simulator {
@@ -1455,13 +1455,13 @@ fn own_founded_reconversion_and_recapture_do_not_replay_first_conversion_score()
         }
         let target = g.cities.get(c[2]).unwrap().plot;
         let from = g.board.neighbors(target)[0];
-        let attacker = unit(&mut g, A, "conquistador", from);
+        let attacker = unit(&mut g, A, UnitKind::Conquistador, from);
         g.cities.get_mut(c[2]).unwrap().hp = 1;
         g.diplomacy.relation_mut(A, B).at_war = true;
         let mut neutral = r.clone();
         neutral
             .units
-            .get_mut("conquistador")
+            .get_mut(UnitKind::Conquistador)
             .unwrap()
             .converts_captured_city = false;
         let mut control = Simulator {

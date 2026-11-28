@@ -56,7 +56,7 @@ fn prepare_swap(
         .filter(|definition| definition.domain == Domain::Land && !unit.embarked && unit.hp > 0)
         .ok_or("Swap Units requires an unembarked land unit")?;
     let layer = rules
-        .stock_unit_location_layer(&unit.kind)
+        .stock_unit_location_layer(unit.kind)
         .ok_or("Swap Units participant has no stock location layer")?;
     let from = unit.plot;
     if game.board.distance(from, to) != Some(1) {
@@ -119,10 +119,10 @@ fn select_target(
         game.units.get(id).is_some_and(|unit| {
             unit.owner == actor
                 && unit.hp > 0
-                && rules.stock_unit_location_layer(&unit.kind) == Some(layer)
+                && rules.stock_unit_location_layer(unit.kind) == Some(layer)
                 && rules
                     .units
-                    .get_kind(&unit.kind)
+                    .get(unit.kind)
                     .is_some_and(|def| def.formation_class() == class)
         })
     };

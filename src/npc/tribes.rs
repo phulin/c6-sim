@@ -1,4 +1,5 @@
 use super::{CampKind, Game, PlayerId, PlayerKind, PlotId, Role, camps::nearby_horses};
+use crate::model::UnitKind;
 use crate::{
     hex::Hex,
     model::Plot,
@@ -278,23 +279,37 @@ pub(super) fn initial_unit<'a>(
     owner: PlayerId,
     kind: CampKind,
     role: Role,
-) -> Option<(&'a str, &'a UnitDef)> {
+) -> Option<(UnitKind, &'a UnitDef)> {
     use UnitClass::*;
     let (class, keys): (_, &[_]) = match role {
         Role::Guardian => (
             AntiCavalry,
             &[
-                "spearman",
-                "pikeman",
-                "pike_and_shot",
-                "anti_tank_crew",
-                "modern_at",
+                UnitKind::Spearman,
+                UnitKind::Pikeman,
+                UnitKind::PikeAndShot,
+                UnitKind::AntiTankCrew,
+                UnitKind::ModernAt,
             ],
         ),
-        Role::Scout { .. } if kind == CampKind::Naval => {
-            (NavalMelee, &["galley", "caravel", "ironclad", "destroyer"])
-        }
-        Role::Scout { .. } => (Recon, &["scout", "skirmisher", "ranger", "spec_ops"]),
+        Role::Scout { .. } if kind == CampKind::Naval => (
+            NavalMelee,
+            &[
+                UnitKind::Galley,
+                UnitKind::Caravel,
+                UnitKind::Ironclad,
+                UnitKind::Destroyer,
+            ],
+        ),
+        Role::Scout { .. } => (
+            Recon,
+            &[
+                UnitKind::Scout,
+                UnitKind::Skirmisher,
+                UnitKind::Ranger,
+                UnitKind::SpecOps,
+            ],
+        ),
         Role::Raider { .. } => return None,
     };
     let barbarian = game.players.get(owner)?;
@@ -419,10 +434,10 @@ fn alternate_occupied(
     target: PlotId,
 ) -> bool {
     game.units.iter().any(|(id, occupant)| {
-        if occupant.plot != target || crate::trade::is_trader(occupant.kind.as_str()) {
+        if occupant.plot != target || crate::trade::is_trader(occupant.kind) {
             return false;
         }
-        rules.units.get_kind(&occupant.kind).is_none_or(|other| {
+        rules.units.get(occupant.kind).is_none_or(|other| {
             if occupant.owner == owner {
                 other.domain == unit.domain && other.formation_class() == unit.formation_class()
             } else {
@@ -588,7 +603,7 @@ mod tests {
         let (rules, mut game, barbarian) = fixture(11, 11, false);
         let home = PlotId(60);
         let role = Role::Scout { report: None };
-        let def = &rules.units["galley"];
+        let def = &rules.units[UnitKind::Galley];
         let center = game.board.hex(home).unwrap();
         let site = |q, r| {
             game.board
@@ -610,7 +625,7 @@ mod tests {
             .insert(far);
         let occupant = game.units.insert(Unit {
             owner: barbarian,
-            kind: "builder".into(),
+            kind: UnitKind::Builder,
             plot: far,
             hp: 100,
             embarked: true,
@@ -625,7 +640,7 @@ mod tests {
             initial_unit_site(&rules, &game, home, barbarian, role, def),
             Some(next),
         );
-        crate::engine::create_unit(&rules, &mut game, barbarian, "spearman", home);
+        crate::engine::create_unit(&rules, &mut game, barbarian, UnitKind::Spearman, home);
         assert_eq!(
             initial_unit_site(&rules, &game, home, barbarian, role, def),
             Some(near),

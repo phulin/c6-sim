@@ -1,4 +1,5 @@
 //! Ordinary unit attention and route orders.
+use crate::model::UnitKind;
 use crate::{
     engine::Command,
     ids::{PlayerId, UnitId},
@@ -36,7 +37,7 @@ pub(crate) fn stock_free_city_wander_home(
         || unit.embarked
         || !unit.needs_orders()
         || route_definition(rules, unit)?.domain != Domain::Land
-        || !crate::tactics::military_kind(rules, &unit.kind)
+        || !crate::tactics::military_kind(rules, unit.kind)
         || crate::query::remaining_movement(rules, game, id).is_empty()
     {
         return None;
@@ -46,12 +47,12 @@ pub(crate) fn stock_free_city_wander_home(
 }
 
 pub(crate) fn route_definition<'r>(rules: &'r Ruleset, unit: &Unit) -> Option<&'r UnitDef> {
-    if unit.kind == "spy" || crate::trade::is_trader(&unit.kind) {
+    if unit.kind == UnitKind::Spy || crate::trade::is_trader(unit.kind) {
         return None;
     }
     rules
         .units
-        .get_kind(&unit.kind)
+        .get(unit.kind)
         .filter(|def| matches!(def.domain, Domain::Land | Domain::Sea))
 }
 
@@ -123,11 +124,11 @@ impl Plan {
         if crate::trade::is_active_trader(game, id) {
             return Err("unit is not owned".into());
         }
-        if rules.units.get_kind(&unit.kind).is_none() {
+        if rules.units.get(unit.kind).is_none() {
             return Err("missing unit definition".into());
         }
         check_attention_status(game, id)?;
-        let effect = prepare_disband(rules, game, id, unit.owner, unit.kind.as_str(), unit.hp())?;
+        let effect = prepare_disband(rules, game, id, unit.owner, unit.kind, unit.hp())?;
         Ok(Self { unit: id, effect })
     }
 
@@ -364,7 +365,7 @@ fn update_operation(rules: &Ruleset, game: &mut Game, id: UnitId, operation: Wai
     let can_fortify = !unit.embarked
         && rules
             .units
-            .get_kind(&unit.kind)
+            .get(unit.kind)
             .is_some_and(|definition| definition.can_fortify);
     if operation != WaitingOperation::Fortify && !can_fortify {
         return;
@@ -388,7 +389,7 @@ fn update_operation(rules: &Ruleset, game: &mut Game, id: UnitId, operation: Wai
 fn has_moved(rules: &Ruleset, game: &Game, id: UnitId, unit: &Unit) -> bool {
     let support = if rules
         .units
-        .get_kind(&unit.kind)
+        .get(unit.kind)
         .is_some_and(|definition| definition.domain == Domain::Air)
     {
         0
@@ -419,7 +420,7 @@ fn waiting_operation(
     unit: &Unit,
 ) -> Option<(WaitingActivity, Option<WaitingOperation>)> {
     if unit.standing_order == StandingOrder::HealUntilFull
-        && rules.units.get_kind(&unit.kind).is_some_and(|definition| {
+        && rules.units.get(unit.kind).is_some_and(|definition| {
             definition.domain == Domain::Sea || definition.class == UnitClass::Religious
         })
     {
@@ -521,7 +522,7 @@ fn prepare_disband(
     game: &Game,
     id: UnitId,
     owner: PlayerId,
-    kind: &str,
+    kind: UnitKind,
     hp: i32,
 ) -> Result<OrderEffect, String> {
     if game.systems.religion.promotion_choices.contains_key(&id)
@@ -537,7 +538,7 @@ fn prepare_disband(
     if hp != 100 {
         return Err("disband requires full health".into());
     }
-    if kind == "great_prophet" {
+    if kind == UnitKind::GreatProphet {
         return Err("Great Prophets cannot use Delete Unit".into());
     }
     if crate::diplomacy::is_levied_unit(game, id) {
@@ -556,7 +557,7 @@ fn prepare_attention(
 ) -> Result<OrderEffect, String> {
     let definition = rules
         .units
-        .get_kind(&unit.kind)
+        .get(unit.kind)
         .ok_or("missing unit definition")?;
     if matches!(command, Command::WakeUnit { .. }) {
         return if unit.needs_orders() {
@@ -570,7 +571,7 @@ fn prepare_attention(
     check_attention_status(game, id)?;
     let can_fortify = definition.can_fortify && !unit.embarked;
 
-    let combat = || crate::tactics::military_kind(rules, &unit.kind);
+    let combat = || crate::tactics::military_kind(rules, unit.kind);
     let land_combat = || definition.domain == Domain::Land && !unit.embarked && combat();
     let stacking_blocks = || {
         unit.fortified_turns == 0
@@ -582,7 +583,7 @@ fn prepare_attention(
     };
     let (legacy_order, fortify, operation) = match command {
         Command::DisbandUnit { .. } => {
-            return prepare_disband(rules, game, id, unit.owner, unit.kind.as_str(), unit.hp);
+            return prepare_disband(rules, game, id, unit.owner, unit.kind, unit.hp);
         }
         Command::SleepUnit { .. } => {
             if unit.is_waiting() || land_combat() {
@@ -657,7 +658,7 @@ fn prepare_attention(
         }
         Command::RestAndRepair { .. } => {
             {
-                if unit.kind == "great_prophet" || land_combat() {
+                if unit.kind == UnitKind::GreatProphet || land_combat() {
                     return Err("unit cannot use Rest and Repair".into());
                 }
                 if unit.is_waiting() {
@@ -711,7 +712,7 @@ fn alert_spots_hostile(
 ) -> bool {
     let aircraft = rules
         .units
-        .get_kind(&unit.kind)
+        .get(unit.kind)
         .is_some_and(|definition| definition.domain == Domain::Air);
     let sight = if aircraft {
         visibility::based_aircraft_alert_sight(rules, game, id)
@@ -819,15 +820,12 @@ mod tests {
     use crate::model::UnitStore;
 
     #[test]
-    fn routes_use_the_installed_definition_for_named_and_foreign_kinds() {
+    fn routes_use_the_current_ruleset_definition() {
         let mut authored = Ruleset::default();
-        authored
-            .units
-            .insert("scout_boat".into(), UnitDef::default());
+        authored.units.insert(UnitKind::Scout, UnitDef::default());
         let mut units = UnitStore::new();
-        units.bind_types(&authored);
         let unit = Unit {
-            kind: "scout_boat".into(),
+            kind: UnitKind::Scout,
             ..Unit::default()
         };
         let id = units.insert(unit.clone());
@@ -839,14 +837,14 @@ mod tests {
 
         let mut installed = Ruleset::default();
         installed.units.insert(
-            "decoy".into(),
+            UnitKind::Builder,
             UnitDef {
                 domain: Domain::Air,
                 ..UnitDef::default()
             },
         );
         installed.units.insert(
-            "scout_boat".into(),
+            UnitKind::Scout,
             UnitDef {
                 domain: Domain::Sea,
                 ..UnitDef::default()
@@ -861,9 +859,9 @@ mod tests {
             Domain::Sea
         );
 
-        installed.units.get_mut("scout_boat").unwrap().domain = Domain::Air;
+        installed.units.get_mut(UnitKind::Scout).unwrap().domain = Domain::Air;
         assert!(!has_route_domain(&installed, bound));
-        installed.units.remove("scout_boat");
+        installed.units.remove(UnitKind::Scout);
         assert!(!has_route_domain(&installed, bound));
     }
 }

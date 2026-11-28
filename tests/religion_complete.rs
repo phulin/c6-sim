@@ -76,14 +76,14 @@ fn add_unit(
     g: &mut Game,
     owner: PlayerId,
     plot: PlotId,
-    kind: &str,
+    kind: UnitKind,
     religion: Option<ReligionId>,
     charges: u32,
 ) -> UnitId {
     let id = g.units.insert(Unit {
         owner,
         plot,
-        kind: kind.into(),
+        kind,
         religion,
         charges,
         hp: 100,
@@ -108,7 +108,7 @@ fn found(r: &c6_sim::rules::Ruleset, g: &mut Game, city: CityId) -> ReligionId {
         g,
         PlayerId(0),
         g.cities.get(city).unwrap().plot,
-        "great_prophet",
+        UnitKind::GreatProphet,
         None,
         0,
     );
@@ -160,7 +160,7 @@ fn translators_proselytizers_and_indulgence_rewards_are_atomic() {
         .insert(rival, 1001);
     religion::recompute_followers(g.cities.get_mut(b).unwrap());
     let plot = adjacent_only(&g, PlotId(11), PlotId(10));
-    let id = add_unit(&mut g, PlayerId(0), plot, "apostle", Some(faith), 3);
+    let id = add_unit(&mut g, PlayerId(0), plot, UnitKind::Apostle, Some(faith), 3);
     g.units.get_mut(id).unwrap().promotions.extend([
         PromotionId::Translator,
         PromotionId::Proselytizer,
@@ -214,7 +214,7 @@ fn secular_pressure_births_deaths_trade_and_holy_city_sources() {
     assert_eq!(g.systems.religion.secular_pressure[&a], secular);
     assert_eq!(g.cities.get(a).unwrap().religious_pressure[&faith], before);
     let without = g.clone();
-    let trader = add_unit(&mut g, PlayerId(0), PlotId(10), "trader", None, 0);
+    let trader = add_unit(&mut g, PlayerId(0), PlotId(10), UnitKind::Trader, None, 0);
     g.trade_routes.insert(TradeRoute {
         path_domains: Vec::new(),
         owner: PlayerId(0),
@@ -326,7 +326,14 @@ fn remaining_enhancer_follower_and_founder_beliefs_have_effects() {
         BeliefId::HolyWaters,
     ]);
     g.board.get_mut(PlotId(10)).unwrap().district = Some(g.cities.get(a).unwrap().districts[0]);
-    let id = add_unit(&mut g, PlayerId(0), PlotId(10), "apostle", Some(faith), 3);
+    let id = add_unit(
+        &mut g,
+        PlayerId(0),
+        PlotId(10),
+        UnitKind::Apostle,
+        Some(faith),
+        3,
+    );
     assert!(religion::movement_ignores_terrain(
         &g,
         g.units.get(id).unwrap()
@@ -335,20 +342,20 @@ fn remaining_enhancer_follower_and_founder_beliefs_have_effects() {
         religion::healing_bonus(&r, &g, g.units.get(id).unwrap()),
         10
     );
-    assert!(religion::purchase_allowed(&r, &g, PlayerId(0), a, "warrior_monk").is_ok());
+    assert!(religion::purchase_allowed(&r, &g, PlayerId(0), a, UnitKind::WarriorMonk).is_ok());
     religion::apply(
         &r,
         &mut g,
         PlayerId(0),
         Command::Purchase {
             city: a,
-            kind: "warrior_monk".into(),
+            kind: UnitKind::WarriorMonk,
         },
     );
     assert!(
         g.units
             .iter()
-            .any(|(_, u)| u.kind == "warrior_monk" && u.religion == Some(faith))
+            .any(|(_, u)| u.kind == UnitKind::WarriorMonk && u.religion == Some(faith))
     );
     religion::force_majority(&mut g, b, faith);
     let foreign_center = g.cities.get(b).unwrap().plot;
@@ -358,7 +365,14 @@ fn remaining_enhancer_follower_and_founder_beliefs_have_effects() {
         .territory
         .insert(foreign_center);
     g.board.get_mut(foreign_center).unwrap().owner = Some(PlayerId(1));
-    let military = add_unit(&mut g, PlayerId(0), foreign_center, "warrior", None, 0);
+    let military = add_unit(
+        &mut g,
+        PlayerId(0),
+        foreign_center,
+        UnitKind::Warrior,
+        None,
+        0,
+    );
     assert_eq!(
         religion::military_strength_bonus(&r, &g, g.units.get(military).unwrap()),
         10
@@ -395,7 +409,7 @@ fn territorial_beliefs_follow_the_current_city_assignment_owner_and_majority() {
         .into_iter()
         .find(|&plot| plot != game.cities.get(home).unwrap().plot)
         .unwrap();
-    let warrior = add_unit(&mut game, actor, plot, "warrior", None, 0);
+    let warrior = add_unit(&mut game, actor, plot, UnitKind::Warrior, None, 0);
     let bonus = |game: &Game| {
         religion::military_strength_bonus(&rules, game, game.units.get(warrior).unwrap())
     };
@@ -442,7 +456,7 @@ fn territorial_beliefs_follow_the_current_city_assignment_owner_and_majority() {
         .remove(&plot);
     assert_eq!(bonus(&game), 10);
 
-    let apostle = add_unit(&mut game, actor, plot, "apostle", Some(faith), 3);
+    let apostle = add_unit(&mut game, actor, plot, UnitKind::Apostle, Some(faith), 3);
     assert_eq!(
         religion::military_strength_bonus(&rules, &game, game.units.get(apostle).unwrap()),
         0
@@ -537,8 +551,8 @@ fn territorial_beliefs_apply_once_to_ranged_attack_and_defense() {
         .visible
         .insert(target_plot);
 
-    let attacker = add_unit(&mut game, actor, origin, "archer", None, 0);
-    let defender = add_unit(&mut game, rival, target_plot, "warrior", None, 0);
+    let attacker = add_unit(&mut game, actor, origin, UnitKind::Archer, None, 0);
+    let defender = add_unit(&mut game, rival, target_plot, UnitKind::Warrior, None, 0);
     let command = EngineCommand::Attack {
         mode: AttackMode::Ranged,
         attacker,
@@ -554,7 +568,7 @@ fn territorial_beliefs_apply_once_to_ranged_attack_and_defense() {
         100 - sim.game.units.get(defender).unwrap().hp
     };
     let roll = 24 + game.rng.gameplay.clone().below(12).unwrap();
-    let baseline = rules.units["archer"].ranged - rules.units["warrior"].melee;
+    let baseline = rules.units[UnitKind::Archer].ranged - rules.units[UnitKind::Warrior].melee;
     assert_eq!(damage(game.clone()), combat_damage(baseline, roll));
 
     let crusade = found(&rules, &mut game, home);
@@ -615,7 +629,14 @@ fn player_view_redacts_foreign_city_pressure_and_promotion_offers() {
     let foreign_city = g.cities.get_mut(b).unwrap();
     foreign_city.religious_pressure.insert(faith, 1000);
     religion::recompute_followers(foreign_city);
-    let own = add_unit(&mut g, PlayerId(0), PlotId(10), "apostle", Some(faith), 3);
+    let own = add_unit(
+        &mut g,
+        PlayerId(0),
+        PlotId(10),
+        UnitKind::Apostle,
+        Some(faith),
+        3,
+    );
     g.units
         .get_mut(own)
         .unwrap()
@@ -629,7 +650,14 @@ fn player_view_redacts_foreign_city_pressure_and_promotion_offers() {
             PromotionId::Debater,
         ],
     );
-    let enemy = add_unit(&mut g, PlayerId(1), PlotId(11), "apostle", Some(faith), 3);
+    let enemy = add_unit(
+        &mut g,
+        PlayerId(1),
+        PlotId(11),
+        UnitKind::Apostle,
+        Some(faith),
+        3,
+    );
     g.systems
         .religion
         .promotion_choices
@@ -676,7 +704,14 @@ fn every_current_belief_category_is_selectable_through_its_actual_decision() {
                         belief: BeliefId::GodOfTheSea,
                     },
                 );
-                let prophet = add_unit(&mut g, PlayerId(0), PlotId(10), "great_prophet", None, 0);
+                let prophet = add_unit(
+                    &mut g,
+                    PlayerId(0),
+                    PlotId(10),
+                    UnitKind::GreatProphet,
+                    None,
+                    0,
+                );
                 let cmd = Command::Found {
                     prophet,
                     city: a,
@@ -701,7 +736,14 @@ fn every_current_belief_category_is_selectable_through_its_actual_decision() {
             }
             religion::Category::Worship | religion::Category::Enhancer => {
                 let faith = found(&r, &mut g, a);
-                let apostle = add_unit(&mut g, PlayerId(0), PlotId(10), "apostle", Some(faith), 3);
+                let apostle = add_unit(
+                    &mut g,
+                    PlayerId(0),
+                    PlotId(10),
+                    UnitKind::Apostle,
+                    Some(faith),
+                    3,
+                );
                 let cmd = Command::Evangelize {
                     apostle,
                     belief: choice.id,
@@ -737,8 +779,22 @@ fn martyr_combat_creates_relic_and_condemnation_does_not() {
         holy_city: Some(b),
         ..Default::default()
     });
-    let attacker = add_unit(&mut g, PlayerId(0), PlotId(10), "apostle", Some(faith), 3);
-    let defender = add_unit(&mut g, PlayerId(1), PlotId(11), "apostle", Some(rival), 3);
+    let attacker = add_unit(
+        &mut g,
+        PlayerId(0),
+        PlotId(10),
+        UnitKind::Apostle,
+        Some(faith),
+        3,
+    );
+    let defender = add_unit(
+        &mut g,
+        PlayerId(1),
+        PlotId(11),
+        UnitKind::Apostle,
+        Some(rival),
+        3,
+    );
     g.units.get_mut(defender).unwrap().hp = 1;
     g.units
         .get_mut(defender)
@@ -751,13 +807,20 @@ fn martyr_combat_creates_relic_and_condemnation_does_not() {
     religion::apply(&r, &mut g, PlayerId(0), cmd);
     assert!(!g.units.contains(defender));
     assert_eq!(g.systems.culture.works.len(), before + 1);
-    let doomed = add_unit(&mut g, PlayerId(1), PlotId(11), "apostle", Some(rival), 3);
+    let doomed = add_unit(
+        &mut g,
+        PlayerId(1),
+        PlotId(11),
+        UnitKind::Apostle,
+        Some(rival),
+        3,
+    );
     g.units
         .get_mut(doomed)
         .unwrap()
         .promotions
         .insert_id(PromotionId::Martyr);
-    let military = add_unit(&mut g, PlayerId(0), PlotId(11), "warrior", None, 0);
+    let military = add_unit(&mut g, PlayerId(0), PlotId(11), UnitKind::Warrior, None, 0);
     g.diplomacy.relation_mut(PlayerId(0), PlayerId(1)).at_war = true;
     let cmd = Command::Condemn {
         military,
@@ -772,7 +835,14 @@ fn martyr_combat_creates_relic_and_condemnation_does_not() {
 fn pilgrim_chaplain_and_heathen_conversion_have_live_effects() {
     let (r, mut g, a, _) = fixture();
     let faith = found(&r, &mut g, a);
-    let apostle = add_unit(&mut g, PlayerId(0), PlotId(10), "apostle", Some(faith), 3);
+    let apostle = add_unit(
+        &mut g,
+        PlayerId(0),
+        PlotId(10),
+        UnitKind::Apostle,
+        Some(faith),
+        3,
+    );
     g.units.get_mut(apostle).unwrap().promotions.extend([
         PromotionId::Pilgrim,
         PromotionId::Chaplain,
@@ -783,7 +853,7 @@ fn pilgrim_chaplain_and_heathen_conversion_have_live_effects() {
     assert_eq!(g.units.get(apostle).unwrap().charges, 6);
     religion::on_unit_moved(&r, &mut g);
     assert_eq!(g.units.get(apostle).unwrap().charges, 6);
-    let warrior = add_unit(&mut g, PlayerId(0), PlotId(11), "warrior", None, 0);
+    let warrior = add_unit(&mut g, PlayerId(0), PlotId(11), UnitKind::Warrior, None, 0);
     assert_eq!(
         religion::healing_bonus(&r, &g, g.units.get(warrior).unwrap()),
         20
@@ -797,7 +867,7 @@ fn pilgrim_chaplain_and_heathen_conversion_have_live_effects() {
         alive: true,
         ..Default::default()
     });
-    let convert = add_unit(&mut g, barb, PlotId(11), "warrior", None, 0);
+    let convert = add_unit(&mut g, barb, PlotId(11), UnitKind::Warrior, None, 0);
     let cmd = Command::ConvertBarbarians { apostle };
     assert!(religion::validate(&r, &g, PlayerId(0), &cmd).is_ok());
     religion::apply(&r, &mut g, PlayerId(0), cmd);
@@ -832,7 +902,7 @@ fn checked_heathen_conversion_transfers_only_visible_targets_and_pays_once() {
         .unwrap();
     game.players.get_mut(actor).unwrap().visible = [start, visible, distant].into();
 
-    let apostle = add_unit(&mut game, actor, start, "apostle", Some(faith), 1);
+    let apostle = add_unit(&mut game, actor, start, UnitKind::Apostle, Some(faith), 1);
     game.units
         .get_mut(apostle)
         .unwrap()
@@ -847,9 +917,9 @@ fn checked_heathen_conversion_transfers_only_visible_targets_and_pays_once() {
         alive: true,
         ..Default::default()
     });
-    let concealed_spy = add_unit(&mut game, barbarian, visible, "spy", None, 0);
-    let unseen = add_unit(&mut game, barbarian, hidden, "warrior", None, 0);
-    let out_of_range = add_unit(&mut game, barbarian, distant, "warrior", None, 0);
+    let concealed_spy = add_unit(&mut game, barbarian, visible, UnitKind::Spy, None, 0);
+    let unseen = add_unit(&mut game, barbarian, hidden, UnitKind::Warrior, None, 0);
+    let out_of_range = add_unit(&mut game, barbarian, distant, UnitKind::Warrior, None, 0);
     let command = Command::ConvertBarbarians { apostle };
     let order = EngineCommand::System(SystemCommand::Religion(command.clone()));
 
@@ -873,8 +943,8 @@ fn checked_heathen_conversion_transfers_only_visible_targets_and_pays_once() {
         "adjacent visible barbarian and Heathen Conversion charge required",
     );
 
-    let first = add_unit(&mut sim.game, barbarian, start, "warrior", None, 0);
-    let second = add_unit(&mut sim.game, barbarian, visible, "archer", None, 0);
+    let first = add_unit(&mut sim.game, barbarian, start, UnitKind::Warrior, None, 0);
+    let second = add_unit(&mut sim.game, barbarian, visible, UnitKind::Archer, None, 0);
     let mut unsupported = Simulator {
         rules: Arc::clone(&sim.rules),
         game: sim.game.clone(),
@@ -883,7 +953,7 @@ fn checked_heathen_conversion_transfers_only_visible_targets_and_pays_once() {
         &mut unsupported.game,
         barbarian,
         visible,
-        "archaeologist",
+        UnitKind::Archaeologist,
         None,
         0,
     );
@@ -1034,7 +1104,14 @@ fn founding_can_choose_worship_or_enhancer_and_later_evangelize_a_founder() {
                 belief: BeliefId::GodOfTheSea,
             },
         );
-        let prophet = add_unit(&mut g, PlayerId(0), PlotId(10), "great_prophet", None, 0);
+        let prophet = add_unit(
+            &mut g,
+            PlayerId(0),
+            PlotId(10),
+            UnitKind::GreatProphet,
+            None,
+            0,
+        );
         let cmd = Command::Found {
             prophet,
             city: a,
@@ -1071,7 +1148,14 @@ fn founding_can_choose_worship_or_enhancer_and_later_evangelize_a_founder() {
                 .buildings
                 .remove(BuildingKind::Cathedral);
         }
-        let apostle = add_unit(&mut g, PlayerId(0), PlotId(10), "apostle", Some(faith), 3);
+        let apostle = add_unit(
+            &mut g,
+            PlayerId(0),
+            PlotId(10),
+            UnitKind::Apostle,
+            Some(faith),
+            3,
+        );
         let cmd = Command::Evangelize {
             apostle,
             belief: BeliefId::Tithe,
@@ -1106,8 +1190,8 @@ fn typed_inquisition_policy_lowers_actual_launch_requirement_to_one_charge() {
     let actor = PlayerId(0);
     let faith = found(&r, &mut g, a);
     g.board.get_mut(PlotId(10)).unwrap().owner = Some(actor);
-    let apostle = add_unit(&mut g, actor, PlotId(10), "apostle", None, 1);
-    let reserve = add_unit(&mut g, actor, PlotId(10), "apostle", Some(faith), 3);
+    let apostle = add_unit(&mut g, actor, PlotId(10), UnitKind::Apostle, None, 1);
+    let reserve = add_unit(&mut g, actor, PlotId(10), UnitKind::Apostle, Some(faith), 3);
     let cmd = Command::LaunchInquisition { apostle };
     assert!(religion::validate(&r, &g, actor, &cmd).is_err());
     g.players
@@ -1274,7 +1358,7 @@ fn holy_site_healing_uses_the_strongest_local_operating_site_on_wrapped_boards()
             ..Default::default()
         });
         game.players.get_mut(owner).unwrap().religion = Some(faith);
-        let unit = add_unit(&mut game, owner, origin, "apostle", Some(faith), 3);
+        let unit = add_unit(&mut game, owner, origin, UnitKind::Apostle, Some(faith), 3);
         c6_sim::validation::validate_game(&rules, &game).unwrap();
 
         let assert_heal = |game: &mut Game, heal: i32| {
@@ -1314,7 +1398,14 @@ fn holy_site_healing_uses_the_strongest_local_operating_site_on_wrapped_boards()
 fn monastery_healing_checks_friendly_tile_and_prior_attack_before_turn_refresh() {
     let (r, mut g, a, _) = fixture();
     let faith = found(&r, &mut g, a);
-    let id = add_unit(&mut g, PlayerId(0), PlotId(100), "apostle", Some(faith), 3);
+    let id = add_unit(
+        &mut g,
+        PlayerId(0),
+        PlotId(100),
+        UnitKind::Apostle,
+        Some(faith),
+        3,
+    );
     g.units.get_mut(id).unwrap().hp = 50;
     let p = g.board.get_mut(PlotId(100)).unwrap();
     p.owner = Some(PlayerId(1));
@@ -1348,7 +1439,7 @@ fn unique_temple_families_preserve_prerequisites_intrinsic_choir_and_feed_the_wo
         d.buildings.remove(BuildingKind::Temple);
         d.buildings.install(kind);
         assert!(
-            religion::purchase_allowed(&r, &g, PlayerId(0), a, "apostle").is_ok(),
+            religion::purchase_allowed(&r, &g, PlayerId(0), a, UnitKind::Apostle).is_ok(),
             "{kind}"
         );
         assert_eq!(
@@ -2305,7 +2396,14 @@ fn founding_choices_expose_full_additional_categories_and_name_constraints() {
             belief: BeliefId::GodOfTheSea,
         },
     );
-    let prophet = add_unit(&mut g, PlayerId(0), PlotId(10), "great_prophet", None, 0);
+    let prophet = add_unit(
+        &mut g,
+        PlayerId(0),
+        PlotId(10),
+        UnitKind::GreatProphet,
+        None,
+        0,
+    );
     let sim = Simulator {
         rules: r.into(),
         game: g,
@@ -2351,7 +2449,14 @@ fn founding_converts_selected_cities_in_order_and_expends_the_prophet() {
     let prophet_plot = PlotId(14);
     game.world.wonders.insert(WonderKind::Stonehenge, holy_city);
     game.board.get_mut(prophet_plot).unwrap().wonder = Some(WonderKind::Stonehenge);
-    let prophet = add_unit(&mut game, actor, prophet_plot, "great_prophet", None, 0);
+    let prophet = add_unit(
+        &mut game,
+        actor,
+        prophet_plot,
+        UnitKind::GreatProphet,
+        None,
+        0,
+    );
     game.players.get_mut(actor).unwrap().pantheon = Some(BeliefId::GodOfTheSea);
 
     let command = SystemCommand::Religion(Command::Found {
@@ -2517,7 +2622,14 @@ fn active_spread_reports_actual_actor_when_converting_a_holy_city() {
     c.population = 1;
     c.religious_pressure = [(rival, 10)].into();
     c.religion_followers = [(rival, 1)].into();
-    let missionary = add_unit(&mut g, actor, PlotId(10), "missionary", Some(faith), 3);
+    let missionary = add_unit(
+        &mut g,
+        actor,
+        PlotId(10),
+        UnitKind::Missionary,
+        Some(faith),
+        3,
+    );
     let spread = Command::Spread {
         unit: missionary,
         city: b,
@@ -2557,7 +2669,7 @@ fn religious_defender_receives_independent_fort_automatic_fortification() {
         &mut plain,
         PlayerId(0),
         PlotId(10),
-        "apostle",
+        UnitKind::Apostle,
         Some(faith),
         3,
     );
@@ -2565,7 +2677,7 @@ fn religious_defender_receives_independent_fort_automatic_fortification() {
         &mut plain,
         PlayerId(1),
         PlotId(11),
-        "apostle",
+        UnitKind::Apostle,
         Some(rival),
         3,
     );
@@ -2575,7 +2687,7 @@ fn religious_defender_receives_independent_fort_automatic_fortification() {
         pillaged: false,
     });
     fortified.units.get_mut(defender).unwrap().fortified_turns = 2;
-    assert!(!r.units["apostle"].can_fortify);
+    assert!(!r.units[UnitKind::Apostle].can_fortify);
     let command = Command::TheologicalCombat { attacker, defender };
     religion::apply(&r, &mut plain, PlayerId(0), command.clone());
     religion::apply(&r, &mut fortified, PlayerId(0), command);
@@ -2622,7 +2734,7 @@ fn borrowed_pantheon_matches_authored_air_reward_deployment() {
 
     let (mut rules, mut game, city, _) = fixture();
     let actor = PlayerId(0);
-    rules.units.get_mut("builder").unwrap().domain = Domain::Air;
+    rules.units.get_mut(UnitKind::Builder).unwrap().domain = Domain::Air;
     game.players.get_mut(actor).unwrap().capital = Some(city);
     let center = game.cities.get(city).unwrap().plot;
     let airfield = game

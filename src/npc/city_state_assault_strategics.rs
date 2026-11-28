@@ -97,7 +97,7 @@ pub(crate) fn sample_research(rules: &Ruleset, game: &mut Game, owner: PlayerId)
         .filter(|(kind, unit)| {
             unit.resource_cost.is_some()
                 && unit.acquisition == UnitAcquisition::Trainable
-                && content.available(ContentKind::Unit, kind)
+                && content.available(ContentKind::Unit, *kind)
         })
         .filter_map(|(_, unit)| unit.requirements.technology.as_ref())
         .filter(|&key| !player.technologies.contains(key))

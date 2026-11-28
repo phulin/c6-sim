@@ -1,5 +1,6 @@
 //! Typed, deterministic research triggers for the approximate Gathering Storm rules.
 
+use crate::model::UnitKind;
 use crate::civilization::district_for;
 use crate::model::BuildingKind;
 #[cfg(test)]
@@ -33,11 +34,11 @@ pub struct State {
 #[derive(Clone, Debug, Default, Serialize, Deserialize)]
 pub struct History {
     pub counters: BTreeMap<Historical, u32>,
-    pub kills_by_unit: BTreeMap<String, u32>,
+    pub kills_by_unit: BTreeMap<UnitKind, u32>,
     #[serde(default)]
     pub kills_by_class: Vec<(crate::rules::UnitClass, u32)>,
     #[serde(default)]
-    pub victims_by_unit: BTreeMap<String, u32>,
+    pub victims_by_unit: BTreeMap<UnitKind, u32>,
 }
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
 pub enum Historical {
@@ -98,15 +99,15 @@ pub enum Event {
         era: crate::model::Era,
     },
     CombatKill {
-        attacker_kind: String,
+        attacker_kind: UnitKind,
         attacker_class: crate::rules::UnitClass,
-        victim_kind: String,
+        victim_kind: UnitKind,
         victim_class: crate::rules::UnitClass,
         victim_barbarian: bool,
     },
     Occurred(Historical),
     UnitKilled {
-        attacker_kind: String,
+        attacker_kind: UnitKind,
         victim_barbarian: bool,
     },
 }
@@ -757,7 +758,7 @@ pub fn missing_references(rules: &Ruleset, condition: &Condition) -> Vec<String>
     use Metric as M;
     let absent = match condition {
         C::AtLeast(M::Units(key) | M::Kills(key) | M::Victims(key), _) => {
-            (!rules.units.contains_key(*key)).then_some(*key)
+            (!rules.units.contains_key(*key)).then_some(key.as_str())
         }
         C::AtLeast(M::Buildings(key), _) => {
             (!rules.buildings.contains_key(*key)).then_some(key.as_str())
@@ -888,17 +889,17 @@ mod tests {
         let actor = game.active_player;
         rules.civics.remove(&CivicId::Feudalism.into());
         for (key, base) in [
-            ("custom_galley", "intermediate_galley"),
-            ("intermediate_galley", "galley"),
+            (UnitKind::GreatGeneral, UnitKind::GreatAdmiral),
+            (UnitKind::GreatAdmiral, UnitKind::Galley),
         ] {
             rules.unique_content.items.insert(
-                key.into(),
+                key,
                 UniqueContent {
                     constructible: false,
                     kind: ContentKind::Unit,
                     civilization: None,
                     leader: None,
-                    replaces: Some(base.into()),
+                    replaces: Some(base),
                 },
             );
         }
@@ -906,7 +907,7 @@ mod tests {
         for _ in 0..2 {
             units.push(game.units.insert(Unit {
                 owner: actor,
-                kind: "custom_galley".into(),
+                kind: UnitKind::GreatGeneral,
                 ..Unit::default()
             }));
         }
@@ -950,24 +951,25 @@ mod tests {
         let player = game.players.get_mut(actor).unwrap();
         player.civilization = Some(PlayerCivilization::Major(CivilizationKind::Phoenicia));
         player.leader = Some(LeaderKind::Dido);
-        let unit = |kind: &str| Unit {
+        let unit = |kind: UnitKind| Unit {
             owner: actor,
             kind: kind.into(),
             hp: 100,
             ..Unit::default()
         };
-        let create =
-            |game: &mut Game, kind: &str| crate::lifecycle::create_unit(&rules, game, unit(kind));
-        let first_bireme = create(&mut game, "bireme");
-        create(&mut game, "galley");
+        let create = |game: &mut Game, kind: UnitKind| {
+            crate::lifecycle::create_unit(&rules, game, unit(kind))
+        };
+        let first_bireme = create(&mut game, UnitKind::Bireme);
+        create(&mut game, UnitKind::Galley);
         assert!(!ResearchKind::Technology.boosted(
             game.players.get(actor).unwrap(),
             &ResearchKey::Technology(TechnologyId::Shipbuilding)
         ));
 
         crate::lifecycle::remove_unit_with_delayed_owner_slot(&rules, &mut game, first_bireme);
-        let fixture = crate::lifecycle::insert_unit(&mut game, unit("bireme"));
-        create(&mut game, "builder");
+        let fixture = crate::lifecycle::insert_unit(&mut game, unit(UnitKind::Bireme));
+        create(&mut game, UnitKind::Builder);
         assert!(
             !TriggerPass::new(&rules)
                 .apply(&mut game, actor)
@@ -979,7 +981,7 @@ mod tests {
             &ResearchKey::Technology(TechnologyId::Shipbuilding)
         ));
         crate::lifecycle::remove_unit(&rules, &mut game, fixture);
-        create(&mut game, "bireme");
+        create(&mut game, UnitKind::Bireme);
         assert!(ResearchKind::Technology.boosted(
             game.players.get(actor).unwrap(),
             &ResearchKey::Technology(TechnologyId::Shipbuilding)
@@ -1001,7 +1003,7 @@ mod tests {
             &mut game,
             actor,
             Event::UnitKilled {
-                attacker_kind: "field_cannon".into(),
+                attacker_kind: UnitKind::FieldCannon,
                 victim_barbarian: false,
             },
         );
@@ -1020,7 +1022,7 @@ mod tests {
                 &mut game,
                 Unit {
                     owner: actor,
-                    kind: "field_cannon".into(),
+                    kind: UnitKind::FieldCannon,
                     hp: 100,
                     ..Unit::default()
                 },

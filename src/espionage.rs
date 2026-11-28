@@ -366,7 +366,7 @@ impl Command {
 
 pub fn install_rules(rules: &mut Ruleset) {
     rules.units.insert(
-        "spy".into(),
+        UnitKind::Spy,
         UnitDef {
             worker: Default::default(),
             name: "Spy".into(),
@@ -414,12 +414,12 @@ pub fn capacity(game: &Game, actor: PlayerId) -> usize {
 fn owned_spy_count(game: &Game, actor: PlayerId) -> usize {
     game.units
         .unplaced_units_in_slot_order(actor)
-        .filter(|(_, unit)| unit.kind == "spy")
+        .filter(|(_, unit)| unit.kind == UnitKind::Spy)
         .count()
         + game
             .units
             .iter()
-            .filter(|(_, u)| u.owner == actor && u.kind == "spy")
+            .filter(|(_, u)| u.owner == actor && u.kind == UnitKind::Spy)
             .count()
         + game
             .systems
@@ -434,12 +434,16 @@ pub fn can_produce_spy(game: &Game, actor: PlayerId) -> bool {
     let queued = game
         .cities
         .iter()
-        .filter(|(_, c)| c.owner == actor && c.production == Some(Production::Unit("spy".into())))
+        .filter(|(_, c)| {
+            c.owner == actor && c.production == Some(Production::Unit(UnitKind::Spy.into()))
+        })
         .count();
     owned_spy_count(game, actor) + queued < capacity(game, actor)
 }
 pub fn is_covert_unit(game: &Game, unit: UnitId) -> bool {
-    game.units.get(unit).is_some_and(|u| u.kind == "spy")
+    game.units
+        .get(unit)
+        .is_some_and(|u| u.kind == UnitKind::Spy)
 }
 pub fn is_deployed(game: &Game, unit: UnitId) -> bool {
     is_covert_unit(game, unit)
@@ -452,12 +456,12 @@ fn completed_commercial_hub(rules: &Ruleset, district: &District) -> bool {
 fn own_spy(game: &Game, actor: PlayerId, id: UnitId) -> bool {
     game.units
         .get(id)
-        .is_some_and(|u| u.kind == "spy" && u.owner == actor)
+        .is_some_and(|u| u.kind == UnitKind::Spy && u.owner == actor)
 }
 fn owned_unplaced_spy(game: &Game, actor: PlayerId, id: UnitId) -> bool {
     game.units
         .unplaced(id)
-        .is_some_and(|unit| unit.kind == "spy" && unit.owner == actor)
+        .is_some_and(|unit| unit.kind == UnitKind::Spy && unit.owner == actor)
 }
 
 fn valid_spy_registration(game: &Game, spy: &Spy, id: UnitId) -> bool {
@@ -1007,7 +1011,9 @@ pub fn can_produce_spy_in_city(game: &Game, actor: PlayerId, city: CityId) -> bo
         .cities
         .iter()
         .filter(|(id, c)| {
-            *id != city && c.owner == actor && c.production == Some(Production::Unit("spy".into()))
+            *id != city
+                && c.owner == actor
+                && c.production == Some(Production::Unit(UnitKind::Spy.into()))
         })
         .count();
     owned_spy_count(game, actor) + queued_elsewhere < capacity(game, actor)

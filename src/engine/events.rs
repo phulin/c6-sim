@@ -16,7 +16,7 @@ use super::Command;
 /// Immutable killer facts needed after reciprocal damage removes its entity.
 #[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct CombatKiller {
-    pub kind: String,
+    pub kind: UnitKind,
     pub levied: bool,
 }
 
@@ -104,7 +104,7 @@ pub enum GameEvent {
         victim_owner: PlayerId,
         #[serde(default, skip_serializing_if = "Option::is_none")]
         participant_eras: Option<[Era; 2]>,
-        victim_kind: String,
+        victim_kind: UnitKind,
         victim_strength: i32,
         plot: PlotId,
     },
@@ -549,7 +549,7 @@ impl PublicationState {
                     Production::Unit(unit)
                         if rules
                             .units
-                            .get(unit.as_str())
+                            .get(unit.kind)
                             .is_some_and(|definition| definition.resource_cost.is_none()) =>
                     {
                         changes.citizens.city(*city);
@@ -1039,7 +1039,7 @@ mod publication_tests {
             .units
             .iter()
             .copied()
-            .find(|&id| sim.game.units.get(id).unwrap().kind == "settler")
+            .find(|&id| sim.game.units.get(id).unwrap().kind == UnitKind::Settler)
             .unwrap();
         sim.execute(
             actor,
@@ -1056,7 +1056,7 @@ mod publication_tests {
             edit: QueueEdit::Append { item },
         };
         let monument = Production::Building(crate::model::BuildingKind::Monument);
-        let warrior = Production::Unit("warrior".into());
+        let warrior = Production::Unit(UnitKind::Warrior.into());
         execute_with_full_oracle(
             &rules,
             &mut sim.game,
@@ -1111,7 +1111,7 @@ mod publication_tests {
         let starting_units = &game.players.get(actor).unwrap().units;
         let skip = starting_units[0];
         // The carrier gains the fighter's sight range once the fighter is aboard.
-        let patrol_distance = rules.units["fighter"].sight + 1;
+        let patrol_distance = rules.units[UnitKind::Fighter].sight + 1;
         let (home, patrol) = game
             .board
             .ids()
@@ -1135,7 +1135,7 @@ mod publication_tests {
             Unit {
                 owner: actor,
                 plot: home,
-                kind: "aircraft_carrier".into(),
+                kind: UnitKind::AircraftCarrier,
                 hp: 100,
                 ..Unit::default()
             },
@@ -1145,7 +1145,7 @@ mod publication_tests {
             Unit {
                 owner: actor,
                 plot: patrol,
-                kind: "fighter".into(),
+                kind: UnitKind::Fighter,
                 hp: 100,
                 ..Unit::default()
             },
@@ -1263,7 +1263,7 @@ mod publication_tests {
             Unit {
                 owner: rival,
                 plot: waypoint,
-                kind: "spy".into(),
+                kind: UnitKind::Spy,
                 hp: 100,
                 ..Unit::default()
             },
@@ -1371,9 +1371,9 @@ mod publication_tests {
                 &mut game,
                 actor,
                 Event::CombatKill {
-                    attacker_kind: "slinger".into(),
+                    attacker_kind: UnitKind::Slinger,
                     attacker_class: UnitClass::Ranged,
-                    victim_kind: "warrior".into(),
+                    victim_kind: UnitKind::Warrior,
                     victim_class: UnitClass::Melee,
                     victim_barbarian: true,
                 },
