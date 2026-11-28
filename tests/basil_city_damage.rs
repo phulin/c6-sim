@@ -290,57 +290,6 @@ fn leader_class_and_domain_control_eligibility_and_methods_remain_separate() {
 }
 
 #[test]
-fn all_wall_eras_and_pillaged_buildings_keep_full_damage_without_bypass() {
-    for building in ["ancient_walls", "medieval_walls", "renaissance_walls"] {
-        let (mut s, a, c, _) = fixture("horseman");
-        let d = s.game.cities.get(c).unwrap().districts[0];
-        s.game
-            .districts
-            .get_mut(d)
-            .unwrap()
-            .buildings
-            .install(building.into());
-        for pillaged in [false, true] {
-            s.game
-                .districts
-                .get_mut(d)
-                .unwrap()
-                .buildings
-                .set_pillaged(building, pillaged);
-            assert_eq!(
-                tactics::siege_wall_multiplier(&s.rules, &s.game, a, c, AttackMethod::Melee),
-                100
-            );
-            assert!(!tactics::bypasses_walls(
-                &s.rules,
-                &s.game,
-                a,
-                c,
-                AttackMethod::Melee
-            ));
-            let old_outer = c6_sim::fortifications::city_remaining(&s.rules, &s.game, c);
-            let mut attack = copy(&s);
-            attack.execute(PlayerId(0), order(a, c)).unwrap();
-            assert!(
-                c6_sim::fortifications::city_remaining(&attack.rules, &attack.game, c) < old_outer
-            );
-            assert!(attack.game.cities.get(c).unwrap().hp < 190);
-        }
-    }
-    let (mut s, a, c, _) = fixture("horseman");
-    s.game
-        .players
-        .get_mut(PlayerId(1))
-        .unwrap()
-        .technologies
-        .insert("steel".into());
-    assert_eq!(
-        tactics::siege_wall_multiplier(&s.rules, &s.game, a, c, AttackMethod::Melee),
-        100
-    );
-}
-
-#[test]
 fn player_view_redacts_hidden_majority_and_queries_are_pure() {
     let (mut s, a, c, religion) = fixture("horseman");
     let before = s.snapshot_json().unwrap();

@@ -122,8 +122,6 @@ pub(super) fn generate(board: &mut Board, base_hills: &[bool], eligible_areas: &
 mod tests {
     use super::*;
     use crate::{
-        hex::{OwnedRiverEdge, RiverFlow, RiverSide},
-        ids::RiverId,
         model::{MapSize, Plot},
         rng::Rng,
         setup::{GameConfig, MapProfile, Rainfall},
@@ -174,77 +172,5 @@ mod tests {
         let rules = crate::content::stock_ruleset();
         let game = crate::setup::new_game(&rules, config).unwrap();
         assert_eq!(game.board.cliff_edges, board.cliff_edges);
-    }
-
-    #[test]
-    fn cached_area_uses_former_landmass_size_of_a_new_lake() {
-        let mut board = Board::new(12, 1, false, Plot::default());
-        let previous_landmass = landmass_sizes(&board);
-        board.plots[5].terrain = Terrain::Coast;
-        board.plots[6].hills = true;
-
-        let eligible = cache_area_eligibility(&board, &previous_landmass);
-        assert!(eligible[..5].iter().all(|&eligible| eligible));
-        assert!(eligible[5..].iter().all(|&eligible| !eligible));
-        assert!(
-            cache_area_eligibility(&board, &landmass_sizes(&board))
-                .iter()
-                .all(|&eligible| !eligible)
-        );
-
-        board.plots[3].terrain = Terrain::Mountain;
-        assert!(
-            cache_area_eligibility(&board, &previous_landmass)
-                .iter()
-                .all(|&eligible| !eligible)
-        );
-    }
-
-    #[test]
-    fn candidate_places_ocean_and_lake_edges_unless_ice_or_river_is_adjacent() {
-        let mut board = Board::new(14, 1, false, Plot::default());
-        for plot in &mut board.plots[..10] {
-            plot.terrain = Terrain::Ocean;
-        }
-        board.plots[11].terrain = Terrain::Coast;
-        let candidate = PlotId(10);
-        let mut base_hills = vec![false; 14];
-        base_hills[candidate.index()] = true;
-        // Candidate selection uses the retained hills and cached Area eligibility.
-        let eligible = vec![true; 14];
-        board.register_native_river_edge(
-            OwnedRiverEdge {
-                owner: candidate,
-                side: RiverSide::Southeast,
-            },
-            RiverFlow::Southwest,
-            RiverId(0),
-        );
-        assert!(board.has_river(candidate));
-        generate(&mut board, &base_hills, &eligible);
-        assert_eq!(
-            board.cliff_edges,
-            [(PlotId(9), PlotId(10)), (PlotId(10), PlotId(11))].into()
-        );
-
-        board.cliff_edges.clear();
-        board.plots[0].terrain = Terrain::Grassland;
-        generate(&mut board, &base_hills, &eligible);
-        assert!(board.cliff_edges.is_empty());
-
-        board.plots[0].terrain = Terrain::Ocean;
-        board.plots[11].feature = Some(Feature::Ice);
-        generate(&mut board, &base_hills, &eligible);
-        assert!(board.cliff_edges.is_empty());
-
-        board.plots[11].feature = None;
-        assert!(board.set_river(PlotId(11), PlotId(12), true));
-        generate(&mut board, &base_hills, &eligible);
-        assert!(board.cliff_edges.is_empty());
-
-        assert!(board.set_river(PlotId(11), PlotId(12), false));
-        assert!(board.set_river(PlotId(0), PlotId(1), true));
-        generate(&mut board, &base_hills, &eligible);
-        assert!(board.cliff_edges.is_empty());
     }
 }

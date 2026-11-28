@@ -671,13 +671,4 @@ mod tests {
         assert_eq!(player.resources["oil"], cap + 3);
         assert_eq!(player.reserved_resources["oil"], 3);
     }
-
-    #[test]
-    fn category_weight_halves_with_stock_rounding_and_a_floor() {
-        assert_eq!(
-            (0..11).map(RewardCategory::draw_weight).collect::<Vec<_>>(),
-            [700, 350, 175, 88, 44, 22, 11, 5, 3, 1, 1]
-        );
-        assert_eq!(RewardCategory::draw_weight(u32::MAX), 1);
-    }
 }

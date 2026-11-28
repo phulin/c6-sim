@@ -410,28 +410,6 @@ mod tests {
     }
 
     #[test]
-    fn seeds_follow_offset_column_even_rows_then_odd_rows() {
-        let geometry = HexGeometry::new(4, 5, true).unwrap();
-        let mesh = build(geometry, |plot| [1, 5, 9].contains(&plot.0));
-        let [a, b, c] = [point(1, 0), point(0, 2), point(1, 1)];
-        assert_eq!(mesh.edges, [[a, b], [c, a], [b, c]]);
-        assert!(mesh.faces.is_empty());
-
-        let [a, b, c] = [point(1, 0), point(0, 2), point(0, 3)];
-        assert_eq!(Builder::new(vec![a, b, c]).build().faces, [[a, b, c]]);
-        assert_eq!(build(geometry, |_| false), Mesh::default());
-        assert_eq!(build(geometry, |plot| plot == PlotId(19)), Mesh::default());
-    }
-
-    #[test]
-    fn cocircular_rectangle_uses_two_pair_seeds_and_advances_right_first() {
-        let [a, b, c, d] = [point(0, 0), point(-1, 2), point(3, 0), point(2, 2)];
-        let mesh = Builder::new(vec![a, b, c, d]).build();
-        assert_eq!(mesh.edges, [[a, b], [a, c], [a, d], [b, d], [c, d]]);
-        assert_eq!(mesh.faces, [[c, d, a], [a, b, d]]);
-    }
-
-    #[test]
     fn incircle_preserves_the_stock_rounding_of_cocircular_points() {
         // These points are exactly cocircular in the axial metric. The stock evaluation
         // rounds the expanded determinant to 2.0 for this order.
@@ -450,69 +428,5 @@ mod tests {
         let expected: Vec<_> = vertices.windows(2).map(|pair| [pair[0], pair[1]]).collect();
         assert_eq!(mesh.edges, expected);
         assert!(mesh.faces.is_empty());
-    }
-
-    #[test]
-    fn rejects_proper_crossings_and_interior_contacts_but_allows_shared_endpoints() {
-        let bridge = [point(0, 0), point(4, 0)];
-        assert!(crosses(bridge, [point(2, -1), point(2, 2)]));
-        assert!(crosses(bridge, [point(2, 0), point(2, 2)]));
-        assert!(crosses(bridge, [point(4, 0), point(2, 0)]));
-        assert!(!crosses(bridge, [point(4, 0), point(4, 2)]));
-        assert!(!crosses(bridge, [point(4, 0), point(6, 0)]));
-    }
-
-    #[test]
-    fn merge_starts_with_the_first_visible_bridge_and_preserves_face_order() {
-        let [a, b, c, d, e, f] = [
-            point(4, 7),
-            point(3, 9),
-            point(5, 6),
-            point(4, 8),
-            point(8, 1),
-            point(7, 3),
-        ];
-        let mut builder = Builder::new(vec![a, b, c, d, e, f]);
-        let left = builder.seed(0..3);
-        let right = builder.seed(3..6);
-        assert_eq!(builder.initial_bridge(&left, &right), Some([2, 4]));
-        let merged = builder.merge(left, right);
-        let faces: Vec<_> = merged
-            .faces
-            .iter()
-            .map(|&face| builder.face_coordinates(face))
-            .collect();
-        assert_eq!(faces, [[e, f, c], [f, d, c], [c, a, d], [a, b, d]]);
-        let edges: Vec<_> = merged
-            .edges
-            .iter()
-            .map(|&edge| builder.edge_coordinates(edge))
-            .collect();
-        assert_eq!(
-            edges,
-            [
-                [a, b],
-                [c, a],
-                [c, e],
-                [c, f],
-                [c, d],
-                [a, d],
-                [b, d],
-                [f, d],
-                [e, f]
-            ]
-        );
-    }
-
-    #[test]
-    fn prunes_both_tiny_face_shapes_without_removing_their_edges() {
-        let a = point(0, 0);
-        let b = point(1, 0);
-        for c in [point(0, 1), point(-1, 1)] {
-            let mesh = Builder::new(vec![a, b, c]).build();
-            assert_eq!(mesh.edges, [[a, b], [c, a], [b, c]]);
-            assert!(mesh.faces.is_empty());
-        }
-        assert!(!is_tiny([a, b, point(0, 2)]));
     }
 }

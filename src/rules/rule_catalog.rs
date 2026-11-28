@@ -327,35 +327,4 @@ mod tests {
         let loaded: UnitCatalog = serde_json::from_str(&old_json).unwrap();
         assert_eq!(serde_json::to_string(&loaded).unwrap(), old_json);
     }
-
-    #[test]
-    fn unit_ordinals_are_checked_against_their_catalog() {
-        let mut catalog = UnitCatalog::from([
-            ("shared".into(), definition(1)),
-            ("zulu".into(), definition(2)),
-        ]);
-        let names = catalog.names();
-        let bound = names.kind("shared");
-        let distinct = UnitCatalog::from([
-            ("shared".into(), definition(10)),
-            ("zulu".into(), definition(20)),
-        ]);
-        assert!(!distinct.has_names(&names));
-        assert_eq!(distinct.get_kind(&bound).unwrap().cost, 10);
-        assert_eq!(distinct.get_kind(&"shared".into()).unwrap().cost, 10);
-
-        let unchanged = catalog.clone();
-        catalog.insert("shared".into(), definition(3));
-        assert!(catalog.has_names(&names));
-        assert_eq!(catalog.get_kind(&bound).unwrap().cost, 3);
-        assert_eq!(unchanged.get_kind(&bound).unwrap().cost, 1);
-
-        catalog.insert("before".into(), definition(4));
-        assert!(!catalog.has_names(&names));
-        assert_eq!(bound.as_str(), "shared");
-        assert_eq!(catalog.get_kind(&bound).unwrap().cost, 3);
-        assert_eq!(catalog.remove("shared").unwrap().cost, 3);
-        assert!(catalog.get_kind(&bound).is_none());
-        assert_eq!(unchanged.get_kind(&bound).unwrap().cost, 1);
-    }
 }

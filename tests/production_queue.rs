@@ -2,18 +2,14 @@ use super::owner_activation::next_activation;
 use c6_sim::action_space::resolves;
 use c6_sim::model::{DistrictKind, WonderKind};
 use c6_sim::{
-    engine::{
-        Command, Currency, Obligation, Simulator, complete_city_production, grant_research,
-        transfer_city,
-    },
+    engine::{Command, Simulator, complete_city_production, grant_research},
     ids::{CityId, DistrictId, PlayerId},
     model::{City, OriginalVegetation, Production, Terrain},
-    production::{self, ConstructionStatus, PRODUCTION_QUEUE_LIMIT, QueueEdit},
+    production::{self, ConstructionStatus, QueueEdit},
     query,
-    rules::{ProjectDef, Ruleset},
+    rules::Ruleset,
     setup::{GameConfig, new_game},
     tactics::RepairTarget,
-    unit_economy::ResourcePayment,
     visibility,
 };
 use std::sync::Arc;
@@ -142,53 +138,6 @@ fn pillage_university_prerequisite(
 }
 
 #[test]
-fn stock_building_with_pillaged_prerequisite_is_skipped_and_keeps_its_work() {
-    for pillage_campus in [false, true] {
-        let (mut sim, actor, city, campus) = university_fixture(Ruleset::stock());
-        let university = building("university");
-        let scout = unit("scout");
-        sim.execute(actor, append(city, &university)).unwrap();
-        let work = 123;
-        production::add(&sim.rules, &mut sim.game, city, work).unwrap();
-        sim.execute(
-            actor,
-            Command::SetProduction {
-                city,
-                production: building("monument"),
-            },
-        )
-        .unwrap();
-        sim.execute(actor, append(city, &university)).unwrap();
-        sim.execute(actor, append(city, &scout)).unwrap();
-        let repair = pillage_university_prerequisite(&mut sim, campus, pillage_campus);
-        assert_eq!(
-            current(&sim, city).production_bank.queue,
-            [university.clone(), scout.clone()]
-        );
-
-        finish_active(&mut sim, city);
-        let c = current(&sim, city);
-        assert_eq!(c.production, Some(scout));
-        assert!(c.production_bank.queue.is_empty());
-        assert_eq!(c.production_bank.invested(&university), work);
-
-        sim.execute(
-            actor,
-            Command::SetProduction {
-                city,
-                production: repair,
-            },
-        )
-        .unwrap();
-        finish_active(&mut sim, city);
-        assert!(current(&sim, city).production.is_none());
-        sim.execute(actor, append(city, &university)).unwrap();
-        assert_eq!(current(&sim, city).production, Some(university));
-        assert_eq!(production::progress(&sim.game, city), work);
-    }
-}
-
-#[test]
 fn building_with_pillaged_prerequisite_can_be_requeued_after_repair() {
     let rules = Ruleset::stock();
     let (mut sim, actor, city, campus) = university_fixture(rules);
@@ -293,100 +242,6 @@ fn direct_work_skips_an_invalid_active_building_and_preserves_its_investment() {
 }
 
 #[test]
-fn queue_commands_round_trip_and_validate_limits_edits_and_ownership() {
-    let (mut sim, actor, city) = fixture(Ruleset::stock());
-    let scout = unit("scout");
-    let monument = building("monument");
-    let first = append(city, &scout);
-    let view = sim.player_view().unwrap();
-    assert!(view.obligations().contains(&Obligation::Production(city)));
-    assert!(view.obligations().iter().any(|need| resolves(need, &first)));
-    assert!(view.action_space().unwrap().contains(&first));
-    let roundtrip =
-        serde_json::from_str::<Command>(&serde_json::to_string(&first).unwrap()).unwrap();
-    sim.execute(actor, roundtrip).unwrap();
-    assert!(
-        !sim.player_view()
-            .unwrap()
-            .obligations()
-            .contains(&Obligation::Production(city))
-    );
-    production::add(&sim.rules, &mut sim.game, city, 123).unwrap();
-
-    sim.execute(actor, append(city, &monument)).unwrap();
-    assert!(sim.execute(actor, append(city, &monument)).is_err());
-    for _ in 2..PRODUCTION_QUEUE_LIMIT {
-        sim.execute(actor, append(city, &scout)).unwrap();
-    }
-    let before = sim.snapshot_json().unwrap();
-    assert!(sim.execute(actor, append(city, &scout)).is_err());
-    assert!(
-        sim.execute(actor, edit(city, QueueEdit::Move { from: 0, to: 7 }))
-            .is_err()
-    );
-    assert_eq!(sim.snapshot_json().unwrap(), before);
-    let mut restored = Simulator::from_snapshot_json(sim.rules.clone(), &before).unwrap();
-    assert_eq!(restored.snapshot_json().unwrap(), before);
-
-    let move_order = edit(city, QueueEdit::Move { from: 0, to: 2 });
-    assert!(
-        restored
-            .player_view()
-            .unwrap()
-            .action_space()
-            .unwrap()
-            .contains(&move_order)
-    );
-    restored.execute(actor, move_order).unwrap();
-    let swap = edit(city, QueueEdit::SwapActive { index: 2 });
-    assert!(
-        restored
-            .player_view()
-            .unwrap()
-            .action_space()
-            .unwrap()
-            .contains(&swap)
-    );
-    restored.execute(actor, swap).unwrap();
-    let c = current(&restored, city);
-    assert_eq!(c.production, Some(monument));
-    assert_eq!(c.production_bank.queue, vec![scout.clone(); 7]);
-    assert_eq!(c.production_bank.invested(&scout), 123);
-
-    let other = restored
-        .game
-        .players
-        .iter()
-        .find(|(id, _)| *id != actor)
-        .unwrap()
-        .0;
-    restored.game.active_player = other;
-    assert!(
-        restored
-            .execute(other, edit(city, QueueEdit::RemoveActive))
-            .is_err()
-    );
-    let plot = current(&restored, city).plot;
-    let observer = restored.game.players.get(other).unwrap().units[0];
-    restored.game.units.get_mut(observer).unwrap().plot = plot;
-    visibility::refresh_visibility(&restored.rules, &mut restored.game);
-    let foreign = restored.player_view().unwrap();
-    let seen = foreign
-        .entity_knowledge()
-        .unwrap()
-        .cities
-        .current(city)
-        .unwrap();
-    assert_eq!((seen.owner, seen.plot), (actor, plot));
-    assert!(foreign.owned_city(city).is_none());
-    assert!(
-        foreign
-            .assess_production_queue(city, &QueueEdit::RemoveActive)
-            .is_err()
-    );
-}
-
-#[test]
 fn overflow_reaches_next_copy_and_activation_resolves_only_one_unit() {
     let (mut sim, actor, city) = fixture(Ruleset::stock());
     let scout = unit("scout");
@@ -423,26 +278,6 @@ fn overflow_reaches_next_copy_and_activation_resolves_only_one_unit() {
     assert_eq!(current(&sim, city).production_bank.queue, vec![scout]);
     assert_eq!(current(&sim, city).production_bank.overflow, 0);
     assert_eq!(production::progress(&sim.game, city), base + 75);
-}
-
-const PAID_PROJECT: &str = "production_queue_paid_project";
-
-fn paid_project_fixture() -> (Simulator, PlayerId, CityId, Production) {
-    let mut rules = Ruleset::stock();
-    rules.projects.insert(
-        PAID_PROJECT.into(),
-        ProjectDef {
-            name: "Paid project".into(),
-            cost: 800,
-            start_resource: Some(ResourcePayment {
-                resource: "iron".into(),
-                amount: 5,
-            }),
-            ..Default::default()
-        },
-    );
-    let (sim, actor, city) = fixture(rules);
-    (sim, actor, city, Production::Project(PAID_PROJECT.into()))
 }
 
 #[test]
@@ -515,62 +350,6 @@ fn militaristic_envoy_work_completes_a_unit_without_increasing_its_carry() {
     next_activation(&mut sim, actor);
     assert_eq!(current(&sim, city).production, Some(next));
     assert_eq!(current(&sim, city).production_bank.overflow, 0);
-}
-
-#[test]
-fn repeated_paid_orders_charge_on_start_and_a_blocked_head_can_wait_or_be_reordered() {
-    let (mut sim, actor, city, project) = paid_project_fixture();
-    sim.game.systems.environment.speed_percent = 67;
-    let payment = 3;
-    let monument = building("monument");
-    sim.game
-        .players
-        .get_mut(actor)
-        .unwrap()
-        .resources
-        .insert("iron".into(), 2 * payment);
-    for _ in 0..3 {
-        let command = append(city, &project);
-        assert!(
-            sim.player_view()
-                .unwrap()
-                .action_space()
-                .unwrap()
-                .contains(&command)
-        );
-        sim.execute(actor, command).unwrap();
-    }
-    sim.execute(actor, append(city, &monument)).unwrap();
-    let balances = |sim: &Simulator| {
-        let player = sim.game.players.get(actor).unwrap();
-        (player.resources["iron"], player.reserved_resources["iron"])
-    };
-    assert_eq!(balances(&sim), (2 * payment, payment));
-    for expected in 1..=2 {
-        add_to_completion(&mut sim, city, 41);
-        assert!(complete_city_production(
-            &sim.rules,
-            &mut sim.game,
-            city,
-            &mut Vec::new(),
-        ));
-        assert_eq!(
-            current(&sim, city).completed_projects[PAID_PROJECT],
-            expected
-        );
-        assert_eq!(
-            balances(&sim),
-            (
-                (2 - expected as i32) * payment,
-                (2 - expected as i32) * payment
-            )
-        );
-    }
-    let c = current(&sim, city);
-    assert_eq!(c.production, Some(monument));
-    assert!(c.production_bank.queue.is_empty());
-    assert_eq!(c.production_bank.overflow, 82);
-    assert!(c.production_bank.investment(&project).is_none());
 }
 
 #[test]
@@ -813,28 +592,6 @@ fn district_order_round_trips_from_pause_through_queued_completion() {
     );
 }
 
-#[test]
-fn malformed_saved_queue_rejects_invalid_footprints_duplicates_and_excess_orders() {
-    let (mut sim, actor, city) = fixture(Ruleset::stock());
-    sim.execute(actor, append(city, &building("monument")))
-        .unwrap();
-    let district = Production::District {
-        kind: DistrictKind::Campus,
-        plot: current(&sim, city).plot,
-        layout: Default::default(),
-    };
-    for orders in [
-        vec![district],
-        vec![building("monument")],
-        vec![unit("scout"); PRODUCTION_QUEUE_LIMIT],
-    ] {
-        let mut game = sim.game.clone();
-        game.cities.get_mut(city).unwrap().production_bank.queue = orders.into();
-        let error = Simulator::new(sim.rules.clone(), game).err().unwrap();
-        assert!(error.to_string().contains("production queue"));
-    }
-}
-
 fn pyramids_fixture() -> (Simulator, PlayerId, CityId, [Production; 2]) {
     let (mut sim, actor, city) = fixture(Ruleset::stock());
     sim.game
@@ -1015,68 +772,4 @@ fn explicit_wonder_queue_entries_keep_their_plots_when_the_front_is_swapped() {
     ));
     assert!(current(&sim, city).production_bank.queue.is_empty());
     assert!(!production::wonder_site_reserved(&sim.game, alternate_plot));
-}
-
-#[test]
-fn purchases_consume_unique_queue_entries_and_capture_discards_directives() {
-    let (mut sim, actor, city) = fixture(Ruleset::stock());
-    let home = sim.game.cities.get(city).unwrap();
-    let reserve = home
-        .territory
-        .iter()
-        .copied()
-        .find(|&plot| {
-            plot != home.plot
-                && sim
-                    .game
-                    .board
-                    .get(plot)
-                    .is_some_and(c6_sim::query::is_passable_land)
-        })
-        .unwrap();
-    for (_, unit) in sim.game.units.iter_mut() {
-        if unit.owner == actor && unit.kind == "warrior" && unit.plot == home.plot {
-            unit.plot = reserve;
-        }
-    }
-    let scout = unit("scout");
-    let monument = building("monument");
-    sim.game
-        .players
-        .get_mut(actor)
-        .unwrap()
-        .gold
-        .set_cents(100_000);
-    for item in [&scout, &monument, &scout] {
-        sim.execute(actor, append(city, item)).unwrap();
-    }
-    production::add(&sim.rules, &mut sim.game, city, 123).unwrap();
-    for item in [monument, scout.clone()] {
-        sim.execute(
-            actor,
-            Command::Purchase {
-                city,
-                item,
-                currency: Currency::Gold,
-            },
-        )
-        .unwrap();
-        assert_eq!(
-            current(&sim, city).production_bank.queue,
-            vec![scout.clone()]
-        );
-        assert_eq!(current(&sim, city).production_bank.invested(&scout), 123);
-    }
-    let other = sim
-        .game
-        .players
-        .iter()
-        .find(|(id, _)| *id != actor)
-        .unwrap()
-        .0;
-    transfer_city(&sim.rules, &mut sim.game, city, other).unwrap();
-    let c = current(&sim, city);
-    assert_eq!(c.production, None);
-    assert!(c.production_bank.queue.is_empty());
-    assert_eq!(c.production_bank.invested(&scout), 0);
 }

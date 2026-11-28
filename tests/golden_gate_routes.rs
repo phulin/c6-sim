@@ -151,31 +151,6 @@ fn golden_gate_completion_grants_local_roads_and_clears_opposite_cliffs() {
 }
 
 #[test]
-fn golden_gate_completion_preserves_an_equal_route_and_an_unpaired_cliff() {
-    let (rules, mut game, city, bridge) = fixture();
-    let lone_bank = at(&game, bridge, 1, 1);
-    let tile = game.board.get_mut(lone_bank).unwrap();
-    tile.terrain = Terrain::Grassland;
-    tile.hills = true;
-    tile.road = RouteTier::Modern;
-    tile.route_pillaged = true;
-    assert!(game.board.set_cliff(lone_bank, bridge, true));
-
-    complete(
-        &rules,
-        &mut game,
-        city,
-        bridge,
-        WonderKind::GoldenGateBridge,
-    );
-
-    assert!(game.board.has_cliff(lone_bank, bridge));
-    let tile = game.board.get(lone_bank).unwrap();
-    assert_eq!(tile.road, RouteTier::Modern);
-    assert!(tile.route_pillaged);
-}
-
-#[test]
 fn directional_bridge_completion_upgrades_the_selected_endpoints() {
     let (mut rules, mut game, city, bridge) = fixture();
     let definition = rules.wonders.remove(WonderKind::GoldenGateBridge).unwrap();

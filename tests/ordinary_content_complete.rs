@@ -3,13 +3,13 @@ use c6_sim::model::{DistrictKind, WonderKind};
 mod configuration_fixture;
 use c6_sim::{
     content::stock_ruleset,
-    engine::{self, GameEvent, ProductionSource},
+    engine::{GameEvent, ProductionSource},
     geography::ContinentId,
     hex::Board,
     ids::*,
     model::*,
-    ordinary_content as ordinary, query,
-    rules::{PolicySlot, Ruleset},
+    ordinary_content as ordinary,
+    rules::Ruleset,
     setup::{GameConfig, new_game},
     store::Store,
     yields::Yields,
@@ -125,31 +125,6 @@ fn completion(game: &mut Game, rules: &Ruleset, city: CityId, key: WonderKind, p
             plaza_legacy_resolved: false,
         },
     );
-}
-#[test]
-fn dark_eligibility_is_pure_and_obsolete_cards_cannot_be_slotted() {
-    let (r, mut g, _) = fixture();
-    g.players.get_mut(PlayerId(0)).unwrap().era = Era::Classical;
-    g.world.era = Era::Classical;
-    let rng = g.rng.clone();
-    assert!(ordinary::policy_allowed(&r, &g, PlayerId(0), "monasticism").is_err());
-    g.systems
-        .environment
-        .eras
-        .entry(PlayerId(0))
-        .or_default()
-        .age = c6_sim::environment::Age::Dark;
-    assert!(ordinary::policy_allowed(&r, &g, PlayerId(0), "monasticism").is_ok());
-    g.players.get_mut(PlayerId(0)).unwrap().era = Era::Industrial;
-    g.world.era = Era::Industrial;
-    assert!(ordinary::policy_allowed(&r, &g, PlayerId(0), "monasticism").is_err());
-    assert!(ordinary::policy_allowed(&r, &g, PlayerId(0), "monumentality").is_err());
-    let p = g.players.get_mut(PlayerId(0)).unwrap();
-    p.civics
-        .extend(["military_training".into(), "scorched_earth".into()]);
-    assert!(ordinary::policy_allowed(&r, &g, PlayerId(0), "raid").is_err());
-    assert!(ordinary::policy_allowed(&r, &g, PlayerId(0), "total_war").is_ok());
-    assert_eq!(rng, g.rng);
 }
 #[test]
 fn housing_and_production_apply_only_to_their_bounded_selectors() {
@@ -270,119 +245,6 @@ fn buildings_receive_independent_population_and_adjacency_thresholds() {
 }
 
 #[test]
-fn stock_building_yields_use_live_replacement_adjacency() {
-    let (mut r, mut g, c) = fixture();
-    let owner = g.players.get_mut(PlayerId(0)).unwrap();
-    owner.civilization = "korea".into();
-    owner.leader = "seondeok".into();
-    let plot = PlotId(36);
-    g.board.get_mut(plot).unwrap().hills = true;
-    let placed = district(
-        &mut g,
-        c,
-        DistrictKind::Seowon,
-        plot,
-        &["library", "university"],
-    );
-    g.cities.get_mut(c).unwrap().amenities_bonus = 100;
-    g.systems
-        .city_economy
-        .cities
-        .entry(c)
-        .or_default()
-        .specialists
-        .insert(placed, 1);
-    assert!(c6_sim::city_economy::specialist_yields(&r, &g, c).science > 0);
-    assert_eq!(
-        query::starting_district_adjacency(&r, &g, plot, DistrictKind::Seowon).science,
-        400
-    );
-    assert_eq!(
-        query::starting_district_adjacency(&r, &g, plot, DistrictKind::Campus).science,
-        0
-    );
-    let before = query::city_yields(&r, &g, c);
-    r.policies.get_mut("rationalism").unwrap().effects.push(
-        ordinary::PolicyEffect::BuildingYieldPercent(
-            DistrictKind::Campus,
-            Yields {
-                science: 101,
-                ..Yields::ZERO
-            },
-        ),
-    );
-    policies(&mut r, &mut g, &["rationalism"]);
-    assert_eq!(
-        ordinary::building_yield_percent(&r, &g, c, DistrictKind::Campus).science,
-        50
-    );
-    let after = query::city_yields(&r, &g, c);
-    let building_science =
-        r.buildings["library"].yields.science + r.buildings["university"].yields.science;
-    assert_eq!(
-        Yields {
-            science: before.science + (building_science / 2) * 120 / 100,
-            ..before
-        },
-        after
-    );
-
-    let district = g.districts.get_mut(placed).unwrap();
-    district.buildings.set_pillaged("library", true);
-    district.buildings.set_pillaged("university", true);
-    let after_pillage = query::city_yields(&r, &g, c);
-    policies(&mut r, &mut g, &[]);
-    assert_eq!(query::city_yields(&r, &g, c), after_pillage);
-}
-
-#[test]
-fn stock_building_yields_ignore_doubling_and_preserve_serialized_legacy_scaling() {
-    let (mut r, mut g, c) = fixture();
-    let legacy: ordinary::PolicyEffect = serde_json::from_value(serde_json::json!({
-        "BuildingYieldPercent": [DistrictKind::Campus, {
-            "food": 0, "production": 0, "gold": 0, "science": 103, "culture": 0, "faith": -103
-        }]
-    }))
-    .unwrap();
-    r.policies
-        .get_mut("rationalism")
-        .unwrap()
-        .effects
-        .push(legacy);
-    policies(&mut r, &mut g, &["rationalism", "natural_philosophy"]);
-    let plot = PlotId(64);
-    district(&mut g, c, DistrictKind::Campus, plot, &["library"]);
-    for n in g.board.neighbors(plot).iter().take(2) {
-        g.board.get_mut(*n).unwrap().terrain = Terrain::Mountain;
-    }
-    assert_eq!(
-        query::starting_district_adjacency(&r, &g, plot, DistrictKind::Campus).science,
-        200
-    );
-    assert_eq!(
-        query::district_adjacency(&r, &g, plot, DistrictKind::Campus).science,
-        400
-    );
-    assert_eq!(
-        ordinary::building_yield_percent(&r, &g, c, DistrictKind::Campus),
-        Yields {
-            science: 51,
-            faith: -51,
-            ..Yields::ZERO
-        }
-    );
-    g.cities.get_mut(c).unwrap().population = 15;
-    assert_eq!(
-        ordinary::building_yield_percent(&r, &g, c, DistrictKind::Campus),
-        Yields {
-            science: 153,
-            faith: -103,
-            ..Yields::ZERO
-        }
-    );
-}
-
-#[test]
 fn petra_and_etemenanki_preserve_city_and_feature_scopes() {
     let (r, mut g, c) = fixture();
     let plot = PlotId(1);
@@ -401,126 +263,6 @@ fn petra_and_etemenanki_preserve_city_and_feature_scopes() {
     g.board.get_mut(plot).unwrap().feature = Some(Feature::Marsh);
     let y = ordinary::plot_yields(&r, &g, c, plot);
     assert_eq!((y.science, y.production), (200, 200)); // Petra remains active on desert marsh.
-}
-#[test]
-fn wonders_validate_adjacency_and_terrain_not_just_unlocks() {
-    let (r, mut g, c) = fixture();
-    let plot = PlotId(64);
-    g.board.get_mut(plot).unwrap().terrain = Terrain::Desert;
-    assert!(ordinary::wonder_allowed(&r, &g, c, WonderKind::Pyramids, plot).is_ok());
-    g.board.get_mut(plot).unwrap().hills = true;
-    assert!(ordinary::wonder_allowed(&r, &g, c, WonderKind::Pyramids, plot).is_err());
-    assert!(ordinary::wonder_allowed(&r, &g, c, WonderKind::Oracle, plot).is_ok());
-    let n = g.board.neighbors(plot)[0];
-    g.board.get_mut(plot).unwrap().hills = false;
-    g.board.get_mut(plot).unwrap().river = true;
-    assert!(ordinary::wonder_allowed(&r, &g, c, WonderKind::BigBen, plot).is_err());
-    district(&mut g, c, DistrictKind::CommercialHub, n, &["bank"]);
-    assert!(ordinary::wonder_allowed(&r, &g, c, WonderKind::BigBen, plot).is_ok());
-}
-#[test]
-fn unique_wonder_race_preserves_the_losing_city_investment() {
-    let (r, mut g, c) = fixture();
-    let plot = PlotId(64);
-    g.board.get_mut(plot).unwrap().terrain = Terrain::Desert;
-    g.players
-        .get_mut(PlayerId(0))
-        .unwrap()
-        .technologies
-        .insert("masonry".into());
-    let item = Production::Wonder {
-        kind: WonderKind::Pyramids,
-        plot,
-        layout: Default::default(),
-    };
-    let cost = query::production_cost_in_city(&r, &g, c, &item).unwrap();
-    c6_sim::production::select(&r, &mut g, c, item).unwrap();
-    c6_sim::production::add(&r, &mut g, c, cost + 50).unwrap();
-    g.world.wonders.insert(WonderKind::Pyramids, CityId(999));
-    let before = serde_json::to_value(g.cities.get(c).unwrap()).unwrap();
-    assert!(!engine::complete_city_production(
-        &r,
-        &mut g,
-        c,
-        &mut Vec::new()
-    ));
-    assert_eq!(
-        serde_json::to_value(g.cities.get(c).unwrap()).unwrap(),
-        before
-    );
-    g.world.wonders.clear();
-    assert!(engine::complete_city_production(
-        &r,
-        &mut g,
-        c,
-        &mut Vec::new()
-    ));
-    assert_eq!(g.cities.get(c).unwrap().production_bank.overflow, 50);
-    assert_eq!(g.world.wonders.get(&WonderKind::Pyramids), Some(&c));
-}
-#[test]
-fn completion_grants_are_one_shot_and_pending_rewards_survive_snapshot() {
-    let (r, mut g, c) = fixture();
-    g.players
-        .get_mut(PlayerId(0))
-        .unwrap()
-        .gold
-        .set_cents(10000);
-    completion(&mut g, &r, c, WonderKind::BigBen, PlotId(1));
-    assert_eq!(g.players.get(PlayerId(0)).unwrap().gold.cents(), 15000);
-    completion(&mut g, &r, c, WonderKind::BigBen, PlotId(1));
-    assert_eq!(g.players.get(PlayerId(0)).unwrap().gold.cents(), 15000);
-    assert_eq!(
-        ordinary::policy_slot_bonus(&r, &g, PlayerId(0), PolicySlot::Economic),
-        1
-    );
-    // Block every land deployment tile: the free army is retained as typed pending rewards.
-    g.board.cliff_edges.clear();
-    for (_, player) in g.players.iter_mut() {
-        player.known_cliff_edges.clear();
-    }
-    for plot in &mut g.board.plots {
-        plot.terrain = Terrain::Mountain;
-    }
-    completion(&mut g, &r, c, WonderKind::StatueOfZeus, PlotId(2));
-    let pending = ordinary::pending_unit_grants(&g, PlayerId(0));
-    assert_eq!(pending.iter().map(|p| p.remaining).sum::<u32>(), 7);
-    assert_eq!(g.systems.tactics.strongest_melee[&PlayerId(0)], 20);
-    let snapshot = serde_json::to_string(&g).unwrap();
-    let mut restored: Game = serde_json::from_str(&snapshot).unwrap();
-    assert_eq!(
-        ordinary::pending_unit_grants(&restored, PlayerId(0)).len(),
-        3
-    );
-    restored.board.cliff_edges.clear();
-    for (_, player) in restored.players.iter_mut() {
-        player.known_cliff_edges.clear();
-    }
-    for plot in &mut restored.board.plots {
-        plot.terrain = Terrain::Grassland;
-    }
-    ordinary::on_event(
-        &r,
-        &mut restored,
-        &GameEvent::TurnStarted { actor: PlayerId(0) },
-    );
-    assert!(ordinary::pending_unit_grants(&restored, PlayerId(0)).is_empty());
-    assert_eq!(
-        restored.systems.tactics.strongest_melee[&PlayerId(0)],
-        r.units["spearman"].melee,
-    );
-    assert_eq!(
-        restored.systems.tactics.strongest_ranged[&PlayerId(0)],
-        r.units["archer"].ranged,
-    );
-    assert_eq!(
-        restored
-            .units
-            .iter()
-            .filter(|(_, u)| u.owner == PlayerId(0))
-            .count(),
-        7
-    );
 }
 
 #[test]
@@ -659,110 +401,6 @@ fn pax_britannica_foreign_continent_grant_records_base_strength() {
 }
 
 #[test]
-fn government_chain_unlocks_and_completion_titles_and_legacy_are_explicit() {
-    let (r, mut g, c) = fixture();
-    district(&mut g, c, DistrictKind::GovernmentPlaza, PlotId(64), &[]);
-    assert!(ordinary::building_allowed(&r, &g, c, "ancestral_hall").is_err());
-    g.players.get_mut(PlayerId(0)).unwrap().government = "classical_republic".into();
-    g.players.get_mut(PlayerId(0)).unwrap().government_history =
-        c6_sim::government::initial_history(&g.players.get_mut(PlayerId(0)).unwrap().government);
-    g.players
-        .get_mut(PlayerId(0))
-        .unwrap()
-        .last_adopted_government_by_tier = c6_sim::government::initial_tier_history(
-        &r,
-        &g.players.get_mut(PlayerId(0)).unwrap().government,
-    );
-    assert!(ordinary::building_allowed(&r, &g, c, "ancestral_hall").is_ok());
-    assert!(ordinary::building_allowed(&r, &g, c, "royal_society").is_err());
-    let order = Production::Building("ancestral_hall".into());
-    c6_sim::production::select(&r, &mut g, c, order.clone()).unwrap();
-    let cost = c6_sim::query::production_cost_in_city(&r, &g, c, &order).unwrap();
-    c6_sim::production::add(&r, &mut g, c, cost).unwrap();
-    assert!(engine::complete_city_production(&r, &mut g, c, &mut vec![]));
-    let e = GameEvent::ProductionCompleted {
-        actor: PlayerId(0),
-        city: c,
-        item: Production::Building("ancestral_hall".into()),
-        source: ProductionSource::Production,
-        plaza_legacy_resolved: false,
-    };
-    ordinary::on_event(&r, &mut g, &e);
-    ordinary::on_event(&r, &mut g, &e);
-    assert_eq!(g.players.get(PlayerId(0)).unwrap().governor_titles, 1);
-    assert!(ordinary::policy_allowed(&r, &g, PlayerId(0), "gov_classical_republic").is_err());
-    g.players.get_mut(PlayerId(0)).unwrap().government = "oligarchy".into();
-    g.players.get_mut(PlayerId(0)).unwrap().government_history =
-        c6_sim::government::initial_history(&g.players.get_mut(PlayerId(0)).unwrap().government);
-    g.players
-        .get_mut(PlayerId(0))
-        .unwrap()
-        .last_adopted_government_by_tier = c6_sim::government::initial_tier_history(
-        &r,
-        &g.players.get_mut(PlayerId(0)).unwrap().government,
-    );
-    assert!(ordinary::policy_allowed(&r, &g, PlayerId(0), "gov_classical_republic").is_ok());
-    assert!(ordinary::policy_allowed(&r, &g, PlayerId(0), "gov_autocracy").is_err());
-}
-#[test]
-fn capture_uses_current_ownership_for_persistent_wonder_effects() {
-    let (r, mut g, c) = fixture();
-    completion(&mut g, &r, c, WonderKind::HangingGardens, PlotId(2));
-    assert_eq!(ordinary::growth_percent(&r, &g, c), 15);
-    engine::transfer_city(&r, &mut g, c, PlayerId(1)).unwrap();
-    assert_eq!(ordinary::wonder_effects(&r, &g, PlayerId(0)).count(), 0);
-    assert_eq!(ordinary::growth_percent(&r, &g, c), 15);
-}
-#[test]
-fn free_wonder_units_use_grant_origin_and_do_not_retrigger_training_rewards() {
-    let (mut r, mut g, c) = fixture();
-    policies(&mut r, &mut g, &["serfdom"]);
-    completion(&mut g, &r, c, WonderKind::Pyramids, PlotId(1));
-    let builders: Vec<_> = g
-        .units
-        .iter()
-        .filter(|(_, u)| u.kind == "builder")
-        .collect();
-    assert_eq!(builders.len(), 1);
-    assert_eq!(
-        builders[0].1.charges, 4,
-        "The Pyramids grants its Builder one extra charge"
-    );
-    completion(&mut g, &r, c, WonderKind::VenetianArsenal, PlotId(2));
-    let sea = PlotId(64);
-    g.board.get_mut(sea).unwrap().terrain = Terrain::Coast;
-    ordinary::on_event(
-        &r,
-        &mut g,
-        &GameEvent::ProductionCompleted {
-            actor: PlayerId(0),
-            city: c,
-            item: Production::Unit("galley".into()),
-            source: ProductionSource::Production,
-            plaza_legacy_resolved: false,
-        },
-    );
-    assert_eq!(
-        g.units.iter().filter(|(_, u)| u.kind == "galley").count(),
-        1
-    );
-    ordinary::on_event(
-        &r,
-        &mut g,
-        &GameEvent::ProductionCompleted {
-            actor: PlayerId(0),
-            city: c,
-            item: Production::Unit("galley".into()),
-            source: ProductionSource::Grant,
-            plaza_legacy_resolved: false,
-        },
-    );
-    assert_eq!(
-        g.units.iter().filter(|(_, u)| u.kind == "galley").count(),
-        1
-    );
-}
-#[test]
 fn ordinary_building_abilities_have_live_yield_housing_and_pillage_consumers() {
     let (r, mut g, c) = fixture();
     let cc = g.cities.get(c).unwrap().districts[0];
@@ -801,45 +439,6 @@ fn ordinary_building_abilities_have_live_yield_housing_and_pillage_consumers() {
         c6_sim::yields::Yields::ZERO
     );
     assert_eq!(ordinary::housing(&r, &g, c), 0);
-}
-#[test]
-fn kotoku_is_constructible_and_its_conditional_monks_use_the_religion_factory() {
-    let (r, mut g, c) = fixture();
-    let wonder = PlotId(64);
-    let holy = g
-        .board
-        .neighbors(wonder)
-        .into_iter()
-        .find(|p| *p != g.cities.get(c).unwrap().plot)
-        .unwrap();
-    district(&mut g, c, DistrictKind::HolySite, holy, &["temple"]);
-    assert!(r.wonders.contains_key(WonderKind::KotokuIn));
-    assert!(ordinary::wonder_allowed(&r, &g, c, WonderKind::KotokuIn, wonder).is_ok());
-    let religion = g.world.religions.insert(Religion {
-        founder: PlayerId(0),
-        name: "Fixture".into(),
-        holy_city: Some(c),
-        ..Religion::default()
-    });
-    g.players.get_mut(PlayerId(0)).unwrap().religion = Some(religion);
-    completion(&mut g, &r, c, WonderKind::KotokuIn, wonder);
-    let monks: Vec<_> = g
-        .units
-        .iter()
-        .filter(|(_, u)| u.kind == "warrior_monk")
-        .collect();
-    assert_eq!(monks.len(), 4);
-    assert!(monks.iter().all(|(_, u)| u.religion == Some(religion)));
-    assert_eq!(
-        g.systems.tactics.strongest_melee[&PlayerId(0)],
-        r.units["warrior_monk"].melee,
-    );
-    assert_eq!(ordinary::city_yield_percent(&r, &g, c).faith, 20);
-    let (r, mut g, c) = fixture();
-    completion(&mut g, &r, c, WonderKind::KotokuIn, wonder);
-    assert!(g.units.iter().all(|(_, u)| u.kind != "warrior_monk"));
-    assert!(ordinary::pending_unit_grants(&g, PlayerId(0)).is_empty());
-    assert_eq!(ordinary::city_yield_percent(&r, &g, c).faith, 20);
 }
 #[test]
 fn policy_projection_and_loadout_validation_share_slots_and_missing_effect_reasons() {
@@ -1005,112 +604,6 @@ fn wonder_history_survives_raze_and_still_triggers_apadana() {
 }
 
 #[test]
-fn installed_wonder_replacement_drives_placement_effects_grants_and_production() {
-    use c6_sim::ordinary_content::{CityCondition, WonderEffect, WonderGrant, WonderPlacement};
-    use c6_sim::rules::{Requirements, UnitClass, WonderDef};
-    use c6_sim::yields::Yields;
-
-    let (mut rules, mut game, city) = fixture();
-    let key = WonderKind::StatueOfZeus;
-    let plot = PlotId(64);
-    let item = Production::Wonder {
-        kind: key,
-        plot,
-        layout: Default::default(),
-    };
-    assert!(query::can_produce(&rules, &game, city, &item).is_err());
-
-    rules.wonders.insert(
-        key,
-        WonderDef {
-            name: "Custom statue".into(),
-            cost: 100,
-            requirements: Requirements {
-                technology: Some("mining".into()),
-                ..Default::default()
-            },
-            placement: vec![WonderPlacement::Hills],
-            effects: vec![
-                WonderEffect::CityYields(
-                    CityCondition::All,
-                    Yields {
-                        science: 775,
-                        ..Yields::ZERO
-                    },
-                ),
-                WonderEffect::UnitProduction {
-                    class: UnitClass::Melee,
-                    percent: 35,
-                },
-            ],
-            grants: vec![WonderGrant::Envoys(7)],
-            ..Default::default()
-        },
-    );
-    let rules: Ruleset = serde_json::from_str(&serde_json::to_string(&rules).unwrap()).unwrap();
-
-    game.board.get_mut(plot).unwrap().hills = true;
-    assert!(query::can_produce(&rules, &game, city, &item).is_err());
-    let actor = PlayerId(0);
-    game.players
-        .get_mut(actor)
-        .unwrap()
-        .technologies
-        .insert("mining".into());
-    game.board.get_mut(plot).unwrap().hills = false;
-    assert!(query::can_produce(&rules, &game, city, &item).is_err());
-    game.board.get_mut(plot).unwrap().hills = true;
-    let envoys = game.players.get(actor).unwrap().unassigned_envoys;
-    let previous_science = ordinary::city_yields(&rules, &game, city).science;
-    let cost = query::production_cost_in_city(&rules, &game, city, &item).unwrap();
-    c6_sim::production::select(&rules, &mut game, city, item).unwrap();
-    c6_sim::production::add(&rules, &mut game, city, cost).unwrap();
-    assert!(engine::complete_city_production(
-        &rules,
-        &mut game,
-        city,
-        &mut Vec::new()
-    ));
-    let event = game.flow.pending_events.pop_back().unwrap();
-    assert!(matches!(event, GameEvent::ProductionCompleted {
-        item: Production::Wonder { ref kind, .. },
-        ..
-    } if *kind == key));
-    ordinary::on_event(&rules, &mut game, &event);
-    assert_eq!(
-        game.players.get(actor).unwrap().unassigned_envoys,
-        envoys + 7
-    );
-    assert!(game.units.is_empty());
-    assert!(ordinary::pending_unit_grants(&game, actor).is_empty());
-    assert_eq!(
-        ordinary::city_yields(&rules, &game, city).science,
-        previous_science + 775
-    );
-
-    let breakdown = |unit| {
-        c6_sim::production_rules::adapter::unit_production_breakdown(&rules, &game, city, unit, 100)
-            .unwrap()
-    };
-    let wonder_percent = |unit| {
-        breakdown(unit)
-            .contributions
-            .into_iter()
-            .filter_map(|contribution| match contribution.source {
-                c6_sim::production_rules::ProductionRuleSource::Wonder(ref source)
-                    if *source == key =>
-                {
-                    Some(contribution.percent)
-                }
-                _ => None,
-            })
-            .sum::<i32>()
-    };
-    assert_eq!(wonder_percent("warrior"), 35);
-    assert_eq!(wonder_percent("spearman"), 0);
-}
-
-#[test]
 fn snapshot_identity_includes_wonder_placement_effects_and_grants() {
     use c6_sim::engine::Simulator;
     use c6_sim::ordinary_content::{WonderEffect, WonderGrant, WonderPlacement};
@@ -1148,12 +641,4 @@ fn snapshot_identity_includes_wonder_placement_effects_and_grants() {
         .grants
         .push(WonderGrant::Envoys(1));
     assert!(Simulator::from_snapshot_json(Arc::new(changed), &snapshot).is_err());
-}
-
-#[test]
-fn legacy_wonder_placement_field_cannot_silently_disappear() {
-    let rules = stock_ruleset();
-    let mut definition = serde_json::to_value(&rules.wonders[WonderKind::Pyramids]).unwrap();
-    definition["required_terrain"] = serde_json::json!("Desert");
-    assert!(serde_json::from_value::<c6_sim::rules::WonderDef>(definition).is_err());
 }

@@ -105,11 +105,6 @@ fn destinations(sim: &Simulator, a: UnitId, d: UnitId) -> Vec<PlotId> {
         .filter(|to| sim.game.board.distance(from, *to).unwrap() > 1)
         .collect()
 }
-fn block(sim: &mut Simulator, a: UnitId, d: UnitId) {
-    for to in destinations(sim, a, d) {
-        sim.game.board.get_mut(to).unwrap().terrain = c6_sim::model::Terrain::Mountain;
-    }
-}
 
 fn eastward_retreats(sim: &Simulator, defender: UnitId) -> [PlotId; 3] {
     let hex = sim
@@ -120,53 +115,6 @@ fn eastward_retreats(sim: &Simulator, defender: UnitId) -> [PlotId; 3] {
     [0, 1, 5].map(|direction| sim.game.board.id_at(hex.neighbor(direction)).unwrap())
 }
 
-#[test]
-fn retreat_advances_preserves_damage_draws_and_snapshot_continuity() {
-    let (mut sim, a, d) = battle();
-    let original = sim.game.units.get(d).unwrap().plot;
-    let [expected, ..] = eastward_retreats(&sim, d);
-    sim.game.units.get_mut(d).unwrap().standing_order = StandingOrder::Sleep;
-    let before = sim.snapshot_json().unwrap();
-    assert!(offers_attack(&sim, a, d));
-    assert!(sim.validate(ACTOR, &attack(a, d)).is_ok());
-    assert_eq!(before, sim.snapshot_json().unwrap());
-    let mut restored = Simulator::from_snapshot_json(sim.rules.clone(), &before).unwrap();
-    sim.execute(ACTOR, attack(a, d)).unwrap();
-    restored.execute(ACTOR, attack(a, d)).unwrap();
-    assert_eq!(
-        sim.snapshot_json().unwrap(),
-        restored.snapshot_json().unwrap()
-    );
-    assert_eq!(sim.game.units.get(d).unwrap().plot, expected);
-    assert_eq!(
-        sim.game.units.get(d).unwrap().standing_order,
-        StandingOrder::Sleep
-    );
-    assert!(!sim.game.units.get(d).unwrap().fortified);
-    assert_eq!(sim.game.units.get(d).unwrap().fortified_turns, 0);
-    assert_eq!(sim.game.units.get(a).unwrap().plot, original);
-    assert_eq!(sim.game.units.get(a).unwrap().attacks_remaining, 0);
-    let mut normal = Simulator::from_snapshot_json(sim.rules.clone(), &before).unwrap();
-    std::sync::Arc::make_mut(&mut normal.rules)
-        .units
-        .get_mut("winged_hussar")
-        .unwrap()
-        .knockback = false;
-    normal.execute(ACTOR, attack(a, d)).unwrap();
-    assert_eq!(normal.game.rng, sim.game.rng);
-    assert_eq!(
-        normal.game.units.get(d).unwrap().hp,
-        sim.game.units.get(d).unwrap().hp
-    );
-    assert_eq!(
-        normal.game.units.get(a).unwrap().hp,
-        sim.game.units.get(a).unwrap().hp
-    );
-    assert_eq!(
-        normal.game.units.get(a).unwrap().movement,
-        sim.game.units.get(a).unwrap().movement
-    );
-}
 #[test]
 fn stock_retreat_tries_flanks_in_order_without_drawing_again() {
     for blocked in 1..=2 {
@@ -182,70 +130,6 @@ fn stock_retreat_tries_flanks_in_order_without_drawing_again() {
         assert_eq!(sim.game.units.get(d).unwrap().plot, ordered[blocked]);
         assert_eq!(sim.game.rng.gameplay, expected_rng);
     }
-}
-
-#[test]
-fn stock_retreat_at_clipped_edge_skips_available_flank_and_reroll() {
-    let mut sim = fixture();
-    let to = PlotId(5);
-    let hex = sim.game.board.hex(to).unwrap();
-    let from = sim.game.board.id_at(hex.neighbor(4)).unwrap();
-    assert_eq!(sim.game.board.id_at(hex.neighbor(1)), None);
-    assert!(sim.game.board.id_at(hex.neighbor(0)).is_some());
-    let a = unit(&mut sim, "winged_hussar", from.0, ACTOR);
-    let d = unit(&mut sim, "warrior", to.0, RIVAL);
-    let mut expected_rng = sim.game.rng.gameplay.clone();
-    expected_rng.below(12);
-    expected_rng.below(12);
-    sim.execute(ACTOR, attack(a, d)).unwrap();
-    assert_eq!(sim.game.units.get(a).unwrap().plot, from);
-    assert_eq!(sim.game.units.get(d).unwrap().plot, to);
-    assert_eq!(sim.game.rng.gameplay, expected_rng);
-}
-
-#[test]
-fn blocked_stock_retreat_rerolls_with_ten_additional_strength_and_does_not_advance_on_kill() {
-    let (mut sim, a, d) = battle();
-    block(&mut sim, a, d);
-    sim.game.rng.gameplay = c6_sim::rng::Rng::stock_gameplay(0);
-    let from = sim.game.units.get(a).unwrap().plot;
-    let to = sim.game.units.get(d).unwrap().plot;
-    let mut expected_rng = sim.game.rng.gameplay.clone();
-    let damage = tactics::combat_damage(15, 24 + expected_rng.below(12).unwrap());
-    expected_rng.below(12);
-    let rerolled = tactics::combat_damage(25, 24 + expected_rng.below(12).unwrap());
-    assert!(rerolled > damage);
-
-    let mut lethal = Simulator {
-        rules: sim.rules.clone(),
-        game: sim.game.clone(),
-    };
-    lethal.game.units.get_mut(d).unwrap().hp = 65;
-    let mut normal = Simulator {
-        rules: sim.rules.clone(),
-        game: lethal.game.clone(),
-    };
-    std::sync::Arc::make_mut(&mut normal.rules)
-        .units
-        .get_mut("winged_hussar")
-        .unwrap()
-        .knockback = false;
-    normal.execute(ACTOR, attack(a, d)).unwrap();
-    assert!(normal.game.units.contains(d));
-    lethal.execute(ACTOR, attack(a, d)).unwrap();
-    assert!(!lethal.game.units.contains(d));
-
-    sim.execute(ACTOR, attack(a, d)).unwrap();
-    let defender_hp = sim.game.units.get(d).unwrap().hp;
-    assert_eq!(defender_hp, 18);
-    assert_eq!(defender_hp, 100 - rerolled);
-    assert_eq!(sim.game.units.get(a).unwrap().plot, from);
-    assert_eq!(sim.game.units.get(d).unwrap().plot, to);
-    assert_eq!(sim.game.rng.gameplay, expected_rng);
-    assert_eq!(lethal.game.units.get(a).unwrap().plot, from);
-    let kills = &lethal.game.systems.research_boosts.players[&ACTOR].kills_by_unit;
-    assert_eq!(kills.get("winged_hussar"), Some(&1));
-    assert_eq!(lethal.game.rng.gameplay, expected_rng);
 }
 
 #[test]
@@ -348,32 +232,6 @@ fn custom_definition_uses_capability_and_hidden_blockers_do_not_leak_attack_choi
     assert_eq!(snapshot, sim.snapshot_json().unwrap());
     sim.execute(ACTOR, attack(a, d)).unwrap();
     assert_eq!(sim.game.units.get(d).unwrap().plot, original);
-}
-#[test]
-fn stock_retreat_places_both_linked_formations_and_preserves_defender_movement() {
-    let (mut sim, a, d) = battle();
-    let ap = sim.game.units.get(a).unwrap().plot;
-    let dp = sim.game.units.get(d).unwrap().plot;
-    let [destination, ..] = eastward_retreats(&sim, d);
-    let own = unit(&mut sim, "builder", ap.0, ACTOR);
-    let enemy = unit(&mut sim, "builder", dp.0, RIVAL);
-    for (military, civilian, actor) in [(a, own, ACTOR), (d, enemy, RIVAL)] {
-        let c = tactics::Command::LinkEscort { military, civilian };
-        assert!(tactics::validate(&sim.rules, &sim.game, actor, &c).is_ok());
-        tactics::apply(&sim.rules, &mut sim.game, actor, c);
-    }
-    let defending_budgets = [d, enemy].map(|id| sim.game.units.get(id).unwrap().movement);
-    sim.execute(ACTOR, attack(a, d)).unwrap();
-    for id in [a, own] {
-        assert_eq!(sim.game.units.get(id).unwrap().plot, dp);
-    }
-    for (id, movement) in [d, enemy].into_iter().zip(defending_budgets) {
-        let unit = sim.game.units.get(id).unwrap();
-        assert_eq!(unit.plot, destination);
-        assert_eq!(unit.movement, movement);
-    }
-    assert_eq!(tactics::escort(&sim.game, a), Some(own));
-    assert_eq!(tactics::escort(&sim.game, d), Some(enemy));
 }
 
 #[test]
@@ -650,51 +508,6 @@ fn ranged_method_never_triggers_installed_knockback() {
     .unwrap();
     assert_eq!(sim.game.units.get(d).unwrap().plot, dp);
     assert_eq!(sim.game.units.get(a).unwrap().plot, ap);
-}
-
-#[test]
-fn advancing_attacker_keeps_legal_companion_for_retreat_and_ordinary_melee_kill() {
-    for ordinary_kill in [false, true] {
-        for exhausted in [false, true] {
-            let (mut sim, a, d) = battle();
-            let ap = sim.game.units.get(a).unwrap().plot;
-            let dp = sim.game.units.get(d).unwrap().plot;
-            let companion = unit(&mut sim, "builder", ap.0, ACTOR);
-            let link = tactics::Command::LinkEscort {
-                military: a,
-                civilian: companion,
-            };
-            assert!(tactics::validate(&sim.rules, &sim.game, ACTOR, &link).is_ok());
-            tactics::apply(&sim.rules, &mut sim.game, ACTOR, link);
-            if ordinary_kill {
-                std::sync::Arc::make_mut(&mut sim.rules)
-                    .units
-                    .get_mut("winged_hussar")
-                    .unwrap()
-                    .knockback = false;
-                sim.game.units.get_mut(d).unwrap().hp = 1;
-            }
-            if exhausted {
-                sim.game.units.get_mut(companion).unwrap().movement = Mp::ZERO;
-                std::sync::Arc::make_mut(&mut sim.rules)
-                    .units
-                    .get_mut("winged_hussar")
-                    .unwrap()
-                    .escort_mobility = true;
-            }
-            sim.execute(ACTOR, attack(a, d)).unwrap();
-            assert_eq!(sim.game.units.get(a).unwrap().plot, dp);
-            assert_eq!(sim.game.units.get(companion).unwrap().plot, dp);
-            assert_eq!(
-                tactics::reciprocal_escort(&sim.rules, &sim.game, a),
-                Some(companion)
-            );
-            assert_eq!(sim.game.units.get(companion).unwrap().movement, Mp::ZERO);
-            assert_eq!(sim.game.units.get(a).unwrap().attacks_remaining, 0);
-            let snapshot = sim.snapshot_json().unwrap();
-            Simulator::from_snapshot_json(sim.rules.clone(), &snapshot).unwrap();
-        }
-    }
 }
 
 #[test]

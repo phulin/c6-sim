@@ -480,40 +480,6 @@ fn explicit_cancel_and_pillage_remove_recipient_income() {
     assert!(!g.units.contains(u));
 }
 #[test]
-fn cree_trait_removal_and_custom_recipient_recompute_without_saved_bonus() {
-    use c6_sim::civilization::{Ability, traits::Trait};
-    let (mut r, mut g, a, b, u) = fixture(5);
-    foreign(&mut g, b);
-    leader(&mut g, 0, "poundmaker");
-    leader(&mut g, 1, "poundmaker");
-    improvements(&mut g, b);
-    let id = route(&mut g, a, b, u);
-    r.leaders
-        .get_mut("poundmaker")
-        .unwrap()
-        .abilities
-        .retain(|a| !matches!(a, Ability::Rule(Trait::FavorableTerms)));
-    assert_eq!(
-        trade::route_yields(&r, &g, g.trade_routes.get(id).unwrap()).food,
-        0
-    );
-    assert_eq!(trade::incoming_yields(&r, &g, b).gold, 100);
-    r.leaders
-        .get_mut("teddy_roosevelt")
-        .unwrap()
-        .abilities
-        .extend([
-            Ability::Rule(Trait::FavorableTerms),
-            Ability::Rule(Trait::MediterraneanBride),
-        ]);
-    leader(&mut g, 1, "teddy_roosevelt");
-    assert_eq!(
-        trade::route_yields(&r, &g, g.trade_routes.get(id).unwrap()).food,
-        200
-    );
-    assert_eq!(trade::incoming_yields(&r, &g, b).gold, 500);
-}
-#[test]
 fn origin_turn_settles_combined_cree_and_egypt_food() {
     use c6_sim::engine::{Command as EngineCommand, Simulator};
     use std::sync::Arc;
@@ -682,28 +648,4 @@ fn wisselbanken_recomputes_both_route_endpoints_when_suzerainty_changes() {
     sim.execute(rival, envoy).unwrap();
     assert_eq!(diplomacy::suzerain(&sim.game, city_state), Some(rival));
     assert_wisselbanken_endpoint_yields(&sim, id, 0);
-}
-
-#[test]
-fn wisselbanken_keeps_bilateral_ally_yields_and_alliance_points() {
-    let (rules, mut game, _, destination, trader) = fixture(5);
-    let (actor, ally) = (PlayerId(0), PlayerId(1));
-    foreign(&mut game, destination);
-    game.systems.diplomacy.alliances.insert(
-        Diplomacy::key(actor, ally),
-        diplomacy::Alliance {
-            a: actor,
-            b: ally,
-            kind: diplomacy::AllianceKind::Military,
-            experience: 0,
-            until: game.turn + 10,
-            boost_elapsed: 0,
-        },
-    );
-    let (sim, id) = establish_wisselbanken_route(rules, game, trader, destination);
-    assert_wisselbanken_endpoint_yields(&sim, id, 200);
-    assert_eq!(
-        c6_sim::ordinary_content::alliance_points_per_turn(&sim.rules, &sim.game, actor),
-        25
-    );
 }

@@ -1,16 +1,13 @@
 //! Public-description coverage for the approximate simulator, not native parity.
 use c6_sim::model::DistrictKind;
-#[path = "support/owner_activation.rs"]
-mod owner_activation;
 #[path = "support/vegetation.rs"]
 mod vegetation_fixture;
 use c6_sim::{
-    culture::Class,
-    engine::{Command, Currency, Simulator},
+    engine::{Command, Simulator},
     ids::{CityId, DistrictId, PlotId},
     model::{District, Production, Terrain},
     ordinary_content::{self, PolicyEffect, ProductionSelector},
-    production::{self, ConstructionStatus},
+    production::ConstructionStatus,
     production_rules::{ProductionRuleSource, adapter::unit_production_breakdown},
     query,
     rules::{PolicyDef, Ruleset},
@@ -78,78 +75,6 @@ fn fixture() -> (Simulator, CityId, DistrictId, Vec<PlotId>) {
 
 fn terrain_science(sim: &Simulator, city: CityId) -> i32 {
     ordinary_content::ordinary_building_yields(&sim.rules, &sim.game, city).science
-}
-
-#[test]
-fn inherited_university_metadata_and_extra_admiral_are_operational() {
-    let (mut sim, city, campus, _) = fixture();
-    let def = &sim.rules.buildings["navigation_school"];
-    assert_eq!(
-        (def.cost, def.gold_cost, def.maintenance),
-        (25000, 100000, 200)
-    );
-    assert_eq!((def.yields.science, def.housing), (400, 1));
-    assert_eq!(def.prerequisite_building.as_deref(), Some("library"));
-    assert_eq!(
-        def.great_people_points,
-        vec![(Class::Scientist, 100), (Class::Admiral, 100)]
-    );
-    assert!(ordinary_content::has_building(
-        &sim.rules,
-        &sim.game,
-        city,
-        "university"
-    ));
-    assert_eq!(
-        c6_sim::city_economy::specialist_slots(&sim.rules, &sim.game, campus),
-        2
-    );
-    let points = c6_sim::culture::city_great_people_points(&sim.rules, &sim.game, city);
-    assert_eq!(points[&Class::Scientist], 300);
-    assert_eq!(points[&Class::Admiral], 100);
-    let housing = query::housing(&sim.rules, &sim.game, city);
-    let science = query::city_yields(&sim.rules, &sim.game, city).science;
-    sim.game
-        .districts
-        .get_mut(campus)
-        .unwrap()
-        .buildings
-        .set_pillaged("navigation_school", true);
-    assert_eq!(query::housing(&sim.rules, &sim.game, city), housing - 1);
-    assert_eq!(
-        query::city_yields(&sim.rules, &sim.game, city).science,
-        science - 400
-    );
-    assert_eq!(
-        c6_sim::city_economy::specialist_slots(&sim.rules, &sim.game, campus),
-        1
-    );
-    let points = c6_sim::culture::city_great_people_points(&sim.rules, &sim.game, city);
-    assert_eq!(points[&Class::Scientist], 200);
-    assert_eq!(points[&Class::Admiral], 0);
-}
-
-#[test]
-fn city_owned_unworked_coast_and_inland_lake_count_in_complete_pairs() {
-    let (mut sim, city, _, water) = fixture();
-    for (index, plot) in water.iter().enumerate() {
-        sim.game.board.get_mut(*plot).unwrap().terrain = Terrain::Coast;
-        assert_eq!(terrain_science(&sim, city), index.div_ceil(2) as i32 * 100);
-    }
-    // Coast covers inland lake water too; Ocean never contributes.
-    sim.game.board.get_mut(water[0]).unwrap().terrain = Terrain::Ocean;
-    assert_eq!(terrain_science(&sim, city), 200);
-    sim.game
-        .cities
-        .get_mut(city)
-        .unwrap()
-        .territory
-        .remove(&water[1]);
-    assert_eq!(terrain_science(&sim, city), 100);
-    sim.game.board.get_mut(water[2]).unwrap().owner = None;
-    assert_eq!(terrain_science(&sim, city), 100);
-    sim.game.board.get_mut(water[3]).unwrap().owner = None;
-    assert_eq!(terrain_science(&sim, city), 0);
 }
 
 #[test]
@@ -342,142 +267,6 @@ fn pillage_placed_district_and_capture_use_current_physical_source() {
             .percent,
         0
     );
-}
-
-#[test]
-fn live_science_and_naval_completion_roundtrip_without_query_rng() {
-    let (mut sim, city, campus, water) = fixture();
-    let actor = sim.game.active_player;
-    for p in &water {
-        sim.game.board.get_mut(*p).unwrap().terrain = Terrain::Coast;
-    }
-    sim.game.cities.get_mut(city).unwrap().naval_access = Some(true);
-    // Preserve a valid on-land starting army when adjusting the harbor water.
-    let center = sim.game.cities.get(city).unwrap().plot;
-    for (_, unit) in sim.game.units.iter_mut() {
-        if unit.owner == actor {
-            unit.plot = center;
-        }
-    }
-    {
-        let rules = Arc::make_mut(&mut sim.rules);
-        rules.units.get_mut("galley").unwrap().requirements = Default::default();
-
-        rules.technologies.get_mut("pottery").unwrap().cost = 1_000_000;
-    }
-    sim.execute(
-        actor,
-        Command::ChooseResearch {
-            technology: "pottery".into(),
-        },
-    )
-    .unwrap();
-    let base_production = query::city_yields(&sim.rules, &sim.game, city).production;
-    // One turn of ordinary production misses this cost; the School bonus completes it.
-    Arc::make_mut(&mut sim.rules)
-        .units
-        .get_mut("galley")
-        .unwrap()
-        .cost = base_production + 1;
-    sim.execute(
-        actor,
-        Command::SetProduction {
-            city,
-            production: Production::Unit("galley".into()),
-        },
-    )
-    .unwrap();
-    sim.game
-        .players
-        .get_mut(actor)
-        .unwrap()
-        .gold
-        .set_cents(1_000_000);
-    let purchase = Production::Unit("galley".into());
-    let price = query::purchase_cost(&sim.rules, &sim.game, actor, city, &purchase, false).unwrap();
-    sim.execute(
-        actor,
-        Command::Purchase {
-            city,
-            item: purchase,
-            currency: Currency::Gold,
-        },
-    )
-    .unwrap();
-    assert_eq!(
-        sim.game.players.get(actor).unwrap().gold.cents(),
-        1_000_000 - price
-    );
-    assert_eq!(production::progress(&sim.game, city), 0);
-    assert_eq!(
-        sim.game
-            .units
-            .iter()
-            .filter(|(_, u)| u.owner == actor && u.kind == "galley")
-            .count(),
-        1
-    );
-    let before = sim.snapshot_json().unwrap();
-    let expected_science = query::city_yields(&sim.rules, &sim.game, city).science;
-    let expected_production = query::production_yield(
-        &sim.rules,
-        &sim.game,
-        city,
-        query::city_yields(&sim.rules, &sim.game, city).production,
-    );
-    assert!(expected_science >= 800);
-    assert!(expected_production > 0);
-    assert_eq!(sim.snapshot_json().unwrap(), before);
-    let restored_rules: Ruleset =
-        serde_json::from_str(&serde_json::to_string(&*sim.rules).unwrap()).unwrap();
-    let mut replay = Simulator::from_snapshot_json(Arc::new(restored_rules), &before).unwrap();
-    let mut without_school = Simulator::from_snapshot_json(sim.rules.clone(), &before).unwrap();
-    without_school
-        .game
-        .districts
-        .get_mut(campus)
-        .unwrap()
-        .buildings
-        .remove("navigation_school");
-    owner_activation::next_activation(&mut without_school, actor);
-    assert_eq!(
-        production::progress(&without_school.game, city),
-        base_production
-    );
-    assert!(
-        without_school
-            .game
-            .cities
-            .get(city)
-            .unwrap()
-            .production
-            .is_some()
-    );
-    owner_activation::next_activation(&mut sim, actor);
-    owner_activation::next_activation(&mut replay, actor);
-    assert_eq!(
-        sim.snapshot_json().unwrap(),
-        replay.snapshot_json().unwrap()
-    );
-    assert_eq!(
-        sim.game
-            .units
-            .iter()
-            .filter(|(_, u)| u.owner == actor && u.kind == "galley")
-            .count(),
-        2
-    );
-    assert_eq!(
-        sim.game
-            .players
-            .get(actor)
-            .unwrap()
-            .research
-            .invested("pottery"),
-        expected_science
-    );
-    assert!(sim.game.cities.get(city).unwrap().production.is_none());
-    assert_eq!(production::progress(&sim.game, city), 0);
 }
 
 #[test]

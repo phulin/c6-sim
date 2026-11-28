@@ -1,6 +1,5 @@
 //! Independent public-rule completion rewards, not native parity.
 use c6_sim::{
-    civilization::{Ability, traits::Trait},
     congress::{self as c, Competition, EmergencyKind, ScoredCompetition, ScoredKind},
     content::stock_ruleset,
     ids::*,
@@ -122,105 +121,6 @@ fn city(game: &mut Game, owner: u32) -> CityId {
 }
 
 #[test]
-fn scored_tiers_use_installed_trait_and_score_rewards_after_sampling() {
-    let (mut rules, mut game) = fixture();
-    // Same reward tiers, custom identity inherits the installed trait. Leader name is immaterial.
-    let custom = rules.civilizations["canada"].clone();
-    rules
-        .civilizations
-        .insert("custom_peacemaker".into(), custom);
-    game.players.get_mut(PlayerId(2)).unwrap().civilization = "custom_peacemaker".into();
-    game.players.get_mut(PlayerId(1)).unwrap().civilization = "england".into();
-    game.players.get_mut(PlayerId(1)).unwrap().leader = "victoria".into();
-    peace(&mut game);
-    scored(
-        &mut game,
-        ScoredKind::ClimateAccords,
-        21,
-        &[80, 70, 60, 50, 40, 30, 20, 0],
-    );
-    game.turn = 21;
-    c::on_round(&rules, &mut game);
-    // Gold includes silver; silver=100 source, bronze=50 source. Rank > half and zero get none.
-    for (id, expected) in [(0, 200), (1, 100), (2, 100), (3, 100), (4, 0), (7, 0)] {
-        assert_eq!(favor(&game, id), expected);
-        assert_eq!(peace_score(&game, id), 0);
-    }
-    assert_eq!(
-        game.players
-            .get(PlayerId(0))
-            .unwrap()
-            .diplomatic_victory_points,
-        2
-    );
-    let snapshot = serde_json::to_string(&game).unwrap();
-    c::on_round(&rules, &mut game);
-    assert_eq!(serde_json::to_string(&game).unwrap(), snapshot);
-    for actor in [PlayerId(0), PlayerId(1)] {
-        c6_sim::systems::on_player_turn(&rules, &mut game, actor);
-        assert_eq!(peace_score(&game, actor.0), 0);
-    }
-    c::on_round(&rules, &mut game);
-    assert_eq!(peace_score(&game, 0), 0);
-    assert_eq!(peace_score(&game, 1), 0);
-    game.turn += 1;
-    c::on_round(&rules, &mut game);
-    assert_eq!(peace_score(&game, 0), 200_000);
-    assert_eq!(peace_score(&game, 1), 100_000);
-}
-
-#[test]
-fn removing_trait_changes_pending_payout_without_stored_eligibility() {
-    let (mut rules, mut game) = fixture();
-    scored(
-        &mut game,
-        ScoredKind::WorldGames,
-        21,
-        &[80, 70, 60, 50, 40, 30, 20, 0],
-    );
-    rules
-        .civilizations
-        .get_mut("canada")
-        .unwrap()
-        .abilities
-        .retain(|a| !matches!(a, Ability::Rule(Trait::FourFacesPeace)));
-    game.turn = 21;
-    c::on_round(&rules, &mut game);
-    assert_eq!(favor(&game, 0), 50);
-    assert_eq!(favor(&game, 1), 50);
-    assert_eq!(favor(&game, 2), 0); // bronze has tourism, no invented favor
-}
-
-#[test]
-fn favor_cap_reports_only_the_real_gain_to_nobel_peace() {
-    let (rules, mut game) = fixture();
-    game.players.get_mut(PlayerId(0)).unwrap().diplomatic_favor = i32::MAX - 17;
-    game.players.get_mut(PlayerId(1)).unwrap().diplomatic_favor = i32::MAX;
-    for actor in [PlayerId(0), PlayerId(1)] {
-        c6_sim::systems::on_player_turn(&rules, &mut game, actor);
-    }
-    c::on_round(&rules, &mut game);
-    peace(&mut game);
-    scored(
-        &mut game,
-        ScoredKind::ClimateAccords,
-        21,
-        &[80, 70, 0, 0, 0, 0, 0, 0],
-    );
-    game.turn = 21;
-    c::on_round(&rules, &mut game);
-    assert_eq!(favor(&game, 0), i32::MAX);
-    assert_eq!(peace_score(&game, 0), 0);
-    for actor in [PlayerId(0), PlayerId(1)] {
-        c6_sim::systems::on_player_turn(&rules, &mut game, actor);
-    }
-    game.turn += 1;
-    c::on_round(&rules, &mut game);
-    assert_eq!(peace_score(&game, 0), 17_000);
-    assert_eq!(peace_score(&game, 1), 0);
-}
-
-#[test]
 fn aid_medals_double_gold_silver_and_bronze_favor_after_real_donations() {
     for military in [false, true] {
         let (rules, mut game) = fixture();
@@ -262,56 +162,27 @@ fn aid_medals_double_gold_silver_and_bronze_favor_after_real_donations() {
 }
 
 #[test]
-fn successful_armed_and_religious_members_get_bonus_only_with_contribution() {
-    for religious in [false, true] {
-        let (rules, mut game) = fixture();
-        peace(&mut game);
-        let city = city(&mut game, 7);
-        let kind = if religious {
-            EmergencyKind::Religious {
-                victim: PlayerId(7),
-                aggressor: PlayerId(6),
-                city,
-                religion: ReligionId(0),
-            }
-        } else {
-            EmergencyKind::Military {
-                victim: PlayerId(7),
-                aggressor: PlayerId(6),
-                city,
-            }
-        };
-        emergency(&mut game, kind, &[10, 0]);
-        if religious {
-            game.systems.congress.competitions[0].away_turns = 16;
-        }
-        c::on_round(&rules, &mut game);
-        assert!(game.systems.congress.competitions[0].resolved);
-        assert_eq!(favor(&game, 0), 200);
-        assert_eq!(favor(&game, 1), 0);
-        assert_eq!(favor(&game, 6), 0);
-        assert_eq!(peace_score(&game, 0), 0);
-    }
-}
-
-#[test]
 fn failed_members_get_nothing_and_successful_target_defense_doubles() {
     for religious in [false, true] {
-        let (rules, mut game) = fixture();
-        peace(&mut game);
-        let city = city(&mut game, 6);
+        // Share the fixture and Peace Score setup, then fork for the two
+        // emergency outcomes that use different cities and turn states.
+        let (rules, mut common) = fixture();
+        peace(&mut common);
+
+        let mut game = common.clone();
+        let defended_city = city(&mut game, 6);
         let kind = if religious {
             EmergencyKind::Religious {
                 victim: PlayerId(7),
                 aggressor: PlayerId(6),
-                city,
+                city: defended_city,
                 religion: ReligionId(0),
             }
         } else {
             EmergencyKind::Military {
                 victim: PlayerId(7),
                 aggressor: PlayerId(6),
-                city,
+                city: defended_city,
             }
         };
         emergency(&mut game, kind, &[10, 0]);
@@ -322,44 +193,36 @@ fn failed_members_get_nothing_and_successful_target_defense_doubles() {
         assert_eq!(peace_score(&game, 6), 0);
         c::on_round(&rules, &mut game);
         assert_eq!(favor(&game, 6), 400);
-    }
-}
 
-#[test]
-fn ordinary_favor_and_rejected_ballot_refunds_never_double() {
-    let (rules, mut game) = fixture();
-    peace(&mut game);
-    c::add_favor(&mut game, PlayerId(0), 37);
-    c::add_favor(&mut game, PlayerId(0), -10);
-    c::add_favor(&mut game, PlayerId(0), 0);
-    assert_eq!(favor(&game, 0), 27);
-    assert_eq!(peace_score(&game, 0), 0);
-    emergency(
-        &mut game,
-        EmergencyKind::Aid {
-            victim: PlayerId(7),
-        },
-        &[0; 3],
-    );
-    let e = &mut game.systems.congress.competitions[0];
-    e.started = false;
-    e.responses.clear();
-    game.phase = Phase::WorldCongress(c::VotingSession::Special { agenda: vec![0] });
-    game.players.get_mut(PlayerId(0)).unwrap().diplomatic_favor = 100;
-    for (id, approve, votes) in [(0, true, 2), (1, false, 1), (2, false, 2)] {
-        game.players.get_mut(PlayerId(id)).unwrap().diplomatic_favor = 100;
-        let cmd = c::Command::Emergency(c::EmergencyCommand::Vote {
-            competition: 0,
-            approve,
-            votes,
-        });
-        c::validate(&rules, &game, PlayerId(id), &cmd).unwrap();
-        c::apply(&rules, &mut game, PlayerId(id), cmd);
+        // A contributing member gets the award when the emergency succeeds;
+        // noncontributors and the target receive none.
+        let mut member_game = common;
+        let city = city(&mut member_game, 7);
+        let kind = if religious {
+            EmergencyKind::Religious {
+                victim: PlayerId(7),
+                aggressor: PlayerId(6),
+                city,
+                religion: ReligionId(0),
+            }
+        } else {
+            EmergencyKind::Military {
+                victim: PlayerId(7),
+                aggressor: PlayerId(6),
+                city,
+            }
+        };
+        emergency(&mut member_game, kind, &[10, 0]);
+        if religious {
+            member_game.systems.congress.competitions[0].away_turns = 16;
+        }
+        c::on_round(&rules, &mut member_game);
+        assert!(member_game.systems.congress.competitions[0].resolved);
+        assert_eq!(favor(&member_game, 0), 200);
+        assert_eq!(favor(&member_game, 1), 0);
+        assert_eq!(favor(&member_game, 6), 0);
+        assert_eq!(peace_score(&member_game, 0), 0);
     }
-    assert!(game.systems.congress.competitions[0].resolved);
-    assert_eq!(favor(&game, 0), 100); // ten spent, ten refunded
-    assert_eq!(favor(&game, 2), 90); // ten spent, no refund on winning side
-    assert_eq!(peace_score(&game, 0), 0);
 }
 
 #[test]

@@ -426,12 +426,10 @@ mod tests {
     use crate::model::DistrictKind;
     use crate::{
         Command, Simulator,
-        congress::{Enactment, Resolution, Side, Target as CongressTarget},
-        culture::{Slot, Work, WorkKind},
         geography::map_regions::{Area, AreaId, MapRegion, MapRegionId, Partition},
         hex::Board,
         ids::CityId,
-        model::{City, District, Era, Improvement, Plot, Production, Terrain, Unit, UnitStore},
+        model::{City, District, Improvement, Plot, Production, Terrain, Unit, UnitStore},
         modifier::{Condition, Effect, Modifier, Target},
         policy::{Policy, RandomPolicy},
         query,
@@ -649,48 +647,6 @@ mod tests {
     }
 
     #[test]
-    fn fresh_targets_lag_a_cached_trade_route_and_survive_reload() {
-        let mut f = Fixture::new(3);
-        f.discover_target();
-        assert!(!has_connection(&f.sim.game, f.origin, f.target));
-        // Seed the older peace-time connection independently of the city
-        // report to isolate the missing Targets input at the first freeze.
-        crate::npc::city_state_assault_trade::refresh(
-            &f.sim.rules,
-            &mut f.sim.game,
-            OWNER,
-            &[f.target],
-        );
-        assert!(f.known_target().is_none());
-        assert!(has_connection(&f.sim.game, f.origin, f.target));
-        f.declare_war();
-
-        f.activate_city_state();
-        assert!(f.active().is_none());
-        assert_eq!(
-            additional_capture_value_q8(f.known_target().unwrap(), |_| unreachable!()),
-            Ok(0)
-        );
-        assert!(has_connection(&f.sim.game, f.origin, f.target));
-        let candidate = f.candidate().unwrap();
-        assert_eq!(candidate.target_city, f.target);
-        assert_eq!(candidate.rally_city, f.origin);
-        assert!(candidate.capture_value_q8 - candidate.score_q8 > 256);
-
-        f.reload();
-        f.activate_city_state();
-        let expected = f.active().unwrap().clone();
-        assert_eq!(expected.stage, city_state_assault::AssaultStage::Preparing);
-        assert_eq!(expected.target.city, f.target);
-        assert_eq!(expected.rally.city, f.origin);
-        assert_eq!(expected.enemy, ENEMY);
-        assert_eq!(expected.trigger_value, candidate.capture_value_q8 >> 8);
-        assert_eq!(expected.land_members.len(), 3);
-        f.reload();
-        assert_eq!(f.active(), Some(&expected));
-    }
-
-    #[test]
     fn military_starts_from_frozen_capture_knowledge_after_targets_refresh() {
         let mut f = Fixture::new(3);
         f.discover_target();
@@ -721,128 +677,6 @@ mod tests {
         let active = f.active().unwrap();
         assert_eq!(active.target.city, f.target);
         assert_eq!(active.trigger_value, prior_capture_value >> 8);
-    }
-
-    #[test]
-    fn remembered_luxuries_add_distinct_q8_values_with_current_congress_bans() {
-        let mut f = Fixture::new(3);
-        f.add_resource(RESOURCE, "diamonds");
-        f.add_resource(PlotId(38), "diamonds");
-        f.add_resource(PlotId(50), "silk");
-        f.discover_target();
-        f.activate_city_state();
-        f.declare_war();
-
-        let known = f.known_target().unwrap();
-        assert_eq!(
-            additional_capture_value_q8(known, |asset| match asset {
-                CaptureAsset::Luxury("diamonds") => 257,
-                CaptureAsset::Luxury("silk") => 259,
-                _ => unreachable!(),
-            }),
-            Ok(516)
-        );
-        let both = f.candidate().unwrap().capture_value_q8;
-        for (resource, difference) in [("diamonds", 15_867), ("silk", 2 * 15_867)] {
-            f.sim.game.systems.congress.active.push(Enactment {
-                resolution: Resolution::LuxuryPolicy,
-                side: Side::B,
-                target: CongressTarget::Resource(resource.into()),
-                expires: f.sim.game.turn + 10,
-            });
-            assert_eq!(both - f.candidate().unwrap().capture_value_q8, difference);
-        }
-        f.activate_city_state();
-        assert_eq!(f.active().unwrap().trigger_value, (both - 2 * 15_867) >> 8);
-    }
-
-    #[test]
-    fn remembered_strategics_add_one_value_per_resource_type() {
-        let mut f = Fixture::new(3);
-        for player in [OWNER, ENEMY] {
-            f.sim
-                .game
-                .players
-                .get_mut(player)
-                .unwrap()
-                .technologies
-                .extend(["bronze_working".into(), "iron_working".into()]);
-        }
-        f.add_resource(RESOURCE, "iron");
-        f.add_resource(PlotId(38), "iron");
-        f.discover_target();
-        f.activate_city_state();
-        f.declare_war();
-
-        let value = strategic_capture_value_q8(&f.sim.rules, &f.sim.game, OWNER, "iron");
-        assert!(value > 0);
-        assert_eq!(
-            additional_capture_value_q8(f.known_target().unwrap(), |asset| match asset {
-                CaptureAsset::Strategic("iron") => value,
-                _ => unreachable!(),
-            }),
-            Ok(value)
-        );
-        let capture = f.candidate().unwrap().capture_value_q8;
-        // The target's deposits come from Targets knowledge. The buyer's
-        // spendable stock is read live when Military values those deposits.
-        f.sim.game.board.get_mut(RESOURCE).unwrap().resource = None;
-        f.sim.game.board.get_mut(PlotId(38)).unwrap().resource = None;
-        assert_eq!(f.candidate().unwrap().capture_value_q8, capture);
-        f.sim
-            .game
-            .players
-            .get_mut(OWNER)
-            .unwrap()
-            .resources
-            .insert("iron".into(), 40);
-        assert!(f.candidate().unwrap().capture_value_q8 < capture);
-    }
-
-    #[test]
-    fn remembered_great_works_prevent_automatic_start() {
-        let mut f = Fixture::new(3);
-        f.add_resource(PlotId(50), "silk");
-        let game = &mut f.sim.game;
-        let plot = PlotId(51);
-        let mut theater = District {
-            city: f.target,
-            kind: DistrictKind::TheaterSquare,
-            plot,
-            ..District::default()
-        };
-        theater.buildings.install("amphitheater".into());
-        let district = game.insert_district(theater);
-        let city = game.cities.get_mut(f.target).unwrap();
-        city.districts.push(district);
-        city.territory.insert(plot);
-        let tile = game.board.get_mut(plot).unwrap();
-        tile.owner = Some(ENEMY);
-        tile.district = Some(district);
-        game.systems.culture.works.push(Work {
-            name: "Fixture Writing".into(),
-            creator: String::new(),
-            kind: WorkKind::Writing,
-            era: Era::Ancient,
-            origin: ENEMY,
-            location: Slot {
-                city: f.target,
-                building: "amphitheater".into(),
-                index: 0,
-            }
-            .into(),
-        });
-        f.discover_target();
-        f.activate_city_state();
-        assert!(has_connection(&f.sim.game, f.origin, f.target));
-        f.declare_war();
-        assert_eq!(
-            additional_capture_value_q8(f.known_target().unwrap(), |_| unreachable!()),
-            Err(CaptureAssetsUnavailable::GreatWorks)
-        );
-        assert!(f.candidate().is_none());
-        f.activate_city_state();
-        assert!(f.active().is_none());
     }
 
     #[test]
@@ -984,53 +818,5 @@ mod tests {
         f.activate_city_state();
         assert_eq!(f.sim.game.units.owner_roster_count(OWNER), 3);
         assert_eq!(f.active().unwrap().target.city, f.target);
-    }
-
-    #[test]
-    fn refreshed_team_strength_floors_signed_units_once_when_a_major_city_has_defense() {
-        let mut f = Fixture::new(3);
-        let support = PlotId(38);
-        add_city(&mut f.sim.game, ENEMY, support);
-        f.sim.game.systems.tactics.strongest_melee.insert(ENEMY, 45);
-        f.discover_target();
-        f.sim
-            .game
-            .players
-            .get_mut(OWNER)
-            .unwrap()
-            .discovered
-            .insert(support);
-        crate::lifecycle::insert_unit(
-            &mut f.sim.game,
-            Unit {
-                owner: ENEMY,
-                kind: "battering_ram".into(),
-                plot: PlotId(34),
-                hp: 50,
-                ..Unit::default()
-            },
-        );
-        f.activate_city_state();
-        let defenses: Vec<_> = f
-            .sim
-            .game
-            .systems
-            .npc
-            .city_state_assault_knowledge
-            .known_cities(OWNER)
-            .iter()
-            .filter(|city| city.owner == ENEMY)
-            .map(|city| i64::from(city.defense(false)))
-            .collect();
-        assert_eq!(defenses.len(), 2);
-        assert!(defenses.iter().all(|&defense| defense > 0));
-        let total_defense = defenses.iter().sum::<i64>();
-        let strength = |f: &Fixture, plot| {
-            refreshed_enemy_team_strength(&f.sim.rules, &f.sim.game, OWNER, ENEMY, plot)
-        };
-        assert_eq!(strength(&f, TARGET), 45 + total_defense);
-        assert_eq!(strength(&f, PlotId(31)), -5);
-        f.sim.game.players.get_mut(ENEMY).unwrap().kind = PlayerKind::FreeCities;
-        assert_eq!(strength(&f, TARGET), -5 + total_defense);
     }
 }

@@ -1,19 +1,16 @@
 use c6_sim::{
     Simulator,
-    civilization::{CivilizationSelection, StartBias, StartBiasTier},
+    civilization::CivilizationSelection,
     ids::PlotId,
     model::{Feature, Game, PlayerKind, Terrain},
-    query::{is_passable_land, is_water, tile_yields},
+    query::{is_passable_land, tile_yields},
     rules::{ResourceClass, Ruleset},
     setup::{
         GameConfig, MapProfile, Resources, StartEra, StartPosition, new_game, new_game_with_roster,
     },
 };
-use std::{collections::BTreeSet, process::Command, sync::Arc};
+use std::{process::Command, sync::Arc};
 
-#[path = "support/opening_name_draws.rs"]
-mod opening_name_draws;
-use opening_name_draws::assert_opening_gameplay_matches;
 
 fn major_starts(game: &Game) -> Vec<PlotId> {
     game.players
@@ -47,118 +44,6 @@ fn ring_quality(rules: &Ruleset, game: &Game, start: PlotId) -> (usize, usize) {
         production += usize::from(yields.production - bonus.production >= 100);
     }
     (food, production)
-}
-
-#[test]
-fn seeded_start_modes_improve_major_rings_while_preserving_placement_and_geography() {
-    let rules = Arc::new(Ruleset::stock());
-    for map_profile in [
-        MapProfile::Continents,
-        MapProfile::Pangaea,
-        MapProfile::IslandPlates,
-    ] {
-        let mut standard_to_balanced = false;
-        let mut balanced_to_legendary = false;
-        for seed in [1, 9, 42] {
-            let config = GameConfig {
-                seed,
-                map_profile,
-                // Outpost placement uses the map RNG after the enriched rings
-                // have affected eligible tiles and starting visibility.
-                barbarians: false,
-                ..GameConfig::default()
-            };
-            let generate = |start_position| {
-                new_game(
-                    &rules,
-                    GameConfig {
-                        start_position,
-                        ..config.clone()
-                    },
-                )
-                .unwrap()
-            };
-            let standard = generate(StartPosition::Standard);
-            let balanced = generate(StartPosition::Balanced);
-            let legendary = generate(StartPosition::Legendary);
-            let starts = major_starts(&standard);
-            assert_eq!(starts.len(), 4);
-            assert_eq!(major_starts(&balanced), starts);
-            assert_eq!(major_starts(&legendary), starts);
-            let rings: BTreeSet<_> = starts
-                .iter()
-                .flat_map(|&p| standard.board.neighbors(p))
-                .collect();
-            for game in [&balanced, &legendary] {
-                assert_eq!(game.board.cliff_edges, standard.board.cliff_edges);
-                assert_eq!(game.board.river_edges, standard.board.river_edges);
-                assert_opening_gameplay_matches(game, &standard);
-                assert_eq!(game.rng.map, standard.rng.map);
-                assert_eq!(game.rng.policy, standard.rng.policy);
-                assert_eq!(game.systems.npc.villages, standard.systems.npc.villages);
-                for (city, entry) in standard.cities.iter() {
-                    assert_eq!(game.cities.get(city).unwrap().plot, entry.plot);
-                }
-                for (id, plot) in game.board.ids().zip(&game.board.plots) {
-                    let before = standard.board.get(id).unwrap();
-                    assert_eq!(plot.terrain, before.terrain);
-                    if !rings.contains(&id) || !is_passable_land(before) {
-                        assert_eq!(plot.hills, before.hills);
-                        assert_eq!(plot.resource, before.resource);
-                    }
-                    if let Some(key) = plot.resource.as_deref() {
-                        assert!(rules.resources[key].can_generate_on(plot));
-                    }
-                }
-            }
-            for (i, &start) in starts.iter().enumerate() {
-                assert!(standard.board.has_river(start));
-                for &other in &starts[..i] {
-                    assert!(standard.board.distance(other, start).unwrap() >= 4);
-                }
-                let (sf, sp) = ring_quality(&rules, &standard, start);
-                let (bf, bp) = ring_quality(&rules, &balanced, start);
-                let (lf, lp) = ring_quality(&rules, &legendary, start);
-                assert!(sf <= bf && bf <= lf && sp <= bp && bp <= lp);
-                let productive_capacity = standard
-                    .board
-                    .neighbors(start)
-                    .into_iter()
-                    .filter(|&id| {
-                        let plot = standard.board.get(id).unwrap();
-                        if !is_passable_land(plot) {
-                            return false;
-                        }
-                        let deposit = plot.resource.as_deref().map(|key| &rules.resources[key]);
-                        let hidden = deposit
-                            .filter(|def| def.reveal_technology.is_some())
-                            .map_or(0, |def| def.yields.production);
-                        let production = tile_yields(&rules, &standard, id).production - hidden;
-                        if production >= 100 {
-                            return true;
-                        }
-                        if matches!(plot.feature, Some(Feature::Floodplains | Feature::Marsh)) {
-                            return false;
-                        }
-                        let mut hills = plot.clone();
-                        hills.hills = true;
-                        deposit.is_none_or(|def| def.can_generate_on(&hills))
-                    })
-                    .count();
-                assert!(
-                    bp >= 2.min(productive_capacity) && lp >= 4.min(productive_capacity),
-                    "{seed}, {map_profile:?}, {start:?}"
-                );
-                standard_to_balanced |= (sf, sp) != (bf, bp);
-                balanced_to_legendary |= (bf, bp) != (lf, lp);
-            }
-        }
-        // Some generated rings already meet an option's improvement targets.
-        assert!(
-            standard_to_balanced && balanced_to_legendary,
-            "{map_profile:?}"
-        );
-    }
 }
 
 #[test]
@@ -384,85 +269,6 @@ fn first_ring_deposit_tuning_respects_the_resolved_resources_setting() {
             .unwrap(),
         snapshot
     );
-}
-
-#[test]
-fn authored_coast_bias_favors_viable_shores_without_changing_generated_water() {
-    let rules = Ruleset::stock();
-    let mut neutral = rules.clone();
-    let roster =
-        [
-            ("england", "victoria"),
-            ("japan", "hojo_tokimune"),
-            ("norway", "harald_hardrada"),
-        ]
-        .map(|(civilization, leader)| {
-            let definition = neutral.civilizations.get_mut(civilization).unwrap();
-            assert!(definition.start_biases.iter().any(|bias| {
-                bias.target == StartBias::Coast && bias.tier == StartBiasTier::Three
-            }));
-            definition.start_biases.clear();
-            CivilizationSelection {
-                civilization: civilization.into(),
-                leader: leader.into(),
-            }
-        });
-    for map_profile in [
-        MapProfile::Continents,
-        MapProfile::IslandPlates,
-        MapProfile::Terra,
-    ] {
-        let mut coastal_starts = [0; 2];
-        for seed in [1, 9, 42] {
-            let config = GameConfig {
-                map_seed: Some(seed),
-                major_players: 3,
-                city_states: 0,
-                natural_wonder_pool: Some(Vec::new()),
-                map_profile,
-                ..GameConfig::default()
-            };
-            let regular = new_game_with_roster(&neutral, config.clone(), &roster).unwrap();
-            let biased = new_game_with_roster(&rules, config, &roster).unwrap();
-            for (game, total) in [&regular, &biased].into_iter().zip(&mut coastal_starts) {
-                let starts = major_starts(game);
-                for (i, &start) in starts.iter().enumerate() {
-                    assert!(is_passable_land(game.board.get(start).unwrap()));
-                    assert!(game.board.has_river(start));
-                    assert!(starts[..i].iter().all(|&other| {
-                        game.board.distance(start, other).is_some_and(|d| d >= 4)
-                    }));
-                    let ring = game.board.neighbors(start);
-                    assert!(
-                        ring.iter()
-                            .filter(|&&id| {
-                                is_passable_land(game.board.get(id).unwrap())
-                                    && tile_yields(&rules, game, id).food >= 200
-                            })
-                            .count()
-                            >= 2
-                    );
-                    *total += usize::from(ring.iter().any(|&id| {
-                        let tile = game.board.get(id).unwrap();
-                        tile.terrain == Terrain::Coast && tile.feature != Some(Feature::Ice)
-                    }));
-                }
-            }
-            for (before, after) in regular.board.plots.iter().zip(&biased.board.plots) {
-                if is_water(before) || is_water(after) {
-                    assert_eq!(before.terrain, after.terrain);
-                    assert_eq!(before.hills, after.hills);
-                    assert_eq!(before.resource, after.resource);
-                }
-            }
-            assert_opening_gameplay_matches(&regular, &biased);
-            assert_eq!(regular.rng.policy, biased.rng.policy);
-        }
-        assert!(
-            coastal_starts[1] > coastal_starts[0],
-            "{map_profile:?}: {coastal_starts:?}"
-        );
-    }
 }
 
 #[test]

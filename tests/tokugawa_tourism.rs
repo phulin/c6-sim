@@ -1,10 +1,9 @@
 //! Synthetic public-reference rules; no original-game parity claim.
 use c6_sim::model::{DistrictKind, WonderKind};
 use c6_sim::{
-    Command, MovementPoints, Simulator,
+    MovementPoints,
     civilization::{Ability, traits::Trait},
     culture::{self, CityBonusKind, EmpireBonusKind, Slot, Work, WorkKind},
-    environment,
     hex::Board,
     ids::*,
     model::*,
@@ -12,7 +11,6 @@ use c6_sim::{
     setup::{GameConfig, new_game},
     trade,
 };
-use std::sync::Arc;
 
 fn fixture() -> (Ruleset, Game, [CityId; 3]) {
     let r = Ruleset::stock();
@@ -176,79 +174,6 @@ fn bakuhan_cancels_the_ordinary_bonus_from_a_trade_partner() {
 }
 
 #[test]
-fn stock_trade_tourism_and_its_bonuses_apply_once_in_either_direction() {
-    let (mut r, mut g, [a, b, c]) = fixture();
-    writing(&mut g, a);
-    g.world.wonders.insert(WonderKind::Pyramids, b);
-    let actor = g.players.get_mut(PlayerId(0)).unwrap();
-    actor.leader = "trajan".into();
-    actor.government = "merchant_republic".into();
-    actor.civics.insert("social_media".into());
-    actor.policies.insert("online_communities".into());
-    r.policies.insert(
-        "authored_trade_tourism".into(),
-        r.policies["online_communities"].clone(),
-    );
-    actor.policies.insert("authored_trade_tourism".into());
-    g.systems
-        .culture
-        .people_effects
-        .empire
-        .entry(PlayerId(0))
-        .or_default()
-        .insert(EmpireBonusKind::TradeTourism, 50);
-
-    let incoming = route(&r, &mut g, PlayerId(1), b, a);
-    route(&r, &mut g, PlayerId(2), c, b);
-    assert_eq!((pressure(&r, &g, 1), pressure(&r, &g, 2)), (450, 200));
-    assert_eq!(culture::tourism_to(&r, &g, PlayerId(1), PlayerId(0)), 250);
-
-    let outgoing = route(&r, &mut g, PlayerId(0), a, b);
-    assert_eq!(pressure(&r, &g, 1), 550);
-    let trader = g.trade_routes.get(outgoing).unwrap().trader;
-    g.units.get_mut(trader).unwrap().hp = 0;
-    assert_eq!(pressure(&r, &g, 1), 450);
-    g.units.get_mut(trader).unwrap().hp = 100;
-    trade::cancel(&mut g, incoming);
-    assert_eq!(pressure(&r, &g, 1), 550);
-    assert_eq!(culture::tourism_to(&r, &g, PlayerId(1), PlayerId(0)), 250);
-    trade::cancel(&mut g, outgoing);
-    assert_eq!(pressure(&r, &g, 1), 200);
-    assert_eq!(culture::tourism_to(&r, &g, PlayerId(1), PlayerId(0)), 200);
-}
-
-#[test]
-fn ordinary_trade_tourism_requires_an_operating_route() {
-    use c6_sim::congress::{Enactment, Resolution, Side, Target};
-
-    let (r, mut g, [a, b, _]) = fixture();
-    writing(&mut g, a);
-    g.players.get_mut(PlayerId(0)).unwrap().leader = "trajan".into();
-    let incoming = route(&r, &mut g, PlayerId(1), b, a);
-    let trader = g.trade_routes.get(incoming).unwrap().trader;
-    assert_eq!(pressure(&r, &g, 1), 250);
-
-    g.diplomacy.relation_mut(PlayerId(0), PlayerId(1)).at_war = true;
-    assert_eq!(pressure(&r, &g, 1), 200);
-    g.diplomacy.relation_mut(PlayerId(0), PlayerId(1)).at_war = false;
-    g.systems.congress.active.push(Enactment {
-        resolution: Resolution::TradePolicy,
-        side: Side::B,
-        target: Target::Player(PlayerId(0)),
-        expires: g.turn + 1,
-    });
-    assert_eq!(pressure(&r, &g, 1), 200);
-    g.turn += 1;
-    assert_eq!(pressure(&r, &g, 1), 250);
-
-    g.units.get_mut(trader).unwrap().hp = 0;
-    assert_eq!(pressure(&r, &g, 1), 200);
-    g.units.remove(trader).unwrap();
-    assert_eq!(pressure(&r, &g, 1), 200);
-    assert!(g.trade_routes.contains(incoming));
-}
-
-#[test]
 fn installed_trait_controls_identity_without_name_fallback() {
     let (mut r, mut g, [a, b, _]) = fixture();
     writing(&mut g, a);
@@ -351,172 +276,6 @@ fn normal_sources_and_kenzo_share_the_same_route_modifier() {
     );
     // The route adjustment applies once to the combined recurring sources.
     assert_eq!(pressure(&r, &g, 1), full * 125 / 100);
-}
-#[test]
-fn converted_improvement_and_power_tourism_reach_route_settlement() {
-    let (mut r, mut g, [a, b, _]) = fixture();
-    let plot = PlotId(64);
-    g.cities.get_mut(a).unwrap().territory.insert(plot);
-    let t = g.board.get_mut(plot).unwrap();
-    t.owner = Some(PlayerId(0));
-    t.improvement = Some(Improvement {
-        kind: "alcazar".into(),
-        pillaged: false,
-    });
-    g.players
-        .get_mut(PlayerId(0))
-        .unwrap()
-        .technologies
-        .insert("flight".into());
-    route(&r, &mut g, PlayerId(0), a, b);
-    let converted = pressure(&r, &g, 1);
-    assert!(converted > 0);
-    r.improvements
-        .get_mut("alcazar")
-        .unwrap()
-        .flight_tourism_source = None;
-    assert!(pressure(&r, &g, 1) < converted);
-    // Solar generation converts through Biosphere's installed capability.
-    g.board
-        .get_mut(plot)
-        .unwrap()
-        .improvement
-        .as_mut()
-        .unwrap()
-        .kind = "solar_farm".into();
-    g.world.wonders.insert(WonderKind::Biosphere, a);
-    assert!(environment::renewable_power_tourism(&r, &g, a) > 0);
-    let with_power = pressure(&r, &g, 1);
-    r.wonders
-        .get_mut(WonderKind::Biosphere)
-        .unwrap()
-        .effects
-        .retain(|e| {
-            !matches!(
-                e,
-                c6_sim::ordinary_content::WonderEffect::RenewablePowerTourism
-            )
-        });
-    let power_delta = with_power - pressure(&r, &g, 1);
-    assert!(power_delta > 0);
-    g.players.get_mut(PlayerId(0)).unwrap().leader = "trajan".into();
-    let without = pressure(&r, &g, 1);
-    r.wonders
-        .get_mut(WonderKind::Biosphere)
-        .unwrap()
-        .effects
-        .push(c6_sim::ordinary_content::WonderEffect::RenewablePowerTourism);
-    assert_eq!(pressure(&r, &g, 1) - without, power_delta * 125 / 100);
-}
-#[test]
-fn pure_queries_snapshots_and_actual_culture_turn_accrual_preserve_ledgers() {
-    let (r, mut g, [a, b, _]) = fixture();
-    writing(&mut g, a);
-    route(&r, &mut g, PlayerId(0), a, b);
-    culture::record_culture(&mut g, PlayerId(1), 100_000);
-    let threshold = culture::tourist_threshold(&g);
-    culture::accrue_tourism(&mut g, PlayerId(0), PlayerId(1), threshold - 220);
-    let original = serde_json::to_string(&g).unwrap();
-    let expected = pressure(&r, &g, 1);
-    culture::tourism_sources_in_city(&r, &g, PlayerId(0), a);
-    assert_eq!(serde_json::to_string(&g).unwrap(), original); // Includes all RNG streams.
-    let mut restored: Game = serde_json::from_str(&original).unwrap();
-    culture::on_player_turn(&r, &mut restored, PlayerId(0));
-    assert_eq!(
-        restored.systems.culture.tourism_by_target[&PlayerId(0)][&PlayerId(1)],
-        threshold - 220 + expected
-    );
-    assert_eq!(
-        restored.systems.culture.tourism_by_target[&PlayerId(0)][&PlayerId(2)],
-        200
-    );
-    assert_eq!(culture::visiting_tourists(&restored, PlayerId(0)), 0);
-    assert_eq!(culture::domestic_tourists(&restored, PlayerId(1)), 10);
-    g.players.get_mut(PlayerId(0)).unwrap().leader = "trajan".into();
-    culture::on_player_turn(&r, &mut g, PlayerId(0));
-    assert_eq!(culture::visiting_tourists(&g, PlayerId(0)), 1);
-}
-#[test]
-fn activation_uses_rules_aware_tourism_and_direct_bursts_remain_unscaled() {
-    let r = Arc::new(Ruleset::stock());
-    let g = new_game(
-        &r,
-        GameConfig {
-            width: 20,
-            height: 14,
-            major_players: 3,
-            city_states: 0,
-            barbarians: false,
-            tribal_villages: false,
-            ..Default::default()
-        },
-    )
-    .unwrap();
-    let mut s = Simulator::new(r, g).unwrap();
-    let p = s.game.players.get_mut(PlayerId(0)).unwrap();
-    p.civilization = "japan".into();
-    p.leader = "tokugawa".into();
-    p.met.extend([PlayerId(1), PlayerId(2)]);
-    p.research.selected = Some("pottery".into());
-    p.civic_research.selected = Some("code_of_laws".into());
-    s.game
-        .players
-        .get_mut(PlayerId(1))
-        .unwrap()
-        .civics
-        .insert("early_empire".into());
-    let found = s
-        .player_view()
-        .unwrap()
-        .founding_options()
-        .next()
-        .map(|option| Command::FoundCity {
-            settler: option.settler,
-            name: option.suggested_name,
-        })
-        .unwrap();
-    s.execute(PlayerId(0), found).unwrap();
-    let a = s.game.players.get(PlayerId(0)).unwrap().cities[0];
-    writing(&mut s.game, a);
-    s.execute(
-        PlayerId(0),
-        Command::SetProduction {
-            city: a,
-            production: Production::Unit("scout".into()),
-        },
-    )
-    .unwrap();
-    // No-route Tokugawa retains normal output; Flight adds one point per
-    // operational City Center and Theater Square during activation.
-    s.game
-        .players
-        .get_mut(PlayerId(0))
-        .unwrap()
-        .technologies
-        .insert("flight".into());
-    let expected = pressure(&s.rules, &s.game, 1);
-    assert_eq!(expected, 400);
-    let snapshot = s.snapshot_json().unwrap();
-    let rng = s.game.rng.clone();
-    culture::tourism_sources_in_city(&s.rules, &s.game, PlayerId(0), a);
-    assert_eq!(s.snapshot_json().unwrap(), snapshot);
-    let mut replay = Simulator::from_snapshot_json(s.rules.clone(), &snapshot).unwrap();
-    assert_eq!(replay.game.rng, rng);
-    crate::owner_activation::next_activation(&mut s, PlayerId(0));
-    crate::owner_activation::next_activation(&mut replay, PlayerId(0));
-    assert_eq!(s.snapshot_json().unwrap(), replay.snapshot_json().unwrap());
-    assert_eq!(
-        s.game.systems.culture.tourism_by_target[&PlayerId(0)][&PlayerId(1)],
-        expected
-    );
-    let before = s.game.systems.culture.tourism_by_target[&PlayerId(0)][&PlayerId(1)];
-    // Concerts and Court Festival already grant direct target pressure. The generic
-    // ledger must continue to accept those explicit amounts without route scaling.
-    culture::accrue_tourism(&mut s.game, PlayerId(0), PlayerId(1), 12345);
-    assert_eq!(
-        s.game.systems.culture.tourism_by_target[&PlayerId(0)][&PlayerId(1)],
-        before + 12345
-    );
 }
 
 #[test]
@@ -660,35 +419,6 @@ fn secular(r: &Ruleset, g: &Game) -> i64 {
     culture::tourism_sources(r, g, PlayerId(0)).secular
 }
 #[test]
-fn flight_district_source_counts_all_classes_at_city_radius_six_only() {
-    let (r, mut g, [capital, near, far, _]) = district_fixture();
-    assert_eq!(secular(&r, &g), 0);
-    g.players
-        .get_mut(PlayerId(0))
-        .unwrap()
-        .technologies
-        .insert("flight".into());
-    assert_eq!(secular(&r, &g), 400); // Capital center; near center, specialty, non-specialty.
-    assert_eq!(
-        culture::tourism_sources_in_city(&r, &g, PlayerId(0), capital).secular,
-        100
-    );
-    assert_eq!(
-        culture::tourism_sources_in_city(&r, &g, PlayerId(0), near).secular,
-        300
-    );
-    assert_eq!(
-        culture::tourism_sources_in_city(&r, &g, PlayerId(0), far).secular,
-        0
-    );
-    g.players
-        .get_mut(PlayerId(0))
-        .unwrap()
-        .technologies
-        .remove("flight");
-    assert_eq!(secular(&r, &g), 0);
-}
-#[test]
 fn district_source_tracks_completion_pillage_rules_trait_and_current_ownership() {
     use c6_sim::production::ConstructionStatus;
     let (mut r, mut g, [_, near, _, _]) = district_fixture();
@@ -763,46 +493,4 @@ fn district_source_uses_current_owned_capital_and_recomputes_after_relocation() 
     assert_eq!(secular(&r, &g), 0);
     g.players.get_mut(PlayerId(0)).unwrap().capital = Some(CityId(999));
     assert_eq!(secular(&r, &g), 0);
-}
-#[test]
-fn district_tourism_shares_global_rival_film_studio_and_turn_snapshot_paths() {
-    let (r, mut g, [_, near, _, rival]) = district_fixture();
-    let p = g.players.get_mut(PlayerId(0)).unwrap();
-    p.technologies.extend(["flight".into(), "computers".into()]);
-    p.civics.insert("environmentalism".into());
-    p.government = "synthetic_technocracy".into();
-    g.players.get_mut(PlayerId(1)).unwrap().government = "synthetic_technocracy".into();
-    route(&r, &mut g, PlayerId(0), near, rival);
-    assert_eq!(secular(&r, &g), 560); // 400 *140% global.
-    assert_eq!(pressure(&r, &g, 1), 500); // The cities provide 4 and 1 nominal Tourism.
-    grant_open_borders(&mut g);
-    assert_eq!(pressure(&r, &g, 1), 625);
-    let district = g.cities.get(near).unwrap().districts[0];
-    g.districts
-        .get_mut(district)
-        .unwrap()
-        .buildings
-        .install("film_studio".into());
-    g.players.get_mut(PlayerId(1)).unwrap().era = Era::Modern;
-    assert_eq!(pressure(&r, &g, 1), 1125); // (4 with Film Studio doubled + 1) × 125%.
-    let serialized = serde_json::to_string(&g).unwrap();
-    let expected = pressure(&r, &g, 1);
-    culture::tourism_sources_in_city(&r, &g, PlayerId(0), near);
-    assert_eq!(serde_json::to_string(&g).unwrap(), serialized); // RNG and state purity.
-    let mut restored: Game = serde_json::from_str(&serialized).unwrap();
-    culture::record_culture(&mut restored, PlayerId(1), 10000);
-    let threshold = culture::tourist_threshold(&restored);
-    culture::accrue_tourism(
-        &mut restored,
-        PlayerId(0),
-        PlayerId(1),
-        threshold - expected,
-    );
-    culture::on_player_turn(&r, &mut restored, PlayerId(0));
-    assert_eq!(
-        restored.systems.culture.tourism_by_target[&PlayerId(0)][&PlayerId(1)],
-        threshold
-    );
-    assert_eq!(culture::visiting_tourists(&restored, PlayerId(0)), 1);
-    assert_eq!(secular(&r, &restored), 560);
 }

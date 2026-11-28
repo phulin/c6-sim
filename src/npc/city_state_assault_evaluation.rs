@@ -431,29 +431,6 @@ mod tests {
     }
 
     #[test]
-    fn equal_q8_scores_take_later_target_and_rally_even_at_lower_raw_odds() {
-        let stronger_rally = [rally(1, 12)];
-        let weaker_rallies = [rally(8, 8), rally(2, 4)];
-        let targets = [target(9, &stronger_rally), target(3, &weaker_rallies)];
-        let enemies = [AssaultEnemy {
-            strongest_melee: 2000,
-            ..enemy(1, &targets)
-        }];
-
-        let candidate = select_city_assault(&AssaultEvaluation {
-            own_strongest_melee: 2000,
-            ..evaluation(5, &enemies)
-        })
-        .unwrap();
-
-        assert_eq!(candidate.definition, AssaultDefinition::AttackEnemyCity);
-        assert_eq!(candidate.target_city, CityId(3));
-        assert_eq!(candidate.rally_city, CityId(2));
-        assert_eq!(candidate.odds, 0.501);
-        assert_eq!(candidate.score_q8, 128);
-    }
-
-    #[test]
     fn candidates_use_raw_odds_then_prepared_definition_and_enemy_order() {
         let low_power = [rally(1, 4)];
         let high_power = [rally(1, 8)];

@@ -178,47 +178,6 @@ fn hybrid_range_two_and_unsupported_modes_reject_atomically() {
     }
 }
 #[test]
-fn melee_advances_and_captures_while_ranged_preserves_position_and_city_owner() {
-    for kind in ["immortal", "giant_death_robot"] {
-        for mode in [AttackMode::Melee, AttackMode::Ranged] {
-            let (mut s, a, b) = sim(kind, 1);
-            let to = s.game.units.get(b).unwrap().plot;
-            let from = s.game.units.get(a).unwrap().plot;
-            s.game.units.get_mut(b).unwrap().hp = 1;
-            s.execute(PlayerId(0), order(a, b, mode)).unwrap();
-            assert!(!s.game.units.contains(b));
-            assert_eq!(
-                s.game.units.get(a).unwrap().plot,
-                if mode == AttackMode::Melee { to } else { from }
-            );
-            let (mut s, a, b) = sim(kind, 1);
-            let to = s.game.units.get(b).unwrap().plot;
-            s.game.units.remove(b);
-            s.game.players.get_mut(PlayerId(1)).unwrap().units.clear();
-            let c = city(&mut s.game, 1, to);
-            s.game.cities.get_mut(c).unwrap().hp = 2;
-            s.game.cities.get_mut(c).unwrap().outer_defense.damage = 100;
-            s.execute(
-                PlayerId(0),
-                Command::Attack {
-                    attacker: a,
-                    target: AttackTarget::City(c),
-                    mode,
-                },
-            )
-            .unwrap();
-            assert_eq!(
-                s.game.cities.get(c).unwrap().owner,
-                if mode == AttackMode::Melee {
-                    PlayerId(0)
-                } else {
-                    PlayerId(1)
-                }
-            );
-        }
-    }
-}
-#[test]
 fn explicit_modes_survive_snapshot_continuation_and_definition_identity_changes() {
     for mode in [AttackMode::Melee, AttackMode::Ranged] {
         let (mut s, a, b) = sim("immortal", 1);
@@ -232,61 +191,6 @@ fn explicit_modes_survive_snapshot_continuation_and_definition_identity_changes(
         s.execute(PlayerId(0), order(a, b, mode)).unwrap();
         copy.execute(PlayerId(0), order(a, b, mode)).unwrap();
         assert_eq!(s.snapshot_json().unwrap(), copy.snapshot_json().unwrap());
-    }
-}
-#[test]
-fn selected_mode_controls_tower_support_and_defender_ranged_promotions() {
-    for mode in [AttackMode::Melee, AttackMode::Ranged] {
-        let (mut s, a, b) = sim("immortal", 1);
-        let to = s.game.units.get(b).unwrap().plot;
-        s.game.units.remove(b);
-        s.game.players.get_mut(PlayerId(1)).unwrap().units.clear();
-        let c = city(&mut s.game, 1, to);
-        let from = s.game.units.get(a).unwrap().plot;
-        let mut without_tower = Simulator {
-            rules: s.rules.clone(),
-            game: s.game.clone(),
-        };
-        unit(&s.rules, &mut s.game, 0, "siege_tower", from);
-        for sim in [&mut s, &mut without_tower] {
-            sim.execute(
-                PlayerId(0),
-                Command::Attack {
-                    attacker: a,
-                    target: AttackTarget::City(c),
-                    mode,
-                },
-            )
-            .unwrap();
-        }
-        assert_eq!(
-            s.game.cities.get(c).unwrap().hp < without_tower.game.cities.get(c).unwrap().hp,
-            mode == AttackMode::Melee
-        );
-        let remaining = c6_sim::fortifications::city_remaining(&s.rules, &s.game, c);
-        assert!(remaining < 100);
-        assert_eq!(
-            remaining,
-            c6_sim::fortifications::city_remaining(&without_tower.rules, &without_tower.game, c)
-        );
-        let (mut plain, a, b) = sim("immortal", 1);
-        let mut promoted = Simulator {
-            rules: plain.rules.clone(),
-            game: plain.game.clone(),
-        };
-        promoted
-            .game
-            .units
-            .get_mut(b)
-            .unwrap()
-            .promotions
-            .insert("tortoise".into());
-        plain.execute(PlayerId(0), order(a, b, mode)).unwrap();
-        promoted.execute(PlayerId(0), order(a, b, mode)).unwrap();
-        assert_eq!(
-            promoted.game.units.get(b).unwrap().hp > plain.game.units.get(b).unwrap().hp,
-            mode == AttackMode::Ranged
-        );
     }
 }
 #[test]

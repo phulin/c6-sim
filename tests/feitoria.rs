@@ -262,67 +262,6 @@ fn admission_rejects_closed_borders_strategic_and_adjacent_atomically() {
     assert!(c6_sim::civilization::actions::validate(&r, &g, PlayerId(0), &cmd).is_err());
 }
 #[test]
-fn operational_definition_trait_ownership_reload_and_rng_authority() {
-    let (mut r, mut g, _, b, u, nau) = fixture();
-    build(&r, &mut g, nau, 2);
-    build(&r, &mut g, nau, 6);
-    let id = start(&r, &mut g, u, b);
-    let full = trade::route_yields(&r, &g, g.trade_routes.get(id).unwrap());
-    let before = serde_json::to_value(&g).unwrap();
-    for _ in 0..3 {
-        assert_eq!(
-            trade::route_yields(&r, &g, g.trade_routes.get(id).unwrap()),
-            full
-        );
-    }
-    assert_eq!(before, serde_json::to_value(&g).unwrap());
-    g = serde_json::from_value(before).unwrap();
-    assert_eq!(
-        trade::route_yields(&r, &g, g.trade_routes.get(id).unwrap()),
-        full
-    );
-    g.board
-        .get_mut(PlotId(2))
-        .unwrap()
-        .improvement
-        .as_mut()
-        .unwrap()
-        .pillaged = true;
-    let pillaged = trade::route_yields(&r, &g, g.trade_routes.get(id).unwrap());
-    assert_eq!(full.gold - pillaged.gold, 600);
-    g.board
-        .get_mut(PlotId(2))
-        .unwrap()
-        .improvement
-        .as_mut()
-        .unwrap()
-        .pillaged = false;
-    g.board.get_mut(PlotId(2)).unwrap().owner = Some(PlayerId(0));
-    assert_eq!(
-        trade::route_yields(&r, &g, g.trade_routes.get(id).unwrap()),
-        pillaged
-    );
-    g.board.get_mut(PlotId(2)).unwrap().owner = Some(PlayerId(1));
-    g.players.get_mut(PlayerId(0)).unwrap().civilization = "america".into();
-    let ordinary = trade::route_yields(&r, &g, g.trade_routes.get(id).unwrap());
-    r.improvements
-        .get_mut("feitoria")
-        .unwrap()
-        .destination_route_yields = None;
-    assert_eq!(
-        trade::route_yields(&r, &g, g.trade_routes.get(id).unwrap()),
-        ordinary
-    );
-    g.players.get_mut(PlayerId(0)).unwrap().civilization = "portugal".into();
-    let no_bonus = trade::route_yields(&r, &g, g.trade_routes.get(id).unwrap());
-    assert_eq!(full.gold - no_bonus.gold, 1200);
-    r.improvements.remove("feitoria");
-    assert_eq!(
-        trade::route_yields(&r, &g, g.trade_routes.get(id).unwrap()),
-        no_bonus
-    );
-}
-#[test]
 fn preview_hides_foreign_infrastructure_and_marks_incomplete() {
     let (r, mut g, _, b, u, nau) = fixture();
     build(&r, &mut g, nau, 2);

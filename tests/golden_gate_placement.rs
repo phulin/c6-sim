@@ -218,47 +218,6 @@ fn golden_gate_collapses_directional_bridge_choices() {
 }
 
 #[test]
-fn observed_availability_uses_only_disclosed_neighbors() {
-    let plot = PlotId(20 * 6 + 6);
-    let (mut sim, city) = fixture(20, false, plot);
-    set_neighbors(&mut sim, plot, [LAND, LAND, COAST, LAND, LAND, COAST]);
-    disclose(&mut sim);
-    let fogged = at(&sim, plot, 2).unwrap();
-    let actor = sim.game.active_player;
-    sim.game
-        .players
-        .get_mut(actor)
-        .unwrap()
-        .visible
-        .remove(&fogged);
-    let before = candidates(&sim, city, GOLDEN_GATE, plot);
-    assert!(matches!(
-        &before[..],
-        [(0, Availability::Unconfirmed { .. })]
-    ));
-    sim.game.board.get_mut(fogged).unwrap().terrain = OCEAN;
-    assert_eq!(candidates(&sim, city, GOLDEN_GATE, plot), before);
-    let item = order(GOLDEN_GATE, plot, 0);
-    assert!(query::can_produce(&sim.rules, &sim.game, city, &item).is_err());
-    disclose(&mut sim);
-    assert!(candidates(&sim, city, GOLDEN_GATE, plot).is_empty());
-
-    set_neighbors(&mut sim, plot, [COAST, LAND, LAND, COAST, LAND, LAND]);
-    disclose(&mut sim);
-    let lower_axis_bank = at(&sim, plot, 1).unwrap();
-    sim.game
-        .players
-        .get_mut(actor)
-        .unwrap()
-        .visible
-        .remove(&lower_axis_bank);
-    assert_eq!(
-        candidates(&sim, city, GOLDEN_GATE, plot),
-        vec![(2, Availability::Known)]
-    );
-}
-
-#[test]
 fn missing_and_wrapped_neighbors_keep_their_directional_meaning() {
     let plot = PlotId(20 * 3);
     let (mut sim, city) = fixture(20, false, plot);

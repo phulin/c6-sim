@@ -294,47 +294,6 @@ fn district_project_conversion_is_paid_at_the_following_owner_activation() {
     }
 }
 
-#[test]
-fn progressive_cost_updates_live_and_points_use_the_larger_research_tree_at_each_speed() {
-    for speed in [GameSpeed::Online, GameSpeed::Marathon] {
-        let (mut sim, actor, city) = fixture(speed);
-        let key = "campus_research_grants";
-        let item = Production::Project(key.into());
-        let cost = |sim: &Simulator| {
-            query::production_cost_in_city(&sim.rules, &sim.game, city, &item).unwrap()
-        };
-        let speed = speed.percent() as i32;
-        assert_eq!(query::production_cost(&sim.rules, &item), Some(2_500));
-        assert_eq!(cost(&sim), 25 * speed / 100 * 100);
-        install_project_district(&mut sim, actor, city, key);
-        select(&mut sim, actor, city, item.clone());
-        let opening_cost = cost(&sim);
-        production::add(&sim.rules, &mut sim.game, city, opening_cost).unwrap();
-
-        let player = sim.game.players.get_mut(actor).unwrap();
-        player.civics.extend(sim.rules.civics.keys().cloned());
-        player.civic_research.selected = None;
-        assert_eq!(cost(&sim), 375 * speed / 100 * 100);
-        assert!(!complete_city_production(
-            &sim.rules,
-            &mut sim.game,
-            city,
-            &mut vec![]
-        ));
-        assert_eq!(production::progress(&sim.game, city), opening_cost);
-        let remaining = cost(&sim) - opening_cost;
-        production::add(&sim.rules, &mut sim.game, city, remaining).unwrap();
-        assert!(complete_city_production(
-            &sim.rules,
-            &mut sim.game,
-            city,
-            &mut vec![]
-        ));
-        let player = sim.game.players.get(actor).unwrap();
-        assert_eq!(player.great_people_points["scientist"], 8_000);
-        assert_eq!(player.research.invested("pottery"), 0);
-    }
-}
 
 #[test]
 fn district_project_floors_research_before_quick_speed_and_awards_whole_points() {

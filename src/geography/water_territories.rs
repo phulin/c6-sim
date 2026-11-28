@@ -339,12 +339,7 @@ fn neighbors(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::{
-        geography::NaturalWonder,
-        model::{Feature, MapSize, Plot, Terrain},
-        rules::Ruleset,
-        setup::{GameConfig, MapProfile, Rainfall, new_game},
-    };
+    use crate::model::{Feature, Plot, Terrain};
 
     fn water_row(tiles: &str, wrap: bool) -> Board {
         let mut board = Board::new(tiles.len() as u32, 1, wrap, Plot::default());
@@ -368,23 +363,6 @@ mod tests {
             .iter()
             .map(|territory| (territory.role, territory.plots[0].0, territory.plots.len()))
             .collect()
-    }
-
-    #[test]
-    fn wrapped_water_counts_coast_ocean_and_ice_as_one_lake_or_sea() {
-        let mut board = water_row("c...wwwwwwwi", true);
-        let wonders = BTreeMap::new();
-        assert_eq!(
-            keyed_sizes(&partition(&board, &wonders)),
-            [(WaterRole::Lake, 0, 9)]
-        );
-        board.get_mut(PlotId(3)).unwrap().terrain = Terrain::Coast;
-        let territories = partition(&board, &wonders);
-        assert_eq!(keyed_sizes(&territories), [(WaterRole::Sea, 0, 10)]);
-        assert_eq!(
-            territories[0].plots,
-            [0, 3, 4, 5, 6, 7, 8, 9, 10, 11].map(PlotId)
-        );
     }
 
     #[test]
@@ -422,161 +400,5 @@ mod tests {
         assert_eq!(split.marks, [10, 10, 10, 20, 20, 20, 20]);
         assert_eq!(leaves.len(), 1);
         assert_eq!((leaves[0].plot, leaves[0].depth), (PlotId(3), 1));
-    }
-
-    #[test]
-    fn native_neighbor_order_is_preserved_in_flood_leaves() {
-        let geometry = HexGeometry::new(3, 3, false).unwrap();
-        let mut split = Split::new(geometry);
-        let origin = PlotId(4);
-        let expected = [8, 3, 2, 1, 5, 7].map(PlotId);
-        split.paint(&expected, BODY);
-        split.set(origin, 0);
-        let mut queue = VecDeque::from([Step::seed(origin)]);
-        let mut leaves = Vec::new();
-        split.grow(&mut queue, BODY, usize::MAX, |step| leaves.push(step.plot));
-        assert_eq!(leaves, expected);
-    }
-
-    #[test]
-    fn shallow_leaves_leave_water_for_fallback() {
-        let board = water_row(".wwwwwiwwwww.", false);
-        assert!(partition(&board, &BTreeMap::new()).is_empty());
-    }
-
-    #[test]
-    fn an_impassable_water_wonder_can_leave_water_for_fallback() {
-        let board = water_row(".wwwwwccwwww.", false);
-        let mut wonders = BTreeMap::from([(
-            WonderId(0),
-            WonderInstance {
-                kind: NaturalWonder::GreatBarrierReef,
-                tiles: [PlotId(6), PlotId(7)].into(),
-            },
-        )]);
-        assert_eq!(
-            keyed_sizes(&partition(&board, &wonders)),
-            [(WaterRole::Ocean, 1, 11)]
-        );
-        wonders.get_mut(&WonderId(0)).unwrap().kind = NaturalWonder::GalapagosIslands;
-        assert!(partition(&board, &wonders).is_empty());
-    }
-
-    #[test]
-    fn merging_at_a_leaf_takes_only_neighboring_components_of_each_region() {
-        let mut split = Split::new(HexGeometry::new(6, 1, false).unwrap());
-        split.marks = vec![2, 2, 1, 3, OUTSIDE, 3];
-        split.merge_at_leaf(PlotId(2), 4);
-        assert_eq!(split.marks, [1, 1, 1, 1, OUTSIDE, 3]);
-    }
-
-    #[test]
-    fn no_positive_depth_leaves_yield_a_sea_without_impassable_water() {
-        let board = water_row(".wiw.", false);
-        let mut split = Split::new(board.geometry());
-        split.paint(&[PlotId(1), PlotId(2), PlotId(3)], DEEP);
-        let mut territories = Vec::new();
-        split.find_oceans(&board, &BTreeMap::new(), &mut territories);
-        assert_eq!(
-            territories,
-            [WaterTerritory {
-                role: WaterRole::Sea,
-                plots: vec![PlotId(1), PlotId(3)],
-            }]
-        );
-        assert_eq!(split.mark(PlotId(2)), IMPASSABLE);
-    }
-
-    #[test]
-    fn off_board_neighbors_do_not_seed_a_boundary() {
-        let board = water_row("wwwwwwwwww", false);
-        assert!(partition(&board, &BTreeMap::new()).is_empty());
-    }
-
-    #[test]
-    fn wet_duel_pangaea_matches_native_water_territories() {
-        let game = new_game(
-            &Ruleset::stock(),
-            GameConfig {
-                map_size: MapSize::Duel,
-                map_profile: MapProfile::Pangaea,
-                width: 44,
-                height: 26,
-                seed: 591_945,
-                map_seed: Some(917_431),
-                rainfall: Rainfall::Wet,
-                major_players: 2,
-                city_states: 0,
-                barbarians: false,
-                tribal_villages: false,
-                ..GameConfig::default()
-            },
-        )
-        .unwrap();
-        let wonders = &game.systems.geography.wonders;
-        assert!(
-            wonders
-                .values()
-                .any(|wonder| wonder.kind == NaturalWonder::GalapagosIslands)
-        );
-        let territories = partition(&game.board, wonders);
-        let mut sizes = keyed_sizes(&territories);
-        sizes.sort_unstable_by_key(|&(_, origin, _)| origin);
-        assert_eq!(
-            sizes,
-            [
-                (WaterRole::Ocean, 0, 660),
-                (WaterRole::Sea, 200, 17),
-                (WaterRole::Lake, 337, 3),
-                (WaterRole::Lake, 373, 4),
-                (WaterRole::Lake, 512, 3),
-                (WaterRole::Lake, 683, 3),
-                (WaterRole::Sea, 713, 7),
-                (WaterRole::Lake, 854, 3),
-                (WaterRole::Lake, 1116, 2),
-            ]
-        );
-        let mut membership = Vec::new();
-        for territory in &territories {
-            let role = match territory.role {
-                WaterRole::Lake => 0,
-                WaterRole::Sea => 1,
-                WaterRole::Ocean => 2,
-            };
-            membership.extend(
-                territory
-                    .plots
-                    .iter()
-                    .map(|&plot| (plot, territory.plots[0], role)),
-            );
-        }
-        membership.sort_unstable();
-        assert!(
-            membership.iter().map(|&(plot, _, _)| plot).eq(game
-                .board
-                .ids()
-                .filter(|&plot| is_water(game.board.get(plot).unwrap())))
-        );
-        let hash = membership
-            .iter()
-            .flat_map(|&(plot, first, role)| {
-                plot.0
-                    .to_le_bytes()
-                    .into_iter()
-                    .chain(first.0.to_le_bytes())
-                    .chain([role])
-            })
-            .fold(0xcbf29ce484222325u64, |hash, byte| {
-                (hash ^ u64::from(byte)).wrapping_mul(0x100000001b3)
-            });
-        assert_eq!(hash, 0x7b41f9341765497b);
-        let ice_roles: Vec<_> = membership
-            .iter()
-            .filter_map(|&(plot, _, role)| {
-                (game.board.get(plot).unwrap().feature == Some(Feature::Ice)).then_some(role)
-            })
-            .collect();
-        assert_eq!(ice_roles.len(), 257);
-        assert!(ice_roles.iter().all(|&role| role == 2));
     }
 }

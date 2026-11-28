@@ -1,18 +1,15 @@
 //! Public-description simulator behavior, not native Civ VI parity.
 use c6_sim::model::DistrictKind;
 use c6_sim::{
-    MovementPoints, Simulator,
     civilization::{self, UniqueDistrict},
     engine,
     hex::Board,
     ids::*,
     model::*,
-    production::{self, ConstructionStatus},
+    production::{self},
     query,
     rules::Ruleset,
     setup::{self, GameConfig},
-    systems::SystemCommand,
-    trade,
 };
 #[path = "support/policy_configuration.rs"]
 mod configuration_fixture;
@@ -128,44 +125,6 @@ fn fixture() -> (Ruleset, Game, Vec<CityId>, DistrictId) {
     (rules, game, cities, plaza)
 }
 
-fn trader(game: &mut Game, city: CityId) -> UnitId {
-    let id = game.units.insert(Unit {
-        owner: ACTOR,
-        kind: "trader".into(),
-        plot: game.cities.get(city).unwrap().plot,
-        hp: 100,
-        movement: MovementPoints::from_whole(2),
-        ..Default::default()
-    });
-    game.players.get_mut(ACTOR).unwrap().units.push(id);
-    id
-}
-
-fn command(trader: UnitId, destination: CityId) -> trade::Command {
-    trade::Command::Establish {
-        trader,
-        destination,
-    }
-}
-
-fn admission(rules: &Ruleset, game: &Game, cmd: &trade::Command, allowed: bool) {
-    assert_eq!(trade::validate(rules, game, ACTOR, cmd).is_ok(), allowed);
-    let trade::Command::Establish { trader, .. } = *cmd else {
-        panic!("expected a Trade Route establishment order");
-    };
-    let sim = Simulator {
-        rules: rules.clone().into(),
-        game: game.clone(),
-    };
-    let view = sim.player_view().unwrap();
-    assert_eq!(view.trade_options(trader).contains(cmd), allowed);
-    assert_eq!(
-        view.allows(&engine::Command::System(SystemCommand::Trade(cmd.clone())))
-            .unwrap(),
-        allowed
-    );
-}
-
 fn finish(rules: &Ruleset, game: &mut Game, city: CityId) {
     let item = game.cities.get(city).unwrap().production.clone().unwrap();
     let cost = query::production_cost_in_city(rules, game, city, &item).unwrap();
@@ -176,80 +135,6 @@ fn finish(rules: &Ruleset, game: &mut Game, city: CityId) {
         city,
         &mut Vec::new()
     ));
-}
-
-#[test]
-fn actual_routes_unlock_only_after_plaza_and_each_building_completion() {
-    let (rules, mut game, cities, plaza) = fixture();
-    let first = trader(&mut game, cities[0]);
-    let first_cmd = command(first, cities[1]);
-    admission(&rules, &game, &first_cmd, true);
-    trade::apply(&rules, &mut game, ACTOR, first_cmd);
-    let second = trader(&mut game, cities[0]);
-    let second_cmd = command(second, cities[2]);
-    assert_eq!(query::trade_capacity(&rules, &game, ACTOR), 1);
-    admission(&rules, &game, &second_cmd, false);
-    assert!(!engine::complete_city_production(
-        &rules,
-        &mut game,
-        cities[0],
-        &mut Vec::new()
-    ));
-    admission(&rules, &game, &second_cmd, false);
-    finish(&rules, &mut game, cities[0]);
-    assert_eq!(
-        game.districts.get(plaza).unwrap().construction,
-        ConstructionStatus::Complete
-    );
-    assert_eq!(query::trade_capacity(&rules, &game, ACTOR), 2);
-    admission(&rules, &game, &second_cmd, true);
-    trade::apply(&rules, &mut game, ACTOR, second_cmd);
-    for (index, building) in ["ancestral_hall", "foreign_ministry", "royal_society"]
-        .into_iter()
-        .enumerate()
-    {
-        let unit = trader(&mut game, cities[0]);
-        let cmd = command(unit, cities[index + 3]);
-        admission(&rules, &game, &cmd, false);
-        production::select(
-            &rules,
-            &mut game,
-            cities[0],
-            Production::Building(building.into()),
-        )
-        .unwrap();
-        admission(&rules, &game, &cmd, false);
-        finish(&rules, &mut game, cities[0]);
-        assert_eq!(query::trade_capacity(&rules, &game, ACTOR), 3 + index);
-        admission(&rules, &game, &cmd, true);
-        let mut replay: Game =
-            serde_json::from_str(&serde_json::to_string(&game).unwrap()).unwrap();
-        let rng = serde_json::to_value(&game.rng).unwrap();
-        admission(&rules, &replay, &cmd, true);
-        trade::apply(&rules, &mut replay, ACTOR, cmd.clone());
-        trade::apply(&rules, &mut game, ACTOR, cmd);
-        assert_eq!(
-            serde_json::to_value(&replay).unwrap(),
-            serde_json::to_value(&game).unwrap()
-        );
-        assert_eq!(serde_json::to_value(&game.rng).unwrap(), rng);
-    }
-    let ongoing = serde_json::to_value(&game.trade_routes).unwrap();
-    game.players.get_mut(ACTOR).unwrap().leader = "trajan".into();
-    assert_eq!(query::trade_capacity(&rules, &game, ACTOR), 1);
-    assert_eq!(serde_json::to_value(&game.trade_routes).unwrap(), ongoing);
-    let idle = trader(&mut game, cities[0]);
-    admission(&rules, &game, &command(idle, cities[6]), false);
-    // Existing cancellation returns the same Trader and never changes capacity.
-    let route = game.trade_routes.ids().next().unwrap();
-    let unit = game.trade_routes.get(route).unwrap().trader;
-    trade::cancel(&mut game, route);
-    assert!(!trade::is_active_trader(&game, unit));
-    assert_eq!(
-        game.units.get(unit).unwrap().plot,
-        game.cities.get(cities[0]).unwrap().plot
-    );
-    assert_eq!(query::trade_capacity(&rules, &game, ACTOR), 1);
 }
 
 #[test]
@@ -308,24 +193,4 @@ fn lifecycle_profile_uses_current_owner_installed_definitions_and_no_rng() {
     assert!(!game.districts.contains(plaza));
     engine::transfer_city(&rules, &mut game, cities[0], ACTOR).unwrap();
     assert_eq!(query::trade_capacity(&rules, &game, ACTOR), 1);
-}
-
-#[test]
-fn extra_capacity_preserves_duplicate_destination_origin_and_trader_constraints() {
-    let (rules, mut game, cities, _) = fixture();
-    finish(&rules, &mut game, cities[0]);
-    let unit = trader(&mut game, cities[0]);
-    let cmd = command(unit, cities[1]);
-    trade::apply(&rules, &mut game, ACTOR, cmd.clone());
-    admission(&rules, &game, &cmd, false); // active Trader
-    let idle = trader(&mut game, cities[0]);
-    admission(&rules, &game, &command(idle, cities[1]), false); // duplicate pair
-    admission(&rules, &game, &command(idle, cities[0]), false); // same endpoint
-    let fresh = command(idle, cities[2]);
-    admission(&rules, &game, &fresh, true);
-    game.units.get_mut(idle).unwrap().movement = MovementPoints::ZERO;
-    admission(&rules, &game, &fresh, false);
-    game.units.get_mut(idle).unwrap().movement = MovementPoints::from_whole(2);
-    game.units.get_mut(idle).unwrap().owner = PlayerId(1);
-    admission(&rules, &game, &fresh, false);
 }

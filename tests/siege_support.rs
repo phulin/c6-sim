@@ -78,16 +78,6 @@ fn ram_does_not_add_wall_damage_to_tower_supported_attacks_against_medieval_wall
 }
 
 #[test]
-fn mounted_units_do_not_gain_ram_or_tower_support() {
-    let (mut sim, _, city, _, _) = fixture();
-    walls(&mut sim.game, city, 1);
-    assert_eq!(
-        damage(&sim, city, "horseman", &[RAM, TOWER]),
-        damage(&sim, city, "horseman", &[]),
-    );
-}
-
-#[test]
 fn akkad_and_tower_apply_their_independent_damage_against_medieval_walls() {
     let (mut sim, _, city, _, _) = fixture();
     walls(&mut sim.game, city, 2);

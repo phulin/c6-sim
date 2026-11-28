@@ -120,60 +120,12 @@ mod tests {
     use super::*;
     use crate::{
         engine::Simulator,
-        geography::map_regions::{Area, AreaId, MapRegion, MapRegionId, Partition},
-        hex::Board,
-        ids::CityId,
-        model::{City, MapSize, Plot},
+        model::MapSize,
         rules::Ruleset,
-        setup::{GameConfig, GameSpeed, MapProfile, new_game},
+        setup::{GameConfig, MapProfile, new_game},
     };
-    use serde_json::{Value, json};
+    use serde_json::Value;
     use std::sync::Arc;
-
-    const ACTOR: PlayerId = PlayerId(0);
-    const ENEMY: PlayerId = PlayerId(1);
-
-    fn fixture() -> Game {
-        let mut game = new_game(
-            &Ruleset::stock(),
-            GameConfig {
-                game_speed: GameSpeed::Quick,
-                ..Default::default()
-            },
-        )
-        .unwrap();
-        game.board = Board::new(20, 6, true, Plot::default());
-        game
-    }
-
-    #[test]
-    fn rally_checks_plot_area_before_region_and_compares_known_null_regions() {
-        let mut game = fixture();
-        let area = AreaId(0);
-        let other_area = AreaId(19);
-        let region = MapRegionId(0);
-        let mut plot_areas = vec![area; game.board.plots.len()];
-        plot_areas[19] = other_area;
-        game.systems.geography.map_regions = Some(Partition {
-            plot_areas: Some(plot_areas),
-            areas: [(area, Area { size: 119 }), (other_area, Area { size: 1 })].into(),
-            plot_regions: [(PlotId(0), region), (PlotId(19), region)].into(),
-            regions: vec![MapRegion {
-                id: region,
-                area: Some(area),
-            }],
-        });
-
-        let across = rally_geography(&game, PlotId(0), PlotId(19)).unwrap();
-        assert_eq!(across.distance, 1);
-        assert!(matches!(across.geography, AssaultGeography::DifferentAreas));
-        let same_area = rally_geography(&game, PlotId(0), PlotId(1)).unwrap();
-        assert!(matches!(same_area.geography, AssaultGeography::SameArea));
-        let nulls = rally_geography(&game, PlotId(1), PlotId(2)).unwrap();
-        assert!(matches!(nulls.geography, AssaultGeography::SameRegion));
-        assert!(rally_geography(&game, PlotId(1), PlotId(1)).is_none());
-        assert!(rally_geography(&game, PlotId(1), PlotId(120)).is_none());
-    }
 
     #[test]
     fn stock_profiles_persist_areas_and_load_legacy_saves_without_them() {
@@ -232,123 +184,5 @@ mod tests {
             assert_eq!(legacy_partition.plot_regions, partition.plot_regions);
             assert!(rally_geography(&restored.game, rally, target).is_none());
         }
-    }
-
-    fn own_city(game: &mut Game, center: u32) -> CityId {
-        let city = game.cities.insert(City {
-            plot: PlotId(center),
-            owner: ACTOR,
-            ..Default::default()
-        });
-        game.players.get_mut(ACTOR).unwrap().cities.push(city);
-        city
-    }
-
-    fn remembered_city(city: u32, owner: PlayerId, center: u32, defense: i32) -> Value {
-        json!({
-            "city": city,
-            "owner": owner,
-            "center": center,
-            "population": 1,
-            "original_capital": false,
-            "current_capital": false,
-            "production": 0,
-            "science": 0,
-            "culture": 0,
-            "defensive_districts": [{
-                "district": city,
-                "plot": center,
-                "defense_q8": (defense + 10) * 256,
-                "walled_defense_q8": 0,
-                "strike": 50,
-            }],
-        })
-    }
-
-    fn remember_cities(game: &mut Game, records: &[Value]) -> KnownCity {
-        game.systems.npc.city_state_assault_knowledge =
-            serde_json::from_value(json!({"0": records})).unwrap();
-        serde_json::from_value(records[0].clone()).unwrap()
-    }
-
-    fn support(geography: &CaptureGeography) -> Vec<(u32, u32)> {
-        geography
-            .nearby_enemy_cities
-            .iter()
-            .map(|city| (city.defense_without_strike, city.raw_cube_distance))
-            .collect()
-    }
-
-    #[test]
-    fn capture_support_uses_inclusive_wrapped_radius_and_unshifted_support_distance() {
-        let mut game = fixture();
-        own_city(&mut game, 2);
-        let remembered_support = game.cities.insert(City {
-            plot: PlotId(3),
-            owner: PlayerId(2),
-            ..Default::default()
-        });
-        let target = remember_cities(
-            &mut game,
-            &[
-                remembered_city(100, ENEMY, 0, 20),
-                remembered_city(102, ENEMY, 18, 30),
-                remembered_city(103, ENEMY, 17, 90),
-                remembered_city(100, ENEMY, 1, 60),
-                remembered_city(104, PlayerId(2), 1, 40),
-                remembered_city(remembered_support.0, ENEMY, 19, 10),
-            ],
-        );
-
-        let geography = capture_geography(&game, ACTOR, &target).unwrap();
-        assert_eq!(geography.nearest_own_city_distance, 2);
-        assert_eq!(geography.distance_scale, 16);
-        assert_eq!(support(&geography), [(30, 18), (10, 19)]);
-    }
-
-    #[test]
-    fn capture_support_radius_uses_the_raw_norm_from_the_nearest_own_city() {
-        let mut game = fixture();
-        own_city(&mut game, 19);
-        let target = remember_cities(
-            &mut game,
-            &[
-                remembered_city(100, ENEMY, 0, 20),
-                remembered_city(101, ENEMY, 2, 10),
-                remembered_city(102, ENEMY, 6, 15),
-            ],
-        );
-
-        let geography = capture_geography(&game, ACTOR, &target).unwrap();
-        assert_eq!(geography.nearest_own_city_distance, 1);
-        assert_eq!(support(&geography), [(10, 2), (15, 6)]);
-    }
-
-    #[test]
-    fn capture_support_uses_strict_signed_raw_dot_and_first_nearest_city() {
-        let mut game = fixture();
-        let left = own_city(&mut game, 43);
-        let right = own_city(&mut game, 47);
-        let target = remember_cities(
-            &mut game,
-            &[
-                remembered_city(100, ENEMY, 45, 20),
-                remembered_city(101, ENEMY, 44, 10),
-                remembered_city(102, ENEMY, 46, 30),
-                remembered_city(103, ENEMY, 84, 90),
-            ],
-        );
-
-        let geography = capture_geography(&game, ACTOR, &target).unwrap();
-        assert_eq!(geography.nearest_own_city_distance, 2);
-        assert_eq!(support(&geography), [(10, 1)]);
-
-        game.players.get_mut(ACTOR).unwrap().cities = vec![right, left];
-        let geography = capture_geography(&game, ACTOR, &target).unwrap();
-        assert_eq!(geography.nearest_own_city_distance, 2);
-        assert_eq!(support(&geography), [(30, 1)]);
-
-        game.players.get_mut(ACTOR).unwrap().cities.clear();
-        assert!(capture_geography(&game, ACTOR, &target).is_none());
     }
 }

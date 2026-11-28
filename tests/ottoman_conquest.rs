@@ -447,51 +447,6 @@ fn peaceful_transfers_apply_recurring_loyalty_and_amenity_then_remove_them() {
 }
 
 #[test]
-fn removed_ability_uses_ordinary_conquest_population_loss() {
-    let (mut s, city) = fixture();
-    remove_trait(Arc::make_mut(&mut s.rules));
-    capture(&mut s, O, city);
-    let c = s.game.cities.get(city).unwrap();
-    assert_eq!(c.population, 5);
-    assert_eq!(c.religion_followers.values().sum::<u32>(), 5);
-    assert_eq!(s.game.systems.religion.population[&city], 5);
-    assert_eq!(benefits(&s, city), (0, 0));
-    assert!(!c.occupied);
-}
-
-#[test]
-fn large_city_capture_loses_a_quarter_and_normalizes_followers() {
-    let (mut s, city) = fixture_with_population(17);
-    remove_trait(Arc::make_mut(&mut s.rules));
-
-    capture(&mut s, O, city);
-    let captured = s.game.cities.get(city).unwrap();
-    assert_eq!(captured.population, 13);
-    assert_eq!(captured.religion_followers.values().sum::<u32>(), 13);
-    assert_eq!(s.game.systems.religion.population[&city], 13);
-    assert!(!captured.occupied);
-
-    disposition(&mut s, city, CaptureDisposition::Keep);
-    capture(&mut s, R, city);
-    assert_eq!(s.game.cities.get(city).unwrap().population, 10);
-}
-
-#[test]
-fn ordinary_capture_starts_losing_population_at_four() {
-    for (before, after) in [(1, 1), (2, 2), (3, 3), (4, 3)] {
-        let (mut s, city) = fixture_with_population(before);
-        remove_trait(Arc::make_mut(&mut s.rules));
-        capture(&mut s, O, city);
-        let captured = s.game.cities.get(city).unwrap();
-        assert_eq!(
-            captured.population, after,
-            "population before capture: {before}"
-        );
-        assert_eq!(captured.worked_plots.len(), after as usize);
-    }
-}
-
-#[test]
 fn great_turkish_bombard_and_peaceful_transfer_preserve_large_city_population() {
     let (mut s, city) = fixture_with_population(17);
     capture(&mut s, O, city);

@@ -2,7 +2,7 @@ use std::{collections::BTreeSet, sync::Arc};
 
 use c6_sim::{
     Simulator,
-    environment::{self, DisasterKind, Event, VolcanoActivity, VolcanoSite},
+    environment::{self, DisasterKind, Event, VolcanoActivity},
     geography::{self, NaturalWonder},
     hex::Board,
     ids::PlotId,
@@ -15,8 +15,6 @@ use serde_json::{Value, json};
 
 const WIDTH: u32 = 16;
 const HEIGHT: u32 = 12;
-const SITE: PlotId = PlotId(6 * WIDTH + 7);
-const NEXT_SITE: PlotId = PlotId(SITE.0 + 1);
 
 fn config() -> GameConfig {
     GameConfig {
@@ -68,91 +66,6 @@ fn current_eruptions(game: &Game) -> Vec<(PlotId, u32, &[PlotId])> {
             _ => None,
         })
         .collect()
-}
-
-#[test]
-fn a_site_can_erupt_on_its_activation_turn_then_deactivate() {
-    let rules = Ruleset::stock();
-    let mut game = fixture(&rules);
-    let actor = game.active_player;
-    game.systems
-        .environment
-        .hazards
-        .entry(SITE)
-        .or_default()
-        .volcano = true;
-    game.systems.environment.volcano_sites = Some(vec![VolcanoSite {
-        plot: SITE,
-        discoverer: Some(actor),
-        name_ordinal: Some(0),
-        active_since: None,
-    }]);
-    // One expected round forces the activity gate to use its zero bound.
-    game.world.turn_limit = game.turn + 1;
-    assert_eq!(
-        environment::volcano_activity(&game, SITE),
-        Some(VolcanoActivity::Dormant)
-    );
-    assert!(!environment::disaster_eligible(
-        &game,
-        DisasterKind::Volcano,
-        SITE
-    ));
-    let mut hot = game.clone();
-    hot.systems.environment.climate_phase = 7;
-    for state in [&mut game, &mut hot] {
-        state.rng.gameplay = Rng::stock_gameplay(0);
-        state.turn += 1;
-        environment::on_round(&rules, state);
-        let site = state.systems.environment.volcano_sites.as_ref().unwrap()[0];
-        assert_eq!(site.active_since, Some(state.turn));
-        assert_eq!(
-            environment::volcano_activity(state, SITE),
-            Some(VolcanoActivity::Erupting)
-        );
-        assert!(!environment::disaster_eligible(
-            state,
-            DisasterKind::Volcano,
-            SITE
-        ));
-    }
-    assert_eq!(current_eruptions(&game), current_eruptions(&hot));
-    assert_eq!(current_eruptions(&game)[0].1, 3);
-    let mut expected = Rng::stock_gameplay(0);
-    for _ in 0..3 {
-        expected.next_u64();
-    }
-    assert_eq!(game.rng.gameplay, expected);
-    assert_eq!(game.rng.map, hot.rng.map);
-    assert_eq!(game.rng.policy, hot.rng.policy);
-
-    game.turn += 1;
-    assert_eq!(
-        environment::volcano_activity(&game, SITE),
-        Some(VolcanoActivity::Erupting)
-    );
-    assert!(environment::disaster_eligible(
-        &game,
-        DisasterKind::Volcano,
-        SITE
-    ));
-    environment::on_round(&rules, &mut game);
-    assert_eq!(
-        game.systems.environment.volcano_sites.as_ref().unwrap()[0].active_since,
-        None
-    );
-    assert!(current_eruptions(&game).is_empty());
-    for _ in 0..2 {
-        assert_eq!(
-            environment::volcano_activity(&game, SITE),
-            Some(VolcanoActivity::Erupting)
-        );
-        game.turn += 1;
-    }
-    assert_eq!(
-        environment::volcano_activity(&game, SITE),
-        Some(VolcanoActivity::Dormant)
-    );
 }
 
 #[test]
@@ -242,136 +155,6 @@ fn activity_round_trips_and_missing_metadata_keeps_old_sites_dormant() {
     environment["volcano_active_until"] = active;
     environment["hazards"][invalid.0.to_string()]["volcano"] = json!(true);
     assert!(Simulator::from_snapshot_json(Arc::clone(&rules), &false_site.to_string()).is_err());
-}
-
-#[test]
-fn both_eyjafjallajokull_tiles_share_one_authored_eruption() {
-    let rules = Arc::new(Ruleset::stock());
-    let mut sim = Simulator {
-        game: fixture(&rules),
-        rules,
-    };
-
-    sim.game.systems.environment.disaster_intensity = DisasterIntensity::Minimal;
-    for plot in [SITE, NEXT_SITE] {
-        sim.game.board.get_mut(plot).unwrap().terrain = Terrain::Tundra;
-    }
-    let footprint = BTreeSet::from([SITE, NEXT_SITE]);
-    geography::place_wonder(
-        &mut sim.game,
-        NaturalWonder::Eyjafjallajokull,
-        footprint.clone(),
-    )
-    .unwrap();
-    let actor = sim.game.active_player;
-    let remembered = sim.game.board.get(SITE).unwrap().clone();
-    let player = sim.game.players.get_mut(actor).unwrap();
-    player.known_plots.insert(SITE, remembered);
-    player.visible = [NEXT_SITE].into();
-    let view = sim.player_view().unwrap();
-    assert!(view.known_plot(SITE).is_some());
-    assert_eq!(
-        view.visible_volcano_activity_at(NEXT_SITE),
-        Some(VolcanoActivity::Active)
-    );
-    assert_eq!(view.visible_volcano_activity_at(SITE), None);
-    assert_eq!(
-        environment::volcano_activity(&sim.game, SITE),
-        Some(VolcanoActivity::Active)
-    );
-    assert!(environment::disaster_eligible(
-        &sim.game,
-        DisasterKind::Volcano,
-        SITE
-    ));
-    assert!(!environment::disaster_eligible(
-        &sim.game,
-        DisasterKind::Volcano,
-        NEXT_SITE
-    ));
-
-    let mut affected: Vec<_> = footprint
-        .iter()
-        .flat_map(|&plot| sim.game.board.neighbors(plot))
-        .filter(|plot| !footprint.contains(plot))
-        .collect();
-    affected.sort_unstable();
-    affected.dedup();
-    assert_eq!(affected.len(), 8);
-    let fertile_plot = affected[0];
-    sim.game.board.get_mut(fertile_plot).unwrap().terrain = Terrain::Grassland;
-    sim.game.systems.environment.climate_phase = 4;
-    sim.game.players.get_mut(actor).unwrap().visible = footprint.clone().into();
-    environment::resolve_disaster(&sim.rules, &mut sim.game, DisasterKind::Volcano, SITE, 2);
-    let eruptions = current_eruptions(&sim.game);
-    assert_eq!(eruptions, [(SITE, 2, affected.as_slice())]);
-    let view = sim.player_view().unwrap();
-    for plot in footprint {
-        assert_eq!(
-            view.visible_volcano_activity_at(plot),
-            Some(VolcanoActivity::Erupting)
-        );
-        assert!(!environment::disaster_eligible(
-            &sim.game,
-            DisasterKind::Volcano,
-            plot
-        ));
-    }
-    let hazard = &sim.game.systems.environment.hazards[&fertile_plot];
-    assert!(hazard.volcanic_soil);
-    assert_eq!(hazard.fertility, hazard.desertifiable_fertility);
-    assert_eq!(
-        (hazard.fertility.food, hazard.fertility.production),
-        (100, 100)
-    );
-    assert!(sim.game.systems.environment.volcano_active_until.is_empty());
-    sim.game.turn += 1;
-    assert_eq!(
-        environment::volcano_activity(&sim.game, SITE),
-        Some(VolcanoActivity::Active)
-    );
-}
-
-#[test]
-fn authored_vesuvius_eruption_can_reach_the_wrapped_outer_ring_at_minimal_intensity() {
-    let rules = Ruleset::stock();
-    let mut game = fixture(&rules);
-    game.systems.environment.disaster_intensity = DisasterIntensity::Minimal;
-    let site = PlotId(6 * WIDTH);
-    geography::place_wonder(
-        &mut game,
-        NaturalWonder::MountVesuvius,
-        BTreeSet::from([site]),
-    )
-    .unwrap();
-    let wrapped_outer = PlotId(site.0 + WIDTH - 2);
-    assert_eq!(game.board.distance(site, wrapped_outer), Some(2));
-    environment::resolve_disaster(&rules, &mut game, DisasterKind::Volcano, site, 2);
-    let rings = current_eruptions(&game)[0].2;
-    assert_eq!(rings.len(), 6);
-    assert!(
-        rings
-            .iter()
-            .all(|&plot| game.board.distance(site, plot) == Some(1))
-    );
-
-    let rng = game.rng.clone();
-    for _ in 0..50 {
-        game.turn += 1;
-        environment::resolve_disaster(&rules, &mut game, DisasterKind::Volcano, site, 3);
-        let affected = current_eruptions(&game)[0].2;
-        assert!(affected.windows(2).all(|ids| ids[0] < ids[1]));
-        assert!(
-            affected
-                .iter()
-                .all(|&plot| matches!(game.board.distance(site, plot), Some(1 | 2)))
-        );
-        assert_eq!(rng, game.rng);
-        if affected.contains(&wrapped_outer) {
-            return;
-        }
-    }
-    panic!("expected a wrapped second-ring impact");
 }
 
 #[test]

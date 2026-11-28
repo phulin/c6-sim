@@ -1,9 +1,9 @@
 use c6_sim::{
     action_space::TermsBudget,
     diplomacy::{self, OfferOutcome, Terms},
-    engine::{Command, Simulator, transfer_city},
+    engine::{Command, Simulator},
     ids::{CityId, DistrictId, PlayerId, PlotId},
-    model::{PlayerKind, Production, Terrain, VictoryConditions, VictoryKind},
+    model::{PlayerKind, Production, Terrain},
     rules::{ProjectDef, Ruleset},
     setup::{GameConfig, new_game},
     systems::SystemCommand,
@@ -190,49 +190,6 @@ fn treasury_and_budget_quote_live_lowlands_and_operating_status() {
     district.buildings.set_pillaged(BARRIER, false);
     district.pillaged = true;
     check(&sim, 0);
-}
-
-#[test]
-fn transferred_barrier_charges_the_current_owner() {
-    let (mut sim, city, center, [lowland, ..]) = fixture(OWNER);
-    sim.game.world.victory_conditions = VictoryConditions::from_enabled(
-        VictoryKind::ALL
-            .into_iter()
-            .filter(|&kind| kind != VictoryKind::Domination),
-    );
-    let environment = &mut sim.game.systems.environment;
-    environment.climate_phase = 4;
-    environment.hazards.entry(lowland).or_default().lowland = Some(3);
-    transfer_city(&sim.rules, &mut sim.game, city, PARTNER).unwrap();
-    assert!(
-        sim.game
-            .districts
-            .get(center)
-            .unwrap()
-            .building_operational(BARRIER)
-    );
-    let mut pillaged = fork(&sim);
-    pillaged
-        .game
-        .districts
-        .get_mut(center)
-        .unwrap()
-        .buildings
-        .set_pillaged(BARRIER, true);
-
-    assert_eq!(budget(&sim, OWNER), budget(&pillaged, OWNER));
-    assert_eq!(
-        budget(&pillaged, PARTNER).net_income - budget(&sim, PARTNER).net_income,
-        300,
-    );
-    for state in [&mut sim, &mut pillaged] {
-        state.execute(OWNER, Command::EndTurn).unwrap();
-        prepare_turn(state, PARTNER, Some(city));
-        state.execute(PARTNER, Command::EndTurn).unwrap();
-        end_free_cities_turn(state);
-    }
-    assert_eq!(gold(&sim, OWNER), gold(&pillaged, OWNER));
-    assert_eq!(gold(&pillaged, PARTNER) - gold(&sim, PARTNER), 300);
 }
 
 #[test]

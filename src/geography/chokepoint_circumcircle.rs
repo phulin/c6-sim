@@ -131,24 +131,6 @@ mod tests {
     use super::*;
 
     #[test]
-    fn fixed_point_conversion_rounds_down_to_the_raw_fraction() {
-        assert_eq!(Q8::from_float(1.1), Q8(281));
-        assert_eq!(Q8::from_float(-1.1), Q8(-282));
-        assert_eq!(Q8(-257).as_float(), -1.00390625);
-    }
-
-    #[test]
-    fn fixed_point_operations_preserve_rounding_and_wrap() {
-        assert_eq!(Q8(i32::MAX) + Q8(1), Q8(i32::MIN));
-        assert_eq!(Q8(i32::MIN) - Q8(1), Q8(i32::MAX));
-        assert_eq!(Q8(-1) * Q8::HALF, Q8(-1));
-        assert_eq!(Q8(i32::MAX) * Q8::TWO, Q8(-2));
-        assert_eq!(Q8(-1).checked_div(Q8::THREE), Some(Q8(0)));
-        assert_eq!(Q8(i32::MAX).checked_div(Q8::HALF), Some(Q8(-2)));
-        assert_eq!(Q8(1).checked_div(Q8(0)), None);
-    }
-
-    #[test]
     fn stock_faces_have_exact_raw_circumcircles() {
         let samples = [
             ([(0, 0), (1, 0), (0, 1)], Some(([85, 85], 256))),

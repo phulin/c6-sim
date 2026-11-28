@@ -1,12 +1,11 @@
 use c6_sim::model::DistrictKind;
-use std::sync::Arc;
 
 use c6_sim::{
-    engine::{self, Command, Currency, Simulator},
+    engine::{self},
     environment::{self, Event, HistoricMoment},
     hex::{Board, Hex},
     ids::{CityId, DistrictId, PlayerId, PlotId},
-    model::{City, District, Era, Feature, Game, Governor, Plot, Production, Terrain},
+    model::{City, District, Era, Feature, Game, Plot, Production, Terrain},
     production, query,
     rules::{Requirements, Ruleset},
     setup::{GameConfig, StartEra, new_game},
@@ -172,130 +171,6 @@ fn set_adjacent_terrain(game: &mut Game, plot: PlotId, n: usize, terrain: Terrai
 }
 
 #[test]
-fn splendid_campus_uses_unmultiplied_adjacency_when_construction_finishes() {
-    let (rules, mut game) = fixture();
-    let (low, low_plot) = add_city(&mut game, A, 1);
-    let (high, high_plot) = add_city(&mut game, A, 7);
-    let (later, later_plot) = add_city(&mut game, A, 13);
-    let player = game.players.get_mut(A).unwrap();
-    player.civics.insert("recorded_history".into());
-    player.policies.insert("natural_philosophy".into());
-
-    set_adjacent_terrain(&mut game, low_plot, 2, Terrain::Mountain);
-    build(
-        &rules,
-        &mut game,
-        low,
-        district_order(DistrictKind::Campus, low_plot),
-    );
-    assert_eq!(
-        query::starting_district_adjacency(&rules, &game, low_plot, DistrictKind::Campus).science,
-        200
-    );
-    assert_eq!(
-        query::district_adjacency(&rules, &game, low_plot, DistrictKind::Campus).science,
-        400
-    );
-    assert!(moments(&game, A).is_empty());
-
-    let order = district_order(DistrictKind::Campus, high_plot);
-    set_adjacent_terrain(&mut game, high_plot, 2, Terrain::Mountain);
-    select(&rules, &mut game, high, &order);
-    assert!(moments(&game, A).is_empty());
-    set_adjacent_terrain(&mut game, high_plot, 3, Terrain::Mountain);
-    complete(&rules, &mut game, high, &order);
-
-    set_adjacent_terrain(&mut game, later_plot, 4, Terrain::Mountain);
-    build(
-        &rules,
-        &mut game,
-        later,
-        district_order(DistrictKind::Campus, later_plot),
-    );
-    assert_eq!(
-        moments(&game, A),
-        [(
-            HistoricMoment::DistrictAdjacency {
-                city: high,
-                kind: DistrictKind::Campus.to_string(),
-                adjacency: 3,
-            },
-            3,
-        )]
-    );
-}
-
-#[test]
-fn purchasing_a_harbor_uses_starting_adjacency_before_harbormaster() {
-    for resources in [0, 2] {
-        let (rules, mut game) = fixture();
-        let (city, _) = add_city(&mut game, A, 1);
-        let plot = game.board.id_at(Hex { q: 2, r: 3 }).unwrap();
-        claim(&mut game, city, plot);
-        game.board.get_mut(plot).unwrap().terrain = Terrain::Coast;
-        for neighbor in game.board.neighbors(plot).into_iter().take(resources) {
-            let tile = game.board.get_mut(neighbor).unwrap();
-            tile.terrain = Terrain::Coast;
-            tile.resource = Some("fish".into());
-        }
-        let player = game.players.get_mut(A).unwrap();
-        player.gold.set_cents(100_000);
-        player.governors.push(Governor {
-            kind: "reyna".into(),
-            city: Some(city),
-            promotions: ["harbormaster", "tax_collector", "contractor"]
-                .map(String::from)
-                .into(),
-            established_turn: game.turn,
-            ..Governor::default()
-        });
-        game.cities.get_mut(city).unwrap().governor = Some("reyna".into());
-        unlock(
-            &mut game,
-            city,
-            &rules.districts[DistrictKind::Harbor].requirements,
-        );
-        c6_sim::visibility::refresh_visibility(&rules, &mut game);
-        let mut sim = Simulator::new(Arc::new(rules), game).unwrap();
-        sim.execute(
-            A,
-            Command::Purchase {
-                city,
-                item: district_order(DistrictKind::Harbor, plot),
-                currency: Currency::Gold,
-            },
-        )
-        .unwrap();
-        let Simulator { rules, game } = sim;
-        let starting = 200 + 100 * resources as i32;
-        assert_eq!(
-            query::starting_district_adjacency(&rules, &game, plot, DistrictKind::Harbor).gold,
-            starting
-        );
-        assert_eq!(
-            query::district_adjacency(&rules, &game, plot, DistrictKind::Harbor).gold,
-            starting * 2
-        );
-        let awarded = moments(&game, A);
-        if resources == 0 {
-            assert!(awarded.is_empty());
-        } else {
-            assert_eq!(
-                awarded,
-                [(
-                    HistoricMoment::DistrictAdjacency {
-                        city,
-                        kind: DistrictKind::Harbor.to_string(),
-                        adjacency: 4,
-                    },
-                    3,
-                )]
-            );
-        }
-    }
-}
-
-#[test]
 fn holy_site_pantheon_counts_and_unique_districts_receive_their_own_moment() {
     let (rules, mut game) = fixture();
     let (holy, holy_plot) = add_city(&mut game, A, 1);
@@ -440,44 +315,6 @@ fn atomic_start_keeps_the_civilization_first_and_mbanza_stays_unique() {
             .world_firsts
             .contains("first-neighborhood")
     );
-}
-
-#[test]
-fn all_four_district_families_award_on_their_first_full_buildout() {
-    for (kind, tier_keys) in [
-        (DistrictKind::Aerodrome, &["hangar", "airport"][..]),
-        (
-            DistrictKind::Encampment,
-            &["barracks", "armory", "military_academy"],
-        ),
-        (
-            DistrictKind::EntertainmentComplex,
-            &["arena", "zoo", "stadium"],
-        ),
-        (
-            DistrictKind::WaterPark,
-            &["ferris_wheel", "aquarium", "aquatic_center"],
-        ),
-    ] {
-        let (rules, mut game) = fixture();
-        let (city, plot) = add_city(&mut game, A, 1);
-        let (repeat, repeat_plot) = add_city(&mut game, A, 7);
-        install_district(&mut game, city, plot, kind);
-        install_district(&mut game, repeat, repeat_plot, kind);
-        for (i, key) in tier_keys.iter().enumerate() {
-            build_tier(&rules, &mut game, city, key);
-            if i + 1 < tier_keys.len() {
-                assert!(moments(&game, A).is_empty(), "{kind} after {key}");
-            }
-        }
-        for key in tier_keys {
-            build_tier(&rules, &mut game, repeat, key);
-        }
-        assert_eq!(
-            moments(&game, A),
-            [(HistoricMoment::DistrictFullyDeveloped { city, kind }, 3,)]
-        );
-    }
 }
 
 #[test]

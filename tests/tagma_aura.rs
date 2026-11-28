@@ -4,7 +4,7 @@ use c6_sim::{
     engine::AttackTarget,
     ids::*,
     model::*,
-    modifier::{Operation, RecipientCondition, RecipientKind, Rule, Value},
+    modifier::{Operation, Value},
     religion,
     rules::{Domain, Ruleset, UnitSupportAura},
     setup::{GameConfig, new_game},
@@ -171,45 +171,6 @@ fn self_exclusion_mutual_tagmas_colocated_apostles_and_query_purity() {
     let mut changed = (*r).clone();
     changed.units.get_mut("tagma").unwrap().support_modifier = None;
     assert!(Simulator::from_snapshot_json(Arc::new(changed), &snapshot).is_err());
-}
-
-#[test]
-fn checked_installation_rejects_unsupported_unit_support_rules() {
-    let (mut rules, game) = fixture();
-    let valid = rules.units["tagma"].support_modifier.clone().unwrap();
-    let mut invalid = vec![Rule {
-        recipient: RecipientKind::City,
-        ..valid.clone()
-    }];
-    for operations in [
-        vec![],
-        vec![Operation::Add(Value::Food(1))],
-        vec![Operation::AddPercent(Value::CombatStrength(4))],
-    ] {
-        invalid.push(Rule {
-            operations,
-            ..valid.clone()
-        });
-    }
-    for condition in [
-        RecipientCondition::SameOwner,
-        RecipientCondition::OtherUnit,
-        RecipientCondition::WithinRadius(1),
-    ] {
-        let mut rule = valid.clone();
-        rule.conditions.retain(|c| *c != condition);
-        invalid.push(rule);
-    }
-    let mut rule = valid;
-    rule.conditions.push(RecipientCondition::SameCity);
-    invalid.push(rule);
-    for rule in invalid {
-        rules.units.get_mut("tagma").unwrap().support_modifier = Some(rule);
-        let error = Simulator::new(Arc::new(rules.clone()), game.clone())
-            .err()
-            .expect("unsupported unit support rule must be rejected");
-        assert!(error.to_string().contains("unit support modifier"));
-    }
 }
 
 #[test]

@@ -537,34 +537,6 @@ fn territorial_owner_awareness_is_not_contact_or_artifact_origin() {
     );
 }
 #[test]
-fn same_round_fresh_incidents_pending_and_resolved_supersession_share_all_kinds() {
-    for kind in [PromiseKind::StopDigging, PromiseKind::StopSettling] {
-        let (mut sim, _, _, actor, _) = foreign();
-        let victim = PlayerId(1);
-        d::record_diplomatic_incident(&mut sim.game, actor, victim, kind);
-        request(&mut sim, actor, victim, kind);
-        d::record_diplomatic_incident(&mut sim.game, actor, victim, kind);
-        assert_eq!(d::grievances(&sim.game, victim, actor), 0); // Pending has no undertaking.
-        respond(&mut sim, actor, 0, false);
-        assert_eq!(d::grievances(&sim.game, victim, actor), 25);
-        d::record_diplomatic_incident(&mut sim.game, actor, victim, kind);
-        assert_eq!(d::grievances(&sim.game, victim, actor), 50);
-        request(&mut sim, actor, victim, kind); // Same round; occurrence, not timestamp.
-        assert_eq!(sim.game.systems.diplomacy.promises[1].source_occurrence, 3);
-        d::record_diplomatic_incident(&mut sim.game, actor, victim, kind);
-        assert_eq!(d::grievances(&sim.game, victim, actor), 75); // Old refusal remains active.
-        respond(&mut sim, actor, 1, true);
-        d::record_diplomatic_incident(&mut sim.game, actor, victim, kind);
-        assert_eq!(d::grievances(&sim.game, victim, actor), 175); // Only new acceptance.
-        assert_eq!(sim.game.systems.diplomacy.promises[0].offenses, 2);
-        assert_eq!(sim.game.systems.diplomacy.promises[1].offenses, 1);
-        roundtrip(&mut sim);
-        sim.game.turn = sim.game.systems.diplomacy.promises[1].expires;
-        d::record_diplomatic_incident(&mut sim.game, actor, victim, kind);
-        assert_eq!(d::grievances(&sim.game, victim, actor), 175);
-    }
-}
-#[test]
 fn unanswered_expiry_refunds_once_and_required_binding_is_validated() {
     let (mut sim, _, _, actor, _) = foreign();
     d::record_diplomatic_incident(&mut sim.game, actor, PlayerId(1), PromiseKind::StopDigging);

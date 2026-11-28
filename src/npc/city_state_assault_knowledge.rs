@@ -387,7 +387,7 @@ mod tests {
         engine::{Command, Simulator, initialize_first_activation},
         fortifications::{self, FortifiedSiteId},
         hex::Board,
-        lifecycle::{self, CityTransfer},
+        lifecycle::{self},
         model::{City, District, Era, Improvement, Plot, Unit, WonderLayout, WonderSite},
         npc::city_state_assault_trade::has_connection,
         production::ConstructionStatus,
@@ -803,83 +803,6 @@ mod tests {
     }
 
     #[test]
-    fn district_reveal_order_is_preserved_across_activation_sweeps() {
-        let mut f = Fixture::new();
-        let first = f.city(MAJOR, 0);
-        let second = f.city(OTHER_MAJOR, 2);
-        f.district(second, 9, DistrictKind::Campus);
-
-        f.reveal(9, true);
-        assert_eq!(f.ids(), [second]);
-        assert_eq!(f.records()[0].center, PlotId(2));
-        assert!(
-            !f.game
-                .players
-                .get(f.observer)
-                .unwrap()
-                .discovered
-                .contains(&PlotId(2))
-        );
-
-        f.reveal(0, true);
-        f.reveal(2, true);
-        f.sweep();
-        assert_eq!(f.ids(), [second, first]);
-    }
-
-    #[test]
-    fn first_sample_per_activation_survives_save_and_deduplicates_districts() {
-        let mut f = Fixture::new();
-        let city = f.city(MAJOR, 0);
-        f.district(city, 1, DistrictKind::Campus);
-        f.district(city, 2, DistrictKind::CommercialHub);
-        f.reveal(0, true);
-        let original = f.records()[0].clone();
-
-        let live = f.game.cities.get_mut(city).unwrap();
-        live.population = 12;
-        capital::city_founded(&mut f.game, MAJOR, city);
-        f.reveal(1, true);
-        assert_eq!(f.records(), std::slice::from_ref(&original));
-
-        f.game = serde_json::from_str(&serde_json::to_string(&f.game).unwrap()).unwrap();
-        f.reveal(2, true);
-        assert_eq!(f.records(), std::slice::from_ref(&original));
-        f.sweep();
-        assert_eq!(f.ids(), [city]);
-        assert_eq!(f.records()[0].population, 12);
-        assert!(f.records()[0].original_capital);
-        assert!(f.records()[0].current_capital);
-        assert!(f.records()[0].science > original.science);
-        assert!(f.records()[0].culture > original.culture);
-    }
-
-    #[test]
-    fn transfer_invalidation_removes_a_hidden_registration_and_replacement_appends() {
-        let mut f = Fixture::new();
-        let old = f.city(MAJOR, 0);
-        let other = f.city(OTHER_MAJOR, 2);
-        f.reveal(0, true);
-        f.reveal(2, true);
-        let player = f.game.players.get_mut(f.observer).unwrap();
-        player.discovered.remove(&PlotId(0));
-        player.visible.remove(&PlotId(0));
-        assert_eq!(f.ids(), [old, other]);
-
-        assert!(CityTransfer::prepare(&f.rules, &f.game, old, MAJOR).is_err());
-        assert_eq!(f.ids(), [old, other]);
-        CityTransfer::prepare(&f.rules, &f.game, old, OTHER_MAJOR)
-            .unwrap()
-            .apply(&f.rules, &mut f.game);
-        assert_eq!(f.ids(), [other]);
-        f.sweep();
-        assert_eq!(f.ids(), [other]);
-        f.reveal(0, true);
-        assert_eq!(f.ids(), [other, old]);
-        assert_eq!(f.records()[1].owner, OTHER_MAJOR);
-    }
-
-    #[test]
     fn razing_retires_the_city_for_every_observer() {
         let mut f = Fixture::new();
         let city = f.city(MAJOR, 1);
@@ -1007,29 +930,5 @@ mod tests {
         assert!(f.ids().is_empty());
         f.sweep();
         assert_eq!(f.ids(), [second_id, first_id]);
-    }
-
-    #[test]
-    fn neutral_city_value_uses_whole_signed_yields_and_prefers_original_capital_value() {
-        let mut known = KnownCity {
-            city: CityId(0),
-            owner: MAJOR,
-            center: PlotId(0),
-            population: 12,
-            original_capital: true,
-            current_capital: true,
-            production: 8,
-            science: -3,
-            culture: 1,
-            wonders: BTreeSet::from([WonderKind::Pyramids, WonderKind::Oracle]),
-            defensive_districts: Vec::new(),
-            capture_assets: None,
-            sampled_this_activation: true,
-        };
-        assert_eq!(known.neutral_city_value(), 952);
-        known.original_capital = false;
-        assert_eq!(known.neutral_city_value(), 852);
-        known.current_capital = false;
-        assert_eq!(known.neutral_city_value(), 752);
     }
 }

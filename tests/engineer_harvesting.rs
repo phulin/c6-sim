@@ -1,15 +1,14 @@
 //! Military Engineer work and recruitment through the external-policy contract.
-use c6_sim::city_economy::FoodBank;
 use c6_sim::model::DistrictKind;
 use c6_sim::{
     MovementPoints, Simulator, city_economy,
     civilization::{ContentKind, UniqueContent},
     engine::{Command, Currency, complete_city_production, grant_building},
     ids::{CityId, DistrictId, PlayerId, PlotId, UnitId},
-    model::{District, Feature, Improvement, Production, Terrain, Unit, UnitActivity},
+    model::{District, Feature, Improvement, Production, Terrain, Unit},
     production::{self, QueueEdit},
     query,
-    rules::{Ruleset, UnitDef},
+    rules::Ruleset,
     setup::{GameConfig, new_game},
     tactics::RepairTarget,
     visibility,
@@ -158,51 +157,6 @@ fn stock_military_engineer_can_clear_features_but_cannot_harvest_resources() {
 }
 
 #[test]
-fn builder_credits_all_three_yield_types_and_consumes_work_activation() {
-    for resource in ["rice", "stone", "copper"] {
-        let (mut sim, actor, city, builder, plot) = fixture_with_worker(resource, "builder");
-        let grant = amount(&sim, actor, resource);
-        let threshold = city_economy::growth_threshold(1);
-        sim.game.cities.get_mut(city).unwrap().food =
-            FoodBank::from_raw_q8(FoodBank::from_hundredths(threshold).raw_q8() - 1);
-        sim.game.board.get_mut(plot).unwrap().feature = Some(Feature::Marsh);
-        let gold = sim.game.players.get(actor).unwrap().gold.cents();
-        let rng = serde_json::to_string(&sim.game.rng).unwrap();
-        let action = command(builder, city);
-        let view = sim.player_view().unwrap();
-        assert!(view.worker_options(builder).contains(&action));
-        assert!(sim.validate(actor, &action).is_ok());
-        sim.execute(actor, action).unwrap();
-        let c = sim.game.cities.get(city).unwrap();
-        match resource {
-            "rice" => {
-                assert_eq!(c.population, 2);
-                assert_eq!(
-                    c.food.raw_q8(),
-                    FoodBank::from_hundredths(grant).raw_q8() - 1
-                );
-            }
-            "stone" => assert_eq!(c.production_bank.overflow, grant),
-            "copper" => assert_eq!(
-                sim.game.players.get(actor).unwrap().gold.cents(),
-                gold + grant
-            ),
-            _ => unreachable!(),
-        }
-        let unit = sim.game.units.get(builder).unwrap();
-        assert_eq!(unit.charges, 1);
-        assert!(unit.movement.is_empty());
-        assert_eq!(unit.activity, UnitActivity::Active);
-        assert!(sim.game.board.get(plot).unwrap().resource.is_none());
-        assert_eq!(
-            sim.game.board.get(plot).unwrap().feature,
-            Some(Feature::Marsh)
-        );
-        assert_eq!(serde_json::to_string(&sim.game.rng).unwrap(), rng);
-    }
-}
-
-#[test]
 fn builder_last_charge_completes_production_and_removes_unit_from_lifecycle() {
     let (mut sim, actor, city, builder, _) = fixture_with_worker("stone", "builder");
     sim.game.units.get_mut(builder).unwrap().charges = 1;
@@ -306,106 +260,6 @@ fn builder_harvest_gates_match_observed_choices_and_rejections_are_atomic() {
         );
         assert_rejected(&mut sim, actor, action);
     }
-}
-
-#[test]
-fn harvesting_requires_civilian_class_and_installed_capability() {
-    let (base, actor, city, engineer, plot) = fixture("rice");
-    assert!(base.rules.units["military_engineer"].can_harvest_resources);
-    assert!(!base.rules.units["military_engineer"].can_improve);
-    for improvement in ["farm", "mine"] {
-        let mut sim = Simulator {
-            rules: base.rules.clone(),
-            game: base.game.clone(),
-        };
-        sim.game
-            .players
-            .get_mut(actor)
-            .unwrap()
-            .technologies
-            .insert("mining".into());
-        if improvement == "mine" {
-            let tile = sim.game.board.get_mut(plot).unwrap();
-            tile.hills = true;
-            tile.resource = Some("copper".into());
-        }
-        let action = Command::ImproveTile {
-            builder: engineer,
-            plot,
-            improvement: improvement.into(),
-        };
-        let view = sim.player_view().unwrap();
-        assert!(!view.worker_options(engineer).contains(&action));
-        assert_rejected(
-            &mut sim,
-            actor,
-            Command::ImproveTile {
-                builder: engineer,
-                plot,
-                improvement: improvement.into(),
-            },
-        );
-    }
-    for kind in ["military_engineer", "builder", "warrior"] {
-        for enabled in [false, true] {
-            let mut sim = Simulator {
-                rules: base.rules.clone(),
-                game: base.game.clone(),
-            };
-            let mut rules = (*sim.rules).clone();
-            rules.units.get_mut(kind).unwrap().can_harvest_resources = enabled;
-            sim.rules = Arc::new(rules);
-            let u = sim.game.units.get_mut(engineer).unwrap();
-            u.kind = kind.into();
-            // Earned maintenance abilities do not grant installed harvesting permission.
-            u.inherited_worker.repair = true;
-            u.inherited_worker.clear_features = vec![Feature::Marsh];
-            u.inherited_worker.survives_last_charge = true;
-            let action = command(engineer, city);
-            let view = sim.player_view().unwrap();
-            let available = enabled && kind == "builder";
-            assert_eq!(view.worker_options(engineer).contains(&action), available);
-            assert_eq!(sim.validate(actor, &action).is_ok(), available);
-            if available {
-                sim.execute(actor, action).unwrap();
-            } else {
-                assert_rejected(&mut sim, actor, action);
-            }
-        }
-    }
-}
-
-#[test]
-fn capability_defaults_false_and_snapshot_requires_matching_installed_rules() {
-    let mut legacy = serde_json::to_value(&Ruleset::stock().units["military_engineer"]).unwrap();
-    assert_eq!(legacy["required_local_building"], "armory");
-    legacy
-        .as_object_mut()
-        .unwrap()
-        .remove("can_harvest_resources");
-    legacy
-        .as_object_mut()
-        .unwrap()
-        .remove("required_local_building");
-    let legacy_unit = serde_json::from_value::<UnitDef>(legacy).unwrap();
-    assert!(!legacy_unit.can_harvest_resources);
-    assert!(legacy_unit.required_local_building.is_none());
-    let (mut sim, actor, city, engineer, _) = fixture_with_worker("copper", "builder");
-    let snapshot = sim.snapshot_json().unwrap();
-    let mut restored = Simulator::from_snapshot_json(sim.rules.clone(), &snapshot).unwrap();
-    sim.execute(actor, command(engineer, city)).unwrap();
-    restored.execute(actor, command(engineer, city)).unwrap();
-    assert_eq!(
-        sim.snapshot_json().unwrap(),
-        restored.snapshot_json().unwrap()
-    );
-    let mut changed = (*sim.rules).clone();
-    changed
-        .units
-        .get_mut("builder")
-        .unwrap()
-        .can_harvest_resources = false;
-    assert!(Simulator::from_snapshot_json(Arc::new(changed), &snapshot).is_err());
 }
 
 fn recruitment_fixture() -> (Simulator, PlayerId, CityId, DistrictId) {

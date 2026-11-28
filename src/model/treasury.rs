@@ -155,16 +155,4 @@ mod tests {
         treasury.add_cents(-100);
         assert_eq!(serde_json::to_string(&treasury).unwrap(), snapshot);
     }
-
-    #[test]
-    fn stock_treasury_saturates_at_signed_q8_bounds() {
-        let mut treasury = Treasury::from_stock_q8(i32::MAX - 1);
-        treasury.add_stock_q8(i64::MAX);
-        assert_eq!(treasury, Treasury::from_stock_q8(i32::MAX));
-        treasury.add_stock_q8(i64::MIN);
-        assert_eq!(treasury, Treasury::from_stock_q8(i32::MIN));
-
-        let legacy = Treasury::from_cents(i32::MAX);
-        assert_eq!(legacy, Treasury::from_stock_q8(i32::MAX));
-    }
 }

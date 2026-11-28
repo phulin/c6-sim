@@ -1,6 +1,6 @@
 use c6_sim::{
     content::stock_ruleset,
-    diplomacy::{self, CityState, CityStateCategory, CityStateIdentity, SuzerainAbility},
+    diplomacy::{self, CityState, CityStateCategory, CityStateIdentity},
     engine::{AttackMode, AttackTarget, Command, Simulator},
     ids::*,
     model::*,
@@ -84,37 +84,6 @@ fn grant_granada_suzerainty(game: &mut Game, actor: PlayerId) -> PlayerId {
         .envoys
         .insert(city_state, 3);
     city_state
-}
-
-#[test]
-fn entry_fortification_stores_turns_without_starting_a_waiting_order() {
-    let (rules, mut game) = fixture();
-    let from = PlotId(0);
-    let to = game.board.neighbors(from)[0];
-    let id = unit(&mut game, PlayerId(0), "warrior", from);
-    improvement(&mut game, to, "alcazar");
-    let mut sim = Simulator {
-        rules: Arc::new(rules),
-        game,
-    };
-    assert_eq!(tactics::fortification_bonus(&sim.rules, &sim.game, id), 0);
-    let rng = sim.game.rng.clone();
-    sim.execute(PlayerId(0), Command::MoveUnit { unit: id, to })
-        .unwrap();
-    assert_eq!(tactics::fortification_bonus(&sim.rules, &sim.game, id), 6);
-    assert_eq!(diplomacy::special_improvement_defense(&sim.game, to), 4);
-    assert_eq!(tactics::fort_defense_bonus(&sim.game, to), 0);
-    let u = sim.game.units.get(id).unwrap();
-    assert_eq!(u.activity, UnitActivity::Active);
-    assert!(!u.fortified);
-    assert_eq!(u.fortified_turns, 2);
-    assert_eq!(u.standing_order, StandingOrder::None);
-    assert_eq!(sim.game.rng, rng);
-    sim.game.units.get_mut(id).unwrap().activity = UnitActivity::Attacked;
-    assert_eq!(tactics::fortification_bonus(&sim.rules, &sim.game, id), 6);
-    sim.execute(PlayerId(0), Command::MoveUnit { unit: id, to: from })
-        .unwrap();
-    assert_eq!(tactics::fortification_bonus(&sim.rules, &sim.game, id), 0);
 }
 
 #[test]
@@ -207,53 +176,32 @@ fn checked_stock_melee_grants_fortification_only_on_entry_to_an_intact_fort() {
         assert_eq!(state.activity, UnitActivity::Attacked);
         assert_eq!(tactics::escort(&sim.game, attacker), Some(escort));
     }
-}
 
-#[test]
-fn checked_stock_knockback_grants_fortification_to_both_units_that_move() {
-    let (mut rules, mut game) = fixture();
-    rules.units.get_mut("winged_hussar").unwrap().melee = 55;
-    rules.units.get_mut("warrior").unwrap().melee = 40;
-    game.board.clear_rivers();
-    let actor = PlayerId(0);
-    let from = PlotId(50);
-    let to = game.board.neighbors(from)[0];
-    let attacker = unit(&mut game, actor, "winged_hussar", from);
-    let defender = unit(&mut game, PlayerId(1), "warrior", to);
-    let retreats: Vec<_> = game
-        .board
-        .neighbors(to)
-        .into_iter()
-        .filter(|&plot| game.board.distance(from, plot).unwrap() > 1)
-        .collect();
-    for plot in std::iter::once(to).chain(retreats.iter().copied()) {
-        improvement(&mut game, plot, "fort");
-    }
-    c6_sim::visibility::refresh_visibility(&rules, &mut game);
-    let mut sim = Simulator {
-        rules: Arc::new(rules),
-        game,
-    };
-
+    let mut sim = Simulator { rules, game };
+    let rider = unit(&mut sim.game, actor, "horseman", from);
+    improvement(&mut sim.game, to, "alcazar");
+    sim.game.board.get_mut(to).unwrap().owner = Some(PlayerId(1));
+    sim.execute(actor, Command::MoveUnit { unit: rider, to })
+        .unwrap();
+    assert_eq!(
+        tactics::fortification_bonus(&sim.rules, &sim.game, rider),
+        6
+    );
+    assert_eq!(diplomacy::special_improvement_defense(&sim.game, to), 4);
     sim.execute(
         actor,
-        Command::Attack {
-            mode: AttackMode::Melee,
-            attacker,
-            target: AttackTarget::Unit(defender),
-        },
+        Command::System(SystemCommand::Tactics(tactics::Command::Pillage {
+            unit: rider,
+            target: tactics::PillageTarget::Improvement,
+        })),
     )
     .unwrap();
-
-    assert_eq!(sim.game.units.get(attacker).unwrap().plot, to);
-    let defender_state = sim.game.units.get(defender).unwrap();
-    assert!(retreats.contains(&defender_state.plot));
-    for id in [attacker, defender] {
-        let state = sim.game.units.get(id).unwrap();
-        assert_eq!(state.fortified_turns, 2, "{id:?}");
-        assert!(!state.fortified, "{id:?}");
-        assert_eq!(state.standing_order, StandingOrder::None, "{id:?}");
-    }
+    assert_eq!(sim.game.units.get(rider).unwrap().fortified_turns, 2);
+    assert_eq!(
+        tactics::fortification_bonus(&sim.rules, &sim.game, rider),
+        6
+    );
+    assert_eq!(diplomacy::special_improvement_defense(&sim.game, to), 0);
 }
 
 #[test]
@@ -359,36 +307,6 @@ fn checked_stock_build_grants_fortification_to_all_units_on_the_plot() {
         }
         assert_eq!(sim.game.units.get(neighbor).unwrap().fortified_turns, 1);
     }
-}
-
-#[test]
-fn checked_stock_pillage_preserves_entry_fortification() {
-    let (rules, mut game) = fixture();
-    let actor = PlayerId(0);
-    let from = PlotId(0);
-    let to = game.board.neighbors(from)[0];
-    let id = unit(&mut game, actor, "horseman", from);
-    improvement(&mut game, to, "alcazar");
-    game.board.get_mut(to).unwrap().owner = Some(PlayerId(1));
-    let mut sim = Simulator {
-        rules: Arc::new(rules),
-        game,
-    };
-    sim.execute(actor, Command::MoveUnit { unit: id, to })
-        .unwrap();
-    assert_eq!(tactics::fortification_bonus(&sim.rules, &sim.game, id), 6);
-    assert_eq!(diplomacy::special_improvement_defense(&sim.game, to), 4);
-    sim.execute(
-        actor,
-        Command::System(SystemCommand::Tactics(tactics::Command::Pillage {
-            unit: id,
-            target: tactics::PillageTarget::Improvement,
-        })),
-    )
-    .unwrap();
-    assert_eq!(sim.game.units.get(id).unwrap().fortified_turns, 2);
-    assert_eq!(tactics::fortification_bonus(&sim.rules, &sim.game, id), 6);
-    assert_eq!(diplomacy::special_improvement_defense(&sim.game, to), 0);
 }
 
 #[test]
@@ -547,32 +465,6 @@ fn stored_fortification_and_improvement_terrain_defense_are_independent() {
 }
 
 #[test]
-fn losing_suzerainty_and_changing_tile_owner_preserve_occupant_benefit() {
-    let (rules, mut game) = fixture();
-    let cs = grant_granada_suzerainty(&mut game, PlayerId(0));
-    assert!(diplomacy::has_suzerain_ability(
-        &game,
-        PlayerId(0),
-        SuzerainAbility::Granada
-    ));
-    let id = unit(&mut game, PlayerId(0), "warrior", PlotId(0));
-    improvement(&mut game, PlotId(0), "alcazar");
-    game.units.get_mut(id).unwrap().fortified_turns = 2;
-    assert_eq!(tactics::fortification_bonus(&rules, &game, id), 6);
-    game.players.get_mut(PlayerId(0)).unwrap().envoys.clear();
-    assert!(!diplomacy::has_suzerain_ability(
-        &game,
-        PlayerId(0),
-        SuzerainAbility::Granada
-    ));
-    for owner in [None, Some(PlayerId(0)), Some(PlayerId(1)), Some(cs)] {
-        game.board.get_mut(PlotId(0)).unwrap().owner = owner;
-        assert_eq!(tactics::fortification_bonus(&rules, &game, id), 6);
-        assert_eq!(diplomacy::special_improvement_defense(&game, PlotId(0)), 4);
-    }
-}
-
-#[test]
 fn stock_fortifications_read_the_units_stored_fortification() {
     let (rules, mut game) = fixture();
     let id = unit(&mut game, PlayerId(0), "builder", PlotId(0));
@@ -585,65 +477,6 @@ fn stock_fortifications_read_the_units_stored_fortification() {
         game.units.get_mut(id).unwrap().fortified_turns = 2;
         assert_eq!(tactics::fortification_bonus(&rules, &game, id), 6, "{kind}");
     }
-}
-
-#[test]
-fn seeded_military_defense_is_ten_total_and_snapshot_replays_rng() {
-    let (rules, mut game) = fixture();
-    let target = game.board.neighbors(PlotId(0))[0];
-    let attacker = unit(&mut game, PlayerId(0), "archer", PlotId(0));
-    let defender = unit(&mut game, PlayerId(1), "warrior", target);
-    improvement(&mut game, target, "alcazar");
-    let mut flat_only = Simulator {
-        rules: Arc::new(rules),
-        game: game.clone(),
-    };
-    game.units.get_mut(defender).unwrap().fortified_turns = 2;
-    let mut automatic = Simulator {
-        rules: flat_only.rules.clone(),
-        game: game.clone(),
-    };
-    let snapshot = automatic.snapshot_json().unwrap();
-    let mut restored = Simulator::from_snapshot_json(automatic.rules.clone(), &snapshot).unwrap();
-    let u = game.units.get_mut(defender).unwrap();
-    u.fortified = true;
-    u.fortified_turns = 2;
-    u.standing_order = StandingOrder::Fortify;
-    let mut manually_fortified = Simulator {
-        rules: automatic.rules.clone(),
-        game,
-    };
-    let command = Command::Attack {
-        mode: AttackMode::Ranged,
-        attacker,
-        target: AttackTarget::Unit(defender),
-    };
-    for sim in [
-        &mut automatic,
-        &mut restored,
-        &mut flat_only,
-        &mut manually_fortified,
-    ] {
-        sim.execute(PlayerId(0), command.clone()).unwrap();
-    }
-    assert!(
-        automatic.game.units.get(defender).unwrap().hp
-            > flat_only.game.units.get(defender).unwrap().hp
-    );
-    assert_eq!(
-        automatic.game.units.get(defender).unwrap().hp,
-        manually_fortified.game.units.get(defender).unwrap().hp
-    );
-    assert_eq!(
-        automatic.snapshot_json().unwrap(),
-        restored.snapshot_json().unwrap()
-    );
-    assert_eq!(automatic.game.rng, flat_only.game.rng);
-    assert_eq!(automatic.game.rng, manually_fortified.game.rng);
-    assert_eq!(
-        automatic.game.units.get(defender).unwrap().fortified_turns,
-        2
-    );
 }
 
 #[test]

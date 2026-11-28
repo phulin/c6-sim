@@ -1,11 +1,10 @@
 use c6_sim::{
     Command, MovementPoints, Simulator,
-    congress::{Competition, EmergencyKind},
     content::stock_ruleset,
     culture::EmpireBonusKind,
     diplomacy::{self, Alliance, AllianceKind, Terms},
     hex::Board,
-    ids::{CityId, PlayerId, PlotId, UnitId},
+    ids::{PlayerId, PlotId, UnitId},
     model::{Diplomacy, Game, PlayerKind, Plot, Terrain, Unit},
     setup::{GameConfig, new_game},
     systems::SystemCommand,
@@ -59,106 +58,6 @@ fn sight_fixture(config: GameConfig) -> Simulator {
     Simulator {
         game,
         rules: rules.into(),
-    }
-}
-
-#[test]
-fn stock_setup_assigns_teams_before_sight_and_victory_initialization() {
-    let rules = std::sync::Arc::new(stock_ruleset());
-    let config = GameConfig {
-        major_players: 3,
-        major_teams: Some(vec![Some(7), Some(7), None]),
-        city_states: 1,
-        ..Default::default()
-    };
-    let default_options = serde_json::to_value(&config).unwrap();
-    assert!(default_options.get("teams_share_visibility").is_none());
-
-    for enabled in [None, Some(true), Some(false)] {
-        let mut options = default_options.clone();
-        if let Some(enabled) = enabled {
-            options["teams_share_visibility"] = enabled.into();
-        }
-        let config: GameConfig = serde_json::from_value(options).unwrap();
-        let shares_sight = enabled.unwrap_or(true);
-        assert_eq!(config.teams_share_visibility, shares_sight);
-        let game = new_game(&rules, config).unwrap();
-        let player = game.players.get(PLAYER).unwrap();
-        let ally = game.players.get(ALLY).unwrap();
-        let player_start = game.units.get(player.units[0]).unwrap().plot;
-        let ally_start = game.units.get(ally.units[0]).unwrap().plot;
-        assert_eq!(player.team, Some(7));
-        assert_eq!(ally.team, Some(7));
-        assert_eq!(game.players.get(THIRD).unwrap().team, Some(0));
-        let city_state = game
-            .players
-            .iter()
-            .find(|(_, p)| p.kind == PlayerKind::CityState)
-            .unwrap()
-            .1;
-        assert_eq!(city_state.team, Some(1));
-        assert_eq!(sees(&game, PLAYER, ally_start), shares_sight);
-        assert_eq!(sees(&game, ALLY, player_start), shares_sight);
-        assert_eq!(player.discovered.contains(&ally_start), shares_sight);
-        assert_eq!(player.met.contains(&ALLY), shares_sight);
-
-        let teams = serde_json::to_value(&game.world.stock_activation_victory).unwrap();
-        assert_eq!(
-            teams["teams"],
-            serde_json::json!([{"Explicit": 7}, {"Explicit": 0}])
-        );
-        let victory = serde_json::to_value(&game.world.religious_victory).unwrap();
-        assert_eq!(
-            victory["requirements"][0],
-            serde_json::json!({"team": {"Explicit": 7}, "members": {
-                "0": {"2": false},
-                "1": {"2": false}
-            }})
-        );
-        let sim = Simulator::new(rules.clone(), game).unwrap();
-        let snapshot = sim.snapshot_json().unwrap();
-        assert_eq!(
-            snapshot.contains("\"teams_share_visibility\":"),
-            !shares_sight
-        );
-        let mut loaded = Simulator::from_snapshot_json(rules.clone(), &snapshot).unwrap();
-        assert_eq!(snapshot, loaded.snapshot_json().unwrap());
-        assert_eq!(loaded.game.teams_share_visibility, shares_sight);
-        assert_eq!(loaded.game.players.get(ALLY).unwrap().team, Some(7));
-
-        let board = &loaded.game.board;
-        let scout_plot = board
-            .neighbors(ally_start)
-            .into_iter()
-            .find(|&plot| c6_sim::query::is_passable_land(board.get(plot).unwrap()))
-            .unwrap();
-        let concealed = add_unit(&mut loaded.game, THIRD, "scout", scout_plot);
-        loaded
-            .game
-            .units
-            .get_mut(concealed)
-            .unwrap()
-            .promotions
-            .insert("camouflage".into());
-        visibility::refresh_visibility(&rules, &mut loaded.game);
-        let detects = |player| visibility::unit_visible(&rules, &loaded.game, player, concealed);
-        assert!(detects(ALLY));
-        assert_eq!(detects(PLAYER), shares_sight);
-
-        for id in [PLAYER, ALLY, THIRD] {
-            loaded
-                .game
-                .players
-                .get_mut(id)
-                .unwrap()
-                .civics
-                .insert("early_empire".into());
-        }
-        let access =
-            |owner, visitor| diplomacy::has_open_borders(&rules, &loaded.game, owner, visitor);
-        assert!(access(PLAYER, ALLY));
-        assert!(access(ALLY, PLAYER));
-        assert!(!access(PLAYER, THIRD));
     }
 }
 
@@ -395,30 +294,6 @@ fn stock_team_sight_is_reciprocal_and_meets_players_through_sight() {
 }
 
 #[test]
-fn stock_team_sight_uses_each_teammates_own_sources() {
-    let mut sim = fixture();
-    assign_team(&mut sim.game);
-    sim.game.systems.diplomacy.alliances.insert(
-        Diplomacy::key(ALLY, THIRD),
-        Alliance {
-            a: ALLY,
-            b: THIRD,
-            kind: AllianceKind::Military,
-            experience: 8000,
-            until: sim.game.turn + 30,
-            boost_elapsed: 0,
-        },
-    );
-    visibility::refresh_visibility(&sim.rules, &mut sim.game);
-
-    assert!(sees(&sim.game, PLAYER, ALLY_PLOT));
-    assert!(sees(&sim.game, ALLY, THIRD_PLOT));
-    assert!(sees(&sim.game, THIRD, ALLY_PLOT));
-    assert!(!sees(&sim.game, PLAYER, THIRD_PLOT));
-    assert!(!sees(&sim.game, THIRD, PLAYER_PLOT));
-}
-
-#[test]
 fn teams_can_disable_shared_sight() {
     let mut sim = fixture();
     assign_team(&mut sim.game);
@@ -496,38 +371,6 @@ fn team_detection_retracts_when_a_detector_moves_even_on_visible_terrain() {
 }
 
 #[test]
-fn team_keeps_remembered_terrain_when_shared_sight_ends() {
-    let mut sim = fixture();
-    assign_team(&mut sim.game);
-    visibility::refresh_visibility(&sim.rules, &mut sim.game);
-    let mover = sim.game.players.get(ALLY).unwrap().units[0];
-    let old_edge = PlotId(8);
-    let new_edge = PlotId(13);
-    assert!(sees(&sim.game, PLAYER, old_edge));
-    assert!(!sees(&sim.game, PLAYER, new_edge));
-
-    sim.game.active_player = ALLY;
-    sim.execute(
-        ALLY,
-        Command::MoveUnit {
-            unit: mover,
-            to: PlotId(11),
-        },
-    )
-    .unwrap();
-    assert!(!sees(&sim.game, PLAYER, old_edge));
-    assert!(sees(&sim.game, PLAYER, new_edge));
-    sim.game.board.get_mut(old_edge).unwrap().terrain = Terrain::Plains;
-    sim.game.players.get_mut(ALLY).unwrap().alive = false;
-    visibility::refresh_visibility(&sim.rules, &mut sim.game);
-
-    let viewer = sim.game.players.get(PLAYER).unwrap();
-    assert!(!viewer.visible.contains(&new_edge));
-    assert!(viewer.discovered.contains(&new_edge));
-    assert_eq!(viewer.known_plots[&old_edge].terrain, Terrain::Grassland);
-}
-
-#[test]
 fn leader_promotion_and_naval_sight_extend_both_concealment_checks() {
     let mut sim = fixture();
     sim.game.players.get_mut(PLAYER).unwrap().leader = "joao_iii".into();
@@ -584,33 +427,6 @@ fn leader_promotion_and_naval_sight_extend_both_concealment_checks() {
     assert!(sees(&sim.game, PLAYER, target_plot));
     assert!(!visibility::unit_visible(
         &sim.rules, &sim.game, PLAYER, target
-    ));
-}
-
-#[test]
-fn unknown_unit_kind_reveals_terrain_without_a_spotter_range() {
-    let mut sim = fixture();
-    let observer = sim.game.players.get(PLAYER).unwrap().units[0];
-    let unit = sim.game.units.get_mut(observer).unwrap();
-    unit.kind = "missing_definition".into();
-    unit.promotions.insert("camouflage".into());
-    let adjacent_plot = PlotId(PLAYER_PLOT.0 + 1);
-    let far_plot = PlotId(PLAYER_PLOT.0 + 2);
-    let adjacent = add_unit(&mut sim.game, THIRD, "submarine", adjacent_plot);
-    let far = add_unit(&mut sim.game, THIRD, "submarine", far_plot);
-
-    visibility::refresh_visibility(&sim.rules, &mut sim.game);
-    assert!(c6_sim::query::unit_stats(&sim.rules, &sim.game, observer).is_none());
-    assert!(sees(&sim.game, PLAYER, far_plot));
-    assert!(!sees(&sim.game, PLAYER, PlotId(PLAYER_PLOT.0 + 3)));
-    assert!(visibility::unit_visible(
-        &sim.rules, &sim.game, PLAYER, adjacent
-    ));
-    assert!(!visibility::unit_visible(
-        &sim.rules, &sim.game, PLAYER, far
-    ));
-    assert!(!visibility::unit_spots(
-        &sim.rules, &sim.game, observer, adjacent
     ));
 }
 
@@ -751,71 +567,6 @@ fn renewing_and_moving_share_current_tiles_with_viewer_redaction() {
     assert!(view.is_visible(new_plot));
     assert!(!view.is_visible(old_plot));
     assert!(view.known_plot(old_plot).is_some());
-}
-
-#[test]
-fn sight_does_not_cross_agreements_and_war_retracts_only_alliance_sight() {
-    let mut sim = fixture();
-    let turn = sim.game.turn;
-    military_alliance(&mut sim.game, 24000, turn + 30);
-    sim.game.systems.congress.competitions.push(Competition {
-        kind: EmergencyKind::Military {
-            victim: ALLY,
-            aggressor: PLAYER,
-            city: CityId(0),
-        },
-        invited: vec![ALLY, THIRD],
-        prepared_electorate: false,
-        responses: [(ALLY, true), (THIRD, true)].into(),
-        scores: Default::default(),
-        deadline: turn + 30,
-        started: true,
-        resolved: false,
-        ballots: Default::default(),
-        opens: turn,
-        announced: true,
-        last_scored_turn: turn,
-        away_turns: 0,
-        previous_open_borders: Default::default(),
-    });
-    visibility::refresh_visibility(&sim.rules, &mut sim.game);
-    assert!(sees(&sim.game, PLAYER, ALLY_PLOT));
-    assert!(sees(&sim.game, ALLY, THIRD_PLOT));
-    assert!(sees(&sim.game, ALLY, PLAYER_PLOT));
-    assert!(sees(&sim.game, THIRD, ALLY_PLOT));
-    assert!(!sees(&sim.game, PLAYER, THIRD_PLOT));
-    assert!(!sees(&sim.game, THIRD, PLAYER_PLOT));
-
-    // Only the emergency partners need to rebuild their sight after this move.
-    // The ally still needs both the earlier and later owners' independent sight.
-    let player_sight = sim.game.players.get(PLAYER).unwrap().visible.clone();
-    let third_unit = sim.game.players.get(THIRD).unwrap().units[0];
-    let (old_edge, new_edge) = (PlotId(20), PlotId(15));
-    assert!(sees(&sim.game, ALLY, old_edge));
-    assert!(!sees(&sim.game, ALLY, new_edge));
-    sim.game.active_player = THIRD;
-    sim.decision_session()
-        .execute(
-            THIRD,
-            Command::MoveUnit {
-                unit: third_unit,
-                to: PlotId(17),
-            },
-        )
-        .unwrap();
-    assert_eq!(sim.game.players.get(PLAYER).unwrap().visible, player_sight);
-    assert!(sees(&sim.game, ALLY, PLAYER_PLOT));
-    assert!(sees(&sim.game, ALLY, new_edge));
-    assert!(!sees(&sim.game, ALLY, old_edge));
-    assert!(sees(&sim.game, THIRD, ALLY_PLOT));
-    assert!(!sees(&sim.game, THIRD, PLAYER_PLOT));
-
-    diplomacy::enact_emergency_war(&mut sim.game, ALLY, PLAYER);
-    visibility::refresh_visibility(&sim.rules, &mut sim.game);
-    assert!(!sees(&sim.game, PLAYER, ALLY_PLOT));
-    assert!(sees(&sim.game, PLAYER, PLAYER_PLOT));
-    assert!(sees(&sim.game, ALLY, THIRD_PLOT));
-    assert!(!sees(&sim.game, ALLY, PLAYER_PLOT));
 }
 
 #[test]

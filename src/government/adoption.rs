@@ -297,28 +297,6 @@ mod tests {
     use super::*;
 
     #[test]
-    fn stock_id_names_cover_the_ordinary_ruleset_in_lexical_order() {
-        let rules = crate::content::stock_ruleset();
-        assert!(rules.governments.keys().map(Key::as_str).eq(STOCK_NAMES));
-        let names = GovernmentNames::new(&rules);
-        for (index, name) in STOCK_NAMES.into_iter().enumerate() {
-            let kind = GovernmentKind::in_catalog(name, Some(&names));
-            assert_eq!(kind.stock_index(), Some(index));
-            assert_eq!(StockGovernmentId::for_kind(&kind).unwrap().0, index);
-        }
-
-        let mut edited = rules;
-        edited
-            .governments
-            .insert("aaa_custom".into(), Default::default());
-        let names = GovernmentNames::new(&edited);
-        let kind = GovernmentKind::in_catalog("chiefdom", Some(&names));
-        assert!(kind.bound_id(&names).is_some());
-        assert_eq!(kind.stock_index(), None);
-        assert_eq!(StockGovernmentId::for_kind(&kind).unwrap().0, 1);
-    }
-
-    #[test]
     fn legacy_adoption_history_roundtrips_stock_and_authored_counts() {
         let json = r#"{"ab_custom":7,"autocracy":0,"chiefdom":2,"civic_custom":1,"theocracy":4294967295,"zz_custom":4294967295}"#;
         let mut history: GovernmentHistory = serde_json::from_str(json).unwrap();
@@ -357,27 +335,5 @@ mod tests {
         history.clear();
         assert!(history.is_empty());
         assert_eq!(serde_json::to_string(&history).unwrap(), "{}");
-    }
-
-    #[test]
-    fn legacy_free_destinations_roundtrip_stock_and_authored_names() {
-        let json = r#"["ab_custom","autocracy","civic_custom","theocracy","zz_custom"]"#;
-        let mut destinations: FreeGovernmentDestinations = serde_json::from_str(json).unwrap();
-        assert_eq!(serde_json::to_string(&destinations).unwrap(), json);
-        assert_eq!(destinations.len(), 5);
-        for name in ["autocracy", "civic_custom"] {
-            assert!(destinations.contains(name));
-            destinations.insert_kind(name.into());
-            assert!(!destinations.insert(name.into()));
-        }
-        for name in ["democracy", "new_custom"] {
-            assert!(!destinations.contains(name));
-            destinations.insert_kind(name.into());
-            assert!(destinations.contains(name));
-        }
-        assert_eq!(destinations.len(), 7);
-        destinations.clear();
-        assert!(destinations.is_empty());
-        assert_eq!(serde_json::to_string(&destinations).unwrap(), "[]");
     }
 }

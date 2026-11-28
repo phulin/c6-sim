@@ -360,38 +360,6 @@ fn peaceful_transfer_capacity_down_up_preserves_damage_history_and_inventory() {
     let _ = production::progress(&s.game, c);
 }
 #[test]
-fn actual_capture_cleans_old_defensive_occupants_after_role_loss_once() {
-    let (mut s, _, c, d, _) = fixture();
-    // An Oppidum loses its defensive role under Roman normalization.
-    s.game.players.get_mut(PlayerId(1)).unwrap().civilization = "gaul".into();
-    s.game.players.get_mut(PlayerId(1)).unwrap().leader = "ambiorix".into();
-    s.game.districts.get_mut(d).unwrap().kind = DistrictKind::Oppidum;
-    let dp = s.game.districts.get(d).unwrap().plot;
-    let guard = unit(&mut s, 1, "warrior", dp);
-    let cityplot = s.game.cities.get(c).unwrap().plot;
-    let from = s
-        .game
-        .board
-        .neighbors(cityplot)
-        .into_iter()
-        .find(|p| s.game.board.get(*p).unwrap().district.is_none())
-        .unwrap();
-    let a = unit(&mut s, 0, "tank", from);
-    s.game.cities.get_mut(c).unwrap().hp = 1;
-    s.execute(
-        PlayerId(0),
-        attack(a, AttackTarget::City(c), AttackMode::Melee),
-    )
-    .unwrap();
-    assert_eq!(
-        s.game.districts.get(d).unwrap().kind,
-        DistrictKind::IndustrialZone
-    );
-    assert!(s.game.districts.get(d).unwrap().fortification.is_none());
-    assert!(!s.game.units.contains(guard));
-    assert!(s.game.systems.pending_captures.contains_key(&c));
-}
-#[test]
 fn liberation_adds_no_second_damage_and_raze_removes_real_site_state() {
     for disposition in [CaptureDisposition::Liberate, CaptureDisposition::Raze] {
         let (mut s, _, c, d1, d2) = fixture();

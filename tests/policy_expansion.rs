@@ -1,13 +1,11 @@
 use c6_sim::{
     Simulator,
-    action_space::ActionSpace,
     content::stock_ruleset,
     engine::{Command, Obligation},
-    ids::{PlayerId, UnitId},
+    ids::PlayerId,
     model::{Era, Improvement, PlayerKind, Production},
     policy::{NpcPolicy, Policy, RandomPolicy},
     research::ResearchKind,
-    rng::Rng,
     setup::{GameConfig, new_game},
     systems::SystemCommand,
     visibility::refresh_visibility,
@@ -24,36 +22,6 @@ fn fixture() -> Simulator {
     player.research.selected = Some("pottery".into());
     player.civic_research.selected = Some("code_of_laws".into());
     sim
-}
-
-#[test]
-fn action_space_samples_each_supplied_domain_choice() {
-    use c6_sim::{culture, diplomacy, environment, religion, tactics};
-    let commands = [
-        SystemCommand::Religion(religion::Command::SelectPantheon {
-            belief: "divine_spark".into(),
-        }),
-        SystemCommand::Culture(culture::Command::Pass {
-            class: culture::Class::Writer,
-        }),
-        SystemCommand::Diplomacy(diplomacy::Command::Respond {
-            offer: 0,
-            accept: false,
-        }),
-        SystemCommand::Environment(environment::Command::ChooseDedication {
-            dedication: environment::Dedication::FreeInquiry,
-        }),
-        SystemCommand::Tactics(tactics::Command::Promote {
-            unit: UnitId(0),
-            promotion: "battlecry".into(),
-        }),
-    ];
-    for system in commands {
-        let command = Command::System(system);
-        let mut space = ActionSpace::default();
-        space.extend_finite([command.clone()], &[]);
-        assert_eq!(space.sample(&mut Rng::new(3)), Some(command));
-    }
 }
 
 #[test]

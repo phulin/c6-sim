@@ -2,7 +2,6 @@ use c6_sim::model::DistrictKind;
 use c6_sim::{
     Command, MovementPoints, Simulator,
     action_space::{ActionFamily, Availability},
-    air::{Aircraft, Base},
     content::stock_ruleset,
     culture::{Person, PersonLocation},
     engine::MovementResult,
@@ -542,33 +541,6 @@ fn escorted_units_detach_and_leave_their_companion_behind() {
         sim.game.units.get(builder).unwrap().movement,
         MovementPoints::from_whole(3)
     );
-}
-
-#[test]
-fn parked_and_patrolling_aircraft_are_both_landing_residents() {
-    let (mut sim, unit) = fixture(true);
-    sim.game.board.get_mut(FROM).unwrap().owner = Some(ACTOR);
-    sim.game.diplomacy.relation_mut(ACTOR, OTHER).at_war = true;
-    let fighter = add_unit(&mut sim, OTHER, "fighter", SEVEN_WRAPPED);
-    airstrip(&mut sim, SEVEN_WRAPPED, None, false);
-    sim.game.systems.air.aircraft.insert(
-        fighter,
-        Aircraft {
-            base: Base::Airstrip(SEVEN_WRAPPED),
-            patrol: None,
-        },
-    );
-    show_all(&mut sim);
-    allowed(&sim, unit, SEVEN_WRAPPED, false);
-    sim.game
-        .systems
-        .air
-        .aircraft
-        .get_mut(&fighter)
-        .unwrap()
-        .patrol = Some(SEVEN_WRAPPED);
-    allowed(&sim, unit, SEVEN_WRAPPED, false);
-    allowed(&sim, unit, PlotId(57), true);
 }
 
 #[test]

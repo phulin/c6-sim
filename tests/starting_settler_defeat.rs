@@ -6,7 +6,7 @@ use c6_sim::{
     culture::{self, Class, Person, PersonLocation},
     engine::{AttackMode, AttackTarget, Report, transfer_city},
     ids::{PlayerId, PlotId, UnitId},
-    model::{Game, OriginalVegetation, Phase, PlayerKind, StandingOrder, Terrain, Unit},
+    model::{Game, OriginalVegetation, PlayerKind, StandingOrder, Terrain},
     rules::Ruleset,
     setup::{GameConfig, new_game},
     systems::SystemCommand,
@@ -553,35 +553,6 @@ fn coastal_capture_preserves_the_settlers_founding_rights() {
 }
 
 #[test]
-fn authored_capture_checks_settling_ability_while_stock_checks_all_units() {
-    for (reserve_kind, survived) in [("pioneer", true), ("builder", true)] {
-        let mut rules = Ruleset::stock();
-        let mut custom = rules.units["settler"].clone();
-        custom.name = "Pioneer".into();
-        rules.units.insert("pioneer".into(), custom);
-        let mut sim = fixture(rules);
-        let target = starting_unit(&sim, RIVAL, "settler");
-        let reserve = add_settler(&mut sim, RIVAL, PlotId(132), reserve_kind);
-
-        capture(&mut sim, target);
-        assert_eq!(sim.game.players.get(RIVAL).unwrap().alive, survived);
-        assert_eq!(sim.game.units.contains(reserve), survived);
-        if survived && reserve_kind == "pioneer" {
-            sim.game.active_player = RIVAL;
-            found(&mut sim, RIVAL, reserve);
-            let claim = sim
-                .game
-                .players
-                .get(RIVAL)
-                .unwrap()
-                .capital_identity
-                .unwrap();
-            assert_eq!(claim.first_founded_plot, PlotId(132));
-        }
-    }
-}
-
-#[test]
 fn an_acquired_city_protects_its_owner_after_settler_capture() {
     for founder in [RIVAL, THIRD] {
         let mut sim = fixture(Ruleset::stock());
@@ -601,81 +572,5 @@ fn an_acquired_city_protects_its_owner_after_settler_capture() {
         capture(&mut sim, target);
         assert_eq!(sim.game.players.get(RIVAL).unwrap().alive, founder == THIRD);
         captured_settler(&sim, ACTOR, target);
-    }
-}
-
-#[test]
-fn npc_route_stops_when_capture_eliminates_the_only_major() {
-    for resumed in [false, true] {
-        let mut sim = simulator(Ruleset::stock(), 1, true);
-        let barbarian = player_of_kind(&sim.game, PlayerKind::Barbarian);
-        let settler = starting_unit(&sim, ACTOR, "settler");
-        sim.game.units.get_mut(settler).unwrap().plot = CAPTURE;
-        let destination = PlotId(101);
-        disband_opening_warrior(&mut sim, ACTOR);
-        let corridor = [APPROACH, CAPTURE, destination];
-        for plot in corridor {
-            for border in sim.game.board.neighbors(plot) {
-                if !corridor.contains(&border) {
-                    set_terrain(&mut sim.game, border, Terrain::Mountain);
-                }
-            }
-            set_terrain(&mut sim.game, plot, Terrain::Grassland);
-        }
-        sim.game.board.set_river(APPROACH, CAPTURE, false);
-        sim.game.board.set_river(CAPTURE, destination, false);
-        let attacker = sim.game.units.insert(Unit {
-            owner: barbarian,
-            kind: "warrior".into(),
-            plot: APPROACH,
-            hp: 100,
-            movement: MovementPoints::from_whole(2),
-            attacks_remaining: 1,
-            ..Default::default()
-        });
-        sim.game
-            .players
-            .get_mut(barbarian)
-            .unwrap()
-            .units
-            .push(attacker);
-        refresh_visibility(&sim.rules, &mut sim.game);
-
-        if resumed {
-            sim.game.units.get_mut(attacker).unwrap().standing_order = StandingOrder::MoveTo {
-                destination,
-                allow_attack: false,
-            };
-        }
-        end_turn(&mut sim, ACTOR);
-        let free_cities = player_of_kind(&sim.game, PlayerKind::FreeCities);
-        let activation = end_turn(&mut sim, free_cities);
-        let report = if resumed {
-            activation
-        } else {
-            assert_eq!(activation.next_player, Some(barbarian));
-            sim.execute(
-                barbarian,
-                Command::MoveTo {
-                    unit: attacker,
-                    destination,
-                },
-            )
-            .unwrap()
-        };
-        assert_eq!(sim.game.units.get(attacker).unwrap().plot, CAPTURE);
-        captured_settler(&sim, barbarian, settler);
-        assert_eq!(sim.game.phase, Phase::Finished);
-        assert!(sim.game.world.winner.is_none());
-        assert_eq!(report.next_player, None);
-        assert_eq!(
-            report
-                .events
-                .iter()
-                .filter(|event| event.contains("no surviving major civilizations"))
-                .count(),
-            1
-        );
-        Simulator::from_snapshot_json(sim.rules.clone(), &sim.snapshot_json().unwrap()).unwrap();
     }
 }

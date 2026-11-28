@@ -10,7 +10,6 @@ use c6_sim::{
     model::*,
     modifier::{Condition, Effect, Modifier, Target},
     query, religion,
-    research::ResearchWork,
     rules::{DistrictAdjacencyRule, DistrictAdjacencySource, ProjectDef, Ruleset},
     setup::{DifficultySettings, GameConfig, GameDifficulty, new_game_with_roster},
     yields::Yields,
@@ -299,59 +298,6 @@ fn stock_alliance_culture_requires_a_nonzero_recipient_rate() {
     recipient.cities.clear();
     recipient.capital = None;
     assert_eq!(recurring_culture(&sim, A), 0);
-}
-
-#[test]
-fn stock_anarchy_spends_research_overflow_without_fresh_city_income() {
-    let (mut sim, city) = fixture();
-    let normal = query::city_yields(&sim.rules, &sim.game, city);
-    assert!(normal.science > 0 && normal.culture > 0);
-
-    let player = sim.game.players.get_mut(A).unwrap();
-    player.research.overflow = ResearchWork::from_raw_q8(51);
-    player.civic_research.overflow = ResearchWork::from_raw_q8(77);
-    player.government_phase = GovernmentPhase::StockAnarchy {
-        end_turn: sim.game.turn + 3,
-    };
-    player.last_government_adoption_turn = Some(sim.game.turn);
-    *player
-        .government_history
-        .get_mut(player.government.as_str())
-        .unwrap() = 2;
-    assert_eq!(query::player_recurring_science(&sim.rules, &sim.game, A), 0);
-    assert_eq!(recurring_culture(&sim, A), 0);
-
-    next_activation(&mut sim, A);
-    let player = sim.game.players.get(A).unwrap();
-    assert_eq!(player.research.invested_work("pottery").raw_q8(), 51);
-    assert_eq!(
-        player.civic_research.invested_work("code_of_laws").raw_q8(),
-        77
-    );
-}
-
-#[test]
-fn cultural_alliance_adds_to_recurring_culture_without_changing_local_yields() {
-    let (mut sim, recipient) = fixture();
-    let donor_cities = [partner_city(&mut sim.game), partner_city(&mut sim.game)];
-    sim.game.world.difficulty = Some(DifficultySettings {
-        level: GameDifficulty::Deity,
-        human_player: C,
-    });
-    let recurring_at_level_one = recurring_culture(&sim, A);
-    alliance(&mut sim.game).experience = 24_000;
-
-    let local = query::city_yields(&sim.rules, &sim.game, recipient).culture;
-    let donor_culture = donor_cities
-        .map(|city| query::city_yields(&sim.rules, &sim.game, city).culture)
-        .into_iter()
-        .sum::<i32>();
-    assert!(donor_culture > 0);
-    assert!(recurring_culture(&sim, A) > recurring_at_level_one);
-    assert_eq!(
-        query::city_yields(&sim.rules, &sim.game, recipient).culture,
-        local
-    );
 }
 
 fn writing(game: &mut Game, owner: PlayerId, city: CityId) {

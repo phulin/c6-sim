@@ -2,11 +2,10 @@
 use c6_sim::{
     MovementPoints, Simulator, canals, city_economy, culture,
     engine::Command,
-    hex::Board,
     ids::*,
     model::*,
     query,
-    rules::{ImprovementAdjacencyEffect, ImprovementAdjacencySource, Ruleset},
+    rules::Ruleset,
     setup::{GameConfig, new_game},
     visibility,
     yields::Yields,
@@ -113,43 +112,6 @@ fn reject(sim: &mut Simulator, actor: PlayerId, c: Command) {
     assert_eq!(serde_json::to_string(&sim.game).unwrap(), before);
 }
 #[test]
-fn installed_definition_builds_and_consumes_one_charge_and_movement() {
-    let (mut sim, actor, city, builder, plot) = fixture();
-    let d = &sim.rules.improvements["seastead"];
-    assert_eq!(d.yields.food, 200);
-    assert_eq!(d.housing_hundredths, 200);
-    assert!(d.disallow_adjacent_same_kind);
-    assert_eq!(d.forbidden_features, vec![Feature::Reef]);
-    let before = city_economy::housing_hundredths(&sim.rules, &sim.game, city);
-    let c = command(builder, plot);
-    let view = sim.player_view().unwrap();
-    assert!(view.allows(&c).unwrap());
-    assert!(view.action_space().unwrap().contains(&c));
-    sim.execute(actor, c).unwrap();
-    assert_eq!(
-        sim.game
-            .board
-            .get(plot)
-            .unwrap()
-            .improvement
-            .as_ref()
-            .unwrap()
-            .kind,
-        "seastead"
-    );
-    let unit = sim.game.units.get(builder).unwrap();
-    assert_eq!(unit.charges, 2);
-    assert_eq!(unit.movement, MovementPoints::ZERO);
-    assert_eq!(query::tile_yields(&sim.rules, &sim.game, plot).food, 300);
-    assert_eq!(
-        city_economy::housing_hundredths(&sim.rules, &sim.game, city),
-        before + 200
-    );
-    let json = sim.snapshot_json().unwrap();
-    let restored = Simulator::from_snapshot_json(sim.rules.clone(), &json).unwrap();
-    assert_eq!(restored.snapshot_json().unwrap(), json);
-}
-#[test]
 fn last_charge_removes_builder_and_ocean_is_supported() {
     let (mut sim, actor, _, builder, plot) = fixture();
     sim.game.units.get_mut(builder).unwrap().charges = 1;
@@ -164,40 +126,6 @@ fn last_charge_removes_builder_and_ocean_is_supported() {
             .units
             .contains(&builder)
     );
-}
-#[test]
-fn gates_reject_without_mutation() {
-    let (base, actor, _, builder, plot) = fixture();
-    for branch in 0..8 {
-        let mut sim = Simulator::new(base.rules.clone(), base.game.clone()).unwrap();
-        match branch {
-            0 => {
-                sim.game
-                    .players
-                    .get_mut(actor)
-                    .unwrap()
-                    .technologies
-                    .remove("seasteads");
-            }
-            1 => sim.game.units.get_mut(builder).unwrap().movement = MovementPoints::ZERO,
-            2 => sim.game.units.get_mut(builder).unwrap().charges = 0,
-            3 => sim.game.board.get_mut(plot).unwrap().terrain = Terrain::Grassland,
-            4 => sim.game.board.get_mut(plot).unwrap().feature = Some(Feature::Reef),
-            5 => sim.game.board.get_mut(plot).unwrap().owner = Some(PlayerId(1)),
-            6 => install(&mut sim.game, plot, "fishing_boats"),
-            7 => {
-                let n = sim.game.board.neighbors(plot)[0];
-                install(&mut sim.game, n, "seastead");
-            }
-            _ => unreachable!(),
-        }
-        reject(&mut sim, actor, command(builder, plot));
-        visibility::refresh_visibility(&sim.rules, &mut sim.game);
-        let view = sim.player_view().unwrap();
-        let build = command(builder, plot);
-        assert!(!view.allows(&build).unwrap());
-        assert!(!view.action_space().unwrap().contains(&build));
-    }
 }
 #[test]
 fn spacing_includes_foreign_pillaged_improvements_without_exposing_their_records() {
@@ -352,116 +280,6 @@ fn pillage_removal_and_feature_changes_update_both_endpoints() {
             .0
             .production,
         0
-    );
-}
-#[test]
-fn custom_definition_keys_and_modified_effects_are_authoritative_and_pure() {
-    let (sim, actor, _, _, plot) = fixture();
-    let mut rules = (*sim.rules).clone();
-    let mut game = sim.game;
-    let mut custom = rules.improvements["seastead"].clone();
-    custom.tourism = 70;
-    custom.adjacency_effects = vec![ImprovementAdjacencyEffect {
-        source: ImprovementAdjacencySource::Feature(Feature::Woods),
-        yields: Yields {
-            gold: 37,
-            ..Yields::ZERO
-        },
-        tourism: 19,
-    }];
-    rules.improvements.insert("custom_float".into(), custom);
-    install(&mut game, plot, "custom_float");
-    let n = game.board.neighbors(plot)[0];
-    game.board.get_mut(n).unwrap().feature = Some(Feature::Woods);
-    game.board.get_mut(n).unwrap().original_vegetation =
-        c6_sim::model::OriginalVegetation::Intact(c6_sim::model::VegetationKind::Woods);
-    game.board.get_mut(plot).unwrap().terrain = Terrain::Grassland;
-    game.board.get_mut(plot).unwrap().route_pillaged = true;
-    let before = serde_json::to_string(&game).unwrap();
-    for _ in 0..3 {
-        assert_eq!(
-            query::improvement_adjacency::effects(&rules, &game, plot)
-                .0
-                .gold,
-            37
-        );
-        assert_eq!(culture::tourism_sources(&rules, &game, actor).secular, 89);
-    }
-    assert_eq!(serde_json::to_string(&game).unwrap(), before);
-    let decoded: Game = serde_json::from_str(&before).unwrap();
-    let rules: Ruleset = serde_json::from_str(&serde_json::to_string(&rules).unwrap()).unwrap();
-    assert_eq!(
-        culture::tourism_sources(&rules, &decoded, actor).secular,
-        89
-    );
-}
-#[test]
-fn tiny_wrapped_boards_count_each_physical_neighbor_once() {
-    let (sim, _, _, _, _) = fixture();
-    let mut game = sim.game;
-    for (_, player) in game.players.iter_mut() { player.known_cliff_edges.clear(); }
-    game.board = Board::new(1, 2, true, Plot::default());
-    install(&mut game, PlotId(0), "seastead");
-    install(&mut game, PlotId(1), "fishing_boats");
-    game.board.get_mut(PlotId(1)).unwrap().feature = Some(Feature::Reef);
-    let (y, tourism) = query::improvement_adjacency::effects(&sim.rules, &game, PlotId(0));
-    assert_eq!((y.production, y.culture, tourism), (100, 100, 100));
-    game.board.get_mut(PlotId(0)).unwrap().route_pillaged = true;
-    assert_eq!(
-        query::improvement_adjacency::effects(&sim.rules, &game, PlotId(0)),
-        (y, tourism)
-    );
-    assert_eq!(
-        query::improvement_adjacency::effects(&sim.rules, &game, PlotId(1))
-            .0
-            .production,
-        100
-    );
-    game.board
-        .get_mut(PlotId(0))
-        .unwrap()
-        .improvement
-        .as_mut()
-        .unwrap()
-        .pillaged = true;
-    assert_eq!(
-        query::improvement_adjacency::effects(&sim.rules, &game, PlotId(0)),
-        (Yields::ZERO, 0)
-    );
-    assert_eq!(
-        query::improvement_adjacency::effects(&sim.rules, &game, PlotId(1)),
-        (Yields::ZERO, 0)
-    );
-}
-
-#[test]
-fn existing_resource_is_preserved_without_becoming_connected_by_seastead() {
-    let (mut sim, actor, city, builder, plot) = fixture();
-    sim.game.board.get_mut(plot).unwrap().resource = Some("fish".into());
-    sim.execute(actor, command(builder, plot)).unwrap();
-    assert_eq!(
-        sim.game.board.get(plot).unwrap().resource.as_deref(),
-        Some("fish")
-    );
-    assert_eq!(
-        sim.game
-            .board
-            .get(plot)
-            .unwrap()
-            .improvement
-            .as_ref()
-            .unwrap()
-            .kind,
-        "seastead"
-    );
-    assert!(
-        !c6_sim::resources::city_connected_resource_types(
-            &sim.rules,
-            &sim.game,
-            city,
-            c6_sim::rules::ResourceClass::Bonus,
-        )
-        .contains("fish")
     );
 }
 

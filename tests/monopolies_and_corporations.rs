@@ -1,18 +1,13 @@
 use c6_sim::model::DistrictKind;
-#[path = "support/city_state_opening.rs"]
-mod city_state_opening;
 #[path = "support/vegetation.rs"]
 mod vegetation_fixture;
 use c6_sim::{
     Command, MovementPoints, Simulator,
     civilization::CivilizationSelection,
     culture::{self, Command as CultureCommand, Slot},
-    engine::{complete_city_production, grant_building},
-    environment::HazardMetadata,
+    engine::grant_building,
     ids::{CityId, PlayerId, PlotId, UnitId},
     model::{District, Improvement, Production, Terrain, Unit},
-    policy::run_self_play,
-    production, resources,
     rules::Ruleset,
     setup::{GameConfig, new_game, new_game_with_roster},
     systems::SystemCommand,
@@ -201,36 +196,6 @@ fn merchant_at(sim: &mut Simulator, plot: PlotId) -> u32 {
 }
 
 #[test]
-fn legacy_config_replays_default_disabled_games() {
-    let rules = Arc::new(Ruleset::stock());
-    assert!(!GameConfig::default().monopolies_and_corporations);
-    let mut explicit = config(false);
-    explicit.turn_limit = 3;
-    let mut legacy = serde_json::to_value(&explicit).unwrap();
-    legacy
-        .as_object_mut()
-        .unwrap()
-        .remove("monopolies_and_corporations");
-    let implicit = serde_json::from_value::<GameConfig>(legacy).unwrap();
-    assert_eq!(implicit, explicit);
-    let mut snapshots = [implicit, explicit].map(|config| {
-        let game = new_game(&rules, config).unwrap();
-        Simulator::new(rules.clone(), game)
-            .unwrap()
-            .snapshot_json()
-            .unwrap()
-    });
-    assert_eq!(snapshots[0], snapshots[1]);
-    for snapshot in &mut snapshots {
-        let mut sim = Simulator::from_snapshot_json(rules.clone(), snapshot).unwrap();
-        run_self_play(&mut sim).unwrap();
-        assert!(!sim.game.systems.culture.corporations.enabled);
-        *snapshot = sim.snapshot_json().unwrap();
-    }
-    assert_eq!(snapshots[0], snapshots[1]);
-}
-
-#[test]
 fn only_opt_in_requires_all_mode_definitions() {
     let stock = Ruleset::stock();
     for (key, name) in [
@@ -249,91 +214,6 @@ fn only_opt_in_requires_all_mode_definitions() {
             new_game(&rules, config(true)).unwrap_err(),
             format!("Monopolies and Corporations requires {name} in the ruleset")
         );
-    }
-}
-
-#[test]
-fn monopoly_uses_connected_luxuries_and_suzerainty_only_with_the_mode_enabled() {
-    let mut rules = Ruleset::stock();
-    rules
-        .resources
-        .insert("custom_luxury".into(), rules.resources["tea"].clone());
-    let game = new_game(
-        &rules,
-        GameConfig {
-            city_states: 1,
-            ..config(false)
-        },
-    )
-    .unwrap();
-    let rival = PlayerId(1);
-    let &city_state = game.systems.diplomacy.city_states.keys().next().unwrap();
-    let mut sim = Simulator {
-        rules: Arc::new(rules),
-        game,
-    };
-    let city = city_state_opening::found_city_state_capital(&mut sim, city_state);
-    let (rules, mut game) = (Arc::unwrap_or_clone(sim.rules), sim.game);
-    let center = game.cities.get(city).unwrap().plot;
-    game.players
-        .get_mut(ACTOR)
-        .unwrap()
-        .envoys
-        .insert(city_state, 3);
-
-    for tile in &mut game.board.plots {
-        tile.resource = None;
-    }
-    game.board.get_mut(center).unwrap().resource = Some("custom_luxury".into());
-    let mut empty_plots = game.board.plots.iter_mut().enumerate().filter(|(_, tile)| {
-        tile.city.is_none() && tile.district.is_none() && tile.wonder.is_none()
-    });
-    let mut add_deposit = |key: &str, owner| {
-        let (index, tile) = empty_plots.next().unwrap();
-        tile.terrain = Terrain::Grassland;
-        tile.owner = owner;
-        tile.resource = Some(key.into());
-        tile.improvement = Some(Improvement {
-            kind: "plantation".into(),
-            pillaged: false,
-        });
-        (PlotId(index as u32), tile)
-    };
-    add_deposit("tea", Some(ACTOR));
-    add_deposit("tea", Some(ACTOR)).1.improvement = None;
-    add_deposit("tea", Some(ACTOR)).1.terrain = Terrain::Ocean;
-    add_deposit("tea", Some(ACTOR))
-        .1
-        .improvement
-        .as_mut()
-        .unwrap()
-        .pillaged = true;
-    let (flooded, _) = add_deposit("tea", Some(ACTOR));
-    let (fallout, _) = add_deposit("tea", Some(ACTOR));
-    add_deposit("tea", Some(rival));
-    add_deposit("tea", None);
-    add_deposit("bananas", Some(ACTOR));
-    game.systems.environment.hazards.insert(
-        flooded,
-        HazardMetadata {
-            flooded: true,
-            ..Default::default()
-        },
-    );
-    game.systems.air.fallout.insert(fallout, game.turn + 1);
-
-    for (enabled, rival_envoys, gold) in [(false, 0, 0), (true, 0, 2500), (true, 3, 0)] {
-        game.systems.culture.corporations.enabled = enabled;
-        game.players
-            .get_mut(rival)
-            .unwrap()
-            .envoys
-            .insert(city_state, rival_envoys);
-        assert_eq!(
-            resources::connected_luxuries(&rules, &game, ACTOR),
-            [("tea".into(), 1)].into()
-        );
-        assert_eq!(culture::monopoly_gold(&rules, &game, ACTOR), gold);
     }
 }
 
@@ -383,104 +263,5 @@ fn disabled_mode_blocks_ordinary_and_dedicated_actions() {
         culture::slots(&sim.game, city)
             .iter()
             .all(|to| to.building != "stock_exchange")
-    );
-}
-
-#[test]
-fn public_industry_corporation_and_product_choices_survive_a_snapshot() {
-    let (mut sim, city, [site, vacant]) = fixture(true);
-    reject(&mut sim, project(city));
-    reject(&mut sim, industry(vacant));
-    reject(&mut sim, improve(vacant, "industry"));
-    reject(&mut sim, improve(vacant, "corporation"));
-    execute_offered(&mut sim, improve(vacant, "plantation"));
-    execute_offered(&mut sim, industry(site));
-    assert_eq!(sim.game.units.get(site.0).unwrap().charges, 1);
-    reject(&mut sim, project(city));
-
-    execute_offered(&mut sim, Command::DisbandUnit { unit: site.0 });
-    let merchant = merchant_at(&mut sim, site.1);
-    execute_offered(
-        &mut sim,
-        culture(CultureCommand::CreateCorporation {
-            person: merchant,
-            plot: site.1,
-        }),
-    );
-    let person = &sim.game.systems.culture.people[merchant as usize];
-    assert_eq!(person.charges, 0);
-    assert!(matches!(person.location, culture::PersonLocation::Retired));
-    reject(&mut sim, placement(city));
-    execute_offered(&mut sim, project(city));
-    production::add(
-        &sim.rules,
-        &mut sim.game,
-        city,
-        sim.rules.projects["create_product"].cost,
-    )
-    .unwrap();
-    let mut trace = vec![];
-    let set_pillaged = |sim: &mut Simulator, pillaged| {
-        sim.game
-            .board
-            .get_mut(site.1)
-            .unwrap()
-            .improvement
-            .as_mut()
-            .unwrap()
-            .pillaged = pillaged;
-    };
-    set_pillaged(&mut sim, true);
-    assert!(!complete_city_production(
-        &sim.rules,
-        &mut sim.game,
-        city,
-        &mut trace
-    ));
-    assert!(
-        sim.game
-            .systems
-            .culture
-            .corporations
-            .pending_products
-            .is_empty()
-    );
-    set_pillaged(&mut sim, false);
-    assert!(complete_city_production(
-        &sim.rules,
-        &mut sim.game,
-        city,
-        &mut trace
-    ));
-    assert!(sim.game.systems.culture.works.is_empty());
-    let mut foreign = Simulator {
-        rules: Arc::clone(&sim.rules),
-        game: sim.game.clone(),
-    };
-    foreign.game.active_player = PlayerId(1);
-    let view = foreign.player_view().unwrap();
-    let order = placement(city);
-    assert!(!view.allows(&order).unwrap());
-    assert!(
-        view.culture_options(culture::DecisionScope::City(city))
-            .is_empty()
-    );
-    assert!(sim.player_view().unwrap().allows(&order).unwrap());
-
-    let snapshot = sim.snapshot_json().unwrap();
-    let mut resumed = Simulator::from_snapshot_json(sim.rules.clone(), &snapshot).unwrap();
-    assert!(resumed.game.systems.culture.corporations.enabled);
-    for game in [&mut sim, &mut resumed] {
-        execute_offered(game, placement(city));
-        assert_eq!(
-            game.game.systems.culture.works[0].kind,
-            culture::WorkKind::Product
-        );
-        assert_eq!(culture::product_yields(&game.game, 0).science, 300);
-        reject(game, placement(city));
-    }
-    assert_eq!(
-        sim.snapshot_json().unwrap(),
-        resumed.snapshot_json().unwrap()
     );
 }

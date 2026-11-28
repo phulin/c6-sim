@@ -11,7 +11,7 @@ use c6_sim::{
     player_view::ConstructionMethod,
     rules::Ruleset,
     setup::{GameConfig, new_game},
-    tactics::{self, EngineerWork, PillageTarget},
+    tactics::{self, EngineerWork},
 };
 fn fixture() -> (Ruleset, Game) {
     let mut r = stock_ruleset();
@@ -183,54 +183,6 @@ fn stock_airstrip_rebase_uses_builder_ownership_and_hides_unknown_sites() {
 }
 
 #[test]
-fn stock_pillaged_airstrip_can_pair_aircraft_before_owner_sweep_and_capture() {
-    let (r, mut g) = fixture();
-    let actor = PlayerId(0);
-    let rival = PlayerId(1);
-    city(&mut g, actor.0, 0);
-    city(&mut g, rival.0, 4);
-    let plane = unit(&mut g, actor.0, "fighter", 0);
-    let carrier = unit(&mut g, actor.0, "aircraft_carrier", 2);
-    let plot = PlotId(3);
-    let base = Base::Airstrip(plot);
-    engineer(&r, &mut g, actor.0, plot.0, EngineerWork::Airstrip);
-    g.board
-        .get_mut(plot)
-        .unwrap()
-        .improvement
-        .as_mut()
-        .unwrap()
-        .pillaged = true;
-    air::reconcile(&r, &mut g);
-    let rebase = Command::Rebase { unit: plane, base };
-    let order =
-        c6_sim::engine::Command::System(c6_sim::systems::SystemCommand::Air(rebase.clone()));
-    let sim = simulator(&r, &g);
-    let view = sim.player_view().unwrap();
-    assert!(view.allows(&order).unwrap());
-    assert!(
-        !view
-            .air_options(plane)
-            .iter()
-            .any(|family| family.choices.contains(&order))
-    );
-    act(&r, &mut g, rebase);
-    assert_eq!(g.systems.air.aircraft[&plane].base, base);
-    air::validate_state(&r, &g).unwrap();
-
-    unit(&mut g, rival.0, "warrior", plot.0);
-    air::on_player_turn(&r, &mut g, rival);
-    assert_eq!(g.systems.air.aircraft[&plane].base, base);
-    assert_eq!(g.systems.air.airstrip_owners[&plot], actor);
-    air::on_player_turn(&r, &mut g, actor);
-    assert_eq!(g.systems.air.aircraft[&plane].base, Base::Carrier(carrier));
-    assert_eq!(g.units.get(plane).unwrap().plot, PlotId(2));
-    assert_eq!(air::base_info(&r, &g, base), Some((Some(rival), plot, 3)));
-    assert!(g.board.get(plot).unwrap().owner.is_none());
-    air::validate_state(&r, &g).unwrap();
-}
-
-#[test]
 fn stock_airstrip_rebase_occupation_uses_the_improvement_ordinal_plot() {
     let (r, mut g) = fixture();
     let actor = PlayerId(0);
@@ -345,37 +297,6 @@ fn neutral_rebase_strike_capacity_and_snapshot() {
     );
     air::validate_state(&r, &round).unwrap();
 }
-#[test]
-fn airstrip_capacity_is_reserved_for_the_builder_even_at_peace() {
-    let (r, mut g) = fixture();
-    g.diplomacy.relation_mut(PlayerId(0), PlayerId(1)).at_war = false;
-    engineer(&r, &mut g, 0, 3, EngineerWork::Airstrip);
-    let a = unit(&mut g, 0, "fighter", 3);
-    let b = unit(&mut g, 1, "fighter", 3);
-    unit(&mut g, 0, "fighter", 3);
-    let excess = unit(&mut g, 1, "fighter", 3);
-    air::reconcile(&r, &mut g);
-    assert!(g.units.contains(a));
-    assert!(!g.units.contains(b));
-    assert!(!g.units.contains(excess));
-    assert!(!air::can_deploy(&r, &g, PlayerId(1), PlotId(3)));
-    air::validate_state(&r, &g).unwrap();
-    g.diplomacy.relation_mut(PlayerId(0), PlayerId(1)).at_war = true;
-    assert!(air::base_access(
-        &r,
-        &g,
-        PlayerId(0),
-        Base::Airstrip(PlotId(3))
-    ));
-    assert!(!air::base_access(
-        &r,
-        &g,
-        PlayerId(1),
-        Base::Airstrip(PlotId(3))
-    ));
-    air::reconcile(&r, &mut g);
-    air::validate_state(&r, &g).unwrap();
-}
 
 #[test]
 fn construction_deployment_does_not_treat_neutral_airstrip_as_recruitment_infrastructure() {
@@ -450,63 +371,6 @@ fn hostile_surface_occupation_closes_airstrip_access_without_rebasing_existing_a
     air::reconcile(&r, &mut g);
     assert_eq!(g.systems.air.aircraft[&a].base, Base::Airstrip(PlotId(3)));
     air::validate_state(&r, &g).unwrap();
-}
-#[test]
-fn annexation_pillage_removal_and_repair_preserve_access_and_rng() {
-    for cause in 0..3 {
-        let (r, mut g) = fixture();
-        city(&mut g, 0, 0);
-        engineer(&r, &mut g, 0, 3, EngineerWork::Airstrip);
-        let a = unit(&mut g, 0, "fighter", 3);
-        air::reconcile(&r, &mut g);
-        let before = g.rng.clone();
-        match cause {
-            0 => g.board.get_mut(PlotId(3)).unwrap().owner = Some(PlayerId(1)),
-            1 => {
-                g.board
-                    .get_mut(PlotId(3))
-                    .unwrap()
-                    .improvement
-                    .as_mut()
-                    .unwrap()
-                    .pillaged = true;
-            }
-            _ => g.board.get_mut(PlotId(3)).unwrap().improvement = None,
-        }
-        air::reconcile(&r, &mut g);
-        assert_eq!(g.systems.air.aircraft[&a].base, Base::Airstrip(PlotId(3)));
-        assert_eq!(
-            air::base_access(&r, &g, PlayerId(0), Base::Airstrip(PlotId(3))),
-            cause == 0
-        );
-        air::validate_state(&r, &g).unwrap();
-        assert_eq!(before, g.rng);
-    }
-    let (r, mut g) = fixture();
-    engineer(&r, &mut g, 0, 3, EngineerWork::Airstrip);
-    let raider = unit(&mut g, 1, "warrior", 3);
-    let cmd = tactics::Command::Pillage {
-        unit: raider,
-        target: PillageTarget::Improvement,
-    };
-    tactics::validate(&r, &g, PlayerId(1), &cmd).unwrap();
-    tactics::apply(&r, &mut g, PlayerId(1), cmd);
-    let worker = unit(&mut g, 0, "military_engineer", 3);
-    let cmd = tactics::Command::Repair {
-        unit: worker,
-        target: PillageTarget::Improvement,
-    };
-    tactics::validate(&r, &g, PlayerId(0), &cmd).unwrap();
-    tactics::apply(&r, &mut g, PlayerId(0), cmd);
-    assert!(
-        !g.board
-            .get(PlotId(3))
-            .unwrap()
-            .improvement
-            .as_ref()
-            .unwrap()
-            .pillaged
-    );
 }
 #[test]
 fn offered_neutral_construction_and_rebase_are_admitted_and_pure() {

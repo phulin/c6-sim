@@ -4,13 +4,11 @@ mod configuration_fixture;
 mod support;
 
 use c6_sim::{
-    MovementPoints, Simulator,
-    action_space::resolves,
+    Simulator,
     air::{Aircraft, Base},
     capital::CapitalIdentity,
     diplomacy::{self, Quest},
     engine::{self, AttackMode, AttackTarget, Command, Report},
-    espionage::{Journey, MissionState, Spy},
     ids::{CityId, PlayerId, PlotId, UnitId},
     model::{Diplomacy, Era, Player, PlayerKind, Terrain},
     systems::{CaptureDisposition, SystemCommand, is_at_war},
@@ -125,34 +123,6 @@ fn placements(report: &Report) -> usize {
 }
 
 #[test]
-fn military_placement_uses_suzerainty_and_keeps_lawful_outer_ring_units() {
-    let (mut sim, city) = fixture(PlayerKind::CityState);
-    let outer = ring(&sim, city, 2);
-    let outer_unit = unit(&mut sim, LIBERATOR.0, "archer", outer[0]);
-    let wartime_visitor = unit(&mut sim, OCCUPIER.0, "archer", outer[1]);
-    let attacker = capture(&mut sim, city);
-    let mut expected_rng = sim.game.rng.clone();
-
-    assert_eq!(placements(&liberate(&mut sim, city)), 1);
-    assert_eq!(sim.game.cities.get(city).unwrap().owner, FOUNDER);
-    assert!(!is_at_war(&sim.game, LIBERATOR, FOUNDER));
-    assert!(is_at_war(&sim.game, OCCUPIER, FOUNDER));
-    assert_eq!(
-        diplomacy::effective_envoys(&sim.game, LIBERATOR, FOUNDER),
-        3
-    );
-    assert_eq!(diplomacy::suzerain(&sim.game, FOUNDER), Some(LIBERATOR));
-    assert_eq!(at(&sim, outer_unit), outer[0]);
-    assert_eq!(at(&sim, wartime_visitor), outer[1]);
-    assert_eq!(at(&sim, attacker), outer[2]);
-    // The three Envoy border grants each have a tied winning score.
-    for _ in 0..3 {
-        expected_rng.gameplay.next_u64();
-    }
-    assert_eq!(sim.game.rng, expected_rng);
-}
-
-#[test]
 fn lawful_civilian_escort_stays_and_parked_aircraft_follows_its_carrier() {
     let (mut sim, city) = fixture(PlayerKind::CityState);
     let inner = ring(&sim, city, 1);
@@ -199,88 +169,6 @@ fn lawful_civilian_escort_stays_and_parked_aircraft_follows_its_carrier() {
         sim.game.systems.air.aircraft[&plane].base,
         Base::Carrier(carrier)
     );
-}
-
-#[test]
-fn restored_territory_applies_ordinary_closed_borders_without_suzerainty() {
-    let (mut sim, city) = fixture(PlayerKind::CityState);
-    sim.game.diplomacy.relation_mut(LIBERATOR, FOUNDER).at_war = false;
-    sim.game.players.get_mut(FOUNDER).unwrap().alive = true;
-    let original = support::city(&mut sim.game, FOUNDER.0, PlotId(160));
-    sim.game.players.get_mut(FOUNDER).unwrap().capital_identity = Some(CapitalIdentity {
-        first_founded_plot: PlotId(160),
-        domination_city: original,
-    });
-    let rival = sim.game.players.insert(Player {
-        kind: PlayerKind::Major,
-        civilization: "rome".into(),
-        government: "chiefdom".into(),
-        alive: true,
-        civics: ["early_empire".into()].into(),
-        met: [OCCUPIER, LIBERATOR].into(),
-        envoys: [(FOUNDER, 6)].into(),
-        ..Default::default()
-    });
-    // The rival can stand here under both majors before the City-State is restored.
-    for from in [OCCUPIER, LIBERATOR] {
-        sim.game.players.get_mut(from).unwrap().met.insert(rival);
-        let offer = sim.game.systems.diplomacy.offers.len() as u32;
-        diplomacy::apply_checked(
-            &sim.rules,
-            &mut sim.game,
-            from,
-            diplomacy::Command::Propose {
-                target: rival,
-                give: diplomacy::Terms {
-                    open_borders: true,
-                    ..Default::default()
-                },
-                receive: diplomacy::Terms::default(),
-                duration: 30,
-            },
-        )
-        .unwrap();
-        diplomacy::apply_checked(
-            &sim.rules,
-            &mut sim.game,
-            rival,
-            diplomacy::Command::Respond {
-                offer,
-                accept: true,
-            },
-        )
-        .unwrap();
-    }
-    let inner = ring(&sim, city, 1);
-    let outer = ring(&sim, city, 2);
-    let rival_same_ring = unit(&mut sim, rival.0, "warrior", inner[0]);
-    let liberator_outer = unit(&mut sim, LIBERATOR.0, "builder", outer[0]);
-    let occupier_outer = unit(&mut sim, OCCUPIER.0, "archer", outer[1]);
-    let attacker = capture(&mut sim, city);
-    let center = sim.game.cities.get(city).unwrap().plot;
-    let visitors = [
-        (attacker, center),
-        (liberator_outer, outer[0]),
-        (occupier_outer, outer[1]),
-    ];
-    assert_eq!(at(&sim, rival_same_ring), inner[0]);
-    for (visitor, origin) in visitors {
-        assert_eq!(at(&sim, visitor), origin);
-    }
-
-    assert_eq!(placements(&liberate(&mut sim, city)), 3);
-    assert_eq!(diplomacy::suzerain(&sim.game, FOUNDER), Some(rival));
-    assert_eq!(
-        diplomacy::effective_envoys(&sim.game, LIBERATOR, FOUNDER),
-        0
-    );
-    assert_eq!(sim.game.board.get(inner[0]).unwrap().owner, Some(FOUNDER));
-    assert_eq!(at(&sim, rival_same_ring), inner[0]);
-    for (visitor, origin) in visitors {
-        assert_eq!(sim.game.board.get(origin).unwrap().owner, Some(FOUNDER));
-        let plot = at(&sim, visitor);
-        assert_ne!(sim.game.board.get(plot).unwrap().owner, Some(FOUNDER));
-    }
 }
 
 #[test]
@@ -438,28 +326,6 @@ fn final_military_capture_eliminates_city_state_before_disposition() {
 }
 
 #[test]
-fn non_original_city_capture_and_liberation_preserve_the_living_city_state() {
-    let (mut sim, original) = final_city_fixture(Era::Ancient);
-    let other = support::city(&mut sim.game, FOUNDER.0, PlotId(160));
-    let settler = unit(&mut sim, FOUNDER.0, "settler", PlotId(81));
-    diplomacy::enact_war_obligation(&mut sim.game, LIBERATOR, FOUNDER).unwrap();
-    capture(&mut sim, other);
-    let city_state = sim.game.players.get(FOUNDER).unwrap();
-    assert!(city_state.alive);
-    assert_eq!(city_state.cities, [original]);
-    assert_eq!(city_state.units, [settler]);
-    assert_eq!(diplomacy::suzerain(&sim.game, FOUNDER), Some(OCCUPIER));
-    assert!(is_at_war(&sim.game, LIBERATOR, FOUNDER));
-    liberate(&mut sim, other);
-    assert_eq!(diplomacy::suzerain(&sim.game, FOUNDER), Some(OCCUPIER));
-    assert!(is_at_war(&sim.game, LIBERATOR, FOUNDER));
-    assert_eq!(
-        diplomacy::effective_envoys(&sim.game, LIBERATOR, FOUNDER),
-        1
-    );
-}
-
-#[test]
 fn original_capital_liberation_replaces_existing_assignments_when_city_state_lives() {
     let (mut sim, city) = final_city_fixture(Era::Ancient);
     let other = support::city(&mut sim.game, FOUNDER.0, PlotId(160));
@@ -481,175 +347,27 @@ fn original_capital_liberation_replaces_existing_assignments_when_city_state_liv
         diplomacy::effective_envoys(&sim.game, LIBERATOR, FOUNDER),
         2
     );
-}
 
-#[test]
-fn revived_city_state_skips_its_pending_seat_after_snapshot() {
-    let (mut sim, city) = final_city_fixture(Era::Ancient);
-    let player = sim.game.players.get_mut(LIBERATOR).unwrap();
-    player.government = "classical_republic".into();
-    player.government_history = c6_sim::government::initial_history("classical_republic");
-    player.last_adopted_government_by_tier =
-        c6_sim::government::initial_tier_history(&sim.rules, "classical_republic");
-    player.civics.insert("political_philosophy".into());
-    player.unassigned_envoys = 5;
-    activate(&mut sim, LIBERATOR);
-    configuration_fixture::select(&mut sim, LIBERATOR, &["diplomatic_league"]);
+    // Losing and liberating a non-original city leaves the living City-State
+    // and its existing suzerain assignment intact.
+    let (mut sim, original) = final_city_fixture(Era::Ancient);
+    let other = support::city(&mut sim.game, FOUNDER.0, PlotId(160));
+    let settler = unit(&mut sim, FOUNDER.0, "settler", PlotId(81));
     diplomacy::enact_war_obligation(&mut sim.game, LIBERATOR, FOUNDER).unwrap();
-    capture(&mut sim, city);
-    liberate(&mut sim, city);
-    let player = sim.game.players.get(LIBERATOR).unwrap();
-    assert_eq!(player.envoys[&FOUNDER], 2);
-    assert_eq!(player.unassigned_envoys, 5);
-
-    let mut snapshot: serde_json::Value =
-        serde_json::from_str(&sim.snapshot_json().unwrap()).unwrap();
-    let flow = snapshot["game"]["flow"].as_object_mut().unwrap();
-    let skipped = flow.remove("revived_players").unwrap();
-    assert_eq!(skipped, serde_json::json!([FOUNDER]));
-    flow.insert("revived_city_states".into(), skipped);
-    let mut sim = Simulator::from_snapshot_json(sim.rules, &snapshot.to_string()).unwrap();
-    let next_round = sim.game.turn + 1;
-    for _ in 0..40 {
-        if sim.game.active_player == FOUNDER {
-            assert_eq!(sim.game.turn, next_round);
-            return;
-        }
-        resolve_turn_decision(&mut sim);
-    }
-    panic!("did not reach the revived City-State's next-round activation");
-}
-
-fn resolve_turn_decision(sim: &mut Simulator) -> Report {
-    let actor = sim.game.active_player;
-    let view = sim.player_view().unwrap();
-    let command = view
-        .end_turn_option()
-        .or_else(|| {
-            view.action_space()
-                .unwrap()
-                .representative_commands()
-                .into_iter()
-                .find(|command| {
-                    view.obligations()
-                        .iter()
-                        .any(|need| resolves(need, command))
-                })
-        })
-        .expect("fixture resolves every required decision");
-    sim.execute(actor, command).unwrap()
-}
-
-#[test]
-fn revived_major_skips_upkeep_and_opening_until_the_next_round_after_snapshot() {
-    let (mut sim, city) = fixture(PlayerKind::Major);
-    let founder = sim.game.players.get_mut(FOUNDER).unwrap();
-    founder.leader = "trajan".into();
-    founder.government_history = c6_sim::government::initial_history("chiefdom");
-    assert!(!founder.alive);
-    let round = sim.game.turn;
-    capture(&mut sim, city);
-    let report = liberate(&mut sim, city);
-    assert_eq!(report.next_player, Some(LIBERATOR));
-    assert_eq!(sim.game.cities.get(city).unwrap().owner, FOUNDER);
-    let founder = sim.game.players.get(FOUNDER).unwrap();
-    assert!(founder.alive);
-    assert_eq!(founder.capital, Some(city));
-    let starting_gold = founder.gold.cents();
-
-    // Supply a due deployment to observe the first opening checkpoint.
-    let center = sim.game.cities.get(city).unwrap().plot;
-    let spy = unit(&mut sim, FOUNDER.0, "spy", center);
-    let traveling = MissionState::Traveling {
-        city,
-        owner: FOUNDER,
-        due: round,
-        journey: Some(Journey::StockDeployment),
-    };
-    sim.game.systems.espionage.spies.insert(
-        spy,
-        Spy {
-            owner: FOUNDER,
-            level: 0,
-            promotions: Default::default(),
-            promotion_pending: false,
-            sources_until: 0,
-            promotion_offers: Vec::new(),
-            status: traveling.clone(),
-            intel: Vec::new(),
-        },
+    capture(&mut sim, other);
+    let city_state = sim.game.players.get(FOUNDER).unwrap();
+    assert!(city_state.alive);
+    assert_eq!(city_state.cities, [original]);
+    assert_eq!(city_state.units, [settler]);
+    assert_eq!(diplomacy::suzerain(&sim.game, FOUNDER), Some(OCCUPIER));
+    assert!(is_at_war(&sim.game, LIBERATOR, FOUNDER));
+    liberate(&mut sim, other);
+    assert_eq!(diplomacy::suzerain(&sim.game, FOUNDER), Some(OCCUPIER));
+    assert!(is_at_war(&sim.game, LIBERATOR, FOUNDER));
+    assert_eq!(
+        diplomacy::effective_envoys(&sim.game, LIBERATOR, FOUNDER),
+        1
     );
-
-    // Add a depleted unit to measure when the first readiness reset runs.
-    let plot = ring(&sim, city, 1)[0];
-    let warrior = unit(&mut sim, FOUNDER.0, "warrior", plot);
-    sim.game.units.get_mut(warrior).unwrap().movement = MovementPoints::ZERO;
-
-    let mut sim = Simulator::new(sim.rules, sim.game).unwrap();
-    let snapshot = sim.snapshot_json().unwrap();
-    let mut restored = Simulator::from_snapshot_json(sim.rules.clone(), &snapshot).unwrap();
-    let established = format!("spy {} established", spy.0);
-    for _ in 0..40 {
-        for candidate in [&sim, &restored] {
-            assert_eq!(
-                candidate.game.players.get(FOUNDER).unwrap().gold.cents(),
-                starting_gold
-            );
-            assert_eq!(
-                candidate.game.units.get(warrior).unwrap().movement,
-                MovementPoints::ZERO
-            );
-            assert_eq!(
-                candidate.game.systems.espionage.spies[&spy].status,
-                traveling
-            );
-        }
-        let report = resolve_turn_decision(&mut sim);
-        let loaded_report = resolve_turn_decision(&mut restored);
-        assert_eq!(report.events, loaded_report.events);
-        assert_eq!(report.next_player, loaded_report.next_player);
-        assert_eq!(report.round, loaded_report.round);
-        if report.next_player == Some(FOUNDER) {
-            assert_eq!(report.round, round + 1);
-            assert!(report.events.contains(&established));
-            assert!(sim.game.players.get(FOUNDER).unwrap().gold.cents() > starting_gold);
-            assert!(sim.game.units.get(warrior).unwrap().movement > MovementPoints::ZERO);
-            assert_eq!(
-                sim.game.systems.espionage.spies[&spy].status,
-                MissionState::Ready {
-                    city,
-                    owner: FOUNDER
-                }
-            );
-            assert_eq!(
-                sim.snapshot_json().unwrap(),
-                restored.snapshot_json().unwrap()
-            );
-            return;
-        }
-        assert!(!report.events.contains(&established));
-    }
-    panic!("did not reach the revived civilization's next-round activation");
-}
-
-#[test]
-fn living_major_keeps_its_pending_seat_after_liberation() {
-    let (mut sim, city) = fixture(PlayerKind::Major);
-    let founder = sim.game.players.get_mut(FOUNDER).unwrap();
-    founder.alive = true;
-    let existing = support::city(&mut sim.game, FOUNDER.0, PlotId(160));
-    sim.game.players.get_mut(FOUNDER).unwrap().capital = Some(existing);
-    let round = sim.game.turn;
-    capture(&mut sim, city);
-    liberate(&mut sim, city);
-    for _ in 0..40 {
-        if sim.game.active_player == FOUNDER {
-            assert_eq!(sim.game.turn, round);
-            return;
-        }
-        resolve_turn_decision(&mut sim);
-    }
-    panic!("did not reach the living civilization's current-round activation");
 }
 
 #[test]

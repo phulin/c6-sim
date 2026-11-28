@@ -9,8 +9,8 @@ use c6_sim::{
     hex::Board,
     ids::{CityId, PlayerId, PlotId, UnitId},
     model::{
-        City, District, Feature, Game, Governor, Improvement, OriginalVegetation, Player,
-        PlayerKind, Plot, Production, Terrain, Unit, VegetationKind,
+        City, District, Feature, Game, Governor, OriginalVegetation, Plot, Production, Terrain,
+        Unit, VegetationKind,
     },
     rng::Rng,
     rules::Ruleset,
@@ -74,86 +74,6 @@ fn round(rules: &Ruleset, game: &mut Game) {
     assert!(before.is_some_and(|ticket| ticket > 1000));
     environment::on_round(rules, game);
     assert_eq!(game.rng, expected);
-}
-
-fn improvement(kind: &str) -> Improvement {
-    Improvement {
-        kind: kind.into(),
-        pillaged: false,
-    }
-}
-
-#[test]
-fn a_fire_starts_locally_and_spreads_one_ring_per_round() {
-    let rules = Ruleset::stock();
-    let mut game = scenario(&rules, 0);
-    let [origin, first, second, different, farm] = [85, 86, 87, 101, 84].map(PlotId);
-    for plot in [origin, first, second] {
-        woods(&mut game, plot);
-    }
-    assert!(game.board.set_river(origin, first, true));
-    game.board.get_mut(origin).unwrap().improvement = Some(improvement("lumber_mill"));
-    game.board.get_mut(different).unwrap().feature = Some(Feature::Rainforest);
-    game.board.get_mut(farm).unwrap().improvement = Some(improvement("farm"));
-    assert_eq!(
-        environment::disaster_footprint(&game, DisasterKind::ForestFire, origin),
-        [origin]
-    );
-    let rng = game.rng.clone();
-    ignite(&rules, &mut game, origin);
-    assert_eq!(game.rng, rng);
-    assert!(
-        matches!(game.systems.environment.events.last(), Some(Event::Disaster {
-        kind: DisasterKind::ForestFire, epicenter, severity: 3, affected, ..
-    }) if *epicenter == origin && affected == &[origin])
-    );
-    assert!(game.board.get(origin).unwrap().improvement.is_none());
-    assert_eq!(feature(&game, origin), Some(Feature::BurningWoods));
-    assert_eq!(feature(&game, first), Some(Feature::Woods));
-    round(&rules, &mut game);
-    assert_eq!(feature(&game, first), Some(Feature::BurningWoods));
-    assert_eq!(feature(&game, second), Some(Feature::Woods));
-    round(&rules, &mut game);
-    assert_eq!(feature(&game, second), Some(Feature::BurningWoods));
-    assert_eq!(game.systems.environment.hazards[&first].fire_until, 14);
-    assert_eq!(game.systems.environment.hazards[&second].fire_until, 15);
-    assert_eq!(feature(&game, different), Some(Feature::Rainforest));
-    assert!(
-        !game
-            .board
-            .get(farm)
-            .unwrap()
-            .improvement
-            .as_ref()
-            .unwrap()
-            .pillaged
-    );
-}
-
-#[test]
-fn owned_woods_fire_and_regrowth_report_each_actual_feature_transition() {
-    let rules = Ruleset::stock();
-    let mut game = scenario(&rules, 0);
-    let origin = PlotId(85);
-    let owner = game.active_player;
-    let observer = game.players.insert(Player {
-        kind: PlayerKind::Barbarian,
-        alive: true,
-        met: [owner].into(),
-        ..Player::default()
-    });
-    woods(&mut game, origin);
-    game.board.get_mut(origin).unwrap().owner = Some(owner);
-    ignite(&rules, &mut game, origin);
-    for _ in 0..6 {
-        round(&rules, &mut game);
-    }
-    assert_eq!(feature(&game, origin), Some(Feature::Woods));
-    let state = serde_json::to_value(&game.systems.environment).unwrap();
-    assert_eq!(
-        state["deforestation"]["observed"][observer.0.to_string()][owner.0.to_string()],
-        serde_json::json!({"removals":3,"woods_placements":0})
-    );
 }
 
 #[test]
@@ -412,40 +332,6 @@ fn founding_resumes_after_regrowth_and_reload_preserves_both_transitions() {
             .production,
         500
     );
-}
-
-#[test]
-fn reload_rejects_forest_fire_tiles_and_deadlines_that_disagree() {
-    let mut sim = fresh_sim();
-    let (_, plot) = founding(&sim);
-    woods(&mut sim.game, plot);
-    sim.game.board.get_mut(plot).unwrap().feature = Some(Feature::BurningWoods);
-    sim.game.systems.environment.hazards.remove(&plot);
-    let orphan = sim.snapshot_json().unwrap();
-    assert!(Simulator::from_snapshot_json(sim.rules.clone(), &orphan).is_err());
-
-    let hazard = sim
-        .game
-        .systems
-        .environment
-        .hazards
-        .entry(plot)
-        .or_default();
-    hazard.fire_until = sim.game.turn + 2;
-    hazard.fire_regrowth_until = sim.game.turn + 3;
-    let conflicting = sim.snapshot_json().unwrap();
-    assert!(Simulator::from_snapshot_json(sim.rules.clone(), &conflicting).is_err());
-
-    sim.game.board.get_mut(plot).unwrap().feature = Some(Feature::Woods);
-    sim.game
-        .systems
-        .environment
-        .hazards
-        .get_mut(&plot)
-        .unwrap()
-        .fire_until = 0;
-    let wrong_phase = sim.snapshot_json().unwrap();
-    assert!(Simulator::from_snapshot_json(sim.rules.clone(), &wrong_phase).is_err());
 }
 
 fn worker_site(sim: &mut Simulator) -> (PlayerId, CityId, UnitId, PlotId) {

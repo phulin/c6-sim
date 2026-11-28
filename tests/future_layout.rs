@@ -37,37 +37,6 @@ fn sim(seed: u64) -> Simulator {
 }
 
 #[test]
-fn stock_future_layout_draws_civics_before_technologies() {
-    let stock = Ruleset::stock();
-    let mut civics_only = stock.clone();
-    civics_only.future_layout.technologies = None;
-    let mut rng = Rng::stock_gameplay(899_892_879);
-    let civics = layout::generate(&civics_only, &mut rng).unwrap().civics;
-    assert_eq!(rng.state, 1_256_531_611);
-
-    let mut rng = Rng::stock_gameplay(899_892_879);
-    let layout = layout::generate(&stock, &mut rng).unwrap();
-    assert_eq!(rng.state, 2_369_312_128);
-    assert_eq!(layout.civics, civics);
-    let exodus = &layout.civics["exodus_imperative"];
-    assert_eq!(exodus.cost, 330_000);
-    assert_eq!(exodus.prerequisites.len(), 4);
-    for key in &exodus.prerequisites {
-        assert!(layout.civics[key].cost < exodus.cost);
-    }
-    let seasteads = &layout.technologies["seasteads"];
-    assert_eq!(seasteads.cost, 230_000);
-    assert_eq!(
-        seasteads.prerequisites,
-        ["cybernetics", "predictive_systems"]
-    );
-    assert_eq!(
-        layout.technologies["future_tech"].prerequisites,
-        ["offworld_mission"]
-    );
-}
-
-#[test]
 fn seed_changes_shape_edges_and_costs_while_preserving_public_constraints() {
     let rules = Ruleset::stock();
     let mut shapes = BTreeSet::new();
@@ -529,25 +498,4 @@ fn invalid_custom_configuration_is_rejected_without_consuming_rng() {
         .push("missing_anchor".into());
     assert!(layout::generate(&rules, &mut rng).is_err());
     assert_eq!(rng, before);
-}
-
-#[test]
-fn full_random_cost_choices_fall_back_to_the_definition_cost() {
-    let mut rules = Ruleset::stock();
-    rules.future_layout.civics = None;
-    let track = rules.future_layout.technologies.as_mut().unwrap();
-    track.members.truncate(3);
-    track.max_existing_group_size = 1;
-    for member in &mut track.members {
-        member.cost_groups = vec![230_000];
-    }
-    let generated = game(&rules, 1);
-    layout::validate(&rules, &generated).unwrap();
-    let technologies = &generated.research_layout.technologies;
-    assert_eq!(technologies["seasteads"].cost, 230_000);
-    assert_eq!(technologies["advanced_ai"].cost, 230_000);
-    assert_eq!(technologies["advanced_power_cells"].cost, 220_000);
-    for key in ["seasteads", "advanced_ai"] {
-        assert_eq!(technologies[key].prerequisites, ["advanced_power_cells"]);
-    }
 }

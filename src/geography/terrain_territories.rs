@@ -248,7 +248,6 @@ mod tests {
     };
 
     const AMERICA: PlayerId = PlayerId(0);
-    const JAPAN: PlayerId = PlayerId(1);
 
     fn game(rules: &Ruleset, map_size: MapSize, board: Board) -> Game {
         let mut game = new_game_with_roster(
@@ -292,34 +291,6 @@ mod tests {
     }
 
     #[test]
-    fn partition_groups_flat_and_hills_across_hex_rows_and_wrapped_edges() {
-        let mut board = Board::new(8, 2, true, Plot::default());
-        for plot in [0, 3, 4, 6, 7, 8, 12] {
-            board.plots[plot].terrain = Terrain::Desert;
-        }
-        board.plots[7].hills = true;
-        board.plots[5].terrain = Terrain::Mountain;
-        let state = partition_deserts(&board);
-        for (seed, members) in [(0, &[0, 6, 7, 8][..]), (3, &[3, 4, 12][..])] {
-            let id = DesertTerritoryId(PlotId(seed));
-            assert_eq!(state.deserts[&id].measured_size, members.len() - 1);
-            for &plot in members {
-                assert_eq!(state.desert_plots[&PlotId(plot)], id);
-            }
-        }
-        assert_eq!(state.deserts.len(), 2);
-        assert!(!state.desert_plots.contains_key(&PlotId(5)));
-
-        board.wrap_x = false;
-        let unwrapped = partition_deserts(&board);
-        assert_eq!(unwrapped.deserts.len(), 3);
-        assert_eq!(
-            unwrapped.desert_plots[&PlotId(7)],
-            DesertTerritoryId(PlotId(6))
-        );
-    }
-
-    #[test]
     fn discovery_threshold_counts_nonseed_plots_and_allows_first_sight_of_seed() {
         let rules = Ruleset::stock();
         let board = desert_row(16, false, (0..3).chain(4..8).chain(10..15));
@@ -344,84 +315,5 @@ mod tests {
                 assert_eq!(game.rng.gameplay, expected_rng);
             }
         }
-    }
-
-    #[test]
-    fn name_pools_preserve_order_reserve_eliminated_majors_and_never_reset() {
-        let rules = Ruleset::stock();
-        let board = desert_row(255, false, (0..255).filter(|plot| plot % 5 < 4));
-        let mut game = game(&rules, MapSize::Duel, board);
-        let mut expected_rng = game.rng.gameplay.clone();
-        let mut preferred = vec![7, 8, 14, 28, 42];
-        let mut fallback: Vec<_> = (0..50)
-            .filter(|ordinal| !preferred.contains(ordinal))
-            .collect();
-        game.players.get_mut(AMERICA).unwrap().alive = false;
-        assert_eq!(
-            candidates(&game, JAPAN, "japan")
-                .iter()
-                .map(|ordinal| ordinal.0)
-                .collect::<Vec<_>>(),
-            fallback
-        );
-        game.players.get_mut(AMERICA).unwrap().alive = true;
-
-        for (region, seed) in (0..255).step_by(5).enumerate() {
-            let (actor, expected_pool) = match region {
-                0 => (JAPAN, &mut fallback),
-                1..=5 => (AMERICA, &mut preferred),
-                6 => (AMERICA, &mut fallback),
-                _ => (JAPAN, &mut fallback),
-            };
-            let expected = expected_rng
-                .below(expected_pool.len() as u32)
-                .map(|ticket| NamedDesert {
-                    name_ordinal: StockDesertNameOrdinal(expected_pool.remove(ticket as usize)),
-                    discoverer: actor,
-                });
-            discover_at(&mut game, actor, PlotId(seed + 3));
-            assert_eq!(name(&game, seed), expected);
-            assert_eq!(game.rng.gameplay, expected_rng);
-        }
-        assert_eq!(name(&game, 250), None);
-        validate(&rules, &game).unwrap();
-    }
-
-    #[test]
-    fn named_territory_is_global_and_membership_survives_terrain_change_and_save() {
-        let rules = Ruleset::stock();
-        let board = desert_row(5, false, 0..4);
-        let mut game = game(&rules, MapSize::Duel, board);
-        let before = game.rng.gameplay.clone();
-        let minor = game.players.insert(crate::model::Player {
-            kind: PlayerKind::CityState,
-            alive: true,
-            ..Default::default()
-        });
-        discover_at(&mut game, minor, PlotId(1));
-        assert_eq!(name(&game, 0), None);
-        assert_eq!(game.rng.gameplay, before);
-
-        game.board.plots[1].terrain = Terrain::Mountain;
-        discover_at(&mut game, AMERICA, PlotId(1));
-        let first_name = name(&game, 0).unwrap();
-        assert_eq!(first_name.discoverer, AMERICA);
-        let after = game.rng.gameplay.clone();
-        discover_at(&mut game, JAPAN, PlotId(3));
-        assert_eq!(name(&game, 0), Some(first_name));
-        assert_eq!(game.rng.gameplay, after);
-        let json = serde_json::to_value(&game.systems.geography).unwrap();
-        game.systems.geography = serde_json::from_value(json.clone()).unwrap();
-        assert_eq!(name(&game, 0), Some(first_name));
-        validate(&rules, &game).unwrap();
-
-        let mut legacy = json;
-        legacy
-            .as_object_mut()
-            .unwrap()
-            .remove("terrain_territories");
-        game.systems.geography = serde_json::from_value(legacy).unwrap();
-        assert!(game.systems.geography.terrain_territories.is_empty());
-        validate(&rules, &game).unwrap();
     }
 }

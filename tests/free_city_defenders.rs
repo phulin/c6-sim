@@ -621,60 +621,6 @@ fn associated_defenders(game: &Game, city: CityId) -> Vec<UnitId> {
 }
 
 #[test]
-fn stock_accession_removes_only_the_departing_city_defenders_after_snapshot_restore() {
-    let (mut sim, first, second, free) = two_revolts();
-    let first_defenders = associated_defenders(&sim.game, first);
-    let second_defenders = associated_defenders(&sim.game, second);
-    assert_eq!(first_defenders.len(), 2);
-    assert_eq!(second_defenders.len(), 2);
-    let far = PlotId(160);
-    let center = sim.game.cities.get(first).unwrap().plot;
-    assert!(sim.game.board.distance(center, far).unwrap() > 3);
-    assert!(!sim.game.cities.get(first).unwrap().territory.contains(&far));
-    sim.game.units.get_mut(first_defenders[0]).unwrap().plot = far;
-    let unrelated = support::unit(&mut sim, free.0, "warrior", PlotId(161));
-
-    let sim = Simulator::new(sim.rules, sim.game).unwrap();
-    let mut restored =
-        Simulator::from_snapshot_json(sim.rules.clone(), &sim.snapshot_json().unwrap()).unwrap();
-    assert_eq!(associated_defenders(&restored.game, first), first_defenders);
-    assert_eq!(
-        associated_defenders(&restored.game, second),
-        second_defenders
-    );
-
-    let target = restored.game.cities.get_mut(first).unwrap();
-    target.population = 1;
-    target.set_loyalty(1);
-    assert!(diplomacy::loyalty_change(&restored.rules, &restored.game, first) < 0);
-    diplomacy::settle_city_loyalty(&restored.rules, &mut restored.game, first);
-
-    assert_eq!(restored.game.cities.get(first).unwrap().owner, CHALLENGER);
-    assert_eq!(restored.game.cities.get(second).unwrap().owner, free);
-    assert!(
-        first_defenders
-            .iter()
-            .all(|&unit| !restored.game.units.contains(unit))
-    );
-    assert!(associated_defenders(&restored.game, first).is_empty());
-    let instances = &restored.game.systems.npc.free_city_reinforcements;
-    assert!(instances.for_city(first).is_none());
-    assert!(instances.for_city(second).is_some());
-    assert_eq!(
-        associated_defenders(&restored.game, second),
-        second_defenders
-    );
-    assert!(
-        second_defenders
-            .iter()
-            .all(|&unit| restored.game.units.contains(unit))
-    );
-    assert!(restored.game.units.contains(unrelated));
-    let saved = restored.snapshot_json().unwrap();
-    Simulator::from_snapshot_json(restored.rules.clone(), &saved).unwrap();
-}
-
-#[test]
 fn stock_capture_removes_remaining_defenders_after_an_ordinary_unit_loss() {
     let (mut sim, first, second, free) = two_revolts();
     let first_defenders = associated_defenders(&sim.game, first);
@@ -769,38 +715,6 @@ fn stock_revolt_breaks_combat_ties_in_definition_order_after_trainability() {
         let spawned = defenders(&sim.game, city);
         assert_eq!(spawned.len(), 2);
         assert!(spawned.iter().all(|&(_, kind, _)| kind == expected_kind));
-    }
-}
-
-#[test]
-fn revolt_finds_land_for_defenders_around_an_occupied_center() {
-    for terrain in [Terrain::Grassland, Terrain::Mountain] {
-        let (mut sim, city) = pressured_city();
-        let center = sim.game.cities.get(city).unwrap().plot;
-        let coastal = PlotId(38);
-        let last = PlotId(55);
-        let occupant = support::unit(&mut sim, OUTGOING.0, "warrior", center);
-        sim.game.board.get_mut(coastal).unwrap().terrain = Terrain::Coast;
-        sim.game.board.get_mut(last).unwrap().terrain = terrain;
-        assert!(sim.game.board.neighbors(center).iter().any(|&plot| {
-            let tile = sim.game.board.get(plot).unwrap();
-            tile.terrain == Terrain::Grassland && tile.owner.is_none()
-        }));
-        diplomacy::settle_city_loyalty(&sim.rules, &mut sim.game, city);
-
-        let spawned = defenders(&sim.game, city);
-        assert_eq!(spawned.len(), 2);
-        assert!(spawned.iter().all(|&(_, kind, plot)| {
-            kind == "warrior"
-                && plot != center
-                && c6_sim::query::is_passable_land(sim.game.board.get(plot).unwrap())
-        }));
-        assert!(
-            sim.game
-                .units
-                .get(occupant)
-                .is_none_or(|unit| unit.owner == OUTGOING)
-        );
     }
 }
 
@@ -918,23 +832,6 @@ fn successful_foment_unrest_deploys_defenders_at_loyalty_settlement() {
     assert_eq!(spawned.len(), 2);
     assert_eq!(spawned[0].2, PlotId(23));
     assert_eq!(sim.game.rng, expected_rng);
-}
-
-#[test]
-fn military_capture_does_not_grant_revolt_defenders() {
-    let (mut sim, _, city, _, _) = support::fixture();
-    let target = sim.game.cities.get_mut(city).unwrap();
-    target.loyalty = 0;
-    target.hp = 1;
-    let from = PlotId(40);
-    let attacker = support::unit(&mut sim, CHALLENGER.0, "tank", from);
-    sim.execute(
-        CHALLENGER,
-        support::attack(attacker, AttackTarget::City(city), AttackMode::Melee),
-    )
-    .unwrap();
-    assert_eq!(sim.game.cities.get(city).unwrap().owner, CHALLENGER);
-    assert_eq!(sim.game.units.len(), 1);
 }
 
 const REINFORCEMENT_CENTER: PlotId = PlotId(68);

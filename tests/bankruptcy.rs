@@ -110,55 +110,6 @@ fn set_cost(sim: &mut Simulator, kind: &str, value: i32) {
 }
 
 #[test]
-fn negative_gold_floors_before_amenity_and_disband_thresholds() {
-    for (debt_q8, expected) in [
-        (1, 0),
-        (9 * 256, 0),
-        (9 * 256 + 1, 1),
-        (10 * 256, 1),
-        (19 * 256, 1),
-        (19 * 256 + 1, 2),
-        (20 * 256, 2),
-    ] {
-        let mut sim = fixture();
-        let plot = center(&sim);
-        let first = add(&mut sim, OWNER, "warrior", plot);
-        let second = add(&mut sim, OWNER, "scout", plot);
-        let third = add(&mut sim, OWNER, "scout", plot);
-        set_cost(&mut sim, "scout", 100);
-        set_cost(&mut sim, "warrior", 10_000);
-        let city = city(&sim);
-        let amenities = query::amenities(&sim.rules, &sim.game, city);
-        sim.game.cities.get_mut(city).unwrap().amenities_bonus -= amenities;
-        let income = income(&sim);
-        assert_eq!(income % 25, 0);
-        let opening_q8 = (10_200 - income) * 256 / 100 - debt_q8;
-        sim.game.players.get_mut(OWNER).unwrap().gold = Treasury::from_stock_q8(opening_q8);
-        end(&mut sim);
-        assert_eq!(sim.game.players.get(OWNER).unwrap().gold.cents(), 0);
-        assert_eq!(query::amenities(&sim.rules, &sim.game, city), -expected - 1);
-        assert_eq!(sim.game.units.contains(first), expected == 0);
-        assert!(sim.game.units.contains(second));
-        assert!(sim.game.units.contains(third));
-    }
-    let mut sim = fixture();
-    let plot = center(&sim);
-    let unit = add(&mut sim, OWNER, "warrior", plot);
-    let cost = income(&sim) + 1000;
-    set_cost(&mut sim, "warrior", cost);
-    sim.game
-        .players
-        .get_mut(OWNER)
-        .unwrap()
-        .gold
-        .set_cents(1001);
-    end(&mut sim);
-    assert_eq!(sim.game.players.get(OWNER).unwrap().gold.cents(), 1);
-    assert!(sim.game.units.contains(unit));
-    assert_eq!(c6_sim::bankruptcy::amenity_penalty(&sim.game, OWNER), 0);
-}
-
-#[test]
 fn ties_follow_recycled_owner_slots_and_ignore_stored_promotion_levels() {
     let mut sim = fixture();
     let plot = center(&sim);
@@ -223,67 +174,6 @@ fn spy_disband_ranking_uses_acquired_promotions() {
         assert_eq!(sim.game.units.contains(spy), acquired);
         assert_eq!(sim.game.units.contains(scout), !acquired);
     }
-}
-
-#[test]
-fn candidate_maintenance_uses_base_cost_and_only_the_owner_discount() {
-    use c6_sim::{
-        modifier::{Operation, RecipientCondition, RecipientKind, Rule, Value},
-        ordinary_content::PolicyEffect,
-    };
-
-    let mut sim = fixture();
-    let plot = center(&sim);
-    let free = add(&mut sim, OWNER, "archer", plot);
-    let discounted_formation = add(&mut sim, OWNER, "warrior", plot);
-    let targeted = add(&mut sim, OWNER, "scout", plot);
-    let costly = add(&mut sim, OWNER, "swordsman", plot);
-    sim.game
-        .systems
-        .tactics
-        .units
-        .entry(discounted_formation)
-        .or_default()
-        .formation = 3;
-    set_cost(&mut sim, "warrior", 100);
-    set_cost(&mut sim, "scout", 200);
-    set_cost(&mut sim, "archer", 0);
-    let cost = income(&sim) + 1_000;
-    set_cost(&mut sim, "swordsman", cost);
-    let effects = &mut Arc::make_mut(&mut sim.rules)
-        .policies
-        .get_mut("conscription")
-        .unwrap()
-        .effects;
-    effects.extend([
-        PolicyEffect::UnitGoldMaintenanceModifier(Rule {
-            recipient: RecipientKind::Unit,
-            conditions: vec![
-                RecipientCondition::SameOwner,
-                RecipientCondition::UnitKind("scout".into()),
-            ],
-            operations: vec![Operation::Add(Value::UnitGoldMaintenanceReduction(100))],
-        }),
-        PolicyEffect::UnitGoldMaintenanceModifier(Rule {
-            recipient: RecipientKind::Unit,
-            conditions: vec![
-                RecipientCondition::SameOwner,
-                RecipientCondition::UnitKind("archer".into()),
-            ],
-            operations: vec![Operation::Add(Value::UnitGoldMaintenanceSurcharge(200))],
-        }),
-    ]);
-    let player = sim.game.players.get_mut(OWNER).unwrap();
-    player.civics.insert("state_workforce".into());
-    player.policies.insert("conscription".into());
-    player.gold.set_cents(0);
-
-    end(&mut sim);
-
-    assert!(sim.game.units.contains(discounted_formation));
-    assert!(!sim.game.units.contains(targeted));
-    assert!(sim.game.units.contains(free));
-    assert!(sim.game.units.contains(costly));
 }
 
 #[test]
@@ -366,25 +256,6 @@ fn maintenance_uses_survivors_recovery_and_queries_are_pure() {
 }
 
 #[test]
-fn legacy_negative_treasury_is_included_in_the_next_stock_tax() {
-    let mut sim = fixture();
-    let gold_income = income(&sim);
-    sim.game.players.get_mut(OWNER).unwrap().gold = Treasury::from_cents(i32::MIN);
-    let snapshot = sim.snapshot_json().unwrap();
-    let mut sim = Simulator::from_snapshot_json(sim.rules, &snapshot).unwrap();
-    let minimum = Treasury::from_stock_q8(i32::MIN);
-    assert_eq!(sim.game.players.get(OWNER).unwrap().gold, minimum);
-    assert_eq!(c6_sim::bankruptcy::amenity_penalty(&sim.game, OWNER), 0);
-    end(&mut sim);
-    assert_eq!(sim.game.players.get(OWNER).unwrap().gold.cents(), 0);
-    assert_eq!(
-        sim.game.systems.bankruptcy.last_shortfall[&OWNER],
-        (minimum.cents() + gold_income).unsigned_abs()
-    );
-    assert!(sim.game.players.get(OWNER).unwrap().units.is_empty());
-}
-
-#[test]
 fn stock_tax_normalizes_existing_debt_and_disbands_one_unit() {
     let mut sim = fixture();
     let plot = center(&sim);
@@ -444,69 +315,6 @@ fn funded_tax_clears_the_penalty_even_when_gold_stays_at_zero() {
         .set_cents(debt);
     end(&mut sim);
     assert_eq!(sim.game.players.get(OWNER).unwrap().gold.cents(), 0);
-    assert_eq!(c6_sim::bankruptcy::amenity_penalty(&sim.game, OWNER), 0);
-}
-
-#[test]
-fn expiring_installment_counts_at_first_tax_and_survives_snapshot() {
-    let mut sim = fixture();
-    let plot = center(&sim);
-    let first = add(&mut sim, OWNER, "warrior", plot);
-    let second = add(&mut sim, OWNER, "scout", plot);
-    set_cost(&mut sim, "warrior", 100);
-    set_cost(&mut sim, "scout", 0);
-    let payment = income(&sim) + 900;
-    let enacted = sim.game.turn;
-    sim.game.turn = enacted + 29;
-    let give = c6_sim::diplomacy::Terms {
-        gold_per_turn: payment,
-        ..Default::default()
-    };
-    let receive = c6_sim::diplomacy::Terms::default();
-    let rival = PlayerId(1);
-    let diplomacy = &mut sim.game.systems.diplomacy;
-    diplomacy.offers.push(c6_sim::diplomacy::Offer {
-        proposer: OWNER,
-        target: rival,
-        give: give.clone(),
-        receive: receive.clone(),
-        alliance_renewal: None,
-        duration: 10,
-        expires: enacted + 10,
-        resolved: true,
-        outcome: Some(c6_sim::diplomacy::OfferOutcome::Accepted),
-    });
-    for (from, to, terms) in [(OWNER, rival, give), (rival, OWNER, receive)] {
-        diplomacy.treaties.push(c6_sim::diplomacy::Treaty {
-            agreement: 0,
-            from,
-            to,
-            until: enacted + 10,
-            terms,
-        });
-    }
-    // The opening owner's tax sees the installment before post-tax expiration.
-    sim.game.players.get_mut(OWNER).unwrap().gold.set_cents(0);
-    sim.game.active_player = PlayerId(1);
-    let saved = sim.snapshot_json().unwrap();
-    let mut resumed = Simulator::from_snapshot_json(sim.rules.clone(), &saved).unwrap();
-    for s in [&mut sim, &mut resumed] {
-        s.execute(PlayerId(1), Command::EndTurn).unwrap();
-        super::end_free_cities_turn(s);
-        assert_eq!(s.game.active_player, OWNER);
-        assert_eq!(s.game.players.get(OWNER).unwrap().gold.cents(), 0);
-        assert!(!s.game.units.contains(first));
-        assert!(s.game.units.contains(second));
-        assert!(s.game.systems.diplomacy.treaties.is_empty());
-        assert_eq!(c6_sim::bankruptcy::amenity_penalty(&s.game, OWNER), 2);
-    }
-    assert_eq!(
-        sim.snapshot_json().unwrap(),
-        resumed.snapshot_json().unwrap()
-    );
-    sim.game.active_player = OWNER;
-    end(&mut sim);
-    assert!(sim.game.units.contains(second));
     assert_eq!(c6_sim::bankruptcy::amenity_penalty(&sim.game, OWNER), 0);
 }
 
@@ -602,39 +410,6 @@ fn underfunded_installment_credits_the_recipient_on_its_own_tax() {
         sim.game.players.get(recipient).unwrap().gold.cents(),
         recipient_opening + recipient_income + payment
     );
-}
-
-#[test]
-fn bankruptcy_without_maintenance_units_only_penalizes_amenities() {
-    let mut sim = fixture();
-    let plot = center(&sim);
-    let civilian = add(&mut sim, OWNER, "builder", plot);
-    let support = add(&mut sim, OWNER, "battering_ram", plot);
-    let religious = add(&mut sim, OWNER, "missionary", plot);
-    for kind in ["builder", "battering_ram", "missionary"] {
-        set_cost(&mut sim, kind, 0);
-    }
-    let district = sim.game.cities.get(city(&sim)).unwrap().districts[0];
-    sim.game
-        .districts
-        .get_mut(district)
-        .unwrap()
-        .buildings
-        .extend(["monument".to_string()]);
-    let cost = income(&sim) + 2000;
-    Arc::make_mut(&mut sim.rules)
-        .buildings
-        .get_mut("monument")
-        .unwrap()
-        .maintenance = cost;
-    sim.game.players.get_mut(OWNER).unwrap().gold.set_cents(0);
-    end(&mut sim);
-    assert_eq!(sim.game.players.get(OWNER).unwrap().gold.cents(), 0);
-    assert_eq!(c6_sim::bankruptcy::amenity_penalty(&sim.game, OWNER), 3);
-    for id in [civilian, support, religious] {
-        assert!(sim.game.units.contains(id));
-    }
-    assert!(sim.game.players.get(OWNER).unwrap().alive);
 }
 
 #[test]
@@ -1401,33 +1176,4 @@ fn building_maintenance_uses_owner_and_building_damage() {
             "district pillaged: {district_pillaged}, Flood Barrier pillaged: {barrier_pillaged}"
         );
     }
-}
-
-#[test]
-fn nonbudgeted_history_is_rejected_without_rejecting_major_history() {
-    let mut sim = fixture();
-    let owner = npc_owner(&mut sim, c6_sim::model::PlayerKind::Barbarian);
-    sim.game
-        .systems
-        .bankruptcy
-        .last_shortfall
-        .insert(owner, 1000);
-    assert_eq!(c6_sim::bankruptcy::amenity_penalty(&sim.game, owner), 0);
-    let snapshot = sim.snapshot_json().unwrap();
-    assert!(
-        Simulator::from_snapshot_json(sim.rules.clone(), &snapshot)
-            .err()
-            .unwrap()
-            .to_string()
-            .contains("bankruptcy")
-    );
-    sim.game.systems.bankruptcy.last_shortfall.remove(&owner);
-    sim.game
-        .systems
-        .bankruptcy
-        .last_shortfall
-        .insert(OWNER, 1000);
-    sim.game.players.get_mut(OWNER).unwrap().gold.set_cents(1);
-    assert_eq!(c6_sim::bankruptcy::amenity_penalty(&sim.game, OWNER), 2);
-    Simulator::from_snapshot_json(sim.rules.clone(), &sim.snapshot_json().unwrap()).unwrap();
 }

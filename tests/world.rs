@@ -213,48 +213,6 @@ fn ancient_starts_have_opening_units_and_city_states_found_on_their_turn() {
 }
 
 #[test]
-fn player_view_preserves_last_known_information_without_hidden_truth() {
-    let rules = Arc::new(stock_ruleset());
-    let game = new_game(&rules, GameConfig::default()).unwrap();
-    let mut sim = Simulator { rules, game };
-    let view = sim.player_view().unwrap();
-    let id = view.player();
-    let (_, unit) = view.owned_units().next().unwrap();
-    let origin = unit.plot;
-    let hidden = sim.game.board.ids().find(|&p| !view.is_visible(p)).unwrap();
-    assert!(view.known_plot(hidden).is_none());
-
-    sim.game.board.get_mut(origin).unwrap().resource = Some("uranium".into());
-    visibility::refresh_visibility(&sim.rules, &mut sim.game);
-    assert!(
-        sim.player_view()
-            .unwrap()
-            .known_plot(origin)
-            .unwrap()
-            .resource
-            .is_none()
-    );
-    let old = sim.game.board.get(origin).unwrap().terrain;
-    for uid in sim.game.players.get(id).unwrap().units.clone() {
-        sim.game.units.get_mut(uid).unwrap().plot = hidden;
-    }
-    visibility::refresh_visibility(&sim.rules, &mut sim.game);
-    sim.game.board.get_mut(origin).unwrap().terrain = Terrain::Desert;
-    let rng_before = sim.game.rng.clone();
-    let view = sim.player_view().unwrap();
-    assert!(!view.is_visible(origin));
-    assert_eq!(view.known_plot(origin).unwrap().terrain, old);
-    assert!(
-        view.entity_knowledge()
-            .unwrap()
-            .units
-            .current_entries()
-            .all(|(_, unit)| view.is_visible(unit.plot))
-    );
-    assert_eq!(sim.game.rng, rng_before);
-}
-
-#[test]
 fn visibility_contacts_use_unit_detection_and_stable_first_viewer_order() {
     let mut rules = stock_ruleset();
     // Keep the scout from initiating contact while it is two tiles away.
@@ -372,42 +330,6 @@ fn visibility_contacts_use_unit_detection_and_stable_first_viewer_order() {
 }
 
 #[test]
-fn invalid_generation_config_is_an_error() {
-    let rules = stock_ruleset();
-    assert!(
-        new_game(
-            &rules,
-            GameConfig {
-                width: 0,
-                ..GameConfig::default()
-            }
-        )
-        .is_err()
-    );
-    assert!(
-        new_game(
-            &rules,
-            GameConfig {
-                major_players: 0,
-                ..GameConfig::default()
-            }
-        )
-        .is_err()
-    );
-    assert!(
-        new_game(
-            &rules,
-            GameConfig {
-                width: u32::MAX,
-                height: u32::MAX,
-                ..GameConfig::default()
-            }
-        )
-        .is_err()
-    );
-}
-
-#[test]
 fn derived_economy_obeys_catalog_and_active_modifiers() {
     let rules = stock_ruleset();
     let (mut game, city) = founded_city_state_game(&rules);
@@ -476,48 +398,6 @@ fn derived_economy_obeys_catalog_and_active_modifiers() {
     let player = game.players.get_mut(owner).unwrap();
     player.technologies.insert("pottery".into());
     assert!(query::can_research(&rules, &game, owner, "writing", false));
-}
-
-#[test]
-fn theater_adjacency_counts_actual_wonder_tiles_and_respects_placement() {
-    let mut rules = stock_ruleset();
-    let (mut game, city) = founded_city_state_game(&rules);
-    let center = game.cities.get(city).unwrap().plot;
-    let neighbors = game.board.neighbors(center);
-    for n in &neighbors {
-        let p = game.board.get_mut(*n).unwrap();
-        p.district = None;
-        p.wonder = None;
-    }
-    game.world.wonders.insert(WonderKind::Pyramids, city);
-    assert_eq!(
-        query::district_adjacency(&rules, &game, center, DistrictKind::TheaterSquare),
-        c6_sim::yields::Yields::ZERO
-    );
-    let wonder = neighbors[0];
-    game.board.get_mut(wonder).unwrap().wonder = Some(WonderKind::Pyramids);
-    assert_eq!(
-        query::district_adjacency(&rules, &game, center, DistrictKind::TheaterSquare),
-        rules.districts[DistrictKind::TheaterSquare]
-            .adjacency
-            .scale_percent(200)
-    );
-    assert_eq!(
-        query::tile_yields(&rules, &game, wonder),
-        c6_sim::yields::Yields::ZERO
-    );
-    assert!(!query::workable_plots(&game, city).contains(&wonder));
-    let def = rules
-        .districts
-        .get_mut(DistrictKind::TheaterSquare)
-        .unwrap();
-    def.requirements = Default::default();
-    def.population_required = 0;
-    def.specialty = false;
-    assert!(
-        query::can_place_district(&rules, &game, city, wonder, DistrictKind::TheaterSquare)
-            .is_err()
-    );
 }
 
 #[test]

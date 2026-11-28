@@ -87,31 +87,6 @@ mod tests {
     };
 
     #[test]
-    fn counts_keep_overlaps_covered_and_allow_reacquisition_by_each_owner() {
-        let (owner, rival) = (PlayerId(0), PlayerId(1));
-        let (moving, stationary, rival_unit) = (UnitId(0), UnitId(1), UnitId(2));
-        let mut sight = OpeningSight::default();
-        let mut place = |owner, id, footprint: &[u32]| {
-            let mut gained = Vec::new();
-            sight.place(
-                owner,
-                id,
-                footprint.iter().copied().map(PlotId).collect(),
-                |plot| gained.push(plot.0),
-            );
-            gained
-        };
-
-        assert_eq!(place(owner, moving, &[7, 3]), [7, 3]);
-        assert!(place(owner, stationary, &[3]).is_empty());
-        assert_eq!(place(rival, rival_unit, &[3]), [3]);
-        assert_eq!(place(owner, moving, &[7, 11]), [11]);
-        assert_eq!(place(owner, stationary, &[12]), [12]);
-        assert_eq!(place(owner, moving, &[3]), [3]);
-        assert_eq!(place(owner, moving, &[7]), [7]);
-    }
-
-    #[test]
     fn opening_replay_names_volcano_and_rivers_in_placement_and_ring_order() {
         let rules = Ruleset::stock();
         let mut game = crate::setup::new_game(

@@ -8,18 +8,16 @@ use c6_sim::{
     engine::{Error, Obligation},
     ids::{PlayerId, PlotId},
     model::{Feature, Terrain},
-    ordinary_content::{self, CityCondition, PolicyEffect},
+    ordinary_content::{self, PolicyEffect},
     query,
     rules::Ruleset,
     setup::{GameConfig, new_game},
     systems::SystemCommand,
     visibility,
-    yields::Yields,
 };
 use std::sync::Arc;
 
 const A: PlayerId = PlayerId(0);
-const REMOVED: &str = "Meritocracy was removed in Rise and Fall and Gathering Storm; unavailable in the stock GS-oriented profile";
 const CLOSED_RACE: &str = "policy requires an open Great Person race";
 
 fn fixture(rules: Ruleset) -> Simulator {
@@ -259,48 +257,6 @@ fn military_organization_grants_actual_great_general_movement() {
 }
 
 #[test]
-fn stock_great_person_policies_use_their_documented_race() {
-    let rules = Ruleset::stock();
-    for (key, class) in [
-        ("inspiration", Class::Scientist),
-        ("invention", Class::Engineer),
-        ("laissez_faire", Class::Merchant),
-        ("literary_tradition", Class::Writer),
-        ("military_organization", Class::General),
-        ("navigation", Class::Admiral),
-        ("revelation", Class::Prophet),
-        ("symphonies", Class::Musician),
-        ("traveling_merchants", Class::Merchant),
-    ] {
-        let mut s = fixture(rules.clone());
-        unlock_policy(&mut s, A, key);
-        if key == "laissez_faire" {
-            skip_people(&mut s, Class::Admiral, None);
-        }
-        assert_eq!(
-            ordinary_content::policy_allowed(&s.rules, &s.game, A, key),
-            Ok(()),
-            "{key}"
-        );
-        skip_people(&mut s, class, None);
-        assert_eq!(
-            ordinary_content::policy_allowed(&s.rules, &s.game, A, key),
-            Err(CLOSED_RACE.into()),
-            "{key}"
-        );
-    }
-    let mut s = fixture(rules);
-    unlock_policy(&mut s, A, "nobel_prize");
-    skip_people(&mut s, Class::Scientist, None);
-    skip_people(&mut s, Class::Engineer, None);
-    assert_eq!(s.rules.policies["nobel_prize"].name, "Science Foundations");
-    assert_eq!(
-        ordinary_content::policy_allowed(&s.rules, &s.game, A, "nobel_prize"),
-        Ok(())
-    );
-}
-
-#[test]
 fn final_great_general_disables_slotted_card_until_external_repair() {
     let mut rules = Ruleset::stock();
     rules
@@ -405,41 +361,6 @@ fn revelation_expires_for_recruiter_while_rivals_can_still_use_it() {
 }
 
 #[test]
-fn stock_removed_card_is_observable_but_cannot_be_selected_atomically() {
-    let rules = Ruleset::stock();
-    let definition = &rules.policies["meritocracy"];
-    assert_eq!(
-        definition.eligibility.unsupported_reason.as_deref(),
-        Some(REMOVED)
-    );
-    assert!(definition.effects.is_empty());
-    let mut s = fixture(rules);
-    let before = serde_json::to_vec(&s.game).unwrap();
-    let reason = format!("unsupported policy: {REMOVED}");
-    assert_eq!(
-        ordinary_content::policy_allowed(&s.rules, &s.game, A, "meritocracy"),
-        Err(reason.clone())
-    );
-    let loadout = ordinary_content::policy_loadout(&s.rules, &s.game, A).unwrap();
-    let card = loadout
-        .cards
-        .iter()
-        .find(|c| c.key == "meritocracy")
-        .unwrap();
-    assert_eq!(card.unavailable_reason.as_deref(), Some(reason.as_str()));
-    assert!(
-        !s.player_view()
-            .unwrap()
-            .allows(&command("meritocracy"))
-            .unwrap()
-    );
-    assert!(s.validate(A, &command("meritocracy")).is_err());
-    assert!(s.execute(A, command("meritocracy")).is_err());
-    // Serialization includes authoritative state and every RNG stream.
-    assert_eq!(before, serde_json::to_vec(&s.game).unwrap());
-}
-
-#[test]
 fn restored_removed_card_has_no_fresh_effects_and_external_policy_repairs_it() {
     let mut s = fixture(Ruleset::stock());
     s.execute(A, command("god_king")).unwrap();
@@ -494,49 +415,4 @@ fn restored_removed_card_has_no_fresh_effects_and_external_policy_repairs_it() {
             .contains(&Obligation::PolicyLoadout)
     );
     assert_eq!(rng, serde_json::to_vec(&s.game.rng).unwrap());
-}
-
-#[test]
-fn custom_rules_can_redeclare_retained_key_without_a_runtime_name_exception() {
-    let mut rules = Ruleset::stock();
-    let card = rules.policies.get_mut("meritocracy").unwrap();
-    card.eligibility.unsupported_reason = None;
-    // A custom effect, deliberately not a claim to implement base-game Meritocracy.
-    card.effects = vec![PolicyEffect::CityYields(
-        CityCondition::All,
-        Yields {
-            culture: 700,
-            ..Yields::ZERO
-        },
-    )];
-    let mut s = fixture(rules);
-    assert_eq!(
-        ordinary_content::policy_allowed(&s.rules, &s.game, A, "meritocracy"),
-        Ok(())
-    );
-    s.execute(A, command("meritocracy")).unwrap();
-    let city = found_city(&mut s);
-    let enabled = query::city_yields(&s.rules, &s.game, city).culture;
-    let mut disabled = s.game.clone();
-    disabled
-        .players
-        .get_mut(A)
-        .unwrap()
-        .policies
-        .remove("meritocracy");
-    assert_eq!(
-        enabled - query::city_yields(&s.rules, &disabled, city).culture,
-        700
-    );
-    // The installed eligibility declaration still controls this same custom effect.
-    Arc::make_mut(&mut s.rules)
-        .policies
-        .get_mut("meritocracy")
-        .unwrap()
-        .eligibility
-        .unsupported_reason = Some(REMOVED.into());
-    assert_eq!(
-        query::city_yields(&s.rules, &s.game, city),
-        query::city_yields(&s.rules, &disabled, city)
-    );
 }

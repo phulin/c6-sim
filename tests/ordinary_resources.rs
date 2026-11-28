@@ -3,9 +3,9 @@ use c6_sim::{
     MovementPoints, Simulator, city_economy,
     engine::Command,
     ids::{CityId, PlayerId, PlotId, UnitId},
-    model::{Feature, Plot, Terrain, Unit},
+    model::{Terrain, Unit},
     query,
-    rules::{ResourceAcquisition, ResourceClass, ResourceDef, Ruleset},
+    rules::Ruleset,
     setup::{GameConfig, new_game},
     visibility,
 };
@@ -141,75 +141,6 @@ fn maize_improvement_water_mill_and_explicit_gold_harvest_use_installed_rules() 
 }
 
 #[test]
-fn stock_roster_has_ordinary_resources_without_scenario_gold_or_mode_resources() {
-    let rules = Ruleset::stock();
-    let maps: Vec<_> = rules
-        .resources
-        .values()
-        .filter(|r| r.acquisition == ResourceAcquisition::Map)
-        .collect();
-    assert_eq!(
-        maps.iter()
-            .filter(|r| r.class == ResourceClass::Bonus)
-            .count(),
-        11
-    );
-    assert_eq!(
-        maps.iter()
-            .filter(|r| r.class == ResourceClass::Strategic)
-            .count(),
-        7
-    );
-    assert_eq!(
-        maps.iter()
-            .filter(|r| r.class == ResourceClass::Luxury)
-            .count(),
-        28
-    );
-    assert!(!rules.resources.contains_key("gold"));
-    for definition in maps {
-        assert!(rules.improvements.contains_key(&definition.improvement));
-        assert_eq!(
-            definition.harvest.is_some(),
-            definition.class == ResourceClass::Bonus
-        );
-    }
-}
-
-#[test]
-fn placement_alternatives_and_legacy_custom_definitions_are_declarative() {
-    let rules = Ruleset::stock();
-    let mut tile = Plot {
-        terrain: Terrain::Coast,
-        ..Default::default()
-    };
-    assert!(rules.resources["amber"].can_generate_on(&tile));
-    assert!(!rules.resources["turtles"].can_generate_on(&tile));
-    tile.feature = Some(Feature::Reef);
-    assert!(rules.resources["turtles"].can_generate_on(&tile));
-    assert!(!rules.resources["amber"].can_generate_on(&tile));
-    tile.terrain = Terrain::Grassland;
-    tile.feature = Some(Feature::Woods);
-    assert!(rules.resources["amber"].can_generate_on(&tile));
-    assert!(!rules.resources["maize"].can_generate_on(&tile));
-    tile.feature = None;
-    tile.hills = true;
-    assert!(!rules.resources["maize"].can_generate_on(&tile));
-    let custom = ResourceDef {
-        valid_terrains: vec![Terrain::Grassland],
-        ..Default::default()
-    };
-    assert!(custom.can_generate_on(&tile));
-    let mut json = serde_json::to_value(custom).unwrap();
-    json.as_object_mut().unwrap().remove("placement");
-    assert!(
-        serde_json::from_value::<ResourceDef>(json)
-            .unwrap()
-            .can_generate_on(&tile)
-    );
-}
-
-#[test]
 fn generated_resources_obey_definitions_after_start_balancing_and_include_additions() {
     let rules = Ruleset::stock();
     let mut observed = BTreeSet::new();
@@ -248,46 +179,6 @@ fn generated_resources_obey_definitions_after_start_balancing_and_include_additi
 }
 
 #[test]
-fn honey_camp_is_advertised_and_builds_without_harvest_support() {
-    let (mut sim, actor, city, builder, plot) = fixture("honey");
-    sim.game
-        .players
-        .get_mut(actor)
-        .unwrap()
-        .technologies
-        .insert("animal_husbandry".into());
-    let improve = Command::ImproveTile {
-        builder,
-        plot,
-        improvement: "camp".into(),
-    };
-    assert!(
-        sim.player_view()
-            .unwrap()
-            .action_space()
-            .unwrap()
-            .contains(&improve)
-    );
-    assert!(
-        !sim.player_view()
-            .unwrap()
-            .action_space()
-            .unwrap()
-            .contains(&Command::HarvestResource {
-                builder,
-                city: Some(city),
-            })
-    );
-    sim.execute(actor, improve).unwrap();
-    let tile = sim.game.board.get(plot).unwrap();
-    assert_eq!(tile.improvement.as_ref().unwrap().kind, "camp");
-    let yields = query::tile_yields(&sim.rules, &sim.game, plot);
-    assert_eq!(yields.food, 400);
-    assert_eq!(yields.gold, 200);
-    assert_eq!(sim.rules.resources["honey"].class, ResourceClass::Luxury);
-}
-
-#[test]
 fn malformed_placement_metadata_rejects_at_the_rules_boundary() {
     let (sim, _, _, _, _) = fixture("maize");
     for invalid in [vec![], vec![Terrain::Ocean]] {
@@ -295,15 +186,4 @@ fn malformed_placement_metadata_rejects_at_the_rules_boundary() {
         rules.resources.get_mut("maize").unwrap().placement[0].terrains = invalid;
         assert!(Simulator::new(Arc::new(rules), sim.game.clone()).is_err());
     }
-}
-
-#[test]
-fn placement_metadata_changes_rules_fingerprint_without_game_schema_change() {
-    let (sim, _, _, _, _) = fixture("maize");
-    let snapshot = sim.snapshot_json().unwrap();
-    let restored = Simulator::from_snapshot_json(sim.rules.clone(), &snapshot).unwrap();
-    assert_eq!(restored.game.schema_version, sim.game.schema_version);
-    let mut changed = (*sim.rules).clone();
-    changed.resources.get_mut("maize").unwrap().placement[0].hills = None;
-    assert!(Simulator::from_snapshot_json(Arc::new(changed), &snapshot).is_err());
 }

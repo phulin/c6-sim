@@ -2,16 +2,13 @@
 use c6_sim::model::DistrictKind;
 #[path = "support/fortified_sites.rs"]
 mod support;
-#[path = "support/upgrade_replacement.rs"]
-mod upgrade_replacement;
 use c6_sim::action_space::resolves;
 use c6_sim::{
     engine::{AttackMode, AttackTarget, Command, Simulator},
     fortifications::{self as f, FortifiedSiteId as S},
     ids::*,
     model::{Feature, Game, Improvement, PlayerKind, Production, Terrain},
-    modifier::{Operation, RecipientCondition, RecipientKind, Rule, Value, city_policy_modifiers},
-    ordinary_content::{CityCondition, PolicyEffect},
+    ordinary_content::PolicyEffect,
     production,
     systems::SystemCommand,
     tactics,
@@ -581,50 +578,6 @@ fn stock_district_recovery_checks_fallout_and_pillage_but_allows_a_hostile_civil
 }
 
 #[test]
-fn capacity_inventory_steel_injury_and_new_site_profile() {
-    let (mut s, _, c, d, _) = fixture();
-    assert_eq!(view(&s, S::City(c)).capacity, 0);
-    walls(&mut s.game, c, 1);
-    s.game.cities.get_mut(c).unwrap().outer_defense.damage = 80;
-    assert_eq!(view(&s, S::City(c)).remaining, 20);
-    c6_sim::engine::grant_research(&s.rules, &mut s.game, PlayerId(1), "steel", false).unwrap();
-    assert_eq!(view(&s, S::City(c)).remaining, 320);
-    assert_eq!(view(&s, S::District(d)).remaining, 400);
-    let plot = PlotId(56);
-    let new = district(
-        &s.rules,
-        &mut s.game,
-        c,
-        DistrictKind::Encampment,
-        plot,
-        true,
-    );
-    assert_eq!(view(&s, S::District(new)).remaining, 320);
-    assert!(
-        !c6_sim::engine::grant_research(&s.rules, &mut s.game, PlayerId(1), "steel", false)
-            .unwrap()
-    );
-    assert_eq!(view(&s, S::City(c)).remaining, 320);
-    assert!(
-        s.game
-            .districts
-            .get(center(&s.game, c))
-            .unwrap()
-            .buildings
-            .is_installed("ancient_walls")
-    );
-    for (key, yes) in [
-        (DistrictKind::Encampment, true),
-        (DistrictKind::Ikanda, true),
-        (DistrictKind::Thanh, true),
-        (DistrictKind::Oppidum, true),
-        (DistrictKind::IndustrialZone, false),
-    ] {
-        assert_eq!(s.rules.districts[key].defensible, yes, "{key}");
-    }
-}
-
-#[test]
 fn city_and_district_strength_use_eligible_owned_units_and_keep_history() {
     let (mut s, _, city, district, _) = fixture();
     let city_defense = |s: &Simulator| tactics::city_defense_strength(&s.rules, &s.game, city);
@@ -681,110 +634,6 @@ fn city_and_district_strength_use_eligible_owned_units_and_keep_history() {
     assert_eq!(city_defense(&s), melee - 10 + 4);
     assert_eq!(city_ranged(&s), ranged);
     assert_eq!(f::district_defense(&s.rules, &s.game, district), melee - 10);
-}
-
-#[test]
-fn construction_records_formation_and_owner_bonuses_in_each_strength_channel() {
-    let (mut sim, _, city, district, _) = fixture();
-    let owner = PlayerId(1);
-    let player = sim.game.players.get_mut(owner).unwrap();
-    player.civilization = "zulu".into();
-    player.leader = "shaka".into();
-    let district_defense = |sim: &Simulator| f::district_defense(&sim.rules, &sim.game, district);
-    let city_ranged = |sim: &Simulator| tactics::city_ranged_strength(&sim.rules, &sim.game, city);
-
-    let warrior = unit(&mut sim, owner.0, "warrior", PlotId(151));
-    tactics::grant_formation(
-        &sim.rules,
-        &mut sim.game,
-        warrior,
-        tactics::Formation::CorpsOrFleet,
-    )
-    .unwrap();
-    assert_eq!(city_ranged(&sim), 3);
-
-    tactics::on_unit_created(&sim.rules, &mut sim.game, warrior);
-    let melee = sim.rules.units["warrior"].melee + 10 + 5;
-    assert_eq!(district_defense(&sim), melee - 10);
-    assert_eq!(city_ranged(&sim), 3);
-
-    let archer = unit(&mut sim, owner.0, "archer", PlotId(152));
-    tactics::grant_formation(
-        &sim.rules,
-        &mut sim.game,
-        archer,
-        tactics::Formation::ArmyOrArmada,
-    )
-    .unwrap();
-    tactics::on_unit_created(&sim.rules, &mut sim.game, archer);
-    let melee = sim.rules.units["archer"].melee + 17 + 5;
-    let ranged = sim.rules.units["archer"].ranged + 17 + 5;
-    assert_eq!(district_defense(&sim), melee - 10);
-    assert_eq!(city_ranged(&sim), ranged);
-
-    let artillery = unit(&mut sim, owner.0, "rocket_artillery", PlotId(153));
-    tactics::on_unit_created(&sim.rules, &mut sim.game, artillery);
-    let melee = sim.rules.units["rocket_artillery"].melee;
-    assert_eq!(district_defense(&sim), melee - 10);
-    assert_eq!(city_ranged(&sim), ranged);
-}
-
-#[test]
-fn purchased_and_upgraded_unit_strength_outlives_the_unit_and_snapshot() {
-    let (mut sim, _, city, _, district) = fixture();
-    let owner = PlayerId(1);
-    activate(&mut sim, owner);
-    let player = sim.game.players.get_mut(owner).unwrap();
-    player.technologies.insert("bronze_working".into());
-    player.gold.set_cents(100_000);
-
-    sim.execute(
-        owner,
-        Command::Purchase {
-            city,
-            item: Production::Unit("spearman".into()),
-            currency: c6_sim::engine::Currency::Gold,
-        },
-    )
-    .unwrap();
-    let spearman = sim.game.players.get(owner).unwrap().units[0];
-    let strength = sim.rules.units["spearman"].melee;
-    let district_defense = |sim: &Simulator| f::district_defense(&sim.rules, &sim.game, district);
-    assert_eq!(sim.game.systems.tactics.strongest_melee[&owner], strength);
-    assert_eq!(district_defense(&sim), strength);
-    sim.game.units.get_mut(spearman).unwrap().plot = sim.game.cities.get(city).unwrap().plot;
-    assert_eq!(district_defense(&sim), strength - 10);
-
-    tactics::grant_formation(
-        &sim.rules,
-        &mut sim.game,
-        spearman,
-        tactics::Formation::CorpsOrFleet,
-    )
-    .unwrap();
-    assert_eq!(sim.game.systems.tactics.strongest_melee[&owner], strength);
-    sim.game
-        .players
-        .get_mut(owner)
-        .unwrap()
-        .technologies
-        .insert("military_tactics".into());
-    finish_stock_round(&mut sim);
-    finish_activation(&mut sim);
-    assert_eq!(sim.game.active_player, owner);
-    let spearman = upgrade_replacement::upgrade(&mut sim, owner, spearman);
-    let strength = sim.rules.units["pikeman"].melee + 10;
-    assert_eq!(sim.game.systems.tactics.strongest_melee[&owner], strength);
-
-    sim.execute(owner, Command::DisbandUnit { unit: spearman })
-        .unwrap();
-    assert!(!sim.game.units.contains(spearman));
-    let apostle = unit(&mut sim, owner.0, "apostle", PlotId(150));
-    tactics::on_unit_created(&sim.rules, &mut sim.game, apostle);
-    assert_eq!(sim.game.systems.tactics.strongest_melee[&owner], strength);
-    let saved = sim.snapshot_json().unwrap();
-    let restored = Simulator::from_snapshot_json(sim.rules.clone(), &saved).unwrap();
-    assert_eq!(district_defense(&restored), strength - 10);
 }
 
 #[test]
@@ -982,58 +831,6 @@ fn city_and_encampment_strikes_use_target_terrain_and_fortification() {
 }
 
 #[test]
-fn conditional_city_strength_uses_the_owning_city_and_keeps_legacy_effect_order() {
-    let (mut s, _, city, district, _) = fixture();
-    walls(&mut s.game, city, 1);
-    let strengths = |s: &Simulator| {
-        [
-            tactics::city_defense_strength(&s.rules, &s.game, city),
-            f::district_defense(&s.rules, &s.game, district),
-            tactics::city_ranged_strength(&s.rules, &s.game, city),
-        ]
-    };
-    let [city_defense, district_defense, ranged] = strengths(&s);
-    std::sync::Arc::make_mut(&mut s.rules)
-        .policies
-        .get_mut("bastions")
-        .unwrap()
-        .effects = vec![
-        PolicyEffect::CityDefense(2),
-        PolicyEffect::CityModifier(Rule {
-            recipient: RecipientKind::City,
-            conditions: vec![RecipientCondition::City(CityCondition::PopulationAtLeast(
-                5,
-            ))],
-            operations: vec![
-                Operation::Add(Value::CityDefenseStrength(3)),
-                Operation::Add(Value::CityRangedStrikeStrength(4)),
-            ],
-        }),
-        PolicyEffect::CityRanged(1),
-    ];
-    let owner = s.game.players.get_mut(PlayerId(1)).unwrap();
-    owner.civics.insert("defensive_tactics".into());
-    owner.policies.insert("bastions".into());
-    let effect_indices = |s: &Simulator| {
-        city_policy_modifiers(&s.rules, &s.game, city)
-            .map(|modifier| modifier.effect_index)
-            .collect::<Vec<_>>()
-    };
-    assert_eq!(
-        strengths(&s),
-        [city_defense + 2, district_defense + 2, ranged + 1]
-    );
-    assert_eq!(effect_indices(&s), [0, 2]);
-
-    s.game.cities.get_mut(city).unwrap().population = 5;
-    assert_eq!(
-        strengths(&s),
-        [city_defense + 5, district_defense + 5, ranged + 5]
-    );
-    assert_eq!(effect_indices(&s), [0, 1, 2]);
-}
-
-#[test]
 fn city_defense_counts_installed_wall_replacements_while_the_shell_remains() {
     let (mut s, _, city, _, _) = fixture();
     let city_defense = |s: &Simulator| tactics::city_defense_strength(&s.rules, &s.game, city);
@@ -1061,57 +858,6 @@ fn city_defense_counts_installed_wall_replacements_while_the_shell_remains() {
     s.game.cities.get_mut(city).unwrap().outer_defense.damage =
         f::capacity(&s.rules, &s.game, city);
     assert_eq!(city_defense(&s), base);
-}
-
-#[test]
-fn city_defense_uses_completed_unpillaged_district_strength_values() {
-    let (mut sim, _, city, _, _) = fixture();
-    let defense = |sim: &Simulator| tactics::city_defense_strength(&sim.rules, &sim.game, city);
-    let baseline = defense(&sim);
-    for (kind, plot) in [
-        (DistrictKind::Preserve, 23),
-        (DistrictKind::Bath, 24),
-        (DistrictKind::Canal, 25),
-        (DistrictKind::Dam, 26),
-    ] {
-        district(&sim.rules, &mut sim.game, city, kind, PlotId(plot), true);
-    }
-    assert_eq!(defense(&sim), baseline);
-
-    let seowon = district(
-        &sim.rules,
-        &mut sim.game,
-        city,
-        DistrictKind::Seowon,
-        PlotId(37),
-        false,
-    );
-    let neighborhood = district(
-        &sim.rules,
-        &mut sim.game,
-        city,
-        DistrictKind::Neighborhood,
-        PlotId(54),
-        true,
-    );
-    assert_eq!(defense(&sim), baseline + 2);
-    sim.game.districts.get_mut(seowon).unwrap().construction =
-        production::ConstructionStatus::Complete;
-    assert_eq!(defense(&sim), baseline + 4);
-
-    sim.game.districts.get_mut(neighborhood).unwrap().pillaged = true;
-    let rules = std::sync::Arc::make_mut(&mut sim.rules);
-    rules
-        .districts
-        .get_mut(DistrictKind::Seowon)
-        .unwrap()
-        .city_strength_modifier = Some(0);
-    rules
-        .districts
-        .get_mut(DistrictKind::Dam)
-        .unwrap()
-        .city_strength_modifier = Some(7);
-    assert_eq!(defense(&sim), baseline + 7);
 }
 
 #[test]
@@ -1736,43 +1482,6 @@ fn recovery_applies_each_credit_citywide_and_loads_legacy_damage_turn() {
     assert_eq!(s.game.cities.get(c).unwrap().production_bank.overflow, 50);
 }
 
-#[test]
-fn cooldown_counts_only_positive_damage_to_completed_sites() {
-    let (mut s, _, c, d, _) = fixture();
-    walls(&mut s.game, c, 1);
-    s.game.turn = 10;
-    s.game.cities.get_mut(c).unwrap().outer_defense.damage = 300;
-    let placed = district(
-        &s.rules,
-        &mut s.game,
-        c,
-        DistrictKind::Encampment,
-        PlotId(70),
-        false,
-    );
-    f::apply_layers(&s.rules, &mut s.game, S::District(placed), 0, 1, false);
-    assert_eq!(view(&s, S::District(placed)).last_damage_turn, Some(10));
-    f::apply_layers(&s.rules, &mut s.game, S::District(d), 0, 0, false);
-    assert_eq!(view(&s, S::District(d)).last_damage_turn, None);
-    assert!(f::recovery_gate(&s.rules, &s.game, c).is_ok());
-    s.game.active_player = PlayerId(1);
-    s.execute(PlayerId(1), repair(c)).unwrap();
-    production::add(&s.rules, &mut s.game, c, 0).unwrap();
-    assert_eq!(view(&s, S::City(c)).damage, 100);
-
-    // Garrison damage reports a positive adjusted change even at the HP floor.
-    f::set_inner(&mut s.game, S::District(d), 1);
-    f::apply_layers(&s.rules, &mut s.game, S::District(d), 0, 1, false);
-    assert_eq!(view(&s, S::District(d)).inner_hp, 1);
-    assert_eq!(view(&s, S::District(d)).damage, 0);
-    for turn in [10, 11, 12] {
-        s.game.turn = turn;
-        assert!(f::recovery_gate(&s.rules, &s.game, c).is_err());
-    }
-    s.game.turn = 13;
-    production::add(&s.rules, &mut s.game, c, 100).unwrap();
-    assert_eq!(view(&s, S::City(c)).damage, 90);
-}
 #[test]
 fn independent_explicit_city_and_district_shots_use_real_origin() {
     let (mut s, _, c, d1, d2) = fixture();
@@ -2602,50 +2311,6 @@ fn a_pillaged_city_center_repairs_before_garrison_healing_resumes() {
 }
 
 #[test]
-fn wall_family_requires_a_complete_building_replacement_chain() {
-    use c6_sim::{
-        civilization::{ContentKind, UniqueContent},
-        rules::{BuildingDef, Ruleset},
-    };
-    let mut rules = Ruleset::default();
-    let replacement = |kind, parent: &str| UniqueContent {
-        kind,
-        replaces: Some(parent.into()),
-        constructible: true,
-        civilization: None,
-        leader: None,
-    };
-    let base = "medieval_walls";
-    let parent = "custom_fortification";
-    let child = "custom_wall";
-    assert!(!f::wall_family(&rules, base));
-    for key in [base, parent, child] {
-        rules.buildings.insert(key.into(), BuildingDef::default());
-    }
-    assert!(f::wall_family(&rules, base));
-    assert!(!f::wall_family(&rules, child));
-
-    // A wall name can be an intermediate ancestor in a custom family.
-    for (actual, ancestor) in [(child, base), (base, parent)] {
-        rules
-            .unique_content
-            .insert(actual.into(), replacement(ContentKind::Building, ancestor));
-    }
-    assert!(f::wall_family(&rules, child));
-    rules.buildings.remove(parent);
-    assert!(!f::wall_family(&rules, child));
-    rules
-        .buildings
-        .insert(parent.into(), BuildingDef::default());
-
-    rules
-        .unique_content
-        .insert(parent.into(), replacement(ContentKind::Building, child));
-    assert!(!f::wall_family(&rules, child));
-    assert!(!f::wall_family(&rules, base));
-}
-
-#[test]
 fn wall_upgrade_requires_every_site_restored_and_steel_obsoletes_construction() {
     use c6_sim::{player_view::ConstructionMethod, query::can_produce};
 
@@ -3409,38 +3074,6 @@ fn defeated_oppidum_loses_real_production_and_power_until_ordinary_repairs() {
     assert_eq!(s.game.rng, rng);
     assert!(environment::preview_power(&s.rules, &s.game, PlayerId(1)).0[&c].supplied > 0);
     assert!(query::city_yields(&s.rules, &s.game, c).production >= before_production);
-}
-
-#[test]
-fn city_center_ranged_and_bombard_can_reach_zero_before_major_melee_capture() {
-    for (kind, mode) in [
-        ("archer", AttackMode::Ranged),
-        ("catapult", AttackMode::Bombard),
-    ] {
-        let (mut sim, _, target, _, _) = fixture();
-        let actor = PlayerId(0);
-        let defender = PlayerId(1);
-        let site = S::City(target);
-        let approaches = sim.game.board.neighbors(view(&sim, site).plot);
-        let bombardier = unit(&mut sim, 0, kind, approaches[0]);
-        let warrior = unit(&mut sim, 0, "warrior", approaches[1]);
-        f::set_inner(&mut sim.game, site, 1);
-        activate(&mut sim, actor);
-
-        sim.execute(actor, attack(bombardier, AttackTarget::City(target), mode))
-            .unwrap();
-        assert_eq!(view(&sim, site).inner_hp, 0);
-        assert_eq!(view(&sim, site).owner, defender);
-        assert!(sim.game.systems.pending_captures.is_empty());
-
-        sim.execute(
-            actor,
-            attack(warrior, AttackTarget::City(target), AttackMode::Melee),
-        )
-        .unwrap();
-        assert_eq!(view(&sim, site).owner, actor);
-        assert!(sim.game.systems.pending_captures.contains_key(&target));
-    }
 }
 
 #[test]

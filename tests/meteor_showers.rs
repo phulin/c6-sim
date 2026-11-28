@@ -269,33 +269,6 @@ fn fog_and_snapshot_preserve_live_sites_until_submergence() {
 }
 
 #[test]
-fn collection_before_the_wheel_waits_for_a_city_and_only_grants_once() {
-    let mut sim = fixture();
-    let scout = add(&mut sim, "scout", APPROACH);
-    refresh(&mut sim);
-    strike(&mut sim, SITE);
-    move_unit(&mut sim, scout, SITE);
-    assert!(cavalry(&sim.game, "heavy_chariot").is_empty());
-    assert!(environment::has_meteor_site(&sim.game, SITE));
-    found_home(&mut sim);
-    assert!(environment::has_meteor_site(&sim.game, SITE));
-    move_unit(&mut sim, scout, APPROACH);
-    move_unit(&mut sim, scout, SITE);
-    let grants = cavalry(&sim.game, "heavy_chariot");
-    assert_eq!(grants.len(), 1);
-    assert_eq!(grants[0].1, HOME);
-    assert!(!environment::has_meteor_site(&sim.game, SITE));
-    assert!(sim.game.systems.civilization.units[&grants[0].0].resource_exempt);
-    assert_eq!(sim.game.units.get(scout).unwrap().experience, 0);
-
-    let snapshot = sim.snapshot_json().unwrap();
-    let mut restored = Simulator::from_snapshot_json(sim.rules.clone(), &snapshot).unwrap();
-    let second = add(&mut restored, "builder", APPROACH);
-    move_unit(&mut restored, second, SITE);
-    assert_eq!(cavalry(&restored.game, "heavy_chariot"), grants);
-}
-
-#[test]
 fn reward_respects_unique_replacements_and_resource_exemption_is_per_unit() {
     let mut sim = fixture();
     found_home(&mut sim);

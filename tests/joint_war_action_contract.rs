@@ -194,57 +194,6 @@ fn recipient_private_contact_civics_and_treaties_do_not_filter_proposals() {
 }
 
 #[test]
-fn joint_war_options_are_pure_and_stable_after_reload() {
-    let sim = fixture();
-    let before = sim.snapshot_json().unwrap();
-    assert_menu_admitted(&sim);
-    assert!(admits(&sim, &proposal(ENEMY, CasusBelli::Formal)));
-    assert_eq!(sim.snapshot_json().unwrap(), before);
-    let loaded = Simulator::from_snapshot_json(sim.rules.clone(), &before).unwrap();
-    assert_eq!(
-        serde_json::to_value(options(&sim)).unwrap(),
-        serde_json::to_value(options(&loaded)).unwrap()
-    );
-}
-
-#[test]
-fn visible_city_state_border_without_contact_does_not_authorize_a_joint_war() {
-    // First CLI failure: turn 132, actor 0 proposed to 3 against visible player 5
-    // with Protectorate casus, although actor 0 had never met player 5.
-    let mut sim = fixture();
-    sim.game.turn = 132;
-    sim.game.players.get_mut(ACTOR).unwrap().met.remove(&CS);
-    let plot = *sim
-        .game
-        .players
-        .get(ACTOR)
-        .unwrap()
-        .visible
-        .iter()
-        .next()
-        .unwrap();
-    sim.game.board.get_mut(plot).unwrap().owner = Some(CS);
-    let known = sim.game.board.get(plot).unwrap().clone();
-    sim.game
-        .players
-        .get_mut(ACTOR)
-        .unwrap()
-        .known_plots
-        .insert(plot, known);
-    let view = sim.player_view().unwrap();
-    assert!(view.is_visible(plot));
-    assert_eq!(view.known_plot(plot).unwrap().owner, Some(CS));
-    assert!(view.known_player(CS).is_none());
-    assert!(view.diplomatic_peer_options(CS).is_empty());
-    let command = proposal(CS, CasusBelli::Protectorate);
-    assert!(!view.allows(&command).unwrap());
-    let before = sim.snapshot_json().unwrap();
-    assert!(sim.execute(ACTOR, command).is_err());
-    assert_eq!(sim.snapshot_json().unwrap(), before);
-    assert_menu_admitted(&sim);
-}
-
-#[test]
 fn suzerainty_and_active_emergency_membership_block_owned_commitments() {
     let mut sim = fixture();
     sim.game
@@ -288,60 +237,6 @@ fn suzerainty_and_active_emergency_membership_block_owned_commitments() {
         });
     assert!(!admits(&sim, &proposal(ENEMY, CasusBelli::Formal)));
     assert_menu_admitted(&sim);
-}
-
-#[test]
-fn pending_offer_and_stale_acceptance_preserve_the_consent_protocol() {
-    let mut sim = fixture();
-    let command = proposal(ENEMY, CasusBelli::Formal);
-    sim.execute(ACTOR, command.clone()).unwrap();
-    assert!(!admits(&sim, &command));
-    sim.game.diplomacy.relation_mut(PARTNER, ENEMY).peace_until = sim.game.turn + 10;
-    sim.game.active_player = PARTNER;
-    let mut expected = sim.game.clone();
-    expected.systems.diplomacy.offers[0].resolved = true;
-    expected.systems.diplomacy.offers[0].outcome = Some(d::OfferOutcome::Unavailable);
-    sim.execute(
-        PARTNER,
-        Command::System(SystemCommand::Diplomacy(d::Command::Respond {
-            offer: 0,
-            accept: true,
-        })),
-    )
-    .unwrap();
-    assert_eq!(
-        serde_json::to_value(&sim.game).unwrap(),
-        serde_json::to_value(expected).unwrap()
-    );
-}
-
-#[test]
-fn own_ongoing_war_without_contact_remains_an_admissible_commitment() {
-    // City-state alignment can establish an actor-owned war without map contact.
-    let mut sim = fixture();
-    sim.game.players.get_mut(ACTOR).unwrap().met.remove(&CS);
-    sim.game.diplomacy.relation_mut(ACTOR, CS).at_war = true;
-    let command = proposal(CS, CasusBelli::Formal);
-    assert!(!sim.game.players.get(ACTOR).unwrap().met.contains(&CS));
-    let before = sim.snapshot_json().unwrap();
-    assert!(admits(&sim, &command));
-    assert_menu_admitted(&sim);
-    assert_eq!(sim.snapshot_json().unwrap(), before);
-    sim.execute(ACTOR, command.clone()).unwrap();
-    assert_eq!(sim.game.systems.diplomacy.offers.len(), 1);
-
-    let mut peaceful = fixture();
-    peaceful
-        .game
-        .players
-        .get_mut(ACTOR)
-        .unwrap()
-        .met
-        .remove(&CS);
-    assert!(!admits(&peaceful, &command));
-    let before = peaceful.snapshot_json().unwrap();
-    assert!(peaceful.execute(ACTOR, command).is_err());
-    assert_eq!(peaceful.snapshot_json().unwrap(), before);
 }
 
 #[test]

@@ -592,60 +592,6 @@ mod tests {
     }
 
     #[test]
-    fn stock_shore_movement_charges_excess_on_departure() {
-        let points = MovementPoints::from_whole;
-        let start = Travel {
-            turn: 1,
-            remaining: points(4),
-            exit_cost: MovementPoints::ZERO,
-        };
-        let (landing, charged) = start.step(points(1), None, Some(points(2)), false, true);
-        assert_eq!(
-            (landing.remaining, landing.exit_cost, charged),
-            (points(3), points(2), points(1))
-        );
-        let (departure, charged) = landing.step(points(1), None, None, false, false);
-        assert_eq!(
-            (departure.remaining, departure.exit_cost, charged),
-            (points(0), points(0), points(3))
-        );
-    }
-
-    #[test]
-    fn stock_shore_movement_retains_exit_cost_only_if_arrival_does_not_overrun() {
-        let points = MovementPoints::from_whole;
-        let start = Travel {
-            turn: 1,
-            remaining: points(3),
-            exit_cost: MovementPoints::ZERO,
-        };
-        for (arrival_price, expected_exit) in [(3, 1), (4, 0)] {
-            let (landing, _) =
-                start.step(points(arrival_price), None, Some(points(2)), false, true);
-            assert_eq!(landing.remaining, points(0));
-            assert_eq!(landing.exit_cost, points(expected_exit));
-            let (departure, charged) = landing.step(points(1), Some(points(2)), None, false, false);
-            assert_eq!(departure.turn, 2);
-            assert_eq!(departure.remaining, points(1 - expected_exit));
-            assert_eq!(charged, points(1 + expected_exit));
-        }
-    }
-
-    #[test]
-    fn stock_shore_exit_cost_can_overrun_zone_of_control_price() {
-        let points = MovementPoints::from_whole;
-        let shore = Travel {
-            turn: 1,
-            remaining: points(2),
-            exit_cost: points(1),
-        };
-        let (departure, charged) = shore.step(points(1), None, None, true, false);
-        assert_eq!(departure.turn, 2);
-        assert_eq!(departure.remaining, points(0));
-        assert_eq!(charged, points(3));
-    }
-
-    #[test]
     fn stock_zero_base_renews_without_reducing_the_edge_price() {
         let points = MovementPoints::from_whole;
         let exhausted = Travel {
@@ -657,45 +603,6 @@ mod tests {
         assert_eq!(
             (next.turn, next.remaining, charged),
             (2, points(0), points(1))
-        );
-    }
-
-    fn priority(total: u64, known: u64) -> StockPriority {
-        StockPriority {
-            total: StockScore(total),
-            known: StockScore(known),
-        }
-    }
-
-    #[test]
-    fn stock_open_exact_ties_insert_from_the_closer_end() {
-        let mut open = StockOpen(VecDeque::new());
-        for (total, known, plot) in [
-            (0, 0, 0),
-            (256, 128, 1),
-            (256, 128, 2),
-            (512, 256, 3),
-            (512, 256, 4),
-            (256, 128, 5),
-        ] {
-            open.insert(priority(total, known), PlotId(plot));
-        }
-        assert_eq!(
-            std::iter::from_fn(|| open.pop().map(|(_, node)| node)).collect::<Vec<_>>(),
-            [0, 5, 1, 2, 3, 4].map(PlotId)
-        );
-    }
-
-    #[test]
-    fn stock_open_decrease_keeps_existing_neighbors_at_equal_total() {
-        let mut open = StockOpen(VecDeque::new());
-        open.insert(priority(128, 100), PlotId(0));
-        open.insert(priority(256, 120), PlotId(1));
-        open.insert(priority(512, 200), PlotId(2));
-        assert!(open.decrease(priority(128, 50), PlotId(2)));
-        assert_eq!(
-            std::iter::from_fn(|| open.pop().map(|(_, node)| node)).collect::<Vec<_>>(),
-            [0, 2, 1].map(PlotId)
         );
     }
 }

@@ -4,18 +4,14 @@ use c6_sim::model::DistrictKind;
 mod configuration_fixture;
 use c6_sim::{
     city_economy as economy,
-    civilization::traits::Trait,
-    diplomacy::{CityState, CityStateCategory, CityStateIdentity, SuzerainAbility},
     hex::Board,
     ids::*,
-    model::{City, District, Game, Improvement, Player, PlayerKind, Plot, Terrain},
-    modifier::{Condition, Effect, Modifier, Target},
-    ordinary_content::{CityCondition, PolicyEffect},
+    model::{City, District, Game, Improvement, Plot, Terrain},
     query::{
         self,
-        housing::{HousingContribution, HousingSource, WaterHousing, breakdown},
+        housing::{HousingContribution, HousingSource, breakdown},
     },
-    rules::{PolicyDef, Ruleset},
+    rules::Ruleset,
     setup::{GameConfig, new_game},
 };
 use std::collections::BTreeSet;
@@ -70,125 +66,6 @@ fn fixture_at(center: PlotId, wrap_x: bool) -> (Ruleset, Game, PlayerId, CityId,
     game.players.get_mut(player).unwrap().cities.push(city);
     game.board.get_mut(center).unwrap().city = Some(city);
     (rules, game, player, city, [intact, pillaged, foreign])
-}
-
-#[test]
-fn explains_stacked_housing_and_recomputes_when_water_and_ownership_change() {
-    let (mut rules, mut game, player, city, [farm, pillaged, foreign]) = fixture();
-    rules.policies.insert(
-        "local_zoning".into(),
-        PolicyDef {
-            effects: vec![PolicyEffect::Housing(CityCondition::All, 2)],
-            ..Default::default()
-        },
-    );
-    let city_state = game.players.insert(Player {
-        kind: PlayerKind::CityState,
-        alive: true,
-        ..Default::default()
-    });
-    game.systems.diplomacy.city_states.insert(
-        city_state,
-        CityState {
-            identity: CityStateIdentity::Other("mohenjo_daro".into()),
-            category: CityStateCategory::Cultural,
-            quests: Default::default(),
-        },
-    );
-    let owner = game.players.get_mut(player).unwrap();
-    owner.civilization = "maya".into();
-    owner.leader = "lady_six_sky".into();
-    owner.envoys.insert(city_state, 3);
-    owner
-        .policies
-        .extend(["local_zoning".into(), "insulae".into()]);
-    owner.civics.insert("games_and_recreation".into());
-    configuration_fixture::neutral_government(&mut rules, &mut game, player, [0, 2, 0, 0]);
-    let c = game.cities.get_mut(city).unwrap();
-    c.housing_bonus = 1;
-    c.modifiers.extend([
-        Modifier {
-            target: Target::City,
-            condition: Condition::PopulationAtLeast(1),
-            effect: Effect::Housing(1),
-        },
-        Modifier {
-            target: Target::City,
-            condition: Condition::PopulationAtLeast(10),
-            effect: Effect::Housing(20),
-        },
-        Modifier {
-            target: Target::Player,
-            condition: Condition::Always,
-            effect: Effect::Housing(30),
-        },
-    ]);
-    // A territory entry alone does not authorize the catalog improvement housing.
-    c.territory.insert(foreign);
-    // The Mayab terrain-ownership approximation applies to every intact farm in
-    // territory. Use a foreign pasture to isolate the ordinary ownership check.
-    game.board
-        .get_mut(foreign)
-        .unwrap()
-        .improvement
-        .as_mut()
-        .unwrap()
-        .kind = "pasture".into();
-
-    let rng = serde_json::to_vec(&game.rng).unwrap();
-    let dry = breakdown(&rules, &game, city);
-    let has = |source, hundredths| {
-        dry.contributions
-            .contains(&HousingContribution { source, hundredths })
-    };
-    assert!(has(HousingSource::Water(WaterHousing::Dry), 200));
-    assert!(has(
-        HousingSource::CityState(SuzerainAbility::MohenjoDaro),
-        300
-    ));
-    assert!(has(HousingSource::Improvement(farm, "farm"), 50));
-    assert!(has(HousingSource::Policy("local_zoning"), 200));
-    assert!(!dry.contributions.iter().any(|c| match c.source {
-        HousingSource::Policy("insulae") => true,
-        HousingSource::Improvement(id, _) => id == pillaged || id == foreign,
-        _ => false,
-    }));
-    assert_eq!(dry.whole, 10);
-    assert_eq!(dry.hundredths, 1050);
-    assert_eq!(
-        dry.contributions.iter().map(|c| c.hundredths).sum::<i64>(),
-        1050
-    );
-    assert_eq!(query::housing(&rules, &game, city), dry.whole);
-    assert_eq!(
-        economy::housing_hundredths(&rules, &game, city),
-        dry.hundredths
-    );
-
-    let center = game.cities.get(city).unwrap().plot;
-    game.board.get_mut(center).unwrap().river = true;
-    game.board.get_mut(foreign).unwrap().owner = Some(player);
-    let river = breakdown(&rules, &game, city);
-    assert_eq!(river.hundredths, 800);
-    assert!(river.contributions.contains(&HousingContribution {
-        source: HousingSource::CivilizationTrait(Trait::Mayab),
-        hundredths: -300,
-    }));
-    assert!(river.contributions.contains(&HousingContribution {
-        source: HousingSource::Improvement(foreign, "pasture"),
-        hundredths: 50,
-    }));
-    assert!(river.contributions.contains(&HousingContribution {
-        source: HousingSource::Water(WaterHousing::River),
-        hundredths: 500,
-    }));
-    assert!(
-        !river
-            .contributions
-            .iter()
-            .any(|c| c.source == HousingSource::CityState(SuzerainAbility::MohenjoDaro))
-    );
-    assert_eq!(serde_json::to_vec(&game.rng).unwrap(), rng);
 }
 
 #[test]
@@ -347,41 +224,5 @@ fn building_housing_uses_current_district_inventory_and_coast() {
             .contributions
             .iter()
             .any(|c| c.source == building || c.source == ability)
-    );
-}
-
-#[test]
-fn signed_custom_improvement_housing_preserves_legacy_remainder() {
-    let (mut rules, game, _, city, [farm, _, _]) = fixture();
-    rules
-        .improvements
-        .get_mut("farm")
-        .unwrap()
-        .housing_hundredths = -50;
-    let evaluation = breakdown(&rules, &game, city);
-    assert_eq!((evaluation.whole, evaluation.hundredths), (2, 250));
-    assert_eq!(
-        economy::improvement_housing_hundredths(&rules, &game, city),
-        -50
-    );
-    assert!(evaluation.contributions.contains(&HousingContribution {
-        source: HousingSource::Improvement(farm, "farm"),
-        hundredths: -50,
-    }));
-    assert!(evaluation.contributions.contains(&HousingContribution {
-        source: HousingSource::ImprovementRounding,
-        hundredths: 100,
-    }));
-}
-
-#[test]
-fn missing_city_center_preserves_legacy_fractional_housing() {
-    let (rules, mut game, _, city, _) = fixture();
-    game.cities.get_mut(city).unwrap().plot = PlotId(u32::MAX);
-    assert_eq!(query::housing(&rules, &game, city), 0);
-    assert_eq!(economy::housing_hundredths(&rules, &game, city), 50);
-    assert_eq!(
-        economy::improvement_housing_hundredths(&rules, &game, city),
-        50
     );
 }

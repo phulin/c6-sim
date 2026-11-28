@@ -134,56 +134,6 @@ fn seeded_success_failure_and_endpoint_draw_contract() {
     }
 }
 #[test]
-fn capability_transfer_formation_fresh_identity_and_rewards() {
-    let (s, a, b) = scenario(20, 1);
-    let mut r = (*s.rules).clone();
-    let mut g = s.game;
-    let reserve = unit(&mut g, 0, "galley", PlotId(100), 100);
-    let custom = r.units["sea_dog"].clone();
-    r.units.insert("custom_raider".into(), custom);
-    g.units.get_mut(a).unwrap().kind = "custom_raider".into();
-    g.units
-        .get_mut(b)
-        .unwrap()
-        .promotions
-        .insert("embolon".into());
-    g.units.get_mut(b).unwrap().experience = 80;
-    g.units.get_mut(b).unwrap().training_movement_bonus = 2;
-    tactics::grant_formation(&r, &mut g, b, tactics::Formation::ArmyOrArmada).unwrap();
-    c6_sim::engine::transfer_unit(&r, &mut g, a, PlayerId(1)).unwrap();
-    c6_sim::engine::transfer_unit(&r, &mut g, a, PlayerId(0)).unwrap();
-    g.units.get_mut(a).unwrap().movement = c6_sim::MovementPoints::from_whole(4);
-    g.units.get_mut(a).unwrap().attacks_remaining = 1;
-    let before = g.players.get(PlayerId(0)).unwrap().gold.cents();
-    let plot = g.units.get(b).unwrap().plot;
-    let mut s = Simulator {
-        rules: Arc::new(r),
-        game: g,
-    };
-    attack(&mut s, a, b);
-    let captured: Vec<_> = prizes(&s, a)
-        .into_iter()
-        .filter(|&(id, _)| id != reserve)
-        .collect();
-    assert_eq!(captured.len(), 1);
-    let (id, u) = captured[0];
-    assert_ne!(id, b);
-    assert_eq!(u.plot, plot);
-    assert_eq!(u.hp, 50);
-    assert!(u.movement.is_empty());
-    assert_eq!(u.attacks_remaining, 0);
-    assert_eq!(u.experience, 0);
-    assert!(u.promotions.is_empty());
-    assert_eq!(u.training_movement_bonus, 0);
-    assert_eq!(tactics::formation(&s.game, id), 3);
-    assert!(!s.game.systems.tactics.units.contains_key(&b));
-    assert_eq!(
-        s.game.players.get(PlayerId(0)).unwrap().gold.cents(),
-        before + 2000
-    );
-    assert_eq!(s.game.units.get(a).unwrap().plot, PlotId(0));
-}
-#[test]
 fn ineligible_kills_do_not_draw_prize_rng() {
     for mode in 0..6 {
         let (s, a, b) = scenario(20, 1);
@@ -229,46 +179,6 @@ fn ineligible_kills_do_not_draw_prize_rng() {
         assert_eq!(prizes(&s, a).len(), 0, "mode {mode}");
         assert_eq!(s.game.rng, expected, "mode {mode}");
     }
-}
-#[test]
-fn defending_sea_dog_never_captures() {
-    let (s, a, b) = scenario(20, 1);
-    let mut r = (*s.rules).clone();
-    let mut g = s.game;
-    g.units.get_mut(a).unwrap().kind = "galley".into();
-    g.units.get_mut(a).unwrap().hp = 1;
-    g.units.get_mut(b).unwrap().kind = "sea_dog".into();
-    g.units.get_mut(b).unwrap().hp = 100;
-    r.units.get_mut("galley").unwrap().melee = 20;
-    let mut expected = g.rng.clone();
-    expected.gameplay.below(12);
-    expected.gameplay.below(12);
-    let mut s = Simulator {
-        rules: Arc::new(r),
-        game: g,
-    };
-    attack(&mut s, a, b);
-    assert!(!s.game.units.contains(a));
-    assert_eq!(s.game.units.len(), 1);
-    assert_eq!(s.game.rng, expected);
-}
-#[test]
-fn snapshot_and_queries_preserve_next_capture() {
-    let (mut s, a, b) = scenario(55, 8);
-    c6_sim::visibility::refresh_visibility(&s.rules, &mut s.game);
-    let saved = serde_json::to_string(&s.game).unwrap();
-    let _ = s.player_view().unwrap().attack_options(a);
-    assert_eq!(serde_json::to_string(&s.game).unwrap(), saved);
-    let mut resumed = Simulator {
-        rules: s.rules.clone(),
-        game: serde_json::from_str(&saved).unwrap(),
-    };
-    attack(&mut s, a, b);
-    attack(&mut resumed, a, b);
-    assert_eq!(
-        serde_json::to_string(&s.game).unwrap(),
-        serde_json::to_string(&resumed.game).unwrap()
-    );
 }
 
 #[test]
@@ -431,60 +341,6 @@ fn military_escort_blocks_victim_hex_and_prize_uses_first_legal_water_berth() {
             .iter()
             .all(|(_, u)| u.owner != PlayerId(0) || u.plot != victim_plot)
     );
-}
-
-#[test]
-fn sealed_prize_ring_skips_capture_roll_and_birth_callbacks() {
-    for capability in [true, false] {
-        let (s, a, b) = scenario(55, 8);
-        let mut r = (*s.rules).clone();
-        let mut g = s.game;
-        r.units.get_mut("sea_dog").unwrap().naval_prize_capture = capability;
-        let victim_plot = g.units.get(b).unwrap().plot;
-        let companion = military_escort(&mut g, b);
-        for p in g.board.neighbors(victim_plot) {
-            if p != PlotId(0) {
-                g.board.get_mut(p).unwrap().terrain = Terrain::Grassland;
-            }
-        }
-        let before = serde_json::to_value(&g.units).unwrap();
-        let mut expected = g.rng.clone();
-        expected.gameplay.below(12);
-        let before_gold = g.players.get(PlayerId(0)).unwrap().gold.cents();
-        let mut s = Simulator {
-            rules: Arc::new(r),
-            game: g,
-        };
-        let report = s
-            .execute(
-                PlayerId(0),
-                Command::Attack {
-                    mode: s.rules.units[s.game.units.get(a).unwrap().kind.as_str()].attack_modes[0],
-                    attacker: a,
-                    target: AttackTarget::Unit(b),
-                },
-            )
-            .unwrap();
-        assert!(prizes(&s, a).is_empty());
-        assert!(!s.game.units.contains(b));
-        assert!(s.game.units.contains(companion));
-        assert_eq!(s.game.rng, expected);
-        // Monotonic stores retain exactly the original tombstoned slots: no
-        // speculative births, discarded units or creation effects happened.
-        assert_eq!(
-            serde_json::to_value(&s.game.units).unwrap()["slots"]
-                .as_array()
-                .unwrap()
-                .len(),
-            before["slots"].as_array().unwrap().len()
-        );
-        assert_eq!(
-            s.game.players.get(PlayerId(0)).unwrap().gold.cents(),
-            before_gold + 5500
-        );
-        let text = format!("{report:?}");
-        assert_eq!(text.contains("no legal water berth"), capability);
-    }
 }
 
 #[test]

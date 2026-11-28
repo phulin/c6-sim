@@ -632,16 +632,6 @@ fn resolve_improvement<'r>(
     }
 }
 
-#[cfg(test)]
-pub(crate) fn builder(command: &Command) -> Option<UnitId> {
-    match command {
-        Command::RemoveImprovement { builder } | Command::HarvestResource { builder, .. } => {
-            Some(*builder)
-        }
-        _ => Work::from_command(command).map(|(builder, _)| builder),
-    }
-}
-
 /// Worker permission at an actor-owned unit, using the same visible remembered
 /// plots and bounded work permissions.
 pub(crate) struct Orders<'a> {

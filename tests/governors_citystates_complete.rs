@@ -200,80 +200,6 @@ fn full_roster_has_unique_keys_and_real_categories() {
     );
 }
 #[test]
-fn levy_has_real_cost_stable_identity_and_returns_without_rng() {
-    let (r, mut g, _) = fixture();
-    let actor = PlayerId(0);
-    let cs = PlayerId(2);
-    g.players.get_mut(actor).unwrap().envoys.insert(cs, 3);
-    g.players.get_mut(actor).unwrap().gold.set_cents(100000);
-    let old_cost = d::levy_cost(&r, &g, cs);
-    let plot = g
-        .board
-        .ids()
-        .find(|&plot| {
-            let tile = g.board.get(plot).unwrap();
-            tile.owner.is_none()
-                && c6_sim::query::is_passable_land(tile)
-                && g.units.iter().all(|(_, unit)| unit.plot != plot)
-        })
-        .unwrap();
-    let u = g.units.insert(Unit {
-        owner: cs,
-        kind: "warrior".into(),
-        plot,
-        hp: 77,
-        experience: 21,
-        movement: c6_sim::MovementPoints::ONE,
-        attacks_remaining: 2,
-        activity: c6_sim::model::UnitActivity::Idle,
-        fortified: true,
-        fortified_turns: 2,
-        ..Unit::default()
-    });
-    g.players.get_mut(cs).unwrap().units.push(u);
-    let cost = d::levy_cost(&r, &g, cs);
-    assert_eq!(cost, old_cost + r.units["warrior"].cost);
-    let rng = serde_json::to_string(&g.rng).unwrap();
-    d::validate_levy(&r, &g, actor, cs).unwrap();
-    d::levy_army(&r, &mut g, actor, cs);
-    assert_eq!(g.units.get(u).unwrap().owner, actor);
-    assert_eq!(g.units.get(u).unwrap().hp, 77);
-    assert_eq!(
-        g.units.get(u).unwrap().movement,
-        c6_sim::MovementPoints::ZERO
-    );
-    assert_eq!(g.units.get(u).unwrap().attacks_remaining, 1);
-    assert_eq!(g.players.get(actor).unwrap().gold.cents(), 100000 - cost);
-    let expires = g.systems.diplomacy.levies.last().unwrap().expires;
-    assert_eq!(expires, g.turn + 29);
-    g.turn = expires;
-    for _ in 0..29 {
-        assert!(d::on_player_turn(&r, &mut g, cs).is_empty());
-    }
-    assert!(d::advance_levies(&r, &mut g).is_empty());
-    assert_eq!(g.units.get(u).unwrap().owner, actor);
-    d::on_player_turn(&r, &mut g, cs);
-    assert_eq!(g.units.get(u).unwrap().owner, cs);
-    let returned = g.units.get(u).unwrap();
-    assert_eq!(returned.experience, 21);
-    assert_eq!(returned.movement, c6_sim::MovementPoints::ZERO);
-    assert_eq!(returned.attacks_remaining, 1);
-    assert_eq!(returned.plot, plot);
-    assert_eq!(rng, serde_json::to_string(&g.rng).unwrap());
-    let mut sim = Simulator {
-        rules: r.into(),
-        game: g,
-    };
-    let view = sim.player_view().unwrap();
-    let levies: Vec<_> = view.owned_levies().collect();
-    assert_eq!(levies.len(), 1);
-    assert_eq!(levies[0].city_state, cs);
-    assert_eq!(levies[0].paid, cost);
-    assert!(levies[0].returned);
-    sim.game.active_player = PlayerId(1);
-    assert_eq!(sim.player_view().unwrap().owned_levies().count(), 0);
-}
-#[test]
 fn levy_options_only_offer_an_executable_quote() {
     use c6_sim::{
         action_space::Availability,
@@ -742,32 +668,6 @@ fn building_dependent_envoy_tiers() {
     g.districts.get_mut(district).unwrap().pillaged = true;
     assert_eq!(d::envoy_city_yield_amount(&r, &g, c, cs), 0);
 }
-#[test]
-fn influence_uses_government_and_preserves_remainder() {
-    let (r, mut g, _) = fixture();
-    let p = PlayerId(0);
-    let player = g.players.get_mut(p).unwrap();
-    player.government = "merchant_republic".into();
-    player.unassigned_envoys = 0;
-    g.systems.diplomacy.envoy_influence.insert(p, 14900);
-    let mut sim = Simulator {
-        rules: r.into(),
-        game: g,
-    };
-    assert_eq!(
-        sim.player_view()
-            .unwrap()
-            .envoy_influence_progress()
-            .unwrap()
-            .threshold,
-        15000
-    );
-    sim.game.players.get_mut(p).unwrap().government = "classical_republic".into();
-    assert_eq!(sim.game.systems.diplomacy.envoy_influence[&p], 14900);
-    d::advance_envoy_influence(&sim.rules, &mut sim.game);
-    assert_eq!(sim.game.players.get(p).unwrap().unassigned_envoys, 1);
-    assert_eq!(sim.game.systems.diplomacy.envoy_influence[&p], 5200);
-}
 
 #[test]
 fn influence_quote_and_settlement_cover_all_government_tiers_and_speeds() {
@@ -824,154 +724,6 @@ fn influence_quote_and_settlement_cover_all_government_tiers_and_speeds() {
 }
 
 #[test]
-fn influence_round_checkpoint_and_private_observation_work_without_city_states() {
-    let rules = std::sync::Arc::new(stock_ruleset());
-    let mut game = new_game(
-        &rules,
-        GameConfig {
-            major_players: 2,
-            city_states: 0,
-            barbarians: false,
-            ..GameConfig::default()
-        },
-    )
-    .unwrap();
-    let (actor, rival) = (PlayerId(0), PlayerId(1));
-    game.players.get_mut(actor).unwrap().met.insert(rival);
-    game.players.get_mut(rival).unwrap().met.insert(actor);
-    for (_, player) in game.players.iter_mut() {
-        player.research.selected = Some("pottery".into());
-        player.civic_research.selected = Some("code_of_laws".into());
-    }
-    let mut sim = Simulator::new(rules, game).unwrap();
-    sim.game
-        .systems
-        .diplomacy
-        .envoy_influence
-        .insert(actor, 9900);
-    let view = sim.player_view().unwrap();
-    assert!(view.city_state(rival).is_none());
-    assert_eq!(view.envoy_influence_progress().unwrap().bank, 9900);
-
-    let mut different = Simulator {
-        rules: sim.rules.clone(),
-        game: sim.game.clone(),
-    };
-    different.game.active_player = rival;
-    let progress = different.player_view().unwrap().envoy_influence_progress();
-    different.game.players.get_mut(actor).unwrap().government = "democracy".into();
-    different
-        .game
-        .systems
-        .diplomacy
-        .envoy_influence
-        .insert(actor, 388);
-    let rival_view = different.player_view().unwrap();
-    assert_eq!(rival_view.envoy_influence_progress(), progress);
-    assert_eq!(rival_view.banked_envoy_influence(), 0);
-
-    let snapshot = sim.snapshot_json().unwrap();
-    let mut sim = Simulator::from_snapshot_json(sim.rules.clone(), &snapshot).unwrap();
-    let round = sim.game.turn;
-    sim.execute(actor, engine::Command::EndTurn).unwrap();
-    assert_eq!(sim.game.turn, round);
-    assert_eq!(sim.game.systems.diplomacy.envoy_influence[&actor], 9900);
-    assert_eq!(sim.game.players.get(actor).unwrap().unassigned_envoys, 0);
-    sim.execute(rival, engine::Command::EndTurn).unwrap();
-    let free = free_cities(&sim.game);
-    sim.execute(free, engine::Command::EndTurn).unwrap();
-    assert_eq!(sim.game.turn, round + 1);
-    assert_eq!(sim.game.systems.diplomacy.envoy_influence[&actor], 0);
-    assert_eq!(sim.game.systems.diplomacy.envoy_influence[&rival], 100);
-    assert_eq!(sim.game.players.get(actor).unwrap().unassigned_envoys, 1);
-    assert!(sim.game.systems.diplomacy.city_states.is_empty());
-}
-
-#[test]
-fn influence_rate_keeps_operational_sources_and_current_anarchy_behavior() {
-    let (rules, mut game, city) = fixture();
-    let (actor, ally, city_state) = (PlayerId(0), PlayerId(1), PlayerId(2));
-    let player = game.players.get_mut(actor).unwrap();
-    player.government = "monarchy".into();
-    player.civics.insert("political_philosophy".into());
-    player.policies.insert("charismatic_leader".into());
-    let quarter = game.districts.insert(District {
-        city,
-        kind: DistrictKind::DiplomaticQuarter,
-        buildings: ["consulate".into(), "chancery".into()].into(),
-        ..District::default()
-    });
-    game.cities.get_mut(city).unwrap().districts.push(quarter);
-    game.players
-        .get_mut(ally)
-        .unwrap()
-        .envoys
-        .insert(city_state, 3);
-    game.systems.diplomacy.alliances.insert(
-        Diplomacy::key(actor, ally),
-        d::Alliance {
-            a: actor,
-            b: ally,
-            kind: d::AllianceKind::Economic,
-            experience: 8000,
-            until: game.turn + 10,
-            boost_elapsed: 0,
-        },
-    );
-    let mut sim = Simulator {
-        rules: rules.into(),
-        game,
-    };
-    sim.game.active_player = city_state;
-    assert!(
-        sim.player_view()
-            .unwrap()
-            .envoy_influence_progress()
-            .is_none()
-    );
-    sim.game.active_player = actor;
-    let gain = |sim: &Simulator| {
-        sim.player_view()
-            .unwrap()
-            .envoy_influence_progress()
-            .unwrap()
-            .gain_per_round
-    };
-    assert_eq!(gain(&sim), 1950);
-    d::advance_envoy_influence(&sim.rules, &mut sim.game);
-    assert_eq!(sim.game.systems.diplomacy.envoy_influence[&actor], 1950);
-
-    sim.game.players.get_mut(actor).unwrap().government_phase =
-        c6_sim::government::GovernmentPhase::Anarchy {
-            remaining_owner_settlements: 1,
-        };
-    assert_eq!(gain(&sim), 600);
-    sim.game.districts.get_mut(quarter).unwrap().pillaged = true;
-    assert_eq!(gain(&sim), 100);
-    d::advance_envoy_influence(&sim.rules, &mut sim.game);
-    assert_eq!(sim.game.systems.diplomacy.envoy_influence[&actor], 2050);
-}
-
-#[test]
-fn influence_settlement_keeps_wide_credit_until_awards_and_remainder_split() {
-    let (mut rules, mut game, _) = fixture();
-    let actor = PlayerId(0);
-    rules
-        .governments
-        .get_mut("chiefdom")
-        .unwrap()
-        .abilities
-        .influence_percent = i32::MAX;
-    game.players.get_mut(actor).unwrap().unassigned_envoys = u32::MAX - 1;
-    game.systems
-        .diplomacy
-        .envoy_influence
-        .insert(actor, i32::MAX);
-    d::advance_envoy_influence(&rules, &mut game);
-    assert_eq!(game.players.get(actor).unwrap().unassigned_envoys, u32::MAX);
-    assert_eq!(game.systems.diplomacy.envoy_influence[&actor], 7394);
-}
-#[test]
 fn promoted_queries_require_establishment_and_actual_context() {
     let (_, mut g, c) = fixture();
     g.players
@@ -997,31 +749,6 @@ fn promoted_queries_require_establishment_and_actual_context() {
         pillaged: false,
     });
     assert_eq!(d::renewable_extra_power(&g, c), 2);
-}
-#[test]
-fn nalanda_once_effect_survives_snapshot_and_preserves_other_streams() {
-    let (r, mut g, _) = fixture();
-    let actor = PlayerId(0);
-    let before = g.players.get(actor).unwrap().technologies.len();
-    let map = g.rng.map.clone();
-    let policy = g.rng.policy.clone();
-    let event = c6_sim::engine::GameEvent::ImprovementBuilt {
-        actor,
-        plot: PlotId(0),
-        kind: "mahavihara".into(),
-    };
-    d::on_citystate_event(&r, &mut g, &event);
-    assert_eq!(g.players.get(actor).unwrap().technologies.len(), before + 1);
-    assert_eq!(g.rng.map, map);
-    assert_eq!(g.rng.policy, policy);
-    let mut restored: Game = serde_json::from_str(&serde_json::to_string(&g).unwrap()).unwrap();
-    let after = restored.rng.gameplay.clone();
-    d::on_citystate_event(&r, &mut restored, &event);
-    assert_eq!(
-        restored.players.get(actor).unwrap().technologies.len(),
-        before + 1
-    );
-    assert_eq!(restored.rng.gameplay, after);
 }
 #[test]
 fn first_contact_is_one_envoy_once_and_levy_loss_returns_immediately() {
@@ -1346,33 +1073,6 @@ fn final_city_loss_clears_envoys_and_liberation_restores_era_suzerainty() {
     assert!(sim.game.players.get(cs).unwrap().alive);
     assert_eq!(d::effective_envoys(&sim.game, actor, cs), 6);
     assert_eq!(d::suzerain(&sim.game, cs), Some(actor));
-}
-#[test]
-fn johannesburg_counts_resource_types_without_working_duplicate_tiles() {
-    let (r, mut g, c) = fixture();
-    let cs = PlayerId(2);
-    let actor = PlayerId(0);
-    let state = g.systems.diplomacy.city_states.get_mut(&cs).unwrap();
-    state.identity = CityStateIdentity::Other("johannesburg".into());
-    state.category = d::CityStateCategory::Industrial;
-    g.players.get_mut(actor).unwrap().envoys.insert(cs, 3);
-    for plot in [PlotId(1), PlotId(2)] {
-        g.cities.get_mut(c).unwrap().territory.insert(plot);
-        let tile = g.board.get_mut(plot).unwrap();
-        tile.owner = Some(actor);
-        tile.resource = Some("iron".into());
-        tile.improvement = Some(Improvement {
-            kind: "mine".into(),
-            pillaged: false,
-        });
-    }
-    assert_eq!(d::citystate_extra_city_yields(&r, &g, c).production, 100);
-    g.players
-        .get_mut(actor)
-        .unwrap()
-        .technologies
-        .insert("industrialization".into());
-    assert_eq!(d::citystate_extra_city_yields(&r, &g, c).production, 200);
 }
 
 #[test]

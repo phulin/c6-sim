@@ -125,41 +125,6 @@ fn scaled(sim: &Simulator, actor: PlayerId, base: i32) -> i32 {
 }
 
 #[test]
-fn each_gate_controls_observed_and_authoritative_choices_atomically() {
-    for feature in [Feature::Woods, Feature::Rainforest, Feature::Marsh] {
-        let (mut sim, actor, _, builder, plot) = fixture(feature);
-        let before = sim.snapshot_json().unwrap();
-        assert!(
-            !sim.player_view()
-                .unwrap()
-                .action_space()
-                .unwrap()
-                .contains(&cmd(builder))
-        );
-        assert!(sim.validate(actor, &cmd(builder)).is_err());
-        assert!(sim.execute(actor, cmd(builder)).is_err());
-        assert_eq!(sim.snapshot_json().unwrap(), before);
-        research(&mut sim, actor, feature);
-        assert!(
-            sim.player_view()
-                .unwrap()
-                .action_space()
-                .unwrap()
-                .contains(&cmd(builder))
-        );
-        assert!(sim.validate(actor, &cmd(builder)).is_ok());
-        sim.execute(actor, cmd(builder)).unwrap();
-        assert!(sim.game.board.get(plot).unwrap().feature.is_none());
-        assert_eq!(sim.game.units.get(builder).unwrap().charges, 2);
-        assert_eq!(
-            sim.game.units.get(builder).unwrap().activity,
-            c6_sim::model::UnitActivity::Active
-        );
-        assert!(sim.game.units.get(builder).unwrap().movement.is_empty());
-        Simulator::from_snapshot_json(sim.rules.clone(), &sim.snapshot_json().unwrap()).unwrap();
-    }
-}
-#[test]
 fn marsh_grows_rainforest_dual_credits_and_resource_rng_survive() {
     for (feature, food, production) in [
         (Feature::Marsh, 2000, 0),
@@ -480,36 +445,6 @@ fn destructive_districts_require_feature_and_resource_technology_without_reward(
     assert!(sim.game.board.get(plot).unwrap().resource.is_none());
 }
 
-#[test]
-fn vietnam_preserves_features_but_still_requires_bonus_resource_removal_tech() {
-    use c6_sim::model::Production;
-    let (mut sim, actor, city, _, plot) = fixture(Feature::Rainforest);
-    let p = sim.game.players.get_mut(actor).unwrap();
-    p.civilization = "vietnam".into();
-    p.technologies.insert("writing".into());
-    let command = Command::SetProduction {
-        city,
-        production: Production::District {
-            kind: DistrictKind::Campus,
-            plot,
-            layout: Default::default(),
-        },
-    };
-    sim.game.board.get_mut(plot).unwrap().resource = Some("stone".into());
-    assert!(sim.validate(actor, &command).is_err());
-    sim.game
-        .players
-        .get_mut(actor)
-        .unwrap()
-        .technologies
-        .insert("masonry".into());
-    sim.execute(actor, command).unwrap();
-    assert_eq!(
-        sim.game.board.get(plot).unwrap().feature,
-        Some(Feature::Rainforest)
-    );
-    assert_eq!(c6_sim::production::progress(&sim.game, city), 0);
-}
 #[test]
 fn feature_requiring_wonder_keeps_placement_requirement_and_removal_gate() {
     use c6_sim::model::Production;

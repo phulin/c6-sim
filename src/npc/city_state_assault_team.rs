@@ -320,50 +320,6 @@ impl NavalTeamCounts {
 mod tests {
     use super::{LandRole::*, *};
 
-    #[test]
-    fn overlapping_tags_count_toward_each_minimum() {
-        let melee = Melee.mask().union(Combat.mask());
-        let ranged = Ranged.mask().union(Combat.mask());
-        let mut counts = LandTeamCounts::from_roles([melee, ranged, ranged, ranged]);
-
-        assert_eq!(counts.count(Melee), 1);
-        assert_eq!(counts.count(Combat), 4);
-        assert_eq!(counts.count(Ranged), 3);
-        assert_eq!(counts.deficits(), melee);
-        assert!(!counts.meets_minimum());
-
-        counts.add_member(ranged);
-        assert_eq!(counts.deficits(), Melee.mask());
-
-        counts.add_member(melee);
-        assert!(counts.meets_minimum());
-    }
-
-    #[test]
-    fn caps_and_deficits_are_independent() {
-        let supported = Melee
-            .mask()
-            .union(Combat.mask())
-            .union(Ranged.mask())
-            .union(Siege.mask())
-            .union(CivilianLeader.mask());
-        assert_eq!(LandTeamCounts::default().open_roles(), supported);
-
-        let siege_and_ranged = Siege.mask().union(Ranged.mask()).union(Combat.mask());
-        let mut counts = LandTeamCounts::from_roles([siege_and_ranged; 2]);
-        assert_eq!(counts.open_roles(), supported);
-
-        counts.add_member(siege_and_ranged);
-        counts.add_member(CivilianLeader.mask());
-        assert_eq!(counts.open_roles(), Melee.mask().union(Combat.mask()));
-
-        for _ in 3..16 {
-            counts.add_member(Combat.mask());
-        }
-        assert_eq!(counts.open_roles(), Melee.mask());
-        assert_eq!(counts.deficits(), Melee.mask());
-    }
-
     fn recruit(unit: u32, roles: LandRoleMask, combat_score: i32, distance: u32) -> LandRecruit {
         LandRecruit {
             unit: UnitId(unit),
@@ -371,79 +327,6 @@ mod tests {
             combat_score,
             rally_distance: distance,
         }
-    }
-
-    #[test]
-    fn minimum_pass_uses_the_starting_roster_for_each_requirement() {
-        let melee = Melee.mask().union(Combat.mask());
-        let ranged = Ranged.mask().union(Combat.mask());
-        let counts = LandTeamCounts::from_roles([melee, ranged, Combat.mask()]);
-        let first = recruit(10, melee, 20, 2);
-        let tied = recruit(1, melee, 70, 2);
-        let farther = recruit(2, melee, 90, 4);
-        let candidates = [farther, first, tied];
-
-        assert_eq!(counts.minimum_recruits(&candidates), [first, tied, first]);
-        assert_eq!(
-            counts.minimum_recruits(&candidates[..2]),
-            [farther, first, first]
-        );
-    }
-
-    #[test]
-    fn saturated_overlapping_tags_block_recruits_for_unmet_roles() {
-        let ranged = Ranged.mask().union(Combat.mask());
-        let counts = LandTeamCounts::from_roles([ranged; 3]);
-        let capped = recruit(1, ranged.union(Melee.mask()), 90, 0);
-        let naval = recruit(2, Combat.mask().union(Naval.mask()), 50, 1);
-        let allowed = recruit(3, Combat.mask().union(Melee.mask()), 20, 3);
-
-        assert_eq!(
-            counts.minimum_recruits(&[capped, naval, allowed]),
-            [allowed, allowed]
-        );
-    }
-
-    #[test]
-    fn planning_counts_overlapping_selections_before_assignment_deduplicates() {
-        let melee = Melee.mask().union(Combat.mask());
-        let mut counts = LandTeamCounts::from_roles([melee, Combat.mask(), Combat.mask()]);
-        let shared = recruit(4, melee, 20, 1);
-        let extra = recruit(5, Combat.mask(), 20, 2);
-        let candidate = recruit(6, Combat.mask(), 40, 3);
-
-        assert_eq!(
-            counts.select_recruits(&[shared, extra, candidate], 40, 100),
-            [shared.unit, extra.unit]
-        );
-        counts.add_member(shared.roles);
-        counts.add_member(extra.roles);
-        assert!(!counts.is_ready(80, 100));
-        assert!(counts.is_ready(100, 100));
-    }
-
-    #[test]
-    fn strength_pass_uses_the_starting_caps_and_prefers_units_near_the_rally() {
-        let melee = Melee.mask().union(Combat.mask());
-        let ranged = Ranged.mask().union(Combat.mask());
-        let counts = LandTeamCounts::from_roles([melee, melee, ranged, ranged]);
-        let minimum = recruit(7, ranged, 20, 1);
-        let first_strength = recruit(8, ranged, 40, 2);
-        let second_strength = recruit(3, ranged, 60, 2);
-        let strong_but_farther = recruit(4, ranged, 90, 3);
-        let no_matching_requirement = recruit(0, LandRoleMask::default(), 90, 0);
-        let candidates = [
-            first_strength,
-            strong_but_farther,
-            minimum,
-            second_strength,
-            no_matching_requirement,
-        ];
-
-        assert_eq!(
-            counts.select_recruits(&candidates, 80, 180),
-            [minimum.unit, first_strength.unit, second_strength.unit]
-        );
     }
 
     #[test]

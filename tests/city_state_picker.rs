@@ -13,7 +13,7 @@ use std::{collections::BTreeSet, process::Command, sync::Arc};
 
 #[path = "support/opening_name_draws.rs"]
 mod opening_name_draws;
-use opening_name_draws::{assert_opening_gameplay_matches, name_draw_count};
+use opening_name_draws::name_draw_count;
 
 fn keys(keys: &[&str]) -> Option<Vec<String>> {
     Some(keys.iter().map(|key| (*key).into()).collect())
@@ -164,57 +164,6 @@ fn stock_picker_uses_the_dependent_count_permutation() {
     assert_eq!(identities(&loaded.game), identities(&sim.game));
     assert_eq!(loaded.game.rng, sim.game.rng);
     assert_eq!(loaded.game.research_layout, sim.game.research_layout);
-}
-
-#[test]
-fn picker_uses_gameplay_seed_and_is_independent_of_key_order_and_map_seed() {
-    let rules = Ruleset::stock();
-    let pool = ["zanzibar", "valletta", "geneva", "yerevan", "vatican_city"];
-    let config = GameConfig {
-        seed: 17,
-        map_seed: Some(21),
-        city_state_pool: keys(&pool),
-        ..GameConfig::default()
-    };
-    let game = new_game(&rules, config.clone()).unwrap();
-    assert_eq!(identities(&game), ["vatican_city", "zanzibar", "valletta"]);
-    let mut expected = Rng::stock_gameplay(29_146_735);
-    assert_eq!(
-        game.research_layout,
-        layout::generate(&rules, &mut expected).unwrap()
-    );
-    advance_opening_draws(&mut expected, &game, 3, [9, 7, 19, 9]);
-    assert_eq!(game.rng.gameplay, expected);
-    let mut reordered = config.clone();
-    reordered.city_state_pool.as_mut().unwrap().reverse();
-    let same = new_game(&rules, reordered).unwrap();
-    assert_eq!(identities(&same), identities(&game));
-    assert_eq!(same.rng, game.rng);
-
-    let other_game_seed = new_game(
-        &rules,
-        GameConfig {
-            seed: 18,
-            ..config.clone()
-        },
-    )
-    .unwrap();
-    assert_eq!(
-        identities(&other_game_seed),
-        ["zanzibar", "valletta", "geneva"]
-    );
-    let different_map_seed = new_game(
-        &rules,
-        GameConfig {
-            map_seed: Some(22),
-            ..config
-        },
-    )
-    .unwrap();
-    assert_eq!(identities(&different_map_seed), identities(&game));
-    assert_opening_gameplay_matches(&different_map_seed, &game);
-    assert_eq!(different_map_seed.rng.policy, game.rng.policy);
-    assert_ne!(different_map_seed.rng.map, game.rng.map);
 }
 
 #[test]

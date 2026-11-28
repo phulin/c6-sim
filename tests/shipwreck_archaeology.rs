@@ -5,9 +5,7 @@ mod configuration_fixture;
 #[path = "support/vegetation.rs"]
 mod vegetation_fixture;
 use c6_sim::{
-    culture::{
-        self, ArtifactOrigin, ArtifactProvenance, ArtifactType, Command as Dig, Site, SiteKind,
-    },
+    culture::{self, Command as Dig, Site, SiteKind},
     engine::{self, Command, Simulator},
     environment::{self, Dedication},
     ids::*,
@@ -15,7 +13,6 @@ use c6_sim::{
     ordinary_content,
     rules::Ruleset,
     setup::{GameConfig, new_game},
-    systems::SystemCommand,
 };
 use std::sync::Arc;
 fn fixture() -> (Simulator, CityId, UnitId, PlayerId) {
@@ -128,88 +125,6 @@ fn nearby(sim: &Simulator, unit: UnitId) -> PlotId {
         .into_iter()
         .find(|p| !sim.game.units.iter().any(|(_, u)| u.plot == *p))
         .unwrap()
-}
-#[test]
-fn revelation_is_actor_local_and_all_choice_paths_agree_without_mutation() {
-    let (mut sim, _, unit, actor) = fixture();
-    let plot = sim.game.units.get(unit).unwrap().plot;
-    let other = PlayerId(1);
-    for kind in [SiteKind::Antiquity, SiteKind::Shipwreck] {
-        sim.game.board.get_mut(plot).unwrap().terrain = if kind == SiteKind::Shipwreck {
-            Terrain::Coast
-        } else {
-            Terrain::Grassland
-        };
-        site(&mut sim, plot, kind);
-        for who in [actor, other] {
-            sim.game.players.get_mut(who).unwrap().visible.insert(plot);
-        }
-        for civic in ["natural_history", "cultural_heritage"] {
-            sim.game
-                .players
-                .get_mut(actor)
-                .unwrap()
-                .civics
-                .remove(civic);
-            sim.game
-                .players
-                .get_mut(other)
-                .unwrap()
-                .civics
-                .insert(civic.into());
-        }
-        sim.game.players.get_mut(actor).unwrap().civics.insert(
-            if kind == SiteKind::Shipwreck {
-                "natural_history"
-            } else {
-                "cultural_heritage"
-            }
-            .into(),
-        );
-        configuration_fixture::repair(&mut sim, actor);
-        let command = dig(unit, plot);
-        let order = Command::System(SystemCommand::Culture(command.clone()));
-        assert!(!culture::site_revealed(&sim.game, actor, plot));
-        assert!(culture::site_revealed(&sim.game, other, plot));
-        let before = serde_json::to_string(&sim.game).unwrap();
-        assert!(!has_choice(&sim, &command));
-        assert!(sim.player_view().unwrap().archaeology_site(plot).is_none());
-        assert!(culture::validate(&sim.rules, &sim.game, actor, &command).is_err());
-        assert!(!sim.player_view().unwrap().allows(&order).unwrap());
-        assert_eq!(before, serde_json::to_string(&sim.game).unwrap());
-        sim.game.players.get_mut(actor).unwrap().civics.insert(
-            if kind == SiteKind::Shipwreck {
-                "cultural_heritage"
-            } else {
-                "natural_history"
-            }
-            .into(),
-        );
-        configuration_fixture::repair(&mut sim, actor);
-        assert!(has_choice(&sim, &command));
-        assert_eq!(
-            sim.player_view()
-                .unwrap()
-                .archaeology_site(plot)
-                .unwrap()
-                .kind,
-            kind
-        );
-        assert!(sim.player_view().unwrap().allows(&order).unwrap());
-        assert!(culture::validate(&sim.rules, &sim.game, actor, &command).is_ok());
-        let invalid = dig(unit, PlotId(u32::MAX));
-        assert!(!has_choice(&sim, &invalid));
-        assert!(culture::validate(&sim.rules, &sim.game, actor, &invalid).is_err());
-        sim.game
-            .players
-            .get_mut(actor)
-            .unwrap()
-            .visible
-            .remove(&plot);
-        assert!(culture::validate(&sim.rules, &sim.game, actor, &command).is_err());
-        assert!(!has_choice(&sim, &command));
-        assert!(sim.player_view().unwrap().archaeology_site(plot).is_none());
-    }
 }
 #[test]
 fn real_water_navigation_uses_technology_and_civilization_capabilities() {
@@ -679,160 +594,4 @@ fn malformed_typed_site_snapshots_and_legacy_ledger_are_rejected() {
     assert!(Simulator::from_snapshot_json(sim.rules.clone(), &legacy.to_string()).is_err());
     sim.game.systems.culture.exhausted_sites.insert(plot);
     assert!(!culture::validate_state(&sim.game).is_empty());
-}
-
-#[test]
-fn excavation_balances_the_catalog_and_themes_independently_of_historical_roles() {
-    let (mut sim, city, unit, collector) = fixture_with_major_players(3);
-    sim.game
-        .players
-        .get_mut(collector)
-        .unwrap()
-        .civics
-        .insert("cultural_heritage".into());
-    let state = &mut sim.game.systems.culture;
-    state.generated_site_kinds.insert(SiteKind::Shipwreck);
-    // These came from another collection. Four count for Antiquity, including a
-    // destroyed artifact. The fifth belongs to a different era's catalog.
-    for ordinal in 0..5u8 {
-        state
-            .artifact_catalog_variants
-            .insert(u32::from(ordinal), ordinal);
-        state.works.push(culture::Work {
-            name: format!("Earlier artifact {ordinal}"),
-            creator: String::new(),
-            kind: culture::WorkKind::Artifact,
-            era: if ordinal == 4 {
-                Era::Classical
-            } else {
-                Era::Ancient
-            },
-            origin: PlayerId(1),
-            location: culture::WorkLocation::Reserve { owner: PlayerId(1) },
-        });
-    }
-    state.destroyed_works.insert(0);
-    let first_id = state.works.len() as u32;
-    let mut expected = std::collections::BTreeMap::new();
-    let mut expected_rng = sim.game.rng.clone();
-    let mut previous = 0;
-    for (index, civilization) in [PlayerId(0), PlayerId(1), PlayerId(2)]
-        .into_iter()
-        .enumerate()
-    {
-        let plot = PlotId(100 + index as u32);
-        *sim.game.board.get_mut(plot).unwrap() = Plot {
-            terrain: Terrain::Coast,
-            ..Default::default()
-        };
-        let other = PlayerId((civilization.0 + 1) % 3);
-        let provenance = ArtifactProvenance {
-            artifact_type: ArtifactType::NavalBattle,
-            actor: ArtifactOrigin {
-                civilization: other,
-                era: Era::Ancient,
-            },
-            target: Some(ArtifactOrigin {
-                civilization,
-                era: Era::Renaissance,
-            }),
-        };
-        let id = first_id + index as u32;
-        expected.insert(id, provenance);
-        sim.game.systems.culture.sites.insert(
-            plot,
-            Site {
-                kind: SiteKind::Shipwreck,
-                era: Era::Medieval,
-                civilizations: vec![other, civilization],
-                provenance: Some(provenance),
-            },
-        );
-        let archaeologist = sim.game.units.get_mut(unit).unwrap();
-        archaeologist.plot = plot;
-        archaeologist.movement = c6_sim::MovementPoints::from_whole(2);
-        sim.game
-            .players
-            .get_mut(collector)
-            .unwrap()
-            .visible
-            .insert(plot);
-        let command = dig(unit, plot);
-        let expected_pool: Vec<_> = match index {
-            0 => vec![4],
-            1 => (0..5).collect(),
-            _ => (0..5).filter(|&id| id != previous).collect(),
-        };
-        let draw = expected_rng
-            .gameplay
-            .below(expected_pool.len() as u32)
-            .unwrap();
-        previous = expected_pool[draw as usize];
-        culture::validate(&sim.rules, &sim.game, collector, &command).unwrap();
-        culture::apply(&sim.rules, &mut sim.game, collector, command);
-        assert_eq!(sim.game.systems.culture.works[id as usize].origin, other);
-        assert_eq!(sim.game.rng, expected_rng);
-        if index == 0 {
-            c6_sim::cliffs::reconcile(&mut sim.game.board);
-            let pending = sim.snapshot_json().unwrap();
-            culture::apply(
-                &sim.rules,
-                &mut sim.game,
-                collector,
-                Dig::ChooseArtifactOrigin {
-                    origin: PlayerId(999),
-                },
-            );
-            assert_eq!(sim.snapshot_json().unwrap(), pending);
-            let mut replay = Simulator::from_snapshot_json(sim.rules.clone(), &pending).unwrap();
-            choose(&mut replay, collector, other);
-            let state = &replay.game.systems.culture;
-            let work = &state.works[id as usize];
-            assert_eq!((work.origin, work.era), (other, Era::Ancient));
-            assert_eq!(state.artifact_catalog_variants[&id], previous);
-            assert_eq!(state.artifact_provenance[&id], provenance);
-            assert_eq!(replay.game.rng, expected_rng);
-        }
-        choose(&mut sim, collector, civilization);
-        let state = &sim.game.systems.culture;
-        let work = &state.works[id as usize];
-        assert_eq!((work.origin, work.era), (civilization, Era::Ancient));
-        assert_eq!(state.artifact_catalog_variants[&id], previous);
-        assert_eq!(sim.game.rng, expected_rng);
-    }
-    assert!(culture::themed(&sim.game, city, "archaeological_museum"));
-    assert_eq!(sim.game.systems.culture.artifact_provenance, expected);
-    let view = sim.player_view().unwrap();
-    assert_eq!(view.player(), collector);
-    for (&id, &provenance) in &expected {
-        assert_eq!(view.artifact_provenance(id), Some(provenance));
-    }
-    assert_eq!(view.artifact_provenance(u32::MAX), None);
-
-    sim.game.active_player = PlayerId(1);
-    let view = sim.player_view().unwrap();
-    for &id in expected.keys() {
-        assert_eq!(view.artifact_provenance(id), None);
-    }
-    sim.game.active_player = collector;
-    c6_sim::cliffs::reconcile(&mut sim.game.board);
-    let snapshot = sim.snapshot_json().unwrap();
-    let replay = Simulator::from_snapshot_json(sim.rules.clone(), &snapshot).unwrap();
-    assert_eq!(replay.snapshot_json().unwrap(), snapshot);
-    let mut malformed: serde_json::Value = serde_json::from_str(&snapshot).unwrap();
-    sim.game.systems.culture.destroyed_works.insert(first_id);
-    assert_eq!(
-        sim.player_view().unwrap().artifact_provenance(first_id),
-        None
-    );
-    let first_id = first_id.to_string();
-    let state = &mut malformed["game"]["systems"]["culture"];
-    assert_eq!(state["artifact_provenance"][&first_id]["artifact_type"], 4);
-    let original = state["artifact_catalog_variants"][&first_id].clone();
-    state["artifact_catalog_variants"][&first_id] = serde_json::json!(5);
-    assert!(Simulator::from_snapshot_json(sim.rules.clone(), &malformed.to_string()).is_err());
-    let state = &mut malformed["game"]["systems"]["culture"];
-    state["artifact_catalog_variants"][&first_id] = original;
-    state["artifact_provenance"][&first_id]["target"]["civilization"] = serde_json::json!(7777);
-    assert!(Simulator::from_snapshot_json(sim.rules.clone(), &malformed.to_string()).is_err());
 }

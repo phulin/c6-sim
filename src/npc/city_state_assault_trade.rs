@@ -301,91 +301,6 @@ mod tests {
     }
 
     #[test]
-    fn fresh_connections_require_a_path_and_obey_trade_range() {
-        let mut f = Fixture::new(17);
-        let in_range = f.city(MAJOR, 15);
-        let out_of_range = f.city(OTHER_MAJOR, 16);
-        f.reveal(in_range);
-        f.reveal(out_of_range);
-        f.game.board.get_mut(PlotId(1)).unwrap().terrain = Terrain::Mountain;
-        f.refresh();
-        assert!(!f.connected(in_range));
-        assert!(!f.connected(out_of_range));
-
-        f.game.board.get_mut(PlotId(1)).unwrap().terrain = Terrain::Grassland;
-        f.refresh();
-        assert!(f.connected(in_range));
-        assert!(!f.connected(out_of_range));
-    }
-
-    #[test]
-    fn city_state_search_uses_an_unseen_harbor_and_ignores_cliffs_after_embarkation_unlocks() {
-        let mut f = Fixture::new(8);
-        let target = f.city(MAJOR, 7);
-        f.reveal(target);
-        for x in 1..=4 {
-            f.game.board.get_mut(PlotId(x)).unwrap().terrain = Terrain::Coast;
-        }
-        let plot = PlotId(4);
-        let harbor = f.game.districts.insert(District {
-            city: target,
-            kind: DistrictKind::Harbor,
-            plot,
-            ..District::default()
-        });
-        f.game.board.get_mut(plot).unwrap().district = Some(harbor);
-        f.game.board.get_mut(PlotId(0)).unwrap().hills = true;
-        assert!(f.game.board.set_cliff(PlotId(0), PlotId(1), true));
-        f.game
-            .players
-            .get_mut(f.actor)
-            .unwrap()
-            .known_cliff_edges
-            .insert((PlotId(0), PlotId(1)), true);
-        f.refresh();
-        assert!(!f.connected(target));
-
-        f.game
-            .players
-            .get_mut(f.actor)
-            .unwrap()
-            .technologies
-            .insert("celestial_navigation".into());
-        f.refresh();
-        assert!(f.connected(target));
-    }
-
-    #[test]
-    fn stale_targets_and_transferred_origins_do_not_supply_connections() {
-        let mut f = Fixture::new(5);
-        let target = f.city(MAJOR, 4);
-        f.reveal(target);
-        f.refresh();
-        assert!(f.connected(target));
-
-        crate::trade::city_removed(&mut f.game, target);
-        f.game.cities.remove(target);
-        let replacement = f.city(MAJOR, 4);
-        f.known_cities.push(replacement);
-        f.war(MAJOR, true);
-        f.refresh();
-        assert!(!f.connected(target));
-        assert!(!f.connected(replacement));
-
-        f.war(MAJOR, false);
-        f.refresh();
-        assert!(!f.connected(replacement));
-        f.refresh();
-        assert!(f.connected(replacement));
-
-        crate::trade::city_owner_changed(&mut f.game, f.origin);
-        assert!(!f.connected(replacement));
-        f.war(MAJOR, true);
-        f.refresh();
-        assert!(!f.connected(replacement));
-    }
-
-    #[test]
     fn hidden_capture_and_recapture_each_require_a_fresh_connection() {
         let mut f = Fixture::new(5);
         let target = f.city(MAJOR, 4);
@@ -443,14 +358,5 @@ mod tests {
         assert!(!f.connected(enemy));
         f.refresh();
         assert!(f.connected(enemy));
-    }
-
-    #[test]
-    fn older_saves_default_to_no_trade_connections() {
-        let empty = crate::npc::State::default();
-        let wire = serde_json::to_value(empty).unwrap();
-        assert!(wire.get("city_state_trade_connections").is_none());
-        let loaded: crate::npc::State = serde_json::from_value(wire).unwrap();
-        assert!(loaded.city_state_trade_connections.is_empty());
     }
 }

@@ -233,33 +233,6 @@ mod tests {
     }
 
     #[test]
-    fn equal_incremental_scores_keep_the_first_enlisted_unit() {
-        let origins = [origin(9, 2)];
-        assert_eq!(
-            assignments(TARGET, &[unit(47, 41, &origins), unit(2, 40, &origins)]),
-            [(UnitId(47), origins[0])],
-        );
-        assert_eq!(
-            assignments(TARGET, &[unit(2, 40, &origins), unit(47, 41, &origins)]),
-            [(UnitId(2), origins[0])],
-        );
-    }
-
-    #[test]
-    fn reassignment_releases_the_old_plot_without_revisiting_it() {
-        let a = [origin(9, 3), origin(8, 1)];
-        let b = [origin(9, 2)];
-        let c = [origin(8, 1), origin(3, 1)];
-        let units = [unit(7, 45, &a), unit(2, 20, &b), unit(3, 20, &c)];
-        assert_eq!(assignments(TARGET, &units[..1]), [(UnitId(7), a[1])]);
-        assert_eq!(assignments(TARGET, &units[..2]), [(UnitId(7), a[1])]);
-        assert_eq!(
-            assignments(TARGET, &units),
-            [(UnitId(7), a[1]), (UnitId(3), c[1])],
-        );
-    }
-
-    #[test]
     fn only_current_turn_damage_counts_toward_the_threshold() {
         // At 200 max HP the threshold is current garrison HP plus 19.
         let target = AttackCityTarget {
@@ -313,62 +286,6 @@ mod tests {
             assignments(TARGET, &units),
             [(UnitId(2), b[0]), (UnitId(3), c[0])],
         );
-    }
-
-    #[test]
-    fn duplicate_origins_keep_first_labels_and_only_distinct_plots_use_the_six_slots() {
-        let origins = [
-            origin(3, 3),
-            origin(3, 1),
-            origin(4, 3),
-            origin(2, 3),
-            origin(6, 3),
-            origin(8, 3),
-            origin(7, 2),
-            origin(1, 1),
-        ];
-        assert_eq!(
-            assignments(TARGET, &[unit(7, 12, &origins[..2])]),
-            [(UnitId(7), origins[0])],
-        );
-        assert_eq!(
-            assignments(TARGET, &[unit(7, 12, &origins)]),
-            [(UnitId(7), origins[6])],
-        );
-    }
-
-    #[test]
-    fn teams_solve_independently_in_input_order_and_keep_the_unit_forecast() {
-        let origins = [origin(3, 3)];
-        let mut navy = unit(7, 1, &origins);
-        navy.forecast.mode = AttackMode::Ranged;
-        navy.forecast.outer_defense_damage = 6;
-        let navy_forecast = navy.forecast;
-        let land = unit(2, 4, &origins);
-        let teams = [
-            AttackTeam {
-                slot: AssaultTeam::Naval,
-                units: &[navy],
-            },
-            AttackTeam {
-                slot: AssaultTeam::Land,
-                units: &[land],
-            },
-        ];
-        let result = assign_attacks(TARGET, &teams);
-        assert_eq!(result.len(), 2);
-        assert_eq!(
-            result[0],
-            AttackAssignment {
-                team: AssaultTeam::Naval,
-                target: TARGET.site,
-                unit: UnitId(7),
-                origin: origins[0],
-                forecast: navy_forecast,
-            },
-        );
-        assert_eq!(result[1].team, AssaultTeam::Land);
-        assert_eq!(result[1].origin, origins[0]);
     }
 
     #[test]

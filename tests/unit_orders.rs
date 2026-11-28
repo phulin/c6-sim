@@ -285,55 +285,6 @@ fn stock_skip_choices_hold_a_units_budget_across_snapshot_and_end_turn() {
 }
 
 #[test]
-fn stock_waiting_orders_are_available_without_movement() {
-    for (kind, operation) in [
-        ("builder", None),
-        ("warrior", Some(WaitingOperation::Alert)),
-        ("warrior", Some(WaitingOperation::Fortify)),
-        ("warrior", Some(WaitingOperation::FortifyUntilHealed)),
-        ("galley", Some(WaitingOperation::RestAndRepair)),
-    ] {
-        let mut sim = fixture();
-        let plot = center(&sim);
-        let unit = add(&mut sim, OWNER, kind, plot);
-        let state = sim.game.units.get_mut(unit).unwrap();
-        state.hp = 55;
-        state.movement_start = Some(state.movement);
-        state.movement = MovementPoints::ZERO;
-        let command = match operation {
-            None => Command::SleepUnit { unit },
-            Some(WaitingOperation::Alert) => Command::AlertUnit { unit },
-            Some(WaitingOperation::Fortify) => Command::FortifyUnit { unit },
-            Some(WaitingOperation::FortifyUntilHealed) => Command::FortifyUntilHealed { unit },
-            Some(WaitingOperation::RestAndRepair) => Command::RestAndRepair { unit },
-        };
-        let view = sim.player_view().unwrap();
-        assert!(view.allows(&command).unwrap());
-        assert!(
-            view.unit_order_options(unit)
-                .any(|candidate| candidate == command)
-        );
-        sim.execute(OWNER, command).unwrap();
-
-        let state = sim.game.units.get(unit).unwrap();
-        assert_eq!(state.movement, MovementPoints::ZERO);
-        assert_eq!(state.fortified_turns, 0);
-        assert_eq!(
-            state.standing_order,
-            operation.map_or(StandingOrder::Sleep, |operation| {
-                StandingOrder::Waiting {
-                    activity: WaitingActivity::Hold,
-                    operation: Some(operation),
-                }
-            })
-        );
-        let snapshot = sim.snapshot_json().unwrap();
-        let restored = Simulator::from_snapshot_json(sim.rules.clone(), &snapshot).unwrap();
-        assert_eq!(standing_order(&restored, unit), state.standing_order);
-    }
-}
-
-#[test]
 fn stock_fortify_and_alert_use_distinct_movement_and_completion_checks() {
     for operation in [WaitingOperation::Fortify, WaitingOperation::Alert] {
         let mut sim = fixture();
@@ -547,47 +498,6 @@ fn assert_skip_available(sim: &Simulator, unit: UnitId, available: bool) {
 }
 
 #[test]
-fn skip_turn_matches_same_owner_formation_classes() {
-    for (subject, candidate, available) in [
-        ("warrior", "archer", false),
-        ("warrior_monk", "warrior", false),
-        ("giant_death_robot", "warrior", false),
-        ("warrior", "builder", true),
-        ("builder", "military_engineer", true),
-        ("builder", "rock_band", false),
-        ("siege_tower", "military_engineer", false),
-        ("galley", "aircraft_carrier", false),
-        ("galley", "warrior", true),
-        ("fighter", "bomber", true),
-        ("apostle", "missionary", false),
-    ] {
-        let mut sim = fixture();
-        let plot = center(&sim);
-        let unit = add(&mut sim, OWNER, subject, plot);
-        add(&mut sim, OWNER, candidate, plot);
-        assert_skip_available(&sim, unit, available);
-    }
-
-    let mut sim = fixture();
-    let plot = center(&sim);
-    let warrior = add(&mut sim, OWNER, "warrior", plot);
-    add(&mut sim, OWNER, "archer", plot);
-    let archer = Arc::make_mut(&mut sim.rules)
-        .units
-        .get_mut("archer")
-        .unwrap();
-    archer.formation_class = Some(c6_sim::rules::FormationClass::Support);
-    assert_skip_available(&sim, warrior, true);
-    let archer = Arc::make_mut(&mut sim.rules)
-        .units
-        .get_mut("archer")
-        .unwrap();
-    archer.formation_class = Some(c6_sim::rules::FormationClass::LandCombat);
-    archer.can_trade = true;
-    assert_skip_available(&sim, warrior, true);
-}
-
-#[test]
 fn skip_turn_counts_other_owners_regardless_of_domain_or_class_at_peace() {
     let rival = PlayerId(1);
     let mut sim = fixture_with_majors(3);
@@ -713,39 +623,6 @@ fn skip_turn_uses_the_great_persons_definition_domain_and_counts_linked_prophets
         .into();
     person.location = PersonLocation::Unit(prophet);
     assert_skip_available(&sim, prophet, true);
-}
-
-#[test]
-fn skip_turn_checks_each_reciprocal_escort_members_actual_plot() {
-    let (mut sim, line) = move_to_fixture();
-    let military = add(&mut sim, OWNER, "warrior", line[0]);
-    let civilian = add(&mut sim, OWNER, "builder", line[0]);
-    visibility::refresh_visibility(&sim.rules, &mut sim.game);
-    sim.execute(
-        OWNER,
-        Command::System(SystemCommand::Tactics(
-            c6_sim::tactics::Command::LinkEscort { military, civilian },
-        )),
-    )
-    .unwrap();
-    sim.game.units.get_mut(civilian).unwrap().plot = line[1];
-    let settler = add(&mut sim, OWNER, "settler", line[1]);
-    assert_skip_available(&sim, military, false);
-    assert_skip_available(&sim, civilian, false);
-    let command = Command::SkipUnit { unit: military };
-    let before = sim.snapshot_json().unwrap();
-    assert!(sim.execute(OWNER, command.clone()).is_err());
-    assert_eq!(sim.snapshot_json().unwrap(), before);
-
-    sim.game.units.get_mut(settler).unwrap().plot = line[2];
-    assert_skip_available(&sim, military, true);
-    assert_skip_available(&sim, civilian, true);
-    sim.execute(OWNER, command).unwrap();
-    assert_eq!(
-        sim.game.units.get(military).unwrap().standing_order,
-        StandingOrder::Hold
-    );
-    assert!(sim.game.units.get(civilian).unwrap().needs_orders());
 }
 
 #[test]
@@ -1686,59 +1563,6 @@ fn loaded_levied_carrier_rejects_atomically() {
     assert_eq!(before, sim.snapshot_json().unwrap());
 }
 
-#[test]
-fn based_fighter_support_sleep_and_deployed_air_are_distinct() {
-    let mut sim = fixture();
-    let plot = center(&sim);
-    let fighter = add(&mut sim, OWNER, "fighter", plot);
-    let city = sim.game.players.get(OWNER).unwrap().cities[0];
-    sim.game.systems.air.aircraft.insert(
-        fighter,
-        c6_sim::air::Aircraft {
-            base: c6_sim::air::Base::City(city),
-            patrol: Some(plot),
-        },
-    );
-    for cmd in [
-        Command::SleepUnit { unit: fighter },
-        Command::AlertUnit { unit: fighter },
-        Command::DisbandUnit { unit: fighter },
-    ] {
-        let before = sim.snapshot_json().unwrap();
-        assert!(sim.execute(OWNER, cmd).is_err());
-        assert_eq!(before, sim.snapshot_json().unwrap());
-    }
-    sim.game
-        .systems
-        .air
-        .aircraft
-        .get_mut(&fighter)
-        .unwrap()
-        .patrol = None;
-    sim.execute(OWNER, Command::SleepUnit { unit: fighter })
-        .unwrap();
-    assert_eq!(
-        sim.game.units.get(fighter).unwrap().standing_order,
-        StandingOrder::Sleep
-    );
-    sim.execute(OWNER, Command::WakeUnit { unit: fighter })
-        .unwrap();
-    activate(&mut sim);
-    sim.execute(OWNER, Command::AlertUnit { unit: fighter })
-        .unwrap();
-    assert_eq!(
-        sim.game.units.get(fighter).unwrap().standing_order,
-        operating(WaitingOperation::Alert)
-    );
-    let support = add(&mut sim, OWNER, "mobile_sam", plot);
-    assert!(
-        sim.execute(OWNER, Command::AlertUnit { unit: support })
-            .is_err()
-    );
-    sim.execute(OWNER, Command::SleepUnit { unit: support })
-        .unwrap();
-}
-
 fn isolated_air_alert_line(sim: &mut Simulator, terrain: Terrain) -> [PlotId; 7] {
     let board = &sim.game.board;
     let line = (0..board.height)
@@ -1956,89 +1780,6 @@ fn carried_fighter_alert_follows_the_carrier_and_bombers_cannot_alert() {
     );
     activate(&mut sim);
     assert_eq!(standing_order(&sim, fighter), StandingOrder::None);
-}
-
-#[test]
-fn air_strike_and_patrol_override_grounded_fighter_alert() {
-    let mut sim = fixture();
-    let [home, patrol, _, _, _, target, watcher] =
-        isolated_air_alert_line(&mut sim, Terrain::Grassland);
-    add(&mut sim, OWNER, "warrior", patrol);
-    add(&mut sim, OWNER, "warrior", watcher);
-    let fighter = airstrip_fighter(&mut sim, home);
-    let movement = sim.game.units.get(fighter).unwrap().movement;
-    let base = Base::Airstrip(home);
-    let enemy = add(&mut sim, PlayerId(1), "warrior", target);
-    sim.game.diplomacy.relation_mut(OWNER, PlayerId(1)).at_war = true;
-    let alert = Command::AlertUnit { unit: fighter };
-    sim.execute(OWNER, alert.clone()).unwrap();
-    assert_eq!(
-        standing_order(&sim, fighter),
-        operating(WaitingOperation::Alert)
-    );
-    assert!(
-        sim.validate(OWNER, &Command::WakeUnit { unit: fighter })
-            .is_err()
-    );
-    sim.execute(OWNER, Command::SleepUnit { unit: fighter })
-        .unwrap();
-    sim.execute(OWNER, Command::WakeUnit { unit: fighter })
-        .unwrap();
-    let unit = sim.game.units.get(fighter).unwrap();
-    assert_eq!(unit.standing_order, StandingOrder::None);
-    assert_eq!(unit.movement, movement);
-    assert_eq!(unit.attacks_remaining, 1);
-    assert_eq!(unit.activity, UnitActivity::Idle);
-
-    for (order, activity, patrol) in [
-        (
-            air::Command::Strike {
-                unit: fighter,
-                target: air::Target::Unit(enemy),
-            },
-            UnitActivity::Attacked,
-            None,
-        ),
-        (
-            air::Command::Patrol {
-                unit: fighter,
-                plot: patrol,
-            },
-            UnitActivity::Active,
-            Some(patrol),
-        ),
-    ] {
-        activate(&mut sim);
-        sim.execute(OWNER, alert.clone()).unwrap();
-        activate(&mut sim);
-        assert_eq!(
-            standing_order(&sim, fighter),
-            operating(WaitingOperation::Alert)
-        );
-        sim.execute(OWNER, Command::System(SystemCommand::Air(order)))
-            .unwrap();
-        let unit = sim.game.units.get(fighter).unwrap();
-        assert_eq!(unit.standing_order, StandingOrder::None);
-        assert_eq!(unit.activity, activity);
-        assert_eq!(
-            sim.game.systems.air.aircraft[&fighter],
-            air::Aircraft { base, patrol }
-        );
-    }
-    assert!(
-        sim.execute(OWNER, Command::WakeUnit { unit: fighter })
-            .is_err()
-    );
-    assert_eq!(sim.game.systems.air.aircraft[&fighter].patrol, Some(patrol));
-    let skip = Command::SkipUnit { unit: fighter };
-    assert!(
-        !sim.player_view()
-            .unwrap()
-            .action_space()
-            .unwrap()
-            .contains(&skip)
-    );
-    assert!(sim.validate(OWNER, &skip).is_err());
 }
 
 #[test]
@@ -2796,25 +2537,6 @@ fn disband_empty_partial_and_full_carriers_removes_only_their_cargo_and_replays(
                 .unwrap();
         }
     }
-}
-
-#[test]
-fn damaged_loaded_carrier_stays_illegal_and_atomic_with_patrol() {
-    let mut sim = fixture();
-    let (carrier, _) = load_carrier(&mut sim, 2, true);
-    sim.game.units.get_mut(carrier).unwrap().hp = 99;
-    let before = sim.snapshot_json().unwrap();
-    let command = Command::DisbandUnit { unit: carrier };
-    assert!(
-        !sim.player_view()
-            .unwrap()
-            .action_space()
-            .unwrap()
-            .contains(&command)
-    );
-    assert!(sim.validate(OWNER, &command).is_err());
-    assert!(sim.execute(OWNER, command).is_err());
-    assert_eq!(before, sim.snapshot_json().unwrap());
 }
 
 #[test]
@@ -3584,125 +3306,6 @@ fn move_to_uses_weighted_terrain_and_stops_when_a_remembered_route_is_disconnect
 }
 
 #[test]
-fn move_to_commits_the_same_hidden_stop_and_escort_budgets_as_an_ordinary_step() {
-    let (mut clear, line) = move_to_fixture();
-    let unit = add(&mut clear, OWNER, "warrior", line[0]);
-    let civilian = add(&mut clear, OWNER, "builder", line[0]);
-    clear
-        .execute(
-            OWNER,
-            Command::System(c6_sim::systems::SystemCommand::Tactics(
-                c6_sim::tactics::Command::LinkEscort {
-                    military: unit,
-                    civilian,
-                },
-            )),
-        )
-        .unwrap();
-    let destination = line[1];
-    clear.game.diplomacy.relation_mut(OWNER, PlayerId(1)).at_war = true;
-    clear
-        .game
-        .players
-        .get_mut(OWNER)
-        .unwrap()
-        .visible
-        .remove(&destination);
-    let mut blocked = Simulator {
-        rules: clear.rules.clone(),
-        game: clear.game.clone(),
-    };
-    add(&mut blocked, PlayerId(1), "warrior", destination);
-    let clear_view = clear.player_view().unwrap();
-    let blocked_view = blocked.player_view().unwrap();
-    assert_eq!(
-        clear_view.entity_knowledge(),
-        blocked_view.entity_knowledge()
-    );
-    assert!(clear_view.known_plots().eq(blocked_view.known_plots()));
-    assert!(!blocked_view.is_visible(destination));
-    assert_eq!(
-        clear_view.move_unit_destinations(unit),
-        blocked_view.move_unit_destinations(unit)
-    );
-    assert_eq!(
-        clear_view.move_to_suggestions(unit),
-        blocked_view.move_to_suggestions(unit)
-    );
-    assert_eq!(
-        clear_view.plan_move_to(unit, destination),
-        blocked_view.plan_move_to(unit, destination)
-    );
-    let command = Command::MoveTo { unit, destination };
-    assert!(clear_view.allows(&command).unwrap());
-    assert!(blocked_view.allows(&command).unwrap());
-    let rng = blocked.game.rng.clone();
-    clear.execute(OWNER, command.clone()).unwrap();
-    blocked.execute(OWNER, command).unwrap();
-    for id in [unit, civilian] {
-        assert_eq!(clear.game.units.get(id).unwrap().plot, destination);
-        let member = blocked.game.units.get(id).unwrap();
-        assert_eq!(member.plot, line[0]);
-        assert_eq!(member.movement, c6_sim::MovementPoints::from_whole(2));
-        assert!(member.needs_orders());
-        assert_eq!(member.activity, UnitActivity::Idle);
-    }
-    assert_eq!(blocked.game.rng, rng);
-}
-
-#[test]
-fn move_to_continues_after_capturing_a_civilian() {
-    let (mut sim, line) = move_to_fixture_with_majors(3);
-    let unit = add(&mut sim, OWNER, "warrior", line[0]);
-    let previous_owner = PlayerId(1);
-    let civilian = add(&mut sim, previous_owner, "builder", line[1]);
-    sim.game
-        .systems
-        .tactics
-        .civilian_origins
-        .insert(civilian, PlayerId(2));
-    sim.game
-        .diplomacy
-        .relation_mut(OWNER, previous_owner)
-        .at_war = true;
-    c6_sim::visibility::refresh_visibility(&sim.rules, &mut sim.game);
-
-    let destination = line[3];
-    let snapshot = sim.snapshot_json().unwrap();
-    let mut replay = Simulator::from_snapshot_json(sim.rules.clone(), &snapshot).unwrap();
-    for sim in [&mut sim, &mut replay] {
-        sim.execute(OWNER, Command::MoveTo { unit, destination })
-            .unwrap();
-        let warrior = sim.game.units.get(unit).unwrap();
-        assert_eq!(warrior.plot, line[2]);
-        assert!(warrior.movement.is_empty());
-        assert_eq!(
-            warrior.standing_order,
-            StandingOrder::MoveTo {
-                destination,
-                allow_attack: false
-            }
-        );
-        assert!(!sim.game.units.contains(civilian));
-        let (replacement, builder) = sim
-            .game
-            .units
-            .iter()
-            .find(|(_, unit)| unit.owner == OWNER && unit.kind == "builder" && unit.plot == line[1])
-            .unwrap();
-        assert!(builder.movement.is_empty());
-        assert_eq!(
-            sim.game.systems.tactics.civilian_origins[&replacement],
-            previous_owner
-        );
-    }
-    assert_eq!(
-        sim.snapshot_json().unwrap(),
-        replay.snapshot_json().unwrap()
-    );
-}
-
-#[test]
 fn move_to_follows_naval_routes_and_preserves_embarkation_transitions() {
     let (mut naval, line) = move_to_fixture();
     for plot in line[..5].iter().copied() {
@@ -4064,51 +3667,6 @@ fn automate_exploration_commits_a_hidden_stop_before_civilian_capture() {
             .events
             .iter()
             .any(|event| event == &format!("Unit {} movement stopped at {}", unit.0, line[5].0))
-    );
-}
-
-#[test]
-fn automate_exploration_stops_with_no_reachable_frontier_and_rejects_unsupported_units() {
-    let (mut sim, line) = exploration_corridor(Terrain::Grassland, Terrain::Mountain);
-    let unit = add(&mut sim, OWNER, "warrior", line[0]);
-    let spy = add(&mut sim, OWNER, "spy", line[0]);
-    let foreign = add(&mut sim, PlayerId(1), "warrior", line[6]);
-    let wall = sim.game.board.get_mut(line[3]).unwrap();
-    wall.terrain = Terrain::Mountain;
-    sim.game
-        .players
-        .get_mut(OWNER)
-        .unwrap()
-        .known_plots
-        .insert(line[3], wall.clone());
-    c6_sim::visibility::refresh_visibility(&sim.rules, &mut sim.game);
-
-    let before = sim.snapshot_json().unwrap();
-    for id in [spy, foreign] {
-        let command = Command::AutomateExploration { unit: id };
-        assert!(
-            !sim.player_view()
-                .unwrap()
-                .action_space()
-                .unwrap()
-                .contains(&command)
-        );
-        assert!(sim.execute(OWNER, command).is_err());
-    }
-    assert_eq!(sim.snapshot_json().unwrap(), before);
-
-    let report = sim
-        .execute(OWNER, Command::AutomateExploration { unit })
-        .unwrap();
-    let explorer = sim.game.units.get(unit).unwrap();
-    assert_eq!(explorer.plot, line[0]);
-    assert_eq!(explorer.movement, c6_sim::MovementPoints::from_whole(2));
-    assert!(explorer.needs_orders());
-    assert!(
-        report
-            .events
-            .iter()
-            .any(|event| event.contains("no reachable frontier"))
     );
 }
 

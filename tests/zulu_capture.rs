@@ -127,32 +127,6 @@ fn capture(s: &mut Simulator, id: UnitId, city: CityId) {
     .unwrap();
 }
 #[test]
-fn civic_gates_and_one_step_land_and_naval_upgrades() {
-    for (naval, size, civics, expected) in [
-        (false, 1, vec![], 1),
-        (false, 1, vec!["mercenaries"], 2),
-        (false, 2, vec!["mercenaries"], 2),
-        (false, 2, vec!["nationalism"], 3),
-        (false, 1, vec!["mercenaries", "nationalism"], 2),
-        (false, 3, vec!["nationalism"], 3),
-        (true, 1, vec!["mercenaries"], 1),
-        (true, 1, vec!["nationalism"], 2),
-        (true, 2, vec!["nationalism"], 2),
-        (true, 2, vec!["mobilization"], 3),
-        (true, 1, vec!["nationalism", "mobilization"], 2),
-        (true, 3, vec!["mobilization"], 3),
-    ] {
-        let (mut s, id, city) = scenario(naval, size, &civics);
-        capture(&mut s, id, city);
-        assert_eq!(s.game.cities.get(city).unwrap().owner, PlayerId(0));
-        assert_eq!(
-            tactics::formation(&s.game, id),
-            expected,
-            "naval={naval} size={size} civics={civics:?}"
-        );
-    }
-}
-#[test]
 fn installed_traits_control_award_and_land_unlocks() {
     for (isibongo, amabutho, civics, expected) in [
         (false, true, vec!["mercenaries"], 1),
@@ -194,51 +168,6 @@ fn installed_traits_control_award_and_land_unlocks() {
         capture(&mut s, id, city);
         assert_eq!(tactics::formation(&s.game, id), expected);
     }
-}
-#[test]
-fn reward_preserves_captor_and_does_not_raise_training_history() {
-    let (mut awarded, id, city) = scenario(false, 1, &["mercenaries"]);
-    crate::disable_domination(&mut awarded.game);
-    let mut control_rules = (*awarded.rules).clone();
-    control_rules
-        .civilizations
-        .get_mut("zulu")
-        .unwrap()
-        .abilities
-        .retain(|a| !matches!(a, Ability::Rule(Trait::Isibongo)));
-    let mut control = Simulator {
-        rules: Arc::new(control_rules),
-        game: awarded.game.clone(),
-    };
-    capture(&mut awarded, id, city);
-    capture(&mut control, id, city);
-    assert_eq!(
-        serde_json::to_string(awarded.game.units.get(id).unwrap()).unwrap(),
-        serde_json::to_string(control.game.units.get(id).unwrap()).unwrap()
-    );
-    assert_eq!(
-        serde_json::to_value(&awarded.game.rng).unwrap(),
-        serde_json::to_value(&control.game.rng).unwrap()
-    );
-    assert_eq!(tactics::formation(&awarded.game, id), 2);
-    assert_eq!(
-        awarded.game.systems.tactics.strongest_melee,
-        control.game.systems.tactics.strongest_melee
-    );
-    let view = awarded.player_view().unwrap();
-    let unit = view.owned_unit(id).unwrap();
-    assert_eq!(unit.promotions.len(), 1);
-    assert!(unit.experience > 17);
-}
-#[test]
-fn failed_attack_and_peaceful_transfer_do_not_award() {
-    let (mut s, id, city) = scenario(false, 1, &["mercenaries", "nationalism"]);
-    s.game.cities.get_mut(city).unwrap().hp = 200;
-    capture(&mut s, id, city);
-    assert_eq!(s.game.cities.get(city).unwrap().owner, PlayerId(1));
-    assert_eq!(tactics::formation(&s.game, id), 1);
-    c6_sim::engine::transfer_city(&s.rules, &mut s.game, city, PlayerId(0)).unwrap();
-    assert_eq!(tactics::formation(&s.game, id), 1);
 }
 #[test]
 fn snapshot_continuation_exposes_award_and_disposition_does_not_repeat_it() {

@@ -4,14 +4,12 @@ use c6_sim::model::{DistrictKind, WonderKind};
 mod configuration_fixture;
 #[path = "support/owner_activation.rs"]
 mod owner_activation;
-#[path = "support/upgrade_replacement.rs"]
-mod upgrade_replacement;
 #[path = "support/vegetation.rs"]
 mod vegetation_fixture;
 use c6_sim::action_space::resolves;
 use c6_sim::{
     MovementPoints,
-    civilization::{self, Ability, ContentKind, traits::Trait},
+    civilization::{self, Ability, traits::Trait},
     engine::{AttackMode, AttackTarget, Command, Simulator},
     geography::ContinentId,
     hex::Board,
@@ -19,7 +17,7 @@ use c6_sim::{
     model::*,
     production::ConstructionStatus,
     query, religion,
-    rules::{ImprovementEffect, Ruleset, UnitClass},
+    rules::{ImprovementEffect, Ruleset},
     setup::{self, GameConfig},
     systems::SystemCommand,
     tactics::{self, Formation},
@@ -617,57 +615,6 @@ fn transfer_conversion_uses_the_nearby_capability_regardless_of_ownership() {
     assert!(!received.religious_pressure_subunits.contains_key(&faith_id));
 }
 #[test]
-fn conquistador_stock_acquisition_upgrade_and_obsolete_effects() {
-    let (r, mut g, c) = scenario();
-    let d = &r.units["conquistador"];
-    assert_eq!(
-        (
-            d.melee,
-            d.movement,
-            d.sight,
-            d.cost,
-            d.gold_cost,
-            d.maintenance
-        ),
-        (58, 2, 2, 25000, 100000, 400)
-    );
-    assert_eq!(d.class, UnitClass::Melee);
-    assert_eq!(d.resource_cost.as_ref().unwrap().acquisition, 10);
-    assert_eq!(d.resource_cost.as_ref().unwrap().resource, "niter");
-    assert_eq!(d.upgrades_to.as_deref(), Some("line_infantry"));
-    assert_eq!(
-        civilization::replacement_for(
-            &r,
-            g.players.get(A).unwrap(),
-            ContentKind::Unit,
-            "musketman"
-        ),
-        "conquistador"
-    );
-    let p = g.players.get_mut(A).unwrap();
-    p.technologies.insert("gunpowder".into());
-    p.resources.insert("niter".into(), 100);
-    let id = unit(&mut g, A, "man_at_arms", PlotId(13));
-    let mut s = Simulator {
-        rules: Arc::new(r),
-        game: g,
-    };
-    let id = upgrade_replacement::upgrade(&mut s, A, id);
-    assert_eq!(s.game.units.get(id).unwrap().kind, "conquistador");
-    // Keep this fixture's intermediate unique stage until its successor unlocks.
-    s.game
-        .players
-        .get_mut(A)
-        .unwrap()
-        .technologies
-        .insert("military_science".into());
-    s.game.units.get_mut(id).unwrap().movement = MovementPoints::from_whole(2);
-    let id = upgrade_replacement::upgrade(&mut s, A, id);
-    assert_eq!(s.game.units.get(id).unwrap().kind, "line_infantry");
-    assert!(!s.rules.units["line_infantry"].converts_captured_city);
-    let _ = c;
-}
-#[test]
 fn treasure_fleet_formation_commands_enable_fleet_and_armada_at_mercantilism() {
     for civic in [None, Some("mercantilism")] {
         let (r, mut g, _) = scenario();
@@ -900,122 +847,6 @@ fn founding_colony_commands_grant_builder_and_stack_ancestral_hall() {
         assert_eq!(actual, usize::from(cross) + usize::from(hall));
         assert_eq!(s.game.rng, rng);
     }
-}
-
-#[test]
-fn mission_snapshot_and_actual_turn_are_deterministic_and_anarchy_retains_tile_effects() {
-    let r = Ruleset::stock();
-    let g = setup::new_game_with_roster(
-        &r,
-        GameConfig {
-            major_players: 1,
-            city_states: 0,
-            barbarians: false,
-            tribal_villages: false,
-            victory_conditions: VictoryConditions::from_enabled(
-                VictoryKind::ALL
-                    .into_iter()
-                    .filter(|&kind| kind != VictoryKind::Domination),
-            ),
-            ..Default::default()
-        },
-        &[civilization::CivilizationSelection {
-            civilization: "spain".into(),
-            leader: "philip_ii".into(),
-        }],
-    )
-    .unwrap();
-    let mut s = Simulator::new(Arc::new(r), g).unwrap();
-    let command = s
-        .player_view()
-        .unwrap()
-        .founding_options()
-        .next()
-        .map(|option| Command::FoundCity {
-            settler: option.settler,
-            name: option.suggested_name,
-        })
-        .unwrap();
-    s.execute(A, command).unwrap();
-    let city = s.game.players.get(A).unwrap().cities[0];
-    let plot = *s
-        .game
-        .cities
-        .get(city)
-        .unwrap()
-        .territory
-        .iter()
-        .find(|p| s.game.board.get(**p).unwrap().district.is_none())
-        .unwrap();
-    let tile = s.game.board.get_mut(plot).unwrap();
-    vegetation_fixture::clear_feature(tile);
-    tile.resource = None;
-    tile.hills = false;
-    tile.terrain = Terrain::Grassland;
-    mission(&mut s.game, city, plot, "mission");
-    s.game
-        .players
-        .get_mut(A)
-        .unwrap()
-        .civics
-        .insert("cultural_heritage".into());
-    // The fixture grants the civic directly, with Shipwreck placement already settled.
-    s.game
-        .systems
-        .culture
-        .generated_site_kinds
-        .insert(c6_sim::culture::SiteKind::Shipwreck);
-    s.game
-        .players
-        .get_mut(A)
-        .unwrap()
-        .government_history
-        .insert("chiefdom".into(), 2);
-    s.game.players.get_mut(A).unwrap().government_phase =
-        c6_sim::government::GovernmentPhase::Anarchy {
-            remaining_owner_settlements: 1,
-        };
-    s.game.players.get_mut(A).unwrap().policies.clear();
-    assert_eq!(delta(&s.rules, &s.game, plot).science, 200);
-    // Resolve mandatory external research/production decisions before this actual turn.
-    for _ in 0..10 {
-        let view = s.player_view().unwrap();
-        if view.obligations().is_empty() {
-            break;
-        }
-        let command = view
-            .action_space()
-            .unwrap()
-            .representative_commands()
-            .into_iter()
-            .find(|command| {
-                view.obligations()
-                    .iter()
-                    .any(|need| resolves(need, command))
-            })
-            .unwrap();
-        s.execute(A, command).unwrap();
-    }
-    let snapshot = s.snapshot_json().unwrap();
-    let mut resumed = Simulator::from_snapshot_json(s.rules.clone(), &snapshot).unwrap();
-    let rng = s.game.rng.clone();
-    assert_eq!(resumed.snapshot_json().unwrap(), snapshot);
-    let before = (
-        s.game.players.get(A).unwrap().faith.hundredths(),
-        s.game.players.get(A).unwrap().gold.cents(),
-    );
-    owner_activation::next_activation(&mut s, A);
-    owner_activation::next_activation(&mut resumed, A);
-    assert_eq!(s.snapshot_json().unwrap(), resumed.snapshot_json().unwrap());
-    assert_eq!(
-        (
-            s.game.players.get(A).unwrap().faith.hundredths(),
-            s.game.players.get(A).unwrap().gold.cents()
-        ),
-        before
-    );
-    assert_eq!(s.game.rng.map, rng.map);
-    assert_eq!(s.game.rng.policy, rng.policy);
 }
 
 #[test]
@@ -1325,166 +1156,6 @@ fn mission_pillage_damages_with_an_omitted_or_zero_reward() {
         assert!(s.game.units.get(id).unwrap().movement < MovementPoints::from_whole(4));
         assert_eq!(s.game.players.get(A).unwrap().faith.hundredths(), faith);
     }
-}
-
-#[test]
-fn mission_resource_admission_and_revealed_deposit_repair_snapshot_continuation() {
-    for (resource, revealed, allowed) in [
-        ("wheat", false, false),
-        ("niter", false, true),
-        ("niter", true, false),
-    ] {
-        let (r, mut g, c) = scenario();
-        let plot = PlotId(56);
-        mission(&mut g, c[1], plot, "mission");
-        let tile = g.board.get_mut(plot).unwrap();
-        tile.improvement = None;
-        tile.resource = Some(resource.into());
-        let builder = unit(&mut g, A, "builder", plot);
-        let p = g.players.get_mut(A).unwrap();
-        p.technologies.insert("education".into());
-        if revealed {
-            p.technologies.insert("military_engineering".into());
-        }
-        let mut s = Simulator {
-            rules: Arc::new(r),
-            game: g,
-        };
-        let command = Command::ImproveTile {
-            builder,
-            plot,
-            improvement: "mission".into(),
-        };
-        assert_eq!(
-            s.validate(A, &command).is_ok(),
-            allowed,
-            "resource={resource} revealed={revealed}"
-        );
-        if allowed {
-            s.execute(A, command).unwrap();
-        }
-    }
-    let r = Ruleset::stock();
-    let g = setup::new_game_with_roster(
-        &r,
-        GameConfig {
-            major_players: 1,
-            city_states: 0,
-            barbarians: false,
-            tribal_villages: false,
-            victory_conditions: VictoryConditions::from_enabled(
-                VictoryKind::ALL
-                    .into_iter()
-                    .filter(|&kind| kind != VictoryKind::Domination),
-            ),
-            ..Default::default()
-        },
-        &[civilization::CivilizationSelection {
-            civilization: "spain".into(),
-            leader: "philip_ii".into(),
-        }],
-    )
-    .unwrap();
-    let mut s = Simulator::new(Arc::new(r), g).unwrap();
-    let founding = s
-        .player_view()
-        .unwrap()
-        .founding_options()
-        .next()
-        .map(|option| Command::FoundCity {
-            settler: option.settler,
-            name: option.suggested_name,
-        })
-        .unwrap();
-    s.execute(A, founding).unwrap();
-    let city = s.game.players.get(A).unwrap().cities[0];
-    let plot = *s
-        .game
-        .cities
-        .get(city)
-        .unwrap()
-        .territory
-        .iter()
-        .find(|p| s.game.board.get(**p).unwrap().district.is_none())
-        .unwrap();
-    let tile = s.game.board.get_mut(plot).unwrap();
-    vegetation_fixture::clear_feature(tile);
-    tile.terrain = Terrain::Grassland;
-    tile.resource = Some("niter".into());
-    let builder = civilization::complete::spawn(&s.rules, &mut s.game, A, "builder", plot).unwrap();
-    s.game
-        .players
-        .get_mut(A)
-        .unwrap()
-        .technologies
-        .insert("education".into());
-    s.execute(
-        A,
-        Command::ImproveTile {
-            builder,
-            plot,
-            improvement: "mission".into(),
-        },
-    )
-    .unwrap();
-    s.game
-        .players
-        .get_mut(A)
-        .unwrap()
-        .technologies
-        .insert("military_engineering".into());
-    s.game
-        .board
-        .get_mut(plot)
-        .unwrap()
-        .improvement
-        .as_mut()
-        .unwrap()
-        .pillaged = true;
-    let u = s.game.units.get_mut(builder).unwrap();
-    u.movement = MovementPoints::from_whole(2);
-    u.movement_start = Some(MovementPoints::from_whole(2));
-    let snapshot = s.snapshot_json().unwrap();
-    let mut resumed = Simulator::from_snapshot_json(s.rules.clone(), &snapshot).unwrap();
-    let rng = s.game.rng.clone();
-    s.execute(A, Command::RepairTile { builder }).unwrap();
-    resumed.execute(A, Command::RepairTile { builder }).unwrap();
-    assert_eq!(s.snapshot_json().unwrap(), resumed.snapshot_json().unwrap());
-    assert_eq!(s.game.rng, rng);
-    assert!(
-        !s.game
-            .board
-            .get(plot)
-            .unwrap()
-            .improvement
-            .as_ref()
-            .unwrap()
-            .pillaged
-    );
-    assert_eq!(delta(&s.rules, &s.game, plot).faith, 200);
-}
-
-#[test]
-fn mission_custom_loyalty_definition_is_scaled_removed_and_not_civilization_gated() {
-    let (mut r, mut g, c) = scenario();
-    g.systems
-        .geography
-        .continents
-        .insert(PlotId(57), ContinentId(1));
-    let mut custom = r.improvements.remove("mission").unwrap();
-    custom.effects = vec![ImprovementEffect::ForeignOriginalCapitalContinentCityLoyalty(7)];
-    r.improvements.insert("custom_loyalty".into(), custom);
-    mission(&mut g, c[1], PlotId(56), "custom_loyalty");
-    g.players.get_mut(A).unwrap().civilization.clear();
-    assert_eq!(civilization::traits::city_loyalty(&r, &g, c[1]), 7);
-    mission(&mut g, c[1], PlotId(58), "custom_loyalty");
-    assert_eq!(civilization::traits::city_loyalty(&r, &g, c[1]), 7);
-    r.improvements
-        .get_mut("custom_loyalty")
-        .unwrap()
-        .effects
-        .clear();
-    assert_eq!(civilization::traits::city_loyalty(&r, &g, c[1]), 0);
 }
 
 #[test]

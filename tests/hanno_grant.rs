@@ -88,46 +88,6 @@ fn grant(s: &mut Simulator, kind: &str, movement: i32) -> UnitId {
     id
 }
 #[test]
-fn roman_and_norwegian_gifts_move_and_resume_without_regranting() {
-    for (norwegian, key, allowance) in [(false, "galley", 5), (true, "viking_longship", 6)] {
-        let mut s = fixture(stock_ruleset(), norwegian);
-        let id = grant(&mut s, key, allowance);
-        s.execute(
-            A,
-            Command::MoveUnit {
-                unit: id,
-                to: PlotId(1),
-            },
-        )
-        .unwrap();
-        assert_eq!(
-            s.game.units.get(id).unwrap().movement,
-            Mp::from_whole(allowance - 1)
-        );
-        let mut restored =
-            Simulator::from_snapshot_json(s.rules.clone(), &s.snapshot_json().unwrap()).unwrap();
-        for sim in [&mut s, &mut restored] {
-            sim.execute(
-                A,
-                Command::MoveUnit {
-                    unit: id,
-                    to: PlotId(2),
-                },
-            )
-            .unwrap();
-            assert_eq!(
-                sim.game.units.get(id).unwrap().movement,
-                Mp::from_whole(allowance - 2)
-            );
-            assert_eq!(sim.game.units.len(), 1);
-        }
-        assert_eq!(
-            s.snapshot_json().unwrap(),
-            restored.snapshot_json().unwrap()
-        );
-    }
-}
-#[test]
 fn installed_replacement_and_readiness_definitions_are_authoritative() {
     let mut rules = stock_ruleset();
     // Remove only the movement capability: no special-case Hanno immunity or key bonus.

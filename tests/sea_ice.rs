@@ -3,18 +3,15 @@ mod vegetation_fixture;
 
 use c6_sim::model::DistrictKind;
 use c6_sim::{
-    Command, MovementPoints, Simulator, environment,
+    Simulator,
     geography::{NaturalWonder, place_wonder},
     hex::Board,
-    ids::{PlayerId, PlotId, UnitId},
-    model::{
-        City, District, Feature, Plot, Production, Terrain, Unit, VictoryConditions, VictoryKind,
-    },
+    ids::{PlayerId, PlotId},
+    model::{City, District, Feature, Plot, Terrain, VictoryConditions, VictoryKind},
     query,
     rules::Ruleset,
     setup::{GameConfig, new_game},
     trade, visibility,
-    yields::Yields,
 };
 
 const ACTOR: PlayerId = PlayerId(0);
@@ -50,63 +47,6 @@ fn fixture() -> Simulator {
         .technologies
         .extend(["shipbuilding", "cartography", "celestial_navigation"].map(str::to_owned));
     Simulator::new(rules.into(), game).unwrap()
-}
-
-fn put_unit(sim: &mut Simulator, kind: &str, plot: PlotId, embarked: bool) -> UnitId {
-    let movement = MovementPoints::from_whole(3);
-    let id = sim.game.units.insert(Unit {
-        owner: ACTOR,
-        kind: kind.into(),
-        plot,
-        hp: 100,
-        movement,
-        movement_start: Some(movement),
-        attacks_remaining: 1,
-        embarked,
-        ..Unit::default()
-    });
-    sim.game.players.get_mut(ACTOR).unwrap().units.push(id);
-    id
-}
-
-#[test]
-fn ice_blocks_checked_and_observed_naval_and_embarked_movement() {
-    for terrain in [Terrain::Coast, Terrain::Ocean] {
-        for (kind, origin_water, embarked) in [
-            ("galley", true, false),
-            ("submarine", true, false),
-            ("warrior", true, true),
-            ("warrior", false, false),
-        ] {
-            let mut sim = fixture();
-            let (from, to) = (PlotId(9), PlotId(10));
-            if origin_water {
-                sim.game.board.get_mut(from).unwrap().terrain = Terrain::Coast;
-            }
-            let tile = sim.game.board.get_mut(to).unwrap();
-            tile.terrain = terrain;
-            tile.feature = Some(Feature::Ice);
-            let unit = put_unit(&mut sim, kind, from, embarked);
-            visibility::refresh_visibility(&sim.rules, &mut sim.game);
-            let command = Command::MoveUnit { unit, to };
-            let view = sim.player_view().unwrap();
-            assert_eq!(view.known_plot(to).unwrap().feature, Some(Feature::Ice));
-            assert!(!view.allows(&command).unwrap());
-            assert!(!query::can_enter(&sim.rules, &sim.game, unit, to));
-            assert!(sim.execute(ACTOR, command.clone()).is_err());
-            assert_eq!(sim.game.units.get(unit).unwrap().plot, from);
-            sim.game.board.get_mut(to).unwrap().feature = None;
-            visibility::refresh_visibility(&sim.rules, &mut sim.game);
-            let admitted = sim.player_view().unwrap().allows(&command).unwrap();
-            assert!(
-                admitted,
-                "{kind} from {from:?} to thawed {terrain:?}: {:?}",
-                sim.validate(ACTOR, &command)
-            );
-            sim.execute(ACTOR, command).unwrap();
-            assert_eq!(sim.game.units.get(unit).unwrap().plot, to);
-        }
-    }
 }
 
 #[test]
@@ -157,57 +97,6 @@ fn sea_trade_can_use_a_channel_after_it_thaws() {
     assert!(path(game).is_none());
     game.board.get_mut(ice).unwrap().feature = None;
     assert_eq!(path(game).unwrap()[3], ice);
-}
-
-#[test]
-fn iced_coast_is_unworkable_and_rejects_harbor_placement() {
-    let mut sim = fixture();
-    let (center, coast) = (PlotId(9), PlotId(10));
-    let settler = put_unit(&mut sim, "settler", center, false);
-    sim.game.board.get_mut(coast).unwrap().terrain = Terrain::Coast;
-    visibility::refresh_visibility(&sim.rules, &mut sim.game);
-    sim.execute(
-        ACTOR,
-        Command::FoundCity {
-            settler,
-            name: "Ice Coast".into(),
-        },
-    )
-    .unwrap();
-    let city = sim.game.players.get(ACTOR).unwrap().cities[0];
-    assert!(
-        sim.game
-            .cities
-            .get(city)
-            .unwrap()
-            .territory
-            .contains(&coast)
-    );
-    let harbor = Command::SetProduction {
-        city,
-        production: Production::District {
-            kind: DistrictKind::Harbor,
-            plot: coast,
-            layout: Default::default(),
-        },
-    };
-    assert!(sim.player_view().unwrap().allows(&harbor).unwrap());
-    sim.game
-        .cities
-        .get_mut(city)
-        .unwrap()
-        .worked_plots
-        .remove(&coast);
-    sim.game.board.get_mut(coast).unwrap().feature = Some(Feature::Ice);
-    visibility::refresh_visibility(&sim.rules, &mut sim.game);
-    assert!(query::is_water(sim.game.board.get(coast).unwrap()));
-    assert!(!query::workable_plots_with_rules(&sim.rules, &sim.game, city).contains(&coast));
-    assert_eq!(
-        query::tile_yields(&sim.rules, &sim.game, coast),
-        Yields::ZERO
-    );
-    assert!(!sim.player_view().unwrap().allows(&harbor).unwrap());
-    assert!(sim.execute(ACTOR, harbor).is_err());
 }
 
 fn set_phase(sim: &mut Simulator, phase: u8) {

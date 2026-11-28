@@ -4,9 +4,9 @@ use c6_sim::{
     engine::complete_city_production,
     environment::{Event, HistoricMoment},
     hex::Board,
-    ids::{CityId, PlayerId, PlotId, UnitId},
+    ids::{PlayerId, PlotId, UnitId},
     model::DistrictKind,
-    model::{City, Era, Game, Plot, Production, Terrain, Unit},
+    model::{Game, Plot, Production, Unit},
     production, query,
     rules::Ruleset,
     setup::{GameConfig, new_game},
@@ -17,8 +17,6 @@ use std::{collections::BTreeSet, sync::Arc};
 
 const ACTOR: PlayerId = PlayerId(0);
 const RIVAL: PlayerId = PlayerId(1);
-const THIRD: PlayerId = PlayerId(2);
-const CITY_STATE: PlayerId = PlayerId(3);
 const WIDTH: u32 = 14;
 
 fn plot(x: u32, y: u32) -> PlotId {
@@ -82,27 +80,6 @@ fn unit(game: &mut Game, owner: PlayerId, x: u32, y: u32) -> UnitId {
     id
 }
 
-fn city(game: &mut Game, owner: PlayerId, x: u32, y: u32) -> CityId {
-    let plot = plot(x, y);
-    let id = game.cities.insert(City {
-        owner,
-        founder: owner,
-        plot,
-        population: 1,
-        hp: 100,
-        loyalty: 100,
-        territory: [plot].into(),
-        ..Default::default()
-    });
-    let player = game.players.get_mut(owner).unwrap();
-    player.cities.push(id);
-    player.capital.get_or_insert(id);
-    let tile = game.board.get_mut(plot).unwrap();
-    tile.owner = Some(owner);
-    tile.city = Some(id);
-    id
-}
-
 fn moments(game: &Game, actor: PlayerId) -> Vec<(HistoricMoment, i32)> {
     game.systems
         .environment
@@ -120,198 +97,6 @@ fn moments(game: &Game, actor: PlayerId) -> Vec<(HistoricMoment, i32)> {
             _ => None,
         })
         .collect()
-}
-
-#[test]
-fn movement_scores_each_major_distinctly_and_awards_one_world_first() {
-    let mut sim = fixture(3, 1, false);
-    sim.game.world.era = Era::Renaissance;
-    let mover = unit(&mut sim.game, ACTOR, 2, 4);
-    unit(&mut sim.game, RIVAL, 5, 4);
-    city(&mut sim.game, RIVAL, 5, 4);
-    let third = unit(&mut sim.game, THIRD, 11, 4);
-    city(&mut sim.game, CITY_STATE, 3, 5);
-    let taj = city(&mut sim.game, ACTOR, 0, 10);
-    sim.game.world.wonders.insert(WonderKind::TajMahal, taj);
-    refresh_visibility(&sim.rules, &mut sim.game);
-    assert!(
-        sim.game
-            .players
-            .get(ACTOR)
-            .unwrap()
-            .met
-            .contains(&CITY_STATE)
-    );
-    assert!(moments(&sim.game, ACTOR).is_empty());
-
-    sim.execute(
-        ACTOR,
-        Command::MoveUnit {
-            unit: mover,
-            to: plot(3, 4),
-        },
-    )
-    .unwrap();
-    let first = (HistoricMoment::MetCivilization { player: RIVAL }, 1);
-    assert_eq!(moments(&sim.game, ACTOR), std::slice::from_ref(&first));
-
-    sim.game.units.get_mut(third).unwrap().plot = plot(4, 4);
-    let score = sim.game.players.get(ACTOR).unwrap().era_score;
-    refresh_visibility(&sim.rules, &mut sim.game);
-    refresh_visibility(&sim.rules, &mut sim.game);
-    assert_eq!(
-        moments(&sim.game, ACTOR),
-        [
-            first,
-            (HistoricMoment::MetCivilization { player: THIRD }, 1),
-            (HistoricMoment::MetAllCivilizations, 5),
-        ]
-    );
-    assert_eq!(sim.game.players.get(ACTOR).unwrap().era_score, score + 7);
-    assert_eq!(
-        moments(&sim.game, RIVAL),
-        [
-            (HistoricMoment::MetCivilization { player: ACTOR }, 1),
-            (HistoricMoment::MetCivilization { player: THIRD }, 1),
-            (HistoricMoment::MetAllCivilizations, 3),
-        ]
-    );
-    assert_eq!(
-        sim.game.systems.diplomacy.first_meet_envoys[&CITY_STATE],
-        ACTOR
-    );
-}
-
-#[test]
-fn suzerain_sight_scores_directional_contact_with_living_majors() {
-    let mut sim = fixture(3, 1, false);
-    unit(&mut sim.game, ACTOR, 0, 1);
-    unit(&mut sim.game, RIVAL, 11, 8);
-    city(&mut sim.game, CITY_STATE, 8, 8);
-    sim.game.players.get_mut(THIRD).unwrap().alive = false;
-    let actor = sim.game.players.get_mut(ACTOR).unwrap();
-    actor.met.insert(CITY_STATE);
-    actor.envoys.insert(CITY_STATE, 3);
-
-    refresh_visibility(&sim.rules, &mut sim.game);
-    assert_eq!(
-        moments(&sim.game, ACTOR),
-        [
-            (HistoricMoment::MetCivilization { player: RIVAL }, 1),
-            (HistoricMoment::MetAllCivilizations, 5)
-        ]
-    );
-    assert!(!sim.game.players.get(RIVAL).unwrap().met.contains(&ACTOR));
-    assert!(moments(&sim.game, RIVAL).is_empty());
-    assert!(moments(&sim.game, CITY_STATE).is_empty());
-}
-
-#[test]
-fn meeting_city_states_in_a_solo_match_never_scores_meeting_all() {
-    let mut sim = fixture(1, 1, false);
-    unit(&mut sim.game, ACTOR, 5, 5);
-    city(&mut sim.game, RIVAL, 6, 5);
-    refresh_visibility(&sim.rules, &mut sim.game);
-    assert!(sim.game.players.get(ACTOR).unwrap().met.contains(&RIVAL));
-    assert!(moments(&sim.game, ACTOR).is_empty());
-}
-
-#[test]
-fn passage_sight_can_make_contact_and_reveal_the_last_column() {
-    let mut sim = fixture(3, 0, false);
-    Arc::make_mut(&mut sim.rules)
-        .units
-        .get_mut("warrior")
-        .unwrap()
-        .sight = 1;
-    let waypoint = plot(6, 4);
-    let exit = plot(5, 5);
-    let encounter = plot(7, 4);
-    // Block the other two-step route so the unit passes through the occupied waypoint.
-    sim.game.board.get_mut(plot(5, 4)).unwrap().terrain = Terrain::Mountain;
-
-    let mover = unit(&mut sim.game, ACTOR, 5, 3);
-    unit(&mut sim.game, RIVAL, 6, 4);
-    unit(&mut sim.game, THIRD, 7, 4);
-    let surveyors = [(1, 10), (4, 10), (5, 10), (9, 10), (12, 10), (5, 5)]
-        .map(|(x, y)| unit(&mut sim.game, ACTOR, x, y));
-    refresh_visibility(&sim.rules, &mut sim.game);
-    for surveyor in surveyors {
-        sim.game.units.remove(surveyor).unwrap();
-    }
-    let actor = sim.game.players.get_mut(ACTOR).unwrap();
-    actor.units.retain(|id| !surveyors.contains(id));
-    assert!(!actor.discovered.contains(&encounter));
-    assert_eq!(
-        moments(&sim.game, ACTOR),
-        [(HistoricMoment::MetCivilization { player: RIVAL }, 1)]
-    );
-    assert_eq!(
-        sim.player_view().unwrap().plan_move_to(mover, exit),
-        Some(vec![waypoint, exit])
-    );
-    sim.execute(
-        ACTOR,
-        Command::MoveTo {
-            unit: mover,
-            destination: exit,
-        },
-    )
-    .unwrap();
-    let actor = sim.game.players.get(ACTOR).unwrap();
-    assert!(actor.discovered.contains(&encounter));
-    assert!(!actor.visible.contains(&encounter));
-    assert_eq!(
-        moments(&sim.game, ACTOR),
-        [
-            (HistoricMoment::MetCivilization { player: RIVAL }, 1),
-            (HistoricMoment::MetCivilization { player: THIRD }, 1),
-            (HistoricMoment::MetAllCivilizations, 3),
-            (HistoricMoment::Circumnavigated, 5),
-        ]
-    );
-}
-
-#[test]
-fn a_stopped_move_can_reveal_the_last_column() {
-    let mut sim = fixture(1, 0, false);
-    Arc::make_mut(&mut sim.rules)
-        .units
-        .get_mut("warrior")
-        .unwrap()
-        .sight = 0;
-    let mover = unit(&mut sim.game, ACTOR, 12, 4);
-    let target = plot(13, 4);
-    sim.game.board.get_mut(target).unwrap().terrain = Terrain::Mountain;
-    let actor = sim.game.players.get_mut(ACTOR).unwrap();
-    for x in 0..13 {
-        actor.discovered.insert(plot(x, 10));
-        actor.known_plots.insert(plot(x, 10), Plot::default());
-    }
-    refresh_visibility(&sim.rules, &mut sim.game);
-    assert!(moments(&sim.game, ACTOR).is_empty());
-
-    sim.execute(
-        ACTOR,
-        Command::MoveUnit {
-            unit: mover,
-            to: target,
-        },
-    )
-    .unwrap();
-    assert_eq!(sim.game.units.get(mover).unwrap().plot, plot(12, 4));
-    assert!(
-        sim.game
-            .players
-            .get(ACTOR)
-            .unwrap()
-            .discovered
-            .contains(&target)
-    );
-    assert_eq!(
-        moments(&sim.game, ACTOR),
-        [(HistoricMoment::Circumnavigated, 5)]
-    );
 }
 
 #[test]

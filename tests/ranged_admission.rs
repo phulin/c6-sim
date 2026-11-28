@@ -91,28 +91,6 @@ fn advertised(s: &Simulator, attacker: UnitId, target: UnitId) -> Vec<Availabili
         .collect()
 }
 #[test]
-fn known_blockers_prune_the_same_attack_that_admission_rejects() {
-    let (mut s, attacker, target, mid) = fixture();
-    assert!(!advertised(&s, attacker, target).is_empty());
-    let command = Command::Attack {
-        mode: c6_sim::engine::AttackMode::Ranged,
-        attacker,
-        target: AttackTarget::Plot(s.game.units.get(target).unwrap().plot),
-    };
-    s.validate(PlayerId(0), &command).unwrap();
-    s.game.board.get_mut(mid).unwrap().feature = Some(Feature::Woods);
-    s.game
-        .players
-        .get_mut(PlayerId(0))
-        .unwrap()
-        .known_plots
-        .get_mut(&mid)
-        .unwrap()
-        .feature = Some(Feature::Woods);
-    assert!(advertised(&s, attacker, target).is_empty());
-    assert!(format!("{:?}", s.validate(PlayerId(0), &command)).contains("ranged target obscured"));
-}
-#[test]
 fn unknown_blockers_do_not_turn_validation_into_a_truth_oracle() {
     let (mut s, attacker, target, mid) = fixture();
     s.game

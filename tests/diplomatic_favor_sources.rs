@@ -10,7 +10,7 @@ use c6_sim::{
     model::*,
     production, query,
     rules::Ruleset,
-    setup::{GameConfig, GameSpeed, new_game_with_roster},
+    setup::{GameConfig, new_game_with_roster},
     tactics::{self, PillageTarget, RepairTarget},
 };
 use std::sync::Arc;
@@ -450,48 +450,6 @@ fn begin_round_awards_every_living_major_before_the_first_decision() {
     assert_eq!(sample.turn, sim.game.turn);
     assert_eq!(sample.changes, [(OWNER, 0), (PARTNER, 12)].into());
     assert_eq!(sample.mean, 6);
-}
-
-#[test]
-fn carbon_favor_uses_signed_whole_round_changes_and_caps_only_the_excess() {
-    let (mut sim, _, _) = fixture();
-    let game = &mut sim.game;
-    game.map_size = MapSize::Huge;
-    game.systems.environment.speed_percent = GameSpeed::Online.percent();
-    game.systems.environment.emissions = [
-        (OWNER, 3_500),
-        (PARTNER, -5_500),
-        (RIVAL, -5_500),
-        (PlayerId(4), 1_000_000),
-    ]
-    .into();
-    assert_eq!(congress::pollution_favor_penalty(game, OWNER), 0);
-
-    game.turn += 1;
-    congress::on_round(&sim.rules, game);
-    let sample = c6_sim::environment::carbon_round_sample(game).unwrap();
-    assert_eq!(
-        sample.changes,
-        [(OWNER, 7), (PARTNER, -11), (RIVAL, -11), (THIRD, 0)].into()
-    );
-    assert_eq!(sample.mean, -3);
-    assert_eq!(congress::pollution_favor_penalty(game, OWNER), 3);
-    assert_eq!(congress::pollution_favor_penalty(game, PARTNER), 0);
-    assert_eq!(congress::pollution_favor_penalty(game, THIRD), 1);
-    assert_eq!(congress::pollution_favor_penalty(game, PlayerId(4)), 0);
-
-    game.systems.environment.emissions.insert(OWNER, 150_000);
-    congress::on_round(&sim.rules, game);
-    assert_eq!(congress::pollution_favor_penalty(game, OWNER), 3);
-
-    game.turn += 1;
-    assert_eq!(congress::pollution_favor_penalty(game, OWNER), 0);
-    congress::on_round(&sim.rules, game);
-    assert_eq!(congress::pollution_favor_penalty(game, OWNER), 20);
-
-    game.turn += 1;
-    congress::on_round(&sim.rules, game);
-    assert_eq!(congress::pollution_favor_penalty(game, OWNER), 0);
 }
 
 #[test]

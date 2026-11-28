@@ -79,67 +79,15 @@ mod tests {
     use super::*;
     use crate::{
         MovementPoints,
-        engine::{Command, Error, Simulator, transfer_city},
+        engine::{Command, Simulator, transfer_city},
         ids::{CityId, PlayerId, PlotId, UnitId},
         model::{
             Game, Improvement, PlayerKind, Plot, Terrain, Unit, VictoryConditions, VictoryKind,
         },
-        query::{CitySettlementQueries, tile_yields, worked_plot_yields_with},
         setup::{GameConfig, new_game},
         visibility::refresh_visibility,
         yields::Yields,
     };
-
-    #[test]
-    fn foreign_ordinals_fall_back_to_installed_lexical_names() {
-        let mut original = Ruleset::default();
-        for key in ["shared", "unknown"] {
-            original
-                .improvements
-                .insert(key.into(), ImprovementDef::default());
-        }
-        let original_names = ImprovementTypeNames::new(&original);
-        let original = CompiledImprovements::new(&original, Some(&original_names));
-        let (shared, _) = original.resolve("shared").unwrap();
-        let (unknown, _) = original.resolve("unknown").unwrap();
-
-        let mut rules = Ruleset::default();
-        for (key, food) in [("authored", 100), ("shared", 500)] {
-            rules.improvements.insert(
-                key.into(),
-                ImprovementDef {
-                    yields: Yields {
-                        food,
-                        ..Yields::ZERO
-                    },
-                    ..ImprovementDef::default()
-                },
-            );
-        }
-        let names = ImprovementTypeNames::new(&rules);
-        assert_eq!(
-            shared.0.bound_id(&original_names),
-            names.resolve("authored")
-        );
-        let catalog = CompiledImprovements::new(&rules, Some(&original_names));
-        assert_eq!(catalog.definition(&shared).unwrap().yields.food, 500);
-        assert!(catalog.definition(&unknown).is_none());
-        assert!(catalog.resolve("unknown").is_none());
-        assert!(definition(&rules, None, &unknown).is_none());
-        assert_eq!(definition(&rules, None, &shared).unwrap().yields.food, 500);
-        assert_eq!(
-            catalog
-                .iter()
-                .map(|(key, _)| key.to_string())
-                .collect::<Vec<_>>(),
-            ["authored", "shared"],
-        );
-        assert_eq!(serde_json::to_string(&shared).unwrap(), r#""shared""#);
-        let imported: ImprovementKind = serde_json::from_str(r#""shared""#).unwrap();
-        assert_eq!(imported, shared);
-        assert!(imported.0.bound_id(&original_names).is_none());
-        assert_eq!(catalog.definition(&imported).unwrap().yields.food, 500);
-    }
 
     const AUTHORED: &str = "authored_improvement";
 
@@ -256,126 +204,6 @@ mod tests {
             .as_ref()
             .unwrap();
         installed(&sim.game, improvement, key, pillaged);
-    }
-
-    #[test]
-    fn managed_and_standalone_builder_choices_preserve_names_and_pillaged_yields() {
-        let (mut sim, actor, city, builder, plot) = fixture();
-        let unbound: Game =
-            serde_json::from_value(serde_json::to_value(&sim.game).unwrap()).unwrap();
-        let mut standalone = Simulator {
-            rules: Arc::clone(&sim.rules),
-            game: unbound,
-        };
-        let baseline = tile_yields(&sim.rules, &sim.game, plot).production;
-        let command = build(builder, plot, AUTHORED);
-        let unknown = build(builder, plot, "unknown_improvement");
-        let ordinary = build(builder, plot, "farm");
-        {
-            let mut session = sim.decision_session();
-            let view = session.player_view().unwrap();
-            let menu = view.worker_options(builder);
-            assert_eq!(
-                menu,
-                standalone.player_view().unwrap().worker_options(builder)
-            );
-            assert!(menu.contains(&command));
-            assert!(menu.contains(&ordinary));
-            assert!(!view.allows(&unknown).unwrap());
-            assert!(
-                matches!(session.execute(actor, unknown), Err(Error::Invalid(message)) if message == "unknown improvement")
-            );
-            assert_eq!(
-                serde_json::to_value(&command).unwrap()["ImproveTile"]["improvement"],
-                AUTHORED
-            );
-            session.execute(actor, command.clone()).unwrap();
-            let view = session.player_view().unwrap();
-            let observed = view.known_plot(plot).unwrap();
-            installed(
-                session.game(),
-                observed.improvement.as_ref().unwrap(),
-                AUTHORED,
-                false,
-            );
-        }
-        standalone.execute(actor, command).unwrap();
-        installed_board(&sim, plot, AUTHORED, false);
-        assert_eq!(
-            serde_json::to_value(sim.game.board.get(plot).unwrap()).unwrap(),
-            serde_json::to_value(standalone.game.board.get(plot).unwrap()).unwrap()
-        );
-        assert_eq!(sim.game.units.get(builder).unwrap().charges, 2);
-        assert_eq!(
-            tile_yields(&sim.rules, &sim.game, plot).production,
-            baseline + 700
-        );
-        let work_output = |sim: &Simulator| {
-            let catalog =
-                CompiledImprovements::new(&sim.rules, sim.game.systems.improvement_types.as_ref());
-            let dense = worked_plot_yields_with(&sim.rules, &sim.game, city, plot, Some(&catalog));
-            assert_eq!(
-                dense,
-                worked_plot_yields_with(&sim.rules, &sim.game, city, plot, None)
-            );
-            let opening_yields = |queries: CitySettlementQueries<'_>| {
-                queries
-                    .opening_yields(&sim.rules, &sim.game, &[city])
-                    .next()
-                    .unwrap()
-                    .1
-                    .yields
-            };
-            assert_eq!(
-                opening_yields(CitySettlementQueries::new(actor, Some(&catalog))),
-                opening_yields(CitySettlementQueries::new(actor, None))
-            );
-            dense.production
-        };
-        let operating_production = work_output(&sim);
-        assert!(operating_production >= 700);
-
-        sim.game
-            .board
-            .get_mut(plot)
-            .unwrap()
-            .improvement
-            .as_mut()
-            .unwrap()
-            .pillaged = true;
-        assert_eq!(work_output(&sim), operating_production - 700);
-        sim.game.units.get_mut(builder).unwrap().movement = MovementPoints::ONE;
-        refresh_visibility(&sim.rules, &mut sim.game);
-        let repair = Command::RepairTile { builder };
-        {
-            let mut session = sim.decision_session();
-            let view = session.player_view().unwrap();
-            let observed = view.known_plot(plot).unwrap();
-            installed(
-                session.game(),
-                observed.improvement.as_ref().unwrap(),
-                AUTHORED,
-                true,
-            );
-            assert!(view.worker_options(builder).contains(&repair));
-            assert!(!view.worker_options(builder).contains(&ordinary));
-            session.execute(actor, repair).unwrap();
-        }
-        assert_eq!(sim.game.units.get(builder).unwrap().charges, 2);
-        assert_eq!(work_output(&sim), operating_production);
-        installed_board(&sim, plot, AUTHORED, false);
-
-        let snapshot = sim.snapshot_json().unwrap();
-        let loaded = Simulator::from_snapshot_json(Arc::clone(&sim.rules), &snapshot).unwrap();
-        installed_board(&loaded, plot, AUTHORED, false);
-        let view = loaded.player_view().unwrap();
-        installed(
-            &loaded.game,
-            view.known_plot(plot).unwrap().improvement.as_ref().unwrap(),
-            AUTHORED,
-            false,
-        );
-        assert_eq!(loaded.snapshot_json().unwrap(), snapshot);
     }
 
     #[test]

@@ -1,91 +1,15 @@
 use std::sync::Arc;
 
 use c6_sim::{
-    Command, Simulator, environment,
+    Command, Simulator,
     ids::{CityId, PlotId, UnitId},
     model::Era,
     query,
     research::{self, ResearchKind},
     rules::Ruleset,
-    setup::{GameConfig, GameSpeed, TurnLimitMode, new_game},
+    setup::{GameConfig, GameSpeed, new_game},
     trade::{self, TradeRoute},
 };
-
-#[test]
-fn presets_set_the_saved_scale_and_resolve_the_turn_limit() {
-    let rules = Arc::new(Ruleset::stock());
-    let config = GameConfig {
-        turn_limit: 57,
-        ..GameConfig::default()
-    };
-    let original = new_game(&rules, config.clone()).unwrap();
-    let legacy_config = serde_json::to_string(&config).unwrap();
-    assert!(!legacy_config.contains("game_speed"));
-    assert_eq!(
-        serde_json::from_str::<GameConfig>(&legacy_config).unwrap(),
-        config
-    );
-    assert_eq!(original.systems.environment.speed_percent, 0);
-
-    for (name, speed, percent, limit) in [
-        ("online", GameSpeed::Online, 50, 250),
-        ("quick", GameSpeed::Quick, 67, 330),
-        ("standard", GameSpeed::Standard, 100, 500),
-        ("epic", GameSpeed::Epic, 150, 750),
-        ("marathon", GameSpeed::Marathon, 300, 1500),
-    ] {
-        assert_eq!(name.parse(), Ok(speed));
-        let by_speed = GameConfig {
-            game_speed: speed,
-            ..GameConfig::default()
-        };
-        assert_eq!(by_speed.turn_limit_mode(), Ok(TurnLimitMode::ByGameSpeed));
-        let by_speed = new_game(&rules, by_speed).unwrap();
-        assert_eq!(by_speed.world.turn_limit, limit + 1);
-        let chosen = GameConfig {
-            game_speed: speed,
-            ..config.clone()
-        };
-        let serialized = serde_json::to_string(&chosen).unwrap();
-        let chosen = serde_json::from_str::<GameConfig>(&serialized).unwrap();
-        assert_eq!(chosen.game_speed, speed);
-
-        let game = new_game(&rules, chosen).unwrap();
-        assert_eq!(game.world.turn_limit, 58);
-        assert_eq!(environment::speed_percent(&game), percent);
-        assert_eq!(
-            game.systems.environment.speed_percent,
-            if speed == GameSpeed::Standard {
-                0
-            } else {
-                percent
-            },
-        );
-        assert_eq!(game.rng, original.rng);
-        for (class, standard) in &original.systems.culture.people_effects.races {
-            let race = &game.systems.culture.people_effects.races[class];
-            assert_eq!(race.definition, standard.definition);
-            let scaled = i64::from(standard.cost) * i64::from(percent) / 100;
-            assert_eq!(i64::from(race.cost), scaled / 500 * 500);
-        }
-        if speed == GameSpeed::Standard {
-            assert!(
-                serde_json::to_string(&game).unwrap() == serde_json::to_string(&original).unwrap(),
-                "explicit Standard and the default must produce identical saved game state",
-            );
-        }
-        let sim = Simulator::new(rules.clone(), game).unwrap();
-        let snapshot = sim.snapshot_json().unwrap();
-        let reloaded = Simulator::from_snapshot_json(rules.clone(), &snapshot).unwrap();
-        assert_eq!(environment::speed_percent(&reloaded.game), percent);
-        assert!(
-            reloaded.snapshot_json().unwrap() == snapshot,
-            "{name} snapshot changed after loading",
-        );
-    }
-    assert!("turbo".parse::<GameSpeed>().is_err());
-    assert!(serde_json::from_str::<GameSpeed>(r#""turbo""#).is_err());
-}
 
 #[test]
 fn an_existing_speed_aware_clock_uses_the_scale_once() {

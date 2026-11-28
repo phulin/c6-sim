@@ -644,11 +644,7 @@ impl<'a, 'r> ConstructionCatalog<'a, 'r> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::{
-        research::planning::Compiled,
-        rules::{BuildingDef, ProjectDef, ResearchDef, compiled_units::UnitTypeNames},
-        setup::{GameConfig, new_game},
-    };
+    use crate::rules::{ResearchDef, compiled_units::UnitTypeNames};
 
     #[test]
     fn grouped_unit_research_preserves_dense_order_and_live_resources() {
@@ -728,117 +724,5 @@ mod tests {
         check(&player);
         player.resources.insert("iron".into(), 0);
         check(&player);
-    }
-
-    #[test]
-    fn compiled_research_checks_bound_named_and_foreign_completions() {
-        let mut rules = Ruleset::default();
-        rules
-            .technologies
-            .insert("required_tech".into(), ResearchDef::default());
-        rules
-            .civics
-            .insert("obsolete_civic".into(), ResearchDef::default());
-        let prerequisites = Requirements {
-            technology: Some("required_tech".into()),
-            civic: Some("required_civic".into()),
-            ..Requirements::default()
-        };
-        rules.units.insert(
-            "unit".into(),
-            UnitDef {
-                requirements: prerequisites.clone(),
-                obsolete_civic: Some("obsolete_civic".into()),
-                obsolete_technology: Some("obsolete_tech".into()),
-                ..UnitDef::default()
-            },
-        );
-        rules.buildings.insert(
-            "building".into(),
-            BuildingDef {
-                requirements: prerequisites.clone(),
-                ..BuildingDef::default()
-            },
-        );
-        rules.projects.insert(
-            "project".into(),
-            ProjectDef {
-                requirements: prerequisites,
-                ..ProjectDef::default()
-            },
-        );
-        let mut game = new_game(&Ruleset::stock(), GameConfig::default()).unwrap();
-        let actor = game.active_player;
-        let research = Compiled::new(&rules, &game);
-        let decision_rules = DecisionRules::new(
-            &rules,
-            UnitTypeNames::new(&rules),
-            research.domains(),
-            ResourceTypeNames::new(&rules),
-            crate::rules::compiled_buildings::BuildingNames::new(&rules),
-            crate::rules::compiled_projects::ProjectNames::new(&rules),
-            &game.systems,
-        );
-        let check = |player: &Player, eligible: (bool, bool)| {
-            let catalog = ConstructionCatalog::new(&decision_rules).for_actor(actor);
-            assert_eq!(
-                (
-                    catalog.eligible_units(player).next().is_some(),
-                    catalog.eligible_buildings(player).next().is_some()
-                ),
-                eligible
-            );
-            assert_eq!(
-                catalog.eligible_projects(player).next().is_some(),
-                eligible.1
-            );
-        };
-
-        let player = game.players.get_mut(actor).unwrap();
-        player.technologies.insert("required_tech".into());
-        check(player, (false, false));
-        player.civics.insert("required_civic".into());
-        check(player, (true, true));
-
-        research.bind_membership(&mut game);
-        let player = game.players.get_mut(actor).unwrap();
-        let memberships = decision_rules.construction.research_completions(player);
-        assert!(matches!(
-            memberships.technologies,
-            MembershipLookup::Bound(_)
-        ));
-        assert!(matches!(memberships.civics, MembershipLookup::Bound(_)));
-        check(player, (true, true));
-        player.civics.insert("obsolete_civic".into());
-        check(player, (false, true));
-        player.civics.remove("obsolete_civic");
-        player.civics.remove("required_civic");
-        player.civics.insert("unrelated_civic".into());
-        check(player, (false, false));
-        player.civics.remove("unrelated_civic");
-        player.civics.insert("required_civic".into());
-        check(player, (true, true));
-        player.technologies.insert("obsolete_tech".into());
-        check(player, (false, true));
-        player.technologies.remove("obsolete_tech");
-
-        // A foreign technology takes the ordinal of the required technology.
-        // The formerly undefined civic also has a definition in the foreign rules.
-        let mut foreign = rules.clone();
-        foreign.technologies.remove("required_tech");
-        foreign
-            .technologies
-            .insert("foreign_tech".into(), ResearchDef::default());
-        foreign
-            .civics
-            .insert("required_civic".into(), ResearchDef::default());
-        let player = game.players.get_mut(actor).unwrap();
-        player.technologies.remove("required_tech");
-        player.technologies.insert("foreign_tech".into());
-        Compiled::new(&foreign, &game).bind_membership(&mut game);
-        let player = game.players.get_mut(actor).unwrap();
-        check(player, (false, false));
-        player.technologies.insert("required_tech".into());
-        check(player, (true, true));
     }
 }

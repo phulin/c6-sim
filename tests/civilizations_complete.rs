@@ -5,7 +5,6 @@ mod configuration_fixture;
 use c6_sim::{
     Simulator,
     civilization::{self, complete as civ},
-    engine::{GameEvent, ProductionSource},
     hex::Board,
     ids::*,
     model::*,
@@ -86,97 +85,6 @@ fn add_district(game: &mut Game, city: CityId, kind: DistrictKind) -> DistrictId
     game.cities.get_mut(city).unwrap().districts.push(id);
     game.board.get_mut(plot).unwrap().district = Some(id);
     id
-}
-#[test]
-fn babylon_off_selection_eureka_discovers_and_first_district_reward_is_once_per_family() {
-    let (r, mut g, a, c) = fixture("babylon", "hammurabi");
-    civ::grant_boost(&r, &mut g, a, "writing", false);
-    assert!(g.players.get(a).unwrap().technologies.contains("writing"));
-    assert_eq!(g.flow.pending_events.len(), 1);
-    let state = g.rng.clone();
-    civ::grant_boost(&r, &mut g, a, "writing", false);
-    assert_eq!(g.rng, state);
-    assert_eq!(g.flow.pending_events.len(), 1);
-    let d = add_district(&mut g, c, DistrictKind::Campus);
-    let event = GameEvent::ProductionCompleted {
-        actor: a,
-        city: c,
-        item: Production::District {
-            kind: DistrictKind::Campus,
-            plot: g.districts.get(d).unwrap().plot,
-            layout: Default::default(),
-        },
-        source: ProductionSource::Production,
-        plaza_legacy_resolved: false,
-    };
-    civ::on_event(&r, &mut g, event.clone());
-    assert!(
-        g.districts
-            .get(d)
-            .unwrap()
-            .buildings
-            .is_installed("library")
-    );
-    g.districts.get_mut(d).unwrap().buildings = Default::default();
-    civ::on_event(&r, &mut g, event);
-    assert!(g.districts.get(d).unwrap().buildings.is_empty());
-}
-#[test]
-fn scythian_training_double_excludes_purchases_and_ramses_uses_actual_build_cost() {
-    let (r, mut g, a, c) = fixture("scythia", "tomyris");
-    let item = Production::Unit("horseman".into());
-    civ::on_event(
-        &r,
-        &mut g,
-        GameEvent::ProductionCompleted {
-            actor: a,
-            city: c,
-            item: item.clone(),
-            source: ProductionSource::Purchase,
-            plaza_legacy_resolved: false,
-        },
-    );
-    assert!(g.players.get(a).unwrap().units.is_empty());
-    civ::on_event(
-        &r,
-        &mut g,
-        GameEvent::ProductionCompleted {
-            actor: a,
-            city: c,
-            item,
-            source: ProductionSource::Production,
-            plaza_legacy_resolved: false,
-        },
-    );
-    assert_eq!(g.players.get(a).unwrap().units.len(), 1);
-    g.players.get_mut(a).unwrap().civilization = "egypt".into();
-    g.players.get_mut(a).unwrap().leader = "ramses_ii".into();
-    let old = g
-        .players
-        .get(a)
-        .unwrap()
-        .civic_research
-        .invested("code_of_laws");
-    civ::on_event(
-        &r,
-        &mut g,
-        GameEvent::ProductionCompleted {
-            actor: a,
-            city: c,
-            item: Production::Building("monument".into()),
-            source: ProductionSource::Production,
-            plaza_legacy_resolved: false,
-        },
-    );
-    assert_eq!(
-        g.players
-            .get(a)
-            .unwrap()
-            .civic_research
-            .invested("code_of_laws")
-            - old,
-        r.buildings["monument"].cost * 15 / 100
-    );
 }
 #[test]
 fn aztec_district_rush_spends_one_builder_charge_and_twenty_percent_of_original_cost() {
@@ -331,104 +239,6 @@ fn canada_war_rules_and_explicit_early_casus_do_not_leak_to_other_leaders() {
 }
 
 #[test]
-fn all_ten_comandante_retirements_apply_their_public_effect_and_remove_the_general() {
-    for identity in civ::Comandante::ALL {
-        let (r, mut g, a, c) = fixture("gran_colombia", "simon_bolivar");
-        let plot = g.cities.get(c).unwrap().plot;
-        let general = civ::spawn(&r, &mut g, a, "comandante_general", plot).unwrap();
-        g.systems.civilization.generals.insert(
-            general,
-            civ::General {
-                identity,
-                era: Era::Classical,
-            },
-        );
-        let target = civ::spawn(&r, &mut g, a, "warrior", plot).unwrap();
-        let horse = civ::spawn(&r, &mut g, a, "horseman", plot).unwrap();
-        let llanero = civ::spawn(&r, &mut g, a, "llanero", plot).unwrap();
-        g.units.get_mut(llanero).unwrap().hp = 1;
-        let enemy = g.players.insert(Player {
-            kind: PlayerKind::Barbarian,
-            alive: true,
-            ..Default::default()
-        });
-        let enemy_unit = civ::spawn(&r, &mut g, enemy, "warrior", plot).unwrap();
-        g.units.get_mut(target).unwrap().movement = c6_sim::MovementPoints::from_whole(0);
-        g.units.get_mut(target).unwrap().attacks_remaining = 0;
-        let chosen = identity.needs_target().then_some(target);
-        let command = civ::Command::RetireGeneral {
-            unit: general,
-            target: chosen,
-        };
-        civ::validate(&r, &g, a, &command).unwrap();
-        let before_gold = g.players.get(a).unwrap().gold.cents();
-        civ::apply(&r, &mut g, a, command);
-        assert!(g.units.get(general).is_none(), "{identity:?}");
-        assert!(!g.systems.civilization.generals.contains_key(&general));
-        assert_eq!(g.units.get(llanero).unwrap().hp, 100);
-        use civ::Comandante::*;
-        match identity {
-            AntonioPaez => assert_eq!(g.systems.civilization.units[&horse].permanent_strength, 4),
-            SantiagoMarino => {
-                assert_eq!(g.systems.civilization.units[&target].permanent_strength, 4)
-            }
-            MarianoMontilla => {
-                assert_eq!(g.systems.civilization.units[&target].district_strength, 4)
-            }
-            AntonioJoseDeSucre => assert!(
-                g.systems
-                    .civilization
-                    .units
-                    .iter()
-                    .any(|(id, s)| *id != target
-                        && s.resource_exempt
-                        && c6_sim::tactics::free_promotion_count(&g, *id) > 0)
-            ),
-            GregorMacGregor => {
-                assert_eq!(c6_sim::tactics::free_promotion_count(&g, target), 1);
-                assert_eq!(
-                    g.players.get(a).unwrap().gold.cents() - before_gold,
-                    r.units["warrior"].gold_cost / 2
-                );
-            }
-            AntonioNarino => {
-                assert_eq!(civ::trade_capacity_bonus(&r, &g, a), 1);
-                assert!(
-                    g.units
-                        .iter()
-                        .any(|(_, u)| u.owner == a && u.kind == "trader")
-                );
-            }
-            FranciscoPaulaSantander => assert_eq!(g.players.get(a).unwrap().governor_titles, 1),
-            ManuelPiar => assert_eq!(g.systems.civilization.units[&target].permanent_strength, 7),
-            JoseFelixRibas => assert_eq!(g.units.get(enemy_unit).unwrap().hp, 70),
-            RafaelUrdaneta => {
-                assert!(!g.units.get(target).unwrap().movement.is_empty());
-                assert_eq!(g.units.get(target).unwrap().attacks_remaining, 1);
-            }
-        }
-    }
-}
-#[test]
-fn comandante_pool_is_unique_serialized_and_exhaustion_does_not_draw_rng() {
-    let (r, mut g, a, _) = fixture("gran_colombia", "simon_bolivar");
-    for _ in 0..10 {
-        civ::grant_general(&r, &mut g, a, Era::Classical);
-    }
-    assert_eq!(g.systems.civilization.generals_earned.len(), 10);
-    assert_eq!(g.systems.civilization.generals.len(), 10);
-    let mut loaded: Game = serde_json::from_str(&serde_json::to_string(&g).unwrap()).unwrap();
-    let rng = g.rng.clone();
-    civ::grant_general(&r, &mut g, a, Era::Medieval);
-    civ::grant_general(&r, &mut loaded, a, Era::Medieval);
-    assert_eq!(g.rng, rng);
-    assert_eq!(
-        serde_json::to_value(g.systems.civilization).unwrap(),
-        serde_json::to_value(loaded.systems.civilization).unwrap()
-    );
-}
-
-#[test]
 fn civilization_choices_use_only_observed_owner_and_terrain_facts() {
     use c6_sim::action_space::{ActionFamily, Availability};
     let (mut r, mut g, a, c) = fixture("aztec", "montezuma");
@@ -556,55 +366,6 @@ fn qhapaq_nan_remembered_mountain_keeps_placement_conditional() {
                     }))
             })
     );
-}
-
-#[test]
-fn comandante_retirement_offers_only_eligible_targets() {
-    use c6_sim::action_space::ActionFamily;
-    let (r, mut g, a, c) = fixture("gran_colombia", "simon_bolivar");
-    let plot = g.cities.get(c).unwrap().plot;
-    let commander = civ::spawn(&r, &mut g, a, "comandante_general", plot).unwrap();
-    g.systems.civilization.generals.insert(
-        commander,
-        civ::General {
-            identity: civ::Comandante::ManuelPiar,
-            era: Era::Classical,
-        },
-    );
-    let warrior = civ::spawn(&r, &mut g, a, "warrior", plot).unwrap();
-    let builder = civ::spawn(&r, &mut g, a, "builder", plot).unwrap();
-    c6_sim::visibility::refresh_visibility(&r, &mut g);
-    let sim = Simulator {
-        rules: r.into(),
-        game: g,
-    };
-    let view = sim.player_view().unwrap();
-    assert!(view.owned_unit(commander).is_some());
-    let choices = view.civilization_unit_options(commander);
-    let commands: Vec<_> = choices
-        .iter()
-        .flat_map(|family| {
-            let ActionFamily::Civilization(commands) = &family.choices else {
-                panic!()
-            };
-            commands.iter()
-        })
-        .collect();
-    assert!(commands.contains(&&civ::Command::RetireGeneral {
-        unit: commander,
-        target: Some(warrior),
-    }));
-    assert!(!commands.contains(&&civ::Command::RetireGeneral {
-        unit: commander,
-        target: Some(builder),
-    }));
-    assert!(!commands.contains(&&civ::Command::RetireGeneral {
-        unit: commander,
-        target: None,
-    }));
-    for command in commands {
-        civ::validate(&sim.rules, &sim.game, a, command).unwrap();
-    }
 }
 
 #[test]

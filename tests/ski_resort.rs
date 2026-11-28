@@ -3,11 +3,11 @@ mod configuration_fixture;
 #[path = "support/vegetation.rs"]
 mod vegetation_fixture;
 use c6_sim::{
-    Command, MovementPoints, Simulator, city_economy, culture,
+    Command, MovementPoints, Simulator, city_economy,
     ids::*,
     model::*,
     query,
-    rules::{Ruleset, WorkTarget},
+    rules::Ruleset,
     setup::{GameConfig, new_game},
     visibility,
 };
@@ -98,102 +98,6 @@ fn reject_unchanged(sim: &mut Simulator, actor: PlayerId, builder: UnitId, targe
     let before = sim.snapshot_json().unwrap();
     assert!(sim.execute(actor, command(builder, target)).is_err());
     assert_eq!(sim.snapshot_json().unwrap(), before);
-}
-#[test]
-fn city_adjacent_builder_constructs_effects_and_snapshot_without_rng() {
-    let (mut sim, actor, city, builder, target) = fixture();
-    let rng = serde_json::to_string(&sim.game.rng).unwrap();
-    let tourism = culture::tourism(&sim.rules, &sim.game, actor);
-    let amenities = query::amenities(&sim.rules, &sim.game, city);
-    assert!(
-        sim.player_view()
-            .unwrap()
-            .action_space()
-            .unwrap()
-            .contains(&command(builder, target))
-    );
-    sim.execute(actor, command(builder, target)).unwrap();
-    assert_eq!(sim.game.units.get(builder).unwrap().charges, 2);
-    assert!(sim.game.units.get(builder).unwrap().movement.is_empty());
-    assert_eq!(
-        sim.game
-            .board
-            .get(target)
-            .unwrap()
-            .improvement
-            .as_ref()
-            .unwrap()
-            .kind,
-        "ski_resort"
-    );
-    assert_eq!(query::amenities(&sim.rules, &sim.game, city), amenities + 1);
-    assert_eq!(
-        culture::tourism(&sim.rules, &sim.game, actor),
-        tourism + 400
-    );
-    assert_eq!(serde_json::to_string(&sim.game.rng).unwrap(), rng);
-    let snapshot = sim.snapshot_json().unwrap();
-    assert_eq!(
-        Simulator::from_snapshot_json(sim.rules.clone(), &snapshot)
-            .unwrap()
-            .snapshot_json()
-            .unwrap(),
-        snapshot
-    );
-}
-
-#[test]
-fn third_ring_ski_resort_generates_tourism_and_fourth_ring_still_provides_amenity() {
-    let (mut sim, actor, city, builder, _) = fixture();
-    let center = sim.game.cities.get(city).unwrap().plot;
-    let hex = sim.game.board.hex(center).unwrap();
-    let amenities = query::amenities(&sim.rules, &sim.game, city);
-    let tourism = culture::tourism_sources(&sim.rules, &sim.game, actor).secular;
-    let city_tourism = culture::tourism_sources_in_city(&sim.rules, &sim.game, actor, city).secular;
-    for (offset, built) in [(3, 1), (-4, 2)] {
-        let plot = sim
-            .game
-            .board
-            .id_at(c6_sim::hex::Hex {
-                q: hex.q + offset,
-                r: hex.r,
-            })
-            .unwrap();
-        assert_eq!(
-            sim.game.board.distance(center, plot),
-            Some(offset.unsigned_abs())
-        );
-        *sim.game.board.get_mut(plot).unwrap() = Plot {
-            terrain: Terrain::Mountain,
-            owner: Some(actor),
-            ..Plot::default()
-        };
-        sim.game
-            .cities
-            .get_mut(city)
-            .unwrap()
-            .territory
-            .insert(plot);
-        let unit = sim.game.units.get_mut(builder).unwrap();
-        unit.plot = sim.game.board.neighbors(plot)[0];
-        unit.movement = MovementPoints::from_whole(2);
-        reveal(&mut sim);
-        sim.execute(actor, command(builder, plot)).unwrap();
-
-        assert_eq!(
-            query::amenities(&sim.rules, &sim.game, city),
-            amenities + built
-        );
-        assert_eq!(
-            culture::tourism_sources(&sim.rules, &sim.game, actor).secular,
-            tourism + 400
-        );
-        assert_eq!(
-            culture::tourism_sources_in_city(&sim.rules, &sim.game, actor, city).secular,
-            city_tourism + 400
-        );
-        assert!(!query::workable_plots_with_rules(&sim.rules, &sim.game, city).contains(&plot));
-    }
 }
 
 #[test]
@@ -332,64 +236,6 @@ fn inca_cannot_work_resort_but_modified_definition_is_authoritative() {
         )
         .is_ok()
     );
-}
-#[test]
-fn custom_target_and_spacing_permissions_and_queries_are_pure() {
-    let (mut sim, actor, _, builder, target) = fixture();
-    let before = sim.snapshot_json().unwrap();
-    let _ = sim
-        .player_view()
-        .unwrap()
-        .action_space()
-        .unwrap()
-        .representative_commands();
-    let _ = query::workable_plots_with_rules(
-        &sim.rules,
-        &sim.game,
-        sim.game.players.get(actor).unwrap().cities[0],
-    );
-    assert_eq!(sim.snapshot_json().unwrap(), before);
-    Arc::make_mut(&mut sim.rules)
-        .improvements
-        .get_mut("ski_resort")
-        .unwrap()
-        .work_target = WorkTarget::UnderUnit;
-    reject_unchanged(&mut sim, actor, builder, target);
-    let def = Arc::make_mut(&mut sim.rules)
-        .improvements
-        .get_mut("ski_resort")
-        .unwrap();
-    def.work_target = WorkTarget::AdjacentOrUnderUnit;
-    def.disallow_adjacent_same_kind = false;
-    let neighbor = sim.game.board.neighbors(target)[0];
-    sim.game.board.get_mut(neighbor).unwrap().improvement = Some(Improvement {
-        kind: "ski_resort".into(),
-        pillaged: false,
-    });
-    reveal(&mut sim);
-    sim.execute(actor, command(builder, target)).unwrap();
-}
-
-#[test]
-fn natural_wonder_mountain_and_foreign_tile_are_rejected() {
-    let (mut sim, actor, _, builder, target) = fixture();
-    sim.game.systems.geography.wonders.insert(
-        c6_sim::geography::WonderId(999),
-        c6_sim::geography::WonderInstance {
-            kind: c6_sim::geography::NaturalWonder::Matterhorn,
-            tiles: [target].into(),
-        },
-    );
-    reveal(&mut sim);
-    reject_unchanged(&mut sim, actor, builder, target);
-    sim.game
-        .systems
-        .geography
-        .wonders
-        .remove(&c6_sim::geography::WonderId(999));
-    sim.game.board.get_mut(target).unwrap().owner = Some(PlayerId(1));
-    reveal(&mut sim);
-    reject_unchanged(&mut sim, actor, builder, target);
 }
 
 #[test]

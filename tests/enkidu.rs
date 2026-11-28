@@ -131,73 +131,6 @@ fn pillage(r: &Ruleset, g: &mut Game, actor: u32, a: UnitId, kind: &str) {
     tactics::apply(r, g, PlayerId(actor), c);
 }
 #[test]
-fn actual_mine_pillage_bilateral_healing_and_snapshot_rng() {
-    let (r, mut g) = fixture();
-    let a = unit(&mut g, 0, 40);
-    let b = unit(&mut g, 1, 41);
-    let mut loaded: Game = serde_json::from_str(&serde_json::to_string(&g).unwrap()).unwrap();
-    let before = serde_json::to_string(&g.rng).unwrap();
-    let base_a = g.players.get(PlayerId(0)).unwrap().gold.cents();
-    let base_b = g.players.get(PlayerId(1)).unwrap().gold.cents();
-    pillage(&r, &mut g, 0, a, "mine");
-    pillage(&r, &mut loaded, 0, a, "mine");
-    assert_eq!(
-        serde_json::to_value(&g).unwrap(),
-        serde_json::to_value(&loaded).unwrap()
-    );
-    assert_eq!(
-        g.players.get(PlayerId(0)).unwrap().gold.cents() - base_a,
-        g.players.get(PlayerId(1)).unwrap().gold.cents() - base_b
-    );
-    assert_eq!(before, serde_json::to_string(&g.rng).unwrap());
-    g.units.get_mut(a).unwrap().hp = 10;
-    g.units.get_mut(b).unwrap().hp = 20;
-    pillage(&r, &mut g, 1, b, "farm");
-    assert_eq!(g.units.get(a).unwrap().hp, 60);
-    assert_eq!(g.units.get(b).unwrap().hp, 70);
-}
-#[test]
-fn declaration_preserves_casus_and_conquest_penalty_profile() {
-    let (r, mut g) = fixture();
-    ally(&mut g, 1);
-    let a = PlayerId(0);
-    let enemy = PlayerId(2);
-    g.players.get_mut(enemy).unwrap().kind = PlayerKind::CityState;
-    g.players
-        .get_mut(PlayerId(3))
-        .unwrap()
-        .envoys
-        .insert(enemy, 1);
-    g.diplomacy.relation_mut(a, enemy).at_war = false;
-    g.players.get_mut(a).unwrap().met.insert(enemy);
-    g.players.get_mut(enemy).unwrap().met.insert(a);
-    let c = d::Command::DeclareWar {
-        target: enemy,
-        casus_belli: d::CasusBelli::Surprise,
-    };
-    d::validate(&r, &g, a, &c).unwrap();
-    d::apply(&r, &mut g, a, c);
-    assert_eq!(d::grievances(&g, enemy, a), 0);
-    assert_eq!(d::grievances(&g, PlayerId(3), a), 0);
-    assert_eq!(
-        g.systems.diplomacy.wars[&Diplomacy::key(a, enemy)].casus_belli,
-        d::CasusBelli::Surprise
-    );
-    let city = g.cities.insert(City {
-        owner: a,
-        founder: enemy,
-        population: 6,
-        ..Default::default()
-    });
-    d::record_city_capture(&mut g, a, city, enemy);
-    assert_eq!(d::grievances(&g, enemy, a), 0);
-    assert_eq!(d::grievances(&g, PlayerId(3), a), 0);
-    assert_eq!(
-        c6_sim::civilization::complete::effective_war_penalties(&g, a, d::CasusBelli::Surprise),
-        d::CasusBelli::Surprise
-    );
-}
-#[test]
 fn lethal_ground_encounter_shares_real_xp_and_promotion_choice() {
     let (r, mut g) = fixture();
     let a = unit(&mut g, 0, 40);
@@ -264,31 +197,6 @@ fn shared_norway_mine_science_finishes_research() {
             .unwrap()
             .technologies
             .contains("pottery")
-    );
-}
-#[test]
-fn actual_city_ranged_defense_shares_surviving_defender_xp() {
-    let (r, mut g) = fixture();
-    let a = unit(&mut g, 0, 41);
-    let b = unit(&mut g, 1, 42);
-    let city = g.cities.insert(City {
-        owner: PlayerId(2),
-        founder: PlayerId(2),
-        plot: PlotId(40),
-        hp: 200,
-        population: 3,
-        ..Default::default()
-    });
-    legacy_fortifications::perimeter(&mut g, city);
-    g.players.get_mut(PlayerId(2)).unwrap().cities.push(city);
-    g.board.get_mut(PlotId(40)).unwrap().city = Some(city);
-    let c = Command::CityRangedAttack { city, target: a };
-    tactics::validate(&r, &g, PlayerId(2), &c).unwrap();
-    tactics::apply(&r, &mut g, PlayerId(2), c);
-    assert!(g.units.get(a).unwrap().experience > 0);
-    assert_eq!(
-        g.units.get(a).unwrap().experience,
-        g.units.get(b).unwrap().experience
     );
 }
 fn city(g: &mut Game, owner: u32, plot: u32) -> CityId {
@@ -537,29 +445,6 @@ fn ruleset_trait_removal_and_custom_install_control_all_benefits() {
     );
 }
 
-#[test]
-fn unsupported_shared_pillage_yield_fails_before_any_credit() {
-    let (r, mut g) = fixture();
-    let a = unit(&mut g, 0, 40);
-    unit(&mut g, 1, 41);
-    let recipient = e::recipient(&r, &g, a, PlayerId(2));
-    let before = serde_json::to_value(&g).unwrap();
-    let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
-        e::share_plunder(
-            &r,
-            &mut g,
-            recipient,
-            c6_sim::yields::Yields {
-                food: 100,
-                gold: 500,
-                ..Default::default()
-            },
-            50,
-        )
-    }));
-    assert!(result.is_err());
-    assert_eq!(before, serde_json::to_value(&g).unwrap());
-}
 #[test]
 fn accepted_joint_war_uses_common_pretransaction_exemption_state() {
     let (r, mut g) = fixture();

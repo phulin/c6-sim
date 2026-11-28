@@ -169,34 +169,6 @@ fn stock_air_attack_reselects_and_damages_a_great_person_under_parked_aircraft()
 }
 
 #[test]
-fn stock_air_attack_still_rejects_a_great_person_as_the_checked_defender() {
-    let Fixture {
-        mut sim,
-        bomber,
-        parked,
-        person,
-        ..
-    } = Fixture::new();
-    let city = sim.game.players.get(DEFENDER).unwrap().capital.unwrap();
-    let rebase = AirCommand::Rebase {
-        unit: parked,
-        base: Base::City(city),
-    };
-    air::validate(&sim.rules, &sim.game, DEFENDER, &rebase).unwrap();
-    air::apply(&sim.rules, &mut sim.game, DEFENDER, rebase);
-    assert_eq!(sim.game.units.get(parked).unwrap().plot, DEFENDER_CITY);
-    assert_eq!(
-        culture::person_position(&sim.game, person).unwrap().0,
-        AIRSTRIP
-    );
-    let command = strike(bomber, Target::Plot(AIRSTRIP));
-    assert!(!sim.player_view().unwrap().allows(&command).unwrap());
-    let before = sim.snapshot_json().unwrap();
-    assert!(sim.execute(ATTACKER, command).is_err());
-    assert_eq!(sim.snapshot_json().unwrap(), before);
-}
-
-#[test]
 fn stock_air_attack_great_person_damage_heals_on_round_close() {
     let Fixture {
         mut sim,

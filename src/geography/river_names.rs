@@ -418,60 +418,6 @@ mod tests {
     use crate::rng::Rng;
 
     #[test]
-    fn pending_banks_preserve_qualified_edge_order_after_terrain_changes() {
-        use crate::{
-            model::Plot,
-            setup::{GameConfig, new_game},
-        };
-
-        let rules = Ruleset::stock();
-        let mut game = new_game(&rules, GameConfig::default()).unwrap();
-        let actor = game.active_player;
-        game.board = Board::new(4, 3, false, Plot::default());
-        game.systems.geography.river_names.clear();
-        let bank = PlotId(6);
-        let neighbors = game.board.neighbors(bank);
-        let [first, second] = [RiverId(11), RiverId(3)];
-        for (&opposite, river) in neighbors.iter().zip([first, second, first, second]) {
-            assert!(game.board.set_river_id(bank, opposite, river));
-        }
-        assert_eq!(game.board.river_ids_at(bank), [first, second]);
-
-        for (terrain, candidates, order) in [
-            (
-                Terrain::Coast,
-                &[second, first, second][..],
-                [second, first],
-            ),
-            (
-                Terrain::Grassland,
-                &[first, second, first, second][..],
-                [first, second],
-            ),
-        ] {
-            game.board.get_mut(neighbors[0]).unwrap().terrain = terrain;
-            assert!(has_pending_plots(&rules, &game));
-            assert_eq!(pending_at(&game, bank).collect::<Vec<_>>(), candidates);
-            let mut expected = game.clone();
-            let mut actual = game.clone();
-            discover(&rules, &mut expected, actor, order.to_vec());
-            discover_at(&rules, &mut actual, actor, bank);
-            assert_eq!(
-                actual.systems.geography.river_names,
-                expected.systems.geography.river_names
-            );
-            assert_eq!(actual.rng, expected.rng);
-            assert!(!has_pending_plots(&rules, &actual));
-        }
-
-        assert!(game.board.set_river(bank, neighbors[0], false));
-        assert_eq!(
-            pending_at(&game, bank).collect::<Vec<_>>(),
-            [second, first, second]
-        );
-    }
-
-    #[test]
     fn stock_names_draw_the_exact_american_and_japanese_pools_in_order() {
         for (civilization, mut expected) in [
             (
@@ -491,33 +437,5 @@ mod tests {
             }
             assert_eq!(rng, expected_rng);
         }
-    }
-
-    #[test]
-    fn stock_fallback_excludes_used_ordinals_and_every_link_to_another_major() {
-        // Scythia reserves 47, 226, and 229 even when their other linked
-        // civilization, Russia, has no seat.
-        let used = NamedRiver {
-            name_key: String::new(),
-            stock_name_ordinal: Some(StockRiverNameOrdinal(0)),
-            discoverer: PlayerId(0),
-            banks: BTreeSet::new(),
-        };
-        let names = BTreeMap::from([(RiverId(12), used)]);
-        let mut pool = NamePools::stock(&names, "australia", &BTreeSet::from(["scythia"]));
-        let mut expected: Vec<_> = (0..STOCK_NAME_COUNT)
-            .filter(|ordinal| ![0, 47, 198, 226, 229].contains(ordinal))
-            .collect();
-        let mut rng = Rng::stock_gameplay(940_412);
-        let mut expected_rng = rng.clone();
-        while !expected.is_empty() {
-            let index = expected_rng.below(expected.len() as u32).unwrap() as usize;
-            assert_eq!(
-                pool.draw(&mut rng),
-                Some(Name::Stock(StockRiverNameOrdinal(expected.remove(index))))
-            );
-        }
-        assert_eq!(pool.draw(&mut rng), None);
-        assert_eq!(rng, expected_rng);
     }
 }

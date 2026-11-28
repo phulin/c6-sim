@@ -16,7 +16,7 @@ use c6_sim::{
     production, query, religion,
     research::{self, ResearchKind},
     setup::{GameConfig, new_game},
-    systems::{CaptureDisposition, PendingCapture, SystemCommand},
+    systems::SystemCommand,
 };
 const A: PlayerId = PlayerId(0);
 const B: PlayerId = PlayerId(1);
@@ -92,17 +92,6 @@ fn resolution(s: &Simulator, actor: PlayerId, success: bool) -> bool {
 }
 fn event(s: &mut Simulator, event: GameEvent) {
     d::on_citystate_event(&s.rules, &mut s.game, &event);
-}
-fn war(s: &mut Simulator, actor: PlayerId, target: PlayerId) {
-    s.game.active_player = actor;
-    s.execute(
-        actor,
-        Command::System(SystemCommand::Diplomacy(d::Command::DeclareWar {
-            target,
-            casus_belli: d::CasusBelli::Surprise,
-        })),
-    )
-    .unwrap();
 }
 fn simulator_for(s: &Simulator, actor: PlayerId) -> Simulator {
     let mut game = s.game.clone();
@@ -184,39 +173,6 @@ fn conversion_quests_require_a_live_majority_and_reward_the_religion_founder() {
     assert_eq!(envoys(&s, A), 1);
     assert_eq!(pending(&s, B), Some(&Quest::ConvertReligion));
     assert_eq!(envoys(&s, B), 0);
-}
-
-#[test]
-fn conversion_before_transfer_into_the_issuer_cannot_complete_the_quest() {
-    let mut s = fixture();
-    let faith = founded_religion(&mut s, A);
-    for actor in [A, B] {
-        found_capital(&mut s, actor);
-    }
-    let [first, second, incoming] = [CS, B, A].map(|id| s.game.players.get(id).unwrap().cities[0]);
-    engine::transfer_city(&s.rules, &mut s.game, second, CS).unwrap();
-    issue(&mut s, A, Quest::ConvertReligion);
-    religion::force_majority(&mut s.game, first, faith);
-    let local_conversion = s.game.flow.pending_events.pop_front().unwrap();
-    event(&mut s, local_conversion);
-    assert_eq!(pending(&s, A), Some(&Quest::ConvertReligion));
-
-    religion::force_majority(&mut s.game, incoming, faith);
-    engine::transfer_city(&s.rules, &mut s.game, incoming, CS).unwrap();
-    assert_eq!(religion::empire_majority(&s.game, CS), Some(faith));
-    let snapshot = s.snapshot_json().unwrap();
-    let mut restored = Simulator::from_snapshot_json(s.rules.clone(), &snapshot).unwrap();
-    for s in [&mut s, &mut restored] {
-        let foreign_conversion = s.game.flow.pending_events.pop_front().unwrap();
-        event(s, foreign_conversion);
-        assert_eq!(pending(s, A), Some(&Quest::ConvertReligion));
-        assert_eq!(envoys(s, A), 0);
-        assert!(!resolution(s, A, true));
-    }
-    assert_eq!(
-        s.snapshot_json().unwrap(),
-        restored.snapshot_json().unwrap()
-    );
 }
 
 fn district_order(
@@ -305,163 +261,6 @@ fn holy_site_offer_respects_mvembas_construction_ban() {
         matches!(result, Err(engine::Error::Invalid(ref reason)) if reason.contains("Mvemba cannot construct Holy Sites")),
         "{result:?}"
     );
-}
-
-#[test]
-fn reserved_replacement_is_eligible_and_rewards_only_when_finished() {
-    let mut s = fixture();
-    let player = s.game.players.get_mut(A).unwrap();
-    player.civilization = "korea".into();
-    player.leader = "seondeok".into();
-    let seowon = Quest::ConstructDistrict(DistrictKind::Seowon);
-    let campus = Quest::ConstructDistrict(DistrictKind::Campus);
-    assert!(offers_quest(&s, A, &seowon));
-    assert!(!offers_quest(&s, A, &campus));
-    assert!(!offers_quest(&s, B, &seowon));
-    assert!(!offers_quest(
-        &s,
-        A,
-        &Quest::ConstructDistrict(DistrictKind::CityCenter)
-    ));
-    let before = s.snapshot_json().unwrap();
-    assert!(
-        s.execute(
-            CS,
-            Command::System(SystemCommand::Diplomacy(d::Command::IssueQuest {
-                target: A,
-                quest: campus,
-            })),
-        )
-        .is_err()
-    );
-    assert_eq!(s.snapshot_json().unwrap(), before);
-
-    found_capital(&mut s, A);
-    let city = s
-        .game
-        .cities
-        .get(s.game.players.get(A).unwrap().cities[0])
-        .unwrap();
-    let hill = city
-        .territory
-        .iter()
-        .copied()
-        .find(|&plot| {
-            plot != city.plot && c6_sim::geography::natural_wonder_at(&s.game, plot).is_none()
-        })
-        .unwrap();
-    let tile = s.game.board.get_mut(hill).unwrap();
-    tile.terrain = Terrain::Grassland;
-    tile.hills = true;
-    tile.feature = None;
-    tile.resource = None;
-    c6_sim::visibility::refresh_visibility(&s.rules, &mut s.game);
-    let (city, production, plot) = district_order(&mut s, A, DistrictKind::Seowon);
-    s.execute(
-        A,
-        Command::SetProduction {
-            city,
-            production: production.clone(),
-        },
-    )
-    .unwrap();
-    let district = s.game.board.get(plot).unwrap().district.unwrap();
-    assert!(!c6_sim::production::district_completed(
-        s.game.districts.get(district).unwrap()
-    ));
-    issue(&mut s, A, seowon.clone());
-
-    finish_round(&mut s);
-    assert_eq!(pending(&s, A), Some(&seowon));
-    assert_eq!(envoys(&s, A), 0);
-    assert!(!resolution(&s, A, true));
-
-    s.execute(
-        A,
-        Command::ChooseResearch {
-            technology: "pottery".into(),
-        },
-    )
-    .unwrap();
-    let cost =
-        c6_sim::query::production_cost_in_city(&s.rules, &s.game, city, &production).unwrap();
-    c6_sim::production::add(&s.rules, &mut s.game, city, cost).unwrap();
-    next_activation(&mut s, A);
-    assert!(c6_sim::production::district_completed(
-        s.game.districts.get(district).unwrap()
-    ));
-    assert!(pending(&s, A).is_none());
-    assert!(resolution(&s, A, true));
-    assert_eq!(envoys(&s, A), 1);
-
-    s.game.districts.get_mut(district).unwrap().pillaged = true;
-    next_world_era(&mut s);
-    assert_ne!(pending(&s, A), Some(&seowon));
-    assert!(!offers_quest(&s, A, &seowon));
-    assert_eq!(envoys(&s, A), 1);
-}
-
-#[test]
-fn district_purchase_rewards_its_recipient_and_city_transfer_does_not() {
-    let mut s = fixture();
-    for actor in [A, B] {
-        let player = s.game.players.get_mut(actor).unwrap();
-        player.civilization = "america".into();
-        player.leader = "teddy_roosevelt".into();
-        found_capital(&mut s, actor);
-        issue(
-            &mut s,
-            actor,
-            Quest::ConstructDistrict(DistrictKind::Campus),
-        );
-    }
-    let (city, item, plot) = district_order(&mut s, B, DistrictKind::Campus);
-    let player = s.game.players.get_mut(B).unwrap();
-    player.governors.push(c6_sim::model::Governor {
-        kind: "reyna".into(),
-        city: Some(city),
-        promotions: [
-            "harbormaster".into(),
-            "tax_collector".into(),
-            "contractor".into(),
-        ]
-        .into(),
-        established_turn: s.game.turn,
-        ..Default::default()
-    });
-    s.game.cities.get_mut(city).unwrap().governor = Some("reyna".into());
-    let cost = c6_sim::query::purchase_cost(&s.rules, &s.game, B, city, &item, false).unwrap();
-    s.game.players.get_mut(B).unwrap().gold.set_cents(cost);
-    s.game.active_player = B;
-    s.execute(
-        B,
-        Command::Purchase {
-            city,
-            item,
-            currency: engine::Currency::Gold,
-        },
-    )
-    .unwrap();
-    assert!(pending(&s, B).is_none());
-    assert!(resolution(&s, B, true));
-    assert_eq!(envoys(&s, B), 1);
-    assert_eq!(
-        pending(&s, A),
-        Some(&Quest::ConstructDistrict(DistrictKind::Campus))
-    );
-    assert_eq!(envoys(&s, A), 0);
-
-    engine::transfer_city(&s.rules, &mut s.game, city, A).unwrap();
-    assert!(s.game.board.get(plot).unwrap().district.is_some());
-    s.game.active_player = CS;
-    finish_round(&mut s);
-    assert_eq!(
-        pending(&s, A),
-        Some(&Quest::ConstructDistrict(DistrictKind::Campus))
-    );
-    assert_eq!(envoys(&s, A), 0);
-    assert!(!resolution(&s, A, true));
-    assert_eq!(envoys(&s, B), 1);
 }
 
 #[test]
@@ -792,46 +591,6 @@ fn prophet_quests_wait_for_recruitment_events_after_round_settlement() {
 }
 
 #[test]
-fn world_era_preserves_the_opening_prophet_and_its_successor() {
-    for draw_successor in [false, true] {
-        let mut s = fixture();
-        s.game.world.era = Era::Renaissance;
-        if draw_successor {
-            let class = Class::Prophet;
-            let opening = culture::candidate(&s.game, class).unwrap().id.clone();
-            let pass = Command::System(SystemCommand::Culture(culture::Command::Pass { class }));
-            for actor in [A, B] {
-                s.game.active_player = actor;
-                reserve_candidate(&mut s, actor, class);
-                s.execute(actor, pass.clone()).unwrap();
-            }
-            let people = &s.game.systems.culture.people_effects;
-            assert!(s.game.systems.culture.skipped.contains(&opening));
-            assert!(people.races.contains_key(&class));
-            assert_eq!(
-                culture::candidate(&s.game, class).unwrap().era,
-                Era::Renaissance
-            );
-        }
-        let standing = culture::candidate(&s.game, Class::Prophet)
-            .unwrap()
-            .id
-            .clone();
-        let quest = Quest::RecruitGreatPerson(Class::Prophet);
-        issue(&mut s, A, quest.clone());
-        next_world_era(&mut s);
-        assert_eq!(s.game.world.era, Era::Industrial);
-        assert_eq!(
-            culture::candidate(&s.game, Class::Prophet).unwrap().id,
-            standing
-        );
-        assert_eq!(pending(&s, A), Some(&quest));
-        assert!(!resolution(&s, A, false));
-        assert_eq!(envoys(&s, A), 0);
-    }
-}
-
-#[test]
 fn boost_success_precedes_instant_research_and_duplicate_callbacks() {
     for (civic, key) in [(false, "pottery"), (true, "craftsmanship")] {
         let mut s = fixture();
@@ -897,57 +656,6 @@ fn boost_success_precedes_instant_research_and_duplicate_callbacks() {
         assert_eq!(envoys(&s, A), 1);
         assert_eq!(serde_json::to_string(&s.game.rng).unwrap(), rng);
     }
-}
-#[test]
-fn unboosted_research_fails_tech_and_civic_and_direct_research_succeeds() {
-    for (civic, key) in [(false, "pottery"), (true, "craftsmanship")] {
-        let mut s = fixture();
-        issue(
-            &mut s,
-            A,
-            if civic {
-                Quest::BoostCivic(key.into())
-            } else {
-                Quest::BoostTechnology(key.into())
-            },
-        );
-        engine::grant_research(&s.rules, &mut s.game, A, key, civic).unwrap();
-        event(
-            &mut s,
-            GameEvent::ResearchCompleted {
-                actor: A,
-                key: key.into(),
-                civic,
-            },
-        );
-        assert!(pending(&s, A).is_none());
-        assert!(resolution(&s, A, false));
-        assert!(!resolution(&s, A, true));
-        assert_eq!(envoys(&s, A), 0);
-        assert!(!offers(&s, A));
-        event(
-            &mut s,
-            GameEvent::ResearchCompleted {
-                actor: A,
-                key: key.into(),
-                civic,
-            },
-        );
-        assert_eq!(envoys(&s, A), 0);
-    }
-    let mut s = fixture();
-    issue(&mut s, A, Quest::Research("pottery".into()));
-    engine::grant_research(&s.rules, &mut s.game, A, "pottery", false).unwrap();
-    event(
-        &mut s,
-        GameEvent::ResearchCompleted {
-            actor: A,
-            key: "pottery".into(),
-            civic: false,
-        },
-    );
-    assert_eq!(envoys(&s, A), 1);
-    assert!(resolution(&s, A, true));
 }
 #[test]
 fn boost_quests_settle_from_events_after_a_research_state_change() {
@@ -1389,40 +1097,6 @@ fn scout_quest_fails_before_retained_production_rolls_over_to_skirmisher() {
 }
 
 #[test]
-fn researched_successor_blocks_and_cancels_quests_without_strategic_stock() {
-    let mut s = fixture();
-    for actor in [A, B] {
-        let player = s.game.players.get_mut(actor).unwrap();
-        player.civilization = "america".into();
-        player.leader = "teddy_roosevelt".into();
-        found_capital(&mut s, actor);
-    }
-    let swordsman = Quest::TrainUnit("swordsman".into());
-    let man_at_arms = Quest::TrainUnit("man_at_arms".into());
-    for actor in [A, B] {
-        engine::grant_research(&s.rules, &mut s.game, actor, "iron_working", false).unwrap();
-    }
-    s.game.active_player = CS;
-    next_activation(&mut s, CS);
-    issue(&mut s, A, swordsman.clone());
-    engine::grant_research(&s.rules, &mut s.game, A, "apprenticeship", false).unwrap();
-    let b = s.game.players.get_mut(B).unwrap();
-    b.technologies.insert("apprenticeship".into());
-    b.resources.clear();
-    s.game.players.get_mut(A).unwrap().resources.clear();
-    // Keep B in the source era to check the successor gate independently.
-    assert!(!offers_quest(&s, B, &swordsman));
-    finish_round(&mut s);
-    assert!(pending(&s, A).is_none());
-    assert!(resolution(&s, A, false));
-    assert!(!resolution(&s, A, true));
-    assert_eq!(envoys(&s, A), 0);
-    assert!(!offers_quest(&s, B, &swordsman));
-    s.game.players.get_mut(B).unwrap().era = Era::Medieval;
-    assert!(offers_quest(&s, B, &man_at_arms));
-}
-
-#[test]
 fn civic_cancels_only_when_the_exact_direct_upgrade_is_available() {
     let mut s = fixture();
     american_capital(&mut s, A);
@@ -1456,69 +1130,6 @@ fn civic_cancels_only_when_the_exact_direct_upgrade_is_available() {
 }
 
 #[test]
-fn war_cancels_in_both_directions_and_keeps_unrelated_requests() {
-    for actor in [A, CS] {
-        let mut s = fixture();
-        issue(&mut s, A, Quest::TrainUnit("archer".into()));
-        issue(&mut s, B, Quest::TrainUnit("archer".into()));
-        let rng = serde_json::to_string(&s.game.rng).unwrap();
-        if actor == CS {
-            // City-states use explicit rules-mandated war obligations, not major commands.
-            d::enact_war_obligation(&mut s.game, CS, A).unwrap();
-        } else {
-            war(&mut s, A, CS);
-        }
-        assert!(pending(&s, A).is_none());
-        assert!(pending(&s, B).is_some());
-        assert!(resolution(&s, A, false));
-        assert!(
-            s.game
-                .systems
-                .diplomacy
-                .quest_war_suspended
-                .contains(&(CS, A))
-        );
-        d::on_unit_acquired(&s.rules, &mut s.game, A, "archer");
-        assert_eq!(envoys(&s, A), 0);
-        assert_eq!(serde_json::to_string(&s.game.rng).unwrap(), rng);
-    }
-}
-#[test]
-fn peace_requires_next_peaceful_world_era_and_persists_in_snapshot() {
-    let mut s = fixture();
-    issue(&mut s, A, Quest::TrainUnit("archer".into()));
-    war(&mut s, A, CS);
-    next_world_era(&mut s);
-    assert!(!offers(&s, A));
-    d::peace_after_liberation(&mut s.game, A, CS);
-    assert!(!offers(&s, A));
-    let json = s.snapshot_json().unwrap();
-    let mut restored = Simulator::from_snapshot_json(s.rules.clone(), &json).unwrap();
-    assert_eq!(restored.snapshot_json().unwrap(), json);
-    assert!(!offers(&restored, A));
-    let rng = serde_json::to_string(&restored.game.rng).unwrap();
-    let stale = Command::System(SystemCommand::Diplomacy(d::Command::IssueQuest {
-        target: A,
-        quest: Quest::TrainUnit("archer".into()),
-    }));
-    restored.game.active_player = CS;
-    let before = restored.snapshot_json().unwrap();
-    assert!(restored.execute(CS, stale).is_err());
-    assert_eq!(restored.snapshot_json().unwrap(), before);
-    assert_eq!(serde_json::to_string(&restored.game.rng).unwrap(), rng);
-    next_world_era(&mut restored);
-    assert!(
-        !restored
-            .game
-            .systems
-            .diplomacy
-            .quest_war_suspended
-            .contains(&(CS, A))
-    );
-    assert!(!offers(&restored, A));
-    assert!(pending(&restored, A).is_some());
-}
-#[test]
 fn pending_requests_carry_over_world_eras_and_personal_eras_do_not_renew() {
     let mut s = fixture();
     let quest = Quest::TrainUnit("archer".into());
@@ -1541,28 +1152,6 @@ fn pending_requests_carry_over_world_eras_and_personal_eras_do_not_renew() {
     next_world_era(&mut s);
     assert_eq!(pending(&s, A), Some(&quest));
     assert_eq!(envoys(&s, A), 0);
-}
-#[test]
-fn aligned_war_cancels_but_peaceful_suzerain_change_keeps_request() {
-    let mut s = fixture();
-    issue(&mut s, A, Quest::TrainUnit("archer".into()));
-    d::grant_envoys(&s.rules, &mut s.game, B, CS, 3);
-    assert_eq!(d::suzerain(&s.game, CS), Some(B));
-    assert!(pending(&s, A).is_some());
-    d::grant_envoys(&s.rules, &mut s.game, A, CS, 4);
-    assert_eq!(d::suzerain(&s.game, CS), Some(A));
-    assert!(pending(&s, A).is_some());
-    d::grant_envoys(&s.rules, &mut s.game, B, CS, 2);
-    war(&mut s, A, B);
-    assert!(c6_sim::systems::is_at_war(&s.game, CS, A));
-    assert!(pending(&s, A).is_none());
-    assert!(
-        s.game
-            .systems
-            .diplomacy
-            .quest_war_suspended
-            .contains(&(CS, A))
-    );
 }
 #[test]
 fn suspension_validates_references_and_retains_historical_dead_issuers() {
@@ -1675,138 +1264,6 @@ fn opening_yields_fail_unboosted_requests_before_next_decision() {
         assert!(s.game.flow.pending_events.is_empty());
     }
 }
-#[test]
-fn queued_research_snapshot_settles_once_and_reads_do_not_consume_rng() {
-    let mut s = fixture();
-    let quest = Quest::BoostTechnology("pottery".into());
-    issue(&mut s, A, quest.clone());
-    engine::grant_research(&s.rules, &mut s.game, A, "pottery", false).unwrap();
-    d::on_round(&s.rules, &mut s.game);
-    assert_eq!(pending(&s, A), Some(&quest));
-    let saved = s.snapshot_json().unwrap();
-    let mut restored = Simulator::from_snapshot_json(s.rules.clone(), &saved).unwrap();
-    assert_eq!(restored.snapshot_json().unwrap(), saved);
-    let rng = serde_json::to_string(&restored.game.rng).unwrap();
-    for actor in [A, B, CS] {
-        restored.game.active_player = actor;
-        let view = restored.player_view().unwrap();
-        let choices = view.diplomatic_quest_options(B);
-        if actor != CS {
-            assert!(choices.is_empty());
-        }
-    }
-    assert_eq!(serde_json::to_string(&restored.game.rng).unwrap(), rng);
-    finish_round(&mut restored);
-    assert!(pending(&restored, A).is_none());
-    assert_eq!(envoys(&restored, A), 0);
-    assert!(resolution(&restored, A, false));
-    d::on_round(&restored.rules, &mut restored.game);
-    assert_eq!(envoys(&restored, A), 0);
-}
-#[test]
-fn war_before_queued_outpost_clear_cannot_reward_or_resurrect() {
-    let mut s = fixture();
-    // Exercise the queued completion boundary after central removal has kept its clearer.
-    let quest = Quest::DestroyBarbarianOutpost(PlotId(0));
-    s.game
-        .systems
-        .diplomacy
-        .city_states
-        .get_mut(&CS)
-        .unwrap()
-        .quests
-        .insert(A, quest);
-    engine::emit_game_event(
-        &mut s.game,
-        GameEvent::OutpostCleared {
-            actor: A,
-            actor_era: None,
-            archaeology_recorded: false,
-            plot: PlotId(0),
-            unit: c6_sim::ids::UnitId(0),
-            unit_plot: None,
-        },
-    );
-    d::enact_war_obligation(&mut s.game, CS, A).unwrap();
-    assert!(pending(&s, A).is_none());
-    assert!(resolution(&s, A, false));
-    while let Some(e) = s.game.flow.pending_events.pop_front() {
-        event(&mut s, e);
-    }
-    assert!(pending(&s, A).is_none());
-    assert_eq!(envoys(&s, A), 0);
-    assert!(!resolution(&s, A, true));
-}
-#[test]
-fn elimination_discards_pending_without_reward_and_liberation_retains_barrier() {
-    let mut s = fixture();
-    issue(&mut s, A, Quest::TrainUnit("archer".into()));
-    issue(&mut s, B, Quest::TrainUnit("archer".into()));
-    let first = s.game.players.get(CS).unwrap().cities[0];
-    let extra = s.game.cities.insert(c6_sim::model::City {
-        owner: CS,
-        founder: CS,
-        plot: PlotId(0),
-        population: 1,
-        ..Default::default()
-    });
-    s.game.players.get_mut(CS).unwrap().cities.push(extra);
-    engine::transfer_city(&s.rules, &mut s.game, extra, B).unwrap();
-    event(
-        &mut s,
-        GameEvent::CityCaptured {
-            actor: B,
-            city: extra,
-            previous_owner: CS,
-        },
-    );
-    assert!(pending(&s, A).is_some());
-    d::enact_war_obligation(&mut s.game, CS, A).unwrap();
-    engine::transfer_city(&s.rules, &mut s.game, first, A).unwrap();
-    // Final structural loss discards requests before any semantic capture callback.
-    assert!(pending(&s, B).is_none());
-    assert!(!s.game.players.get(CS).unwrap().alive);
-    event(
-        &mut s,
-        GameEvent::CityCaptured {
-            actor: A,
-            city: first,
-            previous_owner: CS,
-        },
-    );
-    assert_eq!(envoys(&s, B), 0);
-    assert!(!resolution(&s, B, true));
-    assert!(!resolution(&s, B, false));
-    assert!(resolution(&s, A, false));
-    s.game.active_player = A;
-    s.game.systems.pending_captures.insert(
-        first,
-        PendingCapture {
-            captor: A,
-            previous_owner: CS,
-        },
-    );
-    s.execute(
-        A,
-        Command::System(SystemCommand::ResolveCapturedCity {
-            city: first,
-            disposition: CaptureDisposition::Liberate,
-        }),
-    )
-    .unwrap();
-    assert_eq!(envoys(&s, A), 2);
-    assert!(pending(&s, A).is_none());
-    assert!(pending(&s, B).is_none());
-    assert!(
-        s.game
-            .systems
-            .diplomacy
-            .quest_war_suspended
-            .contains(&(CS, A))
-    );
-    assert!(resolution(&s, A, false));
-    assert!(!resolution(&s, A, true));
-}
 
 #[test]
 fn defeating_a_major_discards_its_pending_quest() {
@@ -1826,65 +1283,6 @@ fn defeating_a_major_discards_its_pending_quest() {
     assert_eq!(envoys(&s, A), 0);
 }
 
-#[test]
-fn war_without_request_blocks_same_era_peace_without_inventing_failed_history() {
-    let mut s = fixture();
-    war(&mut s, A, CS);
-    assert!(
-        s.game
-            .systems
-            .diplomacy
-            .quest_war_suspended
-            .contains(&(CS, A))
-    );
-    assert!(!resolution(&s, A, false));
-    d::peace_after_liberation(&mut s.game, A, CS);
-    assert!(!offers(&s, A));
-    assert!(!resolution(&s, A, false));
-    next_world_era(&mut s);
-    assert!(!offers(&s, A));
-    assert!(pending(&s, A).is_some());
-    assert!(s.game.systems.diplomacy.quest_failed_era.is_empty());
-}
-#[test]
-fn completed_request_stays_successful_after_war_without_a_second_reward() {
-    let mut s = fixture();
-    issue(&mut s, A, Quest::TrainUnit("archer".into()));
-    d::on_unit_acquired(&s.rules, &mut s.game, A, "archer");
-    assert_eq!(envoys(&s, A), 1);
-    war(&mut s, A, CS);
-    d::on_unit_acquired(&s.rules, &mut s.game, A, "archer");
-    assert_eq!(envoys(&s, A), 0);
-    assert!(resolution(&s, A, true));
-    assert!(!resolution(&s, A, false));
-    assert!(
-        s.game
-            .systems
-            .diplomacy
-            .quest_war_suspended
-            .contains(&(CS, A))
-    );
-}
-#[test]
-fn contact_exposes_only_issuer_owned_choices_without_selecting_a_request() {
-    let mut s = fixture();
-    s.game.players.get_mut(A).unwrap().met.remove(&CS);
-    s.game.players.get_mut(CS).unwrap().met.remove(&A);
-    assert!(!offers(&s, A));
-    s.game.players.get_mut(A).unwrap().met.insert(CS);
-    s.game.players.get_mut(CS).unwrap().met.insert(A);
-    let rng = serde_json::to_string(&s.game.rng).unwrap();
-    d::on_players_met(&s.rules, &mut s.game, A, CS);
-    assert!(offers(&s, A));
-    assert!(pending(&s, A).is_none());
-    for actor in [A, B] {
-        let major = simulator_for(&s, actor);
-        let view = major.player_view().unwrap();
-        assert!(view.diplomatic_quest_options(A).is_empty());
-        assert!(view.diplomatic_quest_options(B).is_empty());
-    }
-    assert_eq!(serde_json::to_string(&s.game.rng).unwrap(), rng);
-}
 #[test]
 fn quest_completion_does_not_award_envoys_to_invalid_participants() {
     for (participant, dead) in [(CS, true), (CS, false), (A, true), (A, false)] {

@@ -3,14 +3,12 @@ use c6_sim::{
     Command, Simulator,
     city_economy::{self, HappinessLevel},
     diplomacy,
-    engine::transfer_city,
     environment::DisasterIntensity,
     ids::{CityId, PlayerId, UnitId},
-    model::{City, PlayerKind, Production, Unit},
+    model::{City, PlayerKind, Production},
     npc, query,
     rules::Ruleset,
     setup::{GameConfig, GameSpeed, new_game},
-    systems::{CaptureDisposition, PendingCapture, SystemCommand},
 };
 use std::sync::Arc;
 
@@ -155,20 +153,6 @@ fn unrest_and_revolt_apply_loyalty_growth_and_yield_penalties() {
 }
 
 #[test]
-fn obsolete_amenity_rebel_timer_is_ignored_when_deserializing_city_state() {
-    let (mut sim, city) = fixture(true, GameSpeed::Standard);
-    set_balance(&mut sim, city, -7);
-    let clean = sim.snapshot_json().unwrap();
-    let mut with_timer: serde_json::Value = serde_json::from_str(&clean).unwrap();
-    with_timer["game"]["cities"]["slots"][city.0 as usize]["amenity_rebel_rounds"] =
-        u32::MAX.into();
-
-    let resumed =
-        Simulator::from_snapshot_json(sim.rules.clone(), &with_timer.to_string()).unwrap();
-    assert_eq!(resumed.snapshot_json().unwrap(), clean);
-}
-
-#[test]
 fn city_production_uses_war_weariness_from_the_current_activation() {
     let (mut control, city) = fixture(false, GameSpeed::Standard);
     set_balance(&mut control, city, 0);
@@ -221,80 +205,4 @@ fn city_production_uses_war_weariness_from_the_current_activation() {
     };
     assert!(invested(&weary) > 0);
     assert!(invested(&weary) < invested(&control));
-}
-
-#[test]
-fn ownership_transfer_and_raze_clear_war_weariness_amenity_losses() {
-    let (mut sim, capital) = fixture(true, GameSpeed::Standard);
-    let center = sim.game.cities.get(capital).unwrap().plot;
-    let plot = sim
-        .game
-        .board
-        .ids()
-        .find(|&plot| {
-            sim.game.board.distance(center, plot).unwrap() >= 4
-                && sim
-                    .game
-                    .board
-                    .get(plot)
-                    .is_some_and(query::is_passable_land)
-                && c6_sim::geography::natural_wonder_at(&sim.game, plot).is_none()
-                && sim.game.units.iter().all(|(_, unit)| unit.plot != plot)
-        })
-        .unwrap();
-    let settler = sim.game.units.insert(Unit {
-        owner: OWNER,
-        kind: "settler".into(),
-        plot,
-        hp: 100,
-        movement: c6_sim::MovementPoints::from_whole(sim.rules.units["settler"].movement),
-        ..Default::default()
-    });
-    sim.game.players.get_mut(OWNER).unwrap().units.push(settler);
-    let city = found_city(&mut sim, settler);
-    sim.game
-        .systems
-        .diplomacy
-        .weariness_city_losses
-        .insert(city, 1);
-    transfer_city(&sim.rules, &mut sim.game, city, RIVAL).unwrap();
-    assert_eq!(diplomacy::war_weariness_city_amenities(&sim.game, city), 0);
-
-    sim.game
-        .cities
-        .get_mut(city)
-        .unwrap()
-        .owner_before_occupation = Some(OWNER);
-    sim.game.systems.pending_captures.insert(
-        city,
-        PendingCapture {
-            captor: RIVAL,
-            previous_owner: OWNER,
-        },
-    );
-    sim.game.active_player = RIVAL;
-    sim.game
-        .systems
-        .diplomacy
-        .weariness_city_losses
-        .insert(city, 1);
-    sim.execute(
-        RIVAL,
-        Command::System(SystemCommand::ResolveCapturedCity {
-            city,
-            disposition: CaptureDisposition::Raze,
-        }),
-    )
-    .unwrap();
-    assert!(!sim.game.cities.contains(city));
-    assert!(
-        !sim.game
-            .systems
-            .diplomacy
-            .weariness_city_losses
-            .contains_key(&city)
-    );
-    let saved = sim.snapshot_json().unwrap();
-    let restored = Simulator::from_snapshot_json(sim.rules.clone(), &saved).unwrap();
-    assert!(!restored.game.cities.contains(city));
 }

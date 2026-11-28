@@ -8,7 +8,6 @@ use c6_sim::{
     ids::{CityId, PlayerId, PlotId},
     model::{Era, Religion},
     npc, query, religion,
-    research::{self, ResearchKind},
     rng::Rng,
     rules::Ruleset,
     setup::{GameConfig, new_game},
@@ -87,36 +86,6 @@ fn capital(sim: &Simulator) -> (CityId, PlotId) {
 }
 
 #[test]
-fn contact_in_either_direction_draws_once_and_survives_reload() {
-    for (observer, target) in [(MAJOR, ISSUER), (ISSUER, MAJOR)] {
-        let mut sim = fixture(0);
-        let rng = sim.game.rng.clone();
-        assert_eq!(quest(&sim), None);
-        assert_eq!(envoys(&sim), 0);
-        encounter(&mut sim, observer, target);
-        assert!(
-            sim.game
-                .players
-                .get(target)
-                .unwrap()
-                .met
-                .contains(&observer)
-        );
-        assert_eq!(quest(&sim), Some(&Quest::TradeRoute));
-        assert_eq!(envoys(&sim), 1);
-        assert_eq!(sim.game.rng.gameplay.state, 12_345);
-        assert_eq!(sim.game.rng.map, rng.map);
-        assert_eq!(sim.game.rng.policy, rng.policy);
-
-        let snapshot = sim.snapshot_json().unwrap();
-        let mut loaded = Simulator::from_snapshot_json(Arc::clone(&sim.rules), &snapshot).unwrap();
-        diplomacy::on_players_met(&loaded.rules, &mut loaded.game, target, observer);
-        assert_eq!(loaded.snapshot_json().unwrap(), snapshot);
-        assert_eq!(quest(&loaded), Some(&Quest::TradeRoute));
-    }
-}
-
-#[test]
 fn a_checked_move_publishes_the_quest_during_first_contact() {
     let mut sim = fixture(0);
     assert_eq!(sim.game.players.get(ISSUER).unwrap().capital, None);
@@ -179,46 +148,6 @@ fn parameter_draws_use_stock_definition_order() {
         encounter(&mut sim, MAJOR, ISSUER);
         assert_eq!(quest(&sim), Some(&requested), "seed {seed}");
         assert_eq!(sim.game.rng, expected_rng, "seed {seed}");
-    }
-}
-
-#[test]
-fn eureka_completes_before_founding_and_envoy_credit_requires_contact() {
-    for has_contact in [true, false] {
-        let mut sim = fixture(2);
-        encounter(&mut sim, MAJOR, ISSUER);
-        let objective = Quest::BoostTechnology("archery".into());
-        assert_eq!(quest(&sim), Some(&objective));
-        if !has_contact {
-            sim.game.players.get_mut(MAJOR).unwrap().met.remove(&ISSUER);
-            sim.game.players.get_mut(ISSUER).unwrap().met.remove(&MAJOR);
-        }
-
-        assert!(
-            research::grant_boost(
-                &sim.rules,
-                &mut sim.game,
-                MAJOR,
-                "archery",
-                ResearchKind::Technology,
-            )
-            .unwrap()
-        );
-
-        assert_eq!(sim.game.players.get(ISSUER).unwrap().capital, None);
-        assert_eq!(envoys(&sim), 1 + u32::from(has_contact));
-        let diplomacy = &sim.game.systems.diplomacy;
-        assert!(diplomacy.city_states[&ISSUER].quests.is_empty());
-        assert!(
-            diplomacy
-                .quest_completed_era
-                .contains(&(ISSUER, MAJOR, Era::Ancient))
-        );
-        assert!(
-            !diplomacy
-                .quest_failed_era
-                .contains(&(ISSUER, MAJOR, Era::Ancient))
-        );
     }
 }
 

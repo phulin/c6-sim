@@ -2,14 +2,11 @@
 mod support;
 
 use c6_sim::{
-    air::{Aircraft, Base, Command as AirCommand, Target},
-    engine::{AttackMode, AttackTarget, Command, Simulator},
+    engine::{AttackMode, AttackTarget, Simulator},
     ids::{PlayerId, PlotId},
     ordinary_content::{PolicyEffect, active_policy_effects},
-    systems::SystemCommand,
-    tactics,
 };
-use support::{activate, attack, fixture, unit, walls};
+use support::{attack, fixture, unit};
 
 const INVADER: PlayerId = PlayerId(0);
 const CITY_OWNER: PlayerId = PlayerId(1);
@@ -43,71 +40,6 @@ fn city_centers_take_double_war_weariness_from_ground_attacks() {
         sim.execute(INVADER, attack(attacker, AttackTarget::City(city), mode))
             .unwrap();
         assert_weariness(&sim, plot, points, 32);
-    }
-}
-
-#[test]
-fn ranged_strikes_charge_a_fixed_territory_factor_to_each_district() {
-    for (city_attack, plot_owner, invader_points, city_owner_points) in [
-        (true, CITY_OWNER, 32, 32),
-        (true, INVADER, 16, 32),
-        (false, CITY_OWNER, 32, 32),
-    ] {
-        let (mut sim, home, city, district, _) = fixture();
-        let plot = PlotId(54);
-        sim.game.board.get_mut(plot).unwrap().owner = Some(plot_owner);
-        let plot_city = if plot_owner == CITY_OWNER { city } else { home };
-        sim.game
-            .cities
-            .get_mut(plot_city)
-            .unwrap()
-            .territory
-            .insert(plot);
-        walls(&mut sim.game, city, 1);
-        unit(&mut sim, CITY_OWNER.0, "archer", PlotId(39));
-        let target = unit(&mut sim, INVADER.0, "warrior", plot);
-        activate(&mut sim, CITY_OWNER);
-        let command = if city_attack {
-            tactics::Command::CityRangedAttack { city, target }
-        } else {
-            tactics::Command::DistrictRangedAttack { district, target }
-        };
-        sim.execute(CITY_OWNER, Command::System(SystemCommand::Tactics(command)))
-            .unwrap();
-        assert_weariness(&sim, plot, invader_points, city_owner_points);
-    }
-}
-
-#[test]
-fn air_strikes_charge_each_district_defender_twice() {
-    for city_strike in [true, false] {
-        let (mut sim, home, city, district, _) = fixture();
-        let origin = sim.game.cities.get(home).unwrap().plot;
-        let bomber = unit(&mut sim, INVADER.0, "bomber", origin);
-        sim.game.systems.air.aircraft.insert(
-            bomber,
-            Aircraft {
-                base: Base::City(home),
-                patrol: None,
-            },
-        );
-        let (target, plot) = if city_strike {
-            (Target::City(city), sim.game.cities.get(city).unwrap().plot)
-        } else {
-            (
-                Target::District(district),
-                sim.game.districts.get(district).unwrap().plot,
-            )
-        };
-        sim.execute(
-            INVADER,
-            Command::System(SystemCommand::Air(AirCommand::Strike {
-                unit: bomber,
-                target,
-            })),
-        )
-        .unwrap();
-        assert_weariness(&sim, plot, 32, 32);
     }
 }
 

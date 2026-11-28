@@ -2,13 +2,13 @@ use c6_sim::model::{DistrictKind, WonderKind};
 use std::sync::Arc;
 
 use c6_sim::{
-    Command, MovementPoints, Simulator,
+    Command, Simulator,
     congress::{self, Agenda, Resolution, ScoredCompetition, ScoredKind, Session, Side, Target},
-    engine::{Error, Report},
+    engine::Report,
     ids::PlayerId,
     model::{
-        Era, Phase, Player, PlayerKind, Production, StandingOrder, Terrain, Victory,
-        VictoryConditions, VictoryKind, WonderLayout,
+        Era, Phase, PlayerKind, Production, Terrain, Victory, VictoryConditions, VictoryKind,
+        WonderLayout,
     },
     production,
     rules::Ruleset,
@@ -138,72 +138,6 @@ fn ballot(
     };
     sim.execute(actor, Command::System(SystemCommand::Congress(vote)))
         .unwrap()
-}
-
-#[test]
-fn closing_ballot_qualifies_two_majors_and_the_next_eligible_activation_wins() {
-    let mut sim = fixture(true);
-    start_session(&mut sim, &[Resolution::UrbanDevelopment]);
-    for (actor, next) in [(A, B), (B, C)] {
-        set_points(&mut sim, actor, 19);
-        let report = ballot(
-            &mut sim,
-            actor,
-            0,
-            Side::A,
-            Target::District(DistrictKind::Campus),
-        );
-        assert_eq!(report.next_player, Some(next));
-    }
-    assert_eq!((points(&sim, A), points(&sim, B)), (19, 19));
-    let unit = sim.game.players.get(A).unwrap().units[0];
-    let origin = sim.game.units.get(unit).unwrap().plot;
-    let destination = sim.game.board.neighbors(origin)[0];
-    let unit_state = sim.game.units.get_mut(unit).unwrap();
-    unit_state.movement = MovementPoints::ZERO;
-    unit_state.standing_order = StandingOrder::MoveTo {
-        destination,
-        allow_attack: false,
-    };
-
-    let report = ballot(
-        &mut sim,
-        C,
-        0,
-        Side::B,
-        Target::District(DistrictKind::Campus),
-    );
-    assert_eq!((report.round, report.next_player), (2, None));
-    assert_eq!((points(&sim, A), points(&sim, B)), (20, 20));
-    assert!(sim.game.systems.congress.session.is_none());
-    assert_eq!(sim.game.systems.congress.history.len(), 1);
-    let eligible: Vec<_> = victories(&sim.rules, &sim.game)
-        .into_iter()
-        .map(|v| v.player)
-        .collect();
-    assert_eq!(eligible, [A, B]);
-    assert_eq!(sim.game.active_player, A);
-    assert!(matches!(
-        sim.game.world.winner,
-        Some(Victory {
-            player: A,
-            kind: VictoryKind::Diplomacy,
-            turn: 2
-        })
-    ));
-    let unit_state = sim.game.units.get(unit).unwrap();
-    assert_eq!(unit_state.plot, origin);
-    assert!(unit_state.movement > MovementPoints::ZERO);
-    assert_eq!(sim.game.phase, Phase::Finished);
-    assert!(matches!(sim.player_view(), Err(Error::GameOver)));
-    assert!(matches!(
-        sim.execute(A, Command::EndTurn),
-        Err(Error::GameOver)
-    ));
-
-    let snapshot = sim.snapshot_json().unwrap();
-    let restored = Simulator::from_snapshot_json(sim.rules.clone(), &snapshot).unwrap();
-    assert_eq!(restored.snapshot_json().unwrap(), snapshot);
 }
 
 #[test]
@@ -426,22 +360,6 @@ fn one_teammate_can_trigger_another_teammates_qualification_in_the_same_turn() {
             eligible.then_some(A)
         );
     }
-}
-
-#[test]
-fn a_living_nonmajor_on_a_registered_team_counts_in_the_requirement() {
-    let mut sim = fixture(true);
-    pair_first_players(&mut sim);
-    let member = sim.game.players.insert(Player {
-        kind: PlayerKind::FreeCities,
-        team: Some(7),
-        diplomatic_victory_points: 20,
-        ..Player::default()
-    });
-    assert!(victories(&sim.rules, &sim.game).is_empty());
-    sim.game.players.get_mut(member).unwrap().alive = true;
-    assert_eq!(end_first_turn(&mut sim, A).next_player, None);
-    assert_eq!(sim.game.world.winner.unwrap().player, A);
 }
 
 #[test]

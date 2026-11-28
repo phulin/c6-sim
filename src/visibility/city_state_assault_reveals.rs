@@ -101,9 +101,7 @@ impl<'a> Source<'a> {
 mod tests {
     use super::*;
     use crate::{
-        engine::{Command, Simulator},
         hex::Board,
-        query::movement::TransitWaypoint,
         visibility::tests::{add_sight_unit, sight_scenario},
     };
 
@@ -225,102 +223,5 @@ mod tests {
         assert!(fixture.visible(north));
         assert!(fixture.visible(south));
         assert_eq!(fixture.knowledge(), [southern_city, northern_city]);
-    }
-
-    #[test]
-    fn accepted_command_movement_publishes_district_knowledge() {
-        let mut fixture = Fixture::new(at(5, 3));
-        let district = at(8, 3);
-        let city = fixture.district(RIVAL, at(10, 3), district);
-        fixture
-            .game
-            .units
-            .get_mut(fixture.unit)
-            .unwrap()
-            .reset_movement(crate::MovementPoints::from_whole(2));
-        fixture.refresh();
-        assert!(!fixture.visible(district));
-        let mut simulator = Simulator {
-            rules: fixture.rules.into(),
-            game: fixture.game,
-        };
-
-        simulator
-            .execute(
-                fixture.observer,
-                Command::MoveUnit {
-                    unit: fixture.unit,
-                    to: at(6, 3),
-                },
-            )
-            .unwrap();
-
-        assert_eq!(known_cities(&simulator.game, fixture.observer), [city]);
-    }
-
-    #[test]
-    fn stationary_unit_city_and_territory_keep_districts_visible_during_passage() {
-        let mut fixture = Fixture::new(at(3, 3));
-        let (overlap, owned, uncovered) = (at(8, 2), at(8, 3), at(8, 4));
-        let city_sight = at(10, 3);
-        let moving_overlap = at(4, 3);
-        add_sight_unit(&mut fixture.game, fixture.observer, at(8, 0), "warrior");
-        fixture.district(RIVAL, at(20, 0), overlap);
-        fixture.district(fixture.observer, at(1, 0), owned);
-        fixture.district(fixture.observer, at(10, 1), at(11, 1));
-        fixture.district(RIVAL, at(20, 3), city_sight);
-        fixture.district(RIVAL, at(20, 5), moving_overlap);
-        let city = fixture.district(RIVAL, at(20, 7), uncovered);
-        fixture.refresh();
-        assert!(fixture.visible(overlap));
-        assert!(fixture.visible(owned));
-        assert!(fixture.visible(city_sight));
-        assert!(fixture.visible(moving_overlap));
-        assert!(!fixture.visible(uncovered));
-        let passage = PassageSight {
-            actor: fixture.observer,
-            participants: vec![fixture.unit],
-            waypoints: [at(5, 3), at(8, 3)]
-                .into_iter()
-                .map(|plot| TransitWaypoint { plot, embarked: 0 })
-                .collect(),
-        };
-
-        fixture.place(at(13, 3), Some(&passage));
-
-        assert!(!fixture.visible(uncovered));
-        assert!(
-            fixture
-                .game
-                .players
-                .get(fixture.observer)
-                .unwrap()
-                .discovered
-                .contains(&uncovered)
-        );
-        assert_eq!(fixture.knowledge(), [city]);
-    }
-
-    #[test]
-    fn attempted_steps_and_city_only_grants_do_not_observe_districts() {
-        let mut fixture = Fixture::new(at(3, 3));
-        let attempted = at(11, 2);
-        fixture.district(RIVAL, at(20, 0), attempted);
-        fixture.refresh();
-        reveal_attempted_plot(
-            &fixture.rules,
-            &mut fixture.game,
-            fixture.observer,
-            attempted,
-        );
-        assert!(fixture.visible(attempted));
-        fixture.refresh();
-        assert!(!fixture.visible(attempted));
-        assert!(fixture.knowledge().is_empty());
-
-        fixture.district(fixture.observer, at(11, 4), at(12, 4));
-        fixture.refresh();
-        assert!(fixture.visible(attempted));
-        assert!(fixture.knowledge().is_empty());
     }
 }

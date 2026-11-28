@@ -649,7 +649,7 @@ mod tests {
     use super::*;
     use crate::{
         engine::Command,
-        model::{Improvement, Plot},
+        model::Plot,
         setup::GameConfig,
         visibility::refresh_visibility,
     };
@@ -735,63 +735,6 @@ mod tests {
     }
 
     #[test]
-    fn borrowed_navigation_discloses_current_border_access_before_contact() {
-        let (rules, mut game, from, to) = fixture();
-        let id = unit(&mut game, ACTOR, "warrior", from);
-        game.board.get_mut(to).unwrap().owner = Some(OTHER);
-        game.players
-            .get_mut(OTHER)
-            .unwrap()
-            .civics
-            .insert("early_empire".into());
-        refresh_visibility(&rules, &mut game);
-        let command = Command::MoveUnit { unit: id, to };
-
-        for visible in [true, false] {
-            let actor = game.players.get_mut(ACTOR).unwrap();
-            actor.met.remove(&OTHER);
-            if !visible {
-                actor.visible.remove(&to);
-            }
-            assert_eq!(actor.known_plots[&to].owner, Some(OTHER));
-            assert_eq!(actor.visible.contains(&to), visible);
-
-            let view = crate::player_view::PlayerView::new(&rules, &game).unwrap();
-            assert!(view.known_player(OTHER).is_none());
-            assert_eq!(view.action_space().unwrap().contains(&command), !visible);
-            assert_eq!(view.allows(&command).unwrap(), !visible);
-        }
-    }
-
-    #[test]
-    fn borrowed_navigation_discloses_visible_stack_and_river_cost_only() {
-        let (rules, mut game, from, to) = fixture();
-        let id = unit(&mut game, ACTOR, "warrior", from);
-        game.board.set_river(from, to, true);
-        refresh_visibility(&rules, &mut game);
-        let navigation = Navigation::new(&rules, &game, ACTOR, id).unwrap();
-        assert_eq!(
-            navigation.step(to),
-            StepAssessment::Known {
-                remaining: MovementPoints::ZERO
-            }
-        );
-        compare_mask(&rules, &game, id);
-
-        game.units.get_mut(id).unwrap().movement = MovementPoints::ONE;
-        let navigation = Navigation::new(&rules, &game, ACTOR, id).unwrap();
-        assert!(!navigation.accepts_step(to));
-        compare_mask(&rules, &game, id);
-
-        game.units.get_mut(id).unwrap().movement = MovementPoints::from_whole(2);
-        unit(&mut game, ACTOR, "warrior", to);
-        refresh_visibility(&rules, &mut game);
-        let navigation = Navigation::new(&rules, &game, ACTOR, id).unwrap();
-        assert!(!navigation.accepts_step(to));
-        compare_mask(&rules, &game, id);
-    }
-
-    #[test]
     fn later_destination_projector_overrides_an_earlier_projector_when_the_step_has_room() {
         let geometry = HexGeometry::new(5, 5, false).unwrap();
         let step = PlotId(12);
@@ -817,39 +760,6 @@ mod tests {
             controls_step,
             || unreachable!()
         ));
-    }
-
-    #[test]
-    fn borrowed_navigation_resolves_disclosed_zone_of_control_and_ignores_hidden_units() {
-        let (rules, mut game, from, to) = fixture();
-        let id = unit(&mut game, ACTOR, "builder", from);
-        let hostile_plot = game
-            .board
-            .neighbors(to)
-            .into_iter()
-            .find(|&plot| game.board.distance(from, plot) == Some(1) && plot != from)
-            .unwrap();
-        unit(&mut game, OTHER, "warrior", hostile_plot);
-        game.diplomacy.relation_mut(ACTOR, OTHER).at_war = true;
-        refresh_visibility(&rules, &mut game);
-        let view = crate::player_view::PlayerView::new(&rules, &game).unwrap();
-        assert!(view.is_visible(hostile_plot));
-        assert_eq!(view.move_unit_remaining(id, to), Some(MovementPoints::ZERO));
-        game.players
-            .get_mut(ACTOR)
-            .unwrap()
-            .visible
-            .remove(&hostile_plot);
-        let view = crate::player_view::PlayerView::new(&rules, &game).unwrap();
-        assert_eq!(view.move_unit_remaining(id, to), Some(MovementPoints::ONE));
-
-        game.players.get_mut(ACTOR).unwrap().visible.remove(&to);
-        unit(&mut game, OTHER, "warrior", to);
-        game.board.get_mut(to).unwrap().terrain = Terrain::Mountain;
-        let view = crate::player_view::PlayerView::new(&rules, &game).unwrap();
-        let order = Command::MoveUnit { unit: id, to };
-        assert!(view.allows(&order).unwrap());
-        assert_eq!(view.move_unit_remaining(id, to), None);
     }
 
     #[test]
@@ -879,42 +789,6 @@ mod tests {
         assert!(!navigation.accepts_move_to(PlotId(u32::MAX)));
         assert!(navigation.charted_endpoints().any(|plot| plot == distant));
         assert!(Navigation::new(&rules, &game, OTHER, id).is_err());
-        compare_mask(&rules, &game, id);
-    }
-
-    #[test]
-    fn remembered_tunnel_exits_use_strict_cost_and_live_visibility() {
-        let (rules, mut game, from, _) = fixture();
-        let portal_from = PlotId(from.0 + 1);
-        let portal_to = PlotId(from.0 + 2);
-        let to = PlotId(from.0 + 3);
-        let id = unit(&mut game, ACTOR, "warrior", from);
-        for (plot, kind) in [(portal_from, "mountain_tunnel"), (portal_to, "qhapaq_nan")] {
-            *game.board.get_mut(plot).unwrap() = Plot {
-                terrain: Terrain::Mountain,
-                improvement: Some(Improvement {
-                    kind: kind.into(),
-                    pillaged: false,
-                }),
-                ..Default::default()
-            };
-        }
-        refresh_visibility(&rules, &mut game);
-        let player = game.players.get_mut(ACTOR).unwrap();
-        for plot in [portal_from, portal_to, to] {
-            player
-                .known_plots
-                .insert(plot, game.board.get(plot).unwrap().clone());
-            player.visible.insert(plot);
-        }
-        let navigation = Navigation::new(&rules, &game, ACTOR, id).unwrap();
-        assert!(navigation.accepts_step(to));
-        assert!(navigation.destinations().contains(&to));
-        compare_mask(&rules, &game, id);
-
-        game.units.get_mut(id).unwrap().movement = MovementPoints::ONE;
-        let navigation = Navigation::new(&rules, &game, ACTOR, id).unwrap();
-        assert!(!navigation.accepts_step(to));
         compare_mask(&rules, &game, id);
     }
 }

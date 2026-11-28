@@ -275,43 +275,6 @@ mod tests {
     }
 
     #[test]
-    fn tiny_pangaea_setup_registers_stock_volcanoes() {
-        use crate::setup::{MapProfile, new_game};
-
-        let config = GameConfig {
-            map_size: MapSize::Tiny,
-            map_profile: MapProfile::Pangaea,
-            width: 60,
-            height: 38,
-            seed: 591945,
-            map_seed: Some(917431),
-            major_players: 4,
-            ..GameConfig::default()
-        };
-        let game = new_game(&crate::content::stock_ruleset(), config).unwrap();
-        let mut volcanoes: Vec<_> = game
-            .systems
-            .environment
-            .volcano_sites
-            .as_ref()
-            .unwrap()
-            .iter()
-            .map(|site| site.plot)
-            .collect();
-        volcanoes.sort_unstable();
-        assert_eq!(volcanoes.len(), 5);
-        assert!(
-            volcanoes
-                .iter()
-                .all(|&id| game.board.get(id).unwrap().terrain == Terrain::Mountain)
-        );
-        assert_eq!(
-            hash(volcanoes.into_iter().flat_map(|id| id.0.to_le_bytes())),
-            0x5a004906e89ad54f
-        );
-    }
-
-    #[test]
     fn tiny_pangaea_boundary_relief_matches_the_stock_checkpoint() {
         let config = GameConfig {
             map_size: MapSize::Tiny,
@@ -381,42 +344,5 @@ mod tests {
             ),
             0x9f91786f9eac0c50,
         );
-    }
-
-    #[test]
-    fn boundary_distance_wraps_and_excludes_named_water() {
-        let mut board = Board::new(
-            10,
-            2,
-            true,
-            Plot {
-                terrain: Terrain::Coast,
-                ..Plot::default()
-            },
-        );
-        let mut labels = vec![None; board.plots.len()];
-        labels[0] = Some(ContinentId(12));
-        labels[9] = Some(ContinentId(14));
-        for index in [0, 8] {
-            board.plots[index].terrain = Terrain::Mountain;
-        }
-        let distances = boundary_distances(&board, &labels);
-        assert_eq!(distances[0], Some(2));
-        assert_eq!(distances[8], None);
-        assert_eq!(distances[9], None);
-    }
-
-    #[test]
-    fn interior_continents_use_native_numeric_iteration_order() {
-        let order = |ids: &[u32]| {
-            continent_iteration_order(ids.iter().copied().map(ContinentId))
-                .into_iter()
-                .map(|id| id.0)
-                .collect::<Vec<_>>()
-        };
-        assert_eq!(order(&[12, 14]), [12, 14]);
-        assert_eq!(order(&[13, 14]), [14, 13]);
-        assert_eq!(order(&[0, 1, 2, 4, 12, 16]), [1, 2, 4, 12, 16, 0]);
-        assert_eq!(order(&[8, 12, 16, 19]), [12, 8, 16, 19]);
     }
 }

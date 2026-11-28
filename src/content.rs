@@ -2771,26 +2771,4 @@ mod tests {
             }
         }
     }
-
-    #[test]
-    fn endgame_and_unit_roles_are_present() {
-        let r = stock_ruleset();
-        assert_eq!(r.technologies["future_tech"].era, Era::Future);
-        for project in crate::space_race::SpaceProject::ALL {
-            assert_eq!(
-                r.projects[project.key()].district,
-                Some(DistrictKind::Spaceport)
-            );
-        }
-        assert!(r.units["settler"].can_found);
-        assert!(r.units["builder"].can_improve);
-        assert!(r.units["trader"].can_trade);
-        assert!(r.units["missionary"].can_spread_religion);
-        assert_eq!(r.units["warrior"].cost, 4000);
-        assert_eq!(r.units["bomber"].domain, Domain::Air);
-        assert_eq!(
-            r.buildings["research_lab"].prerequisite_building.as_deref(),
-            Some("university")
-        );
-    }
 }

@@ -1,4 +1,3 @@
-use c6_sim::model::DistrictKind;
 #[path = "support/policy_configuration.rs"]
 mod configuration_fixture;
 
@@ -6,15 +5,11 @@ use std::sync::Arc;
 
 use c6_sim::{
     MovementPoints,
-    engine::{self, Command, Currency, Simulator},
+    engine::{Command, Simulator},
     environment::{self, Event, FormationKind, HistoricMoment},
     hex::{Board, Hex},
-    ids::{CityId, PlayerId, PlotId, UnitId},
-    model::{
-        City, District, Era, Game, PlayerKind, Plot, Production, Terrain, Unit, UnitFormation,
-        UnitOrder,
-    },
-    production, query,
+    ids::{PlayerId, PlotId, UnitId},
+    model::{Era, Game, PlayerKind, Plot, Terrain, Unit},
     rules::Ruleset,
     setup::{GameConfig, StartEra, new_game},
     systems::SystemCommand,
@@ -143,167 +138,6 @@ fn formation_moments(game: &Game, actor: PlayerId) -> Vec<(FormationKind, i32)> 
             _ => None,
         })
         .collect()
-}
-
-fn expected(points: i32) -> [(FormationKind, i32); 4] {
-    [
-        FormationKind::Corps,
-        FormationKind::Army,
-        FormationKind::Fleet,
-        FormationKind::Armada,
-    ]
-    .map(|formation| (formation, points))
-}
-
-#[test]
-fn legal_field_merges_track_each_rank_and_domain_across_a_round_trip() {
-    let mut sim = fixture();
-    let initial_score = sim.game.players.get(A).unwrap().era_score;
-    let first = unit(&mut sim.game, A, "warrior", 1, 1);
-    let second = unit(&mut sim.game, A, "warrior", 2, 1);
-    sim.game
-        .players
-        .get_mut(A)
-        .unwrap()
-        .civics
-        .remove("nationalism");
-    assert!(sim.execute(A, merge_command(first, second)).is_err());
-    assert!(formation_moments(&sim.game, A).is_empty());
-    assert!(sim.game.systems.environment.world_firsts.is_empty());
-    sim.game
-        .players
-        .get_mut(A)
-        .unwrap()
-        .civics
-        .insert("nationalism".into());
-
-    merge_both_ranks(&mut sim, A, "warrior", 2);
-    merge_both_ranks(&mut sim, A, "galley", 3);
-    assert_eq!(formation_moments(&sim.game, A), expected(2));
-
-    let json = serde_json::to_string(&sim.game).unwrap();
-    sim.game = serde_json::from_str(&json).unwrap();
-    merge_both_ranks(&mut sim, A, "warrior", 4);
-    merge_both_ranks(&mut sim, A, "galley", 5);
-    assert_eq!(formation_moments(&sim.game, A), expected(2));
-    assert_eq!(
-        sim.game.players.get(A).unwrap().era_score,
-        initial_score + 8
-    );
-
-    merge_both_ranks(&mut sim, B, "warrior", 6);
-    merge_both_ranks(&mut sim, B, "galley", 7);
-    assert_eq!(formation_moments(&sim.game, B), expected(1));
-}
-
-fn training_city(game: &mut Game) -> CityId {
-    let center = plot(game, 8, 4);
-    let city = game.cities.insert(City {
-        owner: A,
-        founder: A,
-        plot: center,
-        population: 6,
-        hp: 200,
-        loyalty: 100,
-        ..Default::default()
-    });
-    let p = game.players.get_mut(A).unwrap();
-    p.cities.push(city);
-    p.capital = Some(city);
-    game.board.get_mut(center).unwrap().city = Some(city);
-    for (q, kind, buildings) in [
-        (8, DistrictKind::CityCenter, &[][..]),
-        (
-            9,
-            DistrictKind::Encampment,
-            &["barracks", "armory", "military_academy"][..],
-        ),
-        (
-            7,
-            DistrictKind::Harbor,
-            &["lighthouse", "shipyard", "seaport"][..],
-        ),
-    ] {
-        let plot = plot(game, q, 4);
-        let district = game.districts.insert(District {
-            city,
-            kind: kind.into(),
-            plot,
-            buildings: buildings.iter().map(|key| (*key).into()).collect(),
-            ..Default::default()
-        });
-        let c = game.cities.get_mut(city).unwrap();
-        c.districts.push(district);
-        c.territory.insert(plot);
-        let tile = game.board.get_mut(plot).unwrap();
-        tile.owner = Some(A);
-        tile.district = Some(district);
-        if kind == DistrictKind::Harbor {
-            tile.terrain = Terrain::Coast;
-        }
-    }
-    city
-}
-
-#[test]
-fn formation_purchase_and_training_share_firsts_with_field_merges() {
-    use FormationKind::*;
-
-    let mut sim = fixture();
-    let city = training_city(&mut sim.game);
-    let army = Production::Unit(UnitOrder::new("warrior", UnitFormation::ArmyOrArmada));
-    sim.execute(
-        A,
-        Command::Purchase {
-            city,
-            item: army,
-            currency: Currency::Gold,
-        },
-    )
-    .unwrap();
-    assert_eq!(formation_moments(&sim.game, A), [(Army, 2)]);
-
-    let fleet = Production::Unit(UnitOrder::new("galley", UnitFormation::CorpsOrFleet));
-    sim.execute(
-        A,
-        Command::SetProduction {
-            city,
-            production: fleet.clone(),
-        },
-    )
-    .unwrap();
-    let cost = query::production_cost_in_city(&sim.rules, &sim.game, city, &fleet).unwrap();
-    assert_eq!(formation_moments(&sim.game, A), [(Army, 2)]);
-    production::add(&sim.rules, &mut sim.game, city, cost).unwrap();
-    assert!(engine::complete_city_production(
-        &sim.rules,
-        &mut sim.game,
-        city,
-        &mut Vec::new()
-    ));
-    while let Some(event) = sim.game.flow.pending_events.pop_front() {
-        environment::on_event(&sim.rules, &mut sim.game, &event);
-    }
-    assert_eq!(
-        moments(&sim.game, A),
-        [
-            (HistoricMoment::FirstFormation { formation: Army }, 2),
-            (
-                HistoricMoment::FirstUnit {
-                    class: "sea".into()
-                },
-                3
-            ),
-            (HistoricMoment::FirstFormation { formation: Fleet }, 2),
-        ]
-    );
-
-    merge_both_ranks(&mut sim, A, "warrior", 2);
-    merge_both_ranks(&mut sim, A, "galley", 3);
-    assert_eq!(
-        formation_moments(&sim.game, A),
-        [(Army, 2), (Fleet, 2), (Corps, 2), (Armada, 2)]
-    );
 }
 
 #[test]

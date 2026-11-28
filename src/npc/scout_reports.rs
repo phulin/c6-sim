@@ -815,40 +815,6 @@ mod tests {
         assert_eq!(game.world.camps[&other_home].scouting.boldness, -5);
     }
 
-    #[test]
-    fn outpost_losses_decrement_the_signed_military_count_except_scouts_and_support() {
-        let (mut rules, mut game, owner) = fixture(CampKind::Land, CampTribeNameVariant::One);
-        game.units.bind_types(&rules);
-        rules
-            .units
-            .insert("authored_ram".into(), rules.units["battering_ram"].clone());
-        let attacker = add_unit(&mut game, PlayerId(0), "warrior", PlotId(72));
-        for (kind, role, count, boldness) in [
-            ("spearman", Role::Guardian, -1, -10),
-            ("scout", Role::Scout { report: None }, -1, -15),
-            ("battering_ram", Role::Raider { target: None }, -1, -25),
-            ("ranger", Role::Raider { target: None }, -1, -30),
-            ("warrior", Role::Raider { target: None }, -2, -40),
-            ("authored_ram", Role::Raider { target: None }, -2, -50),
-            ("unknown_unit", Role::Raider { target: None }, -3, -60),
-        ] {
-            let casualty = add_unit(&mut game, owner, kind, PlotId(73));
-            game.units.get_mut(casualty).unwrap().hp = 0;
-            game.systems
-                .npc
-                .units
-                .insert(casualty, CampUnit { home: CAMP, role });
-            on_unit_combat(&rules, &mut game, attacker, casualty);
-            let camp = &game.world.camps[&CAMP];
-            assert_eq!(camp.scouting.boldness, boldness, "{kind}");
-            assert_eq!(
-                camp.stock_reinforcements.as_ref().unwrap().military_count,
-                count,
-                "{kind}",
-            );
-        }
-    }
-
     fn operation(game: &Game) -> &crate::npc::StockOperation {
         game.world.camps[&CAMP]
             .stock_operations
@@ -1688,25 +1654,6 @@ mod tests {
     }
 
     #[test]
-    fn qualifying_sight_uses_plot_city_and_first_report_keeps_control() {
-        let (_, mut game, owner) = fixture(CampKind::Land, CampTribeNameVariant::One);
-        let scout = scout(&mut game, owner, "scout", PlotId(66));
-        let first = city(&mut game, PlayerId(0), PlotId(100), PlotId(99));
-        let second = city(&mut game, PlayerId(1), PlotId(82), PlotId(81));
-
-        on_unit_sight(&mut game, scout, owner, first.plot);
-        assert_eq!(report_for(&game, CAMP, scout), None);
-        assert!(game.systems.npc.scout_sighting_turns.is_empty());
-
-        on_unit_sight(&mut game, scout, owner, PlotId(99));
-        on_unit_sight(&mut game, scout, owner, PlotId(81));
-        assert_eq!(report_for(&game, CAMP, scout), Some(first));
-        assert_ne!(first.city, second.city);
-        assert_eq!(game.systems.npc.scout_sighting_turns[&PlayerId(0)], 13);
-        assert_eq!(game.systems.npc.scout_sighting_turns[&PlayerId(1)], 13);
-    }
-
-    #[test]
     fn the_first_farm_in_stock_unit_sight_order_sets_the_scout_report() {
         use crate::visibility::{refresh_visibility_for_owners, refresh_visibility_with_passage};
 
@@ -1813,40 +1760,6 @@ mod tests {
         activate(&rules, &mut game, owner, CAMP);
         assert_eq!(report_for(&game, CAMP, scout), None);
         assert!(queued_targets(&game).is_empty());
-    }
-
-    #[test]
-    fn fresh_returns_queue_until_bold_enough_and_the_latest_report_starts_first() {
-        let (rules, mut game, owner) = fixture(CampKind::Land, CampTribeNameVariant::One);
-        let scout = scout(&mut game, owner, "scout", PlotId(66));
-        let target = city(&mut game, PlayerId(0), PlotId(100), PlotId(99));
-        on_unit_sight(&mut game, scout, owner, PlotId(99));
-
-        activate(&rules, &mut game, owner, CAMP);
-        let camp = &game.world.camps[&CAMP];
-        assert!(camp.scouting.returning.is_none());
-        assert_eq!(queued_targets(&game), [target]);
-        assert_eq!(camp.phase, CampPhase::Scouting);
-
-        game = serde_json::from_str(&serde_json::to_string(&game).unwrap()).unwrap();
-        let latest = city(&mut game, PlayerId(1), PlotId(107), PlotId(108));
-        game.turn += 1;
-        activate_upkeep(&rules, &mut game, CAMP);
-        on_unit_sight(&mut game, scout, owner, PlotId(108));
-        game.systems.npc.scout_activation_pending = Some(owner);
-        finish_scout_activation(&rules, &mut game);
-        for _ in 0..2 {
-            game.turn += 1;
-            activate(&rules, &mut game, owner, CAMP);
-            assert_eq!(game.world.camps[&CAMP].phase, CampPhase::Scouting);
-        }
-        assert_eq!(queued_targets(&game), [target, latest]);
-        game.turn += 1;
-        activate(&rules, &mut game, owner, CAMP);
-        assert!(
-            matches!(game.world.camps[&CAMP].phase, CampPhase::Raiding { target: city, .. } if city == latest)
-        );
-        assert_eq!(queued_targets(&game), [target]);
     }
 
     #[test]

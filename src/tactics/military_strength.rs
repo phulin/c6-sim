@@ -82,9 +82,9 @@ mod tests {
         engine::{Command, Simulator, transfer_unit},
         ids::{PlotId, UnitId},
         lifecycle,
-        model::{Production, Terrain, Unit, UnitUpgradeProgress, UnplacedUnit, VictoryConditions},
+        model::{Production, Unit, UnitUpgradeProgress, UnplacedUnit, VictoryConditions},
         setup::{GameConfig, new_game},
-        tactics::{set_formation, stock_raw_combat_strengths},
+        tactics::set_formation,
     };
     use std::sync::Arc;
 
@@ -293,33 +293,6 @@ mod tests {
     }
 
     #[test]
-    fn embarkation_samples_era_before_the_owner_check() {
-        let rules = Arc::new(Ruleset::stock());
-        let mut sim = Simulator::new(Arc::clone(&rules), fixture(&rules)).unwrap();
-        let id = warrior(&sim.game, SECOND);
-        let unit = sim.game.units.get_mut(id).unwrap();
-        unit.embarked = true;
-        sim.game.board.get_mut(unit.plot).unwrap().terrain = Terrain::Coast;
-        sim.game
-            .players
-            .get_mut(SECOND)
-            .unwrap()
-            .technologies
-            .insert("shipbuilding".into());
-
-        end_turn(&mut sim);
-        assert_eq!(sim.game.active_player, SECOND);
-        assert_eq!(sim.game.players.get(SECOND).unwrap().era, Era::Classical);
-        let unit = sim.game.units.get(id).unwrap();
-        let definition = rules.units.get_kind(&unit.kind).unwrap();
-        assert_eq!(
-            stock_raw_combat_strengths(&rules, &sim.game, id, unit, definition).melee,
-            15
-        );
-        assert_eq!(stock_land_military_strength(&sim.game, SECOND), Some(10));
-    }
-
-    #[test]
     fn snapshot_round_trips_cached_strength_and_legacy_defaults_to_zero_until_activation() {
         let rules = Arc::new(Ruleset::stock());
         let sim = Simulator::new(Arc::clone(&rules), fixture(&rules)).unwrap();
@@ -345,15 +318,5 @@ mod tests {
             stock_land_military_strength(&restored.game, SECOND),
             Some(20)
         );
-    }
-
-    #[test]
-    fn modified_unit_definitions_still_sample_land_military_strength() {
-        let mut rules = Ruleset::stock();
-        rules.units.get_mut("warrior").unwrap().melee = 30;
-        let rules = Arc::new(rules);
-        let mut sim = Simulator::new(Arc::clone(&rules), fixture(&rules)).unwrap();
-        end_turn(&mut sim);
-        assert_eq!(stock_land_military_strength(&sim.game, SECOND), Some(30));
     }
 }

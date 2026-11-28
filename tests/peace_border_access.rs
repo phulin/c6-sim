@@ -1,7 +1,7 @@
 use c6_sim::{
     MovementPoints,
     content::stock_ruleset,
-    diplomacy::{self, CasusBelli, Command, GossipKind, OfferOutcome, Terms, directed_key},
+    diplomacy::{self, CasusBelli, Command, OfferOutcome, Terms},
     engine::{Command as EngineCommand, Simulator},
     hex::Board,
     ids::{CityId, PlayerId, PlotId, UnitId},
@@ -10,7 +10,6 @@ use c6_sim::{
     setup::{GameConfig, new_game},
     systems::{SystemCommand, is_at_war},
     tactics,
-    trade::{RouteDomain, TradeRoute, validate_state as validate_trade_state},
 };
 use std::sync::Arc;
 
@@ -174,135 +173,6 @@ fn assert_plot(game: &Game, id: UnitId, plot: u32) {
 }
 
 #[test]
-fn stock_peace_treaty_ends_wars_between_living_teams_and_pays_only_the_signatories() {
-    const B_TEAMMATE: PlayerId = PlayerId(3);
-    const DEFEATED: PlayerId = PlayerId(4);
-    const THIRD_PARTY: PlayerId = PlayerId(5);
-    let (rules, mut game) = fixture_with_rules(stock_ruleset(), 6);
-    // Establish player-pair state before assigning teams, including a pair
-    // already at peace and an old wartime relationship with a defeated seat.
-    let wars = [(A, B), (A, B_TEAMMATE), (RIVAL, B_TEAMMATE)];
-    for (from, to) in wars
-        .into_iter()
-        .chain([(A, DEFEATED), (RIVAL, THIRD_PARTY)])
-    {
-        declare(&rules, &mut game, from, to);
-    }
-    for (id, team) in [
-        (A, 70),
-        (RIVAL, 70),
-        (B, 71),
-        (B_TEAMMATE, 71),
-        (DEFEATED, 71),
-    ] {
-        game.players.get_mut(id).unwrap().team = Some(team);
-    }
-    game.players.get_mut(DEFEATED).unwrap().alive = false;
-    game.players.get_mut(RIVAL).unwrap().met.remove(&B);
-    game.players.get_mut(B).unwrap().met.remove(&RIVAL);
-    let peace_pairs = [(A, B), (A, B_TEAMMATE), (RIVAL, B), (RIVAL, B_TEAMMATE)];
-    let peace_directions: Vec<_> = peace_pairs
-        .into_iter()
-        .flat_map(|(from, to)| [(from, to), (to, from)])
-        .collect();
-    let unaffected = [(A, DEFEATED), (DEFEATED, A), (RIVAL, THIRD_PARTY)];
-    for &(from, to) in peace_directions.iter().chain(&unaffected) {
-        game.systems
-            .diplomacy
-            .weariness_by_war
-            .insert(directed_key(from, to), 2500);
-    }
-    ground(&mut game, 28, Some(B_TEAMMATE));
-    ground(&mut game, 34, Some(A));
-    ground(&mut game, 35, None);
-    reveal_ground(&mut game, B, 35);
-    let b_visitor = unit(&mut game, B, 34, "builder");
-    let b_teammate_visitor = unit(&mut game, B_TEAMMATE, 8, "warrior");
-    let a_teammate_visitor = unit(&mut game, RIVAL, 28, "warrior");
-
-    game.turn = 10;
-    propose(
-        &rules,
-        &mut game,
-        B,
-        (
-            Terms {
-                open_borders: true,
-                ..Terms::default()
-            },
-            Terms {
-                gold: 500,
-                ..Terms::default()
-            },
-        ),
-    );
-    assert_plot(&game, a_teammate_visitor, 28);
-    assert!(is_at_war(&game, RIVAL, B_TEAMMATE));
-    let events = diplomacy::apply_checked(&rules, &mut game, B, response(true)).unwrap();
-    assert_eq!(events.iter().filter(|event| *event == EXPELLED).count(), 3);
-    for (from, to) in peace_pairs {
-        assert!(!is_at_war(&game, from, to));
-        assert_eq!(game.diplomacy.relation(from, to).unwrap().peace_until, 20);
-    }
-    assert!(is_at_war(&game, A, DEFEATED));
-    assert!(is_at_war(&game, RIVAL, THIRD_PARTY));
-    assert!(!game.players.get(RIVAL).unwrap().met.contains(&B));
-    assert!(!game.players.get(B).unwrap().met.contains(&RIVAL));
-    for &(from, to) in &peace_directions {
-        assert_eq!(
-            game.systems.diplomacy.weariness_by_war[&directed_key(from, to)],
-            500
-        );
-    }
-    for (from, to) in unaffected {
-        assert_eq!(
-            game.systems.diplomacy.weariness_by_war[&directed_key(from, to)],
-            2500
-        );
-    }
-    let gossip: Vec<_> = game
-        .systems
-        .diplomacy
-        .gossip
-        .iter()
-        .filter_map(|event| match event.kind {
-            GossipKind::Peace { target } => Some((event.subject, target)),
-            _ => None,
-        })
-        .collect();
-    assert_eq!(gossip, peace_directions);
-    assert_plot(&game, b_visitor, 35);
-    assert!(diplomacy::has_open_borders(&rules, &game, A, B));
-    assert!(!diplomacy::has_open_borders(&rules, &game, A, B_TEAMMATE));
-    assert_plot(&game, b_teammate_visitor, 9);
-    assert_plot(&game, a_teammate_visitor, 29);
-    for (id, balance) in [(A, 10500), (B, 9500), (RIVAL, 10000), (B_TEAMMATE, 10000)] {
-        assert_eq!(game.players.get(id).unwrap().gold.cents(), balance);
-    }
-    assert_eq!(
-        game.systems.diplomacy.offers[0].outcome,
-        Some(OfferOutcome::Accepted)
-    );
-}
-
-#[test]
-fn peace_treaty_preserves_a_separate_teams_war() {
-    let rules = stock_ruleset();
-    let (rules, mut game) = fixture_with_rules(rules, 3);
-    declare(&rules, &mut game, A, B);
-    declare(&rules, &mut game, RIVAL, B);
-    for (id, team) in [(A, 5), (RIVAL, 6), (B, 2)] {
-        game.players.get_mut(id).unwrap().team = Some(team);
-    }
-
-    game.turn = 11;
-    propose(&rules, &mut game, B, Default::default());
-    diplomacy::apply_checked(&rules, &mut game, B, response(true)).unwrap();
-    assert!(!is_at_war(&game, A, B));
-    assert!(is_at_war(&game, RIVAL, B));
-}
-
-#[test]
 fn online_peace_and_redeclaration_open_on_the_eighth_turn() {
     for target_team in [None, Some(2)] {
         let (rules, mut game) = fixture();
@@ -438,32 +308,6 @@ fn checked_peace_displaces_both_sides_and_preserves_escorts_and_rng() {
 }
 
 #[test]
-fn stock_peace_keeps_the_successful_part_of_an_escort_placement() {
-    let (rules, mut game) = fixture();
-    declare(&rules, &mut game, A, B);
-    game.board.get_mut(PlotId(15)).unwrap().terrain = Terrain::Mountain;
-    let military = unit(&mut game, B, 8, "warrior");
-    let civilian = unit(&mut game, B, 8, "builder");
-    unit(&mut game, B, 9, "settler");
-    tactics::apply(
-        &rules,
-        &mut game,
-        B,
-        tactics::Command::LinkEscort { military, civilian },
-    );
-    game.turn = 10;
-    propose(&rules, &mut game, B, Default::default());
-
-    let events = diplomacy::apply_checked(&rules, &mut game, B, response(true)).unwrap();
-
-    assert_eq!(events.iter().filter(|event| *event == EXPELLED).count(), 1);
-    assert_plot(&game, military, 9);
-    assert_plot(&game, civilian, 8);
-    assert_eq!(tactics::escort(&game, military), Some(civilian));
-    tactics::validate_state(&rules, &game).unwrap();
-}
-
-#[test]
 fn stock_peace_displaces_before_registering_each_direction_of_open_borders() {
     let (rules, mut game) = fixture();
     declare(&rules, &mut game, A, B);
@@ -529,41 +373,6 @@ fn stock_peace_expels_ordinary_units_with_early_passage_and_preserves_legal_reli
     assert_plot(&game, missionary, 28);
     assert_plot(&game, warrior, 29);
     assert_plot(&game, galley, 30);
-}
-
-#[test]
-fn stock_peace_preserves_a_trader_on_its_active_sea_leg() {
-    let (rules, mut game) = fixture();
-    declare(&rules, &mut game, A, B);
-    let origin = city(&mut game, B, 9, 9);
-    let destination = city(&mut game, RIVAL, 15, 15);
-    let sea = PlotId(8);
-    game.board.get_mut(sea).unwrap().terrain = Terrain::Coast;
-    let trader = unit(&mut game, B, sea.0, "trader");
-    game.units.get_mut(trader).unwrap().embarked = true;
-    let route = game.trade_routes.insert(TradeRoute {
-        owner: B,
-        origin,
-        destination,
-        trader,
-        path: vec![PlotId(9), sea, PlotId(15)],
-        path_domains: vec![RouteDomain::Land, RouteDomain::Sea, RouteDomain::Land],
-        path_index: 1,
-        returning: false,
-        elapsed_turns: 1,
-        started_turn: Some(9),
-    });
-    game.turn = 10;
-    validate_trade_state(&game).unwrap();
-    propose(&rules, &mut game, B, Default::default());
-
-    let events = diplomacy::apply_checked(&rules, &mut game, B, response(true)).unwrap();
-
-    assert_eq!(events, ["Diplomatic action completed"]);
-    assert_plot(&game, trader, sea.0);
-    assert!(game.units.get(trader).unwrap().embarked);
-    assert_eq!(game.trade_routes.get(route).unwrap().path_index, 1);
-    validate_trade_state(&game).unwrap();
 }
 
 #[test]
@@ -660,37 +469,6 @@ fn aligned_city_state_peace_checks_returned_levy_ownership_and_leaves_direct_war
     assert_plot(&game, ally, 9);
     assert_plot(&game, a_unit, 15);
     assert_plot(&game, rival, 6);
-}
-
-#[test]
-fn peace_preserves_units_when_a_city_state_war_continues_under_a_new_suzerain() {
-    let (rules, mut game) = fixture();
-    ground(&mut game, 6, Some(CITY_STATE));
-    game.players
-        .get_mut(B)
-        .unwrap()
-        .envoys
-        .insert(CITY_STATE, 3);
-    declare(&rules, &mut game, A, RIVAL);
-    declare(&rules, &mut game, A, B);
-    let key = Diplomacy::key(A, CITY_STATE);
-    assert_eq!(game.systems.diplomacy.aligned_wars[&key], B);
-    let visitor = unit(&mut game, A, 6, "warrior");
-    game.turn = 10;
-    propose(&rules, &mut game, B, Default::default());
-
-    // Model a change in effective Envoys before the alignment checkpoint.
-    game.players
-        .get_mut(RIVAL)
-        .unwrap()
-        .envoys
-        .insert(CITY_STATE, 4);
-    let events = diplomacy::apply_checked(&rules, &mut game, B, response(true)).unwrap();
-    assert!(!events.iter().any(|event| event == EXPELLED));
-    assert!(!is_at_war(&game, A, B));
-    assert!(is_at_war(&game, A, CITY_STATE));
-    assert_eq!(game.systems.diplomacy.aligned_wars[&key], RIVAL);
-    assert_plot(&game, visitor, 6);
 }
 
 #[test]

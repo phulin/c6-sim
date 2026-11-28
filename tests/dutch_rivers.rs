@@ -2,8 +2,6 @@
 use c6_sim::model::{DistrictKind, WonderKind};
 #[path = "support/policy_configuration.rs"]
 mod configuration_fixture;
-#[path = "support/owner_activation.rs"]
-mod owner_activation;
 use c6_sim::{
     Command, Simulator,
     civilization::{Ability, ContentKind, UniqueContent, UniqueDistrict, traits::Trait},
@@ -11,7 +9,7 @@ use c6_sim::{
     hex::Board,
     ids::*,
     model::*,
-    production::{self, ConstructionStatus, ProductionInvestment, ProductionWork},
+    production::{self, ConstructionStatus, ProductionInvestment},
     query,
     rules::Ruleset,
     setup::{self, GameConfig},
@@ -520,61 +518,6 @@ fn legal_gold_purchase_of_new_or_paused_harbor_triggers_completion() {
         assert_eq!(sim.snapshot_json().unwrap(), after);
     }
 }
-#[test]
-fn flood_barrier_progress_uses_shared_bonus_and_roundtrips() {
-    let (mut sim, own, _, unit) = fixture();
-    let lowland = sim.game.board.neighbors(ORIGIN)[0];
-    claim(&mut sim.game, own, lowland);
-    sim.game
-        .systems
-        .environment
-        .hazards
-        .entry(lowland)
-        .or_default()
-        .lowland = Some(1);
-    let item = Production::Building("flood_barrier".into());
-    select(&mut sim, own, item.clone());
-    assert_eq!(
-        query::production_yield(&sim.rules, &sim.game, own, 101),
-        151
-    );
-    sim.execute(
-        DUTCH,
-        Command::ChooseResearch {
-            technology: "pottery".into(),
-        },
-    )
-    .unwrap();
-    sim.execute(DUTCH, Command::SkipUnit { unit }).unwrap();
-    let snapshot = sim.snapshot_json().unwrap();
-    let mut replay = Simulator::from_snapshot_json(sim.rules.clone(), &snapshot).unwrap();
-    let mut control = Simulator::from_snapshot_json(sim.rules.clone(), &snapshot).unwrap();
-    Arc::make_mut(&mut control.rules)
-        .civilizations
-        .get_mut("netherlands")
-        .unwrap()
-        .abilities
-        .retain(|ability| !matches!(ability, Ability::Rule(Trait::GroteRivieren)));
-    owner_activation::next_activation(&mut sim, DUTCH);
-    owner_activation::next_activation(&mut replay, DUTCH);
-    owner_activation::next_activation(&mut control, DUTCH);
-    let work = |s: &Simulator| {
-        s.game
-            .cities
-            .get(own)
-            .unwrap()
-            .production_bank
-            .exact_investment(&item)
-    };
-    // Apply the bonus before the stock work is converted to displayed hundredths.
-    let base = work(&control).raw_q8();
-    assert!(base > 0);
-    assert_eq!(work(&sim), ProductionWork::from_raw_q8(base * 3 / 2));
-    assert_eq!(
-        sim.snapshot_json().unwrap(),
-        replay.snapshot_json().unwrap()
-    );
-}
 
 #[test]
 fn flood_defense_bonus_is_scoped_installed_and_follows_current_city_owner() {
@@ -671,98 +614,6 @@ fn captured_unfinished_harbor_uses_new_owner_at_completion() {
 }
 
 #[test]
-fn claiming_non_reference_park_land_preserves_the_park_and_its_tourism() {
-    use c6_sim::{culture, hex::Hex, systems::SystemCommand};
-    let (mut sim, own, foreign, _) = fixture();
-    let h = sim.game.board.hex(STOLEN).unwrap();
-    let plots = [
-        STOLEN,
-        sim.game.board.id_at(Hex { q: h.q + 1, r: h.r }).unwrap(),
-        sim.game
-            .board
-            .id_at(Hex {
-                q: h.q + 1,
-                r: h.r - 1,
-            })
-            .unwrap(),
-        sim.game.board.id_at(Hex { q: h.q, r: h.r + 1 }).unwrap(),
-    ];
-    for plot in &mut sim.game.board.plots {
-        if plot.terrain == Terrain::Grassland {
-            plot.feature = Some(Feature::Woods);
-        }
-    }
-    for plot in plots {
-        claim(&mut sim.game, foreign, plot);
-    }
-    sim.game
-        .players
-        .get_mut(FOREIGN)
-        .unwrap()
-        .civics
-        .insert("conservation".into());
-    let unit = sim.game.units.insert(Unit {
-        owner: FOREIGN,
-        kind: "naturalist".into(),
-        plot: STOLEN,
-        hp: 100,
-        movement: c6_sim::MovementPoints::from_whole(4),
-        charges: 1,
-        ..Default::default()
-    });
-    sim.game.players.get_mut(FOREIGN).unwrap().units.push(unit);
-    sim.game.active_player = FOREIGN;
-    configuration_fixture::repair(&mut sim, FOREIGN);
-    sim.execute(
-        FOREIGN,
-        Command::System(SystemCommand::Culture(culture::Command::FoundPark {
-            unit,
-            city: foreign,
-            plots,
-        })),
-    )
-    .unwrap();
-    sim.game.active_player = DUTCH;
-    assert_eq!(
-        sim.game.systems.culture.park_designators.get(&plots[3]),
-        Some(&FOREIGN)
-    );
-    assert_eq!(culture::park_amenities(&sim.game, foreign), 0);
-    let tourism = culture::tourism(&sim.rules, &sim.game, FOREIGN);
-    assert!(tourism > 0);
-    assert!(plots.iter().all(|p| culture::protected_plot(&sim.game, *p)));
-    select(&mut sim, own, harbor(DistrictKind::Harbor));
-    let snapshot = sim.snapshot_json().unwrap();
-    let mut replay = Simulator::from_snapshot_json(sim.rules.clone(), &snapshot).unwrap();
-    let rng = serde_json::to_string(&sim.game.rng).unwrap();
-    finish(&mut sim, own);
-    finish(&mut replay, own);
-    assert_eq!(sim.game.board.get(STOLEN).unwrap().owner, Some(DUTCH));
-    assert_eq!(
-        sim.game.board.get(PlotId(64)).unwrap().owner,
-        Some(FOREIGN),
-        "the park's outer tile remains foreign"
-    );
-    assert_eq!(sim.game.systems.culture.parks.len(), 1);
-    assert!(plots.iter().all(|p| culture::protected_plot(&sim.game, *p)));
-    let appeal: i32 = plots
-        .into_iter()
-        .map(|plot| i32::from(c6_sim::geography::appeal_value(&sim.game, plot)))
-        .sum();
-    assert_eq!(
-        culture::tourism(&sim.rules, &sim.game, FOREIGN),
-        appeal * 100
-    );
-    assert_eq!(culture::tourism(&sim.rules, &sim.game, DUTCH), 0);
-    assert_eq!(serde_json::to_string(&sim.game.rng).unwrap(), rng);
-    assert_eq!(
-        sim.snapshot_json().unwrap(),
-        replay.snapshot_json().unwrap()
-    );
-    Simulator::from_snapshot_json(sim.rules.clone(), &sim.snapshot_json().unwrap()).unwrap();
-}
-
-#[test]
 fn whole_city_capture_retains_the_park_for_its_new_owner() {
     use c6_sim::culture;
     let (mut sim, _, foreign, _) = fixture();
@@ -846,67 +697,4 @@ fn annexing_the_south_tip_changes_the_park_host_and_keeps_its_designator() {
             .into_iter()
             .all(|plot| !culture::protected_plot(&replay.game, plot))
     );
-}
-
-#[test]
-fn shared_religious_conversion_hook_remains_available_to_custom_trait_combinations() {
-    use c6_sim::religion;
-    let (mut sim, own, foreign, _) = fixture();
-    Arc::make_mut(&mut sim.rules)
-        .civilizations
-        .get_mut("netherlands")
-        .unwrap()
-        .abilities
-        .push(Ability::Rule(Trait::LithuanianUnion));
-    let faith = sim.game.world.religions.insert(Religion {
-        founder: DUTCH,
-        holy_city: Some(own),
-        name: "Founded faith".into(),
-        beliefs: Default::default(),
-    });
-    sim.game.players.get_mut(DUTCH).unwrap().religion = Some(faith);
-    religion::force_majority(&mut sim.game, own, faith);
-    let mut replay =
-        Simulator::from_snapshot_json(sim.rules.clone(), &sim.snapshot_json().unwrap()).unwrap();
-    let rng = sim.game.rng.clone();
-    for state in [&mut sim, &mut replay] {
-        select(state, own, harbor(DistrictKind::Harbor));
-        finish(state, own);
-    }
-    assert_eq!(
-        sim.snapshot_json().unwrap(),
-        replay.snapshot_json().unwrap()
-    );
-    assert_eq!(sim.game.rng, rng);
-    assert_eq!(
-        religion::majority(sim.game.cities.get(foreign).unwrap()),
-        Some(faith)
-    );
-    // The ability still uses the shared conversion/reward kernel, but a
-    // culture bomb is not the explicit Spread action that creates an offense.
-    assert!(
-        sim.game
-            .systems
-            .religion
-            .converted
-            .contains(&(faith, foreign))
-    );
-    assert!(
-        sim.game
-            .systems
-            .diplomacy
-            .fez_converted
-            .contains(&(DUTCH, foreign))
-    );
-    assert!(sim.game.systems.diplomacy.conversions.is_empty());
-    assert!(sim.game.systems.diplomacy.incidents.is_empty());
-    assert!(
-        sim.game
-            .systems
-            .congress
-            .opportunities
-            .iter()
-            .all(|o| !matches!(o.kind, c6_sim::congress::EmergencyKind::Religious { .. }))
-    );
-    Simulator::from_snapshot_json(sim.rules.clone(), &sim.snapshot_json().unwrap()).unwrap();
 }

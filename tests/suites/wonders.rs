@@ -5,8 +5,6 @@ mod configuration_fixture;
 mod golden_gate_placement;
 #[path = "../golden_gate_routes.rs"]
 mod golden_gate_routes;
-#[path = "../support/owner_activation.rs"]
-mod owner_activation;
 #[path = "../wonder_modifiers.rs"]
 mod wonder_modifiers;
 #[path = "../wonder_sites.rs"]

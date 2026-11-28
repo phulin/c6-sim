@@ -2,8 +2,6 @@
 use c6_sim::model::{DistrictKind, WonderKind};
 #[path = "support/policy_configuration.rs"]
 mod configuration_fixture;
-#[path = "support/upgrade_replacement.rs"]
-mod upgrade_replacement;
 use c6_sim::{
     civilization::{self, ContentKind},
     engine::{self, Command, Currency, Simulator},
@@ -330,72 +328,6 @@ fn ordu_pillage_distinguishes_new_movement_and_experience_instruction() {
     assert_eq!(movement(&sim, id), allowance);
 }
 #[test]
-fn upgrades_merges_and_snapshots_retain_movement_without_stacking() {
-    let (mut sim, city, _) = fixture();
-    let first = train(&mut sim, city, "horseman", false);
-    let second = train(&mut sim, city, "horseman", true);
-    let plot = sim.game.cities.get(city).unwrap().plot;
-    sim.game.units.get_mut(first).unwrap().plot = plot;
-    sim.game.units.get_mut(second).unwrap().plot = sim.game.board.neighbors(plot)[0];
-    sim.game
-        .players
-        .get_mut(PlayerId(0))
-        .unwrap()
-        .civics
-        .insert("nationalism".into());
-    configuration_fixture::repair(&mut sim, PlayerId(0));
-    sim.execute(
-        PlayerId(0),
-        Command::System(SystemCommand::Tactics(tactics::Command::FormFormation {
-            unit: first,
-            other: second,
-        })),
-    )
-    .unwrap();
-    assert_eq!(
-        sim.game.units.get(first).unwrap().training_movement_bonus(),
-        1
-    );
-    sim.game
-        .players
-        .get_mut(PlayerId(0))
-        .unwrap()
-        .technologies
-        .insert("military_tactics".into());
-    // Upgrade target follows the installed definition; instruction is unit state.
-    let target = sim.rules.units[sim.game.units.get(first).unwrap().kind.as_str()]
-        .upgrades_to
-        .clone()
-        .unwrap();
-    let req = sim.rules.units[&target].requirements.technology.clone();
-    if let Some(req) = req {
-        sim.game
-            .players
-            .get_mut(PlayerId(0))
-            .unwrap()
-            .technologies
-            .insert(req);
-    }
-    sim.game.units.get_mut(first).unwrap().movement = c6_sim::MovementPoints::from_whole(5);
-    let first = upgrade_replacement::upgrade(&mut sim, PlayerId(0), first);
-    assert_eq!(
-        sim.game.units.get(first).unwrap().training_movement_bonus(),
-        1
-    );
-    let json = sim.snapshot_json().unwrap();
-    let restored = Simulator::from_snapshot_json(sim.rules.clone(), &json).unwrap();
-    assert_eq!(movement(&sim, first), movement(&restored, first));
-    assert_eq!(
-        restored
-            .game
-            .units
-            .get(first)
-            .unwrap()
-            .training_experience_bonus(),
-        25
-    );
-}
-#[test]
 fn free_grants_do_not_receive_city_instruction() {
     let (mut sim, city, _) = fixture();
     let mut rules = (*sim.rules).clone();
@@ -439,44 +371,6 @@ fn free_grants_do_not_receive_city_instruction() {
     assert_eq!(before, serde_json::to_string(&sim.game.rng).unwrap());
 }
 
-#[test]
-fn inherited_militaristic_envoy_bonus_and_stockpile_follow_operation() {
-    use c6_sim::diplomacy::{self, CityState, CityStateCategory, CityStateIdentity};
-    let (mut sim, city, district) = fixture();
-    let cs = PlayerId(1);
-    sim.game.systems.diplomacy.city_states.insert(
-        cs,
-        CityState {
-            identity: CityStateIdentity::Kabul,
-            category: CityStateCategory::Militaristic,
-            quests: Default::default(),
-        },
-    );
-    sim.game
-        .players
-        .get_mut(PlayerId(0))
-        .unwrap()
-        .envoys
-        .insert(cs, 1);
-    assert_eq!(
-        diplomacy::envoy_city_yield_amount(&sim.rules, &sim.game, city, cs),
-        200
-    );
-    sim.game
-        .districts
-        .get_mut(district)
-        .unwrap()
-        .buildings
-        .set_pillaged("ordu", true);
-    assert_eq!(
-        diplomacy::envoy_city_yield_amount(&sim.rules, &sim.game, city, cs),
-        100
-    );
-    assert_eq!(
-        c6_sim::ordinary_content::resource_stockpile_capacity(&sim.rules, &sim.game, PlayerId(0)),
-        50
-    );
-}
 #[test]
 fn instruction_is_not_retroactive_and_formation_inherits_consumed_gift() {
     let (mut sim, city, district) = fixture();

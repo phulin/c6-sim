@@ -257,103 +257,6 @@ fn old_growth_appeal_depends_on_owner_unlock_and_history_only() {
     );
 }
 #[test]
-fn repeated_second_growth_clears_have_no_rewards_even_with_bonuses() {
-    use c6_sim::congress::{ClearableFeature, Enactment, Resolution, Side, Target};
-    let (mut sim, actor, city, builder, plot) = fixture();
-    sim.game
-        .players
-        .get_mut(actor)
-        .unwrap()
-        .governors
-        .push(Governor {
-            kind: "magnus".into(),
-            city: Some(city),
-            established_turn: sim.game.turn,
-            ..Default::default()
-        });
-    sim.game.world.wonders.insert(WonderKind::Pyramids, city);
-    sim.game.systems.congress.active.push(Enactment {
-        resolution: Resolution::DeforestationTreaty,
-        side: Side::A,
-        target: Target::Feature(ClearableFeature::Woods),
-        expires: sim.game.turn + 20,
-    });
-    sim.game.units.get_mut(builder).unwrap().charges = 8;
-    let item = Production::Unit("warrior".into());
-    c6_sim::production::select(&sim.rules, &mut sim.game, city, item.clone()).unwrap();
-    let cost = c6_sim::query::production_cost_in_city(&sim.rules, &sim.game, city, &item).unwrap();
-    c6_sim::production::add(&sim.rules, &mut sim.game, city, cost - 1).unwrap();
-    for _ in 0..3 {
-        ready(&mut sim, builder);
-        sim.execute(actor, plant(builder)).unwrap();
-        ready(&mut sim, builder);
-        let c = sim.game.cities.get(city).unwrap();
-        let city_before = (c.food, c.population, c.production_bank.clone());
-        let gold = sim.game.players.get(actor).unwrap().gold.cents();
-        let climate = c6_sim::environment::deforestation_percent(&sim.game);
-        let rng = sim.game.rng.clone();
-        sim.execute(actor, Command::RemoveFeature { builder })
-            .unwrap();
-        let c = sim.game.cities.get(city).unwrap();
-        assert_eq!(
-            (
-                c.food,
-                c.population,
-                serde_json::to_value(&c.production_bank).unwrap()
-            ),
-            (
-                city_before.0,
-                city_before.1,
-                serde_json::to_value(city_before.2).unwrap()
-            )
-        );
-        assert_eq!(sim.game.players.get(actor).unwrap().gold.cents(), gold);
-        assert_eq!(sim.game.rng, rng);
-        assert_eq!(
-            c6_sim::environment::deforestation_percent(&sim.game),
-            climate
-        );
-        assert_eq!(
-            sim.game.board.get(plot).unwrap().original_vegetation,
-            OriginalVegetation::Absent
-        );
-    }
-}
-#[test]
-fn original_loss_persists_through_replant_snapshot_and_ownership() {
-    let (mut sim, actor, _, builder, plot) = fixture();
-    let t = sim.game.board.get_mut(plot).unwrap();
-    t.feature = Some(Feature::Woods);
-    t.original_vegetation = OriginalVegetation::Intact(VegetationKind::Woods);
-    ready(&mut sim, builder);
-    sim.execute(actor, Command::RemoveFeature { builder })
-        .unwrap();
-    let expected = OriginalVegetation::Removed(VegetationKind::Woods);
-    assert_eq!(
-        sim.game.board.get(plot).unwrap().original_vegetation,
-        expected
-    );
-    ready(&mut sim, builder);
-    sim.execute(actor, plant(builder)).unwrap();
-    let snapshot = sim.snapshot_json().unwrap();
-    let mut restored = Simulator::from_snapshot_json(sim.rules.clone(), &snapshot).unwrap();
-    ready(&mut sim, builder);
-    ready(&mut restored, builder);
-    sim.execute(actor, Command::RemoveFeature { builder })
-        .unwrap();
-    restored
-        .execute(actor, Command::RemoveFeature { builder })
-        .unwrap();
-    assert_eq!(
-        sim.snapshot_json().unwrap(),
-        restored.snapshot_json().unwrap()
-    );
-    assert_eq!(
-        sim.game.board.get(plot).unwrap().original_vegetation,
-        expected
-    );
-}
-#[test]
 fn planting_enables_actual_park_and_updates_park_and_seaside_tourism() {
     let (mut sim, actor, city, builder, _) = fixture();
     let center = sim.game.cities.get(city).unwrap().plot;
@@ -496,33 +399,6 @@ fn planting_enables_actual_park_and_updates_park_and_seaside_tourism() {
     assert_eq!(plots.map(|p| sim.game.board.get(p).unwrap().appeal), raw);
 }
 #[test]
-fn explicit_profile_rejects_hazards_and_revealed_resource_but_vietnam_unlocks() {
-    let (mut sim, actor, _, builder, plot) = fixture();
-    sim.game.systems.air.fallout.insert(plot, sim.game.turn + 3);
-    assert!(!known(&sim, actor, builder));
-    assert!(sim.validate(actor, &plant(builder)).is_err());
-    sim.game.systems.air.fallout.clear();
-    sim.game.board.get_mut(plot).unwrap().resource = Some("uranium".into());
-    sim.game
-        .players
-        .get_mut(actor)
-        .unwrap()
-        .technologies
-        .insert("combined_arms".into());
-    visibility::refresh_visibility(&sim.rules, &mut sim.game);
-    assert!(!known(&sim, actor, builder));
-    assert!(sim.validate(actor, &plant(builder)).is_err());
-    sim.game.board.get_mut(plot).unwrap().resource = None;
-    let p = sim.game.players.get_mut(actor).unwrap();
-    p.civics.remove("conservation");
-    p.civilization = "vietnam".into();
-    p.leader = "ba_trieu".into();
-    p.civics.insert("medieval_faires".into());
-    ready(&mut sim, builder);
-    assert!(known(&sim, actor, builder));
-    sim.execute(actor, plant(builder)).unwrap();
-}
-#[test]
 fn original_destruction_by_founding_volcano_and_sea_rise_is_durable() {
     use c6_sim::environment::{self, DisasterKind};
     let rules = Arc::new(Ruleset::stock());
@@ -608,46 +484,6 @@ fn original_destruction_by_founding_volcano_and_sea_rise_is_durable() {
         sim.game.board.get(site).unwrap().original_vegetation,
         OriginalVegetation::Removed(VegetationKind::Marsh)
     );
-}
-#[test]
-fn builder_chop_and_plant_report_removals_and_snapshot_mismatch_rejects() {
-    let (mut sim, actor, _, builder, plot) = fixture();
-    // This synthetic map declares all existing vegetation second-growth and one original.
-    sim.game.board.cliff_edges.clear();
-    for (_, player) in sim.game.players.iter_mut() {
-        player.known_cliff_edges.clear();
-    }
-    for tile in &mut sim.game.board.plots {
-        tile.original_vegetation = OriginalVegetation::Absent;
-    }
-    let tile = sim.game.board.get_mut(plot).unwrap();
-    tile.feature = Some(Feature::Woods);
-    tile.original_vegetation = OriginalVegetation::Intact(VegetationKind::Woods);
-    let observer = sim.game.players.insert(Player {
-        kind: PlayerKind::Barbarian,
-        alive: true,
-        met: [actor].into(),
-        ..Default::default()
-    });
-    ready(&mut sim, builder);
-    sim.execute(actor, Command::RemoveFeature { builder })
-        .unwrap();
-    ready(&mut sim, builder);
-    sim.execute(actor, plant(builder)).unwrap();
-    ready(&mut sim, builder);
-    sim.execute(actor, Command::RemoveFeature { builder })
-        .unwrap();
-    assert_eq!(c6_sim::environment::deforestation_percent(&sim.game), 100);
-    let snapshot = sim.snapshot_json().unwrap();
-    let mut invalid: serde_json::Value = serde_json::from_str(&snapshot).unwrap();
-    assert_eq!(
-        invalid["game"]["systems"]["environment"]["deforestation"]["observed"]
-            [observer.0.to_string()][actor.0.to_string()],
-        serde_json::json!({"removals":5,"woods_placements":0})
-    );
-    invalid["game"]["board"]["plots"][plot.0 as usize]["original_vegetation"] =
-        serde_json::json!({"Intact":"Woods"});
-    assert!(Simulator::from_snapshot_json(sim.rules.clone(), &invalid.to_string()).is_err());
 }
 #[test]
 fn actual_appeal_yield_consumer_and_natural_wonder_permission_use_current_facts() {

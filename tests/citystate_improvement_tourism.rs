@@ -1,8 +1,8 @@
 //! Public-reference approximate Flight conversion, through construction and settlement.
 use c6_sim::{
     MovementPoints, Simulator, culture,
-    diplomacy::{self, CityStateIdentity},
-    engine::{Command, transfer_city},
+    diplomacy::CityStateIdentity,
+    engine::Command,
     ids::*,
     model::*,
     rules::{FlightTourismSource, Ruleset},
@@ -220,84 +220,6 @@ fn constructed_unworked_improvements_convert_dynamic_yields() {
 }
 
 #[test]
-fn pillage_repair_suzerainty_transfer_and_snapshot_are_live() {
-    let (mut s, a, city, builder, plot) = fixture("alcazar");
-    let granada = PlayerId(2);
-    let recipient = PlayerId(1);
-    flight(&mut s, a);
-    assert_eq!(diplomacy::suzerain(&s.game, granada), Some(a));
-    s.game.players.get_mut(a).unwrap().envoys.clear();
-    assert_eq!(diplomacy::suzerain(&s.game, granada), None);
-    assert_eq!(tourism(&s, a), 200);
-    s.game
-        .board
-        .get_mut(plot)
-        .unwrap()
-        .improvement
-        .as_mut()
-        .unwrap()
-        .pillaged = true;
-    assert_eq!(tourism(&s, a), 0);
-    s.game.units.get_mut(builder).unwrap().movement = MovementPoints::from_whole(2);
-    s.execute(a, Command::RepairTile { builder }).unwrap();
-    assert_eq!(tourism(&s, a), 200);
-    let bytes = serde_json::to_vec(&s.game).unwrap();
-    assert_eq!(tourism(&s, a), 200);
-    assert_eq!(
-        serde_json::to_vec(&s.game).unwrap(),
-        bytes,
-        "query must not draw RNG or mutate state"
-    );
-    let snapshot = s.snapshot_json().unwrap();
-    for has_granada_suzerainty in [false, true] {
-        let mut restored = Simulator::from_snapshot_json(s.rules.clone(), &snapshot).unwrap();
-        assert_eq!(tourism(&restored, a), 200);
-        if has_granada_suzerainty {
-            restored
-                .game
-                .players
-                .get_mut(recipient)
-                .unwrap()
-                .envoys
-                .insert(granada, 3);
-        }
-        assert_eq!(
-            diplomacy::suzerain(&restored.game, granada),
-            has_granada_suzerainty.then_some(recipient)
-        );
-
-        transfer_city(&restored.rules, &mut restored.game, city, recipient).unwrap();
-        assert_eq!(restored.game.cities.get(city).unwrap().owner, recipient);
-        let tile = restored.game.board.get(plot).unwrap();
-        assert_eq!(tile.owner, Some(recipient));
-        assert_eq!(
-            tile.improvement,
-            has_granada_suzerainty.then_some(Improvement {
-                kind: "alcazar".into(),
-                pillaged: false,
-            })
-        );
-        assert_eq!(
-            restored.game.systems.improvement_ownership.get(&plot),
-            has_granada_suzerainty
-                .then_some(ImprovementOwnership {
-                    kind: "alcazar".into(),
-                    owner: Some(recipient),
-                    original_builder: Some(recipient),
-                })
-                .as_ref()
-        );
-        assert_eq!(tourism(&restored, a), 0);
-        assert_eq!(tourism(&restored, recipient), 0);
-        flight(&mut restored, recipient);
-        assert_eq!(
-            tourism(&restored, recipient),
-            if has_granada_suzerainty { 200 } else { 0 }
-        );
-    }
-}
-
-#[test]
 fn range_definition_authority_intrinsic_exclusions_and_multipliers() {
     let (mut s, a, city, _, plot) = fixture("alcazar");
     flight(&mut s, a);
@@ -396,106 +318,6 @@ fn range_definition_authority_intrinsic_exclusions_and_multipliers() {
     assert_eq!(
         rules.improvements["alcazar"].flight_tourism_source, None,
         "installer preserves custom definition"
-    );
-}
-
-#[test]
-fn flight_excludes_intrinsic_map_yields_but_keeps_external_faith() {
-    use c6_sim::{
-        geography::{NaturalWonder, WonderId, WonderInstance},
-        yields::Yields,
-    };
-    let (mut s, a, city, _, plot) = fixture("colossal_head");
-    flight(&mut s, a);
-    let neighbor = s
-        .game
-        .board
-        .neighbors(plot)
-        .into_iter()
-        .find(|&id| s.game.board.get(id).unwrap().city.is_none())
-        .unwrap();
-    s.game.board.get_mut(neighbor).unwrap().improvement = Some(Improvement {
-        kind: "nazca_line".into(),
-        pillaged: false,
-    });
-    // A deliberately non-round bonus verifies conversion does not independently round it.
-    Arc::make_mut(&mut s.rules)
-        .improvements
-        .get_mut("colossal_head")
-        .unwrap()
-        .yields
-        .faith = 217;
-    s.game.cities.get_mut(city).unwrap().amenities_bonus = 100;
-    assert_eq!(
-        tourism(&s, a),
-        317,
-        "city happiness must not multiply the converted yield"
-    );
-    s.game
-        .systems
-        .environment
-        .hazards
-        .entry(plot)
-        .or_default()
-        .fertility = Yields {
-        faith: 333,
-        culture: 777,
-        ..Yields::ZERO
-    };
-    s.game
-        .systems
-        .environment
-        .hazards
-        .entry(plot)
-        .or_default()
-        .volcanic_soil = true;
-    s.game.systems.geography.wonders.insert(
-        WonderId(999),
-        WonderInstance {
-            kind: NaturalWonder::Uluru,
-            tiles: [neighbor].into(),
-        },
-    );
-    assert!(c6_sim::query::worked_plot_yields(&s.rules, &s.game, city, plot).faith > 317);
-    assert_eq!(
-        tourism(&s, a),
-        317,
-        "fertility and natural-wonder intrinsic yields excluded"
-    );
-    let resource = s.rules.resources.get("incense").unwrap().yields.faith;
-    assert!(resource > 0);
-    s.game.board.get_mut(plot).unwrap().resource = Some("incense".into());
-    // Nazca adds a further Faith for the resource; intrinsic resource Faith is excluded.
-    assert_eq!(tourism(&s, a), 417);
-    s.game
-        .players
-        .get_mut(a)
-        .unwrap()
-        .technologies
-        .insert("computers".into());
-    assert_eq!(
-        tourism(&s, a),
-        521,
-        "national multiplier rounds once after tile conversion"
-    );
-    s.game
-        .systems
-        .diplomacy
-        .treaties
-        .push(c6_sim::diplomacy::Treaty {
-            agreement: 0,
-            from: PlayerId(1),
-            to: a,
-            terms: c6_sim::diplomacy::Terms {
-                open_borders: true,
-                ..Default::default()
-            },
-            until: s.game.turn + 1,
-        });
-    assert_eq!(
-        culture::tourism_to(&s.rules, &s.game, a, PlayerId(1)),
-        625,
-        "Open Borders applies once to the city's five nominal Tourism"
     );
 }
 

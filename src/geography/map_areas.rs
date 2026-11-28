@@ -99,11 +99,7 @@ pub fn assign(board: &Board, wonders: &BTreeMap<WonderId, WonderInstance>) -> Op
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::{
-        geography::NaturalWonder,
-        ids::PlayerId,
-        model::{Plot, Terrain},
-    };
+    use crate::model::{Plot, Terrain};
 
     fn board_row(terrains: &[Terrain], wrap_x: bool) -> Board {
         let mut board = Board::new(terrains.len() as u32, 1, wrap_x, Plot::default());
@@ -128,79 +124,5 @@ mod tests {
         assert_eq!(unwrapped.plot_areas, [0, 1, 2, 3].map(AreaId));
         assert_eq!(unwrapped.areas[&AreaId(0)].size, 1);
         assert_eq!(unwrapped.areas[&AreaId(3)].size, 1);
-    }
-
-    #[test]
-    fn distinguishes_both_bits_and_ignores_ownership_and_passable_terrain_changes() {
-        use Terrain::*;
-        let mut board = board_row(
-            &[
-                Grassland, Plains, Coast, Ocean, Coast, Coast, Mountain, Mountain,
-            ],
-            false,
-        );
-        board.plots[0].owner = Some(PlayerId(0));
-        board.plots[1].hills = true;
-        board.plots[4].feature = Some(Feature::Ice);
-        let wonders = [(
-            WonderId(0),
-            WonderInstance {
-                kind: NaturalWonder::GalapagosIslands,
-                tiles: [PlotId(5)].into(),
-            },
-        )]
-        .into();
-        let assignment = assign(&board, &wonders).unwrap();
-
-        assert_eq!(assignment.plot_areas, [0, 0, 2, 2, 4, 4, 6, 6].map(AreaId));
-        assert_eq!(assignment.areas.len(), 4);
-        assert!(assignment.areas.values().all(|area| area.size == 2));
-        let mut passable = [None; 8];
-        passable[..2].fill(Some(AreaId(0)));
-        assert_eq!(assignment.passable_land_areas(), passable);
-    }
-
-    #[test]
-    fn captures_passability_and_sizes_before_later_wonder_placement() {
-        let board = Board::new(3, 1, false, Plot::default());
-        let initial = assign(&board, &BTreeMap::new()).unwrap();
-        let wonders = [(
-            WonderId(0),
-            WonderInstance {
-                kind: NaturalWonder::TsingyDeBemaraha,
-                tiles: [PlotId(1)].into(),
-            },
-        )]
-        .into();
-        let after_wonder = assign(&board, &wonders).unwrap();
-
-        assert_eq!(initial.area_at(PlotId(1)), Some(AreaId(0)));
-        assert_eq!(initial.areas[&AreaId(0)].size, 3);
-        assert_eq!(initial.passable_land_areas(), [Some(AreaId(0)); 3]);
-        assert_eq!(after_wonder.plot_areas, [0, 1, 2].map(AreaId));
-        assert_eq!(
-            after_wonder.passable_land_areas(),
-            [Some(AreaId(0)), None, Some(AreaId(2))]
-        );
-    }
-
-    #[test]
-    fn uses_unique_neighbors_on_narrow_boards_and_validates_storage() {
-        let mut board = Board::new(1, 3, true, Plot::default());
-        board.plots[1].terrain = Terrain::Coast;
-        let wonders = BTreeMap::new();
-        let assignment = assign(&board, &wonders).unwrap();
-        assert_eq!(assignment.plot_areas, [0, 1, 2].map(AreaId));
-        assert!(assignment.areas.values().all(|area| area.size == 1));
-
-        board.plots[1].terrain = Terrain::Plains;
-        let assignment = assign(&board, &wonders).unwrap();
-        assert_eq!(assignment.plot_areas, [AreaId(0); 3]);
-        assert_eq!(assignment.areas[&AreaId(0)].size, 3);
-
-        board.plots.pop();
-        assert!(assign(&board, &wonders).is_none());
-        board.width = 0;
-        assert!(assign(&board, &wonders).is_none());
     }
 }

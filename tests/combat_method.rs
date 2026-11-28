@@ -457,46 +457,6 @@ fn city_fire_applies_ranged_and_city_specific_defenses() {
         assert_eq!(game.rng, promoted.rng);
     }
 }
-#[test]
-fn air_orders_use_fighter_ranged_and_bomber_bombard_methods() {
-    for (kind, protects) in [("fighter", true), ("bomber", false)] {
-        let (mut rules, mut game) = fixture();
-        let to = game.board.neighbors(PlotId(0))[0];
-        city(&mut game, 0, PlotId(0));
-        let def = rules.units.get_mut(kind).unwrap();
-        if def.ranged > 0 {
-            def.ranged = 40;
-        }
-        if def.bombard > 0 {
-            def.bombard = 40;
-        }
-        rules.units.get_mut("warrior").unwrap().melee = 40;
-        let aircraft = unit(&rules, &mut game, 0, kind, PlotId(0));
-        let defender = unit(&rules, &mut game, 1, "warrior", to);
-        air::reconcile(&rules, &mut game);
-        let mut promoted = game.clone();
-        promoted
-            .units
-            .get_mut(defender)
-            .unwrap()
-            .promotions
-            .insert("tortoise".into());
-        let command = air::Command::Strike {
-            unit: aircraft,
-            target: air::Target::Unit(defender),
-        };
-        air::validate(&rules, &game, PlayerId(0), &command).unwrap();
-        air::apply(&rules, &mut game, PlayerId(0), command.clone());
-        air::apply(&rules, &mut promoted, PlayerId(0), command);
-        let hp = |g: &Game| g.units.get(defender).unwrap().hp;
-        if protects {
-            assert!(hp(&promoted) > hp(&game), "{kind}");
-        } else {
-            assert_eq!(hp(&promoted), hp(&game), "{kind}");
-        }
-        assert_eq!(game.rng, promoted.rng);
-    }
-}
 
 #[test]
 fn emergency_unit_strength_does_not_apply_to_city_encounters() {

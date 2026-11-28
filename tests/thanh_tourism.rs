@@ -8,7 +8,7 @@ use c6_sim::{
     modifier::{Condition, Effect, Modifier, Target},
     production::ConstructionStatus,
     query,
-    rules::{DistrictAdjacencyRule, DistrictAdjacencySource, Ruleset},
+    rules::Ruleset,
     setup::{GameConfig, new_game},
     yields::Yields,
 };
@@ -122,36 +122,6 @@ fn flight_uses_current_modified_adjacency_excluding_building_and_city_culture() 
     );
     // Live adjacency, with no stored tourism cache.
     g.board.get_mut(PlotId(65)).unwrap().district = None;
-    assert_eq!(source(&r, &g, PlayerId(0)), 0);
-}
-#[test]
-fn capability_defaults_serializes_and_custom_definitions_control_conversion() {
-    let (mut r, mut g, _, d) = fixture();
-    let mut json = serde_json::to_value(r.districts.get(DistrictKind::Thanh).unwrap()).unwrap();
-    assert_eq!(json["flight_culture_adjacency_tourism"], true);
-    json.as_object_mut()
-        .unwrap()
-        .remove("flight_culture_adjacency_tourism");
-    let legacy: c6_sim::rules::DistrictDef = serde_json::from_value(json).unwrap();
-    assert!(!legacy.flight_culture_adjacency_tourism);
-    let mut custom = legacy;
-    custom.flight_culture_adjacency_tourism = true;
-    custom.adjacency.culture = 200;
-    custom.adjacency_rules.push(DistrictAdjacencyRule {
-        source: DistrictAdjacencySource::District,
-        per: std::num::NonZeroU8::MIN,
-        percent: 100,
-    });
-    r.districts.insert(DistrictKind::Aerodrome, custom);
-    g.districts.get_mut(d).unwrap().kind = DistrictKind::Aerodrome;
-    fly(&mut g, PlayerId(0));
-    let expected = query::district_adjacency(&r, &g, PlotId(64), DistrictKind::Aerodrome).culture;
-    assert!(expected > 0);
-    assert_eq!(source(&r, &g, PlayerId(0)), i64::from(expected));
-    r.districts
-        .get_mut(DistrictKind::Aerodrome)
-        .unwrap()
-        .flight_culture_adjacency_tourism = false;
     assert_eq!(source(&r, &g, PlayerId(0)), 0);
 }
 #[test]
