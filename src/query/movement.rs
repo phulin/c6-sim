@@ -2089,14 +2089,20 @@ fn fact_member_landing<'a>(
         || def.domain == Domain::Land
             && !water
             && !bridge.dry_exit_allowed(caps.is_some_and(|caps| caps.can_embark), unit.embarked)
-        || def.domain == Domain::Sea && !facts.naval_edge(unit.plot, plot)
+        || rules.id != STOCK_RULESET_ID
+            && def.domain == Domain::Sea
+            && !facts.naval_edge(unit.plot, plot)
         || caps.as_ref().is_some_and(|caps| {
-            // Naval passage only enables entry to land without a City Center.
-            let passage = caps.domain == Domain::Sea
-                && !water
-                && tile.city.is_none()
-                && facts.naval_passage(rules, plot);
-            !super::step_terrain_entry_allowed(caps, tile, passage, bridge, unit.embarked)
+            if caps.domain == Domain::Sea {
+                !super::terrain_entry_allowed_with_naval_access(
+                    rules,
+                    caps,
+                    tile,
+                    !water && facts.naval_access(rules, plot),
+                )
+            } else {
+                !super::step_terrain_entry_allowed(caps, tile, false, bridge, unit.embarked)
+            }
         })
     {
         return Landing::Blocked;
@@ -2955,11 +2961,13 @@ impl<'a> StepQuery<'a, '_> {
                 && self.facts.visible(plot)
                 && self.facts.tile(plot).is_some_and(|tile| {
                     (tile.city.is_none() || tile.owner == Some(self.facts.actor()))
-                        && (super::terrain_entry_allowed_with_passage(
+                        && (super::terrain_entry_allowed_with_naval_access(
+                            self.rules,
                             &caps,
                             tile,
                             caps.domain == Domain::Sea
-                                && self.facts.naval_passage(self.rules, plot),
+                                && !super::is_water(tile)
+                                && self.facts.naval_access(self.rules, plot),
                         ) || caps.domain == Domain::Land && self.facts.deck(self.rules, plot))
                 })
         });

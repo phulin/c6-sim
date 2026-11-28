@@ -724,7 +724,7 @@ fn pillage_blast_plot(rules: &Ruleset, game: &mut Game, plot: PlotId) -> Option<
         }
         let complete = crate::production::district_completed(district);
         if complete {
-            district.pillaged = true;
+            district.set_pillaged(true);
         }
         let owner_city = district.city;
         let kind = district.kind.clone();

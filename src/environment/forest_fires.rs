@@ -101,7 +101,7 @@ fn ignite(rules: &Ruleset, game: &mut Game, plot: PlotId) {
             .is_some_and(crate::production::district_operational)
     {
         crate::religion::on_natural_disaster_district_pillaged(game, district);
-        game.districts.get_mut(district).unwrap().pillaged = true;
+        game.districts.get_mut(district).unwrap().set_pillaged(true);
         damaged = true;
     }
     if damaged {

@@ -1,7 +1,7 @@
 //! Bounded public-reference canal geometry and derived naval access.
 //! This simulator profile accepts two openings, straight or a 60-degree bend,
 //! with land on the remaining sides. Ordinary canals never join other canals.
-use crate::{hex::HexGeometry, ids::*, model::*, rules::Ruleset};
+use crate::{content::STOCK_RULESET_ID, hex::HexGeometry, ids::*, model::*, rules::Ruleset};
 use serde::{Deserialize, Serialize};
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -120,11 +120,122 @@ pub fn naval_passage(rules: &Ruleset, game: &Game, plot: PlotId) -> bool {
     p.district
         .and_then(|id| game.districts.get(id))
         .is_some_and(|d| {
-            d.plot == plot && is_canal(rules, &d.kind) && crate::production::district_operational(d)
+            d.plot == plot
+                && is_canal(rules, &d.kind)
+                && crate::production::district_completed(d)
+                && (!d.pillaged || rules.id == STOCK_RULESET_ID && d.naval_access_while_pillaged)
         })
         || p.wonder
             .as_ref()
             .is_some_and(|kind| is_panama(rules, kind) && game.world.wonders.contains_key(kind))
+}
+
+/// Access to a City Center, Canal or Panama Canal for a ship landing on land.
+pub fn naval_access(rules: &Ruleset, game: &Game, plot: PlotId) -> bool {
+    let Some(tile) = game.board.get(plot) else {
+        return false;
+    };
+    if let Some(city) = tile.city {
+        if rules.id != STOCK_RULESET_ID {
+            return true;
+        }
+        return game.cities.get(city).is_some_and(|city| {
+            city.plot == plot
+                && city
+                    .naval_access
+                    .unwrap_or_else(|| base_city_access(game, plot))
+        });
+    }
+    naval_passage(rules, game, plot)
+}
+
+fn base_city_access(game: &Game, plot: PlotId) -> bool {
+    game.board.neighbors(plot).into_iter().any(|neighbor| {
+        game.board
+            .get(neighbor)
+            .is_some_and(crate::query::is_navigable_water)
+            && crate::geography::passable(game, neighbor)
+    })
+}
+
+pub(crate) fn rebuild_city_access(game: &mut Game, city: CityId) {
+    let plot = game.cities.get(city).unwrap().plot;
+    let access = base_city_access(game, plot);
+    game.cities.get_mut(city).unwrap().naval_access = Some(access);
+}
+
+pub(crate) fn initialize_missing_city_access(game: &mut Game) {
+    let cities: Vec<_> = game
+        .cities
+        .iter()
+        .filter_map(|(id, city)| city.naval_access.is_none().then_some(id))
+        .collect();
+    for city in cities {
+        rebuild_city_access(game, city);
+    }
+}
+
+fn mark_neighbor_city_access(game: &mut Game, plot: PlotId) {
+    for neighbor in game.board.neighbors(plot) {
+        if let Some(city) = game.board.get(neighbor).and_then(|tile| tile.city)
+            && let Some(city) = game.cities.get_mut(city)
+            && city.plot == neighbor
+        {
+            city.naval_access = Some(true);
+        }
+    }
+}
+
+pub(crate) fn district_completed(rules: &Ruleset, game: &mut Game, district: DistrictId) {
+    if rules.id == STOCK_RULESET_ID
+        && let Some(district) = game.districts.get(district)
+        && is_canal(rules, &district.kind)
+    {
+        mark_neighbor_city_access(game, district.plot);
+    }
+}
+
+pub(crate) fn restore_transferred_city_canals(rules: &Ruleset, game: &mut Game, city: CityId) {
+    let canals: Vec<_> = game
+        .cities
+        .get(city)
+        .unwrap()
+        .districts
+        .iter()
+        .copied()
+        .filter(|&id| {
+            game.districts.get(id).is_some_and(|district| {
+                is_canal(rules, &district.kind) && crate::production::district_completed(district)
+            })
+        })
+        .collect();
+    for id in canals {
+        let district = game.districts.get_mut(id).unwrap();
+        district.naval_access_while_pillaged = false;
+        let plot = district.plot;
+        if !district.pillaged {
+            mark_neighbor_city_access(game, plot);
+        }
+    }
+}
+
+pub(crate) fn restore_stock_naval_access(rules: &Ruleset, game: &mut Game) {
+    let cities: Vec<_> = game.cities.iter().map(|(id, _)| id).collect();
+    for city in cities {
+        rebuild_city_access(game, city);
+    }
+    let mut canals = Vec::new();
+    for (_, district) in game.districts.iter_mut() {
+        let complete_canal =
+            is_canal(rules, &district.kind) && crate::production::district_completed(district);
+        district.naval_access_while_pillaged = complete_canal && district.pillaged;
+        if complete_canal {
+            canals.push(district.plot);
+        }
+    }
+    for plot in canals {
+        mark_neighbor_city_access(game, plot);
+    }
 }
 
 pub(crate) fn disclosed_naval_passage(
@@ -189,6 +300,7 @@ pub(crate) fn complete_sides(rules: &Ruleset, game: &mut Game, city: CityId, pla
             .expect("validated canal footprint");
         game.districts.get_mut(id).unwrap().construction =
             crate::production::ConstructionStatus::Complete;
+        district_completed(rules, game, id);
         crate::religion::district_completed(rules, game, city, id);
         let item = Production::District {
             kind: game.district_kind_for_key(&side.kind),
@@ -246,6 +358,7 @@ fn ports(game: &Game, plot: PlotId) -> Option<&[PlotId; 2]> {
     }
     None
 }
+/// Check the recorded Canal layout's ports for systems with directional connections.
 pub fn naval_edge(_rules: &Ruleset, game: &Game, from: PlotId, to: PlotId) -> bool {
     use crate::traversal::Ports;
     ports(game, from)
@@ -274,6 +387,14 @@ pub(crate) fn disclosed_ports<'a>(
 pub(crate) fn validate_state(rules: &Ruleset, game: &Game) -> Result<(), String> {
     let geometry = game.board.geometry();
     for (_, d) in game.districts.iter() {
+        if d.naval_access_while_pillaged
+            && (rules.id != STOCK_RULESET_ID
+                || !d.pillaged
+                || !is_canal(rules, &d.kind)
+                || !crate::production::district_completed(d))
+        {
+            return Err("unexpected naval access through a pillaged district".into());
+        }
         match &d.layout {
             DistrictLayout::SinglePlot if is_canal(rules, &d.kind) => {
                 return Err("Canal district lacks its physical connection".into());
@@ -368,5 +489,61 @@ impl CanalPlan {
                     && ports_valid(geometry, d.plot, d.ports)
                     && d.ports.contains(&plot)
             })
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::{hex::Board, setup};
+
+    #[test]
+    fn removing_a_canal_leaves_city_access_until_stock_reload() {
+        let rules = Ruleset::stock();
+        let mut game = setup::new_game(
+            &rules,
+            setup::GameConfig {
+                city_states: 0,
+                ..Default::default()
+            },
+        )
+        .unwrap();
+        game.board = Board::new(5, 5, false, Plot::default());
+        let owner = game.active_player;
+        let center = PlotId(11);
+        let canal = PlotId(12);
+        let water = PlotId(13);
+        game.board.get_mut(water).unwrap().terrain = Terrain::Coast;
+        let city = crate::lifecycle::insert_city(
+            &mut game,
+            City {
+                owner,
+                plot: center,
+                territory: [center, canal].into(),
+                ..Default::default()
+            },
+        );
+        game.board.get_mut(center).unwrap().city = Some(city);
+        let district = game.insert_district(District {
+            city,
+            kind: "canal".into(),
+            plot: canal,
+            layout: DistrictLayout::NavalPassage {
+                ports: [center, water],
+            },
+            ..Default::default()
+        });
+        game.cities.get_mut(city).unwrap().districts.push(district);
+        game.board.get_mut(canal).unwrap().district = Some(district);
+        assert!(!naval_access(&rules, &game, center));
+
+        district_completed(&rules, &mut game, district);
+        assert!(naval_access(&rules, &game, center));
+        crate::lifecycle::remove_district(&rules, &mut game, district);
+        assert!(!naval_access(&rules, &game, canal));
+        assert!(naval_access(&rules, &game, center));
+
+        restore_stock_naval_access(&rules, &mut game);
+        assert!(!naval_access(&rules, &game, center));
     }
 }

@@ -632,6 +632,9 @@ impl Simulator {
         crate::bridges::normalize_legacy_embarkation(&rules, &mut game);
         crate::espionage::restore_legacy_detached_spies(&rules, &mut game);
         crate::validation::validate_game(&rules, &game).map_err(Error::Snapshot)?;
+        if rules.id == crate::content::STOCK_RULESET_ID {
+            crate::canals::initialize_missing_city_access(&mut game);
+        }
         crate::diplomacy::restore_legacy_stock_governor_establishment(&mut game);
         crate::religion::restore_legacy_stock_passive_pressure(&mut game);
         crate::city_economy::initialize_workforces(&rules, &mut game);
@@ -710,6 +713,7 @@ impl Simulator {
         }
         let mut simulator = Self::new(rules, snapshot.game)?;
         if simulator.rules.id == crate::content::STOCK_RULESET_ID {
+            crate::canals::restore_stock_naval_access(&simulator.rules, &mut simulator.game);
             crate::npc::restore_raid_completion_notices(&mut simulator.game);
         }
         Ok(simulator)

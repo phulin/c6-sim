@@ -3344,6 +3344,7 @@ pub(super) fn complete_production(
                     id
                 }
             };
+            crate::canals::district_completed(rules, game, id);
             crate::district_pricing::refresh_type(rules, game, actor, &kind);
             if kind == "dam" {
                 crate::environment::on_dam_completed(rules, game, city, plot);

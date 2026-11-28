@@ -1,4 +1,4 @@
-//! Independent public-reference profile, without native parity claims.
+//! Canal construction, placement, and naval movement.
 #[path = "support/policy_configuration.rs"]
 mod configuration_fixture;
 use c6_sim::{
@@ -53,7 +53,9 @@ fn fixture() -> (Ruleset, Game, PlayerId, CityId) {
     let center = PlotId(6 * 20 + 8);
     let old = sim.game.cities.get(city).unwrap().plot;
     sim.game.board.get_mut(old).unwrap().city = None;
-    sim.game.cities.get_mut(city).unwrap().plot = center;
+    let relocated = sim.game.cities.get_mut(city).unwrap();
+    relocated.plot = center;
+    relocated.naval_access = None;
     sim.game.board.clear_rivers();
     sim.game.systems.geography.river_names.clear();
     sim.game.board.cliff_edges.clear();
@@ -131,6 +133,169 @@ fn ordinary(game: &Game, plot: PlotId) -> Production {
         layout: DistrictLayout::NavalPassage { ports },
     }
 }
+
+fn galley(game: &mut Game, actor: PlayerId, plot: PlotId) -> UnitId {
+    let ship = game.units.insert(Unit {
+        owner: actor,
+        kind: "galley".into(),
+        plot,
+        hp: 100,
+        movement: MovementPoints::from_whole(8),
+        attacks_remaining: 1,
+        ..Default::default()
+    });
+    game.players.get_mut(actor).unwrap().units.push(ship);
+    ship
+}
+
+#[test]
+fn stock_galley_reaches_a_coastal_city_center_off_the_canal_ports() {
+    let (rules, mut game, actor, city) = fixture();
+    let center = game.cities.get(city).unwrap().plot;
+    let plot = at(&game, center, 5);
+    let mut ports = [at(&game, plot, 0), at(&game, plot, 3)];
+    ports.sort();
+    for port in ports {
+        water(&mut game, port);
+    }
+    let district = game.districts.insert(District {
+        city,
+        kind: "canal".into(),
+        plot,
+        layout: DistrictLayout::NavalPassage { ports },
+        ..Default::default()
+    });
+    game.cities.get_mut(city).unwrap().districts.push(district);
+    game.board.get_mut(plot).unwrap().district = Some(district);
+    let ship = galley(&mut game, actor, plot);
+    visibility::refresh_visibility(&rules, &mut game);
+
+    assert!(!ports.contains(&center));
+    assert!(canals::naval_access(&rules, &game, center));
+    assert!(query::can_enter(&rules, &game, ship, center));
+    let mut authored = rules.clone();
+    authored.id = "authored-canal-test".into();
+    assert!(!query::can_enter(&authored, &game, ship, center));
+
+    for order in [
+        Command::MoveUnit {
+            unit: ship,
+            to: center,
+        },
+        Command::MoveTo {
+            unit: ship,
+            destination: center,
+        },
+    ] {
+        let mut sim = Simulator::new(Arc::new(rules.clone()), game.clone()).unwrap();
+        let view = sim.player_view().unwrap();
+        assert!(view.is_visible(center));
+        assert!(view.allows(&order).unwrap());
+        sim.execute(actor, order).unwrap();
+        let unit = sim.game.units.get(ship).unwrap();
+        assert_eq!(unit.plot, center);
+        assert_eq!(unit.movement, MovementPoints::from_whole(7));
+    }
+}
+
+#[test]
+fn stock_city_center_keeps_canal_access_until_rebuilt_and_reloads_completed_canals() {
+    let (rules, mut game, actor, producer) = fixture();
+    let home = game.cities.get(producer).unwrap().plot;
+    let coast = at(&game, home, 0);
+    let plot = at(&game, coast, 0);
+    let center = at(&game, plot, 0);
+    water(&mut game, coast);
+    let city = game.cities.insert(City {
+        owner: actor,
+        founder: actor,
+        name: "Inland City".into(),
+        plot: center,
+        population: 1,
+        hp: 200,
+        loyalty: 100,
+        territory: [center].into(),
+        ..Default::default()
+    });
+    let home_city = game.cities.get_mut(producer).unwrap();
+    home_city.territory.remove(&center);
+    let center_district = game.districts.insert(District {
+        city,
+        kind: "city_center".into(),
+        plot: center,
+        ..Default::default()
+    });
+    game.cities
+        .get_mut(city)
+        .unwrap()
+        .districts
+        .push(center_district);
+    let tile = game.board.get_mut(center).unwrap();
+    tile.city = Some(city);
+    tile.district = Some(center_district);
+    game.players.get_mut(actor).unwrap().cities.push(city);
+    c6_sim::city_economy::assign_citizens(&rules, &mut game, producer);
+    c6_sim::city_economy::assign_citizens(&rules, &mut game, city);
+
+    assert!(!canals::naval_access(&rules, &game, center));
+    let canal = ordinary(&game, plot);
+    production::select(&rules, &mut game, producer, canal).unwrap();
+    assert!(!canals::naval_access(&rules, &game, center));
+    finish(&rules, &mut game, producer);
+    assert!(canals::naval_access(&rules, &game, center));
+
+    let district = game.board.get(plot).unwrap().district.unwrap();
+    game.districts.get_mut(district).unwrap().pillaged = true;
+    assert!(!canals::naval_access(&rules, &game, plot));
+    assert!(canals::naval_access(&rules, &game, center));
+
+    let recipient = game
+        .players
+        .iter()
+        .find(|(id, player)| *id != actor && player.kind == PlayerKind::Major)
+        .unwrap()
+        .0;
+    engine::transfer_city(&rules, &mut game, city, recipient).unwrap();
+    engine::transfer_city(&rules, &mut game, city, actor).unwrap();
+    assert!(!canals::naval_access(&rules, &game, center));
+
+    let ship = galley(&mut game, actor, plot);
+    visibility::refresh_visibility(&rules, &mut game);
+    let sim = Simulator::new(Arc::new(rules), game).unwrap();
+    let order = Command::MoveUnit {
+        unit: ship,
+        to: center,
+    };
+    assert!(!sim.player_view().unwrap().allows(&order).unwrap());
+    assert!(!query::can_enter(&sim.rules, &sim.game, ship, center));
+    let snapshot = sim.snapshot_json().unwrap();
+    let mut resumed = Simulator::from_snapshot_json(sim.rules.clone(), &snapshot).unwrap();
+    assert!(resumed.game.districts.get(district).unwrap().pillaged);
+    assert!(canals::naval_access(&resumed.rules, &resumed.game, plot));
+    assert!(canals::naval_access(&resumed.rules, &resumed.game, center));
+    assert!(resumed.player_view().unwrap().allows(&order).unwrap());
+    resumed.execute(actor, order).unwrap();
+    assert_eq!(resumed.game.units.get(ship).unwrap().plot, center);
+
+    let repair = Production::Repair(c6_sim::tactics::RepairTarget::District(district));
+    production::select(&resumed.rules, &mut resumed.game, producer, repair.clone()).unwrap();
+    finish(&resumed.rules, &mut resumed.game, producer);
+    assert!(
+        !resumed
+            .game
+            .districts
+            .get(district)
+            .unwrap()
+            .naval_access_while_pillaged
+    );
+
+    let mut game = sim.game;
+    production::select(&sim.rules, &mut game, producer, repair).unwrap();
+    finish(&sim.rules, &mut game, producer);
+    assert!(canals::naval_access(&sim.rules, &game, plot));
+    assert!(!canals::naval_access(&sim.rules, &game, center));
+}
+
 #[test]
 fn ordinary_build_snapshot_naval_path_pillage_repair_and_capture() {
     let (rules, mut game, actor, city) = fixture();
@@ -145,16 +310,7 @@ fn ordinary_build_snapshot_naval_path_pillage_repair_and_capture() {
     assert!(!canals::naval_passage(&rules, &game, plot));
     production::validate_state(&rules, &game).unwrap();
     finish(&rules, &mut game, city);
-    let ship = game.units.insert(Unit {
-        owner: actor,
-        kind: "galley".into(),
-        plot: a,
-        hp: 100,
-        movement: MovementPoints::from_whole(8),
-        attacks_remaining: 1,
-        ..Default::default()
-    });
-    game.players.get_mut(actor).unwrap().units.push(ship);
+    let ship = galley(&mut game, actor, a);
     assert!(query::can_enter(&rules, &game, ship, plot));
     visibility::refresh_visibility(&rules, &mut game);
     let mut sim = Simulator::new(Arc::new(rules.clone()), game).unwrap();

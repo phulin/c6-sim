@@ -279,7 +279,7 @@ fn pillage_district(game: &mut Game, id: DistrictId) -> bool {
     let Some(district) = game.districts.get_mut(id) else {
         return false;
     };
-    district.pillaged = true;
+    district.set_pillaged(true);
     true
 }
 

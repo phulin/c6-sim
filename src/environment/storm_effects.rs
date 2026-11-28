@@ -393,7 +393,7 @@ impl DisasterPlot {
         for building in buildings {
             changed |= pillage_storm_building(district, &building);
         }
-        district.pillaged = true;
+        district.set_pillaged(true);
         Some(changed)
     }
 

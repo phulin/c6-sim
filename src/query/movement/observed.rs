@@ -157,6 +157,15 @@ impl<'a> Facts<'a> {
         })
     }
 
+    pub fn naval_access(self, rules: &Ruleset, plot: PlotId) -> bool {
+        if rules.id == STOCK_RULESET_ID && self.visible(plot) {
+            return crate::canals::naval_access(rules, self.game, plot);
+        }
+        // Stale plot identity may still support a route. The live City Center
+        // access is checked when the ship actually attempts the step.
+        self.tile(plot).is_some_and(|tile| tile.city.is_some()) || self.naval_passage(rules, plot)
+    }
+
     pub fn naval_passage(self, rules: &Ruleset, plot: PlotId) -> bool {
         let Some(tile) = self.tile(plot) else {
             return false;

@@ -550,9 +550,11 @@ fn set_infrastructure_damage(
                 .pillaged = !repair
         }
         PillageTarget::Route => game.board.get_mut(plot).unwrap().route_pillaged = !repair,
-        PillageTarget::District => {
-            game.districts.get_mut(district.unwrap()).unwrap().pillaged = !repair
-        }
+        PillageTarget::District => game
+            .districts
+            .get_mut(district.unwrap())
+            .unwrap()
+            .set_pillaged(!repair),
         PillageTarget::Building(k) => {
             let district = district.unwrap();
             if repair {

@@ -1403,7 +1403,7 @@ fn apply_disaster_footprint(
             {
                 victims.insert(city.owner);
             }
-            d.pillaged = true;
+            d.set_pillaged(true);
         }
         let p = game.board.get_mut(id).unwrap();
         let state = &mut game.systems.environment;
@@ -1705,7 +1705,7 @@ fn flood_coastal_plot(
     if stock {
         pillage_buildings(rules, game, district);
     }
-    game.districts.get_mut(district).unwrap().pillaged = true;
+    game.districts.get_mut(district).unwrap().set_pillaged(true);
 }
 
 fn submerge_coastal_plot(

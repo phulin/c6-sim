@@ -466,6 +466,9 @@ pub(crate) fn transfer_unit(
 pub(crate) fn insert_city(game: &mut Game, city: City) -> CityId {
     let owner = city.owner;
     let id = game.cities.insert(city);
+    if game.ruleset_id == crate::content::STOCK_RULESET_ID {
+        crate::canals::rebuild_city_access(game, id);
+    }
     gain_city(game, owner, id);
     claim_territory(game, id, owner);
     id
@@ -823,10 +826,12 @@ impl CityTransfer {
             game.cities.get_mut(city).unwrap().population = population;
             crate::religion::on_population_changed(game, city, 0);
             crate::research_boosts::city_population_changed(rules, game, city);
+            crate::canals::rebuild_city_access(game, city);
             claim_stock_transfer_territory(rules, game, city, recipient, &mut donors, events);
             if let Some(districts) = previous_districts {
                 game.restore_city_district_slots(city, districts);
             }
+            crate::canals::restore_transferred_city_canals(rules, game, city);
             for (plot, improvement) in improvements {
                 if improvement_ownership::allowed_after_transfer(
                     rules,
@@ -1285,7 +1290,14 @@ pub(crate) fn set_plot_owner(game: &mut Game, plot: PlotId, owner: Option<Player
         crate::production::placed_wonder_site_removed(game, plot);
     }
     game.preserve_improvement_owner(plot);
-    game.board.get_mut(plot).unwrap().owner = owner;
+    let tile = game.board.get_mut(plot).unwrap();
+    tile.owner = owner;
+    if game.ruleset_id == crate::content::STOCK_RULESET_ID
+        && let Some(city) = tile.city
+        && game.cities.get(city).is_some_and(|city| city.plot == plot)
+    {
+        crate::canals::rebuild_city_access(game, city);
+    }
     crate::resources::note_luxury_plot_change(game, plot);
     crate::research_boosts::plot_changed(game, plot);
     crate::congress::emergency_plot_owner_changed(game, plot, previous);

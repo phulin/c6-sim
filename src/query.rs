@@ -2304,6 +2304,23 @@ pub fn terrain_entry_allowed_with_passage(
     }
 }
 
+pub(crate) fn terrain_entry_allowed_with_naval_access(
+    rules: &Ruleset,
+    capabilities: &MovementCapabilities,
+    plot: &Plot,
+    naval_access: bool,
+) -> bool {
+    if rules.id == crate::content::STOCK_RULESET_ID
+        && capabilities.domain == Domain::Sea
+        && !is_water(plot)
+    {
+        return naval_access
+            && plot.terrain != Terrain::Mountain
+            && plot.feature != Some(Feature::Ice);
+    }
+    terrain_entry_allowed_with_passage(capabilities, plot, naval_access)
+}
+
 pub(crate) fn step_terrain_entry_allowed(
     capabilities: &MovementCapabilities,
     plot: &Plot,
@@ -2643,20 +2660,31 @@ fn assess_entry_for(
     };
     let capabilities = movement_capabilities(rules, game, id);
     if crate::cliffs::blocked_for(rules, game, u, to)
-        || d.domain == Domain::Sea && !crate::canals::naval_edge(rules, game, u.plot, to)
+        || rules.id != crate::content::STOCK_RULESET_ID
+            && d.domain == Domain::Sea
+            && !crate::canals::naval_edge(rules, game, u.plot, to)
         || !crate::geography::passable(game, to)
         || fortification_blocks_entry
         || p.city
             .and_then(|id| game.cities.get(id))
             .is_some_and(|c| c.owner != u.owner)
         || !capabilities.is_some_and(|capabilities| {
-            step_terrain_entry_allowed(
-                &capabilities,
-                p,
-                crate::canals::naval_passage(rules, game, to),
-                crate::bridges::step(rules, game, u.plot, to),
-                u.embarked,
-            )
+            if d.domain == Domain::Sea {
+                terrain_entry_allowed_with_naval_access(
+                    rules,
+                    &capabilities,
+                    p,
+                    !is_water(p) && crate::canals::naval_access(rules, game, to),
+                )
+            } else {
+                step_terrain_entry_allowed(
+                    &capabilities,
+                    p,
+                    false,
+                    crate::bridges::step(rules, game, u.plot, to),
+                    u.embarked,
+                )
+            }
         })
         || !movement::border_permission(
             p.owner.is_none_or(|owner| owner == u.owner),

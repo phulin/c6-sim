@@ -396,6 +396,9 @@ pub struct City {
     pub founder: PlayerId,
     pub name: String,
     pub plot: PlotId,
+    /// Stock City Center access for ships, rebuilt on City Center placement.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub naval_access: Option<bool>,
     pub population: u32,
     pub food: crate::city_economy::FoodBank,
     pub focus: CitizenFocus,
@@ -771,9 +774,17 @@ pub struct District {
     pub plot: PlotId,
     pub buildings: BuildingInventory,
     pub pillaged: bool,
+    /// Stock loading restores passage through a completed Canal even if pillaged.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub naval_access_while_pillaged: bool,
 }
 
 impl District {
+    pub(crate) fn set_pillaged(&mut self, pillaged: bool) {
+        self.pillaged = pillaged;
+        self.naval_access_while_pillaged = false;
+    }
+
     pub fn building_operational(&self, key: &str) -> bool {
         crate::production::district_operational(self) && self.buildings.is_unpillaged(key)
     }

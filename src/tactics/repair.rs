@@ -281,7 +281,7 @@ pub fn complete_repair(rules: &Ruleset, game: &mut Game, target: RepairTarget) {
                 .districts
                 .get_mut(id)
                 .expect("validated repair district");
-            district.pillaged = false;
+            district.set_pillaged(false);
             let plot = district.plot;
             crate::air::clear_fallout(game, plot);
         }
