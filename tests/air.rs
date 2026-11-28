@@ -827,9 +827,32 @@ fn allied_patrol_is_offered_and_recalls_when_the_alliance_expires() {
     air::validate_state(&sim.rules, &sim.game).unwrap();
 }
 
+fn assert_return_to_base_offer(sim: &Simulator, unit: UnitId, expected: Option<Availability>) {
+    let recall = Command::ReturnToBase { unit };
+    let order = Core::System(SystemCommand::Air(recall.clone()));
+    let view = sim.player_view().unwrap();
+    assert_eq!(view.allows(&order).unwrap(), expected.is_some());
+    let assert_family = |families: Vec<c6_sim::action_space::Family>| {
+        let offers: Vec<_> = families
+            .into_iter()
+            .filter_map(|family| match family.choices {
+                ActionFamily::Air(commands) if commands.contains(&recall) => {
+                    Some(family.availability)
+                }
+                _ => None,
+            })
+            .collect();
+        assert_eq!(offers, expected.as_slice());
+    };
+    assert_family(view.air_options(unit));
+    assert_family(view.action_space().unwrap().families);
+}
+
 #[test]
 fn return_to_base_rechecks_home_access_and_preserves_remaining_movement() {
     let (mut sim, _, _) = recovery_fixture();
+    Arc::make_mut(&mut sim.rules).id = "authored-shared-airfields".into();
+    sim.game.ruleset_id = sim.rules.id.clone();
     let actor = PlayerId(0);
     let home = PlotId(1);
     sim.game.board.get_mut(home).unwrap().improvement = Some(Improvement {
@@ -843,17 +866,53 @@ fn return_to_base_rechecks_home_access_and_preserves_remaining_movement() {
         &mut sim.game,
         Command::Patrol {
             unit: fighter,
-            plot: PlotId(2),
+            plot: PlotId(3),
         },
     );
+    c6_sim::visibility::refresh_visibility(&sim.rules, &mut sim.game);
     let return_to_base = Command::ReturnToBase { unit: fighter };
     let order = Core::System(SystemCommand::Air(return_to_base.clone()));
+    let conditional = Availability::Conditional {
+        reason: "Concealed occupants or changes outside current sight may prevent returning to the airbase".into(),
+    };
     assert!(sim.game.units.get(fighter).unwrap().movement.is_empty());
-    assert!(sim.player_view().unwrap().allows(&order).unwrap());
+    assert_return_to_base_offer(&sim, fighter, Some(conditional.clone()));
 
-    let blocker = unit(&mut sim.game, 1, "warrior", home.0);
+    // Model the decision boundary with an enemy on the original airfield.
+    let blocker = unit(&mut sim.game, 1, "ranger", home.0);
+    assert!(c6_sim::visibility::unit_visible(
+        &sim.rules, &sim.game, actor, blocker
+    ));
+    assert_return_to_base_offer(&sim, fighter, None);
+    sim.game
+        .units
+        .get_mut(blocker)
+        .unwrap()
+        .promotions
+        .insert("camouflage".into());
+    assert!(!c6_sim::visibility::unit_visible(
+        &sim.rules, &sim.game, actor, blocker
+    ));
+    assert_return_to_base_offer(&sim, fighter, Some(conditional.clone()));
+
+    // The patrol remembers the Airstrip after its plot leaves sight.
+    let player = sim.game.players.get_mut(actor).unwrap();
+    assert!(player.visible.remove(&home));
+    assert!(player.known_plots[&home].improvement.is_some());
+    assert_return_to_base_offer(&sim, fighter, Some(conditional.clone()));
+    let mut hidden_changes = sim.game.clone();
+    hidden_changes.board.get_mut(home).unwrap().improvement = None;
+    assert_return_to_base_offer(
+        &Simulator {
+            rules: sim.rules.clone(),
+            game: hidden_changes,
+        },
+        fighter,
+        Some(conditional),
+    );
+
     let before = serde_json::to_vec(&sim.game).unwrap();
-    let message = "aircraft is not patrolling";
+    let message = "aircraft's airbase is inaccessible";
     let error = c6_sim::engine::Error::Invalid(message.into());
     assert_eq!(
         air::validate(&sim.rules, &sim.game, actor, &return_to_base),
@@ -905,6 +964,112 @@ fn return_to_base_rechecks_home_access_and_preserves_remaining_movement() {
             air::validate_state(&trial.rules, game).unwrap();
         }
     }
+}
+
+#[test]
+fn return_to_base_omits_a_disclosed_pillaged_aerodrome() {
+    let (mut sim, city, _) = recovery_fixture();
+    Arc::make_mut(&mut sim.rules).id = "authored-shared-airfields".into();
+    sim.game.ruleset_id = sim.rules.id.clone();
+    let actor = sim.game.active_player;
+    let home = PlotId(1);
+    let aerodrome = aerodrome(&mut sim.game, city, home);
+    let fighter = unit(&mut sim.game, actor.0, "fighter", home.0);
+    air::reconcile(&sim.rules, &mut sim.game);
+    let patrol = Command::Patrol {
+        unit: fighter,
+        plot: PlotId(2),
+    };
+    sim.execute(actor, Core::System(SystemCommand::Air(patrol)))
+        .unwrap();
+    let recall = Command::ReturnToBase { unit: fighter };
+    let order = Core::System(SystemCommand::Air(recall));
+    assert!(sim.player_view().unwrap().allows(&order).unwrap());
+    assert!(sim.validate(actor, &order).is_ok());
+
+    // Model a damaged parent before authored airfield reconciliation.
+    sim.game.districts.get_mut(aerodrome).unwrap().pillaged = true;
+    let before = serde_json::to_vec(&sim.game).unwrap();
+    assert_return_to_base_offer(&sim, fighter, None);
+    assert!(sim.validate(actor, &order).is_err());
+    assert!(sim.execute(actor, order).is_err());
+    assert_eq!(serde_json::to_vec(&sim.game).unwrap(), before);
+}
+
+#[test]
+fn stock_manual_return_rebases_to_the_paired_parent() {
+    let (mut sim, home, _) = recovery_fixture();
+    let actor = sim.game.active_player;
+    let home_plot = PlotId(1);
+    let field = aerodrome(&mut sim.game, home, home_plot);
+    let base = Base::Aerodrome(field);
+    let fighter = unit(&mut sim.game, actor.0, "fighter", home_plot.0);
+    let bomber = unit(&mut sim.game, actor.0, "bomber", home_plot.0);
+    let station = PlotId(3);
+    air::reconcile(&sim.rules, &mut sim.game);
+    sim.execute(
+        actor,
+        Core::System(SystemCommand::Air(Command::Patrol {
+            unit: fighter,
+            plot: station,
+        })),
+    )
+    .unwrap();
+    let recall = Command::ReturnToBase { unit: fighter };
+    let rebase = Command::Rebase {
+        unit: fighter,
+        base,
+    };
+    let order = Core::System(SystemCommand::Air(rebase.clone()));
+    assert_air_order(&sim, fighter, &rebase, false);
+
+    recover_next_activation(&mut sim);
+    assert_eq!(
+        sim.game.systems.air.aircraft[&fighter].patrol,
+        Some(station)
+    );
+    assert!(!sim.game.units.get(fighter).unwrap().movement.is_empty());
+    assert_return_to_base_offer(&sim, fighter, None);
+    let recall_order = Core::System(SystemCommand::Air(recall.clone()));
+    let reason = "use Rebase to return aircraft to their base under stock rules";
+    let before = serde_json::to_vec(&sim.game).unwrap();
+    let error = c6_sim::engine::Error::Invalid(reason.into());
+    assert_eq!(sim.validate(actor, &recall_order), Err(error.clone()));
+    assert_eq!(sim.execute(actor, recall_order).unwrap_err(), error);
+    assert_eq!(
+        air::apply(&sim.rules, &mut sim.game, actor, recall),
+        [reason]
+    );
+    assert_eq!(serde_json::to_vec(&sim.game).unwrap(), before);
+    assert_eq!(sim.game.systems.air.aircraft[&bomber].base, base);
+    assert_air_order(&sim, fighter, &rebase, true);
+
+    // Model a pillaged Aerodrome before the next owner activation evacuates it.
+    sim.game.districts.get_mut(field).unwrap().pillaged = true;
+    assert_air_order(&sim, fighter, &rebase, false);
+    sim.game.districts.get_mut(field).unwrap().pillaged = false;
+
+    let rng = sim.game.rng.clone();
+    let attacks_remaining = sim.game.units.get(fighter).unwrap().attacks_remaining;
+    sim.execute(actor, order).unwrap();
+    assert_eq!(
+        sim.game.systems.air.aircraft[&fighter],
+        air::Aircraft { base, patrol: None }
+    );
+    let unit = sim.game.units.get(fighter).unwrap();
+    assert_eq!(unit.plot, home_plot);
+    assert!(unit.movement.is_empty());
+    assert_eq!(unit.attacks_remaining, attacks_remaining);
+    assert_eq!(
+        unit.standing_order,
+        StandingOrder::Waiting {
+            activity: WaitingActivity::Heal,
+            operation: None
+        }
+    );
+    assert_eq!(sim.game.rng, rng);
+    assert_air_order(&sim, fighter, &rebase, false);
+    air::validate_state(&sim.rules, &sim.game).unwrap();
 }
 
 #[test]
@@ -3636,7 +3801,7 @@ fn aircraft_recovery_uses_physical_plot_and_preserves_carried_rest() {
 #[test]
 fn ground_crews_preserves_recovery_after_deployment_and_rebase() {
     let (mut sim, home, _) = recovery_fixture();
-    aerodrome(&mut sim.game, home, PlotId(1));
+    let field = aerodrome(&mut sim.game, home, PlotId(1));
     let pillaged_airfield = aerodrome(&mut sim.game, home, PlotId(3));
     sim.game
         .districts
@@ -3681,7 +3846,10 @@ fn ground_crews_preserves_recovery_after_deployment_and_rebase() {
     let actor = PlayerId(0);
     sim.execute(
         actor,
-        Core::System(SystemCommand::Air(Command::ReturnToBase { unit: regular })),
+        Core::System(SystemCommand::Air(Command::Rebase {
+            unit: regular,
+            base: Base::Aerodrome(field),
+        })),
     )
     .unwrap();
     sim.execute(

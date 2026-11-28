@@ -117,7 +117,7 @@ fn air_order(order: air::Command) -> Command {
 #[test]
 fn patrol_sight_reveals_strike_targets_beyond_terrain_and_drops_on_recall() {
     let mut sim = fixture();
-    city(&mut sim, plot(3, 5));
+    let home = city(&mut sim, plot(3, 5));
     airstrip(&mut sim, plot(2, 5));
     let fighter = unit(&mut sim, PLAYER, "biplane", plot(3, 5));
     let bomber = unit(&mut sim, PLAYER, "bomber", plot(2, 5));
@@ -186,9 +186,13 @@ fn patrol_sight_reveals_strike_targets_beyond_terrain_and_drops_on_recall() {
             .any(|family| family.choices.contains(&strike))
     );
 
+    sim.game.units.get_mut(fighter).unwrap().movement = MovementPoints::ONE;
     sim.execute(
         PLAYER,
-        air_order(air::Command::ReturnToBase { unit: fighter }),
+        air_order(air::Command::Rebase {
+            unit: fighter,
+            base: Base::City(home),
+        }),
     )
     .unwrap();
     assert!(!sees(&sim, target_plot));
@@ -265,11 +269,8 @@ fn carrier_sight_tracks_its_highest_boarded_plane_and_current_position() {
     assert!(!sees(&sim, plot(10, 5)));
     assert!(sees(&sim, plot(24, 5)));
 
-    sim.execute(
-        PLAYER,
-        air_order(air::Command::ReturnToBase { unit: fighter }),
-    )
-    .unwrap();
+    sim.game.units.get_mut(fighter).unwrap().movement = MovementPoints::ONE;
+    sim.execute(PLAYER, board(fighter)).unwrap();
     assert_eq!(sight(&sim, carrier), 5);
     assert!(sees(&sim, plot(10, 5)));
     assert!(!sees(&sim, plot(24, 5)));

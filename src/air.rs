@@ -385,11 +385,19 @@ fn has_base_access(
         && (!fixed_airfield(base)
             || !game.units.iter().any(|(id, unit)| {
                 ((unit.plot == plot
-                    && (owner.is_none() || !unit.embarked)
-                    && blocking_surface_kind(rules, &unit.kind))
+                    && blocks_airfield_access(rules, owner, &unit.kind, unit.embarked))
                     || owner.is_none() && airstrip_home(game, id) == Some(base))
                     && hostile_occupant(game, actor, unit)
             }))
+}
+
+fn blocks_airfield_access(
+    rules: &Ruleset,
+    owner: Option<PlayerId>,
+    kind: &UnitKind,
+    embarked: bool,
+) -> bool {
+    (owner.is_none() || !embarked) && blocking_surface_kind(rules, kind)
 }
 
 fn hostile_occupant(game: &Game, actor: PlayerId, unit: &Unit) -> bool {
@@ -705,6 +713,26 @@ fn patrol_origin(
     }
     None
 }
+
+fn recall_base(
+    rules: &Ruleset,
+    game: &Game,
+    actor: PlayerId,
+    id: UnitId,
+) -> Result<Base, &'static str> {
+    if rebase::stock(rules) {
+        return Err("use Rebase to return aircraft to their base under stock rules");
+    }
+    let unit = game.units.get(id).ok_or("missing aircraft")?;
+    game.systems
+        .air
+        .aircraft
+        .get(&id)
+        .filter(|aircraft| unit.owner == actor && unit.hp > 0 && aircraft.patrol.is_some())
+        .map(|aircraft| aircraft.base)
+        .ok_or("aircraft is not patrolling")
+}
+
 fn target_info(game: &Game, t: StrikeTarget) -> Option<(PlayerId, PlotId)> {
     match t {
         StrikeTarget::Unit(id) => game.units.get(id).map(|u| (u.owner, u.plot)),
@@ -818,19 +846,9 @@ pub(crate) fn prepare_flight(
             })
         }
         Command::ReturnToBase { unit } => {
-            let u = game.units.get(unit).ok_or("missing aircraft")?;
-            let aircraft = game
-                .systems
-                .air
-                .aircraft
-                .get(&unit)
-                .filter(|a| u.owner == actor && a.patrol.is_some())
-                .ok_or("aircraft is not patrolling")?;
-            let base = aircraft.base;
-            let plot = matches_installed_base(game, unit, base)
-                .then(|| accessible_base_plot(rules, game, actor, base))
-                .flatten()
-                .ok_or("aircraft is not patrolling")?;
+            let base = recall_base(rules, game, actor, unit)?;
+            let plot = accessible_base_plot(rules, game, actor, base)
+                .ok_or("aircraft's airbase is inaccessible")?;
             Ok(FlightPlan {
                 unit,
                 plot,

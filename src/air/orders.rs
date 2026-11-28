@@ -12,6 +12,7 @@ pub enum DecisionScope {
 #[derive(Clone, Copy)]
 pub(super) enum Offer {
     Known,
+    Recall,
     Combat,
     Bombing,
     Airlift,
@@ -24,6 +25,9 @@ impl Offer {
         }
         let reason = match self {
             Self::Known => None,
+            Self::Recall => Some(
+                "Concealed occupants or changes outside current sight may prevent returning to the airbase",
+            ),
             Self::Combat => Some(
                 "Airbase capacity, interception or diplomatic protection may prevent the order",
             ),
@@ -57,6 +61,7 @@ pub(crate) struct Orders<'a> {
 #[derive(Default)]
 struct UnitOptions {
     known: Vec<Command>,
+    recalls: Vec<Command>,
     strikes: Vec<Command>,
     launches: Vec<Command>,
     bombing: Vec<Command>,
@@ -68,6 +73,7 @@ impl UnitOptions {
         self.strikes.append(&mut self.launches);
         [
             Offer::Known.family(self.known),
+            Offer::Recall.family(self.recalls),
             Offer::Combat.family(self.strikes),
             Offer::Bombing.family(self.bombing),
             Offer::Airlift.family(self.airlift),
@@ -147,7 +153,7 @@ impl<'a> Orders<'a> {
                     self.patrol_destination(plot) && self.in_range(home, plot, range)
                 })
             }
-            Command::ReturnToBase { unit } => self.can_recall(unit),
+            Command::ReturnToBase { unit } => self.recall_offer(unit).is_some(),
             Command::Pillage { unit, ref target } => {
                 pillage::assess(self.rules, self.facts, unit, target).is_ok()
             }
@@ -180,6 +186,7 @@ impl<'a> Orders<'a> {
                 DecisionScope::Unit(id) => {
                     let unit = self.unit_commands(id);
                     all.known.extend(unit.known);
+                    all.recalls.extend(unit.recalls);
                     all.strikes.extend(unit.strikes);
                     all.launches.extend(unit.launches);
                     all.bombing.extend(unit.bombing);
@@ -198,8 +205,10 @@ impl<'a> Orders<'a> {
         let Some(unit) = self.facts.owned_unit(id).filter(|unit| unit.hp > 0) else {
             return options;
         };
-        if self.can_recall(id) {
-            options.known.push(Command::ReturnToBase { unit: id });
+        match self.recall_offer(id) {
+            Some(Offer::Known) => options.known.push(Command::ReturnToBase { unit: id }),
+            Some(Offer::Recall) => options.recalls.push(Command::ReturnToBase { unit: id }),
+            _ => {}
         }
         if !unit.movement.is_empty()
             && (self.facts.aircraft(id).is_some() || self.stock_aircraft(unit))
@@ -358,11 +367,35 @@ impl<'a> Orders<'a> {
             .unwrap_or(0)
     }
 
-    fn can_recall(&self, id: UnitId) -> bool {
-        self.facts.owned_unit(id).is_some_and(|unit| unit.hp > 0)
-            && self.facts.aircraft(id).is_some_and(|plane| {
-                plane.patrol.is_some() && matches_installed_base(self.game, id, plane.base)
-            })
+    fn recall_offer(&self, id: UnitId) -> Option<Offer> {
+        let base = recall_base(self.rules, self.game, self.actor, id).ok()?;
+        let (owner, plot) = if let Base::Airstrip(plot) = base {
+            // The patrol remembers its parent plot. Sight is needed to tell
+            // whether the Airstrip there remains usable.
+            let Some(tile) = self.facts.strike_tile(plot) else {
+                return Some(Offer::Recall);
+            };
+            if !intact_airstrip(tile) {
+                return None;
+            }
+            (tile.owner, plot)
+        } else {
+            let (owner, plot, _) = base_info(self.rules, self.game, base)?;
+            (owner, plot)
+        };
+        if !owner_access(self.actor, owner) {
+            return None;
+        }
+        if !fixed_airfield(base) {
+            return Some(Offer::Known);
+        }
+        let blocked = self.player.visible.contains(&plot)
+            && self.facts.any_unit_at(self.rules, plot, |_, unit| {
+                unit.hp > 0
+                    && self.facts.at_war(unit.owner)
+                    && blocks_airfield_access(self.rules, owner, unit.kind, unit.embarked)
+            });
+        (!blocked).then_some(Offer::Recall)
     }
 
     fn ready_patrol(&self, id: UnitId) -> Option<(PlotId, u32)> {
