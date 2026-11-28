@@ -684,6 +684,7 @@ pub(crate) struct StepCost {
     price: MovementPoints,
     stock_price: Option<StockEdgePrice>,
     adjacent_tunnel_operational: Option<bool>,
+    city_center: bool,
     spend_up_to_price: bool,
     stop: bool,
     strict: bool,
@@ -695,16 +696,27 @@ impl StepCost {
             .stock_price
             .zip(peer.stock_price)
             .map(|(own, peer)| own.combine(peer));
+        let price = stock_price.map_or_else(|| self.price.max(peer.price), StockEdgePrice::price);
+        let city_center = self.city_center || peer.city_center;
         Self {
-            price: stock_price.map_or_else(|| self.price.max(peer.price), StockEdgePrice::price),
+            price: Self::cap_city_center_price(price, city_center),
             stock_price,
             adjacent_tunnel_operational: self
                 .adjacent_tunnel_operational
                 .zip(peer.adjacent_tunnel_operational)
                 .map(|(own, peer)| own && peer),
+            city_center,
             spend_up_to_price: self.spend_up_to_price && peer.spend_up_to_price,
             stop: self.stop || peer.stop,
             strict: self.strict || peer.strict,
+        }
+    }
+
+    fn cap_city_center_price(price: MovementPoints, city_center: bool) -> MovementPoints {
+        if city_center {
+            price.min(MovementPoints::ONE)
+        } else {
+            price
         }
     }
 
@@ -713,6 +725,7 @@ impl StepCost {
             price: MovementPoints::from_whole(2),
             stock_price: None,
             adjacent_tunnel_operational: None,
+            city_center: false,
             strict: true,
             spend_up_to_price: false,
             stop,
@@ -869,11 +882,15 @@ fn step_cost(
     );
     let stock_bridge = step.bridge.stock();
     let transition = profile.land_transition && !stock_bridge && from_water != to_water;
+    let stock = !matches!(pricing, StepPricing::Individual);
     let stock_formation = matches!(pricing, StepPricing::StockFormation { .. });
+    let to_city_center = stock && step.to.city.is_some();
+    let from_city_center = stock && step.from.city.is_some();
     let river = step.river_crossing
         && !stock_bridge
-        && (!stock_formation
-            || !from_water && !to_water && step.from.city.is_none() && step.to.city.is_none());
+        && !from_city_center
+        && !to_city_center
+        && (!stock_formation || !from_water && !to_water);
     let mut stock_price = None;
     let price = if profile.naval {
         MovementPoints::ONE
@@ -949,9 +966,10 @@ fn step_cost(
         )
     };
     StepCost {
-        price,
+        price: StepCost::cap_city_center_price(price, to_city_center),
         stock_price,
         adjacent_tunnel_operational: None,
+        city_center: to_city_center,
         spend_up_to_price: transition,
         stop: profile.affected_by_zone_of_control && zone_of_control,
         strict: false,

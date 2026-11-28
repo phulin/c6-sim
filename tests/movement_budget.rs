@@ -73,6 +73,21 @@ fn cost(sim: &Simulator, id: UnitId, to: PlotId) -> Mp {
     query::movement_cost(&sim.rules, &sim.game, id, to).unwrap()
 }
 
+fn found_city_center(sim: &mut Simulator, owner: PlayerId) {
+    let settler = unit(sim, "settler", TO, owner, Mp::from_whole(2));
+    sim.game.active_player = owner;
+    sim.game.board.get_mut(TO).unwrap().hills = true;
+    sim.execute(
+        owner,
+        Command::FoundCity {
+            settler,
+            name: "Hill City".into(),
+        },
+    )
+    .unwrap();
+    sim.game.active_player = ACTOR;
+}
+
 #[test]
 fn route_edges_use_exact_quarters_and_ancient_roads_do_not_bridge() {
     let mut sim = fixture();
@@ -136,6 +151,154 @@ fn a_mixed_road_without_two_bridge_ends_uses_the_full_river_and_terrain_cost() {
         sim.game.units.get_mut(unit).unwrap().movement = Mp::from_whole(6);
         let movement = sim.execute(ACTOR, command).unwrap().movement.unwrap();
         assert_eq!(movement.remaining, Some(Mp::ONE));
+    }
+}
+
+#[test]
+fn stock_city_center_caps_entry_and_waives_the_river_surcharge_in_both_directions() {
+    let mut sim = fixture();
+    found_city_center(&mut sim, ACTOR);
+    sim.game.board.set_river(FROM, TO, true);
+    let tile = sim.game.board.get_mut(FROM).unwrap();
+    tile.hills = true;
+    tile.feature = Some(Feature::Woods);
+    let full = Mp::from_whole(6);
+    let id = unit(&mut sim, "warrior", FROM, ACTOR, full);
+    assert_eq!(cost(&sim, id, TO), Mp::ONE);
+    route(&mut sim, RouteTier::Railroad, RouteTier::Modern);
+    visibility::refresh_visibility(&sim.rules, &mut sim.game);
+    let remaining = full.spend(Mp::from_quarters(2));
+    assert_eq!(cost(&sim, id, TO), Mp::from_quarters(2));
+    assert_eq!(
+        sim.player_view().unwrap().move_unit_remaining(id, TO),
+        Some(remaining)
+    );
+    let report = sim
+        .execute(ACTOR, Command::MoveUnit { unit: id, to: TO })
+        .unwrap();
+    assert_eq!(report.movement.unwrap().remaining, Some(remaining));
+
+    route(&mut sim, RouteTier::Railroad, RouteTier::Ancient);
+    assert_eq!(cost(&sim, id, FROM), Mp::ONE);
+    sim.game.board.get_mut(TO).unwrap().route_pillaged = true;
+    visibility::refresh_visibility(&sim.rules, &mut sim.game);
+    let fallback = Mp::from_whole(3);
+    assert_eq!(cost(&sim, id, FROM), fallback);
+    let remaining = remaining.spend(fallback);
+    assert_eq!(
+        sim.player_view().unwrap().move_unit_remaining(id, FROM),
+        Some(remaining)
+    );
+    let report = sim
+        .execute(ACTOR, Command::MoveUnit { unit: id, to: FROM })
+        .unwrap();
+    assert_eq!(report.movement.unwrap().remaining, Some(remaining));
+}
+
+#[test]
+fn stock_move_to_spends_one_point_to_cross_the_river_into_a_city_center() {
+    let mut sim = fixture();
+    found_city_center(&mut sim, ACTOR);
+    sim.game.board.set_river(FROM, TO, true);
+    let destination = PlotId(2);
+    let id = unit(&mut sim, "horseman", FROM, ACTOR, Mp::from_whole(4));
+    visibility::refresh_visibility(&sim.rules, &mut sim.game);
+    let view = sim.player_view().unwrap();
+    assert_eq!(view.move_unit_remaining(id, TO), Some(Mp::from_whole(3)));
+    assert_eq!(
+        view.plan_move_to(id, destination),
+        Some(vec![TO, destination])
+    );
+    sim.execute(
+        ACTOR,
+        Command::MoveTo {
+            unit: id,
+            destination,
+        },
+    )
+    .unwrap();
+    let mover = sim.game.units.get(id).unwrap();
+    assert_eq!(mover.plot, destination);
+    assert_eq!(mover.movement, Mp::from_whole(2));
+    assert_eq!(mover.standing_order, StandingOrder::None);
+}
+
+#[test]
+fn stock_move_to_uses_city_center_pricing_for_a_melee_attack() {
+    let mut sim = fixture();
+    found_city_center(&mut sim, RIVAL);
+    sim.game.diplomacy.relation_mut(ACTOR, RIVAL).at_war = true;
+    sim.game.board.set_river(FROM, TO, true);
+    let city = sim.game.board.get(TO).unwrap().city.unwrap();
+    let id = unit(&mut sim, "heavy_chariot", FROM, ACTOR, Mp::from_whole(2));
+    sim.game
+        .units
+        .get_mut(id)
+        .unwrap()
+        .promotions
+        .insert("breakthrough".into());
+    visibility::refresh_visibility(&sim.rules, &mut sim.game);
+    let view = sim.player_view().unwrap();
+    assert_eq!(view.plan_move_to(id, TO), Some(vec![TO]));
+    sim.execute(
+        ACTOR,
+        Command::MoveTo {
+            unit: id,
+            destination: TO,
+        },
+    )
+    .unwrap();
+    assert!(sim.game.cities.get(city).unwrap().hp < 200);
+    let mover = sim.game.units.get(id).unwrap();
+    assert_eq!(mover.plot, FROM);
+    assert_eq!(mover.movement, Mp::ONE);
+}
+
+#[test]
+fn stock_escort_disembarks_into_a_hill_city_center_for_one_point() {
+    let mut sim = fixture();
+    found_city_center(&mut sim, ACTOR);
+    sim.game
+        .players
+        .get_mut(ACTOR)
+        .unwrap()
+        .technologies
+        .insert("shipbuilding".into());
+    sim.game.board.get_mut(FROM).unwrap().terrain = Terrain::Coast;
+    let soldier = unit(&mut sim, "warrior", FROM, ACTOR, Mp::from_whole(2));
+    let builder = unit(&mut sim, "builder", FROM, ACTOR, Mp::from_whole(2));
+    for id in [soldier, builder] {
+        sim.game.units.get_mut(id).unwrap().embarked = true;
+    }
+    tactics::apply(
+        &sim.rules,
+        &mut sim.game,
+        ACTOR,
+        tactics::Command::LinkEscort {
+            military: soldier,
+            civilian: builder,
+        },
+    );
+    assert!(tactics::escort_members(&sim.game, soldier).contains(&builder));
+    visibility::refresh_visibility(&sim.rules, &mut sim.game);
+    assert_eq!(cost(&sim, soldier, TO), Mp::ONE);
+    assert_eq!(
+        sim.player_view().unwrap().move_unit_remaining(soldier, TO),
+        Some(Mp::ONE)
+    );
+    sim.execute(
+        ACTOR,
+        Command::MoveTo {
+            unit: soldier,
+            destination: TO,
+        },
+    )
+    .unwrap();
+    for id in [soldier, builder] {
+        let mover = sim.game.units.get(id).unwrap();
+        assert_eq!(mover.plot, TO);
+        assert!(!mover.embarked);
+        assert_eq!(mover.movement, Mp::ONE);
     }
 }
 
