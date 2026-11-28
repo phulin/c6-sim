@@ -326,3 +326,68 @@ fn the_final_move_node_clears_the_exhausted_archers_queued_order() {
         StandingOrder::None
     );
 }
+
+#[test]
+fn a_positive_target_strength_allows_an_empty_team_to_start_recruiting() {
+    let mut fixture = Fixture::new();
+    let recruit = fixture.add("swordsman", PlotId(118));
+    crate::lifecycle::insert_unit(
+        &mut fixture.sim.game,
+        Unit {
+            owner: ENEMY,
+            kind: "warrior".into(),
+            plot: PlotId(119),
+            hp: 100,
+            ..Unit::default()
+        },
+    );
+    assert!(fixture.active().unwrap().land_members.is_empty());
+
+    fixture.activate_owner();
+
+    let activation = read_activation(&fixture.sim.rules, &fixture.sim.game, OWNER, false).unwrap();
+    assert!(activation.strength.target > 0);
+    let active = fixture.active().unwrap();
+    assert_eq!(active.stage, AssaultStage::Preparing);
+    assert_eq!(active.land_members, [recruit]);
+}
+
+#[test]
+fn a_mixed_assault_uses_exact_reachability_from_before_its_staging_move() {
+    let mut fixture = Fixture::new();
+    let origin = PlotId(117);
+    let immortal = fixture.add("immortal", origin);
+    fixture.assign(&[immortal]);
+    assert!(city_state_assault::set_stage(
+        &mut fixture.sim.game,
+        OWNER,
+        AssaultStage::Assault,
+    ));
+    let reachability = |fixture: &Fixture| {
+        city_state_assault_attack_orders::cache_melee_reachability(
+            &fixture.sim.rules,
+            facts(&fixture.sim.game, OWNER),
+            immortal,
+            TARGET,
+        )
+    };
+    assert_eq!(
+        reachability(&fixture),
+        Some(MeleeReachability::NotWithinOneTurn)
+    );
+    fixture.reload();
+
+    fixture.activate_owner();
+
+    let game = &fixture.sim.game;
+    assert!(game.cities.get(fixture.target).unwrap().hp < 200);
+    let unit = game.units.get(immortal).unwrap();
+    assert_eq!(game.board.distance(unit.plot, TARGET), Some(2));
+    assert_eq!(unit.hp, 100);
+    assert!(unit.movement.is_empty());
+    assert_eq!(unit.standing_order, StandingOrder::None);
+    assert_eq!(
+        reachability(&fixture),
+        Some(MeleeReachability::WithinOneTurn)
+    );
+}

@@ -135,12 +135,22 @@ impl Fixture {
         assignments: &[AttackAssignment],
         order: impl FnMut(&mut Game, AttackOrder) -> bool,
     ) -> Vec<AttackOrderBlocker> {
+        self.run_with_reachability(assignments, |_, _| None, order)
+    }
+
+    fn run_with_reachability(
+        &mut self,
+        assignments: &[AttackAssignment],
+        melee_reachability: impl Fn(UnitId, PlotId) -> Option<MeleeReachability>,
+        order: impl FnMut(&mut Game, AttackOrder) -> bool,
+    ) -> Vec<AttackOrderBlocker> {
         execute(
             &self.rules,
             &mut self.game,
             self.owner,
             self.enemy,
             assignments,
+            melee_reachability,
             order,
         )
     }
@@ -417,6 +427,103 @@ fn exhausted_units_only_receive_the_final_order_for_a_valid_enemy() {
     assert!(
         fixture
             .run(&assignments, |_, _| panic!("stale target"))
+            .is_empty()
+    );
+}
+
+#[test]
+fn mixed_unit_skips_ranged_when_exact_city_arrival_has_no_movement_left() {
+    let mut fixture = Fixture::new(200);
+    let immortal = fixture.add("immortal", 21, 100);
+    let facts = Facts {
+        game: &fixture.game,
+        actor: fixture.owner,
+        player: fixture.game.players.get(fixture.owner).unwrap(),
+    };
+    let arrival = stock_operation_reachable_arrivals(&fixture.rules, facts, immortal)
+        .find(|arrival| arrival.plot == CITY)
+        .unwrap();
+    assert_eq!(arrival.turn, 1);
+    assert!(arrival.remaining.is_empty());
+    let reachability = cache_melee_reachability(&fixture.rules, facts, immortal, CITY);
+    assert_eq!(reachability, Some(MeleeReachability::WithinOneTurn));
+
+    let assignment = fixture.assignment(immortal, 21);
+    let mut attempts = Vec::new();
+    let owner = fixture.owner;
+    let rules = fixture.rules.clone();
+    let blockers = fixture.run_with_reachability(
+        &[assignment],
+        |unit, target| {
+            assert_eq!((unit, target), (immortal, CITY));
+            reachability
+        },
+        |game, order| {
+            attempts.push(order);
+            execute_checked(&rules, game, owner, order);
+            true
+        },
+    );
+    assert!(blockers.is_empty());
+    assert_eq!(attempts, [final_move(immortal)]);
+    assert!(fixture.game.cities.get(fixture.target.city).unwrap().hp < 200);
+    assert!(fixture.game.units.get(immortal).unwrap().hp < 100);
+}
+
+#[test]
+fn mixed_unit_with_known_false_reachability_attempts_checked_ranged_and_finishes_moves() {
+    let mut fixture = Fixture::new(200);
+    let immortal = fixture.add("immortal", 20, 100);
+    let assignment = fixture.assignment(immortal, 20);
+    let ranged = AttackOrder::Strike {
+        unit: immortal,
+        target: CITY,
+        mode: AttackMode::Ranged,
+    };
+    let mut attempts = Vec::new();
+    let owner = fixture.owner;
+    let rules = fixture.rules.clone();
+    let blockers = fixture.run_with_reachability(
+        &[assignment],
+        |_, _| Some(MeleeReachability::NotWithinOneTurn),
+        |game, order| {
+            attempts.push(order);
+            if order == final_move(immortal) {
+                assert!(game.units.get(immortal).unwrap().movement.is_empty());
+            }
+            execute_checked(&rules, game, owner, order);
+            true
+        },
+    );
+    assert!(blockers.is_empty());
+    assert_eq!(attempts, [ranged, final_move(immortal)]);
+    assert!(fixture.game.cities.get(fixture.target.city).unwrap().hp < 200);
+    assert_eq!(fixture.game.units.get(immortal).unwrap().hp, 100);
+}
+
+#[test]
+fn mixed_unit_with_missing_reachability_reports_the_blocker_and_attempts_final_move() {
+    let mut fixture = Fixture::new(200);
+    let immortal = fixture.add("immortal", 20, 100);
+    let assignment = fixture.assignment(immortal, 20);
+    let mut attempts = Vec::new();
+    let blockers = fixture.run(&[assignment], |game, order| {
+        attempts.push(order);
+        assert_eq!(game.units.get(immortal).unwrap().movement, MOVES);
+        false
+    });
+    assert_eq!(
+        blockers,
+        [AttackOrderBlocker::MissingMeleeReachability(immortal)]
+    );
+    assert_eq!(attempts, [final_move(immortal)]);
+    assert!(
+        fixture
+            .game
+            .units
+            .get(immortal)
+            .unwrap()
+            .movement
             .is_empty()
     );
 }

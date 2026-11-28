@@ -9,7 +9,7 @@ use super::{
         AttackAssignment, AttackCityTarget, AttackForecast, AttackOrigin, AttackTeam, AttackUnit,
         assign_attacks,
     },
-    city_state_assault_attack_orders::{self, AttackOrder},
+    city_state_assault_attack_orders::{self, AttackOrder, AttackOrderBlocker, MeleeReachability},
     city_state_assault_evaluation::AssaultCandidate,
     city_state_assault_recruitment::{self, AssaultStrength},
     city_state_assault_trade,
@@ -25,10 +25,6 @@ use crate::{
     rules::{Domain, FormationClass, Ruleset, UnitDef},
 };
 use std::collections::BTreeSet;
-
-const OPERATION_ADVANTAGE: i64 = 100;
-const APPROACH_ADVANTAGE: i64 = 50;
-const ATTACK_ADVANTAGE: i64 = 6;
 
 fn ordinary_land_combat(unit: &Unit, definition: &UnitDef) -> bool {
     !unit.embarked
@@ -195,14 +191,11 @@ pub(crate) fn run_behavior(
         .map_err(|_| "the operation's roster is unavailable")?;
     let score = status.land.readiness_score;
     let ready = status.land.ready;
-    if retire_if_weak(
-        game,
-        owner,
-        strength,
-        score,
-        OPERATION_ADVANTAGE,
-        possible_backup,
-    )? {
+    if below_failure_threshold(score) {
+        if possible_backup {
+            return Err("selecting a backup City Assault target is unavailable");
+        }
+        city_state_assault::retire(game, owner);
         return Ok(());
     }
     let mut rally_members = None;
@@ -247,8 +240,7 @@ pub(crate) fn run_behavior(
     let score = status.land.readiness_score;
     let mut new_units = Vec::new();
     if stage != AssaultStage::Assault {
-        let weak = below_advantage(strength, score, APPROACH_ADVANTAGE);
-        if weak {
+        if below_failure_threshold(score) {
             if let Some(members) = rally_members {
                 city_state_assault_approach_orders::execute_move(
                     rules,
@@ -261,14 +253,7 @@ pub(crate) fn run_behavior(
                     |game, command| execute(game, command, false),
                 );
             }
-            retire_if_weak(
-                game,
-                owner,
-                strength,
-                score,
-                APPROACH_ADVANTAGE,
-                possible_backup,
-            )?;
+            city_state_assault::retire(game, owner);
             return Ok(());
         }
         if !status.land.full_strength {
@@ -342,16 +327,11 @@ pub(crate) fn run_behavior(
             city_state_assault::retire(game, owner);
         }
     }
-    if !attacks
-        || retire_if_weak(
-            game,
-            owner,
-            strength,
-            score,
-            ATTACK_ADVANTAGE,
-            possible_backup,
-        )?
-    {
+    if !attacks {
+        return Ok(());
+    }
+    if below_failure_threshold(score) {
+        city_state_assault::retire(game, owner);
         return Ok(());
     }
     if members.is_empty() {
@@ -362,6 +342,7 @@ pub(crate) fn run_behavior(
         return Err("several known enemy combat districts are near the target");
     }
     let mut blocked_order = false;
+    let mut missing_melee_reachability = false;
     for _ in 0..(1 + usize::from(alpha)) {
         let assignments = attack_assignments(rules, facts(game, owner), target, &inputs);
         let blockers = city_state_assault_attack_orders::execute(
@@ -370,6 +351,15 @@ pub(crate) fn run_behavior(
             owner,
             enemy,
             &assignments,
+            |id, plot| {
+                if plot != target.plot {
+                    return None;
+                }
+                inputs
+                    .iter()
+                    .find(|input| input.unit == id)
+                    .and_then(|input| input.melee_reachability)
+            },
             |game, order| {
                 execute(
                     game,
@@ -379,6 +369,9 @@ pub(crate) fn run_behavior(
             },
         );
         blocked_order |= !blockers.is_empty();
+        missing_melee_reachability |= blockers
+            .iter()
+            .any(|blocker| matches!(blocker, AttackOrderBlocker::MissingMeleeReachability(_)));
     }
     if let Some(assault) = game.systems.npc.city_state_assaults.active(owner) {
         let remaining_team = assault.land_members.clone();
@@ -393,33 +386,19 @@ pub(crate) fn run_behavior(
             |game, command| execute(game, command, false),
         );
     }
-    if blocked_order {
+    if missing_melee_reachability {
+        Err("the Attack City assignment's Move To reachability cache is unavailable")
+    } else if blocked_order {
         Err("an Attack City assignment requires an unsupported staging or attack order")
     } else {
         Ok(())
     }
 }
 
-fn below_advantage(strength: AssaultStrength, score: i64, margin: i64) -> bool {
-    strength.target > 0 && score < i64::from(strength.target) + margin
-}
-
-fn retire_if_weak(
-    game: &mut Game,
-    owner: PlayerId,
-    strength: AssaultStrength,
-    score: i64,
-    margin: i64,
-    possible_backup: bool,
-) -> Result<bool, &'static str> {
-    if !below_advantage(strength, score, margin) {
-        return Ok(false);
-    }
-    if possible_backup {
-        return Err("selecting a backup City Assault target is unavailable");
-    }
-    city_state_assault::retire(game, owner);
-    Ok(true)
+fn below_failure_threshold(score: i64) -> bool {
+    // Each stock Failure amount is at most -5, so its advantage cancels the
+    // target strength. Equality meets the resulting zero threshold.
+    score < 0
 }
 
 fn facts(game: &Game, owner: PlayerId) -> Facts<'_> {
@@ -491,9 +470,10 @@ struct CachedAttackInputs {
     unit: UnitId,
     forecast: AttackForecast,
     origins: Vec<AttackOrigin>,
+    melee_reachability: Option<MeleeReachability>,
 }
 
-/// Snapshot all forecasts and attack origins before the staging orders begin.
+/// Snapshot forecasts, attack origins and exact melee reachability before the operation moves.
 fn cache_attacks(
     rules: &Ruleset,
     facts: Facts<'_>,
@@ -515,6 +495,12 @@ fn cache_attacks(
             let forecast = city_attack_forecast(rules, facts.game, id, target.city).ok()?;
             Some(CachedAttackInputs {
                 unit: id,
+                melee_reachability: city_state_assault_attack_orders::cache_melee_reachability(
+                    rules,
+                    facts,
+                    id,
+                    target.plot,
+                ),
                 forecast: AttackForecast {
                     mode: forecast.mode,
                     garrison_damage: forecast.target_damage.max(0) as u32,

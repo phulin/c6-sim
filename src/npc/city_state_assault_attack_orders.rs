@@ -10,9 +10,9 @@ use crate::{
     engine::{AttackTarget, Command},
     ids::{PlayerId, PlotId, UnitId},
     model::{Game, Phase, PlayerKind, Unit},
-    query,
+    query::{self, movement::observed::Facts},
     rules::{AttackMode, Domain, FormationClass, Ruleset, UnitDef},
-    unit_orders::hold_placement::shares_formation_type,
+    unit_orders::{hold_placement::shares_formation_type, stock_operation_reachable_arrivals},
 };
 use std::cmp::Ordering;
 
@@ -23,6 +23,50 @@ pub(crate) enum AttackOrderBlocker {
     CyclicStagingOrder(AssaultTeam),
     RequiresCheckedSwap { mover: UnitId, occupant: UnitId },
     MissingMeleeReachability(UnitId),
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum MeleeReachability {
+    WithinOneTurn,
+    NotWithinOneTurn,
+}
+
+pub(crate) fn cache_melee_reachability(
+    rules: &Ruleset,
+    facts: Facts<'_>,
+    id: UnitId,
+    target: PlotId,
+) -> Option<MeleeReachability> {
+    let (unit, definition) = live_unit(rules, facts.game, facts.actor(), id)?;
+    // Nihang melee strength can change with the owner's military buildings.
+    if definition.ranged <= 0
+        || !(raw_melee_exceeds_ranged(rules, facts.game, id, unit, definition)
+            || unit.kind == "nihang")
+    {
+        return None;
+    }
+    let mut arrivals = stock_operation_reachable_arrivals(rules, facts, id).peekable();
+    // An available cache always includes the starting plot. The native check
+    // allows the city arrival to consume all projected movement.
+    arrivals.peek()?;
+    Some(
+        if arrivals.any(|arrival| arrival.plot == target && arrival.turn <= 1) {
+            MeleeReachability::WithinOneTurn
+        } else {
+            MeleeReachability::NotWithinOneTurn
+        },
+    )
+}
+
+fn raw_melee_exceeds_ranged(
+    rules: &Ruleset,
+    game: &Game,
+    id: UnitId,
+    unit: &Unit,
+    definition: &UnitDef,
+) -> bool {
+    let raw = crate::tactics::stock_raw_combat_strengths(rules, game, id, unit, definition);
+    raw.melee > raw.ranged
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -67,6 +111,7 @@ pub(crate) fn execute(
     owner: PlayerId,
     enemy: PlayerId,
     assignments: &[AttackAssignment],
+    melee_reachability: impl Fn(UnitId, PlotId) -> Option<MeleeReachability>,
     mut execute_order: impl FnMut(&mut Game, AttackOrder) -> bool,
 ) -> Vec<AttackOrderBlocker> {
     let mut blockers = Vec::new();
@@ -163,11 +208,16 @@ pub(crate) fn execute(
                     continue;
                 }
                 if mode == AttackMode::Ranged
-                    && crate::diplomacy::live_unit_melee(game, &unit.kind, owner, definition.melee)
-                        > definition.ranged
+                    && raw_melee_exceeds_ranged(rules, game, id, unit, definition)
                 {
-                    blockers.push(AttackOrderBlocker::MissingMeleeReachability(id));
-                    continue;
+                    match melee_reachability(id, target.plot) {
+                        Some(MeleeReachability::WithinOneTurn) => continue,
+                        Some(MeleeReachability::NotWithinOneTurn) => {}
+                        None => {
+                            blockers.push(AttackOrderBlocker::MissingMeleeReachability(id));
+                            continue;
+                        }
+                    }
                 }
                 execute_order(
                     game,
