@@ -309,7 +309,15 @@ pub(super) fn person_step_allowed(
     );
     let bridge = facts.bridge_step(rules, current, to);
     let from = facts.tile(current);
-    let step = PersonStepSurface::new(game, current, from, admiral, embarked, bridge);
+    let step = PersonStepSurface::new(
+        game,
+        current,
+        from,
+        admiral,
+        embarked,
+        bridge,
+        rules.id == crate::content::STOCK_RULESET_ID,
+    );
     if !admiral {
         let (from_sea, to_sea) = step.cliff_surfaces(from, tile);
         let cliff = if bridge.stock() {

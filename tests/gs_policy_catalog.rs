@@ -155,25 +155,35 @@ fn military_organization_grants_actual_great_general_movement() {
                 .is_some_and(|tile| !query::is_water(tile))
         })
         .collect();
-    let (flat, rough) = (adjacent[0], adjacent[1]);
+    let (approach, rough) = adjacent
+        .iter()
+        .find_map(|&approach| {
+            adjacent
+                .iter()
+                .copied()
+                .find(|&plot| s.game.board.distance(approach, plot) == Some(1))
+                .map(|rough| (approach, rough))
+        })
+        .unwrap();
     let spare: Vec<_> = s
         .game
         .board
         .neighbors(origin)
         .into_iter()
         .filter(|plot| {
-            ![flat, rough].contains(plot) && !s.game.units.iter().any(|(_, u)| u.plot == *plot)
+            ![approach, rough].contains(plot) && !s.game.units.iter().any(|(_, u)| u.plot == *plot)
         })
         .collect();
     let (staging, coast) = (spare[0], spare[1]);
-    for (id, hills) in [(flat, false), (rough, true), (staging, false)] {
+    for id in [approach, rough, staging] {
         let tile = s.game.board.get_mut(id).unwrap();
         tile.terrain = Terrain::Grassland;
         vegetation_fixture::clear_feature(tile);
-        tile.feature = hills.then_some(Feature::Woods);
-        tile.hills = hills;
-        assert!(s.game.board.set_river(origin, id, hills));
+        tile.feature = (id == rough).then_some(Feature::Woods);
+        tile.hills = id != staging;
+        assert!(s.game.board.set_river(origin, id, false));
     }
+    assert!(s.game.board.set_river(approach, rough, true));
     let tile = s.game.board.get_mut(coast).unwrap();
     tile.terrain = Terrain::Coast;
     vegetation_fixture::clear_feature(tile);
@@ -201,21 +211,12 @@ fn military_organization_grants_actual_great_general_movement() {
     assert_eq!(movement(&s, 2), points(4));
     assert!(ordinary_content::active_policy_keys(&s.rules, &s.game, A).any(|key| key == policy));
     let long_step = move_person(1, rough);
+    s.execute(A, move_person(1, approach)).unwrap();
+    assert_eq!(movement(&s, 1), points(4));
     assert_eq!(
         culture::person_move_cost(&s.rules, &s.game, 1, rough),
         points(5)
     );
-    assert!(
-        s.player_view()
-            .unwrap()
-            .action_space()
-            .unwrap()
-            .contains(&long_step)
-    );
-    assert!(s.validate(A, &long_step).is_ok());
-    s.execute(A, move_person(1, flat)).unwrap();
-    s.execute(A, move_person(1, origin)).unwrap();
-    assert_eq!(movement(&s, 1), points(4));
 
     let snapshot = s.snapshot_json().unwrap();
     let mut s = Simulator::from_snapshot_json(s.rules.clone(), &snapshot).unwrap();
@@ -237,6 +238,14 @@ fn military_organization_grants_actual_great_general_movement() {
     assert_eq!(movement(&s, 0), points(6));
     assert_eq!(movement(&s, 1), points(6));
     assert_eq!(movement(&s, 2), points(4));
+    assert!(
+        s.player_view()
+            .unwrap()
+            .action_space()
+            .unwrap()
+            .contains(&long_step)
+    );
+    assert!(s.validate(A, &long_step).is_ok());
     s.execute(A, long_step).unwrap();
     assert_eq!(movement(&s, 1), points(1));
 

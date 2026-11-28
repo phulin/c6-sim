@@ -134,6 +134,119 @@ fn stacking_command(command: Command) -> c6_sim::engine::Command {
 }
 
 #[test]
+fn stock_great_person_city_center_steps_use_city_edge_prices() {
+    use c6_sim::{MovementPoints, RouteTier, engine::Simulator};
+
+    let actor = PlayerId(0);
+    let (city, bank, field) = (PlotId(65), PlotId(66), PlotId(67));
+    let start = MovementPoints::from_quarters(14);
+    let (rules, game, _) = fixture();
+    for (stock, from, to, road, price_quarters) in [
+        (true, bank, city, RouteTier::None, 4),
+        (true, city, bank, RouteTier::None, 12),
+        (true, bank, field, RouteTier::None, 20),
+        (true, city, bank, RouteTier::Ancient, 4),
+        (true, bank, city, RouteTier::Railroad, 1),
+        (false, bank, city, RouteTier::None, 16),
+        (false, city, bank, RouteTier::None, 20),
+    ] {
+        let (mut rules, mut game) = (rules.clone(), game.clone());
+        if !stock {
+            rules.id = "authored_great_person_movement".into();
+            game.ruleset_id.clone_from(&rules.id);
+        }
+        assert!(game.board.set_river(from, to, true));
+        game.board.get_mut(from).unwrap().road = road;
+        let destination = game.board.get_mut(to).unwrap();
+        destination.road = road;
+        destination.hills = true;
+        destination.feature = destination.city.is_none().then_some(Feature::Woods);
+        let scientist = person(&mut game, "euclid", from);
+        game.systems.culture.people[scientist as usize].location = culture::PersonLocation::OnMap {
+            plot: from,
+            movement: start,
+            embarked: false,
+        };
+        remember_stacking_map(&mut game, actor);
+        let mut sim = Simulator {
+            rules: rules.into(),
+            game,
+        };
+        let step = Command::MovePerson {
+            person: scientist,
+            to,
+        };
+        let command = stacking_command(step.clone());
+        let cost = MovementPoints::from_quarters(price_quarters);
+        assert_eq!(
+            culture::person_move_cost(&sim.rules, &sim.game, scientist, to),
+            cost,
+            "stock {stock}, {from:?} to {to:?}, {road:?}"
+        );
+        let allowed = cost <= start;
+        let view = sim.player_view().unwrap();
+        assert_eq!(
+            view.culture_options(culture::DecisionScope::Person(scientist))
+                .iter()
+                .any(|option| option.command == step),
+            allowed
+        );
+        assert_eq!(view.allows(&command).unwrap(), allowed);
+        assert_eq!(sim.validate(actor, &command).is_ok(), allowed);
+        assert_eq!(sim.execute(actor, command).is_ok(), allowed);
+        let expected = if allowed {
+            (to, start.spend(cost))
+        } else {
+            (from, start)
+        };
+        assert_eq!(
+            culture::person_position(&sim.game, scientist),
+            Some(expected)
+        );
+    }
+}
+
+#[test]
+fn stock_great_person_shore_steps_at_a_city_center_cost_one() {
+    use c6_sim::{MovementPoints, engine::Simulator};
+
+    let (rules, mut game, _) = fixture();
+    let actor = PlayerId(0);
+    let (city, coast) = (PlotId(65), PlotId(66));
+    game.board.get_mut(city).unwrap().hills = true;
+    game.board.get_mut(coast).unwrap().terrain = Terrain::Coast;
+    game.players
+        .get_mut(actor)
+        .unwrap()
+        .technologies
+        .insert("shipbuilding".into());
+    let scientist = person(&mut game, "euclid", city);
+    remember_stacking_map(&mut game, actor);
+    let mut sim = Simulator {
+        rules: rules.into(),
+        game,
+    };
+    for (to, left, embarked) in [(coast, 3, true), (city, 2, false)] {
+        let command = stacking_command(Command::MovePerson {
+            person: scientist,
+            to,
+        });
+        assert!(sim.player_view().unwrap().allows(&command).unwrap());
+        assert_eq!(
+            culture::person_move_cost(&sim.rules, &sim.game, scientist, to),
+            MovementPoints::ONE
+        );
+        sim.execute(actor, command).unwrap();
+        let person = &sim.game.systems.culture.people[scientist as usize];
+        assert_eq!(
+            person.on_map(),
+            Some((to, MovementPoints::from_whole(left)))
+        );
+        assert_eq!(person.embarked(&sim.game), embarked);
+    }
+}
+
+#[test]
 fn civilian_endpoint_is_shared_by_unit_and_person_movement() {
     use c6_sim::engine::{Command as EngineCommand, Simulator};
     let (rules, mut game, _) = fixture();

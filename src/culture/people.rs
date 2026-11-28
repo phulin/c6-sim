@@ -872,6 +872,7 @@ pub(super) struct PersonStepSurface {
     embarked: bool,
     bridge: crate::bridges::Step,
     submerged_coast: bool,
+    stock: bool,
 }
 
 impl PersonStepSurface {
@@ -882,6 +883,7 @@ impl PersonStepSurface {
         admiral: bool,
         embarked: bool,
         bridge: crate::bridges::Step,
+        stock: bool,
     ) -> Self {
         Self {
             admiral,
@@ -891,6 +893,7 @@ impl PersonStepSurface {
                 && !embarked
                 && !bridge.stock()
                 && source.is_some_and(|tile| stock_submerged_coast(game, from, tile)),
+            stock,
         }
     }
 
@@ -902,10 +905,30 @@ impl PersonStepSurface {
             person_is_admiral(person),
             person.embarked(game),
             crate::bridges::step(rules, game, from, to),
+            rules.id == crate::content::STOCK_RULESET_ID,
         )
     }
 
     pub(super) fn cost(
+        self,
+        from: &Plot,
+        to: &Plot,
+        river: bool,
+        facility: bool,
+        shore_discount: bool,
+    ) -> MovementPoints {
+        let city_source = self.stock && from.city.is_some();
+        let city_destination = self.stock && to.city.is_some();
+        let river = river && !city_source && !city_destination;
+        let cost = self.surface_cost(from, to, river, facility, shore_discount);
+        if city_destination {
+            cost.min(MovementPoints::ONE)
+        } else {
+            cost
+        }
+    }
+
+    fn surface_cost(
         self,
         from: &Plot,
         to: &Plot,
