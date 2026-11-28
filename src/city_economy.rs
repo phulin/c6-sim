@@ -7,6 +7,7 @@ pub(crate) mod specialists;
 
 use crate::{
     diplomacy::border_expulsion::{AccessLoss, relocate},
+    hex::{Hex, HexGeometry},
     ids::*,
     model::{improvement_ownership, *},
     rules::Ruleset,
@@ -1341,10 +1342,51 @@ fn border_tile_choices(rules: &Ruleset, game: &Game, city: CityId) -> Vec<PlotId
     choices
 }
 
-fn stock_border_tile_choices(rules: &Ruleset, game: &Game, city: &City) -> Vec<PlotId> {
-    use crate::hex::Hex;
+const STOCK_BORDER_RADIUS: i32 = 5;
 
-    const RADIUS: i32 = 5;
+fn stock_border_frontier(
+    board: &crate::hex::Board,
+    geometry: HexGeometry,
+    city: &City,
+    origin: Hex,
+) -> [u16; (2 * STOCK_BORDER_RADIUS + 1) as usize] {
+    const RADIUS: i32 = STOCK_BORDER_RADIUS;
+    const SOURCE_RADIUS: i64 = (RADIUS + 1) as i64;
+    // Each axial q offset has one bit per r offset in the search radius.
+    let mut frontier = [0; (2 * RADIUS + 1) as usize];
+    for &plot in &city.territory {
+        let Some(source) = board
+            .get(plot)
+            .filter(|tile| tile.owner == Some(city.owner))
+            .and_then(|_| geometry.hex(plot))
+        else {
+            continue;
+        };
+        let mut q = i64::from(source.q) - i64::from(origin.q);
+        let r = source.r - origin.r;
+        if board.wrap_x && q.abs() > SOURCE_RADIUS {
+            q -= q.signum() * i64::from(board.width);
+        }
+        if q.abs()
+            .max(i64::from(r).abs())
+            .max((q + i64::from(r)).abs())
+            > SOURCE_RADIUS
+        {
+            continue;
+        }
+        for direction in Hex::DIRECTIONS {
+            let q = q as i32 + direction.q;
+            let r = r + direction.r;
+            if q.abs().max(r.abs()).max((q + r).abs()) <= RADIUS {
+                frontier[(q + RADIUS) as usize] |= 1 << (r + RADIUS);
+            }
+        }
+    }
+    frontier
+}
+
+fn stock_border_tile_choices(rules: &Ruleset, game: &Game, city: &City) -> Vec<PlotId> {
+    const RADIUS: i32 = STOCK_BORDER_RADIUS;
     let board = &game.board;
     let geometry = board.geometry();
     let Some(origin) = board.get(city.plot).and_then(|_| geometry.hex(city.plot)) else {
@@ -1352,11 +1394,26 @@ fn stock_border_tile_choices(rules: &Ruleset, game: &Game, city: &City) -> Vec<P
     };
     // A wrapped image lies outside the search radius when the width exceeds its diameter.
     let use_offset_distance = !board.wrap_x || board.width > 2 * RADIUS as u32;
+    // A plot bordering a candidate may be six steps away. On narrow wrapped
+    // boards there can be multiple source images, so keep the full axial scan.
+    let frontier = (!board.wrap_x || board.width > 2 * (RADIUS + 1) as u32)
+        .then(|| stock_border_frontier(board, geometry, city, origin));
     let mut neighbors = [PlotId(0); 6];
     let mut best_score = i64::MAX;
     let mut choices = Vec::new();
     for dq in -RADIUS..=RADIUS {
-        for dr in (-RADIUS).max(-dq - RADIUS)..=RADIUS.min(-dq + RADIUS) {
+        let mut candidates = frontier.as_ref().map_or_else(
+            || {
+                let first = (-RADIUS).max(-dq - RADIUS);
+                let last = RADIUS.min(-dq + RADIUS);
+                ((1_u16 << (last - first + 1)) - 1) << (first + RADIUS)
+            },
+            |rows| rows[(dq + RADIUS) as usize],
+        );
+        // Visit increasing axial offsets to preserve the order of tied plots.
+        while candidates != 0 {
+            let dr = candidates.trailing_zeros() as i32 - RADIUS;
+            candidates &= candidates - 1;
             let hex = Hex {
                 q: origin.q + dq,
                 r: origin.r + dr,
@@ -1368,7 +1425,7 @@ fn stock_border_tile_choices(rules: &Ruleset, game: &Game, city: &City) -> Vec<P
                 continue;
             };
             let adjacent = board.neighbors_into(plot, &mut neighbors);
-            if !touches_city(game, city, adjacent) {
+            if frontier.is_none() && !touches_city(game, city, adjacent) {
                 continue;
             }
             let distance = if use_offset_distance {
