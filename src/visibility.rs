@@ -1937,6 +1937,30 @@ impl<'a> UnitSight<'a> {
         self.visible_distance(plot).is_some()
     }
 
+    /// Attack planning uses the live source's footprint when it covers the
+    /// request. Otherwise it projects the unit's sight at the requested range.
+    pub(crate) fn sees_plot_from_attack_origin(
+        &self,
+        from: PlotId,
+        to: PlotId,
+        distance: u32,
+    ) -> bool {
+        if from == self.source.plot && distance <= self.range {
+            return self.sees_plot(to);
+        }
+        Self::from_source(
+            self.rules,
+            self.game,
+            self.observer,
+            SightSource {
+                plot: from,
+                line: self.source.line,
+            },
+            distance,
+        )
+        .sees_plot(to)
+    }
+
     fn detects_at(&self, plot: PlotId) -> bool {
         self.visible_distance(plot)
             .is_some_and(|distance| distance <= 1 || self.reveals_concealed())

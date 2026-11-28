@@ -13,8 +13,9 @@ pub(crate) mod hold_placement;
 pub(crate) mod policy;
 mod routes;
 pub(crate) use routes::{
-    PlannedRoute, plan_exploration_route, plan_move_to_route, stock_free_city_wander_destinations,
-    stock_operation_reachable_arrivals, stock_operation_reachable_plots, validate_move_to_endpoint,
+    PlannedRoute, plan_exploration_route, plan_move_to_route, stock_attack_origins,
+    stock_free_city_wander_destinations, stock_operation_reachable_arrivals,
+    stock_operation_reachable_plots, validate_move_to_endpoint,
 };
 
 pub(crate) fn has_route_domain(rules: &Ruleset, unit: &Unit) -> bool {

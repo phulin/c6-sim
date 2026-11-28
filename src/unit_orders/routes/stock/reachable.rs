@@ -16,7 +16,7 @@ use crate::{
 };
 use std::collections::{BTreeMap, VecDeque, btree_map::Entry};
 
-const REACHABLE_TURNS: u32 = 2;
+pub(super) const REACHABLE_TURNS: u32 = 2;
 const WANDER_RANGE: u32 = 5;
 
 /// Ordered destinations for the ordinary land case of Free City Wander Near Camp.
@@ -110,10 +110,10 @@ pub(crate) struct StockOperationArrival {
 }
 
 #[derive(Clone, Copy)]
-struct Arrival {
-    plot: PlotId,
+pub(super) struct Arrival {
+    pub(super) plot: PlotId,
     embarked: u8,
-    travel: Travel,
+    pub(super) travel: Travel,
     score: StockScore,
     terminal: bool,
 }
@@ -165,7 +165,28 @@ fn hostile_district(rules: &Ruleset, facts: Facts<'_>, tile: &Plot) -> bool {
 }
 
 fn reachable(search: &mut RouteSearch<'_, '_>, id: UnitId) -> Vec<Arrival> {
+    traverse(search, id, None)
+}
+
+/// Attack origins sample the actual start and every valid land step before
+/// the search decides whether that step improves the child's movement label.
+pub(super) fn visit_attack_steps(
+    search: &mut RouteSearch<'_, '_>,
+    id: UnitId,
+    mut sample: impl FnMut(Option<PlotId>, Arrival),
+) {
+    traverse(search, id, Some(&mut sample));
+}
+
+type AttackSample<'a> = dyn FnMut(Option<PlotId>, Arrival) + 'a;
+
+fn traverse(
+    search: &mut RouteSearch<'_, '_>,
+    id: UnitId,
+    mut sample: Option<&mut AttackSample<'_>>,
+) -> Vec<Arrival> {
     let operation = matches!(search.goal, Goal::OperationReachability);
+    let attack_origins = sample.is_some();
     let facts = search.facts;
     let rules = search.rules;
     let game = facts.game;
@@ -175,7 +196,7 @@ fn reachable(search: &mut RouteSearch<'_, '_>, id: UnitId) -> Vec<Arrival> {
         .member_facts
         .iter()
         .all(|member| member.domain() == Domain::Land);
-    if !operation
+    if (!operation || attack_origins)
         && (origin.embarked != 0
             || game.board.get(origin.plot).is_none_or(query::is_water)
             || !land_formation)
@@ -206,10 +227,14 @@ fn reachable(search: &mut RouteSearch<'_, '_>, id: UnitId) -> Vec<Arrival> {
         score: StockScore::default(),
         terminal: full.is_empty(),
     };
-    let mut results = Vec::with_capacity(capacity);
+    let mut results = Vec::new();
     let mut insertion_order = Vec::new();
-    if operation {
+    if let Some(sample) = &mut sample {
+        sample(None, start);
+    } else if operation {
         insertion_order.push(origin.plot);
+    } else {
+        results.reserve(capacity);
     }
     // Operation reachability uses live combat for arrival cost and visible
     // combat for stopping expansion. Free City Wander uses disclosed landings.
@@ -260,9 +285,15 @@ fn reachable(search: &mut RouteSearch<'_, '_>, id: UnitId) -> Vec<Arrival> {
             if operation && !revealed {
                 continue;
             }
+            if attack_origins && game.board.get(edge.to).is_none_or(query::is_water) {
+                continue;
+            }
             let Some((position, landing, cost)) = search.quote(edge, true) else {
                 continue;
             };
+            if attack_origins && position.embarked != 0 {
+                continue;
+            }
             let child = position.plot;
             let tile = game
                 .board
@@ -324,13 +355,18 @@ fn reachable(search: &mut RouteSearch<'_, '_>, id: UnitId) -> Vec<Arrival> {
                     .plus(StockScore::points(adjustment)),
                 terminal: !operation && hostile,
             };
+            if let Some(sample) = &mut sample {
+                sample(Some(plot), arrival);
+            }
             match labels.entry(child) {
                 Entry::Vacant(entry) => {
                     entry.insert(arrival);
-                    if operation {
+                    if operation && !attack_origins {
                         insertion_order.push(child);
+                        open.insert_with_ties(arrival.priority(), child, true);
+                    } else {
+                        open.insert(arrival.priority(), child);
                     }
-                    open.insert_with_ties(arrival.priority(), child, operation);
                 }
                 Entry::Occupied(mut entry) if arrival.score < entry.get().score => {
                     entry.insert(arrival);

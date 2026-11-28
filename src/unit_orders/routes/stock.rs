@@ -9,7 +9,9 @@ use crate::{
 };
 use std::collections::{BTreeMap, VecDeque};
 
+mod attack_origins;
 mod reachable;
+pub(crate) use attack_origins::stock_attack_origins;
 pub(crate) use reachable::{
     stock_free_city_wander_destinations, stock_operation_reachable_arrivals,
     stock_operation_reachable_plots,
