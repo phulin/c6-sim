@@ -2,8 +2,6 @@ use c6_sim::model::DistrictKind;
 use c6_sim::model::ImprovementKind;
 use c6_sim::model::PolicyKind;
 use c6_sim::model::ResourceKind;
-use c6_sim::model::DistrictKind;
-use c6_sim::model::ImprovementKind;
 use c6_sim::{
     engine,
     hex::{Board, Hex},
