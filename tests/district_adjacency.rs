@@ -1,6 +1,7 @@
 use crate::owner_activation::next_activation;
 use c6_sim::model::DistrictKind;
 use c6_sim::model::ImprovementKind;
+use c6_sim::model::ResourceKind;
 use c6_sim::religion::BeliefId;
 use std::{num::NonZeroU8, sync::Arc};
 

@@ -1,6 +1,7 @@
 //! Public-description coverage for this independent approximate simulator.
 use c6_sim::model::DistrictKind;
 use c6_sim::model::ImprovementKind;
+use c6_sim::model::ResourceKind;
 use c6_sim::religion::BeliefId;
 #[path = "support/vegetation.rs"]
 mod vegetation_fixture;

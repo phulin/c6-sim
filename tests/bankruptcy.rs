@@ -3,6 +3,7 @@ use c6_sim::model::{ProjectKind, ResourceKind};
 use super::owner_activation::next_activation;
 use c6_sim::model::BuildingKind;
 use c6_sim::model::DistrictKind;
+use c6_sim::model::ResourceKind;
 use c6_sim::religion::BeliefId;
 use c6_sim::{
     engine::{Command, Simulator},
