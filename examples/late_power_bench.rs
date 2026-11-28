@@ -57,6 +57,7 @@ fn fixture(rules: &Ruleset) -> Game {
         },
         rng,
         systems: Default::default(),
+        bookkeeping: Default::default(),
     };
     assert_eq!(
         game.players.insert(Player {

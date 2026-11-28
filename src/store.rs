@@ -1,6 +1,48 @@
 use crate::ids::Id;
 use serde::{Deserialize, Deserializer, Serialize};
-use std::marker::PhantomData;
+use std::{
+    marker::PhantomData,
+    sync::atomic::{AtomicU64, Ordering},
+};
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) struct StoreRevision(u64);
+
+#[derive(Debug, Default)]
+struct StoreRevisionState(AtomicU64);
+
+impl Clone for StoreRevisionState {
+    fn clone(&self) -> Self {
+        Self(AtomicU64::new(self.0.load(Ordering::Relaxed)))
+    }
+}
+
+impl StoreRevisionState {
+    fn invalidate(&mut self) {
+        *self.0.get_mut() = 0;
+    }
+
+    fn current(&self) -> StoreRevision {
+        static NEXT: AtomicU64 = AtomicU64::new(1);
+
+        let current = self.0.load(Ordering::Relaxed);
+        if current != 0 {
+            return StoreRevision(current);
+        }
+        let next = NEXT
+            .fetch_update(Ordering::Relaxed, Ordering::Relaxed, |old| {
+                old.checked_add(1)
+            })
+            .expect("store revision space exhausted");
+        match self
+            .0
+            .compare_exchange(0, next, Ordering::Relaxed, Ordering::Relaxed)
+        {
+            Ok(_) => StoreRevision(next),
+            Err(current) => StoreRevision(current),
+        }
+    }
+}
 
 /// Stable monotonic IDs, with tombstones retained across serialization.
 #[derive(Clone, Debug, Serialize)]
@@ -10,6 +52,8 @@ pub struct Store<I, T> {
     live: usize,
     #[serde(skip)]
     marker: PhantomData<I>,
+    #[serde(skip)]
+    revision: StoreRevisionState,
 }
 impl<I, T> Default for Store<I, T> {
     fn default() -> Self {
@@ -17,6 +61,7 @@ impl<I, T> Default for Store<I, T> {
             slots: Vec::new(),
             live: 0,
             marker: PhantomData,
+            revision: StoreRevisionState::default(),
         }
     }
 }
@@ -35,6 +80,7 @@ impl<'de, I, T: Deserialize<'de>> Deserialize<'de> for Store<I, T> {
             slots,
             live,
             marker: PhantomData,
+            revision: StoreRevisionState::default(),
         })
     }
 }
@@ -50,6 +96,7 @@ impl<I: Id, T> Store<I, T> {
         let id = I::from_index(self.slots.len());
         self.slots.push(Some(value));
         self.live += 1;
+        self.revision.invalidate();
         id
     }
     /// Allocate an ID for a record kept outside these slots.
@@ -65,17 +112,21 @@ impl<I: Id, T> Store<I, T> {
         assert!(slot.is_none(), "reserved slot is already filled");
         *slot = Some(value);
         self.live += 1;
+        self.revision.invalidate();
     }
 
     pub fn get(&self, id: I) -> Option<&T> {
         self.slots.get(id.index())?.as_ref()
     }
     pub fn get_mut(&mut self, id: I) -> Option<&mut T> {
-        self.slots.get_mut(id.index())?.as_mut()
+        let value = self.slots.get_mut(id.index())?.as_mut()?;
+        self.revision.invalidate();
+        Some(value)
     }
     pub fn remove(&mut self, id: I) -> Option<T> {
         let value = self.slots.get_mut(id.index())?.take()?;
         self.live -= 1;
+        self.revision.invalidate();
         Some(value)
     }
     pub fn contains(&self, id: I) -> bool {
@@ -91,6 +142,7 @@ impl<I: Id, T> Store<I, T> {
             .filter_map(|(i, v)| v.as_ref().map(|v| (I::from_index(i), v)))
     }
     pub fn iter_mut(&mut self) -> impl Iterator<Item = (I, &mut T)> {
+        self.revision.invalidate();
         self.slots
             .iter_mut()
             .enumerate()
@@ -104,6 +156,12 @@ impl<I: Id, T> Store<I, T> {
     }
     pub fn is_empty(&self) -> bool {
         self.live == 0
+    }
+
+    /// Identify the live contents for a derived index. Only stores used as an
+    /// index dependency allocate an identity. Clones keep it until a mutation.
+    pub(crate) fn revision(&self) -> StoreRevision {
+        self.revision.current()
     }
 }
 #[cfg(test)]

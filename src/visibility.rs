@@ -4,7 +4,7 @@ use crate::{
     environment::{CIRCUMNAVIGATION_KEY, HistoricMoment, historic_moment},
     geography::{self, GroundSight, river_names, terrain_territories},
     ids::*,
-    model::*,
+    model::{bookkeeping::PlotBitmap, *},
     rules::compiled_resources::{HiddenResources, ResourceRevealRequirements},
     space_race::SpaceRacePhase,
 };
@@ -14,13 +14,17 @@ use std::{
 };
 
 mod city_state_assault_reveals;
+mod coverage;
 pub mod intelligence;
 mod opening;
 mod stock_sight;
 mod unit_sight_events;
 pub mod world_rankings;
 
+use coverage::Contributor;
+pub(crate) use coverage::SightCoverage;
 pub(crate) use opening::discover_opening_geography;
+pub(crate) use stock_sight::ShortFootprints;
 use unit_sight_events::{UnitSightEvents, collect_moved_unit_sight};
 
 /// Borrowed public facts about a disclosed player and the actor's access.
@@ -638,7 +642,7 @@ fn collect_base_sight(
     game: &Game,
     needed_bases: &BTreeSet<PlayerId>,
     carrier_ranges: &BTreeMap<UnitId, u32>,
-    sites: &intelligence::Sites,
+    (sites, terrain): (&intelligence::Sites, SightTerrain<'_>),
     excluded_units: &[UnitId],
     sight_interests: Option<&SightInterests>,
 ) -> Vec<Option<SightPlots>> {
@@ -647,7 +651,6 @@ fn collect_base_sight(
     };
     // Player IDs index stable store slots, including gaps left by removed players.
     let mut base_sight: Vec<_> = (0..=last_owner.index()).map(|_| None).collect();
-    let terrain = sites.sight_terrain();
     for &owner in needed_bases {
         let mut visible = SightPlots::new(game.board.plots.len());
         let player = game.players.get(owner);
@@ -748,7 +751,18 @@ fn refresh(
     resource_reveals: Option<&ResourceRevealRequirements<'_>>,
 ) {
     let plot_count = game.board.plots.len();
-    sites.prepare_short_footprints(rules, game, changed_entities);
+    let mut short_sight = game.bookkeeping.short_sight.take();
+    let ground = sites.ground_sight();
+    if let Some(ground) = ground.filter(|_| stock_sight::applies(game, 2)) {
+        let changed = changed_entities.filter(|_| sites.tracks_plot_changes);
+        ShortFootprints::reconcile(&mut short_sight, rules, game, ground, changed);
+    } else {
+        short_sight = None;
+    }
+    let terrain = SightTerrain {
+        ground,
+        short_footprints: short_sight.as_ref(),
+    };
     let mut military_partners = BTreeMap::<_, Vec<_>>::new();
     for (a, b) in crate::diplomacy::alliances_sharing_visibility(game) {
         military_partners.entry(a).or_default().push(b);
@@ -814,14 +828,13 @@ fn refresh(
         .keys()
         .any(|&unit| crate::npc::observes_unit_sight(game, unit));
     let sight_interests = (discoveries || scout_reports).then_some(&interests);
-    let terrain = sites.sight_terrain();
     let carrier_ranges = crate::query::carrier_sight_ranges(rules, game);
     let mut base_sight: Vec<_> = collect_base_sight(
         rules,
         game,
         &needed_bases,
         &carrier_ranges,
-        sites,
+        (sites, terrain),
         &[],
         sight_interests,
     )
@@ -890,10 +903,18 @@ fn refresh(
             &assault_bases
         };
         let excluded = passage.map_or(moved_units, |p| &p.participants);
-        collect_base_sight(rules, game, bases, &carrier_ranges, sites, excluded, None)
+        collect_base_sight(
+            rules,
+            game,
+            bases,
+            &carrier_ranges,
+            (sites, terrain),
+            excluded,
+            None,
+        )
     });
     // Suzerainty adds city-center sight outside the shareable base sight.
-    let suzerain_sight: BTreeMap<_, _> = observers
+    let suzerain_sight: BTreeMap<PlayerId, Shared<BTreeSet<PlotId>>> = observers
         .iter()
         .filter(|sight| sight.recalculate)
         .filter_map(|sight| {
@@ -913,7 +934,7 @@ fn refresh(
                     false,
                 );
             }
-            Some((sight.actor, shared.into_ordered()))
+            Some((sight.actor, shared.into_ordered().into()))
         })
         .collect();
     // Replay the owner's aggregate sight. The simulator's separate suzerain
@@ -953,7 +974,9 @@ fn refresh(
     let reveal_requirements = OnceCell::new();
     let mut hidden_resources = HiddenResources::default();
     let mut entity_knowledge = std::mem::take(&mut game.systems.entity_knowledge);
-    let mut observed_marks = intelligence::ObservedPlotMarks::new(plot_count);
+    let mut observed_marks = intelligence::ObservedPlotMarks::take(game, plot_count);
+    let mut coverage = std::mem::take(&mut game.bookkeeping.sight_coverage);
+    coverage.retain(|actor| game.players.contains(actor));
     let mut geography_observers = Vec::with_capacity(observers.len());
     let mut scoped_plot_knowledge =
         changed_entities.is_some() && !refresh_all_cliffs && sites.tracks_plot_changes;
@@ -968,6 +991,7 @@ fn refresh(
         if changed_entities.is_none() || sight.recalculate || passage_for_player.is_some() {
             geography_observers.push(id);
         }
+        let observer = game.players.get(id).unwrap();
         let new_visible = sight.recalculate.then(|| {
             // Partners can still need the frozen base after its owner publishes sight.
             let base = &mut base_sight[id.index()];
@@ -980,17 +1004,18 @@ fn refresh(
             } else {
                 base.take().expect("recalculated sight owner")
             };
-            for partner in partners.clone() {
-                if let Some(Some(sight)) = base_sight.get(partner.index()) {
-                    visible.plots.extend(sight.plots.iter().copied());
-                }
-            }
-            if let Some(shared) = suzerain_sight.get(&id) {
-                visible.plots.extend(shared.iter().copied());
-            }
+            let personal = (Contributor::Player(id), visible.plots.clone());
+            let shared = partners.clone().filter_map(|partner| {
+                let source = base_sight.get(partner.index())?.as_ref()?;
+                Some((Contributor::Player(partner), source.plots.clone()))
+            });
+            let suzerain = suzerain_sight
+                .get(&id)
+                .map(|shared| (Contributor::SuzerainCityCenters, shared.clone()));
+            let sources = std::iter::once(personal).chain(shared).chain(suzerain);
+            visible.plots = coverage.publish(id, plot_count, &observer.visible, sources);
             visible
         });
-        let observer = game.players.get(id).unwrap();
         let visible = new_visible
             .as_ref()
             .map_or(&*observer.visible, |sight| &*sight.plots);
@@ -1055,7 +1080,7 @@ fn refresh(
                 // Full publication samples entity sightings and plot memory over the
                 // same sight, including any passage glimpses.
                 if changed_entities.is_none() {
-                    memory_marks = assessment.dense_membership();
+                    memory_marks = Some(assessment.membership());
                 }
                 intelligence::Observer {
                     actor: id,
@@ -1206,6 +1231,9 @@ fn refresh(
         }
     }
     game.systems.entity_knowledge = entity_knowledge;
+    game.bookkeeping.observed_plots = observed_marks.into_bitmap();
+    game.bookkeeping.short_sight = short_sight;
+    game.bookkeeping.sight_coverage = coverage;
     let surveyed_continents = (sites.tracks_plot_changes
         && game.systems.geography.continent_names.len() > 1)
         .then(|| {
@@ -1472,50 +1500,39 @@ impl CliffSight {
 
 /// Temporary radius membership with only the visited plots to sort for publication.
 struct SightPlots {
-    marks: Vec<u8>,
+    visible: PlotBitmap,
+    short_sources: [PlotBitmap; 4],
     plots: Vec<PlotId>,
     additions: Vec<UnitSightAddition>,
 }
 
-const SIGHT_VISIBLE: u8 = 1;
-
 impl SightPlots {
     fn new(plot_count: usize) -> Self {
         Self {
-            marks: vec![0; plot_count],
+            visible: PlotBitmap::new(plot_count),
+            short_sources: std::array::from_fn(|_| PlotBitmap::new(plot_count)),
             plots: Vec::new(),
             additions: Vec::new(),
         }
     }
 
     fn contains(&self, plot: PlotId) -> bool {
-        self.marks
-            .get(plot.index())
-            .map(|mark| mark & SIGHT_VISIBLE != 0)
+        self.visible
+            .contains(plot)
             .unwrap_or_else(|| self.plots.contains(&plot))
     }
 
     fn record(&mut self, plot: PlotId) {
-        if let Some(mark) = self.marks.get_mut(plot.index()) {
-            if *mark & SIGHT_VISIBLE != 0 {
-                return;
-            }
-            *mark |= SIGHT_VISIBLE;
+        if self.visible.insert(plot) != Some(false) {
+            self.plots.push(plot);
         }
-        self.plots.push(plot);
     }
 
     #[inline]
     fn reveal_if(&mut self, plot: PlotId, clear: impl FnOnce() -> bool) {
-        if let Some(mark) = self.marks.get_mut(plot.index()) {
-            if *mark & SIGHT_VISIBLE != 0 || !clear() {
-                return;
-            }
-            *mark |= SIGHT_VISIBLE;
-        } else if self.plots.contains(&plot) || !clear() {
-            return;
+        if !self.contains(plot) && clear() {
+            self.record(plot);
         }
-        self.plots.push(plot);
     }
 
     /// Mark a short stock source before tracing its independent footprint.
@@ -1524,14 +1541,8 @@ impl SightPlots {
         if !matches!(range, 2 | 3) {
             return true;
         }
-        let Some(mark) = self.marks.get_mut(center.index()) else {
-            return true;
-        };
-        // Bit zero records plot visibility. Four more bits distinguish footprints.
-        let source = 1 << (range - 1 + 2 * u32::from(ignore_woods));
-        let fresh = *mark & source == 0;
-        *mark |= source;
-        fresh
+        let source = (range - 2 + 2 * u32::from(ignore_woods)) as usize;
+        self.short_sources[source].insert(center).unwrap_or(true)
     }
 
     fn into_ordered(self) -> BTreeSet<PlotId> {
@@ -2201,8 +2212,7 @@ mod tests {
         board.get_mut(missing).unwrap().hills = true;
 
         let mut marks = intelligence::ObservedPlotMarks::new(board.plots.len());
-        let membership = marks.observe(&observed).dense_membership();
-        assert!(membership.is_some());
+        let membership = Some(marks.observe(&observed).membership());
         publish_observed_plots(&board, &observed, membership, &mut known, |_| true);
         assert!(known[&deposit].resource.is_none());
         assert!(known[&changed].hills);
@@ -3253,6 +3263,7 @@ mod tests {
         let actor = PlayerId(0);
         add_sight_unit(&mut game, actor, PlotId(3), "warrior");
         refresh_visibility(&rules, &mut game);
+        assert!(game.bookkeeping.short_sight.is_some());
         let out_of_range = PlotId(17);
         let formerly_visible = PlotId(5);
         let player = game.players.get_mut(actor).unwrap();
@@ -3580,9 +3591,28 @@ mod tests {
         let sites = intelligence::Sites::new(&game);
         let owners = BTreeSet::from([first, later]);
         let carriers = BTreeMap::new();
-        let base = collect_base_sight(&rules, &game, &owners, &carriers, &sites, &[], None);
-        let stationary =
-            collect_base_sight(&rules, &game, &owners, &carriers, &sites, &[moving], None);
+        let terrain = SightTerrain {
+            ground: sites.ground_sight(),
+            short_footprints: None,
+        };
+        let base = collect_base_sight(
+            &rules,
+            &game,
+            &owners,
+            &carriers,
+            (&sites, terrain),
+            &[],
+            None,
+        );
+        let stationary = collect_base_sight(
+            &rules,
+            &game,
+            &owners,
+            &carriers,
+            (&sites, terrain),
+            &[moving],
+            None,
+        );
 
         assert!(base[removed.index()].is_none());
         assert!(stationary[removed.index()].is_none());

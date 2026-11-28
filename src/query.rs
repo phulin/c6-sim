@@ -2716,8 +2716,8 @@ fn assess_entry_for(
     }
     let mut occupants = game
         .units
-        .iter()
-        .filter(|&(other, v)| other != id && v.plot == to && !excluded.contains(&other))
+        .units_at(to)
+        .filter(|&(other, _)| other != id && !excluded.contains(&other))
         .peekable();
     let mut people = great_person_occupants(game, |plot| plot == to).peekable();
     let mut landing = Landing::Open;

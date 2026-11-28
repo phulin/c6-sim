@@ -285,30 +285,35 @@ pub(super) fn truth_zone_of_control(
     target: ZoneOfControlTarget,
     include: impl Fn(UnitId) -> bool,
 ) -> bool {
-    game.units.iter().any(|(id, unit)| {
-        unit.owner != owner
-            && unit.hp > 0
-            && game.board.distance(unit.plot, to) == Some(1)
-            && rules.units.get_kind(&unit.kind).is_some_and(|definition| {
-                target.source_projects(
-                    definition,
-                    unit.promotions.contains("suppression"),
-                    unit.embarked,
-                    || super::at_war(game, owner, unit.owner),
-                    |religion| religious_hostility(unit.religion, religion),
+    let mut buffer = [PlotId(0); 6];
+    game.board
+        .neighbors_into(to, &mut buffer)
+        .iter()
+        .flat_map(|&plot| game.units.units_at(plot))
+        .any(|(id, unit)| {
+            unit.owner != owner
+                && unit.hp > 0
+                && game.board.get(unit.plot).is_some()
+                && rules.units.get_kind(&unit.kind).is_some_and(|definition| {
+                    target.source_projects(
+                        definition,
+                        unit.promotions.contains("suppression"),
+                        unit.embarked,
+                        || super::at_war(game, owner, unit.owner),
+                        |religion| religious_hostility(unit.religion, religion),
+                    )
+                })
+                && target.crosses_edge(
+                    || game.board.is_river_crossing(unit.plot, to),
+                    || {
+                        !(crate::bridges::deck(rules, game, unit.plot)
+                            || crate::bridges::deck(rules, game, to))
+                            || crate::bridges::land_edge(rules, game, unit.plot, to)
+                    },
+                    || crate::canals::naval_edge(rules, game, unit.plot, to),
                 )
-            })
-            && target.crosses_edge(
-                || game.board.is_river_crossing(unit.plot, to),
-                || {
-                    !(crate::bridges::deck(rules, game, unit.plot)
-                        || crate::bridges::deck(rules, game, to))
-                        || crate::bridges::land_edge(rules, game, unit.plot, to)
-                },
-                || crate::canals::naval_edge(rules, game, unit.plot, to),
-            )
-            && include(id)
-    })
+                && include(id)
+        })
 }
 
 pub(crate) fn member_can_attack(rules: &Ruleset, unit: &Unit) -> bool {
@@ -442,46 +447,25 @@ fn stock_zone_of_control(
     open: impl FnOnce() -> bool,
 ) -> bool {
     let geometry = game.board.geometry();
-    let mut buffer = [PlotId(0); 6];
-    let neighbors = geometry.neighbors_into(to, &mut buffer);
-    let unit_projectors = OnceCell::<[bool; 6]>::new();
     let projects_from_unit = |plot| {
         target.is_some_and(|target| {
-            let sources = unit_projectors.get_or_init(|| {
-                let mut sources = [false; 6];
-                for (id, unit) in game.units.iter() {
-                    if unit.owner == owner || unit.hp <= 0 {
-                        continue;
-                    }
-                    let Some(index) = neighbors.iter().position(|&plot| plot == unit.plot) else {
-                        continue;
-                    };
-                    if sources[index]
-                        || game.board.is_river_crossing(unit.plot, to)
-                            && game
-                                .board
-                                .get(unit.plot)
-                                .is_none_or(|tile| tile.city.is_none())
-                    {
-                        continue;
-                    }
-                    sources[index] = rules.units.get_kind(&unit.kind).is_some_and(|source| {
-                        target.stock_source_projects(
-                            &unit.kind,
-                            source,
-                            unit.promotions.contains("suppression"),
-                            unit.embarked,
-                            || super::at_war(game, owner, unit.owner),
-                            |faith| religious_hostility(unit.religion, faith),
-                        )
-                    }) && include(id);
-                }
-                sources
-            });
-            neighbors
-                .iter()
-                .position(|&neighbor| neighbor == plot)
-                .is_some_and(|index| sources[index])
+            (!game.board.is_river_crossing(plot, to)
+                || game.board.get(plot).is_some_and(|tile| tile.city.is_some()))
+                && game.units.units_at(plot).any(|(id, unit)| {
+                    unit.owner != owner
+                        && unit.hp > 0
+                        && rules.units.get_kind(&unit.kind).is_some_and(|source| {
+                            target.stock_source_projects(
+                                &unit.kind,
+                                source,
+                                unit.promotions.contains("suppression"),
+                                unit.embarked,
+                                || super::at_war(game, owner, unit.owner),
+                                |faith| religious_hostility(unit.religion, faith),
+                            )
+                        })
+                        && include(id)
+                })
         })
     };
     projectors_on_adjacent_plots(
@@ -543,9 +527,8 @@ fn stock_control_destination_open(
         let Some(definition) = rules.units.get_kind(&mover.kind) else {
             return false;
         };
-        game.units.iter().any(|(other, unit)| {
+        game.units.units_at(to).any(|(other, unit)| {
             if other == member
-                || unit.plot != to
                 || unit.hp <= 0
                 || unit.kind == "spy"
                 || crate::trade::is_trader(&unit.kind)
@@ -1190,26 +1173,28 @@ pub(crate) fn theological_zone_of_control(
     adjacent
         .iter()
         .any(|&plot| enemy_defensible_district(rules, game, unit.owner, plot))
-        || game.units.iter().any(|(id, other)| {
-            adjacent.contains(&other.plot)
-                && other.owner != unit.owner
-                && other.hp > 0
-                && religious_hostility(other.religion, faith)
-                && rules.units.get_kind(&other.kind).is_some_and(|source| {
-                    source.domain == domain
-                        && super::OccupancyLayer::for_definition(
-                            &other.kind,
-                            source,
-                            other.embarked,
-                        ) == layer
-                })
-                && (!game.board.is_river_crossing(other.plot, to)
-                    || game
-                        .board
-                        .get(other.plot)
-                        .is_some_and(|plot| plot.city.is_some()))
-                && crate::visibility::unit_visible(rules, game, unit.owner, id)
-        })
+        || adjacent
+            .iter()
+            .flat_map(|&plot| game.units.units_at(plot))
+            .any(|(id, other)| {
+                other.owner != unit.owner
+                    && other.hp > 0
+                    && religious_hostility(other.religion, faith)
+                    && rules.units.get_kind(&other.kind).is_some_and(|source| {
+                        source.domain == domain
+                            && super::OccupancyLayer::for_definition(
+                                &other.kind,
+                                source,
+                                other.embarked,
+                            ) == layer
+                    })
+                    && (!game.board.is_river_crossing(other.plot, to)
+                        || game
+                            .board
+                            .get(other.plot)
+                            .is_some_and(|plot| plot.city.is_some()))
+                    && crate::visibility::unit_visible(rules, game, unit.owner, id)
+            })
 }
 
 pub(crate) fn enemy_defensible_district(

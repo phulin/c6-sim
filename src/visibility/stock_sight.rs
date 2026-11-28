@@ -90,9 +90,10 @@ const SHORT_RING_PLOTS: [RingPlot; SHORT_SIGHT_PLOTS] = {
     plots
 };
 
-/// Session-local footprints in original sight ring order. The four slots per
+/// Map footprints in original sight ring order. The four slots per
 /// plot cover ranges two and three, with and without Sentry.
-pub(super) struct ShortFootprints {
+#[derive(Debug)]
+pub(crate) struct ShortFootprints {
     geometry: HexGeometry,
     obstructions: Mutex<FootprintObstructions>,
     entries: Vec<[OnceLock<Box<[PlotId]>>; 4]>,
@@ -161,6 +162,7 @@ impl ShortFootprints {
 }
 
 /// Retain only the authoritative facts read while computing cached footprints.
+#[derive(Debug)]
 struct FootprintObstructions {
     facts: Vec<u8>,
     targets: Vec<PlotId>,

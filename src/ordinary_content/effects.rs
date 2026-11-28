@@ -33,13 +33,7 @@ pub(crate) fn owned_wonder_definitions<'a>(
         .filter_map(|(key, city)| rules.wonders.get(*key).map(|w| (*key, *city, w)))
 }
 pub fn has_building(rules: &Ruleset, game: &Game, city: CityId, kind: BuildingKind) -> bool {
-    game.cities
-        .get(city)
-        .into_iter()
-        .flat_map(|c| c.districts.iter())
-        .filter_map(|id| game.districts.get(*id))
-        .flat_map(District::operating_buildings)
-        .any(|key| crate::civilization::is_building(rules, key, kind))
+    game.city_has_operating_building(rules, city, kind)
 }
 
 pub(super) fn has_installed_building(
@@ -48,13 +42,7 @@ pub(super) fn has_installed_building(
     city: CityId,
     kind: BuildingKind,
 ) -> bool {
-    game.cities
-        .get(city)
-        .into_iter()
-        .flat_map(|c| &c.districts)
-        .filter_map(|id| game.districts.get(*id))
-        .flat_map(|d| d.buildings.installed())
-        .any(|key| crate::civilization::is_building(rules, key, kind))
+    game.city_has_installed_building(rules, city, kind)
 }
 
 pub fn city_condition(

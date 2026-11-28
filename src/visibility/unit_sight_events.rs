@@ -43,7 +43,7 @@ impl UnitSightEvents {
         owner: PlayerId,
         waypoints: &[PublishedSight],
         final_sight: Option<&PublishedSight>,
-        suzerain: &BTreeMap<PlayerId, BTreeSet<PlotId>>,
+        suzerain: &BTreeMap<PlayerId, Shared<BTreeSet<PlotId>>>,
         check_shared_recipients: bool,
     ) -> Vec<UnitSightAddition> {
         let stationary = |recipient, plot| {

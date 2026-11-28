@@ -658,6 +658,7 @@ impl Simulator {
         crate::systems::initialize_domination(&mut game);
         crate::systems::initialize_religious_victory(&mut game);
         crate::systems::initialize_stock_activation_victory(&mut game);
+        game.rebuild_bookkeeping();
         Ok(Self { rules, game })
     }
     pub fn snapshot_json(&self) -> Result<String, Error> {

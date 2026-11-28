@@ -7,7 +7,7 @@ use crate::{
         self, Landing,
         movement::{self, observed::Facts},
     },
-    rules::{Domain, Ruleset},
+    rules::{Domain, Ruleset, StockUnitLocationLayer},
     unit_orders::{
         hold_placement,
         routes::{Goal, RouteSearch, route_edges},
@@ -126,20 +126,16 @@ impl Arrival {
     }
 }
 
-/// Plots with hostile combat in the mover's stock location layer and whether it is visible.
-fn hostile_combat_by_plot(
+/// Whether any hostile combat in the mover's stock location layer is visible.
+/// An empty result means there is no such unit at this plot.
+fn hostile_combat_at(
     rules: &Ruleset,
     facts: Facts<'_>,
-    mover: UnitId,
-) -> BTreeMap<PlotId, bool> {
-    let Some(layer) = facts
-        .owned_unit(mover)
-        .and_then(|unit| rules.stock_unit_location_layer(&unit.kind))
-    else {
-        return BTreeMap::new();
-    };
-    let mut combat = BTreeMap::new();
-    for (id, unit) in facts.game.units.iter() {
+    layer: StockUnitLocationLayer,
+    plot: PlotId,
+) -> Option<bool> {
+    let mut combat = None;
+    for (id, unit) in facts.game.units.units_at(plot) {
         if unit.hp > 0
             && facts.at_war(unit.owner)
             && rules.stock_unit_location_layer(&unit.kind) == Some(layer)
@@ -147,9 +143,10 @@ fn hostile_combat_by_plot(
                 definition.melee > 0 || definition.ranged > 0 || definition.bombard > 0
             })
         {
-            let visible = combat.entry(unit.plot).or_insert(false);
-            *visible =
-                *visible || crate::visibility::unit_visible(rules, facts.game, facts.actor(), id);
+            if crate::visibility::unit_visible(rules, facts.game, facts.actor(), id) {
+                return Some(true);
+            }
+            combat = Some(false);
         }
     }
     combat
@@ -237,7 +234,15 @@ fn traverse(
     }
     // Operation reachability uses live combat for arrival cost and visible
     // combat for stopping expansion. Free City Wander uses disclosed landings.
-    let hostile_combat = operation.then(|| hostile_combat_by_plot(rules, facts, id));
+    let location_layer = facts
+        .owned_unit(id)
+        .and_then(|unit| rules.stock_unit_location_layer(&unit.kind));
+    let mut hostile_combat_by_plot = BTreeMap::new();
+    let mut hostile_combat = |plot| {
+        *hostile_combat_by_plot.entry(plot).or_insert_with(|| {
+            location_layer.and_then(|layer| hostile_combat_at(rules, facts, layer, plot))
+        })
+    };
     let mut labels = BTreeMap::from([(start.plot, start)]);
     let mut open = StockOpen(VecDeque::from([(start.priority(), start.plot)]));
     while let Some((_, plot)) = open.pop() {
@@ -252,11 +257,7 @@ fn traverse(
         let parent_revealed = facts.player.discovered.contains(&plot);
         if parent.terminal
             || (plot != origin.plot && !parent_revealed)
-            || hostile_combat
-                .as_ref()
-                .and_then(|combat| combat.get(&plot))
-                .copied()
-                .unwrap_or(false)
+            || (operation && hostile_combat(plot) == Some(true))
         {
             continue;
         }
@@ -298,8 +299,8 @@ fn traverse(
                 .board
                 .get(child)
                 .expect("reachable child is on the board");
-            let hostile = if let Some(combat) = &hostile_combat {
-                hostile_district(rules, facts, tile) || combat.contains_key(&child)
+            let hostile = if operation {
+                hostile_district(rules, facts, tile) || hostile_combat(child).is_some()
             } else {
                 landing == Landing::StopOnly
                     || search.occupants[&child]

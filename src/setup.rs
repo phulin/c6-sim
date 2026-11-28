@@ -940,6 +940,7 @@ pub fn new_game_with_roster(
         },
         rng,
         systems: Default::default(),
+        bookkeeping: Default::default(),
     };
     if let Some(wonders) = generated_wonders {
         game.systems.geography.wonders = wonders;
@@ -1316,6 +1317,7 @@ pub fn new_game_with_roster(
     }
     crate::engine::initialize_first_activation(rules, &mut game);
     game.bind_government_types(rules);
+    game.rebuild_bookkeeping();
     Ok(game)
 }
 

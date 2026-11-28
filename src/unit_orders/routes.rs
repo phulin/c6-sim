@@ -359,22 +359,21 @@ impl<'a, 'r> RouteSearch<'a, 'r> {
                 return facts
                     .game
                     .units
-                    .iter()
+                    .units_at(to)
                     .filter_map(|(id, unit)| {
-                        (unit.plot == to
-                            && unit.hp > 0
-                            && !members.iter().any(|(member, _)| *member == id))
-                        .then(|| Occupant {
-                            id,
-                            owner: unit.owner,
-                            kind: &unit.kind,
-                            embarked: unit.embarked,
-                            hp: unit.hp,
-                            patrolling: crate::air::deployed(facts.game, id),
-                            grounded_at_airfield: crate::air::grounded_at_airfield(
-                                rules, facts.game, id, unit,
-                            ),
-                        })
+                        (unit.hp > 0 && !members.iter().any(|(member, _)| *member == id)).then(
+                            || Occupant {
+                                id,
+                                owner: unit.owner,
+                                kind: &unit.kind,
+                                embarked: unit.embarked,
+                                hp: unit.hp,
+                                patrolling: crate::air::deployed(facts.game, id),
+                                grounded_at_airfield: crate::air::grounded_at_airfield(
+                                    rules, facts.game, id, unit,
+                                ),
+                            },
+                        )
                     })
                     .collect();
             }

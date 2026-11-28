@@ -2,7 +2,7 @@
 use super::{PassageSight, detects_concealed_at, foreign_unit_detectable};
 use crate::{
     ids::*,
-    model::{City, DistrictKind, Game, Shared, Unit, UnitKind},
+    model::{City, DistrictKind, Game, Shared, Unit, UnitKind, bookkeeping::PlotBitmap},
     production::ConstructionStatus,
     rules::{Ruleset, UnitClass},
 };
@@ -355,13 +355,11 @@ impl EntityKnowledge {
 /// Entity facts are sampled after each observer's sight has been calculated.
 #[derive(Default)]
 pub(crate) struct Sites {
-    units: BTreeMap<PlotId, BTreeSet<UnitId>>,
     unit_placements: BTreeMap<UnitId, UnitPlacement>,
     detector_owners: BTreeMap<PlayerId, BTreeSet<UnitId>>,
     cities: BTreeMap<PlotId, Vec<CityId>>,
     districts: BTreeMap<PlotId, Vec<DistrictId>>,
     ground_sight: Option<crate::geography::GroundSight>,
-    short_footprints: Option<super::stock_sight::ShortFootprints>,
     published_cliffs: Option<PublishedCliffTopology>,
     pub(super) surveyed_continents: Option<Box<crate::geography::SurveyedContinentSight>>,
     pub(super) tracks_plot_changes: bool,
@@ -458,7 +456,6 @@ impl Sites {
             {
                 return true;
             }
-            remove_from_bucket(&mut self.units, previous.plot, id);
             if !previous.spy {
                 remove_from_bucket(&mut self.detector_owners, previous.owner, id);
             }
@@ -497,7 +494,6 @@ impl Sites {
     }
 
     fn add_unit(&mut self, id: UnitId, unit: &Unit) {
-        self.units.entry(unit.plot).or_default().insert(id);
         let placement = UnitPlacement::from(unit);
         if !placement.spy {
             self.detector_owners
@@ -508,40 +504,8 @@ impl Sites {
         self.unit_placements.insert(id, placement);
     }
 
-    /// Truth-only admission check for scoped movement publication.
-    pub(crate) fn has_hostile_unit_at(&self, game: &Game, actor: PlayerId, plot: PlotId) -> bool {
-        self.units
-            .get(&plot)
-            .into_iter()
-            .flatten()
-            .any(|id| crate::systems::is_at_war(game, actor, self.unit_placements[id].owner))
-    }
-
-    pub(super) fn prepare_short_footprints(
-        &mut self,
-        rules: &Ruleset,
-        game: &Game,
-        changed: Option<&BTreeSet<PlotId>>,
-    ) {
-        if self.tracks_plot_changes
-            && super::stock_sight::applies(game, 2)
-            && let Some(ground) = &self.ground_sight
-        {
-            super::stock_sight::ShortFootprints::reconcile(
-                &mut self.short_footprints,
-                rules,
-                game,
-                ground,
-                changed,
-            );
-        }
-    }
-
-    pub(super) fn sight_terrain(&self) -> super::SightTerrain<'_> {
-        super::SightTerrain {
-            ground: self.ground_sight.as_ref(),
-            short_footprints: self.short_footprints.as_ref(),
-        }
+    pub(super) fn ground_sight(&self) -> Option<&crate::geography::GroundSight> {
+        self.ground_sight.as_ref()
     }
 
     /// Prior sight establishes edge facts only for the same published topology.
@@ -583,11 +547,7 @@ impl Sites {
             {
                 return false;
             }
-            if placement.plot != unit.plot {
-                remove_from_bucket(&mut self.units, placement.plot, id);
-                self.units.entry(unit.plot).or_default().insert(id);
-                placement.plot = unit.plot;
-            }
+            placement.plot = unit.plot;
         }
         true
     }
@@ -605,59 +565,47 @@ impl Sites {
 
 /// Scratch membership shared across observers during one publication.
 pub(super) struct ObservedPlotMarks {
-    marks: Vec<u8>,
-    generation: u8,
+    marks: PlotBitmap,
 }
 
 impl ObservedPlotMarks {
     pub(super) fn new(plot_count: usize) -> Self {
         Self {
-            marks: vec![0; plot_count],
-            generation: 0,
+            marks: PlotBitmap::new(plot_count),
         }
+    }
+
+    pub(super) fn take(game: &mut Game, plot_count: usize) -> Self {
+        let mut marks = std::mem::take(&mut game.bookkeeping.observed_plots);
+        marks.resize(plot_count);
+        Self { marks }
+    }
+
+    pub(super) fn into_bitmap(self) -> PlotBitmap {
+        self.marks
     }
 
     pub(super) fn observe<'plots, 'marks>(
         &'marks mut self,
         plots: &'plots BTreeSet<PlotId>,
     ) -> ObservedPlots<'plots, 'marks> {
-        // Scoped updates can assess only a handful of plots.
-        let marks = if plots.len() <= 8 {
-            &[]
-        } else {
-            if self.generation == u8::MAX {
-                self.marks.fill(0);
-                self.generation = 0;
-            }
-            self.generation += 1;
-            for plot in plots {
-                if let Some(mark) = self.marks.get_mut(plot.index()) {
-                    *mark = self.generation;
-                }
-            }
-            self.marks.as_slice()
-        };
+        self.marks.clear();
+        for &plot in plots {
+            self.marks.insert(plot);
+        }
         ObservedPlots {
             plots,
-            membership: PlotMembership {
-                marks,
-                generation: self.generation,
-            },
+            membership: PlotMembership(&self.marks),
         }
     }
 }
 
 #[derive(Clone, Copy)]
-pub(super) struct PlotMembership<'a> {
-    marks: &'a [u8],
-    generation: u8,
-}
+pub(super) struct PlotMembership<'a>(&'a PlotBitmap);
 
 impl PlotMembership<'_> {
     pub(super) fn contains(&self, plot: PlotId) -> Option<bool> {
-        self.marks
-            .get(plot.index())
-            .map(|&mark| mark == self.generation)
+        self.0.contains(plot)
     }
 }
 
@@ -667,18 +615,14 @@ pub(super) struct ObservedPlots<'plots, 'marks> {
 }
 
 impl<'marks> ObservedPlots<'_, 'marks> {
-    pub(super) fn dense_membership(&self) -> Option<PlotMembership<'marks>> {
-        (!self.membership.marks.is_empty()).then_some(self.membership)
+    pub(super) fn membership(&self) -> PlotMembership<'marks> {
+        self.membership
     }
 
     fn visit<T>(&self, sites: &BTreeMap<PlotId, T>, mut visit: impl FnMut(PlotId, &T)) {
         // Both paths visit the intersection in plot order. Dense membership makes
         // scanning sites cheaper unless the assessed plot set is much smaller.
-        let scan_limit = if self.membership.marks.is_empty() {
-            self.plots.len()
-        } else {
-            self.plots.len().saturating_mul(8)
-        };
+        let scan_limit = self.plots.len().saturating_mul(8);
         if sites.len() < scan_limit {
             let mut assess = |(&plot, facts): (&PlotId, &T)| {
                 // The ordered set also holds any plot IDs outside the board.
@@ -744,22 +688,24 @@ impl Observer<'_> {
         let mut districts = Vec::new();
         // An assessment outside a movement passage is confined to current sight.
         let currently_visible = |plot| self.passage.is_none() || self.visible.contains(&plot);
-        self.observed.visit(&sites.units, |plot, ids| {
-            for &id in ids {
-                let Some(unit) = game
-                    .units
-                    .get(id)
-                    .filter(|u| u.plot == plot && u.owner != self.actor && u.kind != "spy")
-                else {
-                    continue;
-                };
-                let detected = foreign_unit_detectable(rules, game, id, unit, || detected_at(plot));
-                if detected || self.passage_spots(rules, game, id) {
-                    let current = detected && currently_visible(plot);
-                    units.push((id, (PublicUnit::new(rules, game, id, unit), current)));
+        self.observed
+            .visit(game.units.units_by_plot(), |plot, ids| {
+                for &id in ids.iter() {
+                    let Some(unit) = game
+                        .units
+                        .get(id)
+                        .filter(|u| u.plot == plot && u.owner != self.actor && u.kind != "spy")
+                    else {
+                        continue;
+                    };
+                    let detected =
+                        foreign_unit_detectable(rules, game, id, unit, || detected_at(plot));
+                    if detected || self.passage_spots(rules, game, id) {
+                        let current = detected && currently_visible(plot);
+                        units.push((id, (PublicUnit::new(rules, game, id, unit), current)));
+                    }
                 }
-            }
-        });
+            });
         self.observed.visit(&sites.cities, |plot, ids| {
             let current = currently_visible(plot);
             for &id in ids {

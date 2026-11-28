@@ -597,10 +597,10 @@ impl<'r> PublicationState<'r> {
             ordinary_move: Some(unit),
             ..PublicationChanges::default()
         };
-        let Some(sites) = self.sites.as_ref().filter(|_| self.settled) else {
+        if self.sites.is_none() || !self.settled {
             changes.require_full();
             return changes;
-        };
+        }
         if crate::tactics::movement_participants(game, unit)
             .any(|id| game.systems.npc.units.contains_key(&id))
             || !game.systems.air.aircraft.is_empty()
@@ -608,7 +608,10 @@ impl<'r> PublicationState<'r> {
                 game.world.camps.contains_key(plot)
                     || game.systems.npc.villages.contains(plot)
                     || crate::environment::has_meteor_site(game, *plot)
-                    || sites.has_hostile_unit_at(game, actor, *plot)
+                    || game
+                        .units
+                        .units_at(*plot)
+                        .any(|(_, unit)| crate::systems::is_at_war(game, actor, unit.owner))
             })
             || crate::culture::all_people_sight_sources(game).any(|(owner, plot)| {
                 segment.contains(&plot) && crate::systems::is_at_war(game, actor, owner)

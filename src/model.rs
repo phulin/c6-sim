@@ -22,6 +22,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::num::NonZeroU32;
 use std::sync::Arc;
 
+pub(crate) mod bookkeeping;
 mod district_slots;
 pub(crate) use district_slots::{DistrictOwnerSlots, DistrictSlotSite};
 pub(crate) mod improvement_ownership;
@@ -1131,6 +1132,7 @@ pub struct Unit {
 #[derive(Clone, Debug, Default)]
 pub struct UnitStore {
     store: Store<UnitId, Shared<StoredUnit>>,
+    presence: bookkeeping::UnitPresence,
     last_plot_entry: u64,
     person_plot_entries: Shared<BTreeMap<u32, PlotEntry>>,
     unplaced: Shared<BTreeMap<UnitId, UnplacedUnit>>,
@@ -1601,8 +1603,13 @@ impl<'de> Deserialize<'de> for UnitStore {
             }
             rosters
         });
+        let mut presence = bookkeeping::UnitPresence::default();
+        for (id, slot) in store.iter() {
+            presence.insert(id, slot.unit.plot);
+        }
         let units = Self {
             store,
+            presence,
             last_plot_entry,
             person_plot_entries: person_plot_entries.into(),
             owner_rosters: owner_rosters.into(),
@@ -1649,10 +1656,12 @@ impl UnitStore {
     }
 
     pub fn insert(&mut self, mut unit: Unit) -> UnitId {
+        self.sync_plot_presence();
         if let Some(names) = &self.names {
             unit.kind.bind(names);
         }
         let plot_entry = Some(self.next_plot_entry(unit.plot));
+        let plot = unit.plot;
         let owner = unit.owner;
         let id = self.store.insert(
             StoredUnit {
@@ -1662,6 +1671,7 @@ impl UnitStore {
             }
             .into(),
         );
+        self.presence.insert(id, plot);
         self.register_owner_slot(owner, id);
         id
     }
@@ -1688,6 +1698,7 @@ impl UnitStore {
         plot: PlotId,
         readiness: UnplacedUnitReadiness,
     ) -> u32 {
+        self.sync_plot_presence();
         let registration = self.unplaced.remove(&id).expect("registered unplaced unit");
         debug_assert_eq!(registration.formation, UnitFormation::Single);
         let mut unit = Unit {
@@ -1727,6 +1738,7 @@ impl UnitStore {
             }
             .into(),
         );
+        self.presence.insert(id, plot);
         level
     }
 
@@ -2006,11 +2018,17 @@ impl UnitStore {
 
     /// Commit a placement, appending even when the destination is the current plot.
     pub(crate) fn place(&mut self, id: UnitId, plot: PlotId) -> Option<&mut Unit> {
-        self.get(id)?;
+        let previous = self.get(id)?.plot;
+        if previous != plot {
+            self.sync_plot_presence();
+            self.presence.remove(id, previous);
+            self.presence.insert(id, plot);
+        }
         let entry = self.next_plot_entry(plot);
         let slot = self.store.get_mut(id).unwrap();
         slot.plot_entry = Some(entry);
         slot.unit.plot = plot;
+        self.presence.record_mutable_borrow(id, plot);
         Some(&mut slot.unit)
     }
 
@@ -2047,16 +2065,31 @@ impl UnitStore {
         &self,
         plot: PlotId,
     ) -> impl Iterator<Item = (UnitId, &Unit, Option<u64>)> {
-        self.store
+        self.units_at(plot)
+            .map(|(id, unit)| (id, unit, self.plot_entry_order(id)))
+    }
+
+    /// Placed units on a plot in stable unit ID order.
+    pub fn units_at(&self, plot: PlotId) -> impl Iterator<Item = (UnitId, &Unit)> {
+        self.ids_at_plot(plot)
             .iter()
-            .filter(move |(_, slot)| slot.unit.plot == plot)
-            .map(move |(id, slot)| {
-                let order = slot
-                    .plot_entry
-                    .filter(|entry| entry.plot == plot)
-                    .map(|entry| entry.order);
-                (id, &slot.unit, order)
-            })
+            .map(|&id| (id, self.get(id).unwrap()))
+    }
+
+    pub(crate) fn ids_at_plot(&self, plot: PlotId) -> &[UnitId] {
+        self.units_by_plot()
+            .get(&plot)
+            .map_or(&[], |ids| ids.as_slice())
+    }
+
+    pub(crate) fn units_by_plot(&self) -> &bookkeeping::UnitsByPlot {
+        self.presence.plots(self)
+    }
+
+    fn sync_plot_presence(&mut self) {
+        let store = &self.store;
+        self.presence
+            .synchronize(|id| store.get(id).unwrap().unit.plot);
     }
 
     pub fn get(&self, id: UnitId) -> Option<&Unit> {
@@ -2101,15 +2134,23 @@ impl UnitStore {
     }
 
     pub fn get_mut(&mut self, id: UnitId) -> Option<&mut Unit> {
-        self.store.get_mut(id).map(|slot| &mut slot.unit)
+        let slot = self.store.get_mut(id)?;
+        self.presence.record_mutable_borrow(id, slot.unit.plot);
+        Some(&mut slot.unit)
     }
 
     pub fn iter_mut(&mut self) -> impl Iterator<Item = (UnitId, &mut Unit)> {
-        self.store.iter_mut().map(|(id, slot)| (id, &mut slot.unit))
+        let presence = &mut self.presence;
+        self.store.iter_mut().map(move |(id, slot)| {
+            presence.record_mutable_borrow(id, slot.unit.plot);
+            (id, &mut slot.unit)
+        })
     }
 
     pub fn remove(&mut self, id: UnitId) -> Option<Unit> {
+        self.sync_plot_presence();
         let unit = self.store.remove(id)?.into_inner().unit;
+        self.presence.remove(id, unit.plot);
         if !self
             .detached_owner_units
             .as_mut()
@@ -2125,7 +2166,9 @@ impl UnitStore {
         id: UnitId,
         facts: HeldUnitFacts,
     ) -> Option<Shared<Unit>> {
+        self.sync_plot_presence();
         let unit = Shared::from(self.store.remove(id)?.into_inner().unit);
+        self.presence.remove(id, unit.plot);
         if !self
             .detached_owner_units
             .as_mut()
@@ -2459,7 +2502,10 @@ pub(crate) const fn team_visibility_enabled(enabled: &bool) -> bool {
     *enabled
 }
 
+// Generate the field-based serde functions here so the trait implementation
+// can build the derived indexes after reading the same snapshot schema.
 #[derive(Clone, Debug, Serialize, Deserialize)]
+#[serde(remote = "Game")]
 pub struct Game {
     /// Required authoritative setup facts; loading never regenerates these.
     pub research_layout: crate::research::layout::Layout,
@@ -2493,9 +2539,60 @@ pub struct Game {
     pub world: World,
     pub rng: RngStreams,
     pub systems: crate::systems::SystemsState,
+    #[doc(hidden)]
+    #[serde(skip)]
+    pub bookkeeping: bookkeeping::GameBookkeeping,
+}
+
+impl Serialize for Game {
+    fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+        Game::serialize(self, serializer)
+    }
+}
+
+impl<'de> Deserialize<'de> for Game {
+    fn deserialize<D: serde::Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        let mut game = Game::deserialize(deserializer)?;
+        game.rebuild_bookkeeping();
+        Ok(game)
+    }
 }
 
 impl Game {
+    pub(crate) fn rebuild_bookkeeping(&mut self) {
+        bookkeeping::GameBookkeeping::rebuild(self);
+    }
+
+    pub(crate) fn city_has_installed_building(
+        &self,
+        rules: &Ruleset,
+        city: CityId,
+        kind: BuildingKind,
+    ) -> bool {
+        self.bookkeeping.contains_building(
+            rules,
+            self,
+            city,
+            kind,
+            bookkeeping::BuildingMembership::Installed,
+        )
+    }
+
+    pub(crate) fn city_has_operating_building(
+        &self,
+        rules: &Ruleset,
+        city: CityId,
+        kind: BuildingKind,
+    ) -> bool {
+        self.bookkeeping.contains_building(
+            rules,
+            self,
+            city,
+            kind,
+            bookkeeping::BuildingMembership::Operating,
+        )
+    }
+
     pub(crate) fn bind_civilization_and_leader_types(&mut self, rules: &Ruleset) {
         for (_, player) in self.players.iter_mut() {
             rules.civilizations.bind_kind(&mut player.civilization);

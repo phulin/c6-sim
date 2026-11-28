@@ -183,9 +183,8 @@ fn foreign_unit_in_layer(
     layer: StockUnitLocationLayer,
 ) -> bool {
     let game = facts.game;
-    let foreign = game.units.iter().any(|(_, unit)| {
-        unit.plot == plot
-            && unit.hp > 0
+    let foreign = game.units.units_at(plot).any(|(_, unit)| {
+        unit.hp > 0
             && unit.owner != facts.actor()
             && rules.stock_unit_location_layer(&unit.kind) == Some(layer)
     });

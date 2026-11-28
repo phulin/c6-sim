@@ -425,11 +425,20 @@ impl<'a> Facts<'a> {
             grounded_at_airfield: game.systems.air.aircraft.contains_key(&id)
                 && crate::air::grounded_at_airfield(rules, game, id, unit),
         };
-        if player.units.iter().any(|&id| {
-            game.units.get(id).is_some_and(|unit| {
-                unit.owner == actor && unit.plot == plot && predicate(live(id, unit))
-            })
-        }) {
+        let occupants = game.units.ids_at_plot(plot);
+        if occupants
+            .iter()
+            .any(|&id| game.units.get(id).unwrap().owner == actor)
+            && player
+                .units
+                .iter()
+                .copied()
+                .filter(|id| occupants.binary_search(id).is_ok())
+                .any(|id| {
+                    let unit = game.units.get(id).unwrap();
+                    unit.owner == actor && predicate(live(id, unit))
+                })
+        {
             return true;
         }
         if !self.visible(plot) {
@@ -449,9 +458,9 @@ impl<'a> Facts<'a> {
             });
         }
         // Authored Game values can predate their first visibility publication.
-        game.units.iter().any(|(id, unit)| {
+        occupants.iter().copied().any(|id| {
+            let unit = game.units.get(id).unwrap();
             unit.owner != actor
-                && unit.plot == plot
                 && crate::visibility::unit_visible(rules, game, actor, id)
                 && predicate(live(id, unit))
         })
