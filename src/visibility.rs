@@ -12,6 +12,7 @@ use std::{
     collections::{BTreeMap, BTreeSet},
 };
 
+mod city_state_assault_reveals;
 pub mod intelligence;
 mod opening;
 mod stock_sight;
@@ -862,39 +863,37 @@ fn refresh(
             waypoint_sight.push(known);
         }
     }
-    let stationary_sight = passage
-        .filter(|p| {
-            !waypoint_sight.is_empty()
-                && (discoveries
-                    || scout_reports
-                        && p.participants
-                            .iter()
-                            .any(|&unit| crate::npc::observes_unit_sight(game, unit)))
-        })
-        .map(|p| {
-            collect_base_sight(
-                rules,
-                game,
-                &needed_bases,
-                &carrier_ranges,
-                sites,
-                &p.participants,
-                None,
-            )
-        });
-    let sight_events = sight_interests.map(|interests| {
-        let passage_units = passage
-            .into_iter()
-            .flat_map(|p| p.participants.iter().copied());
-        let moved = collect_moved_unit_sight(
-            rules,
-            game,
-            passage_units.chain(moved_units.iter().copied()),
-            terrain,
-            &carrier_ranges,
-            interests,
+    let assault_reveals =
+        city_state_assault_reveals::Source::new(rules, game, passage, moved_units).and_then(
+            |source| {
+                let observer = observers
+                    .iter()
+                    .find(|sight| sight.actor == source.owner && sight.recalculate)?;
+                let plots = source.district_additions(rules, game, terrain);
+                (!plots.is_empty()).then_some((observer, plots))
+            },
         );
-        UnitSightEvents::new(game, &observers, stationary_sight, moved)
+    let tracks_passage = passage.is_some_and(|p| {
+        !waypoint_sight.is_empty()
+            && (discoveries
+                || scout_reports
+                    && p.participants
+                        .iter()
+                        .any(|&unit| crate::npc::observes_unit_sight(game, unit)))
+    });
+    let stationary_sight = (tracks_passage || assault_reveals.is_some()).then(|| {
+        let assault_bases;
+        let bases = if tracks_passage {
+            &needed_bases
+        } else {
+            let (observer, _) = assault_reveals.as_ref().unwrap();
+            assault_bases = std::iter::once(observer.actor)
+                .chain(observer.partners())
+                .collect();
+            &assault_bases
+        };
+        let excluded = passage.map_or(moved_units, |p| &p.participants);
+        collect_base_sight(rules, game, bases, &carrier_ranges, sites, excluded, None)
     });
     // Suzerainty adds city-center sight outside the shareable base sight.
     let suzerain_sight: BTreeMap<_, _> = observers
@@ -920,6 +919,38 @@ fn refresh(
             Some((sight.actor, shared.into_ordered()))
         })
         .collect();
+    // Replay the owner's aggregate sight. The simulator's separate suzerain
+    // grant carries city-center sight, so it cannot identify recipient-only unit reveals.
+    let mut assault_reveals = assault_reveals.map(|(observer, mut plots)| {
+        let stationary_sight = stationary_sight.as_ref().expect("assault observer sight");
+        let shared = suzerain_sight.get(&observer.actor);
+        plots.retain(|plot| {
+            !shared.is_some_and(|shared| shared.contains(plot))
+                && !std::iter::once(observer.actor).chain(observer.partners()).any(|id| {
+                    matches!(stationary_sight.get(id.index()), Some(Some(base)) if base.contains(*plot))
+                })
+        });
+        (observer.actor, plots)
+    });
+    let sight_events = sight_interests.map(|interests| {
+        let passage_units = passage
+            .into_iter()
+            .flat_map(|p| p.participants.iter().copied());
+        let moved = collect_moved_unit_sight(
+            rules,
+            game,
+            passage_units.chain(moved_units.iter().copied()),
+            terrain,
+            &carrier_ranges,
+            interests,
+        );
+        UnitSightEvents::new(
+            game,
+            &observers,
+            stationary_sight.filter(|_| tracks_passage),
+            moved,
+        )
+    });
     let mut passage_players = BTreeSet::new();
     let mut cliff_sight = None;
     let reveal_requirements = OnceCell::new();
@@ -1124,6 +1155,11 @@ fn refresh(
                 player.visible = visible.plots;
             }
             player.met.extend(new_contacts.iter().copied());
+        }
+        if let Some((_, plots)) = assault_reveals.take_if(|(actor, _)| *actor == id) {
+            for plot in plots {
+                crate::npc::city_state_assault_knowledge::on_plot_revealed(rules, game, id, plot);
+            }
         }
         crate::movement::portals::refresh_knowledge(rules, game, id);
         if discovering_sites {
@@ -1951,7 +1987,7 @@ mod tests {
     use super::*;
     use crate::player_view::PlayerView;
 
-    fn sight_scenario(rules: &crate::rules::Ruleset, city_states: u32) -> Game {
+    pub(super) fn sight_scenario(rules: &crate::rules::Ruleset, city_states: u32) -> Game {
         let mut game = crate::setup::new_game(
             rules,
             crate::setup::GameConfig {
@@ -1984,7 +2020,12 @@ mod tests {
         game
     }
 
-    fn add_sight_unit(game: &mut Game, owner: PlayerId, plot: PlotId, kind: &str) -> UnitId {
+    pub(super) fn add_sight_unit(
+        game: &mut Game,
+        owner: PlayerId,
+        plot: PlotId,
+        kind: &str,
+    ) -> UnitId {
         crate::lifecycle::insert_unit(
             game,
             Unit {
