@@ -286,7 +286,9 @@ pub(crate) fn pay_upkeep(rules: &Ruleset, game: &mut Game, actor: PlayerId) {
         return;
     };
     let stock = rules.id == crate::content::STOCK_RULESET_ID;
-    if stock && player.kind != PlayerKind::Major {
+    let snapshot_demand = stock && player.alive && player.kind == PlayerKind::CityState;
+    let pays_upkeep = !stock || player.kind == PlayerKind::Major;
+    if !pays_upkeep && !snapshot_demand {
         game.systems.unit_economy.upkeep.remove(&actor);
         return;
     }
@@ -325,6 +327,19 @@ pub(crate) fn pay_upkeep(rules: &Ruleset, game: &mut Game, actor: PlayerId) {
             }
             fact.units.insert(id);
         }
+    }
+    if snapshot_demand {
+        let demand = demand
+            .into_iter()
+            .filter(|(_, fact)| fact.demand > 0)
+            .map(|(resource, fact)| (resource.into(), fact.demand))
+            .collect();
+        game.systems
+            .npc
+            .city_state_assault_strategics
+            .set_demand(actor, demand);
+        game.systems.unit_economy.upkeep.remove(&actor);
+        return;
     }
     let mut facts = BTreeMap::new();
     for (resource, mut fact) in demand {

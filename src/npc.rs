@@ -16,6 +16,7 @@ pub(crate) mod city_state_assault_luxury;
 pub(crate) mod city_state_assault_power;
 pub(crate) mod city_state_assault_recruitment;
 pub(crate) mod city_state_assault_roster;
+pub(crate) mod city_state_assault_strategics;
 pub(crate) mod city_state_assault_team;
 pub(crate) mod city_state_assault_valuation;
 pub(crate) mod city_state_assault_trade;
@@ -49,6 +50,7 @@ pub use camps::{on_round, on_unit_enter, place_camp, remove_camp, seed_map};
 pub use city_state_assault::CityStateAssaults;
 pub use city_state_assault_trade::CityStateTradeConnections;
 pub use city_state_assault_knowledge::CityStateAssaultKnowledge;
+pub use city_state_assault_strategics::StrategicSnapshots;
 pub use city_state_assault_war_score::CityStateAssaultWarScore;
 pub use city_state_defense::CityStateDefenses;
 pub use city_state_threat::CityStateThreats;
@@ -212,6 +214,8 @@ pub struct State {
     pub city_state_trade_connections: CityStateTradeConnections,
     #[serde(default, skip_serializing_if = "CityStateAssaultKnowledge::is_empty")]
     pub city_state_assault_knowledge: CityStateAssaultKnowledge,
+    #[serde(default, skip_serializing_if = "StrategicSnapshots::is_empty")]
+    pub city_state_assault_strategics: StrategicSnapshots,
     #[serde(default, skip_serializing_if = "CityStateAssaultWarScore::is_empty")]
     pub city_state_assault_war_score: CityStateAssaultWarScore,
 }

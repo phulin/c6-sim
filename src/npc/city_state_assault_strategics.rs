@@ -1,0 +1,224 @@
+//! Buyer-side Strategic Resource value for a remembered City Assault target.
+use std::collections::{BTreeMap, BTreeSet};
+
+use serde::{Deserialize, Serialize};
+
+use crate::{
+    civilization::{ContentAccess, ContentKind},
+    content::STOCK_RULESET_ID,
+    ids::PlayerId,
+    model::{Game, Key, Player, PlayerKind},
+    research::{ResearchKind, layout},
+    rules::{ResourceClass, Ruleset, UnitAcquisition},
+    unit_economy,
+};
+
+const ONE: i64 = 256;
+const FORECAST_LAYERS: u8 = 3;
+
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(transparent)]
+pub struct StrategicSnapshots(BTreeMap<PlayerId, OwnerSnapshot>);
+
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+struct OwnerSnapshot {
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    accumulation_q8: BTreeMap<Key, i64>,
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    demand: BTreeMap<Key, i64>,
+    #[serde(default, skip_serializing_if = "BTreeSet::is_empty")]
+    prior_research: BTreeSet<Key>,
+    #[serde(default, skip_serializing_if = "BTreeSet::is_empty")]
+    pending_research: BTreeSet<Key>,
+}
+
+impl StrategicSnapshots {
+    pub(crate) fn is_empty(&self) -> bool {
+        self.0.is_empty()
+    }
+
+    fn update(&mut self, owner: PlayerId, update: impl FnOnce(&mut OwnerSnapshot)) {
+        let snapshot = self.0.entry(owner).or_default();
+        update(snapshot);
+        if *snapshot == OwnerSnapshot::default() {
+            self.0.remove(&owner);
+        }
+    }
+
+    pub(crate) fn set_accumulation(&mut self, owner: PlayerId, rates_q8: BTreeMap<Key, i64>) {
+        self.update(owner, |snapshot| snapshot.accumulation_q8 = rates_q8);
+    }
+
+    pub(crate) fn set_demand(&mut self, owner: PlayerId, demand: BTreeMap<Key, i64>) {
+        self.update(owner, |snapshot| snapshot.demand = demand);
+    }
+}
+
+fn city_state<'a>(rules: &Ruleset, game: &'a Game, owner: PlayerId) -> Option<&'a Player> {
+    if rules.id != STOCK_RULESET_ID {
+        return None;
+    }
+    game.players
+        .get(owner)
+        .filter(|player| player.alive && player.kind == PlayerKind::CityState)
+}
+
+fn in_research_forecast(
+    rules: &Ruleset,
+    game: &Game,
+    player: &Player,
+    technology: &str,
+    layers: u8,
+) -> bool {
+    player.technologies.contains(technology)
+        || (layers > 0
+            && layout::resolve(rules, game, ResearchKind::Technology, technology).is_some_and(
+                |node| {
+                    node.prerequisites.iter().all(|prerequisite| {
+                        in_research_forecast(rules, game, player, prerequisite, layers - 1)
+                    })
+                },
+            ))
+}
+
+/// Sample the Research analysis after this activation's technology and civic settlement.
+/// Military continues to read the previous analysis until owner deactivation.
+pub(crate) fn sample_research(rules: &Ruleset, game: &mut Game, owner: PlayerId) {
+    let Some(player) = city_state(rules, game, owner) else {
+        return;
+    };
+    let content = ContentAccess::new(rules, player);
+    let research = rules
+        .units
+        .iter()
+        .filter(|(kind, unit)| {
+            unit.resource_cost.is_some()
+                && unit.acquisition == UnitAcquisition::Trainable
+                && content.available(ContentKind::Unit, kind)
+        })
+        .filter_map(|(_, unit)| unit.requirements.technology.as_deref())
+        .filter(|&key| !player.technologies.contains(key))
+        .collect::<BTreeSet<_>>()
+        .into_iter()
+        .filter(|key| in_research_forecast(rules, game, player, key, FORECAST_LAYERS))
+        .map(str::to_owned)
+        .collect();
+    game.systems
+        .npc
+        .city_state_assault_strategics
+        .update(owner, |snapshot| snapshot.pending_research = research);
+}
+
+pub(crate) fn finish_activation(game: &mut Game, owner: PlayerId) {
+    let snapshots = &mut game.systems.npc.city_state_assault_strategics;
+    if snapshots.0.contains_key(&owner) {
+        snapshots.update(owner, |snapshot| {
+            snapshot.prior_research = std::mem::take(&mut snapshot.pending_research);
+        });
+    }
+}
+
+fn unit_requirement(
+    rules: &Ruleset,
+    player: &Player,
+    snapshot: Option<&OwnerSnapshot>,
+    resource: &str,
+) -> Option<i64> {
+    let content = ContentAccess::new(rules, player);
+    rules
+        .units
+        .iter()
+        .filter_map(|(kind, unit)| {
+            let cost = unit
+                .resource_cost
+                .as_ref()
+                .filter(|cost| cost.resource == resource)?;
+            let available = unit_economy::availability_for_definition(&content, kind, unit);
+            if !available.owned_identity
+                || available.hard_obsolete
+                || available.acquisition != UnitAcquisition::Trainable
+            {
+                return None;
+            }
+            let forecast_unlocks_unit = || {
+                unit.requirements
+                    .civic
+                    .as_ref()
+                    .is_none_or(|civic| player.civics.contains(civic))
+                    && unit.requirements.technology.as_ref().is_some_and(|goal| {
+                        !player.technologies.contains(goal)
+                            && snapshot.is_some_and(|facts| facts.prior_research.contains(goal))
+                    })
+            };
+            (available.unlocked || forecast_unlocks_unit())
+                .then_some(i64::from(cost.acquisition) + 10 * i64::from(cost.upkeep))
+        })
+        .max()
+}
+
+pub(crate) fn strategic_capture_value_q8(
+    rules: &Ruleset,
+    game: &Game,
+    owner: PlayerId,
+    resource: &str,
+) -> i32 {
+    let Some(player) = city_state(rules, game, owner) else {
+        return 0;
+    };
+    if !rules
+        .resources
+        .get(resource)
+        .is_some_and(|definition| definition.class == ResourceClass::Strategic)
+    {
+        return 0;
+    }
+    let snapshot = game.systems.npc.city_state_assault_strategics.0.get(&owner);
+    let mut requirement = unit_requirement(rules, player, snapshot, resource);
+    let available = i64::from(player.available_resource(resource));
+    if let Some(snapshot) = snapshot
+        && 2 * available < requirement.unwrap_or(0)
+    {
+        let demand_q8 = snapshot
+            .demand
+            .get(resource)
+            .copied()
+            .unwrap_or(0)
+            .saturating_mul(ONE);
+        let accumulation_q8 = snapshot.accumulation_q8.get(resource).copied().unwrap_or(0);
+        if accumulation_q8 < demand_q8 {
+            let shortfall = demand_q8.saturating_sub(accumulation_q8) / ONE;
+            requirement = Some(requirement.unwrap_or(0).max(shortfall));
+        }
+    }
+    let Some(maximum) = requirement else {
+        return 0;
+    };
+
+    let quantity = (2 * maximum - available).clamp(0, 1);
+    if quantity == 0 {
+        return 0;
+    }
+    let mut rate_q8 = 0;
+    if maximum > 0 {
+        let era_ordinal = player.era as i64 + 1;
+        rate_q8 = 25 * era_ordinal * ONE / maximum;
+        if available == 0 {
+            rate_q8 *= 2;
+        }
+    }
+    // The two nuclear-device projects have a stock project resource prerequisite.
+    if ["build_nuclear_device", "build_thermonuclear_device"]
+        .into_iter()
+        .filter_map(|key| rules.projects.get(key)?.start_resource.as_ref())
+        .any(|cost| cost.resource == resource)
+    {
+        rate_q8 += 50 * ONE;
+    }
+    if available <= maximum && available + quantity < maximum {
+        rate_q8 = rate_q8 * 3 / 2;
+    }
+    (quantity * rate_q8).min(800 * ONE) as i32
+}
+
+#[cfg(test)]
+mod tests;

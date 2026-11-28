@@ -27,6 +27,7 @@ pub(super) fn end_turn(
     if stock {
         crate::npc::opening_combat::end_activation(rules, game, actor);
         crate::npc::city_state_assault_knowledge::sweep_deactivation(rules, game, actor);
+        crate::npc::city_state_assault_strategics::finish_activation(game, actor);
         crate::npc::free_cities::remember_at_deactivation(rules, game, actor);
         crate::unit_orders::deactivate(rules, game, actor);
     }
@@ -1102,6 +1103,7 @@ fn settle_owner_income<'r>(
     }
     crate::culture::settle_stock_tourism(rules, game, actor);
     income.settle_faith(rules, game, actor);
+    crate::npc::city_state_assault_strategics::sample_research(rules, game, actor);
     income.cities
 }
 

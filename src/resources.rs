@@ -159,7 +159,12 @@ fn connected_tile<'p>(rules: &Ruleset, tile: &'p Plot) -> Option<DepositConnecti
     })
 }
 
-fn extracting_improvement(rules: &Ruleset, tile: &Plot, key: &str, def: &ResourceDef) -> bool {
+pub(crate) fn extracting_improvement(
+    rules: &Ruleset,
+    tile: &Plot,
+    key: &str,
+    def: &ResourceDef,
+) -> bool {
     tile.improvement.as_ref().is_some_and(|improvement| {
         if improvement.pillaged {
             return false;

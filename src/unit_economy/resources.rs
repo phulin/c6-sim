@@ -1,10 +1,13 @@
 //! Recurring strategic income from connected deposits and active sources.
 use crate::{
-    ids::PlayerId,
-    model::{Game, Key, Player},
+    ids::{CityId, PlayerId, PlotId},
+    model::{Game, Key, Player, PlayerKind},
     modifier::strategic_resource_policy_income,
     ordinary_content::{self, BuildingEffect, WonderEffect},
-    resources::{BalanceKey, ResourceBalances, ResourceTypeNames, owned_revealed_deposit},
+    resources::{
+        BalanceKey, ResourceBalances, ResourceTypeNames, extracting_improvement,
+        owned_revealed_deposit, resource_revealed,
+    },
     rules::{ResourceClass, Ruleset},
 };
 use std::{
@@ -55,10 +58,15 @@ impl ResourceIncome<'_> {
 /// Derive income from the actor's city territories. This query uses physical sources
 /// and current rules, independent of last-turn power or stock accounting.
 pub fn resource_income(rules: &Ruleset, game: &Game, actor: PlayerId) -> BTreeMap<Key, i32> {
-    resource_income_balances(rules, game, actor).into_named()
+    resource_income_balances(rules, game, actor, None).into_named()
 }
 
-fn resource_income_balances(rules: &Ruleset, game: &Game, actor: PlayerId) -> ResourceBalances {
+fn resource_income_balances(
+    rules: &Ruleset,
+    game: &Game,
+    actor: PlayerId,
+    mut physical_rates_q8: Option<&mut BTreeMap<Key, i64>>,
+) -> ResourceBalances {
     let Some(player) = game.players.get(actor).filter(|player| player.alive) else {
         return ResourceBalances::default();
     };
@@ -71,6 +79,7 @@ fn resource_income_balances(rules: &Ruleset, game: &Game, actor: PlayerId) -> Re
         .map_or(0, |a| a.strategic_accumulation_per_improved_deposit);
     let accumulation = strategic_resource_policy_income(rules, game, actor);
     let mut seen_deposits = BTreeSet::new();
+    let mut seen_physical_deposits = BTreeSet::new();
     for &id in &player.cities {
         let Some(city) = game.cities.get(id).filter(|city| city.owner == actor) else {
             continue;
@@ -85,50 +94,73 @@ fn resource_income_balances(rules: &Ruleset, game: &Game, actor: PlayerId) -> Re
             .sum();
         let mut local_types = BTreeSet::new();
         for &plot in &city.territory {
-            let Some(deposit) =
-                owned_revealed_deposit(rules, game, actor, plot, ResourceClass::Strategic)
+            let ordinary =
+                owned_revealed_deposit(rules, game, actor, plot, ResourceClass::Strategic);
+            // The valuation sample uses the purchased plot's extractor. Stock
+            // credits continue to use the ordinary connected-deposit rules.
+            let physical = physical_rates_q8.as_ref().and_then(|_| {
+                purchased_strategic_extraction(rules, game, actor, id, plot)
+                    .filter(|_| seen_physical_deposits.insert(plot))
+            });
+            let Some(key) = ordinary
+                .map(|deposit| deposit.key)
+                .or(physical.map(|(key, _)| key))
             else {
                 continue;
             };
-            let key = deposit.key;
-            let resource = names
-                .and_then(|names| game.board.get(plot)?.resource.as_ref()?.id_for(names))
-                .map_or(BalanceKey::Named(key), BalanceKey::Installed);
-            // Bazaar grants track distinct connected types within each city's territory.
-            if bazaar_bonus > 0 {
-                local_types.insert(resource);
-            }
-            if !seen_deposits.insert(plot) {
-                continue;
-            }
-            let base = if matches!(key, "coal" | "oil" | "uranium") {
-                3
-            } else {
-                2
+            let deposit_rate = |extracting_improvement| {
+                let base = if matches!(key, "coal" | "oil" | "uranium") {
+                    3
+                } else {
+                    2
+                };
+                let policies = accumulation
+                    .get(key)
+                    .map_or(0, |rate| rate.bonus(extracting_improvement));
+                let government = if extracting_improvement {
+                    government
+                } else {
+                    0
+                };
+                let civilization = crate::civilization::complete::resource_accumulation_bonus(
+                    rules, game, actor, key, plot, base,
+                );
+                let dedication = crate::environment::resource_extraction_bonus(game, actor, key);
+                let amount = i64::from(base)
+                    + i64::from(government)
+                    + i64::from(governor)
+                    + policies
+                    + i64::from(civilization)
+                    + i64::from(dedication)
+                    + i64::from(competition);
+                amount.clamp(i64::from(i32::MIN), i64::from(i32::MAX)) as i32
             };
-            let policies = accumulation
-                .get(key)
-                .map_or(0, |rate| rate.bonus(deposit.extracting_improvement));
-            let government = if deposit.extracting_improvement {
-                government
-            } else {
-                0
-            };
-            let civilization = crate::civilization::complete::resource_accumulation_bonus(
-                rules, game, actor, key, plot, base,
-            );
-            let dedication = crate::environment::resource_extraction_bonus(game, actor, key);
-            let amount = i64::from(base)
-                + i64::from(government)
-                + i64::from(governor)
-                + policies
-                + i64::from(civilization)
-                + i64::from(dedication)
-                + i64::from(competition);
-            income.add(
-                resource,
-                amount.clamp(i64::from(i32::MIN), i64::from(i32::MAX)) as i32,
-            );
+            let mut collected = None;
+            if let Some(deposit) = ordinary {
+                let resource = names
+                    .and_then(|names| game.board.get(plot)?.resource.as_ref()?.id_for(names))
+                    .map_or(BalanceKey::Named(key), BalanceKey::Installed);
+                // Bazaar grants track distinct connected types within each city's territory.
+                if bazaar_bonus > 0 {
+                    local_types.insert(resource);
+                }
+                if seen_deposits.insert(plot) {
+                    let amount = deposit_rate(deposit.extracting_improvement);
+                    collected = Some((deposit.extracting_improvement, amount));
+                    income.add(resource, amount);
+                }
+            }
+            if let Some((_, improved)) = physical
+                && let Some(rates) = physical_rates_q8.as_deref_mut()
+            {
+                let amount = collected
+                    .filter(|&(ordinary_improved, _)| ordinary_improved == improved)
+                    .map_or_else(|| deposit_rate(improved), |(_, amount)| amount);
+                if amount > 0 {
+                    let rate = rates.entry(key.into()).or_default();
+                    *rate = rate.saturating_add(i64::from(amount) * 256);
+                }
+            }
         }
         for resource in local_types {
             income.add(resource, bazaar_bonus);
@@ -178,8 +210,44 @@ fn resource_income_balances(rules: &Ruleset, game: &Game, actor: PlayerId) -> Re
     income.balances
 }
 
+fn purchased_strategic_extraction<'a>(
+    rules: &Ruleset,
+    game: &'a Game,
+    actor: PlayerId,
+    city: CityId,
+    plot: PlotId,
+) -> Option<(&'a str, bool)> {
+    let tile = game
+        .board
+        .get(plot)
+        .filter(|tile| tile.owner == Some(actor))?;
+    let key = tile.resource.as_deref()?;
+    let definition = rules.resources.get(key)?;
+    if definition.class != ResourceClass::Strategic || !resource_revealed(rules, game, actor, key) {
+        return None;
+    }
+    let improved = extracting_improvement(rules, tile, key, definition);
+    let district_extracts = tile
+        .district
+        .and_then(|district| game.districts.get(district))
+        .is_some_and(|district| district.city == city && !district.pillaged);
+    (improved || district_extracts).then_some((key, improved))
+}
+
 pub(crate) fn collect_resources(rules: &Ruleset, game: &mut Game, actor: PlayerId) {
-    let income = resource_income_balances(rules, game, actor);
+    let mut physical_rates_q8 = (rules.id == crate::content::STOCK_RULESET_ID
+        && game
+            .players
+            .get(actor)
+            .is_some_and(|p| p.alive && p.kind == PlayerKind::CityState))
+    .then(BTreeMap::new);
+    let income = resource_income_balances(rules, game, actor, physical_rates_q8.as_mut());
+    if let Some(rates) = physical_rates_q8 {
+        game.systems
+            .npc
+            .city_state_assault_strategics
+            .set_accumulation(actor, rates);
+    }
     if let Some(player) = game.players.get_mut(actor) {
         player.resources.credit_income(&income);
     }
