@@ -859,19 +859,34 @@ impl Simulator {
     }
 }
 
-fn rules_digest(rules: &Ruleset) -> Result<String, Error> {
-    let bytes = serde_json::to_vec(rules).map_err(|e| Error::Snapshot(e.to_string()))?;
-    let mut hash = 0xcbf29ce484222325u64;
-    // Bind snapshots to the mechanics revision as well as installed definitions.
-    for b in b"c6-sim/rules/mechanics/v350\0"
-        .iter()
-        .copied()
-        .chain(bytes)
-    {
-        hash ^= u64::from(b);
-        hash = hash.wrapping_mul(0x100000001b3);
+struct RulesDigest(u64);
+
+impl RulesDigest {
+    fn update(&mut self, bytes: &[u8]) {
+        for &byte in bytes {
+            self.0 ^= u64::from(byte);
+            self.0 = self.0.wrapping_mul(0x100000001b3);
+        }
     }
-    Ok(format!("fnv1a64:{hash:016x}"))
+}
+
+impl std::io::Write for RulesDigest {
+    fn write(&mut self, bytes: &[u8]) -> std::io::Result<usize> {
+        self.update(bytes);
+        Ok(bytes.len())
+    }
+
+    fn flush(&mut self) -> std::io::Result<()> {
+        Ok(())
+    }
+}
+
+fn rules_digest(rules: &Ruleset) -> Result<String, Error> {
+    let mut digest = RulesDigest(0xcbf29ce484222325);
+    // Bind snapshots to the mechanics revision as well as installed definitions.
+    digest.update(b"c6-sim/rules/mechanics/v350\0");
+    serde_json::to_writer(&mut digest, rules).map_err(|e| Error::Snapshot(e.to_string()))?;
+    Ok(format!("fnv1a64:{:016x}", digest.0))
 }
 
 enum LegacyStockRules {

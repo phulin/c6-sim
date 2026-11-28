@@ -329,24 +329,37 @@ pub fn validate(rules: &Ruleset, game: &Game) -> Result<(), String> {
         }
     }
     for kind in ResearchKind::ALL {
-        let mut pending: BTreeSet<_> = kind.definitions(rules).keys().collect();
-        let mut done: BTreeSet<&Key> = BTreeSet::new();
-        while !pending.is_empty() {
-            let ready: Vec<_> = pending
-                .iter()
-                .copied()
-                .filter(|key| {
-                    resolve(rules, game, kind, key)
-                        .is_some_and(|n| n.prerequisites.iter().all(|p| done.contains(p)))
-                })
-                .collect();
-            if ready.is_empty() {
-                return Err("research graph has a cycle or missing prerequisite".into());
+        const INVALID_GRAPH: &str = "research graph has a cycle or missing prerequisite";
+        let definitions: Vec<_> = kind.definitions(rules).iter().collect();
+        let mut prerequisites_left = Vec::with_capacity(definitions.len());
+        let mut dependents = vec![Vec::new(); definitions.len()];
+        let mut ready = Vec::new();
+        for (index, &(key, definition)) in definitions.iter().enumerate() {
+            let node =
+                resolve_definition(rules, game, kind, key, definition).ok_or(INVALID_GRAPH)?;
+            prerequisites_left.push(node.prerequisites.len());
+            if node.prerequisites.is_empty() {
+                ready.push(index);
             }
-            for key in ready {
-                pending.remove(key);
-                done.insert(key);
+            for parent in node.prerequisites {
+                let parent = definitions
+                    .binary_search_by_key(&parent, |&(key, _)| key)
+                    .map_err(|_| INVALID_GRAPH)?;
+                dependents[parent].push(index);
             }
+        }
+        let mut visited = 0;
+        while let Some(node) = ready.pop() {
+            visited += 1;
+            for &dependent in &dependents[node] {
+                prerequisites_left[dependent] -= 1;
+                if prerequisites_left[dependent] == 0 {
+                    ready.push(dependent);
+                }
+            }
+        }
+        if visited != definitions.len() {
+            return Err(INVALID_GRAPH.into());
         }
     }
     Ok(())
@@ -436,5 +449,20 @@ mod tests {
             ["a", "b"]
         );
         assert_eq!(weights, [1, 1]);
+    }
+
+    #[test]
+    fn validation_rejects_research_cycles_and_missing_prerequisites() {
+        let mut rules = Ruleset::stock();
+        let game = crate::setup::new_game(&rules, crate::setup::GameConfig::default()).unwrap();
+        validate(&rules, &game).unwrap();
+
+        for key in ["writing", "unknown_prerequisite"] {
+            rules.technologies.get_mut("pottery").unwrap().prerequisites = vec![key.into()];
+            assert_eq!(
+                validate(&rules, &game).unwrap_err(),
+                "research graph has a cycle or missing prerequisite"
+            );
+        }
     }
 }
