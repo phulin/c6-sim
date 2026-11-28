@@ -9,6 +9,18 @@ use std::sync::Arc;
 
 const MAJOR: PlayerId = PlayerId(0);
 const CITY_STATE: PlayerId = PlayerId(2);
+const WATER: [(i32, i32); 10] = [
+    (0, 1),
+    (1, 1),
+    (2, 1),
+    (-2, 2),
+    (-1, 2),
+    (0, 2),
+    (1, 2),
+    (-2, 3),
+    (0, 3),
+    (-1, 3),
+];
 
 struct Fixture {
     sim: Simulator,
@@ -168,6 +180,26 @@ impl Fixture {
                 r: hex.r + r,
             })
             .unwrap()
+    }
+
+    fn add_water(&mut self, count: usize) {
+        for &(q, r) in &WATER[..count] {
+            let plot = self.plot(q, r);
+            self.sim.game.board.get_mut(plot).unwrap().terrain = Terrain::Coast;
+        }
+    }
+
+    fn add_ship(&mut self, kind: &str, q: i32, r: i32) -> UnitId {
+        let plot = self.plot(q, r);
+        add_unit(&mut self.sim.game, CITY_STATE, kind, plot)
+    }
+
+    fn operation(&self) -> &CityDefense {
+        &self.sim.game.systems.npc.city_state_defenses.0[&self.city]
+    }
+
+    fn naval(&self) -> &NavalDefense {
+        self.operation().naval.as_ref().unwrap()
     }
 }
 
@@ -376,5 +408,183 @@ fn pending_move_to_survives_snapshot_and_outlives_the_operation() {
     assert_eq!(
         resumed.game.units.get(fixture.warrior).unwrap().plot,
         retained
+    );
+}
+
+#[test]
+fn lake_city_starts_land_defense_even_with_latched_naval_access() {
+    let mut fixture = Fixture::new();
+    fixture.add_water(9);
+    let ship = fixture.add_ship("galley", 0, 2);
+    crate::canals::rebuild_city_access(&mut fixture.sim.game, fixture.city);
+    assert!(crate::canals::naval_access(
+        &fixture.sim.rules,
+        &fixture.sim.game,
+        fixture.center
+    ));
+    assert!(crate::geography::is_lake(
+        &fixture.sim.game,
+        fixture.plot(0, 1)
+    ));
+
+    fixture.activate();
+    assert_eq!(
+        fixture.operation().members,
+        BTreeSet::from([fixture.slinger, fixture.warrior])
+    );
+    assert!(fixture.operation().naval.is_none());
+    assert!(
+        !fixture
+            .sim
+            .player_view()
+            .unwrap()
+            .npc_assigned_city_defender(ship)
+    );
+
+    // The old inland save shape omits the optional naval team. Loading it
+    // should retain the land roster even after the coast changes.
+    let old_operation = serde_json::to_value(fixture.operation()).unwrap();
+    assert!(old_operation.get("naval").is_none());
+    let saved = fixture.sim.snapshot_json().unwrap();
+    fixture.sim = Simulator::from_snapshot_json(fixture.sim.rules.clone(), &saved).unwrap();
+    fixture.add_water(10);
+    assert!(crate::geography::stock_coastal_land(
+        &fixture.sim.game,
+        fixture.center
+    ));
+    start_from_city_build(&fixture.sim.rules, &mut fixture.sim.game, CITY_STATE);
+    assert!(fixture.operation().naval.is_none());
+    assert!(fixture.operation().members.contains(&fixture.slinger));
+}
+
+#[test]
+fn coastal_defense_keeps_independent_rosters_and_checks_city_center_access_for_move_to() {
+    let mut fixture = Fixture::new();
+    fixture.add_water(10);
+    let berth = fixture.plot(0, 2);
+    let galley = fixture.add_ship("galley", 0, 2);
+    let quadrireme = fixture.add_ship("quadrireme", 1, 2);
+    let spare = fixture.add_ship("galley", 2, 1);
+    assert!(!crate::canals::naval_access(
+        &fixture.sim.rules,
+        &fixture.sim.game,
+        fixture.center
+    ));
+
+    fixture.activate();
+    assert_eq!(
+        fixture.operation().members,
+        BTreeSet::from([fixture.slinger, fixture.warrior])
+    );
+    assert_eq!(
+        fixture.naval().members,
+        BTreeSet::from([galley, quadrireme])
+    );
+    assert!(
+        !fixture
+            .sim
+            .player_view()
+            .unwrap()
+            .npc_assigned_city_defender(spare)
+    );
+    let galley_before = fixture.sim.game.units.get(galley).unwrap();
+    assert_eq!(galley_before.plot, berth);
+    assert_eq!(galley_before.standing_order, StandingOrder::None);
+
+    let saved = fixture.sim.snapshot_json().unwrap();
+    fixture.sim = Simulator::from_snapshot_json(fixture.sim.rules.clone(), &saved).unwrap();
+    assert_eq!(
+        fixture.naval().members,
+        BTreeSet::from([galley, quadrireme])
+    );
+    assert_eq!(fixture.naval().rally, Some(fixture.plot(0, 1)));
+    assert!(
+        fixture
+            .sim
+            .player_view()
+            .unwrap()
+            .npc_assigned_city_defender(galley)
+    );
+
+    crate::canals::rebuild_city_access(&mut fixture.sim.game, fixture.city);
+    fixture.activate();
+    assert_eq!(
+        fixture.sim.game.units.get(galley).unwrap().plot,
+        fixture.center
+    );
+    assert_eq!(
+        fixture.sim.game.units.get(galley).unwrap().standing_order,
+        StandingOrder::None
+    );
+}
+
+#[test]
+fn naval_team_advantage_prevents_a_land_garrison_from_fortifying() {
+    let mut fixture = Fixture::new();
+    fixture.add_water(10);
+    fixture
+        .sim
+        .game
+        .units
+        .relocate(fixture.warrior, fixture.center);
+    let first_ship = fixture.add_ship("galley", 0, 2);
+    let second_ship = fixture.add_ship("galley", 1, 2);
+
+    fixture.activate();
+    assert_eq!(
+        fixture.naval().members,
+        BTreeSet::from([first_ship, second_ship])
+    );
+    let warrior = fixture.sim.game.units.get(fixture.warrior).unwrap();
+    assert_eq!(warrior.plot, fixture.center);
+    assert_eq!(warrior.standing_order, StandingOrder::None);
+    assert!(!warrior.movement.is_empty());
+}
+
+#[test]
+fn naval_defender_attacks_a_nearby_wartime_ship() {
+    let mut fixture = Fixture::new();
+    fixture.add_water(10);
+    let quadrireme = fixture.add_ship("quadrireme", 0, 2);
+    let enemy_plot = fixture.plot(1, 2);
+    let hostile_ship = add_unit(&mut fixture.sim.game, MAJOR, "galley", enemy_plot);
+
+    fixture.activate();
+    assert_eq!(fixture.naval().members, BTreeSet::from([quadrireme]));
+    assert!(fixture.sim.game.units.get(hostile_ship).unwrap().hp < 100);
+}
+
+#[test]
+fn subsequent_naval_recruits_rank_by_the_saved_water_rally() {
+    let mut fixture = Fixture::new();
+    fixture.add_water(10);
+    let galley = fixture.add_ship("galley", 0, 2);
+    let rally = fixture.plot(0, 1);
+    // Pick the first physical water even if it is ice. Another adjacent
+    // navigable tile still qualifies the city for a naval team.
+    fixture.sim.game.board.get_mut(rally).unwrap().feature = Some(Feature::Ice);
+    let open_coast = fixture.plot(-1, 1);
+    fixture.sim.game.board.get_mut(open_coast).unwrap().terrain = Terrain::Coast;
+
+    fixture.activate();
+    assert_eq!(fixture.naval().rally, Some(rally));
+    assert_eq!(fixture.naval().members, BTreeSet::from([galley]));
+    let saved = fixture.sim.snapshot_json().unwrap();
+    fixture.sim = Simulator::from_snapshot_json(fixture.sim.rules.clone(), &saved).unwrap();
+    assert_eq!(fixture.naval().rally, Some(rally));
+
+    let nearer_city = fixture.plot(0, -2);
+    fixture.sim.game.board.get_mut(nearer_city).unwrap().terrain = Terrain::Coast;
+    let northern = fixture.add_ship("galley", 0, -2);
+    let southern = fixture.add_ship("galley", 0, 3);
+
+    fixture.activate();
+    assert_eq!(fixture.naval().members, BTreeSet::from([galley, southern]));
+    assert!(
+        !fixture
+            .sim
+            .player_view()
+            .unwrap()
+            .npc_assigned_city_defender(northern)
     );
 }

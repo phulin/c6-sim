@@ -3,11 +3,12 @@ use crate::{
     action_space::{ActionFamily, Availability},
     content::STOCK_RULESET_ID,
     engine::{AttackTarget, Command},
+    hex::visit_plot_rings,
     ids::{CityId, PlayerId, PlotId, UnitId},
     model::{Game, PlayerKind, Unit, UnitActivity},
     player_view::PlayerView,
     query,
-    rules::{Domain, FormationClass, Ruleset, UnitDef},
+    rules::{Domain, FormationClass, Ruleset, UnitClass, UnitDef},
     unit_orders::{PlannedRoute, plan_move_to_route},
 };
 use serde::{Deserialize, Serialize};
@@ -16,6 +17,7 @@ use std::collections::{BTreeMap, BTreeSet};
 const THREAT_RADIUS: u32 = 3;
 const MIN_ATTACK_RADIUS: u32 = 2;
 const GARRISON_ADVANTAGE: i64 = 10;
+const NAVAL_RALLY_RADIUS: i32 = 3;
 
 #[derive(Clone, Debug, Default, Serialize, Deserialize)]
 #[serde(transparent)]
@@ -24,7 +26,46 @@ pub struct CityStateDefenses(BTreeMap<CityId, CityDefense>);
 #[derive(Clone, Debug, Serialize, Deserialize)]
 struct CityDefense {
     owner: PlayerId,
+    // Keep the land roster under its original snapshot field name.
     members: BTreeSet<UnitId>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    naval: Option<NavalDefense>,
+}
+
+#[derive(Clone, Debug, Default, Serialize, Deserialize)]
+struct NavalDefense {
+    members: BTreeSet<UnitId>,
+    // The City Center is the initial rally until the operation recruits a ship.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    rally: Option<PlotId>,
+}
+
+impl CityDefense {
+    fn members(&self) -> impl Iterator<Item = &UnitId> {
+        self.members
+            .iter()
+            .chain(self.naval.iter().flat_map(|naval| &naval.members))
+    }
+
+    fn roster(&self, team: DefenseTeam) -> &BTreeSet<UnitId> {
+        match team {
+            DefenseTeam::Land => &self.members,
+            DefenseTeam::Naval => &self.naval.as_ref().unwrap().members,
+        }
+    }
+
+    fn roster_mut(&mut self, team: DefenseTeam) -> &mut BTreeSet<UnitId> {
+        match team {
+            DefenseTeam::Land => &mut self.members,
+            DefenseTeam::Naval => &mut self.naval.as_mut().unwrap().members,
+        }
+    }
+}
+
+#[derive(Clone, Copy)]
+enum DefenseTeam {
+    Land,
+    Naval,
 }
 
 #[derive(Clone, Copy)]
@@ -40,9 +81,13 @@ impl CityStateDefenses {
     }
 
     pub(crate) fn contains_member(&self, unit: UnitId) -> bool {
-        self.0
-            .values()
-            .any(|defense| defense.members.contains(&unit))
+        self.0.values().any(|defense| {
+            defense.members.contains(&unit)
+                || defense
+                    .naval
+                    .as_ref()
+                    .is_some_and(|naval| naval.members.contains(&unit))
+        })
     }
 }
 
@@ -61,11 +106,11 @@ pub(super) fn reconcile(game: &mut Game) {
         if !owned_city(game, city, defense.owner) {
             continue;
         }
-        defense.members.retain(|&id| {
-            game.units
-                .get(id)
-                .is_some_and(|unit| unit.owner == defense.owner && unit.hp > 0)
-        });
+        for members in std::iter::once(&mut defense.members)
+            .chain(defense.naval.iter_mut().map(|naval| &mut naval.members))
+        {
+            members.retain(|&id| controlled(game, defense.owner, id).is_some());
+        }
         game.systems.npc.city_state_defenses.0.insert(city, defense);
     }
 }
@@ -82,13 +127,14 @@ pub(super) fn valid(game: &Game) -> bool {
         .iter()
         .all(|(&city, defense)| {
             owned_city(game, city, defense.owner)
-                && defense.members.iter().all(|&id| {
-                    assigned.insert(id)
-                        && game
-                            .units
-                            .get(id)
-                            .is_some_and(|unit| unit.owner == defense.owner && unit.hp > 0)
-                })
+                && defense
+                    .naval
+                    .as_ref()
+                    .and_then(|naval| naval.rally)
+                    .is_none_or(|plot| game.board.get(plot).is_some())
+                && defense
+                    .members()
+                    .all(|&id| assigned.insert(id) && controlled(game, defense.owner, id).is_some())
         })
 }
 
@@ -112,22 +158,24 @@ pub(crate) fn start_from_city_build(rules: &Ruleset, game: &mut Game, owner: Pla
         return;
     };
     for &city in &player.cities {
-        if game.systems.npc.city_state_threats.published(city) == Some(true)
-            && game
-                .cities
-                .get(city)
-                .is_some_and(|city| city.owner == owner && inland(game, city.plot))
+        if game.systems.npc.city_state_threats.published(city) != Some(true)
+            || game.systems.npc.city_state_defenses.0.contains_key(&city)
         {
-            game.systems
-                .npc
-                .city_state_defenses
-                .0
-                .entry(city)
-                .or_insert_with(|| CityDefense {
-                    owner,
-                    members: BTreeSet::new(),
-                });
+            continue;
         }
+        let Some(center) = game.cities.get(city).filter(|city| city.owner == owner) else {
+            continue;
+        };
+        let naval =
+            crate::geography::stock_coastal_land(game, center.plot).then(NavalDefense::default);
+        game.systems.npc.city_state_defenses.0.insert(
+            city,
+            CityDefense {
+                owner,
+                members: BTreeSet::new(),
+                naval,
+            },
+        );
     }
 }
 
@@ -178,12 +226,82 @@ pub(crate) fn run_behavior(
             .get(&owner)
             .copied()
             .unwrap_or_default();
-        let team = recruit(rules, game, site, threats + i64::from(trained));
-        let advantage = team_strength(rules, game, &team) - threats;
-        garrison(rules, game, site, &team, advantage, &mut execute);
-        attack_nearby(rules, game, &team, &mut execute);
-        move_toward_center(rules, game, site, &team, &mut execute);
+        let goal = threats + i64::from(trained);
+        let land = recruit(rules, game, site, DefenseTeam::Land, center, goal);
+        let naval = recruit_naval(rules, game, site, goal);
+        let teams = std::iter::once(&land).chain(naval.as_ref());
+        if teams
+            .clone()
+            .all(|team| team_strength(rules, game, team) - threats <= GARRISON_ADVANTAGE)
+        {
+            garrison(
+                rules,
+                game,
+                site,
+                teams.clone().flatten().copied(),
+                &mut execute,
+            );
+        }
+        for team in teams {
+            attack_nearby(rules, game, team, &mut execute);
+        }
+        // Preserve the old adjacent fallback for an inland land team while
+        // the ordinary route planner requires a legal destination.
+        let inland_fallback = naval.is_none() && inland(game, center);
+        move_toward_center(rules, game, site, &land, inland_fallback, &mut execute);
+        if let Some(naval) = naval {
+            move_toward_center(rules, game, site, &naval, false, &mut execute);
+        }
     }
+}
+
+fn recruit_naval(
+    rules: &Ruleset,
+    game: &mut Game,
+    site: DefenseSite,
+    goal: i64,
+) -> Option<Vec<UnitId>> {
+    let naval = game.systems.npc.city_state_defenses.0[&site.city]
+        .naval
+        .as_ref()?;
+    let rally = naval.rally;
+    let prior_count = naval.members.len();
+    let team = recruit(
+        rules,
+        game,
+        site,
+        DefenseTeam::Naval,
+        rally.unwrap_or(site.center),
+        goal,
+    );
+    if rally.is_none() && team.len() > prior_count {
+        let adjusted = first_water_rally(game, site.center);
+        game.systems
+            .npc
+            .city_state_defenses
+            .0
+            .get_mut(&site.city)
+            .unwrap()
+            .naval
+            .as_mut()
+            .unwrap()
+            .rally = adjusted;
+    }
+    Some(team)
+}
+
+fn first_water_rally(game: &Game, center: PlotId) -> Option<PlotId> {
+    let geometry = game.board.geometry();
+    let mut rally = None;
+    visit_plot_rings(geometry.hex(center)?, NAVAL_RALLY_RADIUS, |hex| {
+        if rally.is_none()
+            && let Some(plot) = geometry.id_at(hex)
+            && game.board.get(plot).is_some_and(query::is_water)
+        {
+            rally = Some(plot);
+        }
+    });
+    rally
 }
 
 fn known_wartime_strength(rules: &Ruleset, game: &Game, owner: PlayerId, center: PlotId) -> i64 {
@@ -209,21 +327,32 @@ fn known_wartime_strength(rules: &Ruleset, game: &Game, owner: PlayerId, center:
         .sum()
 }
 
-fn eligible_definition<'a>(rules: &'a Ruleset, unit: &Unit) -> Option<&'a UnitDef> {
-    rules.units.get_kind(&unit.kind).filter(|def| {
-        def.domain == Domain::Land && def.formation_class() == FormationClass::LandCombat
+fn eligible_definition<'a>(
+    rules: &'a Ruleset,
+    unit: &Unit,
+    team: DefenseTeam,
+) -> Option<&'a UnitDef> {
+    rules.units.get_kind(&unit.kind).filter(|def| match team {
+        DefenseTeam::Land => {
+            def.domain == Domain::Land && def.formation_class() == FormationClass::LandCombat
+        }
+        DefenseTeam::Naval => {
+            def.domain == Domain::Sea
+                && matches!(
+                    def.class,
+                    UnitClass::NavalMelee
+                        | UnitClass::NavalRanged
+                        | UnitClass::NavalRaider
+                        | UnitClass::NavalCarrier
+                )
+        }
     })
 }
 
-fn controlled<'a>(
-    rules: &Ruleset,
-    game: &'a Game,
-    owner: PlayerId,
-    id: UnitId,
-) -> Option<&'a Unit> {
-    game.units.get(id).filter(|unit| {
-        unit.owner == owner && unit.hp > 0 && eligible_definition(rules, unit).is_some()
-    })
+fn controlled(game: &Game, owner: PlayerId, id: UnitId) -> Option<&Unit> {
+    game.units
+        .get(id)
+        .filter(|unit| unit.owner == owner && unit.hp > 0)
 }
 
 fn team_strength(rules: &Ruleset, game: &Game, members: &[UnitId]) -> i64 {
@@ -235,35 +364,40 @@ fn team_strength(rules: &Ruleset, game: &Game, members: &[UnitId]) -> i64 {
 
 fn power(rules: &Ruleset, game: &Game, id: UnitId) -> Option<i64> {
     let unit = game.units.get(id)?;
-    let def = eligible_definition(rules, unit)?;
+    let def = rules.units.get_kind(&unit.kind)?;
     Some(i64::from(def.melee.max(def.ranged)))
 }
 
-fn recruit(rules: &Ruleset, game: &mut Game, site: DefenseSite, goal: i64) -> Vec<UnitId> {
-    let DefenseSite {
-        city,
-        owner,
-        center,
-    } = site;
+fn recruit(
+    rules: &Ruleset,
+    game: &mut Game,
+    site: DefenseSite,
+    kind: DefenseTeam,
+    rally: PlotId,
+    goal: i64,
+) -> Vec<UnitId> {
+    let DefenseSite { city, owner, .. } = site;
     let defenses = &game.systems.npc.city_state_defenses;
     let mut team: Vec<_> = defenses.0[&city]
-        .members
+        .roster(kind)
         .iter()
         .copied()
-        .filter(|&id| controlled(rules, game, owner, id).is_some())
+        .filter(|&id| {
+            controlled(game, owner, id)
+                .and_then(|unit| eligible_definition(rules, unit, kind))
+                .is_some()
+        })
         .collect();
     let mut strength = team_strength(rules, game, &team);
     if strength >= goal {
         return team;
     }
-    let Some(player) = game.players.get(owner) else {
-        return team;
-    };
-    let mut candidates: Vec<_> = player
+    let mut candidates: Vec<_> = game
         .units
-        .iter()
-        .filter_map(|&id| {
-            let unit = controlled(rules, game, owner, id)?;
+        .ids_for_owner_in_slot_order(owner)
+        .filter_map(|id| {
+            let unit = controlled(game, owner, id)?;
+            let definition = eligible_definition(rules, unit, kind)?;
             if unit.activity != UnitActivity::Idle
                 || !unit.needs_orders()
                 || unit.embarked
@@ -274,26 +408,32 @@ fn recruit(rules: &Ruleset, game: &mut Game, site: DefenseSite, goal: i64) -> Ve
             {
                 return None;
             }
+            let owner_id = match kind {
+                DefenseTeam::Land => None,
+                DefenseTeam::Naval => game.units.stock_owner_unit_id(id).map(|word| word.raw()),
+            };
+            let distance = game.board.distance(unit.plot, rally)?;
             Some((
-                game.board.distance(unit.plot, center)?,
+                (distance, owner_id.is_none(), owner_id),
                 id,
-                power(rules, game, id)?,
+                i64::from(definition.melee.max(definition.ranged)),
             ))
         })
         .collect();
-    candidates.sort_unstable();
-    let operation = game
+    candidates.sort_by_key(|&(order, _, _)| order);
+    let members = game
         .systems
         .npc
         .city_state_defenses
         .0
         .get_mut(&city)
-        .unwrap();
+        .unwrap()
+        .roster_mut(kind);
     for (_, id, power) in candidates {
         if strength >= goal {
             break;
         }
-        operation.members.insert(id);
+        members.insert(id);
         team.push(id);
         strength += power;
     }
@@ -314,7 +454,7 @@ fn route(rules: &Ruleset, game: &Game, unit: UnitId, destination: PlotId) -> Opt
 }
 
 fn movable<'a>(rules: &Ruleset, game: &'a Game, owner: PlayerId, id: UnitId) -> Option<&'a Unit> {
-    controlled(rules, game, owner, id)
+    controlled(game, owner, id)
         .filter(|unit| !unit.embarked && !query::remaining_movement(rules, game, id).is_empty())
 }
 
@@ -322,41 +462,42 @@ fn garrison(
     rules: &Ruleset,
     game: &mut Game,
     site: DefenseSite,
-    team: &[UnitId],
-    advantage: i64,
+    members: impl Iterator<Item = UnitId> + Clone,
     execute: &mut impl FnMut(&mut Game, Command) -> bool,
 ) {
     let DefenseSite { owner, center, .. } = site;
-    if let Some(id) = game
-        .players
-        .get(owner)
-        .into_iter()
-        .flat_map(|player| player.units.iter().copied())
-        .find(|&id| controlled(rules, game, owner, id).is_some_and(|unit| unit.plot == center))
+    if let Some(id) = members
+        .clone()
+        .find(|&id| controlled(game, owner, id).is_some_and(|unit| unit.plot == center))
     {
-        if advantage <= GARRISON_ADVANTAGE
-            && team.contains(&id)
-            && let Some(unit) = movable(rules, game, owner, id)
-            && eligible_definition(rules, unit).is_some_and(|def| def.ranged == 0)
+        if let Some(unit) = movable(rules, game, owner, id)
+            && rules
+                .units
+                .get_kind(&unit.kind)
+                .is_some_and(|def| def.can_fortify && def.ranged == 0)
         {
             execute(game, Command::FortifyUnit { unit: id });
             game.units.get_mut(id).unwrap().movement = MovementPoints::ZERO;
         }
         return;
     }
-    let best = team
-        .iter()
-        .filter_map(|&id| {
+    let best = members
+        .filter_map(|id| {
             let unit = movable(rules, game, owner, id)?;
             let path = route(rules, game, id, center)?;
             if path.first_turn_end() != Some(center) {
                 return None;
             }
-            let ranged = eligible_definition(rules, unit)?.ranged > 0;
-            Some((!ranged, game.board.distance(unit.plot, center)?, id))
+            let def = rules.units.get_kind(&unit.kind)?;
+            Some((
+                def.ranged == 0,
+                game.board.distance(unit.plot, center)?,
+                id,
+                def.can_fortify,
+            ))
         })
         .min();
-    if let Some((melee, _, id)) = best {
+    if let Some((melee, _, id, can_fortify)) = best {
         execute(
             game,
             Command::MoveTo {
@@ -364,7 +505,10 @@ fn garrison(
                 destination: center,
             },
         );
-        if melee && let Some(unit) = game.units.get_mut(id).filter(|unit| unit.plot == center) {
+        if melee
+            && can_fortify
+            && let Some(unit) = game.units.get_mut(id).filter(|unit| unit.plot == center)
+        {
             unit.movement = MovementPoints::ZERO;
         }
     }
@@ -455,6 +599,7 @@ fn move_toward_center(
     game: &mut Game,
     site: DefenseSite,
     team: &[UnitId],
+    inland_fallback: bool,
     execute: &mut impl FnMut(&mut Game, Command) -> bool,
 ) {
     let DefenseSite { owner, center, .. } = site;
@@ -471,26 +616,11 @@ fn move_toward_center(
         let Some(unit) = movable(rules, game, owner, id).filter(|unit| unit.plot != center) else {
             continue;
         };
-        let from = unit.plot;
-        let Some(distance) = game.board.distance(from, center) else {
-            continue;
+        let destination = if inland_fallback {
+            inland_destination(rules, game, id, unit.plot, center)
+        } else {
+            route(rules, game, id, center).map(|_| center)
         };
-        let destination = [center]
-            .into_iter()
-            .chain(game.board.neighbors(center))
-            .filter(|&plot| {
-                game.board
-                    .distance(plot, center)
-                    .is_some_and(|d| d < distance)
-            })
-            .filter_map(|plot| {
-                let route = route(rules, game, id, plot)?;
-                let landing = route.first_turn_end()?;
-                let advance = game.board.distance(landing, center)?;
-                (advance < distance).then_some((game.board.distance(plot, center)?, advance, plot))
-            })
-            .min()
-            .map(|(_, _, plot)| plot);
         if let Some(destination) = destination {
             execute(
                 game,
@@ -501,6 +631,30 @@ fn move_toward_center(
             );
         }
     }
+}
+
+fn inland_destination(
+    rules: &Ruleset,
+    game: &Game,
+    id: UnitId,
+    from: PlotId,
+    center: PlotId,
+) -> Option<PlotId> {
+    let distance = game.board.distance(from, center)?;
+    [center]
+        .into_iter()
+        .chain(game.board.neighbors(center))
+        .filter_map(|plot| {
+            let remaining = game.board.distance(plot, center)?;
+            if remaining >= distance {
+                return None;
+            }
+            let landing = route(rules, game, id, plot)?.first_turn_end()?;
+            let advance = game.board.distance(landing, center)?;
+            (advance < distance).then_some((remaining, advance, plot))
+        })
+        .min()
+        .map(|(_, _, plot)| plot)
 }
 
 #[cfg(test)]

@@ -3758,18 +3758,6 @@ fn stock_naval_city_access(rules: &Ruleset, city: &City, map: &PlacementMap<'_>)
     }
 }
 
-fn stock_factory_coastal_land(game: &Game, city: &City) -> bool {
-    game.board
-        .get(city.plot)
-        .is_some_and(|tile| !super::is_water(tile))
-        && game.board.neighbors(city.plot).into_iter().any(|plot| {
-            game.board
-                .get(plot)
-                .is_some_and(|tile| stock_naval_water(game, plot, tile))
-                && !crate::geography::is_lake(game, plot)
-        })
-}
-
 pub(crate) fn stock_recruitment_terrain(game: &Game, plot: PlotId, domain: Domain) -> bool {
     game.board.get(plot).is_some_and(|tile| match domain {
         Domain::Land => land_deployment_terrain(tile) && crate::geography::passable(game, plot),
@@ -4067,7 +4055,7 @@ fn stock_factory_site(
     });
     let occupied = |plot| stock_recruitment_formation_occupies(rules, game, plot, definition);
     let center_fallback = || match definition.domain {
-        Domain::Sea => stock_factory_coastal_land(game, city),
+        Domain::Sea => crate::geography::stock_coastal_land(game, city.plot),
         domain if warrior_monk => stock_recruitment_terrain(game, city.plot, domain),
         _ => true,
     };

@@ -537,6 +537,17 @@ pub fn passable(game: &Game, plot: PlotId) -> bool {
     wonder_passable(&game.systems.geography.wonders, plot)
 }
 
+pub(crate) fn stock_coastal_land(game: &Game, center: PlotId) -> bool {
+    game.board
+        .get(center)
+        .is_some_and(|tile| !query::is_water(tile))
+        && game.board.neighbors(center).into_iter().any(|plot| {
+            game.board.get(plot).is_some_and(query::is_navigable_water)
+                && passable(game, plot)
+                && !is_lake(game, plot)
+        })
+}
+
 pub(crate) fn wonder_passable(wonders: &BTreeMap<WonderId, WonderInstance>, plot: PlotId) -> bool {
     wonder_on_plot(wonders, plot).is_none_or(|(_, kind)| definition(kind).passable)
 }
