@@ -93,7 +93,8 @@ pub(crate) struct ConstructionView<'a, 'r> {
     trader_capacity: OnceCell<TraderRecruitmentCapacity<'r>>,
     district_pricing: OnceCell<Option<crate::district_pricing::Context>>,
     empire_districts: OnceCell<Vec<(DistrictId, DistrictFacts<'r>)>>,
-    own_wonders_in_progress: OnceCell<BTreeMap<&'r str, BTreeSet<CityId>>>,
+    completed_wonders: OnceCell<BTreeSet<WonderKind>>,
+    own_wonders_in_progress: OnceCell<BTreeMap<WonderKind, BTreeSet<CityId>>>,
     own_units_by_plot: OnceCell<BTreeMap<PlotId, Vec<UnitId>>>,
     fallback_units_by_plot: OnceCell<BTreeMap<PlotId, Vec<UnitId>>>,
     people_by_plot: OnceCell<BTreeMap<PlotId, Vec<GreatPersonOccupant>>>,
@@ -145,6 +146,7 @@ impl<'a, 'r: 'a> ConstructionView<'a, 'r> {
             trader_capacity: OnceCell::new(),
             district_pricing: OnceCell::new(),
             empire_districts: OnceCell::new(),
+            completed_wonders: OnceCell::new(),
             own_wonders_in_progress: OnceCell::new(),
             own_units_by_plot: OnceCell::new(),
             fallback_units_by_plot: OnceCell::new(),
@@ -534,7 +536,12 @@ impl<'a, 'r: 'a> ConstructionView<'a, 'r> {
         })
     }
 
-    fn own_wonder_in_progress(&self, kind: &str, city: CityId) -> Option<CityId> {
+    fn completed_wonders(&self) -> &BTreeSet<WonderKind> {
+        self.completed_wonders
+            .get_or_init(|| completed_wonders(self.quotes.game))
+    }
+
+    fn own_wonder_in_progress(&self, kind: &WonderKind, city: CityId) -> Option<CityId> {
         self.own_wonders_in_progress
             .get_or_init(|| {
                 own_wonders_in_progress(self.quotes.rules, self.quotes.game, self.quotes.actor)
@@ -1357,20 +1364,15 @@ impl<'a, 'r: 'a> CityConstruction<'_, 'a, 'r> {
         let mut districts = map.districts.clone();
         order_facts.extra_specialty_districts = extra_specialty_districts(game, self.id);
         if let Production::Wonder { kind, .. } = item {
+            let kind = wonder_fact_kind(game, Cow::Borrowed(kind));
             facts.completed_wonders_known = true;
-            if game.world.wonders.contains_key(kind)
-                || game
-                    .systems
-                    .ordinary_content
-                    .completed_wonder_grants
-                    .contains(kind.as_str())
-            {
-                facts.completed_wonders.insert(kind.as_str().to_owned());
-            }
-            if let Some(city) = self.view.own_wonder_in_progress(kind, self.id) {
+            if let Some(city) = self.view.own_wonder_in_progress(kind.as_ref(), self.id) {
                 facts
                     .own_wonders_in_progress
-                    .insert(kind.as_str().to_owned(), city);
+                    .insert(kind.as_ref().clone(), city);
+            }
+            if self.view.completed_wonders().contains(kind.as_ref()) {
+                facts.completed_wonders.insert(kind.into_owned());
             }
             if let Some(resources) = game
                 .systems
@@ -1519,13 +1521,9 @@ impl<'a, 'r: 'a> CityConstruction<'_, 'a, 'r> {
             }
             ConstructionCategory::Wonders => {
                 let game = self.view.quotes.game;
+                let completed = self.view.completed_wonders();
                 let available = |kind: &WonderKind, def: &WonderDef| {
-                    !game.world.wonders.contains_key(kind)
-                        && !game
-                            .systems
-                            .ordinary_content
-                            .completed_wonder_grants
-                            .contains(kind.as_str())
+                    !completed.contains(kind)
                         && game.world.start_era.allows_wonder(rules, def)
                         && super::super::requirements_met(content.player, &def.requirements)
                 };
@@ -1690,6 +1688,99 @@ mod tests {
             Production::Wonder { .. } => ConstructionCategory::Wonders,
             Production::Repair(_) => ConstructionCategory::Repairs,
         }
+    }
+
+    #[test]
+    fn wonder_admission_rebinds_keys_and_keeps_rival_commitments_private() {
+        use crate::rules::compiled_wonders::WonderTypeNames;
+
+        let (mut sim, [city, sibling], rival) = fixture();
+        let actor = sim.game.active_player;
+        let key = "authored_wonder";
+        let mut old_rules = Ruleset::default();
+        old_rules.wonders.insert(key.into(), WonderDef::default());
+        let old_names = WonderTypeNames::new(&old_rules);
+        let mut foreign: WonderKind = key.into();
+        foreign.bind(&old_names);
+
+        let rules = Arc::make_mut(&mut sim.rules);
+        rules.wonders.extend(old_rules.wonders);
+        rules
+            .wonders
+            .insert("aaa_wonder".into(), WonderDef::default());
+        sim.game.bind_wonder_types(rules);
+        let installed = sim.game.systems.wonder_types.as_ref().unwrap().clone();
+        assert_ne!(installed.resolve(key), old_names.resolve(key));
+
+        let order = |kind, plot| Production::Wonder {
+            kind,
+            plot: PlotId(plot),
+            layout: WonderLayout::SinglePlot,
+        };
+        let requested = order(key.into(), 12);
+        let check = |sim: &mut Simulator, expected: Result<(), &str>| {
+            let expected = expected.map_err(str::to_owned);
+            assert_eq!(
+                truth_can_acquire(
+                    &sim.rules,
+                    &sim.game,
+                    city,
+                    &requested,
+                    AcquisitionMethod::Selection
+                ),
+                expected,
+            );
+            let assess = |view: ConstructionView<'_, '_>| {
+                assert_eq!(
+                    view.assess(city, &requested, ConstructionMethod::Select)
+                        .map(|choice| assert_eq!(choice.availability, Availability::Known)),
+                    expected,
+                );
+            };
+            assess(ConstructionView::new(&sim.rules, &sim.game, actor, None).unwrap());
+            assess(sim.decision_session().player_view().unwrap().construction());
+        };
+
+        sim.game.cities.get_mut(rival).unwrap().production = Some(order(foreign.clone(), 34));
+        check(&mut sim, Ok(()));
+
+        sim.game.cities.get_mut(sibling).unwrap().production = Some(order(foreign.clone(), 25));
+        let facts = placement_facts(&sim.rules, &sim.game, actor, city);
+        let (committed, witness) = facts.own_wonders_in_progress.get_key_value(key).unwrap();
+        assert!(committed.is_bound_to(&installed));
+        assert_eq!(*witness, sibling);
+        check(&mut sim, Err("another city already started this wonder"));
+
+        sim.game.world.wonders.insert(foreign, rival);
+        check(&mut sim, Err("wonder already completed"));
+
+        sim.game.world.wonders.clear();
+        sim.game
+            .systems
+            .ordinary_content
+            .completed_wonder_grants
+            .insert(key.into());
+        let facts = placement_facts(&sim.rules, &sim.game, actor, city);
+        assert!(
+            facts
+                .completed_wonders
+                .get(key)
+                .unwrap()
+                .is_bound_to(&installed)
+        );
+        let wire = serde_json::to_value(&facts).unwrap();
+        assert_eq!(wire["completed_wonders"], serde_json::json!([key]));
+        assert_eq!(
+            wire["own_wonders_in_progress"][key],
+            serde_json::json!(sibling)
+        );
+        let restored: ConstructionFacts = serde_json::from_value(wire).unwrap();
+        assert_eq!(restored.completed_wonders, facts.completed_wonders);
+        assert_eq!(
+            restored.own_wonders_in_progress,
+            facts.own_wonders_in_progress
+        );
+        check(&mut sim, Err("wonder already completed"));
     }
 
     #[test]

@@ -19,6 +19,7 @@ use crate::rules::{
 use crate::space_race::{ExpeditionDestination, SpaceProject, expedition_destination};
 use crate::unit_economy::{self, ResourcePayment};
 use serde::{Deserialize, Serialize};
+use std::borrow::Cow;
 use std::cell::OnceCell;
 use std::collections::{BTreeMap, BTreeSet};
 use std::fmt;
@@ -313,11 +314,11 @@ pub struct ConstructionFacts {
     #[serde(default)]
     pub wonder_sites: BTreeMap<PlotId, crate::model::WonderSite>,
     #[serde(default)]
-    pub own_wonders_in_progress: BTreeMap<Key, CityId>,
+    pub own_wonders_in_progress: BTreeMap<WonderKind, CityId>,
     #[serde(default)]
     pub revealed_resources: BTreeSet<Key>,
     /// Public completion claim keys, without builder identities or locations.
-    pub completed_wonders: BTreeSet<Key>,
+    pub completed_wonders: BTreeSet<WonderKind>,
     pub completed_wonders_known: bool,
     pub blocked_production: BTreeSet<PurchaseItem>,
     pub blocked_projects: BTreeSet<Key>,
@@ -815,15 +816,35 @@ pub(crate) fn observe_wonder_sites(
         .collect()
 }
 
-fn own_wonders_in_progress<'g>(
+fn wonder_fact_kind<'a>(game: &Game, mut kind: Cow<'a, WonderKind>) -> Cow<'a, WonderKind> {
+    if let Some(names) = &game.systems.wonder_types
+        && !kind.is_bound_to(names)
+    {
+        kind.to_mut().bind(names);
+    }
+    kind
+}
+
+fn completed_wonders(game: &Game) -> BTreeSet<WonderKind> {
+    let legacy_grants = &game.systems.ordinary_content.completed_wonder_grants;
+    game.world
+        .wonders
+        .keys()
+        .map(Cow::Borrowed)
+        .chain(legacy_grants.iter().map(|key| Cow::Owned(key.into())))
+        .map(|kind| wonder_fact_kind(game, kind).into_owned())
+        .collect()
+}
+
+fn own_wonders_in_progress(
     rules: &Ruleset,
-    game: &'g Game,
+    game: &Game,
     actor: PlayerId,
-) -> BTreeMap<&'g str, BTreeSet<CityId>> {
+) -> BTreeMap<WonderKind, BTreeSet<CityId>> {
     let placed = game.world.wonder_sites.values().filter_map(move |site| {
         (site.status == ConstructionStatus::Placed
             && game.cities.get(site.city).is_some_and(|c| c.owner == actor))
-        .then_some((site.kind.as_str(), site.city))
+        .then_some((&site.kind, site.city))
     });
     let active = (rules.id == crate::content::STOCK_RULESET_ID)
         .then(|| game.players.get(actor))
@@ -835,10 +856,11 @@ fn own_wonders_in_progress<'g>(
             else {
                 return None;
             };
-            Some((kind.as_str(), city))
+            Some((kind, city))
         });
     let mut commitments = BTreeMap::<_, BTreeSet<_>>::new();
     for (kind, city) in active.chain(placed) {
+        let kind = wonder_fact_kind(game, Cow::Borrowed(kind)).into_owned();
         commitments.entry(kind).or_default().insert(city);
     }
     commitments
@@ -864,7 +886,7 @@ fn placement_facts(
         own_wonders_in_progress: own_wonders_in_progress(rules, game, actor)
             .into_iter()
             .filter_map(|(kind, cities)| {
-                wonder_commitment_city(&cities, city).map(|witness| (kind.to_owned(), witness))
+                wonder_commitment_city(&cities, city).map(|witness| (kind, witness))
             })
             .collect(),
         revealed_resources: game
@@ -875,15 +897,7 @@ fn placement_facts(
             .get(&actor)
             .cloned()
             .unwrap_or_default(),
-        completed_wonders: game
-            .systems
-            .ordinary_content
-            .completed_wonder_grants
-            .iter()
-            .map(String::as_str)
-            .chain(game.world.wonders.keys().map(WonderKind::as_str))
-            .map(str::to_owned)
-            .collect(),
+        completed_wonders: completed_wonders(game),
         completed_wonders_known: true,
         protected_features: crate::congress::ClearableFeature::ALL
             .into_iter()
@@ -2136,7 +2150,7 @@ fn canal_plans(
 fn wonder_placement(
     context: &ConstructionContext<'_>,
     plot: PlotId,
-    kind: &str,
+    kind: &WonderKind,
     def: &WonderDef,
     continuing: bool,
     uncertain: &mut Option<String>,
@@ -2151,6 +2165,8 @@ fn wonder_placement(
         ..
     } = *context;
     let (rules, player) = (content.rules, content.player);
+    let kind = wonder_fact_kind(map.game, Cow::Borrowed(kind));
+    let kind = kind.as_ref();
     if !facts.start_era.allows_wonder(rules, def) {
         return Err("wonder unavailable for the selected Start Era".into());
     }
@@ -2167,7 +2183,7 @@ fn wonder_placement(
     let placed = facts.wonder_sites.get(&plot);
     let existing_front = continuing
         && placed.is_some_and(|site| {
-            site.city == city && site.kind == kind && site.status == ConstructionStatus::Placed
+            site.city == city && &site.kind == kind && site.status == ConstructionStatus::Placed
         });
     if rules.id == crate::content::STOCK_RULESET_ID
         && !existing_front
@@ -2176,7 +2192,7 @@ fn wonder_placement(
         return Err("another city already started this wonder".into());
     }
     if let Some(site) = placed {
-        if site.city != city || site.kind != kind || site.status != ConstructionStatus::Placed {
+        if site.city != city || &site.kind != kind || site.status != ConstructionStatus::Placed {
             return Err("plot reserved by another wonder site".into());
         }
         if map.contaminated(plot) {
@@ -3548,7 +3564,15 @@ pub(crate) fn truth_wonder_placement(
     };
     let mut uncertain = None;
     let def = rules.wonders.get(kind).ok_or("unknown wonder")?;
-    wonder_placement(&context, plot, kind, def, false, &mut uncertain, &mut false)?;
+    wonder_placement(
+        &context,
+        plot,
+        &kind.into(),
+        def,
+        false,
+        &mut uncertain,
+        &mut false,
+    )?;
     if let Some(reason) = uncertain {
         return Err(format!("incomplete placement context: {reason}"));
     }
