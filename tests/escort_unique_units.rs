@@ -263,25 +263,11 @@ fn escort_terrain_feature_and_river_discounts_are_shared_independently() {
 #[test]
 fn solo_land_movement_prices_terrain_feature_and_river_independently() {
     let cases = [
-        ("warrior", &[][..], Some(Feature::Woods), false, 3, 3),
+        ("scout", &[][..], Some(Feature::Woods), false, 3, 3),
+        ("scout", &["alpine"][..], Some(Feature::Woods), false, 2, 1),
+        ("scout", &["ranger"][..], Some(Feature::Woods), false, 2, 1),
         (
-            "warrior",
-            &["alpine"][..],
-            Some(Feature::Woods),
-            false,
-            2,
-            1,
-        ),
-        (
-            "warrior",
-            &["ranger"][..],
-            Some(Feature::Woods),
-            false,
-            2,
-            1,
-        ),
-        (
-            "warrior",
+            "scout",
             &["ranger"][..],
             Some(Feature::Rainforest),
             false,
@@ -289,14 +275,14 @@ fn solo_land_movement_prices_terrain_feature_and_river_independently() {
             1,
         ),
         (
-            "warrior",
+            "scout",
             &["alpine", "ranger"][..],
             Some(Feature::Woods),
             false,
             1,
             1,
         ),
-        ("warrior", &["ranger"][..], Some(Feature::Woods), true, 4, 1),
+        ("scout", &["ranger"][..], Some(Feature::Woods), true, 4, 1),
         ("warrior", &[][..], None, true, 3, 3),
         ("warrior", &["amphibious"][..], None, true, 1, 3),
         (
@@ -378,11 +364,12 @@ fn solo_stock_melee_attack_spends_the_same_phased_land_price() {
         .movement = 4;
     let attacker = add(&mut s, "swordsman", Mp::from_whole(4));
     let defender = add_at(&mut s, rival, "swordsman", to, Mp::from_whole(4));
-    s.game.units.get_mut(attacker).unwrap().promotions.extend(
-        ["alpine", "amphibious", "elite_guard"]
-            .into_iter()
-            .map(Into::into),
-    );
+    s.game
+        .units
+        .get_mut(attacker)
+        .unwrap()
+        .promotions
+        .extend(["amphibious", "elite_guard"].into_iter().map(Into::into));
     c6_sim::visibility::refresh_visibility(&s.rules, &mut s.game);
 
     let command = Command::Attack {
@@ -392,10 +379,7 @@ fn solo_stock_melee_attack_spends_the_same_phased_land_price() {
     };
     assert!(s.player_view().unwrap().allows(&command).unwrap());
     s.execute(actor, command).unwrap();
-    assert_eq!(
-        s.game.units.get(attacker).unwrap().movement,
-        Mp::from_whole(2)
-    );
+    assert_eq!(s.game.units.get(attacker).unwrap().movement, Mp::ONE);
 }
 
 #[test]

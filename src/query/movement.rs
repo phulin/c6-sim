@@ -877,7 +877,7 @@ impl StockEdgePrice {
         step: &StepTerrain<'_>,
         river: bool,
         shore_discount: Option<bool>,
-        escort_mobility: bool,
+        pricing: StepPricing,
     ) -> Self {
         let tile = step.to;
         let woods = wooded(tile);
@@ -885,7 +885,19 @@ impl StockEdgePrice {
             || tile
                 .feature
                 .is_some_and(|feature| feature == Feature::Marsh || feature.is_fire_affected());
-        let discounts = profile.terrain_discounts(unit).0;
+        let surcharges = [
+            i32::from(tile.hills),
+            wonder_surcharge(step.natural_wonder) + i32::from(feature),
+            2 * i32::from(river),
+            2 * i32::from(shore_discount.is_some()),
+        ];
+        // Each formation member contributes its mask when prices are combined.
+        let discounts =
+            if matches!(pricing, StepPricing::StockIndividual) && surcharges[..3] == [0; 3] {
+                0
+            } else {
+                profile.terrain_discounts(unit).0
+            };
         let ignores_all_terrain =
             profile.base.ignores_terrain || discounts & TerrainDiscounts::HELICOPTER != 0;
         let mut ignored = if ignores_all_terrain {
@@ -904,14 +916,18 @@ impl StockEdgePrice {
             ignored |= Self::SHORE;
         }
         Self {
-            surcharges: [
-                i32::from(tile.hills),
-                wonder_surcharge(step.natural_wonder) + i32::from(feature),
-                2 * i32::from(river),
-                2 * i32::from(shore_discount.is_some()),
-            ],
+            surcharges,
             ignored,
-            ignored_by_mobility: if escort_mobility { ignored } else { 0 },
+            ignored_by_mobility: if matches!(
+                pricing,
+                StepPricing::StockFormation {
+                    escort_mobility: true
+                }
+            ) {
+                ignored
+            } else {
+                0
+            },
         }
     }
 
@@ -984,20 +1000,14 @@ fn step_cost(
                 || directional_cost.is_some_and(|cost| cost <= MovementPoints::ONE),
         );
         match pricing {
-            StepPricing::StockFormation { escort_mobility } => {
-                let phases = StockEdgePrice::new(
-                    unit,
-                    profile,
-                    step,
-                    false,
-                    shore_discount,
-                    escort_mobility,
-                );
+            StepPricing::StockFormation { .. } => {
+                let phases =
+                    StockEdgePrice::new(unit, profile, step, false, shore_discount, pricing);
                 stock_price = Some(phases);
                 phases.price()
             }
             StepPricing::StockIndividual if directional_cost != Some(MovementPoints::ZERO) => {
-                StockEdgePrice::new(unit, profile, step, false, shore_discount, false).price()
+                StockEdgePrice::new(unit, profile, step, false, shore_discount, pricing).price()
             }
             _ => directional_cost.unwrap_or_else(|| {
                 MovementPoints::from_whole(if step.embark_facility { 1 } else { 3 })
@@ -1011,10 +1021,16 @@ fn step_cost(
         route_edge_cost(step.from, step.to, river)
     } {
         cost
-    } else if let StepPricing::StockFormation { escort_mobility } = pricing {
-        let phases = StockEdgePrice::new(unit, profile, step, river, None, escort_mobility);
+    } else if stock_formation {
+        let phases = StockEdgePrice::new(unit, profile, step, river, None, pricing);
         stock_price = Some(phases);
         phases.price()
+    } else if matches!(pricing, StepPricing::StockIndividual)
+        && base.land_transition
+        && !stock_bridge
+        && step.natural_wonder.is_none()
+    {
+        StockEdgePrice::new(unit, profile, step, river, None, pricing).price()
     } else {
         let hills = step.to.hills;
         let woods = wooded(step.to);
