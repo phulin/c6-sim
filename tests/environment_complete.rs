@@ -85,8 +85,6 @@ fn add_power_test_district(
 
 #[test]
 fn stored_power_survives_snapshot_with_sparse_district_ids() {
-    use c6_sim::Command;
-
     let mut rules = Ruleset::stock();
     rules.buildings.get_mut("library").unwrap().power_load = Some(5);
     let rules = Arc::new(rules);
@@ -145,7 +143,7 @@ fn stored_power_survives_snapshot_with_sparse_district_ids() {
 }
 
 fn owner_power_fixture(rules: Ruleset) -> (c6_sim::Simulator, PlayerId, CityId) {
-    use c6_sim::{Command, Simulator};
+    use c6_sim::Simulator;
 
     let rules = std::sync::Arc::new(rules);
     let game = new_game(

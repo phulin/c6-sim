@@ -209,7 +209,8 @@ fn stock_deforestation_treaty_pays_without_a_recipient_city() {
     let tile = sim.game.board.get_mut(plot).unwrap();
     tile.owner = Some(actor);
     tile.feature = Some(Feature::Woods);
-    tile.original_vegetation = c6_sim::model::OriginalVegetation::Intact(VegetationKind::Woods);
+    tile.original_vegetation =
+        c6_sim::model::OriginalVegetation::Intact(c6_sim::model::VegetationKind::Woods);
     research(&mut sim, actor, Feature::Woods);
     sim.game.systems.congress.active.push(Enactment {
         resolution: Resolution::DeforestationTreaty,
@@ -440,7 +441,7 @@ fn completing_pyramids_with_a_chop_adds_a_builder_charge_before_spending_one() {
                     .is_some_and(|t| t.city.is_none() && t.district.is_none())
         })
         .unwrap();
-    *sim.game.board.get_mut(target).unwrap() = Plot {
+    *sim.game.board.get_mut(target).unwrap() = c6_sim::model::Plot {
         owner: Some(actor),
         terrain: Terrain::Desert,
         ..Default::default()
