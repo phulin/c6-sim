@@ -994,6 +994,23 @@ pub fn shot_allowed(
     ready_shot(rules, game, actor, id, target).is_some()
 }
 
+/// Check the owned site's readiness before applying occupation or target rules.
+pub(crate) fn ready_strike_site(
+    rules: &Ruleset,
+    game: &Game,
+    actor: PlayerId,
+    id: FortifiedSiteId,
+) -> Option<FortifiedSite> {
+    let site = site(rules, game, id).filter(|site| {
+        site.owner == actor && site.completed && site.inner_hp > 0 && site.remaining > 0
+    })?;
+    let extra_shots = match id {
+        FortifiedSiteId::City(city) => crate::diplomacy::extra_city_ranged_attacks(game, city),
+        FortifiedSiteId::District(_) => 0,
+    };
+    (site.shots_used < 1 + extra_shots).then_some(site)
+}
+
 pub(crate) fn ready_shot<'g>(
     rules: &Ruleset,
     game: &'g Game,
@@ -1001,22 +1018,11 @@ pub(crate) fn ready_shot<'g>(
     id: FortifiedSiteId,
     target: UnitId,
 ) -> Option<(FortifiedSite, &'g Unit)> {
-    let site = site(rules, game, id).filter(|s| {
-        s.owner == actor
-            && s.completed
-            && s.inner_hp > 0
-            && s.remaining > 0
-            && s.shots_used
-                < match id {
-                    FortifiedSiteId::City(c) => {
-                        1 + crate::diplomacy::extra_city_ranged_attacks(game, c)
-                    }
-                    _ => 1,
-                }
-            && !game
-                .units
-                .iter()
-                .any(|(_, u)| u.plot == s.plot && crate::query::at_war(game, actor, u.owner))
+    let site = ready_strike_site(rules, game, actor, id).filter(|site| {
+        !game
+            .units
+            .iter()
+            .any(|(_, u)| u.plot == site.plot && crate::query::at_war(game, actor, u.owner))
     })?;
     let defender = game.units.get(target).filter(|u| {
         rules.units.get_kind(&u.kind).is_some_and(|d| {

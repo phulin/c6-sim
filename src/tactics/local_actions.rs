@@ -353,25 +353,8 @@ impl<'a> Borrowed<'a> {
     }
 
     fn strike(&self, site: FortifiedSiteId) -> Option<Strike<'a>> {
-        let city = match site {
-            FortifiedSiteId::City(id) => id,
-            FortifiedSiteId::District(id) => self.game.districts.get(id)?.city,
-        };
-        self.game
-            .cities
-            .get(city)
-            .filter(|c| c.owner == self.actor)?;
-        let extra_shots = match site {
-            FortifiedSiteId::City(id) => crate::diplomacy::extra_city_ranged_attacks(self.game, id),
-            FortifiedSiteId::District(_) => 0,
-        };
-        let site = fortifications::site(self.rules, self.game, site)?;
-        (site.completed
-            && site.inner_hp > 0
-            && site.remaining > 0
-            && site.shots_used <= extra_shots)
-            .then(|| Strike::ready(self.rules, self.knowledge(), site.plot))
-            .flatten()
+        let site = fortifications::ready_strike_site(self.rules, self.game, self.actor, site)?;
+        Strike::ready(self.rules, self.knowledge(), site.plot)
     }
 
     fn capture(&self, id: UnitId) -> Option<Capture<'a>> {

@@ -982,24 +982,14 @@ impl<'g> PlayerView<'g> {
 
     pub(crate) fn defensive_strike_sites(&self) -> impl Iterator<Item = FortifiedSiteId> + '_ {
         self.owned_cities()
-            .filter(|(_, city)| city.hp > 0)
             .map(|(id, _)| FortifiedSiteId::City(id))
-            .chain(self.owned_districts().filter_map(|(id, district)| {
-                let fortification = district.fortification.as_ref()?;
-                (fortification.inner_hp > 0 && fortification.shots_used == 0)
-                    .then_some(FortifiedSiteId::District(id))
-            }))
+            .chain(
+                self.owned_districts()
+                    .map(|(id, _)| FortifiedSiteId::District(id)),
+            )
             .filter(|&id| {
-                crate::fortifications::site(self.rules, self.game, id).is_some_and(|site| {
-                    site.remaining > 0
-                        && match id {
-                            FortifiedSiteId::City(city) => {
-                                site.shots_used
-                                    <= crate::diplomacy::extra_city_ranged_attacks(self.game, city)
-                            }
-                            FortifiedSiteId::District(_) => true,
-                        }
-                })
+                crate::fortifications::ready_strike_site(self.rules, self.game, self.actor, id)
+                    .is_some()
             })
     }
 
@@ -2945,6 +2935,98 @@ mod tests {
         let view = sim.player_view().unwrap();
         assert!(view.defensive_strike_options(city_site).is_empty());
         assert!(view.defensive_strike_options(district_site).is_empty());
+    }
+
+    #[test]
+    fn defensive_strike_readiness_preserves_site_order_and_victors_second_shot() {
+        use crate::fortifications::{self, FortifiedSiteId::*};
+
+        for authored in [false, true] {
+            let mut sim = local_tactics_fixture();
+            if authored {
+                sim.game.ruleset_id = "authored-defensive-strikes".into();
+                Arc::make_mut(&mut sim.rules).id = sim.game.ruleset_id.clone();
+            }
+            let actor = sim.game.active_player;
+            let rival = PlayerId(1);
+            let city = add_defensive_city(&mut sim.game, actor, PlotId(27));
+            let district = add_defensive_district(&mut sim.game, city, PlotId(39));
+            let other_city = add_defensive_city(&mut sim.game, actor, PlotId(64));
+            let other_district = add_defensive_district(&mut sim.game, other_city, PlotId(65));
+            let player = sim.game.players.get_mut(actor).unwrap();
+            player.cities.reverse();
+            player.governors.push(crate::model::Governor {
+                kind: "victor".into(),
+                city: Some(city),
+                promotions: ["garrison_commander".into(), "embrasure".into()].into(),
+                ..Default::default()
+            });
+            let target = add_unit(&mut sim.game, rival, PlotId(40), "giant_death_robot", 100);
+            refresh_visibility(&sim.rules, &mut sim.game);
+
+            let city_shot = tactical(TacticalCommand::CityRangedAttack { city, target });
+            let district_shot =
+                tactical(TacticalCommand::DistrictRangedAttack { district, target });
+            let sites = |sim: &Simulator| {
+                sim.player_view()
+                    .unwrap()
+                    .defensive_strike_sites()
+                    .collect::<Vec<_>>()
+            };
+            let assert_strike = |sim: &Simulator, site, order: &Command, ready| {
+                let view = sim.player_view().unwrap();
+                assert_eq!(!view.defensive_strike_options(site).is_empty(), ready);
+                assert_eq!(view.allows(order).unwrap(), ready);
+                assert_eq!(sim.validate(actor, order).is_ok(), ready);
+            };
+
+            assert_eq!(
+                sites(&sim),
+                [
+                    City(other_city),
+                    City(city),
+                    District(other_district),
+                    District(district)
+                ]
+            );
+            let without_district = [City(other_city), City(city), District(other_district)];
+            let capacity = fortifications::capacity(&sim.rules, &sim.game, city);
+            fortifications::outer_mut(&mut sim.game, District(district))
+                .unwrap()
+                .damage = capacity;
+            assert_eq!(sites(&sim), without_district);
+            assert_strike(&sim, District(district), &district_shot, false);
+            fortifications::outer_mut(&mut sim.game, District(district))
+                .unwrap()
+                .damage = 0;
+            assert_strike(&sim, District(district), &district_shot, true);
+            sim.execute(actor, district_shot.clone()).unwrap();
+            assert_strike(&sim, District(district), &district_shot, false);
+            assert_eq!(sites(&sim), without_district);
+
+            assert_strike(&sim, City(city), &city_shot, true);
+            sim.execute(actor, city_shot.clone()).unwrap();
+            assert_eq!(sites(&sim), without_district);
+            let mut legacy = Simulator {
+                rules: Arc::clone(&sim.rules),
+                game: sim.game.clone(),
+            };
+            assert_eq!(
+                legacy.game.systems.tactics.city_attack_counts.remove(&city),
+                Some(1)
+            );
+            for sim in [&mut sim, &mut legacy] {
+                assert_strike(sim, City(city), &city_shot, true);
+                sim.execute(actor, city_shot.clone()).unwrap();
+                assert_eq!(
+                    sim.game.systems.tactics.city_attack_counts.get(&city),
+                    Some(&2)
+                );
+                assert!(sim.game.units.get(target).is_some_and(|unit| unit.hp > 0));
+                assert_strike(sim, City(city), &city_shot, false);
+                assert_eq!(sites(sim), [City(other_city), District(other_district)]);
+            }
+        }
     }
 
     #[test]

@@ -441,13 +441,14 @@ impl DefensiveStrikePlan {
         };
         match site {
             FortifiedSiteId::City(city) => {
-                game.systems.tactics.city_attacks.insert(city);
+                // Older snapshots may only record whether the city fired.
+                let first_shot = game.systems.tactics.city_attacks.insert(city);
                 *game
                     .systems
                     .tactics
                     .city_attack_counts
                     .entry(city)
-                    .or_default() += 1;
+                    .or_insert(u32::from(!first_shot)) += 1;
             }
             FortifiedSiteId::District(district) => {
                 game.districts
