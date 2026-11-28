@@ -1,4 +1,5 @@
 //! Scored competition scheduling, ballots, scoring, and prize integration.
+use c6_sim::model::BuildingKind;
 use c6_sim::model::DistrictKind;
 use c6_sim::{
     congress::{self as c, Resolution, ScoredKind, Side},
@@ -68,7 +69,12 @@ fn fixture_with_speed(game_speed: GameSpeed) -> (Ruleset, Game) {
     (rules, game)
 }
 
-fn district(game: &mut Game, city: CityId, kind: DistrictKind, buildings: &[&str]) -> DistrictId {
+fn district(
+    game: &mut Game,
+    city: CityId,
+    kind: DistrictKind,
+    buildings: &[BuildingKind],
+) -> DistrictId {
     let center = game.cities.get(city).unwrap().plot;
     let plot = if kind == DistrictKind::CityCenter {
         center
@@ -87,7 +93,7 @@ fn district(game: &mut Game, city: CityId, kind: DistrictKind, buildings: &[&str
         city,
         plot,
         kind: kind,
-        buildings: buildings.iter().map(|key| (*key).into()).collect(),
+        buildings: buildings.iter().copied().collect(),
         ..Default::default()
     });
     let c = game.cities.get_mut(city).unwrap();
@@ -228,7 +234,7 @@ fn world_games_projects_passive_scores_and_tourism_use_real_consumers() {
         &mut game,
         city,
         DistrictKind::EntertainmentComplex,
-        &["stadium"],
+        &[BuildingKind::Stadium],
     );
     assert!(!c::competition_project_allowed(
         &game,
@@ -258,7 +264,7 @@ fn world_games_projects_passive_scores_and_tourism_use_real_consumers() {
         .get_mut(stadium)
         .unwrap()
         .buildings
-        .set_pillaged("stadium", true);
+        .set_pillaged(BuildingKind::Stadium, true);
     game.turn += 1;
     c::on_round(&rules, &mut game);
     assert_eq!(game.systems.congress.scored[0].scores[&actor], 1_000);
@@ -294,20 +300,20 @@ fn world_games_projects_passive_scores_and_tourism_use_real_consumers() {
         .get_mut(stadium)
         .unwrap()
         .buildings
-        .set_pillaged("stadium", false);
+        .set_pillaged(BuildingKind::Stadium, false);
     assert_eq!(c::competition_tourism(&rules, &game, city), 400);
     let aquatic_center = district(
         &mut game,
         city,
         DistrictKind::WaterPark,
-        &["aquatic_center"],
+        &[BuildingKind::AquaticCenter],
     );
     assert_eq!(c::competition_tourism(&rules, &game, city), 600);
     game.districts
         .get_mut(aquatic_center)
         .unwrap()
         .buildings
-        .set_pillaged("aquatic_center", true);
+        .set_pillaged(BuildingKind::AquaticCenter, true);
     assert_eq!(c::competition_tourism(&rules, &game, city), 400);
     game.districts.get_mut(campus).unwrap().pillaged = true;
     assert_eq!(c::competition_tourism(&rules, &game, city), 200);
@@ -424,7 +430,7 @@ fn nobel_physics_resources_and_literature_prices_apply_to_real_domains() {
         &mut game,
         city,
         DistrictKind::Campus,
-        &["madrasa", "research_lab"],
+        &[BuildingKind::Madrasa, BuildingKind::ResearchLab],
     );
     let plot = game.cities.get(city).unwrap().plot;
     game.board.get_mut(plot).unwrap().resource = Some("iron".into());
@@ -570,7 +576,7 @@ fn literature_prize_changes_concert_tourism_for_an_already_purchased_band() {
         &mut game,
         foreign,
         DistrictKind::TheaterSquare,
-        &["amphitheater"],
+        &[BuildingKind::Amphitheater],
     );
     let player = game.players.get_mut(actor).unwrap();
     player.faith = 500_000.into();
@@ -621,7 +627,7 @@ fn competition_clock_replays_and_prizes_do_not_score_the_closed_competition() {
         &mut game,
         city,
         DistrictKind::EntertainmentComplex,
-        &["stadium"],
+        &[BuildingKind::Stadium],
     );
     start(&rules, &mut game, ScoredKind::WorldGames);
     for _ in 0..15 {

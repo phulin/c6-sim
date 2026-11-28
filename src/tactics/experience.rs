@@ -559,7 +559,7 @@ pub(crate) fn training_movement_instruction(
                     .filter_map(|key| rules.buildings.get(key).map(|def| (key, def)))
                     .map(|(key, def)| {
                         let bonus = def.cavalry_training_movement;
-                        if key == "ordu" && bonus > 0 {
+                        if key == crate::model::BuildingKind::Ordu && bonus > 0 {
                             named = Some((PermanentUnitAbility::OrduMovement, bonus));
                         }
                         bonus

@@ -1,4 +1,5 @@
 use c6_sim::model::DistrictKind;
+use c6_sim::model::BuildingKind;
 #[path = "support/vegetation.rs"]
 mod vegetation_fixture;
 use super::owner_activation::next_activation;
@@ -225,7 +226,7 @@ fn fallout_repair_fixture() -> (Simulator, PlayerId, CityId, DistrictId, PlotId)
         &mut sim,
         actor,
         city,
-        Production::Building("library".into()),
+        Production::Building(BuildingKind::Library),
     );
     next_activation(&mut sim, actor);
     (sim, actor, city, district, plot)
@@ -317,9 +318,9 @@ fn fallout_pops_underfunded_and_waiting_building_repairs() {
     let (sim, actor, city, district, plot) = fallout_repair_fixture();
     let repair = Production::Repair(RepairTarget::Building {
         district,
-        building: "library".into(),
+        building: BuildingKind::Library,
     });
-    let next_order = Production::Building("monument".into());
+    let next_order = Production::Building(BuildingKind::Monument);
     let append = |item| Command::EditProductionQueue {
         city,
         edit: QueueEdit::Append { item },
@@ -332,7 +333,7 @@ fn fallout_pops_underfunded_and_waiting_building_repairs() {
             .get_mut(district)
             .unwrap()
             .buildings
-            .set_pillaged("library", true);
+            .set_pillaged(BuildingKind::Library, true);
         if waiting {
             fund_order(&mut sim, actor, city, Production::Unit("scout".into()));
             sim.execute(actor, append(repair.clone())).unwrap();
@@ -367,7 +368,7 @@ fn fallout_pops_underfunded_and_waiting_building_repairs() {
                 .get(district)
                 .unwrap()
                 .buildings
-                .is_pillaged("library")
+                .is_pillaged(BuildingKind::Library)
         );
         assert_eq!(sim.game.systems.air.fallout[&plot], until);
         assert!(environment::has_fallout(&sim.game, plot));

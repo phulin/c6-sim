@@ -42,7 +42,9 @@ struct Airport {
 
 impl Airport {
     fn operational(district: &District, city: PlotId, geometry: HexGeometry) -> Option<Self> {
-        if district.kind != DistrictKind::Aerodrome || !district.building_operational("airport") {
+        if district.kind != DistrictKind::Aerodrome
+            || !district.building_operational(crate::model::BuildingKind::Airport)
+        {
             return None;
         }
 

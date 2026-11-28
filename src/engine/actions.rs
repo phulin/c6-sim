@@ -542,8 +542,7 @@ fn prepare_admitted<'r, C: Borrow<Command>>(
                 Some(*currency),
                 catalog,
             )?;
-            let mut item = item.clone();
-            item.bind_building_kind(game.systems.building_names.as_ref());
+            let item = item.clone();
             let faith = *currency == Currency::Faith;
             let assessment = query::purchase_assessment(rules, game, *city, &item, faith, catalog)?;
             let (currency_cost, placement) = if let Some(plan) = assessment.district_purchase {
@@ -3354,17 +3353,17 @@ pub(super) fn complete_production(
             }
         }
         Production::Building(k) => {
-            let (district, _) = completed_building_site(rules, game, c, &k)
+            let (district, _) = completed_building_site(rules, game, c, k)
                 .expect("building completion requires an eligible district");
             game.districts
                 .get_mut(district)
                 .unwrap()
                 .buildings
-                .install_kind(&k);
+                .install(k);
             plaza_legacy_resolved =
-                crate::ordinary_content::plaza_building_installed(rules, game, actor, &k);
+                crate::ordinary_content::plaza_building_installed(rules, game, actor, k);
             // Capacity derives from inventory; construction preserves absolute injury.
-            crate::religion::building_completed(game, city, &k);
+            crate::religion::building_completed(game, city, k);
             crate::environment::refresh_city_free_power(rules, game, city);
             events.push(format!("City {} completed {k}", city.0));
         }
@@ -3609,9 +3608,9 @@ fn found_city(
             .is_some_and(|d| d.level.city_state_walls())
         && rules
             .buildings
-            .get("ancient_walls")
+            .get(crate::model::BuildingKind::AncientWalls)
             .is_some_and(|walls| walls.district == DistrictKind::CityCenter))
-    .then(|| "ancient_walls".into());
+    .then(|| crate::model::BuildingKind::AncientWalls);
     let buildings = civilization::founding_buildings(rules, player, first_city)
         .into_iter()
         .chain(crate::setup::start_era::free_buildings(

@@ -136,7 +136,6 @@ fn plan_from_source(
     let c = game.cities.get(city).ok_or("unknown production city")?;
     item.bind_unit_kind(&game.units);
     item.bind_project_kind(game.systems.project_names.as_ref());
-    item.bind_building_kind(game.systems.building_names.as_ref());
     let from_queue = queue_entry.is_some();
     if c.production.as_ref() == Some(&item) {
         return Err("production already selected".into());
@@ -1120,17 +1119,18 @@ pub(crate) fn cancel_damaged_orders(
 }
 
 /// A removed or independently restored building no longer owns repair work.
-pub(crate) fn discard_building_repair(game: &mut Game, district: DistrictId, building: &str) {
+pub(crate) fn discard_building_repair(
+    game: &mut Game,
+    district: DistrictId,
+    building: crate::model::BuildingKind,
+) {
     let Some(site) = game.districts.get(district) else {
         return;
     };
     let Some(city) = game.cities.get_mut(site.city) else {
         return;
     };
-    let repair = Production::Repair(crate::tactics::RepairTarget::Building {
-        district,
-        building: building.into(),
-    });
+    let repair = Production::Repair(crate::tactics::RepairTarget::Building { district, building });
     city.production_bank.remove(&repair);
     city.production_bank.queue.retain(|item| item != &repair);
     if city.production.as_ref() == Some(&repair) {
@@ -1149,7 +1149,7 @@ pub(crate) fn district_order_removed(
     match item {
         Production::District { kind, plot, .. } => district.kind == *kind && *plot == district.plot,
         Production::Repair(target) => target.district() == Some(id),
-        Production::Building(key) => rules.buildings.get(key.as_str()).is_some_and(|d| {
+        Production::Building(key) => rules.buildings.get(*key).is_some_and(|d| {
             crate::civilization::infrastructure::same_district_family(
                 rules,
                 district.kind,
@@ -1373,7 +1373,7 @@ pub fn validate_state(rules: &Ruleset, game: &Game) -> Result<(), String> {
                     k.formation == crate::model::UnitFormation::Single
                         || crate::formation_production::eligible(d)
                 }),
-                Production::Building(k) => rules.buildings.contains_key(k.as_str()),
+                Production::Building(k) => rules.buildings.contains_key(*k),
                 Production::Wonder { kind, plot, layout } => {
                     game.world.wonder_sites.get(plot).is_some_and(|site| {
                         site.city == city

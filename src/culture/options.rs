@@ -1,7 +1,7 @@
 //! Owner-safe culture facts and finite, local choices. Never reconstruct a Game.
 use super::*;
 use crate::{
-    civilization::{self, ContentKind},
+    civilization::{self},
     query::{self, OccupancyLayer},
 };
 pub(super) const CONDITIONAL_REASON: &str =
@@ -254,7 +254,7 @@ pub(super) fn activation(
         PersonEffect::AnnexTile=>matches!(t,Target::Plot(id) if facts.tile(*id).is_some_and(|t|t.owner.is_none()&&t.city.is_none()&&t.district.is_none())&&facts.any_city(|c|facts.distance(c.plot,*id)<=3)),
         PersonEffect::TileLuxury=>facts.tile(plot).and_then(|t|t.resource.as_deref()).and_then(|k|rules.resources.get(k)).is_some_and(|r|r.class==ResourceClass::Luxury),
         PersonEffect::Building(base) => {
-            let key = civilization::replacement_for(rules, facts.player(), ContentKind::Building, base);
+            let key = civilization::building_for(rules, facts.player(), *base);
             let Some(definition) = rules.buildings.get(key) else {
                 return false;
             };
@@ -264,7 +264,7 @@ pub(super) fn activation(
             let pending = pending_grants
                 .iter()
                 .filter_map(|(plot, key)| (*plot == district.plot).then_some(*key));
-            let installed = district.buildings.installed().map(String::as_str).chain(pending);
+            let installed = district.buildings.installed().chain(pending);
             match civilization::infrastructure::check_building_grant(rules, key, definition, installed) {
                 Ok(true) => pending_grants.push((district.plot, key)),
                 Ok(false) => (),

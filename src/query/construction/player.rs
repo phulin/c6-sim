@@ -1,6 +1,7 @@
 //! Borrowed construction queries over one player's disclosed facts.
 use super::*;
 use crate::civilization::ReplacementIndex;
+use crate::model::BuildingKind;
 use crate::model::DistrictKind;
 use crate::model::WonderKind;
 use crate::production::{
@@ -835,10 +836,7 @@ impl<'a, 'r: 'a> CityConstruction<'_, 'a, 'r> {
                 let mut visit_building = |kind: BuildingKind, definition: &BuildingDef| {
                     let costs = std::array::from_fn(|index| {
                         requested[index]
-                            .then(|| {
-                                self.quotes
-                                    .building_cost(kind.as_str(), definition, index == 1)
-                            })
+                            .then(|| self.quotes.building_cost(kind, definition, index == 1))
                             .flatten()
                     });
                     if costs
@@ -858,7 +856,7 @@ impl<'a, 'r: 'a> CityConstruction<'_, 'a, 'r> {
                     for (key, definition) in rules.buildings.iter() {
                         if super::super::requirements_met(content.player, &definition.requirements)
                         {
-                            visit_building(key.as_str().into(), definition);
+                            visit_building(key, definition);
                         }
                     }
                 }
@@ -1088,7 +1086,7 @@ impl<'a, 'r: 'a> CityConstruction<'_, 'a, 'r> {
                 }
             }
         }
-        if matches!(item, Production::Building(kind) if kind.as_str() == "flood_barrier")
+        if matches!(item, Production::Building(kind) if *kind == BuildingKind::FloodBarrier)
             && self.flood_barrier_lowlands.get() == Some(&Check::Unknown)
         {
             disclosed_uncertainty =
@@ -1890,7 +1888,7 @@ mod tests {
         let mut scout = rules.units["scout"].clone();
         scout.requirements.resource = Some("test_luxury".into());
         rules.units.insert("authored_scout".into(), scout);
-        rules.unique_content.insert(
+        rules.unique_content.items.insert(
             "authored_scout".into(),
             civilization::UniqueContent {
                 constructible: true,
@@ -1948,6 +1946,7 @@ mod tests {
         let (mut sim, [city, _], _) = fixture();
         let actor = sim.game.active_player;
         let key = "authored_research_gate";
+        let building = BuildingKind::Workshop;
         let civic_key = "authored_civic";
         let requirements = Requirements {
             technology: Some("legacy_technology".into()),
@@ -1959,7 +1958,7 @@ mod tests {
             .civics
             .insert(civic_key.into(), ResearchDef::default());
         rules.buildings.insert(
-            key.into(),
+            building,
             BuildingDef {
                 district: DistrictKind::CityCenter,
                 cost: 60,
@@ -1993,7 +1992,7 @@ mod tests {
             },
         );
         let items = [
-            Production::Building(key.into()),
+            Production::Building(building),
             Production::Project(key.into()),
             Production::District {
                 kind: DistrictKind::Aerodrome,
@@ -2115,12 +2114,10 @@ mod tests {
 
         let district = sim.game.cities.get(city).unwrap().districts[0];
         let buildings = &mut sim.game.districts.get_mut(district).unwrap().buildings;
-        buildings.install(key.into());
-        buildings.set_pillaged(key, true);
-        let repair = Production::Repair(crate::tactics::RepairTarget::Building {
-            district,
-            building: key.into(),
-        });
+        buildings.install(building);
+        buildings.set_pillaged(building, true);
+        let repair =
+            Production::Repair(crate::tactics::RepairTarget::Building { district, building });
         let check_repair = |view: ConstructionView<'_, '_>| {
             assert_eq!(
                 view.assess(city, &repair, ConstructionMethod::Select)
@@ -2195,7 +2192,7 @@ mod tests {
         rules.resources.insert("test_luxury".into(), luxury);
         rules
             .buildings
-            .get_mut("monument")
+            .get_mut(BuildingKind::Monument)
             .unwrap()
             .requirements
             .resource = Some("test_luxury".into());
@@ -2207,8 +2204,8 @@ mod tests {
             .get_mut(city.districts[0])
             .unwrap()
             .buildings
-            .install("monument".into());
-        let monument = (Production::Building("monument".into()), Currency::Gold);
+            .install(BuildingKind::Monument);
+        let monument = (Production::Building(BuildingKind::Monument), Currency::Gold);
 
         for connected in [false, true] {
             sim.game.board.get_mut(plot).unwrap().resource =

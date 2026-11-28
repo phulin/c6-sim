@@ -1,6 +1,7 @@
 //! Shared public-rule conversion profile; no native parity claim.
 use c6_sim::action_space::resolves;
 use c6_sim::city_economy::FoodBank;
+use c6_sim::model::BuildingKind;
 use c6_sim::model::{DistrictKind, WonderKind};
 use c6_sim::{
     MovementPoints,

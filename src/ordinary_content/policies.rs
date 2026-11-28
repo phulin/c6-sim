@@ -1,5 +1,6 @@
 //! Policy facts transcribed from the public Gathering Storm Civilopedia.
 use super::*;
+use crate::model::BuildingKind;
 use crate::model::DistrictKind;
 use crate::{
     culture::Class,
@@ -91,10 +92,14 @@ fn national_yield_modifier(count: CityStateCount, operations: Vec<Operation>) ->
     })
 }
 
-fn great_person_points(class: Class, amount: i32, building_family: Option<&str>) -> PolicyEffect {
+fn great_person_points(
+    class: Class,
+    amount: i32,
+    building_family: Option<BuildingKind>,
+) -> PolicyEffect {
     GreatPersonPointModifier(crate::modifier::GreatPersonPointModifier {
         recipient: match building_family {
-            Some(key) => GreatPersonPointRecipient::PlayerPerOperatingBuildingFamily(key.into()),
+            Some(key) => GreatPersonPointRecipient::PlayerPerOperatingBuildingFamily(key),
             None => GreatPersonPointRecipient::Player,
         },
         operation: Add(Value::GreatPersonPoints { class, amount }),
@@ -790,7 +795,7 @@ fn build_policy_rules() -> Vec<PolicyRule> {
             golden_age: false,
             obsolete_by: &[],
             effects: vec![
-                FavorPerBuilding("broadcast_center".into(), 3),
+                FavorPerBuilding(BuildingKind::BroadcastCenter, 3),
                 city_modifier(CityCondition::All, vec![AddPercent(Value::Culture(-10))]),
             ],
         },
@@ -1084,7 +1089,7 @@ fn build_policy_rules() -> Vec<PolicyRule> {
             obsolete_by: &[],
             effects: vec![
                 great_person_points(Class::Artist, 200, None),
-                great_person_points(Class::Artist, 200, Some("art_museum")),
+                great_person_points(Class::Artist, 200, Some(BuildingKind::ArtMuseum)),
             ],
         },
         PolicyRule {
@@ -1405,7 +1410,7 @@ fn build_policy_rules() -> Vec<PolicyRule> {
             obsolete_by: &[],
             effects: vec![
                 WallHousing(1),
-                FavorPerBuilding("renaissance_walls".into(), 2),
+                FavorPerBuilding(BuildingKind::RenaissanceWalls, 2),
             ],
         },
         PolicyRule {
@@ -1707,7 +1712,7 @@ fn build_policy_rules() -> Vec<PolicyRule> {
             obsolete_by: &[],
             effects: vec![
                 great_person_points(Class::Engineer, 400, None),
-                great_person_points(Class::Engineer, 200, Some("workshop")),
+                great_person_points(Class::Engineer, 200, Some(BuildingKind::Workshop)),
             ],
         },
         PolicyRule {
@@ -1748,10 +1753,10 @@ fn build_policy_rules() -> Vec<PolicyRule> {
             golden_age: false,
             obsolete_by: &[],
             effects: vec![
-                great_person_points(Class::Merchant, 200, Some("bank")),
-                great_person_points(Class::Merchant, 400, Some("stock_exchange")),
-                great_person_points(Class::Admiral, 200, Some("shipyard")),
-                great_person_points(Class::Admiral, 400, Some("seaport")),
+                great_person_points(Class::Merchant, 200, Some(BuildingKind::Bank)),
+                great_person_points(Class::Merchant, 400, Some(BuildingKind::StockExchange)),
+                great_person_points(Class::Admiral, 200, Some(BuildingKind::Shipyard)),
+                great_person_points(Class::Admiral, 400, Some(BuildingKind::Seaport)),
             ],
         },
         PolicyRule {
@@ -2152,8 +2157,8 @@ fn build_policy_rules() -> Vec<PolicyRule> {
             golden_age: false,
             obsolete_by: &[],
             effects: vec![
-                great_person_points(Class::General, 200, Some("armory")),
-                great_person_points(Class::General, 400, Some("military_academy")),
+                great_person_points(Class::General, 200, Some(BuildingKind::Armory)),
+                great_person_points(Class::General, 400, Some(BuildingKind::MilitaryAcademy)),
                 MovementGreatPerson(crate::culture::Class::General, 2),
             ],
         },
@@ -2173,12 +2178,15 @@ fn build_policy_rules() -> Vec<PolicyRule> {
             obsolete_by: &["integrated_space_cell"],
             effects: vec![
                 city_modifier(
-                    Building("military_academy".into()),
+                    Building(BuildingKind::MilitaryAcademy),
                     vec![Add(Value::Science(200))],
                 ),
-                city_modifier(Building("seaport".into()), vec![Add(Value::Science(200))]),
                 city_modifier(
-                    Building("renaissance_walls".into()),
+                    Building(BuildingKind::Seaport),
+                    vec![Add(Value::Science(200))],
+                ),
+                city_modifier(
+                    Building(BuildingKind::RenaissanceWalls),
                     vec![Add(Value::Science(200))],
                 ),
             ],
@@ -2368,12 +2376,12 @@ fn build_policy_rules() -> Vec<PolicyRule> {
             golden_age: false,
             obsolete_by: &[],
             effects: vec![
-                great_person_points(Class::Scientist, 200, Some("university")),
-                great_person_points(Class::Scientist, 400, Some("research_lab")),
-                great_person_points(Class::Engineer, 200, Some("factory")),
-                great_person_points(Class::Engineer, 400, Some("coal_power_plant")),
-                great_person_points(Class::Engineer, 400, Some("oil_power_plant")),
-                great_person_points(Class::Engineer, 400, Some("nuclear_power_plant")),
+                great_person_points(Class::Scientist, 200, Some(BuildingKind::University)),
+                great_person_points(Class::Scientist, 400, Some(BuildingKind::ResearchLab)),
+                great_person_points(Class::Engineer, 200, Some(BuildingKind::Factory)),
+                great_person_points(Class::Engineer, 400, Some(BuildingKind::CoalPowerPlant)),
+                great_person_points(Class::Engineer, 400, Some(BuildingKind::OilPowerPlant)),
+                great_person_points(Class::Engineer, 400, Some(BuildingKind::NuclearPowerPlant)),
             ],
         },
         PolicyRule {
@@ -2448,13 +2456,19 @@ fn build_policy_rules() -> Vec<PolicyRule> {
             effects: vec![
                 Healing(10),
                 city_modifier(
-                    Building("barracks".into()),
+                    Building(BuildingKind::Barracks),
                     vec![Add(Value::Production(200))],
                 ),
-                city_modifier(Building("stable".into()), vec![Add(Value::Production(200))]),
-                city_modifier(Building("armory".into()), vec![Add(Value::Production(200))]),
                 city_modifier(
-                    Building("military_academy".into()),
+                    Building(BuildingKind::Stable),
+                    vec![Add(Value::Production(200))],
+                ),
+                city_modifier(
+                    Building(BuildingKind::Armory),
+                    vec![Add(Value::Production(200))],
+                ),
+                city_modifier(
+                    Building(BuildingKind::MilitaryAcademy),
                     vec![Add(Value::Production(200))],
                 ),
             ],
@@ -2745,7 +2759,7 @@ fn build_policy_rules() -> Vec<PolicyRule> {
             obsolete_by: &[],
             effects: vec![
                 city_modifier(
-                    BuildingEither("bank".into(), "shipyard".into()),
+                    BuildingEither(BuildingKind::Bank, BuildingKind::Shipyard),
                     vec![
                         AddPercent(Value::Production(25)),
                         AddPercent(Value::Gold(50)),
@@ -3005,7 +3019,7 @@ fn build_policy_rules() -> Vec<PolicyRule> {
             effects: vec![
                 district_adjacency(DistrictKind::TheaterSquare, 100),
                 RegionalBuildingModifier {
-                    building: "stadium".into(),
+                    building: BuildingKind::Stadium,
                     rule: Rule::regional_building_amenities(6, 1),
                 },
             ],
@@ -3080,7 +3094,7 @@ fn build_policy_rules() -> Vec<PolicyRule> {
             obsolete_by: &[],
             effects: vec![
                 great_person_points(Class::Musician, 400, None),
-                great_person_points(Class::Musician, 400, Some("broadcast_center")),
+                great_person_points(Class::Musician, 400, Some(BuildingKind::BroadcastCenter)),
             ],
         },
         PolicyRule {
@@ -3099,23 +3113,23 @@ fn build_policy_rules() -> Vec<PolicyRule> {
             obsolete_by: &[],
             effects: vec![
                 city_modifier(
-                    Building("research_lab".into()),
+                    Building(BuildingKind::ResearchLab),
                     vec![Add(Value::Gold(400)), Add(Value::Culture(200))],
                 ),
                 city_modifier(
-                    Building("military_academy".into()),
+                    Building(BuildingKind::MilitaryAcademy),
                     vec![Add(Value::Gold(400)), Add(Value::Culture(200))],
                 ),
                 city_modifier(
-                    Building("coal_power_plant".into()),
+                    Building(BuildingKind::CoalPowerPlant),
                     vec![Add(Value::Gold(400)), Add(Value::Culture(200))],
                 ),
                 city_modifier(
-                    Building("oil_power_plant".into()),
+                    Building(BuildingKind::OilPowerPlant),
                     vec![Add(Value::Gold(400)), Add(Value::Culture(200))],
                 ),
                 city_modifier(
-                    Building("nuclear_power_plant".into()),
+                    Building(BuildingKind::NuclearPowerPlant),
                     vec![Add(Value::Gold(400)), Add(Value::Culture(200))],
                 ),
             ],
@@ -3395,11 +3409,11 @@ fn build_policy_rules() -> Vec<PolicyRule> {
             "robber_barons" => {
                 card.effects = vec![
                     city_modifier(
-                        Building("stock_exchange".into()),
+                        Building(BuildingKind::StockExchange),
                         vec![AddPercent(Value::Gold(50))],
                     ),
                     city_modifier(
-                        Building("factory".into()),
+                        Building(BuildingKind::Factory),
                         vec![AddPercent(Value::Production(25))],
                     ),
                     city_modifier(CityCondition::All, vec![Add(Value::Amenities(-2))]),

@@ -73,7 +73,7 @@ fn founding_purchase_boost_and_snapshot_use_identity_effects() {
             .get(*d)
             .unwrap()
             .buildings
-            .is_installed("monument")
+            .is_installed(c6_sim::model::BuildingKind::Monument)
     }));
     s.game
         .players
@@ -170,6 +170,7 @@ fn production_bonus_depends_on_selected_item_and_unique_units_are_scoped() {
     let forbidden = s
         .rules
         .unique_content
+        .items
         .iter()
         .find(|(_, u)| {
             u.kind == c6_sim::civilization::ContentKind::Unit

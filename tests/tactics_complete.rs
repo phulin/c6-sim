@@ -1,3 +1,4 @@
+use c6_sim::model::BuildingKind;
 use c6_sim::model::DistrictKind;
 #[path = "support/policy_configuration.rs"]
 mod configuration_fixture;
@@ -273,13 +274,13 @@ fn district_pillage_and_coastal_raid_require_disclosed_hostile_ownership() {
     for (plot, city, owner, buildings) in [
         (own, own_city, actor, &[][..]),
         (empty, rival_city, rival, &[][..]),
-        (developed, rival_city, rival, &["library"][..]),
+        (developed, rival_city, rival, &[BuildingKind::Library][..]),
     ] {
         let id = game.districts.insert(District {
             plot,
             city,
             kind: DistrictKind::Campus,
-            buildings: buildings.iter().map(|key| (*key).to_owned()).collect(),
+            buildings: buildings.iter().copied().collect(),
             ..Default::default()
         });
         game.cities.get_mut(city).unwrap().districts.push(id);
@@ -310,8 +311,11 @@ fn district_pillage_and_coastal_raid_require_disclosed_hostile_ownership() {
     let rival_targets = [
         raid(empty, PillageTarget::District),
         pillage(district_pillager, PillageTarget::District),
-        raid(developed, PillageTarget::Building("library".into())),
-        pillage(building_pillager, PillageTarget::Building("library".into())),
+        raid(developed, PillageTarget::Building(BuildingKind::Library)),
+        pillage(
+            building_pillager,
+            PillageTarget::Building(BuildingKind::Library),
+        ),
     ];
 
     let availability = |sim: &Simulator, command: &EngineCommand| {

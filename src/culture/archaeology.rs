@@ -1,7 +1,7 @@
 //! Home collections for ordinary GS-style museums; exceptional loss is simulator policy.
 use super::*;
 
-const MUSEUM: &str = "archaeological_museum";
+const MUSEUM: BuildingKind = BuildingKind::ArchaeologicalMuseum;
 const MUSEUM_SLOT_COUNT: u8 = 3;
 
 const MAX_CATALOG_ERA: Era = Era::Industrial;
@@ -184,7 +184,7 @@ fn occupied_museum_slots(game: &Game) -> impl Iterator<Item = &Slot> {
         .filter_map(|(id, work)| {
             let slot = work.location.slot()?;
             (!game.systems.culture.destroyed_works.contains(&(id as u32))
-                && slot.building == MUSEUM
+                && slot.owner == SlotOwner::Building(MUSEUM)
                 && slot.index < MUSEUM_SLOT_COUNT)
                 .then_some(slot)
         })
@@ -213,7 +213,7 @@ pub(super) fn count_museum_vacancies(game: &Game, include_pillaged: bool) -> BTr
 pub(super) fn museum_slots(city: CityId) -> impl Iterator<Item = Slot> {
     (0..MUSEUM_SLOT_COUNT).map(move |index| Slot {
         city,
-        building: MUSEUM.into(),
+        owner: MUSEUM.into(),
         index,
     })
 }
@@ -271,7 +271,7 @@ pub fn archaeologist_available(game: &Game, city: CityId) -> bool {
 
 pub fn archaeologist_destination(game: &Game, unit: UnitId, to: &Slot) -> bool {
     game.systems.culture.archaeologist_museum.get(&unit) == Some(&to.city)
-        && to.building == MUSEUM
+        && to.owner == SlotOwner::Building(MUSEUM)
         && to.index < MUSEUM_SLOT_COUNT
 }
 

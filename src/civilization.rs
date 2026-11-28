@@ -2,7 +2,7 @@
 //! Registered identities explicitly list abilities this simulation does not implement.
 use crate::model::DistrictKind;
 use crate::{
-    model::{Feature, Key, Player, Plot, Production, Terrain},
+    model::{BuildingKind, Feature, Key, Player, Plot, Production, Terrain},
     modifier::Modifier,
     rules::Ruleset,
     yields::Yields,
@@ -18,6 +18,8 @@ pub mod court_love;
 pub mod enkidu;
 pub(crate) mod infrastructure;
 pub mod traits;
+mod unique_content;
+pub use unique_content::{ContentKind, UniqueBuilding, UniqueContent, UniqueContentCatalog};
 
 #[derive(Clone, Debug, Default, Serialize, Deserialize)]
 pub struct CivilizationDef {
@@ -71,21 +73,6 @@ pub struct LeaderDef {
     pub modifiers: Vec<Modifier>,
     pub unsupported: Vec<String>,
 }
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
-pub enum ContentKind {
-    Unit,
-    Building,
-    Improvement,
-}
-#[derive(Clone, Debug, Serialize, Deserialize)]
-pub struct UniqueContent {
-    /// False for generated-only units or improvements requiring an unimplemented creation method.
-    pub constructible: bool,
-    pub kind: ContentKind,
-    pub civilization: Option<Key>,
-    pub leader: Option<Key>,
-    pub replaces: Option<Key>,
-}
 /// A district only its civilization or leader may build, in place of `replaces`.
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct UniqueDistrict {
@@ -109,7 +96,7 @@ pub enum Ability {
         yields: Yields,
     },
     FoundingBuilding {
-        building: Key,
+        building: crate::model::BuildingKind,
         capital_only: bool,
     },
     FoundingExtraTiles(u32),
@@ -180,6 +167,9 @@ pub fn modifiers<'a>(rules: &'a Ruleset, player: &Player) -> impl Iterator<Item 
 pub(crate) fn owns(player: &Player, unique: &UniqueContent) -> bool {
     owned_by(player, &unique.civilization, &unique.leader)
 }
+pub(crate) fn owns_building(player: &Player, unique: &UniqueBuilding) -> bool {
+    owned_by(player, &unique.civilization, &unique.leader)
+}
 pub(crate) fn owns_district(player: &Player, unique: &UniqueDistrict) -> bool {
     owned_by(player, &unique.civilization, &unique.leader)
 }
@@ -206,6 +196,7 @@ pub(crate) struct ReplacementIndex<'a> {
     player: &'a Player,
     entries: OnceCell<Vec<Replacement<'a>>>,
     districts: OnceCell<Vec<(DistrictKind, DistrictKind)>>,
+    buildings: OnceCell<Vec<(BuildingKind, BuildingKind)>>,
 }
 
 impl<'a> ReplacementIndex<'a> {
@@ -215,12 +206,14 @@ impl<'a> ReplacementIndex<'a> {
             player,
             entries: OnceCell::new(),
             districts: OnceCell::new(),
+            buildings: OnceCell::new(),
         }
     }
 
     fn build(&self) -> Vec<Replacement<'a>> {
         self.rules
             .unique_content
+            .items
             .iter()
             .filter(|(_, unique)| owns(self.player, unique))
             .filter_map(|(key, unique)| {
@@ -242,6 +235,7 @@ impl<'a> ReplacementIndex<'a> {
 trait ReplacementLookup {
     fn replacement_for<'a>(&'a self, kind: ContentKind, base: &'a str) -> &'a str;
     fn district_for(&self, base: DistrictKind) -> DistrictKind;
+    fn building_for(&self, base: BuildingKind) -> BuildingKind;
 }
 
 impl ReplacementLookup for ReplacementIndex<'_> {
@@ -252,6 +246,22 @@ impl ReplacementLookup for ReplacementIndex<'_> {
             .iter()
             .find(|entry| entry.kind == kind && entry.base == base)
             .map_or(base, |entry| entry.key)
+    }
+
+    fn building_for(&self, base: BuildingKind) -> BuildingKind {
+        self.buildings
+            .get_or_init(|| {
+                self.rules
+                    .unique_content
+                    .buildings
+                    .iter()
+                    .filter(|(_, unique)| owns_building(self.player, unique))
+                    .filter_map(|(kind, unique)| Some((unique.replaces?, kind)))
+                    .collect()
+            })
+            .iter()
+            .find(|(replaced, _)| *replaced == base)
+            .map_or(base, |&(_, kind)| kind)
     }
 
     fn district_for(&self, base: DistrictKind) -> DistrictKind {
@@ -300,12 +310,10 @@ impl<'a> ContentAccess<'a> {
     }
 
     pub(crate) fn available(&self, kind: ContentKind, key: &str) -> bool {
-        if kind == ContentKind::Building && infrastructure::root(self.rules, kind, key).is_err() {
-            return false;
-        }
         if self
             .rules
             .unique_content
+            .items
             .get(key)
             .is_some_and(|u| u.kind == kind && (!u.constructible || !owns(self.player, u)))
         {
@@ -319,6 +327,26 @@ impl<'a> ContentAccess<'a> {
             Some(replacements) => replacements.replacement_for(kind, base),
             None => replacement_for(self.rules, self.player, kind, base),
         }
+    }
+
+    pub(crate) fn building_available(&self, kind: BuildingKind) -> bool {
+        if infrastructure::building_root(self.rules, kind).is_err() {
+            return false;
+        }
+        if self
+            .rules
+            .unique_content
+            .buildings
+            .get(kind)
+            .is_some_and(|u| !u.constructible || !owns_building(self.player, u))
+        {
+            return false;
+        }
+        let owned = match self.replacements {
+            Some(replacements) => replacements.building_for(kind),
+            None => building_for(self.rules, self.player, kind),
+        };
+        owned == kind
     }
 
     pub(crate) fn district_available(&self, kind: DistrictKind) -> bool {
@@ -352,10 +380,29 @@ pub fn replacement_for<'a>(
 ) -> &'a str {
     rules
         .unique_content
+        .items
         .iter()
         .find(|(_, u)| u.kind == kind && u.replaces.as_deref() == Some(base) && owns(player, u))
         .map_or(base, |(k, _)| k.as_str())
 }
+/// The building this player constructs in place of the base kind.
+pub fn building_for(rules: &Ruleset, player: &Player, base: BuildingKind) -> BuildingKind {
+    rules
+        .unique_content
+        .buildings
+        .iter()
+        .find(|(_, u)| u.replaces == Some(base) && owns_building(player, u))
+        .map_or(base, |(kind, _)| kind)
+}
+
+pub fn building_available(rules: &Ruleset, player: &Player, kind: BuildingKind) -> bool {
+    ContentAccess::new(rules, player).building_available(kind)
+}
+
+pub fn is_building(rules: &Ruleset, actual: BuildingKind, base: BuildingKind) -> bool {
+    infrastructure::building_matches(rules, actual, base)
+}
+
 /// The district this player builds in place of `base`.
 pub fn district_for(rules: &Ruleset, player: &Player, base: DistrictKind) -> DistrictKind {
     rules
@@ -374,12 +421,10 @@ pub fn is_district(rules: &Ruleset, actual: DistrictKind, base: DistrictKind) ->
 }
 /// Check whether the actual content satisfies a requirement naming this definition.
 pub fn is_kind(rules: &Ruleset, kind: ContentKind, actual: &str, base: &str) -> bool {
-    if kind == ContentKind::Building {
-        return infrastructure::matches_ancestor(rules, kind, actual, base);
-    }
     actual == base
         || rules
             .unique_content
+            .items
             .get(actual)
             .is_some_and(|u| u.kind == kind && u.replaces.as_deref() == Some(base))
 }
@@ -422,13 +467,13 @@ pub fn unit_charge_bonus(rules: &Ruleset, player: &Player, kind: &str) -> u32 {
         })
         .fold(special, u32::saturating_add)
 }
-pub fn founding_buildings(rules: &Ruleset, player: &Player, capital: bool) -> Vec<Key> {
+pub fn founding_buildings(rules: &Ruleset, player: &Player, capital: bool) -> Vec<BuildingKind> {
     abilities(rules, player)
         .filter_map(|a| match a {
             Ability::FoundingBuilding {
                 building,
                 capital_only,
-            } if !capital_only || capital => Some(building.clone()),
+            } if !capital_only || capital => Some(*building),
             _ => None,
         })
         .collect()
@@ -537,7 +582,7 @@ mod tests {
             leader: Some(player.leader.to_string()),
             replaces: Some("base".into()),
         };
-        rules.unique_content.extend([
+        rules.unique_content.items.extend([
             ("z_replacement".into(), unit.clone()),
             (
                 "a_other_leader".into(),
@@ -581,7 +626,7 @@ mod tests {
         assert!(!content.available(ContentKind::Unit, "c_generated"));
         assert!(content.available(ContentKind::Unit, "z_replacement"));
 
-        rules.unique_content.remove("c_generated");
+        rules.unique_content.items.remove("c_generated");
         let replacements = ReplacementIndex::new(&rules, &player);
         let content = ContentAccess::with_replacements(&rules, &player, &replacements);
         assert_eq!(

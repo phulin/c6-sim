@@ -1,4 +1,5 @@
 use super::*;
+use crate::model::BuildingKind;
 use crate::{
     Simulator,
     civilization::CivilizationSelection,
@@ -45,7 +46,7 @@ fn opening_score_ties_follow_category_and_stock_unit_order() {
         Production::Project("campus_research_grants".into()),
         Production::Unit("slinger".into()),
         Production::Unit("warrior".into()),
-        Production::Building("monument".into()),
+        Production::Building(BuildingKind::Monument),
         Production::Unit("scout".into()),
     ];
     let mut ranked: Vec<_> = items.iter().collect();
@@ -107,7 +108,7 @@ fn stock_continents_city_states_score_their_first_production_order() {
         (
             PlayerId(9),
             PlotId(1817),
-            Production::Building("monument".into()),
+            Production::Building(BuildingKind::Monument),
             [23, 13, 15],
         ),
     ] {
@@ -126,7 +127,7 @@ fn stock_continents_city_states_score_their_first_production_order() {
         assert_eq!(forecast.known_warriors, 0);
         let rate = opening_rate(forecast.tile_production_q8, forecast.happiness_percent);
         let items = [
-            Production::Building("monument".into()),
+            Production::Building(BuildingKind::Monument),
             Production::Unit("slinger".into()),
             Production::Unit("warrior".into()),
         ];
@@ -196,7 +197,7 @@ fn stock_continents_city_states_score_their_first_production_order() {
     );
     let monument = Command::SetProduction {
         city,
-        production: Production::Building("monument".into()),
+        production: Production::Building(BuildingKind::Monument),
     };
     assert_eq!(policy.choose_view(&view).unwrap(), Some(monument.clone()));
     assert!(view.allows(&monument).unwrap());

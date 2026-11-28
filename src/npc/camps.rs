@@ -568,7 +568,8 @@ fn unit_for(
         (_, Role::Raider { .. }, false) => (&[Melee], "warrior", None),
     };
     let ordinary_unit = |key: &str, def: &UnitDef| {
-        def.acquisition == UnitAcquisition::Trainable && !rules.unique_content.contains_key(key)
+        def.acquisition == UnitAcquisition::Trainable
+            && !rules.unique_content.items.contains_key(key)
     };
     let majors: Vec<_> = game
         .players

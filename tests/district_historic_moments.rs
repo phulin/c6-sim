@@ -1,3 +1,4 @@
+use c6_sim::model::BuildingKind;
 use c6_sim::model::DistrictKind;
 
 use c6_sim::{
@@ -113,9 +114,7 @@ fn select(rules: &Ruleset, game: &mut Game, city: CityId, item: &Production) {
         Production::District { kind, .. } => {
             unlock(game, city, &rules.districts[*kind].requirements)
         }
-        Production::Building(key) => {
-            unlock(game, city, &rules.buildings[key.as_str()].requirements)
-        }
+        Production::Building(key) => unlock(game, city, &rules.buildings[*key].requirements),
         _ => {}
     }
     production::select(rules, game, city, item.clone()).unwrap();
@@ -144,8 +143,8 @@ fn build(rules: &Ruleset, game: &mut Game, city: CityId, item: Production) {
     complete(rules, game, city, &item);
 }
 
-fn build_tier(rules: &Ruleset, game: &mut Game, city: CityId, key: &str) {
-    build(rules, game, city, Production::Building(key.into()));
+fn build_tier(rules: &Ruleset, game: &mut Game, city: CityId, key: BuildingKind) {
+    build(rules, game, city, Production::Building(key));
 }
 
 fn moments(game: &Game, player: PlayerId) -> Vec<(HistoricMoment, i32)> {
@@ -213,7 +212,7 @@ fn holy_site_pantheon_counts_and_unique_districts_receive_their_own_moment() {
         moments(&game, B),
         [(
             HistoricMoment::UniqueInfrastructure {
-                key: DistrictKind::Seowon.to_string(),
+                key: c6_sim::environment::InfrastructureKind::District(DistrictKind::Seowon),
             },
             4,
         )]
@@ -292,7 +291,7 @@ fn atomic_start_keeps_the_civilization_first_and_mbanza_stays_unique() {
         moments(&game, B),
         [(
             HistoricMoment::UniqueInfrastructure {
-                key: DistrictKind::Mbanza.to_string(),
+                key: c6_sim::environment::InfrastructureKind::District(DistrictKind::Mbanza),
             },
             4,
         )]
@@ -320,9 +319,9 @@ fn atomic_start_keeps_the_civilization_first_and_mbanza_stays_unique() {
 #[test]
 fn alternative_and_replacement_tiers_count_even_when_pillaged() {
     for (civilization, district_kind, first_tier) in [
-        ("rome", DistrictKind::Encampment, "stable"),
-        ("mongolia", DistrictKind::Encampment, "ordu"),
-        ("zulu", DistrictKind::Ikanda, "barracks"),
+        ("rome", DistrictKind::Encampment, BuildingKind::Stable),
+        ("mongolia", DistrictKind::Encampment, BuildingKind::Ordu),
+        ("zulu", DistrictKind::Ikanda, BuildingKind::Barracks),
     ] {
         let (rules, mut game) = fixture();
         let player = game.players.get_mut(A).unwrap();
@@ -331,13 +330,13 @@ fn alternative_and_replacement_tiers_count_even_when_pillaged() {
         let (city, plot) = add_city(&mut game, A, 1);
         let district = install_district(&mut game, city, plot, district_kind);
         build_tier(&rules, &mut game, city, first_tier);
-        build_tier(&rules, &mut game, city, "armory");
+        build_tier(&rules, &mut game, city, BuildingKind::Armory);
         game.districts
             .get_mut(district)
             .unwrap()
             .buildings
             .set_pillaged(first_tier, true);
-        build_tier(&rules, &mut game, city, "military_academy");
+        build_tier(&rules, &mut game, city, BuildingKind::MilitaryAcademy);
         assert!(
             moments(&game, A).contains(&(
                 HistoricMoment::DistrictFullyDeveloped {
@@ -361,34 +360,34 @@ fn transfer_and_repairs_do_not_count_but_completing_the_acquired_district_does()
     let full_district = install_district(&mut game, full, full_plot, DistrictKind::Encampment);
     install_district(&mut game, partial, partial_plot, DistrictKind::Encampment);
     for city in [full, partial] {
-        build_tier(&rules, &mut game, city, "barracks");
-        build_tier(&rules, &mut game, city, "armory");
+        build_tier(&rules, &mut game, city, BuildingKind::Barracks);
+        build_tier(&rules, &mut game, city, BuildingKind::Armory);
     }
-    build_tier(&rules, &mut game, full, "military_academy");
+    build_tier(&rules, &mut game, full, BuildingKind::MilitaryAcademy);
     engine::transfer_city(&rules, &mut game, full, B).unwrap();
     engine::transfer_city(&rules, &mut game, partial, B).unwrap();
     unlock(
         &mut game,
         full,
-        &rules.buildings["military_academy"].requirements,
+        &rules.buildings[BuildingKind::MilitaryAcademy].requirements,
     );
     game.districts
         .get_mut(full_district)
         .unwrap()
         .buildings
-        .set_pillaged("military_academy", true);
+        .set_pillaged(BuildingKind::MilitaryAcademy, true);
     build(
         &rules,
         &mut game,
         full,
         Production::Repair(RepairTarget::Building {
             district: full_district,
-            building: "military_academy".into(),
+            building: BuildingKind::MilitaryAcademy,
         }),
     );
     assert!(moments(&game, B).is_empty());
 
-    build_tier(&rules, &mut game, partial, "military_academy");
+    build_tier(&rules, &mut game, partial, BuildingKind::MilitaryAcademy);
     assert_eq!(
         moments(&game, B),
         [(

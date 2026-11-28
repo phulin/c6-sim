@@ -1,4 +1,5 @@
 use super::*;
+use crate::model::BuildingKind;
 use crate::model::DistrictKind;
 use crate::ordinary_content::{WonderEffect, WonderGrant};
 
@@ -767,7 +768,7 @@ pub fn unit_created(rules: &Ruleset, game: &mut Game, unit: UnitId, city: CityId
     };
     let bonus = policy_charges
         + if matches!(kind.as_str(), "apostle" | "missionary") {
-            u32::from(building(rules, game, city, "mosque"))
+            u32::from(building(rules, game, city, BuildingKind::Mosque))
                 + crate::ordinary_content::wonder_effects(rules, game, actor)
                     .filter_map(|(_, _, effect)| match effect {
                         WonderEffect::SpreadCharges(amount) => Some(*amount),
@@ -857,7 +858,7 @@ pub(super) fn friendly_religious(
 pub fn on_natural_disaster_district_pillaged(game: &mut Game, district: DistrictId) {
     if let Some(d) = game.districts.get(district)
         && crate::production::district_operational(d)
-        && d.building_operational("dar_e_mehr")
+        && d.building_operational(BuildingKind::DarEMehr)
     {
         game.systems.religion.surviving_dar_e_mehr.insert(d.city);
     }
@@ -1016,7 +1017,7 @@ fn holy_site_healing(rules: &Ruleset, game: &Game, unit: &Unit, round_close: boo
                     .is_some_and(|city| city.owner == unit.owner)
         })
         .map(|district| {
-            let age = if !round_close && district.buildings.is_unpillaged("dar_e_mehr") {
+            let age = if !round_close && district.buildings.is_unpillaged(BuildingKind::DarEMehr) {
                 game.systems
                     .religion
                     .dar_e_mehr_since

@@ -1,5 +1,6 @@
 //! Broad official identity catalog with bounded, public-documentation-based mechanics.
 //! Unmodeled traits are data, never substituted with an unrelated generic bonus.
+use crate::model::BuildingKind;
 use crate::model::DistrictKind;
 use crate::{
     civilization::{
@@ -940,7 +941,7 @@ fn install_traits(r: &mut Ruleset) {
         (
             "trajan",
             vec![FoundingBuilding {
-                building: "monument".into(),
+                building: BuildingKind::Monument,
                 capital_only: false,
             }],
         ),
@@ -1117,7 +1118,7 @@ fn install_traits(r: &mut Ruleset) {
     r.leaders.get_mut("trajan").unwrap().unsupported=vec!["Free founding building is fixed to Monument (ancient-start profile only); later starting eras unsupported".into()];
 }
 fn unique(r: &mut Ruleset, id: &str, kind: ContentKind, civ: &str, leader: &str, base: &str) {
-    r.unique_content.insert(
+    r.unique_content.items.insert(
         id.into(),
         UniqueContent {
             kind,
@@ -2109,10 +2110,10 @@ fn install_infrastructure(r: &mut Ruleset) {
         amenities,
     ) in [
         (
-            "film_studio",
+            BuildingKind::FilmStudio,
             "Film Studio",
             "america",
-            "broadcast_center",
+            BuildingKind::BroadcastCenter,
             440,
             "radio",
             "",
@@ -2126,10 +2127,10 @@ fn install_infrastructure(r: &mut Ruleset) {
             0,
         ),
         (
-            "navigation_school",
+            BuildingKind::NavigationSchool,
             "Navigation School",
             "portugal",
-            "university",
+            BuildingKind::University,
             250,
             "education",
             "",
@@ -2143,10 +2144,10 @@ fn install_infrastructure(r: &mut Ruleset) {
             0,
         ),
         (
-            "madrasa",
+            BuildingKind::Madrasa,
             "Madrasa",
             "arabia",
-            "university",
+            BuildingKind::University,
             250,
             "",
             "theology",
@@ -2160,10 +2161,10 @@ fn install_infrastructure(r: &mut Ruleset) {
             0,
         ),
         (
-            "tlachtli",
+            BuildingKind::Tlachtli,
             "Tlachtli",
             "aztec",
-            "arena",
+            BuildingKind::Arena,
             135,
             "",
             "games_and_recreation",
@@ -2177,10 +2178,10 @@ fn install_infrastructure(r: &mut Ruleset) {
             2,
         ),
         (
-            "palgum",
+            BuildingKind::Palgum,
             "Palgum",
             "babylon",
-            "water_mill",
+            BuildingKind::WaterMill,
             80,
             "irrigation",
             "",
@@ -2194,10 +2195,10 @@ fn install_infrastructure(r: &mut Ruleset) {
             0,
         ),
         (
-            "tsikhe",
+            BuildingKind::Tsikhe,
             "Tsikhe",
             "georgia",
-            "renaissance_walls",
+            BuildingKind::RenaissanceWalls,
             260,
             "siege_tactics",
             "",
@@ -2211,10 +2212,10 @@ fn install_infrastructure(r: &mut Ruleset) {
             0,
         ),
         (
-            "thermal_bath",
+            BuildingKind::ThermalBath,
             "Thermal Bath",
             "hungary",
-            "zoo",
+            BuildingKind::Zoo,
             360,
             "",
             "natural_history",
@@ -2228,10 +2229,10 @@ fn install_infrastructure(r: &mut Ruleset) {
             2,
         ),
         (
-            "electronics_factory",
+            BuildingKind::ElectronicsFactory,
             "Electronics Factory",
             "japan",
-            "factory",
+            BuildingKind::Factory,
             330,
             "industrialization",
             "",
@@ -2245,13 +2246,27 @@ fn install_infrastructure(r: &mut Ruleset) {
             0,
         ),
         (
-            "prasat", "Prasat", "khmer", "temple", 120, "", "theology", 0, 0, 0, 0, 0, 6, 0, 0,
+            BuildingKind::Prasat,
+            "Prasat",
+            "khmer",
+            BuildingKind::Temple,
+            120,
+            "",
+            "theology",
+            0,
+            0,
+            0,
+            0,
+            0,
+            6,
+            0,
+            0,
         ),
         (
-            "marae",
+            BuildingKind::Marae,
             "Marae",
             "maori",
-            "amphitheater",
+            BuildingKind::Amphitheater,
             150,
             "",
             "drama_and_poetry",
@@ -2265,10 +2280,10 @@ fn install_infrastructure(r: &mut Ruleset) {
             0,
         ),
         (
-            "ordu",
+            BuildingKind::Ordu,
             "Ordu",
             "mongolia",
-            "stable",
+            BuildingKind::Stable,
             120,
             "horseback_riding",
             "",
@@ -2282,10 +2297,10 @@ fn install_infrastructure(r: &mut Ruleset) {
             0,
         ),
         (
-            "stave_church",
+            BuildingKind::StaveChurch,
             "Stave Church",
             "norway",
-            "temple",
+            BuildingKind::Temple,
             120,
             "",
             "theology",
@@ -2299,10 +2314,10 @@ fn install_infrastructure(r: &mut Ruleset) {
             0,
         ),
         (
-            "grand_bazaar",
+            BuildingKind::GrandBazaar,
             "Grand Bazaar",
             "ottoman",
-            "bank",
+            BuildingKind::Bank,
             220,
             "banking",
             "",
@@ -2316,10 +2331,10 @@ fn install_infrastructure(r: &mut Ruleset) {
             0,
         ),
         (
-            "sukiennice",
+            BuildingKind::Sukiennice,
             "Sukiennice",
             "poland",
-            "market",
+            BuildingKind::Market,
             120,
             "currency",
             "",
@@ -2333,10 +2348,10 @@ fn install_infrastructure(r: &mut Ruleset) {
             0,
         ),
         (
-            "basilikoi_paides",
+            BuildingKind::BasilikoiPaides,
             "Basilikoi Paides",
             "macedon",
-            "barracks",
+            BuildingKind::Barracks,
             90,
             "bronze_working",
             "",
@@ -2360,23 +2375,31 @@ fn install_infrastructure(r: &mut Ruleset) {
         d.housing = housing;
         d.amenities = amenities;
         if !has_base {
-            d.district = if id == "palgum" || id == "tsikhe" {
+            d.district = if id == BuildingKind::Palgum || id == BuildingKind::Tsikhe {
                 DistrictKind::CityCenter
             } else {
                 DistrictKind::TheaterSquare
             };
         }
-        if id == "marae" {
+        if id == BuildingKind::Marae {
             d.maintenance = 0;
         }
-        if id == "ordu" {
+        if id == BuildingKind::Ordu {
             d.cavalry_training_movement = 1;
         }
-        if id == "tsikhe" {
+        if id == BuildingKind::Tsikhe {
             d.defense = 200;
         }
-        r.buildings.insert(id.into(), d);
-        unique(r, id, ContentKind::Building, civ, "", base);
+        r.buildings.insert(id, d);
+        r.unique_content.buildings.insert(
+            id,
+            crate::civilization::UniqueBuilding {
+                constructible: true,
+                civilization: opt(civ),
+                leader: None,
+                replaces: Some(base),
+            },
+        );
     }
     // Base yields/adjacency are inherited from the stock district. Their distinct
     // official conditional adjacency rules and triggered effects remain gaps.
@@ -3015,6 +3038,7 @@ fn install_generated_content(r: &mut Ruleset) {
     );
     r.units.get_mut("comandante_general").unwrap().acquisition = UnitAcquisition::GrantedOnly;
     r.unique_content
+        .items
         .get_mut("comandante_general")
         .unwrap()
         .constructible = false;
@@ -3074,10 +3098,10 @@ fn install_generated_content(r: &mut Ruleset) {
             },
         );
         unique(r, id, ContentKind::Improvement, civ, "", "");
-        r.unique_content.get_mut(id).unwrap().constructible = false;
+        r.unique_content.items.get_mut(id).unwrap().constructible = false;
     }
     r.buildings.insert(
-        "queens_bibliotheque".into(),
+        BuildingKind::QueensBibliotheque,
         BuildingDef {
             name: "Queen's Bibliotheque".into(),
             district: DistrictKind::GovernmentPlaza,
@@ -3085,30 +3109,27 @@ fn install_generated_content(r: &mut Ruleset) {
             requirements: req("", ""),
             maintenance: 200,
             prerequisite_building_any: vec![
-                "ancestral_hall".into(),
-                "audience_chamber".into(),
-                "warlords_throne".into(),
+                BuildingKind::AncestralHall,
+                BuildingKind::AudienceChamber,
+                BuildingKind::WarlordsThrone,
             ],
             mutually_exclusive_buildings: vec![
-                "foreign_ministry".into(),
-                "grand_masters_chapel".into(),
-                "intelligence_agency".into(),
+                BuildingKind::ForeignMinistry,
+                BuildingKind::GrandMastersChapel,
+                BuildingKind::IntelligenceAgency,
             ],
             ..BuildingDef::default()
         },
     );
-    unique(
-        r,
-        "queens_bibliotheque",
-        ContentKind::Building,
-        "",
-        "kristina",
-        "",
+    r.unique_content.buildings.insert(
+        BuildingKind::QueensBibliotheque,
+        crate::civilization::UniqueBuilding {
+            constructible: true,
+            civilization: None,
+            leader: Some("kristina".into()),
+            replaces: None,
+        },
     );
-    r.unique_content
-        .get_mut("queens_bibliotheque")
-        .unwrap()
-        .constructible = true;
     // The Bibliotheque's Great Work slots and per-city construction limit need
     // dedicated storage; retain its identity without presenting a useless build.
 }

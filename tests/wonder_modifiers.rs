@@ -1,6 +1,7 @@
 #[path = "support/vegetation.rs"]
 mod vegetation_fixture;
 use super::configuration_fixture;
+use c6_sim::model::BuildingKind;
 use c6_sim::model::{DistrictKind, WonderKind};
 use c6_sim::{
     city_economy,
@@ -100,12 +101,18 @@ fn claim(game: &mut Game, city: CityId, plot: PlotId) -> &mut Plot {
     plot
 }
 
-fn district(game: &mut Game, city: CityId, plot: PlotId, kind: DistrictKind, buildings: &[&str]) {
+fn district(
+    game: &mut Game,
+    city: CityId,
+    plot: PlotId,
+    kind: DistrictKind,
+    buildings: &[BuildingKind],
+) {
     let district = game.districts.insert(District {
         city,
         plot,
         kind: kind,
-        buildings: buildings.iter().map(|&key| key.into()).collect(),
+        buildings: buildings.iter().copied().collect(),
         ..Default::default()
     });
     claim(game, city, plot).district = Some(district);
@@ -132,7 +139,7 @@ fn terracotta_army_fills_experience_to_the_next_promotion_once() {
         host,
         encampment,
         DistrictKind::Encampment,
-        &["barracks"],
+        &[BuildingKind::Barracks],
     );
     let site = plot(&game, 5, 4);
     claim(&mut game, host, site);
@@ -330,7 +337,7 @@ fn statue_of_liberty_blocks_foment_unrest_but_indie_changes_loyalty_directly() {
         target,
         venue,
         DistrictKind::TheaterSquare,
-        &["amphitheater"],
+        &[BuildingKind::Amphitheater],
     );
     protected.players.get_mut(RIVAL).unwrap().met.insert(OWNER);
     let spy = protected.units.insert(Unit {
@@ -1247,7 +1254,7 @@ fn wonder_points_stack_with_legacy_grants_and_follow_the_captured_city() {
         host,
         theater,
         DistrictKind::TheaterSquare,
-        &["amphitheater"],
+        &[BuildingKind::Amphitheater],
     );
     let site = plot(&game, 8, 5);
     claim(&mut game, host, site);

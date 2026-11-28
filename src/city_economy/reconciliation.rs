@@ -548,7 +548,7 @@ mod tests {
             city,
             kind: DistrictKind::Campus,
             plot: campus_plot,
-            buildings: ["library".into()].into_iter().collect(),
+            buildings: [crate::model::BuildingKind::Library].into_iter().collect(),
             ..District::default()
         });
         game.board.get_mut(campus_plot).unwrap().district = Some(campus);

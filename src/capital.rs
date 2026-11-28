@@ -149,7 +149,7 @@ fn set_seat(game: &mut Game, actor: PlayerId, next: Option<CityId>) {
     let culture = &mut game.systems.culture;
     for (i, work) in culture.works.iter_mut().enumerate() {
         if work.location.city() == Some(previous)
-            && work.location.building() == Some("palace")
+            && work.location.building() == Some(crate::model::BuildingKind::Palace)
             && !culture.destroyed_works.contains(&(i as u32))
         {
             if let Some(next) = next {

@@ -1,3 +1,4 @@
+use c6_sim::model::BuildingKind;
 use c6_sim::model::{DistrictKind, WonderKind};
 #[path = "support/policy_configuration.rs"]
 mod configuration_fixture;
@@ -94,13 +95,13 @@ fn district(
     city: CityId,
     key: DistrictKind,
     plot: PlotId,
-    buildings: &[&str],
+    buildings: &[BuildingKind],
 ) -> DistrictId {
     let id = game.districts.insert(District {
         city,
         kind: key,
         plot,
-        buildings: buildings.iter().map(|s| (*s).into()).collect(),
+        buildings: buildings.iter().copied().collect(),
         ..District::default()
     });
     game.cities.get_mut(city).unwrap().districts.push(id);
@@ -153,11 +154,11 @@ fn housing_and_production_apply_only_to_their_bounded_selectors() {
     assert_eq!(colonization_percent("settler"), 50);
     assert_eq!(colonization_percent("warrior"), 0);
     assert_eq!(
-        ordinary::production_percent(&r, &g, c, &Production::Building("barracks".into())),
+        ordinary::production_percent(&r, &g, c, &Production::Building(BuildingKind::Barracks)),
         30
     );
     assert_eq!(
-        ordinary::production_percent(&r, &g, c, &Production::Building("library".into())),
+        ordinary::production_percent(&r, &g, c, &Production::Building(BuildingKind::Library)),
         0
     );
 }
@@ -170,7 +171,7 @@ fn buildings_receive_independent_population_and_adjacency_thresholds() {
         (
             "free_market",
             DistrictKind::CommercialHub,
-            "market",
+            BuildingKind::Market,
             Yields {
                 gold: 50,
                 ..Yields::ZERO
@@ -179,7 +180,7 @@ fn buildings_receive_independent_population_and_adjacency_thresholds() {
         (
             "grand_opera",
             DistrictKind::TheaterSquare,
-            "amphitheater",
+            BuildingKind::Amphitheater,
             Yields {
                 culture: 50,
                 ..Yields::ZERO
@@ -188,7 +189,7 @@ fn buildings_receive_independent_population_and_adjacency_thresholds() {
         (
             "rationalism",
             DistrictKind::Campus,
-            "library",
+            BuildingKind::Library,
             Yields {
                 science: 50,
                 ..Yields::ZERO
@@ -197,7 +198,7 @@ fn buildings_receive_independent_population_and_adjacency_thresholds() {
         (
             "simultaneum",
             DistrictKind::HolySite,
-            "shrine",
+            BuildingKind::Shrine,
             Yields {
                 faith: 50,
                 ..Yields::ZERO
@@ -279,7 +280,7 @@ fn hippodrome_district_and_building_grants_record_training_strength() {
         city,
         DistrictKind::Hippodrome,
         plot,
-        &["arena"],
+        &[BuildingKind::Arena],
     );
 
     for item in [
@@ -288,7 +289,7 @@ fn hippodrome_district_and_building_grants_record_training_strength() {
             plot,
             layout: Default::default(),
         },
-        Production::Building("arena".into()),
+        Production::Building(BuildingKind::Arena),
     ] {
         let mut game = opening.clone();
         c6_sim::civilization::complete::on_event(
@@ -325,7 +326,7 @@ fn emancipation_district_and_building_grants_record_base_strength() {
         city,
         DistrictKind::IndustrialZone,
         plot,
-        &["workshop"],
+        &[BuildingKind::Workshop],
     );
 
     for item in [
@@ -334,7 +335,7 @@ fn emancipation_district_and_building_grants_record_base_strength() {
             plot,
             layout: Default::default(),
         },
-        Production::Building("workshop".into()),
+        Production::Building(BuildingKind::Workshop),
     ] {
         let mut game = opening.clone();
         c6_sim::civilization::complete::on_event(
@@ -408,7 +409,7 @@ fn ordinary_building_abilities_have_live_yield_housing_and_pillage_consumers() {
         .get_mut(cc)
         .unwrap()
         .buildings
-        .extend(["monument".into(), "water_mill".into()]);
+        .extend([BuildingKind::Monument, BuildingKind::WaterMill]);
     assert_eq!(ordinary::city_yields(&r, &g, c).culture, 100);
     g.cities.get_mut(c).unwrap().loyalty = 99;
     assert_eq!(ordinary::city_yields(&r, &g, c).culture, 0);
@@ -426,7 +427,11 @@ fn ordinary_building_abilities_have_live_yield_housing_and_pillage_consumers() {
         c,
         DistrictKind::Harbor,
         coast,
-        &["lighthouse", "shipyard", "seaport"],
+        &[
+            BuildingKind::Lighthouse,
+            BuildingKind::Shipyard,
+            BuildingKind::Seaport,
+        ],
     );
     let worked_coast = PlotId(63);
     g.board.get_mut(worked_coast).unwrap().terrain = Terrain::Coast;

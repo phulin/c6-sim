@@ -1,6 +1,7 @@
 //! Contextual civilization economy rules.
 use super::*;
 use crate::civilization::traits::{CityYieldTraits, trait_check};
+use crate::model::BuildingKind;
 use crate::model::DistrictKind;
 use std::cell::LazyCell;
 
@@ -488,16 +489,16 @@ pub(crate) fn city_yields_with_traits(traits: &CityYieldTraits<'_>) -> Yields {
         if traits.has(Trait::GrandBarays) && fam == DistrictKind::Aqueduct {
             out += y(0, 0, 0, 0, 0, c.population as i32);
         }
-        if d.building_operational("madrasa") {
+        if d.building_operational(BuildingKind::Madrasa) {
             out.faith += crate::query::district_adjacency(r, g, d.plot, d.kind).science;
         }
         if traits.has(Trait::MonasteriesKing) && fam == DistrictKind::HolySite {
             out.food += crate::query::district_adjacency(r, g, d.plot, d.kind).faith;
         }
-        if d.building_operational("tsikhe") && golden(g, c.owner) {
+        if d.building_operational(BuildingKind::Tsikhe) && golden(g, c.owner) {
             out.faith += 400;
         }
-        if d.building_operational("prasat") {
+        if d.building_operational(BuildingKind::Prasat) {
             out.culture += c.population as i32 * 50;
         }
     }
@@ -640,7 +641,7 @@ pub fn final_city_yields(r: &Ruleset, g: &Game, id: CityId, base: Yields) -> Yie
 pub fn faith_purchase_allowed(r: &Ruleset, g: &Game, actor: PlayerId, item: &Production) -> bool {
     let abilities = PurchaseAbilities::new(r, g.players.get(actor));
     match item {
-        Production::Building(k) => abilities.allows_faith_building(k, r.buildings.get(k.as_str())),
+        Production::Building(k) => abilities.allows_faith_building(*k, r.buildings.get(*k)),
         Production::Unit(k) => abilities.allows_faith_unit(k.as_str(), r.units.get(k.as_str())),
         _ => false,
     }
@@ -674,9 +675,13 @@ impl PurchaseAbilities {
         terms
     }
 
-    pub(crate) fn allows_faith_building(&self, key: &str, building: Option<&BuildingDef>) -> bool {
+    pub(crate) fn allows_faith_building(
+        &self,
+        key: BuildingKind,
+        building: Option<&BuildingDef>,
+    ) -> bool {
         (self.songs_of_jeli && building.is_some_and(|d| d.district == DistrictKind::CommercialHub))
-            || (self.aksumite_legacy && key == "archaeological_museum")
+            || (self.aksumite_legacy && key == BuildingKind::ArchaeologicalMuseum)
     }
 
     pub(crate) fn allows_faith_unit(&self, key: &str, unit: Option<&UnitDef>) -> bool {
@@ -685,7 +690,7 @@ impl PurchaseAbilities {
             || (self.entrapment && key == "spy")
     }
 
-    pub(crate) fn worship_purchase_percent(&self, building: &str) -> Option<i32> {
+    pub(crate) fn worship_purchase_percent(&self, building: BuildingKind) -> Option<i32> {
         (self.righteousness && is_worship(building)).then_some(10)
     }
 }
@@ -705,7 +710,7 @@ pub fn purchase_percent(
     };
     if faith
         && let Production::Building(k) = item
-        && let Some(percent) = PurchaseAbilities::new(r, Some(p)).worship_purchase_percent(k)
+        && let Some(percent) = PurchaseAbilities::new(r, Some(p)).worship_purchase_percent(*k)
     {
         return percent;
     }
@@ -810,7 +815,8 @@ pub(crate) fn district_adjacency_with_sources(
         && t.district
             .and_then(|id| g.districts.get(id))
             .is_some_and(|d| {
-                crate::production::district_operational(d) && d.building_operational("stave_church")
+                crate::production::district_operational(d)
+                    && d.building_operational(BuildingKind::StaveChurch)
             })
     {
         out.faith += 100
@@ -997,8 +1003,8 @@ pub fn production_percent(r: &Ruleset, g: &Game, id: CityId, item: &Production) 
     }
     if has(r, p, Trait::GroteRivieren)
         && (matches!(item,Production::District{kind,..} if family(r, *kind)==DistrictKind::Dam)
-            || matches!(item, Production::Building(kind) if crate::civilization::is_kind(
-                r, ContentKind::Building, kind, "flood_barrier"
+            || matches!(item, Production::Building(kind) if crate::civilization::is_building(
+                r, *kind, BuildingKind::FloodBarrier
             )))
     {
         n += 50;
@@ -1012,7 +1018,7 @@ pub fn production_percent(r: &Ruleset, g: &Game, id: CityId, item: &Production) 
         n += 25;
     }
     if has(r, p, Trait::WorkshopWorld)
-        && matches!(item,Production::Building(k) if r.buildings.get(k.as_str()).is_some_and(|b|b.district==DistrictKind::IndustrialZone))
+        && matches!(item,Production::Building(k) if r.buildings.get(*k).is_some_and(|b|b.district==DistrictKind::IndustrialZone))
     {
         n += 20;
     }
@@ -1033,7 +1039,7 @@ pub(crate) fn adjacent_city_river_production_percent(
     }
     let plot = match item {
         Production::District { plot, .. } => Some(*plot),
-        Production::Building(k) => r.buildings.get(k.as_str()).and_then(|b| {
+        Production::Building(k) => r.buildings.get(*k).and_then(|b| {
             c.districts
                 .iter()
                 .filter_map(|id| g.districts.get(*id))

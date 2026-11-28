@@ -1,3 +1,4 @@
+use c6_sim::model::BuildingKind;
 use c6_sim::model::DistrictKind;
 #[path = "support/policy_configuration.rs"]
 mod configuration_fixture;
@@ -294,7 +295,12 @@ fn siphon_fixture_with_unfounded_player(
     rules.technologies.get_mut("pottery").unwrap().cost = 100_000;
     rules.civics.get_mut("code_of_laws").unwrap().cost = 100_000;
     rules.units.get_mut("scout").unwrap().cost = 100_000;
-    rules.buildings.get_mut("market").unwrap().yields.gold = 1_200;
+    rules
+        .buildings
+        .get_mut(BuildingKind::Market)
+        .unwrap()
+        .yields
+        .gold = 1_200;
     let rules = Arc::new(rules);
     let game = new_game(
         &rules,
@@ -820,7 +826,7 @@ fn siphon_retains_the_highest_spy_sample_in_both_seat_orders() {
             .get_mut(district)
             .unwrap()
             .buildings
-            .install("market".into());
+            .install(BuildingKind::Market);
         let peak = siphon_estimate(&sim, city, turns);
         assert!(peak > initial);
         before_spy_opening(&mut sim, actor, start + 2);
@@ -842,7 +848,7 @@ fn siphon_retains_the_highest_spy_sample_in_both_seat_orders() {
         // Changing the city on the due turn cannot revise the saved estimate.
         Arc::make_mut(&mut sim.rules)
             .buildings
-            .get_mut("market")
+            .get_mut(BuildingKind::Market)
             .unwrap()
             .yields
             .gold = 9000;
@@ -851,7 +857,7 @@ fn siphon_retains_the_highest_spy_sample_in_both_seat_orders() {
             .get_mut(district)
             .unwrap()
             .buildings
-            .set_pillaged("market", false);
+            .set_pillaged(BuildingKind::Market, false);
         assert!(siphon_estimate(&sim, city, turns) > peak);
         let before_payout = gold(&sim, actor) + budget_income(&sim, actor);
         resolve_siphon(&mut sim, true, false);
@@ -1063,7 +1069,7 @@ fn mission_effects_rng_and_promotion() {
                     .get_mut(d)
                     .unwrap()
                     .buildings
-                    .extend(["workshop".into(), "factory".into()]);
+                    .extend([BuildingKind::Workshop, BuildingKind::Factory]);
             }
             Mission::BreachDam => {
                 g.board.get_mut(PlotId(6)).unwrap().river = true;
@@ -1124,12 +1130,8 @@ fn mission_effects_rng_and_promotion() {
                 let district = g.districts.get(d).unwrap();
                 assert!(district.operating_buildings().next().is_none());
                 assert_eq!(
-                    district
-                        .buildings
-                        .pillaged()
-                        .map(String::as_str)
-                        .collect::<Vec<_>>(),
-                    ["factory", "workshop"]
+                    district.buildings.pillaged().collect::<Vec<_>>(),
+                    [BuildingKind::Factory, BuildingKind::Workshop]
                 );
                 assert_eq!(c6_sim::production::progress(&g, away), 9000);
             }
@@ -1511,13 +1513,13 @@ fn heist_moves_work_to_compatible_empty_slot_and_listening_post_expires() {
         .get_mut(d)
         .unwrap()
         .buildings
-        .install("amphitheater".into());
+        .install(BuildingKind::Amphitheater);
     let own_d = g.board.get(PlotId(0)).unwrap().district.unwrap();
     g.districts
         .get_mut(own_d)
         .unwrap()
         .buildings
-        .install("palace".into());
+        .install(BuildingKind::Palace);
     g.systems.culture.works.push(c6_sim::culture::Work {
         name: "Stolen writing".into(),
         creator: "Writer".into(),
@@ -1526,7 +1528,7 @@ fn heist_moves_work_to_compatible_empty_slot_and_listening_post_expires() {
         origin: PlayerId(1),
         location: c6_sim::culture::Slot {
             city: away,
-            building: "amphitheater".into(),
+            owner: BuildingKind::Amphitheater.into(),
             index: 0,
         }
         .into(),
@@ -2001,7 +2003,7 @@ fn consulate_protects_a_remote_city_with_an_operational_encampment_family() {
             source,
             quarter_plot,
             DistrictKind::DiplomaticQuarter,
-            ["consulate".into()].into(),
+            [BuildingKind::Consulate].into(),
         ),
         (
             target,

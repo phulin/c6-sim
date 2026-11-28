@@ -1,4 +1,5 @@
 use c6_sim::city_economy::FoodBank;
+use c6_sim::model::BuildingKind;
 use c6_sim::model::{DistrictKind, WonderKind};
 #[path = "support/fortified_sites.rs"]
 mod support;
@@ -947,7 +948,7 @@ fn stock_free_city_revolt_clears_orders_and_banks_unassigned_production() {
             engine::Command::EditProductionQueue {
                 city,
                 edit: production::QueueEdit::Append {
-                    item: Production::Building("monument".into()),
+                    item: Production::Building(BuildingKind::Monument),
                 },
             },
         )
@@ -1036,7 +1037,7 @@ fn stock_free_city_uses_saved_walls_with_current_research_and_prerequisites() {
             .for_city(city)
             .unwrap()
             .defensive_buildings,
-        ["ancient_walls".into(), "medieval_walls".into()].into()
+        [BuildingKind::AncientWalls, BuildingKind::MedievalWalls].into()
     );
     let snapshot = sim.snapshot_json().unwrap();
     let mut sim = Simulator::from_snapshot_json(sim.rules.clone(), &snapshot).unwrap();
@@ -1049,8 +1050,8 @@ fn stock_free_city_uses_saved_walls_with_current_research_and_prerequisites() {
         .unwrap()
         .technologies
         .extend(["masonry".into(), "castles".into(), "siege_tactics".into()]);
-    let ancient = Production::Building("ancient_walls".into());
-    let medieval = Production::Building("medieval_walls".into());
+    let ancient = Production::Building(BuildingKind::AncientWalls);
+    let medieval = Production::Building(BuildingKind::MedievalWalls);
     activate_free_cities(&mut sim, owner);
     let state = sim.game.cities.get(city).unwrap();
     assert_eq!(state.production, Some(ancient.clone()));
@@ -1064,7 +1065,7 @@ fn stock_free_city_uses_saved_walls_with_current_research_and_prerequisites() {
         &sim.rules,
         &mut sim.game,
         city,
-        sim.rules.buildings["ancient_walls"].cost,
+        sim.rules.buildings[BuildingKind::AncientWalls].cost,
     )
     .unwrap();
     activate_free_cities(&mut sim, owner);
@@ -1078,7 +1079,7 @@ fn stock_free_city_uses_saved_walls_with_current_research_and_prerequisites() {
         &sim.rules,
         &mut sim.game,
         city,
-        sim.rules.buildings["medieval_walls"].cost,
+        sim.rules.buildings[BuildingKind::MedievalWalls].cost,
     )
     .unwrap();
     activate_free_cities(&mut sim, owner);
@@ -1097,8 +1098,8 @@ fn stock_free_city_repairs_districts_then_buildings_in_definition_order() {
         }
         let center = support::center(&sim.game, city);
         let buildings = &mut sim.game.districts.get_mut(center).unwrap().buildings;
-        for key in ["granary", "monument"] {
-            buildings.install(key.into());
+        for key in [BuildingKind::Granary, BuildingKind::Monument] {
+            buildings.install(key);
             buildings.set_pillaged(key, true);
         }
         sim.game
@@ -1121,13 +1122,13 @@ fn stock_free_city_repairs_districts_then_buildings_in_definition_order() {
         Production::Repair(RepairTarget::District(district(&sim, PlotId(69)))),
         Production::Repair(RepairTarget::Building {
             district: center,
-            building: "monument".into(),
+            building: BuildingKind::Monument,
         }),
         Production::Repair(RepairTarget::Building {
             district: center,
-            building: "granary".into(),
+            building: BuildingKind::Granary,
         }),
-        Production::Building("ancient_walls".into()),
+        Production::Building(BuildingKind::AncientWalls),
     ];
     for item in choices {
         activate_free_cities(&mut sim, owner);
@@ -1165,15 +1166,15 @@ fn stock_free_city_skips_a_district_type_with_an_intact_instance() {
         sim.game.districts.get_mut(pillaged).unwrap().pillaged = true;
         let center = support::center(&sim.game, city);
         let buildings = &mut sim.game.districts.get_mut(center).unwrap().buildings;
-        buildings.install("monument".into());
-        buildings.set_pillaged("monument", true);
+        buildings.install(BuildingKind::Monument);
+        buildings.set_pillaged(BuildingKind::Monument, true);
     });
     activate_free_cities(&mut sim, owner);
     assert_eq!(
         sim.game.cities.get(city).unwrap().production,
         Some(Production::Repair(RepairTarget::Building {
             district: support::center(&sim.game, city),
-            building: "monument".into(),
+            building: BuildingKind::Monument,
         }))
     );
 }

@@ -1,4 +1,5 @@
 //! Independent approximate public-reference availability; no native parity claim.
+use c6_sim::model::BuildingKind;
 use c6_sim::model::DistrictKind;
 #[path = "support/policy_configuration.rs"]
 mod configuration_fixture;
@@ -192,7 +193,7 @@ fn formation_recruitment_respects_replacement_unlock_and_obsolescence() {
     def.obsolete_civic = Some("craftsmanship".into());
     def.upgrades_to = None;
     rules.units.insert(replacement.into(), def);
-    rules.unique_content.insert(
+    rules.unique_content.items.insert(
         replacement.into(),
         UniqueContent {
             constructible: true,
@@ -240,7 +241,7 @@ fn quest_offers_use_exact_identity_trainability_and_the_prerequisite_era() {
     replacement.obsolete_technology = None;
     replacement.obsolete_civic = None;
     rules.units.insert("custom_replacement".into(), replacement);
-    rules.unique_content.insert(
+    rules.unique_content.items.insert(
         "custom_replacement".into(),
         UniqueContent {
             constructible: true,
@@ -435,7 +436,7 @@ fn newer_affordable_kind_suppresses_past_unfunded_tiers_after_actual_unlocks() {
     replacement.requirements.civic = Some("feudalism".into());
     replacement.resource_cost.as_mut().unwrap().acquisition = 7;
     rules.units.insert("custom_replacement".into(), replacement);
-    rules.unique_content.insert(
+    rules.unique_content.items.insert(
         "custom_replacement".into(),
         UniqueContent {
             constructible: true,
@@ -499,9 +500,9 @@ fn enable_land_formations(s: &mut Simulator, actor: PlayerId, city: CityId) {
         kind: DistrictKind::Encampment,
         plot,
         buildings: [
-            "barracks".into(),
-            "armory".into(),
-            "military_academy".into(),
+            BuildingKind::Barracks,
+            BuildingKind::Armory,
+            BuildingKind::MilitaryAcademy,
         ]
         .into(),
         ..Default::default()
@@ -604,7 +605,7 @@ fn successor_affordability_uses_city_resource_discounts_and_purchase_currency() 
     let chapel = s.game.districts.insert(District {
         city,
         kind: DistrictKind::GovernmentPlaza,
-        buildings: ["grand_masters_chapel".into()].into(),
+        buildings: [BuildingKind::GrandMastersChapel].into(),
         ..Default::default()
     });
     s.game.cities.get_mut(city).unwrap().districts.push(chapel);
@@ -1389,7 +1390,7 @@ fn stock_support_progression_supersedes_fresh_training() {
 fn support_supersession_needs_successor_stock_and_operating_local_building() {
     let (mut s, actor, city, _) = fixture();
     let drone = Arc::make_mut(&mut s.rules).units.get_mut("drone").unwrap();
-    drone.required_local_building = Some("monument".into());
+    drone.required_local_building = Some(BuildingKind::Monument);
     drone.resource_cost = Some(unit_economy::UnitResourceCost {
         resource: "aluminum".into(),
         acquisition: 20,
@@ -1407,7 +1408,7 @@ fn support_supersession_needs_successor_stock_and_operating_local_building() {
                 .get_mut(center)
                 .unwrap()
                 .buildings
-                .install("monument".into());
+                .install(BuildingKind::Monument);
         }
         s.game
             .players

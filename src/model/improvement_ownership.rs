@@ -133,6 +133,7 @@ pub(crate) fn allowed_after_transfer(
             rules.improvements.contains_key(kind)
                 && rules
                     .unique_content
+                    .items
                     .get(kind)
                     .filter(|unique| unique.kind == ContentKind::Improvement)
                     .is_none_or(|unique| civilization::owns(player, unique))

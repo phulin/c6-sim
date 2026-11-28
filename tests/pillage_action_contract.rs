@@ -1,3 +1,4 @@
+use c6_sim::model::BuildingKind;
 use c6_sim::model::DistrictKind;
 use c6_sim::{
     MovementPoints, RouteTier,
@@ -73,7 +74,7 @@ fn add_district(
     game: &mut Game,
     plot: PlotId,
     kind: DistrictKind,
-    buildings: &[&str],
+    buildings: &[BuildingKind],
 ) -> DistrictId {
     let city = game.cities.insert(City {
         owner: ENEMY,
@@ -85,7 +86,7 @@ fn add_district(
         city,
         plot,
         kind,
-        buildings: buildings.iter().map(|key| (*key).to_owned()).collect(),
+        buildings: buildings.iter().copied().collect(),
         ..Default::default()
     });
     game.cities.get_mut(city).unwrap().districts.push(id);
@@ -161,7 +162,12 @@ fn direct_pillage_uses_the_current_individual_movement_allowance() {
 fn direct_pillage_marks_a_defensible_district_without_damaging_its_buildings() {
     let mut sim = fixture();
     let unit = add_unit(&mut sim.game, ACTOR, "warrior", ORIGIN);
-    let district = add_district(&mut sim.game, ORIGIN, DistrictKind::Oppidum, &["workshop"]);
+    let district = add_district(
+        &mut sim.game,
+        ORIGIN,
+        DistrictKind::Oppidum,
+        &[BuildingKind::Workshop],
+    );
     let state = sim.game.districts.get_mut(district).unwrap();
     state.construction = ConstructionStatus::Placed;
     let fortification = c6_sim::fortifications::DistrictFortification::default();
@@ -173,7 +179,7 @@ fn direct_pillage_marks_a_defensible_district_without_damaging_its_buildings() {
     assert_direct_admission(
         &sim,
         unit,
-        PillageTarget::Building("workshop".into()),
+        PillageTarget::Building(BuildingKind::Workshop),
         false,
     );
     assert_direct_admission(&sim, unit, PillageTarget::District, true);
@@ -187,7 +193,7 @@ fn direct_pillage_marks_a_defensible_district_without_damaging_its_buildings() {
     .unwrap();
     let district = sim.game.districts.get(district).unwrap();
     assert!(district.pillaged);
-    assert!(district.buildings.is_unpillaged("workshop"));
+    assert!(district.buildings.is_unpillaged(BuildingKind::Workshop));
     assert_eq!(district.fortification, Some(fortification));
 }
 
@@ -225,14 +231,19 @@ fn pillage_credits_balances_and_research_progress_during_anarchy() {
         &mut sim.game,
         plots[2],
         DistrictKind::DiplomaticQuarter,
-        &["consulate"],
+        &[BuildingKind::Consulate],
     );
-    add_district(&mut sim.game, plots[3], DistrictKind::Campus, &["library"]);
+    add_district(
+        &mut sim.game,
+        plots[3],
+        DistrictKind::Campus,
+        &[BuildingKind::Library],
+    );
     let targets = [
         PillageTarget::Improvement,
         PillageTarget::Improvement,
-        PillageTarget::Building("consulate".into()),
-        PillageTarget::Building("library".into()),
+        PillageTarget::Building(BuildingKind::Consulate),
+        PillageTarget::Building(BuildingKind::Library),
     ];
     for (plot, target) in plots.into_iter().zip(targets) {
         let unit = add_unit(&mut sim.game, ACTOR, "warrior", plot);

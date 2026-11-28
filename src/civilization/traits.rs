@@ -931,9 +931,7 @@ pub(crate) fn contextual_production_percent_at(
     }
     if has(r, p, Trait::StrengthInUnity)
         && let Production::Building(kind) = production
-        && r.buildings
-            .get(kind.as_str())
-            .is_some_and(|b| b.defense > 0)
+        && r.buildings.get(*kind).is_some_and(|b| b.defense > 0)
     {
         out += 50;
     }

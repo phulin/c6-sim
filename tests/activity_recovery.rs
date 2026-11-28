@@ -533,10 +533,15 @@ fn religious_round_recovery_uses_intact_faith_after_site_pillage_and_requires_re
         let holy_site = rules.districts.get_mut(DistrictKind::HolySite).unwrap();
         holy_site.base_yields.faith = 140;
         holy_site.adjacency = c6_sim::yields::Yields::ZERO;
-        rules.buildings.get_mut("shrine").unwrap().yields.faith = 250;
+        rules
+            .buildings
+            .get_mut(c6_sim::model::BuildingKind::Shrine)
+            .unwrap()
+            .yields
+            .faith = 250;
         let district = sim.game.districts.get_mut(site).unwrap();
         district.kind = DistrictKind::HolySite;
-        district.buildings = ["shrine".into()].into_iter().collect();
+        district.buildings = [c6_sim::model::BuildingKind::Shrine].into_iter().collect();
         district.pillaged = pillaged;
         let city = sim.game.cities.get(city).unwrap().plot;
         let apostle = unit(&mut sim, OWNER, "apostle", city, 40);

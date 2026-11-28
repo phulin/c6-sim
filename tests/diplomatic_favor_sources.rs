@@ -1,4 +1,5 @@
 use crate::owner_activation::next_activation;
+use c6_sim::model::BuildingKind;
 use c6_sim::model::{DistrictKind, WonderKind};
 use c6_sim::{
     Command, MovementPoints, Simulator,
@@ -154,7 +155,7 @@ fn foreign_ministry_completion_and_operation_feed_one_signed_payout() {
         kind: DistrictKind::GovernmentPlaza,
         city,
         plot,
-        buildings: ["ancestral_hall".into()].into_iter().collect(),
+        buildings: [BuildingKind::AncestralHall].into_iter().collect(),
         ..Default::default()
     });
     sim.game.cities.get_mut(city).unwrap().districts.push(plaza);
@@ -177,7 +178,7 @@ fn foreign_ministry_completion_and_operation_feed_one_signed_payout() {
     prepare_completion(
         &mut sim,
         city,
-        Production::Building("foreign_ministry".into()),
+        Production::Building(BuildingKind::ForeignMinistry),
     );
     let before = favor(&sim, OWNER);
     next_activation(&mut sim, OWNER);
@@ -191,12 +192,12 @@ fn foreign_ministry_completion_and_operation_feed_one_signed_payout() {
     pillage(
         &mut sim,
         plot,
-        PillageTarget::Building("foreign_ministry".into()),
+        PillageTarget::Building(BuildingKind::ForeignMinistry),
     );
     assert_eq!(round_favor(&sim, OWNER), 2);
     let repair = RepairTarget::Building {
         district: plaza,
-        building: "foreign_ministry".into(),
+        building: BuildingKind::ForeignMinistry,
     };
     tactics::validate_repair(&sim.rules, &sim.game, city, &repair).unwrap();
     tactics::complete_repair(&sim.rules, &mut sim.game, repair);

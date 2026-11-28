@@ -82,14 +82,15 @@ fn unlocked(game: &Game, id: u32, work: &Work) -> bool {
             .enumerate()
             .filter(|(index, other)| {
                 !state.destroyed_works.contains(&(*index as u32))
-                    && other.location.slot().is_some_and(|slot| {
-                        slot.city == source.city && slot.building == source.building
-                    })
+                    && other
+                        .location
+                        .slot()
+                        .is_some_and(|slot| slot.city == source.city && slot.owner == source.owner)
             })
             .count()
             == slots(game, source.city)
                 .iter()
-                .filter(|slot| slot.building == source.building)
+                .filter(|slot| slot.owner == source.owner)
                 .count()
     })
 }

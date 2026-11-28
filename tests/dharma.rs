@@ -1,3 +1,4 @@
+use c6_sim::model::BuildingKind;
 use c6_sim::model::DistrictKind;
 use c6_sim::{
     civilization::{Ability, traits::Trait},
@@ -14,12 +15,18 @@ const INDIA: PlayerId = PlayerId(0);
 const OTHER: PlayerId = PlayerId(1);
 const TRAIT_OWNER: &str = "test_dharma";
 
-fn district(game: &mut Game, city: CityId, plot: PlotId, kind: DistrictKind, buildings: &[&str]) {
+fn district(
+    game: &mut Game,
+    city: CityId,
+    plot: PlotId,
+    kind: DistrictKind,
+    buildings: &[BuildingKind],
+) {
     let id = game.districts.insert(District {
         city,
         plot,
         kind,
-        buildings: buildings.iter().map(|&key| key.into()).collect(),
+        buildings: buildings.iter().copied().collect(),
         ..Default::default()
     });
     let city = game.cities.get_mut(city).unwrap();
@@ -77,7 +84,13 @@ fn fixture() -> (Ruleset, Game, CityId, CityId) {
         let player = game.players.get_mut(owner).unwrap();
         player.cities.push(city);
         player.capital = Some(city);
-        district(&mut game, city, plot, DistrictKind::CityCenter, &["palace"]);
+        district(
+            &mut game,
+            city,
+            plot,
+            DistrictKind::CityCenter,
+            &[BuildingKind::Palace],
+        );
         city
     });
     let neighbors = game.board.neighbors(PlotId(10));
@@ -86,7 +99,7 @@ fn fixture() -> (Ruleset, Game, CityId, CityId) {
         home,
         neighbors[0],
         DistrictKind::HolySite,
-        &["shrine", "temple"],
+        &[BuildingKind::Shrine, BuildingKind::Temple],
     );
     district(&mut game, home, neighbors[1], DistrictKind::Campus, &[]);
     visibility::refresh_visibility(&rules, &mut game);

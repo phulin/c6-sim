@@ -1,5 +1,6 @@
 //! Sequential City-State Military selection and its later operation start.
 
+use crate::model::BuildingKind;
 use std::cell::OnceCell;
 
 use super::{
@@ -685,8 +686,16 @@ mod tests {
         f.add_resource(RESOURCE, "diamonds");
         f.discover_target();
         let rules = Arc::make_mut(&mut f.sim.rules);
-        rules.buildings.get_mut("granary").unwrap().maintenance = 900;
-        rules.buildings.get_mut("monument").unwrap().yields = Yields {
+        rules
+            .buildings
+            .get_mut(BuildingKind::Granary)
+            .unwrap()
+            .maintenance = 900;
+        rules
+            .buildings
+            .get_mut(BuildingKind::Monument)
+            .unwrap()
+            .yields = Yields {
             gold: 3200,
             ..Yields::ZERO
         };
@@ -697,7 +706,7 @@ mod tests {
             .get_mut(center)
             .unwrap()
             .buildings
-            .install("granary".into());
+            .install(BuildingKind::Granary);
         f.sim.game.players.get_mut(OWNER).unwrap().gold.set_cents(0);
         assert!(
             f.sim
@@ -735,7 +744,7 @@ mod tests {
                 ..Yields::ZERO
             }),
         });
-        let monument = Production::Building("monument".into());
+        let monument = Production::Building(BuildingKind::Monument);
         f.sim
             .execute(
                 OWNER,

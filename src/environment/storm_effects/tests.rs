@@ -1,4 +1,5 @@
 use super::*;
+use crate::model::BuildingKind;
 use crate::model::DistrictKind;
 use crate::{
     hex::Board,
@@ -62,13 +63,13 @@ fn set_district(
     game: &mut Game,
     city: CityId,
     kind: DistrictKind,
-    buildings: &[&str],
+    buildings: &[BuildingKind],
 ) -> DistrictId {
     let id = game.districts.insert(District {
         city,
         kind,
         plot: OUTLYING,
-        buildings: buildings.iter().map(|&key| key.to_owned()).collect(),
+        buildings: buildings.iter().copied().collect(),
         ..District::default()
     });
     game.board.get_mut(OUTLYING).unwrap().district = Some(id);
@@ -385,7 +386,7 @@ fn hurricane_lowland_overrides_are_unscaled_on_half_strength_passes() {
             &mut game,
             city,
             DistrictKind::Campus,
-            &["library", "university"],
+            &[BuildingKind::Library, BuildingKind::University],
         );
         game.systems
             .environment
@@ -410,7 +411,7 @@ fn hurricane_lowland_overrides_are_unscaled_on_half_strength_passes() {
         );
         let district = game.districts.get(district).unwrap();
         assert_eq!(district.pillaged, lowland.is_some());
-        for key in ["library", "university"] {
+        for key in [BuildingKind::Library, BuildingKind::University] {
             assert_eq!(district.buildings.is_unpillaged(key), lowland.is_none());
         }
         assert_eq!(game.rng.gameplay.state, 2_516_284_547);
@@ -420,7 +421,11 @@ fn hurricane_lowland_overrides_are_unscaled_on_half_strength_passes() {
 #[test]
 fn building_row_selects_one_by_cost_and_preserves_protected_worship() {
     let mut rules = Ruleset::stock();
-    rules.buildings.get_mut("dar_e_mehr").unwrap().cost = 1_000_000;
+    rules
+        .buildings
+        .get_mut(BuildingKind::DarEMehr)
+        .unwrap()
+        .cost = 1_000_000;
     let mut game = fixture(&rules, 8);
     let owner = game.active_player;
     let city = add_city(&mut game, owner);
@@ -428,12 +433,12 @@ fn building_row_selects_one_by_cost_and_preserves_protected_worship() {
         &mut game,
         city,
         DistrictKind::Campus,
-        &["library", "university"],
+        &[BuildingKind::Library, BuildingKind::University],
     );
     let mut protected = game.clone();
     let district = protected.districts.get_mut(campus).unwrap();
     district.kind = DistrictKind::HolySite;
-    district.buildings = ["shrine".to_owned(), "dar_e_mehr".to_owned()]
+    district.buildings = [BuildingKind::Shrine, BuildingKind::DarEMehr]
         .into_iter()
         .collect();
 
@@ -450,11 +455,11 @@ fn building_row_selects_one_by_cost_and_preserves_protected_worship() {
         assert!(!copy.districts.get(campus).unwrap().pillaged);
     }
     let district = game.districts.get(campus).unwrap();
-    assert!(district.buildings.is_unpillaged("library"));
-    assert!(!district.buildings.is_unpillaged("university"));
+    assert!(district.buildings.is_unpillaged(BuildingKind::Library));
+    assert!(!district.buildings.is_unpillaged(BuildingKind::University));
     let district = protected.districts.get(campus).unwrap();
-    assert!(district.buildings.is_unpillaged("dar_e_mehr"));
-    assert!(district.buildings.is_unpillaged("shrine"));
+    assert!(district.buildings.is_unpillaged(BuildingKind::DarEMehr));
+    assert!(district.buildings.is_unpillaged(BuildingKind::Shrine));
 }
 
 #[test]
@@ -467,7 +472,7 @@ fn defensible_district_skips_single_building_damage_but_allows_district_damage()
         &mut game,
         city,
         DistrictKind::Encampment,
-        &["barracks", "armory"],
+        &[BuildingKind::Barracks, BuildingKind::Armory],
     );
     let mut lowland = game.clone();
     lowland
@@ -489,7 +494,7 @@ fn defensible_district_skips_single_building_damage_but_allows_district_damage()
         let district = copy.districts.get(encampment).unwrap();
         assert!(district.fortification.is_none());
         assert_eq!(district.pillaged, district_hit);
-        for building in ["barracks", "armory"] {
+        for building in [BuildingKind::Barracks, BuildingKind::Armory] {
             assert_eq!(district.buildings.is_unpillaged(building), !district_hit);
         }
     }

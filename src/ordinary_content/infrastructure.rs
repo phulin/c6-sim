@@ -1,5 +1,6 @@
 //! Government and diplomatic infrastructure: public Standard-speed facts.
 use super::*;
+use crate::model::BuildingKind;
 use crate::model::DistrictKind;
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum InfrastructureEffect {
@@ -28,7 +29,7 @@ pub enum InfrastructureEffect {
 }
 #[derive(Clone, Debug)]
 pub struct InfrastructureRule {
-    pub key: &'static str,
+    pub key: BuildingKind,
     pub name: &'static str,
     pub district: DistrictKind,
     pub cost: i32,
@@ -37,22 +38,30 @@ pub struct InfrastructureRule {
     pub tier: u8,
     pub technology: Option<&'static str>,
     pub civic: Option<&'static str>,
-    pub prerequisites: &'static [&'static str],
-    pub exclusive: &'static [&'static str],
+    pub prerequisites: &'static [BuildingKind],
+    pub exclusive: &'static [BuildingKind],
     pub effects: &'static [InfrastructureEffect],
 }
 use InfrastructureEffect::*;
-const T1: &[&str] = &["ancestral_hall", "audience_chamber", "warlords_throne"];
-const T2: &[&str] = &[
-    "foreign_ministry",
-    "grand_masters_chapel",
-    "intelligence_agency",
-    "queens_bibliotheque",
+const T1: &[BuildingKind] = &[
+    BuildingKind::AncestralHall,
+    BuildingKind::AudienceChamber,
+    BuildingKind::WarlordsThrone,
 ];
-const T3: &[&str] = &["royal_society", "war_department", "national_history_museum"];
+const T2: &[BuildingKind] = &[
+    BuildingKind::ForeignMinistry,
+    BuildingKind::GrandMastersChapel,
+    BuildingKind::IntelligenceAgency,
+    BuildingKind::QueensBibliotheque,
+];
+const T3: &[BuildingKind] = &[
+    BuildingKind::RoyalSociety,
+    BuildingKind::WarDepartment,
+    BuildingKind::NationalHistoryMuseum,
+];
 pub const INFRASTRUCTURE: &[InfrastructureRule] = &[
     InfrastructureRule {
-        key: "queens_bibliotheque",
+        key: BuildingKind::QueensBibliotheque,
         name: "Queen's Bibliotheque",
         district: DistrictKind::GovernmentPlaza,
         cost: 21700,
@@ -66,7 +75,7 @@ pub const INFRASTRUCTURE: &[InfrastructureRule] = &[
         effects: &[GovernorTitle],
     },
     InfrastructureRule {
-        key: "ancestral_hall",
+        key: BuildingKind::AncestralHall,
         name: "Ancestral Hall",
         district: DistrictKind::GovernmentPlaza,
         cost: 15000,
@@ -80,7 +89,7 @@ pub const INFRASTRUCTURE: &[InfrastructureRule] = &[
         effects: &[GovernorTitle, SettlerProduction(50), NewCityBuilder],
     },
     InfrastructureRule {
-        key: "audience_chamber",
+        key: BuildingKind::AudienceChamber,
         name: "Audience Chamber",
         district: DistrictKind::GovernmentPlaza,
         cost: 15000,
@@ -99,7 +108,7 @@ pub const INFRASTRUCTURE: &[InfrastructureRule] = &[
         ],
     },
     InfrastructureRule {
-        key: "warlords_throne",
+        key: BuildingKind::WarlordsThrone,
         name: "Warlord's Throne",
         district: DistrictKind::GovernmentPlaza,
         cost: 15000,
@@ -119,7 +128,7 @@ pub const INFRASTRUCTURE: &[InfrastructureRule] = &[
         ],
     },
     InfrastructureRule {
-        key: "foreign_ministry",
+        key: BuildingKind::ForeignMinistry,
         name: "Foreign Ministry",
         district: DistrictKind::GovernmentPlaza,
         cost: 29000,
@@ -133,7 +142,7 @@ pub const INFRASTRUCTURE: &[InfrastructureRule] = &[
         effects: &[GovernorTitle, Favor(3), LevyDiscount(50), LevyCombat(4)],
     },
     InfrastructureRule {
-        key: "grand_masters_chapel",
+        key: BuildingKind::GrandMastersChapel,
         name: "Grand Master's Chapel",
         district: DistrictKind::GovernmentPlaza,
         cost: 29000,
@@ -147,7 +156,7 @@ pub const INFRASTRUCTURE: &[InfrastructureRule] = &[
         effects: &[GovernorTitle, FaithLandPurchase, PillageFaith],
     },
     InfrastructureRule {
-        key: "intelligence_agency",
+        key: BuildingKind::IntelligenceAgency,
         name: "Intelligence Agency",
         district: DistrictKind::GovernmentPlaza,
         cost: 29000,
@@ -161,7 +170,7 @@ pub const INFRASTRUCTURE: &[InfrastructureRule] = &[
         effects: &[GovernorTitle, SpyCapacity(1), SpyOffense(1)],
     },
     InfrastructureRule {
-        key: "royal_society",
+        key: BuildingKind::RoyalSociety,
         name: "Royal Society",
         district: DistrictKind::GovernmentPlaza,
         cost: 44000,
@@ -175,7 +184,7 @@ pub const INFRASTRUCTURE: &[InfrastructureRule] = &[
         effects: &[GovernorTitle, BuilderProject],
     },
     InfrastructureRule {
-        key: "war_department",
+        key: BuildingKind::WarDepartment,
         name: "War Department",
         district: DistrictKind::GovernmentPlaza,
         cost: 44000,
@@ -189,7 +198,7 @@ pub const INFRASTRUCTURE: &[InfrastructureRule] = &[
         effects: &[GovernorTitle, KillHealing(20)],
     },
     InfrastructureRule {
-        key: "national_history_museum",
+        key: BuildingKind::NationalHistoryMuseum,
         name: "National History Museum",
         district: DistrictKind::GovernmentPlaza,
         cost: 44000,
@@ -203,7 +212,7 @@ pub const INFRASTRUCTURE: &[InfrastructureRule] = &[
         effects: &[GovernorTitle, GreatWorkSlots(4)],
     },
     InfrastructureRule {
-        key: "consulate",
+        key: BuildingKind::Consulate,
         name: "Consulate",
         district: DistrictKind::DiplomaticQuarter,
         cost: 15000,
@@ -217,7 +226,7 @@ pub const INFRASTRUCTURE: &[InfrastructureRule] = &[
         effects: &[Influence(200), EnemySpyLevel(1)],
     },
     InfrastructureRule {
-        key: "chancery",
+        key: BuildingKind::Chancery,
         name: "Chancery",
         district: DistrictKind::DiplomaticQuarter,
         cost: 29000,
@@ -226,12 +235,12 @@ pub const INFRASTRUCTURE: &[InfrastructureRule] = &[
         tier: 0,
         technology: None,
         civic: Some("diplomatic_service"),
-        prerequisites: &["consulate"],
+        prerequisites: &[BuildingKind::Consulate],
         exclusive: &[],
         effects: &[Influence(300), CapturedSpyScience(5000)],
     },
     InfrastructureRule {
-        key: "grove",
+        key: BuildingKind::Grove,
         name: "Grove",
         district: DistrictKind::Preserve,
         cost: 15000,
@@ -245,7 +254,7 @@ pub const INFRASTRUCTURE: &[InfrastructureRule] = &[
         effects: &[PreserveGrove],
     },
     InfrastructureRule {
-        key: "sanctuary",
+        key: BuildingKind::Sanctuary,
         name: "Sanctuary",
         district: DistrictKind::Preserve,
         cost: 44000,
@@ -254,21 +263,21 @@ pub const INFRASTRUCTURE: &[InfrastructureRule] = &[
         tier: 0,
         technology: None,
         civic: Some("conservation"),
-        prerequisites: &["grove"],
+        prerequisites: &[BuildingKind::Grove],
         exclusive: &[],
         effects: &[PreserveSanctuary],
     },
 ];
-pub fn infrastructure_rule(key: &str) -> Option<&'static InfrastructureRule> {
+pub fn infrastructure_rule(key: BuildingKind) -> Option<&'static InfrastructureRule> {
     INFRASTRUCTURE.iter().find(|r| r.key == key)
 }
 pub(super) fn install(rules: &mut Ruleset) {
     for d in INFRASTRUCTURE {
-        if d.key == "queens_bibliotheque" {
+        if d.key == BuildingKind::QueensBibliotheque {
             continue;
         }
         rules.buildings.insert(
-            d.key.into(),
+            d.key,
             BuildingDef {
                 name: d.name.into(),
                 district: d.district,
@@ -276,20 +285,20 @@ pub(super) fn install(rules: &mut Ruleset) {
                 gold_cost: d.purchase,
                 maintenance: d.maintenance,
                 prerequisite_building: if d.prerequisites.len() == 1 {
-                    Some(d.prerequisites[0].into())
+                    Some(d.prerequisites[0])
                 } else {
                     None
                 },
                 prerequisite_building_any: if d.prerequisites.len() > 1 {
-                    d.prerequisites.iter().map(|s| (*s).into()).collect()
+                    d.prerequisites.to_vec()
                 } else {
                     Vec::new()
                 },
                 mutually_exclusive_buildings: d
                     .exclusive
                     .iter()
-                    .filter(|s| **s != d.key)
-                    .map(|s| (*s).into())
+                    .copied()
+                    .filter(|s| *s != d.key)
                     .collect(),
                 requirements: Requirements {
                     technology: d.technology.map(Into::into),
@@ -301,22 +310,21 @@ pub(super) fn install(rules: &mut Ruleset) {
         );
     }
 }
-/// Check names in the declared family, bounding traversal even for malformed cycles.
-fn any_replacement_ancestor<'a>(
-    rules: &'a Ruleset,
-    kind: crate::civilization::ContentKind,
-    mut actual: &'a str,
-    mut matches: impl FnMut(&str) -> bool,
+/// Check each declared building ancestor, bounding traversal for malformed cycles.
+fn any_building_ancestor(
+    rules: &Ruleset,
+    mut actual: BuildingKind,
+    mut matches: impl FnMut(BuildingKind) -> bool,
 ) -> bool {
-    for _ in 0..=rules.unique_content.len() {
+    for _ in 0..=rules.unique_content.buildings.len() {
         if matches(actual) {
             return true;
         }
         let Some(next) = rules
             .unique_content
+            .buildings
             .get(actual)
-            .filter(|u| u.kind == kind)
-            .and_then(|u| u.replaces.as_deref())
+            .and_then(|u| u.replaces)
         else {
             return false;
         };
@@ -324,7 +332,6 @@ fn any_replacement_ancestor<'a>(
     }
     false
 }
-/// One Plaza family predicate serves physical uniqueness, loss and derived capacity.
 pub fn government_plaza_district(rules: &Ruleset, key: DistrictKind) -> bool {
     district_has_ancestor(rules, key, DistrictKind::GovernmentPlaza)
 }
@@ -351,24 +358,19 @@ fn district_has_ancestor(
 /// A bounded known infrastructure profile, including multistep replacements.
 pub fn installed_infrastructure_rule(
     rules: &Ruleset,
-    key: &str,
+    key: BuildingKind,
 ) -> Option<&'static InfrastructureRule> {
     // If several ancestors have profiles, the first in the table wins.
     let mut first = INFRASTRUCTURE.len();
-    any_replacement_ancestor(
-        rules,
-        crate::civilization::ContentKind::Building,
-        key,
-        |ancestor| {
-            if let Some(index) = INFRASTRUCTURE[..first]
-                .iter()
-                .position(|d| d.key == ancestor)
-            {
-                first = index;
-            }
-            first == 0
-        },
-    );
+    any_building_ancestor(rules, key, |ancestor| {
+        if let Some(index) = INFRASTRUCTURE[..first]
+            .iter()
+            .position(|d| d.key == ancestor)
+        {
+            first = index;
+        }
+        first == 0
+    });
     INFRASTRUCTURE.get(first)
 }
 pub fn government_tier(rules: &Ruleset, key: &str) -> u8 {
@@ -378,7 +380,7 @@ pub fn building_allowed(
     rules: &Ruleset,
     game: &Game,
     city: CityId,
-    key: &str,
+    key: BuildingKind,
 ) -> Result<(), String> {
     building_allowed_with_river(rules, game, city, key, |plot| {
         game.board.get(plot).is_some_and(|p| p.river)
@@ -389,7 +391,7 @@ pub(crate) fn building_allowed_with_river(
     rules: &Ruleset,
     game: &Game,
     city: CityId,
-    key: &str,
+    key: BuildingKind,
     has_river: impl Fn(PlotId) -> bool,
 ) -> Result<(), String> {
     super::ordinary_building_allowed_with_river(rules, game, city, key, has_river)?;
@@ -449,7 +451,7 @@ pub(crate) fn infrastructure_favor(rules: &Ruleset, game: &Game, actor: PlayerId
                 rules,
                 game,
                 id,
-                &CityCondition::<Key>::District(DistrictKind::DiplomaticQuarter),
+                &CityCondition::District(DistrictKind::DiplomaticQuarter),
             )
     });
     building_favor
@@ -543,7 +545,7 @@ pub(crate) fn ungoverned_loyalty(rules: &Ruleset, game: &Game, owner: PlayerId) 
 fn ungoverned_loyalty_with(
     game: &Game,
     owner: PlayerId,
-    operational_building: impl Fn(CityId, &str) -> bool,
+    operational_building: impl Fn(CityId, BuildingKind) -> bool,
 ) -> i32 {
     let Some(player) = game.players.get(owner) else {
         return 0;
@@ -594,9 +596,9 @@ pub(crate) fn city_infrastructure_loyalty(
         rules,
         game,
         city,
-        &CityCondition::<Key>::District(DistrictKind::GovernmentPlaza),
+        &CityCondition::District(DistrictKind::GovernmentPlaza),
     );
-    let governed = super::city_condition(rules, game, city, &CityCondition::<Key>::Governor);
+    let governed = super::city_condition(rules, game, city, &CityCondition::Governor);
     8 * i32::from(plaza) + if governed { 0 } else { ungoverned }
 }
 /// The shared capture bonus for the legacy non-unit rate path.
@@ -650,7 +652,7 @@ pub fn infrastructure_plot_yields(
                 && game.board.distance(d.plot, plot) == Some(1)
         })
     {
-        if d.building_operational("grove") {
+        if d.building_operational(BuildingKind::Grove) {
             if crate::geography::appeal_value(game, plot) >= 4 {
                 out += Yields {
                     food: 200,
@@ -666,7 +668,7 @@ pub fn infrastructure_plot_yields(
                 }
             }
         }
-        if d.building_operational("sanctuary") {
+        if d.building_operational(BuildingKind::Sanctuary) {
             if crate::geography::appeal_value(game, plot) >= 4 {
                 out += Yields {
                     science: 200,
@@ -766,7 +768,7 @@ pub(crate) fn spy_city_security_with_rules(rules: &Ruleset, game: &Game, city: C
         rules,
         game,
         city,
-        &CityCondition::<Key>::District(DistrictKind::Encampment),
+        &CityCondition::District(DistrictKind::Encampment),
     );
     consulate_security(game, city, c.owner, encampment)
 }
@@ -801,45 +803,34 @@ pub fn spy_capture_science(game: &Game, captor: PlayerId, rank: u8) -> i32 {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::civilization::{ContentKind, UniqueContent};
+    use crate::{civilization::UniqueBuilding, model::BuildingKind::*};
 
     #[test]
     fn installed_profile_preserves_declaration_precedence_and_bounded_ancestry() {
         let mut rules = Ruleset::stock();
-        for (key, kind, parent) in [
-            ("plaza_alias", ContentKind::Building, "plaza_parent"),
-            ("plaza_parent", ContentKind::Building, "foreign_ministry"),
-            (
-                "foreign_ministry",
-                ContentKind::Building,
-                "queens_bibliotheque",
-            ),
-            (
-                "queens_bibliotheque",
-                ContentKind::Building,
-                "foreign_ministry",
-            ),
-            ("wrong_kind", ContentKind::Unit, "queens_bibliotheque"),
-            ("cyclic_alias", ContentKind::Building, "cyclic_alias"),
+        for (key, parent) in [
+            (Granary, Sewer),
+            (Sewer, ForeignMinistry),
+            (ForeignMinistry, QueensBibliotheque),
+            (QueensBibliotheque, ForeignMinistry),
+            (Monument, Monument),
         ] {
-            rules.unique_content.insert(
-                key.into(),
-                UniqueContent {
+            rules.unique_content.buildings.insert(
+                key,
+                UniqueBuilding {
                     constructible: true,
-                    kind,
-                    civilization: None,
-                    leader: None,
-                    replaces: Some(parent.into()),
+                    replaces: Some(parent),
+                    ..UniqueBuilding::default()
                 },
             );
         }
+
         for (key, expected) in [
-            ("plaza_alias", Some("queens_bibliotheque")),
-            ("foreign_ministry", Some("queens_bibliotheque")),
-            ("wrong_kind", None),
-            ("cyclic_alias", None),
-            ("missing", None),
-            ("monument", None),
+            (Granary, Some(QueensBibliotheque)),
+            (ForeignMinistry, Some(QueensBibliotheque)),
+            (Monument, None),
+            (Palace, None),
+            (WaterMill, None),
         ] {
             assert_eq!(
                 installed_infrastructure_rule(&rules, key).map(|profile| profile.key),

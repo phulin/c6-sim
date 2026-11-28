@@ -300,7 +300,7 @@ mod tests {
     use super::*;
     use c6_sim::{
         engine::{AttackMode, AttackTarget, Production},
-        model::MapSize,
+        model::{BuildingKind, MapSize},
         setup::{GameConfig, MapProfile, new_game},
     };
 
@@ -350,7 +350,7 @@ mod tests {
                 {"field": {"subject": "city", "id": city, "property": "plot"}, "expected": plot},
                 {"field": {"subject": "unit", "id": settler, "property": "exists"}, "expected": false}
             ]},
-            {"actor": actor, "command": Command::SetProduction {city, production: Production::Building("monument".into())}, "checks": [
+            {"actor": actor, "command": Command::SetProduction {city, production: Production::Building(BuildingKind::Monument)}, "checks": [
                 {"field": {"subject": "city", "id": city, "property": "production_hundredths"}, "expected": 0}
             ]},
             {"actor": actor, "command": Command::ChooseResearch {technology: "pottery".into()}, "checks": [
@@ -495,7 +495,7 @@ mod tests {
         };
         let monument = Command::SetProduction {
             city,
-            production: Production::Building("monument".into()),
+            production: Production::Building(BuildingKind::Monument),
         };
         assert_eq!(sim.game.units.get(settler).unwrap().plot, city_plot);
         assert_eq!(sim.game.board.get(city_plot).unwrap().resource, None);

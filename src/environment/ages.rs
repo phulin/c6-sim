@@ -1,5 +1,6 @@
 use super::*;
 use crate::civilization::is_district;
+use crate::model::BuildingKind;
 use crate::model::DistrictKind;
 use crate::modifier::{
     DistrictYieldModifier, DistrictYieldOperation, DistrictYieldRecipient, Operation,
@@ -284,7 +285,7 @@ pub enum HistoricMoment {
         key: String,
     },
     UniqueInfrastructure {
-        key: String,
+        key: InfrastructureKind,
     },
     ReligionFounded,
     ReligionCompleted,
@@ -409,9 +410,9 @@ pub enum HistoricMoment {
     },
 }
 impl HistoricMoment {
-    fn definition(&self) -> (String, i32, Option<Dedication>, i32) {
+    fn definition(&self) -> (MilestoneKey, i32, Option<Dedication>, i32) {
         use HistoricMoment::*;
-        match self {
+        let (key, points, dedication, dedication_points) = match self {
             TribalVillage { plot } => (format!("village:{}", plot.0), 1, None, 0),
             BarbarianCamp { plot, near_city } => (
                 format!("camp:{}", plot.0),
@@ -467,9 +468,9 @@ impl HistoricMoment {
             Circumnavigated => (CIRCUMNAVIGATION_KEY.into(), 3, None, 0),
             TechnologyEra { era } => (format!("technology-era:{era:?}"), 1, None, 0),
             CivicEra { era } => (format!("civic-era:{era:?}"), 1, None, 0),
-            Wonder { key, .. } => (format!("wonder:{key}"), 3, None, 0),
+            Wonder { key, .. } => return (MilestoneKey::wonder(*key), 3, None, 0),
             UniqueUnit { key } => (format!("unique-unit:{key}"), 4, None, 0),
-            UniqueInfrastructure { key } => (format!("unique-infrastructure:{key}"), 4, None, 0),
+            UniqueInfrastructure { key } => return (MilestoneKey::unique(key.clone()), 4, None, 0),
             ReligionFounded => ("religion-founded".into(), 2, None, 0),
             ReligionCompleted => ("religion-completed".into(), 3, None, 0),
             PantheonFounded => ("pantheon".into(), 1, None, 0),
@@ -648,7 +649,13 @@ impl HistoricMoment {
                 None,
                 0,
             ),
-        }
+        };
+        (
+            MilestoneKey::other(key),
+            points,
+            dedication,
+            dedication_points,
+        )
     }
 }
 pub(crate) const FIRST_RAILROAD_KEY: &str = "first-railroad";
@@ -670,7 +677,7 @@ pub(crate) fn rock_band_concert_moment(game: &mut Game, actor: PlayerId) {
                 .historic_moments
                 .entry(concert.owner)
                 .or_default()
-                .insert(key.into());
+                .insert(MilestoneKey::other(key.into()));
         }
     }
     historic_moment(game, actor, HistoricMoment::FirstRockBandConcert);
@@ -742,7 +749,9 @@ fn record_historic_moment(
     }
     let (key, mut points, dedication, dedication_points) = moment.definition();
     if matches!(moment, HistoricMoment::CityStateFirstSuzerain { .. })
-        && (!game.systems.environment.world_firsts.insert(key.clone())
+        && (!key
+            .other_key()
+            .is_some_and(|key| game.systems.environment.world_firsts.insert(key.to_owned()))
             || game.world.era > Era::Classical)
     {
         return;
@@ -789,7 +798,9 @@ fn record_historic_moment(
         points = 4;
     }
     if let Some(first) = first_score
-        && game.systems.environment.world_firsts.insert(key.clone())
+        && key
+            .other_key()
+            .is_some_and(|key| game.systems.environment.world_firsts.insert(key.to_owned()))
     {
         points = first;
     }
@@ -852,7 +863,7 @@ fn record_historic_moment(
         points += 1;
     }
     if points > 0 {
-        award_era_score(game, actor, points, &key);
+        award_era_score(game, actor, points, &key.to_string());
         game.systems.environment.events.push(Event::HistoricMoment {
             player: actor,
             moment,
@@ -918,17 +929,29 @@ fn fully_developed_district<'a>(
     rules: &'a Ruleset,
     game: &Game,
     city: CityId,
-    building: &str,
+    building: BuildingKind,
 ) -> Option<DistrictKind> {
-    use crate::civilization::{ContentKind, infrastructure, is_kind};
+    use crate::civilization::{infrastructure, is_building};
 
     let building_district = &rules.buildings.get(building)?.district;
     let family = infrastructure::district_root(rules, *building_district).ok()?;
-    let tiers: &[&[&str]] = match family {
-        DistrictKind::Aerodrome => &[&["hangar"], &["airport"]],
-        DistrictKind::Encampment => &[&["barracks", "stable"], &["armory"], &["military_academy"]],
-        DistrictKind::EntertainmentComplex => &[&["arena"], &["zoo"], &["stadium"]],
-        DistrictKind::WaterPark => &[&["ferris_wheel"], &["aquarium"], &["aquatic_center"]],
+    let tiers: &[&[BuildingKind]] = match family {
+        DistrictKind::Aerodrome => &[&[BuildingKind::Hangar], &[BuildingKind::Airport]],
+        DistrictKind::Encampment => &[
+            &[BuildingKind::Barracks, BuildingKind::Stable],
+            &[BuildingKind::Armory],
+            &[BuildingKind::MilitaryAcademy],
+        ],
+        DistrictKind::EntertainmentComplex => &[
+            &[BuildingKind::Arena],
+            &[BuildingKind::Zoo],
+            &[BuildingKind::Stadium],
+        ],
+        DistrictKind::WaterPark => &[
+            &[BuildingKind::FerrisWheel],
+            &[BuildingKind::Aquarium],
+            &[BuildingKind::AquaticCenter],
+        ],
         _ => return None,
     };
     let district = game
@@ -947,10 +970,10 @@ fn fully_developed_district<'a>(
     tiers
         .iter()
         .all(|tier| {
-            district.buildings.installed().any(|actual| {
-                tier.iter()
-                    .any(|base| is_kind(rules, ContentKind::Building, actual, base))
-            })
+            district
+                .buildings
+                .installed()
+                .any(|actual| tier.iter().any(|base| is_building(rules, actual, *base)))
         })
         .then_some(family)
 }
@@ -977,11 +1000,13 @@ pub(crate) fn improvement_created_moments(
     {
         historic_moment(game, actor, HistoricMoment::ImprovedAfterDisaster { plot });
     }
-    if rules.unique_content.contains_key(kind) {
+    if rules.unique_content.items.contains_key(kind) {
         historic_moment(
             game,
             actor,
-            HistoricMoment::UniqueInfrastructure { key: kind.into() },
+            HistoricMoment::UniqueInfrastructure {
+                key: InfrastructureKind::Improvement(kind.into()),
+            },
         );
     }
     if kind == "seaside_resort" {
@@ -1024,7 +1049,7 @@ pub fn on_event(rules: &Ruleset, game: &mut Game, event: &crate::engine::GameEve
         } => match item {
             Production::Repair(_) => (),
             Production::Unit(key) => {
-                if rules.unique_content.contains_key(key.as_str()) {
+                if rules.unique_content.items.contains_key(key.as_str()) {
                     moments.push((
                         *actor,
                         HistoricMoment::UniqueUnit {
@@ -1077,15 +1102,15 @@ pub fn on_event(rules: &Ruleset, game: &mut Game, event: &crate::engine::GameEve
                 moments.push((*actor, HistoricMoment::Wonder { key: *kind, era }));
             }
             Production::Building(key) => {
-                if rules.unique_content.contains_key(key.as_str()) {
+                if rules.unique_content.buildings.contains_key(*key) {
                     moments.push((
                         *actor,
                         HistoricMoment::UniqueInfrastructure {
-                            key: key.as_str().to_owned(),
+                            key: InfrastructureKind::Building(*key),
                         },
                     ));
                 }
-                if let Some(kind) = fully_developed_district(rules, game, *city, key) {
+                if let Some(kind) = fully_developed_district(rules, game, *city, *key) {
                     moments.push((
                         *actor,
                         HistoricMoment::DistrictFullyDeveloped { city: *city, kind },
@@ -1100,7 +1125,7 @@ pub fn on_event(rules: &Ruleset, game: &mut Game, event: &crate::engine::GameEve
                     moments.push((
                         *actor,
                         HistoricMoment::UniqueInfrastructure {
-                            key: kind.to_string(),
+                            key: InfrastructureKind::District(*kind),
                         },
                     ));
                 } else if *kind == DistrictKind::Neighborhood {
@@ -1276,7 +1301,7 @@ pub fn on_event(rules: &Ruleset, game: &mut Game, event: &crate::engine::GameEve
                         game,
                         *actor,
                         Dedication::Monumentality,
-                        format!("dedication-district:{}", id.0),
+                        MilestoneKey::other(format!("dedication-district:{}", id.0)),
                         1,
                     );
                 }
@@ -1285,48 +1310,48 @@ pub fn on_event(rules: &Ruleset, game: &mut Game, event: &crate::engine::GameEve
                 let id = game
                     .districts
                     .iter()
-                    .find(|(_, d)| d.city == *city && d.buildings.is_installed(key))
+                    .find(|(_, d)| d.city == *city && d.buildings.is_installed(*key))
                     .map(|(id, _)| id);
                 if let Some(id) = id {
-                    if key.as_str() == super::reactors::NUCLEAR_PLANT {
+                    if *key == super::reactors::NUCLEAR_PLANT {
                         game.systems.environment.reactor_age.entry(id).or_default();
                     }
                     if rules
                         .buildings
-                        .get(key.as_str())
+                        .get(*key)
                         .is_some_and(|b| b.yields.science > 0)
                     {
                         dedication_score(
                             game,
                             *actor,
                             Dedication::FreeInquiry,
-                            format!("science-building:{}:{key}", id.0),
+                            MilestoneKey::building(BuildingMilestone::Science, id, *key),
                             1,
                         );
                     }
                     if matches!(
-                        key.as_str(),
-                        "amphitheater"
-                            | "art_museum"
-                            | "archaeological_museum"
-                            | "broadcast_center"
-                            | "film_studio"
-                            | "palace"
+                        *key,
+                        BuildingKind::Amphitheater
+                            | BuildingKind::ArtMuseum
+                            | BuildingKind::ArchaeologicalMuseum
+                            | BuildingKind::BroadcastCenter
+                            | BuildingKind::FilmStudio
+                            | BuildingKind::Palace
                     ) {
                         dedication_score(
                             game,
                             *actor,
                             Dedication::PenBrushVoice,
-                            format!("greatwork-building:{}:{key}", id.0),
+                            MilestoneKey::building(BuildingMilestone::GreatWork, id, *key),
                             1,
                         );
                     }
-                    if building_era(rules, key) >= Era::Industrial {
+                    if building_era(rules, *key) >= Era::Industrial {
                         dedication_score(
                             game,
                             *actor,
                             Dedication::HeartbeatOfSteam,
-                            format!("industrial-building:{}:{key}", id.0),
+                            MilestoneKey::building(BuildingMilestone::Industrial, id, *key),
                             2,
                         );
                     }
@@ -1339,7 +1364,7 @@ pub fn on_event(rules: &Ruleset, game: &mut Game, event: &crate::engine::GameEve
                             game,
                             *actor,
                             Dedication::SkyAndStars,
-                            format!("aerodrome-building:{}:{key}", id.0),
+                            MilestoneKey::building(BuildingMilestone::Aerodrome, id, *key),
                             1,
                         );
                     }
@@ -1411,11 +1436,11 @@ pub fn resource_extraction_bonus(game: &Game, actor: PlayerId, resource: &str) -
     }
 }
 
-pub fn dedication_score(
+fn dedication_score(
     game: &mut Game,
     actor: PlayerId,
     dedication: Dedication,
-    key: String,
+    key: MilestoneKey,
     points: i32,
 ) {
     let georgia = game
@@ -1429,7 +1454,7 @@ pub fn dedication_score(
         && e.dedications.contains(&dedication)
         && e.milestones.insert(key.clone())
     {
-        award_era_score(game, actor, points, &key);
+        award_era_score(game, actor, points, &key.to_string());
     }
 }
 pub fn research_boosted(game: &mut Game, actor: PlayerId, key: &str, civic: bool) {
@@ -1438,10 +1463,16 @@ pub fn research_boosted(game: &mut Game, actor: PlayerId, key: &str, civic: bool
     } else {
         (Dedication::FreeInquiry, "eureka")
     };
-    dedication_score(game, actor, dedication, format!("{prefix}:{key}"), 1);
+    dedication_score(
+        game,
+        actor,
+        dedication,
+        MilestoneKey::other(format!("{prefix}:{key}")),
+        1,
+    );
 }
 
-pub(super) fn building_era(rules: &Ruleset, key: &str) -> Era {
+pub(super) fn building_era(rules: &Ruleset, key: BuildingKind) -> Era {
     let Some(d) = rules.buildings.get(key) else {
         return Era::Ancient;
     };

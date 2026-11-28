@@ -1,8 +1,8 @@
+use super::stock_kinds::KindMap;
 use super::{
     BuildingDef, DecisionRules, DistrictDef, ProjectDef, Requirements, Ruleset, UnitDef, WonderDef,
-    compiled_buildings::BuildingTypeId, compiled_projects::ProjectId,
-    compiled_resources::CompiledResources, compiled_units::UnitTypeId,
-    compiled_wonders::WonderType,
+    compiled_projects::ProjectId, compiled_resources::CompiledResources,
+    compiled_units::UnitTypeId, compiled_wonders::WonderType,
 };
 use crate::{
     civilization::infrastructure::CompiledBuildingAdmission,
@@ -190,7 +190,7 @@ pub(super) struct CompiledConstruction<'r> {
     resources: CompiledResources<'r>,
     feature_removal:
         [(Feature, ResearchRequirement<'static, TechnologyId>); feature_removal::DEFINITIONS.len()],
-    buildings: Vec<(&'r BuildingDef, Prerequisites<'r>)>,
+    buildings: KindMap<BuildingKind, (&'r BuildingDef, Prerequisites<'r>)>,
     category_luxuries: [bool; ConstructionCategory::ALL.len()],
     research_eligibility: RwLock<BTreeMap<PlayerId, Arc<ResearchEligibility>>>,
 }
@@ -212,15 +212,15 @@ impl<'r> CompiledConstruction<'r> {
                 )
             }),
             research,
-            buildings: Vec::new(),
+            buildings: KindMap::new(),
             category_luxuries: ConstructionCategory::ALL
                 .map(|category| category.needs_luxuries(rules)),
             research_eligibility: RwLock::new(BTreeMap::new()),
         };
         let buildings = rules
             .buildings
-            .values()
-            .map(|def| (def, compiled.compile(&def.requirements)))
+            .iter()
+            .map(|(kind, def)| (kind, (def, compiled.compile(&def.requirements))))
             .collect();
         compiled.buildings = buildings;
         compiled
@@ -313,7 +313,7 @@ struct ResearchEligibility {
     technologies: ResearchMembership<TechnologyId>,
     civics: ResearchMembership<CivicId>,
     units: OnceLock<Vec<UnitTypeId>>,
-    buildings: OnceLock<Vec<BuildingTypeId>>,
+    buildings: OnceLock<Vec<BuildingKind>>,
 }
 
 impl ResearchEligibility {
@@ -338,7 +338,7 @@ pub(crate) struct ConstructionCatalog<'a, 'r> {
     actor: Option<PlayerId>,
     research_eligibility: OnceCell<Arc<ResearchEligibility>>,
     eligible_units: OnceCell<Vec<UnitTypeId>>,
-    eligible_buildings: OnceCell<Vec<BuildingTypeId>>,
+    eligible_buildings: OnceCell<Vec<BuildingKind>>,
     eligible_projects: OnceCell<Vec<ProjectId>>,
 }
 
@@ -472,28 +472,22 @@ impl<'a, 'r> ConstructionCatalog<'a, 'r> {
                     construction
                         .buildings
                         .iter()
-                        .enumerate()
                         .filter(|(_, (_, prerequisites))| prerequisites.research.met(&research))
-                        .map(|(index, _)| BuildingTypeId::from_index(index))
+                        .map(|(kind, _)| kind)
                         .collect()
                 });
                 unlocks
                     .iter()
                     .copied()
                     .filter(|id| {
-                        let (_, prerequisites) = &construction.buildings[id.index()];
+                        let (_, prerequisites) = &construction.buildings[*id];
                         construction
                             .meets_resource_requirement(player, prerequisites.resource.as_ref())
                     })
                     .collect()
             })
             .iter()
-            .map(|&id| {
-                (
-                    self.rules.building_names.kind(id),
-                    construction.buildings[id.index()].0,
-                )
-            })
+            .map(|&kind| (kind, construction.buildings[kind].0))
     }
 
     fn installed_requirements<'b>(
@@ -506,37 +500,28 @@ impl<'a, 'r> ConstructionCatalog<'a, 'r> {
         })
     }
 
-    pub(crate) fn building_definition(&self, kind: &BuildingKind) -> Option<&'r BuildingDef> {
+    pub(crate) fn building_definition(&self, kind: BuildingKind) -> Option<&'r BuildingDef> {
         self.building_entry(kind).map(|(def, _)| def)
     }
 
     pub(crate) fn building_entry(
         &self,
-        kind: &BuildingKind,
+        kind: BuildingKind,
     ) -> Option<(&'r BuildingDef, AcquisitionPrerequisites<'_, 'r>)> {
-        let id = kind.id_for(&self.rules.building_names)?;
-        self.building_entry_by_id(id)
-    }
-
-    fn building_entry_by_id(
-        &self,
-        id: BuildingTypeId,
-    ) -> Option<(&'r BuildingDef, AcquisitionPrerequisites<'_, 'r>)> {
-        let (def, requirements) = self.rules.construction.buildings.get(id.index())?;
+        let (def, requirements) = self.rules.construction.buildings.get(kind)?;
         Some((*def, self.installed_requirements(requirements)))
     }
 
     pub(crate) fn building_admission_entry(
         &self,
-        kind: &BuildingKind,
+        kind: BuildingKind,
     ) -> Option<(
         &'r BuildingDef,
         AcquisitionPrerequisites<'_, 'r>,
         CompiledBuildingAdmission<'a>,
     )> {
-        let id = kind.id_for(&self.rules.building_names)?;
-        let (def, requirements) = self.building_entry_by_id(id)?;
-        Some((def, requirements, self.infrastructure().building(id)))
+        let (def, requirements) = self.building_entry(kind)?;
+        Some((def, requirements, self.infrastructure().building(kind)))
     }
 
     pub(crate) fn district_definition(&self, kind: &DistrictKind) -> Option<&'r DistrictDef> {
@@ -679,7 +664,6 @@ mod tests {
             UnitTypeNames::new(&rules),
             domains,
             Arc::clone(&resources),
-            crate::rules::compiled_buildings::BuildingNames::new(&rules),
             crate::rules::compiled_projects::ProjectNames::new(&rules),
             &Default::default(),
         );

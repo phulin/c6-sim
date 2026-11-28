@@ -1,4 +1,5 @@
 //! Rock Band venue eligibility and concert settlement.
+use crate::model::BuildingKind;
 use crate::model::DistrictKind;
 mod decisions;
 use crate::{culture, ids::*, model::*, rules::*};
@@ -187,20 +188,19 @@ fn stock_concert_terrain(plot: &Plot, natural_wonder_passable: impl FnOnce() -> 
         && natural_wonder_passable()
 }
 
-const STOCK_VENUE_BUILDINGS: [(&str, i32); 13] = [
-    ("amphitheater", 250),
-    ("marae", 250),
-    ("arena", 250),
-    ("tlachtli", 250),
-    ("ferris_wheel", 250),
-    ("shipyard", 500),
-    ("university", 500),
-    ("madrasa", 500),
-    ("navigation_school", 500),
-    ("stadium", 750),
-    ("broadcast_center", 750),
-    ("film_studio", 750),
-    ("aquatics_center", 750),
+const STOCK_VENUE_BUILDINGS: [(BuildingKind, i32); 12] = [
+    (BuildingKind::Amphitheater, 250),
+    (BuildingKind::Marae, 250),
+    (BuildingKind::Arena, 250),
+    (BuildingKind::Tlachtli, 250),
+    (BuildingKind::FerrisWheel, 250),
+    (BuildingKind::Shipyard, 500),
+    (BuildingKind::University, 500),
+    (BuildingKind::Madrasa, 500),
+    (BuildingKind::NavigationSchool, 500),
+    (BuildingKind::Stadium, 750),
+    (BuildingKind::BroadcastCenter, 750),
+    (BuildingKind::FilmStudio, 750),
 ];
 
 fn stock_district_venue_bonus(kind: DistrictKind, band: &Band) -> (i32, u8) {

@@ -1,5 +1,6 @@
 //! Independent approximate public-reference government profile; no native parity claim.
 use c6_sim::model::DistrictKind;
+use c6_sim::model::BuildingKind;
 #[path = "support/policy_configuration.rs"]
 mod configuration_fixture;
 #[path = "support/vegetation.rs"]
@@ -423,7 +424,7 @@ fn democracy_gold_purchase_advertisement_affordability_and_debit_and_theocracy_s
         .get_mut(chapel)
         .unwrap()
         .buildings
-        .install("grand_masters_chapel".into());
+        .install(BuildingKind::GrandMastersChapel);
     assert!(query::faith_purchase_allowed(
         &s.rules,
         &s.game,
@@ -473,7 +474,7 @@ fn grand_masters_chapel_quotes_follow_pillage_across_cities() {
         .get_mut(chapel)
         .unwrap()
         .buildings
-        .install("grand_masters_chapel".into());
+        .install(BuildingKind::GrandMastersChapel);
     let item = Production::Unit("warrior".into());
     let base = s.rules.units["warrior"].cost * 2;
     s.game.players.get_mut(actor).unwrap().faith = base.into();
@@ -484,7 +485,7 @@ fn grand_masters_chapel_quotes_follow_pillage_across_cities() {
             .get_mut(chapel)
             .unwrap()
             .buildings
-            .set_pillaged("grand_masters_chapel", pillaged);
+            .set_pillaged(BuildingKind::GrandMastersChapel, pillaged);
         let view = s.player_view().unwrap();
         for (city, cost) in [(capital, base), (other, 6_000)] {
             let faith = view.assess_construction(
@@ -611,7 +612,7 @@ fn round_favor_uses_legacy_and_anarchy_through_snapshot_restore() {
         .get_mut(walls)
         .unwrap()
         .buildings
-        .install("renaissance_walls".into());
+        .install(BuildingKind::RenaissanceWalls);
     adopt(&mut s, "monarchy");
     let initial = s.game.players.get(PlayerId(0)).unwrap().diplomatic_favor;
     end(&mut s);
@@ -862,7 +863,7 @@ fn theocracy_special_faith_purchases_debit_advertised_prices_and_preserve_reject
         .get_mut(holy)
         .unwrap()
         .buildings
-        .install("shrine".into());
+        .install(BuildingKind::Shrine);
     let item = Production::Unit("missionary".into());
     let cost = query::purchase_cost(&s.rules, &s.game, PlayerId(0), c, &item, true).unwrap();
     assert_eq!(cost, 12_500);

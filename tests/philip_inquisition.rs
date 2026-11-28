@@ -1,4 +1,5 @@
 //! Public-rules regressions for the approximate GS El Escorial profile.
+use c6_sim::model::BuildingKind;
 use c6_sim::model::DistrictKind;
 use c6_sim::{
     MovementPoints,
@@ -71,7 +72,7 @@ fn fixture() -> (Ruleset, Game, [CityId; 2], [ReligionId; 3]) {
             city,
             kind: DistrictKind::HolySite,
             plot,
-            buildings: ["shrine".into(), "temple".into()].into(),
+            buildings: [BuildingKind::Shrine, BuildingKind::Temple].into(),
             ..Default::default()
         });
         g.cities.get_mut(city).unwrap().districts.push(site);

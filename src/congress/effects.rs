@@ -16,12 +16,11 @@ pub fn production_percent(rules: &Ruleset, game: &Game, p: &Production) -> i32 {
     let mut n = 0;
     if let Production::Building(k) = p {
         for e in active(game, Resolution::GlobalEnergyTreaty) {
-            if e.side == Side::A && matches!(&e.target, Target::Building(key) if key == k.as_str())
-            {
+            if e.side == Side::A && matches!(&e.target, Target::Building(key) if key == k) {
                 n += 100;
             }
         }
-        n += building_district_production_percent(rules, game, k.as_str());
+        n += building_district_production_percent(rules, game, *k);
     }
     if let Production::Project(k) = p {
         for e in active(game, Resolution::PublicWorks) {
@@ -35,7 +34,7 @@ pub fn production_percent(rules: &Ruleset, game: &Game, p: &Production) -> i32 {
 pub(crate) fn building_district_production_percent(
     rules: &Ruleset,
     game: &Game,
-    building: &str,
+    building: crate::model::BuildingKind,
 ) -> i32 {
     let Some(def) = rules.buildings.get(building) else {
         return 0;
@@ -58,20 +57,20 @@ fn building_bans(game: &Game) -> impl Iterator<Item = &Target> + Clone {
         .map(|e| &e.target)
 }
 
-fn blocks_building(rules: &Ruleset, kind: &str, target: &Target) -> bool {
+fn blocks_building(rules: &Ruleset, kind: crate::model::BuildingKind, target: &Target) -> bool {
     match target {
         Target::District(district) => rules
             .buildings
             .get(kind)
             .is_some_and(|def| def.district == *district),
-        Target::Building(building) => kind == building,
+        Target::Building(building) => kind == *building,
         _ => false,
     }
 }
 
 pub fn production_allowed(rules: &Ruleset, game: &Game, p: &Production) -> bool {
     !matches!(p, Production::Building(kind)
-        if building_bans(game).any(|target| blocks_building(rules, kind, target)))
+        if building_bans(game).any(|target| blocks_building(rules, *kind, target)))
 }
 
 pub fn purchase_percent(game: &Game, currency: &str) -> i32 {

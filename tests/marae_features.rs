@@ -1,4 +1,5 @@
 //! Public-documentation scenarios for the independent approximate simulator.
+use c6_sim::model::BuildingKind;
 use c6_sim::model::DistrictKind;
 use c6_sim::{
     civilization::traits,
@@ -60,7 +61,7 @@ fn fixture() -> (Ruleset, Game, CityId, DistrictId) {
         .get_mut(district)
         .unwrap()
         .buildings
-        .install("marae".into());
+        .install(BuildingKind::Marae);
     g.cities.get_mut(city).unwrap().districts.push(district);
     let center = g.districts.insert(District {
         city,
@@ -99,7 +100,7 @@ fn installed_definitions_and_damage_control_bonuses_without_rng() {
     g.board.get_mut(PlotId(66)).unwrap().feature = Some(Feature::Marsh);
     fly(&mut g, PlayerId(0));
     let rng = serde_json::to_value(&g).unwrap()["rng"].clone();
-    let mut custom = r.buildings["marae"].clone();
+    let mut custom = r.buildings[BuildingKind::Marae].clone();
     custom.effects = vec![
         BuildingEffect::PassableFeatureYields(Yields {
             culture: 333,
@@ -108,8 +109,12 @@ fn installed_definitions_and_damage_control_bonuses_without_rng() {
         }),
         BuildingEffect::FeatureTourismAfterFlight(777),
     ];
-    r.buildings.insert("custom_marae".into(), custom);
-    r.buildings.get_mut("marae").unwrap().effects.clear();
+    r.buildings.insert(BuildingKind::Granary, custom);
+    r.buildings
+        .get_mut(BuildingKind::Marae)
+        .unwrap()
+        .effects
+        .clear();
     assert_eq!(
         traits::contextual_plot_yields(&r, &g, PlotId(66)).culture,
         0
@@ -119,7 +124,7 @@ fn installed_definitions_and_damage_control_bonuses_without_rng() {
         .get_mut(district)
         .unwrap()
         .buildings
-        .install("custom_marae".into());
+        .install(BuildingKind::Granary);
     assert_eq!(
         traits::contextual_plot_yields(&r, &g, PlotId(66)).culture,
         333
@@ -150,22 +155,24 @@ fn installed_definitions_and_damage_control_bonuses_without_rng() {
     assert_eq!(serde_json::to_value(&g).unwrap()["rng"], rng);
     let restored: Ruleset = serde_json::from_str(&serde_json::to_string(&r).unwrap()).unwrap();
     assert_eq!(
-        restored.buildings["custom_marae"].effects,
-        r.buildings["custom_marae"].effects
+        restored.buildings[BuildingKind::Granary].effects,
+        r.buildings[BuildingKind::Granary].effects
     );
 }
 
 #[test]
 fn captured_marae_normalizes_to_recipient_amphitheater() {
     let (r, mut g, city, _) = fixture();
-    assert_eq!(r.buildings["marae"].maintenance, 0);
-    assert_eq!(r.buildings["marae"].yields, Yields::ZERO);
-    assert!(r.buildings["marae"].great_people_points.is_empty());
+    assert_eq!(r.buildings[BuildingKind::Marae].maintenance, 0);
+    assert_eq!(r.buildings[BuildingKind::Marae].yields, Yields::ZERO);
     assert!(
-        !culture::slots(&g, city)
-            .iter()
-            .any(|s| s.building == "marae" || s.building == "amphitheater")
+        r.buildings[BuildingKind::Marae]
+            .great_people_points
+            .is_empty()
     );
+    assert!(!culture::slots(&g, city).iter().any(|s| s.owner
+        == c6_sim::culture::SlotOwner::Building(BuildingKind::Marae)
+        || s.owner == c6_sim::culture::SlotOwner::Building(BuildingKind::Amphitheater)));
     own(&mut g, city, &[PlotId(66)]);
     g.board.get_mut(PlotId(66)).unwrap().feature = Some(Feature::Marsh);
     fly(&mut g, PlayerId(0));

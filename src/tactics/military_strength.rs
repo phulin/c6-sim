@@ -208,7 +208,7 @@ mod tests {
             SECOND,
             Command::SetProduction {
                 city,
-                production: Production::Building("monument".into()),
+                production: Production::Building(crate::model::BuildingKind::Monument),
             },
         )
         .unwrap();

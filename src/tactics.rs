@@ -69,7 +69,7 @@ pub enum PillageTarget {
     Improvement,
     Route,
     District,
-    Building(String),
+    Building(crate::model::BuildingKind),
     /// Stable culture roster index for a standalone Great Person.
     GreatPerson(u32),
 }
@@ -573,9 +573,9 @@ fn set_infrastructure_damage(
                     .get_mut(district)
                     .unwrap()
                     .buildings
-                    .set_pillaged(k, false);
+                    .set_pillaged(*k, false);
             } else {
-                pillage_building(rules, game, district, k);
+                pillage_building(rules, game, district, *k);
             }
         }
     }
@@ -1572,7 +1572,11 @@ pub fn on_unit_created(rules: &Ruleset, game: &mut Game, id: UnitId) {
 }
 
 /// Whether a direct pillage that reaches this district selects the building.
-pub fn can_pillage_building(rules: &Ruleset, district: &District, building: &str) -> bool {
+pub fn can_pillage_building(
+    rules: &Ruleset,
+    district: &District,
+    building: crate::model::BuildingKind,
+) -> bool {
     matches!(
         pillage::direct_district_target(rules, district),
         Some(PillageTarget::Building(selected)) if selected == building
@@ -1903,6 +1907,7 @@ pub(crate) fn hostile_entry_allowed_for(
 fn targets_guarded_support(rules: &Ruleset, u: &Unit) -> bool {
     rules
         .unique_content
+        .items
         .get(u.kind.as_str())
         .and_then(|d| d.replaces.as_deref())
         .unwrap_or(&u.kind)

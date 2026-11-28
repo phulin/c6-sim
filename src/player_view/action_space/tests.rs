@@ -38,7 +38,7 @@ fn core_families_preserve_opening_and_construction_order() {
         },
     );
     rules.buildings.insert(
-        "authored_building".into(),
+        crate::model::BuildingKind::Granary,
         BuildingDef {
             district: DistrictKind::CityCenter,
             cost: 25,
@@ -90,7 +90,7 @@ fn core_families_preserve_opening_and_construction_order() {
             Obligation::Production(city)
         ]
     );
-    let item = Production::Building("authored_building".into());
+    let item = Production::Building(crate::model::BuildingKind::Granary);
     let select = Command::SetProduction {
         city,
         production: item.clone(),

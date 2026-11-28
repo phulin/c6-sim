@@ -1,6 +1,7 @@
+use c6_sim::model::BuildingKind;
 use c6_sim::model::{DistrictKind, WonderKind};
 use c6_sim::{
-    civilization::ContentKind,
+    culture::{Person, PersonLocation},
     diplomacy::{self as d, CityStateCategory as Category, CityStateIdentity},
     ids::*,
     model::*,
@@ -47,7 +48,7 @@ fn fixture(category: Category) -> (Ruleset, Game, CityId, PlayerId) {
     (rules, game, city, cs)
 }
 
-fn building(rules: &Ruleset, game: &mut Game, city: CityId, key: &str) -> DistrictId {
+fn building(rules: &Ruleset, game: &mut Game, city: CityId, key: BuildingKind) -> DistrictId {
     let kind = rules
         .buildings
         .get(key)
@@ -109,30 +110,30 @@ fn envoy_delta(rules: &Ruleset, game: &mut Game, city: CityId, cs: PlayerId) -> 
 #[test]
 fn every_stock_replacement_inherits_its_envoy_building_tier_in_city_economy() {
     let cases = [
-        (Category::Scientific, "library", 100),
-        (Category::Scientific, "university", 200),
-        (Category::Scientific, "research_lab", 300),
-        (Category::Cultural, "amphitheater", 100),
-        (Category::Cultural, "art_museum", 200),
-        (Category::Cultural, "archaeological_museum", 200),
-        (Category::Cultural, "broadcast_center", 300),
-        (Category::Religious, "shrine", 100),
-        (Category::Religious, "temple", 200),
-        (Category::Militaristic, "barracks", 100),
-        (Category::Militaristic, "stable", 100),
-        (Category::Militaristic, "armory", 200),
-        (Category::Militaristic, "military_academy", 300),
-        (Category::Industrial, "workshop", 100),
-        (Category::Industrial, "factory", 200),
-        (Category::Industrial, "coal_power_plant", 300),
-        (Category::Industrial, "oil_power_plant", 300),
-        (Category::Industrial, "nuclear_power_plant", 300),
-        (Category::Trade, "market", 200),
-        (Category::Trade, "lighthouse", 200),
-        (Category::Trade, "bank", 400),
-        (Category::Trade, "shipyard", 400),
-        (Category::Trade, "stock_exchange", 600),
-        (Category::Trade, "seaport", 600),
+        (Category::Scientific, BuildingKind::Library, 100),
+        (Category::Scientific, BuildingKind::University, 200),
+        (Category::Scientific, BuildingKind::ResearchLab, 300),
+        (Category::Cultural, BuildingKind::Amphitheater, 100),
+        (Category::Cultural, BuildingKind::ArtMuseum, 200),
+        (Category::Cultural, BuildingKind::ArchaeologicalMuseum, 200),
+        (Category::Cultural, BuildingKind::BroadcastCenter, 300),
+        (Category::Religious, BuildingKind::Shrine, 100),
+        (Category::Religious, BuildingKind::Temple, 200),
+        (Category::Militaristic, BuildingKind::Barracks, 100),
+        (Category::Militaristic, BuildingKind::Stable, 100),
+        (Category::Militaristic, BuildingKind::Armory, 200),
+        (Category::Militaristic, BuildingKind::MilitaryAcademy, 300),
+        (Category::Industrial, BuildingKind::Workshop, 100),
+        (Category::Industrial, BuildingKind::Factory, 200),
+        (Category::Industrial, BuildingKind::CoalPowerPlant, 300),
+        (Category::Industrial, BuildingKind::OilPowerPlant, 300),
+        (Category::Industrial, BuildingKind::NuclearPowerPlant, 300),
+        (Category::Trade, BuildingKind::Market, 200),
+        (Category::Trade, BuildingKind::Lighthouse, 200),
+        (Category::Trade, BuildingKind::Bank, 400),
+        (Category::Trade, BuildingKind::Shipyard, 400),
+        (Category::Trade, BuildingKind::StockExchange, 600),
+        (Category::Trade, BuildingKind::Seaport, 600),
     ];
     let (rules, origin, city, cs) = fixture(Category::Scientific);
     let mut replacements = Vec::new();
@@ -144,15 +145,14 @@ fn every_stock_replacement_inherits_its_envoy_building_tier_in_city_economy() {
             .get_mut(&cs)
             .unwrap()
             .category = category;
-        let keys: Vec<_> = std::iter::once(base.to_string())
+        let keys: Vec<_> = std::iter::once(base)
             .chain(
                 rules
                     .unique_content
+                    .buildings
                     .iter()
-                    .filter(|(_, u)| {
-                        u.kind == ContentKind::Building && u.replaces.as_deref() == Some(base)
-                    })
-                    .map(|(key, _)| key.clone()),
+                    .filter(|(_, u)| u.replaces == Some(base))
+                    .map(|(key, _)| key),
             )
             .collect();
         for key in keys {
@@ -160,9 +160,9 @@ fn every_stock_replacement_inherits_its_envoy_building_tier_in_city_economy() {
                 replacements.push(key.clone());
             }
             game.cities.get_mut(city).unwrap().districts.clear();
-            building(&rules, &mut game, city, &key);
+            building(&rules, &mut game, city, key);
             game.cities.get_mut(city).unwrap().production = match category {
-                Category::Industrial => Some(Production::Building("monument".into())),
+                Category::Industrial => Some(Production::Building(BuildingKind::Monument)),
                 Category::Militaristic => Some(Production::Unit("warrior".into())),
                 _ => None,
             };
@@ -183,15 +183,15 @@ fn every_stock_replacement_inherits_its_envoy_building_tier_in_city_economy() {
         }
     }
     for key in [
-        "navigation_school",
-        "film_studio",
-        "marae",
-        "ordu",
-        "grand_bazaar",
-        "sukiennice",
+        BuildingKind::NavigationSchool,
+        BuildingKind::FilmStudio,
+        BuildingKind::Marae,
+        BuildingKind::Ordu,
+        BuildingKind::GrandBazaar,
+        BuildingKind::Sukiennice,
     ] {
         assert!(
-            replacements.iter().any(|k| k == key),
+            replacements.iter().any(|k| *k == key),
             "missing coverage {key}"
         );
     }
@@ -201,14 +201,14 @@ fn every_stock_replacement_inherits_its_envoy_building_tier_in_city_economy() {
 fn trade_buildings_count_individually_at_all_thresholds() {
     let (rules, mut game, city, cs) = fixture(Category::Trade);
     for key in [
-        "market",
-        "lighthouse",
-        "bank",
-        "shipyard",
-        "stock_exchange",
-        "seaport",
-        "consulate",
-        "chancery",
+        BuildingKind::Market,
+        BuildingKind::Lighthouse,
+        BuildingKind::Bank,
+        BuildingKind::Shipyard,
+        BuildingKind::StockExchange,
+        BuildingKind::Seaport,
+        BuildingKind::Consulate,
+        BuildingKind::Chancery,
     ] {
         building(&rules, &mut game, city, key);
     }
@@ -231,33 +231,33 @@ fn trade_buildings_count_individually_at_all_thresholds() {
 fn worship_scope_and_production_categories_remain_restricted() {
     let (rules, mut game, city, cs) = fixture(Category::Religious);
     for key in [
-        "cathedral",
-        "gurdwara",
-        "meeting_house",
-        "mosque",
-        "pagoda",
-        "stupa",
-        "synagogue",
-        "wat",
-        "dar_e_mehr",
+        BuildingKind::Cathedral,
+        BuildingKind::Gurdwara,
+        BuildingKind::MeetingHouse,
+        BuildingKind::Mosque,
+        BuildingKind::Pagoda,
+        BuildingKind::Stupa,
+        BuildingKind::Synagogue,
+        BuildingKind::Wat,
+        BuildingKind::DarEMehr,
     ] {
         game.cities.get_mut(city).unwrap().districts.clear();
         building(&rules, &mut game, city, key);
         assert_eq!(envoy_delta(&rules, &mut game, city, cs).faith, 300, "{key}");
     }
     game.cities.get_mut(city).unwrap().districts.clear();
-    building(&rules, &mut game, city, "religious_school");
+    building(&rules, &mut game, city, BuildingKind::Granary);
     assert_eq!(d::envoy_city_yield_amount(&rules, &game, city, cs), 0);
     for (category, key, eligible, ineligible) in [
         (
             Category::Militaristic,
-            "ordu",
+            BuildingKind::Ordu,
             Production::Unit("warrior".into()),
-            Production::Building("monument".into()),
+            Production::Building(BuildingKind::Monument),
         ),
         (
             Category::Industrial,
-            "electronics_factory",
+            BuildingKind::ElectronicsFactory,
             Production::Wonder {
                 kind: WonderKind::Pyramids,
                 plot: PlotId(3),

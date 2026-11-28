@@ -1,5 +1,6 @@
 //! Specialist capacity and output at the district plot.
 use crate::civilization::infrastructure::same_district_family;
+use crate::model::BuildingKind;
 use crate::model::DistrictKind;
 use crate::{model::District, rules::Ruleset, yields::Yields};
 
@@ -36,7 +37,7 @@ pub(super) fn workforce_capacity_bound(rules: &Ruleset, district: &District) -> 
         .buildings
         .iter()
         .filter(|(key, building)| {
-            district.buildings.is_installed(key)
+            district.buildings.is_installed(*key)
                 || (building.specialist_slots > 0
                     && same_district_family(rules, building.district, district.kind))
         })
@@ -89,30 +90,30 @@ pub(crate) fn install(rules: &mut Ruleset) {
             .specialist_yields = Some(baseline);
     }
     for key in [
-        "library",
-        "university",
-        "research_lab",
-        "shrine",
-        "temple",
-        "barracks",
-        "stable",
-        "armory",
-        "military_academy",
-        "market",
-        "bank",
-        "stock_exchange",
-        "lighthouse",
-        "shipyard",
-        "seaport",
-        "workshop",
-        "factory",
-        "coal_power_plant",
-        "oil_power_plant",
-        "nuclear_power_plant",
-        "amphitheater",
-        "art_museum",
-        "archaeological_museum",
-        "broadcast_center",
+        BuildingKind::Library,
+        BuildingKind::University,
+        BuildingKind::ResearchLab,
+        BuildingKind::Shrine,
+        BuildingKind::Temple,
+        BuildingKind::Barracks,
+        BuildingKind::Stable,
+        BuildingKind::Armory,
+        BuildingKind::MilitaryAcademy,
+        BuildingKind::Market,
+        BuildingKind::Bank,
+        BuildingKind::StockExchange,
+        BuildingKind::Lighthouse,
+        BuildingKind::Shipyard,
+        BuildingKind::Seaport,
+        BuildingKind::Workshop,
+        BuildingKind::Factory,
+        BuildingKind::CoalPowerPlant,
+        BuildingKind::OilPowerPlant,
+        BuildingKind::NuclearPowerPlant,
+        BuildingKind::Amphitheater,
+        BuildingKind::ArtMuseum,
+        BuildingKind::ArchaeologicalMuseum,
+        BuildingKind::BroadcastCenter,
     ] {
         rules
             .buildings
@@ -121,14 +122,14 @@ pub(crate) fn install(rules: &mut Ruleset) {
             .specialist_slots = 1;
     }
     for (key, bonus) in [
-        ("research_lab", y(0, 0, 0, 100, 0, 0)),
-        ("stock_exchange", y(0, 0, 200, 0, 0, 0)),
-        ("military_academy", y(0, 100, 0, 0, 0, 0)),
-        ("seaport", y(100, 0, 0, 0, 0, 0)),
-        ("broadcast_center", y(0, 0, 0, 0, 100, 0)),
-        ("coal_power_plant", y(0, 100, 0, 0, 0, 0)),
-        ("oil_power_plant", y(0, 100, 0, 0, 0, 0)),
-        ("nuclear_power_plant", y(0, 100, 0, 0, 0, 0)),
+        (BuildingKind::ResearchLab, y(0, 0, 0, 100, 0, 0)),
+        (BuildingKind::StockExchange, y(0, 0, 200, 0, 0, 0)),
+        (BuildingKind::MilitaryAcademy, y(0, 100, 0, 0, 0, 0)),
+        (BuildingKind::Seaport, y(100, 0, 0, 0, 0, 0)),
+        (BuildingKind::BroadcastCenter, y(0, 0, 0, 0, 100, 0)),
+        (BuildingKind::CoalPowerPlant, y(0, 100, 0, 0, 0, 0)),
+        (BuildingKind::OilPowerPlant, y(0, 100, 0, 0, 0, 0)),
+        (BuildingKind::NuclearPowerPlant, y(0, 100, 0, 0, 0, 0)),
     ] {
         rules
             .buildings
@@ -137,15 +138,15 @@ pub(crate) fn install(rules: &mut Ruleset) {
             .specialist_yield_bonus = bonus;
     }
     for key in [
-        "gurdwara",
-        "meeting_house",
-        "mosque",
-        "pagoda",
-        "synagogue",
-        "wat",
-        "stupa",
-        "cathedral",
-        "dar_e_mehr",
+        BuildingKind::Gurdwara,
+        BuildingKind::MeetingHouse,
+        BuildingKind::Mosque,
+        BuildingKind::Pagoda,
+        BuildingKind::Synagogue,
+        BuildingKind::Wat,
+        BuildingKind::Stupa,
+        BuildingKind::Cathedral,
+        BuildingKind::DarEMehr,
     ] {
         let building = rules
             .buildings
@@ -158,13 +159,9 @@ pub(crate) fn install(rules: &mut Ruleset) {
     // never a runtime fallback or an additive second application of a bonus.
     let replacements: Vec<_> = rules
         .unique_content
+        .buildings
         .iter()
-        .filter_map(|(key, unique)| {
-            unique
-                .replaces
-                .as_ref()
-                .map(|base| (key.clone(), base.clone()))
-        })
+        .filter_map(|(key, unique)| unique.replaces.map(|base| (key, base)))
         .collect();
     let districts: Vec<_> = rules
         .unique_districts
@@ -181,9 +178,9 @@ pub(crate) fn install(rules: &mut Ruleset) {
     for (key, base) in replacements {
         if let Some((slots, bonus)) = rules
             .buildings
-            .get(&base)
+            .get(base)
             .map(|b| (b.specialist_slots, b.specialist_yield_bonus))
-            && let Some(building) = rules.buildings.get_mut(&key)
+            && let Some(building) = rules.buildings.get_mut(key)
         {
             building.specialist_slots = slots;
             building.specialist_yield_bonus = bonus;

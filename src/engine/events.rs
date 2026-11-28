@@ -1039,7 +1039,7 @@ mod publication_tests {
             city,
             edit: QueueEdit::Append { item },
         };
-        let monument = Production::Building("monument".into());
+        let monument = Production::Building(crate::model::BuildingKind::Monument);
         let warrior = Production::Unit("warrior".into());
         execute_with_full_oracle(
             &rules,

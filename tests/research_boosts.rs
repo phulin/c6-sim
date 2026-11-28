@@ -1,3 +1,4 @@
+use c6_sim::model::BuildingKind;
 use c6_sim::model::{DistrictKind, WonderKind};
 #[path = "support/city_state_opening.rs"]
 mod city_state_opening;
@@ -42,14 +43,14 @@ fn district(
     g: &mut Game,
     city: CityId,
     kind: DistrictKind,
-    buildings: &[&str],
+    buildings: &[BuildingKind],
     plot: PlotId,
 ) -> DistrictId {
     let id = g.districts.insert(District {
         city,
         kind: kind,
         plot,
-        buildings: buildings.iter().map(|s| (*s).into()).collect(),
+        buildings: buildings.iter().copied().collect(),
         ..District::default()
     });
     g.cities.get_mut(city).unwrap().districts.push(id);
@@ -89,16 +90,17 @@ fn captured_unique_replacements_count_in_completed_operating_districts() {
     let (r, mut g, a, city) = fixture();
     let unique = r
         .unique_content
+        .buildings
         .iter()
-        .find(|(_, u)| u.replaces.as_deref() == Some("university"))
-        .map(|(k, _)| k.clone())
+        .find(|(_, u)| u.replaces == Some(BuildingKind::University))
+        .map(|(kind, _)| kind)
         .expect("unique university");
-    district(&mut g, city, DistrictKind::Campus, &[&unique], PlotId(0));
+    district(&mut g, city, DistrictKind::Campus, &[unique], PlotId(0));
     let d = district(
         &mut g,
         city,
         DistrictKind::Campus,
-        &["university"],
+        &[BuildingKind::University],
         PlotId(1),
     );
     assert!(has(&r, &g, a, "printing", false));
@@ -107,13 +109,13 @@ fn captured_unique_replacements_count_in_completed_operating_districts() {
         .get_mut(d)
         .unwrap()
         .buildings
-        .set_pillaged("university", true);
+        .set_pillaged(BuildingKind::University, true);
     assert!(!has(&r, &g, a, "printing", false));
     g.districts
         .get_mut(d)
         .unwrap()
         .buildings
-        .set_pillaged("university", false);
+        .set_pillaged(BuildingKind::University, false);
     assert!(has(&r, &g, a, "printing", false));
 
     g.districts.get_mut(d).unwrap().pillaged = true;

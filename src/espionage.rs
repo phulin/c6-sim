@@ -399,7 +399,7 @@ pub fn capacity(game: &Game, actor: PlayerId) -> usize {
         + usize::from(game.districts.iter().any(|(_, d)| {
             crate::production::district_operational(d)
                 && game.cities.get(d.city).is_some_and(|c| c.owner == actor)
-                && d.building_operational("intelligence_agency")
+                && d.building_operational(crate::model::BuildingKind::IntelligenceAgency)
         }))
 }
 fn owned_spy_count(game: &Game, actor: PlayerId) -> usize {

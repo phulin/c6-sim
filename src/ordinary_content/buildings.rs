@@ -1,5 +1,6 @@
 //! Ordinary building abilities, separate from their base and powered yields.
 use super::*;
+use crate::model::BuildingKind;
 use crate::model::DistrictKind;
 use crate::modifier::{
     Condition, LandTraining, Operation, PlotBuildingEffect, RecipientCondition, RecipientKind,
@@ -52,41 +53,41 @@ pub enum BuildingEffect {
 }
 #[derive(Clone, Copy, Debug)]
 struct BuildingAbility {
-    pub key: &'static str,
+    pub key: BuildingKind,
     pub effects: &'static [BuildingEffect],
 }
 use BuildingEffect::*;
 const BUILDING_ABILITIES: &[BuildingAbility] = &[
     BuildingAbility {
-        key: "monument",
+        key: BuildingKind::Monument,
         effects: &[Loyalty(1)],
     },
     BuildingAbility {
-        key: "water_mill",
+        key: BuildingKind::WaterMill,
         effects: &[RiverRequired],
     },
     BuildingAbility {
-        key: "market",
+        key: BuildingKind::Market,
         effects: &[CityTradeCapacity(1)],
     },
     BuildingAbility {
-        key: "lighthouse",
+        key: BuildingKind::Lighthouse,
         effects: &[CoastalCityHousing(2), CityTradeCapacity(1)],
     },
     BuildingAbility {
-        key: "shipyard",
+        key: BuildingKind::Shipyard,
         effects: &[HarborAdjacencyProduction],
     },
     BuildingAbility {
-        key: "stave_church",
+        key: BuildingKind::StaveChurch,
         effects: &[CoastalResourceProduction(100)],
     },
     BuildingAbility {
-        key: "aquarium",
+        key: BuildingKind::Aquarium,
         effects: &[CoastalResourceReefScience(100)],
     },
     BuildingAbility {
-        key: "stadium",
+        key: BuildingKind::Stadium,
         effects: &[
             TourismPopulation {
                 population: 10,
@@ -99,38 +100,38 @@ const BUILDING_ABILITIES: &[BuildingAbility] = &[
         ],
     },
     BuildingAbility {
-        key: "aquatic_center",
+        key: BuildingKind::AquaticCenter,
         effects: &[CoastalWonderTourism(200)],
     },
     BuildingAbility {
-        key: "barracks",
+        key: BuildingKind::Barracks,
         effects: &[ResourceStockpileCapacity(10)],
     },
     BuildingAbility {
-        key: "stable",
+        key: BuildingKind::Stable,
         effects: &[ResourceStockpileCapacity(10)],
     },
     BuildingAbility {
-        key: "armory",
+        key: BuildingKind::Armory,
         effects: &[ResourceStockpileCapacity(10)],
     },
     BuildingAbility {
-        key: "military_academy",
+        key: BuildingKind::MilitaryAcademy,
         effects: &[ResourceStockpileCapacity(10)],
     },
     BuildingAbility {
-        key: "food_market",
+        key: BuildingKind::FoodMarket,
         effects: &[OnePerCity],
     },
     BuildingAbility {
-        key: "shopping_mall",
+        key: BuildingKind::ShoppingMall,
         effects: &[OnePerCity],
     },
 ];
-pub(crate) const POWERED_AMENITY_BUILDINGS: [(&str, Option<u32>, i32); 3] = [
-    ("shopping_mall", None, 1),
-    ("stadium", Some(6), 2),
-    ("aquatic_center", Some(9), 2),
+pub(crate) const POWERED_AMENITY_BUILDINGS: [(BuildingKind, Option<u32>, i32); 3] = [
+    (BuildingKind::ShoppingMall, None, 1),
+    (BuildingKind::Stadium, Some(6), 2),
+    (BuildingKind::AquaticCenter, Some(9), 2),
 ];
 
 /// Populate stock declarations once, after all replacement definitions exist.
@@ -144,7 +145,7 @@ pub(crate) fn install_building_effects(rules: &mut Ruleset) {
             }
         }
     }
-    if let Some(def) = rules.buildings.get_mut("monument") {
+    if let Some(def) = rules.buildings.get_mut(BuildingKind::Monument) {
         let rule = Rule {
             recipient: RecipientKind::City,
             conditions: vec![RecipientCondition::LoyaltyAtLeast(100)],
@@ -155,10 +156,10 @@ pub(crate) fn install_building_effects(rules: &mut Ruleset) {
         }
     }
     for (key, radius) in [
-        ("zoo", 6),
-        ("stadium", 6),
-        ("aquarium", 9),
-        ("aquatic_center", 9),
+        (BuildingKind::Zoo, 6),
+        (BuildingKind::Stadium, 6),
+        (BuildingKind::Aquarium, 9),
+        (BuildingKind::AquaticCenter, 9),
     ] {
         if let Some(def) = rules.buildings.get_mut(key) {
             let rule = Rule::regional_building_amenities(radius, 1);
@@ -176,17 +177,21 @@ pub(crate) fn install_building_effects(rules: &mut Ruleset) {
         }
     }
     for (key, load, bonus) in [
-        ("research_lab", 3, Some(Value::Science(500))),
-        ("broadcast_center", 3, Some(Value::Culture(400))),
-        ("film_studio", 3, Some(Value::Culture(400))),
-        ("stock_exchange", 3, Some(Value::Gold(700))),
-        ("food_market", 1, Some(Value::Food(200))),
-        ("shopping_mall", 1, Some(Value::Gold(200))),
-        ("airport", 1, Some(Value::Production(200))),
-        ("factory", 2, Some(Value::Production(300))),
-        ("electronics_factory", 2, Some(Value::Production(500))),
-        ("stadium", 2, None),
-        ("aquatic_center", 2, None),
+        (BuildingKind::ResearchLab, 3, Some(Value::Science(500))),
+        (BuildingKind::BroadcastCenter, 3, Some(Value::Culture(400))),
+        (BuildingKind::FilmStudio, 3, Some(Value::Culture(400))),
+        (BuildingKind::StockExchange, 3, Some(Value::Gold(700))),
+        (BuildingKind::FoodMarket, 1, Some(Value::Food(200))),
+        (BuildingKind::ShoppingMall, 1, Some(Value::Gold(200))),
+        (BuildingKind::Airport, 1, Some(Value::Production(200))),
+        (BuildingKind::Factory, 2, Some(Value::Production(300))),
+        (
+            BuildingKind::ElectronicsFactory,
+            2,
+            Some(Value::Production(500)),
+        ),
+        (BuildingKind::Stadium, 2, None),
+        (BuildingKind::AquaticCenter, 2, None),
     ] {
         if let Some(definition) = rules.buildings.get_mut(key) {
             definition.power_load = Some(load);
@@ -220,32 +225,35 @@ pub(crate) fn install_building_effects(rules: &mut Ruleset) {
         Value::Food(100),
     );
     for (key, rule) in [
-        ("water_mill", water_mill_farm_bonus.clone()),
+        (BuildingKind::WaterMill, water_mill_farm_bonus.clone()),
         (
-            "palgum",
+            BuildingKind::Palgum,
             plot_yield(vec![RecipientCondition::Freshwater], Value::Food(100)),
         ),
         (
-            "lighthouse",
+            BuildingKind::Lighthouse,
             plot_yield(vec![coast.clone()], Value::Food(100)),
         ),
         (
-            "shipyard",
+            BuildingKind::Shipyard,
             plot_yield(
                 vec![coast.clone(), RecipientCondition::NoImprovement],
                 Value::Production(100),
             ),
         ),
-        ("seaport", plot_yield(vec![coast], Value::Gold(200))),
         (
-            "zoo",
+            BuildingKind::Seaport,
+            plot_yield(vec![coast], Value::Gold(200)),
+        ),
+        (
+            BuildingKind::Zoo,
             plot_yield(
                 vec![RecipientCondition::HasFeature(Feature::Rainforest)],
                 Value::Science(100),
             ),
         ),
         (
-            "zoo",
+            BuildingKind::Zoo,
             plot_yield(
                 vec![RecipientCondition::HasFeature(Feature::Marsh)],
                 Value::Science(100),
@@ -258,7 +266,7 @@ pub(crate) fn install_building_effects(rules: &mut Ruleset) {
             def.modifier_rules.push(rule);
         }
     }
-    let mut install_training = |key: &str, mut conditions: Vec<_>, percent| {
+    let mut install_training = |key: BuildingKind, mut conditions: Vec<_>, percent| {
         conditions.insert(0, RecipientCondition::SameCity);
         let rule = Rule {
             recipient: RecipientKind::TrainedUnit,
@@ -274,7 +282,7 @@ pub(crate) fn install_building_effects(rules: &mut Ruleset) {
     let encampment_class = RecipientCondition::LandTraining(LandTraining::Encampment);
     for (key, conditions, percent) in [
         (
-            "barracks",
+            BuildingKind::Barracks,
             vec![
                 encampment_class.clone(),
                 RecipientCondition::LandTraining(LandTraining::Barracks),
@@ -282,37 +290,37 @@ pub(crate) fn install_building_effects(rules: &mut Ruleset) {
             25,
         ),
         (
-            "stable",
+            BuildingKind::Stable,
             vec![
                 encampment_class.clone(),
                 RecipientCondition::LandTraining(LandTraining::Stable),
             ],
             25,
         ),
-        ("armory", vec![encampment_class.clone()], 25),
-        ("military_academy", vec![encampment_class], 25),
+        (BuildingKind::Armory, vec![encampment_class.clone()], 25),
+        (BuildingKind::MilitaryAcademy, vec![encampment_class], 25),
         (
-            "lighthouse",
+            BuildingKind::Lighthouse,
             vec![RecipientCondition::UnitDomain(Domain::Sea)],
             25,
         ),
         (
-            "shipyard",
+            BuildingKind::Shipyard,
             vec![RecipientCondition::UnitDomain(Domain::Sea)],
             25,
         ),
         (
-            "seaport",
+            BuildingKind::Seaport,
             vec![RecipientCondition::UnitDomain(Domain::Sea)],
             25,
         ),
         (
-            "hangar",
+            BuildingKind::Hangar,
             vec![RecipientCondition::UnitDomain(Domain::Air)],
             25,
         ),
         (
-            "airport",
+            BuildingKind::Airport,
             vec![RecipientCondition::UnitDomain(Domain::Air)],
             50,
         ),
@@ -324,7 +332,11 @@ pub(crate) fn install_building_effects(rules: &mut Ruleset) {
         if !rules.units.contains_key(kind) {
             continue;
         }
-        for key in ["barracks", "armory", "military_academy"] {
+        for key in [
+            BuildingKind::Barracks,
+            BuildingKind::Armory,
+            BuildingKind::MilitaryAcademy,
+        ] {
             install_training(
                 key,
                 vec![
@@ -338,12 +350,10 @@ pub(crate) fn install_building_effects(rules: &mut Ruleset) {
     }
     let inherited: Vec<_> = rules
         .unique_content
+        .buildings
         .iter()
         .filter_map(|(key, unique)| {
-            if unique.kind != crate::civilization::ContentKind::Building {
-                return None;
-            }
-            let base = unique.replaces.as_ref()?;
+            let base = unique.replaces?;
             let definition = rules.buildings.get(base)?;
             Some((
                 key.clone(),
@@ -359,7 +369,7 @@ pub(crate) fn install_building_effects(rules: &mut Ruleset) {
         })
         .collect();
     for (key, effects, modifier_rules) in inherited {
-        if let Some(def) = rules.buildings.get_mut(&key) {
+        if let Some(def) = rules.buildings.get_mut(key) {
             for effect in effects {
                 if !def.effects.contains(&effect) {
                     def.effects.push(effect);
@@ -374,7 +384,7 @@ pub(crate) fn install_building_effects(rules: &mut Ruleset) {
     }
     // Palgum replaces the Water Mill's bonus-resource farm effect with
     // freshwater Food; replacement identity does not imply inheriting this bonus.
-    if let Some(def) = rules.buildings.get_mut("palgum") {
+    if let Some(def) = rules.buildings.get_mut(BuildingKind::Palgum) {
         def.effects
             .retain(|effect| !matches!(effect, FarmBonusResourceFood(_)));
         def.modifier_rules
@@ -382,7 +392,7 @@ pub(crate) fn install_building_effects(rules: &mut Ruleset) {
     }
     for (key, effects) in [
         (
-            "marae",
+            BuildingKind::Marae,
             vec![
                 PassableFeatureYields(Yields {
                     culture: 100,
@@ -392,16 +402,19 @@ pub(crate) fn install_building_effects(rules: &mut Ruleset) {
                 FeatureTourismAfterFlight(100),
             ],
         ),
-        ("navigation_school", vec![SciencePerCoastLakePair(100)]),
         (
-            "grand_bazaar",
+            BuildingKind::NavigationSchool,
+            vec![SciencePerCoastLakePair(100)],
+        ),
+        (
+            BuildingKind::GrandBazaar,
             vec![
                 StrategicAccumulationPerLocalType(1),
                 AmenitiesPerLocalLuxuryType(1),
             ],
         ),
         (
-            "sukiennice",
+            BuildingKind::Sukiennice,
             vec![
                 OriginTradeYields {
                     scope: TradeScope::Domestic,
@@ -434,7 +447,7 @@ pub(crate) fn operating_building_definitions<'a>(
     rules: &'a Ruleset,
     game: &'a Game,
     city: CityId,
-) -> impl Iterator<Item = (DistrictId, PlotId, &'a str, &'a BuildingDef)> + 'a {
+) -> impl Iterator<Item = (DistrictId, PlotId, BuildingKind, &'a BuildingDef)> + 'a {
     building_definitions(rules, game, city, |district| !district.pillaged)
 }
 
@@ -442,7 +455,7 @@ pub(crate) fn intact_building_definitions<'a>(
     rules: &'a Ruleset,
     game: &'a Game,
     city: CityId,
-) -> impl Iterator<Item = (DistrictId, PlotId, &'a str, &'a BuildingDef)> + 'a {
+) -> impl Iterator<Item = (DistrictId, PlotId, BuildingKind, &'a BuildingDef)> + 'a {
     building_definitions(rules, game, city, |_| true)
 }
 
@@ -451,7 +464,7 @@ fn building_definitions<'a>(
     game: &'a Game,
     city: CityId,
     district_filter: impl Fn(&District) -> bool + 'a,
-) -> impl Iterator<Item = (DistrictId, PlotId, &'a str, &'a BuildingDef)> + 'a {
+) -> impl Iterator<Item = (DistrictId, PlotId, BuildingKind, &'a BuildingDef)> + 'a {
     game.cities
         .get(city)
         .into_iter()
@@ -463,7 +476,7 @@ fn building_definitions<'a>(
                 .intact_buildings()
                 .map(move |key| (id, district.plot, key))
         })
-        .filter_map(|(id, plot, key)| Some((id, plot, key.as_str(), rules.buildings.get(key)?)))
+        .filter_map(|(id, plot, key)| Some((id, plot, key, rules.buildings.get(key)?)))
 }
 
 pub fn building_effects<'a>(
@@ -772,7 +785,7 @@ pub fn ordinary_building_allowed(
     rules: &Ruleset,
     game: &Game,
     city: CityId,
-    key: &str,
+    key: BuildingKind,
 ) -> Result<(), String> {
     ordinary_building_allowed_with_river(rules, game, city, key, |plot| {
         game.board.get(plot).is_some_and(|p| p.river)
@@ -783,7 +796,7 @@ pub(crate) fn ordinary_building_allowed_with_river(
     rules: &Ruleset,
     game: &Game,
     city: CityId,
-    key: &str,
+    key: BuildingKind,
     has_river: impl Fn(PlotId) -> bool,
 ) -> Result<(), String> {
     let d = rules
@@ -808,18 +821,17 @@ pub(crate) fn ordinary_building_allowed_with_river(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::civilization::{ContentKind, UniqueContent};
 
     #[test]
     fn training_installation_references_only_installed_unit_definitions() {
         let mut rules = Ruleset {
-            buildings: [("barracks".into(), BuildingDef::default())].into(),
+            buildings: [(BuildingKind::Barracks, BuildingDef::default())].into(),
             units: [("ranger".into(), UnitDef::default())].into(),
             ..Ruleset::default()
         };
         install_building_effects(&mut rules);
 
-        let named_recipients: Vec<_> = rules.buildings["barracks"]
+        let named_recipients: Vec<_> = rules.buildings[BuildingKind::Barracks]
             .modifier_rules
             .iter()
             .flat_map(|rule| &rule.conditions)
@@ -840,35 +852,37 @@ mod tests {
             operations: vec![Operation::Add(Value::Culture(100))],
         };
         assert_eq!(
-            rules.buildings["monument"].modifier_rules,
+            rules.buildings[BuildingKind::Monument].modifier_rules,
             std::slice::from_ref(&rule)
         );
 
-        let mut replacement = rules.buildings["monument"].clone();
+        let mut replacement = rules.buildings[BuildingKind::Monument].clone();
         let own_rule = Rule {
             recipient: RecipientKind::City,
             conditions: vec![],
             operations: vec![Operation::Add(Value::Faith(100))],
         };
         replacement.modifier_rules = vec![own_rule.clone()];
-        rules.buildings.insert("memorial".into(), replacement);
-        rules.unique_content.insert(
-            "memorial".into(),
-            UniqueContent {
+        rules.buildings.insert(BuildingKind::Granary, replacement);
+        rules.unique_content.buildings.insert(
+            BuildingKind::Granary,
+            crate::civilization::UniqueBuilding {
                 constructible: true,
-                kind: ContentKind::Building,
                 civilization: Some("rome".into()),
                 leader: None,
-                replaces: Some("monument".into()),
+                replaces: Some(BuildingKind::Monument),
             },
         );
         install_building_effects(&mut rules);
         install_building_effects(&mut rules);
 
         assert_eq!(
-            rules.buildings["monument"].modifier_rules,
+            rules.buildings[BuildingKind::Monument].modifier_rules,
             std::slice::from_ref(&rule)
         );
-        assert_eq!(rules.buildings["memorial"].modifier_rules, [own_rule, rule]);
+        assert_eq!(
+            rules.buildings[BuildingKind::Granary].modifier_rules,
+            [own_rule, rule]
+        );
     }
 }

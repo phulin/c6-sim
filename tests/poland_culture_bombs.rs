@@ -1,4 +1,5 @@
 //! Public-rule simulator regressions; these do not establish native game parity.
+use c6_sim::model::BuildingKind;
 use c6_sim::model::{DistrictKind, WonderKind};
 use c6_sim::{
     Command, Simulator,
@@ -718,7 +719,7 @@ fn jadwiga_relic_bonus_persists_through_district_and_building_pillage() {
         .get_mut(temple)
         .unwrap()
         .buildings
-        .install("temple".into());
+        .install(BuildingKind::Temple);
     sim.game.systems.culture.works.push(Work {
         name: "Relic".into(),
         creator: "martyr".into(),
@@ -727,7 +728,7 @@ fn jadwiga_relic_bonus_persists_through_district_and_building_pillage() {
         origin: POLAND,
         location: Slot {
             city: own,
-            building: "temple".into(),
+            owner: BuildingKind::Temple.into(),
             index: 0,
         }
         .into(),
@@ -748,7 +749,7 @@ fn jadwiga_relic_bonus_persists_through_district_and_building_pillage() {
     assert_eq!(culture::city_yields(&sim.rules, &sim.game, own), polish);
     let district = sim.game.districts.get_mut(temple).unwrap();
     district.pillaged = false;
-    district.buildings.set_pillaged("temple", true);
+    district.buildings.set_pillaged(BuildingKind::Temple, true);
     assert_eq!(culture::city_yields(&sim.rules, &sim.game, own), polish);
 }
 

@@ -1,5 +1,6 @@
 //! Domain integration checks for the approximate simulator, not native parity.
 use super::owner_activation::next_activation;
+use c6_sim::model::BuildingKind;
 use c6_sim::model::{DistrictKind, WonderKind};
 use c6_sim::{
     engine::{Command, Simulator},
@@ -264,7 +265,7 @@ fn signed_unit_production_rates_match_stock_breakdowns() {
 
 #[test]
 fn selectors_respect_class_era_and_city_source_scope() {
-    let mut rule = declaration("local", Source::Building("custom_foundry".into()), 50);
+    let mut rule = declaration("local", Source::Building(BuildingKind::Workshop), 50);
     rule.scope = ProductionScope::City;
     rule.selector = UnitSelector::Classes {
         classes: vec![UnitClass::Melee],
@@ -281,7 +282,7 @@ fn selectors_respect_class_era_and_city_source_scope() {
     };
     let unit = UnitDef::default();
     let activated = [ActivatedSource {
-        source: Source::Building("custom_foundry".into()),
+        source: Source::Building(BuildingKind::Workshop),
         city_plot: PlotId(4),
         quantity: 1,
     }];
@@ -463,7 +464,8 @@ fn agoge_applies_once_to_eligible_training_without_increasing_displayed_city_pro
         displayed
     );
     assert_eq!(query::production_yield(&rules, &game, city, 103), 154);
-    game.cities.get_mut(city).unwrap().production = Some(Production::Building("monument".into()));
+    game.cities.get_mut(city).unwrap().production =
+        Some(Production::Building(BuildingKind::Monument));
     assert_eq!(query::production_yield(&rules, &game, city, 103), 103);
     game.cities.get_mut(city).unwrap().production = Some(Production::Unit("warrior".into()));
 
@@ -564,7 +566,7 @@ fn kilwa_unit_production_tracks_current_militaristic_suzerainty() {
                 Production::Unit(UnitOrder::new("warrior", UnitFormation::CorpsOrFleet)),
                 unit,
             ),
-            (Production::Building("monument".into()), infrastructure),
+            (Production::Building(BuildingKind::Monument), infrastructure),
             (
                 Production::District {
                     kind: DistrictKind::Campus,
@@ -725,7 +727,8 @@ fn monument_to_the_gods_uses_the_wonders_latest_prerequisite_era() {
     legacy.beliefs.remove("monument_to_the_gods");
     assert_eq!(query::production_yield(&legacy, &game, city, 104), 119);
 
-    game.cities.get_mut(city).unwrap().production = Some(Production::Building("monument".into()));
+    game.cities.get_mut(city).unwrap().production =
+        Some(Production::Building(BuildingKind::Monument));
     assert_eq!(query::production_yield(&rules, &game, city, 104), 104);
     assert_eq!(
         query::city_yields(&rules, &game, city).production,
@@ -749,7 +752,7 @@ fn authored_pantheon_production_uses_live_city_conditions_at_activation() {
     let rule = CityItemProductionModifier {
         conditions: vec![RecipientCondition::City(CityCondition::PopulationAtMost(1))],
         item: ItemProductionModifier {
-            selector: ItemProductionSelector::Buildings(vec!["monument".into()]),
+            selector: ItemProductionSelector::Buildings(vec![BuildingKind::Monument]),
             operation: Operation::AddPercent(Value::Production(35)),
         },
     };
@@ -778,7 +781,7 @@ fn authored_pantheon_production_uses_live_city_conditions_at_activation() {
         })),
         Command::SetProduction {
             city,
-            production: Production::Building("monument".into()),
+            production: Production::Building(BuildingKind::Monument),
         },
         Command::ChooseResearch {
             technology: "pottery".into(),
@@ -843,7 +846,7 @@ fn pantheon_item_production_validation_rejects_unsupported_operations_and_condit
             stock.item.selector.clone(),
             stock.item.operation,
             vec![RecipientCondition::City(CityCondition::Building(
-                "missing_building".into(),
+                BuildingKind::Palace,
             ))],
             "known district and building keys",
         ),
@@ -917,26 +920,23 @@ fn two_future_tech_completions_add_separately_quantized_project_production() {
 
 #[test]
 fn integrated_space_cell_requires_operating_building_families() {
-    use c6_sim::civilization::{ContentKind, UniqueContent};
-
     let (mut rules, mut game, city) = fixture(Ruleset::stock());
     let actor = game.active_player;
     let player = game.players.get_mut(actor).unwrap();
     player.civics.insert("space_race".into());
     player.policies = ["integrated_space_cell".into()].into();
-    let replacement = "custom_military_academy";
+    let replacement = BuildingKind::Armory;
     rules.buildings.insert(
         replacement.into(),
-        rules.buildings["military_academy"].clone(),
+        rules.buildings[BuildingKind::MilitaryAcademy].clone(),
     );
-    rules.unique_content.insert(
+    rules.unique_content.buildings.insert(
         replacement.into(),
-        UniqueContent {
+        c6_sim::civilization::UniqueBuilding {
             constructible: true,
-            kind: ContentKind::Building,
             civilization: None,
             leader: None,
-            replaces: Some("military_academy".into()),
+            replaces: Some(BuildingKind::MilitaryAcademy),
         },
     );
     let space = Production::Project("launch_earth_satellite".into());
@@ -946,8 +946,8 @@ fn integrated_space_cell_requires_operating_building_families() {
     };
     assert_eq!(percent(&game, &space), 0);
     for (kind, building) in [
-        (DistrictKind::Encampment, "military_academy"),
-        (DistrictKind::Harbor, "seaport"),
+        (DistrictKind::Encampment, BuildingKind::MilitaryAcademy),
+        (DistrictKind::Harbor, BuildingKind::Seaport),
         (DistrictKind::Encampment, replacement),
     ] {
         let district = game.districts.insert(District {

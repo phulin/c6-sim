@@ -106,7 +106,7 @@ fn unit_production_total(
     let mut activated = Vec::new();
     // Each source key records whether any matching rule can use it empire-wide.
     let mut district_sources = BTreeMap::<DistrictKind, bool>::new();
-    let mut building_sources = BTreeMap::<&str, bool>::new();
+    let mut building_sources = BTreeMap::<crate::model::BuildingKind, bool>::new();
     for rule in &rules.unit_production_rules {
         if rule.percent == 0 || !rule.selector.matches(key, unit) {
             continue;
@@ -114,7 +114,7 @@ fn unit_production_total(
         let empire = rule.scope == ProductionScope::Empire;
         match &rule.source {
             Source::District(kind) => *district_sources.entry(*kind).or_default() |= empire,
-            Source::Building(kind) => *building_sources.entry(kind.as_str()).or_default() |= empire,
+            Source::Building(kind) => *building_sources.entry(*kind).or_default() |= empire,
             _ => {}
         }
     }
@@ -159,7 +159,7 @@ fn unit_production_total(
                 && crate::ordinary_content::has_building(rules, game, source_id, building)
             {
                 activated.push(ActivatedSource {
-                    source: Source::Building(building.into()),
+                    source: Source::Building(building),
                     city_plot: source_city.plot,
                     quantity: 1,
                 });

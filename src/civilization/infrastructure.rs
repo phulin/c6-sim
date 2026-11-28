@@ -1,77 +1,26 @@
 //! Checked district and building replacement ancestry, independent of ownership.
-use super::ContentKind;
 use crate::{
     ids::Id,
     model::{BuildingInventory, BuildingKind, BuildingStatus, DistrictKind, Key, Player},
-    rules::{
-        BuildingDef, CivilizationKind, LeaderKind, Ruleset,
-        compiled_buildings::{BuildingNames, BuildingTypeId},
-    },
+    rules::{BuildingDef, CivilizationKind, LeaderKind, Ruleset},
 };
-use std::{fmt, sync::Arc};
+use std::fmt;
 
 #[derive(Debug, PartialEq, Eq)]
 pub(crate) enum AncestryError<'a> {
-    UnsupportedKind(ContentKind),
     MissingDefinition { kind: &'static str, key: &'a str },
-    IncompatibleDeclaration { kind: &'static str, key: &'a str },
     Cycle { kind: &'static str, key: &'a str },
 }
 
 impl fmt::Display for AncestryError<'_> {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match *self {
-            Self::UnsupportedKind(kind) => write!(f, "unsupported infrastructure kind: {kind:?}"),
             Self::MissingDefinition { kind, key } => {
                 write!(f, "missing {kind} replacement definition: {key}")
-            }
-            Self::IncompatibleDeclaration { kind, key } => {
-                write!(f, "incompatible {kind} replacement declaration: {key}")
             }
             Self::Cycle { kind, key } => write!(f, "cyclic {kind} replacement: {key}"),
         }
     }
-}
-
-/// Collect facts about the installed key and its ancestors. The result is
-/// available only when the whole replacement chain is valid.
-pub(crate) fn fold_ancestors<'a, T>(
-    rules: &'a Ruleset,
-    kind: ContentKind,
-    key: &'a str,
-    mut facts: T,
-    mut visit: impl FnMut(&mut T, &'a str),
-) -> Result<(&'a str, T), AncestryError<'a>> {
-    if kind != ContentKind::Building {
-        return Err(AncestryError::UnsupportedKind(kind));
-    }
-    let label = "building";
-    let mut current = key;
-    // Every edge belongs to a unique declaration. Following any more edges
-    // must revisit a key. Continue past a match to validate the whole chain.
-    for _ in 0..=rules.unique_content.len() {
-        if !rules.buildings.contains_key(current) {
-            return Err(AncestryError::MissingDefinition {
-                kind: label,
-                key: current,
-            });
-        }
-        visit(&mut facts, current);
-        let Some(declaration) = rules.unique_content.get(current) else {
-            return Ok((current, facts));
-        };
-        if declaration.kind != kind {
-            return Err(AncestryError::IncompatibleDeclaration {
-                kind: label,
-                key: current,
-            });
-        }
-        let Some(parent) = declaration.replaces.as_deref() else {
-            return Ok((current, facts));
-        };
-        current = parent;
-    }
-    Err(AncestryError::Cycle { kind: label, key })
 }
 
 /// Collect facts about the installed district and its ancestors. The result is
@@ -132,35 +81,64 @@ pub(crate) fn same_district_family(rules: &Ruleset, a: DistrictKind, b: District
     district_root(rules, a).is_ok_and(|a| district_root(rules, b).is_ok_and(|b| a == b))
 }
 
-pub(crate) fn root<'a>(
-    rules: &'a Ruleset,
-    kind: ContentKind,
-    key: &'a str,
-) -> Result<&'a str, AncestryError<'a>> {
-    fold_ancestors(rules, kind, key, (), |_, _| {}).map(|(root, ())| root)
+/// Collect facts about the building and all ancestors in a valid chain.
+pub(crate) fn fold_building_ancestors<T>(
+    rules: &Ruleset,
+    kind: BuildingKind,
+    mut facts: T,
+    mut visit: impl FnMut(&mut T, BuildingKind),
+) -> Result<(BuildingKind, T), AncestryError<'static>> {
+    let mut current = kind;
+    for _ in 0..=rules.unique_content.buildings.len() {
+        if !rules.buildings.contains_key(current) {
+            return Err(AncestryError::MissingDefinition {
+                kind: "building",
+                key: current.as_str(),
+            });
+        }
+        visit(&mut facts, current);
+        let Some(parent) = rules
+            .unique_content
+            .buildings
+            .get(current)
+            .and_then(|u| u.replaces)
+        else {
+            return Ok((current, facts));
+        };
+        current = parent;
+    }
+    Err(AncestryError::Cycle {
+        kind: "building",
+        key: kind.as_str(),
+    })
 }
 
-pub(crate) fn matches_ancestor(
+pub(crate) fn building_root(
     rules: &Ruleset,
-    kind: ContentKind,
-    actual: &str,
-    required: &str,
+    kind: BuildingKind,
+) -> Result<BuildingKind, AncestryError<'static>> {
+    fold_building_ancestors(rules, kind, (), |_, _| {}).map(|(root, ())| root)
+}
+
+pub(crate) fn building_matches(
+    rules: &Ruleset,
+    actual: BuildingKind,
+    required: BuildingKind,
 ) -> bool {
-    fold_ancestors(rules, kind, actual, false, |matches, key| {
-        *matches |= key == required;
+    fold_building_ancestors(rules, actual, false, |matches, kind| {
+        *matches |= kind == required
     })
     .is_ok_and(|(_, matches)| matches)
 }
 
-pub(crate) fn same_family(rules: &Ruleset, kind: ContentKind, a: &str, b: &str) -> bool {
-    root(rules, kind, a).is_ok_and(|a| root(rules, kind, b).is_ok_and(|b| a == b))
+pub(crate) fn same_building_family(rules: &Ruleset, a: BuildingKind, b: BuildingKind) -> bool {
+    building_root(rules, a).is_ok_and(|a| building_root(rules, b).is_ok_and(|b| a == b))
 }
 
 /// Infrastructure admission facts in the same ordinal domains as the installed definitions.
 pub(crate) struct CompiledInfrastructure {
-    building_names: Arc<BuildingNames>,
     installed_districts: Vec<bool>,
-    buildings: Vec<DefinitionAvailability<BuildingTypeId, BuildingRequirements>>,
+    buildings: Vec<DefinitionAvailability<BuildingKind, BuildingRequirements>>,
     districts: Vec<DefinitionAvailability<DistrictKind, DistrictAncestry>>,
 }
 
@@ -175,33 +153,13 @@ impl<I: Id> Ancestry<I> {
     }
 }
 
-fn compile_ancestry<I: Id>(
-    rules: &Ruleset,
-    kind: ContentKind,
-    key: &str,
-    id: I,
-    resolve: impl Fn(&str) -> Option<I>,
-) -> Option<Ancestry<I>> {
-    let (_, parents) = fold_ancestors(rules, kind, key, Vec::new(), |parents, current| {
-        if current != key {
-            parents.push(resolve(current));
-        }
-    })
-    .ok()?;
-    let parents = parents.into_iter().collect::<Option<Vec<_>>>()?;
-    Some(Ancestry {
-        root: parents.last().copied().unwrap_or(id),
-        parents,
-    })
-}
-
 struct BuildingRequirements {
-    ancestry: Ancestry<BuildingTypeId>,
+    ancestry: Ancestry<BuildingKind>,
     district: Option<DistrictKind>,
     // Outer option records whether the definition specified a requirement.
-    prerequisite: Option<Option<BuildingTypeId>>,
-    alternatives: Option<Vec<BuildingTypeId>>,
-    exclusions: Vec<BuildingTypeId>,
+    prerequisite: Option<Option<BuildingKind>>,
+    alternatives: Option<Vec<BuildingKind>>,
+    exclusions: Vec<BuildingKind>,
     hydroelectric_dam: bool,
 }
 
@@ -225,7 +183,7 @@ struct DistrictAncestry {
 
 pub(crate) struct CompiledBuildingAdmission<'a> {
     infrastructure: &'a CompiledInfrastructure,
-    id: BuildingTypeId,
+    id: BuildingKind,
 }
 
 #[derive(Clone, Copy)]
@@ -235,36 +193,64 @@ pub(crate) struct DistrictAvailability {
 }
 
 impl CompiledInfrastructure {
-    pub(crate) fn new(rules: &Ruleset, building_names: Arc<BuildingNames>) -> Self {
+    pub(crate) fn new(rules: &Ruleset) -> Self {
         let installed = |kind: DistrictKind| rules.districts.contains_key(kind).then_some(kind);
-        let buildings = compile_availability(
-            rules,
-            ContentKind::Building,
-            building_names.keys(),
-            |key| building_names.resolve(key),
-            |id, key| {
-                let resolve = |key: &str| building_names.resolve(key);
-                let ancestry = compile_ancestry(rules, ContentKind::Building, key, id, resolve)?;
-                let def = &rules.buildings[key];
-                Some(BuildingRequirements {
-                    ancestry,
-                    district: installed(def.district),
-                    prerequisite: def.prerequisite_building.as_deref().map(resolve),
-                    alternatives: (!def.prerequisite_building_any.is_empty()).then(|| {
-                        def.prerequisite_building_any
+        let installed_building = |kind| rules.buildings.contains_key(kind).then_some(kind);
+        let mut buildings = BuildingKind::ALL
+            .iter()
+            .map(|&kind| {
+                let facts = || {
+                    let def = rules.buildings.get(kind)?;
+                    let (root, parents) =
+                        fold_building_ancestors(rules, kind, Vec::new(), |parents, current| {
+                            if current != kind {
+                                parents.push(current);
+                            }
+                        })
+                        .ok()?;
+                    Some(BuildingRequirements {
+                        ancestry: Ancestry { root, parents },
+                        district: installed(def.district),
+                        prerequisite: def.prerequisite_building.map(installed_building),
+                        alternatives: (!def.prerequisite_building_any.is_empty()).then(|| {
+                            def.prerequisite_building_any
+                                .iter()
+                                .copied()
+                                .filter_map(installed_building)
+                                .collect()
+                        }),
+                        exclusions: def
+                            .mutually_exclusive_buildings
                             .iter()
-                            .filter_map(|key| resolve(key))
-                            .collect()
-                    }),
-                    exclusions: def
-                        .mutually_exclusive_buildings
-                        .iter()
-                        .filter_map(|key| resolve(key))
-                        .collect(),
-                    hydroelectric_dam: key == "hydroelectric_dam",
-                })
-            },
-        );
+                            .copied()
+                            .filter_map(installed_building)
+                            .collect(),
+                        hydroelectric_dam: kind == BuildingKind::HydroelectricDam,
+                    })
+                };
+                DefinitionAvailability {
+                    ancestry: facts(),
+                    unique: None,
+                    replacements: Vec::new(),
+                }
+            })
+            .collect::<Vec<_>>();
+        // Even an uninstalled or nonconstructible replacement hides its base.
+        // Declarations stay in building order, so the first one an owner has wins.
+        for (kind, unique) in rules.unique_content.buildings.iter() {
+            let id = installed_building(kind);
+            let base = unique.replaces.and_then(installed_building);
+            if id.is_none() && base.is_none() {
+                continue;
+            }
+            let owner = ContentOwner::new(rules, &unique.civilization, &unique.leader);
+            if let Some(id) = id {
+                buildings[id.index()].unique = Some((unique.constructible, owner.clone()));
+            }
+            if let Some(base) = base {
+                buildings[base.index()].replacements.push((id, owner));
+            }
+        }
         let canal = installed(DistrictKind::Canal);
         let mut districts = DistrictKind::ALL
             .iter()
@@ -294,7 +280,6 @@ impl CompiledInfrastructure {
             }
         }
         Self {
-            building_names,
             installed_districts: DistrictKind::ALL
                 .iter()
                 .map(|&kind| installed(kind).is_some())
@@ -304,7 +289,7 @@ impl CompiledInfrastructure {
         }
     }
 
-    pub(crate) fn building(&self, id: BuildingTypeId) -> CompiledBuildingAdmission<'_> {
+    pub(crate) fn building(&self, id: BuildingKind) -> CompiledBuildingAdmission<'_> {
         CompiledBuildingAdmission {
             infrastructure: self,
             id,
@@ -340,7 +325,7 @@ impl CompiledInfrastructure {
 }
 
 impl CompiledBuildingAdmission<'_> {
-    fn entry(&self) -> &DefinitionAvailability<BuildingTypeId, BuildingRequirements> {
+    fn entry(&self) -> &DefinitionAvailability<BuildingKind, BuildingRequirements> {
         &self.infrastructure.buildings[self.id.index()]
     }
 
@@ -367,34 +352,31 @@ impl CompiledBuildingAdmission<'_> {
         let Some(facts) = &self.entry().ancestry else {
             return false;
         };
-        buildings
-            .installed_ids(&self.infrastructure.building_names)
-            .any(|(actual, _)| {
-                actual != self.id
-                    && self.infrastructure.buildings[actual.index()]
-                        .ancestry
-                        .as_ref()
-                        .is_some_and(|other| other.ancestry.root == facts.ancestry.root)
-            })
+        buildings.installed().any(|actual| {
+            actual != self.id
+                && self.infrastructure.buildings[actual.index()]
+                    .ancestry
+                    .as_ref()
+                    .is_some_and(|other| other.ancestry.root == facts.ancestry.root)
+        })
     }
 
-    fn has_building<'a>(
+    fn has_building(
         &self,
         buildings: &BuildingInventory,
-        scheduled: impl Iterator<Item = &'a BuildingKind>,
-        required: &[BuildingTypeId],
+        scheduled: impl Iterator<Item = BuildingKind>,
+        required: &[BuildingKind],
         include_pillaged: bool,
     ) -> bool {
         if required.is_empty() {
             return false;
         }
-        let names = &self.infrastructure.building_names;
         buildings
-            .installed_ids(names)
+            .entries()
             .filter_map(|(id, status)| {
                 (include_pillaged || status == BuildingStatus::Intact).then_some(id)
             })
-            .chain(scheduled.filter_map(|kind| kind.id_for(names)))
+            .chain(scheduled)
             .any(|actual| {
                 self.infrastructure.buildings[actual.index()]
                     .ancestry
@@ -407,10 +389,10 @@ impl CompiledBuildingAdmission<'_> {
             })
     }
 
-    pub(crate) fn missing_prerequisite<'a>(
+    pub(crate) fn missing_prerequisite(
         &self,
         buildings: &BuildingInventory,
-        scheduled: impl Iterator<Item = &'a BuildingKind>,
+        scheduled: impl Iterator<Item = BuildingKind>,
     ) -> bool {
         self.entry()
             .ancestry
@@ -419,10 +401,10 @@ impl CompiledBuildingAdmission<'_> {
             .is_some_and(|id| !self.has_building(buildings, scheduled, id.as_slice(), false))
     }
 
-    pub(crate) fn missing_alternative<'a>(
+    pub(crate) fn missing_alternative(
         &self,
         buildings: &BuildingInventory,
-        scheduled: impl Iterator<Item = &'a BuildingKind>,
+        scheduled: impl Iterator<Item = BuildingKind>,
     ) -> bool {
         self.entry()
             .ancestry
@@ -431,10 +413,10 @@ impl CompiledBuildingAdmission<'_> {
             .is_some_and(|ids| !self.has_building(buildings, scheduled, ids, false))
     }
 
-    pub(crate) fn has_conflict<'a>(
+    pub(crate) fn has_conflict(
         &self,
         buildings: &BuildingInventory,
-        scheduled: impl Iterator<Item = &'a BuildingKind>,
+        scheduled: impl Iterator<Item = BuildingKind>,
     ) -> bool {
         self.entry()
             .ancestry
@@ -499,61 +481,23 @@ impl<I: Id, A> DefinitionAvailability<I, A> {
     }
 }
 
-fn compile_availability<I: Id, A>(
-    rules: &Ruleset,
-    kind: ContentKind,
-    keys: &[Key],
-    resolve: impl Fn(&str) -> Option<I>,
-    ancestry: impl Fn(I, &str) -> Option<A>,
-) -> Vec<DefinitionAvailability<I, A>> {
-    let mut entries = keys
-        .iter()
-        .enumerate()
-        .map(|(index, key)| DefinitionAvailability {
-            ancestry: ancestry(I::from_index(index), key),
-            unique: None,
-            replacements: Vec::new(),
-        })
-        .collect::<Vec<_>>();
-    // Even an uninstalled or nonconstructible replacement hides its base. Keep
-    // declarations in lexical order so the first replacement an owner has wins.
-    for (key, unique) in &rules.unique_content {
-        if unique.kind != kind {
-            continue;
-        }
-        let id = resolve(key);
-        let base = unique.replaces.as_deref().and_then(&resolve);
-        if id.is_none() && base.is_none() {
-            continue;
-        }
-        let owner = ContentOwner::new(rules, &unique.civilization, &unique.leader);
-        if let Some(id) = id {
-            entries[id.index()].unique = Some((unique.constructible, owner.clone()));
-        }
-        if let Some(base) = base {
-            entries[base.index()].replacements.push((id, owner));
-        }
-    }
-    entries
-}
-
 /// An installed family takes precedence as a no-op. Other exclusions name ancestors.
-pub(crate) fn check_building_grant<'a>(
+pub(crate) fn check_building_grant(
     rules: &Ruleset,
-    key: &str,
+    key: BuildingKind,
     definition: &BuildingDef,
-    installed: impl Iterator<Item = &'a str>,
+    installed: impl Iterator<Item = BuildingKind>,
 ) -> Result<bool, String> {
-    let family = root(rules, ContentKind::Building, key).map_err(|error| error.to_string())?;
+    let family = building_root(rules, key).map_err(|error| error.to_string())?;
     let mut conflict = false;
     for actual in installed {
-        if root(rules, ContentKind::Building, actual).ok() == Some(family) {
+        if building_root(rules, actual).ok() == Some(family) {
             return Ok(false);
         }
         conflict |= definition
             .mutually_exclusive_buildings
             .iter()
-            .any(|required| matches_ancestor(rules, ContentKind::Building, actual, required));
+            .any(|required| building_matches(rules, actual, *required));
     }
     if conflict {
         return Err("grant conflicts with existing building".into());
@@ -565,11 +509,8 @@ pub(crate) fn validate_rules(rules: &Ruleset) -> Result<(), String> {
     for kind in rules.unique_districts.keys() {
         district_root(rules, kind).map_err(|error| error.to_string())?;
     }
-    for (key, declaration) in &rules.unique_content {
-        if declaration.kind != ContentKind::Building {
-            continue;
-        }
-        let family = root(rules, declaration.kind, key).map_err(|error| error.to_string())?;
+    for key in rules.unique_content.buildings.keys() {
+        let family = building_root(rules, key).map_err(|error| error.to_string())?;
         let installed = rules.buildings[key].district;
         let original = rules.buildings[family].district;
         if district_root(rules, installed).map_err(|error| error.to_string())?
@@ -585,19 +526,19 @@ pub(crate) fn validate_rules(rules: &Ruleset) -> Result<(), String> {
 mod tests {
     use super::*;
     use crate::{
-        civilization::{ContentAccess, UniqueContent, UniqueDistrict},
+        civilization::{ContentAccess, UniqueBuilding, UniqueDistrict},
         rules::DistrictDef,
     };
 
     fn compile(rules: &Ruleset) -> CompiledInfrastructure {
-        CompiledInfrastructure::new(rules, BuildingNames::new(rules))
+        CompiledInfrastructure::new(rules)
     }
 
     fn building_admission<'a>(
         compiled: &'a CompiledInfrastructure,
-        key: &str,
+        key: BuildingKind,
     ) -> CompiledBuildingAdmission<'a> {
-        compiled.building(compiled.building_names.resolve(key).unwrap())
+        compiled.building(key)
     }
 
     /// Stock districts standing in for each member of the synthetic chains.
@@ -615,6 +556,20 @@ mod tests {
         }
     }
 
+    fn building(member: &str) -> BuildingKind {
+        match member {
+            "base" => BuildingKind::University,
+            "mid" => BuildingKind::Madrasa,
+            "child" => BuildingKind::NavigationSchool,
+            "sibling" => BuildingKind::Airport,
+            "cycle_a" => BuildingKind::Arena,
+            "cycle_b" => BuildingKind::Aquarium,
+            "missing" => BuildingKind::Armory,
+            "undefined" => BuildingKind::Barracks,
+            _ => unreachable!("{member}"),
+        }
+    }
+
     #[test]
     fn compiled_building_admission_matches_full_ancestry_and_rejects_invalid_chains() {
         let mut rules = Ruleset::default();
@@ -626,14 +581,13 @@ mod tests {
             ("cycle_b", "cycle_a"),
             ("missing", "undefined"),
         ] {
-            rules.unique_content.insert(
-                format!("building_{key}"),
-                UniqueContent {
-                    kind: ContentKind::Building,
+            rules.unique_content.buildings.insert(
+                building(key),
+                UniqueBuilding {
                     constructible: true,
                     civilization: None,
                     leader: None,
-                    replaces: Some(format!("building_{parent}")),
+                    replaces: Some(building(parent)),
                 },
             );
             rules.unique_districts.insert(
@@ -651,19 +605,27 @@ mod tests {
         ] {
             rules
                 .buildings
-                .insert(format!("building_{key}"), BuildingDef::default());
+                .insert(building(key), BuildingDef::default());
             rules
                 .districts
                 .insert(district(key), DistrictDef::default());
         }
         for (key, district, required) in [
-            ("candidate", district("mid"), "building_mid"),
-            ("cycle_candidate", district("cycle_b"), "building_cycle_b"),
-            ("missing_candidate", district("missing"), "building_missing"),
+            (BuildingKind::Monument, district("mid"), building("mid")),
             (
-                "undefined_candidate",
+                BuildingKind::Granary,
+                district("cycle_b"),
+                building("cycle_b"),
+            ),
+            (
+                BuildingKind::Library,
+                district("missing"),
+                building("missing"),
+            ),
+            (
+                BuildingKind::Market,
                 district("undefined"),
-                "building_undefined",
+                building("undefined"),
             ),
         ] {
             rules.buildings.insert(
@@ -679,17 +641,16 @@ mod tests {
         }
         let compiled = compile(&rules);
         for (candidate, member, expected) in [
-            ("candidate", "child", true),
-            ("candidate", "sibling", false),
-            ("cycle_candidate", "cycle_a", false),
-            ("missing_candidate", "missing", false),
-            ("undefined_candidate", "undefined", false),
+            (BuildingKind::Monument, "child", true),
+            (BuildingKind::Monument, "sibling", false),
+            (BuildingKind::Granary, "cycle_a", false),
+            (BuildingKind::Library, "missing", false),
+            (BuildingKind::Market, "undefined", false),
         ] {
             let admission = building_admission(&compiled, candidate);
             assert_eq!(admission.matches_district(&district(member)), expected);
             let mut inventory = BuildingInventory::default();
-            inventory.install(format!("building_{member}"));
-            inventory.bind(&compiled.building_names);
+            inventory.install(building(member));
             assert_eq!(
                 admission.missing_prerequisite(&inventory, std::iter::empty()),
                 !expected
@@ -723,7 +684,11 @@ mod tests {
         ] {
             rules.districts.insert(key, DistrictDef::default());
         }
-        for key in ["base_building", "foreign_building", "own_building"] {
+        for key in [
+            BuildingKind::Workshop,
+            BuildingKind::Factory,
+            BuildingKind::OilPowerPlant,
+        ] {
             rules.buildings.insert(key.into(), BuildingDef::default());
         }
         let bespoke = || Some("bespoke".into());
@@ -791,17 +756,16 @@ mod tests {
             );
         }
         for (name, civilization, leader, constructible) in [
-            ("foreign_building", Some("foreign".into()), None, true),
-            ("own_building", bespoke(), leader(), false),
+            (BuildingKind::Factory, Some("foreign".into()), None, true),
+            (BuildingKind::OilPowerPlant, bespoke(), leader(), false),
         ] {
-            rules.unique_content.insert(
+            rules.unique_content.buildings.insert(
                 name.into(),
-                UniqueContent {
-                    kind: ContentKind::Building,
+                UniqueBuilding {
                     civilization,
                     leader,
                     constructible,
-                    replaces: Some("base_building".into()),
+                    replaces: Some(BuildingKind::Workshop.into()),
                 },
             );
         }
@@ -843,23 +807,29 @@ mod tests {
             );
         }
         assert_eq!(district_available(DistrictKind::Aerodrome), None);
-        assert!(!building_admission(&compiled, "base_building").available(&player));
-        assert!(!building_admission(&compiled, "own_building").available(&player));
-        assert!(!building_admission(&compiled, "foreign_building").available(&player));
+        assert!(!building_admission(&compiled, BuildingKind::Workshop).available(&player));
+        assert!(!building_admission(&compiled, BuildingKind::OilPowerPlant).available(&player));
+        assert!(!building_admission(&compiled, BuildingKind::Factory).available(&player));
 
-        let base = compiled.building_names.resolve("base_building").unwrap();
+        let base = BuildingKind::Workshop;
         let order = compiled.buildings[base.index()]
             .replacements
             .iter()
-            .map(|(id, _)| id.map(|id| compiled.building_names.key(id).as_str()))
+            .map(|(id, _)| *id)
             .collect::<Vec<_>>();
-        assert_eq!(order, [Some("foreign_building"), Some("own_building")]);
+        assert_eq!(
+            order,
+            [
+                Some(BuildingKind::Factory),
+                Some(BuildingKind::OilPowerPlant)
+            ]
+        );
 
         let other_leader = Player {
             leader: "other_leader".into(),
             ..player
         };
-        assert!(building_admission(&compiled, "base_building").available(&other_leader));
+        assert!(building_admission(&compiled, BuildingKind::Workshop).available(&other_leader));
         assert!(
             compiled
                 .district_availability(&other_leader, &DistrictKind::Aqueduct)
@@ -900,8 +870,8 @@ mod tests {
         players.extend(
             rules
                 .unique_content
+                .buildings
                 .values()
-                .filter(|unique| unique.kind == ContentKind::Building)
                 .map(|unique| owner(&unique.civilization, &unique.leader)),
         );
         players.extend(
@@ -920,7 +890,7 @@ mod tests {
                 for key in rules.buildings.keys() {
                     assert_eq!(
                         building_admission(&compiled, key).available(&player),
-                        named.available(ContentKind::Building, key),
+                        named.building_available(key),
                         "{key}"
                     );
                 }

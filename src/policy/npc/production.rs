@@ -52,7 +52,7 @@ pub(crate) fn opening_score(
     unit_value_q8: u32,
 ) -> Option<i64> {
     match item {
-        Production::Building(kind) if kind.as_str() == "monument" => {
+        Production::Building(kind) if *kind == crate::model::BuildingKind::Monument => {
             opening_monument_value(delay, speed_percent)
         }
         Production::Unit(order) => match order.as_str() {

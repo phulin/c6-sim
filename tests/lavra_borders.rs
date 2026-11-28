@@ -1,3 +1,4 @@
+use c6_sim::model::BuildingKind;
 use c6_sim::model::DistrictKind;
 #[path = "support/vegetation.rs"]
 mod vegetation_fixture;
@@ -55,13 +56,21 @@ fn fixture() -> (Simulator, CityId, DistrictId, DistrictId) {
     assert!(plots.len() >= 3);
     let mut ids = vec![];
     for (plot, kind, buildings) in [
-        (plots[0], DistrictKind::Lavra, vec!["shrine", "temple"]),
+        (
+            plots[0],
+            DistrictKind::Lavra,
+            vec![BuildingKind::Shrine, BuildingKind::Temple],
+        ),
         (
             plots[1],
             DistrictKind::TheaterSquare,
-            vec!["amphitheater", "art_museum", "broadcast_center"],
+            vec![
+                BuildingKind::Amphitheater,
+                BuildingKind::ArtMuseum,
+                BuildingKind::BroadcastCenter,
+            ],
         ),
-        (plots[2], DistrictKind::Campus, vec!["library"]),
+        (plots[2], DistrictKind::Campus, vec![BuildingKind::Library]),
     ] {
         let tile = sim.game.board.get_mut(plot).unwrap();
         tile.terrain = Terrain::Grassland;
@@ -71,7 +80,7 @@ fn fixture() -> (Simulator, CityId, DistrictId, DistrictId) {
             city,
             kind: kind.into(),
             plot,
-            buildings: buildings.into_iter().map(str::to_owned).collect(),
+            buildings: buildings.into_iter().collect(),
             ..Default::default()
         });
         tile.district = Some(district);
@@ -119,7 +128,7 @@ fn writing(sim: &mut Simulator, city: CityId, theater: DistrictId, key: &str) ->
             person: id,
             target: Target::Slot(Slot {
                 city,
-                building: "amphitheater".into(),
+                owner: BuildingKind::Amphitheater.into(),
                 index: 0,
             }),
         },
@@ -340,7 +349,7 @@ fn activation_in_another_city_and_defeat_never_borrow_a_lavra() {
         city: other,
         kind: DistrictKind::TheaterSquare,
         plot,
-        buildings: ["amphitheater".into()].into(),
+        buildings: [BuildingKind::Amphitheater].into(),
         ..Default::default()
     });
     sim.game

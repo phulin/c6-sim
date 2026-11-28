@@ -248,7 +248,8 @@ pub(super) fn install(rules: &mut Ruleset) {
                 can_remove_improvements: matches!(id, "builder" | "military_engineer"),
                 can_trade: id == "trader",
                 upgrades_to: key(upgrade),
-                required_local_building: (id == "military_engineer").then(|| "armory".into()),
+                required_local_building: (id == "military_engineer")
+                    .then(|| crate::model::BuildingKind::Armory),
                 requirements: Requirements {
                     technology: key(technology),
                     civic: key(civic),
@@ -258,7 +259,7 @@ pub(super) fn install(rules: &mut Ruleset) {
             },
         );
         if outpost_unit {
-            rules.unique_content.insert(
+            rules.unique_content.items.insert(
                 id.into(),
                 UniqueContent {
                     constructible: false,

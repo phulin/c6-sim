@@ -1,4 +1,5 @@
 //! Public-reference approximate rules; these tests make no native-parity claim.
+use c6_sim::model::BuildingKind;
 use c6_sim::model::{DistrictKind, WonderKind};
 #[path = "support/policy_configuration.rs"]
 mod configuration_fixture;
@@ -71,13 +72,13 @@ fn district(
     city: CityId,
     plot: PlotId,
     kind: DistrictKind,
-    buildings: &[&str],
+    buildings: &[BuildingKind],
 ) -> DistrictId {
     let d = s.game.districts.insert(District {
         city,
         plot,
         kind,
-        buildings: buildings.iter().map(|x| (*x).into()).collect(),
+        buildings: buildings.iter().copied().collect(),
         ..Default::default()
     });
     s.game.cities.get_mut(city).unwrap().districts.push(d);
@@ -115,7 +116,7 @@ fn live_operation_reyna_radius_and_ownership_share_generation() {
         c,
         p[4],
         DistrictKind::IndustrialZone,
-        &["coal_power_plant", "oil_power_plant", "nuclear_power_plant"],
+        &[BuildingKind::CoalPowerPlant, BuildingKind::OilPowerPlant, BuildingKind::NuclearPowerPlant],
     );
     s.game
         .cities
@@ -142,7 +143,7 @@ fn live_operation_reyna_radius_and_ownership_share_generation() {
         .unwrap()
         .effects = biosphere_effects;
 
-    let hydro = district(&mut s, c, p[1], DistrictKind::Dam, &["hydroelectric_dam"]);
+    let hydro = district(&mut s, c, p[1], DistrictKind::Dam, &[BuildingKind::HydroelectricDam]);
     s.game
         .players
         .get_mut(PlayerId(0))
@@ -188,14 +189,14 @@ fn live_operation_reyna_radius_and_ownership_share_generation() {
         .get_mut(hydro)
         .unwrap()
         .buildings
-        .set_pillaged("hydroelectric_dam", true);
+        .set_pillaged(BuildingKind::HydroelectricDam, true);
     assert_eq!(tourism(&s, c), 12);
     s.game
         .districts
         .get_mut(hydro)
         .unwrap()
         .buildings
-        .set_pillaged("hydroelectric_dam", false);
+        .set_pillaged(BuildingKind::HydroelectricDam, false);
     s.game.districts.get_mut(hydro).unwrap().pillaged = true;
     assert_eq!(tourism(&s, c), 36);
     s.game.districts.get_mut(hydro).unwrap().pillaged = false;

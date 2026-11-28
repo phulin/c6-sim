@@ -1,5 +1,6 @@
 //! Pure consumers of immutable ordinary rules. All values retain hundredths.
 use super::*;
+use crate::model::BuildingKind;
 use crate::model::WonderKind;
 use crate::{
     diplomacy::CityStateCategory,
@@ -31,28 +32,21 @@ pub(crate) fn owned_wonder_definitions<'a>(
         .filter(move |(_, city)| game.cities.get(**city).is_some_and(|c| c.owner == actor))
         .filter_map(|(key, city)| rules.wonders.get(*key).map(|w| (*key, *city, w)))
 }
-pub fn has_building(rules: &Ruleset, game: &Game, city: CityId, kind: &str) -> bool {
+pub fn has_building(rules: &Ruleset, game: &Game, city: CityId, kind: BuildingKind) -> bool {
     game.cities
         .get(city)
         .into_iter()
         .flat_map(|c| c.districts.iter())
         .filter_map(|id| game.districts.get(*id))
         .flat_map(District::operating_buildings)
-        .any(|key| {
-            crate::civilization::is_kind(
-                rules,
-                crate::civilization::ContentKind::Building,
-                key,
-                kind,
-            )
-        })
+        .any(|key| crate::civilization::is_building(rules, key, kind))
 }
 
 pub(super) fn has_installed_building(
     rules: &Ruleset,
     game: &Game,
     city: CityId,
-    kind: &str,
+    kind: BuildingKind,
 ) -> bool {
     game.cities
         .get(city)
@@ -60,21 +54,14 @@ pub(super) fn has_installed_building(
         .flat_map(|c| &c.districts)
         .filter_map(|id| game.districts.get(*id))
         .flat_map(|d| d.buildings.installed())
-        .any(|key| {
-            crate::civilization::is_kind(
-                rules,
-                crate::civilization::ContentKind::Building,
-                key,
-                kind,
-            )
-        })
+        .any(|key| crate::civilization::is_building(rules, key, kind))
 }
 
-pub fn city_condition<K: AsRef<str>>(
+pub fn city_condition(
     rules: &Ruleset,
     game: &Game,
     city: CityId,
-    condition: &CityCondition<K>,
+    condition: &CityCondition,
 ) -> bool {
     let Some(c) = game.cities.get(city) else {
         return false;
@@ -117,10 +104,9 @@ pub fn city_condition<K: AsRef<str>>(
             .is_some_and(|g| g.promotions.len() as u32 >= *n),
         CityCondition::District(k) => district(*k),
         CityCondition::NoDistrict(k) => !district(*k),
-        CityCondition::Building(k) => has_building(rules, game, city, k.as_ref()),
+        CityCondition::Building(k) => has_building(rules, game, city, *k),
         CityCondition::BuildingEither(a, b) => {
-            has_building(rules, game, city, a.as_ref())
-                || has_building(rules, game, city, b.as_ref())
+            has_building(rules, game, city, *a) || has_building(rules, game, city, *b)
         }
         CityCondition::ForeignContinent => crate::geography::continent(game, c.plot)
             .zip(crate::geography::current_capital_continent(game, c.owner))
@@ -195,7 +181,7 @@ pub(crate) fn city_yields_without_modifiers(rules: &Ruleset, game: &Game, city: 
             PolicyEffect::BuildingYields(kinds, y) => {
                 // Preserve per-grant saturation for serialized custom rules.
                 for k in kinds {
-                    if has_building(rules, game, city, k) {
+                    if has_building(rules, game, city, *k) {
                         out += *y;
                     }
                 }
@@ -204,7 +190,7 @@ pub(crate) fn city_yields_without_modifiers(rules: &Ruleset, game: &Game, city: 
                 out.culture += n * specialty_district_count(rules, game, city) as i32
             }
             PolicyEffect::GovernorCitizenYields(y)
-                if city_condition(rules, game, city, &CityCondition::<Key>::Governor) =>
+                if city_condition(rules, game, city, &CityCondition::Governor) =>
             {
                 out += times(*y, c.population as i32)
             }
@@ -320,7 +306,7 @@ pub(crate) fn city_yield_percent_without_wonder_modifiers(
                 out += y
             }
             WonderEffect::GovernorForeignContinentPercent(y)
-                if city_condition(rules, game, city, &CityCondition::<Key>::Governor)
+                if city_condition(rules, game, city, &CityCondition::Governor)
                     && crate::geography::continent(game, c.plot)
                         .zip(crate::geography::original_capital_continent(game, c.owner))
                         .is_some_and(|(a, b)| a != b) =>
@@ -361,7 +347,11 @@ pub(crate) fn housing_sources(evaluation: &mut crate::query::housing::HousingEva
                 policy,
                 effect: PolicyEffect::WallHousing(amount),
             } => {
-                for wall in ["ancient_walls", "medieval_walls", "renaissance_walls"] {
+                for wall in [
+                    BuildingKind::AncientWalls,
+                    BuildingKind::MedievalWalls,
+                    BuildingKind::RenaissanceWalls,
+                ] {
                     evaluation.add(
                         HousingSource::PolicyWall { policy, wall },
                         HousingEffect::PolicyWall {
@@ -385,9 +375,13 @@ pub(crate) fn housing_sources(evaluation: &mut crate::query::housing::HousingEva
                 HousingEffect::Flat(def.abilities.district_housing),
             );
         }
-        for wall in ["ancient_walls", "medieval_walls", "renaissance_walls"]
-            .into_iter()
-            .filter(|_| def.abilities.wall_housing != 0)
+        for wall in [
+            BuildingKind::AncientWalls,
+            BuildingKind::MedievalWalls,
+            BuildingKind::RenaissanceWalls,
+        ]
+        .into_iter()
+        .filter(|_| def.abilities.wall_housing != 0)
         {
             evaluation.add(
                 HousingSource::GovernmentWall {
@@ -624,7 +618,10 @@ fn non_unit_production_matches(
                 rules,
                 game,
                 city,
-                &CityCondition::BuildingEither("military_academy", "seaport"),
+                &CityCondition::BuildingEither(
+                    BuildingKind::MilitaryAcademy,
+                    BuildingKind::Seaport,
+                ),
             )
         }
         Nuclear => ItemSelector::NuclearProjects.matches(rules, item),
@@ -906,7 +903,7 @@ pub fn faith_purchase_allowed(
                 || has_land_faith_purchase(rules, game, actor),
             )
         }),
-        Production::Building(key) => rules.buildings.get(key.as_str()).is_some_and(|building| {
+        Production::Building(key) => rules.buildings.get(*key).is_some_and(|building| {
             faith_building_purchase_allowed(building, || {
                 active_policy_effects(rules, game, actor)
                     .any(|effect| *effect == PolicyEffect::FaithEntertainmentPurchase)

@@ -105,12 +105,16 @@ fn flight_uses_current_modified_adjacency_excluding_building_and_city_culture() 
             ..Yields::ZERO
         }),
     });
-    r.buildings.get_mut("barracks").unwrap().yields.culture = 10000;
+    r.buildings
+        .get_mut(c6_sim::model::BuildingKind::Barracks)
+        .unwrap()
+        .yields
+        .culture = 10000;
     g.districts
         .get_mut(d)
         .unwrap()
         .buildings
-        .install("barracks".into());
+        .install(c6_sim::model::BuildingKind::Barracks);
     assert_eq!(source(&r, &g, PlayerId(0)), 400);
     assert_eq!(
         culture::tourism_sources_in_city(&r, &g, PlayerId(0), city).secular,

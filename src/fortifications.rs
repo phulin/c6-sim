@@ -1,4 +1,5 @@
 //! Combat profiles and recovery for City Centers and defensible districts.
+use crate::model::BuildingKind;
 use crate::model::DistrictKind;
 use crate::{
     ids::*,
@@ -59,14 +60,18 @@ pub struct FortifiedSite {
     pub completed: bool,
     pub shots_used: u32,
 }
-pub fn wall_family(rules: &Ruleset, key: &str) -> bool {
-    const WALLS: [&str; 3] = ["ancient_walls", "medieval_walls", "renaissance_walls"];
-    if !rules.unique_content.contains_key(key) {
+pub fn wall_family(rules: &Ruleset, key: BuildingKind) -> bool {
+    const WALLS: [BuildingKind; 3] = [
+        BuildingKind::AncientWalls,
+        BuildingKind::MedievalWalls,
+        BuildingKind::RenaissanceWalls,
+    ];
+    if !rules.unique_content.buildings.contains_key(key) {
         return WALLS.contains(&key) && rules.buildings.contains_key(key);
     }
-    WALLS.iter().any(|base| {
-        crate::civilization::is_kind(rules, crate::civilization::ContentKind::Building, key, base)
-    })
+    WALLS
+        .iter()
+        .any(|base| crate::civilization::is_building(rules, key, *base))
 }
 pub fn steel(game: &Game, owner: PlayerId) -> bool {
     game.players
@@ -84,7 +89,7 @@ pub fn capacity(rules: &Ruleset, game: &Game, city: CityId) -> u32 {
         .iter()
         .filter_map(|id| game.districts.get(*id))
         .flat_map(|d| d.buildings.installed())
-        .filter(|key| wall_family(rules, key))
+        .filter(|key| wall_family(rules, *key))
         .filter_map(|key| rules.buildings.get(key))
         .map(|b| b.defense.max(0) as u32)
         .fold(0u32, u32::saturating_add)
@@ -683,7 +688,7 @@ pub struct CapturePlan {
     pub captor: PlayerId,
     pub previous_has_steel: bool,
     pub captor_has_steel: bool,
-    pub old_wall_inventory: Vec<(String, crate::model::BuildingStatus)>,
+    pub old_wall_inventory: Vec<(BuildingKind, crate::model::BuildingStatus)>,
     pub old_parent_capacity: u32,
     pub old_site_plots: Vec<PlotId>,
     pub capacities: Vec<(FortifiedSiteId, u32)>,
@@ -706,7 +711,7 @@ pub fn capture_plan(rules: &Ruleset, game: &Game, city: CityId, captor: PlayerId
             .flat_map(|d| {
                 d.buildings
                     .installed()
-                    .filter(|key| wall_family(rules, key))
+                    .filter(|key| wall_family(rules, *key))
                     .map(move |key| (key.clone(), d.buildings.status(key).unwrap()))
             })
             .collect(),
@@ -738,17 +743,16 @@ pub fn military_aftermath(rules: &Ruleset, game: &mut Game, plan: &CapturePlan) 
             .unwrap()
             .buildings
             .installed()
-            .cloned()
             .collect();
         for key in keys {
-            let walls = wall_family(rules, &key);
+            let walls = wall_family(rules, key);
             if walls {
                 if !modern {
-                    game.districts.get_mut(id).unwrap().buildings.remove(&key);
-                    crate::production::discard_building_repair(game, id, &key);
+                    game.districts.get_mut(id).unwrap().buildings.remove(key);
+                    crate::production::discard_building_repair(game, id, key);
                 }
-            } else if key != "palace" {
-                crate::tactics::pillage_building(rules, game, id, &key);
+            } else if key != BuildingKind::Palace {
+                crate::tactics::pillage_building(rules, game, id, key);
             }
         }
     }
@@ -803,9 +807,9 @@ pub(crate) fn defeat_district(
     // A placed district carries combat damage in its fortification state.
     if crate::production::district_completed(d) {
         d.pillaged = true;
-        let keys: Vec<_> = d.buildings.installed().cloned().collect();
+        let keys: Vec<_> = d.buildings.installed().collect();
         for key in keys {
-            crate::tactics::pillage_building(rules, game, district, &key);
+            crate::tactics::pillage_building(rules, game, district, key);
         }
     }
     let d = game.districts.get(district).unwrap();

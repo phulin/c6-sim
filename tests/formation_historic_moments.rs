@@ -1,3 +1,4 @@
+use c6_sim::model::BuildingKind;
 #[path = "support/policy_configuration.rs"]
 mod configuration_fixture;
 

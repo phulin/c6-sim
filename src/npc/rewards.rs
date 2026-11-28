@@ -153,7 +153,7 @@ fn reward_unit(
                 d.class == UnitClass::Recon
             } else {
                 key.as_str() == family
-            }) && !rules.unique_content.contains_key(*key)
+            }) && !rules.unique_content.items.contains_key(*key)
                 && d.requirements
                     .technology
                     .as_ref()

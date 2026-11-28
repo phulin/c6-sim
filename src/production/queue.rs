@@ -348,7 +348,6 @@ pub(crate) fn plan_queue_edit(
             let mut item = item.clone();
             item.bind_unit_kind(&game.units);
             item.bind_project_kind(game.systems.project_names.as_ref());
-            item.bind_building_kind(game.systems.building_names.as_ref());
             construction::truth_can_enqueue(rules, game, city, &item, catalog)?;
             Ok(QueuePlan::Append {
                 city,
@@ -594,7 +593,7 @@ pub(super) fn validate_queue(
                     && (order.formation == crate::model::UnitFormation::Single
                         || crate::formation_production::eligible(def))
             }),
-            Production::Building(key) => rules.buildings.contains_key(key.as_str()),
+            Production::Building(key) => rules.buildings.contains_key(*key),
             Production::District { kind, plot, layout } => {
                 if c.production_bank.investment(item).is_some() {
                     placed_district(game, city, kind, *plot)
@@ -628,7 +627,7 @@ pub(super) fn validate_queue(
                     game.districts
                         .get(*district)
                         .is_some_and(|d| d.city == city)
-                        && rules.buildings.contains_key(building)
+                        && rules.buildings.contains_key(*building)
                 }
                 crate::tactics::RepairTarget::Wonder(plot) => {
                     crate::production::pillaged_wonder_at(game, city, *plot).is_some()

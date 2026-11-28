@@ -37,7 +37,7 @@ fn mandatory_selection_survives_budget_exhaustion() {
         ACTOR,
         Command::SetProduction {
             city,
-            production: Production::Building("monument".into()),
+            production: Production::Building(c6_sim::model::BuildingKind::Monument),
         },
     )
     .unwrap();

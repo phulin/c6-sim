@@ -1,4 +1,5 @@
 use c6_sim::model::DistrictKind;
+use c6_sim::model::BuildingKind;
 use c6_sim::{
     content::stock_ruleset,
     ids::*,
@@ -48,7 +49,7 @@ fn fixture() -> (c6_sim::rules::Ruleset, Game, CityId, CityId) {
             city: c,
             kind: DistrictKind::HolySite,
             plot: g.cities.get(c).unwrap().plot,
-            buildings: ["shrine".into(), "temple".into()].into(),
+            buildings: [BuildingKind::Shrine, BuildingKind::Temple].into(),
             ..Default::default()
         });
         g.cities.get_mut(c).unwrap().districts.push(d);
@@ -372,7 +373,7 @@ fn warrior_monks_purchase_gates_are_explicit() {
         .get_mut(site)
         .unwrap()
         .buildings
-        .remove("temple");
+        .remove(BuildingKind::Temple);
     assert!(religion::purchase_allowed(&r, &g, PlayerId(0), a, "warrior_monk").is_err());
     assert!(
         religion::validate(
@@ -416,8 +417,18 @@ fn founder_benefits_and_worship_category_are_exclusive() {
     let before = g.players.get(PlayerId(0)).unwrap().gold.cents();
     religion::on_player_turn(&r, &mut g, PlayerId(0));
     assert!(g.players.get(PlayerId(0)).unwrap().gold.cents() > before);
-    assert!(!religion::worship_building_allowed(&r, &g, a, "wat"));
-    assert!(religion::worship_building_allowed(&r, &g, a, "mosque"));
+    assert!(!religion::worship_building_allowed(
+        &r,
+        &g,
+        a,
+        BuildingKind::Wat
+    ));
+    assert!(religion::worship_building_allowed(
+        &r,
+        &g,
+        a,
+        BuildingKind::Mosque
+    ));
 }
 #[test]
 fn gathering_storm_beliefs_use_adjacency_housing_and_city_income() {
@@ -715,7 +726,7 @@ fn theological_lavras_use_the_strongest_matching_faith_output() {
     let hostile = game.cities.get(home).unwrap().districts[0];
     let district = game.districts.get_mut(hostile).unwrap();
     district.plot = from;
-    district.buildings.install("synagogue".into());
+    district.buildings.install(BuildingKind::Synagogue);
     game.board.get_mut(from).unwrap().district = Some(hostile);
     game.board.get_mut(from).unwrap().owner = Some(PlayerId(0));
     let second = game.cities.insert(City {
@@ -729,7 +740,7 @@ fn theological_lavras_use_the_strongest_matching_faith_output() {
         city: second,
         plot: weaker,
         kind: DistrictKind::HolySite,
-        buildings: ["shrine".into()].into(),
+        buildings: [BuildingKind::Shrine].into(),
         ..District::default()
     });
     game.cities
@@ -790,13 +801,13 @@ fn theological_lavras_use_the_strongest_matching_faith_output() {
         .get_mut(strongest)
         .unwrap()
         .buildings
-        .set_pillaged("temple", true);
+        .set_pillaged(BuildingKind::Temple, true);
     check_damage(&game, -18);
     game.districts
         .get_mut(strongest)
         .unwrap()
         .buildings
-        .set_pillaged("shrine", true);
+        .set_pillaged(BuildingKind::Shrine, true);
     game.districts.get_mut(strongest).unwrap().pillaged = true;
     // When the stronger site's district and buildings are pillaged, the foreign site adds +2.
     check_damage(&game, -17);
@@ -804,9 +815,9 @@ fn theological_lavras_use_the_strongest_matching_faith_output() {
     let mut flooded = game.clone();
     let district = flooded.districts.get_mut(strongest).unwrap();
     district.pillaged = false;
-    district.buildings.install("dar_e_mehr".into());
+    district.buildings.install(BuildingKind::DarEMehr);
     flooded.world.era = Era::Classical;
-    religion::building_completed(&mut flooded, foreign, "dar_e_mehr");
+    religion::building_completed(&mut flooded, foreign, BuildingKind::DarEMehr);
     flooded.world.era = Era::Renaissance;
     flooded.board.get_mut(to).unwrap().river = true;
     c6_sim::environment::resolve_disaster(
@@ -818,7 +829,7 @@ fn theological_lavras_use_the_strongest_matching_faith_output() {
     );
     let district = flooded.districts.get(strongest).unwrap();
     assert!(district.pillaged);
-    assert!(district.buildings.is_unpillaged("dar_e_mehr"));
+    assert!(district.buildings.is_unpillaged(BuildingKind::DarEMehr));
     assert!(
         flooded
             .systems

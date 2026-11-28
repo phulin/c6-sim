@@ -337,7 +337,7 @@ fn partisan_kind(rules: &Ruleset, era: Era) -> Option<&str> {
             def.domain == Domain::Land
                 && def.class == UnitClass::AntiCavalry
                 && def.era <= era
-                && !rules.unique_content.contains_key(*key)
+                && !rules.unique_content.items.contains_key(*key)
         })
         .max_by_key(|(_, def)| (def.era, def.melee))
         .map(|(key, _)| key.as_str())

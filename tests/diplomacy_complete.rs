@@ -1076,12 +1076,12 @@ fn reciprocal_great_work_exchange_uses_vacated_slots_atomically() {
     }
     let slot_a = Slot {
         city: a,
-        building: "palace".into(),
+        owner: c6_sim::model::BuildingKind::Palace.into(),
         index: 0,
     };
     let slot_b = Slot {
         city: b,
-        building: "palace".into(),
+        owner: c6_sim::model::BuildingKind::Palace.into(),
         index: 0,
     };
     for (i, slot) in [slot_a.clone(), slot_b.clone()].into_iter().enumerate() {

@@ -1,5 +1,6 @@
 //! Independent public-reference rules. These tests make no native parity claim.
 use super::owner_activation::next_activation;
+use c6_sim::model::BuildingKind;
 use c6_sim::model::DistrictKind;
 use c6_sim::{
     action_space::ActionFamily,
@@ -101,13 +102,13 @@ fn district(
     city: CityId,
     plot: PlotId,
     kind: DistrictKind,
-    buildings: &[&str],
+    buildings: &[BuildingKind],
 ) -> DistrictId {
     let id = game.districts.insert(District {
         city,
         plot,
         kind: kind,
-        buildings: buildings.iter().map(|k| (*k).into()).collect(),
+        buildings: buildings.iter().copied().collect(),
         ..Default::default()
     });
     game.cities.get_mut(city).unwrap().districts.push(id);
@@ -334,7 +335,7 @@ fn heritage_selects_and_expires_great_work_tourism_with_printing() {
         id,
         PlotId(0),
         DistrictKind::TheaterSquare,
-        &["amphitheater", "broadcast_center"],
+        &[BuildingKind::Amphitheater, BuildingKind::BroadcastCenter],
     );
     game.players
         .get_mut(ACTOR)
@@ -349,7 +350,7 @@ fn heritage_selects_and_expires_great_work_tourism_with_printing() {
         era: Era::Classical,
         location: Slot {
             city: id,
-            building: "amphitheater".into(),
+            owner: BuildingKind::Amphitheater.into(),
             index: 0,
         }
         .into(),
@@ -362,7 +363,7 @@ fn heritage_selects_and_expires_great_work_tourism_with_printing() {
         era: Era::Classical,
         location: Slot {
             city: id,
-            building: "broadcast_center".into(),
+            owner: BuildingKind::BroadcastCenter.into(),
             index: 0,
         }
         .into(),

@@ -1334,7 +1334,7 @@ fn unique_rules(sim: &mut Simulator) {
     actual.upgrades_to = Some("musketman".into());
     actual.cost += 1234;
     rules.units.insert("test_unique".into(), actual);
-    rules.unique_content.insert(
+    rules.unique_content.items.insert(
         "test_unique".into(),
         UniqueContent {
             constructible: true,

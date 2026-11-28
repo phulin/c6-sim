@@ -1,3 +1,4 @@
+use c6_sim::model::BuildingKind;
 use c6_sim::model::{DistrictKind, WonderKind};
 use c6_sim::{
     Command, Simulator,
@@ -373,9 +374,13 @@ fn derived_economy_obeys_catalog_and_active_modifiers() {
         .copied()
         .find(|id| game.districts.get(*id).unwrap().kind == DistrictKind::CityCenter)
         .unwrap();
-    for (level, wall) in ["ancient_walls", "medieval_walls", "renaissance_walls"]
-        .into_iter()
-        .enumerate()
+    for (level, wall) in [
+        BuildingKind::AncientWalls,
+        BuildingKind::MedievalWalls,
+        BuildingKind::RenaissanceWalls,
+    ]
+    .into_iter()
+    .enumerate()
     {
         game.districts
             .get_mut(center)
@@ -391,7 +396,7 @@ fn derived_economy_obeys_catalog_and_active_modifiers() {
         .get_mut(center)
         .unwrap()
         .buildings
-        .set_pillaged("renaissance_walls", true);
+        .set_pillaged(BuildingKind::RenaissanceWalls, true);
     assert_eq!(query::housing(&rules, &game, city), housing + 2);
     assert!(query::can_research(&rules, &game, owner, "pottery", false));
     assert!(!query::can_research(&rules, &game, owner, "writing", false));
@@ -565,7 +570,7 @@ fn trade_capacity_applies_global_and_active_local_sources_once() {
         city,
         kind: DistrictKind::CommercialHub,
         plot: district_plot,
-        buildings: ["market".into()].into(),
+        buildings: [BuildingKind::Market].into(),
         ..District::default()
     });
     let c = game.cities.get_mut(city).unwrap();
@@ -651,7 +656,7 @@ fn unit_modifiers_include_owned_wonders_and_unpillaged_buildings_once() {
     );
     rules
         .buildings
-        .get_mut("market")
+        .get_mut(BuildingKind::Market)
         .unwrap()
         .modifiers
         .push(Modifier {
@@ -662,7 +667,7 @@ fn unit_modifiers_include_owned_wonders_and_unpillaged_buildings_once() {
     let district = game.districts.insert(District {
         city,
         kind: DistrictKind::CommercialHub,
-        buildings: ["market".into()].into(),
+        buildings: [BuildingKind::Market].into(),
         ..District::default()
     });
     game.cities.get_mut(city).unwrap().districts.push(district);
@@ -684,7 +689,7 @@ fn unit_modifiers_include_owned_wonders_and_unpillaged_buildings_once() {
         .get_mut(district)
         .unwrap()
         .buildings
-        .set_pillaged("market", true);
+        .set_pillaged(BuildingKind::Market, true);
     assert_eq!(
         query::unit_stats(&rules, &game, unit).unwrap().movement,
         baseline

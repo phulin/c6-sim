@@ -1,9 +1,10 @@
 use super::*;
 use crate::civilization::{
-    ContentKind, infrastructure,
+    infrastructure,
     traits::{Trait, has as has_trait},
 };
 use crate::culture::Class;
+use crate::model::BuildingKind;
 use crate::model::DistrictKind;
 use crate::modifier::{
     AdjacentPlotCondition, Adjustments, CityItemProductionModifier, DistrictAdjacencyRecipient,
@@ -211,15 +212,18 @@ fn stock_city_belief_rules(id: BeliefId) -> &'static [Rule] {
                 CityCondition::District(DistrictKind::HolySite),
                 Class::Prophet,
             ),
-            points(CityCondition::Building("library".into()), Class::Scientist),
             points(
-                CityCondition::Building("amphitheater".into()),
+                CityCondition::Building(BuildingKind::Library),
+                Class::Scientist,
+            ),
+            points(
+                CityCondition::Building(BuildingKind::Amphitheater),
                 Class::Writer,
             ),
         ]
     });
     static CHORAL_MUSIC: LazyLock<[Rule; 2]> = LazyLock::new(|| {
-        ["shrine", "temple"].map(|key| Rule {
+        [BuildingKind::Shrine, BuildingKind::Temple].map(|key| Rule {
             recipient: RecipientKind::CityPerOperatingBuilding,
             conditions: vec![RecipientCondition::BuildingFamily(key.into())],
             operations: vec![Add(Value::IntrinsicBuildingYield {
@@ -330,14 +334,12 @@ pub fn install_rules(rules: &mut Ruleset) {
     for &id in BeliefId::ALL {
         let b = id.definition();
         let modifier_rules = if id == BeliefId::FeedTheWorld {
-            ["shrine", "temple"]
+            [BuildingKind::Shrine, BuildingKind::Temple]
                 .into_iter()
                 .filter(|&key| rules.buildings.contains_key(key))
                 .map(|key| Rule {
                     recipient: RecipientKind::City,
-                    conditions: vec![RecipientCondition::City(CityCondition::Building(
-                        key.into(),
-                    ))],
+                    conditions: vec![RecipientCondition::City(CityCondition::Building(key))],
                     operations: vec![
                         Operation::Add(Value::Food(300)),
                         Operation::Add(Value::Housing(2)),
@@ -366,7 +368,7 @@ pub fn install_rules(rules: &mut Ruleset) {
                             )
                         }
                         RecipientCondition::BuildingFamily(kind) => {
-                            rules.buildings.contains_key(kind)
+                            rules.buildings.contains_key(*kind)
                         }
                         _ => true,
                     })
@@ -447,44 +449,65 @@ pub fn install_rules(rules: &mut Ruleset) {
             ..Default::default()
         },
     );
-    for b in worship_beliefs() {
+    for (id, building) in WORSHIP_BUILDINGS {
         let mut yields = Yields {
             faith: 300,
             ..Yields::ZERO
         };
-        match b.key {
-            "gurdwara" => yields.food = 200,
-            "meeting_house" => yields.production = 200,
-            "wat" => yields.science = 200,
-            "synagogue" => yields.faith = 500,
+        match id {
+            BeliefId::Gurdwara => yields.food = 200,
+            BeliefId::MeetingHouse => yields.production = 200,
+            BeliefId::Wat => yields.science = 200,
+            BeliefId::Synagogue => yields.faith = 500,
             _ => {}
         }
         rules.buildings.insert(
-            b.key.into(),
+            building,
             BuildingDef {
-                name: b.name.into(),
+                name: id.definition().name.into(),
                 district: DistrictKind::HolySite,
                 cost: 19000,
                 gold_cost: 0,
                 yields,
-                amenities: i32::from(b.key == "stupa"),
-                housing: i32::from(b.key == "gurdwara"),
-                prerequisite_building: Some("temple".into()),
-                mutually_exclusive_buildings: worship_beliefs()
-                    .filter(|other| other.key != b.key)
-                    .map(|other| other.key.into())
+                amenities: i32::from(id == BeliefId::Stupa),
+                housing: i32::from(id == BeliefId::Gurdwara),
+                prerequisite_building: Some(BuildingKind::Temple),
+                mutually_exclusive_buildings: WORSHIP_BUILDINGS
+                    .into_iter()
+                    .filter_map(|(_, kind)| (kind != building).then_some(kind))
                     .collect(),
                 ..Default::default()
             },
         );
     }
 }
-fn worship_beliefs() -> impl Iterator<Item = Belief> {
-    BeliefId::ALL
-        .iter()
-        .copied()
-        .filter(|id| id.category() == Category::Worship)
-        .map(BeliefId::definition)
+
+pub(super) const WORSHIP_BUILDINGS: [(BeliefId, BuildingKind); 9] = [
+    (BeliefId::Gurdwara, BuildingKind::Gurdwara),
+    (BeliefId::MeetingHouse, BuildingKind::MeetingHouse),
+    (BeliefId::Mosque, BuildingKind::Mosque),
+    (BeliefId::Pagoda, BuildingKind::Pagoda),
+    (BeliefId::Synagogue, BuildingKind::Synagogue),
+    (BeliefId::Wat, BuildingKind::Wat),
+    (BeliefId::Stupa, BuildingKind::Stupa),
+    (BeliefId::Cathedral, BuildingKind::Cathedral),
+    (BeliefId::DarEMehr, BuildingKind::DarEMehr),
+];
+
+pub(crate) fn worship_building(id: BeliefId) -> Option<BuildingKind> {
+    WORSHIP_BUILDINGS
+        .into_iter()
+        .find_map(|(belief, building)| (belief == id).then_some(building))
+}
+
+pub(crate) fn is_worship_building(building: BuildingKind) -> bool {
+    worship_id(building).is_some()
+}
+
+fn worship_id(kind: BuildingKind) -> Option<BeliefId> {
+    WORSHIP_BUILDINGS
+        .into_iter()
+        .find_map(|(id, building)| (building == kind).then_some(id))
 }
 
 pub(super) fn pantheon(game: &Game, owner: PlayerId, id: BeliefId) -> bool {
@@ -580,15 +603,15 @@ pub(super) fn city_yields(rules: &Ruleset, game: &Game, city: CityId) -> Yields 
     let surviving = game.systems.religion.surviving_dar_e_mehr.contains(&city)
         && game.cities.get(city).is_some_and(|c| {
             c.districts.iter().any(|id| {
-                game.districts
-                    .get(*id)
-                    .is_some_and(|d| d.pillaged && d.buildings.is_unpillaged("dar_e_mehr"))
+                game.districts.get(*id).is_some_and(|d| {
+                    d.pillaged && d.buildings.is_unpillaged(BuildingKind::DarEMehr)
+                })
             })
         });
     if surviving {
         y.faith += 300;
     }
-    if (building(rules, game, city, "dar_e_mehr") || surviving)
+    if (building(rules, game, city, BuildingKind::DarEMehr) || surviving)
         && let Some(since) = game.systems.religion.dar_e_mehr_since.get(&city)
     {
         y.faith += (game.world.era as i32 - *since as i32).max(0) * 100;
@@ -728,7 +751,7 @@ pub fn allows_building_faith_purchase(
     rules: &Ruleset,
     game: &Game,
     city: CityId,
-    building_key: &str,
+    building_key: BuildingKind,
 ) -> bool {
     if !game.cities.contains(city) {
         return false;
@@ -738,30 +761,23 @@ pub fn allows_building_faith_purchase(
     }
     follower_belief_active(rules, game, city, "jesuit_education")
         && [
-            "library",
-            "university",
-            "research_lab",
-            "amphitheater",
-            "art_museum",
-            "archaeological_museum",
-            "broadcast_center",
+            BuildingKind::Library,
+            BuildingKind::University,
+            BuildingKind::ResearchLab,
+            BuildingKind::Amphitheater,
+            BuildingKind::ArtMuseum,
+            BuildingKind::ArchaeologicalMuseum,
+            BuildingKind::BroadcastCenter,
         ]
         .iter()
-        .any(|base| {
-            crate::civilization::is_kind(
-                rules,
-                crate::civilization::ContentKind::Building,
-                building_key,
-                base,
-            )
-        })
+        .any(|base| crate::civilization::is_building(rules, building_key, *base))
 }
 
 pub(crate) fn righteousness_worship_discount(
     rules: &Ruleset,
     game: &Game,
     city: CityId,
-    building: &str,
+    building: BuildingKind,
 ) -> i32 {
     let eligible = || {
         let belief = worship_base(rules, building)?;
@@ -774,20 +790,14 @@ pub(crate) fn righteousness_worship_discount(
     eligible().unwrap_or_default()
 }
 
-fn worship_base(rules: &Ruleset, key: &str) -> Option<BeliefId> {
-    let worship_id =
-        |key: &str| BeliefId::from_key(key).filter(|id| id.category() == Category::Worship);
-    // A key without a replacement declaration can match only itself.
-    if !rules.unique_content.contains_key(key) {
-        return worship_id(key).filter(|_| rules.buildings.contains_key(key));
-    }
-    // Validate the chain through its root before looking for the earliest catalog match.
-    infrastructure::root(rules, ContentKind::Building, key).ok()?;
-    std::iter::successors(Some(key), |&ancestor| {
-        rules.unique_content.get(ancestor)?.replaces.as_deref()
+fn worship_base(rules: &Ruleset, key: BuildingKind) -> Option<BeliefId> {
+    infrastructure::fold_building_ancestors(rules, key, None, |best, kind| {
+        if let Some(id) = worship_id(kind) {
+            *best = Some(best.map_or(id, |best: BeliefId| best.min(id)));
+        }
     })
-    .filter_map(worship_id)
-    .min()
+    .ok()?
+    .1
 }
 fn city_has_worship_belief(game: &Game, city: CityId, belief: BeliefId) -> bool {
     game.cities
@@ -795,7 +805,12 @@ fn city_has_worship_belief(game: &Game, city: CityId, belief: BeliefId) -> bool 
         .and_then(majority)
         .is_some_and(|religion| has(game, religion, belief))
 }
-pub fn worship_building_allowed(rules: &Ruleset, game: &Game, city: CityId, key: &str) -> bool {
+pub fn worship_building_allowed(
+    rules: &Ruleset,
+    game: &Game,
+    city: CityId,
+    key: BuildingKind,
+) -> bool {
     worship_base(rules, key).is_none_or(|belief| city_has_worship_belief(game, city, belief))
 }
 
@@ -908,7 +923,7 @@ impl<'a> FollowerBenefits<'a> {
         &self,
         city: CityId,
         selects: fn(Operation) -> bool,
-    ) -> impl Iterator<Item = (&'a str, &'a str, Adjustments)> {
+    ) -> impl Iterator<Item = (&'a str, BuildingKind, Adjustments)> {
         matching_city_belief_rules(
             self.rules,
             self.game,
@@ -956,7 +971,7 @@ impl<'a> FollowerBenefits<'a> {
         let mut bonus = Values::default();
         for (_, _, actual, def) in operating_building_definitions(self.rules, self.game, city) {
             for &(family, operations) in &modifiers {
-                if crate::civilization::is_kind(self.rules, ContentKind::Building, actual, family) {
+                if crate::civilization::is_building(self.rules, actual, family) {
                     for &operation in operations {
                         if let Operation::Add(Value::IntrinsicBuildingYield { source, target }) =
                             operation
@@ -981,51 +996,50 @@ pub fn follower_belief_active(rules: &Ruleset, game: &Game, city: CityId, key: &
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::civilization::UniqueContent;
 
     #[test]
     fn worship_replacement_uses_the_first_catalog_match_in_a_valid_chain() {
         let mut rules = Ruleset::default();
         install_rules(&mut rules);
-        assert_eq!(worship_base(&rules, "mosque").unwrap().key(), "mosque");
-        assert!(worship_base(&rules, "not_a_building").is_none());
+        assert_eq!(
+            worship_base(&rules, BuildingKind::Mosque).unwrap(),
+            BeliefId::Mosque
+        );
+        assert!(worship_base(&rules, BuildingKind::Palace).is_none());
 
-        let replacement = |kind, parent: &str| UniqueContent {
+        let replacement = |parent: BuildingKind| crate::civilization::UniqueBuilding {
             constructible: true,
-            kind,
             civilization: None,
             leader: None,
             replaces: Some(parent.into()),
         };
         rules
             .buildings
-            .insert("new_worship".into(), BuildingDef::default());
+            .insert(BuildingKind::Shrine, BuildingDef::default());
         for (key, parent) in [
-            ("new_worship", "mosque"),
-            ("mosque", "gurdwara"),
-            ("gurdwara", "wat"),
+            (BuildingKind::Shrine, BuildingKind::Mosque),
+            (BuildingKind::Mosque, BuildingKind::Gurdwara),
+            (BuildingKind::Gurdwara, BuildingKind::Wat),
         ] {
             rules
                 .unique_content
-                .insert(key.into(), replacement(ContentKind::Building, parent));
+                .buildings
+                .insert(key.into(), replacement(parent));
         }
         assert_eq!(
-            worship_base(&rules, "new_worship").unwrap().key(),
-            "gurdwara"
+            worship_base(&rules, BuildingKind::Shrine).unwrap(),
+            BeliefId::Gurdwara
         );
 
-        let wat = rules.buildings.remove("wat").unwrap();
-        assert!(worship_base(&rules, "wat").is_none());
-        assert!(worship_base(&rules, "new_worship").is_none());
-        rules.buildings.insert("wat".into(), wat);
+        let wat = rules.buildings.remove(BuildingKind::Wat).unwrap();
+        assert!(worship_base(&rules, BuildingKind::Wat).is_none());
+        assert!(worship_base(&rules, BuildingKind::Shrine).is_none());
+        rules.buildings.insert(BuildingKind::Wat, wat);
 
         rules
             .unique_content
-            .insert("wat".into(), replacement(ContentKind::Unit, "mosque"));
-        assert!(worship_base(&rules, "new_worship").is_none());
-        rules
-            .unique_content
-            .insert("wat".into(), replacement(ContentKind::Building, "mosque"));
-        assert!(worship_base(&rules, "new_worship").is_none());
+            .buildings
+            .insert(BuildingKind::Wat, replacement(BuildingKind::Mosque));
+        assert!(worship_base(&rules, BuildingKind::Shrine).is_none());
     }
 }

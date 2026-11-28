@@ -1,5 +1,6 @@
 //! Stock scheduled storm plot effects, in authored row order.
 use super::{DisasterKind, DisasterOccurrence, HazardMetadata, refresh_city_free_power};
+use crate::model::BuildingKind;
 use crate::model::DistrictKind;
 use crate::{
     ids::{CityId, DistrictId, PlayerId, PlotId, UnitId},
@@ -378,9 +379,9 @@ impl DisasterPlot {
         crate::religion::on_natural_disaster_district_pillaged(game, id);
         let district = game.districts.get_mut(id).unwrap();
         let mut changed = !district.pillaged;
-        let buildings: Vec<_> = district.buildings.unpillaged().cloned().collect();
+        let buildings: Vec<_> = district.buildings.unpillaged().collect();
         for building in buildings {
-            changed |= pillage_storm_building(district, &building);
+            changed |= pillage_storm_building(district, building);
         }
         district.set_pillaged(true);
         Some(changed)
@@ -406,7 +407,7 @@ impl DisasterPlot {
             .filter_map(|key| rules.buildings.get(key).map(|def| (Reverse(def.cost), key)))
             .min()
             .map(|(_, key)| key.clone());
-        building.is_some_and(|key| pillage_storm_building(district, &key))
+        building.is_some_and(|key| pillage_storm_building(district, key))
     }
 
     pub(super) fn lose_population(&self, rules: &Ruleset, game: &mut Game) -> bool {
@@ -512,8 +513,8 @@ fn disaster_resistant_improvement(kind: &str) -> bool {
     )
 }
 
-fn pillage_storm_building(district: &mut District, key: &str) -> bool {
-    if matches!(key, "flood_barrier" | "dar_e_mehr") {
+fn pillage_storm_building(district: &mut District, key: BuildingKind) -> bool {
+    if matches!(key, BuildingKind::FloodBarrier | BuildingKind::DarEMehr) {
         return false;
     }
     district.buildings.set_pillaged(key, true);

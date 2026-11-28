@@ -1,4 +1,5 @@
 //! Public-description coverage for the approximate simulator, not native parity.
+use c6_sim::model::BuildingKind;
 use c6_sim::model::DistrictKind;
 #[path = "support/vegetation.rs"]
 mod vegetation_fixture;
@@ -40,7 +41,7 @@ fn fixture() -> (Simulator, CityId, DistrictId, Vec<PlotId>) {
         city,
         kind: DistrictKind::Campus,
         plot,
-        buildings: ["library".into(), "navigation_school".into()].into(),
+        buildings: [BuildingKind::Library, BuildingKind::NavigationSchool].into(),
         ..Default::default()
     });
     sim.game
@@ -127,7 +128,7 @@ fn terrain_science_is_city_income_independent_of_building_multiplier_and_power()
         (before + 600) * 150 / 100
     );
     assert_eq!(
-        c6_sim::environment::power_building("navigation_school"),
+        c6_sim::environment::power_building(BuildingKind::NavigationSchool),
         (0, c6_sim::yields::Yields::ZERO)
     );
 }
@@ -161,7 +162,7 @@ fn naval_declaration_stacks_once_and_does_not_discount_purchase() {
     assert_eq!(
         rate.contributions
             .iter()
-            .filter(|c| c.source == ProductionRuleSource::Building("navigation_school".into()))
+            .filter(|c| c.source == ProductionRuleSource::Building(BuildingKind::NavigationSchool))
             .count(),
         1
     );
@@ -184,7 +185,7 @@ fn naval_declaration_stacks_once_and_does_not_discount_purchase() {
         .get_mut(campus)
         .unwrap()
         .buildings
-        .remove("navigation_school");
+        .remove(BuildingKind::NavigationSchool);
     assert_eq!(
         query::purchase_cost(&sim.rules, &sim.game, actor, city, &item, false),
         Some(price)
@@ -206,7 +207,8 @@ fn pillage_placed_district_and_capture_use_current_physical_source() {
     for state in 0..3 {
         let d = sim.game.districts.get_mut(campus).unwrap();
         d.pillaged = state == 0;
-        d.buildings.set_pillaged("navigation_school", state == 1);
+        d.buildings
+            .set_pillaged(BuildingKind::NavigationSchool, state == 1);
         d.construction = if state == 2 {
             ConstructionStatus::Placed
         } else {
@@ -222,7 +224,8 @@ fn pillage_placed_district_and_capture_use_current_physical_source() {
     }
     let d = sim.game.districts.get_mut(campus).unwrap();
     d.construction = ConstructionStatus::Complete;
-    d.buildings.set_pillaged("navigation_school", false);
+    d.buildings
+        .set_pillaged(BuildingKind::NavigationSchool, false);
     // Foreign replacement becomes the recipient base; custom definitions remain authoritative.
     let new_owner = sim
         .game
@@ -243,13 +246,13 @@ fn pillage_placed_district_and_capture_use_current_physical_source() {
         .get_mut(campus)
         .unwrap()
         .buildings
-        .remove("navigation_school");
+        .remove(BuildingKind::NavigationSchool);
     sim.game
         .districts
         .get_mut(campus)
         .unwrap()
         .buildings
-        .install("university".into());
+        .install(BuildingKind::University);
     assert_eq!(terrain_science(&sim, city), 0);
     assert_eq!(
         unit_production_breakdown(&sim.rules, &sim.game, city, "galley", 100)
@@ -268,12 +271,12 @@ fn installed_terrain_effect_can_be_removed_changed_or_authored_under_another_key
     assert_eq!(terrain_science(&sim, city), 200);
     Arc::make_mut(&mut sim.rules)
         .buildings
-        .get_mut("navigation_school")
+        .get_mut(BuildingKind::NavigationSchool)
         .unwrap()
         .effects
         .clear();
     assert_eq!(terrain_science(&sim, city), 0);
-    let mut definition = sim.rules.buildings["navigation_school"].clone();
+    let mut definition = sim.rules.buildings[BuildingKind::NavigationSchool].clone();
     definition
         .effects
         .push(ordinary_content::BuildingEffect::SciencePerCoastLakePair(
@@ -281,10 +284,10 @@ fn installed_terrain_effect_can_be_removed_changed_or_authored_under_another_key
         ));
     Arc::make_mut(&mut sim.rules)
         .buildings
-        .insert("custom_school".into(), definition);
+        .insert(BuildingKind::Granary, definition);
     let d = sim.game.districts.get_mut(campus).unwrap();
-    d.buildings.remove("navigation_school");
-    d.buildings.install("custom_school".into());
+    d.buildings.remove(BuildingKind::NavigationSchool);
+    d.buildings.install(BuildingKind::Granary);
     assert_eq!(terrain_science(&sim, city), 400);
     let rules: Ruleset =
         serde_json::from_str(&serde_json::to_string(&*sim.rules).unwrap()).unwrap();

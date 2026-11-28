@@ -1,4 +1,5 @@
 //! Independent public-rule regressions, not native Civ VI parity.
+use c6_sim::model::BuildingKind;
 use c6_sim::model::DistrictKind;
 #[path = "support/legacy_fortifications.rs"]
 mod legacy_fortifications;

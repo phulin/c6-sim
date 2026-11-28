@@ -1,3 +1,4 @@
+use c6_sim::model::BuildingKind;
 use c6_sim::model::{DistrictKind, WonderKind};
 #[path = "support/policy_configuration.rs"]
 mod configuration_fixture;
@@ -80,7 +81,7 @@ fn fixture(speed: GameSpeed) -> (Simulator, PlayerId, CityId) {
     (sim, actor, city)
 }
 
-fn install_encampment(sim: &mut Simulator, city: CityId, buildings: &[&str]) -> DistrictId {
+fn install_encampment(sim: &mut Simulator, city: CityId, buildings: &[BuildingKind]) -> DistrictId {
     let city_view = sim.game.cities.get(city).unwrap();
     let plot = city_view
         .territory
@@ -92,7 +93,7 @@ fn install_encampment(sim: &mut Simulator, city: CityId, buildings: &[&str]) -> 
         city,
         kind: DistrictKind::Encampment,
         plot,
-        buildings: buildings.iter().map(|&key| key.into()).collect(),
+        buildings: buildings.iter().copied().collect(),
         fortification: Some(Default::default()),
         ..Default::default()
     });
@@ -530,7 +531,15 @@ fn train_purchase_and_successor_checks_use_the_same_formation_threshold() {
     for (speed, material, _, _) in PROFILES {
         let (mut sim, actor, city) = fixture(speed);
         unlock_swordsman(&mut sim, actor);
-        install_encampment(&mut sim, city, &["barracks", "armory", "military_academy"]);
+        install_encampment(
+            &mut sim,
+            city,
+            &[
+                BuildingKind::Barracks,
+                BuildingKind::Armory,
+                BuildingKind::MilitaryAcademy,
+            ],
+        );
         sim.game
             .players
             .get_mut(actor)
@@ -592,7 +601,15 @@ fn train_purchase_and_successor_checks_use_the_same_formation_threshold() {
 fn gold_army_purchase_uses_the_operating_academy_quote_and_whole_stock() {
     let (mut sim, actor, city) = fixture(GameSpeed::Quick);
     unlock_swordsman(&mut sim, actor);
-    let district = install_encampment(&mut sim, city, &["barracks", "armory", "military_academy"]);
+    let district = install_encampment(
+        &mut sim,
+        city,
+        &[
+            BuildingKind::Barracks,
+            BuildingKind::Armory,
+            BuildingKind::MilitaryAcademy,
+        ],
+    );
     sim.game
         .players
         .get_mut(actor)
@@ -603,7 +620,9 @@ fn gold_army_purchase_uses_the_operating_academy_quote_and_whole_stock() {
     let army = Production::Unit(UnitOrder::new("swordsman", UnitFormation::ArmyOrArmada));
     let cost = query::purchase_cost(&sim.rules, &sim.game, actor, city, &army, false).unwrap();
     let encampment = sim.game.districts.get_mut(district).unwrap();
-    encampment.buildings.set_pillaged("military_academy", true);
+    encampment
+        .buildings
+        .set_pillaged(BuildingKind::MilitaryAcademy, true);
     let ordinary = query::purchase_cost(&sim.rules, &sim.game, actor, city, &army, false).unwrap();
     assert_eq!(cost, ordinary * 75 / 100);
     sim.game
@@ -611,7 +630,7 @@ fn gold_army_purchase_uses_the_operating_academy_quote_and_whole_stock() {
         .get_mut(district)
         .unwrap()
         .buildings
-        .set_pillaged("military_academy", false);
+        .set_pillaged(BuildingKind::MilitaryAcademy, false);
 
     let purchase = Command::Purchase {
         city,
@@ -638,7 +657,15 @@ fn gold_army_purchase_uses_the_operating_academy_quote_and_whole_stock() {
 fn black_marketeer_rounds_after_the_academy_formation_discount() {
     let (mut sim, actor, city) = fixture(GameSpeed::Quick);
     unlock_swordsman(&mut sim, actor);
-    install_encampment(&mut sim, city, &["barracks", "armory", "military_academy"]);
+    install_encampment(
+        &mut sim,
+        city,
+        &[
+            BuildingKind::Barracks,
+            BuildingKind::Armory,
+            BuildingKind::MilitaryAcademy,
+        ],
+    );
     let player = sim.game.players.get_mut(actor).unwrap();
     player.civics.insert("nationalism".into());
     player.governors.push(Governor {
@@ -702,7 +729,15 @@ fn formation_discounts_leave_small_costs_whole() {
         .unwrap();
     resource.resource_cost.as_mut().unwrap().acquisition = 1;
     unlock_swordsman(&mut sim, actor);
-    install_encampment(&mut sim, city, &["barracks", "armory", "military_academy"]);
+    install_encampment(
+        &mut sim,
+        city,
+        &[
+            BuildingKind::Barracks,
+            BuildingKind::Armory,
+            BuildingKind::MilitaryAcademy,
+        ],
+    );
     sim.game
         .players
         .get_mut(actor)

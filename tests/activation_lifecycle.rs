@@ -1,5 +1,6 @@
 use crate::city_state_opening::found_city_state_capital;
 use c6_sim::city_economy::FoodBank;
+use c6_sim::model::BuildingKind;
 use c6_sim::model::{DistrictKind, WonderKind};
 use c6_sim::{
     RouteTier, city_economy,
@@ -481,7 +482,7 @@ fn granary_food_and_housing_feed_growth_before_borders_and_loyalty() {
         },
     )
     .unwrap();
-    let item = Production::Building("granary".into());
+    let item = Production::Building(BuildingKind::Granary);
     sim.execute(
         owner,
         Command::SetProduction {
@@ -500,7 +501,8 @@ fn granary_food_and_housing_feed_growth_before_borders_and_loyalty() {
     let food_before = query::city_yields(&sim.rules, &sim.game, city).food;
     let growth_before = city_economy::growth_percent(&sim.rules, &sim.game, city);
     let mut completed = sim.game.clone();
-    c6_sim::engine::grant_building(&sim.rules, &mut completed, city, "granary").unwrap();
+    c6_sim::engine::grant_building(&sim.rules, &mut completed, city, BuildingKind::Granary)
+        .unwrap();
     let food_after = query::city_yields(&sim.rules, &completed, city).food;
     let growth_after = city_economy::growth_percent(&sim.rules, &completed, city);
     assert!(food_after > food_before.max(200));
@@ -613,7 +615,7 @@ fn granary_completion_and_growth_match_recorded_gathering_storm_activation() {
         },
     )
     .unwrap();
-    let granary = Production::Building("granary".into());
+    let granary = Production::Building(BuildingKind::Granary);
     sim.execute(
         owner,
         Command::SetProduction {
@@ -702,7 +704,10 @@ fn granary_completion_and_growth_match_recorded_gathering_storm_activation() {
 
     let c = sim.game.cities.get(city).unwrap();
     assert!(c6_sim::ordinary_content::has_building(
-        &sim.rules, &sim.game, city, "granary"
+        &sim.rules,
+        &sim.game,
+        city,
+        BuildingKind::Granary
     ));
     assert!(c.production.is_none());
     assert!(c.production_bank.queue.is_empty());
@@ -777,7 +782,7 @@ fn recorded_wet_duel_hands_off_to_japan_without_paying_america() {
     let opening_rng = replay.game().rng.clone();
     let view = replay.player_view().unwrap();
     assert_eq!((view.turn(), view.player()), (1, america));
-    let monument = Production::Building("monument".into());
+    let monument = Production::Building(BuildingKind::Monument);
     let (city, founder, warrior) =
         play_wet_duel_capital(&mut replay, america, "Washington", &monument);
     let gold_before = replay.game().players.get(america).unwrap().gold;
@@ -976,7 +981,7 @@ fn recorded_wet_duel_regions_place_the_first_barbarian_outpost() {
 
     let mut replay = sim.decision_session();
     let [america, japan] = [PlayerId(0), PlayerId(1)];
-    let monument = Production::Building("monument".into());
+    let monument = Production::Building(BuildingKind::Monument);
     play_wet_duel_capital(&mut replay, america, "Washington", &monument);
     let report = opening_command(&mut replay, america, Command::EndTurn);
     assert_eq!((report.round, report.next_player), (1, Some(japan)));
@@ -1190,8 +1195,8 @@ fn recorded_gathering_storm_opening_replays_capital_development() {
         },
     );
     let city = replay.game().players.get(owner).unwrap().capital.unwrap();
-    let monument = Production::Building("monument".into());
-    let granary = Production::Building("granary".into());
+    let monument = Production::Building(BuildingKind::Monument);
+    let granary = Production::Building(BuildingKind::Granary);
     opening_command(
         &mut replay,
         owner,
@@ -1342,7 +1347,12 @@ fn recorded_gathering_storm_opening_replays_capital_development() {
             "T{turn} Production overflow"
         );
         assert_eq!(
-            c6_sim::ordinary_content::has_building(&rules, replay.game(), city, "monument"),
+            c6_sim::ordinary_content::has_building(
+                &rules,
+                replay.game(),
+                city,
+                BuildingKind::Monument
+            ),
             turn >= 19
         );
         match turn {
@@ -1617,7 +1627,11 @@ fn campus_begins_earning_great_person_points_at_the_following_owner_activation()
     let resumed_report = end_turn_through_free_cities(&mut resumed, other);
     assert_eq!(report.next_player, Some(actor));
     let district = sim.game.board.get(plot).unwrap().district.unwrap();
-    assert!(culture::building_active(&sim.game, district, "library"));
+    assert!(culture::building_active(
+        &sim.game,
+        district,
+        BuildingKind::Library
+    ));
     assert_eq!(
         sim.game
             .players

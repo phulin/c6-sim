@@ -1,5 +1,6 @@
 //! Public Civilopedia GS/NFP wonder facts, with typed placement and effects.
 use super::*;
+use crate::model::BuildingKind;
 use crate::model::DistrictKind;
 use crate::model::WonderKind;
 use crate::{
@@ -160,7 +161,7 @@ fn build_wonder_rules() -> Vec<WonderRule> {
             placement: vec![
                 Land,
                 Terrain(crate::model::Terrain::Snow),
-                AdjacentBuilding("research_lab".into()),
+                AdjacentBuilding(BuildingKind::ResearchLab),
             ],
             amenities: 0,
             effects: vec![],
@@ -237,7 +238,7 @@ fn build_wonder_rules() -> Vec<WonderRule> {
             cost: 145000,
             technology: Some("economics"),
             civic: None,
-            placement: vec![Land, River, AdjacentBuilding("bank".into())],
+            placement: vec![Land, River, AdjacentBuilding(BuildingKind::Bank)],
             amenities: 0,
             effects: vec![PolicySlot(crate::rules::PolicySlot::Economic)],
             modifier_rules: vec![
@@ -354,7 +355,7 @@ fn build_wonder_rules() -> Vec<WonderRule> {
             cost: 40000,
             technology: None,
             civic: Some("games_and_recreation"),
-            placement: vec![Land, Flat, AdjacentBuilding("arena".into())],
+            placement: vec![Land, Flat, AdjacentBuilding(BuildingKind::Arena)],
             amenities: 0,
             effects: vec![],
             modifier_rules: vec![Rule {
@@ -431,7 +432,7 @@ fn build_wonder_rules() -> Vec<WonderRule> {
             cost: 174000,
             technology: None,
             civic: Some("professional_sports"),
-            placement: vec![Land, Flat, AdjacentBuilding("stadium".into())],
+            placement: vec![Land, Flat, AdjacentBuilding(BuildingKind::Stadium)],
             amenities: 0,
             effects: vec![],
             modifier_rules: vec![
@@ -528,7 +529,7 @@ fn build_wonder_rules() -> Vec<WonderRule> {
             cost: 40000,
             technology: None,
             civic: Some("recorded_history"),
-            placement: vec![Land, Flat, AdjacentBuilding("library".into())],
+            placement: vec![Land, Flat, AdjacentBuilding(BuildingKind::Library)],
             amenities: 0,
             effects: vec![
                 ForeignScientistBoost,
@@ -551,7 +552,11 @@ fn build_wonder_rules() -> Vec<WonderRule> {
             cost: 29000,
             technology: Some("celestial_navigation"),
             civic: None,
-            placement: vec![Coast, AdjacentLand, AdjacentBuilding("lighthouse".into())],
+            placement: vec![
+                Coast,
+                AdjacentLand,
+                AdjacentBuilding(BuildingKind::Lighthouse),
+            ],
             amenities: 0,
             effects: vec![],
             modifier_rules: vec![
@@ -576,7 +581,7 @@ fn build_wonder_rules() -> Vec<WonderRule> {
             civic: None,
             placement: vec![
                 Land,
-                AdjacentBuilding("market".into()),
+                AdjacentBuilding(BuildingKind::Market),
                 AdjacentResource("cattle".into()),
             ],
             amenities: 0,
@@ -738,7 +743,7 @@ fn build_wonder_rules() -> Vec<WonderRule> {
             cost: 71000,
             technology: None,
             civic: Some("divine_right"),
-            placement: vec![Land, AdjacentBuilding("temple".into())],
+            placement: vec![Land, AdjacentBuilding(BuildingKind::Temple)],
             amenities: 0,
             effects: vec![],
             modifier_rules: vec![local_city_modifier(vec![AddPercent(Value::Faith(20))])],
@@ -766,7 +771,7 @@ fn build_wonder_rules() -> Vec<WonderRule> {
                 FoundedReligion,
                 Land,
                 Feature(crate::model::Feature::Woods),
-                AdjacentDistrictWithBuilding(DistrictKind::HolySite, "temple".into()),
+                AdjacentDistrictWithBuilding(DistrictKind::HolySite, BuildingKind::Temple),
             ],
             amenities: 0,
             effects: vec![PreserveFeature(crate::model::Feature::Woods)],
@@ -851,7 +856,7 @@ fn build_wonder_rules() -> Vec<WonderRule> {
                 Land,
                 GrasslandOrPlains,
                 Flat,
-                AdjacentBuilding("university".into()),
+                AdjacentBuilding(BuildingKind::University),
             ],
             amenities: 0,
             effects: vec![GreatWorkSlots {
@@ -945,7 +950,7 @@ fn build_wonder_rules() -> Vec<WonderRule> {
             cost: 124000,
             technology: Some("industrialization"),
             civic: None,
-            placement: vec![Land, River, AdjacentBuilding("factory".into())],
+            placement: vec![Land, River, AdjacentBuilding(BuildingKind::Factory)],
             amenities: 0,
             effects: vec![],
             modifier_rules: std::iter::once(local_city_modifier(vec![AddPercent(
@@ -1005,7 +1010,7 @@ fn build_wonder_rules() -> Vec<WonderRule> {
             cost: 40000,
             technology: None,
             civic: Some("military_training"),
-            placement: vec![Land, Flat, AdjacentBuilding("barracks".into())],
+            placement: vec![Land, Flat, AdjacentBuilding(BuildingKind::Barracks)],
             amenities: 0,
             effects: vec![WonderEffect::UnitProductionModifier(
                 UnitProductionModifier {
@@ -1099,7 +1104,7 @@ fn build_wonder_rules() -> Vec<WonderRule> {
                 Land,
                 Flat,
                 GrasslandOrPlains,
-                AdjacentBuildingEither("barracks".into(), "stable".into()),
+                AdjacentBuildingEither(BuildingKind::Barracks, BuildingKind::Stable),
             ],
             amenities: 0,
             effects: vec![ArchaeologistBorders],
@@ -1140,7 +1145,7 @@ fn build_wonder_rules() -> Vec<WonderRule> {
             placement: vec![
                 Land,
                 Terrain(crate::model::Terrain::Desert),
-                AdjacentBuilding("university".into()),
+                AdjacentBuilding(BuildingKind::University),
             ],
             amenities: 0,
             effects: vec![],

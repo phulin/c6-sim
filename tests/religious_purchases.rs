@@ -1,3 +1,4 @@
+use c6_sim::model::BuildingKind;
 use c6_sim::model::DistrictKind;
 use c6_sim::{
     Command, Simulator,
@@ -46,7 +47,7 @@ fn fixture() -> Fixture {
         city,
         plot,
         kind: DistrictKind::HolySite,
-        buildings: ["shrine".into(), "temple".into()].into(),
+        buildings: [BuildingKind::Shrine, BuildingKind::Temple].into(),
         ..Default::default()
     });
     let tile = sim.game.board.get_mut(plot).unwrap();
@@ -139,8 +140,8 @@ fn stale_choice_is_rejected_if_the_city_loses_a_purchase_prerequisite() {
     } = fixture();
     let d = sim.game.districts.get_mut(site).unwrap();
     d.kind = DistrictKind::Lavra;
-    d.buildings.remove("temple");
-    d.buildings.install("prasat".into());
+    d.buildings.remove(BuildingKind::Temple);
+    d.buildings.install(BuildingKind::Prasat);
     let command = order(city, "apostle");
     assert_eq!(
         offer(&sim, actor, city, "apostle"),
@@ -171,7 +172,7 @@ fn stale_choice_is_rejected_if_the_city_loses_a_purchase_prerequisite() {
     assert_eq!(purchased(&pillaged_site, "apostle").1.plot, center);
     let d = sim.game.districts.get_mut(site).unwrap();
     d.pillaged = false;
-    d.buildings.set_pillaged("prasat", true);
+    d.buildings.set_pillaged(BuildingKind::Prasat, true);
     assert_eq!(offer(&sim, actor, city, "apostle"), None);
     assert_eq!(
         offer(&sim, actor, city, "missionary"),
@@ -183,7 +184,7 @@ fn stale_choice_is_rejected_if_the_city_loses_a_purchase_prerequisite() {
         .get_mut(site)
         .unwrap()
         .buildings
-        .set_pillaged("prasat", false);
+        .set_pillaged(BuildingKind::Prasat, false);
 
     let state = sim.game.cities.get_mut(city).unwrap();
     state.religious_pressure.clear();

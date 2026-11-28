@@ -1,3 +1,4 @@
+use c6_sim::model::BuildingKind;
 use c6_sim::model::DistrictKind;
 #[path = "support/fortified_sites.rs"]
 mod fortified_sites;
@@ -734,7 +735,7 @@ fn a_queued_emergency_can_be_averted_before_the_special_session_opens() {
 #[test]
 fn active_building_bans_block_construction_choices_until_expiry() {
     let (rules, mut game) = fixture();
-    let coal = "coal_power_plant";
+    let coal = BuildingKind::CoalPowerPlant;
     assert!(rules.buildings.contains_key(coal));
     game.systems.congress.active = vec![
         Enactment {
@@ -746,7 +747,7 @@ fn active_building_bans_block_construction_choices_until_expiry() {
         Enactment {
             resolution: Resolution::GlobalEnergyTreaty,
             side: Side::B,
-            target: Target::Building(coal.into()),
+            target: Target::Building(coal),
             expires: 5,
         },
         Enactment {
@@ -782,7 +783,10 @@ fn active_building_bans_block_construction_choices_until_expiry() {
     tile.city = Some(city);
     for ((kind, buildings), plot) in [
         (DistrictKind::Campus, &[][..]),
-        (DistrictKind::IndustrialZone, &["workshop", "factory"][..]),
+        (
+            DistrictKind::IndustrialZone,
+            &[BuildingKind::Workshop, BuildingKind::Factory][..],
+        ),
         (DistrictKind::HolySite, &[][..]),
     ]
     .into_iter()
@@ -792,10 +796,7 @@ fn active_building_bans_block_construction_choices_until_expiry() {
             city,
             plot,
             kind: kind.into(),
-            buildings: buildings
-                .iter()
-                .map(|building| (*building).into())
-                .collect(),
+            buildings: buildings.iter().copied().collect(),
             ..Default::default()
         });
         let city = game.cities.get_mut(city).unwrap();
@@ -813,13 +814,17 @@ fn active_building_bans_block_construction_choices_until_expiry() {
     for turn in [0, 3, 5] {
         sim.game.turn = turn;
         let view = sim.player_view().unwrap();
-        for (kind, def) in &sim.rules.buildings {
+        for (kind, def) in sim.rules.buildings.iter() {
             let banned =
                 (def.district == DistrictKind::Campus && turn < 3) || (kind == coal && turn < 5);
             let item = Production::Building(kind.into());
             assert_eq!(production_allowed(&sim.rules, &sim.game, &item), !banned);
         }
-        for (kind, banned) in [("library", turn < 3), (coal, turn < 5), ("shrine", false)] {
+        for (kind, banned) in [
+            (BuildingKind::Library, turn < 3),
+            (coal, turn < 5),
+            (BuildingKind::Shrine, false),
+        ] {
             let result = view.assess_construction(
                 city,
                 &Production::Building(kind.into()),

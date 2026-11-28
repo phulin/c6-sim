@@ -101,7 +101,7 @@ pub fn compile(rules: &Ruleset) -> Vec<UnitProductionRule> {
         }
     }
     out.push(rule(
-        Source::Building("navigation_school".into()),
+        Source::Building(crate::model::BuildingKind::NavigationSchool),
         UnitSelector::Domain(Domain::Sea),
         25,
         City,

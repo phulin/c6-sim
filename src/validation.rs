@@ -756,7 +756,7 @@ fn validate_production(
             "unknown or invalid production unit formation",
         ),
         Production::Building(k) => require(
-            rules.buildings.get(k.as_str()).is_some_and(|b| {
+            rules.buildings.get(*k).is_some_and(|b| {
                 city.districts.iter().any(|id| {
                     game.districts.get(*id).is_some_and(|d| {
                         d.city == city_id
@@ -1688,7 +1688,7 @@ fn validate_rules(rules: &Ruleset) -> Result<(), String> {
         require(
             d.required_local_building
                 .as_ref()
-                .is_none_or(|k| rules.buildings.contains_key(k)),
+                .is_none_or(|k| rules.buildings.contains_key(*k)),
             format!("invalid unit recruitment building: {key}"),
         )?;
         require(
@@ -1748,21 +1748,21 @@ fn validate_rules(rules: &Ruleset) -> Result<(), String> {
             )?;
         }
     }
-    for (key, d) in &rules.buildings {
+    for (key, d) in rules.buildings.iter() {
         require(
             d.cost >= 0
                 && d.maintenance >= 0
                 && rules.districts.contains_key(d.district)
                 && d.prerequisite_building
                     .as_ref()
-                    .is_none_or(|k| rules.buildings.contains_key(k)),
+                    .is_none_or(|k| rules.buildings.contains_key(*k)),
             format!("invalid building definition: {key}"),
         )?;
         require(
             d.prerequisite_building_any
                 .iter()
                 .chain(&d.mutually_exclusive_buildings)
-                .all(|k| rules.buildings.contains_key(k)),
+                .all(|k| rules.buildings.contains_key(*k)),
             format!("invalid building dependency: {key}"),
         )?;
         validate_requirements(rules, &d.requirements)?;
@@ -1889,13 +1889,13 @@ fn validate_rules(rules: &Ruleset) -> Result<(), String> {
         for placement in &d.placement {
             let valid = match placement {
                 WonderPlacement::AdjacentDistrict(key) => rules.districts.contains_key(*key),
-                WonderPlacement::AdjacentBuilding(key) => rules.buildings.contains_key(key),
+                WonderPlacement::AdjacentBuilding(key) => rules.buildings.contains_key(*key),
                 WonderPlacement::AdjacentBuildingEither(a, b) => {
-                    rules.buildings.contains_key(a) && rules.buildings.contains_key(b)
+                    rules.buildings.contains_key(*a) && rules.buildings.contains_key(*b)
                 }
                 WonderPlacement::AdjacentDistrictWithBuilding(district, building) => {
                     rules.districts.contains_key(*district)
-                        && rules.buildings.contains_key(building)
+                        && rules.buildings.contains_key(*building)
                 }
                 WonderPlacement::AdjacentResource(key) => rules.resources.contains_key(key),
                 WonderPlacement::AdjacentImprovement(key) => rules.improvements.contains_key(key),
@@ -2050,19 +2050,16 @@ fn validate_rules(rules: &Ruleset) -> Result<(), String> {
         validate_modifiers(rules, &l.modifiers, format_args!("leader {key:?}"))?;
     }
     crate::civilization::infrastructure::validate_rules(rules)?;
-    for (key, u) in &rules.unique_content {
+    for (key, u) in &rules.unique_content.items {
         use crate::civilization::ContentKind;
-        if u.kind != ContentKind::Building {
-            let exists = |k: &str| match u.kind {
-                ContentKind::Unit => rules.units.contains_key(k),
-                ContentKind::Improvement => rules.improvements.contains_key(k),
-                _ => unreachable!(),
-            };
-            require(
-                exists(key) && u.replaces.as_ref().is_none_or(|k| exists(k)),
-                "unique content definition missing",
-            )?;
-        }
+        let exists = |key: &str| match u.kind {
+            ContentKind::Unit => rules.units.contains_key(key),
+            ContentKind::Improvement => rules.improvements.contains_key(key),
+        };
+        require(
+            exists(key) && u.replaces.as_ref().is_none_or(|base| exists(base)),
+            "unique content definition missing",
+        )?;
         require(
             u.civilization
                 .as_ref()
@@ -2070,6 +2067,19 @@ fn validate_rules(rules: &Ruleset) -> Result<(), String> {
                 && u.leader
                     .as_ref()
                     .is_none_or(|l| rules.leaders.contains_key(l)),
+            "unique content owner missing",
+        )?;
+    }
+    for unique in rules.unique_content.buildings.values() {
+        require(
+            unique
+                .civilization
+                .as_ref()
+                .is_none_or(|owner| rules.civilizations.contains_key(owner))
+                && unique
+                    .leader
+                    .as_ref()
+                    .is_none_or(|owner| rules.leaders.contains_key(owner)),
             "unique content owner missing",
         )?;
     }

@@ -284,7 +284,7 @@ fn free_city_attacks_scale_reduced_base_experience_and_city_strikes_award_two() 
         .get_mut(center)
         .unwrap()
         .buildings
-        .install("ancient_walls".into());
+        .install(c6_sim::model::BuildingKind::AncientWalls);
     let from = g.board.neighbors(plot)[0];
     let attacker = unit(&mut g, 0, "archer", from, 100);
     let mut sim = Simulator {

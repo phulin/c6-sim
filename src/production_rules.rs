@@ -28,7 +28,7 @@ pub enum ProductionRuleSource {
     CityStateLeader,
     Wonder(WonderKind),
     District(DistrictKind),
-    Building(Key),
+    Building(crate::model::BuildingKind),
     Pantheon(Key),
     Industry(Key),
     Corporation(Key),

@@ -2376,7 +2376,9 @@ mod tests {
             city,
             kind: DistrictKind::CityCenter,
             plot,
-            buildings: ["ancient_walls".to_owned()].into_iter().collect(),
+            buildings: [crate::model::BuildingKind::AncientWalls]
+                .into_iter()
+                .collect(),
             ..Default::default()
         });
         game.cities.get_mut(city).unwrap().districts.push(district);

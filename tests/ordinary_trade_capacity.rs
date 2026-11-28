@@ -1,4 +1,5 @@
 use crate::trade_fixture::{insert_city, two_city_trade};
+use c6_sim::model::BuildingKind;
 use c6_sim::model::{DistrictKind, WonderKind};
 use c6_sim::{
     Command as EngineCommand, Simulator,
@@ -29,14 +30,14 @@ fn install(
     g: &mut Game,
     city: CityId,
     kind: DistrictKind,
-    building: Option<&str>,
+    building: Option<BuildingKind>,
     plot: u32,
 ) -> DistrictId {
     let id = g.districts.insert(District {
         city,
         kind,
         plot: PlotId(plot),
-        buildings: building.into_iter().map(str::to_string).collect(),
+        buildings: building.into_iter().collect(),
         ..Default::default()
     });
     g.cities.get_mut(city).unwrap().districts.push(id);
@@ -99,26 +100,26 @@ fn initial_slot_requires_installed_completed_foreign_trade() {
 }
 #[test]
 fn city_max_sources_replacements_mixed_pillage_and_custom_definitions() {
-    for first in ["market", "lighthouse"] {
+    for first in [BuildingKind::Market, BuildingKind::Lighthouse] {
         let (mut r, mut g, a, b, _) = fixture(9);
-        let (kind, other_kind, other) = if first == "market" {
+        let (kind, other_kind, other) = if first == BuildingKind::Market {
             (
                 DistrictKind::Suguba,
                 DistrictKind::RoyalNavyDockyard,
-                "lighthouse",
+                BuildingKind::Lighthouse,
             )
         } else {
             (
                 DistrictKind::RoyalNavyDockyard,
                 DistrictKind::Suguba,
-                "market",
+                BuildingKind::Market,
             )
         };
         install(
             &mut g,
             a,
             DistrictKind::CommercialHub,
-            Some("grand_bazaar"),
+            Some(BuildingKind::GrandBazaar),
             3,
         );
         assert_eq!(capacity(&r, &g), 1); // Bank replacement alone supplies no slot.
@@ -143,13 +144,23 @@ fn city_max_sources_replacements_mixed_pillage_and_custom_definitions() {
             &mut g,
             b,
             DistrictKind::CommercialHub,
-            Some("sukiennice"),
+            Some(BuildingKind::Sukiennice),
             6,
         );
         assert_eq!(capacity(&r, &g), 3);
-        install(&mut g, b, DistrictKind::Harbor, Some("lighthouse"), 7);
+        install(
+            &mut g,
+            b,
+            DistrictKind::Harbor,
+            Some(BuildingKind::Lighthouse),
+            7,
+        );
         assert_eq!(capacity(&r, &g), 3); // Sukiennice and Lighthouse also do not stack.
-        for key in ["market", "lighthouse", "sukiennice"] {
+        for key in [
+            BuildingKind::Market,
+            BuildingKind::Lighthouse,
+            BuildingKind::Sukiennice,
+        ] {
             r.buildings
                 .get_mut(key)
                 .unwrap()
@@ -157,17 +168,17 @@ fn city_max_sources_replacements_mixed_pillage_and_custom_definitions() {
                 .retain(|e| !matches!(e, BuildingEffect::CityTradeCapacity(_)));
         }
         assert_eq!(capacity(&r, &g), 1);
-        let mut synthetic = r.buildings["market"].clone();
+        let mut synthetic = r.buildings[BuildingKind::Market].clone();
         synthetic.effects = vec![BuildingEffect::CityTradeCapacity(3)];
-        r.buildings.insert("custom_capacity".into(), synthetic);
+        r.buildings.insert(BuildingKind::Granary, synthetic);
         g.districts
             .get_mut(d)
             .unwrap()
             .buildings
-            .install("custom_capacity".into());
+            .install(BuildingKind::Granary);
         assert_eq!(capacity(&r, &g), 4);
         r.buildings
-            .get_mut("grand_bazaar")
+            .get_mut(BuildingKind::GrandBazaar)
             .unwrap()
             .effects
             .push(BuildingEffect::CityTradeCapacity(2));
@@ -182,20 +193,20 @@ fn captured_foreign_unique_follows_current_owner_and_disabled_state() {
             &mut g,
             a,
             DistrictKind::CommercialHub,
-            Some("sukiennice"),
+            Some(BuildingKind::Sukiennice),
             1,
         );
         g.districts
             .get_mut(d)
             .unwrap()
             .buildings
-            .set_pillaged("sukiennice", pillaged);
+            .set_pillaged(BuildingKind::Sukiennice, pillaged);
         assert_eq!(capacity(&r, &g), if pillaged { 1 } else { 2 });
         engine::transfer_city(&r, &mut g, a, PlayerId(1)).unwrap();
         let inventory = &g.districts.get(d).unwrap().buildings;
-        assert!(inventory.is_installed("market"));
-        assert!(!inventory.is_installed("sukiennice"));
-        assert_eq!(inventory.is_pillaged("market"), pillaged);
+        assert!(inventory.is_installed(BuildingKind::Market));
+        assert!(!inventory.is_installed(BuildingKind::Sukiennice));
+        assert_eq!(inventory.is_pillaged(BuildingKind::Market), pillaged);
         assert_eq!(capacity(&r, &g), 1);
         assert_eq!(
             query::trade_capacity(&r, &g, PlayerId(1)),
@@ -205,16 +216,20 @@ fn captured_foreign_unique_follows_current_owner_and_disabled_state() {
             .get_mut(d)
             .unwrap()
             .buildings
-            .set_pillaged("market", false);
+            .set_pillaged(BuildingKind::Market, false);
         assert!(
             g.districts
                 .get(d)
                 .unwrap()
                 .buildings
-                .is_unpillaged("market")
+                .is_unpillaged(BuildingKind::Market)
         );
         assert_eq!(query::trade_capacity(&r, &g, PlayerId(1)), 2);
-        g.districts.get_mut(d).unwrap().buildings.remove("market");
+        g.districts
+            .get_mut(d)
+            .unwrap()
+            .buildings
+            .remove(BuildingKind::Market);
         assert_eq!(query::trade_capacity(&r, &g, PlayerId(1)), 1);
     }
 }
@@ -344,7 +359,7 @@ fn idle_traders_fill_acquisition_capacity_but_can_establish_and_change_origin() 
         &mut sim.game,
         a,
         DistrictKind::CommercialHub,
-        Some("market"),
+        Some(BuildingKind::Market),
         1,
     );
     assert!(query::can_produce(&sim.rules, &sim.game, a, &item).is_ok());
@@ -363,7 +378,13 @@ fn idle_traders_fill_acquisition_capacity_but_can_establish_and_change_origin() 
 fn current_owned_trader_orders_reserve_capacity_in_other_cities() {
     let (r, mut g, a, b, _) = fixture(8);
     unlock(&r, &mut g);
-    install(&mut g, a, DistrictKind::CommercialHub, Some("market"), 1);
+    install(
+        &mut g,
+        a,
+        DistrictKind::CommercialHub,
+        Some(BuildingKind::Market),
+        1,
+    );
     let rival = city(&mut g, PlayerId(1), PlotId(4));
     let actor = PlayerId(0);
     let era = g.systems.environment.eras.entry(actor).or_default();
@@ -371,7 +392,7 @@ fn current_owned_trader_orders_reserve_capacity_in_other_cities() {
     era.dedications.insert(Dedication::Monumentality);
     g.players.get_mut(actor).unwrap().faith = 100_000.into();
     let trader = Production::Unit("trader".into());
-    let monument = Production::Building("monument".into());
+    let monument = Production::Building(BuildingKind::Monument);
     production::select(&r, &mut g, rival, trader.clone()).unwrap();
     production::select(&r, &mut g, b, monument.clone()).unwrap();
     let mut sim = Simulator {
@@ -490,11 +511,17 @@ fn capacity_loss_drops_trader_orders_and_preserves_work_for_later_reselection() 
     g.units.remove(trader);
     g.players.get_mut(PlayerId(0)).unwrap().units.clear();
     let item = Production::Unit("trader".into());
-    let d = install(&mut g, a, DistrictKind::CommercialHub, Some("market"), 1);
+    let d = install(
+        &mut g,
+        a,
+        DistrictKind::CommercialHub,
+        Some(BuildingKind::Market),
+        1,
+    );
     ready(&r, &mut g, a, item.clone());
     production::select(&r, &mut g, b, item.clone()).unwrap();
     production::add(&r, &mut g, b, 125).unwrap();
-    let monument = Production::Building("monument".into());
+    let monument = Production::Building(BuildingKind::Monument);
     let mut sim = Simulator {
         rules: r.into(),
         game: g,
@@ -528,7 +555,7 @@ fn capacity_loss_drops_trader_orders_and_preserves_work_for_later_reselection() 
     production::add(&r, &mut g, a, 123).unwrap();
     let bank =
         serde_json::to_value(g.cities.get(a).unwrap().production_bank.investment(&item)).unwrap();
-    production::select(&r, &mut g, a, Production::Building("monument".into())).unwrap();
+    production::select(&r, &mut g, a, Production::Building(BuildingKind::Monument)).unwrap();
     g.districts.get_mut(d).unwrap().pillaged = true;
     let before = serde_json::to_value(&g).unwrap();
     assert!(production::select(&r, &mut g, a, item.clone()).is_err());

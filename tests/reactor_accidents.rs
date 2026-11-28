@@ -1,3 +1,4 @@
+use c6_sim::model::BuildingKind;
 use c6_sim::model::DistrictKind;
 use std::sync::Arc;
 
@@ -15,7 +16,7 @@ use c6_sim::{
     visibility,
 };
 
-const NUCLEAR: &str = "nuclear_power_plant";
+const NUCLEAR: BuildingKind = BuildingKind::NuclearPowerPlant;
 const RECOMMISSION: &str = "recommission_nuclear_reactor";
 
 fn fixture() -> (Simulator, PlayerId, CityId, DistrictId, PlotId) {
@@ -74,7 +75,7 @@ fn fixture() -> (Simulator, PlayerId, CityId, DistrictId, PlotId) {
         kind,
         city,
         plot,
-        buildings: ["workshop".into(), "factory".into()].into(),
+        buildings: [BuildingKind::Workshop, BuildingKind::Factory].into(),
         ..Default::default()
     });
     sim.game.board.get_mut(plot).unwrap().district = Some(district);
@@ -229,12 +230,12 @@ fn reactor_accident_severities_apply_distinct_damage_and_fallout_without_rng() {
                 assert!(game.units.contains(civilian));
             }
             2 => {
-                assert!(reactor.buildings.is_pillaged("factory"));
+                assert!(reactor.buildings.is_pillaged(BuildingKind::Factory));
                 assert_eq!(city.population, 5);
                 assert!(matches!(game.units.get(military).unwrap().hp, 100 | 70));
             }
             _ => {
-                assert!(reactor.pillaged && reactor.buildings.is_pillaged("factory"));
+                assert!(reactor.pillaged && reactor.buildings.is_pillaged(BuildingKind::Factory));
                 assert!(
                     game.board
                         .get(improvement_plot)
@@ -375,11 +376,13 @@ fn age_trigger_and_recommission_follow_normal_cleanup_and_production_admission()
     sim.execute(actor, clean).unwrap();
     assert!(!air::fallout_at(&sim.game, plot));
     let district = sim.game.districts.get_mut(reactor).unwrap();
-    district.buildings.set_pillaged("workshop", true);
+    district
+        .buildings
+        .set_pillaged(BuildingKind::Workshop, true);
     funded_order(&mut sim, actor, city, order);
     let district = sim.game.districts.get(reactor).unwrap();
     assert!(district.building_operational(NUCLEAR));
-    assert!(district.buildings.is_pillaged("workshop"));
+    assert!(district.buildings.is_pillaged(BuildingKind::Workshop));
     assert_eq!(environment::reactor_age(&sim.game, city), Some(0));
     let snapshot = sim.snapshot_json().unwrap();
     let mut restored = Simulator::from_snapshot_json(sim.rules.clone(), &snapshot).unwrap();

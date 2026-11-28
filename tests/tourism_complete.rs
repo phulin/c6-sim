@@ -1,3 +1,4 @@
+use c6_sim::model::BuildingKind;
 use c6_sim::model::{DistrictKind, WonderKind};
 #[path = "support/policy_configuration.rs"]
 mod configuration_fixture;
@@ -74,7 +75,7 @@ fn tourist_totals(rules: &Ruleset, game: &Game) -> Vec<(PlayerId, u32, u32)> {
 
 fn work(
     city: CityId,
-    building: &str,
+    building: c6_sim::culture::SlotOwner,
     index: u8,
     kind: WorkKind,
     creator: &str,
@@ -88,18 +89,24 @@ fn work(
         origin,
         location: Slot {
             city,
-            building: building.into(),
+            owner: building,
             index,
         }
         .into(),
     }
 }
-fn district(g: &mut Game, city: CityId, kind: DistrictKind, plot: PlotId, buildings: &[&str]) {
+fn district(
+    g: &mut Game,
+    city: CityId,
+    kind: DistrictKind,
+    plot: PlotId,
+    buildings: &[BuildingKind],
+) {
     let id = g.districts.insert(District {
         city,
         kind,
         plot,
-        buildings: buildings.iter().map(|x| (*x).into()).collect(),
+        buildings: buildings.iter().copied().collect(),
         ..District::default()
     });
     g.cities.get_mut(city).unwrap().districts.push(id);
@@ -264,14 +271,14 @@ fn heritage_organization_adds_unthemed_base_to_themed_relics() {
     for index in 0..3 {
         game.systems.culture.works.push(work(
             city,
-            wonder.as_str(),
+            wonder.into(),
             index,
             WorkKind::Relic,
             "relic",
             actor,
         ));
     }
-    assert!(culture::themed(&game, city, wonder.as_str()));
+    assert!(culture::themed(&game, city, wonder.into()));
     let before = culture::tourism_sources(&rules, &game, actor).religious;
     game.systems.congress.active.push(Enactment {
         resolution: Resolution::HeritageOrganization,
@@ -289,18 +296,24 @@ fn heritage_organization_adds_unthemed_base_to_themed_relics() {
 fn art_theming_categories_creators_and_cooldown() {
     let (r, mut g, c, _) = fixture();
     let p = PlotId(102);
-    district(&mut g, c, DistrictKind::TheaterSquare, p, &["art_museum"]);
+    district(
+        &mut g,
+        c,
+        DistrictKind::TheaterSquare,
+        p,
+        &[BuildingKind::ArtMuseum],
+    );
     for (i, creator) in ["a", "b", "c"].iter().enumerate() {
         g.systems.culture.works.push(work(
             c,
-            "art_museum",
+            BuildingKind::ArtMuseum.into(),
             i as u8,
             WorkKind::Art(ArtKind::Landscape),
             creator,
             PlayerId(0),
         ));
     }
-    assert!(culture::themed(&g, c, "art_museum"));
+    assert!(culture::themed(&g, c, BuildingKind::ArtMuseum.into()));
     assert_eq!(culture::city_yields(&r, &g, c).culture, 1800);
     assert_eq!(culture::tourism(&r, &g, PlayerId(0)), 1200);
     g.systems.culture.work_created_turn.insert(0, g.turn);
@@ -308,13 +321,13 @@ fn art_theming_categories_creators_and_cooldown() {
     g.turn += 10;
     assert!(culture::work_move_allowed(&g, 0));
     g.systems.culture.works[1].creator = "a".into();
-    assert!(!culture::themed(&g, c, "art_museum"));
+    assert!(!culture::themed(&g, c, BuildingKind::ArtMuseum.into()));
 }
 #[test]
 fn art_museum_yields_use_physical_slot_order_and_live_theming() {
     let (rules, mut game, city, _) = fixture();
     let actor = PlayerId(0);
-    let museum = "art_museum";
+    let museum = BuildingKind::ArtMuseum;
     let plot = PlotId(102);
     let artist = "kamal_ud_din_behzad";
     let kind = WorkKind::Art(ArtKind::Landscape);
@@ -329,7 +342,7 @@ fn art_museum_yields_use_physical_slot_order_and_live_theming() {
         game.systems
             .culture
             .works
-            .push(work(city, museum, slot, kind, creator, actor));
+            .push(work(city, museum.into(), slot, kind, creator, actor));
     }
     let yields = |game: &Game| {
         (
@@ -338,25 +351,29 @@ fn art_museum_yields_use_physical_slot_order_and_live_theming() {
             culture::tourism_sources(&rules, game, actor).secular,
         )
     };
-    assert!(!culture::themed(&game, city, museum));
+    assert!(!culture::themed(&game, city, museum.into()));
     assert_eq!(yields(&game), (700, 700, 700));
 
     let leader = &mut game.players.get_mut(actor).unwrap().leader;
     let original_leader = std::mem::replace(leader, "kristina".into());
-    assert!(culture::themed(&game, city, museum));
+    assert!(culture::themed(&game, city, museum.into()));
     assert_eq!(yields(&game), (1400, 1400, 1400));
     game.players.get_mut(actor).unwrap().leader = original_leader;
 
     // A destroyed record leaves the theming count and still occupies an earlier
     // slot for the repeat-artist check. Replacing it restores natural theming.
     game.systems.culture.destroyed_works.insert(1);
-    assert!(!culture::themed(&game, city, museum));
+    assert!(!culture::themed(&game, city, museum.into()));
     assert_eq!(yields(&game), (400, 300, 300));
-    game.systems
-        .culture
-        .works
-        .push(work(city, museum, 0, kind, "replacement_artist", actor));
-    assert!(culture::themed(&game, city, museum));
+    game.systems.culture.works.push(work(
+        city,
+        museum.into(),
+        0,
+        kind,
+        "replacement_artist",
+        actor,
+    ));
+    assert!(culture::themed(&game, city, museum.into()));
     assert_eq!(yields(&game), (1400, 1000, 1000));
 
     let district = game.board.get(plot).unwrap().district.unwrap();
@@ -366,7 +383,7 @@ fn art_museum_yields_use_physical_slot_order_and_live_theming() {
         let theater = game.districts.get_mut(district).unwrap();
         theater.pillaged = district_pillaged;
         theater.buildings.set_pillaged(museum, museum_pillaged);
-        assert!(culture::themed(&game, city, museum));
+        assert!(culture::themed(&game, city, museum.into()));
         assert_eq!(yields(&game), (1400, 1000, 1000));
         assert!(c6_sim::query::city_yields(&rules, &game, city).culture < intact_culture);
         assert!(
@@ -383,18 +400,18 @@ fn artifacts_must_fill_museum_and_distinct_origins_theme() {
         c,
         DistrictKind::TheaterSquare,
         PlotId(102),
-        &["archaeological_museum"],
+        &[BuildingKind::ArchaeologicalMuseum],
     );
     let district = g.board.get(PlotId(102)).unwrap().district.unwrap();
     let theater = g.districts.get_mut(district).unwrap();
     theater.pillaged = true;
     theater
         .buildings
-        .set_pillaged("archaeological_museum", true);
+        .set_pillaged(BuildingKind::ArchaeologicalMuseum, true);
     for i in 0..2 {
         g.systems.culture.works.push(work(
             c,
-            "archaeological_museum",
+            BuildingKind::ArchaeologicalMuseum.into(),
             i,
             WorkKind::Artifact,
             "site",
@@ -404,16 +421,24 @@ fn artifacts_must_fill_museum_and_distinct_origins_theme() {
     assert!(!culture::work_move_allowed(&g, 0));
     g.systems.culture.works.push(work(
         c,
-        "archaeological_museum",
+        BuildingKind::ArchaeologicalMuseum.into(),
         2,
         WorkKind::Artifact,
         "site",
         PlayerId(2),
     ));
     assert!(culture::work_move_allowed(&g, 0));
-    assert!(culture::themed(&g, c, "archaeological_museum"));
+    assert!(culture::themed(
+        &g,
+        c,
+        BuildingKind::ArchaeologicalMuseum.into()
+    ));
     g.systems.culture.works[2].origin = PlayerId(1);
-    assert!(!culture::themed(&g, c, "archaeological_museum"));
+    assert!(!culture::themed(
+        &g,
+        c,
+        BuildingKind::ArchaeologicalMuseum.into()
+    ));
 }
 
 #[test]
@@ -550,13 +575,17 @@ fn end_park_fixture_activation(sim: &mut c6_sim::Simulator) {
 #[test]
 fn culture_view_hides_foreign_works_and_city_removal_preserves_ids() {
     let (r, mut g, c, foreign) = fixture();
-    g.systems
-        .culture
-        .works
-        .push(work(c, "palace", 0, WorkKind::Writing, "ours", PlayerId(0)));
+    g.systems.culture.works.push(work(
+        c,
+        BuildingKind::Palace.into(),
+        0,
+        WorkKind::Writing,
+        "ours",
+        PlayerId(0),
+    ));
     g.systems.culture.works.push(work(
         foreign,
-        "palace",
+        BuildingKind::Palace.into(),
         0,
         WorkKind::Music,
         "theirs",

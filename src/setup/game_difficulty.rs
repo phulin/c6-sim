@@ -200,7 +200,7 @@ pub(super) fn validate_catalog(
         && settings.level.city_state_walls()
         && !rules
             .buildings
-            .get("ancient_walls")
+            .get(crate::model::BuildingKind::AncientWalls)
             .is_some_and(|walls| walls.district == DistrictKind::CityCenter)
     {
         return Err("this Game Difficulty requires Ancient Walls for City-States".into());

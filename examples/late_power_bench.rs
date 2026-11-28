@@ -2,6 +2,7 @@
 //! Timings cover one expedition speed query and one pass of Power breakdown
 //! queries over the owned cities, using an existing `PlayerView`.
 //! Run with `cargo run --release --example late_power_bench -- 10000`.
+use c6_sim::model::BuildingKind;
 use c6_sim::model::DistrictKind;
 
 use c6_sim::{
@@ -82,10 +83,10 @@ fn fixture(rules: &Ruleset) -> Game {
     // Centers are four hexes apart in a row, with seven rows between regions.
     // The middle city's plant reaches all three cities and no other region.
     for (row, plant) in [
-        (2, "coal_power_plant"),
-        (9, "coal_power_plant"),
-        (16, "oil_power_plant"),
-        (23, "nuclear_power_plant"),
+        (2, BuildingKind::CoalPowerPlant),
+        (9, BuildingKind::CoalPowerPlant),
+        (16, BuildingKind::OilPowerPlant),
+        (23, BuildingKind::NuclearPowerPlant),
     ] {
         for (column, stations) in [(2, 1), (6, 2), (10, 3)] {
             let plot = PlotId(row * WIDTH + column);
@@ -113,7 +114,7 @@ fn fixture(rules: &Ruleset) -> Game {
                 });
             }
             let neighbors = game.board.neighbors(plot);
-            let mut industry = vec!["factory"];
+            let mut industry = vec![BuildingKind::Factory];
             if column == 6 {
                 industry.push(plant);
             }
@@ -123,7 +124,7 @@ fn fixture(rules: &Ruleset) -> Game {
                 (
                     neighbors[1],
                     DistrictKind::Campus,
-                    vec!["university", "research_lab"],
+                    vec![BuildingKind::University, BuildingKind::ResearchLab],
                 ),
                 (neighbors[2], DistrictKind::Spaceport, vec![]),
             ] {
@@ -140,7 +141,7 @@ fn add_district(
     city: CityId,
     plot: PlotId,
     kind: DistrictKind,
-    buildings: Vec<&str>,
+    buildings: Vec<BuildingKind>,
 ) {
     let tile = game.board.get_mut(plot).unwrap();
     assert!(tile.owner.is_none());
@@ -148,7 +149,7 @@ fn add_district(
         city,
         kind: kind,
         plot,
-        buildings: buildings.into_iter().map(str::to_owned).collect(),
+        buildings: buildings.into_iter().collect(),
         ..District::default()
     });
     tile.owner = Some(ACTOR);
@@ -175,7 +176,7 @@ fn verify_breakdown(load: &PowerBreakdown, demand: u32, supplied: u32) {
         (load.fuel_power, load.renewable, load.project_power),
         (supplied, 0, 0)
     );
-    let buildings = ["factory".into(), "research_lab".into()].into();
+    let buildings = [BuildingKind::Factory, BuildingKind::ResearchLab].into();
     if supplied == demand {
         assert_eq!(load.powered_buildings, buildings);
         assert!(load.unpowered_buildings.is_empty());

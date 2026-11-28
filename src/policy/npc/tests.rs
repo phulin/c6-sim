@@ -117,7 +117,7 @@ fn published_stationary_defense_preserves_selectable_strike_ties() {
         (
             center,
             DistrictKind::CityCenter,
-            ["ancient_walls".to_string()].into_iter().collect(),
+            [crate::model::BuildingKind::AncientWalls].into(),
             None,
         ),
         (

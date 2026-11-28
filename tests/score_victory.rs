@@ -1,3 +1,4 @@
+use c6_sim::model::BuildingKind;
 use c6_sim::model::{DistrictKind, WonderKind};
 use std::sync::Arc;
 
@@ -132,13 +133,13 @@ fn score_counts_completed_assets_and_historical_recruitment() {
         (
             DistrictKind::CityCenter,
             0,
-            &["monument"][..],
+            &[BuildingKind::Monument][..],
             ConstructionStatus::Complete,
         ),
         (
             DistrictKind::Lavra,
             1,
-            &["shrine"][..],
+            &[BuildingKind::Shrine][..],
             ConstructionStatus::Complete,
         ),
         (DistrictKind::Campus, 2, &[][..], ConstructionStatus::Placed),
@@ -148,7 +149,7 @@ fn score_counts_completed_assets_and_historical_recruitment() {
             kind: kind.into(),
             plot,
             city: capital,
-            buildings: buildings.iter().map(|key| (*key).into()).collect(),
+            buildings: buildings.iter().copied().collect(),
             construction,
             ..District::default()
         });
@@ -219,7 +220,7 @@ fn score_counts_completed_assets_and_historical_recruitment() {
     });
     game.players.get_mut(B).unwrap().units.push(raider);
     for target in [
-        PillageTarget::Building("shrine".into()),
+        PillageTarget::Building(BuildingKind::Shrine),
         PillageTarget::District,
     ] {
         let command = tactics::Command::Pillage {
@@ -231,7 +232,7 @@ fn score_counts_completed_assets_and_historical_recruitment() {
     }
     let holy_site = game.districts.get(district).unwrap();
     assert!(holy_site.pillaged);
-    assert!(holy_site.buildings.is_pillaged("shrine"));
+    assert!(holy_site.buildings.is_pillaged(BuildingKind::Shrine));
     assert_eq!(score_breakdown(&rules, &game, A), Some(score));
 
     // Resolve the retained inventory according to current ownership. The Palace

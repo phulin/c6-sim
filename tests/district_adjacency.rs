@@ -245,7 +245,7 @@ fn typed_pantheon_adjacency_is_shared_by_placement_and_work_ethic() {
         .get_mut(lavra)
         .unwrap()
         .buildings
-        .install("shrine".into());
+        .install(c6_sim::model::BuildingKind::Shrine);
     let baseline = query::city_yields(&rules, &game, city);
     let religion = game.world.religions.insert(Religion {
         founder: OWNER,
@@ -467,7 +467,7 @@ fn scripture_scales_replacement_adjacency_and_leaves_direct_faith_alone() {
         .get_mut(lavra)
         .unwrap()
         .buildings
-        .install("shrine".into());
+        .install(c6_sim::model::BuildingKind::Shrine);
     let def = rules.districts.get_mut(DistrictKind::Lavra).unwrap();
     def.base_yields.faith = 137;
     def.adjacency.faith = 101;

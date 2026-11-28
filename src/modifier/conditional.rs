@@ -3,8 +3,9 @@ use super::{
     CityItemProductionModifier, Condition, Context, DistrictAdjacencyYieldCopy,
     PillageRewardChannel, UnitAcquisitionSource, UpgradeCostChannel,
 };
+use crate::model::BuildingKind;
 use crate::{
-    civilization::{ContentKind, infrastructure},
+    civilization::infrastructure,
     culture::Class,
     diplomacy::{CityStateCategory, suzerain},
     environment::ActorPowerLookup,
@@ -197,7 +198,7 @@ pub enum RecipientCondition {
     /// A condition on the recipient city itself, including its operating infrastructure.
     City(CityCondition),
     /// Matches an installed building or a replacement of the named building.
-    BuildingFamily(Key),
+    BuildingFamily(BuildingKind),
     /// Unfinished districts are excluded. A completed, pillaged specialty district counts.
     NoCompletedSpecialtyDistrict,
     /// Counts terrain in the recipient city's territory within radius of its center.
@@ -654,21 +655,21 @@ impl Rule {
     }
 
     /// A follower rule's operating building family is also its Housing attribution.
-    pub(crate) fn follower_building(&self) -> Option<&str> {
+    pub(crate) fn follower_building(&self) -> Option<BuildingKind> {
         match (self.recipient, self.conditions.as_slice()) {
             (RecipientKind::City, [RecipientCondition::City(CityCondition::Building(key))]) => {
-                Some(key)
+                Some(*key)
             }
             _ => None,
         }
     }
 
-    pub(crate) fn operating_building_family(&self) -> Option<&str> {
+    pub(crate) fn operating_building_family(&self) -> Option<BuildingKind> {
         match (self.recipient, self.conditions.as_slice()) {
             (
                 RecipientKind::CityPerOperatingBuilding,
                 [RecipientCondition::BuildingFamily(key)],
-            ) => Some(key),
+            ) => Some(*key),
             _ => None,
         }
     }
@@ -1354,8 +1355,8 @@ pub struct PolicyModifier<'a> {
 
 /// An applicable rule from an operating building in the recipient city.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub struct BuildingModifier<'a> {
-    pub building: &'a str,
+pub struct BuildingModifier {
+    pub building: BuildingKind,
     pub district: DistrictId,
     pub city: CityId,
     pub owner: PlayerId,
@@ -2493,7 +2494,7 @@ pub(crate) fn city_policy_effects_with_loyalty_facts<'a>(
                                     rules,
                                     game,
                                     facts.location,
-                                    building,
+                                    *building,
                                     radius,
                                 )
                             {
@@ -2537,7 +2538,7 @@ fn regional_policy_building_in_range(
     rules: &Ruleset,
     game: &Game,
     location: RecipientLocation,
-    building: &str,
+    building: BuildingKind,
     radius: u32,
 ) -> bool {
     let range_bonus =
@@ -2547,7 +2548,7 @@ fn regional_policy_building_in_range(
         .filter(|(_, source)| location.same_owner(source.owner))
         .flat_map(|(source, _)| operating_building_definitions(rules, game, source))
         .any(|(_, plot, key, _)| {
-            infrastructure::matches_ancestor(rules, ContentKind::Building, key, building)
+            infrastructure::building_matches(rules, key, building)
                 && location.within_radius_with_bonus(&game.board, plot, radius, || *range_bonus)
         })
 }
@@ -2653,7 +2654,7 @@ pub(crate) fn building_training_experience_sources(
                 _ => None,
             });
         if let Some(first) = amounts.next()
-            && let Ok(family) = infrastructure::root(rules, ContentKind::Building, building)
+            && let Ok(family) = infrastructure::building_root(rules, building)
         {
             let ability = named_training_experience(building);
             let (total, grants_ability) = amounts.fold(
@@ -2683,20 +2684,20 @@ pub(crate) fn building_training_experience_sources(
     families.into_values().collect()
 }
 
-fn named_training_experience(building: &str) -> Option<(PermanentUnitAbility, i32)> {
+fn named_training_experience(building: BuildingKind) -> Option<(PermanentUnitAbility, i32)> {
     use PermanentUnitAbility::*;
     Some(match building {
-        "barracks" => (BarracksExperience, 25),
-        "basilikoi_paides" => (BasilikoiPaidesExperience, 25),
-        "stable" => (StableExperience, 25),
-        "ordu" => (OrduExperience, 25),
-        "armory" => (ArmoryExperience, 25),
-        "military_academy" => (MilitaryAcademyExperience, 25),
-        "lighthouse" => (LighthouseExperience, 25),
-        "shipyard" => (ShipyardExperience, 25),
-        "seaport" => (SeaportExperience, 25),
-        "hangar" => (HangarExperience, 25),
-        "airport" => (AirportExperience, 50),
+        BuildingKind::Barracks => (BarracksExperience, 25),
+        BuildingKind::BasilikoiPaides => (BasilikoiPaidesExperience, 25),
+        BuildingKind::Stable => (StableExperience, 25),
+        BuildingKind::Ordu => (OrduExperience, 25),
+        BuildingKind::Armory => (ArmoryExperience, 25),
+        BuildingKind::MilitaryAcademy => (MilitaryAcademyExperience, 25),
+        BuildingKind::Lighthouse => (LighthouseExperience, 25),
+        BuildingKind::Shipyard => (ShipyardExperience, 25),
+        BuildingKind::Seaport => (SeaportExperience, 25),
+        BuildingKind::Hangar => (HangarExperience, 25),
+        BuildingKind::Airport => (AirportExperience, 50),
         _ => return None,
     })
 }
@@ -2706,7 +2707,7 @@ pub fn city_building_modifiers<'a>(
     rules: &'a Ruleset,
     game: &'a Game,
     city: CityId,
-) -> impl Iterator<Item = BuildingModifier<'a>> + 'a {
+) -> impl Iterator<Item = BuildingModifier> + 'a {
     let powered = LazyCell::new(move || {
         game.cities
             .get(city)
@@ -2719,7 +2720,7 @@ pub(crate) fn city_building_modifiers_without_power<'a>(
     rules: &'a Ruleset,
     game: &'a Game,
     city: CityId,
-) -> impl Iterator<Item = BuildingModifier<'a>> + 'a {
+) -> impl Iterator<Item = BuildingModifier> + 'a {
     // Powered building yields are scaled by building policies in the Power stage.
     local_building_modifiers(rules, game, city, || false)
 }
@@ -2729,7 +2730,7 @@ fn local_building_modifiers<'a>(
     game: &'a Game,
     city: CityId,
     powered: impl Fn() -> bool + 'a,
-) -> impl Iterator<Item = BuildingModifier<'a>> + 'a {
+) -> impl Iterator<Item = BuildingModifier> + 'a {
     let facts = RecipientFacts::resolve(rules, game, Recipient::City(city));
     intact_building_definitions(rules, game, city)
         .flat_map(|(district, plot, building, definition)| {
@@ -2790,10 +2791,10 @@ fn regional_building_values(definition: &BuildingDef) -> impl Iterator<Item = (u
 }
 
 #[derive(Clone, Copy)]
-struct RegionalBuildingSource<'a> {
+struct RegionalBuildingSource {
     city: CityId,
     plot: PlotId,
-    building: &'a str,
+    building: BuildingKind,
     value: (u32, i32),
 }
 
@@ -2801,7 +2802,7 @@ fn regional_building_sources<'a>(
     rules: &'a Ruleset,
     game: &'a Game,
     owner: PlayerId,
-) -> impl Iterator<Item = RegionalBuildingSource<'a>> + 'a {
+) -> impl Iterator<Item = RegionalBuildingSource> + 'a {
     game.cities
         .iter()
         .filter(move |(_, city)| city.owner == owner)
@@ -2824,7 +2825,7 @@ pub(crate) struct RegionalBuildingAmenities<'a> {
     rules: &'a Ruleset,
     game: &'a Game,
     owner: PlayerId,
-    sources: OnceCell<Vec<RegionalBuildingSource<'a>>>,
+    sources: OnceCell<Vec<RegionalBuildingSource>>,
     range_bonus: OnceCell<u32>,
 }
 
@@ -2861,13 +2862,8 @@ impl<'a> RegionalBuildingAmenities<'a> {
     }
 }
 
-fn building_parent<'a>(rules: &'a Ruleset, building: &str) -> Option<&'a str> {
-    rules
-        .unique_content
-        .get(building)
-        .filter(|unique| unique.kind == ContentKind::Building)?
-        .replaces
-        .as_deref()
+fn building_parent(rules: &Ruleset, building: BuildingKind) -> Option<BuildingKind> {
+    rules.unique_content.buildings.get(building)?.replaces
 }
 
 #[derive(Default)]
@@ -2908,22 +2904,22 @@ fn regional_amenities_from_sources<'a>(
     city: CityId,
     recipient: RecipientLocation,
     range_bonus: impl Fn() -> u32,
-    sources: impl Iterator<Item = RegionalBuildingSource<'a>>,
+    sources: impl Iterator<Item = RegionalBuildingSource>,
 ) -> i32 {
-    let mut families = BTreeMap::<&str, BTreeMap<(u32, i32), RegionalCoverage>>::new();
+    let mut families = BTreeMap::<BuildingKind, BTreeMap<(u32, i32), RegionalCoverage>>::new();
     for source in sources {
         let local = source.city == city;
         let (radius, amount) = source.value;
         if !local && !recipient.within_radius_with_bonus(board, source.plot, radius, &range_bonus) {
             continue;
         }
-        if infrastructure::root(rules, ContentKind::Building, source.building).is_err() {
+        if infrastructure::building_root(rules, source.building).is_err() {
             continue;
         }
         let family = building_parent(rules, source.building).unwrap_or(source.building);
         let extended = (!local).then_some(amount);
         for ancestor in
-            std::iter::successors(Some(source.building), |key| building_parent(rules, key))
+            std::iter::successors(Some(source.building), |key| building_parent(rules, *key))
         {
             let coverage = families
                 .entry(ancestor)
@@ -2950,7 +2946,7 @@ fn regional_amenities_from_sources<'a>(
         .any(|(_, coverage)| coverage.needs_declaration())
     {
         for (family, values) in &mut families {
-            if building_parent(rules, family).is_none()
+            if building_parent(rules, *family).is_none()
                 && let Some(definition) = rules.buildings.get(*family)
             {
                 for value in regional_building_values(definition) {
@@ -2960,10 +2956,9 @@ fn regional_amenities_from_sources<'a>(
                 }
             }
         }
-        for (key, unique) in &rules.unique_content {
-            if unique.kind == ContentKind::Building
-                && let Some(parent) = unique.replaces.as_deref()
-                && let Some(values) = families.get_mut(parent)
+        for (key, unique) in rules.unique_content.buildings.iter() {
+            if let Some(parent) = unique.replaces
+                && let Some(values) = families.get_mut(&parent)
                 && values.values().any(RegionalCoverage::needs_declaration)
                 && let Some(definition) = rules.buildings.get(key)
             {
@@ -2982,15 +2977,12 @@ fn regional_amenities_from_sources<'a>(
         .fold(0, i32::saturating_add)
 }
 
-struct PoweredAmenityBuilding<'a> {
-    family: &'a str,
+struct PoweredAmenityBuilding {
+    family: BuildingKind,
     grants: Vec<(Option<u32>, i32)>,
 }
 
-fn powered_amenity_building<'a>(
-    rules: &'a Ruleset,
-    key: &'a str,
-) -> Option<PoweredAmenityBuilding<'a>> {
+fn powered_amenity_building(rules: &Ruleset, key: BuildingKind) -> Option<PoweredAmenityBuilding> {
     let definition = rules.buildings.get(key)?;
     let mut grants: Vec<_> = definition
         .modifier_rules
@@ -3005,7 +2997,7 @@ fn powered_amenity_building<'a>(
             .find(|(building, _, _)| *building == key)?;
         grants.push((radius, amount));
     }
-    let family = infrastructure::root(rules, ContentKind::Building, key).ok()?;
+    let family = infrastructure::building_root(rules, key).ok()?;
     Some(PoweredAmenityBuilding { family, grants })
 }
 
@@ -3021,7 +3013,7 @@ pub(crate) struct PoweredBuildingAmenities<'a> {
     rules: &'a Ruleset,
     game: &'a Game,
     owner: PlayerId,
-    families: OnceCell<BTreeMap<&'a str, Vec<PoweredAmenityGrant>>>,
+    families: OnceCell<BTreeMap<BuildingKind, Vec<PoweredAmenityGrant>>>,
     range_bonus: OnceCell<u32>,
     power: ActorPowerLookup<'a>,
 }
@@ -3042,7 +3034,7 @@ impl<'a> PoweredBuildingAmenities<'a> {
         &self.power
     }
 
-    fn discover_sources(&self) -> BTreeMap<&'a str, Vec<PoweredAmenityGrant>> {
+    fn discover_sources(&self) -> BTreeMap<BuildingKind, Vec<PoweredAmenityGrant>> {
         let mut buildings = BTreeMap::new();
         let mut families = BTreeMap::<_, Vec<_>>::new();
         for (_, district) in self.game.districts.iter() {
@@ -3057,7 +3049,7 @@ impl<'a> PoweredBuildingAmenities<'a> {
             }
             for key in district.intact_buildings() {
                 let Some(building) = buildings
-                    .entry(key.as_str())
+                    .entry(key)
                     .or_insert_with(|| powered_amenity_building(self.rules, key))
                 else {
                     continue;

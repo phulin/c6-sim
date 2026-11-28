@@ -1,4 +1,5 @@
 //! Combat and lifecycle regressions for fortified sites.
+use c6_sim::model::BuildingKind;
 use c6_sim::model::DistrictKind;
 #[path = "support/fortified_sites.rs"]
 mod support;
@@ -840,7 +841,7 @@ fn city_defense_counts_installed_wall_replacements_while_the_shell_remains() {
 
     let center = center(&s.game, city);
     let district = s.game.districts.get_mut(center).unwrap();
-    district.buildings.set_pillaged("tsikhe", true);
+    district.buildings.set_pillaged(BuildingKind::Tsikhe, true);
     assert_eq!(city_defense(&s), base + 9);
 
     s.game.districts.get_mut(center).unwrap().pillaged = true;
@@ -849,7 +850,7 @@ fn city_defense_counts_installed_wall_replacements_while_the_shell_remains() {
 
     std::sync::Arc::make_mut(&mut s.rules)
         .buildings
-        .get_mut("tsikhe")
+        .get_mut(BuildingKind::Tsikhe)
         .unwrap()
         .outer_defense_strength = Some(7);
     assert_eq!(city_defense(&s), base + 13);
@@ -1005,7 +1006,7 @@ fn district_melee_defeat_occupant_callbacks_entry_and_economic_damage() {
         .get_mut(d)
         .unwrap()
         .buildings
-        .install("barracks".into());
+        .install(BuildingKind::Barracks);
     s.game
         .districts
         .get_mut(d)
@@ -1039,7 +1040,7 @@ fn district_melee_defeat_occupant_callbacks_entry_and_economic_damage() {
             .get(d)
             .unwrap()
             .buildings
-            .is_pillaged("barracks")
+            .is_pillaged(BuildingKind::Barracks)
     );
     assert_eq!(s.game.cities.get(c).unwrap().owner, PlayerId(1));
     assert!(s.game.systems.pending_captures.is_empty());
@@ -2327,7 +2328,7 @@ fn wall_upgrade_requires_every_site_restored_and_steel_obsoletes_construction() 
         .extend(["masonry".into(), "castles".into()]);
     f::outer_mut(&mut s.game, S::District(d)).unwrap().damage = 1;
     s.game.active_player = actor;
-    let item = Production::Building("medieval_walls".into());
+    let item = Production::Building(BuildingKind::MedievalWalls);
     let cmd = Command::SetProduction {
         city: c,
         production: item.clone(),
@@ -2348,12 +2349,12 @@ fn wall_upgrade_requires_every_site_restored_and_steel_obsoletes_construction() 
                 .filter(|reason| matches!(reason.as_str(), DAMAGED | OBSOLETE))
         };
         for key in [
-            "ancient_walls",
-            "medieval_walls",
-            "renaissance_walls",
-            "tsikhe",
+            BuildingKind::AncientWalls,
+            BuildingKind::MedievalWalls,
+            BuildingKind::RenaissanceWalls,
+            BuildingKind::Tsikhe,
         ] {
-            let wall = Production::Building(key.into());
+            let wall = Production::Building(key);
             assert_eq!(wall_denial(c, &wall).as_deref(), denial, "{key}");
             assert_eq!(
                 wall_denial(spare, &wall).as_deref(),
@@ -2362,7 +2363,7 @@ fn wall_upgrade_requires_every_site_restored_and_steel_obsoletes_construction() 
             );
         }
         if denial != Some(OBSOLETE) {
-            assert!(assess(spare, &Production::Building("ancient_walls".into())).is_ok());
+            assert!(assess(spare, &Production::Building(BuildingKind::AncientWalls)).is_ok());
         }
         let expected = denial.map_or(Ok(()), |reason| Err(reason.to_owned()));
         assert_eq!(assess(c, &item).map(|_| ()), expected);
@@ -2971,13 +2972,12 @@ fn defeated_oppidum_loses_real_production_and_power_until_ordinary_repairs() {
         .resources
         .insert("coal".into(), 10);
     s.game.districts.get_mut(d).unwrap().kind = DistrictKind::Oppidum;
-    for key in ["workshop", "factory", "coal_power_plant"] {
-        s.game
-            .districts
-            .get_mut(d)
-            .unwrap()
-            .buildings
-            .install(key.into());
+    for key in [
+        BuildingKind::Workshop,
+        BuildingKind::Factory,
+        BuildingKind::CoalPowerPlant,
+    ] {
+        s.game.districts.get_mut(d).unwrap().buildings.install(key);
     }
     let campus = district(
         &s.rules,
@@ -2992,7 +2992,7 @@ fn defeated_oppidum_loses_real_production_and_power_until_ordinary_repairs() {
         .get_mut(campus)
         .unwrap()
         .buildings
-        .install("research_lab".into());
+        .install(BuildingKind::ResearchLab);
     // Keep this comparison about infrastructure yields rather than specialist jobs.
     let city = s.game.cities.get_mut(c).unwrap();
     city.workforce = Some(c6_sim::city_economy::Workforce {
@@ -3042,15 +3042,15 @@ fn defeated_oppidum_loses_real_production_and_power_until_ordinary_repairs() {
         tactics::RepairTarget::District(d),
         tactics::RepairTarget::Building {
             district: d,
-            building: "workshop".into(),
+            building: BuildingKind::Workshop,
         },
         tactics::RepairTarget::Building {
             district: d,
-            building: "factory".into(),
+            building: BuildingKind::Factory,
         },
         tactics::RepairTarget::Building {
             district: d,
-            building: "coal_power_plant".into(),
+            building: BuildingKind::CoalPowerPlant,
         },
     ] {
         let item = Production::Repair(target);

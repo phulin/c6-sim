@@ -60,14 +60,14 @@ pub(crate) const COAL_PLANT_ADJACENCY: DistrictAdjacencyYieldCopy = DistrictAdja
 
 /// The caller supplies an operating building and its host's current adjacency.
 pub(crate) fn operating_building_adjacency_yields(
-    building: &str,
+    building: crate::model::BuildingKind,
     rules: &[Rule],
     adjacency: impl Fn() -> Yields,
 ) -> Yields {
     let mut operations = rules.iter().filter_map(Rule::host_district_adjacency);
     let first = operations.next().or_else(|| {
         // Older definitions omit this rule. Preserve their Coal Power Plant's stock effect.
-        (building == "coal_power_plant").then_some(COAL_PLANT_ADJACENCY)
+        (building == crate::model::BuildingKind::CoalPowerPlant).then_some(COAL_PLANT_ADJACENCY)
     });
     let mut bonus = Values::default();
     for operation in first.into_iter().chain(operations) {

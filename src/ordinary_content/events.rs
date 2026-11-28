@@ -1,6 +1,7 @@
 //! One-time grants and authoritative ongoing state, driven by canonical game facts.
 use super::*;
 use crate::engine::{GameEvent, ProductionSource};
+use crate::model::BuildingKind;
 use crate::model::DistrictKind;
 use crate::modifier::UnitAcquisitionSource;
 
@@ -325,12 +326,7 @@ fn complete_wonder(
                     .iter()
                     .filter(|(id, c)| {
                         c.owner == actor
-                            && city_condition(
-                                rules,
-                                game,
-                                *id,
-                                &CityCondition::<Key>::ForeignContinent,
-                            )
+                            && city_condition(rules, game, *id, &CityCondition::ForeignContinent)
                     })
                     .map(|(id, _)| id)
                     .collect();
@@ -340,19 +336,14 @@ fn complete_wonder(
                         .iter()
                         .filter(|(_, d)| d.district == DistrictKind::CityCenter)
                         .filter(|(k, _)| {
-                            crate::query::can_produce(
-                                rules,
-                                game,
-                                id,
-                                &Production::Building(game.building_kind_for_key(k)),
-                            )
-                            .is_ok()
+                            crate::query::can_produce(rules, game, id, &Production::Building(*k))
+                                .is_ok()
                         })
                         .map(|(k, d)| (d.cost, k.clone()))
                         .collect();
                     choices.sort();
                     if let Some((_, k)) = choices.first() {
-                        let _ = crate::engine::grant_building(rules, game, id, k);
+                        let _ = crate::engine::grant_building(rules, game, id, *k);
                     }
                 }
             }
@@ -404,7 +395,7 @@ pub fn on_event(rules: &Ruleset, game: &mut Game, event: &GameEvent) -> Vec<Stri
             plaza_legacy_resolved,
             ..
         } => {
-            if let Some(d) = installed_infrastructure_rule(rules, kind)
+            if let Some(d) = installed_infrastructure_rule(rules, *kind)
                 && d.tier > 0
             {
                 plaza_title(
@@ -420,7 +411,7 @@ pub fn on_event(rules: &Ruleset, game: &mut Game, event: &GameEvent) -> Vec<Stri
                             && state.districts.iter().any(|id| {
                                 game.districts
                                     .get(*id)
-                                    .is_some_and(|district| district.buildings.is_installed(kind))
+                                    .is_some_and(|district| district.buildings.is_installed(*kind))
                             })
                     })
                 {
@@ -429,7 +420,7 @@ pub fn on_event(rules: &Ruleset, game: &mut Game, event: &GameEvent) -> Vec<Stri
                     award_stock_legacy(rules, game, *actor, d.tier);
                 }
                 // Separate physical-completion callback, even after lifetime rewards.
-                if d.key == "intelligence_agency" {
+                if d.key == BuildingKind::IntelligenceAgency {
                     grant_units(rules, game, *actor, *city, "spy", 1)
                 }
             }
@@ -521,7 +512,7 @@ pub(crate) fn government_and_policy_favor(rules: &Ruleset, game: &Game, actor: P
             PolicyEffect::FavorPerBuilding(k, n) => {
                 game.cities
                     .iter()
-                    .filter(|(id, c)| c.owner == actor && has_building(rules, game, *id, k))
+                    .filter(|(id, c)| c.owner == actor && has_building(rules, game, *id, *k))
                     .count() as i64
                     * i64::from(*n)
             }
@@ -538,7 +529,8 @@ pub(crate) fn government_and_policy_favor(rules: &Ruleset, game: &Game, actor: P
                         .cities
                         .iter()
                         .filter(|(id, c)| {
-                            c.owner == actor && has_building(rules, game, *id, "renaissance_walls")
+                            c.owner == actor
+                                && has_building(rules, game, *id, BuildingKind::RenaissanceWalls)
                         })
                         .count() as i64
             }
@@ -694,7 +686,7 @@ pub(crate) fn plaza_building_installed(
     rules: &Ruleset,
     game: &mut Game,
     actor: PlayerId,
-    building: &str,
+    building: BuildingKind,
 ) -> bool {
     let Some(definition) =
         installed_infrastructure_rule(rules, building).filter(|definition| definition.tier > 0)

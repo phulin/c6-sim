@@ -1,4 +1,5 @@
 //! Independent public-rule regressions; these do not establish native Civ VI parity.
+use c6_sim::model::BuildingKind;
 use c6_sim::model::DistrictKind;
 use c6_sim::{
     Command, GameConfig, Simulator, city_economy,
@@ -52,7 +53,7 @@ fn fixture() -> (Simulator, PlayerId, CityId, DistrictId) {
         plot: site,
         kind: DistrictKind::CommercialHub,
         construction: ConstructionStatus::Complete,
-        buildings: ["market".into()].into(),
+        buildings: [BuildingKind::Market].into(),
         ..Default::default()
     });
     sim.game.board.get_mut(site).unwrap().district = Some(district);
@@ -118,7 +119,7 @@ fn site(
 fn buy(sim: &mut Simulator, actor: PlayerId, city: CityId) {
     let command = Command::Purchase {
         city,
-        item: Production::Building("grand_bazaar".into()),
+        item: Production::Building(BuildingKind::GrandBazaar),
         currency: Currency::Gold,
     };
     assert!(sim.validate(actor, &command).is_ok());
@@ -157,7 +158,7 @@ fn purchased_bazaar_inherits_bank_economy_and_accumulates_one_per_local_type() {
         4
     );
     buy(&mut sim, actor, city);
-    let def = &sim.rules.buildings["grand_bazaar"];
+    let def = &sim.rules.buildings[BuildingKind::GrandBazaar];
     assert_eq!(
         (def.cost, def.gold_cost, def.yields.gold),
         (22_000, 88_000, 500)
@@ -166,7 +167,7 @@ fn purchased_bazaar_inherits_bank_economy_and_accumulates_one_per_local_type() {
         query::city_yields(&sim.rules, &sim.game, city).gold,
         before_gold + 500
     );
-    assert_eq!(def.prerequisite_building.as_deref(), Some("market"));
+    assert_eq!(def.prerequisite_building, Some(BuildingKind::Market));
     assert_eq!(def.district, DistrictKind::CommercialHub);
     assert_eq!(
         city_economy::specialist_slots(&sim.rules, &sim.game, district),
@@ -274,7 +275,7 @@ fn amenities_use_local_distinct_physical_luxuries_not_imports_or_grants() {
         .get_mut(district)
         .unwrap()
         .buildings
-        .set_pillaged("grand_bazaar", true);
+        .set_pillaged(BuildingKind::GrandBazaar, true);
     assert_eq!(
         c6_sim::ordinary_content::ordinary_building_amenities(&sim.rules, &sim.game, city),
         0
@@ -346,7 +347,11 @@ fn installed_effect_amounts_are_rules_driven_and_never_multiply_flat_income() {
     assert_eq!(income["horses"], 9); // no physical source
     assert_eq!(income["oil"], 3); // Rockefeller grants income before Oil is revealed
     let mut rules = (*sim.rules).clone();
-    let effects = &mut rules.buildings.get_mut("grand_bazaar").unwrap().effects;
+    let effects = &mut rules
+        .buildings
+        .get_mut(BuildingKind::GrandBazaar)
+        .unwrap()
+        .effects;
     effects.retain(|e| {
         !matches!(
             e,

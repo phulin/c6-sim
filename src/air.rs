@@ -268,8 +268,8 @@ pub(crate) fn district_air_slots(game: &Game, id: DistrictId, district: &Distric
     let base = match district.kind {
         DistrictKind::CityCenter => 1,
         DistrictKind::Aerodrome => {
-            2 + usize::from(district.building_operational("hangar"))
-                + usize::from(district.building_operational("airport"))
+            2 + usize::from(district.building_operational(crate::model::BuildingKind::Hangar))
+                + usize::from(district.building_operational(crate::model::BuildingKind::Airport))
         }
         _ => 0,
     };

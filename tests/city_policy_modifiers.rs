@@ -1,3 +1,4 @@
+use c6_sim::model::BuildingKind;
 use c6_sim::model::{DistrictKind, WonderKind};
 use c6_sim::{
     Command, GameConfig, Simulator,
@@ -64,7 +65,7 @@ fn add_building(
     city: CityId,
     plot: PlotId,
     district: DistrictKind,
-    building: &str,
+    building: BuildingKind,
 ) -> DistrictId {
     let id = game.districts.insert(District {
         city,
@@ -228,7 +229,7 @@ fn city_policy_additions_use_the_existing_flat_yield_stage() {
 fn serialized_building_yields_saturate_at_each_grant_in_policy_order() {
     let (mut rules, game) = fixture();
     let legacy = serde_json::json!({
-        "BuildingYields": [["library", "shrine"], Yields {
+        "BuildingYields": [[BuildingKind::Library, BuildingKind::Shrine], Yields {
             production: i32::MAX,
             ..Yields::ZERO
         }]
@@ -252,14 +253,14 @@ fn serialized_building_yields_saturate_at_each_grant_in_policy_order() {
         city,
         PlotId(1),
         DistrictKind::Campus,
-        "library",
+        BuildingKind::Library,
     );
     let holy_site = add_building(
         &mut s.game,
         city,
         PlotId(2),
         DistrictKind::HolySite,
-        "shrine",
+        BuildingKind::Shrine,
     );
     slot_policies(&mut s);
 

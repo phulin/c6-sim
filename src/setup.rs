@@ -1151,7 +1151,9 @@ pub fn new_game_with_roster(
                 ..District::default()
             };
             if difficulty.is_some_and(|settings| settings.level.city_state_walls()) {
-                center.buildings.install("ancient_walls".into());
+                center
+                    .buildings
+                    .install(crate::model::BuildingKind::AncientWalls);
             }
             let district = game.insert_district(center);
             game.cities.get_mut(city).unwrap().districts.push(district);

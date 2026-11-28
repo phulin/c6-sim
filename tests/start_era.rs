@@ -1,3 +1,4 @@
+use c6_sim::model::BuildingKind;
 use c6_sim::model::{DistrictKind, WonderKind};
 #[path = "support/city_state_opening.rs"]
 mod city_state_opening;
@@ -174,7 +175,11 @@ fn starting_settlers_deliver_saved_grants_and_later_cities_keep_the_founding_pro
         sim.game.board.neighbors(city.plot).len() + 4
     );
     let center = sim.game.districts.get(city.districts[0]).unwrap();
-    for building in ["monument", "granary", "ancient_walls"] {
+    for building in [
+        BuildingKind::Monument,
+        BuildingKind::Granary,
+        BuildingKind::AncientWalls,
+    ] {
         assert!(center.building_operational(building), "{building}");
     }
     for key in ["builder", "pikeman", "trader"] {
@@ -273,7 +278,7 @@ fn starting_settlers_deliver_saved_grants_and_later_cities_keep_the_founding_pro
             .districts
             .get(district)
             .unwrap()
-            .building_operational("library")
+            .building_operational(BuildingKind::Library)
     );
 
     let train = Production::Unit("settler".into());

@@ -232,7 +232,7 @@ fn loyalty_breakdown_with_facts(
     // Preserve the whole-point founder display; the offset makes the total exact.
     let whole_grievances = (grievances - LOYALTY_SCALE / 2) / LOYALTY_SCALE;
     let governor = p.governors.iter().find(|g| g.city == Some(city));
-    let garrison = city_condition(rules, game, city, &CityCondition::<Key>::Garrison);
+    let garrison = city_condition(rules, game, city, &CityCondition::Garrison);
     let mut out = LoyaltyBreakdown {
         population: population / LOYALTY_SCALE,
         population_fraction: population % LOYALTY_SCALE,
@@ -270,7 +270,7 @@ fn loyalty_breakdown_with_facts(
         monument: i32::from(c.districts.iter().any(|&id| {
             game.districts
                 .get(id)
-                .is_some_and(|d| d.building_operational("monument"))
+                .is_some_and(|d| d.building_operational(crate::model::BuildingKind::Monument))
         })),
         religion: p
             .religion
@@ -1227,7 +1227,7 @@ mod tests {
                 origin: DEFENDER,
                 location: Slot {
                     city,
-                    building: "amphitheater".into(),
+                    owner: crate::model::BuildingKind::Amphitheater.into(),
                     index,
                 }
                 .into(),

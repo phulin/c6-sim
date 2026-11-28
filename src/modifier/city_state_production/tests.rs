@@ -1,4 +1,5 @@
 use super::*;
+use crate::model::BuildingKind;
 use crate::model::DistrictKind;
 use crate::{
     Command, Simulator,
@@ -144,7 +145,7 @@ fn city_state_production_credits_signed_q8_city_work_before_the_item_factor() {
             &mut sim,
             owner,
             city,
-            Production::Building("monument".into())
+            Production::Building(BuildingKind::Monument)
         ),
         310
     );
@@ -316,11 +317,15 @@ fn city_state_production_selects_exact_buildings_districts_and_repairs() {
         assert_eq!(quote(&mut sim, district_item(DistrictKind::Harbor)), 900);
         assert_eq!(quote(&mut sim, district_item(DistrictKind::Cothon)), 150);
     }
-    for wall in ["ancient_walls", "medieval_walls", "renaissance_walls"] {
-        assert_eq!(quote(&mut sim, Production::Building(wall.into())), 450);
+    for wall in [
+        BuildingKind::AncientWalls,
+        BuildingKind::MedievalWalls,
+        BuildingKind::RenaissanceWalls,
+    ] {
+        assert_eq!(quote(&mut sim, Production::Building(wall)), 450);
     }
     assert_eq!(
-        quote(&mut sim, Production::Building("lighthouse".into())),
+        quote(&mut sim, Production::Building(BuildingKind::Lighthouse)),
         150
     );
     let center = sim.game.cities.get(city).unwrap().districts[0];
@@ -329,7 +334,7 @@ fn city_state_production_selects_exact_buildings_districts_and_repairs() {
             &mut sim,
             Production::Repair(RepairTarget::Building {
                 district: center,
-                building: "ancient_walls".into()
+                building: BuildingKind::AncientWalls
             })
         ),
         450
@@ -381,7 +386,7 @@ fn default_city_state_production_is_scoped_to_city_states() {
         450
     );
     sim.game.cities.get_mut(city).unwrap().production =
-        Some(Production::Building("ancient_walls".into()));
+        Some(Production::Building(BuildingKind::AncientWalls));
     assert_eq!(
         query::production_yield(&sim.rules, &sim.game, city, 150),
         450

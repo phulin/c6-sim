@@ -1,4 +1,5 @@
 //! Military-only aftermath and peaceful negative controls for this simulator profile.
+use c6_sim::model::BuildingKind;
 use c6_sim::model::DistrictKind;
 #[path = "support/fortified_sites.rs"]
 mod support;
@@ -232,20 +233,24 @@ fn actual_capture_all_era_matrix_inventory_clock_and_disposition() {
                         }
                     }
                     let center_id = center(&s.game, c);
-                    for key in ["monument", "granary", "sewer"] {
+                    for key in [
+                        BuildingKind::Monument,
+                        BuildingKind::Granary,
+                        BuildingKind::Sewer,
+                    ] {
                         s.game
                             .districts
                             .get_mut(center_id)
                             .unwrap()
                             .buildings
-                            .install(key.into());
+                            .install(key);
                     }
                     s.game
                         .districts
                         .get_mut(d1)
                         .unwrap()
                         .buildings
-                        .install("barracks".into());
+                        .install(BuildingKind::Barracks);
                     s.game.cities.get_mut(c).unwrap().hp = 1;
                     let to = s.game.cities.get(c).unwrap().plot;
                     let from = s
@@ -284,7 +289,11 @@ fn actual_capture_all_era_matrix_inventory_clock_and_disposition() {
                         );
                     }
                     let center = s.game.districts.get(center_id).unwrap();
-                    for key in ["monument", "granary", "sewer"] {
+                    for key in [
+                        BuildingKind::Monument,
+                        BuildingKind::Granary,
+                        BuildingKind::Sewer,
+                    ] {
                         assert!(center.buildings.is_pillaged(key));
                     }
                     assert_eq!(
@@ -301,7 +310,7 @@ fn actual_capture_all_era_matrix_inventory_clock_and_disposition() {
                             .get(d1)
                             .unwrap()
                             .buildings
-                            .is_unpillaged("barracks")
+                            .is_unpillaged(BuildingKind::Barracks)
                     );
                     assert_eq!(
                         s.game.cities.get(c).unwrap().outer_defense.last_damage_turn,
@@ -355,7 +364,7 @@ fn peaceful_transfer_capacity_down_up_preserves_damage_history_and_inventory() {
             .get(center(&s.game, c))
             .unwrap()
             .buildings
-            .is_unpillaged("ancient_walls")
+            .is_unpillaged(BuildingKind::AncientWalls)
     );
     let _ = production::progress(&s.game, c);
 }
@@ -377,7 +386,7 @@ fn liberation_adds_no_second_damage_and_raze_removes_real_site_state() {
             .get_mut(center)
             .unwrap()
             .buildings
-            .install("monument".into());
+            .install(BuildingKind::Monument);
         s.game.cities.get_mut(c).unwrap().hp = 1;
         let plot = s.game.cities.get(c).unwrap().plot;
         let from = s
@@ -416,7 +425,7 @@ fn liberation_adds_no_second_damage_and_raze_removes_real_site_state() {
                     .get(center)
                     .unwrap()
                     .buildings
-                    .is_pillaged("monument")
+                    .is_pillaged(BuildingKind::Monument)
             );
             assert!(
                 s.game
@@ -424,7 +433,7 @@ fn liberation_adds_no_second_damage_and_raze_removes_real_site_state() {
                     .get(center)
                     .unwrap()
                     .buildings
-                    .is_installed("ancient_walls")
+                    .is_installed(BuildingKind::AncientWalls)
             );
         }
     }
@@ -441,7 +450,7 @@ fn actual_peaceful_trade_and_external_loyalty_acceptance_preserve_damage() {
         .get_mut(center)
         .unwrap()
         .buildings
-        .install("monument".into());
+        .install(BuildingKind::Monument);
     f::outer_mut(&mut s.game, S::District(district))
         .unwrap()
         .damage = 80;
@@ -504,7 +513,7 @@ fn actual_peaceful_trade_and_external_loyalty_acceptance_preserve_damage() {
             .get(center)
             .unwrap()
             .buildings
-            .is_unpillaged("monument")
+            .is_unpillaged(BuildingKind::Monument)
     );
     assert_eq!(s.game.rng, rng);
     let source = city(&mut s.game, 1, PlotId(40));
@@ -543,7 +552,7 @@ fn actual_peaceful_trade_and_external_loyalty_acceptance_preserve_damage() {
             .get(center)
             .unwrap()
             .buildings
-            .is_unpillaged("monument")
+            .is_unpillaged(BuildingKind::Monument)
     );
 }
 #[test]

@@ -172,7 +172,7 @@ fn janissary_training_and_purchases_apply_the_founding_city_population_rule() {
         city: founded,
         kind: DistrictKind::GovernmentPlaza,
         plot,
-        buildings: ["grand_masters_chapel".into()].into(),
+        buildings: [c6_sim::model::BuildingKind::GrandMastersChapel].into(),
         ..Default::default()
     });
     s.game.board.get_mut(plot).unwrap().district = Some(plaza);

@@ -1,5 +1,6 @@
 //! Archaeologist recruitment, home assignment, and collection lifecycle.
 use super::owner_activation::next_activation;
+use c6_sim::model::BuildingKind;
 use c6_sim::model::DistrictKind;
 use c6_sim::{
     culture::{self, Command as Culture, Slot, Work, WorkKind},
@@ -41,7 +42,11 @@ fn fixture(occupied: u8) -> (Simulator, CityId, PlayerId) {
         city,
         plot,
         kind: DistrictKind::TheaterSquare,
-        buildings: ["amphitheater".into(), "archaeological_museum".into()].into(),
+        buildings: [
+            BuildingKind::Amphitheater,
+            BuildingKind::ArchaeologicalMuseum,
+        ]
+        .into(),
         ..Default::default()
     });
     sim.game
@@ -79,7 +84,7 @@ fn artifact(game: &mut Game, city: CityId, index: u8, origin: PlayerId) {
 fn slot(city: CityId, index: u8) -> Slot {
     Slot {
         city,
-        building: "archaeological_museum".into(),
+        owner: BuildingKind::ArchaeologicalMuseum.into(),
         index,
     }
 }
@@ -316,7 +321,7 @@ fn pillaged_museum_preserves_home_until_city_ownership_changes() {
         .get_mut(district)
         .unwrap()
         .buildings
-        .set_pillaged("archaeological_museum", true);
+        .set_pillaged(BuildingKind::ArchaeologicalMuseum, true);
     culture::reconcile_archaeologists(&sim.rules, &mut sim.game);
     assert_eq!(sim.game.systems.culture.archaeologist_museum[&id], city);
     assert_eq!(sim.game.units.get(id).unwrap().charges, 2);
@@ -374,7 +379,7 @@ fn pillaged_museum_preserves_home_until_city_ownership_changes() {
         .get_mut(district)
         .unwrap()
         .buildings
-        .set_pillaged("archaeological_museum", false);
+        .set_pillaged(BuildingKind::ArchaeologicalMuseum, false);
     culture::reconcile_archaeologists(&sim.rules, &mut sim.game);
     assert!(matches!(
         purchase(&mut sim, city, actor),
@@ -415,7 +420,11 @@ fn other_museum(sim: &mut Simulator, owner: PlayerId) -> (CityId, DistrictId) {
         city,
         plot,
         kind: DistrictKind::TheaterSquare,
-        buildings: ["amphitheater".into(), "archaeological_museum".into()].into(),
+        buildings: [
+            BuildingKind::Amphitheater,
+            BuildingKind::ArchaeologicalMuseum,
+        ]
+        .into(),
         ..Default::default()
     });
     sim.game.cities.get_mut(city).unwrap().districts.push(d);
@@ -676,7 +685,7 @@ fn heist_final_fill_retires_collection_at_mission_batch_boundary() {
         origin: actor,
         location: Slot {
             city,
-            building: "palace".into(),
+            owner: BuildingKind::Palace.into(),
             index: 0,
         }
         .into(),
@@ -746,7 +755,7 @@ fn ready_production_requires_a_representable_home_with_vacancies() {
                 .get_mut(district)
                 .unwrap()
                 .buildings
-                .set_pillaged("archaeological_museum", true);
+                .set_pillaged(BuildingKind::ArchaeologicalMuseum, true);
         }
         assert!(c6_sim::engine::complete_city_production(
             &sim.rules,

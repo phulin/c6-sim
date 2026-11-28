@@ -1,4 +1,5 @@
 //! Independent public-prose approximation; these are simulator contract tests.
+use c6_sim::model::BuildingKind;
 use c6_sim::model::DistrictKind;
 #[path = "support/policy_configuration.rs"]
 mod configuration_fixture;
@@ -78,7 +79,11 @@ fn fixture(key: &str, foreign: bool) -> (Simulator, CityId, DistrictId) {
         buildings: if foreign {
             Default::default()
         } else {
-            ["amphitheater".into(), "archaeological_museum".into()].into()
+            [
+                BuildingKind::Amphitheater,
+                BuildingKind::ArchaeologicalMuseum,
+            ]
+            .into()
         },
         ..Default::default()
     });
@@ -175,7 +180,7 @@ fn artifact(sim: &mut Simulator, city: CityId, index: u8) {
         origin: HOST,
         location: Slot {
             city,
-            building: "archaeological_museum".into(),
+            owner: BuildingKind::ArchaeologicalMuseum.into(),
             index,
         }
         .into(),
@@ -334,14 +339,14 @@ fn mary_counts_current_local_inventory_and_keeps_empire_artifact_tourism() {
             .get_mut(district)
             .unwrap()
             .buildings
-            .set_pillaged("archaeological_museum", true);
+            .set_pillaged(BuildingKind::ArchaeologicalMuseum, true);
         assert!(!options(&sim).is_empty());
         sim.game
             .districts
             .get_mut(district)
             .unwrap()
             .buildings
-            .set_pillaged("archaeological_museum", false);
+            .set_pillaged(BuildingKind::ArchaeologicalMuseum, false);
         let before = sim.snapshot_json().unwrap();
         let restored = Simulator::from_snapshot_json(sim.rules.clone(), &before).unwrap();
         assert_eq!(options(&sim), options(&restored));
@@ -475,7 +480,7 @@ fn mary_uses_any_valid_city_slot_and_work_move_changes_options_immediately() {
     if let c6_sim::culture::WorkLocation::Slotted(slot) =
         &mut sim.game.systems.culture.works[0].location
     {
-        slot.building = "palace".into();
+        slot.owner = c6_sim::culture::SlotOwner::Building(BuildingKind::Palace);
     }
     assert!(!options(&sim).is_empty());
     sim.game.systems.culture.destroyed_works.insert(0);
@@ -504,7 +509,7 @@ fn mary_uses_any_valid_city_slot_and_work_move_changes_options_immediately() {
         city: other,
         plot: other_plot,
         kind: DistrictKind::TheaterSquare,
-        buildings: ["archaeological_museum".into()].into(),
+        buildings: [BuildingKind::ArchaeologicalMuseum].into(),
         ..Default::default()
     });
     sim.game
@@ -523,7 +528,7 @@ fn mary_uses_any_valid_city_slot_and_work_move_changes_options_immediately() {
             work: 0,
             to: Slot {
                 city: other,
-                building: "archaeological_museum".into(),
+                owner: BuildingKind::ArchaeologicalMuseum.into(),
                 index: 0,
             },
         })),
@@ -537,7 +542,7 @@ fn mary_uses_any_valid_city_slot_and_work_move_changes_options_immediately() {
             work: 0,
             to: Slot {
                 city,
-                building: "palace".into(),
+                owner: BuildingKind::Palace.into(),
                 index: 0,
             },
         })),
@@ -633,7 +638,7 @@ fn mary_foreign_wrong_family_unbuilt_and_pillaged_sites_reject_but_pillaged_inve
         .get_mut(district)
         .unwrap()
         .buildings
-        .set_pillaged("archaeological_museum", true);
+        .set_pillaged(BuildingKind::ArchaeologicalMuseum, true);
     let science = sim.game.players.get(ACTOR).unwrap().research.overflow;
     assert!(!options(&sim).is_empty());
     sim.execute(ACTOR, command(Target::District(district)))

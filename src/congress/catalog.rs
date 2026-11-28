@@ -260,7 +260,7 @@ pub enum Target {
     CityState(CityStateType),
     Feature(ClearableFeature),
     Mission(crate::espionage::Mission),
-    Building(String),
+    Building(crate::model::BuildingKind),
     /// The ballot identity for a targetless scored competition.
     Competition(ScoredKind),
 }

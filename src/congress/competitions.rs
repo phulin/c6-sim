@@ -1,12 +1,11 @@
 //! Explicit ordinary scored competitions, authoritative clocks, and real prizes.
 use super::scoring::{PrizeRequirement, StockPrize};
 use super::*;
-use crate::civilization::ContentKind;
+use crate::model::BuildingKind;
 use crate::model::DistrictKind;
 
 const SCORED_LOCKOUT_TURNS: u32 = 60;
-const AQUATICS_CENTER: &str = "aquatic_center";
-const LEGACY_AQUATICS_CENTER: &str = "aquatics_center";
+const AQUATICS_CENTER: BuildingKind = BuildingKind::AquaticCenter;
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
 pub(super) enum ScoredDiscussion {
@@ -364,11 +363,11 @@ pub(crate) fn on_gp_points_delta(
         }
     }
 }
-pub(crate) fn decommissioned_plant(key: &str) -> Option<&'static str> {
+pub(crate) fn decommissioned_plant(key: &str) -> Option<BuildingKind> {
     match key {
-        "decommission_coal_power_plant" => Some("coal_power_plant"),
-        "decommission_oil_power_plant" => Some("oil_power_plant"),
-        "decommission_nuclear_power_plant" => Some("nuclear_power_plant"),
+        "decommission_coal_power_plant" => Some(BuildingKind::CoalPowerPlant),
+        "decommission_oil_power_plant" => Some(BuildingKind::OilPowerPlant),
+        "decommission_nuclear_power_plant" => Some(BuildingKind::NuclearPowerPlant),
         _ => None,
     }
 }
@@ -455,19 +454,17 @@ fn infrastructure_score(rules: &Ruleset, game: &Game, actor: PlayerId, kind: Sco
     };
     let event = match kind {
         ScoredKind::WorldGames => {
-            let buildings = || {
-                districts().flat_map(|district| district.buildings.installed().map(String::as_str))
-            };
+            let buildings = || districts().flat_map(|district| district.buildings.installed());
             let count = |base| {
                 stock_infrastructure_count(base, buildings(), |actual| {
                     rules
                         .unique_content
+                        .buildings
                         .get(actual)
-                        .filter(|definition| definition.kind == ContentKind::Building)
-                        .and_then(|definition| definition.replaces.as_deref())
+                        .and_then(|definition| definition.replaces)
                 })
             };
-            ScoreEvent::AthleticBuildings(count("stadium") + count(AQUATICS_CENTER))
+            ScoreEvent::AthleticBuildings(count(BuildingKind::Stadium) + count(AQUATICS_CENTER))
         }
         ScoredKind::InternationalSpaceStation => {
             let types = || districts().map(|district| district.kind);
@@ -831,14 +828,14 @@ pub fn competition_tourism(rules: &Ruleset, game: &Game, city: CityId) -> i32 {
         .iter()
         .filter_map(|id| game.districts.get(*id))
         .map(|d| {
-            let aquatic_center = d.building_operational(LEGACY_AQUATICS_CENTER)
-                || d.building_operational(AQUATICS_CENTER);
+            let aquatic_center = d.building_operational(AQUATICS_CENTER);
             i32::from(
                 crate::production::district_operational(d)
                     && crate::civilization::is_district(rules, d.kind, DistrictKind::Campus),
             )
             .saturating_mul(b.campus_tourism)
-                + (i32::from(d.building_operational("stadium")) + i32::from(aquatic_center))
+                + (i32::from(d.building_operational(BuildingKind::Stadium))
+                    + i32::from(aquatic_center))
                     * b.athletic_tourism
         })
         .sum::<i32>()
@@ -885,17 +882,15 @@ pub fn resource_accumulation_bonus(rules: &Ruleset, game: &Game, city: CityId) -
         .filter_map(|id| game.districts.get(*id))
         .flat_map(|district| district.operating_buildings())
         .map(|key| {
-            i32::from(crate::civilization::is_kind(
+            i32::from(crate::civilization::is_building(
                 rules,
-                crate::civilization::ContentKind::Building,
                 key,
-                "university",
+                BuildingKind::University,
             )) * b.university_resources
-                + i32::from(crate::civilization::is_kind(
+                + i32::from(crate::civilization::is_building(
                     rules,
-                    crate::civilization::ContentKind::Building,
                     key,
-                    "research_lab",
+                    BuildingKind::ResearchLab,
                 )) * b.laboratory_resources
         })
         .sum()

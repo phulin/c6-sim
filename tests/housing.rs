@@ -1,4 +1,5 @@
 use c6_sim::city_economy::FoodBank;
+use c6_sim::model::BuildingKind;
 use c6_sim::model::DistrictKind;
 #[path = "support/policy_configuration.rs"]
 mod configuration_fixture;
@@ -177,7 +178,7 @@ fn building_housing_uses_current_district_inventory_and_coast() {
         kind: DistrictKind::Harbor,
         ..Default::default()
     };
-    harbor.buildings.install("lighthouse".into());
+    harbor.buildings.install(BuildingKind::Lighthouse);
     let harbor = game.districts.insert(harbor);
     game.cities.get_mut(city).unwrap().districts.push(harbor);
     let plot = game.board.get_mut(harbor_plot).unwrap();
@@ -192,8 +193,8 @@ fn building_housing_uses_current_district_inventory_and_coast() {
         .unwrap();
     game.board.get_mut(ocean_edge).unwrap().terrain = Terrain::Ocean;
 
-    let building = HousingSource::Building(harbor, "lighthouse");
-    let ability = HousingSource::BuildingAbility("lighthouse");
+    let building = HousingSource::Building(harbor, BuildingKind::Lighthouse);
+    let ability = HousingSource::BuildingAbility(BuildingKind::Lighthouse);
     let coastal = breakdown(&rules, &game, city);
     assert!(coastal.contributions.contains(&HousingContribution {
         source: building,
@@ -216,7 +217,7 @@ fn building_housing_uses_current_district_inventory_and_coast() {
         .get_mut(harbor)
         .unwrap()
         .buildings
-        .set_pillaged("lighthouse", true);
+        .set_pillaged(BuildingKind::Lighthouse, true);
     let pillaged = breakdown(&rules, &game, city);
     assert_eq!(pillaged.hundredths, ocean_total - 100);
     assert!(

@@ -1,4 +1,5 @@
 //! Public-documentation-inspired, approximate Gathering Storm environment and ages.
+use crate::model::BuildingKind;
 use crate::model::DistrictKind;
 use crate::{
     geography,
@@ -20,6 +21,9 @@ use std::ops::RangeInclusive;
 mod disasters;
 pub use disasters::*;
 mod ages;
+mod milestones;
+use milestones::{BuildingMilestone, MilestoneKey};
+pub use milestones::{InfrastructureKind, Milestones};
 mod carbon;
 mod coastal_units;
 mod deforestation;
@@ -91,7 +95,7 @@ pub struct PlayerEra {
     pub dedication: Option<Dedication>,
     pub dedications: BTreeSet<Dedication>,
     pub remaining_dedications: u8,
-    pub milestones: BTreeSet<String>,
+    pub milestones: Milestones,
     #[serde(default)]
     pub golden_ages: u32,
     #[serde(default)]
@@ -280,7 +284,7 @@ pub struct State {
     pub pending_unit_rewards: BTreeMap<PlayerId, Vec<String>>,
     pub power_dispatch: BTreeMap<PlayerId, PowerDispatch>,
     pub reactor_age: BTreeMap<DistrictId, u32>,
-    pub historic_moments: BTreeMap<PlayerId, BTreeSet<String>>,
+    pub historic_moments: BTreeMap<PlayerId, Milestones>,
     pub world_firsts: BTreeSet<String>,
     /// 100 is Standard. This independent timing/threshold scale is public.
     pub speed_percent: u32,
@@ -545,11 +549,11 @@ fn initialize_hazards(
         }
     }
 }
-fn buildings(game: &Game, city: CityId) -> impl Iterator<Item = &str> {
+fn buildings(game: &Game, city: CityId) -> impl Iterator<Item = BuildingKind> {
     game.districts
         .iter()
         .filter(move |(_, d)| d.city == city && crate::production::district_operational(d))
-        .flat_map(|(_, d)| d.operating_buildings().map(String::as_str))
+        .flat_map(|(_, d)| d.operating_buildings())
 }
 
 fn city_districts<'a>(
@@ -564,77 +568,77 @@ fn city_districts<'a>(
 }
 /// Historical load and yield defaults for older rulesets. Installed definitions
 /// can override these values. Use `power_breakdown` for current city Power.
-pub fn power_building(key: &str) -> (u32, Yields) {
+pub fn power_building(key: BuildingKind) -> (u32, Yields) {
     match key {
-        "electronics_factory" => (
+        BuildingKind::ElectronicsFactory => (
             2,
             Yields {
                 production: 500,
                 ..Yields::ZERO
             },
         ),
-        "factory" => (
+        BuildingKind::Factory => (
             2,
             Yields {
                 production: 300,
                 ..Yields::ZERO
             },
         ),
-        "airport" => (
+        BuildingKind::Airport => (
             3,
             Yields {
                 production: 200,
                 ..Yields::ZERO
             },
         ),
-        "film_studio" => (
+        BuildingKind::FilmStudio => (
             3,
             Yields {
                 culture: 400,
                 ..Yields::ZERO
             },
         ),
-        "research_lab" => (
+        BuildingKind::ResearchLab => (
             3,
             Yields {
                 science: 500,
                 ..Yields::ZERO
             },
         ),
-        "broadcast_center" => (
+        BuildingKind::BroadcastCenter => (
             3,
             Yields {
                 culture: 400,
                 ..Yields::ZERO
             },
         ),
-        "stock_exchange" => (
+        BuildingKind::StockExchange => (
             3,
             Yields {
                 gold: 700,
                 ..Yields::ZERO
             },
         ),
-        "food_market" => (
+        BuildingKind::FoodMarket => (
             1,
             Yields {
                 food: 200,
                 ..Yields::ZERO
             },
         ),
-        "shopping_mall" => (
+        BuildingKind::ShoppingMall => (
             1,
             Yields {
                 gold: 200,
                 ..Yields::ZERO
             },
         ),
-        "stadium" | "aquatic_center" => (2, Yields::ZERO),
+        BuildingKind::Stadium | BuildingKind::AquaticCenter => (2, Yields::ZERO),
         _ => (0, Yields::ZERO),
     }
 }
 
-fn building_power_load(rules: &Ruleset, key: &str) -> u32 {
+fn building_power_load(rules: &Ruleset, key: BuildingKind) -> u32 {
     rules
         .buildings
         .get(key)
@@ -642,7 +646,7 @@ fn building_power_load(rules: &Ruleset, key: &str) -> u32 {
         .unwrap_or_else(|| power_building(key).0)
 }
 
-fn powered_building_yields(key: &str, definition: Option<&BuildingDef>) -> Yields {
+fn powered_building_yields(key: BuildingKind, definition: Option<&BuildingDef>) -> Yields {
     if let Some(definition) = definition {
         let declared = definition
             .modifier_rules
@@ -698,7 +702,7 @@ pub(crate) fn city_yield_adjustment_with_power(
             query::district_adjacency(rules, game, district.plot, district.kind)
         });
         for building in power::power_buildings(district) {
-            electronics_factory |= building == "electronics_factory";
+            electronics_factory |= building == BuildingKind::ElectronicsFactory;
             let definition = rules.buildings.get(building);
             // A pillaged district supplies zero adjacency to its buildings.
             if !district.pillaged
@@ -710,7 +714,7 @@ pub(crate) fn city_yield_adjustment_with_power(
                     || *adjacency,
                 );
                 adjacency_bonus += bonus;
-                if building == "coal_power_plant" {
+                if building == BuildingKind::CoalPowerPlant {
                     local_coal_production = local_coal_production.saturating_add(bonus.production);
                 }
             }
@@ -819,7 +823,7 @@ pub(crate) struct Plan<'r> {
 enum Decision<'r> {
     Dedication {
         dedication: Dedication,
-        baseline: Vec<String>,
+        baseline: Vec<MilestoneKey>,
     },
     Reward(ages::UnitRewardClaim<'r>),
 }
@@ -922,25 +926,25 @@ pub(crate) fn prepare<'r>(
     Ok(Plan { actor, decision })
 }
 
-fn dedication_baseline(game: &Game, actor: PlayerId, player: &Player) -> Vec<String> {
+fn dedication_baseline(game: &Game, actor: PlayerId, player: &Player) -> Vec<MilestoneKey> {
     let mut baseline = Vec::new();
     for t in player.boosted_techs.iter() {
-        baseline.push(format!("eureka:{t}"));
+        baseline.push(MilestoneKey::other(format!("eureka:{t}")));
     }
     for t in player.boosted_civics.iter() {
-        baseline.push(format!("inspiration:{t}"));
+        baseline.push(MilestoneKey::other(format!("inspiration:{t}")));
     }
     for (id, d) in game
         .districts
         .iter()
         .filter(|(_, d)| game.cities.get(d.city).is_some_and(|c| c.owner == actor))
     {
-        baseline.push(format!("dedication-district:{}", id.0));
+        baseline.push(MilestoneKey::other(format!("dedication-district:{}", id.0)));
         for b in d.buildings.unpillaged() {
-            baseline.push(format!("science-building:{}:{b}", id.0));
-            baseline.push(format!("greatwork-building:{}:{b}", id.0));
-            baseline.push(format!("industrial-building:{}:{b}", id.0));
-            baseline.push(format!("aerodrome-building:{}:{b}", id.0));
+            baseline.push(MilestoneKey::building(BuildingMilestone::Science, id, b));
+            baseline.push(MilestoneKey::building(BuildingMilestone::GreatWork, id, b));
+            baseline.push(MilestoneKey::building(BuildingMilestone::Industrial, id, b));
+            baseline.push(MilestoneKey::building(BuildingMilestone::Aerodrome, id, b));
         }
     }
     baseline
@@ -1051,12 +1055,12 @@ fn settle_dedication(rules: &Ruleset, game: &mut Game, actor: PlayerId) {
     if let Some(p) = game.players.get(actor) {
         if dedication == Some(Dedication::FreeInquiry) {
             for t in p.boosted_techs.iter() {
-                milestones.push((format!("eureka:{t}"), 1));
+                milestones.push((MilestoneKey::other(format!("eureka:{t}")), 1));
             }
         }
         if dedication == Some(Dedication::PenBrushVoice) {
             for t in p.boosted_civics.iter() {
-                milestones.push((format!("inspiration:{t}"), 1));
+                milestones.push((MilestoneKey::other(format!("inspiration:{t}")), 1));
             }
         }
         for &city in &p.cities {
@@ -1064,7 +1068,10 @@ fn settle_dedication(rules: &Ruleset, game: &mut Game, actor: PlayerId) {
                 if dedication == Some(Dedication::Monumentality)
                     && rules.districts.get(d.kind).is_some_and(|def| def.specialty)
                 {
-                    milestones.push((format!("dedication-district:{}", id.0), 1));
+                    milestones.push((
+                        MilestoneKey::other(format!("dedication-district:{}", id.0)),
+                        1,
+                    ));
                 }
                 if dedication == Some(Dedication::HeartbeatOfSteam) {
                     for b in d.buildings.unpillaged() {
@@ -1075,27 +1082,36 @@ fn settle_dedication(rules: &Ruleset, game: &mut Game, actor: PlayerId) {
                             .and_then(|t| rules.technologies.get(t))
                             .is_some_and(|t| t.era >= Era::Industrial)
                         {
-                            milestones.push((format!("industrial-building:{}:{b}", id.0), 2));
+                            milestones.push((
+                                MilestoneKey::building(BuildingMilestone::Industrial, id, b),
+                                2,
+                            ));
                         }
                     }
                 }
                 if dedication == Some(Dedication::SkyAndStars) && d.kind == DistrictKind::Aerodrome
                 {
                     for b in d.buildings.unpillaged() {
-                        milestones.push((format!("aerodrome-building:{}:{b}", id.0), 1));
+                        milestones.push((
+                            MilestoneKey::building(BuildingMilestone::Aerodrome, id, b),
+                            1,
+                        ));
                     }
                 }
                 if dedication == Some(Dedication::PenBrushVoice) {
                     for b in d.buildings.unpillaged() {
                         if matches!(
-                            b.as_str(),
-                            "amphitheater"
-                                | "art_museum"
-                                | "archaeological_museum"
-                                | "broadcast_center"
-                                | "palace"
+                            b,
+                            BuildingKind::Amphitheater
+                                | BuildingKind::ArtMuseum
+                                | BuildingKind::ArchaeologicalMuseum
+                                | BuildingKind::BroadcastCenter
+                                | BuildingKind::Palace
                         ) {
-                            milestones.push((format!("greatwork-building:{}:{b}", id.0), 1));
+                            milestones.push((
+                                MilestoneKey::building(BuildingMilestone::GreatWork, id, b),
+                                1,
+                            ));
                         }
                     }
                 }
@@ -1106,7 +1122,10 @@ fn settle_dedication(rules: &Ruleset, game: &mut Game, actor: PlayerId) {
                             .get(b)
                             .is_some_and(|def| def.yields.science > 0)
                         {
-                            milestones.push((format!("science-building:{}:{b}", id.0), 1));
+                            milestones.push((
+                                MilestoneKey::building(BuildingMilestone::Science, id, b),
+                                1,
+                            ));
                         }
                     }
                 }
@@ -1126,7 +1145,7 @@ fn settle_dedication(rules: &Ruleset, game: &mut Game, actor: PlayerId) {
             .milestones
             .insert(key.clone())
         {
-            award_era_score(game, actor, points, &key);
+            award_era_score(game, actor, points, &key.to_string());
         }
     }
 }
@@ -1618,7 +1637,7 @@ fn has_installed_flood_barrier(game: &Game, city: CityId) -> bool {
     let city_state = game.cities.get(city).unwrap();
     city_districts(game, city, city_state).any(|district| {
         crate::production::district_completed(district)
-            && district.buildings.is_installed("flood_barrier")
+            && district.buildings.is_installed(BuildingKind::FloodBarrier)
     })
 }
 
@@ -2165,19 +2184,19 @@ pub fn install_rules(rules: &mut Ruleset) {
     };
     for (key, name, district, cost, tech, prior, yields) in [
         (
-            "oil_power_plant",
+            BuildingKind::OilPowerPlant,
             "Oil Power Plant",
             DistrictKind::IndustrialZone,
             360,
             "electricity",
-            Some("factory"),
+            Some(BuildingKind::Factory),
             Yields {
                 production: 300,
                 ..Yields::ZERO
             },
         ),
         (
-            "flood_barrier",
+            BuildingKind::FloodBarrier,
             "Flood Barrier",
             DistrictKind::CityCenter,
             80,
@@ -2186,25 +2205,24 @@ pub fn install_rules(rules: &mut Ruleset) {
             Yields::ZERO,
         ),
     ] {
-        rules.buildings.entry(key.into()).or_insert(BuildingDef {
+        rules.buildings.get_or_insert_with(key, || BuildingDef {
             name: name.into(),
             district,
             cost: cost * 100,
             gold_cost: cost * 400,
-            prerequisite_building: prior.map(str::to_owned),
+            prerequisite_building: prior,
             requirements: req(tech),
             yields,
             ..Default::default()
         });
     }
-    if let Some(d) = rules.buildings.get_mut("flood_barrier") {
+    if let Some(d) = rules.buildings.get_mut(BuildingKind::FloodBarrier) {
         d.gold_cost = 0;
         d.maintenance = 100;
     }
     rules
         .buildings
-        .entry("hydroelectric_dam".into())
-        .or_insert(BuildingDef {
+        .get_or_insert_with(BuildingKind::HydroelectricDam, || BuildingDef {
             name: "Hydroelectric Dam".into(),
             district: DistrictKind::Dam,
             cost: 44000,
@@ -2213,7 +2231,7 @@ pub fn install_rules(rules: &mut Ruleset) {
             requirements: req("electricity"),
             ..Default::default()
         });
-    if let Some(d) = rules.buildings.get_mut("coal_power_plant") {
+    if let Some(d) = rules.buildings.get_mut(BuildingKind::CoalPowerPlant) {
         d.yields = Yields::ZERO;
         if !d
             .modifier_rules
@@ -2229,7 +2247,7 @@ pub fn install_rules(rules: &mut Ruleset) {
             });
         }
     }
-    if let Some(d) = rules.buildings.get_mut("nuclear_power_plant") {
+    if let Some(d) = rules.buildings.get_mut(BuildingKind::NuclearPowerPlant) {
         d.yields = Yields {
             production: 400,
             science: 300,
@@ -2410,7 +2428,9 @@ pub fn religion_converted(game: &mut Game, actor: PlayerId, city: CityId) {
         .get(actor)
         .is_some_and(|p| p.civilization == "georgia");
     let e = game.systems.environment.eras.entry(actor).or_default();
-    let first = e.milestones.insert(format!("converted:{}", city.0));
+    let first = e
+        .milestones
+        .insert(MilestoneKey::other(format!("converted:{}", city.0)));
     let eligible = (matches!(e.age, Age::Normal | Age::Dark) || georgia)
         && e.dedications.contains(&Dedication::Exodus);
     if first && eligible {

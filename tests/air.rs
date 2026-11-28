@@ -1,3 +1,4 @@
+use c6_sim::model::BuildingKind;
 use c6_sim::model::{DistrictKind, WonderKind};
 #[path = "support/policy_configuration.rs"]
 mod configuration_fixture;
@@ -699,8 +700,8 @@ fn nuclear_population_loss_uses_workers_and_specialists_outside_the_city_center(
         kind: DistrictKind::Campus,
         ..Default::default()
     };
-    for building in ["library", "university"] {
-        campus.buildings.install(building.into());
+    for building in [BuildingKind::Library, BuildingKind::University] {
+        campus.buildings.install(building);
     }
     let campus = game.districts.insert(campus);
     game.board.get_mut(campus_plot).unwrap().district = Some(campus);
@@ -742,7 +743,7 @@ fn nuclear_population_loss_uses_workers_and_specialists_outside_the_city_center(
             .get(campus)
             .unwrap()
             .buildings
-            .is_pillaged("library")
+            .is_pillaged(BuildingKind::Library)
     );
 
     act(&rules, &mut low, silo_launch(Device::Nuclear));
@@ -762,7 +763,7 @@ fn nuclear_damage_preserves_deposits_and_orders_at_other_districts() {
         kind: DistrictKind::Campus,
         ..Default::default()
     };
-    campus.buildings.install("library".into());
+    campus.buildings.install(BuildingKind::Library);
     let campus = game.districts.insert(campus);
     game.board.get_mut(plot).unwrap().district = Some(campus);
     game.board.get_mut(plot).unwrap().owner = Some(PlayerId(1));
@@ -771,9 +772,9 @@ fn nuclear_damage_preserves_deposits_and_orders_at_other_districts() {
     c.territory.insert(plot);
     let project = Production::Project("campus_research_grants".into());
     let unit = Production::Unit("warrior".into());
-    let monument = Production::Building("monument".into());
-    let lab = Production::Building("research_lab".into());
-    let library = Production::Building("library".into());
+    let monument = Production::Building(BuildingKind::Monument);
+    let lab = Production::Building(BuildingKind::ResearchLab);
+    let library = Production::Building(BuildingKind::Library);
     c.production = Some(project.clone());
     c.production_bank.queue = vec![
         library.clone(),
@@ -2050,8 +2051,8 @@ fn airport(g: &mut Game, owner: u32, center: u32, plot: u32) -> DistrictId {
     let city = city(g, owner, center);
     let id = aerodrome(g, city, PlotId(plot));
     let buildings = &mut g.districts.get_mut(id).unwrap().buildings;
-    buildings.install("hangar".into());
-    buildings.install("airport".into());
+    buildings.install(BuildingKind::Hangar);
+    buildings.install(BuildingKind::Airport);
     id
 }
 
@@ -2595,7 +2596,7 @@ fn aircraft_training_drops_invalid_orders_on_production_update_and_keeps_banked_
     };
     sim.execute(actor, select.clone()).unwrap();
     sim.execute(actor, append.clone()).unwrap();
-    let next = Production::Building("monument".into());
+    let next = Production::Building(BuildingKind::Monument);
     sim.execute(
         actor,
         Core::EditProductionQueue {
@@ -2684,7 +2685,7 @@ fn ready_aircraft_completion_selects_a_site_without_rechecking_capacity() {
         let district = aerodrome(&mut sim.game, home, plot);
         let (item, select, _) = biplane_recruitment(home);
         sim.execute(actor, select).unwrap();
-        let next = Production::Building("monument".into());
+        let next = Production::Building(BuildingKind::Monument);
         sim.execute(
             actor,
             Core::EditProductionQueue {
@@ -2762,12 +2763,12 @@ fn builder_harvest_deploys_trained_aircraft_at_a_peacefully_occupied_aerodrome()
         .get_mut(district)
         .unwrap()
         .buildings
-        .install("hangar".into());
+        .install(BuildingKind::Hangar);
     for (_, city) in sim.game.cities.iter_mut() {
         city.loyalty = 100;
     }
     let (item, select, _) = biplane_recruitment(home);
-    let next = Production::Building("monument".into());
+    let next = Production::Building(BuildingKind::Monument);
     sim.execute(actor, select).unwrap();
     sim.execute(
         actor,
@@ -3123,13 +3124,13 @@ fn airlift_requires_own_operational_airports_and_admissible_land_tiles() {
         .get_mut(destination)
         .unwrap()
         .buildings
-        .set_pillaged("airport", true);
+        .set_pillaged(BuildingKind::Airport, true);
     rejected(&r, &g, &order);
     g.districts
         .get_mut(destination)
         .unwrap()
         .buildings
-        .set_pillaged("airport", false);
+        .set_pillaged(BuildingKind::Airport, false);
     g.districts.get_mut(source).unwrap().pillaged = true;
     rejected(&r, &g, &order);
     g.districts.get_mut(source).unwrap().pillaged = false;
@@ -3137,7 +3138,7 @@ fn airlift_requires_own_operational_airports_and_admissible_land_tiles() {
         .get_mut(source)
         .unwrap()
         .buildings
-        .remove("airport");
+        .remove(BuildingKind::Airport);
     g.board.get_mut(PlotId(0)).unwrap().improvement = Some(Improvement {
         kind: "airstrip".into(),
         pillaged: false,
@@ -3147,7 +3148,7 @@ fn airlift_requires_own_operational_airports_and_admissible_land_tiles() {
         .get_mut(source)
         .unwrap()
         .buildings
-        .install("airport".into());
+        .install(BuildingKind::Airport);
     g.players.get_mut(actor).unwrap().visible.remove(&PlotId(8));
     rejected(&r, &g, &order);
     g.players.get_mut(actor).unwrap().visible.insert(PlotId(8));

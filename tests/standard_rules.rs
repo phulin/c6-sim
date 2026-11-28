@@ -1,3 +1,4 @@
+use c6_sim::model::BuildingKind;
 use c6_sim::{model::Era, rules::Ruleset, standard_rules};
 use std::collections::BTreeSet;
 
@@ -133,30 +134,36 @@ fn ordinary_upgrade_chains_retain_intermediate_units_and_late_unlocks() {
 #[test]
 fn ordinary_building_requirements_and_unpowered_values() {
     let rules = Ruleset::stock();
-    assert_eq!(rules.buildings["research_lab"].yields.science, 300);
-    assert_eq!(rules.buildings["stock_exchange"].yields.gold, 400);
-    assert_eq!(rules.buildings["shopping_mall"].yields.gold, 200);
-    assert_eq!(rules.buildings["university"].cost, 25_000);
     assert_eq!(
-        rules.buildings["renaissance_walls"]
+        rules.buildings[BuildingKind::ResearchLab].yields.science,
+        300
+    );
+    assert_eq!(
+        rules.buildings[BuildingKind::StockExchange].yields.gold,
+        400
+    );
+    assert_eq!(rules.buildings[BuildingKind::ShoppingMall].yields.gold, 200);
+    assert_eq!(rules.buildings[BuildingKind::University].cost, 25_000);
+    assert_eq!(
+        rules.buildings[BuildingKind::RenaissanceWalls]
             .requirements
             .technology
             .as_deref(),
         Some("siege_tactics")
     );
     assert_eq!(
-        rules.buildings["armory"].prerequisite_building_any,
-        ["barracks", "stable"]
+        rules.buildings[BuildingKind::Armory].prerequisite_building_any,
+        [BuildingKind::Barracks, BuildingKind::Stable]
     );
     assert_eq!(
-        rules.buildings["broadcast_center"].prerequisite_building_any,
-        ["art_museum", "archaeological_museum"]
+        rules.buildings[BuildingKind::BroadcastCenter].prerequisite_building_any,
+        [BuildingKind::ArtMuseum, BuildingKind::ArchaeologicalMuseum]
     );
     assert_eq!(
-        rules.buildings["barracks"].mutually_exclusive_buildings,
-        ["stable"]
+        rules.buildings[BuildingKind::Barracks].mutually_exclusive_buildings,
+        [BuildingKind::Stable]
     );
-    for (id, building) in &rules.buildings {
+    for (id, building) in rules.buildings.iter() {
         assert!(
             rules.districts.contains_key(building.district),
             "{id}: {}",
@@ -168,7 +175,7 @@ fn ordinary_building_requirements_and_unpowered_values() {
             .chain(&building.prerequisite_building_any)
             .chain(&building.mutually_exclusive_buildings)
         {
-            assert!(rules.buildings.contains_key(other), "{id}: {other}");
+            assert!(rules.buildings.contains_key(*other), "{id}: {other}");
         }
     }
 }

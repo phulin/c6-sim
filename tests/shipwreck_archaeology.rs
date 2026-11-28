@@ -1,4 +1,5 @@
 //! Public-rule approximation: typed revelation and ordinary water archaeology.
+use c6_sim::model::BuildingKind;
 use c6_sim::model::DistrictKind;
 #[path = "support/policy_configuration.rs"]
 mod configuration_fixture;
@@ -49,7 +50,11 @@ fn fixture_with_major_players(major_players: u32) -> (Simulator, CityId, UnitId,
         city,
         plot: district_plot,
         kind: DistrictKind::TheaterSquare,
-        buildings: ["amphitheater".into(), "archaeological_museum".into()].into(),
+        buildings: [
+            BuildingKind::Amphitheater,
+            BuildingKind::ArchaeologicalMuseum,
+        ]
+        .into(),
         ..Default::default()
     });
     sim.game
@@ -259,7 +264,7 @@ fn shipwreck_firsts_dedication_artifact_boost_charges_and_rng_resume() {
         city: home,
         plot: PlotId(153),
         kind: DistrictKind::TheaterSquare,
-        buildings: ["archaeological_museum".into()].into(),
+        buildings: [BuildingKind::ArchaeologicalMuseum].into(),
         ..Default::default()
     });
     sim.game
@@ -333,13 +338,13 @@ fn aquarium_and_stave_church_use_revealed_owned_typed_sites_and_intact_buildings
         .get_mut(district)
         .unwrap()
         .buildings
-        .install("aquarium".into());
+        .install(BuildingKind::Aquarium);
     sim.game
         .districts
         .get_mut(district)
         .unwrap()
         .buildings
-        .install("stave_church".into());
+        .install(BuildingKind::StaveChurch);
     let plot = nearby(&sim, unit);
     *sim.game.board.get_mut(plot).unwrap() = Plot {
         terrain: Terrain::Coast,
@@ -369,7 +374,7 @@ fn aquarium_and_stave_church_use_revealed_owned_typed_sites_and_intact_buildings
         .get_mut(district)
         .unwrap()
         .buildings
-        .set_pillaged("aquarium", true);
+        .set_pillaged(BuildingKind::Aquarium, true);
     assert_eq!(yields(&sim).science, 0);
     assert_eq!(yields(&sim).production, 100);
     sim.game
@@ -377,13 +382,13 @@ fn aquarium_and_stave_church_use_revealed_owned_typed_sites_and_intact_buildings
         .get_mut(district)
         .unwrap()
         .buildings
-        .set_pillaged("aquarium", false);
+        .set_pillaged(BuildingKind::Aquarium, false);
     sim.game
         .districts
         .get_mut(district)
         .unwrap()
         .buildings
-        .set_pillaged("stave_church", true);
+        .set_pillaged(BuildingKind::StaveChurch, true);
     assert_eq!(yields(&sim).science, 100);
     assert_eq!(yields(&sim).production, 0);
     sim.game
@@ -391,7 +396,7 @@ fn aquarium_and_stave_church_use_revealed_owned_typed_sites_and_intact_buildings
         .get_mut(district)
         .unwrap()
         .buildings
-        .set_pillaged("stave_church", false);
+        .set_pillaged(BuildingKind::StaveChurch, false);
     sim.game.districts.get_mut(district).unwrap().pillaged = true;
     assert_eq!(yields(&sim).science, 100);
     assert_eq!(yields(&sim).production, 100);

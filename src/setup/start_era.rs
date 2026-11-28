@@ -1,12 +1,13 @@
 //! Initial conditions for later-era starts. See `docs/getting-started.md#start-era`.
 use super::GameSpeed;
+use crate::model::BuildingKind;
 use crate::model::DistrictKind;
 use crate::{
     civilization::{self, ContentKind},
     geography::{WonderId, WonderInstance, wonder_passable},
     hex::{Board, Hex},
     ids::{Id, PlayerId, PlotId, UnitId},
-    model::{Era, Game, Key, Player},
+    model::{Era, Game, Player},
     research::{self, ResearchKind},
     rules::{Domain, Ruleset, UnitDef},
 };
@@ -330,32 +331,32 @@ impl Default for Profile {
 }
 
 /// Profile additions are cumulative. This order also respects building prerequisites.
-const BUILDINGS: &[(StartEra, &str)] = {
+const BUILDINGS: &[(StartEra, BuildingKind)] = {
     use StartEra::*;
     &[
-        (Medieval, "monument"),
-        (Renaissance, "granary"),
-        (Renaissance, "ancient_walls"),
-        (Renaissance, "library"),
-        (Renaissance, "shrine"),
-        (Renaissance, "grove"),
-        (Industrial, "temple"),
-        (Industrial, "market"),
-        (Industrial, "lighthouse"),
-        (Industrial, "amphitheater"),
-        (Industrial, "arena"),
-        (Industrial, "consulate"),
-        (Modern, "medieval_walls"),
-        (Modern, "university"),
-        (Modern, "workshop"),
-        (Atomic, "renaissance_walls"),
-        (Atomic, "bank"),
-        (Atomic, "shipyard"),
-        (Atomic, "chancery"),
-        (Information, "sewer"),
-        (Information, "zoo"),
-        (Information, "ferris_wheel"),
-        (Information, "aquarium"),
+        (Medieval, BuildingKind::Monument),
+        (Renaissance, BuildingKind::Granary),
+        (Renaissance, BuildingKind::AncientWalls),
+        (Renaissance, BuildingKind::Library),
+        (Renaissance, BuildingKind::Shrine),
+        (Renaissance, BuildingKind::Grove),
+        (Industrial, BuildingKind::Temple),
+        (Industrial, BuildingKind::Market),
+        (Industrial, BuildingKind::Lighthouse),
+        (Industrial, BuildingKind::Amphitheater),
+        (Industrial, BuildingKind::Arena),
+        (Industrial, BuildingKind::Consulate),
+        (Modern, BuildingKind::MedievalWalls),
+        (Modern, BuildingKind::University),
+        (Modern, BuildingKind::Workshop),
+        (Atomic, BuildingKind::RenaissanceWalls),
+        (Atomic, BuildingKind::Bank),
+        (Atomic, BuildingKind::Shipyard),
+        (Atomic, BuildingKind::Chancery),
+        (Information, BuildingKind::Sewer),
+        (Information, BuildingKind::Zoo),
+        (Information, BuildingKind::FerrisWheel),
+        (Information, BuildingKind::Aquarium),
     ]
 };
 
@@ -364,16 +365,16 @@ pub(crate) fn free_buildings(
     start: StartEra,
     player: &Player,
     district: DistrictKind,
-) -> impl Iterator<Item = Key> {
+) -> impl Iterator<Item = BuildingKind> {
     BUILDINGS
         .iter()
         .filter(move |(era, _)| era.era() <= start.era())
         .filter_map(move |(_, base)| {
-            let key = civilization::replacement_for(rules, player, ContentKind::Building, base);
+            let key = civilization::building_for(rules, player, *base);
             let def = rules.buildings.get(key)?;
             (civilization::is_district(rules, district, def.district)
-                && civilization::content_available(rules, player, ContentKind::Building, key))
-            .then(|| key.into())
+                && civilization::building_available(rules, player, key))
+            .then_some(key)
         })
 }
 

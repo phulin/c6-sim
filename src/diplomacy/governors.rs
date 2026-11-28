@@ -1300,8 +1300,10 @@ pub(crate) fn modify_city_yields_for_build(
                 d.operating_buildings()
                     .filter(|k| {
                         matches!(
-                            k.as_str(),
-                            "coal_power_plant" | "oil_power_plant" | "nuclear_power_plant"
+                            k,
+                            crate::model::BuildingKind::CoalPowerPlant
+                                | crate::model::BuildingKind::OilPowerPlant
+                                | crate::model::BuildingKind::NuclearPowerPlant
                         )
                     })
                     .count()

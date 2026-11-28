@@ -1,5 +1,6 @@
 //! Treasury bankruptcy exercised through real EndTurn settlement.
 use super::owner_activation::next_activation;
+use c6_sim::model::BuildingKind;
 use c6_sim::model::DistrictKind;
 use c6_sim::{
     engine::{Command, Simulator},
@@ -449,12 +450,12 @@ fn completed_building_maintenance_begins_at_the_next_tax() {
         set_cost(&mut sim, "warrior", upkeep);
         Arc::make_mut(&mut sim.rules)
             .buildings
-            .get_mut("monument")
+            .get_mut(BuildingKind::Monument)
             .unwrap()
             .maintenance = 100;
         sim.game.players.get_mut(OWNER).unwrap().gold.set_cents(0);
 
-        let monument = Production::Building("monument".into());
+        let monument = Production::Building(BuildingKind::Monument);
         sim.execute(
             OWNER,
             Command::SetProduction {
@@ -472,7 +473,7 @@ fn completed_building_maintenance_begins_at_the_next_tax() {
         end(&mut sim);
 
         assert_eq!(
-            c6_sim::culture::building_active(&sim.game, district, "monument"),
+            c6_sim::culture::building_active(&sim.game, district, BuildingKind::Monument),
             finish_monument
         );
         assert_eq!(sim.game.players.get(OWNER).unwrap().gold.cents(), 0);
@@ -568,12 +569,12 @@ fn forced_loss_handles_damaged_levied_carrier_cargo_and_escorts() {
         .get_mut(district)
         .unwrap()
         .buildings
-        .install("monument".into());
+        .install(BuildingKind::Monument);
     let cost = income(&sim) + 1900;
     let set_monument_cost = |sim: &mut Simulator, maintenance| {
         Arc::make_mut(&mut sim.rules)
             .buildings
-            .get_mut("monument")
+            .get_mut(BuildingKind::Monument)
             .unwrap()
             .maintenance = maintenance;
     };
@@ -677,7 +678,7 @@ fn strategic_upkeep_counts_held_units_before_new_city_units() {
             OWNER,
             Command::SetProduction {
                 city,
-                production: Production::Building("monument".into()),
+                production: Production::Building(BuildingKind::Monument),
             },
         )
         .unwrap();
@@ -811,7 +812,7 @@ fn open_plot(sim: &Simulator) -> PlotId {
 fn npc_city(sim: &mut Simulator, owner: PlayerId) -> c6_sim::ids::CityId {
     Arc::make_mut(&mut sim.rules)
         .buildings
-        .get_mut("monument")
+        .get_mut(BuildingKind::Monument)
         .unwrap()
         .yields
         .gold = 100;
@@ -831,7 +832,7 @@ fn npc_city(sim: &mut Simulator, owner: PlayerId) -> c6_sim::ids::CityId {
         city,
         plot,
         kind: DistrictKind::CityCenter,
-        buildings: ["monument".into()].into(),
+        buildings: [BuildingKind::Monument].into(),
         ..Default::default()
     });
     sim.game
@@ -936,7 +937,11 @@ fn stock_free_cities_collect_income_pay_upkeep_and_clear_bankruptcy() {
         .get_mut(DistrictKind::CityCenter)
         .unwrap()
         .maintenance = district_cost;
-    rules.buildings.get_mut("monument").unwrap().maintenance = building_cost;
+    rules
+        .buildings
+        .get_mut(BuildingKind::Monument)
+        .unwrap()
+        .maintenance = building_cost;
     let upkeep = unit_cost + district_cost + building_cost;
     let savings = 2000;
     sim.game.active_player = owner;
@@ -1010,7 +1015,7 @@ fn free_cities_settle_gold_debt_while_barbarians_are_exempt() {
         set_cost(&mut sim, "archer", 2000);
         Arc::make_mut(&mut sim.rules)
             .buildings
-            .get_mut("monument")
+            .get_mut(BuildingKind::Monument)
             .unwrap()
             .maintenance = 3000;
         let income = query::city_yields(&sim.rules, &sim.game, city).gold;
@@ -1052,7 +1057,7 @@ fn city_state_budget_still_charges_buildings_and_disbands_at_unfunded_threshold(
         let upkeep = income.div_euclid(100) * 100 + 1100;
         Arc::make_mut(&mut sim.rules)
             .buildings
-            .get_mut("monument")
+            .get_mut(BuildingKind::Monument)
             .unwrap()
             .maintenance = upkeep - 400;
         sim.game
@@ -1126,10 +1131,10 @@ fn building_maintenance_uses_owner_and_building_damage() {
     let rival_district = initial.game.cities.get(rival).unwrap().districts[0];
     let rules = Arc::make_mut(&mut initial.rules);
     for (key, maintenance) in [
-        ("flood_barrier", 125),
-        ("granary", 300),
-        ("monument", 200),
-        ("water_mill", 400),
+        (BuildingKind::FloodBarrier, 125),
+        (BuildingKind::Granary, 300),
+        (BuildingKind::Monument, 200),
+        (BuildingKind::WaterMill, 400),
     ] {
         rules.buildings.get_mut(key).unwrap().maintenance = maintenance;
     }
@@ -1139,7 +1144,7 @@ fn building_maintenance_uses_owner_and_building_damage() {
         .get_mut(rival_district)
         .unwrap()
         .buildings
-        .install("water_mill".into());
+        .install(BuildingKind::WaterMill);
     initial
         .game
         .systems
@@ -1159,13 +1164,17 @@ fn building_maintenance_uses_owner_and_building_damage() {
         };
         let center = sim.game.districts.get_mut(district).unwrap();
         center.pillaged = district_pillaged;
-        for key in ["flood_barrier", "granary", "monument"] {
-            center.buildings.install(key.into());
+        for key in [
+            BuildingKind::FloodBarrier,
+            BuildingKind::Granary,
+            BuildingKind::Monument,
+        ] {
+            center.buildings.install(key);
         }
-        center.buildings.set_pillaged("granary", true);
+        center.buildings.set_pillaged(BuildingKind::Granary, true);
         center
             .buildings
-            .set_pillaged("flood_barrier", barrier_pillaged);
+            .set_pillaged(BuildingKind::FloodBarrier, barrier_pillaged);
 
         let treasury = sim.game.players.get(OWNER).unwrap().gold.cents();
         let gold_income = income(&sim);

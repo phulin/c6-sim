@@ -22,6 +22,8 @@ pub fn perimeter(game: &mut c6_sim::model::Game, city: c6_sim::ids::CityId) {
         id
     });
     let d = game.districts.get_mut(center).unwrap();
-    d.buildings.install("ancient_walls".into());
-    d.buildings.set_pillaged("ancient_walls", true);
+    d.buildings
+        .install(c6_sim::model::BuildingKind::AncientWalls);
+    d.buildings
+        .set_pillaged(c6_sim::model::BuildingKind::AncientWalls, true);
 }

@@ -1,4 +1,5 @@
 //! Government Plaza construction, policy availability and ownership transitions.
+use c6_sim::model::BuildingKind;
 use c6_sim::model::DistrictKind;
 #[path = "support/policy_configuration.rs"]
 mod configuration_fixture;
@@ -151,7 +152,11 @@ fn restored_old_plaza_title_tiers_preserve_prior_claims() {
     let (mut s, city, plot) = fixture(Ruleset::stock());
     adopt(&mut s, "oligarchy");
     plaza(&mut s, city, plot);
-    complete(&mut s, city, Production::Building("ancestral_hall".into()));
+    complete(
+        &mut s,
+        city,
+        Production::Building(BuildingKind::AncestralHall),
+    );
 
     let old_titles = [(ACTOR, 0), (ACTOR, 1)];
     let mut saved: serde_json::Value = serde_json::from_str(&s.snapshot_json().unwrap()).unwrap();
@@ -192,12 +197,12 @@ fn restored_old_plaza_title_tiers_preserve_prior_claims() {
     complete(
         &mut restored,
         city,
-        Production::Building("audience_chamber".into()),
+        Production::Building(BuildingKind::AudienceChamber),
     );
     complete(
         &mut restored,
         city,
-        Production::Building("foreign_ministry".into()),
+        Production::Building(BuildingKind::ForeignMinistry),
     );
     assert_eq!(restored.game.players.get(ACTOR).unwrap().governor_titles, 3);
     assert_eq!(
@@ -206,7 +211,11 @@ fn restored_old_plaza_title_tiers_preserve_prior_claims() {
             .systems
             .ordinary_content
             .government_plaza_title_sources,
-        [(ACTOR, PlazaTitleSource::Building("foreign_ministry".into()))].into()
+        [(
+            ACTOR,
+            PlazaTitleSource::Building(BuildingKind::ForeignMinistry)
+        )]
+        .into()
     );
     assert_roundtrip(&restored);
 }
@@ -223,15 +232,14 @@ fn aliases_and_queens_bibliotheque_share_definition_owned_tiers() {
     card.eligibility.legacy_government = Some("custom_government".into());
     rules.policies.insert("custom_legacy".into(), card);
     for (key, replaces) in [
-        ("alias_one", "foreign_ministry"),
-        ("alias_two", "alias_one"),
+        (BuildingKind::Grove, BuildingKind::ForeignMinistry),
+        (BuildingKind::Sanctuary, BuildingKind::Grove),
     ] {
         let definition = rules.buildings[replaces].clone();
         rules.buildings.insert(key.into(), definition);
-        rules.unique_content.insert(
+        rules.unique_content.buildings.insert(
             key.into(),
-            c6_sim::civilization::UniqueContent {
-                kind: c6_sim::civilization::ContentKind::Building,
+            c6_sim::civilization::UniqueBuilding {
                 replaces: Some(replaces.into()),
                 constructible: true,
                 civilization: None,
@@ -242,18 +250,22 @@ fn aliases_and_queens_bibliotheque_share_definition_owned_tiers() {
     let (mut s, city, plot) = fixture(rules);
     adopt(&mut s, "autocracy");
     plaza(&mut s, city, plot);
-    complete(&mut s, city, Production::Building("ancestral_hall".into()));
+    complete(
+        &mut s,
+        city,
+        Production::Building(BuildingKind::AncestralHall),
+    );
     assert!(
         query::can_produce(
             &s.rules,
             &s.game,
             city,
-            &Production::Building("alias_two".into())
+            &Production::Building(BuildingKind::Sanctuary)
         )
         .is_err()
     );
     adopt(&mut s, "custom_government");
-    complete(&mut s, city, Production::Building("alias_two".into()));
+    complete(&mut s, city, Production::Building(BuildingKind::Sanctuary));
     assert!(cards(&s).contains(&"custom_legacy".into()));
     assert_roundtrip(&s);
 
@@ -262,11 +274,15 @@ fn aliases_and_queens_bibliotheque_share_definition_owned_tiers() {
     s.game.players.get_mut(ACTOR).unwrap().leader = "kristina".into();
     adopt(&mut s, "merchant_republic");
     plaza(&mut s, city, plot);
-    complete(&mut s, city, Production::Building("ancestral_hall".into()));
     complete(
         &mut s,
         city,
-        Production::Building("queens_bibliotheque".into()),
+        Production::Building(BuildingKind::AncestralHall),
+    );
+    complete(
+        &mut s,
+        city,
+        Production::Building(BuildingKind::QueensBibliotheque),
     );
     assert_eq!(cards(&s), ["gov_merchant_republic"]);
     assert_eq!(s.game.players.get(ACTOR).unwrap().governor_titles, 3);
@@ -277,11 +293,15 @@ fn aliases_and_queens_bibliotheque_share_definition_owned_tiers() {
     assert!(cards(&s).is_empty());
     flush(&mut s, city);
     plaza(&mut s, city, plot);
-    complete(&mut s, city, Production::Building("ancestral_hall".into()));
     complete(
         &mut s,
         city,
-        Production::Building("foreign_ministry".into()),
+        Production::Building(BuildingKind::AncestralHall),
+    );
+    complete(
+        &mut s,
+        city,
+        Production::Building(BuildingKind::ForeignMinistry),
     );
     assert_eq!(cards(&s), ["gov_merchant_republic"]);
     assert_eq!(s.game.players.get(ACTOR).unwrap().governor_titles, 4);
@@ -293,8 +313,20 @@ fn transfer_destroys_plaza_sites_buildings_work_slots_and_pending_investments() 
     let (mut s, city, plot) = fixture(Ruleset::stock());
     adopt(&mut s, "monarchy");
     let id = plaza(&mut s, city, plot);
-    complete(&mut s, city, Production::Building("ancestral_hall".into()));
-    assert!(engine::grant_building(&s.rules, &mut s.game, city, "queens_bibliotheque").unwrap());
+    complete(
+        &mut s,
+        city,
+        Production::Building(BuildingKind::AncestralHall),
+    );
+    assert!(
+        engine::grant_building(
+            &s.rules,
+            &mut s.game,
+            city,
+            BuildingKind::QueensBibliotheque
+        )
+        .unwrap()
+    );
     flush(&mut s, city);
     let theatre_plot = s
         .game
@@ -310,32 +342,35 @@ fn transfer_destroys_plaza_sites_buildings_work_slots_and_pending_investments() 
             layout: Default::default(),
         },
     );
-    complete(&mut s, city, Production::Building("amphitheater".into()));
-    let work = |building: &str| Work {
-        name: building.into(),
+    complete(
+        &mut s,
+        city,
+        Production::Building(BuildingKind::Amphitheater),
+    );
+    let work = |building: c6_sim::culture::SlotOwner| Work {
+        name: "fixture work".into(),
         creator: "test".into(),
         kind: WorkKind::Writing,
         era: Era::Classical,
         origin: ACTOR,
         location: Slot {
             city,
-            building: building.into(),
+            owner: building,
             index: 0,
         }
         .into(),
     };
-    s.game
-        .systems
-        .culture
-        .works
-        .extend([work("queens_bibliotheque"), work("amphitheater")]);
+    s.game.systems.culture.works.extend([
+        work(BuildingKind::QueensBibliotheque.into()),
+        work(BuildingKind::Amphitheater.into()),
+    ]);
     // A paused investment also belongs to the removed physical building site.
     adopt(&mut s, "democracy");
     production::select(
         &s.rules,
         &mut s.game,
         city,
-        Production::Building("royal_society".into()),
+        Production::Building(BuildingKind::RoyalSociety),
     )
     .unwrap();
     flush(&mut s, city);
@@ -378,11 +413,15 @@ fn agency_rebuild_grants_another_spy_and_repair_preserves_rewards() {
     let (mut s, city, plot) = fixture(Ruleset::stock());
     adopt(&mut s, "monarchy");
     let id = plaza(&mut s, city, plot);
-    complete(&mut s, city, Production::Building("ancestral_hall".into()));
     complete(
         &mut s,
         city,
-        Production::Building("intelligence_agency".into()),
+        Production::Building(BuildingKind::AncestralHall),
+    );
+    complete(
+        &mut s,
+        city,
+        Production::Building(BuildingKind::IntelligenceAgency),
     );
     let spies = |s: &Simulator| {
         s.game
@@ -399,13 +438,13 @@ fn agency_rebuild_grants_another_spy_and_repair_preserves_rewards() {
         .get_mut(id)
         .unwrap()
         .buildings
-        .set_pillaged("intelligence_agency", true);
+        .set_pillaged(BuildingKind::IntelligenceAgency, true);
     complete(
         &mut s,
         city,
         Production::Repair(c6_sim::tactics::RepairTarget::Building {
             district: id,
-            building: "intelligence_agency".into(),
+            building: BuildingKind::IntelligenceAgency,
         }),
     );
     assert_eq!(spies(&s), 1);
@@ -417,16 +456,24 @@ fn agency_rebuild_grants_another_spy_and_repair_preserves_rewards() {
         .get_mut(id)
         .unwrap()
         .buildings
-        .remove("intelligence_agency");
+        .remove(BuildingKind::IntelligenceAgency);
     complete(
         &mut s,
         city,
-        Production::Building("intelligence_agency".into()),
+        Production::Building(BuildingKind::IntelligenceAgency),
     );
     assert_eq!(spies(&s), 2);
     assert_eq!(cards(&s), earned);
     assert_eq!(s.game.players.get(ACTOR).unwrap().governor_titles, titles);
-    assert!(!engine::grant_building(&s.rules, &mut s.game, city, "intelligence_agency").unwrap());
+    assert!(
+        !engine::grant_building(
+            &s.rules,
+            &mut s.game,
+            city,
+            BuildingKind::IntelligenceAgency
+        )
+        .unwrap()
+    );
     flush(&mut s, city);
     assert_eq!(spies(&s), 2);
     assert_roundtrip(&s);
@@ -437,7 +484,11 @@ fn actual_capture_removes_plaza_before_external_keep_and_liberation() {
     let (mut s, city, plot) = fixture(Ruleset::stock());
     adopt(&mut s, "oligarchy");
     let id = plaza(&mut s, city, plot);
-    complete(&mut s, city, Production::Building("ancestral_hall".into()));
+    complete(
+        &mut s,
+        city,
+        Production::Building(BuildingKind::AncestralHall),
+    );
     found_extra(&mut s, ACTOR);
     adopt(&mut s, "monarchy");
     unlock(&mut s, "mysticism");
@@ -608,7 +659,11 @@ fn deferred_ancestral_hall_builder_uses_current_policy_on_snapshot_replay() {
     let (mut s, city, plot) = fixture(Ruleset::stock());
     adopt(&mut s, "classical_republic");
     plaza(&mut s, city, plot);
-    complete(&mut s, city, Production::Building("ancestral_hall".into()));
+    complete(
+        &mut s,
+        city,
+        Production::Building(BuildingKind::AncestralHall),
+    );
     let territory = s.game.cities.get(city).unwrap().territory.clone();
     let mut blockers = Vec::new();
     for plot in territory {
@@ -674,7 +729,11 @@ fn agency_blocked_deployment_retries_and_imported_inventory_never_synthesizes_re
     let (mut s, city, plot) = fixture(Ruleset::stock());
     adopt(&mut s, "monarchy");
     let id = plaza(&mut s, city, plot);
-    complete(&mut s, city, Production::Building("ancestral_hall".into()));
+    complete(
+        &mut s,
+        city,
+        Production::Building(BuildingKind::AncestralHall),
+    );
     let mut blockers = Vec::new();
     for p in s.game.cities.get(city).unwrap().territory.clone() {
         let id = s.game.units.insert(Unit {
@@ -691,7 +750,7 @@ fn agency_blocked_deployment_retries_and_imported_inventory_never_synthesizes_re
     complete(
         &mut s,
         city,
-        Production::Building("intelligence_agency".into()),
+        Production::Building(BuildingKind::IntelligenceAgency),
     );
     assert_eq!(
         ordinary_content::pending_unit_grants(&s.game, ACTOR).len(),
@@ -726,7 +785,7 @@ fn agency_blocked_deployment_retries_and_imported_inventory_never_synthesizes_re
             .get(id)
             .unwrap()
             .buildings
-            .is_installed("intelligence_agency")
+            .is_installed(BuildingKind::IntelligenceAgency)
     );
 
     let (mut s, city, plot) = fixture(Ruleset::stock());
@@ -743,10 +802,18 @@ fn agency_blocked_deployment_retries_and_imported_inventory_never_synthesizes_re
         .get_mut(id)
         .unwrap()
         .buildings
-        .install("intelligence_agency".into());
+        .install(BuildingKind::IntelligenceAgency);
     c6_sim::city_economy::assign_citizens(&s.rules, &mut s.game, city);
     assert_roundtrip(&s);
-    assert!(!engine::grant_building(&s.rules, &mut s.game, city, "intelligence_agency").unwrap());
+    assert!(
+        !engine::grant_building(
+            &s.rules,
+            &mut s.game,
+            city,
+            BuildingKind::IntelligenceAgency
+        )
+        .unwrap()
+    );
     flush(&mut s, city);
     assert_eq!(s.game.players.get(ACTOR).unwrap().governor_titles, 0);
     assert!(cards(&s).is_empty());
@@ -758,7 +825,7 @@ fn production_uses_government_at_completion_and_lower_tier_cannot_continue() {
     let (mut s, city, plot) = fixture(Ruleset::stock());
     plaza(&mut s, city, plot);
     adopt(&mut s, "classical_republic");
-    let item = Production::Building("ancestral_hall".into());
+    let item = Production::Building(BuildingKind::AncestralHall);
     order(&mut s, city, item.clone());
     adopt(&mut s, "oligarchy");
     let cost = query::production_cost_in_city(&s.rules, &s.game, city, &item).unwrap();
@@ -772,7 +839,7 @@ fn production_uses_government_at_completion_and_lower_tier_cannot_continue() {
     flush(&mut s, city);
     assert_eq!(cards(&s), ["gov_oligarchy"]);
     adopt(&mut s, "monarchy");
-    let item = Production::Building("foreign_ministry".into());
+    let item = Production::Building(BuildingKind::ForeignMinistry);
     order(&mut s, city, item.clone());
     adopt(&mut s, "autocracy");
     let cost = query::production_cost_in_city(&s.rules, &s.game, city, &item).unwrap();
@@ -819,7 +886,9 @@ fn queued_completion_keeps_recorded_actor_when_recipient_already_has_a_plaza() {
         .districts
         .push(retained);
     s.game.board.get_mut(other_plot).unwrap().district = Some(retained);
-    assert!(engine::grant_building(&s.rules, &mut s.game, city, "ancestral_hall").unwrap());
+    assert!(
+        engine::grant_building(&s.rules, &mut s.game, city, BuildingKind::AncestralHall).unwrap()
+    );
     assert_eq!(cards(&s), ["gov_oligarchy"]);
     engine::transfer_city(&s.rules, &mut s.game, city, PlayerId(1)).unwrap();
     assert!(!s.game.districts.contains(removed));

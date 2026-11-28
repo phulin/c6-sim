@@ -1,4 +1,5 @@
 //! Derived gameplay values. All queries are pure and consume no RNG.
+use crate::model::BuildingKind;
 use crate::model::DistrictKind;
 pub mod construction;
 pub(crate) mod district_adjacency;
@@ -820,7 +821,7 @@ pub(crate) fn owner_gold_maintenance(rules: &Ruleset, game: &Game, owner: Player
                     continue;
                 };
                 let base = definition.maintenance;
-                let cost = if key == "flood_barrier" {
+                let cost = if key == BuildingKind::FloodBarrier {
                     if !district.building_operational(key) {
                         continue;
                     }
@@ -2857,7 +2858,7 @@ pub fn production_cost(rules: &Ruleset, p: &Production) -> Option<i32> {
                 },
             )
         }
-        Production::Building(k) => rules.buildings.get(k.as_str()).map(|d| d.cost),
+        Production::Building(k) => rules.buildings.get(*k).map(|d| d.cost),
         Production::District { kind, .. } => rules.districts.get(*kind).map(|d| d.cost),
         Production::Wonder { kind, .. } => rules.wonders.get(*kind).map(|d| d.cost),
         Production::Project(k) => rules
@@ -3514,7 +3515,7 @@ fn item_production_terms(
 
     let installed = match selected {
         Production::Repair(target) => match target {
-            RepairTarget::Building { building, .. } => Some(Production::Building(building.into())),
+            RepairTarget::Building { building, .. } => Some(Production::Building(*building)),
             RepairTarget::Wonder(plot) => crate::production::pillaged_wonder_at(game, city, *plot)
                 .map(|kind| Production::Wonder {
                     kind: kind.clone(),
@@ -3560,7 +3561,7 @@ fn item_production_terms(
         - { plaza };
     let building_district = match p {
         Production::Building(key) => {
-            crate::congress::building_district_production_percent(rules, game, key)
+            crate::congress::building_district_production_percent(rules, game, *key)
         }
         _ => 0,
     };
@@ -3661,7 +3662,7 @@ fn item_production_terms(
             if let Some(building) = crate::environment::conversion_target(key) {
                 let district =
                     crate::congress::building_district_production_percent(rules, game, building);
-                let building = Production::Building(building.into());
+                let building = Production::Building(building);
                 created_building =
                     crate::congress::production_percent(rules, game, &building) - district;
             }
@@ -3785,7 +3786,7 @@ pub fn production_cost_in_city(
             district_production_reservation(rules, game, city, kind, *plot)
                 .map_or_else(|| false, |district| !district.construction_cost_is_fixed)
         }
-        Production::Building(key) => key.as_str() != "flood_barrier",
+        Production::Building(key) => *key != BuildingKind::FloodBarrier,
         Production::Project(_) => true,
         Production::Repair(_) => false,
     };
@@ -3837,7 +3838,7 @@ pub(crate) fn production_cost_basis(
     }
     if let Production::Repair(target) = item {
         crate::tactics::repair_cost(rules, game, city, target)
-    } else if matches!(item, Production::Building(k) if k.as_str() == "flood_barrier") {
+    } else if matches!(item, Production::Building(k) if *k == BuildingKind::FloodBarrier) {
         game.cities.get(city)?;
         Some(crate::environment::flood_barrier_cost(game, city))
     } else if let Production::District { kind, plot, .. } = item {
@@ -4052,7 +4053,7 @@ pub fn purchase_percent(
             };
             apply_percent(percent, retained - 100)
         }
-        Production::Building(kind) => city_quotes.non_unit_percent(Some(kind), faith),
+        Production::Building(kind) => city_quotes.non_unit_percent(Some(*kind), faith),
         _ => city_quotes.non_unit_percent(None, faith),
     }
 }
@@ -4068,9 +4069,7 @@ pub fn faith_purchase_allowed(
         Production::Unit(order) => {
             quotes.allows_faith_unit(order.as_str(), rules.units.get_kind(&order.kind))
         }
-        Production::Building(key) => {
-            quotes.allows_faith_building(key, rules.buildings.get(key.as_str()))
-        }
+        Production::Building(key) => quotes.allows_faith_building(*key, rules.buildings.get(*key)),
         _ => false,
     }
 }
@@ -4184,7 +4183,7 @@ impl<'a> PurchaseQuotes<'a> {
             })
     }
 
-    fn allows_faith_building(&self, key: &str, building: Option<&BuildingDef>) -> bool {
+    fn allows_faith_building(&self, key: BuildingKind, building: Option<&BuildingDef>) -> bool {
         self.abilities().allows_faith_building(key, building)
             || building.is_some_and(|building| {
                 crate::ordinary_content::faith_building_purchase_allowed(building, || {
@@ -4487,7 +4486,7 @@ impl<'q, 'a> CityPurchaseQuotes<'q, 'a> {
         })
     }
 
-    fn non_unit_percent(&self, building: Option<&str>, faith: bool) -> i32 {
+    fn non_unit_percent(&self, building: Option<BuildingKind>, faith: bool) -> i32 {
         let owner = self.owner;
         let worship = if faith {
             building.and_then(|kind| owner.abilities().worship_purchase_percent(kind))
@@ -4629,7 +4628,12 @@ impl<'q, 'a> CityPurchaseQuotes<'q, 'a> {
         })
     }
 
-    fn building_cost(&self, kind: &str, building: &BuildingDef, faith: bool) -> Option<i32> {
+    fn building_cost(
+        &self,
+        kind: BuildingKind,
+        building: &BuildingDef,
+        faith: bool,
+    ) -> Option<i32> {
         let owner = self.owner;
         let (rules, game, actor) = (owner.rules, owner.game, owner.actor);
         let cost = if faith {
@@ -4674,8 +4678,7 @@ impl<'q, 'a> CityPurchaseQuotes<'q, 'a> {
                     .cost(order, owner.speed),
             ),
             Production::Building(kind) => {
-                let kind = kind.as_str();
-                self.building_cost(kind, rules.buildings.get(kind)?, faith)
+                self.building_cost(*kind, rules.buildings.get(*kind)?, faith)
             }
             Production::District { .. } => {
                 let currency = if faith {
@@ -5379,7 +5382,7 @@ mod tests {
             .get_mut(district)
             .unwrap()
             .buildings
-            .install("flood_barrier".into());
+            .install(BuildingKind::FloodBarrier);
         assert_modes(&game, unflooded);
 
         game.systems.air.fallout.insert(plot, game.turn + 1);
@@ -5416,7 +5419,11 @@ mod tests {
     #[test]
     fn district_upkeep_is_per_operational_type_per_city() {
         let mut rules = Ruleset::stock();
-        rules.buildings.get_mut("library").unwrap().maintenance = 175;
+        rules
+            .buildings
+            .get_mut(BuildingKind::Library)
+            .unwrap()
+            .maintenance = 175;
         let mut game = new_game(
             &rules,
             GameConfig {
@@ -5475,7 +5482,7 @@ mod tests {
                 .get_mut(id)
                 .unwrap()
                 .buildings
-                .install("library".into());
+                .install(BuildingKind::Library);
         }
 
         let units = crate::unit_economy::total_gold_maintenance(&rules, &game, owner);
@@ -5534,7 +5541,7 @@ mod tests {
             city: host,
             plot: PlotId(3),
             kind: DistrictKind::EntertainmentComplex,
-            buildings: ["zoo".into()].into(),
+            buildings: [BuildingKind::Zoo].into(),
             ..District::default()
         });
         game.cities
@@ -5616,17 +5623,18 @@ mod tests {
             };
             city
         };
-        let add_building = |game: &mut Game, city, plot, kind: DistrictKind, building: &str| {
-            let district = game.districts.insert(District {
-                city,
-                plot: PlotId(plot),
-                kind,
-                buildings: [building.into()].into(),
-                ..District::default()
-            });
-            game.cities.get_mut(city).unwrap().districts.push(district);
-            district
-        };
+        let add_building =
+            |game: &mut Game, city, plot, kind: DistrictKind, building: BuildingKind| {
+                let district = game.districts.insert(District {
+                    city,
+                    plot: PlotId(plot),
+                    kind,
+                    buildings: [building.into()].into(),
+                    ..District::default()
+                });
+                game.cities.get_mut(city).unwrap().districts.push(district);
+                district
+            };
         let first = add_city(&mut game, owner, PlotId(0));
         let second = add_city(&mut game, owner, PlotId(6));
         let shared_source = add_city(&mut game, owner, PlotId(3));
@@ -5640,7 +5648,7 @@ mod tests {
                 city,
                 site,
                 DistrictKind::IndustrialZone,
-                "factory",
+                BuildingKind::Factory,
             );
             game.cities.get_mut(city).unwrap().production =
                 Some(Production::Project("industrial_zone_logistics".into()));
@@ -5650,14 +5658,14 @@ mod tests {
             shared_source,
             4,
             DistrictKind::EntertainmentComplex,
-            "stadium",
+            BuildingKind::Stadium,
         );
         add_building(
             &mut game,
             foreign,
             11,
             DistrictKind::Neighborhood,
-            "shopping_mall",
+            BuildingKind::ShoppingMall,
         );
         for recipient in [first, second] {
             assert_eq!(
@@ -5701,7 +5709,7 @@ mod tests {
             .get_mut(stadium)
             .unwrap()
             .buildings
-            .set_pillaged("stadium", true);
+            .set_pillaged(BuildingKind::Stadium, true);
         game.cities.get_mut(shared_source).unwrap().production =
             Some(Production::Project("industrial_zone_logistics".into()));
         assert_eq!(environment::city_amenities(&rules, &game, second), 0);

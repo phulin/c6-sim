@@ -3,6 +3,7 @@ use crate::diplomacy::{
     BattleParticipant, enact_nuclear_wars, nuclear_war_protected, record_stock_battle,
 };
 use crate::hex::{Board, Hex};
+use crate::model::BuildingKind;
 use crate::model::DistrictKind;
 use crate::rules::{BuildingDef, DistrictDef, ImprovementDef, ProjectDef, Requirements};
 use crate::unit_economy::{self, ResourcePayment};
@@ -631,10 +632,10 @@ fn pillage_blast_plot(rules: &Ruleset, game: &mut Game, plot: PlotId) -> Option<
     if let Some(id) = district
         && let Some(district) = game.districts.get_mut(id)
     {
-        let installed: BTreeSet<_> = district.buildings.installed().cloned().collect();
+        let installed: BTreeSet<_> = district.buildings.installed().collect();
         {
             for building in &installed {
-                district.buildings.set_repair_baseline(building, 0);
+                district.buildings.set_repair_baseline(*building, 0);
             }
         }
         let complete = crate::production::district_completed(district);
@@ -651,7 +652,7 @@ fn pillage_blast_plot(rules: &Ruleset, game: &mut Game, plot: PlotId) -> Option<
             crate::civilization::infrastructure::same_district_family(rules, kind, required)
         };
         crate::production::cancel_damaged_orders(rules, game, owner_city, |item| match item {
-            Production::Building(key) => installed.contains(key.as_str()),
+            Production::Building(key) => installed.contains(key),
             Production::Project(key) => rules
                 .projects
                 .get(key.as_str())
@@ -670,7 +671,7 @@ fn pillage_blast_plot(rules: &Ruleset, game: &mut Game, plot: PlotId) -> Option<
             .and_then(|city| city.production.as_ref())
             && rules
                 .buildings
-                .get(key.as_str())
+                .get(*key)
                 .is_some_and(|d| matches_district(d.district))
             && crate::query::can_continue_production(rules, game, owner_city, item).is_err()
         {
@@ -766,16 +767,19 @@ pub(super) fn install_rules(rules: &mut Ruleset) {
             },
             ..Default::default()
         });
-    for (key, cost, pre) in [("hangar", 12000, None), ("airport", 44000, Some("hangar"))] {
-        rules.buildings.entry(key.into()).or_insert(BuildingDef {
-            name: key.into(),
+    for (key, cost, pre) in [
+        (BuildingKind::Hangar, 12000, None),
+        (BuildingKind::Airport, 44000, Some(BuildingKind::Hangar)),
+    ] {
+        rules.buildings.get_or_insert_with(key, || BuildingDef {
+            name: key.to_string(),
             district: DistrictKind::Aerodrome,
             cost,
             gold_cost: cost * 4,
-            prerequisite_building: pre.map(str::to_owned),
+            prerequisite_building: pre,
             requirements: Requirements {
                 technology: Some(
-                    if key == "hangar" {
+                    if key == BuildingKind::Hangar {
                         "flight"
                     } else {
                         "advanced_flight"

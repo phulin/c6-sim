@@ -80,7 +80,7 @@ mod tests {
             city,
             plot,
             kind: DistrictKind::Campus,
-            buildings: ["library".into()].into(),
+            buildings: [crate::model::BuildingKind::Library].into(),
             ..Default::default()
         });
         game.cities.get_mut(city).unwrap().districts.push(district);

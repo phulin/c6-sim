@@ -1,3 +1,4 @@
+use c6_sim::model::BuildingKind;
 use c6_sim::model::DistrictKind;
 #[path = "support/policy_configuration.rs"]
 mod configuration_fixture;
@@ -386,7 +387,7 @@ fn add_district(
     city: CityId,
     plot: c6_sim::ids::PlotId,
     kind: DistrictKind,
-    building: &str,
+    building: BuildingKind,
 ) {
     let id = sim.game.districts.insert(c6_sim::model::District {
         city,
@@ -530,7 +531,7 @@ fn strategic_income_connects_revealed_sites_and_can_exceed_capacity_until_end_tu
         city,
         sites[2],
         DistrictKind::Encampment,
-        "barracks",
+        BuildingKind::Barracks,
     );
     let income = unit_economy::resource_income(&sim.rules, &sim.game, actor);
     assert_eq!(income["iron"], 2);
@@ -560,14 +561,14 @@ fn fuel_is_paid_before_power_and_recovery_checks_closing_stock() {
         city,
         sites[0],
         DistrictKind::IndustrialZone,
-        "oil_power_plant",
+        BuildingKind::OilPowerPlant,
     );
     add_district(
         &mut sim,
         city,
         sites[1],
         DistrictKind::Campus,
-        "research_lab",
+        BuildingKind::ResearchLab,
     );
     let first = add_unit(&mut sim, actor, "tank", sites[2]);
     let second = add_unit(&mut sim, actor, "tank", sites[3]);

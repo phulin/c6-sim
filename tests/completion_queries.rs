@@ -1,5 +1,6 @@
 //! Derived values respond to current authoritative state without consuming RNG.
 use c6_sim::city_economy::FoodBank;
+use c6_sim::model::BuildingKind;
 use c6_sim::model::{DistrictKind, WonderKind};
 #[path = "support/policy_configuration.rs"]
 mod configuration_fixture;
@@ -388,7 +389,7 @@ fn flooded_worked_tiles_yield_nothing_until_the_city_has_a_barrier() {
         city: city_id,
         plot: PlotId(20),
         kind: DistrictKind::CityCenter,
-        buildings: ["flood_barrier".into()].into(),
+        buildings: [BuildingKind::FloodBarrier].into(),
         ..Default::default()
     });
     game.cities.get_mut(city_id).unwrap().districts.push(center);

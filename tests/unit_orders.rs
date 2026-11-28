@@ -1,4 +1,5 @@
 //! Unit attention and route orders.
+use c6_sim::model::BuildingKind;
 use c6_sim::model::DistrictKind;
 #[path = "support/fortified_sites.rs"]
 mod fortified_sites;
@@ -1042,7 +1043,12 @@ fn stock_religious_rest_and_repair_uses_raw_district_and_building_faith() {
     let holy_site = rules.districts.get_mut(DistrictKind::HolySite).unwrap();
     holy_site.base_yields.faith = 0;
     holy_site.adjacency.faith = 0;
-    rules.buildings.get_mut("dar_e_mehr").unwrap().yields.faith = 0;
+    rules
+        .buildings
+        .get_mut(BuildingKind::DarEMehr)
+        .unwrap()
+        .yields
+        .faith = 0;
     let site = fortified_sites::district(
         &sim.rules,
         &mut sim.game,
@@ -1056,7 +1062,7 @@ fn stock_religious_rest_and_repair_uses_raw_district_and_building_faith() {
         .get_mut(site)
         .unwrap()
         .buildings
-        .install("dar_e_mehr".into());
+        .install(BuildingKind::DarEMehr);
     sim.game.world.era = Era::Renaissance;
     sim.game
         .systems
@@ -1098,7 +1104,7 @@ fn religious_rest_and_repair_checks_full_health_during_automation() {
         .get_mut(site)
         .unwrap()
         .buildings
-        .install("shrine".into());
+        .install(BuildingKind::Shrine);
     let religion = sim.game.world.religions.insert(c6_sim::model::Religion {
         founder: OWNER,
         name: "Test Faith".into(),

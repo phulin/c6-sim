@@ -1,5 +1,6 @@
 //! Contextual civilization people rules.
 use super::*;
+use crate::model::BuildingKind;
 use crate::model::DistrictKind;
 
 /// Percentage of the normal gold patronage price. Faith patronage is unaffected.
@@ -81,10 +82,10 @@ pub fn gp_city_points(r: &Ruleset, g: &Game, id: CityId, class: Class) -> i32 {
         n += 100;
     }
     if has(r, p, Trait::NobelPrize) {
-        if class == Class::Scientist && city_building(g, c, "university") {
+        if class == Class::Scientist && city_building(g, c, BuildingKind::University) {
             n += 100;
         }
-        if class == Class::Engineer && city_building(g, c, "factory") {
+        if class == Class::Engineer && city_building(g, c, BuildingKind::Factory) {
             n += 100;
         }
     }
@@ -120,10 +121,10 @@ pub fn gp_city_points(r: &Ruleset, g: &Game, id: CityId, class: Class) -> i32 {
         .filter_map(|id| g.districts.get(*id))
         .any(|d| crate::production::district_operational(d) && d.kind == DistrictKind::Lavra)
     {
-        if class == Class::Writer && city_building(g, c, "shrine") {
+        if class == Class::Writer && city_building(g, c, BuildingKind::Shrine) {
             n += 100;
         }
-        if class == Class::Artist && city_building(g, c, "temple") {
+        if class == Class::Artist && city_building(g, c, BuildingKind::Temple) {
             n += 100;
         }
         if class == Class::Musician

@@ -1,3 +1,4 @@
+use c6_sim::model::BuildingKind;
 use c6_sim::model::{DistrictKind, WonderKind};
 #[path = "support/owner_activation.rs"]
 mod owner_activation;
@@ -392,9 +393,9 @@ fn fixture() -> (Ruleset, Game, PlayerId, CityId) {
         kind: DistrictKind::IndustrialZone,
         plot,
         buildings: [
-            "factory".into(),
-            "coal_power_plant".into(),
-            "research_lab".into(),
+            BuildingKind::Factory,
+            BuildingKind::CoalPowerPlant,
+            BuildingKind::ResearchLab,
         ]
         .into(),
         ..Default::default()
@@ -817,7 +818,7 @@ fn climate_barriers_protect_and_submergence_destroys_infrastructure() {
         .get_mut(district)
         .unwrap()
         .buildings
-        .install("flood_barrier".into());
+        .install(BuildingKind::FloodBarrier);
     // Seven points reach Phase VI, when unprotected two-meter tiles submerge.
     vegetation_fixture::advance_climate_to(&rules, &mut g, 6);
     assert_eq!(g.systems.environment.climate_phase, 6);
@@ -1175,7 +1176,7 @@ fn renewable_dispatch_precedes_clean_fuels_and_respects_pillage() {
         .get_mut(district)
         .unwrap()
         .buildings
-        .install("nuclear_power_plant".into());
+        .install(BuildingKind::NuclearPowerPlant);
     g.players
         .get_mut(p)
         .unwrap()

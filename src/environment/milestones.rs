@@ -1,0 +1,263 @@
+use crate::ids::DistrictId;
+use crate::model::{BuildingKind, DistrictKind, WonderKind};
+use serde::{Deserialize, Deserializer, Serialize, Serializer};
+use std::{collections::BTreeSet, fmt};
+
+/// Content named by the unique-infrastructure Historic Moment.
+#[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord)]
+pub enum InfrastructureKind {
+    Building(BuildingKind),
+    District(DistrictKind),
+    Improvement(String),
+}
+
+impl InfrastructureKind {
+    fn from_wire(key: String) -> Self {
+        if let Some(kind) = BuildingKind::from_key(&key) {
+            Self::Building(kind)
+        } else if let Some(kind) = DistrictKind::from_key(&key) {
+            Self::District(kind)
+        } else {
+            Self::Improvement(key)
+        }
+    }
+}
+
+impl fmt::Display for InfrastructureKind {
+    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Self::Building(kind) => kind.fmt(formatter),
+            Self::District(kind) => kind.fmt(formatter),
+            Self::Improvement(key) => formatter.write_str(key),
+        }
+    }
+}
+
+impl Serialize for InfrastructureKind {
+    fn serialize<S: Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+        serializer.collect_str(self)
+    }
+}
+
+impl<'de> Deserialize<'de> for InfrastructureKind {
+    fn deserialize<D: Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        String::deserialize(deserializer).map(Self::from_wire)
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
+pub(super) enum BuildingMilestone {
+    Science,
+    GreatWork,
+    Industrial,
+    Aerodrome,
+}
+
+impl BuildingMilestone {
+    const ALL: [Self; 4] = [
+        Self::Science,
+        Self::GreatWork,
+        Self::Industrial,
+        Self::Aerodrome,
+    ];
+
+    const fn prefix(self) -> &'static str {
+        match self {
+            Self::Science => "science-building",
+            Self::GreatWork => "greatwork-building",
+            Self::Industrial => "industrial-building",
+            Self::Aerodrome => "aerodrome-building",
+        }
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord)]
+pub(super) enum StockMilestone {
+    Building(BuildingMilestone, DistrictId, BuildingKind),
+    Wonder(WonderKind),
+    Unique(InfrastructureKind),
+}
+
+impl StockMilestone {
+    fn from_wire(key: &str) -> Option<Self> {
+        let (prefix, value) = key.split_once(':')?;
+        match prefix {
+            "wonder" => value.parse().ok().map(Self::Wonder),
+            "unique-infrastructure" => {
+                Some(Self::Unique(InfrastructureKind::from_wire(value.into())))
+            }
+            _ => {
+                let kind = BuildingMilestone::ALL
+                    .into_iter()
+                    .find(|kind| kind.prefix() == prefix)?;
+                let (district, building) = value.split_once(':')?;
+                Some(Self::Building(
+                    kind,
+                    DistrictId(district.parse().ok()?),
+                    building.parse().ok()?,
+                ))
+            }
+        }
+    }
+}
+
+impl fmt::Display for StockMilestone {
+    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Self::Building(category, district, kind) => {
+                write!(formatter, "{}:{}:{kind}", category.prefix(), district.0)
+            }
+            Self::Wonder(kind) => write!(formatter, "wonder:{kind}"),
+            Self::Unique(kind) => write!(formatter, "unique-infrastructure:{kind}"),
+        }
+    }
+}
+
+#[derive(Clone, Debug)]
+pub(super) enum MilestoneKey {
+    Stock(StockMilestone),
+    Other(String),
+}
+
+impl MilestoneKey {
+    pub(super) fn building(
+        category: BuildingMilestone,
+        district: DistrictId,
+        kind: BuildingKind,
+    ) -> Self {
+        Self::Stock(StockMilestone::Building(category, district, kind))
+    }
+
+    pub(super) fn wonder(kind: WonderKind) -> Self {
+        Self::Stock(StockMilestone::Wonder(kind))
+    }
+
+    pub(super) fn unique(kind: InfrastructureKind) -> Self {
+        Self::Stock(StockMilestone::Unique(kind))
+    }
+
+    pub(super) fn other(key: String) -> Self {
+        Self::Other(key)
+    }
+
+    pub(super) fn other_key(&self) -> Option<&str> {
+        match self {
+            Self::Stock(_) => None,
+            Self::Other(key) => Some(key.as_str()),
+        }
+    }
+}
+
+impl fmt::Display for MilestoneKey {
+    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Self::Stock(kind) => kind.fmt(formatter),
+            Self::Other(key) => formatter.write_str(key),
+        }
+    }
+}
+
+/// Scored milestones stored with typed stock identities and emitted in the
+/// original lexical order of save keys.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct Milestones {
+    stock: BTreeSet<StockMilestone>,
+    other: BTreeSet<String>,
+}
+
+impl Milestones {
+    pub(super) fn insert(&mut self, key: MilestoneKey) -> bool {
+        match key {
+            MilestoneKey::Stock(kind) => self.stock.insert(kind),
+            MilestoneKey::Other(key) => self.other.insert(key),
+        }
+    }
+
+    pub(super) fn extend(&mut self, keys: impl IntoIterator<Item = MilestoneKey>) {
+        for key in keys {
+            self.insert(key);
+        }
+    }
+
+    pub fn insert_other(&mut self, key: String) -> bool {
+        self.other.insert(key)
+    }
+
+    pub fn other_keys(&self) -> impl Iterator<Item = &str> {
+        self.other.iter().map(String::as_str)
+    }
+
+    pub fn contains(&self, other: &str) -> bool {
+        self.other.contains(other)
+    }
+
+    pub fn contains_unique(&self, kind: InfrastructureKind) -> bool {
+        self.stock.contains(&StockMilestone::Unique(kind))
+    }
+
+    pub fn contains_wonder(&self, kind: WonderKind) -> bool {
+        self.stock.contains(&StockMilestone::Wonder(kind))
+    }
+
+    pub fn len(&self) -> usize {
+        self.stock.len() + self.other.len()
+    }
+
+    pub fn is_empty(&self) -> bool {
+        self.stock.is_empty() && self.other.is_empty()
+    }
+
+    pub fn clear(&mut self) {
+        self.stock.clear();
+        self.other.clear();
+    }
+}
+
+impl Serialize for Milestones {
+    fn serialize<S: Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+        self.other
+            .iter()
+            .cloned()
+            .chain(self.stock.iter().map(ToString::to_string))
+            .collect::<BTreeSet<_>>()
+            .serialize(serializer)
+    }
+}
+
+impl<'de> Deserialize<'de> for Milestones {
+    fn deserialize<D: Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        let mut milestones = Self::default();
+        for key in BTreeSet::<String>::deserialize(deserializer)? {
+            if let Some(kind) = StockMilestone::from_wire(&key) {
+                milestones.stock.insert(kind);
+            } else {
+                milestones.other.insert(key);
+            }
+        }
+        Ok(milestones)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn stock_milestones_keep_legacy_lexical_save_representation() {
+        let wire = r#"["eureka:pottery","science-building:2:library","unique-infrastructure:madrasa","wonder:great_library"]"#;
+        let mut ledger: Milestones = serde_json::from_str(wire).unwrap();
+        assert!(!ledger.insert(MilestoneKey::building(
+            BuildingMilestone::Science,
+            DistrictId(2),
+            BuildingKind::Library
+        )));
+        assert!(
+            !ledger.insert(MilestoneKey::unique(InfrastructureKind::Building(
+                BuildingKind::Madrasa
+            )))
+        );
+        assert!(!ledger.insert(MilestoneKey::wonder(WonderKind::GreatLibrary)));
+        assert!(ledger.contains("eureka:pottery"));
+        assert_eq!(serde_json::to_string(&ledger).unwrap(), wire);
+    }
+}

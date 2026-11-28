@@ -1551,7 +1551,9 @@ mod tests {
                 city: target.city,
                 ..District::default()
             };
-            center_district.buildings.install("ancient_walls".into());
+            center_district
+                .buildings
+                .install(crate::model::BuildingKind::AncientWalls);
             for district in [
                 center_district,
                 District {

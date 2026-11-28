@@ -1,9 +1,10 @@
 //! Public-rule Ordu scenarios in the approximate simulator; no native parity claim.
+use c6_sim::model::BuildingKind;
 use c6_sim::model::{DistrictKind, WonderKind};
 #[path = "support/policy_configuration.rs"]
 mod configuration_fixture;
 use c6_sim::{
-    civilization::{self, ContentKind},
+    civilization::{self},
     engine::{self, Command, Currency, Simulator},
     hex::Board,
     ids::*,
@@ -136,7 +137,7 @@ fn fixture() -> (Simulator, CityId, DistrictId) {
         },
     );
     let district = sim.game.board.get(site).unwrap().district.unwrap();
-    build(&mut sim, city, Production::Building("ordu".into()));
+    build(&mut sim, city, Production::Building(BuildingKind::Ordu));
     (sim, city, district)
 }
 fn build(sim: &mut Simulator, city: CityId, item: Production) {
@@ -182,8 +183,8 @@ fn movement(sim: &Simulator, id: UnitId) -> c6_sim::MovementPoints {
 fn constructed_ordu_inherits_stable_and_gates_replacement() {
     let (sim, city, district) = fixture();
     let r = &sim.rules;
-    let d = &r.buildings["ordu"];
-    let b = &r.buildings["stable"];
+    let d = &r.buildings[BuildingKind::Ordu];
+    let b = &r.buildings[BuildingKind::Stable];
     assert_eq!(
         (d.cost, d.gold_cost, d.maintenance, d.housing, d.amenities),
         (b.cost, b.gold_cost, b.maintenance, b.housing, b.amenities)
@@ -208,36 +209,40 @@ fn constructed_ordu_inherits_stable_and_gates_replacement() {
         60
     );
     let p = sim.game.players.get(PlayerId(0)).unwrap();
-    assert!(!civilization::content_available(
+    assert!(!civilization::building_available(
         r,
         p,
-        ContentKind::Building,
-        "stable"
+        BuildingKind::Stable
     ));
-    assert!(civilization::content_available(
-        r,
-        p,
-        ContentKind::Building,
-        "ordu"
-    ));
+    assert!(civilization::building_available(r, p, BuildingKind::Ordu));
     let other = sim.game.players.get(PlayerId(1)).unwrap();
-    assert!(!civilization::content_available(
+    assert!(!civilization::building_available(
         r,
         other,
-        ContentKind::Building,
-        "ordu"
+        BuildingKind::Ordu
     ));
-    assert!(civilization::content_available(
+    assert!(civilization::building_available(
         r,
         other,
-        ContentKind::Building,
-        "stable"
+        BuildingKind::Stable
     ));
     assert!(
-        query::can_produce(r, &sim.game, city, &Production::Building("barracks".into())).is_err()
+        query::can_produce(
+            r,
+            &sim.game,
+            city,
+            &Production::Building(BuildingKind::Barracks)
+        )
+        .is_err()
     );
     assert!(
-        query::can_produce(r, &sim.game, city, &Production::Building("armory".into())).is_err()
+        query::can_produce(
+            r,
+            &sim.game,
+            city,
+            &Production::Building(BuildingKind::Armory)
+        )
+        .is_err()
     ); // technology still locked
 }
 #[test]
@@ -295,7 +300,8 @@ fn ordu_pillage_distinguishes_new_movement_and_experience_instruction() {
         let d = sim.game.districts.get_mut(district).unwrap();
         d.pillaged = district_pillaged;
         d.construction = construction;
-        d.buildings.set_pillaged("ordu", building_pillaged);
+        d.buildings
+            .set_pillaged(BuildingKind::Ordu, building_pillaged);
         assert_eq!(
             tactics::training_movement_bonus(&sim.rules, &sim.game, city, "horseman"),
             0
@@ -308,7 +314,7 @@ fn ordu_pillage_distinguishes_new_movement_and_experience_instruction() {
     }
     let d = sim.game.districts.get_mut(district).unwrap();
     d.construction = ConstructionStatus::Complete;
-    d.buildings.set_pillaged("ordu", false);
+    d.buildings.set_pillaged(BuildingKind::Ordu, false);
     engine::transfer_city(&sim.rules, &mut sim.game, city, PlayerId(1)).unwrap();
     assert!(
         sim.game
@@ -316,7 +322,7 @@ fn ordu_pillage_distinguishes_new_movement_and_experience_instruction() {
             .get(district)
             .unwrap()
             .buildings
-            .is_unpillaged("stable")
+            .is_unpillaged(BuildingKind::Stable)
     );
     assert_eq!(
         tactics::training_movement_bonus(&sim.rules, &sim.game, city, "horseman"),
@@ -379,7 +385,7 @@ fn instruction_is_not_retroactive_and_formation_inherits_consumed_gift() {
         .get_mut(district)
         .unwrap()
         .buildings
-        .set_pillaged("ordu", true);
+        .set_pillaged(BuildingKind::Ordu, true);
     let first = train(&mut sim, city, "horseman", false);
     assert_eq!(
         sim.game.units.get(first).unwrap().training_movement_bonus(),
@@ -390,7 +396,7 @@ fn instruction_is_not_retroactive_and_formation_inherits_consumed_gift() {
         .get_mut(district)
         .unwrap()
         .buildings
-        .set_pillaged("ordu", false);
+        .set_pillaged(BuildingKind::Ordu, false);
     assert_eq!(
         sim.game.units.get(first).unwrap().training_movement_bonus(),
         0

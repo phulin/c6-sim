@@ -1,4 +1,5 @@
 use super::owner_activation::next_activation;
+use c6_sim::model::BuildingKind;
 use c6_sim::model::{DistrictKind, WonderKind};
 use c6_sim::{
     engine::{Command, Simulator, complete_city_production, grant_research},
@@ -53,8 +54,8 @@ fn unit(key: &str) -> Production {
     Production::Unit(key.into())
 }
 
-fn building(key: &str) -> Production {
-    Production::Building(key.into())
+fn building(key: BuildingKind) -> Production {
+    Production::Building(key)
 }
 
 fn add_to_completion(sim: &mut Simulator, city: CityId, extra: i32) {
@@ -99,7 +100,7 @@ fn university_fixture(rules: Ruleset) -> (Simulator, PlayerId, CityId, DistrictI
         plot,
         layout: Default::default(),
     };
-    for item in [&campus, &building("library")] {
+    for item in [&campus, &building(BuildingKind::Library)] {
         sim.execute(actor, append(city, item)).unwrap();
         finish_active(&mut sim, city);
     }
@@ -117,10 +118,10 @@ fn pillage_university_prerequisite(
         campus.pillaged = true;
         RepairTarget::District(district)
     } else {
-        campus.buildings.set_pillaged("library", true);
+        campus.buildings.set_pillaged(BuildingKind::Library, true);
         RepairTarget::Building {
             district,
-            building: "library".into(),
+            building: BuildingKind::Library,
         }
     };
     Production::Repair(repair)
@@ -130,9 +131,9 @@ fn pillage_university_prerequisite(
 fn building_with_pillaged_prerequisite_can_be_requeued_after_repair() {
     let rules = Ruleset::stock();
     let (mut sim, actor, city, campus) = university_fixture(rules);
-    let university = building("university");
+    let university = building(BuildingKind::University);
     let scout = unit("scout");
-    for item in [&building("monument"), &university, &scout] {
+    for item in [&building(BuildingKind::Monument), &university, &scout] {
         sim.execute(actor, append(city, item)).unwrap();
     }
     pillage_university_prerequisite(&mut sim, campus, false);
@@ -144,7 +145,7 @@ fn building_with_pillaged_prerequisite_can_be_requeued_after_repair() {
     assert!(sim.validate(actor, &append(city, &university)).is_err());
     let repair = Production::Repair(RepairTarget::Building {
         district: campus,
-        building: "library".into(),
+        building: BuildingKind::Library,
     });
     sim.execute(
         actor,
@@ -186,7 +187,7 @@ fn recurring_work_keeps_the_original_building_yield_and_uses_the_next_orders_rat
         .extend(["code_of_laws".into(), "craftsmanship".into()]);
     player.civic_research.selected = Some("foreign_trade".into());
     player.policies = ["agoge".into(), "god_king".into()].into();
-    let university = building("university");
+    let university = building(BuildingKind::University);
     let warrior = unit("warrior");
     sim.execute(actor, append(city, &university)).unwrap();
     let prior_work = 123;
@@ -213,8 +214,8 @@ fn recurring_work_keeps_the_original_building_yield_and_uses_the_next_orders_rat
 #[test]
 fn direct_work_skips_an_invalid_active_building_and_preserves_its_investment() {
     let (mut sim, actor, city, campus) = university_fixture(Ruleset::stock());
-    let university = building("university");
-    let monument = building("monument");
+    let university = building(BuildingKind::University);
+    let monument = building(BuildingKind::Monument);
     sim.execute(actor, append(city, &university)).unwrap();
     let prior_work = 123;
     production::add(&sim.rules, &mut sim.game, city, prior_work).unwrap();
@@ -280,7 +281,7 @@ fn owner_activation_carries_only_raw_work_to_the_next_order() {
         player.civic_research.selected = Some("foreign_trade".into());
         player.policies = [policy.into(), "god_king".into()].into();
         let warrior = unit("warrior");
-        let next = building("monument");
+        let next = building(BuildingKind::Monument);
         sim.execute(actor, append(city, &warrior)).unwrap();
         sim.execute(actor, append(city, &next)).unwrap();
         let base = query::city_yields(&sim.rules, &sim.game, city).production;
@@ -310,7 +311,7 @@ fn militaristic_envoy_work_completes_a_unit_without_increasing_its_carry() {
     };
     let (mut sim, actor, city) = fixture(Ruleset::stock());
     let warrior = unit("warrior");
-    let next = building("monument");
+    let next = building(BuildingKind::Monument);
     sim.execute(actor, append(city, &warrior)).unwrap();
     sim.execute(actor, append(city, &next)).unwrap();
     let generic = query::city_yields(&sim.rules, &sim.game, city).production;
@@ -350,8 +351,8 @@ fn queued_district_places_and_locks_current_cost_when_it_reaches_the_front() {
         .unwrap()
         .technologies
         .insert("writing".into());
-    let monument = building("monument");
-    let library = building("library");
+    let monument = building(BuildingKind::Monument);
+    let library = building(BuildingKind::Library);
     let grants = Production::Project("campus_research_grants".into());
     sim.execute(actor, append(city, &monument)).unwrap();
     let place = sim
@@ -484,7 +485,7 @@ fn queued_district_places_and_locks_current_cost_when_it_reaches_the_front() {
             .get(district)
             .unwrap()
             .buildings
-            .is_unpillaged("library")
+            .is_unpillaged(BuildingKind::Library)
     );
 }
 

@@ -101,7 +101,11 @@ fn installed_replacement_and_readiness_definitions_are_authoritative() {
 
     let mut rules = stock_ruleset();
     // A custom roster can assign the unique to Rome instead; selector follows it.
-    let unique = rules.unique_content.get_mut("viking_longship").unwrap();
+    let unique = rules
+        .unique_content
+        .items
+        .get_mut("viking_longship")
+        .unwrap();
     unique.leader = None;
     unique.civilization = Some("rome".into());
     let mut roman = fixture(rules.clone(), false);

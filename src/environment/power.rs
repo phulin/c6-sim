@@ -1,4 +1,5 @@
 use super::*;
+use crate::model::BuildingKind;
 use reactors::NUCLEAR_PLANT;
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -45,8 +46,8 @@ pub struct PowerBreakdown {
     #[serde(default)]
     pub project_power: u32,
     pub supplied: u32,
-    pub powered_buildings: BTreeSet<String>,
-    pub unpowered_buildings: BTreeSet<String>,
+    pub powered_buildings: BTreeSet<BuildingKind>,
+    pub unpowered_buildings: BTreeSet<BuildingKind>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub reactor_age: Option<u32>,
 }
@@ -62,10 +63,10 @@ pub enum PowerPlant {
 impl PowerPlant {
     const ALL: [Self; 3] = [Self::Coal, Self::Oil, Self::Nuclear];
 
-    fn building(self) -> &'static str {
+    fn building(self) -> BuildingKind {
         match self {
-            Self::Coal => "coal_power_plant",
-            Self::Oil => "oil_power_plant",
+            Self::Coal => BuildingKind::CoalPowerPlant,
+            Self::Oil => BuildingKind::OilPowerPlant,
             Self::Nuclear => NUCLEAR_PLANT,
         }
     }
@@ -360,7 +361,7 @@ fn power_building_district_eligible(district: &District) -> bool {
     crate::production::district_completed(district)
 }
 
-pub(super) fn power_buildings(district: &District) -> impl Iterator<Item = &Key> {
+pub(super) fn power_buildings(district: &District) -> impl Iterator<Item = BuildingKind> + '_ {
     district.intact_buildings().filter(move |_| true)
 }
 
@@ -368,13 +369,13 @@ fn local_building_loads<'a>(
     rules: &'a Ruleset,
     game: &'a Game,
     city: &'a City,
-) -> impl Iterator<Item = (&'a str, u32)> {
+) -> impl Iterator<Item = (BuildingKind, u32)> {
     // Snapshot validation guarantees reciprocal, duplicate-free district membership.
     city.districts
         .iter()
         .filter_map(|&id| game.districts.get(id))
         .flat_map(move |district| power_buildings(district))
-        .map(move |key| (key.as_str(), building_power_load(rules, key)))
+        .map(move |key| (key, building_power_load(rules, key)))
 }
 
 fn local_power(rules: &Ruleset, game: &Game, city: CityId, c: &City) -> CityPower {
@@ -646,7 +647,7 @@ pub(super) fn regional_yields_with_power(
                 .distance(d.plot, c.plot)
                 .is_some_and(|n| n <= radius)
     }) {
-        for factory in ["factory", "electronics_factory"] {
+        for factory in [BuildingKind::Factory, BuildingKind::ElectronicsFactory] {
             if d.buildings.is_unpillaged(factory) {
                 let bonus = if power.is_powered(d.city) {
                     let extra = powered_building_yields(factory, rules.buildings.get(factory));
@@ -657,10 +658,10 @@ pub(super) fn regional_yields_with_power(
                 factories.push((d.city, 300i32.saturating_add(bonus)));
             }
         }
-        if d.buildings.is_unpillaged("oil_power_plant") {
+        if d.buildings.is_unpillaged(BuildingKind::OilPowerPlant) {
             plants.push((d.city, 300));
         }
-        if d.buildings.is_unpillaged("nuclear_power_plant") {
+        if d.buildings.is_unpillaged(BuildingKind::NuclearPowerPlant) {
             plants.push((d.city, 400));
             plant_science = plant_science.max(300);
         }
@@ -674,7 +675,12 @@ pub(super) fn regional_yields_with_power(
         .fold(0, i32::saturating_add);
     let own_plant = city_districts(game, city, c)
         .flat_map(|district| power_buildings(district))
-        .filter(|b| matches!(b.as_str(), "oil_power_plant" | "nuclear_power_plant"))
+        .filter(|b| {
+            matches!(
+                b,
+                BuildingKind::OilPowerPlant | BuildingKind::NuclearPowerPlant
+            )
+        })
         .filter_map(|b| rules.buildings.get(b))
         .map(|b| b.yields)
         .fold(Yields::ZERO, |mut a, b| {
@@ -740,10 +746,10 @@ fn can_recommission_with_fallout(district: &District, fallout: impl Fn(PlotId) -
 }
 
 /// Completion hook for an externally selected, production-funded project.
-pub(crate) fn conversion_target(project: &str) -> Option<&'static str> {
+pub(crate) fn conversion_target(project: &str) -> Option<BuildingKind> {
     match project {
-        "convert_to_coal_power" => Some("coal_power_plant"),
-        "convert_to_oil_power" => Some("oil_power_plant"),
+        "convert_to_coal_power" => Some(BuildingKind::CoalPowerPlant),
+        "convert_to_oil_power" => Some(BuildingKind::OilPowerPlant),
         "convert_to_nuclear_power" => Some(NUCLEAR_PLANT),
         _ => None,
     }
@@ -935,7 +941,7 @@ pub(crate) fn stock_flood_barrier_base_price(game: &Game, city: CityId) -> u64 {
 }
 
 pub fn flood_barrier_maintenance_adjustment(game: &Game, city: CityId) -> i32 {
-    if !buildings(game, city).any(|b| b == "flood_barrier") {
+    if !buildings(game, city).any(|b| b == BuildingKind::FloodBarrier) {
         return 0;
     }
     flood_barrier_maintenance(game, city, 100).saturating_sub(100)
@@ -979,7 +985,7 @@ pub(crate) fn renewable_installations(
             let d = game.districts.get(*id)?;
             (d.city == city
                 && power_building_district_eligible(d)
-                && d.buildings.is_unpillaged("hydroelectric_dam"))
+                && d.buildings.is_unpillaged(BuildingKind::HydroelectricDam))
             .then_some((6, true))
         })
     });

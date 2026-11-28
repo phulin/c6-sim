@@ -2313,6 +2313,7 @@ fn district_family(rules: &Ruleset, kind: DistrictKind) -> DistrictKind {
 fn family<'a>(rules: &'a Ruleset, key: &'a str) -> &'a str {
     rules
         .unique_content
+        .items
         .get(key)
         .and_then(|d| d.replaces.as_deref())
         .unwrap_or(key)

@@ -1,4 +1,5 @@
 //! Approximate public-rule Mvemba completion rewards; no native parity claim.
+use c6_sim::model::BuildingKind;
 use c6_sim::model::{DistrictKind, WonderKind};
 #[path = "support/policy_configuration.rs"]
 mod configuration_fixture;
@@ -239,7 +240,12 @@ fn district_gift_uses_shared_charges_and_automatic_martyr_without_spending_faith
         city,
         plot: PlotId(63),
         kind: DistrictKind::HolySite,
-        buildings: ["shrine", "temple", "mosque"].map(str::to_owned).into(),
+        buildings: [
+            BuildingKind::Shrine,
+            BuildingKind::Temple,
+            BuildingKind::Mosque,
+        ]
+        .into(),
         ..Default::default()
     });
     sim.game

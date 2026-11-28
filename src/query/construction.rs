@@ -284,24 +284,24 @@ fn unit_gate(
     let deny = RecruitmentDenial::from_static;
     let c = game.cities.get(city).ok_or_else(|| deny("unknown city"))?;
     let owner = c.owner;
-    let required = unit.and_then(|d| d.required_local_building.as_deref());
-    if kind == "military_engineer" && required == Some("armory") {
+    let required = unit.and_then(|d| d.required_local_building);
+    if kind == "military_engineer" && required == Some(BuildingKind::Armory) {
         // The stock prerequisite reads the Armory's own pillage state.
         let intact = c
             .districts
             .iter()
             .filter_map(|&id| game.districts.get(id))
-            .any(|district| district.buildings.is_unpillaged("armory"));
+            .any(|district| district.buildings.is_unpillaged(BuildingKind::Armory));
         if !intact {
             return Err(deny("unit requires an intact Armory in this city"));
         }
     } else if let Some(required) = required
-        .filter(|required| !crate::ordinary_content::has_building(rules, game, city, required))
+        .filter(|required| !crate::ordinary_content::has_building(rules, game, city, *required))
     {
         let name = rules
             .buildings
             .get(required)
-            .map_or(required, |d| d.name.as_str());
+            .map_or(required.as_str(), |d| d.name.as_str());
         return Err(format!("unit requires an operating {name} in this city").into());
     }
     if kind == "spy" && !crate::espionage::can_produce_spy_in_city(game, owner, city) {
@@ -335,7 +335,7 @@ fn building_gate(
     rules: &Ruleset,
     game: &Game,
     city: CityId,
-    kind: &str,
+    kind: BuildingKind,
     wall_upgrade: &OnceCell<Result<(), &'static str>>,
     has_lowlands: impl FnOnce() -> bool,
     has_river: impl Fn(PlotId) -> bool,
@@ -344,7 +344,7 @@ fn building_gate(
         (*wall_upgrade.get_or_init(|| wall_upgrade_gate(rules, game, city)))?;
     }
     crate::ordinary_content::building_allowed_with_river(rules, game, city, kind, has_river)?;
-    if kind == "flood_barrier" && !has_lowlands() {
+    if kind == BuildingKind::FloodBarrier && !has_lowlands() {
         return Err("flood barrier requires unsubmerged coastal lowland territory".into());
     }
     if !crate::religion::worship_building_allowed(rules, game, city, kind) {
@@ -358,8 +358,8 @@ fn building_definition<'r>(
     kind: &BuildingKind,
 ) -> Option<&'r BuildingDef> {
     match catalog {
-        Some(catalog) => catalog.building_definition(kind),
-        None => rules.buildings.get(kind.as_str()),
+        Some(catalog) => catalog.building_definition(*kind),
+        None => rules.buildings.get(*kind),
     }
 }
 
@@ -603,7 +603,7 @@ fn city_order_facts<'a>(
                         rules,
                         game,
                         city,
-                        k,
+                        *k,
                         &wall_upgrade,
                         &checks.has_lowlands,
                         &checks.has_river,
@@ -612,8 +612,7 @@ fn city_order_facts<'a>(
                 if gold_requested || faith_requested {
                     let price = prequoted.unwrap_or_else(|| {
                         let definition = building_definition(rules, catalog, k);
-                        let cost =
-                            |faith| city_quotes?.building_cost(k.as_str(), definition?, faith);
+                        let cost = |faith| city_quotes?.building_cost(*k, definition?, faith);
                         PurchasePrices {
                             gold: gold_requested.then(|| cost(false)).flatten(),
                             faith: faith_requested.then(|| cost(true)).flatten(),
@@ -895,9 +894,10 @@ where
     let buildings = category.is_none_or(|kind| kind == player::ConstructionCategory::Buildings);
     let projects = category.is_none_or(|kind| kind == player::ConstructionCategory::Projects);
     let authored_buildings = (catalog.is_none() && buildings).then(|| {
-        rules.buildings.iter().filter_map(move |(key, def)| {
-            prerequisites_met(&def.requirements).then_some(key.as_str())
-        })
+        rules
+            .buildings
+            .iter()
+            .filter_map(move |(key, def)| prerequisites_met(&def.requirements).then_some(key))
     });
     let authored_projects = (catalog.is_none() && projects).then(|| {
         rules.projects.iter().filter_map(move |(key, def)| {
@@ -914,7 +914,7 @@ where
             authored_buildings
                 .into_iter()
                 .flatten()
-                .map(|key| Production::Building(key.into())),
+                .map(Production::Building),
         )
         .chain(
             catalog
@@ -1403,12 +1403,12 @@ impl<'a> PlacementMap<'a> {
         })
     }
     /// Whether the plot's working district has an unpillaged building of the `key` family.
-    fn building(&self, rules: &Ruleset, city: CityId, plot: PlotId, key: &str) -> Check {
+    fn building(&self, rules: &Ruleset, city: CityId, plot: PlotId, key: BuildingKind) -> Check {
         self.working_district(city, plot, |d| {
             d.buildings.map_or(Check::Unknown, |keys| {
                 Check::from(
                     keys.unpillaged()
-                        .any(|k| civilization::is_kind(rules, ContentKind::Building, k, key)),
+                        .any(|k| civilization::is_building(rules, k, key)),
                 )
             })
         })
@@ -2269,17 +2269,17 @@ fn wonder_placement(
                 }
             }),
             AdjacentBuilding(k) => map.any(adjacent.iter().copied(), |id| {
-                map.building(rules, city, id, k)
+                map.building(rules, city, id, *k)
             }),
             AdjacentDistrictWithBuilding(district, building) => {
                 map.any(adjacent.iter().copied(), |id| {
                     map.district(rules, city, id, *district)
-                        .and(map.building(rules, city, id, building))
+                        .and(map.building(rules, city, id, *building))
                 })
             }
             AdjacentBuildingEither(a, b) => map.any(adjacent.iter().copied(), |id| {
-                map.building(rules, city, id, a)
-                    .or(map.building(rules, city, id, b))
+                map.building(rules, city, id, *a)
+                    .or(map.building(rules, city, id, *b))
             }),
             AdjacentCapital => {
                 Check::from(player.capital == Some(city) && adjacent.contains(&c.plot))
@@ -2666,9 +2666,9 @@ fn eligibility(
         Production::Building(k) => {
             let (d, requirements, compiled) = match context.catalog {
                 Some(catalog) => catalog
-                    .building_admission_entry(k)
+                    .building_admission_entry(*k)
                     .map(|(d, requirements, admission)| (d, requirements, Some(admission))),
-                None => rules.buildings.get(k.as_str()).map(|def| {
+                None => rules.buildings.get(*k).map(|def| {
                     (
                         def,
                         AcquisitionPrerequisites::Named(&def.requirements),
@@ -2678,16 +2678,16 @@ fn eligibility(
             }
             .ok_or("unknown building")?;
             let compiled = compiled.as_ref();
-            let status = |buildings: &BuildingInventory| buildings.status_kind(k);
+            let status = |buildings: &BuildingInventory| buildings.status(*k);
             gate(cf.building_restrictions.get(k), unknown)?;
             if !compiled.map_or_else(
-                || content.available(ContentKind::Building, k),
+                || content.building_available(*k),
                 |entry| entry.available(player),
             ) {
                 return Err("building unavailable to this civilization".into());
             }
             if compiled.map_or_else(
-                || k.as_str() == "hydroelectric_dam",
+                || *k == BuildingKind::HydroelectricDam,
                 |entry| entry.hydroelectric_dam(),
             ) && map
                 .districts
@@ -2714,20 +2714,15 @@ fn eligibility(
             let buildings = district.buildings.ok_or("own building state unavailable")?;
             let scheduled_buildings = || {
                 scheduled().filter_map(|order| match order {
-                    Production::Building(key) => Some(key),
+                    Production::Building(key) => Some(*key),
                     _ => None,
                 })
             };
             if compiled.map_or_else(
                 || {
                     buildings.installed().any(|actual| {
-                        actual != k.as_str()
-                            && civilization::infrastructure::same_family(
-                                rules,
-                                ContentKind::Building,
-                                actual,
-                                k,
-                            )
+                        actual != *k
+                            && civilization::infrastructure::same_building_family(rules, actual, *k)
                     })
                 },
                 |entry| entry.has_other_family_member(buildings),
@@ -2742,19 +2737,15 @@ fn eligibility(
                 None => {}
             }
             if !matches!(method, AcquisitionMethod::RevoltBuildingSnapshot) {
-                let has_prerequisite = |base: &str| {
+                let has_prerequisite = |base: BuildingKind| {
                     buildings
                         .unpillaged()
-                        .map(String::as_str)
-                        .chain(scheduled_buildings().map(BuildingKind::as_str))
-                        .any(|actual| {
-                            civilization::is_kind(rules, ContentKind::Building, actual, base)
-                        })
+                        .chain(scheduled_buildings())
+                        .any(|actual| civilization::is_building(rules, actual, base))
                 };
                 if compiled.map_or_else(
                     || {
                         d.prerequisite_building
-                            .as_deref()
                             .is_some_and(|base| !has_prerequisite(base))
                     },
                     |entry| entry.missing_prerequisite(buildings, scheduled_buildings()),
@@ -2767,7 +2758,7 @@ fn eligibility(
                             && !d
                                 .prerequisite_building_any
                                 .iter()
-                                .any(|base| has_prerequisite(base))
+                                .any(|&base| has_prerequisite(base))
                     },
                     |entry| entry.missing_alternative(buildings, scheduled_buildings()),
                 ) {
@@ -2779,11 +2770,8 @@ fn eligibility(
                     d.mutually_exclusive_buildings.iter().any(|base| {
                         buildings
                             .installed()
-                            .map(String::as_str)
-                            .chain(scheduled_buildings().map(BuildingKind::as_str))
-                            .any(|actual| {
-                                civilization::is_kind(rules, ContentKind::Building, actual, base)
-                            })
+                            .chain(scheduled_buildings())
+                            .any(|actual| civilization::is_building(rules, actual, *base))
                     })
                 },
                 |entry| entry.has_conflict(buildings, scheduled_buildings()),
@@ -3054,22 +3042,22 @@ fn eligibility(
                     return Err("district is intact".into());
                 }
                 RepairTarget::Building { building, .. } => {
-                    if building == "palace" {
+                    if *building == BuildingKind::Palace {
                         return Err("the Palace cannot be repaired manually".into());
                     }
                     if district.pillaged {
                         return Err("repair district before its buildings".into());
                     }
                     let buildings = district.buildings.ok_or("own building state unavailable")?;
-                    if !buildings.is_pillaged(building) {
+                    if !buildings.is_pillaged(*building) {
                         return Err("building is intact or not present".into());
                     }
-                    let kind = BuildingKind::from(building);
+                    let kind = *building;
                     let (def, requirements) = match context.catalog {
-                        Some(catalog) => catalog.building_entry(&kind),
+                        Some(catalog) => catalog.building_entry(kind),
                         None => rules
                             .buildings
-                            .get(building)
+                            .get(*building)
                             .map(|def| (def, AcquisitionPrerequisites::Named(&def.requirements))),
                     }
                     .ok_or("unknown repair building")?;
@@ -3532,13 +3520,13 @@ pub(crate) fn truth_can_construct_building(
     rules: &Ruleset,
     game: &Game,
     city: CityId,
-    key: &str,
+    key: BuildingKind,
 ) -> Result<(), String> {
     truth_acquisition_assessment(
         rules,
         game,
         city,
-        &Production::Building(game.building_kind_for_key(key)),
+        &Production::Building(key),
         AcquisitionMethod::Production,
         None,
     )
@@ -3665,13 +3653,13 @@ pub(crate) fn check_revolt_building_snapshot(
     rules: &Ruleset,
     game: &Game,
     city: CityId,
-    building: &str,
+    building: BuildingKind,
 ) -> Result<(), String> {
     truth_can_acquire(
         rules,
         game,
         city,
-        &Production::Building(game.building_kind_for_key(building)),
+        &Production::Building(building),
         AcquisitionMethod::RevoltBuildingSnapshot,
     )
 }
@@ -4237,10 +4225,7 @@ mod tests {
         production::QueueEdit,
         research::membership::Domains,
         resources::ResourceTypeNames,
-        rules::{
-            DecisionRules, compiled_buildings::BuildingNames, compiled_projects::ProjectNames,
-            compiled_units::UnitTypeNames,
-        },
+        rules::{DecisionRules, compiled_projects::ProjectNames, compiled_units::UnitTypeNames},
         setup::{GameConfig, new_game},
         visibility::refresh_visibility,
     };
@@ -4325,7 +4310,7 @@ mod tests {
             let neighbor = sim.game.board.neighbors(center)[0];
             let turn = sim.game.turn;
             let check = |sim: &Simulator| {
-                truth_can_construct_building(&sim.rules, &sim.game, city, "monument")
+                truth_can_construct_building(&sim.rules, &sim.game, city, BuildingKind::Monument)
             };
             let denied = Err("building district is contaminated by fallout".to_owned());
 
@@ -4489,7 +4474,7 @@ mod tests {
             city,
             edit: QueueEdit::Append { item: item.clone() },
         };
-        let active = Production::Building("monument".into());
+        let active = Production::Building(BuildingKind::Monument);
         sim.game.cities.get_mut(city).unwrap().production = Some(active.clone());
         let assert_admission = |sim: &Simulator, denial: Option<&str>| {
             let view = sim.player_view().unwrap();
@@ -4920,115 +4905,86 @@ mod tests {
     }
 
     #[test]
-    fn managed_building_construction_matches_named_and_foreign_inventories() {
+    fn managed_building_candidates_match_standalone_for_inventory_statuses() {
         let mut rules = Ruleset::stock();
-        let extension = "custom_monument_extension";
         rules.buildings.insert(
-            extension.into(),
+            BuildingKind::Sewer,
             BuildingDef {
                 district: DistrictKind::CityCenter,
                 cost: 6_000,
-                prerequisite_building: Some("monument".into()),
+                prerequisite_building: Some(BuildingKind::Monument),
                 ..BuildingDef::default()
             },
         );
         let (sim, _, city) = founded_city(rules);
         let rules = &sim.rules;
         let district = sim.game.cities.get(city).unwrap().districts[0];
-        let mut foreign_rules = (**rules).clone();
-        foreign_rules
-            .buildings
-            .insert("aaa_foreign_building".into(), BuildingDef::default());
-
-        let build = |key: &str| select(city, Production::Building(key.into()));
+        let build = |kind| select(city, Production::Building(kind));
         let repair = select(
             city,
             Production::Repair(crate::tactics::RepairTarget::Building {
                 district,
-                building: "monument".into(),
+                building: BuildingKind::Monument,
             }),
         );
+
         for status in [
             None,
             Some(BuildingStatus::Intact),
             Some(BuildingStatus::Pillaged),
         ] {
-            let mut named = sim.game.clone();
-            named.unbind_building_types();
+            let mut game = sim.game.clone();
             if let Some(status) = status {
-                let buildings = &mut named.districts.get_mut(district).unwrap().buildings;
-                buildings.install("monument".into());
-                buildings.set_pillaged("monument", status == BuildingStatus::Pillaged);
+                let buildings = &mut game.districts.get_mut(district).unwrap().buildings;
+                buildings.install(BuildingKind::Monument);
+                buildings.set_pillaged(BuildingKind::Monument, status == BuildingStatus::Pillaged);
             }
-            let snapshot = serde_json::to_vec(&named).unwrap();
-            let mut bound = named.clone();
-            let names = bound.bind_building_types(rules);
-            let compiled = DecisionRules::new(
+            let decision_rules = DecisionRules::new(
                 rules,
                 UnitTypeNames::new(rules),
                 Domains::new(rules),
                 ResourceTypeNames::new(rules),
-                names,
                 ProjectNames::new(rules),
-                &bound.systems,
+                &game.systems,
             );
-            let mut foreign = named.clone();
-            let foreign_names = foreign.bind_building_types(&foreign_rules);
-            let catalog = ConstructionCatalog::new(&compiled);
-            let foreign_extension = foreign_names.kind(foreign_names.resolve(extension).unwrap());
-            assert_eq!(
-                catalog
-                    .building_definition(&foreign_extension)
-                    .unwrap()
-                    .cost,
-                6_000
-            );
-            let foreign_only =
-                foreign_names.kind(foreign_names.resolve("aaa_foreign_building").unwrap());
-            assert!(catalog.building_definition(&foreign_only).is_none());
-            let expected = PlayerView::new(rules, &named)
+            let named = PlayerView::new(rules, &game).unwrap();
+            let managed = PlayerView::new(rules, &game)
                 .unwrap()
-                .construction_candidates(
+                .with_decision_rules(&decision_rules);
+            let action_space = managed.action_space().unwrap();
+            assert_known(
+                &managed,
+                &action_space,
+                &build(BuildingKind::Monument),
+                status.is_none(),
+            );
+            assert_known(
+                &managed,
+                &action_space,
+                &build(BuildingKind::Sewer),
+                status == Some(BuildingStatus::Intact),
+            );
+            assert_known(
+                &managed,
+                &action_space,
+                &repair,
+                status == Some(BuildingStatus::Pillaged),
+            );
+            let candidates = |view: &PlayerView<'_>| {
+                view.construction_candidates(
                     city,
                     ConstructionCategory::Buildings,
                     ConstructionMethod::Select,
                 )
-                .unwrap();
-            for game in [&named, &bound, &foreign] {
-                assert_eq!(serde_json::to_vec(game).unwrap(), snapshot);
-                let view = PlayerView::new(rules, game)
-                    .unwrap()
-                    .with_decision_rules(&compiled);
-                let actions = view.action_space().unwrap();
-                assert_known(&view, &actions, &build("monument"), status.is_none());
-                assert_known(
-                    &view,
-                    &actions,
-                    &build(extension),
-                    status == Some(BuildingStatus::Intact),
-                );
-                assert_known(
-                    &view,
-                    &actions,
-                    &repair,
-                    status == Some(BuildingStatus::Pillaged),
-                );
-                assert_eq!(
-                    view.construction_candidates(
-                        city,
-                        ConstructionCategory::Buildings,
-                        ConstructionMethod::Select
-                    )
-                    .unwrap(),
-                    expected,
-                );
-            }
+                .unwrap()
+            };
+            assert_eq!(candidates(&managed), candidates(&named));
         }
     }
 
     #[test]
-    fn building_orders_bind_on_commit_and_replay_from_string_snapshots() {
-        let custom = "custom_workshop";
+    fn building_orders_replay_from_string_snapshots() {
+        let custom = BuildingKind::Workshop;
         let mut rules = Ruleset::stock();
         rules.buildings.insert(
             custom.into(),
@@ -5046,15 +5002,7 @@ mod tests {
             .unwrap()
             .gold
             .set_cents(2_000);
-        let names = Arc::clone(sim.game.systems.building_names.as_ref().unwrap());
-        let assert_bound = |item: &Production, names: &Arc<BuildingNames>, key: &str| {
-            let Production::Building(kind) = item else {
-                panic!("expected building order");
-            };
-            assert_eq!(kind.as_str(), key);
-            assert_eq!(kind.bound_id(names), Some(names.resolve(key).unwrap()));
-        };
-        let monument = Production::Building("monument".into());
+        let monument = Production::Building(BuildingKind::Monument);
         let workshop = Production::Building(custom.into());
         let append_monument = Command::EditProductionQueue {
             city,
@@ -5092,20 +5040,19 @@ mod tests {
                 .find(|(item, _)| *item == workshop)
                 .unwrap()
                 .0;
-            assert_bound(&offer, &names, custom);
+            assert_eq!(offer, workshop);
             assert_eq!(
                 serde_json::to_string(&offer).unwrap(),
-                r#"{"Building":"custom_workshop"}"#
+                r#"{"Building":"workshop"}"#
             );
             session.execute(actor, select(city, offer)).unwrap();
             session.execute(actor, append_monument.clone()).unwrap();
             let state = session.game().cities.get(city).unwrap();
-            assert_bound(state.production.as_ref().unwrap(), &names, custom);
-            assert_bound(&state.production_bank.queue[0], &names, "monument");
-            assert_bound(
-                &state.production_bank.investment(&monument).unwrap().item,
-                &names,
-                "monument",
+            assert_eq!(state.production.as_ref(), Some(&workshop));
+            assert_eq!(state.production_bank.queue[0], monument);
+            assert_eq!(
+                state.production_bank.investment(&monument).unwrap().item,
+                monument
             );
         }
         let active_cost =
@@ -5117,14 +5064,12 @@ mod tests {
         let mut restored =
             Simulator::from_snapshot_json(Arc::clone(&sim.rules), &snapshot).unwrap();
         assert_eq!(restored.snapshot_json().unwrap(), snapshot);
-        let restored_names = restored.game.systems.building_names.as_ref().unwrap();
         let state = restored.game.cities.get(city).unwrap();
-        assert_bound(state.production.as_ref().unwrap(), restored_names, custom);
-        assert_bound(&state.production_bank.queue[0], restored_names, "monument");
-        assert_bound(
-            &state.production_bank.investment(&monument).unwrap().item,
-            restored_names,
-            "monument",
+        assert_eq!(state.production.as_ref(), Some(&workshop));
+        assert_eq!(state.production_bank.queue[0], monument);
+        assert_eq!(
+            state.production_bank.investment(&monument).unwrap().item,
+            monument
         );
         assert_eq!(
             super::super::production_cost_in_city(&restored.rules, &restored.game, city, &workshop),
@@ -5157,16 +5102,16 @@ mod tests {
 
     #[test]
     fn managed_building_admission_matches_standalone_for_replacement_orders() {
-        use crate::civilization::UniqueContent;
+        use crate::civilization::UniqueBuilding;
         use crate::engine::Error;
 
         let mut rules = Ruleset::stock();
         for key in [
-            "required",
-            "descendant",
-            "sibling",
-            "alternative",
-            "candidate",
+            BuildingKind::Sewer,
+            BuildingKind::Granary,
+            BuildingKind::WaterMill,
+            BuildingKind::Workshop,
+            BuildingKind::FoodMarket,
         ] {
             rules.buildings.insert(
                 key.into(),
@@ -5181,14 +5126,17 @@ mod tests {
         let owner = owners.next().unwrap();
         let sibling_owner = owners.next().unwrap();
         for (key, base, civilization) in [
-            ("required", "monument", owner),
-            ("descendant", "required", owner),
-            ("sibling", "monument", sibling_owner),
+            (BuildingKind::Sewer, BuildingKind::Monument, owner),
+            (BuildingKind::Granary, BuildingKind::Sewer, owner),
+            (
+                BuildingKind::WaterMill,
+                BuildingKind::Monument,
+                sibling_owner,
+            ),
         ] {
-            rules.unique_content.insert(
+            rules.unique_content.buildings.insert(
                 key.into(),
-                UniqueContent {
-                    kind: ContentKind::Building,
+                UniqueBuilding {
                     civilization: Some(civilization.clone()),
                     leader: None,
                     constructible: true,
@@ -5196,69 +5144,91 @@ mod tests {
                 },
             );
         }
-        let candidate = rules.buildings.get_mut("candidate").unwrap();
-        candidate.prerequisite_building = Some("required".into());
-        candidate.prerequisite_building_any = vec!["alternative".into()];
-        candidate.mutually_exclusive_buildings = vec!["sibling".into()];
+        let candidate = rules.buildings.get_mut(BuildingKind::FoodMarket).unwrap();
+        candidate.prerequisite_building = Some(BuildingKind::Sewer.into());
+        candidate.prerequisite_building_any = vec![BuildingKind::Workshop.into()];
+        candidate.mutually_exclusive_buildings = vec![BuildingKind::WaterMill.into()];
         let (sim, actor, city) = founded_city(rules);
         let district = sim.game.cities.get(city).unwrap().districts[0];
-        let build = |key: &str| Production::Building(key.into());
+        let build = Production::Building;
 
         let primary = "prerequisite building missing";
         let alternative = "alternative prerequisite building missing";
         let excluded = "mutually exclusive building already present";
         for (installed, scheduled, item, queued, denial) in [
             (
-                &[("descendant", false), ("alternative", false)][..],
+                &[
+                    (BuildingKind::Granary, false),
+                    (BuildingKind::Workshop, false),
+                ][..],
                 &[][..],
-                "candidate",
+                BuildingKind::FoodMarket,
                 false,
                 None,
             ),
             (
-                &[("sibling", false), ("alternative", false)],
+                &[
+                    (BuildingKind::WaterMill, false),
+                    (BuildingKind::Workshop, false),
+                ],
                 &[],
-                "candidate",
+                BuildingKind::FoodMarket,
                 false,
                 Some(primary),
             ),
             (
-                &[("descendant", true), ("sibling", false)],
+                &[
+                    (BuildingKind::Granary, true),
+                    (BuildingKind::WaterMill, false),
+                ],
                 &[],
-                "candidate",
+                BuildingKind::FoodMarket,
                 false,
                 Some(primary),
             ),
             (
-                &[("descendant", false), ("sibling", true)],
+                &[
+                    (BuildingKind::Granary, false),
+                    (BuildingKind::WaterMill, true),
+                ],
                 &[],
-                "candidate",
+                BuildingKind::FoodMarket,
                 false,
                 Some(alternative),
             ),
             (
                 &[
-                    ("descendant", false),
-                    ("alternative", false),
-                    ("sibling", true),
+                    (BuildingKind::Granary, false),
+                    (BuildingKind::Workshop, false),
+                    (BuildingKind::WaterMill, true),
                 ],
                 &[],
-                "candidate",
+                BuildingKind::FoodMarket,
                 false,
                 Some(excluded),
             ),
             (
-                &[("sibling", true)],
+                &[(BuildingKind::WaterMill, true)],
                 &[],
-                "descendant",
+                BuildingKind::Granary,
                 false,
                 Some("building replacement family already present"),
             ),
-            (&[], &["descendant", "alternative"], "candidate", true, None),
             (
                 &[],
-                &["descendant", "alternative", "sibling"],
-                "candidate",
+                &[BuildingKind::Granary, BuildingKind::Workshop],
+                BuildingKind::FoodMarket,
+                true,
+                None,
+            ),
+            (
+                &[],
+                &[
+                    BuildingKind::Granary,
+                    BuildingKind::Workshop,
+                    BuildingKind::WaterMill,
+                ],
+                BuildingKind::FoodMarket,
                 true,
                 Some(excluded),
             ),
@@ -5271,12 +5241,11 @@ mod tests {
             }
             let state = game.cities.get_mut(city).unwrap();
             if let Some((active, pending)) = scheduled.split_first() {
-                state.production = Some(build(active));
+                state.production = Some(build(*active));
                 for key in pending {
-                    state.production_bank.queue.push(build(key));
+                    state.production_bank.queue.push(build(*key));
                 }
             }
-            game.unbind_building_types();
             let mut standalone = Simulator {
                 rules: Arc::clone(&sim.rules),
                 game: game.clone(),
@@ -5394,7 +5363,6 @@ mod tests {
             UnitTypeNames::new(rules),
             Domains::new(rules),
             ResourceTypeNames::new(rules),
-            BuildingNames::new(rules),
             ProjectNames::new(rules),
             &sim.game.systems,
         );
@@ -5467,7 +5435,7 @@ mod tests {
             UnitFormation::CorpsOrFleet,
         )));
         c.production_bank.queue = vec![
-            Production::Building("shipyard".into()),
+            Production::Building(BuildingKind::Shipyard),
             Production::Project("launch_moon_landing".into()),
         ]
         .into();
@@ -5538,7 +5506,7 @@ mod tests {
         rules.units.get_mut("scout").unwrap().requirements.resource = Some("silk".into());
         rules
             .buildings
-            .get_mut("monument")
+            .get_mut(BuildingKind::Monument)
             .unwrap()
             .requirements
             .resource = Some("iron".into());
@@ -5562,13 +5530,12 @@ mod tests {
             UnitTypeNames::new(rules),
             Domains::new(rules),
             resource_names,
-            BuildingNames::new(rules),
             ProjectNames::new(rules),
             &sim.game.systems,
         );
         let commands = [
             select(city, Production::Unit("scout".into())),
-            select(city, Production::Building("monument".into())),
+            select(city, Production::Building(BuildingKind::Monument)),
             select(city, Production::Project(project.into())),
         ];
         for (connected_silk, iron, custom_stock) in [

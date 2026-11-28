@@ -26,6 +26,7 @@ mod routes;
 pub(crate) use routes::stock_swap::allows_observed as allows_observed_swap;
 mod turn;
 use crate::civilization::is_district;
+use crate::model::BuildingKind;
 use crate::{
     ids::*,
     model::{City, District, Feature, Game, Phase, Player, PlayerKind, Unit, WonderKind},
@@ -100,7 +101,6 @@ impl DecisionSession<'_> {
             game: self.game.clone(),
         };
         Compiled::unbind_membership(&mut oracle.game);
-        oracle.game.unbind_building_types();
         oracle.game.unbind_improvement_types();
         crate::research_boosts::untrack(&mut oracle.game);
         let command_description = format!("{command:?}");
@@ -452,7 +452,11 @@ mod publication_tests {
         let scout = rules.units.get_mut("scout").unwrap();
         scout.requirements = requirements.clone();
         scout.obsolete_technology = Some("writing".into());
-        rules.buildings.get_mut("monument").unwrap().requirements = requirements.clone();
+        rules
+            .buildings
+            .get_mut(BuildingKind::Monument)
+            .unwrap()
+            .requirements = requirements.clone();
         rules.projects.insert(
             "catalog_project".into(),
             crate::rules::ProjectDef {
@@ -522,7 +526,7 @@ mod publication_tests {
         let city = session.game().players.get(actor).unwrap().capital.unwrap();
         let production = |production| Command::SetProduction { city, production };
         let scout = production(crate::model::Production::Unit("scout".into()));
-        let monument = production(crate::model::Production::Building("monument".into()));
+        let monument = production(crate::model::Production::Building(BuildingKind::Monument));
         let project = production(crate::model::Production::Project("catalog_project".into()));
         let check = |actions: &ActionSpace, expected| {
             assert_eq!(
@@ -646,7 +650,6 @@ impl Simulator {
         game.bind_unit_types(&rules);
         game.bind_resource_types(&rules);
         game.bind_improvement_types(&rules);
-        game.bind_building_types(&rules);
         game.bind_policy_types(&rules);
         game.bind_government_types(&rules);
         game.bind_project_types(&rules);
@@ -737,7 +740,6 @@ impl Simulator {
         let unit_names = self.game.bind_unit_types(&self.rules);
         let resource_names = self.game.ensure_resource_types(&self.rules);
         self.game.ensure_improvement_types(&self.rules);
-        let building_names = self.game.bind_building_types(&self.rules);
         self.game.bind_policy_types(&self.rules);
         self.game.bind_government_types(&self.rules);
         let project_names = self.game.ensure_project_types(&self.rules);
@@ -755,7 +757,6 @@ impl Simulator {
                 unit_names,
                 research.domains(),
                 resource_names,
-                building_names,
                 project_names,
                 &self.game.systems,
             ),
@@ -1173,10 +1174,10 @@ fn completed_building_site<'a>(
     rules: &Ruleset,
     game: &'a Game,
     city: &City,
-    key: &str,
+    key: BuildingKind,
 ) -> Option<(DistrictId, &'a District)> {
     let required = &rules.buildings.get(key)?.district;
-    let hydroelectric = key == "hydroelectric_dam";
+    let hydroelectric = key == BuildingKind::HydroelectricDam;
     let mut districts = city
         .districts
         .iter()
@@ -1195,9 +1196,9 @@ fn completed_building_site<'a>(
 
 fn installed_and_pending_buildings<'a>(
     district: &'a District,
-    pending: &'a [(PlotId, &'a str)],
-) -> impl Iterator<Item = &'a str> {
-    district.buildings.installed().map(String::as_str).chain(
+    pending: &'a [(PlotId, BuildingKind)],
+) -> impl Iterator<Item = BuildingKind> + 'a {
+    district.buildings.installed().chain(
         pending
             .iter()
             .filter_map(|(plot, key)| (*plot == district.plot).then_some(*key)),
@@ -1209,21 +1210,20 @@ pub(crate) fn prepare_building_grant(
     rules: &Ruleset,
     game: &Game,
     city: CityId,
-    key: &str,
-    pending: &[(PlotId, &str)],
+    key: BuildingKind,
+    pending: &[(PlotId, BuildingKind)],
 ) -> Result<Option<PlotId>, String> {
-    use crate::civilization::{ContentKind, infrastructure};
+    use crate::civilization::infrastructure;
 
     let c = game.cities.get(city).ok_or("unknown city")?;
     let definition = rules.buildings.get(key).ok_or("unknown building")?;
-    if key == "hydroelectric_dam"
+    if key == BuildingKind::HydroelectricDam
         && c.districts
             .iter()
             .filter_map(|&id| game.districts.get(id))
             .any(|district| {
-                installed_and_pending_buildings(district, pending).any(|actual| {
-                    infrastructure::same_family(rules, ContentKind::Building, actual, key)
-                })
+                installed_and_pending_buildings(district, pending)
+                    .any(|actual| infrastructure::same_building_family(rules, actual, key))
             })
     {
         return Ok(None);
@@ -1245,13 +1245,13 @@ pub fn grant_building(
     rules: &Ruleset,
     game: &mut Game,
     city: CityId,
-    key: &str,
+    key: BuildingKind,
 ) -> Result<bool, String> {
     if prepare_building_grant(rules, game, city, key, &[])?.is_none() {
         return Ok(false);
     }
     let mut trace = Vec::new();
-    let item = Production::Building(game.building_kind_for_key(key));
+    let item = Production::Building(key);
     actions::complete_production(
         rules,
         game,

@@ -1,6 +1,7 @@
 #[path = "support/founding.rs"]
 mod founding;
 use c6_sim::city_economy::FoodBank;
+use c6_sim::model::BuildingKind;
 use c6_sim::model::{DistrictKind, WonderKind};
 #[path = "support/owner_activation.rs"]
 mod owner_activation;
@@ -47,9 +48,9 @@ fn fixture() -> (Ruleset, Game, PlayerId, CityId, DistrictId) {
         kind: DistrictKind::IndustrialZone,
         plot,
         buildings: [
-            "factory".into(),
-            "coal_power_plant".into(),
-            "research_lab".into(),
+            BuildingKind::Factory,
+            BuildingKind::CoalPowerPlant,
+            BuildingKind::ResearchLab,
         ]
         .into(),
         ..Default::default()
@@ -65,13 +66,13 @@ fn add_power_test_district(
     city: CityId,
     plot: PlotId,
     kind: DistrictKind,
-    building: Option<&str>,
+    building: Option<BuildingKind>,
 ) -> DistrictId {
     let district = game.districts.insert(District {
         city,
         plot,
         kind,
-        buildings: building.into_iter().map(str::to_owned).collect(),
+        buildings: building.into_iter().collect(),
         ..District::default()
     });
     let c = game.cities.get_mut(city).unwrap();
@@ -86,7 +87,11 @@ fn add_power_test_district(
 #[test]
 fn stored_power_survives_snapshot_with_sparse_district_ids() {
     let mut rules = Ruleset::stock();
-    rules.buildings.get_mut("library").unwrap().power_load = Some(5);
+    rules
+        .buildings
+        .get_mut(BuildingKind::Library)
+        .unwrap()
+        .power_load = Some(5);
     let rules = Arc::new(rules);
     let mut sim = Simulator::new(
         rules.clone(),
@@ -111,14 +116,14 @@ fn stored_power_survives_snapshot_with_sparse_district_ids() {
         city,
         site,
         DistrictKind::Campus,
-        Some("library"),
+        Some(BuildingKind::Library),
     );
     sim.game
         .districts
         .get_mut(campus)
         .unwrap()
         .buildings
-        .install("research_lab".into());
+        .install(BuildingKind::ResearchLab);
     assert!(center < removed && removed < campus);
     sim.game.cities.get_mut(city).unwrap().districts.reverse();
     refresh_city_power(&rules, &mut sim.game, city);
@@ -134,7 +139,7 @@ fn stored_power_survives_snapshot_with_sparse_district_ids() {
     assert_eq!((load.demand, load.supplied), (8, 0));
     assert_eq!(
         load.unpowered_buildings,
-        ["library".into(), "research_lab".into()].into()
+        [BuildingKind::Library, BuildingKind::ResearchLab].into()
     );
     assert_eq!(
         restored.player_view().unwrap().city_power_breakdown(city),
@@ -202,7 +207,7 @@ fn building_a_renewable_improvement_refreshes_stored_demand_immediately() {
         city,
         sites[0],
         DistrictKind::Campus,
-        Some("research_lab"),
+        Some(BuildingKind::ResearchLab),
     );
     refresh_city_power(&rules, &mut sim.game, city);
     assert_eq!(effective_power(&rules, &sim.game, city).demand, 3);
@@ -212,7 +217,7 @@ fn building_a_renewable_improvement_refreshes_stored_demand_immediately() {
         .get_mut(campus)
         .unwrap()
         .buildings
-        .set_pillaged("research_lab", true);
+        .set_pillaged(BuildingKind::ResearchLab, true);
     let tile = sim.game.board.get_mut(sites[1]).unwrap();
     tile.terrain = Terrain::Plains;
     tile.feature = None;
@@ -251,7 +256,7 @@ fn building_a_renewable_improvement_refreshes_stored_demand_immediately() {
 fn surplus_is_shared_within_one_plant_region_and_fuel_never_negative() {
     let (r, mut g, p, c, d) = fixture();
     g.districts.get_mut(d).unwrap().buildings =
-        ["factory".into(), "nuclear_power_plant".into()].into();
+        [BuildingKind::Factory, BuildingKind::NuclearPowerPlant].into();
     let plot = g.board.neighbors(PlotId(0))[0];
     let c2 = g.cities.insert(City {
         owner: p,
@@ -261,7 +266,13 @@ fn surplus_is_shared_within_one_plant_region_and_fuel_never_negative() {
         ..Default::default()
     });
     g.players.get_mut(p).unwrap().cities.push(c2);
-    add_power_test_district(&mut g, c2, plot, DistrictKind::Campus, Some("research_lab"));
+    add_power_test_district(
+        &mut g,
+        c2,
+        plot,
+        DistrictKind::Campus,
+        Some(BuildingKind::ResearchLab),
+    );
     g.players
         .get_mut(p)
         .unwrap()
@@ -285,7 +296,7 @@ fn hydro_and_recommission_have_real_state_effects() {
         .get_mut(d)
         .unwrap()
         .buildings
-        .install("hydroelectric_dam".into());
+        .install(BuildingKind::HydroelectricDam);
     assert!(preview_power(&r, &g, p).1.is_empty());
     refresh_city_power(&r, &mut g, c);
     assert_eq!(effective_power(&r, &g, c).supplied, 5);
@@ -293,7 +304,7 @@ fn hydro_and_recommission_have_real_state_effects() {
         .get_mut(d)
         .unwrap()
         .buildings
-        .install("nuclear_power_plant".into());
+        .install(BuildingKind::NuclearPowerPlant);
     g.systems.environment.reactor_age.insert(d, 42);
     assert!(project_allowed(&g, c, "recommission_nuclear_reactor"));
     project_completed(&mut g, p, c, "recommission_nuclear_reactor");
@@ -315,14 +326,14 @@ fn hydro_and_recommission_have_real_state_effects() {
             .get(d)
             .unwrap()
             .buildings
-            .is_installed("oil_power_plant")
+            .is_installed(BuildingKind::OilPowerPlant)
     );
     assert!(
         !g.districts
             .get(d)
             .unwrap()
             .buildings
-            .is_installed("nuclear_power_plant")
+            .is_installed(BuildingKind::NuclearPowerPlant)
     );
     assert!(!project_allowed(&g, c, "convert_to_oil_power"));
 }
@@ -960,7 +971,7 @@ fn barrier_cost_follows_lowland_count_and_completed_barrier_reclaims_land() {
         .get_mut(d)
         .unwrap()
         .buildings
-        .install("flood_barrier".into());
+        .install(BuildingKind::FloodBarrier);
     reconcile_barriers(&mut g);
     assert!(!g.systems.environment.hazards[&plot].flooded);
 }
@@ -1512,20 +1523,34 @@ fn river_flood_pillages_one_building_by_base_production_cost() {
         city,
         center_plot,
         DistrictKind::CityCenter,
-        Some("monument"),
+        Some(BuildingKind::Monument),
     );
     let encampment_district = add_power_test_district(
         &mut game,
         city,
         encampment,
         DistrictKind::Encampment,
-        Some("barracks"),
+        Some(BuildingKind::Barracks),
     );
     game.cities.get_mut(city).unwrap().plot = center_plot;
     game.board.get_mut(center_plot).unwrap().city = Some(city);
     for (district, keys) in [
-        (campus_district, ["research_lab", "library", "university"]),
-        (holy_district, ["temple", "dar_e_mehr", "shrine"]),
+        (
+            campus_district,
+            [
+                BuildingKind::ResearchLab,
+                BuildingKind::Library,
+                BuildingKind::University,
+            ],
+        ),
+        (
+            holy_district,
+            [
+                BuildingKind::Temple,
+                BuildingKind::DarEMehr,
+                BuildingKind::Shrine,
+            ],
+        ),
     ] {
         for key in keys {
             game.districts
@@ -1542,15 +1567,15 @@ fn river_flood_pillages_one_building_by_base_production_cost() {
     resolve_disaster(&rules, &mut game, DisasterKind::Flood, campus, 3);
     let district = game.districts.get(campus_district).unwrap();
     assert!(!district.pillaged);
-    assert!(district.buildings.is_unpillaged("research_lab"));
+    assert!(district.buildings.is_unpillaged(BuildingKind::ResearchLab));
     game.players.get_mut(actor).unwrap().civilization = civilization;
 
     resolve_disaster(&rules, &mut game, DisasterKind::Flood, campus, 3);
     let district = game.districts.get(campus_district).unwrap();
     assert!(district.pillaged);
-    assert!(district.buildings.is_pillaged("research_lab"));
-    assert!(district.buildings.is_unpillaged("university"));
-    assert!(district.buildings.is_unpillaged("library"));
+    assert!(district.buildings.is_pillaged(BuildingKind::ResearchLab));
+    assert!(district.buildings.is_unpillaged(BuildingKind::University));
+    assert!(district.buildings.is_unpillaged(BuildingKind::Library));
     assert_eq!(
         game.districts
             .get(holy_district)
@@ -1565,22 +1590,22 @@ fn river_flood_pillages_one_building_by_base_production_cost() {
             .get(center_district)
             .unwrap()
             .buildings
-            .is_unpillaged("monument")
+            .is_unpillaged(BuildingKind::Monument)
     );
     assert!(
         game.districts
             .get(encampment_district)
             .unwrap()
             .buildings
-            .is_unpillaged("barracks")
+            .is_unpillaged(BuildingKind::Barracks)
     );
 
     let mut loaded: Game = serde_json::from_slice(&serde_json::to_vec(&game).unwrap()).unwrap();
     resolve_disaster(&rules, &mut loaded, DisasterKind::Flood, campus, 1);
     let buildings = &loaded.districts.get(campus_district).unwrap().buildings;
-    assert!(buildings.is_pillaged("research_lab"));
-    assert!(buildings.is_pillaged("university"));
-    assert!(buildings.is_unpillaged("library"));
+    assert!(buildings.is_pillaged(BuildingKind::ResearchLab));
+    assert!(buildings.is_pillaged(BuildingKind::University));
+    assert!(buildings.is_unpillaged(BuildingKind::Library));
 }
 
 #[test]
@@ -1945,7 +1970,7 @@ fn dam_placement_needs_two_sides_of_one_river_and_protection_follows_completion_
             .pillaged
     );
 
-    let hydro = Production::Building("hydroelectric_dam".into());
+    let hydro = Production::Building(BuildingKind::HydroelectricDam);
     production::select(&rules, &mut game, city, hydro.clone()).unwrap();
     complete_selection(&rules, &mut game, city, &hydro);
     assert!(
@@ -1953,7 +1978,7 @@ fn dam_placement_needs_two_sides_of_one_river_and_protection_follows_completion_
             .get(second_id)
             .unwrap()
             .buildings
-            .is_installed("hydroelectric_dam")
+            .is_installed(BuildingKind::HydroelectricDam)
     );
     assert!(
         !game
@@ -1961,7 +1986,7 @@ fn dam_placement_needs_two_sides_of_one_river_and_protection_follows_completion_
             .get(id)
             .unwrap()
             .buildings
-            .is_installed("hydroelectric_dam")
+            .is_installed(BuildingKind::HydroelectricDam)
     );
 
     let repair = Production::Repair(tactics::RepairTarget::District(id));
@@ -1989,7 +2014,7 @@ fn hydroelectric_grant_requires_an_operational_dam_and_is_unique_in_its_city() {
     use c6_sim::engine::grant_building;
 
     let (rules, mut game, _, city, _) = fixture();
-    let key = "hydroelectric_dam";
+    let key = BuildingKind::HydroelectricDam;
     let damaged = add_power_test_district(&mut game, city, PlotId(1), DistrictKind::Dam, None);
     game.districts.get_mut(damaged).unwrap().pillaged = true;
     let before = serde_json::to_vec(&game).unwrap();

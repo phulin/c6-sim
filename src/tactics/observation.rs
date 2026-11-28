@@ -24,6 +24,7 @@ pub fn reveals_concealed(rules: &Ruleset, game: &Game, id: UnitId) -> bool {
             matches!(
                 rules
                     .unique_content
+                    .items
                     .get(u.kind.as_str())
                     .and_then(|d| d.replaces.as_deref())
                     .unwrap_or(&u.kind),

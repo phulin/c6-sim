@@ -1,4 +1,5 @@
 //! Independently authored public-documentation rules; approximate simulation, not native parity.
+use crate::model::BuildingKind;
 use crate::model::DistrictKind;
 use crate::{ids::*, model::*, rules::*, yields::Yields};
 use serde::{Deserialize, Serialize};
@@ -28,7 +29,7 @@ pub enum TradeScope {
     CityState,
 }
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
-pub enum CityCondition<K = Key> {
+pub enum CityCondition {
     /// Any operational placed district except the City Center; includes non-specialty districts.
     DistrictPresent,
     All,
@@ -43,8 +44,8 @@ pub enum CityCondition<K = Key> {
     NoEstablishedGovernor,
     District(DistrictKind),
     NoDistrict(DistrictKind),
-    Building(K),
-    BuildingEither(K, K),
+    Building(BuildingKind),
+    BuildingEither(BuildingKind, BuildingKind),
     ForeignContinent,
 }
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -136,7 +137,7 @@ pub enum PolicyEffect {
     BuildingYieldPercent(DistrictKind, Yields),
     /// A conditional percentage adjustment scoped to buildings in a district family.
     BuildingYieldModifier(crate::modifier::BuildingYieldModifier),
-    BuildingYields(Vec<Key>, Yields),
+    BuildingYields(Vec<BuildingKind>, Yields),
     /// Legacy serialized additive yields for an operating improvement.
     ImprovementYields(Key, Yields),
     TradeYields {
@@ -195,7 +196,7 @@ pub enum PolicyEffect {
     GreatPeople {
         class: crate::culture::Class,
         flat: i32,
-        building: Option<Key>,
+        building: Option<BuildingKind>,
     },
     /// Recurring class-specific points paid to the policy owner.
     GreatPersonPointModifier(crate::modifier::GreatPersonPointModifier),
@@ -228,7 +229,7 @@ pub enum PolicyEffect {
     Tourism(TourismSource, i32),
     TourismModifier(crate::modifier::TourismPolicyModifier),
     Favor(i32),
-    FavorPerBuilding(Key, i32),
+    FavorPerBuilding(BuildingKind, i32),
     CongressRefundPercent(i32),
     GovernorLoyaltyPerPromotion(i32),
     GovernorForeignPressure(i32),
@@ -265,7 +266,7 @@ pub enum PolicyEffect {
     PlotModifier(crate::modifier::Rule),
     /// A regional city modifier applied once if an operating building is in range.
     RegionalBuildingModifier {
-        building: Key,
+        building: BuildingKind,
         rule: crate::modifier::Rule,
     },
     /// A percentage adjustment to yields for a specified pillage or plunder reward.
@@ -282,8 +283,8 @@ pub enum WonderPlacement {
     Lake,
     AdjacentLand,
     AdjacentCapital,
-    AdjacentBuildingEither(Key, Key),
-    AdjacentDistrictWithBuilding(DistrictKind, Key),
+    AdjacentBuildingEither(BuildingKind, BuildingKind),
+    AdjacentDistrictWithBuilding(DistrictKind, BuildingKind),
     Bridge,
     Land,
     Flat,
@@ -295,7 +296,7 @@ pub enum WonderPlacement {
     AdjacentRiver,
     AdjacentMountain,
     AdjacentDistrict(DistrictKind),
-    AdjacentBuilding(Key),
+    AdjacentBuilding(BuildingKind),
     AdjacentResource(Key),
     AdjacentImprovement(Key),
     Feature(Feature),
@@ -460,7 +461,7 @@ pub struct State {
 #[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
 pub enum PlazaTitleSource {
     District,
-    Building(Key),
+    Building(BuildingKind),
 }
 
 pub fn install_rules(rules: &mut Ruleset) {
@@ -520,8 +521,8 @@ pub(crate) fn validate_plaza_state(rules: &Ruleset, game: &Game) -> Result<(), S
         let valid_source = match source {
             PlazaTitleSource::District => true,
             PlazaTitleSource::Building(key) => {
-                rules.buildings.contains_key(key)
-                    && infrastructure_rule(key).is_some_and(|def| def.tier > 0)
+                rules.buildings.contains_key(*key)
+                    && infrastructure_rule(*key).is_some_and(|def| def.tier > 0)
             }
         };
         if !game.players.contains(*actor) || !valid_source {

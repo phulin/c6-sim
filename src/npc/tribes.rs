@@ -367,7 +367,7 @@ pub(super) fn initial_unit<'a>(
         .filter(|(key, def)| {
             def.class == class
                 && def.acquisition == UnitAcquisition::Trainable
-                && !rules.unique_content.contains_key(*key)
+                && !rules.unique_content.items.contains_key(*key)
                 && def
                     .requirements
                     .technology

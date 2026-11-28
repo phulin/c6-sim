@@ -138,7 +138,10 @@ fn early_canal_commands_pause_snapshot_complete_and_naval_traversal() {
         .clone();
     sim.execute(
         actor,
-        command(city, &Production::Building("monument".into())),
+        command(
+            city,
+            &Production::Building(c6_sim::model::BuildingKind::Monument),
+        ),
     )
     .unwrap();
     let snapshot = sim.snapshot_json().unwrap();
@@ -390,7 +393,7 @@ fn paused_site_rechecks_early_unlock_and_preserves_investment_on_rejection() {
         &rules,
         &mut game,
         city,
-        Production::Building("monument".into()),
+        Production::Building(c6_sim::model::BuildingKind::Monument),
     )
     .unwrap();
     game.players

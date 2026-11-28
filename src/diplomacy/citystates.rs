@@ -1,5 +1,6 @@
 //! Ordinary Gathering Storm city-state roster. Scenario/replaced identities are marked.
 use super::*;
+use crate::model::BuildingKind;
 use crate::model::DistrictKind;
 mod stock_quests;
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -349,7 +350,7 @@ fn has_foreign_ministry(game: &Game, actor: PlayerId) -> bool {
         .filter_map(|&id| game.cities.get(id))
         .flat_map(|city| &city.districts)
         .filter_map(|&id| game.districts.get(id))
-        .any(|district| district.building_operational("foreign_ministry"))
+        .any(|district| district.building_operational(BuildingKind::ForeignMinistry))
 }
 pub(super) fn prepare_levy(
     rules: &Ruleset,
@@ -739,15 +740,15 @@ pub fn citystate_great_people_bonus(game: &Game, city: CityId, class: &str) -> i
             if kind != DistrictKind::TheaterSquare {
                 return 100 * (1 + d.operating_buildings().count() as i32);
             }
-            let buildings: &[&str] = match class {
-                "writer" => &["amphitheater"],
-                "artist" => &["art_museum", "archaeological_museum"],
-                "musician" => &["broadcast_center"],
+            let buildings: &[BuildingKind] = match class {
+                "writer" => &[BuildingKind::Amphitheater],
+                "artist" => &[BuildingKind::ArtMuseum, BuildingKind::ArchaeologicalMuseum],
+                "musician" => &[BuildingKind::BroadcastCenter],
                 _ => &[],
             };
             100 * (i32::from(class == "writer")
                 + d.operating_buildings()
-                    .filter(|b| buildings.contains(&b.as_str()))
+                    .filter(|b| buildings.contains(b))
                     .count() as i32)
         })
         .sum()
@@ -1113,7 +1114,12 @@ pub fn citystate_power(game: &Game, city: CityId) -> u32 {
     let buildings = {
         districts
             .flat_map(District::intact_buildings)
-            .filter(|key| matches!(key.as_str(), "lighthouse" | "shipyard" | "seaport"))
+            .filter(|key| {
+                matches!(
+                    key,
+                    BuildingKind::Lighthouse | BuildingKind::Shipyard | BuildingKind::Seaport
+                )
+            })
             .count()
     };
     buildings as u32 * 2
@@ -1248,31 +1254,33 @@ struct EnvoyBuildingTiers {
 }
 
 impl EnvoyBuildingTiers {
-    fn record_family(&mut self, key: &str) {
+    fn record_family(&mut self, key: BuildingKind) {
         use CityStateCategory::*;
         let (category, tier) = match key {
-            "library" => (Scientific, 0),
-            "university" => (Scientific, 1),
-            "research_lab" => (Scientific, 2),
-            "amphitheater" => (Cultural, 0),
-            "art_museum" | "archaeological_museum" => (Cultural, 1),
-            "broadcast_center" => (Cultural, 2),
-            "shrine" => (Religious, 0),
-            "temple" => (Religious, 1),
-            "barracks" | "stable" => (Militaristic, 0),
-            "armory" => (Militaristic, 1),
-            "military_academy" => (Militaristic, 2),
-            "workshop" => (Industrial, 0),
-            "factory" => (Industrial, 1),
-            "coal_power_plant" | "oil_power_plant" | "nuclear_power_plant" => (Industrial, 2),
-            "market" | "lighthouse" => (Trade, 0),
-            "bank" | "shipyard" => (Trade, 1),
-            "stock_exchange" | "seaport" => (Trade, 2),
-            "consulate" => {
+            BuildingKind::Library => (Scientific, 0),
+            BuildingKind::University => (Scientific, 1),
+            BuildingKind::ResearchLab => (Scientific, 2),
+            BuildingKind::Amphitheater => (Cultural, 0),
+            BuildingKind::ArtMuseum | BuildingKind::ArchaeologicalMuseum => (Cultural, 1),
+            BuildingKind::BroadcastCenter => (Cultural, 2),
+            BuildingKind::Shrine => (Religious, 0),
+            BuildingKind::Temple => (Religious, 1),
+            BuildingKind::Barracks | BuildingKind::Stable => (Militaristic, 0),
+            BuildingKind::Armory => (Militaristic, 1),
+            BuildingKind::MilitaryAcademy => (Militaristic, 2),
+            BuildingKind::Workshop => (Industrial, 0),
+            BuildingKind::Factory => (Industrial, 1),
+            BuildingKind::CoalPowerPlant
+            | BuildingKind::OilPowerPlant
+            | BuildingKind::NuclearPowerPlant => (Industrial, 2),
+            BuildingKind::Market | BuildingKind::Lighthouse => (Trade, 0),
+            BuildingKind::Bank | BuildingKind::Shipyard => (Trade, 1),
+            BuildingKind::StockExchange | BuildingKind::Seaport => (Trade, 2),
+            BuildingKind::Consulate => {
                 self.consulate = true;
                 return;
             }
-            "chancery" => {
+            BuildingKind::Chancery => {
                 self.chancery = true;
                 return;
             }
@@ -1307,28 +1315,16 @@ impl EnvoyCityYields {
             .filter_map(|&id| game.districts.get(id))
             .flat_map(|d| d.operating_buildings());
         for key in buildings {
-            let mut tiers = civilization::infrastructure::fold_ancestors(
+            let mut tiers = civilization::infrastructure::fold_building_ancestors(
                 rules,
-                ContentKind::Building,
                 key,
                 EnvoyBuildingTiers::default(),
                 EnvoyBuildingTiers::record_family,
             )
             .map_or_else(|_| EnvoyBuildingTiers::default(), |(_, tiers)| tiers);
 
-            // Worship eligibility uses the installed building's exact key.
-            if matches!(
-                key.as_str(),
-                "cathedral"
-                    | "gurdwara"
-                    | "meeting_house"
-                    | "mosque"
-                    | "pagoda"
-                    | "stupa"
-                    | "synagogue"
-                    | "wat"
-                    | "dar_e_mehr"
-            ) {
+            // Worship eligibility uses the installed building's exact kind.
+            if crate::religion::is_worship_building(key) {
                 tiers.category[CityStateCategory::Religious as usize].get_or_insert(2);
             }
             for (counts, tier) in yields.category_buildings.iter_mut().zip(tiers.category) {
@@ -1403,8 +1399,8 @@ pub(crate) fn envoy_influence_progress(
         .flat_map(|c| &c.districts)
         .filter_map(|&id| game.districts.get(id))
         .map(|d| {
-            2 * i64::from(d.building_operational("consulate"))
-                + 3 * i64::from(d.building_operational("chancery"))
+            2 * i64::from(d.building_operational(BuildingKind::Consulate))
+                + 3 * i64::from(d.building_operational(BuildingKind::Chancery))
         })
         .sum();
     let base = if player.in_anarchy() { 0 } else { base };
@@ -1649,10 +1645,10 @@ pub(crate) fn stock_nihang_training_bonus(game: &Game, owner: PlayerId) -> i32 {
         .flat_map(District::intact_buildings);
     let mut tiers = [false; 3];
     for key in buildings {
-        let tier = match key.as_str() {
-            "barracks" | "basilikoi_paides" => 0,
-            "armory" => 1,
-            "military_academy" => 2,
+        let tier = match key {
+            BuildingKind::Barracks | BuildingKind::BasilikoiPaides => 0,
+            BuildingKind::Armory => 1,
+            BuildingKind::MilitaryAcademy => 2,
             _ => continue,
         };
         tiers[tier] = true;
@@ -2113,7 +2109,7 @@ pub fn on_citystate_event(
             item: Production::Building(key),
             ..
         } => {
-            let cost = rules.buildings.get(key.as_str()).map_or(0, |d| d.cost);
+            let cost = rules.buildings.get(*key).map_or(0, |d| d.cost);
             let bonus = citystate_building_completion_yields(game, *city, cost);
             let faith = building_completion_faith(game, *city, cost);
             if let Some(p) = game.players.get_mut(*actor) {
@@ -3098,9 +3094,12 @@ pub fn validate_citystate_state(_rules: &Ruleset, game: &Game) -> Result<(), Str
     }
     for (&actor, milestones) in &state.nihang_training {
         if !game.players.contains(actor)
-            || milestones
-                .iter()
-                .any(|k| !matches!(k.as_str(), "barracks" | "armory" | "military_academy"))
+            || milestones.iter().any(|k| {
+                !matches!(
+                    k,
+                    BuildingKind::Barracks | BuildingKind::Armory | BuildingKind::MilitaryAcademy
+                )
+            })
         {
             return Err("invalid Nihang training history".into());
         }
@@ -3160,10 +3159,13 @@ pub(crate) fn observe_city_state(
     }
 }
 
-pub fn citystate_building_faith_discount(game: &Game, actor: PlayerId, key: &str) -> i32 {
+pub fn citystate_building_faith_discount(game: &Game, actor: PlayerId, key: BuildingKind) -> i32 {
     if matches!(
         key,
-        "ancient_walls" | "medieval_walls" | "renaissance_walls" | "tsikhe"
+        BuildingKind::AncientWalls
+            | BuildingKind::MedievalWalls
+            | BuildingKind::RenaissanceWalls
+            | BuildingKind::Tsikhe
     ) && has_suzerain_ability(game, actor, SuzerainAbility::Valletta)
     {
         50
@@ -3221,7 +3223,7 @@ pub fn levied_strength_bonus(game: &Game, unit: UnitId) -> i32 {
         .filter_map(|&id| game.cities.get(id))
         .flat_map(|c| &c.districts)
         .filter_map(|&id| game.districts.get(id))
-        .any(|d| d.building_operational("foreign_ministry"))
+        .any(|d| d.building_operational(BuildingKind::ForeignMinistry))
     {
         bonus += 4;
     }

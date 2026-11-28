@@ -768,7 +768,7 @@ fn colonial_district_production_uses_original_capital_current_owner_and_known_co
             &r,
             &g,
             c[1],
-            &Production::Building("monument".into())
+            &Production::Building(c6_sim::model::BuildingKind::Monument)
         ),
         0
     );
@@ -809,7 +809,7 @@ fn founding_colony_commands_grant_builder_and_stack_ancestral_hall() {
                 city: c[0],
                 kind: DistrictKind::GovernmentPlaza,
                 plot: plaza_plot,
-                buildings: ["ancestral_hall".into()].into(),
+                buildings: [c6_sim::model::BuildingKind::AncestralHall].into(),
                 ..Default::default()
             });
             g.cities.get_mut(c[0]).unwrap().districts.push(d);
@@ -1437,7 +1437,7 @@ fn own_founded_reconversion_and_recapture_do_not_replay_first_conversion_score()
                 .get_mut(&A)
                 .unwrap()
                 .milestones
-                .insert(marker.clone());
+                .insert_other(marker.clone());
         }
         let target = g.cities.get(c[2]).unwrap().plot;
         let from = g.board.neighbors(target)[0];

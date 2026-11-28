@@ -10,7 +10,7 @@ use crate::ordinary_content::{
 };
 use std::{borrow::Cow, cell::OnceCell};
 
-pub fn themed(game: &Game, city: CityId, building: &str) -> bool {
+pub fn themed(game: &Game, city: CityId, building: SlotOwner) -> bool {
     if !work_building_present(game, city, building) {
         return false;
     }
@@ -22,21 +22,21 @@ pub fn themed(game: &Game, city: CityId, building: &str) -> bool {
         .enumerate()
         .filter(|(i, _)| !game.systems.culture.destroyed_works.contains(&(*i as u32)))
         .map(|(_, w)| w)
-        .filter(|w| w.location.city() == Some(city) && w.location.building() == Some(building))
+        .filter(|w| w.location.city() == Some(city) && w.location.slot_owner() == Some(building))
         .collect();
     collection_themed(game, city, building, &works, || {
         slot_capacity(&slots(game, city), building)
     })
 }
 
-fn slot_capacity(slots: &[Slot], building: &str) -> usize {
-    slots.iter().filter(|s| s.building == building).count()
+fn slot_capacity(slots: &[Slot], building: SlotOwner) -> usize {
+    slots.iter().filter(|s| s.owner == building).count()
 }
 
 fn collection_themed(
     game: &Game,
     city: CityId,
-    building: &str,
+    building: SlotOwner,
     works: &[&Work],
     capacity: impl FnOnce() -> usize,
 ) -> bool {
@@ -51,22 +51,21 @@ fn collection_themed(
             .is_some_and(|p| p.leader == "kristina")
         && ((matches!(
             building,
-            "art_museum"
-                | "archaeological_museum"
-                | "queens_bibliotheque"
-                | "national_history_museum"
+            SlotOwner::Building(BuildingKind::ArtMuseum)
+                | SlotOwner::Building(BuildingKind::ArchaeologicalMuseum)
+                | SlotOwner::Building(BuildingKind::QueensBibliotheque)
+                | SlotOwner::Building(BuildingKind::NationalHistoryMuseum)
         ) && works.len() >= 3)
-            || WonderKind::from_key(building)
-                .is_some_and(|kind| game.world.wonders.get(&kind) == Some(&city)))
+            || matches!(building, SlotOwner::Wonder(kind) if game.world.wonders.get(&kind) == Some(&city)))
         && works.len() == capacity()
 }
 
-fn naturally_themed(building: &str, works: &[&Work]) -> bool {
+fn naturally_themed(building: SlotOwner, works: &[&Work]) -> bool {
     let [first, second, third] = works else {
         return false;
     };
     match building {
-        "art_museum" => {
+        SlotOwner::Building(BuildingKind::ArtMuseum) => {
             matches!(first.kind, WorkKind::Art(k) if k != ArtKind::Unclassified)
                 && second.kind == first.kind
                 && third.kind == first.kind
@@ -74,7 +73,7 @@ fn naturally_themed(building: &str, works: &[&Work]) -> bool {
                 && first.creator != third.creator
                 && second.creator != third.creator
         }
-        "archaeological_museum" => {
+        SlotOwner::Building(BuildingKind::ArchaeologicalMuseum) => {
             works
                 .iter()
                 .all(|w| w.kind == WorkKind::Artifact && w.era == first.era)
@@ -134,7 +133,7 @@ fn work_yield_facts(
         let Some(slot) = work.location.slot().filter(|s| includes_city(s.city)) else {
             continue;
         };
-        let key = slot.building.as_str();
+        let key = slot.owner;
         let collection = collections
             .entry((slot.city, key))
             .or_insert_with(|| WorkCollection {
@@ -146,7 +145,7 @@ fn work_yield_facts(
         }
         // The same-artist reduction uses earlier physical slots, including
         // destroyed records. Theming and yields use only live works.
-        if key == "art_museum" {
+        if key == SlotOwner::Building(BuildingKind::ArtMuseum) {
             let first = collection
                 .first_creator_slot
                 .entry(work.creator.as_str())
@@ -171,7 +170,7 @@ fn work_yield_facts(
 
     // Keep the original Work ID order for per-work yield and Tourism arithmetic.
     live.into_iter().map(move |(id, work, slot)| {
-        let collection = &collections[&(slot.city, slot.building.as_str())];
+        let collection = &collections[&(slot.city, slot.owner)];
         let yields = if matches!(work.kind, WorkKind::Art(_))
             && collection
                 .first_creator_slot
@@ -548,9 +547,9 @@ fn tourism_sources_in(
             .filter(|&&c| included(c) && owned(game, actor, c))
         {
             for (wall, n) in [
-                ("ancient_walls", 100),
-                ("medieval_walls", 200),
-                ("renaissance_walls", 300),
+                (BuildingKind::AncientWalls, 100),
+                (BuildingKind::MedievalWalls, 200),
+                (BuildingKind::RenaissanceWalls, 300),
             ] {
                 if building_operational(game, c, wall) {
                     out.add_secular(c, n);
@@ -890,7 +889,7 @@ fn stock_city_tourism(
         .map(|city| NominalCityTourism {
             secular: secular.remove(&city).unwrap_or_default() / 100,
             religious: output.religious_by_city.remove(&city).unwrap_or_default() / 100,
-            film_studio: building_operational(game, city, "film_studio"),
+            film_studio: building_operational(game, city, BuildingKind::FilmStudio),
         })
         .collect()
 }
@@ -1676,19 +1675,16 @@ pub(crate) fn create_martyr_relic(game: &mut Game, owner: PlayerId, death_plot: 
         .filter_map(|(index, slot)| {
             let plot = work_slot_plot(game, &slot)?;
             let distance = game.board.distance(death_plot, plot)?;
-            let building_order = match slot.wonder_kind() {
-                Some(WonderKind::MontStMichel) => 3,
-                Some(WonderKind::Apadana) => 5,
-                Some(WonderKind::StBasilsCathedral) => 6,
-                Some(_) => return None,
-                None => match slot.building.as_str() {
-                    "palace" => 0,
-                    "temple" => 1,
-                    "stave_church" => 2,
-                    "national_history_museum" => 4,
-                    "prasat" => 7,
-                    _ => return None,
-                },
+            let building_order = match slot.owner {
+                SlotOwner::Building(BuildingKind::Palace) => 0,
+                SlotOwner::Building(BuildingKind::Temple) => 1,
+                SlotOwner::Building(BuildingKind::StaveChurch) => 2,
+                SlotOwner::Wonder(WonderKind::MontStMichel) => 3,
+                SlotOwner::Building(BuildingKind::NationalHistoryMuseum) => 4,
+                SlotOwner::Wonder(WonderKind::Apadana) => 5,
+                SlotOwner::Wonder(WonderKind::StBasilsCathedral) => 6,
+                SlotOwner::Building(BuildingKind::Prasat) => 7,
+                _ => return None,
             };
             Some(((distance, building_order, index, slot.index), slot))
         })
@@ -1909,7 +1905,7 @@ pub(crate) fn on_district_removed(game: &mut Game, district: &crate::model::Dist
 pub(crate) fn on_wonder_removed(game: &mut Game, city: CityId, wonder: WonderKind) {
     for (index, work) in game.systems.culture.works.iter().enumerate() {
         if work.location.city() == Some(city)
-            && work.location.slot().and_then(Slot::wonder_kind) == Some(wonder)
+            && work.location.slot_owner() == Some(SlotOwner::Wonder(wonder))
         {
             game.systems.culture.destroyed_works.insert(index as u32);
         }

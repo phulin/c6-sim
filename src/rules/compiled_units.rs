@@ -184,7 +184,7 @@ impl<'r> CompiledUnits<'r> {
             });
         }
         let mut undefined_replacements = BTreeMap::<&str, Vec<_>>::new();
-        for (key, unique) in &rules.unique_content {
+        for (key, unique) in &rules.unique_content.items {
             if unique.kind != ContentKind::Unit {
                 continue;
             }

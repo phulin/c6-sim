@@ -25,6 +25,7 @@ pub(crate) mod compiled_wonders;
 mod rule_catalog;
 mod rule_keys;
 pub(crate) mod stock_kinds;
+pub use compiled_buildings::BuildingKind;
 pub use compiled_civilizations::{
     CivilizationCatalog, CivilizationKind, LeaderCatalog, LeaderKind,
 };
@@ -41,7 +42,6 @@ pub(crate) struct DecisionRules<'r> {
     projects: compiled_projects::CompiledProjects<'r>,
     districts: compiled_districts::CompiledDistricts<'r>,
     wonders: compiled_wonders::CompiledWonders<'r>,
-    building_names: std::sync::Arc<compiled_buildings::BuildingNames>,
     infrastructure: crate::civilization::infrastructure::CompiledInfrastructure,
     policies: compiled_policies::CompiledPolicies<'r>,
     construction: compiled_construction::CompiledConstruction<'r>,
@@ -53,7 +53,6 @@ impl<'r> DecisionRules<'r> {
         unit_names: std::sync::Arc<compiled_units::UnitTypeNames>,
         research_domains: Domains,
         resource_names: std::sync::Arc<ResourceTypeNames>,
-        building_names: std::sync::Arc<compiled_buildings::BuildingNames>,
         project_names: std::sync::Arc<compiled_projects::ProjectNames>,
         systems: &crate::systems::SystemsState,
     ) -> Self {
@@ -63,15 +62,8 @@ impl<'r> DecisionRules<'r> {
             resource_names,
         );
         let districts = compiled_districts::CompiledDistricts::new(rules, &construction);
-        let building_names = if building_names.matches(rules) {
-            building_names
-        } else {
-            compiled_buildings::BuildingNames::new(rules)
-        };
-        let infrastructure = crate::civilization::infrastructure::CompiledInfrastructure::new(
-            rules,
-            std::sync::Arc::clone(&building_names),
-        );
+        let infrastructure =
+            crate::civilization::infrastructure::CompiledInfrastructure::new(rules);
         Self {
             units: compiled_units::CompiledUnits::with_names(rules, unit_names, &construction),
             projects: compiled_projects::CompiledProjects::with_names(
@@ -87,7 +79,6 @@ impl<'r> DecisionRules<'r> {
             wonders: compiled_wonders::CompiledWonders::new(rules, &construction),
             policies: compiled_policies::CompiledPolicies::new(&rules.policies, &construction),
             construction,
-            building_names,
             infrastructure,
         }
     }
@@ -104,7 +95,7 @@ pub struct Ruleset {
     pub river_names: Option<Vec<crate::geography::river_names::RiverNameDefinition>>,
     pub civilizations: CivilizationCatalog,
     pub leaders: LeaderCatalog,
-    pub unique_content: BTreeMap<Key, crate::civilization::UniqueContent>,
+    pub unique_content: crate::civilization::UniqueContentCatalog,
     #[serde(default)]
     pub unique_districts: stock_kinds::KindMap<DistrictKind, crate::civilization::UniqueDistrict>,
     pub name: String,
@@ -114,7 +105,7 @@ pub struct Ruleset {
     #[serde(default)]
     pub research_completion_rewards: ResearchCompletionRewards,
     pub districts: stock_kinds::KindMap<DistrictKind, DistrictDef>,
-    pub buildings: BTreeMap<Key, BuildingDef>,
+    pub buildings: stock_kinds::KindMap<BuildingKind, BuildingDef>,
     pub improvements: BTreeMap<Key, ImprovementDef>,
     pub resources: BTreeMap<Key, ResourceDef>,
     pub governments: BTreeMap<Key, GovernmentDef>,
@@ -396,7 +387,7 @@ pub struct UnitDef {
     pub obsolete_civic: Option<Key>,
     /// Operating building required in the recruiting city for training and purchase.
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub required_local_building: Option<Key>,
+    pub required_local_building: Option<BuildingKind>,
     pub requirements: Requirements,
 }
 
@@ -617,11 +608,11 @@ pub struct BuildingDef {
     /// Omission uses the stock value for the building family.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub outer_defense_strength: Option<i32>,
-    pub prerequisite_building: Option<Key>,
+    pub prerequisite_building: Option<BuildingKind>,
     #[serde(default)]
-    pub prerequisite_building_any: Vec<Key>,
+    pub prerequisite_building_any: Vec<BuildingKind>,
     #[serde(default)]
-    pub mutually_exclusive_buildings: Vec<Key>,
+    pub mutually_exclusive_buildings: Vec<BuildingKind>,
     pub requirements: Requirements,
     pub modifiers: Vec<Modifier>,
 }

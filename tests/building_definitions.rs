@@ -1,3 +1,4 @@
+use c6_sim::model::BuildingKind;
 use c6_sim::model::DistrictKind;
 use c6_sim::{
     Simulator, culture,
@@ -59,7 +60,7 @@ fn custom_building_plot_rules_follow_assignment_when_composing_worked_yields_and
         .get_mut("farm")
         .unwrap()
         .flight_tourism_source = Some(FlightTourismSource::Culture);
-    let mut custom = rules.buildings["monument"].clone();
+    let mut custom = rules.buildings[BuildingKind::Monument].clone();
     custom.modifier_rules = [
         (RecipientKind::PlotInCityContext, 137),
         (RecipientKind::Plot, 200),
@@ -70,14 +71,12 @@ fn custom_building_plot_rules_follow_assignment_when_composing_worked_yields_and
         operations: vec![Operation::Add(Value::Culture(culture))],
     })
     .into();
-    rules
-        .buildings
-        .insert("custom_plot_building".into(), custom);
+    rules.buildings.insert(BuildingKind::Granary, custom);
     game.districts
         .get_mut(district)
         .unwrap()
         .buildings
-        .install("custom_plot_building".into());
+        .install(BuildingKind::Granary);
     let plot = PlotId(9);
     let tile = game.board.get_mut(plot).unwrap();
     tile.owner = Some(actor);
@@ -108,18 +107,20 @@ fn custom_building_plot_rules_follow_assignment_when_composing_worked_yields_and
         .get_mut(district)
         .unwrap()
         .buildings
-        .set_pillaged("custom_plot_building", true);
+        .set_pillaged(BuildingKind::Granary, true);
     assert_eq!(
         culture::tourism_sources_in_city(&rules, &game, actor, city).secular,
         baseline
     );
 
     // Stock plot bonuses share the worked-plot rules used by the custom definitions above.
-    game.districts
-        .get_mut(district)
-        .unwrap()
-        .buildings
-        .extend(["lighthouse", "shipyard", "seaport", "zoo", "water_mill"].map(String::from));
+    game.districts.get_mut(district).unwrap().buildings.extend([
+        BuildingKind::Lighthouse,
+        BuildingKind::Shipyard,
+        BuildingKind::Seaport,
+        BuildingKind::Zoo,
+        BuildingKind::WaterMill,
+    ]);
     let coast = PlotId(1);
     let coast_bonus = Yields {
         food: 100,
@@ -157,7 +158,7 @@ fn custom_building_plot_rules_follow_assignment_when_composing_worked_yields_and
         .get_mut(district)
         .unwrap()
         .buildings
-        .set_pillaged("lighthouse", true);
+        .set_pillaged(BuildingKind::Lighthouse, true);
     assert_eq!(
         ordinary::ordinary_building_plot_yields(&rules, &game, city, coast),
         Yields {
@@ -258,7 +259,7 @@ fn powered_building_yield_modifiers_require_local_additive_yields() {
     let valid = |rules: &mut Ruleset, rule| {
         rules
             .buildings
-            .get_mut("research_lab")
+            .get_mut(BuildingKind::ResearchLab)
             .unwrap()
             .modifier_rules = vec![rule];
         Simulator::new(Arc::new(rules.clone()), game.clone()).is_ok()
@@ -291,9 +292,9 @@ fn regional_building_policy_requires_a_known_building_and_a_regional_amenity_rul
     let mut rules = Ruleset::stock();
     let game = new_game(&rules, GameConfig::default()).unwrap();
     for (building, rule) in [
-        ("unknown", regional_rule(6, 1)),
+        (BuildingKind::Palace, regional_rule(6, 1)),
         (
-            "stadium",
+            BuildingKind::Stadium,
             Rule {
                 conditions: vec![RecipientCondition::SameCity],
                 ..regional_rule(6, 1)
@@ -319,20 +320,20 @@ fn regional_building_policy_requires_a_known_building_and_a_regional_amenity_rul
 #[test]
 fn custom_regional_amenities_use_installed_values_and_damage() {
     let (mut rules, mut game, source, district) = fixture();
-    let mut custom = rules.buildings["zoo"].clone();
+    let mut custom = rules.buildings[BuildingKind::Zoo].clone();
     custom.modifier_rules.clear();
     custom.effects = vec![RegionalAmenities {
         radius: 2,
         amount: 7,
     }];
-    rules.buildings.insert("custom_exhibit".into(), custom);
+    rules.buildings.insert(BuildingKind::Granary, custom);
     let admission_game = new_game(&rules, GameConfig::default()).unwrap();
     assert!(Simulator::new(Arc::new(rules.clone()), admission_game).is_ok());
     game.districts
         .get_mut(district)
         .unwrap()
         .buildings
-        .install("custom_exhibit".into());
+        .install(BuildingKind::Granary);
     let target = game.cities.insert(City {
         owner: game.cities.get(source).unwrap().owner,
         plot: PlotId(2),
@@ -344,7 +345,7 @@ fn custom_regional_amenities_use_installed_values_and_damage() {
     );
     rules
         .buildings
-        .get_mut("custom_exhibit")
+        .get_mut(BuildingKind::Granary)
         .unwrap()
         .effects
         .clear();
@@ -354,7 +355,7 @@ fn custom_regional_amenities_use_installed_values_and_damage() {
     );
     rules
         .buildings
-        .get_mut("custom_exhibit")
+        .get_mut(BuildingKind::Granary)
         .unwrap()
         .effects
         .push(RegionalAmenities {

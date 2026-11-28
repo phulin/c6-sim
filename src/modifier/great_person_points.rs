@@ -1,9 +1,9 @@
 use super::Operation;
 use crate::{
-    civilization::{ContentKind, is_kind},
+    civilization::is_building,
     culture::Class,
     ids::PlayerId,
-    model::{District, Game, Key},
+    model::{BuildingKind, District, Game},
     ordinary_content::{PolicyEffect, active_policy_effects},
     rules::Ruleset,
 };
@@ -14,7 +14,7 @@ use std::collections::BTreeMap;
 pub enum GreatPersonPointRecipient {
     Player,
     /// Pays the owner once for each operating building in this replacement family.
-    PlayerPerOperatingBuildingFamily(Key),
+    PlayerPerOperatingBuildingFamily(BuildingKind),
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -32,15 +32,15 @@ impl GreatPersonPointModifier {
                 .is_none_or(|key| rules.buildings.contains_key(key))
     }
 
-    fn building_family(&self) -> Option<&str> {
+    fn building_family(&self) -> Option<BuildingKind> {
         match &self.recipient {
             GreatPersonPointRecipient::Player => None,
-            GreatPersonPointRecipient::PlayerPerOperatingBuildingFamily(key) => Some(key),
+            GreatPersonPointRecipient::PlayerPerOperatingBuildingFamily(key) => Some(*key),
         }
     }
 }
 
-fn operating_building_counts(game: &Game, actor: PlayerId) -> BTreeMap<&str, usize> {
+fn operating_building_counts(game: &Game, actor: PlayerId) -> BTreeMap<BuildingKind, usize> {
     let mut counts = BTreeMap::new();
     for building in game
         .players
@@ -52,7 +52,7 @@ fn operating_building_counts(game: &Game, actor: PlayerId) -> BTreeMap<&str, usi
         .filter_map(|district| game.districts.get(*district))
         .flat_map(District::operating_buildings)
     {
-        *counts.entry(building.as_str()).or_default() += 1;
+        *counts.entry(building).or_default() += 1;
     }
     counts
 }
@@ -78,7 +78,7 @@ pub(crate) fn apply_great_person_point_policies(
                 class,
                 flat,
                 building,
-            } => (*class, *flat, building.as_deref()),
+            } => (*class, *flat, *building),
             PolicyEffect::GreatPeoplePercent(amount) => {
                 *percent += amount;
                 continue;
@@ -89,9 +89,7 @@ pub(crate) fn apply_great_person_point_policies(
             building_counts
                 .get_or_insert_with(|| operating_building_counts(game, actor))
                 .iter()
-                .filter_map(|(&actual, &count)| {
-                    is_kind(rules, ContentKind::Building, actual, key).then_some(count)
-                })
+                .filter_map(|(&actual, &count)| is_building(rules, actual, key).then_some(count))
                 .sum()
         });
         *points.entry(class).or_default() += amount * count as i32;
@@ -108,14 +106,14 @@ mod tests {
         let mut rules = Ruleset::default();
         rules
             .buildings
-            .insert("university".into(), Default::default());
+            .insert(BuildingKind::University, Default::default());
         let points = Value::GreatPersonPoints {
             class: Class::Scientist,
             amount: 200,
         };
         let mut modifier = GreatPersonPointModifier {
             recipient: GreatPersonPointRecipient::PlayerPerOperatingBuildingFamily(
-                "university".into(),
+                BuildingKind::University,
             ),
             operation: Operation::Add(points),
         };

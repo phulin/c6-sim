@@ -1,3 +1,4 @@
+use c6_sim::model::BuildingKind;
 use c6_sim::model::DistrictKind;
 #[path = "support/policy_configuration.rs"]
 mod configuration_fixture;
@@ -119,13 +120,17 @@ fn install(g: &mut Game, city: CityId) -> DistrictId {
         .get_mut(d)
         .unwrap()
         .buildings
-        .install("sukiennice".into());
+        .install(BuildingKind::Sukiennice);
     g.cities.get_mut(city).unwrap().districts.push(d);
     d
 }
 fn without_effects(r: &Ruleset) -> Ruleset {
     let mut r = r.clone();
-    r.buildings.get_mut("sukiennice").unwrap().effects.clear();
+    r.buildings
+        .get_mut(BuildingKind::Sukiennice)
+        .unwrap()
+        .effects
+        .clear();
     r
 }
 fn delta(r: &Ruleset, g: &Game, id: TradeRouteId) -> Yields {
@@ -180,7 +185,7 @@ fn domestic_and_international_origins_use_installed_data_and_hundredths() {
         let mut customized = r.clone();
         customized
             .buildings
-            .get_mut("sukiennice")
+            .get_mut(BuildingKind::Sukiennice)
             .unwrap()
             .effects
             .clear();
@@ -211,13 +216,17 @@ fn pillaged_building_district_and_unfinished_district_suspend_live_bonus() {
     for mode in 0..3 {
         let district = g.districts.get_mut(d).unwrap();
         match mode {
-            0 => district.buildings.set_pillaged("sukiennice", true),
+            0 => district
+                .buildings
+                .set_pillaged(BuildingKind::Sukiennice, true),
             1 => district.pillaged = true,
             _ => district.construction = c6_sim::production::ConstructionStatus::Placed,
         }
         assert_eq!(delta(&r, &g, id), Yields::ZERO);
         let district = g.districts.get_mut(d).unwrap();
-        district.buildings.set_pillaged("sukiennice", false);
+        district
+            .buildings
+            .set_pillaged(BuildingKind::Sukiennice, false);
         district.pillaged = false;
         district.construction = c6_sim::production::ConstructionStatus::Complete;
         assert_eq!(delta(&r, &g, id).gold, 400);
@@ -320,10 +329,10 @@ fn inherited_market_yields_points_slot_and_capacity_stay_shared() {
     let d = install(&mut g, a);
     let mut market = g.clone();
     let district = market.districts.get_mut(d).unwrap();
-    district.buildings.remove("sukiennice");
-    district.buildings.install("market".into());
-    assert_eq!(r.buildings["sukiennice"].yields.gold, 300);
-    assert_eq!(r.buildings["market"].yields.gold, 200);
+    district.buildings.remove(BuildingKind::Sukiennice);
+    district.buildings.install(BuildingKind::Market);
+    assert_eq!(r.buildings[BuildingKind::Sukiennice].yields.gold, 300);
+    assert_eq!(r.buildings[BuildingKind::Market].yields.gold, 200);
     assert_eq!(
         c6_sim::query::city_yields(&r, &g, a) - c6_sim::query::city_yields(&r, &market, a),
         Yields {
@@ -361,13 +370,13 @@ fn inherited_market_yields_points_slot_and_capacity_stay_shared() {
         .get_mut(d)
         .unwrap()
         .buildings
-        .set_pillaged("sukiennice", true);
+        .set_pillaged(BuildingKind::Sukiennice, true);
     market
         .districts
         .get_mut(d)
         .unwrap()
         .buildings
-        .set_pillaged("market", true);
+        .set_pillaged(BuildingKind::Market, true);
     assert_eq!(
         c6_sim::query::city_yields(&r, &g, a),
         c6_sim::query::city_yields(&r, &market, a)

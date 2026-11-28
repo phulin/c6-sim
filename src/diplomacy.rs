@@ -80,7 +80,7 @@ pub struct State {
     #[serde(skip_serializing_if = "BTreeMap::is_empty")]
     envoy_history: BTreeMap<PlayerId, BTreeSet<PlayerId>>,
     /// Older saves recorded Nihang strength milestones separately.
-    pub nihang_training: BTreeMap<PlayerId, std::collections::BTreeSet<String>>,
+    pub nihang_training: BTreeMap<PlayerId, std::collections::BTreeSet<crate::model::BuildingKind>>,
     pub nalanda_technology_granted: std::collections::BTreeSet<PlayerId>,
     pub levies: Vec<ArmyLevy>,
     pub first_meet_envoys: BTreeMap<PlayerId, PlayerId>,

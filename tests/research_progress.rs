@@ -535,7 +535,7 @@ fn future_tech_requires_a_new_choice_and_stacks_project_production() {
         124
     );
     sim.game.cities.get_mut(city).unwrap().production =
-        Some(Production::Building("monument".into()));
+        Some(Production::Building(c6_sim::model::BuildingKind::Monument));
     assert_eq!(
         query::production_yield(&sim.rules, &sim.game, city, 100),
         100

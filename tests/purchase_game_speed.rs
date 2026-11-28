@@ -1,4 +1,5 @@
 //! Focused approximate currency-price regressions; no native-parity claim.
+use c6_sim::model::BuildingKind;
 use c6_sim::model::DistrictKind;
 use c6_sim::{
     civilization::CivilizationSelection,
@@ -21,8 +22,12 @@ fn fixture_with_city_states(city_states: u32) -> (Simulator, PlayerId, CityId) {
     let mut rules = Ruleset::stock();
     rules.units.get_mut("scout").unwrap().gold_cost = 6_001;
     rules.units.get_mut("scout").unwrap().faith_cost = 3_001;
-    rules.buildings.get_mut("market").unwrap().gold_cost = 12_001;
-    rules.buildings.get_mut("market").unwrap().cost = 5_001;
+    rules
+        .buildings
+        .get_mut(BuildingKind::Market)
+        .unwrap()
+        .gold_cost = 12_001;
+    rules.buildings.get_mut(BuildingKind::Market).unwrap().cost = 5_001;
     let game = new_game_with_roster(
         &rules,
         GameConfig {
@@ -94,7 +99,7 @@ fn discovery_and_checked_execution_use_the_scaled_quote_for_both_currencies() {
         for faith in [false, true] {
             for item in [
                 Production::Unit("scout".into()),
-                Production::Building("market".into()),
+                Production::Building(BuildingKind::Market),
             ] {
                 let (mut sim, actor, city) = fixture();
                 let home = sim.game.cities.get(city).unwrap();
@@ -249,13 +254,13 @@ fn faith_building_permission_ignores_unrelated_custom_policy_amounts() {
     let player = sim.game.players.get_mut(actor).unwrap();
     player.civics.insert("code_of_laws".into());
     player.policies.insert("god_king".into());
-    let arena = Production::Building("arena".into());
+    let arena = Production::Building(BuildingKind::Arena);
     assert!(query::faith_purchase_allowed(
         &sim.rules, &sim.game, actor, &arena
     ));
     assert_eq!(
         quoted(&sim, actor, city, &arena, true),
-        Some(sim.rules.buildings["arena"].cost * 2 * 80 / 100)
+        Some(sim.rules.buildings[BuildingKind::Arena].cost * 2 * 80 / 100)
     );
 }
 
@@ -264,17 +269,17 @@ fn faith_building_permission_ignores_unrelated_custom_policy_amounts() {
 fn building_candidates_match_stock_and_authored_prices_in_both_catalog_modes() {
     use c6_sim::player_view::{ConstructionCategory, PlayerView};
 
-    for key in ["market", "custom_quote_market"] {
+    for key in [BuildingKind::Market, BuildingKind::Granary] {
         let (mut sim, actor, city) = fixture();
         let rules = Arc::make_mut(&mut sim.rules);
-        if key == "market" {
+        if key == BuildingKind::Market {
             rules
                 .buildings
                 .insert(key.into(), Ruleset::stock().buildings[key].clone());
         } else {
             rules
                 .buildings
-                .insert(key.into(), rules.buildings["market"].clone());
+                .insert(key.into(), rules.buildings[BuildingKind::Market].clone());
         }
         let item = Production::Building(key.into());
         let gold = quoted(&sim, actor, city, &item, false).unwrap();

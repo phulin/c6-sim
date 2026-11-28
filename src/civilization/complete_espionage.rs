@@ -53,6 +53,8 @@ pub fn supplemental_influence(r: &Ruleset, g: &Game, actor: PlayerId) -> u32 {
     }
     g.cities
         .iter()
-        .filter(|(_, c)| c.owner == actor && city_building(g, c, "stave_church"))
+        .filter(|(_, c)| {
+            c.owner == actor && city_building(g, c, crate::model::BuildingKind::StaveChurch)
+        })
         .count() as u32
 }

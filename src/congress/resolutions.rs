@@ -1,5 +1,6 @@
 //! Typed ordinary proposal/target construction; only world-rule agenda selection uses RNG.
 use super::*;
+use crate::model::BuildingKind;
 use crate::model::DistrictKind;
 
 use crate::{
@@ -28,7 +29,11 @@ const LEGACY_MILITARY_CLASSES: [&str; 7] = [
     "air_bomber",
 ];
 const MERCENARY_CURRENCIES: [&str; 3] = ["production", "gold", "faith"];
-const POWER_PLANTS: [&str; 3] = ["nuclear_power_plant", "coal_power_plant", "oil_power_plant"];
+const POWER_PLANTS: [BuildingKind; 3] = [
+    BuildingKind::NuclearPowerPlant,
+    BuildingKind::CoalPowerPlant,
+    BuildingKind::OilPowerPlant,
+];
 const DISTRICTS: [DistrictKind; 14] = [
     DistrictKind::CityCenter,
     DistrictKind::HolySite,
@@ -237,7 +242,7 @@ pub fn targets(rules: &Ruleset, game: &Game, resolution: Resolution) -> Vec<Targ
         Resolution::GlobalEnergyTreaty => POWER_PLANTS
             .into_iter()
             .filter(|key| rules.buildings.contains_key(*key))
-            .map(|key| Target::Building(key.into()))
+            .map(Target::Building)
             .collect(),
         Resolution::DeforestationTreaty => [
             ClearableFeature::Rainforest,
@@ -374,7 +379,7 @@ pub(super) fn stored_target_valid(
         | (Resolution::DeforestationTreaty, Target::Feature(_)) => true,
         (Resolution::WorldIdeology, Target::Government(key)) => rules.governments.contains_key(key),
         (Resolution::GlobalEnergyTreaty, Target::Building(key)) => {
-            rules.buildings.contains_key(key) && POWER_PLANTS.contains(&key.as_str())
+            rules.buildings.contains_key(*key) && POWER_PLANTS.contains(key)
         }
         (Resolution::EspionagePact, Target::Mission(mission)) => crate::espionage::MISSIONS
             .iter()
@@ -710,7 +715,7 @@ mod tests {
             ),
             (
                 Resolution::GlobalEnergyTreaty,
-                Target::Building,
+                (|key: String| Target::Building(key.parse().unwrap())) as fn(String) -> Target,
                 "nuclear_power_plant coal_power_plant oil_power_plant",
             ),
             (

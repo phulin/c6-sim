@@ -1,4 +1,5 @@
 //! Synthetic public-rules scenarios: these establish simulator behavior, not native parity.
+use c6_sim::model::BuildingKind;
 use c6_sim::model::DistrictKind;
 
 use c6_sim::{
@@ -302,7 +303,7 @@ fn age_of_steam_counts_completed_industrial_buildings_and_only_their_city() {
         .get_mut(d)
         .unwrap()
         .buildings
-        .install("workshop".into());
+        .install(BuildingKind::Workshop);
     assert_eq!(
         traits::city_yield_percent_by_type(&rules, &g, c).production,
         10
@@ -312,7 +313,7 @@ fn age_of_steam_counts_completed_industrial_buildings_and_only_their_city() {
             &rules,
             &g,
             c,
-            &Production::Building("factory".into())
+            &Production::Building(BuildingKind::Factory)
         ),
         20
     );

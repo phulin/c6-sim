@@ -1,5 +1,6 @@
 use super::*;
 use crate::civilization::traits::{Trait, has as has_trait};
+use crate::model::BuildingKind;
 
 mod placement;
 
@@ -35,10 +36,10 @@ impl PurchaseKind {
         }
     }
 
-    fn required_building(self) -> &'static str {
+    fn required_building(self) -> BuildingKind {
         match self {
-            Self::Missionary => "shrine",
-            _ => "temple",
+            Self::Missionary => BuildingKind::Shrine,
+            _ => BuildingKind::Temple,
         }
     }
 }
@@ -143,14 +144,7 @@ pub(super) fn stock_required_building(
         .iter()
         .filter_map(|id| game.districts.get(*id))
         .flat_map(District::intact_buildings)
-        .any(|building| {
-            crate::civilization::is_kind(
-                rules,
-                crate::civilization::ContentKind::Building,
-                building,
-                required,
-            )
-        })
+        .any(|building| crate::civilization::is_building(rules, building, required))
 }
 
 fn stock_warrior_monks_available(rules: &Ruleset, game: &Game, city: &City) -> bool {

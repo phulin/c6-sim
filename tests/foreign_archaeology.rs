@@ -1,4 +1,5 @@
 //! Public-rule approximation: typed revelation and ordinary water archaeology.
+use c6_sim::model::BuildingKind;
 use c6_sim::model::{DistrictKind, WonderKind};
 #[path = "support/policy_configuration.rs"]
 mod configuration_fixture;
@@ -42,7 +43,11 @@ fn fixture() -> (Simulator, CityId, UnitId, PlayerId) {
         city,
         plot: district_plot,
         kind: DistrictKind::TheaterSquare,
-        buildings: ["amphitheater".into(), "archaeological_museum".into()].into(),
+        buildings: [
+            BuildingKind::Amphitheater,
+            BuildingKind::ArchaeologicalMuseum,
+        ]
+        .into(),
         ..Default::default()
     });
     sim.game
@@ -351,7 +356,7 @@ fn real_foreign_digs_acceptance_rewards_and_retirement_are_once_only() {
     assert_eq!(artifact.origin, PlayerId(1));
     let to = Slot {
         city,
-        building: "archaeological_museum".into(),
+        owner: BuildingKind::ArchaeologicalMuseum.into(),
         index: 0,
     };
     assert_eq!(artifact.location.slot(), Some(&to));
@@ -760,7 +765,7 @@ fn excavation_prerequisite_failures_preserve_full_game_and_rng() {
                         origin: actor,
                         location: Slot {
                             city,
-                            building: "archaeological_museum".into(),
+                            owner: BuildingKind::ArchaeologicalMuseum.into(),
                             index,
                         }
                         .into(),

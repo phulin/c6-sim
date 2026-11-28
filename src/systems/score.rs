@@ -173,7 +173,7 @@ impl ScoreBreakdown {
             self.buildings += district
                 .buildings
                 .installed()
-                .filter(|building| building.as_str() != "palace")
+                .filter(|building| *building != crate::model::BuildingKind::Palace)
                 .count() as u64;
         }
     }

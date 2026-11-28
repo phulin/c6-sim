@@ -736,7 +736,7 @@ impl<'a> Orders<'a> {
             district.kind,
             district.construction,
             district.pillaged,
-            buildings.unpillaged().map(String::as_str),
+            buildings.unpillaged(),
             target,
         )
     }
@@ -750,7 +750,7 @@ impl<'a> Orders<'a> {
             .into_iter()
             .flat_map(move |(district, buildings)| {
                 std::iter::once(PillageTarget::District)
-                    .chain(buildings.unpillaged().cloned().map(PillageTarget::Building))
+                    .chain(buildings.unpillaged().map(PillageTarget::Building))
                     .filter(move |target| self.district_target(district, buildings, target))
             })
     }

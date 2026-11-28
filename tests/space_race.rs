@@ -1,3 +1,4 @@
+use c6_sim::model::BuildingKind;
 use c6_sim::model::DistrictKind;
 #[path = "support/policy_configuration.rs"]
 mod configuration_fixture;
@@ -253,7 +254,7 @@ fn install_district(
     sim: &mut Simulator,
     city: CityId,
     kind: DistrictKind,
-    buildings: &[&str],
+    buildings: &[BuildingKind],
 ) -> DistrictId {
     let c = sim.game.cities.get(city).unwrap();
     let plot = c
@@ -266,7 +267,7 @@ fn install_district(
         city,
         plot,
         kind: kind,
-        buildings: buildings.iter().map(|&key| key.into()).collect(),
+        buildings: buildings.iter().copied().collect(),
         ..Default::default()
     });
     sim.game
@@ -1004,7 +1005,7 @@ fn standard_lagrange_expedition_replays_native_trajectory_after_snapshot() {
         &mut sim,
         city,
         DistrictKind::IndustrialZone,
-        &["workshop", "factory"],
+        &[BuildingKind::Workshop, BuildingKind::Factory],
     );
     launch_to_mars(&mut sim, actor, city);
     sim.execute(
@@ -1148,7 +1149,7 @@ fn standard_lagrange_expedition_replays_native_trajectory_after_snapshot() {
             actor,
             Command::SetProduction {
                 city,
-                production: Production::Building("monument".into()),
+                production: Production::Building(BuildingKind::Monument),
             },
         )
         .unwrap();
@@ -1245,7 +1246,11 @@ fn city_transfer_between_activations_stalls_only_the_former_owners_expedition() 
         &mut sim,
         capital,
         DistrictKind::IndustrialZone,
-        &["workshop", "factory", "coal_power_plant"],
+        &[
+            BuildingKind::Workshop,
+            BuildingKind::Factory,
+            BuildingKind::CoalPowerPlant,
+        ],
     );
     let power_plant = sim.game.districts.get(industrial_zone).unwrap().plot;
     let city = found_city_near(&mut sim, actor, Some((power_plant, 6)));
@@ -1594,7 +1599,7 @@ fn new_terrestrial_lasers_contribute_from_their_own_powered_cities() {
         &mut sim,
         city,
         DistrictKind::IndustrialZone,
-        &["factory", "coal_power_plant"],
+        &[BuildingKind::Factory, BuildingKind::CoalPowerPlant],
     );
     launch_to_mars(&mut sim, actor, city);
     sim.execute(
@@ -1661,7 +1666,7 @@ fn terrestrial_lasers_depend_on_paid_power_and_are_lost_on_city_transfer() {
         &mut sim,
         city,
         DistrictKind::IndustrialZone,
-        &["factory", "coal_power_plant"],
+        &[BuildingKind::Factory, BuildingKind::CoalPowerPlant],
     );
     environment::refresh_city_power(&sim.rules, &mut sim.game, city);
     sim.game
@@ -1719,7 +1724,7 @@ fn terrestrial_lasers_depend_on_paid_power_and_are_lost_on_city_transfer() {
     assert!(
         environment::power_breakdown(&sim.rules, &sim.game, city)
             .unpowered_buildings
-            .contains("factory")
+            .contains(&BuildingKind::Factory)
     );
     assert_eq!(
         space_race::expedition_speed(&sim.rules, &sim.game, actor),
@@ -1745,7 +1750,7 @@ fn terrestrial_lasers_depend_on_paid_power_and_are_lost_on_city_transfer() {
     assert!(
         environment::power_breakdown(&sim.rules, &sim.game, city)
             .powered_buildings
-            .contains("factory")
+            .contains(&BuildingKind::Factory)
     );
     assert_eq!(
         space_race::expedition_speed(&sim.rules, &sim.game, actor),

@@ -1,6 +1,7 @@
 #[path = "support/vegetation.rs"]
 mod vegetation_fixture;
 use c6_sim::model::WonderKind;
+use c6_sim::model::BuildingKind;
 use c6_sim::{
     engine::{self, Command, Simulator},
     ids::*,
@@ -450,7 +451,7 @@ fn inactive_wonder_salvage_waits_for_activation_across_snapshot_and_transfer() {
     let saved = sim.snapshot_json().unwrap();
     assert!(sim.execute(loser, retry).is_err());
     assert_eq!(sim.snapshot_json().unwrap(), saved);
-    let monument = Production::Building("monument".into());
+    let monument = Production::Building(BuildingKind::Monument);
     sim.execute(loser, order(city, monument)).unwrap();
     assert_eq!(production::progress(&sim.game, city), 0);
     assert_eq!(
@@ -664,7 +665,7 @@ fn repaired_coastal_lowlands_and_submerged_coast_use_current_wonder_terrain() {
         .get_mut(city_center)
         .unwrap()
         .buildings
-        .install("flood_barrier".into());
+        .install(BuildingKind::FloodBarrier);
     let mut sim = Simulator {
         rules: Arc::new(rules),
         game,

@@ -157,7 +157,7 @@ pub(super) fn contribution_site(
                 ))
                 && distance_to(*plot).is_some_and(|d| d <= 1)
         }
-        Production::Building(kind) => kind.as_str() == "flood_barrier",
+        Production::Building(kind) => *kind == crate::model::BuildingKind::FloodBarrier,
         _ => false,
     }
 }

@@ -1,54 +1,90 @@
-//! Dense building identities shared by orders, inventories, and compiled construction.
-use super::{Ruleset, rule_keys::rule_kind};
-use crate::ids::Id;
-use std::sync::Arc;
+//! Stock building identities. The Palace is tracked separately from district inventories.
+use super::stock_kinds::stock_kind;
 
-/// An ordinal in the installed building catalog's lexical key order.
-#[derive(Clone, Copy, Debug, Eq, Ord, PartialEq, PartialOrd)]
-pub(crate) struct BuildingTypeId(u32);
-
-impl Id for BuildingTypeId {
-    fn from_index(index: usize) -> Self {
-        Self(u32::try_from(index).expect("building catalog exceeds ID space"))
+stock_kind!(
+    /// A stock building.
+    BuildingKind, "building" {
+        Airport = "airport",
+        Amphitheater = "amphitheater",
+        AncestralHall = "ancestral_hall",
+        AncientWalls = "ancient_walls",
+        Aquarium = "aquarium",
+        AquaticCenter = "aquatic_center",
+        ArchaeologicalMuseum = "archaeological_museum",
+        Arena = "arena",
+        Armory = "armory",
+        ArtMuseum = "art_museum",
+        AudienceChamber = "audience_chamber",
+        Bank = "bank",
+        Barracks = "barracks",
+        BasilikoiPaides = "basilikoi_paides",
+        BroadcastCenter = "broadcast_center",
+        Cathedral = "cathedral",
+        Chancery = "chancery",
+        CoalPowerPlant = "coal_power_plant",
+        Consulate = "consulate",
+        DarEMehr = "dar_e_mehr",
+        ElectronicsFactory = "electronics_factory",
+        Factory = "factory",
+        FerrisWheel = "ferris_wheel",
+        FilmStudio = "film_studio",
+        FloodBarrier = "flood_barrier",
+        FoodMarket = "food_market",
+        ForeignMinistry = "foreign_ministry",
+        Granary = "granary",
+        GrandBazaar = "grand_bazaar",
+        GrandMastersChapel = "grand_masters_chapel",
+        Grove = "grove",
+        Gurdwara = "gurdwara",
+        Hangar = "hangar",
+        HydroelectricDam = "hydroelectric_dam",
+        IntelligenceAgency = "intelligence_agency",
+        Library = "library",
+        Lighthouse = "lighthouse",
+        Madrasa = "madrasa",
+        Marae = "marae",
+        Market = "market",
+        MedievalWalls = "medieval_walls",
+        MeetingHouse = "meeting_house",
+        MilitaryAcademy = "military_academy",
+        Monument = "monument",
+        Mosque = "mosque",
+        NationalHistoryMuseum = "national_history_museum",
+        NavigationSchool = "navigation_school",
+        NuclearPowerPlant = "nuclear_power_plant",
+        OilPowerPlant = "oil_power_plant",
+        Ordu = "ordu",
+        Pagoda = "pagoda",
+        Palace = "palace",
+        Palgum = "palgum",
+        Prasat = "prasat",
+        QueensBibliotheque = "queens_bibliotheque",
+        RenaissanceWalls = "renaissance_walls",
+        ResearchLab = "research_lab",
+        RoyalSociety = "royal_society",
+        Sanctuary = "sanctuary",
+        Seaport = "seaport",
+        Sewer = "sewer",
+        Shipyard = "shipyard",
+        ShoppingMall = "shopping_mall",
+        Shrine = "shrine",
+        Stable = "stable",
+        Stadium = "stadium",
+        StaveChurch = "stave_church",
+        StockExchange = "stock_exchange",
+        Stupa = "stupa",
+        Sukiennice = "sukiennice",
+        Synagogue = "synagogue",
+        Temple = "temple",
+        ThermalBath = "thermal_bath",
+        Tlachtli = "tlachtli",
+        Tsikhe = "tsikhe",
+        University = "university",
+        WarDepartment = "war_department",
+        WarlordsThrone = "warlords_throne",
+        Wat = "wat",
+        WaterMill = "water_mill",
+        Workshop = "workshop",
+        Zoo = "zoo",
     }
-
-    fn index(self) -> usize {
-        self.0 as usize
-    }
-}
-
-rule_kind!(
-    @with_id
-    /// A building's ruleset key. Managed games share the installed building key table.
-    BuildingKind,
-    BuildingTypeId,
-    BuildingNames
 );
-
-impl BuildingNames {
-    pub(crate) fn new(rules: &Ruleset) -> Arc<Self> {
-        Self::from_map(&rules.buildings)
-    }
-
-    pub(crate) fn matches(&self, rules: &Ruleset) -> bool {
-        self.matches_map(&rules.buildings)
-    }
-
-    pub(crate) fn kind(self: &Arc<Self>, id: BuildingTypeId) -> BuildingKind {
-        BuildingKind(self.bound_key(id))
-    }
-}
-
-impl BuildingKind {
-    pub(crate) fn id_for(&self, names: &Arc<BuildingNames>) -> Option<BuildingTypeId> {
-        self.0.id_for(names)
-    }
-
-    pub(crate) fn bound_id(&self, names: &Arc<BuildingNames>) -> Option<BuildingTypeId> {
-        self.0.bound_id(names)
-    }
-
-    pub(crate) fn unbind(&mut self) {
-        self.0.unbind();
-    }
-}

@@ -312,7 +312,7 @@ fn projects_add_with_existing_bonuses_and_never_boost_other_orders() {
         .clear();
     for item in [
         Production::Unit("scout".into()),
-        Production::Building("monument".into()),
+        Production::Building(c6_sim::model::BuildingKind::Monument),
     ] {
         let mut control = paired(&s);
         neutral(&mut control);
@@ -700,7 +700,7 @@ fn corporate_citywide_production_science_and_unique_operational_districts() {
     s.game.districts.get_mut(hub).unwrap().pillaged = false;
     for item in [
         Production::Unit("scout".into()),
-        Production::Building("monument".into()),
+        Production::Building(c6_sim::model::BuildingKind::Monument),
     ] {
         order(&mut s, c, item);
         assert_eq!(

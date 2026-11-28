@@ -1,4 +1,5 @@
 //! Definition order in ordinary Gathering Storm. Supplemental definitions follow in key order.
+use crate::model::BuildingKind;
 use crate::model::{DistrictKind, WonderKind};
 
 use crate::{
@@ -22,6 +23,15 @@ pub(crate) fn district_entries(
         .iter()
         .filter_map(move |&kind| catalog.get(kind).map(|definition| (kind, definition)))
         .chain(catalog.iter().filter(|(kind, _)| !DISTRICTS.contains(kind)))
+}
+
+pub(crate) fn building_entries(
+    catalog: &KindMap<BuildingKind, crate::rules::BuildingDef>,
+) -> impl Iterator<Item = (BuildingKind, &crate::rules::BuildingDef)> + '_ {
+    BUILDINGS
+        .iter()
+        .filter_map(move |&kind| catalog.get(kind).map(|definition| (kind, definition)))
+        .chain(catalog.iter().filter(|(kind, _)| !BUILDINGS.contains(kind)))
 }
 
 pub(crate) fn unit_entries(catalog: &UnitCatalog) -> impl Iterator<Item = (&Key, &UnitDef)> {
@@ -69,18 +79,18 @@ pub(crate) const DISTRICTS: &[DistrictKind] = &[
 
 /// Relative order of ordinary Buildings in the Gathering Storm catalog.
 #[rustfmt::skip]
-pub(crate) const BUILDINGS: &[&str] = &[
-    "monument", "palace", "barracks", "granary", "library", "shrine", "ancient_walls", "water_mill",
-    "arena", "lighthouse", "market", "stable", "temple", "stave_church", "amphitheater", "medieval_walls",
-    "university", "madrasa", "workshop", "armory", "shipyard", "bank", "renaissance_walls", "art_museum",
-    "archaeological_museum", "factory", "electronics_factory", "stock_exchange", "military_academy",
-    "sewer", "zoo", "hangar", "seaport", "nuclear_power_plant", "broadcast_center", "film_studio",
-    "research_lab", "airport", "stadium", "cathedral", "gurdwara", "meeting_house", "mosque", "pagoda",
-    "synagogue", "wat", "stupa", "dar_e_mehr", "ferris_wheel", "aquarium", "aquatic_center",
-    "audience_chamber", "ancestral_hall", "warlords_throne", "foreign_ministry", "intelligence_agency",
-    "grand_masters_chapel", "war_department", "national_history_museum", "royal_society", "food_market",
-    "shopping_mall", "flood_barrier", "hydroelectric_dam", "coal_power_plant", "oil_power_plant",
-    "grand_bazaar", "marae", "queens_bibliotheque", "thermal_bath",
+pub(crate) const BUILDINGS: &[BuildingKind] = &[
+    BuildingKind::Monument, BuildingKind::Palace, BuildingKind::Barracks, BuildingKind::Granary, BuildingKind::Library, BuildingKind::Shrine, BuildingKind::AncientWalls, BuildingKind::WaterMill,
+    BuildingKind::Arena, BuildingKind::Lighthouse, BuildingKind::Market, BuildingKind::Stable, BuildingKind::Temple, BuildingKind::StaveChurch, BuildingKind::Amphitheater, BuildingKind::MedievalWalls,
+    BuildingKind::University, BuildingKind::Madrasa, BuildingKind::Workshop, BuildingKind::Armory, BuildingKind::Shipyard, BuildingKind::Bank, BuildingKind::RenaissanceWalls, BuildingKind::ArtMuseum,
+    BuildingKind::ArchaeologicalMuseum, BuildingKind::Factory, BuildingKind::ElectronicsFactory, BuildingKind::StockExchange, BuildingKind::MilitaryAcademy,
+    BuildingKind::Sewer, BuildingKind::Zoo, BuildingKind::Hangar, BuildingKind::Seaport, BuildingKind::NuclearPowerPlant, BuildingKind::BroadcastCenter, BuildingKind::FilmStudio,
+    BuildingKind::ResearchLab, BuildingKind::Airport, BuildingKind::Stadium, BuildingKind::Cathedral, BuildingKind::Gurdwara, BuildingKind::MeetingHouse, BuildingKind::Mosque, BuildingKind::Pagoda,
+    BuildingKind::Synagogue, BuildingKind::Wat, BuildingKind::Stupa, BuildingKind::DarEMehr, BuildingKind::FerrisWheel, BuildingKind::Aquarium, BuildingKind::AquaticCenter,
+    BuildingKind::AudienceChamber, BuildingKind::AncestralHall, BuildingKind::WarlordsThrone, BuildingKind::ForeignMinistry, BuildingKind::IntelligenceAgency,
+    BuildingKind::GrandMastersChapel, BuildingKind::WarDepartment, BuildingKind::NationalHistoryMuseum, BuildingKind::RoyalSociety, BuildingKind::FoodMarket,
+    BuildingKind::ShoppingMall, BuildingKind::FloodBarrier, BuildingKind::HydroelectricDam, BuildingKind::CoalPowerPlant, BuildingKind::OilPowerPlant,
+    BuildingKind::GrandBazaar, BuildingKind::Marae, BuildingKind::QueensBibliotheque, BuildingKind::ThermalBath,
 ];
 
 /// Relative order of World Wonders in the verified ordinary Building rows.

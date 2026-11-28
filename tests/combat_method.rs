@@ -356,7 +356,7 @@ fn siege_bombard_uses_full_strength_against_city_and_encampment() {
             .get_mut(center)
             .unwrap()
             .buildings
-            .remove("ancient_walls");
+            .remove(c6_sim::model::BuildingKind::AncientWalls);
         game.systems.tactics.strongest_melee.insert(PlayerId(1), 50);
         let (target, site) = if encampment {
             let district = game.districts.insert(District {

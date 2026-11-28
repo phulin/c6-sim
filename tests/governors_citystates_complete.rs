@@ -1,5 +1,6 @@
 use super::city_state_opening::found_city_state_capital;
 use c6_sim::city_economy::FoodBank;
+use c6_sim::model::BuildingKind;
 use c6_sim::model::DistrictKind;
 use c6_sim::{
     content::stock_ruleset,
@@ -80,10 +81,10 @@ fn anshan_grants_science_to_the_city_displaying_writing_relics_and_artifacts() {
     let city = add_city(&mut game, owner, PlotId(0), 1);
     game.cities.get_mut(city).unwrap().amenities_bonus = 1;
     for (kind, building) in [
-        (WorkKind::Writing, "amphitheater"),
-        (WorkKind::Relic, "temple"),
-        (WorkKind::Artifact, "archaeological_museum"),
-        (WorkKind::Music, "broadcast_center"),
+        (WorkKind::Writing, BuildingKind::Amphitheater),
+        (WorkKind::Relic, BuildingKind::Temple),
+        (WorkKind::Artifact, BuildingKind::ArchaeologicalMuseum),
+        (WorkKind::Music, BuildingKind::BroadcastCenter),
     ] {
         game.systems.culture.works.push(Work {
             name: format!("{kind:?}"),
@@ -93,7 +94,7 @@ fn anshan_grants_science_to_the_city_displaying_writing_relics_and_artifacts() {
             origin: owner,
             location: Slot {
                 city,
-                building: building.into(),
+                owner: building.into(),
                 index: 0,
             }
             .into(),
@@ -593,7 +594,7 @@ fn government_infrastructure_loyalty_tracks_construction_pillage_governors_and_t
         .get_mut(plaza)
         .unwrap()
         .buildings
-        .install("audience_chamber".into());
+        .install(BuildingKind::AudienceChamber);
     assert_infrastructure(&game, 6, -2);
 
     game.players.get_mut(owner).unwrap().governor_titles = 1;
@@ -623,10 +624,12 @@ fn government_infrastructure_loyalty_tracks_construction_pillage_governors_and_t
         .get_mut(plaza)
         .unwrap()
         .buildings
-        .set_pillaged("audience_chamber", true);
+        .set_pillaged(BuildingKind::AudienceChamber, true);
     assert_infrastructure(&game, 8, 0);
     let district = game.districts.get_mut(plaza).unwrap();
-    district.buildings.set_pillaged("audience_chamber", false);
+    district
+        .buildings
+        .set_pillaged(BuildingKind::AudienceChamber, false);
     district.pillaged = true;
     assert_infrastructure(&game, 0, 0);
     game.districts.get_mut(plaza).unwrap().pillaged = false;
@@ -656,7 +659,12 @@ fn building_dependent_envoy_tiers() {
         city: c,
         kind: DistrictKind::Campus,
         plot: PlotId(1),
-        buildings: ["library".into(), "university".into(), "research_lab".into()].into(),
+        buildings: [
+            BuildingKind::Library,
+            BuildingKind::University,
+            BuildingKind::ResearchLab,
+        ]
+        .into(),
         pillaged: false,
         naval_access_while_pillaged: false,
         construction: Default::default(),
@@ -1122,7 +1130,7 @@ fn renamed_governments_use_their_installed_influence_tier() {
     }
 }
 
-fn install_training_site(game: &mut Game, city: CityId, keys: &[&str]) -> DistrictId {
+fn install_training_site(game: &mut Game, city: CityId, keys: &[BuildingKind]) -> DistrictId {
     let state = game.cities.get(city).unwrap();
     let owner = state.owner;
     let plot = game
@@ -1138,7 +1146,7 @@ fn install_training_site(game: &mut Game, city: CityId, keys: &[&str]) -> Distri
         city,
         kind: DistrictKind::Encampment,
         plot,
-        buildings: keys.iter().map(|&key| key.into()).collect(),
+        buildings: keys.iter().copied().collect(),
         ..District::default()
     });
     let state = game.cities.get_mut(city).unwrap();
@@ -1176,9 +1184,12 @@ fn stock_nihang_strength_tracks_distinct_live_training_tiers_and_city_ownership(
 
     game.systems.diplomacy.nihang_training.insert(
         owner,
-        ["barracks", "armory", "military_academy"]
-            .map(str::to_owned)
-            .into(),
+        [
+            BuildingKind::Barracks,
+            BuildingKind::Armory,
+            BuildingKind::MilitaryAcademy,
+        ]
+        .into(),
     );
     let base_defense = city_defense_strength(&rules, &game, home);
     let assert_strength = |game: &Game, melee| {
@@ -1195,10 +1206,14 @@ fn stock_nihang_strength_tracks_distinct_live_training_tiers_and_city_ownership(
     let primary = install_training_site(
         &mut game,
         primary_city,
-        &["barracks", "armory", "military_academy"],
+        &[
+            BuildingKind::Barracks,
+            BuildingKind::Armory,
+            BuildingKind::MilitaryAcademy,
+        ],
     );
     let backup_city = add_city(&mut game, owner, PlotId(30), 1);
-    let backup = install_training_site(&mut game, backup_city, &["basilikoi_paides"]);
+    let backup = install_training_site(&mut game, backup_city, &[BuildingKind::BasilikoiPaides]);
     assert_strength(&game, 70);
 
     let primary_site = game.districts.get_mut(primary).unwrap();
@@ -1208,7 +1223,7 @@ fn stock_nihang_strength_tracks_distinct_live_training_tiers_and_city_ownership(
         .get_mut(primary)
         .unwrap()
         .buildings
-        .set_pillaged("barracks", true);
+        .set_pillaged(BuildingKind::Barracks, true);
     assert_strength(&game, 70);
 
     let backup_site = game.districts.get_mut(backup).unwrap();
@@ -1216,13 +1231,15 @@ fn stock_nihang_strength_tracks_distinct_live_training_tiers_and_city_ownership(
     assert_strength(&game, 55);
     let backup_site = game.districts.get_mut(backup).unwrap();
     backup_site.construction = ConstructionStatus::Complete;
-    backup_site.buildings.set_pillaged("basilikoi_paides", true);
+    backup_site
+        .buildings
+        .set_pillaged(BuildingKind::BasilikoiPaides, true);
     assert_strength(&game, 55);
     game.districts
         .get_mut(backup)
         .unwrap()
         .buildings
-        .set_pillaged("basilikoi_paides", false);
+        .set_pillaged(BuildingKind::BasilikoiPaides, false);
     assert_strength(&game, 70);
 
     engine::transfer_city(&rules, &mut game, primary_city, rival).unwrap();
@@ -1235,8 +1252,8 @@ fn stock_nihang_strength_tracks_distinct_live_training_tiers_and_city_ownership(
     assert_eq!(unit_stats(&rules, &game, rival_nihang).unwrap().melee, 55);
 
     let buildings = &mut game.districts.get_mut(backup).unwrap().buildings;
-    buildings.remove("basilikoi_paides");
-    buildings.install("stable".into());
+    buildings.remove(BuildingKind::BasilikoiPaides);
+    buildings.install(BuildingKind::Stable);
     assert_strength(&game, 25);
 }
 
@@ -1246,7 +1263,11 @@ fn nihang_strength_uses_current_trainable_buildings_after_restore() {
     let owner = game.cities.get(home).unwrap().owner;
     let center = game.cities.get(home).unwrap().plot;
     let nihang = station_nihang(&mut game, owner, center);
-    install_training_site(&mut game, home, &["basilikoi_paides", "armory"]);
+    install_training_site(
+        &mut game,
+        home,
+        &[BuildingKind::BasilikoiPaides, BuildingKind::Armory],
+    );
     let strength = |game: &Game| {
         c6_sim::query::unit_stats(&rules, game, nihang)
             .unwrap()
@@ -1274,12 +1295,16 @@ fn stock_nihang_purchase_records_current_strength_once() {
     player.envoys.insert(lahore, 3);
     player.faith = 100_000.into();
     game.board.get_mut(center).unwrap().terrain = Terrain::Grassland;
-    let district = install_training_site(&mut game, city, &["barracks", "armory"]);
+    let district = install_training_site(
+        &mut game,
+        city,
+        &[BuildingKind::Barracks, BuildingKind::Armory],
+    );
     game.districts
         .get_mut(district)
         .unwrap()
         .buildings
-        .set_pillaged("armory", true);
+        .set_pillaged(BuildingKind::Armory, true);
     let mut sim = Simulator {
         rules: rules.into(),
         game,
@@ -1317,7 +1342,7 @@ fn stock_nihang_purchase_records_current_strength_once() {
     assert!(!d::citystate_unit_available(&sim.game, owner, "nihang"));
     let repair = Production::Repair(RepairTarget::Building {
         district,
-        building: "armory".into(),
+        building: BuildingKind::Armory,
     });
     sim.execute(
         owner,
@@ -1338,7 +1363,7 @@ fn stock_nihang_purchase_records_current_strength_once() {
     assert_strengths(&sim, 55);
 
     let buildings = &mut sim.game.districts.get_mut(district).unwrap().buildings;
-    buildings.set_pillaged("barracks", true);
-    buildings.set_pillaged("armory", true);
+    buildings.set_pillaged(BuildingKind::Barracks, true);
+    buildings.set_pillaged(BuildingKind::Armory, true);
     assert_strengths(&sim, 25);
 }

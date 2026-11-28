@@ -1106,6 +1106,7 @@ fn civic_cancels_only_when_the_exact_direct_upgrade_is_available() {
     let rules = std::sync::Arc::make_mut(&mut s.rules);
     rules
         .unique_content
+        .items
         .get_mut("crouching_tiger")
         .unwrap()
         .replaces = Some("crossbowman".into());

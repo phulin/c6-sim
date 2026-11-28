@@ -1,5 +1,6 @@
 //! City housing sources and the arithmetic shared by display and growth.
 use super::{city_context, modifiers};
+use crate::model::BuildingKind;
 use crate::{
     civilization::traits::Trait,
     diplomacy::{Promotion, SuzerainAbility},
@@ -32,7 +33,7 @@ pub enum HousingSource<'a> {
     CityStateImprovement(PlotId, &'a str),
     UniqueImprovement(PlotId, &'a str),
     District(DistrictId, DistrictKind),
-    Building(DistrictId, &'a str),
+    Building(DistrictId, BuildingKind),
     Wonder(WonderKind),
     /// Position in the existing deterministic city modifier traversal.
     Modifier(usize),
@@ -43,22 +44,22 @@ pub enum HousingSource<'a> {
     Pantheon(&'static str),
     FollowerBelief {
         belief: &'a str,
-        building: &'a str,
+        building: BuildingKind,
     },
     Government(&'a str),
     GovernmentWall {
         government: &'a str,
-        wall: &'static str,
+        wall: BuildingKind,
     },
     Policy(&'a str),
     PolicyWall {
         policy: &'a str,
-        wall: &'static str,
+        wall: BuildingKind,
     },
-    BuildingAbility(&'a str),
+    BuildingAbility(BuildingKind),
     GovernmentInfrastructure {
         city: CityId,
-        building: &'static str,
+        building: BuildingKind,
     },
     /// The existing aggregate across Industry, Corporation and product instances.
     CorporationGrowth,
@@ -87,7 +88,7 @@ pub(crate) enum HousingEffect<'a> {
     GovernmentInfrastructure {
         amount: i32,
         source: CityId,
-        building: &'static str,
+        building: BuildingKind,
     },
     Palace,
     Improvement(i32),
@@ -97,7 +98,7 @@ pub(crate) enum HousingEffect<'a> {
     },
     PolicyWall {
         amount: i32,
-        wall: &'static str,
+        wall: BuildingKind,
     },
     CityModifier {
         amount: i32,

@@ -1,4 +1,5 @@
 use crate::owner_activation::next_activation;
+use c6_sim::model::BuildingKind;
 use c6_sim::model::DistrictKind;
 use c6_sim::{
     capital,
@@ -187,7 +188,7 @@ fn capital_seat(sim: &Simulator, actor: PlayerId) -> Option<CityId> {
 fn palace_slots(sim: &Simulator, city: CityId) -> usize {
     slots(&sim.game, city)
         .iter()
-        .filter(|slot| slot.building == "palace")
+        .filter(|slot| slot.owner == c6_sim::culture::SlotOwner::Building(BuildingKind::Palace))
         .count()
 }
 

@@ -156,7 +156,7 @@ fn unrest_and_revolt_apply_loyalty_growth_and_yield_penalties() {
 fn city_production_uses_war_weariness_from_the_current_activation() {
     let (mut control, city) = fixture(false, GameSpeed::Standard);
     set_balance(&mut control, city, 0);
-    let order = Production::Building("monument".into());
+    let order = Production::Building(c6_sim::model::BuildingKind::Monument);
     control
         .execute(
             OWNER,

@@ -1,4 +1,5 @@
 //! Independent public-rules profile; these checks do not establish native parity.
+use c6_sim::model::BuildingKind;
 use c6_sim::model::{DistrictKind, WonderKind};
 #[path = "support/policy_configuration.rs"]
 mod configuration_fixture;
@@ -388,14 +389,14 @@ fn ninu_selects_cheapest_currently_constructible_including_higher_tiers() {
     let a = PlayerId(0);
     let r = Arc::make_mut(&mut s.rules);
     r.buildings
-        .get_mut("library")
+        .get_mut(BuildingKind::Library)
         .unwrap()
         .requirements
         .technology = Some("future_tech".into());
     for (key, cost, prerequisite) in [
-        ("eligible_a", 300, None),
-        ("eligible_b", 200, None),
-        ("eligible_tier", 100, Some("eligible_b")),
+        (BuildingKind::Sewer, 300, None),
+        (BuildingKind::WaterMill, 200, None),
+        (BuildingKind::Granary, 100, Some(BuildingKind::WaterMill)),
     ] {
         r.buildings.insert(
             key.into(),
@@ -414,7 +415,7 @@ fn ninu_selects_cheapest_currently_constructible_including_higher_tiers() {
         .get_mut(d)
         .unwrap()
         .buildings
-        .install("eligible_b".into());
+        .install(BuildingKind::WaterMill);
     let rng = s.game.rng.clone();
     completion(&mut s, city, d, ProductionSource::Production);
     assert!(
@@ -423,7 +424,7 @@ fn ninu_selects_cheapest_currently_constructible_including_higher_tiers() {
             .get(d)
             .unwrap()
             .buildings
-            .is_installed("eligible_tier")
+            .is_installed(BuildingKind::Granary)
     );
     assert!(
         !s.game
@@ -431,7 +432,7 @@ fn ninu_selects_cheapest_currently_constructible_including_higher_tiers() {
             .get(d)
             .unwrap()
             .buildings
-            .is_installed("library")
+            .is_installed(BuildingKind::Library)
     );
     assert!(
         !s.game
@@ -439,7 +440,7 @@ fn ninu_selects_cheapest_currently_constructible_including_higher_tiers() {
             .get(d)
             .unwrap()
             .buildings
-            .is_installed("eligible_a")
+            .is_installed(BuildingKind::Sewer)
     );
     assert_eq!(s.game.rng, rng);
     assert!(
@@ -457,16 +458,21 @@ fn no_candidate_consumes_history_and_pillaged_installed_family_is_preserved() {
         .get_mut(d)
         .unwrap()
         .buildings
-        .install("library".into());
+        .install(BuildingKind::Library);
     s.game
         .districts
         .get_mut(d)
         .unwrap()
         .buildings
-        .set_pillaged("library", true);
+        .set_pillaged(BuildingKind::Library, true);
     completion(&mut s, city, d, ProductionSource::Production);
     assert_eq!(
-        s.game.districts.get(d).unwrap().buildings.status("library"),
+        s.game
+            .districts
+            .get(d)
+            .unwrap()
+            .buildings
+            .status(BuildingKind::Library),
         Some(BuildingStatus::Pillaged)
     );
     assert_eq!(
@@ -510,18 +516,18 @@ fn palgum_construction_eureka_is_actual_immediate_discovery_and_replays() {
         .insert("irrigation".into());
     let plot = s.game.cities.get(city).unwrap().plot;
     s.game.board.get_mut(plot).unwrap().river = true;
-    assert_eq!(s.rules.buildings["palgum"].cost, 8000);
-    assert_eq!(s.rules.buildings["palgum"].gold_cost, 32000);
+    assert_eq!(s.rules.buildings[BuildingKind::Palgum].cost, 8000);
+    assert_eq!(s.rules.buildings[BuildingKind::Palgum].gold_cost, 32000);
     assert!(
         query::can_produce(
             &s.rules,
             &s.game,
             city,
-            &Production::Building("water_mill".into())
+            &Production::Building(BuildingKind::WaterMill)
         )
         .is_err()
     );
-    complete_on_turn(&mut s, city, Production::Building("palgum".into()));
+    complete_on_turn(&mut s, city, Production::Building(BuildingKind::Palgum));
     resume_and_end(&mut s);
     assert!(
         s.game
@@ -577,7 +583,7 @@ fn palgum_uses_shared_lake_sources_and_operational_state() {
         .get_mut(d)
         .unwrap()
         .buildings
-        .install("palgum".into());
+        .install(BuildingKind::Palgum);
     assert_eq!(
         query::worked_plot_yields(&s.rules, &s.game, city, tile).food,
         before + 100
@@ -587,7 +593,7 @@ fn palgum_uses_shared_lake_sources_and_operational_state() {
         .get_mut(d)
         .unwrap()
         .buildings
-        .set_pillaged("palgum", true);
+        .set_pillaged(BuildingKind::Palgum, true);
     assert_eq!(
         query::worked_plot_yields(&s.rules, &s.game, city, tile).food,
         before
@@ -597,7 +603,7 @@ fn palgum_uses_shared_lake_sources_and_operational_state() {
         .get_mut(d)
         .unwrap()
         .buildings
-        .set_pillaged("palgum", false);
+        .set_pillaged(BuildingKind::Palgum, false);
     make_sea_around(&mut s.game, lake, &[center, tile]);
     assert!(!c6_sim::geography::has_freshwater(&s.game, tile));
     assert_eq!(
@@ -768,13 +774,13 @@ fn shared_ninu_eligibility_honors_exclusions_replacements_and_placement() {
             ..Default::default()
         };
         let key = if blocked_by == "river" {
-            "palgum"
+            BuildingKind::Palgum
         } else {
-            "custom_cheaper"
+            BuildingKind::Sewer
         };
         if matches!(blocked_by, "exclusion" | "replacement") {
             Arc::make_mut(&mut s.rules).buildings.insert(
-                "marker".into(),
+                BuildingKind::Granary,
                 BuildingDef {
                     district: DistrictKind::Campus,
                     cost: 1,
@@ -786,11 +792,13 @@ fn shared_ninu_eligibility_honors_exclusions_replacements_and_placement() {
                 .get_mut(d)
                 .unwrap()
                 .buildings
-                .install("marker".into());
+                .install(BuildingKind::Granary);
         }
         match blocked_by {
             "exclusion" => {
-                candidate.mutually_exclusive_buildings.push("marker".into());
+                candidate
+                    .mutually_exclusive_buildings
+                    .push(BuildingKind::Granary);
             }
             "research" => candidate.requirements.civic = Some("future_civic".into()),
             "river" => {
@@ -801,13 +809,12 @@ fn shared_ninu_eligibility_honors_exclusions_replacements_and_placement() {
                 s.game.board.get_mut(plot).unwrap().river = false;
             }
             "replacement" => {
-                Arc::make_mut(&mut s.rules).unique_content.insert(
-                    key.into(),
-                    civilization::UniqueContent {
-                        kind: civilization::ContentKind::Building,
+                Arc::make_mut(&mut s.rules).unique_content.buildings.insert(
+                    key,
+                    civilization::UniqueBuilding {
                         civilization: Some("babylon".into()),
                         leader: None,
-                        replaces: Some("marker".into()),
+                        replaces: Some(BuildingKind::Granary),
                         constructible: true,
                     },
                 );
@@ -828,7 +835,7 @@ fn shared_ninu_eligibility_honors_exclusions_replacements_and_placement() {
                 .get(d)
                 .unwrap()
                 .buildings
-                .is_installed("library"),
+                .is_installed(BuildingKind::Library),
             "{blocked_by}"
         );
     }
@@ -849,7 +856,7 @@ fn capture_normalizes_palgum_without_consuming_or_rewarding_ninu_history() {
         .get_mut(center)
         .unwrap()
         .buildings
-        .install("palgum".into());
+        .install(BuildingKind::Palgum);
     let d = install_district(&mut s, city, DistrictKind::Campus);
     c6_sim::engine::transfer_city(&s.rules, &mut s.game, city, other).unwrap();
     assert!(
@@ -858,7 +865,7 @@ fn capture_normalizes_palgum_without_consuming_or_rewarding_ninu_history() {
             .get(center)
             .unwrap()
             .buildings
-            .is_installed("water_mill")
+            .is_installed(BuildingKind::WaterMill)
     );
     c6_sim::engine::transfer_city(&s.rules, &mut s.game, city, a).unwrap();
     let before = s.game.players.get(a).unwrap().unassigned_envoys;
@@ -876,7 +883,7 @@ fn capture_normalizes_palgum_without_consuming_or_rewarding_ninu_history() {
             .districts
             .get(center)
             .unwrap()
-            .building_operational("palgum")
+            .building_operational(BuildingKind::Palgum)
     );
     assert!(s.game.districts.get(d).unwrap().buildings.is_empty());
     assert_eq!(s.game.players.get(a).unwrap().unassigned_envoys, before);
@@ -911,7 +918,7 @@ fn capture_normalizes_palgum_without_consuming_or_rewarding_ninu_history() {
             .get(d)
             .unwrap()
             .buildings
-            .is_installed("library")
+            .is_installed(BuildingKind::Library)
     );
 }
 #[test]
@@ -945,7 +952,7 @@ fn governor_district_purchase_grants_once_without_requiring_building_purchase_pr
     s.game.players.get_mut(a).unwrap().gold.set_cents(1_000_000);
     Arc::make_mut(&mut s.rules)
         .buildings
-        .get_mut("library")
+        .get_mut(BuildingKind::Library)
         .unwrap()
         .gold_cost = 0;
     let plot = s
@@ -982,7 +989,7 @@ fn governor_district_purchase_grants_once_without_requiring_building_purchase_pr
             .get(d)
             .unwrap()
             .buildings
-            .is_installed("library")
+            .is_installed(BuildingKind::Library)
     );
     assert!(
         s.game.systems.civilization.players[&a]
@@ -1184,7 +1191,7 @@ fn oasis_self_and_adjacency_supply_palgum_food_and_housing() {
         .get_mut(d)
         .unwrap()
         .buildings
-        .install("palgum".into());
+        .install(BuildingKind::Palgum);
     for (plot, raw) in [center, oasis].into_iter().zip(before) {
         assert_eq!(
             query::worked_plot_yields(&s.rules, &s.game, city, plot).food,
@@ -1196,7 +1203,7 @@ fn oasis_self_and_adjacency_supply_palgum_food_and_housing() {
         .get_mut(d)
         .unwrap()
         .buildings
-        .set_pillaged("palgum", true);
+        .set_pillaged(BuildingKind::Palgum, true);
     for (plot, raw) in [center, oasis].into_iter().zip(before) {
         assert_eq!(
             query::worked_plot_yields(&s.rules, &s.game, city, plot).food,

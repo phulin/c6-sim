@@ -2,6 +2,7 @@
 #[path = "support/vegetation.rs"]
 mod vegetation_fixture;
 
+use c6_sim::model::BuildingKind;
 use c6_sim::model::{DistrictKind, WonderKind};
 use c6_sim::{
     Command, Simulator,
@@ -761,7 +762,11 @@ fn physical_plaza_building_opens_opportunity_but_district_and_repair_do_not() {
         },
     );
     assert!(!s.game.players.get(A).unwrap().free_configuration);
-    complete_physical(&mut s, city, Production::Building("ancestral_hall".into()));
+    complete_physical(
+        &mut s,
+        city,
+        Production::Building(BuildingKind::AncestralHall),
+    );
     assert!(s.game.players.get(A).unwrap().free_configuration);
     set(&mut s, &["m1", "m2", "e1", "e3"]);
     ready_end(&mut s, A);
@@ -772,14 +777,14 @@ fn physical_plaza_building_opens_opportunity_but_district_and_repair_do_not() {
         .get_mut(district)
         .unwrap()
         .buildings
-        .set_pillaged("ancestral_hall", true);
+        .set_pillaged(BuildingKind::AncestralHall, true);
     assert!(!s.game.players.get(A).unwrap().free_configuration);
     complete_physical(
         &mut s,
         city,
         Production::Repair(c6_sim::tactics::RepairTarget::Building {
             district,
-            building: "ancestral_hall".into(),
+            building: BuildingKind::AncestralHall,
         }),
     );
     assert!(!s.game.players.get(A).unwrap().free_configuration);

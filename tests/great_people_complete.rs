@@ -1,3 +1,4 @@
+use c6_sim::model::BuildingKind;
 use c6_sim::model::{DistrictKind, WonderKind};
 #[path = "support/policy_configuration.rs"]
 mod configuration_fixture;
@@ -274,7 +275,7 @@ fn every_noncreator_can_activate_its_real_effect_family() {
         }
         if effects
             .iter()
-            .any(|e| matches!(e,PersonEffect::Building(k) if k=="lighthouse"))
+            .any(|e| matches!(e,PersonEffect::Building(k) if *k == BuildingKind::Lighthouse))
         {
             target = Target::District(district(&g, c, DistrictKind::Harbor));
         }
@@ -302,10 +303,10 @@ fn every_noncreator_can_activate_its_real_effect_family() {
                 .get_mut(id)
                 .unwrap()
                 .buildings
-                .install("temple".into());
+                .install(BuildingKind::Temple);
             target = Target::Slot(Slot {
                 city: c,
-                building: "temple".into(),
+                owner: BuildingKind::Temple.into(),
                 index: 0,
             });
         }
@@ -354,7 +355,7 @@ fn every_noncreator_can_activate_its_real_effect_family() {
                     origin: PlayerId(1),
                     location: Slot {
                         city: c,
-                        building: "palace".into(),
+                        owner: BuildingKind::Palace.into(),
                         index: 0,
                     }
                     .into(),
@@ -1364,15 +1365,15 @@ fn immutable_gpp_metadata_and_city_modifiers_use_individual_building_rates() {
     let actor = PlayerId(0);
     let campus = district(&g, c, DistrictKind::Campus);
     g.districts.get_mut(campus).unwrap().buildings.extend([
-        "library".into(),
-        "university".into(),
-        "research_lab".into(),
+        BuildingKind::Library,
+        BuildingKind::University,
+        BuildingKind::ResearchLab,
     ]);
     let theater = district(&g, c, DistrictKind::TheaterSquare);
     g.districts.get_mut(theater).unwrap().buildings.extend([
-        "amphitheater".into(),
-        "art_museum".into(),
-        "broadcast_center".into(),
+        BuildingKind::Amphitheater,
+        BuildingKind::ArtMuseum,
+        BuildingKind::BroadcastCenter,
     ]);
     let points = culture::great_people_points_per_turn(&r, &g, actor);
     assert_eq!(points[&Class::Scientist], 400);
@@ -1410,7 +1411,6 @@ fn immutable_gpp_metadata_and_city_modifiers_use_individual_building_rates() {
 #[test]
 fn building_policy_points_stack_for_operating_ancestors_and_follow_city_transfer() {
     use c6_sim::{
-        civilization::{ContentKind, UniqueContent},
         modifier::{GreatPersonPointModifier, GreatPersonPointRecipient, Operation, Value},
         ordinary_content::PolicyEffect,
         rules::PolicyDef,
@@ -1423,18 +1423,17 @@ fn building_policy_points_stack_for_operating_ancestors_and_follow_city_transfer
     player.civilization = "greece".into();
     player.leader = (&rules.civilizations["greece"].default_leader).into();
 
-    let mut university = rules.buildings["university"].clone();
+    let mut university = rules.buildings[BuildingKind::University].clone();
     university.great_people_points.clear();
     for (key, parent, civilization) in [
-        ("university_parent", "university", "rome"),
-        ("university_child", "university_parent", "rome"),
-        ("university_sibling", "university", "greece"),
+        (BuildingKind::Madrasa, BuildingKind::University, "rome"),
+        (BuildingKind::Granary, BuildingKind::Madrasa, "rome"),
+        (BuildingKind::Sewer, BuildingKind::University, "greece"),
     ] {
         rules.buildings.insert(key.into(), university.clone());
-        rules.unique_content.insert(
+        rules.unique_content.buildings.insert(
             key.into(),
-            UniqueContent {
-                kind: ContentKind::Building,
+            c6_sim::civilization::UniqueBuilding {
                 civilization: Some(civilization.into()),
                 leader: None,
                 replaces: Some(parent.into()),
@@ -1476,18 +1475,18 @@ fn building_policy_points_stack_for_operating_ancestors_and_follow_city_transfer
             .get_mut(campus)
             .unwrap()
             .buildings
-            .install("university_child".into());
+            .install(BuildingKind::Granary);
     }
 
     let legacy = serde_json::json!([
-        {"GreatPeople": {"class": "Scientist", "flat": 100, "building": "university"}},
+        {"GreatPeople": {"class": "Scientist", "flat": 100, "building": BuildingKind::University}},
         {"GreatPeople": {"class": "Scientist", "flat": 60, "building": null}}
     ]);
     let legacy_effects: Vec<PolicyEffect> = serde_json::from_value(legacy.clone()).unwrap();
     assert_eq!(serde_json::to_value(&legacy_effects).unwrap(), legacy);
-    let points = |amount, building: &str| {
+    let points = |amount, building: BuildingKind| {
         PolicyEffect::GreatPersonPointModifier(GreatPersonPointModifier {
-            recipient: GreatPersonPointRecipient::PlayerPerOperatingBuildingFamily(building.into()),
+            recipient: GreatPersonPointRecipient::PlayerPerOperatingBuildingFamily(building),
             operation: Operation::Add(Value::GreatPersonPoints {
                 class: Class::Scientist,
                 amount,
@@ -1499,8 +1498,8 @@ fn building_policy_points_stack_for_operating_ancestors_and_follow_city_transfer
         (
             "replacement_points",
             vec![
-                points(200, "university_parent"),
-                points(400, "university_sibling"),
+                points(200, BuildingKind::Madrasa),
+                points(400, BuildingKind::Sewer),
                 PolicyEffect::GreatPeoplePercent(50),
             ],
         ),
@@ -1531,10 +1530,10 @@ fn building_policy_points_stack_for_operating_ancestors_and_follow_city_transfer
     assert_eq!(scientist_points(&game, recipient), 90);
 
     let campus = game.districts.get_mut(capital_campus).unwrap();
-    campus.buildings.set_pillaged("university_child", true);
+    campus.buildings.set_pillaged(BuildingKind::Granary, true);
     assert_eq!(scientist_points(&game, actor), 840);
     let campus = game.districts.get_mut(capital_campus).unwrap();
-    campus.buildings.set_pillaged("university_child", false);
+    campus.buildings.set_pillaged(BuildingKind::Granary, false);
     campus.pillaged = true;
     assert_eq!(scientist_points(&game, actor), 690);
     game.districts.get_mut(capital_campus).unwrap().pillaged = false;
@@ -1608,7 +1607,7 @@ fn culture_options_use_observed_local_targets_and_work_locks() {
         .get_mut(theater)
         .unwrap()
         .buildings
-        .extend(["amphitheater".into(), "art_museum".into()]);
+        .extend([BuildingKind::Amphitheater, BuildingKind::ArtMuseum]);
     let homer = person(&mut game, "homer", PlotId(65));
     let galileo = person(&mut game, "galileo_galilei", PlotId(65));
     game.players
@@ -1624,7 +1623,7 @@ fn culture_options_use_observed_local_targets_and_work_locks() {
         origin: PlayerId(0),
         location: Slot {
             city,
-            building: "art_museum".into(),
+            owner: BuildingKind::ArtMuseum.into(),
             index: 0,
         }
         .into(),
@@ -1675,7 +1674,7 @@ fn culture_options_use_observed_local_targets_and_work_locks() {
         person: homer,
         target: Target::Slot(Slot {
             city,
-            building: "amphitheater".into(),
+            owner: BuildingKind::Amphitheater.into(),
             index: 0
         })
     }));
@@ -1691,7 +1690,7 @@ fn culture_options_use_observed_local_targets_and_work_locks() {
         work: 0,
         to: Slot {
             city,
-            building: "palace".into(),
+            owner: BuildingKind::Palace.into(),
             index: 0,
         },
     };
@@ -1725,7 +1724,7 @@ fn culture_options_target_visible_city_state_district_without_private_buildings(
         city,
         kind: DistrictKind::Harbor,
         plot: PlotId(15),
-        buildings: ["lighthouse".into()].into(),
+        buildings: [BuildingKind::Lighthouse].into(),
         ..District::default()
     });
     game.cities.get_mut(city).unwrap().districts.push(harbor);

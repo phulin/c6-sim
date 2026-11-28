@@ -1,5 +1,6 @@
 //! Gathering Storm pillage rewards. No random selection or hidden policy decisions.
 use super::*;
+use crate::model::BuildingKind;
 use crate::model::DistrictKind;
 use crate::modifier::{PillageRewardChannel, pillage_reward_percent};
 pub use crate::rules::Plunder;
@@ -169,29 +170,29 @@ pub(super) fn reward_for(rules: &Ruleset, source: PillageSource<'_>) -> Option<P
 
 /// A district can be pillaged only after its intact buildings are gone. A
 /// building can be targeted only if no other intact building depends on it.
-pub(crate) fn district_target_allowed<'a>(
+pub(crate) fn district_target_allowed(
     rules: &Ruleset,
     kind: DistrictKind,
     construction: crate::production::ConstructionStatus,
     pillaged: bool,
-    buildings: impl Iterator<Item = &'a str>,
+    buildings: impl Iterator<Item = BuildingKind>,
     target: &PillageTarget,
 ) -> bool {
     district_target_reward(rules, kind, construction, pillaged, buildings, target).is_some()
 }
 
-fn district_target_reward<'a>(
+fn district_target_reward(
     rules: &Ruleset,
     kind: DistrictKind,
     construction: crate::production::ConstructionStatus,
     pillaged: bool,
-    mut buildings: impl Iterator<Item = &'a str>,
+    mut buildings: impl Iterator<Item = BuildingKind>,
     target: &PillageTarget,
 ) -> Option<Plunder> {
     let reward = district_reward(rules, kind, construction, pillaged)?;
     let exposed = match target {
         PillageTarget::District => buildings.next().is_none(),
-        PillageTarget::Building(building) => building_is_exposed(rules, kind, buildings, building),
+        PillageTarget::Building(building) => building_is_exposed(rules, kind, buildings, *building),
         _ => false,
     };
     exposed.then_some(reward)
@@ -209,11 +210,11 @@ fn district_reward(
     reward_for(rules, PillageSource::District(kind))
 }
 
-fn building_is_exposed<'a>(
+fn building_is_exposed(
     rules: &Ruleset,
     kind: DistrictKind,
-    buildings: impl Iterator<Item = &'a str>,
-    target: &str,
+    buildings: impl Iterator<Item = BuildingKind>,
+    target: BuildingKind,
 ) -> bool {
     if kind == DistrictKind::Oppidum
         || matches!(
@@ -227,8 +228,7 @@ fn building_is_exposed<'a>(
     for building in buildings {
         present |= building == target;
         if rules.buildings.get(building).is_some_and(|d| {
-            d.prerequisite_building.as_deref() == Some(target)
-                || d.prerequisite_building_any.iter().any(|k| k == target)
+            d.prerequisite_building == Some(target) || d.prerequisite_building_any.contains(&target)
         }) {
             return false;
         }
@@ -240,6 +240,7 @@ fn building_is_exposed<'a>(
 pub(super) fn improvement_base<'a>(rules: &'a Ruleset, kind: &'a str) -> &'a str {
     rules
         .unique_content
+        .items
         .get(kind)
         .and_then(|u| u.replaces.as_deref())
         .unwrap_or(kind)
@@ -542,19 +543,19 @@ pub(super) fn direct_district_target(
     Some(PillageTarget::District)
 }
 
-fn worship_building_order(key: &str) -> usize {
+fn worship_building_order(key: BuildingKind) -> usize {
     // Equal-cost worship buildings can coexist after a change in majority religion.
     // The native building scan breaks ties in ascending definition order.
     [
-        "cathedral",
-        "gurdwara",
-        "meeting_house",
-        "mosque",
-        "pagoda",
-        "synagogue",
-        "wat",
-        "stupa",
-        "dar_e_mehr",
+        BuildingKind::Cathedral,
+        BuildingKind::Gurdwara,
+        BuildingKind::MeetingHouse,
+        BuildingKind::Mosque,
+        BuildingKind::Pagoda,
+        BuildingKind::Synagogue,
+        BuildingKind::Wat,
+        BuildingKind::Stupa,
+        BuildingKind::DarEMehr,
     ]
     .iter()
     .position(|&building| building == key)

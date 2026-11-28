@@ -1,3 +1,4 @@
+use c6_sim::model::BuildingKind;
 use c6_sim::model::DistrictKind;
 use c6_sim::{
     Simulator,
@@ -53,15 +54,19 @@ fn fixture_in(config: GameConfig) -> (c6_sim::rules::Ruleset, Game, CityId) {
     for (kind, buildings) in [
         (
             DistrictKind::TheaterSquare,
-            vec!["amphitheater", "art_museum", "broadcast_center"],
+            vec![
+                BuildingKind::Amphitheater,
+                BuildingKind::ArtMuseum,
+                BuildingKind::BroadcastCenter,
+            ],
         ),
-        (DistrictKind::Campus, vec!["library"]),
+        (DistrictKind::Campus, vec![BuildingKind::Library]),
     ] {
         let d = g.districts.insert(District {
             city,
             kind: kind.into(),
             plot,
-            buildings: buildings.into_iter().map(str::to_string).collect(),
+            buildings: buildings.into_iter().collect(),
             ..District::default()
         });
         g.cities.get_mut(city).unwrap().districts.push(d);
@@ -140,7 +145,7 @@ fn points_are_independent_and_recruit_requires_targeted_activation() {
     assert!(g.systems.culture.works.is_empty());
     let slot = Slot {
         city,
-        building: "amphitheater".into(),
+        owner: BuildingKind::Amphitheater.into(),
         index: 0,
     };
     execute(
@@ -186,20 +191,20 @@ fn works_validate_slots_swaps_and_theming() {
             origin: PlayerId(0),
             location: Slot {
                 city,
-                building: "art_museum".into(),
+                owner: BuildingKind::ArtMuseum.into(),
                 index: i as u8,
             }
             .into(),
         });
     }
-    assert!(culture::themed(&g, city, "art_museum"));
+    assert!(culture::themed(&g, city, BuildingKind::ArtMuseum.into()));
     assert_eq!(culture::city_yields(&r, &g, city).culture, 1800);
     assert_eq!(culture::tourism(&r, &g, PlayerId(0)), 1200);
     let wrong = Command::MoveWork {
         work: 0,
         to: Slot {
             city,
-            building: "amphitheater".into(),
+            owner: BuildingKind::Amphitheater.into(),
             index: 0,
         },
     };
@@ -217,14 +222,14 @@ fn works_validate_slots_swaps_and_theming() {
         work: 0,
         to: Slot {
             city,
-            building: "palace".into(),
+            owner: BuildingKind::Palace.into(),
             index: 0,
         },
     };
     assert!(culture::validate(&r, &g, PlayerId(0), &move_to_palace).is_err());
     g.turn += 10;
     execute(&r, &mut g, move_to_palace);
-    assert!(!culture::themed(&g, city, "art_museum"));
+    assert!(!culture::themed(&g, city, BuildingKind::ArtMuseum.into()));
     c6_sim::engine::transfer_city(&r, &mut g, city, PlayerId(1)).unwrap();
     assert!(g.systems.culture.destroyed_works.contains(&0));
     assert_eq!(culture::tourism(&r, &g, PlayerId(0)), 0);
@@ -257,7 +262,7 @@ fn great_work_relocation_uses_pillaged_slots_and_preserves_rejected_state() {
     let theater = sim.game.cities.get(city).unwrap().districts[0];
     let museum_slots = [0, 1].map(|index| Slot {
         city,
-        building: "art_museum".into(),
+        owner: BuildingKind::ArtMuseum.into(),
         index,
     });
     for (slot, artist) in museum_slots.iter().zip(["donatello", "michelangelo"]) {
@@ -272,7 +277,7 @@ fn great_work_relocation_uses_pillaged_slots_and_preserves_rejected_state() {
     }
     let palace = Slot {
         city,
-        building: "palace".into(),
+        owner: BuildingKind::Palace.into(),
         index: 0,
     };
     sim.game.systems.culture.works.push(Work {
@@ -366,7 +371,7 @@ fn great_work_relocation_uses_pillaged_slots_and_preserves_rejected_state() {
         .get_mut(theater)
         .unwrap()
         .buildings
-        .set_pillaged("art_museum", true);
+        .set_pillaged(BuildingKind::ArtMuseum, true);
     check_scoped(&sim, &swap);
     check_scoped(&sim, &move_work);
     assert_eq!(availability(&sim, &swap), Some(Availability::Known));
@@ -443,7 +448,9 @@ fn great_writer_uses_a_pillaged_amphitheater_at_its_own_plot() {
     let district = game.districts.get_mut(theater).unwrap();
     district.plot = plot;
     district.pillaged = true;
-    district.buildings.set_pillaged("amphitheater", true);
+    district
+        .buildings
+        .set_pillaged(BuildingKind::Amphitheater, true);
     game.systems.culture.people.push(culture::Person {
         definition: "homer".into(),
         owner: actor,
@@ -458,7 +465,7 @@ fn great_writer_uses_a_pillaged_amphitheater_at_its_own_plot() {
     });
     let slot = Slot {
         city,
-        building: "amphitheater".into(),
+        owner: BuildingKind::Amphitheater.into(),
         index: 0,
     };
     let activate = Command::Activate {

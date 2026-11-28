@@ -1,6 +1,6 @@
 use crate::research::membership::{CivicId, ResearchMembership, TechnologyId};
 pub use crate::rules::{
-    CivilizationKind, InstalledPolicies, LeaderKind, compiled_buildings::BuildingKind,
+    BuildingKind, CivilizationKind, InstalledPolicies, LeaderKind,
     compiled_districts::DistrictKind, compiled_governments::GovernmentKind,
     compiled_improvements::ImprovementKind, compiled_projects::ProjectKind,
     compiled_resources::ResourceKind, compiled_units::UnitKind, compiled_wonders::WonderKind,
@@ -12,11 +12,8 @@ use crate::{
     resources::{ResourceBalances, ResourceTypeNames},
     rng::RngStreams,
     rules::{
-        PolicySlot, Ruleset,
-        compiled_buildings::{BuildingNames, BuildingTypeId},
-        compiled_governments::GovernmentNames,
-        compiled_improvements::ImprovementTypeNames,
-        compiled_projects::ProjectNames,
+        PolicySlot, Ruleset, compiled_governments::GovernmentNames,
+        compiled_improvements::ImprovementTypeNames, compiled_projects::ProjectNames,
         compiled_units::UnitTypeNames,
     },
     store::Store,
@@ -700,14 +697,6 @@ pub enum Production {
 }
 
 impl Production {
-    pub(crate) fn bind_building_kind(&mut self, names: Option<&Arc<BuildingNames>>) {
-        if let Self::Building(kind) = self
-            && let Some(names) = names
-        {
-            kind.bind(names);
-        }
-    }
-
     pub(crate) fn bind_project_kind(&mut self, names: Option<&Arc<ProjectNames>>) {
         if let Self::Project(kind) = self
             && let Some(names) = names
@@ -762,11 +751,11 @@ impl District {
         self.naval_access_while_pillaged = false;
     }
 
-    pub fn building_operational(&self, key: &str) -> bool {
+    pub fn building_operational(&self, key: BuildingKind) -> bool {
         crate::production::district_operational(self) && self.buildings.is_unpillaged(key)
     }
 
-    pub fn operating_buildings(&self) -> impl Iterator<Item = &Key> {
+    pub fn operating_buildings(&self) -> impl Iterator<Item = BuildingKind> {
         crate::production::district_operational(self)
             .then(|| self.buildings.unpillaged())
             .into_iter()
@@ -774,7 +763,7 @@ impl District {
     }
 
     /// Installed buildings that supply their own information and modifiers.
-    pub(crate) fn intact_buildings(&self) -> impl Iterator<Item = &Key> {
+    pub(crate) fn intact_buildings(&self) -> impl Iterator<Item = BuildingKind> {
         crate::production::district_completed(self)
             .then(|| self.buildings.unpillaged())
             .into_iter()
@@ -806,329 +795,128 @@ impl BuildingEntry {
 
 /// The district owns all installed buildings in content-key order.
 /// Each installed building has its own pillage status.
-#[derive(Clone, Default)]
-pub struct BuildingInventory(InstalledBuildings);
-
-#[derive(Clone)]
-enum InstalledBuildings {
-    Named(BTreeMap<Key, BuildingEntry>),
-    Bound {
-        names: Arc<BuildingNames>,
-        entries: Vec<(BuildingTypeId, BuildingEntry)>,
-    },
-}
-
-impl Default for InstalledBuildings {
-    fn default() -> Self {
-        Self::Named(BTreeMap::new())
-    }
-}
-
-impl std::fmt::Debug for BuildingInventory {
-    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        formatter.debug_map().entries(self.entries()).finish()
-    }
-}
-
-impl Serialize for BuildingInventory {
-    fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
-        use serde::ser::SerializeMap;
-        let len = match &self.0 {
-            InstalledBuildings::Named(entries) => entries.len(),
-            InstalledBuildings::Bound { entries, .. } => entries.len(),
-        };
-        let mut map = serializer.serialize_map(Some(len))?;
-        for (key, status) in self.entries() {
-            map.serialize_entry(key, &status)?;
-        }
-        map.end()
-    }
-}
-
-impl<'de> Deserialize<'de> for BuildingInventory {
-    fn deserialize<D: serde::Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
-        BTreeMap::deserialize(deserializer).map(|entries| Self(InstalledBuildings::Named(entries)))
-    }
-}
+#[derive(Clone, Debug, Default, Serialize, Deserialize)]
+#[serde(transparent)]
+pub struct BuildingInventory(BTreeMap<BuildingKind, BuildingEntry>);
 
 impl BuildingInventory {
-    pub(crate) fn bind(&mut self, names: &Arc<BuildingNames>) {
-        if matches!(&self.0, InstalledBuildings::Bound { names: current, .. }
-            if Arc::ptr_eq(current, names))
-        {
-            return;
-        }
-        let entries: Option<Vec<_>> = self
-            .entries()
-            .map(|(key, status)| names.resolve(key).map(|id| (id, status)))
-            .collect();
-        if let Some(entries) = entries {
-            self.0 = InstalledBuildings::Bound {
-                names: Arc::clone(names),
-                entries,
-            };
-        } else {
-            self.unbind();
-        }
-    }
-
-    fn unbind(&mut self) {
-        if matches!(self.0, InstalledBuildings::Bound { .. }) {
-            self.0 = InstalledBuildings::Named(
-                self.entries()
-                    .map(|(key, status)| (key.clone(), status))
-                    .collect(),
-            );
-        }
-    }
-
-    fn entry(&self, key: &str) -> Option<BuildingEntry> {
-        match &self.0 {
-            InstalledBuildings::Named(entries) => entries.get(key).copied(),
-            InstalledBuildings::Bound { names, entries } => {
-                let i = entries
-                    .binary_search_by(|(id, _)| names.key(*id).as_str().cmp(key))
-                    .ok()?;
-                Some(entries[i].1)
-            }
-        }
-    }
-
-    pub fn status(&self, key: &str) -> Option<BuildingStatus> {
-        self.entry(key).map(BuildingEntry::status)
+    pub fn status(&self, kind: BuildingKind) -> Option<BuildingStatus> {
+        self.0.get(&kind).copied().map(BuildingEntry::status)
     }
 
     /// Whole Production already invested at the time of damage.
-    pub(crate) fn repair_baseline(&self, key: &str) -> Option<u32> {
-        match self.entry(key)? {
+    pub(crate) fn repair_baseline(&self, kind: BuildingKind) -> Option<u32> {
+        match self.0.get(&kind)? {
             BuildingEntry::Status(_) => None,
-            BuildingEntry::Damaged { repair_baseline } => Some(repair_baseline),
+            BuildingEntry::Damaged { repair_baseline } => Some(*repair_baseline),
         }
     }
 
-    pub(crate) fn status_kind(&self, kind: &BuildingKind) -> Option<BuildingStatus> {
-        if let InstalledBuildings::Bound { names, entries } = &self.0
-            && let Some(id) = kind.bound_id(names)
-        {
-            let i = entries
-                .binary_search_by_key(&id, |(installed, _)| *installed)
-                .ok()?;
-            return Some(entries[i].1.status());
-        }
-        self.status(kind.as_str())
+    pub fn is_installed(&self, kind: BuildingKind) -> bool {
+        self.0.contains_key(&kind)
     }
 
-    pub fn is_installed(&self, key: &str) -> bool {
-        self.status(key).is_some()
+    pub fn is_unpillaged(&self, kind: BuildingKind) -> bool {
+        self.status(kind) == Some(BuildingStatus::Intact)
     }
 
-    pub fn is_unpillaged(&self, key: &str) -> bool {
-        self.status(key) == Some(BuildingStatus::Intact)
-    }
-
-    pub fn is_pillaged(&self, key: &str) -> bool {
-        self.status(key) == Some(BuildingStatus::Pillaged)
+    pub fn is_pillaged(&self, kind: BuildingKind) -> bool {
+        self.status(kind) == Some(BuildingStatus::Pillaged)
     }
 
     pub fn is_empty(&self) -> bool {
-        match &self.0 {
-            InstalledBuildings::Named(entries) => entries.is_empty(),
-            InstalledBuildings::Bound { entries, .. } => entries.is_empty(),
-        }
+        self.0.is_empty()
     }
 
-    pub fn installed(&self) -> impl Iterator<Item = &Key> {
-        self.entries().map(|(key, _)| key)
+    pub fn installed(&self) -> impl Iterator<Item = BuildingKind> + '_ {
+        self.0.keys().copied()
     }
 
-    /// Installed definitions in key order, using the IDs from `names`.
-    pub(crate) fn installed_ids<'a>(
-        &'a self,
-        names: &'a Arc<BuildingNames>,
-    ) -> impl Iterator<Item = (BuildingTypeId, BuildingStatus)> + 'a {
-        let bound = match &self.0 {
-            InstalledBuildings::Bound {
-                names: current,
-                entries,
-            } if Arc::ptr_eq(current, names) => Some(entries),
-            _ => None,
-        };
-        bound
-            .into_iter()
-            .flatten()
-            .map(|&(id, entry)| (id, entry.status()))
-            .chain(
-                (bound.is_none())
-                    .then(|| {
-                        self.entries()
-                            .filter_map(|(key, entry)| Some((names.resolve(key)?, entry.status())))
-                    })
-                    .into_iter()
-                    .flatten(),
-            )
-    }
-
-    pub fn unpillaged(&self) -> impl Iterator<Item = &Key> {
+    pub fn unpillaged(&self) -> impl Iterator<Item = BuildingKind> + '_ {
         self.with_status(BuildingStatus::Intact)
     }
 
-    pub fn pillaged(&self) -> impl Iterator<Item = &Key> {
+    pub fn pillaged(&self) -> impl Iterator<Item = BuildingKind> + '_ {
         self.with_status(BuildingStatus::Pillaged)
     }
 
-    fn entries(&self) -> impl Iterator<Item = (&Key, BuildingEntry)> {
-        let (named, bound) = match &self.0 {
-            InstalledBuildings::Named(entries) => (Some(entries), None),
-            InstalledBuildings::Bound { names, entries } => (None, Some((names, entries))),
-        };
-        named
-            .into_iter()
-            .flat_map(|entries| entries.iter().map(|(key, &status)| (key, status)))
-            .chain(bound.into_iter().flat_map(|(names, entries)| {
-                entries
-                    .iter()
-                    .map(move |&(id, status)| (names.key(id), status))
-            }))
+    pub(crate) fn entries(&self) -> impl Iterator<Item = (BuildingKind, BuildingStatus)> + '_ {
+        self.0.iter().map(|(&kind, &entry)| (kind, entry.status()))
     }
 
-    fn with_status(&self, wanted: BuildingStatus) -> impl Iterator<Item = &Key> {
+    fn with_status(&self, wanted: BuildingStatus) -> impl Iterator<Item = BuildingKind> + '_ {
         self.entries()
-            .filter_map(move |(key, entry)| (entry.status() == wanted).then_some(key))
+            .filter_map(move |(kind, status)| (status == wanted).then_some(kind))
     }
 
-    pub fn install(&mut self, key: Key) {
-        if let InstalledBuildings::Bound { names, entries } = &mut self.0
-            && let Some(id) = names.resolve(&key)
-        {
-            Self::install_id(entries, id);
-            return;
-        }
-        self.install_named(key);
-    }
-
-    pub(crate) fn install_kind(&mut self, kind: &BuildingKind) {
-        if let InstalledBuildings::Bound { names, entries } = &mut self.0
-            && let Some(id) = kind.id_for(names)
-        {
-            Self::install_id(entries, id);
-            return;
-        }
-        self.install_named(kind.as_str().to_owned());
-    }
-
-    fn install_id(entries: &mut Vec<(BuildingTypeId, BuildingEntry)>, id: BuildingTypeId) {
-        if let Err(index) = entries.binary_search_by_key(&id, |(id, _)| *id) {
-            entries.insert(index, (id, BuildingEntry::Status(BuildingStatus::Intact)));
-        }
-    }
-
-    fn install_named(&mut self, key: Key) {
-        self.unbind();
-        if let InstalledBuildings::Named(entries) = &mut self.0 {
-            entries
-                .entry(key)
-                .or_insert(BuildingEntry::Status(BuildingStatus::Intact));
-        }
+    pub fn install(&mut self, kind: BuildingKind) {
+        self.0
+            .entry(kind)
+            .or_insert(BuildingEntry::Status(BuildingStatus::Intact));
     }
 
     /// Ownership conversion preserves the installed damage status.
-    pub(crate) fn rekey(&mut self, keys: &BTreeMap<Key, Key>) {
-        let previous = std::mem::take(self);
-        self.0 = InstalledBuildings::Named(
-            previous
-                .entries()
-                .map(|(key, status)| (keys.get(key).unwrap_or(key).clone(), status))
-                .collect(),
-        );
-        if let InstalledBuildings::Bound { names, .. } = previous.0 {
-            self.bind(&names);
-        }
+    pub(crate) fn rekey(&mut self, kinds: &BTreeMap<BuildingKind, BuildingKind>) {
+        self.0 = std::mem::take(&mut self.0)
+            .into_iter()
+            .map(|(kind, entry)| (kinds.get(&kind).copied().unwrap_or(kind), entry))
+            .collect();
     }
 
-    pub fn remove(&mut self, key: &str) {
-        match &mut self.0 {
-            InstalledBuildings::Named(entries) => {
-                entries.remove(key);
-            }
-            InstalledBuildings::Bound { names, entries } => {
-                if let Ok(i) = entries.binary_search_by(|(id, _)| names.key(*id).as_str().cmp(key))
-                {
-                    entries.remove(i);
-                }
-            }
-        }
+    pub fn remove(&mut self, kind: BuildingKind) {
+        self.0.remove(&kind);
     }
 
-    fn entry_mut(&mut self, key: &str) -> Option<&mut BuildingEntry> {
-        match &mut self.0 {
-            InstalledBuildings::Named(entries) => entries.get_mut(key),
-            InstalledBuildings::Bound { names, entries } => entries
-                .binary_search_by(|(id, _)| names.key(*id).as_str().cmp(key))
-                .ok()
-                .map(|i| &mut entries[i].1),
-        }
-    }
-
-    pub fn set_pillaged(&mut self, key: &str, pillaged: bool) {
+    pub fn set_pillaged(&mut self, kind: BuildingKind, pillaged: bool) {
         let status = if pillaged {
             BuildingStatus::Pillaged
         } else {
             BuildingStatus::Intact
         };
-        if let Some(entry) = self.entry_mut(key)
+        if let Some(entry) = self.0.get_mut(&kind)
             && entry.status() != status
         {
             *entry = BuildingEntry::Status(status);
         }
     }
 
-    pub(crate) fn set_repair_baseline(&mut self, key: &str, repair_baseline: u32) {
-        if let Some(entry) = self.entry_mut(key) {
+    pub(crate) fn set_repair_baseline(&mut self, kind: BuildingKind, repair_baseline: u32) {
+        if let Some(entry) = self.0.get_mut(&kind) {
             *entry = BuildingEntry::Damaged { repair_baseline };
         }
     }
 
     pub fn pillage_all(&mut self) -> bool {
-        fn pillage<'a>(entries: impl Iterator<Item = &'a mut BuildingEntry>) -> bool {
-            let mut changed = false;
-            for entry in entries {
-                if entry.status() == BuildingStatus::Intact {
-                    changed = true;
-                    *entry = BuildingEntry::Status(BuildingStatus::Pillaged);
-                }
-            }
-            changed
-        }
-        match &mut self.0 {
-            InstalledBuildings::Named(entries) => pillage(entries.values_mut()),
-            InstalledBuildings::Bound { entries, .. } => {
-                pillage(entries.iter_mut().map(|(_, status)| status))
+        let mut changed = false;
+        for entry in self.0.values_mut() {
+            if entry.status() == BuildingStatus::Intact {
+                changed = true;
+                *entry = BuildingEntry::Status(BuildingStatus::Pillaged);
             }
         }
+        changed
     }
 }
 
-impl Extend<Key> for BuildingInventory {
-    fn extend<I: IntoIterator<Item = Key>>(&mut self, iter: I) {
-        for key in iter {
-            self.install(key);
+impl Extend<BuildingKind> for BuildingInventory {
+    fn extend<I: IntoIterator<Item = BuildingKind>>(&mut self, iter: I) {
+        for kind in iter {
+            self.install(kind);
         }
     }
 }
 
-impl FromIterator<Key> for BuildingInventory {
-    fn from_iter<I: IntoIterator<Item = Key>>(iter: I) -> Self {
-        Self(InstalledBuildings::Named(
-            iter.into_iter()
-                .map(|key| (key, BuildingEntry::Status(BuildingStatus::Intact)))
-                .collect(),
-        ))
+impl FromIterator<BuildingKind> for BuildingInventory {
+    fn from_iter<I: IntoIterator<Item = BuildingKind>>(iter: I) -> Self {
+        let mut inventory = Self::default();
+        inventory.extend(iter);
+        inventory
     }
 }
 
-impl<const N: usize> From<[Key; N]> for BuildingInventory {
-    fn from(keys: [Key; N]) -> Self {
-        keys.into_iter().collect()
+impl<const N: usize> From<[BuildingKind; N]> for BuildingInventory {
+    fn from(kinds: [BuildingKind; N]) -> Self {
+        kinds.into_iter().collect()
     }
 }
 /// Authoritative action history for the current activation, independent of readiness.
@@ -2722,52 +2510,7 @@ impl Game {
         }
     }
 
-    pub(crate) fn bind_building_types(&mut self, rules: &Ruleset) -> Arc<BuildingNames> {
-        let names = match &self.systems.building_names {
-            Some(names) if names.matches(rules) => Arc::clone(names),
-            _ => {
-                let names = BuildingNames::new(rules);
-                self.systems.building_names = Some(Arc::clone(&names));
-                names
-            }
-        };
-        for (_, district) in self.districts.iter_mut() {
-            district.buildings.bind(&names);
-        }
-        for (_, city) in self.cities.iter_mut() {
-            for item in city.production_orders_mut() {
-                item.bind_building_kind(Some(&names));
-            }
-        }
-        names
-    }
-
-    pub(crate) fn building_kind_for_key(&self, key: &str) -> BuildingKind {
-        self.systems
-            .building_names
-            .as_ref()
-            .and_then(|names| names.resolve(key).map(|id| names.kind(id)))
-            .unwrap_or_else(|| key.into())
-    }
-
-    pub(crate) fn unbind_building_types(&mut self) {
-        self.systems.building_names = None;
-        for (_, district) in self.districts.iter_mut() {
-            district.buildings.unbind();
-        }
-        for (_, city) in self.cities.iter_mut() {
-            for item in city.production_orders_mut() {
-                if let Production::Building(kind) = item {
-                    kind.unbind();
-                }
-            }
-        }
-    }
-
-    pub(crate) fn insert_district(&mut self, mut district: District) -> DistrictId {
-        if let Some(names) = &self.systems.building_names {
-            district.buildings.bind(names);
-        }
+    pub(crate) fn insert_district(&mut self, district: District) -> DistrictId {
         let owner = self.cities.get(district.city).map(|city| city.owner);
         self.ensure_stock_district_slots();
         let id = self.districts.insert(district);
@@ -2953,102 +2696,51 @@ impl Game {
 #[cfg(test)]
 mod building_inventory_tests {
     use super::*;
-    use crate::rules::BuildingDef;
-
-    fn catalog(keys: &[&str]) -> Arc<BuildingNames> {
-        let mut rules = Ruleset::default();
-        for key in keys {
-            rules
-                .buildings
-                .insert((*key).into(), BuildingDef::default());
-        }
-        BuildingNames::new(&rules)
-    }
+    use BuildingKind::{Armory, Factory, Monument, Palace};
+    use BuildingStatus::{Intact, Pillaged};
 
     #[test]
     fn sparse_building_inventory_keeps_status_order_and_snapshot_bytes() {
-        use BuildingStatus::{Intact, Pillaged};
-
-        let names = catalog(&["armory", "factory", "monument", "palace"]);
         let mut buildings = BuildingInventory::default();
-        assert!(buildings.is_empty());
-        assert!(!buildings.pillage_all());
-        buildings.bind(&names);
         assert!(buildings.is_empty());
         assert!(!buildings.pillage_all());
         assert_eq!(serde_json::to_vec(&buildings).unwrap(), b"{}");
 
-        buildings.extend(["palace".into(), "armory".into()]);
-        buildings.set_pillaged("factory", true);
-        buildings.set_pillaged("armory", true);
-        buildings.install("armory".into());
+        buildings.extend([Palace, Armory]);
+        buildings.set_pillaged(Factory, true);
+        buildings.set_repair_baseline(Armory, 37);
+        buildings.set_pillaged(Armory, true);
+        buildings.install(Armory);
 
-        assert_eq!(
-            buildings.status_kind(&names.kind(names.resolve("armory").unwrap())),
-            Some(Pillaged)
-        );
-        assert_eq!(
-            buildings.status_kind(&names.kind(names.resolve("palace").unwrap())),
-            Some(Intact)
-        );
-        assert_eq!(
-            buildings.status_kind(&names.kind(names.resolve("factory").unwrap())),
-            None
-        );
-        assert_eq!(
-            buildings
-                .installed()
-                .map(String::as_str)
-                .collect::<Vec<_>>(),
-            ["armory", "palace"]
-        );
-        assert_eq!(
-            buildings.pillaged().map(String::as_str).collect::<Vec<_>>(),
-            ["armory"]
-        );
-        assert_eq!(
-            buildings
-                .unpillaged()
-                .map(String::as_str)
-                .collect::<Vec<_>>(),
-            ["palace"]
-        );
+        assert_eq!(buildings.status(Armory), Some(Pillaged));
+        assert_eq!(buildings.status(Palace), Some(Intact));
+        assert_eq!(buildings.status(Factory), None);
+        assert_eq!(buildings.repair_baseline(Armory), Some(37));
+        assert_eq!(buildings.installed().collect::<Vec<_>>(), [Armory, Palace]);
+        assert_eq!(buildings.pillaged().collect::<Vec<_>>(), [Armory]);
+        assert_eq!(buildings.unpillaged().collect::<Vec<_>>(), [Palace]);
 
-        let expected = br#"{"armory":"Pillaged","palace":"Intact"}"#;
-        assert_eq!(serde_json::to_vec(&buildings).unwrap(), expected);
-        let mut loaded: BuildingInventory = serde_json::from_slice(expected).unwrap();
-        assert_eq!(
-            loaded.status_kind(&names.kind(names.resolve("armory").unwrap())),
-            Some(Pillaged)
-        );
-        loaded.bind(&names);
-        assert_eq!(serde_json::to_vec(&loaded).unwrap(), expected);
-
+        let wire = br#"{"armory":{"repair_baseline":37},"palace":"Intact"}"#;
+        assert_eq!(serde_json::to_vec(&buildings).unwrap(), wire);
+        let mut loaded: BuildingInventory = serde_json::from_slice(wire).unwrap();
+        assert_eq!(serde_json::to_vec(&loaded).unwrap(), wire);
         assert!(loaded.pillage_all());
         assert!(!loaded.pillage_all());
-        loaded.rekey(&BTreeMap::from([("armory".into(), "monument".into())]));
-        assert_eq!(
-            loaded.status_kind(&names.kind(names.resolve("monument").unwrap())),
-            Some(Pillaged)
-        );
-        assert!(!loaded.is_installed("armory"));
-        loaded.remove("palace");
-        loaded.set_pillaged("monument", false);
-        assert!(loaded.is_unpillaged("monument"));
-        assert_eq!(
-            loaded.installed().map(String::as_str).collect::<Vec<_>>(),
-            ["monument"]
-        );
+        loaded.rekey(&BTreeMap::from([(Armory, Monument)]));
+        assert_eq!(loaded.status(Monument), Some(Pillaged));
+        assert_eq!(loaded.repair_baseline(Monument), Some(37));
+        assert!(!loaded.is_installed(Armory));
 
-        loaded.install_kind(&"unknown".into());
-        assert_eq!(loaded.status("unknown"), Some(Intact));
-        assert_eq!(
-            loaded.status_kind(&names.kind(names.resolve("monument").unwrap())),
-            Some(Intact)
-        );
-        loaded.remove("unknown");
-        loaded.bind(&names);
-        assert!(matches!(loaded.0, InstalledBuildings::Bound { .. }));
+        loaded.remove(Palace);
+        loaded.set_pillaged(Monument, false);
+        assert!(loaded.is_unpillaged(Monument));
+        assert_eq!(loaded.repair_baseline(Monument), None);
+        assert_eq!(loaded.installed().collect::<Vec<_>>(), [Monument]);
+
+        let legacy: BuildingInventory = serde_json::from_str(r#"{"armory":"Pillaged"}"#).unwrap();
+        assert!(legacy.is_pillaged(Armory));
+        assert_eq!(legacy.repair_baseline(Armory), None);
+        assert!(serde_json::from_str::<BuildingInventory>(r#"{"abbey":"Intact"}"#).is_err());
     }
 }
 

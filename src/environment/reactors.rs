@@ -5,7 +5,8 @@ use crate::{
     rules::Domain,
 };
 
-pub(super) const NUCLEAR_PLANT: &str = "nuclear_power_plant";
+pub(super) const NUCLEAR_PLANT: crate::model::BuildingKind =
+    crate::model::BuildingKind::NuclearPowerPlant;
 
 pub(super) fn reactor_at(game: &Game, plot: PlotId) -> Option<(DistrictId, &District)> {
     game.districts.iter().find(|(_, district)| {

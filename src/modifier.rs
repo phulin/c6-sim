@@ -90,8 +90,8 @@ pub use upgrade_cost::{UpgradeCostChannel, UpgradeCostModifier, UpgradeCostRecip
 /// Selects a non-unit production order independently of its rate operation.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub enum ItemProductionSelector {
-    Buildings(Vec<Key>),
-    ExactBuildings(Vec<Key>),
+    Buildings(Vec<crate::model::BuildingKind>),
+    ExactBuildings(Vec<crate::model::BuildingKind>),
     DefensiveBuildings,
     AllDistricts,
     Districts(Vec<DistrictKind>),
@@ -136,7 +136,7 @@ impl ItemProductionSelector {
     pub(crate) fn is_valid(&self, rules: &crate::rules::Ruleset) -> bool {
         match self {
             Self::Buildings(keys) | Self::ExactBuildings(keys) => {
-                !keys.is_empty() && keys.iter().all(|k| rules.buildings.contains_key(k))
+                !keys.is_empty() && keys.iter().all(|k| rules.buildings.contains_key(*k))
             }
             Self::Districts(keys)
             | Self::ExactDistricts(keys)
@@ -166,20 +166,17 @@ impl ItemProductionSelector {
         item: &crate::model::Production,
         prerequisite_free_wonder_era: Option<Era>,
     ) -> bool {
-        use crate::{
-            civilization::{ContentKind, is_kind},
-            model::Production,
-        };
+        use crate::{civilization::is_building, model::Production};
         match (self, item) {
-            (Self::Buildings(keys), Production::Building(kind)) => keys
-                .iter()
-                .any(|base| is_kind(rules, ContentKind::Building, kind, base)),
+            (Self::Buildings(keys), Production::Building(kind)) => {
+                keys.iter().any(|base| is_building(rules, *kind, *base))
+            }
             (Self::ExactBuildings(keys), Production::Building(kind)) => {
-                keys.iter().any(|key| kind.as_str() == key)
+                keys.iter().any(|key| kind == key)
             }
             (Self::DefensiveBuildings, Production::Building(kind)) => rules
                 .buildings
-                .get(kind.as_str())
+                .get(*kind)
                 .is_some_and(|building| building.defense > 0),
             (Self::AllDistricts, Production::District { .. }) => true,
             (Self::Districts(keys), _) => Self::districts_match(rules, item, keys, false),
@@ -220,10 +217,9 @@ impl ItemProductionSelector {
         use crate::model::Production;
         let district = match item {
             Production::District { kind, .. } => Some(*kind),
-            Production::Building(kind) if include_buildings => rules
-                .buildings
-                .get(kind.as_str())
-                .map(|building| building.district),
+            Production::Building(kind) if include_buildings => {
+                rules.buildings.get(*kind).map(|building| building.district)
+            }
             _ => None,
         };
         district.is_some_and(|kind| keys.iter().any(|&base| is_district(rules, kind, base)))

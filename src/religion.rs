@@ -1,4 +1,5 @@
 //! Religion founding, beliefs, and conversion. See `docs/culture.md#religion`.
+use crate::model::BuildingKind;
 use crate::model::DistrictKind;
 mod apostle_decisions;
 mod beliefs;
@@ -20,11 +21,11 @@ use crate::{
     yields::Yields,
 };
 use apostle_decisions::ApostleDecisionPlan;
-pub(crate) use beliefs::pantheon_adjacency_modifiers;
 pub(crate) use beliefs::{
     add_follower_trade_yields, great_person_points, housing_sources, represented_religions,
 };
 pub use beliefs::{install_rules, unsupported_beliefs};
+pub(crate) use beliefs::{is_worship_building, pantheon_adjacency_modifiers};
 pub(crate) use choices::Choices;
 pub use choices::Scope as DecisionScope;
 pub use effects::*;
@@ -175,11 +176,11 @@ pub enum Command {
 }
 /// Canonical worship building selected by the religion's original founder.
 /// Ownership of a city or the founder's current empire majority does not alter it.
-pub fn founded_worship_building<'a>(
+pub fn founded_worship_building(
     rules: &Ruleset,
-    game: &'a Game,
+    game: &Game,
     founder: PlayerId,
-) -> Option<&'a str> {
+) -> Option<BuildingKind> {
     game.world
         .religions
         .iter()
@@ -187,8 +188,8 @@ pub fn founded_worship_building<'a>(
         .1
         .beliefs
         .iter_ids()
-        .find(|id| id.category() == Category::Worship && rules.buildings.contains_key(id.key()))
-        .map(BeliefId::key)
+        .filter_map(beliefs::worship_building)
+        .find(|&kind| rules.buildings.contains_key(kind))
 }
 fn has(game: &Game, religion: ReligionId, belief: BeliefId) -> bool {
     game.world
@@ -273,19 +274,13 @@ fn city_center_in_reach(actor: PlayerId, city_owner: PlayerId, distance: Option<
 fn district_is(rules: &Ruleset, key: DistrictKind, base: DistrictKind) -> bool {
     crate::civilization::is_district(rules, key, base)
 }
-fn building(rules: &Ruleset, game: &Game, city: CityId, key: &str) -> bool {
+fn building(rules: &Ruleset, game: &Game, city: CityId, key: BuildingKind) -> bool {
     game.cities.get(city).is_some_and(|c| {
         c.districts.iter().any(|id| {
             game.districts.get(*id).is_some_and(|d| {
                 crate::production::district_operational(d)
-                    && d.operating_buildings().any(|actual| {
-                        crate::civilization::is_kind(
-                            rules,
-                            crate::civilization::ContentKind::Building,
-                            actual,
-                            key,
-                        )
-                    })
+                    && d.operating_buildings()
+                        .any(|actual| crate::civilization::is_building(rules, actual, key))
             })
         })
     })
@@ -1770,7 +1765,7 @@ pub fn plot_yields(rules: &Ruleset, game: &Game, owner: PlayerId, plot: PlotId) 
 pub(crate) fn pagoda_favor(rules: &Ruleset, game: &Game, actor: PlayerId) -> i64 {
     game.cities
         .iter()
-        .filter(|(id, c)| c.owner == actor && building(rules, game, *id, "pagoda"))
+        .filter(|(id, c)| c.owner == actor && building(rules, game, *id, BuildingKind::Pagoda))
         .count() as i64
 }
 pub fn on_player_turn(rules: &Ruleset, game: &mut Game, actor: PlayerId) -> Vec<String> {
@@ -1976,8 +1971,8 @@ pub fn validate_state(rules: &Ruleset, game: &Game) -> Result<(), String> {
 }
 
 /// Notify creation/repair, preserving the canonical era through capture and serialization.
-pub fn building_completed(game: &mut Game, city: CityId, key: &str) {
-    if key == "dar_e_mehr" {
+pub fn building_completed(game: &mut Game, city: CityId, key: BuildingKind) {
+    if key == BuildingKind::DarEMehr {
         game.systems.religion.surviving_dar_e_mehr.remove(&city);
         game.systems
             .religion
@@ -1985,8 +1980,8 @@ pub fn building_completed(game: &mut Game, city: CityId, key: &str) {
             .insert(city, game.world.era);
     }
 }
-pub fn building_repaired(game: &mut Game, city: CityId, key: &str) {
-    if key == "dar_e_mehr" && game.systems.religion.surviving_dar_e_mehr.remove(&city) {
+pub fn building_repaired(game: &mut Game, city: CityId, key: BuildingKind) {
+    if key == BuildingKind::DarEMehr && game.systems.religion.surviving_dar_e_mehr.remove(&city) {
         return;
     }
     building_completed(game, city, key);

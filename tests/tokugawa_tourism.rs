@@ -1,4 +1,5 @@
 //! Synthetic public-reference rules; no original-game parity claim.
+use c6_sim::model::BuildingKind;
 use c6_sim::model::{DistrictKind, WonderKind};
 use c6_sim::{
     MovementPoints,
@@ -63,7 +64,13 @@ fn fixture() -> (Ruleset, Game, [CityId; 3]) {
     }
     (r, g, cities.try_into().unwrap())
 }
-fn district(g: &mut Game, city: CityId, plot: PlotId, kind: DistrictKind, buildings: &[&str]) {
+fn district(
+    g: &mut Game,
+    city: CityId,
+    plot: PlotId,
+    kind: DistrictKind,
+    buildings: &[BuildingKind],
+) {
     let d = g.districts.insert(District {
         city,
         plot,
@@ -76,7 +83,7 @@ fn district(g: &mut Game, city: CityId, plot: PlotId, kind: DistrictKind, buildi
                 | DistrictKind::Oppidum
         )
         .then(Default::default),
-        buildings: buildings.iter().map(|s| (*s).into()).collect(),
+        buildings: buildings.iter().copied().collect(),
         ..Default::default()
     });
     g.cities.get_mut(city).unwrap().districts.push(d);
@@ -120,7 +127,7 @@ fn writing(g: &mut Game, city: CityId) {
         city,
         PlotId(64),
         DistrictKind::TheaterSquare,
-        &["amphitheater"],
+        &[BuildingKind::Amphitheater],
     );
     g.systems.culture.works.push(Work {
         name: "Synthetic writing".into(),
@@ -130,7 +137,7 @@ fn writing(g: &mut Game, city: CityId) {
         origin: PlayerId(0),
         location: Slot {
             city,
-            building: "amphitheater".into(),
+            owner: BuildingKind::Amphitheater.into(),
             index: 0,
         }
         .into(),
@@ -242,7 +249,7 @@ fn normal_sources_and_kenzo_share_the_same_route_modifier() {
         a,
         center,
         DistrictKind::CityCenter,
-        &["ancient_walls"],
+        &[BuildingKind::AncientWalls],
     );
     g.world.wonders.insert(WonderKind::Oracle, a);
     g.world.religions.insert(Religion {

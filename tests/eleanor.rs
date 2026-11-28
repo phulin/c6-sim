@@ -1,3 +1,4 @@
+use c6_sim::model::BuildingKind;
 use c6_sim::model::DistrictKind;
 use c6_sim::{
     content::stock_ruleset,
@@ -79,7 +80,7 @@ fn city(game: &mut Game, owner: PlayerId, plot: u32, population: u32) -> CityId 
         city,
         kind: DistrictKind::TheaterSquare,
         plot,
-        buildings: ["amphitheater".into()].into(),
+        buildings: [BuildingKind::Amphitheater].into(),
         ..Default::default()
     });
     game.cities.get_mut(city).unwrap().districts.push(district);
@@ -103,7 +104,7 @@ fn create_work(rules: &Ruleset, game: &mut Game, city: CityId) {
             person: 0,
             target: Target::Slot(Slot {
                 city,
-                building: "amphitheater".into(),
+                owner: BuildingKind::Amphitheater.into(),
                 index: 0,
             }),
         },
@@ -248,7 +249,7 @@ fn actual_work_creation_move_distance_and_settlement_for_both_civilizations() {
             work: 0,
             to: Slot {
                 city: far,
-                building: "amphitheater".into(),
+                owner: BuildingKind::Amphitheater.into(),
                 index: 0,
             },
         };
@@ -262,7 +263,7 @@ fn actual_work_creation_move_distance_and_settlement_for_both_civilizations() {
             work: 0,
             to: Slot {
                 city: near,
-                building: "amphitheater".into(),
+                owner: BuildingKind::Amphitheater.into(),
                 index: 0,
             },
         };
@@ -496,7 +497,7 @@ fn trade_and_heist_resolve_current_home_owner_without_work_counters() {
                 work: 0,
                 destination: Slot {
                     city: target,
-                    building: "amphitheater".into(),
+                    owner: BuildingKind::Amphitheater.into(),
                     index: 0,
                 },
             }],

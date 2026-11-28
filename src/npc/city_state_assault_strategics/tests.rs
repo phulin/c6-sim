@@ -180,7 +180,7 @@ fn production_boost_enters_forecast_at_deactivation() {
         .investments
         .insert("engineering".into(), price - 2_000);
 
-    let walls = Production::Building("ancient_walls".into());
+    let walls = Production::Building(crate::model::BuildingKind::AncientWalls);
     crate::production::select(&rules, &mut game, city, walls.clone()).unwrap();
     let cost = crate::query::production_cost_in_city(&rules, &game, city, &walls).unwrap();
     crate::production::add(&rules, &mut game, city, cost).unwrap();

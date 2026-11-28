@@ -2,6 +2,7 @@ use super::{
     Condition, Effect, ItemProductionModifier, ItemProductionSelector, Modifier, Operation, Target,
     Value,
 };
+use crate::model::BuildingKind;
 use crate::model::DistrictKind;
 use crate::{
     diplomacy::CityStateCategory,
@@ -62,9 +63,12 @@ static DEFAULT_LEADER: LazyLock<CityStateProduction> = LazyLock::new(|| {
             district(DistrictKind::Harbor),
             ItemProductionModifier {
                 selector: ItemProductionSelector::ExactBuildings(
-                    ["ancient_walls", "medieval_walls", "renaissance_walls"]
-                        .map(Into::into)
-                        .to_vec(),
+                    [
+                        BuildingKind::AncientWalls,
+                        BuildingKind::MedievalWalls,
+                        BuildingKind::RenaissanceWalls,
+                    ]
+                    .to_vec(),
                 ),
                 operation: Operation::AddPercent(Value::Production(200)),
             },

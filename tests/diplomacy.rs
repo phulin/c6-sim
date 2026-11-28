@@ -1,3 +1,4 @@
+use c6_sim::model::BuildingKind;
 use c6_sim::model::{DistrictKind, WonderKind};
 use c6_sim::{
     action_space::Availability,
@@ -568,7 +569,7 @@ fn envoy_tiers_are_local_and_geneva_modifies_recurring_empire_science() {
         city: capital,
         kind: DistrictKind::Campus,
         plot: PlotId(2),
-        buildings: ["library".into()].into(),
+        buildings: [BuildingKind::Library].into(),
         ..District::default()
     });
     game.cities.get_mut(capital).unwrap().districts.push(campus);
@@ -581,7 +582,7 @@ fn envoy_tiers_are_local_and_geneva_modifies_recurring_empire_science() {
         .get_mut(campus)
         .unwrap()
         .buildings
-        .install("university".into());
+        .install(BuildingKind::University);
     game.players.get_mut(a).unwrap().envoys.insert(cs, 3);
     assert_eq!(d::city_yields(&rules, &game, capital).science, 400);
     assert_eq!(
@@ -601,7 +602,7 @@ fn envoy_tiers_are_local_and_geneva_modifies_recurring_empire_science() {
         .get_mut(campus)
         .unwrap()
         .buildings
-        .install("research_lab".into());
+        .install(BuildingKind::ResearchLab);
     game.players.get_mut(a).unwrap().envoys.insert(cs, 6);
     assert_eq!(d::city_yields(&rules, &game, capital).science, 700);
     // The Research Lab and its envoy tier bring the base to 7680 Q8.

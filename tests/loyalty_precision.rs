@@ -107,7 +107,7 @@ fn dracones_fixture(age: Age) -> (Simulator, CityId, CityId) {
     rival_state.research.selected = Some("pottery".into());
     rival_state.civic_research.selected = Some("code_of_laws".into());
     sim.game.cities.get_mut(rival_city).unwrap().production =
-        Some(Production::Building("monument".into()));
+        Some(Production::Building(c6_sim::model::BuildingKind::Monument));
     let player = sim.game.players.get_mut(owner).unwrap();
     let overseas = player.cities[1];
     player.capital = Some(home);
@@ -427,7 +427,7 @@ fn stock_free_city_credits_emissary_and_great_works_at_ten_tiles() {
             origin: eleanor,
             location: Slot {
                 city,
-                building: "amphitheater".into(),
+                owner: c6_sim::model::BuildingKind::Amphitheater.into(),
                 index: 0,
             }
             .into(),

@@ -2,6 +2,7 @@
 use super::*;
 use crate::MovementPoints;
 use crate::civilization::{self, ContentKind};
+use crate::model::BuildingKind;
 use crate::model::DistrictKind;
 use crate::ordinary_content::{PolicyEffect, active_policy_effects};
 use crate::query::{self, OccupancyLayer, construction::GreatPersonPlacement};
@@ -70,9 +71,9 @@ pub enum PersonEffect {
         civic: bool,
         complete: bool,
     },
-    Building(String),
+    Building(BuildingKind),
     BuildingYield {
-        building: String,
+        building: BuildingKind,
         yields: Yields,
     },
     Yield(Yields),
@@ -209,7 +210,7 @@ pub struct PeopleState {
     /// Waiting activity for live standalone Great People, keyed by stable Person index.
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub person_waiting: BTreeMap<u32, PersonWaiting>,
-    pub building_yields: BTreeMap<PlayerId, BTreeMap<String, Yields>>,
+    pub building_yields: BTreeMap<PlayerId, BTreeMap<BuildingKind, Yields>>,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -1569,11 +1570,10 @@ impl EffectActivation {
             PersonEffect::AnnexTile=>matches!(target,Target::Plot(id) if game.board.get(*id).is_some_and(|t|t.owner.is_none()&&t.city.is_none()&&t.district.is_none())&&game.players.get(actor).is_some_and(|p|p.cities.iter().any(|c|game.cities.get(*c).is_some_and(|c|game.board.distance(c.plot,*id).is_some_and(|n|n<=3))))),
             PersonEffect::TileLuxury=>game.board.get(plot).and_then(|t|t.resource.as_deref()).and_then(|r|rules.resources.get(r)).is_some_and(|r|r.class==ResourceClass::Luxury),
             PersonEffect::Building(base) => {
-                let key = civilization::replacement_for(
+                let key = civilization::building_for(
                     rules,
                     game.players.get(actor).unwrap(),
-                    ContentKind::Building,
-                    base,
+                    *base,
                 );
                 let Some(city) = city.filter(|city| owned(game, actor, *city)) else {
                     return false;
@@ -1752,14 +1752,12 @@ impl EffectActivation {
                     }
                 }
                 PersonEffect::Building(key) => {
-                    let key = crate::civilization::replacement_for(
+                    let key = crate::civilization::building_for(
                         rules,
                         game.players.get(actor).unwrap(),
-                        crate::civilization::ContentKind::Building,
-                        &key,
-                    )
-                    .to_owned();
-                    crate::engine::grant_building(rules, game, city.unwrap(), &key)
+                        key,
+                    );
+                    crate::engine::grant_building(rules, game, city.unwrap(), key)
                         .expect("validated free building grant");
                 }
                 PersonEffect::BuildingYield { building, yields } => {
@@ -2230,14 +2228,8 @@ pub fn person_city_yields(rules: &Ruleset, game: &Game, city: CityId) -> Yields 
             for id in &c.districts {
                 if game.districts.get(*id).is_some_and(|d| {
                     crate::production::district_operational(d)
-                        && d.operating_buildings().any(|building| {
-                            crate::civilization::is_kind(
-                                rules,
-                                crate::civilization::ContentKind::Building,
-                                building,
-                                k,
-                            )
-                        })
+                        && d.operating_buildings()
+                            .any(|building| crate::civilization::is_building(rules, building, *k))
                 }) {
                     y += *v;
                 }
@@ -2456,9 +2448,9 @@ pub(super) fn complete_definition(d: &mut PersonDef) {
     let empire = |key: EmpireBonusKind, value| EmpireBonus { key, value };
     let city = |key: CityBonusKind, value| CityBonus { key, value };
     let district = |key: DistrictBonusKind, value| DistrictBonus { key, value };
-    let building = |key: &str| Building(key.into());
-    let by = |key: &str, yields| BuildingYield {
-        building: key.into(),
+    let building = Building;
+    let by = |key: BuildingKind, yields| BuildingYield {
+        building: key,
         yields,
     };
     let spawn = |unit: &str, promoted| Spawn {
@@ -2531,9 +2523,9 @@ pub(super) fn complete_definition(d: &mut PersonDef) {
         "hannibal_barca" => vec![promote(0)],
         "hanno_the_navigator" => vec![NavalMelee],
         "hypatia" => vec![
-            building("library"),
+            building(BuildingKind::Library),
             by(
-                "library",
+                BuildingKind::Library,
                 Yields {
                     science: 100,
                     ..Yields::ZERO
@@ -2580,7 +2572,10 @@ pub(super) fn complete_definition(d: &mut PersonDef) {
         "imhotep" => vec![wonder(17500, true)],
         "irene_of_athens" => vec![GovernorTitle],
         "isidore_of_miletus" => vec![wonder(21500, false)],
-        "james_of_st_george" => vec![building("ancient_walls"), building("medieval_walls")],
+        "james_of_st_george" => vec![
+            building(BuildingKind::AncientWalls),
+            building(BuildingKind::MedievalWalls),
+        ],
         "leif_erikson" => vec![
             empire(EmpireBonusKind::NavalSight, 1),
             empire(EmpireBonusKind::NavalOcean, 1),
@@ -2621,8 +2616,8 @@ pub(super) fn complete_definition(d: &mut PersonDef) {
             amount: 25000,
         }],
         "giovanni_de_medici" => vec![
-            building("market"),
-            building("bank"),
+            building(BuildingKind::Market),
+            building(BuildingKind::Bank),
             city(CityBonusKind::MediciBankSlots, 2),
         ],
         "gustavus_adolphus" => vec![spawn("bombard", true)],
@@ -2632,10 +2627,10 @@ pub(super) fn complete_definition(d: &mut PersonDef) {
             empire(EmpireBonusKind::HappinessYields, 40),
         ],
         "isaac_newton" => vec![
-            building("library"),
-            building("university"),
+            building(BuildingKind::Library),
+            building(BuildingKind::University),
             by(
-                "university",
+                BuildingKind::University,
                 Yields {
                     science: 200,
                     ..Yields::ZERO
@@ -2646,7 +2641,7 @@ pub(super) fn complete_definition(d: &mut PersonDef) {
         "joan_of_arc" => vec![Relic],
         "leonardo_da_vinci" => vec![
             by(
-                "workshop",
+                BuildingKind::Workshop,
                 Yields {
                     culture: 300,
                     ..Yields::ZERO
@@ -2676,15 +2671,15 @@ pub(super) fn complete_definition(d: &mut PersonDef) {
         "dmitri_mendeleev" => vec![b("chemistry"), random(1, Era::Industrial, Era::Industrial)],
         "gustave_eiffel" => vec![wonder(48000, false)],
         "horatio_nelson" => vec![
-            building("lighthouse"),
-            building("shipyard"),
+            building(BuildingKind::Lighthouse),
+            building(BuildingKind::Shipyard),
             empire(EmpireBonusKind::NavalFlanking, 50),
         ],
         "james_watt" => vec![
-            building("workshop"),
-            building("factory"),
+            building(BuildingKind::Workshop),
+            building(BuildingKind::Factory),
             by(
-                "factory",
+                BuildingKind::Factory,
                 Yields {
                     production: 200,
                     ..Yields::ZERO
@@ -2704,7 +2699,7 @@ pub(super) fn complete_definition(d: &mut PersonDef) {
         "alan_turing" => vec![b("computers"), random(1, Era::Modern, Era::Modern)],
         "albert_einstein" => vec![
             by(
-                "research_lab",
+                BuildingKind::ResearchLab,
                 Yields {
                     science: 400,
                     ..Yields::ZERO
@@ -2910,10 +2905,10 @@ pub fn regional_bonuses(game: &Game, city: CityId) -> (i32, i32) {
         {
             continue;
         }
-        if d.building_operational("factory")
-            || d.building_operational("nuclear_power_plant")
-            || d.building_operational("oil_power_plant")
-            || d.building_operational("coal_power_plant")
+        if d.building_operational(BuildingKind::Factory)
+            || d.building_operational(BuildingKind::NuclearPowerPlant)
+            || d.building_operational(BuildingKind::OilPowerPlant)
+            || d.building_operational(BuildingKind::CoalPowerPlant)
         {
             production = production.max(district_bonus(
                 game,
@@ -2921,10 +2916,9 @@ pub fn regional_bonuses(game: &Game, city: CityId) -> (i32, i32) {
                 DistrictBonusKind::RegionalProduction,
             ));
         }
-        if d.building_operational("zoo")
-            || d.building_operational("stadium")
-            || d.building_operational("aquarium")
-            || d.building_operational("aquatics_center")
+        if d.building_operational(BuildingKind::Zoo)
+            || d.building_operational(BuildingKind::Stadium)
+            || d.building_operational(BuildingKind::Aquarium)
         {
             amenities = amenities.max(district_bonus(
                 game,
@@ -4401,37 +4395,49 @@ pub fn finalize_people_metadata(rules: &mut Ruleset) {
             },
         };
     }
-    for (key, def) in &mut rules.buildings {
+    for (key, def) in rules.buildings.iter_mut() {
         let base = rules
             .unique_content
+            .buildings
             .get(key)
-            .and_then(|u| u.replaces.as_deref())
+            .and_then(|u| u.replaces)
             .unwrap_or(key);
-        def.great_people_points = match key.as_str() {
-            "marae" => vec![],
-            "tlachtli" => vec![(General, 100)],
-            "navigation_school" => vec![(Scientist, 100), (Admiral, 100)],
-            "queens_bibliotheque" => vec![(Writer, 200), (Artist, 200), (Musician, 200)],
+        def.great_people_points = match key {
+            BuildingKind::Marae => vec![],
+            BuildingKind::Tlachtli => vec![(General, 100)],
+            BuildingKind::NavigationSchool => vec![(Scientist, 100), (Admiral, 100)],
+            BuildingKind::QueensBibliotheque => vec![(Writer, 200), (Artist, 200), (Musician, 200)],
             _ => match base {
-                "library" | "university" | "research_lab" => vec![(Scientist, 100)],
-                "barracks" | "stable" | "armory" | "military_academy" => vec![(General, 100)],
-                "lighthouse" | "shipyard" | "seaport" => vec![(Admiral, 100)],
-                "workshop"
-                | "factory"
-                | "coal_power_plant"
-                | "oil_power_plant"
-                | "nuclear_power_plant" => vec![(Engineer, 100)],
-                "market" | "bank" | "stock_exchange" => vec![(Merchant, 100)],
-                "shrine" | "temple" => vec![(Prophet, 100)],
-                "amphitheater" => vec![(Writer, 100)],
-                "art_museum" | "archaeological_museum" => vec![(Writer, 100), (Artist, 200)],
-                "broadcast_center" => vec![(Artist, 100), (Musician, 200)],
+                BuildingKind::Library | BuildingKind::University | BuildingKind::ResearchLab => {
+                    vec![(Scientist, 100)]
+                }
+                BuildingKind::Barracks
+                | BuildingKind::Stable
+                | BuildingKind::Armory
+                | BuildingKind::MilitaryAcademy => vec![(General, 100)],
+                BuildingKind::Lighthouse | BuildingKind::Shipyard | BuildingKind::Seaport => {
+                    vec![(Admiral, 100)]
+                }
+                BuildingKind::Workshop
+                | BuildingKind::Factory
+                | BuildingKind::CoalPowerPlant
+                | BuildingKind::OilPowerPlant
+                | BuildingKind::NuclearPowerPlant => vec![(Engineer, 100)],
+                BuildingKind::Market | BuildingKind::Bank | BuildingKind::StockExchange => {
+                    vec![(Merchant, 100)]
+                }
+                BuildingKind::Shrine | BuildingKind::Temple => vec![(Prophet, 100)],
+                BuildingKind::Amphitheater => vec![(Writer, 100)],
+                BuildingKind::ArtMuseum | BuildingKind::ArchaeologicalMuseum => {
+                    vec![(Writer, 100), (Artist, 200)]
+                }
+                BuildingKind::BroadcastCenter => vec![(Artist, 100), (Musician, 200)],
                 _ => vec![],
             },
         };
     }
 }
-pub fn building_active(game: &Game, id: DistrictId, key: &str) -> bool {
+pub fn building_active(game: &Game, id: DistrictId, key: BuildingKind) -> bool {
     game.districts
         .get(id)
         .is_some_and(|d| d.building_operational(key))

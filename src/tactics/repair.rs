@@ -1,12 +1,13 @@
 //! City production repairs; builders cannot repair district structures.
 use super::*;
+use crate::model::BuildingKind;
 use crate::model::WonderKind;
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub enum RepairTarget {
     District(DistrictId),
     Building {
         district: DistrictId,
-        building: String,
+        building: BuildingKind,
     },
     Wonder(PlotId),
 }
@@ -44,12 +45,7 @@ pub fn validate_repair(
                         crate::production::district_completed(district)
                             && district.buildings.unpillaged().any(|actual| {
                                 prerequisites.iter().any(|required| {
-                                    crate::civilization::is_kind(
-                                        rules,
-                                        crate::civilization::ContentKind::Building,
-                                        actual,
-                                        required,
-                                    )
+                                    crate::civilization::is_building(rules, actual, *required)
                                 })
                             })
                     })
@@ -84,17 +80,17 @@ pub fn validate_repair(
             }
         }
         RepairTarget::Building { building, .. } => {
-            if building == "palace" {
+            if *building == BuildingKind::Palace {
                 return Err("the Palace cannot be repaired manually".into());
             }
             let def = rules
                 .buildings
-                .get(building)
+                .get(*building)
                 .ok_or("unknown repair building")?;
             if d.pillaged {
                 return Err("repair district before its buildings".into());
             }
-            if !d.buildings.is_pillaged(building) {
+            if !d.buildings.is_pillaged(*building) {
                 return Err("building is intact or not present".into());
             }
             if !repair_building_prerequisites_met(rules, &d.buildings, def) {
@@ -106,18 +102,20 @@ pub fn validate_repair(
     }
 }
 
-fn stock_wonder_building_prerequisites(wonder: WonderKind) -> &'static [&'static str] {
+fn stock_wonder_building_prerequisites(wonder: WonderKind) -> &'static [BuildingKind] {
     match wonder {
-        WonderKind::BigBen => &["bank"],
-        WonderKind::Colosseum => &["arena"],
-        WonderKind::EstadioDoMaracana => &["stadium"],
-        WonderKind::GreatLibrary => &["library"],
-        WonderKind::GreatLighthouse => &["lighthouse"],
-        WonderKind::GreatZimbabwe => &["market"],
-        WonderKind::MahabodhiTemple => &["temple"],
-        WonderKind::OxfordUniversity | WonderKind::UniversityOfSankore => &["university"],
-        WonderKind::RuhrValley => &["factory"],
-        WonderKind::TerracottaArmy => &["barracks", "stable"],
+        WonderKind::BigBen => &[BuildingKind::Bank],
+        WonderKind::Colosseum => &[BuildingKind::Arena],
+        WonderKind::EstadioDoMaracana => &[BuildingKind::Stadium],
+        WonderKind::GreatLibrary => &[BuildingKind::Library],
+        WonderKind::GreatLighthouse => &[BuildingKind::Lighthouse],
+        WonderKind::GreatZimbabwe => &[BuildingKind::Market],
+        WonderKind::MahabodhiTemple => &[BuildingKind::Temple],
+        WonderKind::OxfordUniversity | WonderKind::UniversityOfSankore => {
+            &[BuildingKind::University]
+        }
+        WonderKind::RuhrValley => &[BuildingKind::Factory],
+        WonderKind::TerracottaArmy => &[BuildingKind::Barracks, BuildingKind::Stable],
         _ => &[],
     }
 }
@@ -131,12 +129,12 @@ pub fn repair_cost(
     validate_repair(rules, game, city, target).ok()?;
     let original = match target {
         RepairTarget::Building { district, building } => {
-            let full = stock_building_cost(rules, game, city, building)?;
+            let full = stock_building_cost(rules, game, city, *building)?;
             let baseline = game
                 .districts
                 .get(*district)?
                 .buildings
-                .repair_baseline(building)
+                .repair_baseline(*building)
                 .map_or(initial_repair_progress(full), u64::from);
             return Some(hundredths(full.saturating_sub(baseline)));
         }
@@ -164,16 +162,11 @@ pub(crate) fn repair_building_prerequisites_met(
     buildings: &BuildingInventory,
     definition: &crate::rules::BuildingDef,
 ) -> bool {
-    let present = |key: &String| {
+    let present = |key: &BuildingKind| {
         {
-            buildings.unpillaged().any(|actual| {
-                crate::civilization::is_kind(
-                    rules,
-                    crate::civilization::ContentKind::Building,
-                    actual,
-                    key,
-                )
-            })
+            buildings
+                .unpillaged()
+                .any(|actual| crate::civilization::is_building(rules, actual, *key))
         }
     };
     definition
@@ -210,8 +203,13 @@ fn stock_cost(game: &Game, base: u64) -> u64 {
     whole.saturating_mul(retained) / 256
 }
 
-fn stock_building_cost(rules: &Ruleset, game: &Game, city: CityId, building: &str) -> Option<u64> {
-    let whole = if building == "flood_barrier" {
+fn stock_building_cost(
+    rules: &Ruleset,
+    game: &Game,
+    city: CityId,
+    building: BuildingKind,
+) -> Option<u64> {
+    let whole = if building == BuildingKind::FloodBarrier {
         crate::environment::stock_flood_barrier_base_price(game, city)
     } else {
         whole_cost(rules.buildings.get(building)?.cost)?
@@ -219,7 +217,12 @@ fn stock_building_cost(rules: &Ruleset, game: &Game, city: CityId, building: &st
     Some(stock_cost(game, whole))
 }
 
-pub(crate) fn pillage_building(rules: &Ruleset, game: &mut Game, id: DistrictId, building: &str) {
+pub(crate) fn pillage_building(
+    rules: &Ruleset,
+    game: &mut Game,
+    id: DistrictId,
+    building: BuildingKind,
+) {
     let Some(district) = game.districts.get(id) else {
         return;
     };
@@ -227,7 +230,7 @@ pub(crate) fn pillage_building(rules: &Ruleset, game: &mut Game, id: DistrictId,
         return;
     }
     // All other ordinary Building prices are stable over a match.
-    let baseline = (building == "flood_barrier")
+    let baseline = (building == BuildingKind::FloodBarrier)
         .then(|| stock_building_cost(rules, game, district.city, building))
         .flatten()
         .map(|full| initial_repair_progress(full).min(u64::from(u32::MAX)) as u32);
@@ -253,7 +256,7 @@ pub fn repair_candidates(game: &Game, city: CityId) -> Vec<RepairTarget> {
         out.extend(
             d.buildings
                 .pillaged()
-                .filter(|building| building.as_str() != "palace")
+                .filter(|building| *building != BuildingKind::Palace)
                 .map(|building| RepairTarget::Building {
                     district: *id,
                     building: building.clone(),
@@ -280,9 +283,9 @@ pub fn complete_repair(rules: &Ruleset, game: &mut Game, target: RepairTarget) {
                 .districts
                 .get_mut(district)
                 .expect("validated repair district");
-            d.buildings.set_pillaged(&building, false);
+            d.buildings.set_pillaged(building, false);
             let city = d.city;
-            crate::religion::building_repaired(game, city, &building);
+            crate::religion::building_repaired(game, city, building);
         }
         RepairTarget::Wonder(plot) => crate::production::repair_wonder(rules, game, plot),
     }
@@ -318,7 +321,7 @@ mod tests {
             city,
             plot: city_plot,
             kind: DistrictKind::CityCenter,
-            buildings: ["flood_barrier".to_owned()].into(),
+            buildings: [BuildingKind::FloodBarrier].into(),
             ..Default::default()
         });
         game.cities.get_mut(city).unwrap().districts.push(district);
@@ -332,12 +335,12 @@ mod tests {
         }
         let barrier = RepairTarget::Building {
             district,
-            building: "flood_barrier".into(),
+            building: BuildingKind::FloodBarrier,
         };
-        pillage_building(&rules, &mut game, district, "flood_barrier");
+        pillage_building(&rules, &mut game, district, BuildingKind::FloodBarrier);
         assert_eq!(repair_cost(&rules, &game, city, &barrier), Some(4_000));
         game.systems.environment.climate_phase = 2;
-        pillage_building(&rules, &mut game, district, "flood_barrier");
+        pillage_building(&rules, &mut game, district, BuildingKind::FloodBarrier);
         assert_eq!(repair_cost(&rules, &game, city, &barrier), Some(36_000));
 
         let snapshot = serde_json::to_string(&game).unwrap();
@@ -345,7 +348,7 @@ mod tests {
         assert_eq!(repair_cost(&rules, &loaded, city, &barrier), Some(36_000));
         complete_repair(&rules, &mut loaded, barrier.clone());
         assert_eq!(repair_cost(&rules, &loaded, city, &barrier), None);
-        pillage_building(&rules, &mut loaded, district, "flood_barrier");
+        pillage_building(&rules, &mut loaded, district, BuildingKind::FloodBarrier);
         assert_eq!(repair_cost(&rules, &loaded, city, &barrier), Some(12_000));
     }
 }

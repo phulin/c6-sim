@@ -12,7 +12,7 @@ use std::sync::Arc;
 
 const OWNER: PlayerId = PlayerId(0);
 const PARTNER: PlayerId = PlayerId(1);
-const BARRIER: &str = "flood_barrier";
+const BARRIER: c6_sim::model::BuildingKind = c6_sim::model::BuildingKind::FloodBarrier;
 
 fn fixture(owner: PlayerId) -> (Simulator, CityId, DistrictId, [PlotId; 3]) {
     let mut rules = Ruleset::stock();

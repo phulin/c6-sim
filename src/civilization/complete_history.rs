@@ -169,7 +169,7 @@ pub fn on_event(r: &Ruleset, g: &mut Game, event: Event) -> Vec<String> {
                         );
                     }
                     if source == crate::engine::ProductionSource::Production
-                        && city_building(g, &c, "basilikoi_paides")
+                        && city_building(g, &c, crate::model::BuildingKind::BasilikoiPaides)
                         && d.class != UnitClass::Civilian
                     {
                         reward(
@@ -210,14 +210,14 @@ pub fn on_event(r: &Ruleset, g: &mut Game, event: Event) -> Vec<String> {
                                 .filter(|(key, b)| {
                                     family(r, b.district) == fam
                                         && crate::query::truth_can_construct_building(
-                                            r, g, city, key,
+                                            r, g, city, *key,
                                         )
                                         .is_ok()
                                 })
                                 .min_by_key(|(key, b)| (b.cost, *key))
                                 .map(|(key, _)| key.clone());
                             if let Some(key) = building
-                                && let Err(error) = crate::engine::grant_building(r, g, city, &key)
+                                && let Err(error) = crate::engine::grant_building(r, g, city, key)
                             {
                                 log.push(format!(
                                     "First-district building grant rejected: {error}"
@@ -252,7 +252,7 @@ pub fn on_event(r: &Ruleset, g: &mut Game, event: Event) -> Vec<String> {
                 Production::Building(kind) => {
                     if source == crate::engine::ProductionSource::Production
                         && owns(r, g, actor, Trait::AbuSimbel)
-                        && let Some(d) = r.buildings.get(kind.as_str())
+                        && let Some(d) = r.buildings.get(*kind)
                     {
                         reward(
                             r,
@@ -266,13 +266,13 @@ pub fn on_event(r: &Ruleset, g: &mut Game, event: Event) -> Vec<String> {
                     }
                     if owns(r, g, actor, Trait::Emancipation)
                         && r.buildings
-                            .get(kind.as_str())
+                            .get(*kind)
                             .is_some_and(|d| d.district == DistrictKind::IndustrialZone)
                     {
                         free_melee(r, g, actor, c.plot);
                     }
                     if r.buildings
-                        .get(kind.as_str())
+                        .get(*kind)
                         .is_some_and(|d| d.district == DistrictKind::EntertainmentComplex)
                         && c.districts.iter().any(|id| {
                             g.districts

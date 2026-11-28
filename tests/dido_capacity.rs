@@ -1,4 +1,5 @@
 //! Public-description simulator behavior, not native Civ VI parity.
+use c6_sim::model::BuildingKind;
 use c6_sim::model::DistrictKind;
 use c6_sim::{
     civilization::{self, UniqueDistrict},
@@ -154,21 +155,21 @@ fn lifecycle_profile_uses_current_owner_installed_definitions_and_no_rng() {
         DistrictKind::Aerodrome,
         rules.districts[DistrictKind::GovernmentPlaza].clone(),
     );
-    let mut building = rules.buildings["ancestral_hall"].clone();
+    let mut building = rules.buildings[BuildingKind::AncestralHall].clone();
     building.district = DistrictKind::Aerodrome;
-    rules.buildings.insert("custom_hall".into(), building);
+    rules.buildings.insert(BuildingKind::Granary, building);
     let d = game.districts.get_mut(plaza).unwrap();
     d.kind = DistrictKind::Aerodrome;
     d.buildings.extend([
-        "ancestral_hall".into(),
-        "custom_hall".into(),
-        "library".into(),
-        "unknown".into(),
+        BuildingKind::AncestralHall,
+        BuildingKind::Granary,
+        BuildingKind::Library,
+        BuildingKind::Palace,
     ]);
     assert_eq!(query::trade_capacity(&rules, &game, ACTOR), 4);
     // Installed buildings retain completion capacity through either pillage flag.
     let d = game.districts.get_mut(plaza).unwrap();
-    d.buildings.set_pillaged("custom_hall", true);
+    d.buildings.set_pillaged(BuildingKind::Granary, true);
     d.pillaged = true;
     assert_eq!(query::trade_capacity(&rules, &game, ACTOR), 4);
     let encoded = serde_json::to_string(&game).unwrap();
@@ -182,7 +183,7 @@ fn lifecycle_profile_uses_current_owner_installed_definitions_and_no_rng() {
     assert_eq!(serde_json::to_value(&game.rng).unwrap(), rng);
     let d = game.districts.get_mut(plaza).unwrap();
     d.pillaged = false;
-    d.buildings.set_pillaged("custom_hall", false);
+    d.buildings.set_pillaged(BuildingKind::Granary, false);
     assert_eq!(query::trade_capacity(&rules, &game, ACTOR), 4);
     // A city ownership change destroys the physical Plaza and all its buildings.
     engine::transfer_city(&rules, &mut game, cities[0], PlayerId(1)).unwrap();

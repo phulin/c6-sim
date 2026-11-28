@@ -1,4 +1,5 @@
 //! Public-rule Dockyard scenarios in the approximate simulator; no native parity claim.
+use c6_sim::model::BuildingKind;
 use c6_sim::model::{DistrictKind, WonderKind};
 #[path = "support/policy_configuration.rs"]
 mod configuration_fixture;
@@ -278,8 +279,12 @@ fn stock_ship_keeps_dockyard_training_when_production_cannot_place_it() {
     let player = sim.game.players.get_mut(actor).unwrap();
     player.technologies.remove("shipbuilding");
     let harbor = sim.game.districts.get_mut(dockyard).unwrap();
-    for building in ["lighthouse", "shipyard", "seaport"] {
-        harbor.buildings.install(building.into());
+    for building in [
+        BuildingKind::Lighthouse,
+        BuildingKind::Shipyard,
+        BuildingKind::Seaport,
+    ] {
+        harbor.buildings.install(building);
     }
     let item = Production::Unit("galley".into());
     sim.execute(
@@ -290,7 +295,7 @@ fn stock_ship_keeps_dockyard_training_when_production_cannot_place_it() {
         },
     )
     .unwrap();
-    let next = Production::Building("monument".into());
+    let next = Production::Building(BuildingKind::Monument);
     sim.execute(
         actor,
         Command::EditProductionQueue {
@@ -398,7 +403,7 @@ fn stock_ship_keeps_dockyard_training_when_purchase_cannot_place_it() {
     sim.game.units.get_mut(placed).unwrap().plot = city_center;
     sim.game.board.get_mut(site).unwrap().feature = Some(Feature::Ice);
     let district = sim.game.districts.get_mut(dockyard).unwrap();
-    district.buildings.install("lighthouse".into());
+    district.buildings.install(BuildingKind::Lighthouse);
     let item = Production::Unit("galley".into());
     let gold = sim.game.players.get(actor).unwrap().gold.cents();
     let cost = query::purchase_cost(&sim.rules, &sim.game, actor, city, &item, false).unwrap();

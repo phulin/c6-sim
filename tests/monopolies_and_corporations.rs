@@ -1,3 +1,4 @@
+use c6_sim::model::BuildingKind;
 use c6_sim::model::DistrictKind;
 #[path = "support/vegetation.rs"]
 mod vegetation_fixture;
@@ -130,7 +131,7 @@ fn fixture(enabled: bool) -> (Simulator, CityId, [(UnitId, PlotId); 2]) {
         .unwrap()
         .districts
         .push(hub_id);
-    grant_building(&sim.rules, &mut sim.game, city, "stock_exchange").unwrap();
+    grant_building(&sim.rules, &mut sim.game, city, BuildingKind::StockExchange).unwrap();
     let builders = [
         (add_builder(&mut sim, site), site),
         (add_builder(&mut sim, vacant), vacant),
@@ -151,7 +152,7 @@ fn placement(city: CityId) -> Command {
         city,
         to: Slot {
             city,
-            building: "stock_exchange".into(),
+            owner: BuildingKind::StockExchange.into(),
             index: 0,
         },
     })
@@ -252,6 +253,6 @@ fn disabled_mode_blocks_ordinary_and_dedicated_actions() {
     assert!(
         culture::slots(&sim.game, city)
             .iter()
-            .all(|to| to.building != "stock_exchange")
+            .all(|to| to.owner != c6_sim::culture::SlotOwner::Building(BuildingKind::StockExchange))
     );
 }

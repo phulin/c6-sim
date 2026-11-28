@@ -1,3 +1,4 @@
+use c6_sim::model::BuildingKind;
 use c6_sim::model::{DistrictKind, WonderKind};
 use c6_sim::{
     city_economy::{self as economy, BorderCulture, Command, FoodBank, HappinessLevel},
@@ -149,7 +150,7 @@ fn opening_apprenticeship_increases_current_production() {
         .insert("pottery".into());
     let mut sim = Simulator::new(Arc::new(rules), game).unwrap();
     lock_improvement(&mut sim, actor, city, "mine", Terrain::Grassland);
-    let item = Production::Building("granary".into());
+    let item = Production::Building(BuildingKind::Granary);
     set_production(&mut sim, actor, city, item.clone());
     prepare_opening_research(&mut sim, actor, ResearchKind::Technology, "apprenticeship");
     let before = query::city_yields(&sim.rules, &sim.game, city).production;
@@ -232,9 +233,9 @@ fn completed_monument_supplies_only_border_culture_in_its_first_activation() {
         .get_mut(center)
         .unwrap()
         .buildings
-        .remove("monument");
+        .remove(BuildingKind::Monument);
     let mut sim = Simulator::new(Arc::new(rules), game).unwrap();
-    let item = Production::Building("monument".into());
+    let item = Production::Building(BuildingKind::Monument);
     let cost = query::production_cost_in_city(&sim.rules, &sim.game, city, &item).unwrap();
     set_production(&mut sim, actor, city, item);
     c6_sim::production::add(&sim.rules, &mut sim.game, city, cost).unwrap();
@@ -260,7 +261,7 @@ fn completed_monument_supplies_only_border_culture_in_its_first_activation() {
             .get(center)
             .unwrap()
             .buildings
-            .is_installed("monument")
+            .is_installed(BuildingKind::Monument)
     );
     assert_eq!(state.culture_tiles, 1);
     let track = &sim.game.players.get(actor).unwrap().civic_research;
@@ -286,18 +287,21 @@ fn completed_shrine_supplies_faith_and_costs_gold_from_the_following_activation(
     game.board.get_mut(plot).unwrap().district = Some(district);
     game.cities.get_mut(city).unwrap().districts.push(district);
     let mut sim = Simulator::new(Arc::new(rules), game).unwrap();
-    let item = Production::Building("shrine".into());
+    let item = Production::Building(BuildingKind::Shrine);
     let cost = query::production_cost_in_city(&sim.rules, &sim.game, city, &item).unwrap();
     set_production(&mut sim, actor, city, item);
     c6_sim::production::add(&sim.rules, &mut sim.game, city, cost).unwrap();
 
     let district_upkeep = sim.rules.districts[DistrictKind::HolySite].maintenance;
-    let shrine_upkeep = sim.rules.buildings["shrine"].maintenance;
-    let shrine_faith = sim.rules.buildings["shrine"].yields.faith;
+    let shrine_upkeep = sim.rules.buildings[BuildingKind::Shrine].maintenance;
+    let shrine_faith = sim.rules.buildings[BuildingKind::Shrine].yields.faith;
     assert!(shrine_upkeep > 0 && shrine_faith > 0);
     for already_complete in [false, true] {
         let building = &sim.game.districts.get(district).unwrap().buildings;
-        assert_eq!(building.is_installed("shrine"), already_complete);
+        assert_eq!(
+            building.is_installed(BuildingKind::Shrine),
+            already_complete
+        );
         let expected_upkeep = district_upkeep + if already_complete { shrine_upkeep } else { 0 };
         let before = query::city_yields(&sim.rules, &sim.game, city);
         if already_complete {
@@ -317,7 +321,7 @@ fn completed_shrine_supplies_faith_and_costs_gold_from_the_following_activation(
                 .get(district)
                 .unwrap()
                 .buildings
-                .is_installed("shrine")
+                .is_installed(BuildingKind::Shrine)
         );
         assert_eq!(
             p.gold.cents() - opening_gold,
@@ -1037,7 +1041,7 @@ fn arena_amenities_raise_the_happiness_contribution_to_loyalty() {
         .get_mut(entertainment)
         .unwrap()
         .buildings
-        .install("arena".into());
+        .install(BuildingKind::Arena);
     assert_eq!(query::happiness(&rules, &game, city), HappinessLevel::Happy);
     let after = loyalty_breakdown(&rules, &game, city);
     assert_eq!(after.happiness, 3);
@@ -1101,7 +1105,7 @@ fn tile_locks_survive_focus_change_and_specialists_consume_citizens() {
         city,
         kind: DistrictKind::Campus,
         plot: district_plot,
-        buildings: ["library".into()].into(),
+        buildings: [BuildingKind::Library].into(),
         pillaged: false,
         naval_access_while_pillaged: false,
         construction: Default::default(),
@@ -1190,7 +1194,7 @@ fn borrowed_city_economy_uses_exact_specialists_and_charted_purchase_permissions
         city,
         kind: DistrictKind::Campus,
         plot: district_plot,
-        buildings: ["library".into()].into(),
+        buildings: [BuildingKind::Library].into(),
         ..District::default()
     });
     game.board.get_mut(district_plot).unwrap().district = Some(district);
@@ -1361,7 +1365,7 @@ fn food_process_converts_building_production_without_unlocking_worked_tiles() {
     let before = query::city_yields(&rules, &game, city);
     rules
         .buildings
-        .get_mut("monument")
+        .get_mut(BuildingKind::Monument)
         .unwrap()
         .yields
         .production = 100;
@@ -1369,7 +1373,7 @@ fn food_process_converts_building_production_without_unlocking_worked_tiles() {
         .get_mut(district)
         .unwrap()
         .buildings
-        .install("monument".into());
+        .install(BuildingKind::Monument);
     economy::assign_citizens(&rules, &mut game, city);
     assert!(economy::citizen_tiles(&rules, &game, city).contains(&locked));
     let yields = query::city_yields(&rules, &game, city);

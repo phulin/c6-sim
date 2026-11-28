@@ -351,7 +351,7 @@ fn mode_ranking_includes_live_persistent_strength() {
         .get_mut(training)
         .unwrap()
         .buildings
-        .install("barracks".into());
+        .install(crate::model::BuildingKind::Barracks);
     assert_eq!(fixture.forecast(unit).mode, AttackMode::Melee);
 }
 
@@ -370,7 +370,7 @@ fn rejects_noncombat_attackers_and_walled_or_non_enemy_cities() {
         .get_mut(center)
         .unwrap()
         .buildings
-        .install("ancient_walls".into());
+        .install(crate::model::BuildingKind::AncientWalls);
     sim.game
         .cities
         .get_mut(fixture.city)

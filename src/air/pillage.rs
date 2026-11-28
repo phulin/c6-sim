@@ -8,7 +8,10 @@ use crate::tactics::{PillageTarget, StockRawCombatStrengths, stock_raw_combat_st
 pub enum BombingTarget {
     Improvement(PlotId),
     District(DistrictId),
-    Building { district: DistrictId, building: Key },
+    Building {
+        district: DistrictId,
+        building: crate::model::BuildingKind,
+    },
 }
 
 impl BombingTarget {
@@ -82,7 +85,7 @@ impl<'a> TargetPlot<'a> {
                             district.kind,
                             district.construction,
                             district.pillaged,
-                            buildings.unpillaged().map(String::as_str),
+                            buildings.unpillaged(),
                             &target.infrastructure(),
                         )
                 }),
@@ -161,7 +164,7 @@ fn stock_location_pillage_target(
         && let Some((key, _)) = district
             .buildings
             .unpillaged()
-            .filter_map(|key| rules.buildings.get(key.as_str()).map(|def| (key, def.cost)))
+            .filter_map(|key| rules.buildings.get(key).map(|def| (key, def.cost)))
             .max_by_key(|(key, cost)| (*cost, std::cmp::Reverse(*key)))
     {
         return Some(PillageTarget::Building(key.clone()));

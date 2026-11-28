@@ -1,10 +1,11 @@
 //! Public-rule simulator regressions; these do not establish native game parity.
+use c6_sim::model::BuildingKind;
 use c6_sim::model::{DistrictKind, WonderKind};
 #[path = "support/policy_configuration.rs"]
 mod configuration_fixture;
 use c6_sim::{
     Command, Simulator,
-    civilization::{Ability, ContentKind, UniqueContent, UniqueDistrict, traits::Trait},
+    civilization::{Ability, UniqueDistrict, traits::Trait},
     engine::{self, Currency},
     hex::Board,
     ids::*,
@@ -527,7 +528,10 @@ fn flood_defense_bonus_is_scoped_installed_and_follows_current_city_owner() {
         plot: TRIGGER,
         layout: Default::default(),
     };
-    for item in [dam.clone(), Production::Building("flood_barrier".into())] {
+    for item in [
+        dam.clone(),
+        Production::Building(BuildingKind::FloodBarrier),
+    ] {
         sim.game.cities.get_mut(own).unwrap().production = Some(item.clone());
         assert_eq!(
             query::production_yield(&sim.rules, &sim.game, own, 100),
@@ -552,7 +556,7 @@ fn flood_defense_bonus_is_scoped_installed_and_follows_current_city_owner() {
     }
     // Similar buildings and other infrastructure do not receive the flood-defense modifier.
     for item in [
-        Production::Building("monument".into()),
+        Production::Building(BuildingKind::Monument),
         harbor(DistrictKind::Harbor),
         Production::Unit("warrior".into()),
     ] {
@@ -564,28 +568,27 @@ fn flood_defense_bonus_is_scoped_installed_and_follows_current_city_owner() {
     }
     let r = Arc::make_mut(&mut sim.rules);
     r.buildings.insert(
-        "custom_barrier".into(),
-        r.buildings["flood_barrier"].clone(),
+        BuildingKind::Granary,
+        r.buildings[BuildingKind::FloodBarrier].clone(),
     );
-    r.unique_content.insert(
-        "custom_barrier".into(),
-        UniqueContent {
-            kind: ContentKind::Building,
+    r.unique_content.buildings.insert(
+        BuildingKind::Granary,
+        c6_sim::civilization::UniqueBuilding {
             civilization: Some("netherlands".into()),
             leader: None,
-            replaces: Some("flood_barrier".into()),
+            replaces: Some(BuildingKind::FloodBarrier),
             constructible: true,
         },
     );
     sim.game.cities.get_mut(own).unwrap().production =
-        Some(Production::Building("custom_barrier".into()));
+        Some(Production::Building(BuildingKind::Granary));
     assert_eq!(
         query::production_yield(&sim.rules, &sim.game, own, 100),
         150
     );
     engine::transfer_city(&sim.rules, &mut sim.game, own, FOREIGN).unwrap();
     sim.game.cities.get_mut(own).unwrap().production =
-        Some(Production::Building("custom_barrier".into()));
+        Some(Production::Building(BuildingKind::Granary));
     assert_eq!(
         query::production_yield(&sim.rules, &sim.game, own, 100),
         100

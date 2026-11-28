@@ -293,7 +293,7 @@ pub fn install(rules: &mut Ruleset) -> Result<(), String> {
                 "uranium" if kind == "giant_death_robot" => 3,
                 _ => 0,
             };
-            let unique = rules.unique_content.contains_key(kind);
+            let unique = rules.unique_content.items.contains_key(kind);
             let acquisition = if upkeep > 0 {
                 1
             } else if unique {

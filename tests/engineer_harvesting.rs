@@ -1,9 +1,9 @@
 //! Military Engineer work and recruitment through the external-policy contract.
 use crate::adjacent_worker::adjacent_worker;
+use c6_sim::model::BuildingKind;
 use c6_sim::model::DistrictKind;
 use c6_sim::{
     MovementPoints, Simulator, city_economy,
-    civilization::{ContentKind, UniqueContent},
     engine::{Command, Currency, complete_city_production, grant_building},
     ids::{CityId, DistrictId, PlayerId, PlotId, UnitId},
     model::{District, Feature, Improvement, Plot, Production, Terrain},
@@ -232,7 +232,7 @@ fn recruitment_fixture() -> (Simulator, PlayerId, CityId, DistrictId) {
     player.research.selected = Some("mining".into());
     player.civic_research.selected = Some("code_of_laws".into());
     player.gold.set_cents(100_000);
-    assert!(grant_building(&sim.rules, &mut sim.game, city, "barracks").unwrap());
+    assert!(grant_building(&sim.rules, &mut sim.game, city, BuildingKind::Barracks).unwrap());
     (sim, actor, city, district)
 }
 
@@ -256,7 +256,7 @@ fn set_armory_pillaged(sim: &mut Simulator, district: DistrictId, pillaged: bool
         .get_mut(district)
         .unwrap()
         .buildings
-        .set_pillaged("armory", pillaged);
+        .set_pillaged(BuildingKind::Armory, pillaged);
 }
 
 fn credit_remaining(sim: &mut Simulator, city: CityId, item: &Production) {
@@ -307,7 +307,7 @@ fn recruitment_choices_and_commands_require_an_intact_local_armory() {
         }
     };
     check(&mut sim, Some("intact Armory in this city"));
-    assert!(grant_building(&sim.rules, &mut sim.game, city, "armory").unwrap());
+    assert!(grant_building(&sim.rules, &mut sim.game, city, BuildingKind::Armory).unwrap());
     set_armory_pillaged(&mut sim, district, true);
     check(&mut sim, Some("intact Armory in this city"));
     set_armory_pillaged(&mut sim, district, false);
@@ -338,26 +338,26 @@ fn recruitment_choices_and_commands_require_an_intact_local_armory() {
     sim.game.cities.remove(other);
 
     let rules = Arc::make_mut(&mut sim.rules);
-    rules
-        .buildings
-        .insert("test_armory".into(), rules.buildings["armory"].clone());
-    rules.unique_content.insert(
-        "test_armory".into(),
-        UniqueContent {
-            kind: ContentKind::Building,
+    rules.buildings.insert(
+        BuildingKind::MilitaryAcademy,
+        rules.buildings[BuildingKind::Armory].clone(),
+    );
+    rules.unique_content.buildings.insert(
+        BuildingKind::MilitaryAcademy,
+        c6_sim::civilization::UniqueBuilding {
             constructible: true,
             civilization: None,
             leader: None,
-            replaces: Some("armory".into()),
+            replaces: Some(BuildingKind::Armory),
         },
     );
     let buildings = &mut sim.game.districts.get_mut(district).unwrap().buildings;
-    buildings.remove("armory");
-    buildings.install("test_armory".into());
+    buildings.remove(BuildingKind::Armory);
+    buildings.install(BuildingKind::MilitaryAcademy);
     check(&mut sim, Some("intact Armory in this city"));
     let buildings = &mut sim.game.districts.get_mut(district).unwrap().buildings;
-    buildings.remove("test_armory");
-    buildings.install("armory".into());
+    buildings.remove(BuildingKind::MilitaryAcademy);
+    buildings.install(BuildingKind::Armory);
     check(&mut sim, None);
     let existing = sim.game.players.get(actor).unwrap().units.clone();
     let gold = sim.game.players.get(actor).unwrap().gold.cents();
@@ -384,12 +384,12 @@ fn queued_engineer_is_dropped_when_the_armory_is_pillaged() {
     let engineer = Production::Unit("military_engineer".into());
     let repair = Production::Repair(RepairTarget::Building {
         district,
-        building: "armory".into(),
+        building: BuildingKind::Armory,
     });
     let complete = |sim: &mut Simulator| {
         complete_city_production(&sim.rules, &mut sim.game, city, &mut Vec::new())
     };
-    assert!(grant_building(&sim.rules, &mut sim.game, city, "armory").unwrap());
+    assert!(grant_building(&sim.rules, &mut sim.game, city, BuildingKind::Armory).unwrap());
     sim.execute(actor, select(city, &engineer)).unwrap();
     let invested = 1_000;
     production::add(&sim.rules, &mut sim.game, city, invested).unwrap();
@@ -431,7 +431,7 @@ fn selected_engineer_work_is_banked_when_the_armory_becomes_unavailable() {
     for armory_removed in [false, true] {
         let (mut sim, actor, city, district) = recruitment_fixture();
         let engineer = Production::Unit("military_engineer".into());
-        assert!(grant_building(&sim.rules, &mut sim.game, city, "armory").unwrap());
+        assert!(grant_building(&sim.rules, &mut sim.game, city, BuildingKind::Armory).unwrap());
         sim.execute(actor, select(city, &engineer)).unwrap();
 
         // A separately pillaged Encampment does not prevent training work.
@@ -446,7 +446,7 @@ fn selected_engineer_work_is_banked_when_the_armory_becomes_unavailable() {
                 .get_mut(district)
                 .unwrap()
                 .buildings
-                .remove("armory");
+                .remove(BuildingKind::Armory);
         } else {
             set_armory_pillaged(&mut sim, district, true);
         }
@@ -469,11 +469,11 @@ fn selected_engineer_work_is_banked_when_the_armory_becomes_unavailable() {
         assert!(!complete(&mut sim, city));
 
         if armory_removed {
-            assert!(grant_building(&sim.rules, &mut sim.game, city, "armory").unwrap());
+            assert!(grant_building(&sim.rules, &mut sim.game, city, BuildingKind::Armory).unwrap());
         } else {
             let repair = Production::Repair(RepairTarget::Building {
                 district,
-                building: "armory".into(),
+                building: BuildingKind::Armory,
             });
             sim.execute(actor, select(city, &repair)).unwrap();
             credit_remaining(&mut sim, city, &repair);

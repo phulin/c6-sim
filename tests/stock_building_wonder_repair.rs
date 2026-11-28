@@ -1,4 +1,5 @@
 use c6_sim::model::DistrictKind;
+use c6_sim::model::BuildingKind;
 use c6_sim::{
     Command, GameConfig, Simulator,
     ids::{CityId, PlayerId, PlotId},
@@ -53,12 +54,12 @@ fn power_projects_discard_only_the_plant_repair_they_supersede() {
     let center = sim.game.cities.get(city).unwrap().plot;
     let plot = sim.game.board.neighbors(center)[0];
     claim(&mut sim, city, plot);
-    let plant = "nuclear_power_plant";
+    let plant = BuildingKind::NuclearPowerPlant;
     let district = sim.game.districts.insert(District {
         city,
         plot,
         kind: DistrictKind::IndustrialZone,
-        buildings: ["workshop".into(), "factory".into(), plant.into()].into(),
+        buildings: [BuildingKind::Workshop, BuildingKind::Factory, plant].into(),
         ..Default::default()
     });
     sim.game
@@ -76,7 +77,7 @@ fn power_projects_discard_only_the_plant_repair_they_supersede() {
         .insert("nuclear_fission".into());
     let item = Production::Repair(RepairTarget::Building {
         district,
-        building: plant.into(),
+        building: plant,
     });
     let scout = Production::Unit("scout".into());
 

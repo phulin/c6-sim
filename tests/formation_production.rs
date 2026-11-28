@@ -1,4 +1,5 @@
 //! Public-rule coverage for the independent approximate simulator.
+use c6_sim::model::BuildingKind;
 use c6_sim::model::{DistrictKind, WonderKind};
 #[path = "support/policy_configuration.rs"]
 mod configuration_fixture;
@@ -56,9 +57,9 @@ fn fixture_with_rules(rules: Ruleset) -> (Simulator, CityId, DistrictId) {
         kind: DistrictKind::Encampment,
         plot,
         buildings: [
-            "barracks".into(),
-            "armory".into(),
-            "military_academy".into(),
+            BuildingKind::Barracks,
+            BuildingKind::Armory,
+            BuildingKind::MilitaryAcademy,
         ]
         .into(),
         ..Default::default()
@@ -349,7 +350,7 @@ fn intact_academy_admits_formations_through_the_city_center() {
         &mut s,
         city,
         DistrictKind::GovernmentPlaza,
-        ["grand_masters_chapel".into()].into(),
+        [BuildingKind::GrandMastersChapel].into(),
     );
     let center = s.game.cities.get(city).unwrap().plot;
     let muster = s.game.districts.get(encampment).unwrap().plot;
@@ -457,15 +458,15 @@ fn training_experience_follows_intact_building_families_and_unit_eligibility() {
         ],
     );
     let buildings = &mut s.game.districts.get_mut(encampment).unwrap().buildings;
-    buildings.install("basilikoi_paides".into());
+    buildings.install(BuildingKind::BasilikoiPaides);
     check_training_experience(&s, city, &[("warrior", 75), ("ranger", 75)]);
     let buildings = &mut s.game.districts.get_mut(encampment).unwrap().buildings;
-    buildings.set_pillaged("barracks", true);
+    buildings.set_pillaged(BuildingKind::Barracks, true);
     check_training_experience(&s, city, &[("warrior", 75), ("ranger", 75)]);
     let buildings = &mut s.game.districts.get_mut(encampment).unwrap().buildings;
-    buildings.set_pillaged("basilikoi_paides", true);
-    buildings.install("ordu".into());
-    buildings.install("stable".into());
+    buildings.set_pillaged(BuildingKind::BasilikoiPaides, true);
+    buildings.install(BuildingKind::Ordu);
+    buildings.install(BuildingKind::Stable);
     check_training_experience(
         &s,
         city,
@@ -493,7 +494,12 @@ fn training_experience_follows_intact_building_families_and_unit_eligibility() {
         &mut s,
         city,
         DistrictKind::Harbor,
-        ["lighthouse".into(), "shipyard".into(), "seaport".into()].into(),
+        [
+            BuildingKind::Lighthouse,
+            BuildingKind::Shipyard,
+            BuildingKind::Seaport,
+        ]
+        .into(),
     );
     check_training_experience(
         &s,
@@ -514,7 +520,7 @@ fn aircraft_record_the_operating_hangar_and_airport_bonus_at_training() {
         &mut s,
         city,
         DistrictKind::Aerodrome,
-        ["hangar".into(), "airport".into()].into(),
+        [BuildingKind::Hangar, BuildingKind::Airport].into(),
     );
     let actor = s.game.active_player;
     let player = s.game.players.get_mut(actor).unwrap();
@@ -529,7 +535,7 @@ fn aircraft_record_the_operating_hangar_and_airport_bonus_at_training() {
             .get_mut(aerodrome)
             .unwrap()
             .buildings
-            .set_pillaged("airport", airport_pillaged);
+            .set_pillaged(BuildingKind::Airport, airport_pillaged);
         check_training_experience(
             &s,
             city,
@@ -581,22 +587,26 @@ fn edited_training_rules_are_recorded_once_and_absent_rules_grant_nothing() {
     let (mut s, city, district) = fixture();
     let a = s.game.active_player;
     let rules = Arc::make_mut(&mut s.rules);
-    let mut old_definition = serde_json::to_value(&rules.buildings["armory"]).unwrap();
+    let mut old_definition = serde_json::to_value(&rules.buildings[BuildingKind::Armory]).unwrap();
     old_definition
         .as_object_mut()
         .unwrap()
         .remove("modifier_rules");
     rules.buildings.insert(
-        "armory".into(),
+        BuildingKind::Armory,
         serde_json::from_value(old_definition).unwrap(),
     );
     rules
         .buildings
-        .get_mut("military_academy")
+        .get_mut(BuildingKind::MilitaryAcademy)
         .unwrap()
         .modifier_rules
         .clear();
-    rules.buildings.get_mut("barracks").unwrap().modifier_rules = vec![Rule {
+    rules
+        .buildings
+        .get_mut(BuildingKind::Barracks)
+        .unwrap()
+        .modifier_rules = vec![Rule {
         recipient: RecipientKind::TrainedUnit,
         conditions: vec![
             RecipientCondition::SameCity,
@@ -625,7 +635,7 @@ fn edited_training_rules_are_recorded_once_and_absent_rules_grant_nothing() {
         .get_mut(district)
         .unwrap()
         .buildings
-        .set_pillaged("barracks", true);
+        .set_pillaged(BuildingKind::Barracks, true);
     assert_eq!(
         tactics::training_experience_percent(&s.rules, &s.game, city, "warrior"),
         0
@@ -666,10 +676,18 @@ fn training_percentage_admission_and_extreme_combat_gain() {
             ..valid.clone()
         },
     ] {
-        rules.buildings.get_mut("barracks").unwrap().modifier_rules = vec![rule];
+        rules
+            .buildings
+            .get_mut(BuildingKind::Barracks)
+            .unwrap()
+            .modifier_rules = vec![rule];
         assert!(c6_sim::validation::validate_game(&rules, &s.game).is_err());
     }
-    rules.buildings.get_mut("barracks").unwrap().modifier_rules = vec![valid];
+    rules
+        .buildings
+        .get_mut(BuildingKind::Barracks)
+        .unwrap()
+        .modifier_rules = vec![valid];
     s = Simulator::new(Arc::new(rules), s.game).unwrap();
     let ids: Vec<_> = s.game.units.ids().collect();
     s.execute(
@@ -745,7 +763,7 @@ fn formation_purchase_quotes_round_per_order_and_match_faith_debit() {
         city,
         plot,
         kind: DistrictKind::GovernmentPlaza,
-        buildings: ["grand_masters_chapel".into()].into(),
+        buildings: [BuildingKind::GrandMastersChapel].into(),
         ..Default::default()
     });
     s.game.cities.get_mut(city).unwrap().districts.push(chapel);
@@ -757,7 +775,7 @@ fn formation_purchase_quotes_round_per_order_and_match_faith_debit() {
             .get_mut(chapel)
             .unwrap()
             .buildings
-            .set_pillaged("grand_masters_chapel", pillaged);
+            .set_pillaged(BuildingKind::GrandMastersChapel, pillaged);
         let view = s.player_view().unwrap();
         let [gold_orders, faith_orders] = [Currency::Gold, Currency::Faith].map(|currency| {
             view.construction_candidates(
@@ -942,7 +960,7 @@ fn ikanda_and_academy_stack_for_formation_training_and_both_currencies() {
         &mut s,
         city,
         DistrictKind::GovernmentPlaza,
-        ["grand_masters_chapel".into()].into(),
+        [BuildingKind::GrandMastersChapel].into(),
     );
     let corps = order("swordsman", UnitFormation::CorpsOrFleet);
     s.game.districts.get_mut(district).unwrap().kind = DistrictKind::Ikanda;
@@ -957,7 +975,7 @@ fn ikanda_and_academy_stack_for_formation_training_and_both_currencies() {
             .get_mut(district)
             .unwrap()
             .buildings
-            .set_pillaged("military_academy", academy_pillaged);
+            .set_pillaged(BuildingKind::MilitaryAcademy, academy_pillaged);
         s.game
             .players
             .get_mut(actor)
@@ -1040,7 +1058,12 @@ fn spanish_naval_and_shaka_land_formations_use_their_early_civics() {
     configuration_fixture::repair(&mut s, a);
     let d = s.game.districts.get_mut(district).unwrap();
     d.kind = DistrictKind::Harbor;
-    d.buildings = ["lighthouse".into(), "shipyard".into(), "seaport".into()].into();
+    d.buildings = [
+        BuildingKind::Lighthouse,
+        BuildingKind::Shipyard,
+        BuildingKind::Seaport,
+    ]
+    .into();
     let center = s.game.cities.get(city).unwrap().plot;
     for plot in s.game.board.neighbors(center) {
         s.game.board.get_mut(plot).unwrap().terrain = Terrain::Coast;
@@ -1085,7 +1108,7 @@ fn spanish_naval_and_shaka_land_formations_use_their_early_civics() {
     configuration_fixture::repair(&mut s, a);
     let d = s.game.districts.get_mut(district).unwrap();
     d.kind = DistrictKind::Ikanda;
-    d.buildings.remove("military_academy");
+    d.buildings.remove(BuildingKind::MilitaryAcademy);
     assert!(
         query::can_produce(
             &s.rules,
@@ -1364,7 +1387,12 @@ fn inland_seaport_deployment_and_pending_duplicate_keep_full_order() {
     let d = s.game.districts.get_mut(district).unwrap();
     d.kind = DistrictKind::Harbor;
     d.plot = harbor;
-    d.buildings = ["lighthouse".into(), "shipyard".into(), "seaport".into()].into();
+    d.buildings = [
+        BuildingKind::Lighthouse,
+        BuildingKind::Shipyard,
+        BuildingKind::Seaport,
+    ]
+    .into();
     let t = s.game.board.get_mut(harbor).unwrap();
     t.terrain = Terrain::Coast;
     t.owner = Some(a);
@@ -1386,7 +1414,7 @@ fn inland_seaport_deployment_and_pending_duplicate_keep_full_order() {
             .get_mut(district)
             .unwrap()
             .buildings
-            .set_pillaged("seaport", pillaged);
+            .set_pillaged(BuildingKind::Seaport, pillaged);
         assert_eq!(
             query::can_produce(&s.rules, &s.game, city, &item),
             if pillaged {

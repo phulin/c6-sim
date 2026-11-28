@@ -1,4 +1,5 @@
 #![allow(dead_code)]
+use c6_sim::model::BuildingKind;
 use c6_sim::model::DistrictKind;
 use c6_sim::{
     engine::Simulator,
@@ -130,22 +131,26 @@ pub fn center(game: &Game, city: CityId) -> DistrictId {
 pub fn walls(game: &mut Game, city: CityId, tier: usize) {
     let d = game.districts.get_mut(center(game, city)).unwrap();
     for k in [
-        "ancient_walls",
-        "medieval_walls",
-        "renaissance_walls",
-        "tsikhe",
+        BuildingKind::AncientWalls,
+        BuildingKind::MedievalWalls,
+        BuildingKind::RenaissanceWalls,
+        BuildingKind::Tsikhe,
     ] {
         d.buildings.remove(k);
     }
-    for k in ["ancient_walls", "medieval_walls", "renaissance_walls"]
-        .into_iter()
-        .take(tier.min(3))
+    for k in [
+        BuildingKind::AncientWalls,
+        BuildingKind::MedievalWalls,
+        BuildingKind::RenaissanceWalls,
+    ]
+    .into_iter()
+    .take(tier.min(3))
     {
         d.buildings.install(k.into());
     }
     if tier == 4 {
-        d.buildings.remove("renaissance_walls");
-        d.buildings.install("tsikhe".into());
+        d.buildings.remove(BuildingKind::RenaissanceWalls);
+        d.buildings.install(BuildingKind::Tsikhe);
     }
 }
 pub fn district(

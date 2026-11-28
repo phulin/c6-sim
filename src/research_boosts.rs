@@ -1,5 +1,6 @@
 //! Typed, deterministic research triggers for the approximate Gathering Storm rules.
 use crate::civilization::district_for;
+use crate::model::BuildingKind;
 use crate::model::DistrictKind;
 use crate::{
     engine::{GameEvent, ProductionSource},
@@ -209,9 +210,7 @@ mod incremental;
 mod unit_events;
 pub use catalog::{Condition, Definition, Metric};
 pub(crate) use city_events::{city_created, city_population_changed};
-use evaluate::{
-    BuildingTargets, Evaluation, ImprovementSources, PlotSources, ReplacementBases, RequiredInput,
-};
+use evaluate::{Evaluation, ImprovementSources, PlotSources, ReplacementBases, RequiredInput};
 pub(crate) use improvement_events::{
     improvement_created, improvement_repaired_or_purchased, resource_revealed_under_improvement,
 };
@@ -311,17 +310,17 @@ pub(crate) fn apply_completion_triggers(
                 ProductionSource::Production | ProductionSource::Purchase | ProductionSource::Grant,
             ..
         } => {
-            let base = evaluate::base(rules, building);
+            let base = evaluate::building_base(rules, *building);
             let key = match base {
-                "ancient_walls" => Some("engineering"),
-                "armory" => Some("gunpowder"),
-                "water_mill" => Some("construction"),
+                BuildingKind::AncientWalls => Some("engineering"),
+                BuildingKind::Armory => Some("gunpowder"),
+                BuildingKind::WaterMill => Some("construction"),
                 _ => None,
             };
             let Some(player) = stock_boost_player(game, *actor) else {
                 return Vec::new();
             };
-            use crate::civilization::{ContentKind, replacement_for};
+            use crate::civilization::building_for;
             let mut boosts = Vec::new();
             if Civic.can_receive_boost(player, "drama_and_poetry")
                 && rules.civics.contains_key("drama_and_poetry")
@@ -335,7 +334,7 @@ pub(crate) fn apply_completion_triggers(
             // Construction itself satisfies this callback, even in a pillaged district.
             if let Some(key) = key
                 && rules.technologies.contains_key(key)
-                && replacement_for(rules, player, ContentKind::Building, base) == building.as_str()
+                && building_for(rules, player, base) == *building
             {
                 boosts.push(Boost {
                     key: key.into(),
@@ -441,7 +440,6 @@ enum TriggerId {
 pub(crate) struct IndexedTriggers {
     domains: Domains,
     batches: Vec<TriggerBatch>,
-    building_targets: BuildingTargets,
     replacement_bases: OnceLock<ReplacementBases>,
 }
 
@@ -464,7 +462,7 @@ struct IndexedTrigger {
 enum IndexedCondition {
     Technology(Option<TechnologyId>, &'static str),
     Civic(Option<CivicId>, &'static str),
-    Buildings(&'static str, u32, u32),
+    Buildings(BuildingKind, u32),
     Other(&'static Condition),
 }
 
@@ -523,7 +521,6 @@ impl IndexedTriggers {
     pub(crate) fn new(rules: &Ruleset, domains: Domains) -> Self {
         let mut batches = Vec::new();
         let mut batch = TriggerBatch::default();
-        let mut building_targets = BuildingTargets::default();
         for entry in
             catalog::publication(rules).filter(|entry| entry.key != entry.kind.repeatable_key())
         {
@@ -550,11 +547,7 @@ impl IndexedTriggers {
                 }
                 Condition::Civic(key) => IndexedCondition::Civic(domains.civics.id(*key), key),
                 Condition::AtLeast(Metric::Buildings(key), minimum) => {
-                    IndexedCondition::Buildings(key, building_targets.insert(key) as u32, *minimum)
-                }
-                Condition::All(items) => {
-                    building_targets.include_nested(items);
-                    IndexedCondition::Other(entry.condition)
+                    IndexedCondition::Buildings(*key, *minimum)
                 }
                 condition => IndexedCondition::Other(condition),
             };
@@ -573,7 +566,6 @@ impl IndexedTriggers {
         Self {
             domains,
             batches,
-            building_targets,
             replacement_bases: OnceLock::new(),
         }
     }
@@ -606,10 +598,8 @@ impl IndexedTriggers {
                     IndexedCondition::Civic(Some(id), key) => civics.contains(id, || key),
                     IndexedCondition::Technology(None, key) => technologies.contains_undefined(key),
                     IndexedCondition::Civic(None, key) => civics.contains_undefined(key),
-                    IndexedCondition::Buildings(key, index, minimum) => {
-                        minimum == 0
-                            || evaluation.operating_building_count(key, Some(index as usize))
-                                >= minimum
+                    IndexedCondition::Buildings(key, minimum) => {
+                        minimum == 0 || evaluation.operating_building_count(key) >= minimum
                     }
                     IndexedCondition::Other(condition) => evaluate::matches(evaluation, condition),
                 };
@@ -656,9 +646,9 @@ impl<'a> TriggerPass<'a> {
             rules,
             automatic: TriggerEntries::Indexed {
                 triggers,
-                replacement_bases: triggers.replacement_bases.get_or_init(|| {
-                    ReplacementBases::new(rules, triggers.building_targets.clone())
-                }),
+                replacement_bases: triggers
+                    .replacement_bases
+                    .get_or_init(|| ReplacementBases::new(rules)),
             },
             improvements: ImprovementSources::default(),
         }
@@ -803,7 +793,9 @@ pub fn missing_references(rules: &Ruleset, condition: &Condition) -> Vec<String>
         C::AtLeast(M::Units(key) | M::Kills(key) | M::Victims(key), _) => {
             (!rules.units.contains_key(*key)).then_some(*key)
         }
-        C::AtLeast(M::Buildings(key), _) => (!rules.buildings.contains_key(*key)).then_some(*key),
+        C::AtLeast(M::Buildings(key), _) => {
+            (!rules.buildings.contains_key(*key)).then_some(key.as_str())
+        }
         C::AtLeast(M::Districts(key) | M::CompletedDistricts(key), _) => {
             (!rules.districts.contains_key(*key)).then_some(key.as_str())
         }
@@ -928,7 +920,7 @@ mod tests {
             ("custom_galley", "intermediate_galley"),
             ("intermediate_galley", "galley"),
         ] {
-            rules.unique_content.insert(
+            rules.unique_content.items.insert(
                 key.into(),
                 UniqueContent {
                     constructible: false,

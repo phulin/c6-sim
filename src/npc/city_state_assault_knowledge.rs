@@ -1,4 +1,5 @@
 //! Trusted city observations used by stock City-State City Assault.
+use crate::model::BuildingKind;
 use crate::{
     capital,
     ids::{CityId, DistrictId, PlayerId, PlotId},
@@ -411,7 +412,7 @@ mod tests {
         let site = |city, index| {
             WorkLocation::Slotted(Slot {
                 city,
-                building: "palace".into(),
+                owner: BuildingKind::Palace.into(),
                 index,
             })
         };
@@ -702,7 +703,7 @@ mod tests {
         f.game.systems.tactics.strongest_melee.insert(MAJOR, 30);
         f.game.systems.tactics.strongest_ranged.insert(MAJOR, 22);
         let center_buildings = &mut f.game.districts.get_mut(center).unwrap().buildings;
-        center_buildings.install("ancient_walls".into());
+        center_buildings.install(BuildingKind::AncientWalls);
         f.game.cities.get_mut(city).unwrap().outer_defense.damage = 99;
         let district_fort = f
             .game
@@ -736,7 +737,7 @@ mod tests {
             .get_mut(center)
             .unwrap()
             .buildings
-            .remove("ancient_walls");
+            .remove(BuildingKind::AncientWalls);
         f.game
             .players
             .get_mut(MAJOR)

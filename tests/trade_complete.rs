@@ -1,3 +1,4 @@
+use c6_sim::model::BuildingKind;
 use c6_sim::model::{DistrictKind, WonderKind};
 #[path = "support/policy_configuration.rs"]
 mod configuration_fixture;
@@ -1111,7 +1112,7 @@ fn sankore_pays_live_trade_yields_to_the_correct_endpoints() {
         city: host,
         kind: DistrictKind::Campus,
         plot: campus_plot,
-        buildings: ["library".into(), "university".into()].into(),
+        buildings: [BuildingKind::Library, BuildingKind::University].into(),
         ..Default::default()
     });
     let city = game.cities.get_mut(host).unwrap();
@@ -1204,7 +1205,7 @@ fn sankore_pays_live_trade_yields_to_the_correct_endpoints() {
         .get_mut(campus)
         .unwrap()
         .buildings
-        .set_pillaged("university", true);
+        .set_pillaged(BuildingKind::University, true);
     assert_eq!(outgoing(&game, foreign), foreign_preview.yields);
     assert_eq!(
         trade::incoming_yields(&rules, &game, host),
@@ -1252,7 +1253,7 @@ fn religious_community_pays_live_gold_on_international_routes_from_its_city() {
         city: origin,
         kind: DistrictKind::HolySite,
         plot: site_plot,
-        buildings: ["shrine".into(), "stave_church".into()].into(),
+        buildings: [BuildingKind::Shrine, BuildingKind::StaveChurch].into(),
         ..Default::default()
     });
     let origin_city = game.cities.get_mut(origin).unwrap();
@@ -1312,7 +1313,9 @@ fn religious_community_pays_live_gold_on_international_routes_from_its_city() {
     assert_eq!(c6_sim::religion::city_yields(&rules, &game, origin).gold, 0);
 
     let district = game.districts.get_mut(site).unwrap();
-    district.buildings.set_pillaged("stave_church", true);
+    district
+        .buildings
+        .set_pillaged(BuildingKind::StaveChurch, true);
     assert_eq!(route_gold(&game), international_base + 400);
     assert_eq!(
         city_gold(&game),
@@ -1341,7 +1344,9 @@ fn religious_community_pays_live_gold_on_international_routes_from_its_city() {
 
     let district = game.districts.get_mut(site).unwrap();
     district.pillaged = false;
-    district.buildings.set_pillaged("stave_church", false);
+    district
+        .buildings
+        .set_pillaged(BuildingKind::StaveChurch, false);
     c6_sim::city_economy::assign_citizens(&rules, &mut game, origin);
     assert_eq!(route_gold(&game), international_base + 600);
     assert_eq!(

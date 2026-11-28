@@ -226,17 +226,119 @@ pub struct Person {
     #[serde(default)]
     pub charge_grants: BTreeMap<ChargeGrantSource, ChargeGrantState>,
 }
+/// The physical building or World Wonder providing a Great Work slot.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum SlotOwner {
+    Building(BuildingKind),
+    Wonder(WonderKind),
+}
+
+impl From<BuildingKind> for SlotOwner {
+    fn from(kind: BuildingKind) -> Self {
+        Self::Building(kind)
+    }
+}
+
+impl From<WonderKind> for SlotOwner {
+    fn from(kind: WonderKind) -> Self {
+        Self::Wonder(kind)
+    }
+}
+
+impl SlotOwner {
+    pub fn building(self) -> Option<BuildingKind> {
+        match self {
+            Self::Building(kind) => Some(kind),
+            Self::Wonder(_) => None,
+        }
+    }
+
+    // Preserve the old lexical order of mixed slot keys. Only numeric ranks are
+    // compared at runtime, using the two stock catalogs' lexical index orders.
+    const BUILDINGS_BEFORE_WONDER: [usize; WonderKind::ALL.len()] = {
+        const fn comes_before(left: &str, right: &str) -> bool {
+            let (left, right) = (left.as_bytes(), right.as_bytes());
+            let mut i = 0;
+            while i < left.len() && i < right.len() {
+                if left[i] != right[i] {
+                    return left[i] < right[i];
+                }
+                i += 1;
+            }
+            left.len() < right.len()
+        }
+
+        let mut ranks = [0; WonderKind::ALL.len()];
+        let mut wonder = 0;
+        let mut building = 0;
+        while wonder < WonderKind::ALL.len() {
+            while building < BuildingKind::ALL.len()
+                && comes_before(
+                    BuildingKind::ALL[building].as_str(),
+                    WonderKind::ALL[wonder].as_str(),
+                )
+            {
+                building += 1;
+            }
+            ranks[wonder] = building;
+            wonder += 1;
+        }
+        ranks
+    };
+}
+
+impl Ord for SlotOwner {
+    fn cmp(&self, other: &Self) -> std::cmp::Ordering {
+        use std::cmp::Ordering;
+        match (*self, *other) {
+            (Self::Building(a), Self::Building(b)) => a.cmp(&b),
+            (Self::Wonder(a), Self::Wonder(b)) => a.cmp(&b),
+            (Self::Building(building), Self::Wonder(wonder)) => {
+                if building.index() < Self::BUILDINGS_BEFORE_WONDER[wonder.index()] {
+                    Ordering::Less
+                } else {
+                    Ordering::Greater
+                }
+            }
+            (Self::Wonder(_), Self::Building(_)) => other.cmp(self).reverse(),
+        }
+    }
+}
+
+impl PartialOrd for SlotOwner {
+    fn partial_cmp(&self, other: &Self) -> Option<std::cmp::Ordering> {
+        Some(self.cmp(other))
+    }
+}
+
+impl Serialize for SlotOwner {
+    fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+        match self {
+            Self::Building(kind) => kind.serialize(serializer),
+            Self::Wonder(kind) => kind.serialize(serializer),
+        }
+    }
+}
+
+impl<'de> Deserialize<'de> for SlotOwner {
+    fn deserialize<D: serde::Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        let key = <std::borrow::Cow<'de, str>>::deserialize(deserializer)?;
+        match (BuildingKind::from_key(&key), WonderKind::from_key(&key)) {
+            (Some(kind), None) => Ok(Self::Building(kind)),
+            (None, Some(kind)) => Ok(Self::Wonder(kind)),
+            _ => Err(serde::de::Error::custom(format!(
+                "invalid Great Work slot owner {key}"
+            ))),
+        }
+    }
+}
+
 #[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
 pub struct Slot {
     pub city: CityId,
-    pub building: String,
+    #[serde(rename = "building")]
+    pub owner: SlotOwner,
     pub index: u8,
-}
-impl Slot {
-    // Keep the serialized building-or-wonder key until both slot owners are typed.
-    fn wonder_kind(&self) -> Option<WonderKind> {
-        WonderKind::from_key(&self.building)
-    }
 }
 /// One authoritative location for each Great Work.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -265,8 +367,11 @@ impl WorkLocation {
     pub fn city(&self) -> Option<CityId> {
         self.slot().map(|s| s.city)
     }
-    pub fn building(&self) -> Option<&str> {
-        self.slot().map(|s| s.building.as_str())
+    pub fn slot_owner(&self) -> Option<SlotOwner> {
+        self.slot().map(|slot| slot.owner)
+    }
+    pub fn building(&self) -> Option<BuildingKind> {
+        self.slot_owner().and_then(SlotOwner::building)
     }
     /// Owner of an installed or reserve work. Carried Artifacts enter the
     /// Archaeologist's collection when their origin is chosen.
@@ -422,19 +527,15 @@ pub fn candidate(game: &Game, class: Class) -> Option<&'static PersonDef> {
 fn owned(game: &Game, actor: PlayerId, city: CityId) -> bool {
     game.cities.get(city).is_some_and(|c| c.owner == actor)
 }
-fn work_building_present(game: &Game, city: CityId, key: &str) -> bool {
-    if key == "palace" {
-        return crate::capital::has_palace(game, city);
+fn work_building_present(game: &Game, city: CityId, owner: SlotOwner) -> bool {
+    match owner {
+        SlotOwner::Building(BuildingKind::Palace) => crate::capital::has_palace(game, city),
+        SlotOwner::Building(kind) => installed_building_district(game, city, kind).is_some(),
+        SlotOwner::Wonder(kind) => game.world.wonders.get(&kind) == Some(&city),
     }
-    WonderKind::from_key(key).is_some_and(|kind| game.world.wonders.get(&kind) == Some(&city))
-        || installed_building_district(game, city, key).is_some()
 }
 
-fn installed_building_district<'a>(
-    game: &'a Game,
-    city: CityId,
-    key: &str,
-) -> Option<&'a District> {
+fn installed_building_district(game: &Game, city: CityId, key: BuildingKind) -> Option<&District> {
     game.cities
         .get(city)?
         .districts
@@ -449,14 +550,12 @@ fn installed_building_district<'a>(
 
 fn work_slot_plot(game: &Game, slot: &Slot) -> Option<PlotId> {
     let city = game.cities.get(slot.city)?;
-    let key = slot.building.as_str();
-    if key == "palace" {
-        return Some(city.plot);
-    }
-    if let Some(kind) = slot.wonder_kind()
-        && game.world.wonders.get(&kind) == Some(&slot.city)
-    {
-        return game
+    match slot.owner {
+        SlotOwner::Building(BuildingKind::Palace) => Some(city.plot),
+        SlotOwner::Building(kind) => {
+            installed_building_district(game, slot.city, kind).map(|district| district.plot)
+        }
+        SlotOwner::Wonder(kind) if game.world.wonders.get(&kind) == Some(&slot.city) => game
             .board
             .ids()
             .find(|&id| {
@@ -464,21 +563,21 @@ fn work_slot_plot(game: &Game, slot: &Slot) -> Option<PlotId> {
                     .get(id)
                     .is_some_and(|tile| tile.owner == Some(city.owner) && tile.wonder == Some(kind))
             })
-            .or(Some(city.plot));
+            .or(Some(city.plot)),
+        SlotOwner::Wonder(_) => None,
     }
-    installed_building_district(game, slot.city, key).map(|district| district.plot)
 }
 
-fn building_operational(game: &Game, city: CityId, key: &str) -> bool {
-    installed_building_district(game, city, key).is_some_and(|d| d.building_operational(key))
+fn building_operational(game: &Game, city: CityId, kind: BuildingKind) -> bool {
+    installed_building_district(game, city, kind).is_some_and(|d| d.building_operational(kind))
 }
 
 /// Great Work capacity survives pillage of its completed storage site.
 pub fn slots(game: &Game, city: CityId) -> Vec<Slot> {
     let mut out = vec![];
-    for (key, n) in [
+    for (owner, n) in [
         (
-            "palace",
+            SlotOwner::Building(BuildingKind::Palace),
             if game
                 .cities
                 .get(city)
@@ -490,28 +589,28 @@ pub fn slots(game: &Game, city: CityId) -> Vec<Slot> {
                 1
             },
         ),
-        (WonderKind::Apadana.as_str(), 2),
-        (WonderKind::GreatLibrary.as_str(), 2),
-        (WonderKind::BolshoiTheatre.as_str(), 2),
-        (WonderKind::Broadway.as_str(), 3),
-        (WonderKind::SydneyOperaHouse.as_str(), 3),
-        ("national_history_museum", 4),
-        ("cathedral", 1),
-        (WonderKind::MontStMichel.as_str(), 2),
-        (WonderKind::StBasilsCathedral.as_str(), 3),
-        ("prasat", 1),
-        ("stave_church", 1),
-        ("queens_bibliotheque", 6),
+        (SlotOwner::Wonder(WonderKind::Apadana), 2),
+        (SlotOwner::Wonder(WonderKind::GreatLibrary), 2),
+        (SlotOwner::Wonder(WonderKind::BolshoiTheatre), 2),
+        (SlotOwner::Wonder(WonderKind::Broadway), 3),
+        (SlotOwner::Wonder(WonderKind::SydneyOperaHouse), 3),
+        (SlotOwner::Building(BuildingKind::NationalHistoryMuseum), 4),
+        (SlotOwner::Building(BuildingKind::Cathedral), 1),
+        (SlotOwner::Wonder(WonderKind::MontStMichel), 2),
+        (SlotOwner::Wonder(WonderKind::StBasilsCathedral), 3),
+        (SlotOwner::Building(BuildingKind::Prasat), 1),
+        (SlotOwner::Building(BuildingKind::StaveChurch), 1),
+        (SlotOwner::Building(BuildingKind::QueensBibliotheque), 6),
         (
-            "bank",
+            SlotOwner::Building(BuildingKind::Bank),
             city_bonus(game, city, CityBonusKind::MediciBankSlots) as u8,
         ),
         (
-            "grand_bazaar",
+            SlotOwner::Building(BuildingKind::GrandBazaar),
             city_bonus(game, city, CityBonusKind::MediciBankSlots) as u8,
         ),
         (
-            "stock_exchange",
+            SlotOwner::Building(BuildingKind::StockExchange),
             if game.systems.culture.corporations.enabled {
                 3
             } else {
@@ -519,23 +618,23 @@ pub fn slots(game: &Game, city: CityId) -> Vec<Slot> {
             },
         ),
         (
-            "seaport",
+            SlotOwner::Building(BuildingKind::Seaport),
             if game.systems.culture.corporations.enabled {
                 3
             } else {
                 0
             },
         ),
-        (WonderKind::Hermitage.as_str(), 4),
-        (WonderKind::OxfordUniversity.as_str(), 2),
-        ("amphitheater", 2),
-        ("art_museum", 3),
-        ("archaeological_museum", 3),
-        ("broadcast_center", 1),
-        ("film_studio", 1),
-        ("temple", 1),
+        (SlotOwner::Wonder(WonderKind::Hermitage), 4),
+        (SlotOwner::Wonder(WonderKind::OxfordUniversity), 2),
+        (SlotOwner::Building(BuildingKind::Amphitheater), 2),
+        (SlotOwner::Building(BuildingKind::ArtMuseum), 3),
+        (SlotOwner::Building(BuildingKind::ArchaeologicalMuseum), 3),
+        (SlotOwner::Building(BuildingKind::BroadcastCenter), 1),
+        (SlotOwner::Building(BuildingKind::FilmStudio), 1),
+        (SlotOwner::Building(BuildingKind::Temple), 1),
         (
-            "market",
+            SlotOwner::Building(BuildingKind::Market),
             if game
                 .cities
                 .get(city)
@@ -548,20 +647,16 @@ pub fn slots(game: &Game, city: CityId) -> Vec<Slot> {
             },
         ),
     ] {
-        if n > 0 && work_building_present(game, city, key) {
+        if n > 0 && work_building_present(game, city, owner) {
             for index in 0..n {
-                out.push(Slot {
-                    city,
-                    building: key.into(),
-                    index,
-                });
+                out.push(Slot { city, owner, index });
             }
         }
     }
     out
 }
 fn accepts(slot: &Slot, kind: WorkKind) -> bool {
-    if let Some(wonder) = slot.wonder_kind() {
+    if let SlotOwner::Wonder(wonder) = slot.owner {
         return match wonder {
             WonderKind::Apadana => kind != WorkKind::Product,
             WonderKind::GreatLibrary | WonderKind::OxfordUniversity => kind == WorkKind::Writing,
@@ -578,15 +673,19 @@ fn accepts(slot: &Slot, kind: WorkKind) -> bool {
             _ => false,
         };
     }
-    match slot.building.as_str() {
-        "palace" | "national_history_museum" | "bank" | "grand_bazaar" => {
+    let building = slot.owner.building().expect("building slot");
+    match building {
+        BuildingKind::Palace
+        | BuildingKind::NationalHistoryMuseum
+        | BuildingKind::Bank
+        | BuildingKind::GrandBazaar => {
             return kind != WorkKind::Product;
         }
-        "stock_exchange" | "seaport" => return kind == WorkKind::Product,
-        "market" => return kind == WorkKind::Writing,
-        "cathedral" => return kind == WorkKind::Art(ArtKind::Religious),
-        "prasat" | "stave_church" => return kind == WorkKind::Relic,
-        "queens_bibliotheque" => {
+        BuildingKind::StockExchange | BuildingKind::Seaport => return kind == WorkKind::Product,
+        BuildingKind::Market => return kind == WorkKind::Writing,
+        BuildingKind::Cathedral => return kind == WorkKind::Art(ArtKind::Religious),
+        BuildingKind::Prasat | BuildingKind::StaveChurch => return kind == WorkKind::Relic,
+        BuildingKind::QueensBibliotheque => {
             return match slot.index {
                 0 | 1 => kind == WorkKind::Writing,
                 2 | 3 => matches!(kind, WorkKind::Art(_)),
@@ -596,12 +695,15 @@ fn accepts(slot: &Slot, kind: WorkKind) -> bool {
         _ => {}
     }
     matches!(
-        (slot.building.as_str(), kind),
-        ("amphitheater", WorkKind::Writing)
-            | ("art_museum", WorkKind::Art(_))
-            | ("archaeological_museum", WorkKind::Artifact)
-            | ("broadcast_center" | "film_studio", WorkKind::Music)
-            | ("temple", WorkKind::Relic)
+        (building, kind),
+        (BuildingKind::Amphitheater, WorkKind::Writing)
+            | (BuildingKind::ArtMuseum, WorkKind::Art(_))
+            | (BuildingKind::ArchaeologicalMuseum, WorkKind::Artifact)
+            | (
+                BuildingKind::BroadcastCenter | BuildingKind::FilmStudio,
+                WorkKind::Music
+            )
+            | (BuildingKind::Temple, WorkKind::Relic)
     )
 }
 fn slot_valid(game: &Game, actor: PlayerId, slot: &Slot, kind: WorkKind) -> bool {
@@ -970,7 +1072,7 @@ pub(crate) fn normalize_captured_works(
     game: &mut Game,
     city: CityId,
     owner: PlayerId,
-    keys: &BTreeMap<String, String>,
+    keys: &BTreeMap<BuildingKind, BuildingKind>,
 ) {
     let capacity = slots(game, city);
     for (index, work) in game.systems.culture.works.iter_mut().enumerate() {
@@ -989,8 +1091,8 @@ pub(crate) fn normalize_captured_works(
             continue;
         }
         let mut next = slot.clone();
-        if let Some(key) = keys.get(&next.building) {
-            next.building = key.clone();
+        if let Some(key) = next.owner.building().and_then(|kind| keys.get(&kind)) {
+            next.owner = SlotOwner::Building(*key);
         }
         work.location = if capacity.contains(&next) && accepts(&next, work.kind) {
             WorkLocation::Slotted(next)
@@ -1002,11 +1104,11 @@ pub(crate) fn normalize_captured_works(
 
 /// Reject invalid or colliding logical work slots before infrastructure mutation.
 /// Actual removed buildings retain their existing separate tombstone profile.
-pub(crate) fn preflight_captured_works<'a>(
-    game: &'a Game,
+pub(crate) fn preflight_captured_works(
+    game: &Game,
     city: CityId,
-    replacement: impl Fn(&str) -> Option<&'a str>,
-    removed: impl Fn(&str) -> bool,
+    replacement: impl Fn(BuildingKind) -> Option<BuildingKind>,
+    removed: impl Fn(BuildingKind) -> bool,
 ) -> Result<(), String> {
     let mut capacity = None;
     let mut destinations = BTreeSet::new();
@@ -1014,7 +1116,9 @@ pub(crate) fn preflight_captured_works<'a>(
         let Some(slot) = work.location.slot().filter(|s| s.city == city) else {
             continue;
         };
-        if game.systems.culture.destroyed_works.contains(&(id as u32)) || removed(&slot.building) {
+        if game.systems.culture.destroyed_works.contains(&(id as u32))
+            || slot.owner.building().is_some_and(&removed)
+        {
             continue;
         }
         if !capacity
@@ -1024,10 +1128,53 @@ pub(crate) fn preflight_captured_works<'a>(
         {
             return Err("invalid captured Great Work slot".into());
         }
-        let building = replacement(&slot.building).unwrap_or(&slot.building);
-        if !destinations.insert((building, slot.index)) {
+        let owner = slot
+            .owner
+            .building()
+            .and_then(&replacement)
+            .map_or(slot.owner, SlotOwner::Building);
+        if !destinations.insert((owner, slot.index)) {
             return Err("captured Great Work rekey collision".into());
         }
     }
     Ok(())
+}
+
+#[cfg(test)]
+mod slot_owner_tests {
+    use super::*;
+
+    #[test]
+    fn legacy_building_field_round_trips_both_stock_slot_owners() {
+        for (wire, owner) in [
+            (
+                r#"{"city":2,"building":"library","index":0}"#,
+                BuildingKind::Library.into(),
+            ),
+            (
+                r#"{"city":2,"building":"great_library","index":0}"#,
+                WonderKind::GreatLibrary.into(),
+            ),
+        ] {
+            let slot: Slot = serde_json::from_str(wire).unwrap();
+            assert_eq!(slot.owner, owner);
+            assert_eq!(serde_json::to_string(&slot).unwrap(), wire);
+        }
+    }
+
+    #[test]
+    fn mixed_slots_keep_the_original_lexical_order() {
+        let mut owners: Vec<_> = BuildingKind::ALL
+            .iter()
+            .copied()
+            .map(SlotOwner::from)
+            .chain(WonderKind::ALL.iter().copied().map(SlotOwner::from))
+            .collect();
+        owners.sort_unstable();
+        let keys: Vec<_> = owners
+            .iter()
+            .map(|owner| serde_json::to_string(owner).unwrap())
+            .collect();
+        assert!(keys.windows(2).all(|neighbors| neighbors[0] < neighbors[1]));
+    }
 }

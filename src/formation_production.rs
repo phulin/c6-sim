@@ -113,8 +113,8 @@ pub(crate) fn has_formation_discount_building(
     domain: Domain,
 ) -> bool {
     let facility = match domain {
-        Domain::Land => "military_academy",
-        Domain::Sea => "seaport",
+        Domain::Land => crate::model::BuildingKind::MilitaryAcademy,
+        Domain::Sea => crate::model::BuildingKind::Seaport,
         Domain::Air => return false,
     };
     // This modifier follows the building's own status after its district is completed.
@@ -124,14 +124,7 @@ pub(crate) fn has_formation_discount_building(
         .flat_map(|city| &city.districts)
         .filter_map(|&district| game.districts.get(district))
         .flat_map(District::intact_buildings)
-        .any(|key| {
-            crate::civilization::is_kind(
-                rules,
-                crate::civilization::ContentKind::Building,
-                key,
-                facility,
-            )
-        })
+        .any(|key| crate::civilization::is_building(rules, key, facility))
 }
 
 pub(crate) fn has_ikanda_formation_discount(rules: &Ruleset, game: &Game, city: CityId) -> bool {

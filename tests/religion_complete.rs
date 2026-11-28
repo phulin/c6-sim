@@ -1,3 +1,4 @@
+use c6_sim::model::BuildingKind;
 use c6_sim::model::{DistrictKind, WonderKind};
 #[path = "support/policy_configuration.rs"]
 mod configuration_fixture;
@@ -47,7 +48,7 @@ fn fixture() -> (c6_sim::rules::Ruleset, Game, CityId, CityId) {
             city: c,
             kind: DistrictKind::HolySite,
             plot: g.cities.get(c).unwrap().plot,
-            buildings: ["shrine".into(), "temple".into()].into(),
+            buildings: [BuildingKind::Shrine, BuildingKind::Temple].into(),
             ..Default::default()
         });
         g.cities.get_mut(c).unwrap().districts.push(d);
@@ -963,9 +964,9 @@ fn dar_e_mehr_survives_real_flood_damage_but_military_pillaging_removes_its_outp
         .get_mut(site)
         .unwrap()
         .buildings
-        .install("dar_e_mehr".into());
+        .install(BuildingKind::DarEMehr);
     g.world.era = Era::Classical;
-    religion::building_completed(&mut g, a, "dar_e_mehr");
+    religion::building_completed(&mut g, a, BuildingKind::DarEMehr);
     g.world.era = Era::Renaissance;
     let plot = g.districts.get(site).unwrap().plot;
     g.cities.get_mut(a).unwrap().territory.insert(plot);
@@ -988,7 +989,7 @@ fn dar_e_mehr_survives_real_flood_damage_but_military_pillaging_removes_its_outp
     religion::on_military_district_pillaged(&mut loaded, site);
     assert_eq!(religion::city_yields(&r, &loaded, a).faith, 0);
     loaded.districts.get_mut(site).unwrap().pillaged = false;
-    religion::building_repaired(&mut loaded, a, "dar_e_mehr");
+    religion::building_repaired(&mut loaded, a, BuildingKind::DarEMehr);
     assert!(!loaded.systems.religion.surviving_dar_e_mehr.contains(&a));
     assert_eq!(religion::city_yields(&r, &loaded, a).faith, 0);
 }
@@ -1016,7 +1017,7 @@ fn founding_can_choose_worship_or_enhancer_and_later_evangelize_a_founder() {
         religion::apply(&r, &mut g, PlayerId(0), cmd);
         let faith = g.players.get(PlayerId(0)).unwrap().religion.unwrap();
         if additional == "mosque" {
-            let item = Production::Building("mosque".into());
+            let item = Production::Building(BuildingKind::Mosque);
             assert_eq!(
                 c6_sim::query::purchase_cost(&r, &g, PlayerId(0), a, &item, true),
                 Some(38000)
@@ -1030,7 +1031,7 @@ fn founding_can_choose_worship_or_enhancer_and_later_evangelize_a_founder() {
                 .get_mut(site)
                 .unwrap()
                 .buildings
-                .install("cathedral".into());
+                .install(BuildingKind::Cathedral);
             assert!(
                 c6_sim::query::can_produce(&r, &g, a, &item).is_err(),
                 "an existing worship building survives conversion and prevents a second"
@@ -1039,7 +1040,7 @@ fn founding_can_choose_worship_or_enhancer_and_later_evangelize_a_founder() {
                 .get_mut(site)
                 .unwrap()
                 .buildings
-                .remove("cathedral");
+                .remove(BuildingKind::Cathedral);
         }
         let apostle = add_unit(&mut g, PlayerId(0), PlotId(10), "apostle", Some(faith), 3);
         let cmd = Command::Evangelize {
@@ -1177,21 +1178,29 @@ fn holy_site_healing_uses_the_strongest_local_operating_site_on_wrapped_boards()
                 PlotId(4 * width),
                 origin,
                 DistrictKind::HolySite,
-                &["shrine"][..],
+                &[BuildingKind::Shrine][..],
             ),
             (
                 owner,
                 PlotId(5 * width),
                 across_seam,
                 DistrictKind::Lavra,
-                &["shrine", "temple", "dar_e_mehr"][..],
+                &[
+                    BuildingKind::Shrine,
+                    BuildingKind::Temple,
+                    BuildingKind::DarEMehr,
+                ][..],
             ),
             (
                 rival,
                 PlotId(6 * width),
                 PlotId(3 * width),
                 DistrictKind::HolySite,
-                &["shrine", "temple", "cathedral"][..],
+                &[
+                    BuildingKind::Shrine,
+                    BuildingKind::Temple,
+                    BuildingKind::Cathedral,
+                ][..],
             ),
         ]
         .map(|(owner, center, site, kind, buildings)| {
@@ -1216,7 +1225,7 @@ fn holy_site_healing_uses_the_strongest_local_operating_site_on_wrapped_boards()
                     city,
                     kind: kind.into(),
                     plot,
-                    buildings: buildings.iter().map(|&key| key.to_owned()).collect(),
+                    buildings: buildings.iter().copied().collect(),
                     ..Default::default()
                 });
                 game.cities.get_mut(city).unwrap().districts.push(id);
@@ -1227,7 +1236,7 @@ fn holy_site_healing_uses_the_strongest_local_operating_site_on_wrapped_boards()
             });
             (city, site)
         });
-        religion::building_completed(&mut game, strong_city, "dar_e_mehr");
+        religion::building_completed(&mut game, strong_city, BuildingKind::DarEMehr);
         game.world.era = Era::Medieval;
         let faith = game.world.religions.insert(Religion {
             name: "Test Faith".into(),
@@ -1249,7 +1258,7 @@ fn holy_site_healing_uses_the_strongest_local_operating_site_on_wrapped_boards()
             .get_mut(strong)
             .unwrap()
             .buildings
-            .set_pillaged("dar_e_mehr", true);
+            .set_pillaged(BuildingKind::DarEMehr, true);
         assert_heal(&mut game, 21);
         game.districts.get_mut(strong).unwrap().pillaged = true;
         assert_heal(&mut game, 6);
@@ -1302,20 +1311,20 @@ fn monastery_healing_checks_friendly_tile_and_prior_attack_before_turn_refresh()
 }
 #[test]
 fn unique_temple_families_preserve_prerequisites_intrinsic_choir_and_feed_the_world() {
-    for kind in ["prasat", "stave_church"] {
+    for kind in [BuildingKind::Prasat, BuildingKind::StaveChurch] {
         let (r, mut g, a, _) = fixture();
         let faith = found(&r, &mut g, a);
         let site = g.cities.get(a).unwrap().districts[0];
         let d = g.districts.get_mut(site).unwrap();
-        d.buildings.remove("temple");
-        d.buildings.install(kind.into());
+        d.buildings.remove(BuildingKind::Temple);
+        d.buildings.install(kind);
         assert!(
             religion::purchase_allowed(&r, &g, PlayerId(0), a, "apostle").is_ok(),
             "{kind}"
         );
         assert_eq!(
             religion::city_yields(&r, &g, a).culture,
-            r.buildings["shrine"].yields.faith + r.buildings[kind].yields.faith
+            r.buildings[BuildingKind::Shrine].yields.faith + r.buildings[kind].yields.faith
         );
         let beliefs = &mut g.world.religions.get_mut(faith).unwrap().beliefs;
         beliefs.remove("choral_music");
@@ -1340,10 +1349,15 @@ fn choral_music_copies_only_operating_buildings_intrinsic_yields() {
     found(&rules, &mut game, city);
     let site = game.cities.get(city).unwrap().districts[0];
     let district = game.districts.get_mut(site).unwrap();
-    district.buildings.remove("temple");
-    district.buildings.install("prasat".into());
-    rules.buildings.get_mut("shrine").unwrap().yields.faith = 275;
-    let prasat = rules.buildings.get_mut("prasat").unwrap();
+    district.buildings.remove(BuildingKind::Temple);
+    district.buildings.install(BuildingKind::Prasat);
+    rules
+        .buildings
+        .get_mut(BuildingKind::Shrine)
+        .unwrap()
+        .yields
+        .faith = 275;
+    let prasat = rules.buildings.get_mut(BuildingKind::Prasat).unwrap();
     prasat.yields.faith = 631;
     prasat.yields.science = 345;
     rules
@@ -1356,7 +1370,7 @@ fn choral_music_copies_only_operating_buildings_intrinsic_yields() {
     let unrelated = Rule {
         recipient: RecipientKind::City,
         conditions: vec![RecipientCondition::City(CityCondition::Building(
-            "shrine".into(),
+            BuildingKind::Shrine,
         ))],
         operations: vec![Operation::Add(Value::Faith(731))],
     };
@@ -1383,13 +1397,13 @@ fn choral_music_copies_only_operating_buildings_intrinsic_yields() {
         .get_mut(site)
         .unwrap()
         .buildings
-        .set_pillaged("shrine", true);
+        .set_pillaged(BuildingKind::Shrine, true);
     assert_eq!(local(&rules, &game).culture, 631);
     game.districts.get_mut(site).unwrap().pillaged = true;
     assert_eq!(local(&rules, &game), Yields::ZERO);
     let district = game.districts.get_mut(site).unwrap();
     district.pillaged = false;
-    district.buildings.set_pillaged("shrine", false);
+    district.buildings.set_pillaged(BuildingKind::Shrine, false);
     district.construction = ConstructionStatus::Placed;
     assert_eq!(local(&rules, &game), Yields::ZERO);
     game.districts.get_mut(site).unwrap().construction = ConstructionStatus::Complete;
@@ -1409,7 +1423,7 @@ fn choral_music_copies_only_operating_buildings_intrinsic_yields() {
         unrelated,
         Rule {
             recipient: RecipientKind::CityPerOperatingBuilding,
-            conditions: vec![RecipientCondition::BuildingFamily("prasat".into())],
+            conditions: vec![RecipientCondition::BuildingFamily(BuildingKind::Prasat)],
             operations: vec![Operation::Add(Value::IntrinsicBuildingYield {
                 source: YieldChannel::Science,
                 target: YieldChannel::Gold,
@@ -1459,25 +1473,32 @@ fn feed_the_world_food_and_housing_follow_the_same_installed_rules() {
             })
             .collect::<Vec<_>>()
     };
-    let assert_effects = |rules: &_, game: &_, food, whole_housing, trace: &[(&str, i64)]| {
-        assert_eq!(religion::city_yields(rules, game, city).food, food);
-        assert_eq!(religion::housing(rules, game, city), whole_housing);
-        assert_eq!(
-            housing(rules, game),
-            trace
-                .iter()
-                .map(|(key, amount)| (key.to_string(), *amount))
-                .collect::<Vec<_>>()
-        );
-    };
-    assert_effects(&rules, &game, 600, 4, &[("shrine", 200), ("temple", 200)]);
+    let assert_effects =
+        |rules: &_, game: &_, food, whole_housing, trace: &[(BuildingKind, i64)]| {
+            assert_eq!(religion::city_yields(rules, game, city).food, food);
+            assert_eq!(religion::housing(rules, game, city), whole_housing);
+            assert_eq!(
+                housing(rules, game),
+                trace
+                    .iter()
+                    .map(|(key, amount)| (*key, *amount))
+                    .collect::<Vec<_>>()
+            );
+        };
+    assert_effects(
+        &rules,
+        &game,
+        600,
+        4,
+        &[(BuildingKind::Shrine, 200), (BuildingKind::Temple, 200)],
+    );
 
     let site = game.cities.get(city).unwrap().districts[0];
     let district = game.districts.get_mut(site).unwrap();
-    district.buildings.remove("temple");
-    district.buildings.install("prasat".into());
-    district.buildings.set_pillaged("shrine", true);
-    assert_effects(&rules, &game, 300, 2, &[("temple", 200)]);
+    district.buildings.remove(BuildingKind::Temple);
+    district.buildings.install(BuildingKind::Prasat);
+    district.buildings.set_pillaged(BuildingKind::Shrine, true);
+    assert_effects(&rules, &game, 300, 2, &[(BuildingKind::Temple, 200)]);
     game.districts.get_mut(site).unwrap().pillaged = true;
     assert_effects(&rules, &game, 0, 0, &[]);
     game.districts.get_mut(site).unwrap().pillaged = false;
@@ -1485,7 +1506,7 @@ fn feed_the_world_food_and_housing_follow_the_same_installed_rules() {
     let installed = rules.beliefs.get_mut("feed_the_world").unwrap();
     installed.modifier_rules[1].operations = vec![Add(Value::Food(435)), Add(Value::Housing(5))];
     installed.modifier_rules[1].conditions[0] =
-        RecipientCondition::City(CityCondition::Building("prasat".into()));
+        RecipientCondition::City(CityCondition::Building(BuildingKind::Prasat));
     installed.modifiers.push(Modifier {
         target: Target::City,
         condition: Condition::Always,
@@ -1502,7 +1523,7 @@ fn feed_the_world_food_and_housing_follow_the_same_installed_rules() {
     let older: BeliefDef = serde_json::from_value(old_definition.clone()).unwrap();
     assert!(older.modifier_rules.is_empty());
     assert_eq!(serde_json::to_value(&older).unwrap(), old_definition);
-    assert_effects(&rules, &game, 435, 5, &[("prasat", 500)]);
+    assert_effects(&rules, &game, 435, 5, &[(BuildingKind::Prasat, 500)]);
 
     let mut older_rules = rules.clone();
     older_rules.beliefs.insert("feed_the_world".into(), older);
@@ -1542,7 +1563,7 @@ fn feed_the_world_food_and_housing_follow_the_same_installed_rules() {
     religion::recompute_followers(captured);
     assert_effects(&rules, &game, 0, 0, &[]);
     game.cities.get_mut(city).unwrap().owner = PlayerId(1);
-    assert_effects(&rules, &game, 435, 5, &[("prasat", 500)]);
+    assert_effects(&rules, &game, 435, 5, &[(BuildingKind::Prasat, 500)]);
 
     rules.beliefs.remove("feed_the_world");
     assert_effects(&rules, &game, 0, 0, &[]);
@@ -1703,10 +1724,10 @@ fn divine_spark_adds_local_points_before_the_city_multiplier() {
     );
     assert_eq!(points(&rules, &game, "scientist"), 0);
     for (district, building, plot, class) in [
-        (DistrictKind::Campus, "library", 12, "scientist"),
+        (DistrictKind::Campus, BuildingKind::Library, 12, "scientist"),
         (
             DistrictKind::TheaterSquare,
-            "amphitheater",
+            BuildingKind::Amphitheater,
             13,
             "great_writer",
         ),
@@ -1851,7 +1872,7 @@ fn follower_modifier_validation_rejects_unsupported_declarations() {
     let mut partial = Ruleset::default();
     partial
         .buildings
-        .insert("shrine".into(), Default::default());
+        .insert(BuildingKind::Shrine, Default::default());
     religion::install_rules(&mut partial);
     assert_eq!(
         partial.beliefs["feed_the_world"].modifier_rules,
@@ -1892,7 +1913,7 @@ fn follower_modifier_validation_rejects_unsupported_declarations() {
     for (key, condition, operation) in [
         (
             "choral_music",
-            Some(RecipientCondition::BuildingFamily("missing".into())),
+            Some(RecipientCondition::BuildingFamily(BuildingKind::Palace)),
             Operation::Add(Value::IntrinsicBuildingYield {
                 source: YieldChannel::Faith,
                 target: YieldChannel::Culture,

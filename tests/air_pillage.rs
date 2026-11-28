@@ -1,4 +1,5 @@
 use crate::air_fixture::{empty_board, insert_city, insert_unit};
+use c6_sim::model::BuildingKind;
 use c6_sim::model::DistrictKind;
 use c6_sim::{
     MovementPoints,
@@ -51,7 +52,7 @@ fn improvement(g: &mut Game, plot: u32, kind: &str) {
         pillaged: false,
     });
 }
-fn district(g: &mut Game, plot: u32, kind: DistrictKind, buildings: &[&str]) -> DistrictId {
+fn district(g: &mut Game, plot: u32, kind: DistrictKind, buildings: &[BuildingKind]) -> DistrictId {
     let city = g.players.get(PlayerId(1)).unwrap().cities[0];
     let mut d = District {
         city,
@@ -432,7 +433,12 @@ fn stock_strategic_bombing_checks_mission_damage_before_kill_healing() {
 #[test]
 fn aerodrome_building_capacity_loss_keeps_existing_aircraft_paired() {
     let (r, mut g, bomber) = fixture();
-    let aerodrome = district(&mut g, 4, DistrictKind::Aerodrome, &["hangar", "airport"]);
+    let aerodrome = district(
+        &mut g,
+        4,
+        DistrictKind::Aerodrome,
+        &[BuildingKind::Hangar, BuildingKind::Airport],
+    );
     let base = Base::Aerodrome(aerodrome);
     let aircraft: [_; 4] = std::array::from_fn(|_| unit(&mut g, 1, "fighter", 4));
     air::reconcile(&r, &mut g);
@@ -443,7 +449,7 @@ fn aerodrome_building_capacity_loss_keeps_existing_aircraft_paired() {
             .all(|id| g.systems.air.aircraft[id].base == base)
     );
 
-    for (building, remaining) in [("airport", 3), ("hangar", 2)] {
+    for (building, remaining) in [(BuildingKind::Airport, 3), (BuildingKind::Hangar, 2)] {
         let pillage = command(
             bomber,
             BombingTarget::Building {
@@ -484,7 +490,12 @@ fn aerodrome_building_capacity_loss_keeps_existing_aircraft_paired() {
 #[test]
 fn buildings_honor_construction_state_and_share_religious_damage_callback_without_credit() {
     let (r, mut g, bomber) = fixture();
-    let site = district(&mut g, 5, DistrictKind::HolySite, &["shrine", "temple"]);
+    let site = district(
+        &mut g,
+        5,
+        DistrictKind::HolySite,
+        &[BuildingKind::Shrine, BuildingKind::Temple],
+    );
     let city = g.districts.get(site).unwrap().city;
     g.systems.religion.surviving_dar_e_mehr.insert(city);
     sync(&mut g);
@@ -492,7 +503,7 @@ fn buildings_honor_construction_state_and_share_religious_damage_callback_withou
         bomber,
         BombingTarget::Building {
             district: site,
-            building: "temple".into(),
+            building: BuildingKind::Temple,
         },
     );
     let before = g.players.get(PlayerId(0)).unwrap().faith.hundredths();

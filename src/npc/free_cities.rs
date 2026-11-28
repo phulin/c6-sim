@@ -5,7 +5,7 @@ use crate::{
     model::{Game, Key, PlayerKind, Production, Unit, UnitKind},
     production, query,
     rules::{Domain, FormationClass, Ruleset, StockUnitLocationLayer, UnitAcquisition, UnitClass},
-    standard_rules::definition_order::{BUILDINGS, district_entries, entries, unit_entries},
+    standard_rules::definition_order::{building_entries, district_entries, unit_entries},
     tactics::RepairTarget,
 };
 use serde::{Deserialize, Serialize};
@@ -29,7 +29,7 @@ pub struct Revolt {
     pub trainable: BTreeSet<Key>,
     /// Outer Defense buildings the former owner could start at the revolt.
     #[serde(default, skip_serializing_if = "BTreeSet::is_empty")]
-    pub defensive_buildings: BTreeSet<Key>,
+    pub defensive_buildings: BTreeSet<crate::model::BuildingKind>,
 }
 
 #[derive(Clone, Debug, Default, Serialize, Deserialize)]
@@ -85,7 +85,7 @@ pub(crate) fn start_revolt(rules: &Ruleset, game: &mut Game, city: CityId, owner
             .iter()
             .filter(|(key, building)| {
                 building.defense > 0
-                    && query::construction::check_revolt_building_snapshot(rules, game, city, key)
+                    && query::construction::check_revolt_building_snapshot(rules, game, city, *key)
                         .is_ok()
             })
             .map(|(key, _)| key.clone())
@@ -142,7 +142,7 @@ fn trainable_types(rules: &Ruleset, game: &Game, city: CityId) -> BTreeSet<Key> 
             {
                 return None;
             }
-            let generic = match rules.unique_content.get(key) {
+            let generic = match rules.unique_content.items.get(key) {
                 Some(unique) if unique.kind == ContentKind::Unit => unique.replaces.as_deref()?,
                 _ => key.as_str(),
             };
@@ -283,13 +283,13 @@ fn choose_production(rules: &Ruleset, game: &mut Game, index: usize, city: CityI
             .find_map(|id| plan(Production::Repair(RepairTarget::District(id))))
     });
     let selection = district_repair.or_else(|| {
-        entries(&rules.buildings, BUILDINGS).find_map(|(building, _)| {
+        building_entries(&rules.buildings).find_map(|(building, _)| {
             districts()
                 .filter(|(_, district)| district.buildings.is_pillaged(building))
                 .find_map(|(district, _)| {
                     plan(Production::Repair(RepairTarget::Building {
                         district,
-                        building: building.clone(),
+                        building,
                     }))
                 })
         })
@@ -297,9 +297,9 @@ fn choose_production(rules: &Ruleset, game: &mut Game, index: usize, city: CityI
     let selection = selection.or_else(|| {
         let saved = &game.systems.npc.free_city_reinforcements.revolts[index].defensive_buildings;
         // Stock keeps scanning after it finds a legal defensive building.
-        entries(&rules.buildings, BUILDINGS)
-            .filter(|(building, _)| saved.contains(*building))
-            .filter_map(|(building, _)| plan(Production::Building(building.as_str().into())))
+        building_entries(&rules.buildings)
+            .filter(|(building, _)| saved.contains(building))
+            .filter_map(|(building, _)| plan(Production::Building(building)))
             .last()
     });
     if let Some(selection) = selection {

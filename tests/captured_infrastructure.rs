@@ -1,9 +1,10 @@
 //! Ownership normalization is an approximate public-prose profile, not native parity.
 use c6_sim::model::DistrictKind;
+use c6_sim::model::BuildingKind;
 #[path = "support/policy_configuration.rs"]
 mod configuration_fixture;
 use c6_sim::{
-    civilization::{ContentKind, UniqueContent, UniqueDistrict},
+    civilization::UniqueDistrict,
     culture::{self, Slot, Work, WorkKind},
     diplomacy,
     engine::{self, AttackMode, AttackTarget, Command, Simulator},
@@ -118,7 +119,13 @@ fn add_city(g: &mut Game, owner: PlayerId, plot: PlotId) -> CityId {
     tile.owner = Some(owner);
     city
 }
-fn work(g: &mut Game, city: CityId, building: &str, index: u8, kind: WorkKind) {
+fn work(
+    g: &mut Game,
+    city: CityId,
+    building: c6_sim::culture::SlotOwner,
+    index: u8,
+    kind: WorkKind,
+) {
     g.systems.culture.works.push(Work {
         name: format!("work {index}"),
         creator: "homer".into(),
@@ -127,7 +134,7 @@ fn work(g: &mut Game, city: CityId, building: &str, index: u8, kind: WorkKind) {
         origin: OLD,
         location: Slot {
             city,
-            building: building.into(),
+            owner: building,
             index,
         }
         .into(),
@@ -155,8 +162,13 @@ fn foreign_unique_to_different_unique_removes_site_and_old_production() {
         .get_mut(d)
         .unwrap()
         .buildings
-        .install("barracks".into());
-    bank(&mut g, city, Production::Building("barracks".into()), 51);
+        .install(BuildingKind::Barracks);
+    bank(
+        &mut g,
+        city,
+        Production::Building(BuildingKind::Barracks),
+        51,
+    );
     bank(
         &mut g,
         city,
@@ -181,52 +193,60 @@ fn invalid_graph_and_installed_inventory_collisions_reject_without_mutation() {
             configured_transfer_fixture("mongolia", "rome", DistrictKind::Encampment);
         match scenario {
             0 => {
-                r.unique_content.get_mut("ordu").unwrap().replaces = Some("ordu".into());
+                r.unique_content
+                    .buildings
+                    .get_mut(BuildingKind::Ordu)
+                    .unwrap()
+                    .replaces = Some(BuildingKind::Ordu);
             }
             1 => {
                 g.districts
                     .get_mut(d)
                     .unwrap()
                     .buildings
-                    .install("ordu".into());
+                    .install(BuildingKind::Ordu);
                 g.districts
                     .get_mut(d)
                     .unwrap()
                     .buildings
-                    .install("stable".into());
+                    .install(BuildingKind::Stable);
             }
             _ => {
-                r.buildings
-                    .insert("other_stable".into(), r.buildings["stable"].clone());
-                r.unique_content.insert(
-                    "other_stable".into(),
-                    UniqueContent {
+                r.buildings.insert(
+                    BuildingKind::Armory,
+                    r.buildings[BuildingKind::Stable].clone(),
+                );
+                r.unique_content.buildings.insert(
+                    BuildingKind::Armory,
+                    c6_sim::civilization::UniqueBuilding {
                         constructible: true,
-                        kind: ContentKind::Building,
                         civilization: Some("rome".into()),
                         leader: None,
-                        replaces: Some("stable".into()),
+                        replaces: Some(BuildingKind::Stable),
                     },
                 );
-                r.unique_content.insert(
-                    "stable".into(),
-                    UniqueContent {
+                r.unique_content.buildings.insert(
+                    BuildingKind::Stable,
+                    c6_sim::civilization::UniqueBuilding {
                         constructible: true,
-                        kind: ContentKind::Building,
                         civilization: Some("rome".into()),
                         leader: None,
                         replaces: None,
                     },
                 );
-                r.buildings
-                    .insert("third_stable".into(), r.buildings["stable"].clone());
-                let declaration = r.unique_content["other_stable"].clone();
-                r.unique_content.insert("third_stable".into(), declaration);
+                r.buildings.insert(
+                    BuildingKind::MilitaryAcademy,
+                    r.buildings[BuildingKind::Stable].clone(),
+                );
+                let declaration = r.unique_content.buildings[BuildingKind::Armory].clone();
+                r.unique_content
+                    .buildings
+                    .insert(BuildingKind::MilitaryAcademy, declaration);
                 g.districts
                     .get_mut(d)
                     .unwrap()
                     .buildings
-                    .install("ordu".into());
+                    .install(BuildingKind::Ordu);
             }
         }
         let before = serde_json::to_value(&g).unwrap();
@@ -344,8 +364,14 @@ fn custom_unique_removal_uses_existing_work_tombstones_and_cleanup() {
         .get_mut(district)
         .unwrap()
         .buildings
-        .install("amphitheater".into());
-    work(&mut g, city, "amphitheater", 0, WorkKind::Writing);
+        .install(BuildingKind::Amphitheater);
+    work(
+        &mut g,
+        city,
+        BuildingKind::Amphitheater.into(),
+        0,
+        WorkKind::Writing,
+    );
     g.systems
         .city_economy
         .cities
@@ -425,17 +451,16 @@ fn nested_owned_aliases_select_the_leaf_without_destroying_the_ancestor_site() {
     let (mut rules, mut game, city, district) =
         configured_transfer_fixture("rome", "rome", DistrictKind::Encampment);
     for (key, parent) in [
-        ("stable_alias_one", "stable"),
-        ("stable_alias_two", "stable_alias_one"),
+        (BuildingKind::Armory, BuildingKind::Stable),
+        (BuildingKind::MilitaryAcademy, BuildingKind::Armory),
     ] {
         rules
             .buildings
             .insert(key.into(), rules.buildings[parent].clone());
-        rules.unique_content.insert(
+        rules.unique_content.buildings.insert(
             key.into(),
-            UniqueContent {
+            c6_sim::civilization::UniqueBuilding {
                 constructible: true,
-                kind: ContentKind::Building,
                 civilization: Some("rome".into()),
                 leader: None,
                 replaces: Some(parent.into()),
@@ -446,18 +471,18 @@ fn nested_owned_aliases_select_the_leaf_without_destroying_the_ancestor_site() {
         .get_mut(district)
         .unwrap()
         .buildings
-        .install("stable_alias_one".into());
+        .install(BuildingKind::Armory);
     game.districts
         .get_mut(district)
         .unwrap()
         .buildings
-        .set_pillaged("stable_alias_one", true);
+        .set_pillaged(BuildingKind::Armory, true);
     bank(
         &mut game,
         city,
         Production::Repair(RepairTarget::Building {
             district,
-            building: "stable_alias_one".into(),
+            building: BuildingKind::Armory,
         }),
         19,
     );
@@ -467,7 +492,7 @@ fn nested_owned_aliases_select_the_leaf_without_destroying_the_ancestor_site() {
             .get(district)
             .unwrap()
             .buildings
-            .is_pillaged("stable_alias_two")
+            .is_pillaged(BuildingKind::MilitaryAcademy)
     );
     assert!(
         game.cities

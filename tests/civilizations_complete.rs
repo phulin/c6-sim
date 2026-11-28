@@ -1,4 +1,5 @@
 //! Public-description synthetic mechanics; this is not native Civ VI parity.
+use c6_sim::model::BuildingKind;
 use c6_sim::model::DistrictKind;
 #[path = "support/policy_configuration.rs"]
 mod configuration_fixture;
@@ -415,13 +416,14 @@ fn palgum_city_placement_requires_a_river_in_addition_to_its_research() {
         .unwrap()
         .technologies
         .insert("irrigation".into());
-    let item = Production::Building("palgum".into());
+    let item = Production::Building(BuildingKind::Palgum);
     assert!(c6_sim::query::can_produce(&r, &g, c, &item).is_err());
     let center = g.cities.get(c).unwrap().plot;
     g.board.get_mut(center).unwrap().river = true;
     c6_sim::query::can_produce(&r, &g, c, &item).unwrap();
     assert!(
-        c6_sim::query::can_produce(&r, &g, c, &Production::Building("water_mill".into())).is_err()
+        c6_sim::query::can_produce(&r, &g, c, &Production::Building(BuildingKind::WaterMill))
+            .is_err()
     );
 }
 
@@ -429,7 +431,7 @@ fn palgum_city_placement_requires_a_river_in_addition_to_its_research() {
 fn queens_bibliotheque_obeys_real_government_tiers_prerequisites_and_exclusion() {
     let (r, mut g, a, c) = fixture("sweden", "kristina");
     let plaza = add_district(&mut g, c, DistrictKind::GovernmentPlaza);
-    let item = Production::Building("queens_bibliotheque".into());
+    let item = Production::Building(BuildingKind::QueensBibliotheque);
     g.players.get_mut(a).unwrap().government = "monarchy".into();
     g.players.get_mut(a).unwrap().government_history =
         c6_sim::government::initial_history(&g.players.get_mut(a).unwrap().government);
@@ -443,7 +445,7 @@ fn queens_bibliotheque_obeys_real_government_tiers_prerequisites_and_exclusion()
         .get_mut(plaza)
         .unwrap()
         .buildings
-        .install("ancestral_hall".into());
+        .install(BuildingKind::AncestralHall);
     g.players.get_mut(a).unwrap().government = "classical_republic".into();
     g.players.get_mut(a).unwrap().government_history =
         c6_sim::government::initial_history(&g.players.get_mut(a).unwrap().government);
@@ -466,13 +468,13 @@ fn queens_bibliotheque_obeys_real_government_tiers_prerequisites_and_exclusion()
         .get_mut(plaza)
         .unwrap()
         .buildings
-        .install("intelligence_agency".into());
+        .install(BuildingKind::IntelligenceAgency);
     assert!(c6_sim::query::can_produce(&r, &g, c, &item).is_err());
     g.districts
         .get_mut(plaza)
         .unwrap()
         .buildings
-        .remove("intelligence_agency");
+        .remove(BuildingKind::IntelligenceAgency);
     g.players.get_mut(a).unwrap().civilization = "france".into();
     g.players.get_mut(a).unwrap().leader = "catherine_de_medici".into();
     assert!(c6_sim::query::can_produce(&r, &g, c, &item).is_err());

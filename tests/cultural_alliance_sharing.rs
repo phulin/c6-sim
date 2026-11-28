@@ -299,7 +299,7 @@ fn writing(game: &mut Game, owner: PlayerId, city: CityId) {
         origin: owner,
         location: Slot {
             city,
-            building: "palace".into(),
+            owner: c6_sim::model::BuildingKind::Palace.into(),
             index: 0,
         }
         .into(),

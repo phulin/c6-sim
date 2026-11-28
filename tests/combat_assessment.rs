@@ -1,4 +1,5 @@
 //! Admission/discovery regressions for this independent approximate simulator.
+use c6_sim::model::BuildingKind;
 use c6_sim::model::{DistrictKind, WonderKind};
 use c6_sim::{
     MovementPoints as Mp,
@@ -615,9 +616,9 @@ fn walls_and_urban_defenses_elevate_ranged_units_at_the_city_center() {
     );
 
     for (wall, steel, depleted) in [
-        (Some("ancient_walls"), false, false),
-        (Some("medieval_walls"), false, false),
-        (Some("renaissance_walls"), false, true),
+        (Some(BuildingKind::AncientWalls), false, false),
+        (Some(BuildingKind::MedievalWalls), false, false),
+        (Some(BuildingKind::RenaissanceWalls), false, true),
         (None, true, false),
     ] {
         let mut sim = Simulator {

@@ -1,6 +1,7 @@
 use super::*;
 pub(crate) use crate::hex::RiverEdge;
 use crate::hex::{Board, Hex, HexGeometry, river_edge};
+use crate::model::BuildingKind;
 use crate::model::DistrictKind;
 use crate::model::WonderKind;
 
@@ -319,11 +320,10 @@ pub(super) fn pillage_buildings(rules: &Ruleset, game: &mut Game, id: DistrictId
     let damaged: Vec<_> = district
         .buildings
         .unpillaged()
-        .filter(|&kind| kind != "dar_e_mehr")
-        .cloned()
+        .filter(|&kind| kind != BuildingKind::DarEMehr)
         .collect();
     for kind in &damaged {
-        crate::tactics::pillage_building(rules, game, id, kind);
+        crate::tactics::pillage_building(rules, game, id, *kind);
     }
     !damaged.is_empty()
 }
@@ -731,7 +731,7 @@ pub fn reconcile_barriers(game: &mut Game) {
     let protected: Vec<_> = game
         .cities
         .iter()
-        .filter(|(cid, _)| buildings(game, *cid).any(|b| b == "flood_barrier"))
+        .filter(|(cid, _)| buildings(game, *cid).any(|b| b == BuildingKind::FloodBarrier))
         .flat_map(|(_, c)| c.territory.iter().copied())
         .collect();
     for plot in protected {
@@ -808,7 +808,8 @@ pub fn flood_at(game: &Game, plot: PlotId) -> bool {
         .get(&plot)
         .is_some_and(HazardMetadata::coastal_flooded)
         && !game.cities.iter().any(|(city, c)| {
-            c.territory.contains(&plot) && buildings(game, city).any(|b| b == "flood_barrier")
+            c.territory.contains(&plot)
+                && buildings(game, city).any(|b| b == BuildingKind::FloodBarrier)
         })
 }
 
@@ -1233,10 +1234,10 @@ pub(super) fn pillage_flood_building(rules: &Ruleset, district: &mut District) -
     else {
         return false;
     };
-    if matches!(key.as_str(), "flood_barrier" | "dar_e_mehr") {
+    if matches!(key, BuildingKind::FloodBarrier | BuildingKind::DarEMehr) {
         return false;
     }
-    district.buildings.set_pillaged(&key, true);
+    district.buildings.set_pillaged(key, true);
     true
 }
 

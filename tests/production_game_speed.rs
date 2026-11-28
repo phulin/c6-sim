@@ -1,3 +1,4 @@
+use c6_sim::model::BuildingKind;
 use c6_sim::model::{DistrictKind, WonderKind};
 use c6_sim::{
     city_economy,
@@ -53,7 +54,11 @@ fn game_speed_rounds_formation_cost_before_multiplying_and_floors_projects() {
     let mut rules = Ruleset::stock();
     rules.units.get_mut("warrior").unwrap().cost = 3_001;
     rules.units.get_mut("scout").unwrap().cost = 1;
-    rules.buildings.get_mut("monument").unwrap().cost = i32::MAX;
+    rules
+        .buildings
+        .get_mut(BuildingKind::Monument)
+        .unwrap()
+        .cost = i32::MAX;
     rules
         .projects
         .get_mut("campus_research_grants")
@@ -63,7 +68,7 @@ fn game_speed_rounds_formation_cost_before_multiplying_and_floors_projects() {
     let warrior = Production::Unit("warrior".into());
     let corps = Production::Unit(UnitOrder::new("warrior", UnitFormation::CorpsOrFleet));
     let scout = Production::Unit("scout".into());
-    let monument = Production::Building("monument".into());
+    let monument = Production::Building(BuildingKind::Monument);
     let city_center = sim.game.cities.get(city).unwrap().plot;
     let wonder = Production::Wonder {
         kind: WonderKind::Pyramids,
@@ -77,7 +82,7 @@ fn game_speed_rounds_formation_cost_before_multiplying_and_floors_projects() {
         .entry(city_center)
         .or_default()
         .lowland = Some(1);
-    let flood_barrier = Production::Building("flood_barrier".into());
+    let flood_barrier = Production::Building(BuildingKind::FloodBarrier);
     let project = Production::Project("campus_research_grants".into());
     let satellite = Production::Project("launch_earth_satellite".into());
     let process = Production::Project("lijia_gold".into());
@@ -88,7 +93,7 @@ fn game_speed_rounds_formation_cost_before_multiplying_and_floors_projects() {
         .get_mut(center_district)
         .unwrap()
         .buildings
-        .install("ancient_walls".into());
+        .install(BuildingKind::AncientWalls);
     sim.game.cities.get_mut(city).unwrap().outer_defense.damage = 9;
     assert_eq!(
         query::production_cost_in_city(&sim.rules, &sim.game, city, &outer_defenses),
@@ -137,7 +142,7 @@ fn game_speed_rounds_formation_cost_before_multiplying_and_floors_projects() {
 fn completion_uses_the_quote_and_keeps_investments_and_overflow_in_production_units() {
     let (mut sim, actor, city) = fixture(Ruleset::stock(), 150);
     let scout = Production::Unit("scout".into());
-    let monument = Production::Building("monument".into());
+    let monument = Production::Building(BuildingKind::Monument);
     let cost = query::production_cost_in_city(&sim.rules, &sim.game, city, &scout).unwrap();
     assert_eq!(cost, sim.rules.units["scout"].cost * 150 / 100);
     let select = |sim: &mut Simulator, production| {
@@ -227,7 +232,7 @@ fn progressive_project_uses_the_saved_speed_on_resume_and_completion() {
     let cost = 1_800;
     select(&mut sim, project.clone());
     production::add(&sim.rules, &mut sim.game, city, cost - 1).unwrap();
-    select(&mut sim, Production::Building("monument".into()));
+    select(&mut sim, Production::Building(BuildingKind::Monument));
     let snapshot = sim.snapshot_json().unwrap();
     let mut restored = Simulator::from_snapshot_json(sim.rules.clone(), &snapshot).unwrap();
 

@@ -10,9 +10,9 @@ pub(crate) fn city_condition_references_valid(rules: &Ruleset, condition: &CityC
         CityCondition::District(key) | CityCondition::NoDistrict(key) => {
             rules.districts.contains_key(*key)
         }
-        CityCondition::Building(key) => rules.buildings.contains_key(key),
+        CityCondition::Building(key) => rules.buildings.contains_key(*key),
         CityCondition::BuildingEither(a, b) => {
-            rules.buildings.contains_key(a) && rules.buildings.contains_key(b)
+            rules.buildings.contains_key(*a) && rules.buildings.contains_key(*b)
         }
         _ => true,
     }
@@ -38,7 +38,7 @@ pub(crate) fn validate_policy_definition(
         return Err(format!("invalid policy eligibility: {key}"));
     }
     let district = |key: &DistrictKind| rules.districts.contains_key(*key);
-    let building = |key: &Key| rules.buildings.contains_key(key);
+    let building = |key: &crate::model::BuildingKind| rules.buildings.contains_key(*key);
     let selector_valid = |selector: &ProductionSelector| match selector {
         ProductionSelector::Unit(key) => rules.units.contains_key(key),
         ProductionSelector::Classes(classes, _) => !classes.is_empty(),
@@ -1155,10 +1155,7 @@ mod tests {
     use crate::{
         research::{membership::MembershipLookup, planning::Compiled},
         resources::ResourceTypeNames,
-        rules::{
-            compiled_buildings::BuildingNames, compiled_projects::ProjectNames,
-            compiled_units::UnitTypeNames,
-        },
+        rules::{compiled_projects::ProjectNames, compiled_units::UnitTypeNames},
         setup::{GameConfig, new_game},
     };
     use std::sync::Arc;
@@ -1174,7 +1171,6 @@ mod tests {
             UnitTypeNames::new(rules),
             research.domains(),
             resources,
-            BuildingNames::new(rules),
             ProjectNames::new(rules),
             &game.systems,
         )

@@ -627,8 +627,11 @@ mod tests {
             .get_mut(center)
             .unwrap()
             .buildings
-            .install("monument".into());
-        let monument = rules.buildings.get_mut("monument").unwrap();
+            .install(crate::model::BuildingKind::Monument);
+        let monument = rules
+            .buildings
+            .get_mut(crate::model::BuildingKind::Monument)
+            .unwrap();
         monument.yields.faith = 250;
         for (scope, faith) in [
             (TradeScope::Domestic, i32::MAX),

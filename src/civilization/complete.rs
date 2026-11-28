@@ -246,7 +246,7 @@ fn family(r: &Ruleset, kind: DistrictKind) -> DistrictKind {
         .and_then(|u| u.replaces)
         .unwrap_or(kind)
 }
-fn city_building(g: &Game, c: &City, kind: &str) -> bool {
+fn city_building(g: &Game, c: &City, kind: crate::model::BuildingKind) -> bool {
     c.districts
         .iter()
         .filter_map(|id| g.districts.get(*id))
@@ -378,19 +378,8 @@ pub fn same_home_continent(g: &Game, actor: PlayerId, plot: PlotId) -> bool {
         .is_some_and(|c| Some(c) == crate::geography::continent(g, plot))
 }
 
-fn is_worship(k: &str) -> bool {
-    matches!(
-        k,
-        "cathedral"
-            | "dar_e_mehr"
-            | "gurdwara"
-            | "meeting_house"
-            | "mosque"
-            | "pagoda"
-            | "stupa"
-            | "synagogue"
-            | "wat"
-    )
+fn is_worship(kind: crate::model::BuildingKind) -> bool {
+    crate::religion::is_worship_building(kind)
 }
 
 pub use super::actions::{Command, apply, validate};

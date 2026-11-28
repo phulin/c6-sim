@@ -660,10 +660,10 @@ pub fn wall_level(game: &Game, city: CityId) -> u8 {
         .iter()
         .filter_map(|id| game.districts.get(*id))
         .flat_map(|d| d.buildings.installed())
-        .map(|k| match k.as_str() {
-            "ancient_walls" => 1,
-            "medieval_walls" => 2,
-            "renaissance_walls" | "tsikhe" => 3,
+        .map(|k| match k {
+            crate::model::BuildingKind::AncientWalls => 1,
+            crate::model::BuildingKind::MedievalWalls => 2,
+            crate::model::BuildingKind::RenaissanceWalls | crate::model::BuildingKind::Tsikhe => 3,
             _ => 0,
         })
         .max()

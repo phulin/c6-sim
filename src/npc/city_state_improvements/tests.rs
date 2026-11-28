@@ -21,7 +21,7 @@ fn builder_request_uses_whole_initial_value_and_two_distinct_comparisons() {
 
 #[test]
 fn early_override_requires_the_matching_order_and_a_strictly_higher_value() {
-    let item = Production::Building("monument".into());
+    let item = Production::Building(crate::model::BuildingKind::Monument);
     let city = City {
         owner: PlayerId(2),
         production: Some(item.clone()),
@@ -590,7 +590,7 @@ fn defensive_builds_gate_builder_training(
                 .get_mut(center)
                 .unwrap()
                 .buildings
-                .install("ancient_walls".into());
+                .install(crate::model::BuildingKind::AncientWalls);
         }
         crate::visibility::refresh_visibility(rules, &mut game);
         let mut sim = Simulator::new(rules.clone(), game).unwrap();

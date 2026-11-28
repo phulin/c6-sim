@@ -4,6 +4,7 @@ use super::tourism::{
     TOURISM_REMAINDER_SCALE, accrue_precise_tourism_batch, living_major, tourism_pressure,
 };
 use super::*;
+use crate::model::BuildingKind;
 #[cfg(test)]
 use crate::model::DistrictKind;
 
@@ -338,7 +339,7 @@ pub fn install_rules(rules: &mut Ruleset) {
     install_people_rules(rules);
     for (key, name, district, cost, req, prereq) in [
         (
-            "amphitheater",
+            BuildingKind::Amphitheater,
             "Amphitheater",
             DistrictKind::TheaterSquare,
             15000,
@@ -346,23 +347,23 @@ pub fn install_rules(rules: &mut Ruleset) {
             None,
         ),
         (
-            "art_museum",
+            BuildingKind::ArtMuseum,
             "Art Museum",
             DistrictKind::TheaterSquare,
             29000,
             "humanism",
-            Some("amphitheater"),
+            Some(BuildingKind::Amphitheater),
         ),
         (
-            "archaeological_museum",
+            BuildingKind::ArchaeologicalMuseum,
             "Archaeological Museum",
             DistrictKind::TheaterSquare,
             29000,
             "humanism",
-            Some("amphitheater"),
+            Some(BuildingKind::Amphitheater),
         ),
         (
-            "broadcast_center",
+            BuildingKind::BroadcastCenter,
             "Broadcast Center",
             DistrictKind::TheaterSquare,
             58000,
@@ -370,22 +371,19 @@ pub fn install_rules(rules: &mut Ruleset) {
             None,
         ),
     ] {
-        rules
-            .buildings
-            .entry(key.into())
-            .or_insert_with(|| BuildingDef {
-                name: name.into(),
-                district,
-                cost,
-                gold_cost: cost * 4,
-                maintenance: 100,
-                requirements: Requirements {
-                    civic: Some(req.into()),
-                    ..Requirements::default()
-                },
-                prerequisite_building: prereq.map(str::to_string),
-                ..BuildingDef::default()
-            });
+        rules.buildings.get_or_insert_with(key, || BuildingDef {
+            name: name.into(),
+            district,
+            cost,
+            gold_cost: cost * 4,
+            maintenance: 100,
+            requirements: Requirements {
+                civic: Some(req.into()),
+                ..Requirements::default()
+            },
+            prerequisite_building: prereq,
+            ..BuildingDef::default()
+        });
     }
     for (key, civic, cost, faith, charges) in [
         ("archaeologist", "natural_history", 40000, 0, 3),

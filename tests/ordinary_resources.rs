@@ -55,7 +55,7 @@ fn maize_improvement_water_mill_and_explicit_gold_harvest_use_installed_rules() 
         .get_mut(center)
         .unwrap()
         .buildings
-        .install("water_mill".into());
+        .install(c6_sim::model::BuildingKind::WaterMill);
     assert_eq!(
         query::worked_plot_yields(&sim.rules, &sim.game, city, plot).food,
         improved.food + 100
