@@ -5271,16 +5271,19 @@ mod tests {
                 },
             );
         }
-        for (key, base) in [
-            ("required", "monument"),
-            ("descendant", "required"),
-            ("sibling", "monument"),
+        let mut owners = rules.civilizations.keys();
+        let owner = owners.next().unwrap();
+        let sibling_owner = owners.next().unwrap();
+        for (key, base, civilization) in [
+            ("required", "monument", owner),
+            ("descendant", "required", owner),
+            ("sibling", "monument", sibling_owner),
         ] {
             rules.unique_content.insert(
                 key.into(),
                 UniqueContent {
                     kind: ContentKind::Building,
-                    civilization: None,
+                    civilization: Some(civilization.clone()),
                     leader: None,
                     constructible: true,
                     replaces: Some(base.into()),
