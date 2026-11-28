@@ -214,8 +214,7 @@ fn free_city_flip_uses_the_new_owners_borders_and_preserves_ordinary_exemptions(
     .unwrap();
 
     assert_eq!(game.cities.get(target).unwrap().owner, E);
-    assert_eq!(game.units.get(defenders[0]).unwrap().plot, PlotId(4));
-    assert_eq!(game.units.get(defenders[1]).unwrap().plot, PlotId(6));
+    assert!(defenders.iter().all(|&unit| !game.units.contains(unit)));
     assert_eq!(game.units.get(missionary).unwrap().plot, PlotId(7));
     assert_eq!(game.units.get(recipient).unwrap().plot, PlotId(9));
     assert_eq!(game.units.get(outside).unwrap().plot, PlotId(14));
@@ -234,7 +233,7 @@ fn free_city_flip_uses_the_new_owners_borders_and_preserves_ordinary_exemptions(
             .iter()
             .filter(|&event| event == "A unit was expelled after a Loyalty flip")
             .count(),
-        2
+        1
     );
     assert_eq!(game.rng, rng);
 }

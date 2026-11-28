@@ -47,7 +47,10 @@ pub fn fixture() -> (Simulator, CityId, CityId, DistrictId, DistrictId) {
     game.diplomacy.relation_mut(PlayerId(0), PlayerId(1)).at_war = true;
     let own = city(&mut game, 0, PlotId(0));
     let enemy = city(&mut game, 1, PlotId(39));
-    let _spare = city(&mut game, 1, PlotId(150));
+    let spare = city(&mut game, 1, PlotId(150));
+    for id in [own, enemy, spare] {
+        game.cities.get_mut(id).unwrap().naval_access = Some(false);
+    }
     let d1 = district(&rules, &mut game, enemy, "encampment", PlotId(38), true);
     let d2 = district(&rules, &mut game, enemy, "encampment", PlotId(55), true);
     for (_, p) in game.players.iter_mut() {
