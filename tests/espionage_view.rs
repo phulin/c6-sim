@@ -1027,7 +1027,7 @@ fn stock_travel_forecast_uses_disclosed_destination_districts_and_game_speed() {
 #[test]
 fn physical_routes_do_not_change_the_stock_city_center_spy_quote() {
     let (rules, mut game, spy, _, away, hub) = travel_fixture();
-    game.districts.get_mut(hub).unwrap().kind = "campus".into();
+    game.districts.get_mut(hub).unwrap().kind = DistrictKind::Campus;
     let actor = PlayerId(0);
     let quote = |game: &Game| travel_quote(&rules, game, actor, spy, away);
     let baseline = quote(&game);
@@ -1072,7 +1072,7 @@ fn travel_commitment_locks_the_deployment_deadline_across_save_resume() {
 
     let (rules, mut game, spy, _, away, district) = travel_fixture();
     let actor = PlayerId(0);
-    game.districts.get_mut(district).unwrap().kind = "campus".into();
+    game.districts.get_mut(district).unwrap().kind = DistrictKind::Campus;
     game.systems.environment.speed_percent = 67;
     let quote = travel_quote(&rules, &game, actor, spy, away);
     assert_eq!(
