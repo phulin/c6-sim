@@ -7,6 +7,7 @@ use crate::{
     yields::Yields,
 };
 use serde::{Deserialize, Serialize};
+use std::cell::OnceCell;
 
 pub mod actions;
 pub mod catalog;
@@ -187,14 +188,26 @@ struct Replacement<'a> {
 }
 
 /// Replacement entries shared by queries for one civilization and leader.
-pub(crate) struct ReplacementIndex<'a>(Vec<Replacement<'a>>);
+pub(crate) struct ReplacementIndex<'a> {
+    rules: &'a Ruleset,
+    player: &'a Player,
+    entries: OnceCell<Vec<Replacement<'a>>>,
+}
 
 impl<'a> ReplacementIndex<'a> {
-    pub(crate) fn new(rules: &'a Ruleset, player: &Player) -> Self {
-        let replacements = rules
+    pub(crate) fn new(rules: &'a Ruleset, player: &'a Player) -> Self {
+        Self {
+            rules,
+            player,
+            entries: OnceCell::new(),
+        }
+    }
+
+    fn build(&self) -> Vec<Replacement<'a>> {
+        self.rules
             .unique_content
             .iter()
-            .filter(|(_, unique)| owns(player, unique))
+            .filter(|(_, unique)| owns(self.player, unique))
             .filter_map(|(key, unique)| {
                 Some(Replacement {
                     kind: unique.kind,
@@ -202,13 +215,24 @@ impl<'a> ReplacementIndex<'a> {
                     key,
                 })
             })
-            .collect();
-        Self(replacements)
+            .collect()
     }
 
-    fn replacement_for<'b>(&'b self, kind: ContentKind, base: &'b str) -> &'b str {
+    #[cfg(test)]
+    pub(crate) fn is_initialized(&self) -> bool {
+        self.entries.get().is_some()
+    }
+}
+
+trait ReplacementLookup {
+    fn replacement_for<'a>(&'a self, kind: ContentKind, base: &'a str) -> &'a str;
+}
+
+impl ReplacementLookup for ReplacementIndex<'_> {
+    fn replacement_for<'a>(&'a self, kind: ContentKind, base: &'a str) -> &'a str {
         // Entries keep catalog key order, so the first matching replacement wins.
-        self.0
+        self.entries
+            .get_or_init(|| self.build())
             .iter()
             .find(|entry| entry.kind == kind && entry.base == base)
             .map_or(base, |entry| entry.key)
@@ -218,7 +242,7 @@ impl<'a> ReplacementIndex<'a> {
 pub(crate) struct ContentAccess<'a> {
     pub(crate) rules: &'a Ruleset,
     pub(crate) player: &'a Player,
-    replacements: Option<&'a ReplacementIndex<'a>>,
+    replacements: Option<&'a dyn ReplacementLookup>,
 }
 
 impl<'a> ContentAccess<'a> {
@@ -230,11 +254,11 @@ impl<'a> ContentAccess<'a> {
         }
     }
 
-    /// Use an index built from these rules for the same civilization and leader.
+    /// Share an index for these rules, civilization, and leader across lookups.
     pub(crate) fn with_replacements(
         rules: &'a Ruleset,
         player: &'a Player,
-        replacements: &'a ReplacementIndex<'a>,
+        replacements: &'a ReplacementIndex<'_>,
     ) -> Self {
         Self {
             rules,

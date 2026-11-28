@@ -88,7 +88,7 @@ pub(crate) struct ConstructionView<'a, 'r> {
     published_sightings: bool,
     actor: &'r Player,
     catalog: Option<ConstructionCatalog<'a, 'r>>,
-    replacements: OnceCell<ReplacementIndex<'r>>,
+    replacements: ReplacementIndex<'r>,
     luxury_player: OnceCell<Player>,
     trader_capacity: OnceCell<TraderRecruitmentCapacity<'r>>,
     district_pricing: OnceCell<Option<crate::district_pricing::Context>>,
@@ -136,12 +136,13 @@ impl<'a, 'r: 'a> ConstructionView<'a, 'r> {
         actor: PlayerId,
         compiled: Option<&'a crate::rules::DecisionRules<'r>>,
     ) -> Option<Self> {
+        let actor_player = game.players.get(actor)?;
         Some(Self {
             quotes: PurchaseQuotes::new(rules, game, actor),
             published_sightings: false,
-            actor: game.players.get(actor)?,
+            actor: actor_player,
             catalog: compiled.map(|rules| ConstructionCatalog::new(rules).for_actor(actor)),
-            replacements: OnceCell::new(),
+            replacements: ReplacementIndex::new(rules, actor_player),
             luxury_player: OnceCell::new(),
             trader_capacity: OnceCell::new(),
             district_pricing: OnceCell::new(),
@@ -375,30 +376,15 @@ impl<'a, 'r: 'a> ConstructionView<'a, 'r> {
     }
 
     pub(crate) fn content_for_category(&self, category: ConstructionCategory) -> ContentAccess<'_> {
-        self.content_with_replacements(self.player_for_category(category))
-    }
-
-    pub(crate) fn content_for_purchase(&self, category: ConstructionCategory) -> ContentAccess<'_> {
-        if self.catalog.is_some() {
-            ContentAccess::new(self.quotes.rules, self.player_for_category(category))
-        } else {
-            self.content_for_category(category)
-        }
-    }
-
-    fn player_for_category(&self, category: ConstructionCategory) -> &Player {
         let needs_luxuries = self.catalog.as_ref().map_or_else(
             || category.needs_luxuries(self.quotes.rules),
             |catalog| catalog.category_needs_luxuries(category),
         );
-        self.player_with_luxuries_if(needs_luxuries)
-    }
-
-    fn content_with_replacements<'v>(&'v self, player: &'v Player) -> ContentAccess<'v> {
-        let replacements = self
-            .replacements
-            .get_or_init(|| ReplacementIndex::new(self.quotes.rules, self.actor));
-        ContentAccess::with_replacements(self.quotes.rules, player, replacements)
+        ContentAccess::with_replacements(
+            self.quotes.rules,
+            self.player_with_luxuries_if(needs_luxuries),
+            &self.replacements,
+        )
     }
 
     fn player_with_luxuries_if(&self, needed: bool) -> &Player {
@@ -685,8 +671,8 @@ impl<'a, 'r: 'a> CityConstruction<'_, 'a, 'r> {
         method: ConstructionMethod,
     ) -> Vec<(Production, ConstructionChoice)> {
         let mut candidates = Vec::new();
+        let content = self.view.content_for_category(category);
         if let ConstructionMethod::Purchase(currency) = method {
-            let content = self.view.content_for_purchase(category);
             let index = usize::from(currency == Currency::Faith);
             let mut requested = [false; 2];
             requested[index] = true;
@@ -696,7 +682,6 @@ impl<'a, 'r: 'a> CityConstruction<'_, 'a, 'r> {
                 }
             });
         } else {
-            let content = self.view.content_for_category(category);
             self.visit_category_items(&content, category, |item| {
                 if let Ok(choice) = self.assess(&content, &item, method) {
                     candidates.push((item, choice));
@@ -770,11 +755,10 @@ impl<'a, 'r: 'a> CityConstruction<'_, 'a, 'r> {
             )
         };
         let mut visit_funded = |item, costs: [Option<i32>; 2]| {
-            let content = self.view.content_with_replacements(content.player);
             let choices = std::array::from_fn(|index| {
                 let cost = costs[index].filter(|&cost| can_afford(index, cost))?;
                 let method = AcquisitionMethod::Purchase { faith: index == 1 };
-                self.assess_order(&content, &item, method, Some(cost)).ok()
+                self.assess_order(content, &item, method, Some(cost)).ok()
             });
             visit(item, choices);
         };
@@ -884,15 +868,10 @@ impl<'a, 'r: 'a> CityConstruction<'_, 'a, 'r> {
                 };
                 let index = usize::from(terms.currency == Currency::Faith);
                 if requested[index] {
-                    let content = self.view.content_with_replacements(content.player);
-                    self.visit_spatial_items(&content, category, |item| {
+                    self.visit_spatial_items(content, category, |item| {
                         let mut choices = [None, None];
                         choices[index] = self
-                            .assess(
-                                &content,
-                                &item,
-                                ConstructionMethod::Purchase(terms.currency),
-                            )
+                            .assess(content, &item, ConstructionMethod::Purchase(terms.currency))
                             .ok();
                         visit(item, choices);
                     });
@@ -2104,14 +2083,25 @@ mod tests {
         let plot = sim.game.cities.get(city).unwrap().plot;
         sim.game.board.get_mut(plot).unwrap().resource = Some("test_luxury".into());
         let check_projection = |view: ConstructionView<'_, '_>| {
-            assert!(view.replacements.get().is_none());
+            assert!(!view.replacements.is_initialized());
             let plain = view.content_for_category(ConstructionCategory::Repairs);
             assert!(view.luxury_player.get().is_none());
             assert!(!plain.player.resources.contains_key("test_luxury"));
+            assert!(!view.replacements.is_initialized());
+
+            let candidates = view
+                .city(city)
+                .unwrap()
+                .candidates(ConstructionCategory::Units, ConstructionMethod::Select);
+            assert!(candidates.iter().any(|(item, _)| {
+                matches!(item, Production::Unit(order) if order.as_str() == "authored_scout")
+            }));
+            assert_eq!(view.replacements.is_initialized(), view.catalog.is_none());
             assert_eq!(
                 plain.replacement_for(ContentKind::Unit, "scout"),
                 "authored_scout"
             );
+            assert!(view.replacements.is_initialized());
 
             let units = view.content_for_category(ConstructionCategory::Units);
             assert_eq!(units.player.resources.get("test_luxury"), Some(&1));
@@ -2506,7 +2496,7 @@ mod tests {
     }
 
     #[test]
-    fn compiled_purchases_derive_city_and_replacement_facts_for_funded_quotes() {
+    fn compiled_purchases_derive_city_facts_for_funded_quotes_without_named_replacements() {
         let (mut sim, [city, _], _) = fixture();
         let actor = sim.game.active_player;
         sim.game.players.get_mut(actor).unwrap().gold.set_cents(0);
@@ -2519,7 +2509,7 @@ mod tests {
                 ConstructionMethod::Purchase(Currency::Gold),
             );
             assert_eq!(local.map.get().is_some(), funded);
-            assert_eq!(view.replacements.get().is_some(), funded);
+            assert!(!view.replacements.is_initialized());
             assert_eq!(
                 quotes.iter().any(|(item, _)| {
                     matches!(item, Production::Unit(order) if order.as_str() == "scout")

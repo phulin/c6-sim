@@ -254,7 +254,7 @@ impl PlayerView<'_> {
         cities.sort_unstable();
         let construction = self.construction();
         let categories = [Units, Buildings, Districts]
-            .map(|category| (category, construction.content_for_purchase(category)));
+            .map(|category| (category, construction.content_for_category(category)));
         let mut commands = Vec::new();
         for city in cities {
             let Ok(local) = construction.city(city) else {
