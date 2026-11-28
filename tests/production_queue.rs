@@ -1,3 +1,4 @@
+use c6_sim::model::PolicyKind;
 use super::owner_activation::next_activation;
 use c6_sim::model::ProjectKind;
 use c6_sim::model::BuildingKind;

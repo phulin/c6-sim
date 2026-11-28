@@ -1,5 +1,5 @@
 //! Combat and lifecycle regressions for fortified sites.
-use c6_sim::model::{ProjectKind, ResourceKind};
+use c6_sim::model::{PolicyKind, ProjectKind, ResourceKind};
 use c6_sim::model::BuildingKind;
 use c6_sim::model::DistrictKind;
 use c6_sim::model::GovernmentKind;

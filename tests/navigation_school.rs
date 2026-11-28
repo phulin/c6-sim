@@ -1,4 +1,5 @@
 //! Public-description coverage for the approximate simulator, not native parity.
+use c6_sim::model::PolicyKind;
 use c6_sim::model::BuildingKind;
 use c6_sim::model::DistrictKind;
 #[path = "support/vegetation.rs"]

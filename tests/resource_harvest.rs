@@ -1,4 +1,5 @@
 //! Resource harvest yields and the external-policy contract.
+use c6_sim::model::PolicyKind;
 use c6_sim::model::ResourceKind;
 use c6_sim::action_space::resolves;
 use c6_sim::city_economy::FoodBank;

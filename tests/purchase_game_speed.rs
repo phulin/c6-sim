@@ -1,4 +1,5 @@
 //! Focused approximate currency-price regressions; no native-parity claim.
+use c6_sim::model::PolicyKind;
 use c6_sim::model::BuildingKind;
 use c6_sim::model::DistrictKind;
 use c6_sim::{

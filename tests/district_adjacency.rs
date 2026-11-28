@@ -1,3 +1,4 @@
+use c6_sim::model::PolicyKind;
 use crate::owner_activation::next_activation;
 use c6_sim::model::DistrictKind;
 use c6_sim::model::ImprovementKind;
