@@ -2936,9 +2936,10 @@ fn navigation_prunes_known_rough_terrain_at_low_movement() {
 
     let move_to_rough = Command::MoveUnit { unit, to: rough };
     let move_to_flat = Command::MoveUnit { unit, to: flat };
+    // The City Center waives the river surcharge. The hills and Woods still cost movement.
     assert_eq!(
         query::movement_cost(&rules, &game, unit, rough).unwrap(),
-        c6_sim::MovementPoints::from_whole(5)
+        c6_sim::MovementPoints::from_whole(3)
     );
     game.active_player = actor;
     let mut sim = Simulator {

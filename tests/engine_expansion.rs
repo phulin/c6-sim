@@ -453,7 +453,7 @@ fn npcs_cannot_found_colonies_or_obtain_settlers_from_city_production() {
 }
 
 #[test]
-fn schema_seven_legacy_spy_choices_and_sources_load_without_rng() {
+fn legacy_spy_choices_and_sources_load_without_rng() {
     use c6_sim::{
         espionage::{self, Mission, MissionState, Promotion, Spy},
         ids::PlayerId,
@@ -485,6 +485,7 @@ fn schema_seven_legacy_spy_choices_and_sources_load_without_rng() {
         kind: "spy".into(),
         plot,
         hp: 100,
+        movement: c6_sim::MovementPoints::ONE,
         ..Default::default()
     });
     s.game.players.get_mut(actor).unwrap().units.push(spy);

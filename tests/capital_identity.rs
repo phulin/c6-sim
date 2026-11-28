@@ -424,6 +424,10 @@ fn move_capital_updates_the_claim_before_the_next_domination_retest() {
 #[test]
 fn relocation_completes_in_live_settlement_and_transfers_protection_and_palace() {
     let mut sim = fixture();
+    for center in [PlotId(110), PlotId(210)] {
+        let coast = sim.game.board.neighbors(center)[0];
+        sim.game.board.get_mut(coast).unwrap().terrain = Terrain::Coast;
+    }
     let old = found(&mut sim, DIDO, PlotId(100));
     let next = found(&mut sim, DIDO, PlotId(110));
     let rival = found(&mut sim, ROME, PlotId(300));

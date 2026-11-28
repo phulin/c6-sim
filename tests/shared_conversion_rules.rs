@@ -80,6 +80,7 @@ fn scenario_with_rules(r: Ruleset, plots: [PlotId; 3]) -> (Ruleset, Game, [CityI
             owner,
             founder: owner,
             plot,
+            naval_access: Some(false),
             hp: 200,
             population: 6,
             food: FoodBank::from_hundredths(50),
@@ -591,9 +592,6 @@ fn holy_city_conversions_trigger_emergencies_but_only_spread_breaks_promises() {
 #[test]
 fn theological_defender_victory_spreads_the_winners_religion_and_replays_with_the_same_rng() {
     let (r, mut g, c) = scenario();
-    for (_, city) in g.cities.iter_mut() {
-        city.naval_access = Some(false);
-    }
     let f = religions(&mut g);
     // Fight on ordinary land adjacent to C's city, where B's faith is just below majority.
     faith(&mut g, c[2], f[1], 300);

@@ -545,8 +545,19 @@ fn a_builder_can_leave_the_fire_before_end_turn() {
 fn destructive_disasters_cancel_pending_regrowth_in_snapshots() {
     for submerged in [false, true] {
         let mut sim = fresh_sim();
-        let (_, city, builder, plot) = worker_site(&mut sim);
-        sim.game.units.get_mut(builder).unwrap().plot = sim.game.cities.get(city).unwrap().plot;
+        let (found, center) = founding(&sim);
+        sim.execute(sim.game.active_player, found).unwrap();
+        // A coast created beyond the first ring leaves City Center naval access unchanged.
+        let plot = sim
+            .game
+            .board
+            .ids()
+            .find(|&plot| {
+                sim.game.board.distance(center, plot) == Some(2)
+                    && sim.game.board.get(plot).unwrap().terrain == Terrain::Grassland
+            })
+            .unwrap();
+        woods(&mut sim.game, plot);
         let mut vegetation = VegetationKind::Woods;
         let mut burnt = Feature::BurntWoods;
         if submerged {

@@ -24,7 +24,7 @@ const ORIGIN: PlotId = PlotId(60); // Row four, column four.
 const TRIGGER: PlotId = PlotId(62);
 const STOLEN: PlotId = PlotId(63);
 
-fn city(g: &mut Game, owner: PlayerId, plot: PlotId) -> CityId {
+fn city(rules: &Ruleset, g: &mut Game, owner: PlayerId, plot: PlotId) -> CityId {
     let id = g.cities.insert(City {
         owner,
         founder: owner,
@@ -43,6 +43,8 @@ fn city(g: &mut Game, owner: PlayerId, plot: PlotId) -> CityId {
         ConstructionStatus::Complete,
     );
     g.board.get_mut(plot).unwrap().city = Some(id);
+    let naval_access = c6_sim::canals::naval_access(rules, g, plot);
+    g.cities.get_mut(id).unwrap().naval_access = Some(naval_access);
     let p = g.players.get_mut(owner).unwrap();
     p.cities.push(id);
     p.capital = Some(id);
@@ -118,8 +120,8 @@ fn fixture() -> (Simulator, CityId, CityId, UnitId) {
         .unwrap()
         .technologies
         .insert("celestial_navigation".into());
-    let own = city(&mut g, DUTCH, ORIGIN);
-    let foreign = city(&mut g, FOREIGN, PlotId(65));
+    let own = city(&rules, &mut g, DUTCH, ORIGIN);
+    let foreign = city(&rules, &mut g, FOREIGN, PlotId(65));
     claim(&mut g, own, TRIGGER);
     g.board.get_mut(TRIGGER).unwrap().terrain = Terrain::Coast;
     claim(&mut g, foreign, STOLEN);
@@ -380,7 +382,7 @@ fn completed_sites_cities_cultural_allies_and_outer_radius_are_protected() {
                 sim.game.world.wonders.insert("pyramids".into(), foreign);
             }
             "city" => {
-                city(&mut sim.game, FOREIGN, STOLEN);
+                city(&sim.rules, &mut sim.game, FOREIGN, STOLEN);
             }
             "alliance" => {
                 sim.game.systems.diplomacy.alliances.insert(
