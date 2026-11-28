@@ -3,10 +3,12 @@ use super::*;
 use crate::{
     civilization,
     model::{City, Player, Plot, Unit},
+    research::membership::{MembershipLookup, TechnologyId},
     rules::{
         FormationClass, HarvestYield, ResourceAcquisition, ResourceClass, ResourceDef,
         ResourceHarvest,
         compiled_improvements::{self, CompiledImprovements},
+        compiled_resources::ResourceConstruction,
     },
 };
 
@@ -58,11 +60,18 @@ pub(super) struct Site<'a> {
     restricted: bool,
 }
 
+struct SiteResource<'a, 'r> {
+    key: &'r str,
+    definition: &'r ResourceDef,
+    construction: ResourceConstruction<'r>,
+    technologies: MembershipLookup<'a, TechnologyId>,
+}
+
 /// Both adapters provide borrowed facts for the same local eligibility predicate.
-fn assess<'r>(
+fn assess<'a, 'r>(
     rules: &'r Ruleset,
-    site: Site<'_>,
-    resource_at_site: impl FnOnce() -> Option<(&'r str, &'r ResourceDef)>,
+    site: Site<'a>,
+    resource_at_site: impl FnOnce() -> Option<SiteResource<'a, 'r>>,
 ) -> Result<(&'r str, &'r ResourceHarvest), &'static str> {
     let Site {
         actor,
@@ -86,24 +95,20 @@ fn assess<'r>(
     if tile.improvement.is_some() {
         return Err("harvesting needs an unimproved plot");
     }
-    let (key, resource) = resource_at_site().ok_or("no known harvestable resource")?;
+    let resource = resource_at_site().ok_or("no known harvestable resource")?;
     let harvest = resource
+        .definition
         .harvest
         .as_ref()
         .filter(|_| {
-            resource.class == ResourceClass::Bonus
-                && resource.acquisition == ResourceAcquisition::Map
+            resource.construction.class == ResourceClass::Bonus
+                && resource.definition.acquisition == ResourceAcquisition::Map
         })
         .ok_or("resource harvesting is unsupported for this definition")?;
-    if !player.technologies.contains(&harvest.technology) {
+    if !resource.construction.can_harvest(&resource.technologies) {
         return Err("resource harvest technology missing");
     }
-    Ok((key, harvest))
-}
-
-fn resource_at<'r>(rules: &'r Ruleset, tile: &Plot) -> Option<(&'r str, &'r ResourceDef)> {
-    let (key, resource) = rules.resources.get_key_value(tile.resource.as_deref()?)?;
-    Some((key.as_str(), resource))
+    Ok((resource.key, harvest))
 }
 
 pub(super) fn uses_stock_credits(rules: &Ruleset) -> bool {
@@ -265,6 +270,7 @@ pub(super) fn prepare<'r>(
     actor: PlayerId,
     builder: UnitId,
     city: Option<CityId>,
+    catalog: Option<&ConstructionCatalog<'_, 'r>>,
 ) -> Result<Plan<'r>, String> {
     let player = game.players.get(actor).ok_or("unknown player")?;
     let unit = game
@@ -276,15 +282,6 @@ pub(super) fn prepare<'r>(
         return Err("harvesting plot must be visible".into());
     }
     let tile = game.board.get(unit.plot).ok_or("unknown harvest plot")?;
-    let resource = resource_at(rules, tile);
-    if resource.is_some_and(|(key, definition)| {
-        definition.reveal_technology.as_ref().is_some_and(|tech| {
-            !player.technologies.contains(tech)
-                && !crate::culture::resource_revealed(game, actor, key)
-        })
-    }) {
-        return Err("no known harvestable resource".into());
-    }
     let site = Site::observed(
         actor,
         player,
@@ -292,6 +289,15 @@ pub(super) fn prepare<'r>(
         tile,
         restricted(game, builder, unit.plot),
     );
+    let resource = site.resource(rules, catalog);
+    if resource.as_ref().is_some_and(|resource| {
+        resource
+            .construction
+            .hidden_by_technology(&resource.technologies)
+            && !crate::culture::resource_revealed(game, actor, resource.key)
+    }) {
+        return Err("no known harvestable resource".into());
+    }
     let (resource, harvest) = assess(rules, site, || resource)?;
     let credit = site.credit_city(rules, game, city)?.map(|city| {
         let magnus_city = if uses_stock_credits(rules) {
@@ -332,17 +338,42 @@ impl<'a> Site<'a> {
         }
     }
 
+    fn resource<'r>(
+        self,
+        rules: &'r Ruleset,
+        catalog: Option<&ConstructionCatalog<'_, 'r>>,
+    ) -> Option<SiteResource<'a, 'r>> {
+        let kind = self.tile.resource.as_ref()?;
+        let (key, definition) = rules.resources.get_key_value(kind.as_str())?;
+        let (construction, technologies) = match catalog {
+            Some(catalog) => (
+                catalog.resources().construction(kind)?,
+                catalog.technology_completions(self.player),
+            ),
+            None => (
+                ResourceConstruction::by_name(definition),
+                MembershipLookup::ByName(&self.player.technologies),
+            ),
+        };
+        Some(SiteResource {
+            key,
+            definition,
+            construction,
+            technologies,
+        })
+    }
+
     pub(super) fn allows(
         self,
         rules: &Ruleset,
         game: &Game,
         command: &Command,
-        compiled: Option<&CompiledImprovements<'_>>,
+        catalog: Option<&ConstructionCatalog<'_, '_>>,
     ) -> bool {
         match command {
-            Command::RemoveImprovement { .. } => self.can_remove(rules, compiled),
+            Command::RemoveImprovement { .. } => self.can_remove(rules, catalog),
             Command::HarvestResource { city, .. } => {
-                assess(rules, self, || resource_at(rules, self.tile)).is_ok()
+                assess(rules, self, || self.resource(rules, catalog)).is_ok()
                     && self.credit_city(rules, game, *city).is_ok()
             }
             _ => false,
@@ -355,12 +386,12 @@ impl<'a> Site<'a> {
         game: &Game,
         builder: UnitId,
         out: &mut Vec<Command>,
-        compiled: Option<&CompiledImprovements<'_>>,
+        catalog: Option<&ConstructionCatalog<'_, '_>>,
     ) {
-        if self.can_remove(rules, compiled) {
+        if self.can_remove(rules, catalog) {
             out.push(Command::RemoveImprovement { builder });
         }
-        if assess(rules, self, || resource_at(rules, self.tile)).is_err() {
+        if assess(rules, self, || self.resource(rules, catalog)).is_err() {
             return;
         }
         if uses_stock_credits(rules) {
@@ -399,14 +430,14 @@ impl<'a> Site<'a> {
             .ok_or("harvesting needs the beneficiary city's territory")
     }
 
-    fn can_remove(self, rules: &Ruleset, compiled: Option<&CompiledImprovements<'_>>) -> bool {
+    fn can_remove(self, rules: &Ruleset, catalog: Option<&ConstructionCatalog<'_, '_>>) -> bool {
         assess_removal(
             rules,
             self.actor,
             self.unit,
             self.tile,
             self.restricted,
-            compiled,
+            catalog.map(ConstructionCatalog::improvements),
         )
         .is_ok()
     }

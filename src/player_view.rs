@@ -803,7 +803,8 @@ impl<'g> PlayerView<'g> {
             self.game,
             self.actor,
             self.player,
-            self.decision_rules.map(|rules| &rules.improvements),
+            self.decision_rules
+                .map(crate::rules::compiled_construction::ConstructionCatalog::new),
         )
     }
 
@@ -1822,6 +1823,123 @@ mod tests {
             .remove("mining");
         assert!(!assert_worker_options(&sim, forester).contains(&clear));
         assert!(!sim.player_view().unwrap().allows(&clear).unwrap());
+    }
+
+    #[test]
+    fn managed_worker_research_matches_standalone_for_installed_and_undefined_technologies() {
+        for authored in [false, true] {
+            let mut sim = unit_order_fixture();
+            let actor = sim.game.active_player;
+            let resource_plot = PlotId(0);
+            let feature_plot = sim.game.board.neighbors(resource_plot)[0];
+            work_tile(&mut sim, resource_plot).resource = Some("rice".into());
+            let woods = work_tile(&mut sim, feature_plot);
+            woods.feature = Some(crate::model::Feature::Woods);
+            woods.original_vegetation = crate::vegetation::initial(woods.feature);
+            let harvester = add_worker(&mut sim, actor, resource_plot, "builder");
+            let forester = add_worker(&mut sim, actor, feature_plot, "builder");
+            let city = add_beneficiary(&mut sim, actor, resource_plot);
+
+            let harvest_tech = if authored {
+                "legacy_harvest"
+            } else {
+                "pottery"
+            };
+            let rules = Arc::make_mut(&mut sim.rules);
+            if authored {
+                rules.id = "authored-worker-research".into();
+                rules.technologies.remove("mining").unwrap();
+            }
+            let rice = rules.resources.get_mut("rice").unwrap();
+            rice.harvest.as_mut().unwrap().technology = harvest_tech.into();
+            rice.reveal_technology = Some("writing".into());
+            remember_work_plot(&mut sim, resource_plot);
+            remember_work_plot(&mut sim, feature_plot);
+
+            let harvest = Command::HarvestResource {
+                builder: harvester,
+                city: Some(city),
+            };
+            let clear = Command::RemoveFeature { builder: forester };
+            for (resource_revealed, harvest_error) in [
+                (false, "no known harvestable resource"),
+                (true, "resource harvest technology missing"),
+            ] {
+                if resource_revealed {
+                    sim.game
+                        .systems
+                        .culture
+                        .people_effects
+                        .revealed_resources
+                        .entry(actor)
+                        .or_default()
+                        .insert("rice".into());
+                }
+                let orders = [
+                    (harvester, &harvest, harvest_error),
+                    (forester, &clear, "feature removal technology missing"),
+                ];
+                for (_, command, reason) in orders {
+                    assert_eq!(
+                        sim.validate(actor, command),
+                        Err(Error::Invalid(reason.into()))
+                    );
+                }
+                let mut session = sim.decision_session();
+                for (unit, command, reason) in orders {
+                    {
+                        let view = session.player_view().unwrap();
+                        assert!(!view.allows(command).unwrap());
+                        assert!(!view.worker_options(unit).contains(command));
+                    }
+                    assert_eq!(
+                        session.execute(actor, command.clone()).unwrap_err(),
+                        Error::Invalid(reason.into()),
+                    );
+                }
+            }
+
+            let player = sim.game.players.get_mut(actor).unwrap();
+            player.technologies.insert(harvest_tech.into());
+            player.technologies.insert("mining".into());
+            let orders = [(harvester, harvest), (forester, clear)];
+            let mut standalone = Simulator {
+                rules: Arc::clone(&sim.rules),
+                game: sim.game.clone(),
+            };
+            let mut session = sim.decision_session();
+            for (unit, command) in orders {
+                let view = session.player_view().unwrap();
+                assert_eq!(
+                    view.worker_options(unit),
+                    standalone.player_view().unwrap().worker_options(unit),
+                );
+                assert!(view.allows(&command).unwrap());
+                assert!(view.worker_options(unit).contains(&command));
+                let expected = standalone.execute(actor, command.clone()).unwrap();
+                let actual = session.execute(actor, command).unwrap();
+                assert_eq!(actual.events, expected.events);
+                assert_eq!(session.game().units.get(unit).unwrap().charges, 1);
+            }
+            assert!(
+                session
+                    .game()
+                    .board
+                    .get(resource_plot)
+                    .unwrap()
+                    .resource
+                    .is_none()
+            );
+            assert!(
+                session
+                    .game()
+                    .board
+                    .get(feature_plot)
+                    .unwrap()
+                    .feature
+                    .is_none()
+            );
+        }
     }
 
     #[test]

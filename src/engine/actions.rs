@@ -491,21 +491,14 @@ fn prepare_admitted<'r, C: Borrow<Command>>(
         Command::ImproveTile { .. }
         | Command::RepairTile { .. }
         | Command::RemoveFeature { .. } => {
-            return workers::prepare(
-                rules,
-                game,
-                actor,
-                cmd,
-                catalog.map(ConstructionCatalog::improvements),
-            )
-            .map(PreparedAction::Work);
+            return workers::prepare(rules, game, actor, cmd, catalog).map(PreparedAction::Work);
         }
         Command::RemoveImprovement { builder } => {
             return harvest::prepare_removal(rules, game, actor, *builder)
                 .map(PreparedAction::RemoveImprovement);
         }
         Command::HarvestResource { builder, city } => {
-            return harvest::prepare(rules, game, actor, *builder, *city)
+            return harvest::prepare(rules, game, actor, *builder, *city, catalog)
                 .map(PreparedAction::Harvest);
         }
         Command::SetProduction { city, production } => {

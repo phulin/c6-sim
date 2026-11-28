@@ -5,7 +5,7 @@ use crate::{
     civilization::{self, ContentKind},
     model::{ImprovementKind, Player, Plot},
     rules::{
-        ImprovementDef, WorkTarget, WorkerCapabilities, compiled_improvements::CompiledImprovements,
+        ImprovementDef, WorkTarget, WorkerCapabilities, compiled_construction::ConstructionCatalog,
     },
     tactics::{PillageTarget, pillage},
 };
@@ -394,6 +394,7 @@ fn assess_core<'a>(
     work: Work<'_>,
     has_resource: impl FnOnce(&str) -> bool,
     resolve_improvement: impl FnOnce(&str) -> Option<(ImprovementKind, &'a ImprovementDef)>,
+    catalog: Option<&ConstructionCatalog<'_, '_>>,
 ) -> Result<Plan, &'static str> {
     let Input {
         game,
@@ -480,7 +481,17 @@ fn assess_core<'a>(
                 unit: builder,
                 plot: u.plot,
                 feature,
-                removal: crate::feature_removal::assess_plot(player, tile)?,
+                removal: crate::feature_removal::assess_plot(tile, |feature, removal| {
+                    catalog.map_or_else(
+                        || player.technologies.contains(removal.technology),
+                        |catalog| {
+                            catalog.feature_removal_researched(
+                                feature,
+                                &catalog.technology_completions(player),
+                            )
+                        },
+                    )
+                })?,
             })
         }
     }
@@ -555,7 +566,7 @@ pub(super) fn prepare(
     game: &Game,
     actor: PlayerId,
     command: &Command,
-    compiled: Option<&CompiledImprovements<'_>>,
+    catalog: Option<&ConstructionCatalog<'_, '_>>,
 ) -> Result<Plan, String> {
     let (id, work) = Work::from_command(command).ok_or("not a worker command")?;
     let player = game.players.get(actor).ok_or("unknown player")?;
@@ -589,7 +600,8 @@ pub(super) fn prepare(
         id,
         work,
         |key| stored_resource(player, key),
-        |key| resolve_improvement(rules, game, compiled, key),
+        |key| resolve_improvement(rules, game, catalog, key),
+        catalog,
     )
     .map_err(str::to_owned)
 }
@@ -597,11 +609,11 @@ pub(super) fn prepare(
 fn resolve_improvement<'r>(
     rules: &'r Ruleset,
     game: &Game,
-    compiled: Option<&CompiledImprovements<'r>>,
+    catalog: Option<&ConstructionCatalog<'_, 'r>>,
     key: &str,
 ) -> Option<(ImprovementKind, &'r ImprovementDef)> {
-    match compiled {
-        Some(catalog) => catalog.resolve(key),
+    match catalog {
+        Some(catalog) => catalog.improvements().resolve(key),
         None => rules
             .improvements
             .get(key)
@@ -627,7 +639,7 @@ pub(crate) struct Orders<'a> {
     actor: PlayerId,
     player: &'a Player,
     luxuries: OnceCell<BTreeMap<String, i32>>,
-    compiled: Option<&'a CompiledImprovements<'a>>,
+    catalog: Option<ConstructionCatalog<'a, 'a>>,
 }
 
 impl<'a> Orders<'a> {
@@ -636,7 +648,7 @@ impl<'a> Orders<'a> {
         game: &'a Game,
         actor: PlayerId,
         player: &'a Player,
-        compiled: Option<&'a CompiledImprovements<'a>>,
+        catalog: Option<ConstructionCatalog<'a, 'a>>,
     ) -> Self {
         Self {
             rules,
@@ -644,7 +656,7 @@ impl<'a> Orders<'a> {
             actor,
             player,
             luxuries: OnceCell::new(),
-            compiled,
+            catalog,
         }
     }
 
@@ -659,7 +671,7 @@ impl<'a> Orders<'a> {
         }
         self.site(unit, unit.plot).is_some_and(|site| {
             self.harvest(site)
-                .allows(self.rules, self.game, command, self.compiled)
+                .allows(self.rules, self.game, command, self.catalog.as_ref())
         })
     }
 
@@ -693,7 +705,7 @@ impl<'a> Orders<'a> {
                 self.game,
                 builder,
                 &mut out,
-                self.compiled,
+                self.catalog.as_ref(),
             );
         }
         out
@@ -747,8 +759,9 @@ impl<'a> Orders<'a> {
             |key| self.has_resource(key),
             |key| match candidate {
                 Some((kind, def)) => Some((kind.clone(), def)),
-                None => resolve_improvement(self.rules, self.game, self.compiled, key),
+                None => resolve_improvement(self.rules, self.game, self.catalog.as_ref(), key),
             },
+            self.catalog.as_ref(),
         )
         .is_ok()
     }
@@ -779,8 +792,10 @@ impl<'a> Orders<'a> {
         under: Option<Input<'a>>,
         out: &mut Vec<Command>,
     ) {
-        match self.compiled {
-            Some(catalog) => self.extend_choices(builder, unit, under, out, catalog.iter()),
+        match &self.catalog {
+            Some(catalog) => {
+                self.extend_choices(builder, unit, under, out, catalog.improvements().iter())
+            }
             None => self.extend_choices(
                 builder,
                 unit,

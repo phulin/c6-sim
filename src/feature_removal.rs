@@ -1,5 +1,5 @@
 //! Feature clearing and related yields. See `docs/city-economy.md#workers-features-and-resources`.
-use crate::model::{Feature, Player, Plot};
+use crate::model::{Feature, Plot};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) struct Removal {
@@ -41,20 +41,18 @@ pub(crate) fn definition(feature: Feature) -> Option<Removal> {
         .find_map(|(kind, removal)| (feature == kind).then_some(removal))
 }
 
-pub(crate) fn assess_plot(player: &Player, tile: &Plot) -> Result<Removal, &'static str> {
+pub(crate) fn assess_plot(
+    tile: &Plot,
+    researched: impl FnOnce(Feature, Removal) -> bool,
+) -> Result<Removal, &'static str> {
     let feature = tile.feature.ok_or("feature removal unsupported")?;
-    let mut removal = assess(player, feature)?;
+    let mut removal = definition(feature).ok_or("feature removal unsupported")?;
+    if !researched(feature, removal) {
+        return Err("feature removal technology missing");
+    }
     if feature == Feature::Woods && !crate::vegetation::old_growth(tile) {
         removal.food = 0;
         removal.production = 0;
-    }
-    Ok(removal)
-}
-
-pub(crate) fn assess(player: &Player, feature: Feature) -> Result<Removal, &'static str> {
-    let removal = definition(feature).ok_or("feature removal unsupported")?;
-    if !player.technologies.contains(removal.technology) {
-        return Err("feature removal technology missing");
     }
     Ok(removal)
 }
