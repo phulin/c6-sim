@@ -375,6 +375,7 @@ fn bias_neighborhood(board: &Board, plot: PlotId) -> Vec<(PlotId, u32)> {
     let geometry = board.geometry();
     let center = geometry.hex(plot).unwrap();
     let mut neighborhood = Vec::with_capacity(36);
+    let can_alias = board.wrap_x && board.width <= 2 * BIAS_RADIUS as u32;
     for dq in -BIAS_RADIUS..=BIAS_RADIUS {
         let low = (-BIAS_RADIUS).max(-dq - BIAS_RADIUS);
         let high = BIAS_RADIUS.min(-dq + BIAS_RADIUS);
@@ -384,13 +385,22 @@ fn bias_neighborhood(board: &Board, plot: PlotId) -> Vec<(PlotId, u32)> {
                 r: center.r + dr,
             }) && neighbor != plot
             {
-                let weight = BIAS_RADIUS as u32 + 1 - geometry.distance(plot, neighbor).unwrap();
+                let distance = if can_alias {
+                    geometry.distance(plot, neighbor).unwrap()
+                } else {
+                    dq.unsigned_abs()
+                        .max(dr.unsigned_abs())
+                        .max((dq + dr).unsigned_abs())
+                };
+                let weight = BIAS_RADIUS as u32 + 1 - distance;
                 neighborhood.push((neighbor, weight));
             }
         }
     }
-    neighborhood.sort_unstable();
-    neighborhood.dedup();
+    if can_alias {
+        neighborhood.sort_unstable();
+        neighborhood.dedup();
+    }
     neighborhood
 }
 

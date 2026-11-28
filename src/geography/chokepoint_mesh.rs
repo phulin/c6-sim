@@ -216,17 +216,29 @@ impl Builder {
         };
         let left_vertices = traversal(left);
         let right_vertices = traversal(right);
+        // Only edges with overlapping row ranges can intersect a bridge.
+        // Index the lower endpoints once for all the bridges tried by this merge.
+        let mut edges_by_row: Vec<_> = left
+            .edges
+            .iter()
+            .chain(&right.edges)
+            .map(|&edge| {
+                let ends @ [a, b] = self.edge_coordinates(edge);
+                (a.r.min(b.r), a.r.max(b.r), ends)
+            })
+            .collect();
+        edges_by_row.sort_unstable_by_key(|edge| edge.0);
         let mut left_index = 0;
         let mut right_index = 0;
         loop {
             let l = left_vertices[left_index];
             let r = right_vertices[right_index];
-            let bridge = [self.vertices[l], self.vertices[r]];
-            if !left
-                .edges
+            let bridge @ [a, b] = [self.vertices[l], self.vertices[r]];
+            let (low, high) = (a.r.min(b.r), a.r.max(b.r));
+            let end = edges_by_row.partition_point(|edge| edge.0 <= high);
+            if !edges_by_row[..end]
                 .iter()
-                .chain(&right.edges)
-                .any(|&edge| crosses(bridge, self.edge_coordinates(edge)))
+                .any(|&(_, edge_high, edge)| edge_high >= low && crosses(bridge, edge))
             {
                 return Some([l, r]);
             }
