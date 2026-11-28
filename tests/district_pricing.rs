@@ -1446,9 +1446,6 @@ fn new_and_legacy_district_pricing_initialize_but_a_current_cache_is_preserved()
         quote(&rules, &sim.game, cities[0], DistrictKind::TheaterSquare),
         9_000
     );
-    let mut old: serde_json::Value = serde_json::from_str(&sim.snapshot_json().unwrap()).unwrap();
-    old["version"] = serde_json::json!(c6_sim::engine::SNAPSHOT_VERSION - 1);
-    assert!(Simulator::from_snapshot_json(rules, &old.to_string()).is_err());
 }
 
 #[test]

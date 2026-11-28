@@ -774,9 +774,6 @@ fn malformed_history_rewards_definitions_and_multiple_physical_plazas_reject() {
     });
     game.cities.get_mut(city).unwrap().districts.push(id);
     assert!(Simulator::new(s.rules.clone(), game).is_err());
-    let mut value: serde_json::Value = serde_json::from_str(&s.snapshot_json().unwrap()).unwrap();
-    value["version"] = (engine::SNAPSHOT_VERSION - 1).into();
-    assert!(Simulator::from_snapshot_json(s.rules.clone(), &value.to_string()).is_err());
     assert_eq!(
         government::initial_tier_history(&s.rules, "chiefdom"),
         Default::default()

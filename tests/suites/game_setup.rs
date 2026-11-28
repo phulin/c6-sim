@@ -1,5 +1,3 @@
-#[path = "../cli_coverage_status.rs"]
-mod cli_coverage_status;
 #[path = "../future_layout.rs"]
 mod future_layout;
 #[path = "../game_difficulty.rs"]

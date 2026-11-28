@@ -20,18 +20,8 @@ fn sim() -> Simulator {
     Simulator::new(r, g).unwrap()
 }
 #[test]
-fn identity_schema_and_domain_state_are_checked_at_snapshot_boundary() {
+fn identity_and_domain_state_are_checked_at_constructor_boundary() {
     let s = sim();
-    let original = s.snapshot_json().unwrap();
-    for mutate in [0, 2] {
-        let mut value: serde_json::Value = serde_json::from_str(&original).unwrap();
-        match mutate {
-            0 => value["game"]["schema_version"] = 1.into(),
-            _ => value["version"] = 1.into(),
-        };
-        let text = serde_json::to_string(&value).unwrap();
-        assert!(Simulator::from_snapshot_json(s.rules.clone(), &text).is_err());
-    }
     let mut game = s.game.clone();
     let id = game.active_player;
     game.players.get_mut(id).unwrap().leader = "unregistered".into();

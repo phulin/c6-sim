@@ -220,8 +220,6 @@ fn stock_unit_counts_require_the_owners_exact_build_type() {
         game.players.get_mut(actor).unwrap().units.push(unit);
     }
     assert!(!has(&rules, &game, actor, "shipbuilding", false));
-
-    assert!(!has(&rules, &game, actor, "shipbuilding", false));
 }
 
 #[test]

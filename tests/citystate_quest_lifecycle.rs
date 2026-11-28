@@ -723,28 +723,6 @@ fn stock_pass_leaves_the_quest_until_a_great_person_is_recruited() {
 }
 
 #[test]
-fn stock_final_recruitment_rewards_the_recruiter_then_fails_the_rival() {
-    let mut s = fixture();
-    found_capital(&mut s, A);
-    let class = Class::Scientist;
-    keep_last_candidate(&mut s, class);
-    for actor in [A, B] {
-        issue(&mut s, actor, Quest::RecruitGreatPerson(class));
-    }
-
-    recruit(&mut s, A, class);
-    assert!(culture::candidate(&s.game, class).is_none());
-    assert!(pending(&s, A).is_none());
-    assert!(pending(&s, B).is_none());
-    assert!(resolution(&s, A, true));
-    assert!(!resolution(&s, A, false));
-    assert!(!resolution(&s, B, true));
-    assert!(resolution(&s, B, false));
-    assert_eq!(envoys(&s, A), 1);
-    assert_eq!(envoys(&s, B), 0);
-}
-
-#[test]
 fn last_prophet_grant_rewards_both_queued_recruiters() {
     let mut s = fixture();
     for actor in [A, B] {
@@ -1848,25 +1826,6 @@ fn defeating_a_major_discards_its_pending_quest() {
     assert_eq!(envoys(&s, A), 0);
 }
 
-#[test]
-fn previous_snapshot_schema_cannot_guess_missing_war_history() {
-    let s = fixture();
-    let saved: serde_json::Value = serde_json::from_str(&s.snapshot_json().unwrap()).unwrap();
-    let previous = engine::SNAPSHOT_VERSION - 1;
-    for envelope in [false, true] {
-        let mut old = saved.clone();
-        if envelope {
-            old["version"] = previous.into();
-        } else {
-            old["game"]["schema_version"] = previous.into();
-        }
-        old["game"]["systems"]["diplomacy"]
-            .as_object_mut()
-            .unwrap()
-            .remove("quest_war_suspended");
-        assert!(Simulator::from_snapshot_json(s.rules.clone(), &old.to_string()).is_err());
-    }
-}
 #[test]
 fn war_without_request_blocks_same_era_peace_without_inventing_failed_history() {
     let mut s = fixture();

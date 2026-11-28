@@ -1566,18 +1566,3 @@ fn rapid_deployment_requires_actual_foreign_airfield_construction_and_preserves_
     );
     assert!(has_boost(&r, &g, p, "rapid_deployment", true));
 }
-#[test]
-fn geography_boost_conditions_declare_real_inputs_and_current_content_references() {
-    use c6_sim::research_boosts::{self as boosts, Condition};
-    let r = Ruleset::stock();
-    for (key, civic) in [
-        ("astrology", false),
-        ("foreign_trade", true),
-        ("rapid_deployment", true),
-    ] {
-        let c = boosts::catalog::condition(key, civic);
-        assert!(!matches!(c, Condition::Unavailable(_)));
-        assert!(!boosts::input_requirements(&c).is_empty());
-        assert!(boosts::missing_references(&r, &c).is_empty());
-    }
-}

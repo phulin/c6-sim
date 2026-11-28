@@ -178,14 +178,16 @@ fn snapshot_preserves_explicit_river_order_and_rebuilds_the_selected_rivers_hist
 }
 
 #[track_caller]
-fn reject(change: impl FnOnce(&mut Value)) {
+fn reject(change: impl FnOnce(&mut Value)) -> Error {
     let sim = simulator_with_city_state_capital();
     let mut value: Value = serde_json::from_str(&sim.snapshot_json().unwrap()).unwrap();
     change(&mut value);
     let json = value.to_string();
     let result = std::panic::catch_unwind(|| Simulator::from_snapshot_json(sim.rules, &json));
-    assert!(result.is_ok(), "malformed import panicked");
-    assert!(result.unwrap().is_err(), "malformed snapshot was accepted");
+    match result.expect("malformed import panicked") {
+        Err(error) => error,
+        Ok(_) => panic!("malformed snapshot was accepted"),
+    }
 }
 
 #[test]
@@ -199,6 +201,15 @@ fn malformed_board_and_schema_rejected_without_panicking() {
     reject(|v| v["game"]["schema_version"] = 0.into());
     reject(|v| v["game"]["schema_version"] = 1.into());
     reject(|v| v["version"] = 60.into());
+    let previous_schema = c6_sim::engine::SNAPSHOT_VERSION - 1;
+    assert!(matches!(
+        reject(|v| v["version"] = previous_schema.into()),
+        Error::Snapshot(_)
+    ));
+    assert!(matches!(
+        reject(|v| v["game"]["schema_version"] = previous_schema.into()),
+        Error::Snapshot(_)
+    ));
     reject(|v| v["rules_digest"] = "invalid".into());
     reject(|v| v["game"]["board"]["river_edges"] = serde_json::json!([[1, 0]]));
     reject(|v| v["game"]["board"]["river_edges"] = serde_json::json!([[0, 300]]));
@@ -284,9 +295,6 @@ fn malformed_membership_and_dangling_references_rejected() {
         player["research"]["investments"] = serde_json::json!({"pottery": 1});
     });
     reject(|v| v["version"] = 8.into());
-    let previous_schema = c6_sim::engine::SNAPSHOT_VERSION - 1;
-    reject(|v| v["version"] = previous_schema.into());
-    reject(|v| v["game"]["schema_version"] = previous_schema.into());
     reject(|v| v["game"]["districts"]["slots"][0]["buildings"]["unknown"] = "Pillaged".into());
     reject(|v| v["game"]["districts"]["slots"][0]["buildings"]["library"] = "Pillaged".into());
     reject(|v| v["game"]["players"]["slots"][0]["religion"] = 999.into());

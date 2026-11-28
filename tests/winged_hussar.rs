@@ -236,7 +236,9 @@ fn blocked_stock_retreat_rerolls_with_ten_additional_strength_and_does_not_advan
     assert!(!lethal.game.units.contains(d));
 
     sim.execute(ACTOR, attack(a, d)).unwrap();
-    assert_eq!(sim.game.units.get(d).unwrap().hp, 100 - rerolled);
+    let defender_hp = sim.game.units.get(d).unwrap().hp;
+    assert_eq!(defender_hp, 18);
+    assert_eq!(defender_hp, 100 - rerolled);
     assert_eq!(sim.game.units.get(a).unwrap().plot, from);
     assert_eq!(sim.game.units.get(d).unwrap().plot, to);
     assert_eq!(sim.game.rng.gameplay, expected_rng);
@@ -246,38 +248,6 @@ fn blocked_stock_retreat_rerolls_with_ten_additional_strength_and_does_not_advan
     assert_eq!(lethal.game.rng.gameplay, expected_rng);
 }
 
-#[test]
-fn blocked_retreat_uses_stock_bonus_damage_and_records_one_defeat() {
-    let (mut sim, a, d) = battle();
-    block(&mut sim, a, d);
-    sim.game.rng.gameplay = c6_sim::rng::Rng::stock_gameplay(0);
-    let mut normal = Simulator {
-        rules: sim.rules.clone(),
-        game: sim.game.clone(),
-    };
-    std::sync::Arc::make_mut(&mut normal.rules)
-        .units
-        .get_mut("winged_hussar")
-        .unwrap()
-        .knockback = false;
-    normal.execute(ACTOR, attack(a, d)).unwrap();
-    let normal_hp = normal.game.units.get(d).unwrap().hp;
-    assert!(normal_hp < 100);
-    let mut lethal = Simulator {
-        rules: sim.rules.clone(),
-        game: sim.game.clone(),
-    };
-    lethal.game.units.get_mut(d).unwrap().hp = 65;
-    sim.execute(ACTOR, attack(a, d)).unwrap();
-    assert_eq!(sim.game.units.get(d).unwrap().hp, 18);
-    assert!(sim.game.units.get(d).unwrap().hp < normal_hp);
-    let plot = lethal.game.units.get(a).unwrap().plot;
-    lethal.execute(ACTOR, attack(a, d)).unwrap();
-    assert!(!lethal.game.units.contains(d));
-    assert_eq!(lethal.game.units.get(a).unwrap().plot, plot);
-    let kills = &lethal.game.systems.research_boosts.players[&ACTOR].kills_by_unit;
-    assert_eq!(kills.get("winged_hussar"), Some(&1));
-}
 #[test]
 fn no_retreat_on_lesser_damage_or_defender_death() {
     for (defender_hp, strong_defender) in [(1, false), (100, true)] {

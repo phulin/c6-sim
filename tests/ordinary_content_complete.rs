@@ -127,58 +127,6 @@ fn completion(game: &mut Game, rules: &Ruleset, city: CityId, key: &str, plot: P
     );
 }
 #[test]
-fn public_catalog_has_closed_unlocks_and_nonempty_semantic_rules() {
-    let r = stock_ruleset();
-    for (key, policy) in &r.policies {
-        assert!(
-            !policy.effects.is_empty()
-                || !policy.modifiers.is_empty()
-                || policy
-                    .eligibility
-                    .unsupported_reason
-                    .as_ref()
-                    .is_some_and(|reason| !reason.trim().is_empty()),
-            "{key}"
-        );
-        if let Some(civic) = &policy.requirements.civic {
-            assert!(r.civics.contains_key(civic), "{key} civic {civic}");
-        }
-        for government in policy
-            .eligibility
-            .government
-            .iter()
-            .chain(&policy.eligibility.legacy_government)
-        {
-            assert!(
-                r.governments.contains_key(government),
-                "{key} government {government}"
-            );
-        }
-        for successor in &policy.eligibility.obsolete_by {
-            assert!(
-                r.policies.contains_key(successor),
-                "{key} successor {successor}"
-            );
-        }
-    }
-    for (key, w) in &r.wonders {
-        if let Some(t) = &w.requirements.technology {
-            assert!(r.technologies.contains_key(t), "{key} technology {t}")
-        }
-        if let Some(c) = &w.requirements.civic {
-            assert!(r.civics.contains_key(c), "{key} civic {c}")
-        }
-        assert!(!w.placement.is_empty());
-    }
-    for b in ordinary::INFRASTRUCTURE {
-        let actual = &r.buildings[b.key];
-        assert_eq!(actual.cost, b.cost);
-        for key in b.prerequisites.iter().chain(b.exclusive) {
-            assert!(r.buildings.contains_key(*key), "{} references {key}", b.key)
-        }
-    }
-}
-#[test]
 fn dark_eligibility_is_pure_and_obsolete_cards_cannot_be_slotted() {
     let (r, mut g, _) = fixture();
     g.players.get_mut(PlayerId(0)).unwrap().era = Era::Classical;

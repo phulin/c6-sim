@@ -1071,25 +1071,3 @@ fn pending_research_boost_reports_round_trip_in_order() {
     let restored: Flow = serde_json::from_value(saved.clone()).unwrap();
     assert_eq!(serde_json::to_value(restored).unwrap(), saved);
 }
-
-#[test]
-fn pending_court_snapshot_rejects_old_envelope_and_game_schemas() {
-    use c6_sim::{
-        Simulator,
-        engine::{Error, SNAPSHOT_VERSION},
-    };
-    let (sim, _) = pending_accession_simulator();
-    let value: serde_json::Value = serde_json::from_str(&sim.snapshot_json().unwrap()).unwrap();
-    for envelope_schema in [true, false] {
-        let mut old = value.clone();
-        if envelope_schema {
-            old["version"] = (SNAPSHOT_VERSION - 1).into();
-        } else {
-            old["game"]["schema_version"] = (SNAPSHOT_VERSION - 1).into();
-        }
-        assert!(matches!(
-            Simulator::from_snapshot_json(sim.rules.clone(), &serde_json::to_string(&old).unwrap()),
-            Err(Error::Snapshot(_))
-        ));
-    }
-}

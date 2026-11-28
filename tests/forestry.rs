@@ -643,9 +643,6 @@ fn builder_chop_and_plant_report_removals_and_snapshot_mismatch_rejects() {
     invalid["game"]["board"]["plots"][plot.0 as usize]["original_vegetation"] =
         serde_json::json!({"Intact":"Woods"});
     assert!(Simulator::from_snapshot_json(sim.rules.clone(), &invalid.to_string()).is_err());
-    invalid = serde_json::from_str(&snapshot).unwrap();
-    invalid["version"] = serde_json::json!(c6_sim::engine::SNAPSHOT_VERSION - 1);
-    assert!(Simulator::from_snapshot_json(sim.rules.clone(), &invalid.to_string()).is_err());
 }
 #[test]
 fn actual_appeal_yield_consumer_and_natural_wonder_permission_use_current_facts() {
