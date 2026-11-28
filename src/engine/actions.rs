@@ -2007,7 +2007,7 @@ fn replace_upgraded_unit(rules: &Ruleset, game: &mut Game, old_id: UnitId, targe
     // The stock loss callback can defeat the owner before the successor is registered.
     crate::lifecycle::destroy_unit_with_delayed_owner_slot(rules, game, old_id);
     let (plot, embarked) = if rules.id == STOCK_RULESET_ID
-        && definition.domain == Domain::Land
+        && matches!(definition.domain, Domain::Land | Domain::Sea)
         && crate::tactics::military_kind(rules, target)
     {
         let successor = Unit {

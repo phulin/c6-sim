@@ -417,7 +417,12 @@ fn relocate_stock_directional(
         else {
             continue;
         };
-        let area_origin = stock_directional_area_origin(rules, game, member, origin);
+        let domain = game
+            .units
+            .get(member)
+            .and_then(|unit| rules.units.get_kind(&unit.kind))
+            .map(|definition| definition.domain);
+        let area_origin = stock_landing_area_origin(game, origin, domain);
         let Some((plot, _)) =
             nearest_revealed_landing(game, origin, visitor, area_origin, |plot| {
                 legal_landing(rules, game, loss, member, plot)
@@ -456,19 +461,8 @@ fn relocate_stock_directional(
     }
 }
 
-fn stock_directional_area_origin(
-    rules: &Ruleset,
-    game: &Game,
-    member: UnitId,
-    origin: PlotId,
-) -> PlotId {
-    let definition = game
-        .units
-        .get(member)
-        .and_then(|unit| rules.units.get_kind(&unit.kind));
-    if !definition.is_some_and(|definition| definition.domain == Domain::Sea)
-        || game.board.get(origin).is_some_and(query::is_water)
-    {
+fn stock_landing_area_origin(game: &Game, origin: PlotId, domain: Option<Domain>) -> PlotId {
+    if domain != Some(Domain::Sea) || game.board.get(origin).is_some_and(query::is_water) {
         return origin;
     }
 
@@ -606,6 +600,10 @@ pub(crate) fn stock_upgrade_landing(
         });
         if !query::terrain_entry_allowed_with_passage(&capabilities, tile, passage)
             || !crate::geography::passable(game, plot)
+            || definition.domain == Domain::Sea
+                && !query::is_water(tile)
+                && !passage
+                && !stock_upgrade_navigable_city(rules, game, plot)
             || !territory_allows
             || stock_peace_site_blocks(rules, game, unit.owner, plot)
         {
@@ -642,7 +640,25 @@ pub(crate) fn stock_upgrade_landing(
             });
         (!blocked).then_some(embarked)
     };
-    nearest_revealed_landing(game, unit.plot, unit.owner, unit.plot, alternate)
+    let area_origin = stock_landing_area_origin(game, unit.plot, Some(definition.domain));
+    nearest_revealed_landing(game, unit.plot, unit.owner, area_origin, alternate)
+}
+
+fn stock_upgrade_navigable_city(rules: &Ruleset, game: &Game, city_plot: PlotId) -> bool {
+    game.board.neighbors(city_plot).into_iter().any(|plot| {
+        game.board.get(plot).is_some_and(|tile| {
+            // A completed Canal grants adjacent City Centers naval access even if pillaged.
+            query::is_navigable_water(tile) && crate::geography::passable(game, plot)
+                || tile
+                    .district
+                    .and_then(|id| game.districts.get(id))
+                    .is_some_and(|district| {
+                        district.plot == plot
+                            && crate::canals::is_canal(rules, &district.kind)
+                            && crate::production::district_completed(district)
+                    })
+        })
+    })
 }
 
 pub(super) fn recheck_levied_unit_placement(rules: &Ruleset, game: &mut Game, id: UnitId) -> bool {
@@ -1144,7 +1160,8 @@ mod tests {
         content::stock_ruleset,
         diplomacy::{Terms, Treaty, has_open_borders},
         hex::Board,
-        model::{City, District, Improvement, Plot, StandingOrder, Terrain, World},
+        model::{City, District, DistrictLayout, Improvement, Plot, StandingOrder, Terrain, World},
+        production::ConstructionStatus,
         setup::{GameConfig, new_game},
     };
 
@@ -1212,6 +1229,108 @@ mod tests {
             visitor: VISITOR,
             cause: StockBorderCause::PeaceTreaty,
         }
+    }
+
+    #[test]
+    fn stock_naval_upgrade_scores_landing_from_a_land_city_using_the_saltwater_area() {
+        let (rules, mut game) = fixture();
+        let origin = PlotId(2);
+        let lake = PlotId(0);
+        let saltwater = PlotId(5);
+        let city = game.cities.insert(City {
+            owner: FORMER_OPPONENT,
+            plot: origin,
+            ..Default::default()
+        });
+        game.board.get_mut(origin).unwrap().city = Some(city);
+        for plot in [0, 1].into_iter().chain(4..16) {
+            game.board.get_mut(PlotId(plot)).unwrap().terrain = Terrain::Coast;
+        }
+        game.players.get_mut(VISITOR).unwrap().discovered = [origin, lake, saltwater].into();
+        let successor = Unit {
+            owner: VISITOR,
+            kind: "caravel".into(),
+            plot: origin,
+            ..Default::default()
+        };
+
+        assert_eq!(
+            stock_upgrade_landing(&rules, &game, &successor, &rules.units["caravel"]),
+            Some((saltwater, false))
+        );
+    }
+
+    #[test]
+    fn stock_naval_upgrade_requires_water_or_a_completed_canal_beside_a_city_center() {
+        let (rules, mut game) = fixture();
+        game.board = Board::new(
+            16,
+            3,
+            false,
+            Plot {
+                terrain: Terrain::Grassland,
+                ..Default::default()
+            },
+        );
+        let origin = PlotId(3);
+        let canal_plot = PlotId(19);
+        let water = PlotId(20);
+        let other_water = PlotId(35);
+        let city = game.cities.insert(City {
+            owner: VISITOR,
+            plot: origin,
+            ..Default::default()
+        });
+        let tile = game.board.get_mut(origin).unwrap();
+        tile.owner = Some(VISITOR);
+        tile.city = Some(city);
+        for plot in [water, other_water] {
+            game.board.get_mut(plot).unwrap().terrain = Terrain::Coast;
+        }
+        game.players.get_mut(VISITOR).unwrap().discovered = [origin, water].into();
+        let successor = Unit {
+            owner: VISITOR,
+            kind: "caravel".into(),
+            plot: origin,
+            ..Default::default()
+        };
+        let landing =
+            |game: &Game| stock_upgrade_landing(&rules, game, &successor, &rules.units["caravel"]);
+        assert_eq!(landing(&game), Some((water, false)));
+
+        let canal = game.insert_district(District {
+            city,
+            plot: canal_plot,
+            kind: "canal".into(),
+            layout: DistrictLayout::NavalPassage {
+                ports: [water, other_water],
+            },
+            construction: ConstructionStatus::Placed,
+            ..Default::default()
+        });
+        game.board.get_mut(canal_plot).unwrap().district = Some(canal);
+        assert_eq!(landing(&game), Some((water, false)));
+        game.districts.get_mut(canal).unwrap().construction = ConstructionStatus::Complete;
+        assert_eq!(landing(&game), Some((origin, false)));
+        game.districts.get_mut(canal).unwrap().pillaged = true;
+        assert_eq!(landing(&game), Some((origin, false)));
+
+        let tile = game.board.get_mut(canal_plot).unwrap();
+        tile.district = None;
+        tile.terrain = Terrain::Ocean;
+        assert!(
+            !query::movement_capabilities_for_unit(
+                &rules,
+                &game,
+                None,
+                &successor,
+                &rules.units["caravel"],
+                false,
+            )
+            .unwrap()
+            .can_enter_ocean
+        );
+        assert_eq!(landing(&game), Some((origin, false)));
     }
 
     #[test]
